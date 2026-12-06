@@ -24,6 +24,41 @@ function hasOAuthCallbackParams(): boolean {
   return params.has('code') && params.has('state');
 }
 
+export function useAttachSourceHost(host: SourceHost, deferBuiltIns: boolean): void {
+  useEffect(() => {
+    if (deferBuiltIns) {
+      let loaded = false;
+      let pending: Promise<void> | null = null;
+      const ensure = () => {
+        if (loaded) return Promise.resolve();
+        pending ??= import('./registered-providers').then(
+          ({ BUILT_IN_PROVIDER_FACTORIES }) => {
+            loaded = true;
+            BUILT_IN_PROVIDER_FACTORIES.forEach((factory, index) => {
+              host.registerFactory(factory, `built-in provider #${index + 1}`);
+            });
+          },
+          (error: unknown) => {
+            pending = null;
+            throw error;
+          },
+        );
+        return pending;
+      };
+      registerBuiltInSourceProvidersLoader(ensure);
+      if (hasOAuthCallbackParams()) {
+        void ensure().catch((error: unknown) => console.warn('[sources] Failed to load cloud providers for OAuth callback:', error));
+      }
+      const detach = attachCoordinationSources(host);
+      return () => {
+        detach();
+        registerBuiltInSourceProvidersLoader(null);
+      };
+    }
+    return attachCoordinationSources(host);
+  }, [host, deferBuiltIns]);
+}
+
 export function DeferredSourceHostProvider({
   children,
   additionalProviders,
@@ -39,35 +74,7 @@ export function DeferredSourceHostProvider({
     return instance;
   });
 
-  useEffect(() => {
-    let loaded = false;
-    let pending: Promise<void> | null = null;
-    const ensure = () => {
-      if (loaded) return Promise.resolve();
-      pending ??= import('./registered-providers').then(
-        ({ BUILT_IN_PROVIDER_FACTORIES }) => {
-          loaded = true;
-          BUILT_IN_PROVIDER_FACTORIES.forEach((factory, index) => {
-            host.registerFactory(factory, `built-in provider #${index + 1}`);
-          });
-        },
-        (error: unknown) => {
-          pending = null;
-          throw error;
-        },
-      );
-      return pending;
-    };
-    registerBuiltInSourceProvidersLoader(ensure);
-    if (hasOAuthCallbackParams()) {
-      void ensure().catch((error: unknown) => console.warn('[sources] Failed to load cloud providers for OAuth callback:', error));
-    }
-    const detach = attachCoordinationSources(host);
-    return () => {
-      detach();
-      registerBuiltInSourceProvidersLoader(null);
-    };
-  }, [host]);
+  useAttachSourceHost(host, true);
 
   return (
     <SourceHostContext value={host}>

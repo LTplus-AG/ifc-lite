@@ -143,7 +143,7 @@ export const drawingSharedChunkGroup = allowlistGroup('drawing-shared', drawingS
 /** Lazy: small drawing, DXF, georef and appearance modules the Drawing panel and operations share. */
 export const drawingLeavesModules = [
   'hooks/useDxfUnderlay', 'hooks/dxfUnderlayWorldLines', 'hooks/dxfUnderlayMath', 'hooks/dxfExportGeoref', 'hooks/pdfSectionLayout',
-  'hooks/ingest/dxfIngest', 'hooks/ingest/pointCloudScanCache', 'lib/drawing/element-tags', 'lib/drawing/drawing-runtime',
+  'hooks/ingest/dxfIngest', 'lib/drawing/element-tags', 'lib/drawing/drawing-runtime',
   'lib/drawing2d-markup/dimension-graphics', 'lib/geo/use-projection-kind', 'lib/geo/useAnchorGeoreference',
   'lib/drawing/center-dxf', 'lib/drawing/dxf-text-layout', 'hooks/dxfDrawingBounds',
   'lib/appearance/references/drawing', 'lib/appearance/face-masks', 'lib/appearance/settings',
@@ -164,3 +164,36 @@ export const appearanceWorkflowsModules = [
   'lib/appearance/scan/transfer-frame', 'lib/appearance/scan/prepare-transfer', 'components/viewer/appearance/scan-validation-message',
 ] as const;
 export const appearanceWorkflowsChunkGroup = allowlistGroup('appearance-workflows', appearanceWorkflowsModules);
+
+/**
+ * Pure tiny boot leaves shared between store slices and lazy feature packages.
+ * Claimed non-recursively so Rolldown never coalesces them with heavy lazy
+ * modules in the same workspace package (`proj4`, `DXFParser`/`SVGExporter`,
+ * `@ifc-lite/rules` evaluator, `@ifc-lite/parser` STEP parser).
+ */
+export const bootPackageLeavesChunkGroups = [
+  {
+    name: 'geo-crs-aliases',
+    priority: 50,
+    includeDependenciesRecursively: false,
+    test: /\/packages\/geo\/(?:src|dist)\/well-known-crs\.(?:ts|js)$/,
+  },
+  {
+    name: 'rules-boot-leaves',
+    priority: 50,
+    includeDependenciesRecursively: false,
+    test: /\/packages\/rules\/(?:src|dist)\/filter\/(?:empty-filter-group|model-tag)\.(?:ts|js)$/,
+  },
+  {
+    name: 'drawing-boot-presets',
+    priority: 50,
+    includeDependenciesRecursively: false,
+    test: /\/packages\/drawing-2d\/(?:src|dist)\/(?:dxf\/types|styles|graphic-overrides\/(?:presets|rule-engine|ifc-type-hierarchy)|sheet\/(?:paper-sizes|frame-types|title-block-types|scale-bar-types|sheet-types))\.(?:ts|js)$/,
+  },
+  {
+    name: 'parser-schedule-leaves',
+    priority: 50,
+    includeDependenciesRecursively: false,
+    test: /\/packages\/parser\/(?:src|dist)\/(?:deterministic-global-id|schedule-task-products|schedule-types)\.(?:ts|js)$/,
+  },
+];

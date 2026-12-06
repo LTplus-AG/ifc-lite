@@ -10,6 +10,7 @@
  */
 
 import '@/lib/placement-edit.boot';
+import '@/lib/model-placement/persistence';
 import { useLayoutEffect } from 'react';
 import { useIfcLoader } from './useIfcLoader.js';
 import { useIfcFederation } from './useIfcFederation.js';

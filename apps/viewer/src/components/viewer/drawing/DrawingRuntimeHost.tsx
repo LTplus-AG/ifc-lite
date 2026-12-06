@@ -10,9 +10,10 @@
  * activates, or a drawing is present.
  */
 
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense } from 'react';
 import type { GeometryResult } from '@ifc-lite/geometry';
 import { lazyChunk } from '@/lib/lazy-chunk';
+import { useLatch } from '@/lib/use-latch';
 import { useViewerStore } from '@/store';
 import { isDrawingPanelShown } from '@/lib/section-drawing-settled';
 
@@ -38,19 +39,8 @@ export function DrawingRuntimeHost({ mergedGeometry, computedIsolatedIds }: Draw
   const needsEngine = panelVisible || activeTool === 'section' || hasDrawing;
   const needsPersistence = activeModelId !== null || hasModels || needsEngine;
 
-  const [persistenceActivated, setPersistenceActivated] = useState(needsPersistence);
-  const [engineActivated, setEngineActivated] = useState(needsEngine);
-
-  useEffect(() => {
-    if (needsPersistence) setPersistenceActivated(true);
-  }, [needsPersistence]);
-
-  useEffect(() => {
-    if (needsEngine) setEngineActivated(true);
-  }, [needsEngine]);
-
-  const mountPersistence = persistenceActivated || needsPersistence;
-  const mountEngine = engineActivated || needsEngine;
+  const mountPersistence = useLatch(needsPersistence);
+  const mountEngine = useLatch(needsEngine);
   if (!mountPersistence && !mountEngine) return null;
 
   return (

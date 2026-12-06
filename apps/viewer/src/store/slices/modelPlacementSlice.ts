@@ -18,7 +18,7 @@ import { constrainTranslation, finiteTranslation, fromRenderTranslation, subtrac
   type Translation, type MoveConstraint } from '../../lib/model-placement/translation.js';
 import type { Vec3 } from '@ifc-lite/geometry';
 import { PlacementManifestTargetError, type PlacementManifest, resolvePlacementManifest } from '../../lib/model-placement/manifest.js';
-import { placementFrameKey } from '../../lib/model-placement/persistence.js';
+import { resolvePlacementFrameKey } from '../../lib/model-placement/frame-key-hook.js';
 
 export interface ModelPlacementSlice {
   modelPlacement: PlacementState;
@@ -58,7 +58,7 @@ export interface ModelPlacementSlice {
 export const createModelPlacementSlice: StateCreator<ViewerState, [], [], ModelPlacementSlice> = (set, get) => ({
   modelPlacement: emptyPlacementState(), repositionOpen: false, repositionNudge: 0.001, placementStaleMeasurements: new Set<string>(),
   importModelPlacements: (manifest, bindings) => set((state) => {
-    const incoming = resolvePlacementManifest(manifest, state.models, placementFrameKey(state), bindings);
+    const incoming = resolvePlacementManifest(manifest, state.models, resolvePlacementFrameKey(state), bindings);
     // Refused like an unlocked-model conflict: atomically, with the reason shown
     // by the import panel, rather than silently dropping the heading.
     // The same refusal the rotate command applies, so no path can record a

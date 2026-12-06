@@ -88,19 +88,6 @@ export function FederationSetupControls({
     });
   }, [exportFederationSetup, t]);
 
-  useEffect(() => {
-    // The palette and ribbon rows are gated; the events they dispatch are too.
-    if (!enabled) return;
-    const onSave = () => handleSave();
-    const onOpen = () => setupFileInputRef.current?.click();
-    window.addEventListener(EVENT_SAVE, onSave);
-    window.addEventListener(EVENT_OPEN, onOpen);
-    return () => {
-      window.removeEventListener(EVENT_SAVE, onSave);
-      window.removeEventListener(EVENT_OPEN, onOpen);
-    };
-  }, [enabled, handleSave]);
-
   const processSetupFile = useCallback((file: File) => {
     const pick = ++setupPick.current;
     void file.text().then((text) => {
@@ -120,24 +107,31 @@ export function FederationSetupControls({
     });
   }, [t]);
 
+  useEffect(() => {
+    if (pendingTrigger) {
+      onPendingTriggerHandled?.();
+      if (pendingTrigger.kind === 'save') handleSave();
+      else if (pendingTrigger.kind === 'open-file' && pendingTrigger.file) processSetupFile(pendingTrigger.file);
+      else if (pendingTrigger.kind === 'edit-tags') window.dispatchEvent(new CustomEvent(EVENT_EDIT_MODEL_TAGS));
+    }
+    // The palette and ribbon rows are gated; the events they dispatch are too.
+    if (!enabled) return;
+    const onSave = () => handleSave();
+    const onOpen = () => setupFileInputRef.current?.click();
+    window.addEventListener(EVENT_SAVE, onSave);
+    window.addEventListener(EVENT_OPEN, onOpen);
+    return () => {
+      window.removeEventListener(EVENT_SAVE, onSave);
+      window.removeEventListener(EVENT_OPEN, onOpen);
+    };
+  }, [enabled, handleSave, pendingTrigger, onPendingTriggerHandled, processSetupFile]);
+
   const handleSetupFileSelected = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
     processSetupFile(file);
   }, [processSetupFile]);
-
-  useEffect(() => {
-    if (!pendingTrigger) return;
-    onPendingTriggerHandled?.();
-    if (pendingTrigger.kind === 'save') {
-      handleSave();
-    } else if (pendingTrigger.kind === 'open-file' && pendingTrigger.file) {
-      processSetupFile(pendingTrigger.file);
-    } else if (pendingTrigger.kind === 'edit-tags') {
-      window.dispatchEvent(new CustomEvent(EVENT_EDIT_MODEL_TAGS));
-    }
-  }, [pendingTrigger, onPendingTriggerHandled, handleSave, processSetupFile]);
 
   const handleModelFilesSelected = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []);

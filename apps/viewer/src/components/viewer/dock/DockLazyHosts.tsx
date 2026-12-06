@@ -8,9 +8,10 @@
  * a panel.
  */
 
-import { Suspense, useEffect, useState, useSyncExternalStore } from 'react';
+import { Suspense, useSyncExternalStore } from 'react';
 import { useViewerStore } from '@/store';
 import { lazyChunk } from '@/lib/lazy-chunk';
+import { useLatch } from '@/lib/use-latch';
 import { getPanelWindowsSnapshot, subscribePanelWindows } from '@/services/panel-windows';
 
 const FloatingPanelHost = lazyChunk(() =>
@@ -37,13 +38,9 @@ export function PanelWindowHostLazy() {
     () => getPanelWindowsSnapshot().length > 0,
     () => false,
   );
-  const [activated, setActivated] = useState(hasWindows);
+  const activated = useLatch(hasWindows);
 
-  useEffect(() => {
-    if (hasWindows) setActivated(true);
-  }, [hasWindows]);
-
-  if (!activated && !hasWindows) return null;
+  if (!activated) return null;
   return (
     <Suspense fallback={null}>
       <PanelWindowHost />

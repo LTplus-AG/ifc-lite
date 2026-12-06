@@ -183,5 +183,7 @@ export async function seedModelingSession(options: ModelingSessionOptions = {}):
     geometryContentVersion: 0,
     mutationVersion: 0,
   });
+  const registry = await import('@/lib/viewport-ui/tool-hud-registry');
+  await (registry as { loadCommandHud?: () => Promise<void> }).loadCommandHud?.();
   return view;
 }

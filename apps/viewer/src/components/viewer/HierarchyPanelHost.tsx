@@ -9,9 +9,10 @@
  * (in parallel with WASM parsing on `?model=` deep links).
  */
 
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense } from 'react';
 import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
 import { lazyChunk } from '@/lib/lazy-chunk';
+import { useLatch } from '@/lib/use-latch';
 import { useViewerStore } from '@/store';
 
 const HierarchyPanel = lazyChunk(() =>
@@ -22,14 +23,9 @@ export function HierarchyPanelHost() {
   const loading = useViewerStore((s) => s.loading);
   const modelsSize = useViewerStore((s) => s.models.size);
   const hasLegacyDataStore = useViewerStore((s) => s.ifcDataStore !== null);
-  const needsTree = loading || modelsSize > 0 || hasLegacyDataStore;
-  const [activated, setActivated] = useState(needsTree);
+  const activated = useLatch(loading || modelsSize > 0 || hasLegacyDataStore);
 
-  useEffect(() => {
-    if (needsTree) setActivated(true);
-  }, [needsTree]);
-
-  if (!activated && !needsTree) {
+  if (!activated) {
     return <div className="h-full w-full bg-panel" />;
   }
 

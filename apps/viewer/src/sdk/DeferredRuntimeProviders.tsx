@@ -17,6 +17,7 @@
 
 import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
+import { ensureMutationAuthoringRuntime } from '@/store/slices/mutationSlice.entry';
 import { BimReactContext } from './bim-context.js';
 import {
   ExtensionHostContext,
@@ -30,7 +31,9 @@ const HAS_INSTALLED_EXTENSIONS_KEY = 'ifc-lite:has-installed-extensions';
 const HAS_CUSTOM_FLAVOR_KEY = 'ifc-lite:has-custom-flavor';
 
 const ViewerRuntimeBoot = lazyChunk(() =>
-  import('./viewer-runtime-impl.js').then((m) => ({ default: m.ViewerRuntimeBoot })),
+  Promise.all([import('./viewer-runtime-impl.js'), ensureMutationAuthoringRuntime()]).then(([m]) => ({
+    default: m.ViewerRuntimeBoot,
+  })),
 );
 
 function browserNeedsExtensionRuntime(): boolean {
@@ -67,50 +70,43 @@ export function DeferredRuntimeProviders({ children }: { children: ReactNode }) 
   }, [handles]);
 
   useEffect(() => {
+    const waiters = waitersRef.current;
     const activate = () => {
       if (readyRef.current) return Promise.resolve();
       return new Promise<void>((resolve) => {
-        waitersRef.current.push(resolve);
+        waiters.push(resolve);
         setActivated(true);
       });
     };
     registerViewerRuntimeActivator(activate);
-    return () => {
-      registerViewerRuntimeActivator(null);
-      const pending = waitersRef.current.splice(0);
-      for (const resolve of pending) resolve();
-    };
-  }, []);
 
-  // Wake the SDK BroadcastChannel host on demand if an external tool connects
-  // before any in-app SDK feature has mounted.
-  useEffect(() => {
-    if (activated || typeof BroadcastChannel === 'undefined') return;
     let channel: BroadcastChannel | null = null;
-    try {
-      channel = new BroadcastChannel(BROADCAST_CHANNEL);
-      channel.onmessage = (event) => {
-        const payload = event.data;
-        channel?.close();
-        channel = null;
-        void new Promise<void>((resolve) => {
-          waitersRef.current.push(resolve);
-          setActivated(true);
-        }).then(() => {
-          try {
-            const relay = new BroadcastChannel(BROADCAST_CHANNEL);
-            relay.postMessage(payload);
-            relay.close();
-          } catch (error) {
-            console.warn('[DeferredRuntimeProviders] Failed to forward initial BroadcastChannel message:', error);
-          }
-        });
-      };
-    } catch (error) {
-      console.warn('[DeferredRuntimeProviders] BroadcastChannel unavailable:', error);
+    if (!activated && typeof BroadcastChannel !== 'undefined') {
+      try {
+        channel = new BroadcastChannel(BROADCAST_CHANNEL);
+        channel.onmessage = (event) => {
+          const payload = event.data;
+          channel?.close();
+          channel = null;
+          void activate().then(() => {
+            try {
+              const relay = new BroadcastChannel(BROADCAST_CHANNEL);
+              relay.postMessage(payload);
+              relay.close();
+            } catch (error) {
+              console.warn('[DeferredRuntimeProviders] Failed to forward initial BroadcastChannel message:', error);
+            }
+          });
+        };
+      } catch (error) {
+        console.warn('[DeferredRuntimeProviders] BroadcastChannel unavailable:', error);
+      }
     }
     return () => {
       channel?.close();
+      registerViewerRuntimeActivator(null);
+      const pending = waiters.splice(0);
+      for (const resolve of pending) resolve();
     };
   }, [activated]);
 

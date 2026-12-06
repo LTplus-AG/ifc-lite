@@ -48,6 +48,8 @@ export function DrawingGenerationActive({
   const geometryResult = useMemo(() => {
     const source = mergedGeometry ?? legacyGeometryResult;
     return source && drawingActive ? { ...placedViewGeometry(source), coordinateInfo: placedCoordinateInfo ?? source.coordinateInfo } : source;
+    // placement invalidates placedViewGeometry when a model moves or rotates
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mergedGeometry, legacyGeometryResult, placement, placedCoordinateInfo, drawingActive]);
 
   const hiddenEntities = useViewerStore((s) => s.hiddenEntities);
@@ -64,8 +66,8 @@ export function DrawingGenerationActive({
   const sourceCoordinateInfo = (mergedGeometry ?? legacyGeometryResult)?.coordinateInfo;
   useEffect(() => {
     publishDrawingRuntime({ geometryResult, sourceCoordinateInfo, generateDrawing, isRegenerating });
+    return () => publishDrawingRuntime(null);
   }, [geometryResult, sourceCoordinateInfo, generateDrawing, isRegenerating]);
-  useEffect(() => () => publishDrawingRuntime(null), []);
 
   return null;
 }

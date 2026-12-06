@@ -10,9 +10,10 @@
  * refusal prompts off the boot bundle until activated.
  */
 
-import { Suspense, useEffect, useState, type ComponentProps } from 'react';
+import { Suspense, type ComponentProps } from 'react';
 import { useViewerStore } from '@/store';
 import { lazyChunk } from '@/lib/lazy-chunk';
+import { useLatch } from '@/lib/use-latch';
 import type { CesiumPlacementGizmo as CesiumPlacementGizmoComponent } from './placement/CesiumPlacementGizmo';
 
 const AnnotationLayer = lazyChunk(() =>
@@ -92,14 +93,9 @@ export function ZoneOverlayHost() {
 }
 
 export function ZoneAssignmentSyncHost() {
-  const hasZoneSets = useViewerStore((s) => s.zoneSets.length > 0);
-  const [activated, setActivated] = useState(hasZoneSets);
+  const activated = useLatch(useViewerStore((s) => s.zoneSets.length > 0));
 
-  useEffect(() => {
-    if (hasZoneSets) setActivated(true);
-  }, [hasZoneSets]);
-
-  if (!activated && !hasZoneSets) return null;
+  if (!activated) return null;
   return (
     <Suspense fallback={null}>
       <ZoneAssignmentSyncMount />

@@ -13,10 +13,11 @@
  * `IfcLoaderRuntimeActive`.
  */
 
-import { Suspense, useCallback, useEffect, useState, type ReactNode } from 'react';
+import { Suspense, useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { useShallow } from 'zustand/react/shallow';
 import { lazyChunk } from '@/lib/lazy-chunk';
+import { ensureMutationAuthoringRuntime } from '@/store/slices/mutationSlice.entry';
 import { useViewerStore } from '@/store';
 import type { LoadTarget, useIfcLoader } from './useIfcLoader.js';
 import type { useIfcFederation } from './useIfcFederation.js';
@@ -30,7 +31,9 @@ export interface IfcLoaderRuntime {
   federation: ReturnType<typeof useIfcFederation>;
 }
 
-const IfcLoaderRuntimeActive = lazyChunk(() => import('./IfcLoaderRuntimeActive.js'));
+const IfcLoaderRuntimeActive = lazyChunk(() =>
+  Promise.all([import('./IfcLoaderRuntimeActive.js'), ensureMutationAuthoringRuntime()]).then(([m]) => m),
+);
 
 let runtime: IfcLoaderRuntime | null = null;
 let requested = false;
@@ -113,22 +116,25 @@ export function ensureIfcLoaderRuntime(): Promise<IfcLoaderRuntime> {
  * include in both `ViewerLayout` and `ViewportContainer`; only the first mounted
  * host activates the lazy child, handing off automatically on unmount.
  */
+function subscribeRequest(listener: () => void): () => void {
+  requestListeners.add(listener);
+  return () => { requestListeners.delete(listener); };
+}
+
+function subscribeHosts(listener: () => void): () => void {
+  hostListeners.add(listener);
+  return () => { hostListeners.delete(listener); };
+}
+
 export function IfcLoaderRuntimeHost(): ReactNode {
   const [hostId] = useState(() => nextHostId++);
-  const [isOwner, setIsOwner] = useState(false);
-  const [active, setActive] = useState(requested);
+  const active = useSyncExternalStore(subscribeRequest, () => requested, () => false);
+  const isOwner = useSyncExternalStore(subscribeHosts, () => mountedHosts[0] === hostId, () => false);
 
   useEffect(() => {
     mountedHosts.push(hostId);
-    const syncOwner = () => setIsOwner(mountedHosts[0] === hostId);
-    const onRequest = () => setActive(true);
-    hostListeners.add(syncOwner);
-    requestListeners.add(onRequest);
-    syncOwner();
-    if (requested) setActive(true);
+    for (const listener of hostListeners) listener();
     return () => {
-      hostListeners.delete(syncOwner);
-      requestListeners.delete(onRequest);
       const idx = mountedHosts.indexOf(hostId);
       if (idx !== -1) mountedHosts.splice(idx, 1);
       for (const listener of hostListeners) listener();

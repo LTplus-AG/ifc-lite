@@ -10,9 +10,10 @@
 import { Suspense } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { useViewerStore } from '@/store';
+import { ensureMutationAuthoringRuntime } from '@/store/slices/mutationSlice.entry';
 
 const ModelToolRail = lazyChunk(() =>
-  import('./ModelToolRail').then((m) => ({ default: m.ModelToolRail })),
+  Promise.all([import('./ModelToolRail'), ensureMutationAuthoringRuntime()]).then(([m]) => ({ default: m.ModelToolRail })),
 );
 
 export function ModelToolRailHost() {

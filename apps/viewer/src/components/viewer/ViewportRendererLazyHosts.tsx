@@ -4,16 +4,18 @@
 
 /**
  * Lazy hosts for optional viewport renderer hooks (centreline overlay,
- * 3D DXF underlay lines, and solar study environment/sweep). Each stays
- * unmounted — and off the cold startup bundle — until its feature is
- * activated, then remains mounted so deactivation clears GPU/store state.
+ * 3D DXF underlay lines, solar study, model overlays, model assets sync,
+ * appearance references, and clash overlays). Each stays unmounted — and off
+ * the cold startup bundle — until its feature is activated, then remains
+ * mounted via `useLatch` so deactivation clears GPU/store state.
  */
 
-import { Suspense, useEffect, useState, type MutableRefObject, type RefObject } from 'react';
-import type { CoordinateInfo } from '@ifc-lite/geometry';
+import { Suspense, type MutableRefObject, type RefObject } from 'react';
+import type { CoordinateInfo, PointCloudAsset } from '@ifc-lite/geometry';
 import type { Renderer } from '@ifc-lite/renderer/core';
 import type { SolarEnvironmentGeoref } from '@/hooks/useSolarEnvironment';
 import { lazyChunk } from '@/lib/lazy-chunk';
+import { useLatch } from '@/lib/use-latch';
 import { useViewerStore, type SectionPlane } from '@/store';
 
 const CentrelineOverlayActive = lazyChunk(() =>
@@ -32,6 +34,18 @@ const ViewportModelOverlaysActive = lazyChunk(() =>
   import('./ViewportModelOverlaysActive').then((m) => ({ default: m.ViewportModelOverlaysActive })),
 );
 
+const ViewportModelAssetsActive = lazyChunk(() =>
+  import('./ViewportModelAssetsActive').then((m) => ({ default: m.ViewportModelAssetsActive })),
+);
+
+const ViewportAppearanceActive = lazyChunk(() =>
+  import('./ViewportAppearanceActive').then((m) => ({ default: m.ViewportAppearanceActive })),
+);
+
+const ViewportClashOverlaysActive = lazyChunk(() =>
+  import('./ViewportClashOverlaysActive').then((m) => ({ default: m.ViewportClashOverlaysActive })),
+);
+
 export function CentrelineOverlayHost({
   rendererRef,
   isInitialized,
@@ -41,14 +55,8 @@ export function CentrelineOverlayHost({
   isInitialized: boolean;
   recoveryEpoch: number;
 }) {
-  const enabled = useViewerStore((s) => s.centrelineOverlayEnabled);
-  const [activated, setActivated] = useState(enabled);
-
-  useEffect(() => {
-    if (enabled) setActivated(true);
-  }, [enabled]);
-
-  if (!activated && !enabled) return null;
+  const activated = useLatch(useViewerStore((s) => s.centrelineOverlayEnabled));
+  if (!activated) return null;
   return (
     <Suspense fallback={null}>
       <CentrelineOverlayActive
@@ -71,14 +79,8 @@ export function DxfUnderlay3DHost({
   isInitialized: boolean;
   recoveryEpoch: number;
 }) {
-  const hasUnderlays = useViewerStore((s) => s.dxfUnderlays.length > 0);
-  const [activated, setActivated] = useState(hasUnderlays);
-
-  useEffect(() => {
-    if (hasUnderlays) setActivated(true);
-  }, [hasUnderlays]);
-
-  if (!activated && !hasUnderlays) return null;
+  const activated = useLatch(useViewerStore((s) => s.dxfUnderlays.length > 0));
+  if (!activated) return null;
   return (
     <Suspense fallback={null}>
       <DxfUnderlay3DActive
@@ -92,14 +94,8 @@ export function DxfUnderlay3DHost({
 }
 
 export function SolarStudyHost({ georef }: { georef: SolarEnvironmentGeoref | null }) {
-  const solarEnabled = useViewerStore((s) => s.solarEnabled);
-  const [activated, setActivated] = useState(solarEnabled);
-
-  useEffect(() => {
-    if (solarEnabled) setActivated(true);
-  }, [solarEnabled]);
-
-  if (!activated && !solarEnabled) return null;
+  const activated = useLatch(useViewerStore((s) => s.solarEnabled));
+  if (!activated) return null;
   return (
     <Suspense fallback={null}>
       <SolarStudyActive georef={georef} />
@@ -128,14 +124,8 @@ export function ViewportModelOverlaysHost({
   isolatedEntities: Set<number> | null;
   annotationLineVertexCountRef: MutableRefObject<number>;
 }) {
-  const hasModel = useViewerStore((s) => s.models.size > 0 || s.ifcDataStore !== null);
-  const [activated, setActivated] = useState(hasModel);
-
-  useEffect(() => {
-    if (hasModel) setActivated(true);
-  }, [hasModel]);
-
-  if (!activated && !hasModel) return null;
+  const activated = useLatch(useViewerStore((s) => s.models.size > 0 || s.ifcDataStore !== null));
+  if (!activated) return null;
   return (
     <Suspense fallback={null}>
       <ViewportModelOverlaysActive
@@ -148,6 +138,84 @@ export function ViewportModelOverlaysHost({
         hiddenEntities={hiddenEntities}
         isolatedEntities={isolatedEntities}
         annotationLineVertexCountRef={annotationLineVertexCountRef}
+      />
+    </Suspense>
+  );
+}
+
+export function ViewportModelAssetsHost({
+  rendererRef,
+  isInitialized,
+  pointClouds,
+  geometry,
+  modelIdToIndex,
+  hasMeshes,
+}: {
+  rendererRef: MutableRefObject<Renderer | null>;
+  isInitialized: boolean;
+  pointClouds?: PointCloudAsset[];
+  geometry: unknown;
+  modelIdToIndex?: ReadonlyMap<string, number>;
+  hasMeshes: boolean;
+}) {
+  const hasModels = useViewerStore(
+    (s) => s.models.size > 0 || s.ifcDataStore !== null || s.modelPlacement.placements.size > 0,
+  );
+  const activated = useLatch(hasModels || hasMeshes || (pointClouds?.length ?? 0) > 0);
+  if (!activated) return null;
+  return (
+    <Suspense fallback={null}>
+      <ViewportModelAssetsActive
+        rendererRef={rendererRef}
+        isInitialized={isInitialized}
+        pointClouds={pointClouds}
+        geometry={geometry}
+        modelIdToIndex={modelIdToIndex}
+        hasMeshes={hasMeshes}
+      />
+    </Suspense>
+  );
+}
+
+export function ViewportAppearanceHost({
+  rendererRef,
+  isInitialized,
+}: {
+  rendererRef: MutableRefObject<Renderer | null>;
+  isInitialized: boolean;
+}) {
+  const activated = useLatch(
+    useViewerStore((s) => s.appearanceReferences.size > 0 || s.appearanceSources.size > 0),
+  );
+  if (!activated) return null;
+  return (
+    <Suspense fallback={null}>
+      <ViewportAppearanceActive rendererRef={rendererRef} isInitialized={isInitialized} />
+    </Suspense>
+  );
+}
+
+export function ViewportClashOverlaysHost({
+  rendererRef,
+  isInitialized,
+  gpuRecoveryEpoch,
+}: {
+  rendererRef: RefObject<Renderer | null>;
+  isInitialized: boolean;
+  gpuRecoveryEpoch: number;
+}) {
+  const activated = useLatch(
+    useViewerStore(
+      (s) => s.clashResult !== null || s.clashSolidStatus !== 'none' || s.clashSelectedId !== null,
+    ),
+  );
+  if (!activated) return null;
+  return (
+    <Suspense fallback={null}>
+      <ViewportClashOverlaysActive
+        rendererRef={rendererRef}
+        isInitialized={isInitialized}
+        gpuRecoveryEpoch={gpuRecoveryEpoch}
       />
     </Suspense>
   );

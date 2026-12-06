@@ -4,6 +4,7 @@
 
 /** Canonical welcome/palette blank-model action (#8947, #6232). */
 import { useViewerStore, type ViewerState } from '@/store';
+import { ensureMutationAuthoringRuntime } from '@/store/slices/mutationSlice.entry';
 import { selectHasModelsLoaded } from './model-presence';
 import { getWebGPUStatus } from './useWebGPU';
 import type { useIfcLoader } from './useIfcLoader';
@@ -27,6 +28,7 @@ export async function startBlankModel(loadFile: ReturnType<typeof useIfcLoader>[
   const [{ createBlankIfcFile }, { launchModelCommand }] = await Promise.all([
     import('@/utils/createBlankIfc'),
     import('@/lib/commands/modeling/keys-workspace'),
+    ensureMutationAuthoringRuntime(),
   ]);
   const file = createBlankIfcFile();
   const modelId = crypto.randomUUID();

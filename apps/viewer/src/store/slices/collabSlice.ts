@@ -63,6 +63,7 @@ import {
 import type { PlacementSweepApi } from '@/lib/collab/placement-sweep';
 import type { Annotation } from '@/store/slices/annotationsSlice';
 import { toGlobalIdFromModels } from '../globalId.js';
+import { ensureMutationAuthoringRuntime } from '@/store/slices/mutationSlice.entry';
 import { getEntityCenter } from '@/utils/viewportUtils';
 
 type CollabSessionRuntime = typeof import('@/lib/collab/collab-session-runtime');
@@ -551,6 +552,7 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
       const [rawCollab, loadedRuntime] = await Promise.all([
         import('@ifc-lite/collab'),
         import('@/lib/collab/collab-session-runtime'),
+        ensureMutationAuthoringRuntime(),
       ]);
       collabSessionRuntime = loadedRuntime;
       rt = loadedRuntime;

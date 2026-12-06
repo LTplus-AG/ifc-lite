@@ -7,7 +7,7 @@ import { viewerAliases } from './vite-aliases';
 import { a2uiNodeBuiltins } from './vite-a2ui-node-builtins';
 import { collectPackageVersions } from './vite-package-versions';
 import { bundleAnalysis } from './vite-bundle-analysis';
-import { appearanceWorkflowsChunkGroup, drawingLeavesChunkGroup, drawingSharedChunkGroup, mergedExportChunkGroup, preloadHelperChunkGroup, processedModelRefChunkGroup, quickjsRuntimeChunkGroup, stepExportChunkGroup, tslibChunkGroup, vendorChunk, wasmPrewarmChunkGroup } from './vite-chunks';
+import { appearanceWorkflowsChunkGroup, bootPackageLeavesChunkGroups, drawingLeavesChunkGroup, drawingSharedChunkGroup, mergedExportChunkGroup, preloadHelperChunkGroup, processedModelRefChunkGroup, quickjsRuntimeChunkGroup, stepExportChunkGroup, tslibChunkGroup, vendorChunk, wasmPrewarmChunkGroup } from './vite-chunks';
 import { defineConfig, loadEnv } from 'vite';
 import { retainedEngine } from './vite-plugins/retained-engine';
 import { pureViewerIcons } from './vite-plugins/pure-icons';
@@ -348,6 +348,7 @@ export default defineConfig(({ mode }) => {
             preloadHelperChunkGroup,
             processedModelRefChunkGroup,
             wasmPrewarmChunkGroup,
+            ...bootPackageLeavesChunkGroups,
             drawingSharedChunkGroup,
             drawingLeavesChunkGroup,
             appearanceWorkflowsChunkGroup,

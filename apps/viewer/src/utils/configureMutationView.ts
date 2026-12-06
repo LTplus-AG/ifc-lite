@@ -57,33 +57,15 @@ export function resolveBaseAttributeValue(
   }
 }
 
-/**
- * The store each view's base readers were last pointed at by
- * {@link configureMutationView}. Weak, so it never keeps a view or a store
- * alive. Read by the store-swap rebinding in
- * `store/mutation-view-store-binding.ts` (#5672).
- */
-const baseStoreByView = new WeakMap<MutablePropertyView, IfcDataStore>();
-const inspectionSource = new WeakMap<MutablePropertyView, MutablePropertyView>();
+import {
+  mutationViewBaseStore,
+  mutationViewIdentity,
+  registerMutationViewConfigurator,
+  setMutationViewBaseStore,
+  snapshotMutationViewForInspection,
+} from './mutation-view-hooks.js';
 
-/** The store `view`'s base readers currently read, or `undefined` if it was never configured here. */
-export function mutationViewBaseStore(view: MutablePropertyView): IfcDataStore | undefined {
-  return baseStoreByView.get(view);
-}
-
-/** Preserve source ownership alongside the detached overlay and base readers. */
-export function snapshotMutationViewForInspection(view: MutablePropertyView): MutablePropertyView {
-  const snapshot = view.snapshotForInspection();
-  inspectionSource.set(snapshot, view);
-  const base = baseStoreByView.get(view);
-  if (base) baseStoreByView.set(snapshot, base);
-  return snapshot;
-}
-
-/** Compare operation ownership against the live overlay across held rerenders. */
-export function mutationViewIdentity(view: MutablePropertyView | undefined): MutablePropertyView | undefined {
-  return view && (inspectionSource.get(view) ?? view);
-}
+export { mutationViewBaseStore, mutationViewIdentity, snapshotMutationViewForInspection };
 
 /**
  * Configure a mutation view so its base reads match the viewer's property panel.
@@ -100,7 +82,7 @@ export function configureMutationView(
   mutationView: MutablePropertyView,
   dataStore: IfcDataStore
 ): void {
-  baseStoreByView.set(mutationView, dataStore);
+  setMutationViewBaseStore(mutationView, dataStore);
   if (dataStore.source?.length > 0) {
     mutationView.setOnDemandExtractor((id, current = mutationView, occurrenceId = id) => extractPropertiesOnDemand(dataStore, id, current, occurrenceId));
   }
@@ -119,3 +101,5 @@ export function configureMutationView(
   mutationView.setAttributeExtractor((entityId: number, attrName: string) =>
     resolveBaseAttributeValue(dataStore, entityId, attrName));
 }
+
+registerMutationViewConfigurator(configureMutationView);

@@ -8,11 +8,12 @@
  * until a loaded model actually has pending unexported edits.
  */
 
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense } from 'react';
 import type { ExportSurface } from '@/lib/analytics-export-events';
 import { useChangedModels } from '@/hooks/useUnexportedChanges';
 import { totalChangeCount } from '@/lib/export/model-changes';
 import { lazyChunk } from '@/lib/lazy-chunk';
+import { useLatch } from '@/lib/use-latch';
 
 const ExportChangesButton = lazyChunk(() =>
   import('./ExportChangesButton').then((m) => ({ default: m.ExportChangesButton })),
@@ -25,13 +26,9 @@ export interface ExportChangesButtonHostProps {
 
 export function ExportChangesButtonHost({ surface, className }: ExportChangesButtonHostProps) {
   const totalCount = totalChangeCount(useChangedModels());
-  const [activated, setActivated] = useState(totalCount > 0);
+  const activated = useLatch(totalCount > 0);
 
-  useEffect(() => {
-    if (totalCount > 0) setActivated(true);
-  }, [totalCount]);
-
-  if (!activated && totalCount === 0) return null;
+  if (!activated) return null;
 
   return (
     <Suspense fallback={null}>

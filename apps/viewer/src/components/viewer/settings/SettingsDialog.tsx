@@ -8,12 +8,12 @@
  * `openSettings(section?)` (see `lib/settings/open-settings.ts`).
  */
 
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { Suspense, useEffect, useState, useSyncExternalStore } from 'react';
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
-import { captureUnavailableChunk } from '@/lib/lazy-chunk';
+import { captureUnavailableChunk, lazyChunk } from '@/lib/lazy-chunk';
 import {
   EVENT_OPEN_SETTINGS,
   SETTINGS_SECTIONS,
@@ -49,24 +49,26 @@ export function preloadSettingsSections(): void {
   void loadSections().catch((error: unknown) => captureUnavailableChunk(error));
 }
 
-type SectionsLoad = { sections: Sections } | { error: unknown };
+const LazySettingsSectionBody = lazyChunk(() =>
+  loadSections().then((sections) => ({
+    default: function LoadedSettingsSectionBody({ id }: { id: SettingsSection }) {
+      const Body = sections[id];
+      return <Body />;
+    },
+  })),
+);
 
 function SettingsSectionBody({ id }: { id: SettingsSection }) {
   const { t } = useTranslation();
-  const [load, setLoad] = useState<SectionsLoad | null>(() => loadedSections ? { sections: loadedSections } : null);
-  useEffect(() => {
-    if (load) return;
-    let mounted = true;
-    void loadSections().then(
-      sections => { if (mounted) setLoad({ sections }); },
-      error => { if (mounted) setLoad({ error }); },
-    );
-    return () => { mounted = false; };
-  }, [load]);
-  if (!load) return <output className="text-sm text-muted-foreground">{t('shellChrome.statusBar.loadingFallback')}</output>;
-  if ('error' in load) throw load.error;
-  const Body = load.sections[id];
-  return <Body />;
+  if (loadedSections) {
+    const Body = loadedSections[id];
+    return <Body />;
+  }
+  return (
+    <Suspense fallback={<output className="text-sm text-muted-foreground">{t('shellChrome.statusBar.loadingFallback')}</output>}>
+      <LazySettingsSectionBody id={id} />
+    </Suspense>
+  );
 }
 
 export interface SettingsDialogProps {

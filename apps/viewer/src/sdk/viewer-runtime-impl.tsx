@@ -38,24 +38,23 @@ function recordStorageHint(key: string, active: boolean): void {
   }
 }
 
-export function ViewerRuntimeBoot({
-  onUpdate,
-}: {
-  onUpdate: (handles: ViewerRuntimeHandles | null) => void;
-}): null {
-  const bim = useBimHost();
+export function useExtensionHostLifecycle(
+  bim: BimContext,
+  trackStorageHints: boolean,
+): { service: ExtensionHostService; revision: number } {
   const service = useMemo(() => new ExtensionHostService({ sdk: bim }), [bim]);
   const [revision, setRevision] = useState(0);
 
-  useEffect(() => attachCoordinationExtensions(service), [service]);
-
   useEffect(() => {
+    const detachCoordination = attachCoordinationExtensions(service);
     const syncFlag = () => {
+      if (!trackStorageHints) return;
       void service.listInstalled()
         .then((installed) => recordStorageHint(HAS_INSTALLED_EXTENSIONS_KEY, installed.length > 0))
         .catch((error: unknown) => console.warn('[ViewerRuntimeBoot] Could not inspect installed extensions:', error));
     };
     const syncFlavorFlag = () => {
+      if (!trackStorageHints) return;
       void service.flavors.activeId()
         .then((id) => recordStorageHint(HAS_CUSTOM_FLAVOR_KEY, Boolean(id && id !== DEFAULT_FLAVOR_ID)))
         .catch((error: unknown) => console.warn('[ViewerRuntimeBoot] Could not inspect active flavor:', error));
@@ -64,55 +63,59 @@ export function ViewerRuntimeBoot({
       syncFlag();
       setRevision((n) => n + 1);
     });
-    const unsubscribeFlavors = service.flavors.onChange(syncFlavorFlag);
+    const unsubscribeFlavors = trackStorageHints ? service.flavors.onChange(syncFlavorFlag) : () => {};
     syncFlavorFlag();
-    const unsubscribe = () => {
-      unsubscribeHost();
-      unsubscribeFlavors();
-    };
 
     if (isSafeMode()) {
       console.info('[ExtensionHostProvider] safe mode — skipping init().');
-      return unsubscribe;
+    } else if (isFeatureEnabled('automate.extensions')) {
+      service.init()
+        .then((statuses) => {
+          syncFlag();
+          const failed = statuses.filter((s) => !s.ok);
+          if (failed.length > 0) {
+            const label = failed.length === 1
+              ? `Extension "${failed[0].id}" failed to load.`
+              : `${failed.length} extensions failed to load.`;
+            toast.error(`${label} Open the Extensions panel → Repair queue to retry.`);
+          }
+        })
+        .catch((err) => {
+          console.error('[ExtensionHostProvider] init failed:', err);
+          const message = err instanceof Error ? err.message : String(err);
+          toast.error(
+            `Extension system failed to start: ${message}. Installed extensions ` +
+            `may be unavailable — open the Extensions panel to recover.`,
+          );
+        });
     }
-    if (!isFeatureEnabled('automate.extensions')) {
-      return unsubscribe;
-    }
-    service.init()
-      .then((statuses) => {
-        syncFlag();
-        const failed = statuses.filter((s) => !s.ok);
-        if (failed.length > 0) {
-          const label = failed.length === 1
-            ? `Extension "${failed[0].id}" failed to load.`
-            : `${failed.length} extensions failed to load.`;
-          toast.error(`${label} Open the Extensions panel → Repair queue to retry.`);
-        }
-      })
-      .catch((err) => {
-        console.error('[ExtensionHostProvider] init failed:', err);
-        const message = err instanceof Error ? err.message : String(err);
-        toast.error(
-          `Extension system failed to start: ${message}. Installed extensions ` +
-          `may be unavailable — open the Extensions panel to recover.`,
-        );
-      });
-    return unsubscribe;
-  }, [service]);
 
-  useEffect(() => {
     return () => {
+      unsubscribeHost();
+      unsubscribeFlavors();
+      detachCoordination();
       service.dispose().catch((err) => {
         console.error('[ExtensionHostProvider] dispose failed:', err);
       });
     };
-  }, [service]);
+  }, [service, trackStorageHints]);
+
+  return { service, revision };
+}
+
+export function ViewerRuntimeBoot({
+  onUpdate,
+}: {
+  onUpdate: (handles: ViewerRuntimeHandles | null) => void;
+}): null {
+  const bim = useBimHost();
+  const { service, revision } = useExtensionHostLifecycle(bim, true);
 
   useLayoutEffect(() => {
     onUpdate({ bim, extensions: service, revision });
   }, [bim, service, revision, onUpdate]);
 
-  useEffect(() => () => onUpdate(null), [onUpdate]);
+  useLayoutEffect(() => () => onUpdate(null), [onUpdate]);
 
   return null;
 }

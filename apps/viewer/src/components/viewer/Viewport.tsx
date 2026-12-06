@@ -2,7 +2,6 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { loadedInstancedModelIndices } from '@/lib/visibility/model-hidden-entities.js';
-import { useAppearanceReferences } from './useAppearanceReferences.js';
 import { useAppearanceSourceGeometry } from './useAppearanceSourceGeometry.js';
 import { createPlacedEntityBoundsLookup, placedBoundsExcludingTypes } from '@/lib/model-placement/selection-bounds';
 
@@ -66,13 +65,18 @@ import { useKeyboardControls } from './useKeyboardControls.js';
 import { useSpaceMouseControls } from './useSpaceMouseControls.js';
 import { useAnimationLoop, type SunShadowSettings } from './useAnimationLoop.js';
 import { useGeometryStreaming } from './useGeometryStreaming.js';
-import { useModelAssetsSync } from './useModelAssetsSync.js';
 import { useRenderUpdates } from './useRenderUpdates.js';
 import { selectPickedGlobalId, toggleGlobalIdInSelection } from './viewport-selection.js';
-import { CentrelineOverlayHost, DxfUnderlay3DHost, ViewportModelOverlaysHost } from './ViewportRendererLazyHosts.js';
+import {
+  CentrelineOverlayHost,
+  DxfUnderlay3DHost,
+  ViewportAppearanceHost,
+  ViewportClashOverlaysHost,
+  ViewportModelAssetsHost,
+  ViewportModelOverlaysHost,
+} from './ViewportRendererLazyHosts.js';
 import { subscribeViewportHealth } from './device-loss-report.js';
 import { useAuthoringOverlay } from './useAuthoringOverlay.js';
-import { useClashRendererOverlays } from './useClashRendererOverlays';
 import { useTranslation } from '@/i18n';
 import { createCentreSurfaceZoom } from './zoomSurface.js';
 import type { MeasureCameraState } from './measureCameraState';
@@ -479,7 +483,6 @@ export function Viewport({
   // animation loop reads the latest without re-subscribing.
   const clashHighlightColors = useViewerStore((s) => s.clashHighlightColors);
   const clashHighlightColorsRef = useLatestRef(clashHighlightColors);
-  useClashRendererOverlays(rendererRef, isInitialized, gpuRecoveryEpoch);
   const activeToolRef = useRef<string>(activeTool);
   const activeMeasurementRef = useLatestRef(activeMeasurement);
   const snapEnabledRef = useLatestRef(snapEnabled);
@@ -1308,13 +1311,6 @@ export function Viewport({
     onGeometryReleased,
   });
 
-  useAppearanceReferences(rendererRef, isInitialized);
-
-  useModelAssetsSync({
-    rendererRef, isInitialized, pointClouds, geometry, modelIdToIndex,
-    hasMeshes: (geometry?.length ?? 0) > 0,
-  });
-
   useRenderUpdates({
     rendererRef,
     isInitialized,
@@ -1394,6 +1390,23 @@ export function Viewport({
         hiddenEntities={hiddenEntities}
         isolatedEntities={isolatedEntities}
         annotationLineVertexCountRef={annotationLineVertexCountRef}
+      />
+      <ViewportModelAssetsHost
+        rendererRef={rendererRef}
+        isInitialized={isInitialized}
+        pointClouds={pointClouds}
+        geometry={geometry}
+        modelIdToIndex={modelIdToIndex}
+        hasMeshes={(geometry?.length ?? 0) > 0}
+      />
+      <ViewportAppearanceHost
+        rendererRef={rendererRef}
+        isInitialized={isInitialized}
+      />
+      <ViewportClashOverlaysHost
+        rendererRef={rendererRef}
+        isInitialized={isInitialized}
+        gpuRecoveryEpoch={gpuRecoveryEpoch}
       />
       <DxfUnderlay3DHost
         rendererRef={rendererRef}

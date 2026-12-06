@@ -9,16 +9,18 @@
  * or any entity/model is selected.
  */
 
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense } from 'react';
 import { MousePointer2 } from 'lucide-react';
 import { EmptyState } from '@/components/ui/empty-state';
 import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
 import { useTranslation } from '@/i18n';
 import { lazyChunk } from '@/lib/lazy-chunk';
+import { useLatch } from '@/lib/use-latch';
 import { useViewerStore } from '@/store';
+import { ensureMutationAuthoringRuntime } from '@/store/slices/mutationSlice.entry';
 
 const PropertiesPanel = lazyChunk(() =>
-  import('./PropertiesPanel').then((m) => ({ default: m.PropertiesPanel })),
+  Promise.all([import('./PropertiesPanel'), ensureMutationAuthoringRuntime()]).then(([m]) => ({ default: m.PropertiesPanel })),
 );
 
 function PropertiesEmptyChrome({ multiModel }: { multiModel: boolean }) {
@@ -51,13 +53,9 @@ export function PropertiesPanelHost() {
       s.selectedEntitiesSet.size > 0,
   );
   const needsFullInspector = loading || modelsSize > 0 || hasLegacyDataStore || hasSelection;
-  const [activated, setActivated] = useState(needsFullInspector);
+  const activated = useLatch(needsFullInspector);
 
-  useEffect(() => {
-    if (needsFullInspector) setActivated(true);
-  }, [needsFullInspector]);
-
-  if (!activated && !needsFullInspector) {
+  if (!activated) {
     return <PropertiesEmptyChrome multiModel={false} />;
   }
 

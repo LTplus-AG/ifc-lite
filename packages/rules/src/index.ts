@@ -19,7 +19,14 @@
 
 // ── Filter-rule vocabulary + evaluator ──────────────────────────────────────
 export * from './filter/filter-rules.js';
-export * from './filter/filter-groups.js';
+export { emptyFilterGroup, type FilterGroup } from './filter/empty-filter-group.js';
+export {
+  isFilterGroup,
+  groupsToSelectorText,
+  activeGroupRules,
+  totalRuleCount,
+  parseFilterGroups,
+} from './filter/filter-groups.js';
 export { MODEL_FACTS, type ModelFact } from './filter/filter-model-fact.js';
 export {
   LIST_CONDITION_OPERATORS, LIST_CONDITION_SOURCES,

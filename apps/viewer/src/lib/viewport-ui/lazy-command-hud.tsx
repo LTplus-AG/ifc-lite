@@ -18,3 +18,7 @@ const scene = lazyToolComponent(() => hud().then((m) => m.CommandScene));
 
 export const CommandBar = bar.Component;
 export const CommandScene = scene.Component;
+
+export function loadCommandHud(): Promise<void> {
+  return Promise.all([bar.ready(), scene.ready()]).then(() => undefined);
+}

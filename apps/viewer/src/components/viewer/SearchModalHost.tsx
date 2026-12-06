@@ -10,10 +10,10 @@
  * the first open does not wait for the network.
  */
 
-import { Suspense, useEffect, useLayoutEffect, useState } from 'react';
+import { Suspense, useLayoutEffect } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
+import { useLatch } from '@/lib/use-latch';
 import { registerKeyboardCommand } from '@/lib/commands/dispatcher';
-import { scheduleWhenIdle } from '@/lib/warm-runtime-gate';
 import { useViewerStore } from '@/store';
 
 const loadSearchModal = () => import('./SearchModal').then((m) => ({ default: m.SearchModal }));
@@ -22,8 +22,7 @@ const SearchModal = lazyChunk(loadSearchModal);
 export function SearchModalHost() {
   const open = useViewerStore((s) => s.searchModalOpen);
   // Latched: once mounted the modal keeps its close animation and its own shortcut.
-  const [mounted, setMounted] = useState(open);
-  if (open && !mounted) setMounted(true);
+  const mounted = useLatch(open);
 
   useLayoutEffect(() => {
     if (mounted) return;
@@ -32,13 +31,6 @@ export function SearchModalHost() {
       state.setSearchModalTab('search');
       state.setSearchModalOpen(true);
     }, { allowInTextEntry: true });
-  }, [mounted]);
-
-  useEffect(() => {
-    if (mounted) return;
-    return scheduleWhenIdle(() => {
-      loadSearchModal().catch((error: unknown) => console.warn('Search modal preload failed', error));
-    });
   }, [mounted]);
 
   if (!mounted) return null;

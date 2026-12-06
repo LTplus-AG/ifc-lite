@@ -8,6 +8,7 @@ import { spatialReferenceFromIfc } from '@/lib/geo/ifc-spatial-reference';
 import type { ViewerState } from '@/store';
 import { selectAnchorGeoref } from '@/lib/geo/select-anchor-georef';
 import { makePlacementManifest, parsePlacementManifest, resolvePlacementManifest } from './manifest.js';
+import { registerPlacementFrameKeyResolver } from './frame-key-hook.js';
 import type { ModelPlacement } from './state.js';
 
 /** Only coordinate-defining values belong in a frame identity. Descriptions,
@@ -251,3 +252,5 @@ export function restoreWorkspacePlacements(storage: Pick<Storage, 'getItem'>, st
   const restored = resolvePlacementManifest(manifest, state.models, resolveFrame);
   return new Map([...restored].filter(([id]) => !state.modelPlacement.placements.has(id)));
 }
+
+registerPlacementFrameKeyResolver(placementFrameKey);

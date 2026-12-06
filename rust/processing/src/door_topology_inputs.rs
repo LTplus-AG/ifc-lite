@@ -9,7 +9,10 @@ use ifc_lite_core::{
     AttributeValue, EntityDecoder, IfcType,
 };
 
+use ifc_lite_geometry::math::{aabb::Aabb3, tol::SPATIAL_PROBE_FACE_OFFSET_M};
+
 use super::AuthoredBoundary;
+use crate::mesh_frame::MeshFrame;
 use crate::spatial_topology::ProductKind;
 use crate::ProcessingSink;
 
@@ -196,6 +199,7 @@ impl DoorTopologyInputs {
     pub(crate) fn keep_nearby_separators(
         &mut self,
         router: &ifc_lite_geometry::GeometryRouter,
+        frame: MeshFrame,
         decoder: &mut EntityDecoder<'_>,
     ) {
         if self.spaces.is_empty() {
@@ -206,7 +210,10 @@ impl DoorTopologyInputs {
             self.hosts.get(id).and_then(unique_id).is_some() && !self.recesses.contains(id)
         }).map(|&id| {
             let product = decoder.decode_by_id(id).ok()?;
-            router.topology_door_probe_bounds(&product, decoder)
+            let world = router.topology_extrusion_bounds(&product, decoder)?;
+            let mut bounds = bounds_in_probe_frame(world, frame)?;
+            extend_door_reach(&mut bounds);
+            Some(bounds)
         }).collect();
         let Some(openings) = openings else { return };
         if openings.is_empty() {
@@ -220,6 +227,7 @@ impl DoorTopologyInputs {
         self.separators.retain(|id| {
             self.host_mesh_ids.contains(id) || decoder.decode_by_id(*id).ok()
                 .and_then(|product| router.topology_extrusion_bounds(&product, decoder))
+                .and_then(|world| bounds_in_probe_frame(world, frame))
                 .is_none_or(|wall| openings.iter().any(|opening| opening.overlaps(&wall)))
         });
     }
@@ -230,6 +238,52 @@ impl DoorTopologyInputs {
             // Spatial runs mesh every separator as a product. Door runs need
             // them only for a probe from a door into a room.
             || (!self.doors.is_empty() && !self.spaces.is_empty() && self.separators.contains(&id))
+    }
+}
+
+/// Enclose the world bounds in the frame where the published meshes are
+/// probed. The RTC subtraction can increase the values cast to f32. Site
+/// rotation can add a second cast, including for vertices with mesh origins.
+fn bounds_in_probe_frame(world: Aabb3, frame: MeshFrame) -> Option<Aabb3> {
+    if frame == MeshFrame::RawIfc {
+        return Some(world);
+    }
+    let (x, y, z) = frame.rtc_offset();
+    let anchor = [x, y, z];
+    let lo: [f64; 3] = std::array::from_fn(|axis| world.min[axis] - anchor[axis]);
+    let hi: [f64; 3] = std::array::from_fn(|axis| world.max[axis] - anchor[axis]);
+    let mut bounds = Aabb3::EMPTY;
+    let mut magnitude = 1.0_f64;
+    for x in [lo[0], hi[0]] {
+        for y in [lo[1], hi[1]] {
+            for z in [lo[2], hi[2]] {
+                let point = frame.rotate_into_frame([x, y, z]);
+                if !point.iter().all(|coordinate| coordinate.is_finite()) {
+                    return None;
+                }
+                bounds.extend(point);
+                for coordinate in point.into_iter().chain([x, y, z]) {
+                    magnitude = magnitude.max(coordinate.abs());
+                }
+            }
+        }
+    }
+    // Also covers the f32 cast of a vertex expressed relative to the mesh
+    // origin, which may span the full width of the object.
+    let pad = 8.0 * f64::from(f32::EPSILON) * magnitude;
+    for axis in 0..3 {
+        bounds.min[axis] -= pad;
+        bounds.max[axis] += pad;
+    }
+    bounds.is_well_formed().then_some(bounds)
+}
+
+fn extend_door_reach(bounds: &mut Aabb3) {
+    let pad = (bounds.max[0] - bounds.min[0]).hypot(bounds.max[1] - bounds.min[1])
+        + SPATIAL_PROBE_FACE_OFFSET_M;
+    for axis in 0..2 {
+        bounds.min[axis] -= pad;
+        bounds.max[axis] += pad;
     }
 }
 
@@ -293,11 +347,32 @@ END-ISO-10303-21;";
             ..DoorTopologyInputs::default()
         };
         let router = ifc_lite_geometry::GeometryRouter::new();
-        inputs.keep_nearby_separators(&router, &mut decoder);
+        inputs.keep_nearby_separators(&router, MeshFrame::RawIfc, &mut decoder);
         assert!(inputs.needs_mesh(15), "nearby wall");
         assert!(!inputs.needs_mesh(16), "distant wall with known bounds");
         assert!(inputs.needs_mesh(17), "wall whose bounds could not be read");
         assert!(inputs.needs_mesh(25), "wall whose boolean meshing can change its bounds");
         assert!(inputs.needs_mesh(20), "door host");
     }
+
+    #[test]
+    fn reach_contains_published_positions_in_a_tilted_site_frame_12691() {
+        let frame = MeshFrame::SiteLocal { placement: [
+            1., 0., 0., 0.,
+            0., 0., 1., 0.,
+            0., -1., 0., 0.,
+            900_000., 0., 10., 1.,
+        ] };
+        let opening = Aabb3 { min: [1.04, 0., 10.], max: [1.10, 1., 10.21] };
+        let wall = Aabb3 { min: [1.04, 0., 10.23], max: [1.10, 1., 10.24] };
+        let mut opening = bounds_in_probe_frame(opening, frame).unwrap();
+        let wall = bounds_in_probe_frame(wall, frame).unwrap();
+        // World Z becomes a horizontal probe axis after site rotation.
+        extend_door_reach(&mut opening);
+        assert!(opening.overlaps(&wall));
+        let relative = [f64::from((1.04_f64 - 900_000.0) as f32), 0., 0.23];
+        let rounded = frame.rotate_into_frame(relative).map(|p| f64::from(p as f32));
+        assert!(wall.overlaps(&Aabb3 { min: rounded, max: rounded }));
+    }
+
 }

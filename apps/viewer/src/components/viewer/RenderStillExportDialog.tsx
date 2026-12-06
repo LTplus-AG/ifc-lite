@@ -37,6 +37,7 @@ import type { PhotorealBlocker } from '@/lib/photoreal/photoreal-watch';
 import { getPhotorealSettings, subscribePhotorealSettings } from '@/lib/photoreal/photoreal-settings-store';
 import type { PhotorealExportProgress } from '@/lib/photoreal/photoreal-worker-protocol';
 import { useViewerStore } from '@/store';
+import type { CameraViewpoint } from '@/store/types';
 import { ExportDialogShell, type ExportDialogShellActivity, type ExportDialogShellResult } from './ExportDialogShell';
 
 const PRESETS: readonly PhotorealExportPreset[] = ['viewport', '1080p', '4k', 'custom'];
@@ -46,6 +47,14 @@ interface RenderExportDialogProps { surface: ExportSurface; trigger?: React.Reac
 
 /** Render exports need export and Render mode on, on every UI surface: the menus gate on export.files, the export registry on view.render. */
 const renderExportsEnabled = (): boolean => isFeatureEnabled('export.files') && isFeatureEnabled('view.render');
+
+/**
+ * The video's cameras; null when no view has a camera. Every view plays its step: one before the first camera holds
+ * the opening camera, one after keeps the camera before it.
+ */
+function renderVideoFrames(views: Parameters<typeof presentationPath>[0], fps: number): CameraViewpoint[] | null {
+  return views.some((view) => view.viewpoint) ? presentationPath(views, fps).frames : null;
+}
 
 /** A video of the saved presentation views, each frame traced like a still (#12438). */
 export function RenderVideoExportDialog(props: RenderExportDialogProps) {
@@ -78,13 +87,7 @@ function RenderExportDialog({ surface, trigger, video = false }: RenderExportDia
   const sizeFor = (viewportSize: PhotorealExportSize) => evenFor(photorealExportSize(preset, viewportSize, custom));
   const size = sizeFor(viewport);
   const shown = evenFor(viewport);
-  // Frame count and length; null when no saved view has a camera.
-  const sequence = useMemo(() => {
-    if (!video || !open || !views.some((view) => view.viewpoint)) return null;
-    const { frames } = presentationPath(views, fps);
-    // The file's length: each frame lasts 1/fps.
-    return { views: views.filter((view) => view.viewpoint).length, frames: frames.length, seconds: frames.length / fps };
-  }, [video, open, views, fps]);
+  const frames = useMemo(() => (video && open ? renderVideoFrames(views, fps) : null), [video, open, views, fps]);
   // Known once Render mode has started; the worker reports its device limits.
   const limits = useSyncExternalStore(subscribePhotoreal, photorealExportLimits, photorealExportLimits) ?? PHOTOREAL_UNKNOWN_LIMITS;
   const problem = photorealExportSizeProblem(size, limits);
@@ -108,9 +111,9 @@ function RenderExportDialog({ surface, trigger, video = false }: RenderExportDia
         if (refused) return { success: false, message: t(`geometryExport.renderVideo.refused.${refused}`) };
         const latestViews = useViewerStore.getState().basketViews;
         // Views may have changed since the dialog rendered.
-        if (!latestViews.some((view) => view.viewpoint)) return { success: false, message: t('geometryExport.renderVideo.noViews') };
-        const { frames } = presentationPath(latestViews, fps);
-        blob = await exportPhotorealVideo(current, frames, { fps }, setProgress, controller.signal);
+        const played = renderVideoFrames(latestViews, fps);
+        if (!played) return { success: false, message: t('geometryExport.renderVideo.noViews') };
+        blob = await exportPhotorealVideo(current, played, { fps }, setProgress, controller.signal);
       } else {
         blob = await exportPhotorealStill(current, alpha, setProgress, controller.signal);
       }
@@ -164,7 +167,7 @@ function RenderExportDialog({ surface, trigger, video = false }: RenderExportDia
     successTitle={t('geometryExport.kmz.successTitle')}
     errorTitle={t('geometryExport.kmz.errorTitle')}
     filenamePreview={filename}
-    exportDisabled={!available || !!problem || (video && !sequence)}
+    exportDisabled={!available || !!problem || (video && !frames)}
     onExport={handleExport}
     closeOnSuccess
     onOpenStateChange={setOpen}
@@ -201,8 +204,8 @@ function RenderExportDialog({ surface, trigger, video = false }: RenderExportDia
           </SelectItem>)}</SelectContent>
         </Select>
       </div>
-      <p className="text-sm text-muted-foreground">{sequence
-        ? t('geometryExport.renderVideo.sequence', { views: String(sequence.views), frames: String(sequence.frames), seconds: sequence.seconds.toFixed(1) })
+      <p className="text-sm text-muted-foreground">{frames
+        ? t('geometryExport.renderVideo.sequence', { views: String(views.length), frames: String(frames.length), seconds: (frames.length / fps).toFixed(1) })
         : t('geometryExport.renderVideo.noViews')}</p>
     </> : <Checkbox checked={alpha} disabled={sky || isExporting} onCheckedChange={setAlpha}
       label={t('geometryExport.renderStill.alpha')} description={sky ? t('geometryExport.renderStill.alphaSky') : undefined} />}

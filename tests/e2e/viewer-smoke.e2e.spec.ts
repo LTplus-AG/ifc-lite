@@ -15,7 +15,7 @@
  * registers at `globalThis.__ifc_lite_viewer_store__` (store/index.ts).
  */
 
-import { test, expect, Page } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { existsSync } from 'fs';
 import { join } from 'path';
 import { ViewerBenchmarkPage } from '../benchmark/viewer-benchmark-page';
@@ -97,6 +97,30 @@ async function waitForMeshCount(viewer: ViewerBenchmarkPage, page: Page, timeout
 
 test.describe('Viewer functional smoke (AC20-FZK-Haus)', () => {
   test.skip(!existsSync(join(process.cwd(), FIXTURE)), `${FIXTURE} missing — run \`pnpm fixtures\``);
+
+  test('a cold model URL renders geometry without a file picker', async ({ page }, testInfo) => {
+    const path = '/AC20-FZK-Haus.ifc';
+    await page.route(`**${path}`, (route) => route.fulfill({ path: FIXTURE, contentType: 'application/x-step' }));
+    const pageErrors: Error[] = [];
+    page.on('pageerror', (error) => pageErrors.push(error));
+    await page.goto(`/?model=${encodeURIComponent(path)}`, { waitUntil: 'commit' });
+    if (GPU_STRICT) {
+      const firstDraw = await page.waitForFunction(() => {
+        const host = globalThis as typeof globalThis & {
+          __ifc_lite_render_frame__?: () => { drawCalls: number; timestamp: number } | null;
+        };
+        const frame = host.__ifc_lite_render_frame__?.();
+        return frame && frame.drawCalls > 0 ? frame.timestamp : null;
+      });
+      await testInfo.attach('cold model URL timings', {
+        contentType: 'application/json',
+        body: JSON.stringify({ navigationToFirstDrawMs: await firstDraw.jsonValue() }),
+      });
+    }
+    await expect(page.getByRole('heading', { name: 'AC20-FZK-Haus.ifc', exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(page.locator('canvas').first()).toBeVisible();
+    expect(pageErrors).toEqual([]);
+  });
 
   // One page/load shared by the steps below: the load is the expensive
   // part; the functional checks build on each other deliberately.

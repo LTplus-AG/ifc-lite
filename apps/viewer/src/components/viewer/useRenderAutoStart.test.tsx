@@ -10,7 +10,7 @@ import { useViewerStore } from '@/store';
 import { cleanup, render } from '@/test/render.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
 import {
-  __resetPhotorealStartForTests, notePhotorealPanelOpening, photorealPanelOpening, photorealRequested, requestPhotorealStart, stopPhotorealLazily,
+  __resetPhotorealStartForTests, notePhotorealPanelOpening, publishPhotorealStatus, photorealPanelOpening, photorealRequested, requestPhotorealStart, stopPhotorealLazily,
 } from '@/lib/photoreal/photoreal-state';
 import { useRenderAutoStart } from './useRenderAutoStart.js';
 
@@ -97,6 +97,44 @@ describe('Render panel automatic start (#12386)', () => {
     });
     render(<Probe available />);
     assert.equal(photorealRequested(), true);
+  });
+
+  it('a panel re-docked while its start still loads takes the try over, so an empty reply still retries later', async () => {
+    useViewerStore.setState({ ...fixtureModels(fixtureModel('m1')), hiddenEntities: new Set<number>() });
+    const replies: ((outcome: 'empty') => void)[] = [];
+    // Like the host: it reads as rendering while the session loads, before it knows the scene is empty.
+    const slowEmptyStart = () => {
+      publishPhotorealStatus(true, true);
+      return new Promise<'empty'>((resolve) => { replies.push(resolve); });
+    };
+    function Panel() {
+      useRenderAutoStart(true, slowEmptyStart);
+      return null;
+    }
+    // Moving Render between pane slots remounts its panel, as a StrictMode replay does.
+    const dock: { move?: () => void } = {};
+    function Pane() {
+      const [slot, setSlot] = useState('main');
+      dock.move = () => setSlot('secondary');
+      return <Panel key={slot} />;
+    }
+    const flush = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    render(<Pane />);
+    act(() => { dock.move?.(); });
+    assert.equal(replies.length, 1, 'one start across the re-dock');
+    await act(async () => {
+      publishPhotorealStatus(true, false);
+      replies[0]('empty');
+    });
+    await flush();
+    act(() => { useViewerStore.setState({ hiddenEntities: new Set([1]) }); });
+    await flush();
+    assert.equal(replies.length, 2, 'the re-docked panel retried on the visibility change');
+    await act(async () => {
+      publishPhotorealStatus(true, false);
+      replies[1]('empty');
+    });
+    await flush();
   });
 
   describe('after an empty start, through the panel button (component level)', () => {

@@ -4,7 +4,16 @@
 
 import { useEffect, useReducer, useState, useSyncExternalStore } from 'react';
 import { useViewerStore } from '@/store';
-import { holdPhotoreal, photorealActive, photorealRequested, requestPhotorealStart, subscribePhotoreal } from '@/lib/photoreal/photoreal-state';
+import {
+  holdPhotoreal, photorealActive, photorealRequested, requestPhotorealStart, subscribePhotoreal, type PhotorealStartOutcome,
+} from '@/lib/photoreal/photoreal-state';
+
+/**
+ * The automatic start still on its way, shared across panel mounts: a
+ * StrictMode replay or a re-docked panel takes it over instead of reading
+ * its "rendering" status as a settled start and missing an 'empty' reply.
+ */
+let pendingAutoStart: Promise<PhotorealStartOutcome> | null = null;
 
 /**
  * Render traces while its panel is shown (#12386).
@@ -48,7 +57,8 @@ export function useRenderAutoStart(
   useEffect(() => {
     const release = holdPhotoreal();
     return () => {
-      // StrictMode remounts in place with this record.
+      // StrictMode remounts in place with this record; a try still on its
+      // way is taken over again through pendingAutoStart.
       record.token++;
       record.done = false;
       record.scene = null;
@@ -58,25 +68,34 @@ export function useRenderAutoStart(
   }, [record]);
 
   useEffect(() => {
+    const scene = [
+      models, geometry, hidden, isolated, visibilityRevision, typeVisibility, classFilter, hostHiddenTypes, structuralView, typeViewMode,
+    ] as const;
+    // Follow one try's outcome: 'empty' waits for the scene to change, anything else settles.
+    const follow = (attempt: Promise<PhotorealStartOutcome>) => {
+      record.scene = scene;
+      const token = ++record.token;
+      record.trying = true;
+      void attempt.then((outcome) => {
+        if (token !== record.token) return;
+        record.trying = false;
+        if (outcome === 'empty') bump();
+        else record.done = true;
+      });
+    };
+    if (!record.done && !record.trying && pendingAutoStart) follow(pendingAutoStart);
     // Rendering while shown, whoever started it, settles this panel's start:
     // after a Stop, a visibility change must not start it again. Its own try
     // reads active while it loads, before it knows the scene is empty; that
     // try settles through its outcome instead.
     if (active && !record.trying) record.done = true;
     if (record.done || !available || models.size === 0 || photorealRequested()) return;
-    const scene = [
-      models, geometry, hidden, isolated, visibilityRevision, typeVisibility, classFilter, hostHiddenTypes, structuralView, typeViewMode,
-    ] as const;
     if (record.scene?.every((value, i) => value === scene[i])) return;
-    record.scene = scene;
-    const token = ++record.token;
-    record.trying = true;
-    void startRequest({ quietWhenEmpty: true }).then((outcome) => {
-      if (token !== record.token) return;
-      record.trying = false;
-      if (outcome === 'empty') bump();
-      else record.done = true;
-    });
+    const attempt = startRequest({ quietWhenEmpty: true });
+    pendingAutoStart = attempt;
+    // Registered before follow's handler, so a retry it triggers sees no pending try.
+    void attempt.finally(() => { if (pendingAutoStart === attempt) pendingAutoStart = null; });
+    follow(attempt);
   }, [
     record, startRequest, active, available, models, geometry, hidden, isolated,
     visibilityRevision, typeVisibility, classFilter, hostHiddenTypes, structuralView, typeViewMode, retry,

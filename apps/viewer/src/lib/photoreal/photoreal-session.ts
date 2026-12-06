@@ -219,6 +219,10 @@ export class PhotorealSession {
         this.stats.status = 'preparing';
         this.presentedKey = '';
         this.hideOverlay();
+      } else if (this.stats.status === 'finished') {
+        // The old image stays up, but the new view has no finished image yet;
+        // the worker reports its real status next.
+        this.stats.status = 'previewing';
       }
     } else if (this.presentedKey === key) {
       this.showOverlay();

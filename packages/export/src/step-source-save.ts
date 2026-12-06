@@ -28,7 +28,7 @@ export function trySourceSave(
     || options.normalizeMapGeometry || options.normalizeMapUnitsToMetres || options.normalizeVerticalDatumToEgm2008
     || options.description !== undefined || options.author !== undefined || options.organization !== undefined
     || options.authorization !== undefined || options.originatingSystem !== undefined
-    || options.application !== undefined || options.filename !== undefined || options.timeStamp !== undefined) {
+    || options.application !== undefined || options.filename !== undefined) {
     return undefined;
   }
   const applyMutations = options.applyMutations !== false;
@@ -45,8 +45,9 @@ export function trySourceSave(
   // A returned buffer belongs to the caller. In the resident case slice()
   // is a source view, so copy it before returning a writable byte array.
   const hasEdits = applied !== null && applied.hasPendingChanges?.() !== false;
+  if (!hasEdits && options.timeStamp !== undefined) return undefined;
   const content = hasEdits
-    ? patchSourceProperty(store, source, applied)
+    ? patchSourceProperty(store, source, applied, options.timeStamp)
     : source.isResident ? new Uint8Array(source.slice(0, source.byteLength)) : source.slice(0, source.byteLength);
   if (!content) return undefined;
   return {

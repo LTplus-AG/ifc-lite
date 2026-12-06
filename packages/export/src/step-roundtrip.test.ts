@@ -288,7 +288,7 @@ describe('whole-source STEP saves', () => {
     ].join('\r\n');
   }
 
-  async function edit(input: string, atomic = false) {
+  async function edit(input: string, atomic = false, timeStamp?: string) {
     const store = await new IfcParser().parseColumnar(toArrayBuffer(Buffer.from(input)), { deferPropertyAtomIndex: true });
     const view = new MutablePropertyView(null, 'source-save');
     view.setOnDemandExtractor((id) => extractPropertiesOnDemand(store, id));
@@ -300,15 +300,23 @@ describe('whole-source STEP saves', () => {
     } else {
       view.setProperty(20, 'Pset_Test', 'Label', 'After', PropertyValueType.Label);
     }
-    return new StepExporter(store, view).export({ schema: 'IFC4', preserveSource: true });
+    return new StepExporter(store, view).export({ schema: 'IFC4', preserveSource: true, timeStamp });
   }
 
-  it('replaces only NominalValue bytes and retains the property id, CRLF, BOM and record order', async () => {
+  it('replaces only FILE_NAME timestamp and NominalValue bytes, retaining id, CRLF, BOM and record order', async () => {
     const original = source('#20');
     const result = await edit(original);
-    expect(Buffer.from(result.content).toString('utf8')).toBe(original.replace("'Before'", "'After'"));
+    const output = Buffer.from(result.content).toString('utf8');
+    const stamped = output.match(/FILE_NAME\('source\.ifc','(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})',/)?.[1];
+    expect(stamped).toBeDefined();
+    expect(stamped).not.toBe('2026-12-01T00:00:00');
+    expect(output).toBe(original.replace('2026-12-01T00:00:00', stamped!).replace("'Before'", "'After'"));
     expect(result.stats.newEntityCount).toBe(0);
     expect(result.stats.modifiedEntityCount).toBe(1);
+    const pinned = await edit(original, false, '2027-01-02T03:04:05');
+    expect(Buffer.from(pinned.content).toString('utf8')).toBe(
+      original.replace('2026-12-01T00:00:00', '2027-01-02T03:04:05').replace("'Before'", "'After'"),
+    );
   });
 
   it('delivers a type-only write alongside a value edit in the first atomic transaction', async () => {
@@ -338,8 +346,10 @@ describe('whole-source STEP saves', () => {
     const view = new MutablePropertyView(null, 'source-save-bool');
     view.setOnDemandExtractor((id) => extractPropertiesOnDemand(store, id));
     view.setProperty(20, 'Pset_Test', 'Label', false, PropertyValueType.Boolean);
-    const result = new StepExporter(store, view).export({ schema: 'IFC4', preserveSource: true });
-    expect(Buffer.from(result.content).toString('utf8')).toBe(original.replace('.T.', '.F.'));
+    const result = new StepExporter(store, view).export({ schema: 'IFC4', preserveSource: true, timeStamp: '2027-01-02T03:04:05' });
+    expect(Buffer.from(result.content).toString('utf8')).toBe(
+      original.replace('2026-12-01T00:00:00', '2027-01-02T03:04:05').replace('.T.', '.F.'),
+    );
     expect(result.stats.newEntityCount).toBe(0);
     expect(result.stats.modifiedEntityCount).toBe(1);
   });

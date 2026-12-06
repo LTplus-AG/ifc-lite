@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-import { RelationshipType } from '@ifc-lite/data';
+import { escapeStepString, RelationshipType } from '@ifc-lite/data';
 import { decodeIfcString, stepStringLiteralEnd } from '@ifc-lite/encoding';
 import type { IfcDataStore, IfcSourceBytes } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
@@ -8,7 +8,7 @@ import { serializeNominalValue } from './declared-property-type.js';
 import { getCompleteEntityIndex } from './entity-iteration.js';
 import { createSourceRefReader } from './source-ref-bounds.js';
 import { readStepSlots } from './step-argument-parser.js';
-import { withoutComments } from './step-comment-skip.js';
+import { skipStepComment, withoutComments } from './step-comment-skip.js';
 
 interface PropertyPatch {
   offset: number;
@@ -49,9 +49,15 @@ function privateSourceRecords(bytes: Uint8Array, setId: number, propertyId: numb
 }
 
 /** A single live SET of an existing private IfcPropertySingleValue can keep
- * its property, set and relationship identities. Other edits use the common
+ * its property, set and relationship identities, updating only FILE_NAME's
+ * timestamp and the property's NominalValue. Other edits use the common
  * exporter, including copy-on-write for any shared set or member. */
-export function patchSourceProperty(store: IfcDataStore, source: IfcSourceBytes, view: MutablePropertyView): Uint8Array | undefined {
+export function patchSourceProperty(
+  store: IfcDataStore,
+  source: IfcSourceBytes,
+  view: MutablePropertyView,
+  timeStamp?: string,
+): Uint8Array | undefined {
   // The display-oriented effective diff can hide a second mutation whose
   // value string stayed the same while its IFC type changed. Check the
   // stored overlay groups before using the diff to locate the property.
@@ -111,12 +117,104 @@ export function patchSourceProperty(store: IfcDataStore, source: IfcSourceBytes,
   if (!patch) return undefined;
   return source.withMaterialized((original) => {
     if (!privateSourceRecords(original, edge.target, id)) return undefined;
-    const content = new Uint8Array(original.length - patch.length + patch.bytes.length);
-    content.set(original.subarray(0, patch.offset));
-    content.set(patch.bytes, patch.offset);
-    content.set(original.subarray(patch.offset + patch.length), patch.offset + patch.bytes.length);
+    const tsPatch = headerTimestampPatch(original, timeStamp);
+    if (!tsPatch || tsPatch.offset + tsPatch.length > patch.offset) return undefined;
+    const content = new Uint8Array(
+      original.length - tsPatch.length + tsPatch.bytes.length - patch.length + patch.bytes.length,
+    );
+    let dst = 0;
+    content.set(original.subarray(0, tsPatch.offset), dst);
+    dst += tsPatch.offset;
+    content.set(tsPatch.bytes, dst);
+    dst += tsPatch.bytes.length;
+    const middle = original.subarray(tsPatch.offset + tsPatch.length, patch.offset);
+    content.set(middle, dst);
+    dst += middle.length;
+    content.set(patch.bytes, dst);
+    dst += patch.bytes.length;
+    content.set(original.subarray(patch.offset + patch.length), dst);
     return content;
   });
+}
+
+function headerTimestampPatch(original: Uint8Array, timeStamp?: string): PropertyPatch | undefined {
+  const startByte = original[0] === 0xef && original[1] === 0xbb && original[2] === 0xbf ? 3 : 0;
+  const text = new TextDecoder('utf-8', { fatal: false }).decode(
+    original.subarray(startByte, Math.min(original.length, startByte + 65_536)),
+  );
+  const statements: Array<[number, number]> = [];
+  let cursor = 0;
+  while (cursor < text.length) {
+    while (cursor < text.length) {
+      if (/\s/.test(text[cursor])) { cursor++; continue; }
+      if (text[cursor] === '/' && text[cursor + 1] === '*') {
+        const next = skipStepComment(text, cursor);
+        if (next <= cursor) return undefined;
+        cursor = next;
+        continue;
+      }
+      break;
+    }
+    const stmtStart = cursor;
+    let stmtEnd = -1;
+    while (cursor < text.length) {
+      const ch = text[cursor];
+      if (ch === '/' && text[cursor + 1] === '*') {
+        const next = skipStepComment(text, cursor);
+        if (next <= cursor) return undefined;
+        cursor = next;
+      } else if (ch === "'") {
+        const next = stepStringLiteralEnd(text, cursor);
+        if (next < 0) return undefined;
+        cursor = next;
+      } else if (ch === ';') {
+        stmtEnd = ++cursor;
+        break;
+      } else {
+        cursor++;
+      }
+    }
+    if (stmtEnd < 0) return undefined;
+    statements.push([stmtStart, stmtEnd]);
+    if (statements.length >= 3 && withoutComments(text.slice(stmtStart, stmtEnd)).toUpperCase() === 'ENDSEC;') break;
+  }
+  if (statements.length < 4) return undefined;
+  if (withoutComments(text.slice(statements[0][0], statements[0][1])).toUpperCase() !== 'ISO-10303-21;') return undefined;
+  if (withoutComments(text.slice(statements[1][0], statements[1][1])).toUpperCase() !== 'HEADER;') return undefined;
+  const last = statements[statements.length - 1];
+  if (withoutComments(text.slice(last[0], last[1])).toUpperCase() !== 'ENDSEC;') return undefined;
+
+  let fileName: { start: number; record: NonNullable<ReturnType<typeof readStepSlots>> } | undefined;
+  for (const [stmtStart, stmtEnd] of statements.slice(2, -1)) {
+    const stmt = text.slice(stmtStart, stmtEnd);
+    const record = readStepSlots(`#1=${stmt}`);
+    if (record?.type !== 'FILE_NAME') continue;
+    if (fileName || record.slots.length !== 7) return undefined;
+    fileName = { start: stmtStart, record };
+  }
+  if (!fileName) return undefined;
+  const slot1 = fileName.record.slots[1];
+  const open = slot1.indexOf("'");
+  if (open < 0 || withoutComments(slot1.slice(0, open)) !== '') return undefined;
+  const endQuote = stepStringLiteralEnd(slot1, open);
+  if (endQuote < 0 || withoutComments(slot1.slice(endQuote)) !== '') return undefined;
+
+  const encoder = new TextEncoder();
+  const beforeTs = text.slice(0, fileName.start) + fileName.record.prefix.slice(3)
+    + fileName.record.slots[0] + ',' + slot1.slice(0, open);
+  const beforeBytes = encoder.encode(beforeTs);
+  const oldTsBytes = encoder.encode(slot1.slice(open, endQuote));
+  const tsOffset = startByte + beforeBytes.length;
+  if (tsOffset + oldTsBytes.length > original.length) return undefined;
+  for (let i = 0; i < beforeBytes.length; i++) if (original[startByte + i] !== beforeBytes[i]) return undefined;
+  for (let i = 0; i < oldTsBytes.length; i++) if (original[tsOffset + i] !== oldTsBytes[i]) return undefined;
+
+  const stamp = timeStamp ?? new Date().toISOString().replace(/\.\d{3}Z$/, '');
+  return {
+    offset: tsOffset,
+    length: oldTsBytes.length,
+    bytes: encoder.encode(`'${escapeStepString(stamp)}'`),
+  };
 }
 
 function propertyPatch(

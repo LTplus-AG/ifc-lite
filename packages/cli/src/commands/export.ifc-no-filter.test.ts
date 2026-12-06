@@ -60,6 +60,17 @@ describe('export --format ifc with no filter exports the whole model', () => {
     expect(Buffer.compare(readFileSync(out), input)).toBe(0);
   }, 60_000);
 
+  it('exports all entities through the schema-conversion path when unfiltered (#4044)', async () => {
+    const inputCount = countStepEntities(readFileSync(SAMPLE_IFC, 'utf-8'));
+    const out = outFile('m-ifc4x3.ifc');
+
+    await exportCommand([SAMPLE_IFC, '--format', 'ifc', '--schema', 'IFC4X3', '--out', out]);
+
+    const outputText = readFileSync(out, 'utf-8');
+    expect(countStepEntities(outputText)).toBe(inputCount);
+    expect(outputText).toContain("IFCPROJECT('0KhR8hr7H8eewFRKm6V1bJ'");
+  }, 60_000);
+
   it('still narrows correctly when a real filter is given (control)', async () => {
     const inputCount = countStepEntities(readFileSync(SAMPLE_IFC, 'utf-8'));
     const out = outFile('m.ifc');

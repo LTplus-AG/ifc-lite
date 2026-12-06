@@ -113,6 +113,9 @@ ${sharedProps}
 #301=IFCPROPERTYSET('0GAAAAAAAAAAAAAAAAAAAA',$,'Pset_Private',$,(#300));
 #302=IFCRELDEFINESBYPROPERTIES('0HAAAAAAAAAAAAAAAAAAAA',$,$,$,(#1),#301);`);
   assert.equal(chooseProperty(indexStep(byteView(laterPrivate)))?.propId, 300);
+  // Raw #N mentions inside strings/comments match patchSourceProperty's conservative privacy scan.
+  const stringMention = indexStep(byteView(Buffer.from(before.toString().replace("'before'", "'see #3'"))));
+  assert.equal(chooseProperty(stringMention), undefined);
 });
 
 test('semantic DATA equivalence reports header metadata and byte changes independently', () => {

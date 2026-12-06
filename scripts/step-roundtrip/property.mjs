@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-import { byteView, indexStep, recordReferences, recordTokens, StepReadError } from './records.mjs';
+import { byteView, indexStep, recordTokens, StepReadError } from './records.mjs';
 
 export const EDIT_VALUE = '__ifc_lite_roundtrip_probe__';
 
@@ -61,11 +61,11 @@ export function chooseProperties(model) {
     }
   }
   if (refCounts.size === 0) return [];
-  for (const span of model.records.values()) {
-    const line = model.text.slice(span.body, span.end);
-    for (const id of recordReferences(line)) {
-      if (refCounts.has(id)) refCounts.set(id, refCounts.get(id) + 1);
-    }
+  // Match step-source-property.ts's conservative raw #N occurrence scan so
+  // string/comment mentions of an id do not produce false probe failures.
+  for (const match of model.text.matchAll(/#([0-9]+)/g)) {
+    const id = Number(match[1]);
+    if (refCounts.has(id)) refCounts.set(id, refCounts.get(id) + 1);
   }
 
   const candidates = new Map();
@@ -76,7 +76,7 @@ export function chooseProperties(model) {
     const hostId = related?.length === 3 ? ref(related[1]) : undefined;
     const setId = ref(definition?.[0]);
     const set = model.records.get(setId);
-    if (!hostId || !set || definition.length !== 1 || refCounts.get(setId) !== 1) continue;
+    if (!hostId || !set || definition.length !== 1 || refCounts.get(setId) !== 2) continue;
     const setTokens = recordTokens(model, set);
     if (setTokens[0] !== 'IFCPROPERTYSET') continue;
     const [, , setName, , properties] = slots(setTokens);
@@ -84,7 +84,7 @@ export function chooseProperties(model) {
     if (!psetName || !properties) continue;
     const setKey = `${hostId}:${psetName}`;
     for (const propId of properties.map(ref).filter((value) => value !== undefined)) {
-      if (candidates.has(propId) || refCounts.get(propId) !== 1) continue;
+      if (candidates.has(propId) || refCounts.get(propId) !== 2) continue;
       if ((perSet.get(setKey) ?? 0) >= 2) break;
       const prop = model.records.get(propId);
       if (!prop) continue;

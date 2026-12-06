@@ -112,4 +112,53 @@ describe('a type\'s predefined property set in the panel (#12375)', () => {
     // Compare a count, never an element: a failing assert.equal on a DOM node exhausts the heap.
     assert.equal(container.querySelectorAll('svg.lucide-lock').length, 1, 'one lock, on the lining set only');
   });
+
+  it('selecting an IFC2X3 IfcDoorStyle or IfcWindowStyle without a mutation view lists its lining set read-only', async () => {
+    const ifc2x3 = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('m','2026',(''),(''),'','','');
+FILE_SCHEMA(('IFC2X3'));
+ENDSEC;
+DATA;
+#1= IFCPROJECT('${guid('PROJ')}',$,'Proj',$,$,$,$,(#20),#30);
+#20= IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#21,$);
+#21= IFCAXIS2PLACEMENT3D(#22,$,$);
+#22= IFCCARTESIANPOINT((0.,0.,0.));
+#30= IFCUNITASSIGNMENT((#31));
+#31= IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#91= IFCDOORLININGPROPERTIES('${guid('DLIN')}',$,'Door Lining',$,0.1,0.05,$,$,$,$,$,$,$,$,$,$);
+#90= IFCDOORSTYLE('${guid('DSTY')}',$,'DS',$,$,(#91),$,$,.SINGLE_SWING_LEFT.,.WOOD.,.T.,.F.);
+#96= IFCWINDOWLININGPROPERTIES('${guid('WLIN')}',$,'Window Lining',$,0.08,0.04,$,$,$,$,$,$,$,$,$,$);
+#95= IFCWINDOWSTYLE('${guid('WSTY')}',$,'WS',$,$,(#96),$,$,.WOOD.,.SINGLE_PANEL.,.T.,.F.);
+ENDSEC;
+END-ISO-10303-21;
+`;
+    const store = await parseStep(ifc2x3);
+    for (const [id, expectedRow] of [[90, ':Door Lining:LiningDepth'], [95, ':Window Lining:LiningDepth']] as const) {
+      cleanup();
+      useViewerStore.setState({
+        models: new Map() as never,
+        activeModelId: null,
+        ifcDataStore: store,
+        selectedEntity: { modelId: 'legacy', expressId: id },
+        selectedEntityId: id,
+        selectedEntityIds: new Set<number>(),
+        propertiesActiveTab: 'properties',
+        editEnabled: true,
+        collabRole: null,
+        mutationViews: new Map(),
+      });
+      const container = render(<PropertiesPanel />);
+      await advance(0);
+      await settle();
+      assert.equal(useViewerStore.getState().mutationViews.size, 0, 'premise: no mutation view');
+      assert.equal(
+        panelRows(container).some((row) => row.includes(expectedRow)),
+        true,
+        `expected ${expectedRow} in ${panelRows(container).join(', ')}`,
+      );
+      assert.equal(container.querySelectorAll('svg.lucide-lock').length, 1, 'predefined lining set carries lock');
+    }
+  });
 });

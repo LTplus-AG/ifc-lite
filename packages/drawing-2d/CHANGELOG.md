@@ -1,5 +1,40 @@
 # @ifc-lite/drawing-2d
 
+## 6.0.0
+
+### Major Changes
+
+- [#12642](https://github.com/LTplus-AG/ifc-lite/pull/12642) [`7907707`](https://github.com/LTplus-AG/ifc-lite/commit/7907707561836392277b05be4853c9fb63f1adbb) Thanks [@louistrue](https://github.com/louistrue)! - Door and window plan symbols follow the stated IFC4.3 operation and partitioning ([#12632](https://github.com/LTplus-AG/ifc-lite/issues/12632), [#12633](https://github.com/LTplus-AG/ifc-lite/issues/12633), [#12634](https://github.com/LTplus-AG/ifc-lite/issues/12634)).
+  
+  - `SLIDING_TO_LEFT` / `SLIDING_TO_RIGHT` draw an arrow with a head beside the leaf, pointing to local -X or +X; `DOUBLE_DOOR_SLIDING` draws one per leaf, pointing away from the centre. The arrow used to lie on the leaf line with no head.
+  - `FOLDING_TO_LEFT` / `FOLDING_TO_RIGHT` draw one connected zigzag of four equal panels, folded against the jamb they fold to. The segments used to be disconnected.
+  - Breaking: with `openingSymbols: true`, `generateFloorPlan` no longer draws a `SINGLE_SWING_LEFT` symbol for a door whose operation is `NOTDEFINED`, `$` or not stated. The door keeps its cut body. Pass `operationType` in `openings` to get a symbol.
+  - `TRIPLE_PANEL_LEFT` / `TRIPLE_PANEL_RIGHT` windows draw the vertical divider at the centre, as `TRIPLE_PANEL_TOP` / `TRIPLE_PANEL_BOTTOM` already did.
+
+- [#12733](https://github.com/LTplus-AG/ifc-lite/pull/12733) [`5fa3a12`](https://github.com/LTplus-AG/ifc-lite/commit/5fa3a12262f5d0ef15a6de5465d7bdce3ad1e7f0) Thanks [@louistrue](https://github.com/louistrue)! - DXF text keeps a typed `%%` literal and stays within the R12 string limit ([#12704](https://github.com/LTplus-AG/ifc-lite/issues/12704)).
+  
+  - Breaking: `DxfWriter.addText` and `exportToDXF` write every `%` in a run of two or more as `%%%`, so the same input gives different DXF. Text that relied on `%%c`, `%%d` or `%%p` to draw Ø, ° or ± now shows the codes; write the symbols themselves.
+  - Breaking: `decodeDxfText` and `parseDxf` decode TEXT `%%%` to `%`. MTEXT keeps `%%%` as typed, since Autodesk documents it as a TEXT-only code.
+  - TEXT over the R12 limit of 255 bytes, counted after escaping and encoding, loses its surrounding whitespace, is cut between whole characters and codes if still too long, and is written without its Fit span. A cut logs one warning per document.
+
+### Minor Changes
+
+- [#12703](https://github.com/LTplus-AG/ifc-lite/pull/12703) [`ef1d480`](https://github.com/LTplus-AG/ifc-lite/commit/ef1d4803cd54ab3fc7fb7d60aba66fb59a696cc9) Thanks [@louistrue](https://github.com/louistrue)! - The drawing panel's DXF export now writes the markups its SVG export draws: polygon areas (outline and area label) on `MARKUP-AREA`, text boxes (border and lines) on `MARKUP-TEXT`, and revision clouds (scalloped border and label) on `MARKUP-CLOUD`. Text heights match the SVG at the drawing scale, and the points go through the same transform as the cut. The DXF export no longer warns that these markups are left out. Box backgrounds and area tints are not written, and the area outline uses the standard DASHED linetype rather than the SVG's paper-sized dashes.
+  
+  `exportToDXF` gains `DXFText.color` and `DXFPolylineLayer.colors` for per-entity colours, and `DXFPolylineLayer.dashed`. The new `dxfPaperAxes(plane, coordinateTransform)` gives paper right and down in drawing space, and the output scale along each, for laying out paper-relative content in a DXF.
+
+- [#12732](https://github.com/LTplus-AG/ifc-lite/pull/12732) [`f061e3b`](https://github.com/LTplus-AG/ifc-lite/commit/f061e3b428c597c19e5f6a08ad5e59dc18700ca9) Thanks [@petruconduraru](https://github.com/petruconduraru)! - Draw a window's or door's visible edges solid in elevations. An edge taken from a profile or outline is now tested against other elements only, so the element's own sash, glazing or frame in front of it no longer turns the edge dashed. Lines with true per-edge depth are still hidden by their own element.
+
+### Patch Changes
+
+- [#12642](https://github.com/LTplus-AG/ifc-lite/pull/12642) [`7907707`](https://github.com/LTplus-AG/ifc-lite/commit/7907707561836392277b05be4853c9fb63f1adbb) Thanks [@louistrue](https://github.com/louistrue)! - A door whose `OperationType` is `DOUBLE_DOOR_DOUBLE_SWING` is now drawn with a swing arc on both sides of the wall for each leaf. It was drawn like `DOUBLE_DOOR_SINGLE_SWING`, with arcs on the opening side only. `DOUBLE_DOOR_SINGLE_SWING` and every other operation are unchanged.
+
+- [#12682](https://github.com/LTplus-AG/ifc-lite/pull/12682) [`ebf1d30`](https://github.com/LTplus-AG/ifc-lite/commit/ebf1d30c9d40ca8697c92623ca11713d8d2d867f) Thanks [@louistrue](https://github.com/louistrue)! - `exportToDXF` no longer writes the same geometry twice. A cut polygon ring whose every edge is already an `IFC-CUT` `LINE` is not repeated as an `IFC-FILL` polyline, and a `LINE` identical to one already written on the same layer with the same colour (either direction, at the written precision) is written once. Rings that only partly overlap cut lines are unchanged.
+
+- [#12651](https://github.com/LTplus-AG/ifc-lite/pull/12651) [`ba0128f`](https://github.com/LTplus-AG/ifc-lite/commit/ba0128f6c577d73799f52b69349f8f1543c54f13) Thanks [@louistrue](https://github.com/louistrue)! - `exportToSVG` and `exportPolygonsToSVG` no longer draw a second set of explicit hatch lines on top of a cut polygon that is already filled by its hatch pattern. Each patterned polygon is now hatched once, by the `<pattern>` fill. `generateHatching` and DXF export are unchanged.
+- Updated dependencies [[`c3da06e`](https://github.com/LTplus-AG/ifc-lite/commit/c3da06e7ec70bb257ce966855afdf7419fe93ded), [`c286451`](https://github.com/LTplus-AG/ifc-lite/commit/c286451bff3d40af45a54409a4207beed4c2bc3a)]:
+  - @ifc-lite/geometry@10.1.0
+
 ## 5.4.0
 
 ### Minor Changes

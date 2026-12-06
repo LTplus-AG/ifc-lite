@@ -586,4 +586,36 @@ describe('readWorld', () => {
       ['Node tests (shard 2/4)', 'log 906'],
     ]);
   });
+
+  it('deprioritizes fail-fast jobs already in earlyChecked so a fourth failed fail-fast job is read on the next tick', async () => {
+    const { gh, client } = harness();
+    const tip = sha('tip1');
+    const withFailFast = POLICY.queueRef.failFastJobs.length > 0
+      ? POLICY_TEXT
+      : POLICY_TEXT.replace('  batch_timeout_min: 90\n', `  batch_timeout_min: 90\n  fail_fast_jobs: ${JSON.stringify(FAIL_FAST_JOBS)}\n`);
+    scriptRepo(gh, { queueRefs: [{ name: 'queue/main/b-0001', sha: tip }], policy: { status: 200, body: withFailFast } });
+    gh.on('GET', `${API}/actions/runs`, { status: 200, body: { workflow_runs: [{ id: 31, head_sha: tip, head_branch: 'queue/main/b-0001', run_attempt: 1, status: 'in_progress' }] } });
+    const failed = (id: number, name: string) => ({ id, name, status: 'completed', conclusion: 'failure', steps: [{ name: 'Run', conclusion: 'failure' }] });
+    gh.on('GET', `${API}/actions/runs/31/attempts/1/jobs`, {
+      status: 200,
+      body: { jobs: [failed(1, 'Node guards'), failed(2, 'Typecheck'), failed(3, 'Lint'), failed(905, 'Perf ratchet ceilings')] },
+    });
+    for (const id of [1, 2, 3, 905]) gh.on('GET', `${API}/actions/jobs/${id}/logs`, { status: 200, body: `log ${id}` });
+    const memory = emptyMemory();
+    memory.batches.push({
+      id: 'b-0001', ref: 'queue/main/b-0001', baseSha: MAIN_SHA, status: 'testing',
+      entries: [{ pr: 5, headSha: sha('h5'), tree: sha('t'), merged: false }],
+      refSha: tip, createdAt: NOW, testingSince: NOW, singleton: false, conflict: null,
+      earlyChecked: { '31#1': ['Node guards', 'Typecheck', 'Lint'] },
+    });
+    const r = await readWorld({ client, repo: REPO, memory, now: NOW, cursor: CURSOR });
+    const jobs = r.world.runs[0].jobs;
+    const read = jobs.filter((j) => j.logExcerpt !== undefined).map((j) => [j.name, j.logExcerpt]);
+    expect(read).toEqual([
+      ['Node guards', 'log 1'],
+      ['Typecheck', 'log 2'],
+      ['Perf ratchet ceilings', 'log 905'],
+    ]);
+    expect(jobs.find((j) => j.name === 'Lint')?.logError).toEqual({ stage: 'not-read', status: null });
+  });
 });

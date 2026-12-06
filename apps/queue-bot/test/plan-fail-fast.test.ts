@@ -212,6 +212,46 @@ describe('fail fast: never early', () => {
     expect(kinds(r.actions)).not.toContain('eject');
   });
 
+  it('waits for a failed job whose log excerpt could not be read (logs-request) even under the kill switch', () => {
+    const failedRead = job('Docs site build (mkdocs --strict)', 'failure', {
+      failedStep: 'mkdocs build',
+      logError: { stage: 'logs-request', status: 500, detail: 'HTTP 500' },
+    });
+    const r = step(world({ switches: { queueEnabled: true, grokKill: 'on' }, prs: [p1], runs: [running([failedRead])], memory: testing() }));
+    expect(kinds(r.actions)).not.toContain('requestDecision');
+    expect(kinds(r.actions)).not.toContain('eject');
+    expect(r.memory.batches[0].failures).toBeUndefined();
+  });
+
+  it('records read non-ejecting fail-fast jobs in earlyChecked and judges a fourth PR-failing job on the next tick', () => {
+    const f1 = job('Node guards', 'failure', { failedStep: 'Guards', logExcerpt: 'Test timed out in 5000ms' });
+    const f2 = job('Typecheck', 'failure', { failedStep: 'Typecheck', logExcerpt: 'Test timed out in 5000ms' });
+    const f3 = job('Docs site build (mkdocs --strict)', 'failure', { failedStep: 'mkdocs', logExcerpt: 'Test timed out in 5000ms' });
+    const unreadPr = job('Lint', 'failure', { failedStep: 'oxlint', logError: { stage: 'not-read', status: null } });
+
+    const tick1 = step(world({ prs: [p1], runs: [running([f1, f2, f3, unreadPr])], memory: testing() }));
+    expect(kinds(tick1.actions)).not.toContain('requestDecision');
+    expect(kinds(tick1.actions)).not.toContain('eject');
+    expect(tick1.memory.batches[0].earlyChecked?.['100#1']).toEqual([
+      'Docs site build (mkdocs --strict)',
+      'Node guards',
+      'Typecheck',
+    ]);
+
+    const readPr = job('Lint', 'failure', { failedStep: 'oxlint', logExcerpt: 'error: forbidden pattern' });
+    const f3Unread = job('Docs site build (mkdocs --strict)', 'failure', { failedStep: 'mkdocs', logError: { stage: 'not-read', status: null } });
+    const tick2 = step(world({ prs: [p1], runs: [running([f1, f2, f3Unread, readPr])], memory: tick1.memory }));
+    expect(kinds(tick2.actions)).toContain('requestDecision');
+    expect(tick2.memory.batches[0].failures?.['early:100#1']?.failedJobs).toEqual(['Lint']);
+
+    const kill = step(world({ switches: { queueEnabled: true, grokKill: 'on' }, prs: [p1], runs: [running([f1, f2, f3Unread, readPr])], memory: tick1.memory }));
+    expect(kinds(kill.actions)).toEqual(expect.arrayContaining(['eject', 'deleteRef', 'cancelRuns']));
+    const eject = kill.actions.find((a) => a.kind === 'eject');
+    const evidence = eject && eject.kind === 'eject' ? eject.evidence : '';
+    expect(evidence).toContain('Lint');
+    expect(evidence).not.toContain('Node guards');
+  });
+
   it('never ejects a no-signature failure without classify_unknown while Grok can answer', () => {
     const r = step(world({ prs: [p1], runs: [running([realJob])], memory: testing() }));
     expect(kinds(r.actions)).toContain('requestDecision');

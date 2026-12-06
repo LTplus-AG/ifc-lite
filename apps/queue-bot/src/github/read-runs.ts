@@ -84,7 +84,20 @@ export async function readRuns(
       });
     }
   }
-  const rank = (name: string): number => (required.includes(name) ? 0 : jobNameMatches(name, failFast) ? 1 : 2);
+  const checked = new Map<string, Set<string>>();
+  for (const b of memory.batches) {
+    for (const [rk, names] of Object.entries(b.earlyChecked ?? {})) {
+      let set = checked.get(rk);
+      if (!set) {
+        set = new Set<string>();
+        checked.set(rk, set);
+      }
+      for (const n of names) set.add(n);
+    }
+  }
+  // Rank 3 places non-ejecting fail-fast jobs already read in an earlier tick behind unread jobs.
+  const rank = (run: RunState, name: string): number =>
+    required.includes(name) ? 0 : jobNameMatches(name, failFast) ? (checked.get(`${run.runId}#${run.attempt}`)?.has(name) ? 3 : 1) : 2;
   await addExcerpts(out, rank, (id) => readJobLog(client, api, id));
   return out.map((o) => o.run);
 }
@@ -121,15 +134,15 @@ async function readJobs(client: GitHubClient, api: string, runId: number, attemp
  */
 async function addExcerpts(
   runs: ReadonlyArray<{ run: RunState; raws: readonly RawJob[] }>,
-  rank: (name: string) => number,
+  rank: (run: RunState, name: string) => number,
   read: (jobId: number) => Promise<JobLogResult>,
 ): Promise<void> {
   const failed = runs.flatMap(({ run, raws }, r) =>
     raws
-      .map((raw, i) => ({ raw, job: run.jobs[i], order: r * 1_000_000 + i }))
+      .map((raw, i) => ({ raw, run, job: run.jobs[i], order: r * 1_000_000 + i }))
       .filter(({ raw }) => raw.id !== undefined && raw.conclusion !== null && FAILED.has(raw.conclusion)),
   );
-  failed.sort((a, b) => rank(a.raw.name) - rank(b.raw.name) || a.order - b.order);
+  failed.sort((a, b) => rank(a.run, a.raw.name) - rank(b.run, b.raw.name) || a.order - b.order);
   let excerpts = 0;
   for (const { raw, job } of failed) {
     if (excerpts >= MAX_EXCERPTS || raw.id === undefined) {

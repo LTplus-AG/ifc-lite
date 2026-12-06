@@ -20,6 +20,7 @@ import {
   ePSetValues,
   requireAnchor,
   requireStorage,
+  restatesUnnamedEPSet,
   siteNotes,
   stateAfter,
   toExporterMutations,
@@ -58,7 +59,8 @@ export function planUpdate(input: GeoreferencingUpdateInput, ctx: PlanContext): 
   rejectUnknownKeys(input, UPDATE_KEYS, '');
   rejectUnknownKeys(input.ProjectedCRS, CRS_FIELDS, 'ProjectedCRS');
   rejectUnknownKeys(input.MapConversion, MC_FIELDS, 'MapConversion');
-  const crsIn = (input.ProjectedCRS ?? {}) as Attrs;
+  const crsIn = { ...input.ProjectedCRS } as Attrs;
+  if (restatesUnnamedEPSet(cur, crsIn.Name)) delete crsIn.Name;
   const mcIn = (input.MapConversion ?? {}) as Attrs;
   if (given(crsIn).length + given(mcIn).length === 0 && input.rotationDegrees === undefined) {
     throw new GeoreferencingError('MISSING_INPUT', 'update was given nothing to change: pass ProjectedCRS and/or MapConversion attributes, or rotationDegrees.');

@@ -16,7 +16,6 @@
  */
 
 import { readEPSetMapConversion, type IfcDataStore } from '@ifc-lite/parser';
-import { isExpressibleMapUnit } from '@ifc-lite/export';
 import { PropertyValueType } from '@ifc-lite/data';
 import { recordCompoundMutation, recordSessionMutation, StoreEditor, type MutablePropertyView } from '@ifc-lite/mutations';
 import { collectGeorefModelFacts, governedByEntity, operationSetsOf, storageForSchema, type GeorefModelFacts } from './model-facts.js';
@@ -206,13 +205,6 @@ export class GeoreferencingSession {
       emptyGeoreferencingState(this.deps.modelId, facts.schema), info, this.deps.store, true,
     );
     state.pending = pending;
-    // The unit's resolution is the source reading's while the label is the file's own; a label the session
-    // wrote or an edit changed is resolved only when the writer can express it. Never marked resolved by presence alone.
-    const unit = state.ProjectedCRS?.MapUnit;
-    if (state.ProjectedCRS && unit !== undefined) {
-      const fromFile = readSourceGeoreferencing(this.deps.store, this.deps.modelId).ProjectedCRS;
-      state.ProjectedCRS.mapUnitResolved = unit === fromFile?.MapUnit ? fromFile.mapUnitResolved !== false : isExpressibleMapUnit(String(unit));
-    }
     return state;
   }
 

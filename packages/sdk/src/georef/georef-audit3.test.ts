@@ -197,12 +197,32 @@ describe('IFC2X3 ePSet read-back after a property edit (#12731, #12745)', () => 
   it('keeps the reader’s zero for an omitted offset when updating after an edit', async () => {
     const pair = sets(100, 2600000).replace(',#102', '').replace('EPSG:2056', '');
     const m = await open('IFC2X3', `${BASE}\n${pair}\n${attach(100, 6)}`);
-    expect(m.bim.georef.get().ProjectedCRS?.Name).toBeUndefined();
+    expect(m.bim.georef.get().ProjectedCRS?.Name).toBe('');
     editDescription(m);
     expect(m.bim.georef.get().MapConversion?.OrthogonalHeight).toBe(0);
-    expect(m.bim.georef.get().ProjectedCRS?.Name).toBeUndefined();
-    m.bim.georef.update({ MapConversion: { Eastings: 2700000 } });
+    expect(m.bim.georef.get().ProjectedCRS?.Name).toBe('');
+    m.bim.georef.update({ ProjectedCRS: { Name: '' }, MapConversion: { Eastings: 2700000 } });
     expect(m.bim.georef.get().MapConversion?.Eastings).toBe(2700000);
+    expect(comparable(m.bim.georef.get())).toEqual(comparable(await reparsed(m.bim)));
+  });
+
+  it('preserves an existing unnamed CRS on replace with nonzero offsets', async () => {
+    const pair = sets(100, 2600000).replace('EPSG:2056', '');
+    const m = await open('IFC2X3', `${BASE}\n${pair}\n${attach(100, 6)}`);
+    const replacement = { ...SET, ProjectedCRS: { Name: '', MapUnit: 'METRE' }, replace: true };
+    m.bim.georef.set(replacement);
+    expect(m.bim.georef.get().ProjectedCRS?.Name).toBe('');
+    expect(comparable(m.bim.georef.get())).toEqual(comparable(await reparsed(m.bim)));
+    expect(refusal(() => m.bim.georef.set({
+      ...replacement,
+      MapConversion: { Eastings: 0, Northings: 0, OrthogonalHeight: 0 },
+    })).code).toBe('INVALID_INPUT');
+  });
+
+  it('resolves a map unit label as the exported ePSet reads it', async () => {
+    const m = await open('IFC2X3', `${BASE}\n${sets(100, 2600000)}\n${attach(100, 6)}`);
+    m.view().setProperty(6, 'ePSet_ProjectedCRS', 'MapUnit', 'INCH', PropertyValueType.Label);
+    expect(m.bim.georef.get().ProjectedCRS).toMatchObject({ MapUnit: 'INCH', mapUnitResolved: true });
     expect(comparable(m.bim.georef.get())).toEqual(comparable(await reparsed(m.bim)));
   });
 

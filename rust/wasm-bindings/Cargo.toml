@@ -49,7 +49,7 @@ debug_geometry = ["ifc-lite-geometry/debug_geometry"]
 # Threaded WASM bundle: in-instance rayon pool via wasm-bindgen-rayon. Built
 # separately with atomics/shared-memory flags (build-wasm.sh BUILD_THREADED=1).
 # Off by default — the default bundle stays single-threaded.
-threads = ["dep:wasm-bindgen-rayon"]
+threads = ["dep:wasm-bindgen-rayon", "ifc-lite-geometry/wasm-threads"]
 # Browser-console tracing: forwards the geometry/processing crates'
 # structured diagnostics (the `observability` feature) to the DevTools
 # console via a minimal Subscriber. OFF by default - the shipped bundle

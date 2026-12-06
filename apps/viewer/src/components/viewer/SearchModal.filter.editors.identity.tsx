@@ -10,6 +10,7 @@
  * plumbing the rest of that file threads through.
  */
 
+import '@/i18n/catalogues/search-filters.register';
 import { Input } from '@/components/ui/input';
 import { useTranslation } from '@/i18n';
 import type { FilterRule, SetOp } from '@ifc-lite/rules';

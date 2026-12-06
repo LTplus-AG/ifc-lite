@@ -15,7 +15,6 @@ import { BOOT_EDIT_MODE_COMMAND, BOOT_TOOL_START_COMMANDS } from './surface-comm
 import type { SurfaceCommandDefinition, SurfaceCommandState } from './surface-commands';
 
 const paletteOnly = ['palette'] as const;
-const alwaysEnabled = (_state: SurfaceCommandState): boolean => true;
 const editable = (state: SurfaceCommandState): boolean => state.canEditInSession;
 
 export const TOOL_SURFACE_COMMANDS = [

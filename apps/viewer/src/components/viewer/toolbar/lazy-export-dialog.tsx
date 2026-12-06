@@ -37,8 +37,15 @@ interface TriggerElementProps {
   ref?: React.Ref<HTMLElement>;
 }
 
-const ReplayTrigger = forwardRef<HTMLElement, { trigger: ReactElement<TriggerElementProps>; onReplayed: () => void } & Record<string, unknown>>(
-  function ReplayTrigger({ trigger, onReplayed, ...radixProps }, forwardedRef) {
+interface ReplayTriggerProps {
+  trigger: ReactElement<TriggerElementProps>;
+  onReplayed: () => void;
+  [extraProp: string]: unknown;
+}
+
+const ReplayTrigger = forwardRef<HTMLElement, ReplayTriggerProps>(
+  function ReplayTrigger(props, forwardedRef) {
+    const { trigger, onReplayed, ...radixProps } = props;
     const nodeRef = useRef<HTMLElement | null>(null);
     const replayedRef = useRef(false);
 

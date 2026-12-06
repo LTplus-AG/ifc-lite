@@ -23,7 +23,7 @@ export interface TourUiState {
   /** Resolved anchor element for the active step (null for canvas steps). */
   targetEl: HTMLElement | null;
   /** Anchor id of the active step, populated by `controller.ts`. */
-  currentAnchor: string | null;
+  currentAnchor?: string | null;
   /** Gate hint (emphasized Skip) after `hintAfterMs`. */
   hintVisible: boolean;
   /** The step's predicate threw - it degraded to a passive Next step. */

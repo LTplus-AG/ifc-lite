@@ -65,8 +65,8 @@ function effectiveRawAttribute(
     for (const mutation of mutationView?.getAttributeMutationsForEntity(expressId) ?? []) {
       if (mutation.name === attributeName) raw = mutation.value;
     }
-    const positional = mutationView?.getPositionalMutationsForEntity(expressId) ?? [];
-    if (positional.length > 0) {
+    const positional = mutationView?.getPositionalMutationsForEntity(expressId);
+    if (positional && positional.size > 0) {
       const editedType = mutationView?.getEntityTypeMutation(expressId)?.newType;
       const typeName = editedType ? normalizeIfcTypeName(editedType) : store.entities.getTypeName(expressId);
       const names = getAttributeNamesForSchema(typeName, store.schemaVersion);

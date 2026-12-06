@@ -10,7 +10,8 @@ import { act, useState } from 'react';
 import type { BimContext } from '@ifc-lite/sdk';
 import type { MeshData } from '@ifc-lite/geometry';
 import { BimReactContext } from '@/sdk/BimProvider';
-import { setLocale } from '@/i18n';
+import { setLocale, type TranslationKey } from '@/i18n';
+import { resolve } from '@/i18n/registry';
 import { en } from '@/i18n/en';
 import { useViewerStore } from '@/store';
 import { toGlobalIdFromModels } from '@/store/globalId';
@@ -95,11 +96,11 @@ async function launch(id: string, commandId: string, label: string, keyboard = f
   assert.ok(bar, 'the actual command HUD mounts');
   return bar;
 }
-function hint(key: keyof typeof en) {
+function hint(key: TranslationKey) {
   const status = document.querySelector('[data-hud-region="bottom-center"] [role="status"]');
   assert.ok(status, 'real host prompt mounts');
   // #8947: the primary prompt stays exact; main #9201 adds a separate aiming hint below it.
-  assert.equal(status.firstElementChild?.textContent, en[key]);
+  assert.equal(status.firstElementChild?.textContent, resolve(key));
 }
 function choose(bar: HTMLElement, groupLabel: string, label: string) {
   const group = [...bar.querySelectorAll('[role="radiogroup"]')]

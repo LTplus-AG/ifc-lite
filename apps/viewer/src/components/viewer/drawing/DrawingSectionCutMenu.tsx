@@ -12,6 +12,7 @@
  * this component only manages the named list, not their reuse.
  */
 
+import '@/i18n/catalogues/section-2d.register';
 import { ChevronDown, Pencil, Save, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useDialogs } from '@/components/ui/confirm-dialog';

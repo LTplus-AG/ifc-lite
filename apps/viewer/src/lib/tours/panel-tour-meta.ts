@@ -10,7 +10,8 @@
 
 import type { TranslationKey } from '@/i18n';
 import type { WorkspacePanelId } from '@/lib/panels/registry';
-import type { ToolId } from '@/lib/viewport-ui/tool-ids';
+import type { TOOL_IDS } from '@/lib/viewport-ui/tool-ids';
+type ToolId = (typeof TOOL_IDS)[number];
 import type { TourId } from './types';
 
 export const WELCOME_TOUR_VERSION = 2;

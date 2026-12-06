@@ -51,11 +51,9 @@ export function ViewerRuntimeBoot({
 
   useEffect(() => {
     const syncFlag = () => {
-      try {
-        recordStorageHint(HAS_INSTALLED_EXTENSIONS_KEY, service.listInstalled().length > 0);
-      } catch (error) {
-        console.warn('[ViewerRuntimeBoot] Could not inspect installed extensions:', error);
-      }
+      void service.listInstalled()
+        .then((installed) => recordStorageHint(HAS_INSTALLED_EXTENSIONS_KEY, installed.length > 0))
+        .catch((error: unknown) => console.warn('[ViewerRuntimeBoot] Could not inspect installed extensions:', error));
     };
     const syncFlavorFlag = () => {
       void service.flavors.activeId()

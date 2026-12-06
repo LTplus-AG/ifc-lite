@@ -9,6 +9,7 @@
  * `SearchModal.filter.editors.tsx` for size.
  */
 
+import '@/i18n/catalogues/search-filters.register';
 import { ComboInput } from '@/components/ui/combo-input';
 import { useTranslation } from '@/i18n';
 import { MODEL_FACTS, Rule, type FilterRule, type ModelFact } from '@ifc-lite/rules';

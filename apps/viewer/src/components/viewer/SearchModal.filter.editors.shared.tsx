@@ -9,6 +9,7 @@
  * editors, #4094) can depend on this without importing each other.
  */
 
+import '@/i18n/catalogues/search-filters.register';
 import {
   DropdownMenu,
   DropdownMenuTrigger,

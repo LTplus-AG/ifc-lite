@@ -17,7 +17,8 @@ import { getViewerStoreApi } from '@/store';
 import { isFeatureEnabled } from '@/lib/features';
 import type { ViewerState } from '@/store';
 import { EVENT_ADD_MODEL, EVENT_LOAD_FILE } from './events';
-export { isViewerEmpty } from './viewer-empty';
+import { isViewerEmpty } from './viewer-empty';
+export { isViewerEmpty };
 
 const BASE_NAME = 'building-architecture.ifc';
 const REV_B_NAME = 'building-architecture-rev-b.ifc';

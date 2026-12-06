@@ -14,7 +14,7 @@ import { StatusBar } from './StatusBar';
 import { FlavorDialogHost } from '@/components/extensions/FlavorDialogHost';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { ViewportContainer } from './ViewportContainer';
-import { ModelToolRail } from './model/ModelToolRail';
+import { ModelToolRailHost } from './model/ModelToolRailHost';
 import { ModelWorkspaceSplit } from './model/ModelWorkspaceSplit';
 import { useKeyboardShortcutsDialog } from './useKeyboardShortcutsDialog';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
@@ -316,7 +316,7 @@ export function ViewerLayout() {
                         with it) or over the hierarchy / sidebar (#1245). */}
                     <div data-floating-snap-bounds className="h-full w-full overflow-hidden relative flex">
                       {/* Model workspace (#6232): its tool rail, then the Plan ‖ 3D split. */}
-                      <ModelToolRail />
+                      <ModelToolRailHost />
                       <ModelWorkspaceSplit>
                       {sideBySideDrawing ? (
                         // Side-by-side 2D/3D preset (#5515): the drawing docks

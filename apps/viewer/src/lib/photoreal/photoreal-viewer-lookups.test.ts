@@ -171,6 +171,8 @@ it('reads live material edits, every association, and no set it cannot open (#12
   // Without source bytes the layer set is opaque: its own name must not stand in for its layers.
   assert.equal(preset(50, { ...store, source: EMPTY_SOURCE_BYTES }), undefined);
   const view = new MutablePropertyView(store.properties ?? null, 'presets');
+  const before = createPhotorealPresetLookup((globalId) => ({ dataStore: store, expressId: globalId, view }));
+  assert.equal(before({ expressId: 10 } as MeshData), 'metal');
   view.setAttribute(10, 'Name', 'Renamed proxy');
   assert.equal(preset(10, store, view), 'metal', 'an unrelated edit changes nothing');
   // A slice keeps its geometry's layer material, read through renames, until an edit could move a layer.

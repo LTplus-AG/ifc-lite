@@ -67,27 +67,34 @@ const MATERIAL_KINDS = /^IFC(MATERIAL|RELASSOCIATESMATERIAL|RELDEFINESBYTYPE)/;
  * How a model's live edits reach its materials: not at all, only the
  * `IfcMaterial` records themselves (a rename keeps every layer where it was),
  * or the sets, layers, associations or type links. Unknown kinds are links.
+ * The parser's per-definition memo cannot see edits, so this picks between
+ * it and a read through the view.
  */
 type MaterialEdits = 'none' | 'names' | 'links';
+
+function editKind(type: string | undefined, newType: string | undefined): MaterialEdits {
+  if (type === undefined) return 'links';
+  const kind = type.toUpperCase();
+  const retypedKind = newType?.toUpperCase();
+  if (!MATERIAL_KINDS.test(kind) && !(retypedKind && MATERIAL_KINDS.test(retypedKind))) return 'none';
+  return kind === 'IFCMATERIAL' && retypedKind === undefined ? 'names' : 'links';
+}
 
 function materialEdits(store: IfcDataStore, view: MutablePropertyView | null): MaterialEdits {
   if (!view) return 'none';
   const retyped = view.getTypeMutations();
-  const isMaterial = (type: string | undefined) => type !== undefined && MATERIAL_KINDS.test(type.toUpperCase());
   let edits: MaterialEdits = 'none';
   for (const { entityId } of view.getEffectiveChanges()) {
     // @raw-entity-enumeration-ok point lookup of one edited entity's source kind; overlay entities fall through to the view
-    const type = store.entityIndex.byId.get(entityId)?.type ?? view.getNewEntity(entityId)?.type;
-    if (type === undefined) return 'links';
-    const newType = retyped.get(entityId)?.newType;
-    if (!isMaterial(type) && !isMaterial(newType)) continue;
-    if (newType !== undefined || type.toUpperCase() !== 'IFCMATERIAL') return 'links';
-    edits = 'names';
+    const kind = editKind(store.entityIndex.byId.get(entityId)?.type ?? view.getNewEntity(entityId)?.type,
+      retyped.get(entityId)?.newType);
+    if (kind === 'links') return kind;
+    if (kind === 'names') edits = kind;
   }
   return edits;
 }
 
-/** Presets of one model at one mutation revision, kept across scene walks. */
+/** Presets of one model, kept across scene walks until an edit can reach its materials. */
 interface PresetCache {
   view: MutablePropertyView | null;
   revision: number;
@@ -102,36 +109,43 @@ const caches = new WeakMap<object, PresetCache>();
 function cacheFor({ dataStore, view }: ViewerEntityStore): PresetCache {
   const revision = view?.getMutationRevision() ?? -1;
   let cache = caches.get(dataStore);
-  if (!cache || cache.view !== view || cache.revision !== revision) {
-    cache = { view, revision, edits: materialEdits(dataStore, view), byId: new Map(), warned: false };
-    caches.set(dataStore, cache);
+  if (cache?.view === view && cache.revision === revision) return cache;
+  const edits = materialEdits(dataStore, view);
+  // An edit that reaches no material (a property, an element name) keeps every preset.
+  if (cache?.view === view && cache.edits === 'none' && edits === 'none') {
+    cache.revision = revision;
+    return cache;
   }
+  cache = { view, revision, edits, byId: new Map(), warned: false };
+  caches.set(dataStore, cache);
   return cache;
 }
 
 /** The layer material a slice still names: none once an edit may have reassigned layers. */
 const sliceMaterial = (md: MeshData, edits: MaterialEdits) => (edits === 'links' ? undefined : md.materialId);
 
+/** Leaves of one material definition, through the view only while its model has material edits. */
+function leavesOf(dataStore: IfcDataStore, defId: number, view: MutablePropertyView | null, edits: MaterialEdits) {
+  return collectMaterialLeaves(dataStore, defId, edits === 'none' ? null : view).map(leafNames);
+}
+
 /**
- * Every member material of one piece, or null when a set cannot be opened.
- * Usually this goes through the parser's per-definition memo. Models with
- * material edits, aliased ids, or no source bytes take the full effective
- * reader, which re-reads each association (about 100 µs per element).
+ * Every member material of one piece: its slice's layer material, or every
+ * material its element is associated with. Null when a set cannot be opened.
+ * Usually this goes through the parser's per-definition memo. Models whose
+ * edits move layers or associations, aliased ids, and stores without source
+ * bytes take the full effective reader (about 100 µs per element).
  */
-function membersFor(md: MeshData, element: ViewerEntityStore, edits: MaterialEdits, entityStore: PhotorealEntityStore):
-  MaterialNames[] | null {
+function membersFor(layerId: number | undefined, element: ViewerEntityStore, edits: MaterialEdits,
+  entityStore: PhotorealEntityStore): MaterialNames[] | null {
   const { dataStore, expressId, view } = element;
-  // A slice carries the layer material its geometry was cut from, unless an edit may have moved it.
-  if (sliceMaterial(md, edits) !== undefined) {
+  if (layerId !== undefined) {
     // `materialId` shares the global id space with `expressId` (#3525).
-    const material = entityStore(md.materialId!);
-    if (!material) return null;
-    // Read through the view only while it holds material edits; otherwise use the parser's memo.
-    return collectMaterialLeaves(material.dataStore, material.expressId, edits === 'none' ? null : material.view)
-      .map(leafNames);
+    const material = entityStore(layerId);
+    return material ? leavesOf(material.dataStore, material.expressId, material.view, cacheFor(material).edits) : null;
   }
-  if (dataStore.source?.length && edits === 'none' && (view?.resolveBaseEntityId(expressId) ?? expressId) === expressId) {
-    return resolveAllMaterialDefIds(dataStore, expressId).flatMap((defId) => collectMaterialLeaves(dataStore, defId).map(leafNames));
+  if (dataStore.source?.length && edits !== 'links' && (view?.resolveBaseEntityId(expressId) ?? expressId) === expressId) {
+    return resolveAllMaterialDefIds(dataStore, expressId).flatMap((defId) => leavesOf(dataStore, defId, view, edits));
   }
   const members: MaterialNames[] = [];
   for (const info of extractAllMaterialsOnDemand(dataStore, expressId, view)) {
@@ -143,8 +157,8 @@ function membersFor(md: MeshData, element: ViewerEntityStore, edits: MaterialEdi
 }
 
 /**
- * The preset of one piece. Results are kept per model until its mutation
- * revision moves, so unchanged rebuilds after geometry events cost a map
+ * The preset of one piece. Results are kept per model until an edit can
+ * reach its materials, so unchanged rebuilds after geometry events cost a map
  * lookup per piece. A preset is decoration: a material record the parser
  * cannot read gives no preset (logged once per model) rather than failing Render.
  */
@@ -155,11 +169,12 @@ export function createPhotorealPresetLookup(
     const element = entityStore(md.expressId);
     if (!element) return undefined;
     const cache = cacheFor(element);
-    const key = sliceMaterial(md, cache.edits) ?? md.expressId;
+    const layerId = sliceMaterial(md, cache.edits);
+    const key = layerId ?? md.expressId;
     if (cache.byId.has(key)) return cache.byId.get(key);
     let preset: PhotorealPresetId | undefined;
     try {
-      preset = agreedPreset(membersFor(md, element, cache.edits, entityStore));
+      preset = agreedPreset(membersFor(layerId, element, cache.edits, entityStore));
     } catch (error) {
       if (!cache.warned) console.warn('[photoreal] Could not read materials for Render presets', error);
       cache.warned = true;

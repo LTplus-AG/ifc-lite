@@ -25,6 +25,7 @@ import {
   type IfcDataStore, type MaterialInfo, type MaterialLeaf,
 } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
+import { objectIdentity } from '@/utils/objectIdentity.js';
 import { viewerEntityStore, viewerEntityType, type ViewerEntityStore } from '@/components/viewer/walk/walkEntityType.js';
 import { photorealPresetForNames, type PhotorealPresetId } from './photoreal-material-presets.js';
 import type { PhotorealVisibility } from './photoreal-scene.js';
@@ -73,12 +74,17 @@ const MATERIAL_KINDS = /^IFC(MATERIAL|RELASSOCIATESMATERIAL|RELDEFINESBYTYPE)/;
  */
 type MaterialEdits = 'none' | 'names' | 'links';
 
-function editKind(type: string | undefined, newType: string | undefined): MaterialEdits {
+/**
+ * What one change does to materials. `relabel`: renaming a set, layer or
+ * relationship moves no layer, but its name may label a member.
+ */
+function editKind(change: EffectiveChange, type: string | undefined, newType: string | undefined): MaterialEdits | 'relabel' {
   if (type === undefined) return 'links';
   const kind = type.toUpperCase();
   const retypedKind = newType?.toUpperCase();
   if (!MATERIAL_KINDS.test(kind) && !(retypedKind && MATERIAL_KINDS.test(retypedKind))) return 'none';
-  return kind === 'IFCMATERIAL' && retypedKind === undefined ? 'names' : 'links';
+  if (kind === 'IFCMATERIAL' && retypedKind === undefined) return 'names';
+  return change.kind === 'attribute' && change.name === 'Name' ? 'relabel' : 'links';
 }
 
 /** Changes that move no material name or link. */
@@ -101,14 +107,12 @@ function materialEdits(store: IfcDataStore, view: MutablePropertyView | null): M
     if (inert(change)) continue;
     const { entityId } = change;
     // @raw-entity-enumeration-ok point lookup of one edited entity's source kind; overlay entities fall through to the view
-    const kind = editKind(store.entityIndex.byId.get(entityId)?.type ?? view.getNewEntity(entityId)?.type,
+    const kind = editKind(change, store.entityIndex.byId.get(entityId)?.type ?? view.getNewEntity(entityId)?.type,
       retyped.get(entityId)?.newType);
-    if (kind === 'none') continue;
     // Keep walking after a link edit: a source-less store still needs every renamed id.
     if (kind === 'names') renamed.add(entityId);
-    // Renaming a set, layer or relationship moves no layer, but its name may label a member.
-    else if (change.kind === 'attribute' && change.name === 'Name') relabelled = true;
-    else links = true;
+    else if (kind === 'relabel') relabelled = true;
+    else if (kind === 'links') links = true;
   }
   return { edits: links ? 'links' : renamed.size || relabelled ? 'names' : 'none', renamed };
 }
@@ -212,9 +216,6 @@ export function createPhotorealPresetLookup(
   };
 }
 
-const viewSerials = new WeakMap<MutablePropertyView, number>();
-let nextViewSerial = 0;
-
 /**
  * Every model's mutation view and revision; a change means a material may have
  * been edited. Views are told apart by instance, so swapping in a different
@@ -223,9 +224,7 @@ let nextViewSerial = 0;
 export function photorealEditKey(): string {
   const parts: string[] = [];
   for (const [modelId, view] of useViewerStore.getState().mutationViews) {
-    let serial = viewSerials.get(view);
-    if (serial === undefined) viewSerials.set(view, serial = nextViewSerial++);
-    parts.push(`${modelId}:${serial}:${view.getMutationRevision()}`);
+    parts.push(`${modelId}:${objectIdentity(view)}:${view.getMutationRevision()}`);
   }
   return parts.join('|');
 }

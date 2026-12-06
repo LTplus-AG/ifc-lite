@@ -2,9 +2,10 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { compareStep } from './step-roundtrip/compare.mjs';
+import * as cmp from './step-roundtrip/compare.mjs';
 import { byteView, indexStep } from './step-roundtrip/records.mjs';
 import { chooseProperty, comparePropertyEdit, EDIT_VALUE } from './step-roundtrip/property.mjs';
+const { compareStep } = cmp;
 
 function step(records) {
   return Buffer.from(`ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('audit'),'2;1');\nFILE_NAME('audit.ifc','2026-01-01T00:00:00',(),(),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n${records}\nENDSEC;\nEND-ISO-10303-21;\n`);
@@ -114,4 +115,31 @@ test('semantic DATA equivalence reports header metadata and byte changes indepen
   const changed = Buffer.from(input.toString().replace("'audit.ifc'", "'different.ifc'").replace('"0FF"', '"0ff"'));
   assert.deepEqual(compareStep(input, changed), { status: 'pass', correspondence: 'stable IDs', bytesIdentical: false, headerEqual: false });
   assert.notEqual(compareStep(input, Buffer.from(changed.toString().replace(" 5'", " 6'"))).status, 'pass');
+});
+
+test('compareIfcx enforces layer order, null tombstones, schemas and ignores header id/timestamp', () => {
+  assert.equal(typeof cmp.compareIfcx, 'function');
+  const base = {
+    header: { id: 'a', ifcxVersion: 'ifcx_alpha', dataVersion: '1', author: 'me', timestamp: '2026-01-01T00:00:00Z' },
+    imports: [{ uri: 'https://example.org/core.ifcx' }],
+    schemas: { 'x::a': { value: { dataType: 'String' } } },
+    data: [
+      { path: 'p1', attributes: { 'x::a': 'v1', 'x::n': -0 } },
+      { path: 'p2', attributes: { 'x::a': 'other' } },
+      { path: 'p1', attributes: { 'x::a': null } },
+    ],
+  };
+  const reorderedPaths = {
+    ...base,
+    header: { ...base.header, id: 'b', timestamp: '2027-02-02T00:00:00Z' },
+    data: [base.data[1], { path: 'p1', attributes: { 'x::a': 'v1', 'x::n': 0 } }, base.data[2]],
+  };
+  assert.equal(cmp.compareIfcx(base, reorderedPaths).status, 'pass');
+  // Reversing two layers on the same path changes override/tombstone semantics
+  const swappedLayers = { ...base, data: [base.data[2], base.data[1], base.data[0]] };
+  assert.equal(cmp.compareIfcx(base, swappedLayers).status, 'fail');
+  // Dropping a schema or changing author fails
+  assert.equal(cmp.compareIfcx(base, { ...base, schemas: {} }).status, 'fail');
+  assert.equal(cmp.compareIfcx(base, { ...base, header: { ...base.header, author: 'other' } }).status, 'fail');
+  assert.equal(cmp.compareIfcx('not json', base).status, 'fail');
 });

@@ -45,6 +45,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { IfcParser } from '@ifc-lite/parser';
 import { StepExporter } from './step-exporter.js';
+import { exportIfcxToStep } from './ifc5-exporter.js';
 import { MergedExporter, type MergeModelInput } from './merged-exporter.js';
 import { mepOccurrences } from '../test/fixtures/mep-occurrences.js';
 
@@ -707,6 +708,26 @@ describe.skipIf(!ifcopenshellAvailable())('surviving IFC2X3 bounded properties s
       writeFileSync(path, new StepExporter(store).export({ schema: 'IFC2X3' }).content);
       paths.push(path);
     }
+    runValidateOrThrow(paths);
+  }, IFCOPENSHELL_TEST_TIMEOUT_MS);
+});
+
+describe.skipIf(!ifcopenshellAvailable())('native IFCX -> IFC4 STEP export conforms to IFC4 EXPRESS rules', () => {
+  const IFCX_FIXTURES = [
+    'ifc5/Hello_Wall_hello-wall.ifcx',
+    'ifc5/ACCA_Building_esempio_01_edificius.ifcx',
+    'ifc5/Georeferencing_georeferenced-bridge-deck.ifcx',
+    'ifc5/Point_Cloud_point-cloud.ifcx',
+  ];
+
+  it.skipIf(!fixturesAvailable(IFCX_FIXTURES))('validates converted real IFCX models with express_rules=True', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'ifc-lite-ifcx-to-ifc4-'));
+    const paths = IFCX_FIXTURES.map((fixture) => {
+      const converted = exportIfcxToStep(new Uint8Array(readFileSync(resolve(MODELS_DIR, fixture))));
+      const out = join(directory, fixture.replace(/\//g, '__').replace(/\.ifcx$/i, '.ifc'));
+      writeFileSync(out, Buffer.from(converted.content));
+      return out;
+    });
     runValidateOrThrow(paths);
   }, IFCOPENSHELL_TEST_TIMEOUT_MS);
 });

@@ -31,6 +31,7 @@ import { addClassificationAttribute } from './ifc5-classification.js';
 import { buildIfc5TreeScope, type Ifc5TreeScope } from './ifc5-tree-scope.js';
 import { ifc5EntityRows, type Ifc5EntityRow } from './ifc5-effective-rows.js';
 import { attachStepRoundtrip, utf8ByteLength } from './ifc5-step-roundtrip.js';
+import { tryRestoreIfcxFromStep } from './ifc5-ifcx-restore.js';
 export { exportIfcxToStep } from './ifcx-to-step.js';
 // Types
 
@@ -174,6 +175,7 @@ export class Ifc5Exporter {
    * Export to IFCX JSON format
    */
   export(options: Ifc5ExportOptions = {}): Ifc5ExportResult {
+    const restored = tryRestoreIfcxFromStep(this.dataStore, this.mutationView, options); if (restored) return restored;
     const sourceSchema = (this.dataStore.schemaVersion as IfcSchemaVersion) || 'IFC4';
 
     // The one authority for exists / class / deleted, overlay first and source

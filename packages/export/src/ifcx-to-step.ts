@@ -29,6 +29,7 @@ import {
   validateStepEntityBody,
   validateStepHeaderStatement,
 } from './ifc5-step-scan.js';
+import { exportNativeIfcxToStep } from './ifcx-step-native.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 
 export type StepTargetSchema = 'IFC2X3' | 'IFC4' | 'IFC4X3';
@@ -246,7 +247,17 @@ export function exportIfcxToStep(
     header = candidate;
   }
   if (!header) {
-    throw new Error('IFCX file does not contain STEP provenance (ifclite::step::header); native IFCX-to-IFC4 conversion is not yet enabled.');
+    const hasActiveStepData = [...instanceByPath.keys()].some((p) => deletedFlagByPath.get(p) !== true)
+      || [...chunkRecordsByPath.keys()].some((p) => deletedFlagByPath.get(p) !== true);
+    if (hasActiveStepData) {
+      throw new Error(`IFCX document carries STEP provenance records without an active ${IFCX_STEP_HEADER}.`);
+    }
+    if (options.schema && options.schema !== 'IFC4') {
+      throw new Error(
+        `Native IFCX converts to IFC4 directly; omit schema to emit IFC4 first before converting to ${options.schema}.`,
+      );
+    }
+    return exportNativeIfcxToStep(file, { timeStamp: options.timeStamp });
   }
 
   const preservedSchema = normalizeStepSchema(header.schemaVersion);

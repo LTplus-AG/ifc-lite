@@ -1040,10 +1040,20 @@ const result = exporter.export({
 });
 await saveFile('model.ifcx', result.content);  // string; result.stats has counts
 
-// Reconstruct STEP from a STEP-backed IFCX document (reconciling IFCX Name/Description/delete edits)
+// Convert IFCX (STEP-backed or native IFC5) to STEP IFC4
 const restored = exportIfcxToStep(result.content);
 await saveFile('restored.ifc', restored.content);
 ```
+
+When `exportIfcxToStep` receives a native IFCX document without `ifclite::step::*`
+provenance, it writes schema-valid IFC4 STEP entities (spatial hierarchy,
+concrete IFC4 product classes, `IfcTriangulatedFaceSet` meshes, surface styles,
+materials, property sets, and georeferencing) plus a compact
+`IfcLite_IfcxDocument` property set on `IfcProject` referencing the native
+`IfcTriangulatedFaceSet` records. Re-exporting that STEP model with
+`Ifc5Exporter.export({ preserveStep: true })` re-hydrates those meshes and
+restores the exact IFCX document while reconciling pending `MutablePropertyView`
+attribute edits.
 
 A Rust-side variant is also available as `GeometryProcessor.exportIfcx(bytes, onlyKnownProperties?, pretty?)`.
 

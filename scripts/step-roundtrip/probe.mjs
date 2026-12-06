@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { compareStep } from './compare.mjs';
+import { compareIfcx } from './ifcx-compare.mjs';
 import { byteView, indexStep, StepReadError } from './records.mjs';
 import { chooseProperties, comparePropertyEdit } from './property.mjs';
 
@@ -112,16 +113,31 @@ async function probe() {
   return { schema: store.schemaVersion, save, property, ifc4ViaIfcx };
 }
 
-async function reverseAttempt(_parser, bytes) {
+async function reverseAttempt(parser, bytes) {
   try {
     const { exportIfcxToStep } = await load('export', 'ifcx-to-step');
-    exportIfcxToStep(bytes);
-    return blocked('IFCX reverse comparison pending');
+    const { Ifc5Exporter } = await load('export', 'ifc5-exporter');
+    const { composeIfcx } = await load('ifcx');
+    const start = performance.now();
+    const step = exportIfcxToStep(bytes);
+    const validStep = await parser.validateStepInput(step.content, 'IFCX->IFC4 intermediate');
+    const buf = validStep.buffer.slice(validStep.byteOffset, validStep.byteOffset + validStep.byteLength);
+    const store = await new parser.IfcParser().parseColumnar(buf);
+    parser.assertParsedEntities(store, validStep, 'IFCX->IFC4 intermediate');
+    const restored = new Ifc5Exporter(store).export({
+      preserveStep: true,
+      includeGeometry: false,
+      prettyPrint: false,
+    });
+    const roundtripMs = performance.now() - start;
+    return {
+      ...compareIfcx(bytes, restored.content, { composeIfcx }),
+      ifc4EntityCount: store.entityCount,
+      ifc4Bytes: step.content.byteLength,
+      roundtripMs,
+    };
   } catch (error) {
-    if (error?.message?.includes('ifclite::step::header')) {
-      return { ...blocked('native IFCX->IFC4 converter not yet implemented'), detail: error.message };
-    }
-    return fail('IFCX->IFC4 converter threw unexpectedly', error);
+    return fail('IFCX->IFC4->IFCX roundtrip threw', error);
   }
 }
 

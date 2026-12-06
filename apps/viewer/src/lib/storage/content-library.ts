@@ -24,9 +24,15 @@ export interface ContentLibraryOptions {
   autoActivate?: boolean;
   /** Optional custom activation hook (e.g. BCF outbox interrupted-write recovery). */
   onActivate?: () => Promise<unknown>;
+  /** Whether to register in the global controller set (false when wrapped by a lazy proxy). Default true. */
+  register?: boolean;
+  /** Starting phase when hydrated lazily after a fast empty-store probe. */
+  initialPhase?: 'loading' | 'ready';
+  /** Starting recovered flag paired with `initialPhase: 'ready'`. */
+  initialRecovered?: boolean;
 }
 
-interface RegisteredContentController {
+export interface RegisteredContentController {
   kind: ContentKind;
   autoActivate: boolean;
   activate: () => Promise<unknown>;
@@ -36,6 +42,17 @@ interface RegisteredContentController {
 
 const controllers = new Set<RegisteredContentController>();
 let contentLibrariesActivated = false;
+
+export function registerContentController(controller: RegisteredContentController): void {
+  controllers.add(controller);
+  if (contentLibrariesActivated && controller.autoActivate) {
+    queueMicrotask(() => { void controller.activate(); });
+  }
+}
+
+export function isContentLibrariesActivated(): boolean {
+  return contentLibrariesActivated;
+}
 
 /** Reread every library controller created so far from IndexedDB, without naming each kind (#7370). */
 export function restoreContentLibraries(): Promise<boolean[]> {
@@ -62,7 +79,9 @@ export function refreshLoadedContentLibraries(kind?: ContentKind): Promise<unkno
  * Per-item queues prevent old commits clearing newer drafts; transactions check other tabs. */
 export function createContentLibrary<T extends { id: string }>(definition: ContentDefinition<T>,
   read: () => T[], publish: (entries: T[], status: ContentStatus) => void, options?: ContentLibraryOptions) {
-  let status = initialContentStatus();
+  let status: ContentStatus = options?.initialPhase === 'ready'
+    ? { phase: 'ready', recovered: options.initialRecovered === true, items: copyItemStatus() }
+    : initialContentStatus();
   let opening: Promise<boolean> | null = null;
   const revisions = new Map<string, number>();
   const dirty = new Map<string, T | null>();
@@ -333,11 +352,10 @@ export function createContentLibrary<T extends { id: string }>(definition: Conte
     } catch (error) { contentFailure(error); return false; }
   };
   const controller = { initialize, put, retry, refresh, stage, restore, cancelDeletion };
-  const autoActivate = options?.autoActivate !== false;
-  const activate = () => (options?.onActivate ? options.onActivate() : initialize());
-  controllers.add({ kind: definition.kind, autoActivate, activate, refresh, restore });
-  if (contentLibrariesActivated && autoActivate) {
-    queueMicrotask(() => { void activate(); });
+  if (options?.register !== false) {
+    const autoActivate = options?.autoActivate !== false;
+    const activate = () => (options?.onActivate ? options.onActivate() : initialize());
+    registerContentController({ kind: definition.kind, autoActivate, activate, refresh, restore });
   }
   return controller;
 }

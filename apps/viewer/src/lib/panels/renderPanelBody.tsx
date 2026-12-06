@@ -24,7 +24,7 @@ import { lazyChunk } from '@/lib/lazy-chunk';
 import { panelModelGateMode, type WorkspacePanelId } from './registry';
 import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
 import { HierarchyPanel } from '@/components/viewer/HierarchyPanel';
-import { PropertiesPanel } from '@/components/viewer/PropertiesPanel';
+import { PropertiesPanelHost } from '@/components/viewer/PropertiesPanelHost';
 const InfluxPanel = lazyChunk(() => import('@/components/viewer/influx/InfluxPanel').then(module => ({ default: module.InfluxPanel })));
 
 const ComparePanel = lazyChunk(() => import('@/components/viewer/ComparePanel').then(module => ({ default: module.ComparePanel })));
@@ -199,7 +199,7 @@ function panelBody(id: WorkspacePanelId, onClose: () => void): ReactNode {
     // The anchor wraps every Information branch (entity, model metadata,
     // multi-selection, empty): the welcome tour's "Read its data" step broke
     // whenever the panel showed one of the branches that lacked it.
-    case 'properties': return <div {...tourAnchor(TOUR_ANCHORS.propertiesPanel)} className="h-full"><PropertiesPanel /></div>;
+    case 'properties': return <div {...tourAnchor(TOUR_ANCHORS.propertiesPanel)} className="h-full"><PropertiesPanelHost /></div>;
     case 'compare': return <ChunkErrorBoundary key="compare" label="Compare models"><Suspense fallback={null}><ComparePanel onClose={onClose} /></Suspense></ChunkErrorBoundary>;
     case 'bcf': return <DeferredPanel id="bcf" onClose={onClose} load={loadBcfPanel} />;
     case 'validation': return <DeferredPanel id="validation" onClose={onClose} load={loadValidationPanel} />;

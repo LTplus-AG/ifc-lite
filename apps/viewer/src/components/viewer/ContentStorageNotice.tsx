@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import '@/i18n/catalogues/bcf.register';
+import '@/i18n/catalogues/validation.register';
 import { assistantLibrary, useAssistantLibrary } from '@/lib/assistant/library';
 import { clashGroupLibrary, useClashGroupLibrary } from '@/lib/clash/group-workspace';
 import { idsStudioDraftLibrary, useIdsStudioDraftLibrary } from '@/lib/ids-studio/draft-library';

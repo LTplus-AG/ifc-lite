@@ -307,7 +307,7 @@ mod tests {
 
     #[test]
     fn nearby_walls_are_kept_and_distant_walls_are_not_meshed_12691() {
-        let model = b"ISO-10303-21;
+        let model = "ISO-10303-21;
 HEADER;
 FILE_SCHEMA(('IFC4'));
 ENDSEC;
@@ -334,16 +334,19 @@ DATA;
 #23=IFCSHAPEREPRESENTATION(#11,'Body','CSG',(#22));
 #24=IFCPRODUCTDEFINITIONSHAPE($,$,(#23));
 #25=IFCWALL('0000000000000000000025',$,$,$,$,#7,#24,$,.PARTITIONING.);
+#26=IFCSHAPEREPRESENTATION(#11,'Body','SweptSolid',(@ITEMS@));
+#27=IFCPRODUCTDEFINITIONSHAPE($,$,(#26));
+#28=IFCWALL('0000000000000000000028',$,$,$,$,#7,#27,$,.PARTITIONING.);
 ENDSEC;
-END-ISO-10303-21;";
-        let mut decoder = EntityDecoder::new(model);
+END-ISO-10303-21;".replace("@ITEMS@", &["#10"; 65].join(","));
+        let mut decoder = EntityDecoder::new(model.as_bytes());
         let mut inputs = DoorTopologyInputs {
             spaces: BTreeSet::from([18]),
             doors: BTreeMap::from([(19, BTreeSet::from([14]))]),
             openings: BTreeSet::from([14]),
             hosts: BTreeMap::from([(14, BTreeSet::from([20]))]),
             host_mesh_ids: BTreeSet::from([20]),
-            separators: BTreeSet::from([15, 16, 17, 25]),
+            separators: BTreeSet::from([15, 16, 17, 25, 28]),
             ..DoorTopologyInputs::default()
         };
         let router = ifc_lite_geometry::GeometryRouter::new();
@@ -352,16 +355,17 @@ END-ISO-10303-21;";
         assert!(!inputs.needs_mesh(16), "distant wall with known bounds");
         assert!(inputs.needs_mesh(17), "wall whose bounds could not be read");
         assert!(inputs.needs_mesh(25), "wall whose boolean meshing can change its bounds");
+        assert!(inputs.needs_mesh(28), "wall whose repeated items exceed the bounds work budget");
         assert!(inputs.needs_mesh(20), "door host");
     }
 
     #[test]
-    fn reach_contains_published_positions_in_a_tilted_site_frame_12691() {
+    fn reach_follows_the_horizontal_axes_of_a_tilted_site_12691() {
         let frame = MeshFrame::SiteLocal { placement: [
             1., 0., 0., 0.,
             0., 0., 1., 0.,
             0., -1., 0., 0.,
-            900_000., 0., 10., 1.,
+            1., 0., 10., 1.,
         ] };
         let opening = Aabb3 { min: [1.04, 0., 10.], max: [1.10, 1., 10.21] };
         let wall = Aabb3 { min: [1.04, 0., 10.23], max: [1.10, 1., 10.24] };
@@ -370,9 +374,14 @@ END-ISO-10303-21;";
         // World Z becomes a horizontal probe axis after site rotation.
         extend_door_reach(&mut opening);
         assert!(opening.overlaps(&wall));
-        let relative = [f64::from((1.04_f64 - 900_000.0) as f32), 0., 0.23];
-        let rounded = frame.rotate_into_frame(relative).map(|p| f64::from(p as f32));
-        assert!(wall.overlaps(&Aabb3 { min: rounded, max: rounded }));
     }
 
+    #[test]
+    fn bounds_include_rounding_from_a_distant_rtc_anchor_12691() {
+        let frame = MeshFrame::ModelRtc { anchor: (900_000., 0., 0.) };
+        let wall = Aabb3 { min: [1.03, 0., 0.], max: [1.04, 1., 1.] };
+        let wall = bounds_in_probe_frame(wall, frame).unwrap();
+        let published = [f64::from((1.04_f64 - 900_000.0) as f32), 0., 0.];
+        assert!(wall.overlaps(&Aabb3 { min: published, max: published }));
+    }
 }

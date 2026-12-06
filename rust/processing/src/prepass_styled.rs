@@ -60,6 +60,7 @@ pub fn resolve_styled_items_into(
 /// with identical precedence (orphan last-wins, geometry first-wins), returning
 /// any refused record ids so the caller can replay their diagnostic recording.
 #[cfg(not(target_arch = "wasm32"))]
+#[inline(never)]
 pub fn resolve_styled_items_parallel<'c>(
     styled_items: &[Span],
     make_decoder: impl Fn() -> EntityDecoder<'c> + Sync,

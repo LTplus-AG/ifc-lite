@@ -14,7 +14,7 @@
 
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { isMainEntry } from '../lib/is-main-entry.mjs';
 import { geoMean, roundTo } from './engine-bench-metrics.mjs';
 
 export function escapeHtml(str) {
@@ -151,8 +151,6 @@ export function renderHtmlReport(report, options = {}) {
       const cov = r.summary?.coverage?.[engineKey];
       const covTxt = cov?.counts ? 'OK' : escapeHtml(cov?.reason ?? 'GAP');
       const eNat = r.engines?.ifclite_native_mt;
-      const eWmt = r.engines?.ifclite_wasm_mt;
-      const eWst = r.engines?.ifclite_wasm_st;
       const eWeb = r.engines?.webifc;
       const eIos = r.engines?.ifcopenshell_mt;
       const best = mode === 'cold' ? r.summary?.bestCompetitorCold : r.summary?.bestCompetitorWarm;
@@ -249,6 +247,6 @@ function main(argv = process.argv.slice(2)) {
   else if (!outSvg) process.stdout.write(html);
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMainEntry(import.meta.url)) {
   main();
 }

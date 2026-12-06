@@ -110,6 +110,7 @@ fn scan_shard<'a>(
 
 /// Parallel shard scan + exact file-order stitch into `scan`. Returns the built
 /// `ProcessingIndex` when an inline index was requested.
+#[inline(never)]
 pub(super) fn scan_entities_parallel<'a>(
     content: &'a [u8],
     scan: &mut Scan<'a, '_>,

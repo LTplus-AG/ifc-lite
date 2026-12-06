@@ -133,6 +133,7 @@ impl IndexBuilder {
         }
     }
 
+    #[inline(never)]
     pub(super) fn finish_rows(mut rows: Vec<Row>) -> ProcessingIndex {
         // Common case: STEP entity ids are already strictly ascending in file order.
         if !rows.windows(2).all(|w| w[0].0 < w[1].0) {

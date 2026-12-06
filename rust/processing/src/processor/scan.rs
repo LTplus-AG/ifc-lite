@@ -210,21 +210,11 @@ impl Scan<'_, '_> {
     #[inline(always)]
     fn visit(&mut self, id: u32, type_name: &str, start: usize, end: usize) {
         self.out.total_entities += 1;
-        if let Some(index) = &mut self.inline_index {
-            index.insert(id, (start, end));
-        }
-        self.visit_without_index(id, type_name, start, end);
-    }
-
-    /// Classification and span-stashing half of `visit`, shared by serial and
-    /// parallel shard scans.
-    #[inline(always)]
-    pub(super) fn visit_without_index(&mut self, id: u32, type_name: &str, start: usize, end: usize) {
-        if is_texture_map_keyword(type_name) {
-            self.out.has_texture_maps = true;
-        }
         if let Some(ifc_type) = crate::georeferencing::georeferencing_candidate_type(type_name) {
             self.out.georeferencing_candidates.push((id, ifc_type));
+        }
+        if let Some(index) = &mut self.inline_index {
+            index.insert(id, (start, end));
         }
         if let Some(quick) = self.out.quick.as_mut() {
             quick.observe(self.content, id, type_name, start, end);
@@ -241,6 +231,35 @@ impl Scan<'_, '_> {
                 }
             }
             self.out.entity_jobs.push(EntityJob::new(id, ifc_type, start, end));
+        } else if class == ScanClass::Other && is_texture_map_keyword(type_name) {
+            self.out.has_texture_maps = true;
+        }
+    }
+
+    /// Classification and span-stashing half of `visit`, used only by the
+    /// parallel shard stitcher on the small filtered event slice.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[inline]
+    pub(super) fn visit_without_index(&mut self, id: u32, type_name: &str, start: usize, end: usize) {
+        if let Some(ifc_type) = crate::georeferencing::georeferencing_candidate_type(type_name) {
+            self.out.georeferencing_candidates.push((id, ifc_type));
+        }
+        if let Some(quick) = self.out.quick.as_mut() {
+            quick.observe(self.content, id, type_name, start, end);
+        }
+        let class = ScanClass::classify(type_name);
+        if self.stash_span(class, start, end) {
+            return;
+        }
+        if let Some(ifc_type) = self.discovery.observe(self.content, class, id, type_name, start, end) {
+            if let Some(quick) = self.out.quick.as_mut() {
+                if ifc_lite_core::has_geometry_by_name(type_name) {
+                    quick.note_element(id, type_name);
+                }
+            }
+            self.out.entity_jobs.push(EntityJob::new(id, ifc_type, start, end));
+        } else if class == ScanClass::Other && is_texture_map_keyword(type_name) {
+            self.out.has_texture_maps = true;
         }
     }
 

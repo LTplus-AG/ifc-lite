@@ -78,11 +78,13 @@ export function createGpuTessellatedBatchedMesh(
   const expressIds: number[] = [], modelIndices: (number | undefined)[] = [];
   const spanMap = new Map<number, { indexOffset: number; indexCount: number }[]>();
   const spanBounds = new Map<number, { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }[]>();
+  const indexRanges: [number, number][] = [];
   for (const sp of result.spans) {
     if (!Number.isInteger(sp.indexOffset) || !Number.isInteger(sp.indexCount) || sp.indexCount % 3 !== 0
       || sp.indexOffset < 0 || sp.indexCount < 0 || sp.indexOffset + sp.indexCount > result.indexCount) {
       throw new RangeError('GPU tessellation span index range is invalid or exceeds result.indexCount');
     }
+    if (sp.indexCount > 0) indexRanges.push([sp.indexOffset, sp.indexOffset + sp.indexCount]);
     const x0 = sp.boundsMin[0] + ox, y0 = sp.boundsMin[1] + oy, z0 = sp.boundsMin[2] + oz;
     const x1 = sp.boundsMax[0] + ox, y1 = sp.boundsMax[1] + oy, z1 = sp.boundsMax[2] + oz;
     if (!Number.isFinite(x0) || !Number.isFinite(y0) || !Number.isFinite(z0)
@@ -99,6 +101,14 @@ export function createGpuTessellatedBatchedMesh(
     if (bList) bList.push(box); else spanBounds.set(sp.entityId, [box]);
     if (x0 < mnX) mnX = x0; if (y0 < mnY) mnY = y0; if (z0 < mnZ) mnZ = z0;
     if (x1 > mxX) mxX = x1; if (y1 > mxY) mxY = y1; if (z1 > mxZ) mxZ = z1;
+  }
+  if (indexRanges.length > 1) {
+    indexRanges.sort((a, b) => a[0] - b[0]);
+    for (let i = 1; i < indexRanges.length; i++) {
+      if (indexRanges[i - 1]![1] > indexRanges[i]![0]) {
+        throw new RangeError('GPU tessellation spans must have disjoint index ranges');
+      }
+    }
   }
   if (spanMap.size > 1 && typeof result.indexBuffer.usage === 'number' && (result.indexBuffer.usage & 0x08) === 0) {
     throw new RangeError('Multi-entity GPU BatchedMesh indexBuffer must include GPUBufferUsage.COPY_DST');

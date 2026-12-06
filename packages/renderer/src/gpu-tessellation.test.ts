@@ -52,7 +52,7 @@ function makeBoxPackedMesh(
   return { vf: new Float32Array(verts), idx: new Uint32Array(idx) };
 }
 
-/** CPU reference evaluator mirroring `extrusion-fast.wgsl.ts` directly from packed binary descriptors. */
+/** Headless Node descriptor-contract decoder: unpacks `packParametricExtrusions` binary descriptors into 28-byte vertices to verify descriptor layout, budgets, and equivalence metrics without a WebGPU device (actual WGSL execution is validated on WebGPU + naga). */
 function evalPackedFastExtrusionsOnCpu(
   packed: ReturnType<typeof packParametricExtrusions>,
 ): { vf: Float32Array; idx: Uint32Array; fallbackFlags: Uint32Array } {
@@ -166,7 +166,7 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     assert.equal(new Renderer(canvas, { gpuTessellation: true }).isGpuTessellationEnabled(), true);
   });
 
-  it('budgets fast analytic profiles, guards f32 collapse/singular/overflow, pads non-exact bounds, and matches analytic equivalence across all 5 kinds + mirror', () => {
+  it('budgets fast analytic profiles, guards f32 collapse/singular/overflow, pads non-exact bounds, and verifies packed descriptor contracts across all 5 kinds + mirror', () => {
     const mirror: Affine3x4 = [-1, 0, 0, 5, 0, 1, 0, 0, 0, 0, 1, 0];
     const samples: { kind: ParametricProfileKind; params: number[]; depth: number; transform: Affine3x4; expectedVol: number; bboxMin: [number, number, number]; bboxMax: [number, number, number] }[] = [
       { kind: ParametricProfileKind.Rectangle, params: [2, 3], depth: 4, transform: IDENTITY_3X4, expectedVol: 24, bboxMin: [-1, -1.5, 0], bboxMax: [1, 1.5, 4] },
@@ -283,6 +283,12 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     assert.equal(checkMeshEquivalence(mOk, BOX_CPU_REF, 10, { volumeRelTol: Number.POSITIVE_INFINITY }).passed, false);
     const flippedOneTri = new Uint32Array(ok.idx); const t = flippedOneTri[1]!; flippedOneTri[1] = flippedOneTri[2]!; flippedOneTri[2] = t;
     assert.ok(measurePackedGpuMesh(ok.vf, flippedOneTri, 0, flippedOneTri.length).nonManifoldEdges > 0);
+    // Non-empty GPU coplanar triangle pair against an empty CPU reference (triangleCount === 0) must route to cpu-fallback.
+    const coplanarV = new Float32Array([0, 0, 0, 0, 0, 1, 0, 1e-5, 0, 0, 0, 0, 1, 0, 0, 1e-5, 0, 0, 0, 1, 0]);
+    const coplanarM = measurePackedGpuMesh(coplanarV, new Uint32Array([0, 1, 2, 0, 2, 1]), 0, 6);
+    assert.equal(coplanarM.nonDegenerateTris, 2);
+    const emptyRef: CpuReferenceMetrics = { bboxMin: [0, 0, 0], bboxMax: [0, 0, 0], signedVolume: 0, openEdges: 0, nonManifoldEdges: 0, outwardNormalRatio: 1, vertexCount: 0, triangleCount: 0 };
+    assert.equal(classifyGpuEquivalence(coplanarM, emptyRef, 100).route, 'cpu-fallback');
   });
 
   it('handles origin passthrough, required modelSize, async/readback failures, and corrupt spans in readbackBatchAsMeshData', async () => {
@@ -560,7 +566,8 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
       const fakePipe = { getUniformBufferSize: () => 256, getBindGroupLayout: () => ({}) } as unknown as RenderPipeline;
       assert.throws(() => createGpuTessellatedBatchedMesh({ ...handle.result, spans: [], indexCount: 0 }, { colorKey: 'k', color: [1, 1, 1, 1], device: dev, pipeline: fakePipe }), RangeError);
       assert.throws(() => createGpuTessellatedBatchedMesh({ ...handle.result, spans: [handle.result.spans[0]!, { ...handle.result.spans[0]!, entityId: 0x02000001 }] }, { colorKey: 'k', color: [1, 1, 1, 1], device: dev, pipeline: fakePipe }), RangeError);
-      assert.throws(() => createGpuTessellatedBatchedMesh({ ...handle.result, indexBuffer: { usage: usage.STORAGE | usage.INDEX | usage.COPY_SRC } as unknown as GPUBuffer, spans: [handle.result.spans[0]!, { ...handle.result.spans[0]!, entityId: 43 }] }, { colorKey: 'k', color: [1, 1, 1, 1], device: dev, pipeline: fakePipe }), RangeError);
+      assert.throws(() => createGpuTessellatedBatchedMesh({ ...handle.result, indexCount: 60, spans: [{ ...handle.result.spans[0]!, indexOffset: 0, indexCount: 36 }, { ...handle.result.spans[0]!, entityId: 43, indexOffset: 24, indexCount: 36 }] }, { colorKey: 'k', color: [1, 1, 1, 1], device: dev, pipeline: fakePipe }), RangeError);
+      assert.throws(() => createGpuTessellatedBatchedMesh({ ...handle.result, indexBuffer: { usage: usage.STORAGE | usage.INDEX | usage.COPY_SRC } as unknown as GPUBuffer, spans: [{ ...handle.result.spans[0]!, indexOffset: 0, indexCount: 18 }, { ...handle.result.spans[0]!, entityId: 43, indexOffset: 18, indexCount: 18 }] }, { colorKey: 'k', color: [1, 1, 1, 1], device: dev, pipeline: fakePipe }), RangeError);
       // Adopting via dispatchHandle destroys & nulls handle.fallbackBuffer; same-device readback copies vertex+index but NOT destroyed fallback.
       const destroyedFallback = handle.fallbackBuffer!;
       const batch = createGpuTessellatedBatchedMesh(handle.result, { colorKey: 'k', color: [1, 1, 1, 1], device: dev, pipeline: fakePipe, origin: [10, 20, 30], dispatchHandle: handle });

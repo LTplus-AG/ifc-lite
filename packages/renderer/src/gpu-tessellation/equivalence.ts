@@ -149,7 +149,7 @@ export function checkMeshEquivalence(
     reasons.push(`invalid equivalence tolerance or modelSize=${modelSize}`);
   }
   if (gpu.invalidVertices > 0 || gpu.invalidIndices > 0) reasons.push(`invalid GPU geometry: verts=${gpu.invalidVertices}, idx=${gpu.invalidIndices}`);
-  if (gpu.nonDegenerateTris === 0 && cpu.triangleCount > 0) reasons.push(`empty GPU mesh: 0 active tris vs cpu=${cpu.triangleCount}`);
+  if (!Number.isInteger(cpu.triangleCount) || cpu.triangleCount < 0 || (gpu.nonDegenerateTris === 0) !== (cpu.triangleCount === 0)) reasons.push(`empty/non-empty triangle mismatch: gpu=${gpu.nonDegenerateTris} vs cpu=${cpu.triangleCount}`);
 
   let maxBboxDiff = 0;
   for (let a = 0; a < 3; a++) maxBboxDiff = Math.max(maxBboxDiff, Math.abs(gpu.bboxMin[a]! - cpu.bboxMin[a]!), Math.abs(gpu.bboxMax[a]! - cpu.bboxMax[a]!));

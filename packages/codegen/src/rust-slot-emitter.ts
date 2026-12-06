@@ -62,8 +62,8 @@ export interface SlotAttribute {
 
 export interface SlotEntity {
   readonly name: string;
-  /** Bitmask over SLOT_SCHEMAS (bit i = entity declared in SLOT_SCHEMAS[i]). */
-  readonly declaredMask: number;
+  /** Bitmask over SLOT_SCHEMAS (bit i = entity declared in SLOT_SCHEMAS[i]). Defaults to all schemas when omitted. */
+  readonly declaredMask?: number;
   readonly attributes: readonly SlotAttribute[];
 }
 
@@ -305,9 +305,9 @@ use crate::slot::{SchemaSlot, Slot, ABSENT};
         .map((a) =>
           a.bySchema === null
             ? `    pub const ${a.constName}: Slot<${a.kind}> = Slot::new(${a.index}, ${owner});`
-            : `    pub const ${a.constName}: SchemaSlot<${a.kind}> = SchemaSlot::new([${a.bySchema
+            : `    pub const ${a.constName}: SchemaSlot<${a.kind}> = SchemaSlot::with_declared_mask([${a.bySchema
                 .map((v) => (v === ABSENT ? 'ABSENT' : String(v)))
-                .join(', ')}], ${entity.declaredMask}, ${owner});`,
+                .join(', ')}], ${entity.declaredMask ?? 0b1_1111}, ${owner});`,
         )
         .join('\n');
       return `/// \`${entity.name}\` attribute slots.

@@ -165,14 +165,32 @@ describe('generateRust — schema.rs IfcType enum', () => {
   });
 
   it('maps from_id on the CRC32 id', () => {
-    expect(rust.schema).toContain('const KNOWN_ID_KEYS: [u32; 3] = [');
-    expect(rust.schema).toContain(String(crc32('IfcWall')));
+    const enumBody = rust.schema.match(/pub enum IfcType \{([\s\S]*?)\n\}/)?.[1] ?? '';
+    const variants = [...enumBody.matchAll(/^    (Ifc[A-Za-z0-9_]+),$/gm)].map((m) => m[1]);
+    const wallTag = variants.indexOf('IfcWall');
+    expect(wallTag).toBeGreaterThanOrEqual(0);
+    const keysRaw = rust.schema.match(/const KNOWN_ID_KEYS: \[u32; 3\] = \[([^\]]+)\];/)?.[1];
+    const tagsRaw = rust.schema.match(/const KNOWN_ID_TAGS: \[u16; 3\] = \[([^\]]+)\];/)?.[1];
+    expect(keysRaw).toBeDefined();
+    expect(tagsRaw).toBeDefined();
+    const keys = keysRaw!.split(',').map((s) => s.trim()).filter(Boolean).map(Number);
+    const tags = tagsRaw!.split(',').map((s) => s.trim()).filter(Boolean).map(Number);
+    const wallKeyIdx = keys.indexOf(crc32('IfcWall'));
+    expect(wallKeyIdx).toBeGreaterThanOrEqual(0);
+    expect(tags[wallKeyIdx]).toBe(wallTag);
     expect(rust.schema).toContain('Self::KNOWN_ID_KEYS\n            .binary_search(&id)');
   });
 
   it('id() round-trips the same constant that type_ids.rs exports', () => {
-    expect(rust.schema).toContain('const KNOWN_IDS: [u32; 3] = [');
-    expect(rust.schema).toContain(String(crc32('IfcWall')));
+    const enumBody = rust.schema.match(/pub enum IfcType \{([\s\S]*?)\n\}/)?.[1] ?? '';
+    const variants = [...enumBody.matchAll(/^    (Ifc[A-Za-z0-9_]+),$/gm)].map((m) => m[1]);
+    const wallTag = variants.indexOf('IfcWall');
+    expect(wallTag).toBeGreaterThanOrEqual(0);
+    const idsRaw = rust.schema.match(/const KNOWN_IDS: \[u32; 3\] = \[([^\]]+)\];/)?.[1];
+    expect(idsRaw).toBeDefined();
+    const ids = idsRaw!.split(',').map((s) => s.trim()).filter(Boolean).map(Number);
+    expect(ids[wallTag]).toBe(crc32('IfcWall'));
+    expect(rust.typeIds).toContain(`pub const IFCWALL: u32 = ${crc32('IfcWall')};`);
   });
 
   it('keeps as_str() UPPERCASE and name() PascalCase (they must not collapse)', () => {

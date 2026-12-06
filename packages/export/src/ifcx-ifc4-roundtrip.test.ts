@@ -100,8 +100,10 @@ describe('Native IFCX -> IFC4 -> IFCX lossless round-trip', () => {
     expect(pnRestored.data.find((n) => n.path === 'wall-1' && n.attributes?.['acme::custom::note'] === null)?.attributes?.[ATTR.MESH]).toEqual(TRI);
     const badIdxText = text.replace('((1,2,3),(1,3,4)),$);', '((-1,2,3),(1,3,4)),$);');
     const badCommaText = text.replace('((1,2,3),(1,3,4)),$);', '((1,2,3),(1,3,4)),(1,2,3,4,));');
+    const emptyTagText = text.replace(/IFCCARTESIANPOINTLIST3D\(\(([^;]+)\)\);/, 'IFCCARTESIANPOINTLIST3D(($1),());');
     await expect(parseStep(new TextEncoder().encode(badIdxText)).then((s) => new Ifc5Exporter(s).export({ preserveStep: true }))).rejects.toThrow(/IFCTRIANGULATEDFACESET/);
     await expect(parseStep(new TextEncoder().encode(badCommaText)).then((s) => new Ifc5Exporter(s).export({ preserveStep: true }))).rejects.toThrow(/PnIndex/);
+    await expect(parseStep(new TextEncoder().encode(emptyTagText)).then((s) => new Ifc5Exporter(s).export({ preserveStep: true }))).rejects.toThrow(/TagList/);
   });
 
   it('attaches post-order child meshes and inherited properties/meshes on hello-wall.ifcx', async () => {
@@ -110,18 +112,20 @@ describe('Native IFCX -> IFC4 -> IFCX lossless round-trip', () => {
     const text = new TextDecoder().decode(hwStep.content);
     expect(text).toMatch(/IFCWALL\([^;]*,#\d+,#\d+,\$/);
     expect(text).toMatch(/IFCWINDOW\([^;]*,#\d+,#\d+,\$/);
-    // Reconcile inherited flat Pset_Ifc5Properties edit + delete on hello-wall Window
+    // Reconcile inherited flat Pset_Ifc5Properties edit + delete on inheriting Window instance (NOT prototype)
     const hwStore = await parseStep(hwStep.content);
     const hwView = new MutablePropertyView(hwStore.properties, 'hw');
     hwView.setOnDemandExtractor((id) => extractPropertiesOnDemand(hwStore, id));
-    const winId = Array.from({ length: hwStore.entities.count }, (_, i) => hwStore.entities.expressId[i])
-      .find((id) => hwStore.entities.getTypeName(id) === 'IfcWindow' && extractPropertiesOnDemand(hwStore, id).some((s) => s.name === 'Pset_Ifc5Properties'))!;
+    const winId = hwStore.entities.getExpressIdByGlobalId('0iBLIV_VvE8eMGLY$QWQQG');
+    expect(winId).toBeGreaterThan(0);
     hwView.setProperty(winId, 'Pset_Ifc5Properties', 'Height', 2.5, PropertyValueType.Real);
     hwView.deleteProperty(winId, 'Pset_Ifc5Properties', 'Volume');
     const hwComp = composeIfcx(JSON.parse(new Ifc5Exporter(hwStore, null, hwView).export({ preserveStep: true }).content) as IfcxFile);
-    const editedWin = [...hwComp.values()].find((n) => n.attributes.get('bsi::ifc::prop::Height') === 2.5);
-    expect(editedWin).toBeDefined();
-    expect(editedWin?.attributes.has('bsi::ifc::prop::Volume')).toBe(false);
+    const winAttrs = hwComp.get('2c2d549f-f9fe-4e22-8590-562fda81a690')?.attributes;
+    expect(winAttrs?.get('bsi::ifc::prop::Height')).toBe(2.5);
+    expect(winAttrs?.has('bsi::ifc::prop::Volume')).toBe(false);
+    expect(winAttrs?.has('bsi::ifc::v5a::Pset_Ifc5Properties::Height')).toBe(false);
+    expect(hwComp.get('25503984-6605-43a1-8597-eae657ff5bea')?.attributes.get('bsi::ifc::prop::Height')).toBe(1.2);
   });
 
   it('reconciles STEP edits across collisions, uppercase UUIDs, empty paths, undo, properties, psets, and deletions', async () => {
@@ -159,11 +163,10 @@ describe('Native IFCX -> IFC4 -> IFCX lossless round-trip', () => {
     view.setAttributeExtractor((id, attr) => (attr === 'Name' ? store.entities.getName(id) : null));
     const uuidId = idByName('WallUUID');
     view.setAttribute(uuidId, 'Name', 'EditedUUID');
-    // Delete + recreate Pset_WallCommon tests pset-deleted before pset-added ordering
     view.deletePropertySet(uuidId, 'Pset_WallCommon');
     view.createPropertySet(uuidId, 'Pset_WallCommon', [{ name: 'IsExternal', value: false, type: PropertyValueType.Boolean }]);
-    // Deleting Pset_Ifc5Properties removes flat bsi::ifc::prop::Height while keeping Name
     view.deletePropertySet(idByName('WallGUID'), 'Pset_Ifc5Properties');
+    view.setProperty(idByName('WallUpper'), 'Pset_Ifc5Properties', 'Name', 'V5aOnly', PropertyValueType.Label);
     view.setAttribute(idByName('WallUpper'), 'Name', 'EditedUpper');
     view.setAttribute(idByName('WallEmpty'), 'Name', 'EditedEmpty');
     const longId = idByName('Lbbb');
@@ -180,6 +183,7 @@ describe('Native IFCX -> IFC4 -> IFCX lossless round-trip', () => {
     expect(comp.get('2XiiFKvVP7YR_hvG4ZPMbf')?.attributes.get('bsi::ifc::prop::Name')).toBe('WallGUID');
     expect(comp.get('2XiiFKvVP7YR_hvG4ZPMbf')?.attributes.has('bsi::ifc::prop::Height')).toBe(false);
     expect(comp.get(upperUuid)?.attributes.get('bsi::ifc::prop::Name')).toBe('EditedUpper');
+    expect(comp.get(upperUuid)?.attributes.get('bsi::ifc::v5a::Pset_Ifc5Properties::Name')).toBe('V5aOnly');
     expect(comp.get('')?.attributes.get('bsi::ifc::prop::Name')).toBe('EditedEmpty');
     expect(comp.get('long-wall')?.attributes.get('bsi::ifc::prop::Name')).toBe(longWallName);
     expect(comp.get('long-wall')?.attributes.get('bsi::ifc::prop::Description')).toBe('DescOnly');

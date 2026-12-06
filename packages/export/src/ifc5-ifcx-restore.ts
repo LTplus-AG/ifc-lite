@@ -26,6 +26,7 @@ interface StoredIfcxPayload {
   guidToPath?: Record<string, string>; extraTopLevel?: Record<string, unknown>; data: IfcxNode[];
 }
 
+const ROOT_PROP_NAMES = new Set(['Name', 'Description', 'ObjectType']);
 const isPlainObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isWs = (c: number): boolean => c === 0x20 || c === 0x09 || c === 0x0a || c === 0x0d;
 const isDigit = (c: number): boolean => c >= 0x30 && c <= 0x39;
@@ -79,6 +80,7 @@ function parsePointList3D(rawLine: string): number[][] {
     if (line.charCodeAt(i) === 0x24) {
       i = skipWs(line, i + 1);
     } else if (line.charCodeAt(i) === 0x28) {
+      let tagCount = 0;
       i = skipWs(line, i + 1);
       while (i < line.length && line.charCodeAt(i) !== 0x29) {
         if (line.charCodeAt(i) === 0x27) {
@@ -91,11 +93,13 @@ function parsePointList3D(rawLine: string): number[][] {
         } else if (line.charCodeAt(i) === 0x24) {
           i = skipWs(line, i + 1);
         } else throw new Error('Malformed IFCCARTESIANPOINTLIST3D TagList entry.');
+        tagCount++;
         if (line.charCodeAt(i) === 0x2c) {
           i = skipWs(line, i + 1);
           if (line.charCodeAt(i) === 0x29) throw new Error('Trailing comma in IFCCARTESIANPOINTLIST3D TagList.');
         } else break;
       }
+      if (tagCount === 0) throw new Error('Empty IFCCARTESIANPOINTLIST3D TagList.');
       i = expectCh(line, i, 0x29, 'Malformed IFCCARTESIANPOINTLIST3D TagList end.');
     } else throw new Error('Malformed IFCCARTESIANPOINTLIST3D TagList.');
   }
@@ -296,7 +300,7 @@ export function tryRestoreIfcxFromStep(
     };
     const resolvePropKey = (targetPath: string, setName: string, propName: string): string => {
       const flatKey = `${ATTR.PROP_PREFIX}${propName}`;
-      return setName === 'Pset_Ifc5Properties' && composed.get(targetPath)?.attributes.has(flatKey)
+      return setName === 'Pset_Ifc5Properties' && !ROOT_PROP_NAMES.has(propName) && composed.get(targetPath)?.attributes.has(flatKey)
         ? flatKey : `${V5A_ATTR_PREFIX}${setName}::${propName}`;
     };
     const rank = (kind: string): number => (kind === 'pset-deleted' ? 0 : kind === 'pset-added' ? 1 : 2);
@@ -327,10 +331,7 @@ export function tryRestoreIfcxFromStep(
         const prefix = `${V5A_ATTR_PREFIX}${change.setName}::`;
         for (const k of composed.get(targetPath)?.attributes.keys() ?? []) {
           if (k.startsWith(prefix)) patch[k] = null;
-          else if (change.setName === 'Pset_Ifc5Properties' && k.startsWith(ATTR.PROP_PREFIX)
-            && k !== 'bsi::ifc::prop::Name' && k !== 'bsi::ifc::prop::Description' && k !== 'bsi::ifc::prop::ObjectType') {
-            patch[k] = null;
-          }
+          else if (change.setName === 'Pset_Ifc5Properties' && k.startsWith(ATTR.PROP_PREFIX) && !ROOT_PROP_NAMES.has(k.slice(ATTR.PROP_PREFIX.length))) patch[k] = null;
         }
       } else {
         throw new Error(`Cannot reconcile ${change.kind} mutation on STEP entity #${change.entityId} into restored IFCX document.`);

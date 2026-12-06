@@ -10,8 +10,9 @@
  * per-phase span breakdown, and cold-vs-reopen correctness parity.
  */
 
+import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
-import { createReadStream, existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createReadStream, existsSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { extname, isAbsolute, join, normalize, resolve, sep } from 'node:path';
 import { createRequire } from 'node:module';
 import {
@@ -49,16 +50,8 @@ const CHROME_ARGS = [
 
 function parseArgs(argv) {
   const opts = {
-    fixtures: DEFAULT_FIXTURES,
-    iters: 3,
-    dist: 'apps/viewer/dist',
-    distA: null,
-    distB: null,
-    port: Number(process.env.PLAYWRIGHT_PORT ?? 5410),
-    offline: false,
-    out: null,
-    timeoutMs: 300_000,
-    query: '',
+    fixtures: DEFAULT_FIXTURES, iters: 3, dist: 'apps/viewer/dist', distA: null, distB: null,
+    port: Number(process.env.PLAYWRIGHT_PORT ?? 5410), offline: false, out: null, timeoutMs: 300_000, query: '',
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -81,7 +74,9 @@ function parseArgs(argv) {
 }
 
 async function startServer(getRoot, port) {
+  let online = true;
   const server = createServer((req, res) => {
+    if (!online) { res.socket?.destroy(); return; }
     const root = resolve(getRoot());
     let pathname = decodeURIComponent((req.url ?? '/').split('?')[0]);
     if (pathname.endsWith('/')) pathname += 'index.html';
@@ -104,7 +99,7 @@ async function startServer(getRoot, port) {
     server.once('error', rej);
     server.listen(port, '127.0.0.1', res);
   });
-  return { server, baseUrl: `http://127.0.0.1:${server.address().port}` };
+  return { server, baseUrl: `http://127.0.0.1:${server.address().port}`, setOnline: (v) => { online = v; } };
 }
 
 async function waitForBackgroundCacheWrites(page, timeoutMs) {
@@ -149,26 +144,61 @@ async function waitForBackgroundCacheWrites(page, timeoutMs) {
   return { ...info, waitedMs: Date.now() - start };
 }
 
-async function runSinglePair({ baseUrl, fixturePath, query, offline, timeoutMs }) {
-  const profileDir = mkdtempSync('/tmp/ifc-reopen-bench-');
+async function setFixtureFile(page, cdp, fixturePath, isWindowsCdp) {
+  if (!isWindowsCdp) {
+    await page.locator('#file-input-open').setInputFiles(fixturePath);
+    return;
+  }
+  const winPath = execFileSync('wslpath', ['-w', realpathSync(fixturePath)], { encoding: 'utf8' }).trim();
+  const { result } = await cdp.send('Runtime.evaluate', { expression: 'document.querySelector("#file-input-open")' });
+  if (!result?.objectId) throw new Error('File input #file-input-open not found for CDP upload');
+  await cdp.send('DOM.setFileInputFiles', { files: [winPath], objectId: result.objectId });
+}
+
+async function probeWebGpuAdapter(page) {
+  return page.evaluate(async () => {
+    const adapter = await navigator.gpu?.requestAdapter().catch(() => null);
+    if (!adapter) return null;
+    const i = adapter.info ?? {};
+    return { vendor: i.vendor ?? '', architecture: i.architecture ?? '', description: i.description ?? '', isFallbackAdapter: adapter.isFallbackAdapter ?? null };
+  });
+}
+
+async function runSinglePair({ baseUrl, fixturePath, query, offline, setOnline, timeoutMs }) {
+  const cdpUrl = process.env.IFC_GPU_CDP_URL ?? null;
+  const profileDir = cdpUrl ? null : mkdtempSync('/tmp/ifc-reopen-bench-');
   const url = `${baseUrl}/?perfTrace=1${query ? `&${query}` : ''}`;
+  let browser = null;
   let context = null;
+  let page = null;
+  let cdp = null;
   try {
-    context = await chromium.launchPersistentContext(profileDir, {
-      channel: 'chrome',
-      headless: true,
-      viewport: { width: 1280, height: 720 },
-      args: CHROME_ARGS,
-      env: { ...process.env, TMPDIR: '/tmp' },
-    });
-    await context.addInitScript(INIT_FRAME_HOOK);
-    const page = context.pages()[0] ?? await context.newPage();
+    if (cdpUrl) {
+      browser = await chromium.connectOverCDP(cdpUrl);
+      context = browser.contexts()[0];
+      if (!context) throw new Error('IFC_GPU_CDP_URL browser has no persistent default context');
+      page = await context.newPage();
+      await page.setViewportSize({ width: 1280, height: 720 });
+      cdp = await context.newCDPSession(page);
+      await cdp.send('Storage.clearDataForOrigin', { origin: baseUrl, storageTypes: 'all' });
+      await cdp.send('Network.enable');
+      await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+      await page.addInitScript(INIT_FRAME_HOOK);
+    } else {
+      context = await chromium.launchPersistentContext(profileDir, {
+        channel: 'chrome', headless: true, viewport: { width: 1280, height: 720 },
+        args: CHROME_ARGS, env: { ...process.env, TMPDIR: '/tmp' },
+      });
+      await context.addInitScript(INIT_FRAME_HOOK);
+      page = context.pages()[0] ?? await context.newPage();
+    }
     await page.goto(url, { waitUntil: 'domcontentloaded' });
     await waitShell(page, timeoutMs);
+    const adapter = await probeWebGpuAdapter(page);
 
     // 1. Cold open
     await armObserver(page);
-    await page.locator('#file-input-open').setInputFiles(fixturePath);
+    await setFixtureFile(page, cdp, fixturePath, Boolean(cdpUrl));
     await waitForPickReady(page, timeoutMs);
     const coldPick = await performPick(page, null, timeoutMs);
     const cold = await readTimingsAndTrace(page);
@@ -195,7 +225,10 @@ async function runSinglePair({ baseUrl, fixturePath, query, offline, timeoutMs }
           await new Promise((r) => setTimeout(r, 50));
         }
       });
-      await context.setOffline(true);
+      setOnline(false);
+      await context.setOffline(true).catch(async () => {
+        if (cdp) await cdp.send('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });
+      });
     }
 
     // 2. Reload page
@@ -203,10 +236,11 @@ async function runSinglePair({ baseUrl, fixturePath, query, offline, timeoutMs }
     await page.reload({ waitUntil: 'domcontentloaded' });
     await waitShell(page, timeoutMs);
     const reloadMs = Date.now() - reloadStart;
+    const reopenCrossOriginIsolated = await page.evaluate(() => globalThis.crossOriginIsolated === true);
 
     // 3. Re-open same model
     await armObserver(page, { sampleEntityId: cold.propertySampleId });
-    await page.locator('#file-input-open').setInputFiles(fixturePath);
+    await setFixtureFile(page, cdp, fixturePath, Boolean(cdpUrl));
     await waitForPickReady(page, timeoutMs);
     const reopenPick = await performPick(page, coldPick.fraction, timeoutMs);
     const reopen = await readTimingsAndTrace(page);
@@ -228,11 +262,24 @@ async function runSinglePair({ baseUrl, fixturePath, query, offline, timeoutMs }
       projectionMaxAbsDiff: Math.max(...coldProjection.map((value, i) => Math.abs(value - reopenProjection[i]))),
       pixelDiffPct: pixelCompare.diffPct,
       pixelMeanAbsDiff: pixelCompare.meanAbsDiff,
+      reopenCrossOriginIsolated,
     };
-    return { ok: true, cold, cacheTail, reloadMs, reopen, correctness };
+    return { ok: true, adapter, cold, cacheTail, reloadMs, reopen, correctness };
   } finally {
-    await context?.close().catch(() => { /* swallow-ok: teardown cleanup */ });
-    rmSync(profileDir, { recursive: true, force: true });
+    setOnline(true);
+    await context?.setOffline(false).catch(() => { /* swallow-ok: teardown cleanup */ });
+    if (cdp) {
+      await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }).catch(() => { /* swallow-ok: teardown cleanup */ });
+      await cdp.send('Storage.clearDataForOrigin', { origin: baseUrl, storageTypes: 'all' }).catch(() => { /* swallow-ok: teardown cleanup */ });
+      await cdp.detach().catch(() => { /* swallow-ok: teardown cleanup */ });
+    }
+    if (cdpUrl) {
+      await page?.close().catch(() => { /* swallow-ok: teardown cleanup */ });
+      await browser?.close().catch(() => { /* swallow-ok: CDP disconnect */ });
+    } else {
+      await context?.close().catch(() => { /* swallow-ok: teardown cleanup */ });
+      if (profileDir) rmSync(profileDir, { recursive: true, force: true });
+    }
   }
 }
 
@@ -268,7 +315,7 @@ async function main() {
     ? [{ id: 'A', dist: opts.distA }, { id: 'B', dist: opts.distB }]
     : [{ id: 'single', dist: opts.dist }];
   let activeRoot = sides[0].dist;
-  const { server, baseUrl } = await startServer(() => activeRoot, opts.port);
+  const { server, baseUrl, setOnline } = await startServer(() => activeRoot, opts.port);
   const report = { startedAt: new Date().toISOString(), opts, results: {} };
   let failed = false;
 
@@ -291,7 +338,7 @@ async function main() {
           process.stdout.write(`[iter ${iter + 1}/${opts.iters}] ${side.id} ${label} ... `);
           let sample;
           try {
-            sample = await runSinglePair({ baseUrl, fixturePath: absPath, query: opts.query, offline: opts.offline, timeoutMs: opts.timeoutMs });
+            sample = await runSinglePair({ baseUrl, fixturePath: absPath, query: opts.query, offline: opts.offline, setOnline, timeoutMs: opts.timeoutMs });
           } catch (error) {
             failed = true;
             report.results[side.id][fix].push({ ok: false, error: String(error) });
@@ -304,8 +351,10 @@ async function main() {
           const c = sample.cold, w = sample.reopen, eq = sample.correctness;
           failed ||= !eq.entityCountMatch || !eq.spatialNodeCountMatch || !eq.storeysMatch || !eq.pickMatch
             || eq.propMismatches !== 0 || eq.pixelDiffPct !== 0 || eq.projectionMaxAbsDiff > 1e-6
+            || (opts.offline && !eq.reopenCrossOriginIsolated)
             || c.interactiveMs === null || w.interactiveMs === null;
-          console.log(`cold=${c.interactiveMs}ms (1st=${c.firstFrameMs}, store=${c.storeReadyMs}, prop=${c.propertyQueryMs}, pick=${c.pickDoneMs}) | reopen=${w.interactiveMs}ms (path=${w.loadPath}, tier=${w.cacheTier}, snap=${w.snapshotAdopted}, 1st=${w.firstFrameMs}, store=${w.storeReadyMs}, prop=${w.propertyQueryMs}, pick=${w.pickDoneMs}) | write=${sample.cacheTail.snapshotOutcome ?? 'none'} (${sample.cacheTail.snapshotReason ?? 'none'}) | parity: ent=${eq.entityCountMatch} propDiff=${eq.propMismatches} pick=${eq.pickMatch} pxDiff=${eq.pixelDiffPct}% projectionDiff=${eq.projectionMaxAbsDiff}`);
+          const gpuTag = sample.adapter ? `${sample.adapter.vendor || 'unknown'}/${sample.adapter.architecture || 'unknown'}` : 'no-gpu';
+          console.log(`[${gpuTag}] cold=${c.interactiveMs}ms (1st=${c.firstFrameMs}, store=${c.storeReadyMs}, prop=${c.propertyQueryMs}, pick=${c.pickDoneMs}) | reopen=${w.interactiveMs}ms (path=${w.loadPath}, tier=${w.cacheTier}, snap=${w.snapshotAdopted}, 1st=${w.firstFrameMs}, store=${w.storeReadyMs}, prop=${w.propertyQueryMs}, pick=${w.pickDoneMs}) | write=${sample.cacheTail.snapshotOutcome ?? 'none'} (${sample.cacheTail.snapshotReason ?? 'none'}) | parity: ent=${eq.entityCountMatch} propDiff=${eq.propMismatches} pick=${eq.pickMatch} pxDiff=${eq.pixelDiffPct}% coi=${eq.reopenCrossOriginIsolated}`);
         }
       }
     }

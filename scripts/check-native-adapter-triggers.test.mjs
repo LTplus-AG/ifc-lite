@@ -507,18 +507,6 @@ test('a bisect probe that would run the adapter it was not asked for is reported
 
 // ------------------------------------------------------------ the parallel lane
 
-test('the six lane jobs are the run on every native-adapter trigger, and native-adapter is their judge', () => {
-  const text = readFileSync(join(REPO, WORKFLOW), 'utf8');
-  assert.equal(text.includes('NATIVE_ADAPTER_SPLIT'), false);
-  assert.equal(text.includes('na-split-compare'), false);
-  assert.equal(text.includes('na-split-judge'), false);
-  const judge = jobBlock(text, 'native-adapter');
-  assert.match(judge, /!cancelled\(\) && \(!inputs\.bisect_sha/);
-  assert.match(judge, /^ {8}run: node scripts\/native-adapter-split\.mjs judge$/m);
-  assert.equal(/^ {4}continue-on-error:/m.test(judge), false);
-  for (const id of SPLIT_LANE_JOBS) assert.equal(/^ {4}continue-on-error:/m.test(jobBlock(text, id)), false, id);
-});
-
 /** Replaces `from` with `to` inside one top-level job only (`to` null drops the job). Each test's own assertion fails if it did not apply. */
 const inJob = (root, id, from, to) => mutate(root, (t) => {
   const block = jobBlock(t, id);

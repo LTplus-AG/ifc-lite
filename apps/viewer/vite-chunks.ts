@@ -4,6 +4,8 @@
 
 /** Group large third-party payloads without claiming their shared dependencies. */
 export function vendorChunk(id: string): string | undefined {
+  // Keep React's DOM runtime in its own cacheable vendor chunk off main-*.js.
+  if (id.includes('/node_modules/react-dom/') || id.includes('/node_modules/scheduler/')) return 'react-dom';
   // Assistant text edits need ChangeSet, not the lazy CodeMirror editor UI.
   // Keep state separate so sharing it cannot pull the whole editor into startup.
   if (id.includes('/node_modules/@codemirror/state/')) return 'codemirror-state';

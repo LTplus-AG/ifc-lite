@@ -4,6 +4,27 @@ import { byteView, indexStep, recordReferences, recordTokens, StepReadError } fr
 
 export const EDIT_VALUE = '__ifc_lite_roundtrip_probe__';
 
+// Type-preserving edits, by the declared IfcValue member. Strings take the
+// marker value and booleans flip, so the expected token is never ambiguous.
+// `valueType` names the @ifc-lite/data PropertyValueType member.
+const STRING_EDIT = { value: EDIT_VALUE, token: `'${EDIT_VALUE}'` };
+const EDITS = {
+  IFCLABEL: { ...STRING_EDIT, valueType: 'Label' },
+  IFCTEXT: { ...STRING_EDIT, valueType: 'Text' },
+  IFCIDENTIFIER: { ...STRING_EDIT, valueType: 'Identifier' },
+  IFCBOOLEAN: { valueType: 'Boolean', flip: { '.T.': false, '.F.': true } },
+};
+
+function editFor(value) {
+  const edit = EDITS[value?.[0]];
+  if (!edit || value.length !== 4) return undefined;
+  if (edit.flip) {
+    const next = edit.flip[value[2]];
+    return next === undefined ? undefined : { valueType: edit.valueType, value: next, token: next ? '.T.' : '.F.' };
+  }
+  return value[2] === edit.token ? undefined : edit;
+}
+
 // Split direct arguments and keep nested lists/selects intact.
 function slots(tokens) {
   const result = [];
@@ -26,8 +47,10 @@ function ref(token) {
   return token?.startsWith('#') ? Number(token.slice(1)) : undefined;
 }
 
-// Exercise a real occurrence property, with one relation owner. Single-value
-// IfcLabel keeps the edit type fixed and gives an unambiguous expected record.
+// Exercise a real occurrence property, with one relation owner. A single
+// string or boolean value keeps the edit type fixed and gives an unambiguous
+// expected record; IfcLabel is preferred, then the order of EDITS.
+// Files without any such property are not applicable rather than failures.
 // Multiple incoming references to the set or atom require copy-on-write, so
 // this lane does not count such a target as a feasible one-record edit.
 export function chooseProperty(model) {
@@ -52,8 +75,9 @@ export function chooseProperty(model) {
       if (tokens[0] !== 'IFCPROPERTYSINGLEVALUE') continue;
       const [name, , value] = slots(tokens);
       const propName = simpleString(name);
-      if (!propName || value?.length !== 4 || value[0] !== 'IFCLABEL' || value[2] === `'${EDIT_VALUE}'`) continue;
-      candidates.set(propId, { id, hostId, setId, propId, propName, psetName, tokens });
+      const edit = editFor(value);
+      if (!propName || !edit) continue;
+      candidates.set(propId, { id, hostId, setId, propId, propName, psetName, tokens, edit, valueToken: value[0] });
     }
     // Sample a bounded pool and choose its first privately-owned member.
     if (candidates.size >= 32) break;
@@ -66,7 +90,10 @@ export function chooseProperty(model) {
       if (watched.has(id)) watched.set(id, watched.get(id) + 1);
     }
   }
-  return [...candidates.values()].find(({ setId, propId }) => watched.get(setId) === 1 && watched.get(propId) === 1);
+  const order = Object.keys(EDITS);
+  return [...candidates.values()]
+    .filter(({ setId, propId }) => watched.get(setId) === 1 && watched.get(propId) === 1)
+    .sort((a, b) => order.indexOf(a.valueToken) - order.indexOf(b.valueToken))[0];
 }
 
 function simpleString(slot) {
@@ -94,9 +121,9 @@ export function comparePropertyEdit(before, output, target) {
     return { status: 'fail', cause: 'property edit removed or added records' };
   }
   const tokens = recordTokens(after, edited);
-  const oldValue = slots(target.tokens)[2][2];
-  const valueIndex = target.tokens.indexOf(oldValue, target.tokens.indexOf('IFCLABEL') + 1);
-  const expectedValue = `'${EDIT_VALUE}'`;
+  const [nameSlot, descSlot] = slots(target.tokens);
+  const valueIndex = 2 + nameSlot.length + 1 + descSlot.length + 1 + 2;
+  const expectedValue = target.edit.token;
   const expected = target.tokens.with(valueIndex, expectedValue);
   if (tokens.length !== expected.length || tokens.some((token, i) => token !== expected[i])) {
     return { status: 'fail', cause: 'property value or neighboring attribute incorrect' };

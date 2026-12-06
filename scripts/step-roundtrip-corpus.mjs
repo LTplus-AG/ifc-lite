@@ -56,17 +56,22 @@ for (const entry of selected) {
 
 function score(entries, key) {
   const causes = {};
+  const notApplicable = [];
   let passed = 0;
   for (const result of entries) {
     const outcome = result[key] ?? result.input;
     if (outcome.status === 'pass') passed++;
+    else if (outcome.status === 'n/a') notApplicable.push(result.path);
     else (causes[outcome.cause] ??= []).push(result.path);
   }
+  const applicable = entries.length - notApplicable.length;
   return {
     passed,
+    applicable,
     total: entries.length,
-    percent: entries.length ? Math.round(10000 * passed / entries.length) / 100 : null,
+    percent: applicable ? Math.round(10000 * passed / applicable) / 100 : null,
     causes,
+    notApplicable,
   };
 }
 

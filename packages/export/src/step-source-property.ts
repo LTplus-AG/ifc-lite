@@ -41,6 +41,7 @@ function privateSourceRecords(bytes: Uint8Array, setId: number, propertyId: numb
     for (let digit = bytes[next] - 0x30; digit >= 0 && digit <= 9; digit = bytes[++next] - 0x30) {
       value = value * 10 + digit;
     }
+    if (next === offset + 1) continue;
     if (value === setId && ++setOccurrences > 2) return false;
     if (value === propertyId && ++propertyOccurrences > 2) return false;
   }
@@ -131,16 +132,24 @@ function propertyPatch(
 
   let [oldSlot, newSlot] = [record.slots[2], replacement];
   let prefix = record.prefix + record.slots.slice(0, 2).join(',') + ',';
-  // Preserve casing/spacing of a string select when its type does not change.
+  // Preserve casing/spacing of a scalar select when its type does not change.
   const oldStart = /^\s*(\w+)\s*\(\s*'/.exec(oldSlot);
   const newStart = /^(\w+)\('/.exec(newSlot);
   if (oldStart && newStart && oldStart[1].toUpperCase() === newStart[1]) {
     const open = oldStart[0].length - 1;
     const end = stepStringLiteralEnd(oldSlot, open);
-    if (end < 0) return undefined;
+    if (end < 0 || withoutComments(oldSlot.slice(end)) !== ')') return undefined;
     prefix += oldSlot.slice(0, open);
     oldSlot = oldSlot.slice(open, end);
     newSlot = newSlot.slice(newStart[0].length - 1, -1);
+  } else {
+    const oldScalar = /^(\s*(\w+)\s*\(\s*)([+-]?\d+(?:\.\d*(?:[Ee][+-]?\d+)?)?|\.[A-Za-z0-9_]+\.)(\s*\))/.exec(oldSlot);
+    const newScalar = /^(\w+)\(([^'()\s]+)\)$/.exec(newSlot);
+    if (oldScalar && newScalar && oldScalar[2].toUpperCase() === newScalar[1] && withoutComments(oldSlot.slice(oldScalar[0].length)) === '') {
+      prefix += oldScalar[1];
+      oldSlot = oldScalar[3];
+      newSlot = newScalar[2];
+    }
   }
   return {
     offset: ref.byteOffset + encoder.encode(prefix).length,

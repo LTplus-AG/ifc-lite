@@ -90,6 +90,11 @@ test('only the expected property and header timestamp may change', () => {
   assert.equal(comparePropertyEdit(source, Buffer.from(edited.replace('2027-01-01T00:00:00', 'arbitrary text')), target).status, 'fail');
   const shared = indexStep(byteView(step(before.toString().split('DATA;\n')[1].split('ENDSEC;')[0] + '#5=OTHER(#3);')));
   assert.equal(chooseProperty(shared), undefined);
+  const boolSource = indexStep(byteView(Buffer.from(before.toString().replace("IFCLABEL('before')", 'IfcBoolean( .T. )'))));
+  const boolTarget = chooseProperty(boolSource);
+  assert.deepEqual(boolTarget.edit, { valueType: 'Boolean', value: false, token: '.F.' });
+  const boolEdited = boolSource.text.replace('.T.', '.F.');
+  assert.equal(comparePropertyEdit(boolSource, Buffer.from(boolEdited), boolTarget).status, 'pass');
 });
 
 test('semantic DATA equivalence reports header metadata and byte changes independently', () => {

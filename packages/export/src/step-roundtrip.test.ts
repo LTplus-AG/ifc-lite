@@ -325,6 +325,18 @@ describe('whole-source STEP saves', () => {
     expect(Buffer.from(result.content).toString('utf8')).toContain('END-ISO-10303-21;');
   });
 
+  it('preserves mixed casing and spacing around non-string scalar selects when only the value changes', async () => {
+    const original = source('#20').replace("IFCLABEL('Before')", 'IfcBoolean( .T. )');
+    const store = await new IfcParser().parseColumnar(toArrayBuffer(Buffer.from(original)), { deferPropertyAtomIndex: true });
+    const view = new MutablePropertyView(null, 'source-save-bool');
+    view.setOnDemandExtractor((id) => extractPropertiesOnDemand(store, id));
+    view.setProperty(20, 'Pset_Test', 'Label', false, PropertyValueType.Boolean);
+    const result = new StepExporter(store, view).export({ schema: 'IFC4', preserveSource: true });
+    expect(Buffer.from(result.content).toString('utf8')).toBe(original.replace('.T.', '.F.'));
+    expect(result.stats.newEntityCount).toBe(0);
+    expect(result.stats.modifiedEntityCount).toBe(1);
+  });
+
   it('copies a shared property set so a neighboring occurrence keeps its value', async () => {
     const result = await edit(source('#20,#21'));
     const parsed = await new IfcParser().parseColumnar(toArrayBuffer(Buffer.from(result.content)));

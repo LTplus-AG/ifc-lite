@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { compareStep } from './compare.mjs';
 import { byteView, indexStep, StepReadError } from './records.mjs';
-import { chooseProperty, comparePropertyEdit, EDIT_VALUE } from './property.mjs';
+import { chooseProperty, comparePropertyEdit } from './property.mjs';
 
 const [workspace, root, rawEntry] = process.argv.slice(2);
 const entry = JSON.parse(rawEntry);
@@ -53,6 +53,7 @@ async function probe() {
   try {
     const model = indexStep(byteView(source));
     const target = !model.duplicateIds.size && chooseProperty(model);
+    if (model.duplicateIds.size) property = blocked('source repeats entity ids');
     if (target) {
       const { MutablePropertyView } = await load('mutations');
       const { PropertyValueType } = await load('data');
@@ -63,11 +64,13 @@ async function probe() {
       const match = effectiveSet.length === 1
         && effectiveSet[0].properties.filter((prop) => prop.name === propName).length === 1;
       if (match) {
-        view.setProperty(hostId, psetName, propName, EDIT_VALUE, PropertyValueType.Label);
+        view.setProperty(hostId, psetName, propName, target.edit.value, PropertyValueType[target.edit.valueType]);
         property = comparePropertyEdit(model, new StepExporter(store, view).export(options).content, target);
+      } else {
+        property = blocked('property view does not resolve one set and member for the target');
       }
     }
-    property ??= blocked('no unambiguous occurrence IfcLabel edit in probe pool');
+    property ??= { status: 'n/a', cause: 'no private string or boolean IfcPropertySingleValue in a property set' };
   } catch (error) {
     property = error instanceof StepReadError
       ? blocked('property probe cannot frame source')

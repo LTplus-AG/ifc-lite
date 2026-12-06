@@ -221,13 +221,8 @@ import { uploadIndividualMesh, type IndividualMeshFrame } from './individual-mes
 import type { PointCloudRenderer, PointCloudAssetHandle, ResolvedPointCloudRenderOptions } from './pointcloud/point-cloud-renderer.js';
 import type { RasterResolve } from './raster-resolve.js';
 import { pointCloudSupport, pointCloudsUnavailableError } from './point-cloud-support.js';
-import {
-    appendPointCloudChunk as appendPointCloudChunkImpl,
-    beginPointCloudStream as beginPointCloudStreamImpl,
-    endPointCloudStream as endPointCloudStreamImpl,
-    removePointCloudAsset as removePointCloudAssetImpl, removePointCloudChunk as removePointCloudChunkImpl,
-    type PointCloudStreamHost,
-} from './pointcloud/point-cloud-stream-lifecycle.js';
+import { preloadGpuCodecRuntime } from './gpu-codec-loader.js';
+import { appendPointCloudChunk as appendPointCloudChunkImpl, beginPointCloudStream as beginPointCloudStreamImpl, endPointCloudStream as endPointCloudStreamImpl, removePointCloudAsset as removePointCloudAssetImpl, removePointCloudChunk as removePointCloudChunkImpl, type PointCloudStreamHost } from './pointcloud/point-cloud-stream-lifecycle.js';
 import type { PointCloudAsset } from '@ifc-lite/geometry';
 import type { DeviationComputer, DeviationComputeContext, DeviationComputeOptions, DeviationComputeResult } from './deviation/deviation-computer.js';
 export type { DeviationAssetStats } from './deviation/deviation-readback.js';
@@ -632,7 +627,7 @@ export class Renderer {
         });
         const resolveModule = this.rasterHdr ? await import('./raster-resolve.js') : null;
         if (resolveModule && generation !== this.initGeneration) return;
-        await initializingDevice.init(this.canvas);
+        await Promise.all([initializingDevice.init(this.canvas), preloadGpuCodecRuntime()]);
 
         // A `destroy()` (or a newer `init()`) landed while we were parked on the
         // device. Everything below allocates a full GPU stack — two pipelines,

@@ -6,8 +6,9 @@ import type { BatchedMesh } from './types.js';
 import type { RenderPipeline } from './pipeline.js';
 import { mergeGeometry } from './scene-geometry.js';
 import { BATCH_CONSTANTS } from './constants.js';
-import { latticeCollapsesGeometry, quantizeInterleaved, type LatticeFrame } from './quantize.js';
+import { computeQuantizedFrame, latticeCollapsesGeometry, quantizeInterleaved, type LatticeFrame } from './quantize.js';
 import { createStaticGpuBuffer } from './gpu-static-upload.js';
+import { canUseGpuCompute, getGpuCodecRuntime } from './gpu-codec-loader.js';
 import type { MergedBatchBytes } from './scene-snapshot-batches.js';
 import { meshUniformArena, type MeshUniformSlot } from './mesh-uniform-arena.js';
 import type { BatchQuantization } from './scene-derived-batches.js';
@@ -24,6 +25,13 @@ import {
  * batches among them once the pipelines exist.
  */
 export const builtUnquantized = new WeakSet<BatchedMesh>();
+
+/** Release temporary GPU geometry dictionaries after finalize or scene reset. */
+export function releaseGpuGeometryDictionaries(device: GPUDevice | null | undefined): void {
+  const codec = getGpuCodecRuntime();
+  codec?.releaseTopologyDict(device);
+  codec?.releaseVertexDict(device);
+}
 
 /** Record `batch` in `builtUnquantized` when it was built with quantization off; returns it. */
 export function noteQuantization(quantized: BatchQuantization, batch: BatchedMesh): BatchedMesh {
@@ -88,25 +96,33 @@ export function createSceneBatch(
   // `DeviationPipeline.uploadBvh` (see paired-buffer-leak.test.ts), generalised
   // to a run of N instead of a pair.
   const allocated: GPUBuffer[] = [];
+  const transient: GPUBuffer[] = [];
+  const retired: GPUBuffer[] = [];
   let uniformSlot: MeshUniformSlot | undefined;
   const track = (buffer: GPUBuffer): GPUBuffer => {
     allocated.push(buffer);
     return buffer;
   };
+  const codec = canUseGpuCompute(device) ? getGpuCodecRuntime() : null;
+  const useGpuExpand = codec !== null;
+  let encoder: GPUCommandEncoder | null = null;
+  let encodedAny = false;
+  const getEncoder = (): GPUCommandEncoder => (encoder ??= device.createCommandEncoder({ label: 'batch-expand' }));
   try {
     let quantized: { min: [number, number, number]; step: number } | undefined;
     let vertexBuffer: GPUBuffer;
+    const vertexCount = (merged.vertexData.length / (BATCH_CONSTANTS.BYTES_PER_VERTEX / 4)) | 0;
     // `auto` also stays f32 when the ~1 mm lattice would collapse or crumple an
     // entity's shape (#9068, #11444); `required` keeps its source batch's decision (#4832).
-    const quantizedData = options.quantized === 'required' || (options.quantized === 'auto'
-      && !latticeCollapsesGeometry(merged.vertexData, BATCH_CONSTANTS.BYTES_PER_VERTEX / 4, merged.indices, meshDataArray))
-      ? quantizeInterleaved(
-          merged.vertexData,
-          BATCH_CONSTANTS.BYTES_PER_VERTEX / 4,
-          options.lattice,
-        )
+    const wantsQuant = options.quantized === 'required' || (options.quantized === 'auto'
+      && !latticeCollapsesGeometry(merged.vertexData, BATCH_CONSTANTS.BYTES_PER_VERTEX / 4, merged.indices, meshDataArray));
+    let quantizedData = wantsQuant && (!useGpuExpand || Boolean(options.onMerged))
+      ? quantizeInterleaved(merged.vertexData, BATCH_CONSTANTS.BYTES_PER_VERTEX / 4, options.lattice)
       : null;
-    if (!quantizedData && options.quantized === 'required') {
+    const quantFrame = quantizedData
+      ? { quantMin: quantizedData.quantMin, step: quantizedData.step }
+      : (wantsQuant ? computeQuantizedFrame(merged.vertexData, BATCH_CONSTANTS.BYTES_PER_VERTEX / 4, options.lattice) : null);
+    if (!quantFrame && options.quantized === 'required') {
       // A subset of a quantized batch always fits its lattice range, so this
       // cannot happen unless the derived batch was built from pieces outside
       // its source batch. Say so: a partial sub-batch drawn instead of its
@@ -118,15 +134,56 @@ export function createSceneBatch(
     }
     const arenaUsage = options.arenaCopySource ? GPUBufferUsage.COPY_SRC : 0;
     const vertexUsage = GPUBufferUsage.VERTEX | (options.copySource ? GPUBufferUsage.COPY_SRC : 0) | arenaUsage;
-    if (quantizedData) {
-      vertexBuffer = track(createStaticGpuBuffer(device, quantizedData.vertexData, vertexUsage));
-      quantized = { min: quantizedData.quantMin, step: quantizedData.step };
-    } else {
-      vertexBuffer = track(createStaticGpuBuffer(device, merged.vertexData, vertexUsage));
+    let vertexExpanded = false;
+    if (useGpuExpand && vertexCount > 0) {
+      const dstVertex = device.createBuffer({
+        size: Math.max(4, vertexCount * (quantFrame ? 12 : BATCH_CONSTANTS.BYTES_PER_VERTEX)),
+        usage: vertexUsage | GPUBufferUsage.STORAGE,
+      });
+      if (codec!.encodeExpandFlatVertices(
+        device, getEncoder(), meshDataArray, vertexCount, dstVertex,
+        { origin: merged.origin, quantMin: quantFrame?.quantMin, internAll: options.copySource === true },
+        transient, retired,
+      )) {
+        vertexBuffer = track(dstVertex);
+        if (quantFrame) quantized = { min: quantFrame.quantMin, step: quantFrame.step };
+        vertexExpanded = true;
+        encodedAny = true;
+      } else {
+        dstVertex.destroy();
+      }
+    }
+    if (!vertexExpanded) {
+      if (quantFrame && !quantizedData) {
+        quantizedData = quantizeInterleaved(merged.vertexData, BATCH_CONSTANTS.BYTES_PER_VERTEX / 4, options.lattice);
+      }
+      if (quantizedData) {
+        vertexBuffer = track(createStaticGpuBuffer(device, quantizedData.vertexData, vertexUsage));
+        quantized = { min: quantizedData.quantMin, step: quantizedData.step };
+      } else {
+        vertexBuffer = track(createStaticGpuBuffer(device, merged.vertexData, vertexUsage));
+      }
     }
 
-    // Create index buffer
-    const indexBuffer = track(createStaticGpuBuffer(device, merged.indices, GPUBufferUsage.INDEX | arenaUsage));
+    // Create index buffer (fragments keep COPY_SRC | STORAGE so StreamAssembly
+    // can concatenate and rebase them on the GPU without re-uploading from CPU).
+    const indexUsage = GPUBufferUsage.INDEX | (options.copySource ? GPUBufferUsage.COPY_SRC | GPUBufferUsage.STORAGE : 0) | arenaUsage;
+    let indexBuffer: GPUBuffer | null = null;
+    if (useGpuExpand && merged.indices.length > 0) {
+      const dstIndex = device.createBuffer({
+        size: Math.max(4, merged.indices.length * 4),
+        usage: indexUsage | GPUBufferUsage.STORAGE,
+      });
+      if (codec!.encodeExpandFlatIndices(device, getEncoder(), meshDataArray, merged.indices.length, dstIndex, transient, retired)) {
+        indexBuffer = track(dstIndex);
+        encodedAny = true;
+      } else {
+        dstIndex.destroy();
+      }
+    }
+    if (!indexBuffer) {
+      indexBuffer = track(createStaticGpuBuffer(device, merged.indices, indexUsage));
+    }
 
     const uniform = createBatchUniform(device, pipeline);
     uniformSlot = uniform.uniformSlot;
@@ -159,16 +216,37 @@ export function createSceneBatch(
         { frameOrigin: options.origin },
       );
       if (lodIndices) {
-        lod1IndexBuffer = track(createStaticGpuBuffer(device, lodIndices, GPUBufferUsage.INDEX | arenaUsage));
+        if (useGpuExpand && lodIndices.length > 0 && vertexCount <= 65536) {
+          const dstLod = device.createBuffer({
+            size: Math.max(4, lodIndices.length * 4),
+            usage: GPUBufferUsage.INDEX | GPUBufferUsage.STORAGE | arenaUsage,
+          });
+          if (codec!.encodeExpandSingleIndexArray(device, getEncoder(), lodIndices, dstLod, transient, retired, false)) {
+            lod1IndexBuffer = track(dstLod);
+            encodedAny = true;
+          } else {
+            dstLod.destroy();
+          }
+        }
+        if (!lod1IndexBuffer) {
+          lod1IndexBuffer = track(createStaticGpuBuffer(device, lodIndices, GPUBufferUsage.INDEX | arenaUsage));
+        }
         lod1IndexCount = lodIndices.length;
       }
+    }
+    if (encodedAny) {
+      device.queue.submit([getEncoder().finish()]);
+      for (const buf of transient) buf.destroy();
+      for (const buf of retired) buf.destroy();
+      transient.length = 0;
+      retired.length = 0;
     }
     options.onMerged?.({ vertexData: quantizedData?.vertexData ?? merged.vertexData, indices: merged.indices, ...(lodIndices ? { lod1Indices: lodIndices } : {}) });
 
     return noteQuantization(options.quantized, {
       id: options.id,
       colorKey: options.colorKey,
-      vertexBuffer,
+      vertexBuffer: vertexBuffer!,
       indexBuffer,
       indexCount: merged.indices.length,
       color,
@@ -189,7 +267,11 @@ export function createSceneBatch(
     });
   } catch (error) {
     uniformSlot?.release();
-    for (const buffer of allocated) {
+    if (codec) {
+      codec.releaseTopologyDict(device);
+      codec.releaseVertexDict(device);
+    }
+    for (const buffer of [...allocated, ...transient, ...retired]) {
       try {
         buffer.destroy();
       } catch (disposeError) {

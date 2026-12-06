@@ -1,0 +1,271 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * GPU-side compute kernel for camera-relative instanced RTE deltas (vertex slot 2).
+ *
+ * Replaces per-camera-move CPU repacking and `writeBuffer` uploads of every
+ * visible instanced template (~311 KiB per frame on Snowdon, ~4.6 MiB over an
+ * orbit) with ONE 32-byte camera uniform write + one compute submission across
+ * all dirty templates. Each template caches its static 16-byte params buffer,
+ * anchor source, and bind group once, so subsequent camera moves allocate zero
+ * buffers/bind groups and upload only 32 bytes total. Uses full Shewchuk/Dekker
+ * double-float subtraction fenced by a runtime `1.0` multiplier (mirroring
+ * `gpu-instance-cull.ts`) so 5,000 km georeferenced models stay sub-millimetre.
+ */
+
+import { canUseGpuCompute } from './gpu-index-rebase.js';
+import { computeDispatch2D } from './gpu-geometry-codec-shaders.js';
+import type { WorldPoint } from './relative-to-eye.js';
+
+const INSTANCED_RTE_WGSL = /* wgsl */ `
+struct CameraUniform {
+  eyeHi: vec4<f32>, // xyz = fround(camera), w = 1.0 (runtime reassociation fence)
+  eyeLo: vec4<f32>, // xyz = fround(camera - eyeHi), w = 0.0
+}
+struct TplParams {
+  count: u32,
+  strideWords: u32, // 22 = instanceBuffer col3 (no lo), 3 = packed hi-only, 6 = packed hi+lo
+  offsetWords: u32, // 12 = instanceBuffer col3, 0 = packed anchor buffer
+  strideX: u32,
+}
+@group(0) @binding(0) var<uniform> cam: CameraUniform;
+@group(0) @binding(1) var<uniform> tpl: TplParams;
+@group(0) @binding(2) var<storage, read> anchors: array<u32>;
+@group(0) @binding(3) var<storage, read_write> outDeltas: array<vec4<f32>>;
+
+fn twoSum(a0: vec3<f32>, b0: vec3<f32>, k: f32) -> array<vec3<f32>, 2> {
+  let a = a0 * k;
+  let b = b0 * k;
+  let s = (a + b) * k;
+  let bb = (s - a) * k;
+  let av = (s - bb) * k;
+  let e = ((a - av) * k) + ((b - bb) * k);
+  return array<vec3<f32>, 2>(s, e);
+}
+
+fn dfSub(aHi: vec3<f32>, aLo: vec3<f32>, bHi: vec3<f32>, bLo: vec3<f32>, k: f32) -> array<vec3<f32>, 2> {
+  let s = twoSum(aHi, -bHi, k);
+  let t = twoSum(aLo, -bLo, k);
+  let c = (s[1] + t[0]) * k;
+  let v = twoSum(s[0], c, k);
+  let w = (t[1] + v[1]) * k;
+  return twoSum(v[0], w, k);
+}
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let i = gid.y * tpl.strideX + gid.x;
+  if (i >= tpl.count) { return; }
+  let base = i * tpl.strideWords + tpl.offsetWords;
+  let aHi = vec3<f32>(
+    bitcast<f32>(anchors[base]),
+    bitcast<f32>(anchors[base + 1u]),
+    bitcast<f32>(anchors[base + 2u]),
+  );
+  var aLo = vec3<f32>(0.0, 0.0, 0.0);
+  if (tpl.strideWords == 6u) {
+    aLo = vec3<f32>(
+      bitcast<f32>(anchors[base + 3u]),
+      bitcast<f32>(anchors[base + 4u]),
+      bitcast<f32>(anchors[base + 5u]),
+    );
+  }
+  let res = dfSub(aHi, aLo, cam.eyeHi.xyz, cam.eyeLo.xyz, cam.eyeHi.w);
+  outDeltas[i * 2u] = vec4<f32>(res[0], 0.0);
+  outDeltas[i * 2u + 1u] = vec4<f32>(res[1], 0.0);
+}
+`;
+
+/** Static GPU anchor source + cached bind group attached to an `InstancedRteDeltaStream`. */
+export interface GpuRteStreamCache {
+  readonly device: GPUDevice;
+  readonly anchorBuffer: GPUBuffer;
+  readonly ownsAnchorBuffer: boolean;
+  readonly paramBuffer: GPUBuffer;
+  readonly bindGroup: GPUBindGroup;
+  readonly count: number;
+  readonly wx: number;
+  readonly wy: number;
+}
+
+interface RteComputeState {
+  readonly layout: GPUBindGroupLayout;
+  readonly pipeline: GPUComputePipeline;
+  readonly cameraBuffer: GPUBuffer;
+  readonly cameraScratch: Float32Array;
+}
+
+const deviceRteStates = new WeakMap<GPUDevice, RteComputeState>();
+
+function getRteComputeState(device: GPUDevice): RteComputeState {
+  let state = deviceRteStates.get(device);
+  if (state) return state;
+  const layout = device.createBindGroupLayout({
+    label: 'inst-rte-compute-bgl',
+    entries: [
+      { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform', minBindingSize: 32 } },
+      { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform', minBindingSize: 16 } },
+      { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
+      { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+    ],
+  });
+  const pipeline = device.createComputePipeline({
+    label: 'inst-rte-compute-pipeline',
+    layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
+    compute: {
+      module: device.createShaderModule({ label: 'inst-rte-compute-wgsl', code: INSTANCED_RTE_WGSL }),
+      entryPoint: 'main',
+    },
+  });
+  const cameraBuffer = device.createBuffer({
+    label: 'inst-rte-camera-uniform',
+    size: 32,
+    usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+  });
+  state = { layout, pipeline, cameraBuffer, cameraScratch: new Float32Array(8) };
+  deviceRteStates.set(device, state);
+  return state;
+}
+
+/** True when `device` and `dstBuffer` support GPU-side RTE delta computation. */
+export function canComputeRteDeltasOnGpu(device: GPUDevice, dstBuffer: GPUBuffer): boolean {
+  if (!canUseGpuCompute(device)) return false;
+  const usage = dstBuffer.usage;
+  if (typeof usage !== 'number' || (usage & GPUBufferUsage.STORAGE) === 0) return false;
+  const maxStorage = device.limits?.maxStorageBufferBindingSize ?? 128 * 1024 * 1024;
+  return dstBuffer.size <= maxStorage;
+}
+
+/** Destroy any GPU resources owned by a cached per-template RTE compute state. */
+export function destroyGpuRteStreamCache(cache: GpuRteStreamCache | undefined): void {
+  if (!cache) return;
+  cache.paramBuffer.destroy();
+  if (cache.ownsAnchorBuffer) cache.anchorBuffer.destroy();
+}
+
+/**
+ * Build and cache static GPU resources for one template's RTE delta stream.
+ * Reuses `sourceInstanceBuffer` (0 bytes uploaded!) when `sourceMatchesAnchors`
+ * is true and the buffer carries `STORAGE`; otherwise uploads static packed
+ * anchors (12B/occ when exact f32, or 24B/occ split hi+lo for georeferenced models).
+ */
+export function createGpuRteStreamCache(
+  device: GPUDevice,
+  canonicalAnchors: Float64Array,
+  count: number,
+  dstBuffer: GPUBuffer,
+  sourceInstanceBuffer?: GPUBuffer,
+  sourceMatchesAnchors?: boolean,
+): GpuRteStreamCache | null {
+  if (count <= 0 || !canComputeRteDeltasOnGpu(device, dstBuffer)) return null;
+  const maxStorage = device.limits?.maxStorageBufferBindingSize ?? 128 * 1024 * 1024;
+  const state = getRteComputeState(device);
+
+  let anchorBuffer: GPUBuffer;
+  let ownsAnchorBuffer = false;
+  let strideWords: 3 | 6 | 22;
+  let offsetWords: 0 | 12;
+
+  const canReuseInstance =
+    sourceMatchesAnchors === true &&
+    sourceInstanceBuffer !== undefined &&
+    typeof sourceInstanceBuffer.usage === 'number' &&
+    (sourceInstanceBuffer.usage & GPUBufferUsage.STORAGE) !== 0 &&
+    sourceInstanceBuffer.size <= maxStorage &&
+    sourceInstanceBuffer.size >= count * 88;
+
+  if (canReuseInstance) {
+    anchorBuffer = sourceInstanceBuffer;
+    strideWords = 22;
+    offsetWords = 12;
+  } else {
+    let hasLo = false;
+    for (let i = 0; i < count * 3; i++) {
+      const v = canonicalAnchors[i];
+      if (Math.fround(v) !== v) { hasLo = true; break; }
+    }
+    strideWords = hasLo ? 6 : 3;
+    offsetWords = 0;
+    const bytes = count * strideWords * 4;
+    if (bytes > maxStorage) return null;
+    const data = new Float32Array(count * strideWords);
+    if (hasLo) {
+      for (let i = 0; i < count; i++) {
+        const a = i * 3, o = i * 6;
+        const hx = Math.fround(canonicalAnchors[a]);
+        const hy = Math.fround(canonicalAnchors[a + 1]);
+        const hz = Math.fround(canonicalAnchors[a + 2]);
+        data[o] = hx; data[o + 1] = hy; data[o + 2] = hz;
+        data[o + 3] = Math.fround(canonicalAnchors[a] - hx);
+        data[o + 4] = Math.fround(canonicalAnchors[a + 1] - hy);
+        data[o + 5] = Math.fround(canonicalAnchors[a + 2] - hz);
+      }
+    } else {
+      for (let i = 0; i < count * 3; i++) data[i] = canonicalAnchors[i];
+    }
+    anchorBuffer = device.createBuffer({
+      label: hasLo ? 'inst-rte-anchors-24b' : 'inst-rte-anchors-12b',
+      size: Math.max(16, bytes),
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    });
+    device.queue.writeBuffer(anchorBuffer, 0, data);
+    ownsAnchorBuffer = true;
+  }
+
+  const { wx, wy, strideX } = computeDispatch2D(count);
+  let paramBuffer: GPUBuffer | null = null;
+  try {
+    paramBuffer = device.createBuffer({
+      label: 'inst-rte-tpl-param',
+      size: 16,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+    device.queue.writeBuffer(paramBuffer, 0, new Uint32Array([count, strideWords, offsetWords, strideX]));
+    const bindGroup = device.createBindGroup({
+      layout: state.layout,
+      entries: [
+        { binding: 0, resource: { buffer: state.cameraBuffer } },
+        { binding: 1, resource: { buffer: paramBuffer } },
+        { binding: 2, resource: { buffer: anchorBuffer } },
+        { binding: 3, resource: { buffer: dstBuffer } },
+      ],
+    });
+    return { device, anchorBuffer, ownsAnchorBuffer, paramBuffer, bindGroup, count, wx, wy };
+  } catch (err) {
+    paramBuffer?.destroy();
+    if (ownsAnchorBuffer) anchorBuffer.destroy();
+    throw err;
+  }
+}
+
+/**
+ * Compute camera-relative RTE deltas on the GPU for all dirty `caches` in ONE
+ * command encoder submission and ONE 32-byte camera uniform write.
+ */
+export function dispatchGpuRteDeltas(
+  device: GPUDevice,
+  camera: WorldPoint,
+  caches: readonly GpuRteStreamCache[],
+): void {
+  if (caches.length === 0) return;
+  const state = getRteComputeState(device);
+  const [cx, cy, cz] = camera;
+  const ex = Math.fround(cx), ey = Math.fround(cy), ez = Math.fround(cz);
+  const cs = state.cameraScratch;
+  cs[0] = ex; cs[1] = ey; cs[2] = ez; cs[3] = 1.0; // runtime 1.0 fence
+  cs[4] = Math.fround(cx - ex); cs[5] = Math.fround(cy - ey); cs[6] = Math.fround(cz - ez); cs[7] = 0;
+  device.queue.writeBuffer(state.cameraBuffer, 0, cs);
+
+  const encoder = device.createCommandEncoder({ label: 'inst-rte-deltas-compute' });
+  const pass = encoder.beginComputePass({ label: 'inst-rte-deltas-pass' });
+  pass.setPipeline(state.pipeline);
+  for (let i = 0; i < caches.length; i++) {
+    const c = caches[i];
+    pass.setBindGroup(0, c.bindGroup);
+    pass.dispatchWorkgroups(c.wx, c.wy, 1);
+  }
+  pass.end();
+  device.queue.submit([encoder.finish()]);
+}

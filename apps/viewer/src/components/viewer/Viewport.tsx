@@ -125,6 +125,7 @@ export function Viewport({
 }: ViewportProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rendererRef = useRef<Renderer | null>(null);
+  const quantizedReadyRef = useRef<Promise<unknown> | null>(null);
   const annotationLineVertexCountRef = useRef(0);
   const [isInitialized, setIsInitialized] = useState(false);
   const [gpuRecoveryEpoch, setGpuRecoveryEpoch] = useState(0);
@@ -651,9 +652,11 @@ export function Viewport({
       if (isQuantizedEnabled()) {
         // Async: WebGPU validates the quantized pipelines before the scene
         // may produce 12B buffers; batches built in the meantime stay f32.
-        void renderer.enableQuantizedBatches().then((on) => {
+        const probe = renderer.enableQuantizedBatches().then((on) => {
           console.log(`[Viewport] quantized vertices ${on ? 'on (12B lattice)' : 'UNAVAILABLE (pipeline probe failed)'}`);
         });
+        quantizedReadyRef.current = probe;
+        void probe.finally(() => { if (quantizedReadyRef.current === probe) quantizedReadyRef.current = null; });
       }
       // Read-only debug/e2e hooks, cleared on viewport teardown below.
       installViewportDebugHooks(renderer, () => ({ hiddenIds: hiddenEntitiesRef.current, isolatedIds: isolatedEntitiesRef.current }), () => annotationLineVertexCountRef.current);
@@ -1081,6 +1084,7 @@ export function Viewport({
 
     return () => {
       aborted = true;
+      quantizedReadyRef.current = null;
       unregisterAgentViewport();
       if (animationFrameRef.current !== null) {
         cancelAnimationFrame(animationFrameRef.current);
@@ -1373,6 +1377,7 @@ export function Viewport({
     clearColorRef,
     releaseGeometryAfterFinalize: releaseGeometryAfterStream,
     onGeometryReleased,
+    quantizedReadyRef,
   });
 
   useAppearanceReferences(rendererRef, isInitialized);

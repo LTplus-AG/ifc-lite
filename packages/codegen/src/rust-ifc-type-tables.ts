@@ -84,8 +84,10 @@ export function generateCompactIfcTypeImpl(
         (tag < Self::KNOWN_COUNT).then_some(tag)
     }
 
+    /// # Safety
+    /// \`tag\` must be strictly less than \`Self::KNOWN_COUNT\`.
     #[inline]
-    fn from_known_tag(tag: u16) -> Self {
+    unsafe fn from_known_tag(tag: u16) -> Self {
         debug_assert!(tag < Self::KNOWN_COUNT);
         // SAFETY: \`IfcType\` is \`#[repr(C, u16)]\` and every discriminant in
         // \`0..KNOWN_COUNT\` is a fieldless unit variant whose representation is
@@ -121,7 +123,10 @@ ${generateTypeNameParser(typeUniverse, tagByUpper)}
         Self::KNOWN_ID_KEYS
             .binary_search(&id)
             .ok()
-            .map(|i| Self::from_known_tag(Self::KNOWN_ID_TAGS[i]))
+            .map(|i| {
+                // SAFETY: Every tag in KNOWN_ID_TAGS is emitted in 0..KNOWN_COUNT.
+                unsafe { Self::from_known_tag(Self::KNOWN_ID_TAGS[i]) }
+            })
     }
 
     /// Get CRC32 type ID
@@ -156,7 +161,8 @@ ${generateTypeNameParser(typeUniverse, tagByUpper)}
     /// Get parent type (if any)
     pub fn parent(&self) -> Option<Self> {
         let parent = Self::KNOWN_PARENTS[self.known_tag()? as usize];
-        (parent < Self::KNOWN_COUNT).then(|| Self::from_known_tag(parent))
+        // SAFETY: Guarded by \`parent < Self::KNOWN_COUNT\`.
+        (parent < Self::KNOWN_COUNT).then(|| unsafe { Self::from_known_tag(parent) })
     }
 
     /// Check if this type is a subtype of another

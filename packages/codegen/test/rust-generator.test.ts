@@ -119,7 +119,7 @@ describe('generateRust — schema.rs IfcType enum', () => {
     expect(rust.schema).toContain('const SLOT_TAGS: [u16; 3] = [');
     expect(slots).toContain('IFCWALL');
     // The slot's own UPPERCASE spelling, not the hash, decides a hit.
-    expect(rust.schema).toContain('(Self::known_upper_by_tag(tag) == s).then(|| Self::from_known_tag(tag))');
+    expect(rust.schema).toContain('(Self::known_upper_by_tag(tag) == s).then(|| unsafe { Self::from_known_tag(tag) })');
     expect(rust.schema).toContain('if !(7..=16).contains(&s.len()) {');
   });
 
@@ -169,10 +169,19 @@ describe('generateRust — schema.rs IfcType enum', () => {
   });
 
   it('keeps as_str() UPPERCASE and name() PascalCase (they must not collapse)', () => {
-    expect(rust.schema).toContain('const KNOWN_UPPER_BLOB: &\'static str = "');
-    expect(rust.schema).toContain('IFCWALL');
-    expect(rust.schema).toContain('const KNOWN_NAME_BLOB: &\'static str = "');
-    expect(rust.schema).toContain('IfcWall');
+    const enumBody = rust.schema.match(/pub enum IfcType \{([\s\S]*?)\n\}/)?.[1] ?? '';
+    const variants = [...enumBody.matchAll(/^    (Ifc[A-Za-z0-9_]+),$/gm)].map((m) => m[1]);
+    const wallTag = variants.indexOf('IfcWall');
+    expect(wallTag).toBeGreaterThanOrEqual(0);
+    const upperBlob = rust.schema.match(/const KNOWN_UPPER_BLOB: &'static str = "([^"]+)";/)?.[1];
+    const nameBlob = rust.schema.match(/const KNOWN_NAME_BLOB: &'static str = "([^"]+)";/)?.[1];
+    const offsetsRaw = rust.schema.match(/const KNOWN_NAME_OFFSETS: \[u(?:16|32); \d+\] = \[([^\]]+)\];/)?.[1];
+    expect(upperBlob).toBeDefined();
+    expect(nameBlob).toBeDefined();
+    expect(offsetsRaw).toBeDefined();
+    const offsets = offsetsRaw!.split(',').map((s) => Number(s.trim()));
+    expect(upperBlob!.slice(offsets[wallTag], offsets[wallTag + 1])).toBe('IFCWALL');
+    expect(nameBlob!.slice(offsets[wallTag], offsets[wallTag + 1])).toBe('IfcWall');
   });
 
   it('emits a parent() table entry only for entities that declare SUBTYPE OF', () => {

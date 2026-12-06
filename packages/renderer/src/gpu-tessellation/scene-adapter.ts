@@ -102,13 +102,15 @@ export function createGpuTessellatedBatchedMesh(
     if (x0 < mnX) mnX = x0; if (y0 < mnY) mnY = y0; if (z0 < mnZ) mnZ = z0;
     if (x1 > mxX) mxX = x1; if (y1 > mxY) mxY = y1; if (z1 > mxZ) mxZ = z1;
   }
-  if (indexRanges.length > 1) {
-    indexRanges.sort((a, b) => a[0] - b[0]);
-    for (let i = 1; i < indexRanges.length; i++) {
-      if (indexRanges[i - 1]![1] > indexRanges[i]![0]) {
-        throw new RangeError('GPU tessellation spans must have disjoint index ranges');
-      }
-    }
+  indexRanges.sort((a, b) => a[0] - b[0]);
+  let coveredEnd = 0;
+  for (const [start, end] of indexRanges) {
+    if (start < coveredEnd) throw new RangeError('GPU tessellation spans must have disjoint index ranges');
+    if (start > coveredEnd) throw new RangeError('GPU tessellation spans must cover all result indices without gaps');
+    coveredEnd = end;
+  }
+  if (coveredEnd !== result.indexCount) {
+    throw new RangeError('GPU tessellation spans must cover all result indices without gaps');
   }
   if (spanMap.size > 1 && typeof result.indexBuffer.usage === 'number' && (result.indexBuffer.usage & 0x08) === 0) {
     throw new RangeError('Multi-entity GPU BatchedMesh indexBuffer must include GPUBufferUsage.COPY_DST');

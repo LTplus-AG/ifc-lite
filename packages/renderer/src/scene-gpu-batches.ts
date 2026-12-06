@@ -240,14 +240,36 @@ export class SceneGpuBatches {
       for (const layer of layers) {
         const hit = raycastBoundingBoxes(rayOrigin, rayDir, rayDirInv, rayDirSign, layer, hiddenIds, isolatedIds, clip);
         if (!hit) continue;
-        if (!best || hit.distance < best.distance) {
+        const eps = best ? 1e-9 * Math.max(1, Math.abs(best.distance), Math.abs(hit.distance)) : 0;
+        if (!best || hit.distance < best.distance - eps) {
           best = scope !== undefined ? { ...hit, modelIndex: scope } : hit;
-        } else if (hit.distance === best.distance && hit.expressId === best.expressId && best.modelIndex !== scope) {
-          best = { expressId: best.expressId, distance: best.distance };
+        } else if (Math.abs(hit.distance - best.distance) <= eps && hit.expressId === best.expressId && best.modelIndex !== scope) {
+          best = { expressId: best.expressId, distance: Math.min(best.distance, hit.distance) };
+        } else if (hit.distance < best.distance) {
+          best = scope !== undefined ? { ...hit, modelIndex: scope } : hit;
         }
       }
     }
     return best;
+  }
+
+  /** Merge a GPU fallback raycast against a CPU hit, preserving model ambiguity on same-entity equal-distance ties. */
+  raycastAgainstCpu(
+    cpuHit: RaycastHit | null,
+    rayOrigin: Vec3, rayDir: Vec3, rayDirInv: Vec3, rayDirSign: [number, number, number],
+    hiddenIds?: Set<number>, isolatedIds?: Set<number> | null, clip?: PickClipState | null,
+  ): RaycastHit | null {
+    const gpuHit = this.raycast(rayOrigin, rayDir, rayDirInv, rayDirSign, hiddenIds, isolatedIds, clip);
+    if (!gpuHit) return cpuHit;
+    if (!cpuHit) return gpuHit;
+    const eps = 1e-9 * Math.max(1, Math.abs(cpuHit.distance), Math.abs(gpuHit.distance));
+    if (gpuHit.expressId === cpuHit.expressId && Math.abs(gpuHit.distance - cpuHit.distance) <= eps) {
+      const distance = Math.min(cpuHit.distance, gpuHit.distance);
+      return gpuHit.modelIndex !== undefined && gpuHit.modelIndex === cpuHit.modelIndex
+        ? { expressId: cpuHit.expressId, distance, modelIndex: cpuHit.modelIndex }
+        : { expressId: cpuHit.expressId, distance };
+    }
+    return gpuHit.distance < cpuHit.distance ? gpuHit : cpuHit;
   }
 
   /** Test each individual GPU span box against a selection rectangle so disjoint spans never match in the empty gap between them. */

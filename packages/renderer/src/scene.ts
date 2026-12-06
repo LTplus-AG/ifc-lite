@@ -3868,8 +3868,7 @@ export class Scene {
     // When geometry data has been released, use bounding-box-only raycast.
     if (this.geometryReleased) {
       const cpu = raycastBoundingBoxes(rayOrigin, rayDir, rayDirInv, rayDirSign, this.boundingBoxes, hiddenIds, isolatedIds, clip);
-      const gpu = this.gpuBatches.raycast(rayOrigin, rayDir, rayDirInv, rayDirSign, hiddenIds, isolatedIds, clip);
-      return gpu && (!cpu || gpu.distance < cpu.distance) ? gpu : cpu;
+      return this.gpuBatches.raycastAgainstCpu(cpu, rayOrigin, rayDir, rayDirInv, rayDirSign, hiddenIds, isolatedIds, clip);
     }
 
     // Full triangle-level raycast with bounding-box pre-filter
@@ -3914,9 +3913,8 @@ export class Scene {
       }
     }
 
-    const gpuHit = this.gpuBatches.raycast(rayOrigin, rayDir, rayDirInv, rayDirSign, hiddenIds, isolatedIds, clip);
     const cpuHit = flatHit && instancedHit ? (instancedHit.distance < flatHit.distance ? instancedHit : flatHit) : (flatHit ?? instancedHit);
-    return gpuHit && (!cpuHit || gpuHit.distance < cpuHit.distance) ? gpuHit : cpuHit;
+    return this.gpuBatches.raycastAgainstCpu(cpuHit, rayOrigin, rayDir, rayDirInv, rayDirSign, hiddenIds, isolatedIds, clip);
   }
 
   /**

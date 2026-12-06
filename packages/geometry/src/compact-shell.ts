@@ -137,6 +137,15 @@ function faceNormal(corner: Float64Array, n: Float64Array): void {
   for (let k = 0; k < 3; k++) { n[k * 3] = nx / length; n[k * 3 + 1] = ny / length; n[k * 3 + 2] = nz / length; }
 }
 
+/** Each shell's cell by its row ref (copies share both), so its retained decode can be measured without a read. */
+const cells = new WeakMap<CompactRef, ShellCell>();
+
+/** The f32 arrays a shell decoded and keeps: none before its first geometry read. Never decodes. */
+export function retainedDecode(ref: CompactRef): Array<Float32Array | Uint32Array> {
+  const decoded = cells.get(ref)?.decoded;
+  return decoded ? [decoded.positions, decoded.normals, decoded.indices] : [];
+}
+
 function hydrate(cell: ShellCell): DecodedGeometry {
   if (!cell.decoded) {
     cell.decoded = decodeCompactMesh(cell.ref, cell.origin);
@@ -149,6 +158,7 @@ function installShell(mesh: MeshData, ref: CompactRef): void {
   const o = mesh.origin;
   const cell: ShellCell = { ref, origin: o ? [o[0], o[1], o[2]] : [0, 0, 0] };
   ref.origin = cell.origin;
+  cells.set(ref, cell);
   for (const key of GEOMETRY_KEYS) {
     Object.defineProperty(mesh, key, {
       enumerable: true,

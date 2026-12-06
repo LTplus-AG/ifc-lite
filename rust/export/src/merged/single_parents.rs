@@ -286,10 +286,11 @@ impl ParentClaims {
         }
     }
 
-    /// Write the folds of [`Self::claim`] into the finished DATA section `out`
-    /// (an owner may be written before the rel folded into it), and return a
-    /// warning per later rel whose objects lost the relationship.
-    pub(super) fn apply_folds(&self, out: &mut String) -> Vec<String> {
+    /// Write the folds of [`Self::claim`] into the finished DATA section of
+    /// `out`, which starts at `data` (an owner may be written before the rel
+    /// folded into it), and return a warning per later rel whose objects lost
+    /// the relationship.
+    pub(super) fn apply_folds(&self, out: &mut String, data: usize) -> Vec<String> {
         let mut warnings: Vec<String> = self.unfolded.iter().map(|(rel, count)| format!(
             "A later model's relationship (merged id #{rel}) was not written: an earlier model already wrote one for the same merged entity, and it could not take the {count} other object(s) the later one named, so those objects lost that relationship."
         )).collect();
@@ -302,7 +303,7 @@ impl ParentClaims {
         // one record over several lines (EXPORT-MERGE-12, #7683).
         let mut rebuilt = String::with_capacity(out.len() + 64 * pending.len());
         let mut copied = 0;
-        let mut scanner = ifc_lite_core::EntityScanner::new(out.as_bytes());
+        let mut scanner = ifc_lite_core::EntityScanner::new_at(out.as_bytes(), data);
         while let Some((id, _, start, end)) = scanner.next_entity() {
             let Some((partner, ids)) = pending.get(&id).copied() else { continue };
             if let Some(text) = append_to_list_attr(&out[start..end], *partner, ids) {

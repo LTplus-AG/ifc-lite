@@ -20,6 +20,7 @@ export const assistantSourcesFr = {
   "assistantSources.boundaryPresentation": "Vues de caméra enregistrées pour les présentations ; aucun résultat d’analyse.",
   "assistantSources.boundaryAssistant": "L’Assistant lui-même. Les conversations enregistrées sont rouvertes, jamais jointes comme contexte.",
   "assistantSources.boundaryEnvironment": "Paramètres d’affichage du ciel, de l’éclairage et de l’heure solaire. Aucune analyse solaire n’est enregistrée ; ces paramètres ne mesurent pas les performances en lumière naturelle.",
+  "assistantSources.boundaryRender": "Les paramètres de rendu règlent l’apparence de l’image. Ils ne fournissent aucun résultat d’analyse à l’Assistant.",
   "assistantSources.boundaryIdsStudio": "Création IDS. Modifier un document d’exigences ne produit aucun résultat d’analyse ; exécutez-le dans Validation pour discuter de ses constats.",
   "assistantSources.boundaryInflux": "Télémétrie InfluxDB expérimentale. Les mesures sont récupérées avec un jeton limité à la session et ne sont pas partagées avec l’assistant.",
 } satisfies Catalogue;

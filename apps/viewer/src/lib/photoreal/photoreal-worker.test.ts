@@ -11,6 +11,7 @@ import {
   notifyPhotorealFrame, photorealStats, registerPhotorealHost, startPhotoreal, stopPhotoreal,
 } from './photoreal-host.js';
 import type { PhotorealWorkerCommand, PhotorealWorkerEvent } from './photoreal-worker-protocol.js';
+import { resetPhotorealSettings, setPhotorealHdri, updatePhotorealSettings } from './photoreal-settings-store.js';
 
 it('Render shows only the current completed worker view and preserves the raster geometry (#12386)', async (t) => {
   let animation: FrameRequestCallback | undefined;
@@ -61,6 +62,7 @@ it('Render shows only the current completed worker view and preserves the raster
   const pieces = [mesh, wall2];
   let geometryChanged: (() => void) | undefined;
   let cameraX = 0;
+  let orthoSize = 2;
   const renderer = Object.assign(Object.create(null) as Renderer, {
     getCanvas: () => raster,
     getScene: () => ({
@@ -73,13 +75,13 @@ it('Render shows only the current completed worker view and preserves the raster
       },
     }),
     getCamera: () => ({
-      getActiveLensShift: () => 0,
+      getActiveLensShift: () => ({ x: 0, y: 0 }),
       getPosition: () => ({ x: cameraX, y: 0, z: 2 }),
       getTarget: () => ({ x: 0, y: 0, z: 0 }),
       getUp: () => ({ x: 0, y: 1, z: 0 }),
       getFOV: () => Math.PI / 4,
       getProjectionMode: () => 'perspective',
-      getOrthoSize: () => 2,
+      getOrthoSize: () => orthoSize,
       getAspect: () => 1,
     }),
   });
@@ -121,24 +123,66 @@ it('Render shows only the current completed worker view and preserves the raster
   assert.equal(overlay.style.opacity, '1');
   assert.equal(raster.style.opacity, '0');
   assert.equal(photorealStats()?.presentedSceneRevision, 1);
+  const runsBefore = commands.length;
+  orthoSize = 9;
+  animation?.(500);
+  assert.equal(overlay.style.opacity, '1', 'the inactive ortho size keeps the perspective image (#12609)');
+  assert.equal(commands.length, runsBefore, 'and sends the worker nothing to trace');
+
+  updatePhotorealSettings({ exposureEv: 1 });
+  assert.equal(commands.at(-1)?.type, 'display');
+  assert.equal(overlay.style.opacity, '1', 'grading keeps the converged image visible');
+  updatePhotorealSettings({ quality: 'high' });
+  assert.equal(overlay.style.opacity, '0', 'new trace settings hide the previous image');
+  animation?.(600);
+  const settingsRun = commands.at(-1);
+  assert.equal(settingsRun?.type, 'run');
+  assert.equal(settingsRun.view.settings.quality, 'high');
+  assert.equal(settingsRun.view.settings.exposureEv, 1);
+  assert.ok(settingsRun.view.revision > secondRun.view.revision);
+  assert.equal(commands.filter(({ type }) => type === 'scene').length, 1, 'settings reuse the geometry');
+  worker.reply({ type: 'status', revision: settingsRun.view.revision, status: 'finished' });
+  assert.equal(overlay.style.opacity, '1');
+
+  await setPhotorealHdri('studio.hdr', new TextEncoder().encode('#?RADIANCE\n').buffer);
+  animation?.(700);
+  const hdriRun = commands.at(-1);
+  assert.equal(hdriRun?.type, 'run');
+  const hdriRevision = hdriRun.view.revision;
+  worker.reply({ type: 'environment', revision: hdriRevision, hdriFailed: false, sunClamped: false });
+  worker.reply({ type: 'status', revision: hdriRevision, status: 'finished' });
+  frame = { ...frame, environment: { sunDirection: [0.6, 0.8, 0] } } as RenderOptions;
+  notifyPhotorealFrame();
+  animation?.(800);
+  assert.equal(commands.at(-1), hdriRun, 'the viewer sun does not invalidate an HDRI render');
+  assert.equal(overlay.style.opacity, '1');
+
+  worker.reply({ type: 'environment', revision: hdriRevision, hdriFailed: true, sunClamped: false });
+  notifyPhotorealFrame();
+  animation?.(900);
+  const fallbackRun = commands.at(-1);
+  assert.equal(fallbackRun?.type, 'run');
+  assert.ok(fallbackRun.view.revision > hdriRevision, 'a fallback sky follows the viewer sun');
+  assert.deepEqual(fallbackRun.view.sun, [0.6, 0.8, 0]);
+  worker.reply({ type: 'status', revision: fallbackRun.view.revision, status: 'finished' });
   t.mock.method(performance, 'now', () => 0);
   t.mock.timers.enable({ apis: ['setTimeout'] });
   frame = { ...frame, hiddenIds: new Set([...initiallyHidden, 99]) };
-  animation?.(501);
+  animation?.(901);
   assert.equal(overlay.style.opacity, '1', 'hiding an absent entity preserves the completed image');
   t.mock.timers.tick(100);
   frame = { ...frame, hiddenIds: new Set([1]) };
-  animation?.(601);
+  animation?.(1001);
   assert.equal(overlay.style.opacity, '0', 'hiding traced geometry restores raster before collecting');
   assert.equal(raster.style.opacity, '');
   assert.equal(commands.at(-1)?.type, 'pause');
 
   t.mock.timers.tick(50);
   await Promise.resolve();
-  animation?.(651);
+  animation?.(1051);
   const replacementRun = commands.at(-1);
   assert.equal(replacementRun?.type, 'run', 'later edits must not postpone the first scheduled scan');
-  assert.ok(replacementRun.view.revision > secondRun.view.revision);
+  assert.ok(replacementRun.view.revision > fallbackRun.view.revision);
   const replacementScene = commands.filter(command => command.type === 'scene').at(-1);
   assert.equal(replacementScene?.type, 'scene');
   assert.notEqual(replacementScene, scene);
@@ -149,11 +193,12 @@ it('Render shows only the current completed worker view and preserves the raster
   assert.equal(overlay.style.opacity, '1');
   pieces.pop();
   geometryChanged?.();
-  animation?.(652);
+  animation?.(1052);
   assert.equal(overlay.style.opacity, '0', 'removed geometry must not stay visible during a rebuild');
   assert.equal(raster.style.opacity, '');
 
   stopPhotoreal();
+  resetPhotorealSettings();
   assert.equal(terminated, true);
   assert.equal(overlay.isConnected, false);
   assert.equal(raster.style.opacity, '');

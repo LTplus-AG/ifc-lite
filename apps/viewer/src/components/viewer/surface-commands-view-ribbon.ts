@@ -9,7 +9,6 @@ import { useViewerStore } from '@/store';
 import { resolve as t } from '@/i18n/registry';
 import { toast } from '@/components/ui/toast-store';
 import { hostViewSaveAvailable, saveViewFromCommand } from '@/lib/host-view/host-view-bridge';
-import { photorealAvailable } from '@/lib/photoreal/photoreal-state';
 import type { CameraCommandId } from './toolbar/camera-commands';
 import type { SurfaceCommandDefinition, SurfaceCommandState } from './surface-commands';
 
@@ -44,13 +43,9 @@ export const RIBBON_VIEW_SURFACE_COMMANDS: readonly (SurfaceCommandDefinition & 
     ribbonTooltipKey: 'ribbon.view.renderTooltip',
     keywords: 'render photoreal path tracing realistic global illumination shadows', category: 'View', icon: Render,
     surfaces: paletteAndRibbon,
-    enabled: () => photorealAvailable(),
-    run: () => {
-      void import('@/lib/photoreal/photoreal-controls').then(({ toggleRenderFromCommand }) => {
-        return toggleRenderFromCommand();
-      }).catch((error: unknown) => {
-        toast.error(t('ribbon.view.renderFailed', { reason: String(error) }));
-      });
+    enabled: alwaysEnabled,
+    run: ({ surface }) => {
+      useViewerStore.getState().toggleWorkspacePanel('render', surface);
     },
   },
   {

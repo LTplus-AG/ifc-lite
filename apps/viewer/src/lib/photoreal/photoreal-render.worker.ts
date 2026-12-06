@@ -2,11 +2,15 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { Camera, Engine, EnvironmentLight, ProceduralSky, RenderLoop } from '@meimu/mutracer';
+import { Engine, RenderLoop } from '@meimu/mutracer';
 import { applyViewerCamera } from './photoreal-camera.js';
 import { photorealMeshes } from './photoreal-meshes.js';
 import type { PhotorealSceneData } from './photoreal-scene.js';
-import { rotationYMatrix } from './photoreal-sun.js';
+import { PhotorealCamera } from './photoreal-projection.js';
+import { PhotorealEnvironment } from './photoreal-environment.js';
+import { photorealDisplaySettings, photorealRenderSettings } from './photoreal-settings.js';
+import type { PhotorealHdri } from './photoreal-settings-store.js';
+import { photorealLoopSettingsKey, photorealRunOutcome } from './photoreal-run-outcome.js';
 import type { PhotorealWorkerCommand, PhotorealWorkerEvent, PhotorealWorkerView } from './photoreal-worker-protocol.js';
 
 const post = (message: PhotorealWorkerEvent) => self.postMessage(message);
@@ -17,10 +21,11 @@ let scene: Pick<PhotorealSceneData, 'anchor' | 'bounds'> | null = null;
 let revision = 0;
 let finishedRevision = 0;
 let lastView: PhotorealWorkerView | null = null;
+let settingsKey = '';
 let failed = false;
-const camera = new Camera({ projection: 'perspective', fov: 45, near: 0.05, far: 100_000 });
-const sky = new ProceduralSky({ resolution: [2048, 1024] });
-const skyLight = new EnvironmentLight({ map: sky });
+let hdri: PhotorealHdri | null = null;
+const camera = new PhotorealCamera({ projection: 'perspective', fov: 45, near: 0.05, far: 100_000 });
+const environment = new PhotorealEnvironment();
 
 function fail(error: unknown): void {
   if (failed) return;
@@ -34,7 +39,7 @@ self.addEventListener('unhandledrejection', (event) => {
   fail(event.reason);
 });
 
-async function initialize(canvas: OffscreenCanvas, maxSamples: number): Promise<void> {
+async function initialize(canvas: OffscreenCanvas): Promise<void> {
   const next = new Engine({ canvas, backend: 'webgpu' });
   try {
     await next.init();
@@ -47,7 +52,7 @@ async function initialize(canvas: OffscreenCanvas, maxSamples: number): Promise<
   engine.camera = camera;
   loop = new RenderLoop(engine, {
     preview: false,
-    final: { maxSamples, bounces: 5, denoiser: { type: 'oidn' } },
+    final: { denoiser: { type: 'oidn' } },
   });
   loop.on('status', ({ status }) => {
     if (status === 'error') {
@@ -66,20 +71,37 @@ async function initialize(canvas: OffscreenCanvas, maxSamples: number): Promise<
 }
 
 function run(view: PhotorealWorkerView): void {
-  if (!engine || !loop || !scene) return;
+  if (!engine || !loop || !scene || !engine.scene) return;
   if (view.revision !== revision) {
     loop.stop();
-    if (view.width !== lastView?.width || view.height !== lastView?.height) {
-      engine.display.setSize(view.width, view.height);
-    }
-    if (view.sun.time !== lastView?.sun.time) sky.time = view.sun.time;
-    if (view.sun.rotationY !== lastView?.sun.rotationY) skyLight.transform = rotationYMatrix(view.sun.rotationY);
-    applyViewerCamera(view.camera, scene.anchor, scene.bounds, camera);
+    const resized = view.width !== lastView?.width || view.height !== lastView?.height;
+    if (resized) engine.display.setSize(view.width, view.height);
+    const environmentChanged = environment.apply(engine.scene, view.settings, view.sun, hdri);
+    applyViewerCamera(view.camera, scene.anchor, scene.bounds, camera, view.settings);
+    const nextSettingsKey = photorealLoopSettingsKey(view.settings);
+    const sameLoopSettings = nextSettingsKey === settingsKey;
+    settingsKey = nextSettingsKey;
+    Object.assign(loop.final, photorealRenderSettings(view.settings));
+    Object.assign(engine.display, photorealDisplaySettings(view.settings));
     // Commit before tagging events with the new revision. MuTracer invalidates
     // old samples and pending denoise work on commit.
-    engine.update();
+    const outcome = photorealRunOutcome({
+      committed: engine.update(), environmentChanged, resized, sameLoopSettings, finished: finishedRevision === revision,
+    });
+    if (outcome === 'restart') loop.final.restart();
     revision = view.revision;
     lastView = view;
+    post({ type: 'environment', revision, ...environment.state });
+    if (outcome === 'keep') {
+      // Nothing MuTracer traces changed, so no new 'finished' would come:
+      // the completed image is this revision's image. Present it again so
+      // grading from this revision applies.
+      engine.display.present(loop.final);
+      finishedRevision = revision;
+      post({ type: 'sample', revision, samples: loop.samples });
+      post({ type: 'status', revision, status: 'finished' });
+      return;
+    }
   } else if (finishedRevision === revision) {
     // A pause can finish its last in-flight work without emitting a fresh
     // status transition when the viewer comes back to the identical view.
@@ -94,13 +116,26 @@ self.onmessage = async ({ data }: MessageEvent<PhotorealWorkerCommand>) => {
   try {
     switch (data.type) {
       case 'init':
-        await initialize(data.canvas, data.maxSamples);
+        await initialize(data.canvas);
         break;
       case 'scene':
         if (engine) {
           const { anchor, bounds } = data.scene;
           scene = { anchor, bounds };
-          engine.scene = { meshes: photorealMeshes(data.scene), lights: [skyLight], background: [0, 0, 0, 0] };
+          engine.scene = {
+            meshes: [...photorealMeshes(data.scene), ...environment.meshesFor(data.scene)],
+            lights: [environment.light],
+            background: [0, 0, 0, 0],
+          };
+        }
+        break;
+      case 'hdri':
+        hdri = data.hdri;
+        break;
+      case 'display':
+        if (engine && loop) {
+          Object.assign(engine.display, photorealDisplaySettings(data.settings));
+          if (finishedRevision === revision && finishedRevision > 0) engine.display.present(loop.final);
         }
         break;
       case 'run':

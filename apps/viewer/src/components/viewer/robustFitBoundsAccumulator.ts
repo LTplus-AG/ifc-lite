@@ -48,7 +48,7 @@ export type Bounds = { min: { x: number; y: number; z: number }; max: { x: numbe
 export interface RobustFitMeshInput {
   positions: Float32Array | Float64Array;
   origin?: readonly [number, number, number] | null;
-  /** A compact mesh (`?compactGeom`): its row carries the exact source box, so `positions` (a decode) is not read. */
+  /** A compact mesh: its row carries the exact source box, so `positions` (a decode) is not read. */
   compact?: CompactRef;
   /** IFC class; an `IfcBuildingElementProxy` may be a coordination marker (#5633). */
   ifcType?: string;

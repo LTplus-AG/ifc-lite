@@ -22,7 +22,7 @@ import { LOD_MIN_TRIANGLES } from './lod-simplify.js';
  * the merge or LOD builders, id lanes, this format. A stale snapshot is not
  * rejected by anything else and would draw garbage.
  */
-export const SCENE_SNAPSHOT_REVISION = 3; // 2: per-batch lattice collapse guard (#9068); 3: batch laneIds (#10653)
+export const SCENE_SNAPSHOT_REVISION = 4; // 2: per-batch lattice collapse guard (#9068); 3: batch laneIds (#10653); 4: piece index counts, paged identities
 
 const MAGIC = 0x53534649; // "IFSS"
 const HEADER_BYTES = 16;
@@ -46,6 +46,8 @@ export interface SceneSnapshotBatch {
   laneIds?: Uint32Array;
   /** Position of each piece in the load's queue order, parallel to `expressIds`. */
   ordinals: Uint32Array;
+  /** Each piece's index count, parallel to `expressIds`: with its entity, what a reopen's piece must match. */
+  pieceIndexCounts: Uint32Array;
   vertexData: Uint8Array;
   indices: Uint32Array;
   lod1Indices?: Uint32Array;
@@ -55,6 +57,9 @@ export interface SceneSnapshot {
   /** Every setting the batch bytes depend on; see {@link sceneSnapshotPolicy}. */
   policy: string;
   pieceCount: number;
+  /** The compact meshes the capture left on their pages, as sorted `[expressId, vertexCount, indexCount]` triples
+   *  ({@link pagedIdentities}): a hydrating reopen's compact meshes must give the same triples. Empty when none. */
+  paged: Uint32Array;
   nextSplitId: number;
   sharedFrameOrigins: [number, Vec3][];
   activeBuckets: [string, string][];
@@ -102,17 +107,19 @@ function crc32(bytes: Uint8Array): number {
 
 type PayloadRef = [offset: number, length: number];
 
-interface BatchTableRow extends Omit<SceneSnapshotBatch, 'expressIds' | 'laneIds' | 'ordinals' | 'vertexData' | 'indices' | 'lod1Indices'> {
+interface BatchTableRow extends Omit<SceneSnapshotBatch, 'expressIds' | 'laneIds' | 'ordinals' | 'pieceIndexCounts' | 'vertexData' | 'indices' | 'lod1Indices'> {
   expressIds: PayloadRef;
   laneIds?: PayloadRef;
   ordinals: PayloadRef;
+  pieceIndexCounts: PayloadRef;
   vertexData: PayloadRef;
   indices: PayloadRef;
   lod1Indices?: PayloadRef;
 }
 
-interface SnapshotTable extends Omit<SceneSnapshot, 'batches'> {
+interface SnapshotTable extends Omit<SceneSnapshot, 'batches' | 'paged'> {
   payloadBytes: number;
+  paged: PayloadRef;
   batches: BatchTableRow[];
 }
 
@@ -130,11 +137,12 @@ function snapshotParts(snapshot: SceneSnapshot): { head: BlobPart[]; payloads: U
     payloadBytes += padding;
     return [offset, bytes.byteLength];
   };
-  const table: SnapshotTable = { ...snapshot, payloadBytes: 0, batches: snapshot.batches.map(({ expressIds, laneIds, ordinals, vertexData, indices, lod1Indices, ...row }) => ({
+  const table: SnapshotTable = { ...snapshot, payloadBytes: 0, paged: place(snapshot.paged), batches: snapshot.batches.map(({ expressIds, laneIds, ordinals, pieceIndexCounts, vertexData, indices, lod1Indices, ...row }) => ({
     ...row,
     expressIds: place(expressIds),
     ...(laneIds ? { laneIds: place(laneIds) } : {}),
     ordinals: place(ordinals),
+    pieceIndexCounts: place(pieceIndexCounts),
     vertexData: place(vertexData),
     indices: place(indices),
     ...(lod1Indices ? { lod1Indices: place(lod1Indices) } : {}),
@@ -202,14 +210,16 @@ export function decodeSceneSnapshot(buffer: ArrayBuffer): SceneSnapshot | null {
     && offset % PAYLOAD_ALIGN === 0 && length % width === 0 && offset + length <= table.payloadBytes;
   const u32 = ([offset, length]: PayloadRef) => new Uint32Array(buffer, start + offset, length / 4);
   const batches: SceneSnapshotBatch[] = [];
-  for (const { expressIds, laneIds, ordinals, vertexData, indices, lod1Indices, ...row } of table.batches) {
+  if (!Array.isArray(table.paged) || !inRange(table.paged, 12)) return null;
+  for (const { expressIds, laneIds, ordinals, pieceIndexCounts, vertexData, indices, lod1Indices, ...row } of table.batches) {
     if (!inRange(expressIds, 4) || !inRange(ordinals, 4) || !inRange(vertexData, 1) || !inRange(indices, 4)
+      || !Array.isArray(pieceIndexCounts) || !inRange(pieceIndexCounts, 4) || pieceIndexCounts[1] !== ordinals[1]
       || (lod1Indices && !inRange(lod1Indices, 4)) || (laneIds && !inRange(laneIds, 4)) || expressIds[1] !== ordinals[1]
       || (row.origin !== undefined && !isVec3(row.origin))) return null;
-    batches.push({ ...row, expressIds: u32(expressIds), ...(laneIds ? { laneIds: u32(laneIds) } : {}), ordinals: u32(ordinals),
+    batches.push({ ...row, expressIds: u32(expressIds), ...(laneIds ? { laneIds: u32(laneIds) } : {}), ordinals: u32(ordinals), pieceIndexCounts: u32(pieceIndexCounts),
       vertexData: new Uint8Array(buffer, start + vertexData[0], vertexData[1]),
       indices: u32(indices), ...(lod1Indices ? { lod1Indices: u32(lod1Indices) } : {}) });
   }
-  return { policy: table.policy, pieceCount: table.pieceCount, nextSplitId: table.nextSplitId,
+  return { policy: table.policy, pieceCount: table.pieceCount, paged: u32(table.paged), nextSplitId: table.nextSplitId,
     sharedFrameOrigins: table.sharedFrameOrigins, activeBuckets: table.activeBuckets, batches, hostData: table.hostData };
 }

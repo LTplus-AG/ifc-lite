@@ -10,11 +10,13 @@ import { existsSync, readFileSync } from 'node:fs';
 import type { RefObject } from 'react';
 import type { Renderer } from '@ifc-lite/renderer';
 import { computeSourceFingerprint } from '@ifc-lite/cache';
+import { posthog } from '@/lib/analytics';
 import { getCached, deleteCached } from '@/services/cacheService.js';
 import { useViewerStore } from '@/store';
 import { resolveLoadTessellationTier } from '@/store/constants.js';
 import { setGlobalRendererRef } from '@/hooks/useBCF';
 import { buildGeometryCacheKey } from './geometryCacheKey.js';
+import { compactGeometryExpected } from '../utils/compactGeometryLoad.js';
 import * as harness from '@/test/blank-ifc-loader-harness.js';
 import { installRealCacheCompressionTransport } from '@/test/cache-compression-transport.js';
 
@@ -37,9 +39,20 @@ it('writes the cold load\'s cache entry only after the renderer finished finaliz
   const bytes = new Uint8Array(readFileSync(fixture));
   const file = new File([bytes.buffer], 'C20-Institute-Var-2.ifc', { lastModified: 4321 });
   const state = useViewerStore.getState();
-  const key = buildGeometryCacheKey(bytes.length, computeSourceFingerprint(bytes).hex,
+  const keyFor = (compactRecords: boolean) => buildGeometryCacheKey(bytes.length, computeSourceFingerprint(bytes).hex,
     state.mergeLayers, undefined, state.geometryMode === 'fast',
-    resolveLoadTessellationTier(bytes.length / (1024 * 1024), state.geometryMode));
+    resolveLoadTessellationTier(bytes.length / (1024 * 1024), state.geometryMode), compactRecords);
+  // Node has no geometry worker pool (no `Worker`): this 10.8 MB primary load meshes f32 on the main thread, the
+  // no-pool fallback. It looks up and writes the f32 key and reports no compact records.
+  assert.equal(compactGeometryExpected('primary', bytes.length), false, 'no worker pool, no compact lookup');
+  assert.equal(compactGeometryExpected('primary', bytes.length, { workerPool: true }), true, 'the same load with a pool would');
+  const key = keyFor(false), compactKey = keyFor(true);
+  const loaded: Array<Record<string, unknown>> = [];
+  const realCapture = posthog.capture;
+  posthog.capture = ((event: string, props?: Record<string, unknown>) => {
+    if (event === 'ifc_model_loaded') loaded.push({ ...(props ?? {}) });
+    return undefined;
+  }) as typeof posthog.capture;
   let finalizing = true;
   // The harness's geometry never reaches a renderer; the loader still calls a
   // few scene methods at load start (cold-tier provider, …). Any method this
@@ -71,9 +84,15 @@ it('writes the cold load\'s cache entry only after the renderer finished finaliz
       assert.ok(performance.now() < writeDeadline, 'the entry is written once the scene settles');
       await new Promise<void>(resolve => setTimeout(resolve, 25));
     }
+    assert.ok(!(await getCached(compactKey)), 'f32 meshes are not filed under the compact key');
+    const event = loaded.find((props) => props.load_path === 'wasm');
+    assert.ok(event, 'the load reported ifc_model_loaded');
+    assert.equal(event.compact_records, false);
   } finally {
+    posthog.capture = realCapture;
     setGlobalRendererRef({ current: null } as RefObject<Renderer | null>);
     await transport.dispose();
     await deleteCached(key);
+    await deleteCached(compactKey);
   }
 });

@@ -1,0 +1,97 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * A roof plan shows the roof. The roof is a hip roof as a BIM authoring tool exports it: one IfcRoof with a body of
+ * its own, eaves at 3.0 m around 8 x 6 m, a ridge from x 2 to 6 at 4.5 m and four hips. Through `generateFloorPlan`
+ * its plan drew the eaves' outline at best, and none of the ridge or the hips; a projection shallower than the roof
+ * was tall cut it off above its eaves.
+ */
+
+import { describe, expect, it } from 'vitest';
+import type { MeshData } from '@ifc-lite/geometry';
+import { generateFloorPlan } from './drawing-generator.js';
+import { projectTo2D } from './math.js';
+import type { DrawingLine, MeshOutline2D, Point2D, SectionAxis } from './types.js';
+
+type P3 = [number, number, number];
+const OPTIONS = { useGPU: false, mergeLines: false, includeHiddenLines: true } as const;
+
+/** The hip roof: eaves at y 3.0, ridge at y 4.5, wound outward (slopes up, underside down). */
+const V: P3[] = [[0, 3, 0], [8, 3, 0], [8, 3, 6], [0, 3, 6], [2, 4.5, 3], [6, 4.5, 3]];
+const TRIANGLES = [
+  [0, 4, 5], [0, 5, 1], // south slope
+  [1, 5, 2], // east hip end
+  [2, 5, 4], [2, 4, 3], // north slope
+  [3, 4, 0], // west hip end
+  [0, 1, 2], [0, 2, 3], // underside
+];
+
+function roof(ifcType: string): MeshData {
+  const positions = new Float32Array(V.flat());
+  return {
+    expressId: 7, ifcType, modelIndex: 0, positions, normals: new Float32Array(positions.length),
+    indices: new Uint32Array(TRIANGLES.flat()), color: [1, 1, 1, 1],
+  };
+}
+
+/** The mesh's footprint, as the `meshOutline2d` binding gives it: the eaves, with the roof's extent along the axis. */
+function footprint(mesh: MeshData, axis: SectionAxis, flipped: boolean): MeshOutline2D {
+  const ring = [0, 1, 2, 3].flatMap((i) => {
+    const p = projectTo2D({ x: V[i][0], y: V[i][1], z: V[i][2] }, axis, flipped);
+    return [p.x, p.y];
+  });
+  return { contours: [ring], axisMin: 3, axisMax: 4.5 };
+}
+
+const at = (i: number): Point2D => projectTo2D({ x: V[i][0], y: V[i][1], z: V[i][2] }, 'y', false);
+const RIDGE: [Point2D, Point2D] = [at(4), at(5)];
+const HIPS: Array<[Point2D, Point2D]> = [[at(0), at(4)], [at(3), at(4)], [at(1), at(5)], [at(2), at(5)]];
+const EAVES: Array<[Point2D, Point2D]> = [[at(0), at(1)], [at(1), at(2)], [at(2), at(3)], [at(3), at(0)]];
+
+/** How much of the segment `a`-`b` (0 to 1) the `lines` lying along it cover, within 1 cm. */
+function coverage(lines: readonly DrawingLine[], [a, b]: [Point2D, Point2D]): number {
+  const len = Math.hypot(b.x - a.x, b.y - a.y);
+  const ux = (b.x - a.x) / len, uy = (b.y - a.y) / len;
+  const off = (p: Point2D) => Math.abs((p.x - a.x) * uy - (p.y - a.y) * ux);
+  const along = (p: Point2D) => (p.x - a.x) * ux + (p.y - a.y) * uy;
+  const spans = lines.filter((l) => off(l.line.start) < 0.01 && off(l.line.end) < 0.01)
+    .map((l) => [along(l.line.start), along(l.line.end)].sort((m, n) => m - n))
+    .map(([s, e]) => [Math.max(0, s), Math.min(len, e)]).filter(([s, e]) => e > s).sort((m, n) => m[0] - n[0]);
+  let covered = 0, reach = 0;
+  for (const [s, e] of spans) { if (e > reach) { covered += e - Math.max(s, reach); reach = e; } }
+  return covered / len;
+}
+
+const drawn = (lines: DrawingLine[], visibility: 'visible' | 'hidden') =>
+  lines.filter((l) => l.category === 'projection' && l.visibility === visibility);
+
+describe('a roof plan shows the roof', () => {
+  // A roof plan above the roof: the projection reaches y 3.5 to 6.5, so the eaves at 3.0 lie below its floor.
+  it('draws the ridge and the four hips, solid', async () => {
+    const lines = drawn((await generateFloorPlan([roof('IfcRoof')], 6.5, { ...OPTIONS, outlineProvider: footprint })).lines, 'visible');
+    expect(coverage(lines, RIDGE), 'ridge').toBeGreaterThan(0.95);
+    HIPS.forEach((hip, i) => expect(coverage(lines, hip), `hip ${i}`).toBeGreaterThan(0.95));
+    EAVES.forEach((eave, i) => expect(coverage(lines, eave), `eave ${i}`).toBeGreaterThan(0.95));
+  });
+
+  it('draws the roof down to its eaves from its silhouette too', async () => {
+    const all = (await generateFloorPlan([roof('IfcRoof')], 6.5, OPTIONS)).lines.filter((l) => l.category === 'projection');
+    EAVES.forEach((eave, i) => expect(coverage(all, eave), `eave ${i}`).toBeGreaterThan(0.95));
+    expect(coverage(drawn(all, 'visible'), RIDGE), 'ridge').toBeGreaterThan(0.95);
+  });
+
+  it('a plan cutting the roof draws the hips below the cut solid and the ridge above it dashed', async () => {
+    const lines = (await generateFloorPlan([roof('IfcRoof')], 4.2, { ...OPTIONS, outlineProvider: footprint })).lines;
+    // The cut crosses each hip 0.3 m under the ridge: solid from the eave to the cut, 80 % of the hip.
+    HIPS.forEach((hip, i) => expect(coverage(drawn(lines, 'visible'), hip), `hip ${i}`).toBeGreaterThan(0.75));
+    expect(coverage(drawn(lines, 'hidden'), RIDGE), 'ridge, overhead').toBeGreaterThan(0.95);
+    expect(coverage(drawn(lines, 'visible'), RIDGE), 'no solid ridge').toBeLessThan(0.05);
+  });
+
+  it('draws no creases for a mesh that is not a roof', async () => {
+    const lines = drawn((await generateFloorPlan([roof('IfcWall')], 6.5, { ...OPTIONS, outlineProvider: footprint })).lines, 'visible');
+    expect(coverage(lines, RIDGE), 'ridge').toBeLessThan(0.05);
+  });
+});

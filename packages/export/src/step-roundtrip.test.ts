@@ -325,18 +325,12 @@ describe('whole-source STEP saves', () => {
     const expectedPinned = original.replace('2026-12-01T00:00:00', '2027-01-02T03:04:05').replace("'Before'", "'After'");
     expect(text(await edit(original, false, '2027-01-02T03:04:05'))).toBe(expectedPinned);
     const commentedTs = original.replace("'2026-12-01T00:00:00'", "/* ' */ '/*2026'");
-    expect(text(await edit(commentedTs, false, '2027-01-02T03:04:05'))).toBe(
-      commentedTs.replace("'/*2026'", "'2027-01-02T03:04:05'").replace("'Before'", "'After'"),
-    );
+    expect(text(await edit(commentedTs, false, '2027-01-02T03:04:05'))).toBe(commentedTs.replace("'/*2026'", "'2027-01-02T03:04:05'").replace("'Before'", "'After'"));
+    const commentedVal = original.replace("IFCLABEL('Before')", "/* keep */ IFCLABEL( /* a */ 'Before' /* b */ ) /* tail */");
+    expect(text(await edit(commentedVal, false, '2027-01-02T03:04:05'))).toBe(commentedVal.replace('2026-12-01T00:00:00', '2027-01-02T03:04:05').replace("'Before'", "'After'"));
     const NodeDecoder = globalThis.TextDecoder;
-    globalThis.TextDecoder = class extends NodeDecoder {
-      override decode(input?: AllowSharedBufferSource, options?: TextDecodeOptions): string {
-        if (input && ArrayBuffer.isView(input) && input.buffer instanceof SharedArrayBuffer) throw new TypeError('SAB rejected');
-        return super.decode(input, options);
-      }
-    };
-    try { expect(text(await edit(original, false, '2027-01-02T03:04:05', true))).toBe(expectedPinned); }
-    finally { globalThis.TextDecoder = NodeDecoder; }
+    globalThis.TextDecoder = class extends NodeDecoder { override decode(input?: AllowSharedBufferSource, options?: TextDecodeOptions): string { if (input && ArrayBuffer.isView(input) && input.buffer instanceof SharedArrayBuffer) throw new TypeError('SAB rejected'); return super.decode(input, options); } };
+    try { expect(text(await edit(original, false, '2027-01-02T03:04:05', true))).toBe(expectedPinned); } finally { globalThis.TextDecoder = NodeDecoder; }
   });
 
   it('delivers a type-only write alongside a value edit in the first atomic transaction', async () => {
@@ -354,23 +348,22 @@ describe('whole-source STEP saves', () => {
     expect(text(new StepExporter(lowerStore).export({ schema: 'IFC4', preserveSource: true }))).toBe(lower);
   });
 
+  const viewFor = (store: IfcDataStore, id: string) => { const v = new MutablePropertyView(null, id); v.setOnDemandExtractor((eid) => extractPropertiesOnDemand(store, eid)); return v; };
+
   it('preserves mixed casing and spacing around non-string scalar selects when only the value changes', async () => {
     const original = source('#20').replace("IFCLABEL('Before')", 'IfcBoolean( .T. )');
     const store = await new IfcParser().parseColumnar(toArrayBuffer(Buffer.from(original)), { deferPropertyAtomIndex: true });
-    const view = new MutablePropertyView(null, 'source-save-bool');
-    view.setOnDemandExtractor((id) => extractPropertiesOnDemand(store, id));
+    const view = viewFor(store, 'source-save-bool');
     view.setProperty(20, 'Pset_Test', 'Label', false, PropertyValueType.Boolean);
     const result = new StepExporter(store, view).export({ schema: 'IFC4', preserveSource: true, timeStamp: '2027-01-02T03:04:05' });
     expect(text(result)).toBe(original.replace('2026-12-01T00:00:00', '2027-01-02T03:04:05').replace('.T.', '.F.'));
-    expect(result.stats.newEntityCount).toBe(0);
-    expect(result.stats.modifiedEntityCount).toBe(1);
+    expect(result.stats).toMatchObject({ newEntityCount: 0, modifiedEntityCount: 1 });
   });
 
   it('copies a shared property set so a neighboring occurrence keeps its value', async () => {
     const parsed = await new IfcParser().parseColumnar(toArrayBuffer(Buffer.from((await edit(source('#20,#21'))).content)));
     const readLabel = (id: number) => extractPropertiesOnDemand(parsed, id).find((p) => p.name === 'Pset_Test')?.properties.find((p) => p.name === 'Label')?.value;
-    expect(readLabel(20)).toBe('After');
-    expect(readLabel(21)).toBe('Before');
+    expect([readLabel(20), readLabel(21)]).toEqual(['After', 'Before']);
   });
 
   it('preserveSource: prefer keeps source bytes when eligible and applies fallback header on rewrite', async () => {
@@ -379,12 +372,10 @@ describe('whole-source STEP saves', () => {
     expect(text(new StepExporter(store).export({ schema: 'IFC4', preserveSource: 'prefer', description: 'Fallback', application: 'ifc-lite' }))).toBe(original);
     expect(text(new StepExporter(store).export({ schema: 'IFC4', preserveSource: 'prefer', description: 'Fallback', author: 'Explicit Author' }))).toContain('Explicit Author');
     const sharedStore = await new IfcParser().parseColumnar(toArrayBuffer(Buffer.from(source('#20,#21'))), { deferPropertyAtomIndex: true });
-    const sharedView = new MutablePropertyView(null, 'prefer-shared');
-    sharedView.setOnDemandExtractor((id) => extractPropertiesOnDemand(sharedStore, id));
+    const sharedView = viewFor(sharedStore, 'prefer-shared');
     sharedView.setProperty(20, 'Pset_Test', 'Label', 'After', PropertyValueType.Label);
     expect(text(new StepExporter(sharedStore, sharedView).export({ schema: 'IFC4', preserveSource: 'prefer', description: 'Fallback on shared pset', application: 'ifc-lite' }))).toContain('Fallback on shared pset');
-    const newPropView = new MutablePropertyView(null, 'prefer-new');
-    newPropView.setOnDemandExtractor((id) => extractPropertiesOnDemand(store, id));
+    const newPropView = viewFor(store, 'prefer-new');
     newPropView.setProperty(20, 'Pset_New', 'Added', '1', PropertyValueType.Label);
     expect(text(new StepExporter(store, newPropView).export({ schema: 'IFC4', preserveSource: 'prefer', description: 'Fallback on new property', application: 'ifc-lite' }))).toContain('Fallback on new property');
   });

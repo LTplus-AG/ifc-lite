@@ -229,24 +229,30 @@ function propertyPatch(
 
   let [oldSlot, newSlot] = [record.slots[2], replacement];
   let prefix = record.prefix + record.slots.slice(0, 2).join(',') + ',';
-  // Preserve casing/spacing of a scalar select when its type does not change.
-  const oldStart = /^\s*(\w+)\s*\(\s*'/.exec(oldSlot);
-  const newStart = /^(\w+)\('/.exec(newSlot);
-  if (oldStart && newStart && oldStart[1].toUpperCase() === newStart[1]) {
-    const open = oldStart[0].length - 1;
-    const end = stepStringLiteralEnd(oldSlot, open);
-    if (end < 0 || withoutComments(oldSlot.slice(end)) !== ')') return undefined;
-    prefix += oldSlot.slice(0, open);
-    oldSlot = oldSlot.slice(open, end);
-    newSlot = newSlot.slice(newStart[0].length - 1, -1);
-  } else {
-    const oldScalar = /^(\s*(\w+)\s*\(\s*)([+-]?\d+(?:\.\d*(?:[Ee][+-]?\d+)?)?|\.[A-Za-z0-9_]+\.)(\s*\))/.exec(oldSlot);
-    const newScalar = /^(\w+)\(([^'()\s]+)\)$/.exec(newSlot);
-    if (oldScalar && newScalar && oldScalar[2].toUpperCase() === newScalar[1] && withoutComments(oldSlot.slice(oldScalar[0].length)) === '') {
-      prefix += oldScalar[1];
-      oldSlot = oldScalar[3];
-      newSlot = newScalar[2];
+  const lead = skipStepTrivia(oldSlot, 0);
+  if (lead < 0) return undefined;
+  prefix += oldSlot.slice(0, lead);
+  oldSlot = oldSlot.slice(lead);
+  // Preserve casing, spacing and comments around a scalar select (and surrounding comments on type/unset changes).
+  const typeMatch = /^(\w+)/.exec(oldSlot);
+  const openParen = typeMatch ? skipStepTrivia(oldSlot, typeMatch[0].length) : -1;
+  const argStart = openParen >= 0 && oldSlot[openParen] === '(' ? skipStepTrivia(oldSlot, openParen + 1) : -1;
+  if (typeMatch && argStart >= 0) {
+    const scalarMatch = oldSlot[argStart] === "'" ? null : /^([+-]?\d+(?:\.\d*(?:[Ee][+-]?\d+)?)?|\.[A-Za-z0-9_]+\.)/.exec(oldSlot.slice(argStart));
+    const argEnd = oldSlot[argStart] === "'" ? stepStringLiteralEnd(oldSlot, argStart) : scalarMatch ? argStart + scalarMatch[0].length : -1;
+    const closeParen = argEnd >= 0 ? skipStepTrivia(oldSlot, argEnd) : -1;
+    if (closeParen >= 0 && oldSlot[closeParen] === ')' && skipStepTrivia(oldSlot, closeParen + 1) === oldSlot.length) {
+      const newStart = /^(\w+)\(([^]*)\)$/.exec(newSlot);
+      if (newStart && typeMatch[1].toUpperCase() === newStart[1]) {
+        prefix += oldSlot.slice(0, argStart);
+        oldSlot = oldSlot.slice(argStart, argEnd);
+        newSlot = newStart[2];
+      } else {
+        oldSlot = oldSlot.slice(0, closeParen + 1);
+      }
     }
+  } else if (oldSlot[0] === '$' && skipStepTrivia(oldSlot, 1) === oldSlot.length) {
+    oldSlot = '$';
   }
   return {
     offset: ref.byteOffset + encoder.encode(prefix).length,

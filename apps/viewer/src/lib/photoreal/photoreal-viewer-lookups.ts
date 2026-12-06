@@ -19,7 +19,7 @@
 
 import type { MeshData } from '@ifc-lite/geometry';
 import type { RenderOptions } from '@ifc-lite/renderer';
-import type { MutablePropertyView } from '@ifc-lite/mutations';
+import type { EffectiveChange, MutablePropertyView } from '@ifc-lite/mutations';
 import {
   collectMaterialLeaves, extractAllMaterialsOnDemand, resolveAllMaterialDefIds,
   type IfcDataStore, type MaterialInfo, type MaterialLeaf,
@@ -68,7 +68,8 @@ const MATERIAL_KINDS = /^IFC(MATERIAL|RELASSOCIATESMATERIAL|RELDEFINESBYTYPE)/;
  * `IfcMaterial` records themselves (a rename keeps every layer where it was),
  * or the sets, layers, associations or type links. Unknown kinds are links.
  * The parser's per-definition memo cannot see edits, so this picks between
- * it and a read through the view.
+ * it and a read through the view. Property and description edits on an
+ * `IfcMaterial` leave its name alone and do not count.
  */
 type MaterialEdits = 'none' | 'names' | 'links';
 
@@ -80,25 +81,35 @@ function editKind(type: string | undefined, newType: string | undefined): Materi
   return kind === 'IFCMATERIAL' && retypedKind === undefined ? 'names' : 'links';
 }
 
-function materialEdits(store: IfcDataStore, view: MutablePropertyView | null): MaterialEdits {
-  if (!view) return 'none';
+const NAMELESS_CHANGES = new Set<EffectiveChange['kind']>(
+  ['property', 'quantity', 'pset-added', 'pset-deleted', 'qset-added', 'qset-deleted']);
+const keepsName = ({ kind, name }: EffectiveChange) => NAMELESS_CHANGES.has(kind) || (kind === 'attribute' && name === 'Description');
+
+interface MaterialEditState {
+  edits: MaterialEdits;
+  /** `IfcMaterial` ids whose name, category or existence the view currently changes. */
+  renamed: ReadonlySet<number>;
+}
+
+function materialEdits(store: IfcDataStore, view: MutablePropertyView | null): MaterialEditState {
+  const renamed = new Set<number>();
+  if (!view) return { edits: 'none', renamed };
   const retyped = view.getTypeMutations();
-  let edits: MaterialEdits = 'none';
-  for (const { entityId } of view.getEffectiveChanges()) {
+  for (const change of view.getEffectiveChanges()) {
+    const { entityId } = change;
     // @raw-entity-enumeration-ok point lookup of one edited entity's source kind; overlay entities fall through to the view
     const kind = editKind(store.entityIndex.byId.get(entityId)?.type ?? view.getNewEntity(entityId)?.type,
       retyped.get(entityId)?.newType);
-    if (kind === 'links') return kind;
-    if (kind === 'names') edits = kind;
+    if (kind === 'links') return { edits: kind, renamed };
+    if (kind === 'names' && !keepsName(change)) renamed.add(entityId);
   }
-  return edits;
+  return { edits: renamed.size ? 'names' : 'none', renamed };
 }
 
 /** Presets of one model at one mutation revision. A model without material edits keeps them across unrelated edits. */
-interface PresetCache {
+interface PresetCache extends MaterialEditState {
   view: MutablePropertyView | null;
   revision: number;
-  edits: MaterialEdits;
   /** By element id, or by layer-material id for slices: one id space (#3525). */
   byId: Map<number, PhotorealPresetId | undefined>;
   warned: boolean;
@@ -110,13 +121,13 @@ function cacheFor({ dataStore, view }: ViewerEntityStore): PresetCache {
   const revision = view?.getMutationRevision() ?? -1;
   let cache = caches.get(dataStore);
   if (cache?.view === view && cache.revision === revision) return cache;
-  const edits = materialEdits(dataStore, view);
-  // An edit that reaches no material (a property, an element name) keeps every preset.
-  if (cache?.view === view && cache.edits === 'none' && edits === 'none') {
+  const state = materialEdits(dataStore, view);
+  // An edit that reaches no material name (a property, an element name) keeps every preset.
+  if (cache?.view === view && cache.edits === 'none' && state.edits === 'none') {
     cache.revision = revision;
     return cache;
   }
-  cache = { view, revision, edits, byId: new Map(), warned: false };
+  cache = { view, revision, ...state, byId: new Map(), warned: false };
   caches.set(dataStore, cache);
   return cache;
 }
@@ -127,14 +138,15 @@ const sliceMaterial = (md: MeshData, edits: MaterialEdits) => (edits === 'links'
 /**
  * Leaves of one material definition, through the view only while its model
  * has material edits. A store without source bytes has no records for the view
- * to read; its memo names the definition itself, so an edited or deleted
+ * to read; its memo names the definition itself, so a renamed or deleted
  * definition there gives no leaves rather than its old name.
  */
-function leavesOf(dataStore: IfcDataStore, defId: number, view: MutablePropertyView | null, edits: MaterialEdits) {
+function leavesOf(dataStore: IfcDataStore, defId: number, view: MutablePropertyView | null,
+  { edits, renamed }: MaterialEditState) {
   const memo = () => collectMaterialLeaves(dataStore, defId).map(leafNames);
   if (edits === 'none' || !view) return memo();
   if (dataStore.source?.length) return collectMaterialLeaves(dataStore, defId, view).map(leafNames);
-  return view.hasChanges(defId) ? [] : memo();
+  return renamed.has(defId) ? [] : memo();
 }
 
 /**
@@ -145,16 +157,16 @@ function leavesOf(dataStore: IfcDataStore, defId: number, view: MutablePropertyV
  * ids, and stores without source bytes take the full effective reader (about
  * 100 µs per element).
  */
-function membersFor(layerId: number | undefined, element: ViewerEntityStore, edits: MaterialEdits,
+function membersFor(layerId: number | undefined, element: ViewerEntityStore, state: MaterialEditState,
   entityStore: PhotorealEntityStore): MaterialNames[] | null {
   const { dataStore, expressId, view } = element;
   if (layerId !== undefined) {
     // `materialId` shares the global id space with `expressId` (#3525).
     const material = entityStore(layerId);
-    return material ? leavesOf(material.dataStore, material.expressId, material.view, cacheFor(material).edits) : null;
+    return material ? leavesOf(material.dataStore, material.expressId, material.view, cacheFor(material)) : null;
   }
-  if (dataStore.source?.length && edits !== 'links' && (view?.resolveBaseEntityId(expressId) ?? expressId) === expressId) {
-    return resolveAllMaterialDefIds(dataStore, expressId).flatMap((defId) => leavesOf(dataStore, defId, view, edits));
+  if (dataStore.source?.length && state.edits !== 'links' && (view?.resolveBaseEntityId(expressId) ?? expressId) === expressId) {
+    return resolveAllMaterialDefIds(dataStore, expressId).flatMap((defId) => leavesOf(dataStore, defId, view, state));
   }
   const members: MaterialNames[] = [];
   for (const info of extractAllMaterialsOnDemand(dataStore, expressId, view)) {
@@ -183,7 +195,7 @@ export function createPhotorealPresetLookup(
     if (cache.byId.has(key)) return cache.byId.get(key);
     let preset: PhotorealPresetId | undefined;
     try {
-      preset = agreedPreset(membersFor(layerId, element, cache.edits, entityStore));
+      preset = agreedPreset(membersFor(layerId, element, cache, entityStore));
     } catch (error) {
       if (!cache.warned) console.warn('[photoreal] Could not read materials for Render presets', error);
       cache.warned = true;

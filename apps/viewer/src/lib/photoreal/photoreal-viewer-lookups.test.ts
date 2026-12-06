@@ -9,6 +9,7 @@ import { access, readFile } from 'node:fs/promises';
 import { EMPTY_SOURCE_BYTES, IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { GeometryProcessor, type MeshData } from '@ifc-lite/geometry';
 import { MutablePropertyView } from '@ifc-lite/mutations';
+import { configureMutationView } from '@/utils/configureMutationView.js';
 import { createPhotorealPresetLookup, PhotorealEditWatch } from './photoreal-viewer-lookups';
 import { useViewerStore } from '@/store';
 import type { PhotorealPresetId } from './photoreal-material-presets';
@@ -172,11 +173,16 @@ it('reads live material edits, every association, and no set it cannot open (#12
   const sourceless = { ...store, source: EMPTY_SOURCE_BYTES };
   assert.equal(preset(50, sourceless), undefined);
   const sourcelessView = new MutablePropertyView(store.properties ?? null, 'sourceless');
+  configureMutationView(sourcelessView, sourceless); // base names, as the viewer wires every model's view
   assert.equal(preset(50, sourceless, sourcelessView, 40), 'metal', 'a source-less slice still names its material');
   sourcelessView.setAttribute(41, 'Name', 'Oak');
   assert.equal(preset(50, sourceless, sourcelessView, 40), 'metal', 'and keeps it through an unrelated rename');
+  sourcelessView.setAttribute(40, 'Description', 'Brushed');
+  assert.equal(preset(50, sourceless, sourcelessView, 40), 'metal', 'a description edit leaves the name alone');
   sourcelessView.setAttribute(40, 'Name', 'Oak');
   assert.equal(preset(50, sourceless, sourcelessView, 40), undefined, 'its own rename cannot be read: no preset, not steel');
+  sourcelessView.setAttribute(40, 'Name', 'Metal - Steel', 'Oak');
+  assert.equal(preset(50, sourceless, sourcelessView, 40), 'metal', 'an undone rename is no edit');
   const deleted = new MutablePropertyView(store.properties ?? null, 'deleted');
   deleted.deleteEntity(40);
   assert.equal(preset(50, sourceless, deleted, 40), undefined, 'nor once it is deleted');

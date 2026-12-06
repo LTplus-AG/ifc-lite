@@ -5,11 +5,10 @@
 //! `UR2: ApplicationFullName, Version`, so a merged file may not write two
 //! applications sharing them. Two files exported by the same tool carry the
 //! same one. A later model's application equal in identifier, full name and
-//! version (raw attribute text, read as UTF-8 like the TypeScript twin) to one
-//! already written is remapped onto it and withheld; the first one's developer
-//! stands for both, and the repeat's developer organization is still written.
-//! Applications sharing only some of the three are left alone, and so is a
-//! repeat inside one model.
+//! version (raw attribute bytes) to one already written is remapped onto it
+//! and withheld; the first one's developer stands for both, and the repeat's
+//! developer organization is still written. Applications sharing only some of
+//! the three are left alone, and so is a repeat inside one model.
 
 use std::collections::{HashMap, HashSet};
 
@@ -29,11 +28,14 @@ fn application_key(line: &[u8]) -> Option<String> {
         IfcApplication::APPLICATION_FULL_NAME,
         IfcApplication::APPLICATION_IDENTIFIER,
     ] {
-        // Raw text read as UTF-8, as the TypeScript twin reads it; the length keeps the boundaries.
-        let attr = String::from_utf8_lossy(record.attr(slot.index())?);
+        // Map each raw byte 1:1 to U+0000..=U+00FF so non-UTF-8 inputs (e.g. Latin-1)
+        // stay distinct while reusing `HashMap<String, u32>`; the byte count keeps boundaries.
+        let attr = record.attr(slot.index())?;
         key.push_str(&attr.len().to_string());
         key.push(':');
-        key.push_str(&attr);
+        for &byte in attr {
+            key.push(char::from(byte));
+        }
     }
     Some(key)
 }

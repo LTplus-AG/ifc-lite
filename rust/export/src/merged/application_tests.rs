@@ -132,3 +132,54 @@ fn an_application_numbered_zero_is_written() {
     assert_eq!(lines(&out, "IFCAPPLICATION").len(), 2, "{out}");
     assert_no_dangling(&out);
 }
+
+fn file_with_raw_name_byte(tag: &str, byte: u8) -> Vec<u8> {
+    let mut bytes = file(tag, "'5.3.3','CafX','su_ifcmanager'", "BIM-Tools", "").into_bytes();
+    let pos = bytes.windows(4).position(|w| w == b"CafX").unwrap() + 3;
+    bytes[pos] = byte;
+    bytes
+}
+
+/// Latin-1 STEP inputs whose full names differ only by raw non-UTF-8 bytes
+/// (e.g. `0xE9` vs `0xF1`) stay distinct, while identical raw bytes unify (#12422).
+#[test]
+fn non_utf8_application_names_distinguish_raw_bytes_and_unify_identical_bytes() {
+    let e9_a = file_with_raw_name_byte("a", 0xE9);
+    let f1_b = file_with_raw_name_byte("b", 0xF1);
+    let e9_b = file_with_raw_name_byte("b", 0xE9);
+
+    let distinct_models = [
+        MergedModel { content: &e9_a, id: "m0".into(), included: None },
+        MergedModel { content: &f1_b, id: "m1".into(), included: None },
+    ];
+    let (out, _) = export_merged_models(
+        &distinct_models,
+        &MergedOptions { schema: Some("IFC4".into()), ..MergedOptions::default() },
+    );
+    let apps = lines(&out, "IFCAPPLICATION");
+    assert_eq!(apps.len(), 2, "{out}");
+    let app_ids: Vec<&str> = apps.iter().map(|l| id_of(l)).collect();
+    let histories = lines(&out, "IFCOWNERHISTORY");
+    assert_eq!(histories.len(), 2, "{out}");
+    assert!(histories[0].contains(&format!(",#{},", app_ids[0])), "{}", histories[0]);
+    assert!(histories[1].contains(&format!(",#{},", app_ids[1])), "{}", histories[1]);
+    assert_no_dangling(&out);
+
+    let same_models = [
+        MergedModel { content: &e9_a, id: "m0".into(), included: None },
+        MergedModel { content: &e9_b, id: "m1".into(), included: None },
+    ];
+    let (out, _) = export_merged_models(
+        &same_models,
+        &MergedOptions { schema: Some("IFC4".into()), ..MergedOptions::default() },
+    );
+    let apps = lines(&out, "IFCAPPLICATION");
+    assert_eq!(apps.len(), 1, "{out}");
+    let app_id = id_of(apps[0]);
+    let histories = lines(&out, "IFCOWNERHISTORY");
+    assert_eq!(histories.len(), 2, "{out}");
+    for h in histories {
+        assert!(h.contains(&format!(",#{app_id},")), "{h}");
+    }
+    assert_no_dangling(&out);
+}

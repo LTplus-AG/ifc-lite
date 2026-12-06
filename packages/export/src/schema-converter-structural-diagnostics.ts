@@ -5,6 +5,7 @@ import { convertEntityType } from './schema-converter.js';
 import { destabilizingUnknown, isConstantActionConversion, isStructuralAssignmentConversion } from './schema-converter-structural.js';
 import { StructuralAxes } from './schema-converter-structural-axes.js';
 import { CAUSED_BY, StructuralCarriers } from './schema-converter-structural-carriers.js';
+import { PortLinks } from './schema-converter-port-links.js';
 import { conversionMode, namesWithheld, SourceRecords, type SourceStore } from './schema-converter-structural-source.js';
 import { holdsValue, withoutComments } from './step-comment-skip.js';
 import { StructuralThickness, THICKNESS_WRITTEN } from './schema-converter-structural-thickness.js';
@@ -42,6 +43,7 @@ export class StructuralDiagnostics {
   readonly varying = new StructuralVarying();
   deferredVarying?: { includeRelationships: boolean };
   readonly carriers = new StructuralCarriers();
+  readonly ports = new PortLinks();
   readonly thickness = new StructuralThickness();
   private readonly losses = new Map<string, number>();
   /** Source record id -> attributes the target holds elsewhere (`note*`), which `inspect` does not report lost. */
@@ -66,14 +68,15 @@ export class StructuralDiagnostics {
     this.varying.fromSource(source, from, to);
     this.axes.fromStore(source, from, to);
     this.carriers.fromStore(source, from, to);
+    this.ports.fromStore(source, from, to);
     this.thickness.fromStore(source, from, to);
   }
 
   /** The exporter's express-id allocator, for the records the prepasses add. */
-  set ids(next: () => number) { this.varying.ids = next; this.carriers.ids = next; this.thickness.ids = next; this.axes.ids = next; }
+  set ids(next: () => number) { this.varying.ids = next; this.carriers.ids = next; this.ports.ids = next; this.thickness.ids = next; this.axes.ids = next; }
 
   /** Records the prepasses added, to append after the source records. */
-  added(): string[] { return [...this.varying.added(), ...this.carriers.added(), ...this.thickness.added(), ...this.axes.added()]; }
+  added(): string[] { return [...this.varying.added(), ...this.carriers.added(), ...this.ports.added(), ...this.thickness.added(), ...this.axes.added()]; }
 
   /** An already converted IFC2X3 <-> IFC4 line with the values carriers fill in place (`StructuralCarriers.after`). */
   after(line: string, withheld: ReadonlySet<number> | undefined): string {
@@ -150,6 +153,7 @@ export class StructuralDiagnostics {
   rewrite(id: number, entity: string, args: readonly string[], withheld: ReadonlySet<number> | undefined): string | null | undefined {
     // A record naming a withheld id becomes a proxy, which the reverse conversion derives nothing for.
     if (this.roundTrip && !namesWithheld(args, withheld)) this.restore(id, this.carriers.restoredFrom(id));
+    this.ports.note(id, entity, args, withheld);
     // An IFC2X3 varying action that stays unconverted is no IFC4 product a 'Causes' relationship could name.
     const unconverted = this.varying.staysUnconverted(entity, args);
     const reaction = this.carriers.causeOf(entity, args, withheld) !== null;

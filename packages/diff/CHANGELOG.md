@@ -1,5 +1,12 @@
 # @ifc-lite/diff
 
+## 0.13.12
+
+### Patch Changes
+
+- Updated dependencies [[`c286451`](https://github.com/LTplus-AG/ifc-lite/commit/c286451bff3d40af45a54409a4207beed4c2bc3a)]:
+  - @ifc-lite/wasm@15.1.0
+
 ## 0.13.11
 
 ### Patch Changes

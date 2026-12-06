@@ -20,6 +20,8 @@ import {
   renderFrame,
   renderTitleBlock,
   exportToDXF,
+  createAnnotationTextLayer,
+  createAnnotationFillLayer,
   formatScaleFactorLabel,
   makeEntityKey, isPolygonCutLine, entityIdAttr, escapeXml, svgNum,
   type Drawing2D,
@@ -267,6 +269,9 @@ export function createDrawingExport({
     }
     svg += '  </g>\n';
 
+    // 2b. AUTHORED FILL AREAS (IfcAnnotationFillArea), under the linework
+    svg += createAnnotationFillLayer(drawing.annotationFills ?? [], (p) => ({ x: flipX ? -p.x : p.x, y: flipY ? -p.y : p.y }), mmToModel(0.2));
+
     // 3. DRAW PROJECTION/SILHOUETTE LINES
     // Pre-compute bounds for line validation
     const lineBounds = drawing.bounds;
@@ -428,6 +433,7 @@ export function createDrawingExport({
       );
     }
 
+    svg += createAnnotationTextLayer(drawing.annotationTexts ?? [], (p) => ({ x: flipX ? -p.x : p.x, y: flipY ? -p.y : p.y }));
     svg += elementTagsSvg(resolvedElementTags(drawing), (x, y) => ({ x: flipX ? -x : x, y: flipY ? -y : y }), mmToModel(3.5));
     svg += dimensionsToSvg(dims, (x, y) => ({ x: flipX ? -x : x, y: flipY ? -y : y }), mmToModel);
     svg += '</svg>';
@@ -536,6 +542,8 @@ export function createDrawingExport({
     }
     svg += '    </g>\n';
 
+    svg += createAnnotationFillLayer(drawing.annotationFills ?? [], (p) => modelToPaper(p.x, p.y), 0.2);
+
     // Render drawing lines
     const lineBounds = drawing.bounds;
     const lineMargin = Math.max(lineBounds.max.x - lineBounds.min.x, lineBounds.max.y - lineBounds.min.y) * 0.5;
@@ -596,6 +604,7 @@ export function createDrawingExport({
       );
     }
 
+    svg += createAnnotationTextLayer(drawing.annotationTexts ?? [], (p) => modelToPaper(p.x, p.y));
     svg += elementTagsSvg(resolvedElementTags(drawing), modelToPaper, 3.5);
     svg += dimensionsToSvg(dimensionGraphicsAt(1000 / scaleFactor, { flipX, flipY }), modelToPaper, (mm) => mm);
     svg += '  </g>\n\n';

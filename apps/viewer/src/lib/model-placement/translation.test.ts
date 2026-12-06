@@ -212,7 +212,7 @@ it('keeps a placed symbolic fill local to its f64 national-grid anchor for 3D RT
   const source = createEmptyParseResult();
   source.looseFills.push({
     points: new Float32Array([0, 0, 0.01, 0, 0, 0.01]),
-    holesOffsets: new Uint32Array(), color: [1, 1, 1, 1], ownerId: 1,
+    holesOffsets: new Uint32Array(), color: [1, 1, 1, 1], styleKind: 'solid', ownerId: 1,
   });
   const moved = placedSymbols(source, [5_000_000.015625, 0, 0], 0)!;
   const fill = [...moved.byStorey.values()][0].fills[0];

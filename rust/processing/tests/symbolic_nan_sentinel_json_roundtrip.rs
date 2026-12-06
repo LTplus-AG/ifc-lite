@@ -56,6 +56,7 @@ fn fill(world_y: f32, hatch_angle_secondary: f32) -> SymbolicFillArea {
         ifc_type: "IfcAnnotation".to_string(),
         points: vec![0.0, 0.0, 1.0, 0.0, 1.0, 1.0],
         holes_offsets: vec![],
+        style: ifc_lite_processing::SymbolicFillStyle::Hatch { angle: 0.0, spacing: 0.1, line_rgba: [0.0, 0.0, 0.0, 1.0], background_rgba: None },
         fill_color: [0.0, 0.0, 0.0, 1.0],
         has_hatching: true,
         hatch_spacing: 0.1,

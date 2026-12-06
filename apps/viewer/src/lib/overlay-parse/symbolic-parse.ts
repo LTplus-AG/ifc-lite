@@ -318,6 +318,7 @@ export function buildParseResult(
         flat.fillColor[i * 4 + 2],
         flat.fillColor[i * 4 + 3],
       ],
+      styleKind: (flat.fillFlags[i] & 1) !== 0 ? 'hatch' : (flat.fillFlags[i] & 2) !== 0 ? 'solid' : 'none',
       ownerId: expressId,
       hatching: (flat.fillFlags[i] & 1) !== 0
         ? {
@@ -325,6 +326,14 @@ export function buildParseResult(
             angle: flat.fillHatch[i * 4 + 1],
             angleSecondary: Number.isNaN(flat.fillHatch[i * 4 + 2]) ? null : flat.fillHatch[i * 4 + 2],
             lineWidth: flat.fillHatch[i * 4 + 3],
+            background: (flat.fillFlags[i] & 4) !== 0 && flat.fillBackground
+              ? [
+                  flat.fillBackground[i * 4],
+                  flat.fillBackground[i * 4 + 1],
+                  flat.fillBackground[i * 4 + 2],
+                  flat.fillBackground[i * 4 + 3],
+                ]
+              : undefined,
           }
         : undefined,
     };

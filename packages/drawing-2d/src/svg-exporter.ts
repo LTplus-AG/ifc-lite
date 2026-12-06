@@ -25,13 +25,10 @@ import {
   type HatchPattern,
 } from './styles.js';
 import {
-  computeTransform,
-  scaleLabel,
-  sheetFlipsX, sheetFlipsY,
-  transformPoint,
-  type Transform2D,
+  computeTransform, scaleLabel, sheetFlipsX, sheetFlipsY, transformPoint, type Transform2D,
 } from './svg-transform.js';
-import { createPlanSymbolLayer } from './svg-plan-symbols.js';
+import { createPlanSymbolLayer, createAnnotationFillLayer } from './svg-plan-symbols.js';
+import { createAnnotationTextLayer } from './svg-annotation-text.js';
 import { applyDxfPlacement } from './dxf/convert.js';
 import { dxfTextLineOffset } from './dxf/text-layout.js';
 import { DEFAULT_DXF_PLACEMENT, type DxfPlacement, type DxfUnderlay } from './dxf/types.js';
@@ -132,6 +129,7 @@ export class SVGExporter {
     if (showHatching && drawing.cutPolygons.length > 0) {
       svg += this.createHatchingLayer(drawing.cutPolygons, transform);
     }
+    svg += createAnnotationFillLayer(drawing.annotationFills ?? [], (p) => transformPoint(p, transform), 0.18); // authored fills, under the linework
 
     // Layer: Hidden lines
     if (showHiddenLines) {
@@ -165,6 +163,7 @@ export class SVGExporter {
       svg += this.createLineLayer('cut-lines', cutLines, transform, 'Cut Lines');
     }
     svg += createPlanSymbolLayer(drawing.planSymbols ?? [], transform);
+    svg += createAnnotationTextLayer(drawing.annotationTexts ?? [], (p) => transformPoint(p, transform));
 
     // Title block
     if (showTitleBlock) {

@@ -36,6 +36,7 @@ import { applyDxfPlacement } from './dxf/convert.js';
 import { dxfTextLineOffset } from './dxf/text-layout.js';
 import { DEFAULT_DXF_PLACEMENT, type DxfPlacement, type DxfUnderlay } from './dxf/types.js';
 import { DxfWriter, type DxfLinetype } from './dxf/writer.js';
+import { writeAnnotationFills, writeAnnotationTexts } from './dxf-annotations.js';
 import { cutLineKeys, ringIsDrawn } from './dxf/coincident.js';
 
 export interface DXFExportOptions {
@@ -189,11 +190,10 @@ export class DXFExporter {
     // Skip hatch boundaries already drawn by IFC-CUT lines (#12666).
     if (showHatching && drawing.cutPolygons.length > 0) {
       const cutEdges = cutLineKeys(drawing.lines, map);
-      for (const polygon of drawing.cutPolygons) {
-        this.writePolygonBoundary(writer, polygon, fillLayer, map, cutEdges);
-      }
+      for (const polygon of drawing.cutPolygons) this.writePolygonBoundary(writer, polygon, fillLayer, map, cutEdges);
     }
 
+    writeAnnotationFills(writer, drawing.annotationFills, map);
     // Underlays beneath the drawing lines (SVGExporter renders them first too).
     for (const underlayOptions of underlays) {
       this.writeUnderlay(writer, underlayOptions, map);
@@ -212,6 +212,8 @@ export class DXFExporter {
       }
     }
 
+    writeAnnotationTexts(writer, drawing.annotationTexts, map, writeText);
+
     for (const extra of polylineLayers) {
       const layer = writer.layer(extra.name, extra.color, extra.dashed ? 'DASHED' : 'CONTINUOUS');
       extra.polylines.forEach((polyline, i) => writer.addPolyline(polyline.map(map), layer, extra.closed ?? true, extra.colors?.[i]));
@@ -219,9 +221,7 @@ export class DXFExporter {
 
     for (const extra of textLayers) {
       const layer = writer.layer(extra.name, extra.color);
-      for (const text of extra.texts) {
-        writeText(writer, text, layer, map);
-      }
+      for (const text of extra.texts) writeText(writer, text, layer, map);
     }
 
     for (const dimension of dimensions) {

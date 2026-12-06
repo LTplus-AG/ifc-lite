@@ -43,6 +43,18 @@
         1.0
       ],
       "holes_offsets": [],
+      "style": {
+        "kind": "hatch",
+        "angle": 0.0,
+        "spacing": 0.1,
+        "line_rgba": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "background_rgba": null
+      },
       "fill_color": [
         0.0,
         0.0,

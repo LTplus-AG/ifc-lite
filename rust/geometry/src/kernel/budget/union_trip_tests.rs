@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! `union` followed by `budget::tripped()` tells a budget trip from a legitimately
-//! empty result (LTplus-AG/ifcx-param M0 deliverable 14, #12753, PR #12755). `union`
-//! returns an empty `Mesh` in both cases, so the latch is the only discriminator, and a caller
+//! empty result (ifcx-param M0 deliverable 14, #12753, PR #12755). `union` returns an
+//! empty `Mesh` in both cases, so the latch is the only discriminator, and a caller
 //! must read it right after the call. `tripped()` reports the element latch as well
 //! as this boolean's own trip: once an element's budget is spent, it stays true for
 //! every later boolean in that element until the next `begin_element()`. An empty

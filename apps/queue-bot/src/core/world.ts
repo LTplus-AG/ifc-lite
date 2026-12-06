@@ -86,14 +86,7 @@ export interface WorkflowApproval {
 }
 
 export type RunStatus = 'queued' | 'in_progress' | 'completed';
-export type JobConclusion =
-  | 'success'
-  | 'failure'
-  | 'cancelled'
-  | 'timed_out'
-  | 'skipped'
-  | 'neutral'
-  | null;
+export type JobConclusion = 'success' | 'failure' | 'cancelled' | 'timed_out' | 'skipped' | 'neutral' | null;
 
 export interface JobState extends JobLogFields {
   /** Check / job name, e.g. `Viewer tests (shard 0)`. */
@@ -265,6 +258,8 @@ export interface FailureRecord {
   action: 'rerun' | 'decide' | 'eject' | 'breaker' | 'rebuild';
   rule: string;
   decisionId?: string;
+  /** Sorted unique gated job names already covered by an early `decide` record (fail-fast). */
+  failedJobs?: string[];
 }
 
 export interface EntryMemory {

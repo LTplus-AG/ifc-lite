@@ -98,27 +98,53 @@ export function handleEarlyFailure(ctx: PlanContext, b: BatchMemory): FailureOut
   const note = ' (failed before the run finished; the required aggregate gates it)';
   const prior = b.failures?.[key];
 
+  // Unread jobs (log excerpt budget spent elsewhere) are never treated as evidence;
+  // classify only the failures that already have full read results.
+  const readJobs = early.failed.filter((j) => j.logError?.stage !== 'not-read');
+  if (readJobs.length === 0) return 'keep';
+
   if (prior?.action === 'decide') {
     const verdict = decisionVerdict(ctx, prior.decisionId ?? '');
-    if (verdict === null || verdictClass(verdict) !== 'pr') return 'keep';
-    return ejectCulprit(ctx, b, early, key, { class: 'pr', rule: `${prior.rule}; classify_unknown ${prior.decisionId ?? ''} answered ${verdict}` }, note);
+    if (verdict === null) return 'keep';
+    if (verdictClass(verdict) === 'pr') {
+      return ejectCulprit(ctx, b, { failed: readJobs }, key, { class: 'pr', rule: `${prior.rule}; classify_unknown ${prior.decisionId ?? ''} answered ${verdict}` }, note);
+    }
+    // Prior decision settled non-pr (`flake`/`infra`): a distinct gated job that fails later
+    // in the same run must still be classified instead of reusing the earlier verdict.
+    if (prior.failedJobs === undefined) return 'keep';
+    const covered = new Set(prior.failedJobs);
+    const fresh = readJobs.filter((j) => !covered.has(j.name));
+    if (fresh.length === 0) return 'keep';
+    return judgeJobs(ctx, b, fresh, key, note, prior.failedJobs);
   }
   if (prior) return 'keep';
 
-  // A job whose log excerpt was not read this tick (per-tick budget) may classify
-  // differently once read: wait for it rather than open a decision on no evidence.
-  if (early.failed.some((j) => j.logError?.stage === 'not-read')) return 'keep';
-  const cls = classifyBatch(early.failed, ctx.policy);
+  return judgeJobs(ctx, b, readJobs, key, note, []);
+}
+
+function judgeJobs(
+  ctx: PlanContext,
+  b: BatchMemory,
+  jobs: readonly JobState[],
+  key: string,
+  note: string,
+  covered: readonly string[],
+): FailureOutcome {
+  const cls = classifyBatch(jobs, ctx.policy);
   if (cls.class !== 'pr' && cls.class !== 'unknown') return 'keep';
   const rule = cls.class === 'pr' ? `${cls.rule}, no signature (gated by the required aggregate)` : cls.rule;
 
   const hp = ctx.policy.hooks.classifyUnknown;
   const culprit = b.entries.find((e) => !e.merged);
+  const failedJobs = [...new Set([...covered, ...jobs.map((j) => j.name)])].sort();
   // Kill switch on: nobody can answer, the default applies now.
   if (!ctx.grokAvailable || hp.deadlineS === 0 || !culprit) {
-    if (verdictClass(hp.default) !== 'pr') return 'keep';
-    return ejectCulprit(ctx, b, early, key, { class: 'pr', rule: `${rule}; classify_unknown default ${hp.default}` }, note);
+    if (verdictClass(hp.default) !== 'pr') {
+      if (b.failures?.[key]) b.failures[key].failedJobs = failedJobs;
+      return 'keep';
+    }
+    return ejectCulprit(ctx, b, { failed: [...jobs] }, key, { class: 'pr', rule: `${rule}; classify_unknown default ${hp.default}` }, note);
   }
-  openUnknownDecision(ctx, b, key, rule, culprit);
+  openUnknownDecision(ctx, b, key, rule, culprit, failedJobs);
   return 'keep';
 }

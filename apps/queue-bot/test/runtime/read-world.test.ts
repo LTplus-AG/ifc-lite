@@ -407,8 +407,12 @@ describe('readWorld', () => {
       refSha: tip, createdAt: NOW, testingSince: NOW, singleton: false, conflict: null,
     });
     const r = await readWorld({ client, repo: REPO, memory, now: NOW, cursor: CURSOR });
-    const read = r.world.runs.flatMap((run) => run.jobs).filter((j) => j.logExcerpt !== undefined).map((j) => j.name);
-    expect(read).toEqual(['Docs 1', 'Docs 2', 'Viewer tests (shard 0)']);
+    const read = r.world.runs.flatMap((run) => run.jobs).filter((j) => j.logExcerpt !== undefined).map((j) => [j.name, j.logExcerpt]);
+    expect(read).toEqual([
+      ['Docs 1', 'log 1'],
+      ['Docs 2', 'log 2'],
+      ['Viewer tests (shard 0)', 'log 904'],
+    ]);
     expect(r.world.runs[0].jobs.find((j) => j.name === 'Docs 3')?.logError).toEqual({ stage: 'not-read', status: null });
   });
 
@@ -435,7 +439,11 @@ describe('readWorld', () => {
       refSha: tip, createdAt: NOW, testingSince: NOW, singleton: false, conflict: null,
     });
     const r = await readWorld({ client, repo: REPO, memory, now: NOW, cursor: CURSOR });
-    const read = r.world.runs[0].jobs.filter((j) => j.logExcerpt !== undefined).map((j) => j.name);
-    expect(read).toEqual(['Docs 1', 'Perf ratchet ceilings', 'Node tests (shard 2/4)']);
+    const read = r.world.runs[0].jobs.filter((j) => j.logExcerpt !== undefined).map((j) => [j.name, j.logExcerpt]);
+    expect(read).toEqual([
+      ['Docs 1', 'log 1'],
+      ['Perf ratchet ceilings', 'log 905'],
+      ['Node tests (shard 2/4)', 'log 906'],
+    ]);
   });
 });

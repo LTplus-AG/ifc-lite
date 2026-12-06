@@ -103,6 +103,43 @@ describe('fail fast: an early unknown failure', () => {
     expect(kinds(third.actions)).toContain('eject');
     expect(kinds(third.actions)).not.toContain('rerunFailed');
   });
+
+  it('opens a decision when a second, distinct gated job fails in the same run after an earlier flake verdict', () => {
+    const { second } = answered('flake');
+    const r = step(world({ now: T0 + 120_000, prs: [p1], runs: [running([unknownJob, realJob])], memory: second.memory }));
+    expect(kinds(r.actions)).toContain('requestDecision');
+    expect(r.actions).toContainEqual(expect.objectContaining({ kind: 'requestDecision', decisionId: 'd-0002' }));
+    expect(r.memory.decisions).toEqual([expect.objectContaining({ id: 'd-0002', answer: null })]);
+    expect(r.memory.batches[0].failures?.['early:100#1']).toMatchObject({
+      decisionId: 'd-0002',
+      failedJobs: ['Docs site build (mkdocs --strict)', 'Node guards'],
+    });
+  });
+
+  it('ejects at once under the kill switch when a second gated job fails after an earlier flake verdict', () => {
+    const { second } = answered('flake');
+    const r = step(
+      world({
+        now: T0 + 120_000,
+        switches: { queueEnabled: true, grokKill: 'on' },
+        prs: [p1],
+        runs: [running([unknownJob, realJob])],
+        memory: second.memory,
+      }),
+    );
+    expect(kinds(r.actions)).toEqual(expect.arrayContaining(['eject', 'deleteRef', 'cancelRuns']));
+    expect(r.actions.find((a) => a.kind === 'eject')).toMatchObject({ evidence: expect.stringContaining('Node guards') });
+    expect(r.memory.batches).toEqual([]);
+  });
+
+  it('does not reuse an earlier early flake decision when the finished run also failed a second gated job', () => {
+    const { second } = answered('flake');
+    const done = run(TIP, [job(REQUIRED[0], 'failure', { failedStep: 'Gate on dependencies' }), job(REQUIRED[1], 'success'), job(REQUIRED[2], 'success'), unknownJob, realJob], { runId: 100 });
+    const third = step(world({ now: T0 + 120_000, prs: [p1], runs: [done], memory: second.memory }));
+    expect(kinds(third.actions)).toContain('requestDecision');
+    expect(kinds(third.actions)).not.toContain('rerunFailed');
+    expect(third.memory.batches[0].failures?.['100#1']).toMatchObject({ action: 'decide', decisionId: 'd-0002' });
+  });
 });
 
 describe('fail fast: a conclusion before the job settles', () => {
@@ -147,9 +184,30 @@ describe('fail fast: never early', () => {
     expect(kinds(r.actions)).not.toContain('eject');
   });
 
-  it('waits a tick for an unread excerpt even beside a no-signature failure: that one is only decided, never ejected outright', () => {
+  it('classifies sufficient fully-read failures beside an unread job without stalling or blaming the unread job', () => {
     const notRead = job('Lint', 'failure', { failedStep: 'oxlint', logError: { stage: 'not-read', status: null } });
-    const r = step(world({ prs: [p1], runs: [running([notRead, realJob])], memory: testing() }));
+    const read1 = job('Node guards', 'failure', { failedStep: 'Guards', logExcerpt: 'AssertionError: 1' });
+    const read2 = job('Typecheck', 'failure', { failedStep: 'Typecheck', logExcerpt: 'TS2322' });
+    const read3 = job('Docs site build (mkdocs --strict)', 'failure', { failedStep: 'mkdocs', logExcerpt: 'Strict error' });
+    const r = step(world({ prs: [p1], runs: [running([read1, read2, read3, notRead])], memory: testing() }));
+    expect(kinds(r.actions)).toContain('requestDecision');
+    expect(kinds(r.actions)).not.toContain('eject');
+    expect(r.memory.batches[0].failures?.['early:100#1']?.failedJobs).toEqual([
+      'Docs site build (mkdocs --strict)',
+      'Node guards',
+      'Typecheck',
+    ]);
+    // Under the kill switch, ejects using only the read failures and never cites the unread fourth job.
+    const kill = step(world({ switches: { queueEnabled: true, grokKill: 'on' }, prs: [p1], runs: [running([read1, read2, read3, notRead])], memory: testing() }));
+    expect(kinds(kill.actions)).toEqual(expect.arrayContaining(['eject', 'deleteRef', 'cancelRuns']));
+    const eject = kill.actions.find((a) => a.kind === 'eject');
+    expect(eject && eject.kind === 'eject' ? eject.evidence : '').not.toContain('Lint');
+  });
+
+  it('defers when the only read failure beside an unread job is a flake suspect', () => {
+    const flake = job('Node guards', 'failure', { failedStep: 'Guards', logExcerpt: 'Test timed out in 5000ms' });
+    const notRead = job('Lint', 'failure', { failedStep: 'oxlint', logError: { stage: 'not-read', status: null } });
+    const r = step(world({ prs: [p1], runs: [running([flake, notRead])], memory: testing() }));
     expect(kinds(r.actions)).not.toContain('requestDecision');
     expect(kinds(r.actions)).not.toContain('eject');
   });

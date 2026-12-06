@@ -11,6 +11,7 @@
  */
 
 import { inflateSync } from 'fflate';
+import { decompressLz4Block } from './lz4-block.js';
 import { sabByteSource, type OutOfCoreByteSource } from './out-of-core.js';
 
 export interface BlockedSourceTransfer {
@@ -37,7 +38,7 @@ export function sharedSourceByteLength(source: SharedSourceBacking): number {
   return isBlockedSourceTransfer(source) ? source.totalLength : source.byteLength;
 }
 
-const DEFAULT_WORKER_BLOCK_CACHE_BYTES = 16 * 1024 * 1024;
+const DEFAULT_WORKER_BLOCK_CACHE_BYTES = 8 * 1024 * 1024;
 const MAX_POOLED_BUFFERS = 64;
 
 /**
@@ -76,9 +77,13 @@ export function blockStoreByteSource(
     const compressed = blocks.subarray(index[i], index[i + 1]);
     const length = blockLength(i);
     let out: Uint8Array;
-    if (storedMask[i] === 1) {
+    const mode = storedMask[i];
+    if (mode === 1) {
       out = takeExact(length) ?? new Uint8Array(length);
       out.set(compressed.subarray(0, length));
+    } else if (mode === 2) {
+      out = takeExact(length) ?? new Uint8Array(length);
+      decompressLz4Block(compressed, out);
     } else {
       const reused = takeExact(length);
       out = reused !== null ? inflateSync(compressed, { out: reused }) : inflateSync(compressed);

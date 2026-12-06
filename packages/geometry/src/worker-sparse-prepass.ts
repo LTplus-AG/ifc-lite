@@ -15,7 +15,6 @@
 import type { IfcAPI } from '@ifc-lite/wasm';
 import {
   byteSourceFromBacking,
-  sharedSourceByteLength,
   type SharedSourceBacking,
 } from './blocked-source.js';
 import {
@@ -79,6 +78,16 @@ function filterKnownMisses(misses: Uint32Array, index: OutOfCoreIndex): Uint32Ar
 
 function u32From(list: number[]): Uint32Array {
   return list.length === 0 ? new Uint32Array(0) : Uint32Array.from(list);
+}
+
+function concatUniqueU32(lists: readonly Uint32Array[]): Uint32Array {
+  let total = 0;
+  for (const l of lists) total += l.length;
+  if (total === 0) return new Uint32Array(0);
+  const merged = new Uint32Array(total);
+  let pos = 0;
+  for (const l of lists) { merged.set(l, pos); pos += l.length; }
+  return merged;
 }
 
 /** Run the canonical 3-stage sparse pre-pass over a bounded WASM sparse arena. */
@@ -179,8 +188,8 @@ export function runSparsePrepass(
 
   const headerLen = Math.min(firstEntityStart, 256 * 1024);
   const headerBytes = headerLen > 0 ? source.read(0, headerLen) : new Uint8Array(0);
-  const reserve = Math.min(msg.budgetBytes ?? 96 * 1024 * 1024, sharedSourceByteLength(msg.source) + headerLen);
-  api.sparseBegin(headerBytes, Math.max(1024 * 1024, reserve));
+  // Reserve=0 lets the pre-pass arena grow on demand to only the records Stages 1-2 install.
+  api.sparseBegin(headerBytes, 0);
 
   try {
     // ── Stage 1: Meta (units, RTC, site rotation/origin) + SparseFacts ──
@@ -261,22 +270,25 @@ export function runSparsePrepass(
     const fillsIdsArr = u32From(fillsIds), aggregateIdsArr = u32From(aggregateIds);
     const definesByTypeIdsArr = u32From(definesByTypeIds), mappedItemIdsArr = u32From(mappedItemIds);
 
-    for (const arr of [
+    // Install all Stage 2 root records in ONE file-offset-sorted sequential pass
+    // (avoids 8 separate full-file sweeps over the compressed block cache).
+    const stage2Roots = concatUniqueU32([
       styledIdsArr, materialDefIdsArr, relMaterialIdsArr,
       voidIdsArr, fillsIdsArr, aggregateIdsArr, definesByTypeIdsArr, mappedItemIdsArr,
-    ]) {
-      if (arr.length > 0) installSparseIds(api, source, index, arr, stats, scratch);
-    }
+    ]);
+    if (stage2Roots.length > 0) installSparseIds(api, source, index, stage2Roots, stats, scratch);
 
-    const expandAndClose = (ids: Uint32Array, slots: Uint32Array) => {
-      if (ids.length === 0) return;
-      const roots = api.sparseExpandRecordAttrs(ids, slots);
-      if (roots.length > 0) ensureSparseClosure(api, source, index, roots, stats, undefined, scratch);
-    };
-    expandAndClose(styledIdsArr, Uint32Array.of(1));
-    expandAndClose(colourMapIdsArr, Uint32Array.of(2));
-    expandAndClose(materialDefIdsArr, Uint32Array.of(2, 3));
-    expandAndClose(relMaterialIdsArr, Uint32Array.of(5));
+    // Expand all Stage 2 selective attribute slots together and resolve their
+    // transitive closure in ONE combined pass instead of 4 separate sweeps.
+    const closureLists: Uint32Array[] = [];
+    if (styledIdsArr.length > 0) closureLists.push(api.sparseExpandRecordAttrs(styledIdsArr, Uint32Array.of(1)));
+    if (colourMapIdsArr.length > 0) closureLists.push(api.sparseExpandRecordAttrs(colourMapIdsArr, Uint32Array.of(2)));
+    if (materialDefIdsArr.length > 0) closureLists.push(api.sparseExpandRecordAttrs(materialDefIdsArr, Uint32Array.of(2, 3)));
+    if (relMaterialIdsArr.length > 0) closureLists.push(api.sparseExpandRecordAttrs(relMaterialIdsArr, Uint32Array.of(5)));
+    const combinedClosureRoots = concatUniqueU32(closureLists);
+    if (combinedClosureRoots.length > 0) {
+      ensureSparseClosure(api, source, index, combinedClosureRoots, stats, undefined, scratch);
+    }
     if (mappedItemIdsArr.length > 0) {
       const repMapRefs = api.sparseExpandRecordAttrs(mappedItemIdsArr, Uint32Array.of(0));
       if (repMapRefs.length > 0) installSparseIds(api, source, index, repMapRefs, stats, scratch);
@@ -339,23 +351,22 @@ export function runSparsePrepass(
     let omittedTypeRecords = 0;
     if (!skipTypeGeometry && hasRepresentationMap && typeCandidateIds.length > 0) {
       const candidatesArr = u32From(typeCandidateIds);
-      installSparseIds(api, source, index, candidatesArr, stats, scratch);
-      const repMapRefs = api.sparseExpandRecordAttrs(candidatesArr, Uint32Array.of(6));
-      if (repMapRefs.length > 0) installSparseIds(api, source, index, repMapRefs, stats, scratch);
       const referencedRepmaps = (stage2.columns.referencedRepmaps as Uint32Array | undefined) ?? new Uint32Array(0);
       const instantiatedTypeIds = (stage2.columns.instantiatedTypeIds as Uint32Array | undefined) ?? new Uint32Array(0);
+      installSparseIds(api, source, index, candidatesArr, stats, scratch);
+      const refSet = referencedRepmaps.length > 0 ? new Set(referencedRepmaps) : null;
+      const allMapRefs = api.sparseExpandRecordAttrs(candidatesArr, Uint32Array.of(6));
+      const unrefMaps = refSet ? allMapRefs.filter((id) => !refSet.has(id)) : allMapRefs;
+      if (unrefMaps.length > 0) {
+        installSparseIds(api, source, index, unrefMaps, stats, scratch);
+        const shapeReps = api.sparseExpandRecordAttrs(unrefMaps, Uint32Array.of(1));
+        if (shapeReps.length > 0) installSparseIds(api, source, index, shapeReps, stats, scratch);
+      }
       let stage3: { typeJobIds: Uint32Array; omittedTypeRecords: number; misses: Uint32Array };
       for (let attempt = 0; ; attempt++) {
-        stage3 = api.sparsePrepassTypeJobs(
-          candidatesArr,
-          referencedRepmaps,
-          instantiatedTypeIds,
-        ) as typeof stage3;
+        stage3 = api.sparsePrepassTypeJobs(candidatesArr, referencedRepmaps, instantiatedTypeIds) as typeof stage3;
         const misses = filterKnownMisses(stage3.misses, index);
-        if (misses.length > 0 && attempt < MAX_STAGE_RETRIES) {
-          installSparseIds(api, source, index, misses, stats, scratch);
-          continue;
-        }
+        if (misses.length > 0 && attempt < MAX_STAGE_RETRIES) { installSparseIds(api, source, index, misses, stats, scratch); continue; }
         break;
       }
       omittedTypeRecords = stage3.omittedTypeRecords ?? 0;

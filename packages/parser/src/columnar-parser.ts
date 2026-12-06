@@ -42,6 +42,7 @@ import {
 } from './columnar-parser-indexes.js';
 import {
     batchExtractGlobalIdAndNameFromSource,
+    batchExtractRootMetadataFromBlockedSource,
     extractPropertyRelFastFromSource,
     extractRelFastFromSource,
     hasAttrValueAtFromSource,
@@ -273,7 +274,7 @@ export async function parseColumnarInput(
         // Spatial entities: small count, use extractEntity for full accuracy.
         // `name` stays `undefined` for a STEP `$` rather than defaulting to
         // '', distinct from an explicit empty string (#4930).
-        const parsedEntityData = new Map<number, { globalId: string; name: string | undefined }>();
+        const parsedEntityData = new Map<number, { globalId: string; name: string | undefined; hasRepresentation?: boolean }>();
         for (const ref of spatialRefs) {
             const entity = extractor.extractEntity(ref);
             if (entity) {
@@ -309,27 +310,47 @@ export async function parseColumnarInput(
 
         await yieldIfNeeded();
 
-        // Geometry + type object entities: batch extract GlobalId+Name with 2 TextDecoder calls
+        const attr6IsRepresentationCache = new Map<string, boolean>();
+        const hasOwnRepresentationSlot = (typeUpper: string): boolean => {
+            let cached = attr6IsRepresentationCache.get(typeUpper);
+            if (cached === undefined) {
+                cached = getAttributeNamesAcrossSchemas(typeUpper)[6] === 'Representation';
+                attr6IsRepresentationCache.set(typeUpper, cached);
+            }
+            return cached;
+        };
+
+        // Geometry + type object + other relevant entities: on a blocked source,
+        // read all three buckets + hasRepresentation in ONE file-offset-sorted sweep.
         options.onProgress?.({ phase: 'parsing geometry names', percent: 12 });
-        const geomData = await batchExtractGlobalIdAndNameFromSource(byteReader, geometryRefs, yieldIfNeeded);
-        for (const [id, data] of geomData) parsedEntityData.set(id, data);
+        if (!(byteReader instanceof Uint8Array)) {
+            const merged = await batchExtractRootMetadataFromBlockedSource(
+                byteReader, geometryRefs, typeObjectRefs, otherRelevantRefs,
+                hasOwnRepresentationSlot, getTypeUpper, yieldIfNeeded,
+            );
+            for (const [id, data] of merged) parsedEntityData.set(id, data);
+            logPhase('batch blocked root metadata');
+        } else {
+            const geomData = await batchExtractGlobalIdAndNameFromSource(byteReader, geometryRefs, yieldIfNeeded);
+            for (const [id, data] of geomData) parsedEntityData.set(id, data);
 
-        await yieldIfNeeded();
+            await yieldIfNeeded();
 
-        const typeData = await batchExtractGlobalIdAndNameFromSource(byteReader, typeObjectRefs, yieldIfNeeded);
-        for (const [id, data] of typeData) parsedEntityData.set(id, data);
-        logPhase('batch geom GlobalId+Name');
+            const typeData = await batchExtractGlobalIdAndNameFromSource(byteReader, typeObjectRefs, yieldIfNeeded);
+            for (const [id, data] of typeData) parsedEntityData.set(id, data);
+            logPhase('batch geom GlobalId+Name');
 
-        await yieldIfNeeded();
+            await yieldIfNeeded();
 
-        // Other relevant products (IfcSpatialZone, IfcVirtualElement, IfcGrid,
-        // IfcAnnotation, …): batch GlobalId+Name so they show their Name in the
-        // hierarchy / lists instead of nothing. Previously these were added to
-        // the EntityTable with an empty name (parsedEntityData never covered
-        // this bucket), so e.g. IfcSpatialZone listed without a label. (#1075)
-        const otherData = await batchExtractGlobalIdAndNameFromSource(byteReader, otherRelevantRefs, yieldIfNeeded);
-        for (const [id, data] of otherData) parsedEntityData.set(id, data);
-        logPhase('batch other-relevant GlobalId+Name');
+            // Other relevant products (IfcSpatialZone, IfcVirtualElement, IfcGrid,
+            // IfcAnnotation, …): batch GlobalId+Name so they show their Name in the
+            // hierarchy / lists instead of nothing. Previously these were added to
+            // the EntityTable with an empty name (parsedEntityData never covered
+            // this bucket), so e.g. IfcSpatialZone listed without a label. (#1075)
+            const otherData = await batchExtractGlobalIdAndNameFromSource(byteReader, otherRelevantRefs, yieldIfNeeded);
+            for (const [id, data] of otherData) parsedEntityData.set(id, data);
+            logPhase('batch other-relevant GlobalId+Name');
+        }
 
         await yieldIfNeeded();
 
@@ -434,15 +455,6 @@ export async function parseColumnarInput(
         // Reading `uint8Buffer` directly in a plain `for` loop body, as this
         // file already did for `geometryRefs`, never allocates that shared
         // context in the first place.
-        const attr6IsRepresentationCache = new Map<string, boolean>();
-        const hasOwnRepresentationSlot = (typeUpper: string): boolean => {
-            let cached = attr6IsRepresentationCache.get(typeUpper);
-            if (cached === undefined) {
-                cached = getAttributeNamesAcrossSchemas(typeUpper)[6] === 'Representation';
-                attr6IsRepresentationCache.set(typeUpper, cached);
-            }
-            return cached;
-        };
         for (const ref of spatialRefs) {
             const entityData = parsedEntityData.get(ref.expressId);
             entityTableBuilder.add(
@@ -466,8 +478,10 @@ export async function parseColumnarInput(
                 entityData?.name,
                 '', // description
                 '', // objectType
-                hasOwnRepresentationSlot(getTypeUpper(ref.type))
-                    && hasAttrValueAtFromSource(byteReader, ref.byteOffset, ref.byteLength, 6),
+                entityData?.hasRepresentation !== undefined
+                    ? entityData.hasRepresentation
+                    : (hasOwnRepresentationSlot(getTypeUpper(ref.type))
+                        && hasAttrValueAtFromSource(byteReader, ref.byteOffset, ref.byteLength, 6)),
                 false
             );
         }
@@ -482,8 +496,10 @@ export async function parseColumnarInput(
                 entityData?.name,
                 '', // description
                 '', // objectType
-                hasOwnRepresentationSlot(getTypeUpper(ref.type))
-                    && hasAttrValueAtFromSource(byteReader, ref.byteOffset, ref.byteLength, 6),
+                entityData?.hasRepresentation !== undefined
+                    ? entityData.hasRepresentation
+                    : (hasOwnRepresentationSlot(getTypeUpper(ref.type))
+                        && hasAttrValueAtFromSource(byteReader, ref.byteOffset, ref.byteLength, 6)),
                 false
             );
         }

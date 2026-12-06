@@ -16,7 +16,7 @@
  *      identity (eliminating a second 1 GB read by `source-identity.worker`).
  */
 
-import { deflateSync } from 'fflate';
+import { compressLz4Block, createLz4CompressScratch } from './lz4-block.js';
 import {
   SHARD_WINDOW_MARGIN_BYTES,
   SHARD_WINDOW_MAX_MARGIN_BYTES,
@@ -195,6 +195,7 @@ export async function scanFileShard(
   };
 
   const fileSize = file.size;
+  const lz4Scratch = createLz4CompressScratch(FILE_SHARD_BLOCK_SIZE);
   const subShards: ShardScanColumns[] = [];
   const compressedParts: Uint8Array[] = [];
   let compressedTotal = 0;
@@ -223,16 +224,16 @@ export async function scanFileShard(
       }
     }
 
-    // 2. Deflate each 64 KiB block at level 1 (verbatim if incompressible).
+    // 2. LZ4-compress each 64 KiB block (storedMask = 2; verbatim = 1 if incompressible).
     for (let b = 0; b < chunkBytes.byteLength; b += FILE_SHARD_BLOCK_SIZE) {
       const bEnd = Math.min(chunkBytes.byteLength, b + FILE_SHARD_BLOCK_SIZE);
       const block = chunkBytes.subarray(b, bEnd);
-      const deflated = deflateSync(block, { level: 1 });
-      if (deflated.byteLength < block.byteLength) {
-        compressedParts.push(deflated);
-        compressedTotal += deflated.byteLength;
-        blockSizes.push(deflated.byteLength);
-        storedMask.push(0);
+      const compressedLen = compressLz4Block(block, lz4Scratch);
+      if (compressedLen < block.byteLength) {
+        compressedParts.push(lz4Scratch.out.slice(0, compressedLen));
+        compressedTotal += compressedLen;
+        blockSizes.push(compressedLen);
+        storedMask.push(2);
       } else {
         const verbatim = block.slice();
         compressedParts.push(verbatim);

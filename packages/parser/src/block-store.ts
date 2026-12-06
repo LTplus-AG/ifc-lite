@@ -30,6 +30,7 @@
 
 import { safeUtf8Decode } from '@ifc-lite/data';
 import { inflateSync } from 'fflate';
+import { decompressLz4Block } from './lz4-block.js';
 
 /**
  * Reject a payload that cannot describe a real source.
@@ -192,13 +193,19 @@ export class BlockStore {
     const length = this.#blockLength(i);
 
     let out: Uint8Array;
-    if (this.#storedMask[i] === 1) {
+    const mode = this.#storedMask[i];
+    if (mode === 1) {
       // Stored verbatim: still copied, because the caller-visible bytes must
       // not alias the compressed backing store. NOT counted as an inflate --
       // conflating the two would make the dev counter overstate decompression
       // work on exactly the models with incompressible content.
       out = this.#take(length);
       out.set(compressed.subarray(0, length));
+    } else if (mode === 2) {
+      out = this.#take(length);
+      decompressLz4Block(compressed, out);
+      this.counters.inflates++;
+      this.counters.bytesInflated += out.byteLength;
     } else {
       const reused = this.#takeExact(length);
       out = reused !== null

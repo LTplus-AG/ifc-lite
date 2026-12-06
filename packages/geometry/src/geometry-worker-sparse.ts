@@ -98,17 +98,16 @@ export class WorkerSparseSession {
 
   /** Start (or, after a recovery re-init, restart) the wasm session. */
   applyTo(api: SparseBatchApi): void {
-    // Reserve the arena once: it then never reallocates. The budget plus headroom for the batch that
-    // crosses it, and never more than the arena can hold (every record of the file after the preamble).
-    const { preamble, sharedBuffer, budgetBytes } = this.setup;
-    const sourceLen = sharedSourceByteLength(sharedBuffer);
-    const reserve = Math.min(MAX_RESERVE_BYTES, Math.ceil(budgetBytes * 1.25), preamble.byteLength + sourceLen);
+    // Pass reserve=0 so the wasm arena grows on demand up to its working set
+    // instead of committing `budgetBytes * 1.25` of OS private memory upfront
+    // across every worker before a single batch runs.
+    const { preamble } = this.setup;
     try {
-      api.sparseBegin(preamble, reserve);
+      api.sparseBegin(preamble, 0);
     } catch (error) {
       // The pool shares one preamble among its workers: a runtime that refuses that view gets a copy.
       if (isWasmRuntimeTrap(error) || !(preamble.buffer instanceof SharedArrayBuffer)) throw error;
-      api.sparseBegin(preamble.slice(), reserve);
+      api.sparseBegin(preamble.slice(), 0);
     }
     api.sparseSetInverseEdges(this.setup.inverseTargets, this.setup.inverseReferrers);
   }

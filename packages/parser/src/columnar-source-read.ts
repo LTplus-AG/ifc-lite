@@ -69,6 +69,92 @@ export function extractPropertyRelFastFromSource(
   return extractPropertyRelFast(rec, 0, rec.byteLength, singleRelating);
 }
 
+export interface ExtractedRootMetadata {
+  globalId: string;
+  name: string | undefined;
+  hasRepresentation?: boolean;
+}
+
+/**
+ * Extract GlobalId, Name, and optional `hasRepresentation` across multiple
+ * buckets in ONE file-offset-sorted sweep over a non-resident {@link IfcSourceBytes}
+ * so the block cache inflates each compressed block once instead of 5x.
+ */
+export async function batchExtractRootMetadataFromBlockedSource(
+  source: IfcSourceBytes,
+  geometryRefs: EntityRef[],
+  typeObjectRefs: EntityRef[],
+  otherRelevantRefs: EntityRef[],
+  hasOwnRepSlot: (typeUpper: string) => boolean,
+  getTypeUpper: (type: string) => string,
+  yieldIfNeeded?: () => Promise<void>,
+): Promise<Map<number, ExtractedRootMetadata>> {
+  const result = new Map<number, ExtractedRootMetadata>();
+  const total = geometryRefs.length + typeObjectRefs.length + otherRelevantRefs.length;
+  if (total === 0) return result;
+
+  // Merge all three buckets into one array with a bit flag for rep-slot check
+  // (typeObjectRefs never carry Representation).
+  const allRefs: EntityRef[] = new Array(total);
+  const checkRep = new Uint8Array(total);
+  let k = 0;
+  for (let i = 0; i < geometryRefs.length; i++) { allRefs[k] = geometryRefs[i]; checkRep[k++] = 1; }
+  for (let i = 0; i < typeObjectRefs.length; i++) { allRefs[k] = typeObjectRefs[i]; checkRep[k++] = 0; }
+  for (let i = 0; i < otherRelevantRefs.length; i++) { allRefs[k] = otherRelevantRefs[i]; checkRep[k++] = 1; }
+
+  // Order by file byte offset so BlockStore's LRU sweeps strictly forward once.
+  const order = new Uint32Array(total);
+  for (let i = 0; i < total; i++) order[i] = i;
+  order.sort((a, b) => allRefs[a].byteOffset - allRefs[b].byteOffset);
+
+  const decoder = new TextDecoder();
+  let fallback: EntityExtractor | undefined;
+  const CHUNK_SIZE = 2048;
+
+  for (let i = 0; i < total; i++) {
+    if (yieldIfNeeded && (i & (CHUNK_SIZE - 1)) === 0) {
+      await yieldIfNeeded();
+    }
+    const idx = order[i];
+    const ref = allRefs[idx];
+    const rec = source.slice(ref.byteOffset, ref.byteOffset + ref.byteLength);
+    const schema = getRootAttrIndices(ref.type);
+    const gidIndex = schema.known ? schema.globalId : 0;
+    const nameIndex = schema.known ? schema.name : 2;
+    const gidRange = gidIndex < 0 ? null : findQuotedAttrRange(rec, 0, rec.byteLength, gidIndex);
+    const nameRange = nameIndex < 0 ? null : findQuotedAttrRange(rec, 0, rec.byteLength, nameIndex);
+    const hasRepresentation = checkRep[idx] === 1
+      ? hasOwnRepSlot(getTypeUpper(ref.type)) && hasAttrValueAt(rec, 0, rec.byteLength, 6)
+      : false;
+
+    if (((gidIndex >= 0 && gidRange === null) || (nameIndex >= 0 && nameRange === null)) && recordHasComment(rec)) {
+      const attrs = (fallback ??= new EntityExtractor(source)).extractEntity(ref)?.attributes ?? [];
+      const globalId = attrs[gidIndex];
+      const name = attrs[nameIndex];
+      result.set(ref.expressId, {
+        globalId: typeof globalId === 'string' ? globalId : '',
+        name: typeof name === 'string' ? name : undefined,
+        hasRepresentation,
+      });
+      continue;
+    }
+
+    const globalId = gidRange && gidRange[1] > gidRange[0]
+      ? decoder.decode(rec.subarray(gidRange[0], gidRange[1]))
+      : '';
+    let name: string | undefined;
+    if (nameRange !== null) {
+      const rawName = nameRange[1] > nameRange[0]
+        ? decoder.decode(rec.subarray(nameRange[0], nameRange[1]))
+        : '';
+      name = rawName ? decodeIfcString(rawName.replace(/''/g, "'")) : '';
+    }
+    result.set(ref.expressId, { globalId, name, hasRepresentation });
+  }
+
+  return result;
+}
+
 /**
  * Batch-extract GlobalId + Name over either a contiguous buffer or a blocked
  * {@link IfcSourceBytes}. For blocked sources, slices each relevant entity

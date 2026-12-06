@@ -120,10 +120,10 @@ export function readOutOfCoreFlagForSize(byteLength: number): boolean {
   return byteLength >= AUTO_OUT_OF_CORE_MIN_BYTES;
 }
 
-/** Per-worker sparse arena budget in bytes (default 96 MiB at >= 512 MiB, else 192 MiB). */
+/** Per-worker sparse arena budget in bytes (default 64 MiB at >= 512 MiB, else 192 MiB). */
 export function readOutOfCoreBudgetBytes(byteLength?: number): number {
   const v = Number(readPerfFlagRaw(GEOMETRY_PERF_FLAG_BINDINGS.outOfCoreBudgetMb));
   if (Number.isFinite(v) && v > 0) return v * 1024 * 1024;
-  const defaultMb = byteLength !== undefined && byteLength >= 512 * 1024 * 1024 ? 96 : 192;
+  const defaultMb = byteLength !== undefined && byteLength >= 512 * 1024 * 1024 ? 64 : 192;
   return defaultMb * 1024 * 1024;
 }

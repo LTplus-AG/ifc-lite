@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 
 import { emptyMemory } from '../../src/core/world.js';
 import { readiness } from '../../src/core/readiness.js';
+import { GitHubApiError } from '../../src/github/errors.js';
 import { MAX_JOB_PAGES } from '../../src/github/read-runs.js';
 import { MAX_CONTEXT_PAGES, PolicyUnavailableError, readWorld } from '../../src/github/read-world.js';
 import type { RawContexts } from '../../src/github/read-world-query.js';
@@ -100,11 +101,26 @@ describe('readWorld', () => {
     expect(r.world.prs).toEqual([]);
   });
 
-  it('fails safe on switches: unreadable QUEUE_ENABLED is report-only, unreadable kill switch is unknown', async () => {
-    const { gh, client } = harness();
-    scriptRepo(gh, { queueEnabled: { status: 404, body: { message: 'Not Found' } }, killSwitch: { status: 403, body: { message: 'Forbidden' } } });
-    const r = await readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: CURSOR });
-    expect(r.world.switches).toEqual({ queueEnabled: false, grokKill: 'unknown' });
+  it('treats 404 on QUEUE_ENABLED as report-only and unreadable kill switch (403 or 500) as unknown', async () => {
+    for (const killSwitch of [
+      { status: 403, body: { message: 'Forbidden' } },
+      { status: 500, body: { message: 'Internal Server Error' } },
+    ]) {
+      const { gh, client } = harness();
+      scriptRepo(gh, { queueEnabled: { status: 404, body: { message: 'Not Found' } }, killSwitch });
+      const r = await readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: CURSOR });
+      expect(r.world.switches).toEqual({ queueEnabled: false, grokKill: 'unknown' });
+    }
+  });
+
+  it('rejects when reading QUEUE_ENABLED fails with a non-404 error instead of flapping to report-only', async () => {
+    for (const status of [500, 403]) {
+      const { gh, client } = harness();
+      scriptRepo(gh, { queueEnabled: { status, body: { message: 'transient error' } } });
+      await expect(
+        readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: CURSOR }),
+      ).rejects.toMatchObject({ name: GitHubApiError.name, status });
+    }
   });
 
   it('treats an open grok-bot:halt item as the kill switch on, and an unreadable listing as unknown', async () => {

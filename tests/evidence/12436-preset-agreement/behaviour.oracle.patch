@@ -1,0 +1,11 @@
+--- a/apps/viewer/src/lib/photoreal/photoreal-viewer-lookups.ts
++++ b/apps/viewer/src/lib/photoreal/photoreal-viewer-lookups.ts
+@@ -52,7 +52,7 @@ function agreedPreset(members: Iterable<MaterialNames> | null): PhotorealPresetI
+   let agreed: PhotorealPresetId | undefined;
+   for (const names of members) {
+     const preset = photorealPresetForNames(names);
+-    if (preset) return preset;
++    if (!preset || (agreed && preset !== agreed)) return undefined;
+     agreed = preset;
+   }
+   return agreed;

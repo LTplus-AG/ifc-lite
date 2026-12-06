@@ -62,6 +62,8 @@ const EARLY_FAILING = new Set<JobState['conclusion']>(['failure', 'timed_out']);
 export interface EarlyFailure {
   failed: JobState[];
   runs: Array<{ runId: number; attempt: number }>;
+  /** Failed job name -> `<runId>#<attempt>` for recording checked non-ejecting jobs. */
+  jobRunKey?: Record<string, string>;
 }
 
 /** Gated jobs that already failed in a run still going on `refSha`; null when none. */
@@ -70,6 +72,7 @@ export function earlyFailure(ctx: PlanContext, refSha: string): EarlyFailure | n
   if (failFastJobs.length === 0) return null;
   const failed: JobState[] = [];
   const runs = new Map<number, number>();
+  const jobRunKey: Record<string, string> = {};
   for (const [name, hit] of latestJobs(refSha, ctx.world.runs)) {
     const { run } = hit;
     if (run.status === 'completed' || requiredChecks.includes(name)) continue;
@@ -80,9 +83,10 @@ export function earlyFailure(ctx: PlanContext, refSha: string): EarlyFailure | n
     if (!jobNameMatches(name, failFastJobs)) continue;
     failed.push(job);
     runs.set(run.runId, run.attempt);
+    jobRunKey[job.name] = `${run.runId}#${run.attempt}`;
   }
   if (failed.length === 0) return null;
-  return { failed, runs: [...runs.entries()].map(([runId, attempt]) => ({ runId, attempt })).sort((a, b) => a.runId - b.runId) };
+  return { failed, runs: [...runs.entries()].map(([runId, attempt]) => ({ runId, attempt })).sort((a, b) => a.runId - b.runId), jobRunKey };
 }
 
 export function earlyKey(e: EarlyFailure): string {
@@ -98,40 +102,67 @@ export function handleEarlyFailure(ctx: PlanContext, b: BatchMemory): FailureOut
   const note = ' (failed before the run finished; the required aggregate gates it)';
   const prior = b.failures?.[key];
 
-  // Unread jobs (log excerpt budget spent elsewhere) are never treated as evidence;
-  // classify only the failures that already have full read results.
-  const readJobs = early.failed.filter((j) => j.logError?.stage !== 'not-read');
+  // Any job whose excerpt could not be read (download error or per-tick excerpt cap)
+  // waits a tick rather than opening a decision on no evidence.
+  const readJobs = early.failed.filter((j) => j.logError === undefined);
   if (readJobs.length === 0) return 'keep';
 
   if (prior?.action === 'decide') {
     const verdict = decisionVerdict(ctx, prior.decisionId ?? '');
     if (verdict === null) return 'keep';
     if (verdictClass(verdict) === 'pr') {
-      return ejectCulprit(ctx, b, { failed: readJobs }, key, { class: 'pr', rule: `${prior.rule}; classify_unknown ${prior.decisionId ?? ''} answered ${verdict}` }, note);
+      const active = readJobs.filter((j) => !isEarlyChecked(b, early, j.name));
+      return ejectCulprit(ctx, b, { failed: active.length > 0 ? active : readJobs }, key, { class: 'pr', rule: `${prior.rule}; classify_unknown ${prior.decisionId ?? ''} answered ${verdict}` }, note);
     }
-    // Prior decision settled non-pr (`flake`/`infra`): a distinct gated job that fails later
-    // in the same run must still be classified instead of reusing the earlier verdict.
+    // Prior decision settled non-pr (`flake`/`infra`): mark its jobs checked so later ticks
+    // spend log excerpts on unread jobs, and still classify distinct failures in the same run.
     if (prior.failedJobs === undefined) return 'keep';
+    markEarlyChecked(b, early, prior.failedJobs);
     const covered = new Set(prior.failedJobs);
-    const fresh = readJobs.filter((j) => !covered.has(j.name));
+    const fresh = readJobs.filter((j) => !covered.has(j.name) && !isEarlyChecked(b, early, j.name));
     if (fresh.length === 0) return 'keep';
-    return judgeJobs(ctx, b, fresh, key, note, prior.failedJobs);
+    return judgeJobs(ctx, b, early, fresh, key, note, prior.failedJobs);
   }
   if (prior) return 'keep';
 
-  return judgeJobs(ctx, b, readJobs, key, note, []);
+  const unchecked = readJobs.filter((j) => !isEarlyChecked(b, early, j.name));
+  if (unchecked.length === 0) return 'keep';
+  return judgeJobs(ctx, b, early, unchecked, key, note, []);
+}
+
+function runKeyFor(early: EarlyFailure, name: string): string | undefined {
+  return early.jobRunKey?.[name] ?? (early.runs.length === 1 ? `${early.runs[0].runId}#${early.runs[0].attempt}` : undefined);
+}
+
+function isEarlyChecked(b: BatchMemory, early: EarlyFailure, name: string): boolean {
+  const rk = runKeyFor(early, name);
+  return rk !== undefined && (b.earlyChecked?.[rk]?.includes(name) ?? false);
+}
+
+function markEarlyChecked(b: BatchMemory, early: EarlyFailure, names: readonly string[]): void {
+  for (const name of names) {
+    const rk = runKeyFor(early, name);
+    if (!rk) continue;
+    const map = (b.earlyChecked ??= {});
+    const prev = map[rk] ?? [];
+    if (!prev.includes(name)) map[rk] = [...prev, name].sort();
+  }
 }
 
 function judgeJobs(
   ctx: PlanContext,
   b: BatchMemory,
+  early: EarlyFailure,
   jobs: readonly JobState[],
   key: string,
   note: string,
   covered: readonly string[],
 ): FailureOutcome {
   const cls = classifyBatch(jobs, ctx.policy);
-  if (cls.class !== 'pr' && cls.class !== 'unknown') return 'keep';
+  if (cls.class !== 'pr' && cls.class !== 'unknown') {
+    markEarlyChecked(b, early, jobs.map((j) => j.name));
+    return 'keep';
+  }
   const rule = cls.class === 'pr' ? `${cls.rule}, no signature (gated by the required aggregate)` : cls.rule;
 
   const hp = ctx.policy.hooks.classifyUnknown;
@@ -140,6 +171,7 @@ function judgeJobs(
   // Kill switch on: nobody can answer, the default applies now.
   if (!ctx.grokAvailable || hp.deadlineS === 0 || !culprit) {
     if (verdictClass(hp.default) !== 'pr') {
+      markEarlyChecked(b, early, jobs.map((j) => j.name));
       if (b.failures?.[key]) b.failures[key].failedJobs = failedJobs;
       return 'keep';
     }

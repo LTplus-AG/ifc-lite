@@ -390,6 +390,11 @@ END-ISO-10303-21;`);
       await convertCommand([nativeSrc, '--schema', 'IFC4X3', '--out', ifc4x3Out, '--json']);
       expect(JSON.parse(stdoutBuf)).toMatchObject({ file: ifc4x3Out, sourceSchema: 'IFC5', targetSchema: 'IFC4X3' });
       expect(await readFile(ifc4x3Out, 'utf-8')).toContain("FILE_SCHEMA(('IFC4X3_ADD2'))");
+
+      const backFrom4x3 = join(dir, 'native-back-4x3.ifcx');
+      captureStdout(); captureStderr();
+      await convertCommand([ifc4x3Out, '--schema', 'IFC5', '--out', backFrom4x3, '--json']);
+      expect(JSON.parse(await readFile(backFrom4x3, 'utf-8'))).toEqual(nativeDoc);
     });
   });
 });

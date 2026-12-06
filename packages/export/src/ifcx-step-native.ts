@@ -87,14 +87,17 @@ export function exportNativeIfcxToStep(file: IfcxFile, options: { timeStamp?: st
   // Emit one native IfcTriangulatedFaceSet per active mesh on a surviving (non-tombstoned) node.
   const rawMeshFaceSetId = new Map<number, number>();
   const faceSetByPath = new Map<string, number>();
+  const faceSetByMeshObj = new Map<unknown, number>();
   for (const [path, idx] of activeMeshIndexByPath) {
     const compNode = composed.get(path);
     if (!compNode) continue; // tombstoned by composeIfcx
-    const mesh = asExactTriangleMesh(file.data[idx].attributes?.[ATTR.MESH]);
+    const rawMesh = file.data[idx].attributes?.[ATTR.MESH];
+    const mesh = asExactTriangleMesh(rawMesh);
     if (!mesh) continue;
     const fsId = emitStyledTriangleFaceSet(mesh, compNode.attributes, emit);
     rawMeshFaceSetId.set(idx, fsId);
     faceSetByPath.set(path, fsId);
+    faceSetByMeshObj.set(rawMesh, fsId);
   }
 
   const guidToPath: Record<string, string> = {};
@@ -141,7 +144,7 @@ export function exportNativeIfcxToStep(file: IfcxFile, options: { timeStamp?: st
 
   const emitProductNode = (node: ComposedNode, rawCode: string | undefined): void => {
     const nodeFaceSetSet = new Set<number>();
-    const ownFs = faceSetByPath.get(node.path);
+    const ownFs = faceSetByPath.get(node.path) ?? faceSetByMeshObj.get(node.attributes.get(ATTR.MESH));
     if (ownFs !== undefined) {
       if (!rawCode && claimedFaceSets.has(ownFs)) return;
       claimedFaceSets.add(ownFs);

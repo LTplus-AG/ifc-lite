@@ -14,7 +14,7 @@ import { asSourceBytes, extractPropertiesOnDemand, type IfcDataStore } from '@if
 import { IfcTypeEnum } from '@ifc-lite/data';
 import { ifcGuidToUuid, isValidIfcGuid } from '@ifc-lite/encoding';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { ATTR, IFCLITE_ATTR, V5A_ATTR_PREFIX, type IfcxFile, type IfcxNode } from '@ifc-lite/ifcx';
+import { ATTR, IFCLITE_ATTR, V5A_ATTR_PREFIX, composeIfcx, type IfcxFile, type IfcxNode } from '@ifc-lite/ifcx';
 import type { Ifc5ExportOptions, Ifc5ExportResult } from './ifc5-exporter.js';
 import { IFCX_DOC_CHUNK_PREFIX, IFCX_DOC_PSET_NAME } from './ifcx-step-native.js';
 import { utf8ByteLength } from './ifc5-step-roundtrip.js';
@@ -73,6 +73,32 @@ function parsePointList3D(rawLine: string): number[][] {
   }
   if (points.length === 0) throw new Error('Empty IFCCARTESIANPOINTLIST3D CoordList.');
   i = expectCh(line, i, 0x29, 'Malformed IFCCARTESIANPOINTLIST3D CoordList end.');
+  // Optional IFC4X3 slot 1 (TagList): `$` or `('tag1','tag2',...)`
+  if (line.charCodeAt(i) === 0x2c) {
+    i = skipWs(line, i + 1);
+    if (line.charCodeAt(i) === 0x24) {
+      i = skipWs(line, i + 1);
+    } else if (line.charCodeAt(i) === 0x28) {
+      i = skipWs(line, i + 1);
+      while (i < line.length && line.charCodeAt(i) !== 0x29) {
+        if (line.charCodeAt(i) === 0x27) {
+          i++;
+          while (i < line.length) {
+            if (line.charCodeAt(i) === 0x27) { if (line.charCodeAt(i + 1) === 0x27) { i += 2; continue; } i++; break; }
+            i++;
+          }
+          i = skipWs(line, i);
+        } else if (line.charCodeAt(i) === 0x24) {
+          i = skipWs(line, i + 1);
+        } else throw new Error('Malformed IFCCARTESIANPOINTLIST3D TagList entry.');
+        if (line.charCodeAt(i) === 0x2c) {
+          i = skipWs(line, i + 1);
+          if (line.charCodeAt(i) === 0x29) throw new Error('Trailing comma in IFCCARTESIANPOINTLIST3D TagList.');
+        } else break;
+      }
+      i = expectCh(line, i, 0x29, 'Malformed IFCCARTESIANPOINTLIST3D TagList end.');
+    } else throw new Error('Malformed IFCCARTESIANPOINTLIST3D TagList.');
+  }
   i = expectCh(line, i, 0x29, 'Malformed IFCCARTESIANPOINTLIST3D closing parenthesis.');
   if (line.slice(i) !== ';') throw new Error('Trailing content in IFCCARTESIANPOINTLIST3D record.');
   return points;
@@ -128,8 +154,10 @@ function parseTriangulatedFaceSet(rawLine: string): { pointsId: number; faceVert
       const p = parsePosInt(line, i, 'IFCTRIANGULATEDFACESET PnIndex');
       pnIndex.push(p.value - 1);
       i = skipWs(line, p.next);
-      if (line.charCodeAt(i) === 0x2c) i = skipWs(line, i + 1);
-      else break;
+      if (line.charCodeAt(i) === 0x2c) {
+        i = skipWs(line, i + 1);
+        if (line.charCodeAt(i) === 0x29) throw new Error('Trailing comma in IFCTRIANGULATEDFACESET PnIndex.');
+      } else break;
     }
     if (pnIndex.length === 0) throw new Error('Empty IFCTRIANGULATEDFACESET PnIndex.');
     i = expectCh(line, i, 0x29, 'Malformed IFCTRIANGULATEDFACESET PnIndex end.');
@@ -159,7 +187,9 @@ function parseStoredPayload(props: Array<{ name: string; value: unknown }>): Sto
   const parsed = JSON.parse(indexedChunks.map((c) => c.text).join('')) as StoredIfcxPayload;
   if (!isPlainObject(parsed) || parsed.formatVersion !== 1 || !isPlainObject(parsed.header)
     || typeof parsed.header.ifcxVersion !== 'string' || !Array.isArray(parsed.imports)
-    || !isPlainObject(parsed.schemas) || !Array.isArray(parsed.data)) {
+    || !isPlainObject(parsed.schemas) || !Array.isArray(parsed.data)
+    || (parsed.guidToPath !== undefined && !isPlainObject(parsed.guidToPath))
+    || (parsed.extraTopLevel !== undefined && !isPlainObject(parsed.extraTopLevel))) {
     throw new Error(`Invalid ${IFCX_DOC_PSET_NAME} payload.`);
   }
   for (let i = 0; i < parsed.data.length; i++) {
@@ -253,24 +283,27 @@ export function tryRestoreIfcxFromStep(
   });
 
   if (options.applyMutations !== false && mutationView?.hasPendingChanges?.()) {
-    const pathAttrs = new Map<string, Set<string>>();
-    for (const node of restoredData) {
-      let keys = pathAttrs.get(node.path);
-      if (!keys) pathAttrs.set(node.path, keys = new Set());
-      if (node.attributes) for (const k of Object.keys(node.attributes)) keys.add(k);
-    }
-    const guidMap = isPlainObject(parsed.guidToPath) ? parsed.guidToPath : undefined;
+    const allPaths = new Set<string>(restoredData.map((node) => node.path));
+    const composed = composeIfcx({ header: parsed.header, imports: parsed.imports, schemas: parsed.schemas, data: restoredData });
+    const guidMap = parsed.guidToPath;
     const resolveTargetPath = (entityId: number): string | undefined => {
       const guid = dataStore.entities.getGlobalId(entityId);
       if (!guid) return undefined;
-      if (guidMap && Object.hasOwn(guidMap, guid) && typeof guidMap[guid] === 'string' && pathAttrs.has(guidMap[guid])) return guidMap[guid];
-      if (pathAttrs.has(guid)) return guid;
-      if (isValidIfcGuid(guid)) { const uuid = ifcGuidToUuid(guid); if (pathAttrs.has(uuid)) return uuid; }
+      if (guidMap && Object.hasOwn(guidMap, guid) && typeof guidMap[guid] === 'string' && allPaths.has(guidMap[guid])) return guidMap[guid];
+      if (allPaths.has(guid)) return guid;
+      if (isValidIfcGuid(guid)) { const uuid = ifcGuidToUuid(guid); if (allPaths.has(uuid)) return uuid; }
       return undefined;
     };
+    const resolvePropKey = (targetPath: string, setName: string, propName: string): string => {
+      const flatKey = `${ATTR.PROP_PREFIX}${propName}`;
+      return setName === 'Pset_Ifc5Properties' && composed.get(targetPath)?.attributes.has(flatKey)
+        ? flatKey : `${V5A_ATTR_PREFIX}${setName}::${propName}`;
+    };
+    const rank = (kind: string): number => (kind === 'pset-deleted' ? 0 : kind === 'pset-added' ? 1 : 2);
+    const orderedChanges = [...(mutationView.getEffectiveChanges?.() ?? [])].sort((a, b) => rank(a.kind) - rank(b.kind));
 
     const patchesByPath = new Map<string, Record<string, unknown>>();
-    for (const change of mutationView.getEffectiveChanges?.() ?? []) {
+    for (const change of orderedChanges) {
       const targetPath = resolveTargetPath(change.entityId);
       if (targetPath === undefined) throw new Error(`Cannot reconcile ${change.kind} mutation on STEP entity #${change.entityId} into restored IFCX document.`);
       let patch = patchesByPath.get(targetPath);
@@ -281,9 +314,7 @@ export function tryRestoreIfcxFromStep(
         const mut = mutationView.getAttributeMutationsForEntity(change.entityId).find((m) => m.name === change.name);
         patch[`${ATTR.PROP_PREFIX}${change.name}`] = mut ? (mut.value ?? null) : (change.newValue ?? null);
       } else if (change.kind === 'property' && change.setName && change.name) {
-        const flatKey = `${ATTR.PROP_PREFIX}${change.name}`;
-        const key = change.setName === 'Pset_Ifc5Properties' && pathAttrs.get(targetPath)?.has(flatKey)
-          ? flatKey : `${V5A_ATTR_PREFIX}${change.setName}::${change.name}`;
+        const key = resolvePropKey(targetPath, change.setName, change.name);
         if (change.deleted) patch[key] = null;
         else {
           const mut = mutationView.getPropertyMutation?.(change.entityId, change.setName, change.name);
@@ -291,10 +322,16 @@ export function tryRestoreIfcxFromStep(
         }
       } else if (change.kind === 'pset-added' && change.setName) {
         const pset = mutationView.getForEntity(change.entityId).find((s) => s.name === change.setName);
-        if (pset) for (const prop of pset.properties) patch[`${V5A_ATTR_PREFIX}${change.setName}::${prop.name}`] = prop.value ?? null;
+        if (pset) for (const prop of pset.properties) patch[resolvePropKey(targetPath, change.setName, prop.name)] = prop.value ?? null;
       } else if (change.kind === 'pset-deleted' && change.setName) {
         const prefix = `${V5A_ATTR_PREFIX}${change.setName}::`;
-        for (const k of pathAttrs.get(targetPath) ?? []) if (k.startsWith(prefix)) patch[k] = null;
+        for (const k of composed.get(targetPath)?.attributes.keys() ?? []) {
+          if (k.startsWith(prefix)) patch[k] = null;
+          else if (change.setName === 'Pset_Ifc5Properties' && k.startsWith(ATTR.PROP_PREFIX)
+            && k !== 'bsi::ifc::prop::Name' && k !== 'bsi::ifc::prop::Description' && k !== 'bsi::ifc::prop::ObjectType') {
+            patch[k] = null;
+          }
+        }
       } else {
         throw new Error(`Cannot reconcile ${change.kind} mutation on STEP entity #${change.entityId} into restored IFCX document.`);
       }

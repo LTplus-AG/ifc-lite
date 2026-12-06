@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { IfcParser } from '@ifc-lite/parser';
+import { IfcParser, extractPropertiesOnDemand } from '@ifc-lite/parser';
 import { PropertyValueType } from '@ifc-lite/data';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { ATTR, IFCLITE_ATTR, composeIfcx, type IfcxFile } from '@ifc-lite/ifcx';
@@ -94,23 +94,37 @@ describe('Native IFCX -> IFC4 -> IFCX lossless round-trip', () => {
     expect(restored.stats.meshCount).toBe(1);
     expect(composeIfcx(after).get('open-1')?.attributes.get(ATTR.MESH)).toEqual({ $stepMeshRef: 999 });
 
-    // Re-hydrated PnIndex remapping and malformed STEP geometry rejection
-    const pnText = text.replace('((1,2,3),(1,3,4)),$);', '((4,3,2),(4,2,1)),(4,3,2,1));');
+    // Re-hydrated PnIndex remapping, IFC4X3 TagList slot, and malformed STEP geometry rejection
+    const pnText = text.replace('((1,2,3),(1,3,4)),$);', '((4,3,2),(4,2,1)),(4,3,2,1));').replace(/IFCCARTESIANPOINTLIST3D\(\(([^;]+)\)\);/, "IFCCARTESIANPOINTLIST3D(($1),('a','b','c','d'));");
     const pnRestored = JSON.parse(new Ifc5Exporter(await parseStep(new TextEncoder().encode(pnText))).export({ preserveStep: true }).content) as IfcxFile;
     expect(pnRestored.data.find((n) => n.path === 'wall-1' && n.attributes?.['acme::custom::note'] === null)?.attributes?.[ATTR.MESH]).toEqual(TRI);
     const badIdxText = text.replace('((1,2,3),(1,3,4)),$);', '((-1,2,3),(1,3,4)),$);');
-    expect(() => new Ifc5Exporter(store).export({ preserveStep: true })).not.toThrow();
+    const badCommaText = text.replace('((1,2,3),(1,3,4)),$);', '((1,2,3),(1,3,4)),(1,2,3,4,));');
     await expect(parseStep(new TextEncoder().encode(badIdxText)).then((s) => new Ifc5Exporter(s).export({ preserveStep: true }))).rejects.toThrow(/IFCTRIANGULATEDFACESET/);
+    await expect(parseStep(new TextEncoder().encode(badCommaText)).then((s) => new Ifc5Exporter(s).export({ preserveStep: true }))).rejects.toThrow(/PnIndex/);
   });
 
-  it('attaches post-order child meshes to IfcWall/IfcWindow on hello-wall.ifcx', () => {
+  it('attaches post-order child meshes and inherited properties/meshes on hello-wall.ifcx', async () => {
     const hwPath = resolve(__dirname, '../../../apps/viewer/public/samples/hello-wall.ifcx');
-    const text = new TextDecoder().decode(exportIfcxToStep(new Uint8Array(readFileSync(hwPath))).content);
+    const hwStep = exportIfcxToStep(new Uint8Array(readFileSync(hwPath)));
+    const text = new TextDecoder().decode(hwStep.content);
     expect(text).toMatch(/IFCWALL\([^;]*,#\d+,#\d+,\$/);
     expect(text).toMatch(/IFCWINDOW\([^;]*,#\d+,#\d+,\$/);
+    // Reconcile inherited flat Pset_Ifc5Properties edit + delete on hello-wall Window
+    const hwStore = await parseStep(hwStep.content);
+    const hwView = new MutablePropertyView(hwStore.properties, 'hw');
+    hwView.setOnDemandExtractor((id) => extractPropertiesOnDemand(hwStore, id));
+    const winId = Array.from({ length: hwStore.entities.count }, (_, i) => hwStore.entities.expressId[i])
+      .find((id) => hwStore.entities.getTypeName(id) === 'IfcWindow' && extractPropertiesOnDemand(hwStore, id).some((s) => s.name === 'Pset_Ifc5Properties'))!;
+    hwView.setProperty(winId, 'Pset_Ifc5Properties', 'Height', 2.5, PropertyValueType.Real);
+    hwView.deleteProperty(winId, 'Pset_Ifc5Properties', 'Volume');
+    const hwComp = composeIfcx(JSON.parse(new Ifc5Exporter(hwStore, null, hwView).export({ preserveStep: true }).content) as IfcxFile);
+    const editedWin = [...hwComp.values()].find((n) => n.attributes.get('bsi::ifc::prop::Height') === 2.5);
+    expect(editedWin).toBeDefined();
+    expect(editedWin?.attributes.has('bsi::ifc::prop::Volume')).toBe(false);
   });
 
-  it('reconciles STEP edits across collisions, uppercase UUIDs, empty paths, undo, properties, and deletions', async () => {
+  it('reconciles STEP edits across collisions, uppercase UUIDs, empty paths, undo, properties, psets, and deletions', async () => {
     const upperUuid = 'A1B2C3D4-E5F6-4789-ABCD-EF0123456789';
     const lowerUuid = 'a1b2c3d4-e5f6-4789-abcd-ef0123456789';
     const longWallName = `L${'b'.repeat(270)}`;
@@ -118,10 +132,11 @@ describe('Native IFCX -> IFC4 -> IFCX lossless round-trip', () => {
       header: { id: 'frag', ifcxVersion: 'ifcx_alpha', dataVersion: '1', author: '', timestamp: 'not-a-date' },
       imports: [], schemas: {},
       data: [
+        { path: 'mesh-proto', attributes: { [ATTR.MESH]: TRI } },
         { path: 'site-a', children: { b: 'site-b' }, attributes: { [ATTR.CLASS]: { code: 'IfcSite', uri: 'u' }, 'bsi::ifc::prop::Name': 'A' } },
         { path: 'site-b', children: { a: 'site-a' }, attributes: { [ATTR.CLASS]: { code: 'IfcBuilding', uri: 'u' }, 'bsi::ifc::prop::Name': 'B' } },
-        { path: lowerUuid, attributes: { [ATTR.CLASS]: { code: 'IfcWall', uri: 'u' }, 'bsi::ifc::prop::Name': 'WallUUID', 'bsi::ifc::v5a::Pset_WallCommon::IsExternal': true } },
-        { path: '2XiiFKvVP7YR_hvG4ZPMbf', attributes: { [ATTR.CLASS]: { code: 'IfcWall', uri: 'u' }, 'bsi::ifc::prop::Name': 'WallGUID' } },
+        { path: lowerUuid, inherits: { m: 'mesh-proto' }, attributes: { [ATTR.CLASS]: { code: 'IfcWall', uri: 'u' }, 'bsi::ifc::prop::Name': 'WallUUID', 'bsi::ifc::v5a::Pset_WallCommon::IsExternal': true, 'bsi::ifc::v5a::Pset_WallCommon::FireRating': 'REI60' } },
+        { path: '2XiiFKvVP7YR_hvG4ZPMbf', attributes: { [ATTR.CLASS]: { code: 'IfcWall', uri: 'u' }, 'bsi::ifc::prop::Name': 'WallGUID', 'bsi::ifc::prop::Height': 3.2 } },
         { path: upperUuid, attributes: { [ATTR.CLASS]: { code: 'IfcWall', uri: 'u' }, 'bsi::ifc::prop::Name': 'WallUpper' } },
         { path: '', attributes: { [ATTR.CLASS]: { code: 'IfcWall', uri: 'u' }, 'bsi::ifc::prop::Name': 'WallEmpty' } },
         { path: 'long-wall', attributes: { [ATTR.CLASS]: { code: 'IfcWall', uri: 'u' }, 'bsi::ifc::prop::Name': longWallName } },
@@ -129,7 +144,9 @@ describe('Native IFCX -> IFC4 -> IFCX lossless round-trip', () => {
       ],
     };
 
-    const store = await parseStep(exportIfcxToStep(frag).content);
+    const fragStep = exportIfcxToStep(frag);
+    expect(new TextDecoder().decode(fragStep.content)).toMatch(/IFCWALL\([^;]*'WallUUID'[^;]*,#\d+,#\d+,\$/);
+    const store = await parseStep(fragStep.content);
     const idByName = (prefix: string): number => {
       for (let i = 0; i < store.entities.count; i++) {
         const id = store.entities.expressId[i];
@@ -138,12 +155,17 @@ describe('Native IFCX -> IFC4 -> IFCX lossless round-trip', () => {
       throw new Error(`Missing ${prefix}`);
     };
     const view = new MutablePropertyView(store.properties, 'test');
+    view.setOnDemandExtractor((id) => extractPropertiesOnDemand(store, id));
     view.setAttributeExtractor((id, attr) => (attr === 'Name' ? store.entities.getName(id) : null));
-    view.setAttribute(idByName('WallUUID'), 'Name', 'EditedUUID');
-    view.setProperty(idByName('WallUUID'), 'Pset_WallCommon', 'IsExternal', false, PropertyValueType.Boolean);
+    const uuidId = idByName('WallUUID');
+    view.setAttribute(uuidId, 'Name', 'EditedUUID');
+    // Delete + recreate Pset_WallCommon tests pset-deleted before pset-added ordering
+    view.deletePropertySet(uuidId, 'Pset_WallCommon');
+    view.createPropertySet(uuidId, 'Pset_WallCommon', [{ name: 'IsExternal', value: false, type: PropertyValueType.Boolean }]);
+    // Deleting Pset_Ifc5Properties removes flat bsi::ifc::prop::Height while keeping Name
+    view.deletePropertySet(idByName('WallGUID'), 'Pset_Ifc5Properties');
     view.setAttribute(idByName('WallUpper'), 'Name', 'EditedUpper');
     view.setAttribute(idByName('WallEmpty'), 'Name', 'EditedEmpty');
-    // Edit + reset-to-base on >255-char Name while editing Description must NOT truncate restored Name
     const longId = idByName('Lbbb');
     view.setAttribute(longId, 'Name', 'Temp');
     view.setAttribute(longId, 'Name', store.entities.getName(longId));
@@ -154,7 +176,9 @@ describe('Native IFCX -> IFC4 -> IFCX lossless round-trip', () => {
     const comp = composeIfcx(after);
     expect(comp.get(lowerUuid)?.attributes.get('bsi::ifc::prop::Name')).toBe('EditedUUID');
     expect(comp.get(lowerUuid)?.attributes.get('bsi::ifc::v5a::Pset_WallCommon::IsExternal')).toBe(false);
+    expect(comp.get(lowerUuid)?.attributes.has('bsi::ifc::v5a::Pset_WallCommon::FireRating')).toBe(false);
     expect(comp.get('2XiiFKvVP7YR_hvG4ZPMbf')?.attributes.get('bsi::ifc::prop::Name')).toBe('WallGUID');
+    expect(comp.get('2XiiFKvVP7YR_hvG4ZPMbf')?.attributes.has('bsi::ifc::prop::Height')).toBe(false);
     expect(comp.get(upperUuid)?.attributes.get('bsi::ifc::prop::Name')).toBe('EditedUpper');
     expect(comp.get('')?.attributes.get('bsi::ifc::prop::Name')).toBe('EditedEmpty');
     expect(comp.get('long-wall')?.attributes.get('bsi::ifc::prop::Name')).toBe(longWallName);

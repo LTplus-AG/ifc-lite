@@ -1053,7 +1053,7 @@ materials, property sets, and georeferencing) plus a compact
 `IfcTriangulatedFaceSet` records. Re-exporting that STEP model with
 `Ifc5Exporter.export({ preserveStep: true })` re-hydrates those meshes and
 restores the exact IFCX document while reconciling pending `MutablePropertyView`
-attribute edits.
+attribute, property, property-set, and entity-deletion edits.
 
 A Rust-side variant is also available as `GeometryProcessor.exportIfcx(bytes, onlyKnownProperties?, pretty?)`.
 

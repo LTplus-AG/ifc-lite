@@ -280,16 +280,25 @@ async function merge(ctx: ExecuteContext, a: MergeAction, expectedBaseSha: strin
       const reason = `merge outcome of #${a.pr} unknown: ${r.message}`;
       return pauseOutcome('merge-unknown', reason, [fact('unknown', reason, r.mergeSha ?? null)]);
     }
-    case 'prChanged':
-      return { status: 'failed', detail: `#${a.pr} changed since testing (${r.reason}: ${r.detail}); not merged`, facts: [fact('prChanged', r.detail, null)] };
-    case 'rejected':
-      // A rate limit is a clean "not now" (GitHub did not act): the ledger forgets the key so the next tick asks again.
+    // Clean refusals: nothing landed and merge.ts re-checks main and the head before any resend, so the ledger
+    // forgets the key (retryable). Each one but a rate limit is handed to the planner (`mergeRefused`), which
+    // retries after a backoff and drops the batch after MAX_MERGE_REFUSALS: a refused later entry of a batch
+    // (405 "Base branch was modified" right after the entry before it) must not wait for batch_timeout_min.
+    case 'prChanged': {
+      const detail = `#${a.pr} changed since testing (${r.reason}: ${r.detail}); not merged`;
+      return { status: 'failed', detail, retryable: true, effects: [{ kind: 'mergeRefused', batchId: a.batchId, pr: a.pr, detail }], facts: [fact('prChanged', r.detail, null)] };
+    }
+    case 'rejected': {
+      const detail = `GitHub refused to merge #${a.pr} (${r.status}): ${r.message}`;
       return {
         status: 'failed',
-        detail: `GitHub refused to merge #${a.pr} (${r.status}): ${r.message}`,
+        detail,
         facts: [fact('rejected', r.message, null)],
-        ...(r.status === 429 ? { retryable: true } : {}),
+        retryable: true,
+        // A rate limit is our own "not now", not a refusal of this merge: it does not count.
+        ...(r.status === 429 ? {} : { effects: [{ kind: 'mergeRefused', batchId: a.batchId, pr: a.pr, detail }] }),
       };
+    }
   }
 }
 

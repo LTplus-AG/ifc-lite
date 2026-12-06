@@ -181,7 +181,7 @@ describe('runTick', () => {
     expect(second.gh.calls('DELETE', /b-0008$/)).toHaveLength(1);
   });
 
-  it('never repeats a finished mergeEntry key on a later tick (refused merge stays refused)', async () => {
+  it('a refused merge is handed to the planner, which waits out its backoff instead of replaying the key', async () => {
     const storage = new MemoryStorage();
     seed(storage, greenBatchMemory());
     const h = harness();
@@ -189,11 +189,16 @@ describe('runTick', () => {
     const read = stubRead(() => ({ prs: [P], runs: [greenRun(batch('b-0001', P).refSha ?? '')] }));
     const reports: TickReport[] = [];
     await runTick(deps(storage, h, read, reports));
+    expect(reports[0].actions.find((a) => a.kind === 'mergeEntry')).toMatchObject({ status: 'failed' });
+    // Not left finished in the ledger (it would block every later tick until the batch timeout) ...
+    expect((storage.data.get('ledger') as Record<string, LedgerEntry>)[`b-0001|42|${P.headSha}|mergeEntry`]).toBeUndefined();
+    // ... but recorded on the entry, so the planner spaces the retry.
+    expect((storage.data.get('memory') as DoMemory).batches[0].entries[0].mergeRefused).toMatchObject({ count: 1, at: T0 });
     await runTick(deps(storage, h, read, reports));
     expect(merges(h.gh)).toBe(1);
-    expect(reports[1].actions.find((a) => a.kind === 'mergeEntry')).toMatchObject({ status: 'skipped' });
-    // The refusal raised an info alert on the first tick.
-    expect(reports[0].actions.filter((a) => a.kind === 'alert')).toHaveLength(1);
+    expect(reports[1].actions.filter((a) => a.kind === 'mergeEntry')).toEqual([]);
+    // One refusal pages nobody; the planner alerts when it gives up (test/runtime/batch-merge.test.ts).
+    expect(reports.flatMap((r) => r.actions).filter((a) => a.kind === 'alert')).toEqual([]);
   });
 
   it('a rate-limited merge is asked again on the next tick, not left finished in the ledger', async () => {

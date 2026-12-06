@@ -145,8 +145,25 @@ const mergedFirst = (m: DoMemory): void => {
 };
 
 /** A real (class `pr`) failure of a required check on `tip`. */
-const redRun = (tip: string) =>
-  run(tip, [job(REQUIRED[0], 'failure', { failedStep: 'Run build', logExcerpt: 'Error: build failed', url: 'https://example.invalid/job/9' })]);
+const redRun = (tip: string, runId = 100) =>
+  run(tip, [job(REQUIRED[0], 'failure', { failedStep: 'Run build', logExcerpt: 'Error: build failed', url: 'https://example.invalid/job/9' })], { runId });
+
+/** p1 in b-0001 on main, p2 in b-0002 stacked on it; 20 merged outcomes so a false failure would show. */
+const stackedTwo = (extra: (m: DoMemory) => void = () => {}): DoMemory =>
+  testing((m) => {
+    admitted(m, p2);
+    m.batches.push(structuredClone(b2));
+    m.counters.batchSeq = 2;
+    m.recentOutcomes = outcomes(20);
+    extra(m);
+  });
+
+/** b-0001 (#1, #2, #3) green with #1 merged as `m1`, main there, testing for `minutes` already. */
+const landingSince = (minutes: number) =>
+  batchOfThree((m) => {
+    mergedFirst(m);
+    m.batches[0].testingSince = T0 - minutes * 60_000;
+  });
 
 export const PLAN_FIXTURES: PlanFixture[] = [
   // --- WAITING → admission ------------------------------------------------
@@ -1546,5 +1563,132 @@ export const PLAN_FIXTURES: PlanFixture[] = [
       { kind: 'buildBatch', batchId: 'b-0002', prs: [1, 3] },
     ],
     excludes: ['eject'],
+  },
+  // --- stacked failures wait for the batch below (review of #12940) ------
+  {
+    name: 'a stacked batch that fails while the batch below is still testing is kept unjudged: no eject, no outcome',
+    world: () => world({ prs: [p1, p2], runs: [redRun(b2.refSha ?? '', 200)], memory: stackedTwo() }),
+    includes: [{ kind: 'queueCheck', pr: 2, title: 'Failed on queue/main/b-0002; waiting for queue/main/b-0001 below before judging it' }],
+    excludes: ['eject', 'deleteRef', 'rerunFailed', 'requestDecision', 'mergeEntry'],
+    memory: (m) => {
+      expect(m.batches.map((b) => b.id)).toEqual(['b-0001', 'b-0002']);
+      expect(m.recentOutcomes).toEqual(outcomes(20));
+      expect(m.batches[1].failures ?? {}).toEqual({});
+    },
+  },
+  {
+    name: 'once the batch below passes, the stacked failure is judged: the batch below merges, the stacked PR is ejected',
+    world: () => world({ prs: [p1, p2], runs: [greenRun(b1.refSha ?? ''), redRun(b2.refSha ?? '', 200)], memory: stackedTwo() }),
+    includes: [
+      { kind: 'mergeEntry', pr: 1, expectTree: 'tree-b-0001' },
+      { kind: 'eject', pr: 2, reason: 'ci-failure' },
+      { kind: 'deleteRef', name: 'queue/main/b-0002' },
+    ],
+    memory: (m) => expect(m.recentOutcomes?.at(-1)).toBe('failed'),
+  },
+  {
+    name: 'when the batch below fails, the stacked failed batch is dropped without ejecting its PR',
+    world: () => world({ prs: [p1, p2], runs: [redRun(b1.refSha ?? '', 100), redRun(b2.refSha ?? '', 200)], memory: stackedTwo() }),
+    includes: [
+      { kind: 'eject', pr: 1, reason: 'ci-failure' },
+      { kind: 'deleteRef', name: 'queue/main/b-0001' },
+      { kind: 'deleteRef', name: 'queue/main/b-0002' },
+      { kind: 'buildBatch', base: MAIN, prs: [2] },
+    ],
+    memory: (m) => {
+      expect(m.entries['2'].ejectedHead).toBeNull();
+      expect(m.recentOutcomes?.filter((o) => o === 'failed')).toHaveLength(1);
+    },
+  },
+  {
+    name: 'a bisected stack whose bottom single is the culprit ejects only that one, whichever job finishes first',
+    world: () =>
+      world({
+        prs: [p1, p2, p3],
+        policy: size3,
+        // #2's and #3's batches both contain #1 and failed before #1's own run settled.
+        runs: [redRun(sha('tip-b-0003'), 300), redRun(sha('tip-b-0004'), 400)],
+        memory: memory((m) => {
+          m.recentOutcomes = outcomes(20);
+          [p1, p2, p3].forEach((p, i) => {
+            admitted(m, p, T0 - 240_000 + i);
+            m.entries[String(p.number)].group = `b-0001/${i}`;
+          });
+          m.batches = [
+            batch('b-0002', p1),
+            batch('b-0003', p2, { baseSha: sha('tip-b-0002') }),
+            batch('b-0004', p3, { baseSha: sha('tip-b-0003') }),
+          ];
+          m.counters.batchSeq = 4;
+        }),
+      }),
+    excludes: ['eject', 'deleteRef'],
+    memory: (m) => expect(m.batches).toHaveLength(3),
+  },
+  // --- merge refusals and the timeout while landing ----------------------
+  {
+    name: 'a refused merge inside its backoff is not asked again yet, and the batch is kept',
+    world: () =>
+      world({
+        base: { ref: 'main', sha: sha('m1'), tree: 'tree-b-0001-1' },
+        prs: [p2, p3],
+        policy: size3,
+        runs: [greenRun(sha('tip-b-0001'))],
+        memory: batchOfThree((m) => {
+          mergedFirst(m);
+          m.batches[0].entries[1].mergeRefused = { count: 1, at: T0 - 10_000, detail: 'GitHub refused to merge #2 (405): Base branch was modified' };
+        }),
+      }),
+    includes: [{ kind: 'queueCheck', pr: 2, title: expect.stringContaining('GitHub refused the merge') }],
+    excludes: ['mergeEntry', 'deleteRef'],
+  },
+  {
+    name: 'a refused merge past its backoff is asked again',
+    world: () =>
+      world({
+        base: { ref: 'main', sha: sha('m1'), tree: 'tree-b-0001-1' },
+        prs: [p2, p3],
+        policy: size3,
+        runs: [greenRun(sha('tip-b-0001'))],
+        memory: batchOfThree((m) => {
+          mergedFirst(m);
+          m.batches[0].entries[1].mergeRefused = { count: 1, at: T0 - 31_000, detail: 'GitHub refused to merge #2 (405): Base branch was modified' };
+        }),
+      }),
+    includes: [{ kind: 'mergeEntry', pr: 2, expectTree: 'tree-b-0001-2' }],
+    excludes: ['deleteRef'],
+  },
+  {
+    name: 'after 3 refusals the half-landed batch is dropped at once and its rest rebuilt on main, with an alert',
+    world: () =>
+      world({
+        base: { ref: 'main', sha: sha('m1'), tree: 'tree-b-0001-1' },
+        prs: [p2, p3],
+        policy: size3,
+        runs: [greenRun(sha('tip-b-0001'))],
+        memory: batchOfThree((m) => {
+          mergedFirst(m);
+          m.batches[0].entries[1].mergeRefused = { count: 3, at: T0 - 1_000, detail: 'GitHub refused to merge #2 (422): x' };
+        }),
+      }),
+    includes: [
+      { kind: 'alert', severity: 'info', text: expect.stringContaining('refused to merge #2 from queue/main/b-0001 3 times') },
+      { kind: 'deleteRef', name: 'queue/main/b-0001' },
+      { kind: 'buildBatch', base: sha('m1'), prs: [2, 3] },
+    ],
+    excludes: ['mergeEntry', 'eject'],
+  },
+  {
+    name: 'a batch that has started landing is not timed out between entries',
+    world: () =>
+      world({ base: { ref: 'main', sha: sha('m1'), tree: 'tree-b-0001-1' }, prs: [p2, p3], policy: size3, runs: [greenRun(sha('tip-b-0001'))], memory: landingSince(91) }),
+    includes: [{ kind: 'mergeEntry', pr: 2, expectTree: 'tree-b-0001-2' }],
+    excludes: ['deleteRef', 'alert'],
+  },
+  {
+    name: 'a green batch past the timeout with nothing merged yet is still rebuilt (no half-landing)',
+    world: () => world({ prs: [p1, p2, p3], policy: size3, runs: [greenRun(sha('tip-b-0001'))], memory: batchOfThree((m) => (m.batches[0].testingSince = T0 - 91 * 60_000)) }),
+    includes: [{ kind: 'deleteRef', name: 'queue/main/b-0001' }, { kind: 'alert', severity: 'info', text: expect.stringContaining('timed out') }],
+    excludes: ['mergeEntry'],
   },
 ];

@@ -78,6 +78,19 @@ export function recordRerunRefused(memory: DoMemory, runId: number, wait: boolea
   return m;
 }
 
+/**
+ * GitHub cleanly refused to merge `pr` from `batchId` (it did not act): a 405
+ * "Base branch was modified", a 409 or 422, or the PR changed since testing.
+ * The planner retries after a backoff and drops the batch after
+ * `MAX_MERGE_REFUSALS` (plan-batches.ts), instead of waiting for the timeout.
+ */
+export function recordMergeRefused(memory: DoMemory, batchId: string, pr: number, detail: string, now: Millis): DoMemory {
+  const m = cloneMemory(memory);
+  const entry = m.batches.find((x) => x.id === batchId)?.entries.find((e) => e.pr === pr && !e.merged);
+  if (entry) entry.mergeRefused = { count: (entry.mergeRefused?.count ?? 0) + 1, at: now, detail: detail.slice(0, 200) };
+  return m;
+}
+
 export function recordMerge(memory: DoMemory, batchId: string, pr: number, newBaseSha: string): DoMemory {
   const m = cloneMemory(memory);
   const idx = m.batches.findIndex((x) => x.id === batchId);

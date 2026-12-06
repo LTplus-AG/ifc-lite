@@ -47,15 +47,17 @@ test('#103 is ejected by the default decision for a logless failure at c1 and me
   assert.ok(mergedAt(103) > T0 + 186 * M, 'only after the new head and its checks');
 });
 
-test('#104 reruns the setup failure on the same run and merges the same head', () => {
-  const run = result.runs.find((r) => r.pr === 104 && r.attempts.length === 2);
-  assert.ok(run, 'the setup failure triggered a rerun');
-  const [first, retry] = run.attempts;
-  assert.deepEqual(run.attempts.map(({ outcome }) => outcome.verdict), ['failure', 'success']);
-  assert.ok(retry.startedAt >= first.startedAt + first.outcome.durationMs);
-  const mergedRun = result.runs.find((r) => r.pr === 104 && r.mergedAt !== null);
-  assert.equal(mergedRun?.headSha, run.headSha);
-  assert.ok(mergedAt(104) > retry.startedAt);
+test('#104 fails a setup step while stacked on #103, is not judged until #103 settles, and merges the same head', () => {
+  // A stacked batch contains the PR below it, so its failure is judged only once
+  // the batch below has passed. #103 failed instead, which dropped #104's batch
+  // unjudged: no rerun, no ejection, and the rebuild on main went green.
+  const [stacked, rebuilt] = result.runs.filter((r) => r.pr === 104);
+  assert.equal(stacked.stackDepth, 1);
+  assert.deepEqual(stacked.attempts.map(({ outcome }) => outcome.verdict), ['failure']);
+  assert.ok(stacked.discardedAt !== null && stacked.mergedAt === null);
+  assert.equal(rebuilt.stackDepth, 0);
+  assert.equal(rebuilt.headSha, stacked.headSha);
+  assert.equal(rebuilt.mergedAt, mergedAt(104));
   assert.ok(!result.ejections.some((e) => e.pr === 104));
 });
 

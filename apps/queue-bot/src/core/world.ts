@@ -222,6 +222,8 @@ export interface BatchEntry {
   merged: boolean;
   /** Commit it landed as (`recordMerge`); a partly merged batch stays valid only while `main` is still there. */
   mergeSha?: string;
+  /** Clean merge refusals so far (`recordMergeRefused`); plan-batches.ts retries, then drops the batch. */
+  mergeRefused?: { count: number; at: Millis; detail: string };
 }
 
 export interface BatchMemory {
@@ -294,8 +296,7 @@ export interface DecisionMemory {
 
 /**
  * Why the queue is paused, which decides what still happens:
- * - `manual` (`/queue pause` or a Grok `pause_resume` decision): no new batch
- *   starts; running batches finish and merge in order when green.
+ * - `manual` (`/queue pause` or a Grok `pause_resume` decision): no new batch starts; running batches finish and merge in order when green.
  * - `safety` (tree mismatch after a merge, `main` moved outside the queue, the infra circuit breaker, a merge
  *   whose outcome is unknown): nothing merges and nothing starts until a human resumes the safety pause explicitly.
  * Both can be set at once; safety wins.
@@ -324,9 +325,8 @@ export interface DoMemory {
   /** `main` as of the queue's last merge or adoption. Null until first tick. */
   baseSha: string | null;
   /**
-   * Queue tip whose tree `main` is known to equal after the queue's last merge
-   * (the squash commit differs from the tip, the tree does not). A batch
-   * stacked on that tip stays valid. Cleared when `main` is adopted afresh.
+   * Queue tip whose tree `main` is known to equal after the queue's last merge (the squash commit differs from
+   * the tip, the tree does not). A batch stacked on that tip stays valid. Cleared when `main` is adopted afresh.
    */
   baseEquivalent: string | null;
   /** Each kind is tracked separately so lifting one never lifts the other. */

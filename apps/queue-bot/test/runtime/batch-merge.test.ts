@@ -10,7 +10,7 @@
  * tree, and a `main` that moved in between stops the batch.
  */
 
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 
 import type { DoMemory, World } from '../../src/core/world.js';
 import type { ReadWorldOptions, ReadWorldResult } from '../../src/github/read-world.js';
@@ -33,6 +33,8 @@ class Repo {
   readonly commits = new Map<string, { tree: string; parent: string }>();
   /** The next merge of this PR lands, but the Worker dies before it hears the answer. */
   landThenDie: number | null = null;
+  /** Merges of a PR GitHub still refuses with 405 "Base branch was modified" (nothing lands). */
+  readonly refuse = new Map<number, number>();
 
   rogue(s: string): void {
     this.commits.set(s, { tree: 'tree-rogue', parent: this.main });
@@ -53,6 +55,11 @@ class Repo {
     });
     gh.on('PUT', /\/pulls\/\d+\/merge$/, (req) => {
       const n = Number(req.path.split('/').at(-2));
+      const left = this.refuse.get(n) ?? 0;
+      if (left > 0) {
+        this.refuse.set(n, left - 1);
+        return { status: 405, body: { message: 'Base branch was modified. Review and try the merge again.' } };
+      }
       const s = sha(`m${n}`);
       // A squash of entry n onto main: GitHub computes the same tree the tree builder recorded.
       this.commits.set(s, { tree: treeOf(n), parent: this.main });
@@ -89,21 +96,23 @@ class Repo {
   }
 }
 
-/** b-0001 holds #41, #42, #43, built on main and green. */
-function seed(storage: MemoryStorage): void {
+/** b-0001 holds #41, #42, #43, built on main and green (testing for `minutes`). */
+function seed(storage: MemoryStorage, minutes = 5): void {
   const m: DoMemory = memory((x) => {
     PRS.forEach((p, i) => admitted(x, p, T0 - 300_000 + i));
     x.recentOutcomes = outcomes(20);
-    x.batches = [multiBatch('b-0001', PRS)];
+    x.batches = [multiBatch('b-0001', PRS, { testingSince: T0 - minutes * 60_000 })];
     x.counters.batchSeq = 1;
   });
   storage.data.set('memory', m);
   storage.data.set('cursor', { since: T0 - 1, seen: [] });
 }
 
+const clock = { now: T0 };
+
 function deps(storage: MemoryStorage, gh: ReturnType<typeof harness>, repo: Repo): TickDeps {
   let n = 0;
-  return { storage, client: gh.client, repo: REPO, now: () => T0, grokManagerEnabled: false, budget: 100, readWorld: repo.read(), newId: () => `t-${++n}` };
+  return { storage, client: gh.client, repo: REPO, now: () => clock.now, grokManagerEnabled: false, budget: 100, readWorld: repo.read(), newId: () => `t-${++n}` };
 }
 
 /** A fresh Worker instance on the same storage and repository. */
@@ -117,6 +126,10 @@ const puts = (gh: FakeGitHub, n: number) => gh.calls('PUT', `${API}/pulls/${n}/m
 const mem = (s: MemoryStorage) => s.data.get('memory') as DoMemory;
 
 describe('a batch of three merging across ticks', () => {
+  beforeEach(() => {
+    clock.now = T0;
+  });
+
   it('lands one entry per tick, each on the previous merge, ending on the tested tip tree', async () => {
     const storage = new MemoryStorage();
     seed(storage);
@@ -200,5 +213,64 @@ describe('a batch of three merging across ticks', () => {
     // Later ticks keep it stopped until a maintainer resumes.
     await runTick(deps(storage, h, repo));
     expect(puts(h.gh, 42) + puts(h.gh, 43)).toBe(0);
+  });
+  it('a 405 "Base branch was modified" on entry 2 is retried after its backoff, not left until the batch timeout', async () => {
+    const storage = new MemoryStorage();
+    seed(storage);
+    const repo = new Repo();
+    repo.refuse.set(42, 1);
+    const h = instance(repo);
+    await runTick(deps(storage, h, repo)); // #41
+    const refused = await runTick(deps(storage, h, repo));
+    expect(refused.report.actions.find((a) => a.kind === 'mergeEntry')).toMatchObject({ status: 'failed', pr: 42 });
+    expect(mem(storage).batches[0].entries[1].mergeRefused?.count).toBe(1);
+    // Inside the backoff: not asked again.
+    clock.now += 10_000;
+    await runTick(deps(storage, h, repo));
+    expect(puts(h.gh, 42)).toBe(1);
+    // After it: asked again through the checked path, lands, and entry 3 follows.
+    clock.now += 30_000;
+    await runTick(deps(storage, h, repo));
+    await runTick(deps(storage, h, repo));
+    expect([41, 42, 43].map((n) => puts(h.gh, n))).toEqual([1, 2, 1]);
+    expect(repo.commits.get(repo.main)).toEqual({ tree: treeOf(43), parent: sha('m42') });
+    expect(mem(storage).batches).toEqual([]);
+    expect(mem(storage).pause.safety).toBeNull();
+  });
+
+  it('entry 2 refused 3 times: the half-landed batch is dropped at once with an alert, never merged further', async () => {
+    const storage = new MemoryStorage();
+    seed(storage);
+    const repo = new Repo();
+    repo.refuse.set(42, 99);
+    const h = instance(repo);
+    await runTick(deps(storage, h, repo)); // #41
+    const reports = [];
+    for (let i = 0; i < 4; i++) {
+      reports.push((await runTick(deps(storage, h, repo))).report);
+      clock.now += 120_000;
+    }
+    expect(puts(h.gh, 42)).toBe(3);
+    expect(puts(h.gh, 43)).toBe(0);
+    const last = reports[3];
+    expect(last.actions).toContainEqual(expect.objectContaining({ kind: 'deleteRef', detail: expect.stringContaining('queue/main/b-0001') }));
+    expect(last.actions.filter((a) => a.kind === 'alert').length).toBeGreaterThanOrEqual(2); // gave up + partial-merge notice
+    expect(mem(storage).batches.some((b) => b.id === 'b-0001')).toBe(false);
+    // Well inside batch_timeout_min: the refusal never waited for it.
+    expect(clock.now - T0).toBeLessThan(15 * 60_000);
+  });
+
+  it('a batch that started landing at minute 89 still lands its next entry after minute 90', async () => {
+    const storage = new MemoryStorage();
+    seed(storage, 89);
+    const repo = new Repo();
+    const h = instance(repo);
+    await runTick(deps(storage, h, repo)); // #41 at minute 89
+    clock.now += 5 * 60_000; // minute 94, past batch_timeout_min
+    await runTick(deps(storage, h, repo));
+    await runTick(deps(storage, h, repo));
+    expect([41, 42, 43].map((n) => puts(h.gh, n))).toEqual([1, 1, 1]);
+    expect(repo.commits.get(repo.main)?.tree).toBe(treeOf(43));
+    expect(mem(storage).batches).toEqual([]);
   });
 });

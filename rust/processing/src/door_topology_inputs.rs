@@ -338,9 +338,11 @@ DATA;
 #27=IFCPRODUCTDEFINITIONSHAPE($,$,(#26));
 #28=IFCWALL('0000000000000000000028',$,$,$,$,#7,#27,$,.PARTITIONING.);
 #30=IFCSHAPEREPRESENTATION(#11,'Clearance','CSG',(#22));
-#31=IFCSHAPEREPRESENTATION(#11,'Body-FallBack','CSG',(#22));
+#31=IFCSHAPEREPRESENTATION(#11,'Body-FallBack','SweptSolid',(#35));
 #32=IFCPRODUCTDEFINITIONSHAPE($,$,(#12,#31));
 #33=IFCWALL('0000000000000000000033',$,$,$,$,#7,#32,$,.PARTITIONING.);
+#34=IFCCOMPOSITEPROFILEDEF(.AREA.,$,(#9,#9),$);
+#35=IFCEXTRUDEDAREASOLID(#34,#2,#8,2.);
 ENDSEC;
 END-ISO-10303-21;".replace("@ITEMS@", &["#10"; 65].join(","));
         let mut decoder = EntityDecoder::new(model.as_bytes());
@@ -360,7 +362,7 @@ END-ISO-10303-21;".replace("@ITEMS@", &["#10"; 65].join(","));
         assert!(inputs.needs_mesh(17), "wall whose bounds could not be read");
         assert!(inputs.needs_mesh(25), "wall whose boolean meshing can change its bounds");
         assert!(inputs.needs_mesh(28), "wall whose repeated items exceed the bounds work budget");
-        assert!(inputs.needs_mesh(33), "wall whose fallback body bounds are unknown");
+        assert!(inputs.needs_mesh(33), "wall whose fallback profile expansion was refused");
         assert!(inputs.needs_mesh(20), "door host");
     }
 

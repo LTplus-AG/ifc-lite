@@ -99,9 +99,9 @@ fn refs(token: &str) -> Option<Vec<u32>> {
 }
 
 impl Source {
-    fn scan(content: &[u8], kept: impl Fn(u32, usize) -> bool, upgrade: bool) -> Self {
+    fn scan(content: &[u8], data: usize, kept: impl Fn(u32, usize) -> bool, upgrade: bool) -> Self {
         let mut source = Self::default();
-        let mut scanner = ifc_lite_core::EntityScanner::new(content);
+        let mut scanner = ifc_lite_core::EntityScanner::new_at(content, data);
         while let Some((id, ty, start, end)) = scanner.next_entity() {
             // Every structural record but the shape aspect starts so; the prefix keeps the rest of the file cheap.
             let shape = ty.eq_ignore_ascii_case("IFCSHAPEASPECT");
@@ -138,8 +138,11 @@ impl Source {
 impl StructuralVarying {
     /// IFC2X3 -> IFC4: the varying actions that convert, in id order, each still
     /// without a configuration id ([`Self::assign`]).
-    pub(crate) fn scan_ifc2x3(content: &[u8], kept: impl Fn(u32, usize) -> bool) -> Self {
-        let source = Source::scan(content, kept, true);
+    /// `data` is where `content`'s records start: past the HEADER for a
+    /// file, 0 for a DATA section, where a `DATA` keyword in a record is not
+    /// a marker to skip to.
+    pub(crate) fn scan_ifc2x3(content: &[u8], data: usize, kept: impl Fn(u32, usize) -> bool) -> Self {
+        let source = Source::scan(content, data, kept, true);
         let mut result = Self { upgrading: true, ..Self::default() };
         for (id, kind, args) in &source.actions {
             let Some(loads) = varying_loads(args) else { continue };
@@ -188,7 +191,7 @@ impl StructuralVarying {
 
     /// IFC4 -> IFC2X3: the actions that become varying actions and the configurations they consume.
     pub(crate) fn scan_ifc4(content: &[u8], kept: impl Fn(u32, usize) -> bool) -> Self {
-        let source = Source::scan(content, &kept, false);
+        let source = Source::scan(content, ifc_lite_core::EntityScanner::new(content).position(), &kept, false);
         let names_config = |token: &String| crate::step_text::ref_spans(token.as_bytes()).filter_map(|r| r.id).any(|r| source.configs.contains_key(&r));
         let mut result = Self::default();
         for (id, kind, args) in &source.actions {

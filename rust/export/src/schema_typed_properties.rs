@@ -149,7 +149,8 @@ impl TypedPropertyUpgrade {
             return None;
         }
         let mut ids = ids();
-        let mut scanner = EntityScanner::new(text);
+        // A DATA section: a `DATA` keyword in a record is not a marker to skip to.
+        let mut scanner = crate::step_text::data_scanner(text);
         let mut output = Vec::with_capacity(text.len());
         let mut appended = Vec::new();
         let mut copied = 0;

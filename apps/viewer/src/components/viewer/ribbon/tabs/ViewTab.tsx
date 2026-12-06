@@ -8,7 +8,7 @@
  */
 
 import { useSyncExternalStore } from 'react';
-import { Orthographic, Viewpoint, SpaceMouse, Lighting, World, Move, FollowWork, Spatial, SiteContext, FloodCheck } from '@/icons';
+import { Orthographic, Viewpoint, SpaceMouse, Lighting, World, Move, FollowWork, Spatial, SiteContext, FloodCheck, Render } from '@/icons';
 import { useViewerStore } from '@/store';
 import { useEffectiveSkyEnabled } from '@/hooks/useEffectiveSkyEnabled';
 import { TOUR_ANCHORS, tourAnchor } from '@/lib/tours/anchors';
@@ -24,6 +24,7 @@ import {
 import { RibbonCommandLargeButton, RibbonCommandSmallButton } from '../command-button';
 import { StructuralRibbonGroup } from './StructuralRibbonGroup';
 import { hostViewSaveAvailable, subscribeHostViewSave } from '@/lib/host-view/host-view-bridge';
+import { photorealRequested, subscribePhotoreal } from '@/lib/photoreal/photoreal-state';
 
 export function ViewTab() {
   const { t } = useTranslation();
@@ -32,6 +33,7 @@ export function ViewTab() {
   const cameraCommands = useCameraCommands();
   // "Save view" exists only while the embedding host listens for views.
   const canSaveHostView = useSyncExternalStore(subscribeHostViewSave, hostViewSaveAvailable, hostViewSaveAvailable);
+  const renderActive = useSyncExternalStore(subscribePhotoreal, photorealRequested, photorealRequested);
   const projectionMode = useViewerStore((state) => state.projectionMode);
   const ribbonContextualTabs = useViewerStore((state) => state.ribbonContextualTabs);
   const centrelineOverlayEnabled = useViewerStore((state) => state.centrelineOverlayEnabled);
@@ -153,6 +155,8 @@ export function ViewTab() {
           icon={Lighting}
           active={activeWorkspacePanels.has('environment') || solarEnabled || envSkyEnabled || envPreset !== 'default'}
         />
+        {/* Path-traced Render mode (#12386): follows the Lighting sun. */}
+        <RibbonCommandLargeButton commandId="view:render" icon={Render} active={renderActive || activeWorkspacePanels.has('render')} />
         <RibbonSmallStack>
           {cesiumAvailable && cesiumEnabled && (
             <RibbonCommandSmallButton

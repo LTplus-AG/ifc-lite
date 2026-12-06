@@ -53,7 +53,7 @@ export function useTaskDrafts(taskGlobalId: string, task: ScheduleTaskInfo | nul
   // React discards this render after that setState, so the old drafts are never shown.
   const values = { ...sources, ...state.drafts };
 
-  const pending = useRef<{ timer: number; commit: () => void } | null>(null);
+  const pending = useRef<{ field: TaskDraftField; timer: number; commit: () => void } | null>(null);
   const flush = useCallback(() => {
     const p = pending.current;
     if (!p) return;
@@ -67,9 +67,16 @@ export function useTaskDrafts(taskGlobalId: string, task: ScheduleTaskInfo | nul
   const edit = (field: TaskDraftField, value: string) => {
     setState((s) => ({ ...s, drafts: { ...s.drafts, [field]: value } }));
     const patch = timePatch(field, value);
-    if (!patch) return;
+    if (!patch) {
+      // A cleared date segment supersedes the pending value for that input.
+      if ((field === 'start' || field === 'finish') && pending.current?.field === field) {
+        window.clearTimeout(pending.current.timer);
+        pending.current = null;
+      }
+      return;
+    }
     if (pending.current) window.clearTimeout(pending.current.timer);
-    pending.current = { commit: () => updateTaskTime(taskGlobalId, patch), timer: window.setTimeout(flush, TIME_COMMIT_DELAY_MS) };
+    pending.current = { field, commit: () => updateTaskTime(taskGlobalId, patch), timer: window.setTimeout(flush, TIME_COMMIT_DELAY_MS) };
   };
 
   const endEdit = (field: TaskDraftField) => {
@@ -89,10 +96,10 @@ export function useTaskDrafts(taskGlobalId: string, task: ScheduleTaskInfo | nul
   return { values, edit, endEdit };
 }
 
-/** The store patch a time draft commits; null for a text field or a duration that is not a number yet. */
+/** The store patch a time draft commits; null for a text field or an incomplete time value. */
 function timePatch(field: TaskDraftField, value: string): TimePatch | null {
-  if (field === 'start') return { scheduleStart: value ? `${value}:00` : undefined };
-  if (field === 'finish') return { scheduleFinish: value ? `${value}:00` : undefined };
+  if (field === 'start') return value ? { scheduleStart: `${value}:00` } : null;
+  if (field === 'finish') return value ? { scheduleFinish: `${value}:00` } : null;
   if (field !== 'duration') return null;
   const days = parseFloat(value);
   return Number.isFinite(days) && days >= 0 ? { scheduleDuration: daysToIso(days) } : null;
@@ -106,7 +113,7 @@ function draftSources(task: ScheduleTaskInfo | null): DraftValues {
   const [startIso, finishIso, duration] = [taskStartIso(task), taskExplicitFinishIso(task), taskDurationIso(task)];
   const start = parseIsoDate(startIso);
   const finish = parseIsoDate(finishIso);
-  let durationDays = 0;
+  let durationDays: number | undefined;
   if (start !== undefined && finish !== undefined) {
     durationDays = Math.round(((finish - start) / MS_PER_DAY) * 100) / 100;
   } else if (duration) {
@@ -116,7 +123,7 @@ function draftSources(task: ScheduleTaskInfo | null): DraftValues {
     ...text,
     start: toDatetimeLocal(startIso),
     finish: toDatetimeLocal(finishIso),
-    duration: durationDays === 0 ? '' : String(durationDays),
+    duration: durationDays === undefined ? '' : String(durationDays),
   };
 }
 
@@ -130,11 +137,11 @@ function toDatetimeLocal(iso?: string): string {
   return trimmed.slice(0, 16);
 }
 
-function isoDurationToDays(iso: string): number {
+function isoDurationToDays(iso: string): number | undefined {
   const match = iso.match(
     /^P(?:(\d+(?:\.\d+)?)Y)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)W)?(?:(\d+(?:\.\d+)?)D)?(?:T(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?)?$/,
   );
-  if (!match) return 0;
+  if (!match) return undefined;
   const [, y, mo, w, d, h, mi, s] = match;
   const days =
     (y ? parseFloat(y) * 365.2425 : 0) +

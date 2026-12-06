@@ -280,12 +280,8 @@ export interface SectionCutResult {
 // COMPLETE DRAWING OUTPUT
 // ═══════════════════════════════════════════════════════════════════════════
 
-/**
- * One storey's level marker: a datum line across the drawing, a level symbol
- * and a label, in drawing space (metres, Y up the section's vertical axis).
- */
+/** One storey's level marker, in drawing space (metres, Y up the section's vertical axis): a datum `line` from the `symbol` (an inverted triangle, apex on the line) to the far end, and a `label` text set on the side facing away from the drawing. */
 export interface LevelMarker {
-  /** The storey's name. */
   name: string;
   /** Height above the project's ±0.00 in metres (the label's number). */
   elevation: number;
@@ -293,11 +289,8 @@ export interface LevelMarker {
   y: number;
   /** `"<name> ±0.00"` or `"<name> +3.00"`. */
   label: string;
-  /** The datum line, from the symbol to the far end of the drawing. */
   line: Line2D;
-  /** The level symbol's outline (an inverted triangle whose apex sits on the line). */
   symbol: Line2D[];
-  /** The label, set to the side of the symbol that faces away from the drawing. */
   text: { at: Point2D; heightM: number; value: string };
   /** Symbol width and label height on paper (mm) the geometry was sized for; an SVG export at another scale keeps them. */
   paperMm?: { symbol: number; text: number };

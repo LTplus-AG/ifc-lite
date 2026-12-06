@@ -214,7 +214,6 @@ export class DXFExporter {
     }
 
     writeLevelMarkers(writer, drawing.levelMarkers, map, (text, layer) => writeText(writer, text, layer, map));
-
     for (const extra of polylineLayers) {
       const layer = writer.layer(extra.name, extra.color, extra.dashed ? 'DASHED' : 'CONTINUOUS');
       extra.polylines.forEach((polyline, i) => writer.addPolyline(polyline.map(map), layer, extra.closed ?? true, extra.colors?.[i]));
@@ -222,9 +221,7 @@ export class DXFExporter {
 
     for (const extra of textLayers) {
       const layer = writer.layer(extra.name, extra.color);
-      for (const text of extra.texts) {
-        writeText(writer, text, layer, map);
-      }
+      for (const text of extra.texts) writeText(writer, text, layer, map);
     }
 
     for (const dimension of dimensions) {

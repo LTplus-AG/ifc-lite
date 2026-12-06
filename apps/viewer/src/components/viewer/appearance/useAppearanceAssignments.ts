@@ -68,8 +68,10 @@ export function useAppearanceAssignments(base: AppearancePanelViewProps, enabled
   if (seenOutcome !== outcome) {
     setSeenOutcome(outcome);
     if (outcome.kind === 'failed') {
+      releasePreviewResources();
       setOriginal(false); setStatus('error'); setNotice(localizedError(outcome.error));
     } else if (outcome.kind === 'cancelled') {
+      releasePreviewResources();
       setOriginal(false); setStatus('idle'); setNotice(translatedMessage('appearance.assignments.status.cancelled'));
     }
   }
@@ -119,6 +121,7 @@ export function useAppearanceAssignments(base: AppearancePanelViewProps, enabled
       if (room) {
         roomBlocked.current = true;
         pendingRelease.current = 'room';
+        releasePreviewResources();
         setOriginal(false); setStatus('stale'); setNotice(translatedMessage('appearance.assignments.status.leaveRoom'));
       } else {
         try {
@@ -136,6 +139,7 @@ export function useAppearanceAssignments(base: AppearancePanelViewProps, enabled
         } catch (error) {
           roomBlocked.current = false;
           pendingRelease.current = 'stale';
+          releasePreviewResources();
           setOriginal(false); setStatus('stale');
           setNotice(translatedMessage('appearance.assignments.status.stale', { reason: message(error) }));
         }

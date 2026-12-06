@@ -45,6 +45,8 @@ export function useSourceAuth(provider: FileSourceProvider, sourceHost: SourceHo
   const [signingIn, setSigningIn] = useState(false);
   const [notice, setNotice] = useState<LiveTranslationMessage | null>(null);
   if (useChanged([interactive, provider, sourceHost])) {
+    // Invalidate a restore that resolves before the new effect takes ownership.
+    generation.current += 1;
     setStatus(interactive ? 'restoring' : 'not-interactive');
     setIdentity(null);
     setSigningIn(false);

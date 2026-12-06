@@ -39,6 +39,8 @@ opening-perf-trace = ["ifc-lite-geometry/opening-perf-trace"]
 csg-capture = ["ifc-lite-geometry/csg_capture"]
 # Measurement-only: per-geometry-class CPU timing attribution.
 class-timings = ["ifc-lite-geometry/class_timings"]
+# Measurement-only: capture compact GPU parametric descriptors + CPU reference metrics.
+gpu-parametric-capture = ["ifc-lite-geometry/gpu_parametric_capture"]
 # Structured diagnostics in the geometry crate: routes its production
 # warn/debug messages through `tracing` (this crate already depends on
 # tracing unconditionally, so the flag only affects ifc-lite-geometry).
@@ -63,6 +65,10 @@ required-features = ["csg-capture"]
 [[example]]
 name = "class_profile"
 required-features = ["class-timings"]
+
+[[example]]
+name = "export_parametric_corpus"
+required-features = ["gpu-parametric-capture"]
 
 [dependencies]
 # Identical retained normal angle weights on native and wasm32.

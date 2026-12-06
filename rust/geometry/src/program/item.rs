@@ -321,6 +321,8 @@ impl ReadyItem {
         let Self { plan, scale, rebase, reports } = self;
         #[cfg(feature = "class_timings")]
         let (cls, t_eval) = (plan.geom_class(), std::time::Instant::now());
+        #[cfg(feature = "gpu_parametric_capture")]
+        let (capture_plan, t_cap) = (plan.clone(), std::time::Instant::now());
         let ((result, mut reports), numerical) = diagnostic_capture::capture(|| {
             let mut reports = UnwindReports(Some(reports));
             let result = plan.evaluate().map(|mut mesh| {
@@ -329,6 +331,10 @@ impl ReadyItem {
             });
             (result, reports.take())
         });
+        #[cfg(feature = "gpu_parametric_capture")]
+        if let Ok(mesh) = &result {
+            capture_plan.record_gpu_capture(scale, mesh, t_cap.elapsed().as_nanos() as u64);
+        }
         #[cfg(feature = "class_timings")]
         {
             let (v, t) = result.as_ref().map_or((0, 0), |m| ((m.positions.len() / 3) as u64, (m.indices.len() / 3) as u64));

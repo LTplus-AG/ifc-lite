@@ -99,6 +99,7 @@ export interface SceneContents {
   // ─── Geometry read-back ──────────────────────────────────────────────
   getMeshes(): Mesh[];
   getBatchedMeshes(): BatchedMesh[];
+  addGpuTessellatedBatch(batch: BatchedMesh, entityBounds?: ReadonlyMap<number, BoundingBox>): void;
   getMeshDataPieces(expressId: number, modelIndex?: number): MeshData[] | undefined;
   /**
    * The single-mesh accessor: one representative mesh per entity, or

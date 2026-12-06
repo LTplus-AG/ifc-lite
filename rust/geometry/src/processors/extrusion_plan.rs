@@ -38,6 +38,10 @@ pub(crate) enum ExtrusionPlan {
         position: Option<Matrix4<f64>>,
         #[cfg(feature = "class_timings")]
         profile_kind: crate::class_timings::ProfileKind,
+        #[cfg(feature = "gpu_parametric_capture")]
+        parametric_spec: Option<crate::gpu_parametric::ParametricProfileSpec>,
+        #[cfg(feature = "gpu_parametric_capture")]
+        profile_type_name: String,
     },
 }
 
@@ -84,6 +88,10 @@ pub(super) fn lower(
         crate::class_timings::record_profile_lower(pk, prof_ns, t_params.elapsed().as_nanos() as u64);
         pk
     };
+    #[cfg(feature = "gpu_parametric_capture")]
+    let parametric_spec = crate::gpu_parametric::extract_parametric_spec(&profile, decoder, quality);
+    #[cfg(feature = "gpu_parametric_capture")]
+    let profile_type_name = profile.ifc_type.as_str().to_string();
     Ok(ExtrusionPlan::Regions {
         source_id: entity.id,
         profile_id: profile.id,
@@ -93,6 +101,10 @@ pub(super) fn lower(
         position,
         #[cfg(feature = "class_timings")]
         profile_kind,
+        #[cfg(feature = "gpu_parametric_capture")]
+        parametric_spec,
+        #[cfg(feature = "gpu_parametric_capture")]
+        profile_type_name,
     })
 }
 

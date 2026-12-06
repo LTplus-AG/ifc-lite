@@ -11,8 +11,9 @@
  * Folding rules, all fail-closed (the check-context rules, from check runs
  * and commit statuses, are in check-run-fold.ts):
  * - More than 100 check contexts: the reader pages the rest (heads carry 120
- *   to 180 check runs); if paging stops early the head is treated as having
- *   unread checks and every required check that was not seen stays missing.
+ *   to 180 check runs), several heads per follow-up query. If paging stops
+ *   early the head is treated as having unread checks and every required
+ *   check that was not seen stays missing.
  * - More than 100 review threads with none unresolved in the first page
  *   counts as one unresolved thread: the queue never admits a PR it could not
  *   read fully. A truncated file list is completed by REST in the reader.
@@ -162,8 +163,42 @@ export const CONTEXTS_PAGE_QUERY = `query QueueContexts($owner: String!, $name: 
   }
 }`;
 
+/** Heads whose next context page is fetched in one `QueueContextsBatch` round. A lone head stays on `QueueContexts`. */
+const CONTEXTS_BATCH_SIZE = 10;
+
+const QUEUE_CONTEXT_PAGE = `fragment QueueContextPage on StatusCheckRollupContextConnection {
+  pageInfo { hasNextPage endCursor }
+  nodes {
+    __typename
+    ... on CheckRun { databaseId name status conclusion startedAt completedAt }
+    ... on StatusContext { context state }
+  }
+}`;
+
+/**
+ * One follow-up page of check contexts for `count` commit oids.
+ * Variables are `$owner`, `$name`, then `$oid0` / `$after0` through `count - 1`.
+ */
+export function buildContextsBatchQuery(count: number): string {
+  if (!Number.isInteger(count) || count < 1 || count > CONTEXTS_BATCH_SIZE) {
+    throw new Error(`context batch covers 1..${CONTEXTS_BATCH_SIZE} commits, not ${count}`);
+  }
+  const vars = ['$owner: String!', '$name: String!'];
+  const selections: string[] = [];
+  for (let i = 0; i < count; i++) {
+    vars.push(`$oid${i}: GitObjectID!`, `$after${i}: String`);
+    selections.push(`    c${i}: object(oid: $oid${i}) { ... on Commit { statusCheckRollup { contexts(first: 100, after: $after${i}) { ...QueueContextPage } } } }`);
+  }
+  return [`query QueueContextsBatch(${vars.join(', ')}) {`, `  repository(owner: $owner, name: $name) {`, ...selections, `  }`, `}`, QUEUE_CONTEXT_PAGE].join('\n');
+}
+
 export interface RawContextsPage {
   repository: { object: { statusCheckRollup?: { contexts: RawContexts } | null } | null } | null;
+}
+
+/** `QueueContextsBatch`: alias `c0` .. `c{n-1}` is that head's next context page, or null when GitHub omitted it. */
+export interface RawContextsBatchPage {
+  repository: { [alias: `c${number}`]: { statusCheckRollup?: { contexts: RawContexts } | null } | null } | null;
 }
 
 export interface RawWorldPage {

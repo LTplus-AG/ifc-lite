@@ -30,7 +30,7 @@ import { WorkerParser } from '@ifc-lite/parser/browser';
 import { createModelLoadCompletion } from './ingest/modelLoadCompletion.js';
 import { pendingPrimarySession, waitForPrimaryInitialization } from './ingest/pendingPrimarySession.js';
 import { beginGeometryKernel, runPickStart, claimFastGeometry, ADAPTIVE_SYNC_THRESHOLD_BYTES } from './ingest/geometryEventSource.js';
-import { beginEarlyGeometryScout, notifyPrimaryLoadReset } from './ingest/earlyGeometryScout.js';
+import { beginEarlyGeometryScout, notifyPrimaryLoadReset } from './ingest/earlyScoutSlot.js';
 import { createGeometryStreamScope } from './ingest/geometryStreamScope.js';
 import { memoryAccounting } from '../lib/perf/memoryAccounting.js';
 import { loadTracer, nextPaintOrTimeout } from '../lib/perf/loadTrace.js';

@@ -43,7 +43,7 @@ import { mergeShardStyleSlices, type MergedShardStyles, type StylesSlice } from 
 // The compiled-module memo lives in its own module so the main-thread `IfcLiteBridge.init()` path can reuse whatever this pool already compiled
 // (and vice versa) instead of fetching the same binary a second time.
 import { compileSharedWasmModule } from './wasm-shared-module.js';
-import { takeWarmGeometryWorker } from './warm-geometry-workers.js';
+import { takeWarmGeometryWorker } from './warm-geometry-standby.js';
 import { stitchShards, type ShardColumns } from './shard-stitch.js';
 import { PoolSetupBroadcast, holdsPoolUntilPrepassEnds } from './prepass-overlap-gate.js'; // #10264
 import { NOOP_LOAD_TRACE, accountWorkerMessages, countCopy, enableWorkerTrace, isTraceSpansMessage } from '@ifc-lite/load-trace';

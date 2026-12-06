@@ -3,8 +3,11 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Standby pool of pre-warmed `geometry.worker.ts` instances + progressive
- * prefix scout driver.
+ * `@ifc-lite/geometry/scout` — standby pre-warmed `geometry.worker.ts` pool
+ * and progressive STEP prefix scout driver.
+ *
+ * Published as a dedicated subpath so eager consumers of `@ifc-lite/geometry`
+ * do not pay for prewarm/scout code on the initial entry bundle.
  *
  * Lifecycle:
  *  - `prewarmGeometryWorkers(count)` spawns up to `count` standby workers once
@@ -12,16 +15,24 @@
  *    and runs the 1-shot inline ~900 B STEP warm-up on worker #0 so V8 TurboFan
  *    tiers up `buildPrePassStreaming` + `processGeometryBatchFromSource` before
  *    the user opens a file.
- *  - `takeWarmGeometryWorker()` pops an initialized worker in 0 ms for either
- *    `processParallel` or `runPrefixGeometryScout`; callers always terminate
- *    consumed workers when their load ends (never retaining large post-load
- *    WASM heaps across models), and refill clean lean standbys at idle.
+ *  - `takeWarmGeometryWorker()` (in `./warm-geometry-standby.js`) pops an
+ *    initialized worker in 0 ms for either `processParallel` or
+ *    `startPrefixGeometryScout`; callers always terminate consumed workers
+ *    when their load ends (never retaining large post-load WASM heaps across
+ *    models), and refill clean lean standbys at idle.
  *  - `releaseWarmGeometryWorkers()` terminates all idle standbys (hidden tab /
  *    inactivity / tests).
  */
 
 import { compileSharedWasmModule } from './wasm-shared-module.js';
 import { spawnGeometryWorker } from './geometry-worker-init.js';
+import {
+  bumpPrewarmGeneration,
+  getPrewarmGeneration,
+  standbyPool,
+  takeWarmGeometryWorker,
+  type StandbyWorker,
+} from './warm-geometry-standby.js';
 import type { CoordinateInfo, MeshData, TessellationQuality } from './types.js';
 import type {
   GeometryWorkerPrefixScoutMessage,
@@ -29,56 +40,15 @@ import type {
   PrefixScoutMeta,
 } from './worker-prefix-scout.js';
 
-interface StandbyWorker {
-  worker: Worker;
-  wasmInitialized: boolean;
-  jitWarmed: boolean;
-  ready: boolean;
-}
-
-const standbyPool: StandbyWorker[] = [];
-const preinitializedWorkers = new WeakSet<Worker>();
-let prewarmGeneration = 0;
-
-/** True when `worker` was taken from the standby pool and already ran `init`. */
-export function isWorkerWasmInitialized(worker: Worker): boolean {
-  return preinitializedWorkers.has(worker);
-}
-
-/** Number of standby workers currently held (diagnostics & tests). */
-export function warmGeometryWorkerCount(): number {
-  return standbyPool.length;
-}
-
 /** Terminate and drop every idle standby worker. */
 export function releaseWarmGeometryWorkers(): void {
-  prewarmGeneration++;
+  bumpPrewarmGeneration();
   while (standbyPool.length > 0) {
     const entry = standbyPool.pop()!;
     entry.worker.onmessage = null;
     entry.worker.onerror = null;
     try { entry.worker.terminate(); } catch { /* swallow-ok: already terminated */ }
   }
-}
-
-/**
- * Pop one standby worker (preferring a JIT-warmed one when `preferWarmed` is true),
- * or return `null` when the standby pool is empty.
- */
-export function takeWarmGeometryWorker(preferWarmed = false): Worker | null {
-  if (standbyPool.length === 0) return null;
-  let idx = -1;
-  if (preferWarmed) {
-    idx = standbyPool.findIndex((w) => w.jitWarmed);
-  }
-  if (idx === -1) {
-    idx = standbyPool.findIndex((w) => w.ready);
-  }
-  if (idx === -1) idx = 0;
-  const [entry] = standbyPool.splice(idx, 1);
-  entry.worker.onmessage = null;
-  entry.worker.onerror = null;
-  return entry.worker;
 }
 
 /**
@@ -97,15 +67,15 @@ export async function prewarmGeometryWorkers(
   const capped = Math.max(0, Math.min(targetCount, 4));
   if (standbyPool.length >= capped) return standbyPool.length;
 
-  const gen = prewarmGeneration;
+  const gen = getPrewarmGeneration();
   const wasmModule = await compileSharedWasmModule(wasmUrl);
-  if (!wasmModule || gen !== prewarmGeneration) return standbyPool.length;
+  if (!wasmModule || gen !== getPrewarmGeneration()) return standbyPool.length;
 
   const need = capped - standbyPool.length;
   const shouldWarmJit = options?.warmJit !== false && !standbyPool.some((w) => w.jitWarmed);
 
   for (let i = 0; i < need; i++) {
-    if (gen !== prewarmGeneration) break;
+    if (gen !== getPrewarmGeneration()) break;
     let worker: Worker;
     try {
       worker = spawnGeometryWorker();
@@ -114,7 +84,6 @@ export async function prewarmGeometryWorkers(
     }
     const warmThis = shouldWarmJit && i === 0;
     const entry: StandbyWorker = { worker, wasmInitialized: true, jitWarmed: false, ready: false };
-    preinitializedWorkers.add(worker);
     standbyPool.push(entry);
 
     const dropDead = () => {
@@ -145,9 +114,9 @@ export async function prewarmGeometryWorkers(
 }
 
 export interface PrefixScoutOptions {
-  /** Maximum bytes sliced from the start of the File (default 1 MiB for <= 12 MB, 1.5 MiB above). */
+  /** Maximum bytes sliced from the start of the File (default 512 KiB). */
   prefixBytes?: number;
-  /** Maximum void-free jobs to mesh for the provisional first frame (default 12). */
+  /** Maximum void-free jobs to mesh for the provisional first frame (default 6). */
   maxJobs?: number;
   mergeLayers?: boolean;
   skipSmallCuts?: boolean;

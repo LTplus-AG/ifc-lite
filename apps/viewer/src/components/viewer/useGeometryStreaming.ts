@@ -31,7 +31,7 @@ import { createRobustFitBoundsAccumulator } from './robustFitBoundsAccumulator.j
 import { placeNewMeshesAtCurrentLevel } from '@/lib/level-arrival';
 import { useColorOverlaySync } from './useColorOverlaySync.js';
 import { useMeshEditDrain } from './useMeshEditDrain.js';
-import { getPrimaryLoadEpoch, isProvisionalScoutGeometry, notifyGeometryUploadedToGpu, takeAuthoritativeScoutReplacement, takeScoutDirectUpload } from '@/hooks/ingest/earlyGeometryScout';
+import { getPrimaryLoadEpoch, isProvisionalScoutGeometry, notifyGeometryUploadedToGpu, takeAuthoritativeScoutReplacement, takeScoutDirectUpload } from '@/hooks/ingest/earlyScoutSlot';
 import { invalidateLandXmlGpuOwnershipAfterSceneClear, takeLandXmlGpuUploaded } from '../../hooks/ingest/landXmlGpuOwnership.js';
 import { adoptedSceneOutlivesEmptyGeometry, noteFinalFitBounds, takeSceneSnapshotGeometry, takeSnapshotModelArrival } from './sceneSnapshotOwnership.js';
 import { computeBounds, userMovedCamera, withoutIds, type Bounds } from './streamingBounds.js';

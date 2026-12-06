@@ -8,7 +8,9 @@
  * chunk.
  */
 
-import { compileSharedWasmModule, DEFAULT_GEOM_HASH_TOLERANCE, prewarmGeometryWorkers, releaseWarmGeometryWorkers } from '@ifc-lite/geometry';
+import { compileSharedWasmModule, DEFAULT_GEOM_HASH_TOLERANCE } from '@ifc-lite/geometry';
+import { prewarmGeometryWorkers, releaseWarmGeometryWorkers } from '@ifc-lite/geometry/scout';
+import { installEarlyGeometryScout } from '@/hooks/ingest/earlyGeometryScout';
 import { hasSpareParserWorker, isSpareParserWorkerWarming, prepareSpareParser, releaseSpareParserWorker } from '@ifc-lite/parser/browser';
 import { useViewerStore } from '@/store';
 import { getGeomWorkerOverride, resolveLoadTessellationTier } from '@/store/constants';
@@ -68,6 +70,7 @@ const isLoading = () => processedModelRequested() || !isSceneSettled(useViewerSt
 
 /** Pre-spawn standby geometry workers as soon as the shared WASM compiles at boot. */
 export function prewarmStandbyGeometryPool(count = 1): Promise<number> {
+  installEarlyGeometryScout();
   if (typeof Worker === 'undefined' || typeof document === 'undefined' || document.visibilityState !== 'visible') {
     return Promise.resolve(0);
   }
@@ -80,6 +83,7 @@ export function prewarmStandbyGeometryPool(count = 1): Promise<number> {
 
 /** Start the fast-path runtime once (idempotent). Returns whether it runs. */
 export function startFastPath(): boolean {
+  installEarlyGeometryScout();
   if (runtime) return true;
   if (typeof Worker === 'undefined' || typeof document === 'undefined') return false;
   runtime = createFastPathRuntime({

@@ -5,27 +5,27 @@
 /**
  * Speculative t=0 progressive prefix scout for local `.ifc` primary loads.
  *
- * Started on a pre-warmed standby geometry worker BEFORE admission preflight,
- * full-file disk read, cache lookup, or viewer-shell mount. Reads only a
- * 1-1.5 MiB STEP prefix and meshes 10-14 strided void-free structural elements
- * using the exact WASM engine, publishing them provisionally once the load is
- * admitted and waiting until the WebGPU renderer actually holds and paints them
- * before firing `geometry.firstVisible`.
+ * Loaded lazily alongside `startFastPath` (and on demand via `earlyScoutSlot`),
+ * keeping `@ifc-lite/geometry/scout` and the direct GPU upload wiring out of the
+ * viewer's eager startup chunks.
+ *
+ * Reads only a bounded STEP prefix on one pre-warmed standby geometry worker and
+ * meshes strided void-free structural elements using the exact WASM engine,
+ * uploading them directly to WebGPU once the load is admitted and waiting until
+ * the renderer actually holds and paints them before firing `geometry.firstVisible`.
  *
  * When authoritative Batch #1 (or a cache hit) arrives, provisional geometry is
  * atomically replaced so final meshes, styles, voids, instancing, RTC, and
  * `outputIdentity` remain 100% authoritative and bit-identical.
  */
 
+import type { CoordinateInfo, MeshData } from '@ifc-lite/geometry';
+import { meshTriangleCount, meshVertexCount } from '@ifc-lite/geometry/compact';
 import {
   startPrefixGeometryScout,
-  type CoordinateInfo,
-  type GeometryResult,
-  type MeshData,
   type PrefixScoutHandle,
   type PrefixScoutResult,
-} from '@ifc-lite/geometry';
-import { meshTriangleCount, meshVertexCount } from '@ifc-lite/geometry/compact';
+} from '@ifc-lite/geometry/scout';
 import type { LoadTrace } from '@ifc-lite/load-trace';
 import { useViewerStore } from '@/store';
 import { resolveLoadTessellationTier } from '@/store/constants';
@@ -34,90 +34,19 @@ import { clearSceneSupersedingReplays } from '@/components/viewer/geometry-rebui
 import { runGpuUpload } from '@/components/viewer/gpu-upload-guard';
 import { invalidateLandXmlGpuOwnershipAfterSceneClear } from './landXmlGpuOwnership.js';
 import { getGlobalRenderer } from '../useBCF.js';
-
-export interface EarlyScoutAttach {
-  modelId: string;
-  fileName: string;
-  trace: LoadTrace;
-  isCurrent: () => boolean;
-  onFirstAppend: (ms: number) => void;
-  onFirstVisible: (ms: number) => void;
-}
-
-export interface EarlyGeometryScout {
-  /** Attach viewer publication once `beginLoad()` has committed this primary session. */
-  attach(ctx: EarlyScoutAttach): void;
-  /** Cancel any in-flight scout worker; authoritative geometry or a cache hit has taken over. */
-  supersede(): void;
-  /** True while provisional scout meshes are currently displayed in the active slot. */
-  isProvisionalActive(): boolean;
-  /**
-   * Atomically replace provisional scout meshes with authoritative Batch #1 in a
-   * single store write (`setGeometryResult` with a fresh array reference so
-   * `useFilteredGeometry` bumps `geometryReplacementVersion` with zero blank flash).
-   */
-  replaceWithAuthoritativeBatch(
-    meshes: MeshData[],
-    coordinateInfo: CoordinateInfo | undefined,
-    setGeometryResult: (result: GeometryResult | null) => void,
-  ): void;
-  /** Clear provisional meshes if the load ended with 0 authoritative meshes or failed. */
-  clearProvisionalIfActive(setGeometryResult: (result: GeometryResult | null) => void): void;
-  /** Cancel worker and drop all callbacks (safe to call repeatedly in `finally`). */
-  cancel(): void;
-}
-
-let gpuUploadEpoch = 0;
-let lastGpuUploadTime = 0;
-let primaryLoadEpoch = 0;
-let provisionalMeshesRef: readonly MeshData[] | null = null;
-let authoritativeReplacementPending = false;
-let directUploadedScout: { meshes: readonly MeshData[]; bounds: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } } | null } | null = null;
-
-/** Called by geometry-streaming upload sites once new meshes land on the GPU. */
-export function notifyGeometryUploadedToGpu(): void {
-  gpuUploadEpoch += 1;
-  lastGpuUploadTime = performance.now();
-}
-
-/** Monotonic counter incremented on every primary load reset (`initializeModel`). */
-export function notifyPrimaryLoadReset(): void {
-  primaryLoadEpoch += 1;
-  directUploadedScout = null;
-  provisionalMeshesRef = null;
-  authoritativeReplacementPending = false;
-}
-
-/** Read current primary-load reset epoch (`useGeometryStreaming` treats a change as a new file). */
-export function getPrimaryLoadEpoch(): number {
-  return primaryLoadEpoch;
-}
-
-function sameMeshList(a: readonly MeshData[], b: readonly MeshData[] | null): boolean {
-  if (!b || a.length !== b.length) return false;
-  for (let i = 0; i < b.length; i++) if (a[i] !== b[i]) return false;
-  return true;
-}
-
-/** True while `geometry` is the unreplaced provisional scout batch (never arm cold snapshot capture on it). */
-export function isProvisionalScoutGeometry(geometry: readonly MeshData[]): boolean {
-  return sameMeshList(geometry, provisionalMeshesRef);
-}
-
-/** Consume one-shot flag indicating authoritative geometry (stream Batch #1 or cache hit) is replacing scout. */
-export function takeAuthoritativeScoutReplacement(): boolean {
-  if (!authoritativeReplacementPending) return false;
-  authoritativeReplacementPending = false;
-  return true;
-}
-
-/** Consume direct GPU upload metadata if `geometry` is the exact provisional scout batch already uploaded. */
-export function takeScoutDirectUpload(geometry: readonly MeshData[]): { bounds: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } } | null } | null {
-  const cur = directUploadedScout;
-  if (!cur || !sameMeshList(geometry, cur.meshes)) return null;
-  directUploadedScout = null;
-  return { bounds: cur.bounds };
-}
+import {
+  getGpuUploadState,
+  hasDirectUploadedScout,
+  hasProvisionalMeshesRef,
+  notifyGeometryUploadedToGpu,
+  registerEarlyScoutStarter,
+  setAuthoritativeScoutReplacement,
+  setDirectUploadedScout,
+  setProvisionalMeshesRef,
+  type EarlyGeometryScout,
+  type EarlyScoutAttach,
+  type ScoutBounds,
+} from './earlyScoutSlot.js';
 
 function tryDirectUploadScout(
   meshes: MeshData[],
@@ -138,7 +67,7 @@ function tryDirectUploadScout(
   }) ?? false;
   if (!uploaded) return false;
   const sb = coordinateInfo?.shiftedBounds;
-  let fittedBounds: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } } | null = null;
+  let fittedBounds: ScoutBounds | null = null;
   if (sb) {
     const maxSize = Math.max(sb.max.x - sb.min.x, sb.max.y - sb.min.y, sb.max.z - sb.min.z);
     if (maxSize > 0 && Number.isFinite(maxSize)) {
@@ -153,7 +82,7 @@ function tryDirectUploadScout(
       renderer.getCamera().setSceneBounds(fittedBounds);
     }
   }
-  directUploadedScout = { meshes, bounds: fittedBounds };
+  setDirectUploadedScout({ meshes, bounds: fittedBounds });
   renderer.clearCaches();
   notifyGeometryUploadedToGpu();
   renderer.requestRender();
@@ -167,7 +96,8 @@ function waitForRenderedGeometry(
 ): void {
   const step = () => {
     if (!isCurrent()) return;
-    if (gpuUploadEpoch > startUploadEpoch) {
+    const { epoch, lastTime } = getGpuUploadState();
+    if (epoch > startUploadEpoch) {
       const renderer = getGlobalRenderer();
       if (renderer?.isReady()) {
         const scene = renderer.getScene();
@@ -175,7 +105,7 @@ function waitForRenderedGeometry(
           scene.getBatchedMeshes().length > 0
           || scene.getMeshes().length > 0;
         const stats = renderer.getFrameStats();
-        if (hasGeom && stats && stats.timestamp >= lastGpuUploadTime && stats.drawCalls > 0) {
+        if (hasGeom && stats && stats.timestamp >= lastTime && stats.drawCalls > 0) {
           onRendered();
           return;
         }
@@ -190,13 +120,13 @@ function waitForRenderedGeometry(
  * Start a read-only speculative prefix scout at t=0 for a primary local `.ifc` file.
  * Mutates zero viewer state until `attach()` is called after admission passes.
  */
-export function beginEarlyGeometryScout(
-  file: File | undefined,
+export function startEarlyGeometryScout(
+  file: File,
   targetKind: 'primary' | 'federated',
   kernelKind: 'exact' | 'retained',
   isRetry: boolean,
 ): EarlyGeometryScout | null {
-  if (!file || targetKind !== 'primary' || kernelKind !== 'exact' || isRetry) return null;
+  if (targetKind !== 'primary' || kernelKind !== 'exact' || isRetry) return null;
   if (!/\.ifc$/i.test(file.name) || file.size === 0 || typeof Worker === 'undefined') return null;
 
   const { mergeLayers, geometryMode } = useViewerStore.getState();
@@ -220,8 +150,8 @@ export function beginEarlyGeometryScout(
     pendingResult = null;
     provisionalActive = true;
 
-    const startUploadEpoch = gpuUploadEpoch;
-    provisionalMeshesRef = result.meshes;
+    const startUploadEpoch = getGpuUploadState().epoch;
+    setProvisionalMeshesRef(result.meshes);
     const appendMs = ctx.trace.milestone('geometry.firstAppend');
     ctx.onFirstAppend(appendMs);
     console.log(`[useIfc] First appendGeometryBatch (prefix-scout, ${result.meshes.length} meshes in ${result.elapsedMs.toFixed(0)}ms) for ${ctx.fileName}: ${appendMs.toFixed(0)}ms`);
@@ -256,9 +186,9 @@ export function beginEarlyGeometryScout(
       superseded = true;
       pendingResult = null;
       provisionalActive = false;
-      directUploadedScout = null;
-      provisionalMeshesRef = null;
-      if (wasProvisional) authoritativeReplacementPending = true;
+      setDirectUploadedScout(null);
+      setProvisionalMeshesRef(null);
+      if (wasProvisional) setAuthoritativeScoutReplacement(true);
       handle.cancel();
     },
     isProvisionalActive: () => provisionalActive,
@@ -266,9 +196,9 @@ export function beginEarlyGeometryScout(
       superseded = true;
       pendingResult = null;
       provisionalActive = false;
-      directUploadedScout = null;
-      provisionalMeshesRef = null;
-      authoritativeReplacementPending = true;
+      setDirectUploadedScout(null);
+      setProvisionalMeshesRef(null);
+      setAuthoritativeScoutReplacement(true);
       handle.cancel();
       let totalVertices = 0;
       let totalTriangles = 0;
@@ -284,11 +214,11 @@ export function beginEarlyGeometryScout(
       });
     },
     clearProvisionalIfActive(setGeometryResult) {
-      if (!provisionalActive && !directUploadedScout && !provisionalMeshesRef) return;
+      if (!provisionalActive && !hasDirectUploadedScout() && !hasProvisionalMeshesRef()) return;
       provisionalActive = false;
-      directUploadedScout = null;
-      provisionalMeshesRef = null;
-      authoritativeReplacementPending = false;
+      setDirectUploadedScout(null);
+      setProvisionalMeshesRef(null);
+      setAuthoritativeScoutReplacement(false);
       setGeometryResult(null);
       const renderer = getGlobalRenderer();
       if (renderer?.isReady()) {
@@ -300,9 +230,18 @@ export function beginEarlyGeometryScout(
     cancel() {
       superseded = true;
       pendingResult = null;
-      directUploadedScout = null;
-      provisionalMeshesRef = null;
+      setDirectUploadedScout(null);
+      setProvisionalMeshesRef(null);
       handle.cancel();
     },
   };
+}
+
+let installed = false;
+
+/** Register the synchronous prefix-scout starter in the eager slot (idempotent). */
+export function installEarlyGeometryScout(): void {
+  if (installed) return;
+  installed = true;
+  registerEarlyScoutStarter(startEarlyGeometryScout);
 }

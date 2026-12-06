@@ -10,7 +10,8 @@ import {
   getPrimaryLoadEpoch,
   notifyPrimaryLoadReset,
   takeAuthoritativeScoutReplacement,
-} from './earlyGeometryScout.js';
+} from './earlyScoutSlot.js';
+import { installEarlyGeometryScout } from './earlyGeometryScout.js';
 
 function makeMesh(expressId: number): MeshData {
   return {
@@ -43,7 +44,7 @@ describe('beginEarlyGeometryScout', () => {
     assert.equal(beginEarlyGeometryScout(emptyIfc, 'primary', 'exact', false), null);
   });
 
-  it('replaces provisional geometry atomically with a fresh array reference', () => {
+  it('replaces provisional geometry atomically with a fresh array reference once installed', () => {
     // Provide a stub Worker constructor only for handle creation; no worker message needed.
     class StubWorker {
       onmessage: ((ev: MessageEvent) => void) | null = null;
@@ -53,9 +54,10 @@ describe('beginEarlyGeometryScout', () => {
     }
     Object.defineProperty(globalThis, 'Worker', { value: StubWorker, configurable: true, writable: true });
 
+    installEarlyGeometryScout();
     const ifcFile = new File(['ISO-10303-21;\nEND-ISO-10303-21;'], 'wall.ifc');
     const scout = beginEarlyGeometryScout(ifcFile, 'primary', 'exact', false);
-    assert.ok(scout, 'scout starts for primary local .ifc file');
+    assert.ok(scout, 'scout starts synchronously for primary local .ifc file');
     assert.equal(scout.isProvisionalActive(), false);
 
     const authoritative = [makeMesh(42)];

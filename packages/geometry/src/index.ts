@@ -60,7 +60,6 @@ export { type StallPhase, type StallPhaseHandle } from './stall-phase.js';
 // opened so the download overlaps think time instead of blocking first
 // geometry. The host app decides when (idle / intent) and affordability.
 export { prewarmSharedWasmModule, compileSharedWasmModule } from './wasm-shared-module.js';
-export { prewarmGeometryWorkers, releaseWarmGeometryWorkers, startPrefixGeometryScout, type PrefixScoutHandle, type PrefixScoutOptions, type PrefixScoutResult } from './warm-geometry-workers.js';
 export type { GeometryMeshingSettings } from './meshing-settings.js';
 // `__IFC_LITE_*` flag bindings the host reads; the viewer registry spreads these (#6962).
 export { GEOMETRY_PERF_FLAG_BINDINGS, GLOBAL_INSTANCING_MIN_BYTES, globalInstancingApplies, inSmallFileTier, readGlobalInstancingFlag } from './perf-flags.js';

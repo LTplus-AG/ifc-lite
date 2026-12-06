@@ -4,7 +4,7 @@
 
 import { offerErrorReport } from '@/lib/error-reports/context';
 import { flushPlacementGeometry } from '@/lib/model-placement/bounds-revision';
-import { notifyGeometryUploadedToGpu } from '@/hooks/ingest/earlyGeometryScout';
+import { notifyGeometryUploadedToGpu } from '@/hooks/ingest/earlyScoutSlot';
 /**
  * THE render loop for the 3D viewport.
  *

@@ -111,7 +111,7 @@ export function chooseProperty(model, decodeString) {
 function decodeName(slot, decodeString) {
   const value = slot?.length === 1 ? slot[0] : '';
   if (!value.startsWith("'") || !value.endsWith("'") || value.length < 3) return undefined;
-  const inner = value.slice(1, -1).replace(/''/g, "'");
+  const inner = Buffer.from(value.slice(1, -1), 'latin1').toString('utf8').replace(/''/g, "'");
   if (decodeString) return decodeString(inner) || undefined;
   return /\\/.test(inner) ? undefined : inner;
 }
@@ -154,11 +154,11 @@ export function comparePropertyEdit(before, output, target, expectedTimeStamp) {
   const beforeTs = before.timestamp ? before.text.slice(before.timestamp[0], before.timestamp[1]) : undefined;
   const afterTs = after.timestamp ? after.text.slice(after.timestamp[0], after.timestamp[1]) : undefined;
   if (expectedTimeStamp !== undefined) {
-    if (afterTs !== `'${expectedTimeStamp}'`) {
+    if (!after.timestampIso || afterTs !== `'${expectedTimeStamp}'`) {
       return { status: 'fail', cause: 'FILE_NAME timestamp was not updated to expected value' };
     }
-  } else if (beforeTs && afterTs === beforeTs) {
-    return { status: 'fail', cause: 'FILE_NAME timestamp was not updated' };
+  } else if (!after.timestampIso || (beforeTs && afterTs === beforeTs)) {
+    return { status: 'fail', cause: 'FILE_NAME timestamp was not updated to an ISO timestamp' };
   }
   if (
     prefixWithoutTimestamp(before, source.start) !== prefixWithoutTimestamp(after, edited.start)

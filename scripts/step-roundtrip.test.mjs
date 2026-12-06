@@ -83,6 +83,11 @@ test('only the expected property and header timestamp may change', () => {
   assert.equal(chooseProperty(shared), undefined);
   const paren = indexStep(byteView(Buffer.from(before.toString().replace("'Probe'", "'Door Width (nominal)'"))));
   assert.equal(chooseProperty(paren)?.propName, 'Door Width (nominal)');
+  const utf8 = indexStep(byteView(Buffer.from(before.toString().replace("'Probe'", "'Tür'"), 'utf8')));
+  assert.equal(chooseProperty(utf8)?.propName, 'Tür');
+  const emptyTs = indexStep(byteView(Buffer.from(before.toString().replace("'audit.ifc','2026-01-01T00:00:00'", "$,''"))));
+  assert.equal(comparePropertyEdit(emptyTs, Buffer.from(emptyTs.text.replace("'before'", `'${EDIT_VALUE}'`).replace("$,''", "$,'2027-01-01T00:00:00'")), chooseProperty(emptyTs), '2027-01-01T00:00:00').status, 'pass');
+  assert.equal(comparePropertyEdit(emptyTs, Buffer.from(emptyTs.text.replace("'before'", `'${EDIT_VALUE}'`)), chooseProperty(emptyTs)).status, 'fail');
   const boolSource = indexStep(byteView(Buffer.from(before.toString().replace("IFCLABEL('before')", 'IfcBoolean( .T. )'))));
   const boolTarget = chooseProperty(boolSource);
   assert.deepEqual(boolTarget.edit, { valueType: 'Boolean', value: false, token: '.F.' });

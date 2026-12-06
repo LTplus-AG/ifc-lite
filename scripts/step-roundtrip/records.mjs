@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
+const ISO_TIMESTAMP = /^'\d{4}-?\d{2}-?\d{2}T\d{2}:?\d{2}:?\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?'$/;
+
 // Latin-1 is used as a byte view. It prevents a decoder from replacing distinct
 // invalid UTF-8 bytes with identical U+FFFDs, or silently removing a BOM.
 export function byteView(bytes) {
@@ -49,6 +51,7 @@ export function indexStep(text) {
   const headers = [];
   let schema;
   let timestamp;
+  let timestampIso = false;
   for (;;) {
     const [start, end] = statement();
     const raw = text.slice(start, end);
@@ -59,12 +62,15 @@ export function indexStep(text) {
       if (schema !== undefined) throw new StepReadError('Repeated FILE_SCHEMA');
       schema = tokens.slice(1).join(' ');
     }
-    // FILE_NAME timestamp is the second top-level argument. No other header
-    // field is ignored in the independent header comparison.
-    if (tokens[0] === 'FILE_NAME' && tokens[1] === '(' && tokens[2]?.startsWith("'")
-      && tokens[3] === ',' && /^'\d{4}-?\d{2}-?\d{2}T\d{2}:?\d{2}:?\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?'$/.test(tokens[4])) {
+    // FILE_NAME timestamp is the second top-level argument. Record its span for
+    // property-edit locality even if empty/non-ISO, but only mask valid ISO stamps in header comparison.
+    if (tokens[0] === 'FILE_NAME' && tokens[1] === '(' && (tokens[2]?.startsWith("'") || tokens[2] === '$')
+      && tokens[3] === ',' && tokens[4]?.startsWith("'")) {
       timestamp = spans[4].map((position) => start + position);
-      tokens[4] = "'<timestamp>'";
+      if (ISO_TIMESTAMP.test(tokens[4])) {
+        timestampIso = true;
+        tokens[4] = "'<timestamp>'";
+      }
     }
     headers.push(JSON.stringify(tokens));
   }
@@ -88,7 +94,7 @@ export function indexStep(text) {
   readWord('END-ISO-10303-21;');
   skipTrivia();
   if (offset !== text.length) throw new StepReadError(`Trailing content at byte ${offset}`);
-  return { text, schema, headers, timestamp, records, duplicateIds };
+  return { text, schema, headers, timestamp, timestampIso, records, duplicateIds };
 }
 
 function readId(digits) {

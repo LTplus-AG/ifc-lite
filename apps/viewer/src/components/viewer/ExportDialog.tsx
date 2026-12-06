@@ -462,7 +462,7 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
 
         const state = useViewerStore.getState();
         const section = sectionExport.options(selectedModelId);
-        const preserveSource = schema === exportDataStore.schemaVersion && includeGeometry && !visibleOnly && !section ? 'prefer' : false;
+        const preserveSource = includeGeometry && !visibleOnly && !section ? 'prefer' : false;
         const result = await exportModelStep({
           modelId: selectedModelId,
           section,

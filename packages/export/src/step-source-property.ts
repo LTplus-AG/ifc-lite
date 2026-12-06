@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-import { escapeStepString, RelationshipType } from '@ifc-lite/data';
+import { escapeStepString, RelationshipType, safeUtf8Decode } from '@ifc-lite/data';
 import { decodeIfcString, stepStringLiteralEnd } from '@ifc-lite/encoding';
 import type { IfcDataStore, IfcSourceBytes } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
@@ -9,6 +9,7 @@ import { getCompleteEntityIndex } from './entity-iteration.js';
 import { createSourceRefReader } from './source-ref-bounds.js';
 import { readStepSlots } from './step-argument-parser.js';
 import { skipStepComment, withoutComments } from './step-comment-skip.js';
+import { skipStepTrivia } from './step-slot-grammar.js';
 
 interface PropertyPatch {
   offset: number;
@@ -139,9 +140,7 @@ export function patchSourceProperty(
 
 function headerTimestampPatch(original: Uint8Array, timeStamp?: string): PropertyPatch | undefined {
   const startByte = original[0] === 0xef && original[1] === 0xbb && original[2] === 0xbf ? 3 : 0;
-  const text = new TextDecoder('utf-8', { fatal: false }).decode(
-    original.subarray(startByte, Math.min(original.length, startByte + 65_536)),
-  );
+  const text = safeUtf8Decode(original, startByte, Math.min(original.length, startByte + 65_536));
   const statements: Array<[number, number]> = [];
   let cursor = 0;
   while (cursor < text.length) {
@@ -194,10 +193,10 @@ function headerTimestampPatch(original: Uint8Array, timeStamp?: string): Propert
   }
   if (!fileName) return undefined;
   const slot1 = fileName.record.slots[1];
-  const open = slot1.indexOf("'");
-  if (open < 0 || withoutComments(slot1.slice(0, open)) !== '') return undefined;
+  const open = skipStepTrivia(slot1, 0);
+  if (open < 0 || slot1[open] !== "'") return undefined;
   const endQuote = stepStringLiteralEnd(slot1, open);
-  if (endQuote < 0 || withoutComments(slot1.slice(endQuote)) !== '') return undefined;
+  if (endQuote < 0 || skipStepTrivia(slot1, endQuote) !== slot1.length) return undefined;
 
   const encoder = new TextEncoder();
   const beforeTs = text.slice(0, fileName.start) + fileName.record.prefix.slice(3)

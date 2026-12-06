@@ -94,11 +94,12 @@ function appendInstancePropertySets(
   out: PropertySetInfo[]
 ): void {
   let props = store.properties?.getForEntity?.(expressId) as
-    | Array<{ name: string; properties: RawProp[]; predefined?: true }>
+    | Array<{ name: string; globalId?: string; properties: RawProp[]; predefined?: true }>
     | undefined;
   if (!props || props.length === 0) {
     props = extractPropertiesOnDemand(store, expressId) as Array<{
       name: string;
+      globalId?: string;
       properties: RawProp[];
       predefined?: true;
     }>;
@@ -261,20 +262,17 @@ function inheritedPropertySets(
       ? typeOwnQuantitySets(store, sourceTypeId)
       : typeQuantitySetsFromTable(store, expressId);
 
-  const inherited = typeObjectSets(
-    projectPropertySetsWithPredefined(inheritedPsets, (pset) => ({
-      name: pset.name,
-      properties: (pset.properties || []).map((p) => projectProperty(p as RawProp, scales)),
-    })),
-    inheritedQsets.map((qset) => quantitySetInfo(qset, scales)),
-  );
+  const psets = projectPropertySetsWithPredefined(inheritedPsets, (pset) => ({
+    name: pset.name,
+    properties: (pset.properties || []).map((p) => projectProperty(p as RawProp, scales)),
+  }));
   // The type's predefined property sets (IfcDoorLiningProperties, ...) are
-  // inherited the same way (#7395). One sharing a name with an ordinary type
-  // set adds the properties that set lacks, rather than being dropped.
+  // inherited the same way (#7395). Merge before `typeObjectSets` so the
+  // predefined record-identity markers on `psets` survive intact for deduping.
   for (const pset of typePredefinedPropertySets(store, expressId, scales)) {
-    mergePredefinedPropertySet(inherited, pset);
+    mergePredefinedPropertySet(psets, pset);
   }
-  return inherited;
+  return typeObjectSets(psets, inheritedQsets.map((qset) => quantitySetInfo(qset, scales)));
 }
 
 /**

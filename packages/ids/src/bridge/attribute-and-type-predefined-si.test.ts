@@ -201,4 +201,76 @@ END-ISO-10303-21;
     expect(await checkProperty(relDefinedIfc, 'IFCDOORTYPE', 'LiningDepth', '0.12')).toBe('pass');
     expect(await checkProperty(relDefinedIfc, 'IFCDOORTYPE', 'Reference', 'D-02')).toBe('pass');
   });
+
+  it('preserves distinct same-named predefined Door Panel records (LEFT and RIGHT) without merging or duplicating them (#12375)', async () => {
+    const doubleLeafIfc = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
+FILE_NAME('','2026-10-11T00:00:00',(),(),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('1hqIFTRjfV6AWq_bMtnZwI',$,$,$,$,$,$,$,#3);
+#2=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#3=IFCUNITASSIGNMENT((#2));
+#10=IFCDOOR('0Bd9sN2uK6fQ1oM5lR3zT0',$,'D1',$,$,$,$,$,2100.,1800.,$,$,$);
+#20=IFCDOORTYPE('2Yv7qL0sH4bN9mK3jP1xR8',$,'DT',$,$,(#21,#22),$,$,$,.DOOR.,.DOUBLE_DOOR_DOUBLE_SWING.,$,$);
+#21=IFCDOORPANELPROPERTIES('1Ce0tO3vL7gR2pN6mS4aU1',$,'Door Panel',$,50.,.SWINGING.,0.5,.LEFT.,$);
+#22=IFCDOORPANELPROPERTIES('1Ce0tO3vL7gR2pN6mS4aU2',$,'Door Panel',$,50.,.SWINGING.,0.5,.RIGHT.,$);
+#23=IFCRELDEFINESBYTYPE('2Df1uP4wM8hS3qO7nT5bV2',$,$,$,(#10),#20);
+ENDSEC;
+END-ISO-10303-21;
+`;
+    const bytes = new TextEncoder().encode(doubleLeafIfc);
+    const store = await new IfcParser().parseColumnar(bytes.buffer.slice(0) as ArrayBuffer);
+    const acc = createDataAccessor(store);
+
+    for (const id of [20, 10]) {
+      const panels = acc.getPropertySets(id).filter((p) => p.name === 'Door Panel');
+      expect(panels).toHaveLength(2);
+      expect(
+        panels.map((p) => p.properties.find((prop) => prop.name === 'PanelPosition')?.value).sort()
+      ).toEqual(['LEFT', 'RIGHT']);
+    }
+
+    const validatePanel = async (entity: string, valueXml: string) => {
+      const xml = `<?xml version="1.0" encoding="utf-8"?>
+<ids xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://standards.buildingsmart.org/IDS http://standards.buildingsmart.org/IDS/1.0/ids.xsd" xmlns="http://standards.buildingsmart.org/IDS">
+  <info><title>Double leaf panels</title></info>
+  <specifications>
+    <specification name="panel-position" ifcVersion="IFC4">
+      <applicability maxOccurs="unbounded">
+        <entity><name><simpleValue>${entity}</simpleValue></name></entity>
+      </applicability>
+      <requirements>
+        <property>
+          <propertySet><simpleValue>Door Panel</simpleValue></propertySet>
+          <baseName><simpleValue>PanelPosition</simpleValue></baseName>
+          <value>${valueXml}</value>
+        </property>
+      </requirements>
+    </specification>
+  </specifications>
+</ids>
+`;
+      const report = await validateIDS(parseIDS(xml), acc, {
+        modelId: 'm1',
+        schemaVersion: 'IFC4',
+        entityCount: 5,
+      });
+      return report.specificationResults[0].status;
+    };
+
+    const leftOnly = '<simpleValue>LEFT</simpleValue>';
+    const rightOnly = '<simpleValue>RIGHT</simpleValue>';
+    const leftOrRight = '<xs:restriction base="xs:string"><xs:enumeration value="LEFT"/><xs:enumeration value="RIGHT"/></xs:restriction>';
+
+    // IDS checks every matching set: both LEFT-only and RIGHT-only must fail because the two Door Panels differ.
+    expect(await validatePanel('IFCDOORTYPE', leftOnly)).toBe('fail');
+    expect(await validatePanel('IFCDOOR', leftOnly)).toBe('fail');
+    expect(await validatePanel('IFCDOORTYPE', rightOnly)).toBe('fail');
+    expect(await validatePanel('IFCDOOR', rightOnly)).toBe('fail');
+    expect(await validatePanel('IFCDOORTYPE', leftOrRight)).toBe('pass');
+    expect(await validatePanel('IFCDOOR', leftOrRight)).toBe('pass');
+  });
 });

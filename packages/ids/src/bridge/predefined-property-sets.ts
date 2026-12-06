@@ -66,20 +66,43 @@ function hasPropertySetIds(store: IfcDataStore, typeId: number): number[] {
 }
 
 /**
- * Merge a predefined property set into `out` per property rather than per set.
- * IDS requires every set matching a facet's `propertySet` name to satisfy it,
- * so a predefined set sharing a name with an ordinary set adds the properties
- * that set lacks (with the ordinary set winning a same-name property clash),
- * rather than being skipped or listed separately without the ordinary properties.
+ * Marks `PropertySetInfo` entries originating from predefined records with their
+ * record identity (`gid:<GlobalId>` or `id:<expressId>`). Kept off the public
+ * `PropertySetInfo` shape so:
+ *  - same-named ordinary/predefined pairs merge into the ordinary set;
+ *  - distinct same-named predefined records (e.g. double-leaf LEFT + RIGHT
+ *    `IfcDoorPanelProperties`) stay separate; and
+ *  - repeated reads of the same predefined record deduplicate by record identity.
  */
-export function mergePredefinedPropertySet(out: PropertySetInfo[], pset: PropertySetInfo): void {
+const predefinedIdentity = new WeakMap<PropertySetInfo, string>();
+
+function predefinedKey(globalId: string | undefined, psetId?: number): string {
+  if (globalId) return `gid:${globalId}`;
+  if (psetId !== undefined) return `id:${psetId}`;
+  return '';
+}
+
+/**
+ * Merge a predefined property set into any same-named ordinary sets in `out`,
+ * or append it as its own predefined entry when no ordinary set shares its name.
+ * Never merges one predefined set into another previously appended predefined
+ * set; deduplicates repeated reads of the same record by identity.
+ */
+export function mergePredefinedPropertySet(
+  out: PropertySetInfo[],
+  pset: PropertySetInfo,
+  identity = predefinedIdentity.get(pset) ?? ''
+): void {
   if (pset.properties.length === 0) return;
-  const existing = pset.name ? out.filter((p) => p.name === pset.name) : [];
-  if (existing.length === 0) {
-    out.push({ name: pset.name, properties: [...pset.properties] });
+  if (identity && out.some((p) => predefinedIdentity.get(p) === identity)) return;
+  const ordinary = pset.name ? out.filter((p) => !predefinedIdentity.has(p) && p.name === pset.name) : [];
+  if (ordinary.length === 0) {
+    const entry: PropertySetInfo = { name: pset.name, properties: [...pset.properties] };
+    predefinedIdentity.set(entry, identity);
+    out.push(entry);
     return;
   }
-  for (const target of existing) {
+  for (const target of ordinary) {
     for (const prop of pset.properties) {
       if (!target.properties.some((p) => p.name === prop.name)) {
         target.properties.push(prop);
@@ -90,22 +113,21 @@ export function mergePredefinedPropertySet(out: PropertySetInfo[], pset: Propert
 
 /**
  * Project a mixed list of ordinary and predefined property sets into
- * `PropertySetInfo[]`, preserving ordinary sets and merging predefined sets per
- * property so a same-named ordinary + predefined pair satisfies IDS checks for
- * both sets' properties.
+ * `PropertySetInfo[]`, preserving ordinary sets and distinct predefined records
+ * while merging ordinary/predefined same-name pairs per property.
  */
-export function projectPropertySetsWithPredefined<T extends { name: string; predefined?: true }>(
+export function projectPropertySetsWithPredefined<T extends { name: string; globalId?: string; predefined?: true }>(
   sets: readonly T[],
   project: (set: T) => PropertySetInfo,
   out: PropertySetInfo[] = []
 ): PropertySetInfo[] {
-  const predefined: PropertySetInfo[] = [];
+  const predefined: Array<{ projected: PropertySetInfo; identity: string }> = [];
   for (const pset of sets) {
     const projected = project(pset);
-    if (pset.predefined) predefined.push(projected);
+    if (pset.predefined) predefined.push({ projected, identity: predefinedKey(pset.globalId) });
     else out.push(projected);
   }
-  for (const pset of predefined) mergePredefinedPropertySet(out, pset);
+  for (const { projected, identity } of predefined) mergePredefinedPropertySet(out, projected, identity);
   return out;
 }
 
@@ -135,6 +157,6 @@ function appendPredefinedFromIds(
           : a.value;
       return { name: a.name, value, dataType: a.dataType };
     });
-    mergePredefinedPropertySet(out, { name: set.name, properties });
+    mergePredefinedPropertySet(out, { name: set.name, properties }, predefinedKey(set.globalId, psetId));
   }
 }

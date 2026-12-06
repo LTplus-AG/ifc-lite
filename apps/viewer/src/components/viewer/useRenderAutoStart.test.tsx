@@ -88,6 +88,17 @@ describe('Render panel automatic start (#12386)', () => {
     assert.equal(photorealRequested(), true);
   });
 
+  it('starts an instanced-only model: readiness does not look at meshes', () => {
+    // Server instancing publishes shared geometry with no flat meshes.
+    const instancedOnly = { ...fixtureModel('m1'), geometryResult: { meshes: [], instancedGeometryAabbs: new Map([[7, {}]]) } };
+    useViewerStore.setState({
+      ...fixtureModels(instancedOnly as unknown as Parameters<typeof fixtureModels>[0]),
+      geometryResult: (instancedOnly as { geometryResult: unknown }).geometryResult as never,
+    });
+    render(<Probe available />);
+    assert.equal(photorealRequested(), true);
+  });
+
   describe('after an empty start, through the panel button (component level)', () => {
     function setup() {
       useViewerStore.setState({ ...fixtureModels(fixtureModel('m1')), hiddenEntities: new Set<number>() });

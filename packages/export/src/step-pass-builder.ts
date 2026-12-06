@@ -344,8 +344,9 @@ export function buildExportPass(input: PassBuildInput): ExportPass {
     styleFlatten: StyleFlatten.fromStore(dataStore, sourceSchema, schema),
   };
   pass.enums.forms.durations.upgradeScale = () => editedTimeScale(dataStore, pass.overlayActive ? mutationView : null, effective);
-  // Source-reading prepasses arm only on an unedited full export, each gate testing its schema pair before the options.
+  // Source-reading prepasses arm only on an unedited full export (they read source types and references), each gate testing its schema pair before the options.
   const uneditedFull = () => (!mutationView || !applyMutations) && !options.visibleOnly && !options.deltaOnly && !options.subsetEntityIds && !excludeGeometry;
+  if (schema === 'IFC2X3' && uneditedFull()) pass.enums.curves.fromSource(new SourceRecords(dataStore), sourceSchema, schema); // #12611
   if (documentLinksApply(sourceSchema, schema) && uneditedFull() && options.includeRelationships !== false) {
     const source = new SourceRecords(dataStore);
     const pair = (sourceSchema === 'IFC2X3' && schema === 'IFC4') || (sourceSchema === 'IFC4' && schema === 'IFC2X3');
@@ -354,8 +355,7 @@ export function buildExportPass(input: PassBuildInput): ExportPass {
   } else if (sourceSchema === 'IFC2X3' && schema === 'IFC4') {
     pass.enums.structural.deferredVarying = { includeRelationships: options.includeRelationships !== false };
   }
-  // #12565: face sets written as faceted breps or surface models.
-  if (tessellationApplies(sourceSchema, schema) && uneditedFull()) pass.enums.tessellation.fromSource(new SourceRecords(dataStore), sourceSchema, schema);
+  if (tessellationApplies(sourceSchema, schema) && uneditedFull()) pass.enums.tessellation.fromSource(new SourceRecords(dataStore), sourceSchema, schema); // #12565: face sets written as faceted breps or surface models
   // #10763: what a downgraded IfcMaterialProperties.Material names, from the records this export
   // writes: the effective types (retypes, deletions, overlay-created records), each record's slots as
   // written (a source one with its edits, a created one as authored), read at conversion, after the

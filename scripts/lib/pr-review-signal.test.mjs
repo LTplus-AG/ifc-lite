@@ -94,6 +94,8 @@ test('the REAL test.yml derives the lane names the REAL rollup publishes', () =>
   for (const observed of [
     'Detect changes',
     'Build packages + WASM',
+    // The checks that read the build but no test lane needs, beside the lanes.
+    'Build checks (conformance, ratchets, bundle)',
     'Changed tests observe production',
     'Typecheck',
     // The TypeScript 7 shadow of Typecheck: report only, not in the aggregate.
@@ -125,7 +127,7 @@ test('the REAL test.yml derives the lane names the REAL rollup publishes', () =>
     // #7655: eight unchanged-budget smoke shards each publish a distinct check run.
     ...Array.from({ length: 8 }, (_, index) => `Viewer E2E smoke (${index + 1}/8)`),
     // #7360: every expanded context remains required for the viewer matrix.
-    ...Array.from({ length: 14 }, (_, index) => `Viewer tests (shard ${index})`),
+    ...Array.from({ length: 20 }, (_, index) => `Viewer tests (shard ${index})`),
     'Docs checks (docs-only PRs)',
     // #4912: the strict docs site build, on every PR touching docs.
     'Docs site build (mkdocs --strict)',
@@ -168,7 +170,7 @@ test('the REAL test.yml derives the lane names the REAL rollup publishes', () =>
   ]) {
     assert.ok(names.includes(observed), `derived set is missing the observed lane "${observed}"`);
   }
-  assert.equal(names.length, 66);
+  assert.equal(names.length, 73);
 });
 
 test('FAIL CLOSED: an empty workflow file is NO_WORKFLOW_TEXT, not an empty lane set', () => {

@@ -28,6 +28,7 @@
  */
 
 import { writeFile } from 'node:fs/promises';
+import { removeProductRecorded } from '@ifc-lite/create';
 import type { Mutation } from '@ifc-lite/mutations';
 import type { Tool } from './types.js';
 import { entityTargetSchema } from './entity-target-schema.js';
@@ -200,7 +201,7 @@ const entitySetAttribute: Tool = {
 
 const entityDelete: Tool = {
   name: 'entity_delete', title: 'Delete entity', annotations: DESTRUCTIVE,
-  description: 'Delete an entity. Note: cascades are NOT applied automatically — caller must remove dependent relationships first.',
+  description: 'Delete an entity. For a product (wall, door, ...) the records only it used go with it: its shape, its placement, an opening that voided it and a material association or usage only it had. Other relationships are not cascaded: remove them first.',
   scope: 'mutate',
   inputSchema: entityTargetSchema({}),
   handler(input, ctx) {
@@ -213,7 +214,7 @@ const entityDelete: Tool = {
     // end. `deleted: false` still stands for the one case that is genuinely a
     // no-op rather than a mistake: an id this session already removed.
     const expressId = resolveWritableExpressId(m, input);
-    const removed = backend.ensureEditor().removeEntity(expressId);
+    const removed = removeProductRecorded(m.store, backend.ensureEditor(), expressId);
     return okResult(removed ? 'Entity deleted.' : 'Entity not found / already gone.', { expressId, deleted: removed });
   },
 };

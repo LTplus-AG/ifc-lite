@@ -152,6 +152,8 @@ const buckets = (scene: Scene): BatchedMesh[] => scene.getBatchedMeshes().filter
 /** `getCompactStats` without the page counters. */
 const pagedAndDecodes = (scene: Scene) => { const stats = scene.getCompactStats(); return stats && { paged: stats.paged, decodes: stats.decodes }; };
 const entitiesOf = (batches: readonly BatchedMesh[]): number[] => [...new Set(batches.flatMap((batch) => batch.expressIds))].sort((a, b) => a - b);
+/** What the finished-scene snapshot gate reads (scene-snapshot-lifecycle.ts). */
+const compactSettled = (scene: Scene): boolean => (scene as unknown as { compact: { settled: boolean } }).compact.settled;
 
 /** Compact meshes decoded to f32 since the current test began (the counter is process-wide). */
 let decodedBefore = 0;
@@ -348,12 +350,12 @@ describe('compact meshes in the scene', () => {
       { expressId: 29, at: [4, 0, 0], size: 1, color: GREY },
     ]));
     scene.finalizeStreaming(gpu.device, gpu.pipeline);
-    // 27 has no topology-safe f32 frame (what a mesh far outside its model's frame would hit).
+    // 27 is refused (what a mesh placed past f32 range would hit).
     const host = scene as unknown as { refusesBucketPath: (mesh: MeshData) => boolean };
     const refuses = host.refusesBucketPath.bind(scene);
     host.refusesBucketPath = (mesh) => mesh.expressId === 27 || refuses(mesh);
 
-    assert.throws(() => scene.translateMeshesForEntity(27, [0, 1, 0]), /no topology-safe f32 frame/);
+    assert.throws(() => scene.translateMeshesForEntity(27, [0, 1, 0]), /placed origin past f32/);
     assert.deepEqual(entitiesOf(pages(scene)), [27, 28, 29], 'still drawn from its page');
     assert.equal(scene.getMeshDataPieces(27)?.length, 1);
     // Edits of the other meshes are not held hostage by the refused one (each used to throw the same error).
@@ -565,6 +567,56 @@ describe('compact meshes in the scene', () => {
     scene.flushPending(next.device, next.pipeline, 0);
     assert.deepEqual(entitiesOf(pages(scene)), [101], 'the request died with the pages it was about');
     assert.equal(decoded(), 0);
+  });
+
+  it('settle when a removal empties the queue a device recovery left owing its trim (#12875)', async () => {
+    const lost = fakeGpu(), scene = await newScene();
+    upload(scene, lost, compactBatch([{ expressId: 191, at: [0, 0, 0], size: 1, color: GREY }, { expressId: 192, at: [2, 0, 0], size: 1, color: GREY }]));
+    scene.finalizeStreaming(lost.device, lost.pipeline);
+    scene.prepareDeviceRecovery(); // both queued again, their trim owed to the drain that uploads them
+    assert.equal(compactSettled(scene), false, 'an outstanding trim blocks a capture');
+    scene['quantizedBatchesEnabled'] = false; // and the recovery's pipeline probe is still in flight
+    scene.beginQuantizedProbe();
+    scene.removeMeshesForEntity(191);
+    scene.removeMeshesForEntity(192);
+    assert.equal(scene.hasQueuedMeshes(), true, 'the owed trim asks the viewer for a flush');
+    flushAll(scene, fakeGpu()); // as the viewer drains: while hasQueuedMeshes()
+    assert.equal(scene.getBatchedMeshes().length, 0);
+    assert.equal(compactSettled(scene), true, 'nothing is left to upload, so nothing is left to trim');
+  });
+
+  it('pay the owed trim at the next drain when the bucket half of an upload throws (#12875)', async () => {
+    const lost = fakeGpu(), scene = await newScene();
+    const meshes = compactBatch([{ expressId: 193, at: [0, 0, 0], size: 1, color: GREY }, { expressId: 194, at: [2, 0, 0], size: 1, color: RED }]);
+    upload(scene, lost, meshes);
+    scene.finalizeStreaming(lost.device, lost.pipeline);
+    scene.prepareDeviceRecovery();
+    meshes[1].indices = meshes[1].indices.slice(0, 3); // its geometry replaced in the queue: the drain sends it to buckets
+    const next = fakeGpu();
+    const device = next.device as unknown as { createBuffer: (descriptor: GPUBufferDescriptor) => unknown };
+    const host = scene as unknown as { appendToBatches: (...args: unknown[]) => void };
+    const append = host.appendToBatches, createBuffer = device.createBuffer;
+    host.appendToBatches = (...args: unknown[]) => { // its bucket's GPU build fails, after the pages were written
+      device.createBuffer = () => { throw new Error('out of GPU memory'); };
+      try { append.apply(scene, args); } finally { device.createBuffer = createBuffer; }
+    };
+    assert.throws(() => scene.flushPending(next.device, next.pipeline, 0), /out of GPU memory/);
+    host.appendToBatches = append;
+    assert.equal(compactSettled(scene), false, 'the page is still owed its trim');
+    assert.equal(scene.hasQueuedMeshes(), true, 'the owed trim asks the viewer for a flush');
+    scene['quantizedBatchesEnabled'] = false; // it waits while a pipeline probe could still bring the pages back
+    const probed = scene.beginQuantizedProbe();
+    scene.flushPending(next.device, next.pipeline, 0);
+    assert.equal(compactSettled(scene), false);
+    scene.setQuantizedBatches(true);
+    probed();
+
+    flushAll(scene, next);
+    assert.equal(compactSettled(scene), true);
+    assert.equal(scene.hasStreamingFragments(), false, 'the page was trimmed');
+    assert.deepEqual(entitiesOf(pages(scene)), [193]);
+    scene.rebuildPendingBatches(next.device, next.pipeline);
+    assert.deepEqual(entitiesOf(buckets(scene)), [194], 'the bucket work the throw left pending is kept');
   });
 
   it('keep drawing from pages when the bucket path refuses the meshes', async () => {
@@ -1141,6 +1193,31 @@ describe('compact pages take the decisions of the bucket batches they stand in f
     assert.deepEqual(entitiesOf(buckets(on)), [1, 9]);
     assert.equal(buckets(on).length, 1, 'one bucket batch, as the f32 load builds it');
     assert.equal(on.getCompactStats()?.decodes.shared, 1);
+  });
+
+  it('judge f32 writes against trimmed pages when a removal empties the queue a settle left owing that judgment (#12875)', async () => {
+    const on = await lodScene(true), gpu = fakeGpu();
+    upload(on, gpu, compactBatch([{ expressId: 1, at: [2, 0, 0], size: 1, color: GREY }, { expressId: 3, at: [2, 0, 0], size: 1, color: RED }]));
+    settle(on, gpu);
+    const flat: MeshData = {
+      expressId: 9, modelIndex: 0, color: GREY,
+      positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), indices: new Uint32Array([0, 1, 2]),
+    };
+    on['quantizedBatchesEnabled'] = false; // a second stream that meets a pipeline probe
+    const probed = on.beginQuantizedProbe();
+    on.queueMeshes([flat, ...compactBatch([{ expressId: 5, at: [40, 0, 0], size: 1, color: GREY }])]);
+    for (let i = 0; i < 3; i++) on.flushPending(gpu.device, gpu.pipeline, 0);
+    on.finalizeStreaming(gpu.device, gpu.pipeline); // 5 still queued: the f32 write's judgment is owed
+    on.removeMeshesForEntity(5);
+    for (let i = 0; i < 3; i++) on.flushPending(gpu.device, gpu.pipeline, 0);
+    assert.deepEqual(entitiesOf(pages(on)), [1, 3], 'nothing is judged while the probe could still bring the pipelines back');
+    assert.equal(compactSettled(on), false);
+    on.setQuantizedBatches(true);
+    probed();
+    flushAll(on, gpu);
+    assert.equal(compactSettled(on), true);
+    assert.deepEqual(entitiesOf(pages(on)), [3], 'the grey group joins the bucket its new f32 mesh opened');
+    assert.deepEqual(entitiesOf(buckets(on)), [1, 9]);
   });
 
   it('keeps a refused shared group at LOD0 after an edit rebuilds its page (#11606)', async () => {

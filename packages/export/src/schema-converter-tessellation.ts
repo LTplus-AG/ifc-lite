@@ -110,6 +110,15 @@ export class TessellationConversion {
 
   /** Whether `id` is a record this conversion writes, omits, retypes or refuses. */
   touches(id: number): boolean { return this.sets.has(id) || this.refused.has(id) || this.omitted.has(id) || this.retyped.has(id); }
+  /** `line` through the conversion when armed: `done` when the result is final (a written or omitted record), else the retyped line to convert on. */
+  record(line: string): { line: string | null; done: boolean } | undefined {
+    if (!this.armed) return undefined;
+    const id = Number(/^#(\d+)/.exec(line.slice(skipStepTrivia(line, 0)))?.[1]); // a comment may come before the id
+    if (!this.touches(id)) return undefined;
+    const out = this.apply(id, line);
+    if (out === undefined) return undefined;
+    return { line: out, done: out === null || !this.isRetype(id) };
+  }
 
   /** The records the conversion leaves out, by express id. */
   omittedIds(): ReadonlySet<number> { return this.omitted; }
@@ -325,15 +334,6 @@ function patches(faces: readonly Face[]): number[][] {
     if (group) group.push(i); else groups.set(key, [i]);
   });
   return [...groups.values()];
-}
-
-/** `line` through the conversion: `done` when the result is final (a written or omitted record), else the retyped line to convert on. */
-export function tessellationRecord(tessellation: TessellationConversion, line: string): { line: string | null; done: boolean } | undefined {
-  const id = Number(/^#(\d+)/.exec(line.slice(skipStepTrivia(line, 0)))?.[1]); // a comment may come before the id
-  if (!tessellation.touches(id)) return undefined;
-  const out = tessellation.apply(id, line);
-  if (out === undefined) return undefined;
-  return { line: out, done: out === null || !tessellation.isRetype(id) };
 }
 
 /** Whether a conversion between the schemas writes face sets as faceted breps or surface models. */

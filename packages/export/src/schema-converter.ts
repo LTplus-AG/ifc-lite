@@ -31,9 +31,9 @@ import { MEP_IFC2X3_TYPES } from './schema-converter-mep.js';
 import { isStrictAttrPrefix, replacedSlot } from './schema-converter-renames.js';
 import { paddedSlots } from './schema-converter-padded-enums.js';
 import { carryUserDefinedLabel } from './schema-converter-userdefined-label.js';
+import { indexedCurveRecord } from './schema-converter-indexed-curves.js';
 import { attrMapFor, DELETED_SUBTYPES, remapByAttrMap, upgradeCountsSlots, upgradeRename } from './schema-converter-attr-maps.js';
 import { retypeInPlace } from './schema-converter-retyped.js';
-import { tessellationRecord } from './schema-converter-tessellation.js';
 export { computeWithheldRefIds } from './schema-untranslatable.js';
 export type IfcSchemaVersion = 'IFC2X3' | 'IFC4' | 'IFC4X3' | 'IFC5';
 // ─── IFC2X3 → IFC4 type renames ────────────────────────────────────────────
@@ -289,10 +289,10 @@ export function convertStepLine(
 ): string | null {
   if (fromSchema === toSchema) return line;
   if ((enums?.boundaries ?? new SpaceBoundaryElements()).apply(line, fromSchema, toSchema) === null) return null; // an IfcRelSpaceBoundary IFC4 cannot take without its element
-  const tessellated = enums?.tessellation.armed ? tessellationRecord(enums.tessellation, line) : undefined; // #12565
-  if (tessellated !== undefined && tessellated.done) return tessellated.line === null ? null : (slots ?? new Ifc2x3SlotFill()).apply(tessellated.line, maxReferenceId);
-  if (tessellated !== undefined) line = tessellated.line!;
+  const tess = enums?.tessellation.record(line); if (tess?.done) return tess.line === null ? null : (slots ?? new Ifc2x3SlotFill()).apply(tess.line, maxReferenceId); line = tess?.line ?? line; // #12565: a face set, a resource it consumed, or the representation naming it
   const kept = (enums?.materials ?? new MaterialReferents()).apply(line, fromSchema, toSchema); // #10763: null when Material names no one IfcMaterial
+  const polyline = enums?.curves.armed ? indexedCurveRecord(enums.curves, line) : undefined; // #12611: an indexed poly curve written as a polyline, or its point list omitted
+  if (polyline !== undefined) return polyline === null ? null : (slots ?? new Ifc2x3SlotFill()).apply(polyline, maxReferenceId);
   let converted = kept === null ? null : retypeInPlace(convertRecord(kept, fromSchema, toSchema, random, withheldRefIds, fromSchema === 'IFC2X3' && toSchema === 'IFC4' ? enums?.structural.axes.axis(kept) : undefined, enums, maxReferenceId), fromSchema, toSchema);
   converted = carryUserDefinedLabel(line, converted, fromSchema, toSchema, maxReferenceId); // #10824
   if (converted === null) return null;

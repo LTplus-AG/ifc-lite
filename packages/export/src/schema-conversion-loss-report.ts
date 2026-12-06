@@ -14,6 +14,7 @@ import { varyingLossEntries } from './schema-conversion-loss-varying.js';
 import { DocumentLinks } from './schema-converter-document-links.js';
 import { SourceRecords } from './schema-converter-structural-source.js';
 import { describeEntry } from './schema-conversion-loss-description.js';
+import { addDependentOmissions, entryAfterRestoration } from './schema-conversion-loss-entries.js';
 import { IFC5_MATERIAL_LAYOUT_MISSING, materialPropertiesNotWritten, omitsIfc5MaterialProperties } from './schema-converter-material-referent.js';
 import { spaceBoundariesNotWritten, spaceBoundaryLoss } from './schema-converter-space-boundary.js';
 import { EMPTY_SOURCE_BYTES, type IfcDataStore } from '@ifc-lite/parser';
@@ -35,6 +36,7 @@ import { ORPHAN_DATE, orphanDateRecords } from './schema-calendar-dates.js';
 import { isRootedEntityType, missingTypeRoute } from './schema-untranslatable.js';
 import { plannedFromRecords, tessellationClassification } from './schema-converter-tessellation.js';
 import { previewTessellation } from './schema-converter-tessellation-preview.js';
+import { previewIndexedCurves } from './schema-converter-indexed-curves.js';
 
 /** How one entity TYPE's data survives a schema conversion. */
 export type EntityConversionKind =
@@ -203,62 +205,16 @@ export interface ConversionLossReport {
   /** True when the store contains a type `exportToStep(store, {schema:
    *  toSchema})` cannot write at all — the export will throw. */
   hasBlocking: boolean;
-  /** Human-readable lines, one per entry, naming the type, how many
+  /** Records rewritten as another type with nothing lost, which `hasLoss` ignores: IfcIndexedPolyCurves written as IfcPolyline (#12611). */
+  converted: readonly ConversionLossEntry[];
+  /** Human-readable lines, one per entry and converted entry, naming the type, how many
    *  instances, their express ids and which attributes do not survive. */
   describe(): string[];
 }
 
-function addDependentOmissions(entries: ConversionLossEntry[], omittedByType: Map<string, number[]>, from: IfcSchemaVersion, to: IfcSchemaVersion): void {
-  const existing = new Map(entries.map(entry => [entry.sourceType, entry]));
-  for (const [sourceType, expressIds] of omittedByType) {
-    const group = { targetType: convertEntityType(sourceType, from, to), expressIds, count: expressIds.length,
-      droppedAttributes: attrNameTable(from)?.get(sourceType) ?? [] };
-    const entry = existing.get(sourceType);
-    if (!entry) {
-      entries.push({ ...group, sourceType, kind: 'lossy' });
-      continue;
-    }
-    entry.recordGroups = [...(entry.recordGroups ?? [{ ...entry }]), group];
-    entry.expressIds = [...entry.expressIds, ...expressIds];
-    entry.count = entry.expressIds.length;
-    entry.droppedAttributes = [...new Set([...entry.droppedAttributes, ...group.droppedAttributes])];
-  }
-}
-
-/** Group records by attributes no carrier restores. Records with no loss need no lossy entry. */
-function entryAfterRestoration(
-  sourceType: string,
-  expressIds: readonly number[],
-  info: EntityConversionInfo,
-  isRetained: (id: number, attribute: string) => boolean,
-): ConversionLossEntry | undefined {
-  const groups = new Map<string, { dropped: string[]; ids: number[] }>();
-  for (const id of expressIds) {
-    const dropped = info.droppedAttributes.filter((attribute) => !isRetained(id, attribute));
-    if (info.kind === 'lossy' && !dropped.length) continue;
-    const key = dropped.join(',');
-    const group = groups.get(key) ?? { dropped, ids: [] };
-    group.ids.push(id);
-    groups.set(key, group);
-  }
-  if (!groups.size) return undefined;
-  const recordGroups = [...groups.values()].map(({ dropped, ids }) => ({
-    droppedAttributes: dropped,
-    count: ids.length,
-    expressIds: ids,
-  }));
-  const lost = new Set(recordGroups.flatMap((group) => group.droppedAttributes));
-  const omitted = new Set(recordGroups.flatMap((group) => group.expressIds));
-  const reportedIds = expressIds.filter((id) => omitted.has(id));
-  return {
-    ...info,
-    droppedAttributes: info.droppedAttributes.filter((attribute) => lost.has(attribute)),
-    sourceType,
-    count: reportedIds.length,
-    expressIds: reportedIds,
-    ...(recordGroups.length > 1 ? { recordGroups } : {}),
-  };
-}
+/** `sourcePrePasses: false` when the export that follows runs none of an unedited full `StepExporter` export's source
+ *  pre-passes (a `MergedExporter` merge), so the records only they convert preview as refused (#12611). */
+export interface ConversionLossOptions { sourcePrePasses?: boolean }
 
 /**
  * Preview conversion losses across the whole source file, even when export would refuse a record.
@@ -269,9 +225,11 @@ export function analyzeConversionLoss(
   store: Pick<IfcDataStore, 'entityIndex'> & Partial<Pick<IfcDataStore, 'source' | 'deferredEntityIndex'>>,
   fromSchema: IfcSchemaVersion,
   toSchema: IfcSchemaVersion,
+  options: ConversionLossOptions = {},
 ): ConversionLossReport {
   const boundaryIds = spaceBoundariesNotWritten(store, fromSchema, toSchema);
   const entries: ConversionLossEntry[] = spaceBoundaryLoss(boundaryIds);
+  let converted: readonly ConversionLossEntry[] = [];
   const { entityIndex, deferredEntityIndex, source } = store;
   const bytes = source?.byteLength ? { entityIndex, deferredEntityIndex, source } : undefined;
   const orphans = bytes && orphanDateRecords(bytes, fromSchema, toSchema); // #11199: omitted for their own reason
@@ -280,10 +238,11 @@ export function analyzeConversionLoss(
     const index = new SourceRecords({ entityIndex, deferredEntityIndex, source: source ?? EMPTY_SOURCE_BYTES });
     let inventory = index.hasIndexedRecords() ? index : undefined;
     let tessellated: ReturnType<typeof previewTessellation>; // #12565: record by record, as the export reads them
-    try { tessellated = inventory && previewTessellation(inventory, fromSchema, toSchema); } catch (error) {
+    try { tessellated = inventory && options.sourcePrePasses !== false && previewTessellation(inventory, fromSchema, toSchema); } catch (error) {
       console.warn('[analyzeConversionLoss] Could not read the tessellated records; they are reported as blocked', error);
       inventory = undefined; // the other record readers would fail the same way
     }
+    const curves = inventory && options.sourcePrePasses !== false && previewIndexedCurves(inventory, fromSchema, toSchema); // #12611: as the export reads them
     const typed: [string, readonly number[], EntityConversionInfo][] = [];
     const omittedByType = new Map<string, number[]>();
     // An IFC2X3 varying action classifies as identity, but the upgrade can report its CausedBy (`strandedAs`).
@@ -312,6 +271,7 @@ export function analyzeConversionLoss(
         }
       }
       if (tessellated) expressIds = expressIds.filter((id) => !tessellated.handled.has(id));
+      if (curves) expressIds = expressIds.filter((id) => !curves.handled.has(id));
       if (expressIds.length === 0) continue;
       if (isLoss) typed.push([sourceType.toUpperCase(), expressIds, info]);
       else if (varyingAction) varying.push([sourceType.toUpperCase(), expressIds]);
@@ -378,6 +338,7 @@ export function analyzeConversionLoss(
     entries.push(...varyingLossEntries(varying, round));
     if (omittedByType.size) addDependentOmissions(entries, omittedByType, fromSchema, toSchema);
     if (tessellated) entries.push(...tessellated.entries);
+    if (curves) { entries.push(...curves.entries); converted = curves.converted; }
     entries.sort((a, b) => a.sourceType.localeCompare(b.sourceType));
   }
   const describe = (entry: ConversionLossEntry) => {
@@ -394,7 +355,8 @@ export function analyzeConversionLoss(
     entries,
     hasLoss: entries.length > 0,
     hasBlocking: entries.some((e) => e.kind === 'blocked'),
-    describe: () => entries.flatMap((entry) => entry.recordGroups
-      ?.map((group) => describe({ ...entry, ...group })) ?? [describe(entry)]),
+    converted,
+    describe: () => [...entries.flatMap((entry) => entry.recordGroups
+      ?.map((group) => describe({ ...entry, ...group })) ?? [describe(entry)]), ...converted.map((entry) => describeEntry(entry))],
   };
 }

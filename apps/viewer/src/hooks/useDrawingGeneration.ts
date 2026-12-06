@@ -24,6 +24,7 @@ import {
   StoreyFloorLevels,
   type Drawing2D, type DrawingLine, type SectionConfig, type ProfileEntry,
 } from '@ifc-lite/drawing-2d';
+import { annotationSlab } from './annotationSlab.js';
 import { useDrawingRequests } from './useDrawingRequests.js';
 import { createMeshOutlineProvider, type MeshOutline2dFn } from './meshOutlineProvider.js';
 import { type GeometryResult } from '@ifc-lite/geometry';
@@ -524,29 +525,7 @@ export function useDrawingGeneration({
         hiddenIds: combinedHiddenIds, isolatedIds: combinedIsolatedIds, computedIsolatedIds });
 
       // The view-depth slab for IfcAnnotation / IfcGridAxis symbolic lines (see the cull below).
-      const cullNormal: [number, number, number] = sectionPlane.custom
-        ? sectionPlane.custom.normal
-        : axis === 'x' ? [1, 0, 0]
-        : axis === 'y' ? [0, 1, 0]
-        : [0, 0, 1];
-      const cullDistance = sectionPlane.custom ? sectionPlane.custom.distance : position;
-      const inAnnotationSlab = (line: SymbolicDrawingLine): boolean => {
-        const isAnnotationLike = line.ifcType === 'IfcAnnotation' || line.ifcType === 'IfcGridAxis';
-        if (!isAnnotationLike) return true;
-        const wx = line.worldX;
-        const wy = line.worldY;
-        const wz = line.worldZ;
-        if (wx === undefined || wy === undefined || wz === undefined) return true;
-        const signedDist =
-          wx * cullNormal[0] +
-          wy * cullNormal[1] +
-          wz * cullNormal[2] -
-          cullDistance;
-        if (sectionPlane.flipped) {
-          return signedDist >= 0 && signedDist <= ANNOTATION_VIEW_DEPTH;
-        }
-        return signedDist <= 0 && signedDist >= -ANNOTATION_VIEW_DEPTH;
-      };
+      const inAnnotationSlab = annotationSlab(sectionPlane, axis, position, ANNOTATION_VIEW_DEPTH);
       // A plan's curve-only IfcAnnotation is never cut: the slab plus the meshes' hiding, isolation
       // and class visibility scope it (#12725). Other sections keep dropping it, its symbolic points
       // being in the plan's frame only.

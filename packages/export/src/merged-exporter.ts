@@ -1015,7 +1015,7 @@ export class MergedExporter {
     options: MergeExportOptions,
     completeIndex: CompleteEntityIndex,
     source: IfcSourceBytes,
-  ): { included: Set<number>; hiddenProductIds: ReadonlySet<number> } | null {
+  ): { included: Set<number>; hiddenProductIds: ReadonlySet<number>; selectedIds: ReadonlySet<number> | null } | null {
     if (!options.visibleOnly) return null;
     const hiddenIds = options.hiddenEntityIdsByModel?.get(model.id) ?? new Set<number>();
     const isolatedIds = options.isolatedEntityIdsByModel?.get(model.id) ?? null;
@@ -1032,7 +1032,7 @@ export class MergedExporter {
       { byId: completeIndex, byType: model.dataStore.entityIndex.byType },
       hiddenProductIds,
     );
-    return { included, hiddenProductIds };
+    return { included, hiddenProductIds, selectedIds: isolatedIds };
   }
 
   /**

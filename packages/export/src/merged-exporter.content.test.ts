@@ -767,4 +767,36 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
       `1 element(s) now carry property sets of the same name from different models, all kept (#12648): ${DOOR} now carries two Pset_Comment: from model a and model b`,
     ]);
   });
+
+  it('preserves an explicitly selected property set even when its matching type is also selected and unifies', async () => {
+    const typing = `#41=IFCRELDEFINESBYTYPE('${guid('rdt')}',$,$,$,(#6),#40);`;
+    const withType = (tag: string, setGuid: string, extra: string[] = []) => [
+      ...building(tag),
+      "#20=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('x'),$);",
+      `#30=IFCPROPERTYSET('${guid(setGuid)}',$,'Pset_T',$,(#20));`,
+      `#40=IFCWALLTYPE('${guid('walltype')}',$,'WT',$,$,(#30),$,$,$,.STANDARD.);`,
+      ...extra,
+    ];
+    const a = await model('a', withType('a', 'p1', [typing]));
+    const b = await model('b', withType('b', 'p2'));
+    // Selecting both #30 and #40 in B: #40 unifies onto A's #40, but #30 (and its member #20) must survive.
+    const both = await merge([a, b], {
+      visibleOnly: true,
+      isolatedEntityIdsByModel: new Map([['b', new Set([30, 40])]]),
+    });
+    expect(linesOf(both.content, 'IFCWALLTYPE')).toHaveLength(1);
+    const psets = linesOf(both.content, 'IFCPROPERTYSET');
+    expect(psets).toHaveLength(2);
+    expect(psets).toContainEqual(expect.stringContaining(`'${guid('p2')}'`));
+    expect(dangling(both.content)).toEqual([]);
+
+    // Selecting only #40 (not #30) still withholds #30 when #40 unifies.
+    const typeOnly = await merge([a, b], {
+      visibleOnly: true,
+      isolatedEntityIdsByModel: new Map([['b', new Set([40])]]),
+    });
+    expect(linesOf(typeOnly.content, 'IFCWALLTYPE')).toHaveLength(1);
+    expect(linesOf(typeOnly.content, 'IFCPROPERTYSET')).toEqual([expect.stringContaining(`'${guid('p1')}'`)]);
+    expect(dangling(typeOnly.content)).toEqual([]);
+  });
 });

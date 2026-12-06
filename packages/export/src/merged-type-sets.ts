@@ -35,8 +35,12 @@ import { collectRefsInByteRange, filterHiddenRefsFromRelationshipLine } from './
 import { readStepSlots } from './step-argument-parser.js';
 import { refsOutsideStrings } from './step-subset-relations.js';
 
-/** A `visibleOnly` export's closure, and the hidden products a relationship written from it is narrowed by. */
-export interface TypeSetVisibility { included: ReadonlySet<number>; hiddenProductIds: ReadonlySet<number> }
+/** A `visibleOnly` export's closure, hidden products, and any explicitly isolated roots. */
+export interface TypeSetVisibility {
+  included: ReadonlySet<number>;
+  hiddenProductIds: ReadonlySet<number>;
+  selectedIds?: ReadonlySet<number> | null;
+}
 
 /** What a type object's source record names in `HasPropertySets`. */
 export function typeSetIds(record: string): number[] {
@@ -57,6 +61,7 @@ export function withheldTypeSets(
     const ref = index.get(id)!;
     return collectRefsInByteRange(bytes, ref.byteOffset, ref.byteLength);
   };
+  const isSelected = (id: number) => Boolean(visibility?.selectedIds?.has(id) && !visibility.hiddenProductIds.has(id));
   const candidates = new Set<number>();
   for (const id of rooted.keys()) {
     if (visibility && !visibility.included.has(id)) continue;
@@ -64,12 +69,12 @@ export function withheldTypeSets(
     for (const set of typeSetIds(textOf(bytes, index.get(id)!))) {
       const ref = index.get(set);
       const isSet = ref !== undefined && isPropertySetDefinition(ref.type.toUpperCase());
-      if (isSet && !skipped.has(set)) candidates.add(set);
+      if (isSet && !skipped.has(set) && !isSelected(set)) candidates.add(set);
     }
   }
   if (candidates.size === 0) return [];
   for (const id of candidates) { // grows while iterated: a breadth-first walk
-    for (const next of refsOf(id)) if (index.has(next) && !skipped.has(next) && !rooted.has(next)) candidates.add(next);
+    for (const next of refsOf(id)) if (index.has(next) && !skipped.has(next) && !rooted.has(next) && !isSelected(next)) candidates.add(next);
   }
   // Whether `renderEntity` writes a record it does not skip: in the closure, and a relationship not all of whose
   // subjects are hidden.

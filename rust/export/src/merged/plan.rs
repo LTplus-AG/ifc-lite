@@ -301,6 +301,8 @@ pub(super) struct PlanCtx<'a> {
     pub(super) kept_apart: &'a KeptApart,
     /// The model's included closure ([`resolve_included`]).
     pub(super) included: &'a HashSet<u32>,
+    /// Explicitly selected roots when `MergedModel::included` is `Some` (#12648).
+    pub(super) selected: Option<&'a [u32]>,
 }
 
 /// Build the [`ModelPlan`] for one model: project / infrastructure / spatial
@@ -358,7 +360,7 @@ pub(super) fn build_plan(
     // entities can share a GlobalId (a defective source) and must not both survive.
     super::guid::reconcile_global_ids(index, compatible, &mut plan, &ctx);
     // The sets only a unified type named (#12648).
-    let withheld = super::type_sets::withheld_type_sets(index, &plan.skip, &plan.local_guids, ctx.included);
+    let withheld = super::type_sets::withheld_type_sets(index, &plan.skip, &plan.local_guids, ctx.included, ctx.selected);
     plan.skip.extend(withheld);
 
     plan

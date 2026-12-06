@@ -444,7 +444,8 @@ fn the_later_set_of_a_unified_type_is_withheld_when_its_only_other_namer_is_not_
     let (a, b) = (file("IFC4", &a), file("IFC4", &b));
     let models = [
         MergedModel { content: a.as_bytes(), id: "a".into(), included: None },
-        MergedModel { content: b.as_bytes(), id: "b".into(), included: Some(vec![1, 2, 3, 4, 5, 6, 8, 20, 30, 40, 41]) },
+        // Roots mirror visibleOnly with #7 hidden: #41 reaches #40 -> #30 -> #20 via forward closure, not direct selection.
+        MergedModel { content: b.as_bytes(), id: "b".into(), included: Some(vec![1, 4, 5, 6, 8, 41]) },
     ];
     let (out, _) = export_merged_models(&models, &ifc4());
     assert!(lines_of(&out, "IFCRELDEFINESBYPROPERTIES").is_empty(), "{out}");
@@ -934,4 +935,48 @@ fn reports_duplicate_same_name_sets_when_related_objects_contains_inline_comment
             guid("door"),
         ),
     ]);
+}
+
+#[test]
+fn preserves_explicitly_selected_property_set_when_its_matching_type_is_also_selected_and_unifies() {
+    let with_type = |tag: &str, set_guid: &str, extra: &[String]| {
+        let mut lines = building(tag, &Building::default());
+        lines.extend([
+            "#20=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('x'),$);".into(),
+            format!("#30=IFCPROPERTYSET('{}',$,'Pset_T',$,(#20));", guid(set_guid)),
+            format!("#40=IFCWALLTYPE('{}',$,'WT',$,$,(#30),$,$,$,.STANDARD.);", guid("walltype")),
+        ]);
+        lines.extend(extra.iter().cloned());
+        file("IFC4", &lines)
+    };
+    let a = with_type("a", "p1", &[format!("#41=IFCRELDEFINESBYTYPE('{}',$,$,$,(#6),#40);", guid("rdt"))]);
+    let b = with_type("b", "p2", &[]);
+
+    // Explicitly selecting both #30 and #40 in B: #40 unifies onto A's #40, but #30 and its member #20 survive.
+    let (both, _) = export_merged_models(
+        &[
+            MergedModel { content: a.as_bytes(), id: "a".into(), included: None },
+            MergedModel { content: b.as_bytes(), id: "b".into(), included: Some(vec![1, 4, 5, 6, 7, 8, 30, 40]) },
+        ],
+        &ifc4(),
+    );
+    assert_eq!(lines_of(&both, "IFCWALLTYPE").len(), 1, "{both}");
+    let psets = lines_of(&both, "IFCPROPERTYSET");
+    assert_eq!(psets.len(), 2, "{both}");
+    assert!(psets.iter().any(|l| l.contains(&format!("'{}'", guid("p2")))), "{both}");
+    assert!(dangling(&both).is_empty(), "{:?}\n{both}", dangling(&both));
+
+    // Selecting only #40 (not #30) still withholds #30 when #40 unifies.
+    let (type_only, _) = export_merged_models(
+        &[
+            MergedModel { content: a.as_bytes(), id: "a".into(), included: None },
+            MergedModel { content: b.as_bytes(), id: "b".into(), included: Some(vec![1, 4, 5, 6, 7, 8, 40]) },
+        ],
+        &ifc4(),
+    );
+    assert_eq!(lines_of(&type_only, "IFCWALLTYPE").len(), 1, "{type_only}");
+    let only_psets = lines_of(&type_only, "IFCPROPERTYSET");
+    assert_eq!(only_psets.len(), 1, "{type_only}");
+    assert!(only_psets[0].contains(&format!("'{}'", guid("p1"))), "{type_only}");
+    assert!(dangling(&type_only).is_empty(), "{:?}\n{type_only}", dangling(&type_only));
 }

@@ -265,6 +265,7 @@ pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (St
             origin: &origins[i],
             kept_apart: &kept_apart,
             included: &included,
+            selected: model.included.as_deref(),
         });
 
         parents.separate_ids.extend(plan.kept_apart.iter().map(|id| id.saturating_add(offset)));

@@ -171,6 +171,19 @@ fn long_touching_slabs_with_a_storey_step_have_no_run() {
     assert_eq!(stair_endpoints(&body, low, high), [None, None]);
 }
 
+// #12540: 0.40 m fits inside the bin allowance but requires a rising
+// surface. The vertical sides of these two flat slabs cannot supply one.
+#[test]
+fn flat_slabs_cannot_hide_a_large_step_at_a_bin_boundary_12540() {
+    let body = [
+        block([0., 0., -0.2], [2.1, 1., 0.]),
+        block([2.1, 0., -0.2], [4.2, 1., 0.40]),
+    ];
+    let low = block([-2., 0., 0.], [0., 1., 2.]);
+    let high = block([4.2, 0., 0.4], [6., 1., 2.4]);
+    assert_eq!(stair_endpoints(&body, low, high), [None, None]);
+}
+
 // Discussion #12430. A run longer than the bin cap is refused rather than
 // sampled with bins wide enough to pass a 0.6 m step.
 #[test]

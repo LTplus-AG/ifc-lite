@@ -41,7 +41,7 @@ pub(super) fn rising_run(
         let Some(section) = center_section(parts, axis, budget)? else {
             return Ok(None);
         };
-        if let Some(heights) = rising_profile(section, axis.width) {
+        if let Some(heights) = rising_profile(section, axis.width, budget)? {
             let rise = (heights[1] - heights[0]).abs();
             if rise > best_rise {
                 best_rise = rise;
@@ -121,7 +121,11 @@ fn center_section(
     }))
 }
 
-fn rising_profile(section: CenterSection, width: f64) -> Option<[f64; 2]> {
+fn rising_profile(
+    section: CenterSection,
+    width: f64,
+    budget: &mut usize,
+) -> Result<Option<[f64; 2]>, PortalRefusal> {
     // Sample the straight center section. A switchback can legitimately lose
     // both endpoints: the plan projection alone can join different flights.
     let CenterSection {
@@ -135,16 +139,16 @@ fn rising_profile(section: CenterSection, width: f64) -> Option<[f64; 2]> {
     // A run too long for MAX_RUN_BINS bins of MAX_BIN_WIDTH is refused, not
     // sampled with wider bins that could hide a storey step.
     if !(width <= MAX_BIN_WIDTH * MAX_RUN_BINS as f64) {
-        return None;
+        return Ok(None);
     }
     let bin_count = ((width / MAX_BIN_WIDTH).ceil() as usize).clamp(MIN_RUN_BINS, MAX_RUN_BINS);
     let mut bins = vec![f64::NEG_INFINITY; bin_count];
     let mut heights = [f64::NEG_INFINITY; 2];
     let mut covered = -half + end_band;
     let bin_width = width / bin_count as f64;
-    for segment @ [[start, _], [end, _]] in segments {
+    for &segment @ [[start, _], [end, _]] in &segments {
         if covered < half - end_band && start > covered + SEAM_TOLERANCE {
-            return None;
+            return Ok(None);
         }
         covered = covered.max(end);
         // Bin the slice vertices and edge crossings. A single long ramp face
@@ -170,28 +174,83 @@ fn rising_profile(section: CenterSection, width: f64) -> Option<[f64; 2]> {
             .any(|height| !height.is_finite())
         || (heights[1] - heights[0]).abs() < 0.15
     {
-        return None;
+        return Ok(None);
     }
-    if heights[0] > heights[1] {
+    let reversed = heights[0] > heights[1];
+    if reversed {
         bins.reverse();
     }
     let lower = heights[0].min(heights[1]);
     let upper = heights[0].max(heights[1]);
     // The upper envelope alone can follow just the top flight of a stacked stair.
     if lower - min_z > END_HEIGHT_TOLERANCE || max_z - upper > END_HEIGHT_TOLERANCE {
-        return None;
+        return Ok(None);
     }
     let max_rise = bin_width * MAX_SLOPE + MAX_RISER;
     let mut peak = lower;
     let mut previous = lower;
-    for height in bins.into_iter().chain([upper]) {
+    for (index, height) in bins.into_iter().chain([upper]).enumerate() {
         if height < peak - MAX_DROP || height - previous > max_rise {
-            return None;
+            return Ok(None);
+        }
+        if height - previous > MAX_RISER {
+            let boundary = -half + index as f64 * bin_width;
+            let boundary = if reversed { -boundary } else { boundary };
+            if !rising_surface_spans(
+                &segments,
+                [boundary - bin_width, boundary + bin_width],
+                [previous, height],
+                reversed,
+                budget,
+            )? {
+                return Ok(None);
+            }
         }
         peak = peak.max(height);
         previous = height;
     }
-    Some(heights)
+    Ok(Some(heights))
+}
+
+/// Large rises need an inclined surface in the transition band. The union
+/// of its height intervals includes triangles split by tessellation seams.
+fn rising_surface_spans(
+    segments: &[SectionSegment],
+    [left, right]: [f64; 2],
+    [previous, height]: [f64; 2],
+    reversed: bool,
+    budget: &mut usize,
+) -> Result<bool, PortalRefusal> {
+    let mut intervals = Vec::new();
+    for &[[start, low], [end, high]] in segments.iter().take_while(|s| s[0][0] <= right) {
+        *budget = budget.checked_sub(1).ok_or(PortalRefusal::WorkLimit)?;
+        if end < left || end <= start {
+            continue;
+        }
+        let slope = (high - low) / (end - start);
+        let rise = if reversed { -slope } else { slope };
+        if rise <= 0.0 || rise > MAX_SLOPE + SEAM_TOLERANCE {
+            continue;
+        }
+        let a = low + slope * (start.max(left) - start);
+        let b = low + slope * (end.min(right) - start);
+        intervals.push([a.min(b).max(previous), a.max(b).min(height)]);
+    }
+    intervals.sort_unstable_by(|a, b| cmp_f64_nan_last(a[0], b[0]));
+    let mut span = [previous, previous];
+    for [start, end] in intervals {
+        if start > end {
+            continue;
+        }
+        if start > span[1] + SEAM_TOLERANCE {
+            span = [start, start];
+        }
+        span[1] = span[1].max(end);
+        if span[1] - span[0] + MAX_RISER >= height - previous {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn band_height([[start, low], [end, high]]: SectionSegment, min: f64, max: f64) -> f64 {

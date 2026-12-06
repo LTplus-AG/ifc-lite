@@ -16,6 +16,8 @@ export interface PhotorealWorkerView {
   settings: PhotorealSettings;
   width: number;
   height: number;
+  /** The display's frame period measured on the main thread, once known. */
+  framePeriodMs?: number;
 }
 
 export type PhotorealWorkerCommand =

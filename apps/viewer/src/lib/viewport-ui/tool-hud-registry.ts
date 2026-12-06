@@ -7,8 +7,9 @@ import { MeasureScene } from './lazy-measure-tool';
 import { SectionBar, SectionScene } from './lazy-section-tool';
 import { TOOL_IDS } from './tool-ids';
 
-// Resolves once the Section tool's chunks are loaded (see `lazy-section-tool.tsx`).
+// Resolves once the Section / Measure tool chunks are loaded (see `lazy-section-tool.tsx`, `lazy-measure-tool.tsx`).
 export { loadSectionTool } from './lazy-section-tool';
+export { loadMeasureTool } from './lazy-measure-tool';
 import { SelectEditSceneHost } from './lazy-select-edit-scene';
 import { CommandBar, CommandScene } from './lazy-command-hud';
 // The workplane resolvers the Model workspace needs before any command runs;

@@ -725,7 +725,8 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
       console.warn('[collab] rejected remote write:', rejected);
       set({ collabGeometryNotice: `A collaborative edit could not be applied: ${rejected}` });
     };
-    const detachRemoteApply = rt.attachRemoteApply(apis.doc, session, (path) => roomEntityTargetForPath(get(), path), {
+    const { attachRemoteApply } = rt;
+    const detachRemoteApply = attachRemoteApply(apis.doc, session, (path) => roomEntityTargetForPath(get(), path), {
       // Consulted by the bridge's single tombstone guard before any write (#5187).
       isLocallyDeleted: (modelId, entityId) => roomMutationViewFor(get(), modelId)?.isDeleted(entityId) ?? false,
       onRejectedWrite: rejectRemoteWrite,
@@ -1066,9 +1067,9 @@ export const createCollabSlice: StateCreator<ViewerState, [], [], CollabSlice> =
     const store = roomStoreFor(get(), modelId);
     const attempt = liveCollabAttempt();
     const docApi = attempt?.apis?.doc;
+    if (!session || !store || !attempt || !docApi) return;
     const rt = collabSessionRuntime;
-    if (!session || !store || !attempt || !docApi || !rt) return;
-    if (!get().canCollabEdit()) return;
+    if (!rt || !get().canCollabEdit()) return;
     rt.mirrorEntityDelete(docApi, session, store, entityId);
     // Drop any placement tracking for the removed entity.
     const globalId = toGlobalIdFromModels(get().models, modelId, entityId);

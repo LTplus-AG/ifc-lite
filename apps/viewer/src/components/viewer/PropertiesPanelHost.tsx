@@ -24,7 +24,7 @@ const PropertiesPanel = lazyChunk(() =>
 function PropertiesEmptyChrome({ multiModel }: { multiModel: boolean }) {
   const { t } = useTranslation();
   return (
-    <div className="h-full flex flex-col border-l-2 border-border bg-zinc-50">
+    <div className="h-full flex flex-col border-l-2 border-border bg-background">
       <div className="p-3 border-b-2 border-border bg-card">
         <h2 className="font-bold uppercase tracking-wider text-xs text-foreground">{t('properties.panel.title')}</h2>
       </div>

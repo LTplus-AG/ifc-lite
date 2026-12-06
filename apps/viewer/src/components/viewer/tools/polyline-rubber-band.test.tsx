@@ -29,8 +29,13 @@ import assert from 'node:assert/strict';
 import { act } from 'react';
 import { useViewerStore } from '@/store/index.js';
 import { ToolOverlays } from '../ToolOverlays.js';
+import * as toolHudRegistry from '@/lib/viewport-ui/tool-hud-registry';
 import { SceneOverlayRoot } from '@/components/viewport-ui/scene';
 import { render, cleanup } from '@/test/render.js';
+
+// The Measure tool's scene overlay loads on first activation; warm it through
+// the registry namespace so the test still runs against a tree where it is eager.
+await (toolHudRegistry as { loadMeasureTool?: () => Promise<void> }).loadMeasureTool?.();
 
 /** One placed polyline point at renderer origin, screen-anchored at (10, 20). */
 const PLACED = { x: 0, y: 0, z: 0, screenX: 10, screenY: 20 };

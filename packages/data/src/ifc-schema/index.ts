@@ -63,12 +63,12 @@ export async function getEntities(
   ensureVersion(v);
   switch (v) {
     case 'IFC2X3':
-      return (await import('./generated/entities-ifc2x3.js')).getEntitiesIfc2x3();
+      return (await import('./loaders/entities-ifc2x3.js')).getEntitiesIfc2x3();
     case 'IFC4':
-      return (await import('./entities-ifc4-express.js')).getEntitiesIfc4Express();
+      return (await import('./loaders/entities-ifc4-express.js')).getEntitiesIfc4Express();
     case 'IFC4X3':
     case 'IFC4X3_ADD2':
-      return (await import('./generated/entities-ifc4x3.js')).getEntitiesIfc4x3();
+      return (await import('./loaders/entities-ifc4x3.js')).getEntitiesIfc4x3();
   }
 }
 
@@ -78,12 +78,12 @@ export async function getPropertySets(
   ensureVersion(v);
   switch (v) {
     case 'IFC2X3':
-      return (await import('./generated/psets-ifc2x3.js')).getPropertySetsIfc2x3();
+      return (await import('./loaders/psets-ifc2x3.js')).getPropertySetsIfc2x3();
     case 'IFC4':
-      return (await import('./generated/psets-ifc4.js')).getPropertySetsIfc4();
+      return (await import('./loaders/psets-ifc4.js')).getPropertySetsIfc4();
     case 'IFC4X3':
     case 'IFC4X3_ADD2':
-      return (await import('./generated/psets-ifc4x3.js')).getPropertySetsIfc4x3();
+      return (await import('./loaders/psets-ifc4x3.js')).getPropertySetsIfc4x3();
   }
 }
 
@@ -172,7 +172,7 @@ export async function findDataType(
 ): Promise<IfcDataTypeInfo | undefined> {
   const upper = name.toUpperCase();
   const versionKey = v === 'IFC4X3_ADD2' ? 'IFC4X3' : v;
-  const { getIfcDataTypes } = await import('./generated/data-types.js');
+  const { getIfcDataTypes } = await import('./loaders/data-types.js');
   for (const t of getIfcDataTypes()) {
     if (
       t.name === upper &&
@@ -190,7 +190,7 @@ export async function getDataTypes(
   v: IfcSchemaVersion,
 ): Promise<readonly IfcDataTypeInfo[]> {
   const versionKey = v === 'IFC4X3_ADD2' ? 'IFC4X3' : v;
-  const { getIfcDataTypes } = await import('./generated/data-types.js');
+  const { getIfcDataTypes } = await import('./loaders/data-types.js');
   return getIfcDataTypes().filter((t) =>
     t.versions.some(
       (vv) => vv === versionKey || (vv === 'IFC4X3' && v === 'IFC4X3_ADD2'),
@@ -202,7 +202,7 @@ export async function getAttributes(
   v: IfcSchemaVersion,
 ): Promise<readonly IfcAttributeInfo[]> {
   ensureVersion(v);
-  const mod = await import('./generated/attributes.js');
+  const mod = await import('./loaders/attributes.js');
   switch (v) {
     case 'IFC2X3':
       return mod.getAttributesIfc2x3();

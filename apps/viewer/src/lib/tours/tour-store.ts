@@ -69,6 +69,6 @@ export function registerTourAnchorLookup(fn: TourAnchorLookup): void {
 /** Anchor id of the currently running tour step, or `null` when idle. */
 export function resolveCurrentTourAnchor(s: Pick<TourUiState, 'status' | 'tourId' | 'stepIndex' | 'currentAnchor'>): string | null {
   if (!s.tourId || s.status === 'idle') return null;
-  if (s.currentAnchor !== null) return s.currentAnchor;
+  if (s.currentAnchor != null) return s.currentAnchor;
   return anchorLookup?.(s.tourId, s.stepIndex) ?? null;
 }

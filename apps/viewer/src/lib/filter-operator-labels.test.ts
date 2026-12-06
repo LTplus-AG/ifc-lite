@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { en } from '../i18n/en';
+import { resolve } from '../i18n/registry';
 import {
   FILTER_OPERATOR_LABEL_KEYS,
   LIST_OPERATOR_LABEL_KEYS,
@@ -17,7 +17,7 @@ describe('#5892 shared filter operator labels', () => {
       LIST_OPERATOR_LABEL_KEYS,
     ]) {
       for (const [operator, key] of Object.entries(labels)) {
-        const label = en[key];
+        const label = resolve(key);
         assert.ok(typeof label === 'string' && label.trim().length > 0,
           `${operator} uses a missing or empty ${key} translation`);
       }
@@ -29,6 +29,6 @@ describe('#5892 shared filter operator labels', () => {
       FILTER_OPERATOR_LABEL_KEYS.ne,
       LIST_OPERATOR_LABEL_KEYS.notEquals,
     ];
-    assert.deepEqual(keys.map((key) => en[key]), Array(2).fill(en[FILTER_OPERATOR_LABEL_KEYS.ne]));
+    assert.deepEqual(keys.map((key) => resolve(key)), Array(2).fill(resolve(FILTER_OPERATOR_LABEL_KEYS.ne)));
   });
 });

@@ -22,6 +22,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type HTMLAttributes,
   type MouseEvent,
   type ReactElement,
   type ReactNode,
@@ -37,10 +38,9 @@ interface TriggerElementProps {
   ref?: React.Ref<HTMLElement>;
 }
 
-interface ReplayTriggerProps {
+interface ReplayTriggerProps extends HTMLAttributes<HTMLElement> {
   trigger: ReactElement<TriggerElementProps>;
   onReplayed: () => void;
-  [extraProp: string]: unknown;
 }
 
 const ReplayTrigger = forwardRef<HTMLElement, ReplayTriggerProps>(

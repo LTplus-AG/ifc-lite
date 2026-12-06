@@ -10,7 +10,7 @@
  * `ifc-lite:open-federation-setup`.
  */
 
-import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useState } from 'react';
 import { isFeatureEnabled } from '@/lib/features';
 import { lazyChunk } from '@/lib/lazy-chunk';
 
@@ -31,7 +31,6 @@ export function FederationSetupControlsHost() {
   const enabled = isFeatureEnabled('files.federation-setup');
   const [activated, setActivated] = useState(false);
   const [pending, setPending] = useState<FederationSetupPendingTrigger | null>(null);
-  const setupFileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (activated) return;
@@ -42,8 +41,17 @@ export function FederationSetupControlsHost() {
     };
     const onOpen = () => {
       if (!enabled) return;
-      // Click synchronously inside the user gesture so the browser allows the file picker.
-      setupFileInputRef.current?.click();
+      // Open synchronously inside the user gesture so the browser allows the file picker.
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = '.json,application/json';
+      input.onchange = () => {
+        const file = input.files?.[0];
+        if (!file) return;
+        setPending({ kind: 'open-file', file });
+        setActivated(true);
+      };
+      input.click();
     };
     const onEditTags = () => {
       setPending({ kind: 'edit-tags' });
@@ -59,28 +67,9 @@ export function FederationSetupControlsHost() {
     };
   }, [activated, enabled]);
 
-  const handleSetupFileChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    setPending({ kind: 'open-file', file });
-    setActivated(true);
-  }, []);
-
   const clearPending = useCallback(() => setPending(null), []);
 
-  if (!activated) {
-    if (!enabled) return null;
-    return (
-      <input
-        ref={setupFileInputRef}
-        type="file"
-        accept=".json,application/json"
-        className="hidden"
-        onChange={handleSetupFileChange}
-      />
-    );
-  }
+  if (!activated) return null;
 
   return (
     <Suspense fallback={null}>

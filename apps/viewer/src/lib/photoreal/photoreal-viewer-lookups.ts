@@ -94,7 +94,7 @@ function materialEdits(store: IfcDataStore, view: MutablePropertyView | null): M
   return edits;
 }
 
-/** Presets of one model, kept across scene walks until an edit can reach its materials. */
+/** Presets of one model at one mutation revision. A model without material edits keeps them across unrelated edits. */
 interface PresetCache {
   view: MutablePropertyView | null;
   revision: number;
@@ -124,9 +124,14 @@ function cacheFor({ dataStore, view }: ViewerEntityStore): PresetCache {
 /** The layer material a slice still names: none once an edit may have reassigned layers. */
 const sliceMaterial = (md: MeshData, edits: MaterialEdits) => (edits === 'links' ? undefined : md.materialId);
 
-/** Leaves of one material definition, through the view only while its model has material edits. */
+/**
+ * Leaves of one material definition, through the view only while its model
+ * has material edits. A store without source bytes has no records for the view
+ * to read; its memo names the definition itself, so a rename there is missed.
+ */
 function leavesOf(dataStore: IfcDataStore, defId: number, view: MutablePropertyView | null, edits: MaterialEdits) {
-  return collectMaterialLeaves(dataStore, defId, edits === 'none' ? null : view).map(leafNames);
+  const live = edits !== 'none' && dataStore.source?.length;
+  return collectMaterialLeaves(dataStore, defId, live ? view : null).map(leafNames);
 }
 
 /**

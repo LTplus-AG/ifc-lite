@@ -170,6 +170,13 @@ it('reads live material edits, every association, and no set it cannot open (#12
   assert.equal(preset(60), undefined);
   // Without source bytes the layer set is opaque: its own name must not stand in for its layers.
   assert.equal(preset(50, { ...store, source: EMPTY_SOURCE_BYTES }), undefined);
+  const sourceless = { ...store, source: EMPTY_SOURCE_BYTES };
+  const sourcelessView = new MutablePropertyView(store.properties ?? null, 'sourceless');
+  const opaqueSlice = () => createPhotorealPresetLookup((globalId) => ({ dataStore: sourceless, expressId: globalId,
+    view: sourcelessView }))({ expressId: 50, materialId: 40 } as MeshData);
+  assert.equal(opaqueSlice(), 'metal', 'a source-less slice still names its material');
+  sourcelessView.setAttribute(41, 'Name', 'Oak');
+  assert.equal(opaqueSlice(), 'metal', 'and keeps it through an unrelated rename');
   const view = new MutablePropertyView(store.properties ?? null, 'presets');
   const before = createPhotorealPresetLookup((globalId) => ({ dataStore: store, expressId: globalId, view }));
   assert.equal(before({ expressId: 10 } as MeshData), 'metal');

@@ -21,6 +21,8 @@ export const ribbonToolbarDe = {
   'ribbon.commandsShortcut': 'Strg+K',
   'ribbon.infoTooltip': 'Info (?)',
   'ribbon.expand': 'Menüband erweitern',
+  'ribbon.scrollStart': 'Menüband zurückblättern',
+  'ribbon.scrollEnd': 'Weitere Befehle anzeigen',
   'ribbon.collapse': 'Menüband reduzieren',
   'ribbon.notice.message': 'Das Menüband enthält dieselben Befehle, nach Aufgaben gruppiert.',
   'ribbon.notice.showTour': 'Zeigen, was sich verschoben hat',

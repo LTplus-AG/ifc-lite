@@ -73,11 +73,11 @@ export class WidgetErrorBoundary extends Component<
 function WidgetCrashFallback({ label, message }: { label: string; message: string }): ReactNode {
   const { t } = useTranslation();
   return (
-    <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs">
+    <div className="border border-l-4 border-foreground px-3 py-2 text-xs">
       <div className="flex items-start gap-2">
-        <AlertCircle className="h-4 w-4 text-destructive mt-0.5 shrink-0" />
+        <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
         <div className="min-w-0">
-          <div className="font-medium text-destructive">
+          <div className="font-medium">
             {t('extensionsPanels.widgetErrorBoundary.crashed', { label })}
           </div>
           <div className="text-muted-foreground mt-0.5 font-mono break-words">

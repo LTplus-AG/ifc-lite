@@ -26,7 +26,6 @@ import '@/test/setup-dom.js';
 import { after, afterEach, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { ACTIVE_TAB_CLASS } from '@/components/ui/active-state';
 import { TEXT_LINK_CLASS } from '@/components/ui/text-link';
 import { CombinatorToggle } from '@/components/viewer/FilterRuleControls';
 import { SettingsChoice } from '@/components/viewer/settings/SettingsGroup';
@@ -59,6 +58,8 @@ interface Painted {
   color: string;
   background: string;
   underline: string;
+  /** Computed box-shadow (a tab's underline). */
+  shadow: string;
   /** Opaque composited colours, [r, g, b]. */
   surface: number[];
   ink: number[];
@@ -102,7 +103,7 @@ async function paint(theme: Theme, bodyHtml: string, selectors: Record<string, s
         ctx.fillStyle = style.color;
         ctx.fillRect(0, 0, 1, 1);
         ctx.globalAlpha = 1;
-        out[name] = { color: style.color, background: style.backgroundColor, underline: style.textDecorationLine, surface, ink: read() };
+        out[name] = { color: style.color, background: style.backgroundColor, underline: style.textDecorationLine, shadow: style.boxShadow, surface, ink: read() };
       }
       return out as Record<string, Painted>;
     }, selectors);
@@ -127,6 +128,13 @@ function assertActiveNotPrimary(name: string, p: Record<string, Painted>, theme:
   assertClears(`${name} label`, ratio(p[name].ink, p[name].surface), AA_TEXT, theme);
 }
 
+/** A pressed toggle (IFClite): the ink fill a primary action wears, label clearing AA. */
+function assertPressed(name: string, p: Record<string, Painted>, theme: Theme) {
+  assert.equal(p[name].background, p.refPrimary.background, `${name} in ${theme} paints the ink fill`);
+  assert.equal(p[name].color, p.refPrimary.color, `${name} in ${theme} paints the paper label`);
+  assertClears(`${name} label`, ratio(p[name].ink, p[name].surface), AA_TEXT, theme);
+}
+
 const REFS = {
   refPlain: '#ref-plain', refActive: '#ref-active', refPrimary: '#ref-primary',
   refMuted: '#ref-muted', refActiveInMuted: '#ref-active-in-muted',
@@ -145,25 +153,32 @@ describe('R5 colour decisions (Refs 8802)', () => {
       const p = await paint(theme, ui.innerHTML, {
         ...REFS, and: 'button[aria-pressed="true"]', or: 'button[aria-pressed="false"]', checked: 'label:has(input:checked)',
       });
-      assertActiveNotPrimary('and', p, theme);
+      // The combinator is a pressed toggle (ink fill); the radio choice a selected option (tint).
+      assertPressed('and', p, theme);
       assertActiveNotPrimary('checked', p, theme);
       assert.notEqual(p.and.background, p.or.background, `selected and resting options in ${theme} paint different faces`);
       assertClears('resting option label', ratio(p.or.ink, p.or.surface), AA_TEXT, theme);
     });
 
-    it(`a selected tab keeps the active state over the theme's tab reset in ${theme}`, { skip: CONTRAST_BROWSER_SKIP }, async () => {
+    it(`the shared tab trigger marks the selected tab with a 2 px ink underline, no fill, in ${theme}`, { skip: CONTRAST_BROWSER_SKIP }, async () => {
       const ui = render(
         <div className="bg-card p-2">
           <Tabs value="ids">
             <TabsList className="bg-transparent">
-              <TabsTrigger value="ids" className={ACTIVE_TAB_CLASS}>IDS</TabsTrigger>
-              <TabsTrigger value="rules" className={ACTIVE_TAB_CLASS}>Rules</TabsTrigger>
+              <TabsTrigger value="ids">IDS</TabsTrigger>
+              <TabsTrigger value="rules">Rules</TabsTrigger>
             </TabsList>
           </Tabs>
         </div>,
       );
-      const p = await paint(theme, ui.innerHTML, { ...REFS, tab: '[role="tab"][data-state="active"]' });
-      assertActiveNotPrimary('tab', p, theme);
+      const p = await paint(theme, ui.innerHTML, { ...REFS, tab: '[role="tab"][data-state="active"]', rest: '[role="tab"][data-state="inactive"]' });
+      // IFClite tabs: no fill, the foreground ink, and a 2 px ink underline.
+      assert.equal(p.tab.background, 'rgba(0, 0, 0, 0)', `tab in ${theme} keeps no fill`);
+      assert.equal(p.tab.color, p.refPlain.color, `tab in ${theme} paints the foreground ink`);
+      // Chrome serialises it as `<colour> 0px -2px 0px 0px inset`, in the foreground ink.
+      assert.ok(p.tab.shadow.includes(`${p.refPlain.color} 0px -2px 0px 0px inset`), `tab in ${theme} wears the 2 px ink underline: ${p.tab.shadow}`);
+      assert.equal(p.rest.shadow.includes('inset'), false, `the resting tab in ${theme} has none`);
+      assertClears('tab label', ratio(p.tab.ink, p.tab.surface), AA_TEXT, theme);
     });
 
     for (const [passRate, role] of [[100, 'ok'], [60, 'warn'], [10, 'danger']] as const) {

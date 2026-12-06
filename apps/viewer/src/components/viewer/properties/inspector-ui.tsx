@@ -111,7 +111,9 @@ export function InspectorRow({ label, labelNode, labelCell, value, children, mon
   const useMono = mono ?? (shown !== '' && isNumericDisplay(shown));
   return (
     <div className={cn('inspector-kv group/copyrow min-h-7 gap-x-2 pl-3 pr-1 text-xs', className)} {...rowProps}>
-      {labelCell ?? <span className="min-w-0 truncate text-muted-foreground" title={label}>{labelNode ?? label}</span>}
+      {/* The key wraps rather than truncating: a long label (German "Entitäten insgesamt",
+          "Elements with Geometry") stays whole in a narrow panel. */}
+      {labelCell ?? <span className="min-w-0 break-words py-1 leading-tight text-muted-foreground" title={label}>{labelNode ?? label}</span>}
       <span
         className={cn('min-w-0 truncate text-foreground', useMono && 'font-mono tabular-nums', valueClassName)}
         title={shown || undefined}

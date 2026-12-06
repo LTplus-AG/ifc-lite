@@ -10,6 +10,7 @@
  * actions for GitHub.
  */
 
+import { batchSizeText } from './batching.js';
 import { evaluateBudgets, grokRetryAllowed } from './budgets.js';
 import { authorize, commandLabel, HOOK_VERDICTS, orderCommands, type QueueCommand } from './commands.js';
 import { isQueueLabelled } from './order.js';
@@ -183,6 +184,7 @@ function statusText(ctx: PlanContext): string {
     `Pause: ${pause ? `${pause.kind} (${pause.reason})` : 'none'}.`,
     `Batches: ${mem.batches.length === 0 ? 'none' : mem.batches.map((b) => `${b.ref} [${b.entries.map((e) => `#${e.pr}`).join(', ')}] ${b.status}`).join('; ')}.`,
     `Admitted and waiting: ${Object.values(mem.entries).filter((e) => e.admitted).length}.`,
+    batchSizeText(mem, ctx.policy),
   ];
   return lines.join('\n');
 }

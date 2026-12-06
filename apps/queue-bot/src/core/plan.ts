@@ -16,6 +16,7 @@
  * - QUEUE_ENABLED off: every mutating action is reported as `shadow`, never run.
  */
 
+import { batchSize, fillBatch } from './batching.js';
 import { cloneMemory } from './memory.js';
 import { evaluateBatches } from './plan-batches.js';
 import { applyBudgets, applyCommands } from './plan-commands.js';
@@ -162,6 +163,8 @@ function candidate(ctx: PlanContext, pr: PrState): Display | 'queued' {
     e.readySince = null;
     e.admitted = false;
     e.admitDecisionId = null;
+    // It rejoins at the back of the queue: a bisect group no longer applies.
+    delete e.group;
     const title = waitingTitle(r);
     const held = r.rule === 'hold' || r.rule === 'workflow-change';
     return { status: held ? 'held' : 'waiting', title: note ? `${note}. ${title}` : title };
@@ -233,7 +236,11 @@ function admission(ctx: PlanContext, pr: PrState, e: EntryMemory): Verdict | nul
 
 /**
  * Starts batches for the head of the queue, up to `parallel`, honouring
- * singletons. Any pause, manual or safety, stops new batches.
+ * singletons. Any pause, manual or safety, stops new batches. Each batch takes
+ * up to `batchSize` consecutive PRs (batching.ts: `max_size` while the recent
+ * failure rate is below `adaptive_below_failure_rate`, else 1); singletons and
+ * release trains always run alone, and a batch never mixes priorities or
+ * bisect groups.
  *
  * A release-train PR (`changeset-release/*`) only ever starts at the bottom of
  * the stack, on `main` itself. It consumes every pending changeset, so stacked
@@ -251,8 +258,11 @@ function admission(ctx: PlanContext, pr: PrState, e: EntryMemory): Verdict | nul
 function build(ctx: PlanContext, queued: readonly PrState[], active: BatchMemory[]): void {
   const { mem, policy, world } = ctx;
   if (activePause(mem)) return;
+  const size = batchSize(mem, policy);
+  const alone = (p: PrState) => isSingleton(p, policy) || isReleaseTrain(p);
   const shadow: BatchMemory[] = [];
-  for (const pr of queued) {
+  for (let i = 0; i < queued.length; ) {
+    const pr = queued[i];
     const stack = ctx.enabled ? active : shadow;
     if (stack.length >= policy.batching.parallel) break;
     if (stack.some((b) => b.singleton)) break;
@@ -262,6 +272,9 @@ function build(ctx: PlanContext, queued: readonly PrState[], active: BatchMemory
     const top = stack[stack.length - 1];
     const base = top ? top.refSha : mem.baseSha;
     if (ctx.enabled && base === null) break; // predecessor still building
+    // C-8: up to `size` consecutive PRs of one priority and bisect group; singletons and trains alone.
+    const members = fillBatch(queued, i, size, mem, policy, alone);
+    i += members.length;
     let id: string;
     if (ctx.enabled) {
       mem.counters.batchSeq += 1;
@@ -274,7 +287,7 @@ function build(ctx: PlanContext, queued: readonly PrState[], active: BatchMemory
       ref: `${policy.queueRef.prefix}${id}`,
       baseSha: base ?? `${top?.ref ?? 'main'}`,
       status: 'building',
-      entries: [{ pr: pr.number, headSha: pr.headSha, tree: null, merged: false }],
+      entries: members.map((m) => ({ pr: m.number, headSha: m.headSha, tree: null, merged: false })),
       refSha: null,
       createdAt: world.now,
       testingSince: null,
@@ -282,19 +295,26 @@ function build(ctx: PlanContext, queued: readonly PrState[], active: BatchMemory
       conflict: null,
     };
     stack.push(batch);
-    ctx.mutate({ kind: 'buildBatch', batchId: id, ref: batch.ref, base: batch.baseSha, prs: [pr.number] });
+    ctx.mutate({ kind: 'buildBatch', batchId: id, ref: batch.ref, base: batch.baseSha, prs: members.map((m) => m.number) });
     if (single) break;
   }
 }
 
+/** ` with #1, #2` for a batch of several PRs (unmerged ones), empty for one. */
+function membersNote(b: BatchMemory): string {
+  const open = b.entries.filter((e) => !e.merged);
+  return b.entries.length > 1 ? ` with #${open.map((e) => e.pr).join(', #')}` : '';
+}
+
 function testingDisplay(ctx: PlanContext, b: BatchMemory, ahead: number, pr: number): Display {
   const behind = ahead > 0 ? ` (${ahead} ahead)` : '';
-  if (!ctx.enabled) return { status: 'testing', title: `Testing in ${b.ref}: merges suspended (queue disabled)` };
-  if (b.status === 'building') return { status: 'testing', title: `Building ${b.ref}${behind}` };
+  const who = membersNote(b);
+  if (!ctx.enabled) return { status: 'testing', title: `Testing in ${b.ref}${who}: merges suspended (queue disabled)` };
+  if (b.status === 'building') return { status: 'testing', title: `Building ${b.ref}${who}${behind}` };
   // This PR's own note from the batch pass (waiting to merge, merging); notes are per PR, so another entry's never shows here.
   const note = ctx.notes.get(pr);
   if (note) return { status: 'testing', title: `${note}${pauseNote(ctx.mem, true)}` };
-  return { status: 'testing', title: `Testing in ${b.ref}${behind}${pauseNote(ctx.mem, true)}` };
+  return { status: 'testing', title: `Testing in ${b.ref}${who}${behind}${pauseNote(ctx.mem, true)}` };
 }
 
 function queuedDisplay(ctx: PlanContext, index: number, total: number): Display {

@@ -300,7 +300,7 @@ describe('buildBatch', () => {
     const h = harness();
     const base = scriptBuild(h.gh);
     const out = await executeAction(buildPrepared(base), ctx(h));
-    expect(out.effects).toEqual([{ kind: 'build', batchId: 'b-0003', result: { ok: true, refSha: sha('squash'), trees: [sha('t1')] } }]);
+    expect(out.effects).toEqual([{ kind: 'build', batchId: 'b-0003', result: { ok: true, refSha: sha('squash'), trees: [sha('t1')], tipTree: sha('t1') } }]);
     const created = h.gh.calls('POST', `${API}/git/refs`).map((r) => (r.body as { ref: string }).ref);
     expect(created).toEqual(['refs/heads/queue-build/main/b-0003', 'refs/heads/queue/main/b-0003']);
   });

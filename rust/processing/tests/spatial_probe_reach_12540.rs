@@ -171,6 +171,21 @@ fn a_thin_partition_flush_against_a_shared_wall_stops_the_probe_12540() {
     assert_eq!(door_and_wall(Some(WALL)).pairs, Vec::<[u32; 2]>::new());
 }
 
+// #12690: identical thin wall geometry, with different IFC classifications.
+#[test]
+fn only_a_wall_declared_as_a_lining_is_transparent_to_room_probes_12690() {
+    let lining = "IFCWALL('GUID',$,'Wall',$,'Lining',#4,SHAPE,$,.USERDEFINED.)";
+    let lined = door_and_wall(Some(lining));
+    let [a, b] = lined.rooms;
+    assert_eq!((lined.status, lined.sides), (DoorStatus::Connected, Some([Some(a), Some(b)])));
+    assert_eq!(lined.pairs, [lined.rooms]);
+
+    let partition = "IFCWALL('GUID',$,'Wall',$,'Lining',#4,SHAPE,$,.PARTITIONING.)";
+    let parted = door_and_wall(Some(partition));
+    assert_eq!((parted.status, parted.sides), (DoorStatus::Unresolved, Some([Some(a), None])));
+    assert!(parted.pairs.is_empty());
+}
+
 /// A 0.2 m wall with a 0.1 m pilaster on the B side, so its fitted face
 /// lies 0.1 m past its real face along most of its length.
 fn pilaster_wall(partition: bool) -> (Vec<[u32; 2]>, [u32; 2]) {

@@ -30,6 +30,10 @@ export interface InjectScheduleOptions {
   scheduleIsEdited?: boolean;
 }
 
+export function hasScheduleChanges(schedule: ScheduleExtraction | null, edited: boolean): boolean {
+  return edited || schedule?.tasks.some((task) => !task.expressId || task.expressId <= 0) === true;
+}
+
 export function injectScheduleIntoStep(
   stepContent: string,
   scheduleData: ScheduleExtraction | null,
@@ -46,10 +50,8 @@ export function injectScheduleIntoStep(
     return stepContent;
   }
 
-  const hasGenerated = scheduleData.tasks.some(t => !t.expressId || t.expressId <= 0);
   const edited = options?.scheduleIsEdited === true;
-
-  if (!edited && !hasGenerated) return stepContent;
+  if (!hasScheduleChanges(scheduleData, edited)) return stepContent;
 
   // Shared resolution helpers for both injection paths.
   const resolveProduct = (gid: string): number | undefined => {

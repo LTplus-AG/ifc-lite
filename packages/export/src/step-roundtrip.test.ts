@@ -288,11 +288,18 @@ describe('whole-source STEP saves', () => {
     ].join('\r\n');
   }
 
-  async function edit(input: string) {
+  async function edit(input: string, atomic = false) {
     const store = await new IfcParser().parseColumnar(toArrayBuffer(Buffer.from(input)), { deferPropertyAtomIndex: true });
     const view = new MutablePropertyView(null, 'source-save');
     view.setOnDemandExtractor((id) => extractPropertiesOnDemand(store, id));
-    view.setProperty(20, 'Pset_Test', 'Label', 'After', PropertyValueType.Label);
+    if (atomic) {
+      view.prepareAtomic((draft) => {
+        draft.setProperty(20, 'Pset_Test', 'Label', 'After', PropertyValueType.Label);
+        draft.setProperty(20, 'Pset_Test', 'Other', 'X', PropertyValueType.Text);
+      }).commit();
+    } else {
+      view.setProperty(20, 'Pset_Test', 'Label', 'After', PropertyValueType.Label);
+    }
     return new StepExporter(store, view).export({ schema: 'IFC4', preserveSource: true });
   }
 
@@ -302,6 +309,20 @@ describe('whole-source STEP saves', () => {
     expect(Buffer.from(result.content).toString('utf8')).toBe(original.replace("'Before'", "'After'"));
     expect(result.stats.newEntityCount).toBe(0);
     expect(result.stats.modifiedEntityCount).toBe(1);
+  });
+
+  it('delivers a type-only write alongside a value edit in the first atomic transaction', async () => {
+    const result = await edit(source('#20').replace('IFCREAL(1.234567890123456789)', "IFCLABEL('X')"), true);
+    const output = Buffer.from(result.content).toString('utf8');
+    expect(output).toContain("IFCLABEL('After')");
+    expect(output).toContain("IFCTEXT('X')");
+  });
+
+  it('regenerates an export when the loaded source lacks the final STEP marker', async () => {
+    const input = source('#20').replace('END-ISO-10303-21;', '');
+    const store = await new IfcParser().parseColumnar(toArrayBuffer(Buffer.from(input)));
+    const result = new StepExporter(store).export({ schema: 'IFC4', preserveSource: true });
+    expect(Buffer.from(result.content).toString('utf8')).toContain('END-ISO-10303-21;');
   });
 
   it('copies a shared property set so a neighboring occurrence keeps its value', async () => {

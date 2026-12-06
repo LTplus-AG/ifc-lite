@@ -52,9 +52,9 @@ function privateSourceRecords(bytes: Uint8Array, setId: number, propertyId: numb
  * exporter, including copy-on-write for any shared set or member. */
 export function patchSourceProperty(store: IfcDataStore, source: IfcSourceBytes, view: MutablePropertyView): Uint8Array | undefined {
   // The display-oriented effective diff can hide a second mutation whose
-  // value string stayed the same while its IFC type changed. Only the first
-  // overlay write of a fresh view can establish a single-edit save here.
-  if (view.getMutationRevision?.() !== 1) return undefined;
+  // value string stayed the same while its IFC type changed. Check the
+  // stored overlay groups before using the diff to locate the property.
+  if (view.getPendingWriteGroupCount?.() !== 1) return undefined;
   const changes = view.getEffectiveChanges?.();
   if (changes?.length !== 1) return undefined;
   const [{ entityId, kind, name, setName, deleted }] = changes;
@@ -79,14 +79,16 @@ export function patchSourceProperty(store: IfcDataStore, source: IfcSourceBytes,
     return record ? { ref, text, record } : undefined;
   };
 
-  const namedSets = store.relationships.inverse.getEdges(entityId, RelationshipType.DefinesByProperties)
-    .flatMap((edge) => {
-      const set = read(edge.target);
-      return set?.record.type === 'IFCPROPERTYSET' && set.record.slots.length === 5
-        && literalValue(set.record.slots[2]) === setName ? [{ edge, set }] : [];
-    });
+  const definedSets = store.relationships.inverse.getEdges(entityId, RelationshipType.DefinesByProperties)
+    .map((edge) => ({ edge, set: read(edge.target) }));
+  if (definedSets.some(({ set }) => !set)) return undefined;
+  const namedSets = definedSets.flatMap(({ edge, set }) => (
+    set?.record.type === 'IFCPROPERTYSET' && set.record.slots.length === 5
+      && literalValue(set.record.slots[2]) === setName ? [{ edge, set }] : []
+  ));
   if (namedSets.length !== 1 || namedSets[0].edge.shadowedRelationshipIds?.length) return undefined;
   const [{ edge, set }] = namedSets;
+  if (literalValue(set.record.slots[0]) !== sets[0].globalId) return undefined;
   const relation = read(edge.relationshipId)?.record;
   if (relation?.type !== 'IFCRELDEFINESBYPROPERTIES' || relation.slots.length !== 6) return undefined;
   const owners = references(relation.slots[4]);
@@ -95,10 +97,11 @@ export function patchSourceProperty(store: IfcDataStore, source: IfcSourceBytes,
 
   const members = references(set.record.slots[4]);
   if (!members) return undefined;
-  const matches = members.flatMap((id) => {
-    const member = read(id);
-    return member?.record.slots[0] && literalValue(member.record.slots[0]) === name ? [{ id, member }] : [];
-  });
+  const propertiesInSet = members.map((id) => ({ id, member: read(id) }));
+  if (propertiesInSet.some(({ member }) => !member)) return undefined;
+  const matches = propertiesInSet.flatMap(({ id, member }) => (
+    member?.record.slots[0] && literalValue(member.record.slots[0]) === name ? [{ id, member }] : []
+  ));
   if (matches.length !== 1) return undefined;
   const [{ id, member }] = matches;
   if (member.record.type !== 'IFCPROPERTYSINGLEVALUE' || member.record.slots.length !== 4) return undefined;

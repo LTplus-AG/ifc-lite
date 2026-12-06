@@ -18,7 +18,7 @@
  */
 
 import type { IfcDataStore, ScheduleExtraction } from '@ifc-lite/parser';
-import { injectScheduleIntoStep } from './export-schedule-inject.js';
+import { hasScheduleChanges, injectScheduleIntoStep } from './export-schedule-inject.js';
 
 export interface ExportScheduleState {
   /** In-memory schedule — generated tasks, edits, or parsed+untouched. */
@@ -35,6 +35,12 @@ export interface ExportScheduleState {
 
 export interface ExportResultLike {
   content: string | Uint8Array;
+}
+
+export function hasScheduleChangesForModel(modelId: string, state: ExportScheduleState): boolean {
+  const taskCount = state.scheduleData?.tasks.length ?? 0;
+  const matches = state.scheduleSourceModelId === modelId || (state.scheduleSourceModelId === null && taskCount > 0);
+  return matches && hasScheduleChanges(state.scheduleData, state.scheduleIsEdited);
 }
 
 /**
@@ -60,11 +66,7 @@ export function spliceScheduleIntoExport(
   dataStore: IfcDataStore,
   state: ExportScheduleState,
 ): ExportResultLike {
-  const taskCount = state.scheduleData?.tasks.length ?? 0;
-  const sourceMatches = state.scheduleSourceModelId === modelId;
-  const singleModelFallback = state.scheduleSourceModelId === null && taskCount > 0;
-  const shouldInject = sourceMatches || singleModelFallback;
-  if (!shouldInject) return result;
+  if (!hasScheduleChangesForModel(modelId, state)) return result;
 
   // STEP is textual by spec but the underlying exporter sometimes
   // returns Uint8Array (pre-encoded bytes). Decode on the way in,

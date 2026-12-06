@@ -141,9 +141,9 @@ export async function readbackBatchAsMeshData(
   for (let s = 0; s < handle.result.spans.length; s++) {
     const sp = handle.result.spans[s]!;
     if (rb.fallbackFlags[s] !== 0 || !Number.isInteger(sp.vertexOffset) || !Number.isInteger(sp.vertexCount)
-      || sp.vertexOffset < 0 || sp.vertexCount < 0 || sp.vertexOffset + sp.vertexCount > totalVerts
+      || sp.vertexOffset < 0 || sp.vertexCount <= 0 || sp.vertexOffset + sp.vertexCount > totalVerts
       || !Number.isInteger(sp.indexOffset) || !Number.isInteger(sp.indexCount) || sp.indexCount % 3 !== 0
-      || sp.indexOffset < 0 || sp.indexCount < 0 || sp.indexOffset + sp.indexCount > rb.indices.length) { fallbackInputIndices.push(sp.inputIndex); continue; }
+      || sp.indexOffset < 0 || sp.indexCount <= 0 || sp.indexOffset + sp.indexCount > rb.indices.length) { fallbackInputIndices.push(sp.inputIndex); continue; }
     if (options?.cpuReferences) {
       const cpuRef = options.cpuReferences[sp.inputIndex];
       if (!cpuRef || classifyGpuEquivalence(measurePackedGpuMesh(vf, rb.indices, sp.indexOffset, sp.indexCount, { offset: sp.vertexOffset, count: sp.vertexCount }), cpuRef, options.modelSize!).route === 'cpu-fallback') { fallbackInputIndices.push(sp.inputIndex); continue; }
@@ -165,7 +165,7 @@ export async function readbackBatchAsMeshData(
       if (a === b || b === c || a === c) continue;
       rawIdx.push(a - sp.vertexOffset, b - sp.vertexOffset, c - sp.vertexOffset);
     }
-    if (corruptIdx || (sp.indexCount >= 3 && rawIdx.length === 0)) { fallbackInputIndices.push(sp.inputIndex); continue; }
+    if (corruptIdx || rawIdx.length === 0) { fallbackInputIndices.push(sp.inputIndex); continue; }
     meshes.push({ expressId: sp.entityId, modelIndex: options?.modelIndex, positions, normals, indices: new Uint32Array(rawIdx), color, ...(options?.origin ? { origin: options.origin } : {}) });
   }
   return { meshes, fallbackInputIndices, gpuTimeMs: rb.gpuTimeMs };

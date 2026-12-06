@@ -312,6 +312,11 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
       makeHandle(idxClean), [0.8, 0.8, 0.8, 1],
     );
     assert.equal(outReadbackErr.meshes.length, 0); assert.deepEqual(outReadbackErr.fallbackInputIndices, [99, 0, 1]);
+    const outZeroFlagEmpty = await readbackBatchAsMeshData(
+      { readback: async () => ({ vertexBytes: paddedVerts.buffer, indices: idxClean, fallbackFlags: new Uint32Array([0, 0]), gpuTimeMs: 0.25 }) },
+      makeHandle(idxClean), [0.8, 0.8, 0.8, 1],
+    );
+    assert.equal(outZeroFlagEmpty.meshes.length, 1); assert.deepEqual(outZeroFlagEmpty.fallbackInputIndices, [99, 1]);
     const outCorrupt = await run(new Uint32Array([...idxClean, 0, 4, 5]));
     assert.equal(outCorrupt.meshes.length, 0); assert.deepEqual(outCorrupt.fallbackInputIndices, [99, 0, 1]);
     const outOobDegen = await run(new Uint32Array([...idxClean, 999, 999, 999]));
@@ -421,6 +426,12 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     scene.addGpuTessellatedBatch(makeBatch(0, [7009], 8), collectSpanEntityBounds([{ entityId: 7009, boundsMin: [50, 0, 0], boundsMax: [51, 1, 1] }]));
     const tieHit = scene.raycast({ x: 50.5, y: 0.5, z: 5 }, { x: 0, y: 0, z: -1 });
     assert.equal(tieHit?.expressId, 7009); assert.equal(tieHit?.modelIndex, undefined);
+    // Two disjoint GPU batches for the SAME entity and model must NOT merge into a phantom raycast hit in the gap.
+    scene.addGpuTessellatedBatch(makeBatch(0, [4205], 2), collectSpanEntityBounds([{ entityId: 4205, boundsMin: [0, 30, 0], boundsMax: [1, 31, 1] }]));
+    scene.addGpuTessellatedBatch(makeBatch(0, [4205], 2), collectSpanEntityBounds([{ entityId: 4205, boundsMin: [10, 30, 0], boundsMax: [11, 31, 1] }]));
+    assert.equal(scene.raycast({ x: 5, y: 30.5, z: 5 }, { x: 0, y: 0, z: -1 }), null);
+    assert.equal(scene.raycast({ x: 0.5, y: 30.5, z: 5 }, { x: 0, y: 0, z: -1 })?.expressId, 4205);
+    assert.equal(scene.raycast({ x: 10.5, y: 30.5, z: 5 }, { x: 0, y: 0, z: -1 })?.expressId, 4205);
     // Two single-model GPU batches sharing expressId 4200 retain independent model bounds on translation.
     scene.addGpuTessellatedBatch(makeBatch(0, [4200], 0), collectSpanEntityBounds([{ entityId: 4200, boundsMin: [0, 0, 0], boundsMax: [1, 1, 1] }]));
     scene.addGpuTessellatedBatch(makeBatch(0, [4200], 1), collectSpanEntityBounds([{ entityId: 4200, boundsMin: [10, 0, 0], boundsMax: [11, 1, 1] }]));
@@ -467,7 +478,7 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     const rec = await r.recoverDevice();
     assert.equal(rec.ok, true); if (rec.ok) assert.ok(rec.omissions.includes('gpu-tessellated-batches'));
     assert.equal(scene.hasGpuTessellatedBatches(), false); assert.equal(scene.getEntityBoundingBox(9999), null);
-    assert.equal(vDestroyed, 12); assert.equal(iDestroyed, 12);
+    assert.equal(vDestroyed, 14); assert.equal(iDestroyed, 14);
     // Released-scene recovery also reports `'gpu-tessellated-batches'` omission and clears GPU bounds, preserving modelIndex on released GPU raycast.
     const r2 = makeLostRenderer(), s2 = r2['scene'];
     s2.addGpuTessellatedBatch(makeBatch(0, [7777], 5), collectSpanEntityBounds([{ entityId: 7777, boundsMin: [0, 0, 0], boundsMax: [1, 1, 1] }]));

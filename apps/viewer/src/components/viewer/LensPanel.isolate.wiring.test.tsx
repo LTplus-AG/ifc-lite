@@ -9,8 +9,8 @@
  *
  * The defect these cover: `handleIsolateRule` pushed the raw
  * `lensRuleEntityIds` into the shared isolation channel. The renderer resolves
- * `isolatedEntities` against mesh IDs, so a rule matching an
- * `IfcElementAssembly` (whose geometry
+ * `isolatedEntities` against MESH ids (viewportUtils' `buildRenderOptions` ->
+ * `isolatedIds`), so a rule matching an `IfcElementAssembly` (whose geometry
  * hangs off its `IfcRelAggregates` parts, never off the assembly id itself)
  * isolated an id that owns no mesh and the viewport went blank. Same family as
  * #2531 (Viewport's resolver), #2660 (the advanced filter's "Isolate in 3D")

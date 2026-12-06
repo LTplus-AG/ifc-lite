@@ -235,9 +235,13 @@ export class OutlineDepthIndex {
     const vx = new Float64Array(vertexCount);
     const vy = new Float64Array(vertexCount);
     const vd = new Float64Array(vertexCount);
+    let localMaxCoord = 0;
     for (let i = 0; i < vertexCount; i++) {
       const base = i * 3;
-      const wx = positions[base] + ox, wy = positions[base + 1] + oy, wz = positions[base + 2] + oz;
+      const lx = positions[base], ly = positions[base + 1], lz = positions[base + 2];
+      const absLocal = Math.max(Math.abs(lx), Math.abs(ly), Math.abs(lz));
+      if (absLocal > localMaxCoord) localMaxCoord = absLocal;
+      const wx = lx + ox, wy = ly + oy, wz = lz + oz;
       const p = frame.project(wx, wy, wz);
       vx[i] = p.x;
       vy[i] = p.y;
@@ -276,8 +280,9 @@ export class OutlineDepthIndex {
 
     if (kept === 0) return null;
     const meshSpan = Math.max(maxX - minX, maxY - minY);
-    const maxCoord = Math.max(Math.abs(minX), Math.abs(maxX), Math.abs(minY), Math.abs(maxY));
-    const tol = Math.max(1e-5, maxCoord * 1e-5, meshSpan * 1e-5);
+    // Scale tolerance to local float32 positions and mesh span (never world
+    // origin offset) so a large origin cannot widen the band onto off-edge faces.
+    const tol = Math.max(1e-5, localMaxCoord * 1e-5, meshSpan * 1e-5);
     const grid = buildSpatialGrid(triBounds, kept, minX, minY, maxX, maxY);
     return new OutlineDepthIndex(vx, vy, vd, triIdx, triBounds, kept, tol, grid);
   }

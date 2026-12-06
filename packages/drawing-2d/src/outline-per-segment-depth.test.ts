@@ -368,6 +368,48 @@ describe('outline per-segment depth (#12702)', () => {
     }
   });
 
+  it('does not widen the edge tolerance onto off-edge surfaces when mesh origin is large', () => {
+    // Large world origin (1e6) must not expand the quantization band onto a
+    // nearer surface sitting 2 m off the sampled outline edge.
+    const origin: [number, number, number] = [1_000_000, 500_000, -20];
+    const mesh: MeshData = {
+      expressId: 25,
+      ifcType: 'IfcWall',
+      modelIndex: 0,
+      origin,
+      positions: new Float32Array([
+        // Main panel along y in [0, 4] at local z = -8 (view depth 8)
+        0, 0, -8, 10, 0, -8, 10, 4, -8, 0, 4, -8,
+        // Nearer off-edge surface sitting 2 m above y=0 (y in [2, 4]) at local z = -1 (view depth 1)
+        0, 2, -1, 10, 2, -1, 10, 4, -1, 0, 4, -1,
+      ]),
+      normals: new Float32Array(24),
+      indices: new Uint32Array([
+        0, 1, 2, 0, 2, 3,
+        4, 5, 6, 4, 6, 7,
+      ]),
+      color: [1, 1, 1, 1],
+    };
+    const plane = elevationConfig(-20, false).plane;
+    const outline = rectOutlineProvider(mesh, 'z', false)!;
+    const lines = outlineToProjectionLines(
+      outline,
+      { entityId: 25, ifcType: 'IfcWall', modelIndex: 0 },
+      plane,
+      { below: 25, above: 25 },
+      undefined,
+      mesh,
+    );
+    const bottomEdge = lines.filter(
+      (l) => Math.abs(l.line.start.y - 500_000) < 1e-5 && Math.abs(l.line.end.y - 500_000) < 1e-5,
+    );
+    expect(bottomEdge.length).toBeGreaterThan(0);
+    for (const seg of bottomEdge) {
+      expect(seg.depth).toBeCloseTo(8, 3);
+      expect(seg.depthEnd ?? seg.depth).toBeCloseTo(8, 3);
+    }
+  });
+
   it('hides a subdivided sloped rafter (>64 triangles, spatial grid path) behind a roof slab', async () => {
     const slope = 5.5 / 4;
     const roof = slopedSlabMesh(1, 'IfcRoof', 0, 6, 2.8, 7.2, -9.42 + 0.2 * slope, -14.92 - 0.2 * slope, 0.06);

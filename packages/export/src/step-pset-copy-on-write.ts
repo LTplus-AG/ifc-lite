@@ -29,11 +29,32 @@ import type { ExportPass } from './step-export-types.js';
 import { filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
 import {
   type PropertySetContext,
+  entityLineText,
   getPropertyIdsInSet,
   getTypeOwnedHasPropertySetIds,
 } from './step-property-set-readers.js';
 import { isTypeClass } from './type-owned-psets.js';
 import { isOmittedFromPassOutput } from './step-omission-predicates.js';
+import { readLeadingGuid } from './merged-guid.js';
+
+/**
+ * By set name, the source set a regenerated set replaces and the relations the
+ * element reached it through (none for a type object's own set); null when two
+ * distinct source sets share the name, so neither is the one replaced (#12616).
+ */
+export type SourceSetIds = ReadonlyMap<string, { setId: number; relIds: number[] } | null>;
+
+/** The `StepExportOptions` part {@link keptSourceGlobalIds} reads. */
+export interface KeptSetGlobalIdOptions {
+  /**
+   * Give every regenerated set and relation a new GlobalId, as before #12616.
+   * Set it when the output is merged with other models before it is saved
+   * (`bakeMutatedModels` does): the merge unifies records by GlobalId without
+   * comparing content (#12648), so a kept GlobalId would unify the edited set
+   * onto another model's copy and lose the edit.
+   */
+  freshEditedSetGlobalIds?: boolean;
+}
 
 /** What `settle` reads to tell whether anything else still names a set. */
 export interface RelationIndex {
@@ -156,6 +177,38 @@ export function unmodifiedSourceMembers(
     members.set(name, memberId);
   }
   return members;
+}
+
+/**
+ * The GlobalId a regenerated set, or the relation written for it, keeps from
+ * the source record it replaces (#12616), so a tool tracking the set by
+ * GlobalId still finds it. Only a record this export withholds qualifies: a
+ * set or relation still shared with another element is written too, and must
+ * not see its GlobalId twice. A malformed one gives way to the next withheld
+ * candidate. Only once, so when two elements copy one withheld
+ * set, the element edited first keeps it (both writers walk edits in that
+ * order). `claimed` spans the whole export.
+ */
+export function keptSourceGlobalIds(
+  pass: ExportPass,
+  ctx: PropertySetContext,
+  sourceSets: SourceSetIds | undefined,
+  claimed: Set<number>,
+): (setName: string, part: 'set' | 'rel') => string | undefined {
+  return (setName, part) => {
+    const source = sourceSets?.get(setName);
+    const withheld = part === 'set' ? pass.skipPropertySetIds : pass.skipRelationshipIds;
+    const candidates = part === 'set' ? (source ? [source.setId] : []) : source?.relIds ?? [];
+    for (const id of candidates) {
+      if (!withheld.has(id) || claimed.has(id)) continue;
+      const text = entityLineText(ctx, id);
+      const guid = text === null ? null : readLeadingGuid(text);
+      if (guid === null) continue; // a malformed one gives way to the next
+      claimed.add(id);
+      return guid;
+    }
+    return undefined;
+  };
 }
 
 /**

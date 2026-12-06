@@ -24,7 +24,7 @@ const BSDD_API = '/api/bsdd';
 const IFC_DICTIONARY_URI = 'https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3';
 const CACHE_TTL_MS = 10 * 60 * 1000;
 
-const sdkClient = new BsddNamespace({ apiBase: BSDD_API, cacheTtlMs: CACHE_TTL_MS });
+const sdkClient = new BsddNamespace({ apiBase: BSDD_API });
 const classCache = new Map<string, { data: BsddClassInfo; ts: number }>();
 
 function getCached(key: string): BsddClassInfo | null {
@@ -65,6 +65,7 @@ async function resolveFallbackClassUri(ifcType: string): Promise<string | null> 
       ?? classes[0];
     return preferred?.uri ?? null;
   } catch {
+    // swallow-ok: bSDD fallback search is optional; caller handles null
     return null;
   }
 }
@@ -106,6 +107,7 @@ export async function fetchClassInfo(ifcType: string): Promise<BsddClassInfo | n
     try {
       raw = await fetchJson<Record<string, unknown>>(classUrl(uri));
     } catch {
+      // swallow-ok: direct class lookup may 404; fall back to search-based URI resolution
       const fallbackUri = await resolveFallbackClassUri(ifcType);
       if (!fallbackUri || fallbackUri === uri) throw new Error('bSDD class lookup failed');
       uri = fallbackUri;
@@ -140,6 +142,7 @@ export async function fetchClassInfo(ifcType: string): Promise<BsddClassInfo | n
     classCache.set(uri, { data: info, ts: Date.now() });
     return info;
   } catch {
+    // swallow-ok: bSDD is an optional online lookup; degrade silently when unreachable
     return null;
   }
 }
@@ -149,6 +152,7 @@ export async function searchRelatedClasses(ifcType: string): Promise<BsddSearchR
   try {
     return await sdkClient.searchRelatedClasses(ifcType);
   } catch {
+    // swallow-ok: bSDD search is an optional online lookup; return empty results offline
     return [];
   }
 }

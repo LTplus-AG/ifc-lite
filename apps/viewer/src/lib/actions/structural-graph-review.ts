@@ -6,7 +6,7 @@ import type { ViewerState } from '@/store';
 import { readStructuralSnapshot, type StructuralNativeRecord, type StructuralSnapshot } from './structural-graph-evidence';
 import { parseStructuralProposal, type StructuralProposal } from './structural-graph-proposal';
 import { writeStructuralOperations, type StructuralWriteRow } from './structural-graph-native';
-import { graphReviewDigest, prepareReviewedGraph, type GraphDelta, type GraphReview } from './graph-review-shared';
+import { prepareReviewedGraph, type GraphDelta, type GraphReview } from './graph-review-shared';
 
 export type StructuralDelta = GraphDelta<StructuralNativeRecord>;
 export type StructuralReview = GraphReview<StructuralProposal, StructuralSnapshot, StructuralWriteRow, StructuralNativeRecord>;
@@ -19,8 +19,4 @@ export function prepareStructuralReview(store: StoreApi<ViewerState>, input: Str
     readSnapshot: readStructuralSnapshot,
     writeOperations: writeStructuralOperations,
   });
-}
-
-export function structuralReviewDigest(review: StructuralReview): string {
-  return graphReviewDigest(review);
 }

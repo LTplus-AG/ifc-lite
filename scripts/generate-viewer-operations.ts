@@ -38,7 +38,17 @@ function formatKey(key: string): string {
 
 function isPrimitiveSchema(value: JsonObject): boolean {
   const keys = Object.keys(value);
-  return keys.length === 1 && keys[0] === 'type' && typeof value.type === 'string' && value.type in primitiveHelpers;
+  return keys.length === 1 && keys[0] === 'type' && typeof value.type === 'string' && Object.hasOwn(primitiveHelpers, value.type);
+}
+
+function isObjSchema(value: JsonObject): boolean {
+  const keys = Object.keys(value);
+  return (
+    keys.length === 4 &&
+    keys[0] === 'type' && keys[1] === 'properties' && keys[2] === 'required' && keys[3] === 'additionalProperties' &&
+    value.type === 'object' && value.properties !== null && typeof value.properties === 'object' &&
+    !Array.isArray(value.properties) && Array.isArray(value.required) && typeof value.additionalProperties === 'boolean'
+  );
 }
 
 function arraysEqual(value: JsonValue, expected: readonly string[]): boolean {
@@ -59,6 +69,11 @@ function countSchemaObjects(value: JsonValue, objects: Map<string, { value: Json
     return;
   }
   objects.set(key, { value, count: 1 });
+  if (isObjSchema(value)) {
+    // obj(...) inlines its properties map directly, so only count the property schemas.
+    for (const child of Object.values(value.properties as JsonObject)) countSchemaObjects(child, objects);
+    return;
+  }
   for (const child of Object.values(value)) countSchemaObjects(child, objects);
 }
 
@@ -86,15 +101,10 @@ function renderSchema(value: JsonValue, factories: ReadonlyMap<string, string>, 
   if (keys.length === 2 && keys[0] === 'type' && keys[1] === 'items' && value.type === 'array') {
     return `arr(${renderSchema(value.items, factories, indent)})`;
   }
-  if (
-    keys.length === 4 &&
-    keys[0] === 'type' && keys[1] === 'properties' && keys[2] === 'required' && keys[3] === 'additionalProperties' &&
-    value.type === 'object' && value.properties !== null && typeof value.properties === 'object' &&
-    !Array.isArray(value.properties) && Array.isArray(value.required) && typeof value.additionalProperties === 'boolean'
-  ) {
+  if (isObjSchema(value)) {
     const props = value.properties as JsonObject;
     const propKeys = Object.keys(props);
-    if (propKeys.length === 0 && value.required.length === 0 && value.additionalProperties === false) return 'obj({})';
+    if (propKeys.length === 0 && (value.required as string[]).length === 0 && value.additionalProperties === false) return 'obj({})';
     const entries = propKeys.map(key => `${formatKey(key)}: ${renderSchema(props[key], factories, nextIndent)}`);
     const singleProps = `{ ${entries.join(', ')} }`;
     const propsExpr = singleProps.length <= 90 && !singleProps.includes('\n')

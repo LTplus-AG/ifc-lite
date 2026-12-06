@@ -91,7 +91,7 @@ export const pointSchema: JSONSchemaType<[number, number, number]> = {
 export const referenceSchema: JSONSchemaType<{ express_ids: number[] }> = {
   type: 'object', properties: { express_ids: { type: 'array', items: { type: 'integer', minimum: 1 }, maxItems: 1000 } }, required: ['express_ids'], additionalProperties: false,
 };
-export const nativeJsonSchema = {
+const nativeJsonSchema = {
   type: 'object', properties: { native_json: { type: 'string' } }, required: ['native_json'], additionalProperties: false,
 };
 export const nativeJsonOut = (value: unknown) => ({ native_json: JSON.stringify(value ?? null) });

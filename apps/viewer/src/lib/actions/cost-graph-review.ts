@@ -6,7 +6,7 @@ import type { ViewerState } from '@/store';
 import { readCostSnapshot, type CostNativeRecord, type CostSnapshot } from './cost-graph-evidence';
 import { parseCostProposal, type CostProposal } from './cost-graph-proposal';
 import { writeCostOperations, type CostWriteRow } from './cost-graph-native';
-import { graphReviewDigest, prepareReviewedGraph, type GraphDelta, type GraphReview } from './graph-review-shared';
+import { prepareReviewedGraph, type GraphDelta, type GraphReview } from './graph-review-shared';
 
 export type CostDelta = GraphDelta<CostNativeRecord>;
 export type CostReview = Omit<GraphReview<CostProposal, CostSnapshot, CostWriteRow, CostNativeRecord>, 'sourcesCurrent'>;
@@ -19,8 +19,4 @@ export function prepareCostReview(store: StoreApi<ViewerState>, input: CostPropo
     readSnapshot: readCostSnapshot,
     writeOperations: writeCostOperations,
   });
-}
-
-export function costReviewDigest(review: CostReview): string {
-  return graphReviewDigest(review);
 }

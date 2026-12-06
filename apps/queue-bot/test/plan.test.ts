@@ -163,7 +163,10 @@ describe('plan scenarios across ticks', () => {
   });
 
   describe('C-8 batching', () => {
-    const size3 = policy((p) => (p.batching.maxSize = 3));
+    const size3 = policy((p) => {
+      p.batching.maxSize = 3;
+      p.batching.parallel = 3;
+    });
     const switches = { queueEnabled: true, grokKill: 'on' as const };
     const ps = [pr(1), pr(2), pr(3)];
     const queued = () =>

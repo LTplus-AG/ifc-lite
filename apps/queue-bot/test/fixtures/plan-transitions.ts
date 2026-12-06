@@ -113,7 +113,10 @@ const workflowPr = (over: Parameters<typeof pr>[1] = {}) =>
   pr(1, { changesFiles: ['.github/workflows/test.yml', 'packages/x/src/index.ts'], ...over });
 
 const p4 = pr(4);
-const size3 = policy((p) => (p.batching.maxSize = 3));
+const size3 = policy((p) => {
+  p.batching.maxSize = 3;
+  p.batching.parallel = 3;
+});
 const singletonP1 = pr(1, { changesFiles: ['tests/perf-ratchets/ceilings.json'] });
 const singletonP2 = pr(2, { changesFiles: ['tests/perf-ratchets/ceilings.json'] });
 const trainP1 = pr(1, { headRef: 'changeset-release/main' });
@@ -1686,9 +1689,21 @@ export const PLAN_FIXTURES: PlanFixture[] = [
     excludes: ['deleteRef', 'alert'],
   },
   {
-    name: 'a green batch past the timeout with nothing merged yet is still rebuilt (no half-landing)',
+    name: 'a green batch past the timeout with nothing holding it still starts landing',
     world: () => world({ prs: [p1, p2, p3], policy: size3, runs: [greenRun(sha('tip-b-0001'))], memory: batchOfThree((m) => (m.batches[0].testingSince = T0 - 91 * 60_000)) }),
-    includes: [{ kind: 'deleteRef', name: 'queue/main/b-0001' }, { kind: 'alert', severity: 'info', text: expect.stringContaining('timed out') }],
+    includes: [{ kind: 'mergeEntry', pr: 1, expectTree: 'tree-b-0001-1' }],
+    excludes: ['deleteRef', 'alert'],
+  },
+  {
+    name: 'a green batch held past grace with nothing merged yet is still rebuilt (no half-landing)',
+    world: () =>
+      world({
+        prs: [p1, pr(2, { checksIncomplete: true }), p3],
+        policy: size3,
+        runs: [greenRun(sha('tip-b-0001'))],
+        memory: batchOfThree((m) => (m.batches[0].testingSince = T0 - 106 * 60_000)),
+      }),
+    includes: [{ kind: 'deleteRef', name: 'queue/main/b-0001' }, { kind: 'alert', severity: 'info', text: expect.stringContaining('grace') }],
     excludes: ['mergeEntry'],
   },
 ];

@@ -409,6 +409,39 @@ describe('fail fast: never early', () => {
     expect(kinds(tick5.actions)).toContain('requestDecision');
     expect(tick5.memory.batches[0].failures?.['100#1']).toMatchObject({ action: 'decide', decisionId: 'd-0003' });
   });
+
+  it('bisects a multi-PR bottom batch on an early pr decision without ejecting anyone and cancels running CI', () => {
+    const p2 = pr(2);
+    const multiBatch = {
+      ...b1,
+      entries: [
+        { pr: p1.number, headSha: p1.headSha, tree: 'tree-1', merged: false },
+        { pr: p2.number, headSha: p2.headSha, tree: 'tree-12', merged: false },
+      ],
+      tipTree: 'tree-12',
+    };
+    const multiMem = testing((m) => {
+      admitted(m, p2);
+      m.batches = [multiBatch];
+    });
+    const first = step(world({ prs: [p1, p2], runs: [running([realJob])], memory: multiMem }));
+    expect(kinds(first.actions)).toContain('requestDecision');
+    const nextMem = structuredClone(first.memory);
+    nextMem.decisions[0].answer = 'pr';
+    const second = step(world({ now: T0 + 60_000, prs: [p1, p2], runs: [running([realJob])], memory: nextMem }));
+    expect(kinds(second.actions)).toEqual(expect.arrayContaining(['deleteRef', 'cancelRuns', 'buildBatch']));
+    expect(kinds(second.actions)).not.toContain('eject');
+    expect(second.memory.entries['1'].group).toBe('b-0001/0');
+    expect(second.memory.entries['2'].group).toBe('b-0001/1');
+    expect(second.actions.find((a) => a.kind === 'buildBatch')).toMatchObject({ prs: [1] });
+    expect(second.actions).toContainEqual(
+      expect.objectContaining({
+        kind: 'alert',
+        severity: 'info',
+        text: expect.stringContaining('failed before the run finished'),
+      }),
+    );
+  });
 });
 
 describe('jobNameMatches', () => {

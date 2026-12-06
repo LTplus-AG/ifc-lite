@@ -11,27 +11,28 @@
 //! hashes of the exact f32 position/normal bits and the u32 indices, and the
 //! failure flags (`BoolFailure` reasons, `budget::tripped()`).
 
+use ifc_lite_core::hash::Fnv1a64;
 use ifc_lite_core::{build_entity_index, EntityDecoder};
 use ifc_lite_geometry::kernel::{budget, mesh_bridge};
 use ifc_lite_geometry::{
     extrude_profile, ClippingProcessor, GeometryRouter, GroupCut, Matrix4, Mesh, Plane, Point2,
     Point3, Profile2D, Vector3,
 };
-use std::fmt::Write as _;
+use std::fmt::{Display, Write as _};
 
+/// Every target asserts this one pin; a wasm32 line that differs fails.
 const EXPECTED: &str = include_str!("../wasm32_op_parity.expected");
 
-/// Cases whose wasm32 line is allowed to differ from the native pin, with
-/// the wasm32 line it must equal instead. Empty when every op is
-/// bit-identical.
-const WASM32_DIFFERS: &[(&str, &str)] = &[];
+/// The near-coplanar pair at an unbounded cap (proves it escalates) and at a
+/// cap of 1 (trips on the first escalation).
+const BUDGET_CASES: [(&str, Option<u64>); 2] = [("near_coplanar_unbounded", None), ("near_coplanar_cap1", Some(1))];
 
-fn fnv1a(bytes: impl IntoIterator<Item = u8>) -> u64 {
-    bytes.into_iter().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
-}
-
-fn f32_bits(v: &[f32]) -> impl Iterator<Item = u8> + '_ {
-    v.iter().flat_map(|x| x.to_bits().to_le_bytes())
+fn hash<const N: usize>(words: impl Iterator<Item = [u8; N]>) -> u64 {
+    let mut h = Fnv1a64::new();
+    words.for_each(|w| {
+        h.write(&w);
+    });
+    h.finish()
 }
 
 fn mesh_fields(m: &Mesh) -> String {
@@ -39,10 +40,14 @@ fn mesh_fields(m: &Mesh) -> String {
         "v={} t={} pos={:016x} nrm={:016x} idx={:016x}",
         m.vertex_count(),
         m.triangle_count(),
-        fnv1a(f32_bits(&m.positions)),
-        fnv1a(f32_bits(&m.normals)),
-        fnv1a(m.indices.iter().flat_map(|i| i.to_le_bytes())),
+        hash(m.positions.iter().map(|x| x.to_bits().to_le_bytes())),
+        hash(m.normals.iter().map(|x| x.to_bits().to_le_bytes())),
+        hash(m.indices.iter().map(|i| i.to_le_bytes())),
     )
+}
+
+fn outcome<E: Display>(r: Result<Mesh, E>) -> String {
+    r.map_or_else(|e| format!("Err({e})"), |m| format!("Ok {}", mesh_fields(&m)))
 }
 
 /// Axis-aligned box `[o, o + size]`, 12 outward-wound triangles.
@@ -78,14 +83,15 @@ fn rotated(m: &Mesh, t: [f64; 3]) -> Mesh {
 
 /// Overlapping unit boxes whose seams drift a few µm off the snap grid, so
 /// faces are near-coplanar and the exact predicates escalate past the
-/// interval filter (the #1109 budget fixture from `bool_failure_test.rs`).
-fn near_coplanar_boxes() -> Mesh {
-    let mut m = Mesh::new();
+/// interval filter (the #1109 budget fixture from `bool_failure_test.rs`),
+/// and the unit box the budget cases subtract from or union with it.
+fn near_coplanar_pair() -> (Mesh, Mesh) {
+    let mut host = Mesh::new();
     for i in 0..24 {
         let off = f64::from(i) * 0.5 + f64::from(i) * 1.0e-5;
-        m.merge(&cuboid([off, off * 0.5, 0.0], [1.0; 3]));
+        host.merge(&cuboid([off, off * 0.5, 0.0], [1.0; 3]));
     }
-    m
+    (host, cuboid([2.0, 1.0, 0.0], [1.0; 3]))
 }
 
 fn pts(xy: &[[f64; 2]]) -> Vec<Point2<f64>> {
@@ -98,11 +104,12 @@ fn failures(p: &ClippingProcessor) -> String {
 }
 
 fn group_cut(cut: &GroupCut) -> String {
-    match cut {
-        GroupCut::Cut(m) => format!("Cut {}", mesh_fields(m)),
-        GroupCut::Retessellated(m) => format!("Retessellated {}", mesh_fields(m)),
-        GroupCut::Rejected(r) => format!("Rejected({r:?})"),
-    }
+    let (tag, m) = match cut {
+        GroupCut::Cut(m) => ("Cut", m),
+        GroupCut::Retessellated(m) => ("Retessellated", m),
+        GroupCut::Rejected(r) => return format!("Rejected({r:?})"),
+    };
+    format!("{tag} {}", mesh_fields(m))
 }
 
 /// Run `f` with the per-boolean escalation cap set to `cap`, then restore.
@@ -114,7 +121,7 @@ fn with_cap<T>(cap: Option<u64>, f: impl FnOnce() -> T) -> T {
     out
 }
 
-fn extrude_cases(out: &mut Vec<(String, String)>) {
+fn extrude_cases(out: &mut String) {
     let rect = Profile2D::new(pts(&[[0.0, 0.0], [2.0, 0.0], [2.0, 1.0], [0.0, 1.0]]));
     let mut holed = Profile2D::new(pts(&[[0.0, 0.0], [3.0, 0.0], [3.0, 1.0], [1.0, 1.0], [1.0, 2.5], [0.0, 2.5]]));
     holed.add_hole(pts(&[[0.25, 0.25], [0.25, 0.75], [0.75, 0.75], [0.75, 0.25]]));
@@ -144,109 +151,95 @@ fn extrude_cases(out: &mut Vec<(String, String)>) {
         ("collinear_degenerate", &collinear, 1.0, None),
     ];
     for (name, profile, depth, transform) in cases {
-        let line = match extrude_profile(profile, depth, transform) {
-            Ok(m) => format!("Ok {}", mesh_fields(&m)),
-            Err(e) => format!("Err({e})"),
-        };
-        out.push((format!("extrude_profile/{name}"), line));
+        writeln!(out, "extrude_profile/{name} {}", outcome(extrude_profile(profile, depth, transform))).unwrap();
     }
 }
 
-fn subtract_cases(out: &mut Vec<(String, String)>) {
+fn subtract_cases(out: &mut String) {
     let host = cuboid([0.0; 3], [1.0; 3]);
     let cases = [
-        ("overlap_box", host.clone(), cuboid([0.25, 0.25, 0.25], [1.0; 3])),
-        ("through_slot", host.clone(), cuboid([0.4, -0.5, 0.2], [0.2, 2.0, 0.6])),
-        ("rotated_cutter", host.clone(), rotated(&cuboid([-0.2, -0.2, -0.5], [0.4, 0.4, 2.0]), [0.5, 0.5, 0.0])),
-        ("disjoint", host.clone(), cuboid([10.0; 3], [1.0; 3])),
-        ("empty_operand", host.clone(), Mesh::new()),
+        ("overlap_box", cuboid([0.25, 0.25, 0.25], [1.0; 3])),
+        ("through_slot", cuboid([0.4, -0.5, 0.2], [0.2, 2.0, 0.6])),
+        ("rotated_cutter", rotated(&cuboid([-0.2, -0.2, -0.5], [0.4, 0.4, 2.0]), [0.5, 0.5, 0.0])),
+        ("disjoint", cuboid([10.0; 3], [1.0; 3])),
+        ("empty_operand", Mesh::new()),
     ];
-    for (name, base, operand) in cases {
+    for (name, operand) in cases {
         let p = ClippingProcessor::new();
-        let cut = p.subtract_operand(&base, &operand);
-        out.push((format!("subtract_operand/{name}"), format!("{} {}", group_cut(&cut), failures(&p))));
+        let cut = p.subtract_operand(&host, &operand);
+        writeln!(out, "subtract_operand/{name} {} {}", group_cut(&cut), failures(&p)).unwrap();
     }
-    let (host, cutter) = (near_coplanar_boxes(), cuboid([2.0, 1.0, 0.0], [1.0; 3]));
-    for (name, cap) in [("near_coplanar_unbounded", None), ("near_coplanar_cap1", Some(1))] {
+    let (host, cutter) = near_coplanar_pair();
+    for (name, cap) in BUDGET_CASES {
         let p = ClippingProcessor::new();
         let cut = with_cap(cap, || p.subtract_operand(&host, &cutter));
-        out.push((
-            format!("subtract_operand/{name}"),
-            format!("{} {} tripped={}", group_cut(&cut), failures(&p), budget::tripped()),
-        ));
+        writeln!(out, "subtract_operand/{name} {} {} tripped={}", group_cut(&cut), failures(&p), budget::tripped())
+            .unwrap();
     }
 }
 
-fn clip_cases(out: &mut Vec<(String, String)>) {
-    let host = cuboid([0.0; 3], [1.0; 3]);
-    let planes = [
-        ("z_half", Plane::new(Point3::new(0.0, 0.0, 0.5), Vector3::new(0.0, 0.0, 1.0))),
-        ("oblique_111", Plane::new(Point3::new(0.5, 0.5, 0.5), Vector3::new(1.0, 1.0, 1.0))),
-        ("on_face", Plane::new(Point3::new(0.0, 0.0, 1.0), Vector3::new(0.0, 0.0, -1.0))),
-        ("all_behind", Plane::new(Point3::new(0.0, 0.0, 5.0), Vector3::new(0.0, 0.0, 1.0))),
+fn clip_cases(out: &mut String) {
+    let unit = cuboid([0.0; 3], [1.0; 3]);
+    let far = cuboid([5000.0, -3000.0, 0.0], [1.0; 3]);
+    let cases = [
+        ("z_half", &unit, Plane::new(Point3::new(0.0, 0.0, 0.5), Vector3::new(0.0, 0.0, 1.0))),
+        ("oblique_111", &unit, Plane::new(Point3::new(0.5, 0.5, 0.5), Vector3::new(1.0, 1.0, 1.0))),
+        ("on_face", &unit, Plane::new(Point3::new(0.0, 0.0, 1.0), Vector3::new(0.0, 0.0, -1.0))),
+        ("all_behind", &unit, Plane::new(Point3::new(0.0, 0.0, 5.0), Vector3::new(0.0, 0.0, 1.0))),
+        ("far_from_origin", &far, Plane::new(Point3::new(5000.5, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0))),
     ];
     let p = ClippingProcessor::new();
-    for (name, plane) in planes {
-        let line = match p.clip_mesh(&host, &plane) {
-            Ok(m) => format!("Ok {}", mesh_fields(&m)),
-            Err(e) => format!("Err({e})"),
-        };
-        out.push((format!("clip_mesh/{name}"), line));
+    for (name, mesh, plane) in cases {
+        writeln!(out, "clip_mesh/{name} {}", outcome(p.clip_mesh(mesh, &plane))).unwrap();
     }
-    let big = cuboid([5000.0, -3000.0, 0.0], [1.0; 3]);
-    let plane = Plane::new(Point3::new(5000.5, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0));
-    let line = p.clip_mesh(&big, &plane).map_or_else(|e| format!("Err({e})"), |m| format!("Ok {}", mesh_fields(&m)));
-    out.push(("clip_mesh/far_from_origin".into(), line));
 }
 
-fn union_cases(out: &mut Vec<(String, String)>) {
+fn union_cases(out: &mut String) {
     let a = cuboid([0.0; 3], [1.0; 3]);
     let pairs = [
-        ("overlap", a.clone(), cuboid([0.5, 0.5, 0.5], [1.0; 3])),
-        ("rotated", a.clone(), rotated(&cuboid([-0.5, -0.5, 0.25], [1.0, 1.0, 0.5]), [1.0, 1.0, 0.0])),
-        ("face_touching", a.clone(), cuboid([1.0, 0.0, 0.0], [1.0; 3])),
-        ("disjoint", a.clone(), cuboid([10.0; 3], [1.0; 3])),
-        ("empty_operand", a.clone(), Mesh::new()),
+        ("overlap", cuboid([0.5, 0.5, 0.5], [1.0; 3])),
+        ("rotated", rotated(&cuboid([-0.5, -0.5, 0.25], [1.0, 1.0, 0.5]), [1.0, 1.0, 0.0])),
+        ("face_touching", cuboid([1.0, 0.0, 0.0], [1.0; 3])),
+        ("disjoint", cuboid([10.0; 3], [1.0; 3])),
+        ("empty_operand", Mesh::new()),
     ];
-    let (host, cutter) = (near_coplanar_boxes(), cuboid([2.0, 1.0, 0.0], [1.0; 3]));
-    let budget_pairs = [("near_coplanar_unbounded", None), ("near_coplanar_cap1", Some(1))];
+    let (host, cutter) = near_coplanar_pair();
 
-    for (name, x, y) in &pairs {
-        let m = mesh_bridge::union(x, y);
-        out.push((format!("kernel_union/{name}"), format!("{} tripped={}", mesh_fields(&m), budget::tripped())));
+    for (name, b) in &pairs {
+        let m = mesh_bridge::union(&a, b);
+        writeln!(out, "kernel_union/{name} {} tripped={}", mesh_fields(&m), budget::tripped()).unwrap();
     }
-    for (name, cap) in budget_pairs {
-        let (m, escalations, tripped) = with_cap(cap, || {
-            let m = mesh_bridge::union(&host, &cutter);
-            (m, budget::count(), budget::tripped())
-        });
-        out.push((
-            format!("kernel_union/{name}"),
-            format!("{} tripped={tripped} escalations_gt0={}", mesh_fields(&m), escalations > 0),
-        ));
+    for (name, cap) in BUDGET_CASES {
+        let (m, escalations, tripped) =
+            with_cap(cap, || (mesh_bridge::union(&host, &cutter), budget::count(), budget::tripped()));
+        writeln!(out, "kernel_union/{name} {} tripped={tripped} escalations_gt0={}", mesh_fields(&m), escalations > 0)
+            .unwrap();
     }
 
-    for (name, x, y) in &pairs {
+    for (name, b) in &pairs {
         let p = ClippingProcessor::new();
-        let line = p.union_mesh(x, y).map_or_else(|e| format!("Err({e})"), |m| format!("Ok {}", mesh_fields(&m)));
-        out.push((format!("union_mesh/{name}"), format!("{line} {}", failures(&p))));
+        writeln!(out, "union_mesh/{name} {} {}", outcome(p.union_mesh(&a, b)), failures(&p)).unwrap();
     }
     let mut merged = host.clone();
     merged.merge(&cutter);
-    for (name, cap) in budget_pairs {
+    let merged = mesh_fields(&merged);
+    for (name, cap) in BUDGET_CASES {
         let p = ClippingProcessor::new();
-        let r = with_cap(cap, || p.union_mesh(&host, &cutter));
-        let line = r.map_or_else(
+        let line = with_cap(cap, || p.union_mesh(&host, &cutter)).map_or_else(
             |e| format!("Err({e})"),
-            |m| format!("Ok {} equals_plain_merge={}", mesh_fields(&m), mesh_fields(&m) == mesh_fields(&merged)),
+            |m| {
+                let fields = mesh_fields(&m);
+                let equal = fields == merged;
+                format!("Ok {fields} equals_plain_merge={equal}")
+            },
         );
-        out.push((format!("union_mesh/{name}"), format!("{line} {}", failures(&p))));
+        writeln!(out, "union_mesh/{name} {line} {}", failures(&p)).unwrap();
     }
 }
 
 /// `IfcRevolvedAreaSolid` through the production processor, file units in
 /// metres and radians (no unit assignment), so no unit scaling is involved.
-fn revolve_cases(out: &mut Vec<(String, String)>) {
+fn revolve_cases(out: &mut String) {
     let solids = [
         ("rect_quarter", "IFCRECTANGLEPROFILEDEF(.AREA.,'r',#3,0.2,0.4)", "1.5707963267948966"),
         ("rect_full", "IFCRECTANGLEPROFILEDEF(.AREA.,'r',#3,0.2,0.4)", "6.283185307179586"),
@@ -263,40 +256,23 @@ fn revolve_cases(out: &mut Vec<(String, String)>) {
         );
         let mut decoder = EntityDecoder::with_index(&ifc, build_entity_index(&ifc));
         let entity = decoder.decode_by_id(10).expect("decode IfcRevolvedAreaSolid");
-        let line = GeometryRouter::new()
-            .process_representation_item(&entity, &mut decoder)
-            .map_or_else(|e| format!("Err({e})"), |m| format!("Ok {}", mesh_fields(&m)));
-        out.push((format!("revolve/{name}"), line));
+        let mesh = GeometryRouter::new().process_representation_item(&entity, &mut decoder);
+        writeln!(out, "revolve/{name} {}", outcome(mesh)).unwrap();
     }
 }
 
-/// Run every case and assert the lines equal the pin for this target.
+/// Run every case and assert the lines equal the pin.
 ///
 /// Run on one thread: the budget cases change the process-global cap.
 pub fn assert_matches_pin() {
-    let mut lines = Vec::new();
-    extrude_cases(&mut lines);
-    subtract_cases(&mut lines);
-    clip_cases(&mut lines);
-    union_cases(&mut lines);
-    revolve_cases(&mut lines);
-
     let mut actual = String::new();
-    for (case, line) in &lines {
-        writeln!(actual, "{case} {line}").unwrap();
-    }
-    let wasm32 = cfg!(target_arch = "wasm32");
-    let mut expected = String::new();
-    for row in EXPECTED.lines() {
-        let case = row.split(' ').next().unwrap_or_default();
-        let row = match WASM32_DIFFERS.iter().find(|(c, _)| *c == case) {
-            Some((_, wasm_row)) if wasm32 => *wasm_row,
-            _ => row,
-        };
-        writeln!(expected, "{row}").unwrap();
-    }
+    extrude_cases(&mut actual);
+    subtract_cases(&mut actual);
+    clip_cases(&mut actual);
+    union_cases(&mut actual);
+    revolve_cases(&mut actual);
     assert!(
-        actual == expected,
+        actual == EXPECTED,
         "geometry op output moved on {}; re-pin only an intended change and \
          re-run the wasm32 legs (docs/architecture/wasm32-op-parity.md). \
          Actual lines:\n{actual}",

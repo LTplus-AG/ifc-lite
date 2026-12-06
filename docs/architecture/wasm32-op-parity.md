@@ -12,9 +12,8 @@ degraded-boolean policy (W1.19) is decided in that repository.
 vertex and triangle counts, FNV-1a hashes of the exact `f32` bits of positions
 and normals and of the `u32` indices, and the failure flags
 (`ClippingProcessor::take_failures()` reasons, `kernel::budget::tripped()`).
-Every target asserts the same pinned file, `tests/wasm32_op_parity.expected`.
-A wasm32 line may differ from native only if `WASM32_DIFFERS` in `cases.rs`
-lists it; that list is empty.
+Every target asserts the same pinned file, `tests/wasm32_op_parity.expected`,
+so any wasm32 line that differs from native fails.
 
 Inputs are built without trig except where a case says so: boxes, rotations by
 the exact 0.6/0.8 cosine/sine pair, and literal profile points.
@@ -33,9 +32,10 @@ The budget cases set the per-boolean escalation cap through
 | wasm32-wasip1 | `CARGO_TARGET_WASM32_WASIP1_RUNNER=wasmtime cargo test -p ifc-lite-geometry --target wasm32-wasip1 --test wasm32_op_parity` |
 | wasm32-unknown-unknown | `wasm-pack test --node rust/wasm-bindings --test wasm32_op_parity` |
 
-The wasm32-unknown-unknown leg is the shipping browser target. It reuses the
-case module by path and runs weekly in `.github/workflows/determinism.yml`
-beside `mesh_determinism`.
+The native leg runs in CI's `cargo test --workspace`. The
+wasm32-unknown-unknown leg is the shipping browser target; it reuses the case
+module by path and runs weekly in `.github/workflows/determinism.yml` beside
+`mesh_determinism`. The wasm32-wasip1 leg is a local check only.
 
 ## Where it was run
 
@@ -137,5 +137,6 @@ the mesh-determinism trig gap; that gap remains documented for its own fixture.
 
 An intended geometry change that moves a line re-pins
 `tests/wasm32_op_parity.expected` from the native run's printed lines, then
-re-runs both wasm32 legs. If a wasm32 leg differs by design, add that case's
-wasm32 line to `WASM32_DIFFERS` and say why in this document.
+re-runs both wasm32 legs. If a wasm32 leg differs by design, split the pin
+into a native and a wasm32 file, as `mesh_determinism` does, and say why in
+this document.

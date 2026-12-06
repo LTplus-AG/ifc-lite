@@ -10,7 +10,6 @@
 import type { ScheduleExtraction, ScheduleTaskInfo, WorkScheduleInfo } from '@ifc-lite/parser';
 import { deterministicGlobalId, serializeScheduleToStep } from '@ifc-lite/parser';
 import type { GanttTimeScale } from '@/store';
-import { taskStartEpoch, taskFinishEpoch } from '@/store';
 
 export interface FlattenedTask {
   task: ScheduleTaskInfo;

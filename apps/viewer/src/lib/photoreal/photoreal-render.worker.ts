@@ -83,7 +83,6 @@ async function initialize(canvas: OffscreenCanvas): Promise<void> {
       imageReady = true;
       if (loop) postStatus(loop.status);
     }
-    if (shown) previewScale.displayed(performance.now());
     if (shown && loop && render === loop.preview && navigation?.active) {
       const scale = previewScale.presented(performance.now());
       if (scale !== undefined) loop.preview.resolutionScale = scale;
@@ -109,6 +108,7 @@ async function initialize(canvas: OffscreenCanvas): Promise<void> {
 
 function run(view: PhotorealWorkerView): void {
   if (!engine || !loop || !scene || !engine.scene) return;
+  previewScale.setFramePeriod(view.framePeriodMs);
   if (view.revision === revision) {
     if (finishedRevision === revision) {
       // A pause can finish its last in-flight work without emitting a fresh

@@ -16,6 +16,7 @@ import { PHOTOREAL_DEFAULT_SUN, PhotorealLightingSun } from './photoreal-sun.js'
 import type { PhotorealWorkerUpdate } from './photoreal-worker-protocol.js';
 import { DEFAULT_PHOTOREAL_SETTINGS, photorealSettingsCost, type PhotorealSettings } from './photoreal-settings.js';
 import type { PhotorealHdri } from './photoreal-settings-store.js';
+import { PhotorealFramePeriod } from './photoreal-preview-scale.js';
 
 type Vec3 = [number, number, number];
 
@@ -51,6 +52,7 @@ export class PhotorealSession {
   private readonly content = new PhotorealContentWatch();
   private invalidated = false;
   private rebuilding = false;
+  private readonly framePeriod = new PhotorealFramePeriod();
   private rebuildTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly abort = new AbortController();
   private geometryEvents = 0; // scene geometry events seen; part of the content key
@@ -242,8 +244,10 @@ export class PhotorealSession {
   }
 
   private watchCamera(): void {
-    const tick = () => {
+    this.framePeriod.pause();
+    const tick = (now: number) => {
       if (this.disposed || !this.worker || this.checkInvalidated()) return;
+      this.framePeriod.frame(now);
       const camera = readViewerCamera(this.options.renderer);
       if (camera.key !== this.lastCameraKey) this.lastCameraKey = camera.key;
       // Every camera change goes to the worker at once: its preview follows
@@ -292,7 +296,7 @@ export class PhotorealSession {
     this.running = true;
     worker.run({
       revision: this.traceRevision, epoch: this.traceEpoch, camera, sun: this.lightingSun.direction, settings: this.settings,
-      width: this.width, height: this.height,
+      width: this.width, height: this.height, framePeriodMs: this.framePeriod.ms,
     });
     this.emit();
   }

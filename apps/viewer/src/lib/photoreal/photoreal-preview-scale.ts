@@ -13,11 +13,11 @@
  * even on a GPU with headroom to spare.
  *
  * This controller only judges presented previews while the camera moves,
- * against the display's frame period: the shortest gap between any two
- * images shown, final renders included (never shorter than a 60 Hz frame: a
- * faster display does not need a faster preview). Measuring the period from
- * previews alone would take a preview that is uniformly too slow for the
- * display's pace and never step down. Every
+ * against the display's frame period, which the main thread measures from
+ * its own animation frames (PhotorealFramePeriod): GPU work in the worker
+ * cannot stretch it, so a preview that is uniformly too slow never passes
+ * for the display's pace. The period is never taken as shorter than a 60 Hz
+ * frame: a faster display does not need a faster preview. Every
  * `window` previews it compares the gaps with that period: when a quarter
  * of them miss the frame rate it steps down a notch (far slower drops in
  * proportion); when nine in ten keep it, twice in a row, it steps up a
@@ -46,9 +46,8 @@ const VERY_SLOW = 3;
 export class PhotorealPreviewScale {
   private scaleValue: number;
   private ceiling = Infinity;
-  private period = Infinity;
+  private period = SIXTY_HZ_MS;
   private last: number | undefined;
-  private lastShown: number | undefined;
   private gaps: number[] = [];
   private smoothWindows = 0;
   /** Skip the window after a change: rebuilding the preview target costs frames. */
@@ -73,11 +72,9 @@ export class PhotorealPreviewScale {
     this.settling = true;
   }
 
-  /** Any image reached the screen at `now`: measures the display's frame period. */
-  displayed(now: number): void {
-    const last = this.lastShown;
-    this.lastShown = now;
-    if (last !== undefined && now > last) this.period = Math.min(this.period, now - last);
+  /** The display's frame period as the main thread measured it; unknown reads as 60 Hz. */
+  setFramePeriod(ms: number | undefined): void {
+    this.period = ms !== undefined && Number.isFinite(ms) && ms > 0 ? ms : SIXTY_HZ_MS;
   }
 
   /** The viewport changed size: earlier preview measurements no longer apply. */
@@ -134,4 +131,31 @@ export class PhotorealPreviewScale {
     this.settling = true;
     return next;
   }
+}
+
+/**
+ * The display's frame period from consecutive animation frames on the main
+ * thread: the shortest of the last `window` gaps, so a frame the page itself
+ * dropped does not lengthen it. Undefined until a few frames were seen.
+ */
+export class PhotorealFramePeriod {
+  private last: number | undefined;
+  private gaps: number[] = [];
+
+  constructor(private readonly window = 32) {}
+
+  get ms(): number | undefined {
+    return this.gaps.length >= 4 ? Math.min(...this.gaps) : undefined;
+  }
+
+  frame(now: number): void {
+    const last = this.last;
+    this.last = now;
+    if (last === undefined || now <= last) return;
+    this.gaps.push(now - last);
+    if (this.gaps.length > this.window) this.gaps.shift();
+  }
+
+  /** Frames stopped (parked, hidden): the next gap is not a frame period. */
+  pause(): void { this.last = undefined; }
 }

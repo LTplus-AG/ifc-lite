@@ -4,7 +4,7 @@
 
 import { it } from 'node:test';
 import assert from 'node:assert/strict';
-import { PhotorealPreviewScale } from './photoreal-preview-scale.js';
+import { PhotorealFramePeriod, PhotorealPreviewScale } from './photoreal-preview-scale.js';
 
 const FRAME = 1000 / 60;
 
@@ -13,7 +13,6 @@ function present(scale: PhotorealPreviewScale, clock: { now: number }, gap: numb
   const changes: number[] = [];
   for (let i = 0; i < count; i++) {
     clock.now += gap;
-    scale.displayed(clock.now);
     const next = scale.presented(clock.now);
     if (next !== undefined) changes.push(next);
   }
@@ -32,9 +31,8 @@ it('a moving Render preview steps up while it keeps the frame rate, up to its ca
 it('a slow Render preview steps down and does not climb back to a scale that was too slow (#12386)', () => {
   const clock = { now: 0 };
   const scale = new PhotorealPreviewScale({ initial: 0.5, min: 0.35, max: 1, window: 4 });
-  // The final render showed the display's pace before navigation.
-  scale.displayed(clock.now += FRAME);
-  scale.displayed(clock.now += FRAME);
+  // The display runs at 60 Hz (unknown reads the same): every preview
+  // missing every other refresh is too slow, however regular it is.
   present(scale, clock, FRAME * 2, 1);
   assert.deepEqual(present(scale, clock, FRAME * 2, 4), [0.4375], 'uniformly missed frames step down one notch');
   // The window after a change warms up and is skipped.
@@ -51,8 +49,6 @@ it('a slow Render preview steps down and does not climb back to a scale that was
 it('a far too slow Render preview drops in proportion but never below its minimum (#12386)', () => {
   const clock = { now: 0 };
   const scale = new PhotorealPreviewScale({ initial: 1, min: 0.35, max: 1, window: 4 });
-  scale.displayed(clock.now += FRAME);
-  scale.displayed(clock.now += FRAME);
   present(scale, clock, FRAME * 4, 1);
   assert.deepEqual(present(scale, clock, FRAME * 4, 4), [0.5], 'four frames per preview halves the scale');
   present(scale, clock, FRAME * 16, 1 + 4);
@@ -64,8 +60,12 @@ it('a far too slow Render preview drops in proportion but never below its minimu
 it('a display slower than 60 Hz sets the preview pace (#12386)', () => {
   const clock = { now: 0 };
   const scale = new PhotorealPreviewScale({ initial: 0.5, min: 0.35, max: 1, window: 4 });
+  scale.setFramePeriod(FRAME * 2);
   present(scale, clock, FRAME * 2, 1);
   assert.deepEqual(present(scale, clock, FRAME * 2, 4 * 2), [0.5625], 'every frame of a 30 Hz display is kept');
+  scale.setFramePeriod(FRAME / 2);
+  present(scale, clock, FRAME, 1 + 4);
+  assert.equal(scale.scale, 0.5625, 'a 120 Hz display does not ask for more than 60 previews a second');
 });
 
 it('a pause in navigation is not a slow Render preview (#12386)', () => {
@@ -77,4 +77,19 @@ it('a pause in navigation is not a slow Render preview (#12386)', () => {
   // The first window of the next drag warms up after the final render.
   assert.deepEqual(present(scale, clock, FRAME * 3, 1 + 4), []);
   assert.equal(scale.scale, 0.5);
+});
+
+it('the display period comes from main-thread frames, not from previews (#12386)', () => {
+  const period = new PhotorealFramePeriod(8);
+  let now = 0;
+  period.frame(now);
+  for (let i = 0; i < 3; i++) period.frame(now += FRAME);
+  assert.equal(period.ms, undefined, 'too few frames to know');
+  period.frame(now += FRAME * 3);
+  assert.ok(Math.abs(period.ms! - FRAME) < 1e-9, 'a dropped page frame does not lengthen it');
+  period.pause();
+  period.frame(now += 10_000);
+  assert.ok(Math.abs(period.ms! - FRAME) < 1e-9, 'a pause is not a frame');
+  for (let i = 0; i < 8; i++) period.frame(now += FRAME * 2);
+  assert.ok(Math.abs(period.ms! - FRAME * 2) < 1e-9, 'a slower display replaces the old period');
 });

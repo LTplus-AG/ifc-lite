@@ -1,0 +1,185 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+//! #12540: usable door apertures that the fit or the host clearance check
+//! refused. Each model is a 4 m wall (y = 0..0.2) between room A (#A) and
+//! room B (#B), with one door in one opening.
+
+use ifc_lite_processing::door_topology::{analyze_door_topology, DoorStatus};
+
+/// A box as `[x_min, x_max, y_min, y_max, z_min, z_max]`.
+type Cuboid = [f64; 6];
+
+const HOST: Cuboid = [-2.0, 2.0, 0.0, 0.2, 0.0, 3.0];
+const ROOM_A: Cuboid = [-2.0, 2.0, -2.0, 0.0, 0.0, 3.0];
+const ROOM_B: Cuboid = [-2.0, 2.0, 0.2, 2.2, 0.0, 3.0];
+
+struct Step(Vec<String>);
+
+impl Step {
+    fn add(&mut self, record: String) -> usize {
+        self.0.push(record);
+        self.0.len() + 100
+    }
+
+    fn extrusion(&mut self, [x0, x1, y0, y1, z0, z1]: Cuboid) -> usize {
+        let base = self.add(format!("IFCCARTESIANPOINT(({:.4},{:.4},{z0:.4}))", (x0 + x1) / 2.0, (y0 + y1) / 2.0));
+        let place = self.add(format!("IFCAXIS2PLACEMENT3D(#{base},$,$)"));
+        let profile = self.add(format!(
+            "IFCRECTANGLEPROFILEDEF(.AREA.,$,#2,{:.4},{:.4})",
+            x1 - x0,
+            y1 - y0
+        ));
+        self.add(format!("IFCEXTRUDEDAREASOLID(#{profile},#{place},#3,{:.4})", z1 - z0))
+    }
+
+    fn shape(&mut self, kind: &str, items: &[usize]) -> usize {
+        let items: Vec<_> = items.iter().map(|id| format!("#{id}")).collect();
+        let rep = self.add(format!("IFCSHAPEREPRESENTATION(#5,'Body','{kind}',({}))", items.join(",")));
+        self.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))"))
+    }
+
+    fn boxes(&mut self, boxes: &[Cuboid]) -> usize {
+        let items: Vec<_> = boxes.iter().map(|&cuboid| self.extrusion(cuboid)).collect();
+        self.shape("SweptSolid", &items)
+    }
+
+    fn faces(&mut self, points: &[[f64; 3]], triangles: &[[usize; 3]]) -> usize {
+        let points: Vec<_> = points.iter().map(|[x, y, z]| format!("({x:.4},{y:.4},{z:.4})")).collect();
+        let triangles: Vec<_> = triangles
+            .iter()
+            .map(|[a, b, c]| format!("({},{},{})", a + 1, b + 1, c + 1))
+            .collect();
+        let list = self.add(format!("IFCCARTESIANPOINTLIST3D(({}),$)", points.join(",")));
+        let set = self.add(format!("IFCTRIANGULATEDFACESET(#{list},$,.T.,({}),$)", triangles.join(",")));
+        self.shape("Tessellation", &[set])
+    }
+
+    fn product(&mut self, record: &str, shape: usize) -> usize {
+        let guid = format!("{:022}", self.0.len());
+        self.add(record.replace("GUID", &guid).replace("SHAPE", &format!("#{shape}")))
+    }
+
+    /// Returns the STEP text and the door, room A and room B ids.
+    fn door_between_rooms(mut self, opening_shape: usize) -> (String, [usize; 3]) {
+        let wall_shape = self.boxes(&[HOST]);
+        let wall = self.product("IFCWALL('GUID',$,'Wall',$,$,#4,SHAPE,$,.NOTDEFINED.)", wall_shape);
+        let opening = self.product("IFCOPENINGELEMENT('GUID',$,'Opening',$,$,#4,SHAPE,$,.OPENING.)", opening_shape);
+        let door = self.add("IFCDOOR('0000000000000000000door',$,'Door',$,$,#4,$,$,2.,1.,.DOOR.,.NOTDEFINED.,$)".into());
+        self.add(format!("IFCRELFILLSELEMENT('0000000000000000000fil',$,$,$,#{opening},#{door})"));
+        self.add(format!("IFCRELVOIDSELEMENT('0000000000000000000voi',$,$,$,#{wall},#{opening})"));
+        let shape = self.boxes(&[ROOM_A]);
+        let a = self.product("IFCSPACE('GUID',$,'A',$,$,#4,SHAPE,$,.ELEMENT.,.INTERNAL.,$)", shape);
+        let shape = self.boxes(&[ROOM_B]);
+        let b = self.product("IFCSPACE('GUID',$,'B',$,$,#4,SHAPE,$,.ELEMENT.,.INTERNAL.,$)", shape);
+        let records: String = self
+            .0
+            .iter()
+            .enumerate()
+            .map(|(index, record)| format!("#{}={record};\n", index + 101))
+            .collect();
+        let step = format!(
+            "ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('Door aperture regression'),'2;1');
+FILE_NAME('door.ifc','2026-12-04T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCCARTESIANPOINT((0.,0.));
+#2=IFCAXIS2PLACEMENT2D(#1,$);
+#3=IFCDIRECTION((0.,0.,1.));
+#6=IFCCARTESIANPOINT((0.,0.,0.));
+#7=IFCAXIS2PLACEMENT3D(#6,$,$);
+#4=IFCLOCALPLACEMENT($,#7);
+#8=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#7,$);
+#5=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#8,$,.MODEL_VIEW.,$);
+{records}ENDSEC;
+END-ISO-10303-21;"
+        );
+        (step, [door, a, b])
+    }
+}
+
+fn analyze(opening: impl FnOnce(&mut Step) -> usize) -> (DoorStatus, Option<[u32; 2]>, [u32; 2]) {
+    let mut step = Step(Vec::new());
+    let shape = opening(&mut step);
+    let (model, [door, a, b]) = step.door_between_rooms(shape);
+    let graph = analyze_door_topology(model.as_bytes(), 1_000_000);
+    let door = graph.doors.iter().find(|row| row.door as usize == door).unwrap();
+    (door.status, door.spaces, [a as u32, b as u32])
+}
+
+#[test]
+fn the_plain_box_opening_still_connects_12540() {
+    let (status, spaces, rooms) = analyze(|step| step.boxes(&[[-0.5, 0.5, -0.05, 0.25, 0.0, 2.0]]));
+    assert_eq!((status, spaces), (DoorStatus::Connected, Some(rooms)));
+}
+
+/// A tessellated 1 m by 0.3 m cutter whose +x reveal face is split into 200
+/// strips. Weighting every vertex equally put the major axis through the wall.
+#[test]
+fn a_finely_subdivided_reveal_does_not_swap_width_and_depth_12540() {
+    const STRIPS: usize = 200;
+    let (x0, x1, y0, y1, height) = (-0.5, 0.5, -0.05, 0.25, 2.0);
+    let mut points = vec![[x0, y0, 0.0], [x0, y1, 0.0], [x0, y1, height], [x0, y0, height]];
+    for k in 0..=STRIPS {
+        let z = height * k as f64 / STRIPS as f64;
+        points.extend([[x1, y0, z], [x1, y1, z]]);
+    }
+    let near = |k: usize| 4 + 2 * k;
+    let far = |k: usize| 5 + 2 * k;
+    let mut triangles = vec![[0, 3, 2], [0, 2, 1]];
+    triangles.extend([[3, near(STRIPS), far(STRIPS)], [3, far(STRIPS), 2]]);
+    triangles.extend([[0, 1, far(0)], [0, far(0), near(0)]]);
+    triangles.push([0, near(STRIPS), 3]);
+    triangles.push([1, 2, far(STRIPS)]);
+    for k in 0..STRIPS {
+        triangles.extend([[near(k), far(k), far(k + 1)], [near(k), far(k + 1), near(k + 1)]]);
+        triangles.push([0, near(k), near(k + 1)]);
+        triangles.push([1, far(k + 1), far(k)]);
+    }
+    let (status, spaces, rooms) = analyze(|step| step.faces(&points, &triangles));
+    assert_eq!((status, spaces), (DoorStatus::Connected, Some(rooms)));
+}
+
+/// The cutter's centre (y = 0.3) lies beyond both host faces.
+#[test]
+fn a_cutter_centred_outside_the_host_still_connects_12540() {
+    let (status, spaces, rooms) = analyze(|step| step.boxes(&[[-0.5, 0.5, -0.05, 0.65, 0.0, 2.0]]));
+    assert_eq!((status, spaces), (DoorStatus::Connected, Some(rooms)));
+}
+
+/// A 1.5 m opening rebated on one side to a 1.125 m throat. The rebate edge
+/// sits exactly on the old +0.25 probe lane.
+#[test]
+fn a_one_sided_rebate_keeps_a_usable_clear_width_12540() {
+    let (status, spaces, rooms) = analyze(|step| {
+        step.boxes(&[
+            [-0.75, 0.75, -0.05, 0.1, 0.0, 2.0],
+            [-0.75, 0.375, 0.05, 0.25, 0.0, 2.0],
+        ])
+    });
+    assert_eq!((status, spaces), (DoorStatus::Connected, Some(rooms)));
+}
+
+/// The same opening narrowed to a third of its width is still refused.
+#[test]
+fn a_throat_a_third_of_the_opening_stays_blocked_12540() {
+    let (status, spaces, _) = analyze(|step| {
+        step.boxes(&[
+            [-0.75, 0.75, -0.05, 0.1, 0.0, 2.0],
+            [-0.75, -0.25, 0.05, 0.25, 0.0, 2.0],
+        ])
+    });
+    assert_eq!((status, spaces), (DoorStatus::BlockedAperture, None));
+}
+
+/// A cutter centred outside the host that stops 50 mm short of the far face
+/// leaves a blind recess. Its bottom bounds the aperture and blocks it.
+#[test]
+fn a_blind_recess_cut_from_outside_stays_blocked_12540() {
+    let (status, spaces, _) = analyze(|step| step.boxes(&[[-0.5, 0.5, -0.45, 0.15, 0.0, 2.0]]));
+    assert_eq!((status, spaces), (DoorStatus::BlockedAperture, None));
+}

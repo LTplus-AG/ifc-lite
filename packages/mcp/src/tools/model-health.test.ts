@@ -7,6 +7,7 @@ import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { DoorTopologyEvidence } from '@ifc-lite/sdk';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { fullScope } from '../auth/scope.js';
 import { DEFAULT_CONFIG, InMemoryModelRegistry, NOOP_PROGRESS, SILENT_LOGGER, type ToolContext } from '../context.js';
@@ -106,6 +107,28 @@ it.skipIf(!existsSync(wasmPath) || !existsSync(topologyFixture))('pages a real r
     status: 'found', spaces: [34191, 21283], doors: [19199], total_doors: 2, next_offset: null,
     work_limit_reached: false,
   });
+});
+
+const duplexFixture = fileURLToPath(new URL('../../../../tests/models/ara3d/duplex.ifc', import.meta.url));
+it.skipIf(!existsSync(wasmPath) || !existsSync(duplexFixture))('reads every authored boundary of a disputed door (#12540)', async () => {
+  ctx.registry.add(await loadIfcModel(duplexFixture));
+  const all = await run('model_door_topology', { limit: 100 });
+  const offset = (all.structuredContent as { doors: DoorTopologyEvidence[] }).doors.findIndex(({ door }) => door === 35413);
+  const page = await run('model_door_topology', { limit: 1, offset });
+  const paged = (page.structuredContent as { doors: (DoorTopologyEvidence & { authored_boundary_count: number })[] }).doors;
+  expect(paged).toMatchObject([{ door: 35413, authored_boundary_count: 6 }]);
+  expect(paged[0].authored_boundaries).toHaveLength(1);
+  const detail = await run('model_door_topology', { door: 35413 });
+  expect(detail.structuredContent).toMatchObject({
+    door: { door: 35413, spaces: [1059, 3197], routing_eligible: false, authored_boundary_count: 6 },
+  });
+  const spaces = (detail.structuredContent as { door: DoorTopologyEvidence }).door.authored_boundaries.map(({ space }) => space);
+  expect(spaces).toHaveLength(6);
+  expect(new Set(spaces)).toEqual(new Set([819, 1059, 3197]));
+  await expect(run('model_door_topology', { door: 1 })).rejects.toMatchObject({ code: 'ENTITY_NOT_FOUND' });
+  for (const extra of [{ from_space: 1059, to_space: 3197 }, { spatial: true }, { limit: 5 }]) {
+    await expect(run('model_door_topology', { door: 35413, ...extra })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+  }
 });
 
 it.skipIf(!existsSync(wasmPath) || !existsSync(topologyFixture))('pages spatial routes using connector IDs (#12430)', async () => {

@@ -8,7 +8,7 @@ use ifc_lite_geometry::{
     Mesh,
 };
 
-use crate::door_topology::opening_portal;
+use crate::door_topology::plan_fit;
 
 const MIN_RUN_BINS: usize = 10;
 const MAX_RUN_BINS: usize = 512;
@@ -24,7 +24,9 @@ pub(super) fn rising_run(
     parts: &[Mesh],
     budget: &mut usize,
 ) -> Result<Option<(SpacePortal, [f64; 2])>, PortalRefusal> {
-    let Some(fit) = opening_portal(parts) else {
+    // Not a door-shaped fit: a near-square ramp is valid, and the rising
+    // section below decides which plan axis is the run.
+    let Some(fit) = plan_fit(parts) else {
         return Ok(None);
     };
     let perpendicular = SpacePortal {
@@ -39,7 +41,7 @@ pub(super) fn rising_run(
         let Some(section) = center_section(parts, axis, budget)? else {
             return Ok(None);
         };
-        if let Some(heights) = rising_profile(section, axis.width) {
+        if let Some(heights) = rising_profile(section, axis.width, budget)? {
             let rise = (heights[1] - heights[0]).abs();
             if rise > best_rise {
                 best_rise = rise;
@@ -119,7 +121,11 @@ fn center_section(
     }))
 }
 
-fn rising_profile(section: CenterSection, width: f64) -> Option<[f64; 2]> {
+fn rising_profile(
+    section: CenterSection,
+    width: f64,
+    budget: &mut usize,
+) -> Result<Option<[f64; 2]>, PortalRefusal> {
     // Sample the straight center section. A switchback can legitimately lose
     // both endpoints: the plan projection alone can join different flights.
     let CenterSection {
@@ -133,16 +139,16 @@ fn rising_profile(section: CenterSection, width: f64) -> Option<[f64; 2]> {
     // A run too long for MAX_RUN_BINS bins of MAX_BIN_WIDTH is refused, not
     // sampled with wider bins that could hide a storey step.
     if !(width <= MAX_BIN_WIDTH * MAX_RUN_BINS as f64) {
-        return None;
+        return Ok(None);
     }
     let bin_count = ((width / MAX_BIN_WIDTH).ceil() as usize).clamp(MIN_RUN_BINS, MAX_RUN_BINS);
     let mut bins = vec![f64::NEG_INFINITY; bin_count];
     let mut heights = [f64::NEG_INFINITY; 2];
     let mut covered = -half + end_band;
     let bin_width = width / bin_count as f64;
-    for segment @ [[start, _], [end, _]] in segments {
+    for &segment @ [[start, _], [end, _]] in &segments {
         if covered < half - end_band && start > covered + SEAM_TOLERANCE {
-            return None;
+            return Ok(None);
         }
         covered = covered.max(end);
         // Bin the slice vertices and edge crossings. A single long ramp face
@@ -168,28 +174,129 @@ fn rising_profile(section: CenterSection, width: f64) -> Option<[f64; 2]> {
             .any(|height| !height.is_finite())
         || (heights[1] - heights[0]).abs() < 0.15
     {
-        return None;
+        return Ok(None);
     }
-    if heights[0] > heights[1] {
+    let reversed = heights[0] > heights[1];
+    if reversed {
         bins.reverse();
     }
     let lower = heights[0].min(heights[1]);
     let upper = heights[0].max(heights[1]);
     // The upper envelope alone can follow just the top flight of a stacked stair.
     if lower - min_z > END_HEIGHT_TOLERANCE || max_z - upper > END_HEIGHT_TOLERANCE {
-        return None;
+        return Ok(None);
     }
     let max_rise = bin_width * MAX_SLOPE + MAX_RISER;
     let mut peak = lower;
     let mut previous = lower;
     for height in bins.into_iter().chain([upper]) {
         if height < peak - MAX_DROP || height - previous > max_rise {
-            return None;
+            return Ok(None);
         }
         peak = peak.max(height);
         previous = height;
     }
-    Some(heights)
+    if !walking_surface_is_continuous(&segments, reversed, budget)? {
+        return Ok(None);
+    }
+    Ok(Some(heights))
+}
+
+/// Check the upper section immediately before and after each segment endpoint.
+/// The upper envelope can only jump at an endpoint. Sweeping the segments
+/// keeps the work local to the geometry present at each transition.
+fn walking_surface_is_continuous(
+    segments: &[SectionSegment],
+    reversed: bool,
+    budget: &mut usize,
+) -> Result<bool, PortalRefusal> {
+    let mut crossings = Vec::new();
+    let mut remaining = segments.iter().filter(|segment| segment[0][0] < segment[1][0]).peekable();
+    for &[[start, _], [end, _]] in remaining.clone() {
+        *budget = budget.checked_sub(1).ok_or(PortalRefusal::WorkLimit)?;
+        crossings.extend([start, end]);
+    }
+    crossings.sort_unstable_by(|a, b| cmp_f64_nan_last(*a, *b));
+    crossings.dedup();
+    let mut active: Vec<SectionSegment> = Vec::new();
+    for x in crossings {
+        while remaining.peek().is_some_and(|segment| segment[0][0] <= x + SEAM_TOLERANCE) {
+            active.extend(remaining.next().copied());
+        }
+        let mut before = f64::NEG_INFINITY;
+        let mut after = f64::NEG_INFINITY;
+        *budget = budget.checked_sub(active.len()).ok_or(PortalRefusal::WorkLimit)?;
+        active.retain(|&segment @ [[start, _], [end, _]]| {
+            if end < x - SEAM_TOLERANCE {
+                return false;
+            }
+            if start <= x && end >= x {
+                let z = section_elevation(segment, x);
+                if start < x {
+                    before = before.max(z);
+                }
+                if end > x {
+                    after = after.max(z);
+                }
+            }
+            true
+        });
+        let (lower, upper) = if reversed { (after, before) } else { (before, after) };
+        let step_limit = MAX_RISER + SEAM_TOLERANCE;
+        if upper.is_finite() && upper - lower > step_limit {
+            let lower = approach_height_across_seam(&active, x, reversed, lower, budget)?;
+            if lower.is_finite() && upper - lower > step_limit {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// A narrow gap can expose a lower base even though a tread reaches the seam.
+/// Use an exposed tread endpoint. When another surface covers the endpoint
+/// or continues it toward the transition, use the actual upper section.
+fn approach_height_across_seam(
+    active: &[SectionSegment],
+    x: f64,
+    reversed: bool,
+    mut height: f64,
+    budget: &mut usize,
+) -> Result<f64, PortalRefusal> {
+    const JOIN_TOLERANCE: f64 = 1e-7; // Rounding when a shared edge is sliced from both faces.
+    let (endpoint, direction) = if reversed { (0, -1.0) } else { (1, 1.0) };
+    for segment in active {
+        *budget = budget.checked_sub(1).ok_or(PortalRefusal::WorkLimit)?;
+        let [edge, z] = segment[endpoint];
+        let gap = direction * (x - edge);
+        if gap <= 0.0 || gap > SEAM_TOLERANCE || z <= height {
+            continue;
+        }
+        let mut covered_or_joined = false;
+        for &other in active {
+            *budget = budget.checked_sub(1).ok_or(PortalRefusal::WorkLimit)?;
+            let near = direction * (other[1 - endpoint][0] - edge);
+            let far = direction * (other[endpoint][0] - edge);
+            if near > JOIN_TOLERANCE || far < -JOIN_TOLERANCE {
+                continue;
+            }
+            let surface = section_elevation(other, edge.clamp(other[0][0], other[1][0]));
+            let covers = surface > z + JOIN_TOLERANCE;
+            let joins = far > JOIN_TOLERANCE && surface >= z - JOIN_TOLERANCE;
+            if covers || joins {
+                covered_or_joined = true;
+                break;
+            }
+        }
+        if !covered_or_joined {
+            height = z;
+        }
+    }
+    Ok(height)
+}
+
+fn section_elevation([[start, low], [end, high]]: SectionSegment, along: f64) -> f64 {
+    low + (high - low) * (along - start) / (end - start)
 }
 
 fn band_height([[start, low], [end, high]]: SectionSegment, min: f64, max: f64) -> f64 {

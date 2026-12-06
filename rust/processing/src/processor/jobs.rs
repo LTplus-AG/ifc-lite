@@ -186,7 +186,7 @@ fn with_worker_caches<'c, T>(
 /// caches (content dedup #1109, brep signatures, IfcMappedItem sources #1623)
 /// and, when enabled, the #1623 Phase 2 don't-bake plan.
 fn job_router(ctx: &PassContext<'_>) -> GeometryRouter {
-    crate::execution::build_router(
+    let mut router = crate::execution::build_router(
         RouterConfig {
             unit_scale: ctx.unit_scale,
             tessellation_quality: ctx.quality,
@@ -202,7 +202,11 @@ fn job_router(ctx: &PassContext<'_>) -> GeometryRouter {
         ctx.material_layers.clone(),
         ctx.instancing_plan.as_ref(),
         ctx.indexed_colour_split_ids.as_ref(),
-    )
+    );
+    if ctx.reference_openings {
+        router.set_reference_openings(true);
+    }
+    router
 }
 
 fn mesh_job<'c>(

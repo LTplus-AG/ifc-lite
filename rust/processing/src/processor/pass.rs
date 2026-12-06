@@ -46,6 +46,8 @@ pub(super) struct PassContext<'c> {
     /// element would re-pay an O(file) IFCPROJECT scan.
     pub(super) seed_plane_angle_to_radians: f64,
     pub(super) quality: TessellationQuality,
+    /// Door topology reads Reference-only openings (#12540).
+    pub(super) reference_openings: bool,
     pub(super) material_layers: Option<Arc<ifc_lite_geometry::MaterialLayerIndex>>,
     pub(super) skipped_entity_ids: HashSet<u32>,
     /// Swapped once when styles were deferred: after the first batch, or before
@@ -185,6 +187,7 @@ impl<'c> PassContext<'c> {
             rtc_offset,
             seed_plane_angle_to_radians: facts.unit_scales.plane_angle_to_radians,
             quality: req.quality,
+            reference_openings: req.door_topology,
             material_layers: facts.material_layers.clone(),
             skipped_entity_ids,
             geometry_style_index,

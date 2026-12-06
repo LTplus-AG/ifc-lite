@@ -19,6 +19,7 @@ pub enum SpaceMembership {
     Indeterminate,
 }
 
+#[derive(Clone)]
 pub struct SpaceVolume<'a> {
     mesh: &'a Mesh,
     low: Vector3<f64>,
@@ -57,6 +58,14 @@ impl<'a> SpaceVolume<'a> {
 
     pub(crate) fn triangle_count(&self) -> usize {
         self.mesh.indices.len() / 3
+    }
+
+    /// Bounds in the common frame, with the surface tolerance included.
+    pub(crate) fn world_bounds(&self) -> [[f64; 3]; 2] {
+        [
+            std::array::from_fn(|axis| self.mesh.origin[axis] + self.low[axis] - SPATIAL_PROBE_SURFACE_EPS_M),
+            std::array::from_fn(|axis| self.mesh.origin[axis] + self.high[axis] + SPATIAL_PROBE_SURFACE_EPS_M),
+        ]
     }
 
     pub(crate) fn bounds_contains(&self, point: [f64; 3]) -> bool {
@@ -113,16 +122,26 @@ impl<'a> SpaceVolume<'a> {
         let mut grazed = false;
         for indices in self.mesh.indices.chunks_exact(3) {
             let a = self.vertex(indices[0]);
-            let ab = self.vertex(indices[1]) - a;
-            let ac = self.vertex(indices[2]) - a;
+            let b = self.vertex(indices[1]);
+            let c = self.vertex(indices[2]);
+            let ab = b - a;
+            let ac = c - a;
             let normal = ab.cross(&ac);
+            let normal_length = normal.norm();
+            let offset = point - a;
+            let plane_distance = offset.dot(&normal);
+            if normal_length > 0.0
+                && plane_distance.abs() <= SPATIAL_PROBE_SURFACE_EPS_M * normal_length
+                && near_triangle(point, [a, b, c], normal / normal_length, plane_distance / normal_length)
+            {
+                return RayResult::Surface;
+            }
             let cross = direction.cross(&ac);
             let det = ab.dot(&cross);
-            if det.abs() <= normal.norm() * SPACE_VOLUME_RAY_PARALLEL_SIN {
+            if det.abs() <= normal_length * SPACE_VOLUME_RAY_PARALLEL_SIN {
                 continue;
             }
 
-            let offset = point - a;
             let offset_cross = offset.cross(&ab);
             let u = offset.dot(&cross) / det;
             let v = direction.dot(&offset_cross) / det;
@@ -131,9 +150,6 @@ impl<'a> SpaceVolume<'a> {
                 continue;
             }
             let distance = ac.dot(&offset_cross) / det;
-            if distance.abs() <= SPATIAL_PROBE_SURFACE_EPS_M {
-                return RayResult::Surface;
-            }
             if distance > 0.0 {
                 grazed |= u.min(v).min(w) <= SPACE_VOLUME_BARYCENTRIC_EPS;
                 winding += if det < 0.0 { 1 } else { -1 };
@@ -151,6 +167,28 @@ impl<'a> SpaceVolume<'a> {
         let xyz = &self.mesh.positions[start..start + 3];
         Vector3::new(xyz[0].into(), xyz[1].into(), xyz[2].into())
     }
+}
+
+fn near_triangle(
+    point: Vector3<f64>,
+    vertices: [Vector3<f64>; 3],
+    unit_normal: Vector3<f64>,
+    plane_distance: f64,
+) -> bool {
+    let projection = point - unit_normal * plane_distance;
+    let mut inside = true;
+    for (a, b) in vertices.into_iter().zip(vertices.into_iter().cycle().skip(1)) {
+        let edge = b - a;
+        if edge.cross(&(projection - a)).dot(&unit_normal) >= 0.0 {
+            continue;
+        }
+        inside = false;
+        let t = ((point - a).dot(&edge) / edge.norm_squared()).clamp(0.0, 1.0);
+        if (point - a - edge * t).norm_squared() <= SPATIAL_PROBE_SURFACE_EPS_M.powi(2) {
+            return true;
+        }
+    }
+    inside
 }
 
 enum RayResult {

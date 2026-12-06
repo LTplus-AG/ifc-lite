@@ -614,12 +614,24 @@ Use `analyzeDoorTopology` from `@ifc-lite/sdk` with IFC STEP bytes to get
 model-local space IDs and door evidence. Each door carries its opening and
 host IDs, inferred spaces, and any authored `IfcRelSpaceBoundary` record IDs.
 `routing_eligible` marks the inferred pairs available to route queries.
+A space body split into several meshes, for example by an indexed colour
+map, is joined before its closure check.
 A valid authored association outside the inferred pair makes the door
 ineligible, including an association to an `IfcExternalSpatialElement`.
-Clearance is sampled at three widths and three heights, and room contact is
-sampled just beyond the host faces. A recess or an obstruction in the host
-mesh gives `blocked_aperture`. Missing host face evidence gives
-`unavailable_host_geometry`. Both statuses exclude routing.
+The opening is fitted as the minimum-area plan rectangle of its body.
+An opening with only a `Reference` shape is fitted from that shape. The
+analysis uses the hole already present in the host body. It reports
+`blocked_aperture` when a recess or obstruction leaves less than half
+the fitted width clear across the three measured heights. Room contact is sampled just beyond
+the host faces. A separate wall or curtain-wall panel touching the path
+from the opening to the room stops the probe. A finish layer modelled as
+its own thin wall counts as a partition. Coverings and independent plates
+such as wall sheathing do not stop probes. Obstacle triangles that
+cannot be read are left out. Shared-wall probes stop the same way, from the wall's
+centre plane, and stair and ramp landing probes from the run end. When host
+faces are missing, insufficient clearance still gives `blocked_aperture`.
+Otherwise missing host faces give `unavailable_host_geometry`. Both statuses
+exclude routing.
 
 `findDoorTopologyRoute(bytes, from, to)` returns the shortest sequence by
 door count in the known graph. The result carries spaces in visit order and
@@ -634,9 +646,16 @@ large files in a worker when calling from a browser UI.
 stair and ramp endpoints. Occupancy counts triangle-centroid samples in a unique
 closed space and can report multiple rooms for one element. Use the counts as
 surface evidence. Shared walls require closed wall geometry and room probes on
-opposite faces. Stair and ramp evidence covers straight bodies with a continuous
+opposite faces. Rooms are paired at stations at most 0.5 m apart along the
+wall (24 at most, so wider on walls over 12 m), and one wall can report
+several pairs. A station-based pair needs at least two stations. A wall
+filling less than half its fitted box skips station sampling. A three-lane
+majority probe can also find a pair with a narrow overlap between stations.
+Stair and ramp evidence covers straight bodies of any plan proportion with a continuous
 rising section that starts near the bottom of the body and ends near its top.
-The section can include individual risers. Abrupt jumps or a section that
+The section can include several ordinary risers within one sample bin.
+The analysis checks individual rises when a bin spans a tall change. Abrupt
+jumps or a section that
 only follows the upper flight of a switchback leave the endpoints unresolved,
 as does a run longer than 153.6 m.
 Each candidate axis's section uses one unit of the work budget per triangle.

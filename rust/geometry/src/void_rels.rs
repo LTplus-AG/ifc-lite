@@ -38,7 +38,7 @@ pub(crate) fn for_each_void_rel(
 /// span then authored order. `RelatedObjects` is read bare-tolerant
 /// (`DecodedEntity::ref_list_at`): a bare `#id` is a one-element list, and a
 /// relationship with no child references adds nothing.
-pub(crate) fn fold_aggregate_rels(
+pub fn fold_aggregate_rels(
     spans: &[(u32, usize, usize)],
     decoder: &mut EntityDecoder,
 ) -> FxHashMap<u32, Vec<u32>> {

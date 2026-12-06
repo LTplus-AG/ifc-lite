@@ -5,7 +5,7 @@
 use crate::{
     math::tol::SPATIAL_PROBE_FACE_OFFSET_M,
     space_index::SpaceIndex,
-    space_volume::SpaceMembership,
+    space_volume::{SpaceMembership, SpaceVolume},
     Mesh,
 };
 
@@ -40,16 +40,35 @@ pub enum PortalRefusal {
 }
 
 impl SpacePortal {
-    /// The caller supplies bounded candidate volumes, all in the portal frame.
+    /// Probe the candidate rooms in the portal frame.
+    pub fn probe(
+        &self,
+        rooms: &[(u32, SpaceVolume<'_>)],
+        budget: &mut usize,
+    ) -> Result<[PortalSide; 2], PortalRefusal> {
+        self.probe_impl(None, budget, |path, budget| probe_point(path[1], rooms, budget))
+    }
+
+    /// Check host clearance before probing the supplied rooms.
+    pub fn probe_through_host(
+        &self,
+        host: &[Mesh],
+        rooms: &[(u32, SpaceVolume<'_>)],
+        budget: &mut usize,
+    ) -> Result<[PortalSide; 2], PortalRefusal> {
+        self.probe_impl(Some(host), budget, |path, budget| probe_point(path[1], rooms, budget))
+    }
+
+    /// The caller supplies indexed candidate volumes, all in the portal frame.
     /// The budget covers bounding-box visits and triangle tests. Probes skip
     /// the obstacle `own`, the element the portal was fitted to.
-    pub fn probe(
+    pub fn probe_indexed(
         &self,
         own: u32,
         rooms: &SpaceIndex<'_>,
         triangle_budget: &mut usize,
     ) -> Result<[PortalSide; 2], PortalRefusal> {
-        self.probe_impl(own, None, rooms, triangle_budget)
+        self.probe_impl(None, triangle_budget, |path, budget| probe_past_face(path, own, rooms, budget))
     }
 
     /// Probe the room just past each face at one lane, given as a fraction
@@ -78,27 +97,26 @@ impl SpacePortal {
     /// mesh; five neighbouring lanes must be clear.
     /// Room probes skip the host (`host_id`) but stop at any other obstacle
     /// in `rooms` between the aperture and the probe point.
-    pub fn probe_through_host(
+    pub fn probe_through_host_indexed(
         &self,
         host_id: u32,
         host: &[Mesh],
         rooms: &SpaceIndex<'_>,
         triangle_budget: &mut usize,
     ) -> Result<[PortalSide; 2], PortalRefusal> {
-        self.probe_impl(host_id, Some(host), rooms, triangle_budget)
+        self.probe_impl(Some(host), triangle_budget, |path, budget| probe_past_face(path, host_id, rooms, budget))
     }
 
     fn probe_impl(
         &self,
-        own: u32,
         host: Option<&[Mesh]>,
-        rooms: &SpaceIndex<'_>,
         budget: &mut usize,
+        probe: impl Fn([[f64; 3]; 2], &mut usize) -> Result<PortalSide, PortalRefusal>,
     ) -> Result<[PortalSide; 2], PortalRefusal> {
         let across = self.unit_across()?;
         let Some(host) = host else {
             let reach = [-self.depth / 2.0, self.depth / 2.0];
-            return self.probe_rooms(across, ROOM_LANES, reach, own, rooms, budget);
+            return self.probe_rooms(across, ROOM_LANES, reach, budget, probe);
         };
         let [low, high] = host::aperture_faces(host, self, across, budget)?;
         // Clear from the middle of the measured faces, since the cutter's own
@@ -109,7 +127,7 @@ impl SpacePortal {
         portal.center[1] += across[0] * middle;
         let reach = [low - middle, high - middle];
         let lanes = portal.clear_lanes(host, across, reach, budget)?;
-        portal.probe_rooms(across, lanes, reach, own, rooms, budget)
+        portal.probe_rooms(across, lanes, reach, budget, probe)
     }
 
     /// Host contact bounds the clear opening. Accept the longest contiguous
@@ -161,16 +179,15 @@ impl SpacePortal {
         across: [f64; 2],
         lanes: [f64; 3],
         [low, high]: [f64; 2],
-        own: u32,
-        rooms: &SpaceIndex<'_>,
         budget: &mut usize,
+        probe: impl Fn([[f64; 3]; 2], &mut usize) -> Result<PortalSide, PortalRefusal>,
     ) -> Result<[PortalSide; 2], PortalRefusal> {
         let side = |normal: f64, budget: &mut usize| {
             let paths = lanes.map(|lane| self.probe_segment(across, lane, normal));
             if paths.iter().flatten().flatten().any(|value| !value.is_finite()) {
                 return Err(PortalRefusal::InvalidPortal);
             }
-            probe_side(paths, own, rooms, budget)
+            probe_side(paths, budget, &probe)
         };
         Ok([
             side(low - SPATIAL_PROBE_FACE_OFFSET_M, budget)?,
@@ -212,14 +229,13 @@ const MIN_CLEAR_LANES: usize = 5;
 
 fn probe_side(
     paths: [[[f64; 3]; 2]; 3],
-    own: u32,
-    rooms: &SpaceIndex<'_>,
     budget: &mut usize,
+    probe: &impl Fn([[f64; 3]; 2], &mut usize) -> Result<PortalSide, PortalRefusal>,
 ) -> Result<PortalSide, PortalRefusal> {
     let mut room = None;
     let mut votes = 0;
     for path in paths {
-        match probe_past_face(path, own, rooms, budget)? {
+        match probe(path, budget)? {
             PortalSide::NoRoom => {}
             PortalSide::Room(id) if room.is_none_or(|prior| prior == id) => {
                 room = Some(id);
@@ -246,16 +262,25 @@ pub fn probe_past_face(
     budget: &mut usize,
 ) -> Result<PortalSide, PortalRefusal> {
     // Only a probe that found a room needs the path checked.
-    match probe_point(path[1], rooms, budget)? {
+    match probe_point_indexed(path[1], rooms, budget)? {
         PortalSide::NoRoom => Ok(PortalSide::NoRoom),
         _ if !rooms.clear_path(path, own, budget)? => Ok(PortalSide::NoRoom),
         side => Ok(side),
     }
 }
 
+/// Locate a unique containing room among the supplied candidates.
+pub fn probe_point(
+    point: [f64; 3],
+    rooms: &[(u32, SpaceVolume<'_>)],
+    budget: &mut usize,
+) -> Result<PortalSide, PortalRefusal> {
+    probe_candidates(point, rooms.iter(), budget)
+}
+
 /// Locate a unique containing room within the supplied work budget. Only the
 /// rooms whose bounds the index finds around the point are visited.
-pub fn probe_point(
+pub fn probe_point_indexed(
     point: [f64; 3],
     rooms: &SpaceIndex<'_>,
     budget: &mut usize,
@@ -263,8 +288,19 @@ pub fn probe_point(
     if point.iter().any(|value| !value.is_finite()) {
         return Err(PortalRefusal::InvalidPortal);
     }
+    probe_candidates(point, rooms.candidates(point)?, budget)
+}
+
+fn probe_candidates<'a, 'mesh: 'a>(
+    point: [f64; 3],
+    rooms: impl Iterator<Item = &'a (u32, SpaceVolume<'mesh>)>,
+    budget: &mut usize,
+) -> Result<PortalSide, PortalRefusal> {
+    if point.iter().any(|value| !value.is_finite()) {
+        return Err(PortalRefusal::InvalidPortal);
+    }
     let mut room = None;
-    for (id, solid) in rooms.candidates(point, budget)? {
+    for (id, solid) in rooms {
         *budget = budget.checked_sub(1).ok_or(PortalRefusal::WorkLimit)?;
         if !solid.bounds_contains(point) {
             continue;

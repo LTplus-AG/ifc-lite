@@ -26,8 +26,8 @@ const MIN_STATION_VOTES: usize = 2;
 const MIN_FILL: f64 = 0.5;
 
 /// A wall can separate several rooms along its length, so rooms are paired
-/// at each station and every distinct pair is reported once. When no
-/// station pair forms, the wall falls back to one pair from three lanes.
+/// at each station and every distinct pair is reported once. Three lanes
+/// can also find a pair with a narrow overlap between the stations.
 pub(super) fn shared_wall(
     wall: u32,
     parts: &[Mesh],
@@ -62,22 +62,25 @@ pub(super) fn shared_wall(
             }
         }
     }
-    let pairs: Vec<_> = votes
+    // Keep a pair from the three-lane majority even when other pairs
+    // occupy enough stations. A narrow overlap can fall between stations.
+    let mut has_material = true;
+    for lane in [-0.25, 0.0, 0.25] {
+        if !material(lane, budget)? {
+            has_material = false;
+            break;
+        }
+    }
+    if has_material {
+        if let Some(pair) = connected_rooms(portal.probe_indexed(wall, rooms, budget)?) {
+            votes.insert(pair, MIN_STATION_VOTES);
+        }
+    }
+    Ok(votes
         .into_iter()
         .filter(|&(_, count)| count >= MIN_STATION_VOTES)
         .map(|(spaces, _)| SharedWall { wall, spaces })
-        .collect();
-    if !pairs.is_empty() {
-        return Ok(pairs);
-    }
-    // One room per face by a two-of-three majority, with material at the
-    // centre of all three cross sections.
-    for lane in [-0.25, 0.0, 0.25] {
-        if !material(lane, budget)? {
-            return Ok(Vec::new());
-        }
-    }
-    Ok(connected_rooms(portal.probe(wall, rooms, budget)?).map(|spaces| SharedWall { wall, spaces }).into_iter().collect())
+        .collect())
 }
 
 fn station(portal: &SpacePortal, lane: f64) -> [f64; 3] {

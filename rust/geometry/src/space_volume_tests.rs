@@ -111,9 +111,9 @@ fn portal_requires_two_distinct_consistent_spaces() {
         (8, SpaceVolume::new(&lower).unwrap()),
         (3, SpaceVolume::new(&upper).unwrap()),
     ];
-    let sides = portal.probe(0, &SpaceIndex::new(rooms.to_vec()), &mut 10_000).unwrap();
+    let sides = portal.probe_indexed(0, &SpaceIndex::new(rooms.to_vec()), &mut 10_000).unwrap();
     assert_eq!(connected_rooms(sides), Some([3, 8]));
-    let sides = portal.probe(0, &SpaceIndex::new(rooms[..1].to_vec()), &mut 10_000).unwrap();
+    let sides = portal.probe_indexed(0, &SpaceIndex::new(rooms[..1].to_vec()), &mut 10_000).unwrap();
     assert_eq!(sides, [PortalSide::Room(8), PortalSide::NoRoom]);
     assert_eq!(connected_rooms(sides), None);
 
@@ -122,10 +122,10 @@ fn portal_requires_two_distinct_consistent_spaces() {
         (3, SpaceVolume::new(&upper).unwrap()),
         (9, SpaceVolume::new(&upper).unwrap()),
     ];
-    let sides = portal.probe(0, &SpaceIndex::new(overlapping.to_vec()), &mut 10_000).unwrap();
+    let sides = portal.probe_indexed(0, &SpaceIndex::new(overlapping.to_vec()), &mut 10_000).unwrap();
     assert_eq!(sides, [PortalSide::Room(8), PortalSide::Ambiguous]);
     assert_eq!(connected_rooms(sides), None);
-    assert_eq!(portal.probe(0, &SpaceIndex::new(rooms.to_vec()), &mut 1), Err(PortalRefusal::WorkLimit));
+    assert_eq!(portal.probe_indexed(0, &SpaceIndex::new(rooms.to_vec()), &mut 1), Err(PortalRefusal::WorkLimit));
 }
 
 #[test]
@@ -151,7 +151,7 @@ fn portal_does_not_reach_across_a_gap_to_a_nearby_room() {
         (8, SpaceVolume::new(&near).unwrap()),
         (3, SpaceVolume::new(&distant).unwrap()),
     ];
-    let sides = portal.probe(0, &SpaceIndex::new(rooms.to_vec()), &mut 10_000).unwrap();
+    let sides = portal.probe_indexed(0, &SpaceIndex::new(rooms.to_vec()), &mut 10_000).unwrap();
     assert_eq!(sides, [PortalSide::Room(8), PortalSide::NoRoom]);
     assert_eq!(connected_rooms(sides), None);
 }
@@ -183,18 +183,18 @@ fn a_coplanar_hit_blocks_the_portal_only_when_it_splits_the_clear_width_12540() 
         ..Mesh::default()
     }];
     assert_eq!(
-        portal.probe_through_host(0, &host(0.75), &SpaceIndex::new(Vec::new()), &mut 10_000),
+        portal.probe_through_host_indexed(0, &host(0.75), &SpaceIndex::new(Vec::new()), &mut 10_000),
         Ok([PortalSide::NoRoom; 2])
     );
     // Six vertex visits, three clear lanes of twelve triangle tests and three
     // tests to the hit on the centre lane. The three lanes left cannot make
     // a clear run, so they are not tested.
     assert_eq!(
-        portal.probe_through_host(0, &host(0.5), &SpaceIndex::new(Vec::new()), &mut 44),
+        portal.probe_through_host_indexed(0, &host(0.5), &SpaceIndex::new(Vec::new()), &mut 44),
         Err(PortalRefusal::WorkLimit)
     );
     assert_eq!(
-        portal.probe_through_host(0, &host(0.5), &SpaceIndex::new(Vec::new()), &mut 45),
+        portal.probe_through_host_indexed(0, &host(0.5), &SpaceIndex::new(Vec::new()), &mut 45),
         Err(PortalRefusal::BlockedAperture)
     );
 }
@@ -235,14 +235,16 @@ fn a_jamb_return_does_not_extend_the_probe_reach_12430() {
         (2, SpaceVolume::new(&beside).unwrap()),
         (3, SpaceVolume::new(&beyond).unwrap()),
     ];
-    let sides = portal.probe_through_host(0, &host, &SpaceIndex::new(rooms.to_vec()), &mut 100_000).unwrap();
+    let sides = portal.probe_through_host_indexed(0, &host, &SpaceIndex::new(rooms.to_vec()), &mut 100_000).unwrap();
     assert_eq!(sides, [PortalSide::Room(1), PortalSide::Room(2)]);
 
     // An inboard return inside the opening width, off every clearance lane,
     // is not a doorway face either.
     let mut inboard = host.clone();
-    inboard[2] = cuboid([1.9, 0.1, 0.], [1.95, 1.35, 3.]);
-    let sides = portal.probe_through_host(0, &inboard, &SpaceIndex::new(rooms.to_vec()), &mut 100_000).unwrap();
+    inboard[2] = cuboid([1.98, 0.1, 0.], [1.99, 1.35, 3.]);
+    // An unused position at the jamb must not extend the face either.
+    inboard[0].positions.extend_from_slice(&[-2., 1.35, 0.]);
+    let sides = portal.probe_through_host_indexed(0, &inboard, &SpaceIndex::new(rooms.to_vec()), &mut 100_000).unwrap();
     assert_eq!(sides, [PortalSide::Room(1), PortalSide::Room(2)]);
 }
 
@@ -250,7 +252,7 @@ fn a_jamb_return_does_not_extend_the_probe_reach_12430() {
 // so an indexed probe answers exactly as a visit to every room would.
 #[test]
 fn indexed_probe_matches_visiting_every_room_12540() {
-    use crate::space_portal::{probe_point, PortalSide};
+    use crate::space_portal::{probe_point_indexed, PortalSide};
 
     let origin = [2_000_000., 300_000., 40.];
     let mut meshes = Vec::new();
@@ -292,7 +294,7 @@ fn indexed_probe_matches_visiting_every_room_12540() {
                         Some(None) => PortalSide::Ambiguous,
                     };
                     let mut budget = usize::MAX;
-                    assert_eq!(probe_point(point, &index, &mut budget), Ok(expected), "{point:?}");
+                    assert_eq!(probe_point_indexed(point, &index, &mut budget), Ok(expected), "{point:?}");
                     checked += 1;
                 }
             }
@@ -367,4 +369,18 @@ fn a_crossed_path_hides_overlapping_rooms_12540() {
     let path = [[0.5, 0.1, 0.5], [0.5, 0.25, 0.5]];
     assert_eq!(probe_past_face(path, 9, &rooms(Vec::new()), &mut 1_000), Ok(PortalSide::Ambiguous));
     assert_eq!(probe_past_face(path, 9, &rooms(vec![(5, &partition[..])]), &mut 1_000), Ok(PortalSide::NoRoom));
+}
+
+#[test]
+fn near_surface_membership_is_independent_of_ray_direction_12540() {
+    let mesh = unit_box();
+    let space = SpaceVolume::new(&mesh).unwrap();
+    let delta = crate::math::tol::SPATIAL_PROBE_SURFACE_EPS_M * 0.99;
+    for axis in 0..3 {
+        let mut point = [0.3, 0.4, 0.35];
+        point[axis] = delta;
+        assert_eq!(space.classify(point), SpaceMembership::Indeterminate);
+        point[axis] = 1.0 + delta;
+        assert_eq!(space.classify(point), SpaceMembership::Indeterminate);
+    }
 }

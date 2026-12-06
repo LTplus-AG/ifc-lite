@@ -31,20 +31,29 @@ pub(super) fn aperture_faces(
             return Err(PortalRefusal::UnavailableHostGeometry);
         }
         let offset = std::array::from_fn::<_, 3, _>(|i| mesh.origin[i] - portal.center[i]);
-        for point in mesh.positions.chunks_exact(3) {
-            *budget = budget.checked_sub(1).ok_or(PortalRefusal::WorkLimit)?;
-            if point.iter().any(|value| !value.is_finite()) {
-                return Err(PortalRefusal::UnavailableHostGeometry);
+        for face in mesh.indices.chunks_exact(3) {
+            *budget = budget.checked_sub(3).ok_or(PortalRefusal::WorkLimit)?;
+            let [a, b, c] = [vertex(mesh, face[0])?, vertex(mesh, face[1])?, vertex(mesh, face[2])?];
+            let normal = (b - a).cross(&(c - a));
+            let along_normal = x * normal.x + y * normal.y;
+            let depth_normal = x * normal.y - y * normal.x;
+            // A jamb faces along the doorway's width. The host's broad
+            // faces and the opening head cannot establish its cut depth.
+            if along_normal.abs() <= depth_normal.abs().max(normal.z.abs()) {
+                continue;
             }
-            let [dx, dy, dz] = std::array::from_fn(|i| f64::from(point[i]) + offset[i]);
-            let along = x * dx + y * dy;
-            let across = x * dy - y * dx;
-            if (along.abs() - jamb).abs() <= SPATIAL_PROBE_JAMB_MARGIN_M
-                && across.abs() <= across_limit
-                && dz.abs() <= height_limit
-            {
-                low = low.min(across);
-                high = high.max(across);
+            for point in [a, b, c] {
+                let [dx, dy, dz] = std::array::from_fn(|i| point[i] + offset[i]);
+                let along = (x * dx + y * dy).abs();
+                let across = x * dy - y * dx;
+                if along >= jamb - SPATIAL_PROBE_SURFACE_EPS_M
+                    && along <= jamb + SPATIAL_PROBE_JAMB_MARGIN_M
+                    && across.abs() <= across_limit
+                    && dz.abs() <= height_limit
+                {
+                    low = low.min(across);
+                    high = high.max(across);
+                }
             }
         }
     }

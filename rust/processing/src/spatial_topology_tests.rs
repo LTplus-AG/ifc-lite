@@ -34,14 +34,15 @@ fn occupancy_distinguishes_room_samples_from_crossing_geometry() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].element, 10);
     assert_eq!(rows[0].space, 1);
-    assert_eq!(rows[0].samples_inside, rows[0].samples_tested);
+    assert_eq!((rows[0].samples_inside, rows[0].samples_tested), (12, 12));
 
     let crossing = block([1., 1.5, 0.1], [1.5, 2.7, 1.]);
     let rows = occupancy(20, &[crossing], &SpaceIndex::new(rooms.to_vec()), &mut 10_000).unwrap();
     assert_eq!(rows.iter().map(|row| row.space).collect::<Vec<_>>(), [1, 2]);
-    assert!(rows
-        .iter()
-        .all(|row| row.samples_inside < row.samples_tested));
+    assert_eq!(
+        rows.iter().map(|row| (row.samples_inside, row.samples_tested)).collect::<Vec<_>>(),
+        [(6, 12), (6, 12)]
+    );
 }
 
 #[test]
@@ -365,6 +366,21 @@ fn a_short_wall_with_offset_rooms_still_pairs_them_12540() {
     let wall = block([-0.6, 0., 0.], [0.6, 0.2, 3.]);
     let rows = shared_wall(10, &[wall], &SpaceIndex::new(rooms.to_vec()), &mut 100_000).unwrap();
     assert_eq!(rows.iter().map(|row| row.spaces).collect::<Vec<_>>(), [[1, 2]]);
+}
+
+// #12540: the midpoint overlap falls between stations. The right-hand
+// pair has station votes, while the first pair comes from the three lanes.
+#[test]
+fn a_station_pair_keeps_the_narrow_three_lane_pair_12540() {
+    let a = block([-3., -2., 0.], [0.05, 0., 3.]);
+    let b = block([-0.05, 0.2, 0.], [1.55, 2.2, 3.]);
+    let c = block([1.6, -2., 0.], [3., 0., 3.]);
+    let d = block([1.6, 0.2, 0.], [3., 2.2, 3.]);
+    let volumes = [a, b, c, d];
+    let rooms = SpaceIndex::new((1..).zip(volumes.iter().map(|mesh| SpaceVolume::new(mesh).unwrap())).collect());
+    let wall = block([-3., 0., 0.], [3., 0.2, 3.]);
+    let rows = shared_wall(10, &[wall], &rooms, &mut 100_000).unwrap();
+    assert_eq!(rows.iter().map(|row| row.spaces).collect::<Vec<_>>(), [[1, 2], [3, 4]]);
 }
 
 /// A 3 m tall prism over a plan outline whose caps are the convex quads

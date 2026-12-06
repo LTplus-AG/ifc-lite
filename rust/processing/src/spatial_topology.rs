@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use ifc_lite_core::IfcType;
 use ifc_lite_geometry::{
     space_index::SpaceIndex,
-    space_portal::{probe_past_face, probe_point, PortalRefusal, PortalSide},
+    space_portal::{probe_past_face, probe_point_indexed, PortalRefusal, PortalSide},
     Mesh,
 };
 use serde::Serialize;
@@ -222,7 +222,7 @@ fn occupancy(
             }
         }
         samples_tested += 1;
-        if let PortalSide::Room(space) = probe_point(point, rooms, budget)? {
+        if let PortalSide::Room(space) = probe_point_indexed(point, rooms, budget)? {
             *counts.entry(space).or_insert(0) += 1;
         }
     }

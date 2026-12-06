@@ -184,7 +184,7 @@ fn evaluate(
     budget: &mut usize,
     evidence: &mut DoorEvidence,
 ) -> DoorStatus {
-    match portal.probe_through_host(host_id, host, rooms, budget) {
+    match portal.probe_through_host_indexed(host_id, host, rooms, budget) {
         Err(PortalRefusal::BlockedAperture) => DoorStatus::BlockedAperture,
         Err(PortalRefusal::UnavailableHostGeometry) => DoorStatus::UnavailableHostGeometry,
         Err(PortalRefusal::WorkLimit) => DoorStatus::WorkLimit,

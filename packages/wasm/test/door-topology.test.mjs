@@ -140,3 +140,20 @@ END-ISO-10303-21;
     api.free();
   }
 });
+
+test('door topology rejects invalid JavaScript space IDs before narrowing (#12540)', {
+  skip: !existsSync(wasm) ? 'run pnpm build:wasm' : false,
+}, async () => {
+  const { IfcAPI, initSync } = await import('../pkg/ifc-lite.js');
+  initSync({ module: readFileSync(wasm) });
+  const api = new IfcAPI();
+  try {
+    const bytes = new Uint8Array();
+    for (const [from, to] of [[1], [undefined, 1], [1.5, 2], [1, 2.5], [0, 2],
+      [-1, 2], [Infinity, 2], [NaN, 2], [2 ** 32 + 1, 2]]) {
+      assert.throws(() => api.doorTopology(bytes, from, to), /Provide two positive space EXPRESS IDs/);
+    }
+  } finally {
+    api.free();
+  }
+});

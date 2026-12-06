@@ -37,7 +37,7 @@ pub(in crate::api) struct SparseSession {
 }
 
 impl IfcAPI {
-    fn with_sparse<R>(&self, f: impl FnOnce(&mut SparseSession) -> R) -> Option<R> {
+    pub(super) fn with_sparse<R>(&self, f: impl FnOnce(&mut SparseSession) -> R) -> Option<R> {
         self.content.sparse.lock().unwrap_or_else(PoisonError::into_inner).as_mut().map(f)
     }
 

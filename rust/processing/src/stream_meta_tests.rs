@@ -433,3 +433,217 @@ fn site_origin_is_absent_without_a_site() {
     assert_eq!(resolve_site_origin(&meta, None, &mut decoder), None);
     assert_eq!(meta.building_rotation, None);
 }
+
+#[test]
+fn resolve_stream_meta_sparse_matches_single_file_and_gates_placement_fallback() {
+    let content = IFC_SITE_ORIGIN.as_bytes();
+    let full_index = ifc_lite_core::build_entity_index(content);
+    let site = *full_index.get(&20).expect("site #20 in fixture");
+
+    let mut dec_full = EntityDecoder::with_index(content, full_index.clone());
+    let expected = resolve_stream_meta(
+        MetaMode::SmallFileSingle,
+        content,
+        Some(1),
+        Some((20, site.0, site.1)),
+        &mut dec_full,
+    );
+
+    // Passing representationless IfcSite (#20) as a candidate must not skew
+    // sampling (`is_geometry_job` rejects it), so sample_count stays 0 and
+    // fallback matches SmallFileSingle.
+    let mut dec_sparse = EntityDecoder::with_index(content, full_index);
+    let (got, sample_count) = resolve_stream_meta_sparse(
+        content,
+        Some(1),
+        Some((20, site.0, site.1)),
+        &[20],
+        &mut dec_sparse,
+        true,
+    );
+    assert_eq!(sample_count, 0, "representationless IfcSite is not a geometry job");
+    assert_eq!(got, expected);
+    assert_eq!(got.length_unit_scale, expected.length_unit_scale);
+    assert_eq!(got.building_rotation, expected.building_rotation);
+    assert_eq!(got.frame, expected.frame);
+
+    // Without any geometry products (only raw large IfcCartesianPoint), sample_count is 0
+    // and placement-bounds fallback only fires when allow_placement_fallback is true.
+    let points_only = b"ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+#1=IFCPROJECT('0001',$,'P',$,$,$,$,$,#3);\n\
+#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n\
+#3=IFCUNITASSIGNMENT((#2));\n\
+#10=IFCCARTESIANPOINT((500000.,600000.,0.));\n\
+ENDSEC;\nEND-ISO-10303-21;\n";
+    let idx = ifc_lite_core::build_entity_index(points_only);
+    let mut dec_no_fb = EntityDecoder::with_index(points_only, idx.clone());
+    let (meta_no_fb, count_no_fb) =
+        resolve_stream_meta_sparse(points_only, Some(1), None, &[], &mut dec_no_fb, false);
+    assert_eq!(count_no_fb, 0);
+    assert!(!meta_no_fb.frame.needs_shift(), "fallback must not fire when disabled");
+
+    let mut dec_fb = EntityDecoder::with_index(points_only, idx);
+    let (meta_fb, count_fb) =
+        resolve_stream_meta_sparse(points_only, Some(1), None, &[], &mut dec_fb, true);
+    assert_eq!(count_fb, 0);
+    assert!(meta_fb.frame.needs_shift(), "placement-bounds fallback fires when enabled");
+}
+
+#[test]
+fn resolve_stream_meta_sparse_samples_candidates_in_caller_order_and_suppresses_fallback() {
+    // Wall #40 is origin-local; IfcSite #20 is at 800 km. A single usable wall
+    // sample must suppress scan_placement_bounds even when fallback is allowed.
+    let near = IFC.replace(
+        "#43=IFCCARTESIANPOINT((800000.,900000.,0.));",
+        "#43=IFCCARTESIANPOINT((1.,2.,0.));",
+    );
+    let content = near.as_bytes();
+    let full = ifc_lite_core::build_entity_index(content);
+    let site = *full.get(&20).expect("site present");
+
+    let mut dec_sparse = EntityDecoder::with_index(content, full);
+    let (meta, sample_count) = resolve_stream_meta_sparse(
+        content,
+        Some(1),
+        Some((20, site.0, site.1)),
+        &[40],
+        &mut dec_sparse,
+        true,
+    );
+    assert_eq!(sample_count, 1);
+    assert!(!meta.frame.needs_shift(), "origin-local wall sample must suppress site bounds fallback");
+
+    // Caller-supplied file order decides the 50-sample window even when arena
+    // storage order differs: 50 origin-local walls followed by 60 far walls
+    // yields 50 origin samples and no shift; reversing candidate order shifts.
+    let mut many = String::from(
+        "ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n\
+#1=IFCPROJECT('p',$,'P',$,$,$,$,(#5),#8);\n\
+#5=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.0E-5,#6,$);\n\
+#6=IFCAXIS2PLACEMENT3D(#7,$,$);\n\
+#7=IFCCARTESIANPOINT((0.,0.,0.));\n\
+#8=IFCUNITASSIGNMENT((#9));\n\
+#9=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n\
+#41=IFCLOCALPLACEMENT($,#42);\n\
+#42=IFCAXIS2PLACEMENT3D(#43,$,$);\n\
+#43=IFCCARTESIANPOINT((1.,2.,0.));\n\
+#44=IFCLOCALPLACEMENT($,#45);\n\
+#45=IFCAXIS2PLACEMENT3D(#46,$,$);\n\
+#46=IFCCARTESIANPOINT((800000.,900000.,0.));\n\
+#50=IFCPRODUCTDEFINITIONSHAPE($,$,(#51));\n\
+#51=IFCSHAPEREPRESENTATION(#5,'Body','SweptSolid',(#52));\n\
+#52=IFCEXTRUDEDAREASOLID(#53,#56,#60,1.0);\n\
+#53=IFCRECTANGLEPROFILEDEF(.AREA.,$,#54,1.0,1.0);\n\
+#54=IFCAXIS2PLACEMENT2D(#55,$);\n\
+#55=IFCCARTESIANPOINT((0.,0.));\n\
+#56=IFCAXIS2PLACEMENT3D(#57,$,$);\n\
+#57=IFCCARTESIANPOINT((0.,0.,0.));\n\
+#60=IFCDIRECTION((0.,0.,1.));\n",
+    );
+    let mut near_first = Vec::new();
+    let mut far_first = Vec::new();
+    for i in 0..50u32 {
+        let id = 100 + i;
+        many.push_str(&format!("#{id}=IFCWALL('n{i}',$,$,$,$,#41,#50,$,$);\n"));
+        near_first.push(id);
+    }
+    for i in 0..60u32 {
+        let id = 200 + i;
+        many.push_str(&format!("#{id}=IFCWALL('f{i}',$,$,$,$,#44,#50,$,$);\n"));
+        near_first.push(id);
+        far_first.push(id);
+    }
+    far_first.extend(100..150u32);
+    many.push_str("ENDSEC;\nEND-ISO-10303-21;\n");
+
+    let many_bytes = many.as_bytes();
+    let many_idx = ifc_lite_core::build_entity_index(many_bytes);
+    let mut dec_near = EntityDecoder::with_index(many_bytes, many_idx.clone());
+    let (meta_near, count_near) =
+        resolve_stream_meta_sparse(many_bytes, Some(1), None, &near_first, &mut dec_near, false);
+    assert_eq!(count_near, 50);
+    assert!(!meta_near.frame.needs_shift(), "first 50 candidates are near origin");
+
+    let mut dec_far = EntityDecoder::with_index(many_bytes, many_idx);
+    let (meta_far, count_far) =
+        resolve_stream_meta_sparse(many_bytes, Some(1), None, &far_first, &mut dec_far, false);
+    assert_eq!(count_far, 50);
+    assert!(meta_far.frame.needs_shift(), "first 50 candidates in far_first are at 800 km");
+}
+
+#[test]
+fn resolve_stream_meta_sparse_tracks_conversion_unit_misses_and_strict_real_refusal() {
+    // Use a custom conversion unit name (not in the built-in name table) so
+    // resolution must walk IfcMeasureWithUnit (#10) and its prefixed
+    // UnitComponent IfcSIUnit (#11): 304.8 * 0.001 (MILLI METRE) = 0.3048 m.
+    let custom_ifc = "\
+ISO-10303-21;
+HEADER;
+ENDSEC;
+DATA;
+#1=IFCPROJECT('p',$,'P',$,$,$,$,$,#8);
+#8=IFCUNITASSIGNMENT((#9));
+#9=IFCCONVERSIONBASEDUNIT(#12,.LENGTHUNIT.,'CUSTOM_UNIT',#10);
+#10=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(304.8),#11);
+#11=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#12=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);
+ENDSEC;
+END-ISO-10303-21;
+";
+    let bytes = custom_ifc.as_bytes();
+    let full = ifc_lite_core::build_entity_index(bytes);
+    let header_end = custom_ifc.find("#1=").unwrap();
+    let mut source = ifc_lite_core::SparseSource::new(bytes[..header_end].to_vec());
+    let install = |source: &mut ifc_lite_core::SparseSource, ids: &[u32]| {
+        let spans: Vec<(u32, usize, usize)> = ids
+            .iter()
+            .map(|&id| {
+                let (s, e) = full[&id];
+                (id, s, e - s)
+            })
+            .collect();
+        source.install(&spans, bytes);
+    };
+
+    // Round 1: install #1, #8, #9 only -> #10 (IfcMeasureWithUnit) must be reported as a miss.
+    install(&mut source, &[1, 8, 9]);
+    {
+        let arena = source.bytes();
+        let mut dec = EntityDecoder::with_sparse_index(arena.as_slice(), source.index()).with_strict_reals();
+        let _ = resolve_stream_meta_sparse(arena.as_slice(), Some(1), None, &[], &mut dec, false);
+    }
+    assert!(source.take_misses().contains(&10), "missing IfcMeasureWithUnit #10 must be reported");
+
+    // Round 2: install #10 -> #11 (IfcSIUnit) must be reported as a miss.
+    install(&mut source, &[10]);
+    {
+        let arena = source.bytes();
+        let mut dec = EntityDecoder::with_sparse_index(arena.as_slice(), source.index()).with_strict_reals();
+        let _ = resolve_stream_meta_sparse(arena.as_slice(), Some(1), None, &[], &mut dec, false);
+    }
+    assert!(source.take_misses().contains(&11), "missing IfcSIUnit #11 must be reported");
+
+    // Round 3: install #11 -> zero misses and exact custom scale 304.8 * 0.001 = 0.3048.
+    install(&mut source, &[11]);
+    let (meta, _) = {
+        let arena = source.bytes();
+        let mut dec = EntityDecoder::with_sparse_index(arena.as_slice(), source.index()).with_strict_reals();
+        resolve_stream_meta_sparse(arena.as_slice(), Some(1), None, &[], &mut dec, false)
+    };
+    assert!(source.take_misses().is_empty(), "all unit records installed -> no misses");
+    assert!((meta.length_unit_scale - 0.3048).abs() < 1e-12, "got {}", meta.length_unit_scale);
+    assert_eq!(meta.length_unit_refused, None);
+
+    // Overflowing conversion factor (1.E400) must still flag length_unit_refused
+    // under strict_reals (matching SmallFileSingle).
+    let overflow_ifc = custom_ifc.replace("304.8", "1.E400");
+    let obytes = overflow_ifc.as_bytes();
+    let oidx = ifc_lite_core::build_entity_index(obytes);
+    let mut dec_strict = EntityDecoder::with_index(obytes, oidx.clone()).with_strict_reals();
+    let (meta_refused, _) =
+        resolve_stream_meta_sparse(obytes, Some(1), None, &[], &mut dec_strict, false);
+    let mut dec_full = EntityDecoder::with_index(obytes, oidx).with_strict_reals();
+    let expected_refused = resolve_stream_meta(MetaMode::SmallFileSingle, obytes, Some(1), None, &mut dec_full);
+    assert_eq!(meta_refused.length_unit_refused, Some(10));
+    assert_eq!(meta_refused.length_unit_refused, expected_refused.length_unit_refused);
+}

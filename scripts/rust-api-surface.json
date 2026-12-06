@@ -501,6 +501,7 @@
     "scan_shard_result": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "scan_shard_with_diagnostics": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "scan_shard_with_refusals": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
+    "scan_shard_with_types": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "simplify_element": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "unwrap_ifczip": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)"
   },

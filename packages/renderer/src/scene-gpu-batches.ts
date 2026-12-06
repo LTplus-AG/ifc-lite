@@ -10,20 +10,25 @@ import type { BatchedMesh, PickClipState, Vec3 } from './types.js';
 interface GpuBatchSpanMeta {
   device: GPUDevice;
   spans: Map<number, { indexOffset: number; indexCount: number }[]>;
-  bounds: ReadonlyMap<number, BoundingBox>;
+  spanBounds: ReadonlyMap<number, readonly BoundingBox[]>;
 }
 
 const ZERO_INDICES = new Uint32Array(16384);
 const batchSpanMeta = new WeakMap<BatchedMesh, GpuBatchSpanMeta>();
 
-/** Internal hook called by `createGpuTessellatedBatchedMesh` to register per-entity GPU index spans and analytical bounds. */
+/** Internal hook called by `createGpuTessellatedBatchedMesh` to register per-entity GPU index spans and per-span analytical bounds. */
 export function registerGpuBatchSpanMeta(
   batch: BatchedMesh,
   device: GPUDevice,
   spans: Map<number, { indexOffset: number; indexCount: number }[]>,
-  bounds: ReadonlyMap<number, BoundingBox>,
+  spanBounds: ReadonlyMap<number, readonly BoundingBox[]>,
 ): void {
-  batchSpanMeta.set(batch, { device, spans, bounds });
+  batchSpanMeta.set(batch, { device, spans, spanBounds });
+}
+
+function sameBox(a: BoundingBox, b: BoundingBox): boolean {
+  return a.min.x === b.min.x && a.min.y === b.min.y && a.min.z === b.min.z
+    && a.max.x === b.max.x && a.max.y === b.max.y && a.max.z === b.max.z;
 }
 
 function zeroIndexSpan(device: GPUDevice, buffer: GPUBuffer, indexOffset: number, indexCount: number): void {
@@ -58,8 +63,8 @@ function cloneBox(b: BoundingBox, dx = 0, dy = 0, dz = 0): BoundingBox {
 export class SceneGpuBatches {
   private batches: BatchedMesh[] = [];
   private readonly batchSet = new Set<BatchedMesh>();
-  /** Per-batch entity bounds: keeping boxes separate per batch prevents disjoint batches of the same entity from creating phantom raycast hits in the gap between them. */
-  private readonly batchEntityBounds = new Map<BatchedMesh, Map<number, BoundingBox>>();
+  /** Per-batch, per-span entity bounds: keeping individual span boxes separate prevents disjoint spans or batches of the same entity from creating phantom raycast hits in the empty gap between them. */
+  private readonly batchEntityBoxes = new Map<BatchedMesh, Map<number, BoundingBox[]>>();
   private cachedUnionBounds: Map<number, BoundingBox> | null = null;
   private cachedBase: BatchedMesh[] | null = null;
   private cachedBaseLen = -1;
@@ -108,19 +113,25 @@ export class SceneGpuBatches {
     this.batches.push(batch);
     this.batchSet.add(batch);
     const meta = batchSpanMeta.get(batch);
-    const boxMap = new Map<number, BoundingBox>();
+    const boxMap = new Map<number, BoundingBox[]>();
     for (const id of distinctIds) {
-      const box = bounds?.get(id) ?? meta?.bounds.get(id);
-      if (box) boxMap.set(id, cloneBox(box, dx, dy, dz));
+      const spanList = meta?.spanBounds.get(id);
+      const explicit = bounds?.get(id);
+      if (explicit) {
+        const u = spanList && spanList.length > 1 ? unionOfBoxes(spanList) : null;
+        boxMap.set(id, u && sameBox(u, explicit) ? spanList!.map((box) => cloneBox(box, dx, dy, dz)) : [cloneBox(explicit, dx, dy, dz)]);
+      } else if (spanList && spanList.length > 0) {
+        boxMap.set(id, spanList.map((box) => cloneBox(box, dx, dy, dz)));
+      }
     }
     if (boxMap.size === 0 && batch.bounds && distinctIds.size === 1) {
       const id = batch.expressIds[0]!;
-      boxMap.set(id, {
+      boxMap.set(id, [{
         min: { x: batch.bounds.min[0], y: batch.bounds.min[1], z: batch.bounds.min[2] },
         max: { x: batch.bounds.max[0], y: batch.bounds.max[1], z: batch.bounds.max[2] },
-      });
+      }]);
     }
-    if (boxMap.size > 0) this.batchEntityBounds.set(batch, boxMap);
+    if (boxMap.size > 0) this.batchEntityBoxes.set(batch, boxMap);
     this.invalidateCache();
     return true;
   }
@@ -131,9 +142,9 @@ export class SceneGpuBatches {
     let moved = false;
     for (const b of this.batches) {
       if ((b.modelIndices?.[0] ?? 0) !== modelIndex) continue;
-      const map = this.batchEntityBounds.get(b);
+      const map = this.batchEntityBoxes.get(b);
       if (!map) continue;
-      for (const [id, box] of map) map.set(id, cloneBox(box, dx, dy, dz));
+      for (const [id, list] of map) map.set(id, list.map((box) => cloneBox(box, dx, dy, dz)));
       moved = true;
     }
     if (moved) this.cachedUnionBounds = null;
@@ -144,10 +155,10 @@ export class SceneGpuBatches {
     let touched = false;
     for (let i = this.batches.length - 1; i >= 0; i--) {
       const b = this.batches[i]!;
-      const bBoxes = this.batchEntityBounds.get(b);
+      const bBoxes = this.batchEntityBoxes.get(b);
       if (bBoxes?.delete(expressId)) {
         touched = true;
-        if (bBoxes.size === 0) this.batchEntityBounds.delete(b);
+        if (bBoxes.size === 0) this.batchEntityBoxes.delete(b);
       }
       if (!b.expressIds.includes(expressId)) continue;
       touched = true;
@@ -161,7 +172,7 @@ export class SceneGpuBatches {
       if (nextIds.length === 0) {
         destroyGpuResources(b);
         batchSpanMeta.delete(b);
-        this.batchEntityBounds.delete(b);
+        this.batchEntityBoxes.delete(b);
         this.batches.splice(i, 1);
         this.batchSet.delete(b);
       } else {
@@ -179,8 +190,8 @@ export class SceneGpuBatches {
         const boxes: BoundingBox[] = [];
         let complete = true;
         for (const id of nextIds) {
-          const box = bBoxes?.get(id);
-          if (box) boxes.push(box); else complete = false;
+          const list = bBoxes?.get(id);
+          if (list && list.length > 0) for (const box of list) boxes.push(box); else complete = false;
         }
         const u = complete ? unionOfBoxes(boxes) : null;
         if (u) {
@@ -200,15 +211,21 @@ export class SceneGpuBatches {
   ): RaycastHit | null {
     let best: RaycastHit | null = null;
     for (const b of this.batches) {
-      const boxes = this.batchEntityBounds.get(b);
-      if (!boxes || boxes.size === 0) continue;
-      const hit = raycastBoundingBoxes(rayOrigin, rayDir, rayDirInv, rayDirSign, boxes, hiddenIds, isolatedIds, clip);
-      if (!hit) continue;
+      const map = this.batchEntityBoxes.get(b);
+      if (!map || map.size === 0) continue;
       const scope = b.modelIndices?.[0];
-      if (!best || hit.distance < best.distance) {
-        best = scope !== undefined ? { ...hit, modelIndex: scope } : hit;
-      } else if (hit.distance === best.distance && hit.expressId === best.expressId && best.modelIndex !== scope) {
-        best = { expressId: best.expressId, distance: best.distance };
+      let maxBoxes = 0;
+      for (const list of map.values()) if (list.length > maxBoxes) maxBoxes = list.length;
+      for (let k = 0; k < maxBoxes; k++) {
+        const layer = new Map<number, BoundingBox>();
+        for (const [id, list] of map) if (k < list.length) layer.set(id, list[k]!);
+        const hit = raycastBoundingBoxes(rayOrigin, rayDir, rayDirInv, rayDirSign, layer, hiddenIds, isolatedIds, clip);
+        if (!hit) continue;
+        if (!best || hit.distance < best.distance) {
+          best = scope !== undefined ? { ...hit, modelIndex: scope } : hit;
+        } else if (hit.distance === best.distance && hit.expressId === best.expressId && best.modelIndex !== scope) {
+          best = { expressId: best.expressId, distance: best.distance };
+        }
       }
     }
     return best;
@@ -222,11 +239,12 @@ export class SceneGpuBatches {
     for (const b of this.batches) {
       if (!b.expressIds.includes(expressId)) continue;
       const scope = b.modelIndices?.[0];
-      const eBox = this.batchEntityBounds.get(b)?.get(expressId);
-      const box = eBox
-        ? { min: [eBox.min.x, eBox.min.y, eBox.min.z], max: [eBox.max.x, eBox.max.y, eBox.max.z] }
-        : b.bounds;
-      if (!box || matchBox(box)) out.push(scope);
+      const eBoxes = this.batchEntityBoxes.get(b)?.get(expressId);
+      if (eBoxes && eBoxes.length > 0) {
+        if (eBoxes.some((eBox) => matchBox({ min: [eBox.min.x, eBox.min.y, eBox.min.z], max: [eBox.max.x, eBox.max.y, eBox.max.z] }))) out.push(scope);
+      } else if (!b.bounds || matchBox(b.bounds)) {
+        out.push(scope);
+      }
     }
     return out;
   }
@@ -247,13 +265,15 @@ export class SceneGpuBatches {
   }
 
   private getUnionEntityBounds(): Map<number, BoundingBox> | null {
-    if (this.batchEntityBounds.size === 0) return null;
+    if (this.batchEntityBoxes.size === 0) return null;
     if (!this.cachedUnionBounds) {
       const union = new Map<number, BoundingBox>();
-      for (const map of this.batchEntityBounds.values()) {
-        for (const [id, box] of map) {
-          const prev = union.get(id);
-          union.set(id, prev ? mergeBox(prev, box) : cloneBox(box));
+      for (const map of this.batchEntityBoxes.values()) {
+        for (const [id, list] of map) {
+          for (const box of list) {
+            const prev = union.get(id);
+            union.set(id, prev ? mergeBox(prev, box) : cloneBox(box));
+          }
         }
       }
       this.cachedUnionBounds = union;
@@ -289,8 +309,8 @@ export class SceneGpuBatches {
         });
       }
     }
-    for (const map of this.batchEntityBounds.values()) {
-      for (const box of map.values()) boxes.push(box);
+    for (const map of this.batchEntityBoxes.values()) {
+      for (const list of map.values()) for (const box of list) boxes.push(box);
     }
     return unionOfBoxes(boxes);
   }
@@ -308,7 +328,7 @@ export class SceneGpuBatches {
     }
     this.batches = [];
     this.batchSet.clear();
-    this.batchEntityBounds.clear();
+    this.batchEntityBoxes.clear();
     this.invalidateCache();
   }
 

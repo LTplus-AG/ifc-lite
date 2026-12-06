@@ -77,6 +77,7 @@ export function createGpuTessellatedBatchedMesh(
   let mnX = Infinity, mnY = Infinity, mnZ = Infinity, mxX = -Infinity, mxY = -Infinity, mxZ = -Infinity;
   const expressIds: number[] = [], modelIndices: (number | undefined)[] = [];
   const spanMap = new Map<number, { indexOffset: number; indexCount: number }[]>();
+  const spanBounds = new Map<number, { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }[]>();
   for (const sp of result.spans) {
     if (!Number.isInteger(sp.indexOffset) || !Number.isInteger(sp.indexCount) || sp.indexCount % 3 !== 0
       || sp.indexOffset < 0 || sp.indexCount < 0 || sp.indexOffset + sp.indexCount > result.indexCount) {
@@ -93,6 +94,9 @@ export function createGpuTessellatedBatchedMesh(
     const list = spanMap.get(sp.entityId);
     if (list) list.push({ indexOffset: sp.indexOffset, indexCount: sp.indexCount });
     else spanMap.set(sp.entityId, [{ indexOffset: sp.indexOffset, indexCount: sp.indexCount }]);
+    const box = { min: { x: x0, y: y0, z: z0 }, max: { x: x1, y: y1, z: z1 } };
+    const bList = spanBounds.get(sp.entityId);
+    if (bList) bList.push(box); else spanBounds.set(sp.entityId, [box]);
     if (x0 < mnX) mnX = x0; if (y0 < mnY) mnY = y0; if (z0 < mnZ) mnZ = z0;
     if (x1 > mxX) mxX = x1; if (y1 > mxY) mxY = y1; if (z1 > mxZ) mxZ = z1;
   }
@@ -112,7 +116,7 @@ export function createGpuTessellatedBatchedMesh(
   if (dh?.fallbackBuffer) { dh.fallbackBuffer.destroy(); dh.fallbackBuffer = null; }
   const bounds = { min: [mnX, mnY, mnZ] as [number, number, number], max: [mxX, mxY, mxZ] as [number, number, number] };
   const batch: BatchedMesh = { id: options.id ?? 0, colorKey: options.colorKey, vertexBuffer: result.vertexBuffer, indexBuffer: result.indexBuffer, indexCount: result.indexCount, color: options.color, expressIds, modelIndices, uniformSlot, bindGroup, bounds, origin: options.origin };
-  registerGpuBatchSpanMeta(batch, options.device, spanMap, collectSpanEntityBounds(result.spans, options.origin));
+  registerGpuBatchSpanMeta(batch, options.device, spanMap, spanBounds);
   return batch;
 }
 

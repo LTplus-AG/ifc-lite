@@ -15,22 +15,19 @@
  * mutation, so `mutation_undo` takes it back whole.
  */
 
-import type { IfcDataStore } from '@ifc-lite/parser';
+import { readEPSetMapConversion, type IfcDataStore } from '@ifc-lite/parser';
 import { isExpressibleMapUnit } from '@ifc-lite/export';
 import { PropertyValueType } from '@ifc-lite/data';
 import { recordCompoundMutation, recordSessionMutation, StoreEditor, type MutablePropertyView } from '@ifc-lite/mutations';
 import { collectGeorefModelFacts, governedByEntity, operationSetsOf, storageForSchema, type GeorefModelFacts } from './model-facts.js';
-import { conventionSetsOf, decodeNumber, sourceOrderConflicts } from './epset-locator.js';
-import { CRS_FIELDS, MC_FIELDS, exporterKey, planRemove, planSet, stateAfter, type GeorefWritePlan, type PropertySetOp, type StepGeorefMutations } from './plan.js';
+import { conventionSetsOf, sourceOrderConflicts } from './epset-locator.js';
+import { CRS_FIELDS, MC_FIELDS, exporterKey, planRemove, planSet, type GeorefWritePlan, type PropertySetOp, type StepGeorefMutations } from './plan.js';
 import { withAttributeEdits } from './attribute-overlay.js';
 import { assertWritable, assessTrust } from './trust.js';
 import { planUpdate } from './plan-update.js';
-import { compact, readSourceGeoreferencing, readWithoutGeoreferencing, rotationOf } from './read.js';
+import { compact, emptyGeoreferencingState, fromGeoreferenceInfo, readSourceGeoreferencing, readWithoutGeoreferencing, rotationOf } from './read.js';
 import { planSiteWrite, withSiteEdits } from './site-write.js';
-import { GeoreferencingError, type GeorefSiteInput, type GeorefSiteWriteResult, type GeorefMapConversionAttributes, type GeorefProjectedCRSAttributes, type GeoreferencingState, type GeoreferencingWriteRequest, type GeoreferencingWriteResult } from './types.js';
-
-/** The per-axis factors, which the reader takes as absent when zero. */
-const FACTOR_FIELDS: ReadonlySet<string> = new Set(['FactorX', 'FactorY', 'FactorZ']);
+import { GeoreferencingError, type GeorefSiteInput, type GeorefSiteWriteResult, type GeoreferencingState, type GeoreferencingWriteRequest, type GeoreferencingWriteResult } from './types.js';
 
 export interface GeoreferencingSessionDeps {
   store: IfcDataStore;
@@ -199,26 +196,16 @@ export class GeoreferencingSession {
         untrusted: [`${operationSets.join(', ')} also place the model and were edited around; bim.georef does not read them back`],
       };
     }
-    const text = (value: unknown) => typeof value === 'number' ? String(value)
-      : typeof value === 'string' && value.length > 0 ? value : undefined;
-    // A zero factor is no factor to the reader (it applies 1).
-    const number = (field: string, value: unknown) => {
-      const n = decodeNumber(value);
-      return n === 0 && FACTOR_FIELDS.has(field) ? undefined : n;
-    };
-    const pick = (loc: GeorefModelFacts['ePSetMapConversion'], fields: readonly string[], numeric = false) =>
-      loc ? Object.fromEntries(fields.map((f) => [f, numeric ? number(f, loc.values[f]) : text(loc.values[f])])
-        // A blank Name is no name, as the reader says (#12665).
-        .filter(([f, value]) => value !== undefined && (f !== 'Name' || String(value).trim() !== ''))) : null;
-    const mc = pick(facts.ePSetMapConversion, MC_FIELDS, true);
-    const crs = pick(facts.ePSetProjectedCRS, CRS_FIELDS);
-    // With no usable Name of its own, the reader names the CRS by the operation's TargetCRS (#12665).
-    const target = text(facts.ePSetMapConversion?.values['TargetCRS']);
-    if (crs && mc && crs.Name === undefined && target?.trim()) crs.Name = target;
-    // A named ePSet_ProjectedCRS with no operation set still declares its CRS, as the reader says (#12665).
-    if (!mc && crs?.Name === undefined) return none();
-    // stateAfter describes a write; this is a read-back, pending only while a bim.georef write stands.
-    const state = { ...stateAfter({ modelId: this.deps.modelId, facts }, 'propertySets', crs as GeorefProjectedCRSAttributes | null, mc as unknown as GeorefMapConversionAttributes | null), pending };
+    const mc = facts.ePSetMapConversion;
+    const crs = facts.ePSetProjectedCRS;
+    if (!mc && !crs) return none();
+    const input = (set: NonNullable<typeof mc>) => ({ ...set, id: set.orphan ?? set.hostId });
+    const info = readEPSetMapConversion(mc ? input(mc) : undefined, crs ? input(crs) : undefined);
+    if (!info) return none();
+    const state = fromGeoreferenceInfo(
+      emptyGeoreferencingState(this.deps.modelId, facts.schema), info, this.deps.store, true,
+    );
+    state.pending = pending;
     // The unit's resolution is the source reading's while the label is the file's own; a label the session
     // wrote or an edit changed is resolved only when the writer can express it. Never marked resolved by presence alone.
     const unit = state.ProjectedCRS?.MapUnit;

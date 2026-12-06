@@ -10034,6 +10034,7 @@
     "quantitySiScale: function",
     "readCurrentProjectUnits: function",
     "readCurrentTypeQuantities: function",
+    "readEPSetMapConversion: function",
     "ref: function",
     "resolveAllMaterialDefIds: function",
     "resolveEffectiveEntityRecord: function",

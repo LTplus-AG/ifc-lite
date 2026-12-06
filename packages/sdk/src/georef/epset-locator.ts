@@ -29,7 +29,7 @@ import type { EPSetLocation } from './model-facts.js';
 const isConvention = (name: string | undefined) => georefPsetKey(name) !== undefined;
 const NUMERIC = Object.freeze(['Eastings', 'Northings', 'OrthogonalHeight', 'XAxisAbscissa', 'XAxisOrdinate', 'Scale', 'FactorX', 'FactorY', 'FactorZ']);
 /** A number as the reader reads one: a finite number, or text that is one (some writers store Eastings as text). */
-export function decodeNumber(value: unknown): number | undefined {
+function decodeNumber(value: unknown): number | undefined {
   const n = typeof value === 'number' ? value : typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN;
   return Number.isFinite(n) ? n : undefined;
 }
@@ -98,17 +98,16 @@ function sourceRels(store: IfcDataStore, sets: SourceSets): NonNullable<SourceSe
   return sets.rels;
 }
 
-/** A set's properties, name → value, read from the effective records (created or source, edits applied). */
-function recordValues(effective: EffectiveEntities, id: number): Record<string, unknown> {
+/** A set's nominal values in their stored order, including duplicate properties. */
+function recordNominals(effective: EffectiveEntities, id: number): EPSetLocation['nominals'] {
   const read = effective.attributesOf(id);
   const props = 'attributes' in read ? read.attributes[4] : undefined;
-  const values: Record<string, unknown> = {};
+  const values: EPSetLocation['nominals'] = [];
   for (const p of Array.isArray(props) ? props : []) {
     const atom = typeof p === 'number' ? effective.attributesOf(p) : undefined;
     if (!atom || !('attributes' in atom) || typeof atom.attributes[0] !== 'string') continue;
     const value = Array.isArray(atom.attributes[2]) ? atom.attributes[2][1] : atom.attributes[2];
-    // Only a copy the reader counts hides an earlier one (#12262).
-    if (isCountedValue(value)) values[atom.attributes[0]] = value;
+    values.push([atom.attributes[0], value]);
   }
   return values;
 }
@@ -190,26 +189,27 @@ export function locateConventionSets(store: IfcDataStore, view: MutablePropertyV
     for (const pset of view.getForEntity(host)) {
       const key = `${host}|${pset.name.toLowerCase()}`;
       if (!isConvention(pset.name)) continue;
-      const values: Record<string, unknown> = {};
-      for (const prop of pset.properties) if (isCountedValue(prop.value)) values[prop.name] = prop.value;
       // The set this entry comes from, by its GlobalId (the view's order is not the file's): a set renamed out is still
       // listed, and is skipped so that the copies are the records the file will contain.
       const backing = pset.globalId ? sets.byGlobalId.get(pset.globalId) : undefined;
       if (backing !== undefined && (renamedOut.has(backing) || view.isDeleted(backing))) continue;
       const wasEdited = edited.has(key);
-      copies.push({ hostId: host, name: pset.name, values, managed: managedHosts.has(host), edited: wasEdited, order: wasEdited || backing === undefined ? Infinity : backing, fileRank: backing === undefined ? Infinity : (rank.get(backing) ?? Infinity) });
+      const nominals = !wasEdited && backing !== undefined
+        ? recordNominals(effective, backing)
+        : pset.properties.map((prop) => [prop.name, prop.value] as const);
+      copies.push({ hostId: host, name: pset.name, nominals, managed: managedHosts.has(host), edited: wasEdited, order: wasEdited || backing === undefined ? Infinity : backing, fileRank: backing === undefined ? Infinity : (rank.get(backing) ?? Infinity) });
     }
   }
   // A set renamed into a convention name: the view still lists it under its old name, so it is read from its record.
   for (const [id, name] of renamedIn) {
     const on = [...new Set(rels.filter((r) => r.set === id).flatMap((r) => r.hosts))];
     for (const host of on.length > 0 ? on : [0]) {
-      copies.push({ hostId: host, ...(on.length === 0 ? { orphan: id } : {}), name, values: recordValues(effective, id), managed: managedHosts.has(host), edited: true, order: Infinity, fileRank: Infinity });
+      copies.push({ hostId: host, ...(on.length === 0 ? { orphan: id } : {}), name, nominals: recordNominals(effective, id), managed: managedHosts.has(host), edited: true, order: Infinity, fileRank: Infinity });
     }
   }
   // A set no relationship attaches to anything: the reader still takes it.
   for (const [id, name] of named) {
-    if (!attached.has(id) && !renamedIn.has(id)) copies.push({ hostId: 0, orphan: id, name, values: recordValues(effective, id), managed: false, edited: false, order: sets.named.has(id) ? id : Infinity, fileRank: rank.get(id) ?? Infinity });
+    if (!attached.has(id) && !renamedIn.has(id)) copies.push({ hostId: 0, orphan: id, name, nominals: recordNominals(effective, id), managed: false, edited: false, order: sets.named.has(id) ? id : Infinity, fileRank: rank.get(id) ?? Infinity });
   }
 
   // The sets the reader can place the model by: the written pair and, by its own rule, the operation sets it uses.
@@ -244,8 +244,8 @@ export function locateConventionSets(store: IfcDataStore, view: MutablePropertyV
   // The operation sets the reader uses are read first-copy too: the same ambiguity applies to them.
   for (const key of relevant.keys) if (!WRITTEN_PSET_KEYS.has(key)) pick(key);
   // A value the reader would not read as a number (`abc` where Eastings belongs) is not a state anyone can state.
-  for (const [field, value] of Object.entries(mapConversion?.values ?? {})) {
-    if (NUMERIC.includes(field) && decodeNumber(value) === undefined) ambiguous.push(`${field} of ${describeSet(mapConversion!)} is ${JSON.stringify(value)}, which is not a number`);
+  for (const [field, value] of mapConversion?.nominals ?? []) {
+    if (isCountedValue(value) && NUMERIC.includes(field) && decodeNumber(value) === undefined) ambiguous.push(`${field} of ${describeSet(mapConversion!)} is ${JSON.stringify(value)}, which is not a number`);
   }
   // A property record of a convention set renamed, retyped or deleted through the generic API is not a property edit.
   // The rest of the subgraph the export of a convention set serializes, none of which is interpreted: a set's class,

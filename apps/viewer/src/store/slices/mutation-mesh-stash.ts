@@ -13,7 +13,7 @@
  * doesn't get the mesh turned twice on restore.
  */
 
-import { hostsOtherEntities } from '@ifc-lite/renderer/core';
+import { hostsOtherEntities } from '@ifc-lite/renderer';
 import { liveEntityConforms } from '@ifc-lite/create';
 import { remeshAuthoredElement } from './authoredFallbackMesh.js';
 import type { MeshData } from '@ifc-lite/geometry';

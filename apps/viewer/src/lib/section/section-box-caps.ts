@@ -14,7 +14,7 @@
  * does too: dragging one face re-cuts that face alone.
  */
 
-import { SECTION_BOX_CAP_FACES, planeBasis, sectionBoxCapKey } from '@ifc-lite/renderer/core';
+import { SECTION_BOX_CAP_FACES, planeBasis, sectionBoxCapKey } from '@ifc-lite/renderer';
 import type { SectionBox, SectionPlane } from '@/store/types';
 import { faceSide, sectionBoxFaceNormal } from './section-box';
 import { boxHoldingPlane } from './section-render-clip';

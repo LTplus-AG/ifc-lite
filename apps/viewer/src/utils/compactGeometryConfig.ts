@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { COMPACT_CELL_METRES, loadCompactGeometry } from '@ifc-lite/geometry/compact';
-import { loadCompactPages } from '@ifc-lite/renderer/core';
+import { loadCompactPages } from '@ifc-lite/renderer';
 
 /**
  * Compact GPU records (`@ifc-lite/geometry` compact-geometry.ts): the geometry

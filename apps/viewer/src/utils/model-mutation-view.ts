@@ -4,7 +4,7 @@
 
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { federationRegistry } from '@ifc-lite/renderer/core';
+import { federationRegistry } from '@ifc-lite/renderer';
 import { configureMutationView } from './configureMutationView.js';
 import { sourceWatermark } from './source-watermark.js';
 import { hasPendingWorkOutsideView } from '@/store/slices/pending-outside-view';

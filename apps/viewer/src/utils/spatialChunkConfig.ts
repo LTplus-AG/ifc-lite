@@ -16,7 +16,7 @@
  *   globalThis.__IFC_LITE_CHUNKS = { cellSize: 16 }  // same, explicit
  */
 
-import { DEFAULT_CHUNK_CELL_SIZE, type SpatialChunkingConfig } from '@ifc-lite/renderer/core';
+import { DEFAULT_CHUNK_CELL_SIZE, type SpatialChunkingConfig } from '@ifc-lite/renderer';
 import { readPerfFlag } from '../lib/perf/flags.js';
 
 export function getSpatialChunkingConfig(): SpatialChunkingConfig | null {

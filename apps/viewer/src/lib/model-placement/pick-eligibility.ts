@@ -11,7 +11,7 @@
  * models, narrowed to the chosen reference model when one is set. A hidden
  * model is never eligible.
  */
-import { isEntityVisible } from '@ifc-lite/renderer/core';
+import { isEntityVisible } from '@ifc-lite/renderer';
 
 export type PickRole = 'source' | 'target';
 

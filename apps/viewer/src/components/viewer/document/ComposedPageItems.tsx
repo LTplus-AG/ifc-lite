@@ -4,8 +4,7 @@
 
 import { useMemo, type CSSProperties, type ReactNode } from 'react';
 import type { BCFTopic } from '@ifc-lite/bcf';
-import type { Aggregation } from '@ifc-lite/charts';
-import { renderChartSvg } from '@ifc-lite/charts/render';
+import { renderChartSvg, type Aggregation } from '@ifc-lite/charts';
 import { REPORT_THEME } from '@/lib/export/report/generate-report-pdf';
 import { chartSourceMessageLines } from '@/lib/export/report/render-source-message';
 import { isRecordedChart } from '@/lib/charts/chart-source';

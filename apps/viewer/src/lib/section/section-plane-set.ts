@@ -13,7 +13,7 @@
  * placeholder, which is what "no cuts" means.
  */
 
-import { MAX_EXTRA_CLIP_PLANES } from '@ifc-lite/renderer/core';
+import { MAX_EXTRA_CLIP_PLANES } from '@ifc-lite/renderer';
 import type { SectionPlane } from '@/store/types';
 import { SECTION_PLANE_DEFAULTS } from '@/store/constants';
 

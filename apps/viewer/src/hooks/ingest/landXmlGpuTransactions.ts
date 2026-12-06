@@ -7,7 +7,7 @@
 import type { CoordinateInfo, ModelSpatialReference } from '@ifc-lite/geometry';
 import type { LandXmlDeclaredCrs } from './landXmlRenderFrame.js';
 import type { LandXmlGeorefAssumptions } from './landXmlGeorefAssumptions.js';
-import { federationRegistry } from '@ifc-lite/renderer/core';
+import { federationRegistry } from '@ifc-lite/renderer';
 import { useViewerStore } from '@/store';
 import { getGlobalRenderer } from '../useBCF.js';
 import type { LandXmlGeometryPreflight } from './landXmlIngest.js';

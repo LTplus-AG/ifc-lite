@@ -13,8 +13,8 @@
  * events without a canvas.
  */
 import { useEffect, useRef, useState } from 'react';
-import type { ChartItem } from '@ifc-lite/charts';
-import { DEFAULT_THEME, type ChartTheme, type EChartsOptionObject } from '@ifc-lite/charts/render';
+import type { ChartItem, EChartsOptionObject, ChartTheme } from '@ifc-lite/charts';
+import { DEFAULT_THEME } from '@ifc-lite/charts';
 import { useViewerStore } from '@/store';
 
 /** What a chart click hands back: the items (series + category) now selected. */

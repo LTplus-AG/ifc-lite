@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { federationRegistry } from '@ifc-lite/renderer/core';
+import { federationRegistry } from '@ifc-lite/renderer';
 import type { EntityRef, FederatedModel } from './types.js';
 
 /** Shape accepted by `toGlobalIdFromModels` — re-export it so consumers can

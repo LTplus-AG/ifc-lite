@@ -12,7 +12,7 @@
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
-import { materializeShardOccurrences } from '@ifc-lite/renderer/core';
+import { materializeShardOccurrences } from '@ifc-lite/renderer';
 import type { ReadOptions } from './backing-reader';
 import type { ModelGeometryBacking } from './geometry-backing-registry';
 import { GeometryUnavailableError } from './geometry-readback';

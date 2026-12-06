@@ -13,7 +13,7 @@
 import React, { useMemo } from 'react';
 import type { Measurement, SnapVisualization, ActivePolyline, PolylineMeasurement } from '@/store';
 import type { MeasurementConstraintEdge } from '@/store/types';
-import { SnapType, type SnapTarget } from '@ifc-lite/renderer/core';
+import { SnapType, type SnapTarget } from '@ifc-lite/renderer';
 import { formatDistance } from './formatDistance';
 import { distanceComponents, formatAxisDeltas, formatHorizontalVertical } from './measure-modes/components';
 import { inclination, formatInclination } from './measure-modes/inclination';

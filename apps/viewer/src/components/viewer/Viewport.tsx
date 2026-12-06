@@ -11,7 +11,7 @@ import { createPlacedEntityBoundsLookup, placedBoundsExcludingTypes } from '@/li
  */
 
 import { useCallback, useEffect, useRef, useState, useMemo } from 'react';
-import { Renderer, type VisualEnhancementOptions, type LightingEnvironment } from '@ifc-lite/renderer/core';
+import { Renderer, type VisualEnhancementOptions, type LightingEnvironment } from '@ifc-lite/renderer';
 import type { MeshData, CoordinateInfo, PointCloudAsset } from '@ifc-lite/geometry';
 import { useViewerStore, resolveEntityRef, type CameraViewpoint } from '@/store';
 import { LIGHTING_PRESETS } from '@/lib/lighting-presets';
@@ -189,7 +189,7 @@ export function Viewport({
 
   // pickResult.expressId is a globalId (transformed at load time); the shared
   // click selection writes both selection channels (viewport-selection.ts).
-  const handlePickForSelection = useCallback((pickResult: import('@ifc-lite/renderer/core').PickResult | null) => {
+  const handlePickForSelection = useCallback((pickResult: import('@ifc-lite/renderer').PickResult | null) => {
     selectPickedGlobalId(pickResult?.expressId ?? null);
   }, []);
 

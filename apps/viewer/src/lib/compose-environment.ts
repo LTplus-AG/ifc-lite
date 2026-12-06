@@ -17,7 +17,7 @@
  * the resulting uniform values rather than through the Viewport component.
  */
 
-import { resolveEnvironment, type LightingEnvironment } from '@ifc-lite/renderer/core';
+import { resolveEnvironment, type LightingEnvironment } from '@ifc-lite/renderer';
 import { sunLightingForAltitude } from './geo/solar-direction.js';
 
 export interface EnvironmentTrims {

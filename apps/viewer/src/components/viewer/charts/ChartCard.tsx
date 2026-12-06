@@ -10,8 +10,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Copy, Crosshair, Pencil, X } from 'lucide-react';
-import type { Aggregation, ChartDataset, ChartSource, ChartSpec, PaletteAssignment } from '@ifc-lite/charts';
-import { buildEChartsOption } from '@ifc-lite/charts/render';
+import { buildEChartsOption, type Aggregation, type ChartDataset, type ChartSource, type ChartSpec, type PaletteAssignment } from '@ifc-lite/charts';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n/useTranslation';
 import { useViewerStore } from '@/store';

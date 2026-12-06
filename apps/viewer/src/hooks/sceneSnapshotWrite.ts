@@ -16,7 +16,7 @@
  * so harnesses that wait for `cache.write*` spans wait for it too.
  */
 
-import { encodeSceneSnapshotInSlices, reorderSnapshotPieces, type SceneSnapshot } from '@ifc-lite/renderer/core';
+import { encodeSceneSnapshotInSlices, reorderSnapshotPieces, type SceneSnapshot } from '@ifc-lite/renderer';
 import { tapSceneSnapshot } from '../lib/perf/sceneIdentityTap.js';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { LoadTrace } from '@ifc-lite/load-trace';

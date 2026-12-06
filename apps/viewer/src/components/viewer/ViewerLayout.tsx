@@ -8,7 +8,6 @@ import type { PanelImperativeHandle } from 'react-resizable-panels';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { useTranslation } from '@/i18n';
 import { styleInterpolatedValues } from '@/i18n/richInterpolate';
-import { MobileSearchInline } from './MobileSearchInline';
 import { RibbonToolbar } from './ribbon/RibbonToolbar';
 import { HierarchyPanel } from './HierarchyPanel';
 import { StatusBar } from './StatusBar';
@@ -27,7 +26,6 @@ import { ShellStoreEffects } from './ShellStoreEffects';
 import { useActionLogger } from '@/hooks/useActionLogger';
 import { usePrivacyDisclosure } from '@/hooks/usePrivacyDisclosure';
 import { isSafeMode } from '@/lib/safe-mode';
-import { MobileShell } from './MobileShell';
 import { ShieldAlert } from 'lucide-react';
 import {
   DeferredExtensionDockHost,
@@ -37,7 +35,6 @@ import { useModelUrlAutoload } from '@/hooks/useModelUrlAutoload';
 import { useProcessedModelAutoload } from '@/hooks/useProcessedModelAutoload';
 import { useArtifactDeepLink } from '@/hooks/useArtifactDeepLink';
 import { useViewerStore } from '@/store';
-import { joinRoomFromPageUrl } from '@/lib/collab/deep-link-join';
 import { toast } from '@/components/ui/toast';
 import { EntityContextMenuHost } from './EntityContextMenuHost';
 import { AnonymizedExportDialogHost } from './anonymized-export/AnonymizedExportDialogHost';
@@ -50,6 +47,8 @@ import { LEFT_PANEL_DEFAULT_SIZE } from '@/store/layoutReset';
 
 const KeyboardShortcutsDialog = lazyChunk(() => import('./KeyboardShortcutsDialog').then(m => ({ default: m.KeyboardShortcutsDialog })));
 const AgentBridgeHost = lazyChunk(() => import('@/components/agent-bridge/AgentBridgeHost').then(m => ({ default: m.AgentBridgeHost })));
+const MobileSearchInline = lazyChunk(() => import('./MobileSearchInline').then(m => ({ default: m.MobileSearchInline })));
+const MobileShell = lazyChunk(() => import('./MobileShell').then(m => ({ default: m.MobileShell })));
 
 /** Hierarchy's minimum width, % of the main row. */
 const LEFT_PANEL_MIN_SIZE = 10;
@@ -101,11 +100,15 @@ export function ViewerLayout() {
   useEffect(() => {
     if (collabJoinDoneRef.current) return;
     collabJoinDoneRef.current = true;
-    try {
-      joinRoomFromPageUrl(window.location.search, useViewerStore.getState);
-    } catch (err) {
-      console.error('[collab] deep-link join failed:', err);
-    }
+    const search = window.location.search;
+    if (!new URLSearchParams(search).has('room')) return;
+    void import('@/lib/collab/deep-link-join')
+      .then(({ joinRoomFromPageUrl }) => {
+        joinRoomFromPageUrl(search, useViewerStore.getState);
+      })
+      .catch((err) => {
+        console.error('[collab] deep-link join failed:', err);
+      });
   }, []);
 
   // Surface a room whose geometry never arrived. The joiner sets this on the
@@ -267,7 +270,7 @@ export function ViewerLayout() {
         <AnonymizedExportDialogHost />
         {/* The compact mobile controls (below or beside the viewport) and the desktop ribbon share command homes. */}
         {isMobile
-          ? <MobileSearchInline />
+          ? <Suspense fallback={null}><MobileSearchInline /></Suspense>
           : <RibbonToolbar onShowShortcuts={shortcutsDialog.toggle} />}
         <WorkspaceMigrationNotice />
 
@@ -368,7 +371,7 @@ export function ViewerLayout() {
         )}
 
         {/* Main Content Area - Mobile Layout: the viewport with the commands and panels placed by the form factor (#9718). */}
-        {isMobile && <MobileShell analysisExtension={activeAnalysisExtension ?? null} />}
+        {isMobile && <Suspense fallback={null}><MobileShell analysisExtension={activeAnalysisExtension ?? null} /></Suspense>}
 
         {/* Extension dock.bottom slot — collapses to nothing when no
             extension contributes here. */}

@@ -93,6 +93,9 @@ describe('georeferencing goes with editing', () => {
     const model = { ...fixtureModel('geo'), ifcDataStore: store, fileSize: 200, maxExpressId: 1, loadedAt: 1 } as FederatedModel;
     useViewerStore.setState({ ...fixtureModels(model), editEnabled: true });
     render(<ModelMetadataPanel model={model} />);
+    await act(async () => {
+      await import('@/components/viewer/properties/GeoreferencingPanel');
+    });
     const offered = buttonsNamed('Add Georeferencing');
     cleanup();
     return offered;

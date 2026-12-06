@@ -60,7 +60,7 @@ import { currentLevelYForModels } from '@/lib/level-arrival';
 
 import { useMouseControls, type MouseState } from './useMouseControls.js';
 import { RectSelectionOverlay, type RectSelectionRect } from './RectSelectionOverlay.js';
-import { SceneOverlayRoot } from '@/components/viewport-ui/scene';
+import { SceneOverlayRoot } from '@/components/viewport-ui/scene/SceneOverlayRoot';
 import { useTouchControls, type TouchState } from './useTouchControls.js';
 import { useKeyboardControls } from './useKeyboardControls.js';
 import { useSpaceMouseControls } from './useSpaceMouseControls.js';
@@ -74,11 +74,9 @@ import {
   type SectionClipForGrid,
 } from '../../hooks/useSymbolicAnnotations.js';
 import { useAlignmentLines3D } from '../../hooks/useAlignmentLines3D.js';
-import { useDxfUnderlays3DLines } from '../../hooks/useDxfUnderlay.js';
 import { useLandXmlRendererOverlay } from '../../hooks/useLandXmlOverlayLines.js';
-import { useCentrelineRendererOverlay } from '../../hooks/useCentrelineRendererOverlay.js';
 import { selectPickedGlobalId, toggleGlobalIdInSelection } from './viewport-selection.js';
-import { useDxfRendererOverlay } from './dxf-lines-3d-upload.js';
+import { CentrelineOverlayHost, DxfUnderlay3DHost } from './ViewportRendererLazyHosts.js';
 import { useViewportSymbolicUploads } from './useViewportSymbolicUploads.js';
 import { subscribeViewportHealth } from './device-loss-report.js';
 import { useAuthoringOverlay } from './useAuthoringOverlay.js';
@@ -1193,16 +1191,9 @@ export function Viewport({
     fills: annotationFills3D, texts: annotationTexts3D,
   });
 
-  // DXF reference-layer line paths in the 3D viewport (issue #2043,
-  // follow-up to #1782/#1929's 2D-only DXF underlay). Gated by each
-  // underlay's own `visible3D` toggle (visibility-layers-panel control, not
-  // a load-time choice — see DxfUnderlayPanel.tsx), independent of the 2D
-  // drawing panel's underlay. Only line paths are lifted to 3D; fills/text
-  // are not (see dxfUnderlayToWorldLines3D's doc).
-  const dxfLines3D = useDxfUnderlays3DLines(coordinateInfo);
-  useDxfRendererOverlay(rendererRef, dxfLines3D, isInitialized, gpuRecoveryEpoch);
+  // DXF 3D underlay lines (#2043) and selected-source centrelines mount lazily
+  // via DxfUnderlay3DHost / CentrelineOverlayHost below once activated.
   useLandXmlRendererOverlay(rendererRef, isInitialized, gpuRecoveryEpoch);
-  useCentrelineRendererOverlay(rendererRef, isInitialized, gpuRecoveryEpoch);
 
   // ===== Streaming progress =====
   const isStreaming = useViewerStore((state) => state.geometryStreamingActive);
@@ -1466,6 +1457,17 @@ export function Viewport({
       <SceneOverlayRoot>
         <RectSelectionOverlay rect={rectSelection} />
       </SceneOverlayRoot>
+      <DxfUnderlay3DHost
+        rendererRef={rendererRef}
+        coordinateInfo={coordinateInfo}
+        isInitialized={isInitialized}
+        recoveryEpoch={gpuRecoveryEpoch}
+      />
+      <CentrelineOverlayHost
+        rendererRef={rendererRef}
+        isInitialized={isInitialized}
+        recoveryEpoch={gpuRecoveryEpoch}
+      />
     </div>
   );
 }

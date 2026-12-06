@@ -29,7 +29,7 @@ import { VisibilityChips } from '@/components/viewport-ui/hud/VisibilityChips';
 import { ToolOverlays } from './ToolOverlays';
 import { BasepointOverlayHost } from './BasepointOverlayHost';
 import { StructuralGlyphLayer } from './structural/StructuralGlyphLayer';
-import { SceneOverlayRoot } from '@/components/viewport-ui/scene';
+import { SceneOverlayRoot } from '@/components/viewport-ui/scene/SceneOverlayRoot';
 import { DrawingRuntimeHost } from './drawing/DrawingRuntimeHost';
 import {
   AnnotationLayerHost,
@@ -40,8 +40,7 @@ import {
   ZoneAssignmentSyncHost,
   ZoneOverlayHost,
 } from './ViewportLazyHosts';
-import { useSolarEnvironment } from '@/hooks/useSolarEnvironment';
-import { useSolarSweep } from '@/hooks/useSolarSweep';
+import { SolarStudyHost } from './ViewportRendererLazyHosts';
 import { getViewerStoreApi, useViewerStore, LiveViewerScope } from '@/store';
 import { isMeshTypeVisible } from '@/store/typeVisibilityFilter';
 import { useRetypedClasses } from '@/hooks/useViewerSelectors';
@@ -289,11 +288,7 @@ function ViewportContainerLive() {
       mapConversion: preview ? { ...sourceGeoref.mapConversion, ...preview } : sourceGeoref.mapConversion };
   }, [sourceGeoref, projectionKind, cesiumPlacementDraft, cesiumPlacementDraftModelId]);
 
-  // Feed the solar study's sun position into the WebGPU lighting environment
-  // (viewer-space sun direction + panel readout when Cesium is off).
-  useSolarEnvironment(georef);
-  // Sweep animation runs here so collapsing/closing the panel doesn't stop it.
-  useSolarSweep();
+  // Solar study environment + sweep run inside SolarStudyHost once solarEnabled turns on.
 
   // Determine whether Cesium button should be visible (model has georef or user added it via mutations).
   // Runs independently of cesiumEnabled so the button appears/disappears reactively.
@@ -818,6 +813,7 @@ function ViewportContainerLive() {
       <EmptyVisibilityNotice visible={visibleResultEmpty} />
       <ZoneAssignmentSyncHost />
       <DrawingRuntimeHost mergedGeometry={mergedGeometryResult} computedIsolatedIds={computedIsolatedIds} />
+      <SolarStudyHost georef={georef} />
       <Toaster variant="absolute" />
     </div>
   );

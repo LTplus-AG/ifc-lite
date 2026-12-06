@@ -10,13 +10,15 @@
  * activates, or a drawing is present.
  */
 
-import { Suspense, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import type { GeometryResult } from '@ifc-lite/geometry';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { useViewerStore } from '@/store';
-import { useDrawing2DPersistence } from '@/hooks/useDrawing2DPersistence';
-import { useDrawingMarkupRestoreOnLoad } from '@/hooks/useDrawingMarkupRestoreOnLoad';
 import { isDrawingPanelShown } from '@/lib/section-drawing-settled';
+
+const DrawingPersistenceActive = lazyChunk(() =>
+  import('./DrawingPersistenceActive').then((m) => ({ default: m.DrawingPersistenceActive })),
+);
 
 const DrawingGenerationActive = lazyChunk(() =>
   import('./DrawingGenerationActive').then((m) => ({ default: m.DrawingGenerationActive })),
@@ -28,25 +30,44 @@ interface DrawingRuntimeHostProps {
 }
 
 export function DrawingRuntimeHost({ mergedGeometry, computedIsolatedIds }: DrawingRuntimeHostProps = {}) {
-  // Both restores run with no drawing view mounted — safe together, see
-  // `useDrawingMarkupRestoreOnLoad`'s module doc (#4153 vs #4159).
-  useDrawing2DPersistence();
-  useDrawingMarkupRestoreOnLoad();
-
+  const activeModelId = useViewerStore((s) => s.activeModelId);
+  const hasModels = useViewerStore((s) => s.models.size > 0);
   const panelVisible = useViewerStore(isDrawingPanelShown);
   const activeTool = useViewerStore((s) => s.activeTool);
   const hasDrawing = useViewerStore((s) => s.drawing2D !== null);
   const needsEngine = panelVisible || activeTool === 'section' || hasDrawing;
-  const [activated, setActivated] = useState(false);
-  if (needsEngine && !activated) setActivated(true);
-  if (!activated) return null;
+  const needsPersistence = activeModelId !== null || hasModels || needsEngine;
+
+  const [persistenceActivated, setPersistenceActivated] = useState(needsPersistence);
+  const [engineActivated, setEngineActivated] = useState(needsEngine);
+
+  useEffect(() => {
+    if (needsPersistence) setPersistenceActivated(true);
+  }, [needsPersistence]);
+
+  useEffect(() => {
+    if (needsEngine) setEngineActivated(true);
+  }, [needsEngine]);
+
+  const mountPersistence = persistenceActivated || needsPersistence;
+  const mountEngine = engineActivated || needsEngine;
+  if (!mountPersistence && !mountEngine) return null;
 
   return (
-    <Suspense fallback={null}>
-      <DrawingGenerationActive
-        mergedGeometry={mergedGeometry}
-        computedIsolatedIds={computedIsolatedIds}
-      />
-    </Suspense>
+    <>
+      {mountPersistence && (
+        <Suspense fallback={null}>
+          <DrawingPersistenceActive />
+        </Suspense>
+      )}
+      {mountEngine && (
+        <Suspense fallback={null}>
+          <DrawingGenerationActive
+            mergedGeometry={mergedGeometry}
+            computedIsolatedIds={computedIsolatedIds}
+          />
+        </Suspense>
+      )}
+    </>
   );
 }

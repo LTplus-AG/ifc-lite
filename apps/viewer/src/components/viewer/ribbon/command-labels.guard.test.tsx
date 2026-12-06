@@ -30,10 +30,14 @@ afterEach(() => {
   act(() => useViewerStore.setState(initialState));
 });
 
-it('#6604 federation setup stays compact beside the prominent IFC export and Save dispatches once', (t) => {
+it('#6604 federation setup stays compact beside the prominent IFC export and Save dispatches once', async (t) => {
   setCollabEnabledOverride(false);
   act(() => useViewerStore.setState({ ribbonTab: 'file', ribbonCollapsed: false }));
   const container = render(<RibbonToolbar />);
+  await waitFor(
+    () => !!container.querySelector('button[data-command-id="file:save-federation-setup"]'),
+    'the lazy File tab mounts federation setup controls',
+  );
   const setupIds = ['file:save-federation-setup', 'file:open-federation-setup', 'file:model-tags'];
   const setupButtons = setupIds.map((id) => {
     const button = container.querySelector<HTMLButtonElement>(`button[data-command-id="${id}"]`);
@@ -128,6 +132,11 @@ it('#5870/#5878 mounts every ribbon command with its registry name across the he
         () => !!container.querySelector('[role="tabpanel"] button[data-command-id="view:save-host-view"]'),
         'the lazy View tab mounts its Save view command',
       );
+    } else if (tab !== 'home') {
+      await waitFor(
+        () => !!container.querySelector('[role="tabpanel"] button'),
+        `the lazy ${tab} tab mounts its commands`,
+      );
     }
     const band = container.querySelector('[role="tabpanel"]');
     assert.ok(band, `${tab} band is mounted`);
@@ -197,10 +206,14 @@ it('#5870/#5878 mounts every ribbon command with its registry name across the he
     'every ribbon-declared command is mounted in the header or one of its six tabs');
 });
 
-it('#5878 enabled collaboration File controls use registered names', () => {
+it('#5878 enabled collaboration File controls use registered names', async () => {
   setCollabEnabledOverride(true);
   act(() => useViewerStore.setState({ ribbonTab: 'file', ribbonCollapsed: false }));
   const container = render(<RibbonToolbar />);
+  await waitFor(
+    () => !!container.querySelector('[role="tabpanel"] button[data-command-id="file:share"]'),
+    'the lazy File tab mounts collaboration controls',
+  );
   const band = container.querySelector('[role="tabpanel"]');
   assert.ok(band);
   const buttons = [...band.querySelectorAll<HTMLButtonElement>('button')];
@@ -225,13 +238,17 @@ it('#5878 enabled collaboration File controls use registered names', () => {
   }
 });
 
-it('#5878 Elements commands act through the mounted ribbon and class filter opens its menu', () => {
+it('#5878 Elements commands act through the mounted ribbon and class filter opens its menu', async () => {
   act(() => useViewerStore.setState({
     ribbonTab: 'elements', ribbonCollapsed: false,
     hierarchyMode: 'spatial', leftPanelCollapsed: true,
     hoverTooltipsEnabled: false, searchModalOpen: false, searchModalTab: 'filter',
   }));
   const container = render(<RibbonToolbar />);
+  await waitFor(
+    () => !!container.querySelector('button[data-command-id="elements:type"]'),
+    'the lazy Elements tab mounts its commands',
+  );
   const control = (id: string): HTMLButtonElement => {
     const button = container.querySelector<HTMLButtonElement>(`button[data-command-id="${id}"]`);
     assert.ok(button, `${id} is mounted`);
@@ -260,9 +277,13 @@ it('#5878 Elements commands act through the mounted ribbon and class filter open
   ]);
 });
 
-it('#5878 keyboard opening of the class filter emits one registered command event', () => {
+it('#5878 keyboard opening of the class filter emits one registered command event', async () => {
   act(() => useViewerStore.setState({ ribbonTab: 'elements', ribbonCollapsed: false }));
   const container = render(<RibbonToolbar />);
+  await waitFor(
+    () => !!container.querySelector('button[data-command-id="elements:class-filter"]'),
+    'the lazy Elements tab mounts class filter',
+  );
   const filter = container.querySelector<HTMLButtonElement>('button[data-command-id="elements:class-filter"]');
   assert.ok(filter);
   const capture = mock.method(posthog, 'capture', () => undefined);
@@ -274,7 +295,7 @@ it('#5878 keyboard opening of the class filter emits one registered command even
   ]);
 });
 
-it('#5878 Author edit executes through a registered ribbon control; every kind is a Model command, so no free-standing create button remains (#6232)', (t) => {
+it('#5878 Author edit executes through a registered ribbon control; every kind is a Model command, so no free-standing create button remains (#6232)', async (t) => {
   // Edit mode is the Model workspace (#6232), which opens on a loaded model.
   act(() => useViewerStore.setState({
     ...fixtureModels(fixtureModel('m')),
@@ -288,6 +309,10 @@ it('#5878 Author edit executes through a registered ribbon control; every kind i
     useViewerStore.setState({ models: new Map(), activeModelId: null });
   }));
   const container = render(<PersistentToolHosts><RibbonToolbar /></PersistentToolHosts>);
+  await waitFor(
+    () => !!container.querySelector('button[data-command-id="author:bulk-properties"]'),
+    'the lazy Author tab mounts its commands',
+  );
   const control = (id: string): HTMLButtonElement => {
     const button = container.querySelector<HTMLButtonElement>(`button[data-command-id="${id}"]`);
     assert.ok(button, `${id} is mounted`);
@@ -308,6 +333,10 @@ it('#5878 Author dialog trigger opens once and records its registered command', 
     ribbonTab: 'author', ribbonCollapsed: false, ifcDataStore: fixtureDataStore(),
   }));
   const container = render(<PersistentToolHosts><RibbonToolbar /></PersistentToolHosts>);
+  await waitFor(
+    () => !!container.querySelector('button[data-command-id="author:bulk-properties"]'),
+    'the lazy Author tab mounts Bulk Property Editor trigger',
+  );
   const trigger = container.querySelector<HTMLButtonElement>('button[data-command-id="author:bulk-properties"]');
   assert.ok(trigger);
   assert.equal(trigger.disabled, false);

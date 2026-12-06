@@ -48,9 +48,7 @@ test('structural hashes alone cannot equate one cycle with two disconnected cycl
 test('opaque extra sections, malformed framing and duplicate IDs cannot disappear silently', () => {
   const valid = step('#1=A($);');
   for (const bad of [
-    step('#1=A($);#1=A($);'),
-    step('#1=A($)'),
-    step('#1=A(@);'),
+    step('#1=A($);#1=A($);'), step('#1=A($)'), step('#1=A(@);'), step('#1=;'), step('#1=A();B();'), step('#1=A((;'),
     Buffer.from('not STEP'),
     Buffer.from(valid.toString().replace('DATA;', 'DATA/*a*/ EXTRA /*b*/;')),
     Buffer.from(valid.toString().replace('END-ISO', 'DATA;#2=A(*);ENDSEC;END-ISO')),

@@ -1,63 +1,61 @@
 // SPDX-License-Identifier: MPL-2.0
 
 const ISO_TIMESTAMP = /^'\d{4}-?\d{2}-?\d{2}T\d{2}:?\d{2}:?\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?'$/;
-
-// Latin-1 is used as a byte view. It prevents a decoder from replacing distinct
-// invalid UTF-8 bytes with identical U+FFFDs, or silently removing a BOM.
-export function byteView(bytes) {
-  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('latin1');
+const IDENT = /^!?[A-Z_][A-Z_0-9]*$/;
+function assertRecordShape(tokens, at, allowComplex) {
+  const last = tokens.length - 1;
+  const complex = allowComplex && tokens[0] === '(';
+  if (last < 3 || tokens[last] !== ';' || tokens[last - 1] !== ')'
+    || (complex ? (!IDENT.test(tokens[1] ?? '') || tokens[2] !== '(') : (!IDENT.test(tokens[0]) || tokens[1] !== '('))) {
+    throw new StepReadError(`Malformed STEP record at byte ${at}`);
+  }
+  for (let i = complex ? 0 : 1, depth = 0; i < last; i++) {
+    if (tokens[i] === '(') depth++;
+    else if (tokens[i] === ')') depth--;
+    if (depth < 0 || (depth === 0 && i !== last - 1) || (i === last - 1 && depth !== 0)) {
+      throw new StepReadError(`Unbalanced parentheses at byte ${at}`);
+    }
+  }
+  return tokens;
 }
 
+export function byteView(bytes) { return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('latin1'); }
 export class StepReadError extends Error {}
 
-// Scan to a semicolon outside strings, binary literals and comments. A sticky
-// scanner must consume every byte, including in the gaps between records.
+// Scan to a semicolon outside strings, binary literals and comments.
 export function indexStep(text) {
   const trivia = /(?:[ \t\r\n\f\v]+|\/\*[^]*?\*\/)+/y;
   const piece = /'|"[^"]*"|\/\*[^]*?\*\/|[^'"/;]+|;/y;
   const prefix = /#([0-9]+)(?:[ \t\r\n\f\v]+|\/\*[^]*?\*\/)*=/y;
   let offset = text.startsWith('\xEF\xBB\xBF') ? 3 : 0;
-
-  function skipTrivia() {
-    trivia.lastIndex = offset;
-    if (trivia.test(text)) offset = trivia.lastIndex;
-  }
-
+  function skipTrivia() { trivia.lastIndex = offset; if (trivia.test(text)) offset = trivia.lastIndex; }
   function statement() {
     skipTrivia();
     const start = offset;
     piece.lastIndex = offset;
     for (let match; (match = piece.exec(text));) {
       if (match[0] === "'") piece.lastIndex = stringEnd(text, match.index);
-      if (match[0] === ';') {
-        offset = piece.lastIndex;
-        return [start, offset];
-      }
+      if (match[0] === ';') { offset = piece.lastIndex; return [start, offset]; }
     }
     throw new StepReadError(`Unframed STEP statement at byte ${start}`);
   }
-
   function readWord(expected) {
     const [start, end] = statement();
     const parts = text.slice(start, end).replace(/\/\*[^]*?\*\//g, ' ').trim().split(/[ \t\r\n\f\v]+/);
-    if (parts.join('').toUpperCase() !== expected || parts.length > 2
-      || (parts.length === 2 && parts[1] !== ';')) {
+    if (parts.join('').toUpperCase() !== expected || parts.length > 2 || (parts.length === 2 && parts[1] !== ';')) {
       throw new StepReadError(`Expected ${expected} at byte ${start}`);
     }
   }
-
   readWord('ISO-10303-21;');
   readWord('HEADER;');
   const headers = [];
-  let schema;
-  let timestamp;
-  let timestampIso = false;
+  let schema, timestamp, timestampIso = false;
   for (;;) {
     const [start, end] = statement();
-    const raw = text.slice(start, end);
     const spans = [];
-    const tokens = tokenize(raw, spans);
+    const tokens = tokenize(text.slice(start, end), spans);
     if (tokens.length === 2 && tokens[0] === 'ENDSEC' && tokens[1] === ';') break;
+    assertRecordShape(tokens, start, false);
     if (tokens[0] === 'FILE_SCHEMA') {
       if (schema !== undefined) throw new StepReadError('Repeated FILE_SCHEMA');
       schema = tokens.slice(1).join(' ');
@@ -151,7 +149,7 @@ function decimal(value) {
 }
 
 export function recordTokens(model, span, tokenSpans) {
-  return tokenize(model.text.slice(span.body, span.end), tokenSpans);
+  return assertRecordShape(tokenize(model.text.slice(span.body, span.end), tokenSpans), span.start, true);
 }
 
 // Only references in source records count. A quote as the operand of a

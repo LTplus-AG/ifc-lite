@@ -39,9 +39,11 @@ import {
   type FederationSetupSlotMatch,
 } from '@/lib/federation/federationSetupFile';
 import { ModelTagsCommand } from './ModelTagsCommand';
+import type { FederationSetupPendingTrigger } from './FederationSetupControlsHost';
 
 const EVENT_SAVE = 'ifc-lite:save-federation-setup';
 const EVENT_OPEN = 'ifc-lite:open-federation-setup';
+const EVENT_EDIT_MODEL_TAGS = 'ifc-lite:edit-model-tags';
 
 function confidenceBadge(match: FederationSetupSlotMatch): { labelKey: TranslationKey; icon: typeof Check; tone: string } {
   switch (match.confidence) {
@@ -56,7 +58,13 @@ function confidenceBadge(match: FederationSetupSlotMatch): { labelKey: Translati
   }
 }
 
-export function FederationSetupControls() {
+export function FederationSetupControls({
+  pendingTrigger,
+  onPendingTriggerHandled,
+}: {
+  pendingTrigger?: FederationSetupPendingTrigger | null;
+  onPendingTriggerHandled?: () => void;
+} = {}) {
   const { t } = useTranslation();
   const enabled = isFeatureEnabled('files.federation-setup');
   const { exportFederationSetup, matchFederationSetup, applyFederationSetup } = useFederationSetup();
@@ -93,10 +101,7 @@ export function FederationSetupControls() {
     };
   }, [enabled, handleSave]);
 
-  const handleSetupFileSelected = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
+  const processSetupFile = useCallback((file: File) => {
     const pick = ++setupPick.current;
     void file.text().then((text) => {
       if (pick !== setupPick.current) return;
@@ -114,6 +119,25 @@ export function FederationSetupControls() {
       modelFilesInputRef.current?.click();
     });
   }, [t]);
+
+  const handleSetupFileSelected = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    processSetupFile(file);
+  }, [processSetupFile]);
+
+  useEffect(() => {
+    if (!pendingTrigger) return;
+    onPendingTriggerHandled?.();
+    if (pendingTrigger.kind === 'save') {
+      handleSave();
+    } else if (pendingTrigger.kind === 'open-file' && pendingTrigger.file) {
+      processSetupFile(pendingTrigger.file);
+    } else if (pendingTrigger.kind === 'edit-tags') {
+      window.dispatchEvent(new CustomEvent(EVENT_EDIT_MODEL_TAGS));
+    }
+  }, [pendingTrigger, onPendingTriggerHandled, handleSave, processSetupFile]);
 
   const handleModelFilesSelected = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []);

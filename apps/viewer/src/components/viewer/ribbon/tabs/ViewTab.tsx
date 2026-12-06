@@ -7,6 +7,7 @@
  * (Cesium / sun / SpaceMouse), the structural view, and interface options.
  */
 
+import '../../surface-command-registry';
 import { useSyncExternalStore } from 'react';
 import { Orthographic, Viewpoint, SpaceMouse, Lighting, World, Move, FollowWork, Spatial, SiteContext, FloodCheck, Render } from '@/icons';
 import { useViewerStore } from '@/store';

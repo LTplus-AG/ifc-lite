@@ -32,7 +32,7 @@ import { reportFileOpenRejected } from '@/hooks/ingest/fileOpenRejected';
 import { usePreparedModelFileRoute } from '@/hooks/ingest/usePreparedModelFileRoute';
 import { useFileHostRegistration } from './useFileHostRegistration';
 import { isIfcxModelFile, useAgentModelLoader } from './useAgentModelLoader';
-import { FederationSetupControls } from '../FederationSetupControls';
+import { FederationSetupControlsHost } from '../FederationSetupControlsHost';
 
 import { FILE_ACCEPT, isModelSidecarFile, isSupportedModelFile } from '@/services/supported-model-files';
 import { captureModelTags, restoreModelTags } from '@/lib/model-tags/carry-over';
@@ -383,7 +383,7 @@ export function useFileCommands(): FileCommands {
           <ShareDialog open={shareDialogOpen} onOpenChange={setShareDialogOpen} />
         </Suspense>
       )}
-      <FederationSetupControls />
+      <FederationSetupControlsHost />
     </>
   );
 

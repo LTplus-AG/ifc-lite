@@ -26,7 +26,6 @@
 import { isFeatureEnabled } from '@/lib/features';
 import { isPanelAvailable } from '@/lib/panels/availability';
 import { isSurfaceCommandAvailable } from './surface-command-features';
-import { surfaceCommand } from './surface-command-registry';
 import { useEffect, useState } from 'react';
 import { Upload, Cloud, PackagePlus, Building2, GitMerge, ShieldCheck } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
@@ -68,7 +67,7 @@ export interface ViewportWelcomeCardProps {
 export function hostOpensModel(): boolean {
   return !isFeatureEnabled('files.local') && !isFeatureEnabled('files.samples') && !isPanelAvailable('sources')
     && !isFeatureEnabled('files.federation-setup')
-    && !isSurfaceCommandAvailable(surfaceCommand('file:new-blank', 'palette'));
+    && !isSurfaceCommandAvailable({ id: 'file:new-blank' });
 }
 
 export function ViewportWelcomeCard({ webgpu, onOpenClick, onStartBlank, recentFiles, loadFile }: ViewportWelcomeCardProps) {
@@ -126,7 +125,7 @@ export function ViewportWelcomeCard({ webgpu, onOpenClick, onStartBlank, recentF
   const local = isFeatureEnabled('files.local');
   const samples = isFeatureEnabled('files.samples');
   const sources = isPanelAvailable('sources');
-  const blank = isSurfaceCommandAvailable(surfaceCommand('file:new-blank', 'palette'));
+  const blank = isSurfaceCommandAvailable({ id: 'file:new-blank' });
   const hasRecent = local && recentFiles.length > 0;
   const hostOpens = hostOpensModel();
 

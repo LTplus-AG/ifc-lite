@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** Ribbon Analyze tab. Panel shortcuts and the browser share registry groups (#5873). */
+import '../../surface-command-registry';
 import type { ElementType } from 'react';
 import { Issue, List, Compare, Layer, Clash, Check, Script, Schedule, Coloring, Zones, LoadReport, Chart, Document, Cost, Flow, Drawing } from '@/icons';
 import { useViewerStore } from '@/store';

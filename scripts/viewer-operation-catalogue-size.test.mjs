@@ -32,5 +32,5 @@ test('the lazy operation catalogue ships within its JavaScript budget (#12922)',
   assert.ok(chunk?.type === 'chunk' && chunk.exports.includes('operationContracts'));
 
   const bytes = Buffer.byteLength(chunk.code);
-  assert.ok(bytes <= 460 * 1024, `operation catalogue built to ${bytes} bytes, over 460 KiB`);
+  assert.ok(bytes <= 210 * 1024, `operation catalogue built to ${bytes} bytes, over 210 KiB`);
 });

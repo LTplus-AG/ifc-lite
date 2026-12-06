@@ -25,7 +25,7 @@ import type { JobState } from './world.js';
  */
 export const AGGREGATE_STEPS: readonly string[] = ['Gate on dependencies'];
 
-function isAggregate(job: JobState): boolean {
+export function isAggregate(job: JobState): boolean {
   const step = (job.failedStep ?? '').toLowerCase();
   return AGGREGATE_STEPS.some((s) => s.toLowerCase() === step);
 }

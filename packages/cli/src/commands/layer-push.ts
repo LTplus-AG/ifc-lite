@@ -14,7 +14,7 @@
  */
 
 import type { IfcxFile } from '@ifc-lite/ifcx';
-import { getProvenance } from '@ifc-lite/ifcx';
+import { readProvenance } from '@ifc-lite/ifcx';
 import { getFlag, hasFlag, printJson } from '../output.js';
 import { loadEvidence, resolveSide, storeFromArgs, type LayerStore } from './layer-store.js';
 
@@ -63,7 +63,7 @@ function errorOf(body: string): string {
 
 /** Evidence digests referenced by a layer's manifest checks. */
 function evidenceDigests(file: IfcxFile): string[] {
-  const manifest = getProvenance(file);
+  const manifest = readProvenance(file);
   const digests: string[] = [];
   for (const check of manifest?.checks ?? []) {
     if (check.specDigest) digests.push(check.specDigest);

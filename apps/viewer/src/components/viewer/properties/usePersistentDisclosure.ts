@@ -2,7 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 
 const PREFIX = 'ifc-lite:properties:section:';
 
@@ -20,7 +21,7 @@ function readDisclosure(id: string, defaultOpen: boolean): boolean {
 /** A section id names the same disclosure across selections and reloads (#5899). */
 export function usePersistentDisclosure(id: string, defaultOpen = true): [boolean, (next: boolean) => void] {
   const [open, setOpen] = useState(() => readDisclosure(id, defaultOpen));
-  useEffect(() => setOpen(readDisclosure(id, defaultOpen)), [id, defaultOpen]);
+  if (useChanged([id, defaultOpen])) setOpen(readDisclosure(id, defaultOpen));
   const changeOpen = useCallback((next: boolean) => {
     setOpen(next);
     try {

@@ -10,6 +10,7 @@ import { loadDeliveryRecipe, runDeliveryRecipe } from '@ifc-lite/sdk/headless/de
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
 import { resolveSafePath } from '../safe-path.js';
 import { withIfcBytes } from './export-source.js';
+import { doorTopologyTool } from './door-topology.js';
 import type { Tool } from './types.js';
 import { okResult, resolveModel } from './util.js';
 
@@ -123,4 +124,4 @@ const delivery: Tool = {
   },
 };
 
-export const modelHealthTools = [modelStats, diagnoseGeometry, delivery];
+export const modelHealthTools = [modelStats, diagnoseGeometry, doorTopologyTool, delivery];

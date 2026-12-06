@@ -31,7 +31,7 @@ import { bindLoadRecovery } from '@/hooks/loadRecoveryActions';
 import { selectActiveLoadProgress, selectLoadCanceller } from '@/store/slices/loadingSlice';
 import { useViewerStore } from '@/store';
 import { cn } from '@/lib/utils';
-import { useTranslation } from '@/i18n';
+import { formatLocaleNumber, useTranslation } from '@/i18n';
 import { useFileCommands } from './toolbar/useFileCommands';
 import { useExportRunner } from './useExportRunner';
 import { buildExportCommands } from './commandPaletteExports';
@@ -64,7 +64,7 @@ export function MobileToolbar({ placement = 'bottom-bar', style }: {
   /** The shell places the bar on its grid (`gridArea`). */
   style?: CSSProperties;
 }) {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const rail = placement === 'side-rail';
   // Neighbouring hit areas meet edge to edge along the bar's axis.
   const target = cn(PHONE_TARGET, rail ? 'my-1' : 'mx-1');
@@ -78,6 +78,9 @@ export function MobileToolbar({ placement = 'bottom-bar', style }: {
   const canceller = useViewerStore(selectLoadCanceller);
   const activeProgress = useViewerStore(selectActiveLoadProgress);
   const loadPercent = Math.round(activeProgress?.percent ?? 0);
+  const percentLabel = loading && activeProgress && !activeProgress.indeterminate
+    ? formatLocaleNumber(locale, loadPercent / 100, { style: 'percent' })
+    : null;
 
   const { hasModelsLoaded } = fileCommands;
   const activeTool = useViewerStore((state) => state.activeTool);
@@ -136,17 +139,18 @@ export function MobileToolbar({ placement = 'bottom-bar', style }: {
       {isSurfaceCommandAvailable(fileAction) && <Button
         variant="ghost"
         size="icon-sm"
-        className={target}
+        className={cn(target, percentLabel && 'flex-col gap-0')}
         data-command-id={fileAction.id}
         onClick={() => runSurfaceCommand(fileAction, { surface: 'mobile', openFiles: fileCommands.handleOpenClick, loadRecovery: recovery ?? undefined })}
         disabled={loading && !recovery}
-        aria-label={mobileLabel(fileAction)}
+        aria-label={loading && !recovery ? t('viewportLighting.mobileToolbar.loadingLabel') : mobileLabel(fileAction)}
       >
         {loading && !recovery ? (
           <Spinner size="md" />
         ) : (
           <FileIcon className="h-4 w-4" />
         )}
+        {percentLabel && <span aria-hidden="true" className="text-2xs leading-none tabular-nums">{percentLabel}</span>}
       </Button>}
 
       {divider('tools')}
@@ -209,7 +213,7 @@ export function MobileToolbar({ placement = 'bottom-bar', style }: {
         <progress
           data-mobile-load-progress
           aria-label={t('viewportLighting.mobileToolbar.loadingLabel')}
-          aria-valuetext={activeProgress.indeterminate ? activeProgress.phase : `${activeProgress.phase} · ${loadPercent}%`}
+          aria-valuetext={activeProgress.indeterminate ? activeProgress.phase : `${activeProgress.phase} · ${percentLabel}`}
           max={100}
           value={activeProgress.indeterminate ? undefined : loadPercent}
           className={cn(

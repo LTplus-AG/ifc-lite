@@ -4,9 +4,7 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import { hasMeshGeometryProvenance } from '@/lib/released-mesh-provenance';
 
-/** The loader globalizes mesh owner AND item ids. Symbolic ids remain local;
- * the model-bound canonical mapper is required for both sides of that key. */
-export function meshedFillItems(meshes: readonly MeshData[] | undefined, toGlobalId: (id: number) => number) {
+function indexMeshItems(meshes: readonly MeshData[] | undefined) {
   const owners = new Map<number, Set<number>>();
   for (const mesh of meshes ?? []) {
     const item = mesh.geometryItemId;
@@ -15,5 +13,17 @@ export function meshedFillItems(meshes: readonly MeshData[] | undefined, toGloba
     if (!items) owners.set(mesh.expressId, items = new Set());
     items.add(item);
   }
-  return (owner: number, item: number) => owners.get(toGlobalId(owner))?.has(toGlobalId(item)) ?? false;
+  return owners;
+}
+
+/** The loader globalizes mesh owner AND item ids. Symbolic ids remain local;
+ * the model-bound canonical mapper is required for both sides of that key. */
+export function meshedFillItems(meshes: readonly MeshData[] | undefined, toGlobalId: (id: number) => number) {
+  // Most visibility passes have no symbolic fill with a geometry item.
+  // Keep the index local to this pass so later mesh publications are observed.
+  let owners: ReturnType<typeof indexMeshItems> | undefined;
+  return (owner: number, item: number) => {
+    owners ??= indexMeshItems(meshes);
+    return owners.get(toGlobalId(owner))?.has(toGlobalId(item)) ?? false;
+  };
 }

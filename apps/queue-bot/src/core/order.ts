@@ -13,9 +13,14 @@ const RANK: Record<Priority, number> = { hotfix: 0, train: 1, high: 2, normal: 3
 /** Head branches of release-train PRs. */
 export const TRAIN_HEAD_PREFIX = 'changeset-release/';
 
+/** A release-train (Version Packages) PR: its head is a `changeset-release/*` branch. */
+export function isReleaseTrain(pr: PrState): boolean {
+  return pr.headRef.startsWith(TRAIN_HEAD_PREFIX);
+}
+
 export function priorityOf(pr: PrState, policy: QueuePolicy, memory: DoMemory): Priority {
   if (pr.labels.includes(policy.labels.hotfix)) return 'hotfix';
-  if (pr.headRef.startsWith(TRAIN_HEAD_PREFIX)) return 'train';
+  if (isReleaseTrain(pr)) return 'train';
   return memory.priorities[String(pr.number)] ?? 'normal';
 }
 

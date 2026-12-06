@@ -75,6 +75,42 @@ it('scrubs tokens, signed-URL signatures and emails', () => {
   expect(out).not.toContain('dev@example.com');
 });
 
+describe('scrub email redaction', () => {
+  // The plain pattern scrub() used before: quadratic on long runs of
+  // local-part characters, kept here as the oracle for what gets redacted.
+  const PLAIN = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+
+  it('redacts exactly what the plain email pattern redacts', () => {
+    const cases = [
+      'by dev@example.com',
+      'a@b.cd+e@f.gh adjacent',
+      'x.y+z%w-1@sub.example.co.uk, then',
+      'no-domain@ and @alone and a@b and a@b.c',
+      '<dev@example.com>"quoted@example.org"',
+      'mid@dle@example.com',
+    ];
+    // Deterministic pseudo-random strings over the characters that matter.
+    const alphabet = 'ab1._%+-@ .c\t"';
+    let seed = 7;
+    for (let n = 0; n < 2000; n++) {
+      let s = '';
+      for (let i = 0; i < 24; i++) {
+        seed = (seed * 1103515245 + 12345) % 2147483648;
+        s += alphabet[seed % alphabet.length];
+      }
+      cases.push(s);
+    }
+    for (const c of cases) expect(scrub(c)).toBe(c.replace(PLAIN, '<email>'));
+  });
+
+  it('stays linear on a long line with no email (base64, minified output)', () => {
+    // 256 KB in one run: the plain pattern needs tens of seconds here, so a
+    // regression trips the test timeout; the linear form takes well under 1 ms.
+    const line = `blob ${'A'.repeat(256 * 1024)} end dev@example.com`;
+    expect(scrub(line)).toBe(`blob ${'A'.repeat(256 * 1024)} end <email>`);
+  });
+});
+
 const BLOB = 'https://results.blob.example.test/logs/job-5.txt?sv=1&sig=SIGNED';
 const LOG_137 = log(['Run .sandbox/job.sh', 'simulated oom', '##[error]Process completed with exit code 137.', 'Cleaning up orphan processes']);
 
@@ -171,8 +207,8 @@ describe('readJobLog', () => {
   it('keeps the first tail line when the ranged end starts on a line boundary', async () => {
     const { gh, client } = harness();
     const filler = `${'x'.repeat(1023)}\n`;
-    // The last TAIL_BYTES begin with the verdict. ASCII punctuation keeps the
-    // byte offsets without stressing email redaction.
+    // The last TAIL_BYTES begin with the verdict; single-byte ASCII keeps the
+    // byte offsets exact.
     const end = `${VERDICT}\n${'#'.repeat(TAIL_BYTES - VERDICT.length - 2)}\n`;
     const big = `Error: first failure\n${filler.repeat(Math.ceil(MAX_READ_BYTES / 1024) + 64)}${end}`;
     gh.on('GET', `${API}/actions/jobs/5/logs`, { status: 302, headers: { location: BLOB } });

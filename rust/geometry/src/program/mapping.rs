@@ -136,7 +136,8 @@ enum ChildControl {
 }
 
 enum Merging {
-    /// A plain item's mesh, still in the model RTC frame if it was rebased.
+    /// A plain item's mesh, still in the model RTC frame if it was rebased
+    /// by it; one rebased by its own anchor carries it in its origin.
     Item(Mesh),
     /// A nested source's placed frame parts.
     Nested(Vec<Mesh>),

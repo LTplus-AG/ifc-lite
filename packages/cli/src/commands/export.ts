@@ -15,7 +15,7 @@ import { basename } from 'node:path';
 import { escapeCsvCell } from '@ifc-lite/export';
 import { resolveCsvDelimiter } from '../csv-separator.js';
 import { findPropertyInSets, findQuantityInSets } from '@ifc-lite/query';
-import { createHeadlessContext } from '../loader.js';
+import { createReadContext } from '../type-inherited-values.js';
 import { getFlag, fatal, writeOutput, validateLimit } from '../output.js';
 import { exportKernel, exportRetained } from './export-retained.js';
 import { resolveStoreyIds } from './query-storey.js';
@@ -197,7 +197,7 @@ export async function exportCommand(args: string[], internal?: { retainedChild: 
     type = normalizeTypeName(type);
   }
 
-  const { bim, store } = await createHeadlessContext(filePath);
+  const { bim, store } = await createReadContext(filePath);
 
   // Build entity query. Whole-model formats (ifcx/usd) skip all filtering so a bad or
   // zero-match filter can't abort the export.

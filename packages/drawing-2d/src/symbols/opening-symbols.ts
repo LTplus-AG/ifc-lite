@@ -12,18 +12,20 @@
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
-import type { ArchitecturalSymbol, DoorOperationType, Drawing2D, Line2D, OpeningInfo, Point2D, SectionConfig, SectionPlaneConfig, Vec3 } from '../types.js';
+import type { ArchitecturalSymbol, Bounds2D, DoorOperationType, Drawing2D, Line2D, OpeningInfo, Point2D, SectionConfig, SectionPlaneConfig, Vec3 } from '../types.js';
 import { makeEntityKey, type EntityKey } from '../types.js';
 import { boundsExtendLine, point2DCross, projectTo2D, vec3 } from '../math.js';
 import { SectionCutter } from '../section-cutter.js';
 import { DoorSymbolGenerator } from './door-symbol.js';
 import { unit } from './door-arc.js';
 import { WindowSymbolGenerator } from './window-symbol.js';
+import { buildStairArrowSymbols, isStairArrowPlane, type DrawnBox } from './stair-arrow-symbols.js';
+import { groupByEntity } from './entity-groups.js';
 import { parseDoorOperation, parseWindowPartitioning } from '../openings/operation-types.js';
 
-/** Symbolic plan linework standing in for a door or window. */
+/** Symbolic plan linework: a door or window standing in for its body, or a stair flight's walking-line arrow. */
 export interface PlanSymbol {
-  kind: 'door' | 'window';
+  kind: 'door' | 'window' | 'stair-arrow';
   entityId: number;
   ifcType: string;
   modelIndex: number;
@@ -47,6 +49,11 @@ export interface PlanOpeningInfo {
 export interface PlanSymbolOptions {
   /** Replace door and window linework with plan symbols. Default false. */
   openingSymbols?: boolean;
+  /**
+   * Draw a walking-line UP arrow on each drawn `IfcStairFlight` or `IfcStair` that rises along one straight run
+   * below the cut; an `IfcStair` covering a drawn flight adds none of its own (#12694). Default false.
+   */
+  stairArrows?: boolean;
   /** Operation type, width and host thickness per door/window, keyed by `makeEntityKey(modelIndex, expressId)`. */
   openings?: ReadonlyMap<EntityKey, PlanOpeningInfo>;
 }
@@ -96,14 +103,7 @@ export function buildOpeningSymbols(
   openings?: ReadonlyMap<EntityKey, PlanOpeningInfo>,
 ): PlanSymbol[] {
   if (plane.axis !== 'y' || plane.customPlane || !Number.isFinite(plane.position)) return [];
-  const groups = new Map<EntityKey, MeshData[]>();
-  for (const mesh of meshes) {
-    if (!isOpeningFillingType(mesh.ifcType)) continue;
-    const key = makeEntityKey(mesh.modelIndex ?? 0, mesh.expressId);
-    const group = groups.get(key);
-    if (group) group.push(mesh);
-    else groups.set(key, [mesh]);
-  }
+  const groups = groupByEntity(meshes, (mesh) => isOpeningFillingType(mesh.ifcType));
 
   const doorGenerator = new DoorSymbolGenerator();
   const windowGenerator = new WindowSymbolGenerator();
@@ -119,8 +119,10 @@ export function buildOpeningSymbols(
     // The doorway uses its full span. A window needs a real section segment,
     // even when disconnected components share one mesh and one bounding box.
     if (!isDoor && (!footprint.hasCutPiece || !group.some(mesh => cutter.cutSingleMesh(mesh).segments.length > 0))) continue;
-    const operation = isDoor ? parseDoorOperation(info?.operationType) ?? 'SINGLE_SWING_LEFT' : undefined;
-    if (operation && !SYMBOLIZED_DOOR_OPERATIONS.has(operation)) continue;
+    // A door stating no operation (NOTDEFINED, `$`, absent) has "a lining, but no panels" (IFC4.3),
+    // so there is no hinge or swing to draw and it keeps its body (#12633).
+    const operation = isDoor ? parseDoorOperation(info?.operationType) : undefined;
+    if (isDoor && !(operation && SYMBOLIZED_DOOR_OPERATIONS.has(operation))) continue;
     const width = positiveOr(info?.width, footprint.width);
     const opening: OpeningInfo = {
       type: isDoor ? 'door' : 'window',
@@ -152,21 +154,52 @@ export function buildOpeningSymbols(
 /**
  * Replace each symbolized opening's linework and include its symbol in the
  * drawing bounds. A doorway uses the extent of the whole element, including
- * a gap between its pieces. A window requires a section segment.
+ * a gap between its pieces. A window requires a section segment. Stair arrows
+ * are drawn over their flight, after generation, over the part the plan draws.
  */
-export async function generateWithOpeningSymbols(
+export async function generateWithPlanSymbols(
   meshes: MeshData[],
   config: SectionConfig,
   options: PlanSymbolOptions | undefined,
   generate: (meshes: MeshData[]) => Promise<Drawing2D>,
 ): Promise<Drawing2D> {
-  if (options?.openingSymbols !== true || config.plane.axis !== 'y' || config.plane.customPlane) return generate(meshes);
-  const planSymbols = buildOpeningSymbols(meshes, config.plane, options?.openings);
-  const symbolized = new Set(planSymbols.map((s) => makeEntityKey(s.modelIndex, s.entityId)));
+  const planned = config.plane.axis === 'y' && !config.plane.customPlane;
+  const wantOpenings = planned && options?.openingSymbols === true;
+  const wantArrows = isStairArrowPlane(config.plane) && options?.stairArrows === true;
+  if (!wantOpenings && !wantArrows) return generate(meshes);
+  const openingSymbols = wantOpenings ? buildOpeningSymbols(meshes, config.plane, options?.openings) : [];
+  // Door and window symbols replace their element's body; a stair arrow is drawn over it.
+  const symbolized = new Set(openingSymbols.map((s) => makeEntityKey(s.modelIndex, s.entityId)));
   const drawing = await generate(symbolized.size === 0 ? meshes : meshes.filter((m) => !symbolized.has(makeEntityKey(m.modelIndex ?? 0, m.expressId))));
+  const arrows = wantArrows ? buildStairArrowSymbols(meshes, config.plane, drawnBoxes(drawing)) : [];
+  const planSymbols = [...openingSymbols, ...arrows];
   let bounds = drawing.bounds;
   for (const symbol of planSymbols) for (const line of symbol.lines) bounds = boundsExtendLine(bounds, line);
   return { ...drawing, planSymbols, bounds };
+}
+
+/**
+ * The plan box of each element's visible linework and cut polygons. A stair arrow spans only
+ * this part of its flight: not under a slab, past the projection depth, or below the cut
+ * without projection.
+ */
+function drawnBoxes(drawing: Drawing2D): DrawnBox {
+  const boxes = new Map<number, Map<number, Bounds2D>>(); // modelIndex -> entity id -> box
+  const add = (modelIndex: number, entityId: number, p: Point2D) => {
+    let byId = boxes.get(modelIndex);
+    if (!byId) boxes.set(modelIndex, byId = new Map());
+    const b = byId.get(entityId);
+    if (!b) { byId.set(entityId, { min: { x: p.x, y: p.y }, max: { x: p.x, y: p.y } }); return; }
+    b.min.x = Math.min(b.min.x, p.x); b.min.y = Math.min(b.min.y, p.y);
+    b.max.x = Math.max(b.max.x, p.x); b.max.y = Math.max(b.max.y, p.y);
+  };
+  for (const { line, visibility, modelIndex, entityId } of drawing.lines) {
+    if (visibility === 'hidden') continue;
+    add(modelIndex, entityId, line.start);
+    add(modelIndex, entityId, line.end);
+  }
+  for (const { polygon, modelIndex, entityId } of drawing.cutPolygons) for (const p of polygon.outer) add(modelIndex, entityId, p);
+  return (modelIndex, entityId) => boxes.get(modelIndex)?.get(entityId);
 }
 
 /** The placement's axes in the plan, or `null` when they are singular there. */

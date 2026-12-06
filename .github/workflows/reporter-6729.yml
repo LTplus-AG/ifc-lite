@@ -61,7 +61,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-          cache: pnpm
+          cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
+      - name: Restore pnpm store
+        if: github.ref != 'refs/heads/main'
+        uses: ./.github/actions/restore-pnpm-store
       - run: pnpm install --frozen-lockfile
       - name: Install actual Chrome and browser dependencies explicitly
         run: pnpm exec playwright install --with-deps chrome
@@ -100,6 +103,7 @@ jobs:
                   '../../tests/e2e/reporter-6729.browser.ts',
                   '../../apps/viewer/src/vite-env.d.ts',
                   '../../apps/viewer/src/webhid-types.d.ts',
+                  '../../apps/viewer/src/types/svg2pdf-esm.d.ts',
                   # The viewer reaches @ifc-lite/server-client source (#10140), which imports
                   # apache-arrow; its browser export has no .d.ts. These are the package's typed
                   # declarations, the ones its own typecheck uses.

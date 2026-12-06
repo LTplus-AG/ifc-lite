@@ -5,7 +5,6 @@ mod values;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use ifc_lite_core::EntityScanner;
 
 use crate::step_slot::without_comments;
 use crate::step_ids::IdAllocator;
@@ -70,8 +69,13 @@ impl CalendarDates {
         true
     }
 
+    /// Whether [`Self::finish`] may rewrite the section.
+    pub(super) fn defers(&self) -> bool {
+        self.enabled && (!self.pending.is_empty() || self.carriers_written)
+    }
+
     pub(super) fn finish(&mut self, text: &str, mut loss: impl FnMut(bool, DateLoss, String), pruned: impl FnMut(&str)) -> Option<(String, isize)> {
-        if !self.enabled || (self.pending.is_empty() && !self.carriers_written) {
+        if !self.defers() {
             return None;
         }
         let upgrade = self.carriers_written || self.pending.values().any(|dates| dates.iter().any(|date| date.up));
@@ -81,7 +85,7 @@ impl CalendarDates {
         let mut ids = IdAllocator::after(maximum);
         let mut appended = Vec::new();
         let mut rewrites = HashMap::new();
-        let mut scanner = EntityScanner::new(text);
+        let mut scanner = crate::step_text::data_scanner(text);
         while let Some((id, _, begin, end)) = scanner.next_entity() {
             let Some(dates) = self.pending.remove(&id) else { continue };
             let line = &text[begin..end];
@@ -140,7 +144,7 @@ impl CalendarDates {
 fn collect_carriers(text: &str, upgrade: bool) -> (HashMap<u32, DateRecord>, u32) {
     let mut out = HashMap::new();
     let mut maximum = 0;
-    let mut scanner = EntityScanner::new(text);
+    let mut scanner = crate::step_text::data_scanner(text);
     while let Some((id, ty, a, b)) = scanner.next_entity() {
         maximum = maximum.max(id);
         if upgrade && carrier(ty) {
@@ -183,7 +187,7 @@ fn retained_carriers(text: &str, carriers: &HashMap<u32, DateRecord>, rewrites: 
     }
     let mut queue = VecDeque::new();
     let mut refs = Vec::new();
-    let mut scanner = EntityScanner::new(text);
+    let mut scanner = crate::step_text::data_scanner(text);
     while let Some((id, ty, a, b)) = scanner.next_entity() {
         if carriers.contains_key(&id) || !writes_references(&ty.to_ascii_uppercase(), target) {
             continue;
@@ -216,7 +220,7 @@ fn finish_text(
     let mut cut = 0;
     let mut output = String::with_capacity(text.len());
     let mut removed = 0;
-    let mut scanner = EntityScanner::new(text);
+    let mut scanner = crate::step_text::data_scanner(text);
     while let Some((id, _, a, b)) = scanner.next_entity() {
         if let Some(date) = carriers.get(&id).filter(|_| !retained.contains(&id)) {
             pruned(&date.ty);

@@ -50,7 +50,7 @@ export { geometryAabbAt, geometryVolumeAt } from './geometry-fingerprints.js';
 export { BufferBuilder } from './buffer-builder.js';
 export { CoordinateHandler, NORMAL_COORD_THRESHOLD_M } from './coordinate-handler.js';
 export type { RtcFrame } from './rtc-frame.js';
-export { computeWorkerCount, pickWorkerCount, type WorkerCountInputs, type WorkerCountResult } from './worker-count.js';
+export { canRunWorkerPool, computeWorkerCount, pickWorkerCount, type WorkerCountInputs, type WorkerCountResult } from './worker-count.js';
 export { getGeometryStreamWatchdogMs, type WatchdogInputs } from './watchdog.js';
 export { DEFAULT_HUNG_JOB_TIMEOUT_MS, type SkippedHungElements } from './hung-job-recovery.js';
 // #4902: which pre-worker pipeline phase a consumer's own stream watchdog
@@ -1133,15 +1133,15 @@ export class GeometryProcessor {
     return this.bridge.exportGlb(buffer, includeMetadata, hidden, isolated, hiddenTypesCsv, lit, emissive, nameByGlobalId);
   }
 
-  /**
-   * Run geometry extraction on `buffer` and return its typed CSG / opening
-   * diagnostics (the `GeometryDiagnostics` contract), or `undefined` when nothing
-   * diagnostic-worthy happened or the bridge is not initialized. The meshes are
-   * discarded - this is the diagnostics-only surface for the CLI / SDK.
-   */
   diagnoseGeometry(buffer: Uint8Array): import('./diagnostics.js').GeometryDiagnostics | undefined {
-    if (!this.bridge?.isInitialized()) return undefined;
-    return this.bridge.diagnoseGeometry(buffer);
+    return this.bridge?.isInitialized() ? this.bridge.diagnoseGeometry(buffer) : undefined;
+  }
+
+  /** Read the hosted door graph or a route in its known connections as JSON. Requires the WASM bridge. */
+  doorTopology(buffer: Uint8Array, from?: number, to?: number, spatial = false): string {
+    if (this.isNative) throw new Error('Door topology requires the WASM bridge.');
+    if (!this.bridge?.isInitialized()) throw new Error('IFC-Lite not initialized. Call init() first.');
+    return this.bridge.doorTopology(buffer, from, to, spatial);
   }
 
   exportCsv(

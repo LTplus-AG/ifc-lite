@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Stop mapping translucent IFC colours to transmissive glass, so windows render as opaque solids.",
+  "key": "apps/viewer/src/lib/photoreal/photoreal-materials.ts",
+  "mutation": "tests/evidence/photoreal-glass/behaviour.oracle.patch",
+  "test": "apps/viewer/src/lib/photoreal/photoreal-adapters.test.ts"
+}

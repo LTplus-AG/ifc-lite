@@ -37,6 +37,14 @@ describe('sunDirectionForTimeOfDay', () => {
     assert.ok(noon.sunDirection[1] > 0.85, `noon sun not high enough: y=${noon.sunDirection[1]}`);
   });
 
+  it('stands in the south (+Z) at noon, as the georeferenced study maps north to −Z', () => {
+    const noon = sunDirectionForTimeOfDay(12);
+    const morning = sunDirectionForTimeOfDay(9);
+    const afternoon = sunDirectionForTimeOfDay(15);
+    assert.ok(noon.sunDirection[2] > 0.3, `noon sun not southward: z=${noon.sunDirection[2]}`);
+    assert.ok(morning.sunDirection[2] > 0 && afternoon.sunDirection[2] > 0, 'the arc stays south of the east-west line');
+  });
+
   it('keeps the sun above the horizon (finite shadows) at the day edges', () => {
     assert.ok(sunDirectionForTimeOfDay(SUN_DAY_START).altitudeDeg >= 6, 'dawn altitude floored');
     assert.ok(sunDirectionForTimeOfDay(SUN_DAY_END).altitudeDeg >= 6, 'dusk altitude floored');

@@ -1,8 +1,6 @@
 # @ifc-lite/queue-bot
 
-This private workspace package holds the self-built merge queue that will replace Mergify.
-`docs/contributing/grok-bot-pipeline-build-plan.md` describes it, in workstreams WS-C and WS-D.
-Nothing here is deployed or switched on. `.github/queue-bot.yml` is inert, and Mergify still runs the queue.
+This private workspace package implements a merge queue as a Cloudflare Worker. Its readiness rules and batching policy are configured in [the queue policy](../../.github/queue-bot.yml). The [deployment workflow](../../.github/workflows/queue-bot-deploy.yml) is gated by the repository variable `QUEUE_BOT_DEPLOY_ENABLED`.
 
 ## What exists
 
@@ -17,7 +15,7 @@ Nothing here is deployed or switched on. `.github/queue-bot.yml` is inert, and M
 | C-10 | `scripts/queue/replay.mjs`, `collect-history.mjs`, `metrics.mjs` | Replays a recorded Mergify week through `step()` and reports the differences. See "Replay" below. |
 
 `src/core` is pure: it does no network calls and uses no GitHub client and no Cloudflare APIs.
-The GitHub side lives in `src/github/` (client, tree builder, merge path). It comes in a separate PR stacked on this one.
+The GitHub side lives in `src/github/` (client, tree builder, merge path).
 
 ## How a tick works
 
@@ -48,6 +46,7 @@ A PR moves through these states: WAITING → admit hook → QUEUED → TESTING �
 - **Batches.** Each batch holds one PR. Up to `batching.parallel` batches run at once, stacked like Mergify speculative checks: batch N is built on batch N−1's tip.
   A batch is built only once the batch below it has a tip.
 - **Singletons.** A PR touching `singletons.paths` (for example `tests/perf-ratchets/**`) runs alone. It waits at the head of the queue until the running batches finish, and nothing stacks on it.
+- **Release trains.** A release-train PR (head branch `changeset-release/*`) is only built on `main` itself, never stacked on another batch. It waits at the head of the queue until the running batches finish, holding the freed slot so nothing behind it starts first. Ordinary PRs may stack on it. Stacked on a batch that adds a changeset, its tree would carry a changeset it did not consume, and test.yml's late-changeset gate (`scripts/check-release-late-changesets.mjs`) would refuse it. Mergify gets the same result by interrupting the running checks (`allow_checks_interruption`); the bot waits instead, so no lane's work is thrown away.
 - **Merging.** A green batch merges only when it sits directly on `main` and no safety pause holds. A manual pause does not stop it. `mergeEntry` always carries the tree the batch tested (`expectTree`).
   After a merge, `memory.baseEquivalent` records the tip whose tree `main` now equals, so a batch stacked on it stays valid.
 - **Ejection.** These events eject a PR, delete the batch's ref and rebuild every batch stacked above it:
@@ -59,7 +58,7 @@ A PR moves through these states: WAITING → admit hook → QUEUED → TESTING �
 - **No ejection.** In these cases the batch is dropped and the PR goes back to WAITING without an eject:
   - a head push or `queue:hold` mid-test;
   - unlabelling or closing the PR (its `Queue` check gets one closing update);
-  - a timeout (`batch_timeout_min`, counted from the start of testing, or from creation for a batch stuck in `building`; it also sends an info alert);
+  - a timeout (`batch_timeout_min`, counted from the start of testing, or from creation for a batch stuck in `building`; it also sends an info alert). A batch whose required checks have already passed is not timed out, unless a pending PR-side readiness signal holds the merge past a 15-minute grace, after which the batch is dropped and the PR keeps its place;
   - a stale base.
 
   Transient readiness signals, such as GitHub recomputing mergeability or a check going back to pending, never eject a tested PR.
@@ -111,7 +110,7 @@ Readiness reads what Mergify gates on today (`.mergify.yml` `merge_protections_s
 Verified read-only against ifc-lite PRs #12207, #12190 and #12193 (2026-12-01): `Review posted`, `PR review signal` and `Claude review` are check runs on the head sha from `github-actions`. Two findings changed the reader:
 
 - `CLA` reports two check runs on every head, one `SKIPPED` and one `SUCCESS`. Duplicates fold to the worst state, and `skipped` now ranks below `success`, so a skipped duplicate no longer hides the success (before, no ifc-lite PR could ever become ready). `skipped` alone is still not green.
-- Heads carry 120 to 180 check contexts, more than the query's first page of 100. The reader pages the rest (`MAX_CONTEXT_PAGES`, 4 extra pages). A check it never reads stays missing, which is not green.
+- Heads carry 120 to 180 check contexts, more than the query's first page of 100. The reader pages the rest (`MAX_CONTEXT_PAGES`, 4 extra pages) in batches shared across PRs. Follow-up pages are skipped for draft and held PRs that are not in an active batch, because readiness stops before it reads checks. A check it never reads stays missing, which is not green.
 
 ### Failure classes (C-4)
 
@@ -145,6 +144,21 @@ The failure policy that acts on these classes is C-5, below.
 Each failed run attempt is acted on once: `BatchMemory.failures` records the action under `<runId>#<attempt>`, so the same red attempt read on the next tick, before GitHub shows the rerun, changes nothing. `BatchMemory.reruns` holds the runs already rerun. Both are optional, so older stored memory loads.
 
 **Job-log download.** `GET /repos/{o}/{r}/actions/jobs/{id}/logs` needs the App's `actions: read` (the App has `actions: write`, which includes it), takes `Accept: application/vnd.github+json` (GitHub answers `text/plain` with 415, which is how every excerpt was lost on the sandbox) and answers 302 to a signed blob URL valid for one minute. The reader asks with `redirect: 'manual'`, then fetches the `Location` with no `Authorization` and no GitHub headers; a direct 200 body is read too. It keeps the first 1 MiB and the last 64 KiB, stops reading after 8 MiB and then fetches the real end with a `Range` request. A failure is kept with its stage (`logs-request`, `redirect`, `blob-fetch`, `parse`) and HTTP status in the job's `logError`; that and the first marker line (`logMarker`, trimmed and scrubbed of tokens, signed-URL signatures and emails) are written to `ci_runs.jobs_json`, and the stage appears in the classification rule recorded with the decision.
+
+**Fail fast (`queue_ref.fail_fast_jobs`, `src/core/plan-fail-fast.ts`).** `Build + WASM + Rust + Node` reports only after every job it `needs` has finished, so a job that failed in minute 10 used to hold the batch, and every batch stacked on it, until the slowest lane finished (observed 2026-12-06: a job failed at 09:02, the run concluded at 09:35). The optional policy key lists the jobs that aggregate gates, as Actions names them (`*` matches a matrix value). Absent or empty turns fail fast off. The key goes into `.github/queue-bot.yml` only once a Worker that parses it is deployed: an older Worker's strict parser refuses it, and an invalid policy stops every tick. Its value is pinned in `FAIL_FAST_JOBS` (`test/fixtures/fail-fast-jobs.ts`). `test/fail-fast-jobs.test.ts` derives that list from test.yml's `needs:`, leaving out the two jobs the gate excuses and any continue-on-error job, and fails on drift or if the committed key differs from it.
+
+When one of those jobs ends `failure` or `timed_out` on the **bottom** batch (the one on `main`), in a run still going, while the required checks still read pending, the failed jobs are classified:
+
+| Class | What happens early |
+|---|---|
+| `pr`, `unknown` | `classify_unknown` is asked now; with the kill switch on, its default (`pr`) applies at once. `pr` or the default ejects now (the evidence names the job, marked "failed before the run finished"), discards the batch and rebuilds the ones above. Any other answer waits for the run. `pr` is decided rather than ejected outright because the aggregate's own failure reaches C-5 as "Gate on dependencies", which is `unknown`, so a gated job's failure has always gone through `classify_unknown`; classify.ts has no `pr` signatures, only the catch-all "a named step failed". |
+| `flake-suspect`, `infra` | Nothing early. The run finishes and C-5 judges the aggregate as today: "Gate on dependencies" is `unknown`, so a `classify_unknown` decision (default `pr`), and a `flake` answer reruns the failed jobs once. GitHub reruns failed jobs only once a run has completed. Cancelling and rerunning would restart every long job still going, so the slowest lane saves nothing, and it adds a cancelled attempt the failure policy was never built to judge. |
+
+A stacked batch never fails fast: it holds the PRs below it, so its gated job can fail because of a batch that is still testing. When the run finishes with the aggregate `unknown`, C-5 reuses an early decision about the same run attempt (open or answered) instead of asking again. Any other class at the end is judged on its own, so an early `flake` answer never hides a red required job.
+
+Only a job's own conclusion counts. A viewer shard retrying inside its job (`CI_SHARD_RETRY`) has none until the retry ends, and `cancelled` or `skipped` never count. A job whose excerpt the tick could not read waits a tick rather than opening a decision on no evidence. Early records go under `early:<runId>#<attempt>`, apart from C-5's keys. Failed fail-fast jobs on the bottom batch get log excerpts right after the bottom batch's failed required jobs (ahead of stacked batches and already-checked non-ejecting fail-fast jobs).
+
+**CI of a discarded batch is cancelled (`cancelRuns`).** Deleting a queue ref does not stop its runs, and a discarded run kept about 60 jobs on the Team plan's 60 runners. Every batch discard (ejection, hold, new head, broken stack, timeout, breaker) with a tip emits `cancelRuns {batchId, ref, sha}`. The planner only names refs under `queue_ref.prefix`. The executor lists `actions/runs?head_sha=<tip>` (paginated up to 10 pages) and cancels only unfinished runs with `head_sha === <tip>` whose `head_branch` is that exact ref — or `null` after `deleteRef` removes the queue ref, since the batch tip commit is unique to the discarded batch. It needs the App's `actions: write`, the same permission `rerun-failed-jobs` needs. It is best-effort: a 409 (already finished) counts as done, and any other refusal is logged and recorded as `failed`. It never throws and is never retried; the batch is already gone, and the tick goes on. Stray refs that no batch owns are only deleted.
 
 **`failure.rerun_unclassified_once`** (optional, default `false`). The live sandbox run found that a job failing on attempt 1 only was ejected: the sandbox CI mirror's `flake` mode prints `::error::simulated flake …` in a generic `run:` step, which no general rule can tell from a real test failure without overfitting to the sandbox. With the switch on, a failure that only the catch-all rule calls `pr` (a named step failed, no signature matched) is a flake suspect, so it is rerun once and ejected if it fails again. ifc-lite keeps it off, so a real failure still ejects on its first red attempt; the sandbox policy turns it on.
 
@@ -250,7 +264,7 @@ The sweep also covers the staging namespace the tree builder uses: `queue/main/`
 ### Data model additions
 
 - `Command.prHeadSha?` (head when the comment was made), `PrState.grokCommits?` (`GrokCommit[]`) and `DoMemory.grok?` (`GrokMemory`: budget holds, acks, retries) are optional, so worlds and stored memory without them still load.
-- New actions: `label` (mutating) and `comment` (not mutating).
+- New actions: `label` and `cancelRuns` (mutating) and `comment` (not mutating).
 
 ## Not yet covered
 
@@ -259,7 +273,7 @@ The sweep also covers the staging namespace the tree builder uses: `queue/main/`
 
 ## Runtime
 
-The Cloudflare side (build plan D-2, D-5, D-6, D-8, D-9). Nothing is deployed: `wrangler.toml` holds placeholders and `.github/workflows/queue-bot-deploy.yml` stays inert until the repository variable `QUEUE_BOT_DEPLOY_ENABLED` is `true`.
+The Worker entry point and environment-specific bindings are in [wrangler.toml](wrangler.toml).
 
 | Module | What it does |
 |---|---|
@@ -275,7 +289,7 @@ The Cloudflare side (build plan D-2, D-5, D-6, D-8, D-9). Nothing is deployed: `
 - `QUEUE_ENABLED` (repo variable): only `true` enables mutations. Missing or unreadable means report-only (shadow).
 - `GROK_BOT_KILL_SWITCH` (repo variable): `off` lets Grok traffic through, `on` blocks it, and anything else, including an unreadable value, is `unknown`. An open `grok-bot:halt` item counts as `on`.
 - `GROK_MANAGER_ENABLED` (Worker variable): anything but `true` forces the kill switch on inside the Worker. `/control grok-halt` does the same until a maintainer sends `grok-enable`.
-- `/status` reports `grokManagerEnabled: true` only when all of these hold: the Worker flag is `true`, Grok is not halted through `/control`, the last tick succeeded less than 10 minutes ago, and that tick read the kill switch as `off`. `scripts/grok-bot/check-kill-switch.sh` reads this field.
+- `/status` reports `grokManagerEnabled: true` only when all of these hold: the Worker is configured, the Worker flag is `true`, Grok is not halted through `/control`, the last tick succeeded within the past 10 minutes, and that tick read the kill switch as `off`. When the field is false, `grokHaltReasons` lists the failed conditions.
 
 ### Which head a comment was made on
 

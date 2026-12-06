@@ -22,11 +22,8 @@ import {createNativeClashTopic,StaleCaptureError} from '@/lib/clash/clash-native
 import { sortClashes, type Clash, type ClashSeverity, type ClashSortBy } from '@ifc-lite/clash';
 import { useTranslation } from '@/i18n';
 import { useResultSelection } from './result/useResultSelection';
+import { SEVERITY, SEVERITY_ORDER } from './clash/severity';
 
-const SEVERITY_ORDER: ClashSeverity[] = ['critical', 'major', 'minor', 'info'];
-const SEVERITY_COLOR: Record<ClashSeverity, string> = {
-  critical: '#f7768e', major: '#ff9e64', minor: '#e0af68', info: '#7aa2f7',
-};
 
 export interface ManualClashSection {
   key: string;
@@ -116,7 +113,7 @@ export function useManualClashGroups({
         return {
           key: definition.id,
           label: definition.name,
-          color: SEVERITY_COLOR[severity],
+          color: SEVERITY[severity].color,
           items,
           manualGroupId: definition.id,
         };

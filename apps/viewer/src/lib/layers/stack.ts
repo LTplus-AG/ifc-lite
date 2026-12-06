@@ -10,11 +10,10 @@
  */
 
 import { initDiff } from '@ifc-lite/diff';
-import { getProvenance } from '@ifc-lite/ifcx';
+import { readProvenance } from '@ifc-lite/ifcx';
 import type { IfcxFile } from '@ifc-lite/ifcx';
-import { diffLayerStacks } from '@ifc-lite/merge';
 import type { StackDiff } from '@ifc-lite/merge';
-import type { LayerAuthorKind, LayerStackEntry } from '@/store/slices/layerStackSlice';
+import type { LayerStackEntry } from '@/store/slices/layerStackSlice';
 import { yieldForPaint } from '@ifc-lite/data';
 
 /** Federation-parser layer shape we consume (subset of `IfcxLayer`). */
@@ -25,8 +24,14 @@ export interface FederationLayerLike {
   buffer: ArrayBuffer;
 }
 
-function isAuthorKind(value: unknown): value is LayerAuthorKind {
-  return value === 'human' || value === 'agent' || value === 'hybrid';
+/**
+ * Display rule for stored provenance text, shared by the layer row and the
+ * provenance panel: a blank value names nothing, so it shows as missing (as
+ * `ifc-lite layer log` does for a principal). Display only; merge gates read
+ * the stored value.
+ */
+export function nonBlank(value: string | undefined): string | undefined {
+  return value?.trim() ? value : undefined;
 }
 
 /**
@@ -45,22 +50,22 @@ export function layerStackEntry(layer: FederationLayerLike): LayerStackEntry {
   if (typeof headerId === 'string' && headerId.startsWith('blake3:')) {
     entry.contentId = headerId;
   }
-  // The manifest is raw foreign JSON: this runs INSIDE the federated
-  // load, so a malformed value (checks: [null], author: "x") must
-  // degrade to an unsigned-looking entry, never throw the whole load.
-  const manifest = getProvenance(layer.file);
-  if (manifest && typeof manifest === 'object') {
-    if (isAuthorKind(manifest.author?.kind)) entry.authorKind = manifest.author.kind;
-    if (typeof manifest.author?.principal === 'string') entry.authorPrincipal = manifest.author.principal;
-    if (typeof manifest.intent === 'string') entry.intent = manifest.intent;
-    if (typeof manifest.created === 'string') entry.created = manifest.created;
+  // This runs INSIDE the federated load; `readProvenance` reads the raw
+  // foreign manifest without throwing and leaves out what it cannot read.
+  const manifest = readProvenance(layer.file);
+  if (manifest) {
+    const { kind } = manifest.author;
+    const principal = nonBlank(manifest.author.principal);
+    const intent = nonBlank(manifest.intent);
+    const created = nonBlank(manifest.created);
+    if (kind !== undefined) entry.authorKind = kind;
+    if (principal !== undefined) entry.authorPrincipal = principal;
+    if (intent !== undefined) entry.intent = intent;
+    if (created !== undefined) entry.created = created;
     if (manifest.merge) entry.isMerge = true;
-    const checks = Array.isArray(manifest.checks) ? manifest.checks : [];
-    if (checks.length > 0) {
-      entry.checksTotal = checks.length;
-      entry.checksPassed = checks.filter(
-        (c) => typeof c === 'object' && c !== null && (c as { result?: unknown }).result === 'pass',
-      ).length;
+    if (manifest.checks.length > 0) {
+      entry.checksTotal = manifest.checks.length;
+      entry.checksPassed = manifest.checks.filter((c) => c.result === 'pass').length;
     }
   }
   return entry;
@@ -80,7 +85,8 @@ export async function computeLayerContribution(
   // Yield so the busy state paints before the synchronous fold.
   await yieldForPaint();
   const files = stack.map((entry) => entry.file);
-  await initDiff();
+  // Keep the merge engine off the startup path when just building stack summaries.
+  const [{ diffLayerStacks }] = await Promise.all([import('@ifc-lite/merge'), initDiff()]);
   return diffLayerStacks(files.slice(0, index), files.slice(0, index + 1));
 }
 

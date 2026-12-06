@@ -1,0 +1,11 @@
+--- a/apps/viewer/src/lib/photoreal/photoreal-materials.ts
++++ b/apps/viewer/src/lib/photoreal/photoreal-materials.ts
+@@ -51,7 +51,7 @@
+ export function photorealMaterialParams(input: PhotorealMaterialInput): PhotorealMaterialParams {
+   const [r, g, b, a] = input.color;
+   const linear: [number, number, number] = [srgbToLinear(r), srgbToLinear(g), srgbToLinear(b)];
+-  const glass = false;
++  const glass = clamp01(a) < PHOTOREAL_GLASS_ALPHA;
+   if (glass) {
+     // Tint glazing by its colour, but keep it mostly clear: IFC glass colours
+     // are usually a mid blue/grey picked for a raster viewer, which taken

@@ -57,7 +57,7 @@ export function sumTextureBytes(textures: Iterable<TextureLike | null | undefine
 
 /** Render-target bytes by owner. All values in bytes. */
 export interface RenderTargetBytes {
-  /** Main pass: MSAA colour, object id, depth, plus the orthographic geometric depth while allocated. */
+  /** Main pass: MSAA colour, object id, depth, and optional orthographic depth and floating-point scene colour. */
   main: number;
   /** GPU picker id + depth targets (allocated on the first GPU pick). */
   picker: number;

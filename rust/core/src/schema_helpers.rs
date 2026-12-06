@@ -15,7 +15,7 @@
 //! entry, but missed in practice because the whitelist was only checked by
 //! string match).
 //!
-//! Co-authored with Geronimo <gerald.stampfel+geronimo@gmail.com> (PR #585).
+//! Reported by @geronimi73 in PR #585 (not merged).
 //!
 //! `has_geometry_by_name`, `is_representationless_spatial_container_by_name`
 //! and `is_simple_geometry_type` are all on the hot path during scene

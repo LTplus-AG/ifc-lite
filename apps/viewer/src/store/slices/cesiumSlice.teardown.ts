@@ -16,12 +16,13 @@
  * `removeModel`, `clearAllModels` or the resync purge today, so both
  * other scopes return `{}`.
  *
- * `resetCesiumPlacementDraft()` clears two of these eleven fields and stays as
+ * `resetCesiumPlacementDraft()` clears two fields and stays as
  * it is: it is a user-facing "cancel the placement edit", not a teardown, and
  * folding it in would tie a UI action to a scope arm that will grow fields it
  * has no business clearing.
  */
 
+import { DEFAULT_GROUND_OPACITY } from '@/lib/geo/ground-xray';
 import { defineSliceTeardown, notApplicable } from '../teardown.js';
 
 export const cesiumTeardown = defineSliceTeardown(
@@ -29,6 +30,8 @@ export const cesiumTeardown = defineSliceTeardown(
   [
     'cesiumAvailable',
     'cesiumEnabled',
+    'groundXrayEnabled',
+    'groundOpacity',
     'cesiumTerrainHeight',
     'cesiumTerrainSaveHeight',
     'cesiumSourceModelId',
@@ -43,6 +46,8 @@ export const cesiumTeardown = defineSliceTeardown(
     'session-reset': () => ({
       cesiumAvailable: false,
       cesiumEnabled: false,
+      groundXrayEnabled: false,
+      groundOpacity: DEFAULT_GROUND_OPACITY,
       cesiumTerrainHeight: null,
       // The snap target is model-specific terrain state; drop it with the
       // sampled height so a new file can't reuse the old target (#1456).

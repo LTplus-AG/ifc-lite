@@ -10,11 +10,10 @@
  * graph inside the fuel-metered, memory-capped `@ifc-lite/wasm/semantic` module.
  */
 
-import initSemanticWasm, {
-  initSync,
+import type {
+  InitInput,
+  InitOutput,
   SemanticGraph,
-  type InitInput,
-  type InitOutput,
 } from '@ifc-lite/wasm/semantic';
 import {
   SEMANTIC_RULE_DEFAULTS,
@@ -58,9 +57,26 @@ interface SelectResultJson {
   rows: Record<string, SemanticTerm>[];
 }
 
-let cachedModule: WebAssembly.Module | undefined;
+type SemanticWasmBindings = typeof import('@ifc-lite/wasm/semantic');
 
-async function instantiateMeteredWasm(wasmSource?: InitInput): Promise<MeteredOutput> {
+let cachedModule: WebAssembly.Module | undefined;
+let cachedBindings: Promise<SemanticWasmBindings> | undefined;
+
+async function loadSemanticWasmBindings(): Promise<SemanticWasmBindings> {
+  if (!cachedBindings) {
+    cachedBindings = import('@ifc-lite/wasm/semantic').catch((err) => {
+      cachedBindings = undefined;
+      throw err;
+    });
+  }
+  return cachedBindings;
+}
+
+async function instantiateMeteredWasm(
+  bindings: SemanticWasmBindings,
+  wasmSource?: InitInput,
+): Promise<MeteredOutput> {
+  const { default: initSemanticWasm, initSync } = bindings;
   if (wasmSource instanceof WebAssembly.Module) {
     return initSync({ module: wasmSource }) as MeteredOutput;
   }
@@ -172,13 +188,15 @@ export async function evaluateSemanticRules(
     : undefined;
 
   checkAborted(options.signal);
-  const instance = await instantiateMeteredWasm(options.wasmSource);
+  const wasmBindings = await loadSemanticWasmBindings();
+  const instance = await instantiateMeteredWasm(wasmBindings, options.wasmSource);
   const fuelGlobal = instance.ifclite_semantic_fuel;
   if (!fuelGlobal) {
     throw new Error('Semantic WebAssembly module is not fuel-metered (missing ifclite_semantic_fuel export)');
   }
   fuelGlobal.value = BigInt(limits.fuelLimit);
 
+  const { SemanticGraph } = wasmBindings;
   let graph: SemanticGraph | undefined;
   try {
     graph = new SemanticGraph(limits.maxGraphTriples, limits.maxImportBytes);

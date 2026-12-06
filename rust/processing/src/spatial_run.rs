@@ -254,8 +254,8 @@ fn walking_surface_is_continuous(
 }
 
 /// A narrow gap can expose a lower base even though a tread reaches the seam.
-/// Use the end of that tread unless it joins a surface that continues toward
-/// the transition, as the individual chords of a rounded tread edge do.
+/// Use an exposed tread endpoint. When another surface covers the endpoint
+/// or continues it toward the transition, use the actual upper section.
 fn approach_height_across_seam(
     active: &[SectionSegment],
     x: f64,
@@ -272,20 +272,23 @@ fn approach_height_across_seam(
         if gap <= 0.0 || gap > SEAM_TOLERANCE || z <= height {
             continue;
         }
-        let mut has_continuation = false;
+        let mut covered_or_joined = false;
         for &other in active {
             *budget = budget.checked_sub(1).ok_or(PortalRefusal::WorkLimit)?;
-            let near = other[1 - endpoint][0];
-            let far = other[endpoint][0];
-            if direction * (near - edge) <= JOIN_TOLERANCE
-                && direction * (far - edge) > JOIN_TOLERANCE
-                && (section_elevation(other, edge.clamp(other[0][0], other[1][0])) - z).abs() <= JOIN_TOLERANCE
-            {
-                has_continuation = true;
+            let near = direction * (other[1 - endpoint][0] - edge);
+            let far = direction * (other[endpoint][0] - edge);
+            if near > JOIN_TOLERANCE || far < -JOIN_TOLERANCE {
+                continue;
+            }
+            let surface = section_elevation(other, edge.clamp(other[0][0], other[1][0]));
+            let covers = surface > z + JOIN_TOLERANCE;
+            let joins = far > JOIN_TOLERANCE && surface >= z - JOIN_TOLERANCE;
+            if covers || joins {
+                covered_or_joined = true;
                 break;
             }
         }
-        if !has_continuation {
+        if !covered_or_joined {
             height = z;
         }
     }

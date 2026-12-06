@@ -273,6 +273,24 @@ fn a_narrow_seam_preserves_the_approaching_tread_height_12540() {
     }
 }
 
+// #12540: an overlap hides the lower tread endpoint. Its elevation cannot
+// turn the large jump from the actual walking surface into a normal riser.
+#[test]
+fn a_buried_seam_endpoint_does_not_hide_a_large_rise_12540() {
+    let mut overlap = block([0.9994, 0., -0.1], [1., 1., 0.3]);
+    for index in [5, 6] {
+        overlap.positions[index * 3 + 2] = 0.01;
+    }
+    let body = [
+        block([0., 0., -0.2], [0.9995, 1., 0.1875]),
+        overlap,
+        block([1., 0., 0.21], [2., 1., 0.40625]),
+    ];
+    let low = block([-2., 0., 0.1875], [0., 1., 2.]);
+    let high = block([2., 0., 0.40625], [4., 1., 2.5]);
+    assert_eq!(stair_endpoints(&body, low, high), [None, None]);
+}
+
 // Discussion #12430. Section slicing uses the work budget even without rooms to probe.
 #[test]
 fn stair_section_exhaustion_marks_product_evidence_partial() {

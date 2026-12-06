@@ -1,0 +1,115 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * #12375: a door type's `IfcDoorLiningProperties` is listed like a property set
+ * but is read-only. Real parsed store, real `PropertiesPanel`, for the door
+ * (the type's set shows as inherited) and for the type itself (its own set).
+ */
+
+import '@/test/setup-dom.js';
+
+import { afterEach, before, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { advance, cleanup, render, settle } from '@/test/render.js';
+import { useViewerStore } from '@/store';
+import { panelRows, parseStep, seedModel } from '@/test/properties-panel-harness.js';
+import { PropertiesPanel } from './PropertiesPanel.js';
+
+const MODEL_ID = 'm1';
+const ID_OFFSET = 1_000_000;
+const DOOR = 72;
+const DOOR_TYPE = 90;
+
+const guid = (mnemonic: string): string => (mnemonic + '0'.repeat(22)).slice(0, 22);
+
+const MODEL = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('m','2026',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1= IFCPROJECT('${guid('PROJ')}',$,'Proj',$,$,$,$,(#20),#30);
+#20= IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#21,$);
+#21= IFCAXIS2PLACEMENT3D(#22,$,$);
+#22= IFCCARTESIANPOINT((0.,0.,0.));
+#30= IFCUNITASSIGNMENT((#31));
+#31= IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#40= IFCLOCALPLACEMENT($,#21);
+#41= IFCBUILDINGSTOREY('${guid('STOR')}',$,'L01',$,$,#40,$,$,.ELEMENT.,0.);
+#42= IFCBUILDING('${guid('BLDG')}',$,'B',$,$,#40,$,$,.ELEMENT.,$,$,$);
+#43= IFCRELAGGREGATES('${guid('AGG1')}',$,$,$,#1,(#42));
+#44= IFCRELAGGREGATES('${guid('AGG2')}',$,$,$,#42,(#41));
+#45= IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('RELC')}',$,$,$,(#72),#41);
+#72= IFCDOOR('${guid('DOOR')}',$,'D1',$,$,#40,$,'tagD',2.1,0.9,$,$,$);
+#91= IFCDOORLININGPROPERTIES('${guid('LIN')}',$,'Door Lining',$,0.1,0.05,$,$,$,$,$,$,$,$,$,$,$);
+#92= IFCPROPERTYSINGLEVALUE('Reference',$,IFCIDENTIFIER('D-01'),$);
+#93= IFCPROPERTYSET('${guid('PSD')}',$,'Pset_DoorCommon',$,(#92));
+#90= IFCDOORTYPE('${guid('DTYP')}',$,'DT',$,$,(#91,#93),$,$,$,.DOOR.,.SINGLE_SWING_LEFT.,$,$);
+#94= IFCRELDEFINESBYTYPE('${guid('RDT')}',$,$,$,(#72),#90);
+ENDSEC;
+END-ISO-10303-21;
+`;
+
+let initialState: ReturnType<typeof useViewerStore.getState>;
+
+async function mount(selected: number): Promise<HTMLElement> {
+  seedModel(MODEL_ID, ID_OFFSET, await parseStep(MODEL), selected);
+  const container = render(<PropertiesPanel />);
+  await advance(0);
+  await settle();
+  return container;
+}
+
+/** Whether the row's value offers the inline editor. */
+function editable(container: HTMLElement, key: string): boolean {
+  const row = container.querySelector(`[data-prop-key="${key}"]`);
+  assert.ok(row, `row ${key} must render`);
+  return row.querySelector('button[title="Click to edit"]') !== null;
+}
+
+describe('a type\'s predefined property set in the panel (#12375)', () => {
+  before(() => { initialState = useViewerStore.getState(); });
+  afterEach(() => { cleanup(); useViewerStore.setState(initialState, true); });
+
+  it('the door lists the type\'s lining set, read-only, beside its editable ordinary set', async () => {
+    const container = await mount(DOOR);
+    const rows = panelRows(container);
+    assert.ok(rows.includes('90:Door Lining:LiningDepth'), `lining row listed in ${rows.join(', ')}`);
+    assert.equal(editable(container, '90:Door Lining:LiningDepth'), false);
+    assert.equal(editable(container, '90:Pset_DoorCommon:Reference'), true, 'control: the ordinary set is editable');
+  });
+
+  it('the type itself lists its lining set, read-only, beside its editable ordinary set', async () => {
+    const container = await mount(DOOR_TYPE);
+    const rows = panelRows(container);
+    assert.ok(rows.includes('90:Door Lining:LiningDepth'), `lining row listed in ${rows.join(', ')}`);
+    assert.equal(editable(container, '90:Door Lining:LiningDepth'), false);
+    assert.equal(editable(container, '90:Pset_DoorCommon:Reference'), true, 'control: the ordinary set is editable');
+  });
+
+  it('a legacy (single-model) selection has no mutation view, and the type\'s own lining set still carries its lock', async () => {
+    const store = await parseStep(MODEL);
+    useViewerStore.setState({
+      models: new Map() as never,
+      activeModelId: null,
+      ifcDataStore: store,
+      selectedEntity: { modelId: 'legacy', expressId: DOOR_TYPE },
+      selectedEntityId: DOOR_TYPE,
+      selectedEntityIds: new Set<number>(),
+      propertiesActiveTab: 'properties',
+      editEnabled: true,
+      collabRole: null,
+      mutationViews: new Map(),
+    });
+    const container = render(<PropertiesPanel />);
+    await advance(0);
+    await settle();
+    assert.equal(useViewerStore.getState().mutationViews.size, 0, 'premise: no mutation view');
+    assert.equal(panelRows(container).some((row) => row.includes(':Door Lining:LiningDepth')), true, 'lining row listed');
+    // Compare a count, never an element: a failing assert.equal on a DOM node exhausts the heap.
+    assert.equal(container.querySelectorAll('svg.lucide-lock').length, 1, 'one lock, on the lining set only');
+  });
+});

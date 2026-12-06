@@ -8,7 +8,7 @@ import { useViewerStore } from '@/store';
  * Property set display component with edit support.
  */
 
-import { Sparkles, PenLine, Building2 } from 'lucide-react';
+import { Sparkles, PenLine, Building2, Lock } from 'lucide-react';
 import { PropertyEditor, type PropertyEditScope } from '../PropertyEditor';
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -94,6 +94,14 @@ export function PropertySetCard({ pset, modelId, entityId, enableEditing, isType
               <TooltipContent>{t('properties.propertySetCard.hasMutationsTooltip')}</TooltipContent>
             </Tooltip>
           )}
+          {pset.predefined && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Lock className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+              </TooltipTrigger>
+              <TooltipContent>{t('properties.propertySetCard.predefinedTooltip')}</TooltipContent>
+            </Tooltip>
+          )}
           {isTypeProperty && !isNewPset && !hasMutations && (
             <Tooltip>
               <TooltipTrigger asChild>
@@ -118,7 +126,7 @@ export function PropertySetCard({ pset, modelId, entityId, enableEditing, isType
             const isMutated = prop.isMutated;
             const propKey = keyFor(prop.name);
             const isFocused = focusedPropKey != null && focusedPropKey === propKey;
-            const editing = Boolean(enableEditing && modelId && entityId && !searchQuery);
+            const editing = Boolean(enableEditing && modelId && entityId && !searchQuery && !pset.predefined);
             const nameClass = cn('min-w-0 truncate', isMutated ? 'text-foreground' : 'text-muted-foreground');
             const nameText = <PropertySearchHighlight text={prop.name} query={searchQuery} />;
             const nameTrigger = parsed.ifcType ? (

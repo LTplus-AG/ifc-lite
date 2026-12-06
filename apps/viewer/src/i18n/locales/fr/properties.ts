@@ -74,6 +74,7 @@ export const propertiesFr = {
   "properties.propertySetCard.hasMutationsTooltip": "Contient des propriétés modifiées",
   "properties.propertySetCard.inheritedFromTypeTooltip": "Hérité du type — les modifications s’appliquent à toutes les instances de ce type",
   "properties.propertySetCard.editedBadge": "modifié",
+  "properties.propertySetCard.predefinedTooltip": "Jeu prédéfini (chambranle ou ouvrant) : ses valeurs sont des attributs de l'enregistrement IFC et ne peuvent pas être modifiées ici",
   "properties.propertySetCard.propertyModifiedTooltip": "Cette propriété a été modifiée",
   "properties.unitDisplay.trigger": "Unités d’affichage",
   "properties.unitDisplay.fileUnit": "Unité du fichier",

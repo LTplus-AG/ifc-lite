@@ -10,19 +10,39 @@ export type DisplayPropertySet = {
   properties: DisplayProperty[];
   isNewPset: boolean;
   source?: PropertySet['source'];
+  /** Read-only: its values are attributes of the IFC record (see `PropertySet.predefined`). */
+  predefined?: true;
+  /** The set record's GlobalId, when the reader had one: a predefined record's identity. */
+  globalId?: string;
 };
 
 export function mergePropertySetLists(base: DisplayPropertySet[], incoming: DisplayPropertySet[]): DisplayPropertySet[] {
   const merged = base.map(pset => ({ ...pset, properties: [...pset.properties] }));
-  const psetMap = new Map(merged.map(pset => [pset.name, pset]));
+  // A predefined set and an ordinary one of the same name are two instances:
+  // merging them would lock the ordinary properties or unlock the predefined ones.
+  // Predefined records are read-only attribute views keyed by name and GlobalId, so
+  // distinct records sharing a name (a file that breaks the unique-name rule) stay
+  // distinct whichever list carries them, even when their values agree, and a record
+  // both lists carry still merges once. A record read without a GlobalId falls back
+  // to its name and every member (name and value).
+  // Ordinary sets of one name keep merging their properties.
+  const keyOf = (pset: DisplayPropertySet): string => {
+    if (!pset.predefined) return `ordinary\0${pset.name}`;
+    if (pset.globalId) return `predefined-id\0${pset.name}\0${pset.globalId}`;
+    return `predefined\0${pset.name}\0${JSON.stringify(pset.properties.map(prop => [prop.name, String(prop.value)]))}`;
+  };
+  const baseKeys = base.map(keyOf);
+  const psetMap = new Map(merged.map((pset, i) => [baseKeys[i], pset] as const));
+  const incomingKeys = incoming.map(keyOf);
 
-  for (const incomingPset of incoming) {
-    const existing = psetMap.get(incomingPset.name);
+  incoming.forEach((incomingPset, i) => {
+    const key = incomingKeys[i];
+    const existing = psetMap.get(key);
     if (!existing) {
       const copy = { ...incomingPset, properties: [...incomingPset.properties] };
       merged.push(copy);
-      psetMap.set(copy.name, copy);
-      continue;
+      psetMap.set(key, copy);
+      return;
     }
 
     const existingPropMap = new Set(existing.properties.map(prop => prop.name));
@@ -31,7 +51,7 @@ export function mergePropertySetLists(base: DisplayPropertySet[], incoming: Disp
         existing.properties.push(prop);
       }
     }
-  }
+  });
 
   return merged;
 }

@@ -18,13 +18,15 @@ const paletteAndRibbon = ['palette', 'ribbon'] as const;
 
 /**
  * Mark Render as opening until its panel mounts (its hold clears the mark)
- * or the right pane moves on before that, so a stale mark never turns the
- * next press into Stop.
+ * or, before that, the right pane moves on or the sidebar collapses, so a
+ * stale mark never turns the next press into Stop.
  */
 function markOpeningUntilShownOrGone(): void {
   notePhotorealPanelOpening();
   const unsubscribe = useViewerStore.subscribe((state) => {
-    if (photorealPanelOpening() && (state.sidebarActivePanel === 'render' || state.sidebarSecondaryPanel === 'render')) return;
+    const renderInDrawnPane = state.sidebarMode === 'expanded'
+      && (state.sidebarActivePanel === 'render' || state.sidebarSecondaryPanel === 'render');
+    if (photorealPanelOpening() && renderInDrawnPane) return;
     clearPhotorealPanelOpening();
     unsubscribe();
   });

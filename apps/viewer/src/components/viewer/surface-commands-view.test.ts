@@ -109,6 +109,21 @@ describe('shared View palette commands (#5870)', () => {
     assert.equal(useViewerStore.getState().sidebarMode, 'expanded');
   });
 
+  it('drops the opening mark when the sidebar collapses before the panel mounts, so the next press reopens Render (#12386)', () => {
+    useViewerStore.setState(fixtureModels(fixtureModel('m1')));
+    const renderCommand = paletteSurfaceCommands({ canEditInSession: true, cesiumAvailable: false }, () => {})
+      .find((command) => command.id === 'view:render');
+    assert.ok(renderCommand);
+    renderCommand.action();
+    assert.equal(photorealRequested(), true);
+    useViewerStore.getState().setSidebarMode('collapsed');
+    assert.equal(photorealRequested(), false);
+    renderCommand.action();
+    assert.equal(useViewerStore.getState().sidebarActivePanel, 'render');
+    assert.equal(useViewerStore.getState().sidebarMode, 'expanded');
+    assert.equal(photorealRequested(), true);
+  });
+
   it('closes Render in the lower split half when a press stops it (#12386)', () => {
     const renderCommand = paletteSurfaceCommands({ canEditInSession: true, cesiumAvailable: false }, () => {})
       .find((command) => command.id === 'view:render');

@@ -602,7 +602,7 @@ function ViewportContainerLive() {
   const showEmptyState = !hasLoadedModels && !loading;
   // Pre-warm WebGPU device, quantized pipelines, and LanePickPass behind the welcome
   // overlay on real WebGPU browsers so reopening a model never stalls ~1.4s on init.
-  const prewarmViewport = typeof GPUDevice === 'function' && webgpu.error === null;
+  const prewarmViewport = typeof GPUDevice === 'function' && webgpu.reason === null;
 
   return (
     <div

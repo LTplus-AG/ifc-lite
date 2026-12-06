@@ -96,11 +96,21 @@ export function insertIntoEnvelope(env: DepthSpan[], seg: DepthSpan): DepthSpan[
   return coalesceEnvelope(out, DEPTH_MERGE_EPS);
 }
 
-export function fillEnvelopeGaps(env: DepthSpan[], gapTol: number, fallbackDepth: number): DepthSpan[] {
+function extendDepth(s: DepthSpan, t: number, fallback: number): number {
+  return s.t1 - s.t0 >= 1e-4 ? Math.max(0, evalSpan(s, t)) : fallback;
+}
+
+export function fillEnvelopeGaps(
+  env: DepthSpan[],
+  gapTol: number,
+  fallbackDepth: number,
+  endGapTol = gapTol,
+): DepthSpan[] {
   const filled: DepthSpan[] = [];
-  if (env[0].t0 > gapTol) {
+  if (env[0].t0 > endGapTol) {
     filled.push({ t0: 0, t1: env[0].t0, d0: fallbackDepth, d1: fallbackDepth });
-  } else {
+  } else if (env[0].t0 > 0) {
+    env[0].d0 = extendDepth(env[0], 0, env[0].d0);
     env[0].t0 = 0;
   }
   for (let i = 0; i < env.length; i++) {
@@ -112,16 +122,19 @@ export function fillEnvelopeGaps(env: DepthSpan[], gapTol: number, fallbackDepth
         filled.push({ t0: prev.t1, t1: cur.t0, d0: fallbackDepth, d1: fallbackDepth });
       } else if (gap > 0) {
         const mid = (prev.t1 + cur.t0) * 0.5;
+        prev.d1 = extendDepth(prev, mid, prev.d1);
         prev.t1 = mid;
+        cur.d0 = extendDepth(cur, mid, cur.d0);
         cur.t0 = mid;
       }
     }
     filled.push(cur);
   }
   const last = filled[filled.length - 1];
-  if (1 - last.t1 > gapTol) {
+  if (1 - last.t1 > endGapTol) {
     filled.push({ t0: last.t1, t1: 1, d0: fallbackDepth, d1: fallbackDepth });
-  } else {
+  } else if (last.t1 < 1) {
+    last.d1 = extendDepth(last, 1, last.d1);
     last.t1 = 1;
   }
   return coalesceEnvelope(filled, DEPTH_MERGE_EPS);

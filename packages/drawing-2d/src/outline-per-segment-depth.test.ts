@@ -480,6 +480,52 @@ describe('outline per-segment depth (#12702)', () => {
     expect(lines.every((l) => l.visibility === 'hidden')).toBe(true);
   });
 
+  it('matches raster depth at Float32-rounded contour points for a steep sloped rafter 3 cm behind a roof at origin Y = 500,000.02', async () => {
+    // Regression for #discussion_r4819190852: origin Y = 500,000.02, rafter depth
+    // rising from 5 to 25 over local Y = 3..7 (slope = 5), covering roof slab
+    // 0.03 m in front. Float32 contour rounding moves Y by +0.01125 m (+0.05625 m
+    // of depth along the slope), which exceeds the 0.03 m clearance unless sampled
+    // depth is evaluated on the unrounded triangle plane at the contour position.
+    const origin: [number, number, number] = [0, 500_000.02, 0];
+    const slope = 20 / 4;
+    const roof = slopedSlabMesh(1, 'IfcRoof', 0, 6, 2.8, 7.2, -4.97 + 0.2 * slope, -24.97 - 0.2 * slope, 0.06, origin);
+    const rafter = slopedSlabMesh(2, 'IfcMember', 2.0, 2.2, 3, 7, -5.0, -25.0, 0.2, origin);
+
+    // Direct check: emitted depth at the Float32-rounded midpoint Y = 500,005.03125
+    // must match the rasterizer's 15.05625 rather than the unrounded vertex average 15.0.
+    const cfg = createSectionConfig('z', 0, { projectionDepth: 30, scale: 100 });
+    const plane = { ...cfg.plane, axis: 'z' as const, position: 0, flipped: false };
+    const rawLines = outlineToProjectionLines(
+      rectOutlineProvider(rafter, 'z', false)!,
+      { entityId: 2, ifcType: 'IfcMember', modelIndex: 0 },
+      plane,
+      { below: 30, above: 30 },
+      undefined,
+      rafter,
+    );
+    const leftSide = rawLines.find(
+      (l) => Math.abs(l.line.start.x - 2.0) < 1e-5 && Math.abs(l.line.end.x - 2.0) < 1e-5,
+    );
+    expect(leftSide).toBeDefined();
+    const midDepth = 0.5 * (leftSide!.depth + (leftSide!.depthEnd ?? leftSide!.depth));
+    expect(midDepth).toBeCloseTo(15.05625, 4);
+
+    const generator = new Drawing2DGenerator();
+    await generator.initialize();
+    const drawing = await generator.generate([roof, rafter], { ...cfg, plane }, {
+      useGPU: false,
+      includeHiddenLines: true,
+      includeProjection: true,
+      includeEdges: true,
+      mergeLines: false,
+      outlineProvider: rectOutlineProvider,
+    });
+
+    const lines = rafterLines(drawing.lines, 2);
+    expect(lines.length).toBeGreaterThanOrEqual(4);
+    expect(lines.every((l) => l.visibility === 'hidden')).toBe(true);
+  });
+
   it('keeps depth-8 outline edges hidden behind a depth-5 occluder when local x is ~1,000,000 and a depth-1 face is 2 m away', async () => {
     // Regression for large referenced local coordinates (without origin):
     // scaling edge-band tolerance by 1e-5 * localMaxCoord inflated tol to ~10 m,

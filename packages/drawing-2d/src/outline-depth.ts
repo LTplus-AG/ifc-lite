@@ -134,11 +134,9 @@ export class OutlineDepthIndex {
       const wx = positions[base] + ox;
       const wy = positions[base + 1] + oy;
       const wz = positions[base + 2] + oz;
-      // Match Float32 world positions passed to meshOutline2d when contours are
-      // Float32Array; retain unrounded float64 world coordinates for viewDepth.
-      const p = quantizeF32
-        ? frame.project(Math.fround(wx), Math.fround(wy), Math.fround(wz))
-        : frame.project(wx, wy, wz);
+      // Project unrounded float64 world coordinates so triangle depth planes
+      // agree with the depth rasterizer at every contour position.
+      const p = frame.project(wx, wy, wz);
       vx[i] = p.x;
       vy[i] = p.y;
       vd[i] = frame.viewDepth(wx, wy, wz);
@@ -159,6 +157,17 @@ export class OutlineDepthIndex {
       const x0 = vx[i0], y0 = vy[i0], x1 = vx[i1], y1 = vy[i1], x2 = vx[i2], y2 = vy[i2];
       if (!Number.isFinite(x0) || !Number.isFinite(y0) || !Number.isFinite(x1)
         || !Number.isFinite(y1) || !Number.isFinite(x2) || !Number.isFinite(y2)) continue;
+
+      // Skip edge-on / sliver triangles (matching meshOutline2d & the depth
+      // rasterizer) so every kept triangle defines a well-conditioned 2D depth plane.
+      const area2 = Math.abs((x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0));
+      if (area2 < 1e-10) continue;
+      const longestSq = Math.max(
+        (x1 - x0) ** 2 + (y1 - y0) ** 2,
+        (x2 - x1) ** 2 + (y2 - y1) ** 2,
+        (x0 - x2) ** 2 + (y0 - y2) ** 2,
+      );
+      if (area2 < 1e-6 * longestSq) continue;
 
       const bMinX = Math.min(x0, x1, x2), bMinY = Math.min(y0, y1, y2);
       const bMaxX = Math.max(x0, x1, x2), bMaxY = Math.max(y0, y1, y2);
@@ -202,7 +211,13 @@ export class OutlineDepthIndex {
     }
 
     if (env.length === 0) return [{ t0: 0, t1: 1, d0: fallbackDepth, d1: fallbackDepth }];
-    return fillEnvelopeGaps(env, Math.min(0.05, Math.max(1e-4, (2 * tol) / len)), fallbackDepth);
+    const gapTol = Math.min(0.05, Math.max(1e-4, (2 * tol) / len));
+    const alongRound = this.quantizeF32
+      ? Math.abs(ux) * Math.max(Math.abs(sx), Math.abs(ex)) * F32_EPS
+        + Math.abs(uy) * Math.max(Math.abs(sy), Math.abs(ey)) * F32_EPS
+      : 0;
+    const endGapTol = Math.min(0.5, Math.max(gapTol, alongRound / len));
+    return fillEnvelopeGaps(env, gapTol, fallbackDepth, endGapTol);
   }
 
   private collectEnvelope(
@@ -283,18 +298,31 @@ export class OutlineDepthIndex {
     poly = clipPolygonHalfPlane(poly, (v) => v.d + CUT_EPS);
     if (poly.length < 2) return env;
 
-    let nextEnv = env;
-    const m = poly.length;
-    const edgeCount = m === 2 ? 1 : m;
-    for (let k = 0; k < edgeCount; k++) {
-      const a = poly[k], b = poly[(k + 1) % m];
-      const dt = b.t - a.t;
-      if (Math.abs(dt) <= EPS_T) continue;
-      const da = Math.max(0, a.d), db = Math.max(0, b.d);
-      nextEnv = dt > 0
-        ? insertIntoEnvelope(nextEnv, { t0: a.t, t1: b.t, d0: da, d1: db })
-        : insertIntoEnvelope(nextEnv, { t0: b.t, t1: a.t, d0: db, d1: da });
+    // Evaluate the unrounded triangle's exact affine depth plane at w = 0
+    // (on the contour segment itself) so sampled depths match the depth
+    // rasterizer even when Float32 contour rounding shifts an edge by <= 0.5 ULP.
+    const d0 = this.vd[i0], d1 = this.vd[i1], d2 = this.vd[i2];
+    const dt1 = t1 - t0, dw1 = w1 - w0, dd1 = d1 - d0;
+    const dt2 = t2 - t0, dw2 = w2 - w0, dd2 = d2 - d0;
+    const det = dt1 * dw2 - dt2 * dw1;
+    if (Math.abs(det) <= 1e-18) return env;
+    const gradT = (dd1 * dw2 - dd2 * dw1) / det;
+    const gradW = (dt1 * dd2 - dt2 * dd1) / det;
+    const dAtZero = d0 - gradT * t0 - gradW * w0;
+
+    let tMin = Infinity;
+    let tMax = -Infinity;
+    for (let k = 0; k < poly.length; k++) {
+      const vt = poly[k].t;
+      if (vt < tMin) tMin = vt;
+      if (vt > tMax) tMax = vt;
     }
-    return nextEnv;
+    if (tMax - tMin <= EPS_T) return env;
+    return insertIntoEnvelope(env, {
+      t0: tMin,
+      t1: tMax,
+      d0: Math.max(0, dAtZero + gradT * tMin),
+      d1: Math.max(0, dAtZero + gradT * tMax),
+    });
   }
 }

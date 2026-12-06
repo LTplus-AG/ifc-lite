@@ -112,7 +112,7 @@ export async function runInteractivityChecks(page, { orbitFrames = 12, guids = [
   try {
     const box = await page.locator('canvas').first().boundingBox({ timeout: 5000 });
     if (box) {
-      const pts = [[0.5, 0.5], [0.45, 0.5], [0.55, 0.5], [0.5, 0.45], [0.5, 0.55], [0.4, 0.5], [0.6, 0.5]];
+      const pts = [[0.5, 0.5], [0.5, 0.35], [0.5, 0.7], [0.25, 0.5], [0.75, 0.5], [0.45, 0.5], [0.55, 0.5], [0.5, 0.45], [0.5, 0.55], [0.4, 0.5], [0.6, 0.5]];
       for (const [fx, fy] of pts) {
         await page.evaluate(ARM_PICK);
         await page.mouse.click(box.x + box.width * fx, box.y + box.height * fy);

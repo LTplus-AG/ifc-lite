@@ -200,8 +200,8 @@ export async function tileRealIfc({ input, output, tiles, spacingMm = 200_000, g
   const headerRl = createInterface({ input: createReadStream(input, { encoding: 'latin1', highWaterMark: 256 * 1024 }), crlfDelay: Infinity });
   for await (const rawLine of headerRl) {
     let line = rawLine;
-    if (line.startsWith('HEADER;')) {
-      line = line.replace("FILE_DESCRIPTION((", `FILE_DESCRIPTION(('SYNTHETIC_TILED_MODEL [tiles=${tiles}, source=${basename(input)}, spacingMm=${spacingMm}]',`);
+    if (line.includes('FILE_DESCRIPTION((')) {
+      line = line.replace('FILE_DESCRIPTION((', `FILE_DESCRIPTION(('SYNTHETIC_TILED_MODEL [tiles=${tiles}, source=${basename(input)}, spacingMm=${spacingMm}]',`);
     }
     const wait = writeChunk(out, `${line}\n`);
     if (wait) await wait;

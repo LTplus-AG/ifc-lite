@@ -49,6 +49,7 @@
 import { cssToAci } from './aci-colors.js';
 import { truncateDxfText } from './encoding.js';
 import { dxfWidthFactor } from './text-layout.js';
+import { dxfSegmentKey, fmt } from './coincident.js';
 import type { Point2D } from '../types.js';
 
 /** Line style resolved to a DXF linetype. `dashed` maps to the `DASHED` LTYPE. */
@@ -129,15 +130,6 @@ function sanitizeDxfComment(text: string): string {
   return stripControlChars(text, ' ');
 }
 
-function fmt(n: number): string {
-  // Non-finite input stays deterministic ('0.0'); the condition is surfaced
-  // to the caller via DxfWriter.extend()'s once-per-document console.warn.
-  if (!Number.isFinite(n)) return '0.0';
-  // Fixed precision keeps output deterministic (stable for golden/round-trip
-  // tests) while giving sub-micrometre resolution at metre scale.
-  return n.toFixed(6);
-}
-
 interface EntityWrite {
   (): string;
 }
@@ -172,6 +164,8 @@ export class DxfWriter {
   private maxY = -Infinity;
   /** Warnings already logged in this document (non-finite input, cut TEXT): each is logged once. */
   private readonly warned = new Set<string>();
+  /** Keys of the LINEs written so far (layer, colour group and undirected endpoints), see addLine. */
+  private readonly lineKeys = new Set<string>();
 
   constructor(options: DxfWriterOptions = {}) {
     this.headerComment = sanitizeDxfComment(options.headerComment ?? DEFAULT_HEADER_COMMENT);
@@ -185,11 +179,7 @@ export class DxfWriter {
 
   private extend(p: Point2D): void {
     if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) {
-      // A bad upstream coordinate (e.g. a pathological georeference scale) would otherwise vanish
-      // silently: NaN fails every comparison below, so it never extends $EXTMIN/$EXTMAX, and fmt()
-      // writes it as a deterministic 0.0. Keep both (the file stays valid and reproducible) but
-      // surface it, once per document so a fully-degenerate polyline can't spam the console.
-      this.warnOnce('non-finite', `non-finite coordinate (${p.x}, ${p.y}): written as 0.0 and excluded from $EXTMIN/$EXTMAX`);
+      this.warnOnce('non-finite', `non-finite coordinate (${p.x}, ${p.y}): read as 0.0 and excluded from $EXTMIN/$EXTMAX`);
       return;
     }
     if (p.x < this.minX) this.minX = p.x;
@@ -253,16 +243,24 @@ export class DxfWriter {
     });
   }
 
-  /** Add a single straight segment. `colorOverride`: see {@link addPolyline}. */
+  /** Count points that coincident LINEs already draw: extents and the non-finite warning, nothing written. */
+  notePoints(points: readonly Point2D[]): void { for (const p of points) this.extend(p); }
+
+  /** A straight segment (`colorOverride`: see {@link addPolyline}); a repeat on its layer and colour, either way round, is skipped. */
   addLine(start: Point2D, end: Point2D, layer: string, colorOverride?: string): void {
-    this.extend(start);
-    this.extend(end);
+    const startPoint = { x: start.x, y: start.y };
+    const endPoint = { x: end.x, y: end.y };
+    this.extend(startPoint); // before the dedupe, so a skipped non-finite duplicate still warns
+    this.extend(endPoint);
     const colorGroup = this.colorOverrideGroup(layer, colorOverride);
+    const key = layer + '|' + colorGroup + '|' + dxfSegmentKey(startPoint, endPoint);
+    if (this.lineKeys.has(key)) return;
+    this.lineKeys.add(key);
     this.entities.push(
       () =>
         '0\nLINE\n8\n' + layer + '\n' + colorGroup +
-        '10\n' + fmt(start.x) + '\n20\n' + fmt(start.y) + '\n30\n0.0\n' +
-        '11\n' + fmt(end.x) + '\n21\n' + fmt(end.y) + '\n31\n0.0\n',
+        '10\n' + fmt(startPoint.x) + '\n20\n' + fmt(startPoint.y) + '\n30\n0.0\n' +
+        '11\n' + fmt(endPoint.x) + '\n21\n' + fmt(endPoint.y) + '\n31\n0.0\n',
     );
   }
 

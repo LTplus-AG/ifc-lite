@@ -1,0 +1,12 @@
+diff --git a/apps/viewer/src/lib/presentation/presentation-path.ts b/apps/viewer/src/lib/presentation/presentation-path.ts
+--- a/apps/viewer/src/lib/presentation/presentation-path.ts
++++ b/apps/viewer/src/lib/presentation/presentation-path.ts
+@@ -44,7 +44,7 @@ export function presentationPath(views: readonly PathView[], fps: number): { dur
+   applyViewpointToCamera(camera, { ...first, projectionMode: 'perspective' }, false, 0);
+   applyViewpointToCamera(camera, first, false, 0);
+   const frames: CameraViewpoint[] = [];
+-  const count = Math.max(1, Math.ceil((durationMs * fps) / 1000));
++  const count = Math.max(2, Math.ceil((durationMs * fps) / 1000));
+   let next = opening + 1;
+   for (let frame = 0; frame < count; frame++) {
+     // The last frame shows the end of the sequence: at a low rate the frame

@@ -3,8 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useViewerStore } from '../index.js';
-
-const DEFAULT_TRANSITION_MS = 700;
+import { viewTransitionMs } from './view-transition.js';
 
 /**
  * Coordinator for activating a saved basket view.
@@ -25,8 +24,7 @@ export function activateBasketViewFromStore(viewId: string): void {
   state.restoreBasketEntities(view.entityRefs, viewId);
 
   if (view.viewpoint) {
-    const transitionMs = view.transitionMs ?? DEFAULT_TRANSITION_MS;
-    state.cameraCallbacks.applyViewpoint?.(view.viewpoint, true, transitionMs);
+    state.cameraCallbacks.applyViewpoint?.(view.viewpoint, true, viewTransitionMs(view));
   }
 
   if (view.section) {

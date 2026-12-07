@@ -19,6 +19,7 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Point2D, DrawingLine, Bounds2D, VisibilityState, SectionPlaneConfig } from './types.js';
 import { point2DLerp, point2DDistance, EPSILON } from './math.js';
+import { rimSampleShift } from './smooth-silhouette.js';
 import { buildDepthRaster, createDepthRaster, ownerKey, rasterizeOccluders, type DepthRaster } from './hidden-line-raster.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -227,6 +228,10 @@ export class HiddenLineClassifier {
     // per-endpoint `depthEnd` (e.g. a sloped edge); lerp it per sample.
     const depthAt = lineDepthAt(line);
     const pointAt = (t: number) => point2DLerp(line.line.start, line.line.end, t);
+    // A curved outline is sampled beyond its rim, clear of its own surface (`smooth-silhouette.ts`).
+    const shift = rimSampleShift(line, this.raster);
+    const visibleAt = (p: Point2D, t: number) =>
+      this.sampleVisibility(shift ? { x: p.x + shift.x, y: p.y + shift.y } : p, depthAt(t), depthBias, owner);
 
     // A degenerate line gets one sample interval (both endpoints).
     const numSamples = lineLength < EPSILON ? 1 : Math.max(2, samplesPerLine);
@@ -235,7 +240,7 @@ export class HiddenLineClassifier {
     const segments: VisibilitySegment[] = [];
     let currentStart = line.line.start;
     let currentT = 0;
-    let currentVisible = this.sampleVisibility(line.line.start, depthAt(0), depthBias, owner);
+    let currentVisible = visibleAt(line.line.start, 0);
     let visibleCount = currentVisible ? 1 : 0;
 
     for (let i = 1; i <= numSamples; i++) {
@@ -246,7 +251,7 @@ export class HiddenLineClassifier {
       // misreading a fully occluded endpoint as visible (PR #2644 review).
       const point =
         i === numSamples ? line.line.end : pointAt(t);
-      const isVisible = this.sampleVisibility(point, depthAt(t), depthBias, owner);
+      const isVisible = visibleAt(point, t);
 
       if (isVisible) visibleCount++;
 
@@ -262,7 +267,7 @@ export class HiddenLineClassifier {
         let hi = t;
         for (let step = 0; step < bisectionSteps; step++) {
           const mid = (lo + hi) / 2;
-          const midVisible = this.sampleVisibility(pointAt(mid), depthAt(mid), depthBias, owner);
+          const midVisible = visibleAt(pointAt(mid), mid);
           if (midVisible === currentVisible) lo = mid;
           else hi = mid;
         }

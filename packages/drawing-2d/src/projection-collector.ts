@@ -95,7 +95,7 @@ export class ProjectionCollector {
         if (outlined) {
           this.lines.push(...outlined);
         } else {
-          const edges = this.edgeExtractor.extractEdges(mesh);
+          const edges = this.edgeExtractor.extractEdges(mesh, { outlineView: viewDir });
           const silhouettes = this.edgeExtractor.extractSilhouettes(edges, viewDir);
           this.lines.push(...this.edgeExtractor.edgesToProjectionLines(silhouettes, config.plane, bands));
         }

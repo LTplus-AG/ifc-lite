@@ -171,6 +171,12 @@ export interface DrawingLine {
    * by their own element's surfaces as well.
    */
   nearestExtent?: true;
+  /**
+   * On the outline of a curved surface (a round column or a pipe seen side-on), the unit 2D normal pointing away from
+   * that surface. The surface is nearer than its own outline within a pixel of it, so hidden-line removal samples
+   * occlusion a pixel and a half to this side, beyond the rim.
+   */
+  rimOutward?: Point2D;
 }
 
 /** A polygon from section cut (used for hatching) */
@@ -346,6 +352,11 @@ export interface EdgeData {
   ifcType: string;
   /** Model index */
   modelIndex: number;
+  /**
+   * On a `smooth` edge, the outline of a curved surface: a point of that surface off the edge, marking the side of the
+   * edge the surface lies on in the view.
+   */
+  surfacePoint?: Vec3;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

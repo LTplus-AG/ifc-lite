@@ -14,6 +14,7 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Vec3, EdgeData, DrawingLine, SectionPlaneConfig } from './types.js';
 import { weldVertices, computeFaceNormal } from './edge-weld.js';
+import { rimOutward, smoothOutlineCorner } from './smooth-silhouette.js';
 import {
   vec3,
   vec3Normalize,
@@ -112,9 +113,9 @@ export class EdgeExtractor {
   }
 
   /**
-   * Extract all feature edges from a mesh
+   * Extract all feature edges from a mesh; with `options.outlineView`, also smooth edges on a curved outline seen along it.
    */
-  extractEdges(mesh: MeshData): EdgeData[] {
+  extractEdges(mesh: MeshData, options?: { outlineView?: Vec3 }): EdgeData[] {
     const { positions, indices, expressId, ifcType, modelIndex, origin } = mesh;
 
     // Weld coincident vertices first (issue #8161): adjacency is keyed by the
@@ -124,6 +125,7 @@ export class EdgeExtractor {
     // Build edge-to-face adjacency map
     const edgeMap = new Map<number, EdgeInfo>();
     const faceNormals: Vec3[] = [];
+    const faceVertices: number[] = [];
     const vertexCount = positions.length / 3;
 
     const triangleCount = Math.floor(indices.length / 3);
@@ -146,6 +148,7 @@ export class EdgeExtractor {
 
       const face = faceNormals.length;
       faceNormals.push(faceNormal);
+      faceVertices.push(r0, r1, r2);
 
       this.registerEdge(edgeMap, vertexCount, r0, r1, face);
       this.registerEdge(edgeMap, vertexCount, r1, r2, face);
@@ -169,6 +172,8 @@ export class EdgeExtractor {
 
     // Second pass: classify edges
     const edges: EdgeData[] = [];
+    const fold = options?.outlineView && { view: vec3Normalize(options.outlineView), epsilon: SILHOUETTE_EPSILON, positions, faceVertices,
+      normals: faceNormals, creaseCos: Math.cos(this.creaseAngle), edges: edgeMap, vertexCount };
 
     for (const [, edgeInfo] of edgeMap) {
       const v0 = this.getVertex(positions, edgeInfo.v0Idx, origin);
@@ -197,18 +202,12 @@ export class EdgeExtractor {
         }
       }
 
-      // Only include non-smooth edges
-      if (type !== 'smooth') {
+      const corner = type === 'smooth' && fold ? smoothOutlineCorner(fold, edgeInfo, dihedralAngle) : -1;
+      if (type !== 'smooth' || corner >= 0) {
         edges.push({
-          v0,
-          v1,
-          face0Normal,
-          face1Normal,
-          dihedralAngle,
-          type,
-          entityId: expressId,
-          ifcType: ifcType || 'Unknown',
-          modelIndex: modelIndex || 0,
+          ...(corner >= 0 && { surfacePoint: this.getVertex(positions, corner, origin) }),
+          v0, v1, face0Normal, face1Normal, dihedralAngle, type,
+          entityId: expressId, ifcType: ifcType || 'Unknown', modelIndex: modelIndex || 0,
         });
       }
     }
@@ -224,8 +223,8 @@ export class EdgeExtractor {
     const normalizedView = vec3Normalize(viewDirection);
 
     return edges.filter((edge) => {
-      // Boundary edges are always silhouettes
-      if (edge.type === 'boundary') {
+      // Boundary edges are always silhouettes, smooth ones only come on the outline (`extractEdges`).
+      if (edge.type === 'boundary' || edge.type === 'smooth') {
         return true;
       }
 
@@ -301,6 +300,7 @@ export class EdgeExtractor {
       const dB = d0 + (d1 - d0) * clip[1];
 
       lines.push({
+        ...(edge.surfacePoint && { rimOutward: rimOutward(start, end, projectPointForPlane(edge.surfacePoint, plane)) }),
         line: { start, end },
         category: 'projection',
         visibility,

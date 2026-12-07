@@ -58,15 +58,15 @@ proptest! {
         prop_assert!(vol.is_finite() && (vol - expected).abs() <= 1.0e-3, "got {vol}, expected {expected}");
     }
 
-    // #10344: clipping a finely faceted prism 1..2.5 mm above its base lands pairs
+    // #10344: clipping a finely faceted prism 0.5..1.8 mm above its base lands pairs
     // of section vertices inside one cap weld cell; the cut wall and cap must
     // weld together so every edge pairs strictly on the 10 µm grid.
     #[test]
     fn faceted_halfspace_clip_welds_close_section_vertices(
         facets in 120usize..240,
-        radius in 10u16..15,
-        height in 2u16..5,
-        cut_tenths_mm in 10u16..25,
+        radius in 12u16..16,
+        height in 4u16..8,
+        cut_tenths_mm in 5u16..18,
     ) {
         let r = f64::from(radius);
         let h = f64::from(height);
@@ -101,17 +101,23 @@ proptest! {
         .unwrap();
         let content = super::step_file("IFC4", &records);
         let mut decoder = EntityDecoder::new(&content);
+        let raw_solid = decoder.decode_by_id(20).unwrap();
         let entity = decoder.decode_by_id(29).unwrap();
         let router = GeometryRouter::with_scale_and_local_frame(1.0, false);
+        let unclipped = router
+            .process_representation_item(&raw_solid, &mut decoder)
+            .map_err(|e| TestCaseError::fail(e.to_string()))?;
         let mesh = router
             .process_element(&entity, &mut decoder)
             .map_err(|e| TestCaseError::fail(e.to_string()))?;
         let ledger = EdgeLedger::build(&mesh, VertexKey::GridMul(1.0e5), Degenerate::SkipTriangle);
         prop_assert!(!ledger.is_empty() && ledger.strictly_paired(), "faceted clip section did not weld closed");
-        let poly_area = 0.5 * facets as f64 * r * r * (std::f64::consts::TAU / facets as f64).sin();
-        let expected = poly_area * (h - cut_z);
+        let expected = mesh_volume(&unclipped) * ((h - cut_z) / h);
         let vol = mesh_volume(&mesh);
-        prop_assert!(vol.is_finite() && (vol - expected).abs() <= 0.05, "got {vol}, expected {expected}");
+        prop_assert!(
+            vol.is_finite() && (vol - expected).abs() <= expected * 1.0e-4,
+            "got {vol}, expected {expected}"
+        );
     }
 
     // #8402: openings whose id does not decode or whose body fails/meshes empty

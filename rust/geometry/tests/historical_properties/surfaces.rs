@@ -136,6 +136,7 @@ proptest! {
         prop_assert!((mesh_area(&mesh) - count as f64 * s * s).abs() <= 1.0e-3);
         let mut seen = vec![false; count];
         for t in mesh.indices.chunks_exact(3) {
+            prop_assert!(signed_xy(&mesh, t) > 0.0, "outer bound region wound backwards");
             let cx = t.iter().map(|&i| f64::from(mesh.positions[i as usize * 3])).sum::<f64>() / 3.0;
             prop_assert!(cx >= -1.0e-3, "triangle centroid has negative x: {cx}");
             let region = (cx.max(0.0) / stride).floor() as usize;
@@ -164,28 +165,19 @@ proptest! {
         } else {
             "#6=IFCBSPLINESURFACEWITHKNOTS(1,1,((#11,#14),(#12,#13)),.UNSPECIFIED.,.F.,.F.,.F.,(2,2),(2,2),(0.,1.),(0.,1.),.UNSPECIFIED.);"
         };
-        let (bounds, expected_area) = if trimmed {
-            ("(#4)", (wf - 2.0) * (hf - 2.0))
-        } else {
-            ("()", wf * hf)
-        };
-        let content = super::step_file(
-            "IFC4",
-            &format!(
-                "#11=IFCCARTESIANPOINT((0.,0.,0.));#12=IFCCARTESIANPOINT(({wf:?},0.,0.));\n\
-                 #13=IFCCARTESIANPOINT(({wf:?},{hf:?},0.));#14=IFCCARTESIANPOINT((0.,{hf:?},0.));\n\
-                 #15=IFCCARTESIANPOINT((1.,1.,0.));#16=IFCCARTESIANPOINT(({x1:?},1.,0.));\n\
-                 #17=IFCCARTESIANPOINT(({x1:?},{y1:?},0.));#18=IFCCARTESIANPOINT((1.,{y1:?},0.));\n\
-                 #7=IFCPOLYLOOP((#15,#16,#17,#18));#4=IFCFACEOUTERBOUND(#7,.T.);\n\
-                 {surface}\n\
-                 #3=IFCADVANCEDFACE({bounds},#6,{sense});#2=IFCCLOSEDSHELL((#3));#1=IFCADVANCEDBREP(#2);\n\
-                 #20=IFCSHAPEREPRESENTATION($,'Body','AdvancedBrep',(#1));\n\
-                 #21=IFCPRODUCTDEFINITIONSHAPE($,$,(#20));\n\
-                 #22=IFCBUILDINGELEMENTPROXY('0000000000000000000022',$,$,$,$,$,#21,$,$);",
-                x1 = wf - 1.0,
-                y1 = hf - 1.0,
-            ),
-        );
+        let (bounds, expected_area) = if trimmed { ("(#4)", (wf - 2.0) * (hf - 2.0)) } else { ("()", wf * hf) };
+        let content = super::step_file("IFC4", &format!(
+            "#11=IFCCARTESIANPOINT((0.,0.,0.));#12=IFCCARTESIANPOINT(({wf:?},0.,0.));\n\
+             #13=IFCCARTESIANPOINT(({wf:?},{hf:?},0.));#14=IFCCARTESIANPOINT((0.,{hf:?},0.));\n\
+             #15=IFCCARTESIANPOINT((1.,1.,0.));#16=IFCCARTESIANPOINT(({x1:?},1.,0.));\n\
+             #17=IFCCARTESIANPOINT(({x1:?},{y1:?},0.));#18=IFCCARTESIANPOINT((1.,{y1:?},0.));\n\
+             #7=IFCPOLYLOOP((#15,#16,#17,#18));#4=IFCFACEOUTERBOUND(#7,.T.);\n\
+             {surface}\n\
+             #3=IFCADVANCEDFACE({bounds},#6,{sense});#2=IFCCLOSEDSHELL((#3));#1=IFCADVANCEDBREP(#2);\n\
+             #20=IFCSHAPEREPRESENTATION($,'Body','AdvancedBrep',(#1));#21=IFCPRODUCTDEFINITIONSHAPE($,$,(#20));\n\
+             #22=IFCBUILDINGELEMENTPROXY('0000000000000000000022',$,$,$,$,$,#21,$,$);",
+            x1 = wf - 1.0, y1 = hf - 1.0,
+        ));
         let mut decoder = EntityDecoder::new(&content);
         let product = decoder.decode_by_id(22).unwrap();
         let router = GeometryRouter::with_scale_and_local_frame(1.0, false);
@@ -200,54 +192,57 @@ proptest! {
         );
     }
 
-    // #7747, #7735: extruded and tapered solids with profile voids preserve
-    // their analytic net volume and remain closed.
+    // #7747, #7735: extruded, composite, and tapered solids with profile voids
+    // preserve their analytic net volume and remain closed.
     #[test]
     fn swept_and_tapered_profiles_preserve_holes_and_volume(
         w in 4u16..10,
         h in 4u16..10,
         depth in 2u16..8,
-        tapered in any::<bool>(),
+        mode in 0u8..3,
     ) {
         let (wf, hf, df) = (f64::from(w), f64::from(h), f64::from(depth));
-        let solid = if tapered {
-            format!("#20=IFCEXTRUDEDAREASOLIDTAPERED(#10,#2,#3,{df:?},#15);")
-        } else {
-            format!("#20=IFCEXTRUDEDAREASOLID(#10,#2,#3,{df:?});")
-        };
-        let content = super::step_file(
-            "IFC4",
-            &format!(
-                "#1=IFCCARTESIANPOINT((0.,0.,0.));#2=IFCAXIS2PLACEMENT3D(#1,$,$);#3=IFCDIRECTION((0.,0.,1.));\n\
-                 #4=IFCCARTESIANPOINT((0.,0.));#5=IFCCARTESIANPOINT(({wf:?},0.));\n\
-                 #6=IFCCARTESIANPOINT(({wf:?},{hf:?}));#7=IFCCARTESIANPOINT((0.,{hf:?}));\n\
-                 #8=IFCPOLYLINE((#4,#5,#6,#7,#4));\n\
-                 #30=IFCCARTESIANPOINT(({hx0:?},{hy0:?}));#31=IFCCARTESIANPOINT(({hx1:?},{hy0:?}));\n\
-                 #32=IFCCARTESIANPOINT(({hx1:?},{hy1:?}));#33=IFCCARTESIANPOINT(({hx0:?},{hy1:?}));\n\
-                 #34=IFCPOLYLINE((#30,#31,#32,#33,#30));\n\
-                 #10=IFCARBITRARYPROFILEDEFWITHVOIDS(.AREA.,$,#8,(#34));\n\
-                 #40=IFCCARTESIANPOINT((0.,0.));#41=IFCCARTESIANPOINT(({hw:?},0.));\n\
-                 #42=IFCCARTESIANPOINT(({hw:?},{hh:?}));#43=IFCCARTESIANPOINT((0.,{hh:?}));\n\
-                 #44=IFCPOLYLINE((#40,#41,#42,#43,#40));\n\
-                 #45=IFCCARTESIANPOINT(({tx0:?},{ty0:?}));#46=IFCCARTESIANPOINT(({tx1:?},{ty0:?}));\n\
-                 #47=IFCCARTESIANPOINT(({tx1:?},{ty1:?}));#48=IFCCARTESIANPOINT(({tx0:?},{ty1:?}));\n\
-                 #49=IFCPOLYLINE((#45,#46,#47,#48,#45));\n\
-                 #15=IFCARBITRARYPROFILEDEFWITHVOIDS(.AREA.,$,#44,(#49));\n\
-                 {solid}\n\
-                 #21=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#20));\n\
-                 #22=IFCPRODUCTDEFINITIONSHAPE($,$,(#21));\n\
-                 #23=IFCBUILDINGELEMENTPROXY('0000000000000000000023',$,$,$,$,$,#22,$,$);",
-                hx0 = wf * 0.25, hx1 = wf * 0.75, hy0 = hf * 0.25, hy1 = hf * 0.75,
-                hw = wf * 0.5, hh = hf * 0.5,
-                tx0 = wf * 0.125, tx1 = wf * 0.375, ty0 = hf * 0.125, ty1 = hf * 0.375,
+        let solid = match mode {
+            0 => format!("#20=IFCEXTRUDEDAREASOLID(#10,#2,#3,{df:?});"),
+            1 => format!("#20=IFCEXTRUDEDAREASOLIDTAPERED(#10,#2,#3,{df:?},#15);"),
+            _ => format!(
+                "#53=IFCCARTESIANPOINT(({cx:?},0.5));#54=IFCAXIS2PLACEMENT2D(#53,$);\n\
+                 #55=IFCRECTANGLEPROFILEDEF(.AREA.,$,#54,1.,1.);\n\
+                 #56=IFCCOMPOSITEPROFILEDEF(.AREA.,$,(#10,#55),$);\n\
+                 #20=IFCEXTRUDEDAREASOLID(#56,#2,#3,{df:?});",
+                cx = wf + 2.0,
             ),
-        );
+        };
+        let content = super::step_file("IFC4", &format!(
+            "#1=IFCCARTESIANPOINT((0.,0.,0.));#2=IFCAXIS2PLACEMENT3D(#1,$,$);#3=IFCDIRECTION((0.,0.,1.));\n\
+             #4=IFCCARTESIANPOINT((0.,0.));#5=IFCCARTESIANPOINT(({wf:?},0.));\n\
+             #6=IFCCARTESIANPOINT(({wf:?},{hf:?}));#7=IFCCARTESIANPOINT((0.,{hf:?}));\n\
+             #8=IFCPOLYLINE((#4,#5,#6,#7,#4));\n\
+             #30=IFCCARTESIANPOINT(({hx0:?},{hy0:?}));#31=IFCCARTESIANPOINT(({hx1:?},{hy0:?}));\n\
+             #32=IFCCARTESIANPOINT(({hx1:?},{hy1:?}));#33=IFCCARTESIANPOINT(({hx0:?},{hy1:?}));\n\
+             #34=IFCPOLYLINE((#30,#31,#32,#33,#30));#10=IFCARBITRARYPROFILEDEFWITHVOIDS(.AREA.,$,#8,(#34));\n\
+             #40=IFCCARTESIANPOINT((0.,0.));#41=IFCCARTESIANPOINT(({hw:?},0.));\n\
+             #42=IFCCARTESIANPOINT(({hw:?},{hh:?}));#43=IFCCARTESIANPOINT((0.,{hh:?}));\n\
+             #44=IFCPOLYLINE((#40,#41,#42,#43,#40));\n\
+             #45=IFCCARTESIANPOINT(({tx0:?},{ty0:?}));#46=IFCCARTESIANPOINT(({tx1:?},{ty0:?}));\n\
+             #47=IFCCARTESIANPOINT(({tx1:?},{ty1:?}));#48=IFCCARTESIANPOINT(({tx0:?},{ty1:?}));\n\
+             #49=IFCPOLYLINE((#45,#46,#47,#48,#45));#15=IFCARBITRARYPROFILEDEFWITHVOIDS(.AREA.,$,#44,(#49));\n\
+             {solid}\n\
+             #21=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#20));#22=IFCPRODUCTDEFINITIONSHAPE($,$,(#21));\n\
+             #23=IFCBUILDINGELEMENTPROXY('0000000000000000000023',$,$,$,$,$,#22,$,$);",
+            hx0 = wf * 0.25, hx1 = wf * 0.75, hy0 = hf * 0.25, hy1 = hf * 0.75, hw = wf * 0.5, hh = hf * 0.5,
+            tx0 = wf * 0.125, tx1 = wf * 0.375, ty0 = hf * 0.125, ty1 = hf * 0.375,
+        ));
         let mut decoder = EntityDecoder::new(&content);
         let product = decoder.decode_by_id(23).unwrap();
         let router = GeometryRouter::with_scale_and_local_frame(1.0, false);
         let mesh = router.process_element(&product, &mut decoder).map_err(|e| TestCaseError::fail(e.to_string()))?;
         let base_area = 0.75 * wf * hf;
-        let expected = if tapered { base_area * (7.0 / 12.0) * df } else { base_area * df };
+        let expected = match mode {
+            0 => base_area * df,
+            1 => base_area * (7.0 / 12.0) * df,
+            _ => (base_area + 1.0) * df,
+        };
         prop_assert!(!mesh.is_empty());
         prop_assert_eq!(open_edge_count(&mesh), 0);
         prop_assert!((mesh_volume(&mesh) - expected).abs() <= 1.0e-3, "got {}, expected {expected}", mesh_volume(&mesh));

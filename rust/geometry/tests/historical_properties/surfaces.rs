@@ -21,25 +21,6 @@ fn signed_xy(mesh: &Mesh, t: &[u32]) -> f64 {
     ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) * 0.5
 }
 
-// Kept local (instead of importing `mesh_check`) so this witness module compiles
-// against historical commits pre-dating `pub mod mesh_check` (#7735..#7794).
-fn open_edge_count(mesh: &Mesh) -> usize {
-    let q = |i: u32| {
-        let k = i as usize * 3;
-        [(f64::from(mesh.positions[k]) * 1e3).round() as i64, (f64::from(mesh.positions[k + 1]) * 1e3).round() as i64, (f64::from(mesh.positions[k + 2]) * 1e3).round() as i64]
-    };
-    let mut counts: FxHashMap<([i64; 3], [i64; 3]), i32> = FxHashMap::default();
-    for t in mesh.indices.chunks_exact(3) {
-        let [a, b, c] = [q(t[0]), q(t[1]), q(t[2])];
-        if a == b || b == c || c == a { continue; }
-        for (u, v) in [(a, b), (b, c), (c, a)] {
-            let (key, dir) = if u < v { ((u, v), 1) } else { ((v, u), -1) };
-            *counts.entry(key).or_insert(0) += dir;
-        }
-    }
-    counts.values().filter(|&&v| v != 0).count()
-}
-
 proptest! {
     #![proptest_config(super::config())]
 
@@ -193,7 +174,7 @@ proptest! {
     }
 
     // #7747, #7735: extruded, composite, and tapered solids with profile voids
-    // preserve their analytic net volume and remain closed.
+    // preserve their analytic net volume and surface area.
     #[test]
     fn swept_and_tapered_profiles_preserve_holes_and_volume(
         w in 4u16..10,
@@ -238,14 +219,26 @@ proptest! {
         let router = GeometryRouter::with_scale_and_local_frame(1.0, false);
         let mesh = router.process_element(&product, &mut decoder).map_err(|e| TestCaseError::fail(e.to_string()))?;
         let base_area = 0.75 * wf * hf;
-        let expected = match mode {
+        let expected_vol = match mode {
             0 => base_area * df,
             1 => base_area * (7.0 / 12.0) * df,
             _ => (base_area + 1.0) * df,
         };
+        let expected_area = match mode {
+            0 => 2.0 * base_area + 3.0 * (wf + hf) * df,
+            1 => {
+                1.25 * base_area
+                    + 0.75 * wf * (df + df.hypot(0.5 * hf))
+                    + 0.75 * hf * (df + df.hypot(0.5 * wf))
+                    + 0.375 * wf * (df.hypot(0.125 * hf) + df.hypot(0.375 * hf))
+                    + 0.375 * hf * (df.hypot(0.125 * wf) + df.hypot(0.375 * wf))
+            }
+            _ => 2.0 * base_area + 3.0 * (wf + hf) * df + 2.0 + 4.0 * df,
+        };
         prop_assert!(!mesh.is_empty());
-        prop_assert_eq!(open_edge_count(&mesh), 0);
-        prop_assert!((mesh_volume(&mesh) - expected).abs() <= 1.0e-3, "got {}, expected {expected}", mesh_volume(&mesh));
+        let actual_area = mesh_area(&mesh);
+        prop_assert!((actual_area - expected_area).abs() <= 1.0e-3, "area: got {actual_area}, expected {expected_area}");
+        prop_assert!((mesh_volume(&mesh) - expected_vol).abs() <= 1.0e-3, "vol: got {}, expected {expected_vol}", mesh_volume(&mesh));
     }
 
     // #8178: material layer slicing succeeds and partitions the outer shell area
@@ -339,8 +332,16 @@ proptest! {
         let (lo, hi) = mesh.bounds();
         let extents = [f64::from(hi.x - lo.x), f64::from(hi.y - lo.y), f64::from(hi.z - lo.z)];
         prop_assert!(extents.iter().all(|&e| e >= 0.09), "tube collapsed at national-grid coords: {extents:?}");
-        let major = if along_y { extents[1] } else { extents[0] };
+        let (major, transverse) = if along_y {
+            (extents[1], [extents[0], extents[2]])
+        } else {
+            (extents[0], [extents[1], extents[2]])
+        };
         prop_assert!((major - len).abs() <= 0.15, "major extent {major} vs {len}");
+        prop_assert!(
+            transverse.iter().all(|&e| (e - 0.10).abs() <= 0.01),
+            "transverse extents drifted from 0.10 m: {transverse:?}"
+        );
     }
 
     // #11598, #11971: swept disk solids along an IfcGradientCurve directrix

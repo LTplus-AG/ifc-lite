@@ -79,12 +79,43 @@ const refusal = (fn: () => unknown): GeoreferencingError => {
 };
 
 
+describe('a CRS-only ePSet_ProjectedCRS read back after an ordinary property edit (#12665)', () => {
+  it('keeps the CRS and reports no pending georeferencing write', async () => {
+    const crsOnly = [...sets(100, 1000000).split('\n').slice(4), attach(100, 6).split('\n')[1]].join('\n');
+    const m = await open('IFC2X3', `${BASE}\n${crsOnly}`);
+    m.view().setProperty(6, 'ePSet_ProjectedCRS', 'GeodeticDatum', 'CH1903+', PropertyValueType.Label, undefined, false, 'IfcLabel');
+    const state = m.bim.georef.get();
+    expect(state.hasGeoreference).toBe(true);
+    expect(state.ProjectedCRS?.GeodeticDatum).toBe('CH1903+');
+    expect(state.MapConversion).toBeNull();
+    expect(state.pending).toBeFalsy();
+    await trueOrUntrusted(m.bim);
+  });
+  it('a CRS-only set whose Name is blanked declares nothing, as the reader says', async () => {
+    const crsOnly = [...sets(100, 1000000).split('\n').slice(4), attach(100, 6).split('\n')[1]].join('\n');
+    const m = await open('IFC2X3', `${BASE}\n${crsOnly}`);
+    m.view().setProperty(6, 'ePSet_ProjectedCRS', 'Name', '  ', PropertyValueType.Label, undefined, false, 'IfcLabel');
+    expect(m.bim.georef.get().hasGeoreference).toBe(false);
+    await trueOrUntrusted(m.bim);
+  });
+  it('a blank CRS Name beside a conversion set is named by its TargetCRS, as the reader says', async () => {
+    const m = await open('IFC2X3', `${BASE}\n${sets(100, 2600000)}\n${attach(100, 6)}`);
+    // A name other than the set's own, so a stale read of the old Name cannot pass.
+    m.view().setProperty(6, 'ePSet_MapConversion', 'TargetCRS', 'EPSG:21781', PropertyValueType.Label, undefined, false, 'IfcLabel');
+    m.view().setProperty(6, 'ePSet_ProjectedCRS', 'Name', '  ', PropertyValueType.Label, undefined, false, 'IfcLabel');
+    expect(m.bim.georef.get().ProjectedCRS?.Name).toBe('EPSG:21781');
+    await trueOrUntrusted(m.bim);
+  });
+});
+
 describe('locator: a set renamed from one convention name to the other', () => {
   it('ePSet_MapConversion becomes ePSet_ProjectedCRS: get() agrees with the file or says it is untrusted', async () => {
     const m = await open('IFC2X3', `${BASE}\n${sets(100, 1000000)}\n${attach(100, 6)}`);
     m.bim.mutate.setAttribute({ modelId: 'model', expressId: 103 }, 'Name', 'ePSet_ProjectedCRS');
     await trueOrUntrusted(m.bim);
-    expect(m.bim.georef.get().hasGeoreference).toBe(false);
+    // Two ePSet_ProjectedCRS copies and no operation set. This file reads the renamed one first, which has no
+    // Name, so it declares nothing (#12665); get() agrees or says it is untrusted (above).
+    expect((await reparsed(m.bim)).hasGeoreference).toBe(false);
   });
 });
 

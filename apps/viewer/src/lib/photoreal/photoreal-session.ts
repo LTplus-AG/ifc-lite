@@ -55,7 +55,7 @@ export class PhotorealSession {
   private readonly abort = new AbortController();
   private geometryEvents = 0; // scene geometry events seen; part of the content key
   private unsubscribeGeometry: (() => void) | null = null;
-  private signature = ''; // fingerprint of the traced scene (photoreal-signature.ts)
+  private traced: PhotorealSceneData | undefined; // the scene the worker holds; its arrays are detached
   private presentedKey = ''; // imageKey() of the finished image on the overlay canvas
   private lastCameraKey = '';
   /** When the traced view last changed: camera, light, quality, geometry or size. */
@@ -148,7 +148,7 @@ export class PhotorealSession {
 
   private setScene(worker: PhotorealWorkerClient, scene: PhotorealSceneData, collectMs: number): void {
     worker.setScene(scene);
-    this.signature = scene.signature;
+    this.traced = scene;
     this.stats.collectMs = collectMs;
     this.stats.triangles = scene.triangles;
     this.stats.groups = scene.groups.length;
@@ -300,7 +300,8 @@ export class PhotorealSession {
       const data = await collectPhotorealSceneAsync(this.options.renderer.getScene(), {
         hiddenIds: frame.hiddenIds, isolatedIds: frame.isolatedIds, ownerType: viewerEntityType,
       }, {
-        signal: this.abort.signal, unchangedFrom: this.signature, readGeometryRevision: () => this.readContentRevision(),
+        signal: this.abort.signal, unchangedFrom: this.traced?.signature, reuse: this.traced,
+        readGeometryRevision: () => this.readContentRevision(),
         onChanged: () => { this.pauseTracing(); this.hideOverlay(); },
       });
       if (this.disposed || this.checkInvalidated()) return;

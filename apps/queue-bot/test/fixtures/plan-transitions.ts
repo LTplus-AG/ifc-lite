@@ -1734,4 +1734,101 @@ export const PLAN_FIXTURES: PlanFixture[] = [
     includes: [{ kind: 'deleteRef', name: 'queue/main/b-0001' }, { kind: 'alert', severity: 'info', text: expect.stringContaining('grace') }],
     excludes: ['mergeEntry'],
   },
+  // --- CodeRabbit review fixes on #12940 ---------------------------------
+  {
+    name: 'merge refusals: 3 refusals drop the batch even while another entry has a pending PR signal',
+    world: () =>
+      world({
+        base: { ref: 'main', sha: sha('m1'), tree: 'tree-b-0001-1' },
+        prs: [p2, pr(3, { checksIncomplete: true })],
+        policy: size3,
+        runs: [greenRun(sha('tip-b-0001'))],
+        memory: batchOfThree((m) => {
+          mergedFirst(m);
+          m.batches[0].entries[1].mergeRefused = { count: 3, at: T0 - 1_000, detail: 'GitHub refused to merge #2 (422): x' };
+        }),
+      }),
+    includes: [
+      { kind: 'alert', severity: 'info', text: expect.stringContaining('refused to merge #2 from queue/main/b-0001 3 times') },
+      { kind: 'deleteRef', name: 'queue/main/b-0001' },
+      { kind: 'buildBatch', base: sha('m1'), prs: [2] },
+      { kind: 'queueCheck', pr: 3, status: 'waiting', title: 'Waiting: check results could not be read in full' },
+    ],
+    excludes: ['mergeEntry', 'eject'],
+  },
+  {
+    name: 'batching: a PR touching .github/queue-bot.yml is a singleton and runs alone',
+    world: () => {
+      const policyPr1 = pr(1, { changesFiles: ['.github/queue-bot.yml'] });
+      return world({ prs: [policyPr1, p2, p3], policy: size3, memory: queuedFour((m) => (m.recentOutcomes = outcomes(20))) });
+    },
+    includes: [{ kind: 'buildBatch', batchId: 'b-0001', base: MAIN, prs: [1] }],
+    memory: (m) => {
+      expect(m.batches).toHaveLength(1);
+      expect(m.batches[0].singleton).toBe(true);
+      expect(m.batches[0].entries.map((e) => e.pr)).toEqual([1]);
+    },
+  },
+  {
+    name: 'batching: a batch closes before a .github/queue-bot.yml PR instead of pulling it in',
+    world: () => {
+      const policyPr2 = pr(2, { changesFiles: ['.github/queue-bot.yml'] });
+      return world({ prs: [p1, policyPr2, p3], policy: size3, memory: queuedFour((m) => (m.recentOutcomes = outcomes(20))) });
+    },
+    includes: [{ kind: 'buildBatch', batchId: 'b-0001', prs: [1] }, { kind: 'queueCheck', pr: 2, status: 'queued' }],
+    memory: (m) => expect(m.batches.map((b) => b.entries.map((e) => e.pr))).toEqual([[1]]),
+  },
+  {
+    name: 'conflict prefix check: when entry 1 is held before the next tick, entry 2 conflict drops and rebuilds without ejecting #2',
+    world: () =>
+      world({
+        prs: [pr(1, { labels: ['queue', 'queue:hold'] }), p2, p3],
+        policy: size3,
+        memory: batchOfThree((m) =>
+          Object.assign(m.batches[0], { status: 'building', refSha: null, testingSince: null, conflict: { pr: 2, detail: '409 merge conflict' } }),
+        ),
+      }),
+    includes: [
+      { kind: 'deleteRef', name: 'queue/main/b-0001' },
+      { kind: 'buildBatch', batchId: 'b-0002', base: MAIN, prs: [2, 3] },
+    ],
+    excludes: ['eject'],
+    memory: (m) => expect(m.entries['2'].ejectedHead).toBeNull(),
+  },
+  {
+    name: 'conflict prefix check: when the batch base moved, the conflict does not eject #2',
+    world: () =>
+      world({
+        base: { ref: 'main', sha: sha('m2'), tree: 'tree-m2' },
+        prs: [p1, p2, p3],
+        policy: size3,
+        memory: batchOfThree((m) => {
+          m.baseSha = sha('m2');
+          Object.assign(m.batches[0], { baseSha: sha('oldbase'), status: 'building', refSha: null, testingSince: null, conflict: { pr: 2, detail: '409 merge conflict' } });
+        }),
+      }),
+    includes: [
+      { kind: 'deleteRef', name: 'queue/main/b-0001' },
+      { kind: 'buildBatch', batchId: 'b-0002', base: sha('m2'), prs: [1, 2, 3] },
+    ],
+    excludes: ['eject'],
+    memory: (m) => expect(m.entries['2'].ejectedHead).toBeNull(),
+  },
+  {
+    name: 'base branch: a labelled PR targeting a non-main branch waits and is never admitted',
+    world: () => world({ prs: [pr(1, { baseRef: 'feature/other' })] }),
+    includes: [{ kind: 'queueCheck', pr: 1, status: 'waiting', title: 'Waiting: targets feature/other, not main' }],
+    excludes: ['requestDecision', 'buildBatch'],
+  },
+  {
+    name: 'base branch: an active batch PR retargeted away from main drops the batch without ejecting and does not rebuild it',
+    world: () => world({ prs: [pr(1, { baseRef: 'feature/other' }), p2], policy: size3, memory: batchOfThree((m) => (m.batches[0].entries = m.batches[0].entries.slice(0, 2))) }),
+    includes: [
+      { kind: 'deleteRef', name: 'queue/main/b-0001' },
+      { kind: 'queueCheck', pr: 1, status: 'waiting', title: 'Waiting: targets feature/other, not main' },
+      { kind: 'buildBatch', batchId: 'b-0002', base: MAIN, prs: [2] },
+    ],
+    excludes: ['eject'],
+    memory: (m) => expect(m.entries['1'].ejectedHead).toBeNull(),
+  },
 ];

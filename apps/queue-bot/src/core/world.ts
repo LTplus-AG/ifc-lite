@@ -33,6 +33,8 @@ export interface PrState {
   headSha: string;
   /** Head branch name, e.g. `changeset-release/train-3` (release-train PRs). */
   headRef: string;
+  /** Target base branch name (e.g. `main`), when read from GitHub. */
+  baseRef?: string;
   headRepoIsFork: boolean;
   /** Fork PRs only: a maintainer approved the workflow runs for this head. */
   forkWorkflowsApproved: boolean;
@@ -47,16 +49,9 @@ export interface PrState {
   reviewPostedAtHead: boolean;
   /** Changed paths, for singleton (ceilings), workflow-change and release rules. */
   changesFiles: string[];
-  /**
-   * Latest `/queue approve-workflows` comment on this PR, filled by the GitHub layer; null when there is none.
-   * Readiness accepts it only when `by` is a policy maintainer, `grokRun` is null (no hidden `grok-bot-run` marker)
-   * and `atHeadSha` equals the current head, i.e. the comment came after that head was pushed. A later push therefore voids it.
-   */
+  /** Latest unmarked maintainer `/queue approve-workflows` at `headSha`, or null (a push voids it). */
   workflowApproval: WorkflowApproval | null;
-  /**
-   * Recent commits on the PR branch that carry a `Grok-Bot-Run:` trailer, newest or oldest first (order does not matter),
-   * at least the last 24 h. Filled by the GitHub layer; budgets (`budgets.ts`, G-5) count them. Missing means "not read", which counts as none.
-   */
+  /** Recent PR commits carrying `Grok-Bot-Run:` (last 24 h), counted by `budgets.ts`; undefined means none read. */
   grokCommits?: GrokCommit[];
 }
 

@@ -14,6 +14,7 @@ const STRICT_REVIEW = policy((p) => {
 });
 
 const cases: { name: string; pr: Partial<PrState>; rule: ReadinessRule; reason: string; pending: boolean }[] = [
+  { name: 'wrong base branch', pr: { baseRef: 'feature/x' }, rule: 'base-branch', reason: 'targets feature/x, not main', pending: false },
   { name: 'draft', pr: { draft: true }, rule: 'draft', reason: 'PR is a draft', pending: false },
   {
     name: 'fork with unapproved workflows',
@@ -73,7 +74,7 @@ describe('readiness: one fixture per rule', () => {
 
   it('a green PR is ready, with mergeable clean or blocked (ruleset)', () => {
     expect(readiness(pr(1), POLICY)).toEqual({ ready: true });
-    expect(readiness(pr(1, { mergeable: 'clean' }), POLICY)).toEqual({ ready: true });
+    expect(readiness(pr(1, { baseRef: 'main', mergeable: 'clean' }), POLICY)).toEqual({ ready: true });
   });
 
   it('an approved fork PR is ready', () => {
@@ -86,6 +87,8 @@ describe('readiness: one fixture per rule', () => {
   });
 
   it('combined: the first blocking rule in order wins', () => {
+    const r0 = readiness(pr(1, { baseRef: 'feature/x', draft: true }), POLICY);
+    expect(r0).toMatchObject({ rule: 'base-branch' });
     const r = readiness(
       pr(1, { draft: true, labels: ['queue', 'queue:hold'], unresolvedThreads: 3, mergeable: 'dirty', reviewPostedAtHead: false }),
       POLICY,

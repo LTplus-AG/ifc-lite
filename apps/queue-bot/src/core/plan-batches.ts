@@ -157,6 +157,15 @@ function mergeNext(ctx: PlanContext, b: BatchMemory, notYet: ReadonlyMap<number,
   const open = b.entries.filter((e) => !e.merged);
   const next = open[0];
   if (!next) return 'keep';
+  const refused = next.mergeRefused;
+  if (refused && refused.count >= MAX_MERGE_REFUSALS) {
+    ctx.emit({
+      kind: 'alert',
+      severity: 'info',
+      text: `GitHub refused to merge #${next.pr} from ${b.ref} ${refused.count} times (last: ${refused.detail}); dropping the batch, its PRs are rebuilt on main`,
+    });
+    return 'discard';
+  }
   const waiting = open.find((e) => notYet.has(e.pr));
   if (waiting) {
     for (const e of open) {
@@ -173,15 +182,6 @@ function mergeNext(ctx: PlanContext, b: BatchMemory, notYet: ReadonlyMap<number,
   if (b.tipTree && last.tree !== b.tipTree) {
     ctx.emit({ kind: 'alert', severity: 'page', text: `${b.ref} passed but its last entry's tree ${last.tree?.slice(0, 7)} is not the tested tip tree ${b.tipTree.slice(0, 7)}; not merging` });
     return 'keep';
-  }
-  const refused = next.mergeRefused;
-  if (refused && refused.count >= MAX_MERGE_REFUSALS) {
-    ctx.emit({
-      kind: 'alert',
-      severity: 'info',
-      text: `GitHub refused to merge #${next.pr} from ${b.ref} ${refused.count} times (last: ${refused.detail}); dropping the batch, its PRs are rebuilt on main`,
-    });
-    return 'discard';
   }
   if (refused && ctx.world.now < refused.at + mergeRetryMs(refused.count)) {
     ctx.notes.set(next.pr, `Passed on ${b.ref}; GitHub refused the merge (${refused.detail}), retrying`);
@@ -225,47 +225,56 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
       continue;
     }
 
-    if (b.conflict) {
-      const culprit = b.entries.find((e) => e.pr === b.conflict?.pr);
-      eject(ctx, b.conflict.pr, culprit?.headSha ?? '', 'conflict', b.conflict.detail);
-      discard(ctx, b);
-      broken = true;
-      continue;
-    }
-
     if (!onValidBase(ctx, b, prev)) {
       discard(ctx, b);
       broken = true;
       continue;
     }
 
+    const conflictIdx = b.conflict ? b.entries.findIndex((e) => e.pr === b.conflict?.pr) : -1;
     let invalid = false;
+    let prefixInvalid = false;
     // A required signal still pending on an entry holds that entry's merge (but never ejects).
     const notYet = new Map<number, string>();
-    for (const e of b.entries) {
+    for (let i = 0; i < b.entries.length; i++) {
+      const e = b.entries[i];
       if (e.merged) continue;
+      const isConflictPr = b.conflict !== null && i === conflictIdx;
+      const inPrefix = b.conflict !== null && (conflictIdx < 0 || i <= conflictIdx);
       const pr = ctx.prs.get(e.pr);
       if (!pr || !isQueueLabelled(pr, policy)) {
         delete mem.entries[String(e.pr)];
         invalid = true;
+        if (inPrefix) prefixInvalid = true;
         continue;
       }
       if (pr.headSha !== e.headSha) {
         // New head: the PR goes back to WAITING (entry reset in the candidate pass).
         ctx.notes.set(e.pr, `Removed from ${b.ref}: new commits pushed`);
         invalid = true;
+        if (inPrefix) prefixInvalid = true;
         continue;
       }
       const r = readiness(pr, policy);
       // Pending signals (mergeability recomputing after a merge) never eject.
       if (!r.ready && !r.pending) {
+        // A PR conflicting with main may also read `mergeable: dirty`; keep `conflict` as the ejection reason.
+        if (isConflictPr && r.rule === 'mergeable') continue;
         invalid = true;
-        if (r.rule === 'hold') continue;
+        if (inPrefix) prefixInvalid = true;
+        if (r.rule === 'hold' || r.rule === 'base-branch') continue;
         eject(ctx, e.pr, e.headSha, 'not-ready', r.reason);
       } else if (!r.ready && r.rule !== 'mergeable') {
         // Mergeability recomputing is GitHub's own state, not a signal: the tested tree is what lands.
         notYet.set(e.pr, r.reason);
       }
+    }
+    if (b.conflict && !prefixInvalid) {
+      const culprit = conflictIdx >= 0 ? b.entries[conflictIdx] : undefined;
+      eject(ctx, b.conflict.pr, culprit?.headSha ?? '', 'conflict', b.conflict.detail);
+      discard(ctx, b);
+      broken = true;
+      continue;
     }
     if (invalid) {
       discard(ctx, b);

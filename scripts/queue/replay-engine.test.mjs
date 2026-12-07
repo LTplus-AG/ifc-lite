@@ -57,6 +57,7 @@ test('#104 fails a setup step while stacked on #103, is not judged until #103 se
   assert.ok(stacked.discardedAt !== null && stacked.mergedAt === null);
   assert.equal(rebuilt.stackDepth, 0);
   assert.equal(rebuilt.headSha, stacked.headSha);
+  assert.ok(rebuilt.mergedAt !== null);
   assert.equal(rebuilt.mergedAt, mergedAt(104));
   assert.ok(!result.ejections.some((e) => e.pr === 104));
 });

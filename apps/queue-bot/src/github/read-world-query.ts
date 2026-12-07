@@ -49,6 +49,7 @@ fragment QueuePr on PullRequest {
   body
   isDraft
   isCrossRepository
+  baseRefName
   headRefName
   headRefOid
   mergeable
@@ -132,6 +133,7 @@ export interface RawPr {
   body: string | null;
   isDraft: boolean;
   isCrossRepository: boolean;
+  baseRefName?: string;
   headRefName: string;
   headRefOid: string;
   mergeable: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN';
@@ -253,6 +255,7 @@ export function toPrState(pr: RawPr, headSeenAt: Millis = Number.POSITIVE_INFINI
     number: pr.number,
     headSha: pr.headRefOid,
     headRef: pr.headRefName,
+    ...(pr.baseRefName !== undefined ? { baseRef: pr.baseRefName } : {}),
     headRepoIsFork: pr.isCrossRepository,
     forkWorkflowsApproved: false,
     draft: pr.isDraft,

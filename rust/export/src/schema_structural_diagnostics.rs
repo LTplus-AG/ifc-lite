@@ -113,7 +113,11 @@ impl StructuralDiagnostics {
             }
             return Some((body, 0));
         }
-        if entity == "IFCRELNESTS" { self.ports.write(id); }
+        if entity == "IFCRELNESTS" {
+            if let Some(body) = self.ports.rewrite(id) {
+                return Some((body, 0));
+            }
+        }
         let cause = self.cause(id, entity);
         let rewritten = match self.links.link(entity, args) {
             Some(attrs) => Some((format!("IFCRELCONNECTSSTRUCTURALELEMENT({attrs})"), vec![LINK.to_string()], 0)),

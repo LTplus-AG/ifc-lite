@@ -153,7 +153,6 @@ export class StructuralDiagnostics {
   rewrite(id: number, entity: string, args: readonly string[], withheld: ReadonlySet<number> | undefined): string | null | undefined {
     // A record naming a withheld id becomes a proxy, which the reverse conversion derives nothing for.
     if (this.roundTrip && !namesWithheld(args, withheld)) this.restore(id, this.carriers.restoredFrom(id));
-    this.ports.note(id, entity, args, withheld);
     // An IFC2X3 varying action that stays unconverted is no IFC4 product a 'Causes' relationship could name.
     const unconverted = this.varying.staysUnconverted(entity, args);
     const reaction = this.carriers.causeOf(entity, args, withheld) !== null;
@@ -174,7 +173,8 @@ export class StructuralDiagnostics {
     }
     const attrs = this.links.link(entity, args);
     const rewrite = attrs ? { body: `IFCRELCONNECTSSTRUCTURALELEMENT(${attrs})`, losses: [LINK] }
-      : this.varying.rewrite(id, entity, args, carried) ?? this.carriers.rewrite(id, entity, args, withheld)
+      : this.ports.rewrite(id, entity, args, withheld)
+        ?? this.varying.rewrite(id, entity, args, carried) ?? this.carriers.rewrite(id, entity, args, withheld)
         ?? this.thickness.rewrite(id, entity, args) ?? this.axes.rewrite(id, args, withheld);
     if (rewrite?.unusableAppliedLoad) {
       if (!this.roundTrip) throw unusableAppliedLoad(id, entity);

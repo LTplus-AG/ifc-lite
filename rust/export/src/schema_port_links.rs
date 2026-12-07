@@ -6,23 +6,46 @@
 //! RelatingObject, the ports the RelatedObjects) and keeps
 //! `IfcRelConnectsPortToElement` only as a deprecated alternative. IFC2X3 has
 //! no nesting for ports: `IfcPort.ContainedIn` is an inverse of
-//! `IfcRelConnectsPortToElement.RelatingPort` with cardinality `[1:1]`, so a
-//! port reached only by an `IfcRelNests` is invalid there. The downgrade keeps
-//! the `IfcRelNests` record and adds one `IfcRelConnectsPortToElement` per
-//! nested port, with a GlobalId derived from the nesting and the port.
+//! `IfcRelConnectsPortToElement.RelatingPort` with cardinality `[1:1]`, and
+//! IFC2X3 `IfcRelNests.WR1` requires every related object to share `TYPEOF`
+//! with the relating object. The downgrade adds one `IfcRelConnectsPortToElement`
+//! per nested port (GlobalId derived from the trivia-stripped nesting GlobalId
+//! and port), removes all port members from that `IfcRelNests` (preserving any
+//! remaining IFC2X3-valid members and STEP trivia), and omits the `IfcRelNests`
+//! when no members remain.
 //!
 //! A port is linked once: one the source already connects, or nests under
-//! more than one element, keeps what it has (the first nesting, by record id,
-//! wins). The element must be an `IfcElement` in IFC4 and keep an `IfcElement`
-//! type in IFC2X3, the type `RelatedElement` takes there: a host the downgrade
-//! writes as an `IFCPROXY` (`IfcSurfaceFeature`) gets no connection. A
-//! nesting that names an id the export withholds (a `WITHHELD` type below)
-//! gets no connection, and still claims its ports, as in the TypeScript twin.
-//! Reads the source, so only an unedited full export arms it.
-use crate::schema_structural_axes::list_items;
+//! more than one element, keeps its first connection (the first nesting, by
+//! record id, wins) and is still pruned from element-hosted `IfcRelNests`. The
+//! element must be an `IfcElement` in IFC4 and keep an `IfcElement` type in
+//! IFC2X3, the type `RelatedElement` takes there: a port nested under a type
+//! object (no eligible `IfcElement` host) or a host the downgrade writes as an
+//! `IFCPROXY` (`IfcSurfaceFeature`) gets no connection and its `IfcRelNests`
+//! stays unchanged. A nesting that names an id the export withholds (a
+//! `WITHHELD` type below) gets no connection, is not pruned, and still claims
+//! its ports, as in the TypeScript twin. Reads the source, so only an unedited
+//! full export arms it.
 use crate::schema_structural_links::{becomes, slot_ref};
 use crate::schema_structural_varying::record;
 use std::collections::{BTreeMap, HashMap, HashSet};
+
+const ENVELOPE: &str = "#0=IFCDIRECTION";
+
+/// Split a STEP list slot into `(leading_trivia, raw_items, trailing_trivia)`.
+fn split_related_list(token: &str) -> Option<(&str, Vec<String>, &str)> {
+    let start = ifc_lite_core::parser::skip_step_trivia(token.as_bytes(), 0)?;
+    if token.as_bytes().get(start) != Some(&b'(') {
+        return None;
+    }
+    let wrapped = format!("{ENVELOPE}{token};");
+    let frame = crate::step_record_frame::record_frame(&wrapped)?;
+    let items = crate::step_slot::split_top_level_args(frame.args(&wrapped))?;
+    Some((
+        &token[..frame.head.open - ENVELOPE.len()],
+        items,
+        &token[frame.close - ENVELOPE.len() + 1..],
+    ))
+}
 
 /// A nest record reduced to its id, relating slot and related-object slots.
 type NamedNest = (u32, Option<u32>, Option<Vec<Option<u32>>>);
@@ -41,6 +64,8 @@ const WITHHELD: [&str; 6] = [
 pub(crate) struct PortLinks {
     /// Nesting record id -> the connection records (id, body) it adds.
     plan: HashMap<u32, Vec<(u32, String)>>,
+    /// Nesting record id -> pruned `IFCRELNESTS(...)` body, or empty string to omit.
+    rewrites: HashMap<u32, String>,
     pending: BTreeMap<u32, String>,
 }
 
@@ -82,8 +107,8 @@ impl PortLinks {
         let named: Vec<NamedNest> = nests
             .iter()
             .map(|(id, args)| {
-                let items =
-                    list_items(&args[5]).map(|items| items.iter().map(|i| slot_ref(i)).collect());
+                let items = split_related_list(&args[5])
+                    .map(|(_, items, _)| items.iter().map(|i| slot_ref(i)).collect());
                 (*id, slot_ref(&args[4]), items)
             })
             .collect();
@@ -118,26 +143,34 @@ impl PortLinks {
         };
         // The IFC2X3 type the host is written as must still be an `IfcElement`.
         let element_in_target = |id: u32| types.get(&id).is_some_and(|t| becomes(t, "IfcElement"));
-        for ((id, args), (_, element, items)) in nests.iter().zip(&named) {
+        for ((id, args), (_, element, _)) in nests.iter().zip(&named) {
             let Some(element) = element.filter(|e| is(*e, "IfcElement") && element_in_target(*e))
             else {
                 continue;
             };
-            let Some(items) = items else { continue };
+            let Some((leading, raw_items, trailing)) = split_related_list(&args[5]) else {
+                continue;
+            };
             let names_withheld = !withheld.is_empty()
                 && args.iter().any(|a| {
                     crate::step_text::ref_spans(a.as_bytes())
                         .any(|s| s.id.is_some_and(|i| withheld.contains(&i)))
                 });
             let mut linked: Vec<u32> = Vec::new();
-            for port in items.iter().flatten().copied() {
-                if taken.contains(&port) || !is(port, "IfcPort") {
-                    continue;
+            let mut kept_items: Vec<String> = Vec::new();
+            let mut removed = false;
+            for item in raw_items {
+                if let Some(port) = slot_ref(&item).filter(|p| is(*p, "IfcPort")) {
+                    removed = true;
+                    if taken.insert(port) && !names_withheld {
+                        linked.push(port);
+                    }
+                } else {
+                    kept_items.push(item);
                 }
-                taken.insert(port);
-                if !names_withheld {
-                    linked.push(port);
-                }
+            }
+            if !removed || names_withheld {
+                continue;
             }
             // All of a nesting's connections or none: an exhausted id space never leaves it half linked.
             let Some(new_ids) = linked
@@ -147,11 +180,10 @@ impl PortLinks {
             else {
                 return result;
             };
+            let seed = crate::step_slot::without_comments(&args[0]);
             for (port, new) in linked.into_iter().zip(new_ids) {
-                let guid = crate::merged::deterministic_global_id(&format!(
-                    "ifc4-port-nest:{}:#{port}",
-                    args[0].trim()
-                ));
+                let guid =
+                    crate::merged::deterministic_global_id(&format!("ifc4-port-nest:{seed}:#{port}"));
                 result.plan.entry(*id).or_default().push((
                     new,
                     format!(
@@ -160,15 +192,30 @@ impl PortLinks {
                     ),
                 ));
             }
+            let body = if kept_items.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "IFCRELNESTS({},{},{},{},{},{leading}({}){trailing})",
+                    args[0],
+                    args[1],
+                    args[2],
+                    args[3],
+                    args[4],
+                    kept_items.join(",")
+                )
+            };
+            result.rewrites.insert(*id, body);
         }
         result
     }
 
-    /// Queue the connections of nesting `id`, as that record is written.
-    pub(crate) fn write(&mut self, id: u32) {
+    /// Queue the connections of nesting `id`, returning its pruned body (or empty string to omit).
+    pub(crate) fn rewrite(&mut self, id: u32) -> Option<String> {
         for (new, body) in self.plan.remove(&id).unwrap_or_default() {
             self.pending.insert(new, format!("#{new}={body};"));
         }
+        self.rewrites.remove(&id)
     }
 
     /// The connections written, to append after the source records.
@@ -208,6 +255,12 @@ mod tests {
             .collect()
     }
 
+    fn nestings(out: &str) -> Vec<&str> {
+        out.lines()
+            .filter(|l| l.contains("=IFCRELNESTS("))
+            .collect()
+    }
+
     #[test]
     fn connects_each_port_nested_under_an_element_on_a_downgrade() {
         let out = convert(IFC4, "IFC2X3");
@@ -215,7 +268,11 @@ mod tests {
         assert_eq!(rels.len(), 2, "{out}");
         assert!(rels[0].ends_with(",$,$,#3,#2);"), "{}", rels[0]);
         assert!(rels[1].ends_with(",$,$,#4,#2);"), "{}", rels[1]);
-        assert!(out.contains("IFCRELNESTS("), "{out}");
+        assert_eq!(
+            nestings(&out),
+            vec!["#8=IFCRELNESTS('1ZvctVUKr0kugbFTf53O9L',$,'TypePorts',$,#7,(#6));"],
+            "{out}"
+        );
     }
 
     #[test]
@@ -241,7 +298,7 @@ mod tests {
                 Some(next)
             },
         );
-        (1..=20).for_each(|i| links.write(i));
+        (1..=20).for_each(|i| { links.rewrite(i); });
         links.added().len()
     }
 
@@ -254,7 +311,7 @@ mod tests {
             next += 1;
             Some(next)
         });
-        (1..=20).for_each(|id| links.write(id));
+        (1..=20).for_each(|id| { links.rewrite(id); });
         links.added().len()
     }
 
@@ -319,7 +376,7 @@ mod tests {
             spent += 1;
             (spent <= 1).then_some(100 + spent)
         });
-        (1..=20).for_each(|id| links.write(id));
+        (1..=20).for_each(|id| { links.rewrite(id); });
         assert!(links.added().is_empty());
     }
 }

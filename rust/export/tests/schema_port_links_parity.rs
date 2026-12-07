@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: MPL-2.0
+//! #12559: IFC4 -> IFC2X3 port-link downgrade removes converted ports from `IfcRelNests`
+//! (respecting IFC2X3 `IfcRelNests.WR1`), preserves valid siblings and STEP trivia,
+//! omits emptied nestings, leaves non-element (type/proxy) nestings explicit, and refuses
+//! `property_mutations` targeting omitted nestings.
+use ifc_lite_export::{
+    export_step_with_diagnostics, export_step_with_log, PropMutation, StepOptions,
+};
+
+const IFC4: &str = "#1=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',$,'P',$,$,$,$,$,$);
+#2=IFCDUCTFITTING('1YvctVUKr0kugbFTf53O9L',$,'Fitting',$,$,$,$,$,.JUNCTION.);
+#3=IFCDISTRIBUTIONPORT('2YvctVUKr0kugbFTf53O9L',$,'In',$,$,$,.SINK.,$,$);
+#4=IFCDISTRIBUTIONPORT('3YvctVUKr0kugbFTf53O9L',$,'Out',$,$,$,.SOURCE.,$,$);
+#5=IFCRELNESTS('0ZvctVUKr0kugbFTf53O9L',$,'NestedPorts',$,#2,(#3,#4));
+#6=IFCDISTRIBUTIONPORT('4YvctVUKr0kugbFTf53O9L',$,'Other',$,$,$,.SINK.,$,$);
+#7=IFCDUCTFITTINGTYPE('5YvctVUKr0kugbFTf53O9L',$,'T',$,$,$,$,$,$,.JUNCTION.);
+#8=IFCRELNESTS('1ZvctVUKr0kugbFTf53O9L',$,'TypePorts',$,#7,(#6));";
+
+fn source(data: &str) -> String {
+    format!(
+        "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\n\
+         FILE_NAME('t.ifc','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\n\
+         ENDSEC;\nDATA;\n{data}\nENDSEC;\nEND-ISO-10303-21;\n"
+    )
+}
+
+fn records<'a>(out: &'a str, ty: &str) -> Vec<&'a str> {
+    out.lines()
+        .filter(|l| l.contains(&format!("={ty}(")))
+        .collect()
+}
+
+#[test]
+fn omits_emptied_port_nesting_and_leaves_type_nesting_unchanged_in_both_writers_12559() {
+    let src = source(IFC4);
+    let opts = StepOptions {
+        schema: Some("IFC2X3".into()),
+        ..Default::default()
+    };
+    let direct = export_step_with_diagnostics(src.as_bytes(), &opts)
+        .unwrap()
+        .0;
+    let logged = export_step_with_log(src.as_bytes(), &opts, &Default::default())
+        .unwrap()
+        .0;
+    for out in [&direct, &logged] {
+        let rels = records(out, "IFCRELCONNECTSPORTTOELEMENT");
+        assert_eq!(rels.len(), 2, "{out}");
+        assert!(rels[0].ends_with(",$,$,#3,#2);"), "{}", rels[0]);
+        assert!(rels[1].ends_with(",$,$,#4,#2);"), "{}", rels[1]);
+        assert!(!rels.iter().any(|l| l.contains("#6,")), "{out}");
+        assert_eq!(
+            records(out, "IFCRELNESTS"),
+            vec!["#8=IFCRELNESTS('1ZvctVUKr0kugbFTf53O9L',$,'TypePorts',$,#7,(#6));"],
+            "{out}"
+        );
+    }
+}
+
+#[test]
+fn prunes_converted_ports_from_mixed_nesting_preserving_valid_siblings_and_trivia_12559() {
+    let mixed = "#1=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',$,'P',$,$,$,$,$,$);\n\
+        #2=IFCDUCTFITTING('1YvctVUKr0kugbFTf53O9L',$,'FittingA',$,$,$,$,$,.JUNCTION.);\n\
+        #3=IFCDISTRIBUTIONPORT('2YvctVUKr0kugbFTf53O9L',$,'In',$,$,$,.SINK.,$,$);\n\
+        #4=IFCDISTRIBUTIONPORT('3YvctVUKr0kugbFTf53O9L',$,'Out',$,$,$,.SOURCE.,$,$);\n\
+        #10=IFCDUCTFITTING('8YvctVUKr0kugbFTf53O9L',$,'FittingB',$,$,$,$,$,.JUNCTION.);\n\
+        #5=IFCRELNESTS('0ZvctVUKr0kugbFTf53O9L'/*g*/,$,'Mixed',$,/*host*/#2,/*pre*/(/*p1*/#3,/*keep*/#10,/*p2*/#4)/*post*/);";
+    let opts = StepOptions {
+        schema: Some("IFC2X3".into()),
+        ..Default::default()
+    };
+    let out = export_step_with_diagnostics(source(mixed).as_bytes(), &opts)
+        .unwrap()
+        .0;
+    let plain = export_step_with_diagnostics(source(IFC4).as_bytes(), &opts)
+        .unwrap()
+        .0;
+    let bodies = |s: &str| -> Vec<String> {
+        records(s, "IFCRELCONNECTSPORTTOELEMENT")
+            .into_iter()
+            .map(|l| l.split_once('=').unwrap().1.to_string())
+            .collect()
+    };
+    assert_eq!(bodies(&out), bodies(&plain), "{out}");
+    assert_eq!(
+        records(&out, "IFCRELNESTS"),
+        vec!["#5=IFCRELNESTS('0ZvctVUKr0kugbFTf53O9L'/*g*/,$,'Mixed',$,/*host*/#2,/*pre*/(/*keep*/#10)/*post*/);"],
+        "{out}"
+    );
+}
+
+#[test]
+fn prunes_already_connected_port_from_element_nesting_12559() {
+    let connected = IFC4.replace(
+        "#8=",
+        "#9=IFCRELCONNECTSPORTTOELEMENT('6ZvctVUKr0kugbFTf53O9L',$,$,$,#3,#2);\n#8=",
+    );
+    let opts = StepOptions {
+        schema: Some("IFC2X3".into()),
+        ..Default::default()
+    };
+    let out = export_step_with_diagnostics(source(&connected).as_bytes(), &opts)
+        .unwrap()
+        .0;
+    let rels = records(&out, "IFCRELCONNECTSPORTTOELEMENT");
+    assert_eq!(rels.len(), 2, "{out}");
+    assert!(rels.contains(&"#9=IFCRELCONNECTSPORTTOELEMENT('6ZvctVUKr0kugbFTf53O9L',$,$,$,#3,#2);"));
+    assert_eq!(
+        records(&out, "IFCRELNESTS"),
+        vec!["#8=IFCRELNESTS('1ZvctVUKr0kugbFTf53O9L',$,'TypePorts',$,#7,(#6));"],
+        "{out}"
+    );
+}
+
+#[test]
+fn refuses_property_mutations_targeting_omitted_port_nesting_12559() {
+    let prop = |express_id: u32, name: &str| PropMutation {
+        express_id,
+        pset_name: format!("Pset_{express_id}"),
+        prop_name: name.into(),
+        value: "IFCLABEL('v')".into(),
+    };
+    let opts = StepOptions {
+        schema: Some("IFC2X3".into()),
+        property_mutations: vec![prop(2, "KeptHost"), prop(5, "OmittedNest")],
+        ..Default::default()
+    };
+    let (out, stats, _) =
+        export_step_with_diagnostics(source(IFC4).as_bytes(), &opts).unwrap();
+    assert_eq!(stats.property_mutations_refused, 1, "{out}");
+    assert!(!out.lines().any(|l| l.starts_with("#5=")), "{out}");
+    let defs = records(&out, "IFCRELDEFINESBYPROPERTIES");
+    assert_eq!(defs.len(), 1, "{out}");
+    assert!(defs[0].contains("(#2),"), "{}", defs[0]);
+    assert!(!defs[0].contains("(#5),"), "{}", defs[0]);
+}

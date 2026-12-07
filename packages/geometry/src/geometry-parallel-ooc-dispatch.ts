@@ -226,14 +226,17 @@ export async function launchSparsePrepass(input: SparsePrepassDispatchInput): Pr
   }
 
   if (options?.onEntityIndex) {
+    // Preserve stitched duplicate rows for onEntityIndex (matching deliverEntityIndex) while keeping
+    // the zero-copy sorted SAB fast path when all expressIds are unique.
+    const hasDuplicates = sorted.uniqueCount !== stitched.ids.length;
     try {
       options.onEntityIndex(
-        sorted.ids,
-        sorted.starts,
-        sorted.lengths,
+        hasDuplicates ? stitched.ids : sorted.ids,
+        hasDuplicates ? stitched.starts : sorted.starts,
+        hasDuplicates ? stitched.lengths : sorted.lengths,
         stitched.oversizedIdCount,
         stitched.malformedRecordCount,
-        sorted.typeIndices,
+        hasDuplicates ? stitched.typeIndices : sorted.typeIndices,
         stitched.typeStrings,
       );
     } catch (err) {

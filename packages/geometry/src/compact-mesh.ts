@@ -43,7 +43,10 @@ export function compactGeometryLoaded(): boolean {
  * over its payload (in place). A no-op for a batch without payloads.
  */
 export function adoptCompactMeshes(meshes: readonly MeshData[], payloads: readonly CompactPayload[] | undefined): void {
-  if (!payloads || payloads.length === 0) return;
+  if (!payloads || payloads.length === 0) {
+    if (shell) shell.adoptCompactMeshes(meshes, payloads);
+    return;
+  }
   // Workers encode only once the module is loaded, so a batch with payloads implies it.
   if (!shell) throw new Error('compact payloads before loadCompactGeometry()');
   shell.adoptCompactMeshes(meshes, payloads);

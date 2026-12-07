@@ -183,6 +183,16 @@ pub fn header_bounds(text: &[u8]) -> HeaderBounds {
         if in_reference && start - reference_from > MAX_STATEMENT_BYTES {
             return without_marker(text, header_end, last, 0);
         }
+        // A record before the header opens (`#5=...;` then `ISO-10303-21;`):
+        // walk on from a `HEADER;` in the bounded readers' window, as before
+        // the walk, so the header's strings are not read as records.
+        if text[start] == b'#' && !opened {
+            let window = &text[start..text.len().min(super::MAX_HEADER_BYTES).max(start)];
+            if let Some(hit) = find_keyword_then(window, b"HEADER", Then::Semicolon) {
+                at = start + hit.start;
+                continue;
+            }
+        }
         if (text[start] == b'#' && !in_reference) || keyword.eq_ignore_ascii_case(b"END-ISO-10303-21") {
             let header_end = if opened { header_end.or(Some(start)) } else { header_end };
             return without_marker(text, header_end, last, if closed { start } else { 0 });

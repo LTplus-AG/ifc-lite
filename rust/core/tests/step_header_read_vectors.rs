@@ -209,3 +209,11 @@ fn a_malformed_first_line_still_finds_the_marker() {
         assert_eq!(ids(&file), vec![1], "first line {first:?}");
     }
 }
+
+/// Records before the header: the header's strings are still not read as
+/// records (#12846 follow-up).
+#[test]
+fn a_record_before_the_header_does_not_make_the_header_records() {
+    let file = format!("#5=IFCWALL('a',$);\nISO-10303-21;\nHEADER;\n{DECOY}ENDSEC;\nDATA;\n{BODY}");
+    assert_eq!(ids(&file), vec![1]);
+}

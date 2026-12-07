@@ -81,15 +81,35 @@ const FLAT = symbolic([
   { id: NOT_ANNOTATION, type: 'IfcDoor', worldY: 0, x0: 40 },
 ]);
 
-interface Scene { meshless?: boolean; plane?: Plane; hidden?: Set<number>; isolated?: Set<number> | null; visibility?: typeof TYPE_VISIBILITY }
+interface Scene {
+  meshless?: boolean;
+  zeroBounds?: boolean;
+  flat?: ReturnType<typeof symbolic>;
+  plane?: Plane;
+  hidden?: Set<number>;
+  isolated?: Set<number> | null;
+  visibility?: typeof TYPE_VISIBILITY;
+  displayOptions?: typeof DISPLAY_OPTIONS;
+  panelVisible?: boolean;
+}
 
-async function drawingFor(scene: Scene = {}): Promise<Drawing2D> {
-  const result = scene.meshless ? { ...geometry, meshes: [], totalVertices: 0, totalTriangles: 0 } : geometry;
+interface DrawingOutcome {
+  drawing: Drawing2D | null;
+  lastStatus: string | null;
+  lastError: string | null;
+}
+
+async function runDrawing(scene: Scene = {}): Promise<DrawingOutcome> {
+  const coordinateInfo = scene.zeroBounds
+    ? { ...geometry.coordinateInfo, originalBounds: { min: zero, max: zero }, shiftedBounds: { min: zero, max: zero } }
+    : geometry.coordinateInfo;
+  const result = scene.meshless ? { ...geometry, meshes: [], totalVertices: 0, totalTriangles: 0, coordinateInfo } : { ...geometry, coordinateInfo };
+  const flatData = scene.flat ?? FLAT;
   const previous = __setOverlayWorkerFactoryForTest(() => {
     const worker = {
       onmessage: null as ((event: { data: unknown }) => void) | null,
       postMessage(request: { id: number }) {
-        setTimeout(() => worker.onmessage?.({ data: { id: request.id, ok: true, flat: FLAT } }), 0);
+        setTimeout(() => worker.onmessage?.({ data: { id: request.id, ok: true, flat: flatData } }), 0);
       },
       terminate() {},
     };
@@ -97,15 +117,21 @@ async function drawingFor(scene: Scene = {}): Promise<Drawing2D> {
   });
   const store = { source: contiguousSourceBytes(new TextEncoder().encode('annotation drawing #12725')) } as unknown as IfcDataStore;
   useViewerStore.setState({ models: new Map(), activeModelId: null, ifcDataStore: store, geometryResult: result, loading: false } as never);
-  const publications: Drawing2D[] = [];
+  let lastDrawing: Drawing2D | null = null;
+  let lastStatus: string | null = null;
+  let lastError: string | null = null;
+  let resolvePublished: (() => void) | null = null;
+  const published = new Promise<void>((resolve) => { resolvePublished = resolve; });
   let run: (() => Promise<void>) | null = null;
   function Probe(): null {
     const hook = useDrawingGeneration({
-      activeTool: 'select', geometryResult: result, ifcDataStore: store, sectionPlane: scene.plane ?? SECTION_PLANE, displayOptions: DISPLAY_OPTIONS,
+      activeTool: 'select', geometryResult: result, ifcDataStore: store, sectionPlane: scene.plane ?? SECTION_PLANE, displayOptions: scene.displayOptions ?? DISPLAY_OPTIONS,
       typeVisibility: scene.visibility ?? TYPE_VISIBILITY, combinedHiddenIds: scene.hidden ?? HIDDEN_IDS, combinedIsolatedIds: scene.isolated ?? null, computedIsolatedIds: null,
-      models: new Map(), panelVisible: false, drawing: null,
-      setDrawing: (d) => { if (d) publications.push(d); },
-      setDrawingStatus: NOOP, setDrawingProgress: NOOP, setDrawingError: NOOP,
+      models: new Map(), panelVisible: scene.panelVisible ?? false, drawing: null,
+      setDrawing: (d) => { lastDrawing = d; if (d) resolvePublished?.(); },
+      setDrawingStatus: (s) => { lastStatus = s; },
+      setDrawingProgress: NOOP,
+      setDrawingError: (e) => { lastError = e; },
     });
     run = hook.generateDrawing;
     return null;
@@ -118,14 +144,25 @@ async function drawingFor(scene: Scene = {}): Promise<Drawing2D> {
     document.body.appendChild(container);
     root = createRoot(container);
     await act(async () => { root!.render(<Probe />); });
-    await act(async () => { await run!(); });
+    if (scene.panelVisible) {
+      await act(async () => {
+        await Promise.race([published, new Promise<void>((resolve) => setTimeout(resolve, 200))]);
+      });
+    } else {
+      await act(async () => { await run!(); });
+    }
   } finally {
     if (root) await act(async () => root!.unmount());
     container?.remove();
     __setOverlayWorkerFactoryForTest(previous);
   }
-  assert.ok(publications.length > 0, 'a drawing was published');
-  return publications.at(-1)!;
+  return { drawing: lastDrawing, lastStatus, lastError };
+}
+
+async function drawingFor(scene: Scene = {}): Promise<Drawing2D> {
+  const { drawing } = await runDrawing(scene);
+  assert.ok(drawing, 'a drawing was published');
+  return drawing;
 }
 
 const entityIds = (d: Drawing2D) => new Set(d.lines.map((l) => l.entityId));
@@ -171,6 +208,30 @@ describe('IfcAnnotation linework in the plan (#12725)', () => {
     const ids = entityIds(await drawingFor({ meshless: true }));
     assert.ok(ids.has(IN_SLAB), `a curve-only model still gets its annotation; got ${JSON.stringify([...ids])}`);
     assert.ok(!ids.has(TOO_DEEP) && !ids.has(NOT_ANNOTATION));
+  });
+
+  it('auto-generates plan annotations when the panel opens on an empty mesh set', async () => {
+    const ids = entityIds(await drawingFor({ meshless: true, panelVisible: true }));
+    assert.ok(ids.has(IN_SLAB), `panel auto-generation must bypass the empty-mesh early return; got ${JSON.stringify([...ids])}`);
+    assert.ok(!ids.has(TOO_DEEP) && !ids.has(NOT_ANNOTATION));
+  });
+
+  it('draws annotations above Y = 0 on an annotation-only model whose shiftedBounds collapsed to zero', async () => {
+    const elevated = symbolic([{ id: IN_SLAB, type: 'IfcAnnotation', worldY: 3, x0: 10 }]);
+    const ids = entityIds(await drawingFor({ meshless: true, zeroBounds: true, flat: elevated, panelVisible: true }));
+    assert.ok(ids.has(IN_SLAB), `elevated annotation must survive zero shiftedBounds; got ${JSON.stringify([...ids])}`);
+  });
+
+  it('clears the drawing and reports No visible geometry on an empty mesh set when no plan annotation qualifies', async () => {
+    const hiddenAll = await runDrawing({ meshless: true, hidden: new Set([IN_SLAB]) });
+    assert.equal(hiddenAll.drawing, null);
+    assert.equal(hiddenAll.lastStatus, 'idle');
+    assert.equal(hiddenAll.lastError, 'No visible geometry');
+
+    const symbolicOff = await runDrawing({ meshless: true, displayOptions: { ...DISPLAY_OPTIONS, useSymbolicRepresentations: false } });
+    assert.equal(symbolicOff.drawing, null);
+    assert.equal(symbolicOff.lastStatus, 'idle');
+    assert.equal(symbolicOff.lastError, 'No visible geometry');
   });
 
   it('keeps annotations out of a vertical section, where their plan-frame points would land in the wrong place', async () => {

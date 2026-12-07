@@ -31,3 +31,31 @@ export function annotationSlab(
     return plane.flipped ? signedDist >= 0 && signedDist <= depth : signedDist <= 0 && signedDist >= -depth;
   };
 }
+
+/**
+ * Axis span for section-plane positioning. On a curve-only model with no meshes,
+ * `shiftedBounds` collapses to a zero box at the origin, pinning every section
+ * percentage to 0 and culling every annotation above Y = 0; derive the span from
+ * the `IfcAnnotation` anchors instead (#12725).
+ */
+export function symbolicAxisRange(
+  bounds: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } },
+  axis: 'x' | 'y' | 'z',
+  meshless: boolean,
+  symbolicLines: readonly SymbolicDrawingLine[],
+): [number, number] {
+  const min = bounds.min[axis];
+  const max = bounds.max[axis];
+  if (!meshless || max > min) return [min, max];
+  const coordKey = axis === 'x' ? 'worldX' : axis === 'y' ? 'worldY' : 'worldZ';
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const line of symbolicLines) {
+    if (line.ifcType !== 'IfcAnnotation') continue;
+    const v = line[coordKey];
+    if (v === undefined || !Number.isFinite(v)) continue;
+    if (v < lo) lo = v;
+    if (v > hi) hi = v;
+  }
+  return lo <= hi ? [lo, hi] : [min, max];
+}

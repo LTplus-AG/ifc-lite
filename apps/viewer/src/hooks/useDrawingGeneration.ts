@@ -24,7 +24,7 @@ import {
   StoreyFloorLevels,
   type Drawing2D, type DrawingLine, type SectionConfig, type ProfileEntry,
 } from '@ifc-lite/drawing-2d';
-import { annotationSlab } from './annotationSlab.js';
+import { annotationSlab, symbolicAxisRange } from './annotationSlab.js';
 import { useDrawingRequests } from './useDrawingRequests.js';
 import { createMeshOutlineProvider, type MeshOutline2dFn } from './meshOutlineProvider.js';
 import { type GeometryResult } from '@ifc-lite/geometry';
@@ -385,11 +385,8 @@ export function useDrawingGeneration({
       // Convert semantic axis to geometric
       const axis = AXIS_MAP[sectionPlane.axis];
 
-      // Calculate section position from percentage using coordinateInfo bounds
-      const bounds = geometryResult.coordinateInfo.shiftedBounds;
-
-      const axisMin = bounds.min[axis];
-      const axisMax = bounds.max[axis];
+      // Calculate section position from percentage using coordinateInfo bounds (or annotation anchors on a meshless model)
+      const [axisMin, axisMax] = symbolicAxisRange(geometryResult.coordinateInfo.shiftedBounds, axis, meshless, symbolicLines);
       const position = axisMin + (sectionPlane.position / 100) * (axisMax - axisMin);
 
       // Calculate max depth as half the model extent

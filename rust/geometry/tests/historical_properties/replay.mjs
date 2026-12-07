@@ -299,6 +299,7 @@ function isValidLibtestRun(run) {
   if (run.verdict === 'caught') {
     return Array.isArray(run.failedTests)
       && run.failedTests.length > 0
+      && new Set(run.failedTests).size === run.failedTests.length
       && run.failedTests.every((name) => typeof name === 'string' && names.has(name));
   }
   return false;

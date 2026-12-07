@@ -209,6 +209,13 @@ test('pairVerdict scores per-test flips while tolerating unrelated later-bug fai
     ),
     'inconclusive',
   );
+  assert.equal(
+    pairVerdict(
+      { verdict: 'caught', testNames: ['a', 'b'], failedTests: ['a', 'a'] },
+      { verdict: 'caught', testNames: ['a', 'b'], failedTests: ['a', 'b'] },
+    ),
+    'inconclusive',
+  );
   assert.equal(pairVerdict({ verdict: 'caught', testNames: ['a'] }, { verdict: 'caught', testNames: ['a'] }), 'inconclusive');
   assert.equal(pairVerdict({ verdict: 'passed', testNames: [] }, { verdict: 'passed', testNames: [] }), 'inconclusive');
 });

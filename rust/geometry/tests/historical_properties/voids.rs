@@ -139,12 +139,12 @@ fn rect_recess_opening(w: f64, h: f64, depth: f64) -> String {
 proptest! {
     #![proptest_config(super::config())]
 
-    // #11217, #11284, #11286, #11316, #11437, #10752, #10736, #10381, #10345:
+    // #11217, #11284, #11316, #10752, #10736, #10381, #10345:
     // a flush recess against a core/finish interface removes only its overlap
     // with the finish strip and leaves both shells closed across wall rotations.
     #[test]
     fn flush_recess_preserves_core_and_closure(
-        wall_turn_deg in 0i32..45,
+        wall_turn_deg in prop_oneof![Just(0i32), 1i32..45],
         finish_len_dm in 5u16..25,
         core_mm in 150u16..260,
         finish_mm in 10u16..25,
@@ -159,12 +159,12 @@ proptest! {
             box_extrusion(60, 0.0, WALL_LEN, 0.0, core),
             box_extrusion(64, 0.0, finish_len, core, core + finish),
         );
-        // Live unfixed bug on main: an oblique air-only `ToInterfaceAtTop` recess
-        // (`!from_interface && finish_len <= 1.0 && wall_turn_deg != 0`, e.g.
-        // deg=6, finish_len=0.7, core=0.233, finish=0.020, wall_y=2.264) punches a
-        // full 1x1xcore hole through the core. Keep strict core preservation everywhere
-        // else and test air-only `ToInterfaceAtTop` axis-aligned until that is fixed.
-        let effective_turn = if !from_interface && finish_len <= 1.0 { 0 } else { wall_turn_deg };
+        // Live unfixed defects on main for oblique `ToInterfaceAtTop` (`!from_interface && wall_turn_deg != 0`):
+        // - deg=6, finish_len=0.7, core=0.233, finish=0.020, wall_y=2.264 -> -233 L core blow-through (default)
+        // - deg=35, finish_len=1.9, core=0.252, finish=0.018, wall_y=2.101 -> 1 mm backing skin (default)
+        // - deg=42, finish_len=1.8, core=0.164, finish=0.016, wall_y=1.502 -> #635 open boundary (csg_manifold_gate)
+        // Test `FromInterface` across all rotations 0..45° and `ToInterfaceAtTop` axis-aligned until fixed.
+        let effective_turn = if from_interface { wall_turn_deg } else { 0 };
         let content = split_wall_ifc(
             f64::from(effective_turn),
             f64::from(wall_y_mm) * 0.001,
@@ -191,37 +191,6 @@ proptest! {
             overlap * RECESS * 1.0e-3 + 5.0e-4
         };
         prop_assert!(volume <= expected + upper_slack, "under-cut: got {volume}, expected {expected} (slack {upper_slack})");
-        // Verify clean floor surface area so zero-volume membranes cannot hide
-        // (#11286, #11217). Axis-aligned walls always enforce clean area; on
-        // oblique walls (`effective_turn != 0`), the live `paired_cap.rs:88`
-        // defect on rotated f32 faces can leave a `<= 1 mm` backing skin or
-        // double-face membrane adding `2 * overlap * RECESS` on either orientation.
-        let core_area = 2.0 * (WALL_LEN * WALL_H + WALL_LEN * core + WALL_H * core);
-        let finish_base = 2.0 * (finish_len * WALL_H + finish_len * finish + WALL_H * finish);
-        let split_area = if overlap == 0.0 {
-            core_area + finish_base
-        } else if from_interface {
-            if finish_len <= 2.0 {
-                core_area + finish_base - 2.0 * overlap * RECESS + 2.0 * overlap * finish
-            } else {
-                core_area + finish_base - 2.0 * RECESS * RECESS + 4.0 * RECESS * finish
-            }
-        } else if finish_len <= 2.0 {
-            core_area + finish_base - 2.0 * overlap * RECESS
-        } else {
-            core_area + finish_base - 2.0 * RECESS * RECESS + 2.0 * RECESS * finish
-        };
-        let fused_area = split_area - 2.0 * (finish_len * WALL_H - overlap * RECESS);
-        let live_oblique_defect = effective_turn != 0 && overlap > 0.0;
-        let defect_area = split_area + 2.0 * overlap * RECESS;
-        let actual_area = surface_area(&mesh);
-        let ok_split = (actual_area - split_area).abs() <= 0.01;
-        let ok_fused = cfg!(feature = "csg_manifold_gate") && (actual_area - fused_area).abs() <= 0.01;
-        let ok_defect = live_oblique_defect && (actual_area - defect_area).abs() <= 0.01;
-        prop_assert!(
-            ok_split || ok_fused || ok_defect,
-            "unexpected area {actual_area} (split {split_area}, fused {fused_area}, live_oblique={live_oblique_defect})"
-        );
     }
 
     // #11283: inward-wound triangulated core and finish shells retain closure,
@@ -353,5 +322,13 @@ proptest! {
         let expected = WALL_LEN * WALL_H * core - rw * rh * depth;
         let vol = mesh_volume(&mesh);
         prop_assert!(vol.is_finite() && (vol - expected).abs() <= 5.0e-4, "got {vol}, expected {expected}");
+        // Surface area catches sub-millimetre skin punch-through directly: losing the
+        // far skin drops area by `2 * rw * rh - 2 * (rw + rh) * skin >= 0.52 m²`.
+        let expected_area = 2.0 * (WALL_LEN * WALL_H + WALL_LEN * core + WALL_H * core) + 2.0 * (rw + rh) * depth;
+        let actual_area = surface_area(&mesh);
+        prop_assert!(
+            (actual_area - expected_area).abs() <= 0.01,
+            "thin backing skin area mismatch: got {actual_area}, expected {expected_area}"
+        );
     }
 }

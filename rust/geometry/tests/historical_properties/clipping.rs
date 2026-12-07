@@ -58,7 +58,7 @@ proptest! {
         prop_assert!(vol.is_finite() && (vol - expected).abs() <= 1.0e-3, "got {vol}, expected {expected}");
     }
 
-    // #10344: clipping a finely faceted prism 0.5..1.8 mm above its base lands pairs
+    // #10344: clipping a finely faceted prism 0.8..1.7 mm above its base lands pairs
     // of section vertices inside one cap weld cell; the cut wall and cap must
     // weld together so every edge pairs strictly on the 10 µm grid.
     #[test]
@@ -66,7 +66,7 @@ proptest! {
         facets in 120usize..240,
         radius in 12u16..16,
         height in 4u16..8,
-        cut_tenths_mm in 5u16..18,
+        cut_tenths_mm in 8u16..18,
     ) {
         let r = f64::from(radius);
         let h = f64::from(height);

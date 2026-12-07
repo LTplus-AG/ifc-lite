@@ -437,3 +437,30 @@ ENDSEC;\nEND-ISO`);
     expect(recs.has(refs(record.args).at(-1)!)).toBe(true);
   }
 });
+
+it('repeated source atoms stay aligned with effective rows when an earlier duplicate atom is tombstoned', async () => {
+  const repeated = SHARED_PSET_IFC.replace('ENDSEC;\nEND-ISO', [
+    "#70=IFCPROPERTYSINGLEVALUE('X',$,IFCREAL(1.),$);",
+    "#71=IFCPROPERTYSINGLEVALUE('X',$,IFCREAL(2.),$);",
+    "#72=IFCPROPERTYSINGLEVALUE('X',$,IFCREAL(3.),$);",
+    "#73=IFCPROPERTYSINGLEVALUE('Y',$,IFCLABEL('old'),$);",
+    "#74=IFCPROPERTYSET('1yqM3I0Wn6ah7BCQg6Cf_Z',$,'Pset_Dup',$,(#70,#71,#72,#73));",
+    "#75=IFCRELDEFINESBYPROPERTIES('0x8Q_7Can5hOwBoiPhy1M9',$,$,$,(#20),#74);",
+    'ENDSEC;\nEND-ISO',
+  ].join('\n'));
+  const run = async (deleteFirst: boolean): Promise<unknown[]> => {
+    const store = await parse(repeated);
+    const view = new MutablePropertyView(null, 'test-model');
+    view.setOnDemandExtractor((id, current = view, occurrenceId = id) => extractPropertiesOnDemand(store, id, current, occurrenceId));
+    if (deleteFirst) view.deleteEntity(70);
+    view.setProperty(WALL_A, 'Pset_Dup', 'Y', 'edited', PropertyValueType.Label);
+    const output = new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true }).content;
+    const reopened = await parse(new TextDecoder().decode(output));
+    return extractPropertiesOnDemand(reopened, WALL_A)
+      .find((s) => s.name === 'Pset_Dup')!
+      .properties.filter((p) => p.name === 'X')
+      .map((p) => p.value);
+  };
+  expect(await run(false)).toEqual([1, 2, 3]);
+  expect(await run(true)).toEqual([2, 3]);
+});

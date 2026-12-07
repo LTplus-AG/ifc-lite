@@ -3,11 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { detectFormat } from '@ifc-lite/parser';
 import { FORMAT_HEAD_BYTES, headIsZip } from './sourceBuffers';
-import { inspectIfcArchiveAdmission } from './archiveServerAdmission';
 import { confirmDialog } from '@/components/ui/confirm-dialog';
 import { resolve as t } from '@/i18n/registry';
 import { inspectLocalIfcAdmission, localIfcBudget, localIfcWorkingSet } from './localIfcAdmission';
-import { sampleDenseGeometryShare } from './geometryDensity';
 import { supportsWasmSimd } from '@/lib/wasm-simd-support';
 import { nonModelContentMessage } from '@/lib/non-model-reasons';
 
@@ -115,7 +113,7 @@ export function createLocalIfcLoadAdmission(file: File, options: {
     preflight: () => preflightLocalIfcSource(file, { ...options, admit: async (bytes, head) => {
       if (headIsZip(head)) {
         // Small legacy ZIP layouts stay local with a hard extraction cap, never a guessed server route.
-        const archive = await inspectIfcArchiveAdmission(file) ?? (file.size <= 1024 * 1024
+        const archive = await (await import('./archiveServerAdmission')).inspectIfcArchiveAdmission(file) ?? (file.size <= 1024 * 1024
           ? { modelBytes: 64 * 1024 * 1024, allowsServer: false } : null);
         if (!archive) throw new RangeError('Cannot safely inspect this IFC ZIP model size within the archive metadata limit. Extract the IFC before opening it, or use the native CLI/server.');
         sourceAllowsServer = archive.allowsServer;
@@ -125,7 +123,7 @@ export function createLocalIfcLoadAdmission(file: File, options: {
         // Without SIMD admit refuses (or falls back to the server, #10784): sampling would be wasted.
         // A ZIP is still inspected above: that decides whether it may go to the server at all.
         // Bounded windows, each under 1 MiB. An unreadable sample keeps the size-only rate.
-        denseShare = await sampleDenseGeometryShare(file).catch((error: unknown) => {
+        denseShare = await (await import('./geometryDensity')).sampleDenseGeometryShare(file).catch((error: unknown) => {
           console.warn('[loader] geometry density sample failed; admitting at the size-only rate:', error);
           return undefined;
         });

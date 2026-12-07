@@ -104,11 +104,20 @@ export function readLeadingGuid(entityText: string): string | null {
   return GLOBAL_ID_RE.test(raw) ? raw : null;
 }
 
+/** Who writes the GlobalIds one model introduces: {@link sourceFirstOwners}. */
+export interface LocalGuidOwners {
+  /** Each GlobalId written by more than one record → the local id first in source order. */
+  owners: Map<string, number>;
+  /** Every GlobalId the model introduces → its source-first local id; a mint avoids these. */
+  written: Map<string, number>;
+}
+
 /**
- * The GlobalIds one model introduces on more than one written record, each
- * mapped to the local id that comes first in source byte order. That record
- * keeps the GlobalId and the others are re-stamped, as in Rust, which emits in
- * `ModelIndex::order`; the TS emit loop runs in express-id order (#12719).
+ * The GlobalIds one model introduces, each mapped to the written record that
+ * comes first in source byte order. That record keeps the GlobalId and any
+ * other copy is re-stamped, as in Rust, which emits in `ModelIndex::order`;
+ * the TS emit loop runs in express-id order (#12719). A re-stamp written
+ * early in that order must not mint onto one of these before its record does.
  * `localGuids` must be in source order (`readLocalGuids`). A GlobalId already
  * in `emitted` is left out: an earlier model owns it. So are relationships:
  * the emit pass can still withhold one after planning (all subjects hidden, a
@@ -120,15 +129,15 @@ export function sourceFirstOwners(
   written: (localId: number) => boolean,
   typeOf: (localId: number) => string,
   emitted: ReadonlyMap<string, unknown>,
-): Map<string, number> {
-  const first = new Map<string, number>(), owners = new Map<string, number>();
+): LocalGuidOwners {
+  const result: LocalGuidOwners = { owners: new Map(), written: new Map() };
   for (const [id, guid] of localGuids) {
     if (!written(id) || emitted.has(guid) || isRelationshipType(typeOf(id).toUpperCase())) continue;
-    const owner = first.get(guid);
-    if (owner === undefined) first.set(guid, id);
-    else owners.set(guid, owner);
+    const owner = result.written.get(guid);
+    if (owner === undefined) result.written.set(guid, id);
+    else result.owners.set(guid, owner);
   }
-  return owners;
+  return result;
 }
 
 /**
@@ -136,7 +145,9 @@ export function sourceFirstOwners(
  * collides. Seeded from the original GlobalId and the model's stable id so the
  * output is reproducible and does not churn when an unrelated earlier model
  * changes size; checked against already-emitted ids, the ids minted so far
- * for this model, and `reserved` (source-first owners not yet written).
+ * for this model, and `reserved` (`LocalGuidOwners.written`), so a re-stamp
+ * written early in express-id order never takes a GlobalId a later record of
+ * the model still has to write (#12719).
  */
 export function mintUniqueGuid(
   original: string,

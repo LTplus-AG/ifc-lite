@@ -1387,7 +1387,7 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     }
   });
 
-  it('never mints a re-stamped copy onto a GlobalId a source-first copy still has to write (#12719)', async () => {
+  it('never mints a re-stamped copy onto a GlobalId a later record of the model still has to write (#12719)', async () => {
     const dupGuid = guid('dupnew'), minted = deterministicGlobalId(`${dupGuid}#a`);
     // Emit order is #6, #7, #9, #10. #6 is re-stamped first; its first candidate is
     // `minted`, which #10 (source-first over #7) has not written yet.
@@ -1400,11 +1400,14 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
       `#10=IFCWALL('${minted}',$,'Wall 3',$,$,$,$,'W-3',.STANDARD.);`,
       `#7=IFCWALL('${minted}',$,'Wall 4',$,$,$,$,'W-4',.STANDARD.);`,
     ];
-    const walls = linesOf((await merge([await model('a', a)])).content, 'IFCWALL');
-    const guidNamed = (name: string) => guidOf(walls.find(line => line.includes(`'${name}'`))!);
-    expect(guidNamed('Wall 1')).toBe(dupGuid);
-    expect(guidNamed('Wall 3')).toBe(minted);
-    expect(new Set(walls.map(guidOf)).size).toBe(4);
+    // Same, with `minted` on one record only (#10 left out): #7 still keeps it.
+    for (const lines of [a, a.filter(line => !line.startsWith('#10='))]) {
+      const walls = linesOf((await merge([await model('a', lines)])).content, 'IFCWALL');
+      const guidNamed = (name: string) => guidOf(walls.find(line => line.includes(`'${name}'`))!);
+      expect(guidNamed('Wall 1')).toBe(dupGuid);
+      expect(guidNamed(lines === a ? 'Wall 3' : 'Wall 4')).toBe(minted);
+      expect(new Set(walls.map(guidOf)).size).toBe(walls.length);
+    }
   });
 
   it('keeps a repeated relationship GlobalId on the copy written when the source-first one is withheld (#12719)', async () => {

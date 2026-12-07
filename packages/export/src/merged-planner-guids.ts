@@ -134,7 +134,7 @@ export class PlannerGuids {
     // matching `CompactEntityIndex` in `MergedExporter`) rather than source byte order.
     // A GlobalId this model repeats stays with its source-first copy, as at emit (#12719).
     const writes = (id: number) => !model.unifiedEarlier(id) && model.isIncluded(id) && !unified.has(id);
-    const owners = sourceFirstOwners(model.guids, writes, model.typeOf, this.emitted);
+    const { owners, written: introduced } = sourceFirstOwners(model.guids, writes, model.typeOf, this.emitted);
     for (const [id, guid] of inEmitOrder(model.guids)) {
       if (!writes(id)) continue;
       const type = model.typeOf(id);
@@ -147,8 +147,9 @@ export class PlannerGuids {
       let emittedGuid = deterministicGlobalId(`${guid}#${model.modelId}`);
       let n = 0;
       let skippedUncertain = false;
-      while (this.emitted.has(emittedGuid) || owners.has(emittedGuid)) {
-        if (this.uncertainEmitted.has(emittedGuid) || uncertainGuids.has(emittedGuid) || owners.has(emittedGuid)) skippedUncertain = true;
+      while (this.emitted.has(emittedGuid) || introduced.has(emittedGuid)) {
+        // `writes` cannot see every record the emit pass withholds, so a skip it alone causes is uncertain.
+        if (this.uncertainEmitted.has(emittedGuid) || uncertainGuids.has(emittedGuid) || introduced.has(emittedGuid)) skippedUncertain = true;
         emittedGuid = deterministicGlobalId(`${guid}#${model.modelId}#${n++}`);
       }
       const mintUncertain = uncertainEntity || this.uncertainEmitted.has(guid) || uncertainGuids.has(guid) || skippedUncertain;

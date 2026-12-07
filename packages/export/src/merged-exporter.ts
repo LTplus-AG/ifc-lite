@@ -46,7 +46,7 @@ import { withheldTypeSets, type TypeSetVisibility } from './merged-type-sets.js'
 import { isContentComparable, MergedGuids, recordOrigin, type ModelOrigin } from './merged-content-guids.js';
 import {
   canUnifyByGlobalId, canUnifyEmittedRecord, isRootedType, isRelationshipType,
-  mintUniqueGuid, readLeadingGuid, replaceGlobalId, readLocalGuids, sourceFirstOwners,
+  mintUniqueGuid, readLeadingGuid, replaceGlobalId, readLocalGuids, sourceFirstOwners, type LocalGuidOwners,
 } from './merged-guid.js';
 import {
   planEmptyContainerDrops,
@@ -189,8 +189,8 @@ interface ModelMergePlan {
    * that single-valued inverse in the output (#5471, #5726, see `claimInverses`).
    */
   relMemberStrip: Map<number, Set<number>>;
-  /** The model's source, recorded with each GlobalId it emits; its records kept apart from an earlier one by content (#12648); and `sourceFirstOwners`, read on first render: skipEntityIds is final and the model has recorded no GlobalId yet (#12719). */
-  origin: ModelOrigin; keptApart: Set<number>; guidOwners?: Map<string, number>;
+  /** The model's source, recorded with each GlobalId it emits; its records kept apart from an earlier one by content (#12648); `sourceFirstOwners`, read on first render: skipEntityIds is final and the model has recorded no GlobalId yet (#12719). */
+  origin: ModelOrigin; keptApart: Set<number>; guidOwners?: LocalGuidOwners;
 }
 
 /**
@@ -1224,9 +1224,9 @@ export class MergedExporter {
       let emittedGuid = readLeadingGuid(finalText);
       if (emittedGuid !== null) {
         plan.guidOwners ??= sourceFirstOwners(plan.localGuids, id => (includedIds?.has(id) ?? true) && !plan.skipEntityIds.has(id), id => completeIndex.get(id)!.type, guidToFinalId);
-        const owner = plan.guidOwners.get(emittedGuid);
+        const owner = plan.guidOwners.owners.get(emittedGuid);
         if (guidToFinalId.has(emittedGuid) || (owner ?? localId) !== localId) {
-          const minted = mintUniqueGuid(emittedGuid, plan.modelId, guidToFinalId, new Set(), plan.guidOwners);
+          const minted = mintUniqueGuid(emittedGuid, plan.modelId, guidToFinalId, new Set(), plan.guidOwners.written);
           if (plan.keptApart.has(localId)) guidToFinalId.noteKeptApart(emittedGuid, minted, localId + offset, plan.origin, entityRef.byteOffset);
           finalText = replaceGlobalId(finalText, emittedGuid = minted);
         }

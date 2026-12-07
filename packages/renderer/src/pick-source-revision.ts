@@ -54,9 +54,10 @@ export class PickSourceRevision {
 
   /**
    * The viewer re-pushes the IFCx list on every model-list change, often the
-   * same assets or none at all; only a different list changes what a snap can hit.
+   * same assets or none at all; only a different list changes what a snap can hit
+   * or requires refreshing scene bounds (#12878). Returns true when the list changed.
    */
-  setEmbeddedClouds(points: PointCloudRenderer, assets: readonly PointCloudAsset[]): void {
+  setEmbeddedClouds(points: PointCloudRenderer, assets: readonly PointCloudAsset[]): boolean {
     const last = this.embedded;
     try {
       points.setAssets(assets);
@@ -65,15 +66,18 @@ export class PickSourceRevision {
       throw error;
     }
     const now = embeddedKeys(assets);
-    if (last && last.length === now.length && now.every((key, i) => key.every((part, j) => part === last[i][j]))) return;
+    if (last && last.length === now.length && now.every((key, i) => key.every((part, j) => part === last[i][j]))) return false;
     this.noteEmbeddedChanged(assets);
+    return true;
   }
 
-  /** Runs `place`; counts only when the matrices the ray query reads moved (the placement sync re-pushes unchanged ones). */
-  placePointCloud(points: PointCloudRenderer, handle: PointCloudAssetHandle, place: () => void): void {
+  /** Runs `place`; counts and returns true only when the matrices the ray query reads moved (the placement sync re-pushes unchanged ones). */
+  placePointCloud(points: PointCloudRenderer, handle: PointCloudAssetHandle, place: () => void): boolean {
     const before = placementKey(points, handle);
     place();
-    if (placementKey(points, handle) !== before) this.pointClouds++;
+    if (placementKey(points, handle) === before) return false;
+    this.pointClouds++;
+    return true;
   }
 
   /** Applies `opts`; only a changed class mask filters what a snap can hit. */

@@ -16,6 +16,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { MeshData } from '@ifc-lite/geometry';
 import { Renderer } from './index.js';
+import { capturePointRteSnapshot, isPointRteSnapshotCurrent } from './pick-rte-snapshot.js';
 import type { Scene } from './scene.js';
 import type { RenderPipeline } from './pipeline.js';
 
@@ -103,5 +104,106 @@ describe('Renderer.getPickGeometryRevision (#8998)', () => {
       ['a recolour', () => { scene.updateMeshColors(new Map([[7, [1, 0, 0, 1]]]), device, pipeline); scene.rebuildPendingBatches(device, pipeline); }],
     ];
     for (const [name, change] of still) assert.equal(bumps(change), false, `the revision churned on: ${name}`);
+  });
+
+  it('unchanged setModelTranslation does not invalidate an in-flight RTE pick snapshot (#12878)', () => {
+    const { renderer } = setup();
+    const camera = renderer.getCamera();
+    camera.setAspect(4 / 3);
+    camera.setPosition(10, 12, 15);
+    camera.setTarget(0, 0, 0);
+    const snapshot = capturePointRteSnapshot(camera);
+    assert.ok(snapshot);
+
+    renderer.setModelTranslation(0, [0, 0, 0]);
+    assert.equal(isPointRteSnapshotCurrent(camera, snapshot), true,
+      're-sending an unchanged placement must not invalidate an in-flight pick snapshot');
+
+    renderer.setModelTranslation(0, [5, 0, 0]);
+    assert.equal(isPointRteSnapshotCurrent(camera, snapshot), false,
+      'a real model translation still refreshes bounds and invalidates the pick snapshot');
+  });
+
+  it('overlay bounds sync preserves enclosed camera bounds and RTE snapshot, unions snapshot growth, tracks aliased growth, and replaces the placeholder cube (#12878)', () => {
+    const attachOverlayStub = (renderer: Renderer) => {
+      const internals = renderer as unknown as { overlays: { section2DOverlayRenderer: { setLineOverlay(): void } } };
+      internals.overlays.section2DOverlayRenderer = { setLineOverlay() {} };
+    };
+    const initCamera = (renderer: Renderer) => {
+      const camera = renderer.getCamera();
+      camera.setAspect(4 / 3);
+      camera.setPosition(10, 12, 15);
+      camera.setTarget(0, 0, 0);
+      return camera;
+    };
+
+    // 1) Snapshot-seeded camera bounds:
+    //    - In perspective mode (where sceneBounds never enters the projection matrix), both enclosed
+    //      and extending overlays keep the in-flight RTE pick snapshot valid while unioning bounds.
+    //    - In orthographic mode, enclosed overlays keep the RTE pick snapshot valid, while an
+    //      extending overlay refreshes ortho near/far and invalidates the snapshot.
+    for (const mode of ['perspective', 'orthographic'] as const) {
+      const { renderer } = setup();
+      const camera = initCamera(renderer);
+      camera.setProjectionMode(mode);
+      attachOverlayStub(renderer);
+      const modelBox = { min: { x: -10, y: -10, z: -10 }, max: { x: 10, y: 10, z: 10 } };
+      camera.setSceneBounds(modelBox);
+      const snapshot = capturePointRteSnapshot(camera)!;
+
+      renderer.setLineOverlay('annotation', new Float32Array([0, 0, 0, 1, 1, 1]));
+      assert.equal(isPointRteSnapshotCurrent(camera, snapshot), true,
+        `an annotation overlay inside snapshot-seeded bounds (${mode}) must not invalidate an in-flight pick snapshot`);
+      assert.deepEqual(camera.getSceneBounds(), modelBox,
+        `overlay upload (${mode}) must not shrink snapshot-seeded camera sceneBounds`);
+
+      renderer.setLineOverlay('annotation', new Float32Array([0, 0, 0, 25, 5, 5]));
+      assert.equal(isPointRteSnapshotCurrent(camera, snapshot), mode === 'perspective',
+        mode === 'perspective'
+          ? 'extending annotation overlay in perspective leaves the frustum unchanged and preserves an in-flight pick snapshot'
+          : 'extending annotation overlay in orthographic refreshes ortho near/far and invalidates the pick snapshot');
+      assert.deepEqual(camera.getSceneBounds(), {
+        min: { x: -10, y: -10, z: -10 },
+        max: { x: 25, y: 10, z: 10 },
+      }, `expanding overlay (${mode}) must union with snapshot-seeded camera bounds rather than shrinking them`);
+    }
+
+    // 2) Live aliased box (`camera.getSceneBounds() === renderer.getModelBounds()`): enclosed overlay stays quiet,
+    //    while an overlay that expands the shared box in-place still refreshes orthographic camera matrices.
+    {
+      const { renderer } = setup();
+      const camera = initCamera(renderer);
+      camera.setProjectionMode('orthographic');
+      attachOverlayStub(renderer);
+      const liveBox = { min: { x: 0, y: 0, z: 0 }, max: { x: 10, y: 10, z: 10 } };
+      renderer.setModelBounds(liveBox);
+      camera.setSceneBounds(liveBox);
+      const snapshot = capturePointRteSnapshot(camera)!;
+
+      renderer.setLineOverlay('annotation', new Float32Array([1, 1, 1, 2, 2, 2]));
+      assert.equal(isPointRteSnapshotCurrent(camera, snapshot), true,
+        'enclosed overlay over an aliased live modelBounds box must not invalidate an in-flight pick snapshot');
+
+      renderer.setLineOverlay('annotation', new Float32Array([0, 0, 0, 50, 2, 2]));
+      assert.equal(isPointRteSnapshotCurrent(camera, snapshot), false,
+        'in-place expansion of an aliased live modelBounds box in ortho must still refresh camera bounds');
+      assert.equal(camera.getSceneBounds()?.max.x, 50);
+    }
+
+    // 3) Annotation-only model with placeholder [-100, 100] cube: overlay replaces the placeholder on the camera too.
+    {
+      const { renderer } = setup();
+      const camera = initCamera(renderer);
+      attachOverlayStub(renderer);
+      const placeholder = { min: { x: -100, y: -100, z: -100 }, max: { x: 100, y: 100, z: 100 } };
+      renderer.setModelBounds(placeholder);
+      camera.setSceneBounds(placeholder);
+
+      renderer.setLineOverlay('annotation', new Float32Array([0, 0, 0, 2, 2, 2]));
+      assert.deepEqual(camera.getSceneBounds(), {
+        min: { x: 0, y: 0, z: 0 },
+        max: { x: 2, y: 2, z: 2 },
+      }, 'annotation-only upload must still replace the [-100, 100] placeholder cube on the camera');
+    }
   });
 });

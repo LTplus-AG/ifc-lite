@@ -12,6 +12,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { Renderer } from './index.js';
+import { capturePointRteSnapshot, isPointRteSnapshotCurrent } from './pick-rte-snapshot.js';
 import { PointCloudRenderer } from './pointcloud/point-cloud-renderer.js';
 import type { SourceSnapCurve } from './source-curve-snap.js';
 
@@ -209,6 +210,32 @@ describe('point clouds in the pick-geometry revision (#9029)', () => {
       ['a pick', () => renderer.raycastScene(128, 128)],
     ];
     for (const [name, change] of still) assert.equal(bumps(change), false, `the revision churned on: ${name}`);
+  });
+
+  it('unchanged setPointClouds, setPointCloudTranslation, and setPointCloudTransform preserve an in-flight RTE pick snapshot (#12878)', () => {
+    const { renderer, scan } = setup();
+    const camera = renderer.getCamera();
+    camera.setAspect(4 / 3);
+    camera.setPosition(10, 12, 15);
+    camera.setTarget(0, 0, 0);
+    renderer.setPointClouds([]);
+    renderer.setPointCloudTranslation(scan, [1, 0, 0]);
+    renderer.setPointCloudTransform(scan, null);
+    const snapshot = capturePointRteSnapshot(camera)!;
+
+    renderer.setPointClouds([]);
+    assert.equal(isPointRteSnapshotCurrent(camera, snapshot), true,
+      're-pushing empty embedded point clouds must not invalidate an in-flight pick snapshot');
+    renderer.setPointCloudTranslation(scan, [1, 0, 0]);
+    assert.equal(isPointRteSnapshotCurrent(camera, snapshot), true,
+      're-pushing unchanged point-cloud translation must not invalidate an in-flight pick snapshot');
+    renderer.setPointCloudTransform(scan, null);
+    assert.equal(isPointRteSnapshotCurrent(camera, snapshot), true,
+      're-pushing unchanged point-cloud transform must not invalidate an in-flight pick snapshot');
+
+    renderer.setPointClouds([{ expressId: 3, chunk: chunk(4) }]);
+    assert.equal(isPointRteSnapshotCurrent(camera, snapshot), false,
+      'installing new embedded point clouds still refreshes bounds and invalidates the pick snapshot');
   });
 });
 

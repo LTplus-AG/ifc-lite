@@ -42,6 +42,10 @@ export interface DrawingSessionOptions extends ProjectionCollectorOptions {
   includeProjection: boolean;
   mergeLines: boolean;
   extraLines?: DrawingLine[];
+  /** Optional opt-in bound on hidden-line depth-buffer pixel size in model units (`0`/omitted keeps 1024 px). */
+  maxPixelSize?: number;
+  /** Optional cap on total hidden-line depth-buffer pixels added by `maxPixelSize` (`0` disables the cap). */
+  maxPixels?: number;
   onProgress?: (stage: string, progress: number) => void;
   signal?: AbortSignal;
 }
@@ -70,7 +74,7 @@ export class DrawingSession {
   private readonly cpuCutter: SectionCutter | null;
   private readonly projection: ProjectionCollector | null;
   private readonly segmentBatches: CutSegment[][] = [];
-  private readonly hiddenLines = new HiddenLineClassifier({ resolution: 1024 });
+  private readonly hiddenLines: HiddenLineClassifier;
   private readonly polygonBuilder = new PolygonBuilder();
   private totalTriangles = 0;
   private cutSegments: CutSegment[] = [];
@@ -91,6 +95,11 @@ export class DrawingSession {
     opts.signal?.throwIfAborted();
     // CPU cutter per drawing, so a switch between planes always takes effect.
     this.cpuCutter = gpuCutter ? null : new SectionCutter(config.plane);
+    this.hiddenLines = new HiddenLineClassifier({
+      resolution: 1024,
+      ...(opts.maxPixelSize !== undefined ? { maxPixelSize: opts.maxPixelSize } : {}),
+      ...(opts.maxPixels !== undefined ? { maxPixels: opts.maxPixels } : {}),
+    });
     this.projection = opts.includeProjection
       ? new ProjectionCollector(config, opts, new EdgeExtractor(30), profiles) : null;
     this.occluderDepth = config.clipProjectionBands

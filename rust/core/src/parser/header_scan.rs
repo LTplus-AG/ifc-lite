@@ -141,7 +141,7 @@ impl HeaderBounds {
     }
 }
 
-/// The longest statement, with the trivia before it, the walk reads before
+/// The longest statement, not counting the trivia before it, the walk reads before
 /// the DATA section. The bounded header readers read 256 KiB
 /// ([`super::MAX_HEADER_BYTES`]) and a single `FILE_DESCRIPTION` can be longer
 /// (#12846 follow-up), so the walk allows four times that. A longer statement
@@ -170,10 +170,11 @@ pub fn header_bounds(text: &[u8]) -> HeaderBounds {
     let mut last = 0..0;
     let mut at: usize = if text.starts_with(b"\xEF\xBB\xBF") { 3 } else { 0 };
     loop {
-        let limit = &text[..text.len().min(at.saturating_add(MAX_STATEMENT_BYTES))];
-        let Some(start) = skip_step_trivia(limit, at).filter(|&start| start < limit.len()) else {
+        let Some(start) = skip_step_trivia(text, at).filter(|&start| start < text.len()) else {
             return without_marker(text, header_end, last, 0);
         };
+        // The cap is per statement: the comments before it do not count.
+        let limit = &text[..text.len().min(start.saturating_add(MAX_STATEMENT_BYTES))];
         let keyword_end = start + limit[start..].iter().take_while(|&&b| is_ident(b) || b == b'-').count();
         let keyword = &text[start..keyword_end];
         if (text[start] == b'#' && !in_reference) || keyword.eq_ignore_ascii_case(b"END-ISO-10303-21") {

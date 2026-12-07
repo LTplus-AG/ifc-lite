@@ -188,3 +188,14 @@ fn an_over_long_header_statement_keeps_the_schema() {
     );
     assert_eq!(declared_schemas(file.as_bytes()), vec!["IFC4".to_owned()]);
 }
+
+/// The 1 MiB cap is per statement: comments between statements, however long
+/// together, do not end the walk (#12846 follow-up).
+#[test]
+fn long_comments_between_header_statements_do_not_end_the_walk() {
+    let comment = format!("/* {} */\n", "x".repeat(400_000));
+    let file = format!(
+        "ISO-10303-21;\nHEADER;\n{comment}{comment}{comment}FILE_DESCRIPTION(('#99=IFCWALL($);'),'2;1');\nENDSEC;\nDATA;\n{BODY}"
+    );
+    assert_eq!(ids(&file), vec![1]);
+}

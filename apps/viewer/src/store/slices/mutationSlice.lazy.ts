@@ -12,7 +12,6 @@
 import type { StateCreator, StoreApi } from 'zustand';
 import type { ViewerState } from '../index.js';
 import type { MutationSlice } from './mutationSlice.js';
-import type { TranslationKey } from '@/i18n';
 import type { StoreApi as AdapterStoreApi } from '@/sdk/adapters/types';
 import { getLegacySourceMutationView, isLegacySourceRef, LEGACY_MUTATION_MODEL_IDS } from '@/sdk/adapters/model-compat';
 import { hasPendingScheduleEdits } from './pending-outside-view.js';
@@ -32,7 +31,7 @@ let loadingPromise: Promise<void> | null = null;
 const activeBindings = new Set<StoreBinding>();
 
 function notLoaded(action: string): never {
-  throw new Error(`Mutation authoring runtime is not loaded yet (${action}). Call ensureMutationAuthoringRuntime() before editing.`);
+  throw new Error(`Mutation authoring runtime is not loaded yet (${action}). Call ensureMutationAuthoringRuntime() before reading or editing.`);
 }
 
 function hydrateBinding(mod: MutationModule, binding: StoreBinding): void {
@@ -209,13 +208,13 @@ export const createMutationSlice: StateCreator<ViewerState, [], [], MutationSlic
       });
     },
 
-    readEntityRotation: () => null,
-    readEntityPosition: () => null,
-    readSplitTarget: () => ({ ok: false as const, reasonKey: 'split.unsupported' as TranslationKey }),
-    readWallEndpoints: () => null,
-    readWallSplitProjection: () => null,
-    readLinearElementSplitProjection: () => null,
-    readSlabFootprint: () => null,
+    readEntityRotation: coldWrite('readEntityRotation'),
+    readEntityPosition: coldWrite('readEntityPosition'),
+    readSplitTarget: coldWrite('readSplitTarget'),
+    readWallEndpoints: coldWrite('readWallEndpoints'),
+    readWallSplitProjection: coldWrite('readWallSplitProjection'),
+    readLinearElementSplitProjection: coldWrite('readLinearElementSplitProjection'),
+    readSlabFootprint: coldWrite('readSlabFootprint'),
 
     pushCreateEntityUndo: coldWrite('pushCreateEntityUndo'),
     markCostRelationshipMutation: coldWrite('markCostRelationshipMutation'),

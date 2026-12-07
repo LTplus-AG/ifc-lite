@@ -68,11 +68,17 @@ describe('PR 5 deferred modeling commands and mutationSlice.lazy', () => {
     store.getState().markModelsDirty(['m1']);
     const vBefore = store.getState().mutationVersion;
     assert.throws(
+      () => store.getState().readWallEndpoints('m1', 1),
+      /Mutation authoring runtime is not loaded yet/,
+      'cold geometry readers fail loudly instead of returning misleading null',
+    );
+    assert.throws(
       () => store.getState().addWall('m1', 1, { Start: [0, 0, 0], End: [1, 0, 0], Height: 3, Thickness: 0.2 }),
       /Mutation authoring runtime is not loaded yet/,
     );
     await mod.ensureMutationAuthoringRuntime();
     assert.equal(mod.isMutationAuthoringRuntimeLoaded(), true);
+    assert.equal(store.getState().readWallEndpoints('m1', 1), null, 'hydrated geometry readers run cleanly');
     assert.equal(store.getState().hasChanges('m1'), true);
     assert.equal(store.getState().mutationVersion, vBefore + 1, 'hydration bumps mutationVersion when a model is loaded');
     const firstAddWall = store.getState().addWall;

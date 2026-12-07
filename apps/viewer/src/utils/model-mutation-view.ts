@@ -3,8 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { MutablePropertyView } from '@ifc-lite/mutations';
-import { effectiveMetadataRecord, type IfcDataStore } from '@ifc-lite/parser';
-import { registerEffectiveMetadataReader } from '@/store/resolveEntityRef';
+import type { IfcDataStore } from '@ifc-lite/parser';
 import { configureMutationView } from './configureMutationView.js';
 import {
   discardOverlappingRetainedEdits,
@@ -19,8 +18,6 @@ export {
   modelExpressIdFloor,
   registerModelWithRetainedEdits,
 };
-
-registerEffectiveMetadataReader(effectiveMetadataRecord);
 
 export function createModelMutationView(dataStore: IfcDataStore, modelId: string): MutablePropertyView {
   const view = new MutablePropertyView(dataStore.properties ?? null, modelId);

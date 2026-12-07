@@ -15,9 +15,10 @@
 //! - the candidates are the roots and what they name, through records that are
 //!   neither skipped, rooted, nor explicitly selected: an object a property
 //!   names is kept as is;
-//! - a candidate is withheld when every record naming it is skipped, outside
-//!   the included closure or withheld, so a set another written record names
-//!   is still written. A cycle among candidates keeps them.
+//! - a candidate is withheld unless a record naming it is neither skipped,
+//!   outside the included closure, nor withheld. A set another written record
+//!   names is still written, and so is what it names; a cycle among candidates
+//!   that nothing written names is withheld.
 //!
 //! The drop planner (`PlannerGuids`) cannot see what is skipped, so it records
 //! the GlobalId of every set a repeating type names as unknown
@@ -120,14 +121,15 @@ pub(super) fn withheld_type_sets(
             named_by.entry(named).or_default().push(id);
         }
     }
-    let mut withheld = HashSet::new();
-    let mut grew = true;
-    while grew {
-        grew = false;
+    // The greatest fixed point: start from every candidate, give back one a kept record names (#12718).
+    let mut withheld: HashSet<u32> = candidates.iter().copied().collect();
+    let mut shrank = true;
+    while shrank {
+        shrank = false;
         for &id in &candidates {
-            if !withheld.contains(&id) && named_by.get(&id).into_iter().flatten().all(|by| withheld.contains(by)) {
-                withheld.insert(id);
-                grew = true;
+            if withheld.contains(&id) && !named_by.get(&id).into_iter().flatten().all(|by| withheld.contains(by)) {
+                withheld.remove(&id);
+                shrank = true;
             }
         }
     }

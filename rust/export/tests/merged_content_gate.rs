@@ -659,7 +659,19 @@ fn a_cyclic_complex_property_and_an_edited_complex_quantity_are_handled_safely()
     };
     let (out, warnings) = merge(&pair(cyclic("a", 20, 21), cyclic("b", 50, 51)), &ifc4());
     assert_eq!(lines_of(&out, "IFCPROPERTYSET").len(), 1, "{out}");
+    assert_eq!(lines_of(&out, "IFCCOMPLEXPROPERTY").len(), 2, "the later cycle has no owner left (#12718):\n{out}");
+    assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
     assert_eq!(warnings, Vec::<String>::new());
+    // A cycle another written set still names is kept whole.
+    let mut named = cyclic("b", 50, 51);
+    named.extend([
+        format!("#35=IFCPROPERTYSET('{}',$,'Pset_Live',$,(#50));", guid("psetlive")),
+        format!("#36=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#7),#35);", guid("rlive")),
+    ]);
+    let (live, _) = merge(&pair(cyclic("a", 20, 21), named), &ifc4());
+    assert_eq!(lines_of(&live, "IFCPROPERTYSET").len(), 2, "{live}");
+    assert_eq!(lines_of(&live, "IFCCOMPLEXPROPERTY").len(), 4, "{live}");
+    assert!(dangling(&live).is_empty(), "{:?}\n{live}", dangling(&live));
 
     let qto_guid = guid("qtocomplex");
     let with_qto = |tag: &str, length: &str| {
@@ -1512,6 +1524,16 @@ fn withholds_orphaned_members_of_unified_sets_while_keeping_shared_and_selected_
     assert_eq!(lines_of(&shared_out, "IFCPROPERTYSET").len(), 2, "{shared_out}");
     assert_eq!(lines_of(&shared_out, "IFCPROPERTYSINGLEVALUE").len(), 2, "{shared_out}");
     assert!(dangling(&shared_out).is_empty(), "{:?}\n{shared_out}", dangling(&shared_out));
+    // Each set names its own model's member: a count would not see `Pset_Other` pointing at model a's.
+    let member_of = |name: &str| {
+        let set = lines_of(&shared_out, "IFCPROPERTYSET").into_iter().find(|line| line.contains(&format!("'{name}'"))).expect(name);
+        set.rsplit_once("(#").and_then(|(_, tail)| tail.split_once(')')).map(|(id, _)| id.to_string()).expect(set)
+    };
+    let (own, other) = (member_of("Pset_Own"), member_of("Pset_Other"));
+    assert_ne!(own, other, "{shared_out}");
+    for id in [&own, &other] {
+        assert!(shared_out.lines().any(|line| line.starts_with(&format!("#{id}=IFCPROPERTYSINGLEVALUE("))), "#{id} in\n{shared_out}");
+    }
 
     // 4. An explicitly selected member survives even when its owning property set unifies.
     let a_str = file("IFC4", &with_pset("a", "a", 20));
@@ -1526,4 +1548,22 @@ fn withholds_orphaned_members_of_unified_sets_while_keeping_shared_and_selected_
     assert_eq!(lines_of(&selected_out, "IFCPROPERTYSET").len(), 1, "{selected_out}");
     assert_eq!(lines_of(&selected_out, "IFCPROPERTYSINGLEVALUE").len(), 2, "{selected_out}");
     assert!(dangling(&selected_out).is_empty(), "{:?}\n{selected_out}", dangling(&selected_out));
+
+    // 5. A set naming a non-unit record through IfcPropertyReferenceValue is unverified even when equal: kept apart, nothing withheld.
+    let ref_set = |tag: &str| {
+        let mut lines = building(tag, &Building::default());
+        lines.extend([
+            "#50=IFCMATERIAL('Paint',$,$);".into(),
+            "#20=IFCPROPERTYREFERENCEVALUE('Finish',$,$,#50);".into(),
+            "#21=IFCCOMPLEXPROPERTY('Group',$,'Usage',(#20));".into(),
+            format!("#30=IFCPROPERTYSET('{}',$,'Pset_Ref',$,(#21));", guid("psetref")),
+            format!("#31=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#6),#30);", guid(&format!("rdr{tag}"))),
+        ]);
+        lines
+    };
+    let (ref_out, _) = merge(&pair(ref_set("a"), ref_set("b")), &ifc4());
+    for ty in ["IFCPROPERTYSET", "IFCCOMPLEXPROPERTY", "IFCPROPERTYREFERENCEVALUE", "IFCMATERIAL"] {
+        assert_eq!(lines_of(&ref_out, ty).len(), 2, "{ty}:\n{ref_out}");
+    }
+    assert!(dangling(&ref_out).is_empty(), "{:?}\n{ref_out}", dangling(&ref_out));
 }

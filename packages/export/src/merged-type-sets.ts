@@ -17,11 +17,15 @@
  *   `IfcRoot` header) of any skipped property/quantity set definition (#12718);
  * - the candidates are the roots and what they name, through records that are
  *   neither skipped, rooted, nor explicitly selected: an object a property
- *   names is kept as is;
- * - a candidate is withheld when no record naming it is written: each is
- *   skipped, withheld, or left out by `visibleOnly` (outside the closure, or
+ *   names is kept as is. A skipped product's `ObjectPlacement` and
+ *   `Representation` are not candidates: the kept product may adopt them
+ *   after the plan (`SharedProductShapes`, #12265), and `finish` withholds
+ *   them when it does not (#12290);
+ * - a candidate is withheld unless a written record names it: one neither
+ *   skipped, withheld, nor left out by `visibleOnly` (outside the closure, or
  *   a relationship whose subjects are all hidden). A set another written
- *   record names is still written. A cycle among candidates keeps them.
+ *   record names is still written, and so is what it names; a cycle among
+ *   candidates that nothing written names is withheld.
  *
  * The drop planner (`PlannerGuids`) cannot see what is skipped, so it records
  * the GlobalId of every set a repeating type names as unknown
@@ -30,6 +34,7 @@
 
 import type { IfcSourceBytes } from '@ifc-lite/parser';
 import type { CompleteEntityIndex } from './entity-iteration.js';
+import { getProductTypes } from './entity-type-sets.js';
 import { HAS_PROPERTY_SETS, isPropertySetDefinition, isTypeObject } from './merged-content-key.js';
 import { textOf } from './merged-content-guids.js';
 import { isRelationshipType } from './merged-guid.js';
@@ -46,6 +51,8 @@ export interface TypeSetVisibility {
 
 /** `IfcRoot` has 4 attributes (`GlobalId, OwnerHistory, Name, Description`); property-set members start at slot 4. */
 const PSET_MEMBER_START = 4;
+/** `IfcProduct.ObjectPlacement` and `.Representation`, the same slots in IFC2X3, IFC4 and IFC4X3. */
+const PRODUCT_SHAPE_SLOTS = [5, 6];
 
 /** What a type object's source record names in `HasPropertySets`. */
 export function typeSetIds(record: string): number[] {
@@ -95,8 +102,18 @@ export function withheldTypeSets(
     }
   }
   if (candidates.size === 0) return [];
+  // What a written skipped product names as its shape or placement: `SharedProductShapes` decides those.
+  const adoptable = new Set<number>();
+  for (const id of rooted.keys()) {
+    if (!skipped.has(id) || (visibility && !visibility.included.has(id)) || !getProductTypes().has(index.get(id)!.type.toUpperCase())) continue;
+    const slots = readStepSlots(textOf(bytes, index.get(id)!))?.slots ?? [];
+    for (const slot of PRODUCT_SHAPE_SLOTS) if (slots[slot] !== undefined) for (const ref of refsOutsideStrings(slots[slot])) adoptable.add(ref);
+  }
+  for (const id of adoptable) candidates.delete(id);
   for (const id of candidates) { // grows while iterated: a breadth-first walk
-    for (const next of refsOf(id)) if (index.has(next) && !skipped.has(next) && !rooted.has(next) && !isSelected(next)) candidates.add(next);
+    for (const next of refsOf(id)) {
+      if (index.has(next) && !skipped.has(next) && !rooted.has(next) && !isSelected(next) && !adoptable.has(next)) candidates.add(next);
+    }
   }
   // Whether `renderEntity` writes a record it does not skip: in the closure, and a relationship not all of whose
   // subjects are hidden.
@@ -120,13 +137,14 @@ export function withheldTypeSets(
       else by.push(id);
     }
   }
-  const withheld = new Set<number>();
-  for (let grew = true; grew;) {
-    grew = false;
-    for (const id of candidates) {
-      if (withheld.has(id) || !(namedBy.get(id) ?? []).every(by => withheld.has(by))) continue;
-      withheld.add(id);
-      grew = true;
+  // The greatest fixed point: start from every candidate, give back one a kept record names (#12718).
+  const withheld = new Set(candidates);
+  for (let shrank = true; shrank;) {
+    shrank = false;
+    for (const id of withheld) {
+      if ((namedBy.get(id) ?? []).every(by => withheld.has(by))) continue;
+      withheld.delete(id);
+      shrank = true;
     }
   }
   return [...withheld];

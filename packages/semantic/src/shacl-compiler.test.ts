@@ -265,6 +265,26 @@ SELECT $this WHERE { $this <urn:p> ?v }""" ] .
     expect(adjacentVarsSparql.checks[0].query).toContain('?this<https://example.invalid/code#height>');
     expect(adjacentVarsSparql.checks[0].query).not.toContain('$PATH');
 
+    // Escaped `#` in a prefixed name must not start a comment; bare CR (\r) must end a comment;
+    // Unicode VARNAME continuation (`?PATHé`) must not be truncated.
+    const lexicalEdgeSparql = compileShaclShapes(`${PREFIXES}
+      ex:LexEdge a sh:PropertyShape ;
+        sh:targetNode ex:w1 ;
+        sh:path ex:height ;
+        sh:sparql [ sh:select """PREFIX p: <urn:>
+SELECT $this WHERE { # cr-comment\r$this p:flag\\\\#x ?n . $this $PATH ?PATHé . FILTER(?PATHé > 1) }""" ] .
+    `);
+    expect(lexicalEdgeSparql.checks[0].query).toContain('<https://example.invalid/code#height> ?PATHé');
+    expect(lexicalEdgeSparql.checks[0].query).toContain('FILTER(?PATHé > 1)');
+    expect(lexicalEdgeSparql.checks[0].query).not.toContain('$PATH');
+
+    // Nested subquery LIMIT/OFFSET must be rejected before batching focus nodes.
+    expect(() => compileShaclShapes(`${PREFIXES}
+      ex:NestedLimit a sh:NodeShape ;
+        sh:targetNode ex:w1 ;
+        sh:sparql [ sh:select "SELECT $this WHERE { { SELECT $this WHERE { $this <urn:p> ?v } ORDER BY $this LIMIT 1 } }" ] .
+    `)).toThrow(/LIMIT\/OFFSET/);
+
     expect(() => compileShaclShapes(`${PREFIXES}
       ex:NodePathSparql a sh:NodeShape ;
         sh:targetNode ex:w1 ;

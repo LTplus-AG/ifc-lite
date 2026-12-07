@@ -14,8 +14,30 @@ import { Parser as SparqlParser } from '@traqula/parser-sparql-1-1';
 import { assertReadOnlyQuery } from './query.js';
 import { isObject } from './types.js';
 
-function isIdentChar(ch: string | undefined): boolean {
-  return ch !== undefined && /[A-Za-z0-9_]/.test(ch);
+/** True iff the Unicode code point at `source[idx]` can continue a SPARQL 1.1 `VARNAME` ([166]). */
+function isSparqlVarNameCharAt(source: string, idx: number): boolean {
+  const cp = source.codePointAt(idx);
+  if (cp === undefined) return false;
+  return (
+    (cp >= 0x41 && cp <= 0x5a) || (cp >= 0x61 && cp <= 0x7a) || (cp >= 0x30 && cp <= 0x39) ||
+    cp === 0x5f || cp === 0x00b7 ||
+    (cp >= 0x00c0 && cp <= 0x00d6) || (cp >= 0x00d8 && cp <= 0x00f6) ||
+    (cp >= 0x00f8 && cp <= 0x02ff) || (cp >= 0x0300 && cp <= 0x036f) ||
+    (cp >= 0x0370 && cp <= 0x037d) || (cp >= 0x037f && cp <= 0x1fff) ||
+    (cp >= 0x200c && cp <= 0x200d) || (cp >= 0x203f && cp <= 0x2040) ||
+    (cp >= 0x2070 && cp <= 0x218f) || (cp >= 0x2c00 && cp <= 0x2fef) ||
+    (cp >= 0x3001 && cp <= 0xd7ff) || (cp >= 0xf900 && cp <= 0xfdcf) ||
+    (cp >= 0xfdf0 && cp <= 0xfffd) || (cp >= 0x10000 && cp <= 0xeffff)
+  );
+}
+
+/** Return the index immediately after the line terminator (`\n` or `\r`) ending a `#` comment, or `source.length`. */
+function findCommentEnd(source: string, start: number): number {
+  for (let j = start + 1; j < source.length; j += 1) {
+    const c = source[j];
+    if (c === '\n' || c === '\r') return j + 1;
+  }
+  return source.length;
 }
 
 /**
@@ -69,15 +91,14 @@ function rewriteSparqlVars(source: string, pathIri?: string): string {
       }
       out += source.slice(i, j);
       i = j;
-    } else if (ch === '#') {
-      const nl = source.indexOf('\n', i);
-      if (nl === -1) { out += source.slice(i); break; }
-      out += source.slice(i, nl + 1);
-      i = nl + 1;
-    } else if (ch === '$' && source[i - 1] !== '\\' && source.startsWith('$this', i) && !isIdentChar(source[i + 5])) {
+    } else if (ch === '#' && source[i - 1] !== '\\') {
+      const end = findCommentEnd(source, i);
+      out += source.slice(i, end);
+      i = end;
+    } else if (ch === '$' && source[i - 1] !== '\\' && source.startsWith('$this', i) && !isSparqlVarNameCharAt(source, i + 5)) {
       out += '?this';
       i += 5;
-    } else if (pathIri && (ch === '$' || ch === '?') && source[i - 1] !== '\\' && source.startsWith('PATH', i + 1) && !isIdentChar(source[i + 5])) {
+    } else if (pathIri && (ch === '$' || ch === '?') && source[i - 1] !== '\\' && source.startsWith('PATH', i + 1) && !isSparqlVarNameCharAt(source, i + 5)) {
       out += `<${pathIri}>`;
       i += 5;
     } else {
@@ -111,10 +132,10 @@ function findExecutableWhereBrace(source: string): number {
         j += 1;
       }
       i = j;
-    } else if (ch === '#') {
-      const nl = source.indexOf('\n', i);
-      if (nl === -1) return -1;
-      i = nl + 1;
+    } else if (ch === '#' && source[i - 1] !== '\\') {
+      const end = findCommentEnd(source, i);
+      if (end >= source.length) return -1;
+      i = end;
     } else if (ch === '(') {
       parenDepth += 1;
       i += 1;
@@ -156,6 +177,16 @@ function inspectPathVarUsage(ast: unknown): { usesPath: boolean; invalidPosition
   return { usesPath, invalidPosition };
 }
 
+function hasAnyLimitOrOffset(node: unknown): boolean {
+  if (Array.isArray(node)) return node.some(hasAnyLimitOrOffset);
+  if (!isObject(node)) return false;
+  if (isObject(node.limitOffset)) {
+    const lo = node.limitOffset;
+    if (typeof lo.limit === 'number' || typeof lo.offset === 'number') return true;
+  }
+  return Object.values(node).some(hasAnyLimitOrOffset);
+}
+
 function validateSelectAst(ast: Record<string, unknown>, pathIri?: string): boolean {
   if (ast.type !== 'query' || ast.subType !== 'select') {
     throw new Error('SHACL sh:select must be a read-only SELECT query');
@@ -171,11 +202,10 @@ function validateSelectAst(ast: Record<string, unknown>, pathIri?: string): bool
     throw new Error('SHACL sh:select must project $this (or *) to report focus nodes');
   }
 
-  const modifiers = isObject(ast.solutionModifiers) ? ast.solutionModifiers : {};
-  const limitOffset = isObject(modifiers.limitOffset) ? modifiers.limitOffset : {};
-  if (typeof limitOffset.limit === 'number' || typeof limitOffset.offset === 'number') {
+  if (hasAnyLimitOrOffset(ast)) {
     throw new Error('SHACL sh:select LIMIT/OFFSET modifiers are unsupported in batched compilation');
   }
+  const modifiers = isObject(ast.solutionModifiers) ? ast.solutionModifiers : {};
   if (isObject(modifiers.group)) {
     const groupItems = Array.isArray(modifiers.group.groupings) ? modifiers.group.groupings : [];
     const groupsByThis = groupItems.some((item) => {

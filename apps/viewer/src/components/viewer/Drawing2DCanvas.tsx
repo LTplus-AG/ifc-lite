@@ -723,17 +723,9 @@ export function Drawing2DCanvas({
           // Pen from the shared drawing-2d table (#12697); the dash is print mm,
           // converted to screen px so it scales with the sheet like the export.
           const pen = resolveDrawingPen(line.category, line.visibility, line.ifcType);
-          let strokeColor = line.category === 'hidden' ? '#666666' : '#000000';
-          const lineWidth = pen.widthMm;
-          const dashPattern = pen.dashMm.map((d) => mmToScreen(d));
-
-          if (line.visibility === 'hidden') {
-            strokeColor = '#888888';
-          }
-
-          ctx.strokeStyle = strokeColor;
-          ctx.lineWidth = Math.max(0.5, mmToScreen(lineWidth));
-          ctx.setLineDash(dashPattern);
+          ctx.strokeStyle = pen.color;
+          ctx.lineWidth = Math.max(0.5, mmToScreen(pen.widthMm));
+          ctx.setLineDash(pen.dashMm.map((d) => mmToScreen(d)));
 
           const screenStart = modelToScreen(start.x, start.y);
           const screenEnd = modelToScreen(end.x, end.y);
@@ -1080,18 +1072,9 @@ export function Drawing2DCanvas({
         // Set line style based on category. Ink follows the paper (#5496):
         // direct mode only, sheet mode above stays black-on-white.
         const pen = resolveDrawingPen(line.category, line.visibility, line.ifcType);
-        let strokeColor = line.category === 'hidden' ? '#666666' : paperTheme.ink;
-        const lineWidth = pen.widthMm;
-        const dashPattern = pen.dashMm;
-
-        // Hidden visibility overrides
-        if (line.visibility === 'hidden') {
-          strokeColor = '#888888';
-        }
-
-        ctx.strokeStyle = strokeColor;
-        ctx.lineWidth = lineWidth / transform.scale;
-        ctx.setLineDash(dashPattern.map((d) => d / transform.scale));
+        ctx.strokeStyle = line.category === 'hidden' || line.visibility === 'hidden' ? pen.color : paperTheme.ink;
+        ctx.lineWidth = pen.widthMm / transform.scale;
+        ctx.setLineDash(pen.dashMm.map((d) => d / transform.scale));
 
         ctx.beginPath();
         ctx.moveTo(line.line.start.x, line.line.start.y);

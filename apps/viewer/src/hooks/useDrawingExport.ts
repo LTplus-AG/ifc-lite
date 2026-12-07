@@ -294,25 +294,19 @@ export function createDrawingExport({
         continue;
       }
 
-      // Pen (width + dash, mm on paper) from the shared drawing-2d table (#12697)
+      // Pen (width + dash + colour, mm on paper) from the shared drawing-2d table (#12697)
       const pen = resolveDrawingPen(line.category, line.visibility, line.ifcType);
-      let strokeColor = line.category === 'hidden' ? '#666666' : '#000000';
-      const lineWidth = pen.widthMm;
-      const dashArray = pen.dashMm.join(' ');
 
-      // Hidden visibility overrides
-      if (line.visibility === 'hidden') {
-        strokeColor = '#888888';
-      }
-
-      // Convert line width from mm on paper to model units
-      const svgLineWidth = mmToModel(lineWidth);
-      const dashAttr = dashArray ? ` stroke-dasharray="${dashArray.split(' ').map(d => svgNum(mmToModel(parseFloat(d)), 4)).join(' ')}"` : '';
+      // Convert line width and dash from mm on paper to model units
+      const svgLineWidth = mmToModel(pen.widthMm);
+      const dashAttr = pen.dashMm.length > 0
+        ? ` stroke-dasharray="${pen.dashMm.map(d => svgNum(mmToModel(d), 4)).join(' ')}"`
+        : '';
 
       // Transform line endpoints with axis-specific flipping
       const startT = { x: flipX ? -start.x : start.x, y: flipY ? -start.y : start.y };
       const endT = { x: flipX ? -end.x : end.x, y: flipY ? -end.y : end.y };
-      svg += `    <line x1="${svgNum(startT.x, 4)}" y1="${svgNum(startT.y, 4)}" x2="${svgNum(endT.x, 4)}" y2="${svgNum(endT.y, 4)}" stroke="${strokeColor}" stroke-width="${svgNum(svgLineWidth, 4)}"${dashAttr}/>\n`;
+      svg += `    <line x1="${svgNum(startT.x, 4)}" y1="${svgNum(startT.y, 4)}" x2="${svgNum(endT.x, 4)}" y2="${svgNum(endT.y, 4)}" stroke="${pen.color}" stroke-width="${svgNum(svgLineWidth, 4)}"${dashAttr}/>\n`;
     }
     svg += '  </g>\n';
 
@@ -525,23 +519,16 @@ export function createDrawingExport({
       if (start.x < lineMinX || start.x > lineMaxX || start.y < lineMinY || start.y > lineMaxY ||
         end.x < lineMinX || end.x > lineMaxX || end.y < lineMinY || end.y > lineMaxY) continue;
 
-      // Pen from the shared drawing-2d table (#12697); dash is mm on paper
+      // Pen from the shared drawing-2d table (#12697); width and dash are mm on paper
       const pen = resolveDrawingPen(line.category, line.visibility, line.ifcType);
-      let strokeColor = line.category === 'hidden' ? '#666666' : '#000000';
-      const lineWidth = pen.widthMm;
-      const dashArray = pen.dashMm.join(' ');
-
-      if (line.visibility === 'hidden') {
-        strokeColor = '#888888';
-      }
 
       const paperStart = modelToPaper(start.x, start.y);
       const paperEnd = modelToPaper(end.x, end.y);
 
-      // lineWidth is in mm on paper
-      const svgLineWidth = lineWidth;
-      const dashAttr = dashArray ? ` stroke-dasharray="${dashArray}"` : '';
-      svg += `      <line x1="${svgNum(paperStart.x, 4)}" y1="${svgNum(paperStart.y, 4)}" x2="${svgNum(paperEnd.x, 4)}" y2="${svgNum(paperEnd.y, 4)}" stroke="${strokeColor}" stroke-width="${svgNum(svgLineWidth, 4)}"${dashAttr}/>\n`;
+      const dashAttr = pen.dashMm.length > 0
+        ? ` stroke-dasharray="${pen.dashMm.map(d => svgNum(d, 4)).join(' ')}"`
+        : '';
+      svg += `      <line x1="${svgNum(paperStart.x, 4)}" y1="${svgNum(paperStart.y, 4)}" x2="${svgNum(paperEnd.x, 4)}" y2="${svgNum(paperEnd.y, 4)}" stroke="${pen.color}" stroke-width="${svgNum(pen.widthMm, 4)}"${dashAttr}/>\n`;
     }
     svg += '    </g>\n';
 

@@ -28,6 +28,7 @@ import {
   DEFAULT_NORTH_ARROW,
   calculateViewportBounds,
   calculateOptimalScaleBarLength,
+  exportToSVG,
   type Drawing2D,
   type DrawingLine,
   type DrawingSheet,
@@ -39,14 +40,21 @@ import useDrawingExport from './useDrawingExport.js';
 const CANONICAL_DASH_MM = [2, 1];
 const WALL_CUT_MM = 0.7;
 const SLAB_CUT_MM = 0.5;
+const HIDDEN_MM = 0.18;
+const OCCLUDED_WALL_CUT_MM = 0.7 * 0.7;
 const PT_PER_MM = 72 / 25.4;
 
-function line(y: number, category: DrawingLine['category'], ifcType: string): DrawingLine {
+function line(
+  y: number,
+  category: DrawingLine['category'],
+  ifcType: string,
+  visibility: DrawingLine['visibility'] = 'visible',
+): DrawingLine {
   return {
     line: { start: { x: 0, y }, end: { x: 4, y } },
     category,
     openSurfaceCut: category === 'cut' ? true : undefined,
-    visibility: 'visible',
+    visibility,
     entityId: 1 + y,
     ifcType,
     modelIndex: 0,
@@ -63,12 +71,17 @@ function buildDrawing(): Drawing2D {
       creaseAngle: 30,
       scale: 50,
     },
-    lines: [line(0, 'cut', 'IfcWall'), line(1, 'cut', 'IfcSlab'), line(2, 'hidden', 'IfcWall')],
+    lines: [
+      line(0, 'cut', 'IfcWall'),
+      line(1, 'cut', 'IfcSlab'),
+      line(2, 'hidden', 'IfcWall'),
+      line(3, 'cut', 'IfcWall', 'hidden'),
+    ],
     cutPolygons: [],
     projectionPolygons: [],
-    bounds: { min: { x: 0, y: 0 }, max: { x: 4, y: 2 } },
+    bounds: { min: { x: 0, y: 0 }, max: { x: 4, y: 3 } },
     stats: {
-      cutLineCount: 2,
+      cutLineCount: 3,
       projectionLineCount: 0,
       hiddenLineCount: 1,
       silhouetteLineCount: 0,
@@ -105,9 +118,10 @@ function buildSheet(factor: number): DrawingSheet {
   };
 }
 
-type Mode = 'svg' | 'sheet-svg' | 'pdf';
+type Mode = 'svg' | 'sheet-svg' | 'sheet-pdf' | 'pdf';
 
 function Harness({ mode, factor, onReady }: { mode: Mode; factor: number; onReady: (fn: () => void) => void }): null {
+  const isSheet = mode === 'sheet-svg' || mode === 'sheet-pdf';
   const hook = useDrawingExport({
     drawing: buildDrawing(),
     displayOptions: {
@@ -126,21 +140,21 @@ function Harness({ mode, factor, onReady }: { mode: Mode; factor: number; onRead
     polygonArea2DResults: [],
     textAnnotations2D: [],
     cloudAnnotations2D: [],
-    sheetEnabled: mode === 'sheet-svg',
-    activeSheet: mode === 'sheet-svg' ? buildSheet(factor) : null,
+    sheetEnabled: isSheet,
+    activeSheet: isSheet ? buildSheet(factor) : null,
     dxfUnderlays: [],
     ifcDataStore: null,
     coordinateInfo: undefined,
     scanSection: { points: [] },
   });
-  onReady(mode === 'pdf' ? () => hook.handleExportPDF(factor) : hook.handleExportSVG);
+  onReady(mode === 'pdf' || mode === 'sheet-pdf' ? () => hook.handleExportPDF(factor) : hook.handleExportSVG);
   return null;
 }
 
-/** Run the real export and return the saved file as latin1 text. */
+/** Run the real export and return the saved file (or sheet-PDF SVG source) as latin1 text. */
 async function exportFile(mode: Mode, factor: number): Promise<string> {
   useViewerStore.setState({ models: new Map() });
-  const type = mode === 'pdf' ? 'application/pdf' : 'image/svg+xml';
+  const wantType = mode === 'pdf' ? 'application/pdf' : 'image/svg+xml';
   const container = document.createElement('div');
   document.body.appendChild(container);
   let root: Root | null = null;
@@ -149,7 +163,7 @@ async function exportFile(mode: Mode, factor: number): Promise<string> {
   let resolveBlob!: (b: Blob) => void;
   const saved = new Promise<Blob>((r) => { resolveBlob = r; });
   URL.createObjectURL = function (obj: Blob | MediaSource): string {
-    if (obj instanceof Blob && obj.type === type) resolveBlob(obj);
+    if (obj instanceof Blob && obj.type.startsWith(wantType)) resolveBlob(obj);
     return originalCreate.call(URL, obj);
   };
   try {
@@ -162,7 +176,8 @@ async function exportFile(mode: Mode, factor: number): Promise<string> {
       exportFn!();
       blob = await saved;
     });
-    const bytes = new Uint8Array(await (blob as unknown as Blob).arrayBuffer());
+    assert.ok(blob, `expected ${mode} export to emit a Blob`);
+    const bytes = new Uint8Array(await (blob as Blob).arrayBuffer());
     let text = '';
     for (let i = 0; i < bytes.length; i++) text += String.fromCharCode(bytes[i]);
     return text;
@@ -173,25 +188,50 @@ async function exportFile(mode: Mode, factor: number): Promise<string> {
   }
 }
 
-interface Pen { widthMm: number; dashMm: number[] }
+interface Pen { widthMm: number; dashMm: number[]; color?: string }
 
 const nums = (s: string): number[] => s.split(/[\s,]+/).filter(Boolean).map(Number);
 
-/** Pens of [wall cut, slab cut, hidden] in print mm, from an SVG's drawing-lines group. */
-function svgPens(svg: string, mode: 'svg' | 'sheet-svg', factor: number): Pen[] {
+/** Pens of [wall cut, slab cut, hidden, occluded wall cut] in print mm, from an SVG's drawing-lines group. */
+function svgPens(svg: string, mode: 'svg' | 'sheet-svg' | 'sheet-pdf', factor: number): Pen[] {
   const group = svg.slice(svg.indexOf('<g id="drawing-lines">'));
   const end = group.indexOf('</g>');
   const els = [...group.slice(0, end).matchAll(/<line [^>]*>/g)].map((m) => m[0]);
-  assert.equal(els.length, 3, 'wall cut, slab cut and hidden line are all drawn');
-  // The plain SVG is in model metres (mm * factor / 1000); the sheet SVG is already paper mm.
+  assert.equal(els.length, 4, 'wall cut, slab cut, hidden and occluded wall cut are all drawn');
+  // The plain SVG is in model metres (mm * factor / 1000); sheet SVG is already paper mm.
   const toMm = mode === 'svg' ? 1000 / factor : 1;
   return els.map((el) => ({
     widthMm: Number(/stroke-width="([^"]+)"/.exec(el)![1]) * toMm,
     dashMm: nums(/stroke-dasharray="([^"]+)"/.exec(el)?.[1] ?? '').map((d) => d * toMm),
+    color: /stroke="([^"]+)"/.exec(el)?.[1],
   }));
 }
 
-/** Pens of the same three lines from the vector PDF's content stream (pt -> mm). */
+/** Pens of [wall cut, slab cut, hidden] in print mm from headless `exportToSVG`. */
+function headlessSvgPens(drawing: Drawing2D, factor: number): Pen[] {
+  const svg = exportToSVG(drawing, {
+    scale: { name: `1:${factor}`, factor, useCase: 'test' },
+    showHiddenLines: true,
+  });
+  const els = [...svg.matchAll(/<line [\s\S]*?\/>/g)].map((m) => m[0]);
+  const byId = new Map<number, Pen>();
+  for (const el of els) {
+    const id = Number(/data-entity-id="(\d+)"/.exec(el)?.[1]);
+    byId.set(id, {
+      widthMm: Number(/stroke-width="([^"]+)"/.exec(el)![1]),
+      dashMm: nums(/stroke-dasharray="([^"]+)"/.exec(el)?.[1] ?? ''),
+      color: /stroke="([^"]+)"/.exec(el)?.[1],
+    });
+  }
+  // Headless export routes `visibility: 'hidden'` lines (entity #4) to `hidden-lines` via `styleCategoryOf` (#12636).
+  return [1, 2, 4].map((id) => {
+    const pen = byId.get(id);
+    assert.ok(pen, `headless SVG contains entity #${id}`);
+    return pen;
+  });
+}
+
+/** Pens of the same four lines from the vector PDF's content stream (pt -> mm). */
 function pdfPens(pdf: string): Pen[] {
   const pens: Pen[] = [];
   let width = NaN;
@@ -210,29 +250,45 @@ const close = (a: number, b: number): boolean => Math.abs(a - b) < 1e-3;
 
 describe('one pen table across the drawing writers (#12697)', () => {
   for (const factor of [50, 100]) {
-    it(`1:${factor}: plain SVG, sheet SVG and PDF agree on hidden dash and per-type cut weight`, async () => {
+    it(`1:${factor}: plain SVG, sheet SVG, sheet PDF, vector PDF and headless SVG agree on hidden dash and per-type weights`, async () => {
       const plain = svgPens(await exportFile('svg', factor), 'svg', factor);
       const sheet = svgPens(await exportFile('sheet-svg', factor), 'sheet-svg', factor);
+      const sheetPdf = svgPens(await exportFile('sheet-pdf', factor), 'sheet-pdf', factor);
       const pdf = pdfPens(await exportFile('pdf', factor));
-      assert.equal(pdf.length, 3, `the PDF strokes the three lines: ${JSON.stringify(pdf)}`);
+      const headless = headlessSvgPens(buildDrawing(), factor);
+      assert.equal(pdf.length, 4, `the PDF strokes all four lines: ${JSON.stringify(pdf)}`);
 
-      for (const [name, pens] of [['plain SVG', plain], ['sheet SVG', sheet], ['PDF', pdf]] as const) {
+      for (const [name, pens] of [
+        ['plain SVG', plain],
+        ['sheet SVG', sheet],
+        ['sheet PDF', sheetPdf],
+        ['vector PDF', pdf],
+        ['headless SVG', headless],
+      ] as const) {
         const hiddenDash = pens[2].dashMm;
         assert.ok(
           hiddenDash.length === 2 && close(hiddenDash[0], CANONICAL_DASH_MM[0]) && close(hiddenDash[1], CANONICAL_DASH_MM[1]),
           `${name} hidden dash is ${JSON.stringify(hiddenDash)} mm, want ${JSON.stringify(CANONICAL_DASH_MM)}`,
         );
         assert.deepEqual(pens[0].dashMm, [], `${name}: a cut line is solid`);
-        // IfcWall outweighs IfcSlab by TYPE_LINE_WEIGHTS (0.7 vs 0.5) in every writer.
+        assert.ok(close(pens[0].widthMm, WALL_CUT_MM), `${name} wall cut ${pens[0].widthMm} mm, want ${WALL_CUT_MM}`);
+        assert.ok(close(pens[1].widthMm, SLAB_CUT_MM), `${name} slab cut ${pens[1].widthMm} mm, want ${SLAB_CUT_MM}`);
+        assert.ok(close(pens[2].widthMm, HIDDEN_MM), `${name} hidden ${pens[2].widthMm} mm, want ${HIDDEN_MM}`);
+      }
+
+      // Viewer writers share the occluded-line rule (70% of type weight, dashed, #888888).
+      for (const [name, pens] of [['plain SVG', plain], ['sheet SVG', sheet], ['sheet PDF', sheetPdf], ['vector PDF', pdf]] as const) {
+        assert.ok(close(pens[3].widthMm, OCCLUDED_WALL_CUT_MM), `${name} occluded wall cut ${pens[3].widthMm} mm`);
         assert.ok(
-          close(pens[0].widthMm / pens[1].widthMm, WALL_CUT_MM / SLAB_CUT_MM),
-          `${name} wall:slab cut weight is ${pens[0].widthMm / pens[1].widthMm}, want ${WALL_CUT_MM / SLAB_CUT_MM}`,
+          pens[3].dashMm.length === 2 && close(pens[3].dashMm[0], CANONICAL_DASH_MM[0]) && close(pens[3].dashMm[1], CANONICAL_DASH_MM[1]),
+          `${name} occluded dash is ${JSON.stringify(pens[3].dashMm)} mm`,
         );
       }
-      // Absolute weight, in the writers that print widths 1:1 (the sheet SVG's
-      // own width scaling is #12696's to fix, so it is held to the ratio above).
-      assert.ok(close(plain[0].widthMm, WALL_CUT_MM), `plain SVG wall cut ${plain[0].widthMm} mm`);
-      assert.ok(close(pdf[0].widthMm, WALL_CUT_MM), `PDF wall cut ${pdf[0].widthMm} mm`);
+      for (const [name, pens] of [['plain SVG', plain], ['sheet SVG', sheet], ['sheet PDF', sheetPdf]] as const) {
+        assert.equal(pens[0].color, '#000000', `${name} cut colour`);
+        assert.equal(pens[2].color, '#666666', `${name} hidden category colour`);
+        assert.equal(pens[3].color, '#888888', `${name} occluded colour`);
+      }
     });
   }
 });

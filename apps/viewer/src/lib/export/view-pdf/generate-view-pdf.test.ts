@@ -500,7 +500,8 @@ describe('generateViewPdf (#2042)', () => {
       },
       deps,
     );
-    const heavy = record.strokes.filter((s) => Math.abs(s.width - 0.5) < CLOSE);
+    // boxMesh() has ifcType 'IfcWall', whose ISO cut pen in TYPE_LINE_WEIGHTS is 0.7 mm (#12697).
+    const heavy = record.strokes.filter((s) => Math.abs(s.width - 0.7) < CLOSE);
     assert.ok(heavy.length > 0, 'the section rim must print at the cut line weight');
 
     // Weight alone is NOT the rim's signature: the generator's own cut

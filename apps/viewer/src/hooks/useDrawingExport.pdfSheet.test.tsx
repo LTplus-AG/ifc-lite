@@ -841,7 +841,9 @@ describe('sheet CAD reference lineweights (#6615)', () => {
 
 describe('Drawing Sheet line weights are print millimetres (#12696)', () => {
   type Cat = 'projection' | 'hidden' | 'annotation';
-  const NOMINAL_MM: Record<Cat, number> = { projection: 0.25, hidden: 0.18, annotation: 0.13 };
+  // IfcSpace carries a 0.09 mm projection pen in TYPE_LINE_WEIGHTS (#12697);
+  // hidden and annotation keep their ISO category pens (0.18 mm and 0.13 mm).
+  const NOMINAL_MM: Record<Cat, number> = { projection: 0.09, hidden: 0.18, annotation: 0.13 };
 
   function drawingWithEveryCategory(): Drawing2D {
     const drawing = buildDrawing();

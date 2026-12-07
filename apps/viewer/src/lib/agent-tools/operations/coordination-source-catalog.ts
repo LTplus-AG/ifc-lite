@@ -2,12 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { coordinationSources } from '@/services/coordination-hosts';
+import { ensureBuiltInSourceProviders } from '@/services/sources/source-host-context';
 import { loadResolvedSourcePrefs } from '@/lib/sources/preferences';
 import { coordination, idSchema } from './coordination-common';
 import { emptySchema } from './contract';
 import { internal, invalidInput, stale, unavailable } from './refusals';
 async function providerOwner(providerId: string) {
-  const host = coordinationSources(), provider = host.get(providerId); if (!provider) throw invalidInput('unknown-target', 'Unknown source provider.');
+  const host = coordinationSources(); await ensureBuiltInSourceProviders(host); const provider = host.get(providerId); if (!provider) throw invalidInput('unknown-target', 'Unknown source provider.');
   const identity = provider.auth ? await provider.auth.getIdentity(host.createContext(provider.manifest, loadResolvedSourcePrefs(provider.manifest))) : null;
   if (provider.auth && !identity) throw unavailable('Sign in through the native source provider first.'); return identity?.id ?? null;
 }
@@ -38,7 +39,7 @@ export const coordinationSourceCatalogOperations = [
     return c.commit(() => { const items = removeFavourite(i.provider, i.key); if (items.some(item => favouriteKey(item) === i.key)) throw internal('Native bookmark removal was not persisted.'); return { removed: true, items: visibleFavourites(items, owner) }; });
   }),
   coordination('sources.refreshRevisions', 'Perform one native source revision-change pass for loaded tagged models; no recurring watcher is created. Reports provider failures and unsupported change-detection coverage.', ['network', 'configuration'], emptySchema, async (_, c) => {
-    const [{ watchSourceRevisions }, { useViewerStore }] = await Promise.all([import('@/lib/sources/revisionWatch'), import('@/store')]); const host = coordinationSources(), tags = useViewerStore.getState().sourceTags;
+    const [{ watchSourceRevisions }, { useViewerStore }] = await Promise.all([import('@/lib/sources/revisionWatch'), import('@/store')]); const host = coordinationSources(); await ensureBuiltInSourceProviders(host); const tags = useViewerStore.getState().sourceTags;
     const failures: Array<{ provider: string; project_id: string }> = [];
     const unsupported = [...tags].filter(([, tag]) => { const provider = host.get(tag.provider); return !provider?.watchRevisions || !provider.manifest.capabilities.changeDetection; }).map(([id]) => id);
     const updates = await watchSourceRevisions(host, tags, c.signal, (provider, projectId) => failures.push({ provider, project_id: projectId })); c.checkpoint?.();

@@ -4,7 +4,7 @@
 import { CloudUpload } from 'lucide-react';
 import { IconButton } from '@/components/ui/icon-button';
 import { useViewerStore } from '@/store';
-import { useOptionalSourceHost } from '@/services/sources/SourceHostProvider';
+import { useOptionalSourceHost } from '@/services/sources/source-host-context';
 import { useShallow } from 'zustand/react/shallow';
 import { canWriteBackModel } from '@/services/sources/model-writeback-binding';
 import { openSourceWriteBack } from '@/services/sources/source-writeback-command';

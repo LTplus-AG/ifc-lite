@@ -19,7 +19,7 @@ import { useEntityListMultiSelect } from '@/hooks/useEntityListMultiSelect';
 import { Rule, activeGroupRules, type FilterRule } from '@ifc-lite/rules';
 import { toast } from '@/components/ui/toast';
 import { EmptyState } from '@/components/ui/empty-state';
-import { useSourceHost } from '@/services/sources/SourceHostProvider';
+import { ensureBuiltInSourceProviders, useSourceHost } from '@/services/sources/source-host-context';
 import { syncSourceModel } from '@/lib/sources/syncSourceModel';
 
 import { HIERARCHY_ROW_HEIGHT, type TreeNode } from './hierarchy/types';
@@ -248,6 +248,7 @@ export function HierarchyPanel() {
 
     setSyncingSourceModelIds((previous) => new Set(previous).add(modelId));
     try {
+      await ensureBuiltInSourceProviders(sourceHost);
       const { latestFile } = await syncSourceModel({
         modelId,
         tag,

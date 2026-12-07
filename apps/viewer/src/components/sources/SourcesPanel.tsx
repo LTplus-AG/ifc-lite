@@ -4,7 +4,7 @@
 
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import type { ConnectionTestResult } from '@ifc-lite/plugin-api';
-import { useSourceHost } from '@/services/sources/SourceHostProvider';
+import { ensureBuiltInSourceProviders, useSourceHost, useSourceHostVersion } from '@/services/sources/source-host-context';
 import { RegistrationFailureMessage } from './SourceRegistrationFailureMessage';
 import { SourceWriteBackModels } from './SourceWriteBackAction';
 import { SourceSettingsDialog } from './SourceSettingsDialog';
@@ -93,10 +93,11 @@ export function SourcesPanel({ onClose }: SourcesPanelProps) {
   const { t } = useTranslation();
   const registryEnabled = useRegistryEnabled();
   const sourceHost = useSourceHost();
-  const providers = useMemo(() => sourceHost.list(), [sourceHost]);
+  const sourceHostVersion = useSourceHostVersion();
+  const providers = useMemo(() => { void sourceHostVersion; return sourceHost.list(); }, [sourceHost, sourceHostVersion]);
   const registrationFailures = useMemo(
-    () => sourceHost.getRegistrationFailures(),
-    [sourceHost],
+    () => { void sourceHostVersion; return sourceHost.getRegistrationFailures(); },
+    [sourceHost, sourceHostVersion],
   );
   const pins = useSourceProviderPins();
   const pinnedIds = useRef(pins.ids);
@@ -162,11 +163,20 @@ export function SourcesPanel({ onClose }: SourcesPanelProps) {
   // Background change detection for loaded source models, one pass per panel
   // mount, gated per provider on `capabilities.changeDetection`.
   useEffect(() => {
-    const tags = useViewerStore.getState().sourceTags;
-    if (tags.size === 0) return;
-    if (!claimRevisionWatchSlot()) return;
     const controller = new AbortController();
-    void watchSourceRevisions(sourceHost, tags, controller.signal)
+    const hydrate = ensureBuiltInSourceProviders(sourceHost);
+    const tags = useViewerStore.getState().sourceTags;
+    if (tags.size === 0 || !claimRevisionWatchSlot()) {
+      void hydrate.catch((error: unknown) => {
+        console.warn('[sources] Failed to load built-in cloud providers:', error);
+      });
+      return () => { controller.abort(); };
+    }
+    void hydrate
+      .then(() => {
+        if (controller.signal.aborted) return [];
+        return watchSourceRevisions(sourceHost, tags, controller.signal);
+      })
       .then((updates) => {
         if (controller.signal.aborted || updates.length === 0) return;
         // `notifyRevisionSync` reads the locale live (`getLocale()`) rather

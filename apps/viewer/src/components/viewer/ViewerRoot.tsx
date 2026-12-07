@@ -7,7 +7,7 @@ import { lazyChunk } from '@/lib/lazy-chunk';
 import { HostingAnalytics } from '@/components/HostingAnalytics';
 import { DeferredRuntimeProviders } from '@/sdk/DeferredRuntimeProviders';
 import { SourceWriteBackHost } from '@/components/sources/SourceWriteBackHost';
-import { SourceHostProvider } from '@/services/sources/SourceHostProvider';
+import { DeferredSourceHostProvider } from '@/services/sources/DeferredSourceHostProvider';
 import type { FileSourceProviderFactory } from '@/services/sources/source-host';
 import { StaleDeploymentNotice } from '@/components/StaleDeploymentNotice';
 import { LensRuntimeHost } from './LensRuntimeHost';
@@ -27,7 +27,7 @@ export function ViewerRoot({ sourceProviders, launchOverlay }: { sourceProviders
   return <>
     {import.meta.env.VITE_MODEL_REPORTS_ENABLED === 'true' && <Suspense fallback={null}><ErrorReportHost /></Suspense>}
     <DeferredRuntimeProviders>
-      <SourceHostProvider additionalProviders={sourceProviders}>
+      <DeferredSourceHostProvider additionalProviders={sourceProviders}>
         {launchOverlay}
         <LensRuntimeHost />
         <SourceWriteBackHost />
@@ -35,7 +35,7 @@ export function ViewerRoot({ sourceProviders, launchOverlay }: { sourceProviders
         <ViewerLayout />
         <StaleDeploymentNotice />
         <HostingAnalytics />
-      </SourceHostProvider>
+      </DeferredSourceHostProvider>
     </DeferredRuntimeProviders>
   </>;
 }

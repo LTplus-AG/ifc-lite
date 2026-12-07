@@ -40,6 +40,7 @@ import { isPanelAvailable } from './availability';
 import { TOUR_ANCHORS, tourAnchor } from '@/lib/tours/anchors';
 import { loadIdsStudioRuntime } from '@/lib/ids-studio/runtime-loader';
 import { ensureViewerRuntime } from '@/sdk/extension-host-context';
+import { ensureBuiltInSourceProviders } from '@/services/sources/source-host-context';
 import { ensureMutationAuthoringRuntime } from '@/store/slices/mutationSlice.entry';
 import { useViewerStore } from '@/store';
 // Lazy: the Layers panel pulls in @ifc-lite/merge (engine + blake3); a
@@ -49,9 +50,10 @@ const LayersPanel = lazyChunk(() =>
 );
 // Lazy: the Sources panel (cloud-source browser + provider plumbing) is only
 // needed once a user opens it — keep it out of the first-paint bundle.
-const SourcesPanel = lazyChunk(() =>
-  import('@/components/sources/SourcesPanel').then((m) => ({ default: m.SourcesPanel })),
-);
+const SourcesPanel = lazyChunk(() => Promise.all([
+  import('@/components/sources/SourcesPanel'),
+  ensureBuiltInSourceProviders(),
+]).then(([m]) => ({ default: m.SourcesPanel })));
 
 // Lazy: the Point Clouds panel carries scan-to-BIM detection, review and creation (#6894);
 // it stays out of the first-paint bundle until first opened.

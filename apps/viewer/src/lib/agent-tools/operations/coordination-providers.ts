@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { coordinationExtensions, coordinationSources } from '@/services/coordination-hosts';
+import { ensureBuiltInSourceProviders } from '@/services/sources/source-host-context';
 import { loadResolvedSourcePrefs, isPrefsConfigured } from '@/lib/sources/preferences';
 import { useViewerStore } from '@/store';
 import { emptySchema } from './contract';
@@ -9,14 +10,14 @@ import { coordination, textSchema } from './coordination-common';
 import { invalidInput, unavailable } from './refusals';
 interface Browse { provider: string; kind: 'projects' | 'containers' | 'files'; project_id: string; container_id: string; query: string; cursor: string }
 export const coordinationProviderOperations = [
-  coordination('sources.read', 'Inspect registered native file providers, capability declarations, credential readiness and loaded-model provenance without returning stored credentials.', ['read'], emptySchema, () => {
-    const host = coordinationSources(); return { providers: host.list().map(provider => ({ manifest: provider.manifest, configured: isPrefsConfigured(provider.manifest, loadResolvedSourcePrefs(provider.manifest)) })), failures: host.getRegistrationFailures(), source_tags: [...useViewerStore.getState().sourceTags] };
+  coordination('sources.read', 'Inspect registered native file providers, capability declarations, credential readiness and loaded-model provenance without returning stored credentials.', ['read'], emptySchema, async () => {
+    const host = coordinationSources(); await ensureBuiltInSourceProviders(host); return { providers: host.list().map(provider => ({ manifest: provider.manifest, configured: isPrefsConfigured(provider.manifest, loadResolvedSourcePrefs(provider.manifest)) })), failures: host.getRegistrationFailures(), source_tags: [...useViewerStore.getState().sourceTags] };
   }),
   coordination<Browse>('sources.browse', 'Browse one bounded catalog page through an already configured native provider and its declared network sandbox. Interactive OAuth must first be completed through the provider sign-in control.', ['read', 'network'], {
     type: 'object', properties: { provider: { type: 'string', minLength: 1, maxLength: 200 }, kind: { type: 'string', enum: ['projects', 'containers', 'files'] },
       project_id: { type: 'string', maxLength: 1000 }, container_id: { type: 'string', maxLength: 1000 }, query: { type: 'string', maxLength: 1000 }, cursor: { type: 'string', maxLength: 10000 } }, required: ['provider', 'kind', 'project_id', 'container_id', 'query', 'cursor'], additionalProperties: false,
   }, async (i: Browse, c) => {
-    const host = coordinationSources(), provider = host.get(i.provider); if (!provider) throw invalidInput('unknown-target', 'Unknown source provider.');
+    const host = coordinationSources(); await ensureBuiltInSourceProviders(host); const provider = host.get(i.provider); if (!provider) throw invalidInput('unknown-target', 'Unknown source provider.');
     const prefs = loadResolvedSourcePrefs(provider.manifest); if (!isPrefsConfigured(provider.manifest, prefs)) throw unavailable('Configure required provider credentials in Sources settings first.');
     const context = host.createContext(provider.manifest, prefs); c.checkpoint?.();
     if (provider.auth && !await provider.auth.getIdentity(context)) throw unavailable('Sign in through the native source provider before browsing.');

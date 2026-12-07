@@ -32,7 +32,7 @@ export const STANDARD_CASE_BASE: Record<string, string> = {
 const SPATIAL_CLASSES: Record<string, number> = { IfcSite: 14, IfcBuilding: 12, IfcBuildingStorey: 10, IfcSpace: 11 };
 const MAX_IFC_TIMESTAMP = 2147483647;
 
-/** Concrete IFC4 IfcSpatialStructureElement and non-feature IfcElement subclasses safe for tessellated geometry. */
+/** Concrete IFC4 (ADD2 TC1) IfcSpatialStructureElement and non-feature IfcElement subclasses (all subtype attrs past GlobalId are OPTIONAL in IFC4). */
 export function getIfc4ClassTable(): Map<string, Ifc4ClassInfo> {
   if (ifc4ClassCache) return ifc4ClassCache;
   const entities = getEntitiesIfc4Express();
@@ -221,8 +221,42 @@ export function resolveWorldMatrix(path: string | undefined, composed: Map<strin
   return acc;
 }
 
+function detSign3(r0: Vec4, r1: Vec4, r2: Vec4): number {
+  const n0 = Math.hypot(r0[0], r0[1], r0[2]) || 1, n1 = Math.hypot(r1[0], r1[1], r1[2]) || 1, n2 = Math.hypot(r2[0], r2[1], r2[2]) || 1;
+  return (r0[0] / n0) * ((r1[1] / n1) * (r2[2] / n2) - (r1[2] / n1) * (r2[1] / n2))
+    - (r0[1] / n0) * ((r1[0] / n1) * (r2[2] / n2) - (r1[2] / n1) * (r2[0] / n2))
+    + (r0[2] / n0) * ((r1[0] / n1) * (r2[1] / n2) - (r1[1] / n1) * (r2[0] / n2));
+}
+
+/** True when `mat` is absent or a proper rigid transform (unit orthonormal axes, det > 0). */
+export function isRigidProperMatrix(mat: Mat4 | undefined): boolean {
+  if (!mat) return true;
+  const [r0, r1, r2] = mat;
+  if (Math.abs(Math.hypot(r0[0], r0[1], r0[2]) - 1) >= 1e-6 || Math.abs(Math.hypot(r1[0], r1[1], r1[2]) - 1) >= 1e-6 || Math.abs(Math.hypot(r2[0], r2[1], r2[2]) - 1) >= 1e-6) return false;
+  const dot = (a: Vec4, b: Vec4): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  return Math.abs(dot(r0, r1)) < 1e-6 && Math.abs(dot(r0, r2)) < 1e-6 && Math.abs(dot(r1, r2)) < 1e-6 && detSign3(r0, r1, r2) > 0;
+}
+
+/** Apply the 3x3 linear part of row-major `mat` (`p * L`), flipping winding when `det < 0`. */
+export function applyLinearMat4(mesh: ExactTriangleMesh, mat: Mat4): ExactTriangleMesh | null {
+  const [r0, r1, r2] = mat;
+  const points: number[][] = [];
+  for (let i = 0; i < mesh.points.length; i++) {
+    const [x, y, z] = mesh.points[i];
+    const nx = x * r0[0] + y * r1[0] + z * r2[0], ny = x * r0[1] + y * r1[1] + z * r2[1], nz = x * r0[2] + y * r1[2] + z * r2[2];
+    if (!Number.isFinite(nx) || !Number.isFinite(ny) || !Number.isFinite(nz)) return null;
+    points.push([nx, ny, nz]);
+  }
+  if (detSign3(r0, r1, r2) >= 0) return { points, faceVertexIndices: mesh.faceVertexIndices };
+  const faceVertexIndices = mesh.faceVertexIndices.slice();
+  for (let t = 0; t < faceVertexIndices.length; t += 3) {
+    const tmp = faceVertexIndices[t + 1]; faceVertexIndices[t + 1] = faceVertexIndices[t + 2]; faceVertexIndices[t + 2] = tmp;
+  }
+  return { points, faceVertexIndices };
+}
+
 /** Emit an `IfcLocalPlacement` from a composed 4x4 row-major world matrix (overflow-safe & reusing `originAxis`). */
-export function emitLocalPlacement(mat: Mat4 | undefined, originPt: number, originAxis: number, emit: (body: string) => number): number {
+export function emitLocalPlacement(mat: Mat4 | undefined, originPt: number, originAxis: number, emit: (body: string) => number, translationOnly = false): number {
   let axisId = originAxis;
   if (mat) {
     const tx = mat[3][0], ty = mat[3][1], tz = mat[3][2];
@@ -230,14 +264,13 @@ export function emitLocalPlacement(mat: Mat4 | undefined, originPt: number, orig
     const zx = mat[2][0], zy = mat[2][1], zz = mat[2][2];
     if ([tx, ty, tz, xx, xy, xz, zx, zy, zz].every(Number.isFinite)) {
       const atOrigin = tx === 0 && ty === 0 && tz === 0;
-      const zLen = Math.hypot(zx, zy, zz);
-      const xLen = Math.hypot(xx, xy, xz);
+      const zLen = Math.hypot(zx, zy, zz), xLen = Math.hypot(xx, xy, xz);
       const nzx = zLen > 1e-9 ? zx / zLen : 0, nzy = zLen > 1e-9 ? zy / zLen : 0, nzz = zLen > 1e-9 ? zz / zLen : 0;
       const nxx = xLen > 1e-9 ? xx / xLen : 0, nxy = xLen > 1e-9 ? xy / xLen : 0, nxz = xLen > 1e-9 ? xz / xLen : 0;
       const crossMag = Math.hypot(nzy * nxz - nzz * nxy, nzz * nxx - nzx * nxz, nzx * nxy - nzy * nxx);
       const isIdentityAxes = Math.abs(nzx) < 1e-12 && Math.abs(nzy) < 1e-12 && Math.abs(nzz - 1) < 1e-12
         && Math.abs(nxx - 1) < 1e-12 && Math.abs(nxy) < 1e-12 && Math.abs(nxz) < 1e-12;
-      if (zLen > 1e-9 && xLen > 1e-9 && crossMag > 1e-6 && !isIdentityAxes) {
+      if (!translationOnly && zLen > 1e-9 && xLen > 1e-9 && crossMag > 1e-6 && !isIdentityAxes) {
         const locId = atOrigin ? originPt : emit(`IFCCARTESIANPOINT((${formatStepReal(tx)},${formatStepReal(ty)},${formatStepReal(tz)}));`);
         const zDir = emit(`IFCDIRECTION((${formatStepReal(nzx)},${formatStepReal(nzy)},${formatStepReal(nzz)}));`);
         const xDir = emit(`IFCDIRECTION((${formatStepReal(nxx)},${formatStepReal(nxy)},${formatStepReal(nxz)}));`);

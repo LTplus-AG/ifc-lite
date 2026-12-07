@@ -721,7 +721,10 @@ describe.skipIf(!ifcopenshellAvailable())('native IFCX -> IFC4 STEP export confo
       imports: [], schemas: {},
       data: [
         { path: 's1', children: { s2: 's2' }, attributes: { 'bsi::ifc::class': { code: 'IfcSite', uri: 'u' }, 'bsi::ifc::prop::Name': 'Site' } },
-        { path: 's2', children: { s1: 's1', sp: 'sp', v: 'v', w: 'w' }, attributes: { 'bsi::ifc::class': { code: 'IfcBuilding', uri: 'u' }, 'bsi::ifc::prop::Name': 'Bldg' } },
+        { path: 's2', children: { s1: 's1', sp: 'sp', v: 'v', w: 'w', bar: 'bar' }, attributes: { 'bsi::ifc::class': { code: 'IfcBuilding', uri: 'u' }, 'bsi::ifc::prop::Name': 'Bldg' } },
+        { path: 'bar', attributes: { 'bsi::ifc::class': { code: 'IfcReinforcingBar', uri: 'u' }, 'usd::xformop': { transform: [[2, 0, 0, 0], [0, 2, 0, 0], [0, 0, 2, 0], [1, 2, 3, 1]] }, 'usd::usdgeom::mesh': { points: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], faceVertexIndices: [0, 1, 2] } } },
+        { path: 'proto', attributes: { 'usd::usdgeom::mesh': { points: [[0, 0, 0], [1, 0, 0], [0, 0, 1]], faceVertexIndices: [0, 1, 2] } } },
+        { path: 'inst', inherits: { m: 'proto' }, attributes: { 'usd::xformop': { transform: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [5, 0, 0, 1]] } } },
         { path: 'sp', attributes: { 'bsi::ifc::class': { code: 'IfcSpace', uri: 'u' }, 'bsi::ifc::material': { code: 'Air', uri: 'u' } } },
         { path: 'v', attributes: { 'bsi::ifc::class': { code: 'IfcVirtualElement', uri: 'u' }, 'bsi::ifc::material': { code: 'Void', uri: 'u' } } },
         {

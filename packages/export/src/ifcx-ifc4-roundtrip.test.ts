@@ -38,7 +38,7 @@ function makeNativeIfcx(): IfcxFile & { customMeta: string } {
       // Real IfcSite whose path equals the old orphan-mesh sentinel + spatial/virtual material guard
       { path: '__ifclite_orphan_meshes__', children: { space: 'space-1', virt: 'virt-1', wall: 'wall-1', open: 'open-1', quad: 'quad-node' }, attributes: { [ATTR.CLASS]: { code: 'IfcSite', uri: 'u' }, 'bsi::ifc::prop::Name': 'MySite' } },
       { path: 'space-1', attributes: { [ATTR.CLASS]: { code: 'IfcSpace', uri: 'u' }, 'bsi::ifc::prop::Name': 'Room', [ATTR.MATERIAL]: { code: 'Air', uri: 'u' } } },
-      { path: 'virt-1', attributes: { [ATTR.CLASS]: { code: 'IfcVirtualElement', uri: 'u' }, 'bsi::ifc::prop::Name': 'Virt', [ATTR.MATERIAL]: { code: 'Ghost', uri: 'u' } } },
+      { path: 'virt-1', attributes: { [ATTR.CLASS]: { code: 'IfcVirtualElement', uri: 'u' }, 'bsi::ifc::prop::Name': 'Virt', [ATTR.MATERIAL]: { code: 'Ghost', uri: 'u' }, [ATTR.TRANSFORM]: { transform: [[1e160, 0, 0, 0], [0, 1e160, 0, 0], [0, 0, 1e160, 0], [0, 0, 0, 1]] } } },
       {
         path: 'wall-1', inherits: { style: 'style-proto' }, children: { shiftedMesh: 'shifted-child' }, extraField: 'kept-node-field',
         attributes: {
@@ -47,12 +47,15 @@ function makeNativeIfcx(): IfcxFile & { customMeta: string } {
           [`bsi::ifc::v5a::Pset_WallCommon::${longProp}A`]: 42, [`bsi::ifc::v5a::Pset_WallCommon::${longProp}B`]: 99,
           'bsi::ifc::prop::BadIntFloat': { type: 'IfcInteger', value: 3.14 }, 'bsi::ifc::prop::BadIntHuge': { type: 'IfcInteger', value: 1e25 },
           [ATTR.MATERIAL]: { code: 'Concrete', uri: 'u' },
-          [ATTR.TRANSFORM]: { transform: [[1e160, 0, 0, 0], [0, 1e160, 0, 0], [0, 0, 1e160, 0], [10.5, -2.25, 0, 1]] },
+          [ATTR.TRANSFORM]: { transform: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [10.5, -2.25, 0, 1]] },
           [ATTR.MESH]: { points: [[9, 9, 9], [10, 9, 9], [9, 10, 9]], faceVertexIndices: [0, 1, 2] }, 'acme::custom::note': 'layer-1',
         },
       } as IfcxFile['data'][number],
       { path: 'wall-1', attributes: { [ATTR.MESH]: TRI, 'acme::custom::note': null } },
       { path: 'shifted-child', attributes: { [ATTR.TRANSFORM]: { transform: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [10, 0, 0, 1]] }, [ATTR.MESH]: { points: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], faceVertexIndices: [0, 1, 2] } } },
+      { path: 'scaled-wall', attributes: { [ATTR.CLASS]: { code: 'IfcWall', uri: 'u' }, [ATTR.TRANSFORM]: { transform: [[2, 0, 0, 0], [0, 2, 0, 0], [0, 0, 2, 0], [1, 2, 3, 1]] }, [ATTR.MESH]: { points: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], faceVertexIndices: [0, 1, 2] } } },
+      { path: 'inst-proto', attributes: { [ATTR.MESH]: { points: [[0, 0, 0], [1, 0, 0], [0, 0, 1]], faceVertexIndices: [0, 1, 2] } } },
+      { path: 'inst-shifted', inherits: { m: 'inst-proto' }, attributes: { [ATTR.TRANSFORM]: { transform: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [7, 0, 0, 1]] } } },
       { path: 'open-1', attributes: { [ATTR.CLASS]: { code: 'IfcOpeningElement', uri: 'u' }, [ATTR.MESH]: { $stepMeshRef: 999 } } },
       { path: 'quad-node', attributes: { [ATTR.CLASS]: { code: 'IfcBridgePart', uri: 'u' }, [ATTR.MESH]: { points: [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], faceVertexIndices: [0, 1, 2, 3], faceVertexCounts: [4] } } },
     ],
@@ -71,10 +74,11 @@ describe('Native IFCX -> IFC4 -> IFCX lossless round-trip', () => {
     expect(text).toContain('IFCPROJECT('); expect(text).toContain('IFCWALL(');
     expect(text).toContain('IFCMAPCONVERSION('); expect(text).toContain('IFCSTYLEDITEM(');
     expect(text).toContain("'Pset_WallCommon'");
-    // Both >255-char properties survive with disambiguated labels; translated mesh child keeps its own proxy + composed world transform
+    // Both >255-char properties survive; translated child, 2x-scaled wall, and classless inherited instance emit exact composed STEP geometry
     expect(text).toContain('IFCINTEGER(42)'); expect(text).toContain('IFCINTEGER(99)');
-    expect(text).toContain("'shifted-child'");
-    expect(text).toContain('IFCCARTESIANPOINT((10.5,-2.25,0.))'); expect(text).toContain('IFCCARTESIANPOINT((1.E+161,-2.25,0.))');
+    expect(text).toContain("'shifted-child'"); expect(text).toContain('IFCCARTESIANPOINT((10.5,-2.25,0.))'); expect(text).toContain('IFCCARTESIANPOINT((20.5,-2.25,0.))');
+    expect(text).toContain('IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(2.,0.,0.),(0.,2.,0.)))'); expect(text).toContain('IFCCARTESIANPOINT((1.,2.,3.))');
+    expect(text).toContain("'inst-shifted'"); expect(text).toContain('IFCCARTESIANPOINT((7.,0.,0.))'); expect(text).not.toContain("'inst-proto'");
     expect(text).toContain("IFCMATERIAL('Concrete',$,$);");
     expect(text).not.toContain("IFCMATERIAL('Air'"); expect(text).not.toContain("IFCMATERIAL('Ghost'");
     expect(text).not.toContain('IFCINTEGER(3.14)'); expect(text).not.toContain('IFCINTEGER(1e+25)');
@@ -87,7 +91,7 @@ describe('Native IFCX -> IFC4 -> IFCX lossless round-trip', () => {
     const restored = new Ifc5Exporter(store).export({ preserveStep: true });
     const after = JSON.parse(restored.content) as IfcxFile & { customMeta?: string };
     expect(after).toEqual(doc);
-    expect(restored.stats.meshCount).toBe(2);
+    expect(restored.stats.meshCount).toBe(3);
     expect(composeIfcx(after).get('open-1')?.attributes.get(ATTR.MESH)).toEqual({ $stepMeshRef: 999 });
     // Filtering flags (includeGeometry: false, includeProperties: false) are never bypassed by restoration
     const noGeom = new Ifc5Exporter(store).export({ preserveStep: true, includeGeometry: false });

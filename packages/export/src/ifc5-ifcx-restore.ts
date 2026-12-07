@@ -32,14 +32,10 @@ const isWs = (c: number): boolean => c === 0x20 || c === 0x09 || c === 0x0a || c
 const isDigit = (c: number): boolean => c >= 0x30 && c <= 0x39;
 const isNumChar = (c: number): boolean => isDigit(c) || c === 0x2b || c === 0x2d || c === 0x2e || c === 0x45 || c === 0x65;
 const skipWs = (s: string, i: number): number => { while (i < s.length && isWs(s.charCodeAt(i))) i++; return i; };
-const expectCh = (s: string, i: number, code: number, msg: string): number => {
-  if (s.charCodeAt(i) !== code) throw new Error(msg);
-  return skipWs(s, i + 1);
-};
+const expectCh = (s: string, i: number, code: number, msg: string): number => { if (s.charCodeAt(i) !== code) throw new Error(msg); return skipWs(s, i + 1); };
 
 function parsePosInt(s: string, i: number, label: string): { value: number; next: number } {
-  const start = skipWs(s, i);
-  let end = start;
+  const start = skipWs(s, i); let end = start;
   while (end < s.length && isDigit(s.charCodeAt(end))) end++;
   const value = end > start ? Number(s.slice(start, end)) : NaN;
   if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`Invalid positive integer in ${label}.`);
@@ -67,37 +63,24 @@ function parsePointList3D(rawLine: string): number[][] {
     }
     i = expectCh(line, i, 0x29, 'Expected ")" for 3D point in IFCCARTESIANPOINTLIST3D.');
     points.push(coords);
-    if (line.charCodeAt(i) === 0x2c) {
-      i = skipWs(line, i + 1);
-      if (line.charCodeAt(i) !== 0x28) throw new Error('Expected 3D point after comma in IFCCARTESIANPOINTLIST3D.');
-    } else break;
+    if (line.charCodeAt(i) === 0x2c) { i = skipWs(line, i + 1); if (line.charCodeAt(i) !== 0x28) throw new Error('Expected 3D point after comma in IFCCARTESIANPOINTLIST3D.'); } else break;
   }
   if (points.length === 0) throw new Error('Empty IFCCARTESIANPOINTLIST3D CoordList.');
   i = expectCh(line, i, 0x29, 'Malformed IFCCARTESIANPOINTLIST3D CoordList end.');
   // Optional IFC4X3 slot 1 (TagList): `$` or `('tag1','tag2',...)`
   if (line.charCodeAt(i) === 0x2c) {
     i = skipWs(line, i + 1);
-    if (line.charCodeAt(i) === 0x24) {
-      i = skipWs(line, i + 1);
-    } else if (line.charCodeAt(i) === 0x28) {
-      let tagCount = 0;
-      i = skipWs(line, i + 1);
+    if (line.charCodeAt(i) === 0x24) i = skipWs(line, i + 1);
+    else if (line.charCodeAt(i) === 0x28) {
+      let tagCount = 0; i = skipWs(line, i + 1);
       while (i < line.length && line.charCodeAt(i) !== 0x29) {
         if (line.charCodeAt(i) === 0x27) {
-          i++;
-          while (i < line.length) {
-            if (line.charCodeAt(i) === 0x27) { if (line.charCodeAt(i + 1) === 0x27) { i += 2; continue; } i++; break; }
-            i++;
-          }
+          for (i++; i < line.length; i++) if (line.charCodeAt(i) === 0x27) { if (line.charCodeAt(i + 1) === 0x27) i++; else { i++; break; } }
           i = skipWs(line, i);
-        } else if (line.charCodeAt(i) === 0x24) {
-          i = skipWs(line, i + 1);
-        } else throw new Error('Malformed IFCCARTESIANPOINTLIST3D TagList entry.');
+        } else if (line.charCodeAt(i) === 0x24) i = skipWs(line, i + 1);
+        else throw new Error('Malformed IFCCARTESIANPOINTLIST3D TagList entry.');
         tagCount++;
-        if (line.charCodeAt(i) === 0x2c) {
-          i = skipWs(line, i + 1);
-          if (line.charCodeAt(i) === 0x29) throw new Error('Trailing comma in IFCCARTESIANPOINTLIST3D TagList.');
-        } else break;
+        if (line.charCodeAt(i) === 0x2c) { i = skipWs(line, i + 1); if (line.charCodeAt(i) === 0x29) throw new Error('Trailing comma in IFCCARTESIANPOINTLIST3D TagList.'); } else break;
       }
       if (tagCount === 0) throw new Error('Empty IFCCARTESIANPOINTLIST3D TagList.');
       i = expectCh(line, i, 0x29, 'Malformed IFCCARTESIANPOINTLIST3D TagList end.');
@@ -139,35 +122,24 @@ function parseTriangulatedFaceSet(rawLine: string): { pointsId: number; faceVert
       i = skipWs(line, idx.next);
     }
     i = expectCh(line, i, 0x29, 'Expected ")" for triangle in IFCTRIANGULATEDFACESET.');
-    if (line.charCodeAt(i) === 0x2c) {
-      i = skipWs(line, i + 1);
-      if (line.charCodeAt(i) !== 0x28) throw new Error('Expected triangle after comma in IFCTRIANGULATEDFACESET.');
-    } else break;
+    if (line.charCodeAt(i) === 0x2c) { i = skipWs(line, i + 1); if (line.charCodeAt(i) !== 0x28) throw new Error('Expected triangle after comma in IFCTRIANGULATEDFACESET.'); } else break;
   }
   if (faceVertexIndices.length === 0) throw new Error('Empty IFCTRIANGULATEDFACESET CoordIndex.');
   i = expectCh(line, i, 0x29, 'Malformed IFCTRIANGULATEDFACESET CoordIndex end.');
   i = expectCh(line, i, 0x2c, 'IFCTRIANGULATEDFACESET missing PnIndex slot.');
 
   let pnIndex: number[] | undefined;
-  if (line.charCodeAt(i) === 0x24) {
-    i = skipWs(line, i + 1);
-  } else if (line.charCodeAt(i) === 0x28) {
-    pnIndex = [];
-    i = skipWs(line, i + 1);
+  if (line.charCodeAt(i) === 0x24) i = skipWs(line, i + 1);
+  else if (line.charCodeAt(i) === 0x28) {
+    pnIndex = []; i = skipWs(line, i + 1);
     while (i < line.length && line.charCodeAt(i) !== 0x29) {
       const p = parsePosInt(line, i, 'IFCTRIANGULATEDFACESET PnIndex');
-      pnIndex.push(p.value - 1);
-      i = skipWs(line, p.next);
-      if (line.charCodeAt(i) === 0x2c) {
-        i = skipWs(line, i + 1);
-        if (line.charCodeAt(i) === 0x29) throw new Error('Trailing comma in IFCTRIANGULATEDFACESET PnIndex.');
-      } else break;
+      pnIndex.push(p.value - 1); i = skipWs(line, p.next);
+      if (line.charCodeAt(i) === 0x2c) { i = skipWs(line, i + 1); if (line.charCodeAt(i) === 0x29) throw new Error('Trailing comma in IFCTRIANGULATEDFACESET PnIndex.'); } else break;
     }
     if (pnIndex.length === 0) throw new Error('Empty IFCTRIANGULATEDFACESET PnIndex.');
     i = expectCh(line, i, 0x29, 'Malformed IFCTRIANGULATEDFACESET PnIndex end.');
-  } else {
-    throw new Error('Malformed IFCTRIANGULATEDFACESET PnIndex.');
-  }
+  } else throw new Error('Malformed IFCTRIANGULATEDFACESET PnIndex.');
   i = expectCh(line, i, 0x29, 'Malformed IFCTRIANGULATEDFACESET closing parenthesis.');
   if (line.slice(i) !== ';') throw new Error('Trailing content in IFCTRIANGULATEDFACESET record.');
   return { pointsId, faceVertexIndices, pnIndex };
@@ -178,30 +150,21 @@ function parseStoredPayload(props: Array<{ name: string; value: unknown }>): Sto
   for (const prop of props) {
     if (!prop.name.startsWith(IFCX_DOC_CHUNK_PREFIX)) continue;
     const suffix = prop.name.slice(IFCX_DOC_CHUNK_PREFIX.length);
-    if (!/^(?:0|[1-9]\d*)$/.test(suffix) || typeof prop.value !== 'string') {
-      throw new Error(`Corrupted IFCX document chunk "${prop.name}" in ${IFCX_DOC_PSET_NAME}.`);
-    }
+    if (!/^(?:0|[1-9]\d*)$/.test(suffix) || typeof prop.value !== 'string') throw new Error(`Corrupted IFCX document chunk "${prop.name}" in ${IFCX_DOC_PSET_NAME}.`);
     indexedChunks.push({ idx: Number(suffix), text: prop.value });
   }
   if (indexedChunks.length === 0) return undefined;
   indexedChunks.sort((a, b) => a.idx - b.idx);
-  for (let i = 0; i < indexedChunks.length; i++) {
-    if (indexedChunks[i].idx !== i) throw new Error(`Missing or duplicate chunk ${IFCX_DOC_CHUNK_PREFIX}${i} in ${IFCX_DOC_PSET_NAME}.`);
-  }
+  for (let i = 0; i < indexedChunks.length; i++) if (indexedChunks[i].idx !== i) throw new Error(`Missing or duplicate chunk ${IFCX_DOC_CHUNK_PREFIX}${i} in ${IFCX_DOC_PSET_NAME}.`);
   const parsed = JSON.parse(indexedChunks.map((c) => c.text).join('')) as StoredIfcxPayload;
-  if (!isPlainObject(parsed) || parsed.formatVersion !== 1 || !isPlainObject(parsed.header)
-    || typeof parsed.header.ifcxVersion !== 'string' || !Array.isArray(parsed.imports)
-    || !isPlainObject(parsed.schemas) || !Array.isArray(parsed.data)
-    || (parsed.guidToPath !== undefined && !isPlainObject(parsed.guidToPath))
-    || (parsed.extraTopLevel !== undefined && !isPlainObject(parsed.extraTopLevel))) {
+  if (!isPlainObject(parsed) || parsed.formatVersion !== 1 || !isPlainObject(parsed.header) || typeof parsed.header.ifcxVersion !== 'string'
+    || !Array.isArray(parsed.imports) || !isPlainObject(parsed.schemas) || !Array.isArray(parsed.data)
+    || (parsed.guidToPath !== undefined && !isPlainObject(parsed.guidToPath)) || (parsed.extraTopLevel !== undefined && !isPlainObject(parsed.extraTopLevel))) {
     throw new Error(`Invalid ${IFCX_DOC_PSET_NAME} payload.`);
   }
   for (let i = 0; i < parsed.data.length; i++) {
     const n = parsed.data[i];
-    if (!isPlainObject(n) || typeof n.path !== 'string'
-      || (n.attributes !== undefined && n.attributes !== null && !isPlainObject(n.attributes))) {
-      throw new Error(`Invalid node at data[${i}] in ${IFCX_DOC_PSET_NAME}.`);
-    }
+    if (!isPlainObject(n) || typeof n.path !== 'string' || (n.attributes !== undefined && n.attributes !== null && !isPlainObject(n.attributes))) throw new Error(`Invalid node at data[${i}] in ${IFCX_DOC_PSET_NAME}.`);
   }
   return parsed;
 }
@@ -211,11 +174,7 @@ function parseStoredPayload(props: Array<{ name: string; value: unknown }>): Sto
  * exact IFCX document, re-hydrate native `IfcTriangulatedFaceSet` geometry, and
  * reconcile effective `MutablePropertyView` edits.
  */
-export function tryRestoreIfcxFromStep(
-  dataStore: IfcDataStore,
-  mutationView: MutablePropertyView | null,
-  options: Ifc5ExportOptions,
-): Ifc5ExportResult | undefined {
+export function tryRestoreIfcxFromStep(dataStore: IfcDataStore, mutationView: MutablePropertyView | null, options: Ifc5ExportOptions): Ifc5ExportResult | undefined {
   if (!options.preserveStep || options.visibleOnly || options.includeGeometry === false || options.includeProperties === false) return undefined;
   let projectId: number | null = null;
   for (let i = 0; i < dataStore.entities.count; i++) {
@@ -247,9 +206,7 @@ export function tryRestoreIfcxFromStep(
   const readRecord = (entityId: number, label: string): string => {
     const ref = dataStore.entityIndex.byId.get(entityId);
     if (!ref) throw new Error(`Missing native ${label} #${entityId} referenced by ${IFCX_DOC_PSET_NAME}.`);
-    if (ref.byteOffset < 0 || ref.byteOffset + ref.byteLength > source.byteLength) {
-      throw new Error(`Out-of-bounds STEP record slice for ${label} #${entityId}.`);
-    }
+    if (ref.byteOffset < 0 || ref.byteOffset + ref.byteLength > source.byteLength) throw new Error(`Out-of-bounds STEP record slice for ${label} #${entityId}.`);
     return source.decodeUtf8(ref.byteOffset, ref.byteOffset + ref.byteLength);
   };
 
@@ -260,16 +217,9 @@ export function tryRestoreIfcxFromStep(
     const { pointsId, faceVertexIndices, pnIndex } = parseTriangulatedFaceSet(readRecord(faceSetId, 'IfcTriangulatedFaceSet'));
     const points = parsePointList3D(readRecord(pointsId, 'IfcCartesianPointList3D'));
     const resolvedIndices = pnIndex
-      ? faceVertexIndices.map((idx) => {
-        if (idx >= pnIndex.length) throw new Error(`IFCTRIANGULATEDFACESET #${faceSetId} PnIndex lookup ${idx} out of bounds.`);
-        return pnIndex[idx];
-      })
+      ? faceVertexIndices.map((idx) => { if (idx >= pnIndex.length) throw new Error(`IFCTRIANGULATEDFACESET #${faceSetId} PnIndex lookup ${idx} out of bounds.`); return pnIndex[idx]; })
       : faceVertexIndices;
-    for (let i = 0; i < resolvedIndices.length; i++) {
-      if (resolvedIndices[i] < 0 || resolvedIndices[i] >= points.length) {
-        throw new Error(`IFCTRIANGULATEDFACESET #${faceSetId} vertex index ${resolvedIndices[i]} out of bounds (${points.length} points).`);
-      }
-    }
+    for (let i = 0; i < resolvedIndices.length; i++) if (resolvedIndices[i] < 0 || resolvedIndices[i] >= points.length) throw new Error(`IFCTRIANGULATEDFACESET #${faceSetId} vertex index ${resolvedIndices[i]} out of bounds (${points.length} points).`);
     const mesh = { points, faceVertexIndices: resolvedIndices };
     meshCache.set(faceSetId, mesh);
     return mesh;

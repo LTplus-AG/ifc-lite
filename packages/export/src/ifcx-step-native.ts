@@ -19,10 +19,10 @@ import { isValidUuid, uuidToIfcGuid } from '@ifc-lite/encoding';
 import { ATTR, composeIfcx, parseV5aKey, type ComposedNode, type IfcClass, type IfcxFile, type IfcxNode } from '@ifc-lite/ifcx';
 import type { IfcxToStepResult } from './ifcx-to-step.js';
 import {
-  asExactTriangleMesh, deterministicGuid, emitLocalPlacement, emitStyledTriangleFaceSet,
-  encodeStepDocument, getIfc4ClassTable, hasNonIdentityLocalTransform, normalizeStepTimestamp,
+  applyLinearMat4, asExactTriangleMesh, deterministicGuid, emitLocalPlacement, emitStyledTriangleFaceSet,
+  encodeStepDocument, getIfc4ClassTable, hasNonIdentityLocalTransform, isRigidProperMatrix, normalizeStepTimestamp,
   readIfcxGeoreference, resolveWorldMatrix, serializePropertyNominal, splitUtf16Safe,
-  STANDARD_CASE_BASE, stepLabel, stepText, truncateLabel, uniqueTruncatedLabel,
+  STANDARD_CASE_BASE, stepLabel, stepText, truncateLabel, uniqueTruncatedLabel, type ExactTriangleMesh,
 } from './ifcx-step-native-helpers.js';
 
 export const IFCX_DOC_PSET_NAME = 'IfcLite_IfcxDocument';
@@ -71,34 +71,47 @@ export function exportNativeIfcxToStep(file: IfcxFile, options: { timeStamp?: st
     emit(`IFCMAPCONVERSION(#${modelCtx},#${crsId},${formatStepReal(georef.Eastings)},${formatStepReal(georef.Northings)},${formatStepReal(georef.OrthogonalHeight)},${formatStepReal(georef.XAxisAbscissa)},${formatStepReal(georef.XAxisOrdinate)},${formatStepReal(georef.Scale)});`);
   }
 
-  // Track the latest active (non-null) layer index carrying an exact triangle mesh per path.
+  // Track the latest active (non-null) layer index carrying an exact triangle mesh per path + effective inherits.
   const activeMeshIndexByPath = new Map<string, number>();
   const allDataPaths = new Set<string>();
+  const effectiveInherits = new Map<string, Map<string, string>>();
   for (let i = 0; i < file.data.length; i++) {
     const node = file.data[i];
     allDataPaths.add(node.path);
+    if (node.inherits) {
+      let im = effectiveInherits.get(node.path);
+      if (!im) effectiveInherits.set(node.path, im = new Map());
+      for (const [k, v] of Object.entries(node.inherits)) { if (v === null) im.delete(k); else im.set(k, v); }
+    }
     const attrs = node.attributes;
     if (!attrs || !(ATTR.MESH in attrs)) continue;
     const rawMesh = attrs[ATTR.MESH];
     if (rawMesh !== null && asExactTriangleMesh(rawMesh)) activeMeshIndexByPath.set(node.path, i);
     else activeMeshIndexByPath.delete(node.path);
   }
+  const inheritedTargets = new Set<string>();
+  for (const [srcPath, im] of effectiveInherits) if (composed.has(srcPath)) for (const t of im.values()) inheritedTargets.add(t);
 
-  // Emit one native IfcTriangulatedFaceSet per active mesh on a surviving (non-tombstoned) node.
-  const rawMeshFaceSetId = new Map<number, number>();
-  const faceSetByPath = new Map<string, number>();
-  const faceSetByMeshObj = new Map<unknown, number>();
+  // Register active meshes on surviving (non-tombstoned) nodes; rigid meshes emit lazily and share one IfcTriangulatedFaceSet.
+  interface ActiveMeshEntry { idx: number; mesh: ExactTriangleMesh; compAttrs: Map<string, unknown>; }
+  const activeMeshByPath = new Map<string, ActiveMeshEntry>();
+  const activeMeshByRawObj = new Map<unknown, ActiveMeshEntry>();
   for (const [path, idx] of activeMeshIndexByPath) {
     const compNode = composed.get(path);
     if (!compNode) continue; // tombstoned by composeIfcx
     const rawMesh = file.data[idx].attributes?.[ATTR.MESH];
     const mesh = asExactTriangleMesh(rawMesh);
     if (!mesh) continue;
-    const fsId = emitStyledTriangleFaceSet(mesh, compNode.attributes, emit);
-    rawMeshFaceSetId.set(idx, fsId);
-    faceSetByPath.set(path, fsId);
-    faceSetByMeshObj.set(rawMesh, fsId);
+    const entry: ActiveMeshEntry = { idx, mesh, compAttrs: compNode.attributes };
+    activeMeshByPath.set(path, entry);
+    activeMeshByRawObj.set(rawMesh, entry);
   }
+  const rawMeshFaceSetId = new Map<number, number>();
+  const getOrEmitRigidFaceSet = (entry: ActiveMeshEntry): number => {
+    let fsId = rawMeshFaceSetId.get(entry.idx);
+    if (fsId === undefined) rawMeshFaceSetId.set(entry.idx, fsId = emitStyledTriangleFaceSet(entry.mesh, entry.compAttrs, emit));
+    return fsId;
+  };
 
   const guidToPath: Record<string, string> = {};
   const recordGuidMapping = (guid: string, path: string): void => {
@@ -126,7 +139,7 @@ export function exportNativeIfcxToStep(file: IfcxFile, options: { timeStamp?: st
     }
   }
 
-  const claimedFaceSets = new Set<number>();
+  const claimedChildPaths = new Set<string>();
   const productEntityIds = new Map<string, { id: number; isSpatial: boolean }>();
   const spatialEntityPaths = new Set<string>();
   const materialIds = new Map<string, number>();
@@ -139,17 +152,22 @@ export function exportNativeIfcxToStep(file: IfcxFile, options: { timeStamp?: st
     if (node === projectNode) continue;
     const cls = node.attributes.get(ATTR.CLASS) as IfcClass | undefined;
     if (typeof cls?.code === 'string') classedNodes.push(node);
-    else if (faceSetByPath.has(node.path)) meshOnlyNodes.push(node);
+    else if (activeMeshByPath.has(node.path) || activeMeshByRawObj.has(node.attributes.get(ATTR.MESH))) {
+      if (!parentPathOf.has(node.path) && inheritedTargets.has(node.path) && !hasNonIdentityLocalTransform(node)) continue;
+      meshOnlyNodes.push(node);
+    }
   }
 
   const emitProductNode = (node: ComposedNode, rawCode: string | undefined): void => {
-    const nodeFaceSetSet = new Set<number>();
-    const ownFs = faceSetByPath.get(node.path) ?? faceSetByMeshObj.get(node.attributes.get(ATTR.MESH));
-    if (ownFs !== undefined) {
-      if (!rawCode && claimedFaceSets.has(ownFs)) return;
-      claimedFaceSets.add(ownFs);
-      nodeFaceSetSet.add(ownFs);
-    }
+    if (!rawCode && claimedChildPaths.has(node.path)) return;
+    const nodeMeshEntries: ActiveMeshEntry[] = [];
+    const seenMeshIdxs = new Set<number>();
+    const addMeshEntry = (entry: ActiveMeshEntry | undefined): void => {
+      if (!entry || seenMeshIdxs.has(entry.idx)) return;
+      seenMeshIdxs.add(entry.idx);
+      nodeMeshEntries.push(entry);
+    };
+    addMeshEntry(activeMeshByPath.get(node.path) ?? activeMeshByRawObj.get(node.attributes.get(ATTR.MESH)));
     if (rawCode) {
       const stack = [...node.children.values()];
       const seen = new Set<string>([node.path]);
@@ -158,8 +176,8 @@ export function exportNativeIfcxToStep(file: IfcxFile, options: { timeStamp?: st
         if (seen.has(cur.path)) continue;
         seen.add(cur.path);
         if (typeof (cur.attributes.get(ATTR.CLASS) as IfcClass | undefined)?.code === 'string' || hasNonIdentityLocalTransform(cur)) continue;
-        const childFs = faceSetByPath.get(cur.path);
-        if (childFs !== undefined) { claimedFaceSets.add(childFs); nodeFaceSetSet.add(childFs); }
+        const childEntry = activeMeshByPath.get(cur.path) ?? activeMeshByRawObj.get(cur.attributes.get(ATTR.MESH));
+        if (childEntry) { claimedChildPaths.add(cur.path); addMeshEntry(childEntry); }
         for (const kid of cur.children.values()) stack.push(kid);
       }
     }
@@ -177,10 +195,25 @@ export function exportNativeIfcxToStep(file: IfcxFile, options: { timeStamp?: st
     const objType = typeof node.attributes.get('bsi::ifc::prop::ObjectType') === 'string'
       ? node.attributes.get('bsi::ifc::prop::ObjectType') as string : (!info && rawCode ? rawCode : undefined);
 
-    const placementId = emitLocalPlacement(resolveWorldMatrix(node.path, composed, parentPathOf), originPt, originAxis, emit);
+    const worldMat = resolveWorldMatrix(node.path, composed, parentPathOf);
+    let scaledMeshes: Array<{ mesh: ExactTriangleMesh; compAttrs: Map<string, unknown> }> | undefined;
+    if (worldMat && nodeMeshEntries.length > 0 && !isRigidProperMatrix(worldMat)) {
+      const transformed: Array<{ mesh: ExactTriangleMesh; compAttrs: Map<string, unknown> }> = [];
+      let allFinite = true;
+      for (const entry of nodeMeshEntries) {
+        const m = applyLinearMat4(entry.mesh, worldMat);
+        if (!m) { allFinite = false; break; }
+        transformed.push({ mesh: m, compAttrs: entry.compAttrs });
+      }
+      if (allFinite) scaledMeshes = transformed;
+    }
+    const placementId = emitLocalPlacement(worldMat, originPt, originAxis, emit, scaledMeshes !== undefined);
     let repId: number | undefined;
-    if (nodeFaceSetSet.size > 0) {
-      const shapeRep = emit(`IFCSHAPEREPRESENTATION(#${bodySubCtx},'Body','Tessellation',(${[...nodeFaceSetSet].map((id) => `#${id}`).join(',')}));`);
+    if (nodeMeshEntries.length > 0) {
+      const fsIds = scaledMeshes
+        ? scaledMeshes.map(({ mesh, compAttrs }) => emitStyledTriangleFaceSet(mesh, compAttrs, emit))
+        : nodeMeshEntries.map((entry) => getOrEmitRigidFaceSet(entry));
+      const shapeRep = emit(`IFCSHAPEREPRESENTATION(#${bodySubCtx},'Body','Tessellation',(${fsIds.map((id) => `#${id}`).join(',')}));`);
       repId = emit(`IFCPRODUCTDEFINITIONSHAPE($,$,(#${shapeRep}));`);
     }
 
@@ -236,15 +269,6 @@ export function exportNativeIfcxToStep(file: IfcxFile, options: { timeStamp?: st
   for (const node of classedNodes) emitProductNode(node, (node.attributes.get(ATTR.CLASS) as IfcClass).code);
   for (const node of meshOnlyNodes) emitProductNode(node, undefined);
 
-  let orphanProxyId: number | undefined;
-  const orphanFaceSets = [...rawMeshFaceSetId.values()].filter((id) => !claimedFaceSets.has(id));
-  if (orphanFaceSets.length > 0) {
-    const placeId = emitLocalPlacement(undefined, originPt, originAxis, emit);
-    const rep = emit(`IFCSHAPEREPRESENTATION(#${bodySubCtx},'Body','Tessellation',(${orphanFaceSets.map((id) => `#${id}`).join(',')}));`);
-    const pds = emit(`IFCPRODUCTDEFINITIONSHAPE($,$,(#${rep}));`);
-    orphanProxyId = emit(`IFCBUILDINGELEMENTPROXY('${deterministicGuid(`ifcx-orphan-meshes:${file.header.id}`, usedGuids)}',#${ownerId},'IfcXMeshGeometry',$,'IfcXMeshGeometry',#${placeId},#${pds},$,$);`);
-  }
-
   for (const [matId, targets] of materialTargets) {
     emit(`IFCRELASSOCIATESMATERIAL('${deterministicGuid(`relmat:${matId}`, usedGuids)}',#${ownerId},$,$,(${targets.map((id) => `#${id}`).join(',')}),#${matId});`);
   }
@@ -292,7 +316,6 @@ export function exportNativeIfcxToStep(file: IfcxFile, options: { timeStamp?: st
       pushMap(containsBySpatial, spatialParentId ?? defaultContainer(), info.id);
     }
   }
-  if (orphanProxyId !== undefined) pushMap(containsBySpatial, defaultContainer(), orphanProxyId);
 
   for (const [parentId, children] of aggregatesByParent) {
     emit(`IFCRELAGGREGATES('${deterministicGuid(`relagg:${parentId}`, usedGuids)}',#${ownerId},$,$,#${parentId},(${children.map((id) => `#${id}`).join(',')}));`);

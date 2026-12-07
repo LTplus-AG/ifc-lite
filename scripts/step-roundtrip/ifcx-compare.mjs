@@ -38,26 +38,16 @@ function deepEqual(a, b, path, diffs, maxDiffs) {
 
 function parseDoc(input, label) {
   let doc;
-  if (typeof input === 'string') {
-    doc = JSON.parse(input.charCodeAt(0) === 0xfeff ? input.slice(1) : input);
-  } else if (input instanceof Uint8Array) {
+  if (typeof input === 'string') doc = JSON.parse(input.charCodeAt(0) === 0xfeff ? input.slice(1) : input);
+  else if (input instanceof Uint8Array) {
     const view = typeof SharedArrayBuffer !== 'undefined' && input.buffer instanceof SharedArrayBuffer ? new Uint8Array(input) : input;
     doc = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(view));
-  } else if (isPlainObject(input)) {
-    doc = input;
-  } else {
-    throw new Error(`${label}: unsupported IFCX input type`);
-  }
+  } else if (isPlainObject(input)) doc = input;
+  else throw new Error(`${label}: unsupported IFCX input type`);
   if (!isPlainObject(doc)) throw new Error(`${label}: top-level value must be an object`);
-  if (!isPlainObject(doc.header) || typeof doc.header.ifcxVersion !== 'string' || !doc.header.ifcxVersion.toLowerCase().includes('ifcx')) {
-    throw new Error(`${label}: missing or invalid header.ifcxVersion`);
-  }
+  if (!isPlainObject(doc.header) || typeof doc.header.ifcxVersion !== 'string' || !doc.header.ifcxVersion.toLowerCase().includes('ifcx')) throw new Error(`${label}: missing or invalid header.ifcxVersion`);
   if (!Array.isArray(doc.data)) throw new Error(`${label}: missing data array`);
-  for (let i = 0; i < doc.data.length; i++) {
-    if (!isPlainObject(doc.data[i]) || typeof doc.data[i].path !== 'string') {
-      throw new Error(`${label}: data[${i}] must be an object with string path`);
-    }
-  }
+  for (let i = 0; i < doc.data.length; i++) if (!isPlainObject(doc.data[i]) || typeof doc.data[i].path !== 'string') throw new Error(`${label}: data[${i}] must be an object with string path`);
   return doc;
 }
 
@@ -74,14 +64,9 @@ function groupByPath(nodes) {
 }
 
 export function compareIfcx(beforeInput, afterInput, { composeIfcx } = {}) {
-  let before;
-  let after;
-  try { before = parseDoc(beforeInput, 'before'); } catch (error) {
-    return { status: 'fail', cause: 'invalid before IFCX', detail: error.message };
-  }
-  try { after = parseDoc(afterInput, 'after'); } catch (error) {
-    return { status: 'fail', cause: 'invalid after IFCX', detail: error.message };
-  }
+  let before, after;
+  try { before = parseDoc(beforeInput, 'before'); } catch (error) { return { status: 'fail', cause: 'invalid before IFCX', detail: error.message }; }
+  try { after = parseDoc(afterInput, 'after'); } catch (error) { return { status: 'fail', cause: 'invalid after IFCX', detail: error.message }; }
 
   const diffs = [];
   const MAX_DIFFS = 10;

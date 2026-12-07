@@ -14,10 +14,10 @@
  */
 
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { unwrapStepListSlot, withoutComments } from './step-comment-skip.js';
+import { withoutComments } from './step-comment-skip.js';
 import { stepRecordHead } from './step-record-frame.js';
-import { filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
-import { readStepSlots, replaceStepArgument } from './step-argument-parser.js';
+import { BARE_REF_RE, filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
+import { readStepSlots, replaceStepArgument, splitStepListBody, unwrapStepListSlot } from './step-argument-parser.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 
 /**
@@ -316,23 +316,22 @@ export function claimInverses(
  */
 function readSide(attr: string | null, isEmitted: (id: number) => boolean): Side | 'withheld' | null {
   if (!attr) return null;
-  const trimmed = withoutComments(attr);
-  const list = trimmed.startsWith('(');
   // A single side is claimable only as a bare ref: an IFC4 IfcPropertySetDefinitionSet(...) is not one entity.
-  if (!list && !/^#\d+$/.test(trimmed)) return null;
-  const all = listRefs(trimmed);
+  const single = BARE_REF_RE.exec(attr);
+  if (single !== null) {
+    const id = Number(single[1]);
+    return isEmitted(id) ? { list: false, refs: [id] } : 'withheld';
+  }
+  const list = unwrapStepListSlot(attr);
+  if (list === null) return null;
+  const all: number[] = [];
+  for (const item of splitStepListBody(list.body)) {
+    const m = BARE_REF_RE.exec(item);
+    if (m !== null) all.push(Number(m[1]));
+  }
   if (all.length === 0) return null;
   const refs = all.filter(isEmitted);
-  return refs.length === 0 ? 'withheld' : { list, refs };
-}
-
-/** The `#id`s in one STEP attribute, in order; `[]` for a missing one. */
-function listRefs(attr: string): number[] {
-  const refs: number[] = [];
-  const refRegex = /#(\d+)/g;
-  let match: RegExpExecArray | null;
-  while ((match = refRegex.exec(attr)) !== null) refs.push(parseInt(match[1], 10));
-  return refs;
+  return refs.length === 0 ? 'withheld' : { list: true, refs };
 }
 
 /**
@@ -383,12 +382,11 @@ export function applyInverseFolds(lines: string[], claims: InverseClaims): strin
     const head = stepRecordHead(lines[i]), rel = head ? Number(withoutComments(lines[i].slice(0, head.eq)).slice(1)) : NaN;
     const fold = pending.get(rel);
     if (fold === undefined) continue;
-    const rawList = readStepSlots(lines[i], maxReferenceId)?.slots[fold.partnerIndex];
-    const list = rawList === undefined ? null : unwrapStepListSlot(rawList);
+    const rawSlot = readStepSlots(lines[i], maxReferenceId)?.slots[fold.partnerIndex];
+    const list = rawSlot === undefined ? null : unwrapStepListSlot(rawSlot);
     if (list === null) continue;
-    const inner = list.inner.trim();
     const added = fold.ids.map(ref => `#${ref}`).join(',');
-    const body = withoutComments(list.inner) === '' ? `${inner}${added}` : `${inner},${added}`;
+    const body = splitStepListBody(list.body).length === 0 ? `${list.body}${added}` : `${list.body.trim()},${added}`;
     const next = replaceStepArgument(lines[i], fold.partnerIndex, `${list.leading}(${body})${list.trailing}`, maxReferenceId);
     if (next === null) continue;
     lines[i] = next;

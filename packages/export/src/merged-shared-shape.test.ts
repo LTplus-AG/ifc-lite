@@ -373,4 +373,17 @@ describe('a repeat that differs and goes unused is reported once (#12265)', () =
     const rel = [`#80=IFCRELDEFINESBYPROPERTIES('0000000000000000000RL1',$,$,$,(#40),#81);`, `#81=IFCPROPERTYSET('0000000000000000000PS1',$,'Pset',$,(#82));`, `#82=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('x'),$);`];
     expect((await merge([file({ extra: rel }), file({ height: 3, extra: rel })])).warnings).toEqual([]);
   });
+
+  it('adopts a shape and matches placements when representation and coordinate lists carry surrounding comments (#12740)', async () => {
+    const commented = edit(
+      edit(file({ height: 3 }), '50', '(#51)', '/* c */(/* a */#51)/* d */'),
+      '32',
+      '(0.,0.,0.)',
+      '/* c */(/* a */0.,/* b */0.,0.)/* d */',
+    );
+    const { content, warnings } = await merge([{ height: null }, commented]);
+    expect(warnings).toEqual([]);
+    expect(content.match(/=IFCPRODUCTDEFINITIONSHAPE\(/g)).toHaveLength(1);
+    expect(content).toMatch(new RegExp(`=IFCWALL\\('${WALL}',\\$,'W',\\$,\\$,#\\d+,#\\d+,`));
+  });
 });

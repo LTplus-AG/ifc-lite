@@ -999,6 +999,7 @@ export async function* processParallel(
     const dispatched = dispatchWorkerShardScans(workers, len, fileSource, sharedBuffer, Boolean(sparse), sourceSessionId);
     shardResults.length = dispatched;
     fileBlockPieces.length = dispatched;
+    fileBlockPieces.fill(null);
     shardResultsRemaining = dispatched;
     shardScanSpan = trace.begin('geometry.shardScan', { shards: dispatched }, poolSpan);
     gateTracker.markShardScanStarted();

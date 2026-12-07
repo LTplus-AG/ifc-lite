@@ -413,9 +413,129 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
         stop();
       }
       expect(skipped.report()).toEqual({ expressIds: [55], byType: [{ ifcType: 'IFCWALL', count: 1 }] });
+      // Direct range read assertions on both SAB and BlockedSourceTransfer: exact length, EOF clamp, empty/inverted, null.
+      expect(readJobRangeFromSource(byteSource, offset, offset + recordBytes.length)).toEqual(recordBytes);
+      expect(readJobRangeFromSource(byteSource, totalSize - 8, totalSize + 64)).toEqual(raw.subarray(totalSize - 8, totalSize));
+      expect(readJobRangeFromSource(byteSource, offset, offset).byteLength).toBe(0);
+      expect(readJobRangeFromSource(byteSource, offset + 10, offset).byteLength).toBe(0);
+      expect(readJobRangeFromSource(byteSource, -1, 10).byteLength).toBe(0);
+      expect(readJobRangeFromSource(byteSource, totalSize + 10, totalSize + 20).byteLength).toBe(0);
     }
-    // Out-of-bounds / negative ranges degrade cleanly to empty bytes.
-    expect(readJobRangeFromSource(byteSourceFromBacking(sab), -1, 10).byteLength).toBe(0);
-    expect(readJobRangeFromSource(byteSourceFromBacking(sab), totalSize + 10, totalSize + 20).byteLength).toBe(0);
+    expect(readJobRangeFromSource(null, 0, 10).byteLength).toBe(0);
+  });
+
+  it('suppresses late shard-result replies after mid-shard-scan abort and surfaces error when a file shard omits blockPiece', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    type Msg = { type: string; [k: string]: unknown };
+    const bytes = new Uint8Array(10 * 1024 * 1024);
+    const file = new File([bytes], 'abort-or-missing-piece.ifc');
+
+    // Case 1: mid-shard-scan abort suppresses late shard-result without firing onEntityIndex or onBlockedSource.
+    const abortCreated: Array<{ received: Msg[]; onmessage: ((e: { data: unknown }) => void) | null; terminate: ReturnType<typeof vi.fn> }> = [];
+    const pendingReplies: Array<() => void> = [];
+    vi.stubGlobal('Worker', vi.fn().mockImplementation(function () {
+      const worker = {
+        onmessage: null as ((e: { data: unknown }) => void) | null,
+        onerror: null as ((e: unknown) => void) | null,
+        terminate: vi.fn(),
+        received: [] as Msg[],
+        postMessage(message: Msg) {
+          worker.received.push(message);
+          if (message.type === 'scan-file-shard') {
+            pendingReplies.push(() => worker.onmessage?.({
+              data: {
+                type: 'shard-result',
+                shardIndex: message.shardIndex,
+                ids: Uint32Array.of((message.shardIndex as number) + 1),
+                starts: Uint32Array.of(message.rangeStart as number),
+                lengths: Uint32Array.of(4),
+                classes: Uint8Array.of(2),
+                handoff: message.shardIndex === 0 ? (message.rangeEnd as number) : -1,
+                typeIndices: Uint16Array.of(0),
+                typeStrings: ['IFCPROJECT'],
+                compressedBlocks: new Uint8Array(Math.ceil(((message.rangeEnd as number) - (message.rangeStart as number)) / (64 * 1024))),
+                blockSizes: new Uint32Array(Math.ceil(((message.rangeEnd as number) - (message.rangeStart as number)) / (64 * 1024))).fill(1),
+                storedMask: new Uint8Array(Math.ceil(((message.rangeEnd as number) - (message.rangeStart as number)) / (64 * 1024))).fill(1),
+                sha256ChunkHexes: ['aa'],
+              },
+            }));
+          }
+        },
+      };
+      abortCreated.push(worker);
+      return worker;
+    }));
+
+    const controller = new AbortController();
+    const onEntityIndex = vi.fn();
+    const onBlockedSource = vi.fn();
+    const gen = processParallel(new Uint8Array(0), new CoordinateHandler(), undefined, undefined, {
+      file,
+      workerCountOverride: 2,
+      globalInstancing: false,
+      signal: controller.signal,
+      onEntityIndex,
+      onBlockedSource,
+    });
+    const nextPromise = gen.next();
+    await Promise.resolve();
+    controller.abort();
+    await nextPromise.catch(() => {});
+    // Deliver late shard-result replies after abort; pool must ignore them and never fire callbacks or launch pre-pass.
+    for (const deliver of pendingReplies) deliver();
+    await Promise.resolve();
+    expect(onEntityIndex).not.toHaveBeenCalled();
+    expect(onBlockedSource).not.toHaveBeenCalled();
+    expect(abortCreated.some((w) => w.received.some((m) => m.type === 'prepass-streaming-sparse'))).toBe(false);
+
+    // Case 2: shard 1 omits compressed blockPiece (`blockPiece: null`) -> pool rejects cleanly instead of crashing on sparse hole.
+    vi.stubGlobal('Worker', vi.fn().mockImplementation(function () {
+      const worker = {
+        onmessage: null as ((e: { data: unknown }) => void) | null,
+        onerror: null as ((e: unknown) => void) | null,
+        terminate: vi.fn(),
+        postMessage(message: Msg) {
+          if (message.type === 'scan-file-shard') {
+            const first = message.shardIndex === 0;
+            const rangeStart = message.rangeStart as number;
+            const rangeEnd = message.rangeEnd as number;
+            const blocksInShard = Math.ceil((rangeEnd - rangeStart) / (64 * 1024));
+            queueMicrotask(() => worker.onmessage?.({
+              data: {
+                type: 'shard-result',
+                shardIndex: message.shardIndex,
+                ids: Uint32Array.of(first ? 1 : 2),
+                starts: Uint32Array.of(rangeStart),
+                lengths: Uint32Array.of(4),
+                classes: Uint8Array.of(2),
+                handoff: first ? rangeEnd : -1,
+                typeIndices: Uint16Array.of(0),
+                typeStrings: ['IFCPROJECT'],
+                ...(first ? {
+                  compressedBlocks: new Uint8Array(blocksInShard),
+                  blockSizes: new Uint32Array(blocksInShard).fill(1),
+                  storedMask: new Uint8Array(blocksInShard).fill(1),
+                  sha256ChunkHexes: ['aa'],
+                } : {}),
+              },
+            }));
+          }
+        },
+      };
+      return worker;
+    }));
+
+    const drainMissingPiece = async () => {
+      for await (const _ev of processParallel(new Uint8Array(0), new CoordinateHandler(), undefined, undefined, {
+        file,
+        workerCountOverride: 2,
+        globalInstancing: false,
+      })) {
+        // expected to throw
+      }
+    };
+    await expect(drainMissingPiece()).rejects.toThrow(/SharedArrayBuffer or assembled file shard blocks/);
   });
 });

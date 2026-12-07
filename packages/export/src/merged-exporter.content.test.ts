@@ -962,11 +962,11 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
   it('folds into and strips hidden members from comment-prefixed relationship list slots', async () => {
     const wtGuid = guid('walltypecf');
     const w2Guid = guid('wall2cf');
-    // Part A: fold B's wall #10 into A's comment-prefixed RelatedObjects list.
+    // Part A: fold B's wall #10 into A's comment-prefixed header + RelatedObjects list.
     const foldA = [
       ...building('a'),
       `#40=IFCWALLTYPE('${wtGuid}',$,'WT A',$,$,$,$,$,$,.STANDARD.);`,
-      `#41=IFCRELDEFINESBYTYPE('${guid('rdtcfa')}',$,$,$,/* members */(#6),/* type */#40);`,
+      `#41 /* owner */ =IFCRELDEFINESBYTYPE('${guid('rdtcfa')}',$,$,$,/* members */(#6),/* type */#40);`,
     ];
     const foldB = [
       ...building('b'),
@@ -979,9 +979,9 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     const foldedRels = linesOf(folded.content, 'IFCRELDEFINESBYTYPE');
     expect(foldedRels).toHaveLength(1);
     expect(folded.warnings.some(w => w.includes('Could not add'))).toBe(false);
-    expect(foldedRels[0]).toContain('/* members */(');
+    const foldWall1Id = /^#(\d+)=/.exec(linesOf(folded.content, 'IFCWALL').find(l => l.includes(WALL))!)![1];
     const wall2Id = /^#(\d+)=/.exec(linesOf(folded.content, 'IFCWALL').find(l => l.includes(w2Guid))!)![1];
-    expect(foldedRels[0]).toContain(`#${wall2Id}`);
+    expect(foldedRels[0]).toContain(`/* members */(#${foldWall1Id},#${wall2Id})`);
     expect(dangling(folded.content)).toEqual([]);
 
     // Part B: strip claimed #6 from B's comment-prefixed list /* members */(#6,#10), leaving only #10.
@@ -1022,17 +1022,18 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
       `#41=IFCRELDEFINESBYTYPE('${guid('rdtua')}',$,$,$,(#6),#40);`,
     ];
     // Model B places a redundant (omitted by claimInverses) IFCRELDEFINESBYTYPE with GlobalId === firstCandidate
-    // BEFORE B's edited wall. Replay skips firstCandidate -> secondCandidate, while emit omits the rel and uses firstCandidate.
+    // at a LOWER expressId (#6) than B's edited wall (#41) so byId iteration visits the rel first:
+    // replay skips firstCandidate -> secondCandidate, while emit omits the rel and writes B's wall under firstCandidate.
     const b = [
       `#1=IFCPROJECT('${guid('pub')}',$,'P',$,$,$,$,$,#3);`,
       '#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
       '#3=IFCUNITASSIGNMENT((#2));',
       `#4=IFCSITE('${guid('siteub')}',$,'Site b',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);`,
       `#5=IFCRELAGGREGATES('${guid('raub')}',$,$,$,#1,(#4));`,
+      `#6=IFCRELDEFINESBYTYPE('${firstCandidate}',$,$,$,(#41),#40);`,
+      `#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('rcub')}',$,$,$,(#41),#4);`,
       `#40=IFCWALLTYPE('${wtGuid}',$,'WT A',$,$,$,$,$,$,.STANDARD.);`,
-      `#41=IFCRELDEFINESBYTYPE('${firstCandidate}',$,$,$,(#6),#40);`,
-      `#6=IFCWALL('${WALL}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);`,
-      `#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('rcub')}',$,$,$,(#6),#4);`,
+      `#41=IFCWALL('${WALL}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);`,
     ];
     // Model C carries an edited wall under secondCandidate in its own Site c: must NOT unify onto B's wall, so Site c survives.
     const c = [
@@ -1048,13 +1049,16 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
       [await model('a', a), await model('b', b), await model('c', c)],
       { dropEmptyContainers: true, mergeSites: 'by-name' },
     );
-    expect(linesOf(content, 'IFCWALL')).toHaveLength(3);
+    const walls = linesOf(content, 'IFCWALL');
+    expect(walls).toHaveLength(3);
+    expect(walls.some(l => l.includes(`'${firstCandidate}'`))).toBe(true);
+    expect(walls.some(l => l.includes(`'${secondCandidate}'`))).toBe(true);
     expect(content).toContain(guid('siteub'));
     expect(content).toContain(guid('siteuc'));
     expect(dangling(content)).toEqual([]);
   });
 
-  it('does not prune type property sets carrying uncompared IfcPropertyReferenceValue references', async () => {
+  it('keeps types apart when HasPropertySets carries an IfcPropertyReferenceValue with a non-$ reference', async () => {
     const wtGuid = guid('walltyperef');
     const withRefSet = (tag: string, setGuid: string, matName: string, nested: boolean) => [
       ...building(tag),
@@ -1070,14 +1074,45 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
         await model('a', withRefSet('a', guid('refp1'), 'Paint', nested)),
         await model('b', withRefSet('b', guid('refp2'), 'Tile', nested)),
       ]);
-      expect(linesOf(content, 'IFCWALLTYPE')).toHaveLength(1);
-      expect(linesOf(content, 'IFCPROPERTYSET')).toHaveLength(2);
-      expect(content).toContain(guid('refp2'));
-      expect(content).toContain("IFCMATERIAL('Tile',$,$)");
+      const byId = new Map(content.split('\n').flatMap(l => {
+        const m = /^#(\d+)=/.exec(l);
+        return m ? [[m[1], l] as const] : [];
+      }));
+      const wallTypes = linesOf(content, 'IFCWALLTYPE');
+      expect(wallTypes).toHaveLength(2);
+      const psets = linesOf(content, 'IFCPROPERTYSET');
+      expect(psets).toHaveLength(2);
+      const refp2Line = psets.find(l => l.includes(`'${guid('refp2')}'`))!;
+      const refp2Id = /^#(\d+)=/.exec(refp2Line)![1];
+      // Surviving re-stamped IFCWALLTYPE reaches refp2 -> (optional complex) -> Finish -> IFCMATERIAL('Tile',$,$).
+      expect(wallTypes.some(l => l.includes(`(#${refp2Id})`))).toBe(true);
+      let memberLine = byId.get(/\(\s*#(\d+)\s*\)\s*\)\s*;/.exec(refp2Line)![1])!;
+      if (nested) {
+        expect(memberLine).toContain('IFCCOMPLEXPROPERTY(');
+        memberLine = byId.get(/\(\s*#(\d+)\s*\)\s*\)\s*;/.exec(memberLine)![1])!;
+      }
+      expect(memberLine).toContain("IFCPROPERTYREFERENCEVALUE('Finish'");
+      const matId = /,#(\d+)\s*\)\s*;/.exec(memberLine)![1];
+      expect(byId.get(matId)).toContain("IFCMATERIAL('Tile',$,$)");
       expect(dangling(content)).toEqual([]);
     }
 
-    // Control: matching scalar/unit sets on a unified type still prune cleanly.
+    // Control 1: unset ($) IfcPropertyReferenceValue still keys normally and unifies/prunes.
+    const withUnsetRef = (tag: string, setGuid: string) => [
+      ...building(tag),
+      "#20=IFCPROPERTYREFERENCEVALUE('Finish',$,$,$);",
+      `#30=IFCPROPERTYSET('${setGuid}',$,'Pset_RefUnset',$,(#20));`,
+      `#40=IFCWALLTYPE('${wtGuid}',$,'WT',$,$,(#30),$,$,$,.STANDARD.);`,
+      ...(tag === 'a' ? [`#41=IFCRELDEFINESBYTYPE('${guid('rdtrefu')}',$,$,$,(#6),#40);`] : []),
+    ];
+    const unsetRes = await merge([
+      await model('a', withUnsetRef('a', guid('ru1'))),
+      await model('b', withUnsetRef('b', guid('ru2'))),
+    ]);
+    expect(linesOf(unsetRes.content, 'IFCWALLTYPE')).toHaveLength(1);
+    expect(linesOf(unsetRes.content, 'IFCPROPERTYSET')).toHaveLength(1);
+
+    // Control 2: matching scalar/unit sets on a unified type still prune cleanly.
     const withScalarSet = (tag: string, setGuid: string) => [
       ...building(tag),
       '#50=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
@@ -1139,5 +1174,47 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
       await model('b', makeModel('b', '(#101,#60)', 31, false)),
     ]);
     expect(linesOf(unitFreeAtLimit.content, 'IFCPROPERTYSET')).toHaveLength(1);
+  });
+
+  it('releases untyped warnings when a typing rel that lost an occurrence is later omitted by upgrade pruning', async () => {
+    const wtGuid = guid('walltypeom');
+    const building2x3 = (tag: string) => [
+      `#1=IFCPROJECT('${guid(`po${tag}`)}',$,'P',$,$,$,$,$,#3);`,
+      '#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      '#3=IFCUNITASSIGNMENT((#2));',
+      `#4=IFCBUILDINGSTOREY('${guid(`so${tag}`)}',$,'Ground',$,$,$,$,$,.ELEMENT.,0.);`,
+      `#5=IFCRELAGGREGATES('${guid(`rao${tag}`)}',$,$,$,#1,(#4));`,
+      `#6=IFCWALL('${WALL}',$,'Wall',$,$,$,$,'W-1');`,
+      `#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(`rco${tag}`)}',$,$,$,(#6),#4);`,
+    ];
+    const a = [
+      ...building2x3('a'),
+      `#40=IFCWALLTYPE('${wtGuid}',$,'WT A',$,$,$,$,$,$,.STANDARD.);`,
+      `#41=IFCRELDEFINESBYTYPE('${guid('rdtoma')}',$,$,$,(#6),#40);`,
+    ];
+    // Model B's typing rel names (#6,#58) where #6 is stripped (pushing onto untyped) and #58 is an IFCGRID
+    // dependent on IFCBEZIERCURVE (omitted on IFC2X3 -> IFC4), so releaseOmitted drops B's rel before Model C.
+    const b = [
+      ...building2x3('b'),
+      '#50=IFCCARTESIANPOINT((0.,0.));',
+      '#51=IFCCARTESIANPOINT((1.,1.));',
+      '#52=IFCBEZIERCURVE(1,(#50,#51),.UNSPECIFIED.,.F.,.F.);',
+      '#53=IFCCARTESIANPOINT((0.,0.,0.));',
+      '#54=IFCAXIS2PLACEMENT3D(#53,$,$);',
+      '#55=IFCLOCALPLACEMENT($,#54);',
+      "#56=IFCGRIDAXIS('U',#52,.T.);",
+      "#57=IFCGRIDAXIS('V',#52,.T.);",
+      `#58=IFCGRID('${guid('gridomit')}',$,'Dropped',$,$,#55,$,(#56),(#57),$);`,
+      `#40=IFCWALLTYPE('${wtGuid}',$,'WT B',$,$,$,$,$,$,.STANDARD.);`,
+      `#41=IFCRELDEFINESBYTYPE('${guid('rdtomb')}',$,$,$,(#6,#58),#40);`,
+    ];
+    const { content, warnings } = await merge(
+      [await model('a', a, 'IFC2X3'), await model('b', b, 'IFC2X3'), await model('c', building2x3('c'), 'IFC2X3')],
+      { schema: 'IFC4' },
+    );
+    expect(linesOf(content, 'IFCWALLTYPE')).toHaveLength(2);
+    expect(linesOf(content, 'IFCRELDEFINESBYTYPE')).toHaveLength(1);
+    expect(warnings.some(w => w.includes('not typed by'))).toBe(false);
+    expect(dangling(content)).toEqual([]);
   });
 });

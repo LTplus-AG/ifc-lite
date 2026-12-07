@@ -26,10 +26,10 @@
  * ({@link typeSetIds}). The Rust twin is `merged/type_sets.rs`.
  */
 
-import { getInheritanceChainAcrossSchemas, type IfcSourceBytes } from '@ifc-lite/parser';
+import type { IfcSourceBytes } from '@ifc-lite/parser';
 import type { CompleteEntityIndex } from './entity-iteration.js';
 import { HAS_PROPERTY_SETS, isPropertySetDefinition, isTypeObject } from './merged-content-key.js';
-import { textOf, type ModelOrigin, type RecordOrigin, type RecordSpan } from './merged-content-guids.js';
+import { textOf } from './merged-content-guids.js';
 import { isRelationshipType } from './merged-guid.js';
 import { collectRefsInByteRange, filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
 import { readStepSlots } from './step-argument-parser.js';
@@ -46,48 +46,6 @@ export interface TypeSetVisibility {
 export function typeSetIds(record: string): number[] {
   const slot = readStepSlots(record)?.slots[HAS_PROPERTY_SETS];
   return slot === undefined ? [] : refsOutsideStrings(slot);
-}
-
-/** Attribute index of the member-list slot for property/quantity containers, or -1. */
-function memberListSlot(typeUpper: string): number {
-  const chain = getInheritanceChainAcrossSchemas(typeUpper);
-  if (chain.includes('IfcPropertySet')) return 4; // HasProperties
-  if (chain.includes('IfcQuantitySet')) return 5; // Quantities (IfcElementQuantity)
-  if (chain.includes('IfcComplexProperty')) return 3; // HasProperties
-  if (chain.includes('IfcPhysicalComplexQuantity')) return 2; // HasQuantities
-  return -1;
-}
-
-/** True when a type object's `HasPropertySets` contains an `IfcPropertyReferenceValue` with a non-`$` reference. */
-function originHasUncomparedRef(origin: ModelOrigin, span: RecordSpan | undefined): boolean {
-  if (span === undefined || !isTypeObject(span.type.toUpperCase())) return false;
-  const queue = typeSetIds(textOf(origin.bytes, span));
-  const visited = new Set(queue);
-  for (let i = 0; i < queue.length; i++) {
-    const ref = origin.index.get(queue[i]);
-    if (ref === undefined) continue;
-    const typeUpper = ref.type.toUpperCase();
-    const chain = getInheritanceChainAcrossSchemas(typeUpper);
-    if (chain.includes('IfcPropertyReferenceValue')) {
-      const slot = readStepSlots(textOf(origin.bytes, ref))?.slots[3];
-      if (slot === undefined || refsOutsideStrings(slot).length > 0) return true;
-      continue;
-    }
-    const listIdx = memberListSlot(typeUpper);
-    if (listIdx < 0) continue;
-    const slot = readStepSlots(textOf(origin.bytes, ref))?.slots[listIdx];
-    if (slot === undefined) return true;
-    for (const next of refsOutsideStrings(slot)) {
-      if (!visited.has(next)) { visited.add(next); queue.push(next); }
-    }
-  }
-  return false;
-}
-
-/** Whether either unified type carries an uncompared `IfcPropertyReferenceValue` reference (#12648). */
-export function hasUncomparedTypeSetRef(earlier: RecordOrigin, laterOrigin: ModelOrigin, laterId: number): boolean {
-  return originHasUncomparedRef(earlier.origin, earlier.span)
-    || originHasUncomparedRef(laterOrigin, laterOrigin.index.get(laterId));
 }
 
 /** The local ids of one later model that no written record would name: see the module header. */

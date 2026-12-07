@@ -134,9 +134,7 @@ fn keyed_kind(keyword: &str) -> Keyed {
         Keyed::TypeSets
     } else if ty.is_subtype_of(IfcType::IfcDerivedUnit) && !ty.is_subtype_of(IfcType::IfcDerivedUnitElement) {
         Keyed::DerivedUnit
-    } else if (ty.is_subtype_of(IfcType::IfcSimpleProperty) && !ty.is_subtype_of(IfcType::IfcPropertyReferenceValue))
-        || ty.is_subtype_of(IfcType::IfcPhysicalSimpleQuantity)
-    {
+    } else if ty.is_subtype_of(IfcType::IfcSimpleProperty) || ty.is_subtype_of(IfcType::IfcPhysicalSimpleQuantity) {
         Keyed::Leaf
     } else {
         Keyed::None

@@ -115,7 +115,7 @@ impl<'a> Origin<'a> {
         SourceRecord { origin: self, line: line.unwrap_or_default(), key: OnceCell::new() }
     }
 
-    pub(super) fn line(&self, id: u32) -> Option<&'a [u8]> {
+    fn line(&self, id: u32) -> Option<&'a [u8]> {
         let live = self.live.borrow().upgrade();
         let spans = live.unwrap_or_else(|| Rc::clone(self.own.get_or_init(|| Rc::new(RecordIndex::build(self.content, |_, _, _| {}).spans))));
         spans.get(&id).map(|&(start, end)| &self.content[start..end])
@@ -125,8 +125,8 @@ impl<'a> Origin<'a> {
 /// One record's source bytes in its model, its content key computed once,
 /// when first compared.
 pub(super) struct SourceRecord<'a> {
-    pub(super) origin: &'a Origin<'a>,
-    pub(super) line: &'a [u8],
+    origin: &'a Origin<'a>,
+    line: &'a [u8],
     key: OnceCell<Option<String>>,
 }
 
@@ -207,15 +207,14 @@ pub(super) fn reconcile_global_ids<'a>(index: &ModelIndex<'a>, compatible: bool,
         // Onto the first matching copy; one whose content matches none is
         // re-stamped by the emit loop, and reported (#12648). Every local copy
         // is compared, so the count matches the TypeScript writer's.
-        let later = ctx.origin.record(index.line_bytes(id));
         let copies = ctx.kept_apart.copies_of(guid, ctx.guid_to_final)
             .filter(|r| r.can_unify && units_compatible(r.scale, ctx.primary_scale))
-            .map(|r| ((r.final_id, &r.source), &r.source));
-        match match_copy(copies, ty, &later) {
+            .map(|r| ((r.final_id, r.source.origin.schema == ctx.origin.schema && units_compatible(r.source.origin.scale, ctx.origin.scale)), &r.source));
+        match match_copy(copies, ty, &ctx.origin.record(index.line_bytes(id))) {
             Match::Apart => { plan.kept_apart.insert(id); }
-            Match::Onto((final_id, prior)) if first_local => {
+            Match::Onto((final_id, verified)) if first_local => {
                 plan.shared_remap.insert(id, final_id); plan.skip.insert(id);
-                if prior.origin.schema == ctx.origin.schema && units_compatible(prior.origin.scale, ctx.origin.scale) && !super::type_sets::has_uncompared_ref(prior, &later) { plan.verified_types.insert(id); }
+                if verified { plan.verified_types.insert(id); }
             }
             _ => {}
         }

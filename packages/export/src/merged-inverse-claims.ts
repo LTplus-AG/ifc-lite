@@ -15,6 +15,7 @@
 
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { unwrapStepListSlot, withoutComments } from './step-comment-skip.js';
+import { stepRecordHead } from './step-record-frame.js';
 import { filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
 import { readStepSlots, replaceStepArgument } from './step-argument-parser.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
@@ -152,12 +153,17 @@ export class InverseClaims {
   releaseOmitted(omitted: ReadonlySet<number>): void {
     const revived = new Set<number>();
     for (const [rel, fold] of this.folds) if (omitted.has(rel) && fold.ids.some(id => !omitted.has(id))) revived.add(rel);
-    for (const members of this.members.values()) {
-      for (const [member, rel] of members) if (omitted.has(rel) && !revived.has(rel)) members.delete(member);
-    }
-    for (const owners of this.owners.values()) {
-      // A later fold can still supply a missing required list member.
-      for (const [id, owner] of owners) if (omitted.has(owner.rel) && !owner.foldable) owners.delete(id);
+    const dropped = (rel: number) => omitted.has(rel) && !revived.has(rel);
+    for (const members of this.members.values()) for (const [m, rel] of members) if (dropped(rel)) members.delete(m);
+    // A later fold can still supply a missing required list member.
+    for (const owners of this.owners.values()) for (const [id, o] of owners) if (omitted.has(o.rel) && !o.foldable) owners.delete(id);
+    for (const id of omitted) this.separateIds.delete(id);
+    const droppedType = new Set<number>();
+    for (const [rel, ty] of this.typeOfRel) if (dropped(rel) || omitted.has(ty)) { this.typeOfRel.delete(rel); droppedType.add(rel); }
+    const typed = this.members.get('IsTypedBy') ?? this.members.get('IsDefinedBy');
+    for (let i = this.untyped.length - 1; i >= 0; i--) {
+      const [occ, ty, rel] = this.untyped[i], win = typed?.get(occ);
+      if (omitted.has(occ) || omitted.has(ty) || dropped(rel) || win === undefined || droppedType.has(win)) this.untyped.splice(i, 1);
     }
   }
 
@@ -374,7 +380,7 @@ export function applyInverseFolds(lines: string[], claims: InverseClaims): strin
   const pending = new Map(claims.folds);
   const maxReferenceId = Number.MAX_SAFE_INTEGER;
   for (let i = 0; i < lines.length && pending.size > 0; i++) {
-    const rel = Number(/^#(\d+)=/.exec(lines[i])?.[1]);
+    const head = stepRecordHead(lines[i]), rel = head ? Number(withoutComments(lines[i].slice(0, head.eq)).slice(1)) : NaN;
     const fold = pending.get(rel);
     if (fold === undefined) continue;
     const rawList = readStepSlots(lines[i], maxReferenceId)?.slots[fold.partnerIndex];

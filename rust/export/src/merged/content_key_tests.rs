@@ -89,11 +89,11 @@ fn keyed_kinds_are_the_property_set_definitions_compounds_and_types() {
     for ty in ["IFCWALLTYPE", "IFCTYPEOBJECT", "IFCDOORSTYLE"] {
         assert!(keyed_kind(ty) == Keyed::TypeSets, "{ty}");
     }
-    for ty in ["IFCPROPERTYSINGLEVALUE", "IFCQUANTITYLENGTH"] {
+    for ty in ["IFCPROPERTYSINGLEVALUE", "IFCPROPERTYREFERENCEVALUE", "IFCQUANTITYLENGTH"] {
         assert!(keyed_kind(ty) == Keyed::Leaf, "{ty}");
     }
     assert!(keyed_kind("IFCDERIVEDUNIT") == Keyed::DerivedUnit);
-    for ty in ["IFCWALL", "IFCPROPERTYREFERENCEVALUE", "IFCRELDEFINESBYPROPERTIES"] {
+    for ty in ["IFCWALL", "IFCRELDEFINESBYPROPERTIES"] {
         assert!(keyed_kind(ty) == Keyed::None, "{ty}");
     }
 }
@@ -259,4 +259,14 @@ fn leaf_unit_height_propagates_for_member_order_independent_depth_checks() {
     let pset_no_unit = |list: &str| content_key(format!("#90=IFCPROPERTYSET('g',$,'Pset_UnitDepth',$,{list});").as_bytes(), &members_no_unit);
     assert!(pset_no_unit("(#60,#1)").is_some(), "unit-free leaf retains height 0 at depth 32");
     assert_eq!(pset_no_unit("(#60,#1)"), pset_no_unit("(#1,#60)"));
+
+    // IfcPropertyReferenceValue keys normally when PropertyReference is $, and fails closed on non-$ refs.
+    let ref_nodes: [(u32, &[u8]); 3] = [
+        (50, b"#50=IFCMATERIAL('Paint',$,$);"),
+        (20, b"#20=IFCPROPERTYREFERENCEVALUE('Finish',$,$,$);"),
+        (21, b"#21=IFCPROPERTYREFERENCEVALUE('Finish',$,$,#50);"),
+    ];
+    let ref_lookup = |id: u32| ref_nodes.iter().find(|(n, _)| *n == id).map(|(_, l)| *l);
+    assert!(content_key(b"#30=IFCPROPERTYSET('g',$,'P',$,(#20));", &ref_lookup).is_some());
+    assert_eq!(content_key(b"#30=IFCPROPERTYSET('g',$,'P',$,(#21));", &ref_lookup), None);
 }

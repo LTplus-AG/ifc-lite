@@ -1174,7 +1174,7 @@ fn folds_into_and_strips_hidden_members_from_comment_prefixed_relationship_lists
     let mut fold_a = building("a", &Building::default());
     fold_a.extend([
         format!("#40=IFCWALLTYPE('{wt_guid}',$,'WT A',$,$,$,$,$,$,.STANDARD.);"),
-        format!("#41=IFCRELDEFINESBYTYPE('{}',$,$,$,/* members */(#6),/* type */#40);", guid("rdtcfa")),
+        format!("#41 /* owner */ =IFCRELDEFINESBYTYPE('{}',$,$,$,/* members */(#6),/* type */#40);", guid("rdtcfa")),
     ]);
     let mut fold_b = building("b", &Building::default());
     fold_b.extend([
@@ -1183,14 +1183,18 @@ fn folds_into_and_strips_hidden_members_from_comment_prefixed_relationship_lists
         format!("#40=IFCWALLTYPE('{wt_guid}',$,'WT A',$,$,$,$,$,$,.STANDARD.);"),
         format!("#41=IFCRELDEFINESBYTYPE('{}',$,$,$,(#10),#40);", guid("rdtcfb")),
     ]);
-    let (folded_out, folded_w) = merge(&pair(fold_a.clone(), fold_b), &ifc4());
+    let folded_files = pair(fold_a.clone(), fold_b);
+    let folded_models: Vec<MergedModel> =
+        folded_files.iter().map(|(id, text)| MergedModel { content: text.as_bytes(), id: id.clone(), included: None }).collect();
+    let (folded_out, folded_stats) = export_merged_models(&folded_models, &ifc4());
     let folded_rels = lines_of(&folded_out, "IFCRELDEFINESBYTYPE");
     assert_eq!(folded_rels.len(), 1, "{folded_out}");
-    assert!(!folded_w.iter().any(|w| w.contains("Could not add")), "{folded_w:?}");
-    assert!(folded_rels[0].contains("/* members */("), "{}", folded_rels[0]);
+    assert!(!folded_stats.warnings.iter().any(|w| w.contains("Could not add")), "{:?}", folded_stats.warnings);
+    let fold_wall1_line = lines_of(&folded_out, "IFCWALL").into_iter().find(|l| l.contains(&guid("wall"))).unwrap();
+    let fold_wall1_id: String = fold_wall1_line[1..].chars().take_while(|c| c.is_ascii_digit()).collect();
     let wall2_line = lines_of(&folded_out, "IFCWALL").into_iter().find(|l| l.contains(&w2_guid)).unwrap();
     let wall2_id: String = wall2_line[1..].chars().take_while(|c| c.is_ascii_digit()).collect();
-    assert!(folded_rels[0].contains(&format!("#{wall2_id}")), "{}", folded_rels[0]);
+    assert!(folded_rels[0].contains(&format!("/* members */(#{fold_wall1_id},#{wall2_id})")), "{}", folded_rels[0]);
     assert!(dangling(&folded_out).is_empty(), "{:?}\n{folded_out}", dangling(&folded_out));
 
     let mut strip_b = building("b", &Building::default());
@@ -1238,10 +1242,10 @@ fn does_not_register_minted_alias_when_uncertain_relationship_collided_with_firs
         "#3=IFCUNITASSIGNMENT((#2));".into(),
         format!("#4=IFCSITE('{}',$,'Site b',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);", guid("siteub")),
         format!("#5=IFCRELAGGREGATES('{}',$,$,$,#1,(#4));", guid("raub")),
+        format!("#6=IFCRELDEFINESBYTYPE('{first_candidate}',$,$,$,(#41),#40);"),
+        format!("#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('{}',$,$,$,(#41),#4);", guid("rcub")),
         format!("#40=IFCWALLTYPE('{wt_guid}',$,'WT A',$,$,$,$,$,$,.STANDARD.);"),
-        format!("#41=IFCRELDEFINESBYTYPE('{first_candidate}',$,$,$,(#6),#40);"),
-        format!("#6=IFCWALL('{wall}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);"),
-        format!("#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('{}',$,$,$,(#6),#4);", guid("rcub")),
+        format!("#41=IFCWALL('{wall}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);"),
     ];
     let c = vec![
         format!("#1=IFCPROJECT('{}',$,'P',$,$,$,$,$,#3);", guid("puc")),
@@ -1258,14 +1262,17 @@ fn does_not_register_minted_alias_when_uncertain_relationship_collided_with_firs
         .collect();
     let opts = MergedOptions { drop_empty_containers: true, merge_sites: ContainerMergeStrategy::ByName, ..ifc4() };
     let (out, _) = merge(&files, &opts);
-    assert_eq!(lines_of(&out, "IFCWALL").len(), 3, "{out}");
+    let walls = lines_of(&out, "IFCWALL");
+    assert_eq!(walls.len(), 3, "{out}");
+    assert!(walls.iter().any(|l| l.contains(&format!("'{first_candidate}'"))), "{out}");
+    assert!(walls.iter().any(|l| l.contains(&format!("'{second_candidate}'"))), "{out}");
     assert!(out.contains(&guid("siteub")), "{out}");
     assert!(out.contains(&guid("siteuc")), "{out}");
     assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
 }
 
 #[test]
-fn does_not_prune_type_property_sets_with_uncompared_property_reference_values() {
+fn keeps_types_apart_when_has_property_sets_carries_non_dollar_property_reference_value() {
     let wt_guid = guid("walltyperef");
     let with_ref_set = |tag: &str, set_guid: &str, mat_name: &str, nested: bool| {
         let mut lines = building(tag, &Building::default());
@@ -1282,19 +1289,57 @@ fn does_not_prune_type_property_sets_with_uncompared_property_reference_values()
         }
         lines
     };
+    let line_by_id = |out: &str, id: &str| -> String {
+        let prefix = format!("#{id}=");
+        out.lines().find(|l| l.starts_with(&prefix)).expect("missing record").to_owned()
+    };
+    let single_list_ref = |line: &str| -> String {
+        let open = line.rfind("(#").expect(line);
+        line[open + 2..].chars().take_while(|c| c.is_ascii_digit()).collect()
+    };
     for nested in [false, true] {
         let (out, _) = merge(
             &pair(with_ref_set("a", &guid("refp1"), "Paint", nested), with_ref_set("b", &guid("refp2"), "Tile", nested)),
             &ifc4(),
         );
-        assert_eq!(lines_of(&out, "IFCWALLTYPE").len(), 1, "{out}");
-        assert_eq!(lines_of(&out, "IFCPROPERTYSET").len(), 2, "{out}");
-        assert!(out.contains(&guid("refp2")), "{out}");
-        assert!(out.contains("IFCMATERIAL('Tile',$,$)"), "{out}");
+        let wall_types = lines_of(&out, "IFCWALLTYPE");
+        assert_eq!(wall_types.len(), 2, "{out}");
+        let psets = lines_of(&out, "IFCPROPERTYSET");
+        assert_eq!(psets.len(), 2, "{out}");
+        let refp2_line = psets.iter().find(|l| l.contains(&format!("'{}'", guid("refp2")))).expect("{out}");
+        let refp2_id: String = refp2_line[1..].chars().take_while(|c| c.is_ascii_digit()).collect();
+        // Surviving re-stamped IFCWALLTYPE reaches refp2 -> (optional complex) -> Finish -> IFCMATERIAL('Tile',$,$).
+        assert!(wall_types.iter().any(|l| l.contains(&format!("(#{refp2_id})"))), "{out}");
+        let mut member = line_by_id(&out, &single_list_ref(refp2_line));
+        if nested {
+            assert!(member.contains("IFCCOMPLEXPROPERTY("), "{member}");
+            member = line_by_id(&out, &single_list_ref(&member));
+        }
+        assert!(member.contains("IFCPROPERTYREFERENCEVALUE('Finish'"), "{member}");
+        let mat_pos = member.rfind(",#").expect(&member);
+        let mat_id: String = member[mat_pos + 2..].chars().take_while(|c| c.is_ascii_digit()).collect();
+        assert!(line_by_id(&out, &mat_id).contains("IFCMATERIAL('Tile',$,$)"), "{out}");
         assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
     }
 
-    // Control: matching scalar/unit sets on a unified type still prune cleanly.
+    // Control 1: unset ($) IfcPropertyReferenceValue still keys normally and unifies/prunes.
+    let with_unset_ref = |tag: &str, set_guid: &str| {
+        let mut lines = building(tag, &Building::default());
+        lines.extend([
+            "#20=IFCPROPERTYREFERENCEVALUE('Finish',$,$,$);".into(),
+            format!("#30=IFCPROPERTYSET('{set_guid}',$,'Pset_RefUnset',$,(#20));"),
+            format!("#40=IFCWALLTYPE('{wt_guid}',$,'WT',$,$,(#30),$,$,$,.STANDARD.);"),
+        ]);
+        if tag == "a" {
+            lines.push(format!("#41=IFCRELDEFINESBYTYPE('{}',$,$,$,(#6),#40);", guid("rdtrefu")));
+        }
+        lines
+    };
+    let (unset_out, _) = merge(&pair(with_unset_ref("a", &guid("ru1")), with_unset_ref("b", &guid("ru2"))), &ifc4());
+    assert_eq!(lines_of(&unset_out, "IFCWALLTYPE").len(), 1, "{unset_out}");
+    assert_eq!(lines_of(&unset_out, "IFCPROPERTYSET").len(), 1, "{unset_out}");
+
+    // Control 2: matching scalar/unit sets on a unified type still prune cleanly.
     let with_scalar_set = |tag: &str, set_guid: &str| {
         let mut lines = building(tag, &Building::default());
         lines.extend([
@@ -1312,4 +1357,50 @@ fn does_not_prune_type_property_sets_with_uncompared_property_reference_values()
     assert_eq!(lines_of(&scalar_out, "IFCWALLTYPE").len(), 1, "{scalar_out}");
     assert_eq!(lines_of(&scalar_out, "IFCPROPERTYSET").len(), 1, "{scalar_out}");
     assert!(!scalar_out.contains(&guid("scp2")), "{scalar_out}");
+}
+
+#[test]
+fn releases_untyped_warnings_when_losing_typing_rel_is_omitted_by_upgrade_pruning() {
+    let wt_guid = guid("walltypeom");
+    let wall = guid("wall");
+    let building_2x3 = |tag: &str| vec![
+        format!("#1=IFCPROJECT('{}',$,'P',$,$,$,$,$,#3);", guid(&format!("po{tag}"))),
+        "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);".into(),
+        "#3=IFCUNITASSIGNMENT((#2));".into(),
+        format!("#4=IFCBUILDINGSTOREY('{}',$,'Ground',$,$,$,$,$,.ELEMENT.,0.);", guid(&format!("so{tag}"))),
+        format!("#5=IFCRELAGGREGATES('{}',$,$,$,#1,(#4));", guid(&format!("rao{tag}"))),
+        format!("#6=IFCWALL('{wall}',$,'Wall',$,$,$,$,'W-1');"),
+        format!("#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('{}',$,$,$,(#6),#4);", guid(&format!("rco{tag}"))),
+    ];
+    let mut a = building_2x3("a");
+    a.extend([
+        format!("#40=IFCWALLTYPE('{wt_guid}',$,'WT A',$,$,$,$,$,$,.STANDARD.);"),
+        format!("#41=IFCRELDEFINESBYTYPE('{}',$,$,$,(#6),#40);", guid("rdtoma")),
+    ]);
+    let mut b = building_2x3("b");
+    b.extend([
+        "#50=IFCCARTESIANPOINT((0.,0.));".into(),
+        "#51=IFCCARTESIANPOINT((1.,1.));".into(),
+        "#52=IFCBEZIERCURVE(1,(#50,#51),.UNSPECIFIED.,.F.,.F.);".into(),
+        "#53=IFCCARTESIANPOINT((0.,0.,0.));".into(),
+        "#54=IFCAXIS2PLACEMENT3D(#53,$,$);".into(),
+        "#55=IFCLOCALPLACEMENT($,#54);".into(),
+        "#56=IFCGRIDAXIS('U',#52,.T.);".into(),
+        "#57=IFCGRIDAXIS('V',#52,.T.);".into(),
+        format!("#58=IFCGRID('{}',$,'Dropped',$,$,#55,$,(#56),(#57),$);", guid("gridomit")),
+        format!("#40=IFCWALLTYPE('{wt_guid}',$,'WT B',$,$,$,$,$,$,.STANDARD.);"),
+        format!("#41=IFCRELDEFINESBYTYPE('{}',$,$,$,(#6,#58),#40);", guid("rdtomb")),
+    ]);
+    let files: Vec<(String, String)> = [("a", a), ("b", b), ("c", building_2x3("c"))]
+        .into_iter()
+        .map(|(id, lines)| (id.to_string(), file("IFC2X3", &lines)))
+        .collect();
+    let (out, warnings) = merge(&files, &ifc4());
+    assert_eq!(lines_of(&out, "IFCWALLTYPE").len(), 2, "{out}");
+    assert_eq!(lines_of(&out, "IFCRELDEFINESBYTYPE").len(), 1, "{out}");
+    assert!(
+        !warnings.iter().any(|w| w.contains("not typed by")),
+        "omitted typing rel must not emit 'not typed by' warning: {warnings:?}"
+    );
+    assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
 }

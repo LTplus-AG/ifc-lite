@@ -12,10 +12,10 @@
  * - numbers compare by value; non-finite or underflowing non-zero REALs mark
  *   the key unverified (`null`);
  * - product/generic refs and `$` become `#` (positions only, preserving #12265
- *   shape adoption); inside leaf properties/quantities (`IfcSimpleProperty`
- *   except `IfcPropertyReferenceValue`, `IfcPhysicalSimpleQuantity`), `$` stays
- *   distinct from `#` and unit/enumeration refs expand by content (cycle/missing
- *   /unrecognised marks unverified);
+ *   shape adoption); inside leaf properties/quantities (`IfcSimpleProperty`,
+ *   `IfcPhysicalSimpleQuantity`), `$` stays distinct from `#` and unit/enum
+ *   refs expand by content (cycle/missing/non-unit — including non-`$`
+ *   `IfcPropertyReferenceValue` targets — marks unverified);
  * - property/quantity sets, compound members, and `IfcTypeObject.HasPropertySets`
  *   expand members (SETs sorted, LISTs ordered, compound DAGs height-memoized),
  *   bounded by depth, visit, and total expanded-byte budgets (`MAX_KEY_BYTES`).
@@ -94,8 +94,7 @@ function keyedKind(typeUpper: string): Keyed {
       : chain.includes('IfcComplexProperty') || chain.includes('IfcPhysicalComplexQuantity') ? 'compound'
       : chain.includes('IfcTypeObject') ? 'typeSets'
       : chain.includes('IfcDerivedUnit') && !chain.includes('IfcDerivedUnitElement') ? 'derivedUnit'
-      : (chain.includes('IfcSimpleProperty') && !chain.includes('IfcPropertyReferenceValue'))
-        || chain.includes('IfcPhysicalSimpleQuantity') ? 'leaf'
+      : chain.includes('IfcSimpleProperty') || chain.includes('IfcPhysicalSimpleQuantity') ? 'leaf'
       : 'none';
     keyedKinds.set(typeUpper, known);
   }

@@ -312,13 +312,28 @@ impl ParentClaims {
         let revived: HashSet<_> = self.folds.iter()
             .filter(|(rel, (_, ids))| omitted.contains(*rel) && ids.iter().any(|id| !omitted.contains(id)))
             .map(|(&rel, _)| rel).collect();
+        let dropped = |rel: &u32| omitted.contains(rel) && !revived.contains(rel);
         for members in self.claimed.values_mut() {
-            members.retain(|_, rel| !omitted.contains(rel) || revived.contains(rel));
+            members.retain(|_, rel| !dropped(rel));
         }
         for owners in self.owners.values_mut() {
             // A later fold can still supply a missing required list member.
             owners.retain(|_, owner| owner.foldable || !omitted.contains(&owner.rel));
         }
+        self.separate_ids.retain(|id| !omitted.contains(id));
+        let mut dropped_type = HashSet::new();
+        self.type_of_rel.retain(|&rel, ty| {
+            let drop = dropped(&rel) || omitted.contains(ty);
+            if drop { dropped_type.insert(rel); }
+            !drop
+        });
+        let typed = self.claimed.get("IsTypedBy").or_else(|| self.claimed.get("IsDefinedBy"));
+        self.untyped.retain(|&(occ, ty, rel)| {
+            !omitted.contains(&occ)
+                && !omitted.contains(&ty)
+                && !dropped(&rel)
+                && typed.and_then(|m| m.get(&occ)).is_some_and(|win| !dropped_type.contains(win))
+        });
     }
 
     /// Write the folds of [`Self::claim`] into the finished DATA section of

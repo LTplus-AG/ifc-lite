@@ -4,7 +4,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -99,4 +100,37 @@ test('root tsc stays TypeScript 6 and TS7 runs from its native executable', () =
   assert.equal(ts7.bin, undefined, 'patches/typescript@7.0.2.patch must drop the TS7 bin entry');
   assert.doesNotMatch(readFileSync(path.join(ROOT, 'node_modules/.bin/tsc'), 'utf8'), /typescript-7/);
   assert.match(execFileSync(ts7Executable(), ['--version'], { encoding: 'utf8' }), /^Version 7\./);
+});
+
+test('TS7 typechecks drawing-2d OutlineDepthIndex without TS7022 on grid bucket lookup', () => {
+  // Runs TS7 directly against the production source with a minimal MeshData stub
+  // so it works in dist-free node-tests lanes as well as full builds.
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'ts7-outline-depth-'));
+  try {
+    writeFileSync(
+      path.join(dir, 'geometry.d.ts'),
+      'export interface MeshData { positions: Float32Array; indices: Uint32Array; origin?: [number, number, number]; }\n',
+    );
+    writeFileSync(
+      path.join(dir, 'tsconfig.json'),
+      JSON.stringify({
+        compilerOptions: {
+          strict: true,
+          noEmit: true,
+          target: 'ES2022',
+          module: 'ESNext',
+          moduleResolution: 'bundler',
+          skipLibCheck: true,
+          paths: { '@ifc-lite/geometry': ['./geometry.d.ts'] },
+        },
+        files: [path.join(ROOT, 'packages/drawing-2d/src/outline-depth.ts')],
+      }),
+    );
+    const out = execFileSync(ts7Executable(), ['--noEmit', '--pretty', 'false', '-p', path.join(dir, 'tsconfig.json')], {
+      encoding: 'utf8',
+    });
+    assert.equal(out.trim(), '');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

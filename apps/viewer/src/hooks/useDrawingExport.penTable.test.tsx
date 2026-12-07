@@ -337,6 +337,26 @@ describe('one pen table across the drawing writers (#12697)', () => {
     });
   }
 
+  it('keeps every direct-SVG stroke width positive at 2:1, where a 0.09 mm IfcSpace pen is 0.000045 world units (#12697)', async () => {
+    const thin: Drawing2D = {
+      ...buildDrawing(),
+      lines: [line(0, 'projection', 'IfcSpace'), line(1, 'cut', 'IfcWall')],
+      cutPolygons: [{
+        polygon: { outer: [{ x: 0, y: 2 }, { x: 2, y: 2 }, { x: 2, y: 3 }, { x: 0, y: 3 }], holes: [] },
+        entityId: 20,
+        ifcType: 'IfcSpace',
+        modelIndex: 0,
+        isCut: true,
+      }],
+    };
+    const widths = [...(await exportFile('svg', 0.5, thin)).matchAll(/stroke-width="([^"]+)"/g)].map((m) => m[1]);
+    assert.ok(widths.length >= 3, `the space outline and both lines are stroked: ${JSON.stringify(widths)}`);
+    for (const w of widths) {
+      assert.ok(Number(w) > 0, `stroke-width="${w}" must stay positive`);
+      assert.match(w, /^\d+\.\d+$/, 'plain decimal, no exponent');
+    }
+  });
+
   it('gives reconstructed IfcWall vs IfcSlab cut polygons their per-type cut pens (0.7 vs 0.5 mm) in plain SVG, sheet SVG, sheet PDF and vector PDF (#12697)', async () => {
     const polyDrawing: Drawing2D = {
       ...buildDrawing(),

@@ -16,6 +16,7 @@ export function writeAnnotationFills(writer: DxfWriter, fills: readonly Annotati
   if (!fills?.length) return;
   const layer = writer.layer('IFC-ANNOTATION-FILL', '#000000');
   for (const fill of fills) {
+    if (fill.polygon.outer.length < 3) continue;
     const color = fill.style.kind === 'none' ? '#000000' : fill.style.color;
     for (const ring of [fill.polygon.outer, ...fill.polygon.holes]) {
       if (ring.length >= 3) writer.addPolyline(ring.map(map), layer, true, color);
@@ -34,12 +35,20 @@ export function writeAnnotationTexts(
   const layer = writer.layer('IFC-ANNOTATION-TEXT', '#000000');
   for (const t of texts) {
     if (!t.value.trim()) continue;
-    // `DXFText.height` is in output units, like the mapped anchor: scale it by
-    // what `map` does across the baseline (1 for an identity-scale map).
+    // `DXFText.height` is perpendicular to the mapped baseline: mapped area
+    // divided by mapped baseline length handles non-uniform scale on diagonals.
     const len = Math.hypot(t.direction.x, t.direction.y) || 1;
+    const ux = t.direction.x / len;
+    const uy = t.direction.y / len;
     const from = map(t.at);
-    const across = map({ x: t.at.x - t.direction.y / len, y: t.at.y + t.direction.x / len });
-    const scale = Math.hypot(across.x - from.x, across.y - from.y);
+    const tip = map({ x: t.at.x + ux, y: t.at.y + uy });
+    const across = map({ x: t.at.x - uy, y: t.at.y + ux });
+    const bx = tip.x - from.x;
+    const by = tip.y - from.y;
+    const ax = across.x - from.x;
+    const ay = across.y - from.y;
+    const along = Math.hypot(bx, by);
+    const scale = along > 1e-12 ? Math.abs(bx * ay - by * ax) / along : Math.hypot(ax, ay);
     const height = Number.isFinite(scale) && scale > 0 ? t.height * scale : t.height;
     writeText(writer, { position: t.at, text: t.value, height, direction: t.direction, hAlign: t.hAlign, vAlign: t.vAlign }, layer, map);
   }

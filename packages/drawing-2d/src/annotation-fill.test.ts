@@ -78,6 +78,8 @@ describe('annotation fill channel', () => {
     expect(exportToSVG(drawing())).not.toContain('annotation-fill');
     expect(exportToSVG(drawing([{ ...solid, polygon: { outer: [{ x: 0, y: 0 }, { x: 1, y: 1 }], holes: [] } }]))).not.toContain('annotation-fill');
     expect(exportToDXF(drawing())).not.toContain('IFC-ANNOTATION-FILL');
+    // An invalid/empty outer boundary must not export its holes as orphan polylines.
+    expect(parseDxf(exportToDXF(drawing([{ ...solid, polygon: { outer: [], holes: [square(1, 1, 2)] } }]))).entities).toHaveLength(0);
   });
 
   it('DXF: closed polylines on IFC-ANNOTATION-FILL, a hole as its own ring, colour from the style', () => {

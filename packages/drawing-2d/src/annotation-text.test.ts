@@ -46,6 +46,10 @@ describe('annotation text channel', () => {
     const turned = exportToDXF(drawing([{ ...label, direction: { x: 0, y: 1 } }]), { coordinateTransform: (p) => ({ x: 3 * p.x, y: p.y }) });
     const [u] = parseDxf(turned).entities.filter((e): e is DxfTextEntity => e.kind === 'text');
     expect(u.height).toBeCloseTo(0.175 * 3, 9);
+    // A diagonal baseline under non-uniform scale preserves perpendicular height (area / mapped baseline length).
+    const diag = exportToDXF(drawing([{ ...label, height: 1, direction: { x: 1, y: 1 } }]), { coordinateTransform: (p) => ({ x: 3 * p.x, y: p.y }) });
+    const [d] = parseDxf(diag).entities.filter((e): e is DxfTextEntity => e.kind === 'text');
+    expect(d.height).toBeCloseTo(3 / Math.sqrt(5), 5);
   });
 
   it('DXF and SVG write nothing without texts', () => {
@@ -69,14 +73,17 @@ describe('annotation text channel', () => {
     expect(Number(layer![1].match(/font-size="([\d.]+)"/)![1])).toBeCloseTo(0.175 * perUnit, 2);
   });
 
-  it('layer: rotation follows the mapped baseline, escapes markup, skips blanks', () => {
+  it('layer: rotation follows the mapped baseline, escapes markup, preserves authored whitespace, skips blanks', () => {
     const svg = createAnnotationTextLayer([
       { ...label, value: 'A<B & "C"', direction: { x: 0, y: 1 } },
+      { ...label, value: 'A   B', direction: { x: 1, y: 0 } },
       { ...label, value: '   ' },
     ], (p) => ({ x: p.x * 2, y: p.y * 2 }));
+    expect(svg).toContain('xml:space="preserve"');
     expect(svg).toContain('A&lt;B &amp; &quot;C&quot;');
+    expect(svg).toContain('>A   B</text>');
     expect(svg).toContain('rotate(90.000 10.000 10.000)');
     expect(svg).toContain('font-size="0.350"');
-    expect(svg.match(/<text /g)).toHaveLength(1);
+    expect(svg.match(/<text /g)).toHaveLength(2);
   });
 });

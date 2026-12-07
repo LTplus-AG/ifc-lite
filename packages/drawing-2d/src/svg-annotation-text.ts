@@ -37,5 +37,5 @@ export function createAnnotationTextLayer(texts: readonly AnnotationText[], map:
     body += `    <text x="${svgNum(at.x)}" y="${svgNum(at.y)}" font-size="${svgNum(size)}" text-anchor="${ANCHOR[t.hAlign]}" dominant-baseline="${BASELINE[t.vAlign]}"${turn}>${escapeXml(t.value)}</text>\n`;
   }
   if (!body) return '';
-  return `  <g id="annotation-text" font-family="Arial, sans-serif" fill="#000000" stroke="none">\n${body}  </g>\n`;
+  return `  <g id="annotation-text" font-family="Arial, sans-serif" fill="#000000" stroke="none" xml:space="preserve">\n${body}  </g>\n`;
 }

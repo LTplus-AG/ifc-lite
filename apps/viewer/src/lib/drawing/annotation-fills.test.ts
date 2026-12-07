@@ -114,5 +114,18 @@ describe('withAnnotationFills', () => {
     const fillsThenTexts = withAnnotationTexts(withAnnotationFills(empty, [patch]), [label])!;
     assert.ok(fillsThenTexts.bounds.min.x <= 0 && fillsThenTexts.bounds.min.y <= 0, `expected fill origin preserved: ${JSON.stringify(fillsThenTexts.bounds)}`);
     assert.ok(fillsThenTexts.bounds.max.x >= 100 && fillsThenTexts.bounds.max.y >= 50, `expected label extent in bounds: ${JSON.stringify(fillsThenTexts.bounds)}`);
+
+    // Symbol-only plans (e.g. a door symbol with no cut/projection geometry) keep their symbol bounds.
+    const symbolOnly: Drawing2D = {
+      ...empty,
+      planSymbols: [{
+        entityId: 7, ifcType: 'IfcDoor', kind: 'door', modelIndex: 0,
+        lines: [{ start: { x: 40, y: 40 }, end: { x: 41, y: 40 } }],
+        symbol: { type: 'door-swing', position: { x: 40, y: 40 }, rotation: 0, scale: 1, parameters: {} },
+      }],
+      bounds: { min: { x: 40, y: 40 }, max: { x: 41, y: 41 } },
+    };
+    const withSymbol = withAnnotationFills(symbolOnly, [patch])!;
+    assert.deepEqual(withSymbol.bounds, { min: { x: 0, y: 0 }, max: { x: 41, y: 41 } });
   });
 });

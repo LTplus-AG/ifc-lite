@@ -185,6 +185,15 @@ self.onmessage = async (event: MessageEvent<ParserInbound>) => {
   const parseSpan = trace.begin('parser.parse');
 
   try {
+    // Validate `source` synchronously before kicking off WASM or serializer chunk loads
+    // so invalid messages fail fast without leaking background dynamic imports.
+    const isTransferableSource = typeof source === 'object' && source !== null && 'kind' in source;
+    if (!isTransferableSource && !(source instanceof SharedArrayBuffer) && !(source instanceof ArrayBuffer)) {
+      throw new TypeError('parser.worker: parse source must be a SharedArrayBuffer, ArrayBuffer, or IfcSourceTransfer');
+    }
+    const sourceInput = isTransferableSource ? sourceBytesFromTransferable(source) : source;
+    const sourceByteLength = sourceInput.byteLength;
+
     // The SAB itself is shared by reference — both this worker and the
     // main thread (and the geometry workers) hold views of the same bytes.
     // We never transfer or clone it. The parser's UTF-8 reader also supports
@@ -255,8 +264,6 @@ self.onmessage = async (event: MessageEvent<ParserInbound>) => {
     const indexPublisher = new WorkerIndexPublisher(data.indexTransport ?? false);
     let publishedContentKey: string | null | undefined;
     let fingerprintChosen = false;
-    const sourceInput = 'kind' in source ? sourceBytesFromTransferable(source) : source;
-    const sourceByteLength = sourceInput.byteLength;
     const chooseContentKey = (store: IfcDataStore): string | null => {
       if (!fingerprintChosen) {
         const prepassKey = readPrepassFingerprint(data.sourceFingerprint, sourceByteLength);

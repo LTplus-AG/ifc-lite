@@ -484,3 +484,39 @@ fn non_type_product_relating_type_does_not_panic() {
         fp.points
     );
 }
+
+#[test]
+fn structural_curve_member_edge_topology_keeps_wcs() {
+    // Select::Meshed admits an IfcStructuralCurveMember's Edge
+    // IfcTopologyRepresentation via admits_non_body (structural reference
+    // topology, not a 3D product body). A sibling FootPrint on the rotated
+    // model context #5 must therefore keep #5's context WCS.
+    let source = MODEL.replace(
+        "ENDSEC;\nEND-ISO-10303-21;",
+        "#50=IFCCARTESIANPOINT((0.,0.,0.));\n\
+         #51=IFCVERTEXPOINT(#50);\n\
+         #52=IFCCARTESIANPOINT((4.,0.,0.));\n\
+         #53=IFCVERTEXPOINT(#52);\n\
+         #54=IFCEDGE(#51,#53);\n\
+         #55=IFCTOPOLOGYREPRESENTATION(#5,'Reference','Edge',(#54));\n\
+         #56=IFCPRODUCTDEFINITIONSHAPE($,$,(#55,#24));\n\
+         #57=IFCSTRUCTURALCURVEMEMBER('76FTsOKg956eWgO6DwnT8U',$,'member',$,$,#22,#56,.RIGID_JOINED_MEMBER.,$);\n\
+         ENDSEC;\nEND-ISO-10303-21;",
+    );
+    let data = extract_symbolic_data(&source).expect("symbolic extraction must complete");
+    let fp = data
+        .polylines
+        .iter()
+        .find(|p| p.express_id == 57 && p.representation == "FootPrint")
+        .expect("structural curve member #57 must emit its FootPrint polyline");
+    assert!(
+        (fp.points[0] - 10.0).abs() < EPS && fp.points[1].abs() < EPS,
+        "structural curve member with Edge topology must keep context WCS (10, 0): {:?}",
+        fp.points
+    );
+    assert!(
+        (fp.points[4] - 9.0).abs() < EPS && (fp.points[5] - -4.0).abs() < EPS,
+        "structural curve member with Edge topology must keep rotated context WCS (9, -4): {:?}",
+        fp.points
+    );
+}

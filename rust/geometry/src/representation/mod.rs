@@ -24,7 +24,7 @@ pub use structural::{mapped_item_representation_id, pds_representation_ids, prod
 pub(crate) mod unwrap;
 mod walk;
 pub use select::{
-    is_annotation_meshed_representation, meshed_representations,
+    is_non_body_meshed_representation, meshed_representations,
     meshed_representations_with_context, Select,
 };
 pub(crate) use walk::ProductFallback;

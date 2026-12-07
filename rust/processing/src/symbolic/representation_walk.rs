@@ -11,7 +11,7 @@ use super::rebase::RenderFrameRebase;
 use super::transform::{self, compose_transforms, resolve_object_placement, ContextWcsPolicy};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 use ifc_lite_geometry::representation::{
-    is_annotation_meshed_representation, product_shape, Select,
+    is_non_body_meshed_representation, product_shape, Select,
 };
 
 /// Emit the symbols of one plan-symbol `IfcShapeRepresentation`
@@ -161,7 +161,9 @@ fn has_symbolic_identifier(shape_rep: &DecodedEntity) -> bool {
 /// `walk_own_representations` and `walk_type_representation_maps`): opt into
 /// the 3D mesher's context-free frame iff `entity`'s own `ProductShape`
 /// carries a `Select::Meshed` product body (including `MappedRepresentation`
-/// referencing a type `Body` map, and excluding annotation fills/panels).
+/// referencing a type `Body` map, and excluding non-body paths admitted via
+/// `Select::Meshed.admits_non_body` such as annotation fills/panels and
+/// structural reference topology).
 ///
 /// Unused type `RepresentationMaps` are not meshed for an occurrence
 /// (`TypeGeometryMode::SuppressInstanced`), so they do not override the WCS.
@@ -175,7 +177,7 @@ pub(super) fn context_wcs_policy_for_entity(
         .is_some_and(|shape| {
             shape
                 .select(entity, Select::Meshed)
-                .any(|rep| !is_annotation_meshed_representation(entity, rep))
+                .any(|rep| !is_non_body_meshed_representation(entity, rep))
         });
     if has_body {
         ContextWcsPolicy::IgnoreForProductBody

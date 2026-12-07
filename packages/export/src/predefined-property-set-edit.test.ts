@@ -77,6 +77,25 @@ describe('exporting beside a door type\'s predefined set (#12375)', () => {
     expect(text).not.toMatch(/IFCPROPERTYSET\([^)]*'Door Lining'/);
   });
 
+  it('same name: editing an ordinary namesake keeps the lining and exports one ordinary set carrying the edit', async () => {
+    const sameName = IFC
+      .replace("#23=IFCPROPERTYSET('1Ce0tO3vL7gR2pN6mS4aU2',$,'Pset_DoorCommon',$,(#22));", "#23=IFCPROPERTYSET('1Ce0tO3vL7gR2pN6mS4aU2',$,'Door Lining',$,(#22));");
+    expect(sameName).not.toBe(IFC);
+    const { view, exportText } = await setup(sameName);
+    expect(view.getForEntity(60).map((s) => [s.name, s.predefined])).toEqual([['Door Lining', true], ['Door Lining', undefined]]);
+    const unedited = exportText();
+    view.setProperty(60, 'Door Lining', 'Reference', 'D-02', PropertyValueType.Identifier);
+    const text = exportText();
+    expect(text).not.toBe(unedited);
+    // The original lining record survives untouched, and was not regenerated as an ordinary set.
+    expect(text).toContain("IFCDOORLININGPROPERTIES('1Ce0tO3vL7gR2pN6mS4aU1',$,'Door Lining',$,0.1,0.05");
+    const ordinary = text.match(/IFCPROPERTYSET\([^\n]*'Door Lining'[^\n]*/g) ?? [];
+    expect(ordinary.length).toBe(1);
+    // Only the ordinary set exports the edited property; the lining's own attributes are not turned into properties.
+    expect(text.match(/'D-02'/g)?.length).toBe(1);
+    expect(text).not.toMatch(/IFCPROPERTYSINGLEVALUE\('LiningDepth'/);
+  });
+
   it('refuses edits and avoids duplicate ordinary export when a type or occurrence lining is attached only through IfcRelDefinesByProperties', async () => {
     const relOnlyIfc = `ISO-10303-21;
 HEADER;

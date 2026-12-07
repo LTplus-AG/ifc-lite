@@ -20,7 +20,7 @@
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { cpus, release, tmpdir, totalmem } from 'node:os';
+import { cpus, loadavg, release, tmpdir, totalmem } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -107,6 +107,7 @@ function summarize(sessions, commits) {
     coldMs: stats(sessions.map((s) => s.cold.ms)),
     commitMs: stats(all.map((c) => c.ms)),
     commitPublishMs: stats(all.map((c) => c.publishMs)),
+    load1: stats(sessions.map((s) => s.load1)),
     // By position in the session: shows drift with stack depth and with memory pressure.
     commitMedianByIndexMs: Array.from({ length: commits }, (_, i) => Math.round(median(all.filter((c) => c.commit === i + 1).map((c) => c.ms)))),
   };
@@ -134,9 +135,10 @@ async function main() {
   try {
     for (let round = 1; round <= rounds; round++) {
       for (const fixture of fixtures) {
+        const load1 = loadavg()[0]; // before this session's Chrome starts: other work on the machine
         const result = await session({ chromium, baseUrl, fixture, commits, overlayDir });
-        sessions[fixture.name].push(result);
-        console.error(`round ${round} ${fixture.name}: cold ${result.cold.ms.toFixed(0)} ms, commits ${result.commits.map((c) => c.ms.toFixed(0)).join(' ')} ms`);
+        sessions[fixture.name].push({ load1, ...result });
+        console.error(`round ${round} ${fixture.name}: load ${load1.toFixed(1)}, cold ${result.cold.ms.toFixed(0)} ms, commits ${result.commits.map((c) => c.ms.toFixed(0)).join(' ')} ms`);
       }
     }
   } finally {

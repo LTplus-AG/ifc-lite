@@ -24,8 +24,7 @@ import {
 import type { BimContext } from '@ifc-lite/sdk';
 import type { SandboxConfig, ScriptResult, LogEntry } from './types.js';
 import { DEFAULT_LIMITS, DEFAULT_PERMISSIONS } from './types.js';
-import { buildBridge } from './bridge.js';
-import { transpileTypeScript } from './transpile.js';
+import type { buildBridge } from './bridge.js';
 import {
   acquireQuickJSModule,
   isQuickJSModuleRetired,
@@ -203,7 +202,10 @@ export class Sandbox {
     // holding anything that could. Both checks precede every allocation, so
     // the rejection leaves nothing behind.
     if (this.isDisposed) throw new Error(DISPOSED_MESSAGE);
-    const module = await acquireQuickJSModule();
+    const [module, { buildBridge }] = await Promise.all([
+      acquireQuickJSModule(),
+      import('./bridge.js'),
+    ]);
     if (this.isDisposed) throw new Error(DISPOSED_MESSAGE);
     // Set this.runtime before the try so dispose() can free it if any
     // subsequent step (newContext / buildBridge) throws — otherwise a failed
@@ -289,6 +291,7 @@ export class Sandbox {
     // looksLikeTypeScript missed patterns like Record<string, number>.
     let jsCode = code;
     if (options?.typescript !== false) {
+      const { transpileTypeScript } = await import('./transpile.js');
       jsCode = await transpileTypeScript(code);
     }
 

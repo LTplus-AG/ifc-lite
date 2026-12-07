@@ -1614,17 +1614,6 @@ export class IfcAPI {
      */
     sparseEnd(): void;
     /**
-     * Extract `#id` references from ONLY the given 0-based STEP attribute
-     * indices of already-installed `ids` in the sparse arena, returning every
-     * referenced id not yet present in the arena (sorted, deduplicated).
-     *
-     * Extracts single `#id` attributes and flat `(#id, ...)` lists (not nested
-     * lists or typed wrappers), matching the documented IFC slots such as
-     * `ObjectPlacement` (attr 5), `IfcStyledItem.Styles` (attr 1), and
-     * `IfcRelAssociatesMaterial.RelatingMaterial` (attr 5).
-     */
-    sparseExpandRecordAttrs(ids: Uint32Array | number[], attr_indices: Uint32Array | number[]): Uint32Array;
-    /**
      * Ids reachable from `ids` within `max_depth` hops (`0xFFFFFFFF` for the
      * full closure) that are not installed yet, ascending.
      */
@@ -1644,24 +1633,14 @@ export class IfcAPI {
      */
     sparseMarkAbsent(ids: Uint32Array | number[]): void;
     /**
-     * Sparse pre-pass Stage 1: resolve unit scales, RTC frame (sampled in exact
-     * file order from `rtc_candidate_ids`), site rotation/origin, sparse preamble
-     * (install preamble roots in file order when multiple exist), and inverse
-     * colour/texture edges from the sparse arena.
-     * Returns `{ meta, sparseFacts, rtcSampleCount, rtcResolved, misses }`.
+     * Unified sparse-arena pre-pass dispatcher (packed length-prefixed `u32`
+     * slices + `f64` scalars) to keep JS/WASM FFI glue minimal:
+     * - `stage = 0`: expand STEP attribute refs (`[ids, attrIndices]`) -> `Uint32Array`
+     * - `stage = 1`: meta & sparse facts (`[header(7), rtcCandidates, closureRoots, recordRoots, colourMaps, textureMaps]`)
+     * - `stage = 2`: styles & columns (`[flags(1), styled, colourMaps, matDefs, relMats, voids, fills, aggs, defByType, mappedItems]`, `[planeAngle]`)
+     * - `stage = 3`: orphan type jobs (`[typeCandidates, refRepmaps, instantiatedTypes]`, `[unitScale, planeAngle]`)
      */
-    sparsePrepassMetaAndFacts(project_id: number | null | undefined, site_id: number | null | undefined, rtc_candidate_ids: Uint32Array | number[], closure_roots: Uint32Array | number[], record_roots: Uint32Array | number[], colour_map_ids: Uint32Array | number[], texture_map_ids: Uint32Array | number[], total_records: number, unique_records: number, unsupported_reason: string | null | undefined, allow_placement_fallback: boolean): any;
-    /**
-     * Sparse pre-pass Stage 2: resolve canonical styles, voids, material colours,
-     * type-geometry sets, and material-layer index from the sparse arena.
-     * Returns `{ styles, columns, misses }`.
-     */
-    sparsePrepassStylesAndColumns(styled_ids: Uint32Array | number[], colour_map_ids: Uint32Array | number[], material_def_ids: Uint32Array | number[], rel_material_ids: Uint32Array | number[], void_ids: Uint32Array | number[], fills_ids: Uint32Array | number[], aggregate_ids: Uint32Array | number[], defines_by_type_ids: Uint32Array | number[], mapped_item_ids: Uint32Array | number[], has_layer_set: boolean, plane_angle_to_radians: number): any;
-    /**
-     * Sparse pre-pass Stage 3: decode orphan `IfcTypeProduct` candidates into
-     * type-library geometry job ids. Returns `{ typeJobIds, omittedTypeRecords, misses }`.
-     */
-    sparsePrepassTypeJobs(type_candidate_ids: Uint32Array | number[], referenced_repmaps: Uint32Array | number[], instantiated_type_ids: Uint32Array | number[], length_unit_scale: number, plane_angle_to_radians: number): any;
+    sparsePrepass(stage: number, packed_u32: Uint32Array | number[], scalars_f64: Float64Array | number[]): any;
     /**
      * Drop every installed record but the preamble (the host's byte budget).
      * Mesh caches survive: they are keyed by entity id, not by arena offset.
@@ -3017,13 +2996,10 @@ export interface InitOutput {
     readonly ifcapi_sparseBegin: (a: number, b: number, c: number, d: number) => void;
     readonly ifcapi_sparseEnd: (a: number) => void;
     readonly ifcapi_sparseExpand: (a: number, b: number, c: number, d: number, e: number) => void;
-    readonly ifcapi_sparseExpandRecordAttrs: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly ifcapi_sparseInstall: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly ifcapi_sparseInvalidateDerived: (a: number) => void;
     readonly ifcapi_sparseMarkAbsent: (a: number, b: number, c: number) => void;
-    readonly ifcapi_sparsePrepassMetaAndFacts: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number) => void;
-    readonly ifcapi_sparsePrepassStylesAndColumns: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number, v: number) => void;
-    readonly ifcapi_sparsePrepassTypeJobs: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => void;
+    readonly ifcapi_sparsePrepass: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly ifcapi_sparseReset: (a: number) => void;
     readonly ifcapi_sparseSetInverseEdges: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly ifcapi_sparseStats: (a: number, b: number) => void;

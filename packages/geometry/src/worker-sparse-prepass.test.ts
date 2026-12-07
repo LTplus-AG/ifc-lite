@@ -53,9 +53,26 @@ function buildSourceAndIndex(header: string, records: Array<{ id: number; text: 
   };
 }
 
-function makeMockApi(overrides: Partial<Record<string, unknown>> = {}) {
+function unpackU32Slices(packed: Uint32Array): Uint32Array[] {
+  const out: Uint32Array[] = [];
+  let pos = 0;
+  while (pos < packed.length) {
+    const len = packed[pos++];
+    out.push(packed.slice(pos, pos + len));
+    pos += len;
+  }
+  return out;
+}
+
+function makeMockApi(handlers: {
+  stage0?: (slices: Uint32Array[]) => Uint32Array;
+  stage1?: (slices: Uint32Array[]) => Record<string, unknown>;
+  stage2?: (slices: Uint32Array[], scalars: Float64Array) => Record<string, unknown>;
+  stage3?: (slices: Uint32Array[], scalars: Float64Array) => Record<string, unknown>;
+} = {}) {
   const markedAbsent: number[][] = [];
   const installedIds: number[][] = [];
+  const stageCalls: Record<number, Array<{ slices: Uint32Array[]; scalars: Float64Array }>> = { 0: [], 1: [], 2: [], 3: [] };
   let beginHeader: Uint8Array | null = null;
   let ended = 0;
   const api = {
@@ -64,27 +81,34 @@ function makeMockApi(overrides: Partial<Record<string, unknown>> = {}) {
     sparseInstall: vi.fn((ids: Uint32Array) => { installedIds.push(Array.from(ids)); }),
     sparseMarkAbsent: vi.fn((ids: Uint32Array) => { markedAbsent.push(Array.from(ids)); }),
     sparseExpand: vi.fn(() => new Uint32Array(0)),
-    sparseExpandRecordAttrs: vi.fn(() => new Uint32Array(0)),
-    sparsePrepassMetaAndFacts: vi.fn((..._args: unknown[]) => ({
-      meta: { type: 'meta', unitScale: 1, planeAngleToRadians: 1, rtcOffset: new Float64Array(3), needsShift: false },
-      sparseFacts: { type: 'sparse-facts', preamble: new Uint8Array(0), inverseTargets: new Uint32Array(0), inverseReferrers: new Uint32Array(0) },
-      rtcSampleCount: 1,
-      rtcResolved: true,
-      misses: new Uint32Array(0),
-    })),
-    sparsePrepassStylesAndColumns: vi.fn((..._args: unknown[]) => ({
-      styles: { type: 'styles', styleIds: new Uint32Array(0), styleColors: new Uint8Array(0), voidKeys: new Uint32Array(0), voidCounts: new Uint32Array(0), voidValues: new Uint32Array(0) },
-      columns: { type: 'prepass-columns', referencedRepmaps: new Uint32Array(0), instantiatedTypeIds: new Uint32Array(0), mliElementIds: new Uint32Array(0), mliAxis: new Uint32Array(0), mliLayerCounts: new Uint32Array(0), mliDirectionSense: new Float64Array(0), mliOffset: new Float64Array(0), mliLayerMaterialIds: new Uint32Array(0), mliLayerThicknesses: new Float64Array(0) },
-      misses: new Uint32Array(0),
-    })),
-    sparsePrepassTypeJobs: vi.fn((..._args: unknown[]) => ({
-      typeJobIds: new Uint32Array(0),
-      omittedTypeRecords: 0,
-      misses: new Uint32Array(0),
-    })),
-    ...overrides,
+    sparsePrepass: vi.fn((stage: number, packed: Uint32Array, scalars: Float64Array) => {
+      const slices = unpackU32Slices(packed);
+      stageCalls[stage].push({ slices, scalars });
+      if (stage === 0) return handlers.stage0 ? handlers.stage0(slices) : new Uint32Array(0);
+      if (stage === 1) {
+        return handlers.stage1 ? handlers.stage1(slices) : {
+          meta: { type: 'meta', unitScale: 1, planeAngleToRadians: 1, rtcOffset: new Float64Array(3), needsShift: false },
+          sparseFacts: { type: 'sparse-facts', preamble: new Uint8Array(0), inverseTargets: new Uint32Array(0), inverseReferrers: new Uint32Array(0) },
+          rtcSampleCount: 1,
+          rtcResolved: true,
+          misses: new Uint32Array(0),
+        };
+      }
+      if (stage === 2) {
+        return handlers.stage2 ? handlers.stage2(slices, scalars) : {
+          styles: { type: 'styles', styleIds: new Uint32Array(0), styleColors: new Uint8Array(0), voidKeys: new Uint32Array(0), voidCounts: new Uint32Array(0), voidValues: new Uint32Array(0) },
+          columns: { type: 'prepass-columns', referencedRepmaps: new Uint32Array(0), instantiatedTypeIds: new Uint32Array(0), mliElementIds: new Uint32Array(0), mliAxis: new Uint32Array(0), mliLayerCounts: new Uint32Array(0), mliDirectionSense: new Float64Array(0), mliOffset: new Float64Array(0), mliLayerMaterialIds: new Uint32Array(0), mliLayerThicknesses: new Float64Array(0) },
+          misses: new Uint32Array(0),
+        };
+      }
+      return handlers.stage3 ? handlers.stage3(slices, scalars) : {
+        typeJobIds: new Uint32Array(0),
+        omittedTypeRecords: 0,
+        misses: new Uint32Array(0),
+      };
+    }),
   };
-  return { api: api as unknown as IfcAPI, raw: api, markedAbsent, installedIds, getBeginHeader: () => beginHeader, getEnded: () => ended };
+  return { api: api as unknown as IfcAPI, raw: api, stageCalls, markedAbsent, installedIds, getBeginHeader: () => beginHeader, getEnded: () => ended };
 }
 
 describe('runSparsePrepass', () => {
@@ -102,7 +126,7 @@ describe('runSparsePrepass', () => {
       { id: 7, text: '#7=IfcWallType();\n', cls: 0x40, type: 'IfcWallType' },
     ]);
 
-    const { api, raw, getBeginHeader, getEnded } = makeMockApi();
+    const { api, stageCalls, getBeginHeader, getEnded } = makeMockApi();
     const events: Record<string, unknown>[] = [];
     const msg: GeometryWorkerPrePassSparseMessage = {
       type: 'prepass-streaming-sparse',
@@ -116,17 +140,16 @@ describe('runSparsePrepass', () => {
     expect(getBeginHeader()?.buffer).toBeInstanceOf(ArrayBuffer);
     expect(getEnded()).toBe(1);
 
-    // Stage 1 receives mixed-case IfcProject closure root, IfcSite record root + RTC candidate, and annotation fill-area refusal.
-    const stage1Args = raw.sparsePrepassMetaAndFacts.mock.calls[0];
-    expect(stage1Args[0]).toBe(1); // projectId
-    expect(stage1Args[1]).toBe(2); // siteId
-    expect(Array.from(stage1Args[2] as Uint32Array)).toEqual([2, 3, 4]); // rtcCandidates includes IfcSite (#2) and disabled IfcWall (#3)
-    expect(Array.from(stage1Args[3] as Uint32Array)).toEqual([1]); // closureRoots
-    expect(Array.from(stage1Args[4] as Uint32Array)).toEqual([2]); // recordRoots
-    expect(stage1Args[9]).toBe('annotation fill areas'); // unsupportedReason
+    // Stage 1 receives mixed-case IfcProject closure root, IfcSite record root + RTC candidate, and emits annotation fill-area refusal.
+    const stage1Slices = stageCalls[1][0].slices;
+    expect(Array.from(stage1Slices[0])).toEqual([1, 1, 1, 2, 7, 7, 0]); // hasProject, projectId, hasSite, siteId, total, unique, allowFallback
+    expect(Array.from(stage1Slices[1])).toEqual([2, 3, 4]); // rtcCandidates includes IfcSite (#2) and disabled IfcWall (#3)
+    expect(Array.from(stage1Slices[2])).toEqual([1]); // closureRoots
+    expect(Array.from(stage1Slices[3])).toEqual([2]); // recordRoots
+    expect(events.find((e) => e.type === 'sparse-facts')?.unsupported).toBe('annotation fill areas');
 
     // Stage 3 runs because mixed-case IfcRepresentationMap set hasRepresentationMap=true.
-    expect(raw.sparsePrepassTypeJobs).toHaveBeenCalledTimes(1);
+    expect(stageCalls[3]).toHaveLength(1);
 
     // Jobs contain IfcSite (#2) ONCE (no double-push) and IfcSlab (#4), with disabled IfcWall (#3) excluded.
     const jobEvents = events.filter((e) => e.type === 'jobs');
@@ -146,10 +169,10 @@ describe('runSparsePrepass', () => {
     ]);
 
     let s1Calls = 0, s2Calls = 0, s3Calls = 0;
-    const { api, raw, markedAbsent } = makeMockApi({
-      sparsePrepassMetaAndFacts: vi.fn((...args: unknown[]) => {
+    const { api, stageCalls, markedAbsent } = makeMockApi({
+      stage1: (slices) => {
         s1Calls++;
-        const allowFallback = args[10] as boolean;
+        const allowFallback = slices[0][6] !== 0;
         return {
           meta: { type: 'meta', unitScale: 1, planeAngleToRadians: 1, rtcOffset: new Float64Array(3), needsShift: false },
           sparseFacts: { type: 'sparse-facts', preamble: new Uint8Array(0), inverseTargets: new Uint32Array(0), inverseReferrers: new Uint32Array(0) },
@@ -158,23 +181,23 @@ describe('runSparsePrepass', () => {
           // First call reports only a dangling ID (#9999 not in index) so known.length === 0 && absent.length === 1.
           misses: s1Calls === 1 ? Uint32Array.of(9999) : new Uint32Array(0),
         };
-      }),
-      sparsePrepassStylesAndColumns: vi.fn(() => {
+      },
+      stage2: () => {
         s2Calls++;
         return {
           styles: { type: 'styles', styleIds: new Uint32Array(0), styleColors: new Uint8Array(0), voidKeys: new Uint32Array(0), voidCounts: new Uint32Array(0), voidValues: new Uint32Array(0) },
           columns: { type: 'prepass-columns', referencedRepmaps: new Uint32Array(0), instantiatedTypeIds: new Uint32Array(0), mliElementIds: new Uint32Array(0), mliAxis: new Uint32Array(0), mliLayerCounts: new Uint32Array(0), mliDirectionSense: new Float64Array(0), mliOffset: new Float64Array(0), mliLayerMaterialIds: new Uint32Array(0), mliLayerThicknesses: new Float64Array(0) },
           misses: s2Calls === 1 ? Uint32Array.of(8888) : new Uint32Array(0),
         };
-      }),
-      sparsePrepassTypeJobs: vi.fn(() => {
+      },
+      stage3: () => {
         s3Calls++;
         return {
           typeJobIds: new Uint32Array(0),
           omittedTypeRecords: s3Calls >= 2 ? 1 : 0,
           misses: s3Calls === 1 ? Uint32Array.of(7777) : new Uint32Array(0),
         };
-      }),
+      },
     });
 
     const events: Record<string, unknown>[] = [];
@@ -182,8 +205,8 @@ describe('runSparsePrepass', () => {
 
     // Each stage marks its absent dangling ID and retries so Rust reaches its misses.is_empty() diagnostics path.
     expect(markedAbsent).toEqual([[9999], [8888], [7777]]);
-    expect(s1Calls).toBe(3); // call 1: dangling #9999 -> call 2: misses empty, rtcSampleCount=0 -> call 3: allowPlacementFallback=true
-    expect(raw.sparsePrepassMetaAndFacts.mock.calls[2][10]).toBe(true);
+    expect(s1Calls).toBe(3); // call 1: dangling #9999 -> call 2: misses empty, rtcSampleCount=0 -> call 3: allowPlacementFallback=1
+    expect(stageCalls[1][2].slices[0][6]).toBe(1);
     expect(s2Calls).toBe(2);
     expect(s3Calls).toBe(2);
     expect(events.find((e) => e.type === 'complete')?.omittedTypeRecords).toBe(1);
@@ -192,7 +215,8 @@ describe('runSparsePrepass', () => {
   it('refuses oversized (> 2 MiB) STEP headers via unsupportedReason instead of silently truncating', () => {
     const oversizedStart = 2 * 1024 * 1024 + 64;
     const sab = new SharedArrayBuffer(oversizedStart + 32);
-    const { api, raw, getBeginHeader } = makeMockApi();
+    const { api, getBeginHeader } = makeMockApi();
+    const events: Record<string, unknown>[] = [];
     runSparsePrepass(api, {
       type: 'prepass-streaming-sparse',
       source: sab,
@@ -206,9 +230,9 @@ describe('runSparsePrepass', () => {
       fileTypeIndices: Uint16Array.of(0),
       typeStrings: ['IFCPROJECT'],
       totalRecords: 1,
-    }, () => {});
+    }, (evt) => events.push(evt));
 
     expect(getBeginHeader()?.byteLength).toBe(0);
-    expect(raw.sparsePrepassMetaAndFacts.mock.calls[0][9]).toBe('oversized header');
+    expect(events.find((e) => e.type === 'sparse-facts')?.unsupported).toBe('oversized header');
   });
 });

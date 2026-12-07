@@ -45,16 +45,22 @@ describe('out-of-core config', () => {
     assert.equal(processor.outOfCore, true, 'the global beats a ramp that is off');
   });
 
-  it('keeps the ramp off a resource retry and a federated add; the explicit flag still applies to both', () => {
-    for (const options of [{ ...primary, retry: true }, { ...primary, primary: false }]) {
-      const processor: Processor = {};
-      configureOutOfCore(processor, options, ramp(true));
-      assert.equal(processor.outOfCore, undefined, JSON.stringify(options));
-      setSearch('?perf.ooc=1');
-      configureOutOfCore(processor, options, ramp(true));
-      assert.equal(processor.outOfCore, true, JSON.stringify(options));
-      Reflect.deleteProperty(globalThis, 'location');
-    }
+  it('disables automatic OOC on a resource retry while keeping explicit overrides and federated defaults', () => {
+    const retryProcessor: Processor = {};
+    configureOutOfCore(retryProcessor, { ...primary, retry: true }, ramp(true));
+    assert.equal(retryProcessor.outOfCore, false, 'retry with no explicit flag must force whole-file ingest even past 200 MiB');
+    setSearch('?perf.ooc=1');
+    configureOutOfCore(retryProcessor, { ...primary, retry: true }, ramp(true));
+    assert.equal(retryProcessor.outOfCore, true, 'explicit ?perf.ooc=1 still applies on retry');
+    Reflect.deleteProperty(globalThis, 'location');
+
+    const federatedProcessor: Processor = {};
+    configureOutOfCore(federatedProcessor, { ...primary, primary: false }, ramp(true));
+    assert.equal(federatedProcessor.outOfCore, undefined, 'federated add ignores ramp and defers to pool');
+    setSearch('?perf.ooc=1');
+    configureOutOfCore(federatedProcessor, { ...primary, primary: false }, ramp(true));
+    assert.equal(federatedProcessor.outOfCore, true, 'explicit ?perf.ooc=1 still applies on federated add');
+    Reflect.deleteProperty(globalThis, 'location');
   });
 
   it("reports the arm the primary load's pool ran, not the ramp value", () => {

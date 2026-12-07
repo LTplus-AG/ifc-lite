@@ -15,6 +15,7 @@
 import { alignFileShardRanges } from './shard-file-scan.js';
 import type { ShardColumns } from './shard-stitch.js';
 import type { SharedSourceBacking } from './blocked-source.js';
+import type { OutOfCoreByteSource } from './out-of-core.js';
 import type { SparsePool } from './geometry-parallel-sparse.js';
 import type { ProcessParallelOptions } from './geometry-parallel-options.js';
 import type { StitchedShards } from './shard-stitch.js';
@@ -350,4 +351,15 @@ export function runWithMaterializedSab(
     onSab,
     (err) => { onError(err instanceof Error ? err : new Error(String(err))); },
   );
+}
+
+/** Clamp a `[start, end)` file byte range and read `(offset, length)` from an `OutOfCoreByteSource`. */
+export function readJobRangeFromSource(
+  source: Pick<OutOfCoreByteSource, 'size' | 'read'> | null,
+  start: number,
+  end: number,
+): Uint8Array {
+  if (!source || start < 0 || start >= source.size) return new Uint8Array(0);
+  const length = Math.min(end, source.size) - start;
+  return length > 0 ? source.read(start, length) : new Uint8Array(0);
 }

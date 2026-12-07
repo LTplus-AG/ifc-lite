@@ -122,8 +122,7 @@ export function blockStoreByteSource(
         throw new Error(`BlockedSource corrupt LZ4 block ${i}: expected ${length}, got ${decoded}`);
       }
     } else if (mode === 0) {
-      const reused = takeExact(length);
-      out = reused !== null ? inflateSync(compressed, { out: reused }) : inflateSync(compressed);
+      out = inflateSync(compressed);
       if (out.byteLength !== length) {
         throw new Error(`BlockedSource corrupt deflate block ${i}: expected ${length}, got ${out.byteLength}`);
       }

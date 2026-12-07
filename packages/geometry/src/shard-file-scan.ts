@@ -36,6 +36,8 @@ export const FILE_SHARD_ALIGN_BYTES = 1024 * 1024;
 export const FILE_SHARD_SUB_WINDOW_BYTES = 16 * 1024 * 1024;
 /** 64 KiB block size matching `@ifc-lite/parser` `BlockStore`. */
 export const FILE_SHARD_BLOCK_SIZE = 64 * 1024;
+/** Maximum file size whose record start offsets fit in `Uint32Array` (exact 4 GiB has max offset `0xffff_ffff`). */
+const MAX_U32_INDEXED_FILE_BYTES = 0x1_0000_0000;
 
 export interface GeometryWorkerScanFileShardMessage {
   type: 'scan-file-shard';
@@ -119,6 +121,18 @@ export async function scanFileShard(
   };
 
   const fileSize = file.size;
+  if (!Number.isInteger(fileSize) || fileSize < 0 || fileSize > MAX_U32_INDEXED_FILE_BYTES) {
+    throw new RangeError(`scanFileShard: file size (${fileSize} B) exceeds 4 GiB u32 index limit`);
+  }
+  if (!Number.isInteger(rangeStart) || !Number.isInteger(rangeEnd) || rangeStart < 0 || rangeEnd < rangeStart || rangeEnd > fileSize) {
+    throw new RangeError(`scanFileShard: invalid range [${rangeStart}, ${rangeEnd}) for fileSize=${fileSize}`);
+  }
+  if (rangeStart % FILE_SHARD_BLOCK_SIZE !== 0) {
+    throw new RangeError(`scanFileShard: rangeStart (${rangeStart}) must be a multiple of ${FILE_SHARD_BLOCK_SIZE}`);
+  }
+  if (rangeEnd < fileSize && rangeEnd % FILE_SHARD_BLOCK_SIZE !== 0) {
+    throw new RangeError(`scanFileShard: non-final rangeEnd (${rangeEnd}) must be a multiple of ${FILE_SHARD_BLOCK_SIZE}`);
+  }
   const lz4Scratch = createLz4CompressScratch(FILE_SHARD_BLOCK_SIZE);
   const subShards: ShardScanColumns[] = [];
   const SLAB_BYTES = 4 * 1024 * 1024;

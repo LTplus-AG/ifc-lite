@@ -6,10 +6,9 @@
  * Worker-side sparse pre-pass driver for out-of-core ingest.
  *
  * Replaces the whole-file pre-pass worker (~2.8 GiB peak on 1+ GB IFCs) with a
- * bounded sparse-arena pre-pass (~40–90 MiB peak) that invokes the exact same
- * canonical Rust resolvers (`sparsePrepassMetaAndFacts`,
- * `sparsePrepassStylesAndColumns`, `sparsePrepassTypeJobs`) with miss-driven
- * retries, preserving byte-identity with the whole-file pre-pass.
+ * bounded sparse-arena pre-pass (~40–90 MiB peak) that invokes the canonical
+ * Rust resolvers via `IfcAPI.sparsePrepass(stage, packedU32, scalarsF64)` with
+ * miss-driven retries, preserving byte-identity with the whole-file pre-pass.
  */
 
 import type { IfcAPI } from '@ifc-lite/wasm';
@@ -47,39 +46,44 @@ export interface GeometryWorkerPrePassSparseMessage {
   budgetBytes?: number;
 }
 
-type SparsePrepassApi = Pick<
-  IfcAPI,
-  'sparseBegin' | 'sparseEnd' | 'sparseExpand' | 'sparseInstall' | 'sparseMarkAbsent'
-  | 'sparseExpandRecordAttrs' | 'sparsePrepassMetaAndFacts'
-  | 'sparsePrepassStylesAndColumns' | 'sparsePrepassTypeJobs'
->;
+type SparsePrepassApi = Pick<IfcAPI, 'sparseBegin' | 'sparseEnd' | 'sparseExpand' | 'sparseInstall' | 'sparseMarkAbsent' | 'sparsePrepass'>;
+const EMPTY_F64 = new Float64Array(0);
+const EMPTY_U32 = new Uint32Array(0);
 
-function splitMisses(
-  misses: Uint32Array,
-  index: OutOfCoreIndex,
-): { known: Uint32Array; absent: Uint32Array } {
+function packU32Slices(...slices: readonly Uint32Array[]): Uint32Array {
+  let total = 0;
+  for (const s of slices) total += 1 + s.length;
+  const out = new Uint32Array(total);
+  let pos = 0;
+  for (const s of slices) { out[pos++] = s.length; out.set(s, pos); pos += s.length; }
+  return out;
+}
+
+function expandRecordAttrs(api: SparsePrepassApi, ids: Uint32Array, attrs: Uint32Array): Uint32Array {
+  return api.sparsePrepass(0, packU32Slices(ids, attrs), EMPTY_F64) as Uint32Array;
+}
+
+function splitMisses(misses: Uint32Array, index: OutOfCoreIndex): { known: Uint32Array; absent: Uint32Array } {
   if (misses.length === 0) return { known: misses, absent: misses };
-  const known: number[] = [];
-  const absent: number[] = [];
+  const known: number[] = [], absent: number[] = [];
   for (let i = 0; i < misses.length; i++) {
     const id = misses[i];
-    if (findIndexRow(index.ids, id) >= 0) known.push(id);
-    else absent.push(id);
+    if (findIndexRow(index.ids, id) >= 0) known.push(id); else absent.push(id);
   }
   return {
     known: known.length === misses.length ? misses : Uint32Array.from(known),
-    absent: absent.length === 0 ? new Uint32Array(0) : Uint32Array.from(absent),
+    absent: absent.length === 0 ? EMPTY_U32 : Uint32Array.from(absent),
   };
 }
 
 function u32From(list: number[]): Uint32Array {
-  return list.length === 0 ? new Uint32Array(0) : Uint32Array.from(list);
+  return list.length === 0 ? EMPTY_U32 : Uint32Array.from(list);
 }
 
 function concatU32(lists: readonly Uint32Array[]): Uint32Array {
   let total = 0;
   for (const l of lists) total += l.length;
-  if (total === 0) return new Uint32Array(0);
+  if (total === 0) return EMPTY_U32;
   const merged = new Uint32Array(total);
   let pos = 0;
   for (const l of lists) { merged.set(l, pos); pos += l.length; }
@@ -197,7 +201,7 @@ export function runSparsePrepass(
       if (rtcCandidates.length === startLen) return false;
       const batch = Uint32Array.from(rtcCandidates.slice(startLen));
       installSparseIds(api, source, index, batch, stats, scratch);
-      const placementRoots = api.sparseExpandRecordAttrs(batch, Uint32Array.of(5));
+      const placementRoots = expandRecordAttrs(api, batch, Uint32Array.of(5));
       if (placementRoots.length > 0) {
         ensureSparseClosure(api, source, index, placementRoots, stats, undefined, scratch);
       }
@@ -214,7 +218,7 @@ export function runSparsePrepass(
     }
     if (recordRootsArr.length > 0) installSparseIds(api, source, index, recordRootsArr, stats, scratch);
     if (siteId !== undefined) {
-      const sitePlacement = api.sparseExpandRecordAttrs(Uint32Array.of(siteId), Uint32Array.of(5));
+      const sitePlacement = expandRecordAttrs(api, Uint32Array.of(siteId), Uint32Array.of(5));
       if (sitePlacement.length > 0) {
         ensureSparseClosure(api, source, index, sitePlacement, stats, undefined, scratch);
       }
@@ -222,42 +226,53 @@ export function runSparsePrepass(
     if (colourMapIdsArr.length > 0) installSparseIds(api, source, index, colourMapIdsArr, stats, scratch);
     if (textureMapIdsArr.length > 0) installSparseIds(api, source, index, textureMapIdsArr, stats, scratch);
 
+    const handleMisses = (misses: Uint32Array, canRetry: boolean): boolean => {
+      const { known, absent } = splitMisses(misses, index);
+      if (absent.length > 0) api.sparseMarkAbsent(absent);
+      if (!canRetry || (known.length === 0 && absent.length === 0)) return false;
+      if (known.length > 0) installSparseIds(api, source, index, known, stats, scratch);
+      return true;
+    };
+    const runStage = <T extends { misses: Uint32Array }>(stage: number, packed: Uint32Array, scalars: Float64Array): T => {
+      for (let attempt = 0; ; attempt++) {
+        const res = api.sparsePrepass(stage, packed, scalars) as T;
+        if (handleMisses(res.misses, attempt < MAX_STAGE_RETRIES)) continue;
+        return res;
+      }
+    };
+
     let metaResult: {
-      meta: Record<string, unknown>;
-      sparseFacts: Record<string, unknown>;
-      rtcSampleCount: number;
-      rtcResolved: boolean;
-      misses: Uint32Array;
+      meta: Record<string, unknown>; sparseFacts: Record<string, unknown>;
+      rtcSampleCount: number; rtcResolved: boolean; misses: Uint32Array;
     };
     let allowPlacementFallback = false;
     let missAttempts = 0;
     let rtcCandidatesArr = u32From(rtcCandidates);
     for (;;) {
-      metaResult = api.sparsePrepassMetaAndFacts(
-        projectId, siteId, rtcCandidatesArr, closureRootsArr, recordRootsArr,
-        colourMapIdsArr, textureMapIdsArr, msg.totalRecords, msg.sortedIds.length,
-        unsupportedReason, allowPlacementFallback,
+      const stage1Header = Uint32Array.of(
+        projectId !== undefined ? 1 : 0, projectId ?? 0,
+        siteId !== undefined ? 1 : 0, siteId ?? 0,
+        msg.totalRecords, msg.sortedIds.length,
+        allowPlacementFallback ? 1 : 0,
+      );
+      metaResult = api.sparsePrepass(
+        1,
+        packU32Slices(stage1Header, rtcCandidatesArr, closureRootsArr, recordRootsArr, colourMapIdsArr, textureMapIdsArr),
+        EMPTY_F64,
       ) as typeof metaResult;
-      const { known, absent } = splitMisses(metaResult.misses, index);
-      if (absent.length > 0) api.sparseMarkAbsent(absent);
-      if ((known.length > 0 || absent.length > 0) && missAttempts < MAX_STAGE_RETRIES) {
-        missAttempts++;
-        if (known.length > 0) installSparseIds(api, source, index, known, stats, scratch);
-        continue;
-      }
+      if (handleMisses(metaResult.misses, missAttempts < MAX_STAGE_RETRIES)) { missAttempts++; continue; }
       if (!metaResult.rtcResolved && expandRtcCandidates(RTC_BATCH_STEP)) {
-        rtcCandidatesArr = u32From(rtcCandidates);
-        missAttempts = 0;
-        continue;
+        rtcCandidatesArr = u32From(rtcCandidates); missAttempts = 0; continue;
       }
       if (metaResult.rtcSampleCount === 0 && !allowPlacementFallback) {
-        allowPlacementFallback = true;
-        missAttempts = 0;
-        continue;
+        allowPlacementFallback = true; missAttempts = 0; continue;
       }
       break;
     }
 
+    if (unsupportedReason !== undefined) {
+      metaResult.sparseFacts.unsupported = unsupportedReason;
+    }
     const rawUnitScale = metaResult.meta.unitScale as number | undefined;
     const lengthUnitScale = typeof rawUnitScale === 'number' && Number.isFinite(rawUnitScale) ? rawUnitScale : 1.0;
     const planeAngleToRadians = (metaResult.meta.planeAngleToRadians as number | undefined) ?? 1.0;
@@ -278,38 +293,28 @@ export function runSparsePrepass(
     if (stage2Roots.length > 0) installSparseIds(api, source, index, stage2Roots, stats, scratch);
 
     const closureLists: Uint32Array[] = [];
-    if (styledIdsArr.length > 0) closureLists.push(api.sparseExpandRecordAttrs(styledIdsArr, Uint32Array.of(1)));
-    if (colourMapIdsArr.length > 0) closureLists.push(api.sparseExpandRecordAttrs(colourMapIdsArr, Uint32Array.of(2)));
-    if (materialDefIdsArr.length > 0) closureLists.push(api.sparseExpandRecordAttrs(materialDefIdsArr, Uint32Array.of(2, 3)));
-    if (relMaterialIdsArr.length > 0) closureLists.push(api.sparseExpandRecordAttrs(relMaterialIdsArr, Uint32Array.of(5)));
+    if (styledIdsArr.length > 0) closureLists.push(expandRecordAttrs(api, styledIdsArr, Uint32Array.of(1)));
+    if (colourMapIdsArr.length > 0) closureLists.push(expandRecordAttrs(api, colourMapIdsArr, Uint32Array.of(2)));
+    if (materialDefIdsArr.length > 0) closureLists.push(expandRecordAttrs(api, materialDefIdsArr, Uint32Array.of(2, 3)));
+    if (relMaterialIdsArr.length > 0) closureLists.push(expandRecordAttrs(api, relMaterialIdsArr, Uint32Array.of(5)));
     const combinedClosureRoots = concatU32(closureLists);
     if (combinedClosureRoots.length > 0) {
       ensureSparseClosure(api, source, index, combinedClosureRoots, stats, undefined, scratch);
     }
     if (mappedItemIdsArr.length > 0) {
-      const repMapRefs = api.sparseExpandRecordAttrs(mappedItemIdsArr, Uint32Array.of(0));
+      const repMapRefs = expandRecordAttrs(api, mappedItemIdsArr, Uint32Array.of(0));
       if (repMapRefs.length > 0) installSparseIds(api, source, index, repMapRefs, stats, scratch);
     }
 
-    let stage2: {
-      styles: Record<string, unknown>;
-      columns: Record<string, unknown>;
-      misses: Uint32Array;
-    };
-    for (let attempt = 0; ; attempt++) {
-      stage2 = api.sparsePrepassStylesAndColumns(
+    const stage2 = runStage<{ styles: Record<string, unknown>; columns: Record<string, unknown>; misses: Uint32Array }>(
+      2,
+      packU32Slices(
+        Uint32Array.of(hasLayerSet ? 1 : 0),
         styledIdsArr, colourMapIdsArr, materialDefIdsArr, relMaterialIdsArr,
-        voidIdsArr, fillsIdsArr, aggregateIdsArr, definesByTypeIdsArr,
-        mappedItemIdsArr, hasLayerSet, planeAngleToRadians,
-      ) as typeof stage2;
-      const { known, absent } = splitMisses(stage2.misses, index);
-      if (absent.length > 0) api.sparseMarkAbsent(absent);
-      if ((known.length > 0 || absent.length > 0) && attempt < MAX_STAGE_RETRIES) {
-        if (known.length > 0) installSparseIds(api, source, index, known, stats, scratch);
-        continue;
-      }
-      break;
-    }
+        voidIdsArr, fillsIdsArr, aggregateIdsArr, definesByTypeIdsArr, mappedItemIdsArr,
+      ),
+      Float64Array.of(planeAngleToRadians),
+    );
 
     emit(stage2.styles);
     emit(stage2.columns);
@@ -345,26 +350,18 @@ export function runSparsePrepass(
       const instantiatedTypeIds = (stage2.columns.instantiatedTypeIds as Uint32Array | undefined) ?? new Uint32Array(0);
       installSparseIds(api, source, index, candidatesArr, stats, scratch);
       const refSet = referencedRepmaps.length > 0 ? new Set(referencedRepmaps) : null;
-      const allMapRefs = api.sparseExpandRecordAttrs(candidatesArr, Uint32Array.of(6));
+      const allMapRefs = expandRecordAttrs(api, candidatesArr, Uint32Array.of(6));
       const unrefMaps = refSet ? allMapRefs.filter((id) => !refSet.has(id)) : allMapRefs;
       if (unrefMaps.length > 0) {
         installSparseIds(api, source, index, unrefMaps, stats, scratch);
-        const shapeReps = api.sparseExpandRecordAttrs(unrefMaps, Uint32Array.of(1));
+        const shapeReps = expandRecordAttrs(api, unrefMaps, Uint32Array.of(1));
         if (shapeReps.length > 0) installSparseIds(api, source, index, shapeReps, stats, scratch);
       }
-      let stage3: { typeJobIds: Uint32Array; omittedTypeRecords: number; misses: Uint32Array };
-      for (let attempt = 0; ; attempt++) {
-        stage3 = api.sparsePrepassTypeJobs(
-          candidatesArr, referencedRepmaps, instantiatedTypeIds, lengthUnitScale, planeAngleToRadians,
-        ) as typeof stage3;
-        const { known, absent } = splitMisses(stage3.misses, index);
-        if (absent.length > 0) api.sparseMarkAbsent(absent);
-        if ((known.length > 0 || absent.length > 0) && attempt < MAX_STAGE_RETRIES) {
-          if (known.length > 0) installSparseIds(api, source, index, known, stats, scratch);
-          continue;
-        }
-        break;
-      }
+      const stage3 = runStage<{ typeJobIds: Uint32Array; omittedTypeRecords: number; misses: Uint32Array }>(
+        3,
+        packU32Slices(candidatesArr, referencedRepmaps, instantiatedTypeIds),
+        Float64Array.of(lengthUnitScale, planeAngleToRadians),
+      );
       omittedTypeRecords = stage3.omittedTypeRecords ?? 0;
       if (stage3.typeJobIds.length > 0) {
         const jobs = new Uint32Array(stage3.typeJobIds.length * 3);

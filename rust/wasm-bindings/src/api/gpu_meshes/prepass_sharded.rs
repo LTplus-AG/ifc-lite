@@ -45,6 +45,7 @@ pub(super) fn stream_meta_unit_scale(meta: &ifc_lite_processing::stream_meta::St
 /// `null` when absent). Used by both the
 /// `buildPrePassOnce` result object and the streaming `meta` events so all
 /// three emission points serialize identically.
+#[inline(never)]
 pub(super) fn set_stream_meta_props(
     obj: &js_sys::Object,
     meta: &ifc_lite_processing::stream_meta::StreamMeta,
@@ -353,6 +354,7 @@ impl IfcAPI {
 /// (styleIds/styleColors/styleFinishes/voidKeys/voidCounts/voidValues/materialElementIds/
 /// materialColorCounts/materialColors). Shared by the serial pre-pass's
 /// styles event and the sharded finalize so the two cannot drift.
+#[inline(never)]
 pub(super) fn styles_payload(
     resolved: &ifc_lite_processing::prepass::ResolvedPrepass,
     geometry_finishes: &rustc_hash::FxHashMap<u32, ifc_lite_processing::style::SpecularMaterial>,
@@ -365,6 +367,7 @@ pub(super) fn styles_payload(
 
 /// [`styles_payload`] with the style columns precomputed (the sharded
 /// finalize computes them via the column-based flatten).
+#[inline(never)]
 pub(super) fn styles_payload_with_flat(
     (style_ids_vec, style_colors_vec, style_finishes_vec): (Vec<u32>, Vec<u8>, Vec<f32>),
     resolved: &ifc_lite_processing::prepass::ResolvedPrepass,

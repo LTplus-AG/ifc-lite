@@ -132,7 +132,7 @@ export class ProjectionCollector {
     if (!outline || outline.contours.length === 0) return null;
     return outlineToProjectionLines(outline,
       { entityId: mesh.expressId, ifcType: mesh.ifcType ?? 'Unknown', modelIndex: mesh.modelIndex ?? 0 },
-      config.plane, this.bands, side);
+      config.plane, this.bands, side, mesh);
   }
 
   /** The collected lines. Projection edges are bounded by depth and visibility, not the cut extent. */

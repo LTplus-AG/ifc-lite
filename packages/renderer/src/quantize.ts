@@ -207,22 +207,54 @@ const MAX_TURNED_AREA_FRACTION = 0.05;
 /** cos² of the 20° turn `MAX_TURNED_AREA_FRACTION` counts (the wasm encoder's `MIN_LATTICE_COS2`). */
 const MIN_LATTICE_COS2 = Math.cos((20 * Math.PI) / 180) ** 2;
 
-/** Source area (as `|n|`) of some triangles, and how much of it the lattice collapses, or keeps but turns. */
+/**
+ * Share of one entity's triangles whose edges the lattice may distort before
+ * its batch stays f32 (#12879). A triangle is distorted when snapping moves
+ * one end of any of its edges, relative to the other, by more than
+ * `MAX_EDGE_SNAP_RATIO` of the edge's length (25%), and severely distorted past
+ * `MAX_SEVERE_EDGE_SNAP_RATIO` (35%). Counting triangles rather than edges
+ * avoids triple-counting uniformly fine hardware while preserving full weight
+ * on bolt-hole and 1 mm clearance triangles (each carries one short rim/gap
+ * edge and two long plate/beam edges). The severe tier catches 1 mm opening
+ * clearances whose few pier edges stretch by 38–95% without collapsing.
+ */
+const MAX_DISTORTED_TRIANGLE_FRACTION = 0.23;
+/** How far, as a share of its length, the lattice may move one end of an edge against the other (`MAX_DISTORTED_TRIANGLE_FRACTION`). */
+const MAX_EDGE_SNAP_RATIO = 0.25;
+/** `MAX_EDGE_SNAP_RATIO`² (the wasm encoder's `MAX_EDGE_SNAP_RATIO_SQ`). */
+const MAX_EDGE_SNAP_RATIO_SQ = MAX_EDGE_SNAP_RATIO * MAX_EDGE_SNAP_RATIO;
+/** Share of one entity's triangles whose edges may distort past `MAX_SEVERE_EDGE_SNAP_RATIO` (#12879). */
+const MAX_SEVERE_TRIANGLE_FRACTION = 0.15;
+/** Severe per-edge snap distortion ratio (`MAX_SEVERE_TRIANGLE_FRACTION`). */
+const MAX_SEVERE_EDGE_SNAP_RATIO = 0.35;
+/** `MAX_SEVERE_EDGE_SNAP_RATIO`² (the wasm encoder's `MAX_SEVERE_EDGE_SNAP_RATIO_SQ`). */
+const MAX_SEVERE_EDGE_SNAP_RATIO_SQ = MAX_SEVERE_EDGE_SNAP_RATIO * MAX_SEVERE_EDGE_SNAP_RATIO;
+
+/**
+ * Source area (as `|n|`) of some triangles, and how much of it the lattice collapses, or keeps but turns; and
+ * how many triangles have an edge the lattice distorts (past 25% or 35% of its length).
+ */
 export interface LatticeLoss {
   area: number;
   collapsed: number;
   turned: number;
+  triangles?: number;
+  distortedTriangles?: number;
+  severelyDistortedTriangles?: number;
   rimSegments?: Set<string>;
   flattenedRim?: boolean;
 }
 
 export function emptyLatticeLoss(): LatticeLoss {
-  return { area: 0, collapsed: 0, turned: 0 };
+  return { area: 0, collapsed: 0, turned: 0, triangles: 0, distortedTriangles: 0, severelyDistortedTriangles: 0 };
 }
 
 /** Whether the lattice visibly destroys the shape `loss` sums up: the batch gate's rule for one entity. */
 export function latticeLoses(loss: LatticeLoss): boolean {
-  return loss.flattenedRim === true || loss.collapsed > loss.area * MAX_COLLAPSED_AREA_FRACTION || loss.turned > loss.area * MAX_TURNED_AREA_FRACTION;
+  const triangles = loss.triangles ?? 0;
+  return loss.flattenedRim === true || loss.collapsed > loss.area * MAX_COLLAPSED_AREA_FRACTION || loss.turned > loss.area * MAX_TURNED_AREA_FRACTION
+    || (loss.distortedTriangles ?? 0) > triangles * MAX_DISTORTED_TRIANGLE_FRACTION
+    || (loss.severelyDistortedTriangles ?? 0) > triangles * MAX_SEVERE_TRIANGLE_FRACTION;
 }
 
 /** Each vertex's lattice node, `round(p / QUANT_STEP)` per axis, from positions at `strideFloats`; into `nodes` when given (at least 3 per vertex). */
@@ -236,8 +268,21 @@ export function latticeNodes(vertexData: Float32Array, strideFloats: number, nod
 }
 
 /**
+ * Distortion tier of source edge `(sx, sy, sz)` with lattice delta `(qx, qy, qz)`:
+ * 0 = within 25%, 1 = past 25%, 2 = past 35%. A zero-length source edge returns 0.
+ */
+function edgeDistortionTier(sx: number, sy: number, sz: number, qx: number, qy: number, qz: number): number {
+  const lengthSq = sx * sx + sy * sy + sz * sz;
+  const mx = qx * QUANT_STEP - sx, my = qy * QUANT_STEP - sy, mz = qz * QUANT_STEP - sz;
+  const errorSq = mx * mx + my * my + mz * mz;
+  if (!(errorSq > MAX_EDGE_SNAP_RATIO_SQ * lengthSq)) return 0;
+  return errorSq > MAX_SEVERE_EDGE_SNAP_RATIO_SQ * lengthSq ? 2 : 1;
+}
+
+/**
  * Add triangle `a, b, c` to `loss`: its source `|n|`, and that again under
- * `collapsed` and `turned` when its lattice nodes lose the face. A degenerate
+ * `collapsed` and `turned` when its lattice nodes lose the face; and whether
+ * any of its three edges distorts past 25% or 35% of its length. A degenerate
  * source triangle adds nothing.
  */
 export function addLatticeTriangle(
@@ -253,6 +298,18 @@ export function addLatticeTriangle(
   const na = a * 3, nb = b * 3, nc = c * 3;
   const qux = nodes[nb] - nodes[na], quy = nodes[nb + 1] - nodes[na + 1], quz = nodes[nb + 2] - nodes[na + 2];
   const qvx = nodes[nc] - nodes[na], qvy = nodes[nc + 1] - nodes[na + 1], qvz = nodes[nc + 2] - nodes[na + 2];
+  const wx = vertexData[pc] - vertexData[pb], wy = vertexData[pc + 1] - vertexData[pb + 1], wz = vertexData[pc + 2] - vertexData[pb + 2];
+  const qwx = nodes[nc] - nodes[nb], qwy = nodes[nc + 1] - nodes[nb + 1], qwz = nodes[nc + 2] - nodes[nb + 2];
+  loss.triangles = (loss.triangles ?? 0) + 1;
+  const tier = Math.max(
+    edgeDistortionTier(ux, uy, uz, qux, quy, quz),
+    edgeDistortionTier(wx, wy, wz, qwx, qwy, qwz),
+    edgeDistortionTier(vx, vy, vz, qvx, qvy, qvz),
+  );
+  if (tier > 0) {
+    loss.distortedTriangles = (loss.distortedTriangles ?? 0) + 1;
+    if (tier > 1) loss.severelyDistortedTriangles = (loss.severelyDistortedTriangles ?? 0) + 1;
+  }
   // Integer lattice offsets: every product is exact, so zero means collapsed.
   const qnx = quy * qvz - quz * qvy, qny = quz * qvx - qux * qvz, qnz = qux * qvy - quy * qvx;
   const qnSq = qnx * qnx + qny * qny + qnz * qnz;
@@ -281,8 +338,11 @@ export function addLatticeTriangle(
 /**
  * True when snapping a batch onto the lattice would visibly destroy shape:
  * some entity loses more than `MAX_COLLAPSED_AREA_FRACTION` of its triangle
- * area to triangles that become zero-area, or more than
- * `MAX_TURNED_AREA_FRACTION` to faces that turn past 20°. Sub-millimetre
+ * area to triangles that become zero-area, more than
+ * `MAX_TURNED_AREA_FRACTION` to faces that turn past 20°, or distorts an edge
+ * on more than `MAX_DISTORTED_TRIANGLE_FRACTION` of its triangles past 25% (or
+ * `MAX_SEVERE_TRIANGLE_FRACTION` past 35%: bolt holes and 1 mm clearances,
+ * #12879). Sub-millimetre
  * slivers and small chamfers occur in most models and stay quantized; small
  * round members (Ø≈2 mm rods, railing bars, thin pipes, rebar) collapse or
  * crumple wholesale and must not (#9068, #11444). Scene routing keeps such

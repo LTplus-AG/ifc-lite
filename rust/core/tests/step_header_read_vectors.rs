@@ -227,10 +227,20 @@ fn records_before_a_header_without_a_marker_are_kept() {
     assert!(found.contains(&5) && found.contains(&1), "{found:?}");
 }
 
-/// A REFERENCE section left open over the model's records, with no DATA
+/// A REFERENCE section over the model's records, closed but with no DATA
 /// marker: the records are kept (#12846 follow-up).
 #[test]
 fn records_in_a_reference_section_without_a_marker_are_kept() {
     let file = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nREFERENCE;\n#1=IFCWALL('a',$);\n#2=IFCSLAB('b',$);\nENDSEC;\nEND-ISO-10303-21;\n";
     assert_eq!(ids(file), vec![1, 2]);
+}
+
+/// An ANCHOR or REFERENCE section that never closes, over the model's
+/// records, with no DATA marker: the records are kept (#12846 follow-up).
+#[test]
+fn records_in_an_unclosed_reference_section_are_kept() {
+    for section in ["REFERENCE", "ANCHOR"] {
+        let file = format!("ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\n{section};\n#1=IFCWALL('a',$);\n#2=IFCSLAB('b',$);\nEND-ISO-10303-21;\n");
+        assert_eq!(ids(&file), vec![1, 2], "{section}");
+    }
 }

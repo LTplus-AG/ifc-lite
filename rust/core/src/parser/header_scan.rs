@@ -130,7 +130,8 @@ pub struct HeaderBounds {
     pub header_end: Option<usize>,
     /// Where the entity scan starts: just past the marker, else the first
     /// record after the header closes, else the statement that ended the walk
-    /// after it closed (`END-ISO-10303-21`), else 0.
+    /// after it closed (`END-ISO-10303-21`), else 0. Without a marker after an
+    /// ANCHOR or REFERENCE section, closed or not, it is 0.
     pub(crate) body_start: usize,
     /// Whether `body_start` is just past a DATA marker.
     marked: bool,
@@ -209,7 +210,7 @@ fn walk(text: &[u8], mut at: usize) -> HeaderBounds {
         }
         if (text[start] == b'#' && !in_reference) || keyword.eq_ignore_ascii_case(b"END-ISO-10303-21") {
             let header_end = if opened { header_end.or(Some(start)) } else { header_end };
-            return without_marker(text, header_end, last, if closed && !after_reference { start } else { 0 });
+            return without_marker(text, header_end, last, if closed && !after_reference && !in_reference { start } else { 0 });
         }
         // A file that does not open with `ISO-10303-21;` or `HEADER;` has no
         // header to walk, so text that is not STEP is not read to its end for

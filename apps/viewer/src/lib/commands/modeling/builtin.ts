@@ -4,13 +4,14 @@
 
 /**
  * The viewer's built-in modeling commands (charter #6232, WP2), registered
- * once on import, and the session's workplane resolver. Imported by the command HUD row (`tool-hud-registry.ts`),
- * which every viewer mounts, and by tests that start a built-in command.
+ * once on import. Loaded on the first `startCommand` (`lazy-edit-commands.ts`) and when the
+ * command HUD row first renders, and imported by tests that start a built-in command.
  */
 
-import { getModelingCommand, registerModelingCommand, setRoofHeightResolver, setWorkplaneResolver } from './registry.js';
-import { topOfWalls } from './top-of-walls.js';
-import { buildStoreyWorkplane } from './workplane.js';
+import { getModelingCommand, registerModelingCommand } from './registry.js';
+// The workplane and roof-height resolvers are installed at startup (`builtin-resolvers.ts`);
+// imported here too so a test that starts a built-in command gets them.
+import './builtin-resolvers.js';
 import { BEAM_PLACE } from './commands/beam-place.js';
 import { COLUMN_PLACE } from './commands/column-place.js';
 import { ELEMENT_SPLIT } from './commands/element-split.js';
@@ -66,9 +67,3 @@ registerOnce(ELEMENT_ALIGN);
 registerOnce(CURTAINWALL_PLACE);
 registerOnce(GRID_PLACE);
 registerOnce(ELEMENT_TRIM_EXTEND);
-
-setRoofHeightResolver(topOfWalls);
-
-setWorkplaneResolver((s, modelId, spec) => (spec.kind === 'storey'
-  ? buildStoreyWorkplane(s, modelId, spec.storeyId, spec.offset)
-  : { refused: 'Section workplanes are not supported yet.' }));

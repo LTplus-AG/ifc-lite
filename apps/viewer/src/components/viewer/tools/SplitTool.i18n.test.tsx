@@ -25,6 +25,7 @@ import { useViewerStore } from '@/store';
 import { renderScene } from '../../viewport-ui/scene/test/scene-test-support.js';
 import { ViewportHud } from '../../viewport-ui/hud/ViewportHud.js';
 import { ToolOverlays } from '../ToolOverlays.js';
+import * as toolHudRegistry from '@/lib/viewport-ui/tool-hud-registry';
 import { SceneOverlayRoot } from '@/components/viewport-ui/scene';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import { MODEL_ID, STOREY, seedModelingSession } from '@/test/modeling-session-fixture';
@@ -87,6 +88,7 @@ function assertTranslates(root: ParentNode, keys: SplitToolKey[], localeName: st
 /** `element.split` running on a real wall, aiming 1.5 m along it. */
 async function aim(): Promise<void> {
   await seedModelingSession();
+  await (toolHudRegistry as { loadCommandHud?: () => Promise<void> }).loadCommandHud?.();
   useViewerStore.setState({ cameraCallbacks: { projectToScreen: () => ({ x: 10, y: 10 }), getViewpoint: () => null } } as unknown as Partial<ReturnType<typeof useViewerStore.getState>>);
   const s = useViewerStore.getState();
   const wall = s.addWall(MODEL_ID, STOREY, { Start: [0, 0, 0], End: [3, 0, 0], Thickness: 0.2, Height: 3 });

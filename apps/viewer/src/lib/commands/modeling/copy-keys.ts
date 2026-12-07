@@ -13,7 +13,10 @@
 import { toast } from '@/components/ui/toast';
 import { resolve as translate } from '@/i18n/registry';
 import { useViewerStore } from '@/store';
+import { isMutationAuthoringRuntimeLoaded } from '@/store/slices/mutationSlice.entry';
 import { copySelectionToClipboard, readCopyClipboard } from './copy-clipboard.js';
+import { loadEditCommand } from './lazy-edit-commands.js';
+import { getModelingCommand } from './registry.js';
 import { commitCommand, updateCommandGesture } from './runtime.js';
 import type { PasteGesture } from './commands/element-paste.js';
 
@@ -33,14 +36,31 @@ export function copyShortcut(options: { hasTextSelection?: () => boolean } = {})
   return true;
 }
 
+let pasteInPlaceGeneration = 0;
+
 /** Start a paste; `inPlace` commits it at once. */
 export function pasteShortcut(launch: (id: string) => boolean, inPlace: boolean): boolean {
   if (!readCopyClipboard()) {
     toast.info(translate('copyArray.paste.empty'));
     return true;
   }
+  const commitInPlace = () => {
+    updateCommandGesture((g) => ({ ...(g as PasteGesture), inPlace: true }));
+    commitCommand();
+  };
+  if (inPlace && (!getModelingCommand('element.paste') || !isMutationAuthoringRuntimeLoaded())) {
+    const session = useViewerStore.getState().session;
+    const generation = ++pasteInPlaceGeneration;
+    void loadEditCommand('element.paste').then(() => {
+      if (generation !== pasteInPlaceGeneration) return;
+      if ((session !== null && useViewerStore.getState().session !== session) || !readCopyClipboard()) return;
+      if (!launch('element.paste')) return;
+      commitInPlace();
+    }, (error: unknown) => console.error('[modeling] Could not load element.paste', error));
+    return true;
+  }
+  ++pasteInPlaceGeneration;
   if (!launch('element.paste') || !inPlace) return true;
-  updateCommandGesture((g) => ({ ...(g as PasteGesture), inPlace: true }));
-  commitCommand();
+  commitInPlace();
   return true;
 }

@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { isLazyEditCommand, loadEditCommand } from '@/lib/commands/modeling/lazy-edit-commands';
+import { isMutationAuthoringRuntimeLoaded } from '@/store/slices/mutationSlice.entry';
 import { getSplitWidth, splitFits } from '@/components/viewer/model/model-layout';
 
 /**
@@ -258,7 +259,8 @@ export const createAuthoringSessionSlice: StateCreator<ViewerState, [], [], Auth
 
     startCommand: (id) => {
       ++editCommandGeneration;
-      if (!getModelingCommand(id) && isLazyEditCommand(id)) {
+      const command = getModelingCommand(id);
+      if ((!command && isLazyEditCommand(id)) || (command && !isMutationAuthoringRuntimeLoaded())) {
         if (!get().session && !get().enterModelWorkspace()) return;
         get().endCommand('switch');
         const generation = ++editCommandGeneration;

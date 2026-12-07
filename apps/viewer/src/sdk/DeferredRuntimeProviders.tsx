@@ -18,6 +18,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { isChunkLoadError } from '@/lib/chunk-load-error';
 import { recoverChunkLoad } from '@/lib/chunk-version-skew';
+import { ensureMutationAuthoringRuntime } from '@/store/slices/mutationSlice.entry';
 import { BimReactContext } from './bim-context.js';
 import {
   ExtensionHostContext,
@@ -39,7 +40,8 @@ function isSdkRequest(data: unknown): boolean {
 type ViewerRuntimeBootComponent = (props: ViewerRuntimeBootProps) => null;
 export type ViewerRuntimeLoader = () => Promise<{ ViewerRuntimeBoot: ViewerRuntimeBootComponent }>;
 
-const loadDefaultRuntime: ViewerRuntimeLoader = () => import('./viewer-runtime-impl.js');
+const loadDefaultRuntime: ViewerRuntimeLoader = () =>
+  Promise.all([import('./viewer-runtime-impl.js'), ensureMutationAuthoringRuntime()]).then(([m]) => m);
 
 interface RuntimeWaiter {
   resolve: () => void;

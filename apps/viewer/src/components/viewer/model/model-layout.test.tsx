@@ -17,7 +17,7 @@ import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
 import { useViewerStore } from '@/store';
-import { cleanup, click, render } from '@/test/render.js';
+import { cleanup, click, render, waitFor } from '@/test/render.js';
 import { seedModelingSession } from '@/test/modeling-session-fixture';
 import '@/lib/commands/modeling/builtin';
 import { HANDLE_PX, MODEL_3D_MIN_PX, PLAN_MIN_PX, effectiveModelLayout, planPaneWidth, splitFits } from './model-layout';
@@ -97,18 +97,20 @@ describe('ModelWorkspaceSplit applies the rule (#6232 M2.4)', () => {
     cleanup();
   });
 
-  it('never picked, wide enough: the plan shows beside 3D', () => {
+  it('never picked, wide enough: the plan shows beside 3D', async () => {
     restore = splitWidth(1280);
     const ui = render(<><ModelToolRail /><ModelWorkspaceSplit><div data-probe-3d /></ModelWorkspaceSplit></>);
+    await waitFor(() => ui.querySelector('[data-plan-view]') !== null, 'lazy PlanView mounts');
     assert.ok(ui.querySelector('[data-plan-view]'));
     assert.equal(ui.querySelector('[data-model-layout]')?.getAttribute('data-model-layout'), 'split');
   });
 
-  it('never picked, too narrow: 3D alone, the plan one click away once there is room', () => {
+  it('never picked, too narrow: 3D alone, the plan one click away once there is room', async () => {
     restore = splitWidth(NEED - 1);
     // #9296: with the sidebar already folded nothing can make room.
     act(() => useViewerStore.getState().setSidebarMode('collapsed'));
     const ui = render(<><ModelToolRail /><ModelWorkspaceSplit><div data-probe-3d /></ModelWorkspaceSplit></>);
+    await waitFor(() => ui.querySelector('[role="radio"]') !== null, 'plan layout radios mount');
     assert.equal(ui.querySelector('[data-model-plan-pane]')?.getAttribute('aria-hidden'), 'true');
     const split = [...ui.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(button => button.textContent?.startsWith('Split'));
     assert.ok(split && !split.disabled, 'Split stays available');
@@ -118,10 +120,11 @@ describe('ModelWorkspaceSplit applies the rule (#6232 M2.4)', () => {
     assert.ok(ui.querySelector('[data-model-layout-notice]'), 'an explicit Split pick explains the fallback');
   });
 
-  it('too narrow beside an expanded sidebar: picking Split folds it to make room (#9296)', () => {
+  it('too narrow beside an expanded sidebar: picking Split folds it to make room (#9296)', async () => {
     restore = splitWidth(NEED - 1);
     act(() => useViewerStore.getState().setSidebarMode('expanded'));
     const ui = render(<><ModelToolRail /><ModelWorkspaceSplit><div data-probe-3d /></ModelWorkspaceSplit></>);
+    await waitFor(() => ui.querySelector('[role="radio"]') !== null, 'plan layout radios mount');
     const split = [...ui.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(button => button.textContent?.startsWith('Split'));
     assert.ok(split && !split.disabled, 'folding the sidebar can make room');
     click(split);

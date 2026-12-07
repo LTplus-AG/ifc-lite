@@ -1,0 +1,82 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Behavioral tests for PR 5 cold-boot deferrals (modeling commands/HUD and
+ * `mutationSlice.lazy`). Imports only pre-existing modules at top level for
+ * revert-oracle compatibility.
+ */
+import '@/test/setup-dom.js';
+import { afterEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { create } from 'zustand';
+import { cleanup } from '@/test/render.js';
+import { useViewerStore, type ViewerState } from '@/store';
+import { getModelingCommand } from '@/lib/commands/modeling/registry.js';
+import * as lazyEditCommands from '@/lib/commands/modeling/lazy-edit-commands.js';
+import * as toolHudRegistry from '@/lib/viewport-ui/tool-hud-registry.js';
+
+type LazyRegistry = typeof toolHudRegistry & { loadCommandHud?: () => Promise<void> };
+type LazyEditApi = typeof lazyEditCommands & {
+  loadBuiltinCommands?: () => Promise<void>;
+  BUILTIN_COMMAND_IDS?: ReadonlySet<string>;
+};
+
+afterEach(() => {
+  cleanup();
+});
+
+describe('PR 5 deferred modeling commands and mutationSlice.lazy', () => {
+  it('keeps known built-in modeling commands lazy until loaded and ignores unknown IDs', async () => {
+    const editApi = lazyEditCommands as LazyEditApi;
+    const reg = toolHudRegistry as LazyRegistry;
+    assert.equal(typeof reg.loadCommandHud, 'function', 'tool-hud-registry exports loadCommandHud');
+    assert.equal(typeof editApi.loadBuiltinCommands, 'function', 'lazy-edit-commands exports loadBuiltinCommands');
+    assert.ok(editApi.BUILTIN_COMMAND_IDS instanceof Set && editApi.BUILTIN_COMMAND_IDS.size >= 25);
+    assert.equal(editApi.isLazyEditCommand('wall.place'), true, 'built-in commands start unloaded on cold boot');
+    assert.equal(editApi.isLazyEditCommand('unknown.command.id'), false, 'unknown command IDs are not treated as lazy commands');
+    await reg.loadCommandHud!();
+    assert.equal(editApi.isLazyEditCommand('wall.place'), false, 'loading command HUD registers built-in commands');
+    for (const id of editApi.BUILTIN_COMMAND_IDS) {
+      assert.ok(getModelingCommand(id), `built-in command ${id} registered after load`);
+    }
+  });
+
+  it('mutationSlice.lazy handles cold reads/clears, refuses pre-load writes, preserves state, and hydrates once', async () => {
+    const lazyPath = '../../store/slices/mutationSlice.lazy.js';
+    const mod = await import(lazyPath).then(
+      (loaded) => loaded as typeof import('@/store/slices/mutationSlice.lazy.js'),
+      () => null,
+    );
+    assert.ok(mod, 'mutationSlice.lazy module must be present to defer authoring runtime off cold boot');
+    const store = create<ViewerState>()((set, get, api) => ({
+      ...useViewerStore.getState(),
+      models: new Map([['m1', { id: 'm1' } as never]]), ifcDataStore: null, scheduleSourceModelId: null,
+      scheduleIsEdited: false, scheduleData: null, clearGeneratedSchedule: () => 0,
+      ...mod.createMutationSlice(set, get, api),
+    }));
+    assert.equal(mod.isMutationAuthoringRuntimeLoaded(), false);
+    assert.equal(store.getState().getMutationView('m1'), null);
+    let cleared = 0;
+    const stubView = { clear: () => { cleared += 1; }, getMutations: () => [], getModifiedEntityCount: () => 0 };
+    store.getState().registerMutationView('m1', stubView as never);
+    assert.equal(store.getState().mutationVersion, 0, 'registerMutationView does not bump mutationVersion');
+    store.getState().clearMutations('m1');
+    assert.equal(cleared, 1, 'clearMutations clears the registered mutation view');
+    store.getState().markModelsDirty(['m1']);
+    const vBefore = store.getState().mutationVersion;
+    assert.throws(
+      () => store.getState().addWall('m1', 1, { Start: [0, 0, 0], End: [1, 0, 0], Height: 3, Thickness: 0.2 }),
+      /Mutation authoring runtime is not loaded yet/,
+    );
+    await mod.ensureMutationAuthoringRuntime();
+    assert.equal(mod.isMutationAuthoringRuntimeLoaded(), true);
+    assert.equal(store.getState().hasChanges('m1'), true);
+    assert.equal(store.getState().mutationVersion, vBefore + 1, 'hydration bumps mutationVersion when a model is loaded');
+    const firstAddWall = store.getState().addWall;
+    await mod.ensureMutationAuthoringRuntime();
+    assert.equal(store.getState().addWall, firstAddWall, 'repeat ensureMutationAuthoringRuntime does not re-swap actions');
+    assert.ok('error' in firstAddWall('m1', 1, { Start: [0, 0, 0], End: [1, 0, 0], Height: 3, Thickness: 0.2 }));
+  });
+});

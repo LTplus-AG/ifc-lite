@@ -16,8 +16,8 @@ export function useProjectionKind(crs: ProjectedCRS | undefined): ProjectionKind
     if (!key) return;
     let cancelled = false;
     const source: ProjectedCRS = JSON.parse(key);
-    Promise.all([import('./reproject'), import('@ifc-lite/geo/proj4')])
-      .then(async ([{ resolveProjection }, { isGeographicProj4 }]) => {
+    import('./reproject')
+      .then(async ({ resolveProjection, isGeographicProj4 }) => {
         if (cancelled) return;
         const definition = await resolveProjection(source);
         if (!cancelled) setResolved({ key, kind: definition

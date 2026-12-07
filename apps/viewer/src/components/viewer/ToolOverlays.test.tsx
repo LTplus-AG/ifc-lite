@@ -32,6 +32,7 @@ import { installManualFrames } from '@/test/manual-frames';
 import { LocalTab } from './placement/LocalTab';
 import { dispatchKeyboardDown } from '@/lib/commands/dispatcher';
 import { loadRepositionTool, ToolOverlays } from './ToolOverlays.js';
+import * as toolHudRegistry from '@/lib/viewport-ui/tool-hud-registry';
 import { registerModelingCommand } from '@/lib/commands/modeling/registry';
 import { seedModelingSession } from '@/test/modeling-session-fixture';
 
@@ -103,6 +104,7 @@ describe('ToolOverlays on the TOOL_HUD table (#5503)', () => {
       init: () => null, pointerMove: (g) => g, pointerDown: (g) => g, commit: () => ({ created: [], deleted: [], remesh: [] }),
     });
     try {
+      await (toolHudRegistry as { loadCommandHud?: () => Promise<void> }).loadCommandHud?.();
       render(<ViewportHud />);
       render(<SceneOverlayRoot><ToolOverlays /></SceneOverlayRoot>);
       act(() => useViewerStore.getState().startCommand('test.hud'));

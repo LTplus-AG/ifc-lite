@@ -14,9 +14,11 @@ import { useLatch } from '@/lib/use-latch';
 import { registerKeyboardCommand } from '@/lib/commands/dispatcher';
 import { useTourStore } from '@/lib/tours/tour-store';
 import { useViewerStore } from '@/store';
+import { loadBuiltinCommands } from '@/lib/commands/modeling/lazy-edit-commands';
+import { ensureMutationAuthoringRuntime } from '@/store/slices/mutationSlice.entry';
 
 const EntityContextMenu = lazyChunk(() =>
-  import('./EntityContextMenu').then((m) => ({ default: m.EntityContextMenu })),
+  Promise.all([import('./EntityContextMenu'), ensureMutationAuthoringRuntime()]).then(([m]) => ({ default: m.EntityContextMenu })),
 );
 const AnonymizedExportDialog = lazyChunk(() =>
   import('./anonymized-export/AnonymizedExportDialog').then((m) => ({ default: m.AnonymizedExportDialog })),
@@ -28,7 +30,7 @@ const SearchModal = lazyChunk(() =>
   import('./SearchModal').then((m) => ({ default: m.SearchModal })),
 );
 const ModelToolRail = lazyChunk(() =>
-  import('./model/ModelToolRail').then((m) => ({ default: m.ModelToolRail })),
+  Promise.all([import('./model/ModelToolRail'), loadBuiltinCommands()]).then(([m]) => ({ default: m.ModelToolRail })),
 );
 
 export function EntityContextMenuHost() {

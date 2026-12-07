@@ -17,7 +17,7 @@ import type { Drawing2D } from '@ifc-lite/drawing-2d';
 import type { SectionPlane } from '@/store';
 import { useViewerStore } from '@/store';
 import { capOverlayBasis, capOverlayHasContent, capOverlayInput } from '@/lib/section/cap-overlay';
-import { capSignature } from '@/lib/section/section-cut-config';
+import { capSignature } from '@/lib/section/cap-signature';
 import { cuttingSectionBoxCapPlanes } from '@/lib/section/section-box-caps';
 import { boxHoldingPlane, planeRange, type RangeBounds } from '@/lib/section/section-render-clip';
 import { getThemeClearColor } from '../../utils/viewportUtils.js';

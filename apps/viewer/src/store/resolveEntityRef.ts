@@ -12,10 +12,24 @@
  */
 
 import type { EntityRef } from './types.js';
+import type { IfcDataStore } from '@ifc-lite/parser';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { federationRegistry } from '@ifc-lite/renderer/core';
-import { effectiveMetadataRecord } from '@ifc-lite/parser';
 import type { ViewerState } from './index.js';
 import { getViewerState } from './viewerStoreHandle.js';
+
+type EffectiveMetadataReader = (
+  store: IfcDataStore,
+  expressId: number,
+  view?: MutablePropertyView,
+) => { names: readonly string[]; attributes: readonly unknown[] } | null;
+
+let registeredEffectiveMetadataReader: EffectiveMetadataReader | null = null;
+
+/** Registered by `model-mutation-view.ts` when loaded. */
+export function registerEffectiveMetadataReader(reader: EffectiveMetadataReader): void {
+  registeredEffectiveMetadataReader = reader;
+}
 
 /** Resolve a renderer/global ID against one consistent Viewer store snapshot. */
 function resolveEntityRefFromState(
@@ -99,7 +113,10 @@ export function resolveEntityRefGlobalIdFromState(
     const identity = dataStore.entities.getGlobalId(entityRef.expressId);
     return typeof identity === 'string' && identity.length > 0 ? identity : null;
   }
-  const record = effectiveMetadataRecord(dataStore, entityRef.expressId, mutationView);
+  if (!registeredEffectiveMetadataReader) {
+    throw new Error('Effective metadata reader is not registered yet.');
+  }
+  const record = registeredEffectiveMetadataReader(dataStore, entityRef.expressId, mutationView);
   if (!record || record.names[0] !== 'GlobalId') return null;
   const nativeIdentity = mutationView?.getNewEntity(entityRef.expressId)
     || mutationView?.getPositionalMutationsForEntity(entityRef.expressId)?.has(0)

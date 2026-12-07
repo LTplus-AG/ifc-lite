@@ -111,13 +111,14 @@ function wall(content: string, guid = WALL, type = 'IFCWALL'): { height: number 
     if (m) records.set(Number(m[1]), m[2]);
   }
   const arg = (id: number, index: number) => split(records.get(id)!)[index];
-  const ref = (raw: string): number => Number(raw.replace(/[#()]/g, ''));
+  const stripComments = (raw: string): string => raw.replace(/\/\*[\s\S]*?\*\//g, '');
+  const ref = (raw: string): number => Number(stripComments(raw).replace(/[#()]/g, '').trim());
   const found = [...records].filter(([, body]) => body.startsWith(`${type}('${guid}'`));
   expect(found).toHaveLength(1);
   const id = found[0][0];
   const rep = arg(id, 6), placement = arg(id, 5);
-  const height = rep === '$' ? null : Number(arg(ref(arg(ref(arg(ref(rep), 2)), 3)), 3));
-  const at = placement === '$' ? null : arg(ref(arg(ref(arg(ref(placement), 1)), 0)), 0).replace(/[()]/g, '').split(',').map(Number);
+  const height = rep === '$' ? null : Number(stripComments(arg(ref(arg(ref(arg(ref(rep), 2)), 3)), 3)).trim());
+  const at = placement === '$' ? null : stripComments(arg(ref(arg(ref(arg(ref(placement), 1)), 0)), 0)).replace(/[()]/g, '').split(',').map(Number);
   return { height, at };
 }
 
@@ -376,14 +377,15 @@ describe('a repeat that differs and goes unused is reported once (#12265)', () =
 
   it('adopts a shape and matches placements when representation and coordinate lists carry surrounding comments (#12740)', async () => {
     const commented = edit(
-      edit(file({ height: 3 }), '50', '(#51)', '/* c */(/* a */#51)/* d */'),
+      edit(file({ at: [1, 2, 3], height: 3 }), '50', '(#51)', '/* c */(/* a */#51)/* d */'),
       '32',
-      '(0.,0.,0.)',
-      '/* c */(/* a */0.,/* b */0.,0.)/* d */',
+      '(1.,2.,3.)',
+      '/* c */(/* a */1.,/* b */2.,3.)/* d */',
     );
-    const { content, warnings } = await merge([{ height: null }, commented]);
+    const { content, warnings } = await merge([{ at: [1, 2, 3], height: null }, commented]);
     expect(warnings).toEqual([]);
     expect(content.match(/=IFCPRODUCTDEFINITIONSHAPE\(/g)).toHaveLength(1);
     expect(content).toMatch(new RegExp(`=IFCWALL\\('${WALL}',\\$,'W',\\$,\\$,#\\d+,#\\d+,`));
+    expect(wall(content)).toEqual({ at: [1, 2, 3], height: 3 });
   });
 });

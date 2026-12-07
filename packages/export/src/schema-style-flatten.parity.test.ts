@@ -44,4 +44,17 @@ describe('StyleFlatten matches the shared vectors (D57)', () => {
     );
     expect(styles.apply("#7=IFCWALL('g',#2,$,$,$,$,$,$,$);")).toBe("#7=IFCWALL('g',#2,$,$,$,$,$,$,$);");
   });
+
+  it('flattens and strips comment-prefixed style lists (#12740)', () => {
+    const styles = StyleFlatten.fromRecords([
+      '#2=IFCPRESENTATIONSTYLEASSIGNMENT(/* c */(/* a */#3,/* b */#4)/* d */);',
+      '#5=IFCPRESENTATIONSTYLEASSIGNMENT(/* empty */());',
+      '#6=IFCSTYLEDITEM(#9,/* c */(/* e */#5)/* d */,$);',
+    ]);
+    expect(styles.apply('#7=IFCSTYLEDITEM(#9,/* c */(/* a */#2)/* d */,$);')).toBe('#7=IFCSTYLEDITEM(#9,(#3,#4),$);');
+    expect(styles.apply('#6=IFCSTYLEDITEM(#9,/* c */(/* e */#5)/* d */,$);')).toBeNull();
+    expect(styles.apply("#8=IFCSTYLEDREPRESENTATION(#1,'Style',$,/* c */(/* drop */#6,/* keep */#7)/* d */);")).toBe(
+      "#8=IFCSTYLEDREPRESENTATION(#1,'Style',$,/* c */(/* keep */#7)/* d */);",
+    );
+  });
 });

@@ -5,6 +5,7 @@
 import {
   type IfcDataStore,
   EntityExtractor,
+  mergeInheritedPropertySets,
   readPredefinedPropertySet,
 } from '@ifc-lite/parser';
 import { RelationshipType } from '@ifc-lite/data';
@@ -47,9 +48,22 @@ export function typePredefinedPropertySets(
   const typeId = store.relationships?.getRelated?.(expressId, RelationshipType.DefinesByType, 'inverse')?.[0];
   if (typeId === undefined) return [];
   const out: PropertySetInfo[] = [];
+  appendTypeOwnPredefinedPropertySets(store, typeId, scales, out);
+  return out;
+}
+
+/**
+ * Append a type object's own predefined property sets (from `HasPropertySets`
+ * and `IfcRelDefinesByProperties`) into `out`, deduplicated by record identity.
+ */
+export function appendTypeOwnPredefinedPropertySets(
+  store: IfcDataStore,
+  typeId: number,
+  scales: EntityMeasureScales,
+  out: PropertySetInfo[]
+): void {
   const ids = new Set([...hasPropertySetIds(store, typeId), ...definingPropertySetIds(store, typeId)]);
   appendPredefinedFromIds(store, [...ids], scales, out);
-  return out;
 }
 
 function definingPropertySetIds(store: IfcDataStore, expressId: number): number[] {
@@ -156,6 +170,82 @@ export function projectPropertySetsWithPredefined<T extends { name: string; glob
   }
   for (const { projected, identity } of predefined) mergePredefinedPropertySet(out, projected, identity);
   return out;
+}
+
+/**
+ * Merge `additions` (ordinary sets or quantity sets) into `base` per property
+ * while keeping `predefinedIdentity` and `ordinaryBase` markers attached to any
+ * set copied by `mergeInheritedPropertySets`.
+ */
+export function mergePreservingPredefinedMeta(
+  base: PropertySetInfo[],
+  additions: PropertySetInfo[],
+): PropertySetInfo[] {
+  const merged = mergeInheritedPropertySets(base, additions);
+  for (let i = 0; i < base.length; i++) {
+    const before = base[i];
+    const after = merged[i];
+    if (before === after) continue;
+    const id = predefinedIdentity.get(before);
+    if (id !== undefined) predefinedIdentity.set(after, id);
+    const orig = ordinaryBase.get(before);
+    if (orig) {
+      ordinaryBase.set(after, [...orig, ...after.properties.slice(before.properties.length)]);
+    }
+  }
+  return merged;
+}
+
+/**
+ * Merge an occurrence's own sets with inherited type sets, keeping each
+ * distinct inherited predefined record (e.g. double-leaf LEFT and RIGHT
+ * `IfcDoorPanelProperties`) as its own view rather than folding later panels
+ * into an occurrence's ordinary set by name.
+ */
+export function mergeInheritedPropertySetsWithPredefined(
+  own: PropertySetInfo[],
+  inherited: PropertySetInfo[],
+): PropertySetInfo[] {
+  if (inherited.length === 0) return own.slice();
+
+  const inheritedOrdinary: PropertySetInfo[] = [];
+  const inheritedPredefined: PropertySetInfo[] = [];
+  for (const set of inherited) {
+    if (predefinedIdentity.has(set)) inheritedPredefined.push(set);
+    else inheritedOrdinary.push(set);
+  }
+
+  const merged = mergePreservingPredefinedMeta(own, inheritedOrdinary);
+  if (inheritedPredefined.length === 0) return merged;
+
+  const inheritedCountByName = new Map<string, number>();
+  for (const set of inheritedPredefined) {
+    if (set.name) inheritedCountByName.set(set.name, (inheritedCountByName.get(set.name) ?? 0) + 1);
+  }
+  const ownPredefined = new Set<PropertySetInfo>(merged.filter((set) => predefinedIdentity.has(set)));
+
+  for (const pset of inheritedPredefined) {
+    const identity = predefinedIdentity.get(pset) ?? '';
+    if (identity) {
+      const sameIdentity = merged.filter((target) => predefinedIdentity.get(target) === identity);
+      if (sameIdentity.length > 0) {
+        for (const target of sameIdentity) appendMissingProperties(target.properties, pset.properties);
+        continue;
+      }
+    }
+    const hasOrdinary = Boolean(pset.name) && merged.some(
+      (target) => target.name === pset.name && (!predefinedIdentity.has(target) || (ordinaryBase.has(target) && !ownPredefined.has(target)))
+    );
+    if (!hasOrdinary && pset.name && inheritedCountByName.get(pset.name) === 1) {
+      const ownTargets = merged.filter((target) => target.name === pset.name && ownPredefined.has(target));
+      if (ownTargets.length > 0) {
+        for (const target of ownTargets) appendMissingProperties(target.properties, pset.properties);
+        continue;
+      }
+    }
+    mergePredefinedPropertySet(merged, pset, identity);
+  }
+  return merged;
 }
 
 function appendPredefinedFromIds(

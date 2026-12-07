@@ -11,7 +11,6 @@ import {
   extractTypeEntityOwnQuantities,
   extractMaterialPropertiesForMaterialId,
   getInheritanceChainAcrossSchemas,
-  mergeInheritedPropertySets,
 } from '@ifc-lite/parser';
 import { RelationshipType, exactTypeName } from '@ifc-lite/data';
 
@@ -19,7 +18,10 @@ import type { PropertySetInfo } from '../types.js';
 import { idsDataTypeForQuantity } from './data-types.js';
 import {
   appendPredefinedPropertySets,
+  appendTypeOwnPredefinedPropertySets,
+  mergeInheritedPropertySetsWithPredefined,
   mergePredefinedPropertySet,
+  mergePreservingPredefinedMeta,
   projectPropertySetsWithPredefined,
   typePredefinedPropertySets,
 } from './predefined-property-sets.js';
@@ -60,21 +62,24 @@ export function collectAllPropertySets(
   expressId: number,
   writtenWithoutUnit?: Set<object>
 ): PropertySetInfo[] {
-  const own: PropertySetInfo[] = [];
   const scales = resolveEntityMeasureScales(store, expressId);
+  const typeName = resolveEntityTypeName(store, expressId);
+  if (isTypeObjectClass(typeName) && store.source?.length) {
+    return typeEntityOwnSets(store, expressId, typeName, scales, writtenWithoutUnit);
+  }
 
+  const own: PropertySetInfo[] = [];
   appendInstancePropertySets(store, expressId, scales, own);
   const firstQuantitySet = own.length;
   appendQuantitySets(store, expressId, scales, own);
   addEntries(own, writtenWithoutUnit, firstQuantitySet);
   appendPredefinedPropertySets(store, expressId, scales, own);
-  const typeName = resolveEntityTypeName(store, expressId);
   appendMaterialOwnPropertySets(store, expressId, typeName, scales, own);
 
   const inherited = inheritedPropertySets(store, expressId, scales);
   addEntries(inherited, writtenWithoutUnit);
-  // Merged per property, not per set — see `mergeInheritedPropertySets`.
-  const out = mergeInheritedPropertySets(own, inherited);
+  // Merged per property while preserving distinct inherited predefined records.
+  const out = mergeInheritedPropertySetsWithPredefined(own, inherited);
 
   if (out.length === 0) {
     return typeEntityOwnSets(store, expressId, typeName, scales, writtenWithoutUnit);
@@ -282,7 +287,7 @@ function inheritedPropertySets(
  * property set is kept as its own set, so two same-named quantity sets stay two.
  */
 function typeObjectSets(psets: PropertySetInfo[], qsets: PropertySetInfo[]): PropertySetInfo[] {
-  return mergeInheritedPropertySets(psets, qsets);
+  return mergePreservingPredefinedMeta(psets, qsets);
 }
 
 /** Server-parsed stores (no `source`) only: the element's IfcTypeProduct, via
@@ -333,6 +338,7 @@ function typeEntityOwnSets(
     projectSet(scales),
   );
   if (!isTypeObjectClass(typeName)) return psets;
+  appendTypeOwnPredefinedPropertySets(store, expressId, scales, psets);
   const qsets = extractTypeEntityOwnQuantities(store, expressId).map((qset) => quantitySetInfo(qset, scales));
   addEntries(qsets, writtenWithoutUnit);
   return typeObjectSets(psets, qsets);

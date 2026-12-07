@@ -374,4 +374,162 @@ END-ISO-10303-21;
       expect(await check(ifcText, entity, 'PanelPosition', leftOrRight)).toBe('pass');
     }
   });
+
+  it('keeps distinct inherited LEFT and RIGHT Door Panel views when the occurrence has an ordinary Door Panel set (#12375)', async () => {
+    const occOrdinaryPlusTypePanelsIfc = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
+FILE_NAME('','2026-10-11T00:00:00',(),(),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('1hqIFTRjfV6AWq_bMtnZwI',$,$,$,$,$,$,$,#3);
+#2=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#3=IFCUNITASSIGNMENT((#2));
+#10=IFCDOOR('0Bd9sN2uK6fQ1oM5lR3zT0',$,'D1',$,$,$,$,$,2100.,1800.,$,$,$);
+#20=IFCDOORTYPE('2Yv7qL0sH4bN9mK3jP1xR8',$,'DT',$,$,(#21,#22),$,$,$,.DOOR.,.DOUBLE_DOOR_DOUBLE_SWING.,$,$);
+#21=IFCDOORPANELPROPERTIES('1Ce0tO3vL7gR2pN6mS4aU1',$,'Door Panel',$,50.,.SWINGING.,0.5,.LEFT.,$);
+#22=IFCDOORPANELPROPERTIES('1Ce0tO3vL7gR2pN6mS4aU2',$,'Door Panel',$,50.,.SWINGING.,0.5,.RIGHT.,$);
+#23=IFCRELDEFINESBYTYPE('2Df1uP4wM8hS3qO7nT5bV2',$,$,$,(#10),#20);
+#40=IFCPROPERTYSET('5Gi4xS7zP1kV6tR0qW8eY5',$,'Door Panel',$,(#41));
+#41=IFCPROPERTYSINGLEVALUE('Reference',$,IFCIDENTIFIER('DP-OCC'),$);
+#42=IFCRELDEFINESBYPROPERTIES('6Hj5yT8aQ2lW7uS1rX9fZ6',$,$,$,(#10),#40);
+ENDSEC;
+END-ISO-10303-21;
+`;
+    const bytes = new TextEncoder().encode(occOrdinaryPlusTypePanelsIfc);
+    const store = await new IfcParser().parseColumnar(bytes.buffer.slice(0) as ArrayBuffer);
+    const acc = createDataAccessor(store);
+
+    const panels = acc.getPropertySets(10).filter((p) => p.name === 'Door Panel');
+    expect(panels).toHaveLength(2);
+    expect(panels.map((p) => p.properties.find((prop) => prop.name === 'Reference')?.value)).toEqual(['DP-OCC', 'DP-OCC']);
+    expect(panels.map((p) => p.properties.find((prop) => prop.name === 'PanelPosition')?.value).sort()).toEqual(['LEFT', 'RIGHT']);
+
+    const checkDoor = async (baseName: string, valueXml: string) => {
+      const xml = `<?xml version="1.0" encoding="utf-8"?>
+<ids xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://standards.buildingsmart.org/IDS http://standards.buildingsmart.org/IDS/1.0/ids.xsd" xmlns="http://standards.buildingsmart.org/IDS">
+  <info><title>Occurrence ordinary plus inherited double leaf panels</title></info>
+  <specifications>
+    <specification name="panel" ifcVersion="IFC4">
+      <applicability maxOccurs="unbounded">
+        <entity><name><simpleValue>IFCDOOR</simpleValue></name></entity>
+      </applicability>
+      <requirements>
+        <property>
+          <propertySet><simpleValue>Door Panel</simpleValue></propertySet>
+          <baseName><simpleValue>${baseName}</simpleValue></baseName>
+          <value>${valueXml}</value>
+        </property>
+      </requirements>
+    </specification>
+  </specifications>
+</ids>
+`;
+      const report = await validateIDS(parseIDS(xml), acc, {
+        modelId: 'm1',
+        schemaVersion: 'IFC4',
+        entityCount: 5,
+      });
+      return report.specificationResults[0].status;
+    };
+
+    const leftOrRight = '<xs:restriction base="xs:string"><xs:enumeration value="LEFT"/><xs:enumeration value="RIGHT"/></xs:restriction>';
+    expect(await checkDoor('Reference', '<simpleValue>DP-OCC</simpleValue>')).toBe('pass');
+    expect(await checkDoor('PanelPosition', '<simpleValue>LEFT</simpleValue>')).toBe('fail');
+    expect(await checkDoor('PanelPosition', '<simpleValue>RIGHT</simpleValue>')).toBe('fail');
+    expect(await checkDoor('PanelPosition', leftOrRight)).toBe('pass');
+  });
+
+  it('retains a type entity\'s HasPropertySets predefined sets when an ordinary set is also attached via IfcRelDefinesByProperties (#12375)', async () => {
+    const buildIfc = (ordinaryName: string) => `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
+FILE_NAME('','2026-10-11T00:00:00',(),(),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('1hqIFTRjfV6AWq_bMtnZwI',$,$,$,$,$,$,$,#3);
+#2=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#3=IFCUNITASSIGNMENT((#2));
+#20=IFCDOORTYPE('2Yv7qL0sH4bN9mK3jP1xR8',$,'DT',$,$,(#21),$,$,$,.DOOR.,.SINGLE_SWING_LEFT.,$,$);
+#21=IFCDOORLININGPROPERTIES('1Ce0tO3vL7gR2pN6mS4aU1',$,'Door Lining',$,100.,50.,$,$,$,$,$,$,$,$,$,$,$);
+#40=IFCPROPERTYSET('5Gi4xS7zP1kV6tR0qW8eY5',$,'${ordinaryName}',$,(#41));
+#41=IFCPROPERTYSINGLEVALUE('Reference',$,IFCIDENTIFIER('D-REL'),$);
+#42=IFCRELDEFINESBYPROPERTIES('6Hj5yT8aQ2lW7uS1rX9fZ6',$,$,$,(#20),#40);
+ENDSEC;
+END-ISO-10303-21;
+`;
+    const checkType = async (ifcText: string, psetName: string, baseName: string, value: string) => {
+      const bytes = new TextEncoder().encode(ifcText);
+      const store = await new IfcParser().parseColumnar(bytes.buffer.slice(0) as ArrayBuffer);
+      const acc = createDataAccessor(store);
+      const xml = `<?xml version="1.0" encoding="utf-8"?>
+<ids xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://standards.buildingsmart.org/IDS http://standards.buildingsmart.org/IDS/1.0/ids.xsd" xmlns="http://standards.buildingsmart.org/IDS">
+  <info><title>Type HasPropertySets plus rel-attached ordinary set</title></info>
+  <specifications>
+    <specification name="lining" ifcVersion="IFC4">
+      <applicability maxOccurs="unbounded">
+        <entity><name><simpleValue>IFCDOORTYPE</simpleValue></name></entity>
+      </applicability>
+      <requirements>
+        <property>
+          <propertySet><simpleValue>${psetName}</simpleValue></propertySet>
+          <baseName><simpleValue>${baseName}</simpleValue></baseName>
+          <value><simpleValue>${value}</simpleValue></value>
+        </property>
+      </requirements>
+    </specification>
+  </specifications>
+</ids>
+`;
+      const report = await validateIDS(parseIDS(xml), acc, {
+        modelId: 'm1',
+        schemaVersion: 'IFC4',
+        entityCount: 5,
+      });
+      return report.specificationResults[0].status;
+    };
+
+    // Different-named ordinary set attached via IfcRelDefinesByProperties must not hide HasPropertySets lining.
+    const distinctNameIfc = buildIfc('Pset_DoorCommon');
+    expect(await checkType(distinctNameIfc, 'Pset_DoorCommon', 'Reference', 'D-REL')).toBe('pass');
+    expect(await checkType(distinctNameIfc, 'Door Lining', 'LiningDepth', '0.1')).toBe('pass');
+
+    // Same-named ordinary set attached via IfcRelDefinesByProperties must not suppress HasPropertySets lining.
+    const sameNameIfc = buildIfc('Door Lining');
+    expect(await checkType(sameNameIfc, 'Door Lining', 'Reference', 'D-REL')).toBe('pass');
+    expect(await checkType(sameNameIfc, 'Door Lining', 'LiningDepth', '0.1')).toBe('pass');
+  });
+
+  it('copies inherited ordinary properties onto an occurrence\'s directly attached duplicate of a type predefined record (#12375)', async () => {
+    const sharedRecordIfc = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
+FILE_NAME('','2026-10-11T00:00:00',(),(),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('1hqIFTRjfV6AWq_bMtnZwI',$,$,$,$,$,$,$,#3);
+#2=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#3=IFCUNITASSIGNMENT((#2));
+#10=IFCDOOR('0Bd9sN2uK6fQ1oM5lR3zT0',$,'D1',$,$,$,$,$,2100.,1800.,$,$,$);
+#20=IFCDOORTYPE('2Yv7qL0sH4bN9mK3jP1xR8',$,'DT',$,$,(#40,#21,#22),$,$,$,.DOOR.,.DOUBLE_DOOR_DOUBLE_SWING.,$,$);
+#40=IFCPROPERTYSET('5Gi4xS7zP1kV6tR0qW8eY5',$,'Door Panel',$,(#41));
+#41=IFCPROPERTYSINGLEVALUE('Reference',$,IFCIDENTIFIER('DP-TYPE'),$);
+#21=IFCDOORPANELPROPERTIES('1Ce0tO3vL7gR2pN6mS4aU1',$,'Door Panel',$,50.,.SWINGING.,0.5,.LEFT.,$);
+#22=IFCDOORPANELPROPERTIES('1Ce0tO3vL7gR2pN6mS4aU2',$,'Door Panel',$,50.,.SWINGING.,0.5,.RIGHT.,$);
+#23=IFCRELDEFINESBYTYPE('2Df1uP4wM8hS3qO7nT5bV2',$,$,$,(#10),#20);
+#42=IFCRELDEFINESBYPROPERTIES('6Hj5yT8aQ2lW7uS1rX9fZ6',$,$,$,(#10),#21);
+ENDSEC;
+END-ISO-10303-21;
+`;
+    const bytes = new TextEncoder().encode(sharedRecordIfc);
+    const store = await new IfcParser().parseColumnar(bytes.buffer.slice(0) as ArrayBuffer);
+    const acc = createDataAccessor(store);
+    const panels = acc.getPropertySets(10).filter((p) => p.name === 'Door Panel');
+    expect(panels).toHaveLength(2);
+    expect(panels.map((p) => p.properties.find((prop) => prop.name === 'Reference')?.value)).toEqual(['DP-TYPE', 'DP-TYPE']);
+    expect(panels.map((p) => p.properties.find((prop) => prop.name === 'PanelPosition')?.value).sort()).toEqual(['LEFT', 'RIGHT']);
+  });
 });

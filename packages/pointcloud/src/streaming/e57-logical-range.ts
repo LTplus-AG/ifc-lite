@@ -35,9 +35,9 @@ export async function readE57LogicalRange(
   options?: { strict?: boolean },
 ): Promise<Uint8Array> {
   throwIfAborted(signal);
-  // A NaN offset or length compares false against every bound below, so it
-  // would fall through as a "successful" empty read, even in strict mode.
-  if (!Number.isFinite(logStart) || !Number.isFinite(logLength)) {
+  // A NaN, non-finite, or negative offset/length would otherwise fall through
+  // as a clamped or empty read, even in strict mode.
+  if (!Number.isFinite(logStart) || !Number.isFinite(logLength) || logStart < 0) {
     throw new Error(`E57: invalid logical range (offset ${logStart}, length ${logLength})`);
   }
   if (logLength <= 0) return new Uint8Array(0);
@@ -47,7 +47,8 @@ export async function readE57LogicalRange(
   const physicalStart = firstPage * pageSize;
   const logEnd = logStart + logLength;
   const lastPage = Math.floor((logEnd - 1) / payloadPerPage);
-  const physical = await src.read(physicalStart, (lastPage + 1) * pageSize);
+  const physicalEnd = (lastPage + 1) * pageSize;
+  const physical = await src.read(physicalStart, physicalEnd);
   throwIfAborted(signal);
   const logical = physical.length === 0 ? new Uint8Array(0) : stripPageCrc(physical, pageSize);
   const rel = logStart - logicalPageStart;
@@ -55,9 +56,21 @@ export async function readE57LogicalRange(
     ? new Uint8Array(0)
     : logical.subarray(rel, Math.min(rel + logLength, logical.length));
   if (options?.strict && result.length < logLength) {
+    // Exact minimum physical end needed to back [logStart, logEnd), including
+    // the 4-byte CRC tail on a trailing partial page. When `src.size` is
+    // smaller, the blob itself is truncated; when `src.size` covers it,
+    // `src.read` returned an unexpected I/O short read that must stay loud.
+    const lastPagePayload = logEnd - lastPage * payloadPerPage;
+    const requiredPhysicalEnd = lastPage * pageSize + lastPagePayload + 4;
+    if (src.size < requiredPhysicalEnd) {
+      throw new Error(
+        `E57: logical range read expects ${logLength} bytes at logical offset ${logStart}, `
+        + `got ${result.length} — file truncated?`,
+      );
+    }
     throw new Error(
-      `E57: logical range read expects ${logLength} bytes at logical offset ${logStart}, `
-      + `got ${result.length} — file truncated?`,
+      `E57: logical range I/O short read expects ${logLength} bytes at logical offset ${logStart}, `
+      + `got ${result.length} (source size ${src.size})`,
     );
   }
   return result;

@@ -174,6 +174,10 @@ pub fn header_bounds(text: &[u8]) -> HeaderBounds {
 fn walk(text: &[u8], mut at: usize) -> HeaderBounds {
     let mut header_end = None;
     let (mut opened, mut closed, mut in_reference) = (false, false, false);
+    // An ANCHOR or REFERENCE section was closed: with no DATA marker after
+    // it, its `#` entries may be the model's records (a DATA section missing
+    // its marker), so the scan starts at the top, as without the walk.
+    let mut after_reference = false;
     let mut reference_from = 0;
     let mut last = 0..0;
     loop {
@@ -205,7 +209,7 @@ fn walk(text: &[u8], mut at: usize) -> HeaderBounds {
         }
         if (text[start] == b'#' && !in_reference) || keyword.eq_ignore_ascii_case(b"END-ISO-10303-21") {
             let header_end = if opened { header_end.or(Some(start)) } else { header_end };
-            return without_marker(text, header_end, last, if closed { start } else { 0 });
+            return without_marker(text, header_end, last, if closed && !after_reference { start } else { 0 });
         }
         // A file that does not open with `ISO-10303-21;` or `HEADER;` has no
         // header to walk, so text that is not STEP is not read to its end for
@@ -223,7 +227,8 @@ fn walk(text: &[u8], mut at: usize) -> HeaderBounds {
                 return HeaderBounds::marker(header_end, start, record);
             }
             if keyword.eq_ignore_ascii_case(b"ENDSEC") {
-                return HeaderBounds { header_end: header_end.or(Some(start)), body_start: record, marked: false };
+                let body_start = if in_reference || after_reference { 0 } else { record };
+                return HeaderBounds { header_end: header_end.or(Some(start)), body_start, marked: false };
             }
         }
         let Some(end) = statement_end(limit, keyword_end) else {
@@ -240,6 +245,7 @@ fn walk(text: &[u8], mut at: usize) -> HeaderBounds {
         }
         if keyword.eq_ignore_ascii_case(b"ENDSEC") {
             header_end = header_end.or(Some(start));
+            after_reference |= in_reference;
             (closed, in_reference) = (true, false);
         } else if keyword.eq_ignore_ascii_case(b"REFERENCE") || keyword.eq_ignore_ascii_case(b"ANCHOR") {
             // Their entries name records (`<a>=#7;`, `#99=<uri>;`).
@@ -251,7 +257,7 @@ fn walk(text: &[u8], mut at: usize) -> HeaderBounds {
         // After the header closes, a missing `;` can join the first record to
         // this statement (`ENDSEC` and `DATA` both without one): the scan
         // starts at that record.
-        if closed && !in_reference {
+        if closed && !in_reference && !after_reference {
             if let Some(record) = first_record(&text[keyword_end..end]) {
                 return HeaderBounds { header_end, body_start: keyword_end + record, marked: false };
             }

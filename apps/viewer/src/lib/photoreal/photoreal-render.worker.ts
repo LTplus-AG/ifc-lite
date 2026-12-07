@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { Engine, RenderLoop, type RenderLoopStatus } from '@meimu/mutracer';
+import { Engine, RenderLoop, type Render, type RenderLoopStatus } from '@meimu/mutracer';
 import { applyViewerCamera } from './photoreal-camera.js';
 import { photorealMeshes } from './photoreal-meshes.js';
 import type { PhotorealSceneData } from './photoreal-scene.js';
@@ -37,6 +37,8 @@ function fail(error: unknown): void {
 
 /** Whether the canvas holds an image of the current scene at the current size. */
 let imageReady = false;
+/** The last Render instance successfully presented to the canvas, for PNG readback. */
+let lastPresented: Render | null = null;
 /** A new scene arrived since the last full setup committed it. */
 let sceneReplaced = false;
 
@@ -73,9 +75,12 @@ async function initialize(canvas: OffscreenCanvas): Promise<void> {
   const present = display.present.bind(display);
   display.present = (render) => {
     const shown = present(render);
-    if (shown && !imageReady) {
-      imageReady = true;
-      if (loop) postStatus(loop.status);
+    if (shown) {
+      lastPresented = shown;
+      if (!imageReady) {
+        imageReady = true;
+        if (loop) postStatus(loop.status);
+      }
     }
     return shown;
   };
@@ -124,6 +129,7 @@ function run(view: PhotorealWorkerView): void {
     if (resized) {
       engine.display.setSize(view.width, view.height);
       imageReady = false;
+      lastPresented = null;
     }
     const environmentChanged = environment.apply(engine.scene, view.settings, view.sun, hdri);
     applyViewerCamera(view.camera, scene.anchor, scene.bounds, camera, view.settings);
@@ -143,6 +149,7 @@ function run(view: PhotorealWorkerView): void {
     // presented from here on shows the new scene.
     if (sceneReplaced) {
       imageReady = false;
+      lastPresented = null;
       sceneReplaced = false;
     }
     revision = view.revision;
@@ -174,6 +181,7 @@ self.onmessage = async ({ data }: MessageEvent<PhotorealWorkerCommand>) => {
           const { anchor, bounds } = data.scene;
           scene = { anchor, bounds };
           imageReady = false;
+          lastPresented = null;
           sceneReplaced = true;
           engine.scene = {
             meshes: [...photorealMeshes(data.scene), ...environment.meshesFor(data.scene)],
@@ -196,6 +204,23 @@ self.onmessage = async ({ data }: MessageEvent<PhotorealWorkerCommand>) => {
         break;
       case 'pause':
         loop?.stop();
+        break;
+      case 'capture':
+        if (!engine || !lastPresented || !imageReady) {
+          post({ type: 'captured', requestId: data.requestId, blob: null });
+          break;
+        }
+        try {
+          const blob = await engine.display.toBlob(lastPresented, { type: 'image/png' });
+          post({ type: 'captured', requestId: data.requestId, blob });
+        } catch (captureError) {
+          post({
+            type: 'captured',
+            requestId: data.requestId,
+            blob: null,
+            error: captureError instanceof Error ? captureError.message : String(captureError),
+          });
+        }
         break;
     }
   } catch (error) {

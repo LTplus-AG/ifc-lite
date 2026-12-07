@@ -17,6 +17,8 @@ export class PhotorealWorkerClient {
   private readonly worker: Worker;
   private readyTimer: ReturnType<typeof setTimeout> | undefined;
   private rejectReady: ((error: Error) => void) | null = null;
+  private nextCaptureId = 1;
+  private readonly pendingCaptures = new Map<number, { resolve: (blob: Blob | null) => void; reject: (error: Error) => void }>();
 
   constructor(
     overlay: HTMLCanvasElement,
@@ -32,6 +34,7 @@ export class PhotorealWorkerClient {
       this.rejectReady = reject;
       const fail = (error: Error) => {
         clearTimeout(this.readyTimer);
+        this.rejectCaptures(error);
         if (this.rejectReady) {
           this.rejectReady(error);
           this.rejectReady = null;
@@ -46,6 +49,13 @@ export class PhotorealWorkerClient {
           resolve();
         } else if (data.type === 'error') {
           fail(new Error(data.message));
+        } else if (data.type === 'captured') {
+          const pending = this.pendingCaptures.get(data.requestId);
+          if (pending) {
+            this.pendingCaptures.delete(data.requestId);
+            if (data.error) pending.reject(new Error(data.error));
+            else pending.resolve(data.blob);
+          }
         } else {
           onUpdate(data);
         }
@@ -82,11 +92,25 @@ export class PhotorealWorkerClient {
   run(view: PhotorealWorkerView): void { this.post({ type: 'run', view }); }
   pause(): void { this.post({ type: 'pause' }); }
 
+  capturePng(): Promise<Blob | null> {
+    const requestId = this.nextCaptureId++;
+    return new Promise<Blob | null>((resolve, reject) => {
+      this.pendingCaptures.set(requestId, { resolve, reject });
+      this.post({ type: 'capture', requestId });
+    });
+  }
+
+  private rejectCaptures(error: Error): void {
+    for (const pending of this.pendingCaptures.values()) pending.reject(error);
+    this.pendingCaptures.clear();
+  }
+
   dispose(): void {
     // Termination also cancels in-flight initialization or a synchronous BVH
     // upload. The canvas and dedicated GPU device live in the worker realm.
     clearTimeout(this.readyTimer);
     this.worker.terminate();
+    this.rejectCaptures(new DOMException('Render stopped', 'AbortError'));
     this.rejectReady?.(new DOMException('Render start cancelled', 'AbortError'));
     this.rejectReady = null;
   }

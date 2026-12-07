@@ -7,6 +7,7 @@ import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Renderer, RenderOptions } from '@ifc-lite/renderer';
+import * as photorealHost from './photoreal-host.js';
 import {
   notifyPhotorealFrame, photorealStats, registerPhotorealHost, startPhotoreal, stopPhotoreal,
 } from './photoreal-host.js';
@@ -213,15 +214,32 @@ it('Render follows the camera live, keeps its image through light edits and neve
   assert.deepEqual(replacementScene.scene.groups[0].indices, wall2.indices);
   worker.reply({ type: 'status', revision: replacementRun.view.revision, status: 'finished' });
   assert.equal(overlay.style.opacity, '1');
+
+  // Capturing while Render is showing asks the worker for a PNG blob and returns it.
+  assert.equal(typeof photorealHost.capturePhotorealPng, 'function');
+  const capturePromise = photorealHost.capturePhotorealPng();
+  const captureCmd = commands.at(-1);
+  assert.equal(captureCmd?.type, 'capture');
+  const fakePng = new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' });
+  worker.reply({ type: 'captured', requestId: captureCmd.requestId, blob: fakePng });
+  assert.equal(await capturePromise, fakePng);
+
+  // Stopping mid-capture rejects cleanly with AbortError instead of hanging.
+  const pendingCapture = photorealHost.capturePhotorealPng();
+  assert.equal(commands.at(-1)?.type, 'capture');
+
   pieces.pop();
   geometryChanged?.();
   animation?.(1052);
   assert.equal(overlay.style.opacity, '0', 'removed geometry must not stay visible during a rebuild');
   assert.equal(raster.style.opacity, '');
+  assert.equal(await photorealHost.capturePhotorealPng(), null, 'hidden overlay returns null without posting capture');
 
   stopPhotoreal();
+  await assert.rejects(pendingCapture, { name: 'AbortError' });
   resetPhotorealSettings();
   assert.equal(terminated, true);
   assert.equal(overlay.isConnected, false);
   assert.equal(raster.style.opacity, '');
+  assert.equal(await photorealHost.capturePhotorealPng(), null, 'stopped Render returns null');
 });

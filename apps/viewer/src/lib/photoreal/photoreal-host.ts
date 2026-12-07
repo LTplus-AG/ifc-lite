@@ -157,6 +157,11 @@ export function notifyPhotorealFrame(): void {
   session?.refreshEnvironment();
 }
 
+/** Capture the currently presented Render image as a PNG Blob, or null when Render is not showing an image. */
+export function capturePhotorealPng(): Promise<Blob | null> {
+  return session ? session.capturePng() : Promise.resolve(null);
+}
+
 type AutomationHandle = { start: typeof startPhotoreal; stop: typeof stopPhotoreal; stats: typeof photorealStats };
 
 /** Register the viewport's renderer; returns the unregister function. */

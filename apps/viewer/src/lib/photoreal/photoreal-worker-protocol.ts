@@ -24,7 +24,8 @@ export type PhotorealWorkerCommand =
   | { type: 'hdri'; hdri: PhotorealHdri | null }
   | { type: 'display'; settings: PhotorealSettings }
   | { type: 'run'; view: PhotorealWorkerView }
-  | { type: 'pause' };
+  | { type: 'pause' }
+  | { type: 'capture'; requestId: number };
 
 export type PhotorealWorkerUpdate =
   | { type: 'status'; revision: number; status: string }
@@ -34,4 +35,5 @@ export type PhotorealWorkerUpdate =
 export type PhotorealWorkerEvent =
   | PhotorealWorkerUpdate
   | { type: 'ready' }
-  | { type: 'error'; message: string };
+  | { type: 'error'; message: string }
+  | { type: 'captured'; requestId: number; blob: Blob | null; error?: string };

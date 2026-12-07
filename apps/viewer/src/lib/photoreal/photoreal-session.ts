@@ -5,7 +5,7 @@
 import type { RenderOptions } from '@ifc-lite/renderer';
 import { viewerEntityType } from '@/components/viewer/walk/walkEntityType.js';
 import { collectPhotorealSceneAsync, type PhotorealSceneData } from './photoreal-scene.js';
-import { PhotorealPresenter, photorealBackdrop } from './photoreal-overlay.js';
+import { compositePhotorealBackdrop, PhotorealPresenter, photorealBackdrop } from './photoreal-overlay.js';
 import { readViewerCamera, type ViewerCameraSnapshot } from './photoreal-camera.js';
 import {
   hasPhotorealEntity, PhotorealBlockedError, photorealBlocker, photorealContentKey, PhotorealContentWatch, type PhotorealBlocker,
@@ -360,6 +360,7 @@ export class PhotorealSession {
     if (cost === 'trace') this.traceSettingsRevision++;
   }
 
+  async capturePng(): Promise<Blob | null> { const blob = this.worker && this.presenter?.shown ? await this.worker.capturePng() : null; return blob ? compositePhotorealBackdrop(blob, this.settings.background, this.options.renderOptions().clearColor) : null; }
   private backdrop(frame = this.options.renderOptions()): string { return photorealBackdrop(this.settings.background, frame.clearColor); }
 
   dispose(): void {

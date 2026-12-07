@@ -22,7 +22,7 @@ import type { GeometryWorkerSetSparseSourceMessage, WorkerSparseStats } from './
 import {
   sharedSourceByteLength,
   type SharedSourceBacking,
-} from './blocked-source.js';
+} from './blocked-source-types.js';
 import { globalInstancingApplies, inSmallFileTier, readOutOfCoreBudgetBytes, readOutOfCoreFlagForSize } from './perf-flags.js';
 import type { ProcessParallelOptions } from './geometry-parallel-options.js';
 

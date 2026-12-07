@@ -8,8 +8,8 @@
  * small and independently testable.
  */
 
-import type { BlockedSourceTransfer } from './blocked-source.js';
-import { FILE_SHARD_BLOCK_SIZE } from './shard-file-scan.js';
+import type { BlockedSourceTransfer } from './blocked-source-types.js';
+import { FILE_SHARD_BLOCK_SIZE } from './shard-file-ranges.js';
 
 export interface SortedSabIndex {
   ids: Uint32Array;
@@ -266,6 +266,7 @@ export async function assembleBlockedSource(
   if (!Number.isInteger(fileSize) || fileSize < 0) {
     throw new RangeError(`assembleBlockedSource invalid fileSize: ${fileSize}`);
   }
+  const expectedBlocks = Math.ceil(fileSize / FILE_SHARD_BLOCK_SIZE);
   let totalCompressed = 0;
   let totalBlocks = 0;
   for (let pi = 0; pi < pieces.length; pi++) {
@@ -285,11 +286,28 @@ export async function assembleBlockedSource(
     totalCompressed += p.compressedBlocks.byteLength;
     totalBlocks += p.blockSizes.length;
   }
-  const expectedBlocks = Math.ceil(fileSize / FILE_SHARD_BLOCK_SIZE);
   if (totalBlocks !== expectedBlocks) {
     throw new Error(
       `assembleBlockedSource: totalBlocks (${totalBlocks}) !== expected (${expectedBlocks}) for fileSize=${fileSize}`,
     );
+  }
+  let checkBlock = 0;
+  for (let pi = 0; pi < pieces.length; pi++) {
+    const p = pieces[pi];
+    for (let i = 0; i < p.blockSizes.length; i++, checkBlock++) {
+      const mode = p.storedMask[i];
+      if (mode !== 0 && mode !== 1 && mode !== 2) {
+        throw new Error(`assembleBlockedSource piece ${pi} block ${i}: unknown storedMask ${mode}`);
+      }
+      if (mode === 1) {
+        const expectedLen = Math.min(FILE_SHARD_BLOCK_SIZE, fileSize - checkBlock * FILE_SHARD_BLOCK_SIZE);
+        if (p.blockSizes[i] !== expectedLen) {
+          throw new Error(
+            `assembleBlockedSource piece ${pi} block ${i}: verbatim block size (${p.blockSizes[i]}) !== expected (${expectedLen})`,
+          );
+        }
+      }
+    }
   }
   if (totalCompressed > 0xffff_ffff) {
     throw new RangeError(`assembleBlockedSource: compressed payload (${totalCompressed} B) exceeds u32 index capacity`);

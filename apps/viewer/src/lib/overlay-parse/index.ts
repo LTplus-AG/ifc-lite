@@ -19,8 +19,10 @@ import type {
   OverlayParseRequest,
   OverlayParseResponse,
 } from './overlay-parse.worker.js';
-import type { IfcSourceTransfer } from '@ifc-lite/parser';
+import type { IfcDataStore, IfcSourceBytes, IfcSourceTransfer } from '@ifc-lite/parser';
 import type { RtcFrame } from '@ifc-lite/geometry';
+import { getWholeSourceForWorker } from './source-handoff.js';
+import type { OverlaySubgraphOptions } from './extract-overlay-subgraph.js';
 
 import { createEmptyFlatProfiles, type FlatProfiles } from './profiles-flat.js';
 import {
@@ -251,8 +253,47 @@ async function dispatch(
   }
 }
 
-export { getWholeSourceForWorker } from './source-handoff.js';
-export { getOverlaySourceForWorker, extractOverlaySubgraph } from './extract-overlay-subgraph.js';
+const OVERLAY_SUBGRAPH_MIN_BYTES = 4 * 1024 * 1024;
+
+async function extractOverlaySubgraphOrWhole(
+  store: IfcDataStore,
+  source: IfcSourceBytes,
+  options: OverlaySubgraphOptions,
+): Promise<IfcSourceTransfer> {
+  let subgraph: Uint8Array | null = null;
+  try {
+    const { extractOverlaySubgraph } = await import('./extract-overlay-subgraph.js');
+    subgraph = extractOverlaySubgraph(store, source, options);
+  } catch (error) {
+    console.warn('[overlay-parse] sparse subgraph extraction failed, falling back to whole source:', error);
+  }
+  return subgraph
+    ? { kind: 'contiguous', bytes: subgraph, contentKey: null }
+    : getWholeSourceForWorker({ source });
+}
+
+/**
+ * Hand a worker either a tiny sparse STEP subgraph (when an explicit RTC `frame`
+ * is present and the source is large) or the full source envelope.
+ *
+ * Returns synchronously on the fast path (no explicit frame or `< 4 MiB`) so
+ * overlay worker dispatch incurs zero extra microtask hop, and dynamically
+ * imports `./extract-overlay-subgraph.js` only when extraction triggers.
+ */
+export function getOverlaySourceForWorker(
+  store: IfcDataStore,
+  source: IfcSourceBytes,
+  hasExplicitFrame: boolean,
+  options: OverlaySubgraphOptions,
+): IfcSourceTransfer | Promise<IfcSourceTransfer> {
+  const minBytes = options.minBytes ?? OVERLAY_SUBGRAPH_MIN_BYTES;
+  if (hasExplicitFrame && source.byteLength > 0 && source.byteLength >= minBytes) {
+    return extractOverlaySubgraphOrWhole(store, source, options);
+  }
+  return getWholeSourceForWorker({ source });
+}
+
+export { getWholeSourceForWorker };
 export type {
   OverlayParseKind,
   OverlayLineKind,

@@ -24,12 +24,12 @@ const ramp = (value: unknown) => (key: string) => (key === 'perf-ooc' ? value : 
 const primary = { primary: true, retry: false, isCurrent: () => true };
 
 describe('out-of-core config', () => {
-  it('leaves the processor unset with nothing on, so the pool reads the explicit flag itself', () => {
+  it('leaves the processor unset when unconfigured, and propagates an explicit false ramp so >= 200 MiB auto-arm can be rolled back', () => {
     const processor: Processor = {};
     configureOutOfCore(processor, primary, () => undefined);
     assert.equal(processor.outOfCore, undefined);
     configureOutOfCore(processor, primary, ramp(false));
-    assert.equal(processor.outOfCore, undefined, 'a ramp that is off is not an explicit off');
+    assert.equal(processor.outOfCore, false, 'an explicit false perf-ooc ramp disables >= 200 MiB auto-arm for control/rollback');
   });
 
   it('hands a primary first attempt the perf-ooc ramp, under the explicit global and URL param', () => {
@@ -38,7 +38,7 @@ describe('out-of-core config', () => {
     assert.equal(processor.outOfCore, true, 'the ramp alone reaches the processor');
     setSearch('?perf.ooc=0');
     configureOutOfCore(processor, primary, ramp(true));
-    assert.equal(processor.outOfCore, undefined, 'the URL kill switch beats the ramp (the pool then reads it)');
+    assert.equal(processor.outOfCore, false, 'the URL kill switch beats the ramp and disables >= 200 MiB auto-arm');
     Reflect.deleteProperty(globalThis, 'location');
     g.__IFC_LITE_OOC = 1;
     configureOutOfCore(processor, primary, ramp(false));

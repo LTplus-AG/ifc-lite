@@ -16,11 +16,10 @@
  * same overlay primitives in a few dozen kilobytes instead of gigabytes.
  */
 
-import { forEachTypeId, LazyByTypeMap, type IfcDataStore, type IfcSourceBytes, type IfcSourceTransfer } from '@ifc-lite/parser';
-import { getWholeSourceForWorker } from './source-handoff.js';
+import { forEachTypeId, LazyByTypeMap, type IfcDataStore, type IfcSourceBytes } from '@ifc-lite/parser';
 
 /** Below this source size, whole-source overlay parsing is already cheap. */
-export const OVERLAY_SUBGRAPH_MIN_BYTES = 4 * 1024 * 1024;
+const OVERLAY_SUBGRAPH_MIN_BYTES = 4 * 1024 * 1024;
 
 /** Maximum bytes scanned from the start of the source to locate `DATA;`. */
 const HEADER_SCAN_LIMIT = 256 * 1024;
@@ -221,7 +220,7 @@ export function extractOverlaySubgraph(
   options: OverlaySubgraphOptions,
 ): Uint8Array | null {
   const minBytes = options.minBytes ?? OVERLAY_SUBGRAPH_MIN_BYTES;
-  if (source.byteLength === 0 || source.byteLength < minBytes) return null;
+  if (!(source.byteLength > 0) || !(source.byteLength >= minBytes)) return null;
   // Subgraph offsets come from `store.entityIndex`, which describes `store.source`.
   if (store.source !== source) return null;
   // @raw-entity-enumeration-ok extracts raw source STEP byte ranges for overlay WASM parse; live edits are applied on top separately.
@@ -356,21 +355,4 @@ export function extractOverlaySubgraph(
   }
   out.set(TRAILER, at);
   return out;
-}
-
-/**
- * Hand a worker either a tiny sparse STEP subgraph (when an explicit RTC `frame`
- * is present and the source is large) or the full source envelope.
- */
-export function getOverlaySourceForWorker(
-  store: IfcDataStore,
-  source: IfcSourceBytes,
-  hasExplicitFrame: boolean,
-  options: OverlaySubgraphOptions,
-): IfcSourceTransfer {
-  if (hasExplicitFrame) {
-    const subgraph = extractOverlaySubgraph(store, source, options);
-    if (subgraph) return { kind: 'contiguous', bytes: subgraph, contentKey: null };
-  }
-  return getWholeSourceForWorker({ source });
 }

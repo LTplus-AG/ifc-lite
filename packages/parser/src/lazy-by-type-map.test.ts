@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import * as parserIndex from './index.js';
 import type { LazyByTypeColumns } from './lazy-by-type-map.js';
 import { structuralSourceIds } from './structural-extractor-values.js';
@@ -170,5 +170,50 @@ describe('LazyByTypeMap', () => {
     expect(allMap.get('IFCWALL')).toBe(wallsBefore);
     expect(allMap.get('IFCCARTESIANPOINT')).toEqual([20, 50]);
     expect(allMap.isPristineColumnsView).toBe(true);
+  });
+
+  it('keeps single-step iteration lazy and batches full values/entries/forEach walks into one O(N) pass', () => {
+    const threeTypeCols: LazyByTypeColumns = {
+      expressIds: Uint32Array.from([1, 2, 3, 4, 5, 6]),
+      typeIndices: Uint16Array.from([0, 1, 2, 0, 1, 2]),
+      typeStrings: ['IFCWALL', 'IFCSLAB', 'IFCBEAM'],
+    };
+
+    // Single-step peek materializes only the first cold key without calling materializeAll()
+    const peekMap = createLazyByTypeMap(threeTypeCols);
+    const peekSpy = vi.spyOn(peekMap, 'materializeAll');
+    const iter = peekMap.values();
+    expect(iter.next()).toEqual({ value: [1, 4], done: false });
+    expect(peekSpy).toHaveBeenCalledTimes(0);
+    // Advancing to a second cold key switches to one-pass materializeAll() for the remaining keys
+    expect(iter.next()).toEqual({ value: [2, 5], done: false });
+    expect(peekSpy).toHaveBeenCalledTimes(1);
+    expect(iter.next()).toEqual({ value: [3, 6], done: false });
+    expect(iter.next()).toEqual({ value: undefined, done: true });
+    expect(peekSpy).toHaveBeenCalledTimes(1);
+
+    // Full entries() and forEach() walks each trigger materializeAll() exactly once
+    const entriesMap = createLazyByTypeMap(threeTypeCols);
+    const entriesSpy = vi.spyOn(entriesMap, 'materializeAll');
+    expect([...entriesMap.entries()]).toEqual([
+      ['IFCWALL', [1, 4]],
+      ['IFCSLAB', [2, 5]],
+      ['IFCBEAM', [3, 6]],
+    ]);
+    expect(entriesSpy).toHaveBeenCalledTimes(1);
+
+    const forEachMap = createLazyByTypeMap(threeTypeCols);
+    const forEachSpy = vi.spyOn(forEachMap, 'materializeAll');
+    const seen: Array<[string, number[]]> = [];
+    forEachMap.forEach((ids, key) => {
+      seen.push([key, ids]);
+      // Deleting a subsequent key mid-iteration still respects live Map semantics
+      if (key === 'IFCSLAB') forEachMap.delete('IFCBEAM');
+    });
+    expect(seen).toEqual([
+      ['IFCWALL', [1, 4]],
+      ['IFCSLAB', [2, 5]],
+    ]);
+    expect(forEachSpy).toHaveBeenCalledTimes(1);
   });
 });

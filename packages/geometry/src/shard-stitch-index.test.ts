@@ -5,7 +5,12 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { deflateSync } from 'fflate';
-import * as stitch from './shard-stitch.js';
+import * as blockedSource from './blocked-source.js';
+import * as lz4Block from './lz4-block.js';
+import * as shardFileScan from './shard-file-scan.js';
+import * as shardStitchIndex from './shard-stitch-index.js';
+
+const stitch = { ...blockedSource, ...lz4Block, ...shardFileScan, ...shardStitchIndex };
 
 describe('buildSortedSabIndex', () => {
   it('returns input views zero-copy when ids are already strictly ascending', () => {
@@ -357,5 +362,33 @@ describe('assembleBlockedSource & blockStoreByteSource', () => {
     expect(a1.blockedSource.contentKey).toBe(`blocked-sha256-${expectedHash}`);
     expect(a1.blockedSource.contentKey).toBe(a2.blockedSource.contentKey);
     expect(a1.blockedSource.contentKey).not.toBe(b1.blockedSource.contentKey);
+  });
+
+  it('rejects unaligned verbatim blocks and unknown storedMask values during assembly', async () => {
+    expect(stitch.assembleBlockedSource).toBeDefined();
+    const fileSize = stitch.FILE_SHARD_BLOCK_SIZE + 2; // 65,538 bytes -> 2 blocks (65,536 + 2)
+    await expect(stitch.assembleBlockedSource([
+      {
+        compressedBlocks: new Uint8Array(stitch.FILE_SHARD_BLOCK_SIZE - 1),
+        blockSizes: Uint32Array.from([stitch.FILE_SHARD_BLOCK_SIZE - 1]),
+        storedMask: Uint8Array.from([1]),
+        sha256ChunkHexes: [],
+      },
+      {
+        compressedBlocks: new Uint8Array(3),
+        blockSizes: Uint32Array.from([3]),
+        storedMask: Uint8Array.from([1]),
+        sha256ChunkHexes: [],
+      },
+    ], fileSize)).rejects.toThrow(/verbatim block size/);
+
+    await expect(stitch.assembleBlockedSource([
+      {
+        compressedBlocks: new Uint8Array(4),
+        blockSizes: Uint32Array.from([4]),
+        storedMask: Uint8Array.from([9]),
+        sha256ChunkHexes: [],
+      },
+    ], 4)).rejects.toThrow(/unknown storedMask/);
   });
 });

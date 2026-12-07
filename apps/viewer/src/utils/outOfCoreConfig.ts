@@ -5,7 +5,7 @@
 import type { GeometryProcessor } from '@ifc-lite/geometry';
 import { getPerfFlagDefinition, resolvePerfFlag } from '../lib/perf/flags.js';
 import { recordAppliedPerfFlag } from '../lib/perf/flags-applied.js';
-import { isPerfFlagOn } from './hugeGeometryConfig.js';
+import { isPerfFlagOff, isPerfFlagOn } from './hugeGeometryConfig.js';
 
 /**
  * Out-of-core geometry ingest (`@ifc-lite/geometry` geometry-parallel-sparse.ts), OFF by default, for one exact
@@ -26,10 +26,13 @@ export function configureOutOfCore(
 ): void {
   const ramp = primary && !retry ? readFeatureFlag : () => undefined;
   const resolved = resolvePerfFlag(getPerfFlagDefinition('outOfCore'), ramp);
-  // Hand over an explicit "on"; on a resource/tier retry with no explicit override, disable automatic
-  // size-based activation explicitly (`false`) so retries return to whole-file ingest. Otherwise leave
-  // unset so the pool applies explicit kill-switches or the >= 200 MiB threshold itself.
-  processor.outOfCore = isPerfFlagOn(resolved) ? true : (retry ? false : undefined);
+  // Hand over an explicit "on" or "off" (including the PostHog `perf-ooc` false control/rollback arm);
+  // on a resource/tier retry with no explicit override, disable automatic size-based activation explicitly
+  // (`false`) so retries return to whole-file ingest. Otherwise leave unset so the pool applies the
+  // >= 200 MiB automatic threshold itself.
+  processor.outOfCore = isPerfFlagOn(resolved)
+    ? true
+    : (isPerfFlagOff(resolved) || retry ? false : undefined);
   processor.onOutOfCoreDecision = primary ? (ran) => { if (isCurrent()) recordAppliedPerfFlag('outOfCore', ran); } : undefined;
 }
 

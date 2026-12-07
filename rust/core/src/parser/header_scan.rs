@@ -5,12 +5,9 @@
 //! The one keyword finder over ISO 10303-21 text that has no record framing
 //! yet: the HEADER section, and the `DATA;` marker that ends it.
 //!
-//! Two readers used to walk it with their own literal and comment loops: the
-//! header reader (`header::Lex`, a memoised copy of the comment rule that read
-//! an unterminated comment as text, over a 64 KiB window) and the scanner's
-//! `data_section_start` (exact `DATA;`, no trivia, no identifier boundary, over
-//! a 256 KiB window). Both are this function now, over [`MAX_HEADER_BYTES`]
-//! (F4-2, CORE-8, CORE-9, CORE-35).
+//! Records are found by [`find_keyword_then`], and where the header ends and
+//! the DATA section starts by [`header_bounds`], a statement walk. The header
+//! reader and the entity scanner both use them.
 //!
 //! The rules are the shared ones: a literal ends by
 //! [`step_string_literal_end`] (`''` and the `\S\` operand are text) and a
@@ -122,4 +119,180 @@ pub fn close_paren(haystack: &[u8], open: usize) -> Option<usize> {
         i += 1;
     }
     None
+}
+
+/// What [`header_bounds`] found at the top of a STEP file.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct HeaderBounds {
+    /// Where the HEADER's text ends: the `ENDSEC` that closes it, the marker,
+    /// or the first record after an opened header with neither. `None` when
+    /// the walk found none of them.
+    pub header_end: Option<usize>,
+    /// Where the entity scan starts: just past the marker, else the first
+    /// record after an `ENDSEC;`, else 0.
+    pub(crate) body_start: usize,
+}
+
+impl HeaderBounds {
+    /// A marker at `at` whose `;` ends at `data`.
+    fn marker(header_end: Option<usize>, at: usize, data: usize) -> Self {
+        Self { header_end: Some(header_end.map_or(at, |end| end.min(at))), body_start: data }
+    }
+}
+
+/// The longest statement, with the trivia before it, the walk reads before
+/// the DATA section. The bounded header readers read 256 KiB
+/// ([`super::MAX_HEADER_BYTES`]) and a single `FILE_DESCRIPTION` can be longer
+/// (#12846 follow-up), so the walk allows four times that. A longer statement
+/// is an unbalanced quote or not STEP, and the walk stops there instead of
+/// reading the file to its end for every scanner made over it.
+const MAX_STATEMENT_BYTES: usize = 4 * super::MAX_HEADER_BYTES;
+
+/// Walk the statements before the DATA section: `ISO-10303-21;`, the HEADER
+/// section and any ISO 10303-21 ed.3 ANCHOR or REFERENCE section. The DATA
+/// marker is the first statement whose keyword is `DATA`: `DATA;`, or
+/// `DATA(...);` with a balanced list. A statement that starts with `#`
+/// outside a REFERENCE section is a record, so the DATA section has begun
+/// without a marker: the walk stops there, one statement past the header.
+///
+/// Statements end at a `;` outside literals and comments, by the shared rules
+/// above. A literal or comment that never closes, or a statement longer than
+/// [`MAX_STATEMENT_BYTES`], ends the walk with no marker.
+///
+/// A header missing a `;` (`ENDSEC` with none, then `DATA;`) joins the marker
+/// to the statement before it, so when the walk ends without a marker, the
+/// last statement it read is searched for one with [`find_keyword_then`].
+pub fn header_bounds(text: &[u8]) -> HeaderBounds {
+    let mut header_end = None;
+    let (mut opened, mut closed, mut in_reference) = (false, false, false);
+    let mut last = 0..0;
+    let mut at: usize = if text.starts_with(b"\xEF\xBB\xBF") { 3 } else { 0 };
+    loop {
+        let limit = &text[..text.len().min(at.saturating_add(MAX_STATEMENT_BYTES))];
+        let Some(start) = skip_step_trivia(limit, at).filter(|&start| start < limit.len()) else {
+            return without_marker(text, header_end, last, 0);
+        };
+        let keyword_end = start + limit[start..].iter().take_while(|&&b| is_ident(b) || b == b'-').count();
+        let keyword = &text[start..keyword_end];
+        if (text[start] == b'#' && !in_reference) || keyword.eq_ignore_ascii_case(b"END-ISO-10303-21") {
+            let header_end = if opened { header_end.or(Some(start)) } else { header_end };
+            return without_marker(text, header_end, last, if closed { start } else { 0 });
+        }
+        let Some(end) = statement_end(limit, keyword_end) else {
+            return without_marker(text, header_end, last, 0);
+        };
+        if keyword.eq_ignore_ascii_case(b"DATA") {
+            let next = skip_step_trivia(text, keyword_end).unwrap_or(end);
+            if matches!(text[next], b';' | b'(') {
+                return match marker_end(&text[..=end], next) {
+                    Some(data) => HeaderBounds::marker(header_end, start, data),
+                    None => HeaderBounds { header_end, body_start: 0 },
+                };
+            }
+        }
+        if keyword.eq_ignore_ascii_case(b"ENDSEC") {
+            header_end = header_end.or(Some(start));
+            (closed, in_reference) = (true, false);
+        } else if keyword.eq_ignore_ascii_case(b"REFERENCE") {
+            in_reference = true;
+        } else if keyword.eq_ignore_ascii_case(b"HEADER") || keyword.eq_ignore_ascii_case(b"ISO-10303-21") {
+            opened = true;
+        }
+        last = start..end + 1;
+        at = end + 1;
+    }
+}
+
+/// The walk ended with no statement that is the marker: search `last`, the
+/// statement a missing `;` joins it to. Otherwise the scan starts at
+/// `body_start`.
+fn without_marker(text: &[u8], header_end: Option<usize>, last: std::ops::Range<usize>, body_start: usize) -> HeaderBounds {
+    let statement = &text[..last.end];
+    find_keyword_then(&statement[last.start..], b"DATA", Then::ParenOrSemicolon)
+        .and_then(|hit| {
+            let at = last.start + hit.start;
+            Some(HeaderBounds::marker(header_end, at, marker_end(statement, last.start + hit.then)?))
+        })
+        .unwrap_or(HeaderBounds { header_end, body_start })
+}
+
+/// Just past a marker whose `;` or `(` is at `then`: the `;`, or the `;` after
+/// a balanced ed.3 list. `None` when the list does not close in `text` or no
+/// `;` follows it.
+fn marker_end(text: &[u8], then: usize) -> Option<usize> {
+    match text.get(then)? {
+        b';' => Some(then + 1),
+        b'(' => {
+            let semicolon = skip_step_trivia(text, close_paren(text, then)? + 1)?;
+            (text.get(semicolon) == Some(&b';')).then_some(semicolon + 1)
+        }
+        _ => None,
+    }
+}
+
+/// The `;` that ends the statement `from` is in, outside literals and comments.
+fn statement_end(text: &[u8], from: usize) -> Option<usize> {
+    let mut i = from;
+    while i < text.len() {
+        match text[i] {
+            b'\'' => i = step_string_literal_end(text, i)?,
+            b'/' if text.get(i + 1) == Some(&b'*') => i = skip_step_comment(text, i)?,
+            b';' => return Some(i),
+            _ => i += 1,
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{header_bounds, MAX_STATEMENT_BYTES};
+
+    /// A HEADER followed by records and no marker: the walk stops at the first
+    /// record, where the scan starts (#12846 follow-up).
+    #[test]
+    fn a_header_without_a_marker_stops_at_the_first_record() {
+        let head = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\n";
+        let file = format!("{head}#1=IFCWALL('a',$);\n{}", "#2=IFCSLAB('b',$);\n".repeat(10_000));
+        let bounds = header_bounds(file.as_bytes());
+        assert_eq!(bounds.header_end, head.find("ENDSEC"));
+        assert_eq!(bounds.body_start, head.len());
+    }
+
+    /// A header record whose literal runs `len` bytes, then the marker.
+    fn with_literal(len: usize) -> String {
+        format!("ISO-10303-21;\nHEADER;\nFILE_NAME('{}');\nENDSEC;\nDATA;\n#1=IFCWALL('a',$);\n", "y".repeat(len))
+    }
+
+    /// A 300 KiB header record is walked past; one longer than the cap is
+    /// where the walk gives up, so an unbalanced quote costs the cap and not
+    /// the file (#12846 follow-up).
+    #[test]
+    fn one_statement_is_read_up_to_the_cap() {
+        let file = with_literal(300 * 1024);
+        assert_eq!(header_bounds(file.as_bytes()).body_start, file.find("#1=").unwrap() - 1);
+        let file = with_literal(MAX_STATEMENT_BYTES);
+        assert_eq!(header_bounds(file.as_bytes()), Default::default());
+    }
+
+    /// An ed.3 list that never closes inside its statement is not a marker
+    /// (#12846 follow-up).
+    #[test]
+    fn an_unclosed_data_list_is_not_a_marker() {
+        let file = "ISO-10303-21;\nHEADER;\nENDSEC;\nDATA('x',('IFC4');\n#1=IFCWALL('a',$);\n";
+        assert_eq!(header_bounds(file.as_bytes()).body_start, 0);
+    }
+
+    /// A marker joined to the statement before it ends the header at the
+    /// `ENDSEC` when there is one, else at the marker (#12846 follow-up).
+    #[test]
+    fn a_joined_marker_ends_the_header_at_its_endsec() {
+        let head = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\n";
+        for (closing, header_end) in [("ENDSEC\nDATA;\n", "ENDSEC"), ("DATA;\n", "DATA")] {
+            let file = format!("{head}{closing}#1=IFCWALL('a',$);\n");
+            let bounds = header_bounds(file.as_bytes());
+            assert_eq!(bounds.header_end, file.find(header_end), "{closing:?}");
+            assert_eq!(bounds.body_start, file.find("#1=").unwrap() - 1, "{closing:?}");
+        }
+    }
 }

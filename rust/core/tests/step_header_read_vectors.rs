@@ -3,15 +3,15 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! F4-2 (#7778): the header reader and the scanner's `DATA;` search agree on
-//! one keyword finder and one window.
+//! one keyword finder and one walk to the end of the header.
 //!
 //! The shared vectors (`fixtures/step_header_read_vectors.json`) are also read
 //! by `packages/parser/test/source-header-read-vectors.test.ts`. The scanner
 //! cases below are Rust-only: the TypeScript scanner has its own marker walk.
 
 use ifc_lite_core::parser::header::{
-    declared_schemas_bounded, decode_string_list, extract_record_args, split_top_level,
-    MAX_HEADER_BYTES,
+    declared_schemas, declared_schemas_bounded, decode_string_list, extract_record_args,
+    split_top_level, MAX_HEADER_BYTES,
 };
 use ifc_lite_core::EntityScanner;
 
@@ -74,15 +74,15 @@ fn a_longer_identifier_ending_in_data_is_not_the_marker() {
     assert_eq!(ids(&file), vec![1]);
 }
 
-/// CORE-9: the scanner searched 256 KiB, the header reader 64 KiB. One window.
+/// CORE-9: the scanner and the header reader find the header's end with one
+/// walk, and the scanner reads no window.
 #[test]
-fn the_scanner_and_the_header_reader_share_one_window() {
+fn the_scanner_finds_the_marker_at_any_header_length() {
     assert_eq!(MAX_HEADER_BYTES, 256 * 1024);
     let pad = "/* ".to_owned() + &"x".repeat(100_000) + " */\n";
     let file = format!("ISO-10303-21;\nHEADER;\n{pad}ENDSEC;\nDATA;\n{BODY}");
     assert_eq!(ids(&file), vec![1]);
-    // Past the window there is no marker to find: the scan starts at the top
-    // and still finds the one record, the partial-file behaviour.
+    // Past the bounded readers' window too.
     let far = " ".repeat(MAX_HEADER_BYTES);
     let file = format!("ISO-10303-21;\nHEADER;\n{far}DATA;\n{BODY}");
     assert_eq!(ids(&file), vec![1]);
@@ -99,4 +99,65 @@ fn a_run_of_unclosed_comment_openers_is_one_pass() {
     let packed = format!("HEADER;\n{}FILE_SCHEMA((", "/*x*/".repeat(50_000));
     let hit = find_keyword_then(packed.as_bytes(), b"FILE_SCHEMA", Then::Paren).unwrap();
     assert_eq!(hit.then, packed.len() - 2);
+}
+
+/// A HEADER longer than the window still ends at its own marker. Scanning it
+/// from the top read `#99=IFCWALL($);`, text inside a header literal, as a
+/// record of the model (#12846 follow-up).
+#[test]
+fn a_header_longer_than_the_window_is_skipped_to_its_marker() {
+    let pad = "x".repeat(MAX_HEADER_BYTES);
+    let file = format!("ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('{pad}#99=IFCWALL($);'),'2;1');\nENDSEC;\nDATA;\n{BODY}");
+    assert_eq!(ids(&file), vec![1]);
+}
+
+/// A record whose type is `DATA` is not the marker, however it is written:
+/// a DATA section handed over without its HEADER keeps the records before it
+/// (#12748 follow-up).
+#[test]
+fn a_record_named_data_is_not_the_marker() {
+    for record in ["#7=DATA('x');", "#7 = data ('x') ;", "#7=/*c*/DATA('x');", "#7=(DATA('x')IFCWALL('a',$));"] {
+        assert_eq!(ids(&format!("#1=IFCWALL('a',$);\n{record}\n#9=IFCSLAB('b',$);\n")), vec![1, 7, 9], "{record}");
+    }
+    let file = format!("ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('#99=IFCWALL($);'),'2;1');\nENDSEC;\nDATA;\n#7=DATA('x');\n{BODY}");
+    assert_eq!(ids(&file), vec![7, 1]);
+}
+
+/// ISO 10303-21 ed.3 ANCHOR and REFERENCE sections sit between the HEADER and
+/// the DATA section; a REFERENCE entry starts with `#` and is not a record
+/// (#12846 follow-up).
+#[test]
+fn ed3_sections_before_the_marker_are_skipped() {
+    let file = format!(
+        "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nANCHOR;\n<a>=#1;\nENDSEC;\nREFERENCE;\n#99=<http://x.ifc#w>;\nENDSEC;\nDATA;\n{BODY}"
+    );
+    assert_eq!(ids(&file), vec![1]);
+}
+
+const DECOY: &str = "FILE_DESCRIPTION(('#99=IFCWALL($); decoy'),'2;1');\n";
+
+/// A header missing the `;` before the marker still ends at it, so the decoy
+/// in its string is not read (#12846 follow-up).
+#[test]
+fn a_marker_after_a_missing_semicolon_is_found() {
+    for (closing, marker) in [("ENDSEC\n", "DATA;\n"), ("FILE_SCHEMA(('IFC4'))\n", "DATA;\n")] {
+        let file = format!("ISO-10303-21;\nHEADER;\n{DECOY}{closing}{marker}{BODY}");
+        assert_eq!(ids(&file), vec![1], "{closing:?}");
+    }
+}
+
+/// A complete HEADER followed by records with no marker: the scan starts at
+/// the first record, not in the header (#12846 follow-up).
+#[test]
+fn records_after_a_complete_header_without_a_marker_skip_the_header() {
+    let file = format!("ISO-10303-21;\nHEADER;\n{DECOY}ENDSEC;\n{BODY}");
+    assert_eq!(ids(&file), vec![1]);
+}
+
+/// A record before `ISO-10303-21;` does not end the header the schema is
+/// read from (#12846 follow-up).
+#[test]
+fn a_record_before_the_header_does_not_hide_its_schema() {
+    let file = "#5=IFCWALL('a',$);\nISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n";
+    assert_eq!(declared_schemas(file.as_bytes()), vec!["IFC4".to_owned()]);
 }

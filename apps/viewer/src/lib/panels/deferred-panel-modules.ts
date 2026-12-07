@@ -6,6 +6,7 @@ import type { WorkspacePanelId } from './registry';
 import type { ComponentType } from 'react';
 import { ensureViewerRuntime } from '@/sdk/extension-host-context';
 import { ensureMutationAuthoringRuntime } from '@/store/slices/mutationSlice.entry';
+import { ensureDefinitionLibraryRuntime } from '@/lib/validation/definition-library.entry';
 
 export type PanelModule = { default: ComponentType<{ onClose: () => void }> };
 export type DeferredPanelLoader = (() => Promise<PanelModule>) & { peek?: () => PanelModule | undefined };
@@ -28,7 +29,10 @@ function cachedAuthoringPanel(importModule: () => Promise<PanelModule>): Deferre
 
 // Shared cached factories: tours and every host observe the same ready module.
 export const loadBcfPanel = cachedPanel(() => import('@/components/viewer/BCFPanel').then(module => ({ default: module.BCFPanel })));
-export const loadValidationPanel = cachedAuthoringPanel(() => import('@/components/viewer/validation/ValidationPanel').then(module => ({ default: module.ValidationPanel })));
+export const loadValidationPanel = cachedAuthoringPanel(() => Promise.all([
+  import('@/components/viewer/validation/ValidationPanel'),
+  ensureDefinitionLibraryRuntime(),
+]).then(([module]) => ({ default: module.ValidationPanel })));
 export const loadLensPanel = cachedPanel(() => import('@/components/viewer/LensPanel').then(module => ({ default: module.LensPanel })));
 export const loadGanttPanel = cachedPanel(() => import('@/components/viewer/schedule/GanttPanel').then(module => ({ default: module.GanttPanel })));
 export const loadListPanel = cachedPanel(() => import('@/components/viewer/lists/ListPanel').then(module => ({ default: module.ListPanel })));

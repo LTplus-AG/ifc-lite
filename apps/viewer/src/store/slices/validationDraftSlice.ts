@@ -8,15 +8,17 @@ import { defineSliceTeardown, notApplicable } from '../teardown.js';
 import { sameReportEvidence } from '@/lib/flow/report-provenance';
 import type { IDSSlice } from './idsSlice.js';
 import {
-  activeDefinition, checkDefinitionLibrary, loadDefinitionLibrary, saveDefinitionLibrary,
+  activeDefinition, checkDefinitionLibrary, ensureDefinitionLibraryRuntime,
+  hasStoredDefinitionLibrary, isDefinitionLibraryRuntimeLoaded, loadDefinitionLibrary, saveDefinitionLibrary,
   type DefinitionKind, type DefinitionLibrary, type ValidationDefinition,
-} from '@/lib/validation/definition-library';
+} from '@/lib/validation/definition-library.entry';
 
 /** The unsaved Information validation editor survives sidebar unmounts. */
 export interface ValidationDraftSlice {
   validationDefinitions: DefinitionLibrary;
   validationDefinitionsError: string | null;
   validationDefinitionsWritable: boolean;
+  validationDefinitionsHydrating: boolean;
   validationDefinitionRevision: number;
   refreshValidationDefinitions: () => void;
   /**
@@ -40,11 +42,77 @@ export interface ValidationDraftSlice {
 export const createValidationDraftSlice: StateCreator<ValidationDraftSlice & IDSSlice, [], [], ValidationDraftSlice> = (set, get) => {
   const loaded = loadDefinitionLibrary();
   const first = activeDefinition(loaded.library, 'rules');
+  const needsInitialHydration = !isDefinitionLibraryRuntimeLoaded() && hasStoredDefinitionLibrary();
+  let deferredPersistScheduled = false;
+
+  if (needsInitialHydration) {
+    void ensureDefinitionLibraryRuntime().then(
+      () => {
+        const s = get();
+        const hydrated = loadDefinitionLibrary();
+        if (s.validationDefinitionRevision === 0 && s.validationDefinitions.entries.length === 0) {
+          const rules = activeDefinition(hydrated.library, 'rules');
+          set({
+            validationDefinitions: hydrated.library,
+            validationDefinitionsError: hydrated.error,
+            validationDefinitionsWritable: hydrated.writable,
+            validationDefinitionsHydrating: false,
+            validationRuleSetDraft: rules?.kind === 'rules' ? rules.file : null,
+          });
+          return;
+        }
+        const existingIds = new Set(s.validationDefinitions.entries.map((entry) => entry.id));
+        const merged: DefinitionLibrary = {
+          version: hydrated.library.version,
+          entries: [
+            ...hydrated.library.entries.filter((entry) => !existingIds.has(entry.id)),
+            ...s.validationDefinitions.entries,
+          ],
+          active: {
+            rules: s.validationDefinitions.active.rules ?? hydrated.library.active.rules,
+            ids: s.validationDefinitions.active.ids ?? hydrated.library.active.ids,
+          },
+        };
+        const mergedRules = activeDefinition(merged, 'rules');
+        set({
+          validationDefinitions: merged,
+          validationDefinitionsWritable: hydrated.writable,
+          validationDefinitionsHydrating: false,
+          validationRuleSetDraft: s.validationRuleSetDraft ?? (mergedRules?.kind === 'rules' ? mergedRules.file : null),
+          validationDefinitionsError: hydrated.writable
+            ? saveDefinitionLibrary(merged, true)
+            : (hydrated.error ?? 'Saved checks could not be read or backed up. Existing storage has been preserved.'),
+        });
+      },
+      (error: unknown) => {
+        console.warn('[validation] Failed to hydrate saved definitions:', error);
+        set({
+          validationDefinitionsHydrating: false,
+          validationDefinitionsWritable: false,
+          validationDefinitionsError: 'Saved checks could not be loaded. Existing storage has been preserved.',
+        });
+      },
+    );
+  }
   function commit(library: DefinitionLibrary): boolean {
     const error = checkDefinitionLibrary(library);
     if (error) { set({ validationDefinitionsError: error }); return false; }
-    set({ validationDefinitions: library,
-      validationDefinitionsError: saveDefinitionLibrary(library, get().validationDefinitionsWritable) });
+    const saveError = saveDefinitionLibrary(library, get().validationDefinitionsWritable);
+    set({ validationDefinitions: library, validationDefinitionsError: saveError });
+    if (saveError && !isDefinitionLibraryRuntimeLoaded() && !needsInitialHydration && !deferredPersistScheduled) {
+      deferredPersistScheduled = true;
+      void ensureDefinitionLibraryRuntime().then(
+        () => {
+          deferredPersistScheduled = false;
+          const live = get();
+          set({ validationDefinitionsError: saveDefinitionLibrary(live.validationDefinitions, live.validationDefinitionsWritable) });
+        },
+        (err: unknown) => {
+          deferredPersistScheduled = false;
+          console.warn('[validation] Deferred save failed to load codec:', err);
+        },
+      );
+    }
     return true;
   }
   function project(kind: DefinitionKind): void {
@@ -61,11 +129,32 @@ export const createValidationDraftSlice: StateCreator<ValidationDraftSlice & IDS
   validationDefinitions: loaded.library,
   validationDefinitionsError: loaded.error,
   validationDefinitionsWritable: loaded.writable,
+  validationDefinitionsHydrating: needsInitialHydration,
   validationDefinitionRevision: 0,
   refreshValidationDefinitions: () => {
+    if (!isDefinitionLibraryRuntimeLoaded() && hasStoredDefinitionLibrary()) {
+      set({ validationDefinitionsHydrating: true });
+      void ensureDefinitionLibraryRuntime().then(
+        () => get().refreshValidationDefinitions(),
+        (error: unknown) => {
+          console.warn('[validation] Failed to hydrate saved definitions:', error);
+          set({
+            validationDefinitionsHydrating: false,
+            validationDefinitionsWritable: false,
+            validationDefinitionsError: 'Saved checks could not be loaded. Existing storage has been preserved.',
+          });
+        },
+      );
+      return;
+    }
     const previous = get().validationDefinitions;
     const loaded = loadDefinitionLibrary();
-    set({ validationDefinitions: loaded.library, validationDefinitionsError: loaded.error, validationDefinitionsWritable: loaded.writable });
+    set({
+      validationDefinitions: loaded.library,
+      validationDefinitionsError: loaded.error,
+      validationDefinitionsWritable: loaded.writable,
+      validationDefinitionsHydrating: false,
+    });
     for (const kind of ['rules', 'ids'] as const) {
       if (!sameReportEvidence(activeDefinition(previous, kind), activeDefinition(loaded.library, kind))) project(kind);
     }

@@ -12,6 +12,7 @@ import { getModelingCommand, registerModelingCommand } from './registry.js';
 // The workplane and roof-height resolvers are installed at startup (`builtin-resolvers.ts`);
 // imported here too so a test that starts a built-in command gets them.
 import './builtin-resolvers.js';
+import './copy-clipboard.js';
 import { BEAM_PLACE } from './commands/beam-place.js';
 import { COLUMN_PLACE } from './commands/column-place.js';
 import { ELEMENT_SPLIT } from './commands/element-split.js';

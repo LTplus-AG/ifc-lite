@@ -10,6 +10,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import type { StoreyLevelEdit, StoreyLevelPlan, StoreySummary } from '@ifc-lite/create';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
@@ -152,10 +153,9 @@ export function useStoreyLevelEditing(modelId: string | null) {
   }, [revertPreview]);
 
   // Leaving the manager (or the model) never leaves a provisional edit behind.
-  useEffect(() => () => { clearTimer(); revertPreview(); }, [modelId, revertPreview]);
-  // Nor a draft or refusal: express ids repeat across models, so another model's
-  // storey would show it. (Its rows load first, so nothing renders it meanwhile.)
-  useEffect(() => { previewed.current = null; setDraft(null); }, [modelId]);
+  useEffect(() => () => { clearTimer(); revertPreview(); previewed.current = null; }, [modelId, revertPreview]);
+  // Express ids repeat across models, so the new model cannot inherit the draft.
+  if (useChanged([modelId])) setDraft(null);
 
   return { draft, onDraft, onCommit, onCancel };
 }

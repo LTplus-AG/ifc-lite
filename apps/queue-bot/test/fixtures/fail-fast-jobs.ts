@@ -42,6 +42,12 @@ export const FAIL_FAST_JOBS: readonly string[] = [
   'Native instruction counts',
   'Perf ratchet ceilings',
   'Release PR checks',
+  'Native adapter (merge-queue batch) / na-native',
+  'Native adapter (merge-queue batch) / na-emscripten',
+  'Native adapter (merge-queue batch) / na-wasm',
+  'Native adapter (merge-queue batch) / na-viewer',
+  'Native adapter (merge-queue batch) / na-browser',
+  'Native adapter (merge-queue batch) / na-cli-parity',
   'Native adapter (merge-queue batch) / native-adapter',
 ];
 

@@ -128,6 +128,7 @@ export function createLazyExportDialog(
     const [replayOpen, setReplayOpen] = useState(false);
     const mountedRef = useRef(true);
     const autoFailedRef = useRef(false);
+    const activatingRef = useRef(false);
 
     useLayoutEffect(() => {
       mountedRef.current = true;
@@ -172,12 +173,16 @@ export function createLazyExportDialog(
         },
         onClick: (event: MouseEvent<HTMLElement>) => {
           origClick?.(event);
+          if (activatingRef.current) return;
+          activatingRef.current = true;
           setReplayOpen(true);
           void loadDialog().then(
             (component) => {
+              activatingRef.current = false;
               if (mountedRef.current) setDialogComponent(() => component);
             },
             (error: unknown) => {
+              activatingRef.current = false;
               if (mountedRef.current) setReplayOpen(false);
               handleActivationFailure(error);
             },

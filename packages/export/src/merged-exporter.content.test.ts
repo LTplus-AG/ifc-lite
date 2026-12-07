@@ -9,7 +9,7 @@
  * edit without a word.
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { deterministicGlobalId, IfcParser } from '@ifc-lite/parser';
 import { MergedExporter, type MergeExportOptions, type MergeModelInput } from './merged-exporter.js';
 import { readLeadingGuid } from './merged-guid.js';
@@ -1379,8 +1379,16 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     const inputs = [await model('a', a), await model('b', b)];
     for (const dropEmptyContainers of [false, true]) {
       const options = { schema: 'IFC4' as const, dropEmptyContainers, mergeSites: 'by-name' as const };
-      const { content } = await merge(inputs, options);
-      expect(new TextDecoder().decode((await new MergedExporter(inputs).exportAsync(options)).content)).toBe(content); // both writers
+      // FILE_NAME carries `new Date()`: freeze only Date so both writers stamp the same second.
+      vi.useFakeTimers({ toFake: ['Date'] });
+      let content: string, asyncContent: string;
+      try {
+        ({ content } = await merge(inputs, options));
+        asyncContent = new TextDecoder().decode((await new MergedExporter(inputs).exportAsync(options)).content);
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(asyncContent).toBe(content); // both writers
       // The source-first copy (#9 'Wall 1') keeps dupGuid, as in Rust, so B's 'Wall 1' unifies onto it.
       const walls = linesOf(content, 'IFCWALL');
       expect(walls).toHaveLength(2);
@@ -1412,6 +1420,43 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
       expect(guidNamed('Wall 1')).toBe(dupGuid);
       expect(guidNamed(lines === a ? 'Wall 3' : 'Wall 4')).toBe(minted);
       expect(new Set(walls.map(guidOf)).size).toBe(walls.length);
+    }
+  });
+
+  it('reserves a GlobalId a later record of the model writes, so a later model unifies onto that record (#12719)', async () => {
+    const g = guid('dupres'), h = deterministicGlobalId(`${g}#a`); // the first mint candidate for G in model `a`
+    // Twin of the Rust gate's `reserves_a_global_id_a_later_record_of_the_model_writes_so_a_later_model_unifies_onto_it`.
+    const site = (tag: string, name: string) => [
+      `#1=IFCPROJECT('${guid(`p${tag}_res`)}',$,'P',$,$,$,$,$,#3);`,
+      '#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      '#3=IFCUNITASSIGNMENT((#2));',
+      `#4=IFCSITE('${guid(`site${tag}_res`)}',$,'${name}',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);`,
+      `#5=IFCRELAGGREGATES('${guid(`ra${tag}_res`)}',$,$,$,#1,(#4));`,
+    ];
+    const a = [
+      ...site('a', 'Site A'),
+      `#6=IFCWALL('${g}',$,'Wall 1',$,$,$,$,'W-1',.STANDARD.);`,
+      `#9=IFCWALL('${g}',$,'Wall 2',$,$,$,$,'W-2',.STANDARD.);`,
+      `#10=IFCWALL('${h}',$,'Wall 3',$,$,$,$,'W-3',.STANDARD.);`,
+      `#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('rca_res')}',$,$,$,(#6,#9,#10),#4);`,
+    ];
+    const b = [
+      ...site('b', 'Site B'),
+      `#6=IFCWALL('${h}',$,'Wall 3',$,$,$,$,'W-3',.STANDARD.);`,
+      `#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('rcb_res')}',$,$,$,(#6),#4);`,
+    ];
+    const inputs = [await model('a', a), await model('b', b)];
+    for (const dropEmptyContainers of [false, true]) {
+      const { content, warnings } = await merge(inputs, { dropEmptyContainers, mergeSites: 'by-name' });
+      const walls = linesOf(content, 'IFCWALL');
+      expect(walls).toHaveLength(3); // B's 'Wall 3' unifies onto A's #10
+      const guidNamed = (name: string) => guidOf(walls.find(line => line.includes(`'${name}'`))!);
+      expect(guidNamed('Wall 1')).toBe(g);
+      expect(guidNamed('Wall 3')).toBe(h);
+      expect([g, h]).not.toContain(guidNamed('Wall 2'));
+      expect(keptApart(warnings)).toEqual([]);
+      expect(content.includes(guid('siteb_res'))).toBe(!dropEmptyContainers);
+      expect(dangling(content)).toEqual([]);
     }
   });
 

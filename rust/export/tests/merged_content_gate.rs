@@ -1618,3 +1618,44 @@ fn orders_intra_model_kept_apart_copies_by_source_order_so_c_unifies_onto_contai
     assert!(rdp_c.contains(&format!("({contained_ref})")), "C's rel should target {contained_ref}: {rdp_c}\n{out}");
     assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
 }
+
+#[test]
+fn reserves_a_global_id_a_later_record_of_the_model_writes_so_a_later_model_unifies_onto_it() {
+    let g = guid("dupres");
+    let h = ifc_lite_core::guid::deterministic(&format!("{g}#a")); // the first mint candidate for G in model `a`
+    let site = |tag: &str, name: &str| -> Vec<String> { vec![
+        format!("#1=IFCPROJECT('{}',$,'P',$,$,$,$,$,#3);", guid(&format!("p{tag}_res"))),
+        "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);".into(),
+        "#3=IFCUNITASSIGNMENT((#2));".into(),
+        format!("#4=IFCSITE('{}',$,'{name}',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);", guid(&format!("site{tag}_res"))),
+        format!("#5=IFCRELAGGREGATES('{}',$,$,$,#1,(#4));", guid(&format!("ra{tag}_res"))),
+    ] };
+    let mut a = site("a", "Site A");
+    a.extend([
+        format!("#6=IFCWALL('{g}',$,'Wall 1',$,$,$,$,'W-1',.STANDARD.);"),
+        format!("#9=IFCWALL('{g}',$,'Wall 2',$,$,$,$,'W-2',.STANDARD.);"),
+        format!("#10=IFCWALL('{h}',$,'Wall 3',$,$,$,$,'W-3',.STANDARD.);"),
+        format!("#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('{}',$,$,$,(#6,#9,#10),#4);", guid("rca_res")),
+    ]);
+    let mut b = site("b", "Site B");
+    b.extend([
+        format!("#6=IFCWALL('{h}',$,'Wall 3',$,$,$,$,'W-3',.STANDARD.);"),
+        format!("#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('{}',$,$,$,(#6),#4);", guid("rcb_res")),
+    ]);
+    for drop_empty_containers in [false, true] {
+        let opts = MergedOptions { drop_empty_containers, merge_sites: ContainerMergeStrategy::ByName, ..ifc4() };
+        let (out, warnings) = merge(&pair(a.clone(), b.clone()), &opts);
+        let walls = lines_of(&out, "IFCWALL");
+        assert_eq!(walls.len(), 3, "{out}"); // B's 'Wall 3' unifies onto A's #10
+        let guid_named = |name: &str| {
+            let line = walls.iter().find(|l| l.contains(&format!("'{name}'"))).unwrap();
+            ifc_lite_export::leading_rooted_global_id(line.as_bytes()).unwrap()
+        };
+        assert_eq!(guid_named("Wall 1"), g);
+        assert_eq!(guid_named("Wall 3"), h);
+        assert!(![g.as_str(), h.as_str()].contains(&guid_named("Wall 2").as_str()), "{out}");
+        assert_eq!(warnings, Vec::<String>::new());
+        assert_eq!(out.contains(&guid("siteb_res")), !drop_empty_containers, "{out}");
+        assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
+    }
+}

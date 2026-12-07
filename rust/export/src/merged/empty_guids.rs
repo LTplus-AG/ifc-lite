@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use ifc_lite_core::{guid::deterministic, IfcType};
 
 use super::super::guid::{can_unify_by_global_id, can_unify_converted_type, extract_global_id_fast, match_copy, Match, Origin, SourceRecord};
-use super::super::plan::ModelIndex;
+use super::super::plan::{reserved_guids, ModelIndex};
 use super::super::type_sets::type_set_ids;
 use super::super::units::units_compatible;
 use super::is_container_type;
@@ -147,6 +147,8 @@ impl<'c> PlannerGuids<'c> {
             }
         }
         let mut minted_records: Vec<(String, Known<'c>)> = Vec::new();
+        // A re-stamp skips a GlobalId this model still writes, as the emit loop's mint does (#12719).
+        let reserved = reserved_guids(guids.iter().filter(|(id, ..)| !unified.contains_key(id)).map(|(_, ty, g)| (*ty, g.as_str())), &self.emitted);
         for (id, ty, g) in &guids {
             if unified.contains_key(id) { continue; }
             let uncertain_entity = !can_unify_by_global_id(ty, None) || type_sets.contains(id) || is_container_type(ty);
@@ -158,8 +160,9 @@ impl<'c> PlannerGuids<'c> {
             let mut emitted_guid = deterministic(&format!("{g}#{}", m.salt));
             let mut n: u32 = 0;
             let mut skipped_uncertain = false;
-            while self.emitted.contains(&emitted_guid) {
-                if self.uncertain_emitted.contains(&emitted_guid) || uncertain_guids.contains(emitted_guid.as_str()) {
+            while self.emitted.contains(&emitted_guid) || reserved.contains(&emitted_guid) {
+                // Every record the emit loop withholds is not visible here, so a skip only `reserved` causes is uncertain.
+                if self.uncertain_emitted.contains(&emitted_guid) || uncertain_guids.contains(emitted_guid.as_str()) || reserved.contains(&emitted_guid) {
                     skipped_uncertain = true;
                 }
                 emitted_guid = deterministic(&format!("{g}#{}#{n}", m.salt));

@@ -69,6 +69,7 @@ test('CLI stitches core + extras with full export parity and rejects double-stit
     const js = readFileSync(join(pkgDir, 'ifc-lite.js'), 'utf8');
     const parity = compareWasmExports(dts, js);
     assert.deepEqual(parity, { missing: [], extra: [] });
+    // @source-text-assertion-ok asserts generated stitcher output in temp dir lacks the forbidden startup literal, not repo source text
     assert.equal(
       js.includes('ifc-lite-extras_bg'),
       false,

@@ -17,6 +17,7 @@ import {
   hasGpuScoutOwner,
   notifyPrimaryLoadReset,
   registerEarlyScoutStarter,
+  setAuthoritativeScoutReplacement,
   setDirectUploadedScout,
   takeAuthoritativeScoutReplacement,
 } from './earlyScoutSlot.js';
@@ -101,6 +102,7 @@ describe('beginEarlyGeometryScout', () => {
 
   it('increments primaryLoadEpoch on reset and clears pending authoritative flags', () => {
     const before = getPrimaryLoadEpoch();
+    setAuthoritativeScoutReplacement(true);
     notifyPrimaryLoadReset();
     assert.equal(getPrimaryLoadEpoch(), before + 1);
     assert.equal(takeAuthoritativeScoutReplacement(), false);

@@ -16,7 +16,7 @@ import { validateScriptPreflightDetailed } from './script-preflight.js';
 type DetachedScopeModule = typeof import('./script-detached-scope.js');
 
 describe('script-detached-scope extraction', () => {
-  it('detects detached snippets identically to full script-preflight and feeds script-preservation', async () => {
+  it('detects missing context bindings with concrete positions and feeds preflight and script-preservation', async () => {
     const detachedMod = await import('./script-detached-scope.js').then(
       (mod) => mod as DetachedScopeModule,
       () => null,
@@ -35,11 +35,29 @@ describe('script-detached-scope extraction', () => {
     ].join('\n');
 
     const splitDiagnostics = detachedMod.validateDetachedSnippetScope(detachedSnippet);
+    const summarize = (items: typeof splitDiagnostics) =>
+      items.map((d) => ({
+        code: d.code,
+        severity: d.severity,
+        repairScope: d.repairScope,
+        symbol: d.evidence?.[0]?.symbol,
+        failureKind: d.evidence?.[0]?.failureKind,
+        line: d.evidence?.[0]?.line,
+        column: d.evidence?.[0]?.column,
+      }));
+
+    const expectedDetachedSummary = [
+      { code: 'detached_snippet_scope', severity: 'error', repairScope: 'structural', symbol: 'h', failureKind: 'missing_context_binding', line: 2, column: 27 },
+      { code: 'detached_snippet_scope', severity: 'error', repairScope: 'structural', symbol: 'storey', failureKind: 'missing_context_binding', line: 2, column: 30 },
+      { code: 'detached_snippet_scope', severity: 'error', repairScope: 'structural', symbol: 'width', failureKind: 'missing_context_binding', line: 1, column: 21 },
+      { code: 'detached_snippet_scope', severity: 'error', repairScope: 'structural', symbol: 'z', failureKind: 'missing_context_binding', line: 3, column: 22 },
+    ];
+    assert.deepEqual(summarize(splitDiagnostics), expectedDetachedSummary);
+
     const fullDetachedDiagnostics = validateScriptPreflightDetailed(detachedSnippet).filter(
       (d) => d.code === 'detached_snippet_scope',
     );
-    assert.ok(splitDiagnostics.length > 0, 'detects detached snippet missing project/storey bindings');
-    assert.deepEqual(splitDiagnostics, fullDetachedDiagnostics, 'detached-scope split matches full preflight output');
+    assert.deepEqual(summarize(fullDetachedDiagnostics), expectedDetachedSummary);
 
     const check = validateScriptReplacementCandidate({
       previousContent:
@@ -51,13 +69,23 @@ describe('script-detached-scope extraction', () => {
     });
     assert.equal(check.ok, false);
     assert.equal(check.diagnostic?.code, 'destructive_partial_rewrite');
-    assert.deepEqual(check.detachedDiagnostics, splitDiagnostics);
+    assert.deepEqual(summarize(check.detachedDiagnostics), expectedDetachedSummary);
 
-    // Self-contained script produces zero detached-scope diagnostics on both paths.
+    // Template expressions still report undeclared bindings, while strings/comments/keys/declared params do not.
+    const templateSnippet = ['const label = `bay-', '$', '{depth}`;'].join('');
+    assert.deepEqual(summarize(detachedMod.validateDetachedSnippetScope(templateSnippet)), [
+      { code: 'detached_snippet_scope', severity: 'error', repairScope: 'structural', symbol: 'depth', failureKind: 'missing_context_binding', line: 1, column: 22 },
+    ]);
+
     const completeScript = [
       'const h = bim.create.project({ Name: "House" });',
       'const storey = bim.create.addIfcBuildingStorey(h, { Name: "L0", Elevation: 0 });',
-      'bim.create.addIfcWall(h, storey, { Start: [0, 0, 0], End: [5, 0, 0], Thickness: 0.2, Height: 3 });',
+      'const buildBay = ({ width, z }: { width: number; z: number }) => {',
+      '  // depth and i in comments/strings/property keys must not be flagged',
+      '  const meta = { depth: width, i: "z" };',
+      '  bim.create.addIfcWall(h, storey, { Start: [0, 0, z], End: [meta.depth, 0, z], Thickness: 0.2, Height: 3 });',
+      '};',
+      'buildBay({ width: 5, z: 0 });',
     ].join('\n');
     assert.deepEqual(detachedMod.validateDetachedSnippetScope(completeScript), []);
   });

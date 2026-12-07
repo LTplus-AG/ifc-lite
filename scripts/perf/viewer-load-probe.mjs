@@ -148,7 +148,7 @@ export async function openViewerPage(context, url, { onFailure } = {}) {
  * With `replaces` (an overlay commit) the pick replaces the open model, so the
  * clock reads the add input and only judges models that were not there at the arm.
  */
-function armLoadClock({ count, replaces }) {
+function armLoadClock({ count, replaces, inputId = 'file-input-open' }) {
   const store = globalThis.__ifc_lite_viewer_store__;
   globalThis.__benchSettle?.unsub?.();
   const before = [...(store.getState().models?.keys?.() ?? [])];
@@ -167,7 +167,7 @@ function armLoadClock({ count, replaces }) {
     st.prev = ok;
     if (st.publish === null && isPublished(s)) { st.publish = performance.now(); frame('publishPaint'); }
   });
-  const input = document.getElementById(replaces ? 'file-input-add' : 'file-input-open');
+  const input = document.getElementById(inputId);
   input?.addEventListener('change', () => { st.change ??= performance.now(); }, { capture: true, once: true });
   globalThis.__benchSettle = st;
   return (globalThis.__benchT0 = performance.now());
@@ -276,8 +276,9 @@ export async function openAndWaitInteractive(page, files, { timeoutMs = 45 * 60 
   // IFCX emits neither milestone the IFC rule waits for, so it has its own rule (viewer-load-probe-ifcx.mjs); several
   // IFCX files open as one composed stack (useFileCommands.tsx routeOpenedFiles): one load, one model.
   const ifcx = isIfcxOpen(files), count = ifcx ? 1 : files.length;
-  const t0 = await page.evaluate(armLoadClock, { count, replaces: overlayCommit });
-  await page.locator(overlayCommit ? '#file-input-add' : '#file-input-open').setInputFiles(files);
+  const inputId = overlayCommit ? 'file-input-add' : 'file-input-open';
+  const t0 = await page.evaluate(armLoadClock, { count, replaces: overlayCommit, inputId });
+  await page.locator(`#${inputId}`).setInputFiles(files);
   const handle = await page.waitForFunction(ifcx ? interactiveProbeIfcx : interactiveProbe, count, { timeout: timeoutMs, polling: 100 });
   const value = await handle.jsonValue();
   await page.evaluate(() => globalThis.__benchSettle?.unsub?.());

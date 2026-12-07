@@ -108,10 +108,10 @@ test('several IFCX files open as one composed stack: the clock and the rule wait
     waitForFunction: async (fn, arg) => { counts.push([fn.name, arg]); return { jsonValue: async () => ({ interactiveMs: 1 }) }; },
   };
   await openAndWaitInteractive(fake, ['a.ifcx', 'b.ifcx']);
-  assert.deepEqual(counts, [['arm', { count: 1, replaces: false }], ['interactiveProbeIfcx', 1]]);
+  assert.deepEqual(counts, [['arm', { count: 1, replaces: false, inputId: 'file-input-open' }], ['interactiveProbeIfcx', 1]]);
   counts.length = 0;
   await openAndWaitInteractive(fake, ['a.ifc', 'b.ifc']);
-  assert.deepEqual(counts, [['arm', { count: 2, replaces: false }], ['interactiveProbe', 2]]);
+  assert.deepEqual(counts, [['arm', { count: 2, replaces: false, inputId: 'file-input-open' }], ['interactiveProbe', 2]]);
 });
 
 test('the open picks the IFCX rule only when every file is IFCX', () => {

@@ -25,7 +25,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { openAndWaitInteractive, openViewerPage, startViewerServer } from './viewer-load-probe.mjs';
-import { BOOT_OBSERVERS, waitShellQuiet, waitUiQuiet } from './viewer-load-boot.mjs';
+import { BOOT_OBSERVERS, waitShellQuiet } from './viewer-load-boot.mjs';
 import { median, quantile } from './load-scoreboard-stats.mjs';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
@@ -59,13 +59,12 @@ function readCommit({ path, key }) {
   const values = id === undefined ? [] : model.ifcDataStore.properties.getForEntity(id)
     .flatMap((set) => set.properties).filter((p) => p.name === name).map((p) => p.value);
   return { layers: s.layerStack.length, values, meshes: model.geometryResult?.meshes.length ?? 0,
-    error: s.error, adapter: globalThis.__ifc_lite_render_stats__?.()?.adapter ?? null, userAgent: navigator.userAgent };
+    error: s.error };
 }
 
 /** One fresh browser: the cold open, then `commits` commits. */
-async function session({ chromium, baseUrl, fixture, commits, overlayDir }) {
+async function session({ chromium, baseUrl, fixture, path, commits, overlayDir }) {
   const file = join(ROOT, fixture.path);
-  const path = editTarget(file);
   const profile = mkdtempSync(join(tmpdir(), 'ifcx-commit-'));
   let context;
   try {
@@ -76,22 +75,23 @@ async function session({ chromium, baseUrl, fixture, commits, overlayDir }) {
     const timed = async (files, overlayCommit) => {
       await waitShellQuiet(page);
       const open = await openAndWaitInteractive(page, files, { timeoutMs: 10 * 60 * 1000, overlayCommit });
-      await waitUiQuiet(page, open.originAbs + open.interactiveMs, open.originAbs);
+      if (open.clockFrom !== 'change event') throw new Error(`${fixture.name}: clock started at the ${open.clockFrom}`);
       return open;
     };
     const cold = await timed([file], false);
-    const { meshes, adapter, userAgent } = await page.evaluate(readCommit, { path, key: KEY });
+    const { meshes } = await page.evaluate(readCommit, { path, key: KEY });
+    const browser = await page.evaluate(() => ({ adapter: globalThis.__ifc_lite_render_stats__?.()?.adapter ?? null, userAgent: navigator.userAgent }));
     if (!meshes) throw new Error(`${fixture.name}: the cold load holds no meshes`);
     const done = [];
     for (let i = 1; i <= commits; i++) {
       const open = await timed([writeOverlay(overlayDir, path, i)], true);
       const got = await page.evaluate(readCommit, { path, key: KEY });
       if (got.error || got.layers !== i + 1 || got.meshes !== meshes || !got.values.includes(`R${i}`)) {
-        throw new Error(`${fixture.name} commit ${i} did not apply: ${JSON.stringify({ ...got, userAgent: undefined })}`);
+        throw new Error(`${fixture.name} commit ${i} did not apply: ${JSON.stringify(got)}`);
       }
-      done.push({ commit: i, ms: open.interactiveMs, publishMs: open.propsMs });
+      done.push({ ms: open.interactiveMs, publishMs: open.propsMs });
     }
-    return { cold: { ms: cold.interactiveMs, publishMs: cold.propsMs }, commits: done, meshes, adapter, userAgent };
+    return { cold: { ms: cold.interactiveMs, publishMs: cold.propsMs }, commits: done, meshes, ...browser };
   } finally {
     await context?.close();
     rmSync(profile, { recursive: true, force: true });
@@ -109,7 +109,7 @@ function summarize(sessions, commits) {
     commitPublishMs: stats(all.map((c) => c.publishMs)),
     load1: stats(sessions.map((s) => s.load1)),
     // By position in the session: shows drift with stack depth and with memory pressure.
-    commitMedianByIndexMs: Array.from({ length: commits }, (_, i) => Math.round(median(all.filter((c) => c.commit === i + 1).map((c) => c.ms)))),
+    commitMedianByIndexMs: Array.from({ length: commits }, (_, i) => Math.round(median(sessions.map((s) => s.commits[i].ms)))),
   };
 }
 
@@ -126,7 +126,7 @@ async function main() {
     const fixture = plan.fixtures.find((f) => f.name === name);
     if (!fixture) throw new Error(`--fixtures: ${name} is not in ifcx-load-plan.json`);
     if (!existsSync(join(ROOT, fixture.path))) throw new Error(`missing ${fixture.path}: run pnpm fixtures`);
-    return fixture;
+    return { ...fixture, editPath: editTarget(join(ROOT, fixture.path)) };
   });
   const { chromium } = createRequire(join(ROOT, 'package.json'))('@playwright/test');
   const { server, baseUrl } = await startViewerServer(() => dist);
@@ -136,7 +136,7 @@ async function main() {
     for (let round = 1; round <= rounds; round++) {
       for (const fixture of fixtures) {
         const load1 = loadavg()[0]; // before this session's Chrome starts: other work on the machine
-        const result = await session({ chromium, baseUrl, fixture, commits, overlayDir });
+        const result = await session({ chromium, baseUrl, fixture, path: fixture.editPath, commits, overlayDir });
         sessions[fixture.name].push({ load1, ...result });
         console.error(`round ${round} ${fixture.name}: load ${load1.toFixed(1)}, cold ${result.cold.ms.toFixed(0)} ms, commits ${result.commits.map((c) => c.ms.toFixed(0)).join(' ')} ms`);
       }

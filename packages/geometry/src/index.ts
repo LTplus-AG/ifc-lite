@@ -298,8 +298,8 @@ export class GeometryProcessor {
   }
 
   /** Load `@ifc-lite/wasm/extras` before calling exporter/analysis methods. */
-  async ensureExtras(): Promise<void> {
-    if (this.bridge) await this.bridge.ensureExtras();
+  ensureExtras(): Promise<void> {
+    return this.bridge ? this.bridge.ensureExtras() : Promise.resolve();
   }
 
   /**

@@ -221,8 +221,13 @@ export class IfcLiteBridge {
     this.ifcApi = null;
   }
 
-  /** Lazily load `@ifc-lite/wasm/extras` before calling exporter/analysis methods. */
+  /**
+   * Lazily load `@ifc-lite/wasm/extras` before calling exporter/analysis methods.
+   * No-ops when the bridge is uninitialized or already disposed (matching every
+   * exporter's `if (!this.ifcApi) return null` guard).
+   */
   ensureExtras(): Promise<void> {
+    if (!this.ifcApi) return Promise.resolve();
     return ensureWasmExtras();
   }
 

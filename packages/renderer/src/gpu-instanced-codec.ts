@@ -23,7 +23,8 @@
 import { canUseGpuCompute } from './gpu-codec-loader.js';
 import { computeDispatch2D, INSTANCED_EXPAND_WGSL, packOct16x2 } from './gpu-geometry-codec-shaders.js';
 import { encodeExpandSingleIndexArray, releaseTopologyDict } from './gpu-topology-dict.js';
-import { INSTANCE_STRIDE_BYTES } from './instanced-render.js';
+
+const INSTANCE_STRIDE_BYTES = 88;
 
 interface InstancedCodecPipelines {
   readonly layout: GPUBindGroupLayout;

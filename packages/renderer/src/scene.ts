@@ -14,7 +14,7 @@ import { destroyInstancedTemplateGpu, type InstancedTemplateGPU, type InstancedO
 import { invalidateInstancedRteDeltas } from './instanced-rte.js';
 import { materializeInstances } from './scene-instance-materialization.js';
 import { InstanceSuppression } from './scene-instance-suppression.js';
-import { createSceneBatch, noteSceneCodecDevice, releaseGpuGeometryDictionaries } from './scene-batch-upload.js';
+import { createSceneBatch } from './scene-batch-upload.js'; import { noteSceneCodecDevice, releaseGpuGeometryDictionaries } from './gpu-codec-loader.js';
 import { SceneSnapshotLifecycle, type SceneSnapshotHost } from './scene-snapshot-lifecycle.js';
 import type { CompactSceneStats, SceneCompact, SceneCompactHost } from './scene-compact.js';
 import { createCompactPages } from './compact-page-deps.js';

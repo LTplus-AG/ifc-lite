@@ -14,7 +14,46 @@
 
 import type { MeshData } from '@ifc-lite/geometry';
 import { packOct16x2 } from './gpu-geometry-codec-shaders.js';
-import { octEncode, QUANT_STEP } from './quantize.js';
+import type { LatticeFrame } from './quantize.js';
+
+const QUANT_STEP = 1 / 1024;
+const MAX_QUANT_EXTENT = 65535 * QUANT_STEP;
+
+/** Pack `mesh`'s 24-bit entity id and 8-bit Knuth material-colour salt identically to `scene-geometry.ts`. */
+export function packMeshEntityLane(mesh: MeshData): number {
+  const c = mesh.color;
+  let salt = 0;
+  if (c) {
+    const r = (Math.round((c[0] ?? 0) * 255) & 0xff) >>> 0;
+    const g = (Math.round((c[1] ?? 0) * 255) & 0xff) >>> 0;
+    const b = (Math.round((c[2] ?? 0) * 255) & 0xff) >>> 0;
+    salt = ((Math.imul(r, 73856093) ^ Math.imul(g, 19349663) ^ Math.imul(b, 83492791)) >>> 0) & 0xff;
+  }
+  return (((mesh.expressId >>> 0) & 0x00ffffff) | (salt << 24)) >>> 0;
+}
+
+/** `mesh.origin - origin` in f64 (identical to `frameShift` in `scene-geometry.ts`). */
+export function meshFrameShift(mesh: MeshData, origin: readonly [number, number, number]): [number, number, number] {
+  const o = mesh.origin;
+  return o ? [o[0] - origin[0], o[1] - origin[1], o[2] - origin[2]] : [-origin[0], -origin[1], -origin[2]];
+}
+
+function octEncode(nx: number, ny: number, nz: number): [number, number] {
+  const l1 = Math.abs(nx) + Math.abs(ny) + Math.abs(nz);
+  let ox = 0, oy = 0;
+  if (l1 >= 1e-12) {
+    ox = nx / l1; oy = ny / l1;
+    if (nz < 0) {
+      const tx = (1 - Math.abs(oy)) * (ox >= 0 ? 1 : -1);
+      const ty = (1 - Math.abs(ox)) * (oy >= 0 ? 1 : -1);
+      ox = tx; oy = ty;
+    }
+  }
+  return [
+    Math.max(0, Math.min(255, Math.round((ox * 0.5 + 0.5) * 255))),
+    Math.max(0, Math.min(255, Math.round((oy * 0.5 + 0.5) * 255))),
+  ];
+}
 
 const TRANS_POS_TOL = 5e-5; // 50 µm shape-match candidate gate
 
@@ -59,6 +98,44 @@ export function floatToBits(f: number): number {
 }
 
 export const quantAxis = (v: number): number => Math.min(65535, Math.max(0, Math.round(v / QUANT_STEP)));
+
+/**
+ * Compute the lattice-aligned quantization frame (`quantMin`, `step`) without
+ * allocating or encoding the 12-byte quantized buffer on the CPU.
+ */
+export function computeQuantizedFrame(
+  vertexData: Float32Array,
+  strideFloats: number,
+  lattice?: LatticeFrame,
+): { quantMin: [number, number, number]; step: number } | null {
+  const vertexCount = (vertexData.length / strideFloats) | 0;
+  if (vertexCount === 0) return { quantMin: [0, 0, 0], step: QUANT_STEP };
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  for (let v = 0; v < vertexCount; v++) {
+    const b = v * strideFloats;
+    const x = vertexData[b]!, y = vertexData[b + 1]!, z = vertexData[b + 2]!;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return null;
+    if (x < minX) minX = x; if (x > maxX) maxX = x;
+    if (y < minY) minY = y; if (y > maxY) maxY = y;
+    if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+  }
+  let qminX = Math.floor(minX / QUANT_STEP) * QUANT_STEP;
+  let qminY = Math.floor(minY / QUANT_STEP) * QUANT_STEP;
+  let qminZ = Math.floor(minZ / QUANT_STEP) * QUANT_STEP;
+  if ((maxX - qminX) > MAX_QUANT_EXTENT || (maxY - qminY) > MAX_QUANT_EXTENT || (maxZ - qminZ) > MAX_QUANT_EXTENT) return null;
+  if (lattice) {
+    const centred = (qmin: number, max: number): number =>
+      qmin - Math.floor(Math.floor((MAX_QUANT_EXTENT - (max - qmin)) / QUANT_STEP) / 2) * QUANT_STEP;
+    lattice.min ??= [centred(qminX, maxX), centred(qminY, maxY), centred(qminZ, maxZ)];
+    const [px, py, pz] = lattice.min;
+    if (px <= minX && py <= minY && pz <= minZ
+      && maxX - px <= MAX_QUANT_EXTENT && maxY - py <= MAX_QUANT_EXTENT && maxZ - pz <= MAX_QUANT_EXTENT) {
+      qminX = px; qminY = py; qminZ = pz;
+    }
+  }
+  return { quantMin: [qminX, qminY, qminZ], step: QUANT_STEP };
+}
 export const gpuQuantAxis = (tVal: number, fOff: number): number =>
   Math.min(65535, Math.max(0, Math.floor(Math.fround(Math.fround(Math.fround(tVal + fOff) * 1024) + 0.5))));
 

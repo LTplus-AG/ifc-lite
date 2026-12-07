@@ -471,9 +471,11 @@ describe('GPU write reduction pipeline', () => {
     const halfX = Math.fround(0.5 / 1024);
     const b1 = makeBox(31, 0, 0, 0);
     const b2 = makeBox(32, 0, 2, 0);
-    // Vertex 0 stays at x=0 (quantMin.x === 0); vertex 1 sits just below half-step, vertex 2 sits at exact half-step.
-    b1.positions[3] = tieX; b1.positions[6] = halfX;
-    b2.positions[3] = tieX; b2.positions[6] = halfX;
+    // Vertex 0 stays at x=0 (quantMin.x === 0); perturb vertices already at x=0 (v3, v6)
+    // so every cube edge stays ~1 m (unaffected by the #12879 edge-distortion guard)
+    // while v3 sits just below half-step and v6 sits at exact half-step.
+    b1.positions[9] = tieX; b1.positions[18] = halfX;
+    b2.positions[9] = tieX; b2.positions[18] = halfX;
     const meshes = [b1, b2];
     const cpuMerged = mergeGeometry(meshes, [0, 0, 0]);
     const cpuQuant = quantizeInterleaved(cpuMerged.vertexData, 7);

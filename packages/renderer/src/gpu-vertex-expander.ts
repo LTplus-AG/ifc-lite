@@ -22,12 +22,13 @@ import { canUseGpuCompute } from './gpu-codec-loader.js';
 import { computeDispatch2D, packOct16x2, VERTEX_EXPAND_WGSL } from './gpu-geometry-codec-shaders.js';
 import {
   chooseExactDictPlan,
+  meshFrameShift,
   packCombinedRawPayload,
+  packMeshEntityLane,
   shapeCandidateMatches,
   translationShapeKey,
   type PlannedVertexMesh,
 } from './gpu-vertex-codec-pack.js';
-import { entityLaneOf, frameShift, packEntityLane } from './scene-geometry.js';
 
 const INITIAL_DICT_VERTS = 16384; // 256 KiB @ 16B/vert
 const MAX_DICT_VERTS = 524288; // 8 MiB hard cap per device
@@ -171,9 +172,8 @@ export function encodeExpandFlatVertices(
     const mesh = meshes[m]!;
     const vc = (mesh.positions.length / 3) | 0;
     if (vc === 0) continue;
-    const { entityId, saltByte } = entityLaneOf(mesh);
-    const entityLane = packEntityLane(entityId, saltByte);
-    const [dox, doy, doz] = frameShift(mesh, options.origin);
+    const entityLane = packMeshEntityLane(mesh);
+    const [dox, doy, doz] = meshFrameShift(mesh, options.origin);
     const key = keys[m];
     let dictOff = -1;
     let templatePos: Float32Array | undefined;

@@ -3,45 +3,38 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Lazy-loaded bundle entry point for all GPU compute geometry expansion passes.
- * Imported dynamically by `gpu-codec-loader.ts` during `Renderer.init()`.
+ * Lazy-loaded bundle entry point for all GPU compute geometry expansion passes
+ * and upload adapters. Imported dynamically by `gpu-codec-loader.ts` during
+ * `Renderer.init()`.
  */
 
-import { canAssembleIndicesOnGpu, encodeAssembleIndicesOnGpu } from './gpu-index-rebase.js';
-import { encodeExpandFlatIndices, encodeExpandSingleIndexArray, releaseTopologyDict } from './gpu-topology-dict.js';
-import { encodeExpandFlatVertices, releaseVertexDict } from './gpu-vertex-expander.js';
+import { assembleStreamBuffersGpu, stageSceneBatchBuffersGpu } from './gpu-codec-adapters.js';
 import {
-  canonicalAnchorsMatchInstanceCol3,
-  createExpandedTemplateIndexBuffer,
-  createExpandedTemplateVertexBuffer,
-  encodeExpandInstanceRecords,
-  InstancedUploadBatch,
-} from './gpu-instanced-codec.js';
+  appendKeyedInstanceGpu,
+  growKeyedTemplateGpu,
+  openKeyedTemplateBuffersGpu,
+  uploadInstancedTemplateGpu,
+} from './gpu-instanced-adapters.js';
+import { InstancedUploadBatch } from './gpu-instanced-codec.js';
 import {
-  canComputeRteDeltasOnGpu,
-  createGpuRteStreamCache,
   destroyGpuRteStreamCache,
-  dispatchGpuRteDeltas,
-  extendGpuRteStreamCache,
+  extendInstancedRteDeltasGpu,
+  uploadInstancedRteDeltasGpu,
 } from './gpu-instanced-rte.js';
+import { releaseTopologyDict } from './gpu-topology-dict.js';
+import { releaseVertexDict } from './gpu-vertex-expander.js';
 import type { GpuCodecRuntime } from './gpu-codec-loader.js';
 
 export const gpuCodecRuntime: GpuCodecRuntime = {
-  canAssembleIndicesOnGpu,
-  encodeAssembleIndicesOnGpu,
-  encodeExpandFlatIndices,
-  encodeExpandSingleIndexArray,
-  releaseTopologyDict,
-  encodeExpandFlatVertices,
-  releaseVertexDict,
-  createInstancedUploadBatch: (device) => new InstancedUploadBatch(device),
-  createExpandedTemplateVertexBuffer,
-  createExpandedTemplateIndexBuffer,
-  encodeExpandInstanceRecords,
-  canonicalAnchorsMatchInstanceCol3,
-  canComputeRteDeltasOnGpu,
-  createGpuRteStreamCache,
-  extendGpuRteStreamCache,
-  destroyGpuRteStreamCache,
-  dispatchGpuRteDeltas,
+  stageBatch: stageSceneBatchBuffersGpu,
+  assembleStream: assembleStreamBuffersGpu,
+  releaseDicts: (device) => { releaseTopologyDict(device); releaseVertexDict(device); },
+  beginInstBatch: (device) => new InstancedUploadBatch(device),
+  uploadTemplate: uploadInstancedTemplateGpu,
+  openKeyed: openKeyedTemplateBuffersGpu,
+  appendKeyed: appendKeyedInstanceGpu,
+  growKeyed: growKeyedTemplateGpu,
+  freeRte: destroyGpuRteStreamCache,
+  uploadRte: uploadInstancedRteDeltasGpu,
+  extendRte: extendInstancedRteDeltasGpu,
 };

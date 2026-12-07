@@ -18,6 +18,7 @@
 import { canUseGpuCompute } from './gpu-codec-loader.js';
 import { computeDispatch2D } from './gpu-geometry-codec-shaders.js';
 import type { WorldPoint } from './relative-to-eye.js';
+import type { InstanceRun, InstancedRteDeltaStream, InstancedRteTemplate } from './instanced-rte.js';
 
 const INSTANCED_RTE_WGSL = /* wgsl */ `
 struct CameraUniform {
@@ -308,4 +309,76 @@ export function dispatchGpuRteDeltas(
   }
   pass.end();
   device.queue.submit([encoder.finish()]);
+}
+
+const INSTANCED_RTE_STRIDE = 32;
+const MAX_SOURCE_ABS = 1e9;
+const MAX_EYE_REL = 1e6;
+
+function collectDrawableRunsOnly(
+  anchors: Float64Array, count: number, camera: WorldPoint, checkAxis: (v: number) => void,
+): InstanceRun[] {
+  const [cx, cy, cz] = camera;
+  if (count === 0) return [];
+  checkAxis(cx); checkAxis(cy); checkAxis(cz);
+  const runs: InstanceRun[] = [];
+  let start = -1;
+  for (let i = 0; i < count; i++) {
+    const s = i * 3, ax = anchors[s]!, ay = anchors[s + 1]!, az = anchors[s + 2]!;
+    const ok = Math.abs(ax) <= MAX_SOURCE_ABS && Math.abs(ay) <= MAX_SOURCE_ABS
+      && Math.abs(az) <= MAX_SOURCE_ABS && Math.abs(ax - cx) <= MAX_EYE_REL
+      && Math.abs(ay - cy) <= MAX_EYE_REL && Math.abs(az - cz) <= MAX_EYE_REL;
+    if (ok) { if (start < 0) start = i; } else if (start >= 0) { runs.push({ first: start, count: i - start }); start = -1; }
+  }
+  if (start >= 0) runs.push({ first: start, count: count - start });
+  return runs;
+}
+
+/** Upload dirty RTE streams via GPU compute, falling back per template via `cpuFallback` when ineligible. */
+export function uploadInstancedRteDeltasGpu(
+  device: GPUDevice,
+  templates: readonly InstancedRteTemplate[],
+  camera: WorldPoint,
+  checkAxis: (v: number) => void,
+  cpuFallback: (template: InstancedRteTemplate) => readonly InstanceRun[],
+): (readonly InstanceRun[])[] {
+  const dispatches: GpuRteStreamCache[] = [];
+  const commits: Array<{ stream: InstancedRteDeltaStream; runs: readonly InstanceRun[] }> = [];
+  const results = templates.map((template) => {
+    if (template.canonicalAnchors.length !== template.instanceCount * 3) {
+      throw new RangeError('Instanced RTE anchors do not match the instance-buffer record count.');
+    }
+    const stream = template.rteDeltas, cam = stream.camera;
+    if (cam !== null && cam[0] === camera[0] && cam[1] === camera[1] && cam[2] === camera[2]) return stream.runs;
+    if (template.instanceCount > 0 && canComputeRteDeltasOnGpu(device, stream.buffer)) {
+      const runs = collectDrawableRunsOnly(template.canonicalAnchors, template.instanceCount, camera, checkAxis);
+      if (runs.length === 0) { stream.camera = [camera[0], camera[1], camera[2]]; stream.runs = runs; return runs; }
+      let cache = stream.gpu;
+      if (!cache || cache.device !== device || cache.count !== template.instanceCount) {
+        destroyGpuRteStreamCache(cache);
+        const cap = Math.max(template.instanceCount, Math.floor(stream.buffer.size / INSTANCED_RTE_STRIDE));
+        cache = createGpuRteStreamCache(device, template.canonicalAnchors, template.instanceCount, stream.buffer,
+          stream.srcBuf, stream.srcExact, cap) ?? undefined;
+        stream.gpu = cache;
+      }
+      if (cache) { dispatches.push(cache); commits.push({ stream, runs }); return runs; }
+    }
+    return cpuFallback(template);
+  });
+  if (dispatches.length > 0) {
+    dispatchGpuRteDeltas(device, camera, dispatches);
+    for (const { stream, runs } of commits) { stream.camera = [camera[0], camera[1], camera[2]]; stream.runs = runs; }
+  }
+  return results;
+}
+
+/** Extend a GPU-cached RTE delta stream in O(appended), or invalidate when full/ineligible. */
+export function extendInstancedRteDeltasGpu(
+  device: GPUDevice, stream: InstancedRteDeltaStream, anchors: Float64Array, first: number, count: number,
+  invalidate: (s: InstancedRteDeltaStream) => void,
+): boolean {
+  if (!stream.gpu && !canComputeRteDeltasOnGpu(device, stream.buffer)) return false;
+  if (stream.gpu && extendGpuRteStreamCache(device, stream.gpu, anchors, first, count)) { stream.camera = null; return true; }
+  invalidate(stream);
+  return true;
 }

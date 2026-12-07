@@ -93,46 +93,6 @@ export interface LatticeFrame {
 }
 
 /**
- * Pass 1 of quantization: compute lattice-aligned `quantMin` without allocating
- * or encoding the 12-byte CPU vertex buffer (used when GPU compute expands the
- * quantized buffer directly). Returns null if any vertex is non-finite or the
- * batch extent exceeds the u16 lattice range.
- */
-export function computeQuantizedFrame(
-  vertexData: Float32Array,
-  strideFloats: number,
-  lattice?: LatticeFrame,
-): { quantMin: [number, number, number]; step: number } | null {
-  const vertexCount = (vertexData.length / strideFloats) | 0;
-  if (vertexCount === 0) return { quantMin: [0, 0, 0], step: QUANT_STEP };
-  let minX = Infinity, minY = Infinity, minZ = Infinity;
-  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-  for (let v = 0; v < vertexCount; v++) {
-    const b = v * strideFloats;
-    const x = vertexData[b], y = vertexData[b + 1], z = vertexData[b + 2];
-    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return null;
-    if (x < minX) minX = x; if (x > maxX) maxX = x;
-    if (y < minY) minY = y; if (y > maxY) maxY = y;
-    if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
-  }
-  let qminX = Math.floor(minX / QUANT_STEP) * QUANT_STEP;
-  let qminY = Math.floor(minY / QUANT_STEP) * QUANT_STEP;
-  let qminZ = Math.floor(minZ / QUANT_STEP) * QUANT_STEP;
-  if ((maxX - qminX) > MAX_QUANT_EXTENT || (maxY - qminY) > MAX_QUANT_EXTENT || (maxZ - qminZ) > MAX_QUANT_EXTENT) return null;
-  if (lattice) {
-    const centred = (qmin: number, max: number): number =>
-      qmin - Math.floor(Math.floor((MAX_QUANT_EXTENT - (max - qmin)) / QUANT_STEP) / 2) * QUANT_STEP;
-    lattice.min ??= [centred(qminX, maxX), centred(qminY, maxY), centred(qminZ, maxZ)];
-    const [px, py, pz] = lattice.min;
-    if (px <= minX && py <= minY && pz <= minZ
-      && maxX - px <= MAX_QUANT_EXTENT && maxY - py <= MAX_QUANT_EXTENT && maxZ - pz <= MAX_QUANT_EXTENT) {
-      qminX = px; qminY = py; qminZ = pz;
-    }
-  }
-  return { quantMin: [qminX, qminY, qminZ], step: QUANT_STEP };
-}
-
-/**
  * Quantize a 28-byte interleaved batch vertex buffer (pos f32x3 + normal
  * f32x3 + entityId u32, `strideFloats` = 7) into the 12-byte layout.
  * Returns null when any axis extent exceeds the u16 lattice range — the
@@ -149,9 +109,44 @@ export function quantizeInterleaved(
   if (vertexCount === 0) {
     return { vertexData: new ArrayBuffer(0), quantMin: [0, 0, 0], step: QUANT_STEP };
   }
-  const frame = computeQuantizedFrame(vertexData, strideFloats, lattice);
-  if (!frame) return null;
-  const [qminX, qminY, qminZ] = frame.quantMin;
+
+  // Pass 1: bounds.
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  for (let v = 0; v < vertexCount; v++) {
+    const b = v * strideFloats;
+    const x = vertexData[b], y = vertexData[b + 1], z = vertexData[b + 2];
+    // A single non-finite vertex disqualifies the batch: NaN would otherwise
+    // slip past the min/max comparisons and quantize to the batch corner (a
+    // spike). Falling back to f32 preserves the current NaN behaviour.
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return null;
+    if (x < minX) minX = x; if (x > maxX) maxX = x;
+    if (y < minY) minY = y; if (y > maxY) maxY = y;
+    if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+  }
+
+  // Lattice-align the origin DOWNWARD so every q stays >= 0.
+  let qminX = Math.floor(minX / QUANT_STEP) * QUANT_STEP;
+  let qminY = Math.floor(minY / QUANT_STEP) * QUANT_STEP;
+  let qminZ = Math.floor(minZ / QUANT_STEP) * QUANT_STEP;
+  if (
+    (maxX - qminX) > MAX_QUANT_EXTENT ||
+    (maxY - qminY) > MAX_QUANT_EXTENT ||
+    (maxZ - qminZ) > MAX_QUANT_EXTENT
+  ) {
+    return null;
+  }
+  if (lattice) {
+    // Centre the data in the u16 range, leaving room for later encodes on either side.
+    const centred = (qmin: number, max: number): number =>
+      qmin - Math.floor(Math.floor((MAX_QUANT_EXTENT - (max - qmin)) / QUANT_STEP) / 2) * QUANT_STEP;
+    lattice.min ??= [centred(qminX, maxX), centred(qminY, maxY), centred(qminZ, maxZ)];
+    const [px, py, pz] = lattice.min;
+    if (px <= minX && py <= minY && pz <= minZ
+      && maxX - px <= MAX_QUANT_EXTENT && maxY - py <= MAX_QUANT_EXTENT && maxZ - pz <= MAX_QUANT_EXTENT) {
+      qminX = px; qminY = py; qminZ = pz;
+    }
+  }
 
   // Pass 2: encode.
   const out = new ArrayBuffer(vertexCount * QUANT_BYTES_PER_VERTEX);

@@ -183,10 +183,6 @@ export class KeyedInstancing {
     if (count + n > slot.capacity) this.grow(device, slot, template, cpu, capacity, batch);
     const bytes = new Uint8Array(chunk.instanceBuffer, 0, n * INSTANCE_STRIDE_BYTES);
     new Uint8Array(cpu.instanceData).set(bytes, count * INSTANCE_STRIDE_BYTES);
-    const codec = canUseGpuCompute(device) ? getGpuCodecRuntime() : null;
-    if (!codec?.encodeExpandInstanceRecords(device, chunk.instanceBuffer, n, template.instanceBuffer, count, batch)) {
-      device.queue.writeBuffer(template.instanceBuffer, count * INSTANCE_STRIDE_BYTES, bytes);
-    }
     const prevAnchorsView = template.canonicalAnchors;
     const prevMatTransView = cpu.canonicalMatrixTranslations;
     slot.anchors.set(chunk.canonicalAnchors, count * 3);
@@ -196,46 +192,33 @@ export class KeyedInstancing {
     template.canonicalAnchors = cpu.canonicalAnchors = nextAnchorsView;
     cpu.canonicalMatrixTranslations = slot.matrixTranslations.subarray(0, (count + n) * 3);
     const commitAppend = (): void => {
-      // Pack only the appended tail for the camera the stream holds (a grown,
-      // fresh stream holds none and repacks once): invalidating here would
-      // repack every occurrence of the template on every streaming frame.
       extendInstancedRteDeltas(device, template.rteDeltas, nextAnchorsView, count, n);
       registerInstancedOccurrences(host, slot.templateIndex, template, chunk, count, cpu.localMin, cpu.localMax, late);
     };
-    if (batch) {
-      batch.onCommitted.push(commitAppend);
-      batch.onSubmitFailed.push(() => {
-        template.instanceCount = count;
-        template.canonicalAnchors = cpu.canonicalAnchors = prevAnchorsView;
-        cpu.canonicalMatrixTranslations = prevMatTransView;
-      });
+    const codec = canUseGpuCompute(device) ? getGpuCodecRuntime() : null;
+    if (codec) {
+      codec.appendKeyed(device, template, cpu, chunk, count, prevAnchorsView, prevMatTransView, batch, commitAppend);
     } else {
+      device.queue.writeBuffer(template.instanceBuffer, count * INSTANCE_STRIDE_BYTES, bytes);
       commitAppend();
     }
   }
 
   private open(host: InstanceUploadHost, device: GPUDevice, slotKey: string, def: InstancedRenderTemplate, modelIndex: number, capacity: number, batch?: InstancedUploadBatch): KeyedSlot {
     const box = templateLocalBox(def.positions);
-    const codec = canUseGpuCompute(device) ? getGpuCodecRuntime() : null;
-    const vertexBuffer = codec?.createExpandedTemplateVertexBuffer(device, def.positions, def.normals, batch)
-      ?? createStaticGpuBuffer(device, interleaveTemplateVertices(def.positions, def.normals), GPUBufferUsage.VERTEX);
-    let indexBuffer: GPUBuffer | undefined, backing: ReturnType<typeof allocBacking>;
-    try {
-      indexBuffer = codec?.createExpandedTemplateIndexBuffer(device, def.indices, batch)
-        ?? createStaticGpuBuffer(device, def.indices, GPUBufferUsage.INDEX);
-      backing = allocBacking(device, capacity);
-    } catch (error) {
-      // A shared batch encoder may already bind these buffers; retire them for post-submit destroy.
-      if (batch) {
-        batch.retired.push(vertexBuffer);
-        if (indexBuffer) batch.retired.push(indexBuffer);
-      } else {
-        vertexBuffer.destroy(); indexBuffer?.destroy();
-      }
-      throw error;
-    }
-    const { instanceBuffer, rteDeltas, anchors, matrixTranslations } = backing;
     const templateIndex = host.instancedTemplates.length;
+    const codec = canUseGpuCompute(device) ? getGpuCodecRuntime() : null;
+    const [vertexBuffer, indexBuffer, backing] = codec
+      ? codec.openKeyed(
+          device, def, capacity, batch, createStaticGpuBuffer, allocBacking, interleaveTemplateVertices,
+          destroyInstancedRteDeltaStream, this.slots, slotKey, host.instancedTemplates, host.instancedTemplateCpu, templateIndex,
+        )
+      : [
+          createStaticGpuBuffer(device, interleaveTemplateVertices(def.positions, def.normals), GPUBufferUsage.VERTEX),
+          createStaticGpuBuffer(device, def.indices, GPUBufferUsage.INDEX),
+          allocBacking(device, capacity),
+        ];
+    const { instanceBuffer, rteDeltas, anchors, matrixTranslations } = backing;
     host.instancedTemplates[templateIndex] = {
       modelIndex, vertexBuffer, indexBuffer, indexCount: def.indices.length, instanceBuffer, instanceCount: 0,
       canonicalAnchors: anchors.subarray(0, 0), rteDeltas,
@@ -249,79 +232,24 @@ export class KeyedInstancing {
     };
     const slot: KeyedSlot = { templateIndex, def: { positions: def.positions, normals: def.normals, indices: def.indices }, capacity, anchors, matrixTranslations };
     this.slots.set(slotKey, slot);
-    if (batch) {
-      const openedIndex = indexBuffer!;
-      batch.onSubmitFailed.push(() => {
-        this.slots.delete(slotKey);
-        if (host.instancedTemplates.length === templateIndex + 1) {
-          host.instancedTemplates.pop();
-          host.instancedTemplateCpu.pop();
-        } else {
-          host.instancedTemplates[templateIndex] = undefined;
-          host.instancedTemplateCpu[templateIndex] = undefined;
-        }
-        vertexBuffer.destroy();
-        openedIndex.destroy();
-        instanceBuffer.destroy();
-        destroyInstancedRteDeltaStream(rteDeltas);
-      });
-    }
     return slot;
   }
 
   private grow(device: GPUDevice, slot: KeyedSlot, template: InstancedTemplateGPU, cpu: { instanceData: ArrayBuffer; canonicalAnchors: Float64Array; canonicalMatrixTranslations: Float32Array }, capacity: number, batch?: InstancedUploadBatch): void {
-    const count = template.instanceCount;
-    const oldBuf = template.instanceBuffer;
-    const oldRteDeltas = template.rteDeltas;
-    const oldData = cpu.instanceData;
-    const oldCapacity = slot.capacity;
-    const oldAnchors = slot.anchors;
-    const oldMatTrans = slot.matrixTranslations;
-    const oldAnchorsView = template.canonicalAnchors;
-    const oldMatTransView = cpu.canonicalMatrixTranslations;
-    const data = new ArrayBuffer(capacity * INSTANCE_STRIDE_BYTES);
-    new Uint8Array(data).set(new Uint8Array(oldData, 0, count * INSTANCE_STRIDE_BYTES));
-    const next = allocBacking(device, capacity);
-    next.anchors.set(oldAnchors.subarray(0, count * 3));
-    next.matrixTranslations.set(oldMatTrans.subarray(0, count * 3));
-    let deferredCommit = false;
-    if (count > 0) {
-      const canCopy = typeof device.createCommandEncoder === 'function'
-        && typeof oldBuf.usage === 'number'
-        && (oldBuf.usage & GPUBufferUsage.COPY_SRC) !== 0;
-      if (canCopy) {
-        if (batch) {
-          batch.getEncoder().copyBufferToBuffer(oldBuf, 0, next.instanceBuffer, 0, count * INSTANCE_STRIDE_BYTES);
-          deferredCommit = true;
-          batch.onCommitted.push(() => { oldBuf.destroy(); destroyInstancedRteDeltaStream(oldRteDeltas); });
-          batch.onSubmitFailed.push(() => {
-            template.instanceBuffer = oldBuf;
-            template.rteDeltas = oldRteDeltas;
-            template.instanceCount = count;
-            template.canonicalAnchors = cpu.canonicalAnchors = oldAnchorsView;
-            cpu.canonicalMatrixTranslations = oldMatTransView;
-            cpu.instanceData = oldData;
-            Object.assign(slot, { capacity: oldCapacity, anchors: oldAnchors, matrixTranslations: oldMatTrans });
-            next.instanceBuffer.destroy();
-            destroyInstancedRteDeltaStream(next.rteDeltas);
-          });
-        } else {
-          const enc = device.createCommandEncoder({ label: 'keyed-inst-grow' });
-          enc.copyBufferToBuffer(oldBuf, 0, next.instanceBuffer, 0, count * INSTANCE_STRIDE_BYTES);
-          device.queue.submit([enc.finish()]);
-          oldBuf.destroy();
-        }
-      } else {
-        device.queue.writeBuffer(next.instanceBuffer, 0, data, 0, count * INSTANCE_STRIDE_BYTES);
-        if (batch) batch.retired.push(oldBuf);
-        else oldBuf.destroy();
-      }
-    } else if (batch) {
-      batch.retired.push(oldBuf);
-    } else {
-      oldBuf.destroy();
+    const codec = getGpuCodecRuntime();
+    if (codec) {
+      codec.growKeyed(device, slot, template, cpu, capacity, batch, allocBacking, destroyInstancedRteDeltaStream);
+      return;
     }
-    if (!deferredCommit) destroyInstancedRteDeltaStream(oldRteDeltas);
+    const count = template.instanceCount;
+    const data = new ArrayBuffer(capacity * INSTANCE_STRIDE_BYTES);
+    new Uint8Array(data).set(new Uint8Array(cpu.instanceData, 0, count * INSTANCE_STRIDE_BYTES));
+    const next = allocBacking(device, capacity);
+    next.anchors.set(slot.anchors.subarray(0, count * 3));
+    next.matrixTranslations.set(slot.matrixTranslations.subarray(0, count * 3));
+    if (count > 0) device.queue.writeBuffer(next.instanceBuffer, 0, data, 0, count * INSTANCE_STRIDE_BYTES);
+    template.instanceBuffer.destroy();
+    destroyInstancedRteDeltaStream(template.rteDeltas);
     template.instanceBuffer = next.instanceBuffer;
     template.rteDeltas = next.rteDeltas;
     cpu.instanceData = data;

@@ -14,7 +14,7 @@ import { canUseGpuCompute, getGpuCodecRuntime, type InstancedUploadBatch } from 
 /** Create a per-shard GPU expansion batch when compute is available on `device`. */
 export function beginInstancedUploadBatch(device: GPUDevice): InstancedUploadBatch | undefined {
   const codec = canUseGpuCompute(device) ? getGpuCodecRuntime() : null;
-  return codec ? codec.createInstancedUploadBatch(device) : undefined;
+  return codec ? codec.beginInstBatch(device) : undefined;
 }
 import { occurrenceSphereRadius, poolStandInBuffer } from './gpu-instance-pool.js';
 import type { SceneInstancePool } from './scene-gpu-instancing.js';
@@ -98,61 +98,15 @@ export function uploadInstancedTemplate(
   batch?: InstancedUploadBatch,
 ): void {
   if (Math.floor(t.positions.length / 3) === 0 || t.indices.length === 0 || t.instanceCount === 0) return;
-  const codec = canUseGpuCompute(device) ? getGpuCodecRuntime() : null;
-  const vertexBuffer = codec?.createExpandedTemplateVertexBuffer(device, t.positions, t.normals, batch)
-    ?? createStaticGpuBuffer(device, interleaveTemplateVertices(t.positions, t.normals), GPUBufferUsage.VERTEX);
-  let indexBuffer: GPUBuffer | undefined;
-  let instanceBuffer: GPUBuffer | undefined;
-  let rteDeltas: InstancedRteDeltaStream;
-  try {
-    indexBuffer = codec?.createExpandedTemplateIndexBuffer(device, t.indices, batch)
-      ?? createStaticGpuBuffer(device, t.indices, GPUBufferUsage.INDEX);
-    // instanceBuffer is already the interleaved mat4 + entityId + rgba block
-    // (INSTANCE_STRIDE_BYTES per occurrence) from prepareInstancedRender.
-    host.modelTranslations.placeInstances(t.instanceBuffer, modelIndex, INSTANCE_STRIDE_BYTES, t.canonicalAnchors, t.canonicalMatrixTranslations);
-    // GPU pool: it holds the records and every pass draws from it, so no per-template records or delta stream (stand-ins keep the shape).
-    const pooled = host.instancePool.enabled;
-    let instanceBufferHasStorage = false;
-    if (pooled) {
-      instanceBuffer = poolStandInBuffer(device);
-    } else if (codec) {
-      const dstInst = device.createBuffer({
-        label: 'inst-records-88b',
-        size: Math.max(4, t.instanceCount * INSTANCE_STRIDE_BYTES),
-        usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST | GPUBufferUsage.STORAGE,
-      });
-      instanceBuffer = dstInst;
-      if (codec.encodeExpandInstanceRecords(device, t.instanceBuffer, t.instanceCount, dstInst, 0, batch)) {
-        instanceBufferHasStorage = true;
-      } else {
-        instanceBuffer = undefined;
-        dstInst.destroy();
-        instanceBuffer = createStaticGpuBuffer(device, new Uint8Array(t.instanceBuffer, 0, t.instanceCount * INSTANCE_STRIDE_BYTES), GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE);
-        instanceBufferHasStorage = true;
-      }
-    } else {
-      instanceBuffer = createStaticGpuBuffer(device, new Uint8Array(t.instanceBuffer, 0, t.instanceCount * INSTANCE_STRIDE_BYTES), GPUBufferUsage.VERTEX);
-    }
-    const matchesCol3 = !pooled && instanceBufferHasStorage && codec !== null
-      && codec.canonicalAnchorsMatchInstanceCol3(t.instanceBuffer, t.canonicalAnchors, t.instanceCount);
-    rteDeltas = createInstancedRteDeltaStream(device, pooled ? 0 : t.instanceCount, matchesCol3 ? instanceBuffer : undefined, matchesCol3);
-  } catch (error) {
-    // A shared batch encoder may already bind these buffers; retire them for post-submit destroy.
-    if (batch) {
-      batch.retired.push(vertexBuffer);
-      if (indexBuffer) batch.retired.push(indexBuffer);
-      if (instanceBuffer) batch.retired.push(instanceBuffer);
-    } else {
-      vertexBuffer.destroy(); indexBuffer?.destroy(); instanceBuffer?.destroy();
-    }
-    throw error;
-  }
-  const finalIndexBuffer = indexBuffer!;
-  const finalInstanceBuffer = instanceBuffer!;
-  const commit = (): void => {
+  // instanceBuffer is already the interleaved mat4 + entityId + rgba block
+  // (INSTANCE_STRIDE_BYTES per occurrence) from prepareInstancedRender.
+  host.modelTranslations.placeInstances(t.instanceBuffer, modelIndex, INSTANCE_STRIDE_BYTES, t.canonicalAnchors, t.canonicalMatrixTranslations);
+  // GPU pool: it holds the records and every pass draws from it, so no per-template records or delta stream (stand-ins keep the shape).
+  const pooled = host.instancePool.enabled;
+  const commit = (vertexBuffer: GPUBuffer, indexBuffer: GPUBuffer, instanceBuffer: GPUBuffer, rteDeltas: InstancedRteDeltaStream): void => {
     const templateIndex = host.instancedTemplates.length;
     const template: InstancedTemplateGPU = {
-      modelIndex, vertexBuffer, indexBuffer: finalIndexBuffer, indexCount: t.indices.length, instanceBuffer: finalInstanceBuffer, instanceCount: t.instanceCount,
+      modelIndex, vertexBuffer, indexBuffer, indexCount: t.indices.length, instanceBuffer, instanceCount: t.instanceCount,
       canonicalAnchors: t.canonicalAnchors, rteDeltas, bounds: null, maxOccRadius: 0, selectedCount: 0,
     };
     host.instancedTemplates[templateIndex] = template;
@@ -171,20 +125,32 @@ export function uploadInstancedTemplate(
     const poolRadii = poolBase >= 0 ? new Float32Array(t.instanceCount).fill(Infinity) : null; // -1: past the device limits, not pooled
     registerInstancedOccurrences(host, templateIndex, template, t, 0, box.min, box.max, late, poolBase, poolRadii);
     if (pool && poolRadii) {
-      template.poolGroup = pool.addTemplate(templateIndex, poolBase, { vertexBuffer, indexBuffer: finalIndexBuffer, indexCount: t.indices.length, positions: t.positions, normals: t.normals, indices: t.indices }, t.instanceBuffer, t.canonicalAnchors, poolRadii);
+      template.poolGroup = pool.addTemplate(templateIndex, poolBase, { vertexBuffer, indexBuffer, indexCount: t.indices.length, positions: t.positions, normals: t.normals, indices: t.indices }, t.instanceBuffer, t.canonicalAnchors, poolRadii);
     }
   };
-  if (batch) {
-    batch.onCommitted.push(commit);
-    batch.onSubmitFailed.push(() => {
-      vertexBuffer.destroy();
-      finalIndexBuffer.destroy();
-      finalInstanceBuffer.destroy();
-      destroyInstancedRteDeltaStream(rteDeltas);
-    });
-  } else {
-    commit();
+  const codec = canUseGpuCompute(device) ? getGpuCodecRuntime() : null;
+  if (codec) {
+    codec.uploadTemplate(
+      device, t, pooled ? poolStandInBuffer(device) : undefined, batch,
+      createStaticGpuBuffer, interleaveTemplateVertices, createInstancedRteDeltaStream, destroyInstancedRteDeltaStream, commit,
+    );
+    return;
   }
+  const vertexBuffer = createStaticGpuBuffer(device, interleaveTemplateVertices(t.positions, t.normals), GPUBufferUsage.VERTEX);
+  let indexBuffer: GPUBuffer | undefined;
+  let instanceBuffer: GPUBuffer | undefined;
+  let rteDeltas: InstancedRteDeltaStream;
+  try {
+    indexBuffer = createStaticGpuBuffer(device, t.indices, GPUBufferUsage.INDEX);
+    instanceBuffer = pooled
+      ? poolStandInBuffer(device)
+      : createStaticGpuBuffer(device, new Uint8Array(t.instanceBuffer, 0, t.instanceCount * INSTANCE_STRIDE_BYTES), GPUBufferUsage.VERTEX);
+    rteDeltas = createInstancedRteDeltaStream(device, pooled ? 0 : t.instanceCount);
+  } catch (error) {
+    vertexBuffer.destroy(); indexBuffer?.destroy(); instanceBuffer?.destroy();
+    throw error;
+  }
+  commit(vertexBuffer, indexBuffer, instanceBuffer, rteDeltas);
 }
 
 /**

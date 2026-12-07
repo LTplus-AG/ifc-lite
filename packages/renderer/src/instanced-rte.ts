@@ -50,10 +50,10 @@ export interface InstancedRteDeltaStream {
   /** Drawable runs for `camera` (out-of-envelope occurrences excluded). */
   runs: readonly InstanceRun[];
   /** Cached static GPU resources for compute-based delta generation. */
-  gpuCache?: GpuRteStreamCache;
+  gpu?: GpuRteStreamCache;
   /** Optional static `instanceBuffer` whose col3 matches `canonicalAnchors` bit-for-bit. */
-  sourceInstanceBuffer?: GPUBuffer;
-  sourceMatchesAnchors?: boolean;
+  srcBuf?: GPUBuffer;
+  srcExact?: boolean;
 }
 
 export interface InstancedRteTemplate {
@@ -81,23 +81,23 @@ export function createInstancedRteDeltaStream(
     scratch: gpu ? new Float32Array(0) : new Float32Array(instanceCount * DELTA_FLOATS),
     camera: null,
     runs: [],
-    ...(sourceInstanceBuffer ? { sourceInstanceBuffer, sourceMatchesAnchors } : {}),
+    srcBuf: sourceInstanceBuffer,
+    srcExact: sourceMatchesAnchors,
   };
 }
 
 /** Release the GPU delta buffer and any cached GPU compute anchor/param buffers. */
 export function destroyInstancedRteDeltaStream(stream: InstancedRteDeltaStream): void {
-  getGpuCodecRuntime()?.destroyGpuRteStreamCache(stream.gpuCache);
-  stream.gpuCache = undefined;
+  invalidateInstancedRteDeltas(stream);
   stream.buffer.destroy();
 }
 
 /** Force the next upload to repack every occurrence (its canonical anchors changed). */
 export function invalidateInstancedRteDeltas(stream: InstancedRteDeltaStream): void {
-  getGpuCodecRuntime()?.destroyGpuRteStreamCache(stream.gpuCache);
-  stream.gpuCache = undefined;
-  stream.sourceInstanceBuffer = undefined;
-  stream.sourceMatchesAnchors = false;
+  getGpuCodecRuntime()?.freeRte(stream.gpu);
+  stream.gpu = undefined;
+  stream.srcBuf = undefined;
+  stream.srcExact = false;
   stream.camera = null;
 }
 
@@ -125,67 +125,27 @@ export function uploadInstancedRteDeltas(
   templates: readonly InstancedRteTemplate[],
   camera: WorldPoint,
 ): (readonly InstanceRun[])[] {
-  const codec = getGpuCodecRuntime();
-  const gpuDispatches: GpuRteStreamCache[] = [];
-  const pendingCommits: Array<{ stream: InstancedRteDeltaStream; runs: readonly InstanceRun[] }> = [];
-  const results = templates.map((template) => {
+  const uploadCpu = (template: InstancedRteTemplate): readonly InstanceRun[] => {
     if (template.canonicalAnchors.length !== template.instanceCount * 3) {
       throw new RangeError('Instanced RTE anchors do not match the instance-buffer record count.');
     }
     const stream = template.rteDeltas;
     if (sameCamera(stream.camera, camera)) return stream.runs;
-
-    if (codec && template.instanceCount > 0 && codec.canComputeRteDeltasOnGpu(device, stream.buffer)) {
-      const runs = collectDrawableRunsOnly(template.canonicalAnchors, template.instanceCount, camera);
-      if (runs.length > 0) {
-        let cache = stream.gpuCache;
-        if (!cache || cache.device !== device || cache.count !== template.instanceCount) {
-          codec.destroyGpuRteStreamCache(cache);
-          const capacity = Math.max(template.instanceCount, Math.floor(stream.buffer.size / INSTANCED_RTE_DELTA_STRIDE_BYTES));
-          cache = codec.createGpuRteStreamCache(
-            device, template.canonicalAnchors, template.instanceCount, stream.buffer,
-            stream.sourceInstanceBuffer, stream.sourceMatchesAnchors, capacity,
-          ) ?? undefined;
-          stream.gpuCache = cache;
-        }
-        if (cache) {
-          gpuDispatches.push(cache);
-          pendingCommits.push({ stream, runs });
-          return runs;
-        }
-      } else {
-        stream.camera = [camera[0], camera[1], camera[2]];
-        stream.runs = runs;
-        return runs;
-      }
-    }
-
     if (stream.scratch.length < template.instanceCount * DELTA_FLOATS) {
       stream.scratch = new Float32Array(template.instanceCount * DELTA_FLOATS);
     }
     const runs = packInstanceDeltas(template.canonicalAnchors, template.instanceCount, camera, stream.scratch);
     if (runs.length > 0) {
-      const first = runs[0]!.first;
-      const last = runs[runs.length - 1]!;
-      const end = last.first + last.count;
-      device.queue.writeBuffer(
-        stream.buffer,
-        first * INSTANCED_RTE_DELTA_STRIDE_BYTES,
-        stream.scratch.subarray(first * DELTA_FLOATS, end * DELTA_FLOATS),
-      );
+      const first = runs[0]!.first, last = runs[runs.length - 1]!;
+      device.queue.writeBuffer(stream.buffer, first * INSTANCED_RTE_DELTA_STRIDE_BYTES,
+        stream.scratch.subarray(first * DELTA_FLOATS, (last.first + last.count) * DELTA_FLOATS));
     }
     stream.camera = [camera[0], camera[1], camera[2]];
     stream.runs = runs;
     return runs;
-  });
-  if (codec && gpuDispatches.length > 0) {
-    codec.dispatchGpuRteDeltas(device, camera, gpuDispatches);
-    for (const { stream, runs } of pendingCommits) {
-      stream.camera = [camera[0], camera[1], camera[2]];
-      stream.runs = runs;
-    }
-  }
-  return results;
+  };
+  const codec = getGpuCodecRuntime();
+  return codec ? codec.uploadRte(device, templates, camera, checkSourceAxis, uploadCpu) : templates.map(uploadCpu);
 }
 
 /**
@@ -202,15 +162,8 @@ export function extendInstancedRteDeltas(
   first: number,
   count: number,
 ): void {
-  const codec = getGpuCodecRuntime();
-  if (stream.gpuCache || (codec && codec.canComputeRteDeltasOnGpu(device, stream.buffer))) {
-    if (codec && stream.gpuCache && codec.extendGpuRteStreamCache(device, stream.gpuCache, anchors, first, count)) {
-      stream.camera = null;
-      return;
-    }
-    invalidateInstancedRteDeltas(stream);
-    return;
-  }
+  if (getGpuCodecRuntime()?.extendRte(device, stream, anchors, first, count, invalidateInstancedRteDeltas)) return;
+  if (stream.gpu) { invalidateInstancedRteDeltas(stream); return; }
   const camera = stream.camera;
   if (!camera || count <= 0) return;
   if (stream.scratch.length < (first + count) * DELTA_FLOATS) {
@@ -237,22 +190,6 @@ export function extendInstancedRteDeltas(
 function checkSourceAxis(value: number): void {
   // |value| <= 1e9 also guarantees a finite f32 high part.
   if (!(Math.abs(value) <= MAX_RTE_SOURCE_ABS_METRES)) splitFloat64ForRte(value);
-}
-
-/** Envelope-only run scan for the GPU compute RTE path (no CPU scratch packing). */
-function collectDrawableRunsOnly(anchors: Float64Array, count: number, camera: WorldPoint): InstanceRun[] {
-  const [cx, cy, cz] = camera;
-  if (count === 0) return [];
-  checkSourceAxis(cx); checkSourceAxis(cy); checkSourceAxis(cz);
-  return collectInstanceRuns(count, (instance) => {
-    const s = instance * 3;
-    const ax = anchors[s]!, ay = anchors[s + 1]!, az = anchors[s + 2]!;
-    if (!(Math.abs(ax) <= MAX_RTE_SOURCE_ABS_METRES && Math.abs(ay) <= MAX_RTE_SOURCE_ABS_METRES
-      && Math.abs(az) <= MAX_RTE_SOURCE_ABS_METRES)) return false;
-    const dx = ax - cx, dy = ay - cy, dz = az - cz;
-    return Math.abs(dx) <= MAX_RTE_EYE_RELATIVE_METRES && Math.abs(dy) <= MAX_RTE_EYE_RELATIVE_METRES
-      && Math.abs(dz) <= MAX_RTE_EYE_RELATIVE_METRES;
-  });
 }
 
 /**

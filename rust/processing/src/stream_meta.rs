@@ -147,7 +147,7 @@ pub fn resolve_stream_meta(
 /// all products abstain (`rtc_sample_count == 0`), the whole-file fallback
 /// scans every `IfcCartesianPoint` in the file, so the sparse caller must fall
 /// back to the whole-file pre-pass to preserve byte-identity.
-#[inline(never)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub fn resolve_stream_meta_sparse(
     content: &[u8],
     project_id: Option<u32>,
@@ -246,7 +246,7 @@ fn resolve_partial_rtc(
 
 /// Building rotation = Z-rotation of the `IfcSite` scaled placement, composing
 /// the router's placement resolution with the shared rotation extractor.
-#[inline(never)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn resolve_building_rotation(
     site_pos: (u32, usize, usize),
     router: &GeometryRouter,
@@ -277,7 +277,7 @@ fn resolve_site_placement(
 /// included, and the geometry bounds cannot say how much of the model's Z is
 /// the site's. A function beside [`StreamMeta`] rather than a field on it, so
 /// the struct callers build literally keeps its shape.
-#[inline(never)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub fn resolve_site_origin(
     meta: &StreamMeta,
     site_position: Option<(u32, usize, usize)>,

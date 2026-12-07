@@ -34,7 +34,7 @@ impl GeometryRouter {
     /// non-geometry records (e.g., representationless `IfcSite`) cannot skew the
     /// sample window, while preserving `SparseIndex` miss recording whenever a
     /// candidate ID is not yet installed in `decoder`.
-    #[inline(never)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn sample_rtc_anchor_for_ids(
         &self,
         candidate_ids: &[u32],

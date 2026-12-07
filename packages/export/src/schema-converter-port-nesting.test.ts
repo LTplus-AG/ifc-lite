@@ -108,4 +108,21 @@ describe('IfcRelConnectsPortToElement on an IFC2X3 upgrade (#12560)', () => {
     const same = await convertWithWarnings(model(data.replace("'Other'", "'First'")), 'IFC4');
     expect(same.warnings.filter((w) => w.includes(PORT_NESTING_METADATA_LOST))).toEqual([]);
   });
+
+  // The twin of `port_nesting_ignores_step_trivia_in_lead_global_id_12560` in `schema_port_nesting_parity.rs`.
+  it('derives the same nesting GlobalId regardless of STEP trivia around the lead connection GlobalId', async () => {
+    const nestFor = async (guidSlot: string) => {
+      const data = [
+        "#10=IFCBUILDINGELEMENTPROXY('1YvctVUKr0kugbFTf53O9L',$,'Proxy',$,$,$,$,$,$);",
+        "#11=IFCDISTRIBUTIONPORT('2YvctVUKr0kugbFTf53O9L',$,'A',$,$,$,$);",
+        `#30=IFCRELCONNECTSPORTTOELEMENT(${guidSlot},$,'First',$,#11,#10);`,
+      ].join('\n');
+      return records(await convert(model(data), 'IFC4'), 'IFCRELNESTS');
+    };
+    const plain = await nestFor("'4YvctVUKr0kugbFTf53O9L'");
+    expect(plain).toHaveLength(1);
+    expect(await nestFor("'4YvctVUKr0kugbFTf53O9L'/*c*/")).toEqual(plain);
+    expect(await nestFor("/*c*/'4YvctVUKr0kugbFTf53O9L'")).toEqual(plain);
+    expect(await nestFor("/*a*/ '4YvctVUKr0kugbFTf53O9L' /*b*/")).toEqual(plain);
+  });
 });

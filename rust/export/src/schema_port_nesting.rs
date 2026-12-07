@@ -194,7 +194,7 @@ impl PortNesting {
         {
             let guid = crate::merged::deterministic_global_id(&format!(
                 "ifc2x3-port-nest:{}",
-                lead[0].trim()
+                slot_value(&lead[0])
             ));
             let listed: Vec<String> = ports.iter().map(|p| format!("#{p}")).collect();
             let body = format!(

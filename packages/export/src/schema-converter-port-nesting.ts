@@ -105,7 +105,7 @@ export class PortNesting {
       if (group && metadataDiffers(args, group.lead)) group.lost++;
     }
     for (const [element, { lead, leadId, ports, ids, lost }] of groups) {
-      const guid = deterministicGlobalId(`ifc2x3-port-nest:${lead[0].trim()}`);
+      const guid = deterministicGlobalId(`ifc2x3-port-nest:${slotValue(lead[0])}`);
       const body = `IFCRELNESTS('${guid}',${lead[1]},${lead[2]},${lead[3]},#${element},(${ports.map((p) => `#${p}`).join(',')}))`;
       this.nests.set(leadId, { body, lost });
       ids.slice(1).forEach((id) => this.consumed.add(id));

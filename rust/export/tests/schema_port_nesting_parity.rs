@@ -222,3 +222,25 @@ fn port_nesting_refuses_property_mutations_on_consumed_connections_12560() {
     assert!(defs.iter().any(|l| l.contains("(#20),")), "{out}");
     assert!(!defs.iter().any(|l| l.contains("(#31),") || l.contains("(#32),")), "{out}");
 }
+
+#[test]
+fn port_nesting_ignores_step_trivia_in_lead_global_id_12560() {
+    // Twin of the TypeScript test 'derives the same nesting GlobalId regardless of STEP trivia around the lead connection GlobalId'.
+    let nest_for = |guid_slot: &str| {
+        let data = format!(
+            "#10=IFCBUILDINGELEMENTPROXY('1YvctVUKr0kugbFTf53O9L',$,'Proxy',$,$,$,$,$,$);\n\
+             #11=IFCDISTRIBUTIONPORT('2YvctVUKr0kugbFTf53O9L',$,'A',$,$,$,$);\n\
+             #30=IFCRELCONNECTSPORTTOELEMENT({guid_slot},$,'First',$,#11,#10);"
+        );
+        let out = convert(&data, "IFC4");
+        records(&out, "IFCRELNESTS")
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let plain = nest_for("'4YvctVUKr0kugbFTf53O9L'");
+    assert_eq!(plain.len(), 1);
+    assert_eq!(nest_for("'4YvctVUKr0kugbFTf53O9L'/*c*/"), plain);
+    assert_eq!(nest_for("/*c*/'4YvctVUKr0kugbFTf53O9L'"), plain);
+    assert_eq!(nest_for("/*a*/ '4YvctVUKr0kugbFTf53O9L' /*b*/"), plain);
+}

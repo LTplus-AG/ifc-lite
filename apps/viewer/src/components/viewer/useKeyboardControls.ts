@@ -138,7 +138,9 @@ export function useKeyboardControls(params: UseKeyboardControlsParams): void {
       }
     };
     syncWalk(useViewerStore.getState().activeTool);
-    const unsubscribeTool = useViewerStore.subscribe((state) => syncWalk(state.activeTool));
+    const unsubscribeTool = useViewerStore.subscribe((state, prev) => {
+      if (state.activeTool !== prev.activeTool) syncWalk(state.activeTool);
+    });
 
     const startMovement = (event: KeyboardEvent) => {
       const key = eventKey(event);

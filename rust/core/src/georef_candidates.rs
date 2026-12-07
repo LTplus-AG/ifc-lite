@@ -16,6 +16,7 @@ impl GeoRefExtractor {
     /// when the extractor does not read it. Case-insensitive, as STEP keywords
     /// are (ISO 10303-21, #4497). `IFCMAPCONVERSIONSCALED` is classified as
     /// `IfcMapConversion`: its first eight attributes have the base layout.
+    #[inline]
     pub fn candidate_type(keyword: &str) -> Option<IfcType> {
         // Dispatch on length first: the geometry scan calls this for every
         // entity, and a non-candidate then costs one length match and at most

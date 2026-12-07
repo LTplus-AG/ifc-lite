@@ -137,11 +137,12 @@ pub fn resolve_stream_meta(
 }
 
 /// [`resolve_stream_meta`] for a sparse-arena pre-pass: resolves unit scales
-/// directly through the caller's sparse `decoder` (preserving `SparseIndex`
-/// miss tracking across `IfcConversionBasedUnit` / `IfcMeasureWithUnit` /
-/// `IfcSIUnit`), samples RTC placements over caller-supplied file-ordered
-/// `rtc_candidate_ids` (up to 50 usable samples), and returns
-/// `(StreamMeta, rtc_sample_count)`.
+/// directly through the caller's sparse `decoder` for an explicit `project_id`
+/// (preserving `SparseIndex` miss tracking across `IfcProject` /
+/// `IfcConversionBasedUnit` / `IfcMeasureWithUnit` / `IfcSIUnit` — never
+/// scanning the partial sparse arena for `IFCPROJECT`), samples RTC placements
+/// over caller-supplied file-ordered `rtc_candidate_ids` (up to 50 usable
+/// samples), and returns `(StreamMeta, rtc_sample_count)`.
 ///
 /// Never runs `scan_placement_bounds` against the partial sparse arena: when
 /// all products abstain (`rtc_sample_count == 0`), the whole-file fallback
@@ -149,17 +150,12 @@ pub fn resolve_stream_meta(
 /// back to the whole-file pre-pass to preserve byte-identity.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 pub fn resolve_stream_meta_sparse(
-    content: &[u8],
-    project_id: Option<u32>,
+    project_id: u32,
     site_position: Option<(u32, usize, usize)>,
     rtc_candidate_ids: &[u32],
     decoder: &mut EntityDecoder,
 ) -> (StreamMeta, usize) {
-    let resolved_pid = project_id.or_else(|| ifc_lite_core::find_project_id(content));
-    let unit_scales = match resolved_pid {
-        Some(pid) => ifc_lite_core::UnitScales::resolve_complete(decoder, pid),
-        None => ifc_lite_core::UnitScales::default(),
-    };
+    let unit_scales = ifc_lite_core::UnitScales::resolve_complete(decoder, project_id);
     let length_unit_scale = unit_scales.geometry_length_scale();
     decoder.seed_unit_scales(length_unit_scale, unit_scales.plane_angle_to_radians);
 

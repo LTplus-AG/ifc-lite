@@ -15,6 +15,10 @@ use ifc_lite_core::{
     parser::{parse_ref, StepListItems, StepRecord},
     EntityDecoder, SparseIndex,
 };
+use ifc_lite_processing::{
+    stream_meta::{resolve_site_origin, resolve_stream_meta_sparse, StreamMeta},
+    MeshFrame,
+};
 use rustc_hash::FxHashSet;
 use std::sync::Arc;
 use wasm_bindgen::prelude::*;
@@ -169,7 +173,7 @@ impl IfcAPI {
                 out.sort_unstable();
                 out
             })
-            .unwrap_or_default();
+            .ok_or_else(|| sparse_err("no sparse session: call sparseBegin before sparse pre-pass"))?;
         Ok(js_sys::Uint32Array::from(out.as_slice()).into())
     }
 
@@ -194,32 +198,29 @@ impl IfcAPI {
         let allow_placement_fallback = header[6] != 0;
 
         let (bytes, index) = self.sparse_snapshot()?;
-        // `SparseIndex::lookup` records a miss when `site_id` is not installed.
-        let site_pos = site_id.and_then(|id| index.lookup(id).map(|(s, e)| (id, s, e)));
-
-        let mut decoder =
-            EntityDecoder::with_sparse_index(bytes.as_slice(), Arc::clone(&index)).with_strict_reals();
-        let (meta_res, rtc_sample_count) =
-            ifc_lite_processing::stream_meta::resolve_stream_meta_sparse(
-                &bytes, project_id, site_pos, rtc_candidate_ids, &mut decoder,
-            );
-        let site_origin =
-            ifc_lite_processing::stream_meta::resolve_site_origin(&meta_res, site_pos, &mut decoder);
-
-        let preamble = ifc_lite_core::build_sparse_preamble(
-            &bytes, |id| index.lookup(id), closure_roots, record_roots,
-        );
-        let (inv_targets, inv_referrers) =
-            inverse_edges_from_ids(&bytes, &index, colour_map_ids, texture_map_ids);
-        let misses = self.take_sparse_misses();
-        if misses.is_empty() {
-            self.collect_pipeline_refusals(&decoder);
-        }
+        let (meta_res, rtc_sample_count, site_origin, preamble, inv_targets, inv_referrers, misses) =
+            if let Some(pid) = project_id {
+                // `SparseIndex::lookup` records a miss when `site_id` is not installed.
+                let site_pos = site_id.and_then(|id| index.lookup(id).map(|(s, e)| (id, s, e)));
+                let mut decoder = EntityDecoder::with_sparse_index(bytes.as_slice(), Arc::clone(&index)).with_strict_reals();
+                let (m, n) = resolve_stream_meta_sparse(pid, site_pos, rtc_candidate_ids, &mut decoder);
+                let origin = resolve_site_origin(&m, site_pos, &mut decoder);
+                let pre = ifc_lite_core::build_sparse_preamble(&bytes, |id| index.lookup(id), closure_roots, record_roots);
+                let (t, r) = inverse_edges_from_ids(&bytes, &index, colour_map_ids, texture_map_ids);
+                let miss = self.take_sparse_misses();
+                if miss.is_empty() { self.collect_pipeline_refusals(&decoder); }
+                (m, n, origin, pre, t, r, miss)
+            } else {
+                let m = StreamMeta {
+                    length_unit_scale: 1.0, plane_angle_to_radians: 1.0,
+                    frame: MeshFrame::select(None, None), building_rotation: None, length_unit_refused: None,
+                };
+                (m, 0, None, Vec::new(), Vec::new(), Vec::new(), Vec::new())
+            };
 
         let meta_obj = js_sys::Object::new();
         crate::api::set_js_prop(&meta_obj, "type", &"meta".into());
         super::prepass_sharded::set_stream_meta_props(&meta_obj, &meta_res, site_origin);
-
         let facts_obj = js_sys::Object::new();
         crate::api::set_js_prop(&facts_obj, "type", &"sparse-facts".into());
         crate::api::set_js_prop(&facts_obj, "preamble", &js_sys::Uint8Array::from(preamble.as_slice()));
@@ -227,11 +228,11 @@ impl IfcAPI {
         set_u32_prop(&facts_obj, "inverseReferrers", &inv_referrers);
         let refusal = if total_records != unique_records {
             Some("entity ids that are reused or not indexed")
+        } else if project_id.is_none() {
+            Some("missing IfcProject id requires whole-file unit resolution")
         } else if misses.is_empty() && allow_placement_fallback && rtc_sample_count == 0 {
             Some("placement-bounds RTC fallback requires whole-file scan")
-        } else {
-            None
-        };
+        } else { None };
         if let Some(reason) = refusal {
             crate::api::set_js_prop(&facts_obj, "unsupported", &reason.into());
         }

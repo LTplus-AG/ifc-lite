@@ -96,8 +96,10 @@ function __resolveNodeExtras() {
   return mod;
 }
 export function initExtras(module_or_path) {
-  if (__extrasMod) return Promise.resolve();
   const key = __unwrapExtrasInput(module_or_path);
+  // Observe promised inputs synchronously so Node never raises an unhandled rejection before await/dedup.
+  if (key && typeof key.then === 'function') key.then(() => {}, () => {});
+  if (__extrasMod) return Promise.resolve();
   if (__extrasReady) {
     if (key === undefined || key === __extrasInitKey) return __extrasReady;
     return __extrasReady.then(
@@ -132,6 +134,9 @@ export function initExtras(module_or_path) {
 }
 function __requireExtras(name) {
   if (__extrasMod) return __extrasMod;
+  if (__extrasReady) {
+    throw new Error(\`@ifc-lite/wasm extras initialization is in progress; await initExtras() before using \${name}.\`);
+  }
   const nodeMod = __resolveNodeExtras();
   if (nodeMod) return nodeMod;
   throw new Error(\`@ifc-lite/wasm extras module not initialized; await initExtras() before using \${name}.\`);
@@ -199,13 +204,28 @@ export function stitchWasmExtras({ pkgDir, extrasDir }) {
   const coreDtsPath = join(pkgDir, 'ifc-lite.d.ts');
   const coreJsPath = join(pkgDir, 'ifc-lite.js');
   const extrasDtsPath = join(extrasDir, 'ifc-lite-extras.d.ts');
+  const extrasJsPath = join(extrasDir, 'ifc-lite-extras.js');
 
   const coreDts = readFileSync(coreDtsPath, 'utf8');
   const coreJs = readFileSync(coreJsPath, 'utf8');
   const extrasDts = readFileSync(extrasDtsPath, 'utf8');
+  const extrasJs = readFileSync(extrasJsPath, 'utf8');
 
   if (coreJs.includes(MARKER_JS) || coreDts.includes(MARKER_DTS)) {
     throw new Error('pkg/ifc-lite.{js,d.ts} already stitched; rebuild pkg before stitching again.');
+  }
+
+  // Prevent an async __wbg_init_once from overwriting a wasm instance published by a concurrent direct initSync().
+  const finalizeAnchor =
+    'const { instance, module } = await __wbg_load(await module_or_path, imports);\n\n    return __wbg_finalize_init(instance, module);';
+  const finalizeGuarded =
+    'const { instance, module } = await __wbg_load(await module_or_path, imports);\n\n    if (wasm !== undefined) return wasm;\n    return __wbg_finalize_init(instance, module);';
+  if (extrasJs.includes(finalizeAnchor)) {
+    writeFileSync(extrasJsPath, extrasJs.replace(finalizeAnchor, finalizeGuarded));
+  } else if (extrasJs.includes('__wbg_finalize_init(') && !extrasJs.includes(finalizeGuarded)) {
+    throw new Error(
+      'Unexpected wasm-bindgen __wbg_init_once finalize shape in pkg-extras/ifc-lite-extras.js; update stitch-wasm-extras.mjs guard.',
+    );
   }
 
   const coreInfo = parseTopLevelDecls(coreDts);

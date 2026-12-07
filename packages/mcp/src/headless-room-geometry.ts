@@ -40,7 +40,16 @@ const prepareHeadlessRoomGeometry: RoomGeometryProvider = async (model, storeyId
       import('@ifc-lite/wasm'),
       import('@ifc-lite/geometry'),
     ]);
-    await ensureWasmExtras();
+    try {
+      await ensureWasmExtras();
+    } catch (error) {
+      if (error instanceof ToolExecutionError || (error instanceof Error && error.name === 'AbortError')) throw error;
+      throw new ToolExecutionError({
+        code: ToolErrorCode.UNSUPPORTED_OPERATION,
+        message: `Native Room extras runtime is unavailable: ${error instanceof Error ? error.message : String(error)}`,
+        details: { reason: 'NATIVE_RUNTIME_UNAVAILABLE' },
+      });
+    }
     return { walls, spaces, occupied: occupancyTest(spaces.map(space => space.footprint), triangles), factory: nativeRoomFactory(runtime) };
   });
 };

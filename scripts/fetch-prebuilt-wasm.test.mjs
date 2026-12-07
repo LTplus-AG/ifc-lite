@@ -434,3 +434,25 @@ test('#8042 a symlinked diff destination cannot change either engine', () => {
   assert.equal(readFileSync(join(original, 'ifc-lite-diff.js'), 'utf8'), JS_OK);
   assert.equal(readFileSync(join(original, 'ifc-lite-diff_bg.wasm'), 'utf8'), 'INSTALLED-DIFF');
 });
+
+test('stitched core requires pkg-extras on both fresh fetch and already-installed paths', () => {
+  const JS_STITCHED = JS_OK + 'export function initExtras() { return Promise.resolve(); }\n';
+  const root = makeCheckout({
+    published: JS_STITCHED,
+    exports: { './extras': './pkg-extras/ifc-lite-extras.js' },
+    publishedManifest: { name: '@ifc-lite/wasm', version: '1.2.3', exports: {} },
+  });
+  const fresh = run(root);
+  assert.equal(fresh.status, 1, fresh.stdout + fresh.stderr);
+  assert.match(fresh.stderr, /incomplete runtime/);
+  assert.equal(existsSync(join(root, 'packages/wasm/pkg-extras/.unpublished')), false);
+
+  // Even if stitched core is already installed alongside a .unpublished marker, do not accept it.
+  writeFileSync(join(root, 'packages/wasm/pkg/ifc-lite.js'), JS_STITCHED);
+  writeFileSync(join(root, 'packages/wasm/pkg/ifc-lite_bg.wasm'), 'INSTALLED-WASM');
+  mkdirSync(join(root, 'packages/wasm/pkg-extras'), { recursive: true });
+  writeFileSync(join(root, 'packages/wasm/pkg-extras/.unpublished'), '1.2.3\n');
+  const installed = run(root);
+  assert.equal(installed.status, 1, installed.stdout + installed.stderr);
+  assert.doesNotMatch(installed.stdout, /already present/);
+});

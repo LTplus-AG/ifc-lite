@@ -39,7 +39,7 @@ const committedDts = join(wasmOut, 'ifc-lite.d.ts');
 // Independent payloads (diff, rhino, geoparquet) beside the engine, each declared by its
 // package export and installed only when this checkout's package declares it.
 const payloads = [
-  { exportKey: './extras', dir: 'pkg-extras', stem: 'ifc-lite-extras' },
+  { exportKey: './extras', dir: 'pkg-extras', stem: 'ifc-lite-extras', requiredWhenStitched: true },
   { exportKey: './diff', dir: 'pkg-diff', stem: 'ifc-lite-diff' },
   { exportKey: './rhino', dir: 'pkg-rhino', stem: 'ifc-lite-rhino' },
   { exportKey: './geoparquet', dir: 'pkg-geoparquet', stem: 'ifc-lite-geoparquet' },
@@ -47,11 +47,19 @@ const payloads = [
   const output = `packages/wasm/${payload.dir}`;
   return { ...payload, out: join(rootDir, output), destination: { stem: payload.stem, output } };
 });
+// Stitched core delegates extras exports to `../pkg-extras/ifc-lite-extras.js`,
+// so `./extras` is required whenever the core JS is stitched (never optional).
+const isStitchedCoreJs = (js) =>
+  /\bexport\s+function\s+initExtras\b/.test(js) || js.includes('../pkg-extras/ifc-lite-extras.js');
+const installedCoreJsPath = join(wasmOut, 'ifc-lite.js');
+const installedCoreStitched = existsSync(installedCoreJsPath)
+  && isStitchedCoreJs(readFileSync(installedCoreJsPath, 'utf8'));
 // Left in a payload's directory when this version's tarball did not publish
 // it, so the early exit below does not re-fetch on every run until it does.
-// Only while the payload is still absent: a built one is checked as usual.
+// Only while the payload is still absent and not required by stitched core.
 const UNPUBLISHED = '.unpublished';
-const skippedAtThisVersion = (p) => !existsSync(join(p.out, `${p.stem}_bg.wasm`))
+const skippedAtThisVersion = (p) => !(p.requiredWhenStitched && installedCoreStitched)
+  && !existsSync(join(p.out, `${p.stem}_bg.wasm`))
   && existsSync(join(p.out, UNPUBLISHED))
   && readFileSync(join(p.out, UNPUBLISHED), 'utf8').trim() === version;
 const installedPayloads = payloads.filter((p) => !skippedAtThisVersion(p));
@@ -146,7 +154,13 @@ const publishedManifest = join(extractDir, 'package/package.json');
 const publishedExports = existsSync(publishedManifest)
   ? JSON.parse(readFileSync(publishedManifest, 'utf8')).exports ?? null
   : null;
-const isPublished = (p) => !publishedExports || Boolean(publishedExports[p.exportKey]);
+const fetchedCoreJsPath = join(pkgDir, 'ifc-lite.js');
+const fetchedCoreStitched = existsSync(fetchedCoreJsPath)
+  && isStitchedCoreJs(readFileSync(fetchedCoreJsPath, 'utf8'));
+const isPublished = (p) =>
+  (p.requiredWhenStitched && fetchedCoreStitched)
+  || !publishedExports
+  || Boolean(publishedExports[p.exportKey]);
 const fetchable = payloads.filter(isPublished);
 const unpublished = payloads.filter((p) => !isPublished(p));
 for (const payload of unpublished) {

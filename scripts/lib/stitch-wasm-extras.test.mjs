@@ -121,10 +121,12 @@ test('browser-mode proxies survive JS introspection without loading extras, enfo
       assert.throws(() => new mod.ClashSession('x'), /await initExtras\(\)/);
 
       // Concurrent initExtras(urlA) failing chains cleanly into urlB without racing.
+      const extrasMod = await import(pathToFileURL(join(extrasDir, 'ifc-lite-extras.js')).href);
       const pFail = mod.initExtras({ module_or_path: 'http://example.invalid/a.wasm' });
       const pFallback = mod.initExtras({ module_or_path: 'http://example.invalid/b.wasm' });
       await assert.rejects(() => pFail, /transient-fetch/);
       await pFallback;
+      assert.equal(extrasMod.lastInitArg?.module_or_path, 'http://example.invalid/b.wasm');
 
       const api = new mod.IfcAPI();
       assert.equal(mod.union2d(4, 5), 9);
@@ -186,6 +188,81 @@ test('delegates sync + custom-thenable async methods and frees temporary extras 
     assert.equal(await api.exportAsync(5), 15);
     assert.equal(extrasMod.freeCount, 2);
     api.free();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('observes rejected promise inputs without unhandledRejection, blocks sync fallback during pending initExtras, and prevents initSync overwrite', async () => {
+  const { root, pkgDir, extrasDir } = createFixture();
+  try {
+    // Realistic wasm-bindgen extras glue with __wbg_load / __wbg_finalize_init and initSync.
+    writeFileSync(
+      join(extrasDir, 'ifc-lite-extras.js'),
+      `let wasm;
+export let finalizeCalls = 0;
+export let lastInstanceId = 0;
+async function __wbg_load(input) {
+  await input;
+  return { instance: { id: ++lastInstanceId }, module: {} };
+}
+function __wbg_finalize_init(instance) {
+  finalizeCalls++;
+  wasm = instance;
+  return wasm;
+}
+export class IfcAPI { free() {} }
+export class ClashSession {
+  constructor(tag) { this.tag = tag; this.instance = wasm; }
+}
+export function union2d(a, b) { return a + b; }
+export function initSync() {
+  if (wasm !== undefined) return wasm;
+  return __wbg_finalize_init({ id: ++lastInstanceId }, {});
+}
+async function __wbg_init_once(module_or_path) {
+  const imports = {};
+  const { instance, module } = await __wbg_load(await module_or_path, imports);
+
+    return __wbg_finalize_init(instance, module);
+}
+export default async function __wbg_init(arg) {
+  if (wasm !== undefined) return wasm;
+  return __wbg_init_once(arg && typeof arg === 'object' && 'module_or_path' in arg ? arg.module_or_path : arg);
+}
+`,
+    );
+    runStitchCli(pkgDir, extrasDir);
+    const mod = await import(`${pathToFileURL(join(pkgDir, 'ifc-lite.js')).href}?race=${Date.now()}`);
+    const extrasMod = await import(pathToFileURL(join(extrasDir, 'ifc-lite-extras.js')).href);
+
+    // 1) Promised input rejecting immediately must not trigger unhandledRejection before await.
+    const unhandled = [];
+    const onUnhandled = (err) => unhandled.push(err);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const badInput = Promise.reject(new Error('read failed'));
+      await assert.rejects(() => mod.initExtras(badInput), /read failed/);
+      await new Promise((r) => setTimeout(r, 10));
+      assert.deepEqual(unhandled, []);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+
+    // 2) While delayed initExtras() is in flight on Node, sync fallback is blocked and direct initSync() is not overwritten.
+    let release;
+    const delayed = new Promise((r) => { release = r; });
+    const pending = mod.initExtras(delayed);
+    assert.throws(() => new mod.ClashSession('early'), /initialization is in progress; await initExtras\(\)/);
+    // Simulate a direct @ifc-lite/wasm/extras caller running initSync() while initExtras() awaits.
+    const syncInstance = extrasMod.initSync();
+    const directSession = new extrasMod.ClashSession('direct');
+    release();
+    await pending;
+    assert.equal(extrasMod.finalizeCalls, 1, '__wbg_init_once must not overwrite the wasm instance published by direct initSync()');
+    assert.equal(directSession.instance, syncInstance);
+    const afterSession = new mod.ClashSession('after');
+    assert.equal(afterSession.instance, syncInstance);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

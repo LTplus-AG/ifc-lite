@@ -157,8 +157,8 @@ Export IFC to GLB directly in the browser with zero setup:
             const file = e.target.files[0];
             if (!file) return;
 
+            const processor = new GeometryProcessor();
             try {
-                const processor = new GeometryProcessor();
                 await processor.init();
 
                 const buffer = new Uint8Array(await file.arrayBuffer());
@@ -180,9 +180,10 @@ Export IFC to GLB directly in the browser with zero setup:
                 URL.revokeObjectURL(url);
 
                 document.getElementById("status").textContent = "Done!";
-                processor.dispose();
             } catch (error) {
                 document.getElementById("status").textContent = "Error: " + error.message;
+            } finally {
+                processor.dispose();
             }
         });
     </script>

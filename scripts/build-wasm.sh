@@ -270,7 +270,7 @@ fi
 # (docs/guide/geometry-core.md).
 if [ "${BUILD_CORE:-}" = "1" ]; then
   CORE_OUT="../../packages/wasm/pkg-core"
-  CORE_ONLY_FEATURES="core,console_error_panic_hook"
+  CORE_ONLY_FEATURES="core,tools,console_error_panic_hook"
   if [ "${DEBUG_GEOMETRY:-}" = "1" ]; then CORE_ONLY_FEATURES="$CORE_ONLY_FEATURES,debug_geometry"; fi
   echo ""
   echo "🪶 Building geometry-core bundle → $CORE_OUT (--no-default-features --features $CORE_ONLY_FEATURES)"

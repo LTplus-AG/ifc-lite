@@ -554,9 +554,9 @@ export function useDrawingGeneration({
       // build → the generator falls back to the TS mesh silhouette.
       let outlineProvider: ReturnType<typeof createMeshOutlineProvider> | undefined;
       if (projectionOn && typeof meshOutline2dFn === 'function') {
-        await ensureWasmExtras();
+        const extrasOk = await ensureWasmExtras().then(() => true, (err) => (console.warn('[useDrawingGeneration] WASM extras unavailable; using TS silhouette fallback:', err), false));
         if (!isCurrent()) return;
-        outlineProvider = createMeshOutlineProvider(meshOutline2dFn);
+        if (extrasOk) outlineProvider = createMeshOutlineProvider(meshOutline2dFn);
       }
 
       // GPU-instanced occurrences are cut like flat geometry, one entity (or

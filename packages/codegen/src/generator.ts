@@ -187,7 +187,6 @@ export * from './serializers.js';
       schema,
       rustSupplementalSchemas,
       options.rustCratePrivate,
-      options.skipCollisionCheck,
     );
     // Use absolute path directly, or join relative path with outputDir
     const rustDir = options.rustDir

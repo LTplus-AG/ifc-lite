@@ -31,12 +31,11 @@ export function generateRust(
   schema: ExpressSchema,
   supplementalSchemas: readonly ExpressSchema[] = [],
   cratePrivate = false,
-  skipCollisionCheck = false,
 ): RustGeneratedCode {
   const typeUniverse = mergeTypeUniverse(schema, supplementalSchemas);
   return {
     typeIds: generateTypeIdConstants(typeUniverse, cratePrivate, categorizeEntities),
-    schema: generateIfcTypeEnum(schema, typeUniverse, cratePrivate, skipCollisionCheck),
+    schema: generateIfcTypeEnum(schema, typeUniverse, cratePrivate),
   };
 }
 
@@ -45,7 +44,6 @@ function generateIfcTypeEnum(
   schema: ExpressSchema,
   typeUniverse: ExpressSchema,
   cratePrivate: boolean,
-  skipCollisionCheck = false,
 ): string {
   const visibility = cratePrivate ? 'pub(crate)' : 'pub';
   let code = `// This Source Code Form is subject to the terms of the Mozilla Public
@@ -103,7 +101,7 @@ ${visibility} enum IfcType {
 ${generateTypeTraits()}
 `;
 
-  code += generateCompactIfcTypeImpl(typeUniverse, orderedEntities, tagByName, tagByUpper, skipCollisionCheck);
+  code += generateCompactIfcTypeImpl(typeUniverse, orderedEntities, tagByName, tagByUpper);
   code += `    /// Check if this is an abstract type
     #[allow(clippy::match_like_matches_macro)]
     pub fn is_abstract(&self) -> bool {

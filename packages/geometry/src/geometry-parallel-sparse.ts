@@ -76,7 +76,7 @@ export class SparsePool {
     sharedBuffer: SharedSourceBacking | null,
     private readonly host: SparsePoolHost,
     readonly budgetBytes: number = readOutOfCoreBudgetBytes(
-      sharedBuffer ? sharedSourceByteLength(sharedBuffer) : undefined,
+      sharedBuffer ? sharedSourceByteLength(sharedBuffer) : sourceSizeBytes,
     ),
     sourceSizeBytes?: number,
   ) {

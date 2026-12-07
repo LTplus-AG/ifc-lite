@@ -206,5 +206,14 @@ describe('installSparseIds packing, class readInto binding, fallback, and EOF cl
     expect(sabByteSource(sab).readInto!(3, 10, dst, 0)).toBe(2);
     expect([...dst.subarray(0, 2)]).toEqual([4, 5]);
     expect(sabByteSource(sab).readInto!(-1, 5, dst, 0)).toBe(0);
+
+    // installSparseIds must reject an out-of-bounds / truncated indexed record instead of installing a partial span
+    const truncatedIndex = indexOf([[1, 3, 5]]);
+    expect(() => ooc.installSparseIds(api, sabByteSource(sab), truncatedIndex, Uint32Array.of(1), newStats(), scratch))
+      .toThrow(RangeError);
+    expect(() => ooc.installSparseIds(api, {
+      size: 5,
+      read: (off, len) => new Uint8Array(sab).subarray(off, Math.min(5, off + len)),
+    }, truncatedIndex, Uint32Array.of(1), newStats(), scratch)).toThrow(RangeError);
   });
 });

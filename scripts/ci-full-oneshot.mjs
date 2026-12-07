@@ -63,6 +63,8 @@ export const FAST_SKIPPED_JOB_NAMES = {
   'node-tests': 'Node tests (shard ',
   'provenance-tests': 'Provenance tests',
   'rust-retained': 'Rust tests (retained ',
+  'scripts-tests': 'Node scripts tests (shard ',
+  'docs-site': 'Docs site build (mkdocs --strict)',
 };
 
 /** Did any fast-skipped job run to `success` in this run? */

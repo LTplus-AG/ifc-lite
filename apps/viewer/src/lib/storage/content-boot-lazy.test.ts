@@ -91,6 +91,16 @@ describe('PR 6 lazy content boot, validation codecs, and authoring runners', () 
     }));
     await new Promise((resolve) => setTimeout(resolve, 15));
     assert.ok(loaderCalls >= 1, 'savedClashReportsSlice routes activateContentLibraries through its validator loader');
+    const api = contentLibrary as typeof contentLibrary & {
+      refreshLoadedContentLibraries?: (kind?: string) => Promise<unknown[]>;
+      restoreContentLibraries?: () => Promise<unknown[]>;
+    };
+    const afterActivate = loaderCalls;
+    await api.refreshLoadedContentLibraries!('clashReports');
+    assert.ok(loaderCalls > afterActivate, 'savedClashReportsSlice routes refreshLoadedContentLibraries through onRefresh');
+    const afterRefresh = loaderCalls;
+    await api.restoreContentLibraries!();
+    assert.ok(loaderCalls > afterRefresh, 'savedClashReportsSlice routes restoreContentLibraries through onRestore');
 
     const base = useViewerStore.getState();
     assert.equal('validationDefinitionsHydrating' in base, true, 'store exposes validationDefinitionsHydrating');

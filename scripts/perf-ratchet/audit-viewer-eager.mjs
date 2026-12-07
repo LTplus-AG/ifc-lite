@@ -78,7 +78,6 @@ if (args.includes('--expect-lazy')) {
     '/lib/commands/modeling/copy-clipboard.ts',
     '/lib/validation/definition-library.ts',
     '/packages/ids/src/parser/xml-parser.ts',
-    '/packages/create/src/ifc-creator.ts',
     '/packages/geo/dist/reproject-point.js',
     '/packages/drawing-2d/src/dxf/parser.ts',
     '/packages/drawing-2d/src/polygon-builder.ts',

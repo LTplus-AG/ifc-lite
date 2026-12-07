@@ -552,3 +552,116 @@ describe('a green batch is not discarded by batch_timeout_min', () => {
     expect(ofKind(dropped, 'eject')).toEqual([]);
   });
 });
+
+describe('transient mergeable unknown', () => {
+  const ofKind = (actions: Action[], kind: Action['kind']): Action[] => actions.filter((a) => a.kind === kind);
+
+  it('preserves readySince, admission, bisect group, and queued position for an already-admitted PR', () => {
+    const p1 = pr(1, { mergeable: 'unknown' });
+    const p2 = pr(2, { mergeable: 'clean' });
+    const paused = step(
+      world({
+        prs: [p1, p2],
+        memory: memory((m) => {
+          m.pause.manual = { kind: 'manual', source: 'command', reason: 'builds paused', since: T0 };
+          admitted(m, p1, T0 - 20_000);
+          m.entries['1'].group = 'b-0001/0';
+          admitted(m, p2, T0 - 10_000);
+        }),
+      }),
+    );
+    expect(paused.actions).toContainEqual(
+      expect.objectContaining({ kind: 'queueCheck', pr: 1, status: 'queued', title: 'Queued: position 1 of 2 (queue paused: builds paused)' }),
+    );
+    expect(paused.actions).toContainEqual(
+      expect.objectContaining({ kind: 'queueCheck', pr: 2, status: 'queued', title: 'Queued: position 2 of 2 (queue paused: builds paused)' }),
+    );
+    expect(ofKind(paused.actions, 'emitEvent')).toEqual([]);
+    expect(ofKind(paused.actions, 'buildBatch')).toEqual([]);
+    expect(paused.memory.entries['1']).toMatchObject({ readySince: T0 - 20_000, admitted: true, admitDecisionId: null, group: 'b-0001/0' });
+
+    const active = step(
+      world({
+        prs: [p1],
+        memory: memory((m) => {
+          admitted(m, p1, T0 - 20_000);
+          m.entries['1'].group = 'b-0001/0';
+        }),
+      }),
+    );
+    expect(active.actions).toContainEqual(expect.objectContaining({ kind: 'buildBatch', prs: [1] }));
+    expect(active.memory.entries['1'].group).toBe('b-0001/0');
+  });
+
+  it('still waits for an unadmitted PR with mergeable unknown', () => {
+    const p1 = pr(1, { mergeable: 'unknown' });
+    const { actions, memory: out } = step(world({ prs: [p1] }));
+    expect(actions).toContainEqual(
+      expect.objectContaining({ kind: 'queueCheck', pr: 1, status: 'waiting', title: 'Waiting: GitHub is computing mergeability' }),
+    );
+    expect(ofKind(actions, 'buildBatch')).toEqual([]);
+    expect(ofKind(actions, 'requestDecision')).toEqual([]);
+    expect(ofKind(actions, 'emitEvent')).toEqual([]);
+    expect(out.entries['1']).toMatchObject({ readySince: null, admitted: false, admitDecisionId: null });
+  });
+
+  it('preserves readySince and open admit decision during mergeable unknown', () => {
+    const p1 = pr(1, { mergeable: 'unknown' });
+    const { actions, memory: out } = step(
+      world({
+        prs: [p1],
+        memory: memory((m) => {
+          m.entries['1'] = { headSha: p1.headSha, readySince: T0 - 5_000, admitted: false, admitDecisionId: 'd-0001', ejectedHead: null };
+          m.decisions = [{ id: 'd-0001', hook: 'admit', subject: 1, headSha: p1.headSha, requestedAt: T0 - 5_000, deadline: null, default: 'admit', answer: null }];
+          m.counters.decisionSeq = 1;
+        }),
+      }),
+    );
+    expect(actions).toContainEqual(
+      expect.objectContaining({ kind: 'queueCheck', pr: 1, status: 'waiting', title: 'Waiting: GitHub is computing mergeability' }),
+    );
+    expect(ofKind(actions, 'buildBatch')).toEqual([]);
+    expect(ofKind(actions, 'requestDecision')).toEqual([]);
+    expect(ofKind(actions, 'emitEvent')).toEqual([]);
+    expect(out.entries['1']).toMatchObject({ readySince: T0 - 5_000, admitted: false, admitDecisionId: 'd-0001' });
+    expect(out.decisions.map((d) => d.id)).toEqual(['d-0001']);
+  });
+
+  it('still resets readySince, admission, and bisect group when mergeable becomes dirty', () => {
+    const p1 = pr(1, { mergeable: 'dirty' });
+    const { actions, memory: out } = step(
+      world({
+        prs: [p1],
+        memory: memory((m) => {
+          admitted(m, p1, T0 - 20_000);
+          m.entries['1'].group = 'b-0001/0';
+        }),
+      }),
+    );
+    expect(actions).toContainEqual(
+      expect.objectContaining({ kind: 'queueCheck', pr: 1, status: 'waiting', title: 'Waiting: merge conflict with main' }),
+    );
+    expect(out.entries['1']).toEqual({
+      headSha: p1.headSha,
+      readySince: null,
+      admitted: false,
+      admitDecisionId: null,
+      ejectedHead: null,
+    });
+  });
+
+  it('still re-checks admit_high_risk when risk:high is added during mergeable unknown', () => {
+    const p1 = pr(1, { labels: ['queue', 'risk:high'], mergeable: 'unknown' });
+    const { actions, memory: out } = step(
+      world({
+        prs: [p1],
+        switches: { queueEnabled: true, grokKill: 'off' },
+        memory: memory((m) => admitted(m, p1, T0 - 20_000)),
+      }),
+    );
+    expect(actions).toContainEqual(expect.objectContaining({ kind: 'requestDecision', hook: 'admit_high_risk', subject: 1 }));
+    expect(ofKind(actions, 'buildBatch')).toEqual([]);
+    expect(out.entries['1'].admitted).toBe(false);
+    expect(out.entries['1'].readySince).toBe(T0 - 20_000);
+  });
+});

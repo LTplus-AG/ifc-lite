@@ -242,6 +242,7 @@ export async function* processParallel(
   if (!sparse) options?.onOutOfCoreDecision?.(false); // the arm is what ran: a sparse pool reports once its scan decides
   const shardScanEnabled = readShardScanFlag();
   let entityIndexDeliveredEarly = false;
+  let sparsePrepassActive = false;
   const shardResults: (ShardColumns | null)[] = [];
   const fileBlockPieces: (FileShardBlockPiece | null)[] = [];
   let pendingPrepassColumnsBroadcast: (() => void) | null = null;
@@ -884,6 +885,7 @@ export async function* processParallel(
     entityIndexDeliveredEarly = true;
     const oversizedIdCount = stitched.oversizedIdCount, malformedRecordCount = stitched.malformedRecordCount;
     if (sparse && stitched.typeIndices && stitched.typeStrings) {
+      sparsePrepassActive = true;
       void launchSparsePrepass({
         stitched, filePieces: pieces, fileSize: sourceTotalBytes, sharedBuffer, sparse,
         visibilityFilter, options, prepassWorker, isAborted: () => aborted,
@@ -1212,11 +1214,11 @@ export async function* processParallel(
             evt.malformedRecordCount as number | undefined);
         }
       } else if (evt.type === 'sparse-facts') {
-        if (typeof evt.unsupported === 'string' && !sharedBuffer && fileSource) {
-          ensureSharedBuffer(() => { sparse?.offerFacts(evt); }, false);
-        } else {
-          sparse?.offerFacts(evt);
-        }
+        const restartWholeFile = sparsePrepassActive && typeof evt.unsupported === 'string';
+        sparsePrepassActive = false;
+        const finish = () => { sparse?.offerFacts(evt); if (restartWholeFile) startPrepass(false); };
+        if (typeof evt.unsupported === 'string' && !sharedBuffer && fileSource) ensureSharedBuffer(finish, false);
+        else finish();
       } else if (evt.type === 'prepass-columns') {
         // Pre-pass computed the referenced-repmaps + instantiated-type-id sets
         // and the material-layer index ONCE (issue #957 / #563). Forward to
@@ -1411,7 +1413,7 @@ export async function* processParallel(
         indexIds: indexColumns.ids,
         indexStarts: indexColumns.starts,
         indexLengths: indexColumns.lengths,
-        indexClasses: indexColumns.classes, ...(sparse ? { emitSparseFacts: true } : {}),
+        indexClasses: indexColumns.classes, ...(sparse && !sparse.ready ? { emitSparseFacts: true } : {}),
       }, transfers);
     } else {
       prepassWorker.postMessage({
@@ -1419,7 +1421,7 @@ export async function* processParallel(
         sourceFingerprint: options?.sourceFingerprint, ...globalKeyPlanningField(globalPlan),
         sharedBuffer: sharedBuffer!,
         chunkSize: 50_000,
-        ...(sparse ? { emitSparseFacts: true } : {}),
+        ...(sparse && !sparse.ready ? { emitSparseFacts: true } : {}),
         ...(visibilityFilter?.disabledTypes ? { disabledTypes: visibilityFilter.disabledTypes } : {}),
         ...(visibilityFilter?.skipTypeGeometry ? { skipTypeGeometry: true } : {}),
       });

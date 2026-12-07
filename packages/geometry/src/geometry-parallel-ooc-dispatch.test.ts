@@ -261,99 +261,129 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
     delete (globalThis as { __IFC_LITE_OOC_STATS__?: unknown }).__IFC_LITE_OOC_STATS__;
   });
 
-  it('holds set-prepass-columns until after set-entity-index and defers 0-job stream-end on async sparse-facts.unsupported fallback', async () => {
+  it('restarts canonical whole-file prepass on fail-closed sparse-facts.unsupported fallback and preserves strict FIFO worker setup order (file-backed and SAB-backed)', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.spyOn(console, 'warn').mockImplementation(() => {});
 
     type Msg = { type: string; [k: string]: unknown };
-    const created: Array<{ received: Msg[]; onmessage: ((e: { data: unknown }) => void) | null; terminate: ReturnType<typeof vi.fn> }> = [];
-    const bytes = new Uint8Array(10 * 1024 * 1024);
-    const file = new File([bytes], 'unsupported.ifc');
-    const decisions: boolean[] = [];
+    const runFallbackCase = async (mode: 'file' | 'sab') => {
+      const created: Array<{ received: Msg[]; onmessage: ((e: { data: unknown }) => void) | null; terminate: ReturnType<typeof vi.fn> }> = [];
+      const bytes = new Uint8Array(10 * 1024 * 1024);
+      const file = mode === 'file' ? new File([bytes], 'unsupported.ifc') : undefined;
+      const decisions: boolean[] = [];
 
-    vi.stubGlobal('Worker', vi.fn().mockImplementation(function () {
-      const worker = {
-        onmessage: null as ((e: { data: unknown }) => void) | null,
-        onerror: null as ((e: unknown) => void) | null,
-        terminate: vi.fn(),
-        received: [] as Msg[],
-        postMessage(message: Msg) {
-          worker.received.push(message);
-          const reply = (data: unknown) => worker.onmessage?.({ data });
-          const emit = (event: Record<string, unknown>) => reply({ type: 'prepass-stream', event });
-          if (message.type === 'scan-file-shard') {
-            const first = message.shardIndex === 0;
-            const rangeStart = message.rangeStart as number;
-            const rangeEnd = message.rangeEnd as number;
-            const blocksInShard = Math.ceil((rangeEnd - rangeStart) / (64 * 1024));
-            queueMicrotask(() => reply({
-              type: 'shard-result',
-              shardIndex: message.shardIndex,
-              ids: Uint32Array.from([first ? 2 : 1]),
-              starts: Uint32Array.from([rangeStart]),
-              lengths: Uint32Array.from([4]),
-              classes: Uint8Array.from([2]),
-              handoff: first ? rangeEnd : -1,
-              typeIndices: Uint16Array.from([0]),
-              typeStrings: ['IFCPROJECT'],
-              compressedBlocks: new Uint8Array(blocksInShard),
-              blockSizes: new Uint32Array(blocksInShard).fill(1),
-              storedMask: new Uint8Array(blocksInShard).fill(2),
-              sha256ChunkHexes: ['aa'],
-            }));
-          } else if (message.type === 'prepass-streaming-sparse') {
-            queueMicrotask(() => {
-              emit({ type: 'meta', unitScale: 1, rtcOffset: new Float64Array(3), needsShift: false });
-              emit({ type: 'sparse-facts', unsupported: 'annotation fill areas', preamble: new Uint8Array(0), inverseTargets: new Uint32Array(0), inverseReferrers: new Uint32Array(0) });
-              emit({ type: 'styles', styleIds: new Uint32Array(0), styleColors: new Uint8Array(0), voidKeys: new Uint32Array(0), voidCounts: new Uint32Array(0), voidValues: new Uint32Array(0) });
-              emit({
-                type: 'prepass-columns',
-                referencedRepmaps: Uint32Array.of(42),
-                instantiatedTypeIds: new Uint32Array(0),
-                mliElementIds: new Uint32Array(0),
-                mliAxis: new Uint32Array(0),
-                mliLayerCounts: new Uint32Array(0),
-                mliDirectionSense: new Float64Array(0),
-                mliOffset: new Float64Array(0),
-                mliLayerMaterialIds: new Uint32Array(0),
-                mliLayerThicknesses: new Float64Array(0),
+      vi.stubGlobal('Worker', vi.fn().mockImplementation(function () {
+        const worker = {
+          onmessage: null as ((e: { data: unknown }) => void) | null,
+          onerror: null as ((e: unknown) => void) | null,
+          terminate: vi.fn(),
+          received: [] as Msg[],
+          postMessage(message: Msg) {
+            worker.received.push(message);
+            const reply = (data: unknown) => worker.onmessage?.({ data });
+            const emit = (event: Record<string, unknown>) => reply({ type: 'prepass-stream', event });
+            if (message.type === 'scan-file-shard' || message.type === 'scan-shard') {
+              const first = message.shardIndex === 0;
+              const rangeStart = message.rangeStart as number;
+              const rangeEnd = message.rangeEnd as number;
+              const blocksInShard = Math.ceil((rangeEnd - rangeStart) / (64 * 1024));
+              queueMicrotask(() => reply({
+                type: 'shard-result',
+                shardIndex: message.shardIndex,
+                ids: Uint32Array.from([first ? 2 : 1]),
+                starts: Uint32Array.from([rangeStart]),
+                lengths: Uint32Array.from([4]),
+                classes: Uint8Array.from([2]),
+                handoff: first ? rangeEnd : -1,
+                typeIndices: Uint16Array.from([0]),
+                typeStrings: ['IFCPROJECT'],
+                ...(mode === 'file' ? {
+                  compressedBlocks: new Uint8Array(blocksInShard),
+                  blockSizes: new Uint32Array(blocksInShard).fill(1),
+                  storedMask: new Uint8Array(blocksInShard).fill(2),
+                  sha256ChunkHexes: ['aa'],
+                } : {}),
+              }));
+            } else if (message.type === 'prepass-streaming-sparse') {
+              queueMicrotask(() => {
+                emit({
+                  type: 'sparse-facts',
+                  unsupported: 'placement-bounds RTC fallback requires whole-file scan',
+                  preamble: new Uint8Array(0),
+                  inverseTargets: new Uint32Array(0),
+                  inverseReferrers: new Uint32Array(0),
+                });
               });
-              emit({ type: 'complete', totalJobs: 0 });
-            });
-          } else if (message.type === 'stream-end') {
-            queueMicrotask(() => reply({ type: 'complete' }));
-          }
-        },
-      };
-      created.push(worker);
-      return worker;
-    }));
+            } else if (message.type === 'prepass-streaming') {
+              queueMicrotask(() => {
+                emit({ type: 'meta', unitScale: 0.001, rtcOffset: new Float64Array([500000, 600000, 0]), needsShift: true });
+                emit({ type: 'styles', styleIds: new Uint32Array(0), styleColors: new Uint8Array(0), voidKeys: new Uint32Array(0), voidCounts: new Uint32Array(0), voidValues: new Uint32Array(0) });
+                emit({
+                  type: 'prepass-columns',
+                  referencedRepmaps: Uint32Array.of(42),
+                  instantiatedTypeIds: new Uint32Array(0),
+                  mliElementIds: new Uint32Array(0),
+                  mliAxis: new Uint32Array(0),
+                  mliLayerCounts: new Uint32Array(0),
+                  mliDirectionSense: new Float64Array(0),
+                  mliOffset: new Float64Array(0),
+                  mliLayerMaterialIds: new Uint32Array(0),
+                  mliLayerThicknesses: new Float64Array(0),
+                });
+                emit({ type: 'complete', totalJobs: 0 });
+              });
+            } else if (message.type === 'stream-end') {
+              queueMicrotask(() => reply({ type: 'complete' }));
+            }
+          },
+        };
+        created.push(worker);
+        return worker;
+      }));
 
-    const events: Array<{ type: string }> = [];
-    for await (const ev of processParallel(new Uint8Array(0), new CoordinateHandler(), undefined, undefined, {
-      file,
-      workerCountOverride: 2,
-      globalInstancing: false,
-      onOutOfCoreDecision: (ran) => { decisions.push(ran); },
-    })) {
-      events.push({ type: ev.type });
-    }
+      const events: Array<{ type: string }> = [];
+      for await (const ev of processParallel(mode === 'file' ? new Uint8Array(0) : bytes, new CoordinateHandler(), undefined, undefined, {
+        ...(file ? { file } : {}),
+        outOfCore: true,
+        workerCountOverride: 2,
+        globalInstancing: false,
+        onOutOfCoreDecision: (ran) => { decisions.push(ran); },
+      })) {
+        events.push({ type: ev.type });
+      }
 
-    expect(decisions).toEqual([false]);
-    expect(events.at(-1)?.type).toBe('complete');
+      expect(decisions).toEqual([false]);
+      expect(events.at(-1)?.type).toBe('complete');
 
-    // Process workers (indices 0 and 1) must receive set-source-buffer -> set-entity-index -> set-prepass-columns -> stream-end in strict FIFO order.
-    for (const w of created.slice(0, 2)) {
-      const types = w.received.map((m) => m.type);
-      const srcIdx = types.indexOf('set-source-buffer');
-      const idxIdx = types.indexOf('set-entity-index');
-      const colsIdx = types.indexOf('set-prepass-columns');
-      const endIdx = types.indexOf('stream-end');
-      expect(srcIdx).toBeGreaterThanOrEqual(0);
-      expect(idxIdx).toBeGreaterThan(srcIdx);
-      expect(colsIdx).toBeGreaterThan(idxIdx);
-      expect(endIdx).toBeGreaterThan(colsIdx);
-    }
+      // Pre-pass worker (index 2) must restart whole-file `prepass-streaming` after `prepass-streaming-sparse` refuses.
+      const prepassMsgs = created[2].received.filter((m) => m.type === 'prepass-streaming-sparse' || m.type === 'prepass-streaming');
+      expect(prepassMsgs.map((m) => m.type)).toEqual(['prepass-streaming-sparse', 'prepass-streaming']);
+      expect(prepassMsgs[1].emitSparseFacts).toBeUndefined();
+
+      // Process workers (indices 0 and 1) must receive canonical shifted stream-start + strict FIFO setup order.
+      for (const w of created.slice(0, 2)) {
+        const types = w.received.map((m) => m.type);
+        const idxIdx = types.indexOf('set-entity-index');
+        const startIdx = types.indexOf('stream-start');
+        const colsIdx = types.indexOf('set-prepass-columns');
+        const endIdx = types.indexOf('stream-end');
+        if (mode === 'file') {
+          const srcIdx = types.indexOf('set-source-buffer');
+          expect(srcIdx).toBeGreaterThanOrEqual(0);
+          expect(idxIdx).toBeGreaterThan(srcIdx);
+        }
+        expect(startIdx).toBeGreaterThan(idxIdx);
+        expect(colsIdx).toBeGreaterThan(startIdx);
+        expect(endIdx).toBeGreaterThan(colsIdx);
+        const startMsg = w.received[startIdx];
+        expect(startMsg.needsShift).toBe(true);
+        expect(startMsg.rtcX).toBe(500000);
+        expect(startMsg.unitScale).toBe(0.001);
+      }
+    };
+
+    await runFallbackCase('file');
+    await runFallbackCase('sab');
   });
 
   it('startHungJobMonitor resolves IFC keyword past file midpoint on both SAB and BlockedSourceTransfer via readJobRangeFromSource', () => {

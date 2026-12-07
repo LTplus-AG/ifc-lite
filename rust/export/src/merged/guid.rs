@@ -5,10 +5,19 @@
 //! schema-derived rooted-entity check, and the read/replace helpers used to
 //! unify or re-stamp a duplicated GlobalId across federated models.
 
-use std::collections::HashSet;
+use std::cell::{OnceCell, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::rc::{Rc, Weak};
 
 use crate::rooted_type::is_rooted_type;
-use ifc_lite_core::{guid, parser::{keyword_starts_with, StepRecord}};
+use ifc_lite_core::{guid, parser::{keyword_starts_with, StepRecord}, IfcType};
+
+use crate::step_index::RecordIndex;
+
+use content_key::content_key;
+use super::plan::{ModelIndex, ModelPlan, PlanCtx};
+use super::units::{units_compatible, ModelUnitMode};
+use super::MergedModel;
 
 /// Deterministic 22-char GlobalId from a seed, byte-identical to
 /// `@ifc-lite/parser`'s `deterministicGlobalId`. See [`ifc_lite_core::guid::deterministic`].
@@ -51,6 +60,217 @@ pub(super) fn can_unify_converted_type(ty: &str, (from, to): (&'static str, &'st
     match plan_for(ty, from, to) {
         Plan::Write { renamed, .. } => can_unify_types(ty, renamed.unwrap_or(ty)),
         Plan::ProductProxy | Plan::Unrepresented => false,
+    }
+}
+
+/// IfcProject and every spatial element (site, building, storey, space, the
+/// IFC4X3 facilities and their parts, spatial zones). Discipline models share
+/// these by GlobalId and often differ in Name or Elevation, so a repeat of one
+/// unifies without a content check (#12648). Schema-derived, like
+/// [`is_rooted_entity_type`]; the TypeScript twin is `isSharedContainerType`.
+pub(super) fn is_shared_container_type(type_upper: &str) -> bool {
+    let ty = IfcType::from_str(type_upper);
+    [IfcType::IfcProject, IfcType::IfcSpatialElement, IfcType::IfcSpatialStructureElement]
+        .into_iter()
+        .any(|parent| ty.is_subtype_of(parent))
+}
+
+/// One model's source, as [`unifies_by_content`] reads it (#12648): its own
+/// source schema and length unit scale (before any conversion or rescale) and
+/// its bytes. Built once per model, for both the drop planner and the emit loop.
+pub(super) struct Origin<'a> {
+    schema: &'static str,
+    scale: f64,
+    content: &'a [u8],
+    /// The live [`ModelIndex`]'s spans, shared rather than indexed again.
+    live: RefCell<Weak<Spans>>,
+    /// Indexed once, only when a key needs a member after the model's index
+    /// is gone: an earlier model's index is dropped once it is written.
+    own: OnceCell<Rc<Spans>>,
+}
+
+/// id → `(start, end)` of the record's text in its model.
+pub(super) type Spans = HashMap<u32, (usize, usize)>;
+
+impl<'a> Origin<'a> {
+    /// One per model, its scale the model's own (`ModelUnitMode::source_scale`).
+    pub(super) fn all(models: &[MergedModel<'a>], modes: &[ModelUnitMode]) -> Vec<Self> {
+        models.iter().zip(modes).map(|(model, mode)| Origin {
+            schema: crate::schema_convert::canon(&crate::schema_detect::detect_schema(model.content)),
+            scale: mode.source_scale,
+            content: model.content,
+            live: RefCell::new(Weak::new()),
+            own: OnceCell::new(),
+        }).collect()
+    }
+
+    /// Read members through `index`, this model's, while it is alive.
+    pub(super) fn share(&self, index: &ModelIndex) {
+        *self.live.borrow_mut() = Rc::downgrade(index.spans());
+    }
+
+    /// The source record of `id` in this model, read lazily: nothing is keyed
+    /// until a repeat reaches the content comparison.
+    pub(super) fn record(&'a self, line: Option<&'a [u8]>) -> SourceRecord<'a> {
+        SourceRecord { origin: self, line: line.unwrap_or_default(), key: OnceCell::new() }
+    }
+
+    fn line(&self, id: u32) -> Option<&'a [u8]> {
+        let live = self.live.borrow().upgrade();
+        let spans = live.unwrap_or_else(|| Rc::clone(self.own.get_or_init(|| Rc::new(RecordIndex::build(self.content, |_, _, _| {}).spans))));
+        spans.get(&id).map(|&(start, end)| &self.content[start..end])
+    }
+}
+
+/// One record's source bytes in its model, its content key computed once,
+/// when first compared.
+pub(super) struct SourceRecord<'a> {
+    origin: &'a Origin<'a>,
+    line: &'a [u8],
+    key: OnceCell<Option<String>>,
+}
+
+impl SourceRecord<'_> {
+    fn key(&self) -> Option<&str> {
+        self.key.get_or_init(|| content_key(self.line, &|id| self.origin.line(id))).as_deref()
+    }
+}
+
+/// What an emitted GlobalId resolves to: the record that wrote it, its unit
+/// scale, and whether a later repeat may unify onto it.
+pub(super) struct GuidRecord<'a> {
+    pub(super) final_id: u32,
+    pub(super) scale: f64,
+    pub(super) can_unify: bool,
+    pub(super) source: SourceRecord<'a>,
+}
+
+/// Whether a later record that repeats the GlobalId `earlier` was written
+/// under, and meets every other condition for unifying onto it, is unified
+/// (#12648). A container always is ([`is_shared_container_type`]). Anything
+/// else is only when its content matches the earlier record's
+/// ([`content_key`]); otherwise the caller keeps it, re-stamped, and
+/// reports it. The emit loop ([`reconcile_global_ids`]) and the drop
+/// planner (`PlannerGuids`) both decide through this, so their verdicts agree.
+/// The TypeScript twin is `unifiesByContent`.
+///
+/// Content is compared only between models with the same source schema and
+/// the same source length unit: across those the same record is written
+/// differently (an IFC2X3 wall has no PredefinedType, a door's OverallHeight
+/// is `2100.` in millimetres and `2.1` in metres), and merging a file with its
+/// own conversion would otherwise duplicate it. Such repeats unify by GlobalId
+/// alone, as before. Known gap: an edit made together with a schema conversion
+/// or a unit change goes undetected.
+pub(super) fn unifies_by_content(type_upper: &str, earlier: &SourceRecord, later: &SourceRecord) -> bool {
+    is_shared_container_type(type_upper)
+        || earlier.origin.schema != later.origin.schema
+        || !units_compatible(earlier.origin.scale, later.origin.scale)
+        || earlier.key().zip(later.key()).is_some_and(|(a, b)| a == b)
+}
+
+/// What a later record repeating a GlobalId unifies onto (#12648).
+pub(super) enum Match<T> {
+    /// The first copy whose content matches.
+    Onto(T),
+    /// A copy it may unify onto exists, but none matches: re-stamped, and reported.
+    Apart,
+    /// None it may unify onto.
+    None,
+}
+
+/// The first of `copies` (the record first written under a GlobalId, then each
+/// copy re-stamped from it, in write order, each already allowed by the
+/// caller's own conditions) whose content `later` matches. The emit loop and
+/// the drop planner decide through this. TypeScript: `matchCopy`.
+pub(super) fn match_copy<'s, T>(copies: impl IntoIterator<Item = (T, &'s SourceRecord<'s>)>, type_upper: &str, later: &SourceRecord) -> Match<T> {
+    let mut apart = false;
+    for (copy, source) in copies {
+        if unifies_by_content(type_upper, source, later) {
+            return Match::Onto(copy);
+        }
+        apart = true;
+    }
+    if apart { Match::Apart } else { Match::None }
+}
+
+/// Plan only unifications. A record that survives is checked for an actual
+/// GlobalId collision after conversion, when its final GUID is known.
+pub(super) fn reconcile_global_ids<'a>(index: &ModelIndex<'a>, compatible: bool, plan: &mut ModelPlan, ctx: &PlanCtx<'a>) {
+    let mut seen_local = HashSet::new();
+    for &id in &index.order {
+        if plan.skip.contains(&id) || !ctx.included.contains(&id) { continue; }
+        let Some(guid) = plan.local_guids.get(&id) else { continue };
+        let first_local = seen_local.insert(guid);
+        if !ctx.guid_to_final.contains_key(guid) { continue; }
+        let ty = index.type_of.get(&id).map(String::as_str).unwrap_or("");
+        if !(compatible && can_unify_converted_type(ty, ctx.schemas)) { continue; }
+        // Onto the first matching copy; one whose content matches none is
+        // re-stamped by the emit loop, and reported (#12648). Every local copy
+        // is compared, so the count matches the TypeScript writer's.
+        let copies = ctx.kept_apart.copies_of(guid, ctx.guid_to_final)
+            .filter(|r| r.can_unify && units_compatible(r.scale, ctx.primary_scale))
+            .map(|r| ((r.final_id, r.source.origin.schema == ctx.origin.schema && units_compatible(r.source.origin.scale, ctx.origin.scale)), &r.source));
+        match match_copy(copies, ty, &ctx.origin.record(index.line_bytes(id))) {
+            Match::Apart => { plan.kept_apart.insert(id); }
+            Match::Onto((final_id, verified)) if first_local => {
+                plan.shared_remap.insert(id, final_id); plan.skip.insert(id);
+                if verified { plan.verified_types.insert(id); }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The later records written with a new GlobalId because their content differs
+/// from the earlier record's (#12648), reported once as a merge warning. The
+/// warning names the lowest GlobalIds rather than the first written, as the
+/// TypeScript twin (`MergedGuids.noteKeptApart` / `warnings`) writes records
+/// in another order. Each such copy is remembered under the GlobalId it
+/// repeats, so a later model carrying the same edit unifies onto it rather
+/// than being re-stamped again.
+#[derive(Default)]
+pub(super) struct KeptApart {
+    /// Final id → repeated GlobalId; single source of truth for warnings and `release_omitted`.
+    by_id: HashMap<u32, String>,
+    copies: HashMap<String, Vec<(u32, String)>>,
+    models: Vec<(u32, String)>,
+}
+
+impl KeptApart {
+    /// The next model, in merge order, starts past `offset`.
+    pub(super) fn begin_model(&mut self, offset: u32, label: &str) {
+        self.models.push((offset, label.to_owned()));
+    }
+
+    /// A record repeating `guid` was kept apart by content and re-stamped as `minted`, written as `final_id`.
+    pub(super) fn note(&mut self, guid: &str, minted: &str, final_id: u32) {
+        self.by_id.insert(final_id, guid.to_owned());
+        self.copies.entry(guid.to_owned()).or_default().push((final_id, minted.to_owned()));
+    }
+
+    /// Drop kept-apart state for records omitted by a later pass (e.g. schema-upgrade pruning).
+    pub(super) fn release_omitted(&mut self, omitted: &HashSet<u32>) {
+        self.by_id.retain(|id, _| !omitted.contains(id));
+        self.copies.retain(|_, list| {
+            list.retain(|(id, _)| !omitted.contains(id));
+            !list.is_empty()
+        });
+    }
+
+    /// The record written under `guid`, then every copy re-stamped from it.
+    pub(super) fn copies_of<'m, 'a>(&'m self, guid: &'m str, records: &'m HashMap<String, GuidRecord<'a>>) -> impl Iterator<Item = &'m GuidRecord<'a>> {
+        let copies = self.copies.get(guid).into_iter().flatten().map(|(_, g)| g.as_str());
+        std::iter::once(guid).chain(copies).filter_map(move |g| records.get(g))
+    }
+
+    /// The kept-apart warning, then [`duplicate_sets`]' two over the written `out` (deriving headline
+    /// count and named GlobalIds from surviving records only). `untyped` holds each occurrence a later
+    /// typing rel lost to an earlier one, with that rel's type and the rel itself.
+    pub(super) fn warnings(&self, out: &str, untyped: &[(u32, u32, u32)]) -> Vec<String> {
+        if self.by_id.is_empty() {
+            return Vec::new();
+        }
+        duplicate_sets::kept_apart_warnings(out, &self.by_id, untyped, &self.models)
     }
 }
 
@@ -163,6 +383,11 @@ impl GuidMinter {
         candidate
     }
 }
+
+#[path = "content_key.rs"]
+pub(super) mod content_key;
+#[path = "duplicate_sets.rs"]
+mod duplicate_sets;
 
 #[cfg(test)]
 #[path = "guid_tests.rs"]

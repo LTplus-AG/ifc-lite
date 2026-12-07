@@ -67,7 +67,7 @@ pub(super) fn collect_dropped_roots(
 
 /// Records that name other records without owning them (1:1 with TS `pointsInto`).
 fn points_into(keyword: &str) -> bool {
-    (keyword.len() >= 6 && keyword[..6].eq_ignore_ascii_case("IFCREL"))
+    keyword.as_bytes().get(..6).is_some_and(|p| p.eq_ignore_ascii_case(b"IFCREL"))
         || matches!(
             keyword.to_ascii_uppercase().as_str(),
             "IFCSTYLEDITEM"

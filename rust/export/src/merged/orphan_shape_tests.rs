@@ -4,7 +4,7 @@
 
 use std::collections::HashSet;
 
-use super::withhold_orphaned_shapes;
+use super::{points_into, withhold_orphaned_shapes};
 
 const WALL_SHAPE: [&str; 3] = [
     "#50=IFCPRODUCTDEFINITIONSHAPE($,$,(#51));",
@@ -35,13 +35,14 @@ fn run(lines: &[String], roots: &[u32]) -> (usize, Vec<String>) {
 
 #[test]
 fn keeps_surviving_member_of_layer_whose_list_has_comments() {
-    for list in ["/* note */(#52,#101)", "(#52,#101)/* note */"] {
+    for (list, kept) in [("/* note */(#52,#101)", "/* note */(#101)"), ("(#52,#101)/* note */", "(#101)/* note */")] {
         let mut lines: Vec<String> = WALL_SHAPE.iter().chain(SLAB_SHAPE.iter()).map(|s| (*s).to_owned()).collect();
         lines.push(slab("#100", "#60="));
         lines.push(layer(list));
         let (removed, remaining) = run(&lines, &[50]);
         assert_eq!(removed, 3, "{list}: {remaining:?}");
-        assert!(remaining.iter().any(|l| l.contains("(#101)") && !l.contains("#52")), "{list}: {remaining:?}");
+        let layer_line = remaining.iter().find(|l| l.starts_with("#95=")).unwrap_or_else(|| panic!("{list}: {remaining:?}"));
+        assert_eq!(layer_line, &layer(kept), "{list}: {remaining:?}");
     }
 }
 
@@ -90,4 +91,19 @@ fn cascades_when_a_pointer_record_is_dropped() {
     let (removed, remaining) = run(&lines, &[50]);
     assert_eq!(removed, 5, "{remaining:?}");
     assert!(remaining.is_empty(), "{remaining:?}");
+}
+
+#[test]
+fn points_into_handles_multibyte_keyword_crossing_byte_six() {
+    // 'é' occupies bytes 5..7, so byte 6 is not a char boundary.
+    assert!(!points_into("ABCDEé"));
+    assert!(!points_into("IFCREé"));
+    assert!(points_into("IFCRELé"));
+    assert!(points_into("IfcRelAggregates"));
+    assert!(!points_into("IFCRE"));
+    let mut lines: Vec<String> = WALL_SHAPE.iter().map(|s| (*s).to_owned()).collect();
+    lines.push("#80=ABCDEé();".to_owned());
+    let (removed, remaining) = run(&lines, &[50]);
+    assert_eq!(removed, 3, "{remaining:?}");
+    assert_eq!(remaining, ["#80=ABCDEé();"]);
 }

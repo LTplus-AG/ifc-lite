@@ -59,10 +59,12 @@ export function interactiveProbeIfcx(count) {
   // fresh context; anything else is a failed sample, not a quietly worse mark.
   // Models present when the clock was armed (st.before) are stale even if their trace falls in the window.
   const stale = [...(s.models?.keys?.() ?? [])].filter((id) => (st.before ?? []).includes(id) || !loads.some((l) => l.loadId === id));
-  if (stale.length) return { error: `IFCX probe needs a fresh page: the store still holds ${stale.length} model(s) from an earlier open` };
+  // An overlay commit (`st.replaces`) keeps the old model until the recomposed one is published: wait, up to then.
+  const replacing = st.replaces && loads.some((l) => end(l, 'finalize.publish') === null);
   // A failed parse or composition marks this load's model `error` (useIfcLoader.ts, IFCX catch): fail now, not at the timeout.
   const failed = mine.find((m) => m?.loadState === 'error');
   if (failed) return { error: `IFCX load failed: ${failed.loadError ?? 'no reason recorded'}` };
+  if (stale.length) return replacing ? null : { error: `IFCX probe needs a fresh page: the store still holds ${stale.length} model(s) from an earlier open` };
   const settled = !s.loading && mine.every((m) => m && (m.loadState === 'complete' || m.loadState === undefined));
   if (published.some((v) => v === null) || !settled) return null;
   const now = performance.now();

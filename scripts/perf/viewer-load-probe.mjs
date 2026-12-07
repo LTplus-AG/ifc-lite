@@ -145,18 +145,21 @@ export async function openViewerPage(context, url, { onFailure } = {}) {
  * - `publishPaint`: the next frame after the store first holds every model's
  *   populated data store; `settle`/`settlePaint`: the store leaving its
  *   loading state with every model complete, and the next frame after it (H7).
+ * With `replaces` (an overlay commit) the pick replaces the open model, so the
+ * clock reads the add input and only judges models that were not there at the arm.
  */
-function armLoadClock(count) {
+function armLoadClock({ count, replaces }) {
   const store = globalThis.__ifc_lite_viewer_store__;
   globalThis.__benchSettle?.unsub?.();
-  const modelsOf = (s) => [...(s.models?.values?.() ?? [])];
+  const before = [...(store.getState().models?.keys?.() ?? [])];
+  const modelsOf = (s) => [...(s.models?.entries?.() ?? [])].filter(([id]) => !replaces || !before.includes(id)).map(([, m]) => m);
   const isSettled = (s) => {
     const models = modelsOf(s);
     return !s.loading && models.length >= count && models.every((m) => m.loadState === 'complete' || m.loadState === undefined);
   };
   const isPublished = (s) => { const models = modelsOf(s); return models.length >= count && models.every((m) => m.ifcDataStore); };
   const frame = (key) => requestAnimationFrame(() => { st[key] = performance.now(); });
-  const st = { at: null, prev: isSettled(store.getState()), unsub: null, change: null, publish: null, publishPaint: null, settlePaint: null, before: [...(store.getState().models?.keys?.() ?? [])] };
+  const st = { at: null, prev: isSettled(store.getState()), unsub: null, change: null, publish: null, publishPaint: null, settlePaint: null, before, replaces };
   st.unsub = store.subscribe((s) => {
     const ok = isSettled(s);
     if (ok && !st.prev) { st.at = performance.now(); st.settlePaint = null; frame('settlePaint'); }
@@ -164,7 +167,7 @@ function armLoadClock(count) {
     st.prev = ok;
     if (st.publish === null && isPublished(s)) { st.publish = performance.now(); frame('publishPaint'); }
   });
-  const input = document.getElementById('file-input-open');
+  const input = document.getElementById(replaces ? 'file-input-add' : 'file-input-open');
   input?.addEventListener('change', () => { st.change ??= performance.now(); }, { capture: true, once: true });
   globalThis.__benchSettle = st;
   return (globalThis.__benchT0 = performance.now());
@@ -266,13 +269,15 @@ export function interactiveProbe(count) {
 /**
  * Open `files` through the viewer's file input and wait until every model is
  * fully interactive. Timings are relative to the input event on the page clock.
+ * `overlayCommit` picks through the add-model input instead: IFCX files added to
+ * an open IFCX model go to `addIfcxOverlays`, which replaces it with the recomposed stack.
  */
-export async function openAndWaitInteractive(page, files, { timeoutMs = 45 * 60 * 1000 } = {}) {
+export async function openAndWaitInteractive(page, files, { timeoutMs = 45 * 60 * 1000, overlayCommit = false } = {}) {
   // IFCX emits neither milestone the IFC rule waits for, so it has its own rule (viewer-load-probe-ifcx.mjs); several
   // IFCX files open as one composed stack (useFileCommands.tsx routeOpenedFiles): one load, one model.
   const ifcx = isIfcxOpen(files), count = ifcx ? 1 : files.length;
-  const t0 = await page.evaluate(armLoadClock, count);
-  await page.locator('#file-input-open').setInputFiles(files);
+  const t0 = await page.evaluate(armLoadClock, { count, replaces: overlayCommit });
+  await page.locator(overlayCommit ? '#file-input-add' : '#file-input-open').setInputFiles(files);
   const handle = await page.waitForFunction(ifcx ? interactiveProbeIfcx : interactiveProbe, count, { timeout: timeoutMs, polling: 100 });
   const value = await handle.jsonValue();
   await page.evaluate(() => globalThis.__benchSettle?.unsub?.());

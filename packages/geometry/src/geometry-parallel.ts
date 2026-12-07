@@ -38,7 +38,7 @@ import { globalInstancingApplies, readBatchSizingOverride, readShardScanFlag, re
 import { forwardKeyPlan, globalKeyPlanningField, globalPlanColumns, globalPlanCountsMatch } from './global-instance-plan.js';
 import { sparsePoolFor } from './geometry-parallel-sparse.js';
 import { byteSourceFromBacking } from './blocked-source.js';
-import { createSparseLocalityQueue, dispatchWorkerShardScans, launchSparsePrepass, runWithMaterializedSab, unpackShardResultMessage } from './geometry-parallel-ooc-dispatch.js';
+import { createSparseLocalityQueue, dispatchWorkerShardScans, launchSparsePrepass, readJobRangeFromSource, runWithMaterializedSab, unpackShardResultMessage } from './geometry-parallel-ooc-dispatch.js';
 import type { SparseLocalityWorkQueue } from './geometry-parallel-ooc-dispatch.js';
 import type { FileShardBlockPiece } from './shard-stitch-index.js';
 import { notifyIfWasmAssetUnavailable, notifyIfWorkerScriptUnavailable } from './wasm-asset-error.js';
@@ -304,7 +304,7 @@ export async function* processParallel(
         const si = msg.shardIndex as number;
         const unpacked = unpackShardResultMessage(msg);
         shardResults[si] = unpacked.columns;
-        if (unpacked.blockPiece) fileBlockPieces[si] = unpacked.blockPiece;
+        fileBlockPieces[si] = unpacked.blockPiece;
         if (trace.enabled) trace.span('geometry.shardScanReceived', () => {}, { worker: workerIndex, shard: si }, shardScanSpan);
         shardResultsRemaining--;
         console.log(`[stream][shard] worker[${workerIndex}] shard ${si} done @ ${elapsed()}ms (${(msg.ids as Uint32Array | undefined)?.length ?? 'no window'} entities, remaining=${shardResultsRemaining})`);
@@ -883,7 +883,7 @@ export async function* processParallel(
       void launchSparsePrepass({
         stitched, filePieces: pieces, fileSize: sourceTotalBytes, sharedBuffer, sparse,
         visibilityFilter, options, prepassWorker, isAborted: () => aborted,
-        onSourceReady: (backing) => { hungReadSource = byteSourceFromBacking(backing); },
+        onSourceReady: (backing) => { hungReadSource = byteSourceFromBacking(backing, 256 * 1024); },
         onIndexReady: () => { entityIndexReceived = true; gateTracker.markEntityIndexReceived(); drainQueuedChunksIfReady(); },
       }).catch((err) => { if (!aborted) { prepassError = err instanceof Error ? err : new Error(String(err)); prepassDone = true; wake(); } });
       return;
@@ -1034,6 +1034,7 @@ export async function* processParallel(
   let aborted = false;
   const onAbort = () => {
     aborted = true;
+    shardScanSettled = true;
     shardResults.length = 0;
     fileBlockPieces.length = 0;
     for (const w of workers) terminateWorkerQuietly(w, 'process worker (abort)');
@@ -1052,7 +1053,7 @@ export async function* processParallel(
     postChunk: (idx, sub, maxBatchJobs) => { sparseWorkQueue?.noteExternalDispatch(idx); postChunk(idx, sub, maxBatchJobs); },
     streamEndSent: () => endSentToWorkers,
     terminate: terminateWorkerQuietly, source: sharedBuffer ? new Uint8Array(sharedBuffer) : new Uint8Array(0),
-    readJobRange: (start, end) => hungReadSource ? hungReadSource.read(start, end) : new Uint8Array(0),
+    readJobRange: (start, end) => readJobRangeFromSource(hungReadSource, start, end),
     skipped: skippedHungElements,
     isLive: () => !aborted && !workerError && !prepassError,
     onLiveness: () => { sparseWorkQueue?.pump(); eventQueue.push({ type: 'progress', phase: 'workers' }); wake(); },
@@ -1516,6 +1517,7 @@ export async function* processParallel(
       options.stallPhaseHandle.getStallPhase = frozenStallPhase(gateTracker.getStallPhase());
     }
     stopHungJobMonitor();
+    hungReadSource = null;
     options?.signal?.removeEventListener('abort', onAbort);
     for (const w of workers) {
       terminateWorkerQuietly(w, 'process worker');

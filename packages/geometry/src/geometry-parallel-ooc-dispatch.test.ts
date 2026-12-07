@@ -3,12 +3,14 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { byteSourceFromBacking, type BlockedSourceTransfer } from './blocked-source.js';
 import { CoordinateHandler } from './coordinate-handler.js';
 import { processParallel } from './geometry-parallel.js';
 import {
   createSparseLocalityQueue,
   dispatchWorkerShardScans,
   launchSparsePrepass,
+  readJobRangeFromSource,
   runWithMaterializedSab,
   unpackShardResultMessage,
 } from './geometry-parallel-ooc-dispatch.js';
@@ -350,38 +352,70 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
     }
   });
 
-  it('startHungJobMonitor resolves IFC keyword via readJobRange when pool.source is empty (file-backed OOC)', () => {
+  it('startHungJobMonitor resolves IFC keyword past file midpoint on both SAB and BlockedSourceTransfer via readJobRangeFromSource', () => {
     vi.useFakeTimers();
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const recordBytes = new TextEncoder().encode('#55=IfcWall(1,2,3);');
-    const ledger = new WorkerJobLedger(1, 0, true);
-    const seq = ledger.recordDispatch(0, Uint32Array.of(55, 1000, 1000 + recordBytes.length));
-    ledger.onCallStart(0, seq, 0, 1, 0);
-    const skipped = new SkippedHungElementsCollector();
-    const workers = [{ postMessage: vi.fn(), terminate: vi.fn() } as unknown as Worker];
+    // Place the record well past totalSize / 2 so passing `end` as `length` would throw RangeError on SAB
+    // or over-read past EOF on BlockedSourceTransfer.
+    const totalSize = 2048;
+    const offset = 1600;
+    const raw = new Uint8Array(totalSize);
+    raw.set(recordBytes, offset);
 
-    const stop = startHungJobMonitor({
-      workers,
-      ledger,
-      makeWorker: () => ({ postMessage: vi.fn(), terminate: vi.fn() } as unknown as Worker),
-      installHandlers: () => {},
-      replaySetup: () => {},
-      postChunk: () => {},
-      streamEndSent: () => false,
-      terminate: () => {},
-      source: new Uint8Array(0),
-      readJobRange: (start, end) => recordBytes.subarray(start - 1000, end - 1000),
-      skipped,
-      isLive: () => true,
-      onLiveness: () => {},
-      onFailed: () => {},
-    }, 100);
+    const sab = new SharedArrayBuffer(totalSize);
+    new Uint8Array(sab).set(raw);
 
-    try {
-      vi.advanceTimersByTime(600);
-    } finally {
-      stop();
+    const blockSab = new SharedArrayBuffer(totalSize);
+    new Uint8Array(blockSab).set(raw);
+    const idxSab = new SharedArrayBuffer(8);
+    new Uint32Array(idxSab).set([0, totalSize]);
+    const maskSab = new SharedArrayBuffer(1);
+    new Uint8Array(maskSab).set([1]);
+    const blocked: BlockedSourceTransfer = {
+      kind: 'blocked',
+      blocks: new Uint8Array(blockSab),
+      index: new Uint32Array(idxSab),
+      storedMask: new Uint8Array(maskSab),
+      blockSize: 65536,
+      totalLength: totalSize,
+      contentKey: 'test-hung',
+    };
+
+    for (const backing of [sab, blocked]) {
+      const byteSource = byteSourceFromBacking(backing, 256 * 1024);
+      const ledger = new WorkerJobLedger(1, 0, true);
+      const seq = ledger.recordDispatch(0, Uint32Array.of(55, offset, offset + recordBytes.length));
+      ledger.onCallStart(0, seq, 0, 1, 0);
+      const skipped = new SkippedHungElementsCollector();
+      const workers = [{ postMessage: vi.fn(), terminate: vi.fn() } as unknown as Worker];
+
+      const stop = startHungJobMonitor({
+        workers,
+        ledger,
+        makeWorker: () => ({ postMessage: vi.fn(), terminate: vi.fn() } as unknown as Worker),
+        installHandlers: () => {},
+        replaySetup: () => {},
+        postChunk: () => {},
+        streamEndSent: () => false,
+        terminate: () => {},
+        source: new Uint8Array(0),
+        readJobRange: (start, end) => readJobRangeFromSource(byteSource, start, end),
+        skipped,
+        isLive: () => true,
+        onLiveness: () => {},
+        onFailed: (err) => { throw err; },
+      }, 100);
+
+      try {
+        vi.advanceTimersByTime(600);
+      } finally {
+        stop();
+      }
+      expect(skipped.report()).toEqual({ expressIds: [55], byType: [{ ifcType: 'IFCWALL', count: 1 }] });
     }
-    expect(skipped.report()).toEqual({ expressIds: [55], byType: [{ ifcType: 'IFCWALL', count: 1 }] });
+    // Out-of-bounds / negative ranges degrade cleanly to empty bytes.
+    expect(readJobRangeFromSource(byteSourceFromBacking(sab), -1, 10).byteLength).toBe(0);
+    expect(readJobRangeFromSource(byteSourceFromBacking(sab), totalSize + 10, totalSize + 20).byteLength).toBe(0);
   });
 });

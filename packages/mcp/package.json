@@ -79,7 +79,7 @@
     "@ifc-lite/viewer-core": "workspace:^",
     "@ifc-lite/wasm": "workspace:^",
     "@modelcontextprotocol/server": "^2.4.0",
-    "cross-spawn": "^7.0.6",
+    "cross-spawn": "^8.0.0",
     "ws": "^8.23.0",
     "yjs": "^13.6.33"
   },

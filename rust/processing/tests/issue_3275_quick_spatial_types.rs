@@ -20,10 +20,7 @@
 //!     for **every** type in `ifc_lite_core::IFC_TYPES` from the generated
 //!     inheritance table and compares name by name. It is deliberately NOT a
 //!     comparison against the TypeScript list: two hand lists agreeing with
-//!     each other is exactly what hid this defect for three releases. The
-//!     TypeScript half (`packages/data/src/spatial-types.test.ts`) is anchored
-//!     to its own generated schema table the same way, so neither side can
-//!     drift without its own gate reddening.
+//!     each other is exactly what hid this defect for three releases.
 
 use ifc_lite_core::{IfcType, IFC_TYPES};
 use ifc_lite_processing::{is_quick_spatial_type_ci, QuickMetadataSpatialNode};

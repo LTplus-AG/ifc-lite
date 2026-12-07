@@ -57,6 +57,45 @@ it('computes statistics from a real IFC wall model', async () => {
   });
 });
 
+it('reports converted SI totals and source units in model_stats (#12374)', async () => {
+  const imperialPath = join(root, 'imperial.ifc');
+  await writeFile(imperialPath, `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
+FILE_NAME('imp.ifc','2026-12-06T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPERSON($,$,'',$,$,$,$,$);
+#2=IFCORGANIZATION($,'',$,$,$);
+#3=IFCPERSONANDORGANIZATION(#1,#2,$);
+#4=IFCAPPLICATION(#2,'1','t','t');
+#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,0);
+#7=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#10=IFCDIMENSIONALEXPONENTS(2,0,0,0,0,0,0);
+#11=IFCMEASUREWITHUNIT(IFCAREAMEASURE(0.09290304),#12);
+#12=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);
+#13=IFCCONVERSIONBASEDUNIT(#10,.AREAUNIT.,'square foot',#11);
+#21=IFCUNITASSIGNMENT((#7,#13));
+#22=IFCPROJECT('0000000000000000000001',#5,'P',$,$,$,$,$,#21);
+#40=IFCWALL('0000000000000000000010',#5,'W1',$,$,$,$,$,.NOTDEFINED.);
+#41=IFCRELDEFINESBYPROPERTIES('0000000000000000000011',#5,$,$,(#40),#42);
+#42=IFCELEMENTQUANTITY('0000000000000000000012',#5,'Qto_WallBaseQuantities',$,$,(#43));
+#43=IFCQUANTITYAREA('GrossSideArea',$,$,100.,$);
+ENDSEC;
+END-ISO-10303-21;
+`);
+  ctx.registry.add(await loadIfcModel(imperialPath));
+  const result = await run('model_stats', {});
+  expect(result.structuredContent).toMatchObject({
+    quantities: { totalWallArea: 9.29, sourceUnits: { totalWallArea: ['square foot'] } },
+  });
+  expect(result.content[0]).toMatchObject({
+    type: 'text',
+    text: expect.stringContaining('converted to SI from square foot'),
+  });
+});
+
 it.skipIf(!existsSync(wasmPath))('runs the Rust geometry diagnostics on the wall model', async () => {
   ctx.registry.add(await loadIfcModel(wallPath));
   const result = await run('model_diagnose_geometry', { type: 'IfcWall' });

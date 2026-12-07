@@ -23,6 +23,7 @@
 //! (kept as its own project, never mis-scaled) and [`MergedStats::unit_rescale_required`]
 //! is set so the caller can gate that case to the JS path.
 
+mod application;
 mod empty;
 mod entry_points;
 pub use entry_points::try_export_merged;
@@ -222,6 +223,7 @@ pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (St
     let mut guid_to_final: HashMap<String, GuidRecord> = HashMap::new();
     let mut emitted_guids: HashSet<String> = HashSet::new();
     let mut minter = GuidMinter::new();
+    let mut applications = application::WrittenApplications::new(); // UR1/UR2: one per identifier, name, version
     let mut offset: u32 = 0;
     let mut slot_fill = Ifc2x3SlotFill::new(None);
     let mut checks = ConversionChecks::new(crate::schema_material_referent::MaterialReferents::for_target(crate::schema_convert::canon(&schema)));
@@ -250,12 +252,8 @@ pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (St
         // id-space break above still reports only the models actually merged.
         let mode = &modes[i];
         let (compatible, effective_scale) = (mode.compatible, mode.scale);
-        if mode.federated {
-            stats.federated_model_count += 1;
-        }
-        if mode.rescale_required {
-            stats.unit_rescale_required = true;
-        }
+        stats.federated_model_count += usize::from(mode.federated);
+        stats.unit_rescale_required |= mode.rescale_required;
 
         // Empty spatial containers this model must not write (#3643). The plan
         // covers only the models that will actually be emitted, so a model past
@@ -265,7 +263,7 @@ pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (St
 
         let salt = model_salt(model, i);
         let source_schema = detect_schema(model.content);
-        let plan = build_plan(&index, is_first, compatible, PlanCtx {
+        let mut plan = build_plan(&index, is_first, compatible, PlanCtx {
             canonical_project,
             first_infra: &first_infra,
             spatial_lookup: &spatial_lookup,
@@ -276,6 +274,7 @@ pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (St
             guid_to_final: &guid_to_final,
             schemas: (crate::schema_convert::canon(&source_schema), crate::schema_convert::canon(&schema)),
         });
+        application::unify_applications(&index, &included, offset, &mut plan, &mut applications);
 
         // IFC2X3 `$` OwnerHistory: this model's first written one, else an earlier model's (#4686).
         if crate::schema_convert::targets_ifc2x3(&schema) {

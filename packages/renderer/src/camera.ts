@@ -282,6 +282,16 @@ export class Camera {
   }
 
   /**
+   * Time timed tweens (`animateTo*`) by `now` rather than the wall clock, so a
+   * caller can sample a camera path offline by setting the time and calling
+   * `update()` (#12438). Replacing it during a tween keeps the tween's elapsed
+   * time.
+   */
+  setAnimationClock(now: () => number): void {
+    this.animator.setClock(now);
+  }
+
+  /**
    * Whether a timed pose tween (preset view, frame, home) has started and its
    * final pose has not yet been applied by `update()`. Independent of whether
    * any frame has run since, so it is safe for a host to wait on.

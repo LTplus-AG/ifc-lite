@@ -694,6 +694,7 @@ export function createDrawingExport({
       : undefined;
     const markups = markupsDxf({ areas: polygonArea2DResults, texts: textAnnotations2D, clouds: cloudAnnotations2D }, drawing, svgExportScale(displayOptions.scale), coordinateTransform);
     const dxf = exportToDXF(drawing, {
+      plotPenColors: true,
       showHiddenLines: displayOptions.showHiddenLines,
       coordinateTransform,
       metadataComment,

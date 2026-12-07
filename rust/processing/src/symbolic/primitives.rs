@@ -81,7 +81,8 @@ pub struct SymbolicPolyline {
     /// spelled `null` on the JSON wire (see [`nan_as_null`]).
     #[serde(with = "nan_as_null")]
     pub world_y: f32,
-    /// Representation identifier (`Plan`, `Annotation`, `FootPrint`, `Axis`).
+    /// Representation identifier (`Plan`, `Annotation`, `FootPrint`, `Axis`, or
+    /// the identifier of a 2D-context / Annotation2D symbol such as `Body`).
     pub representation: String,
 }
 

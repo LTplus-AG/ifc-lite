@@ -250,6 +250,7 @@ import { exportToDXF } from '@ifc-lite/drawing-2d';
 
 const dxf = exportToDXF(drawing, {
   showHiddenLines: true,
+  plotPenColors: true, // use CTB pen colours for plotting
   showHatching: true, // cut polygons become closed POLYLINE boundaries
   // Optional: applied to every emitted point, e.g. drawing -> world/CRS.
   coordinateTransform: (p) => ({ x: p.x + 2600000, y: 2007 - p.y }),
@@ -262,10 +263,32 @@ const dxf = exportToDXF(drawing, {
 ```
 
 Lines land on per-category layers (`IFC-CUT`, `IFC-PROJECTION`,
-`IFC-HIDDEN`, …), hidden lines use a `DASHED` linetype, and colours are
-resolved to the nearest AutoCAD Color Index. Layer names follow the strict
+`IFC-HIDDEN`, …) and hidden lines use a `DASHED` linetype. Layer names follow the strict
 R12 symbol rules (31 chars, `A-Z a-z 0-9 $ - _`); names that collide after
 sanitizing get a numeric suffix instead of merging.
+
+R12 has no lineweights (group 370 starts with R2000). The viewer's DXF
+export uses one AutoCAD Color Index per ISO 128 pen. With `exportToDXF`, the
+default is the drawing's appearance colours. Set `plotPenColors: true` to use
+the viewer's pen colours. Load a colour-dependent plot style table (CTB)
+that maps each colour to its weight and plots it in black.
+
+| ACI | Colour | Weight |
+|---|---|---|
+| 8 | grey | 0.13 mm |
+| 1 | red | 0.18 mm |
+| 7 | black/white | 0.25 mm |
+| 3 | green | 0.35 mm |
+| 4 | cyan | 0.50 mm |
+| 6 | magenta | 0.70 mm |
+| 5 | blue | 1.00 mm |
+
+Lines use the weight for their category and IFC type. Cut polygon boundaries
+use the material's hatch weight. A weight between classes takes the nearest
+pen, with ties going to the thinner one. A CAD reader shows the pen colours.
+Extra `polylineLayers`, `textLayers` and underlays retain their supplied
+colours. The CTB also applies to any of their colours that share a pen index.
+Black maps to the 0.25 mm pen in this table.
 
 A polyline layer can give each polyline its own colour (`colors`, by index)
 and draw `dashed`; a `textLayers` entry (`DXFText`) takes an optional

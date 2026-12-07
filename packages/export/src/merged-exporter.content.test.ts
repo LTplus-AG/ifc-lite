@@ -1524,5 +1524,10 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
       expect(linesOf(content, 'IFCWORKSCHEDULE'), date).toHaveLength(schedules);
       expect(keptApart(warnings).some(w => w.includes(ws)), date).toBe(schedules === 2);
     }
+    // Downgrading, the IFC4 date becomes a new date record the key cannot compare, so an edit stays apart.
+    const edited = await model('b', workControl('b', false, `#10=IFCWORKSCHEDULE('${ws}',$,'S',$,$,'id','2025-01-01T00:00:00',$,$,$,$,$,$,.ACTUAL.);`));
+    const down = await merge([legacy, edited], { schema: 'IFC2X3' });
+    expect(linesOf(down.content, 'IFCWORKSCHEDULE')).toHaveLength(2);
+    expect(keptApart(down.warnings).some(w => w.includes(ws))).toBe(true);
   });
 });

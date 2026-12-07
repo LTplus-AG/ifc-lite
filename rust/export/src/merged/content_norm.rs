@@ -152,7 +152,8 @@ pub(super) fn normalize_record<'a>(bytes: &'a [u8], src: &KeySource<'a, '_>) -> 
             Err(e) if e.reason.is_none() => {}
             Err(_) => return None,
         }
-        if checks.forms.defers_temporal_values() {
+        // A downgrade writes new date records the key would read as bare refs, so its dates stay unfinished and keep copies apart.
+        if source_schema == "IFC2X3" && checks.forms.defers_temporal_values() {
             text = finish_temporal_values(text, local_id, &mut checks, src)?;
         }
     }
@@ -165,6 +166,7 @@ pub(super) fn normalize_record<'a>(bytes: &'a [u8], src: &KeySource<'a, '_>) -> 
 /// dates read from the date records the model holds, so equal values key alike.
 fn finish_temporal_values(text: String, id: u32, checks: &mut ConversionChecks, src: &KeySource<'_, '_>) -> Option<String> {
     checks.forms.durations.finish_model(src.time_scale);
+    let len = text.len();
     let mut section = text + "\n";
     let mut queue = Vec::new();
     crate::step_text::refs_in_line(section.as_bytes(), &mut queue);
@@ -179,7 +181,8 @@ fn finish_temporal_values(text: String, id: u32, checks: &mut ConversionChecks, 
         }
     }
     let Some((finished, _)) = checks.forms.finish_temporal_values(&section, &mut 0, &mut |_| {}) else {
-        return Some(section.lines().next()?.to_owned());
+        section.truncate(len);
+        return Some(section);
     };
     let mut scanner = crate::step_text::data_scanner(&finished);
     std::iter::from_fn(|| scanner.next_entity()).find(|e| e.0 == id).map(|(_, _, start, end)| finished[start..end].to_owned())

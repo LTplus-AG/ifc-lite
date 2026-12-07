@@ -148,7 +148,8 @@ export function normalizeRecordForContentKey(origin: ModelOrigin, span: RecordSp
         Number.MAX_SAFE_INTEGER,
       );
       if (converted === null) return null;
-      text = finishTemporalValues(converted, enums, origin);
+      // A downgrade writes new date records the key would read as bare refs, so its dates stay unfinished and keep copies apart.
+      text = sourceSchema === 'IFC2X3' ? finishTemporalValues(converted, enums, origin) : converted;
     } catch {
       // swallow-ok: unconvertible record cannot be verified for content unification and stays separate
       return null;

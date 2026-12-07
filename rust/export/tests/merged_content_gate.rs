@@ -1624,4 +1624,9 @@ fn an_unedited_ifc2x3_work_schedule_date_unifies_with_its_ifc4_copy_12720() {
         assert_eq!(lines_of(&out, "IFCWORKSCHEDULE").len(), schedules, "{date}: {out}");
         assert_eq!(warnings.iter().any(|w| w.contains(&ws)), schedules == 2, "{date}: {warnings:?}");
     }
+    // Downgrading, the IFC4 date becomes a new date record the key cannot compare, so an edit stays apart.
+    let files = vec![("a".into(), file("IFC2X3", &legacy)), ("b".into(), file("IFC4", &modern("2025-01-01T00:00:00")))];
+    let (out, warnings) = merge(&files, &MergedOptions { schema: Some("IFC2X3".into()), ..Default::default() });
+    assert_eq!(lines_of(&out, "IFCWORKSCHEDULE").len(), 2, "{out}");
+    assert!(warnings.iter().any(|w| w.contains(&ws)), "{warnings:?}");
 }

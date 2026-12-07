@@ -129,6 +129,11 @@ export class LazyByTypeMap extends Map<string, number[]> {
     return this.columns;
   }
 
+  /** Column `typeStrings` indices for `key` while it is still cold (unmaterialized), else `undefined`. */
+  getColdTypeIndices(key: string): readonly number[] | undefined {
+    return this.unmaterialized.has(key) ? this.groups.get(key) : undefined;
+  }
+
   /** Ordered keys without triggering materialization. */
   getOrderedKeys(): string[] {
     return [...this.keyOrder];

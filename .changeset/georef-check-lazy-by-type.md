@@ -1,5 +1,6 @@
 ---
+"@ifc-lite/parser": minor
 "@ifc-lite/georef-check": patch
 ---
 
-Use non-materializing `LazyByTypeMap.forEachId` / `sampleIds` and `CompactEntityIndex.getByteRange` when reading authored coordinates for georeference checks.
+Export tree-shakeable `forEachTypeId` and `sampleTypeIds` helpers from `@ifc-lite/parser`, and use them with `CompactEntityIndex.getByteRange` when reading authored coordinates for georeference checks without materializing multi-million-entry buckets.

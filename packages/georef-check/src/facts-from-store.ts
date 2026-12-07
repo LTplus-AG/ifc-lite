@@ -14,6 +14,9 @@
 import {
   EntityExtractor,
   extractGeoreferenceCandidatesOnDemand,
+  forEachTypeId,
+  LazyByTypeMap,
+  sampleTypeIds,
   type GeoreferenceInfo,
   type IfcDataStore,
   type MapConversion,
@@ -94,19 +97,9 @@ export function firstReferenceIn(bytes: Uint8Array): number | undefined {
 interface ByteRangeIndexLike {
   getByteRange(id: number): { byteOffset: number; byteLength: number } | undefined;
 }
-interface LazyByTypeLike {
-  forEachId(type: string, fn: (id: number) => void): void;
-  getCount(type: string): number;
-  sampleIds(type: string, max: number, exclude?: ReadonlyMap<number, unknown>): number[];
-}
 
 function hasGetByteRange(index: unknown): index is ByteRangeIndexLike {
   return typeof index === 'object' && index !== null && typeof (index as Partial<ByteRangeIndexLike>).getByteRange === 'function';
-}
-function hasLazyByType(map: unknown): map is LazyByTypeLike {
-  if (typeof map !== 'object' || map === null) return false;
-  const m = map as Partial<LazyByTypeLike>;
-  return typeof m.forEachId === 'function' && typeof m.getCount === 'function' && typeof m.sampleIds === 'function';
 }
 
 /** A cached {@link EntityReader} over the store's STEP source. */
@@ -126,7 +119,7 @@ export function storeEntityReader(store: IfcDataStore): EntityReader | null {
     ?? (deferredCompact ? deferredCompact.getByteRange(id) : store.deferredEntityIndex?.get(id));
   // @raw-entity-enumeration-ok reads the authored STEP records the georeference lives in, not the live (edited) table
   const byType = index.byType;
-  const lazyByType = hasLazyByType(byType) ? byType : null;
+  const lazyByType = byType instanceof LazyByTypeMap ? byType : null;
   return {
     get(id) {
       let entity = cache.get(id);
@@ -139,9 +132,9 @@ export function storeEntityReader(store: IfcDataStore): EntityReader | null {
     },
     idsOfType: (type) => byType.get(type) ?? [],
     ...(lazyByType ? {
-      forEachIdOfType: (type: string, fn: (id: number) => void) => lazyByType.forEachId(type, fn),
+      forEachIdOfType: (type: string, fn: (id: number) => void) => forEachTypeId(lazyByType, type, fn),
       countOfType: (type: string) => lazyByType.getCount(type),
-      sampleIdsOfType: (type: string, max: number, exclude?: ReadonlyMap<number, unknown>) => lazyByType.sampleIds(type, max, exclude),
+      sampleIdsOfType: (type: string, max: number, exclude?: ReadonlyMap<number, unknown>) => sampleTypeIds(lazyByType, type, max, exclude),
     } : {}),
     firstReference(id) {
       const range = rangeOf(id);

@@ -44,9 +44,11 @@ function unitRatio(modelScale: number, primaryScale: number): number {
  * Build the per-model {@link ModelOrigin} map for one merged export.
  *
  * Non-identity unit scaling factors are computed ONLY when `rescaleUnits` is
- * true (`unitReconciliation === 'normalize'`), matching emission: under
- * `assume-shared`, emission leaves raw numeric values unscaled, so content
- * keys must compare raw values unscaled too.
+ * true (`unitReconciliation === 'normalize'`) AND the model's length scale
+ * differs from `primary.length`, matching `MergedExporter.resolveModelMode`:
+ * on the equal-length fast path (or under `assume-shared` / `auto`), emission
+ * leaves length, area, and volume raw values unscaled, so content keys must
+ * compare raw values unscaled too.
  */
 export function buildModelOrigins<M extends { id: string; dataStore: IfcDataStore }>(
   models: readonly M[],
@@ -60,7 +62,7 @@ export function buildModelOrigins<M extends { id: string; dataStore: IfcDataStor
   models.forEach((model, index) => {
     if (!model.dataStore.source) return;
     const length = resolveLength(model);
-    const factors: ContentUnitFactors = index === 0 || !rescaleUnits ? IDENTITY_UNIT_FACTORS : {
+    const factors: ContentUnitFactors = index === 0 || !rescaleUnits || unitScalesEqual(length, primary.length) ? IDENTITY_UNIT_FACTORS : {
       length: unitRatio(length, primary.length),
       area: unitRatio(resolveDerived(model.dataStore, 'AREAUNIT', length, 2), primary.area),
       volume: unitRatio(resolveDerived(model.dataStore, 'VOLUMEUNIT', length, 3), primary.volume),

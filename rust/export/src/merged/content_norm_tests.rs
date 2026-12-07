@@ -17,6 +17,26 @@ const MILLI_HEADER: &[u8] = b"ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nEN
 #3=IFCPROJECT('0000000000000000000001',$,'P',$,$,$,$,$,#2);\n\
 ENDSEC;\nEND-ISO-10303-21;\n";
 
+const METRE_SQMM_HEADER: &[u8] = b"ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+#1=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n\
+#2=IFCSIUNIT(*,.AREAUNIT.,.MILLI.,.SQUARE_METRE.);\n\
+#3=IFCSIUNIT(*,.VOLUMEUNIT.,.MILLI.,.CUBIC_METRE.);\n\
+#4=IFCUNITASSIGNMENT((#1,#2,#3));\n\
+#5=IFCPROJECT('0000000000000000000001',$,'P',$,$,$,$,$,#4);\n\
+ENDSEC;\nEND-ISO-10303-21;\n";
+
+#[test]
+fn equal_length_models_keep_identity_factors_even_with_different_area_volume_units() {
+    let models = [
+        MergedModel::new(METRE_HEADER),
+        MergedModel::new(METRE_SQMM_HEADER),
+    ];
+    let norm_modes = resolve_model_modes(&models, UnitReconciliation::Normalize, 1.0);
+    let norm_factors = factors_for_models(&models, &norm_modes, true);
+    assert!(norm_factors[0].is_identity());
+    assert!(norm_factors[1].is_identity(), "equal-length fast path must keep area/volume factors at 1");
+}
+
 #[test]
 fn assume_shared_keeps_identity_factors_while_normalize_computes_ratio() {
     let models = [

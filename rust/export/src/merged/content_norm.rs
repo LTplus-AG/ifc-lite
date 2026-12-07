@@ -72,15 +72,21 @@ pub(super) fn model_unit_scales(content: &[u8], length: f64) -> (f64, f64, f64) 
 
 /// Per-model unit factors into the primary model's units. Non-identity factors
 /// are computed only when `rescale_units` (`UnitReconciliation::Normalize`) is
-/// active, matching emission.
+/// active AND the model's length scale differs from the primary model's,
+/// matching the equal-length fast path in emission (`resolve_model_modes` /
+/// `MergedExporter.resolveModelMode`).
 pub(super) fn factors_for_models(models: &[MergedModel<'_>], modes: &[ModelUnitMode], rescale_units: bool) -> Vec<UnitFactors> {
-    if !rescale_units {
+    if !rescale_units || !modes.iter().any(|m| m.rescale_required) {
         return vec![UnitFactors::IDENTITY; models.len().min(modes.len())];
     }
     let primary = models.first().zip(modes.first())
         .map_or((1.0, 1.0, 1.0), |(m, mode)| model_unit_scales(m.content, mode.source_scale));
     models.iter().zip(modes).enumerate().map(|(i, (model, mode))| {
-        if i == 0 { UnitFactors::IDENTITY } else { UnitFactors::between(model_unit_scales(model.content, mode.source_scale), primary) }
+        if i == 0 || !mode.rescale_required || units_compatible(mode.source_scale, primary.0) {
+            UnitFactors::IDENTITY
+        } else {
+            UnitFactors::between(model_unit_scales(model.content, mode.source_scale), primary)
+        }
     }).collect()
 }
 

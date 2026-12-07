@@ -1533,3 +1533,43 @@ fn retracts_kept_apart_headline_counts_and_guids_when_omitted_by_upgrade_pruning
         assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
     }
 }
+
+#[test]
+fn equal_length_models_keep_area_and_volume_unscaled_under_normalize_12720() {
+    let qset_guid = guid("qsetarea");
+    let metre_model = |tag: &str, area_prefix: &str, vol_prefix: &str, area_val: &str, vol_val: &str| {
+        let mut lines = vec![
+            "#100=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);".into(),
+            format!("#101=IFCSIUNIT(*,.AREAUNIT.,{area_prefix},.SQUARE_METRE.);"),
+            format!("#102=IFCSIUNIT(*,.VOLUMEUNIT.,{vol_prefix},.CUBIC_METRE.);"),
+            "#103=IFCUNITASSIGNMENT((#100,#101,#102));".into(),
+            format!("#1=IFCPROJECT('{}',$,'P',$,$,$,$,$,#103);", guid("proj")),
+        ];
+        lines.extend(building(tag, &Building::default()).into_iter().skip(1));
+        lines.extend([
+            format!("#20=IFCQUANTITYAREA('NetArea',$,$,{area_val},$);"),
+            format!("#21=IFCQUANTITYVOLUME('NetVolume',$,$,{vol_val},$);"),
+            format!("#30=IFCELEMENTQUANTITY('{qset_guid}',$,'Qto_WallBaseQuantities',$,$,(#20,#21));"),
+            format!("#31=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#6),#30);", guid(&format!("rdq{tag}"))),
+        ]);
+        lines
+    };
+
+    let opts = MergedOptions { unit_reconciliation: UnitReconciliation::Normalize, ..ifc4() };
+    let a = metre_model("a", "$", "$", "1.", "1.");
+    let same_raw = metre_model("b", ".MILLI.", ".MILLI.", "1.", "1.");
+    let (out_same, w_same) = merge(&pair(a.clone(), same_raw), &opts);
+    assert_eq!(lines_of(&out_same, "IFCELEMENTQUANTITY").len(), 1, "identical raw 1. should unify on equal-length fast path: {out_same}");
+    assert!(out_same.contains(&format!("IFCELEMENTQUANTITY('{qset_guid}'")), "{out_same}");
+    assert!(w_same.is_empty(), "expected no false edit warning: {w_same:?}");
+
+    let edited_area = metre_model("c", ".MILLI.", ".MILLI.", "2.", "1.");
+    let (out_area, w_area) = merge(&pair(a.clone(), edited_area), &opts);
+    assert_eq!(lines_of(&out_area, "IFCELEMENTQUANTITY").len(), 2, "{out_area}");
+    assert!(w_area.iter().any(|w| w.contains(&qset_guid)), "{w_area:?}");
+
+    let edited_vol = metre_model("d", ".MILLI.", ".MILLI.", "1.", "2.");
+    let (out_vol, w_vol) = merge(&pair(a, edited_vol), &opts);
+    assert_eq!(lines_of(&out_vol, "IFCELEMENTQUANTITY").len(), 2, "{out_vol}");
+    assert!(w_vol.iter().any(|w| w.contains(&qset_guid)), "{w_vol:?}");
+}

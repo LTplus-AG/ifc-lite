@@ -1393,4 +1393,40 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
       expect(dangling(content)).toEqual([]);
     }
   });
+
+  it('keeps equal-length models unscaled under normalize when declared area/volume units differ (#12720)', async () => {
+    const qsetGuid = guid('qsetarea');
+    const metreModel = (tag: string, areaPrefix: string, volPrefix: string, areaVal: string, volVal: string) => [
+      '#100=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      `#101=IFCSIUNIT(*,.AREAUNIT.,${areaPrefix},.SQUARE_METRE.);`,
+      `#102=IFCSIUNIT(*,.VOLUMEUNIT.,${volPrefix},.CUBIC_METRE.);`,
+      '#103=IFCUNITASSIGNMENT((#100,#101,#102));',
+      `#1=IFCPROJECT('${guid('proj')}',$,'P',$,$,$,$,$,#103);`,
+      ...building(tag).slice(1),
+      `#20=IFCQUANTITYAREA('NetArea',$,$,${areaVal},$);`,
+      `#21=IFCQUANTITYVOLUME('NetVolume',$,$,${volVal},$);`,
+      `#30=IFCELEMENTQUANTITY('${qsetGuid}',$,'Qto_WallBaseQuantities',$,$,(#20,#21));`,
+      `#31=IFCRELDEFINESBYPROPERTIES('${guid(`rdq${tag}`)}',$,$,$,(#6),#30);`,
+    ];
+
+    const a = await model('m_sq_m', metreModel('a', '$', '$', '1.', '1.'));
+    const sameRaw = await model('m_sq_mm_same', metreModel('b', '.MILLI.', '.MILLI.', '1.', '1.'));
+    const resSame = await merge([a, sameRaw], { unitReconciliation: 'normalize' });
+    // resolveModelMode takes the equal-length fast path (areaFactor=1, volumeFactor=1),
+    // so identical raw 1. quantities unify with no false edit warning.
+    expect(linesOf(resSame.content, 'IFCELEMENTQUANTITY')).toHaveLength(1);
+    expect(resSame.content).toContain(`IFCELEMENTQUANTITY('${qsetGuid}'`);
+    expect(keptApart(resSame.warnings)).toEqual([]);
+
+    // Distinct raw area (1. vs 2.) or volume (1. vs 2.) still splits and reports.
+    const editedArea = await model('m_sq_mm_area', metreModel('c', '.MILLI.', '.MILLI.', '2.', '1.'));
+    const resArea = await merge([a, editedArea], { unitReconciliation: 'normalize' });
+    expect(linesOf(resArea.content, 'IFCELEMENTQUANTITY')).toHaveLength(2);
+    expect(keptApart(resArea.warnings).some(w => w.includes(qsetGuid))).toBe(true);
+
+    const editedVol = await model('m_sq_mm_vol', metreModel('d', '.MILLI.', '.MILLI.', '1.', '2.'));
+    const resVol = await merge([a, editedVol], { unitReconciliation: 'normalize' });
+    expect(linesOf(resVol.content, 'IFCELEMENTQUANTITY')).toHaveLength(2);
+    expect(keptApart(resVol.warnings).some(w => w.includes(qsetGuid))).toBe(true);
+  });
 });

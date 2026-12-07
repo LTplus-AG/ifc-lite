@@ -4,7 +4,7 @@
 
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import type { ConnectionTestResult } from '@ifc-lite/plugin-api';
-import { ensureBuiltInSourceProviders, useSourceHost, useSourceHostVersion } from '@/services/sources/source-host-context';
+import { ensureBuiltInSourceProviders, ensureBuiltInSourceProvidersInBackground, useSourceHost, useSourceHostVersion } from '@/services/sources/source-host-context';
 import { RegistrationFailureMessage } from './SourceRegistrationFailureMessage';
 import { SourceWriteBackModels } from './SourceWriteBackAction';
 import { SourceSettingsDialog } from './SourceSettingsDialog';
@@ -164,15 +164,12 @@ export function SourcesPanel({ onClose }: SourcesPanelProps) {
   // mount, gated per provider on `capabilities.changeDetection`.
   useEffect(() => {
     const controller = new AbortController();
-    const hydrate = ensureBuiltInSourceProviders(sourceHost);
     const tags = useViewerStore.getState().sourceTags;
     if (tags.size === 0 || !claimRevisionWatchSlot()) {
-      void hydrate.catch((error: unknown) => {
-        console.warn('[sources] Failed to load built-in cloud providers:', error);
-      });
+      ensureBuiltInSourceProvidersInBackground(sourceHost);
       return () => { controller.abort(); };
     }
-    void hydrate
+    void ensureBuiltInSourceProviders(sourceHost)
       .then(() => {
         if (controller.signal.aborted) return [];
         return watchSourceRevisions(sourceHost, tags, controller.signal);

@@ -22,8 +22,12 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const TARGET = join(ROOT, 'tests/models/various/issue-604-door.ifc');
 const PDF = join(ROOT, 'tests/fixtures/appearance/pdf-fidelity-report/control-text-accepted.pdf');
 const EVIDENCE_DIR = process.env.E2E_EVIDENCE_DIR;
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 /** Locate the built chunk carrying `renderer-ref.ts` (`getGlobalRenderer`) without assuming a `[name]-` filename prefix. */
-function findRendererChunk(): { file: string; exportName: string | null } | null {
+function findRendererChunk(): { file: string; exportName: string } | null {
   const dir = join(ROOT, 'apps/viewer/dist/assets');
   if (!existsSync(dir)) return null;
   for (const name of readdirSync(dir)) {
@@ -36,17 +40,17 @@ function findRendererChunk(): { file: string; exportName: string | null } | null
     ) continue;
     const callMatch = code.match(/=([A-Za-z_$][\w$]*)\(\)[^;]{0,120}getInstancedEntityCount/);
     const localName = callMatch?.[1];
-    let exportName: string | null = null;
-    if (localName) {
-      const exportBlock = code.match(/export\s*\{([^}]+)\}/)?.[1] ?? '';
-      for (const part of exportBlock.split(',')) {
+    if (!localName) continue;
+    const localDef = new RegExp(`function\\s+${escapeRegExp(localName)}\\s*\\(\\)\\s*\\{\\s*return\\s+[A-Za-z_$][\\w$]*\\??\\.current\\b`);
+    if (!localDef.test(code)) continue;
+    for (const exportMatch of code.matchAll(/export\s*\{([^}]+)\}(?!\s*from\b)/g)) {
+      for (const part of exportMatch[1].split(',')) {
         const trimmed = part.trim();
         const alias = trimmed.match(/^([A-Za-z_$][\w$]*)\s+as\s+([A-Za-z_$][\w$]*)$/);
-        if (alias && alias[1] === localName) { exportName = alias[2]; break; }
-        if (trimmed === localName) { exportName = localName; break; }
+        if (alias && alias[1] === localName) return { file: name, exportName: alias[2] };
+        if (trimmed === localName) return { file: name, exportName: localName };
       }
     }
-    return { file: name, exportName };
   }
   return null;
 }
@@ -187,9 +191,10 @@ async function pick(page: Page): Promise<{ selectedEntityId: number; candidatePo
   // later frame. Project only after both have reached their final state.
   await page.waitForTimeout(750);
   const points = await page.evaluate(async ({ moduleUrl, exportName }) => {
-    const module = await import(moduleUrl) as Record<string, (() => unknown) | undefined>;
-    const getter = (exportName ? module[exportName] : undefined) ?? module.getGlobalRenderer ?? module.r;
-    const renderer = getter?.() as {
+    const module = await import(moduleUrl) as Record<string, unknown>;
+    const getter = module[exportName];
+    if (typeof getter !== 'function') throw new Error(`renderer getter "${exportName}" unavailable`);
+    const renderer = getter() as {
       requestRender(): void;
       getCanvas(): HTMLCanvasElement;
       getScene(): {

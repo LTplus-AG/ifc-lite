@@ -12,14 +12,13 @@
  */
 
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { isChunkLoadError } from '@/lib/chunk-load-error';
-import { recoverChunkLoad } from '@/lib/chunk-version-skew';
 import { useViewerStore } from '@/store';
 import { SourceHost, type FileSourceProviderFactory } from './source-host';
 import { attachCoordinationSources } from '../coordination-hosts';
 import {
   SourceHostContext,
   SourceHostVersionContext,
+  ensureBuiltInSourceProvidersInBackground,
   registerBuiltInSourceProvidersLoader,
 } from './source-host-context';
 
@@ -100,16 +99,9 @@ export function useAttachSourceHost(
       return pendingRef.current;
     };
 
-    const hydrateInBackground = () => {
-      void ensure().catch((error: unknown) => {
-        console.warn('[sources] Failed to load built-in cloud providers:', error);
-        if (isChunkLoadError(error)) recoverChunkLoad();
-      });
-    };
-
     registerBuiltInSourceProvidersLoader(host, ensure);
     if (hasOAuthCallbackParams() || extraRef.current.length > 0 || storeNeedsBuiltInProviders()) {
-      hydrateInBackground();
+      ensureBuiltInSourceProvidersInBackground(host);
     }
     const unsubscribe = useViewerStore.subscribe((next, prev) => {
       if (
@@ -117,7 +109,7 @@ export function useAttachSourceHost(
         && ((next.sourcesPanelVisible && !prev.sourcesPanelVisible)
           || (next.sourceTags.size > 0 && prev.sourceTags.size === 0))
       ) {
-        hydrateInBackground();
+        ensureBuiltInSourceProvidersInBackground(host);
       }
     });
 

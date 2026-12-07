@@ -3,6 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { createContext, useContext } from 'react';
+import { isChunkLoadError } from '@/lib/chunk-load-error';
+import { recoverChunkLoad } from '@/lib/chunk-version-skew';
 import type { SourceHost } from './source-host';
 
 export const SourceHostContext = createContext<SourceHost | null>(null);
@@ -71,6 +73,7 @@ export function registerBuiltInSourceProvidersLoader(
     return;
   }
   const previous = hostLoaders.get(host);
+  hostLoaders.delete(host);
   if (previous && activeBuiltInLoader === previous) {
     activeBuiltInLoader = null;
   }
@@ -100,5 +103,19 @@ export function ensureBuiltInSourceProviders(host?: SourceHost | null): Promise<
         }
       });
     }
+  });
+}
+
+/**
+ * Trigger deferred built-in cloud source provider hydration in the background,
+ * logging failures and triggering chunk-skew recovery if a deploy rotated assets.
+ */
+export function ensureBuiltInSourceProvidersInBackground(
+  host?: SourceHost | null,
+  context = 'Failed to load built-in cloud providers:',
+): void {
+  void ensureBuiltInSourceProviders(host).catch((error: unknown) => {
+    console.warn(`[sources] ${context}`, error);
+    if (isChunkLoadError(error)) recoverChunkLoad();
   });
 }

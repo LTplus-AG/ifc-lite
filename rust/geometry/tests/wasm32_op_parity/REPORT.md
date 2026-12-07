@@ -63,7 +63,7 @@ host, 2026-12-07.
 | aarch64-unknown-linux-gnu, glibc 2.36 (Docker, `rust:1-bookworm`) | debug | one-off local run, not repeated in CI: matches pin |
 | x86_64-unknown-linux-gnu, glibc 2.36 (Docker under Rosetta) | debug | matches pin. Rosetta reports no FMA/AVX2 to glibc, so glibc's FMA variants of `sin`/`cos` were not exercised; CI's x86_64 hardware runs them. |
 | x86_64-apple-darwin under Rosetta | debug | not run: the test process hung uninterruptibly at start. |
-| x86_64 Linux, GitHub runner hardware (`Rust tests` in `test.yml`) | CI test profile | first PR run (e49c834) skipped the test: `scripts/ci-pr-lane.mjs` put the PR on the fast lane, where `rust-tests` runs clippy only. A full-lane run was requested with the `ci:full` label; its result is recorded in the next revision of this row. |
+| x86_64 Linux, GitHub-hosted runner, `ubuntu-26.04` image (`Rust tests` in `test.yml`) | CI test profile (nextest) | matches pin: [run 47758557157](https://github.com/LTplus-AG/ifc-lite/actions/runs/47758557157/job/146428983681) on 1bebf09, `PASS ifc-lite-geometry::wasm32_op_parity`. The first PR run (e49c834) skipped the test because `scripts/ci-pr-lane.mjs` put the PR on the fast lane; the `ci:full` label forced the full lane. The log does not name the CPU, so glibc's FMA path is likely but not shown. |
 
 ## Per-op table
 

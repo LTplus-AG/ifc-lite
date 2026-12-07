@@ -48,6 +48,8 @@ export function interactiveProbeIfcx(count) {
   const st = (globalThis.__benchSettle ??= {});
   const t0 = globalThis.__benchT0;
   const t = st.change ?? t0;
+  // A refused overlay commit (`st.replaces`) may start no load at all: its store error is the only reason there is.
+  if (st.replaces && s.error && s.error !== st.errorAtArm) return { error: `IFCX overlay commit failed: ${s.error}` };
   const loads = trace.loads().filter((l) => l.start >= t0 - 50);
   if (loads.length < count) return null;
   const end = (l, name) => l.spans.find((sp) => sp.name === name && sp.end !== null)?.end ?? null;
@@ -56,13 +58,12 @@ export function interactiveProbeIfcx(count) {
   const mine = loads.map((l) => s.models?.get?.(l.loadId));
   // Models present when the clock was armed (st.before) are stale even if their trace falls in the window.
   const stale = [...(s.models?.keys?.() ?? [])].filter((id) => (st.before ?? []).includes(id) || !loads.some((l) => l.loadId === id));
-  // An overlay commit (`st.replaces`) keeps the old model until the recomposed one is published: wait, up to then.
+  // An overlay commit's load starts with the old model still open, until the loader's reset (useIfcLoader.ts,
+  // `initializeModel`): wait for that, but not past the publish.
   const replacing = st.replaces && published.includes(null);
   // A failed parse or composition marks this load's model `error` (useIfcLoader.ts, IFCX catch): fail now, not at the timeout.
   const failed = mine.find((m) => m?.loadState === 'error');
   if (failed) return { error: `IFCX load failed: ${failed.loadError ?? 'no reason recorded'}` };
-  // A commit that fails before the reset leaves only the old model and a store error.
-  if (replacing && s.error) return { error: `IFCX overlay commit failed: ${s.error}` };
   // Outside a commit, armLoadClock (shared with the IFC rule) judges settle over every model, so a model left by an
   // earlier open would keep its settle paint unset and the mark would fall back to the poll time. The scoreboard opens
   // each sample in a fresh context; anything else is a failed sample, not a quietly worse mark.

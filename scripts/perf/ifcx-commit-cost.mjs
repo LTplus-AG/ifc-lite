@@ -138,12 +138,25 @@ async function main() {
   const { server, baseUrl } = await startViewerServer(() => dist);
   const overlayDir = mkdtempSync(join(tmpdir(), 'ifcx-overlays-'));
   const sessions = Object.fromEntries(fixtures.map((f) => [f.name, []]));
+  const git = (...args) => execFileSync('git', ['-C', ROOT, ...args], { encoding: 'utf8' }).trim();
+  const provenance = {
+    commit: git('rev-parse', 'HEAD'), dirty: git('status', '--porcelain') !== '',
+    // The build measured may not be this checkout's: index.html names its hashed bundles.
+    distIndexSha256: createHash('sha256').update(readFileSync(join(dist, 'index.html'))).digest('hex'),
+    machine: { cpu: cpus()[0].model, cores: cpus().length, memoryGiB: Math.round(totalmem() / 2 ** 30), platform: process.platform, release: release() },
+    rounds, commits,
+  };
+  const report = () => ({ ...provenance,
+    summary: Object.fromEntries(Object.entries(sessions).filter(([, s]) => s.length).map(([name, s]) => [name, summarize(s, commits)])),
+    sessions });
   try {
     for (let round = 1; round <= rounds; round++) {
       for (const fixture of fixtures) {
         const load1 = loadavg()[0]; // before this session's Chrome starts: other work on the machine
         const result = await session({ chromium, baseUrl, fixture, commits, overlayDir });
         sessions[fixture.name].push({ load1, ...result });
+        // After every session, so a late failure keeps the finished ones.
+        if (values.out) writeFileSync(resolve(values.out), JSON.stringify(report(), null, 2) + '\n');
         console.error(`round ${round} ${fixture.name}: load ${load1.toFixed(1)}, cold ${result.cold.ms.toFixed(0)} ms, commits ${result.commits.map((c) => c.ms.toFixed(0)).join(' ')} ms`);
       }
     }
@@ -151,18 +164,7 @@ async function main() {
     server.close();
     rmSync(overlayDir, { recursive: true, force: true });
   }
-  const git = (...args) => execFileSync('git', ['-C', ROOT, ...args], { encoding: 'utf8' }).trim();
-  const report = {
-    commit: git('rev-parse', 'HEAD'), dirty: git('status', '--porcelain') !== '',
-    // The build measured may not be this checkout's: index.html names its hashed bundles.
-    distIndexSha256: createHash('sha256').update(readFileSync(join(dist, 'index.html'))).digest('hex'),
-    machine: { cpu: cpus()[0].model, cores: cpus().length, memoryGiB: Math.round(totalmem() / 2 ** 30), platform: process.platform, release: release() },
-    rounds, commits,
-    summary: Object.fromEntries(Object.entries(sessions).map(([name, s]) => [name, summarize(s, commits)])),
-    sessions,
-  };
-  if (values.out) writeFileSync(resolve(values.out), JSON.stringify(report, null, 2) + '\n');
-  console.log(JSON.stringify({ ...report, sessions: undefined }, null, 2));
+  console.log(JSON.stringify({ ...report(), sessions: undefined }, null, 2));
 }
 
 main().catch((err) => { console.error(err.message); process.exit(1); });

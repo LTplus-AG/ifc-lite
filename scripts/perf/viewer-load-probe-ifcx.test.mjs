@@ -87,17 +87,21 @@ test('a model present when the clock was armed is stale even when its trace fall
 });
 
 test('an overlay commit waits while the model it replaces is still open, then takes the recomposed model\'s mark', () => {
-  const both = { getState: () => ({ loading: true, models: new Map([['old', { loadState: 'complete' }], ['m', { loadState: 'loading' }]]) }) };
-  page({ spans: [], hook: () => true });
-  Object.assign(globalThis.__benchSettle, { replaces: true, before: ['old'] });
-  globalThis.__ifc_lite_viewer_store__ = both;
-  assert.equal(interactiveProbeIfcx(1), null, 'not published yet: the old model is expected');
-  globalThis.__ifc_lite_viewer_store__ = { getState: () => ({ ...both.getState(), error: 'refused' }) };
-  assert.match(interactiveProbeIfcx(1).error, /overlay commit failed: refused/, 'no wait for the timeout');
-  page({ spans: [span('finalize.publish', 290, 300), span('camera.fit', 330, 345)], hook: () => true });
-  Object.assign(globalThis.__benchSettle, { replaces: true, before: ['old'] });
+  const store = (ids, extra = {}) => ({ getState: () => ({ loading: false, models: new Map(ids.map((id) => [id, { loadState: 'complete' }])), ...extra }) });
+  const commit = (spans) => {
+    page({ spans, hook: () => true });
+    Object.assign(globalThis.__benchSettle, { replaces: true, before: ['old'] });
+  };
+  commit([]);
+  globalThis.__ifc_lite_viewer_store__ = store(['old']);
+  assert.equal(interactiveProbeIfcx(1), null, 'before the loader\'s reset the old model is expected');
+  // A refusal may start no load at all (not IFCX, a running workflow): it must not wait for the timeout.
+  globalThis.__ifc_lite_viewer_store__ = store(['old'], { error: 'refused' });
+  globalThis.__IFC_LITE_LOAD_TRACE__ = { loads: () => [] };
+  assert.match(interactiveProbeIfcx(1).error, /overlay commit failed: refused/);
+  commit([span('finalize.publish', 290, 300), span('camera.fit', 330, 345)]);
   assert.equal(interactiveProbeIfcx(1).interactiveMs, 410);
-  globalThis.__ifc_lite_viewer_store__ = both;
+  globalThis.__ifc_lite_viewer_store__ = store(['old', 'm']);
   assert.match(interactiveProbeIfcx(1).error, /needs a fresh page/, 'published, yet the old model was not replaced');
 });
 

@@ -8,7 +8,7 @@
 //! is self-contained (one function, no scanner state) and has no reason to
 //! live inline.
 
-use crate::parser::header::{close_paren, find_keyword_then, Then, MAX_HEADER_BYTES};
+use crate::parser::header::{close_paren, find_keyword_then, is_ident, Then, MAX_HEADER_BYTES};
 use crate::parser::lexical::{is_step_space, skip_step_comment, skip_step_trivia};
 use crate::step_encoding::step_string_literal_end;
 
@@ -52,15 +52,18 @@ use crate::step_encoding::step_string_literal_end;
 /// Two answers differ from that search alone. A `DATA` keyword right after
 /// `=`, with no `HEADER;` before it, is a record's type, not the marker, and
 /// the search goes on past it.
-/// With no marker in the window, a file longer than it has its header walked
-/// by [`marker_past_window`], so a header longer than the window is still
+/// A file longer than the window whose marker is not in it, or whose ed.3
+/// marker list closes past it, has its header walked by
+/// [`marker_past_window`], so a header longer than the window is still
 /// skipped.
 pub(super) fn data_section_start(bytes: &[u8]) -> usize {
     // Cap the header scan. Real-world headers are <2 KB; an unbounded scan
     // here would defeat the point of an O(1)-up-front fix on giant files
-    // that legitimately lack a HEADER section. One cap, shared with the
-    // header reader.
+    // that legitimately lack a HEADER section. The bounded header readers
+    // use the same window.
     let window = &bytes[..bytes.len().min(MAX_HEADER_BYTES)];
+    // Where `HEADER;` is, looked up on the first DATA hit only: a headerless
+    // file with no DATA keyword never pays a second pass over the window.
     let (mut from, mut header) = (0, None);
     while let Some(hit) = find_keyword_then(&window[from..], b"DATA", Then::ParenOrSemicolon) {
         let (start, then) = (from + hit.start, from + hit.then);
@@ -68,15 +71,15 @@ pub(super) fn data_section_start(bytes: &[u8]) -> usize {
         // is DATA, not the marker: a DATA section handed over without its
         // HEADER keeps the records before it (#12748 follow-up). After a
         // `HEADER;` the hit stands, as it always did.
-        if last_token_byte(window, from, start) == Some(b'=')
-            && header
-                .get_or_insert_with(|| find_keyword_then(window, b"HEADER", Then::Semicolon).map(|hit| hit.start))
-                .is_none_or(|header| header > start)
-        {
+        let header = *header.get_or_insert_with(|| find_keyword_then(window, b"HEADER", Then::Semicolon).map(|hit| hit.start));
+        if header.is_none_or(|header| header > start) && last_token_byte(window, from, start) == Some(b'=') {
             from = then;
             continue;
         }
-        return marker_end(window, then).unwrap_or(0);
+        match marker_end(window, then) {
+            Some(end) => return end,
+            None => break,
+        }
     }
     if bytes.len() > MAX_HEADER_BYTES {
         return marker_past_window(bytes).unwrap_or(0);
@@ -131,6 +134,12 @@ const MAX_HEADER_WALK_BYTES: usize = 16 * MAX_HEADER_BYTES;
 /// [`MAX_HEADER_WALK_BYTES`] ends the walk with `None`, and the scan starts at
 /// the top as before. Without it, `#99=...` in the strings of a header past
 /// the window was scanned as a record (#12846 follow-up).
+///
+/// Not handled, on purpose: an ed.3 REFERENCE or ANCHOR section with
+/// `#50=<uri>;` entries (the `#` ends the walk), a malformed first line such
+/// as `ISO_10303_21;`, and joined exchange files whose second header is past
+/// the window (`END-ISO-10303-21` ends the walk). Those still scan from the
+/// top when their marker is past the window.
 fn marker_past_window(bytes: &[u8]) -> Option<usize> {
     let text = &bytes[..bytes.len().min(MAX_HEADER_WALK_BYTES)];
     let mut at = if text.starts_with(b"\xEF\xBB\xBF") { 3 } else { 0 };
@@ -140,7 +149,7 @@ fn marker_past_window(bytes: &[u8]) -> Option<usize> {
         if text[start] == b'#' {
             return None;
         }
-        let keyword_end = start + text[start..].iter().take_while(|&&b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-').count();
+        let keyword_end = start + text[start..].iter().take_while(|&&b| is_ident(b) || b == b'-').count();
         let keyword = &text[start..keyword_end];
         let opens = keyword.eq_ignore_ascii_case(b"ISO-10303-21") || keyword.eq_ignore_ascii_case(b"HEADER");
         if (!opened && !opens) || keyword.eq_ignore_ascii_case(b"END-ISO-10303-21") {

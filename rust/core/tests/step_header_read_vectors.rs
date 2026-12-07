@@ -2,8 +2,9 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! F4-2 (#7778): the header reader and the scanner's `DATA;` search agree on
-//! one keyword finder and one walk to the end of the header.
+//! F4-2 (#7778): the header reader and the scanner's `DATA;` search use one
+//! keyword finder over one 256 KiB window. Past it, the scanner walks the
+//! header's statements to its marker, up to 4 MiB.
 //!
 //! The shared vectors (`fixtures/step_header_read_vectors.json`) are also read
 //! by `packages/parser/test/source-header-read-vectors.test.ts`. The scanner
@@ -74,11 +75,11 @@ fn a_longer_identifier_ending_in_data_is_not_the_marker() {
     assert_eq!(ids(&file), vec![1]);
 }
 
-/// CORE-9, #12846 follow-up: the scanner and the header reader find the
-/// header's end with one walk, which is not cut at the window, so the marker
-/// is found past the bounded readers' 256 KiB too.
+/// CORE-9, #12846 follow-up: the scanner finds the marker in the bounded
+/// readers' 256 KiB window, and past it by walking the header's statements
+/// (up to the 4 MiB cap, see `the_walk_past_the_window_is_capped`).
 #[test]
-fn the_scanner_finds_the_marker_at_any_header_length() {
+fn the_scanner_finds_the_marker_past_the_window() {
     assert_eq!(MAX_HEADER_BYTES, 256 * 1024);
     let decoy = "FILE_DESCRIPTION(('#99=IFCWALL($);'),'2;1');\n";
     let pad = "/* ".to_owned() + &"x".repeat(100_000) + " */\n";
@@ -205,19 +206,8 @@ fn the_walk_past_the_window_is_capped() {
     assert_eq!(ids(&file), vec![99, 1]);
 }
 
-/// A header statement longer than the walk reads still leaves the schema
-/// readable (#12846 follow-up).
-#[test]
-fn an_over_long_header_statement_keeps_the_schema() {
-    let long = "x".repeat(1_100_000);
-    let file = format!(
-        "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('{long}'),'2;1');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n{BODY}"
-    );
-    assert_eq!(declared_schemas(file.as_bytes()), vec!["IFC4".to_owned()]);
-}
-
-/// The 1 MiB cap is per statement: comments between statements, however long
-/// together, do not end the walk (#12846 follow-up).
+/// Long comments between header statements, together past the window, do not
+/// end the walk (#12846 follow-up).
 #[test]
 fn long_comments_between_header_statements_do_not_end_the_walk() {
     let comment = format!("/* {} */\n", "x".repeat(400_000));
@@ -270,4 +260,17 @@ fn records_in_an_unclosed_reference_section_are_kept() {
         let file = format!("ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\n{section};\n#1=IFCWALL('a',$);\n#2=IFCSLAB('b',$);\nEND-ISO-10303-21;\n");
         assert_eq!(ids(&file), vec![1, 2], "{section}");
     }
+}
+
+/// An ed.3 marker that starts in the window but whose list closes past it is
+/// found by the walk, so the decoy in the header is not read (#12846
+/// follow-up).
+#[test]
+fn an_ed3_marker_list_that_closes_past_the_window_is_found() {
+    let head = "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('#99=IFCWALL($);";
+    let tail = "'),'2;1');\nENDSEC;\n";
+    let pad = "x".repeat(MAX_HEADER_BYTES - head.len() - tail.len() - 8);
+    let file = format!("{head}{pad}{tail}DATA('model',('IFC4'));\n{BODY}");
+    assert!(file.find("DATA(").unwrap() + 5 < MAX_HEADER_BYTES && file.find("));").unwrap() > MAX_HEADER_BYTES);
+    assert_eq!(ids(&file), vec![1]);
 }

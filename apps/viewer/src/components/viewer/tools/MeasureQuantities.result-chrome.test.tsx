@@ -13,6 +13,7 @@ import { ensureWasm } from '@/test/scan-slab-fixture';
 import { cleanup, render } from '@/test/render';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { renderPanelBody } from '@/lib/panels/renderPanelBody';
+import { preloadDeferredPanel } from '@/lib/panels/deferred-panel-modules';
 import { MeasureQuantities } from './MeasureQuantities';
 
 const initial = useViewerStore.getState();
@@ -39,6 +40,7 @@ const mount = () => render(<TooltipProvider><MeasureQuantities /></TooltipProvid
 
 it('#7184 native Measurements Qty tab shows authored model source and actual kernel measurement', async t => {
   if (!ensureWasm(t)) return;
+  await preloadDeferredPanel('measurements');
   const native = await nativeSelection();
   const ui = render(<TooltipProvider>{renderPanelBody('measurements', () => {})}</TooltipProvider>);
   const tab = [...ui.querySelectorAll('[role="tab"]')].find(node => node.textContent?.trim() === 'Qty'); assert.ok(tab);

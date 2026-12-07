@@ -21,7 +21,6 @@ import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
 import { sunPosition, sunTimes, azimuthAltitudeToEnu } from '@ifc-lite/solar';
 import { useViewerStore } from '@/store';
-import { computeCesiumModelOrigin } from '@/lib/geo/cesium-bridge';
 import { effectiveMapConversionForGeometry } from '@/lib/geo/map-absolute';
 import { resolveMapUnitToMetreScale } from '@/lib/geo/geo-scale';
 import { enuToViewerDirection } from '@/lib/geo/solar-direction';
@@ -79,6 +78,8 @@ export function useSolarEnvironment(georef: SolarEnvironmentGeoref | null): void
     let cancelled = false;
     (async () => {
       try {
+        const { computeCesiumModelOrigin } = await import('@/lib/geo/cesium-bridge');
+        if (cancelled) return;
         const resolved = await computeCesiumModelOrigin(
           mapConversion,
           projectedCRS,

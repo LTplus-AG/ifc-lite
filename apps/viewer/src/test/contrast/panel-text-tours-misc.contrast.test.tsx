@@ -19,7 +19,7 @@ import assert from 'node:assert/strict';
 import type { Clash, ClashResult } from '@ifc-lite/clash';
 import { resolve } from '@/i18n/registry';
 import { useViewerStore } from '@/store';
-import { cleanup, render } from '@/test/render.js';
+import { cleanup, render, waitFor } from '@/test/render.js';
 import { getTour, TOUR_REGISTRY } from '@/lib/tours/registry';
 import { useTourStore } from '@/lib/tours/tour-store';
 import { TourStepCard } from '@/components/tours/TourStepCard.js';
@@ -187,10 +187,14 @@ const RIBBON_COMMAND_LABELS = (['file:open', 'panel:sources'] as const).map((id)
   return resolve(command.ribbonLabelKey ?? command.labelKey);
 });
 
-function mountRibbon(): string {
+async function mountRibbon(): Promise<string> {
   useViewerStore.setState({ ribbonTab: 'file', ribbonCollapsed: false });
-  render(<RibbonToolbar />);
+  const container = render(<RibbonToolbar />);
   assert.equal(useViewerStore.getState().ribbonTab, 'file');
+  await waitFor(
+    () => !!container.querySelector('button[data-command-id="file:open"]'),
+    'File tab mounts its headline commands',
+  );
   return snapshotRenderedDom(VIEWER_SHELL_SURFACE);
 }
 
@@ -240,7 +244,7 @@ describe('tour and misc panel secondary text clears AA as rendered (#6205, #4792
     });
 
     it(`ribbon command labels on the toolbar band clear AA in ${theme} (#8802: no group caption row)`, { skip: CONTRAST_BROWSER_SKIP }, async () => {
-      await assertRenderedTextClears(theme, mountRibbon(), RIBBON_COMMAND_LABELS, WCAG_AA_NORMAL_TEXT);
+      await assertRenderedTextClears(theme, await mountRibbon(), RIBBON_COMMAND_LABELS, WCAG_AA_NORMAL_TEXT);
     });
 
     it(`LayersPanel "drop .ifcx files anywhere" hint clears AA in ${theme}`, { skip: CONTRAST_BROWSER_SKIP }, async () => {

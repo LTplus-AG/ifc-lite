@@ -91,6 +91,8 @@ test('#6833 changeSets: more sets than the row budget keep the exact native coun
 
 test('#6833 changeSets: the Change sets panel header attaches its sets', async () => {
   await seed(['A']);
+  const { preloadDeferredPanel } = await import('@/lib/panels/deferred-panel-modules');
+  await preloadDeferredPanel('changeSets');
   useViewerStore.getState().createChangeSet('Site');
   const ui = render(renderPanelBody('changeSets', () => undefined));
   const discuss = ui.querySelector<HTMLButtonElement>('button[aria-label="Discuss with AI"]');

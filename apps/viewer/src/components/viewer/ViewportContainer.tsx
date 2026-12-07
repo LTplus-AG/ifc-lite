@@ -36,8 +36,6 @@ import { BasepointOverlay } from './BasepointOverlay';
 import { StructuralGlyphLayer } from './structural/StructuralGlyphLayer';
 import { SceneOverlayRoot } from '@/components/viewport-ui/scene';
 import { DrawingRuntimeHost } from './drawing/DrawingRuntimeHost';
-import { BCFOverlay } from './bcf/BCFOverlay';
-import { CesiumOverlay } from './CesiumOverlay';
 import { CesiumPlacementGizmo } from './placement/CesiumPlacementGizmo';
 import { useSolarEnvironment } from '@/hooks/useSolarEnvironment';
 import { useSolarSweep } from '@/hooks/useSolarSweep';
@@ -91,6 +89,9 @@ const ScanDetectionOverlay = lazyChunk(() => import('./useScanDetectionOverlay')
     console.warn('[scan-to-bim] the detection overlay could not load', error);
     return { default: () => null };
   }));
+
+const BCFOverlay = lazyChunk(() => import('./bcf/BCFOverlay').then(({ BCFOverlay }) => ({ default: BCFOverlay })));
+const CesiumOverlay = lazyChunk(() => import('./CesiumOverlay').then(({ CesiumOverlay }) => ({ default: CesiumOverlay })));
 
 /** The viewport takes an edit's geometry in the edit's own task, so it reads live state (#10535). */
 export function ViewportContainer() {
@@ -745,16 +746,18 @@ function ViewportContainerLive() {
 
       {/* Cesium 3D world context overlay — rendered behind the WebGPU canvas (web only) */}
       {cesiumEnabled && georef && (
-        <CesiumOverlay
-          mapConversion={georef.mapConversion}
-          cameraMapConversion={georef.baseMapConversion}
-          projectedCRS={georef.projectedCRS}
-          coordinateInfo={georef.coordinateInfo}
-          geometryResult={cesiumGeometryResult}
-          computedIsolatedIds={computedIsolatedIds}
-          lengthUnitScale={georef.lengthUnitScale}
-          storeyElevations={georef.storeyElevations}
-        />
+        <Suspense fallback={null}>
+          <CesiumOverlay
+            mapConversion={georef.mapConversion}
+            cameraMapConversion={georef.baseMapConversion}
+            projectedCRS={georef.projectedCRS}
+            coordinateInfo={georef.coordinateInfo}
+            geometryResult={cesiumGeometryResult}
+            computedIsolatedIds={computedIsolatedIds}
+            lengthUnitScale={georef.lengthUnitScale}
+            storeyElevations={georef.storeyElevations}
+          />
+        </Suspense>
       )}
       {georef?.mapConversion && georef.baseMapConversion && (
         <CesiumPlacementGizmo
@@ -787,7 +790,7 @@ function ViewportContainerLive() {
       <SceneOverlayRoot>
         <AnnotationLayer />
         <CollabPresenceLayer />
-        {bcfOverlayVisible && <BCFOverlay />}
+        {bcfOverlayVisible && <Suspense fallback={null}><BCFOverlay /></Suspense>}
         <BasepointOverlay />
         <StructuralGlyphLayer isolatedIds={computedIsolatedIds} />
         <ZoneOverlay />

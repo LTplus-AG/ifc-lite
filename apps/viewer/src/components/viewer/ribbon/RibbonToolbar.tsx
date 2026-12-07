@@ -30,14 +30,10 @@ import { TOUR_ANCHORS, tourAnchor } from '@/lib/tours/anchors';
 import { ThemeSwitch } from '../ThemeSwitch';
 import { BrandWordmark } from '../BrandMark';
 import { SearchInline } from '../SearchInline';
-import { ExportChangesButton } from '../ExportChangesButton';
+import { ExportChangesButtonHost } from '../ExportChangesButtonHost';
 import { DeferredExtensionToolbarSlot } from '@/components/extensions/DeferredExtensionSlots';
 import { useFileCommands } from '../toolbar/useFileCommands';
-import { FileTab } from './tabs/FileTab';
 import { HomeTab } from './tabs/HomeTab';
-import { ElementsTab } from './tabs/ElementsTab';
-import { AnalyzeTab } from './tabs/AnalyzeTab';
-import { AuthorTab } from './tabs/AuthorTab';
 import { RibbonSwitchNotice } from './RibbonSwitchNotice';
 import { useRibbonContextualTab } from './useRibbonContextualTab';
 import { RibbonCommandSmallButton } from './command-button';
@@ -46,7 +42,11 @@ import { emitOpenCommandPalette } from '@/lib/tours/events';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
 
+const FileTab = lazyChunk(() => import('./tabs/FileTab').then(({ FileTab }) => ({ default: FileTab })));
 const ViewTab = lazyChunk(() => import('./tabs/ViewTab').then(({ ViewTab }) => ({ default: ViewTab })));
+const ElementsTab = lazyChunk(() => import('./tabs/ElementsTab').then(({ ElementsTab }) => ({ default: ElementsTab })));
+const AnalyzeTab = lazyChunk(() => import('./tabs/AnalyzeTab').then(({ AnalyzeTab }) => ({ default: AnalyzeTab })));
+const AuthorTab = lazyChunk(() => import('./tabs/AuthorTab').then(({ AuthorTab }) => ({ default: AuthorTab })));
 
 interface RibbonToolbarProps {
   onShowShortcuts?: () => void;
@@ -171,7 +171,7 @@ export function RibbonToolbar({ onShowShortcuts }: RibbonToolbarProps = {} as Ri
 
         {/* Export modified IFC… — pending-mutation affordance must stay visible
             regardless of the active tab or collapse state. */}
-        {isFeatureEnabled('export.files') && <ExportChangesButton surface="ribbon" />}
+        {isFeatureEnabled('export.files') && <ExportChangesButtonHost surface="ribbon" />}
 
         <div className="ml-1 flex shrink-0 items-center gap-0.5 border-l border-divider pl-2">
           <RibbonCommandSmallButton commandId="tool:edit-mode"
@@ -234,7 +234,13 @@ export function RibbonToolbar({ onShowShortcuts }: RibbonToolbarProps = {} as Ri
           className="shell-ribbon-band mt-0 overflow-x-auto overflow-y-hidden"
         >
           <div className="flex h-12 w-max min-w-full items-stretch px-1">
-            {activeTab === 'file' && <FileTab fileCommands={fileCommands} />}
+            {activeTab === 'file' && (
+              <ChunkErrorBoundary label="File tab" layout="inline">
+                <Suspense fallback={<Spinner className="ml-3 self-center" />}>
+                  <FileTab fileCommands={fileCommands} />
+                </Suspense>
+              </ChunkErrorBoundary>
+            )}
             {activeTab === 'home' && <HomeTab />}
             {activeTab === 'view' && (
               <ChunkErrorBoundary label="View tab" layout="inline">
@@ -243,9 +249,27 @@ export function RibbonToolbar({ onShowShortcuts }: RibbonToolbarProps = {} as Ri
                 </Suspense>
               </ChunkErrorBoundary>
             )}
-            {activeTab === 'elements' && <ElementsTab />}
-            {activeTab === 'analyze' && <AnalyzeTab />}
-            {activeTab === 'author' && <AuthorTab />}
+            {activeTab === 'elements' && (
+              <ChunkErrorBoundary label="Elements tab" layout="inline">
+                <Suspense fallback={<Spinner className="ml-3 self-center" />}>
+                  <ElementsTab />
+                </Suspense>
+              </ChunkErrorBoundary>
+            )}
+            {activeTab === 'analyze' && (
+              <ChunkErrorBoundary label="Analyze tab" layout="inline">
+                <Suspense fallback={<Spinner className="ml-3 self-center" />}>
+                  <AnalyzeTab />
+                </Suspense>
+              </ChunkErrorBoundary>
+            )}
+            {activeTab === 'author' && (
+              <ChunkErrorBoundary label="Author tab" layout="inline">
+                <Suspense fallback={<Spinner className="ml-3 self-center" />}>
+                  <AuthorTab />
+                </Suspense>
+              </ChunkErrorBoundary>
+            )}
           </div>
         </TabsContent>
       )}

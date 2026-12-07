@@ -9,7 +9,7 @@
 import type { StateCreator } from 'zustand';
 import type { SectionPlane, SectionPlaneAxis, SectionCapStyle, SectionCapHatchId, CustomSectionPlane } from '../types.js';
 import { SECTION_PLANE_DEFAULTS, SECTION_CAP_DEFAULTS } from '../constants.js';
-import { planeBasis, nearestCardinalAxis } from '@ifc-lite/renderer';
+import { planeBasis, nearestCardinalAxis } from '@ifc-lite/renderer/core';
 import { facePickPlaneDistance } from './sectionFacePick.js';
 import { createSectionBoxSlice, type SectionBoxSlice } from './sectionBoxSlice.js';
 import { createSectionPlaneSetSlice, type SectionPlaneSetSlice } from './sectionPlaneSetSlice.js';

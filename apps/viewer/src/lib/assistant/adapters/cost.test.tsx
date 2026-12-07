@@ -80,6 +80,8 @@ test('#6833 cost: no IFC source is unavailable, never an empty cost model', () =
 });
 
 test('#6833 cost: the Cost panel action cites items, per-currency root totals and each model state', async () => {
+  const { preloadDeferredPanel } = await import('@/lib/panels/deferred-panel-modules');
+  await preloadDeferredPanel('cost');
   const costed = await parse(BUDGET);
   const plain = await parse(null);
   useViewerStore.setState(fixtureModels(model('budget', costed), model('plain', plain, 1_000_000), fixtureModel('glb', { idOffset: 2_000_000 })));

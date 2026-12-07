@@ -45,7 +45,7 @@
  */
 
 import '@/test/setup-dom.js';
-import { describe, it, beforeEach, after } from 'node:test';
+import { describe, it, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -56,6 +56,9 @@ import { ToolOverlays } from '../ToolOverlays.js';
 import { SceneOverlayRoot } from '@/components/viewport-ui/scene';
 import { ViewportHud } from '../../viewport-ui/hud/ViewportHud.js';
 import { renderPanelBody } from '@/lib/panels/renderPanelBody.js';
+import { preloadDeferredPanel } from '@/lib/panels/deferred-panel-modules.js';
+
+before(() => preloadDeferredPanel('measurements'));
 import { RibbonToolbar } from '../ribbon/RibbonToolbar.js';
 import { HomeTab } from '../ribbon/tabs/HomeTab.js';
 import { ViewportContainer } from '../ViewportContainer.js';

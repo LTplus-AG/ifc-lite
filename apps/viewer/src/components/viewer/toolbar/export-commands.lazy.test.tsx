@@ -1,0 +1,123 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Behavioral regression tests for deferred export dialogs, `useExportRunner`,
+ * and cold-boot `PropertiesPanelHost` activation.
+ *
+ * Imports only pre-existing viewer entry points (`EXPORT_COMMANDS`,
+ * `useExportRunner`, `renderPanelBody`, `useViewerStore`) so the suite remains
+ * loadable under the revert oracle.
+ */
+import '@/test/setup-dom.js';
+import { afterEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { act } from 'react';
+import { cleanup, click, render, waitFor } from '@/test/render.js';
+import { fixtureDataStore, fixtureModel, fixtureModels } from '@/test/store-fixture';
+import { useViewerStore } from '@/store';
+import { renderPanelBody } from '@/lib/panels/renderPanelBody.js';
+import { TOUR_ANCHORS } from '@/lib/tours/anchors';
+import { EXPORT_COMMANDS, type ExportDialogCommand } from './export-commands.js';
+import { useExportRunner } from '../useExportRunner.js';
+
+const initialState = useViewerStore.getState();
+
+function findDialogCommand(id: string): ExportDialogCommand {
+  const command = EXPORT_COMMANDS.find((entry) => entry.id === id);
+  assert.ok(command && command.kind === 'dialog', `dialog export command "${id}" exists`);
+  return command;
+}
+
+afterEach(() => {
+  cleanup();
+  act(() => useViewerStore.setState(initialState));
+});
+
+describe('deferred export dialogs and PropertiesPanel cold-boot facade', () => {
+  it('renders the trigger button without eagerly mounting Radix DialogTrigger, then opens on the first click', async () => {
+    act(() => useViewerStore.setState({
+      ...fixtureModels(fixtureModel('m')),
+      ifcDataStore: fixtureDataStore(),
+    }));
+    const { Dialog } = findDialogCommand('ifc');
+    const container = render(
+      <Dialog
+        surface="ribbon"
+        trigger={<button type="button" data-test-lazy-export>Export IFC</button>}
+      />,
+    );
+
+    const trigger = container.querySelector<HTMLButtonElement>('button[data-test-lazy-export]');
+    assert.ok(trigger, 'trigger renders synchronously with zero layout shift');
+    // Before interaction, the lazy dialog chunk has not mounted Radix DialogTrigger yet.
+    assert.equal(
+      trigger.getAttribute('aria-haspopup'),
+      null,
+      'deferred export trigger stays outside Radix DialogTrigger before first activation',
+    );
+    assert.equal(document.querySelector('[role="dialog"]'), null);
+
+    click(trigger);
+    await waitFor(
+      () => document.querySelector('[role="dialog"]') !== null,
+      'clicking the deferred trigger loads and opens the real export dialog on the first click',
+    );
+    assert.equal(document.querySelectorAll('[role="dialog"]').length, 1);
+  });
+
+  it('opens a lazy export dialog exactly once via useExportRunner without toggling it closed', async () => {
+    act(() => useViewerStore.setState({
+      ...fixtureModels(fixtureModel('m')),
+      ifcDataStore: fixtureDataStore(),
+    }));
+
+    let triggerExport: ((id: 'ifc') => void) | null = null;
+    function RunnerHarness() {
+      const { runExport, dialog } = useExportRunner('palette');
+      triggerExport = (id) => runExport({ id });
+      return <>{dialog}</>;
+    }
+
+    render(<RunnerHarness />);
+    assert.ok(triggerExport);
+    act(() => { triggerExport?.('ifc'); });
+
+    await waitFor(
+      () => document.querySelector('[role="dialog"]') !== null,
+      'AutoOpenTrigger opens the lazy export dialog once without double-click toggling it closed',
+    );
+    assert.equal(document.querySelectorAll('[role="dialog"]').length, 1);
+  });
+
+  it('keeps the Properties tour anchor and empty chrome synchronous, then loads the full inspector when a model loads', async () => {
+    act(() => useViewerStore.setState({
+      models: new Map(),
+      activeModelId: null,
+      ifcDataStore: null,
+      loading: false,
+      selectedEntityId: null,
+      selectedEntity: null,
+      selectedModelId: null,
+      selectedEntities: [],
+      selectedEntitiesSet: new Set(),
+    }));
+
+    const container = render(renderPanelBody('properties', () => {}));
+    assert.ok(
+      container.querySelector(`[data-tour="${TOUR_ANCHORS.propertiesPanel}"]`),
+      'properties tour anchor is present synchronously on cold boot',
+    );
+    assert.ok(container.querySelector('h2'), 'properties header chrome is present synchronously');
+
+    act(() => useViewerStore.setState({
+      ...fixtureModels(fixtureModel('m')),
+      selectedModelId: 'm',
+    }));
+    await waitFor(
+      () => (container.textContent ?? '').includes('m'),
+      'full PropertiesPanel activates once a model is selected',
+    );
+  });
+});

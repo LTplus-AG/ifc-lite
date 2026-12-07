@@ -163,10 +163,17 @@ describe('RibbonToolbar localization (#4785)', () => {
     const container = render(<RibbonToolbar />);
     registerLocale('ribbon-pseudo', PSEUDO);
     const english = new Map<RibbonTabId, Map<string, string>>();
+    const preloadTab = async (tab: RibbonTabId): Promise<void> => {
+      if (tab === 'file') await import('./tabs/FileTab');
+      else if (tab === 'view') await import('./tabs/ViewTab');
+      else if (tab === 'elements') await import('./tabs/ElementsTab');
+      else if (tab === 'analyze') await import('./tabs/AnalyzeTab');
+      else if (tab === 'author') await import('./tabs/AuthorTab');
+    };
     for (const tab of TABS) {
       await act(async () => {
         showTab(container, tab);
-        if (tab === 'view') await import('./tabs/ViewTab');
+        await preloadTab(tab);
       });
       english.set(tab, readableSlots(container));
     }
@@ -176,7 +183,7 @@ describe('RibbonToolbar localization (#4785)', () => {
     for (const tab of TABS) {
       await act(async () => {
         showTab(container, tab);
-        if (tab === 'view') await import('./tabs/ViewTab');
+        await preloadTab(tab);
       });
       const before = english.get(tab) ?? new Map<string, string>();
       const after = readableSlots(container);

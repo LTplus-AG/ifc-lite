@@ -130,6 +130,8 @@ test('zones are unavailable without sets or assignment, and available-empty when
 
 test('the Zones panel header discusses the zones source', async () => {
   await seed();
+  const { preloadDeferredPanel } = await import('@/lib/panels/deferred-panel-modules');
+  await preloadDeferredPanel('zones');
   const ui = render(renderPanelBody('zones', () => undefined));
   const button = ui.querySelector('button[aria-label="Discuss with AI"]');
   assert.ok(button);

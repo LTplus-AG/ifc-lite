@@ -35,7 +35,12 @@ function setup(): void {
 async function mount(): Promise<HTMLElement> {
   const { ConfirmDialogHost } = await loadDialogs();
   // Through the panel registry, as the sidebar renders it.
-  return render(<>{renderPanelBody('changeSets', () => {})}<ConfirmDialogHost /></>);
+  const ui = render(<>{renderPanelBody('changeSets', () => {})}<ConfirmDialogHost /></>);
+  await waitFor(
+    () => [...ui.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'New'),
+    'ChangeSetPanel mounts',
+  );
+  return ui;
 }
 
 function button(scope: ParentNode, label: string): HTMLButtonElement {

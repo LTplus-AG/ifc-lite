@@ -123,6 +123,8 @@ test('#6833 changes: reverted pairs are hidden as in the drawer and an edit stal
 
 test('#6833 changes: the Changes drawer header attaches the journal', async () => {
   const { store } = await seed(['A']);
+  const { preloadDeferredPanel } = await import('@/lib/panels/deferred-panel-modules');
+  await preloadDeferredPanel('changes');
   useViewerStore.getState().setProperty('A', idsOfType(store, 'IfcWall')[0], 'Pset_Review', 'Status', 'draft', PropertyValueType.Label);
   const ui = render(renderPanelBody('changes', () => undefined));
   const discuss = ui.querySelector<HTMLButtonElement>('button[aria-label="Discuss with AI"]');

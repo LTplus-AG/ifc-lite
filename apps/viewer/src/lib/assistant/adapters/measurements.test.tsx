@@ -124,7 +124,9 @@ test('#6833 measurements: a new or deleted measurement, a placement move or an e
   assert.equal(evidenceIsCurrent(snapshot), false, 'a model edit');
 });
 
-test('#6833 measurements: the Measurements panel header attaches this source', () => {
+test('#6833 measurements: the Measurements panel header attaches this source', async () => {
+  const { preloadDeferredPanel } = await import('@/lib/panels/deferred-panel-modules');
+  await preloadDeferredPanel('measurements');
   seedAllKinds();
   const ui = render(renderPanelBody('measurements', () => undefined));
   const button = ui.querySelector('button[aria-label="Discuss with AI"]');

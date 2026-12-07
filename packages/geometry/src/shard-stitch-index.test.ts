@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { deflateSync } from 'fflate';
 import * as stitch from './shard-stitch.js';
@@ -69,7 +70,10 @@ describe('assembleBlockedSource & blockStoreByteSource', () => {
     expect(stitch.blockStoreByteSource).toBeDefined();
     const blockSize = stitch.FILE_SHARD_BLOCK_SIZE;
     const raw = new Uint8Array(blockSize * 2 + 1234);
-    for (let i = 0; i < raw.length; i++) raw[i] = (i * 31 + (i >> 7)) & 0xff;
+    for (let i = 0; i < raw.length; i++) {
+      const blockNo = Math.floor(i / blockSize);
+      raw[i] = (i * 31 + (i >> 7) + blockNo * 73) & 0xff;
+    }
     // Block 0: LZ4, Block 1: deflate, Block 2: verbatim
     const scratch = stitch.createLz4CompressScratch(blockSize);
     const b0Raw = raw.subarray(0, blockSize);
@@ -187,6 +191,28 @@ describe('assembleBlockedSource & blockStoreByteSource', () => {
       contentKey: 'bad-mode',
     });
     expect(() => badMode.read(0, 10)).toThrow(/unsupported block mode/);
+
+    // Oversized mode-0 deflate block must throw identically on BOTH cold reads and warm reads (after eviction into pool)
+    const okDeflate0 = deflateSync(new Uint8Array(16).fill(0x55), { level: 1 });
+    const okDeflate1 = deflateSync(new Uint8Array(16).fill(0x77), { level: 1 });
+    const oversizedDeflate = deflateSync(new Uint8Array(24).fill(0x66), { level: 1 });
+    const deflatePayload = new Uint8Array(okDeflate0.length + okDeflate1.length + oversizedDeflate.length);
+    deflatePayload.set(okDeflate0, 0);
+    deflatePayload.set(okDeflate1, okDeflate0.length);
+    deflatePayload.set(oversizedDeflate, okDeflate0.length + okDeflate1.length);
+    const badDeflate = stitch.blockStoreByteSource({
+      kind: 'blocked',
+      blocks: deflatePayload,
+      index: Uint32Array.from([0, okDeflate0.length, okDeflate0.length + okDeflate1.length, deflatePayload.length]),
+      storedMask: Uint8Array.from([0, 0, 0]),
+      blockSize: 16,
+      totalLength: 48,
+      contentKey: 'bad-deflate',
+    }, 16); // 1-block cache: reading block 0 then block 1 evicts block 0's 16-byte buffer into the reuse pool
+    expect(() => badDeflate.read(32, 16)).toThrow(/corrupt deflate/); // cold read
+    expect(badDeflate.read(0, 16)).toEqual(new Uint8Array(16).fill(0x55));
+    expect(badDeflate.read(16, 16)).toEqual(new Uint8Array(16).fill(0x77)); // evicts block 0 into pool
+    expect(() => badDeflate.read(32, 16)).toThrow(/corrupt deflate/); // warm read with exact-size pooled buffer available
   });
 
   it('aligns shard ranges to 1 MiB boundaries without ever emitting empty shards', () => {
@@ -274,6 +300,17 @@ describe('assembleBlockedSource & blockStoreByteSource', () => {
     expect(placementIdentity).toMatch(/^placement-sha256-1m-v1:[0-9a-f]{64}$/);
     const bs = stitch.blockStoreByteSource(blockedSource);
     expect(bs.read(0, file.size)).toEqual(bytes);
+
+    // Reject files > 4 GiB (offsets cannot fit in Uint32Array) and unaligned non-final shard ranges.
+    const oversizedFile = new File([], 'huge.ifc');
+    Object.defineProperty(oversizedFile, 'size', { value: 0x1_0000_0001 });
+    await expect(stitch.scanFileShard(mockApi, oversizedFile, 0, stitch.FILE_SHARD_BLOCK_SIZE))
+      .rejects.toThrow(/4 GiB/);
+    const twoBlockFile = new File([new Uint8Array(stitch.FILE_SHARD_BLOCK_SIZE + 128)], 'two-block.ifc');
+    await expect(stitch.scanFileShard(mockApi, twoBlockFile, 1, stitch.FILE_SHARD_BLOCK_SIZE))
+      .rejects.toThrow(/rangeStart/);
+    await expect(stitch.scanFileShard(mockApi, twoBlockFile, 0, stitch.FILE_SHARD_BLOCK_SIZE - 1))
+      .rejects.toThrow(/rangeEnd/);
   });
 
   it('produces distinct SHA-256 contentKeys for distinct verbatim files when WebCrypto is unavailable', async () => {
@@ -281,33 +318,44 @@ describe('assembleBlockedSource & blockStoreByteSource', () => {
     const blockSize = stitch.FILE_SHARD_BLOCK_SIZE;
     const fileA = new Uint8Array(blockSize).fill(0x41);
     const fileB = new Uint8Array(blockSize).fill(0x42);
-    const a1 = await stitch.assembleBlockedSource([
-      { compressedBlocks: fileA, blockSizes: Uint32Array.from([blockSize]), storedMask: Uint8Array.from([1]), sha256ChunkHexes: [] },
-    ], blockSize);
-    const a2 = await stitch.assembleBlockedSource([
-      { compressedBlocks: fileA, blockSizes: Uint32Array.from([blockSize]), storedMask: Uint8Array.from([1]), sha256ChunkHexes: [] },
-    ], blockSize);
-    const b1 = await stitch.assembleBlockedSource([
-      { compressedBlocks: fileB, blockSizes: Uint32Array.from([blockSize]), storedMask: Uint8Array.from([1]), sha256ChunkHexes: [] },
-    ], blockSize);
-    expect(a1.placementIdentity).toBeUndefined();
-    expect(a1.blockedSource.contentKey).toMatch(/^blocked-sha256-[0-9a-f]{64}$/);
-    expect(a1.blockedSource.contentKey).toBe(a2.blockedSource.contentKey);
-    expect(a1.blockedSource.contentKey).not.toBe(b1.blockedSource.contentKey);
 
-    // Cross-check the pure-JS SHA-256 fallback digest against WebCrypto SHA-256.
+    // Compute expected digest via node:crypto before stubbing global WebCrypto off during assembly.
     const header = new Uint8Array(12);
     const dv = new DataView(header.buffer);
     dv.setUint32(4, blockSize >>> 0, false);
     dv.setUint32(8, 1, false);
     const idx = Uint32Array.from([0, blockSize]);
     const idxBytes = new Uint8Array(idx.buffer);
-    const combined = new Uint8Array(12 + 1 + idxBytes.byteLength + fileA.byteLength);
-    combined.set(header, 0);
-    combined.set(Uint8Array.from([1]), 12);
-    combined.set(idxBytes, 13);
-    combined.set(fileA, 13 + idxBytes.byteLength);
-    const webHash = Buffer.from(await crypto.subtle.digest('SHA-256', combined)).toString('hex');
-    expect(a1.blockedSource.contentKey).toBe(`blocked-sha256-${webHash}`);
+    const expectedHash = createHash('sha256')
+      .update(header)
+      .update(Uint8Array.from([1]))
+      .update(idxBytes)
+      .update(fileA)
+      .digest('hex');
+
+    const origCryptoDesc = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+    Object.defineProperty(globalThis, 'crypto', { value: undefined, configurable: true, writable: true });
+    let a1: Awaited<ReturnType<typeof stitch.assembleBlockedSource>>;
+    let a2: Awaited<ReturnType<typeof stitch.assembleBlockedSource>>;
+    let b1: Awaited<ReturnType<typeof stitch.assembleBlockedSource>>;
+    try {
+      a1 = await stitch.assembleBlockedSource([
+        { compressedBlocks: fileA, blockSizes: Uint32Array.from([blockSize]), storedMask: Uint8Array.from([1]), sha256ChunkHexes: [] },
+      ], blockSize);
+      a2 = await stitch.assembleBlockedSource([
+        { compressedBlocks: fileA, blockSizes: Uint32Array.from([blockSize]), storedMask: Uint8Array.from([1]), sha256ChunkHexes: [] },
+      ], blockSize);
+      b1 = await stitch.assembleBlockedSource([
+        { compressedBlocks: fileB, blockSizes: Uint32Array.from([blockSize]), storedMask: Uint8Array.from([1]), sha256ChunkHexes: [] },
+      ], blockSize);
+    } finally {
+      if (origCryptoDesc) Object.defineProperty(globalThis, 'crypto', origCryptoDesc);
+      else Reflect.deleteProperty(globalThis, 'crypto');
+    }
+
+    expect(a1.placementIdentity).toBeUndefined();
+    expect(a1.blockedSource.contentKey).toBe(`blocked-sha256-${expectedHash}`);
+    expect(a1.blockedSource.contentKey).toBe(a2.blockedSource.contentKey);
+    expect(a1.blockedSource.contentKey).not.toBe(b1.blockedSource.contentKey);
   });
 });

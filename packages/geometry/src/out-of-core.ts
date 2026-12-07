@@ -199,6 +199,12 @@ export function createSparseInstallScratch(
   chunkBytes = DEFAULT_PACK_CHUNK_BYTES,
   maxSpans = DEFAULT_PACK_MAX_SPANS,
 ): SparseInstallScratch {
+  if (!Number.isInteger(chunkBytes) || chunkBytes < 1) {
+    throw new RangeError(`createSparseInstallScratch invalid chunkBytes: ${chunkBytes}`);
+  }
+  if (!Number.isInteger(maxSpans) || maxSpans < 1) {
+    throw new RangeError(`createSparseInstallScratch invalid maxSpans: ${maxSpans}`);
+  }
   return {
     chunk: new Uint8Array(chunkBytes),
     spans: new Uint32Array(maxSpans * 3),
@@ -248,6 +254,9 @@ export function installSparseIds(
     );
     const maxChunk = buf.chunk.byteLength;
     const maxSpans = Math.floor(buf.spans.length / 3);
+    if (maxSpans < 1) {
+      throw new RangeError(`installSparseIds scratch.spans must hold at least 3 entries, got ${buf.spans.length}`);
+    }
     let chunkPos = 0;
     let spanCount = 0;
     let flushMs = 0;
@@ -318,16 +327,35 @@ export function ensureSparseClosure(
   index: OutOfCoreIndex,
   roots: Uint32Array,
   stats: SparseFetchStats,
-  _plan: ReadPlanOptions = DEFAULT_READ_PLAN,
+  plan: ReadPlanOptions = DEFAULT_READ_PLAN,
   scratch?: SparseInstallScratch,
 ): void {
+  const useCustomPlan = plan !== DEFAULT_READ_PLAN;
   let walk = roots;
   // Bounded by the file: every round installs or retires each id it was given.
   for (;;) {
     const missing = api.sparseExpand(walk, SPARSE_FULL_CLOSURE);
     if (missing.length === 0) return;
     stats.rounds++;
-    installSparseIds(api, source, index, missing, stats, scratch);
+    if (useCustomPlan) {
+      const { reads, absent } = planReads(index, missing, plan);
+      for (let i = 0; i < reads.length; i++) {
+        const read = reads[i];
+        const t0 = performance.now();
+        const chunk = source.read(read.offset, read.length);
+        stats.readMs += performance.now() - t0;
+        if (chunk.byteLength !== read.length) {
+          throw new RangeError(`Sparse read at ${read.offset}+${read.length} out of bounds (read ${chunk.byteLength} bytes)`);
+        }
+        installChunk(api, read.spans, chunk);
+        stats.reads++;
+        stats.bytesRead += chunk.byteLength;
+        stats.records += read.spans.length / 3;
+      }
+      if (absent.length > 0) api.sparseMarkAbsent(absent);
+    } else {
+      installSparseIds(api, source, index, missing, stats, scratch);
+    }
     walk = missing;
   }
 }

@@ -25,8 +25,11 @@ export function configureOutOfCore(
   readFeatureFlag?: (key: string) => unknown,
 ): void {
   const ramp = primary && !retry ? readFeatureFlag : () => undefined;
-  // Only an "on" is handed over: unset, the pool reads the explicit flag itself when the load starts.
-  processor.outOfCore = isPerfFlagOn(resolvePerfFlag(getPerfFlagDefinition('outOfCore'), ramp)) ? true : undefined;
+  const resolved = resolvePerfFlag(getPerfFlagDefinition('outOfCore'), ramp);
+  // Hand over an explicit "on"; on a resource/tier retry with no explicit override, disable automatic
+  // size-based activation explicitly (`false`) so retries return to whole-file ingest. Otherwise leave
+  // unset so the pool applies explicit kill-switches or the >= 200 MiB threshold itself.
+  processor.outOfCore = isPerfFlagOn(resolved) ? true : (retry ? false : undefined);
   processor.onOutOfCoreDecision = primary ? (ran) => { if (isCurrent()) recordAppliedPerfFlag('outOfCore', ran); } : undefined;
 }
 

@@ -126,7 +126,7 @@ impl<'a> Origin<'a> {
 /// when first compared.
 pub(super) struct SourceRecord<'a> {
     origin: &'a Origin<'a>,
-    pub(super) line: &'a [u8],
+    line: &'a [u8],
     key: OnceCell<Option<String>>,
 }
 

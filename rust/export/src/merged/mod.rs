@@ -270,7 +270,7 @@ pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (St
         application::unify_applications(&index, &included, offset, &mut plan, &mut applications);
 
         parents.separate_ids.extend(plan.kept_apart.iter().map(|id| id.saturating_add(offset)));
-        if !is_first { orphan_shape::collect_dropped_roots(&index, &plan, &included, &guid_to_final, &kept_apart, offset, &mut dropped_shapes); }
+        if !is_first { orphan_shape::collect_dropped_roots(&index, &plan, &included, offset, &mut dropped_shapes); }
 
         // IFC2X3 `$` OwnerHistory: this model's first written one, else an earlier model's (#4686).
         if crate::schema_convert::targets_ifc2x3(&schema) {

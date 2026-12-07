@@ -2,10 +2,10 @@
 //! Withhold the placement and shape records only a merge-dropped product
 //! reached (#12738, Rust twin of `packages/export/src/merged-orphan-shape.ts`).
 //!
-//! When a product unifies onto an earlier model's record by GlobalId, the
-//! later model's product line is skipped, while its `IfcProductDefinitionShape`,
-//! representations, items and `IfcLocalPlacement` were still emitted with
-//! nothing owning them.
+//! When a product unifies onto an earlier model's record (either by GlobalId or
+//! by spatial container matching), the later model's product line is skipped,
+//! while its `IfcProductDefinitionShape`, representations, items and
+//! `IfcLocalPlacement` were still emitted with nothing owning them.
 //!
 //! [`withhold_orphaned_shapes`] runs once on the finished DATA section:
 //! 1. The forward closure of the dropped products' placement and representation
@@ -25,7 +25,6 @@ use std::ops::Range;
 use ifc_lite_core::parser::{is_step_value, parse_ref, StepRecord};
 use ifc_lite_core::{slot, EntityScanner, IfcType, StepListItems};
 
-use super::guid::{GuidRecord, KeptApart};
 use super::line_edit::arg_refs;
 use super::plan::{ModelIndex, ModelPlan};
 use crate::step_text::ref_spans;
@@ -33,33 +32,18 @@ use crate::step_text::ref_spans;
 const PLACEMENT_SLOT: usize = slot::IfcProduct::OBJECT_PLACEMENT.index();
 const REPRESENTATION_SLOT: usize = slot::IfcProduct::REPRESENTATION.index();
 
-fn is_product_record(bytes: &[u8]) -> bool {
-    StepRecord::parse(bytes).is_some_and(|record| {
-        record.keyword().is_some_and(|kw| IfcType::from_str(kw).is_subtype_of(IfcType::IfcProduct))
-            && record.attrs().count() > REPRESENTATION_SLOT
-    })
-}
-
 /// Record the final placement and representation ids of products in this model
-/// that unified onto an earlier model's product by GlobalId.
-pub(super) fn collect_dropped_roots<'a>(
-    index: &ModelIndex<'a>,
+/// that were dropped by unification (both GlobalId-unified and spatially
+/// matched containers such as `IfcSite`, `IfcBuilding`, `IfcBuildingStorey`).
+pub(super) fn collect_dropped_roots(
+    index: &ModelIndex<'_>,
     plan: &ModelPlan,
     included: &HashSet<u32>,
-    guid_to_final: &HashMap<String, GuidRecord<'a>>,
-    kept_apart: &KeptApart,
     offset: u32,
     dropped: &mut HashSet<u32>,
 ) {
-    for (&id, guid) in &plan.local_guids {
-        let Some(&remapped) = plan.shared_remap.get(&id) else { continue };
-        if !included.contains(&id) {
-            continue;
-        }
-        let Some(prior) = kept_apart.copies_of(guid, guid_to_final).find(|r| r.final_id == remapped) else {
-            continue;
-        };
-        if !is_product_record(prior.source.line) {
+    for &id in plan.shared_remap.keys() {
+        if !included.contains(&id) || !plan.skip.contains(&id) {
             continue;
         }
         let Some(bytes) = index.line_bytes(id) else { continue };
@@ -67,13 +51,15 @@ pub(super) fn collect_dropped_roots<'a>(
         if !record.keyword().is_some_and(|kw| IfcType::from_str(kw).is_subtype_of(IfcType::IfcProduct)) {
             continue;
         }
-        let attrs: Vec<&[u8]> = record.attrs().collect();
+        let Some(attrs) = closed_items(record.attrs()) else { continue };
         if attrs.len() <= REPRESENTATION_SLOT {
             continue;
         }
         for slot_idx in [PLACEMENT_SLOT, REPRESENTATION_SLOT] {
             if let Some(target) = parse_ref(attrs[slot_idx]) {
-                dropped.insert(target.saturating_add(offset));
+                if !plan.shared_remap.contains_key(&target) {
+                    dropped.insert(target.saturating_add(offset));
+                }
             }
         }
     }

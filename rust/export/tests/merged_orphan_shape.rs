@@ -286,3 +286,145 @@ fn drops_indexed_colour_and_triangle_texture_maps_on_withheld_face_set() {
     assert_eq!(all(&rec_t, "IFCTRIANGULATEDFACESET").len(), 0, "{out_t}");
     assert_eq!(all(&rec_t, "IFCINDEXEDTRIANGLETEXTUREMAP").len(), 0, "{out_t}");
 }
+
+#[test]
+fn spatially_matched_sites_with_different_guids_withhold_unshared_and_keep_shared_placements() {
+    let base_site = |site_guid: &str, rel_guid: &str, extra: &[&str]| {
+        let mut lines: Vec<String> = vec![
+            "#1=IFCPROJECT('0000000000000000000001',$,'P',$,$,$,$,(#10),#20);".into(),
+            "#10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);".into(),
+            "#11=IFCAXIS2PLACEMENT3D(#12,$,$);".into(),
+            "#12=IFCCARTESIANPOINT((0.,0.,0.));".into(),
+            "#20=IFCUNITASSIGNMENT((#21));".into(),
+            "#21=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);".into(),
+            "#14=IFCLOCALPLACEMENT($,#11);".into(),
+            format!("#15=IFCSITE('{site_guid}',$,'Site',$,$,#14,$,$,.ELEMENT.,$,$,$,$,$);"),
+            format!("#16=IFCRELAGGREGATES('{rel_guid}',$,$,$,#1,(#15));"),
+        ];
+        lines.extend(extra.iter().map(|s| (*s).to_owned()));
+        file(&lines)
+    };
+    let opts = MergedOptions { schema: Some("IFC4".into()), ..Default::default() };
+
+    // Case 1: two same-name IfcSites with different GlobalIds and separate
+    // unshared placements — the later site's placement chain must be withheld.
+    let first = base_site("2VQ9wAx1j4Bh3OB5NYQuh1", "0ZsGd6uYf2HPuYZp2ZqN21", &[]);
+    let second = base_site("2VQ9wAx1j4Bh3OB5NYQuh2", "0ZsGd6uYf2HPuYZp2ZqN22", &[]);
+    let (out, stats) = export_merged_models(
+        &[
+            MergedModel { content: first.as_bytes(), id: "a".into(), included: None },
+            MergedModel { content: second.as_bytes(), id: "b".into(), included: None },
+        ],
+        &opts,
+    );
+    let mut records = HashMap::new();
+    let mut scanner = EntityScanner::new(&out);
+    while let Some((id, _, start, end)) = scanner.next_entity() {
+        let line = &out[start..end];
+        records.insert(id, line[line.find('=').unwrap() + 1..].trim_end_matches(';').trim().to_owned());
+    }
+    assert_eq!(all(&records, "IFCSITE").len(), 1, "{out}");
+    assert_eq!(all(&records, "IFCLOCALPLACEMENT").len(), 1, "orphaned spatially-matched site placement must be withheld:\n{out}");
+    assert_eq!(all(&records, "IFCAXIS2PLACEMENT3D").len(), 1, "orphaned axis placement must be withheld:\n{out}");
+    assert_eq!(all(&records, "IFCCARTESIANPOINT").len(), 1, "orphaned cartesian point must be withheld:\n{out}");
+    assert_eq!(stats.written, records.len(), "stats.written must reflect withheld records");
+    for (&id, body) in &records {
+        for target in collect_refs_outside_strings(body) {
+            assert!(records.contains_key(&target), "#{id} names missing #{target}: {body}\n{out}");
+        }
+    }
+
+    // Case 2: a surviving product in the second model hangs from the later
+    // site's placement — that shared placement must be preserved.
+    let second_shared = base_site(
+        "2VQ9wAx1j4Bh3OB5NYQuh2",
+        "0ZsGd6uYf2HPuYZp2ZqN22",
+        &[
+            "#30=IFCCARTESIANPOINT((5.,0.,0.));",
+            "#31=IFCAXIS2PLACEMENT3D(#30,$,$);",
+            "#32=IFCLOCALPLACEMENT(#14,#31);",
+            "#33=IFCWALL('00000000000000000000W2',$,'Wall2',$,$,#32,$,$,$);",
+            "#34=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB22',$,$,$,(#33),#15);",
+        ],
+    );
+    let (out_shared, stats_shared) = export_merged_models(
+        &[
+            MergedModel { content: first.as_bytes(), id: "a".into(), included: None },
+            MergedModel { content: second_shared.as_bytes(), id: "b".into(), included: None },
+        ],
+        &opts,
+    );
+    let mut rec_shared = HashMap::new();
+    let mut scanner_shared = EntityScanner::new(&out_shared);
+    while let Some((id, _, start, end)) = scanner_shared.next_entity() {
+        let line = &out_shared[start..end];
+        rec_shared.insert(id, line[line.find('=').unwrap() + 1..].trim_end_matches(';').trim().to_owned());
+    }
+    assert_eq!(all(&rec_shared, "IFCSITE").len(), 1, "{out_shared}");
+    assert_eq!(all(&rec_shared, "IFCLOCALPLACEMENT").len(), 3, "shared site placement must be preserved:\n{out_shared}");
+    let (_, wall2) = all(&rec_shared, "IFCWALL").into_iter().find(|(_, b)| b.contains("Wall2")).unwrap();
+    let wall2_placement_id: u32 = arg(wall2, 5).trim_start_matches('#').parse().unwrap();
+    let parent_id: u32 = arg(&rec_shared[&wall2_placement_id], 0).trim_start_matches('#').parse().unwrap();
+    assert!(rec_shared[&parent_id].starts_with("IFCLOCALPLACEMENT("), "{out_shared}");
+    assert_eq!(stats_shared.written, rec_shared.len(), "stats.written must match emitted records");
+    for (&id, body) in &rec_shared {
+        for target in collect_refs_outside_strings(body) {
+            assert!(rec_shared.contains_key(&target), "#{id} names missing #{target}: {body}\n{out_shared}");
+        }
+    }
+}
+
+#[test]
+fn spatially_matched_building_and_storey_with_different_guids_withhold_placements() {
+    let model_text = |site_g: &str, bldg_g: &str, storey_g: &str, r1: &str, r2: &str, r3: &str| {
+        file(&[
+            "#1=IFCPROJECT('0000000000000000000001',$,'P',$,$,$,$,(#10),#20);".into(),
+            "#10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);".into(),
+            "#11=IFCAXIS2PLACEMENT3D(#12,$,$);".into(),
+            "#12=IFCCARTESIANPOINT((0.,0.,0.));".into(),
+            "#20=IFCUNITASSIGNMENT((#21));".into(),
+            "#21=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);".into(),
+            "#14=IFCLOCALPLACEMENT($,#11);".into(),
+            format!("#15=IFCSITE('{site_g}',$,'Site',$,$,#14,$,$,.ELEMENT.,$,$,$,$,$);"),
+            "#16=IFCLOCALPLACEMENT(#14,#11);".into(),
+            format!("#17=IFCBUILDING('{bldg_g}',$,'Building',$,$,#16,$,$,.ELEMENT.,$,$,$);"),
+            "#18=IFCLOCALPLACEMENT(#16,#11);".into(),
+            format!("#19=IFCBUILDINGSTOREY('{storey_g}',$,'Level 1',$,$,#18,$,$,.ELEMENT.,0.);"),
+            format!("#22=IFCRELAGGREGATES('{r1}',$,$,$,#1,(#15));"),
+            format!("#23=IFCRELAGGREGATES('{r2}',$,$,$,#15,(#17));"),
+            format!("#24=IFCRELAGGREGATES('{r3}',$,$,$,#17,(#19));"),
+        ])
+    };
+    let a = model_text(
+        "2VQ9wAx1j4Bh3OB5NYQuA1", "1Ft6j5nDX5ceP1YjUiqDA1", "3Sdb8BMs9DYv1fJ5wP2yA1",
+        "0ZsGd6uYf2HPuYZp2ZqNA1", "0ZsGd6uYf2HPuYZp2ZqNA2", "0ZsGd6uYf2HPuYZp2ZqNA3",
+    );
+    let b = model_text(
+        "2VQ9wAx1j4Bh3OB5NYQuB1", "1Ft6j5nDX5ceP1YjUiqDB1", "3Sdb8BMs9DYv1fJ5wP2yB1",
+        "0ZsGd6uYf2HPuYZp2ZqNB1", "0ZsGd6uYf2HPuYZp2ZqNB2", "0ZsGd6uYf2HPuYZp2ZqNB3",
+    );
+    let opts = MergedOptions { schema: Some("IFC4".into()), ..Default::default() };
+    let (out, stats) = export_merged_models(
+        &[
+            MergedModel { content: a.as_bytes(), id: "a".into(), included: None },
+            MergedModel { content: b.as_bytes(), id: "b".into(), included: None },
+        ],
+        &opts,
+    );
+    let mut records = HashMap::new();
+    let mut scanner = EntityScanner::new(&out);
+    while let Some((id, _, start, end)) = scanner.next_entity() {
+        let line = &out[start..end];
+        records.insert(id, line[line.find('=').unwrap() + 1..].trim_end_matches(';').trim().to_owned());
+    }
+    assert_eq!(all(&records, "IFCSITE").len(), 1, "{out}");
+    assert_eq!(all(&records, "IFCBUILDING").len(), 1, "{out}");
+    assert_eq!(all(&records, "IFCBUILDINGSTOREY").len(), 1, "{out}");
+    assert_eq!(all(&records, "IFCLOCALPLACEMENT").len(), 3, "all three later spatial container placements must be withheld:\n{out}");
+    assert_eq!(stats.written, records.len());
+    for (&id, body) in &records {
+        for target in collect_refs_outside_strings(body) {
+            assert!(records.contains_key(&target), "#{id} names missing #{target}: {body}\n{out}");
+        }
+    }
+}

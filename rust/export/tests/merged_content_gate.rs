@@ -1463,3 +1463,115 @@ fn retracts_kept_apart_headline_counts_and_guids_when_omitted_by_upgrade_pruning
         assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
     }
 }
+
+#[test]
+fn re_stamps_the_second_of_two_identical_local_copies_without_warning() {
+    let mut b = building("b", &Building::default());
+    b.push(format!("#9=IFCWALL('{}',$,'Wall',$,$,$,$,'W-1',.STANDARD.);", guid("wall")));
+    let (out, warnings) = merge(&pair(building("a", &Building::default()), b), &ifc4());
+    let walls = lines_of(&out, "IFCWALL");
+    assert_eq!(walls.len(), 2, "{out}");
+    let guids: Vec<&str> = walls.iter().map(|l| {
+        let start = l.find('\'').unwrap() + 1;
+        &l[start..start + 22]
+    }).collect();
+    assert_eq!(guids.iter().copied().collect::<std::collections::HashSet<_>>().len(), 2, "{guids:?}");
+    assert_eq!(guids.iter().filter(|&&g| g == guid("wall")).count(), 1, "{guids:?}");
+    assert_eq!(warnings, Vec::<String>::new());
+    assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
+}
+
+#[test]
+fn follows_source_order_for_first_local_when_express_ids_are_out_of_order() {
+    let a = building("a", &Building::default());
+    let base_b = building("b", &Building::default());
+
+    // Case 1: #9 (edited) precedes #6 (identical) in source bytes -> #9 kept apart, #6 re-stamped -> 3 walls.
+    let mut b_edited_first = base_b[..5].to_vec();
+    b_edited_first.push(format!("#9=IFCWALL('{}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);", guid("wall")));
+    b_edited_first.push(format!("#6=IFCWALL('{}',$,'Wall',$,$,$,$,'W-1',.STANDARD.);", guid("wall")));
+    b_edited_first.extend_from_slice(&base_b[6..]);
+    let (edited_out, edited_w) = merge(&pair(a.clone(), b_edited_first), &ifc4());
+    let edited_walls = lines_of(&edited_out, "IFCWALL");
+    assert_eq!(edited_walls.len(), 3, "{edited_out}");
+    assert_eq!(edited_walls.iter().filter(|l| l.contains("'Wall (edited)'")).count(), 1, "{edited_out}");
+    let edited_guids: Vec<&str> = edited_walls.iter().map(|l| {
+        let start = l.find('\'').unwrap() + 1;
+        &l[start..start + 22]
+    }).collect();
+    assert_eq!(edited_guids.iter().copied().collect::<std::collections::HashSet<_>>().len(), 3, "{edited_guids:?}");
+    assert_eq!(edited_guids.iter().filter(|&&g| g == guid("wall")).count(), 1, "{edited_guids:?}");
+    assert_eq!(edited_w, vec![format!(
+        "1 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): {}",
+        guid("wall"),
+    )]);
+
+    // Case 2: #9 (identical) precedes #6 (edited) in source bytes -> #9 unifies, #6 kept apart -> 2 walls.
+    let mut b_identical_first = base_b[..5].to_vec();
+    b_identical_first.push(format!("#9=IFCWALL('{}',$,'Wall',$,$,$,$,'W-1',.STANDARD.);", guid("wall")));
+    b_identical_first.push(format!("#6=IFCWALL('{}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);", guid("wall")));
+    b_identical_first.extend_from_slice(&base_b[6..]);
+    let (id_out, id_w) = merge(&pair(a.clone(), b_identical_first), &ifc4());
+    let id_walls = lines_of(&id_out, "IFCWALL");
+    assert_eq!(id_walls.len(), 2, "{id_out}");
+    assert_eq!(id_walls.iter().filter(|l| l.contains("'Wall (edited)'")).count(), 1, "{id_out}");
+    let id_guids: Vec<&str> = id_walls.iter().map(|l| {
+        let start = l.find('\'').unwrap() + 1;
+        &l[start..start + 22]
+    }).collect();
+    assert_eq!(id_guids.iter().copied().collect::<std::collections::HashSet<_>>().len(), 2, "{id_guids:?}");
+    assert_eq!(id_guids.iter().filter(|&&g| g == guid("wall")).count(), 1, "{id_guids:?}");
+    assert_eq!(id_w, vec![format!(
+        "1 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): {}",
+        guid("wall"),
+    )]);
+
+    // Case 3: #9 (identical, in Site B1) precedes #6 (identical, in Site B2) with drop_empty_containers ->
+    // #9 unifies so Site B1 drops, #6 survives so Site B2 stays.
+    let b_two_sites = vec![
+        format!("#1=IFCPROJECT('{}',$,'P',$,$,$,$,$,#3);", guid("pb2")),
+        "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);".into(),
+        "#3=IFCUNITASSIGNMENT((#2));".into(),
+        format!("#4=IFCSITE('{}',$,'Site B1',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);", guid("siteb1")),
+        format!("#5=IFCSITE('{}',$,'Site B2',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);", guid("siteb2")),
+        format!("#10=IFCRELAGGREGATES('{}',$,$,$,#1,(#4,#5));", guid("rab2")),
+        format!("#9=IFCWALL('{}',$,'Wall',$,$,$,$,'W-1',.STANDARD.);", guid("wall")),
+        format!("#6=IFCWALL('{}',$,'Wall',$,$,$,$,'W-1',.STANDARD.);", guid("wall")),
+        format!("#11=IFCRELCONTAINEDINSPATIALSTRUCTURE('{}',$,$,$,(#9),#4);", guid("rcb1")),
+        format!("#12=IFCRELCONTAINEDINSPATIALSTRUCTURE('{}',$,$,$,(#6),#5);", guid("rcb2")),
+    ];
+    let opts = MergedOptions { drop_empty_containers: true, merge_sites: ContainerMergeStrategy::ByName, ..ifc4() };
+    let (dropped_out, _) = merge(&pair(a, b_two_sites), &opts);
+    assert!(!dropped_out.contains(&guid("siteb1")), "{dropped_out}");
+    assert!(dropped_out.contains(&guid("siteb2")), "{dropped_out}");
+    assert_eq!(lines_of(&dropped_out, "IFCWALL").len(), 2, "{dropped_out}");
+    assert!(dangling(&dropped_out).is_empty(), "{:?}\n{dropped_out}", dangling(&dropped_out));
+}
+
+#[test]
+fn keeps_later_site_when_first_model_introduces_a_repeated_global_id_out_of_order() {
+    let dup_guid = guid("dupnew");
+    let a = vec![
+        format!("#1=IFCPROJECT('{}',$,'P',$,$,$,$,$,#3);", guid("pa_dup")),
+        "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);".into(),
+        "#3=IFCUNITASSIGNMENT((#2));".into(),
+        format!("#4=IFCSITE('{}',$,'Site A',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);", guid("sitea_dup")),
+        format!("#5=IFCRELAGGREGATES('{}',$,$,$,#1,(#4));", guid("raa_dup")),
+        format!("#9=IFCWALL('{dup_guid}',$,'Wall 1',$,$,$,$,'W-1',.STANDARD.);"),
+        format!("#6=IFCWALL('{dup_guid}',$,'Wall 2',$,$,$,$,'W-2',.STANDARD.);"),
+        format!("#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('{}',$,$,$,(#9,#6),#4);", guid("rca_dup")),
+    ];
+    let b = vec![
+        format!("#1=IFCPROJECT('{}',$,'P',$,$,$,$,$,#3);", guid("pb_dup")),
+        "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);".into(),
+        "#3=IFCUNITASSIGNMENT((#2));".into(),
+        format!("#4=IFCSITE('{}',$,'Site B',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);", guid("siteb_dup")),
+        format!("#5=IFCRELAGGREGATES('{}',$,$,$,#1,(#4));", guid("rab_dup")),
+        format!("#6=IFCWALL('{dup_guid}',$,'Wall 1',$,$,$,$,'W-1',.STANDARD.);"),
+        format!("#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('{}',$,$,$,(#6),#4);", guid("rcb_dup")),
+    ];
+    let opts = MergedOptions { drop_empty_containers: true, merge_sites: ContainerMergeStrategy::ByName, ..ifc4() };
+    let (out, _) = merge(&pair(a, b), &opts);
+    assert!(out.contains(&guid("siteb_dup")), "{out}");
+    assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
+}

@@ -52,4 +52,44 @@ describe('PlannerGuids (#12648)', () => {
     expect(planner.plan(b)).toEqual(new Map([[40, 40]]));
     expect(planner.plan(c)).toEqual(new Map());
   });
+
+  it('uses source byte order for firstLocal and marks repeated newly-introduced GlobalIds unknown (#12719)', async () => {
+    const wallGuid = guid('wall');
+    const a = await plannerModel([
+      `#6=IFCWALL('${wallGuid}',$,'Wall',$,$,$,$,'W-1',.STANDARD.);`,
+    ], 0);
+    // Out-of-order IDs in B: #9 (edited) precedes #6 (identical) in source bytes.
+    const bEditedFirst = await plannerModel([
+      `#9=IFCWALL('${wallGuid}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);`,
+      `#6=IFCWALL('${wallGuid}',$,'Wall',$,$,$,$,'W-1',.STANDARD.);`,
+    ], 1);
+    const planner1 = new PlannerGuids(scale => scale === 1, isSharedContainerType);
+    planner1.plan(a);
+    expect(planner1.plan(bEditedFirst)).toEqual(new Map());
+
+    // Out-of-order IDs in B: #9 (identical) precedes #6 (edited) in source bytes -> #9 unifies onto A's #6.
+    const bIdenticalFirst = await plannerModel([
+      `#9=IFCWALL('${wallGuid}',$,'Wall',$,$,$,$,'W-1',.STANDARD.);`,
+      `#6=IFCWALL('${wallGuid}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);`,
+    ], 1);
+    const planner2 = new PlannerGuids(scale => scale === 1, isSharedContainerType);
+    planner2.plan(a);
+    expect(planner2.plan(bIdenticalFirst)).toEqual(new Map([[9, 6]]));
+
+    // Newly-introduced GlobalId repeated inside introducing model A is recorded as unknown (matching Rust empty_guids.rs),
+    // whether IDs are ascending or out of order.
+    const dupGuid = guid('dupnew');
+    for (const lines of [
+      [`#6=IFCWALL('${dupGuid}',$,'Wall 1',$,$,$,$,'W-1',.STANDARD.);`, `#9=IFCWALL('${dupGuid}',$,'Wall 2',$,$,$,$,'W-2',.STANDARD.);`],
+      [`#9=IFCWALL('${dupGuid}',$,'Wall 1',$,$,$,$,'W-1',.STANDARD.);`, `#6=IFCWALL('${dupGuid}',$,'Wall 2',$,$,$,$,'W-2',.STANDARD.);`],
+    ]) {
+      const aDup = await plannerModel(lines, 0);
+      const bRepeat = await plannerModel([
+        `#6=IFCWALL('${dupGuid}',$,'Wall 1',$,$,$,$,'W-1',.STANDARD.);`,
+      ], 1);
+      const planner3 = new PlannerGuids(scale => scale === 1, isSharedContainerType);
+      planner3.plan(aDup);
+      expect(planner3.plan(bRepeat)).toEqual(new Map());
+    }
+  });
 });

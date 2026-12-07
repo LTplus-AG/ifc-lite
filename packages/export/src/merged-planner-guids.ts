@@ -24,6 +24,8 @@
  * - a model exported across schemas: conversion may replace an entity with an
  *   IFCPROXY that carries a fresh GlobalId, so the source one is not recorded;
  * - a relationship: the claim pass itself may withhold it;
+ * - a GlobalId first introduced by a model that repeats it on multiple
+ *   included records (matching Rust's `empty_guids.rs`, #12719);
  * - an entity whose own GlobalId was already UNKNOWN.
  * The first copy a model writes keeps its GlobalId. Later copies are re-stamped.
  * A repeat unifies onto the first recorded copy whose content matches; one
@@ -128,7 +130,9 @@ export class PlannerGuids {
       }
     }
     const mintedRecords: [string, KnownRecord][] = [];
-    for (const [id, guid] of model.guids) {
+    // Replay deterministic GlobalId minting in emit order (ascending express id,
+    // matching `CompactEntityIndex` in `MergedExporter`) rather than source byte order (#12719).
+    for (const [id, guid] of inEmitOrder(model.guids)) {
       if (model.unifiedEarlier(id) || !model.isIncluded(id) || unified.has(id)) continue;
       const type = model.typeOf(id);
       const uncertainEntity = !canUnifyByGlobalId(type) || typeSets.has(id) || this.isContainer(type);
@@ -156,7 +160,13 @@ export class PlannerGuids {
     for (const [guid, copy] of copies) this.copies.set(guid, [...this.copies.get(guid) ?? [], copy]);
     const written = new Map<string, GuidRecord>();
     for (const [id, guid] of model.guids) {
-      if (written.has(guid) || settled.has(id) || model.unifiedEarlier(id) || !model.isIncluded(id)) continue;
+      if (settled.has(id) || model.unifiedEarlier(id) || !model.isIncluded(id)) continue;
+      if (written.has(guid)) {
+        // First introduced by a model that repeats it: mark UNKNOWN so the planner
+        // never unifies onto the wrong copy if emit order differs from source order (#12719).
+        written.set(guid, null);
+        continue;
+      }
       const type = model.typeOf(id);
       const known = model.keepsGuids && canUnifyByGlobalId(type) && !typeSets.has(id);
       written.set(guid, known ? { finalId: id + model.offset, scale: model.effectiveScale, container: this.isContainer(type), ...recordOrigin(model.origin, id) } : null);
@@ -182,4 +192,13 @@ export class PlannerGuids {
     }
     return sets;
   }
+}
+
+function inEmitOrder(guids: ReadonlyMap<number, string>): Iterable<[number, string]> {
+  let prev = -1;
+  for (const [id] of guids) {
+    if (id < prev) return [...guids].sort((a, b) => a[0] - b[0]);
+    prev = id;
+  }
+  return guids;
 }

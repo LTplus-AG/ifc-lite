@@ -1269,4 +1269,140 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
       expect(dangling(content)).toEqual([]);
     }
   });
+
+  it('re-stamps the second of two identical local copies under A\'s GlobalId without a kept-apart warning (#12719)', async () => {
+    const b = [
+      ...building('b'),
+      `#9=IFCWALL('${WALL}',$,'Wall',$,$,$,$,'W-1',.STANDARD.);`,
+    ];
+    const { content, warnings } = await merge([await model('a', building('a')), await model('b', b)]);
+    const walls = linesOf(content, 'IFCWALL');
+    expect(walls).toHaveLength(2);
+    const guids = walls.map(line => line.slice(line.indexOf("'") + 1, line.indexOf("'") + 23));
+    expect(new Set(guids).size).toBe(2);
+    expect(guids.filter(g => g === WALL)).toHaveLength(1);
+    expect(keptApart(warnings)).toEqual([]);
+    expect(dangling(content)).toEqual([]);
+  });
+
+  it('follows source order rather than expressId order for firstLocal when a later model repeats a GlobalId (#12719)', async () => {
+    const a = await model('a', building('a'));
+    // In B's source bytes, #9 appears BEFORE #6.
+    // Case 1: [edited (#9), identical (#6)] -> #9 is first in source order (kept apart), #6 is re-stamped -> 3 walls.
+    const bEditedFirst = [
+      ...building('b').slice(0, 5),
+      `#9=IFCWALL('${WALL}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);`,
+      `#6=IFCWALL('${WALL}',$,'Wall',$,$,$,$,'W-1',.STANDARD.);`,
+      ...building('b').slice(6),
+    ];
+    const editedFirst = await merge([a, await model('b', bEditedFirst)]);
+    const editedFirstWalls = linesOf(editedFirst.content, 'IFCWALL');
+    expect(editedFirstWalls).toHaveLength(3);
+    expect(editedFirstWalls.filter(line => line.includes("'Wall (edited)'"))).toHaveLength(1);
+    const editedFirstGuids = editedFirstWalls.map(line => line.slice(line.indexOf("'") + 1, line.indexOf("'") + 23));
+    expect(new Set(editedFirstGuids).size).toBe(3);
+    expect(editedFirstGuids.filter(g => g === WALL)).toHaveLength(1);
+    expect(keptApart(editedFirst.warnings)).toEqual([
+      `1 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): ${WALL}`,
+    ]);
+
+    // Case 2: [identical (#9), edited (#6)] -> #9 is first in source order (unified), #6 is kept apart -> 2 walls.
+    const bIdenticalFirst = [
+      ...building('b').slice(0, 5),
+      `#9=IFCWALL('${WALL}',$,'Wall',$,$,$,$,'W-1',.STANDARD.);`,
+      `#6=IFCWALL('${WALL}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);`,
+      ...building('b').slice(6),
+    ];
+    const identicalFirst = await merge([a, await model('b', bIdenticalFirst)]);
+    const identicalFirstWalls = linesOf(identicalFirst.content, 'IFCWALL');
+    expect(identicalFirstWalls).toHaveLength(2);
+    expect(identicalFirstWalls.filter(line => line.includes("'Wall (edited)'"))).toHaveLength(1);
+    const identicalFirstGuids = identicalFirstWalls.map(line => line.slice(line.indexOf("'") + 1, line.indexOf("'") + 23));
+    expect(new Set(identicalFirstGuids).size).toBe(2);
+    expect(identicalFirstGuids.filter(g => g === WALL)).toHaveLength(1);
+    expect(keptApart(identicalFirst.warnings)).toEqual([
+      `1 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): ${WALL}`,
+    ]);
+
+    // Case 3: [identical (#9 in Site B1), identical (#6 in Site B2)] with dropEmptyContainers ->
+    // #9 is first in source order and unifies onto A's wall so Site B1 empties and drops, while #6 keeps Site B2.
+    const bTwoSites = [
+      `#1=IFCPROJECT('${guid('pb2')}',$,'P',$,$,$,$,$,#3);`,
+      '#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      '#3=IFCUNITASSIGNMENT((#2));',
+      `#4=IFCSITE('${guid('siteb1')}',$,'Site B1',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);`,
+      `#5=IFCSITE('${guid('siteb2')}',$,'Site B2',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);`,
+      `#10=IFCRELAGGREGATES('${guid('rab2')}',$,$,$,#1,(#4,#5));`,
+      `#9=IFCWALL('${WALL}',$,'Wall',$,$,$,$,'W-1',.STANDARD.);`,
+      `#6=IFCWALL('${WALL}',$,'Wall',$,$,$,$,'W-1',.STANDARD.);`,
+      `#11=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('rcb1')}',$,$,$,(#9),#4);`,
+      `#12=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('rcb2')}',$,$,$,(#6),#5);`,
+    ];
+    const dropped = await merge([a, await model('b', bTwoSites)], { dropEmptyContainers: true, mergeSites: 'by-name' });
+    expect(dropped.content).not.toContain(guid('siteb1'));
+    expect(dropped.content).toContain(guid('siteb2'));
+    expect(linesOf(dropped.content, 'IFCWALL')).toHaveLength(2);
+    expect(dangling(dropped.content)).toEqual([]);
+  });
+
+  it('keeps B\'s site when A introduces a repeated GlobalId out of expressId order under dropEmptyContainers (#12719)', async () => {
+    const dupGuid = guid('dupnew');
+    // Model A introduces dupGuid twice with #9 ('Wall 1') before #6 ('Wall 2') in source order.
+    // The drop planner marks newly-introduced repeated GlobalIds as unknown (matching Rust empty_guids.rs)
+    // so it never withholds B's containment edge and drops B's non-empty site (WR41).
+    const a = [
+      `#1=IFCPROJECT('${guid('pa_dup')}',$,'P',$,$,$,$,$,#3);`,
+      '#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      '#3=IFCUNITASSIGNMENT((#2));',
+      `#4=IFCSITE('${guid('sitea_dup')}',$,'Site A',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);`,
+      `#5=IFCRELAGGREGATES('${guid('raa_dup')}',$,$,$,#1,(#4));`,
+      `#9=IFCWALL('${dupGuid}',$,'Wall 1',$,$,$,$,'W-1',.STANDARD.);`,
+      `#6=IFCWALL('${dupGuid}',$,'Wall 2',$,$,$,$,'W-2',.STANDARD.);`,
+      `#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('rca_dup')}',$,$,$,(#9,#6),#4);`,
+    ];
+    const b = [
+      `#1=IFCPROJECT('${guid('pb_dup')}',$,'P',$,$,$,$,$,#3);`,
+      '#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      '#3=IFCUNITASSIGNMENT((#2));',
+      `#4=IFCSITE('${guid('siteb_dup')}',$,'Site B',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);`,
+      `#5=IFCRELAGGREGATES('${guid('rab_dup')}',$,$,$,#1,(#4));`,
+      `#6=IFCWALL('${dupGuid}',$,'Wall 1',$,$,$,$,'W-1',.STANDARD.);`,
+      `#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('rcb_dup')}',$,$,$,(#6),#4);`,
+    ];
+    const { content } = await merge([await model('a', a), await model('b', b)], { dropEmptyContainers: true, mergeSites: 'by-name' });
+    expect(content).toContain(guid('siteb_dup'));
+    expect(dangling(content)).toEqual([]);
+  });
+
+  it('replays deterministic minting in emit order so C carrying a minted GlobalId never drops Site C when B repeats WALL out of expressId order (#12719)', async () => {
+    const a = await model('a', building('a'));
+    // In B, #9 ('Wall (edited 1)') precedes #6 ('Wall (edited 2)') in source bytes,
+    // while MergedExporter emits ascending expressIds (#6 gets WALL#b, #9 gets WALL#b#0).
+    const b = [
+      `#1=IFCPROJECT('${guid('pb_mint')}',$,'P',$,$,$,$,$,#3);`,
+      '#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      '#3=IFCUNITASSIGNMENT((#2));',
+      `#4=IFCSITE('${guid('siteb_mint')}',$,'Site B',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);`,
+      `#5=IFCRELAGGREGATES('${guid('rab_mint')}',$,$,$,#1,(#4));`,
+      `#9=IFCWALL('${WALL}',$,'Wall (edited 1)',$,$,$,$,'W-1',.STANDARD.);`,
+      `#6=IFCWALL('${WALL}',$,'Wall (edited 2)',$,$,$,$,'W-1',.STANDARD.);`,
+      `#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('rcb_mint')}',$,$,$,(#9,#6),#4);`,
+    ];
+    // Model C carries B's first-minted GlobalId (deterministicGlobalId(`${WALL}#b`), which emit gives to #6 'Wall (edited 2)')
+    // with #9's content ('Wall (edited 1)'). Emit keeps C's wall apart, so dropEmptyContainers must keep Site C.
+    const firstMinted = deterministicGlobalId(`${WALL}#b`);
+    const c = [
+      `#1=IFCPROJECT('${guid('pc_mint')}',$,'P',$,$,$,$,$,#3);`,
+      '#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      '#3=IFCUNITASSIGNMENT((#2));',
+      `#4=IFCSITE('${guid('sitec_mint')}',$,'Site C',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);`,
+      `#5=IFCRELAGGREGATES('${guid('rac_mint')}',$,$,$,#1,(#4));`,
+      `#6=IFCWALL('${firstMinted}',$,'Wall (edited 1)',$,$,$,$,'W-1',.STANDARD.);`,
+      `#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('rcc_mint')}',$,$,$,(#6),#4);`,
+    ];
+    const { content } = await merge([a, await model('b', b), await model('c', c)], { dropEmptyContainers: true, mergeSites: 'by-name' });
+    expect(content).toContain(guid('sitec_mint'));
+    expect(linesOf(content, 'IFCWALL')).toHaveLength(4);
+    expect(dangling(content)).toEqual([]);
+  });
 });

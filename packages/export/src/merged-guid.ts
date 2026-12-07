@@ -147,16 +147,30 @@ export function extractGlobalIdFast(
   return guid ?? (headEnd < recordEnd ? readLeadingGuid(bytes.decodeUtf8(ref.byteOffset, recordEnd)) : null);
 }
 
-/** Every rooted entity's GlobalId, by local id in index order: what GlobalId reconciliation works from. */
+/**
+ * Every rooted entity's GlobalId, by local id in source byte order (matching
+ * Rust's `ModelIndex::order`): what GlobalId reconciliation works from (#12719).
+ * `CompactEntityIndex` iterates by ascending express id, which diverges from
+ * source order when a model's records are not strictly ascending in the DATA
+ * section.
+ */
 export function readLocalGuids(
   index: Iterable<[number, ExportEntityRef]>,
   source: Uint8Array | IfcSourceBytes,
 ): Map<number, string> {
-  const guids = new Map<number, string>();
+  const entries: Array<[number, number, string]> = [];
+  let ordered = true;
+  let prevOffset = -1;
   for (const [id, ref] of index) {
     const guid = extractGlobalIdFast(ref, source);
-    if (guid !== null) guids.set(id, guid);
+    if (guid === null) continue;
+    if (ref.byteOffset < prevOffset) ordered = false;
+    prevOffset = ref.byteOffset;
+    entries.push([id, ref.byteOffset, guid]);
   }
+  if (!ordered) entries.sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+  const guids = new Map<number, string>();
+  for (const [id, , guid] of entries) guids.set(id, guid);
   return guids;
 }
 

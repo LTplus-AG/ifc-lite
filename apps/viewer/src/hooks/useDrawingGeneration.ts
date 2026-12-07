@@ -869,7 +869,7 @@ export function useDrawingGeneration({
     models,
     drawingRtcContext,
     drawingRtcContextKey,
-    publishDrawingWithPlanSymbols,
+    setDrawing, publishDrawingWithPlanSymbols,
     setDrawingStatus,
     setDrawingProgress,
     setDrawingError,

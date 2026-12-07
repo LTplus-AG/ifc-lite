@@ -58,3 +58,36 @@ ENDSEC;\nEND-ISO-10303-21;\n";
         "non-fill IfcStyledItem #22 must inspect Styles (#21) before decoding Item (#25); got spurious misses: {misses:?}"
     );
 }
+
+#[test]
+fn whole_file_fill_style_resolves_commented_annotation_fill_area_and_skips_non_fill_target() {
+    let ifc = "\
+ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+#4=IFCCARTESIANPOINT((0.,0.,0.));\n\
+#8=IFCCOLOURRGB($,0.25,0.5,0.75);\n\
+#9=IFCFILLAREASTYLE('Hatch',(#8));\n\
+#10=/* fill */ IfcAnnotationFillArea(#4,$);\n\
+#11=IFCSTYLEDITEM(#10,(#9),$);\n\
+#25=IFCPOLYLINE((#4));\n\
+#26=IFCSTYLEDITEM(#25,(#9),$);\n\
+ENDSEC;\nEND-ISO-10303-21;\n";
+    let bytes = ifc.as_bytes();
+    let full = build_entity_index(bytes);
+    let s11 = full[&11];
+    let s26 = full[&26];
+    let prepass_spans = PrepassSpans {
+        styled_items: vec![(11, s11.0, s11.1), (26, s26.0, s26.1)],
+        ..Default::default()
+    };
+    let mut decoder = EntityDecoder::with_index(bytes, full);
+    let res = resolve_prepass(
+        &prepass_spans,
+        &mut decoder,
+        ResolveOptions {
+            collect_indexed_colour_full: false,
+            defer_attached_styles: false,
+        },
+    );
+    assert!(res.geometry_style_index.contains_key(&10), "commented mixed-case IfcAnnotationFillArea #10 must resolve fill style");
+    assert!(!res.geometry_style_index.contains_key(&25), "non-fill IfcPolyline #25 must not acquire fill style");
+}

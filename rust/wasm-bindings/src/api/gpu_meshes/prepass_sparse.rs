@@ -226,10 +226,10 @@ impl IfcAPI {
         crate::api::set_js_prop(&facts_obj, "preamble", &js_sys::Uint8Array::from(preamble.as_slice()));
         set_u32_prop(&facts_obj, "inverseTargets", &inv_targets);
         set_u32_prop(&facts_obj, "inverseReferrers", &inv_referrers);
-        let refusal = if total_records != unique_records {
-            Some("entity ids that are reused or not indexed")
-        } else if project_id.is_none() {
+        let refusal = if project_id.is_none() {
             Some("missing IfcProject id requires whole-file unit resolution")
+        } else if total_records != unique_records {
+            Some("entity ids that are reused or not indexed")
         } else if misses.is_empty() && allow_placement_fallback && rtc_sample_count == 0 {
             Some("placement-bounds RTC fallback requires whole-file scan")
         } else { None };

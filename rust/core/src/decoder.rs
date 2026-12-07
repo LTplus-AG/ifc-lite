@@ -254,6 +254,11 @@ impl<'a> EntityDecoder<'a> {
         self.strict_reals
     }
 
+    /// Whether this decoder is backed by a sparse-arena index that records misses.
+    pub fn is_sparse(&self) -> bool {
+        self.sparse_misses.is_some()
+    }
+
     /// Temporarily toggle `strict_reals`, returning the previous setting (internal unit-resolution helper).
     pub(crate) fn replace_strict_reals(&mut self, strict: bool) -> bool {
         std::mem::replace(&mut self.strict_reals, strict)

@@ -33,6 +33,12 @@ pub(crate) fn fill_style_from_styled_item(
     decoder: &mut EntityDecoder,
 ) -> Option<super::GeometryStyleInfo> {
     let item_ref = styled.get_ref(0)?;
+    if !decoder.is_sparse() {
+        let raw = decoder.get_raw_bytes(item_ref)?;
+        if !ifc_lite_core::parser::StepRecord::parse(raw)?.keyword_is(b"IFCANNOTATIONFILLAREA") {
+            return None;
+        }
+    }
     let refs = styled.get_refs(1)?;
     if refs.len() > 64 {
         return None;

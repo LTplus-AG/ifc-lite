@@ -54,12 +54,13 @@ describe('parsePolicy: the committed .github/queue-bot.yml', () => {
     expect(p.maintainers).toEqual(['louistrue']);
     expect(p.queueRef.prefix).toBe('queue/main/');
     expect(p.queueRef.requiredChecks).toHaveLength(3);
-    expect(p.batching).toEqual({ maxSize: 1, adaptiveBelowFailureRate: 0.15, parallel: 2 });
+    expect(p.batching).toEqual({ maxSize: 3, adaptiveBelowFailureRate: 0.3, parallel: 2 });
     expect(p.singletons.paths).toEqual(['tests/perf-ratchets/**']);
     expect(p.failure.infraBreakerConsecutive).toBe(2);
     expect(p.failure.rerunFlakeOnce).toBe(true);
     expect(p.failure.rerunUnclassifiedOnce).toBe(false); // a real failure ejects at once on ifc-lite
     expect(p.failure.flakeSignatures.length).toBeGreaterThan(0); // tuned on real queue failures, see test/classify
+    expect(p.failure.flakeSignatures).toContain('not published: SkippedConcurrentWriter');
     expect(p.failure.setupSteps).toEqual([...DEFAULT_SETUP_STEPS]);
     expect(p.hooks.admit).toEqual({ deadlineS: 120, default: 'admit' });
     expect(p.hooks.admitHighRisk).toEqual({ deadlineS: null, default: 'hold' });

@@ -220,7 +220,7 @@ export function extractOverlaySubgraph(
   options: OverlaySubgraphOptions,
 ): Uint8Array | null {
   const minBytes = options.minBytes ?? OVERLAY_SUBGRAPH_MIN_BYTES;
-  if (source.byteLength === 0 || source.byteLength < minBytes) return null;
+  if (!(source.byteLength > 0) || !(source.byteLength >= minBytes)) return null;
   // Subgraph offsets come from `store.entityIndex`, which describes `store.source`.
   if (store.source !== source) return null;
   // @raw-entity-enumeration-ok extracts raw source STEP byte ranges for overlay WASM parse; live edits are applied on top separately.

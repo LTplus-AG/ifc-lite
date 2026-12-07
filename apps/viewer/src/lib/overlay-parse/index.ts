@@ -255,25 +255,40 @@ async function dispatch(
 
 const OVERLAY_SUBGRAPH_MIN_BYTES = 4 * 1024 * 1024;
 
+async function extractOverlaySubgraphOrWhole(
+  store: IfcDataStore,
+  source: IfcSourceBytes,
+  options: OverlaySubgraphOptions,
+): Promise<IfcSourceTransfer> {
+  let subgraph: Uint8Array | null = null;
+  try {
+    const { extractOverlaySubgraph } = await import('./extract-overlay-subgraph.js');
+    subgraph = extractOverlaySubgraph(store, source, options);
+  } catch (error) {
+    console.warn('[overlay-parse] sparse subgraph extraction failed, falling back to whole source:', error);
+  }
+  return subgraph
+    ? { kind: 'contiguous', bytes: subgraph, contentKey: null }
+    : getWholeSourceForWorker({ source });
+}
+
 /**
  * Hand a worker either a tiny sparse STEP subgraph (when an explicit RTC `frame`
  * is present and the source is large) or the full source envelope.
  *
- * Dynamically imports `./extract-overlay-subgraph.js` only when extraction
- * actually triggers, keeping the subgraph crawler out of the viewer's eager
- * startup bundle.
+ * Returns synchronously on the fast path (no explicit frame or `< 4 MiB`) so
+ * overlay worker dispatch incurs zero extra microtask hop, and dynamically
+ * imports `./extract-overlay-subgraph.js` only when extraction triggers.
  */
-export async function getOverlaySourceForWorker(
+export function getOverlaySourceForWorker(
   store: IfcDataStore,
   source: IfcSourceBytes,
   hasExplicitFrame: boolean,
   options: OverlaySubgraphOptions,
-): Promise<IfcSourceTransfer> {
+): IfcSourceTransfer | Promise<IfcSourceTransfer> {
   const minBytes = options.minBytes ?? OVERLAY_SUBGRAPH_MIN_BYTES;
   if (hasExplicitFrame && source.byteLength > 0 && source.byteLength >= minBytes) {
-    const { extractOverlaySubgraph } = await import('./extract-overlay-subgraph.js');
-    const subgraph = extractOverlaySubgraph(store, source, options);
-    if (subgraph) return { kind: 'contiguous', bytes: subgraph, contentKey: null };
+    return extractOverlaySubgraphOrWhole(store, source, options);
   }
   return getWholeSourceForWorker({ source });
 }

@@ -197,15 +197,22 @@ describe('extractOverlaySubgraph', () => {
       null,
     );
 
-    // Mismatched source or below minBytes or implicit frame falls back to whole source
+    // Mismatched source, NaN minBytes, below minBytes, or implicit frame falls back cleanly to whole source
     assert.equal(extractOverlaySubgraph(store, store.source, { rootTypes: ['IFCGRID'] }), null);
+    assert.equal(extractOverlaySubgraph(store, store.source, { rootTypes: ['IFCGRID'], minBytes: Number.NaN }), null);
     assert.equal(
       extractOverlaySubgraph(store, { ...store.source, slice: store.source.slice.bind(store.source) }, { rootTypes: ['IFCGRID'], minBytes: 0 }),
       null,
     );
-    const full = await overlayParse.getOverlaySourceForWorker(store, store.source, false, { rootTypes: ['IFCGRID'], minBytes: 0 });
-    assert.equal(full.kind, 'contiguous');
-    assert.equal(full.bytes.byteLength, store.source.byteLength);
+    // Fast paths return synchronously (no microtask suspension before worker postMessage)
+    const full = overlayParse.getOverlaySourceForWorker(store, store.source, false, { rootTypes: ['IFCGRID'], minBytes: 0 });
+    assert.equal(full instanceof Promise, false);
+    assert.equal((full as { kind: string }).kind, 'contiguous');
+    assert.equal((full as { bytes: Uint8Array }).bytes.byteLength, store.source.byteLength);
+
+    const nanFallback = overlayParse.getOverlaySourceForWorker(store, store.source, true, { rootTypes: ['IFCGRID'], minBytes: Number.NaN });
+    assert.equal(nanFallback instanceof Promise, false);
+    assert.equal((nanFallback as { bytes: Uint8Array }).bytes.byteLength, store.source.byteLength);
 
     const sub = await overlayParse.getOverlaySourceForWorker(store, store.source, true, { rootTypes: ['IFCGRID'], minBytes: 0 });
     assert.equal(sub.kind, 'contiguous');

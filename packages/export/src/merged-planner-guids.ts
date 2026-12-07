@@ -133,13 +133,13 @@ export class PlannerGuids {
     // Replay deterministic GlobalId minting in emit order (ascending express id,
     // matching `CompactEntityIndex` in `MergedExporter`) rather than source byte order.
     // A GlobalId this model repeats stays with its source-first copy, as at emit (#12719).
-    const owners = sourceFirstOwners(model.guids, id => !model.unifiedEarlier(id) && model.isIncluded(id) && !unified.has(id), this.emitted);
+    const writes = (id: number) => !model.unifiedEarlier(id) && model.isIncluded(id) && !unified.has(id);
+    const owners = sourceFirstOwners(model.guids, writes, this.emitted);
     for (const [id, guid] of inEmitOrder(model.guids)) {
-      if (model.unifiedEarlier(id) || !model.isIncluded(id) || unified.has(id)) continue;
+      if (!writes(id)) continue;
       const type = model.typeOf(id);
       const uncertainEntity = !canUnifyByGlobalId(type) || typeSets.has(id) || this.isContainer(type);
-      const owner = owners.get(guid);
-      if (!this.emitted.has(guid) && (owner === undefined || owner === id)) {
+      if (!this.emitted.has(guid) && (owners.get(guid) ?? id) === id) {
         this.emitted.set(guid, true);
         if (uncertainEntity) this.uncertainEmitted.add(guid);
         continue;

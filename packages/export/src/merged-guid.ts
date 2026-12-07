@@ -104,8 +104,6 @@ export function readLeadingGuid(entityText: string): string | null {
   return GLOBAL_ID_RE.test(raw) ? raw : null;
 }
 
-const NO_GUIDS: ReadonlyMap<string, unknown> = new Map();
-
 /**
  * The GlobalIds one model introduces on more than one written record, each
  * mapped to the local id that comes first in source byte order. That record
@@ -119,13 +117,13 @@ export function sourceFirstOwners(
   written: (localId: number) => boolean,
   emitted: ReadonlyMap<string, unknown>,
 ): Map<string, number> {
-  const owners = new Map<string, number>(), repeated = new Set<string>();
+  const first = new Map<string, number>(), owners = new Map<string, number>();
   for (const [id, guid] of localGuids) {
     if (!written(id) || emitted.has(guid)) continue;
-    if (owners.has(guid)) repeated.add(guid);
-    else owners.set(guid, id);
+    const owner = first.get(guid);
+    if (owner === undefined) first.set(guid, id);
+    else owners.set(guid, owner);
   }
-  for (const guid of owners.keys()) if (!repeated.has(guid)) owners.delete(guid);
   return owners;
 }
 
@@ -141,7 +139,7 @@ export function mintUniqueGuid(
   modelId: string,
   emitted: ReadonlyMap<string, unknown>,
   pendingMinted: Set<string>,
-  reserved: ReadonlyMap<string, unknown> = NO_GUIDS,
+  reserved: ReadonlyMap<string, unknown>,
 ): string {
   let candidate = deterministicGlobalId(`${original}#${modelId}`);
   let n = 0;

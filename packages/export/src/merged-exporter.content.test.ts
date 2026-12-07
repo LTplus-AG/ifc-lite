@@ -12,6 +12,7 @@
 import { describe, expect, it } from 'vitest';
 import { deterministicGlobalId, IfcParser } from '@ifc-lite/parser';
 import { MergedExporter, type MergeExportOptions, type MergeModelInput } from './merged-exporter.js';
+import { readLeadingGuid } from './merged-guid.js';
 import { stepRecordHead } from './step-record-frame.js';
 
 const guid = (label: string): string => (label + '0'.repeat(22)).slice(0, 22);
@@ -38,6 +39,8 @@ const linesOf = (content: string, type: string) => content.split('\n').filter(li
   const head = stepRecordHead(line);
   return head !== null && line.slice(head.typeStart, head.typeEnd).toUpperCase() === type.toUpperCase();
 });
+/** The GlobalId a rooted record leads with. */
+const guidOf = (line: string) => readLeadingGuid(line)!;
 const keptApart = (warnings: string[]) => warnings.filter(warning => warning.includes('(#12648)'));
 /** References no line defines; string literals and comments left out. */
 const dangling = (content: string) => {
@@ -1278,7 +1281,7 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     const { content, warnings } = await merge([await model('a', building('a')), await model('b', b)]);
     const walls = linesOf(content, 'IFCWALL');
     expect(walls).toHaveLength(2);
-    const guids = walls.map(line => line.slice(line.indexOf("'") + 1, line.indexOf("'") + 23));
+    const guids = walls.map(guidOf);
     expect(new Set(guids).size).toBe(2);
     expect(guids.filter(g => g === WALL)).toHaveLength(1);
     expect(keptApart(warnings)).toEqual([]);
@@ -1299,7 +1302,7 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     const editedFirstWalls = linesOf(editedFirst.content, 'IFCWALL');
     expect(editedFirstWalls).toHaveLength(3);
     expect(editedFirstWalls.filter(line => line.includes("'Wall (edited)'"))).toHaveLength(1);
-    const editedFirstGuids = editedFirstWalls.map(line => line.slice(line.indexOf("'") + 1, line.indexOf("'") + 23));
+    const editedFirstGuids = editedFirstWalls.map(guidOf);
     expect(new Set(editedFirstGuids).size).toBe(3);
     expect(editedFirstGuids.filter(g => g === WALL)).toHaveLength(1);
     expect(keptApart(editedFirst.warnings)).toEqual([
@@ -1317,7 +1320,7 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     const identicalFirstWalls = linesOf(identicalFirst.content, 'IFCWALL');
     expect(identicalFirstWalls).toHaveLength(2);
     expect(identicalFirstWalls.filter(line => line.includes("'Wall (edited)'"))).toHaveLength(1);
-    const identicalFirstGuids = identicalFirstWalls.map(line => line.slice(line.indexOf("'") + 1, line.indexOf("'") + 23));
+    const identicalFirstGuids = identicalFirstWalls.map(guidOf);
     expect(new Set(identicalFirstGuids).size).toBe(2);
     expect(identicalFirstGuids.filter(g => g === WALL)).toHaveLength(1);
     expect(keptApart(identicalFirst.warnings)).toEqual([
@@ -1378,9 +1381,7 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
       const walls = linesOf(content, 'IFCWALL');
       expect(walls).toHaveLength(2);
       expect(walls.filter(line => line.includes(`'${dupGuid}'`))).toEqual([expect.stringContaining("'Wall 1'")]);
-      const wall2 = walls.find(line => line.includes("'Wall 2'"))!;
-      expect(wall2).toBeDefined();
-      expect(wall2).not.toContain(dupGuid);
+      expect(walls.find(line => line.includes("'Wall 2'"))).not.toContain(dupGuid);
       expect(content).toContain(guid('siteb_dup'));
       expect(dangling(content)).toEqual([]);
     }
@@ -1400,10 +1401,10 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
       `#7=IFCWALL('${minted}',$,'Wall 4',$,$,$,$,'W-4',.STANDARD.);`,
     ];
     const walls = linesOf((await merge([await model('a', a)])).content, 'IFCWALL');
-    const guidOf = (name: string) => { const line = walls.find(l => l.includes(`'${name}'`))!; return line.slice(line.indexOf("'") + 1, line.indexOf("'") + 23); };
-    expect(guidOf('Wall 1')).toBe(dupGuid);
-    expect(guidOf('Wall 3')).toBe(minted);
-    expect(new Set(walls.map(line => line.slice(line.indexOf("'") + 1, line.indexOf("'") + 23))).size).toBe(4);
+    const guidNamed = (name: string) => guidOf(walls.find(line => line.includes(`'${name}'`))!);
+    expect(guidNamed('Wall 1')).toBe(dupGuid);
+    expect(guidNamed('Wall 3')).toBe(minted);
+    expect(new Set(walls.map(guidOf)).size).toBe(4);
   });
 
   it('replays deterministic minting in emit order so C carrying a minted GlobalId never drops Site C when B repeats WALL out of expressId order (#12719)', async () => {

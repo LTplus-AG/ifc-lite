@@ -1224,7 +1224,7 @@ export class MergedExporter {
       let emittedGuid = readLeadingGuid(finalText);
       if (emittedGuid !== null) {
         const owner = (plan.guidOwners ??= sourceFirstOwners(plan.localGuids, id => (includedIds === null || includedIds.has(id)) && !plan.skipEntityIds.has(id), guidToFinalId)).get(emittedGuid);
-        if (guidToFinalId.has(emittedGuid) || (owner !== undefined && owner !== localId)) {
+        if (guidToFinalId.has(emittedGuid) || (owner ?? localId) !== localId) {
           const repeated = emittedGuid;
           emittedGuid = mintUniqueGuid(emittedGuid, plan.modelId, guidToFinalId, new Set(), plan.guidOwners);
           if (plan.keptApart.has(localId)) guidToFinalId.noteKeptApart(repeated, emittedGuid, localId + offset, plan.origin, entityRef.byteOffset);

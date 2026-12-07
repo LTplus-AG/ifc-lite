@@ -4,9 +4,8 @@
 
 /**
  * IFC schema `IfcRoot` membership loader (directly from `@ifc-lite/data`'s
- * generated EXPRESS schema tables, zero build step required), STEP string
- * encoding, and compact bounded 128-bit IFC GlobalId reservation table for
- * `tile-real-ifc.mjs`.
+ * generated EXPRESS schema tables) and compact bounded 128-bit IFC GlobalId
+ * reservation table for `tile-real-ifc.mjs`.
  */
 
 import { readFileSync } from 'node:fs';
@@ -127,28 +126,6 @@ export function getIfcRootTypes(schemaTokens) {
   return union;
 }
 
-/**
- * Encode text for a STEP ISO-10303-21 string literal: double `\` and `'`,
- * and encode any code point outside printable ASCII (`0x20..0x7E`) using
- * `\X2\HHHH\X0\` / `\X4\HHHHHHHH\X0\` directives so Latin-1 output stays valid.
- */
-export function encodeStepString(str) {
-  const escaped = str.replace(/\\/g, '\\\\').replace(/'/g, "''");
-  if (!/[^\x20-\x7E]/.test(escaped)) return escaped;
-  let out = '';
-  for (const ch of escaped) {
-    const cp = ch.codePointAt(0);
-    if (cp >= 0x20 && cp <= 0x7e) {
-      out += ch;
-    } else if (cp <= 0xffff) {
-      out += `\\X2\\${cp.toString(16).toUpperCase().padStart(4, '0')}\\X0\\`;
-    } else {
-      out += `\\X4\\${cp.toString(16).toUpperCase().padStart(8, '0')}\\X0\\`;
-    }
-  }
-  return out;
-}
-
 /** Parse a valid 22-char IFC Base64 GlobalId into 4 unsigned 32-bit words (128 bits lossless). */
 export function parseGuidWords(str, out) {
   if (typeof str !== 'string' || str.length !== 22) return false;
@@ -187,6 +164,12 @@ function hashGuidWords(w0, w1, w2, w3) {
  */
 export class GuidTable {
   constructor(initialSlots = 1024, maxSlots = 1 << 22) {
+    if (!Number.isInteger(initialSlots) || initialSlots < 1 || (initialSlots & (initialSlots - 1)) !== 0) {
+      throw new Error(`initialSlots must be a positive power of 2, got ${initialSlots}`);
+    }
+    if (!Number.isInteger(maxSlots) || maxSlots < initialSlots || (maxSlots & (maxSlots - 1)) !== 0) {
+      throw new Error(`maxSlots must be a power of 2 >= initialSlots, got ${maxSlots}`);
+    }
     this.capacity = initialSlots;
     this.maxSlots = maxSlots;
     this.count = 0;

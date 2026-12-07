@@ -10,7 +10,7 @@
 
 import { createReadStream } from 'node:fs';
 import { createInterface } from 'node:readline';
-import { encodeStepString } from './tile-real-ifc-schema.mjs';
+import { escapeStepString } from '../../packages/data/dist/index.js';
 
 /** Find the index of the closing `)` matching `openIdx`, skipping STEP strings and inline comments. */
 export function findMatchingParen(str, openIdx) {
@@ -140,7 +140,7 @@ export function injectSyntheticDescription(headerText, tiles, sourceName, tileSp
   const openIdx = skipSpaceAndComments(headerText, kwEnd);
   if (headerText[openIdx] !== '(') return headerText;
   const firstArgIdx = skipSpaceAndComments(headerText, openIdx + 1);
-  const escaped = encodeStepString(sourceName);
+  const escaped = escapeStepString(sourceName);
   const marker = `'SYNTHETIC_TILED_MODEL [tiles=${tiles}, source=${escaped}, spacing=${tileSpacing}]'`;
   if (headerText[firstArgIdx] === '$') {
     return `${headerText.slice(0, firstArgIdx)}(${marker})${headerText.slice(firstArgIdx + 1)}`;

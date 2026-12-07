@@ -6,7 +6,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
-  existsSync, linkSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync,
+  existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -239,7 +239,7 @@ describe('tile-real-ifc CLI', () => {
     }
   });
 
-  it('resolves chained conversion units, non-ASCII basenames, single-line DATA;, GUID collisions, hard links, and atomic writes', () => {
+  it('resolves chained conversion units, non-ASCII basenames, single-line DATA;, GUID collisions, hard links, and atomic writes', async () => {
     assert.ok(existsSync(CLI_PATH), 'tile-real-ifc CLI script must exist');
     const dir = mkdtempSync(join(tmpdir(), 'tile-real-ifc-edge-'));
     try {
@@ -311,7 +311,7 @@ describe('tile-real-ifc CLI', () => {
       assert.notEqual(hlRun.status, 0, 'hard-linked output path must be rejected');
       assert.equal(readFileSync(yardIn, 'latin1'), yardIfc, 'hard-linked source must remain untouched');
 
-      // 4. Atomic write: an error during tiling must NOT truncate an existing --output fixture or leave .tmp files.
+      // 4. Truncated DATA record at EOF fails fast in pass 1 without touching --output.
       const existingOut = join(dir, 'existing.ifc');
       const sentinel = 'ISO-10303-21;\n/* existing valid fixture */\n';
       writeFileSync(existingOut, sentinel, 'latin1');
@@ -321,8 +321,28 @@ describe('tile-real-ifc CLI', () => {
       const failRun = spawnSync(process.execPath, [CLI_PATH, '--input', truncIn, '--output', existingOut, '--tiles', '2'], { encoding: 'utf8' });
       assert.equal(failRun.status, 1, 'truncated DATA record at EOF must exit 1');
       assert.match(failRun.stderr, /Truncated STEP record at EOF/);
-      assert.equal(readFileSync(existingOut, 'latin1'), sentinel, 'existing output fixture must be preserved on error');
-      assert.equal(readdirSync(dir).some((name) => name.includes('.tmp.')), false, 'temp sibling must be removed on error');
+      assert.equal(readFileSync(existingOut, 'latin1'), sentinel, 'existing output fixture must be preserved on pass-1 error');
+
+      // 5. Atomic write during the per-tile write loop: pass 1 fits 3 IfcRoot GUIDs inside 8 slots,
+      //    then tile 3 overflows `GuidTable` AFTER `tmpOutput` has opened and written header + tiles 0..2.
+      //    Existing `--output` must remain untouched and the sibling `.tmp.` file must be cleaned up.
+      const { tileRealIfc } = await import('./tile-real-ifc.mjs');
+      await assert.rejects(
+        () => tileRealIfc({ input: yardIn, output: existingOut, tiles: 4, maxGuidSlots: 8 }),
+        /GlobalId table exceeded bounded capacity/,
+      );
+      assert.equal(readFileSync(existingOut, 'latin1'), sentinel, 'existing output fixture must be preserved on mid-write error');
+      assert.equal(readdirSync(dir).some((name) => name.includes('.tmp.')), false, 'temp sibling must be removed on mid-write error');
+
+      // 6. Atomic rename failure: writing to an existing non-empty directory finishes writing `tmpOutput`
+      //    and fails on `renameSync`, preserving the directory contents and removing the sibling `.tmp.` file.
+      const existingDir = join(dir, 'existing-out-dir');
+      mkdirSync(existingDir);
+      writeFileSync(join(existingDir, 'keep.txt'), 'preserve-me', 'utf8');
+      const renameFail = spawnSync(process.execPath, [CLI_PATH, '--input', yardIn, '--output', existingDir, '--tiles', '2'], { encoding: 'utf8' });
+      assert.equal(renameFail.status, 1, 'renaming tiled output over an existing directory must fail');
+      assert.equal(readFileSync(join(existingDir, 'keep.txt'), 'utf8'), 'preserve-me', 'target directory must remain intact');
+      assert.equal(readdirSync(dir).some((name) => name.includes('.tmp.')), false, 'temp sibling must be removed on rename error');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

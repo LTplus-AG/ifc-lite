@@ -134,12 +134,12 @@ function resolveProjectUnitsPerMetre({
  * root placement count, reserved source `IfcRoot` GlobalIds, and (only when
  * `--spacing` is omitted) project length units.
  */
-async function inspectSource(sourcePath, explicitSpacing, rootEntityTypes, tiles) {
+async function inspectSource(sourcePath, explicitSpacing, rootEntityTypes, tiles, maxGuidSlots = 1 << 22) {
   const needUnits = explicitSpacing === null;
   let maxId = 0, projectId = null, unitsInContextId = null, rootPlacementCount = 0;
   let sawAggregateBeforeProject = false;
   const projectAggIds = new Set();
-  const guidTable = tiles > 1 ? new GuidTable() : null;
+  const guidTable = tiles > 1 ? new GuidTable(Math.min(1024, maxGuidSlots), maxGuidSlots) : null;
   const units = needUnits ? {
     assignments: new Map(), si: new Map(), unknownSi: new Map(), conv: new Map(), mwu: new Map(),
   } : null;
@@ -263,9 +263,12 @@ function createSafeWriter(stream) {
   };
 }
 
-export async function tileRealIfc({ input, output, tiles, spacing = null, gridCols = 2 }) {
+export async function tileRealIfc({ input, output, tiles, spacing = null, gridCols = 2, maxGuidSlots = 1 << 22 }) {
   if (!Number.isInteger(tiles) || tiles < 1) throw new Error(`tiles must be a positive integer, got ${tiles}`);
   if (!Number.isInteger(gridCols) || gridCols < 1) throw new Error(`gridCols must be a positive integer, got ${gridCols}`);
+  if (!Number.isInteger(maxGuidSlots) || maxGuidSlots < 1 || (maxGuidSlots & (maxGuidSlots - 1)) !== 0) {
+    throw new Error(`maxGuidSlots must be a positive power of 2, got ${maxGuidSlots}`);
+  }
   if (spacing !== null && (!Number.isFinite(spacing) || spacing <= 0)) {
     throw new Error(`spacing must be a positive finite number, got ${spacing}`);
   }
@@ -275,7 +278,7 @@ export async function tileRealIfc({ input, output, tiles, spacing = null, gridCo
 
   const headerRaw = await readHeaderSection(input);
   const rootEntityTypes = getIfcRootTypes(extractFileSchemas(headerRaw));
-  const info = await inspectSource(input, spacing, rootEntityTypes, tiles);
+  const info = await inspectSource(input, spacing, rootEntityTypes, tiles, maxGuidSlots);
   if (info.projectId === null || info.projectAggIds.size === 0) {
     throw new Error(`Could not locate IFCPROJECT and project IFCRELAGGREGATES in ${input}`);
   }

@@ -13,10 +13,9 @@
  * the drop, never as "names nothing".
  */
 
-import { stepStringLiteralEnd } from '@ifc-lite/encoding';
-import { readStepSlots, splitTopLevelListItems } from './step-argument-parser.js';
+import { readStepSlots, splitStepListBody, unwrapStepListSlot } from './step-argument-parser.js';
 import { BARE_REF_RE } from './reference-collector.js';
-import { isStepSpaceCode, skipStepTrivia } from './step-slot-grammar.js';
+import { isStepSpaceCode } from './step-slot-grammar.js';
 import { stepBytesLiteralEnd } from './step-ref-scan.js';
 
 export { readLeadingGuid as leadingGuid } from './merged-guid.js';
@@ -33,47 +32,12 @@ export function singleRef(arg: string): number | null {
   return match ? Number(match[1]) : null;
 }
 
-/**
- * Unwrap a single top-level STEP list argument `( ... )`, allowing surrounding
- * STEP trivia (whitespace and `/* ... *\/` comments). Returns `null` when `arg`
- * is not a single complete list value (e.g. `(#1)(#2)` or a non-list token).
- */
-function unwrapListBody(arg: string): string | null {
-  const start = skipStepTrivia(arg, 0);
-  if (start === -1 || arg[start] !== '(') return null;
-  let depth = 0;
-  for (let i = start; i < arg.length; i++) {
-    const ch = arg[i];
-    if (ch === '/' && arg[i + 1] === '*') {
-      const end = arg.indexOf('*/', i + 2);
-      if (end === -1) return null;
-      i = end + 1;
-      continue;
-    }
-    if (ch === "'") {
-      const end = stepStringLiteralEnd(arg, i);
-      if (end === -1) return null;
-      i = end - 1;
-      continue;
-    }
-    if (ch === '(') {
-      depth++;
-    } else if (ch === ')') {
-      depth--;
-      if (depth === 0) {
-        return skipStepTrivia(arg, i + 1) === arg.length ? arg.slice(start + 1, i) : null;
-      }
-    }
-  }
-  return null;
-}
-
 /** Parse a `(#a,#b,…)` list argument into ids. */
 export function refList(arg: string): number[] {
-  const body = unwrapListBody(arg);
-  if (body === null || skipStepTrivia(body, 0) === body.length) return [];
+  const list = unwrapStepListSlot(arg);
+  if (list === null) return [];
   const ids: number[] = [];
-  for (const item of splitTopLevelListItems(body)) {
+  for (const item of splitStepListBody(list.body)) {
     const id = singleRef(item);
     if (id !== null) ids.push(id);
   }
@@ -98,10 +62,9 @@ export function classifyRefs(line: string): Array<[number, boolean]> | null {
       out.push([direct, false]);
       continue;
     }
-    const body = unwrapListBody(attr);
-    if (body !== null) {
-      if (skipStepTrivia(body, 0) === body.length) continue;
-      for (const item of splitTopLevelListItems(body)) {
+    const list = unwrapStepListSlot(attr);
+    if (list !== null) {
+      for (const item of splitStepListBody(list.body)) {
         const id = singleRef(item);
         if (id !== null) out.push([id, false]);
         else for (const nested of argRefs(item)) out.push([nested, true]);

@@ -368,4 +368,33 @@ describe('MergedExporter dropEmptyContainers', () => {
     expect(mergedOut).toContain('=IFCRELCONTAINEDINSPATIALSTRUCTURE(');
     expect(danglingRefs(mergedOut)).toEqual([]);
   });
+
+  // #12740 / PR #13018 review: planner (`unwrapStepListSlot`) and line rewriter
+  // (`filterHiddenRefsFromRelationshipLine`) must agree on comment-prefixed and
+  // comment-wrapped lists so dropping an empty container strips its `#id`
+  // cleanly while preserving non-empty survivors with zero dangling references.
+  it('rewrites comment-prefixed aggregation lists when dropping an empty container alongside a survivor (#12740)', () => {
+    for (const relatedList of ['/* list */(#9,#6)', '/* list */(/* drop */#9,/* keep */#6)/* end */']) {
+      const model = buildModel('m0', [
+        [1, 'IFCPROJECT', `#1=IFCPROJECT('${guid('p')}',$,'P',$,$,$,$,$,$);`],
+        [4, 'IFCBUILDING', `#4=IFCBUILDING('${guid('b')}',$,'Building',$,$,$,$,$,$,$,$,$);`],
+        [6, 'IFCBUILDINGSTOREY', `#6=IFCBUILDINGSTOREY('${guid('k')}',$,'Occupied level',$,$,$,$,$,$,0.);`],
+        [9, 'IFCBUILDINGSTOREY', `#9=IFCBUILDINGSTOREY('${guid('d')}',$,'Empty level',$,$,$,$,$,$,3.);`],
+        [12, 'IFCWALL', `#12=IFCWALL('${guid('w')}',$,'Wall',$,$,$,$,$,$);`],
+        [2, 'IFCRELAGGREGATES', `#2=IFCRELAGGREGATES('${guid('a')}',$,$,$,#1,(#4));`],
+        [10, 'IFCRELAGGREGATES', `#10=IFCRELAGGREGATES('${guid('r')}',$,$,$,#4,${relatedList});`],
+        [11, 'IFCRELCONTAINEDINSPATIALSTRUCTURE', `#11=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('c')}',$,$,$,(#12),#6);`],
+      ]);
+      const merged = new MergedExporter([model] as MergeModelInput[])
+        .export({ ...OPTIONS, dropEmptyContainers: true });
+      const content = decode(merged.content);
+
+      expect(merged.stats.droppedContainerCount, relatedList).toBe(1);
+      expect(content, relatedList).not.toContain("'Empty level'");
+      expect(content, relatedList).toContain("'Occupied level'");
+      expect(content, relatedList).toMatch(/=IFCRELAGGREGATES\([^;]*#4,\/\* list \*\/\([^;)]*#6\)/);
+      expect(content, relatedList).not.toMatch(/=IFCRELAGGREGATES\([^;]*#9\b/);
+      expect(danglingRefs(content), relatedList).toEqual([]);
+    }
+  });
 });

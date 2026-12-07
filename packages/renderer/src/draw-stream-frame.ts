@@ -132,7 +132,7 @@ export class RendererDrawStream {
     if (!this.gate.settled(batches, this.config, revision, inputs.requestRender)) { this.dropStream(); return batches; }
     const shared = (this.sharedPipelines ??= new StreamPipelines(device, pipeline));
     const stream = (this.stream ??= new DrawStream(device, pipeline, this.config, shared));
-    let f32 = false, quantized = false;
+    let f32 = this.config.hlod, quantized = false;
     for (const b of batches) { if (b.quantized) quantized = true; else f32 = true; }
     const layouts = f32 || quantized ? { f32, quantized } : { f32: true, quantized: false };
     stream.setLayouts(layouts);

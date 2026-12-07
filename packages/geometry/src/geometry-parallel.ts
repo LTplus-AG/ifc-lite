@@ -491,21 +491,36 @@ export async function* processParallel(
   // and JS bundle load overlap the shared WASM download/compile.
   let sharedWasmModule: WebAssembly.Module | null = null;
   const postInitMessages = (worker: Worker) => postGeometryWorkerInit(worker, options, sharedWasmModule);
+  const abortInit = () => { for (const w of workers) terminateWorkerQuietly(w, 'process worker (abort)'); };
+  options?.signal?.addEventListener('abort', abortInit, { once: true });
   try {
+    if (options?.signal?.aborted) return;
     for (let i = 0; i < workerCount; i++) {
       const worker = makeGeometryWorker();
       workers.push(worker);
       installWorkerHandlers(worker, i);
     }
-    sharedWasmModule = await wasmModulePromise;
+    sharedWasmModule = await new Promise<WebAssembly.Module | null>((resolve, reject) => {
+      const sig = options?.signal;
+      if (sig?.aborted) { resolve(null); return; }
+      const onSigAbort = () => resolve(null);
+      sig?.addEventListener('abort', onSigAbort, { once: true });
+      wasmModulePromise.then(
+        (m) => { sig?.removeEventListener('abort', onSigAbort); resolve(m); },
+        (e) => { sig?.removeEventListener('abort', onSigAbort); reject(e); },
+      );
+    });
+    if (options?.signal?.aborted) { abortInit(); return; }
     if (sharedWasmModule) {
       console.log('[stream] shared wasm module compiled once — workers initSync (no per-worker recompile)');
     }
     setupLog.record(postInitMessages);
     for (const worker of workers) postInitMessages(worker);
   } catch (err) {
-    for (const w of workers) terminateWorkerQuietly(w, 'process worker (init)');
+    abortInit();
     throw err;
+  } finally {
+    options?.signal?.removeEventListener('abort', abortInit);
   }
 
   /**

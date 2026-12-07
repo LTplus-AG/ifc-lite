@@ -195,6 +195,12 @@ export class PickingManager {
         const scaledX = x * viewport.scaleX;
         const scaledY = y * viewport.scaleY;
 
+        const ready = this.pickRoute(options) !== 'cpu' ? picker.waitForReady?.() : null;
+        if (ready) {
+            await ready;
+            if (!this.isPickRequestCurrent(viewport, pickerEpoch, invalidationEpoch)) return null;
+        }
+        const route = this.pickRoute(options);
         const annotations = this.annotationPickProvider?.(x, y, viewport.width / viewport.scaleX, viewport.height / viewport.scaleY, options, clip) ?? null;
         // The point and batch passes project in this immutable RTE frame. Never
         // decode a delayed readback with a later camera placement: that turns a
@@ -204,7 +210,6 @@ export class PickingManager {
         // centre of the texel the picker reads (it clamps the same way).
         const texelX = Math.max(0, Math.min(viewport.width - 1, Math.floor(scaledX))) + 0.5;
         const texelY = Math.max(0, Math.min(viewport.height - 1, Math.floor(scaledY))) + 0.5;
-        const route = this.pickRoute(options);
         const plan = this.gpuPickPlan(route, options, pointRteSnapshot,
             route === 'lanes' ? this.camera.unprojectToRay(texelX, texelY, viewport.width, viewport.height) : null, clip);
         if (!plan) {
@@ -300,8 +305,14 @@ export class PickingManager {
         const sx0 = x0 * viewport.scaleX, sy0 = y0 * viewport.scaleY;
         const sx1 = x1 * viewport.scaleX, sy1 = y1 * viewport.scaleY;
 
+        const ready = this.pickRoute(options) !== 'cpu' ? picker.waitForReady?.() : null;
+        if (ready) {
+            await ready;
+            if (!this.isPickRequestCurrent(viewport, pickerEpoch, invalidationEpoch)) return new Set();
+        }
+        const route = this.pickRoute(options);
         const pointRteSnapshot = capturePointRteSnapshot(this.camera);
-        const plan = this.gpuPickPlan(this.pickRoute(options), options, pointRteSnapshot, null, clip);
+        const plan = this.gpuPickPlan(route, options, pointRteSnapshot, null, clip);
         if (!plan) {
             const boxHits = this.scene.selectRect(
                 sx0, sy0, sx1, sy1,

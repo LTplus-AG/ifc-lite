@@ -166,14 +166,17 @@ export function startEarlyGeometryScout(
     attach(ctx) { if (!superseded) { attached = ctx; tryPublish(); } },
     supersede(setGeometryResult) {
       const wasProvisional = provisionalActive || uploadedToGpu || mirroredToStore;
+      const isCurrent = attached?.isCurrent() ?? false;
       superseded = true; pendingResult = null; provisionalActive = false; uploadedToGpu = false;
-      clearScoutSlotsForOwner(owner);
-      if (wasProvisional) setAuthoritativeScoutReplacement(true);
-      // Clear mirrored store meshes so cache restore or corrupt-cache fallback
-      // never concatenates onto provisional scout geometry (GPU keeps scout until replaced).
-      if (mirroredToStore && setGeometryResult) {
+      const clearedSlots = clearScoutSlotsForOwner(owner);
+      if (wasProvisional && (isCurrent || clearedSlots)) setAuthoritativeScoutReplacement(true);
+      // Clear mirrored store meshes only while this load is still current so a stale load
+      // resuming from an awaited cache lookup cannot wipe its replacement's geometry.
+      if (mirroredToStore && setGeometryResult && isCurrent) {
         mirroredToStore = false;
         setGeometryResult(null);
+      } else {
+        mirroredToStore = false;
       }
       handle.cancel();
     },
@@ -200,6 +203,11 @@ export function startEarlyGeometryScout(
       const clearedSlots = clearScoutSlotsForOwner(owner);
       const clearedGpu = clearGpuScoutOwnership(owner);
       const owned = clearedSlots || clearedGpu;
+      const isCurrent = attached?.isCurrent() ?? false;
+      if (!isCurrent && !owned) {
+        superseded = true; provisionalActive = false; uploadedToGpu = false; mirroredToStore = false;
+        return;
+      }
       if (!provisionalActive && !uploadedToGpu && !mirroredToStore && !owned) return;
       const hadStore = mirroredToStore;
       superseded = true; provisionalActive = false; uploadedToGpu = false; mirroredToStore = false;

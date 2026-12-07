@@ -411,4 +411,47 @@ describe('WebGPUDevice adapter request bound (#9076)', () => {
     assert.equal(adapterCalls, 3, 'fresh adapter requested after prewarmed device was lost');
     assert.equal(deviceCalls, 2);
   });
+
+  it('WebGPUDevice.init() adopts a live prewarmed device directly without re-requesting adapter or device', async () => {
+    let adapterCalls = 0;
+    let deviceCalls = 0;
+    let configuredWith: unknown = null;
+    const prewarmedDevice = {
+      lost: new Promise(() => {}),
+      limits: { maxTextureDimension2D: 8192 },
+      features: new Set<string>(),
+      destroy: () => {},
+    };
+    const gpu = {
+      getPreferredCanvasFormat: () => 'bgra8unorm',
+      requestAdapter: async () => {
+        adapterCalls++;
+        return {
+          info: { vendor: 'prewarm-vendor', architecture: 'prewarm-arch' },
+          features: new Set<string>(),
+          limits: {},
+          requestDevice: async () => {
+            deviceCalls++;
+            return prewarmedDevice;
+          },
+        };
+      },
+    } as unknown as GPU;
+    Object.defineProperty(globalThis, 'navigator', { value: { gpu }, configurable: true });
+
+    const prewarmed = await prewarmAdapterWithTimeout(gpu);
+    assert.ok(prewarmed);
+    await Promise.resolve();
+    assert.equal(adapterCalls, 1);
+    assert.equal(deviceCalls, 1);
+
+    const canvas = {
+      getContext: () => ({ configure: (cfg: { device: unknown }) => { configuredWith = cfg.device; } }),
+    } as unknown as HTMLCanvasElement;
+    const wgpu = new WebGPUDevice();
+    await wgpu.init(canvas);
+    assert.equal(configuredWith, prewarmedDevice, 'canvas configure must receive the exact prewarmed GPUDevice');
+    assert.equal(adapterCalls, 1, 'live prewarm adoption must not request another adapter');
+    assert.equal(deviceCalls, 1, 'live prewarm adoption must not request another device');
+  });
 });

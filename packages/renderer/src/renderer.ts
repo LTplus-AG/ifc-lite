@@ -1102,7 +1102,7 @@ export class Renderer {
 
     /** Apply rendering options (color mode, fixed override, point size). */
     setPointCloudOptions(opts: import('./pointcloud/point-cloud-renderer.js').PointCloudRenderOptions): void {
-        this.pendingPointCloudOptions = { ...this.pendingPointCloudOptions, ...opts };
+        this.pendingPointCloudOptions = { ...this.pendingPointCloudOptions, ...Object.fromEntries(Object.entries(opts).filter(([, v]) => v !== undefined)) };
         if (this.pointCloudRenderer) this.pickSources.setPointCloudOptions(this.pointCloudRenderer, opts);
         this.requestRender();
     }

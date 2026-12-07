@@ -58,18 +58,21 @@ export function notifyGeometryUploadedToGpu(): void { gpuUploadEpoch += 1; lastG
 export function getGpuUploadState(): { epoch: number; lastTime: number } { return { epoch: gpuUploadEpoch, lastTime: lastGpuUploadTime }; }
 
 export function notifyPrimaryLoadReset(): void {
+  const hadGpuScout = directUploadedScout !== null || gpuScoutOwner !== null;
   primaryLoadEpoch += 1;
   directUploadedScout = null;
   provisionalSlot = null;
   gpuScoutOwner = null;
   authoritativeReplacementPending = false;
+  if (hadGpuScout) gpuClearer?.();
 }
 
 /** Called on primary load Cancel so direct-uploaded provisional meshes never linger on an empty scene. */
 export function clearDirectScoutOnCancel(): void {
-  const hadGpuScout = directUploadedScout !== null || provisionalSlot !== null || gpuScoutOwner !== null;
+  const hadDirect = directUploadedScout !== null || gpuScoutOwner !== null;
+  const hadProvisional = provisionalSlot !== null;
   notifyPrimaryLoadReset();
-  if (hadGpuScout) gpuClearer?.();
+  if (!hadDirect && hadProvisional) gpuClearer?.();
 }
 
 export function getPrimaryLoadEpoch(): number { return primaryLoadEpoch; }

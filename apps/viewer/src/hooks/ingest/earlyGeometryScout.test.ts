@@ -44,13 +44,27 @@ describe('beginEarlyGeometryScout', () => {
     const ifcFile = new File(['ISO-10303-21;\nEND-ISO-10303-21;'], 'model.ifc');
     const glbFile = new File(['glTF'], 'model.glb');
     const emptyIfc = new File([], 'empty.ifc');
+    let starterCalls = 0;
+    const dummyScout = {
+      attach() {}, supersede() {}, isProvisionalActive: () => false,
+      replaceWithAuthoritativeBatch() {}, clearProvisionalIfActive() {}, cancel() {},
+    };
+    globalThis.Worker = class {} as unknown as typeof Worker;
+    registerEarlyScoutStarter(() => { starterCalls += 1; return dummyScout; });
+    try {
+      assert.equal(beginEarlyGeometryScout(ifcFile, 'primary', 'exact', false), dummyScout);
+      assert.equal(starterCalls, 1, 'eligible primary exact non-retry IFC invokes starter');
 
-    assert.equal(beginEarlyGeometryScout(undefined, 'primary', 'exact', false), null);
-    assert.equal(beginEarlyGeometryScout(ifcFile, 'federated', 'exact', false), null);
-    assert.equal(beginEarlyGeometryScout(ifcFile, 'primary', 'retained', false), null);
-    assert.equal(beginEarlyGeometryScout(ifcFile, 'primary', 'exact', true), null);
-    assert.equal(beginEarlyGeometryScout(glbFile, 'primary', 'exact', false), null);
-    assert.equal(beginEarlyGeometryScout(emptyIfc, 'primary', 'exact', false), null);
+      assert.equal(beginEarlyGeometryScout(undefined, 'primary', 'exact', false), null);
+      assert.equal(beginEarlyGeometryScout(ifcFile, 'federated', 'exact', false), null);
+      assert.equal(beginEarlyGeometryScout(ifcFile, 'primary', 'retained', false), null);
+      assert.equal(beginEarlyGeometryScout(ifcFile, 'primary', 'exact', true), null);
+      assert.equal(beginEarlyGeometryScout(glbFile, 'primary', 'exact', false), null);
+      assert.equal(beginEarlyGeometryScout(emptyIfc, 'primary', 'exact', false), null);
+      assert.equal(starterCalls, 1, 'none of the excluded inputs invoke starter');
+    } finally {
+      registerEarlyScoutStarter(startEarlyGeometryScout);
+    }
   });
 
   it('replaces provisional geometry atomically with a fresh array reference once installed', () => {

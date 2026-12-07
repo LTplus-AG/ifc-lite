@@ -108,6 +108,7 @@ export function startFastPath(): boolean {
   if (!serverUploadsEnabled()) installEarlyGeometryScout();
   if (runtime) return true;
   if (typeof Worker === 'undefined' || typeof document === 'undefined') return false;
+  if (document.visibilityState !== 'visible') releaseWarmGeometryWorkers();
   offPreRuntimeVisibility?.();
   runtime = createFastPathRuntime({
     // A server-backed build meshes on the server; nothing to prepare here.
@@ -141,6 +142,7 @@ export function startFastPath(): boolean {
         if (state.loading !== previousState.loading || state.geometryStreamingActive !== previousState.geometryStreamingActive) onChange();
       });
       const offPending = onPendingProcessedModelChange(onChange);
+      onChange();
       return () => { cancelSettle?.(); offStore(); offPending(); };
     },
     isHidden: () => document.visibilityState !== 'visible',

@@ -69,6 +69,30 @@ describe('worker-prefix-scout helpers', () => {
 
     const handle = startPrefixGeometryScout(new Blob([]), { timeoutMs: 50 });
     expect(await handle.promise).toBeNull();
+
+    // Cancel with an acquired pooled worker: handlers cleared and worker terminated exactly once.
+    const origWorker = globalThis.Worker;
+    let cancelTerminations = 0;
+    const cancelStub = {
+      onmessage: null as ((e: MessageEvent) => void) | null,
+      onerror: null as ((e: ErrorEvent) => void) | null,
+      postMessage() {},
+      terminate() { cancelTerminations++; },
+    };
+    globalThis.Worker = class {} as unknown as typeof Worker;
+    try {
+      standbyPool.push({ worker: cancelStub as unknown as Worker, wasmUrl: '/cancel.wasm', wasmInitialized: true, jitWarming: false, jitWarmed: true, ready: true });
+      const active = startPrefixGeometryScout(new Blob(['ISO-10303-21;\nEND-ISO-10303-21;']), { wasmUrl: '/cancel.wasm', timeoutMs: 5_000 });
+      active.cancel();
+      active.cancel();
+      expect(await active.promise).toBeNull();
+      expect(cancelStub.onmessage).toBeNull();
+      expect(cancelStub.onerror).toBeNull();
+      expect(cancelTerminations).toBe(1);
+    } finally {
+      globalThis.Worker = origWorker;
+      releaseWarmGeometryWorkers();
+    }
   });
 
   it('prewarms per-wasmUrl standby workers even when default-URL slots are full', async () => {

@@ -104,11 +104,14 @@ export async function prewarmGeometryWorkers(targetCount = 4, wasmUrl?: string, 
 /** Launch a non-blocking prefix scout on one standby (or fresh) geometry worker. */
 export function startPrefixGeometryScout(file: Blob, options: PrefixScoutOptions = {}): PrefixScoutHandle {
   let cancelled = false;
+  let settled = false;
   let worker: Worker | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let finish: ((value: PrefixScoutResult | null) => void) | null = null;
 
   const settle = (result: PrefixScoutResult | null) => {
+    if (settled) return;
+    settled = true;
     const resolve = finish; finish = null;
     if (timer !== undefined) { clearTimeout(timer); timer = undefined; }
     if (worker) {
@@ -125,6 +128,7 @@ export function startPrefixGeometryScout(file: Blob, options: PrefixScoutOptions
     const prefixBytes = options.prefixBytes ?? 512 * 1024;
     const maxJobs = options.maxJobs ?? 6;
     const timeoutMs = options.timeoutMs ?? 4_000;
+    timer = setTimeout(() => settle(null), timeoutMs);
 
     const dispatch = async () => {
       const warm = takeWarmGeometryWorker(true, options.wasmUrl);
@@ -136,11 +140,10 @@ export function startPrefixGeometryScout(file: Blob, options: PrefixScoutOptions
         try { w = accountWorkerMessages(spawnGeometryWorker(), 'geometry'); } catch { settle(null); return; }
         worker = w;
         const mod = await compileSharedWasmModule(options.wasmUrl);
-        if (cancelled) { settle(null); return; }
+        if (cancelled || settled) { settle(null); return; }
         w.postMessage(mod ? { type: 'init', wasmModule: mod } : options.wasmUrl ? { type: 'init', wasmUrl: options.wasmUrl } : { type: 'init' });
       }
-      if (cancelled) { settle(null); return; }
-      timer = setTimeout(() => settle(null), timeoutMs);
+      if (cancelled || settled) { settle(null); return; }
       w.onmessage = (e: MessageEvent) => {
         const msg = e.data as GeometryWorkerScoutResultMessage | { type?: string } | null;
         if (msg?.type === 'scout-result') {

@@ -87,6 +87,7 @@ function subscribeDrain(latest: MutableRefObject<InstancedShardDrainParams>, sch
         const trace = activeLoadTrace(); // #6979: shards only arrive while a load streams
         const ownerless: string[] = [];
         let uploaded = 0;
+        let dropped = 0;
         const liveModels = useViewerStore.getState().models;
         for (const pending of shards) {
           const { modelId, bytes } = pending;
@@ -117,10 +118,11 @@ function subscribeDrain(latest: MutableRefObject<InstancedShardDrainParams>, sch
             console.warn('[useInstancedShardDrain] instanced shard upload failed (device lost?), skipping:', err);
           }
           // Settled once its upload was attempted: a later throw cannot replay it.
+          if (outcome === 'dropped') dropped++;
           settle(pending, outcome);
         }
         noteDroppedInstancedShards('ownerless', ownerless.length, ownerless);
-        if (uploaded === 0) return;
+        if (uploaded === 0) { if (dropped > 0 || ownerless.length > 0) renderer.requestRender(); return; }
         if (instanceOnlyLoadPossible(p.geometryKernel, scene) && p.geometry?.length === 0 && !p.appearanceSourceGeometry?.length
           && scene.getInstancedModelIndices().length > 0) {
           // A shard-only arrival owns the load. The retained kernel fits now. An exact load under

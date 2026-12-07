@@ -698,7 +698,7 @@ export function useIfcLoader() {
       if (!file || !localAdmission) throw new Error('Local model loading requires a source file');
       let serverAttempted = false;
       const tryServer = async (source: Pick<ArrayBuffer, 'byteLength'>): Promise<boolean> => {
-        if (!localAdmission.allowsServer()) return false;
+        if (isStale() || !localAdmission.allowsServer()) return false;
         earlyScout?.clearProvisionalIfActive(setGeometryResult);
         earlyScout?.supersede();
         serverAttempted = true;

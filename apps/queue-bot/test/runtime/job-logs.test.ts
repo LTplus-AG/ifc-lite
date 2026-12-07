@@ -273,4 +273,107 @@ describe('readJobLog', () => {
     expect(r.ok && r.excerpt).toContain('Error: mid-stream flake');
     expect(r.ok && r.excerpt).toContain('exit code 137');
   });
+
+  it('omits overlapping tail lines and ellipsis when the mid-log window reaches or nears EOF', async () => {
+    const { gh, client } = harness();
+    const headPad = `${'p'.repeat(1023)}\n`.repeat(Math.ceil(HEAD_BYTES / 1024) + 16);
+    const tailPad = `${'q'.repeat(1023)}\n`.repeat(Math.ceil(TAIL_BYTES / 1024) + 16);
+    const nearEndBody = `${headPad}${tailPad}before-1\n##[error]boom\nafter-1\nafter-final\n`;
+    gh.on('GET', `${API}/actions/jobs/5/logs`, { status: 302, headers: { location: BLOB } });
+    gh.on('GET', '/logs/job-5.txt', { status: 200, body: nearEndBody });
+
+    const r1 = await readJobLog(client, API, 5);
+    expect(r1).toMatchObject({ ok: true, truncated: true, marker: '##[error]boom' });
+    if (r1.ok) {
+      expect(r1.excerpt.split('\n')).not.toContain('…');
+      expect(r1.excerpt.split('\n').filter((l) => l === 'after-final')).toHaveLength(1);
+    }
+
+    const { gh: gh2, client: c2 } = harness();
+    const afterWindowCount = 5;
+    const windowLines = Array.from({ length: EXCERPT_LINES - 10 }, (_, i) => (i === 0 ? '##[error]boom' : `win-${i}`)).join('\n');
+    const tailExtra = Array.from({ length: afterWindowCount }, (_, i) => `tail-only-${i}`).join('\n');
+    gh2.on('GET', `${API}/actions/jobs/6/logs`, { status: 302, headers: { location: BLOB } });
+    gh2.on('GET', '/logs/job-5.txt', { status: 200, body: `${headPad}${tailPad}${windowLines}\n${tailExtra}\n` });
+
+    const r2 = await readJobLog(c2, API, 6);
+    expect(r2).toMatchObject({ ok: true, truncated: true, marker: '##[error]boom' });
+    if (r2.ok) {
+      expect(r2.excerpt.split('\n')).not.toContain('…');
+      for (let i = 0; i < afterWindowCount; i++) {
+        expect(r2.excerpt.split('\n').filter((l) => l === `tail-only-${i}`)).toHaveLength(1);
+      }
+    }
+  });
+
+  it('does not classify a partial line at MAX_READ_BYTES cancellation as EOF', async () => {
+    const enc = new TextEncoder();
+    const padChunk = enc.encode(`${'p'.repeat(1023)}\n`.repeat(1024)); // 1 MiB
+    const chunks = Math.floor(MAX_READ_BYTES / padChunk.byteLength);
+    // Crossing chunk exceeds MAX_READ_BYTES and ends mid-word "FAIL" (actually "FAILURE ...").
+    const crossing = enc.encode(`${'p'.repeat(1023)}\nFAIL`);
+    const rest = enc.encode(`URE note: false alarm\n${VERDICT}\n`);
+    const streamResponse = new ReadableStream<Uint8Array>({
+      start(ctrl) {
+        for (let i = 0; i < chunks; i++) ctrl.enqueue(padChunk);
+        ctrl.enqueue(crossing);
+        ctrl.enqueue(rest);
+        ctrl.close();
+      },
+    });
+    const rangedEnd = `${'x'.repeat(1024)}\n${VERDICT}\n`;
+
+    const { gh } = harness();
+    gh.on('GET', `${API}/actions/jobs/5/logs`, { status: 302, headers: { location: BLOB } });
+    const h = harness({
+      fetch: async (input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (new URL(url).pathname === '/logs/job-5.txt') {
+          const range = new Headers(init?.headers).get('range');
+          return new Response(range ? rangedEnd : streamResponse, { status: range ? 206 : 200 });
+        }
+        return gh.fetch(input, init);
+      },
+    });
+    const r = await readJobLog(h.client, API, 5);
+    expect(r).toMatchObject({ ok: true, truncated: true, marker: VERDICT });
+    expect(r.ok && r.excerpt).not.toContain('\nFAIL\n');
+  });
+
+  it('assembles failure markers and scrubs secrets split across streamed chunk boundaries', async () => {
+    const enc = new TextEncoder();
+    const headPad = enc.encode(`${'p'.repeat(1023)}\n`.repeat(Math.ceil(HEAD_BYTES / 1024) + 16));
+    const tailPad = enc.encode(`${'q'.repeat(1023)}\n`.repeat(Math.ceil(TAIL_BYTES / 1024) + 16));
+    const stream = new ReadableStream<Uint8Array>({
+      start(ctrl) {
+        ctrl.enqueue(headPad);
+        ctrl.enqueue(enc.encode("thread 'main' panic"));
+        ctrl.enqueue(enc.encode('ked at rust/src/lib.rs:1 by dev@exam'));
+        ctrl.enqueue(enc.encode('ple.com using Bearer abcDEF123456.opaque-bearer\n'));
+        ctrl.enqueue(tailPad);
+        ctrl.close();
+      },
+    });
+    const { gh } = harness();
+    gh.on('GET', `${API}/actions/jobs/5/logs`, { status: 302, headers: { location: BLOB } });
+    const h = harness({
+      fetch: async (input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (new URL(url).pathname === '/logs/job-5.txt') {
+          return new Response(stream, { status: 200 });
+        }
+        return gh.fetch(input, init);
+      },
+    });
+
+    const r = await readJobLog(h.client, API, 5);
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.truncated).toBe(true);
+      expect(r.marker).toContain('panicked at rust/src/lib.rs:1');
+      expect(r.marker).toContain('<email>');
+      expect(r.marker).not.toContain('dev@example.com');
+      expect(r.marker).not.toContain('opaque-bearer');
+    }
+  });
 });

@@ -57,7 +57,6 @@ export const FAILURE_MARKERS: readonly RegExp[] = [
   /^error(\[E\d+\])?:/,
 ];
 
-
 export type JobLogResult =
   | { ok: true; excerpt: string; marker: string | null; truncated: boolean }
   | { ok: false; stage: LogFetchStage; status: number | null; detail: string };
@@ -132,6 +131,8 @@ export function excerptAroundFirstFailure(log: string, count = EXCERPT_LINES, ta
 interface MarkerMatch {
   window: string[];
   marker: string;
+  /** Non-trailing-blank lines observed after `window` ended (`Infinity` on unread cancellation). */
+  afterWindow: number;
 }
 
 /**
@@ -141,42 +142,59 @@ interface MarkerMatch {
  */
 class MarkerScanner {
   private readonly decoder = new TextDecoder('utf-8', { fatal: false });
-  private partial = '';
+  private parts: string[] = [];
   private lead: string[] = [];
   private window: string[] | null = null;
   private markerLine: string | null = null;
+  private afterWindow = 0;
+  private trailingBlank = 0;
 
   push(chunk: Uint8Array): void {
     if (this.done()) return;
-    this.partial += this.decoder.decode(chunk, { stream: true });
-    let nl = this.partial.indexOf('\n');
+    const text = this.decoder.decode(chunk, { stream: true });
+    let from = 0;
+    let nl = text.indexOf('\n', from);
     while (nl >= 0) {
-      this.feedCleaned(clean(this.partial.slice(0, nl)));
-      this.partial = this.partial.slice(nl + 1);
+      const seg = text.slice(from, nl);
+      const raw = this.parts.length > 0 ? (this.parts.push(seg), this.parts.join('')) : seg;
+      this.parts = [];
+      this.feedCleaned(clean(raw));
       if (this.done()) return;
-      nl = this.partial.indexOf('\n');
+      from = nl + 1;
+      nl = text.indexOf('\n', from);
     }
+    if (from < text.length) this.parts.push(text.slice(from));
   }
 
-  finish(): MarkerMatch | null {
-    if (!this.done()) {
-      const rest = this.partial + this.decoder.decode();
-      this.partial = '';
-      if (rest.length > 0) {
-        const line = clean(rest);
+  finish(eof = true): MarkerMatch | null {
+    if (eof && !this.done()) {
+      const tail = this.decoder.decode();
+      if (tail.length > 0) this.parts.push(tail);
+      if (this.parts.length > 0) {
+        const line = clean(this.parts.join(''));
+        this.parts = [];
         if (line !== '') this.feedCleaned(line);
       }
     }
-    return this.window !== null && this.markerLine !== null ? { window: this.window, marker: this.markerLine } : null;
+    if (eof && this.window !== null && this.afterWindow === 0) {
+      while (this.window.at(-1) === '') this.window.pop();
+    }
+    this.parts = [];
+    return this.window && this.markerLine ? { window: this.window, marker: this.markerLine, afterWindow: eof ? this.afterWindow : Infinity } : null;
   }
 
   private done(): boolean {
-    return this.window !== null && this.window.length >= EXCERPT_LINES;
+    return this.window !== null && this.window.length >= EXCERPT_LINES && this.afterWindow > TAIL_LINES;
   }
 
   private feedCleaned(line: string): void {
     if (this.window !== null) {
       if (this.window.length < EXCERPT_LINES) this.window.push(line);
+      else if (line === '') this.trailingBlank += 1;
+      else {
+        this.afterWindow += this.trailingBlank + 1;
+        this.trailingBlank = 0;
+      }
       return;
     }
     if (FAILURE_MARKERS.some((m) => m.test(line))) {
@@ -242,7 +260,7 @@ async function readBounded(res: Response): Promise<{ head: Uint8Array; tail: Uin
       await reader.cancel().catch(() => {
         /* swallow-ok: the bytes past the cap are not wanted; a failed cancel only leaves the stream to GC */
       });
-      return { head: concat(headParts), tail: null, before: null, over: true, firstMatch: scanner.finish() };
+      return { head: concat(headParts), tail: null, before: null, over: true, firstMatch: scanner.finish(false) };
     }
   }
   const tail = tailLen > 0 ? concat(tailParts) : null;
@@ -305,8 +323,9 @@ function result(body: Body): JobLogResult {
   // Never classify a log whose terminal verdict was not read (exit 137 sits at the end).
   if (body.tailMissing) return fail(body.tailMissing.stage, body.tailMissing.status, body.tailMissing.detail);
   if (body.truncated && body.tail !== undefined && body.firstMatch) {
-    const tailLines = lines(body.tail).slice(-TAIL_LINES);
-    return { ok: true, excerpt: [...body.firstMatch.window, '…', ...tailLines].join('\n'), marker: body.firstMatch.marker, truncated: true };
+    const { window, marker, afterWindow } = body.firstMatch;
+    const keepTail = afterWindow > 0 ? lines(body.tail).slice(-Math.min(afterWindow, TAIL_LINES)) : [];
+    return { ok: true, excerpt: [...window, ...(afterWindow > TAIL_LINES ? ['…'] : []), ...keepTail].join('\n'), marker, truncated: true };
   }
   const excerpt = excerptAroundFirstFailure(body.head, EXCERPT_LINES, body.tail);
   const marker = firstMarkerLine(body.head) ?? (body.tail !== undefined ? firstMarkerLine(body.tail) : null);

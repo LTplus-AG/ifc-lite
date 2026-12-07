@@ -187,13 +187,17 @@ self.onmessage = async (event: MessageEvent<ParserInbound>) => {
   try {
     // Validate `source` synchronously before kicking off WASM or serializer chunk loads
     // so invalid messages fail fast without leaking background dynamic imports.
-    const rawSource: unknown = source;
-    const isTransferableSource = typeof rawSource === 'object' && rawSource !== null && 'kind' in rawSource;
-    const isShared = typeof SharedArrayBuffer !== 'undefined' && rawSource instanceof SharedArrayBuffer;
-    if (!isTransferableSource && !isShared && !(rawSource instanceof ArrayBuffer)) {
-      throw new TypeError('parser.worker: parse source must be a SharedArrayBuffer, ArrayBuffer, or IfcSourceTransfer');
+    let sourceInput: SharedArrayBuffer | ArrayBuffer | ReturnType<typeof sourceBytesFromTransferable>;
+    if (typeof source === 'object' && source !== null && 'kind' in source) {
+      sourceInput = sourceBytesFromTransferable(source);
+    } else {
+      const rawSource: unknown = source;
+      const isShared = typeof SharedArrayBuffer !== 'undefined' && rawSource instanceof SharedArrayBuffer;
+      if (!isShared && !(rawSource instanceof ArrayBuffer)) {
+        throw new TypeError('parser.worker: parse source must be a SharedArrayBuffer, ArrayBuffer, or IfcSourceTransfer');
+      }
+      sourceInput = rawSource;
     }
-    const sourceInput = isTransferableSource ? sourceBytesFromTransferable(source) : source;
     const sourceByteLength = sourceInput.byteLength;
 
     // The SAB itself is shared by reference — both this worker and the

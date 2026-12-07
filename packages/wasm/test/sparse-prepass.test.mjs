@@ -12,6 +12,22 @@ const packageDir = dirname(dirname(fileURLToPath(import.meta.url)));
 const wasmPath = join(packageDir, 'pkg', 'ifc-lite_bg.wasm');
 const wasmJsPath = join(packageDir, 'pkg', 'ifc-lite.js');
 
+function packU32Slices(...slices) {
+  let total = 0;
+  for (const s of slices) total += 1 + s.length;
+  const out = new Uint32Array(total);
+  let at = 0;
+  for (const s of slices) {
+    out[at++] = s.length;
+    out.set(s, at);
+    at += s.length;
+  }
+  return out;
+}
+
+const EMPTY_F64 = new Float64Array(0);
+const EMPTY_U32 = new Uint32Array(0);
+
 const SAMPLE_IFC = [
   'ISO-10303-21;',
   'HEADER;',
@@ -85,55 +101,62 @@ describe('sparse pre-pass WASM APIs', { skip: !existsSync(wasmPath) }, () => {
       assert.equal(byId.get(7), 'IFCSITE');
       assert.equal(byId.get(11), 'IFCSTYLEDITEM');
       assert.equal(byId.get(12), 'IFCWALL');
+      assert.equal(byId.get(41), 'IFCWALL');
       assert.equal(byId.get(60), 'IFCWALLTYPE');
     } finally {
       api.free();
     }
   });
 
-  it('sparseExpandRecordAttrs and Stages 1-3 resolve meta, styles, columns, inverse edges, misses, and orphan type jobs', async () => {
+  it('sparsePrepass executes stages 0-3 with miss tracking, absent suppression, and placement-bounds refusal', async () => {
     const api = await loadApi();
     try {
       const bytes = new TextEncoder().encode(SAMPLE_IFC);
       const shard = api.scanEntityIndexShard(bytes, 0, bytes.byteLength);
-      const headerEnd = SAMPLE_IFC.indexOf('#1=');
-      const header = bytes.subarray(0, headerEnd);
+      const spans = new Map();
+      for (let i = 0; i < shard.ids.length; i++) {
+        spans.set(shard.ids[i], [shard.starts[i], shard.lengths[i]]);
+      }
+      const header = bytes.subarray(0, shard.starts[0]);
+      api.sparseBegin(header);
 
-      api.sparseBegin(header, 1024 * 1024);
-      const rowOf = (id) => {
-        for (let i = 0; i < shard.ids.length; i++) if (shard.ids[i] === id) return i;
-        return -1;
-      };
       const installIds = (ids) => {
-        const spans = new Uint32Array(ids.length * 3);
+        const present = ids.filter((id) => spans.has(id));
+        const triples = new Uint32Array(present.length * 3);
         let at = 0;
-        for (const id of ids) {
-          const r = rowOf(id);
-          assert.ok(r >= 0, `expected id #${id}`);
-          spans[at++] = id;
-          spans[at++] = shard.starts[r];
-          spans[at++] = shard.lengths[r];
+        for (const id of present) {
+          const [start, len] = spans.get(id);
+          triples[at++] = id;
+          triples[at++] = start;
+          triples[at++] = len;
         }
-        api.sparseInstall(spans, bytes);
+        if (present.length > 0) api.sparseInstall(triples, bytes);
       };
 
+      // Stage 0: sparsePrepass(0) expands only requested slots and honors sparseMarkAbsent.
       installIds([12]);
-      // Slot 5 = ObjectPlacement (#6), Slot 6 = Representation (#99999 dangling)
       assert.deepEqual(
-        Array.from(api.sparseExpandRecordAttrs(Uint32Array.of(12), Uint32Array.of(5, 6))),
+        Array.from(api.sparsePrepass(0, packU32Slices(Uint32Array.of(12), Uint32Array.of(5, 6)), EMPTY_F64)),
         [6, 99999],
       );
       api.sparseMarkAbsent(Uint32Array.of(99999));
       assert.deepEqual(
-        Array.from(api.sparseExpandRecordAttrs(Uint32Array.of(12), Uint32Array.of(5, 6))),
+        Array.from(api.sparsePrepass(0, packU32Slices(Uint32Array.of(12), Uint32Array.of(5, 6)), EMPTY_F64)),
         [6],
       );
 
       // Stage 1 before installing #1/#7 reports BOTH #1 and #7 as misses.
-      const missStage1 = api.sparsePrepassMetaAndFacts(
-        1, 7, Uint32Array.of(41), Uint32Array.of(1), Uint32Array.of(7),
-        Uint32Array.of(30), new Uint32Array(0),
-        shard.ids.length, shard.ids.length, undefined, false,
+      const missStage1 = api.sparsePrepass(
+        1,
+        packU32Slices(
+          Uint32Array.of(1, 1, 1, 7, shard.ids.length, shard.ids.length, 0),
+          Uint32Array.of(41),
+          Uint32Array.of(1),
+          Uint32Array.of(7),
+          Uint32Array.of(30),
+          EMPTY_U32,
+        ),
+        EMPTY_F64,
       );
       assert.ok(missStage1.misses.includes(1), 'missing project #1 reported in misses');
       assert.ok(missStage1.misses.includes(7), 'missing site #7 reported in misses');
@@ -144,12 +167,55 @@ describe('sparse pre-pass WASM APIs', { skip: !existsSync(wasmPath) }, () => {
       // and omit #61 initially so Stage 3 miss reporting is exercised too.
       installIds(Array.from(shard.ids).filter((id) => id !== 12 && id !== 20 && id !== 25 && id !== 61));
 
-      const stage1 = api.sparsePrepassMetaAndFacts(
-        1, 7, Uint32Array.of(41), Uint32Array.of(1), Uint32Array.of(7),
-        Uint32Array.of(30), new Uint32Array(0),
-        shard.ids.length, shard.ids.length, undefined, true,
+      // When rtc_candidate_ids yields 0 usable samples:
+      // - allowPlacementFallback=false leaves unsupported unset (host may expand more candidates)
+      // - allowPlacementFallback=true refuses sparse pre-pass so host falls back to whole-file scan
+      const zeroNoFallback = api.sparsePrepass(
+        1,
+        packU32Slices(
+          Uint32Array.of(1, 1, 1, 7, shard.ids.length, shard.ids.length, 0),
+          Uint32Array.of(7),
+          Uint32Array.of(1),
+          Uint32Array.of(7),
+          Uint32Array.of(30),
+          EMPTY_U32,
+        ),
+        EMPTY_F64,
+      );
+      assert.equal(zeroNoFallback.misses.length, 0);
+      assert.equal(zeroNoFallback.rtcSampleCount, 0);
+      assert.equal(zeroNoFallback.sparseFacts.unsupported, undefined);
+
+      const zeroWithFallback = api.sparsePrepass(
+        1,
+        packU32Slices(
+          Uint32Array.of(1, 1, 1, 7, shard.ids.length, shard.ids.length, 1),
+          Uint32Array.of(7),
+          Uint32Array.of(1),
+          Uint32Array.of(7),
+          Uint32Array.of(30),
+          EMPTY_U32,
+        ),
+        EMPTY_F64,
+      );
+      assert.equal(zeroWithFallback.misses.length, 0);
+      assert.equal(zeroWithFallback.rtcSampleCount, 0);
+      assert.match(zeroWithFallback.sparseFacts.unsupported, /placement-bounds RTC fallback/);
+
+      const stage1 = api.sparsePrepass(
+        1,
+        packU32Slices(
+          Uint32Array.of(1, 1, 1, 7, shard.ids.length, shard.ids.length, 1),
+          Uint32Array.of(41),
+          Uint32Array.of(1),
+          Uint32Array.of(7),
+          Uint32Array.of(30),
+          EMPTY_U32,
+        ),
+        EMPTY_F64,
       );
       assert.equal(stage1.misses.length, 0);
+      assert.equal(stage1.sparseFacts.unsupported, undefined);
       assert.ok(Math.abs(stage1.meta.unitScale - 0.001) < 1e-9, `expected mm unitScale 0.001, got ${stage1.meta.unitScale}`);
       assert.equal(stage1.rtcSampleCount, 1, 'one usable body wall sampled');
       assert.equal(stage1.rtcResolved, false, 'fewer than 50 usable samples');
@@ -161,10 +227,21 @@ describe('sparse pre-pass WASM APIs', { skip: !existsSync(wasmPath) }, () => {
       // is installed; fill_style_from_styled_item checks attr 1 first, so
       // Stage 2 must finish with ZERO misses while resolving styles, voids,
       // and material colours.
-      const stage2 = api.sparsePrepassStylesAndColumns(
-        Uint32Array.of(11, 22, 52), Uint32Array.of(30), Uint32Array.of(50), Uint32Array.of(49),
-        Uint32Array.of(47), new Uint32Array(0), new Uint32Array(0), new Uint32Array(0),
-        new Uint32Array(0), false, stage1.meta.planeAngleToRadians ?? 1.0,
+      const stage2 = api.sparsePrepass(
+        2,
+        packU32Slices(
+          Uint32Array.of(0),
+          Uint32Array.of(11, 22, 52),
+          Uint32Array.of(30),
+          Uint32Array.of(50),
+          Uint32Array.of(49),
+          Uint32Array.of(47),
+          EMPTY_U32,
+          EMPTY_U32,
+          EMPTY_U32,
+          EMPTY_U32,
+        ),
+        Float64Array.of(stage1.meta.planeAngleToRadians ?? 1.0),
       );
       assert.equal(stage2.misses.length, 0, `unexpected Stage 2 misses: ${Array.from(stage2.misses)}`);
       assert.deepEqual(Array.from(stage2.styles.styleIds).sort((a, b) => a - b), [20, 41, 45, 48]);
@@ -174,29 +251,39 @@ describe('sparse pre-pass WASM APIs', { skip: !existsSync(wasmPath) }, () => {
       assert.equal(stage2.columns.type, 'prepass-columns');
 
       // Stage 2 reports a miss when a requested styled item (#99998) is uninstalled.
-      const missStage2 = api.sparsePrepassStylesAndColumns(
-        Uint32Array.of(99998), new Uint32Array(0), new Uint32Array(0), new Uint32Array(0),
-        new Uint32Array(0), new Uint32Array(0), new Uint32Array(0), new Uint32Array(0),
-        new Uint32Array(0), false, stage1.meta.planeAngleToRadians ?? 1.0,
+      const missStage2 = api.sparsePrepass(
+        2,
+        packU32Slices(
+          Uint32Array.of(0),
+          Uint32Array.of(99998),
+          EMPTY_U32, EMPTY_U32, EMPTY_U32, EMPTY_U32, EMPTY_U32, EMPTY_U32, EMPTY_U32, EMPTY_U32,
+        ),
+        Float64Array.of(stage1.meta.planeAngleToRadians ?? 1.0),
       );
       assert.ok(missStage2.misses.includes(99998), 'uninstalled styled item reported in Stage 2 misses');
 
       // Stage 3 before installing #61 reports #61 as a miss.
-      const missStage3 = api.sparsePrepassTypeJobs(
-        Uint32Array.of(60), new Uint32Array(0), new Uint32Array(0),
-        stage1.meta.unitScale, stage1.meta.planeAngleToRadians ?? 1.0,
+      const missStage3 = api.sparsePrepass(
+        3,
+        packU32Slices(Uint32Array.of(60), EMPTY_U32, EMPTY_U32),
+        Float64Array.of(stage1.meta.unitScale, stage1.meta.planeAngleToRadians ?? 1.0),
       );
       assert.ok(missStage3.misses.includes(61), 'missing RepresentationMap #61 reported in Stage 3 misses');
 
       // After installing #61, orphan IfcWallType #60 emits a real type job.
       installIds([61]);
-      const stage3 = api.sparsePrepassTypeJobs(
-        Uint32Array.of(60), new Uint32Array(0), new Uint32Array(0),
-        stage1.meta.unitScale, stage1.meta.planeAngleToRadians ?? 1.0,
+      const stage3 = api.sparsePrepass(
+        3,
+        packU32Slices(Uint32Array.of(60), EMPTY_U32, EMPTY_U32),
+        Float64Array.of(stage1.meta.unitScale, stage1.meta.planeAngleToRadians ?? 1.0),
       );
       assert.equal(stage3.misses.length, 0);
       assert.deepEqual(Array.from(stage3.typeJobIds), [60]);
       assert.equal(stage3.omittedTypeRecords, 0);
+
+      // Malformed stage or truncated packed payload fails loudly.
+      assert.throws(() => api.sparsePrepass(99, EMPTY_U32, EMPTY_F64), /unknown stage/);
+      assert.throws(() => api.sparsePrepass(0, Uint32Array.of(5, 1), EMPTY_F64), /out of bounds/);
     } finally {
       api.free();
     }

@@ -4,14 +4,11 @@
 
 //! Sparse-arena pre-pass APIs (out-of-core ingest).
 //!
-//! Runs the exact canonical `resolve_stream_meta`, `build_sparse_preamble`,
-//! `resolve_prepass`, `resolve_geometry_finishes`, `PrepassColumns::build`, and
+//! Runs `resolve_stream_meta_sparse`, `build_sparse_preamble`, `resolve_prepass`,
+//! `resolve_geometry_finishes`, `PrepassColumns::build`, and
 //! `TypeGeometryPlan::decode_products_reporting` over the worker's bounded
-//! `SparseSource` arena instead of copying a 1+ GB source file into the
-//! pre-pass worker's WASM linear memory. Every stage reports `misses` via
-//! `SparseIndex::take_misses` so the host installs any indirect reference and
-//! retries before accepting the result, preserving byte-identity with the
-//! whole-file pre-pass.
+//! `SparseSource` arena. Every stage reports `misses` via `SparseIndex::take_misses`
+//! so the host installs indirect refs and retries before accepting the result.
 
 use crate::api::IfcAPI;
 use ifc_lite_core::{
@@ -23,17 +20,14 @@ use std::sync::Arc;
 use wasm_bindgen::prelude::*;
 
 /// Attach scan-time interned type columns to a `scanEntityIndexShard` JS object.
+#[inline(never)]
 pub(super) fn attach_shard_type_columns(
     result: &js_sys::Object,
     type_indices: Option<Vec<u16>>,
     type_strings: Option<Vec<String>>,
 ) {
     if let (Some(indices), Some(strings)) = (type_indices, type_strings) {
-        crate::api::set_js_prop(
-            result,
-            "typeIndices",
-            &js_sys::Uint16Array::from(indices.as_slice()),
-        );
+        set_u16_prop(result, "typeIndices", &indices);
         let arr = js_sys::Array::new_with_length(strings.len() as u32);
         for (i, name) in strings.iter().enumerate() {
             arr.set(i as u32, JsValue::from_str(name));
@@ -42,16 +36,52 @@ pub(super) fn attach_shard_type_columns(
     }
 }
 
-fn no_sparse_session() -> JsValue {
-    JsValue::from_str("no sparse session: call sparseBegin before sparse pre-pass")
+#[inline(never)]
+fn sparse_err(msg: &str) -> JsValue {
+    JsValue::from_str(msg)
 }
 
+#[inline(never)]
+fn set_u32_prop(obj: &js_sys::Object, key: &str, data: &[u32]) {
+    crate::api::set_js_prop(obj, key, &js_sys::Uint32Array::from(data));
+}
+
+#[inline(never)]
+fn set_u16_prop(obj: &js_sys::Object, key: &str, data: &[u16]) {
+    crate::api::set_js_prop(obj, key, &js_sys::Uint16Array::from(data));
+}
+
+#[inline(never)]
+fn next_slice<'a>(cursor: &mut &'a [u32]) -> Result<&'a [u32], JsValue> {
+    let (&len_u32, rest) = cursor
+        .split_first()
+        .ok_or_else(|| sparse_err("sparsePrepass: truncated slice header"))?;
+    let (head, tail) = rest
+        .split_at_checked(len_u32 as usize)
+        .ok_or_else(|| sparse_err("sparsePrepass: slice length out of bounds"))?;
+    *cursor = tail;
+    Ok(head)
+}
+
+#[inline(never)]
+fn finish_slices(cursor: &[u32]) -> Result<(), JsValue> {
+    if cursor.is_empty() {
+        Ok(())
+    } else {
+        Err(sparse_err("sparsePrepass: trailing packed u32 elements"))
+    }
+}
+
+/// Resolve each id via `SparseIndex::lookup` (which records absent ids as sparse
+/// misses, unlike `peek`), so uninstalled inputs are always surfaced in `misses`.
+#[inline(never)]
 fn spans_from_ids(index: &SparseIndex, ids: &[u32]) -> Vec<(u32, usize, usize)> {
     ids.iter()
         .filter_map(|&id| index.lookup(id).map(|(s, e)| (id, s, e)))
         .collect()
 }
 
+#[inline(never)]
 fn inverse_edges_from_ids(
     bytes: &[u8],
     index: &SparseIndex,
@@ -84,112 +114,100 @@ impl IfcAPI {
             let _ = session.source.take_misses();
             (session.source.bytes(), session.source.index())
         })
-        .ok_or_else(no_sparse_session)
+        .ok_or_else(|| sparse_err("no sparse session: call sparseBegin before sparse pre-pass"))
     }
 
     fn take_sparse_misses(&self) -> Vec<u32> {
         self.with_sparse(|session| session.source.take_misses())
             .unwrap_or_default()
     }
-}
 
-#[wasm_bindgen]
-impl IfcAPI {
-    /// Extract `#id` references from ONLY the given 0-based STEP attribute
-    /// indices of already-installed `ids` in the sparse arena, returning every
-    /// referenced id not yet present in the arena (sorted, deduplicated).
-    ///
-    /// Extracts single `#id` attributes and flat `(#id, ...)` lists (not nested
-    /// lists or typed wrappers), matching the documented IFC slots such as
-    /// `ObjectPlacement` (attr 5), `IfcStyledItem.Styles` (attr 1), and
-    /// `IfcRelAssociatesMaterial.RelatingMaterial` (attr 5).
-    #[wasm_bindgen(js_name = sparseExpandRecordAttrs)]
-    pub fn sparse_expand_record_attrs(&self, ids: &[u32], attr_indices: &[u32]) -> Vec<u32> {
-        self.with_sparse(|session| {
-            let bytes = session.source.bytes();
-            let index = session.source.index();
-            let mut missing: FxHashSet<u32> = FxHashSet::default();
-            for &id in ids {
-                if session.source.is_absent(id) {
-                    continue;
-                }
-                let Some((start, end)) = index.peek(id) else {
-                    missing.insert(id);
-                    continue;
+    /// Stage 0: extract `#id` references from ONLY the given 0-based STEP
+    /// attribute indices of already-installed `ids` in the sparse arena.
+    #[inline(never)]
+    fn sparse_stage_expand_attrs(&self, mut packed: &[u32]) -> Result<JsValue, JsValue> {
+        let ids = next_slice(&mut packed)?;
+        let attr_indices = next_slice(&mut packed)?;
+        finish_slices(packed)?;
+        let out = self
+            .with_sparse(|session| {
+                let bytes = session.source.bytes();
+                let index = session.source.index();
+                let mut missing: FxHashSet<u32> = FxHashSet::default();
+                let mut note = |target: u32| {
+                    if !session.source.contains(target) && !session.source.is_absent(target) {
+                        missing.insert(target);
+                    }
                 };
-                let Some(record) = bytes.get(start..end).and_then(StepRecord::parse) else {
-                    continue;
-                };
-                for &slot in attr_indices {
-                    let Some(token) = record.attr(slot as usize) else {
+                for &id in ids {
+                    if session.source.is_absent(id) {
+                        continue;
+                    }
+                    let Some((start, end)) = index.peek(id) else {
+                        note(id);
                         continue;
                     };
-                    if let Some(items) = StepListItems::of_list(token) {
-                        for item in items {
-                            if let Some(target) = parse_ref(item) {
-                                if !session.source.contains(target) && !session.source.is_absent(target) {
-                                    missing.insert(target);
+                    let Some(record) = bytes.get(start..end).and_then(StepRecord::parse) else {
+                        continue;
+                    };
+                    for &slot in attr_indices {
+                        let Some(token) = record.attr(slot as usize) else {
+                            continue;
+                        };
+                        if let Some(items) = StepListItems::of_list(token) {
+                            for item in items {
+                                if let Some(target) = parse_ref(item) {
+                                    note(target);
                                 }
                             }
-                        }
-                    } else if let Some(target) = parse_ref(token) {
-                        if !session.source.contains(target) && !session.source.is_absent(target) {
-                            missing.insert(target);
+                        } else if let Some(target) = parse_ref(token) {
+                            note(target);
                         }
                     }
                 }
-            }
-            let mut out: Vec<u32> = missing.into_iter().collect();
-            out.sort_unstable();
-            out
-        })
-        .unwrap_or_default()
+                let mut out: Vec<u32> = missing.into_iter().collect();
+                out.sort_unstable();
+                out
+            })
+            .unwrap_or_default();
+        Ok(js_sys::Uint32Array::from(out.as_slice()).into())
     }
 
-    /// Sparse pre-pass Stage 1: resolve unit scales, RTC frame (sampled in exact
-    /// file order from `rtc_candidate_ids`), site rotation/origin, sparse preamble
-    /// (install preamble roots in file order when multiple exist), and inverse
-    /// colour/texture edges from the sparse arena.
-    /// Returns `{ meta, sparseFacts, rtcSampleCount, rtcResolved, misses }`.
-    #[wasm_bindgen(js_name = sparsePrepassMetaAndFacts)]
-    #[allow(clippy::too_many_arguments)]
-    pub fn sparse_prepass_meta_and_facts(
-        &self,
-        project_id: Option<u32>,
-        site_id: Option<u32>,
-        rtc_candidate_ids: &[u32],
-        closure_roots: &[u32],
-        record_roots: &[u32],
-        colour_map_ids: &[u32],
-        texture_map_ids: &[u32],
-        total_records: u32,
-        unique_records: u32,
-        unsupported_reason: Option<String>,
-        allow_placement_fallback: bool,
-    ) -> Result<JsValue, JsValue> {
+    /// Stage 1: unit scales, RTC frame, site rotation/origin, sparse preamble,
+    /// and inverse colour/texture edges.
+    #[inline(never)]
+    fn sparse_stage_meta_and_facts(&self, mut packed: &[u32]) -> Result<JsValue, JsValue> {
+        let header = next_slice(&mut packed)?;
+        let rtc_candidate_ids = next_slice(&mut packed)?;
+        let closure_roots = next_slice(&mut packed)?;
+        let record_roots = next_slice(&mut packed)?;
+        let colour_map_ids = next_slice(&mut packed)?;
+        let texture_map_ids = next_slice(&mut packed)?;
+        finish_slices(packed)?;
+        if header.len() != 7 {
+            return Err(sparse_err("sparsePrepass(1): header requires 7 u32s"));
+        }
+        let project_id = (header[0] != 0).then_some(header[1]);
+        let site_id = (header[2] != 0).then_some(header[3]);
+        let total_records = header[4];
+        let unique_records = header[5];
+        let allow_placement_fallback = header[6] != 0;
+
         let (bytes, index) = self.sparse_snapshot()?;
+        // `SparseIndex::lookup` records a miss when `site_id` is not installed.
         let site_pos = site_id.and_then(|id| index.lookup(id).map(|(s, e)| (id, s, e)));
 
-        let mut decoder = EntityDecoder::with_sparse_index(&*bytes, Arc::clone(&index)).with_strict_reals();
-        let (meta_res, rtc_sample_count) = ifc_lite_processing::stream_meta::resolve_stream_meta_sparse(
-            &bytes,
-            project_id,
-            site_pos,
-            rtc_candidate_ids,
-            &mut decoder,
-            allow_placement_fallback,
-        );
-        let site_origin = ifc_lite_processing::stream_meta::resolve_site_origin(
-            &meta_res,
-            site_pos,
-            &mut decoder,
-        );
+        let mut decoder =
+            EntityDecoder::with_sparse_index(bytes.as_slice(), Arc::clone(&index)).with_strict_reals();
+        let (meta_res, rtc_sample_count) =
+            ifc_lite_processing::stream_meta::resolve_stream_meta_sparse(
+                &bytes, project_id, site_pos, rtc_candidate_ids, &mut decoder,
+            );
+        let site_origin =
+            ifc_lite_processing::stream_meta::resolve_site_origin(&meta_res, site_pos, &mut decoder);
 
         let preamble = ifc_lite_core::build_sparse_preamble(
-            &bytes,
-            |id| index.lookup(id),
-            closure_roots,
-            record_roots,
+            &bytes, |id| index.lookup(id), closure_roots, record_roots,
         );
         let (inv_targets, inv_referrers) =
             inverse_edges_from_ids(&bytes, &index, colour_map_ids, texture_map_ids);
@@ -205,12 +223,15 @@ impl IfcAPI {
         let facts_obj = js_sys::Object::new();
         crate::api::set_js_prop(&facts_obj, "type", &"sparse-facts".into());
         crate::api::set_js_prop(&facts_obj, "preamble", &js_sys::Uint8Array::from(preamble.as_slice()));
-        crate::api::set_js_prop(&facts_obj, "inverseTargets", &js_sys::Uint32Array::from(inv_targets.as_slice()));
-        crate::api::set_js_prop(&facts_obj, "inverseReferrers", &js_sys::Uint32Array::from(inv_referrers.as_slice()));
-        let refusal = unsupported_reason.or_else(|| {
-            (total_records != unique_records)
-                .then(|| "entity ids that are reused or not indexed".to_string())
-        });
+        set_u32_prop(&facts_obj, "inverseTargets", &inv_targets);
+        set_u32_prop(&facts_obj, "inverseReferrers", &inv_referrers);
+        let refusal = if total_records != unique_records {
+            Some("entity ids that are reused or not indexed")
+        } else if misses.is_empty() && allow_placement_fallback && rtc_sample_count == 0 {
+            Some("placement-bounds RTC fallback requires whole-file scan")
+        } else {
+            None
+        };
         if let Some(reason) = refusal {
             crate::api::set_js_prop(&facts_obj, "unsupported", &reason.into());
         }
@@ -220,29 +241,35 @@ impl IfcAPI {
         crate::api::set_js_prop(&out, "sparseFacts", &facts_obj);
         crate::api::set_js_prop(&out, "rtcSampleCount", &(rtc_sample_count as u32).into());
         crate::api::set_js_prop(&out, "rtcResolved", &(rtc_sample_count >= 50).into());
-        crate::api::set_js_prop(&out, "misses", &js_sys::Uint32Array::from(misses.as_slice()));
+        set_u32_prop(&out, "misses", &misses);
         Ok(out.into())
     }
 
-    /// Sparse pre-pass Stage 2: resolve canonical styles, voids, material colours,
-    /// type-geometry sets, and material-layer index from the sparse arena.
-    /// Returns `{ styles, columns, misses }`.
-    #[wasm_bindgen(js_name = sparsePrepassStylesAndColumns)]
-    #[allow(clippy::too_many_arguments)]
-    pub fn sparse_prepass_styles_and_columns(
+    /// Stage 2: styles, voids, material colours, type-geometry sets, and
+    /// material-layer index from the sparse arena.
+    #[inline(never)]
+    fn sparse_stage_styles_and_columns(
         &self,
-        styled_ids: &[u32],
-        colour_map_ids: &[u32],
-        material_def_ids: &[u32],
-        rel_material_ids: &[u32],
-        void_ids: &[u32],
-        fills_ids: &[u32],
-        aggregate_ids: &[u32],
-        defines_by_type_ids: &[u32],
-        mapped_item_ids: &[u32],
-        has_layer_set: bool,
-        plane_angle_to_radians: f64,
+        mut packed: &[u32],
+        scalars_f64: &[f64],
     ) -> Result<JsValue, JsValue> {
+        let flags = next_slice(&mut packed)?;
+        let styled_ids = next_slice(&mut packed)?;
+        let colour_map_ids = next_slice(&mut packed)?;
+        let material_def_ids = next_slice(&mut packed)?;
+        let rel_material_ids = next_slice(&mut packed)?;
+        let void_ids = next_slice(&mut packed)?;
+        let fills_ids = next_slice(&mut packed)?;
+        let aggregate_ids = next_slice(&mut packed)?;
+        let defines_by_type_ids = next_slice(&mut packed)?;
+        let mapped_item_ids = next_slice(&mut packed)?;
+        finish_slices(packed)?;
+        if flags.len() != 1 || scalars_f64.len() != 1 {
+            return Err(sparse_err("sparsePrepass(2): requires 1 flag u32 and 1 f64 scalar"));
+        }
+        let has_layer_set = flags[0] != 0;
+        let plane_angle_to_radians = scalars_f64[0];
+
         let (bytes, index) = self.sparse_snapshot()?;
         let spans = ifc_lite_processing::prepass::PrepassSpans {
             styled_items: spans_from_ids(&index, styled_ids),
@@ -256,7 +283,8 @@ impl IfcAPI {
         };
         let mapped_spans = spans_from_ids(&index, mapped_item_ids);
 
-        let mut decoder = EntityDecoder::with_sparse_index(&*bytes, Arc::clone(&index)).with_strict_reals();
+        let mut decoder =
+            EntityDecoder::with_sparse_index(bytes.as_slice(), Arc::clone(&index)).with_strict_reals();
         decoder.seed_unit_scales(1.0, plane_angle_to_radians);
 
         let resolved = ifc_lite_processing::prepass::resolve_prepass(
@@ -267,21 +295,16 @@ impl IfcAPI {
                 defer_attached_styles: false,
             },
         );
-        let finishes = ifc_lite_processing::prepass::resolve_geometry_finishes(
-            &spans.styled_items,
-            &mut decoder,
-        );
+        let finishes =
+            ifc_lite_processing::prepass::resolve_geometry_finishes(&spans.styled_items, &mut decoder);
         let styles_obj = super::prepass_sharded::styles_payload(&resolved, &finishes, &mut decoder);
         crate::api::set_js_prop(&styles_obj, "type", &"styles".into());
 
         let cols = super::prepass_columns::PrepassColumns::build(
-            &bytes,
-            &spans,
-            &mapped_spans,
-            has_layer_set,
-            &mut decoder,
+            &bytes, &spans, &mapped_spans, has_layer_set, &mut decoder,
         );
-        let cols_obj = super::prepass_columns::columns_to_js_object(&cols.type_plan, &cols.material_layers);
+        let cols_obj =
+            super::prepass_columns::columns_to_js_object(&cols.type_plan, &cols.material_layers);
         crate::api::set_js_prop(&cols_obj, "type", &"prepass-columns".into());
 
         let misses = self.take_sparse_misses();
@@ -292,21 +315,26 @@ impl IfcAPI {
         let out = js_sys::Object::new();
         crate::api::set_js_prop(&out, "styles", &styles_obj);
         crate::api::set_js_prop(&out, "columns", &cols_obj);
-        crate::api::set_js_prop(&out, "misses", &js_sys::Uint32Array::from(misses.as_slice()));
+        set_u32_prop(&out, "misses", &misses);
         Ok(out.into())
     }
 
-    /// Sparse pre-pass Stage 3: decode orphan `IfcTypeProduct` candidates into
-    /// type-library geometry job ids. Returns `{ typeJobIds, omittedTypeRecords, misses }`.
-    #[wasm_bindgen(js_name = sparsePrepassTypeJobs)]
-    pub fn sparse_prepass_type_jobs(
+    /// Stage 3: decode orphan `IfcTypeProduct` candidates into type-library
+    /// geometry job ids.
+    #[inline(never)]
+    fn sparse_stage_type_jobs(
         &self,
-        type_candidate_ids: &[u32],
-        referenced_repmaps: &[u32],
-        instantiated_type_ids: &[u32],
-        length_unit_scale: f64,
-        plane_angle_to_radians: f64,
+        mut packed: &[u32],
+        scalars_f64: &[f64],
     ) -> Result<JsValue, JsValue> {
+        let type_candidate_ids = next_slice(&mut packed)?;
+        let referenced_repmaps = next_slice(&mut packed)?;
+        let instantiated_type_ids = next_slice(&mut packed)?;
+        finish_slices(packed)?;
+        if scalars_f64.len() != 2 {
+            return Err(sparse_err("sparsePrepass(3): requires 2 f64 scalars"));
+        }
+
         let (bytes, index) = self.sparse_snapshot()?;
         let mut candidates = Vec::new();
         for &id in type_candidate_ids {
@@ -327,8 +355,9 @@ impl IfcAPI {
             instantiated_type_ids.iter().copied().collect(),
             ifc_lite_processing::element::TypeGeometryMode::EmitTagged,
         );
-        let mut decoder = EntityDecoder::with_sparse_index(&*bytes, Arc::clone(&index)).with_strict_reals();
-        decoder.seed_unit_scales(length_unit_scale, plane_angle_to_radians);
+        let mut decoder =
+            EntityDecoder::with_sparse_index(bytes.as_slice(), Arc::clone(&index)).with_strict_reals();
+        decoder.seed_unit_scales(scalars_f64[0], scalars_f64[1]);
         let omitted = plan.decode_products_reporting(&bytes, &candidates, &mut decoder);
         let misses = self.take_sparse_misses();
         if misses.is_empty() {
@@ -337,9 +366,34 @@ impl IfcAPI {
         }
         let job_ids: Vec<u32> = plan.jobs().into_iter().map(|(id, ..)| id).collect();
         let out = js_sys::Object::new();
-        crate::api::set_js_prop(&out, "typeJobIds", &js_sys::Uint32Array::from(job_ids.as_slice()));
+        set_u32_prop(&out, "typeJobIds", &job_ids);
         crate::api::set_js_prop(&out, "omittedTypeRecords", &(omitted.len() as u32).into());
-        crate::api::set_js_prop(&out, "misses", &js_sys::Uint32Array::from(misses.as_slice()));
+        set_u32_prop(&out, "misses", &misses);
         Ok(out.into())
+    }
+}
+
+#[wasm_bindgen]
+impl IfcAPI {
+    /// Unified sparse-arena pre-pass dispatcher (packed length-prefixed `u32`
+    /// slices + `f64` scalars) to keep JS/WASM FFI glue minimal:
+    /// - `stage = 0`: expand STEP attribute refs (`[ids, attrIndices]`) -> `Uint32Array`
+    /// - `stage = 1`: meta & sparse facts (`[header(7), rtcCandidates, closureRoots, recordRoots, colourMaps, textureMaps]`)
+    /// - `stage = 2`: styles & columns (`[flags(1), styled, colourMaps, matDefs, relMats, voids, fills, aggs, defByType, mappedItems]`, `[planeAngle]`)
+    /// - `stage = 3`: orphan type jobs (`[typeCandidates, refRepmaps, instantiatedTypes]`, `[unitScale, planeAngle]`)
+    #[wasm_bindgen(js_name = sparsePrepass)]
+    pub fn sparse_prepass(
+        &self,
+        stage: u32,
+        packed_u32: &[u32],
+        scalars_f64: &[f64],
+    ) -> Result<JsValue, JsValue> {
+        match stage {
+            0 => self.sparse_stage_expand_attrs(packed_u32),
+            1 => self.sparse_stage_meta_and_facts(packed_u32),
+            2 => self.sparse_stage_styles_and_columns(packed_u32, scalars_f64),
+            3 => self.sparse_stage_type_jobs(packed_u32, scalars_f64),
+            _ => Err(sparse_err("sparsePrepass: unknown stage")),
+        }
     }
 }

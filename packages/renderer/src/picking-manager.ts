@@ -179,33 +179,39 @@ export class PickingManager {
      * Note: x, y are CSS pixel coordinates relative to the canvas element.
      * These are scaled internally to match the actual canvas pixel dimensions.
      */
+    private async awaitReadyRoute(
+        ready: Promise<void>, viewport: PickViewport, pickerEpoch: number, invalidationEpoch: number | undefined,
+        snapshot: RelativeToEyeSnapshot | undefined, options: PickOptions | undefined, route: PickRoute,
+    ): Promise<PickRoute | null> {
+        const rev = this.scene.getPickGeometryRevision?.(), released = this.scene.isGeometryDataReleased?.();
+        await ready;
+        if (!this.isPickRequestCurrent(viewport, pickerEpoch, invalidationEpoch)
+            || (snapshot && !isPointRteSnapshotCurrent(this.camera, snapshot))) return null;
+        return this.scene.getPickGeometryRevision?.() !== rev || this.scene.isGeometryDataReleased?.() !== released
+            ? this.pickRoute(options) : route;
+    }
+
     async pick(x: number, y: number, options?: PickOptions, clip?: PickClipState | null): Promise<PickResult | null> {
-        if (options?.isStreaming || !isPointRteFrameAvailable(this.camera)) {
-            return null;
-        }
+        if (options?.isStreaming || !isPointRteFrameAvailable(this.camera)) return null;
         const picker = this.ensurePicker();
         if (!picker) return null;
         const pickerEpoch = this.pickerEpoch;
         const invalidationEpoch = pointRteInvalidationEpoch(this.camera);
         // Scale CSS pixel coordinates to pick-texture texels (see pickViewport).
         const viewport = this.pickViewport();
-        if (!viewport) {
-            return null;
-        }
+        if (!viewport) return null;
         const scaledX = x * viewport.scaleX;
         const scaledY = y * viewport.scaleY;
 
-        const ready = this.pickRoute(options) !== 'cpu' ? picker.waitForReady?.() : null;
-        if (ready) {
-            await ready;
-            if (!this.isPickRequestCurrent(viewport, pickerEpoch, invalidationEpoch)) return null;
-        }
-        const route = this.pickRoute(options);
-        const annotations = this.annotationPickProvider?.(x, y, viewport.width / viewport.scaleX, viewport.height / viewport.scaleY, options, clip) ?? null;
         // The point and batch passes project in this immutable RTE frame. Never
         // decode a delayed readback with a later camera placement: that turns a
         // valid click into an absolute-coordinate jump after navigation.
         const pointRteSnapshot = capturePointRteSnapshot(this.camera);
+        let route: PickRoute | null = this.pickRoute(options);
+        const ready = route !== 'cpu' ? picker.waitForReady?.() : null;
+        if (ready) route = await this.awaitReadyRoute(ready, viewport, pickerEpoch, invalidationEpoch, pointRteSnapshot, options, route);
+        if (!route) return null;
+        const annotations = this.annotationPickProvider?.(x, y, viewport.width / viewport.scaleX, viewport.height / viewport.scaleY, options, clip) ?? null;
         // The batch route culls to, and refines along, the ray through the
         // centre of the texel the picker reads (it clamps the same way).
         const texelX = Math.max(0, Math.min(viewport.width - 1, Math.floor(scaledX))) + 0.5;
@@ -234,24 +240,12 @@ export class PickingManager {
         // A refined batch hit reads the scene after the readback: an edit in between voids it.
         const geometryRevision = plan.lanes ? this.scene.getPickGeometryRevision() : 0;
         const result = await picker.pick(
-            scaledX,
-            scaledY,
-            viewport.width,
-            viewport.height,
-            plan.meshes,
-            viewProj,
-            pointSnap?.nodes ?? undefined,
-            pointSnap?.sizing ?? undefined,
-            this.scene.getInstancedTemplates(),
-            clip,
-            pointRteSnapshot,
-            plan.lanes,
+            scaledX, scaledY, viewport.width, viewport.height, plan.meshes, viewProj,
+            pointSnap?.nodes ?? undefined, pointSnap?.sizing ?? undefined,
+            this.scene.getInstancedTemplates(), clip, pointRteSnapshot, plan.lanes,
         );
         if (!this.isPickRequestCurrent(viewport, pickerEpoch, invalidationEpoch)) return null;
-        if (pointRteSnapshot
-            && !isPointRteSnapshotCurrent(this.camera, pointRteSnapshot)) {
-            return null;
-        }
+        if (pointRteSnapshot && !isPointRteSnapshotCurrent(this.camera, pointRteSnapshot)) return null;
         if (plan.lanes && this.scene.getPickGeometryRevision() !== geometryRevision) return null;
         return resolveAnnotationPick(annotations, result);
     }
@@ -305,13 +299,11 @@ export class PickingManager {
         const sx0 = x0 * viewport.scaleX, sy0 = y0 * viewport.scaleY;
         const sx1 = x1 * viewport.scaleX, sy1 = y1 * viewport.scaleY;
 
-        const ready = this.pickRoute(options) !== 'cpu' ? picker.waitForReady?.() : null;
-        if (ready) {
-            await ready;
-            if (!this.isPickRequestCurrent(viewport, pickerEpoch, invalidationEpoch)) return new Set();
-        }
-        const route = this.pickRoute(options);
         const pointRteSnapshot = capturePointRteSnapshot(this.camera);
+        let route: PickRoute | null = this.pickRoute(options);
+        const ready = route !== 'cpu' ? picker.waitForReady?.() : null;
+        if (ready) route = await this.awaitReadyRoute(ready, viewport, pickerEpoch, invalidationEpoch, pointRteSnapshot, options, route);
+        if (!route) return new Set();
         const plan = this.gpuPickPlan(route, options, pointRteSnapshot, null, clip);
         if (!plan) {
             const boxHits = this.scene.selectRect(

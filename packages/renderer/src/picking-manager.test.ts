@@ -734,4 +734,78 @@ describe('PickingManager', () => {
       assert.equal(h.calls.picker, 1);
     });
   });
+
+  describe('picker readiness wait', () => {
+    it('evaluates pickRoute only once per pick/pickRect when picker is already ready', async () => {
+      let countChecks = 0;
+      const scene = {
+        getMeshes: () => [{ expressId: 1 }],
+        getBatchedMeshes: () => [{ expressIds: [1] }],
+        getTexturedMeshes: () => [],
+        isGeometryDataReleased: () => false,
+        getAllMeshDataExpressIds: () => [1],
+        visibleMeshDataEntitiesExceed: () => { countChecks += 1; return false; },
+        getMeshDataPieces: () => [{ expressId: 1 }],
+        getInstancedTemplates: () => undefined,
+        getPickGeometryRevision: () => 0,
+      };
+      const picker = {
+        waitForReady: () => null,
+        pick: async () => ({ expressId: 1, modelIndex: 0 }),
+        pickRect: async () => new Set([1]),
+      };
+      const camera = { getViewProjMatrix: () => ({ m: new Float32Array(16) }) };
+      const canvas = { width: 100, height: 100, getBoundingClientRect: () => ({ width: 100, height: 100 }) };
+      const manager = new PickingManager(camera as never, scene as never, picker as never, canvas as HTMLCanvasElement, () => ({ ok: true as const, value: undefined }));
+
+      await manager.pick(10, 10);
+      assert.equal(countChecks, 1, 'settled picker must plan hydration once on pick');
+      await manager.pickRect(0, 0, 20, 20);
+      assert.equal(countChecks, 2, 'settled picker must plan hydration once on pickRect');
+    });
+
+    it('rejects pick and pickRect when camera navigates during picker.waitForReady()', async () => {
+      let renderEpoch = 1;
+      let resolveReady!: () => void;
+      const makeReady = () => new Promise<void>((r) => { resolveReady = r; });
+      let gpuPicks = 0;
+      let gpuRectPicks = 0;
+      const scene = {
+        getMeshes: () => [{ expressId: 7 }],
+        getBatchedMeshes: () => [],
+        getTexturedMeshes: () => [],
+        isGeometryDataReleased: () => false,
+        getInstancedTemplates: () => undefined,
+        getPickGeometryRevision: () => 0,
+      };
+      const picker = {
+        waitForReady: () => makeReady(),
+        pick: async () => { gpuPicks += 1; return { expressId: 7, modelIndex: 0 }; },
+        pickRect: async () => { gpuRectPicks += 1; return new Set([7]); },
+      };
+      const camera = {
+        getViewProjMatrix: () => ({ m: new Float32Array(16) }),
+        getRelativeToEyeFrame: () => ({
+          isAvailable: () => true,
+          getInvalidationEpoch: () => 0,
+          getRenderEpoch: () => renderEpoch,
+          snapshot: () => ({ renderEpoch }),
+        }),
+      };
+      const canvas = { width: 100, height: 100, getBoundingClientRect: () => ({ width: 100, height: 100 }) };
+      const manager = new PickingManager(camera as never, scene as never, picker as never, canvas as HTMLCanvasElement, () => ({ ok: true as const, value: undefined }));
+
+      const pickPromise = manager.pick(10, 10);
+      renderEpoch = 2; // camera moved while picker validated
+      resolveReady();
+      assert.equal(await pickPromise, null);
+      assert.equal(gpuPicks, 0);
+
+      const rectPromise = manager.pickRect(0, 0, 20, 20);
+      renderEpoch = 3; // camera moved while picker validated
+      resolveReady();
+      assert.equal((await rectPromise).size, 0);
+      assert.equal(gpuRectPicks, 0);
+    });
+  });
 });

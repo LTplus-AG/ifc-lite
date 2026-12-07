@@ -250,7 +250,7 @@ export class Renderer {
     private pipeline: RenderPipeline | null = null;
     private camera: Camera;
     private scene: Scene;
-    private picker: Picker | null = null; private pickerInit: { width: number; height: number } | null = null;
+    private picker: Picker | null = null; private pickerReady = false;
     private depthProbe: FrameDepthProbe | null = null; // #8769: the last frame's depth under a point
     private canvas: HTMLCanvasElement; private readonly canvasCssSize: CanvasCssSize; // frame-loop layout reads (renderer-viewport.ts)
     // The overlay theme (#5484), kept so a pre-init `setOverlayTheme` call
@@ -671,7 +671,7 @@ export class Renderer {
         // Re-apply any theme set before this (re)creation, or set by a prior
         // init() before a device-loss re-init, so it isn't lost (#5484).
         this.pipeline.selectionColorUniform.update(this.overlayTheme.selection);
-        this.picker = null; this.pickerInit = { width, height };
+        this.picker = null; this.pickerReady = true;
         this.depthProbe?.destroy(); this.depthProbe = FrameDepthProbe.forPipeline(this.device.getDevice(), this.pipeline);
         this.overlays.init(this.device.getDevice(), sceneFormat, this.pipeline.getSampleCount());
         this.referenceImages.init(this.device.getDevice(), sceneFormat, this.pipeline.getSampleCount());
@@ -999,8 +999,8 @@ export class Renderer {
     }
 
     private ensurePicker(): Picker | null {
-        if (!this.picker && this.pickerInit && this.device.isInitialized()) {
-            this.picker = new Picker(this.device, this.pickerInit.width, this.pickerInit.height);
+        if (!this.picker && this.pickerReady && this.device.isInitialized()) {
+            this.picker = new Picker(this.device, Math.max(1, this.canvas.width), Math.max(1, this.canvas.height));
             this.picker.setInstancePoolProvider(() => this.scene.getGpuInstancePool());
         }
         return this.picker;
@@ -3537,7 +3537,7 @@ export class Renderer {
         // that too — otherwise its `if (!this.picker) return null` guard keeps
         // pointing at a destroyed picker and a stray click still drives dead
         // GPU resources (#1901).
-        this.picker?.destroy(); this.picker = null; this.pickerInit = null; this.pickingManager.setPicker(null);
+        this.picker?.destroy(); this.picker = null; this.pickerReady = false; this.pickingManager.setPicker(null);
         this.depthProbe?.destroy(); this.depthProbe = null;
 
         this.postPasses?.destroy();

@@ -401,4 +401,39 @@ describe('processParallel pre-worker phase bounds (#4902)', () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(vi.mocked(console.warn).mock.calls.length).toBe(warnCallsBefore);
   });
+
+  it('freezes stallPhaseHandle on pre-aborted setup before spawning workers', async () => {
+    (globalThis as Record<string, unknown>).Worker = vi.fn().mockImplementation(function (this: unknown) {
+      const worker = new FakeWorker(installedProcessBehaviour);
+      created.push(worker);
+      return worker;
+    }) as unknown as typeof Worker;
+
+    const controller = new AbortController();
+    controller.abort();
+    const assigned: Array<StallPhaseHandle['getStallPhase']> = [];
+    const stallPhaseHandle: StallPhaseHandle = {};
+    Object.defineProperty(stallPhaseHandle, 'getStallPhase', {
+      configurable: true,
+      enumerable: true,
+      get: () => assigned[assigned.length - 1],
+      set: (fn) => { assigned.push(fn); },
+    });
+
+    const shared = new SharedArrayBuffer(8 * 1024 * 1024);
+    const events: StreamingGeometryEvent[] = [];
+    for await (const event of processParallel(new Uint8Array(shared), new CoordinateHandler(), undefined, shared, {
+      workerCountOverride: 2,
+      signal: controller.signal,
+      stallPhaseHandle,
+    })) {
+      events.push(event);
+    }
+
+    expect(events.map((e) => e.type)).toEqual(['start', 'model-open']);
+    expect(created).toHaveLength(0);
+    expect(assigned.length).toBeGreaterThanOrEqual(2);
+    expect(assigned[assigned.length - 1]).not.toBe(assigned[0]);
+    expect(stallPhaseHandle.getStallPhase?.()).toBe('prepass');
+  });
 });

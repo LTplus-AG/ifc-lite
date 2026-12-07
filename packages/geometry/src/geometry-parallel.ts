@@ -491,7 +491,9 @@ export async function* processParallel(
   // and JS bundle load overlap the shared WASM download/compile.
   let sharedWasmModule: WebAssembly.Module | null = null;
   const postInitMessages = (worker: Worker) => postGeometryWorkerInit(worker, options, sharedWasmModule);
-  const abortInit = () => { for (const w of workers) terminateWorkerQuietly(w, 'process worker (abort)'); };
+  const freezeStallPhase = () => { if (options?.stallPhaseHandle) options.stallPhaseHandle.getStallPhase = frozenStallPhase(gateTracker.getStallPhase()); };
+  const abortInit = () => { freezeStallPhase(); for (const w of workers) terminateWorkerQuietly(w, 'process worker (abort)'); };
+  let initDone = false;
   options?.signal?.addEventListener('abort', abortInit, { once: true });
   try {
     if (options?.signal?.aborted) return;
@@ -510,17 +512,16 @@ export async function* processParallel(
         (e) => { sig?.removeEventListener('abort', onSigAbort); reject(e); },
       );
     });
-    if (options?.signal?.aborted) { abortInit(); return; }
+    if (options?.signal?.aborted) return;
     if (sharedWasmModule) {
       console.log('[stream] shared wasm module compiled once — workers initSync (no per-worker recompile)');
     }
     setupLog.record(postInitMessages);
     for (const worker of workers) postInitMessages(worker);
-  } catch (err) {
-    abortInit();
-    throw err;
+    initDone = true;
   } finally {
     options?.signal?.removeEventListener('abort', abortInit);
+    if (!initDone) abortInit();
   }
 
   /**
@@ -1529,9 +1530,7 @@ export async function* processParallel(
     // live reader closes over `gateTracker`, and transitively this whole
     // generator's scope (including `sharedBuffer`) — the caller may still
     // hold the handle long after this teardown runs.
-    if (options?.stallPhaseHandle) {
-      options.stallPhaseHandle.getStallPhase = frozenStallPhase(gateTracker.getStallPhase());
-    }
+    freezeStallPhase();
     stopHungJobMonitor();
     options?.signal?.removeEventListener('abort', onAbort);
     for (const w of workers) {

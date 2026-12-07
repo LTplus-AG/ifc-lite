@@ -454,4 +454,28 @@ describe('WebGPUDevice adapter request bound (#9076)', () => {
     assert.equal(adapterCalls, 1, 'live prewarm adoption must not request another adapter');
     assert.equal(deviceCalls, 1, 'live prewarm adoption must not request another device');
   });
+
+  it('replays staged requestDevice degradation warnings when WebGPUDevice.init() adopts a prewarmed default device', async () => {
+    const { adapter, calls } = makeRecordingAdapter(['timestamp-query'], (d) => {
+      if (d !== undefined) throw new Error('any descriptor rejected by driver');
+      return [];
+    });
+    installNavigator(adapter);
+
+    const prewarmWarnings = await withCapturedWarnings(async () => {
+      const prewarmed = await prewarmAdapterWithTimeout(navigator.gpu);
+      assert.ok(prewarmed);
+      // Let all 3 staged fallback retries settle inside the prewarm promise.
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+    });
+    assert.equal(prewarmWarnings.length, 0, 'prewarm probe itself stays quiet until the device is adopted');
+    assert.equal(calls.length, 3, 'prewarm ran the full 3-stage fallback');
+
+    const device = new WebGPUDevice();
+    const adoptWarnings = await withCapturedWarnings(() => device.init(makeCanvas()));
+    assert.equal(device.isInitialized(), true);
+    assert.equal(calls.length, 3, 'adoption reuses the prewarmed device with no extra requestDevice calls');
+    assert.ok(adoptWarnings.some((w) => w.includes('requiredFeatures')), 'replays the dropped-feature warning');
+    assert.ok(adoptWarnings.some((w) => w.includes('maxBufferSize')), 'replays the default-device maxBufferSize warning');
+  });
 });

@@ -14,6 +14,7 @@ interface PrewarmedDeviceEntry {
   adapter: GPUAdapter;
   promise: Promise<GPUDevice | null>;
   lost: boolean;
+  warnings: unknown[][];
 }
 
 /** One-shot pre-requested GPUDevice stashed after the viewer's opt-in boot probe succeeds. */
@@ -35,7 +36,10 @@ async function requestFreshAdapter(gpu: GPU, options?: GPURequestAdapterOptions)
  * Request a `GPUDevice` from `adapter` using the renderer's 3-stage degradation:
  * full (raised limits + optional `timestamp-query`) -> limits only -> default.
  */
-export async function requestDeviceForAdapter(adapter: GPUAdapter, logWarnings = true): Promise<GPUDevice> {
+export async function requestDeviceForAdapter(
+  adapter: GPUAdapter,
+  onWarn: (...args: unknown[]) => void = (...args) => console.warn(...args),
+): Promise<GPUDevice> {
   const limits = adapter.limits;
   const requiredLimits: Record<string, number> = {};
   if (limits?.maxBufferSize) requiredLimits.maxBufferSize = limits.maxBufferSize;
@@ -48,8 +52,8 @@ export async function requestDeviceForAdapter(adapter: GPUAdapter, logWarnings =
   try {
     device = await adapter.requestDevice({ requiredLimits, requiredFeatures });
   } catch (e) {
-    if (logWarnings && requiredFeatures.length > 0) {
-      console.warn(
+    if (requiredFeatures.length > 0) {
+      onWarn(
         '[WebGPU] requestDevice() rejected the request carrying requiredFeatures; ' +
           'retrying with the buffer limits alone (GPU timestamp queries unavailable):',
         e,
@@ -60,16 +64,14 @@ export async function requestDeviceForAdapter(adapter: GPUAdapter, logWarnings =
     try {
       device = await adapter.requestDevice({ requiredLimits });
     } catch (e) {
-      if (logWarnings) console.warn('[WebGPU] requestDevice() also rejected the limits-only request:', e);
+      onWarn('[WebGPU] requestDevice() also rejected the limits-only request:', e);
     }
   }
   if (!device) {
-    if (logWarnings) {
-      console.warn(
-        '[WebGPU] falling back to a default device with no required limits — ' +
-          'a large model may exceed the default maxBufferSize and fail to render.',
-      );
-    }
+    onWarn(
+      '[WebGPU] falling back to a default device with no required limits — ' +
+        'a large model may exceed the default maxBufferSize and fail to render.',
+    );
     device = await adapter.requestDevice();
   }
   return device;
@@ -77,8 +79,8 @@ export async function requestDeviceForAdapter(adapter: GPUAdapter, logWarnings =
 
 function prewarmDeviceForAdapter(gpu: GPU, adapter: GPUAdapter): void {
   if (prewarmedDevices.has(gpu) || typeof adapter.requestDevice !== 'function') return;
-  const entry: PrewarmedDeviceEntry = { adapter, promise: Promise.resolve(null), lost: false };
-  entry.promise = requestDeviceForAdapter(adapter, false).then(
+  const entry: PrewarmedDeviceEntry = { adapter, promise: Promise.resolve(null), lost: false, warnings: [] };
+  entry.promise = requestDeviceForAdapter(adapter, (...args) => { entry.warnings.push(args); }).then(
     (device) => {
       const lostPromise = (device as GPUDevice & { lost?: Promise<unknown> }).lost;
       if (lostPromise) {
@@ -120,7 +122,11 @@ export function takePrewarmedDevice(gpu: GPU): Promise<{ adapter: GPUAdapter; de
   const entry = prewarmedDevices.get(gpu);
   if (!entry) return null;
   prewarmedDevices.delete(gpu);
-  return entry.promise.then((device) => (!device || entry.lost ? null : { adapter: entry.adapter, device }));
+  return entry.promise.then((device) => {
+    if (!device || entry.lost) return null;
+    for (const args of entry.warnings) console.warn(...args);
+    return { adapter: entry.adapter, device };
+  });
 }
 
 /** Internal `WebGPUDevice.init()` entry: requests a fresh unexpired adapter under the timeout bound. */

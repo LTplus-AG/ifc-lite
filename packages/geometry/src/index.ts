@@ -829,7 +829,7 @@ export class GeometryProcessor {
   ): AsyncGenerator<StreamingGeometryEvent> {
     const sizeThreshold = options.sizeThreshold ?? 2 * 1024 * 1024; // Default 2MB
     const batchConfig = options.batchSize ?? 25;
-    const useParallel = !this.isNative && buffer.length >= sizeThreshold && canRunWorkerPool();
+    const useParallel = buffer.length >= sizeThreshold && canRunWorkerPool();
 
     // Initialize main-thread bridge only when not delegating straight to workers.
     if (this.isNative) {

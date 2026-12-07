@@ -1498,7 +1498,10 @@ export const PLAN_FIXTURES: PlanFixture[] = [
       const five = [p1, p2, p3, p4, pr(5)];
       return world({
         prs: five,
-        policy: policy((p) => (p.batching.maxSize = 5)),
+        policy: policy((p) => {
+          p.batching.maxSize = 5;
+          p.batching.parallel = 2;
+        }),
         runs: [redRun(sha('tip-b-0001'))],
         memory: batchOfThree((m) => {
           admitted(m, p4);

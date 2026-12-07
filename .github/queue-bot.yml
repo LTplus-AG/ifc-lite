@@ -72,18 +72,17 @@ queue_ref:
     - "Native adapter (merge-queue batch) / na-browser"
     - "Native adapter (merge-queue batch) / na-cli-parity"
     - "Native adapter (merge-queue batch) / native-adapter"
-# parallel: queue runs testing at once, each stacked on the one ahead. A run is
-# about 60 jobs (about 490 runner-minutes) and the org's Team plan allows 60
-# concurrent standard-runner jobs. At 3 (2026-12-06) the runs starved each
-# other: the first three ran past batch_timeout_min and were rebuilt. Two runs
-# get close to their ~28 min critical path, landing about as many PRs per hour
-# as 3 with less timeout risk and less CI lost when a run fails.
+# parallel: queue runs testing at once, each stacked on the one ahead. Under
+# GitHub Enterprise Cloud (500 concurrent standard-runner jobs), 4 stacked
+# batches (~240 peak jobs across ~60 jobs/batch) comfortably fit alongside PR
+# and post-merge runs, cut queue backlog drain latency, and let any failed 3-PR
+# batch bisect all 3 PRs individually in a single parallel round (3 <= parallel).
 # max_size: PRs per run (apps/queue-bot/src/core/batching.ts). A run takes up to
 # max_size consecutive PRs while fewer than adaptive_below_failure_rate of the
 # last 20 PRs tested failed for real (and at least 5 were tested); otherwise one.
 # Each PR still lands as its own squash commit; only the last one's tree is the
 # tested tree. A real failure of a multi-PR run bisects it instead of ejecting.
-batching: { max_size: 3, adaptive_below_failure_rate: 0.30, parallel: 2 }
+batching: { max_size: 3, adaptive_below_failure_rate: 0.30, parallel: 4 }
 singletons: { paths: ["tests/perf-ratchets/**"] }
 # Signatures are regexes tested (case-insensitively) against "<job>:<failed step>" and
 # the failed step's log excerpt. Order of decision: infra signature, setup step,

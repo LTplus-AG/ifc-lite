@@ -274,7 +274,10 @@ describe('C-5 unknown: a classify_unknown decision with the policy default', () 
   };
 
   it('a multi-PR batch failing as unknown scopes classify_unknown to the batch and accepts /queue decide from any member PR', () => {
-    const size3 = policy((p) => (p.batching.maxSize = 3));
+    const size3 = policy((p) => {
+      p.batching.maxSize = 3;
+      p.batching.parallel = 2;
+    });
     const p3 = pr(3);
     const p4 = pr(4);
     const r = tick(world({ policy: size3, prs: [p1, p2, p3], runs: [red(unknownJob)], memory: multiTesting() }));

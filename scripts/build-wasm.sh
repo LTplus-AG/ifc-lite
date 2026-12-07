@@ -118,15 +118,16 @@ echo "🟢 Building single-thread bundle → $OUT_DIR"
 # is gated on $CI being unset. Anything that ships an artifact -- the release
 # and docker workflows, Vercel -- sets it.
 # Export and embedded JPEG decoding run on demand. Size-optimize those
-# crates in the main engine bundle while leaving WASM geometry and parsing
-# at -O3. Native builds keep their existing profiles.
+# crates in the main engine bundle (`z` for export, `s` for JPEG) while
+# leaving WASM geometry and parsing at -O3. Native builds keep their existing
+# profiles.
 if ! rustup run nightly-2025-11-15 "$WASM_PACK" build rust/wasm-bindings \
   --target web \
   --out-dir "$OUT_DIR" \
   --out-name ifc-lite \
   --release \
   $FEATURES \
-  -- --config 'profile.release.package.ifc-lite-export.opt-level="s"' \
+  -- --config 'profile.release.package.ifc-lite-export.opt-level="z"' \
     --config 'profile.release.package.jpeg-decoder.opt-level="s"'
 then
   if [ -z "${CI:-}" ] && [ -f "$EXPECTED_WASM" ]; then

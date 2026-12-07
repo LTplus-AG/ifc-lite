@@ -249,11 +249,12 @@ fn type_map_symbol_without_selected_body_keeps_wcs() {
 }
 
 #[test]
-fn type_map_symbol_with_type_body_and_no_own_representation_ignores_wcs() {
-    // Occurrence #23 has no own Representation ($), while its type #41 carries
-    // both a Body map (#39 -> #18) and a FootPrint map (#40 -> #24 on the
-    // rotated+offset model context #5). The type Body uses the mesher's
-    // context-free frame, so the type-map FootPrint must ignore #5's WCS too.
+fn type_map_symbol_with_unused_type_body_and_no_own_representation_keeps_wcs() {
+    // Occurrence #23 has no own Representation ($) and never references Body
+    // map #39 via IfcMappedItem, while its type #41 carries both #39 (Body)
+    // and #40 (FootPrint on rotated+offset model context #5). The 3D mesher
+    // emits no body for #23 (and suppresses instantiated type #41), so the
+    // inherited FootPrint keeps #5's context WCS.
     let source = MODEL
         .replace(
             "#23=IFCBUILDINGELEMENTPROXY('36FTsOKg956eWgO6DwnT8U',$,'box',$,$,#22,#19,$,$);",
@@ -267,22 +268,25 @@ fn type_map_symbol_with_type_body_and_no_own_representation_ignores_wcs() {
              #42=IFCRELDEFINESBYTYPE('66FTsOKg956eWgO6DwnT8U',$,$,$,(#23),#41);\n\
              ENDSEC;\nEND-ISO-10303-21;",
         );
+    let result = process_geometry(&source);
+    assert!(
+        result.meshes.iter().all(|m| m.express_id != 23),
+        "unused type Body map must not mesh occurrence #23"
+    );
     let data = extract_symbolic_data(&source).expect("symbolic extraction must complete");
     let fp = data
         .polylines
         .iter()
         .find(|p| p.express_id == 23 && p.representation == "FootPrint")
-        .expect("occurrence with type Body + FootPrint maps must emit FootPrint");
-    // Context-free 4x1 box vertices in plan (x, -y): (0,0), (4,0), (4,-1), (0,-1).
-    // Composing #5's WCS would shift/rotate them to x in [9, 10], y in [-4, 0].
+        .expect("occurrence with unused type Body + FootPrint maps must emit FootPrint");
     assert!(
-        fp.points[0].abs() < EPS && fp.points[1].abs() < EPS,
-        "origin vertex must stay context-free: {:?}",
+        (fp.points[0] - 10.0).abs() < EPS && fp.points[1].abs() < EPS,
+        "origin vertex must keep context WCS (10, 0) when no body renders: {:?}",
         fp.points
     );
     assert!(
-        (fp.points[4] - 4.0).abs() < EPS && (fp.points[5] - -1.0).abs() < EPS,
-        "opposite corner must stay context-free (4, -1), not rotated by WCS: {:?}",
+        (fp.points[4] - 9.0).abs() < EPS && (fp.points[5] - -4.0).abs() < EPS,
+        "opposite corner must keep rotated context WCS (9, -4) when no body renders: {:?}",
         fp.points
     );
 }
@@ -329,11 +333,10 @@ fn plan_swept_solid_body_and_footprint_on_rotated_model_context_align() {
 }
 
 #[test]
-fn own_footprint_with_type_body_map_ignores_wcs() {
-    // Occurrence #23 carries only FootPrint (#24) in its own ProductShape,
-    // while its type #41 supplies the Body map (#39 -> #18). The own FootPrint
-    // stops the type-symbol fallback from running, so the own-shape walk must
-    // still inspect the type's RepresentationMaps and ignore #5's rotated WCS.
+fn own_footprint_with_unused_type_body_map_keeps_wcs() {
+    // Occurrence #23 carries only FootPrint (#24) in its own ProductShape and
+    // never references Body map #39 via IfcMappedItem. No 3D body renders for
+    // #23, so its FootPrint retains #5's rotated context WCS.
     let source = MODEL
         .replace(
             "#19=IFCPRODUCTDEFINITIONSHAPE($,$,(#18,#24));",
@@ -346,22 +349,138 @@ fn own_footprint_with_type_body_map_ignores_wcs() {
              #42=IFCRELDEFINESBYTYPE('66FTsOKg956eWgO6DwnT8U',$,$,$,(#23),#41);\n\
              ENDSEC;\nEND-ISO-10303-21;",
         );
+    let result = process_geometry(&source);
+    assert!(
+        result.meshes.iter().all(|m| m.express_id != 23),
+        "unused type Body map must not mesh occurrence #23"
+    );
     let data = extract_symbolic_data(&source).expect("symbolic extraction must complete");
     let fp = data
         .polylines
         .iter()
         .find(|p| p.express_id == 23 && p.representation == "FootPrint")
-        .expect("occurrence with own FootPrint and type Body map must emit FootPrint");
-    // Context-free 4x1 box vertices in plan (x, -y): (0,0), (4,0), (4,-1), (0,-1).
-    // Composing #5's WCS would shift/rotate them to x in [9, 10], y in [-4, 0].
+        .expect("occurrence with own FootPrint and unused type Body map must emit FootPrint");
     assert!(
-        fp.points[0].abs() < EPS && fp.points[1].abs() < EPS,
-        "origin vertex must stay context-free: {:?}",
+        (fp.points[0] - 10.0).abs() < EPS && fp.points[1].abs() < EPS,
+        "origin vertex must keep context WCS (10, 0) when no body renders: {:?}",
         fp.points
     );
     assert!(
-        (fp.points[4] - 4.0).abs() < EPS && (fp.points[5] - -1.0).abs() < EPS,
-        "opposite corner must stay context-free (4, -1), not rotated by WCS: {:?}",
+        (fp.points[4] - 9.0).abs() < EPS && (fp.points[5] - -4.0).abs() < EPS,
+        "opposite corner must keep rotated context WCS (9, -4) when no body renders: {:?}",
+        fp.points
+    );
+}
+
+#[test]
+fn mapped_type_body_with_own_and_type_footprint_ignores_wcs() {
+    // Occurrence #23 references type #41's Body map (#39 -> #18) via
+    // IfcMappedItem (#44 -> #45 'Body'/'MappedRepresentation'). Both an own
+    // FootPrint (#24) and a type-map FootPrint (#40 -> #24) must ignore #5's
+    // rotated WCS and align with the meshed #23 body vertices.
+    let with_own_footprint = MODEL
+        .replace(
+            "#19=IFCPRODUCTDEFINITIONSHAPE($,$,(#18,#24));",
+            "#39=IFCREPRESENTATIONMAP(#15,#18);\n\
+             #43=IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,#14,1.,$);\n\
+             #44=IFCMAPPEDITEM(#39,#43);\n\
+             #45=IFCSHAPEREPRESENTATION(#6,'Body','MappedRepresentation',(#44));\n\
+             #19=IFCPRODUCTDEFINITIONSHAPE($,$,(#45,#24));",
+        )
+        .replace(
+            "ENDSEC;\nEND-ISO-10303-21;",
+            "#41=IFCBUILDINGELEMENTPROXYTYPE('56FTsOKg956eWgO6DwnT8U',$,'t',$,$,$,(#39),$,$,.NOTDEFINED.);\n\
+             #42=IFCRELDEFINESBYTYPE('66FTsOKg956eWgO6DwnT8U',$,$,$,(#23),#41);\n\
+             ENDSEC;\nEND-ISO-10303-21;",
+        );
+    let with_type_footprint = with_own_footprint
+        .replace(
+            "#19=IFCPRODUCTDEFINITIONSHAPE($,$,(#45,#24));",
+            "#19=IFCPRODUCTDEFINITIONSHAPE($,$,(#45));",
+        )
+        .replace(
+            "#41=IFCBUILDINGELEMENTPROXYTYPE('56FTsOKg956eWgO6DwnT8U',$,'t',$,$,$,(#39),$,$,.NOTDEFINED.);",
+            "#40=IFCREPRESENTATIONMAP(#15,#24);\n\
+             #41=IFCBUILDINGELEMENTPROXYTYPE('56FTsOKg956eWgO6DwnT8U',$,'t',$,$,$,(#39,#40),$,$,.NOTDEFINED.);",
+        );
+
+    for (label, source) in [
+        ("own FootPrint", with_own_footprint),
+        ("type-map FootPrint", with_type_footprint),
+    ] {
+        let result = process_geometry(&source);
+        let vertices = mesh_vertices(&result);
+        let symbolic = extract_symbolic_data_with_provenance_in_frame(&source, result.frame)
+            .expect("symbolic extraction must complete")
+            .into_parts()
+            .0;
+        let outline = symbolic
+            .polylines
+            .iter()
+            .find(|p| p.express_id == 23 && p.representation == "FootPrint")
+            .unwrap_or_else(|| panic!("{label}: FootPrint must be drawn"));
+        assert!(outline.points.len() >= 8, "{label}: {:?}", outline.points);
+        for plan in outline.points.chunks_exact(2) {
+            let nearest = vertices
+                .iter()
+                .map(|v| {
+                    let dx = plan[0] - v[0];
+                    let dy = plan[1] - -v[1];
+                    (dx * dx + dy * dy).sqrt()
+                })
+                .fold(f32::INFINITY, f32::min);
+            assert!(
+                nearest < EPS,
+                "{label}: FootPrint vertex {plan:?} is {nearest} m from nearest mapped Body vertex; \
+                 outline: {:?}",
+                outline.points
+            );
+        }
+    }
+}
+
+#[test]
+fn non_type_product_relating_type_does_not_panic() {
+    // Malformed IfcRelDefinesByType whose RelatingType points to IfcProject #7
+    // (not an IfcTypeProduct subtype) must complete cleanly without panicking
+    // on slot access, both with no own representation and with own FootPrint.
+    let no_own_rep = MODEL
+        .replace(
+            "#23=IFCBUILDINGELEMENTPROXY('36FTsOKg956eWgO6DwnT8U',$,'box',$,$,#22,#19,$,$);",
+            "#23=IFCBUILDINGELEMENTPROXY('36FTsOKg956eWgO6DwnT8U',$,'box',$,$,#22,$,$,$);",
+        )
+        .replace(
+            "ENDSEC;\nEND-ISO-10303-21;",
+            "#42=IFCRELDEFINESBYTYPE('66FTsOKg956eWgO6DwnT8U',$,$,$,(#23),#7);\n\
+             ENDSEC;\nEND-ISO-10303-21;",
+        );
+    let data_no_rep =
+        extract_symbolic_data(&no_own_rep).expect("malformed RelatingType must not panic");
+    assert!(
+        data_no_rep.polylines.iter().all(|p| p.express_id != 23),
+        "non-IfcTypeProduct RelatingType must emit no type symbols for #23"
+    );
+
+    let own_footprint = MODEL
+        .replace(
+            "#19=IFCPRODUCTDEFINITIONSHAPE($,$,(#18,#24));",
+            "#19=IFCPRODUCTDEFINITIONSHAPE($,$,(#24));",
+        )
+        .replace(
+            "ENDSEC;\nEND-ISO-10303-21;",
+            "#42=IFCRELDEFINESBYTYPE('66FTsOKg956eWgO6DwnT8U',$,$,$,(#23),#7);\n\
+             ENDSEC;\nEND-ISO-10303-21;",
+        );
+    let data_own_fp =
+        extract_symbolic_data(&own_footprint).expect("malformed RelatingType must not panic");
+    let fp = data_own_fp
+        .polylines
+        .iter()
+        .find(|p| p.express_id == 23 && p.representation == "FootPrint")
+        .expect("own FootPrint must still emit with malformed RelatingType");
+    assert!(
+        (fp.points[0] - 10.0).abs() < EPS && fp.points[1].abs() < EPS,
+        "own FootPrint without body must keep context WCS: {:?}",
         fp.points
     );
 }

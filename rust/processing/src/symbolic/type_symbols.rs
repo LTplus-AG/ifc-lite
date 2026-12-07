@@ -15,7 +15,7 @@ use super::items::resolve_mapping_origin;
 use super::output_cap::SymbolicAccumulator;
 use super::rebase::RenderFrameRebase;
 use super::representation_walk::{
-    context_wcs_policy_for_type_maps, emit_shape_representation, is_symbolic_representation,
+    context_wcs_policy_for_entity, emit_shape_representation, is_symbolic_representation,
 };
 use super::transform::{
     compose_transforms, resolve_context_transform, resolve_object_placement, ContextWcsPolicy,
@@ -64,6 +64,9 @@ pub(super) fn walk_type_representation_maps(
     let Ok(type_entity) = decoder.decode_by_id(type_id) else {
         return;
     };
+    if !type_entity.ifc_type.is_subtype_of(IfcType::IfcTypeProduct) {
+        return;
+    }
     let Some(maps_attr) = type_entity.attr(slot::IfcTypeProduct::REPRESENTATION_MAPS) else {
         return;
     };
@@ -89,11 +92,10 @@ pub(super) fn walk_type_representation_maps(
         }
         // As if wrapped in an occurrence representation of the same context
         // holding an `IfcMappedItem` with an identity target: use the same
-        // selected-body context-WCS policy as `walk_own_representations`
-        // (checking both the occurrence and the type maps being walked),
+        // occurrence-body context-WCS policy as `walk_own_representations`,
         // then compose context, placement, and MappingOrigin.
         let policy = *context_wcs_policy
-            .get_or_insert_with(|| context_wcs_policy_for_type_maps(entity, &maps, decoder));
+            .get_or_insert_with(|| context_wcs_policy_for_entity(entity, decoder));
         let context = resolve_context_transform(&shape_rep, decoder, unit_scale, policy);
         let origin = resolve_mapping_origin(rep_map, decoder, unit_scale);
         let base = compose_transforms(&compose_transforms(&context, &placement), &origin);

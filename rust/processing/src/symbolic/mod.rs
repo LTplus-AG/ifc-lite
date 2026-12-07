@@ -263,11 +263,9 @@ fn extract_symbolic_data_into_frame<T>(
         // Standard representation walk: IfcProductDefinitionShape → plan-symbol
         // IfcShapeRepresentation (`is_symbolic_representation`) → items.
         let ifc_type_name = entity.ifc_type.name();
-        let type_id = type_of.get(&id).copied();
         let has_own_symbolic = walk_own_representations(
             &entity,
             id,
-            type_id,
             ifc_type_name,
             &mut decoder,
             unit_scale,
@@ -278,7 +276,7 @@ fn extract_symbolic_data_into_frame<T>(
         // No symbolic representation of its own: the symbol may be held only
         // on the type's RepresentationMaps (#8233).
         if !has_own_symbolic {
-            if let Some(type_id) = type_id {
+            if let Some(&type_id) = type_of.get(&id) {
                 type_symbols::walk_type_representation_maps(
                     &entity,
                     id,

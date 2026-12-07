@@ -11,7 +11,7 @@ use super::rebase::RenderFrameRebase;
 use super::transform::{self, compose_transforms, resolve_object_placement, ContextWcsPolicy};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 use ifc_lite_geometry::representation::{
-    is_annotation_meshed_representation, meshed_representations_with_context, product_shape, Select,
+    is_annotation_meshed_representation, product_shape, Select,
 };
 
 /// Emit the symbols of one plan-symbol `IfcShapeRepresentation`
@@ -68,7 +68,6 @@ pub(super) fn emit_shape_representation(
 pub(super) fn walk_own_representations(
     entity: &ifc_lite_core::DecodedEntity,
     id: u32,
-    type_id: Option<u32>,
     ifc_type_name: &str,
     decoder: &mut EntityDecoder,
     unit_scale: f64,
@@ -92,9 +91,6 @@ pub(super) fn walk_own_representations(
         return false;
     };
 
-    let valid_product_shape = representation.ifc_type == IfcType::IfcProductDefinitionShape
-        || (representation.ifc_type == IfcType::IfcProductRepresentation
-            && entity.ifc_type.is_subtype_of(IfcType::IfcStructuralMember));
     let mut context_wcs_policy: Option<ContextWcsPolicy> = None;
     let mut has_symbolic = false;
     let single_representation = representations.len() == 1;
@@ -114,17 +110,8 @@ pub(super) fn walk_own_representations(
 
         // Retain the shared 3D ObjectPlacement frame until plan projection.
         let placement_transform = resolve_object_placement(entity, decoder, unit_scale);
-        let policy = *context_wcs_policy.get_or_insert_with(|| {
-            let own_has_body =
-                valid_product_shape && has_selected_product_body(entity, &representations, decoder);
-            if own_has_body
-                || type_id.is_some_and(|tid| type_id_has_selected_body(entity, tid, decoder))
-            {
-                ContextWcsPolicy::IgnoreForProductBody
-            } else {
-                ContextWcsPolicy::Compose
-            }
-        });
+        let policy = *context_wcs_policy
+            .get_or_insert_with(|| context_wcs_policy_for_entity(entity, decoder));
 
         let context_transform =
             transform::resolve_context_transform(shape_rep, decoder, unit_scale, policy);
@@ -170,77 +157,29 @@ fn has_symbolic_identifier(shape_rep: &DecodedEntity) -> bool {
     )
 }
 
-/// Whether `rep` — already selected by the mesher (`Select::Meshed`) — is a
-/// 3D product body rather than an annotation-path representation.
+/// Context-WCS policy for an occurrence's symbolic representations (shared by
+/// `walk_own_representations` and `walk_type_representation_maps`): opt into
+/// the 3D mesher's context-free frame iff `entity`'s own `ProductShape`
+/// carries a `Select::Meshed` product body (including `MappedRepresentation`
+/// referencing a type `Body` map, and excluding annotation fills/panels).
 ///
-/// `Select::Meshed` already applies the 3D-context and body-role admission
-/// rules (excluding 2D symbolic curve reps while admitting legacy 3D solids
-/// such as a 3D `Plan`/`SweptSolid` when no primary `Body` is present), so the
-/// only non-body shapes that can reach this check are annotation fills/panels.
-fn is_selected_product_body(entity: &DecodedEntity, rep: &DecodedEntity) -> bool {
-    !is_annotation_meshed_representation(entity, rep)
-}
-
-fn has_selected_product_body(
+/// Unused type `RepresentationMaps` are not meshed for an occurrence
+/// (`TypeGeometryMode::SuppressInstanced`), so they do not override the WCS.
+pub(super) fn context_wcs_policy_for_entity(
     entity: &DecodedEntity,
-    representations: &[DecodedEntity],
-    decoder: &mut EntityDecoder,
-) -> bool {
-    meshed_representations_with_context(entity, representations, decoder)
-        .any(|rep| is_selected_product_body(entity, rep))
-}
-
-/// Context-WCS policy for the type-map fallback: applies the same
-/// selected-body check as `walk_own_representations`, considering both the
-/// occurrence's own `ProductShape` and the type's `RepresentationMaps` being
-/// walked.
-pub(super) fn context_wcs_policy_for_type_maps(
-    entity: &DecodedEntity,
-    maps: &[DecodedEntity],
     decoder: &mut EntityDecoder,
 ) -> ContextWcsPolicy {
-    let occurrence_has_body = product_shape(entity, decoder)
+    let has_body = product_shape(entity, decoder)
         .ok()
         .flatten()
         .is_some_and(|shape| {
             shape
                 .select(entity, Select::Meshed)
-                .any(|rep| is_selected_product_body(entity, rep))
+                .any(|rep| !is_annotation_meshed_representation(entity, rep))
         });
-    if occurrence_has_body || type_maps_have_selected_body(entity, maps, decoder) {
+    if has_body {
         ContextWcsPolicy::IgnoreForProductBody
     } else {
         ContextWcsPolicy::Compose
     }
-}
-
-fn type_id_has_selected_body(
-    entity: &DecodedEntity,
-    type_id: u32,
-    decoder: &mut EntityDecoder,
-) -> bool {
-    let Ok(type_entity) = decoder.decode_by_id(type_id) else {
-        return false;
-    };
-    let Some(maps_attr) = type_entity.attr(slot::IfcTypeProduct::REPRESENTATION_MAPS) else {
-        return false;
-    };
-    let Ok(maps) = decoder.resolve_ref_list(maps_attr) else {
-        return false;
-    };
-    type_maps_have_selected_body(entity, &maps, decoder)
-}
-
-fn type_maps_have_selected_body(
-    entity: &DecodedEntity,
-    maps: &[DecodedEntity],
-    decoder: &mut EntityDecoder,
-) -> bool {
-    let reps: Vec<DecodedEntity> = maps
-        .iter()
-        .filter(|map| map.ifc_type == IfcType::IfcRepresentationMap)
-        .filter_map(|map| map.ref_at(slot::IfcRepresentationMap::MAPPED_REPRESENTATION))
-        .filter_map(|rep_id| decoder.decode_by_id(rep_id).ok())
-        .collect();
-    has_selected_product_body(entity, &reps, decoder)
 }

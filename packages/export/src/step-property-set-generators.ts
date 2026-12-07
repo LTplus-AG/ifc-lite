@@ -139,7 +139,7 @@ export function generatePropertySetEntities(
   effective: EffectiveEntityIndex,
   typeOwnedPsetNames?: Set<string>,
   random?: RandomSource,
-  sourceMembers?: ReadonlyMap<string, ReadonlyMap<string, number>>,
+  sourceMembers?: ReadonlyMap<string, ReadonlyMap<string, readonly number[]>>,
   canReferenceSourceMember: (id: number) => boolean = willBeEmitted,
   sourceUnits?: ReadonlyMap<string, ReadonlyMap<string, number>>,
   sourceText?: ReadonlyMap<string, SourceSetText>,
@@ -166,6 +166,21 @@ export function generatePropertySetEntities(
     const propertyIds: number[] = [];
     const members = sourceMembers?.get(pset.name);
     const enums = sourceEnums?.get(pset.name);
+    const occurrences = new Map<string, number>();
+    const isDeletedMember = typeof ctx.mutationView?.isDeleted === 'function'
+      ? (id: number) => ctx.mutationView!.isDeleted(id)
+      : null;
+    const filteredSourceIds = isDeletedMember && members ? new Map<string, readonly number[]>() : null;
+    const liveSourceIds = (name: string): readonly number[] | undefined => {
+      const raw = members?.get(name);
+      if (!raw || !filteredSourceIds || !isDeletedMember) return raw;
+      let cached = filteredSourceIds.get(name);
+      if (!cached) {
+        cached = raw.some(isDeletedMember) ? raw.filter((id) => !isDeletedMember(id)) : raw;
+        filteredSourceIds.set(name, cached);
+      }
+      return cached;
+    };
 
     // Create IfcPropertySingleValue for each property
     for (const prop of pset.properties) {
@@ -173,7 +188,10 @@ export function generatePropertySetEntities(
       // it its IFC class: a list, enumerated, bounded, table, reference or
       // complex member re-serialized below would come back as flattened
       // single-value text (#5794).
-      const sourceMemberId = members?.get(prop.name);
+      const sourceIds = liveSourceIds(prop.name);
+      const occurrence = occurrences.get(prop.name) ?? 0;
+      if (sourceIds) occurrences.set(prop.name, occurrence + 1);
+      const sourceMemberId = sourceIds?.[occurrence];
       if (sourceMemberId !== undefined && canReferenceSourceMember(sourceMemberId)) {
         propertyIds.push(sourceMemberId);
         continue;

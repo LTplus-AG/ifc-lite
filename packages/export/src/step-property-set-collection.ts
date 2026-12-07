@@ -125,7 +125,7 @@ export function collectPropertyAndQuantitySetMutations(
     // Keyed by set NAME, which is what the regenerated sets carry; a name two
     // distinct source sets share on this element cannot say whose member a
     // property is, so it reuses nothing and is regenerated as before.
-    const sourceMembers = new Map<string, Map<string, number>>();
+    const sourceMembers = new Map<string, Map<string, number[]>>();
     const sourceEnums = new Map<string, Map<string, SourceEnumeration>>();
     const sourceUnits = new Map<string, Map<string, number>>();
     const sourceSetByName = new Map<string, number>();

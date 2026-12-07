@@ -32,6 +32,7 @@ impl TypeGeometryPlan {
     /// [`Self::decode_products`], returning the distinct ids (ascending) of the
     /// candidates it omitted under the module contract. Candidates without a
     /// map to draw in this mode are skipped silently, as before: nothing is lost.
+    #[inline(never)]
     pub fn decode_products_reporting(
         &mut self,
         content: &[u8],

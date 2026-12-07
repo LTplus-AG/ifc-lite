@@ -68,6 +68,7 @@ pub fn resolve_styled_items_into(
 ///
 /// A separate pass instead of a field on `GeometryStyleInfo` / `ResolvedPrepass`
 /// so this crate's public structs stay unchanged (semver-additive, #5582).
+#[inline(never)]
 pub fn resolve_geometry_finishes(
     styled_items: &[Span],
     decoder: &mut EntityDecoder,

@@ -21,6 +21,7 @@ pub(super) struct PrepassColumns {
 impl PrepassColumns {
     /// `has_layer_set` is the caller's layer-set gate; an ungated file ships an
     /// EMPTY index, as `get_or_build_material_layer_index` does.
+    #[inline(never)]
     pub(super) fn build(
         content: &[u8],
         prepass_spans: &ifc_lite_processing::prepass::PrepassSpans,
@@ -100,6 +101,7 @@ pub(super) fn emit_columns(
 
 /// Serialize `PrepassColumns` into the canonical JS wire object shared by
 /// whole-file and sparse pre-pass paths so the two cannot drift.
+#[inline(never)]
 pub(super) fn columns_to_js_object(
     type_plan: &ifc_lite_processing::discovery::TypeGeometryPlan,
     material_layers: &ifc_lite_geometry::MaterialLayerIndex,

@@ -169,22 +169,86 @@ pub struct ShardScan {
 /// Scan one shard, optionally classifying it without making index-only callers
 /// pay for keyword classification. Preserve file order and speculative diagnostics.
 pub fn scan_shard_result(content: &[u8], range_start: usize, range_end: usize, classified: bool) -> ShardScan {
-    scan_shard_inner(content, range_start, range_end, classified, false)
+    scan_shard_inner::<false>(content, range_start, range_end, classified)
 }
 
 /// [`scan_shard_result`] with classification and per-record interned type columns.
 /// If a shard contains more than 65,536 distinct type keywords, `type_indices`
 /// and `type_strings` are returned as `None` so callers fall back to lexing.
 pub fn scan_shard_with_types(content: &[u8], range_start: usize, range_end: usize) -> ShardScan {
-    scan_shard_inner(content, range_start, range_end, true, true)
+    scan_shard_inner::<true>(content, range_start, range_end, true)
 }
 
-fn scan_shard_inner(
+struct KeywordInterner {
+    strings: Vec<String>,
+    /// Open-addressed table storing `index + 1` (0 = empty); length is a power of 2.
+    slots: Vec<u32>,
+}
+
+impl KeywordInterner {
+    #[inline]
+    fn hash_str(s: &str) -> usize {
+        let mut h = 0x811c_9dc5u32;
+        for &b in s.as_bytes() {
+            h ^= b as u32;
+            h = h.wrapping_mul(0x0100_0193);
+        }
+        h as usize
+    }
+
+    fn new() -> Self {
+        Self { strings: Vec::new(), slots: vec![0; 64] }
+    }
+
+    #[inline(never)]
+    fn grow(&mut self) {
+        let new_len = (self.slots.len() * 2).max(64);
+        let mask = new_len - 1;
+        let mut slots = vec![0u32; new_len];
+        for (idx, s) in self.strings.iter().enumerate() {
+            let mut pos = Self::hash_str(s) & mask;
+            while slots[pos] != 0 {
+                pos = (pos + 1) & mask;
+            }
+            slots[pos] = idx as u32 + 1;
+        }
+        self.slots = slots;
+    }
+
+    #[inline(never)]
+    fn intern(&mut self, s: &str) -> Option<u16> {
+        let mask = self.slots.len() - 1;
+        let mut pos = Self::hash_str(s) & mask;
+        loop {
+            let entry = self.slots[pos];
+            if entry == 0 {
+                break;
+            }
+            if self.strings[(entry - 1) as usize] == s {
+                return Some((entry - 1) as u16);
+            }
+            pos = (pos + 1) & mask;
+        }
+        let next = u16::try_from(self.strings.len()).ok()?;
+        if (self.strings.len() + 1) * 2 > self.slots.len() {
+            self.grow();
+            let mask = self.slots.len() - 1;
+            pos = Self::hash_str(s) & mask;
+            while self.slots[pos] != 0 {
+                pos = (pos + 1) & mask;
+            }
+        }
+        self.strings.push(s.to_string());
+        self.slots[pos] = next as u32 + 1;
+        Some(next)
+    }
+}
+
+fn scan_shard_inner<const INTERN_TYPES: bool>(
     content: &[u8],
     range_start: usize,
     range_end: usize,
     classified: bool,
-    intern_types: bool,
 ) -> ShardScan {
     let mut scanner = if range_start == 0 {
         EntityScanner::new(content)
@@ -193,9 +257,8 @@ fn scan_shard_inner(
     };
     let mut records = Vec::new();
     let mut classes = classified.then(Vec::new);
-    let mut type_indices = intern_types.then(Vec::new);
-    let mut type_strings: Option<Vec<String>> = intern_types.then(Vec::new);
-    let mut type_table: rustc_hash::FxHashMap<&str, u16> = rustc_hash::FxHashMap::default();
+    let mut type_indices = INTERN_TYPES.then(Vec::new);
+    let mut interner = INTERN_TYPES.then(KeywordInterner::new);
     let mut handoff = None;
     while let Some((id, type_name, start, entity_end)) = scanner.next_entity() {
         if start >= range_end {
@@ -209,27 +272,22 @@ fn scan_shard_inner(
                 &content[start..entity_end],
             ));
         }
-        if let (Some(indices), Some(strings)) = (type_indices.as_mut(), type_strings.as_mut()) {
-            let idx = if let Some(&existing) = type_table.get(type_name) {
-                existing
-            } else if let Ok(next) = u16::try_from(strings.len()) {
-                type_table.insert(type_name, next);
-                strings.push(type_name.to_string());
-                next
-            } else {
-                type_indices = None;
-                type_strings = None;
-                type_table = rustc_hash::FxHashMap::default();
-                continue;
-            };
-            indices.push(idx);
+        if INTERN_TYPES {
+            if let (Some(indices), Some(table)) = (type_indices.as_mut(), interner.as_mut()) {
+                if let Some(idx) = table.intern(type_name) {
+                    indices.push(idx);
+                } else {
+                    type_indices = None;
+                    interner = None;
+                }
+            }
         }
     }
     ShardScan {
         records,
         classes,
-        type_indices,
-        type_strings,
+        type_indices: if INTERN_TYPES { type_indices } else { None },
+        type_strings: if INTERN_TYPES { interner.map(|t| t.strings) } else { None },
         handoff,
         refusals: scanner.skipped_oversized_id_starts().to_vec(),
         malformed_starts: scanner.malformed_record_starts().to_vec(),

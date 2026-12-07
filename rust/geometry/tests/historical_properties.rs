@@ -4,6 +4,8 @@
 
 #[path = "historical_properties/attributes.rs"]
 mod attributes;
+#[path = "historical_properties/cache_and_units.rs"]
+mod cache_and_units;
 #[path = "historical_properties/common.rs"]
 mod common;
 #[path = "historical_properties/crs.rs"]
@@ -18,9 +20,13 @@ mod schema;
 mod solid;
 #[path = "historical_properties/strings.rs"]
 mod strings;
+#[path = "historical_properties/surfaces.rs"]
+mod surfaces;
 #[path = "historical_properties/tokens.rs"]
 mod tokens;
 #[path = "historical_properties/units.rs"]
 mod units;
+#[path = "historical_properties/voids.rs"]
+mod voids;
 
 use common::{config, step_file};

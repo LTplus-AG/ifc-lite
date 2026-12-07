@@ -51,4 +51,45 @@ proptest! {
         prop_assert_eq!(value.get_string(0), Some(expected.as_str()));
         prop_assert_eq!(value.get_ref(3), Some(unit));
     }
+
+    // #7591: an unescaped stray apostrophe inside a record's string literal
+    // must not invert scanner string state or swallow subsequent valid records.
+    #[test]
+    fn stray_apostrophe_recovers_subsequent_records(
+        before_id in 10u32..50,
+        bad_id in 51u32..100,
+        after_count in 1u32..6,
+        second_stray in any::<bool>(),
+        word_a in "[A-Za-z]{1,6}",
+        word_b in "[A-Za-z]{1,6}",
+    ) {
+        use ifc_lite_core::parser::EntityScanner;
+        use std::fmt::Write;
+
+        let mut records = format!(
+            "#{before_id}=IFCWALL('ok0',$,'Before',$,$,$,$,$,$);\n\
+             #{bad_id}=IFCWALL('bad1',$,'{word_a}'{word_b}',$,$,$,$,$,$);\n"
+        );
+        let mut expected_ids = vec![before_id];
+        for i in 0..after_count {
+            let id = 200 + i * 3;
+            writeln!(records, "#{id}=IFCWALL('ok{i}',$,'After {i}',$,$,$,$,$,$);").unwrap();
+            expected_ids.push(id);
+        }
+        if second_stray {
+            writeln!(
+                records,
+                "#900=IFCWALL('bad2',$,'{word_b}'{word_a}',$,$,$,$,$,$);\n\
+                 #901=IFCCARTESIANPOINT((1.,2.,3.));"
+            )
+            .unwrap();
+            expected_ids.push(901);
+        }
+        let file = step_file("IFC4", &records);
+        let mut scanner = EntityScanner::new(&file);
+        let ids: Vec<u32> = std::iter::from_fn(|| scanner.next_entity().map(|e| e.0)).collect();
+        for id in expected_ids {
+            prop_assert!(ids.contains(&id), "scanner dropped valid record #{id}; got {ids:?}");
+        }
+    }
 }

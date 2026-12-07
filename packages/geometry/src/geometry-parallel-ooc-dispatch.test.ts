@@ -479,13 +479,22 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
       onEntityIndex,
       onBlockedSource,
     });
-    const nextPromise = gen.next();
-    await Promise.resolve();
+    const ev1 = await gen.next();
+    expect(ev1.value?.type).toBe('start');
+    const ev2 = await gen.next();
+    expect(ev2.value?.type).toBe('model-open');
+    const waiting = gen.next();
+    // Wait until both scan-file-shard messages are actually in flight on workers before aborting.
+    for (let i = 0; i < 40 && pendingReplies.length < 2; i++) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    expect(pendingReplies).toHaveLength(2);
     controller.abort();
-    await nextPromise.catch(() => {});
+    const afterAbort = await waiting;
+    expect(afterAbort.done).toBe(true);
     // Deliver late shard-result replies after abort; pool must ignore them and never fire callbacks or launch pre-pass.
     for (const deliver of pendingReplies) deliver();
-    await Promise.resolve();
+    await new Promise((r) => setTimeout(r, 15));
     expect(onEntityIndex).not.toHaveBeenCalled();
     expect(onBlockedSource).not.toHaveBeenCalled();
     expect(abortCreated.some((w) => w.received.some((m) => m.type === 'prepass-streaming-sparse'))).toBe(false);

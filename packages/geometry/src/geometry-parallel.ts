@@ -37,7 +37,7 @@ import { planLoadWorkerCount } from './worker-count.js';
 import { globalInstancingApplies, readBatchSizingOverride, readShardScanFlag, readVisibilityFilterOverride } from './perf-flags.js';
 import { forwardKeyPlan, globalKeyPlanningField, globalPlanColumns, globalPlanCountsMatch } from './global-instance-plan.js';
 import { sparsePoolFor } from './geometry-parallel-sparse.js';
-import { byteSourceFromBacking } from './blocked-source.js';
+import type { OutOfCoreByteSource } from './out-of-core.js';
 import { createSparseLocalityQueue, dispatchWorkerShardScans, launchSparsePrepass, readJobRangeFromSource, runWithMaterializedSab, unpackShardResultMessage } from './geometry-parallel-ooc-dispatch.js';
 import type { SparseLocalityWorkQueue } from './geometry-parallel-ooc-dispatch.js';
 import type { FileShardBlockPiece } from './shard-stitch-index.js';
@@ -245,7 +245,11 @@ export async function* processParallel(
   const shardResults: (ShardColumns | null)[] = [];
   const fileBlockPieces: (FileShardBlockPiece | null)[] = [];
   let pendingPrepassColumnsBroadcast: (() => void) | null = null;
-  let hungReadSource: ReturnType<typeof byteSourceFromBacking> | null = sharedBuffer ? byteSourceFromBacking(sharedBuffer) : null;
+  const sabHungReadSource = (sab: SharedArrayBuffer): Pick<OutOfCoreByteSource, 'size' | 'read'> => ({
+    size: sab.byteLength,
+    read: (offset, length) => new Uint8Array(sab, offset, length),
+  });
+  let hungReadSource: Pick<OutOfCoreByteSource, 'size' | 'read'> | null = sharedBuffer ? sabHungReadSource(sharedBuffer) : null;
   let shardResultsRemaining = 0;
   let shardScanDispatchedAt = -1, shardScanSpan = -1;
   // #4902: settles once, normally or via the bounded-wait timeout below.
@@ -848,7 +852,7 @@ export async function* processParallel(
       if (aborted) return;
       const fresh = sharedBuffer !== sab;
       sharedBuffer = sab;
-      hungReadSource = byteSourceFromBacking(sab);
+      hungReadSource = sabHungReadSource(sab);
       if (fresh) {
         if (updateSparse) sparse?.setSource(sab);
         broadcastSetup((w) => w.postMessage({ type: 'set-source-buffer' as const, sharedBuffer: sab }));
@@ -883,7 +887,7 @@ export async function* processParallel(
       void launchSparsePrepass({
         stitched, filePieces: pieces, fileSize: sourceTotalBytes, sharedBuffer, sparse,
         visibilityFilter, options, prepassWorker, isAborted: () => aborted,
-        onSourceReady: (backing) => { hungReadSource = byteSourceFromBacking(backing, 256 * 1024); },
+        onSourceReady: (source) => { hungReadSource = source; },
         onIndexReady: () => { entityIndexReceived = true; gateTracker.markEntityIndexReceived(); drainQueuedChunksIfReady(); },
       }).catch((err) => { if (!aborted) { prepassError = err instanceof Error ? err : new Error(String(err)); prepassDone = true; wake(); } });
       return;

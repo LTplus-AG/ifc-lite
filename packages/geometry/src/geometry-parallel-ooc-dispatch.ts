@@ -12,18 +12,14 @@
  *     index + optional assembled compressed-block source + early index handoff).
  */
 
-import { alignFileShardRanges } from './shard-file-scan.js';
+import { alignFileShardRanges } from './shard-file-ranges.js';
 import type { ShardColumns } from './shard-stitch.js';
-import type { SharedSourceBacking } from './blocked-source.js';
+import type { SharedSourceBacking } from './blocked-source-types.js';
 import type { OutOfCoreByteSource } from './out-of-core.js';
 import type { SparsePool } from './geometry-parallel-sparse.js';
 import type { ProcessParallelOptions } from './geometry-parallel-options.js';
 import type { StitchedShards } from './shard-stitch.js';
-import {
-  assembleBlockedSource,
-  buildSortedSabIndex,
-  type FileShardBlockPiece,
-} from './shard-stitch-index.js';
+import type { FileShardBlockPiece } from './shard-stitch-index.js';
 import type { GeometryWorkerPrePassSparseMessage } from './worker-sparse-prepass.js';
 
 const LOCALITY_FIRST_WAVE_MAX_JOBS = 1024;
@@ -170,7 +166,7 @@ interface SparsePrepassDispatchInput {
   options?: Pick<ProcessParallelOptions, 'onEntityIndex' | 'onBlockedSource'>;
   prepassWorker: Worker;
   onIndexReady: () => void;
-  onSourceReady?: (source: SharedSourceBacking) => void;
+  onSourceReady?: (source: Pick<OutOfCoreByteSource, 'size' | 'read'>) => void;
   isAborted?: () => boolean;
 }
 
@@ -178,18 +174,27 @@ interface SparsePrepassDispatchInput {
  * Assemble the shared compressed source (on file-backed loads), sort/dedupe
  * the stitched SAB index ONCE, fire `onBlockedSource` + `onEntityIndex`,
  * offer the sorted index to `sparse`, and dispatch `prepass-streaming-sparse`.
+ *
+ * Dynamically loads `shard-stitch-index.ts` and `blocked-source.ts` only when
+ * sparse OOC mode actually runs, keeping block assembly and `fflate`/LZ4
+ * decoders off the viewer's eager startup bundle.
  */
 export async function launchSparsePrepass(input: SparsePrepassDispatchInput): Promise<void> {
   const { stitched, filePieces, fileSize, sparse, visibilityFilter, options, prepassWorker } = input;
   if (!stitched.typeIndices || !stitched.typeStrings) {
     throw new Error('Sparse pre-pass requires scan-time interned typeIndices and typeStrings');
   }
+  const [{ assembleBlockedSource, buildSortedSabIndex }, { byteSourceFromBacking }] = await Promise.all([
+    import('./shard-stitch-index.js'),
+    import('./blocked-source.js'),
+  ]);
+  if (input.isAborted?.()) return;
   let sourceBacking: SharedSourceBacking;
   if (filePieces && filePieces.length > 0) {
     const { blockedSource, placementIdentity } = await assembleBlockedSource(filePieces, fileSize);
     if (input.isAborted?.()) return;
     sourceBacking = blockedSource;
-    input.onSourceReady?.(blockedSource);
+    input.onSourceReady?.(byteSourceFromBacking(blockedSource, 256 * 1024));
     sparse.setSource(blockedSource);
     try {
       options?.onBlockedSource?.(blockedSource, placementIdentity);
@@ -199,7 +204,7 @@ export async function launchSparsePrepass(input: SparsePrepassDispatchInput): Pr
   } else if (input.sharedBuffer) {
     if (input.isAborted?.()) return;
     sourceBacking = input.sharedBuffer;
-    input.onSourceReady?.(sourceBacking);
+    input.onSourceReady?.(byteSourceFromBacking(sourceBacking, 256 * 1024));
   } else {
     throw new Error('Sparse pre-pass requires either a SharedArrayBuffer or assembled file shard blocks');
   }

@@ -125,7 +125,7 @@ describe('canStreamFileOutOfCore', () => {
   it('rejects when PostHog globalInstancing ramp is on or when the worker pool would run a single worker', () => {
     stubBrowserEnv({ cores: 8, memory: 8, hasWorker: true });
     assert.equal(
-      canStreamFileOutOfCore({ ...base(), readFeatureFlag: (key) => key === 'perf-global-instancing' }),
+      canStreamFileOutOfCore({ ...base(), readFeatureFlag: (key) => (key === 'perf-global-instancing' ? true : undefined) }),
       false,
       'PostHog perf-global-instancing ramp must disable streamingFileOoc to match configureGlobalInstancing',
     );

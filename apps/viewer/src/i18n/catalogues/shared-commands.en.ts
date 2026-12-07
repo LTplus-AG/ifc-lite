@@ -80,6 +80,9 @@ export const sharedCommandsEn = {
   'exportCommands.pdf.label': 'PDF',
   'exportCommands.pdf.menuLabel': 'Export PDF (to-scale 3D view)',
   'exportCommands.pdf.tooltip': 'Export PDF (to-scale 3D view)',
+  'exportCommands.renderStill.label': 'Render image',
+  'exportCommands.renderStill.menuLabel': 'Export rendered image (PNG)',
+  'exportCommands.renderStill.tooltip': 'Export a path-traced still of the current view as PNG',
 
   'exportCommands.modifiedIfc.label': 'Modified IFC',
   'exportCommands.modifiedIfc.menuLabel': 'Export modified IFC…',

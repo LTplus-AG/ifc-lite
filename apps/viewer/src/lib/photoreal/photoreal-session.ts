@@ -13,7 +13,9 @@ import {
 import { initialPhotorealStats, type PhotorealSessionOptions, type PhotorealStats } from './photoreal-types.js';
 import { PhotorealWorkerClient } from './photoreal-worker-client.js';
 import { PHOTOREAL_DEFAULT_SUN, PhotorealLightingSun } from './photoreal-sun.js';
-import type { PhotorealWorkerUpdate } from './photoreal-worker-protocol.js';
+import type { PhotorealExportProgress, PhotorealWorkerUpdate } from './photoreal-worker-protocol.js';
+import { photorealExportRequest, whenIdle } from './photoreal-export.js';
+import { photorealTraceSize, type PhotorealExportLimits, type PhotorealExportSize } from './photoreal-export-size.js';
 import { DEFAULT_PHOTOREAL_SETTINGS, photorealSettingsCost, type PhotorealSettings } from './photoreal-settings.js';
 import type { PhotorealHdri } from './photoreal-settings-store.js';
 
@@ -50,6 +52,7 @@ export class PhotorealSession {
   private watchFrame = 0;
   private readonly content = new PhotorealContentWatch();
   private invalidated = false;
+  private blocker: PhotorealBlocker | null = null; // why the session invalidated, for a still it ends
   private rebuilding = false;
   private rebuildTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly abort = new AbortController();
@@ -149,10 +152,7 @@ export class PhotorealSession {
   private setScene(worker: PhotorealWorkerClient, scene: PhotorealSceneData, collectMs: number): void {
     worker.setScene(scene);
     this.traced = scene;
-    this.stats.collectMs = collectMs;
-    this.stats.triangles = scene.triangles;
-    this.stats.groups = scene.groups.length;
-    this.stats.pieces = scene.pieces;
+    Object.assign(this.stats, { collectMs, triangles: scene.triangles, groups: scene.groups.length, pieces: scene.pieces });
     this.stats.sceneRevision++;
   }
 
@@ -162,8 +162,7 @@ export class PhotorealSession {
       this.stats.samples = event.samples;
       this.stats.firstSampleMs ??= performance.now() - startedAt;
     } else if (event.type === 'environment') {
-      this.stats.hdriFailed = event.hdriFailed;
-      this.stats.sunClamped = event.sunClamped;
+      Object.assign(this.stats, { hdriFailed: event.hdriFailed, sunClamped: event.sunClamped });
     } else {
       this.stats.status = event.status;
       if (PRESENTABLE.has(event.status)) {
@@ -240,17 +239,11 @@ export class PhotorealSession {
    * counts pick-only sources (snap curves follow the selection), which would
    * re-collect the whole model on every click.
    */
-  private readContentKey(frame = this.options.renderOptions()): string {
-    return photorealContentKey(frame, this.readContentRevision());
-  }
+  private readContentKey(frame = this.options.renderOptions()): string { return photorealContentKey(frame, this.readContentRevision()); }
 
-  private readContentRevision(): number {
-    return this.unsubscribeGeometry ? this.geometryEvents : this.options.renderer.getPickGeometryRevision();
-  }
+  private readContentRevision(): number { return this.unsubscribeGeometry ? this.geometryEvents : this.options.renderer.getPickGeometryRevision(); }
 
-  private readBlocker(frame: RenderOptions): PhotorealBlocker | null {
-    return photorealBlocker(frame, this.options.worldContext?.() ?? false);
-  }
+  private readBlocker(frame: RenderOptions): PhotorealBlocker | null { return photorealBlocker(frame, this.options.worldContext?.() ?? false); }
 
   private checkInvalidated(): boolean {
     if (this.invalidated) return true;
@@ -274,6 +267,7 @@ export class PhotorealSession {
 
   private invalidate(reason: PhotorealBlocker): void {
     this.invalidated = true;
+    this.blocker = reason;
     this.pauseTracing();
     this.hideOverlay();
     this.options.onInvalidated?.(reason);
@@ -326,13 +320,8 @@ export class PhotorealSession {
     }
   }
 
-  private epochKey(): string {
-    return `${this.stats.sceneRevision}|${this.lightingSun.key}|${this.traceSettingsRevision}|${this.width}x${this.height}`;
-  }
-
-  private imageKey(): string {
-    return `${this.lastCameraKey}|${this.epochKey()}`;
-  }
+  private epochKey(): string { return `${this.stats.sceneRevision}|${this.lightingSun.key}|${this.traceSettingsRevision}|${this.width}x${this.height}`; }
+  private imageKey(): string { return `${this.lastCameraKey}|${this.epochKey()}`; }
 
   refreshEnvironment(): void {
     const frame = this.options.renderOptions();
@@ -361,6 +350,19 @@ export class PhotorealSession {
     if (cost === 'trace') this.traceSettingsRevision++;
   }
 
+  /** A fixed-size still of the current view (#12437), after any pending scene rebuild. */
+  async exportStill(size: PhotorealExportSize, alpha: boolean, onProgress: (p: PhotorealExportProgress) => void, signal?: AbortSignal): Promise<Blob> {
+    // An edit not seen yet, or made during a rebuild, schedules another rebuild to wait for.
+    await whenIdle(() => !this.disposed && !this.checkInvalidated() && this.rebuilding, signal);
+    if (this.blocker) throw new PhotorealBlockedError(this.blocker);
+    if (!this.worker || this.invalidated) throw new DOMException('Render mode stopped before the still started.', 'AbortError');
+    const input = { camera: readViewerCamera(this.options.renderer), sun: this.lightingSun.direction, settings: this.settings, size, alpha, clearColor: this.options.renderOptions().clearColor };
+    return this.worker.exportStill(photorealExportRequest(input), onProgress, signal)
+      .catch((error: unknown) => { throw this.blocker ? new PhotorealBlockedError(this.blocker) : error; });
+  }
+
+  exportLimits(): PhotorealExportLimits | null { return this.worker?.limits ?? null; }
+
   private backdrop(frame = this.options.renderOptions()): string { return photorealBackdrop(this.settings.background, frame.clearColor); }
 
   dispose(): void {
@@ -373,8 +375,7 @@ export class PhotorealSession {
     this.resizeObserver?.disconnect();
     this.worker?.dispose();
     this.presenter?.dispose();
-    this.worker = null;
-    this.presenter = null;
+    this.worker = null; this.presenter = null;
   }
 
   private emit(): void { this.options.onStats?.(this.getStats()); }
@@ -388,13 +389,9 @@ export class PhotorealSession {
   private hideOverlay(): void { this.presenter?.hide(); }
 
   private resize(): void {
-    const host = this.options.renderer.getCanvas();
-    const ratio = Math.min(globalThis.devicePixelRatio || 1, 2);
-    const width = Math.max(1, Math.round(host.clientWidth * ratio));
-    const height = Math.max(1, Math.round(host.clientHeight * ratio));
+    const { width, height } = photorealTraceSize(this.options.renderer.getCanvas());
     if (width === this.width && height === this.height) return;
-    this.width = width;
-    this.height = height;
+    this.width = width; this.height = height;
     this.hideOverlay();
   }
 }

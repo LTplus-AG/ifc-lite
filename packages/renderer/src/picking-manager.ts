@@ -126,8 +126,8 @@ export class PickingManager {
     private pickRoute(options?: PickOptions): PickRoute {
         // Textured draws also keep separate GPU buffers and need pick-mesh hydration.
         if (this.scene.getBatchedMeshes().length === 0 && this.scene.getTexturedMeshes().length === 0) return 'gpu';
-        // No CPU pieces to hydrate from: only the batches themselves can answer.
-        if (this.scene.isGeometryDataReleased()) return 'lanes';
+        // No CPU pieces to hydrate from (released or GPU-resident adopted snapshot): draw batches via lanes.
+        if (this.scene.isGeometryDataReleased() || this.scene.isSceneSnapshotHydrating?.() || this.scene.hasDirectSnapshot?.()) return 'lanes';
         const plan = planPickMeshHydration(this.scene, options);
         if (plan.overBudget) return 'lanes';
         return hydratePickMeshes(this.scene, plan, this.createMeshFromDataFn) ? 'gpu' : 'cpu';
@@ -173,11 +173,20 @@ export class PickingManager {
      * These are scaled internally to match the actual canvas pixel dimensions.
      */
     async pick(x: number, y: number, options?: PickOptions, clip?: PickClipState | null): Promise<PickResult | null> {
-        if (!this.picker || !isPointRteFrameAvailable(this.camera)) {
+        if (!this.picker || !isPointRteFrameAvailable(this.camera) || options?.isStreaming) {
             return null;
         }
-
         const picker = this.picker, pickerEpoch = this.pickerEpoch;
+        let route = this.pickRoute(options);
+        if (route === 'lanes' && typeof picker.waitLanesReady === 'function') {
+            const withInstanced = (this.scene.getInstancedTemplates?.()?.length ?? 0) > 0;
+            if (!picker.canPickLanes?.(withInstanced)) {
+                await picker.waitLanesReady(withInstanced);
+                if (this.picker !== picker || this.pickerEpoch !== pickerEpoch || !isPointRteFrameAvailable(this.camera)) return null;
+                route = this.pickRoute(options);
+            }
+        }
+
         const invalidationEpoch = pointRteInvalidationEpoch(this.camera);
         // Scale CSS pixel coordinates to pick-texture texels (see pickViewport).
         const viewport = this.pickViewport();
@@ -186,12 +195,6 @@ export class PickingManager {
         }
         const scaledX = x * viewport.scaleX;
         const scaledY = y * viewport.scaleY;
-
-        // Skip picker during streaming for consistent performance
-        // Picking during streaming would be slow and incomplete anyway
-        if (options?.isStreaming) {
-            return null;
-        }
 
         const annotations = this.annotationPickProvider?.(x, y, viewport.width / viewport.scaleX, viewport.height / viewport.scaleY, options, clip) ?? null;
         // The point and batch passes project in this immutable RTE frame. Never
@@ -202,7 +205,6 @@ export class PickingManager {
         // centre of the texel the picker reads (it clamps the same way).
         const texelX = Math.max(0, Math.min(viewport.width - 1, Math.floor(scaledX))) + 0.5;
         const texelY = Math.max(0, Math.min(viewport.height - 1, Math.floor(scaledY))) + 0.5;
-        const route = this.pickRoute(options);
         const plan = this.gpuPickPlan(route, options, pointRteSnapshot,
             route === 'lanes' ? this.camera.unprojectToRay(texelX, texelY, viewport.width, viewport.height) : null, clip);
         if (!plan) {
@@ -288,17 +290,24 @@ export class PickingManager {
         options?: PickOptions,
         clip?: PickClipState | null,
     ): Promise<Set<number>> {
-        if (!this.picker || !isPointRteFrameAvailable(this.camera)) return new Set();
+        if (!this.picker || !isPointRteFrameAvailable(this.camera) || options?.isStreaming) return new Set();
         const picker = this.picker, pickerEpoch = this.pickerEpoch;
+        let route = this.pickRoute(options);
+        if (route === 'lanes' && typeof picker.waitLanesReady === 'function') {
+            const withInstanced = (this.scene.getInstancedTemplates?.()?.length ?? 0) > 0;
+            if (!picker.canPickLanes?.(withInstanced)) {
+                await picker.waitLanesReady(withInstanced);
+                if (this.picker !== picker || this.pickerEpoch !== pickerEpoch || !isPointRteFrameAvailable(this.camera)) return new Set();
+                route = this.pickRoute(options);
+            }
+        }
         const invalidationEpoch = pointRteInvalidationEpoch(this.camera);
         const viewport = this.pickViewport();
         if (!viewport) return new Set();
         const sx0 = x0 * viewport.scaleX, sy0 = y0 * viewport.scaleY;
         const sx1 = x1 * viewport.scaleX, sy1 = y1 * viewport.scaleY;
-        if (options?.isStreaming) return new Set();
-
         const pointRteSnapshot = capturePointRteSnapshot(this.camera);
-        const plan = this.gpuPickPlan(this.pickRoute(options), options, pointRteSnapshot, null, clip);
+        const plan = this.gpuPickPlan(route, options, pointRteSnapshot, null, clip);
         if (!plan) {
             const boxHits = this.scene.selectRect(
                 sx0, sy0, sx1, sy1,

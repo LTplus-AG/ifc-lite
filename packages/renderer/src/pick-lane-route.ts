@@ -30,7 +30,9 @@ const LANE_PAGE_SPAN = 0x01000000;
 export type LaneRouteScene = Pick<Scene,
   | 'getBatchedMeshes' | 'getTexturedMeshes' | 'getMeshes' | 'hasPendingBatches' | 'isFinalizeInProgress'
   | 'getMeshDataPieceList' | 'isInstancedEntity' | 'getInstancedMeshDataPieces'
-  | 'getEntityBoundingBox' | 'getInstancedEntityBounds'>;
+  | 'getEntityBoundingBox' | 'getInstancedEntityBounds'> & {
+  getVisibleInstancedMeshDataPieces?: Scene['getVisibleInstancedMeshDataPieces'];
+};
 
 export interface Ray { origin: Vec3; direction: Vec3 }
 
@@ -171,7 +173,9 @@ export function refineLaneHit(
 ): PickResult {
   const id = hit.expressId;
   const flat = scene.getMeshDataPieceList(id) ?? [];
-  const instanced = scene.isInstancedEntity(id) ? scene.getInstancedMeshDataPieces(id) ?? [] : [];
+  const instanced = scene.isInstancedEntity(id)
+    ? ((scene.getVisibleInstancedMeshDataPieces ? scene.getVisibleInstancedMeshDataPieces(id) : scene.getInstancedMeshDataPieces(id)) ?? [])
+    : [];
   if (flat.length === 0 && instanced.length === 0) {
     const modelIndex = batchModelIndex(scene.getBatchedMeshes(), id)
       ?? soleModelIndex(scene.getTexturedMeshes().filter((mesh) => mesh.expressId === id).map((mesh) => mesh.modelIndex));

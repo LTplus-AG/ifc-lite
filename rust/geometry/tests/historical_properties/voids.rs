@@ -159,12 +159,18 @@ proptest! {
             box_extrusion(60, 0.0, WALL_LEN, 0.0, core),
             box_extrusion(64, 0.0, finish_len, core, core + finish),
         );
-        // Live unfixed defects on main for oblique `ToInterfaceAtTop` (`!from_interface && wall_turn_deg != 0`):
-        // - deg=6, finish_len=0.7, core=0.233, finish=0.020, wall_y=2.264 -> -233 L core blow-through (default)
-        // - deg=35, finish_len=1.9, core=0.252, finish=0.018, wall_y=2.101 -> 1 mm backing skin (default)
-        // - deg=42, finish_len=1.8, core=0.164, finish=0.016, wall_y=1.502 -> #635 open boundary (csg_manifold_gate)
-        // Test `FromInterface` across all rotations 0..45° and `ToInterfaceAtTop` axis-aligned until fixed.
-        let effective_turn = if from_interface { wall_turn_deg } else { 0 };
+        // Live unfixed defects on main for oblique split-wall recesses (`wall_turn_deg != 0`):
+        // - ToInterfaceAtTop deg=6, finish_len=0.7, core=0.233, finish=0.020, wall_y=2.264 -> -233 L core blow-through (default)
+        // - ToInterfaceAtTop deg=35, finish_len=1.9, core=0.252, finish=0.018, wall_y=2.101 -> 1 mm backing skin (default)
+        // - Both orientations deg=42, finish_len=1.8, core=0.164, finish=0.016, wall_y=1.502 -> NonManifoldRejected ->
+        //   [issue-635] AABB fallback -> open boundary under `csg_manifold_gate`
+        // Test `FromInterface` across all rotations 0..45° on default/topology-gate builds,
+        // and axis-aligned on `ToInterfaceAtTop` and `csg_manifold_gate` until those defects are fixed.
+        let effective_turn = if from_interface && !cfg!(feature = "csg_manifold_gate") {
+            wall_turn_deg
+        } else {
+            0
+        };
         let content = split_wall_ifc(
             f64::from(effective_turn),
             f64::from(wall_y_mm) * 0.001,

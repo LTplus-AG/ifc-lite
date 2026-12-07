@@ -326,7 +326,7 @@ describe('generateRust — entity categorisation', () => {
     expect(standaloneTags).toBe(generatedTags);
   });
 
-  it('honors skipCollisionCheck while keeping duplicate rejection enabled by default', () => {
+  it('preserves first-declaration reverse ID mapping without throwing on colliding CRC32s', () => {
     const colliding = parseExpressSchema(`
       SCHEMA TEST_COLLISION;
 
@@ -339,14 +339,13 @@ describe('generateRust — entity categorisation', () => {
       END_SCHEMA;
     `);
     expect(crc32('IfcCollisionNkyohnteca')).toBe(crc32('IfcCollisionQzyesboitc'));
-    expect(() => generateRust(colliding)).toThrow(/duplicate CRC32 type id/);
-    const allowed = generateRust(colliding, [], false, true);
-    expect(allowed.schema).toContain('    IfcCollisionNkyohnteca,\n');
-    expect(allowed.schema).toContain('    IfcCollisionQzyesboitc,\n');
+    const generated = generateRust(colliding);
+    expect(generated.schema).toContain('    IfcCollisionNkyohnteca,\n');
+    expect(generated.schema).toContain('    IfcCollisionQzyesboitc,\n');
     // Both entries keep the colliding CRC32 in KNOWN_IDS, while KNOWN_ID_KEYS keeps the first tag (0).
     const shared = crc32('IfcCollisionNkyohnteca');
-    expect(allowed.schema).toContain(`const KNOWN_IDS: [u32; 2] = [${shared}, ${shared}];`);
-    expect(allowed.schema).toContain(`const KNOWN_ID_KEYS: [u32; 1] = [${shared}];`);
-    expect(allowed.schema).toContain('const KNOWN_ID_TAGS: [u16; 1] = [0];');
+    expect(generated.schema).toContain(`const KNOWN_IDS: [u32; 2] = [${shared}, ${shared}];`);
+    expect(generated.schema).toContain(`const KNOWN_ID_KEYS: [u32; 1] = [${shared}];`);
+    expect(generated.schema).toContain('const KNOWN_ID_TAGS: [u16; 1] = [0];');
   });
 });

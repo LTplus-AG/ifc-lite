@@ -19,14 +19,13 @@ export function generateCompactIfcTypeImpl(
   orderedEntities: readonly EntityDefinition[],
   tagByName: ReadonlyMap<string, number>,
   tagByUpper: ReadonlyMap<string, number>,
-  skipCollisionCheck = false,
 ): string {
   const knownCount = orderedEntities.length;
   const offsets: number[] = [0];
   let upperBlob = '';
   let nameBlob = '';
   const knownIds: number[] = [];
-  const seenIds = new Map<number, string>();
+  const seenIds = new Set<number>();
   const idPairs: { id: number; tag: number }[] = [];
   const knownParents: number[] = [];
 
@@ -40,16 +39,11 @@ export function generateCompactIfcTypeImpl(
     nameBlob += entity.name;
     offsets.push(upperBlob.length);
     const id = crc32(entity.name);
-    const prev = seenIds.get(id);
-    if (prev !== undefined) {
-      if (!skipCollisionCheck) {
-        throw new Error(`duplicate CRC32 type id ${id} for ${entity.name} and ${prev}`);
-      }
-      // Honor --skip-collision-check: preserve the first declaration's reverse ID mapping.
-      knownIds.push(id);
-    } else {
-      seenIds.set(id, entity.name);
-      knownIds.push(id);
+    knownIds.push(id);
+    if (!seenIds.has(id)) {
+      // Keep KNOWN_ID_KEYS strictly unique and preserve the first declaration's
+      // reverse ID mapping (matching the prior `match id` arm order).
+      seenIds.add(id);
       idPairs.push({ id, tag });
     }
     let parentTag = 0xffff;

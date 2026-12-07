@@ -17,7 +17,7 @@ import type { SourceSetText } from './step-property-set-source-text.js';
 import { internalPropertySetIds } from './step-internal-pset-ids.js';
 import { derivedSetGlobalIds } from './step-derived-quantities.js';
 import { escapeStepString, toStepReal, quantityTypeToIfcType } from './step-serialization.js';
-import { serializeNominalValue } from './declared-property-type.js';
+import { declaredNominalValueType, serializeNominalValue } from './declared-property-type.js';
 import type { SourceEnumeration } from './step-pset-copy-on-write.js';
 import {
   type PropertySetContext,
@@ -32,6 +32,29 @@ import {
  * written with it is a single value: nothing says which member it names.
  */
 export const AMBIGUOUS_ENUM_MEMBER = '';
+
+/**
+ * Like `serializeNominalValue`, but when `explicitDataType` was declared on the
+ * edit itself (rather than inherited from the source line), a valid member for
+ * `type`'s EXPRESS base takes precedence over `Label`/`Identifier`/`Text` while
+ * preserving #3715 inherited-source-token rules when `explicitDataType` is absent.
+ */
+function serializeNominalValueWithOverride(
+  value: unknown,
+  type: PropertyValueType,
+  dataType: string | undefined,
+  explicitDataType: string | undefined,
+): string {
+  const trimmed = explicitDataType?.trim();
+  if (trimmed) {
+    const baseType = type === PropertyValueType.Label || type === PropertyValueType.Identifier || type === PropertyValueType.Text
+      ? PropertyValueType.String
+      : type;
+    const resolved = declaredNominalValueType(value, baseType, trimmed);
+    if (resolved !== null) return serializeNominalValue(value, baseType, resolved);
+  }
+  return serializeNominalValue(value, type, dataType);
+}
 
 /**
  * The tokens an edited enumerated value is written with, or `null` when it
@@ -160,7 +183,8 @@ export function generatePropertySetEntities(
       // the enumeration (or an enumeration that is not written) falls through
       // to a single value, which is valid where an out-of-set enumerated value
       // would break `IfcPropertyEnumeratedValue` WR1.
-      const enumeratedValue = enumeratedValueTokens(ctx, effective, enums?.get(prop.name), prop, canReferenceSourceMember);
+      const sourceEnum = enums?.get(prop.name);
+      const enumeratedValue = enumeratedValueTokens(ctx, effective, sourceEnum, prop, canReferenceSourceMember);
       if (enumeratedValue) {
         const enumId = ctx.allocateExpressId();
         count++;
@@ -176,7 +200,10 @@ export function generatePropertySetEntities(
       // the ones nobody edited (`IFCTEXT` → `IFCLABEL`, `IFCLENGTHMEASURE` →
       // `IFCREAL`). See `declared-property-type.ts` for when the source token
       // is trusted (#2482).
-      const valueStr = serializeNominalValue(prop.value, prop.type, prop.dataType);
+      const explicitDataType = sourceEnum?.declaredDataType !== undefined
+        ? (sourceEnum.declaredDataType ?? undefined)
+        : ctx.mutationView?.getPropertyMutation?.(entityId, pset.name, prop.name)?.dataType?.trim() || undefined;
+      const valueStr = serializeNominalValueWithOverride(prop.value, prop.type, prop.dataType, explicitDataType);
       // A unit the edit did not name stays the source member's own `Unit`
       // reference: `findUnitId` resolves length units only, so a mass, angle or
       // derived unit would be re-emitted as `$` (the property would then read in

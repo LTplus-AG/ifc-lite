@@ -326,10 +326,12 @@ describe('the limits of an enumerated edit (#12552 review)', () => {
     expect(outDt).not.toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status'/);
     expect(outDt).toContain("IFCPROPERTYSINGLEVALUE('Status',$,IFCTEXT('EXISTING'),$);");
 
-    // Conflicting named valueType (Label) + explicit dataType (IfcText) also falls through to single value, while matching Label + IfcLabel stays enumerated.
+    // Conflicting named valueType (Label) + explicit dataType (IfcText) falls through to single IFCTEXT, while matching Label + IfcLabel stays enumerated.
     const conflictEdit = await setup();
     conflictEdit.view.setProperty(8, 'Pset_WallCommon', 'Status', 'EXISTING', PropertyValueType.Label, undefined, false, 'IfcText');
-    expect(exportOf(conflictEdit.store, conflictEdit.view)).not.toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status'/);
+    const outConflict = exportOf(conflictEdit.store, conflictEdit.view);
+    expect(outConflict).not.toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status'/);
+    expect(outConflict).toContain("IFCPROPERTYSINGLEVALUE('Status',$,IFCTEXT('EXISTING'),$);");
 
     const labelDtMatch = await setup();
     labelDtMatch.view.setProperty(8, 'Pset_WallCommon', 'Status', 'EXISTING', PropertyValueType.Label, undefined, false, 'IfcLabel');

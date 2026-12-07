@@ -87,9 +87,10 @@ fn overlay_prop_mut_data_type_routes_through_collect_and_generate() {
     assert!(!out_text.contains("IFCPROPERTYENUMERATEDVALUE('Status'"), "{out_text}");
     assert!(out_text.contains("IFCPROPERTYSINGLEVALUE('Status',$,IFCTEXT('EXISTING'),$);"), "{out_text}");
 
-    // Conflicting Label + IfcText -> single value.
+    // Conflicting Label + IfcText -> single IFCTEXT value.
     let out_conflict = run(pvt::LABEL, Some("IfcText"));
     assert!(!out_conflict.contains("IFCPROPERTYENUMERATEDVALUE('Status'"), "{out_conflict}");
+    assert!(out_conflict.contains("IFCPROPERTYSINGLEVALUE('Status',$,IFCTEXT('EXISTING'),$);"), "{out_conflict}");
 
     // Matching Label + IfcLabel and String + IfcLabel -> stay enumerated.
     let out_label = run(pvt::LABEL, Some("IfcLabel"));

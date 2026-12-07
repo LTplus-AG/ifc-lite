@@ -232,7 +232,8 @@ export function applyRedoToView(get: Get, set: Set, modelId: string, view: Mutab
         mutation.newValue,
         mutation.valueType,
         undefined,
-        true // skipHistory
+        true, // skipHistory
+        mutation.dataType,
       );
     }
   } else if (mutation.type === 'DELETE_PROPERTY') {

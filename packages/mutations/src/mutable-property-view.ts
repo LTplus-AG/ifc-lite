@@ -467,6 +467,7 @@ export class MutablePropertyView extends MutableOverlayState {
       oldValue,
       newValue: value,
       valueType,
+      ...(dataType !== undefined ? { dataType } : {}),
     };
 
     if (!skipHistory) {
@@ -558,7 +559,7 @@ export class MutablePropertyView extends MutableOverlayState {
   createPropertySet(
     entityId: number,
     psetName: string,
-    properties: Array<{ name: string; value: PropertyValue; type?: PropertyValueType; unit?: string }>
+    properties: Array<{ name: string; value: PropertyValue; type?: PropertyValueType; unit?: string; dataType?: string }>
   ): Mutation {
     const before = this.captureSetOverlay('property', entityId, psetName);
     let entityPsets = this.newPsets.get(entityId);
@@ -575,6 +576,7 @@ export class MutablePropertyView extends MutableOverlayState {
         type: p.type ?? PropertyValueType.String,
         value: p.value,
         unit: p.unit,
+        ...(p.dataType !== undefined ? { dataType: p.dataType } : {}),
       })),
     };
 
@@ -588,6 +590,7 @@ export class MutablePropertyView extends MutableOverlayState {
         value: prop.value,
         valueType: prop.type ?? PropertyValueType.String,
         unit: prop.unit,
+        ...(prop.dataType !== undefined ? { dataType: prop.dataType } : {}),
       }, [psetName, prop.name]);
     }
 

@@ -290,9 +290,10 @@ ENDSEC;\nEND-ISO-10303-21;\n"
     assert!(enumerated(&text_override).is_none(), "{text_override}");
     assert!(text_override.contains("IFCPROPERTYSINGLEVALUE('Status',$,IFCTEXT('EXISTING'),$);"), "{text_override}");
 
-    // Conflicting named valueType (Label) + explicit dataType ("IfcText") routes to single value.
+    // Conflicting named valueType (Label) + explicit dataType ("IfcText") routes to single IFCTEXT value.
     let conflict = run_update(label_members, "EXISTING", 5, Some("IfcText"));
-    assert!(enumerated(&conflict).is_none() && single(&conflict), "{conflict}");
+    assert!(enumerated(&conflict).is_none(), "{conflict}");
+    assert!(conflict.contains("IFCPROPERTYSINGLEVALUE('Status',$,IFCTEXT('EXISTING'),$);"), "{conflict}");
 
     // Matching dataType ("IfcLabel") stays enumerated with String (0) or Label (5).
     let label_match_str = run_update(label_members, "EXISTING", 0, Some("IfcLabel"));

@@ -19,7 +19,7 @@ use super::collect::Collected;
 use super::cow::{SourceEnums, SourceEnumeration, SourceMembers};
 use super::jsval::{to_step_real, JsVal};
 use super::ledger::Kind;
-use super::nominal::serialize_nominal_value;
+use super::nominal::serialize_nominal_value_with_override;
 use super::pass::Pass;
 use super::readers;
 use super::units::{find_length_unit_reference, normalize_map_unit_name};
@@ -194,9 +194,9 @@ fn pset_lines(
                 refs.push(format!("#{atom}"));
                 continue;
             }
-            // An edited enumerated value stays one when the new value is one
-            // of its enumeration's; otherwise it is a single value.
-            if let Some((reference, tokens)) = enumerated_tokens(pass, enums.and_then(|e| e.get(&prop.name)), prop) {
+            // An edited enumerated value stays one when the new value is one of its enumeration's; else single.
+            let enum_source = enums.and_then(|e| e.get(&prop.name));
+            if let Some((reference, tokens)) = enumerated_tokens(pass, enum_source, prop) {
                 let id = pass.allocate()?;
                 lines.push((
                     id,
@@ -206,7 +206,8 @@ fn pset_lines(
                 continue;
             }
             let id = pass.allocate()?;
-            let value = serialize_nominal_value(&prop.value, prop.ty, prop.data_type.as_deref());
+            let explicit_dt = enum_source.and_then(|s| s.declared_data_type.as_ref()).map_or_else(|| pass.overlay.prop_data_type(host, &pset.name, &prop.name), Option::as_deref);
+            let value = serialize_nominal_value_with_override(&prop.value, prop.ty, prop.data_type.as_deref(), explicit_dt);
             // A unit the edit did not name stays the source member's own
             // `Unit` reference; `unit_token` resolves length units only. The
             // collector only records such members, whatever symbol the overlay carries.

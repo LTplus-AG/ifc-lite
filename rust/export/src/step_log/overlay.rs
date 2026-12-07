@@ -98,6 +98,10 @@ impl Overlay {
         self.props.insert((e, set.to_string(), name.to_string()), m);
     }
 
+    pub(crate) fn prop_data_type(&self, e: u32, set: &str, name: &str) -> Option<&str> {
+        self.props.get(&(e, set.to_string(), name.to_string())).and_then(|m| m.data_type.as_deref())
+    }
+
     pub(crate) fn drop_prop(&mut self, e: u32, set: &str, name: &str) {
         if self.props.remove(&(e, set.to_string(), name.to_string())).is_some() {
             if let Some(keys) = self.prop_keys.get_mut(&e) {

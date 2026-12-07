@@ -184,7 +184,8 @@ function splitAtCut(edge: EdgeData, plane: SectionPlaneConfig): EdgeData[] {
   const d0 = signedDepth(edge.v0, plane);
   const d1 = signedDepth(edge.v1, plane);
   if (!((d0 < 0 && d1 > 0) || (d0 > 0 && d1 < 0))) return [edge];
-  const mid = vec3Lerp(edge.v0, edge.v1, d0 / (d0 - d1));
+  const lerped = vec3Lerp(edge.v0, edge.v1, d0 / (d0 - d1));
+  const mid = !plane.customPlane && plane.axis === 'y' ? vec3(lerped.x, plane.position, lerped.z) : lerped;
   return [{ ...edge, v1: mid }, { ...edge, v0: mid }];
 }
 

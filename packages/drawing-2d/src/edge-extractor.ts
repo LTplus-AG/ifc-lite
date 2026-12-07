@@ -152,15 +152,14 @@ export class EdgeExtractor {
       this.registerEdge(edgeMap, vertexCount, r2, r0, face);
     }
 
-    // Orient the face normals OUTWARD before classification (issue #2682).
-    // ifc-lite's winding is explicitly unreliable (see `MeshData.indices`), and
-    // the silhouette test is winding-sensitive, so an inward-wound solid
-    // silhouettes its far side and can lose its line work entirely. Negating
-    // every normal is exactly what reversing every triangle does, so a mesh and
-    // its reversed twin now classify identically. Crease classification is
-    // unaffected: the dihedral angle between two normals is invariant under
-    // negating both.
-    if (this.windingSign(positions, indices) < 0) {
+    // Orient closed solids outward before classification (issue #2682). An open
+    // shell's signed-volume sum depends on `indices[0]`, so only closed meshes
+    // (no boundary edges) may flip normals via `windingSign`.
+    let closed = true;
+    for (const info of edgeMap.values()) {
+      if (info.faceIndices.length === 1) { closed = false; break; }
+    }
+    if (closed && this.windingSign(positions, indices) < 0) {
       for (let f = 0; f < faceNormals.length; f++) {
         const n = faceNormals[f];
         faceNormals[f] = vec3(-n.x, -n.y, -n.z);

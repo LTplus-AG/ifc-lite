@@ -116,7 +116,7 @@ export class ProjectionCollector {
    */
   private addSplitAtCut(source: MeshData, entity: EntityKey, bands: ProjectionBandDepths): boolean {
     const { plane } = this.config;
-    if (plane.axis !== 'y' || !this.outlineProvider || !meshSpansPlanCut(source, plane, this.bands)) return false;
+    if (plane.axis !== 'y' || !this.outlineProvider || !meshSpansPlanCut(source, plane, bands)) return false;
     const halves = splitMeshAtCut(source, plane);
     if (halves.length === 0) return false;
     const lines: DrawingLine[] = [];

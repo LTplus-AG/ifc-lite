@@ -160,4 +160,111 @@ describe('a roof plan shows the roof', () => {
     const lines = drawn((await generateFloorPlan([roof('IfcWall')], 6.5, { ...OPTIONS, outlineProvider: footprint })).lines, 'visible');
     expect(coverage(lines, RIDGE), 'ridge').toBeLessThan(0.05);
   });
+
+  it('keeps ridge, hips, valley, and boundary eaves on an open roof shell whose first index is a ridge vertex', async () => {
+    // Open shell (no underside triangles): a valley roof with ridge vertex 0 (y = 4.5, above the
+    // area-averaged height 3.75) at indices[0], which makes `windingSign` negative on an open shell.
+    const valleyV: P3[] = [
+      [0, 4.5, 0], [4, 3, 0], [8, 4.5, 0],
+      [0, 4.5, 6], [4, 3, 6], [8, 4.5, 6],
+    ];
+    const valleyTris = [
+      [0, 3, 4], [0, 4, 1], // west slope facing (+x, +y)
+      [1, 4, 5], [1, 5, 2], // east slope facing (-x, +y)
+    ];
+    const valleyLine: [Point2D, Point2D] = [
+      projectTo2D({ x: 4, y: 3, z: 0 }, 'y', false),
+      projectTo2D({ x: 4, y: 3, z: 6 }, 'y', false),
+    ];
+    const valleyBounds: Array<[Point2D, Point2D]> = [
+      [projectTo2D({ x: 0, y: 4.5, z: 0 }, 'y', false), projectTo2D({ x: 8, y: 4.5, z: 0 }, 'y', false)],
+      [projectTo2D({ x: 8, y: 4.5, z: 0 }, 'y', false), projectTo2D({ x: 8, y: 4.5, z: 6 }, 'y', false)],
+      [projectTo2D({ x: 8, y: 4.5, z: 6 }, 'y', false), projectTo2D({ x: 0, y: 4.5, z: 6 }, 'y', false)],
+      [projectTo2D({ x: 0, y: 4.5, z: 6 }, 'y', false), projectTo2D({ x: 0, y: 4.5, z: 0 }, 'y', false)],
+    ];
+    const valleyFootprint = (_mesh: MeshData, axis: SectionAxis, flipped: boolean): MeshOutline2D => {
+      const ring = [0, 2, 5, 3].flatMap((i) => {
+        const p = projectTo2D({ x: valleyV[i][0], y: valleyV[i][1], z: valleyV[i][2] }, axis, flipped);
+        return [p.x, p.y];
+      });
+      return { contours: [ring], axisMin: 3, axisMax: 4.5 };
+    };
+
+    const withProvider = drawn(
+      (await generateFloorPlan([roof('IfcRoof', valleyTris, valleyV)], 6.5, { ...OPTIONS, outlineProvider: valleyFootprint })).lines,
+      'visible',
+    );
+    expect(coverage(withProvider, valleyLine), 'open shell valley crease').toBeGreaterThan(0.95);
+
+    // Boundary edges on the silhouette path (no outlineProvider) must also stay intact.
+    const withoutProvider = (await generateFloorPlan([roof('IfcRoof', valleyTris, valleyV)], 6.5, OPTIONS))
+      .lines.filter((l) => l.category === 'projection');
+    expect(coverage(drawn(withoutProvider, 'visible'), valleyLine), 'silhouette open shell valley crease').toBeGreaterThan(0.95);
+    valleyBounds.forEach((edge, i) => expect(coverage(withoutProvider, edge), `open shell boundary ${i}`).toBeGreaterThan(0.95));
+  });
+
+  it('classifies the upper piece of a cut hip as dashed when float lerp lands just below the cut (2..Float32(4.9) at cut 3.6)', async () => {
+    // With eaves at y = 2 and ridge at Float32(4.9), linear interpolation at cut y = 3.6 gives mid.y = 3.5999999999999996.
+    const vertices: P3[] = [[0, 2, 0], [8, 2, 0], [8, 2, 6], [0, 2, 6], [2, 4.9, 3], [6, 4.9, 3]];
+    const cutY = 3.6;
+    const tCut = (cutY - 2) / (Math.fround(4.9) - 2);
+    const lines = (await generateFloorPlan([roof('IfcRoof', TRIANGLES, vertices)], cutY, {
+      ...OPTIONS,
+      outlineProvider: (_mesh, axis, flipped) => {
+        const ring = [0, 1, 2, 3].flatMap((i) => {
+          const p = projectTo2D({ x: vertices[i][0], y: vertices[i][1], z: vertices[i][2] }, axis, flipped);
+          return [p.x, p.y];
+        });
+        return { contours: [ring], axisMin: 2, axisMax: Math.fround(4.9) };
+      },
+    })).lines;
+    const visible = drawn(lines, 'visible');
+    const hidden = drawn(lines, 'hidden');
+    HIPS.forEach(([eave, ridge], i) => {
+      const cut: Point2D = { x: eave.x + (ridge.x - eave.x) * tCut, y: eave.y + (ridge.y - eave.y) * tCut };
+      expect(coverage(visible, [eave, cut]), `hip ${i} lower has solid coverage`).toBeGreaterThan(0.7);
+      expect(coverage(hidden, [cut, ridge]), `hip ${i} upper dashed`).toBeGreaterThan(0.95);
+      expect(coverage(visible, [cut, ridge]), `hip ${i} upper not solid`).toBeLessThan(0.05);
+    });
+    expect(coverage(hidden, RIDGE), 'ridge overhead dashed').toBeGreaterThan(0.95);
+    expect(coverage(visible, RIDGE), 'ridge not solid').toBeLessThan(0.05);
+  });
+
+  it('splits a cut roof using roof-deepened bands when eaves extend past the original below depth', async () => {
+    // Eaves at y = 1.0, ridge at y = 4.5, cut at y = 4.2: generateFloorPlan uses projectionDepth = 3,
+    // so eaves lie 3.2 m below the cut (past the original below band).
+    const deepV: P3[] = [[0, 1, 0], [8, 1, 0], [8, 1, 6], [0, 1, 6], [2, 4.5, 3], [6, 4.5, 3]];
+    let providerCalls = 0;
+    const meshFootprint = (mesh: MeshData, axis: SectionAxis, flipped: boolean): MeshOutline2D => {
+      providerCalls += 1;
+      let axisMin = Infinity;
+      let axisMax = -Infinity;
+      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      for (let i = 0; i + 2 < mesh.positions.length; i += 3) {
+        const x = mesh.positions[i], y = mesh.positions[i + 1], z = mesh.positions[i + 2];
+        if (y < axisMin) axisMin = y;
+        if (y > axisMax) axisMax = y;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (z < minZ) minZ = z;
+        if (z > maxZ) maxZ = z;
+      }
+      const corners: P3[] = [[minX, axisMin, minZ], [maxX, axisMin, minZ], [maxX, axisMin, maxZ], [minX, axisMin, maxZ]];
+      const ring = corners.flatMap(([x, y, z]) => {
+        const p = projectTo2D({ x, y, z }, axis, flipped);
+        return [p.x, p.y];
+      });
+      return { contours: [ring], axisMin, axisMax };
+    };
+    const lines = (await generateFloorPlan([roof('IfcRoof', TRIANGLES, deepV)], 4.2, {
+      ...OPTIONS,
+      outlineProvider: meshFootprint,
+    })).lines;
+    expect(providerCalls, 'split-at-cut outlines both halves').toBe(2);
+    const visible = drawn(lines, 'visible');
+    const hidden = drawn(lines, 'hidden');
+    EAVES.forEach((eave, i) => expect(coverage(visible, eave), `deep eave ${i} solid`).toBeGreaterThan(0.95));
+    expect(coverage(hidden, RIDGE), 'ridge overhead dashed').toBeGreaterThan(0.95);
+    expect(coverage(visible, RIDGE), 'ridge not solid').toBeLessThan(0.05);
+  });
 });

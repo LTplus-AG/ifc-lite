@@ -36,6 +36,27 @@ function notLoaded(action: string): never {
   throw new Error(`Mutation authoring runtime is not loaded yet (${action}). Call ensureMutationAuthoringRuntime() before reading or editing.`);
 }
 
+function pruneModelKeys<T>(map: Map<string, T>, modelId: string): Map<string, T> {
+  const next = new Map(map);
+  const prefix = `${modelId}:`;
+  for (const key of next.keys()) if (key.startsWith(prefix)) next.delete(key);
+  return next;
+}
+
+function dropChangeSetIds(
+  changeSets: Map<string, ChangeSet>,
+  discarded: ReadonlySet<string>,
+): { changeSets?: Map<string, ChangeSet> } {
+  if (discarded.size === 0) return {};
+  let next: Map<string, ChangeSet> | null = null;
+  for (const entry of changeSets.values()) {
+    if (!entry.mutations.some((mutation) => discarded.has(mutation.id))) continue;
+    next ??= new Map(changeSets);
+    next.set(entry.id, { ...entry, mutations: entry.mutations.filter((mutation) => !discarded.has(mutation.id)) });
+  }
+  return next ? { changeSets: next } : {};
+}
+
 function hydrateBinding(mod: MutationModule, binding: StoreBinding): void {
   const {
     mutationViews: _mv, storeEditors: _se, removedNewEntities: _rne, removedMeshes: _rm,
@@ -112,8 +133,8 @@ export const createMutationSlice: StateCreator<ViewerState, [], [], MutationSlic
         const mutationViews = new Map(initial.mutationViews);
         const storeEditors = new Map(initial.storeEditors);
         const dirtyModels = new Set(initial.dirtyModels);
-        const removedNewEntities = new Map(initial.removedNewEntities);
-        const removedMeshes = new Map(initial.removedMeshes);
+        let removedNewEntities = initial.removedNewEntities;
+        let removedMeshes = initial.removedMeshes;
         let history = {
           undoStacks: initial.undoStacks, redoStacks: initial.redoStacks,
           mutationBatchTags: initial.mutationBatchTags, mutationMeshTranslations: initial.mutationMeshTranslations,
@@ -133,9 +154,8 @@ export const createMutationSlice: StateCreator<ViewerState, [], [], MutationSlic
           mutationViews.delete(modelId);
           storeEditors.delete(modelId);
           if (!stillUnsaved) dirtyModels.delete(modelId);
-          const prefix = `${modelId}:`;
-          for (const key of removedNewEntities.keys()) if (key.startsWith(prefix)) removedNewEntities.delete(key);
-          for (const key of removedMeshes.keys()) if (key.startsWith(prefix)) removedMeshes.delete(key);
+          removedNewEntities = pruneModelKeys(removedNewEntities, modelId);
+          removedMeshes = pruneModelKeys(removedMeshes, modelId);
           for (const mutation of undo) if (!(keepGeoref && isGeorefMutation(mutation))) discarded.add(mutation.id);
           if (keepGeoref) {
             const { collabGeometryNotice: _notice, ...kept } = invalidateHistoryPatch(
@@ -147,17 +167,9 @@ export const createMutationSlice: StateCreator<ViewerState, [], [], MutationSlic
             history = pruneMutationHistory(modelId, history.undoStacks, history.redoStacks, history.mutationBatchTags, history.mutationMeshTranslations);
           }
         }
-        let changeSets: Map<string, ChangeSet> | null = null;
-        if (discarded.size > 0) {
-          for (const entry of initial.changeSets.values()) {
-            if (!entry.mutations.some((mutation) => discarded.has(mutation.id))) continue;
-            changeSets ??= new Map(initial.changeSets);
-            changeSets.set(entry.id, { ...entry, mutations: entry.mutations.filter((mutation) => !discarded.has(mutation.id)) });
-          }
-        }
         return {
           mutationViews, storeEditors, dirtyModels, removedNewEntities, removedMeshes, ...history,
-          ...(changeSets ? { changeSets } : {}),
+          ...dropChangeSetIds(initial.changeSets, discarded),
         };
       });
     },
@@ -205,22 +217,32 @@ export const createMutationSlice: StateCreator<ViewerState, [], [], MutationSlic
       state.mutationViews.get(modelId)?.clear();
       if (state.scheduleSourceModelId === modelId) state.clearGeneratedSchedule();
       set((s) => {
-        const undoStacks = new Map(s.undoStacks); undoStacks.delete(modelId);
-        const redoStacks = new Map(s.redoStacks); redoStacks.delete(modelId);
         const dirtyModels = new Set(s.dirtyModels); dirtyModels.delete(modelId);
         const georefMutations = new Map(s.georefMutations); georefMutations.delete(modelId);
         const storeEditors = new Map(s.storeEditors); storeEditors.delete(modelId);
-        return { undoStacks, redoStacks, dirtyModels, georefMutations, storeEditors, mutationVersion: s.mutationVersion + 1 };
+        const removedNewEntities = pruneModelKeys(s.removedNewEntities, modelId);
+        const removedMeshes = pruneModelKeys(s.removedMeshes, modelId);
+        const discarded = new Set((s.undoStacks.get(modelId) ?? []).map((mutation) => mutation.id));
+        const history = pruneMutationHistory(modelId, s.undoStacks, s.redoStacks, s.mutationBatchTags, s.mutationMeshTranslations);
+        return {
+          dirtyModels, georefMutations, storeEditors, removedNewEntities, removedMeshes,
+          ...history, ...dropChangeSetIds(s.changeSets, discarded), mutationVersion: s.mutationVersion + 1,
+        };
       });
     },
 
     clearAllMutations: () => {
       for (const view of get().mutationViews.values()) view.clear();
       get().clearGeneratedSchedule();
-      set((s) => ({
-        undoStacks: new Map(), redoStacks: new Map(), dirtyModels: new Set(), georefMutations: new Map(),
-        removedNewEntities: new Map(), removedMeshes: new Map(), storeEditors: new Map(), mutationVersion: s.mutationVersion + 1,
-      }));
+      set((s) => {
+        const discarded = new Set([...s.undoStacks.values()].flat().map((mutation) => mutation.id));
+        return {
+          undoStacks: new Map(), redoStacks: new Map(), dirtyModels: new Set(), georefMutations: new Map(),
+          mutationBatchTags: new Map(), mutationMeshTranslations: new Map(),
+          removedNewEntities: new Map(), removedMeshes: new Map(), storeEditors: new Map(),
+          ...dropChangeSetIds(s.changeSets, discarded), mutationVersion: s.mutationVersion + 1,
+        };
+      });
     },
 
     bumpMutationVersion: () => set((s) => ({ mutationVersion: s.mutationVersion + 1 })),

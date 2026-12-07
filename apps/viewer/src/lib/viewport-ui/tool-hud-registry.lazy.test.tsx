@@ -63,8 +63,14 @@ describe('PR 5 deferred modeling commands and mutationSlice.lazy', () => {
     const stubView = { clear: () => { cleared += 1; }, getMutations: () => [], getModifiedEntityCount: () => 0 };
     store.getState().registerMutationView('m1', stubView as never);
     assert.equal(store.getState().mutationVersion, 0, 'registerMutationView does not bump mutationVersion');
+    store.setState({
+      removedMeshes: new Map([['m1:10', {} as never], ['m2:20', {} as never]]),
+      removedNewEntities: new Map([['m1:11', {} as never], ['m2:21', {} as never]]),
+    });
     store.getState().clearMutations('m1');
     assert.equal(cleared, 1, 'clearMutations clears the registered mutation view');
+    assert.deepEqual([...store.getState().removedMeshes.keys()], ['m2:20'], 'clearMutations prunes m1 removedMeshes only');
+    assert.deepEqual([...store.getState().removedNewEntities.keys()], ['m2:21'], 'clearMutations prunes m1 removedNewEntities only');
     const georefStep = { id: 'g1', type: 'UPDATE_ATTRIBUTE', modelId: 'm1', entityId: 0, attributeName: 'georef.eastings', timestamp: 1 };
     const propStep = { id: 'p1', type: 'UPDATE_PROPERTY', modelId: 'm1', entityId: 10, timestamp: 2 };
     store.setState({

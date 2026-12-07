@@ -30,6 +30,7 @@ export async function startBlankModel(loadFile: ReturnType<typeof useIfcLoader>[
     import('@/lib/commands/modeling/keys-workspace'),
     ensureMutationAuthoringRuntime(),
   ]);
+  if (!isCurrent() || blankModelUnavailable()) return;
   const file = createBlankIfcFile();
   const modelId = crypto.randomUUID();
   // loadFile resets the workspace: enter only after this exact target completes.

@@ -7,7 +7,6 @@
 use super::{ekey, in_circle_sign, orient, Cdt, NONE};
 use super::predicates::strictly_between;
 use crate::terrain_cdt::TerrainCdtError;
-use std::collections::VecDeque;
 
 /// Reusable scratch buffers for `Cdt::insert_point_at_with_progress`.
 /// Generation-stamped flat `Vec`s replace per-point `BTreeSet`/`BTreeMap`
@@ -15,35 +14,32 @@ use std::collections::VecDeque;
 #[derive(Default)]
 pub(super) struct InsertScratch {
     bad: Vec<usize>,
-    queue: VecDeque<usize>,
+    queue: Vec<usize>,
     boundary: Vec<(usize, usize, usize)>,
     new_tris: Vec<usize>,
     stack: Vec<(usize, usize)>,
-    vis_gen: Vec<u32>,
-    bad_gen: Vec<u32>,
+    /// Even `epoch` = visited in this call, `epoch + 1` = in bad cavity.
+    tri_gen: Vec<u32>,
     owner_gen: Vec<u32>,
-    owner_tri: Vec<usize>,
-    owner_edge: Vec<u8>,
+    /// Packed `(tri_idx << 2) | edge_idx` for cavity spoke pairing.
+    owner_te: Vec<usize>,
     epoch: u32,
 }
 
 impl InsertScratch {
     fn next_epoch(&mut self, n_tris: usize, n_pts: usize) -> u32 {
-        self.epoch = self.epoch.wrapping_add(1);
+        self.epoch = self.epoch.wrapping_add(2);
         if self.epoch == 0 {
-            self.vis_gen.fill(0);
-            self.bad_gen.fill(0);
+            self.tri_gen.fill(0);
             self.owner_gen.fill(0);
-            self.epoch = 1;
+            self.epoch = 2;
         }
-        if self.vis_gen.len() < n_tris {
-            self.vis_gen.resize(n_tris, 0);
-            self.bad_gen.resize(n_tris, 0);
+        if self.tri_gen.len() < n_tris {
+            self.tri_gen.resize(n_tris, 0);
         }
         if self.owner_gen.len() < n_pts {
             self.owner_gen.resize(n_pts, 0);
-            self.owner_tri.resize(n_pts, 0);
-            self.owner_edge.resize(n_pts, 0);
+            self.owner_te.resize(n_pts, 0);
         }
         self.bad.clear();
         self.queue.clear();
@@ -105,9 +101,13 @@ impl Cdt {
         progress: &mut dyn FnMut() -> Result<(), TerrainCdtError>,
     ) -> Result<(), TerrainCdtError> {
         let epoch = sc.next_epoch(self.tris.len(), self.points.len());
-        sc.queue.push_back(start);
-        sc.vis_gen[start] = epoch;
-        while let Some(ti) = sc.queue.pop_front() {
+        let bad_mark = epoch + 1;
+        sc.queue.push(start);
+        sc.tri_gen[start] = epoch;
+        let mut q_head = 0;
+        while q_head < sc.queue.len() {
+            let ti = sc.queue[q_head];
+            q_head += 1;
             progress()?;
             if !self.tris[ti].alive {
                 continue;
@@ -117,7 +117,7 @@ impl Cdt {
                 continue;
             }
             sc.bad.push(ti);
-            sc.bad_gen[ti] = epoch;
+            sc.tri_gen[ti] = bad_mark;
             for e in 0..3 {
                 let a = v[e];
                 let b = v[(e + 1) % 3];
@@ -125,9 +125,9 @@ impl Cdt {
                     continue;
                 }
                 let nb = self.tris[ti].n[e];
-                if nb != NONE && sc.vis_gen[nb] != epoch {
-                    sc.vis_gen[nb] = epoch;
-                    sc.queue.push_back(nb);
+                if nb != NONE && sc.tri_gen[nb] < epoch {
+                    sc.tri_gen[nb] = epoch;
+                    sc.queue.push(nb);
                 }
             }
         }
@@ -143,7 +143,7 @@ impl Cdt {
             for e in 0..3 {
                 progress()?;
                 let nb = self.tris[ti].n[e];
-                if nb == NONE || sc.bad_gen[nb] != epoch {
+                if nb == NONE || sc.tri_gen[nb] != bad_mark {
                     sc.boundary.push((v[e], v[(e + 1) % 3], nb));
                 }
             }
@@ -190,13 +190,13 @@ impl Cdt {
             }
             for (other, edge) in [(b, 1usize), (a, 2usize)] {
                 if sc.owner_gen[other] == epoch {
-                    let (ot, oe) = (sc.owner_tri[other], sc.owner_edge[other] as usize);
+                    let packed = sc.owner_te[other];
+                    let (ot, oe) = (packed >> 2, packed & 3);
                     self.tris[ti].n[edge] = ot;
                     self.tris[ot].n[oe] = ti;
                 } else {
                     sc.owner_gen[other] = epoch;
-                    sc.owner_tri[other] = ti;
-                    sc.owner_edge[other] = edge as u8;
+                    sc.owner_te[other] = (ti << 2) | edge;
                 }
             }
         }

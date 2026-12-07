@@ -15,13 +15,13 @@
 
 use super::{
     buckets::{self, BucketKey, Buckets},
-    conform::PlanBucket,
+    conform::{PlanBucket, PlanRegion},
     plane_merge, ConsolidationUse, Mesh,
 };
 use crate::csg::ClippingProcessor;
 use rustc_hash::FxHashSet;
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::rc::Rc;
 
 /// Input-only plane bucketing shared across every recursive switch pass on the
 /// same mesh so `buckets::build` and rounding-split merging run once, not 6×.
@@ -31,7 +31,7 @@ pub(super) struct SharedGeometry {
 }
 
 struct SharedState {
-    geometry: Arc<SharedGeometry>,
+    geometry: Rc<SharedGeometry>,
     /// Per-bucket baseline `PlanBucket` snapshot captured after `emit_plans(..., false)`
     /// (with `region.cached` CDT populated) and before `conform_plans` mutates it.
     baseline_plans: Vec<Option<PlanBucket>>,
@@ -39,11 +39,34 @@ struct SharedState {
     usage: ConsolidationUse,
 }
 
-/// Shared out-of-line `PlanBucket` clone on wasm32 so `sub_results` and `plans`
-/// emit one copy of the derived `Clone` glue.
+/// Clone a baseline `PlanBucket` in unconformed state (`raw_conformed: None`,
+/// `changed: false`, conformed rings copied directly from baseline rings).
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn clone_plan(plan: &PlanBucket) -> PlanBucket {
-    plan.clone()
+    PlanBucket {
+        bid: plan.bid,
+        normal: plan.normal,
+        origin: plan.origin,
+        u_axis: plan.u_axis,
+        v_axis: plan.v_axis,
+        raw: plan.raw.clone(),
+        raw_conformed: None,
+        regions: plan
+            .regions
+            .iter()
+            .map(|r| PlanRegion {
+                outer: r.outer.clone(),
+                holes: r.holes.clone(),
+                outer_conformed: r.outer.clone(),
+                holes_conformed: r.holes.clone(),
+                outer_welded: r.outer_welded.clone(),
+                holes_welded: r.holes_welded.clone(),
+                changed: false,
+                cached: r.cached.clone(),
+            })
+            .collect(),
+        retry: plan.retry.clone(),
+    }
 }
 
 /// Results keyed by `(preserve_supported, preserve_folds, preserve_connected)`.
@@ -63,7 +86,7 @@ impl SubResults {
         mesh: &Mesh,
         length_unit_scale: f64,
         usage: ConsolidationUse,
-    ) -> Arc<SharedGeometry> {
+    ) -> Rc<SharedGeometry> {
         let scale_bits = length_unit_scale.to_bits();
         let valid = self
             .shared
@@ -74,13 +97,13 @@ impl SubResults {
             let merged_bucket_keys = plane_merge::merge_rounding_split_buckets(&mut buckets);
             let n = buckets.len();
             self.shared = Some(SharedState {
-                geometry: Arc::new(SharedGeometry { buckets, merged_bucket_keys }),
-                baseline_plans: vec![None; n],
+                geometry: Rc::new(SharedGeometry { buckets, merged_bucket_keys }),
+                baseline_plans: (0..n).map(|_| None).collect(),
                 scale_bits,
                 usage,
             });
         }
-        Arc::clone(&self.shared.as_ref().expect("shared state initialized").geometry)
+        Rc::clone(&self.shared.as_ref().expect("shared state initialized").geometry)
     }
 
     /// Cached baseline plans slice for the active `(scale, usage)`.
@@ -103,16 +126,7 @@ impl SubResults {
             }
             if let Some(slot) = shared.baseline_plans.get_mut(plan.bid as usize) {
                 if slot.is_none() {
-                    let mut clean = clone_plan(plan);
-                    clean.raw_conformed = None;
-                    for r in &mut clean.regions {
-                        if r.changed {
-                            r.outer_conformed = r.outer.clone();
-                            r.holes_conformed = r.holes.clone();
-                            r.changed = false;
-                        }
-                    }
-                    *slot = Some(clean);
+                    *slot = Some(clone_plan(plan));
                 }
             }
         }

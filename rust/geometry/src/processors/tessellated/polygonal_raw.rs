@@ -23,12 +23,14 @@ pub(super) fn try_parse_raw_indexed_polygonal_face(
     let prefix = skip_ws(&raw[..eq]);
     let id_tail = prefix.strip_prefix(b"#")?;
     let id_len = id_tail.iter().position(|b| !b.is_ascii_digit()).unwrap_or(id_tail.len());
-    if id_len == 0
-        || !skip_ws(&id_tail[id_len..]).is_empty()
-        || std::str::from_utf8(&id_tail[..id_len]).ok()?.parse::<u32>().is_err()
-    {
+    if id_len == 0 || !skip_ws(&id_tail[id_len..]).is_empty() {
         return None;
     }
+    let mut id_val = 0u32;
+    for &b in &id_tail[..id_len] {
+        id_val = id_val.checked_mul(10)?.checked_add((b - b'0') as u32)?;
+    }
+    let _ = id_val;
     const KW: &[u8] = b"IFCINDEXEDPOLYGONALFACE";
     let rest = skip_ws(&raw[eq + 1..]);
     if rest.len() <= KW.len() || !rest[..KW.len()].eq_ignore_ascii_case(KW) {

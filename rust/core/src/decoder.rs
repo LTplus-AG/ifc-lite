@@ -272,6 +272,7 @@ impl<'a> EntityDecoder<'a> {
     /// reader that refuses a value outside the decoder, such as an `f32`
     /// coordinate-list fast path or a value that narrows to infinity, so the
     /// refusal reaches the refused-element counter like a decode refusal.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn refuse_record(&self, id: u32) -> Error {
         self.refused_records.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(id);
         Error::UnrepresentableReal(id)

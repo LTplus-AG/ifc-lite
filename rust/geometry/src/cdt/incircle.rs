@@ -35,8 +35,7 @@ const ICC_ERRBOUND_C: f64 = (44.0 + 576.0 * EPSILON) * EPSILON * EPSILON;
 /// Positive when `pd` lies inside the circle through the CCW triangle
 /// `(pa, pb, pc)`, negative outside, zero on it. Bit-identical to
 /// [`geometry_predicates::incircle`] for every input.
-#[cfg_attr(not(target_arch = "wasm32"), inline)]
-#[cfg_attr(target_arch = "wasm32", inline(never))]
+#[inline]
 pub(super) fn incircle(pa: [f64; 2], pb: [f64; 2], pc: [f64; 2], pd: [f64; 2]) -> f64 {
     let adx = pa[0] - pd[0];
     let bdx = pb[0] - pd[0];
@@ -61,21 +60,32 @@ pub(super) fn incircle(pa: [f64; 2], pb: [f64; 2], pc: [f64; 2], pd: [f64; 2]) -
     if det > errbound || -det > errbound {
         return det;
     }
-    stage_b_impl(pa, pb, pc, pd, permanent, true)
+    stage_b_impl(pa, pb, pc, pd, permanent)
         .unwrap_or_else(|| geometry_predicates::incircle(pa, pb, pc, pd))
 }
 
 #[cfg(test)]
 fn stage_b(pa: [f64; 2], pb: [f64; 2], pc: [f64; 2], pd: [f64; 2], permanent: f64) -> Option<f64> {
-    stage_b_impl(pa, pb, pc, pd, permanent, false)
+    stage_b_with_c(pa, pb, pc, pd, permanent, false)
 }
 
 /// The determinant of the rounded differences as a 96-entry expansion, summed,
-/// followed by Shewchuk's Stage-C first-order tail correction when `run_stage_c`
-/// is true. Avoids `geometry_predicates`' 20 KB Stage-D stack zeroing for
-/// nearly-cocircular calls while remaining bit-identical to `incircleadapt`.
+/// followed by Shewchuk's Stage-C first-order tail correction. Avoids
+/// `geometry_predicates`' 20 KB Stage-D stack zeroing for nearly-cocircular
+/// calls while remaining bit-identical to `incircleadapt`.
 #[cfg_attr(target_arch = "wasm32", inline(never))]
 fn stage_b_impl(
+    pa: [f64; 2],
+    pb: [f64; 2],
+    pc: [f64; 2],
+    pd: [f64; 2],
+    permanent: f64,
+) -> Option<f64> {
+    stage_b_with_c(pa, pb, pc, pd, permanent, true)
+}
+
+#[inline(always)]
+fn stage_b_with_c(
     pa: [f64; 2],
     pb: [f64; 2],
     pc: [f64; 2],

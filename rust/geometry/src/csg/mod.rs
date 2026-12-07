@@ -211,6 +211,7 @@ impl ClippingProcessor {
     /// Internal: append a failure record. Public-crate so the boolean
     /// processor in `processors/boolean.rs` can record fallbacks that
     /// happen above the kernel layer.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub(crate) fn record_failure(&self, op: BoolOp, reason: BoolFailureReason) {
         #[cfg(feature = "opening-perf-trace")]
         crate::opening_perf_trace::record(|c| {
@@ -292,6 +293,7 @@ impl ClippingProcessor {
     /// policies produce different meshes. [`Self::subtract_operand`] keeps
     /// the plain weld for `IfcBooleanResult` operands, and the kernel-level
     /// `mesh_bridge::subtract` is unchanged.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn subtract_mesh(&self, host_mesh: &Mesh, opening_mesh: &Mesh) -> GroupCut {
         self.subtract_single(host_mesh, opening_mesh, true)
     }
@@ -304,6 +306,7 @@ impl ClippingProcessor {
         self.subtract_single(base_mesh, operand_mesh, false)
     }
 
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn subtract_single(&self, host_mesh: &Mesh, opening_mesh: &Mesh, opening: bool) -> GroupCut {
         #[cfg(feature = "opening-perf-trace")]
         crate::opening_perf_trace::record(|c| c.single_subtract_calls = c.single_subtract_calls.saturating_add(1));
@@ -388,6 +391,7 @@ impl ClippingProcessor {
     ///
     /// Returns the intersection of two meshes (the volume where both
     /// overlap).
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn intersection_mesh(&self, mesh_a: &Mesh, mesh_b: &Mesh) -> Result<Mesh> {
         record_csg_op(2, mesh_a.triangle_count(), mesh_b.triangle_count());
         if mesh_a.is_empty() || mesh_b.is_empty() {
@@ -408,6 +412,7 @@ impl ClippingProcessor {
     }
 
     /// Validate mesh for common issues
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn validate_mesh(&self, mesh: &Mesh) -> bool {
         // Check for NaN/Inf in positions
         if mesh.positions.iter().any(|v| !v.is_finite()) {
@@ -435,6 +440,7 @@ impl ClippingProcessor {
     /// [`plane_eps`] for why it must scale with coordinate magnitude, why the
     /// magnitude is tracked per axis rather than maxed over all three, and why
     /// `near_band_from_extent` is deliberately not reused.
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     pub fn clip_mesh(&self, mesh: &Mesh, plane: &Plane) -> Result<Mesh> {
         record_csg_op(3, mesh.triangle_count(), 0);
         let mut result = Mesh::new();
@@ -504,6 +510,7 @@ impl Default for ClippingProcessor {
 }
 
 /// Add a triangle to a mesh
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn add_triangle_to_mesh(mesh: &mut Mesh, triangle: &Triangle) {
     let base_idx = mesh.vertex_count() as u32;
 

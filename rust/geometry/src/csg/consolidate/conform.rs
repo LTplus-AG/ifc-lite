@@ -166,7 +166,6 @@ pub(super) fn conform_ring(
 }
 
 /// One union region of one plane bucket: simplified rings plus phase-B copies.
-#[derive(Clone)]
 pub(super) struct PlanRegion {
     pub(super) outer: Vec<nalgebra::Point2<f64>>,
     pub(super) holes: Vec<Vec<nalgebra::Point2<f64>>>,
@@ -179,12 +178,11 @@ pub(super) struct PlanRegion {
     /// Did phase B actually change this region's rings?
     pub(super) changed: bool,
     /// Pass-1 CDT result, reused verbatim by conformed and sub-result passes
-    /// whenever phase B leaves the rings alone (Arc avoids cloning on reuse).
-    pub(super) cached: Option<std::sync::Arc<(Vec<nalgebra::Point2<f64>>, Vec<usize>)>>,
+    /// whenever phase B leaves the rings alone (Rc avoids cloning on reuse).
+    pub(super) cached: Option<std::rc::Rc<(Vec<nalgebra::Point2<f64>>, Vec<usize>)>>,
 }
 
 /// One plane bucket after phase A: basis, fallback raw tris, and regions.
-#[derive(Clone)]
 pub(super) struct PlanBucket {
     pub(super) bid: u32,
     pub(super) normal: Vector3<f64>,

@@ -167,6 +167,7 @@ fn grid_key(v: f32) -> i64 {
 ///
 /// Thin wrapper over [`orient_mesh_outward_verdict`], kept because most callers
 /// only ever needed the "did you touch my normals" bit.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub fn orient_mesh_outward(mesh: &mut Mesh) -> bool {
     orient_mesh_outward_verdict(mesh).flipped
 }
@@ -176,6 +177,7 @@ pub fn orient_mesh_outward(mesh: &mut Mesh) -> bool {
 ///
 /// Identical mutation: this IS the orienting pass, and no flip decision reads
 /// the verdict fields.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub fn orient_mesh_outward_verdict(mesh: &mut Mesh) -> OrientVerdict {
     let ntri = mesh.indices.len() / 3;
     if ntri < 2 {

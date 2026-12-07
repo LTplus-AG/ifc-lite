@@ -1,7 +1,7 @@
 diff --git a/rust/geometry/src/processors/tessellated/polygonal_raw.rs b/rust/geometry/src/processors/tessellated/polygonal_raw.rs
 --- a/rust/geometry/src/processors/tessellated/polygonal_raw.rs
 +++ b/rust/geometry/src/processors/tessellated/polygonal_raw.rs
-@@ -55,7 +55,7 @@
+@@ -57,7 +57,7 @@
          if i == start || val == 0 || val >= u32::MAX as u64 {
              return None;
          }

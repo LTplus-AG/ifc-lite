@@ -189,6 +189,7 @@ impl ClippingProcessor {
             usage, preserve_connected, None, &mut Default::default()).mesh
     }
 
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn consolidate_with_outcome(mesh: Mesh, length_unit_scale: f64, preserve_supported: bool,
         preserve_folds: bool, usage: ConsolidationUse, preserve_connected: bool,
         prism_host: Option<&Mesh>, subs: &mut sub_results::SubResults) -> ConsolidationOutcome {

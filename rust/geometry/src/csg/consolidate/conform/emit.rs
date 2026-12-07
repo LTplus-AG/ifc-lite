@@ -97,7 +97,7 @@ pub(in crate::csg::consolidate) fn emit_plans(
                 }
             };
             if !conformed {
-                region.cached = Some(std::sync::Arc::new((all_2d, indices)));
+                region.cached = Some(std::rc::Rc::new((all_2d, indices)));
                 let cached = region.cached.as_ref().expect("just stored");
                 emit_region(&mut output, basis, &cached.0, &cached.1);
                 continue;
@@ -110,6 +110,7 @@ pub(in crate::csg::consolidate) fn emit_plans(
 
 /// Lift one region's 2D CDT back to 3D and append it. Shared by the fresh and the
 /// cached paths so both emit byte-identically.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn emit_region(
     output: &mut Mesh,
     basis: (Point3<f64>, Vector3<f64>, Vector3<f64>, Vector3<f64>),

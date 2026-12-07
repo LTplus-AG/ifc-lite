@@ -69,3 +69,19 @@ fn ifc_lite_rejects_what_it_cannot_extrude() {
         other => panic!("expected a rejection, got {other:?}"),
     }
 }
+
+/// A circle whose ring points coincide (a tiny radius far from the origin) extrudes to no
+/// triangles in ifc-lite and is rejected, though the rules would mesh it as degenerate fans.
+#[test]
+fn ifc_lite_rejects_an_empty_extrusion() {
+    let circle = Outline::Circle {
+        ring: vec![[1000.0, 0.0]; 16],
+        centre: [1000.0, 0.0],
+    };
+    match IfcLiteKernel.extrude(&circle, [0.0, 1.0]) {
+        Err(KernelFailure::Rejected(reason)) => {
+            assert!(reason.contains("no triangles"), "{reason}")
+        }
+        other => panic!("expected a rejection, got {other:?}"),
+    }
+}

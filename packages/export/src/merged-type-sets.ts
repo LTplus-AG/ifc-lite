@@ -36,6 +36,7 @@ import type { IfcSourceBytes } from '@ifc-lite/parser';
 import type { CompleteEntityIndex } from './entity-iteration.js';
 import { getProductTypes } from './entity-type-sets.js';
 import { HAS_PROPERTY_SETS, isPropertySetDefinition, isTypeObject } from './merged-content-key.js';
+import { PLACEMENT_SLOT, REPRESENTATION_SLOT } from './merged-shared-shape.js';
 import { textOf } from './merged-content-guids.js';
 import { isRelationshipType } from './merged-guid.js';
 import { collectRefsInByteRange, filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
@@ -51,8 +52,6 @@ export interface TypeSetVisibility {
 
 /** `IfcRoot` has 4 attributes (`GlobalId, OwnerHistory, Name, Description`); property-set members start at slot 4. */
 const PSET_MEMBER_START = 4;
-/** `IfcProduct.ObjectPlacement` and `.Representation`, the same slots in IFC2X3, IFC4 and IFC4X3. */
-const PRODUCT_SHAPE_SLOTS = [5, 6];
 
 /** What a type object's source record names in `HasPropertySets`. */
 export function typeSetIds(record: string): number[] {
@@ -84,6 +83,8 @@ export function withheldTypeSets(
     return collectRefsInByteRange(bytes, ref.byteOffset, ref.byteLength);
   };
   const isSelected = (id: number) => Boolean(visibility?.selectedIds?.has(id) && !visibility.hiddenProductIds.has(id));
+  const adoptable = new Set<number>(); // filled once there are candidates
+  const open = (id: number) => index.has(id) && !skipped.has(id) && !rooted.has(id) && !isSelected(id) && !adoptable.has(id);
   const candidates = new Set<number>();
   for (const id of rooted.keys()) {
     if (visibility && !visibility.included.has(id)) continue;
@@ -96,24 +97,20 @@ export function withheldTypeSets(
         if (isSet && !skipped.has(set) && !isSelected(set)) candidates.add(set);
       }
     } else if (isPropertySetDefinition(type)) {
-      for (const member of psetMemberIds(textOf(bytes, index.get(id)!))) {
-        if (index.has(member) && !skipped.has(member) && !rooted.has(member) && !isSelected(member)) candidates.add(member);
-      }
+      for (const member of psetMemberIds(textOf(bytes, index.get(id)!))) if (open(member)) candidates.add(member);
     }
   }
   if (candidates.size === 0) return [];
   // What a written skipped product names as its shape or placement: `SharedProductShapes` decides those.
-  const adoptable = new Set<number>();
   for (const id of rooted.keys()) {
-    if (!skipped.has(id) || (visibility && !visibility.included.has(id)) || !getProductTypes().has(index.get(id)!.type.toUpperCase())) continue;
-    const slots = readStepSlots(textOf(bytes, index.get(id)!))?.slots ?? [];
-    for (const slot of PRODUCT_SHAPE_SLOTS) if (slots[slot] !== undefined) for (const ref of refsOutsideStrings(slots[slot])) adoptable.add(ref);
+    const ref = index.get(id)!;
+    if (!skipped.has(id) || (visibility && !visibility.included.has(id)) || !getProductTypes().has(ref.type.toUpperCase())) continue;
+    const slots = readStepSlots(textOf(bytes, ref))?.slots;
+    for (const slot of [PLACEMENT_SLOT, REPRESENTATION_SLOT]) for (const shape of slots?.[slot] === undefined ? [] : refsOutsideStrings(slots[slot])) adoptable.add(shape);
   }
   for (const id of adoptable) candidates.delete(id);
   for (const id of candidates) { // grows while iterated: a breadth-first walk
-    for (const next of refsOf(id)) {
-      if (index.has(next) && !skipped.has(next) && !rooted.has(next) && !isSelected(next) && !adoptable.has(next)) candidates.add(next);
-    }
+    for (const next of refsOf(id)) if (open(next)) candidates.add(next);
   }
   // Whether `renderEntity` writes a record it does not skip: in the closure, and a relationship not all of whose
   // subjects are hidden.

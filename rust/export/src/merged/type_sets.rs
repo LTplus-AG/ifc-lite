@@ -73,6 +73,7 @@ pub(super) fn withheld_type_sets(
     let pinned: HashSet<u32> = selected.into_iter().flatten().copied().collect();
     let line = |id: u32| index.line_bytes(id).unwrap_or_default();
     let is = |id: u32, ty: IfcType| index.type_of.get(&id).is_some_and(|t| IfcType::from_str(t).is_subtype_of(ty));
+    let open = |id: u32| index.line_bytes(id).is_some() && !skipped.contains(&id) && !rooted.contains_key(&id) && !pinned.contains(&id);
     let (mut candidates, mut seen) = (Vec::new(), HashSet::new());
     for &id in index.order.iter().filter(|id| rooted.contains_key(id) && prunable_types.contains(id)) {
         if !included.contains(&id) { continue; }
@@ -84,11 +85,7 @@ pub(super) fn withheld_type_sets(
             }
         } else if is(id, IfcType::IfcPropertySetDefinition) {
             for member in pset_member_ids(line(id)) {
-                let open = index.line_bytes(member).is_some()
-                    && !skipped.contains(&member)
-                    && !rooted.contains_key(&member)
-                    && !pinned.contains(&member);
-                if open && seen.insert(member) {
+                if open(member) && seen.insert(member) {
                     candidates.push(member);
                 }
             }
@@ -101,11 +98,7 @@ pub(super) fn withheld_type_sets(
         refs.clear();
         arg_refs(line(id), &mut refs);
         for &next in &refs {
-            let open = index.line_bytes(next).is_some()
-                && !skipped.contains(&next)
-                && !rooted.contains_key(&next)
-                && !pinned.contains(&next);
-            if open && seen.insert(next) {
+            if open(next) && seen.insert(next) {
                 candidates.push(next);
             }
         }
@@ -122,7 +115,7 @@ pub(super) fn withheld_type_sets(
         }
     }
     // The greatest fixed point: start from every candidate, give back one a kept record names (#12718).
-    let mut withheld: HashSet<u32> = candidates.iter().copied().collect();
+    let mut withheld = seen; // exactly the candidates
     let mut shrank = true;
     while shrank {
         shrank = false;

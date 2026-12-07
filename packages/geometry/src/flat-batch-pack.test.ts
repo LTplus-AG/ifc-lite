@@ -3,6 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest';
+import { COMPACT_RECORD_BYTES, COMPACT_TABLE_STRIDE, type CompactPayload } from './compact-geometry.js';
+import { adoptCompactMeshes } from './compact-shell.js';
 import { packFlatBatch, unpackFlatBatch } from './flat-batch-pack.js';
 import { attachCanonicalMeshMetadata } from './canonical-mesh-metadata.js';
 import type { MeshData } from './types.js';
@@ -99,5 +101,42 @@ describe('packFlatBatch / unpackFlatBatch', () => {
   it('a batch without packed streams is returned as received', () => {
     const meshes = [mesh(8, 3, 1)];
     expect(unpackFlatBatch(meshes, undefined)).toBe(meshes);
+  });
+
+  it('round-trips a mixed batch containing both compact shells (omitting arrays) and packed flat meshes', () => {
+    const flatMesh = mesh(10, 4, 2);
+    const expectedFlat = copy([flatMesh])[0];
+    // Compact shell emitted by worker fast mode carries only its wire ref and omits positions/normals/indices.
+    const compactShell = {
+      expressId: 11, ifcType: 'IfcSlab', color: [0.5, 0.5, 0.5, 1] as [number, number, number, number],
+      compact: { batch: 0, row: 0 },
+    } as unknown as MeshData;
+    const batch = [compactShell, flatMesh];
+    const transfers = ownTransfers([flatMesh]);
+    const packed = packFlatBatch(batch, transfers);
+    expect(Array.from(packed.flatVertices!.packed)).toEqual([0, 1]);
+
+    const received = structuredClone(packed, { transfer: transfers });
+    const unpacked = unpackFlatBatch(received.meshes, received.flatVertices);
+
+    // Adopt compact shell onto row 0 of a 1-triangle CompactPayload and verify both meshes decode cleanly.
+    const payload: CompactPayload = {
+      records: new Uint8Array(3 * COMPACT_RECORD_BYTES),
+      indices: new Uint16Array([0, 1, 2]),
+      table: new Uint32Array([0, 0, 3, 0, 3, 10, 3]),
+      windows: new Float64Array([0, 0, 0]),
+      bounds: new Float64Array([0, 0, 0, 1, 1, 1]),
+      cells: new Int32Array([0, 0, 0]),
+    };
+    expect(payload.table.length).toBe(COMPACT_TABLE_STRIDE);
+    const view = new DataView(payload.records.buffer);
+    view.setUint16(1 * COMPACT_RECORD_BYTES + 0, 1024, true); // v1 = (1, 0, 0)
+    view.setUint16(2 * COMPACT_RECORD_BYTES + 2, 1024, true); // v2 = (0, 1, 0)
+    adoptCompactMeshes(unpacked, [payload]);
+
+    expect(unpacked[0].compact).toBeDefined();
+    expect(unpacked[0].indices.length).toBe(3);
+    expect(unpacked[0].positions.length).toBe(9);
+    expect(unpacked[1]).toEqual(expectedFlat);
   });
 });

@@ -2,12 +2,18 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { CoordinateHandler } from './coordinate-handler.js';
+import { processParallel } from './geometry-parallel.js';
 import {
   createSparseLocalityQueue,
+  dispatchWorkerShardScans,
+  launchSparsePrepass,
   runWithMaterializedSab,
   unpackShardResultMessage,
 } from './geometry-parallel-ooc-dispatch.js';
+import { SparsePool } from './geometry-parallel-sparse.js';
+import { SkippedHungElementsCollector, startHungJobMonitor, WorkerJobLedger } from './hung-job-recovery.js';
 
 function makeJobs(count: number, idBase = 1): Uint32Array {
   const out = new Uint32Array(count * 3);
@@ -178,5 +184,204 @@ describe('unpackShardResultMessage and runWithMaterializedSab', () => {
       runWithMaterializedSab(file, null, resolve, reject);
     });
     expect(new Uint8Array(gotAsync)).toEqual(payload);
+  });
+
+  it('dispatchWorkerShardScans returns actual shard count when fileRanges has fewer shards than workers', () => {
+    const posted: Array<{ worker: number; msg: Record<string, unknown> }> = [];
+    const workers = [0, 1, 2, 3].map((i) => ({
+      postMessage: (msg: Record<string, unknown>) => { posted.push({ worker: i, msg }); },
+    }) as unknown as Worker);
+    // 2 MiB with 4 workers -> alignFileShardRanges yields 2 ranges (min 1 MiB per shard).
+    const file = new File([new Uint8Array(2 * 1024 * 1024)], 'small.ifc');
+    const dispatched = dispatchWorkerShardScans(workers, file.size, file, null, true, 'sess-1');
+    expect(dispatched).toBe(2);
+    expect(posted).toHaveLength(2);
+    expect(posted.map((p) => p.worker)).toEqual([0, 1]);
+  });
+
+  it('launchSparsePrepass stops without callbacks or worker messages when aborted during block assembly', async () => {
+    let aborted = false;
+    const onBlockedSource = vi.fn();
+    const onEntityIndex = vi.fn();
+    const onIndexReady = vi.fn();
+    const postMessage = vi.fn();
+    const prepassWorker = { postMessage } as unknown as Worker;
+    const sparse = new SparsePool(null, {
+      broadcast: () => {},
+      shareIndex: () => {},
+      onReady: () => {},
+    }, 64 * 1024 * 1024, 16);
+
+    const payload = new Uint8Array([65, 66, 67, 68]);
+    aborted = true;
+    await launchSparsePrepass({
+      stitched: {
+        ids: Uint32Array.of(1),
+        starts: Uint32Array.of(0),
+        lengths: Uint32Array.of(4),
+        classes: Uint8Array.of(2),
+        typeIndices: Uint16Array.of(0),
+        typeStrings: ['IFCPROJECT'],
+        oversizedIdCount: 0,
+        malformedRecordCount: 0,
+      },
+      filePieces: [{
+        compressedBlocks: payload,
+        blockSizes: Uint32Array.of(4),
+        storedMask: Uint8Array.of(1),
+        sha256ChunkHexes: ['00'],
+      }],
+      fileSize: 4,
+      sharedBuffer: null,
+      sparse,
+      options: { onBlockedSource, onEntityIndex },
+      prepassWorker,
+      onIndexReady,
+      isAborted: () => aborted,
+    });
+
+    expect(onBlockedSource).not.toHaveBeenCalled();
+    expect(onEntityIndex).not.toHaveBeenCalled();
+    expect(onIndexReady).not.toHaveBeenCalled();
+    expect(postMessage).not.toHaveBeenCalled();
+  });
+});
+
+describe('processParallel file-backed OOC fallback ordering and hung-job range reads', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    delete (globalThis as { __IFC_LITE_OOC_STATS__?: unknown }).__IFC_LITE_OOC_STATS__;
+  });
+
+  it('holds set-prepass-columns until after set-entity-index and defers 0-job stream-end on async sparse-facts.unsupported fallback', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    type Msg = { type: string; [k: string]: unknown };
+    const created: Array<{ received: Msg[]; onmessage: ((e: { data: unknown }) => void) | null; terminate: ReturnType<typeof vi.fn> }> = [];
+    const bytes = new Uint8Array(10 * 1024 * 1024);
+    const file = new File([bytes], 'unsupported.ifc');
+    const decisions: boolean[] = [];
+
+    vi.stubGlobal('Worker', vi.fn().mockImplementation(function () {
+      const worker = {
+        onmessage: null as ((e: { data: unknown }) => void) | null,
+        onerror: null as ((e: unknown) => void) | null,
+        terminate: vi.fn(),
+        received: [] as Msg[],
+        postMessage(message: Msg) {
+          worker.received.push(message);
+          const reply = (data: unknown) => worker.onmessage?.({ data });
+          const emit = (event: Record<string, unknown>) => reply({ type: 'prepass-stream', event });
+          if (message.type === 'scan-file-shard') {
+            const first = message.shardIndex === 0;
+            const rangeStart = message.rangeStart as number;
+            const rangeEnd = message.rangeEnd as number;
+            const blocksInShard = Math.ceil((rangeEnd - rangeStart) / (64 * 1024));
+            queueMicrotask(() => reply({
+              type: 'shard-result',
+              shardIndex: message.shardIndex,
+              ids: Uint32Array.from([first ? 2 : 1]),
+              starts: Uint32Array.from([rangeStart]),
+              lengths: Uint32Array.from([4]),
+              classes: Uint8Array.from([2]),
+              handoff: first ? rangeEnd : -1,
+              typeIndices: Uint16Array.from([0]),
+              typeStrings: ['IFCPROJECT'],
+              compressedBlocks: new Uint8Array(blocksInShard),
+              blockSizes: new Uint32Array(blocksInShard).fill(1),
+              storedMask: new Uint8Array(blocksInShard).fill(1),
+              sha256ChunkHexes: ['aa'],
+            }));
+          } else if (message.type === 'prepass-streaming-sparse') {
+            queueMicrotask(() => {
+              emit({ type: 'meta', unitScale: 1, rtcOffset: new Float64Array(3), needsShift: false });
+              emit({ type: 'sparse-facts', unsupported: 'annotation fill areas', preamble: new Uint8Array(0), inverseTargets: new Uint32Array(0), inverseReferrers: new Uint32Array(0) });
+              emit({ type: 'styles', styleIds: new Uint32Array(0), styleColors: new Uint8Array(0), voidKeys: new Uint32Array(0), voidCounts: new Uint32Array(0), voidValues: new Uint32Array(0) });
+              emit({
+                type: 'prepass-columns',
+                referencedRepmaps: Uint32Array.of(42),
+                instantiatedTypeIds: new Uint32Array(0),
+                mliElementIds: new Uint32Array(0),
+                mliAxis: new Uint32Array(0),
+                mliLayerCounts: new Uint32Array(0),
+                mliDirectionSense: new Float64Array(0),
+                mliOffset: new Float64Array(0),
+                mliLayerMaterialIds: new Uint32Array(0),
+                mliLayerThicknesses: new Float64Array(0),
+              });
+              emit({ type: 'complete', totalJobs: 0 });
+            });
+          } else if (message.type === 'stream-end') {
+            queueMicrotask(() => reply({ type: 'complete' }));
+          }
+        },
+      };
+      created.push(worker);
+      return worker;
+    }));
+
+    const events: Array<{ type: string }> = [];
+    for await (const ev of processParallel(new Uint8Array(0), new CoordinateHandler(), undefined, undefined, {
+      file,
+      workerCountOverride: 2,
+      globalInstancing: false,
+      onOutOfCoreDecision: (ran) => { decisions.push(ran); },
+    })) {
+      events.push({ type: ev.type });
+    }
+
+    expect(decisions).toEqual([false]);
+    expect(events.at(-1)?.type).toBe('complete');
+
+    // Process workers (indices 0 and 1) must receive set-source-buffer -> set-entity-index -> set-prepass-columns -> stream-end in strict FIFO order.
+    for (const w of created.slice(0, 2)) {
+      const types = w.received.map((m) => m.type);
+      const srcIdx = types.indexOf('set-source-buffer');
+      const idxIdx = types.indexOf('set-entity-index');
+      const colsIdx = types.indexOf('set-prepass-columns');
+      const endIdx = types.indexOf('stream-end');
+      expect(srcIdx).toBeGreaterThanOrEqual(0);
+      expect(idxIdx).toBeGreaterThan(srcIdx);
+      expect(colsIdx).toBeGreaterThan(idxIdx);
+      expect(endIdx).toBeGreaterThan(colsIdx);
+    }
+  });
+
+  it('startHungJobMonitor resolves IFC keyword via readJobRange when pool.source is empty (file-backed OOC)', () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const recordBytes = new TextEncoder().encode('#55=IfcWall(1,2,3);');
+    const ledger = new WorkerJobLedger(1, 0, true);
+    const seq = ledger.recordDispatch(0, Uint32Array.of(55, 1000, 1000 + recordBytes.length));
+    ledger.onCallStart(0, seq, 0, 1, 0);
+    const skipped = new SkippedHungElementsCollector();
+    const workers = [{ postMessage: vi.fn(), terminate: vi.fn() } as unknown as Worker];
+
+    const stop = startHungJobMonitor({
+      workers,
+      ledger,
+      makeWorker: () => ({ postMessage: vi.fn(), terminate: vi.fn() } as unknown as Worker),
+      installHandlers: () => {},
+      replaySetup: () => {},
+      postChunk: () => {},
+      streamEndSent: () => false,
+      terminate: () => {},
+      source: new Uint8Array(0),
+      readJobRange: (start, end) => recordBytes.subarray(start - 1000, end - 1000),
+      skipped,
+      isLive: () => true,
+      onLiveness: () => {},
+      onFailed: () => {},
+    }, 100);
+
+    try {
+      vi.advanceTimersByTime(600);
+    } finally {
+      stop();
+    }
+    expect(skipped.report()).toEqual({ expressIds: [55], byType: [{ ifcType: 'IFCWALL', count: 1 }] });
   });
 });

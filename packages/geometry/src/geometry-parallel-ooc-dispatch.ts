@@ -159,7 +159,7 @@ export function createSparseLocalityQueue(
   };
 }
 
-export interface SparsePrepassDispatchInput {
+interface SparsePrepassDispatchInput {
   stitched: StitchedShards;
   filePieces: readonly FileShardBlockPiece[] | null;
   fileSize: number;
@@ -169,6 +169,8 @@ export interface SparsePrepassDispatchInput {
   options?: Pick<ProcessParallelOptions, 'onEntityIndex' | 'onBlockedSource'>;
   prepassWorker: Worker;
   onIndexReady: () => void;
+  onSourceReady?: (source: SharedSourceBacking) => void;
+  isAborted?: () => boolean;
 }
 
 /**
@@ -184,7 +186,9 @@ export async function launchSparsePrepass(input: SparsePrepassDispatchInput): Pr
   let sourceBacking: SharedSourceBacking;
   if (filePieces && filePieces.length > 0) {
     const { blockedSource, placementIdentity } = await assembleBlockedSource(filePieces, fileSize);
+    if (input.isAborted?.()) return;
     sourceBacking = blockedSource;
+    input.onSourceReady?.(blockedSource);
     sparse.setSource(blockedSource);
     try {
       options?.onBlockedSource?.(blockedSource, placementIdentity);
@@ -192,7 +196,9 @@ export async function launchSparsePrepass(input: SparsePrepassDispatchInput): Pr
       console.warn('[stream][ooc] onBlockedSource callback failed:', err);
     }
   } else if (input.sharedBuffer) {
+    if (input.isAborted?.()) return;
     sourceBacking = input.sharedBuffer;
+    input.onSourceReady?.(sourceBacking);
   } else {
     throw new Error('Sparse pre-pass requires either a SharedArrayBuffer or assembled file shard blocks');
   }
@@ -286,7 +292,7 @@ export function unpackShardResultMessage(msg: Record<string, unknown>): {
   return { columns, blockPiece };
 }
 
-/** Dispatch either aligned `File` shard scans or SAB shard scans across `workers`. */
+/** Dispatch aligned `File` shard scans or SAB shard scans across `workers`; returns dispatched shard count. */
 export function dispatchWorkerShardScans(
   workers: readonly Worker[],
   totalBytes: number,
@@ -294,26 +300,28 @@ export function dispatchWorkerShardScans(
   sharedBuffer: SharedArrayBuffer | null,
   windowed: boolean,
   sourceSessionId: string,
-): void {
+): number {
   const n = workers.length;
   const fileRanges = fileSource ? alignFileShardRanges(totalBytes, n) : null;
-  for (let i = 0; i < n; i++) {
+  const count = fileRanges ? fileRanges.length : n;
+  for (let i = 0; i < count; i++) {
     if (fileSource && fileRanges) {
       const [rangeStart, rangeEnd] = fileRanges[i];
       workers[i].postMessage({ type: 'scan-file-shard' as const, file: fileSource, shardIndex: i, rangeStart, rangeEnd });
     } else {
-      const rangeStart = Math.floor((i * totalBytes) / n);
-      const rangeEnd = i + 1 === n ? totalBytes : Math.floor(((i + 1) * totalBytes) / n);
+      const rangeStart = Math.floor((i * totalBytes) / count);
+      const rangeEnd = i + 1 === count ? totalBytes : Math.floor(((i + 1) * totalBytes) / count);
       workers[i].postMessage({
         type: 'scan-shard' as const, ...(windowed ? { windowed: true } : { sourceSessionId }),
         sharedBuffer: sharedBuffer!, shardIndex: i, rangeStart, rangeEnd,
       });
     }
   }
+  return count;
 }
 
 /** Materialise a `File` into a `SharedArrayBuffer` on rare fallback paths. */
-export async function materializeFileToSab(file: File): Promise<SharedArrayBuffer> {
+async function materializeFileToSab(file: File): Promise<SharedArrayBuffer> {
   if (typeof SharedArrayBuffer === 'undefined') {
     throw new Error('SharedArrayBuffer is required for parallel geometry fallback');
   }

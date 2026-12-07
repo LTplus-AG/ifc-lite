@@ -18,29 +18,20 @@ GPU probes confirmed identical entity, row, product, and streamed mesh counts
 against the contiguous whole-file baseline on `O-S1-BWK.ifc`,
 `O-S1-BWK-3x-synthetic.ifc`, and `AC20-FZK-Haus.ifc`.
 
-Lessons from profiling the 1 GB+ pipeline end-to-end:
+Lessons from profiling the 1 GB+ geometry pool end-to-end:
 
 - **Static modulo-N worker chunking causes multi-second straggler skew** when
   tiled or clustered B-rep/CSG jobs align with the chunk stride. A demand-driven
   contiguous-slice locality queue (small interleaved first wave/tail, contiguous
   512-job slices with at most two in flight per worker) preserves 64 KiB block
   locality while eliminating straggler tails.
-- **Lazy `byType` and CSR `onDemand*` maps only stay lazy when every reader
-  avoids `.entries()` / `for..of`**. A single `for (const [type, ids] of byType)`
-  in `structuralSourceIds` or `reader.idsOfType('IFCCARTESIANPOINT')` in
-  `georef-check` materialized all multi-million-entry geometry-atom arrays on
-  the main thread and stalled load completion. Iterate `.keys()` and use
-  non-materializing column scans (`forEachId` / `sampleIds`) for large atom
-  types.
-- **Main-thread whole-model diagnostics must wait for `afterSceneSettled`**.
-  Running `GeorefDiagnosisSection` as soon as `loading` cleared competed with
-  `scene.finalizeStreamingAsync` and stole seconds from interactive readiness;
-  deferring behind `isSceneSettled()` / `afterSceneSettled()` keeps finalization
-  uncontested.
-- **Raw-byte pre-filtering (`mayContainGeorefName`) wins on compressed sources
-  too**: skipping it on non-resident `BlockStore` reads forced full UTF-8 decode
-  and STEP attribute parsing across every `IfcPropertySet`, whereas matching
-  records hit the hot single-block register immediately after the byte filter.
+- **Releasing per-shard scan arrays and compressed block pieces right after
+  stitching/assembly** avoids holding a duplicate copy of the compressed source
+  and shard columns across the entire meshing phase.
+- **Companion parser/viewer wins in the same stack** keep `byType`/CSR maps lazy
+  (avoiding `.entries()` / `for..of` materialization), preserve raw-byte
+  pre-filtering on compressed reads, and defer whole-model georef diagnostics
+  until `afterSceneSettled()`.
 
 ## Indexed curves in IFC2X3 export (#12611)
 

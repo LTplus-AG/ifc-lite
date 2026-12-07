@@ -141,7 +141,7 @@ export {
   getRecommendedScale,
   PAPER_SIZES,
 } from './styles.js';
-export { resolveDrawingPen, type DrawingPen } from './drawing-pen.js';
+export { resolveDrawingPen } from './drawing-pen.js';
 
 export type {
   HatchPatternType,

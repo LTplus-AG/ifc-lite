@@ -5802,7 +5802,6 @@
     "DrawingMeshSource: interface",
     "DrawingOcclusionNeeds: interface",
     "DrawingPass: type",
-    "DrawingPen: interface",
     "DrawingPolygon: interface",
     "DrawingScale: interface",
     "DrawingSession: class",

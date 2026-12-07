@@ -212,6 +212,29 @@ describe('predefined property sets are read-only on the mutable view (#12375)', 
     expect(() => view.deletePropertySet(60, 'Twin')).toThrow(/predefined property set/);
   });
 
+  it('undo restores a deleted overlay-only ordinary property even after a predefined namesake takes its name (#12375)', () => {
+    let renamed = false;
+    const view = new MutablePropertyView(null, 'm');
+    view.setOnDemandExtractor(() => [
+      { name: renamed ? 'Twin' : 'Lining', globalId: 'g1', predefined: true, properties: [{ name: 'LiningDepth', type: PropertyValueType.Real, value: 100 }] },
+      { name: 'Twin', globalId: 'g2', properties: [{ name: 'Other', type: PropertyValueType.Real, value: 5 }] },
+    ]);
+    view.setProperty(60, 'Twin', 'LiningDepth', 250, PropertyValueType.Real);
+    renamed = true;
+    const deleted = view.deleteProperty(60, 'Twin', 'LiningDepth');
+    expect(deleted?.oldValue).toBe(250);
+    // Direct write to the predefined attribute name remains refused once removed from the ordinary set.
+    expect(() => view.setProperty(60, 'Twin', 'LiningDepth', 300, PropertyValueType.Real)).toThrow(/predefined property set/);
+    // Undo replays setProperty(..., skipHistory = true), restoring 250 onto the ordinary instance.
+    view.setProperty(60, 'Twin', 'LiningDepth', deleted!.oldValue!, deleted!.valueType, deleted!.unit, true, deleted!.dataType);
+    const sets = view.getForEntity(60);
+    expect(sets.find(s => s.predefined)?.properties).toEqual([{ name: 'LiningDepth', type: PropertyValueType.Real, value: 100 }]);
+    expect(sets.find(s => !s.predefined)?.properties.map(p => [p.name, p.value])).toEqual([['Other', 5], ['LiningDepth', 250]]);
+    // Control: skipHistory = true still refuses when no ordinary namesake exists.
+    const predefinedOnly = viewWithSets();
+    expect(() => predefinedOnly.setProperty(60, 'Door Lining', 'LiningDepth', 0.2, PropertyValueType.Real, undefined, true)).toThrow(/predefined property set/);
+  });
+
   it('adding a new property succeeds on the ordinary set even when a same-named predefined set comes first (#12375)', () => {
     const view = new MutablePropertyView(null, 'm');
     view.setOnDemandExtractor(() => [

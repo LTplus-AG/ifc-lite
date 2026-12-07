@@ -32,9 +32,11 @@ export interface PredefinedPropertyValue {
  * Read one predefined property set like a property set: its name is the
  * entity's `Name`, its properties are the schema attributes after the
  * `IfcPropertySetDefinition` header (`GlobalId`, `OwnerHistory`, `Name`,
- * `Description`) that hold a value. A nameless set reads as `null`. Values are
- * as written; a caller that needs SI scales a measure by its `dataType` (the
- * IDS bridge does).
+ * `Description`) that hold a value. Records with an unset or empty `Name`
+ * intentionally read as `null` rather than synthesising a class-name fallback,
+ * matching the IDS bridge's `Name`-keyed lookup and `#3530` (never fabricating
+ * placeholder property-set names). Values are as written; a caller that needs
+ * SI scales a measure by its `dataType` (the IDS bridge does).
  *
  * `typeName` is the STEP class of the entity. `attributes` are the entity's
  * current positional attributes when an overlay has edited them; without it the

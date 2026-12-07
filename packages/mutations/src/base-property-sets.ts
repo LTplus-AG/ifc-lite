@@ -56,6 +56,7 @@ export function predefinedSetRefusal(
   baseSets?: readonly PropertySet[],
   isDeletedPset?: (name: string) => boolean,
   predefinedNames?: readonly string[],
+  preferOrdinaryOwner = false,
 ): string | null {
   const named = sets.filter(set => set.name === psetName);
   let hasPredefined = named.some(set => set.predefined);
@@ -77,7 +78,7 @@ export function predefinedSetRefusal(
   }
   const owner = propName === undefined
     ? named.find(set => set.predefined)
-    : editableOwner(named, propName) ?? named.find(set => !set.predefined) ?? named[0];
+    : editableOwner(named, propName, preferOrdinaryOwner) ?? named.find(set => !set.predefined) ?? named[0];
   return owner?.predefined
     ? `Cannot ${action} "${psetName}": it is a predefined property set (its values are attributes of the IFC record), which is read-only.`
     : null;
@@ -85,11 +86,19 @@ export function predefinedSetRefusal(
 
 /**
  * The instance of one set name that owns `propName`: an ordinary set before a
- * predefined one, as `getForEntity` claims it. The edit refusal, the value an
- * edit records for undo and the row a delete restores all resolve it here, so
- * they cannot disagree about which same-named set an edit lands in.
+ * predefined one, as `getForEntity` claims it. When `preferOrdinary` is set
+ * (undo/redo replay via `skipHistory`), any ordinary namesake still claims the
+ * restore even if an overlay-only member was deleted after a predefined
+ * namesake took the same name. Direct writes leave `preferOrdinary` false so
+ * predefined-only members stay refused.
  */
-export function editableOwner(named: readonly PropertySet[], propName: string): PropertySet | undefined {
+export function editableOwner(
+  named: readonly PropertySet[],
+  propName: string,
+  preferOrdinary = false,
+): PropertySet | undefined {
   const has = (set: PropertySet) => set.properties.some(prop => prop.name === propName);
-  return named.find(set => !set.predefined && has(set)) ?? named.find(has);
+  return named.find(set => !set.predefined && has(set))
+    ?? (preferOrdinary ? named.find(set => !set.predefined) : undefined)
+    ?? named.find(has);
 }

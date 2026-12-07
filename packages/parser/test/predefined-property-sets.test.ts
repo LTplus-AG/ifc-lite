@@ -87,6 +87,8 @@ describe('predefined property sets on the on-demand readers (#12375)', () => {
 
   it('leaves out a nameless set and a set with no valued attribute', async () => {
     const store = await parse();
+    expect(readPredefinedPropertySet(store, 23, 'IFCDOORLININGPROPERTIES')).toBeNull();
+    expect(readPredefinedPropertySet(store, 28, 'IFCDOORLININGPROPERTIES')).toBeNull();
     const names = extractTypePropertiesOnDemand(store, 10)!.properties.map((s) => s.name);
     expect(names).not.toContain('');
     expect(names).not.toContain('Empty Lining');

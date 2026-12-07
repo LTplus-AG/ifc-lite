@@ -335,12 +335,12 @@ export class MutablePropertyView extends MutableOverlayState {
   }
 
   /** Throws when the edit would land in a predefined set; see `predefinedSetRefusal`. */
-  private refusePredefinedSet(entityId: number, psetName: string, action: string, propName?: string): void {
+  private refusePredefinedSet(entityId: number, psetName: string, action: string, propName?: string, preferOrdinary = false): void {
     const refusal = predefinedSetRefusal(
       this.getForEntity(entityId), psetName, action, propName,
       this.getBasePropertiesForEntity(entityId),
       name => this.deletedPsets.has(`${entityId}:${name}`),
-      this.predefinedSetNames?.(this.resolveBaseEntityId(entityId), entityId, this),
+      this.predefinedSetNames?.(this.resolveBaseEntityId(entityId), entityId, this), preferOrdinary,
     );
     if (refusal) throw new Error(refusal);
   }
@@ -365,7 +365,7 @@ export class MutablePropertyView extends MutableOverlayState {
     skipHistory: boolean = false,
     dataType?: string
   ): Mutation {
-    this.refusePredefinedSet(entityId, psetName, 'edit', propName);
+    this.refusePredefinedSet(entityId, psetName, 'edit', propName, skipHistory);
     const key = propertyKey(entityId, psetName, propName);
 
     // Get old value for undo

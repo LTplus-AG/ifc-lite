@@ -1,0 +1,234 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import { buildServiceWorkerSource, collectPrecacheUrls, computePrecacheDigest, offlineServiceWorker } from '../../vite-plugins/offline-sw.js';
+import { registerOfflineServiceWorker } from './offline-sw.js';
+
+class FakeResponse {
+  readonly status: number;
+  readonly statusText: string;
+  readonly ok: boolean;
+  readonly headers: Headers;
+  readonly type: string;
+  readonly redirected: boolean;
+  readonly body: string;
+  constructor(body: string | null = '', init: { status?: number; statusText?: string; headers?: Record<string, string> | Headers; type?: string; redirected?: boolean } = {}) {
+    this.body = body ?? '';
+    this.status = init.status ?? 200;
+    this.statusText = init.statusText ?? 'OK';
+    this.ok = this.status >= 200 && this.status < 300;
+    this.headers = init.headers instanceof Headers ? new Headers(init.headers) : new Headers(init.headers);
+    this.type = init.type ?? 'basic';
+    this.redirected = init.redirected ?? false;
+  }
+  clone(): FakeResponse {
+    return new FakeResponse(this.body, { status: this.status, statusText: this.statusText, headers: this.headers, type: this.type, redirected: this.redirected });
+  }
+  async text(): Promise<string> { return this.body; }
+}
+
+class FakeRequest {
+  readonly url: string;
+  readonly method: string;
+  readonly mode: string;
+  constructor(input: string, init: { method?: string; mode?: string } = {}) {
+    this.url = input.startsWith('http') ? input : `https://app.test${input}`;
+    this.method = init.method ?? 'GET';
+    this.mode = init.mode ?? 'cors';
+  }
+}
+
+function createSwHarness(
+  cacheName: string,
+  precacheUrls: string[],
+  fetchImpl: (req: FakeRequest) => Promise<FakeResponse>,
+  initialCaches: Record<string, Record<string, FakeResponse>> = {},
+  shellMarker: string | null = null,
+) {
+  const store = new Map<string, Map<string, FakeResponse>>(Object.entries(initialCaches).map(([k, v]) => [k, new Map(Object.entries(v))]));
+  const listeners = new Map<string, Array<(ev: unknown) => void>>();
+  let skipWaitingCount = 0, claimCount = 0;
+  const cachesApi = {
+    async keys() { return [...store.keys()]; },
+    async delete(name: string) { return store.delete(name); },
+    async open(name: string) {
+      let bucket = store.get(name);
+      if (!bucket) { bucket = new Map(); store.set(name, bucket); }
+      return {
+        async put(key: string | FakeRequest, val: FakeResponse) { bucket!.set(typeof key === 'string' ? key : new URL(key.url).pathname, val); },
+        async match(key: string | FakeRequest) { return bucket!.get(typeof key === 'string' ? key : new URL(key.url).pathname); },
+      };
+    },
+  };
+  const selfObj = {
+    location: { origin: 'https://app.test' },
+    addEventListener(type: string, fn: (ev: unknown) => void) { (listeners.get(type) ?? listeners.set(type, []).get(type)!).push(fn); },
+    async skipWaiting() { skipWaitingCount++; },
+    clients: { async claim() { claimCount++; } },
+  };
+  vm.runInNewContext(buildServiceWorkerSource(cacheName, precacheUrls, shellMarker), {
+    self: selfObj, caches: cachesApi,
+    fetch: (req: FakeRequest | string) => fetchImpl(typeof req === 'string' ? new FakeRequest(req) : req),
+    Request: FakeRequest, Response: FakeResponse, Headers, URL,
+  }, { filename: 'sw.js' });
+  const dispatchLifecycle = async (type: 'install' | 'activate') => {
+    const promises: Promise<unknown>[] = [];
+    for (const fn of listeners.get(type) ?? []) fn({ waitUntil: (p: Promise<unknown>) => promises.push(p) });
+    await Promise.all(promises);
+  };
+  const dispatchFetch = (req: FakeRequest): Promise<FakeResponse> | null => {
+    let responsePromise: Promise<FakeResponse> | null = null;
+    for (const fn of listeners.get('fetch') ?? []) fn({ request: req, respondWith: (p: Promise<FakeResponse>) => { responsePromise = p; } });
+    return responsePromise;
+  };
+  return { store, dispatchLifecycle, dispatchFetch, getCounts: () => ({ skipWaitingCount, claimCount }) };
+}
+
+describe('offlineServiceWorker Vite plugin', () => {
+  it('collects shell, transitive entry imports, CSS, and OPFS chunks without maplibre-gl, and hashes content', () => {
+    const bundle = {
+      'index.html': { type: 'asset' as const, source: '<html><head><link rel="stylesheet" href="/assets/main.css"><script type="module" src="/assets/entry.js"></script></head></html>' },
+      'assets/entry.js': { type: 'chunk' as const, isEntry: true, code: 'console.log("v1")', imports: ['assets/vendor.js'], viteMetadata: { importedCss: new Set(['assets/extra.css']) } },
+      'assets/vendor.js': { type: 'chunk' as const, isEntry: false, code: 'export {}', imports: [] },
+      'assets/opfsReopen-abc123.js': { type: 'chunk' as const, isEntry: false, code: 'export {}', imports: ['assets/opfs-store-def456.js'] },
+      'assets/opfs-store-def456.js': { type: 'chunk' as const, isEntry: false, code: 'export {}', imports: [] },
+      'assets/maplibre-gl-huge.js': { type: 'chunk' as const, isEntry: false, code: 'export {}', imports: [] },
+      'assets/cesium-huge.js': { type: 'chunk' as const, isEntry: false, code: 'export {}', imports: [] },
+      'assets/entry.js.map': { type: 'asset' as const, source: '{}' },
+    };
+    const urls = collectPrecacheUrls(bundle);
+    for (const expected of ['/', '/index.html', '/manifest.json', '/assets/entry.js', '/assets/vendor.js', '/assets/main.css', '/assets/extra.css', '/assets/opfsReopen-abc123.js', '/assets/opfs-store-def456.js']) {
+      assert.ok(urls.includes(expected), expected);
+    }
+    assert.equal(urls.includes('/assets/maplibre-gl-huge.js'), false);
+    assert.equal(urls.includes('/assets/cesium-huge.js'), false);
+    assert.equal(urls.includes('/assets/entry.js.map'), false);
+    assert.notEqual(
+      computePrecacheDigest(bundle, urls),
+      computePrecacheDigest({ ...bundle, 'index.html': { type: 'asset' as const, source: `${bundle['index.html'].source}<!-- v2 -->` } }, urls),
+    );
+  });
+
+  it('executes install/activate/fetch with COOP/COEP headers, offline shell, no HTML asset poisoning, and safe upgrades', async () => {
+    let online = true;
+    const h = createSwHarness('ifc-lite-shell-v1', ['/', '/index.html', '/assets/entry.js'], async (req) => {
+      if (!online) throw new Error('offline');
+      const path = new URL(req.url).pathname;
+      if (path === '/assets/portal.js') return new FakeResponse('<html>login</html>', { headers: { 'content-type': 'text/html' } });
+      if (path === '/assets/lazy.js') return new FakeResponse('export const x=1;', { headers: { 'content-type': 'application/javascript' } });
+      if (path === '/index.html' || path === '/') return new FakeResponse('<html><script src="/assets/entry.js"></script></html>', { headers: { 'content-type': 'text/html' } });
+      if (path === '/workspace') return new FakeResponse('<html>v2-online</html>', { headers: { 'content-type': 'text/html' }, redirected: true });
+      return new FakeResponse('console.log(1)', { headers: { 'content-type': 'application/javascript' } });
+    });
+    await h.dispatchLifecycle('install');
+    assert.equal(h.getCounts().skipWaitingCount, 1);
+    const cachedIndex = h.store.get('ifc-lite-shell-v1')?.get('/index.html');
+    assert.ok(cachedIndex);
+    assert.equal(cachedIndex.headers.get('Cross-Origin-Opener-Policy'), 'same-origin');
+    assert.equal(cachedIndex.headers.get('Cross-Origin-Embedder-Policy'), 'credentialless');
+    assert.equal(cachedIndex.redirected, false);
+
+    // Captive-portal HTML under /assets/* is never cached; valid JS is cached with isolation headers
+    assert.equal((await h.dispatchFetch(new FakeRequest('/assets/portal.js'))!).status, 200);
+    assert.equal(h.store.get('ifc-lite-shell-v1')?.has('/assets/portal.js'), false);
+    const lazyRes = await h.dispatchFetch(new FakeRequest('/assets/lazy.js'))!;
+    assert.equal(lazyRes.headers.get('Cross-Origin-Embedder-Policy'), 'credentialless');
+    assert.equal(h.store.get('ifc-lite-shell-v1')?.has('/assets/lazy.js'), true);
+
+    // Online navigation never overwrites cached v1 /index.html; offline serves cached v1 shell
+    h.store.get('ifc-lite-shell-v1')!.set('/index.html', new FakeResponse('<html>v1-shell</html>', { headers: { 'content-type': 'text/html' } }));
+    const navOnline = await h.dispatchFetch(new FakeRequest('/workspace', { mode: 'navigate' }))!;
+    assert.equal(navOnline.headers.get('Cross-Origin-Opener-Policy'), 'same-origin');
+    assert.equal(navOnline.redirected, false);
+    assert.equal(h.store.get('ifc-lite-shell-v1')!.get('/index.html')!.body, '<html>v1-shell</html>');
+    online = false;
+    const navOffline = await h.dispatchFetch(new FakeRequest('/workspace', { mode: 'navigate' }))!;
+    assert.equal(navOffline.body, '<html>v1-shell</html>');
+    assert.equal(navOffline.headers.get('Cross-Origin-Embedder-Policy'), 'credentialless');
+
+    for (const bypass of ['/api/models', '/oauth/callback', '/sw.js']) assert.equal(h.dispatchFetch(new FakeRequest(bypass)), null);
+
+    // Redirected or captive-portal /index.html responses must abort install instead of poisoning the offline shell
+    const redirectedShell = createSwHarness('ifc-lite-shell-redir', ['/index.html', '/assets/entry.js'], async (req) => {
+      const path = new URL(req.url).pathname;
+      if (path === '/index.html') return new FakeResponse('<html>login</html>', { headers: { 'content-type': 'text/html' }, redirected: true });
+      return new FakeResponse('console.log(1)', { headers: { 'content-type': 'application/javascript' } });
+    }, {}, '/assets/entry.js');
+    await assert.rejects(() => redirectedShell.dispatchLifecycle('install'));
+    assert.equal(redirectedShell.store.has('ifc-lite-shell-redir'), false);
+
+    const captivePortal = createSwHarness('ifc-lite-shell-portal', ['/index.html', '/assets/entry.js'], async (req) => {
+      const path = new URL(req.url).pathname;
+      if (path === '/index.html') return new FakeResponse('<html>WiFi Sign In</html>', { headers: { 'content-type': 'text/html' } });
+      return new FakeResponse('console.log(1)', { headers: { 'content-type': 'application/javascript' } });
+    }, {}, '/assets/entry.js');
+    await assert.rejects(() => captivePortal.dispatchLifecycle('install'));
+    assert.equal(captivePortal.store.has('ifc-lite-shell-portal'), false);
+  });
+
+  it('aborts install when a core shell asset fails and avoids skipWaiting when upgrading an existing shell', async () => {
+    const failing = createSwHarness(
+      'ifc-lite-shell-broken', ['/index.html', '/assets/entry.js'],
+      async (req) => new URL(req.url).pathname === '/assets/entry.js'
+        ? new FakeResponse('not found', { status: 404 })
+        : new FakeResponse('<html>ok</html>', { headers: { 'content-type': 'text/html' } }),
+      { 'ifc-lite-shell-working': { '/index.html': new FakeResponse('<html>working</html>') } },
+    );
+    await assert.rejects(() => failing.dispatchLifecycle('install'));
+    assert.equal(failing.store.has('ifc-lite-shell-working'), true);
+    assert.equal(failing.store.has('ifc-lite-shell-broken'), false);
+
+    const upgrade = createSwHarness(
+      'ifc-lite-shell-v2', ['/index.html', '/assets/entry.js'],
+      async (req) => new URL(req.url).pathname === '/index.html'
+        ? new FakeResponse('<html>v2</html>', { headers: { 'content-type': 'text/html' } })
+        : new FakeResponse('ok', { headers: { 'content-type': 'application/javascript' } }),
+      { 'ifc-lite-shell-v1': { '/index.html': new FakeResponse('<html>v1</html>') }, 'unrelated-cache': {} },
+    );
+    await upgrade.dispatchLifecycle('install');
+    assert.equal(upgrade.getCounts().skipWaitingCount, 0);
+    await upgrade.dispatchLifecycle('activate');
+    assert.equal(upgrade.store.has('ifc-lite-shell-v1'), false);
+    assert.equal(upgrade.store.has('ifc-lite-shell-v2'), true);
+    assert.equal(upgrade.store.has('unrelated-cache'), true);
+  });
+
+  it('?sw=0 only unregisters the viewer /sw.js registration and leaves sibling app workers intact', async () => {
+    const unregistered: string[] = [];
+    const prevWin = globalThis.window;
+    const prevNav = globalThis.navigator;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { location: { protocol: 'https:', origin: 'https://app.test', search: '?sw=0' } },
+    });
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {
+        serviceWorker: {
+          async getRegistrations() {
+            return [
+              { active: { scriptURL: 'https://app.test/sw.js' }, async unregister() { unregistered.push('viewer'); return true; } },
+              { active: { scriptURL: 'https://app.test/other-app/sw.js' }, async unregister() { unregistered.push('other'); return true; } },
+            ];
+          },
+        },
+      },
+    });
+    try {
+      registerOfflineServiceWorker();
+      await new Promise((r) => setTimeout(r, 10));
+      assert.deepEqual(unregistered, ['viewer']);
+    } finally {
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: prevWin });
+      Object.defineProperty(globalThis, 'navigator', { configurable: true, value: prevNav });
+    }
+  });
+
+  it('registers offlineServiceWorker with enforce: post so generateBundle runs after vite:build-html emits index.html', () => {
+    assert.equal(offlineServiceWorker().enforce, 'post');
+  });
+});

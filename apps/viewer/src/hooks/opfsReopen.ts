@@ -1,0 +1,371 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Pre-preflight OPFS instant re-open path for primary local IFC loads.
+ *
+ * Runs BEFORE `localAdmission.preflight()` and `acquireFileBuffer(file)`:
+ * - Cold open (empty manifest or unknown file size): returns `'miss'` in 0.01 ms.
+ * - Warm hit: starts pipelined OPFS worker `SyncAccessHandle` reads IMMEDIATELY
+ *   in parallel with the 4 KB `file.slice(0, 4096)` header check, skipping both
+ *   the 160 ms dense-geometry preflight read and any full-file read or WASM parse.
+ * - Verifies `headHash` (or 160 KB spread sample if mtime changed), adopts the
+ *   GPU snapshot (flat + compact pages + LOD1 + instanced shards) onto the
+ *   pre-warmed WebGPU renderer, restores zero-copy metadata + cached georef
+ *   facts + cached symbolic overlays (`IfcGrid`/`IfcAnnotation`), and schedules
+ *   lazy full SHA-256 confirmation off the critical path.
+ */
+
+import { computeSourceFingerprintFromBlob } from '@ifc-lite/cache';
+import { type GeometryResult } from '@ifc-lite/geometry';
+import { sceneSnapshotPolicyCompatible } from '@ifc-lite/renderer';
+import { detectFormat, type IfcDataStore, type IfcStoreData } from '@ifc-lite/parser';
+import { headIsZip } from './ingest/sourceBuffers.js';
+import { buildModelLoadedGeometryProps } from './modelLoadedGeometryProps.js';
+import { useViewerStore } from '../store/index.js';
+import { instancedShardModelEpoch, instancedShardSupplyToken } from '../store/instancedShardQueue.js';
+import {
+  clearDirectSnapshotOwner,
+  fitCameraToSnapshot,
+  registerDirectSnapshotOwner,
+  type SnapshotCameraFit,
+} from '../components/viewer/sceneSnapshotOwnership.js';
+import { clearSnapshotTypeIndex, installSnapshotTypeIndex } from '../components/viewer/snapshot-type-index.js';
+import { TypeHiddenIndex } from '../components/viewer/type-hidden-index.js';
+import { publishMetadataAtMark } from '../lib/geometry-restore-gate.js';
+import { seedSharedMeshedIds } from '../lib/object-count.js';
+import { recordFirstVisible } from '../lib/perf/loadTrace.js';
+import { runAfterModelSettled } from '../lib/perf/afterLoad.js';
+import { startLoadSourceIdentity } from '@/lib/model-placement/loaded-source-identity';
+import { captureModelLoaded, snapshotFromGeometry } from '../utils/loadTelemetry.js';
+import { reportRenderStats } from '../utils/renderStatsReport.js';
+import { isQuantizedEnabled } from '../utils/quantizedConfig.js';
+import { overlayRtcContextFor } from '../lib/overlay-parse/rtc-context.js';
+import { sourceFlatKey } from './symbolic-parse-cache-keys.js';
+import { seedSourceFlat } from './symbolic-source-flat-cache.js';
+import { ensureParseFor } from './symbolic-parse-cache.js';
+import { getGlobalRenderer } from './useBCF.js';
+import { buildGeometryCacheKey, buildOpfsOptionsKey } from './geometryCacheKey.js';
+import { compactGeometryExpected } from '../utils/compactGeometryLoad.js';
+import { resolveLoadTessellationTier } from '../store/constants.js';
+import { decideCacheHit } from './cacheTier.js';
+import { defineLazyOnDemandMaps, lazyOnDemandMapsBuilder } from './ifcCacheDecodeStore.js';
+import { attestAdoptedShards, uploadSnapshotShards, waitRendererReady } from './sceneSnapshotLoad.js';
+import { computeHeadHash, type OpfsManifestEntry } from '../services/opfs-cache/opfs-format.js';
+import {
+  deleteOpfsSnapshotEntry,
+  isDefiniteOpfsMissSync,
+  lookupOpfsSnapshot,
+  peekOpfsMtimeCandidate,
+  readOpfsSnapshotFiles,
+  touchOpfsEntry,
+  type OpfsStreamingRead,
+} from '../services/opfs-cache/opfs-store.js';
+import { decodeOpfsGpuSnapshot } from '../services/opfs-cache/opfs-gpu-codec.js';
+import { decodeOpfsSource } from '../services/opfs-cache/opfs-source-codec.js';
+import { decodeOpfsMeta } from '../services/opfs-cache/opfs-meta-codec.js';
+import { registerOpfsFastReopen, type OpfsFastReopenHookParams } from './opfsReopenBridge.js';
+
+const OPFS_MIN_BYTES = 4096;
+const OPFS_MAX_BYTES = 400 * 1024 * 1024;
+const FORMAT_HEAD_BYTES = 4096;
+const SNAPSHOT_KEY_SUFFIX = '~all-meshes';
+
+interface SnapshotHostData extends SnapshotCameraFit {
+  shards: { offset: number; size: number } | null;
+  typeIndex?: unknown;
+}
+
+function getSchemaVersion(ds: IfcDataStore): 'IFC2X3' | 'IFC4' | 'IFC4X3' | 'IFC5' {
+  if (ds.schemaVersion === 'IFC4' || ds.schemaVersion === 'IFC4X3' || ds.schemaVersion === 'IFC5') return ds.schemaVersion;
+  return 'IFC2X3';
+}
+
+function policyOfKey(snapshotKey: string): string {
+  return snapshotKey.endsWith(SNAPSHOT_KEY_SUFFIX) ? snapshotKey.slice(0, -SNAPSHOT_KEY_SUFFIX.length) : snapshotKey;
+}
+
+function policyNeedsQuantized(storedPolicy: string): boolean {
+  return storedPolicy.split('|')[2] === 'q';
+}
+
+/**
+ * Fast pre-preflight OPFS re-open handler registered into `opfsReopenBridge`.
+ * Returns `'served'` on instant hit, `'stale'` if superseded, or `'miss'` to
+ * fall back cleanly to normal preflight + cold load.
+ */
+export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promise<'served' | 'stale' | 'miss'> {
+  const {
+    file, target, modelId, fileSizeMB, options, totalStartTime, wasHidden, isResourceRetryLoad,
+    isStale, trace, beginLoad, setProgress, setGeometryResult, updateModel, finalizeModel, settleLoadUi,
+    revalidateServedCacheHit, watchLoadSupersession,
+  } = params;
+
+  if (target.kind !== 'primary' || options?.ifcxOverlays) return 'miss';
+  if (file.size < OPFS_MIN_BYTES || file.size > OPFS_MAX_BYTES) return 'miss';
+  if (isDefiniteOpfsMissSync(file)) return 'miss';
+
+  let adoption: object | null = null;
+  let committedDirect = false;
+  let beginLoadThrew = false;
+  let typeToken: object | null = null;
+  let matchedEntryKey: string | null = null;
+
+  const cleanupOnMiss = async (purge: boolean) => {
+    if (committedDirect) clearDirectSnapshotOwner({ modelId });
+    else {
+      if (typeToken) clearSnapshotTypeIndex(typeToken);
+      if (adoption) getGlobalRenderer()?.getScene().abandonSceneSnapshot(adoption);
+    }
+    if (purge && matchedEntryKey) await deleteOpfsSnapshotEntry(matchedEntryKey);
+  };
+
+  try {
+    const storeState = useViewerStore.getState();
+    const mergeLayersAtLoad = storeState.mergeLayers;
+    const skipSmallCutsAtLoad = storeState.geometryMode === 'fast';
+    const loadTessellationTier = options?.tierOverride ?? resolveLoadTessellationTier(fileSizeMB, storeState.geometryMode);
+    const compactKey = compactGeometryExpected(target.kind, file.size);
+    const optKey = (compact: boolean) => buildOpfsOptionsKey({
+      mergeLayers: mergeLayersAtLoad, skipSmallCuts: skipSmallCutsAtLoad, tessellationTier: loadTessellationTier, compact,
+    });
+
+    // Speculatively start OPFS worker SyncAccessHandle read in parallel with 4 KB header check!
+    const specEntry = peekOpfsMtimeCandidate(file, optKey(compactKey))
+      ?? (compactKey ? peekOpfsMtimeCandidate(file, optKey(false)) : null);
+    let specStream: OpfsStreamingRead | null = specEntry ? readOpfsSnapshotFiles(specEntry) : null;
+
+    const headBuf = await file.slice(0, FORMAT_HEAD_BYTES).arrayBuffer();
+    if (isStale()) return 'stale';
+    if (headIsZip(headBuf) || detectFormat(headBuf) !== 'ifc') return 'miss';
+
+    let entry: OpfsManifestEntry | null = null;
+    let matchTier: 'mtime-head' | 'sampled' = 'mtime-head';
+    const headHash = computeHeadHash(headBuf);
+    if (specEntry && specEntry.headHash === headHash) {
+      const fp = await computeSourceFingerprintFromBlob(file);
+      if (isStale()) return 'stale';
+      if (fp.hex === specEntry.sampledFingerprint) {
+        entry = specEntry;
+        touchOpfsEntry(specEntry.key);
+      }
+    }
+    if (!entry) {
+      specStream = null;
+      const hit = await trace.span('cache.lookup', async () => {
+        const lookup = (compact: boolean) => lookupOpfsSnapshot({
+          file, headBuf, optionsKey: optKey(compact),
+          buildKey: (hex) => buildGeometryCacheKey(file.size, hex, mergeLayersAtLoad, undefined, skipSmallCutsAtLoad, loadTessellationTier, compact),
+        });
+        return (await lookup(compactKey)) ?? (compactKey ? await lookup(false) : null);
+      });
+      if (isStale()) return 'stale';
+      if (!hit) return 'miss';
+      entry = hit.entry;
+      matchTier = hit.matchTier;
+    }
+    matchedEntryKey = entry.key;
+
+    const { serve, revalidateAgainst } = decideCacheHit({
+      sourceDecoupled: true,
+      storedMtime: Number.isFinite(entry.lastModified) ? entry.lastModified : undefined,
+      freshMtime: file.lastModified,
+      fullSourceHash: entry.fullSourceHash,
+    });
+    if (!serve) {
+      console.warn(`[OPFS Cache] stale entry (source changed) — purging "${file.name}"`);
+      await deleteOpfsSnapshotEntry(entry.key);
+      return 'miss';
+    }
+
+    // Read, decode, and policy-validate gpu.bin, meta.bin, and source.bin BEFORE calling
+    // beginLoad(true) so a miss or corrupt/incomplete snapshot never wipes the previously open primary model.
+    const stream = specStream ?? readOpfsSnapshotFiles(entry);
+    const georefModPromise = import('../lib/geo/georef-diagnosis.js').catch(() => { /* swallow-ok: georef pre-seed is optional on reopen */ return null; });
+    const [gpuBuf, metaBuf, sourceBuf, renderer] = await Promise.all([
+      trace.span('cache.snapshotRead', () => stream.gpu),
+      trace.span('cache.read', () => stream.meta),
+      stream.source,
+      waitRendererReady(isStale),
+    ]);
+    if (isStale()) return 'stale';
+    const device = renderer?.getGPUDevice();
+    const pipeline = renderer?.getPipeline();
+    if (!gpuBuf || !metaBuf || !sourceBuf || !renderer || !device || !pipeline) {
+      await cleanupOnMiss(!gpuBuf || !metaBuf || !sourceBuf);
+      return 'miss';
+    }
+
+    const scene = renderer.getScene();
+    const storedPolicy = policyOfKey(entry.sceneSnapshotKey);
+    if (policyNeedsQuantized(storedPolicy) && !sceneSnapshotPolicyCompatible(storedPolicy, scene.sceneSnapshotPolicy()) && isQuantizedEnabled()) {
+      await renderer.enableQuantizedBatches();
+    }
+    if (isStale()) return 'stale';
+    if (!sceneSnapshotPolicyCompatible(storedPolicy, scene.sceneSnapshotPolicy())) {
+      await cleanupOnMiss(false);
+      return 'miss';
+    }
+
+    // Worker already verified payload checksums off the main thread (`verifyPayload = false`).
+    const decodedGpu = trace.span('cache.gpuDecode', () => decodeOpfsGpuSnapshot(gpuBuf, false));
+    const host = decodedGpu?.snapshot.hostData as SnapshotHostData | undefined;
+    if (!decodedGpu || !host?.fitBounds || !host.sceneBounds || !host.typeIndex || !TypeHiddenIndex.fromMetadata(host.typeIndex)) {
+      console.warn(`[OPFS Cache] corrupt gpu.bin for "${file.name}"; purging and falling back to parse`);
+      await cleanupOnMiss(true);
+      return 'miss';
+    }
+    const maxBuffer = device.limits?.maxBufferSize ?? 256 * 1024 * 1024;
+    const exceedsMaxBuffer = decodedGpu.snapshot.batches.some((b) => b.vertexData.byteLength > maxBuffer || b.indices.byteLength > maxBuffer || (b.lod1Indices && b.lod1Indices.byteLength > maxBuffer))
+      || (decodedGpu.snapshot.compactPages?.some((p) => p.vertexData.byteLength > maxBuffer || p.indices.byteLength > maxBuffer || (p.lod1Indices && p.lod1Indices.byteLength > maxBuffer) || (p.lod1VertexData && p.lod1VertexData.byteLength > maxBuffer)) ?? false);
+    if (!sceneSnapshotPolicyCompatible(decodedGpu.snapshot.policy, scene.sceneSnapshotPolicy()) || exceedsMaxBuffer) {
+      await cleanupOnMiss(false);
+      return 'miss';
+    }
+
+    const source = trace.span('cache.sourceDecode', () => decodeOpfsSource(sourceBuf, false));
+    if (!source) {
+      console.warn(`[OPFS Cache] corrupt source.bin for "${file.name}"; purging and falling back`);
+      await cleanupOnMiss(true);
+      return 'miss';
+    }
+
+    const decodedMeta = trace.span('cache.decode', () => decodeOpfsMeta(metaBuf, source, (storeData: IfcStoreData) => {
+      defineLazyOnDemandMaps(storeData, lazyOnDemandMapsBuilder(storeData.entities, storeData.relationships, storeData.entityIndex, trace));
+    }, false));
+    if (!decodedMeta) {
+      console.warn(`[OPFS Cache] corrupt meta.bin for "${file.name}"; purging and falling back`);
+      await cleanupOnMiss(true);
+      return 'miss';
+    }
+
+    // Validate & install snapshot type index BEFORE `beginLoad(true)` so an unusable
+    // type index or unmounted viewport returns `'miss'` without wiping the open primary model.
+    typeToken = {};
+    const typeOk = await installSnapshotTypeIndex(typeToken, host.typeIndex);
+    if (!typeOk || isStale()) {
+      await cleanupOnMiss(false);
+      return isStale() ? 'stale' : 'miss';
+    }
+
+    // All three snapshot files verified & decoded and type index acknowledged — safe to start the load session (`skipPickStart = true`).
+    try { beginLoad(true); } catch (err) { beginLoadThrew = true; throw err; }
+    if (isStale()) { await cleanupOnMiss(false); return 'stale'; }
+    const supply = instancedShardSupplyToken(modelId);
+    const supplyMoved = () => instancedShardModelEpoch(modelId) !== supply.epoch;
+
+    setProgress({ phase: 'Loading from cache', percent: 15 });
+    updateModel(modelId, { sourceFingerprint: `${file.name}:${entry.sampledFingerprint}` });
+
+    setGeometryResult(null);
+    adoption = trace.span(
+      'scene.snapshotAdopt',
+      () => scene.adoptSceneSnapshot(decodedGpu.snapshot, device, pipeline),
+      { batches: decodedGpu.snapshot.batches.length, compactPages: decodedGpu.snapshot.compactPages?.length ?? 0 },
+    );
+    if (!adoption) {
+      await cleanupOnMiss(false);
+      return 'miss';
+    }
+    scene.commitDirectSnapshot?.(adoption, 0);
+    committedDirect = true;
+    registerDirectSnapshotOwner({ modelId, adoption, fit: host, typeToken });
+    trace.milestone('scene.snapshotAdopted');
+
+    const shardsUploaded = uploadSnapshotShards(scene, device, modelId, decodedGpu.instancedShards);
+    const camera = renderer.getCamera();
+    camera.reset();
+    fitCameraToSnapshot(renderer, host);
+    renderer.clearCaches();
+    renderer.requestRender();
+    const firstVisible = recordFirstVisible(trace, trace.milestone('geometry.firstAppend'));
+
+    const { dataStore, geometry, meshedExpressIds, hasGeorefFacts, georefFacts, symbolicFlat } = decodedMeta;
+    const geometryResult: GeometryResult = {
+      meshes: [],
+      totalVertices: geometry.totalVertices,
+      totalTriangles: geometry.totalTriangles,
+      coordinateInfo: geometry.coordinateInfo,
+    };
+    if (meshedExpressIds && meshedExpressIds.length > 0) {
+      seedSharedMeshedIds(geometryResult, new Set(meshedExpressIds));
+    }
+    if (hasGeorefFacts) {
+      const georefMod = await georefModPromise;
+      if (isStale() || supplyMoved()) { await cleanupOnMiss(false); return 'stale'; }
+      georefMod?.seedCachedGeorefFacts(dataStore, georefFacts ?? null);
+    }
+
+    setGeometryResult(geometryResult);
+    attestAdoptedShards(modelId, { shards: decodedGpu.instancedShards, shardsUploaded }, supply);
+    publishMetadataAtMark(modelId, dataStore, firstVisible, trace, isStale);
+
+    await trace.span('load.finalize', () => finalizeModel(
+      dataStore,
+      geometryResult,
+      getSchemaVersion(dataStore),
+      {
+        loadState: 'complete',
+        cacheState: 'hit',
+        loadPath: 'cache',
+        tessellationTier: loadTessellationTier,
+        skipSmallCuts: skipSmallCutsAtLoad,
+      },
+      decodedGpu.instancedShards,
+    ));
+
+    if (isStale() || supplyMoved()) { await cleanupOnMiss(false); return 'stale'; }
+
+    // Prime cached symbolic overlay (IfcGrid / IfcAnnotation) so Frame 1 renders grids immediately (0% pixel diff).
+    if (symbolicFlat) {
+      const rtc = overlayRtcContextFor(dataStore);
+      if (rtc.mode !== 'pending') {
+        const flatKey = sourceFlatKey(dataStore, rtc);
+        if (flatKey) seedSourceFlat(flatKey, symbolicFlat);
+        void Promise.allSettled(ensureParseFor([dataStore]));
+      }
+    }
+
+    trace.milestone('cache.storeReady');
+    const totalMs = trace.finish({ journey: 'J2', loadPath: 'cache', cacheTier: 'opfs' });
+    trace.span('load.settleUi', () => settleLoadUi({ phase: 'Complete', percent: 100 }));
+    console.log(`[OPFS Cache] INSTANT REOPEN "${file.name}" (${matchTier}): ${totalMs.toFixed(1)}ms`);
+
+    captureModelLoaded({
+      format: 'ifc', file_size_mb: Math.round(fileSizeMB * 100) / 100, load_target: target.kind, load_path: 'cache',
+      total_elapsed_ms: Math.round(performance.now() - totalStartTime), was_hidden: wasHidden(),
+      ...buildModelLoadedGeometryProps({ diagnostics: undefined, tessellationTier: loadTessellationTier, skipSmallCuts: skipSmallCutsAtLoad, isResourceRetry: isResourceRetryLoad }),
+    }, snapshotFromGeometry(fileSizeMB, geometryResult), trace);
+    void reportRenderStats({ fileName: file.name, fileSizeMB, isStale: () => isStale() });
+
+    const keyToRevalidate = entry.key;
+    const supersession = revalidateAgainst ? watchLoadSupersession('any') : null;
+    runAfterModelSettled(
+      { job: 'opfs-revalidate', modelId, store: dataStore },
+      () => {
+        if (isStale()) { supersession?.stop(); return; }
+        const identity = startLoadSourceIdentity(modelId, file, isStale);
+        if (!revalidateAgainst || !supersession) return;
+        void revalidateServedCacheHit({
+          file, target, modelId, identity, cacheKey: keyToRevalidate, expectedHash: revalidateAgainst,
+          supersession,
+          deleteEntry: (dk: string) => deleteOpfsSnapshotEntry(dk),
+        });
+      },
+      () => supersession?.stop(),
+    );
+    return 'served';
+  } catch (err) {
+    if (beginLoadThrew) {
+      await cleanupOnMiss(false); // do not purge a valid OPFS entry on a beforePrimaryReset guard refusal
+      throw err;
+    }
+    console.warn(`[OPFS Cache] Instant reopen failed for "${file.name}"; falling back to cold parse:`, err);
+    await cleanupOnMiss(true);
+    return 'miss';
+  }
+}
+
+// Self-register on module evaluation so subsequent loads reach this handler synchronously.
+registerOpfsFastReopen(tryOpfsFastReopen);

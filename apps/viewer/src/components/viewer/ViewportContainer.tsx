@@ -599,14 +599,63 @@ function ViewportContainerLive() {
   }), [storeModels, geometryResult, sceneGeometry, geometryVersion, mergedPointClouds,
     computedIsolatedIds, hiddenEntities, typeHidden, structuralViewMode, mutationVersion]);
 
-  // Empty state when no file is loaded at all (show starting UI)
-  // But NOT when models are loaded but just hidden - in that case show empty 3D canvas
-  if (!hasLoadedModels && !loading) {
-    return (
-      <div
-        className="relative h-full w-full bg-zinc-50 dark:bg-[#111219] text-zinc-900 dark:text-zinc-50 overflow-hidden"
-        data-viewport
-      >
+  const showEmptyState = !hasLoadedModels && !loading;
+  // Pre-warm WebGPU device, quantized pipelines, and LanePickPass behind the welcome
+  // overlay on confirmed WebGPU browsers so reopening a model never stalls on init.
+  const prewarmViewport = typeof GPUDevice === 'function' && webgpu.supported;
+
+  return (
+    <div
+      className={showEmptyState
+        ? 'relative h-full w-full bg-zinc-50 dark:bg-[#111219] text-zinc-900 dark:text-zinc-50 overflow-hidden'
+        : 'relative h-full w-full bg-zinc-50 overflow-hidden'}
+      data-viewport
+    >
+      {/* Cesium 3D world context overlay — rendered behind the WebGPU canvas (web only) */}
+      {!showEmptyState && cesiumEnabled && georef && (
+        <CesiumOverlay
+          mapConversion={georef.mapConversion}
+          cameraMapConversion={georef.baseMapConversion}
+          projectedCRS={georef.projectedCRS}
+          coordinateInfo={georef.coordinateInfo}
+          geometryResult={cesiumGeometryResult}
+          computedIsolatedIds={computedIsolatedIds}
+          lengthUnitScale={georef.lengthUnitScale}
+          storeyElevations={georef.storeyElevations}
+        />
+      )}
+      {!showEmptyState && georef?.mapConversion && georef.baseMapConversion && (
+        <CesiumPlacementGizmo
+          modelId={georef.sourceModelId}
+          mapConversion={georef.mapConversion}
+          baseMapConversion={georef.baseMapConversion}
+          projectedCRS={georef.projectedCRS}
+          coordinateInfo={georef.coordinateInfo}
+          lengthUnitScale={georef.lengthUnitScale}
+          storeyElevations={georef.storeyElevations}
+        />
+      )}
+      {(!showEmptyState || prewarmViewport) && (
+        <div className={showEmptyState ? 'absolute inset-0 invisible pointer-events-none' : 'h-full w-full'}>
+          <Viewport
+            geometry={sceneGeometry}
+            typeHidden={typeHidden}
+            geometryVersion={geometryVersion}
+            geometryReplacementVersion={geometryReplacementVersion}
+            geometryContentVersion={geometryContentVersion}
+            pointClouds={mergedPointClouds}
+            coordinateInfo={mergedGeometryResult?.coordinateInfo}
+            sectionCoordinateInfo={placedCoordinateInfo}
+            computedIsolatedIds={computedIsolatedIds}
+            modelIdToIndex={modelIdToIndex}
+            cesiumActive={cesiumEnabled && georef !== null}
+            releaseGeometryAfterStream={false}
+            onGeometryReleased={releaseGeometryMemory}
+          />
+        </div>
+      )}
+      {showEmptyState ? (
+        <>
 
         {isFeatureEnabled('files.local') && <input
           ref={fileInputRef}
@@ -716,16 +765,9 @@ function ViewportContainerLive() {
 
           </div>
         </div>
-        <Toaster variant="absolute" />
-      </div>
-    );
-  }
-
-  return (
-    <div
-      className="relative h-full w-full bg-zinc-50 overflow-hidden"
-      data-viewport
-    >
+        </>
+      ) : (
+        <>
       {scanRunActive && <Suspense fallback={null}><ScanDetectionOverlay /></Suspense>}
       {/* Drop overlay for a loaded file - "Add Model"; `status-ok` (tokens, #5504) sets it apart from the plain overlay above. */}
       {isDragging && createPortal(
@@ -743,45 +785,6 @@ function ViewportContainerLive() {
         document.body,
       )}
 
-      {/* Cesium 3D world context overlay — rendered behind the WebGPU canvas (web only) */}
-      {cesiumEnabled && georef && (
-        <CesiumOverlay
-          mapConversion={georef.mapConversion}
-          cameraMapConversion={georef.baseMapConversion}
-          projectedCRS={georef.projectedCRS}
-          coordinateInfo={georef.coordinateInfo}
-          geometryResult={cesiumGeometryResult}
-          computedIsolatedIds={computedIsolatedIds}
-          lengthUnitScale={georef.lengthUnitScale}
-          storeyElevations={georef.storeyElevations}
-        />
-      )}
-      {georef?.mapConversion && georef.baseMapConversion && (
-        <CesiumPlacementGizmo
-          modelId={georef.sourceModelId}
-          mapConversion={georef.mapConversion}
-          baseMapConversion={georef.baseMapConversion}
-          projectedCRS={georef.projectedCRS}
-          coordinateInfo={georef.coordinateInfo}
-          lengthUnitScale={georef.lengthUnitScale}
-          storeyElevations={georef.storeyElevations}
-        />
-      )}
-      <Viewport
-        geometry={sceneGeometry}
-        typeHidden={typeHidden}
-        geometryVersion={geometryVersion}
-        geometryReplacementVersion={geometryReplacementVersion}
-        geometryContentVersion={geometryContentVersion}
-        pointClouds={mergedPointClouds}
-        coordinateInfo={mergedGeometryResult?.coordinateInfo}
-        sectionCoordinateInfo={placedCoordinateInfo}
-        computedIsolatedIds={computedIsolatedIds}
-        modelIdToIndex={modelIdToIndex}
-        cesiumActive={cesiumEnabled && georef !== null}
-        releaseGeometryAfterStream={false}
-        onGeometryReleased={releaseGeometryMemory}
-      />
       {/* ONE scene-overlay kernel per viewport (#5486, #5511, #5512, was
           two roots until `ToolOverlays` (#5502) consolidated here). */}
       <SceneOverlayRoot>
@@ -812,6 +815,8 @@ function ViewportContainerLive() {
       <EmptyVisibilityNotice visible={visibleResultEmpty} />
       <ZoneAssignmentSyncMount />
       <DrawingRuntimeHost mergedGeometry={mergedGeometryResult} computedIsolatedIds={computedIsolatedIds} />
+        </>
+      )}
       <Toaster variant="absolute" />
     </div>
   );

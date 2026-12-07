@@ -251,6 +251,57 @@ describe('unpackShardResultMessage and runWithMaterializedSab', () => {
     expect(onIndexReady).not.toHaveBeenCalled();
     expect(postMessage).not.toHaveBeenCalled();
   });
+
+  it('launchSparsePrepass preserves duplicate stitched rows in onEntityIndex while giving SparsePool the sorted deduplicated index', async () => {
+    const sharedBuffer = new SharedArrayBuffer(128);
+    const sharedIndexes: Array<{ ids: number[]; starts: number[] }> = [];
+    const sparse = new SparsePool(sharedBuffer, {
+      broadcast: () => {},
+      shareIndex: (idsSab, startsSab) => {
+        sharedIndexes.push({ ids: Array.from(new Uint32Array(idsSab)), starts: Array.from(new Uint32Array(startsSab)) });
+      },
+      onReady: () => {},
+    }, 64 * 1024 * 1024, 16);
+
+    const onEntityIndex = vi.fn();
+    const postMessage = vi.fn();
+    await launchSparsePrepass({
+      stitched: {
+        ids: Uint32Array.of(5, 2, 5),
+        starts: Uint32Array.of(0, 20, 40),
+        lengths: Uint32Array.of(10, 12, 14),
+        classes: Uint8Array.of(0, 2, 0),
+        typeIndices: Uint16Array.of(0, 1, 2),
+        typeStrings: ['IFCWALL', 'IFCPROJECT', 'IFCSLAB'],
+        oversizedIdCount: 0,
+        malformedRecordCount: 0,
+      },
+      filePieces: null,
+      fileSize: 128,
+      sharedBuffer,
+      sparse,
+      options: { onEntityIndex },
+      prepassWorker: { postMessage } as unknown as Worker,
+      onIndexReady: () => {},
+    });
+
+    expect(onEntityIndex).toHaveBeenCalledTimes(1);
+    const [deliveredIds, deliveredStarts, deliveredLengths, , , deliveredTypeIndices] = onEntityIndex.mock.calls[0];
+    expect(Array.from(deliveredIds as Uint32Array)).toEqual([5, 2, 5]);
+    expect(Array.from(deliveredStarts as Uint32Array)).toEqual([0, 20, 40]);
+    expect(Array.from(deliveredLengths as Uint32Array)).toEqual([10, 12, 14]);
+    expect(Array.from(deliveredTypeIndices as Uint16Array)).toEqual([0, 1, 2]);
+
+    // Pre-pass worker still gets both sorted (deduped) and full file-order columns, and SparsePool gets sorted deduped.
+    const posted = postMessage.mock.calls[0][0] as { sortedIds: Uint32Array; sortedStarts: Uint32Array; totalRecords: number };
+    expect(Array.from(posted.sortedIds)).toEqual([2, 5]);
+    expect(Array.from(posted.sortedStarts)).toEqual([20, 40]);
+    expect(posted.totalRecords).toBe(3);
+
+    // When Stage 1 refuses due to duplicates, SparsePool falls back sharing the sorted deduped SAB index.
+    sparse.offerFacts({ unsupported: 'duplicate expressIds', preamble: new Uint8Array(0), inverseTargets: new Uint32Array(0), inverseReferrers: new Uint32Array(0) });
+    expect(sharedIndexes).toEqual([{ ids: [2, 5], starts: [20, 40] }]);
+  });
 });
 
 describe('processParallel file-backed OOC fallback ordering and hung-job range reads', () => {

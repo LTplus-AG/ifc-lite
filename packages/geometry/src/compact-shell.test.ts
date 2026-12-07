@@ -233,6 +233,38 @@ describe('compact shells', () => {
     expect(meshes[0].compact).toMatchObject({ payload, row: 0 });
   });
 
+  it('restores empty typed arrays and clears compact when wire meshes omit arrays and payloads are missing', async () => {
+    await loadCompactGeometry();
+    const makeWireOnly = (batch: number): MeshData => ({
+      expressId: 42,
+      color: [0.5, 0.5, 0.5, 1] as [number, number, number, number],
+      compact: { batch, row: 0 },
+    }) as unknown as MeshData;
+
+    // Missing batch index against a non-empty payloads array.
+    const { payload } = workerBatch([testCompactBox(3, [0, 0, 0], 2)]);
+    const missingBatch = makeWireOnly(99);
+    adoptCompactMeshes([missingBatch], [payload]);
+    expect(missingBatch.compact).toBeUndefined();
+    expect(missingBatch.positions).toBeInstanceOf(Float32Array);
+    expect(missingBatch.normals).toBeInstanceOf(Float32Array);
+    expect(missingBatch.indices).toBeInstanceOf(Uint32Array);
+    expect([missingBatch.positions.length, missingBatch.normals.length, missingBatch.indices.length]).toEqual([0, 0, 0]);
+
+    // Empty / undefined payloads through both compact-shell and the eager compact-mesh facade.
+    for (const emptyPayloads of [undefined, []] as const) {
+      const a = makeWireOnly(0);
+      adoptCompactMeshes([a], emptyPayloads);
+      expect(a.compact).toBeUndefined();
+      expect([a.positions.length, a.normals.length, a.indices.length]).toEqual([0, 0, 0]);
+
+      const b = makeWireOnly(0);
+      compactMesh.adoptCompactMeshes([b], emptyPayloads);
+      expect(b.compact).toBeUndefined();
+      expect([b.positions.length, b.normals.length, b.indices.length]).toEqual([0, 0, 0]);
+    }
+  });
+
   it('spread into a plain f32 mesh without the row', () => {
     const [mesh] = adopted([testCompactBox(3, [0, 0, 0], 2)]);
     const copy = { ...mesh, color: [1, 0, 0, 1] as [number, number, number, number] };

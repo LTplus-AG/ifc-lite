@@ -181,20 +181,27 @@ function installShell(mesh: MeshData, ref: CompactRef): void {
   if (mesh.appearanceSource !== undefined) delete mesh.appearanceSource;
 }
 
+function ensureEmptyGeometryArrays(mesh: MeshData): void {
+  if (mesh.positions === undefined) mesh.positions = new Float32Array(0);
+  if (mesh.normals === undefined) mesh.normals = new Float32Array(0);
+  if (mesh.indices === undefined) mesh.indices = new Uint32Array(0);
+}
+
 /**
  * Main side: turn each mesh a worker tagged with a wire ref into a compact
  * shell over its payload (in place). Meshes without a tag are left alone.
  */
 export function adoptCompactMeshes(meshes: readonly MeshData[], payloads: readonly CompactPayload[] | undefined): void {
-  if (!payloads || payloads.length === 0) return;
+  const hasPayloads = Boolean(payloads && payloads.length > 0);
   for (const mesh of meshes) {
     const wire = (mesh as { compact?: unknown }).compact as CompactWireRef | undefined;
     if (!wire || typeof wire.batch !== 'number') continue;
-    const payload = payloads[wire.batch];
+    const payload = hasPayloads ? payloads![wire.batch] : undefined;
     if (payload) {
       installShell(mesh, { payload, row: wire.row });
     } else {
       delete mesh.compact;
+      ensureEmptyGeometryArrays(mesh);
     }
   }
 }

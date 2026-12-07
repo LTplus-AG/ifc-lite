@@ -43,6 +43,7 @@ export const createValidationDraftSlice: StateCreator<ValidationDraftSlice & IDS
   const loaded = loadDefinitionLibrary();
   const first = activeDefinition(loaded.library, 'rules');
   const needsInitialHydration = !isDefinitionLibraryRuntimeLoaded() && hasStoredDefinitionLibrary();
+  const touchedActive: Record<DefinitionKind, boolean> = { rules: false, ids: false };
   let deferredPersistScheduled = false;
 
   if (needsInitialHydration) {
@@ -50,7 +51,7 @@ export const createValidationDraftSlice: StateCreator<ValidationDraftSlice & IDS
       () => {
         const s = get();
         const hydrated = loadDefinitionLibrary();
-        if (s.validationDefinitionRevision === 0 && s.validationDefinitions.entries.length === 0) {
+        if (s.validationDefinitionRevision === 0 && s.validationDefinitions.entries.length === 0 && !touchedActive.rules && !touchedActive.ids) {
           const rules = activeDefinition(hydrated.library, 'rules');
           set({
             validationDefinitions: hydrated.library,
@@ -69,8 +70,8 @@ export const createValidationDraftSlice: StateCreator<ValidationDraftSlice & IDS
             ...s.validationDefinitions.entries,
           ],
           active: {
-            rules: s.validationDefinitions.active.rules ?? hydrated.library.active.rules,
-            ids: s.validationDefinitions.active.ids ?? hydrated.library.active.ids,
+            rules: touchedActive.rules ? s.validationDefinitions.active.rules : hydrated.library.active.rules,
+            ids: touchedActive.ids ? s.validationDefinitions.active.ids : hydrated.library.active.ids,
           },
         };
         const mergedRules = activeDefinition(merged, 'rules');
@@ -78,7 +79,9 @@ export const createValidationDraftSlice: StateCreator<ValidationDraftSlice & IDS
           validationDefinitions: merged,
           validationDefinitionsWritable: hydrated.writable,
           validationDefinitionsHydrating: false,
-          validationRuleSetDraft: s.validationRuleSetDraft ?? (mergedRules?.kind === 'rules' ? mergedRules.file : null),
+          validationRuleSetDraft: touchedActive.rules
+            ? s.validationRuleSetDraft
+            : (mergedRules?.kind === 'rules' ? mergedRules.file : null),
           validationDefinitionsError: hydrated.writable
             ? saveDefinitionLibrary(merged, true)
             : (hydrated.error ?? 'Saved checks could not be read or backed up. Existing storage has been preserved.'),
@@ -169,14 +172,20 @@ export const createValidationDraftSlice: StateCreator<ValidationDraftSlice & IDS
     const next = { ...library, entries: existing ? library.entries.map(candidate => candidate.id === existing.id ? entry : candidate) : [...library.entries, entry],
       active: activate ? { ...library.active, [entry.kind]: entry.id } : library.active };
     if (!commit(next)) return false;
-    if (activate) project(entry.kind);
+    if (activate) {
+      touchedActive[entry.kind] = true;
+      project(entry.kind);
+    }
     return true;
   },
   selectValidationDefinition: (id) => {
     const library = get().validationDefinitions;
     const entry = library.entries.find(candidate => candidate.id === id);
     if (!entry) return;
-    if (commit({ ...library, active: { ...library.active, [entry.kind]: id } })) project(entry.kind);
+    if (commit({ ...library, active: { ...library.active, [entry.kind]: id } })) {
+      touchedActive[entry.kind] = true;
+      project(entry.kind);
+    }
   },
   removeValidationDefinition: (id) => {
     const library = get().validationDefinitions;
@@ -185,11 +194,17 @@ export const createValidationDraftSlice: StateCreator<ValidationDraftSlice & IDS
     const entries = library.entries.filter(candidate => candidate.id !== id);
     const replacing = library.active[entry.kind] === id;
     const active = replacing ? { ...library.active, [entry.kind]: entries.find(candidate => candidate.kind === entry.kind)?.id ?? null } : library.active;
-    if (commit({ ...library, entries, active }) && replacing) project(entry.kind);
+    if (commit({ ...library, entries, active }) && replacing) {
+      touchedActive[entry.kind] = true;
+      project(entry.kind);
+    }
   },
   deactivateValidationDefinition: (kind) => {
     const library = get().validationDefinitions;
-    if (commit({ ...library, active: { ...library.active, [kind]: null } })) project(kind);
+    if (commit({ ...library, active: { ...library.active, [kind]: null } })) {
+      touchedActive[kind] = true;
+      project(kind);
+    }
   },
   validationRuleSetDraft: first?.kind === 'rules' ? first.file : null,
   validationRuleSetEditing: false,
@@ -205,10 +220,13 @@ export const createValidationDraftSlice: StateCreator<ValidationDraftSlice & IDS
     const library = get().validationDefinitions;
     // Closing the editor deactivates its draft, not an IDS report that may
     // be displayed in the same panel. The saved definitions remain reusable.
-    if (commit({ ...library, active: { ...library.active, rules: null } })) set({
-      validationRuleSetDraft: null, validationRuleSetEditing: false,
-      validationDefinitionRevision: get().validationDefinitionRevision + 1,
-    });
+    if (commit({ ...library, active: { ...library.active, rules: null } })) {
+      touchedActive.rules = true;
+      set({
+        validationRuleSetDraft: null, validationRuleSetEditing: false,
+        validationDefinitionRevision: get().validationDefinitionRevision + 1,
+      });
+    }
   },
 }; };
 

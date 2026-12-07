@@ -187,6 +187,15 @@ pub fn header_bounds(text: &[u8]) -> HeaderBounds {
             let header_end = if opened { header_end.or(Some(start)) } else { header_end };
             return without_marker(text, header_end, last, if closed { start } else { 0 });
         }
+        // A file that does not open with `ISO-10303-21;` or `HEADER;` has no
+        // header to walk, so text that is not STEP is not read to its end for
+        // every scanner made over it. A malformed first line
+        // (`ISO_10303_21;`) still has its marker found in the bounded
+        // readers' window, as before the walk.
+        let opens = keyword.eq_ignore_ascii_case(b"ISO-10303-21") || keyword.eq_ignore_ascii_case(b"HEADER");
+        if !opened && !opens && !keyword.eq_ignore_ascii_case(b"DATA") {
+            return without_marker(text, header_end, start..text.len().min(super::MAX_HEADER_BYTES).max(start), 0);
+        }
         // `DATA` or `ENDSEC` missing its `;` right before a record: the
         // record starts the body, it is not part of the marker's statement.
         if let Some(record) = skip_step_trivia(limit, keyword_end).filter(|&n| limit.get(n) == Some(&b'#')) {
@@ -219,12 +228,6 @@ pub fn header_bounds(text: &[u8]) -> HeaderBounds {
             opened = true;
         }
         last = start..end + 1;
-        // A file that does not open with `ISO-10303-21;` or `HEADER;` has no
-        // header to walk: the scan starts at the top, and text that is not
-        // STEP is not read to its end for every scanner made over it.
-        if !opened {
-            return without_marker(text, header_end, last, 0);
-        }
         // After the header closes, a missing `;` can join the first record to
         // this statement (`ENDSEC` and `DATA` both without one): the scan
         // starts at that record.

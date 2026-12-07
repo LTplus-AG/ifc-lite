@@ -112,7 +112,8 @@ The crate also exports `attribute_slot`, `columnar_index`, `compatibility`,
 comments and quoted decoys and stops at the header section boundary, returning
 `None` when no declaration is found in that window
 (`parser::header::MAX_HEADER_BYTES`). The header's end is found by
-`parser::header::header_bounds`, the statement walk the entity scanner also uses. Keywords are found by
+`parser::header::header_bounds`, the statement walk the entity scanner also uses;
+`parser::header::header_end` adds a keyword search for where that walk gives up. Keywords are found by
 `parser::header::find_keyword_then`, a literal's text is
 `step_encoding::decode_step_literal`, and `parser::split_top_level_args` splits
 top-level arguments, all ignoring comments and quoted decoys.

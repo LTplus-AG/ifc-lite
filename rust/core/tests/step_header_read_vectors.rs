@@ -199,3 +199,13 @@ fn long_comments_between_header_statements_do_not_end_the_walk() {
     );
     assert_eq!(ids(&file), vec![1]);
 }
+
+/// A malformed first line is not a header to walk, but its marker is still
+/// found in the bounded readers' window (#12846 follow-up).
+#[test]
+fn a_malformed_first_line_still_finds_the_marker() {
+    for first in ["ISO_10303_21;", "ISO 10303-21;", "STEP;"] {
+        let file = format!("{first}\nHEADER;\n{DECOY}ENDSEC;\nDATA;\n{BODY}");
+        assert_eq!(ids(&file), vec![1], "first line {first:?}");
+    }
+}

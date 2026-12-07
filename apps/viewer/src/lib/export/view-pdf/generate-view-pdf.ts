@@ -286,6 +286,8 @@ export async function generateViewPdf(
   // is the one thing dashes exist to rule out.
   const strokeCount = writeDrawing(doc, drawing.lines, transform, {
     includeHiddenLines: renderMode === 'shaded' ? false : (input.includeHiddenLines ?? true),
+    // 'lines' is the monochrome sheet; 'shaded' uses the shared pen colour.
+    monochrome: renderMode === 'lines',
   });
 
   // Last, so the bar cannot inherit the dash pattern or weight of whatever
@@ -315,11 +317,12 @@ export async function generateViewPdf(
 // WRITING
 // ═══════════════════════════════════════════════════════════════════════════
 
-function writeDrawing(
+/** Strokes `lines` onto `doc`. Exported for its colour test; callers go through `generateViewPdf`. */
+export function writeDrawing(
   doc: ViewPdfDocument,
   lines: readonly DrawingLine[],
   transform: PdfScaleTransform,
-  options: { includeHiddenLines: boolean },
+  options: { includeHiddenLines: boolean; monochrome: boolean },
 ): number {
   doc.setDrawColor(0, 0, 0);
   doc.setLineCap('round');
@@ -338,9 +341,10 @@ function writeDrawing(
 
     // Shared with the section PDF so the two writers cannot drift into two
     // different line hierarchies for the same model.
-    const { lineWidthMm, dash } = pdfLineStyleFor(line.category, line.visibility, line.ifcType);
+    const { lineWidthMm, dash, rgb } = pdfLineStyleFor(line.category, line.visibility, line.ifcType);
     const p0: Point2D = worldPointToPdfMm(start, transform);
     const p1: Point2D = worldPointToPdfMm(end, transform);
+    if (!options.monochrome) doc.setDrawColor(...rgb);
     doc.setLineWidth(lineWidthMm);
     doc.setLineDashPattern(dash, 0);
     doc.line(p0.x, p0.y, p1.x, p1.y);

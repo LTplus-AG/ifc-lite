@@ -821,7 +821,6 @@ export function createDrawingExport({
         doc.setLineCap('round');
 
         drawCutPolygonsPdf(doc, cutPolygons);
-        doc.setDrawColor(0, 0, 0);
 
         // Entities whose cut polygons are all `fillable` (see its doc). Loop
         // reconstruction (`PolygonBuilder.buildLoops`) can fail for short,
@@ -856,11 +855,13 @@ export function createDrawingExport({
 
           // Shared with the to-scale 3D-view PDF (#2042) so the two writers
           // cannot drift into two different line hierarchies.
-          const { lineWidthMm, dash } = pdfLineStyleFor(line.category, line.visibility, line.ifcType);
+          const { lineWidthMm, dash, rgb } = pdfLineStyleFor(line.category, line.visibility, line.ifcType);
+          doc.setDrawColor(...rgb);
           doc.setLineWidth(lineWidthMm);
           doc.setLineDashPattern(dash, 0);
           doc.line(p0.x, p0.y, p1.x, p1.y);
         }
+        doc.setDrawColor(0, 0, 0);
         doc.setLineDashPattern([], 0);
         drawElementTagsPdf(doc, tagSnapshot, mapPoint);
         drawDimensionsPdf(doc, dimensionSnapshot, mapPoint);

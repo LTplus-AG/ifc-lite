@@ -12,15 +12,16 @@
  * changes a weight — printing the same model at two different line hierarchies
  * from one app, with nothing failing. Both writers now read this table.
  *
- * The pen itself (per-category and per-IFC-type width, hidden dash) now lives
- * in `resolveDrawingPen` in drawing-2d, shared with the SVG and canvas writers
- * (#12697); this only adapts it to jsPDF's shape.
+ * The pen itself (per-category and per-IFC-type width, hidden dash, colour)
+ * now lives in `resolveDrawingPen` in drawing-2d, shared with the SVG and
+ * canvas writers (#12697); this only adapts it to jsPDF's shape.
  *
  * mm on paper, not world units — line weights are a drafting convention and do
  * NOT scale with the drawing's 1:N factor.
  */
 
 import { resolveDrawingPen, type LineCategory, type VisibilityState } from '@ifc-lite/drawing-2d';
+import { rgbChannels } from '@/lib/color-contrast';
 
 /** Stroke style for one line, in PDF page units (mm). */
 export interface PdfLineStyle {
@@ -28,10 +29,12 @@ export interface PdfLineStyle {
   lineWidthMm: number;
   /** jsPDF dash pattern in mm. Empty means a solid stroke. */
   dash: number[];
+  /** Stroke colour as 0-255 RGB, for `setDrawColor(r, g, b)`. */
+  rgb: [number, number, number];
 }
 
 /**
- * Weight and dash for a drawing line.
+ * Weight, dash and colour for a drawing line.
  *
  * `visibility: 'hidden'` (the hidden-line pass found the segment occluded)
  * dashes the line and thins it to 70% — applied on top of the category weight,
@@ -46,6 +49,8 @@ export function pdfLineStyleFor(
   visibility: VisibilityState,
   ifcType?: string,
 ): PdfLineStyle {
-  const { widthMm, dashMm } = resolveDrawingPen(category, visibility, ifcType);
-  return { lineWidthMm: widthMm, dash: dashMm };
+  const { widthMm, dashMm, color } = resolveDrawingPen(category, visibility, ifcType);
+  // Pen colours are `#rrggbb` constants from the drawing-2d tables.
+  const [r, g, b] = rgbChannels(color).map((c) => Math.round(c * 255));
+  return { lineWidthMm: widthMm, dash: dashMm, rgb: [r, g, b] };
 }

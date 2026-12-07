@@ -256,22 +256,36 @@ function headlessSvgPens(drawing: Drawing2D, factor: number): Pen[] {
   });
 }
 
-/** Pens of the same four lines from the vector PDF's content stream (pt -> mm). */
+/** 0-1 PDF colour channels to `#rrggbb`. */
+const pdfHex = (channels: number[]): string =>
+  `#${channels.map((c) => Math.round(c * 255).toString(16).padStart(2, '0')).join('')}`;
+
+/** Pens of the same four lines from the vector PDF's content stream (pt -> mm, stroke colour as hex). */
 function pdfPens(pdf: string): Pen[] {
   const pens: Pen[] = [];
   let width = NaN;
   let dash: number[] = [];
+  let color: string | undefined;
   for (const row of pdf.split('\n')) {
     const w = /^([\d.]+) w$/.exec(row);
     if (w) width = Number(w[1]) / PT_PER_MM;
     const d = /^\[([\d. ]*)\] 0\.? d$/.exec(row);
     if (d) dash = nums(d[1]).map((v) => v / PT_PER_MM);
-    if (/^S$/.test(row)) pens.push({ widthMm: width, dashMm: dash });
+    // jsPDF writes an equal-channel stroke colour as grey `g G`, anything else as `r g b RG`.
+    const gray = /^([\d.]+) G$/.exec(row);
+    if (gray) color = pdfHex([gray[1], gray[1], gray[1]].map(Number));
+    const rgb = /^([\d.]+) ([\d.]+) ([\d.]+) RG$/.exec(row);
+    if (rgb) color = pdfHex(rgb.slice(1).map(Number));
+    if (/^S$/.test(row)) pens.push({ widthMm: width, dashMm: dash, color });
   }
   return pens;
 }
 
 const close = (a: number, b: number): boolean => Math.abs(a - b) < 1e-3;
+
+/** `hex` as it reads back from jsPDF, which writes colour channels at 2 decimals (#888888 -> `0.53 G` -> #878787). */
+const asJsPdf = (hex: string): string =>
+  pdfHex([1, 3, 5].map((i) => Math.round((parseInt(hex.slice(i, i + 2), 16) / 255) * 100) / 100));
 
 describe('one pen table across the drawing writers (#12697)', () => {
   for (const factor of [50, 100]) {
@@ -309,10 +323,15 @@ describe('one pen table across the drawing writers (#12697)', () => {
           `${name} occluded dash is ${JSON.stringify(pens[3].dashMm)} mm`,
         );
       }
-      for (const [name, pens] of [['plain SVG', plain], ['sheet SVG', sheet], ['sheet PDF', sheetPdf]] as const) {
-        assert.equal(pens[0].color, '#000000', `${name} cut colour`);
-        assert.equal(pens[2].color, '#666666', `${name} hidden category colour`);
-        assert.equal(pens[3].color, '#888888', `${name} occluded colour`);
+      for (const [name, pens, as] of [
+        ['plain SVG', plain, String],
+        ['sheet SVG', sheet, String],
+        ['sheet PDF', sheetPdf, String],
+        ['vector PDF', pdf, asJsPdf],
+      ] as const) {
+        assert.equal(pens[0].color, as('#000000'), `${name} cut colour`);
+        assert.equal(pens[2].color, as('#666666'), `${name} hidden category colour`);
+        assert.equal(pens[3].color, as('#888888'), `${name} occluded colour`);
       }
     });
   }

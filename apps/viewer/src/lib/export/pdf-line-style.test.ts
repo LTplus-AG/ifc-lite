@@ -16,31 +16,34 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { pdfLineStyleFor } from './pdf-line-style.js';
 
+const BLACK = [0, 0, 0];
+
 describe('pdfLineStyleFor', () => {
   it('pins the visible weight of every category, in mm on paper', () => {
-    assert.deepEqual(pdfLineStyleFor('cut', 'visible'), { lineWidthMm: 0.5, dash: [] });
-    assert.deepEqual(pdfLineStyleFor('silhouette', 'visible'), { lineWidthMm: 0.35, dash: [] });
-    assert.deepEqual(pdfLineStyleFor('boundary', 'visible'), { lineWidthMm: 0.25, dash: [] });
-    assert.deepEqual(pdfLineStyleFor('projection', 'visible'), { lineWidthMm: 0.25, dash: [] });
-    assert.deepEqual(pdfLineStyleFor('crease', 'visible'), { lineWidthMm: 0.18, dash: [] });
-    assert.deepEqual(pdfLineStyleFor('annotation', 'visible'), { lineWidthMm: 0.13, dash: [] });
+    assert.deepEqual(pdfLineStyleFor('cut', 'visible'), { lineWidthMm: 0.5, dash: [], rgb: BLACK });
+    assert.deepEqual(pdfLineStyleFor('silhouette', 'visible'), { lineWidthMm: 0.35, dash: [], rgb: BLACK });
+    assert.deepEqual(pdfLineStyleFor('boundary', 'visible'), { lineWidthMm: 0.25, dash: [], rgb: BLACK });
+    assert.deepEqual(pdfLineStyleFor('projection', 'visible'), { lineWidthMm: 0.25, dash: [], rgb: BLACK });
+    assert.deepEqual(pdfLineStyleFor('crease', 'visible'), { lineWidthMm: 0.18, dash: [], rgb: BLACK });
+    assert.deepEqual(pdfLineStyleFor('annotation', 'visible'), { lineWidthMm: 0.13, dash: [], rgb: BLACK });
   });
 
   it('dashes the hidden CATEGORY even when the segment itself is visible', () => {
-    assert.deepEqual(pdfLineStyleFor('hidden', 'visible'), { lineWidthMm: 0.18, dash: [2, 1] });
+    assert.deepEqual(pdfLineStyleFor('hidden', 'visible'), { lineWidthMm: 0.18, dash: [2, 1], rgb: [0x66, 0x66, 0x66] });
   });
 
   it('applies the per-IFC-type weight from TYPE_LINE_WEIGHTS (#12697)', () => {
-    assert.deepEqual(pdfLineStyleFor('cut', 'visible', 'IfcWall'), { lineWidthMm: 0.7, dash: [] });
-    assert.deepEqual(pdfLineStyleFor('projection', 'visible', 'IfcWall'), { lineWidthMm: 0.35, dash: [] });
+    assert.deepEqual(pdfLineStyleFor('cut', 'visible', 'IfcWall'), { lineWidthMm: 0.7, dash: [], rgb: BLACK });
+    assert.deepEqual(pdfLineStyleFor('projection', 'visible', 'IfcWall'), { lineWidthMm: 0.35, dash: [], rgb: BLACK });
     assert.equal(pdfLineStyleFor('cut', 'hidden', 'IfcWall').lineWidthMm, 0.7 * 0.7);
     // a type with no override keeps the category weight
-    assert.deepEqual(pdfLineStyleFor('cut', 'visible', 'IfcProxy'), { lineWidthMm: 0.5, dash: [] });
+    assert.deepEqual(pdfLineStyleFor('cut', 'visible', 'IfcProxy'), { lineWidthMm: 0.5, dash: [], rgb: BLACK });
   });
 
-  it('thins an occluded segment to 70% and dashes it, on top of its category weight', () => {
+  it('thins an occluded segment to 70%, dashes it and draws it #888888, on top of its category weight', () => {
     const occludedSilhouette = pdfLineStyleFor('silhouette', 'hidden');
     assert.deepEqual(occludedSilhouette.dash, [2, 1]);
+    assert.deepEqual(occludedSilhouette.rgb, [0x88, 0x88, 0x88]);
     assert.equal(occludedSilhouette.lineWidthMm, 0.35 * 0.7);
 
     // The hierarchy survives occlusion: a hidden silhouette still outweighs a
@@ -49,7 +52,7 @@ describe('pdfLineStyleFor', () => {
   });
 
   it("leaves 'partial' visibility on the solid, full-weight path", () => {
-    assert.deepEqual(pdfLineStyleFor('cut', 'partial'), { lineWidthMm: 0.5, dash: [] });
+    assert.deepEqual(pdfLineStyleFor('cut', 'partial'), { lineWidthMm: 0.5, dash: [], rgb: BLACK });
   });
 
   it('hands out a fresh dash array each call (jsPDF keeps the array it is given)', () => {

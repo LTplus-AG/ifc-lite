@@ -17,7 +17,7 @@ import '@/test/setup-dom.js';
 import { after, afterEach, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { useRef } from 'react';
-import { render, cleanup } from '@/test/render.js';
+import { render, cleanup, waitFor } from '@/test/render.js';
 import { useKeyboardControls, type UseKeyboardControlsParams } from './useKeyboardControls.js';
 import { setFlySpeedState } from './flySpeedStore.js';
 import { useViewerStore } from '@/store';
@@ -112,6 +112,7 @@ describe('useKeyboardControls while a right-button flight is live (#4868)', () =
       const moves: Moves = { walk: 0, pan: 0 };
       useViewerStore.setState({ activeTool: tool });
       render(<Harness tool={tool} moves={moves} />);
+      if (tool === 'walk') await waitFor(() => queued.size > 0, 'lazy walk controller starts its frame loop');
       frames(); // let walk mode set the walker down first: that write is not W's
       const idle = moves[channel];
       key('keydown', k); // held BEFORE the right press, so fly never got to swallow it

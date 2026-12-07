@@ -18,7 +18,7 @@
  */
 
 import { isFeatureEnabled } from '@/lib/features';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AlertTriangle, Anchor, Check, FileWarning } from 'lucide-react';
 import {
   Dialog,
@@ -56,7 +56,20 @@ function confidenceBadge(match: FederationSetupSlotMatch): { labelKey: Translati
   }
 }
 
-export function FederationSetupControls() {
+export interface FederationSetupControlsProps {
+  /** True when mounted by `FederationSetupControlsHost`, which owns the window listeners and first picker. */
+  hostManaged?: boolean;
+  /** Setup JSON file picked through the host's synchronous `<input type="file">`. */
+  initialSetupFile?: { file: File; seq: number } | null;
+  /** Incremented by the host whenever `ifc-lite:save-federation-setup` fires. */
+  initialSaveSeq?: number;
+}
+
+export function FederationSetupControls({
+  hostManaged = false,
+  initialSetupFile = null,
+  initialSaveSeq = 0,
+}: FederationSetupControlsProps = {}) {
   const { t } = useTranslation();
   const enabled = isFeatureEnabled('files.federation-setup');
   const { exportFederationSetup, matchFederationSetup, applyFederationSetup } = useFederationSetup();
@@ -72,6 +85,8 @@ export function FederationSetupControls() {
   // A refused file leaves the current setup and its match alone.
   const setupPick = useRef(0);
   const matchPick = useRef(0);
+  const handledSetupSeq = useRef(0);
+  const handledSaveSeq = useRef(0);
 
   const handleSave = useCallback(() => {
     void exportFederationSetup().then((result) => {
@@ -82,7 +97,7 @@ export function FederationSetupControls() {
 
   useEffect(() => {
     // The palette and ribbon rows are gated; the events they dispatch are too.
-    if (!enabled) return;
+    if (!enabled || hostManaged) return;
     const onSave = () => handleSave();
     const onOpen = () => setupFileInputRef.current?.click();
     window.addEventListener(EVENT_SAVE, onSave);
@@ -91,12 +106,9 @@ export function FederationSetupControls() {
       window.removeEventListener(EVENT_SAVE, onSave);
       window.removeEventListener(EVENT_OPEN, onOpen);
     };
-  }, [enabled, handleSave]);
+  }, [enabled, hostManaged, handleSave]);
 
-  const handleSetupFileSelected = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
+  const processSetupFile = useCallback((file: File) => {
     const pick = ++setupPick.current;
     void file.text().then((text) => {
       if (pick !== setupPick.current) return;
@@ -114,6 +126,25 @@ export function FederationSetupControls() {
       modelFilesInputRef.current?.click();
     });
   }, [t]);
+
+  useLayoutEffect(() => {
+    if (!enabled) return;
+    if (initialSetupFile && initialSetupFile.seq !== handledSetupSeq.current) {
+      handledSetupSeq.current = initialSetupFile.seq;
+      processSetupFile(initialSetupFile.file);
+    }
+    if (initialSaveSeq > 0 && initialSaveSeq !== handledSaveSeq.current) {
+      handledSaveSeq.current = initialSaveSeq;
+      handleSave();
+    }
+  }, [enabled, initialSetupFile, initialSaveSeq, processSetupFile, handleSave]);
+
+  const handleSetupFileSelected = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    processSetupFile(file);
+  }, [processSetupFile]);
 
   const handleModelFilesSelected = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []);
@@ -158,14 +189,14 @@ export function FederationSetupControls() {
 
   return (
     <>
-      <ModelTagsCommand />
-      {enabled && <><input
+      {!hostManaged && <ModelTagsCommand />}
+      {enabled && <>{!hostManaged && <input
         ref={setupFileInputRef}
         type="file"
         accept=".json,application/json"
         className="hidden"
         onChange={handleSetupFileSelected}
-      />
+      />}
       <input
         ref={modelFilesInputRef}
         type="file"

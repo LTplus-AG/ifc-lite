@@ -8,7 +8,6 @@ import type { PanelImperativeHandle } from 'react-resizable-panels';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { useTranslation } from '@/i18n';
 import { styleInterpolatedValues } from '@/i18n/richInterpolate';
-import { MobileSearchInline } from './MobileSearchInline';
 import { RibbonToolbar } from './ribbon/RibbonToolbar';
 import { HierarchyPanelHost } from './HierarchyPanelHost';
 import { StatusBar } from './StatusBar';
@@ -33,7 +32,6 @@ import { ShellStoreEffects } from './ShellStoreEffects';
 import { useActionLogger } from '@/hooks/useActionLogger';
 import { usePrivacyDisclosure } from '@/hooks/usePrivacyDisclosure';
 import { isSafeMode } from '@/lib/safe-mode';
-import { MobileShell } from './MobileShell';
 import { ShieldAlert } from 'lucide-react';
 import {
   DeferredExtensionDockHost,
@@ -53,6 +51,8 @@ import { LEFT_PANEL_DEFAULT_SIZE } from '@/store/layoutReset';
 
 const KeyboardShortcutsDialog = lazyChunk(() => import('./KeyboardShortcutsDialog').then(m => ({ default: m.KeyboardShortcutsDialog })));
 const AgentBridgeHost = lazyChunk(() => import('@/components/agent-bridge/AgentBridgeHost').then(m => ({ default: m.AgentBridgeHost })));
+const MobileShell = lazyChunk(() => import('./MobileShell').then(m => ({ default: m.MobileShell })));
+const MobileSearchInline = lazyChunk(() => import('./MobileSearchInline').then(m => ({ default: m.MobileSearchInline })));
 
 /** Hierarchy's minimum width, % of the main row. */
 const LEFT_PANEL_MIN_SIZE = 10;
@@ -271,7 +271,7 @@ export function ViewerLayout() {
             dropdown is open. Same persistent host pattern as `FlavorDialogHost`; `toolbar/export-commands.ts` owns the `trigger` one. */}
         <AnonymizedExportDialogHost />
         {/* The compact mobile controls (below or beside the viewport) and the desktop ribbon share command homes. */}
-        {isMobile ? <MobileSearchInline /> : <RibbonToolbar onShowShortcuts={shortcutsDialog.toggle} />}
+        {isMobile ? <Suspense fallback={null}><MobileSearchInline /></Suspense> : <RibbonToolbar onShowShortcuts={shortcutsDialog.toggle} />}
         <WorkspaceMigrationNotice />
 
         {/* Main Content Area - Desktop Layout */}
@@ -371,7 +371,7 @@ export function ViewerLayout() {
         )}
 
         {/* Main Content Area - Mobile Layout: the viewport with the commands and panels placed by the form factor (#9718). */}
-        {isMobile && <MobileShell analysisExtension={activeAnalysisExtension ?? null} />}
+        {isMobile && <Suspense fallback={null}><MobileShell analysisExtension={activeAnalysisExtension ?? null} /></Suspense>}
 
         {/* Extension dock.bottom slot — collapses to nothing when no
             extension contributes here. */}

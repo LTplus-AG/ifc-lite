@@ -10,7 +10,7 @@
  * "could not be opened" leaves a host with nothing to fix.
  */
 
-import { IfcServerError, normalizeProcessedModelHash, processedModelSize } from '@ifc-lite/server-client';
+import { normalizeProcessedModelHash, processedModelSize } from '@ifc-lite/server-client/processed-model';
 import type { ProcessedModelRecord, ProcessedModelSource } from '@/lib/processed-model';
 import { resolve as translate } from '@/i18n/registry';
 import type { TranslationKey } from '@/i18n';
@@ -71,6 +71,13 @@ export function failedFederatedProcessedModel(slot: {
   };
 }
 
+function isIfcServerError(error: unknown): error is Error & { status: number } {
+  return error instanceof Error
+    && error.name === 'IfcServerError'
+    && 'status' in error
+    && typeof error.status === 'number';
+}
+
 /** `error` is what the load threw; `null` when it ended without saying why. */
 export function describeProcessedModelFailure(error: unknown): ProcessedModelFailure {
   if (error === null) {
@@ -78,7 +85,7 @@ export function describeProcessedModelFailure(error: unknown): ProcessedModelFai
     return failure('viewportLighting.container.processedModel.unknown', 'unknown', true);
   }
   if (error instanceof ProcessedModelUnavailable) return VIEWER_CAUSES[error.reason]();
-  if (error instanceof IfcServerError) {
+  if (isIfcServerError(error)) {
     if (error.status === 404) return failure('viewportLighting.container.processedModel.notStored', 'not_stored', false);
     if (error.status === 401 || error.status === 403) return failure('viewportLighting.container.processedModel.forbidden', 'forbidden', false);
     if (error.status === 408 || error.status === 429 || error.status === 503) return failure('viewportLighting.container.processedModel.busy', 'server_busy', true);

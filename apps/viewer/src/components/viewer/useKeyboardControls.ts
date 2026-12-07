@@ -15,10 +15,11 @@ import { goHomeFromStore } from '@/store/homeView';
 import { presetViewRotation } from '@/lib/preset-view-orientation';
 import { eventKey, WALK_MOVEMENT_KEYS } from '@/lib/keyboard-event';
 import { dispatchKeyboardDown, registerKeyboardBinding, registerKeyboardCommand, registerKeyboardKeyUp } from '@/lib/commands/dispatcher';
+import { isChunkLoadError } from '@/lib/chunk-load-error';
+import { recoverChunkLoad } from '@/lib/chunk-version-skew';
 import { getEntityBounds } from '../../utils/viewportUtils.js';
 import { flySpeedStore } from './flySpeedStore.js';
-import { createWalkController, type WalkController } from './walk/walkController.js';
-import { viewerEntityType } from './walk/walkEntityType.js';
+import type { WalkController } from './walk/walkController.js';
 import { takeWalkStart } from './walk/walkStart.js';
 
 export interface UseKeyboardControlsParams {
@@ -79,19 +80,56 @@ export function useKeyboardControls(params: UseKeyboardControlsParams): void {
     };
 
     // Walk mode: a physics walker owns the camera while the Walk tool is active.
+    // Loaded lazily on first entry into Walk mode so the physics/BVH stack stays off boot.
     let walk: WalkController | null = null;
+    let walkLoadSeq = 0;
+    let walkLoading = false;
+    const pendingWalkKeys = new Set<string>();
+    let pendingJump = false;
+    let pendingTogglePhysics = false;
     const syncWalk = (tool: string) => {
-      if (tool === 'walk' && !walk) {
-        walk = createWalkController(
-          renderer,
-          (id) => isEntityVisible(id, hiddenEntitiesRef.current, isolatedEntitiesRef.current),
-          () => useViewerStore.getState().mutationVersion,
-          viewerEntityType,
-          takeWalkStart() ?? undefined,
-        );
-      } else if (tool !== 'walk' && walk) {
-        walk.dispose();
-        walk = null;
+      if (tool === 'walk') {
+        if (walk || walkLoading) return;
+        const seq = ++walkLoadSeq;
+        walkLoading = true;
+        void Promise.all([
+          import('./walk/walkController.js'),
+          import('./walk/walkEntityType.js'),
+        ]).then(([{ createWalkController }, { viewerEntityType }]) => {
+          if (seq === walkLoadSeq) walkLoading = false;
+          if (aborted || seq !== walkLoadSeq || useViewerStore.getState().activeTool !== 'walk') return;
+          walk = createWalkController(
+            renderer,
+            (id) => isEntityVisible(id, hiddenEntitiesRef.current, isolatedEntitiesRef.current),
+            () => useViewerStore.getState().mutationVersion,
+            viewerEntityType,
+            takeWalkStart() ?? undefined,
+          );
+          for (const key of pendingWalkKeys) walk.setKey(key, true);
+          pendingWalkKeys.clear();
+          if (pendingJump) {
+            pendingJump = false;
+            walk.queueJump();
+          }
+          if (pendingTogglePhysics) {
+            pendingTogglePhysics = false;
+            walk.togglePhysics();
+          }
+        }).catch((error: unknown) => {
+          if (seq === walkLoadSeq) walkLoading = false;
+          console.warn('[walk] Failed to load walk controller:', error);
+          if (isChunkLoadError(error)) recoverChunkLoad();
+        });
+      } else {
+        walkLoadSeq += 1;
+        walkLoading = false;
+        pendingWalkKeys.clear();
+        pendingJump = false;
+        pendingTogglePhysics = false;
+        if (walk) {
+          walk.dispose();
+          walk = null;
+        }
       }
     };
     syncWalk(useViewerStore.getState().activeTool);
@@ -100,8 +138,9 @@ export function useKeyboardControls(params: UseKeyboardControlsParams): void {
     const startMovement = (event: KeyboardEvent) => {
       const key = eventKey(event);
       if (key === null) return false;
-      if (walk) {
-        walk.setKey(key, true);
+      if (activeToolRef.current === 'walk') {
+        if (walk) walk.setKey(key, true);
+        else pendingWalkKeys.add(key);
         return;
       }
       keyState[key] = true;
@@ -146,8 +185,11 @@ export function useKeyboardControls(params: UseKeyboardControlsParams): void {
       // nothing about which key was released, so leave `keyState` untouched —
       // but still fall through to the held-key check, which is idempotent.
       const key = eventKey(e);
-      if (key !== null) keyState[key] = false;
-      if (key !== null) walk?.setKey(key, false);
+      if (key !== null) {
+        keyState[key] = false;
+        pendingWalkKeys.delete(key);
+        walk?.setKey(key, false);
+      }
 
       // Stop movement loop when no movement keys are held
       const anyHeld = Array.from(MOVEMENT_KEYS).some(k => keyState[k]);
@@ -193,10 +235,21 @@ export function useKeyboardControls(params: UseKeyboardControlsParams): void {
       registerKeyboardCommand('camera.pan', startMovement, { active: () => !isWalkMode(), ignoreModifiers: true }),
       registerKeyboardBinding({ id: 'walk.sprint', when: 'tool.walk', layer: 'tool', keys: [{ key: 'shift', shift: true }], active: isWalkMode, run: startMovement }),
       // A tap can start and end between two physics ticks: queue it, as well as holding it.
-      registerKeyboardCommand('walk.jump', (event) => { if (!event.repeat) walk?.queueJump(); startMovement(event); }, { active: isWalkMode, ignoreModifiers: true }),
+      registerKeyboardCommand('walk.jump', (event) => {
+        if (!event.repeat) {
+          if (walk) walk.queueJump();
+          else pendingJump = true;
+        }
+        startMovement(event);
+      }, { active: isWalkMode, ignoreModifiers: true }),
       // Shift may be held (running), but Ctrl/Cmd+Z and +C stay undo and copy.
       registerKeyboardCommand('walk.crouch', (event) => (event.ctrlKey || event.metaKey ? false : startMovement(event)), { active: isWalkMode, ignoreModifiers: true }),
-      registerKeyboardCommand('walk.toggleCollision', (event) => { if (!event.repeat) walk?.togglePhysics(); }, { active: isWalkMode }),
+      registerKeyboardCommand('walk.toggleCollision', (event) => {
+        if (!event.repeat) {
+          if (walk) walk.togglePhysics();
+          else pendingTogglePhysics = true;
+        }
+      }, { active: isWalkMode }),
       registerKeyboardCommand('camera.viewTop', () => { setViewAndRender('top'); }),
       registerKeyboardCommand('camera.viewBottom', () => { setViewAndRender('bottom'); }),
       registerKeyboardCommand('camera.viewFront', () => { setViewAndRender('front'); }),
@@ -219,6 +272,11 @@ export function useKeyboardControls(params: UseKeyboardControlsParams): void {
       }
       for (const unregister of registrations) unregister();
       unsubscribeTool();
+      walkLoadSeq += 1;
+      walkLoading = false;
+      pendingWalkKeys.clear();
+      pendingJump = false;
+      pendingTogglePhysics = false;
       walk?.dispose();
       walk = null;
       keyboardHandlersRef.current.handleKeyDown = null;

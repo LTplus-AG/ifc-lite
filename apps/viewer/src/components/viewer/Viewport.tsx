@@ -62,7 +62,7 @@ import { RectSelectionOverlay, type RectSelectionRect } from './RectSelectionOve
 import { SceneOverlayRoot } from '@/components/viewport-ui/scene/SceneOverlayRoot';
 import { useTouchControls, type TouchState } from './useTouchControls.js';
 import { useKeyboardControls } from './useKeyboardControls.js';
-import { useSpaceMouseControls } from './useSpaceMouseControls.js';
+import { SpaceMouseControlsHost } from './SpaceMouseControlsHost.js';
 import { useAnimationLoop, type SunShadowSettings } from './useAnimationLoop.js';
 import { useGeometryStreaming } from './useGeometryStreaming.js';
 import { useRenderUpdates } from './useRenderUpdates.js';
@@ -1245,8 +1245,6 @@ export function Viewport({
     calculateScale,
   });
 
-  useSpaceMouseControls({ rendererRef, isInitialized, geometryRef, selectedEntityIdRef, calculateScale, getPickOptions });
-
   useAnimationLoop({
     canvasRef,
     rendererRef,
@@ -1418,6 +1416,14 @@ export function Viewport({
         rendererRef={rendererRef}
         isInitialized={isInitialized}
         recoveryEpoch={gpuRecoveryEpoch}
+      />
+      <SpaceMouseControlsHost
+        rendererRef={rendererRef}
+        isInitialized={isInitialized}
+        geometryRef={geometryRef}
+        selectedEntityIdRef={selectedEntityIdRef}
+        calculateScale={calculateScale}
+        getPickOptions={getPickOptions}
       />
     </div>
   );

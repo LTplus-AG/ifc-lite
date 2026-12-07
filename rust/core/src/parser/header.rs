@@ -94,8 +94,8 @@ fn schema_values_before_section(content: &[u8], fallback: usize) -> Vec<String> 
 /// Where the header's text ends: [`header_bounds`]'s `header_end`, else the
 /// first `ENDSEC;` or `DATA` marker keyword. The walk gives up on a statement
 /// longer than it reads (an over-long `FILE_DESCRIPTION`) and on a record
-/// before `ISO-10303-21;`; the keyword search still finds the section end
-/// then. `None` when neither finds one.
+/// before a header whose `HEADER;` is not in the first 256 KiB; the keyword
+/// search still finds the section end then. `None` when neither finds one.
 pub fn header_end(content: &[u8]) -> Option<usize> {
     header_bounds(content).header_end.or_else(|| {
         [

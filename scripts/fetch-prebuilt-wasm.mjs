@@ -15,7 +15,7 @@
  */
 
 import { execSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tarballNameFromPackOutput } from './lib/npm-pack-output.mjs';
@@ -51,21 +51,24 @@ const payloads = [
 // so `./extras` is required whenever the core JS is stitched (never optional).
 const isStitchedCoreJs = (js) =>
   /\bexport\s+function\s+initExtras\b/.test(js) || js.includes('../pkg-extras/ifc-lite-extras.js');
-const installedCoreJsPath = join(wasmOut, 'ifc-lite.js');
-const installedCoreStitched = existsSync(installedCoreJsPath)
-  && isStitchedCoreJs(readFileSync(installedCoreJsPath, 'utf8'));
 // Left in a payload's directory when this version's tarball did not publish
 // it, so the early exit below does not re-fetch on every run until it does.
 // Only while the payload is still absent and not required by stitched core.
 const UNPUBLISHED = '.unpublished';
-const skippedAtThisVersion = (p) => !(p.requiredWhenStitched && installedCoreStitched)
-  && !existsSync(join(p.out, `${p.stem}_bg.wasm`))
-  && existsSync(join(p.out, UNPUBLISHED))
-  && readFileSync(join(p.out, UNPUBLISHED), 'utf8').trim() === version;
-const installedPayloads = payloads.filter((p) => !skippedAtThisVersion(p));
+const resolveInstalledPayloads = () => {
+  const installedCoreJsPath = join(wasmOut, 'ifc-lite.js');
+  const installedCoreStitched = existsSync(installedCoreJsPath)
+    && statSync(installedCoreJsPath).isFile()
+    && isStitchedCoreJs(readFileSync(installedCoreJsPath, 'utf8'));
+  const skippedAtThisVersion = (p) => !(p.requiredWhenStitched && installedCoreStitched)
+    && !existsSync(join(p.out, `${p.stem}_bg.wasm`))
+    && existsSync(join(p.out, UNPUBLISHED))
+    && readFileSync(join(p.out, UNPUBLISHED), 'utf8').trim() === version;
+  return payloads.filter((p) => !skippedAtThisVersion(p));
+};
+const installedPayloads = !force && existsSync(wasmFile) ? resolveInstalledPayloads() : [];
 
-
-if (existsSync(wasmFile) && installedPayloads.every((p) => existsSync(join(p.out, `${p.stem}_bg.wasm`))) && !force) {
+if (!force && existsSync(wasmFile) && installedPayloads.every((p) => existsSync(join(p.out, `${p.stem}_bg.wasm`)))) {
   console.log(`Prebuilt WASM already present at ${wasmFile}`);
   // An installed runtime may have been fetched before this check existed, or
   // by an older checkout, or built before the Rust sources moved on. Check it

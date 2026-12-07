@@ -200,10 +200,19 @@ test('observes rejected promise inputs without unhandledRejection, blocks sync f
     writeFileSync(
       join(extrasDir, 'ifc-lite-extras.js'),
       `let wasm;
+export let initOnceEntered = 0;
+export let loadCalls = 0;
 export let finalizeCalls = 0;
 export let lastInstanceId = 0;
+let notifyLoadEntered;
+let releaseLoadGate;
+export const loadEntered = new Promise((r) => { notifyLoadEntered = r; });
+const loadGate = new Promise((r) => { releaseLoadGate = r; });
+export function releaseLoad() { releaseLoadGate(); }
 async function __wbg_load(input) {
-  await input;
+  loadCalls++;
+  notifyLoadEntered();
+  await loadGate;
   return { instance: { id: ++lastInstanceId }, module: {} };
 }
 function __wbg_finalize_init(instance) {
@@ -221,6 +230,7 @@ export function initSync() {
   return __wbg_finalize_init({ id: ++lastInstanceId }, {});
 }
 async function __wbg_init_once(module_or_path) {
+  initOnceEntered++;
   const imports = {};
   const { instance, module } = await __wbg_load(await module_or_path, imports);
 
@@ -236,33 +246,48 @@ export default async function __wbg_init(arg) {
     const mod = await import(`${pathToFileURL(join(pkgDir, 'ifc-lite.js')).href}?race=${Date.now()}`);
     const extrasMod = await import(pathToFileURL(join(extrasDir, 'ifc-lite-extras.js')).href);
 
-    // 1) Promised input rejecting immediately must not trigger unhandledRejection before await.
     const unhandled = [];
     const onUnhandled = (err) => unhandled.push(err);
     process.on('unhandledRejection', onUnhandled);
     try {
+      // 1) Initial rejected promised input rejects cleanly without unhandledRejection.
       const badInput = Promise.reject(new Error('read failed'));
       await assert.rejects(() => mod.initExtras(badInput), /read failed/);
+      assert.equal(extrasMod.initOnceEntered, 1);
+      assert.equal(extrasMod.loadCalls, 0);
+
+      // 2) Start an async initExtras() that genuinely enters __wbg_init_once and suspends inside __wbg_load.
+      const pending = mod.initExtras('http://example.invalid/extras.wasm');
+      // While initExtras() is in flight on Node, sync fallback must be blocked.
+      assert.throws(() => new mod.ClashSession('early'), /initialization is in progress; await initExtras\(\)/);
+      await extrasMod.loadEntered;
+      assert.equal(extrasMod.initOnceEntered, 2, 'pending initExtras() must have entered __wbg_init_once');
+      assert.equal(extrasMod.loadCalls, 1, 'pending initExtras() must be suspended inside __wbg_load');
+
+      // 3) While pending initExtras() is in flight (dedup path where pending succeeds and never awaits this input),
+      //    a rejected promise input (wrapped in { module_or_path }) must still be observed synchronously.
+      const dedupWhilePending = mod.initExtras({
+        module_or_path: Promise.reject(new Error('dedup rejected input')),
+      });
+
+      // 4) Simulate a direct @ifc-lite/wasm/extras caller running initSync() while __wbg_init_once awaits __wbg_load.
+      const syncInstance = extrasMod.initSync();
+      const directSession = new extrasMod.ClashSession('direct');
+      extrasMod.releaseLoad();
+      await Promise.all([pending, dedupWhilePending]);
+      assert.equal(extrasMod.finalizeCalls, 1, '__wbg_init_once must not overwrite the wasm instance published by direct initSync()');
+      assert.equal(directSession.instance, syncInstance);
+      const afterSession = new mod.ClashSession('after');
+      assert.equal(afterSession.instance, syncInstance);
+
+      // 5) Once initialized (__extrasMod !== null), a rejected promise input takes the early return path
+      //    and must also be observed synchronously without triggering unhandledRejection.
+      await mod.initExtras(Promise.reject(new Error('post-init rejected input')));
       await new Promise((r) => setTimeout(r, 10));
       assert.deepEqual(unhandled, []);
     } finally {
       process.off('unhandledRejection', onUnhandled);
     }
-
-    // 2) While delayed initExtras() is in flight on Node, sync fallback is blocked and direct initSync() is not overwritten.
-    let release;
-    const delayed = new Promise((r) => { release = r; });
-    const pending = mod.initExtras(delayed);
-    assert.throws(() => new mod.ClashSession('early'), /initialization is in progress; await initExtras\(\)/);
-    // Simulate a direct @ifc-lite/wasm/extras caller running initSync() while initExtras() awaits.
-    const syncInstance = extrasMod.initSync();
-    const directSession = new extrasMod.ClashSession('direct');
-    release();
-    await pending;
-    assert.equal(extrasMod.finalizeCalls, 1, '__wbg_init_once must not overwrite the wasm instance published by direct initSync()');
-    assert.equal(directSession.instance, syncInstance);
-    const afterSession = new mod.ClashSession('after');
-    assert.equal(afterSession.instance, syncInstance);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

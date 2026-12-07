@@ -318,8 +318,10 @@ describe('gigabyte-memory-probe helpers', () => {
     const port = mock.server.address().port;
     const dir = mkdtempSync(join(tmpdir(), 'cdp-sampler-test-'));
     const ndjsonPath = join(dir, 'samples.ndjson');
+    let sampler = null;
+    let stopped = false;
     try {
-      const sampler = await startCdpTargetSampler({
+      sampler = await startCdpTargetSampler({
         cdpHttpUrl: `http://127.0.0.1:${port}`,
         originPrefix: 'http://127.0.0.1:5408',
         intervalMs: 1000,
@@ -346,6 +348,7 @@ describe('gigabyte-memory-probe helpers', () => {
       assert.equal(sample.targets.find((t) => t.type === 'worker')?.role, 'geometry-worker');
       assert.ok(mock.detachedRequests.includes('S-page-dup'), 'duplicate session must trigger Target.detachFromTarget');
 
+      stopped = true;
       const summary = await sampler.stop();
       const ndjsonLinesAfterStop = readFileSync(ndjsonPath, 'utf8').trim().split('\n').length;
       assert.equal(ndjsonLinesAfterStop, summary.sampleCount);
@@ -359,6 +362,7 @@ describe('gigabyte-memory-probe helpers', () => {
       await new Promise((r) => setTimeout(r, 30));
       assert.equal(readFileSync(ndjsonPath, 'utf8').trim().split('\n').length, ndjsonLinesAfterStop);
     } finally {
+      if (sampler && !stopped) await sampler.stop();
       for (const s of mock.sockets) s.destroy();
       await new Promise((r) => { mock.server.closeAllConnections?.(); mock.server.close(r); });
       rmSync(dir, { recursive: true, force: true });
@@ -425,12 +429,15 @@ describe('gigabyte-memory-probe helpers', () => {
   });
 
   it('handles worker heap failure without dropping workerCount, detaches off-origin navigation, detects CDP drops, and checks pageHeapSampleCount', async () => {
+    assert.ok(existsSync(SAMPLER_PATH), 'cdp-target-sampler.mjs must exist');
     const { startCdpTargetSampler } = await import(pathToFileURL(SAMPLER_PATH).href);
     const mock = createMockCdpServer({ failHeapFor: new Set(['S-worker']), pageHeapBytes: 0 });
     await new Promise((r) => mock.server.listen(0, '127.0.0.1', r));
     const port = mock.server.address().port;
+    let sampler = null;
+    let stopped = false;
     try {
-      const sampler = await startCdpTargetSampler({
+      sampler = await startCdpTargetSampler({
         cdpHttpUrl: `http://127.0.0.1:${port}`,
         originPrefix: 'http://127.0.0.1:5408',
         intervalMs: 1000,
@@ -458,16 +465,19 @@ describe('gigabyte-memory-probe helpers', () => {
       await new Promise((r) => setTimeout(r, 80));
       const afterDrop = await sampler.sampleNow();
       assert.equal(afterDrop.tMs, beforeDrop, 'post-drop sampleNow must not publish a new sample');
+      stopped = true;
       const summary = await sampler.stop();
       assert.ok(summary.pageHeapSampleCount >= 1, 'valid 0-byte page heap reading must count in pageHeapSampleCount');
       assert.match(String(summary.disconnectedError), /closed unexpectedly/);
     } finally {
+      if (sampler && !stopped) await sampler.stop();
       for (const s of mock.sockets) s.destroy();
       await new Promise((r) => { mock.server.closeAllConnections?.(); mock.server.close(r); });
     }
   });
 
   it('selects windowsPaths from browser User-Agent and invalidates stale result.json on failed rerun', async () => {
+    assert.ok(existsSync(CLI_PATH), 'gigabyte-memory-probe.mjs must exist');
     const { resolveWindowsPathsMode, runGigabyteProbe } = await import(pathToFileURL(CLI_PATH).href);
     assert.equal(resolveWindowsPathsMode({ cdpUrl: 'http://127.0.0.1:9222', browserUserAgent: 'Chrome/140 (X11; Linux x86_64)', isWsl: true }), false);
     assert.equal(resolveWindowsPathsMode({ cdpUrl: 'http://127.0.0.1:9222', browserUserAgent: 'Chrome/140 (Windows NT 10.0; Win64)', isWsl: true }), true);

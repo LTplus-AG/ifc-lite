@@ -40,6 +40,8 @@ export interface PredefinedPropertyValue {
  * current positional attributes when an overlay has edited them; without it the
  * source record is read.
  */
+const HEADER_ATTRS = new Set(['GlobalId', 'OwnerHistory', 'Name', 'Description']);
+
 export function readPredefinedPropertySet(
   store: IfcDataStore,
   psetId: number,
@@ -50,18 +52,22 @@ export function readPredefinedPropertySet(
   const all = attributes
     ? namedAttributeValues(tu, attributes)
     : extractAllEntityAttributes(store, psetId, { includeDisplaySkipped: true });
-  const name = all.find((a) => a.name === 'Name')?.value;
-  if (typeof name !== 'string' || !name) return null;
-  const globalId = all.find((a) => a.name === 'GlobalId')?.value;
-  const properties = all
-    .filter((a) => a.name !== 'GlobalId' && a.name !== 'OwnerHistory' && a.name !== 'Name' && a.name !== 'Description'
-      && a.value !== '')
-    .map((a) => ({
-      name: a.name,
-      value: a.value,
+  let name: unknown;
+  let globalId: unknown;
+  const properties: PredefinedPropertyValue[] = [];
+  for (const a of all) {
+    if (a.name === 'Name') name = a.value;
+    else if (a.name === 'GlobalId') globalId = a.value;
+    else if (!HEADER_ATTRS.has(a.name) && a.value !== '') {
       // Unknown to the schema means unknown: a dataType check fails rather than passing unchecked (#5224).
-      dataType: getAttributeTypeForSchema(tu, a.name, store.schemaVersion)?.toUpperCase(),
-    }));
+      properties.push({
+        name: a.name,
+        value: a.value,
+        dataType: getAttributeTypeForSchema(tu, a.name, store.schemaVersion)?.toUpperCase(),
+      });
+    }
+  }
+  if (typeof name !== 'string' || !name) return null;
   return typeof globalId === 'string' ? { name, globalId, properties } : { name, properties };
 }
 
@@ -103,16 +109,18 @@ export function extractedPredefinedSet(
   attributes?: readonly unknown[],
 ): { name: string; globalId?: string; properties: ExtractedProperty[]; predefined: true } | null {
   const set = readPredefinedPropertySet(store, psetId, typeName, attributes);
-  if (!set || (set.properties.length === 0 && !keepEmptyPredefinedSets)) return null;
+  if (!set || (!set.properties.length && !keepEmptyPredefinedSets)) return null;
   const properties = set.properties.map(({ name, value, dataType }): ExtractedProperty => {
-    let type: number = PropertyValueType.String;
-    if (typeof value === 'boolean') type = PropertyValueType.Boolean;
-    else if (typeof value === 'number') {
-      type = dataType === 'IFCINTEGER' || dataType === 'IFCCOUNTMEASURE' ? PropertyValueType.Integer
-        : dataType === 'IFCREAL' || dataType?.endsWith('MEASURE') || dataType?.endsWith('RATIO') ? PropertyValueType.Real
-        : Number.isInteger(value) ? PropertyValueType.Integer : PropertyValueType.Real;
-    }
+    const type: number = typeof value === 'boolean'
+      ? PropertyValueType.Boolean
+      : typeof value === 'number'
+        ? (dataType === 'IFCINTEGER' || dataType === 'IFCCOUNTMEASURE' ? PropertyValueType.Integer
+          : dataType === 'IFCREAL' || dataType?.endsWith('MEASURE') || dataType?.endsWith('RATIO') ? PropertyValueType.Real
+          : Number.isInteger(value) ? PropertyValueType.Integer : PropertyValueType.Real)
+        : PropertyValueType.String;
     return dataType ? { name, type, value, dataType } : { name, type, value };
   });
-  return set.globalId === undefined ? { name: set.name, properties, predefined: true } : { name: set.name, globalId: set.globalId, properties, predefined: true };
+  const out: { name: string; globalId?: string; properties: ExtractedProperty[]; predefined: true } = { name: set.name, properties, predefined: true };
+  if (set.globalId !== undefined) out.globalId = set.globalId;
+  return out;
 }

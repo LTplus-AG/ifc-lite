@@ -86,6 +86,8 @@ const CHUNK_LABEL_KEYS = {
   'Material layers': 'modelInspector.layers.title',
   'Storey manager': 'storeyManager.title',
   'Structural Analysis card': 'properties.structural.heading',
+  'Task editor': 'properties.taskEdit.heading',
+  'Raw STEP inspector': 'properties.panel.tab.rawStepTitle',
   'Structural derivation': 'commandPalette.tool.deriveStructural.label',
   'Viewer help': 'keyboardShortcuts.header.title',
   "What's New tab": 'keyboardShortcuts.tabs.whatsNew',

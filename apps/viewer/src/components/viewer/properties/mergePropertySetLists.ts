@@ -26,23 +26,21 @@ export function mergePropertySetLists(base: DisplayPropertySet[], incoming: Disp
   // both lists carry still merges once. A record read without a GlobalId falls back
   // to its name and every member (name and value).
   // Ordinary sets of one name keep merging their properties.
-  const keyOf = (pset: DisplayPropertySet): string => {
-    if (!pset.predefined) return `ordinary\0${pset.name}`;
-    if (pset.globalId) return `predefined-id\0${pset.name}\0${pset.globalId}`;
-    return `predefined\0${pset.name}\0${JSON.stringify(pset.properties.map(prop => [prop.name, String(prop.value)]))}`;
-  };
-  const baseKeys = base.map(keyOf);
-  const psetMap = new Map(merged.map((pset, i) => [baseKeys[i], pset] as const));
-  const incomingKeys = incoming.map(keyOf);
+  const keyOf = (p: DisplayPropertySet): string => !p.predefined
+    ? `o\0${p.name}`
+    : p.globalId
+      ? `i\0${p.name}\0${p.globalId}`
+      : `p\0${p.name}\0${JSON.stringify(p.properties.map(q => [q.name, String(q.value)]))}`;
+  const psetMap = new Map(merged.map((pset) => [keyOf(pset), pset] as const));
 
-  incoming.forEach((incomingPset, i) => {
-    const key = incomingKeys[i];
+  for (const incomingPset of incoming) {
+    const key = keyOf(incomingPset);
     const existing = psetMap.get(key);
     if (!existing) {
       const copy = { ...incomingPset, properties: [...incomingPset.properties] };
       merged.push(copy);
       psetMap.set(key, copy);
-      return;
+      continue;
     }
 
     const existingPropMap = new Set(existing.properties.map(prop => prop.name));
@@ -51,7 +49,7 @@ export function mergePropertySetLists(base: DisplayPropertySet[], incoming: Disp
         existing.properties.push(prop);
       }
     }
-  });
+  }
 
   return merged;
 }

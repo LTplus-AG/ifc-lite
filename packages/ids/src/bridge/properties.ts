@@ -87,6 +87,12 @@ function addEntries(sets: PropertySetInfo[], into: Set<object> | undefined, from
   if (into) for (let i = from; i < sets.length; i++) for (const p of sets[i].properties) into.add(p);
 }
 
+const projectSet = (scales: EntityMeasureScales) =>
+  (pset: { name: string; properties?: RawProp[] }): PropertySetInfo => ({
+    name: pset.name,
+    properties: (pset.properties || []).map((p) => projectProperty(p, scales)),
+  });
+
 function appendInstancePropertySets(
   store: IfcDataStore,
   expressId: number,
@@ -106,14 +112,7 @@ function appendInstancePropertySets(
   }
   if (!props || props.length === 0) return;
 
-  projectPropertySetsWithPredefined(
-    props,
-    (pset) => ({
-      name: pset.name,
-      properties: (pset.properties || []).map((p) => projectProperty(p, scales)),
-    }),
-    out
-  );
+  projectPropertySetsWithPredefined(props, projectSet(scales), out);
 }
 
 /**
@@ -262,10 +261,7 @@ function inheritedPropertySets(
       ? typeOwnQuantitySets(store, sourceTypeId)
       : typeQuantitySetsFromTable(store, expressId);
 
-  const psets = projectPropertySetsWithPredefined(inheritedPsets, (pset) => ({
-    name: pset.name,
-    properties: (pset.properties || []).map((p) => projectProperty(p as RawProp, scales)),
-  }));
+  const psets = projectPropertySetsWithPredefined(inheritedPsets, projectSet(scales));
   // The type's predefined property sets (IfcDoorLiningProperties, ...) are
   // inherited the same way (#7395). Merge before `typeObjectSets` so the
   // predefined record-identity markers on `psets` survive intact for deduping.
@@ -334,10 +330,7 @@ function typeEntityOwnSets(
 ): PropertySetInfo[] {
   const psets = projectPropertySetsWithPredefined(
     extractTypeEntityOwnProperties(store, expressId),
-    (pset) => ({
-      name: pset.name,
-      properties: (pset.properties || []).map((p) => projectProperty(p as RawProp, scales)),
-    })
+    projectSet(scales),
   );
   if (!isTypeObjectClass(typeName)) return psets;
   const qsets = extractTypeEntityOwnQuantities(store, expressId).map((qset) => quantitySetInfo(qset, scales));

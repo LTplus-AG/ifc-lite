@@ -110,29 +110,30 @@ export function mergePredefinedPropertySet(
   pset: PropertySetInfo,
   identity = predefinedIdentity.get(pset) ?? ''
 ): void {
-  if (pset.properties.length === 0) return;
-  if (identity && out.some((p) => predefinedIdentity.get(p) === identity)) return;
-  const pureOrdinary = pset.name ? out.filter((p) => !predefinedIdentity.has(p) && p.name === pset.name) : [];
-  if (pureOrdinary.length > 0) {
-    for (const target of pureOrdinary) {
+  if (!pset.properties.length || (identity && out.some((p) => predefinedIdentity.get(p) === identity))) return;
+  const { name } = pset;
+  if (name) {
+    let matched = false;
+    for (const target of out) {
+      if (target.name !== name || predefinedIdentity.has(target)) continue;
       ordinaryBase.set(target, [...target.properties]);
       appendMissingProperties(target.properties, pset.properties);
       predefinedIdentity.set(target, identity);
+      matched = true;
     }
-    return;
-  }
-  const ordinaryAnchors = pset.name ? out.filter((p) => ordinaryBase.has(p) && p.name === pset.name) : [];
-  if (ordinaryAnchors.length > 0) {
-    for (const anchor of ordinaryAnchors) {
+    if (matched) return;
+    for (const anchor of [...out]) {
+      if (anchor.name !== name || !ordinaryBase.has(anchor)) continue;
       const properties = [...ordinaryBase.get(anchor)!];
       appendMissingProperties(properties, pset.properties);
-      const entry: PropertySetInfo = { name: pset.name, properties };
+      const entry: PropertySetInfo = { name, properties };
       predefinedIdentity.set(entry, identity);
       out.push(entry);
+      matched = true;
     }
-    return;
+    if (matched) return;
   }
-  const entry: PropertySetInfo = { name: pset.name, properties: [...pset.properties] };
+  const entry: PropertySetInfo = { name, properties: [...pset.properties] };
   predefinedIdentity.set(entry, identity);
   out.push(entry);
 }

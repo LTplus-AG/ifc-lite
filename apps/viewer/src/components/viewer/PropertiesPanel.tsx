@@ -54,7 +54,6 @@ import { MaterialCard } from './properties/MaterialCard';
 import { MaterialTotalsPanel } from './properties/MaterialTotalsPanel';
 import { ScheduleCard } from './properties/ScheduleCard';
 import { structuralCardSubject } from './properties/selectedStructuralMember';
-import { TaskEditCard } from './properties/TaskEditCard';
 import { DocumentCard } from './properties/DocumentCard';
 import { effectiveDocuments } from './properties/effectiveDocuments';
 import { RelationshipsCard } from './properties/RelationshipsCard';
@@ -64,7 +63,6 @@ import { AssemblyBadge } from './properties/AssemblyBadge';
 import type { PropertySet, QuantitySet } from './properties/encodingUtils';
 import { BsddCard } from './properties/BsddCard';
 import { isFeatureEnabled } from '@/lib/features';
-import { RawStepCard } from './properties/RawStepCard';
 import { TriangleCountRow } from './properties/TriangleCountRow';
 import { EntityHeader } from './properties/EntityHeader';
 import { UnitDisplayControl } from './properties/UnitDisplayControl';
@@ -93,6 +91,8 @@ import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
 
 // Loaded on the first structural selection: it is not entry-chunk weight (#9668).
 const StructuralCard = lazyChunk(() => import('./properties/StructuralCard').then((m) => ({ default: m.StructuralCard })));
+const TaskEditCard = lazyChunk(() => import('./properties/TaskEditCard').then((m) => ({ default: m.TaskEditCard })));
+const RawStepCard = lazyChunk(() => import('./properties/RawStepCard').then((m) => ({ default: m.RawStepCard })));
 
 export function PropertiesPanel() {
   const { t, locale } = useTranslation();
@@ -1320,7 +1320,11 @@ export function PropertiesPanel() {
                 3D element. Other tabs (quantities / relationships / bSDD) still show entity content. */}
             {singleSelectedTaskGlobalId && (
               <div className="border-b border-border p-2">
-                <TaskEditCard taskGlobalId={singleSelectedTaskGlobalId} />
+                <ChunkErrorBoundary label="Task editor">
+                  <Suspense fallback={null}>
+                    <TaskEditCard taskGlobalId={singleSelectedTaskGlobalId} />
+                  </Suspense>
+                </ChunkErrorBoundary>
               </div>
             )}
             {/* Edit toolbar - only shown when edit mode is active */}
@@ -1544,13 +1548,17 @@ export function PropertiesPanel() {
 
           <TabsContent value="raw-step" className="m-0 p-3 overflow-hidden">
             {selectedEntity ? (
-              <RawStepCard
-                modelId={selectedEntity.modelId === 'legacy' ? '__legacy__' : selectedEntity.modelId}
-                entityId={selectedEntity.expressId}
-                entityType={entityType}
-                dataStore={activeDataStore ?? null}
-                enableEditing={editMode}
-              />
+              <ChunkErrorBoundary label="Raw STEP inspector">
+                <Suspense fallback={null}>
+                  <RawStepCard
+                    modelId={selectedEntity.modelId === 'legacy' ? '__legacy__' : selectedEntity.modelId}
+                    entityId={selectedEntity.expressId}
+                    entityType={entityType}
+                    dataStore={activeDataStore ?? null}
+                    enableEditing={editMode}
+                  />
+                </Suspense>
+              </ChunkErrorBoundary>
             ) : (
               <p className="text-sm text-muted-foreground text-center py-8">
                 {t('properties.panel.selectEntityForRawStep')}

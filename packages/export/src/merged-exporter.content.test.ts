@@ -1407,6 +1407,26 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     expect(new Set(walls.map(guidOf)).size).toBe(4);
   });
 
+  it('keeps a repeated relationship GlobalId on the copy written when the source-first one is withheld (#12719)', async () => {
+    const relGuid = guid('reldup');
+    // #9 precedes #8 in source, but names only the hidden #7, so visibleOnly withholds it.
+    const a = [
+      `#1=IFCPROJECT('${guid('pa_rel')}',$,'P',$,$,$,$,$,#3);`,
+      '#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      '#3=IFCUNITASSIGNMENT((#2));',
+      `#4=IFCSITE('${guid('sitea_rel')}',$,'Site A',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);`,
+      `#5=IFCRELAGGREGATES('${guid('raa_rel')}',$,$,$,#1,(#4));`,
+      `#6=IFCWALL('${guid('wall6_rel')}',$,'Shown',$,$,$,$,'W-1',.STANDARD.);`,
+      `#7=IFCWALL('${guid('wall7_rel')}',$,'Hidden',$,$,$,$,'W-2',.STANDARD.);`,
+      `#9=IFCRELCONTAINEDINSPATIALSTRUCTURE('${relGuid}',$,$,$,(#7),#4);`,
+      `#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('${relGuid}',$,$,$,(#6),#4);`,
+    ];
+    const { content } = await merge([await model('a', a)], { visibleOnly: true, hiddenEntityIdsByModel: new Map([['a', new Set([7])]]) });
+    expect(content).not.toContain(guid('wall7_rel'));
+    expect(linesOf(content, 'IFCRELCONTAINEDINSPATIALSTRUCTURE').map(guidOf)).toEqual([relGuid]);
+    expect(dangling(content)).toEqual([]);
+  });
+
   it('replays deterministic minting in emit order so C carrying a minted GlobalId never drops Site C when B repeats WALL out of expressId order (#12719)', async () => {
     const a = await model('a', building('a'));
     // In B, #9 ('Wall (edited 1)') precedes #6 ('Wall (edited 2)') in source bytes,

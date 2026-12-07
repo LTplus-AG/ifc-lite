@@ -1223,12 +1223,12 @@ export class MergedExporter {
     if (plan.localGuids.has(localId) || (converting && isRootedType(entityRef.type))) {
       let emittedGuid = readLeadingGuid(finalText);
       if (emittedGuid !== null) {
-        const owner = (plan.guidOwners ??= sourceFirstOwners(plan.localGuids, id => (includedIds === null || includedIds.has(id)) && !plan.skipEntityIds.has(id), guidToFinalId)).get(emittedGuid);
+        plan.guidOwners ??= sourceFirstOwners(plan.localGuids, id => (includedIds?.has(id) ?? true) && !plan.skipEntityIds.has(id), id => completeIndex.get(id)!.type, guidToFinalId);
+        const owner = plan.guidOwners.get(emittedGuid);
         if (guidToFinalId.has(emittedGuid) || (owner ?? localId) !== localId) {
-          const repeated = emittedGuid;
-          emittedGuid = mintUniqueGuid(emittedGuid, plan.modelId, guidToFinalId, new Set(), plan.guidOwners);
-          if (plan.keptApart.has(localId)) guidToFinalId.noteKeptApart(repeated, emittedGuid, localId + offset, plan.origin, entityRef.byteOffset);
-          finalText = replaceGlobalId(finalText, emittedGuid);
+          const minted = mintUniqueGuid(emittedGuid, plan.modelId, guidToFinalId, new Set(), plan.guidOwners);
+          if (plan.keptApart.has(localId)) guidToFinalId.noteKeptApart(emittedGuid, minted, localId + offset, plan.origin, entityRef.byteOffset);
+          finalText = replaceGlobalId(finalText, emittedGuid = minted);
         }
         guidToFinalId.set(emittedGuid, {
           finalId: localId + offset, scale: mode.effectiveScale, modelId: plan.modelId, localId, metres: mode.lengthFactor * mode.effectiveScale,

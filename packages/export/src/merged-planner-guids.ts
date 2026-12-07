@@ -134,7 +134,7 @@ export class PlannerGuids {
     // matching `CompactEntityIndex` in `MergedExporter`) rather than source byte order.
     // A GlobalId this model repeats stays with its source-first copy, as at emit (#12719).
     const writes = (id: number) => !model.unifiedEarlier(id) && model.isIncluded(id) && !unified.has(id);
-    const owners = sourceFirstOwners(model.guids, writes, this.emitted);
+    const owners = sourceFirstOwners(model.guids, writes, model.typeOf, this.emitted);
     for (const [id, guid] of inEmitOrder(model.guids)) {
       if (!writes(id)) continue;
       const type = model.typeOf(id);

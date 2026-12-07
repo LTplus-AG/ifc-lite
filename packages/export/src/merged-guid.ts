@@ -110,16 +110,20 @@ export function readLeadingGuid(entityText: string): string | null {
  * keeps the GlobalId and the others are re-stamped, as in Rust, which emits in
  * `ModelIndex::order`; the TS emit loop runs in express-id order (#12719).
  * `localGuids` must be in source order (`readLocalGuids`). A GlobalId already
- * in `emitted` is left out: an earlier model owns it.
+ * in `emitted` is left out: an earlier model owns it. So are relationships:
+ * the emit pass can still withhold one after planning (all subjects hidden, a
+ * stripped member), and no later model unifies onto one, so the first copy
+ * written keeps the GlobalId as before.
  */
 export function sourceFirstOwners(
   localGuids: ReadonlyMap<number, string>,
   written: (localId: number) => boolean,
+  typeOf: (localId: number) => string,
   emitted: ReadonlyMap<string, unknown>,
 ): Map<string, number> {
   const first = new Map<string, number>(), owners = new Map<string, number>();
   for (const [id, guid] of localGuids) {
-    if (!written(id) || emitted.has(guid)) continue;
+    if (!written(id) || emitted.has(guid) || isRelationshipType(typeOf(id).toUpperCase())) continue;
     const owner = first.get(guid);
     if (owner === undefined) first.set(guid, id);
     else owners.set(guid, owner);

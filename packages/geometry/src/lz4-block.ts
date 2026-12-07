@@ -47,15 +47,13 @@ export function compressLz4Block(input: Uint8Array, scratch: Lz4CompressScratch)
   if (scratch.hashTable.length < HASH_SIZE) {
     throw new RangeError(`LZ4 scratch hashTable too small: need ${HASH_SIZE}, got ${scratch.hashTable.length}`);
   }
-  if (len === 0) return 0;
-
   const hashTable = scratch.hashTable;
-  hashTable.fill(-1);
   let ip = 0;
   let anchor = 0;
   let op = 0;
   const mflimit = len - 12;
   const matchlimit = len - 5;
+  if (mflimit > 0) hashTable.fill(-1);
 
   while (ip < mflimit) {
     let step = 1;

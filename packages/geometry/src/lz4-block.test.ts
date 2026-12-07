@@ -31,6 +31,10 @@ describe('lz4-block', () => {
     ];
 
     const scratch = stitch.createLz4CompressScratch(65536);
+    // Reference LZ4 raw block format encodes an empty block as a single 0x00 token byte.
+    const emptyLen = stitch.compressLz4Block(new Uint8Array(0), scratch);
+    expect(emptyLen).toBe(1);
+    expect([...scratch.out.subarray(0, emptyLen)]).toEqual([0x00]);
     for (const input of cases) {
       expect(stitch.lz4MaxCompressedSize(input.length)).toBeGreaterThanOrEqual(input.length);
       const written = stitch.compressLz4Block(input, scratch);

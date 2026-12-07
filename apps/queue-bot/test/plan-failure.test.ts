@@ -13,8 +13,8 @@ import { describe, expect, it } from 'vitest';
 
 import { recordRerunRefused } from '../src/core/memory.js';
 import { step } from '../src/core/plan.js';
-import type { Action, DoMemory, JobState, QueuePolicy, RunState, World } from '../src/core/world.js';
-import { REQUIRED, T0, admitted, batch, greenRun, job, memory, policy, pr, run, world } from './helpers.js';
+import type { Action, Command, DoMemory, JobState, QueuePolicy, RunState, World } from '../src/core/world.js';
+import { REQUIRED, T0, admitted, batch, greenRun, job, memory, multiBatch, outcomes, policy, pr, run, world } from './helpers.js';
 
 const p1 = pr(1);
 const p2 = pr(2);
@@ -261,6 +261,54 @@ describe('C-5 unknown: a classify_unknown decision with the policy default', () 
     const r = tick(world({ prs: [p1], runs: [red(unknownJob)], memory: testing(), switches: { queueEnabled: true, grokKill: 'on' } }));
     expect(kinds(r.actions)).not.toContain('requestDecision');
     expect(kinds(r.actions)).toContain('eject');
+  });
+
+  const multiTesting = () => {
+    const p3 = pr(3);
+    return memory((m) => {
+      [p1, p2, p3].forEach((p, i) => admitted(m, p, T0 - 60_000 + i));
+      m.recentOutcomes = outcomes(20);
+      m.batches = [multiBatch('b-0001', [p1, p2, p3])];
+      m.counters.batchSeq = 1;
+    });
+  };
+
+  it('a multi-PR batch failing as unknown scopes classify_unknown to the batch and accepts /queue decide from any member PR', () => {
+    const size3 = policy((p) => (p.batching.maxSize = 3));
+    const p3 = pr(3);
+    const p4 = pr(4);
+    const r = tick(world({ policy: size3, prs: [p1, p2, p3], runs: [red(unknownJob)], memory: multiTesting() }));
+    const req = r.actions.find((a) => a.kind === 'requestDecision');
+    expect(req).toMatchObject({ kind: 'requestDecision', hook: 'classify_unknown', subject: 'queue' });
+    expect(r.memory.decisions[0]).toMatchObject({ id: 'd-0001', subject: 'queue', headSha: null });
+
+    const decide = (target: number, verdict: string, commentId: number): Command => ({
+      commentId,
+      target,
+      author: 'dev',
+      authorCanWrite: true,
+      body: `/queue decide d-0001 ${verdict}`,
+      grokRun: null,
+      createdAt: T0 + 10_000,
+    });
+
+    // Unrelated PR #4 is still rejected.
+    const rejected = tick(world({ policy: size3, prs: [p1, p2, p3, p4], runs: [red(unknownJob)], memory: r.memory, commands: [decide(4, 'flake', 501)], now: T0 + 20_000 }));
+    expect(rejected.actions).toContainEqual(expect.objectContaining({ kind: 'comment', target: 4, body: expect.stringContaining('not about this PR') }));
+    expect(rejected.memory.decisions[0].answer).toBeNull();
+
+    // Batch member #2 can answer `flake` -> rerun, and cleanup drops the settled batch decision.
+    const rerunTick = tick(world({ policy: size3, prs: [p1, p2, p3], runs: [red(unknownJob)], memory: rejected.memory, commands: [decide(2, 'flake', 502)], now: T0 + 30_000 }));
+    expect(rerunTick.actions).toContainEqual({ kind: 'rerunFailed', runId: 100 });
+    expect(rerunTick.actions).toContainEqual(expect.objectContaining({ kind: 'comment', target: 2, body: expect.stringContaining('Decision `d-0001` (classify_unknown): flake') }));
+    expect(rerunTick.memory.batches[0].failures?.['100#1']).toMatchObject({ action: 'rerun' });
+    expect(rerunTick.memory.decisions).toEqual([]);
+
+    // Batch member #2 answering `pr` on the open decision bisects and drops `d-0001` from memory during cleanup.
+    const bisectTick = tick(world({ policy: size3, prs: [p1, p2, p3], runs: [red(unknownJob)], memory: rejected.memory, commands: [decide(2, 'pr', 503)], now: T0 + 30_000 }));
+    expect(kinds(bisectTick.actions)).not.toContain('eject');
+    expect(['1', '2', '3'].map((k) => bisectTick.memory.entries[k].group)).toEqual(['b-0001/0', 'b-0001/0', 'b-0001/1']);
+    expect(bisectTick.memory.decisions).toEqual([]);
   });
 });
 

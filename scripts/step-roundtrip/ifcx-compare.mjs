@@ -19,18 +19,13 @@ function deepEqual(a, b, path, diffs, maxDiffs) {
     return;
   }
   if (isPlainObject(a) && isPlainObject(b)) {
-    const keysA = Object.keys(a).sort();
-    const keysB = Object.keys(b).sort();
+    const keysA = Object.keys(a).sort(), keysB = Object.keys(b).sort();
     if (keysA.length !== keysB.length || keysA.some((k, i) => k !== keysB[i])) {
-      const missing = keysA.filter((k) => !Object.hasOwn(b, k)).slice(0, 5);
-      const extra = keysB.filter((k) => !Object.hasOwn(a, k)).slice(0, 5);
+      const missing = keysA.filter((k) => !Object.hasOwn(b, k)).slice(0, 5), extra = keysB.filter((k) => !Object.hasOwn(a, k)).slice(0, 5);
       diffs.push(`${path}: keys differ (missing=[${missing}], extra=[${extra}])`);
       return;
     }
-    for (const k of keysA) {
-      deepEqual(a[k], b[k], `${path}.${k}`, diffs, maxDiffs);
-      if (diffs.length >= maxDiffs) return;
-    }
+    for (const k of keysA) { deepEqual(a[k], b[k], `${path}.${k}`, diffs, maxDiffs); if (diffs.length >= maxDiffs) return; }
     return;
   }
   diffs.push(`${path}: ${JSON.stringify(a)?.slice(0, 80)} !== ${JSON.stringify(b)?.slice(0, 80)}`);
@@ -79,27 +74,17 @@ export function compareIfcx(beforeInput, afterInput, { composeIfcx } = {}) {
   deepEqual(before.schemas ?? {}, after.schemas ?? {}, 'schemas', diffs, MAX_DIFFS);
   deepEqual(extraTop(before), extraTop(after), 'extraTopLevel', diffs, MAX_DIFFS);
 
-  const beforeMap = groupByPath(before.data);
-  const afterMap = groupByPath(after.data);
-  const beforePaths = [...beforeMap.keys()].sort();
-  const afterPaths = [...afterMap.keys()].sort();
+  const beforeMap = groupByPath(before.data), afterMap = groupByPath(after.data);
+  const beforePaths = [...beforeMap.keys()].sort(), afterPaths = [...afterMap.keys()].sort();
   if (beforePaths.length !== afterPaths.length || beforePaths.some((p, i) => p !== afterPaths[i])) {
-    const missing = beforePaths.filter((p) => !afterMap.has(p));
-    const extra = afterPaths.filter((p) => !beforeMap.has(p));
+    const missing = beforePaths.filter((p) => !afterMap.has(p)), extra = afterPaths.filter((p) => !beforeMap.has(p));
     diffs.push(`data paths differ (missing=${missing.length} [${missing.slice(0, 3)}], extra=${extra.length} [${extra.slice(0, 3)}])`);
-  } else {
-    for (const p of beforePaths) {
-      deepEqual(beforeMap.get(p), afterMap.get(p), `data["${p}"]`, diffs, MAX_DIFFS);
-      if (diffs.length >= MAX_DIFFS) break;
-    }
-  }
+  } else for (const p of beforePaths) { deepEqual(beforeMap.get(p), afterMap.get(p), `data["${p}"]`, diffs, MAX_DIFFS); if (diffs.length >= MAX_DIFFS) break; }
 
   if (diffs.length === 0 && typeof composeIfcx === 'function') {
-    const compA = composeIfcx(before);
-    const compB = composeIfcx(after);
-    if (compA.size !== compB.size) {
-      diffs.push(`composed size ${compA.size} !== ${compB.size}`);
-    } else {
+    const compA = composeIfcx(before), compB = composeIfcx(after);
+    if (compA.size !== compB.size) diffs.push(`composed size ${compA.size} !== ${compB.size}`);
+    else {
       const cmpTuple = ([k1], [k2]) => (k1 < k2 ? -1 : k1 > k2 ? 1 : 0);
       for (const [p, nodeA] of compA) {
         const nodeB = compB.get(p);

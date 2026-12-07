@@ -16,7 +16,7 @@
 
 import { escapeStepString, formatStepReal } from '@ifc-lite/data';
 import { isValidUuid, uuidToIfcGuid } from '@ifc-lite/encoding';
-import { ATTR, composeIfcx, parseV5aKey, type ComposedNode, type IfcClass, type IfcxFile, type IfcxNode } from '@ifc-lite/ifcx';
+import { ATTR, blake3Digest, composeIfcx, parseV5aKey, type ComposedNode, type IfcClass, type IfcxFile, type IfcxNode } from '@ifc-lite/ifcx';
 import type { IfcxToStepResult } from './ifcx-to-step.js';
 import {
   applyLinearMat4, asExactTriangleMesh, deterministicGuid, emitLocalPlacement, emitStyledTriangleFaceSet,
@@ -337,8 +337,10 @@ export function exportNativeIfcxToStep(file: IfcxFile, options: { timeStamp?: st
   });
   const extraTopLevel: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(file)) if (!STANDARD_TOP_KEYS.has(k) && v !== undefined) extraTopLevel[k] = v;
+  const docStartId = nextId;
+  const stepDigest = blake3Digest(lines.filter((l) => !/^#\d+=(?:IFCCARTESIANPOINTLIST3D|IFCTRIANGULATEDFACESET)\(/i.test(l)).join('\n'));
   const payload = JSON.stringify({
-    formatVersion: 1, header: file.header, imports: file.imports ?? [], schemas: file.schemas ?? {}, meshRefs,
+    formatVersion: 1, docStartId, stepDigest, header: file.header, imports: file.imports ?? [], schemas: file.schemas ?? {}, meshRefs,
     ...(Object.keys(guidToPath).length > 0 ? { guidToPath } : {}),
     ...(Object.keys(psetNameMap).length > 0 ? { psetNameMap } : {}),
     ...(Object.keys(propKeyMap).length > 0 ? { propKeyMap } : {}),

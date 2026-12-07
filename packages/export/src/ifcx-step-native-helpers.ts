@@ -113,21 +113,16 @@ export function normalizeStepTimestamp(raw: string): { stamp: string; unixSec: n
 export function asExactTriangleMesh(value: unknown): ExactTriangleMesh | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const obj = value as Record<string, unknown>;
-  const keys = Object.keys(obj);
-  if (keys.length !== 2 || !Object.hasOwn(obj, 'points') || !Object.hasOwn(obj, 'faceVertexIndices')) return null;
+  if (Object.keys(obj).length !== 2 || !Object.hasOwn(obj, 'points') || !Object.hasOwn(obj, 'faceVertexIndices')) return null;
   const { points, faceVertexIndices } = obj;
-  if (!Array.isArray(points) || !Array.isArray(faceVertexIndices)) return null;
-  if (points.length === 0 || faceVertexIndices.length === 0 || faceVertexIndices.length % 3 !== 0) return null;
+  if (!Array.isArray(points) || !Array.isArray(faceVertexIndices) || points.length === 0 || faceVertexIndices.length === 0 || faceVertexIndices.length % 3 !== 0) return null;
   for (let i = 0; i < points.length; i++) {
     const p = points[i];
-    if (!Array.isArray(p) || p.length !== 3) return null;
-    if (typeof p[0] !== 'number' || typeof p[1] !== 'number' || typeof p[2] !== 'number') return null;
-    if (!Number.isFinite(p[0]) || !Number.isFinite(p[1]) || !Number.isFinite(p[2])) return null;
+    if (!Array.isArray(p) || p.length !== 3 || !p.every((c) => typeof c === 'number' && Number.isFinite(c))) return null;
   }
-  const n = points.length;
   for (let i = 0; i < faceVertexIndices.length; i++) {
     const idx = faceVertexIndices[i];
-    if (typeof idx !== 'number' || !Number.isInteger(idx) || idx < 0 || idx >= n) return null;
+    if (typeof idx !== 'number' || !Number.isInteger(idx) || idx < 0 || idx >= points.length) return null;
   }
   return { points: points as number[][], faceVertexIndices: faceVertexIndices as number[] };
 }
@@ -135,13 +130,9 @@ export function asExactTriangleMesh(value: unknown): ExactTriangleMesh | null {
 export function splitUtf16Safe(text: string, maxChars: number): string[] {
   if (!Number.isInteger(maxChars) || maxChars < 1) throw new Error('maxChars must be a positive integer.');
   const chunks: string[] = [];
-  let i = 0;
-  while (i < text.length) {
+  for (let i = 0; i < text.length; ) {
     let end = Math.min(i + maxChars, text.length);
-    if (end < text.length) {
-      const code = text.charCodeAt(end - 1);
-      if (code >= 0xd800 && code <= 0xdbff && end - 1 > i) end--;
-    }
+    if (end < text.length && text.charCodeAt(end - 1) >= 0xd800 && text.charCodeAt(end - 1) <= 0xdbff && end - 1 > i) end--;
     chunks.push(text.slice(i, end));
     i = end;
   }
@@ -154,15 +145,11 @@ export function serializePropertyNominal(value: unknown): string | null {
   if (raw === null || raw === undefined) return null;
   if (typeof raw === 'boolean') return `IFCBOOLEAN(${raw ? '.T.' : '.F.'})`;
   if (typeof raw === 'number' && Number.isFinite(raw)) {
-    if ((declaredType === 'IFCINTEGER' || declaredType === undefined) && Number.isInteger(raw) && Math.abs(raw) <= MAX_IFC_TIMESTAMP) {
-      return `IFCINTEGER(${raw})`;
-    }
-    return `IFCREAL(${formatStepReal(raw)})`;
+    return (declaredType === 'IFCINTEGER' || declaredType === undefined) && Number.isInteger(raw) && Math.abs(raw) <= MAX_IFC_TIMESTAMP
+      ? `IFCINTEGER(${raw})` : `IFCREAL(${formatStepReal(raw)})`;
   }
   if (typeof raw === 'string') {
-    const wrapper = declaredType === 'IFCLABEL' && raw.length <= 255 ? 'IFCLABEL'
-      : declaredType === 'IFCIDENTIFIER' && raw.length <= 255 ? 'IFCIDENTIFIER'
-      : 'IFCTEXT';
+    const wrapper = declaredType === 'IFCLABEL' && raw.length <= 255 ? 'IFCLABEL' : declaredType === 'IFCIDENTIFIER' && raw.length <= 255 ? 'IFCIDENTIFIER' : 'IFCTEXT';
     return `${wrapper}('${escapeStepString(raw)}')`;
   }
   return null;
@@ -174,8 +161,7 @@ export function readIfcxGeoreference(composed: Map<string, ComposedNode>): IfcxG
     const raw = node.attributes.get('ifclite::georeference::v1');
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
     const obj = raw as Record<string, unknown>;
-    const crs = obj.IfcProjectedCRS as Record<string, unknown> | undefined;
-    const map = obj.IfcMapConversion as Record<string, unknown> | undefined;
+    const crs = obj.IfcProjectedCRS as Record<string, unknown> | undefined, map = obj.IfcMapConversion as Record<string, unknown> | undefined;
     if (!crs || !map || typeof crs.Name !== 'string' || !/^EPSG:\d+$/.test(crs.Name)) continue;
     const vals = [map.Eastings, map.Northings, map.OrthogonalHeight, map.XAxisAbscissa, map.XAxisOrdinate, map.Scale];
     if (!vals.every((v): v is number => typeof v === 'number' && Number.isFinite(v))) continue;
@@ -188,12 +174,7 @@ export function readIfcxGeoreference(composed: Map<string, ComposedNode>): IfcxG
 
 function readLocalMatrix(node: ComposedNode | undefined): Mat4 | undefined {
   const m = (node?.attributes.get(ATTR.TRANSFORM) as { transform?: unknown } | undefined)?.transform;
-  if (!Array.isArray(m) || m.length !== 4) return undefined;
-  for (let r = 0; r < 4; r++) {
-    const row = m[r];
-    if (!Array.isArray(row) || row.length !== 4) return undefined;
-    for (let c = 0; c < 4; c++) if (typeof row[c] !== 'number' || !Number.isFinite(row[c])) return undefined;
-  }
+  if (!Array.isArray(m) || m.length !== 4 || m.some((r) => !Array.isArray(r) || r.length !== 4 || r.some((v) => typeof v !== 'number' || !Number.isFinite(v)))) return undefined;
   return m as Mat4;
 }
 

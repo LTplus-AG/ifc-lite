@@ -93,12 +93,16 @@ describe('Native IFCX -> IFC4 -> IFCX lossless round-trip', () => {
     expect(after).toEqual(doc);
     expect(restored.stats.meshCount).toBe(3);
     expect(composeIfcx(after).get('open-1')?.attributes.get(ATTR.MESH)).toEqual({ $stepMeshRef: 999 });
-    // Filtering flags (includeGeometry: false, includeProperties: false) are never bypassed by restoration
+    // Filtering flags (includeGeometry/includeProperties/visibleOnly) & external STEP edits never return stale restored IFCX
     const noGeom = new Ifc5Exporter(store).export({ preserveStep: true, includeGeometry: false });
-    expect(noGeom.stats.meshCount).toBe(0);
-    expect((JSON.parse(noGeom.content) as IfcxFile).data.some((n) => n.attributes && ATTR.MESH in n.attributes)).toBe(false);
+    expect(noGeom.stats.meshCount).toBe(0); expect((JSON.parse(noGeom.content) as IfcxFile).data.some((n) => n.attributes && ATTR.MESH in n.attributes)).toBe(false);
     const noProps = JSON.parse(new Ifc5Exporter(store).export({ preserveStep: true, includeProperties: false }).content) as IfcxFile;
     expect(noProps.data.some((n) => Object.keys(n.attributes ?? {}).some((k) => k.includes('IsExternal')))).toBe(false);
+    const wallExpressId = Array.from({ length: store.entities.count }, (_, i) => store.entities.expressId[i]).find((id) => store.entities.getName(id).startsWith('Waaa'))!;
+    expect(() => new Ifc5Exporter(store).export({ preserveStep: true, visibleOnly: true, hiddenEntityIds: new Set([wallExpressId]) })).toThrow(/visibleOnly/);
+    const extEdited = text.replace("IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.T.),$);", "IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.F.),$);");
+    const extRestored = composeIfcx(JSON.parse(new Ifc5Exporter(await parseStep(new TextEncoder().encode(extEdited))).export({ preserveStep: true }).content) as IfcxFile);
+    expect([...extRestored.values()].some((n) => n.attributes.get('bsi::ifc::prop::IsExternal') === false)).toBe(true);
 
     // Re-hydrated PnIndex remapping, IFC4X3 TagList slot, and malformed STEP geometry rejection
     const pnText = text.replace('((1,2,3),(1,3,4)),$);', '((4,3,2),(4,2,1)),(4,3,2,1));').replace(/IFCCARTESIANPOINTLIST3D\(\(([^;]+)\)\);/, "IFCCARTESIANPOINTLIST3D(($1),('a','b','c','d'));");

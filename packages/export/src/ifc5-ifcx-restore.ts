@@ -14,17 +14,18 @@ import { asSourceBytes, extractPropertiesOnDemand, type IfcDataStore } from '@if
 import { IfcTypeEnum } from '@ifc-lite/data';
 import { ifcGuidToUuid, isValidIfcGuid } from '@ifc-lite/encoding';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { ATTR, IFCLITE_ATTR, V5A_ATTR_PREFIX, composeIfcx, type IfcxFile, type IfcxNode } from '@ifc-lite/ifcx';
+import { ATTR, IFCLITE_ATTR, V5A_ATTR_PREFIX, blake3Digest, composeIfcx, type IfcxFile, type IfcxNode } from '@ifc-lite/ifcx';
 import type { Ifc5ExportOptions, Ifc5ExportResult } from './ifc5-exporter.js';
 import { IFCX_DOC_CHUNK_PREFIX, IFCX_DOC_PSET_NAME } from './ifcx-step-native.js';
 import { utf8ByteLength } from './ifc5-step-roundtrip.js';
 import { withoutComments } from './step-comment-skip.js';
 
 interface StoredIfcxPayload {
-  formatVersion: number; header: IfcxFile['header']; imports: IfcxFile['imports'];
-  schemas: IfcxFile['schemas']; meshRefs?: Array<[number, number]>;
-  guidToPath?: Record<string, string>; psetNameMap?: Record<string, Record<string, string>>;
-  propKeyMap?: Record<string, Record<string, string>>; extraTopLevel?: Record<string, unknown>; data: IfcxNode[];
+  formatVersion: number; docStartId?: number; stepDigest?: string;
+  header: IfcxFile['header']; imports: IfcxFile['imports']; schemas: IfcxFile['schemas'];
+  meshRefs?: Array<[number, number]>; guidToPath?: Record<string, string>;
+  psetNameMap?: Record<string, Record<string, string>>; propKeyMap?: Record<string, Record<string, string>>;
+  extraTopLevel?: Record<string, unknown>; data: IfcxNode[];
 }
 
 const ROOT_PROP_NAMES = new Set(['Name', 'Description', 'ObjectType']);
@@ -146,7 +147,7 @@ function parseTriangulatedFaceSet(rawLine: string): { pointsId: number; faceVert
   return { pointsId, faceVertexIndices, pnIndex };
 }
 
-function parseStoredPayload(props: Array<{ name: string; value: unknown }>): StoredIfcxPayload | undefined {
+function parseStoredPayload(props: Array<{ name: string; value: unknown }>): { payload: StoredIfcxPayload; chunkCount: number } | undefined {
   const indexedChunks: Array<{ idx: number; text: string }> = [];
   for (const prop of props) {
     if (!prop.name.startsWith(IFCX_DOC_CHUNK_PREFIX)) continue;
@@ -170,27 +171,43 @@ function parseStoredPayload(props: Array<{ name: string; value: unknown }>): Sto
     const n = parsed.data[i];
     if (!isPlainObject(n) || typeof n.path !== 'string' || (n.attributes !== undefined && n.attributes !== null && !isPlainObject(n.attributes))) throw new Error(`Invalid node at data[${i}] in ${IFCX_DOC_PSET_NAME}.`);
   }
-  return parsed;
+  return { payload: parsed, chunkCount: indexedChunks.length };
 }
 
 /**
- * If `dataStore` carries `IfcLite_IfcxDocument` on `IfcProject`, restore the
- * exact IFCX document, re-hydrate native `IfcTriangulatedFaceSet` geometry, and
- * reconcile effective `MutablePropertyView` edits.
+ * If `dataStore` carries an unmodified `IfcLite_IfcxDocument` on `IfcProject`,
+ * restore the exact IFCX document, re-hydrate native `IfcTriangulatedFaceSet`
+ * geometry, and reconcile effective `MutablePropertyView` edits. Falls back to
+ * live STEP -> IFCX export if filtering options are set or non-mesh STEP records
+ * were externally modified.
  */
 export function tryRestoreIfcxFromStep(dataStore: IfcDataStore, mutationView: MutablePropertyView | null, options: Ifc5ExportOptions): Ifc5ExportResult | undefined {
-  if (!options.preserveStep || options.visibleOnly || options.includeGeometry === false || options.includeProperties === false) return undefined;
+  if (!options.preserveStep || options.visibleOnly || options.includeGeometry === false || options.includeProperties === false || Boolean(options.stripPathPrefix)) return undefined;
   let projectId: number | null = null;
-  for (let i = 0; i < dataStore.entities.count; i++) {
-    if (dataStore.entities.typeEnum[i] === IfcTypeEnum.IfcProject) { projectId = dataStore.entities.expressId[i]; break; }
-  }
+  for (let i = 0; i < dataStore.entities.count; i++) if (dataStore.entities.typeEnum[i] === IfcTypeEnum.IfcProject) { projectId = dataStore.entities.expressId[i]; break; }
   if (projectId === null) return undefined;
   const props = (dataStore.properties?.getForEntity(projectId) ?? []).find((s) => s.name === IFCX_DOC_PSET_NAME)?.properties
     ?? extractPropertiesOnDemand(dataStore, projectId).find((s) => s.name === IFCX_DOC_PSET_NAME)?.properties;
   if (!props || props.length === 0) return undefined;
 
-  const parsed = parseStoredPayload(props);
-  if (!parsed) return undefined;
+  const stored = parseStoredPayload(props);
+  if (!stored) return undefined;
+  const { payload: parsed, chunkCount } = stored;
+
+  const source = asSourceBytes(dataStore.source);
+  if (typeof parsed.stepDigest === 'string' && typeof parsed.docStartId === 'number' && Number.isSafeInteger(parsed.docStartId)) {
+    const docEndId = parsed.docStartId + chunkCount + 1;
+    const digestLines: string[] = [];
+    for (const id of [...dataStore.entityIndex.byId.keys()].sort((a, b) => a - b)) {
+      if (id >= parsed.docStartId && id <= docEndId) continue;
+      const ref = dataStore.entityIndex.byId.get(id)!;
+      const t = ref.type.toUpperCase();
+      if (t === 'IFCCARTESIANPOINTLIST3D' || t === 'IFCTRIANGULATEDFACESET') continue;
+      if (ref.byteOffset < 0 || ref.byteOffset + ref.byteLength > source.byteLength) return undefined;
+      digestLines.push(source.decodeUtf8(ref.byteOffset, ref.byteOffset + ref.byteLength).trim());
+    }
+    if (blake3Digest(digestLines.join('\n')) !== parsed.stepDigest) return undefined;
+  }
 
   const meshRefByIndex = new Map<number, number>();
   if (parsed.meshRefs !== undefined) {
@@ -206,7 +223,6 @@ export function tryRestoreIfcxFromStep(dataStore: IfcDataStore, mutationView: Mu
     }
   }
 
-  const source = asSourceBytes(dataStore.source);
   const readRecord = (entityId: number, label: string): string => {
     const ref = dataStore.entityIndex.byId.get(entityId);
     if (!ref) throw new Error(`Missing native ${label} #${entityId} referenced by ${IFCX_DOC_PSET_NAME}.`);

@@ -17,6 +17,11 @@ so any wasm32 line that differs from native fails. The pin is absolute, not a
 native-vs-wasm32 diff, because no single run sees both targets: each leg can
 only compare itself with a recorded value, as `mesh_determinism` does.
 
+Box inputs carry per-face outward normals, as an extrusion emits them. The
+boolean and clip outputs do not depend on input normals: giving the boxes real
+normals instead of zeros moved only the two `union_mesh` lines that hand an
+input back (`empty_operand`, and the plain merge on a budget trip).
+
 Inputs are built without trig except where a case says so: boxes, rotations by
 the exact 0.6/0.8 cosine/sine pair, and literal profile points.
 `extrude_profile/circle32_sincos` computes its 32 profile points with
@@ -54,8 +59,8 @@ host, 2026-12-07.
 | aarch64-apple-darwin | debug, release | matches pin (source of the pin) |
 | wasm32-wasip1, wasmtime 47.0.3 | debug, release | matches pin, 35 of 35 lines |
 | wasm32-unknown-unknown, wasm-pack 0.14 in Node 22 | debug, release | matches pin, 35 of 35 lines; a corrupted pin line makes it fail |
-| aarch64-unknown-linux-gnu, glibc 2.36 (Docker, `rust:1-bookworm`) | debug | one-off local run, not repeated in CI: matches pin (run before `kernel_union/both_empty` was added and error text dropped from the lines; every other line is unchanged) |
-| x86_64-unknown-linux-gnu, glibc 2.36 (Docker under Rosetta) | debug | matches pin (same 34-line run as aarch64 Linux). Rosetta reports no FMA/AVX2 to glibc, so glibc's FMA variants of `sin`/`cos` were not exercised; CI's x86_64 hardware runs them. |
+| aarch64-unknown-linux-gnu, glibc 2.36 (Docker, `rust:1-bookworm`) | debug | one-off local run, not repeated in CI: matches pin |
+| x86_64-unknown-linux-gnu, glibc 2.36 (Docker under Rosetta) | debug | matches pin. Rosetta reports no FMA/AVX2 to glibc, so glibc's FMA variants of `sin`/`cos` were not exercised; CI's x86_64 hardware runs them. |
 | x86_64-apple-darwin under Rosetta | debug | not run: the test process hung uninterruptibly at start. |
 
 ## Per-op table
@@ -141,7 +146,9 @@ the mesh-determinism trig gap; that gap remains documented for its own fixture.
    `KernelOutputInvalid`, not a budget reason.
 4. The processor entry also records informational `KernelError` failures on
    meshes it accepts. A policy of "any failure recorded means failure" would
-   reject results the processor deliberately keeps.
+   reject results the processor deliberately keeps. The kernel entry returns
+   a bare `Mesh` and has no failure channel: on the same input it reports
+   nothing beyond `tripped() = false`.
 5. `subtract_operand` reports a trip as a rejection with `OperandTooLarge`, a
    different shape from either union entry. The doc comment on
    `BoolFailureReason::OperandTooLarge` (`diagnostics.rs`) calls it historical

@@ -52,32 +52,50 @@ fn outcome<E>(r: Result<Mesh, E>) -> String {
     r.map_or_else(|_| "Err".to_owned(), |m| format!("Ok {}", mesh_fields(&m)))
 }
 
-/// Axis-aligned box `[o, o + size]`, 12 outward-wound triangles.
+/// Axis-aligned box `[o, o + size]`: 12 outward-wound triangles, 4 vertices
+/// per face carrying that face's outward normal, as an extrusion emits them.
 fn cuboid(o: [f64; 3], size: [f64; 3]) -> Mesh {
-    let mut m = Mesh::with_capacity(8, 36);
-    for i in 0..8 {
-        let p = Point3::new(
+    // Corner `i` sits at `o + size * (bit0, bit1, bit2)` of `i`.
+    let corner = |i: u32| {
+        Point3::new(
             o[0] + size[0] * f64::from(i & 1),
             o[1] + size[1] * f64::from((i >> 1) & 1),
             o[2] + size[2] * f64::from((i >> 2) & 1),
-        );
-        m.add_vertex(p, Vector3::zeros());
-    }
-    for f in [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]] {
-        m.add_triangle(f[0], f[1], f[2]);
-        m.add_triangle(f[0], f[2], f[3]);
+        )
+    };
+    let faces = [
+        ([0, 2, 3, 1], [0.0, 0.0, -1.0]),
+        ([4, 5, 7, 6], [0.0, 0.0, 1.0]),
+        ([0, 1, 5, 4], [0.0, -1.0, 0.0]),
+        ([2, 6, 7, 3], [0.0, 1.0, 0.0]),
+        ([0, 4, 6, 2], [-1.0, 0.0, 0.0]),
+        ([1, 3, 7, 5], [1.0, 0.0, 0.0]),
+    ];
+    let mut m = Mesh::with_capacity(24, 36);
+    for (f, n) in faces {
+        let base = m.vertex_count() as u32;
+        for i in f {
+            m.add_vertex(corner(i), Vector3::new(n[0], n[1], n[2]));
+        }
+        m.add_triangle(base, base + 1, base + 2);
+        m.add_triangle(base, base + 2, base + 3);
     }
     m
 }
 
 /// `m` rotated about z by the rotation whose cosine/sine are 0.6/0.8 (exact
-/// literals, so no target libm is involved), then translated.
+/// literals, so no target libm is involved), then translated. Normals turn
+/// with the positions.
 fn rotated(m: &Mesh, t: [f64; 3]) -> Mesh {
     let (c, s) = (0.6_f64, 0.8_f64);
     let mut out = Mesh::with_capacity(m.vertex_count(), m.indices.len());
-    for p in m.positions.chunks_exact(3) {
+    for (p, n) in m.positions.chunks_exact(3).zip(m.normals.chunks_exact(3)) {
         let (x, y, z) = (f64::from(p[0]), f64::from(p[1]), f64::from(p[2]));
-        out.add_vertex(Point3::new(c * x - s * y + t[0], s * x + c * y + t[1], z + t[2]), Vector3::zeros());
+        let (nx, ny, nz) = (f64::from(n[0]), f64::from(n[1]), f64::from(n[2]));
+        out.add_vertex(
+            Point3::new(c * x - s * y + t[0], s * x + c * y + t[1], z + t[2]),
+            Vector3::new(c * nx - s * ny, s * nx + c * ny, nz),
+        );
     }
     out.indices.clone_from(&m.indices);
     out

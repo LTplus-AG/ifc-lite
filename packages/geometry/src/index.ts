@@ -112,7 +112,7 @@ import type { LandXmlTerrainExport, LandXmlTerrainExportOptions } from './landxm
 import { getStreamingBatchSize, convertMeshCollectionToBatch, withBuildingRotation } from './geometry-coordinate.js';
 import { resolveRtcFrame, type RtcFrame } from './rtc-frame.js';
 import { streamNativeGeometry } from './geometry-native.js';
-import { processParallel, type ProcessParallelOptions } from './geometry-parallel.js';
+import type { ProcessParallelOptions } from './geometry-parallel-options.js';
 import { acquireWasmStreamingOperation } from './wasm-streaming-guard.js';
 import { canRunWorkerPool } from './worker-count.js';
 import type { StallPhaseHandle } from './stall-phase.js';
@@ -758,10 +758,10 @@ export class GeometryProcessor {
     /** See `ProcessParallelOptions.stallPhaseHandle` (#4902). */
     stallPhaseHandle?: StallPhaseHandle, trace?: ProcessParallelOptions['trace'], // #6956
   ): AsyncGenerator<StreamingGeometryEvent> {
-    // Initialize if needed
-    if (!this.bridge?.isInitialized()) {
-      await this.init();
-    }
+    // Lazy-load geometry-parallel in parallel with WASM init (off eager bundle).
+    const [{ processParallel }] = await Promise.all([
+      import('./geometry-parallel.js'), !this.bridge?.isInitialized() ? this.init() : Promise.resolve(),
+    ]);
 
     yield* processParallel(buffer, this.coordinateHandler, sharedRtcOffset, existingSab, {
       onEntityIndex,

@@ -4,7 +4,7 @@
 
 import type { TessellationQuality } from './types.js';
 import type { BatchSizingConfig } from './batch-sizing.js';
-import type { BlockedSourceTransfer } from './blocked-source.js';
+import type { BlockedSourceTransfer } from './blocked-source-types.js';
 import type { StallPhaseHandle } from './stall-phase.js';
 import type { LoadTrace } from '@ifc-lite/load-trace';
 

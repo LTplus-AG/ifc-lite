@@ -202,7 +202,6 @@ export async function launchSparsePrepass(input: SparsePrepassDispatchInput): Pr
       console.warn('[stream][ooc] onBlockedSource callback failed:', err);
     }
   } else if (input.sharedBuffer) {
-    if (input.isAborted?.()) return;
     sourceBacking = input.sharedBuffer;
     input.onSourceReady?.(byteSourceFromBacking(sourceBacking, 256 * 1024));
   } else {

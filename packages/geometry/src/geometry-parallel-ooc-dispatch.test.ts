@@ -202,10 +202,11 @@ describe('unpackShardResultMessage and runWithMaterializedSab', () => {
   });
 
   it('launchSparsePrepass stops without callbacks or worker messages when aborted during block assembly', async () => {
-    let aborted = false;
+    let abortChecks = 0;
     const onBlockedSource = vi.fn();
     const onEntityIndex = vi.fn();
     const onIndexReady = vi.fn();
+    const onSourceReady = vi.fn();
     const postMessage = vi.fn();
     const prepassWorker = { postMessage } as unknown as Worker;
     const sparse = new SparsePool(null, {
@@ -215,7 +216,7 @@ describe('unpackShardResultMessage and runWithMaterializedSab', () => {
     }, 64 * 1024 * 1024, 16);
 
     const payload = new Uint8Array([65, 66, 67, 68]);
-    aborted = true;
+    // Pass the post-dynamic-import check (call 1) and trip abort during assembleBlockedSource (call 2).
     await launchSparsePrepass({
       stitched: {
         ids: Uint32Array.of(1),
@@ -238,10 +239,13 @@ describe('unpackShardResultMessage and runWithMaterializedSab', () => {
       sparse,
       options: { onBlockedSource, onEntityIndex },
       prepassWorker,
+      onSourceReady,
       onIndexReady,
-      isAborted: () => aborted,
+      isAborted: () => ++abortChecks >= 2,
     });
 
+    expect(abortChecks).toBe(2);
+    expect(onSourceReady).not.toHaveBeenCalled();
     expect(onBlockedSource).not.toHaveBeenCalled();
     expect(onEntityIndex).not.toHaveBeenCalled();
     expect(onIndexReady).not.toHaveBeenCalled();

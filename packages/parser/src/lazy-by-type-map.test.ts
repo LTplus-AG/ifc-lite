@@ -74,7 +74,7 @@ describe('LazyByTypeMap', () => {
     expect([...map.keys()]).toEqual([]);
   });
 
-  it('forEachId and sampleIds scan columns without materializing buckets', () => {
+  it('structuralSourceIds inspects keys() without materializing buckets', () => {
     const map = createLazyByTypeMap({
       expressIds: Uint32Array.from([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
       typeIndices: Uint16Array.from([0, 1, 0, 1, 0, 0, 0, 0, 0, 0]),
@@ -83,16 +83,9 @@ describe('LazyByTypeMap', () => {
     let getCalls = 0;
     const origGet = map.get.bind(map);
     map.get = (k: string) => { getCalls++; return origGet(k); };
-    const seen: number[] = [];
-    map.forEachId('IFCCARTESIANPOINT', (id) => seen.push(id));
-    expect(seen).toEqual([1, 3, 5, 6, 7, 8, 9, 10]);
-
-    const exclude = new Map<number, number>([[3, 1], [8, 2]]);
-    // Remaining points: [1, 5, 6, 7, 9, 10] (6 items), stride(3) -> indices 0, 2, 4 -> [1, 6, 9]
-    expect(map.sampleIds('IFCCARTESIANPOINT', 3, exclude)).toEqual([1, 6, 9]);
-    expect(map.sampleIds('IFCCARTESIANPOINT', 10, exclude)).toEqual([1, 5, 6, 7, 9, 10]);
-    expect(map.sampleIds('IFCSLAB', 3)).toEqual([]);
-    // The helpers and structuralSourceIds must inspect keys() and columns only without calling get().
+    expect(map.getCount('IFCCARTESIANPOINT')).toBe(8);
+    expect([...map.getTypeCounts()]).toEqual([['IFCCARTESIANPOINT', 8], ['IFCWALL', 2]]);
+    // Count helpers and structuralSourceIds must inspect keys() and columns only without calling get().
     expect(structuralSourceIds(map).size).toBe(0);
     expect(getCalls).toBe(0);
   });
@@ -112,7 +105,7 @@ describe('LazyByTypeMap', () => {
     expect(map.size).toBe(0);
   });
 
-  it('handles empty columns, mixed-case orderedTypeKeys, mismatched lengths, sampleIds NaN/floats, and in-place edits', () => {
+  it('handles empty columns, mixed-case orderedTypeKeys, mismatched lengths, explicit undefined values, and in-place edits', () => {
     const empty = createLazyByTypeMap({
       expressIds: new Uint32Array(0),
       typeIndices: new Uint16Array(0),
@@ -132,19 +125,8 @@ describe('LazyByTypeMap', () => {
     expect([...mixedOrder.keys()]).toEqual(['IFCCARTESIANPOINT', 'IFCWALL']);
     expect(mixedOrder.getCount('IFCWALL')).toBe(3);
 
-    // sampleIds NaN/float/Infinity consistency across unmaterialized and materialized paths
     const unmat = createLazyByTypeMap(makeColumns());
-    expect(unmat.sampleIds('IFCWALL', Number.NaN)).toEqual([]);
-    expect(unmat.sampleIds('IFCWALL', 0)).toEqual([]);
-    expect(unmat.sampleIds('IFCWALL', 0.5)).toEqual([]);
-    expect(unmat.sampleIds('IFCWALL', 2.5)).toEqual([10, 30]);
-    expect(unmat.sampleIds('IFCWALL', Number.POSITIVE_INFINITY)).toEqual([10, 30, 40]);
-
     const matWall = unmat.get('IFCWALL')!;
-    expect(unmat.sampleIds('IFCWALL', Number.NaN)).toEqual([]);
-    expect(unmat.sampleIds('IFCWALL', 0.5)).toEqual([]);
-    expect(unmat.sampleIds('IFCWALL', 2.5)).toEqual([10, 30]);
-    expect(unmat.sampleIds('IFCWALL', Number.POSITIVE_INFINITY)).toEqual([10, 30, 40]);
     expect(unmat.getCount('IFCCARTESIANPOINT')).toBe(2);
 
     // In-place mutation to a materialized bucket invalidates isPristineColumnsView deterministically
@@ -155,6 +137,19 @@ describe('LazyByTypeMap', () => {
     expect(unmat.isPristineColumnsView).toBe(true);
     matWall[0] = 777;
     expect(unmat.isPristineColumnsView).toBe(false);
+
+    // Explicitly stored undefined values remain visible in get/values/entries/forEach/counts
+    const undefMap = createLazyByTypeMap(makeColumns());
+    (undefMap as Map<string, number[] | undefined>).set('IFCWALL', undefined);
+    expect(undefMap.has('IFCWALL')).toBe(true);
+    expect(undefMap.get('IFCWALL')).toBeUndefined();
+    expect(undefMap.getCount('IFCWALL')).toBe(0);
+    expect(undefMap.getTypeCounts().get('IFCWALL')).toBe(0);
+    expect([...undefMap.values()]).toEqual([undefined, [20, 50]]);
+    expect([...undefMap.entries()]).toEqual([['IFCWALL', undefined], ['IFCCARTESIANPOINT', [20, 50]]]);
+    const visited: Array<[string, number[] | undefined]> = [];
+    undefMap.forEach((v, k) => visited.push([k, v]));
+    expect(visited).toEqual([['IFCWALL', undefined], ['IFCCARTESIANPOINT', [20, 50]]]);
 
     // Deterministic equality catches 32-bit-hash-colliding edits like [1, 2] -> [2147483649, 2147483650]
     const collisionMap = createLazyByTypeMap({

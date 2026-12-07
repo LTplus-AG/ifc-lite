@@ -297,8 +297,14 @@ export async function prepareColumnarEntities(
     relSeenTypes: censusRelSeenTypes,
     relUnindexedTypes: censusRelUnindexedTypes,
   });
+  let lazyByTypeCache: Map<string, number[]> | undefined;
   return {
-    byType: useLazyByType ? new LazyByTypeMap(columns!, primaryTypeOrder) : byType,
+    get byType(): Map<string, number[]> {
+      if (!lazyByTypeCache) {
+        lazyByTypeCache = useLazyByType ? new LazyByTypeMap(columns!, primaryTypeOrder) : byType;
+      }
+      return lazyByTypeCache;
+    },
     getTypeUpper, indexedCount, propertyAtomCount, dropCensus,
     spatialRefs, geometryRefs, relationshipRefs, propertyRelRefs,
     propertySetIds, quantitySetIds, associationRelRefs, typeObjectRefs, otherRelevantRefs, groupRefs,

@@ -8,7 +8,7 @@
 
 import type { ParserMemorySnapshot } from './data-store-transport.js';
 import type { IfcSourceTransfer } from './source-bytes.js';
-import type { IndexTransportMode, WorkerStorePayload } from './worker-index-publication.js';
+import type { IndexTransportMode, WorkerStorePayload } from './worker-index-types.js';
 
 /** Input message: pass either a SAB or a blocked source transfer and an opaque request id. */
 export interface ParserWorkerInputMessage {

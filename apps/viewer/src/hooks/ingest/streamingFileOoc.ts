@@ -21,6 +21,7 @@ import { headIsZip } from './sourceBuffers.js';
 import { planCacheWrite } from '../cacheTier.js';
 import { getGeomWorkerOverride, isMeshOnlyCacheEnabled } from '../../store/constants.js';
 import { isGlobalInstancingEnabled } from '../../utils/gpuInstancingConfig.js';
+import { resolveOutOfCoreSetting } from '../../utils/outOfCoreConfig.js';
 import { CACHE_MAX_SOURCE_SIZE, CACHE_MESH_ONLY_MAX_SIZE, CACHE_SIZE_THRESHOLD } from '../../utils/ifcConfig.js';
 import type { GeometryKernelLoad } from './geometryEventSource.js';
 
@@ -30,6 +31,8 @@ export interface StreamingFileOocCheck {
   pointCloudFormat: string | null;
   mergeLayers: boolean;
   kernel: GeometryKernelLoad;
+  primary?: boolean;
+  retry?: boolean;
   readFeatureFlag?: (key: string) => unknown;
   workerCountOverride?: number;
 }
@@ -45,7 +48,12 @@ export function canStreamFileOutOfCore(input: StreamingFileOocCheck): boolean {
   if (input.fileSize < AUTO_OUT_OF_CORE_MIN_BYTES) return false;
   if (!canRunWorkerPool() || !WorkerParser.isSupported()) return false;
   if (input.kernel.kind !== 'exact' || input.mergeLayers || isGlobalInstancingEnabled(input.readFeatureFlag)) return false;
-  if (!readOutOfCoreFlagForSize(input.fileSize)) return false;
+  const configured = resolveOutOfCoreSetting(
+    { primary: input.primary ?? true, retry: input.retry ?? false },
+    input.readFeatureFlag,
+  );
+  if (configured === false) return false;
+  if (configured !== true && !readOutOfCoreFlagForSize(input.fileSize)) return false;
   const fileSizeMB = input.fileSize / (1024 * 1024);
   const plannedWorkers = planLoadWorkerCount(
     fileSizeMB,
@@ -149,7 +157,7 @@ export function createStreamingFileOocSession(active: boolean): StreamingFileOoc
       startParser();
     },
     resolveServerIdentity(fallbackIdentity) {
-      if (!active) return;
+      if (!parserLaunchPending) return;
       parserLaunchPending = false;
       deferred?.resolve(safeFallbackIdentity(fallbackIdentity));
     },

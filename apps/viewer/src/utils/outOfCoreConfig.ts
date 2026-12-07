@@ -8,9 +8,27 @@ import { recordAppliedPerfFlag } from '../lib/perf/flags-applied.js';
 import { isPerfFlagOff, isPerfFlagOn } from './hugeGeometryConfig.js';
 
 /**
- * Out-of-core geometry ingest (`@ifc-lite/geometry` geometry-parallel-sparse.ts), OFF by default, for one exact
- * load's processor. The geometry host reads only the global and `?perf.ooc`; the `perf-ooc` PostHog ramp reaches a
- * load only through `processor.outOfCore`, set here, so it never reaches exports or other processors.
+ * Resolve the effective explicit `processor.outOfCore` override for a load
+ * (honoring global/`?perf.ooc`, the primary first-attempt `perf-ooc` PostHog
+ * ramp including its `false` rollback arm, and whole-file fallback on retries),
+ * or `undefined` to let the geometry pool apply its `>= 200 MiB` threshold.
+ */
+export function resolveOutOfCoreSetting(
+  { primary, retry }: { primary: boolean; retry: boolean },
+  readFeatureFlag?: (key: string) => unknown,
+): boolean | undefined {
+  const ramp = primary && !retry ? readFeatureFlag : () => undefined;
+  const resolved = resolvePerfFlag(getPerfFlagDefinition('outOfCore'), ramp);
+  return isPerfFlagOn(resolved)
+    ? true
+    : (isPerfFlagOff(resolved) || retry ? false : undefined);
+}
+
+/**
+ * Out-of-core geometry ingest (`@ifc-lite/geometry` geometry-parallel-sparse.ts), auto-armed at `>= 200 MiB` unless
+ * disabled, for one exact load's processor. The geometry host reads only the global and `?perf.ooc`; the `perf-ooc`
+ * PostHog ramp reaches a load only through `processor.outOfCore`, set here, so it never reaches exports or other
+ * processors.
  *
  * The ramp applies to a first attempt of a primary load only. A federated add and a retry (resource or tier) follow the
  * explicit global or URL param alone: a retry then takes the whole-file path the file opened with before the ramp,
@@ -24,15 +42,7 @@ export function configureOutOfCore(
   { primary, retry, isCurrent }: { primary: boolean; retry: boolean; isCurrent: () => boolean },
   readFeatureFlag?: (key: string) => unknown,
 ): void {
-  const ramp = primary && !retry ? readFeatureFlag : () => undefined;
-  const resolved = resolvePerfFlag(getPerfFlagDefinition('outOfCore'), ramp);
-  // Hand over an explicit "on" or "off" (including the PostHog `perf-ooc` false control/rollback arm);
-  // on a resource/tier retry with no explicit override, disable automatic size-based activation explicitly
-  // (`false`) so retries return to whole-file ingest. Otherwise leave unset so the pool applies the
-  // >= 200 MiB automatic threshold itself.
-  processor.outOfCore = isPerfFlagOn(resolved)
-    ? true
-    : (isPerfFlagOff(resolved) || retry ? false : undefined);
+  processor.outOfCore = resolveOutOfCoreSetting({ primary, retry }, readFeatureFlag);
   processor.onOutOfCoreDecision = primary ? (ran) => { if (isCurrent()) recordAppliedPerfFlag('outOfCore', ran); } : undefined;
 }
 

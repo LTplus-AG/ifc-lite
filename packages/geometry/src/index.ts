@@ -63,7 +63,7 @@ export { prewarmSharedWasmModule, compileSharedWasmModule } from './wasm-shared-
 export type { GeometryMeshingSettings } from './meshing-settings.js';
 // `__IFC_LITE_*` flag bindings the host reads; the viewer registry spreads these (#6962).
 export { AUTO_OUT_OF_CORE_MIN_BYTES, GEOMETRY_PERF_FLAG_BINDINGS, GLOBAL_INSTANCING_MIN_BYTES, globalInstancingApplies, inSmallFileTier, readGlobalInstancingFlag, readOutOfCoreBudgetBytes, readOutOfCoreFlagForSize } from './perf-flags.js';
-export type { BlockedSourceTransfer } from './blocked-source.js';
+export type { BlockedSourceTransfer } from './blocked-source-types.js';
 // Stale-deployment WASM-asset detection (#1363). The host app subscribes to
 // WASM_ASSET_UNAVAILABLE_EVENT and uses `isWasmAssetUnavailableError` to
 // reload onto the deployment; `notifyIfWasmAssetUnavailable` stays internal.

@@ -75,7 +75,7 @@ describe('canStreamFileOutOfCore', () => {
     pointCloudFormat: null,
     mergeLayers: false,
     kernel: makeKernel('exact', false),
-    readFeatureFlag: () => false,
+    readFeatureFlag: () => undefined,
   });
 
   it('returns true for >= 200 MiB uncached plain IFC when >= 2 OOC workers are planned and global instancing is off', () => {
@@ -94,6 +94,32 @@ describe('canStreamFileOutOfCore', () => {
     assert.equal(canStreamFileOutOfCore({ ...base(), kernel: makeKernel('exact', true) }), false);
     g.__IFC_LITE_OOC = 0;
     assert.equal(canStreamFileOutOfCore(base()), false);
+  });
+
+  it('matches configureOutOfCore on PostHog perf-ooc=false rollback and resource/tier retries', () => {
+    stubBrowserEnv({ cores: 8, memory: 8, hasWorker: true });
+    const oocOffRamp = (key: string) => (key === 'perf-ooc' ? false : undefined);
+    assert.equal(
+      canStreamFileOutOfCore({ ...base(), primary: true, retry: false, readFeatureFlag: oocOffRamp }),
+      false,
+      'primary first-attempt load must honor PostHog perf-ooc=false rollback',
+    );
+    assert.equal(
+      canStreamFileOutOfCore({ ...base(), primary: false, retry: false, readFeatureFlag: oocOffRamp }),
+      true,
+      'federated add ignores PostHog ramp and keeps >= 200 MiB default',
+    );
+    assert.equal(
+      canStreamFileOutOfCore({ ...base(), primary: true, retry: true }),
+      false,
+      'resource/tier retry with no explicit override must disable streamingFileOoc to match configureOutOfCore',
+    );
+    g.__IFC_LITE_OOC = 1;
+    assert.equal(
+      canStreamFileOutOfCore({ ...base(), primary: true, retry: true }),
+      true,
+      'explicit __IFC_LITE_OOC=1 still enables streamingFileOoc on retry',
+    );
   });
 
   it('rejects when PostHog globalInstancing ramp is on or when the worker pool would run a single worker', () => {
@@ -179,10 +205,14 @@ describe('createStreamingFileOocSession', () => {
     const published: string[] = [];
     const identityPromise = session.bindPlacementIdentity((id) => published.push(id), () => false);
 
-    session.resolveServerIdentity(async () => 'server-file-sha');
+    let serverIdentityCalls = 0;
+    session.resolveServerIdentity(async () => { serverIdentityCalls++; return 'server-file-sha'; });
     assert.equal(session.isParserPending(), false);
     assert.equal(await identityPromise, 'server-file-sha');
     assert.deepEqual(published, ['server-file-sha']);
+    // Duplicate resolveServerIdentity is a no-op and does not re-hash the File.
+    session.resolveServerIdentity(async () => { serverIdentityCalls++; return 'duplicate'; });
+    assert.equal(serverIdentityCalls, 1);
 
     // Cleanup after server resolution must not call onUnlaunchedParser.
     let unlaunched = 0;
@@ -207,6 +237,7 @@ describe('createStreamingFileOocSession', () => {
       async () => { fallbackCalls++; return 'late'; },
       () => { parserStarts++; },
     );
+    session.resolveServerIdentity(async () => { fallbackCalls++; return 'late-server'; });
     assert.equal(fallbackCalls, 0);
     assert.equal(parserStarts, 0);
     assert.equal(session.getBlockedSource(), null);

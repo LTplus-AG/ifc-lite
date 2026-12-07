@@ -14,6 +14,7 @@ import { useToolDialog, type ToolDialogProps } from './useToolDialog';
  */
 
 import { useState, useCallback, useMemo, useEffect, useRef, useId } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { Play, Eye, Filter, Tag, ListChecks } from 'lucide-react';
 
 import { Spinner } from '@/components/ui/spinner';
@@ -89,6 +90,7 @@ export function BulkPropertyEditor(props: ToolDialogProps) {
 
   const { trigger } = props;
   const [open, setOpen] = useToolDialog(props);
+  const activeModelId = useViewerStore(s => s.activeModelId);
   const [selectedModelId, setSelectedModelId] = useState<string>('');
   const [targetSource, setTargetSource] = useBulkTargetSource(open);
   const targetGroups = useBulkTargets(open, targetSource, models);
@@ -148,11 +150,10 @@ export function BulkPropertyEditor(props: ToolDialogProps) {
   }, [open, models, legacyIfcDataStore, t, locale, revision]);
 
   // Default to the active model: Undo replays the active model's history (#5958).
-  useEffect(() => {
-    if (open && !modelList.some(model => model.id === selectedModelId)) {
-      setSelectedModelId(defaultAuthoringModelId(modelList, useViewerStore.getState().activeModelId));
-    }
-  }, [open, modelList, selectedModelId]);
+  if (open && !modelList.some(model => model.id === selectedModelId)) {
+    const fallbackId = defaultAuthoringModelId(modelList, activeModelId);
+    if (fallbackId !== selectedModelId) setSelectedModelId(fallbackId);
+  }
 
   // Get selected model's data - supports both federated and legacy mode
   const selectedModel = useMemo(() => {
@@ -172,10 +173,13 @@ export function BulkPropertyEditor(props: ToolDialogProps) {
   }, [open, models, selectedModelId, legacyIfcDataStore, legacyGeometryResult, t, locale, revision]);
 
   const isCurrent = useDialogOperation(open, targetSource === 'query' ? `query:${selectedModelId}` : targetSource);
-  useEffect(() => {
-    setIsExecuting(false); setExecuteProgress(null); setExecuteResult(null); setRuntimeFailures([]);
-    return () => { executeAbortRef.current?.abort(); executeAbortRef.current = null; };
-  }, [isCurrent]);
+  if (useChanged([isCurrent])) {
+    setIsExecuting(false);
+    setExecuteProgress(null);
+    setExecuteResult(null);
+    setRuntimeFailures([]);
+  }
+  useEffect(() => () => { executeAbortRef.current?.abort(); executeAbortRef.current = null; }, [isCurrent]);
 
   // Ensure mutation view exists for selected model — only when dialog is open
   useEffect(() => {

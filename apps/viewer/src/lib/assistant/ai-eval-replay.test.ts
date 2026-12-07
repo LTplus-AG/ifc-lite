@@ -8,7 +8,7 @@
  * real-model scene, then reviewed by the same native code a coordinator would
  * hit. This tests IFClite orchestration on a fixed answer, never LLM quality.
  * The invariant detectors over the same files run in
- * `scripts/ai-eval/check-ai-eval-invariants.test.mjs`.
+ * `scripts/ai-eval/check-ai-eval-invariants.mjs`.
  */
 
 import '@/test/setup-dom.js';

@@ -14,6 +14,7 @@ import * as publication from '../src/worker-index-publication.js';
 import { WorkerIndexPublisher, WorkerIndexReceiver } from '../src/worker-index-publication.js';
 import { toTransport } from '../src/data-store-transport.js';
 import { contiguousSourceBytes } from '../src/source-bytes.js';
+import { WorkerParser } from '../src/worker-parser.js';
 
 function source(name = 'Wall-A'): ArrayBuffer {
   return new TextEncoder().encode('ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n'
@@ -378,6 +379,52 @@ describe('immutable worker index publication (#3985)', () => {
     const hydrated2 = new WorkerIndexReceiver().hydrate(structuredClone(env2.payload, { transfer: env2.transfers }), parsed.source);
     expect([...hydrated2.onDemandPropertyMap!.entries()]).toEqual([[30, [100]], [10, [200]], [20, [300]]]);
     expect([...hydrated2.onDemandQuantityMap!.entries()]).toEqual([[10, [1]], [20, [2]]]);
+  });
+
+  it('forwards pre-interned typeIndices and typeStrings on both live and queued WorkerParser.setEntityIndex paths', () => {
+    interface PostedMessage { type?: string; typeIndices?: Uint16Array; typeStrings?: string[] }
+    const instances: Array<{ posted: PostedMessage[]; terminate(): void }> = [];
+    class StubWorker {
+      onmessage: ((e: MessageEvent) => void) | null = null;
+      onerror: ((e: ErrorEvent) => void) | null = null;
+      posted: PostedMessage[] = [];
+      constructor() { instances.push(this); }
+      postMessage(msg: PostedMessage) { this.posted.push(msg); }
+      terminate() {}
+    }
+    const g = globalThis as { Worker?: unknown };
+    const savedWorker = g.Worker;
+    const ids = new Uint32Array([1, 2]);
+    const starts = new Uint32Array([0, 10]);
+    const lengths = new Uint32Array([8, 8]);
+    const typeIndices = new Uint16Array([0, 1]);
+    const typeStrings = ['IFCWALL', 'IFCSLAB'];
+    const entityIndexMsg = (w: { posted: PostedMessage[] }) => w.posted.find(m => m.type === 'set-entity-index')!;
+
+    g.Worker = StubWorker;
+    try {
+      // Live path
+      const liveParser = new WorkerParser({ workerUrl: 'stub://parser.worker' });
+      liveParser.parseColumnar(new SharedArrayBuffer(64), {}).catch(() => {});
+      const liveWorker = instances.at(-1)!;
+      liveParser.setEntityIndex(ids, starts, lengths, 0, 0, typeIndices, typeStrings);
+      expect(Array.from(entityIndexMsg(liveWorker).typeIndices ?? [])).toEqual([0, 1]);
+      expect(entityIndexMsg(liveWorker).typeStrings).toEqual(['IFCWALL', 'IFCSLAB']);
+      liveParser.terminate();
+
+      // Queued path (arrives before worker exists)
+      const beforeQueued = instances.length;
+      const queuedParser = new WorkerParser({ workerUrl: 'stub://parser.worker' });
+      queuedParser.setEntityIndex(ids, starts, lengths, 0, 0, typeIndices, typeStrings);
+      expect(instances.length).toBe(beforeQueued);
+      queuedParser.parseColumnar(new SharedArrayBuffer(64), {}).catch(() => {});
+      const queuedWorker = instances.at(-1)!;
+      expect(Array.from(entityIndexMsg(queuedWorker).typeIndices ?? [])).toEqual([0, 1]);
+      expect(entityIndexMsg(queuedWorker).typeStrings).toEqual(['IFCWALL', 'IFCSLAB']);
+      queuedParser.terminate();
+    } finally {
+      g.Worker = savedWorker;
+    }
   });
 });
 

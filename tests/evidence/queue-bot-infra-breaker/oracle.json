@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Never trip the infra circuit breaker: repeated infra failures keep rerunning instead of a safety pause.",
-  "key": "apps/queue-bot/src/core/plan-failure.ts",
-  "mutation": "tests/evidence/queue-bot-infra-breaker/behaviour.oracle.patch",
-  "test": "apps/queue-bot/test/plan-failure.test.ts"
-}

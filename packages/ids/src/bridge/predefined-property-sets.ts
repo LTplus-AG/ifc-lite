@@ -94,6 +94,7 @@ function hasPropertySetIds(store: IfcDataStore, typeId: number): number[] {
  */
 const predefinedIdentity = new WeakMap<PropertySetInfo, string>();
 const ordinaryBase = new WeakMap<PropertySetInfo, readonly PropertySetInfo['properties'][number][]>();
+const carriedOrdinaryProps = new WeakMap<PropertySetInfo, readonly PropertySetInfo['properties'][number][]>();
 
 function predefinedKey(globalId: string | undefined, psetId?: number): string {
   if (globalId) return `gid:${globalId}`;
@@ -130,7 +131,9 @@ export function mergePredefinedPropertySet(
     let matched = false;
     for (const target of out) {
       if (target.name !== name || predefinedIdentity.has(target)) continue;
-      ordinaryBase.set(target, [...target.properties]);
+      const orig = [...target.properties];
+      ordinaryBase.set(target, orig);
+      carriedOrdinaryProps.set(target, orig);
       appendMissingProperties(target.properties, pset.properties);
       predefinedIdentity.set(target, identity);
       matched = true;
@@ -138,10 +141,12 @@ export function mergePredefinedPropertySet(
     if (matched) return;
     for (const anchor of [...out]) {
       if (anchor.name !== name || !ordinaryBase.has(anchor)) continue;
-      const properties = [...ordinaryBase.get(anchor)!];
+      const orig = ordinaryBase.get(anchor)!;
+      const properties = [...orig];
       appendMissingProperties(properties, pset.properties);
       const entry: PropertySetInfo = { name, properties };
       predefinedIdentity.set(entry, identity);
+      carriedOrdinaryProps.set(entry, orig);
       out.push(entry);
       matched = true;
     }
@@ -188,9 +193,14 @@ export function mergePreservingPredefinedMeta(
     if (before === after) continue;
     const id = predefinedIdentity.get(before);
     if (id !== undefined) predefinedIdentity.set(after, id);
+    const added = after.properties.slice(before.properties.length);
     const orig = ordinaryBase.get(before);
     if (orig) {
-      ordinaryBase.set(after, [...orig, ...after.properties.slice(before.properties.length)]);
+      ordinaryBase.set(after, [...orig, ...added]);
+    }
+    const carried = carriedOrdinaryProps.get(before);
+    if (carried || added.length > 0) {
+      carriedOrdinaryProps.set(after, [...(carried ?? []), ...added]);
     }
   }
   return merged;
@@ -217,6 +227,34 @@ export function mergeInheritedPropertySetsWithPredefined(
 
   const merged = mergePreservingPredefinedMeta(own, inheritedOrdinary);
   if (inheritedPredefined.length === 0) return merged;
+
+  // Propagate type-level ordinary/quantity properties carried by inherited
+  // predefined views onto every same-named own set (including distinct
+  // occurrence-owned predefined panels) before identity/name branching.
+  const inheritedOrdinaryByName = new Map<string, PropertySetInfo['properties']>();
+  for (const set of inheritedPredefined) {
+    const carried = carriedOrdinaryProps.get(set);
+    if (!set.name || !carried?.length) continue;
+    let bucket = inheritedOrdinaryByName.get(set.name);
+    if (!bucket) {
+      bucket = [];
+      inheritedOrdinaryByName.set(set.name, bucket);
+    }
+    appendMissingProperties(bucket, carried);
+  }
+  if (inheritedOrdinaryByName.size > 0) {
+    for (const target of merged) {
+      const extra = inheritedOrdinaryByName.get(target.name);
+      if (!extra) continue;
+      appendMissingProperties(target.properties, extra);
+      const orig = ordinaryBase.get(target);
+      if (orig) {
+        const nextOrig = [...orig];
+        appendMissingProperties(nextOrig, extra);
+        ordinaryBase.set(target, nextOrig);
+      }
+    }
+  }
 
   const inheritedCountByName = new Map<string, number>();
   for (const set of inheritedPredefined) {

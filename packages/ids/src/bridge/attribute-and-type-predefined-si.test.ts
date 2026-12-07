@@ -532,4 +532,62 @@ END-ISO-10303-21;
     expect(panels.map((p) => p.properties.find((prop) => prop.name === 'Reference')?.value)).toEqual(['DP-TYPE', 'DP-TYPE']);
     expect(panels.map((p) => p.properties.find((prop) => prop.name === 'PanelPosition')?.value).sort()).toEqual(['LEFT', 'RIGHT']);
   });
+
+  it('propagates a type\'s ordinary Door Panel properties onto an occurrence\'s own distinct predefined panel alongside LEFT and RIGHT type panels (#12375)', async () => {
+    const distinctOccPanelIfc = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
+FILE_NAME('','2026-10-11T00:00:00',(),(),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('1hqIFTRjfV6AWq_bMtnZwI',$,$,$,$,$,$,$,#3);
+#2=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#3=IFCUNITASSIGNMENT((#2));
+#10=IFCDOOR('0Bd9sN2uK6fQ1oM5lR3zT0',$,'D1',$,$,$,$,$,2100.,1800.,$,$,$);
+#20=IFCDOORTYPE('2Yv7qL0sH4bN9mK3jP1xR8',$,'DT',$,$,(#40,#21,#22),$,$,$,.DOOR.,.DOUBLE_DOOR_DOUBLE_SWING.,$,$);
+#40=IFCPROPERTYSET('5Gi4xS7zP1kV6tR0qW8eY5',$,'Door Panel',$,(#41));
+#41=IFCPROPERTYSINGLEVALUE('Reference',$,IFCIDENTIFIER('DP-TYPE'),$);
+#21=IFCDOORPANELPROPERTIES('1Ce0tO3vL7gR2pN6mS4aU1',$,'Door Panel',$,50.,.SWINGING.,0.5,.LEFT.,$);
+#22=IFCDOORPANELPROPERTIES('1Ce0tO3vL7gR2pN6mS4aU2',$,'Door Panel',$,50.,.SWINGING.,0.5,.RIGHT.,$);
+#23=IFCRELDEFINESBYTYPE('2Df1uP4wM8hS3qO7nT5bV2',$,$,$,(#10),#20);
+#30=IFCDOORPANELPROPERTIES('3Eg2vQ5xN9iT4rP8oU6cW3',$,'Door Panel',$,60.,.SWINGING.,0.4,.MIDDLE.,$);
+#42=IFCRELDEFINESBYPROPERTIES('6Hj5yT8aQ2lW7uS1rX9fZ6',$,$,$,(#10),#30);
+ENDSEC;
+END-ISO-10303-21;
+`;
+    const bytes = new TextEncoder().encode(distinctOccPanelIfc);
+    const store = await new IfcParser().parseColumnar(bytes.buffer.slice(0) as ArrayBuffer);
+    const acc = createDataAccessor(store);
+    const panels = acc.getPropertySets(10).filter((p) => p.name === 'Door Panel');
+    expect(panels).toHaveLength(3);
+    expect(panels.map((p) => p.properties.find((prop) => prop.name === 'Reference')?.value)).toEqual(['DP-TYPE', 'DP-TYPE', 'DP-TYPE']);
+    expect(panels.map((p) => p.properties.find((prop) => prop.name === 'PanelPosition')?.value).sort()).toEqual(['LEFT', 'MIDDLE', 'RIGHT']);
+
+    const xml = `<?xml version="1.0" encoding="utf-8"?>
+<ids xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://standards.buildingsmart.org/IDS http://standards.buildingsmart.org/IDS/1.0/ids.xsd" xmlns="http://standards.buildingsmart.org/IDS">
+  <info><title>Occurrence distinct panel inherits type ordinary Reference</title></info>
+  <specifications>
+    <specification name="panel-ref" ifcVersion="IFC4">
+      <applicability maxOccurs="unbounded">
+        <entity><name><simpleValue>IFCDOOR</simpleValue></name></entity>
+      </applicability>
+      <requirements>
+        <property>
+          <propertySet><simpleValue>Door Panel</simpleValue></propertySet>
+          <baseName><simpleValue>Reference</simpleValue></baseName>
+          <value><simpleValue>DP-TYPE</simpleValue></value>
+        </property>
+      </requirements>
+    </specification>
+  </specifications>
+</ids>
+`;
+    const report = await validateIDS(parseIDS(xml), acc, {
+      modelId: 'm1',
+      schemaVersion: 'IFC4',
+      entityCount: 5,
+    });
+    expect(report.specificationResults[0].status).toBe('pass');
+  });
 });

@@ -19,8 +19,10 @@ import type {
   OverlayParseRequest,
   OverlayParseResponse,
 } from './overlay-parse.worker.js';
-import type { IfcSourceTransfer } from '@ifc-lite/parser';
+import type { IfcDataStore, IfcSourceBytes, IfcSourceTransfer } from '@ifc-lite/parser';
 import type { RtcFrame } from '@ifc-lite/geometry';
+import { getWholeSourceForWorker } from './source-handoff.js';
+import type { OverlaySubgraphOptions } from './extract-overlay-subgraph.js';
 
 import { createEmptyFlatProfiles, type FlatProfiles } from './profiles-flat.js';
 import {
@@ -251,8 +253,32 @@ async function dispatch(
   }
 }
 
-export { getWholeSourceForWorker } from './source-handoff.js';
-export { getOverlaySourceForWorker, extractOverlaySubgraph } from './extract-overlay-subgraph.js';
+const OVERLAY_SUBGRAPH_MIN_BYTES = 4 * 1024 * 1024;
+
+/**
+ * Hand a worker either a tiny sparse STEP subgraph (when an explicit RTC `frame`
+ * is present and the source is large) or the full source envelope.
+ *
+ * Dynamically imports `./extract-overlay-subgraph.js` only when extraction
+ * actually triggers, keeping the subgraph crawler out of the viewer's eager
+ * startup bundle.
+ */
+export async function getOverlaySourceForWorker(
+  store: IfcDataStore,
+  source: IfcSourceBytes,
+  hasExplicitFrame: boolean,
+  options: OverlaySubgraphOptions,
+): Promise<IfcSourceTransfer> {
+  const minBytes = options.minBytes ?? OVERLAY_SUBGRAPH_MIN_BYTES;
+  if (hasExplicitFrame && source.byteLength > 0 && source.byteLength >= minBytes) {
+    const { extractOverlaySubgraph } = await import('./extract-overlay-subgraph.js');
+    const subgraph = extractOverlaySubgraph(store, source, options);
+    if (subgraph) return { kind: 'contiguous', bytes: subgraph, contentKey: null };
+  }
+  return getWholeSourceForWorker({ source });
+}
+
+export { getWholeSourceForWorker };
 export type {
   OverlayParseKind,
   OverlayLineKind,

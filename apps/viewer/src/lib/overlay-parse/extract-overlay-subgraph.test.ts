@@ -4,8 +4,16 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { IfcParser, LazyByTypeMap, type IfcDataStore } from '@ifc-lite/parser';
 import * as overlayParse from './index.js';
+
+async function loadExtractor() {
+  assert.ok(existsSync(new URL('./extract-overlay-subgraph.ts', import.meta.url)), 'extract-overlay-subgraph.ts must exist');
+  const mod = await import('./extract-overlay-subgraph.js');
+  assert.ok(mod.extractOverlaySubgraph, 'extractOverlaySubgraph must be exported');
+  return mod.extractOverlaySubgraph;
+}
 
 const SAMPLE_IFC = [
   'ISO-10303-21;',
@@ -50,9 +58,9 @@ async function parseSample(ifc = SAMPLE_IFC): Promise<IfcDataStore> {
 
 describe('extractOverlaySubgraph', () => {
   it('handles \\S\\\' PAGE escapes, comments before =, and excludes unrelated walls', async () => {
-    assert.ok(overlayParse.extractOverlaySubgraph, 'extractOverlaySubgraph must be exported');
+    const extractOverlaySubgraph = await loadExtractor();
     const store = await parseSample();
-    const sub = overlayParse.extractOverlaySubgraph(store, store.source, {
+    const sub = extractOverlaySubgraph(store, store.source, {
       rootTypes: ['IFCGRID', 'IFCGRIDAXIS'],
       minBytes: 0,
     });
@@ -74,7 +82,7 @@ describe('extractOverlaySubgraph', () => {
   });
 
   it('includes styled text/fill items and type relations over LazyByTypeMap without materializing buckets, and skips IFCSTYLEDITEM scan on polyline-only annotations', async () => {
-    assert.ok(overlayParse.extractOverlaySubgraph, 'extractOverlaySubgraph must be exported');
+    const extractOverlaySubgraph = await loadExtractor();
     const baseStore = await parseSample();
     const types: string[] = [];
     const ids: number[] = [];
@@ -99,7 +107,7 @@ describe('extractOverlaySubgraph', () => {
       ...baseStore,
       entityIndex: { ...baseStore.entityIndex, byType: lazy },
     };
-    const sub = overlayParse.extractOverlaySubgraph(store, store.source, {
+    const sub = extractOverlaySubgraph(store, store.source, {
       rootTypes: ['IFCANNOTATION'],
       includeAnnotationRelations: true,
       minBytes: 0,
@@ -127,7 +135,7 @@ describe('extractOverlaySubgraph', () => {
       if (k.toUpperCase() === 'IFCSTYLEDITEM') styledTouched++;
       return origPolyGet(k);
     };
-    const polySub = overlayParse.extractOverlaySubgraph(
+    const polySub = extractOverlaySubgraph(
       { ...polyStore, entityIndex: { ...polyStore.entityIndex, byType: wrappedByType } },
       polyStore.source,
       { rootTypes: ['IFCANNOTATION'], includeAnnotationRelations: true, minBytes: 0 },
@@ -137,7 +145,7 @@ describe('extractOverlaySubgraph', () => {
   });
 
   it('handles mixed-case plain Map keys, deferredEntityIndex spans, and fails closed on empty/corrupt indexes or mismatched sources', async () => {
-    assert.ok(overlayParse.extractOverlaySubgraph, 'extractOverlaySubgraph must be exported');
+    const extractOverlaySubgraph = await loadExtractor();
     assert.ok(overlayParse.getOverlaySourceForWorker, 'getOverlaySourceForWorker must be exported');
     const store = await parseSample();
 
@@ -146,7 +154,7 @@ describe('extractOverlaySubgraph', () => {
     for (const [k, v] of store.entityIndex.byType) {
       mixedByType.set(k === 'IFCGRID' ? 'IfcGrid' : k === 'IFCPROJECT' ? 'IfcProject' : k, v);
     }
-    const mixedSub = overlayParse.extractOverlaySubgraph(
+    const mixedSub = extractOverlaySubgraph(
       { ...store, entityIndex: { ...store.entityIndex, byType: mixedByType } },
       store.source,
       { rootTypes: ['IFCGRID'], minBytes: 0 },
@@ -159,7 +167,7 @@ describe('extractOverlaySubgraph', () => {
     const point10 = primaryById.get(10)!;
     primaryById.delete(10);
     const deferredById = new Map([[10, point10]]);
-    const defSub = overlayParse.extractOverlaySubgraph(
+    const defSub = extractOverlaySubgraph(
       { ...store, entityIndex: { ...store.entityIndex, byId: primaryById }, deferredEntityIndex: deferredById },
       store.source,
       { rootTypes: ['IFCGRID'], minBytes: 0 },
@@ -169,7 +177,7 @@ describe('extractOverlaySubgraph', () => {
 
     // Empty entityIndex returns null (falls back to whole source)
     assert.equal(
-      overlayParse.extractOverlaySubgraph(
+      extractOverlaySubgraph(
         { ...store, entityIndex: { byId: new Map(), byType: new Map() } },
         store.source,
         { rootTypes: ['IFCGRID'], minBytes: 0 },
@@ -181,7 +189,7 @@ describe('extractOverlaySubgraph', () => {
     const badById = new Map(store.entityIndex.byId);
     badById.set(14, { expressId: 14, type: 'IFCGRID', byteOffset: Number.NaN, byteLength: 10, lineNumber: 1 });
     assert.equal(
-      overlayParse.extractOverlaySubgraph(
+      extractOverlaySubgraph(
         { ...store, entityIndex: { ...store.entityIndex, byId: badById } },
         store.source,
         { rootTypes: ['IFCGRID'], minBytes: 0 },
@@ -190,16 +198,16 @@ describe('extractOverlaySubgraph', () => {
     );
 
     // Mismatched source or below minBytes or implicit frame falls back to whole source
-    assert.equal(overlayParse.extractOverlaySubgraph(store, store.source, { rootTypes: ['IFCGRID'] }), null);
+    assert.equal(extractOverlaySubgraph(store, store.source, { rootTypes: ['IFCGRID'] }), null);
     assert.equal(
-      overlayParse.extractOverlaySubgraph(store, { ...store.source, slice: store.source.slice.bind(store.source) }, { rootTypes: ['IFCGRID'], minBytes: 0 }),
+      extractOverlaySubgraph(store, { ...store.source, slice: store.source.slice.bind(store.source) }, { rootTypes: ['IFCGRID'], minBytes: 0 }),
       null,
     );
-    const full = overlayParse.getOverlaySourceForWorker(store, store.source, false, { rootTypes: ['IFCGRID'], minBytes: 0 });
+    const full = await overlayParse.getOverlaySourceForWorker(store, store.source, false, { rootTypes: ['IFCGRID'], minBytes: 0 });
     assert.equal(full.kind, 'contiguous');
     assert.equal(full.bytes.byteLength, store.source.byteLength);
 
-    const sub = overlayParse.getOverlaySourceForWorker(store, store.source, true, { rootTypes: ['IFCGRID'], minBytes: 0 });
+    const sub = await overlayParse.getOverlaySourceForWorker(store, store.source, true, { rootTypes: ['IFCGRID'], minBytes: 0 });
     assert.equal(sub.kind, 'contiguous');
     assert.ok(sub.bytes.byteLength < store.source.byteLength);
     assert.equal(sub.contentKey, null);

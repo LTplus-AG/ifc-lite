@@ -61,7 +61,7 @@ async function parseFlatAnnotations(
     if (debugEnabled()) console.log('[annotations] skip: missing/empty source');
     return markFlatParse(createEmptyFlatSymbolic(), { kind: 'skip', reason: 'empty-source' });
   }
-  const workerSource = getOverlaySourceForWorker(store, source, frame !== undefined, {
+  const workerSource = await getOverlaySourceForWorker(store, source, frame !== undefined, {
     rootTypes: ['IFCGRID', 'IFCGRIDAXIS', 'IFCANNOTATION'],
     includeAnnotationRelations: true,
   });

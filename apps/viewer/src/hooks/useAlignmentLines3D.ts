@@ -61,7 +61,7 @@ async function parseAlignmentLinesFor(
   // Off the main thread (#2183): this decodes the whole source and grows a
   // WASM heap that never shrinks. See lib/overlay-parse.
   // Include IFCGRID so IFC2x3/IFC4 IfcGridPlacement alignments resolve their owning grid frame.
-  const workerSource = getOverlaySourceForWorker(store, source, frame !== undefined, {
+  const workerSource = await getOverlaySourceForWorker(store, source, frame !== undefined, {
     rootTypes: ['IFCALIGNMENT', 'IFCALIGNMENTCURVE', 'IFCGRID'],
   });
   const verts = await parseOverlayLines('alignment-lines', workerSource, frame);

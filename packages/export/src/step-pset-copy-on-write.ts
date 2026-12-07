@@ -146,6 +146,7 @@ export function unmodifiedSourceMembers(
   const extractor = ctx.entityExtractor;
   if (!extractor || typeof view.getPropertyMutation !== 'function') return members;
   for (const memberId of getPropertyIdsInSet(ctx, setId)) {
+    if (typeof view.isDeleted === 'function' && view.isDeleted(memberId)) continue;
     // @raw-entity-enumeration-ok point lookup for a source member's decoded Name
     const ref = ctx.dataStore.entityIndex.byId.get(memberId);
     if (!ref || !ctx.isReadableSourceRef(ref)) continue;
@@ -179,6 +180,7 @@ export function editedSourceMemberUnits(
   if (!extractor || typeof view.getPropertyMutation !== 'function') return units;
   const seen = new Set<string>();
   for (const memberId of getPropertyIdsInSet(ctx, setId)) {
+    if (typeof view.isDeleted === 'function' && view.isDeleted(memberId)) continue;
     // @raw-entity-enumeration-ok point lookup for a source member's Name and Unit
     const ref = ctx.dataStore.entityIndex.byId.get(memberId);
     if (!ref || !ctx.isReadableSourceRef(ref)) continue;

@@ -16,7 +16,7 @@
  * created, which one the reader takes is not known: that is reported in `ambiguous`, never guessed.
  */
 
-import { EntityExtractor, georefPsetKey, georefPsetsInUse, isCountedValue, type GeorefPsetKey, type IfcDataStore } from '@ifc-lite/parser';
+import { EntityExtractor, georefPsetKey, georefPsetsInUse, isCountedValue, isUnrepresentableNumericValue, type GeorefPsetKey, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { effectiveEntities, type EffectiveEntities } from './effective-entities.js';
 import type { EPSetLocation } from './model-facts.js';
@@ -248,9 +248,20 @@ export function locateConventionSets(store: IfcDataStore, view: MutablePropertyV
   const projectedCRS = pick('projectedCRS');
   // The operation sets the reader uses are read first-copy too: the same ambiguity applies to them.
   for (const key of relevant.keys) if (!WRITTEN_PSET_KEYS.has(key)) pick(key);
-  // A value the reader would not read as a number (`abc` where Eastings belongs) is not a state anyone can state.
+  // Unrepresentable numeric copies (overflow / malformed / non-finite) refuse the conversion in ANY slot;
+  // ordinary nonnumeric text (`abc`) is checked only on the effective last-counted value the reader selects.
+  const effectiveNumeric = new Map<string, string | number>();
   for (const [field, value] of mapConversion?.nominals ?? []) {
-    if (isCountedValue(value) && NUMERIC.includes(field) && decodeNumber(value) === undefined) ambiguous.push(`${field} of ${describeSet(mapConversion!)} is ${JSON.stringify(value)}, which is not a number`);
+    if (!NUMERIC.includes(field)) continue;
+    if (isUnrepresentableNumericValue(value)) {
+      ambiguous.push(`${field} of ${describeSet(mapConversion!)} is ${JSON.stringify(value)}, which is not a representable number`);
+    }
+    if (isCountedValue(value)) effectiveNumeric.set(field, value);
+  }
+  for (const [field, value] of effectiveNumeric) {
+    if (!isUnrepresentableNumericValue(value) && decodeNumber(value) === undefined) {
+      ambiguous.push(`${field} of ${describeSet(mapConversion!)} is ${JSON.stringify(value)}, which is not a number`);
+    }
   }
   // A property record of a convention set renamed, retyped or deleted through the generic API is not a property edit.
   // The rest of the subgraph the export of a convention set serializes, none of which is interpreted: a set's class,

@@ -200,7 +200,7 @@ export class GeoreferencingSession {
     if (!mc && !crs) return none();
     const input = (set: NonNullable<typeof mc>) => ({ ...set, id: set.orphan ?? set.hostId });
     const info = readEPSetMapConversion(mc ? input(mc) : undefined, crs ? input(crs) : undefined);
-    if (!info) return none();
+    if (!info) return { ...none(), pending };
     const state = fromGeoreferenceInfo(
       emptyGeoreferencingState(this.deps.modelId, facts.schema), info, this.deps.store, true,
     );

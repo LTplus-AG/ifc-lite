@@ -272,6 +272,34 @@ describe('IFC2X3 ePSet read-back after a property edit (#12731, #12745)', () => 
     expect(reopened.MapConversion?.Eastings).toBe(0);
     expect(comparable(live)).toEqual(comparable(reopened));
   });
+
+  it('allows updating when an earlier nonnumeric Eastings copy is overwritten by a later finite copy', async () => {
+    const pair = sets(100, 2600000).replace('#100,#101,#102', '#109,#100,#101,#102');
+    const earlierLabel = "#109=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLABEL('abc'),$);";
+    const m = await open('IFC2X3', `${BASE}\n${pair}\n${earlierLabel}\n${attach(100, 6)}`);
+    editDescription(m);
+    expect(m.bim.georef.get().untrusted).toBeUndefined();
+    expect(m.bim.georef.get().MapConversion?.Eastings).toBe(2600000);
+    m.bim.georef.update({ ProjectedCRS: { Description: 'Updated' } });
+    expect(m.bim.georef.get().ProjectedCRS?.Description).toBe('Updated');
+    expect(comparable(m.bim.georef.get())).toEqual(comparable(await reparsed(m.bim)));
+  });
+
+  it('retains pending=true when blanking CRS Name after an IFC2X3 georef write, while generic-only edits stay pending=false', async () => {
+    const withWrite = await open('IFC2X3', BASE);
+    withWrite.bim.georef.set({
+      ProjectedCRS: { Name: 'EPSG:2056', MapUnit: 'METRE' },
+      MapConversion: { Eastings: 0, Northings: 0, OrthogonalHeight: 0 },
+    });
+    withWrite.view().setProperty(6, 'ePSet_ProjectedCRS', 'Name', '  ', PropertyValueType.Label, undefined, false, 'IfcLabel');
+    expect(withWrite.bim.georef.get().hasGeoreference).toBe(false);
+    expect(withWrite.bim.georef.get().pending).toBe(true);
+
+    const genericOnly = await open('IFC2X3', `${BASE}\n${sets(100, 0).replace('1200000.', '0.').replace('400.', '0.')}\n${attach(100, 6)}`);
+    genericOnly.view().setProperty(6, 'ePSet_ProjectedCRS', 'Name', '  ', PropertyValueType.Label, undefined, false, 'IfcLabel');
+    expect(genericOnly.bim.georef.get().hasGeoreference).toBe(false);
+    expect(genericOnly.bim.georef.get().pending).toBe(false);
+  });
 });
 
 describe('trust: an atom of a convention set renamed through the generic API', () => {

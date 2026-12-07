@@ -129,10 +129,73 @@ export function excerptAroundFirstFailure(log: string, count = EXCERPT_LINES, ta
   return [...window, '…', ...tailLines].join('\n');
 }
 
+interface MarkerMatch {
+  window: string[];
+  marker: string;
+}
+
+/**
+ * Scans streamed chunks for the first failure marker across the entire read up
+ * to `MAX_READ_BYTES` (not just `HEAD_BYTES`), keeping `LEAD` context lines before
+ * it and up to `EXCERPT_LINES` total lines without buffering the skipped middle.
+ */
+class MarkerScanner {
+  private readonly decoder = new TextDecoder('utf-8', { fatal: false });
+  private partial = '';
+  private lead: string[] = [];
+  private window: string[] | null = null;
+  private markerLine: string | null = null;
+
+  push(chunk: Uint8Array): void {
+    if (this.done()) return;
+    this.partial += this.decoder.decode(chunk, { stream: true });
+    let nl = this.partial.indexOf('\n');
+    while (nl >= 0) {
+      this.feedCleaned(clean(this.partial.slice(0, nl)));
+      this.partial = this.partial.slice(nl + 1);
+      if (this.done()) return;
+      nl = this.partial.indexOf('\n');
+    }
+  }
+
+  finish(): MarkerMatch | null {
+    if (!this.done()) {
+      const rest = this.partial + this.decoder.decode();
+      this.partial = '';
+      if (rest.length > 0) {
+        const line = clean(rest);
+        if (line !== '') this.feedCleaned(line);
+      }
+    }
+    return this.window !== null && this.markerLine !== null ? { window: this.window, marker: this.markerLine } : null;
+  }
+
+  private done(): boolean {
+    return this.window !== null && this.window.length >= EXCERPT_LINES;
+  }
+
+  private feedCleaned(line: string): void {
+    if (this.window !== null) {
+      if (this.window.length < EXCERPT_LINES) this.window.push(line);
+      return;
+    }
+    if (FAILURE_MARKERS.some((m) => m.test(line))) {
+      this.markerLine = line.trim();
+      this.window = [...this.lead, line];
+      this.lead = [];
+      return;
+    }
+    this.lead.push(line);
+    if (this.lead.length > LEAD) this.lead.shift();
+  }
+}
+
 interface Body {
   head: string;
   /** The separately read end of the log, when it was too large to keep whole. */
   tail?: string;
+  /** Excerpt around the first failure marker seen while streaming chunks up to `MAX_READ_BYTES`. */
+  firstMatch?: MarkerMatch | null;
   truncated: boolean;
   /** The log passed the read cap and its end could not be read: no terminal verdict to classify from. */
   tailMissing?: { stage: LogFetchStage; status: number | null; detail: string };
@@ -143,18 +206,20 @@ interface Body {
  * `TAIL_BYTES`. `before` is the byte just ahead of the kept tail (null when
  * there is none), so a tail that begins on a line boundary keeps its first line.
  */
-async function readBounded(res: Response): Promise<{ head: Uint8Array; tail: Uint8Array | null; before: number | null; over: boolean }> {
+async function readBounded(res: Response): Promise<{ head: Uint8Array; tail: Uint8Array | null; before: number | null; over: boolean; firstMatch: MarkerMatch | null }> {
   const headParts: Uint8Array[] = [];
   let headLen = 0;
   let tailParts: Uint8Array[] = [];
   let tailLen = 0;
   let total = 0;
   let before: number | null = null;
-  if (!res.body) return { head: new Uint8Array(0), tail: null, before: null, over: false };
+  if (!res.body) return { head: new Uint8Array(0), tail: null, before: null, over: false, firstMatch: null };
+  const scanner = new MarkerScanner();
   const reader = res.body.getReader();
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
+    scanner.push(value);
     total += value.byteLength;
     let chunk = value;
     if (headLen < HEAD_BYTES) {
@@ -177,15 +242,16 @@ async function readBounded(res: Response): Promise<{ head: Uint8Array; tail: Uin
       await reader.cancel().catch(() => {
         /* swallow-ok: the bytes past the cap are not wanted; a failed cancel only leaves the stream to GC */
       });
-      return { head: concat(headParts), tail: null, before: null, over: true };
+      return { head: concat(headParts), tail: null, before: null, over: true, firstMatch: scanner.finish() };
     }
   }
   const tail = tailLen > 0 ? concat(tailParts) : null;
+  const firstMatch = scanner.finish();
   if (tail && tail.byteLength > TAIL_BYTES) {
     const cut = tail.byteLength - TAIL_BYTES;
-    return { head: concat(headParts), tail: tail.subarray(cut), before: tail[cut - 1], over: false };
+    return { head: concat(headParts), tail: tail.subarray(cut), before: tail[cut - 1], over: false, firstMatch };
   }
-  return { head: concat(headParts), tail, before, over: false };
+  return { head: concat(headParts), tail, before, over: false, firstMatch };
 }
 
 function concat(parts: readonly Uint8Array[]): Uint8Array {
@@ -207,16 +273,16 @@ const fromLineStart = (tail: Uint8Array, before: number | null): string => {
 };
 
 async function readBody(client: GitHubClient, res: Response, url: string | null): Promise<Body> {
-  const { head, tail, before, over } = await readBounded(res);
+  const { head, tail, before, over, firstMatch } = await readBounded(res);
   const headText = decode(head);
   if (!over) {
-    if (tail === null) return { head: headText, truncated: false };
+    if (tail === null) return { head: headText, firstMatch, truncated: false };
     // The log was larger than head + tail: the middle was dropped.
-    return { head: headText, tail: fromLineStart(tail, before), truncated: true };
+    return { head: headText, tail: fromLineStart(tail, before), firstMatch, truncated: true };
   }
   // Too large to read through: ask storage for the real end. One byte more
   // than kept says whether the kept tail starts on a line boundary.
-  if (url === null) return { head: headText, truncated: true, tailMissing: { stage: 'logs-request', status: null, detail: 'log larger than the read cap and served without a link to read its end' } };
+  if (url === null) return { head: headText, firstMatch, truncated: true, tailMissing: { stage: 'logs-request', status: null, detail: 'log larger than the read cap and served without a link to read its end' } };
   let status: number | null = null;
   let detail = 'log larger than the read cap and its end could not be read';
   try {
@@ -224,7 +290,7 @@ async function readBody(client: GitHubClient, res: Response, url: string | null)
     status = r.status;
     if (r.status === 206) {
       const end = (await readBounded(r)).head;
-      return { head: headText, tail: fromLineStart(end.subarray(1), end.length > 0 ? end[0] : null), truncated: true };
+      return { head: headText, tail: fromLineStart(end.subarray(1), end.length > 0 ? end[0] : null), firstMatch, truncated: true };
     }
     await r.body?.cancel().catch(() => {
       /* swallow-ok: an unused range answer; a failed cancel only leaves the stream to GC */
@@ -232,12 +298,16 @@ async function readBody(client: GitHubClient, res: Response, url: string | null)
   } catch (error) {
     detail = `${detail}: ${messageOf(error)}`;
   }
-  return { head: headText, truncated: true, tailMissing: { stage: 'blob-fetch', status, detail } };
+  return { head: headText, firstMatch, truncated: true, tailMissing: { stage: 'blob-fetch', status, detail } };
 }
 
 function result(body: Body): JobLogResult {
   // Never classify a log whose terminal verdict was not read (exit 137 sits at the end).
   if (body.tailMissing) return fail(body.tailMissing.stage, body.tailMissing.status, body.tailMissing.detail);
+  if (body.truncated && body.tail !== undefined && body.firstMatch) {
+    const tailLines = lines(body.tail).slice(-TAIL_LINES);
+    return { ok: true, excerpt: [...body.firstMatch.window, '…', ...tailLines].join('\n'), marker: body.firstMatch.marker, truncated: true };
+  }
   const excerpt = excerptAroundFirstFailure(body.head, EXCERPT_LINES, body.tail);
   const marker = firstMarkerLine(body.head) ?? (body.tail !== undefined ? firstMarkerLine(body.tail) : null);
   return { ok: true, excerpt, marker, truncated: body.truncated };

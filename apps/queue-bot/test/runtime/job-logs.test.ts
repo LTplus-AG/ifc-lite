@@ -230,4 +230,47 @@ describe('readJobLog', () => {
     gh.on('GET', '/logs/job-5.txt', (req) => (req.headers.range ? { status: 403, body: 'AuthorizationFailure' } : { status: 200, body: big }));
     expect(await readJobLog(client, API, 5)).toMatchObject({ ok: false, stage: 'blob-fetch', status: 403 });
   });
+
+  it('captures a failure marker in the skipped middle past HEAD_BYTES and before TAIL_BYTES', async () => {
+    const { gh, client } = harness();
+    const headPad = `${'p'.repeat(1023)}\n`.repeat(Math.ceil(HEAD_BYTES / 1024) + 16);
+    const middleFailure = [
+      "thread 'result_cache::store_tests::a_lock_held_for_a_moment_does_not_skip_publication' panicked at rust/processing/src/result_cache/store_tests.rs:329:5:",
+      'not published: SkippedConcurrentWriter',
+    ].join('\n');
+    const tailPad = `${'q'.repeat(1023)}\n`.repeat(Math.ceil(TAIL_BYTES / 1024) + 16);
+    const tailEnd = [
+      'FAIL [ 0.020s] ifc-lite-processing result_cache::store_tests::a_lock_held_for_a_moment_does_not_skip_publication',
+      '##[error]Process completed with exit code 100.',
+    ].join('\n');
+    const body = log([headPad.trimEnd(), middleFailure, tailPad.trimEnd(), tailEnd]);
+    gh.on('GET', `${API}/actions/jobs/5/logs`, { status: 302, headers: { location: BLOB } });
+    gh.on('GET', '/logs/job-5.txt', { status: 200, body });
+
+    const r = await readJobLog(client, API, 5);
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.truncated).toBe(true);
+      expect(r.marker).toContain('panicked at');
+      expect(r.excerpt).toContain('not published: SkippedConcurrentWriter');
+      expect(r.excerpt).toContain('Process completed with exit code 100.');
+    }
+  });
+
+  it('captures a failure marker between HEAD_BYTES and MAX_READ_BYTES alongside a ranged tail', async () => {
+    const { gh, client } = harness();
+    const headLines = `${'p'.repeat(1023)}\n`.repeat(Math.ceil(HEAD_BYTES / 1024) + 16);
+    const tailLines = `${'q'.repeat(1023)}\n`.repeat(Math.ceil(MAX_READ_BYTES / 1024) + 64);
+    const big = `${headLines}Error: mid-stream flake\n${tailLines}${VERDICT}\n`;
+    gh.on('GET', `${API}/actions/jobs/5/logs`, { status: 302, headers: { location: BLOB } });
+    gh.on('GET', '/logs/job-5.txt', (req) => {
+      const n = /^bytes=-(\d+)$/.exec(String(req.headers.range ?? ''));
+      return n ? { status: 206, body: big.slice(-Number(n[1])) } : { status: 200, body: big };
+    });
+
+    const r = await readJobLog(client, API, 5);
+    expect(r).toMatchObject({ ok: true, truncated: true, marker: 'Error: mid-stream flake' });
+    expect(r.ok && r.excerpt).toContain('Error: mid-stream flake');
+    expect(r.ok && r.excerpt).toContain('exit code 137');
+  });
 });

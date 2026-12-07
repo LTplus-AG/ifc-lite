@@ -88,6 +88,41 @@ ENDSEC;\nEND-ISO-10303-21;\n";
             defer_attached_styles: false,
         },
     );
-    assert!(res.geometry_style_index.contains_key(&10), "commented mixed-case IfcAnnotationFillArea #10 must resolve fill style");
+    let fill = res.geometry_style_index.get(&10).expect("commented mixed-case IfcAnnotationFillArea #10 must resolve fill style");
+    assert_eq!(fill.color, [0.25, 0.5, 0.75, 1.0]);
     assert!(!res.geometry_style_index.contains_key(&25), "non-fill IfcPolyline #25 must not acquire fill style");
+
+    // Cache-only authored entities (as installed by `pdf_fill` via `inject_shared_cache`)
+    // have no raw byte span in `entity_index` and must still resolve fill colours.
+    let authored_ifc = "\
+ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+#100=IFCCARTESIANPOINT((0.,0.,0.));\n\
+#101=IFCCOLOURRGB($,0.5,0.25,0.125);\n\
+#102=IFCFILLAREASTYLE('Authored',(#101));\n\
+#103=IFCANNOTATIONFILLAREA(#100,$);\n\
+#104=IFCSTYLEDITEM(#103,(#102),$);\n\
+ENDSEC;\nEND-ISO-10303-21;\n";
+    let authored_bytes = authored_ifc.as_bytes();
+    let authored_idx = build_entity_index(authored_bytes);
+    let mut authored_dec = EntityDecoder::with_index(authored_bytes, authored_idx);
+    let mut cache = rustc_hash::FxHashMap::default();
+    for id in 100..=104u32 {
+        cache.insert(id, std::sync::Arc::new(authored_dec.decode_by_id(id).unwrap()));
+    }
+    let host_bytes = b"ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('p',$,'P',$,$,$,$,$,$);\nENDSEC;\nEND-ISO-10303-21;\n";
+    let host_idx = build_entity_index(host_bytes);
+    let mut host_dec = EntityDecoder::with_index(host_bytes, host_idx);
+    host_dec.inject_shared_cache(&cache);
+    let mut authored_spans = PrepassSpans::default();
+    authored_spans.styled_items.push((104, 0, 0));
+    let authored_res = resolve_prepass(
+        &authored_spans,
+        &mut host_dec,
+        ResolveOptions {
+            collect_indexed_colour_full: false,
+            defer_attached_styles: false,
+        },
+    );
+    let authored_fill = authored_res.geometry_style_index.get(&103).expect("cache-only IfcAnnotationFillArea #103 must resolve fill style");
+    assert_eq!(authored_fill.color, [0.5, 0.25, 0.125, 1.0]);
 }

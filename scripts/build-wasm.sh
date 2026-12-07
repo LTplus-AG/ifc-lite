@@ -119,15 +119,15 @@ echo "🟢 Building single-thread bundle → $OUT_DIR"
 # and docker workflows, Vercel -- sets it.
 # Export, embedded image decoding (JPEG/PNG + its deflate decoders), and
 # LandXML's XML parser run on demand. Size-optimize those crates in the main
-# engine bundle while leaving WASM geometry and parsing at -O3. Native builds
-# keep their existing profiles.
+# engine bundle (`z` for export, `s` for image/XML crates) while leaving WASM
+# geometry and parsing at -O3. Native builds keep their existing profiles.
 if ! rustup run nightly-2025-11-15 "$WASM_PACK" build rust/wasm-bindings \
   --target web \
   --out-dir "$OUT_DIR" \
   --out-name ifc-lite \
   --release \
   $FEATURES \
-  -- --config 'profile.release.package.ifc-lite-export.opt-level="s"' \
+  -- --config 'profile.release.package.ifc-lite-export.opt-level="z"' \
     --config 'profile.release.package.jpeg-decoder.opt-level="s"' \
     --config 'profile.release.package.png.opt-level="s"' \
     --config 'profile.release.package.fdeflate.opt-level="s"' \

@@ -41,6 +41,25 @@ export function canUnifyByGlobalId(sourceType: string, writtenType = sourceType)
     && (writtenType !== 'IFCPROXY' || sourceType === writtenType);
 }
 
+/**
+ * IfcProject and every spatial element (site, building, storey, space, the
+ * IFC4X3 facilities and their parts, spatial zones). Discipline models share
+ * these by GlobalId and often differ in Name or Elevation, so a repeat of one
+ * unifies without a content check (#12648). Schema-derived, like
+ * {@link isRootedType}; the Rust twin is `guid::is_shared_container_type`.
+ */
+export function isSharedContainerType(typeUpper: string): boolean {
+  let known = sharedContainers.get(typeUpper);
+  if (known === undefined) {
+    const chain = getInheritanceChainAcrossSchemas(typeUpper);
+    known = chain.includes('IfcProject')
+      || chain.includes('IfcSpatialElement') || chain.includes('IfcSpatialStructureElement');
+    sharedContainers.set(typeUpper, known);
+  }
+  return known;
+}
+const sharedContainers = new Map<string, boolean>();
+
 export function canUnifyEmittedRecord(sourceType: string, converted?: string): boolean {
   if (converted === undefined) return canUnifyByGlobalId(sourceType);
   const head = stepRecordHead(converted);

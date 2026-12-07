@@ -1226,7 +1226,7 @@ export class MergedExporter {
         if (guidToFinalId.has(emittedGuid)) {
           const repeated = emittedGuid;
           emittedGuid = mintUniqueGuid(emittedGuid, plan.modelId, guidToFinalId, new Set());
-          if (plan.keptApart.has(localId)) guidToFinalId.noteKeptApart(repeated, emittedGuid, localId + offset);
+          if (plan.keptApart.has(localId)) guidToFinalId.noteKeptApart(repeated, emittedGuid, localId + offset, plan.origin, entityRef.byteOffset);
           finalText = replaceGlobalId(finalText, emittedGuid);
         }
         guidToFinalId.set(emittedGuid, {

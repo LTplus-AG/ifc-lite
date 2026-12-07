@@ -1575,3 +1575,46 @@ fn keeps_later_site_when_first_model_introduces_a_repeated_global_id_out_of_orde
     assert!(out.contains(&guid("siteb_dup")), "{out}");
     assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
 }
+
+#[test]
+fn orders_intra_model_kept_apart_copies_by_source_order_so_c_unifies_onto_contained_copy() {
+    let a = building("a", &Building::default());
+    let b = vec![
+        format!("#1=IFCPROJECT('{}',$,'P',$,$,$,$,$,#3);", guid("pb_ed2")),
+        "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);".into(),
+        "#3=IFCUNITASSIGNMENT((#2));".into(),
+        format!("#4=IFCSITE('{}',$,'Site B',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);", guid("siteb_ed2")),
+        format!("#5=IFCRELAGGREGATES('{}',$,$,$,#1,(#4));", guid("rab_ed2")),
+        format!("#9=IFCWALL('{}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);", guid("wall")),
+        format!("#6=IFCWALL('{}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);", guid("wall")),
+        format!("#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('{}',$,$,$,(#9),#4);", guid("rcb_ed2")),
+    ];
+    let c = vec![
+        format!("#1=IFCPROJECT('{}',$,'P',$,$,$,$,$,#3);", guid("pc_ed2")),
+        "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);".into(),
+        "#3=IFCUNITASSIGNMENT((#2));".into(),
+        format!("#4=IFCSITE('{}',$,'Site C',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);", guid("sitec_ed2")),
+        format!("#5=IFCRELAGGREGATES('{}',$,$,$,#1,(#4));", guid("rac_ed2")),
+        format!("#6=IFCWALL('{}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);", guid("wall")),
+        format!("#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('{}',$,$,$,(#6),#4);", guid("rcc_ed2")),
+        "#20=IFCPROPERTYSINGLEVALUE('Tag',$,IFCLABEL('fromC'),$);".into(),
+        format!("#30=IFCPROPERTYSET('{}',$,'Pset_FromC',$,(#20));", guid("psetc_ed2")),
+        format!("#31=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#6),#30);", guid("rdpc_ed2")),
+    ];
+    let files: Vec<(String, String)> = [("a", a), ("b", b), ("c", c)]
+        .into_iter()
+        .map(|(id, lines)| (id.to_string(), file("IFC4", &lines)))
+        .collect();
+    let opts = MergedOptions { drop_empty_containers: true, merge_sites: ContainerMergeStrategy::ByName, ..ifc4() };
+    let (out, _) = merge(&files, &opts);
+    assert!(out.contains(&guid("siteb_ed2")), "{out}");
+    assert!(!out.contains(&guid("sitec_ed2")), "{out}");
+    assert_eq!(lines_of(&out, "IFCWALL").len(), 3, "{out}");
+    let site_b_rel = lines_of(&out, "IFCRELCONTAINEDINSPATIALSTRUCTURE").into_iter().find(|l| l.contains(&guid("rcb_ed2"))).unwrap();
+    let open = site_b_rel.find("(#").unwrap() + 1;
+    let close = site_b_rel[open..].find(')').unwrap() + open;
+    let contained_ref = &site_b_rel[open..close];
+    let rdp_c = lines_of(&out, "IFCRELDEFINESBYPROPERTIES").into_iter().find(|l| l.contains(&guid("rdpc_ed2"))).unwrap();
+    assert!(rdp_c.contains(&format!("({contained_ref})")), "C's rel should target {contained_ref}: {rdp_c}\n{out}");
+    assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
+}

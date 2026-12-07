@@ -123,14 +123,21 @@ export interface GuidRecord extends GuidShapeSource, RecordOrigin {
 export class MergedGuids extends Map<string, GuidRecord> {
   /** Final id → repeated GlobalId for each kept-apart copy; single source of truth for warnings and releaseOmitted. */
   private readonly keptApartById = new Map<number, string>();
-  private readonly copies = new Map<string, Array<{ finalId: number; minted: string }>>();
+  private readonly copies = new Map<string, Array<{ finalId: number; minted: string; origin?: ModelOrigin; byteOffset: number }>>();
 
   /** A record repeating `guid` was kept apart by content and re-stamped as `minted`, written as `finalId`. */
-  noteKeptApart(guid: string, minted: string, finalId: number): void {
+  noteKeptApart(guid: string, minted: string, finalId: number, origin?: ModelOrigin, byteOffset = 0): void {
     this.keptApartById.set(finalId, guid);
+    const entry = { finalId, minted, origin, byteOffset };
     const copies = this.copies.get(guid);
-    if (copies === undefined) this.copies.set(guid, [{ finalId, minted }]);
-    else copies.push({ finalId, minted });
+    if (copies === undefined) this.copies.set(guid, [entry]);
+    else {
+      // Keep intra-model kept-apart copies in source byte order so emit-time copy
+      // selection matches PlannerGuids and Rust's ModelIndex::order (#12719).
+      let i = copies.length;
+      while (i > 0 && origin !== undefined && copies[i - 1].origin === origin && copies[i - 1].byteOffset > byteOffset) i--;
+      copies.splice(i, 0, entry);
+    }
   }
 
   /** Drop kept-apart state for records omitted by a later pass (e.g. schema-upgrade pruning). */

@@ -1405,4 +1405,43 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     expect(linesOf(content, 'IFCWALL')).toHaveLength(4);
     expect(dangling(content)).toEqual([]);
   });
+
+  it('orders intra-model kept-apart copies by source byte offset so emit and planner unify C onto the same contained copy (#12719)', async () => {
+    const a = await model('a', building('a'));
+    // Model B repeats WALL twice with identical edited content, out of expressId order:
+    // #9 (in Site B) appears before #6 (uncontained) in source bytes.
+    const b = [
+      `#1=IFCPROJECT('${guid('pb_ed2')}',$,'P',$,$,$,$,$,#3);`,
+      '#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      '#3=IFCUNITASSIGNMENT((#2));',
+      `#4=IFCSITE('${guid('siteb_ed2')}',$,'Site B',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);`,
+      `#5=IFCRELAGGREGATES('${guid('rab_ed2')}',$,$,$,#1,(#4));`,
+      `#9=IFCWALL('${WALL}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);`,
+      `#6=IFCWALL('${WALL}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);`,
+      `#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('rcb_ed2')}',$,$,$,(#9),#4);`,
+    ];
+    // Model C carries the same edited wall in Site C, with a property set attached to C's wall.
+    const c = [
+      `#1=IFCPROJECT('${guid('pc_ed2')}',$,'P',$,$,$,$,$,#3);`,
+      '#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      '#3=IFCUNITASSIGNMENT((#2));',
+      `#4=IFCSITE('${guid('sitec_ed2')}',$,'Site C',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);`,
+      `#5=IFCRELAGGREGATES('${guid('rac_ed2')}',$,$,$,#1,(#4));`,
+      `#6=IFCWALL('${WALL}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);`,
+      `#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('rcc_ed2')}',$,$,$,(#6),#4);`,
+      "#20=IFCPROPERTYSINGLEVALUE('Tag',$,IFCLABEL('fromC'),$);",
+      `#30=IFCPROPERTYSET('${guid('psetc_ed2')}',$,'Pset_FromC',$,(#20));`,
+      `#31=IFCRELDEFINESBYPROPERTIES('${guid('rdpc_ed2')}',$,$,$,(#6),#30);`,
+    ];
+    const { content } = await merge([a, await model('b', b), await model('c', c)], { dropEmptyContainers: true, mergeSites: 'by-name' });
+    expect(content).toContain(guid('siteb_ed2'));
+    expect(content).not.toContain(guid('sitec_ed2'));
+    expect(linesOf(content, 'IFCWALL')).toHaveLength(3);
+    // C's property-set relation must point to the exact wall contained in Site B (B's #9, not uncontained B's #6).
+    const siteBContainment = linesOf(content, 'IFCRELCONTAINEDINSPATIALSTRUCTURE').find(l => l.includes(guid('rcb_ed2')))!;
+    const containedWallRef = /\(#(\d+)\)/.exec(siteBContainment)![1];
+    const rdpC = linesOf(content, 'IFCRELDEFINESBYPROPERTIES').find(l => l.includes(guid('rdpc_ed2')))!;
+    expect(rdpC).toContain(`(#${containedWallRef})`);
+    expect(dangling(content)).toEqual([]);
+  });
 });

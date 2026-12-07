@@ -172,59 +172,85 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     expect(keptApart(qEdit.warnings)[0]).toContain(qtoGuid);
   });
 
-  for (const unitReconciliation of ['normalize', 'assume-shared'] as const) {
-    it(`compares scaled content across m and mm under ${unitReconciliation}: unedited unifies, edited splits, containers still unify (#12720)`, async () => {
-      const mmSame = building('b', '.MILLI.', {
-        storeyName: 'L1 (mm)',
-        door: `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,2100.,900.,.DOOR.,$,$);`,
-      });
-      const same = await merge([await model('a', building('a')), await model('b', mmSame)], { unitReconciliation });
-      expect(linesOf(same.content, 'IFCBUILDINGSTOREY')).toHaveLength(1);
-      expect(linesOf(same.content, 'IFCWALL')).toHaveLength(1);
-      expect(linesOf(same.content, 'IFCDOOR')).toHaveLength(1);
-      expect(keptApart(same.warnings)).toEqual([]);
-
-      const mmEdited = building('b', '.MILLI.', {
-        storeyName: 'L1 (mm)',
-        wallName: 'Wall (edited)',
-        door: `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,2400.,900.,.DOOR.,$,$);`,
-      });
-      const edited = await merge([await model('a', building('a')), await model('b', mmEdited)], { unitReconciliation });
-      expect(linesOf(edited.content, 'IFCBUILDINGSTOREY')).toHaveLength(1);
-      expect(linesOf(edited.content, 'IFCWALL')).toHaveLength(2);
-      expect(linesOf(edited.content, 'IFCDOOR')).toHaveLength(2);
-      expect(keptApart(edited.warnings)).toEqual([
-        `2 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): ${DOOR}, ${WALL}`,
-      ]);
-
-      // Dimensional quantities and typed length measures scale across units too.
-      const qGuid = guid('qunit');
-      const pGuid = guid('punit');
-      const withDims = (tag: string, unit: string, doorLine: string, len: string) => [
-        ...building(tag, unit, { door: doorLine }),
-        `#20=IFCQUANTITYLENGTH('Width',$,$,${len},$);`,
-        `#30=IFCELEMENTQUANTITY('${qGuid}',$,'Qto_Unit',$,$,(#20));`,
-        `#31=IFCRELDEFINESBYPROPERTIES('${guid(`rqu${tag}`)}',$,$,$,(#6),#30);`,
-        `#22=IFCPROPERTYSINGLEVALUE('Thickness',$,IFCLENGTHMEASURE(${len}),$);`,
-        `#32=IFCPROPERTYSET('${pGuid}',$,'Pset_Unit',$,(#22));`,
-        `#33=IFCRELDEFINESBYPROPERTIES('${guid(`rpu${tag}`)}',$,$,$,(#6),#32);`,
-      ];
-      const dimA = withDims('a', '$', `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,0.3,0.9,.DOOR.,$,$);`, '0.3');
-      const dimBSame = withDims('b', '.MILLI.', `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,300.,900.,.DOOR.,$,$);`, '300.');
-      const dimBEdit = withDims('b', '.MILLI.', `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,300.,900.,.DOOR.,$,$);`, '450.');
-      const dSame = await merge([await model('a', dimA), await model('b', dimBSame)], { unitReconciliation });
-      expect(linesOf(dSame.content, 'IFCDOOR')).toHaveLength(1);
-      expect(linesOf(dSame.content, 'IFCELEMENTQUANTITY')).toHaveLength(1);
-      expect(linesOf(dSame.content, 'IFCPROPERTYSET')).toHaveLength(1);
-      expect(keptApart(dSame.warnings)).toEqual([]);
-      const dEdit = await merge([await model('a', dimA), await model('b', dimBEdit)], { unitReconciliation });
-      expect(linesOf(dEdit.content, 'IFCDOOR')).toHaveLength(1);
-      expect(linesOf(dEdit.content, 'IFCELEMENTQUANTITY')).toHaveLength(2);
-      expect(linesOf(dEdit.content, 'IFCPROPERTYSET')).toHaveLength(2);
-      expect(keptApart(dEdit.warnings)[0]).toContain(pGuid);
-      expect(keptApart(dEdit.warnings)[0]).toContain(qGuid);
+  it('compares scaled content across m and mm under normalize: unedited unifies, edited splits, containers still unify (#12720)', async () => {
+    const unitReconciliation = 'normalize' as const;
+    const mmSame = building('b', '.MILLI.', {
+      storeyName: 'L1 (mm)',
+      door: `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,2100.,900.,.DOOR.,$,$);`,
     });
-  }
+    const same = await merge([await model('a', building('a')), await model('b', mmSame)], { unitReconciliation });
+    expect(linesOf(same.content, 'IFCBUILDINGSTOREY')).toHaveLength(1);
+    expect(linesOf(same.content, 'IFCWALL')).toHaveLength(1);
+    expect(linesOf(same.content, 'IFCDOOR')).toHaveLength(1);
+    expect(keptApart(same.warnings)).toEqual([]);
+
+    const mmEdited = building('b', '.MILLI.', {
+      storeyName: 'L1 (mm)',
+      wallName: 'Wall (edited)',
+      door: `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,2400.,900.,.DOOR.,$,$);`,
+    });
+    const edited = await merge([await model('a', building('a')), await model('b', mmEdited)], { unitReconciliation });
+    expect(linesOf(edited.content, 'IFCBUILDINGSTOREY')).toHaveLength(1);
+    expect(linesOf(edited.content, 'IFCWALL')).toHaveLength(2);
+    expect(linesOf(edited.content, 'IFCDOOR')).toHaveLength(2);
+    expect(keptApart(edited.warnings)).toEqual([
+      `2 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): ${DOOR}, ${WALL}`,
+    ]);
+
+    // Dimensional quantities and typed length measures scale across units too.
+    const qGuid = guid('qunit');
+    const pGuid = guid('punit');
+    const withDims = (tag: string, unit: string, doorLine: string, len: string) => [
+      ...building(tag, unit, { door: doorLine }),
+      `#20=IFCQUANTITYLENGTH('Width',$,$,${len},$);`,
+      `#30=IFCELEMENTQUANTITY('${qGuid}',$,'Qto_Unit',$,$,(#20));`,
+      `#31=IFCRELDEFINESBYPROPERTIES('${guid(`rqu${tag}`)}',$,$,$,(#6),#30);`,
+      `#22=IFCPROPERTYSINGLEVALUE('Thickness',$,IFCLENGTHMEASURE(${len}),$);`,
+      `#32=IFCPROPERTYSET('${pGuid}',$,'Pset_Unit',$,(#22));`,
+      `#33=IFCRELDEFINESBYPROPERTIES('${guid(`rpu${tag}`)}',$,$,$,(#6),#32);`,
+    ];
+    const dimA = withDims('a', '$', `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,0.3,0.9,.DOOR.,$,$);`, '0.3');
+    const dimBSame = withDims('b', '.MILLI.', `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,300.,900.,.DOOR.,$,$);`, '300.');
+    const dimBEdit = withDims('b', '.MILLI.', `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,300.,900.,.DOOR.,$,$);`, '450.');
+    const dSame = await merge([await model('a', dimA), await model('b', dimBSame)], { unitReconciliation });
+    expect(linesOf(dSame.content, 'IFCDOOR')).toHaveLength(1);
+    expect(linesOf(dSame.content, 'IFCELEMENTQUANTITY')).toHaveLength(1);
+    expect(linesOf(dSame.content, 'IFCPROPERTYSET')).toHaveLength(1);
+    expect(keptApart(dSame.warnings)).toEqual([]);
+    const dEdit = await merge([await model('a', dimA), await model('b', dimBEdit)], { unitReconciliation });
+    expect(linesOf(dEdit.content, 'IFCDOOR')).toHaveLength(1);
+    expect(linesOf(dEdit.content, 'IFCELEMENTQUANTITY')).toHaveLength(2);
+    expect(linesOf(dEdit.content, 'IFCPROPERTYSET')).toHaveLength(2);
+    expect(keptApart(dEdit.warnings)[0]).toContain(pGuid);
+    expect(keptApart(dEdit.warnings)[0]).toContain(qGuid);
+  });
+
+  it('keeps raw values unscaled under assume-shared: matching raw 2.1 unifies, edited raw 2.4 splits, containers still unify (#12720)', async () => {
+    const unitReconciliation = 'assume-shared' as const;
+    // Caller already normalized both models to raw 2.1/0.9 despite differing unit declarations.
+    const mmSameRaw = building('b', '.MILLI.', {
+      storeyName: 'L1 (mm)',
+      door: `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,2.1,0.9,.DOOR.,$,$);`,
+    });
+    const same = await merge([await model('a', building('a')), await model('b', mmSameRaw)], { unitReconciliation });
+    expect(linesOf(same.content, 'IFCBUILDINGSTOREY')).toHaveLength(1);
+    expect(linesOf(same.content, 'IFCWALL')).toHaveLength(1);
+    expect(linesOf(same.content, 'IFCDOOR')).toHaveLength(1);
+    expect(keptApart(same.warnings)).toEqual([]);
+
+    const mmEditedRaw = building('b', '.MILLI.', {
+      storeyName: 'L1 (mm)',
+      wallName: 'Wall (edited)',
+      door: `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,2.4,0.9,.DOOR.,$,$);`,
+    });
+    const edited = await merge([await model('a', building('a')), await model('b', mmEditedRaw)], { unitReconciliation });
+    expect(linesOf(edited.content, 'IFCBUILDINGSTOREY')).toHaveLength(1);
+    expect(linesOf(edited.content, 'IFCWALL')).toHaveLength(2);
+    expect(linesOf(edited.content, 'IFCDOOR')).toHaveLength(2);
+    expect(keptApart(edited.warnings)).toEqual([
+      `2 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): ${DOOR}, ${WALL}`,
+    ]);
+  });
 
   /** A wall with Pset_Own (A = `value`), its member at `memberId`, as a re-export would number it. */
   const withPset = (tag: string, value: string, memberId: number) => [

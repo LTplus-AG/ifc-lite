@@ -14,7 +14,7 @@ use ifc_lite_core::{guid, parser::{keyword_starts_with, StepRecord}, IfcType};
 
 use crate::step_index::RecordIndex;
 
-use content_norm::{keyed_record, model_unit_scales, UnitFactors};
+use content_norm::{factors_for_models, keyed_record, UnitFactors};
 use super::plan::{ModelIndex, ModelPlan, PlanCtx};
 use super::units::{units_compatible, ModelUnitMode};
 use super::MergedModel;
@@ -95,19 +95,17 @@ pub(super) struct Origin<'a> {
 pub(super) type Spans = HashMap<u32, (usize, usize)>;
 
 impl<'a> Origin<'a> {
-    /// One per model, with unit scaling factors relative to the first model.
-    pub(super) fn all(models: &[MergedModel<'a>], modes: &[ModelUnitMode], target_schema: &'static str) -> Vec<Self> {
-        let primary = models.first().zip(modes.first()).map_or((1.0, 1.0, 1.0), |(m, mode)| model_unit_scales(m.content, mode.source_scale));
-        models.iter().zip(modes).enumerate().map(|(i, (model, mode))| {
-            let factors = if i == 0 { UnitFactors::IDENTITY } else { UnitFactors::between(model_unit_scales(model.content, mode.source_scale), primary) };
-            Origin {
-                schema: crate::schema_convert::canon(&crate::schema_detect::detect_schema(model.content)),
-                target_schema,
-                factors,
-                content: model.content,
-                live: RefCell::new(Weak::new()),
-                own: OnceCell::new(),
-            }
+    /// One per model; unit scaling factors apply only when `rescale_units`
+    /// (`UnitReconciliation::Normalize`) is active, matching emission.
+    pub(super) fn all(models: &[MergedModel<'a>], modes: &[ModelUnitMode], target_schema: &'static str, rescale_units: bool) -> Vec<Self> {
+        let factors = factors_for_models(models, modes, rescale_units);
+        models.iter().zip(factors).map(|(model, factors)| Origin {
+            schema: crate::schema_convert::canon(&crate::schema_detect::detect_schema(model.content)),
+            target_schema,
+            factors,
+            content: model.content,
+            live: RefCell::new(Weak::new()),
+            own: OnceCell::new(),
         }).collect()
     }
 

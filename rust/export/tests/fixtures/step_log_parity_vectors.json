@@ -740,7 +740,7 @@
    "#4=IFCBUILDINGSTOREY('0storey000000000000002',$,'Level 1 (mm)',$,$,$,$,$,.ELEMENT.,0.);",
    "#5=IFCRELAGGREGATES('0ramm00000000000000000',$,$,$,#1,(#4));",
    "#6=IFCWALL('0wall00000000000000002',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);",
-   "#7=IFCDOOR('0door00000000000000002',$,'Door',$,$,$,$,$,2100.,900.,.DOOR.,$,$);",
+   "#7=IFCDOOR('0door00000000000000002',$,'Door',$,$,$,$,$,2.1,0.9,.DOOR.,$,$);",
    "#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('0rcmm00000000000000000',$,$,$,(#6,#7),#4);",
    "ENDSEC;",
    "END-ISO-10303-21;"
@@ -7878,7 +7878,7 @@
   },
   {
    "name": "merged-cross-unit-content-12720",
-   "why": "#12720: m + mm merge under assume-shared compares scaled records: unedited 2100/900mm door and renamed storey unify while edited wall is re-stamped in both writers.",
+   "why": "#12720: m + mm merge under assume-shared keeps raw values unscaled: matching raw 2.1/0.9 door and renamed storey unify while edited wall is re-stamped in both writers.",
    "schema": "IFC4",
    "unitReconciliation": "assume-shared",
    "models": [

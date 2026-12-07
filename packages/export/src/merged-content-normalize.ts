@@ -40,19 +40,27 @@ function unitRatio(modelScale: number, primaryScale: number): number {
   return unitScalesEqual(modelScale, primaryScale) ? 1 : computeNormalizeFactor(modelScale, primaryScale);
 }
 
-/** Build the per-model {@link ModelOrigin} map for one merged export. */
+/**
+ * Build the per-model {@link ModelOrigin} map for one merged export.
+ *
+ * Non-identity unit scaling factors are computed ONLY when `rescaleUnits` is
+ * true (`unitReconciliation === 'normalize'`), matching emission: under
+ * `assume-shared`, emission leaves raw numeric values unscaled, so content
+ * keys must compare raw values unscaled too.
+ */
 export function buildModelOrigins<M extends { id: string; dataStore: IfcDataStore }>(
   models: readonly M[],
   targetSchema: IfcSchemaVersion,
   resolveLength: (model: M) => number,
   resolveDerived: (ds: IfcDataStore, wantType: 'AREAUNIT' | 'VOLUMEUNIT', lengthScale: number, power: number) => number,
   primary: { length: number; area: number; volume: number },
+  rescaleUnits = false,
 ): Map<string, ModelOrigin> {
   const origins = new Map<string, ModelOrigin>();
   models.forEach((model, index) => {
     if (!model.dataStore.source) return;
     const length = resolveLength(model);
-    const factors: ContentUnitFactors = index === 0 ? IDENTITY_UNIT_FACTORS : {
+    const factors: ContentUnitFactors = index === 0 || !rescaleUnits ? IDENTITY_UNIT_FACTORS : {
       length: unitRatio(length, primary.length),
       area: unitRatio(resolveDerived(model.dataStore, 'AREAUNIT', length, 2), primary.area),
       volume: unitRatio(resolveDerived(model.dataStore, 'VOLUMEUNIT', length, 3), primary.volume),

@@ -225,23 +225,25 @@ fn compares_converted_content_across_ifc2x3_and_ifc4_12720() {
 }
 
 #[test]
-fn compares_scaled_content_across_m_and_mm_under_assume_shared_12720() {
-    // Normalize federates a differing-unit model in Rust, so AssumeShared is the cross-unit unifying path.
+fn compares_raw_content_across_m_and_mm_under_assume_shared_12720() {
+    // Under AssumeShared emission does not rescale values, so content keys stay
+    // unscaled: a caller supplying pre-normalized raw 2.1/0.9 values under a
+    // .MILLI. declaration stays unified, while edited raw 2.4/0.9 splits.
     let opts = MergedOptions { unit_reconciliation: UnitReconciliation::AssumeShared, ..ifc4() };
-    let mm_same = Building { unit: ".MILLI.", storey_name: "L1 (mm)", door: door("2100.,900.,.DOOR.,$,$"), ..Default::default() };
-    let (out_same, w_same) = merge(&pair(building("a", &Building::default()), building("b", &mm_same)), &opts);
+    let mm_same_raw = Building { unit: ".MILLI.", storey_name: "L1 (mm)", door: door("2.1,0.9,.DOOR.,$,$"), ..Default::default() };
+    let (out_same, w_same) = merge(&pair(building("a", &Building::default()), building("b", &mm_same_raw)), &opts);
     assert_eq!(lines_of(&out_same, "IFCBUILDINGSTOREY").len(), 1, "{out_same}");
     assert_eq!(lines_of(&out_same, "IFCWALL").len(), 1, "{out_same}");
     assert_eq!(lines_of(&out_same, "IFCDOOR").len(), 1, "{out_same}");
     assert!(w_same.is_empty(), "{w_same:?}");
 
-    let mm_edit = Building {
+    let mm_edit_raw = Building {
         unit: ".MILLI.",
         storey_name: "L1 (mm)",
         wall_name: "Wall (edited)",
-        door: door("2400.,900.,.DOOR.,$,$"),
+        door: door("2.4,0.9,.DOOR.,$,$"),
     };
-    let (out_edit, w_edit) = merge(&pair(building("a", &Building::default()), building("b", &mm_edit)), &opts);
+    let (out_edit, w_edit) = merge(&pair(building("a", &Building::default()), building("b", &mm_edit_raw)), &opts);
     assert_eq!(lines_of(&out_edit, "IFCBUILDINGSTOREY").len(), 1, "{out_edit}");
     assert_eq!(lines_of(&out_edit, "IFCWALL").len(), 2, "{out_edit}");
     assert_eq!(lines_of(&out_edit, "IFCDOOR").len(), 2, "{out_edit}");
@@ -250,34 +252,15 @@ fn compares_scaled_content_across_m_and_mm_under_assume_shared_12720() {
         guid("door"), guid("wall"),
     )]);
 
-    // Dimensional quantities and typed length measures scale across units (including 300 * 0.001 = 0.3).
-    let q_guid = guid("qunit");
-    let p_guid = guid("punit");
-    let with_dims = |tag: &str, unit: &str, door_tail: &str, len: &str| {
-        let mut lines = building(tag, &Building { unit, door: door(door_tail), ..Default::default() });
-        lines.extend([
-            format!("#20=IFCQUANTITYLENGTH('Width',$,$,{len},$);"),
-            format!("#30=IFCELEMENTQUANTITY('{q_guid}',$,'Qto_Unit',$,$,(#20));"),
-            format!("#31=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#6),#30);", guid(&format!("rqu{tag}"))),
-            format!("#22=IFCPROPERTYSINGLEVALUE('Thickness',$,IFCLENGTHMEASURE({len}),$);"),
-            format!("#32=IFCPROPERTYSET('{p_guid}',$,'Pset_Unit',$,(#22));"),
-            format!("#33=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#6),#32);", guid(&format!("rpu{tag}"))),
-        ]);
-        lines
-    };
-    let dim_a = with_dims("a", "$", "0.3,0.9,.DOOR.,$,$", "0.3");
-    let dim_b_same = with_dims("b", ".MILLI.", "300.,900.,.DOOR.,$,$", "300.");
-    let dim_b_edit = with_dims("b", ".MILLI.", "300.,900.,.DOOR.,$,$", "450.");
-    let (ds_out, ds_w) = merge(&pair(dim_a.clone(), dim_b_same), &opts);
-    assert_eq!(lines_of(&ds_out, "IFCDOOR").len(), 1, "{ds_out}");
-    assert_eq!(lines_of(&ds_out, "IFCELEMENTQUANTITY").len(), 1, "{ds_out}");
-    assert_eq!(lines_of(&ds_out, "IFCPROPERTYSET").len(), 1, "{ds_out}");
-    assert!(ds_w.is_empty(), "{ds_w:?}");
-    let (de_out, de_w) = merge(&pair(dim_a, dim_b_edit), &opts);
-    assert_eq!(lines_of(&de_out, "IFCDOOR").len(), 1, "{de_out}");
-    assert_eq!(lines_of(&de_out, "IFCELEMENTQUANTITY").len(), 2, "{de_out}");
-    assert_eq!(lines_of(&de_out, "IFCPROPERTYSET").len(), 2, "{de_out}");
-    assert!(de_w[0].contains(&p_guid) && de_w[0].contains(&q_guid), "{de_w:?}");
+    // Raw 2100. vs 2.1 is NOT rescaled under AssumeShared, so both raw records stay apart.
+    let mm_unscaled = Building { unit: ".MILLI.", door: door("2100.,900.,.DOOR.,$,$"), ..Default::default() };
+    let (out_unscaled, w_unscaled) = merge(&pair(building("a", &Building::default()), building("b", &mm_unscaled)), &opts);
+    assert_eq!(lines_of(&out_unscaled, "IFCWALL").len(), 1, "{out_unscaled}");
+    assert_eq!(lines_of(&out_unscaled, "IFCDOOR").len(), 2, "{out_unscaled}");
+    assert_eq!(w_unscaled, vec![format!(
+        "1 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): {}",
+        guid("door"),
+    )]);
 }
 
 /// A wall with Pset_Own (A = `value`), its member at `member`, as a re-export would number it.

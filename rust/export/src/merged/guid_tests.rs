@@ -179,7 +179,7 @@ fn origin_reads_members_through_the_live_index() {
     let content: &[u8] = b"DATA;\n#20=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('a'),$);\n#30=IFCPROPERTYSET('g',$,'P',$,(#20));\nENDSEC;\n";
     let models = [super::super::MergedModel::new(content)];
     let modes = super::super::units::resolve_model_modes(&models, Default::default(), 1.0);
-    let origins = Origin::all(&models, &modes, "IFC4");
+    let origins = Origin::all(&models, &modes, "IFC4", false);
     let index = ModelIndex::build(content);
     origins[0].share(&index);
     let member: &[u8] = b"#20=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('a'),$);";

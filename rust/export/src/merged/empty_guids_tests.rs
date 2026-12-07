@@ -45,7 +45,7 @@ fn records_no_copy_of_a_set_the_emit_loop_withholds_with_its_unified_type() {
         .map(|(i, text)| MergedModel { content: text.as_bytes(), id: i.to_string(), included: None })
         .collect();
     let modes = resolve_model_modes(&models, UnitReconciliation::default(), 1.0);
-    let origins = Origin::all(&models, &modes, "IFC4");
+    let origins = Origin::all(&models, &modes, "IFC4", false);
     let indexes: Vec<ModelIndex> = models.iter().map(|m| ModelIndex::build(m.content)).collect();
     let included: Vec<HashSet<u32>> = indexes.iter().map(|index| index.order.iter().copied().collect()).collect();
     let remap = HashMap::new();

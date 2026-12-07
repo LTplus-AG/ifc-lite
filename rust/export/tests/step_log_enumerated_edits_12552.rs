@@ -253,4 +253,10 @@ ENDSEC;\nEND-ISO-10303-21;\n"
     assert!(enumerated(&label_match).is_some_and(|l| l.contains("(IFCLABEL('EXISTING')),#20)")), "{label_match}");
     let text_match = run("IFCTEXT('NEW'),IFCTEXT('EXISTING')", "EXISTING", 7);
     assert!(enumerated(&text_match).is_some_and(|l| l.contains("(IFCTEXT('EXISTING')),#20)")), "{text_match}");
+    // Heterogeneous IFCDATE enum: String (0) stays IFCDATE, while explicit Label (5) falls through to single IFCLABEL.
+    let date_members = "IFCDATE('2026-12-04'),IFCDATE('2026-12-05')";
+    let date_str = run(date_members, "2026-12-05", 0);
+    assert!(enumerated(&date_str).is_some_and(|l| l.contains("(IFCDATE('2026-12-05')),#20)")), "{date_str}");
+    let date_label = run(date_members, "2026-12-05", 5);
+    assert!(enumerated(&date_label).is_none() && date_label.contains("IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('2026-12-05'),$);"), "{date_label}");
 }

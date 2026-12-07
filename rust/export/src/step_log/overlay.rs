@@ -35,6 +35,7 @@ pub(crate) struct PropMut {
     pub(crate) value: Value,
     pub(crate) value_type: Option<u8>,
     pub(crate) unit: Option<String>,
+    pub(crate) data_type: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -208,7 +209,7 @@ impl Overlay {
                 None => pset.properties.push(prop),
             }
         }
-        self.set_prop(e, set, name, PropMut { op: Op::Set, value, value_type: Some(ty), unit: None });
+        self.set_prop(e, set, name, PropMut { op: Op::Set, value, value_type: Some(ty), unit: None, data_type: None });
         self.touch(e, set, false);
     }
 
@@ -222,7 +223,7 @@ impl Overlay {
         }
         let in_base = base.psets(e).iter().any(|p| p.name == set && p.properties.iter().any(|pr| pr.name == name));
         if in_base {
-            self.set_prop(e, set, name, PropMut { op: Op::Delete, value: Value::Null, value_type: None, unit: None });
+            self.set_prop(e, set, name, PropMut { op: Op::Delete, value: Value::Null, value_type: None, unit: None, data_type: None });
         } else {
             self.drop_prop(e, set, name);
         }
@@ -251,7 +252,7 @@ impl Overlay {
         }
         self.put_new_pset(e, PSet { name: set.to_string(), global_id: String::new(), properties: properties.clone() });
         for p in properties {
-            self.set_prop(e, set, &p.name, PropMut { op: Op::Set, value: p.value, value_type: Some(p.ty), unit: p.unit });
+            self.set_prop(e, set, &p.name, PropMut { op: Op::Set, value: p.value, value_type: Some(p.ty), unit: p.unit, data_type: p.data_type });
         }
         self.touch(e, set, false);
     }
@@ -269,7 +270,7 @@ impl Overlay {
             }
             self.deleted_psets.insert((e, set.to_string()));
             for p in pset.properties {
-                self.set_prop(e, set, &p.name, PropMut { op: Op::Delete, value: Value::Null, value_type: None, unit: None });
+                self.set_prop(e, set, &p.name, PropMut { op: Op::Delete, value: Value::Null, value_type: None, unit: None, data_type: None });
             }
         }
         self.touch(e, set, false);

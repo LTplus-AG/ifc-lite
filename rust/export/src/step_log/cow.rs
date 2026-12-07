@@ -34,11 +34,14 @@ const ENUMERATION_UNIT_SLOT: usize = 2;
 const ENUMERATION_REFERENCE_SLOT: usize = 3;
 
 /// An edited `IfcPropertyEnumeratedValue`'s enumeration: its reference, member
-/// tokens, and optional unedited `Unit` reference (slot 2).
+/// tokens, optional unedited `Unit` reference (slot 2), and any edit-declared
+/// `IfcValue` wrapper (`Some(Some(dt))` explicit, `Some(None)` none declared,
+/// `None` direct caller falling back to `prop.data_type`).
 pub(crate) struct SourceEnumeration {
     pub(crate) reference: u32,
     pub(crate) tokens: HashMap<String, String>,
     pub(crate) unit_ref: Option<u32>,
+    pub(crate) declared_data_type: Option<Option<String>>,
 }
 
 /// Property name -> its enumeration, per regenerated set name.
@@ -192,9 +195,16 @@ pub(crate) fn edited_source_enumerations(
         if !seen.insert(name.to_string()) || !ty.eq_ignore_ascii_case("IFCPROPERTYENUMERATEDVALUE") {
             continue;
         }
-        if !pass.overlay.props.contains_key(&(entity, set_name.to_string(), name.to_string())) {
+        let Some(edit) = pass.overlay.props.get(&(entity, set_name.to_string(), name.to_string())) else {
             continue;
-        }
+        };
+        let declared_data_type = Some(
+            edit.data_type
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_ascii_uppercase),
+        );
         let Some(reference) = attrs.get(3).and_then(JsVal::as_num).map(|n| n as u32) else { continue };
         // A member whose own EnumerationReference the session edited names another enumeration than the source's: its value is a single value.
         if pass.overlay.positional.get(&member).is_some_and(|edits| edits.iter().any(|(slot, _)| *slot == ENUMERATION_REFERENCE_SLOT))
@@ -244,7 +254,7 @@ pub(crate) fn edited_source_enumerations(
             }
         }
         if writable && !tokens.is_empty() {
-            found.insert(name.to_string(), SourceEnumeration { reference, tokens, unit_ref });
+            found.insert(name.to_string(), SourceEnumeration { reference, tokens, unit_ref, declared_data_type });
         }
     }
     found

@@ -52,7 +52,7 @@ pub(crate) fn psets_for(o: &Overlay, base: &mut BaseSets<'_, '_>, e: u32) -> Vec
                     ty: m.value_type.unwrap_or(p.ty),
                     value: m.value.clone(),
                     unit: m.unit.clone().or_else(|| p.unit.clone()),
-                    data_type: p.data_type.clone(),
+                    data_type: m.data_type.clone().or_else(|| p.data_type.clone()),
                 }),
                 None => members.push(p.clone()),
             }
@@ -72,7 +72,7 @@ pub(crate) fn psets_for(o: &Overlay, base: &mut BaseSets<'_, '_>, e: u32) -> Vec
                         ty: m.value_type.unwrap_or(pvt::STRING),
                         value: m.value.clone(),
                         unit: m.unit.clone(),
-                        data_type: None,
+                        data_type: m.data_type.clone(),
                     });
                 }
             }

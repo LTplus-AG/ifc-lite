@@ -90,15 +90,18 @@ fn enumerated_tokens(pass: &Pass<'_, '_>, source: Option<&SourceEnumeration>, pr
             return None;
         }
     }
-    let required = match prop.ty {
+    let named = match prop.ty {
         pvt::STRING | pvt::ENUM => None,
         pvt::LABEL => Some("IFCLABEL("),
         pvt::IDENTIFIER => Some("IFCIDENTIFIER("),
         pvt::TEXT => Some("IFCTEXT("),
         _ => return None,
     };
+    let declared = source.declared_data_type.as_ref().map_or(prop.data_type.as_deref(), Option::as_deref)
+        .and_then(|s| Some(s.trim()).filter(|s| !s.is_empty()))
+        .map(|s| format!("{}(", s.to_ascii_uppercase()));
     let tokens = unique_split(&source.tokens, &value.split(", ").collect::<Vec<_>>())?;
-    if tokens.iter().any(|t| t == AMBIGUOUS_ENUM_MEMBER || required.is_some_and(|p| !t.starts_with(p))) {
+    if tokens.iter().any(|t| t == AMBIGUOUS_ENUM_MEMBER || named.is_some_and(|p| !t.starts_with(p)) || declared.as_deref().is_some_and(|p| !t.starts_with(p))) {
         return None;
     }
     Some((source.reference, tokens))
@@ -389,3 +392,7 @@ pub(crate) fn generate(pass: &mut Pass<'_, '_>, collected: Collected) -> Result<
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "generate_tests.rs"]
+mod tests;

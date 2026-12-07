@@ -101,11 +101,13 @@ describe('Native IFCX -> IFC4 -> IFCX lossless round-trip', () => {
     const wallExpressId = Array.from({ length: store.entities.count }, (_, i) => store.entities.expressId[i]).find((id) => store.entities.getName(id).startsWith('Waaa'))!;
     expect(() => new Ifc5Exporter(store).export({ preserveStep: true, visibleOnly: true, hiddenEntityIds: new Set([wallExpressId]) })).toThrow(/visibleOnly/);
     const extEdited = text.replace("IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.T.),$);", "IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.F.),$);");
+    expect(extEdited).not.toEqual(text);
     const extRestored = composeIfcx(JSON.parse(new Ifc5Exporter(await parseStep(new TextEncoder().encode(extEdited))).export({ preserveStep: true }).content) as IfcxFile);
     expect([...extRestored.values()].some((n) => n.attributes.get('bsi::ifc::prop::IsExternal') === false)).toBe(true);
-    const noDigestEdited = extEdited.replace(/"stepDigest":"[^"]+",/, '');
-    const noDigestRestored = composeIfcx(JSON.parse(new Ifc5Exporter(await parseStep(new TextEncoder().encode(noDigestEdited))).export({ preserveStep: true }).content) as IfcxFile);
-    expect([...noDigestRestored.values()].some((n) => n.attributes.get('bsi::ifc::prop::IsExternal') === false)).toBe(true);
+    const noDigest = text.replace(/"stepDigest":"[^"]+",/, '');
+    expect(noDigest).not.toEqual(text);
+    const noDigestRes = new Ifc5Exporter(await parseStep(new TextEncoder().encode(noDigest))).export({ preserveStep: true });
+    expect((JSON.parse(noDigestRes.content) as Record<string, unknown>).customMeta).toBeUndefined();
 
     // Re-hydrated PnIndex remapping, IFC4X3 TagList slot, and malformed STEP geometry rejection
     const pnText = text.replace('((1,2,3),(1,3,4)),$);', '((4,3,2),(4,2,1)),(4,3,2,1));').replace(/IFCCARTESIANPOINTLIST3D\(\(([^;]+)\)\);/, "IFCCARTESIANPOINTLIST3D(($1),('a','b','c','d'));");

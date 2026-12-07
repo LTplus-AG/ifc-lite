@@ -194,6 +194,7 @@ export function tryRestoreIfcxFromStep(dataStore: IfcDataStore, mutationView: Mu
   if (!stored) return undefined;
   const { payload: parsed, chunkCount } = stored;
 
+  // Staleness check (not a tamper MAC): fall back to live STEP export if non-mesh STEP records changed externally.
   const source = asSourceBytes(dataStore.source);
   if (typeof parsed.stepDigest !== 'string' || typeof parsed.docStartId !== 'number' || !Number.isSafeInteger(parsed.docStartId)) return undefined;
   const docEndId = parsed.docStartId + chunkCount + 1;

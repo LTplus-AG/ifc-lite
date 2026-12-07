@@ -35,6 +35,7 @@ describe('PR 5 deferred modeling commands and mutationSlice.lazy', () => {
     assert.equal(typeof editApi.loadBuiltinCommands, 'function', 'lazy-edit-commands exports loadBuiltinCommands');
     assert.ok(editApi.BUILTIN_COMMAND_IDS instanceof Set && editApi.BUILTIN_COMMAND_IDS.size >= 25);
     assert.equal(editApi.isLazyEditCommand('wall.place'), true, 'built-in commands start unloaded on cold boot');
+    assert.equal(getModelingCommand('wall.place'), undefined, 'built-in wall.place is not registered before loadCommandHud');
     assert.equal(editApi.isLazyEditCommand('unknown.command.id'), false, 'unknown command IDs are not treated as lazy commands');
     await reg.loadCommandHud!();
     assert.equal(editApi.isLazyEditCommand('wall.place'), false, 'loading command HUD registers built-in commands');

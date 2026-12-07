@@ -132,7 +132,7 @@ describe('every model export is filed under the model name (#5833)', () => {
         const before = downloadedNames().length;
         const eventsBefore = completed.length;
         render(<ExportCommandsHarness surface={surface} />);
-        commands().handleExportJSON();
+        await commands().handleExportJSON();
         await commands().handleExportCSV('entities');
         await commands().handleExportCSV('properties');
         await commands().handleExportCSV('quantities');

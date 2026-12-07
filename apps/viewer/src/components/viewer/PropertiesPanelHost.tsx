@@ -48,6 +48,7 @@ export function PropertiesPanelHost() {
       s.selectedEntityId !== null ||
       s.selectedEntity !== null ||
       s.selectedModelId !== null ||
+      s.selectedLandXmlSource !== null ||
       s.selectedEntities.length > 0 ||
       s.selectedEntitiesSet.size > 0,
   );

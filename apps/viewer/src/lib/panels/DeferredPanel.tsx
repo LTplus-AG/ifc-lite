@@ -5,6 +5,7 @@
 import { createContext, useContext, useEffect, useMemo, useReducer, type ReactNode } from 'react';
 import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
 import { PanelHeader } from '@/components/ui/panel-header';
+import { Spinner } from '@/components/ui/spinner';
 import { useTranslation } from '@/i18n';
 import { panelTitleKey } from './registry';
 import type { DeferredPanelLoader, PanelModule } from './deferred-panel-modules';
@@ -64,8 +65,8 @@ export function DeferredPanel({ id, onClose, load }: {
     {!hostHasHeader && <PanelHeader title={t(panelTitleKey(id))} onClose={onClose} />}
     <div className="min-h-0 flex-1 p-4">{content}</div>
   </div>;
-  const loading = shell(<output aria-live="polite" className="text-sm text-muted-foreground">
-    {t('shellChrome.statusBar.loadingFallback')}
+  const loading = shell(<output aria-live="polite" className="flex items-center gap-2 text-sm text-muted-foreground">
+    <Spinner className="h-4 w-4" />{t('shellChrome.statusBar.loadingFallback')}
   </output>);
   return <ChunkErrorBoundary key={id} label={labels[id]} renderFallback={shell}>
     {/* #9742: ordinary state updates avoid React's 300 ms Suspense retry

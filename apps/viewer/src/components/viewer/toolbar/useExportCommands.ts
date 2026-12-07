@@ -79,7 +79,6 @@ export function useExportCommands(surface: ExportSurface) {
   const ifcDataStore = useViewerStore((s) => s.ifcDataStore);
   const models = useViewerStore((s) => s.models);
   const hasIonModel = useMemo(() => listIonExportModels(models, ifcDataStore).length > 0, [models, ifcDataStore]);
-  const modelCount = useViewerStore(selectModelCount);
   // Same rule as `useFileCommands.hasModelsLoaded`: federated sessions fill
   // `models` and leave the legacy single-model `geometryResult` null.
   const hasModelsLoaded = useViewerStore(selectHasModelsLoaded);
@@ -105,8 +104,6 @@ export function useExportCommands(surface: ExportSurface) {
    * are unaffected — they go through their own dialogs, which handle the
    * federation themselves.
    */
-  const activeModelOnlyNote = activeModelExportNote(modelCount);
-
   const handleExportCSV = useCallback(async (type: CsvExportType) => {
     const state = useViewerStore.getState();
     const sourceStore = state.ifcDataStore;
@@ -136,22 +133,26 @@ export function useExportCommands(surface: ExportSurface) {
   }, [surface]);
 
   const handleExportJSON = useCallback(async () => {
-    if (!ifcDataStore) return;
+    const state = useViewerStore.getState();
+    const sourceStore = state.ifcDataStore;
+    if (!sourceStore) return;
     try {
+      const note = activeModelExportNote(selectModelCount(state));
+      const filename = modelExportFilename(activeModelName(state), 'json', '_data');
+      const mutationView = state.activeModelId ? state.getMutationView(state.activeModelId) : null;
       // One row builder for both JSON exports; the model as edited (#5249).
       const { buildCommandPaletteJsonEntities } = await import('../commandPaletteJsonExport');
-      const { activeModelId, getMutationView } = useViewerStore.getState();
-      const entities = buildCommandPaletteJsonEntities(ifcDataStore, activeModelId ? getMutationView(activeModelId) : null);
+      const entities = buildCommandPaletteJsonEntities(sourceStore, mutationView);
 
       const json = JSON.stringify({ entities }, null, 2);
-      downloadFile(json, modelExportFilename(activeModelName(useViewerStore.getState()), 'json', '_data'), 'application/json');
+      downloadFile(json, filename, 'application/json');
       trackExportCompleted({ format: 'json', surface, row_count: entities.length });
-      toast.success(`Exported ${entities.length} entities as JSON${activeModelOnlyNote}`);
+      toast.success(`Exported ${entities.length} entities as JSON${note}`);
     } catch (err) {
       console.error('JSON export failed:', err);
       toast.error(`JSON export failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
     }
-  }, [ifcDataStore, activeModelOnlyNote, surface]);
+  }, [surface]);
 
   const handleScreenshot = useCallback(async () => {
     try {

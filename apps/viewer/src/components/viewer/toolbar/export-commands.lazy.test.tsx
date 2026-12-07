@@ -13,7 +13,7 @@
 import '@/test/setup-dom.js';
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { act } from 'react';
+import { StrictMode, act } from 'react';
 import { cleanup, click, render, waitFor } from '@/test/render.js';
 import { fixtureDataStore, fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { useViewerStore } from '@/store';
@@ -36,57 +36,61 @@ afterEach(() => {
 });
 
 describe('deferred export dialogs and PropertiesPanel cold-boot facade', () => {
-  it('renders the trigger button without eagerly mounting Radix DialogTrigger, then opens on the first click', async () => {
+  for (const id of ['ifc', 'cityjson', '3dm', 'landxml-terrain'] as const) {
+    it(`keeps "${id}" off Radix DialogTrigger on cold boot and opens on the first click under StrictMode`, async () => {
+      act(() => useViewerStore.setState({
+        ...fixtureModels(fixtureModel('m')),
+        ifcDataStore: fixtureDataStore(),
+      }));
+      const { Dialog } = findDialogCommand(id);
+      const container = render(
+        <StrictMode>
+          <Dialog
+            surface="ribbon"
+            trigger={<button type="button" data-test-lazy-export={id}>Export {id}</button>}
+          />
+        </StrictMode>,
+      );
+
+      const trigger = container.querySelector<HTMLButtonElement>(`button[data-test-lazy-export="${id}"]`);
+      assert.ok(trigger, `${id}: trigger renders synchronously with zero layout shift`);
+      // Before interaction, the lazy dialog chunk has not mounted Radix DialogTrigger yet.
+      assert.equal(
+        trigger.getAttribute('aria-haspopup'),
+        null,
+        `${id}: deferred export trigger stays outside Radix DialogTrigger before first activation`,
+      );
+      assert.equal(document.querySelector('[role="dialog"]'), null);
+
+      click(trigger);
+      await waitFor(
+        () => document.querySelector('[role="dialog"]') !== null,
+        `${id}: single-clicking the deferred trigger loads and opens the real export dialog on the first click`,
+      );
+      assert.equal(document.querySelectorAll('[role="dialog"]').length, 1);
+    });
+  }
+
+  it('opens a cold lazy export dialog exactly once via useExportRunner under StrictMode without toggling it closed', async () => {
     act(() => useViewerStore.setState({
       ...fixtureModels(fixtureModel('m')),
       ifcDataStore: fixtureDataStore(),
     }));
-    const { Dialog } = findDialogCommand('ifc');
-    const container = render(
-      <Dialog
-        surface="ribbon"
-        trigger={<button type="button" data-test-lazy-export>Export IFC</button>}
-      />,
-    );
 
-    const trigger = container.querySelector<HTMLButtonElement>('button[data-test-lazy-export]');
-    assert.ok(trigger, 'trigger renders synchronously with zero layout shift');
-    // Before interaction, the lazy dialog chunk has not mounted Radix DialogTrigger yet.
-    assert.equal(
-      trigger.getAttribute('aria-haspopup'),
-      null,
-      'deferred export trigger stays outside Radix DialogTrigger before first activation',
-    );
-    assert.equal(document.querySelector('[role="dialog"]'), null);
-
-    click(trigger);
-    await waitFor(
-      () => document.querySelector('[role="dialog"]') !== null,
-      'clicking the deferred trigger loads and opens the real export dialog on the first click',
-    );
-    assert.equal(document.querySelectorAll('[role="dialog"]').length, 1);
-  });
-
-  it('opens a lazy export dialog exactly once via useExportRunner without toggling it closed', async () => {
-    act(() => useViewerStore.setState({
-      ...fixtureModels(fixtureModel('m')),
-      ifcDataStore: fixtureDataStore(),
-    }));
-
-    let triggerExport: ((id: 'ifc') => void) | null = null;
+    let triggerExport: ((id: 'glb') => void) | null = null;
     function RunnerHarness() {
       const { runExport, dialog } = useExportRunner('palette');
       triggerExport = (id) => runExport({ id });
       return <>{dialog}</>;
     }
 
-    render(<RunnerHarness />);
+    render(<StrictMode><RunnerHarness /></StrictMode>);
     assert.ok(triggerExport);
-    act(() => { triggerExport?.('ifc'); });
+    act(() => { triggerExport?.('glb'); });
 
     await waitFor(
       () => document.querySelector('[role="dialog"]') !== null,
-      'AutoOpenTrigger opens the lazy export dialog once without double-click toggling it closed',
+      'AutoOpenTrigger opens a cold lazy export dialog once without double-click toggling it closed',
     );
     assert.equal(document.querySelectorAll('[role="dialog"]').length, 1);
   });
@@ -100,6 +104,7 @@ describe('deferred export dialogs and PropertiesPanel cold-boot facade', () => {
       selectedEntityId: null,
       selectedEntity: null,
       selectedModelId: null,
+      selectedLandXmlSource: null,
       selectedEntities: [],
       selectedEntitiesSet: new Set(),
     }));

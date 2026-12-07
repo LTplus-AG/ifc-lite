@@ -35,12 +35,12 @@ const ExportDialog = createLazyExportDialog(() => import('../ExportDialog').then
 const ExportChangesButton = createLazyExportDialog(() => import('../ExportChangesButton').then((m) => ({ default: m.ExportChangesButton })));
 const AnonymizedExportDialog = createLazyExportDialog(() => import('../anonymized-export/AnonymizedExportDialog').then((m) => ({ default: m.AnonymizedExportDialog })));
 const GLBExportDialog = createLazyExportDialog(() => import('../GLBExportDialog').then((m) => ({ default: m.GLBExportDialog })));
-const CityJsonExportCommand = createLazyExportDialog(() => import('../CityJsonExportCommand').then((m) => ({ default: m.CityJsonExportCommand })));
+const CityJsonExportCommand = createLazyExportDialog(() => import('../CityJsonExportDialog').then((m) => ({ default: m.CityJsonExportDialog })));
 const KmzExportDialog = createLazyExportDialog(() => import('../KmzExportDialog').then((m) => ({ default: m.KmzExportDialog })));
 const EnergyModelExportDialog = createLazyExportDialog(() => import('../EnergyModelExportDialog').then((m) => ({ default: m.EnergyModelExportDialog })));
 const UsdExportDialog = createLazyExportDialog(() => import('../UsdExportDialog').then((m) => ({ default: m.UsdExportDialog })));
-const RhinoExportCommand = createLazyExportDialog(() => import('../RhinoExportCommand').then((m) => ({ default: m.RhinoExportCommand })));
-const LandXmlTerrainExportCommand = createLazyExportDialog(() => import('../LandXmlTerrainExportCommand').then((m) => ({ default: m.LandXmlTerrainExportCommand })));
+const RhinoExportCommand = createLazyExportDialog(() => import('../RhinoExportDialog').then((m) => ({ default: m.RhinoExportDialog })));
+const LandXmlTerrainExportCommand = createLazyExportDialog(() => import('../LandXmlTerrainExportDialog').then((m) => ({ default: m.LandXmlTerrainExportDialog })));
 const PdfViewExportDialog = createLazyExportDialog(() => import('../PdfViewExportDialog').then((m) => ({ default: m.PdfViewExportDialog })));
 
 /** The CSV tables the exporter can emit. */

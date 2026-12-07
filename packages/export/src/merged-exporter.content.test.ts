@@ -1407,6 +1407,7 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     // Same, with `minted` on one record only (#10 left out): #7 still keeps it.
     for (const lines of [a, a.filter(line => !line.startsWith('#10='))]) {
       const walls = linesOf((await merge([await model('a', lines)])).content, 'IFCWALL');
+      expect(walls).toHaveLength(lines.filter(line => line.includes('IFCWALL(')).length); // none dropped
       const guidNamed = (name: string) => guidOf(walls.find(line => line.includes(`'${name}'`))!);
       expect(guidNamed('Wall 1')).toBe(dupGuid);
       expect(guidNamed(lines === a ? 'Wall 3' : 'Wall 4')).toBe(minted);

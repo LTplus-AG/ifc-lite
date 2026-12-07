@@ -1,0 +1,227 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Storey level markers on vertical sections through `useDrawingGeneration`,
+ * including cache-reopened models where `spatialHierarchy` is absent or has an
+ * empty `storeyElevations` map (rebuilt without STEP source attributes).
+ */
+
+import '@/test/setup-dom.js';
+import { afterEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { IfcTypeEnum } from '@ifc-lite/data';
+import { contiguousSourceBytes, type IfcDataStore } from '@ifc-lite/parser';
+import type { Drawing2D } from '@ifc-lite/drawing-2d';
+import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
+import { useViewerStore } from '@/store';
+import { useDrawingGeneration } from './useDrawingGeneration.js';
+
+const FRONT_SECTION = { axis: 'front' as const, position: 50, flipped: false };
+const DISPLAY_OPTIONS = {
+  showHiddenLines: false,
+  useSymbolicRepresentations: false,
+  show3DOverlay: false,
+  scale: 100,
+  showConstructionProjection: false,
+};
+const TYPE_VISIBILITY = {
+  spaces: true,
+  spatialZones: true,
+  openings: true,
+  virtualElements: true,
+  site: true,
+  ifcAnnotations: true,
+};
+const HIDDEN_IDS = new Set<number>();
+const NOOP = () => {};
+
+let root: Root | null = null;
+let container: HTMLElement | null = null;
+
+afterEach(async () => {
+  if (root) await act(async () => root!.unmount());
+  root = null;
+  container?.remove();
+  container = null;
+  useViewerStore.setState({ geometryResult: null, ifcDataStore: null, models: new Map() });
+});
+
+function wallMesh(): MeshData {
+  // Wall spanning x: 0..10, y: 0..8, z: -1..1 (cut at z = 0 for position 50%).
+  const [x0, y0, z0, x1, y1, z1] = [0, 0, -1, 10, 8, 1];
+  const positions = new Float32Array([
+    x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0,
+    x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1,
+  ]);
+  return {
+    expressId: 1,
+    ifcType: 'IFCWALL',
+    modelIndex: 0,
+    geometryClass: 0,
+    positions,
+    normals: new Float32Array(positions.length),
+    indices: new Uint32Array([
+      0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7,
+      0, 1, 5, 0, 5, 4, 3, 7, 6, 3, 6, 2,
+      0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5,
+    ]),
+    color: [0.5, 0.5, 0.5, 1],
+  };
+}
+
+function geometry(originShiftY = 100): GeometryResult {
+  return {
+    meshes: [wallMesh()],
+    totalVertices: 8,
+    totalTriangles: 12,
+    coordinateInfo: {
+      originShift: { x: 0, y: originShiftY, z: 0 },
+      originalBounds: { min: { x: 0, y: originShiftY, z: -1 }, max: { x: 10, y: originShiftY + 8, z: 1 } },
+      shiftedBounds: { min: { x: 0, y: 0, z: -1 }, max: { x: 10, y: 8, z: 1 } },
+      hasLargeCoordinates: false,
+    },
+  };
+}
+
+interface RawEntity {
+  type: string;
+  attributes: unknown[];
+}
+
+function buildStore(options: {
+  withHierarchy: 'full' | 'empty' | 'absent';
+  unitScale?: number;
+  useEntitiesFallback?: boolean;
+}): IfcDataStore {
+  const unitScale = options.unitScale ?? 1;
+  const inv = 1 / unitScale;
+  // Building placed at Z = 100 m; storeys at local Z = 0 m, 3.1 m, 6.2 m (last has null Elevation).
+  const raw = new Map<number, RawEntity>([
+    [10, { type: 'IFCCARTESIANPOINT', attributes: [[0, 0, 100 * inv]] }],
+    [11, { type: 'IFCAXIS2PLACEMENT3D', attributes: [10, null, null] }],
+    [12, { type: 'IFCLOCALPLACEMENT', attributes: [null, 11] }],
+    [20, { type: 'IFCCARTESIANPOINT', attributes: [[0, 0, 0]] }],
+    [21, { type: 'IFCAXIS2PLACEMENT3D', attributes: [20, null, null] }],
+    [22, { type: 'IFCLOCALPLACEMENT', attributes: [12, 21] }],
+    [23, { type: 'IFCBUILDINGSTOREY', attributes: ['g0', null, 'Ground', null, null, 22, null, null, null, 0] }],
+    [30, { type: 'IFCCARTESIANPOINT', attributes: [[0, 0, 3.1 * inv]] }],
+    [31, { type: 'IFCAXIS2PLACEMENT3D', attributes: [30, null, null] }],
+    [32, { type: 'IFCLOCALPLACEMENT', attributes: [12, 31] }],
+    [33, { type: 'IFCBUILDINGSTOREY', attributes: ['g1', null, 'First', null, null, 32, null, null, null, 3.1 * inv] }],
+    [40, { type: 'IFCCARTESIANPOINT', attributes: [[0, 0, 6.2 * inv]] }],
+    [41, { type: 'IFCAXIS2PLACEMENT3D', attributes: [40, null, null] }],
+    [42, { type: 'IFCLOCALPLACEMENT', attributes: [12, 41] }],
+    [43, { type: 'IFCBUILDINGSTOREY', attributes: ['g2', null, 'Roof', null, null, 42, null, null, null, null] }],
+  ]);
+
+  const names = new Map<number, string>([[23, 'Ground'], [33, 'First'], [43, 'Roof']]);
+  const storeyIds = [23, 33, 43];
+  const byType = new Map<string, number[]>(options.useEntitiesFallback ? [] : [['IFCBUILDINGSTOREY', storeyIds]]);
+  const storeyElevations = options.withHierarchy === 'full'
+    ? new Map<number, number>([[23, 0], [33, 3.1], [43, 6.2]])
+    : new Map<number, number>();
+
+  const store = {
+    source: contiguousSourceBytes(new Uint8Array(0)),
+    lengthUnitScale: options.unitScale,
+    entityIndex: { byId: new Map(), byType },
+    entities: {
+      getName: (id: number) => names.get(id) ?? '',
+      getByType: (type: IfcTypeEnum) => (type === IfcTypeEnum.IfcBuildingStorey ? storeyIds : []),
+    },
+    getEntity: (id: number) => raw.get(id) ?? null,
+    ...(options.withHierarchy === 'absent'
+      ? {}
+      : {
+          spatialHierarchy: {
+            project: { expressId: 1, type: IfcTypeEnum.IfcProject, name: 'P', children: [], elements: [] },
+            byStorey: new Map(),
+            byBuilding: new Map(),
+            bySite: new Map(),
+            bySpace: new Map(),
+            storeyElevations,
+            storeyHeights: new Map(),
+            elementToStorey: new Map(),
+            getStoreyElements: () => [],
+            getStoreyForElement: () => null,
+            getContainingSpace: () => null,
+            getPath: () => [],
+          },
+        }),
+  };
+  return store as unknown as IfcDataStore;
+}
+
+async function runGeneration(store: IfcDataStore): Promise<Drawing2D> {
+  if (root) {
+    await act(async () => root!.unmount());
+    root = null;
+    container?.remove();
+    container = null;
+  }
+  const publications: Drawing2D[] = [];
+  act(() => {
+    useViewerStore.setState({ geometryResult: geometry(100), ifcDataStore: store, models: new Map() });
+  });
+  let run: (() => Promise<void>) | null = null;
+  function Probe(): null {
+    const geometryResult = useViewerStore((state) => state.geometryResult);
+    const ifcDataStore = useViewerStore((state) => state.ifcDataStore);
+    const models = useViewerStore((state) => state.models);
+    const hook = useDrawingGeneration({
+      activeTool: 'select',
+      geometryResult,
+      ifcDataStore,
+      sectionPlane: FRONT_SECTION,
+      displayOptions: DISPLAY_OPTIONS,
+      typeVisibility: TYPE_VISIBILITY,
+      combinedHiddenIds: HIDDEN_IDS,
+      combinedIsolatedIds: null,
+      computedIsolatedIds: null,
+      models,
+      panelVisible: true,
+      drawing: null,
+      setDrawing: (d) => { if (d) publications.push(d); },
+      setDrawingStatus: NOOP,
+      setDrawingProgress: NOOP,
+      setDrawingError: NOOP,
+    });
+    run = hook.generateDrawing;
+    return null;
+  }
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  act(() => root!.render(<Probe />));
+  await act(async () => { await run!(); });
+  assert.ok(publications.length > 0, 'expected useDrawingGeneration to publish a drawing');
+  return publications[publications.length - 1];
+}
+
+describe('useDrawingGeneration level markers on cache-reopened stores (#12707)', () => {
+  it('emits identical level markers when spatialHierarchy is absent as when it is populated', async () => {
+    const withHierarchy = await runGeneration(buildStore({ withHierarchy: 'full' }));
+    const withoutHierarchy = await runGeneration(buildStore({ withHierarchy: 'absent' }));
+    assert.deepEqual(
+      withoutHierarchy.levelMarkers?.map((m) => [m.label, Number(m.y.toFixed(6))]),
+      [['Ground ±0.00', 0], ['First +3.10', 3.1], ['Roof +6.20', 6.2]],
+    );
+    assert.deepEqual(withoutHierarchy.levelMarkers, withHierarchy.levelMarkers);
+  });
+
+  it('falls back to entities.getByType and respects project lengthUnitScale when storeyElevations is empty', async () => {
+    const mm = await runGeneration(buildStore({
+      withHierarchy: 'empty',
+      unitScale: 0.001,
+      useEntitiesFallback: true,
+    }));
+    assert.deepEqual(
+      mm.levelMarkers?.map((m) => [m.label, Number(m.y.toFixed(6))]),
+      [['Ground ±0.00', 0], ['First +3100.00', 3.1], ['Roof +6200.00', 6.2]],
+    );
+  });
+});

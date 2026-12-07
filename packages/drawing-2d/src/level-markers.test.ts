@@ -186,4 +186,123 @@ describe('level markers', () => {
     // Drawing -X (away from the drawing) is output +X: the text hangs from its left and still reads upright.
     expect(turned.map((t) => [t.hAlign, t.rotationDeg])).toEqual([['left', 0], ['left', 0], ['left', 0]]);
   });
+
+  it('offsets the symbol apex in paper mm at 1:500 so it never encroaches into the drawing', async () => {
+    const scale500 = { name: '1:500', factor: 500, useCase: '' };
+    for (const axis of ['z', 'x'] as const) {
+      const drawing = await marked(axis); // built at 1:100: 3 mm symbol
+      const svg = exportToSVG(drawing, { paperSize: PAPER_SIZES.A3_LANDSCAPE, scale: scale500 });
+      const cutGroup = /<g id="cut-lines"[^>]*>([\s\S]*?)<\/g>/.exec(svg)![1];
+      const cutXs = [...cutGroup.matchAll(/<line x1="([-\d.]+)"[^>]*x2="([-\d.]+)"/g)].flatMap((m) => [Number(m[1]), Number(m[2])]);
+      const drawingMinX = Math.min(...cutXs);
+      const drawingMaxX = Math.max(...cutXs);
+      const levelGroup = /<g data-level="Ground"[^>]*>([\s\S]*?)<\/g>/.exec(svg)![1];
+      const lines = [...levelGroup.matchAll(/<line x1="([-\d.]+)" y1="([-\d.]+)" x2="([-\d.]+)" y2="([-\d.]+)"/g)].map((m) => m.slice(1).map(Number));
+      // lines[1] is [left, right], lines[2] is [right, apex]
+      const symbolMinX = Math.min(lines[1][0], lines[1][2]);
+      const symbolMaxX = Math.max(lines[1][0], lines[1][2]);
+      const apexX = lines[2][2];
+      expect(symbolMaxX - symbolMinX, axis).toBeCloseTo(3, 3);
+      if (axis === 'z') {
+        expect(apexX, axis).toBeCloseTo(drawingMinX - 3, 2);
+        expect(symbolMaxX, axis).toBeCloseTo(drawingMinX - 1.5, 2);
+        expect(symbolMaxX, axis).toBeLessThan(drawingMinX);
+      } else {
+        expect(apexX, axis).toBeCloseTo(drawingMaxX + 3, 2);
+        expect(symbolMinX, axis).toBeCloseTo(drawingMaxX + 1.5, 2);
+        expect(symbolMinX, axis).toBeGreaterThan(drawingMaxX);
+      }
+    }
+  });
+
+  it('fits paper-space level markers inside the sheet and requested padding on tall and wide sections', async () => {
+    const makeBox = (x1: number, y1: number): MeshData => {
+      const [x0, y0, z0, z1] = [0, 0, -1, 1];
+      const positions = new Float32Array([x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1]);
+      const indices = new Uint32Array([0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 3, 7, 6, 3, 6, 2, 0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5]);
+      return { expressId: 1, ifcType: 'IfcWall', modelIndex: 0, positions, normals: new Float32Array(positions.length), indices, color: [1, 1, 1, 1] };
+    };
+    const scale100 = COMMON_SCALES.find((s) => s.factor === 100)!;
+    const paper = PAPER_SIZES.A3_LANDSCAPE;
+
+    const assertFits = (svg: string, padding: number, tag: string) => {
+      const layer = /<g id="level-markers"[^>]*>([\s\S]*?)\n  <\/g>/.exec(svg)![1];
+      const lineMatches = [...layer.matchAll(/<line x1="([-\d.]+)" y1="([-\d.]+)" x2="([-\d.]+)" y2="([-\d.]+)"/g)];
+      expect(lineMatches.length, `${tag} marker lines`).toBeGreaterThanOrEqual(4);
+      for (const [, x1s, y1s, x2s, y2s] of lineMatches) {
+        for (const x of [Number(x1s), Number(x2s)]) {
+          expect(x, `${tag} line x`).toBeGreaterThanOrEqual(padding - 1e-3);
+          expect(x, `${tag} line x`).toBeLessThanOrEqual(paper.width - padding + 1e-3);
+        }
+        for (const y of [Number(y1s), Number(y2s)]) {
+          expect(y, `${tag} line y`).toBeGreaterThanOrEqual(padding - 1e-3);
+          expect(y, `${tag} line y`).toBeLessThanOrEqual(paper.height - padding + 1e-3);
+        }
+      }
+      const textMatches = [...layer.matchAll(/<text x="([-\d.]+)" y="([-\d.]+)"[^>]*font-size="([\d.]+)"[^>]*text-anchor="(start|end)"[^>]*>([^<]+)<\/text>/g)];
+      expect(textMatches.length, `${tag} marker texts`).toBeGreaterThanOrEqual(1);
+      for (const [, xs, ys, fs, anchor, text] of textMatches) {
+        const [x, y, fontSize] = [Number(xs), Number(ys), Number(fs)];
+        expect(fontSize, `${tag} font-size`).toBeCloseTo(2.5, 3);
+        expect(y - fontSize / 2, `${tag} text top`).toBeGreaterThanOrEqual(padding - 1e-3);
+        expect(y + fontSize / 2, `${tag} text bottom`).toBeLessThanOrEqual(paper.height - padding + 1e-3);
+        const width = text.length * fontSize * 0.6;
+        const textMinX = anchor === 'end' ? x - width : x;
+        const textMaxX = anchor === 'end' ? x : x + width;
+        expect(textMinX, `${tag} text left`).toBeGreaterThanOrEqual(padding - 1e-3);
+        expect(textMaxX, `${tag} text right`).toBeLessThanOrEqual(paper.width - padding + 1e-3);
+      }
+      const firstGroup = /<g data-level="[^"]+"[^>]*>([\s\S]*?)<\/g>/.exec(layer)![1];
+      const firstLines = [...firstGroup.matchAll(/<line x1="([-\d.]+)" y1="([-\d.]+)" x2="([-\d.]+)" y2="([-\d.]+)"/g)].map((m) => m.slice(1).map(Number));
+      expect(Math.abs(firstLines[1][0] - firstLines[1][2]), `${tag} symbol mm`).toBeCloseTo(3, 3);
+    };
+
+    // Tall section (y = 0..1000 m) with storeys at top and bottom.
+    const tall = await generateSection([makeBox(12, 1000)], 'z', 0, {
+      useGPU: false,
+      mergeLines: false,
+      levelStoreys: [
+        { name: 'Base', elevation: 0, y: 0 },
+        { name: 'Roof', elevation: 1000, y: 1000 },
+      ],
+    });
+    for (const padding of [0, 20]) {
+      assertFits(exportToSVG(tall, { paperSize: paper, scale: scale100, padding }), padding, `tall padding=${padding}`);
+    }
+
+    // Wide section (x = 0..2000 m) so the fixed-mm label overhang must fit horizontally.
+    const wide = await generateSection([makeBox(2000, 10)], 'z', 0, {
+      useGPU: false,
+      mergeLines: false,
+      levelStoreys: [{ name: 'Ground Floor', elevation: 0, y: 0 }],
+    });
+    for (const padding of [0, 20]) {
+      assertFits(exportToSVG(wide, { paperSize: paper, scale: scale100, padding }), padding, `wide padding=${padding}`);
+    }
+
+    // Section created at 1:100 and exported at 1:200 (72 m wide -> 360 mm at 1:200):
+    // keeps the exact 3 mm symbol / 2.5 mm label physical size and fits the full label inside padding.
+    const scale200 = COMMON_SCALES.find((s) => s.factor === 200)!;
+    const section72 = await generateSection([makeBox(72, 10)], 'z', 0, {
+      useGPU: false,
+      mergeLines: false,
+      levelStoreys: [{ name: 'Ground Floor', elevation: 0, y: 0 }],
+    });
+    for (const padding of [0, 20]) {
+      assertFits(exportToSVG(section72, { paperSize: paper, scale: scale200, padding }), padding, `1:100->1:200 padding=${padding}`);
+    }
+
+    // Infeasible fixed paper-mm extent (padding=1000 clamps usable area to 1 mm < 3.85 mm marker):
+    // warns explicitly rather than silently discarding the margin constraint, and still emits valid SVG.
+    const warns: string[] = [];
+    const origWarn = console.warn;
+    console.warn = (...args: unknown[]) => { warns.push(args.map(String).join(' ')); };
+    try {
+      const svg = exportToSVG(section72, { paperSize: paper, scale: scale100, padding: 1000 });
+      expect(svg).toContain('id="level-markers"');
+      expect(warns.some((w) => w.includes('Fixed paper-mm level-marker extent'))).toBe(true);
+    } finally {
+      console.warn = origWarn;
+    }
+  });
 });

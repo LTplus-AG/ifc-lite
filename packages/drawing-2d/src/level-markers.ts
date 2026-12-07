@@ -151,3 +151,5 @@ export function withLevelMarkers(
   }
   return { ...drawing, levelMarkers, bounds: { min, max } };
 }
+
+export { createLevelMarkerLayer, fitSheetViewportForLevelMarkers, placeLevelMarkerOnSheet, type PlacedLevelMarker } from './svg-level-markers.js';

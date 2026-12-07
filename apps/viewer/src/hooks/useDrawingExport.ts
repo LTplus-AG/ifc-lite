@@ -17,6 +17,7 @@ import { recordActivity } from '@/lib/activity/activity-journal';
 import { pdfLineStyleFor } from '@/lib/export/pdf-line-style';
 import {
   GraphicOverrideEngine,
+  createLevelMarkerLayer,
   renderFrame,
   renderTitleBlock,
   exportToDXF,
@@ -464,6 +465,7 @@ export function createDrawingExport({
       axis: sectionPlane.axis,
       isPinned,
       cached: cachedSheetTransformRef?.current,
+      levelMarkers: drawing.levelMarkers,
     });
     const { flipX, flipY } = resolved;
     const { translateX, translateY, scaleFactor } = resolved.transform;
@@ -596,6 +598,11 @@ export function createDrawingExport({
       );
     }
 
+    svg += createLevelMarkerLayer(
+      drawing.levelMarkers ?? [],
+      { scale: scaleFactor, offsetX: translateX, offsetY: translateY, flipY, flipX, clamped: false },
+      { inkscape: false },
+    );
     svg += elementTagsSvg(resolvedElementTags(drawing), modelToPaper, 3.5);
     svg += dimensionsToSvg(dimensionGraphicsAt(1000 / scaleFactor, { flipX, flipY }), modelToPaper, (mm) => mm);
     svg += '  </g>\n\n';

@@ -311,6 +311,7 @@ export function Drawing2DCanvas({
         axis: sectionAxis,
         isPinned: Boolean(isPinned),
         cached: cachedSheetTransformRef?.current,
+        levelMarkers: drawing.levelMarkers,
       });
       const { flipX, flipY } = resolved;
       const drawingTransform = resolved.transform;
@@ -759,7 +760,7 @@ export function Drawing2DCanvas({
           (mm) => Math.max(0.5, mmToScreen(mm) * 0.3),
           (worldHeight) => Math.max(8, worldHeight * drawingTransform.scaleFactor * transform.scale),
         );
-        drawLevelMarkers2D(ctx, drawing.levelMarkers, modelToScreen, (mm) => Math.max(0.5, mmToScreen(mm) * 0.3));
+        drawLevelMarkers2D(ctx, drawing.levelMarkers, modelToScreen, (mm) => Math.max(0.5, mmToScreen(mm) * 0.3), '#000000', mmToScreen);
 
         // Point-cloud scan overlay (issue #1805) — drawn last, on top of the
         // cut geometry. `scanPoints` are already in the same drawing space

@@ -2,7 +2,12 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { calculateDrawingTransformForAxis, type DrawingSheet } from '@ifc-lite/drawing-2d';
+import {
+  calculateDrawingTransformForAxis,
+  fitSheetViewportForLevelMarkers,
+  type DrawingSheet,
+  type LevelMarker,
+} from '@ifc-lite/drawing-2d';
 import { axisFlipForSection, type SectionAxis } from '@/hooks/pdfSectionLayout';
 import { sheetTransformCacheKeyOf, type CachedSheetTransform } from './sheet-geometry-key';
 
@@ -29,6 +34,8 @@ export interface ResolveSheetTransformArgs {
   isPinned: boolean;
   /** The pinned-transform cache entry, or null/undefined when there is none. */
   cached: CachedSheetTransform | null | undefined;
+  /** Optional storey level markers whose fixed paper-mm extents must fit inside the viewport. */
+  levelMarkers?: readonly LevelMarker[];
 }
 
 export interface ResolvedSheetTransform {
@@ -89,6 +96,7 @@ export function resolveSheetTransform({
   axis,
   isPinned,
   cached,
+  levelMarkers,
 }: ResolveSheetTransformArgs): ResolvedSheetTransform {
   const { flipX, flipY } = axisFlipForSection(axis);
   const key = sheetTransformCacheKeyOf(sheet, axis);
@@ -108,13 +116,22 @@ export function resolveSheetTransform({
   }
 
   return {
-    transform: calculateDrawingTransformForAxis(
-      drawingBounds,
-      sheet.viewportBounds,
-      sheet.scale,
-      flipY,
-      flipX,
-    ),
+    transform: levelMarkers && levelMarkers.length > 0
+      ? fitSheetViewportForLevelMarkers(
+          drawingBounds,
+          levelMarkers,
+          sheet.viewportBounds,
+          sheet.scale,
+          flipY,
+          flipX,
+        )
+      : calculateDrawingTransformForAxis(
+          drawingBounds,
+          sheet.viewportBounds,
+          sheet.scale,
+          flipY,
+          flipX,
+        ),
     flipX,
     flipY,
     key,

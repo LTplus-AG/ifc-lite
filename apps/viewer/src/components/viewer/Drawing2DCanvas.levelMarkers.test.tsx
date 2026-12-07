@@ -16,8 +16,17 @@ import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { GraphicOverrideEngine } from '@ifc-lite/drawing-2d';
-import type { Drawing2D, LevelMarker } from '@ifc-lite/drawing-2d';
+import {
+  GraphicOverrideEngine,
+  PAPER_SIZE_REGISTRY,
+  FRAME_PRESETS,
+  TITLE_BLOCK_PRESETS,
+  DEFAULT_TITLE_BLOCK_FIELDS,
+  DEFAULT_SCALE_BAR,
+  DEFAULT_NORTH_ARROW,
+  calculateViewportBounds,
+} from '@ifc-lite/drawing-2d';
+import type { Drawing2D, DrawingSheet, LevelMarker } from '@ifc-lite/drawing-2d';
 import { Drawing2DCanvas } from './Drawing2DCanvas.js';
 import { resolveDrawingPaperTheme } from './drawing/paper-theme.js';
 
@@ -100,6 +109,71 @@ afterEach(() => {
   }
 });
 
+const PAPER_MARKER: LevelMarker = {
+  name: 'Level 1',
+  elevation: 3,
+  y: 8,
+  label: 'Level 1 +3.00',
+  // Built at 1:100 for drawing min.x = 0: symbol = 0.3 m (3 mm), text = 0.25 m (2.5 mm).
+  line: { start: { x: -0.45, y: 8 }, end: { x: 12, y: 8 } },
+  symbol: [
+    { start: { x: -0.45, y: 8 + 0.3 * 0.866 }, end: { x: -0.15, y: 8 + 0.3 * 0.866 } },
+    { start: { x: -0.15, y: 8 + 0.3 * 0.866 }, end: { x: -0.3, y: 8 } },
+    { start: { x: -0.3, y: 8 }, end: { x: -0.45, y: 8 + 0.3 * 0.866 } },
+  ],
+  text: { at: { x: -0.6, y: 8 }, heightM: 0.25, value: 'Level 1 +3.00' },
+  paperMm: { symbol: 3, text: 2.5 },
+};
+
+function sheetAt(factor: number): DrawingSheet {
+  const paper = PAPER_SIZE_REGISTRY.A3_LANDSCAPE;
+  const frame = { style: 'professional' as const, ...FRAME_PRESETS.professional };
+  const titleBlock = { ...TITLE_BLOCK_PRESETS.standard, fields: DEFAULT_TITLE_BLOCK_FIELDS.map((f) => ({ ...f })), logo: null };
+  return {
+    id: `sheet-${factor}`,
+    name: `sheet 1:${factor}`,
+    paper,
+    frame,
+    titleBlock,
+    scaleBar: { ...DEFAULT_SCALE_BAR },
+    scale: { name: `1:${factor}`, factor, useCase: '' },
+    northArrow: { ...DEFAULT_NORTH_ARROW },
+    viewportBounds: calculateViewportBounds(paper, frame, titleBlock),
+    revisions: [],
+  };
+}
+
+function renderSheet(
+  d: Drawing2D,
+  sheet: DrawingSheet,
+  sectionAxis: 'front' | 'side',
+  zoomScale = 4,
+): ReturnType<typeof installCanvasStub> {
+  const stub = installCanvasStub();
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  act(() => {
+    root.render(
+      <Drawing2DCanvas
+        drawing={d}
+        transform={{ x: 0, y: 0, scale: zoomScale }}
+        showHiddenLines={false}
+        overrideEngine={new GraphicOverrideEngine()}
+        overridesEnabled={false}
+        entityColorMap={new Map()}
+        useIfcMaterials={false}
+        sectionAxis={sectionAxis}
+        sheetEnabled
+        activeSheet={sheet}
+        paperTheme={resolveDrawingPaperTheme('light', true)}
+      />,
+    );
+  });
+  mounted.push({ root, container });
+  return stub;
+}
+
 describe('Drawing2DCanvas level markers (#12707)', () => {
   it('draws the datum line, symbol and right-aligned label at the mapped points', () => {
     const stub = render(drawing([MARKER]), 'front');
@@ -136,5 +210,89 @@ describe('Drawing2DCanvas level markers (#12707)', () => {
       assert.equal(none.texts.filter((t) => t.value.includes('Level')).length, 0);
       assert.equal(none.segs.filter((s) => s.y1 === -80).length, 0);
     } finally { none.restore(); }
+  });
+
+  it('sizes paperMm markers in sheet paper mm when sheet scale differs from drawing scale', () => {
+    // Drawing built at 1:100, previewed on a 1:200 sheet at 4 px/mm:
+    // 3 mm symbol -> 12 px, 2.5 mm label -> 10 px (NOT halved to 6 px / 5 px).
+    const zoom = 4;
+    const sheet200 = sheetAt(200);
+    const d = drawing([PAPER_MARKER]);
+    for (const axis of ['front', 'side'] as const) {
+      const stub = renderSheet(d, sheet200, axis, zoom);
+      try {
+        const label = stub.texts.find((t) => t.value === 'Level 1 +3.00');
+        assert.ok(label, `${axis}: expected label in ${JSON.stringify(stub.texts)}`);
+        assert.equal(label.font, '10px Arial, sans-serif');
+        assert.equal(label.align, axis === 'side' ? 'left' : 'right');
+        // Symbol horizontal top segment sits 3 * 0.866 * 4 px above datum Y and spans 12 px.
+        const topY = label.y - 3 * 0.866 * zoom;
+        const topSeg = stub.segs.find(
+          (s) => Math.abs(s.y1 - topY) < 1e-3 && Math.abs(s.y2 - topY) < 1e-3,
+        );
+        assert.ok(topSeg, `${axis}: expected 12 px symbol top segment at y=${topY}`);
+        assert.ok(Math.abs(Math.abs(topSeg.x2 - topSeg.x1) - 12) < 1e-3, `${axis}: expected 12 px symbol width, got ${Math.abs(topSeg.x2 - topSeg.x1)}`);
+        // Datum line runs along label.y and is longer than the drawing width (12 m at 1:200 = 60 mm = 240 px).
+        const datum = stub.segs.find(
+          (s) => Math.abs(s.y1 - label.y) < 1e-3 && Math.abs(s.y2 - label.y) < 1e-3 && Math.abs(s.x2 - s.x1) > 200,
+        );
+        assert.ok(datum, `${axis}: expected datum line at y=${label.y}`);
+        // Symbol never encroaches past the drawing edge (drawing end is 240 px from edge).
+        const drawingEdgeX = axis === 'side' ? datum.x2 + 240 : datum.x2 - 240;
+        const innerSymbolX = axis === 'side' ? Math.min(topSeg.x1, topSeg.x2) : Math.max(topSeg.x1, topSeg.x2);
+        if (axis === 'side') {
+          assert.ok(innerSymbolX > drawingEdgeX + 5.9, `${axis}: symbol encroached into drawing (${innerSymbolX} <= ${drawingEdgeX})`);
+        } else {
+          assert.ok(innerSymbolX < drawingEdgeX - 5.9, `${axis}: symbol encroached into drawing (${innerSymbolX} >= ${drawingEdgeX})`);
+        }
+      } finally { stub.restore(); }
+    }
+  });
+
+  it('falls back to metre-based sizing in sheet mode when paperMm is absent', () => {
+    const zoom = 4;
+    const sheet200 = sheetAt(200);
+    // MARKER has no paperMm: heightM = 0.25 m at 1:200 (5 mm/m) = 1.25 mm * 4 px/mm = 5 px.
+    const stub = renderSheet(drawing([MARKER]), sheet200, 'front', zoom);
+    try {
+      const label = stub.texts.find((t) => t.value === 'Level 1 +3.00');
+      assert.ok(label, `expected label in ${JSON.stringify(stub.texts)}`);
+      assert.equal(label.font, '5px Arial, sans-serif');
+    } finally { stub.restore(); }
+  });
+
+  it('keeps the full paper-mm label inside the 1:200 sheet viewport for a wide 1:100 section', () => {
+    // 70 m wide section built at 1:100 (bounds widened by -2.55 m) previewed on a 1:200 A3 sheet:
+    // without paper-mm viewport fitting, the 19.5 mm label extends left of viewport.x and gets clipped.
+    const zoom = 4;
+    const sheet200 = sheetAt(200);
+    const vp = sheet200.viewportBounds;
+    const wideMarker: LevelMarker = {
+      ...PAPER_MARKER,
+      line: { start: { x: -0.45, y: 8 }, end: { x: 70, y: 8 } },
+    };
+    const wideDrawing: Drawing2D = {
+      ...drawing([wideMarker]),
+      bounds: { min: { x: -2.55, y: 0 }, max: { x: 70, y: 10 } },
+    };
+    for (const axis of ['front', 'side'] as const) {
+      const stub = renderSheet(wideDrawing, sheet200, axis, zoom);
+      try {
+        const label = stub.texts.find((t) => t.value === 'Level 1 +3.00');
+        assert.ok(label, `${axis}: expected label in ${JSON.stringify(stub.texts)}`);
+        assert.equal(label.font, '10px Arial, sans-serif');
+        const labelWidthPx = label.value.length * 2.5 * 0.6 * zoom;
+        const textMinX = label.align === 'right' ? label.x - labelWidthPx : label.x;
+        const textMaxX = label.align === 'right' ? label.x : label.x + labelWidthPx;
+        const vpLeftPx = vp.x * zoom;
+        const vpRightPx = (vp.x + vp.width) * zoom;
+        const vpTopPx = vp.y * zoom;
+        const vpBottomPx = (vp.y + vp.height) * zoom;
+        assert.ok(textMinX >= vpLeftPx - 1e-3, `${axis}: label clipped on left (${textMinX} < ${vpLeftPx})`);
+        assert.ok(textMaxX <= vpRightPx + 1e-3, `${axis}: label clipped on right (${textMaxX} > ${vpRightPx})`);
+        assert.ok(label.y - 3 * 0.866 * zoom >= vpTopPx - 1e-3, `${axis}: symbol clipped on top`);
+        assert.ok(label.y + 1.25 * zoom <= vpBottomPx + 1e-3, `${axis}: label clipped on bottom`);
+      } finally { stub.restore(); }
+    }
   });
 });

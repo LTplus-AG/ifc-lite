@@ -32,7 +32,7 @@ import {
   type Transform2D,
 } from './svg-transform.js';
 import { createPlanSymbolLayer } from './svg-plan-symbols.js';
-import { createLevelMarkerLayer } from './svg-level-markers.js';
+import { computeTransformForLevelMarkers, createLevelMarkerLayer } from './svg-level-markers.js';
 import { applyDxfPlacement } from './dxf/convert.js';
 import { dxfTextLineOffset } from './dxf/text-layout.js';
 import { DEFAULT_DXF_PLACEMENT, type DxfPlacement, type DxfUnderlay } from './dxf/types.js';
@@ -118,7 +118,15 @@ export class SVGExporter {
       underlays = [],
     } = options;
 
-    const transform = computeTransform(drawing.bounds, paperSize, scale, padding, sheetFlipsY(drawing.config.plane), sheetFlipsX(drawing.config.plane));
+    const transform = computeTransformForLevelMarkers(
+      drawing.bounds,
+      drawing.levelMarkers,
+      paperSize,
+      scale,
+      padding,
+      sheetFlipsY(drawing.config.plane),
+      sheetFlipsX(drawing.config.plane),
+    );
 
     // Build SVG
     let svg = this.createHeader(paperSize, backgroundColor);

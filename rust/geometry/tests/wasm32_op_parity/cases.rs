@@ -75,7 +75,7 @@ fn cuboid(o: [f64; 3], size: [f64; 3]) -> Mesh {
     for (f, n) in faces {
         let base = m.vertex_count() as u32;
         for i in f {
-            m.add_vertex(corner(i), Vector3::new(n[0], n[1], n[2]));
+            m.add_vertex(corner(i), Vector3::from(n));
         }
         m.add_triangle(base, base + 1, base + 2);
         m.add_triangle(base, base + 2, base + 3);

@@ -18,9 +18,8 @@ native-vs-wasm32 diff, because no single run sees both targets: each leg can
 only compare itself with a recorded value, as `mesh_determinism` does.
 
 Box inputs carry per-face outward normals, as an extrusion emits them. The
-boolean and clip outputs do not depend on input normals: giving the boxes real
-normals instead of zeros moved only the two `union_mesh` lines that hand an
-input back (`empty_operand`, and the plain merge on a budget trip).
+boolean and clip outputs do not read input normals; only results that hand an
+input back carry them.
 
 Inputs are built without trig except where a case says so: boxes, rotations by
 the exact 0.6/0.8 cosine/sine pair, and literal profile points.

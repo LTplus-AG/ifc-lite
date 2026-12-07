@@ -24,7 +24,7 @@
 import { withCutGeometry } from '@/lib/geometry-backing/cut-readback';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useReleasedGeometryRevision } from '@/lib/geometry-backing/use-released-geometry-revision';
-import { Drawing2DGenerator, createSectionConfig, type Drawing2D } from '@ifc-lite/drawing-2d';
+import type { Drawing2D, Drawing2DGenerator } from '@ifc-lite/drawing-2d';
 import type { MeshData } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
 import { selectModelMeshes } from '@/lib/type-view-visibility';
@@ -174,6 +174,8 @@ export function usePlanCutDrawing(request: PlanCutRequest | null): PlanCutResult
       void (async () => {
         const started = performance.now();
         try {
+          const { Drawing2DGenerator, createSectionConfig } = await import('@ifc-lite/drawing-2d');
+          if (cancelled) return;
           const gen = genRef.current ?? new Drawing2DGenerator();
           genRef.current = gen;
           await gen.initialize();

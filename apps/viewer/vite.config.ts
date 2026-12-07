@@ -7,7 +7,7 @@ import { viewerAliases } from './vite-aliases';
 import { a2uiNodeBuiltins } from './vite-a2ui-node-builtins';
 import { collectPackageVersions } from './vite-package-versions';
 import { bundleAnalysis } from './vite-bundle-analysis';
-import { appearanceWorkflowsChunkGroup, drawingLeavesChunkGroup, drawingSharedChunkGroup, legacyManualChunk, mergedExportChunkGroup, preloadHelperChunkGroup, processedModelRefChunkGroup, quickjsRuntimeChunkGroup, stepExportChunkGroup, tslibChunkGroup, wasmPrewarmChunkGroup } from './vite-chunks';
+import { appearanceWorkflowsChunkGroup, drawing2dLevelMarkersChunkGroup, drawingLeavesChunkGroup, drawingSharedChunkGroup, legacyManualChunk, mergedExportChunkGroup, preloadHelperChunkGroup, processedModelRefChunkGroup, quickjsRuntimeChunkGroup, stepExportChunkGroup, tslibChunkGroup, wasmPrewarmChunkGroup } from './vite-chunks';
 import { defineConfig, loadEnv } from 'vite';
 import { retainedEngine } from './vite-plugins/retained-engine';
 import react from '@vitejs/plugin-react';
@@ -349,7 +349,7 @@ export default defineConfig(({ mode }) => {
             tslibChunkGroup,
             quickjsRuntimeChunkGroup,
             mergedExportChunkGroup,
-            stepExportChunkGroup,
+            stepExportChunkGroup, drawing2dLevelMarkersChunkGroup,
             preloadHelperChunkGroup,
             processedModelRefChunkGroup,
             wasmPrewarmChunkGroup,

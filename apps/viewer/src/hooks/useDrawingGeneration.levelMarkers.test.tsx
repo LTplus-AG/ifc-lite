@@ -14,6 +14,7 @@ import assert from 'node:assert/strict';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { IfcTypeEnum } from '@ifc-lite/data';
+import { MutablePropertyView } from '@ifc-lite/mutations';
 import { contiguousSourceBytes, type IfcDataStore } from '@ifc-lite/parser';
 import type { Drawing2D } from '@ifc-lite/drawing-2d';
 import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
@@ -47,7 +48,7 @@ afterEach(async () => {
   root = null;
   container?.remove();
   container = null;
-  useViewerStore.setState({ geometryResult: null, ifcDataStore: null, models: new Map() });
+  useViewerStore.setState({ geometryResult: null, ifcDataStore: null, models: new Map(), mutationViews: new Map() });
 });
 
 function wallMesh(): MeshData {
@@ -127,10 +128,13 @@ function buildStore(options: {
 
   const store = {
     source: contiguousSourceBytes(new Uint8Array(0)),
+    ...(options.useEntitiesFallback ? { sourceKind: 'tabular' as const } : {}),
     lengthUnitScale: options.unitScale,
     entityIndex: { byId: new Map(), byType },
     entities: {
+      expressId: storeyIds,
       getName: (id: number) => names.get(id) ?? '',
+      getTypeName: (id: number) => (names.has(id) ? 'IfcBuildingStorey' : 'Unknown'),
       getByType: (type: IfcTypeEnum) => (type === IfcTypeEnum.IfcBuildingStorey ? storeyIds : []),
     },
     getEntity: (id: number) => raw.get(id) ?? null,
@@ -156,7 +160,10 @@ function buildStore(options: {
   return store as unknown as IfcDataStore;
 }
 
-async function runGeneration(store: IfcDataStore): Promise<Drawing2D> {
+async function runGeneration(
+  store: IfcDataStore,
+  mutationView?: MutablePropertyView,
+): Promise<Drawing2D> {
   if (root) {
     await act(async () => root!.unmount());
     root = null;
@@ -165,7 +172,12 @@ async function runGeneration(store: IfcDataStore): Promise<Drawing2D> {
   }
   const publications: Drawing2D[] = [];
   act(() => {
-    useViewerStore.setState({ geometryResult: geometry(100), ifcDataStore: store, models: new Map() });
+    useViewerStore.setState({
+      geometryResult: geometry(100),
+      ifcDataStore: store,
+      models: new Map(),
+      mutationViews: mutationView ? new Map([['legacy', mutationView]]) : new Map(),
+    });
   });
   let run: (() => Promise<void>) | null = null;
   function Probe(): null {
@@ -213,7 +225,7 @@ describe('useDrawingGeneration level markers on cache-reopened stores (#12707)',
     assert.deepEqual(withoutHierarchy.levelMarkers, withHierarchy.levelMarkers);
   });
 
-  it('falls back to entities.getByType and respects project lengthUnitScale when storeyElevations is empty', async () => {
+  it('falls back to tabular effective entities and respects project lengthUnitScale when storeyElevations is empty', async () => {
     const mm = await runGeneration(buildStore({
       withHierarchy: 'empty',
       unitScale: 0.001,
@@ -222,6 +234,16 @@ describe('useDrawingGeneration level markers on cache-reopened stores (#12707)',
     assert.deepEqual(
       mm.levelMarkers?.map((m) => [m.label, Number(m.y.toFixed(6))]),
       [['Ground ±0.00', 0], ['First +3100.00', 3.1], ['Roof +6200.00', 6.2]],
+    );
+  });
+
+  it('omits tombstoned storeys when enumerating effective entities without spatialHierarchy', async () => {
+    const view = new MutablePropertyView(null, 'legacy');
+    view.deleteEntity(33);
+    const out = await runGeneration(buildStore({ withHierarchy: 'absent' }), view);
+    assert.deepEqual(
+      out.levelMarkers?.map((m) => [m.label, Number(m.y.toFixed(6))]),
+      [['Ground ±0.00', 0], ['Roof +6.20', 6.2]],
     );
   });
 });

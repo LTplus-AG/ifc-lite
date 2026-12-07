@@ -28,8 +28,9 @@ export function drawingWithLevelMarkers(
   const shiftY = drawingRenderShift(geometryResult.coordinateInfo).y;
   const owner = [...state.models].find(([, model]) => model.ifcDataStore === store)?.[0];
   const displacementY = owner ? toRenderTranslation(displayedTranslation(state.modelPlacement, owner))[1] : 0;
+  const mutationView = (owner ? state.mutationViews?.get(owner) : state.mutationViews?.get('legacy')) ?? null;
   // Labels print in the project's length unit (metres per unit, `1` when undeclared).
-  return withLevelMarkers(drawing, levelStoreys(store, shiftY, displacementY), {
+  return withLevelMarkers(drawing, levelStoreys(store, shiftY, displacementY, mutationView), {
     labelUnitScale: getIfcLengthUnitScale(store),
   });
 }

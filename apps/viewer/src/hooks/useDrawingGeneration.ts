@@ -18,14 +18,12 @@ import type { IfcDataStore, IfcSourceBytes } from '@ifc-lite/parser';
 
 import { useCallback, useEffect, useRef } from 'react';
 import {
-  Drawing2DGenerator,
   createSectionConfig,
   currentFloorBands,
   StoreyFloorLevels,
-  type Drawing2D, type DrawingLine, type SectionConfig, type ProfileEntry,
+  type Drawing2D, type Drawing2DGenerator, type DrawingLine, type SectionConfig, type ProfileEntry,
 } from '@ifc-lite/drawing-2d';
 import { useDrawingRequests } from './useDrawingRequests.js';
-import { drawingWithLevelMarkers } from './drawingLevelMarkers.js';
 import { createMeshOutlineProvider, type MeshOutline2dFn } from './meshOutlineProvider.js';
 import { type GeometryResult } from '@ifc-lite/geometry';
 import { getWholeSourceForWorker, parseProfilesFlat } from '@/lib/overlay-parse/index.js';
@@ -366,7 +364,7 @@ export function useDrawingGeneration({
 
     let generator: Drawing2DGenerator | null = null;
     try {
-      generator = new Drawing2DGenerator();
+      const { Drawing2DGenerator } = await import('@ifc-lite/drawing-2d'); if (!isCurrent()) return; generator = new Drawing2DGenerator();
       await generator.initialize();
       if (!isCurrent()) return;
       // Resident meshes as they are, released ones read back chunk by chunk (#10264); the source loads on first drawing.
@@ -831,7 +829,7 @@ export function useDrawingGeneration({
 
         completedDrawing = hybridDrawing;
       }
-      completedDrawing = drawingWithLevelMarkers(completedDrawing, ifcDataStore as IfcDataStore | null, geometryResult);
+      if (ifcDataStore && completedDrawing.config.plane.axis !== 'y') { const { drawingWithLevelMarkers } = await import('./drawingLevelMarkers.js'); if (!isCurrent()) return; assertInstancedReady(useViewerStore.getState(), getGlobalRenderer(), instancedAtStart); completedDrawing = drawingWithLevelMarkers(completedDrawing, ifcDataStore as IfcDataStore, geometryResult); }
       setDrawing(completedDrawing, sectionPlane); markActiveDrawingGenerationCompleted(completedDrawing);
 
       // Remember the SectionConfig that produced this view so the markup

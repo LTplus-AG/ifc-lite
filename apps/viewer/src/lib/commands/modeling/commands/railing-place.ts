@@ -36,6 +36,7 @@ const MIN_HEIGHT = 0.05;
 const FIELDS: readonly CommandField<RailingPlaceGesture>[] = [
   {
     id: 'length', labelKey: 'modelingCommand.wall.length', unit: 'm', group: 'segment', read: currentLength,
+    accepts: (v) => isValidRailingSegmentLength(Math.abs(v)),
     // A typed length outside the placeable range would be a segment `pathOf` leaves off, so Finish would commit a railing without it.
     write: (g, v) => {
       const length = Math.abs(v);

@@ -16,7 +16,7 @@ import { act } from 'react';
 import { railingPostPoints } from '@ifc-lite/create';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { useViewerStore } from '@/store';
-import { cleanup, press, render } from '@/test/render.js';
+import { blur, cleanup, press, render, type as typeInput } from '@/test/render.js';
 import { MODEL_ID, STOREY, UPPER_STOREY, seedModelingSession } from '@/test/modeling-session-fixture';
 import { CommandFieldsBar } from '@/components/viewer/tools/command/CommandFieldsBar';
 import { CommandBarContent } from '@/components/viewer/tools/command/CommandHud';
@@ -419,6 +419,42 @@ describe('railing.place (#6232 D1)', () => {
     assert.equal(finish.disabled, false, 'a typed length is an end');
     act(() => { finish.click(); });
     assert.deepEqual(railPath(created('IFCRAILING')[1]).map((p) => p.map((v) => round(v))), [[0, 0, 0.975], [0, 2, 0.975]]);
+  });
+
+  it('Enter after typing an out-of-range Length does not commit the previous locked Length, while blur redraws it', () => {
+    useViewerStore.getState().startCommand('railing.place');
+    click(0, 0);
+    move(4, 0);
+    type(RAILING_PLACE, 'length', 2);
+    const bar = render(<CommandFieldsBar />);
+    const lengthField = bar.querySelector('[role="spinbutton"][aria-label="Length"]') as HTMLElement;
+    assert.ok(lengthField, 'Length field is mounted');
+    press(lengthField, 'Enter');
+    const input = bar.querySelector('input[aria-label="Length"]') as HTMLInputElement;
+    assert.ok(input, 'Length editor opens');
+    typeInput(input, String(MAX_RAILING_SEGMENT + 1));
+    press(input, 'Enter');
+
+    assert.deepEqual(created('IFCRAILING'), [], 'Enter on a rejected Length must not commit the prior 2 m segment');
+    assert.equal(gesture<RailingPlaceGesture>().length, 2, 'stored length lock stays at 2 m');
+    const stillOpen = bar.querySelector('input[aria-label="Length"]') as HTMLInputElement | null;
+    assert.ok(stillOpen, 'editor stays open after rejected Enter');
+    assert.equal(stillOpen.value, String(MAX_RAILING_SEGMENT + 1));
+
+    // Blur closes the editor and redraws the stored 2 m value without committing.
+    blur(stillOpen);
+    assert.equal(bar.querySelector('input[aria-label="Length"]'), null, 'blur closes the editor');
+    assert.equal(bar.querySelector('[role="spinbutton"][aria-label="Length"]')?.getAttribute('aria-valuenow'), '2');
+    assert.deepEqual(created('IFCRAILING'), []);
+
+    // Typing a valid length and pressing Enter commits that typed length.
+    press(bar.querySelector('[role="spinbutton"][aria-label="Length"]') as HTMLElement, 'Enter');
+    const validInput = bar.querySelector('input[aria-label="Length"]') as HTMLInputElement;
+    typeInput(validInput, '5');
+    press(validInput, 'Enter');
+    assert.equal(created('IFCRAILING').length, 1);
+    assert.deepEqual(railPath(created('IFCRAILING')[0]).map((p) => p.map((v) => round(v))), [[0, 0, 0.975], [5, 0, 0.975]]);
+    cleanup();
   });
 });
 

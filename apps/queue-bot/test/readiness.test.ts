@@ -46,6 +46,7 @@ const cases: { name: string; pr: Partial<PrState>; rule: ReadinessRule; reason: 
     reason: 'PR review signal has not reported',
     pending: true,
   },
+  { name: 'changes requested', pr: { changesRequested: true }, rule: 'changes-requested', reason: 'changes requested by a reviewer with write access', pending: false },
   { name: 'one unresolved thread', pr: { unresolvedThreads: 1 }, rule: 'unresolved-threads', reason: '1 unresolved review thread', pending: false },
   {
     name: 'viewer selection failing',
@@ -79,6 +80,28 @@ describe('readiness: one fixture per rule', () => {
 
   it('an approved fork PR is ready', () => {
     expect(readiness(pr(1, { headRepoIsFork: true, forkWorkflowsApproved: true }), POLICY)).toEqual({ ready: true });
+    expect(readiness(pr(1, { changesRequested: false }), POLICY)).toEqual({ ready: true });
+  });
+
+  it('changesRequested beats pending checks and checksIncomplete without delaying clean pending waits', () => {
+    expect(readiness(pr(1, { changesRequested: true, checks: { CLA: 'success', 'PR review signal': 'pending' } }), POLICY)).toEqual({
+      ready: false,
+      rule: 'changes-requested',
+      reason: 'changes requested by a reviewer with write access',
+      pending: false,
+    });
+    expect(readiness(pr(1, { changesRequested: true, checksIncomplete: true }), POLICY)).toEqual({
+      ready: false,
+      rule: 'changes-requested',
+      reason: 'changes requested by a reviewer with write access',
+      pending: false,
+    });
+    expect(readiness(pr(1, { changesRequested: false, checks: { CLA: 'success', 'PR review signal': 'pending' } }), POLICY)).toEqual({
+      ready: false,
+      rule: 'required-check',
+      reason: 'PR review signal pending',
+      pending: true,
+    });
   });
 
   it('viewer selection skipped or missing does not block', () => {

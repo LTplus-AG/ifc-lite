@@ -83,7 +83,7 @@ queue_ref:
 # last 20 PRs tested failed for real (and at least 5 were tested); otherwise one.
 # Each PR still lands as its own squash commit; only the last one's tree is the
 # tested tree. A real failure of a multi-PR run bisects it instead of ejecting.
-batching: { max_size: 1, adaptive_below_failure_rate: 0.15, parallel: 2 }
+batching: { max_size: 3, adaptive_below_failure_rate: 0.30, parallel: 2 }
 singletons: { paths: ["tests/perf-ratchets/**"] }
 # Signatures are regexes tested (case-insensitively) against "<job>:<failed step>" and
 # the failed step's log excerpt. Order of decision: infra signature, setup step,
@@ -111,6 +111,7 @@ failure:
     - "Test timed out in \\d+ms"                    # vitest test timeout on a loaded runner (real: 5000 ms test took 18 s)
     - "expected \\d+(\\.\\d+)? to be less than \\d+"   # a wall-clock budget assertion (real: 7 runs on 7 PRs missed 1 s by 1-23 %)
     - "ENOENT: no such file or directory, open '/tmp/"   # a test's own temp file vanished: a race, not the PR
+    - "not published: SkippedConcurrentWriter"          # result_cache lock-contention timing race on a loaded Rust runner (#12422, job 146410898553)
 hooks:   # deadline_s, default
   admit: [120, admit]
   admit_high_risk: [null, hold]

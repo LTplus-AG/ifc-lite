@@ -178,4 +178,16 @@ describe('LazyPackedIdListMap', () => {
     expect([...ordered.entries()]).toEqual([[30, [3]], [10, [1]], [20, [2]]]);
     expect(ordered.get(20)).toEqual([2]);
   });
+
+  it('preserves explicitly stored undefined values in values(), entries(), and forEach()', () => {
+    const map = makePacked();
+    (map as Map<number, number[] | undefined>).set(25, undefined);
+    expect(map.has(25)).toBe(true);
+    expect(map.get(25)).toBeUndefined();
+    expect([...map.values()]).toEqual([[50, 51], undefined, [70, 71, 72]]);
+    expect([...map.entries()]).toEqual([[10, [50, 51]], [25, undefined], [100, [70, 71, 72]]]);
+    const visited: Array<[number, number[] | undefined]> = [];
+    map.forEach((v, k) => visited.push([k, v]));
+    expect(visited).toEqual([[10, [50, 51]], [25, undefined], [100, [70, 71, 72]]]);
+  });
 });

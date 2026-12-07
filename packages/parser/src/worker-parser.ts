@@ -22,7 +22,8 @@
 
 import type { IfcDataStore } from './columnar-parser.js';
 import type { ParseOptions } from './index.js';
-import { WorkerIndexReceiver, type WorkerStorePayload } from './worker-index-publication.js';
+import { WorkerIndexReceiver } from './worker-index-receiver.js';
+import type { WorkerStorePayload } from './worker-index-types.js';
 import type { ParserMemorySnapshot } from './data-store-transport.js';
 import { contiguousSourceBytes, type IfcSourceBytes } from './source-bytes.js';
 import type {

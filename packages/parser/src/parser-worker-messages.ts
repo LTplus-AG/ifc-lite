@@ -7,7 +7,7 @@
  */
 
 import type { ParserMemorySnapshot } from './data-store-transport.js';
-import type { IndexTransportMode, WorkerStorePayload } from './worker-index-publication.js';
+import type { IndexTransportMode, WorkerStorePayload } from './worker-index-types.js';
 
 /** Input message: pass the SAB-backed source bytes and an opaque request id. */
 export interface ParserWorkerInputMessage {

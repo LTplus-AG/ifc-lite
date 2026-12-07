@@ -203,20 +203,22 @@ fn port_nesting_refuses_property_mutations_on_consumed_connections_12560() {
     let options = StepOptions {
         schema: Some("IFC4".into()),
         property_mutations: vec![
-            prop(30, "Lead"),
+            prop(10, "Proxy"),
             prop(31, "Absorbed"),
             prop(32, "DuplicateClaim"),
-            prop(35, "Kept"),
+            prop(20, "Distribution"),
         ],
         ..Default::default()
     };
     let (out, stats, _) = export_step_with_diagnostics(input.as_bytes(), &options).unwrap();
     // #31 (absorbed into #30's IfcRelNests) and #32 (duplicate port claim) are not written.
     assert_eq!(stats.property_mutations_refused, 2, "{out}");
+    assert!(out.lines().any(|l| l.starts_with("#30=IFCRELNESTS(")), "{out}");
+    assert!(out.lines().any(|l| l.starts_with("#35=IFCRELCONNECTSPORTTOELEMENT(")), "{out}");
     assert!(!out.lines().any(|l| l.starts_with("#31=") || l.starts_with("#32=")), "{out}");
     let defs = records(&out, "IFCRELDEFINESBYPROPERTIES");
     assert_eq!(defs.len(), 2, "{out}");
-    assert!(defs.iter().any(|l| l.contains("(#30),")), "{out}");
-    assert!(defs.iter().any(|l| l.contains("(#35),")), "{out}");
+    assert!(defs.iter().any(|l| l.contains("(#10),")), "{out}");
+    assert!(defs.iter().any(|l| l.contains("(#20),")), "{out}");
     assert!(!defs.iter().any(|l| l.contains("(#31),") || l.contains("(#32),")), "{out}");
 }

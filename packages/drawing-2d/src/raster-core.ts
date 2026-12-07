@@ -27,6 +27,14 @@ import type { Vec3, Bounds2D, SectionPlaneConfig } from './types.js';
 import { vec3, boundsEmpty, boundsExtendPoint } from './math.js';
 import { signedDepth, projectPointForPlane } from './projection-bands.js';
 
+/**
+ * Alpha at or above which a mesh counts as opaque. Both rasterizers use it:
+ * the colour raster blends anything below it as glass, and the hidden-line
+ * raster lets anything below it be seen through, so a line behind a pane is
+ * drawn the way the shaded underlay shows it.
+ */
+export const OPAQUE_ALPHA = 0.999;
+
 /** A projected vertex in drawing 2D space, carrying its view depth. */
 export interface RasterVertex {
   x: number;

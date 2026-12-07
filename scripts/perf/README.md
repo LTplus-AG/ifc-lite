@@ -8,6 +8,33 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## OPFS zero-copy instant reopen and offline app shell
+
+**Won on browser reopen.** Re-opening a previously opened local IFC model now bypasses
+preflight dense-geometry sampling, whole-file read, and WASM parsing by streaming three
+versioned, checksum-framed binary artifacts (`gpu.bin`, `meta.bin`, `source.bin`) from an
+OPFS `FileSystemSyncAccessHandle` worker directly into GPU buffers and zero-copy views
+(including compact GPU pages with LOD1, CSR entity/type indices, lazy UTF-8 string tables,
+georeference facts, and cached symbolic `IfcGrid`/`IfcAnnotation` overlays). Verified with
+identical entity/spatial/property/pick/projection parity and offline Service Worker reload
+preserving `crossOriginIsolated` on both small architectural and huge compact-paged models
+(exact zero-tolerance pixel identity on the architectural model; near-zero mean channel
+difference on the huge multi-worker compact-paged model).
+
+Lessons:
+- Pre-warming `<Viewport>` behind the welcome overlay on real WebGPU browsers removes both
+  cold device/pipeline startup and late `requantizeEarlyBatches` f32→quantized LOD drift
+  between cold and reopened frames; gate viewport pre-warming on `typeof GPUDevice === 'function' && webgpu.supported` (`WebGPUStatus` has no
+  `error` field).
+- Uploading `SymbolicTextAtlas` via `queue.writeTexture` from a `{ willReadFrequently: true }`
+  canvas eliminates multi-second `copyExternalImageToTexture` stalls on SwiftShader.
+- Awaiting `LanePickPass` async validation before capturing viewport/RTE state in
+  `PickingManager` eliminates dropped first clicks when reopening settles rapidly while layout
+  resizes.
+- Keep cold snapshot capture (`coldSceneCapture.ts`) and idle boot (`offline-opfs-boot.ts`)
+  behind dynamic imports so Rolldown `__vite__mapDeps` tables do not inflate
+  `viewer-eager-js-bytes`.
+
 ## Indexed curves in IFC2X3 export (#12611)
 
 The WASM engine fits the bundle limit with one shared STEP scanner body.

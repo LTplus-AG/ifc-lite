@@ -174,6 +174,30 @@ function renderSheet(
   return stub;
 }
 
+// Standard Helvetica/Arial AFM glyph advances (in em units, independent of production's glyph-width heuristic).
+const ARIAL_ADVANCE_EM: Record<string, number> = {
+  L: 0.556,
+  e: 0.556,
+  v: 0.5,
+  l: 0.222,
+  ' ': 0.278,
+  '1': 0.556,
+  '+': 0.584,
+  '3': 0.556,
+  '.': 0.278,
+  '0': 0.556,
+};
+
+function measureArialWidthPx(text: string, fontSizePx: number): number {
+  let em = 0;
+  for (const ch of text) {
+    const advance = ARIAL_ADVANCE_EM[ch];
+    assert.ok(advance !== undefined, `missing Arial AFM advance for ${JSON.stringify(ch)}`);
+    em += advance;
+  }
+  return em * fontSizePx;
+}
+
 describe('Drawing2DCanvas level markers (#12707)', () => {
   it('draws the datum line, symbol and right-aligned label at the mapped points', () => {
     const stub = render(drawing([MARKER]), 'front');
@@ -263,7 +287,7 @@ describe('Drawing2DCanvas level markers (#12707)', () => {
 
   it('keeps the full paper-mm label inside the 1:200 sheet viewport for a wide 1:100 section', () => {
     // 70 m wide section built at 1:100 (bounds widened by -2.55 m) previewed on a 1:200 A3 sheet:
-    // without paper-mm viewport fitting, the 19.5 mm label extends left of viewport.x and gets clipped.
+    // without paper-mm viewport fitting, the ~15.1 mm Arial label extends past the viewport edge and gets clipped.
     const zoom = 4;
     const sheet200 = sheetAt(200);
     const vp = sheet200.viewportBounds;
@@ -281,7 +305,7 @@ describe('Drawing2DCanvas level markers (#12707)', () => {
         const label = stub.texts.find((t) => t.value === 'Level 1 +3.00');
         assert.ok(label, `${axis}: expected label in ${JSON.stringify(stub.texts)}`);
         assert.equal(label.font, '10px Arial, sans-serif');
-        const labelWidthPx = label.value.length * 2.5 * 0.6 * zoom;
+        const labelWidthPx = measureArialWidthPx(label.value, 10);
         const textMinX = label.align === 'right' ? label.x - labelWidthPx : label.x;
         const textMaxX = label.align === 'right' ? label.x : label.x + labelWidthPx;
         const vpLeftPx = vp.x * zoom;

@@ -25,6 +25,7 @@ struct ShardResult<'a> {
     handoff: Option<usize>,
     refusals: Vec<usize>,
     malformed_starts: Vec<usize>,
+    budget_exceeded: bool,
 }
 
 pub(super) struct ParallelScanBatch<'a> {
@@ -50,7 +51,7 @@ fn shard_offset(i: usize, n_chunks: usize, len: usize) -> usize {
     }
 }
 
-fn scan_shard(content: &[u8], i: usize, n_chunks: usize) -> ShardResult<'_> {
+fn scan_shard(content: &[u8], i: usize, n_chunks: usize, need_index: bool) -> ShardResult<'_> {
     let range_start = shard_offset(i, n_chunks, content.len());
     let end = shard_offset(i + 1, n_chunks, content.len());
     let mut scanner = if range_start == 0 {
@@ -59,12 +60,18 @@ fn scan_shard(content: &[u8], i: usize, n_chunks: usize) -> ShardResult<'_> {
         EntityScanner::new_at(content, range_start)
     };
     let est = (end - range_start) / 50;
+    let max_shard_rows = if need_index { ((end - range_start) / 25).max(1024) } else { usize::MAX };
     let mut records = Vec::with_capacity(est);
     let mut events = Vec::new();
     let mut handoff = None;
+    let mut budget_exceeded = false;
     while let Some((id, type_name, start, entity_end)) = scanner.next_entity() {
         if start >= end {
             handoff = Some(start);
+            break;
+        }
+        if records.len() == max_shard_rows {
+            budget_exceeded = true;
             break;
         }
         records.push((id, start as u32, (entity_end - start) as u32));
@@ -78,24 +85,31 @@ fn scan_shard(content: &[u8], i: usize, n_chunks: usize) -> ShardResult<'_> {
         handoff,
         refusals: scanner.skipped_oversized_id_starts().to_vec(),
         malformed_starts: scanner.malformed_record_starts().to_vec(),
+        budget_exceeded,
     }
 }
 
 /// Parallel shard scan + exact file-order stitch, returning the compact index
 /// and the filtered non-boring event slice for `Scan::visit_non_boring`.
+/// Returns `None` when the `#3921` row budget (`content.len() / 50`) is exceeded
+/// so the caller falls back to the serial `IndexBuilder` hash path.
 #[inline(never)]
-pub(super) fn scan_shards(content: &[u8], need_index: bool) -> ParallelScanBatch<'_> {
+pub(super) fn scan_shards(content: &[u8], need_index: bool) -> Option<ParallelScanBatch<'_>> {
     let n_chunks = rayon::current_num_threads()
         .min((content.len() / MIN_CHUNK_BYTES).max(1))
         .max(1);
     let len = content.len();
+    let max_rows = len / 50;
     let shards: Vec<ShardResult<'_>> = (0..n_chunks)
         .into_par_iter()
-        .map(|i| scan_shard(content, i, n_chunks))
+        .map(|i| scan_shard(content, i, n_chunks, need_index))
         .collect();
 
+    let total_cap: usize = shards.iter().map(|s| s.records.len()).sum();
+    if need_index && (shards.iter().any(|s| s.budget_exceeded) || total_cap > max_rows) {
+        return None;
+    }
     let mut compact_rows: Vec<Row> = if need_index {
-        let total_cap: usize = shards.iter().map(|s| s.records.len()).sum();
         Vec::with_capacity(total_cap)
     } else {
         Vec::new()
@@ -172,14 +186,18 @@ pub(super) fn scan_shards(content: &[u8], need_index: bool) -> ParallelScanBatch
         }
     }
 
+    if need_index && compact_rows.len() > max_rows {
+        return None;
+    }
+
     ifc_lite_core::report_scan_diagnostics(refused, malformed);
 
     let index = need_index.then(|| IndexBuilder::finish_rows(compact_rows));
     let skipped_entities = total_records.saturating_sub(events.len());
-    ParallelScanBatch {
+    Some(ParallelScanBatch {
         events,
         skipped_entities,
         index,
         has_texture_maps,
-    }
+    })
 }

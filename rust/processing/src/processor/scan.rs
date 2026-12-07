@@ -127,14 +127,15 @@ pub(super) fn scan_entities(
 ) -> (ScanOutput, Option<ProcessingIndex>) {
     #[cfg(not(target_arch = "wasm32"))]
     if parallel::eligible(content, req.features.quick_metadata_bootstrap) {
-        let batch = parallel::scan_shards(content, inline_index.is_some());
-        let mut scan = Scan::new(content, req, decoder, None, Some(batch.has_texture_maps));
-        scan.out.total_entities = batch.skipped_entities;
-        for (id, type_name, start, end) in batch.events {
-            scan.out.total_entities += 1;
-            scan.visit_non_boring(id, type_name, start, end);
+        if let Some(batch) = parallel::scan_shards(content, inline_index.is_some()) {
+            let mut scan = Scan::new(content, req, decoder, None, Some(batch.has_texture_maps));
+            scan.out.total_entities = batch.skipped_entities;
+            for (id, type_name, start, end) in batch.events {
+                scan.out.total_entities += 1;
+                scan.visit_non_boring(id, type_name, start, end);
+            }
+            return finish_scan(scan, batch.index);
         }
-        return finish_scan(scan, batch.index);
     }
 
     let mut scan = Scan::new(content, req, decoder, inline_index, None);

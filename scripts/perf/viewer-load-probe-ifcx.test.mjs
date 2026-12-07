@@ -95,7 +95,7 @@ test('an overlay commit waits while the model it replaces is still open, then ta
   commit([]);
   globalThis.__ifc_lite_viewer_store__ = store(['old']);
   assert.equal(interactiveProbeIfcx(1), null, 'before the loader\'s reset the old model is expected');
-  // A refusal may start no load at all (not IFCX, a running workflow): it must not wait for the timeout.
+  // `addIfcxOverlays` can refuse with a store error and no load (a file that is not IFCX): no wait for the timeout.
   globalThis.__ifc_lite_viewer_store__ = store(['old'], { error: 'refused' });
   globalThis.__IFC_LITE_LOAD_TRACE__ = { loads: () => [] };
   assert.match(interactiveProbeIfcx(1).error, /overlay commit failed: refused/);

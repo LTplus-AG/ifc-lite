@@ -20,9 +20,9 @@
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { cpus, loadavg, release, tmpdir, totalmem } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { openAndWaitInteractive, openViewerPage, startViewerServer } from './viewer-load-probe.mjs';
@@ -125,6 +125,7 @@ async function main() {
   const rounds = Number(values.rounds), commits = Number(values.commits);
   for (const [name, n] of [['rounds', rounds], ['commits', commits]]) if (!Number.isInteger(n) || n < 1) throw new Error(`--${name} must be a positive integer`);
   const dist = resolve(values.dist);
+  if (values.out) mkdirSync(dirname(resolve(values.out)), { recursive: true });
   if (!existsSync(join(dist, 'index.html'))) throw new Error(`no built viewer at ${dist}: pnpm turbo build --filter=@ifc-lite/viewer...`);
   const plan = JSON.parse(readFileSync(new URL('./ifcx-load-plan.json', import.meta.url), 'utf8'));
   const wanted = values.fixtures?.split(',') ?? plan.fixtures.map((f) => f.name);

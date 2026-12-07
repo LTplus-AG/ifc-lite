@@ -1007,7 +1007,9 @@ recompose). A measuring tool, no product change. This is the ifcx-param M0 "comm
 - **The edit.** One string attribute (`bsi::ifc::prop::FireRating`) on the first `IfcWall`. Neither fixture authors a
   property value, so the first commit adds it and later ones change it. It moves no geometry, and no parametric
   evaluator runs. Each commit is checked for the value, the layer count and the mesh count.
-- **Depth.** The stack grows from 2 to 6 layers over a session; the per-position medians show no trend.
+- **Depth.** The stack grows from 2 to 6 layers over a session. The first commit's median is the highest on both
+  fixtures: in a fresh profile it also opens the Layers panel once, and later commits run with it open. Positions 2
+  to 5 show no trend.
 - **Not comparable as one-for-one.** The cold open is the first load of a tab and pays one-time setup.
 - **Outstanding (M0.5).** Linux bench-host numbers with an A/A (two runs over one build). Set M0.5 targets from
   those. The script launches installed Chrome with no GPU flags, so the host's Xvfb launch

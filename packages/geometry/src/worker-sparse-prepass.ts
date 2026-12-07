@@ -268,9 +268,9 @@ export function runSparsePrepass(
         packU32Slices(stage1Header, rtcCandidatesArr, closureRootsArr, recordRootsArr, colourMapIdsArr, textureMapIdsArr),
         EMPTY_F64,
       ) as typeof metaResult;
+      if (typeof metaResult.sparseFacts.unsupported === 'string') { emitRefusal(metaResult.sparseFacts.unsupported); return; }
       if (handleMisses(metaResult.misses, missAttempts < MAX_STAGE_RETRIES)) { missAttempts++; continue; }
       if (metaResult.misses.length > 0) { emitRefusal('sparse pre-pass Stage 1 exceeded retry budget'); return; }
-      if (typeof metaResult.sparseFacts.unsupported === 'string') { emitRefusal(metaResult.sparseFacts.unsupported); return; }
       if (!metaResult.rtcResolved && expandRtcCandidates(RTC_BATCH_STEP)) {
         rtcCandidatesArr = u32From(rtcCandidates); missAttempts = 0; continue;
       }

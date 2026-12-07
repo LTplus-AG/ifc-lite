@@ -101,6 +101,8 @@ describe('out-of-core decision of one pool load', () => {
     expect(failure).toBeUndefined();
     expect(sent).not.toContain('set-sparse-source');
     expect(sent).toContain('set-entity-index');
+    // Whole-file pre-pass refusal must NOT restart a second prepass-streaming run.
+    expect(sent.filter((type) => type === 'prepass-streaming')).toHaveLength(1);
     expect(decisions).toEqual([false]);
   });
 });

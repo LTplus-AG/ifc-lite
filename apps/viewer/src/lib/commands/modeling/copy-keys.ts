@@ -49,14 +49,30 @@ export function pasteShortcut(launch: (id: string) => boolean, inPlace: boolean)
     commitCommand();
   };
   if (inPlace && (!getModelingCommand('element.paste') || !isMutationAuthoringRuntimeLoaded())) {
-    const session = useViewerStore.getState().session;
+    const initial = useViewerStore.getState();
+    const session = initial.session;
+    const activeTool = initial.activeTool;
     const generation = ++pasteInPlaceGeneration;
+    let cancelled = false;
+    const unsubscribe = useViewerStore.subscribe((next) => {
+      if (next.session !== session || next.activeTool !== activeTool) cancelled = true;
+    });
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') cancelled = true; };
+    globalThis.addEventListener?.('keydown', onKeyDown, true);
+    const cleanup = () => {
+      unsubscribe();
+      globalThis.removeEventListener?.('keydown', onKeyDown, true);
+    };
     void loadEditCommand('element.paste').then(() => {
-      if (generation !== pasteInPlaceGeneration) return;
+      cleanup();
+      if (cancelled || generation !== pasteInPlaceGeneration) return;
       if ((session !== null && useViewerStore.getState().session !== session) || !readCopyClipboard()) return;
       if (!launch('element.paste')) return;
       commitInPlace();
-    }, (error: unknown) => console.error('[modeling] Could not load element.paste', error));
+    }, (error: unknown) => {
+      cleanup();
+      console.error('[modeling] Could not load element.paste', error);
+    });
     return true;
   }
   ++pasteInPlaceGeneration;

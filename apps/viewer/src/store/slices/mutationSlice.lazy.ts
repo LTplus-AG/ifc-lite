@@ -10,12 +10,14 @@
  */
 
 import type { StateCreator, StoreApi } from 'zustand';
+import type { ChangeSet, Mutation } from '@ifc-lite/mutations';
 import type { ViewerState } from '../index.js';
 import type { MutationSlice } from './mutationSlice.js';
 import type { StoreApi as AdapterStoreApi } from '@/sdk/adapters/types';
 import { getLegacySourceMutationView, isLegacySourceRef, LEGACY_MUTATION_MODEL_IDS } from '@/sdk/adapters/model-compat';
 import { hasPendingScheduleEdits } from './pending-outside-view.js';
 import { isGeorefMutation, pruneMutationHistory } from './mutation-history-prune.js';
+import { invalidateHistoryPatch } from './mutation-redo-remote-guard.js';
 
 type MutationModule = typeof import('./mutationSlice.js');
 type MutationViewModule = typeof import('@/sdk/adapters/mutation-view');
@@ -110,28 +112,53 @@ export const createMutationSlice: StateCreator<ViewerState, [], [], MutationSlic
         const mutationViews = new Map(initial.mutationViews);
         const storeEditors = new Map(initial.storeEditors);
         const dirtyModels = new Set(initial.dirtyModels);
+        const removedNewEntities = new Map(initial.removedNewEntities);
+        const removedMeshes = new Map(initial.removedMeshes);
         let history = {
           undoStacks: initial.undoStacks, redoStacks: initial.redoStacks,
           mutationBatchTags: initial.mutationBatchTags, mutationMeshTranslations: initial.mutationMeshTranslations,
         };
+        const discarded = new Set<string>();
         const requestedIds = typeof modelIds === 'string' ? [modelIds] : modelIds;
         const clearedIds = new Set(requestedIds.flatMap((modelId) =>
           isLegacySourceRef(initial, modelId)
             ? LEGACY_MUTATION_MODEL_IDS.filter((id) => isLegacySourceRef(initial, id))
             : [modelId]));
         for (const modelId of clearedIds) {
+          const undo = history.undoStacks.get(modelId) ?? [];
+          const redo = history.redoStacks.get(modelId) ?? [];
+          const keepGeoref = options?.keepGeoref === true && [...undo, ...redo].some(isGeorefMutation);
           const stillUnsaved = hasPendingScheduleEdits(initial, modelId)
             || (options?.keepGeoref === true && initial.georefMutations.has(modelId));
           mutationViews.delete(modelId);
           storeEditors.delete(modelId);
           if (!stillUnsaved) dirtyModels.delete(modelId);
-          const undo = history.undoStacks.get(modelId) ?? [];
-          const redo = history.redoStacks.get(modelId) ?? [];
-          if (!(options?.keepGeoref === true && [...undo, ...redo].some(isGeorefMutation))) {
+          const prefix = `${modelId}:`;
+          for (const key of removedNewEntities.keys()) if (key.startsWith(prefix)) removedNewEntities.delete(key);
+          for (const key of removedMeshes.keys()) if (key.startsWith(prefix)) removedMeshes.delete(key);
+          for (const mutation of undo) if (!(keepGeoref && isGeorefMutation(mutation))) discarded.add(mutation.id);
+          if (keepGeoref) {
+            const { collabGeometryNotice: _notice, ...kept } = invalidateHistoryPatch(
+              history.undoStacks, history.redoStacks, history.mutationBatchTags, history.mutationMeshTranslations,
+              modelId, (mutation: Mutation) => !isGeorefMutation(mutation),
+            );
+            history = { ...history, ...kept };
+          } else {
             history = pruneMutationHistory(modelId, history.undoStacks, history.redoStacks, history.mutationBatchTags, history.mutationMeshTranslations);
           }
         }
-        return { mutationViews, storeEditors, dirtyModels, ...history };
+        let changeSets: Map<string, ChangeSet> | null = null;
+        if (discarded.size > 0) {
+          for (const entry of initial.changeSets.values()) {
+            if (!entry.mutations.some((mutation) => discarded.has(mutation.id))) continue;
+            changeSets ??= new Map(initial.changeSets);
+            changeSets.set(entry.id, { ...entry, mutations: entry.mutations.filter((mutation) => !discarded.has(mutation.id)) });
+          }
+        }
+        return {
+          mutationViews, storeEditors, dirtyModels, removedNewEntities, removedMeshes, ...history,
+          ...(changeSets ? { changeSets } : {}),
+        };
       });
     },
 

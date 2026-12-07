@@ -19,17 +19,21 @@
  * surface beyond the edge-on faces turns back to the same side; when it runs
  * on to the other side, the edge is a line through the middle of the surface.
  *
- * Such a line lies on the rim of its own surface, and within one pixel of the
- * hidden-line raster that surface is nearer than the line, so it would hide
- * its own outline. The line therefore carries the side its surface lies on,
- * and occlusion is sampled one and a half raster pixels the other way
- * (`rimSampleShift`), beyond the rim: what lies in front there (another
- * element, or the front of the same element, which hides the inner outline of
- * a ring or a pipe's bore) still hides it.
+ * Such a line lies on the rim of its own surface, and within a pixel of the
+ * hidden-line raster that surface is nearer than the line, so the raster would
+ * hide the line behind its own surface. The line is therefore tested against
+ * the raster of every OTHER element only, and against its own element exactly:
+ * it carries the triangles of its own mesh that lie in front of part of it
+ * (`ownOccluders`, the front of a pipe in front of its bore), found in the
+ * mesh's own coordinates, so a wall thinner than a raster pixel still hides
+ * the bore behind it at any drawing size.
  */
 
-import type { DrawingLine, Point2D, Vec3 } from './types.js';
+import type { MeshData } from '@ifc-lite/geometry';
+import type { DrawingLine, Point2D, SectionPlaneConfig, Vec3 } from './types.js';
 import { vec3Dot } from './math.js';
+import { projectPointForPlane, signedDepth } from './projection-bands.js';
+import { getVertex } from './raster-core.js';
 
 /**
  * The least turn (radians, 1.5°) between the faces of a smooth edge for it to be an outline. A tessellated tube turns
@@ -40,9 +44,6 @@ export const SMOOTH_SILHOUETTE_MIN_ANGLE = (1.5 * Math.PI) / 180;
 
 /** Edge-on faces walked at most from one edge: a whole level strip of a tube or a terrain. */
 const MAX_WALK = 256;
-
-/** Raster pixels between a curved outline and where its occlusion is sampled, beyond its rim. */
-const RIM_SAMPLE_PIXELS = 1.5;
 
 /** A mesh's welded faces and edges, as `EdgeExtractor.extractEdges` builds them, and the view. */
 export interface SmoothFoldMesh {
@@ -138,25 +139,106 @@ function farCorner(mesh: SmoothFoldMesh, f: number, a: number, b: number): numbe
   return a;
 }
 
-/** The unit normal of the drawn line `start`-`end` (not a point) pointing away from `surface`, the drawn position of its surface. */
-export function rimOutward(start: Point2D, end: Point2D, surface: Point2D): Point2D {
-  const dx = end.x - start.x, dy = end.y - start.y;
-  const len = Math.hypot(dx, dy);
-  const nx = -dy / len, ny = dx / len;
-  return nx * (surface.x - start.x) + ny * (surface.y - start.y) > 0 ? { x: -nx, y: -ny } : { x: nx, y: ny };
+/** Numbers per triangle in `DrawingLine.ownOccluders`: `x, y, view depth` of each corner. */
+const OCCLUDER_STRIDE = 9;
+
+/**
+ * The triangles of `mesh` projected on `plane`, `x, y, view depth` of each corner, the frame the hidden-line raster
+ * and the projection lines share. A triangle seen edge-on (no area in the view) is left out: it hides nothing.
+ */
+function projectedTriangles(mesh: MeshData, plane: SectionPlaneConfig): Float64Array {
+  const { positions, indices, origin } = mesh;
+  const out = new Float64Array(indices.length * 3);
+  let n = 0;
+  for (let t = 0; t + 2 < indices.length; t += 3) {
+    const start = n;
+    for (let k = 0; k < 3; k++) {
+      const v = getVertex(positions, indices[t + k], origin);
+      const p = projectPointForPlane(v, plane);
+      out[n++] = p.x; out[n++] = p.y; out[n++] = -signedDepth(v, plane);
+    }
+    const ax = out[start], ay = out[start + 1];
+    const area2 = (out[start + 3] - ax) * (out[start + 7] - ay) - (out[start + 4] - ay) * (out[start + 6] - ax);
+    const size2 = Math.max((out[start + 3] - ax) ** 2 + (out[start + 4] - ay) ** 2, (out[start + 6] - ax) ** 2 + (out[start + 7] - ay) ** 2);
+    if (!(Math.abs(area2) > 1e-9 * size2)) n = start;
+  }
+  return out.subarray(0, n);
 }
 
 /**
- * How far from a curved outline its occlusion is sampled: `RIM_SAMPLE_PIXELS` raster pixels along its `rimOutward`,
- * so its own surface within a pixel of the rim does not hide it. Undefined for any other line.
+ * Whether the triangle at `k` of `tris` lies in front of part of `line` (and not on the cut-away side): the parameter
+ * interval where the line is inside the triangle in the view, the triangle is nearer than the line and its depth is
+ * not negative, is not empty. Every condition is linear along the line, so the interval is exact.
  */
-export function rimSampleShift(
-  line: DrawingLine, raster: { bounds: { min: Point2D; max: Point2D }; width: number; height: number } | null,
-): Point2D | undefined {
-  const out = line.rimOutward;
-  if (!out || !raster) return undefined;
-  const { bounds, width, height } = raster;
-  const pixel = Math.max((bounds.max.x - bounds.min.x) / Math.max(1, width - 1), (bounds.max.y - bounds.min.y) / Math.max(1, height - 1));
-  if (!Number.isFinite(pixel)) return undefined;
-  return { x: out.x * pixel * RIM_SAMPLE_PIXELS, y: out.y * pixel * RIM_SAMPLE_PIXELS };
+function hidesPart(tris: ArrayLike<number>, k: number, line: DrawingLine): boolean {
+  const { start: s, end: e } = line.line;
+  const ls = line.depth, le = line.depthEnd ?? line.depth;
+  const ax = tris[k], ay = tris[k + 1], bx = tris[k + 3], by = tris[k + 4], cx = tris[k + 6], cy = tris[k + 7];
+  const sign = Math.sign((bx - ax) * (cy - ay) - (by - ay) * (cx - ax));
+  let lo = 0, hi = 1;
+  /** Keep the part of [lo, hi] where `g0 + g1 * t > 0`. */
+  const keep = (g0: number, g1: number): void => {
+    if (g1 === 0) { if (!(g0 > 0)) hi = -1; return; }
+    const root = -g0 / g1;
+    if (g1 > 0) lo = Math.max(lo, root); else hi = Math.min(hi, root);
+  };
+  const side = (ux: number, uy: number, vx: number, vy: number): void => {
+    const at = (px: number, py: number) => sign * ((vx - ux) * (py - uy) - (vy - uy) * (px - ux));
+    const g0 = at(s.x, s.y);
+    keep(g0, at(e.x, e.y) - g0);
+  };
+  side(ax, ay, bx, by);
+  side(bx, by, cx, cy);
+  side(cx, cy, ax, ay);
+  if (hi <= lo) return false;
+  const d0 = depthOnTriangle(tris, k, s.x, s.y), d1 = depthOnTriangle(tris, k, e.x, e.y);
+  keep(ls - d0, (le - ls) - (d1 - d0)); // the triangle is nearer than the line
+  keep(d0 + 0.01, d1 - d0); // and not well into the cut-away half (`ownSurfaceHides` applies the exact rule)
+  return hi - lo > 1e-9;
+}
+
+/** The view depth of the triangle at `k` of `tris`, extended as a plane, at `(px, py)`. */
+function depthOnTriangle(tris: ArrayLike<number>, k: number, px: number, py: number): number {
+  const ax = tris[k], ay = tris[k + 1], bx = tris[k + 3], by = tris[k + 4], cx = tris[k + 6], cy = tris[k + 7];
+  const det = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+  const u = ((px - ax) * (cy - ay) - (py - ay) * (cx - ax)) / det;
+  const v = ((bx - ax) * (py - ay) - (by - ay) * (px - ax)) / det;
+  return tris[k + 2] + u * (tris[k + 5] - tris[k + 2]) + v * (tris[k + 8] - tris[k + 2]);
+}
+
+/**
+ * Fill each curved outline of `lines` (a line with `ownOccluders`) drawn from `mesh` with the triangles of `mesh` that
+ * lie in front of part of it. The element's own surface is then tested exactly, at any raster resolution: a pipe's
+ * bore stays hidden behind its front wall however thin the wall is next to a raster pixel.
+ */
+export function addOwnOccluders(lines: readonly DrawingLine[], mesh: MeshData, plane: SectionPlaneConfig): void {
+  const rims = lines.filter((line) => line.ownOccluders);
+  if (rims.length === 0) return;
+  const tris = projectedTriangles(mesh, plane);
+  for (const line of rims) {
+    const found: number[] = [];
+    for (let k = 0; k < tris.length; k += OCCLUDER_STRIDE) {
+      if (hidesPart(tris, k, line)) for (let i = 0; i < OCCLUDER_STRIDE; i++) found.push(tris[k + i]);
+    }
+    line.ownOccluders = found;
+  }
+}
+
+/**
+ * Whether a triangle of `ownOccluders` lies in front of the point `p` at view depth `depth` by more than `depthBias`,
+ * and not on the cut-away side. A triangle that only touches `p` on its edge (the faces either side of the outline)
+ * is at the line's own depth there, so it never hides it.
+ */
+export function ownSurfaceHides(ownOccluders: readonly number[], p: Point2D, depth: number, depthBias: number): boolean {
+  for (let k = 0; k < ownOccluders.length; k += OCCLUDER_STRIDE) {
+    const ax = ownOccluders[k], ay = ownOccluders[k + 1], bx = ownOccluders[k + 3], by = ownOccluders[k + 4];
+    const cx = ownOccluders[k + 6], cy = ownOccluders[k + 7];
+    const det = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+    const u = ((p.x - ax) * (cy - ay) - (p.y - ay) * (cx - ax)) / det;
+    const v = ((bx - ax) * (p.y - ay) - (by - ay) * (p.x - ax)) / det;
+    if (!(u >= 0 && v >= 0 && u + v <= 1)) continue;
+    const d = ownOccluders[k + 2] + u * (ownOccluders[k + 5] - ownOccluders[k + 2]) + v * (ownOccluders[k + 8] - ownOccluders[k + 2]);
+    if (d >= -depthBias && d < depth - depthBias) return true;
+  }
+  return false;
 }

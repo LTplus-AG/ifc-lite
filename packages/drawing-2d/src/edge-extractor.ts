@@ -14,7 +14,7 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Vec3, EdgeData, DrawingLine, SectionPlaneConfig } from './types.js';
 import { weldVertices, computeFaceNormal } from './edge-weld.js';
-import { rimOutward, smoothOutlineCorner } from './smooth-silhouette.js';
+import { smoothOutlineCorner } from './smooth-silhouette.js';
 import {
   vec3,
   vec3Normalize,
@@ -202,10 +202,8 @@ export class EdgeExtractor {
         }
       }
 
-      const corner = type === 'smooth' && fold ? smoothOutlineCorner(fold, edgeInfo, dihedralAngle) : -1;
-      if (type !== 'smooth' || corner >= 0) {
+      if (type !== 'smooth' || (fold && smoothOutlineCorner(fold, edgeInfo, dihedralAngle) >= 0)) {
         edges.push({
-          ...(corner >= 0 && { surfacePoint: this.getVertex(positions, corner, origin) }),
           v0, v1, face0Normal, face1Normal, dihedralAngle, type,
           entityId: expressId, ifcType: ifcType || 'Unknown', modelIndex: modelIndex || 0,
         });
@@ -300,7 +298,8 @@ export class EdgeExtractor {
       const dB = d0 + (d1 - d0) * clip[1];
 
       lines.push({
-        ...(edge.surfacePoint && { rimOutward: rimOutward(start, end, projectPointForPlane(edge.surfacePoint, plane)) }),
+        // A curved outline: its own mesh's occluders are added by `addOwnOccluders` (`smooth-silhouette.ts`).
+        ...(edge.type === 'smooth' && { ownOccluders: [] }),
         line: { start, end },
         category: 'projection',
         visibility,

@@ -28,6 +28,7 @@ import { type CutSide, type ProjectionBandDepths, getViewDirectionForPlane, outl
 import { isFeatureElementType } from './feature-elements.js';
 import { type BandedMesh, meshSpansPlanCut, projectionBandMeshes, splitMeshAtCut } from './projection-clip.js';
 import { removeCoveredOverhead } from './projection-overlap.js';
+import { addOwnOccluders } from './smooth-silhouette.js';
 
 export interface ProjectionCollectorOptions {
   includeEdges: boolean;
@@ -97,7 +98,9 @@ export class ProjectionCollector {
         } else {
           const edges = this.edgeExtractor.extractEdges(mesh, { outlineView: viewDir });
           const silhouettes = this.edgeExtractor.extractSilhouettes(edges, viewDir);
-          this.lines.push(...this.edgeExtractor.edgesToProjectionLines(silhouettes, config.plane, bands));
+          const lines = this.edgeExtractor.edgesToProjectionLines(silhouettes, config.plane, bands);
+          addOwnOccluders(lines, mesh, config.plane);
+          this.lines.push(...lines);
         }
       }
     }

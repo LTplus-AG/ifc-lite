@@ -172,11 +172,12 @@ export interface DrawingLine {
    */
   nearestExtent?: true;
   /**
-   * On the outline of a curved surface (a round column or a pipe seen side-on), the unit 2D normal pointing away from
-   * that surface. The surface is nearer than its own outline within a pixel of it, so hidden-line removal samples
-   * occlusion a pixel and a half to this side, beyond the rim.
+   * On the outline of a curved surface (a round column or a pipe seen side-on): the triangles of its own element that
+   * lie in front of part of it, nine numbers each (`x, y, view depth` of every corner), empty when none does. Its own
+   * surface is nearer than the outline within a raster pixel of it, so hidden-line removal tests such a line against
+   * the raster of every other element and against these triangles exactly.
    */
-  rimOutward?: Point2D;
+  ownOccluders?: number[];
 }
 
 /** A polygon from section cut (used for hatching) */
@@ -352,11 +353,6 @@ export interface EdgeData {
   ifcType: string;
   /** Model index */
   modelIndex: number;
-  /**
-   * On a `smooth` edge, the outline of a curved surface: a point of that surface off the edge, marking the side of the
-   * edge the surface lies on in the view.
-   */
-  surfacePoint?: Vec3;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

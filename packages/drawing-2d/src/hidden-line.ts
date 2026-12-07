@@ -19,7 +19,7 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Point2D, DrawingLine, Bounds2D, VisibilityState, SectionPlaneConfig } from './types.js';
 import { point2DLerp, point2DDistance, EPSILON } from './math.js';
-import { rimSampleShift } from './smooth-silhouette.js';
+import { ownSurfaceHides } from './smooth-silhouette.js';
 import { buildDepthRaster, createDepthRaster, ownerKey, rasterizeOccluders, type DepthRaster } from './hidden-line-raster.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -220,18 +220,21 @@ export class HiddenLineClassifier {
 
   private classifySingleLine(line: DrawingLine): VisibilityResult {
     const { samplesPerLine, depthBias } = this.options;
-    // A nearest-extent line is never hidden by its own element (#12711).
-    const owner = line.nearestExtent ? ownerKey(line.modelIndex, line.entityId) : undefined;
+    // A nearest-extent line (#12711) and a curved outline are never hidden by their own element in the raster.
+    const owner = line.nearestExtent || line.ownOccluders ? ownerKey(line.modelIndex, line.entityId) : undefined;
     const lineLength = point2DDistance(line.line.start, line.line.end);
 
     // View depth varies along the line when the producer supplied a
     // per-endpoint `depthEnd` (e.g. a sloped edge); lerp it per sample.
     const depthAt = lineDepthAt(line);
     const pointAt = (t: number) => point2DLerp(line.line.start, line.line.end, t);
-    // A curved outline is sampled beyond its rim, clear of its own surface (`smooth-silhouette.ts`).
-    const shift = rimSampleShift(line, this.raster);
-    const visibleAt = (p: Point2D, t: number) =>
-      this.sampleVisibility(shift ? { x: p.x + shift.x, y: p.y + shift.y } : p, depthAt(t), depthBias, owner);
+    // A curved outline is tested against other elements in the raster and against its own element exactly
+    // (`ownOccluders`, see `smooth-silhouette.ts`): its own surface lies within a raster pixel of it.
+    const own = line.ownOccluders;
+    const visibleAt = (p: Point2D, t: number) => {
+      const depth = depthAt(t);
+      return !(own && ownSurfaceHides(own, p, depth, depthBias)) && this.sampleVisibility(p, depth, depthBias, owner);
+    };
 
     // A degenerate line gets one sample interval (both endpoints).
     const numSamples = lineLength < EPSILON ? 1 : Math.max(2, samplesPerLine);

@@ -65,19 +65,19 @@ function box(expressId: number, min: [number, number, number], max: [number, num
 }
 
 /** An elevation looking along -z from z = 5. */
-function elevation(): SectionConfig {
+function elevation(position = 5): SectionConfig {
   return {
-    plane: { axis: 'z', position: 5, flipped: false },
+    plane: { axis: 'z', position, flipped: false },
     projectionDepth: 20, projectionBelowDepth: 20, projectionAboveDepth: 0.001,
     includeHiddenLines: true, creaseAngle: 30, scale: 100,
   };
 }
 
-async function draw(meshes: MeshData[]): Promise<Drawing2D> {
+async function draw(meshes: MeshData[], position?: number): Promise<Drawing2D> {
   const generator = new Drawing2DGenerator();
   await generator.initialize();
   try {
-    return await generator.generate(meshes, elevation(), OPTIONS);
+    return await generator.generate(meshes, elevation(position), OPTIONS);
   } finally {
     generator.dispose();
   }
@@ -120,6 +120,49 @@ describe('outline of a curved surface', () => {
     expect(bore.filter((l) => l.visibility === 'hidden').map((l) => Math.sign(l.x))).toEqual([-1, 1]);
     expect(bore.filter((l) => l.visibility === 'hidden').every((l) => l.length > 2.99)).toBe(true);
     expect(bore.filter((l) => l.visibility !== 'hidden').every((l) => l.length < 0.01)).toBe(true);
+  });
+
+  it('keeps a pipe’s bore hidden when its wall is thinner than a raster pixel and a half (#13062)', async () => {
+    // An unrelated box 40 m away stretches the raster to ~4 cm a pixel: the 3 cm wall is under a pixel and a half.
+    const drawing = await draw([tube(1, 48, 0.3, 3, 0, 0.27), box(2, [40, 0, -0.3], [40.5, 3, 0.3])]);
+    const lines = verticals(drawing, 1);
+    expect(lines.filter((l) => Math.abs(Math.abs(l.x) - 0.3) < 1e-4 && l.visibility === 'visible').map((l) => Math.sign(l.x))).toEqual([-1, 1]);
+    const bore = lines.filter((l) => Math.abs(Math.abs(l.x) - 0.27) < 1e-4);
+    expect(bore.length).toBeGreaterThan(0);
+    expect(bore.filter((l) => l.visibility !== 'hidden')).toEqual([]);
+  });
+
+  it('draws a round column’s outlines visible when a raster pixel is wider than a tenth of the column', async () => {
+    const lines = verticals(await draw([tube(1, 32, 0.3, 3), box(2, [40, 0, -0.3], [40.5, 3, 0.3])]), 1);
+    expect(lines.map((l) => [Number(l.x.toFixed(4)), l.visibility, Number(l.length.toFixed(4))])).toEqual([
+      [-0.3, 'visible', 3],
+      [0.3, 'visible', 3],
+    ]);
+  });
+
+  it('keeps the bore of a 42.4 x 2.6 mm handrail tube hidden behind its own front (#13062)', async () => {
+    const r = 0.0424 / 2;
+    const lines = verticals(await draw([tube(1, 32, r, 3, 0, r - 0.0026)]), 1);
+    expect(lines.filter((l) => Math.abs(Math.abs(l.x) - r) < 1e-5 && l.visibility === 'visible').map((l) => Math.sign(l.x))).toEqual([-1, 1]);
+    const bore = lines.filter((l) => Math.abs(Math.abs(l.x) - (r - 0.0026)) < 1e-5);
+    expect(bore.length).toBeGreaterThan(0);
+    expect(bore.filter((l) => l.visibility !== 'hidden')).toEqual([]);
+  });
+
+  it('hides a column’s outline behind its own element only where that lies on this side of the cut', async () => {
+    // One element: a round column and a plate in front of it, sloping from z = 0.8 at its foot to 0.2 at its top.
+    // The elevation cuts at z = 0.5, so the plate's lower half is cut away and its upper half hides the column.
+    const column = tube(1, 32, 0.3, 3);
+    const base = column.positions.length / 3;
+    const both = mesh(1, [...column.positions, -1, 0, 0.8, 1, 0, 0.8, 1, 3, 0.2, -1, 3, 0.2],
+      [...column.indices, base, base + 1, base + 2, base, base + 2, base + 3]);
+    const lines = verticals(await draw([both], 0.5), 1).filter((l) => Math.abs(Math.abs(l.x) - 0.3) < 1e-4);
+    for (const side of [-1, 1]) {
+      const at = lines.filter((l) => Math.sign(l.x) === side);
+      const length = (v: DrawingLine['visibility']) => at.filter((l) => l.visibility === v).reduce((sum, l) => sum + l.length, 0);
+      expect(length('visible')).toBeCloseTo(1.5, 1);
+      expect(length('hidden')).toBeCloseTo(1.5, 1);
+    }
   });
 
   it('hides a round column’s outline behind a wall in front of it', async () => {

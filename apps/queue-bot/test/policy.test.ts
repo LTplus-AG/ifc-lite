@@ -54,12 +54,13 @@ describe('parsePolicy: the committed .github/queue-bot.yml', () => {
     expect(p.maintainers).toEqual(['louistrue']);
     expect(p.queueRef.prefix).toBe('queue/main/');
     expect(p.queueRef.requiredChecks).toHaveLength(3);
-    expect(p.batching).toEqual({ maxSize: 1, adaptiveBelowFailureRate: 0.15, parallel: 2 });
+    expect(p.batching).toEqual({ maxSize: 3, adaptiveBelowFailureRate: 0.3, parallel: 2 });
     expect(p.singletons.paths).toEqual(['tests/perf-ratchets/**']);
     expect(p.failure.infraBreakerConsecutive).toBe(2);
     expect(p.failure.rerunFlakeOnce).toBe(true);
     expect(p.failure.rerunUnclassifiedOnce).toBe(false); // a real failure ejects at once on ifc-lite
     expect(p.failure.flakeSignatures.length).toBeGreaterThan(0); // tuned on real queue failures, see test/classify
+    expect(p.failure.flakeSignatures).toContain('not published: SkippedConcurrentWriter');
     expect(p.failure.setupSteps).toEqual([...DEFAULT_SETUP_STEPS]);
     expect(p.hooks.admit).toEqual({ deadlineS: 120, default: 'admit' });
     expect(p.hooks.admitHighRisk).toEqual({ deadlineS: null, default: 'hold' });
@@ -98,6 +99,13 @@ describe('parsePolicy: strictness', () => {
     rejects(mutate('batching.adaptive_below_failure_rate', 1.5), '$.batching.adaptive_below_failure_rate'));
   it('rejects a prefix without trailing slash', () => rejects(mutate('queue_ref.prefix', 'queue/main'), '$.queue_ref.prefix'));
   it('rejects an empty required_checks list', () => rejects(mutate('queue_ref.required_checks', []), '$.queue_ref.required_checks'));
+  it('defaults fail_fast_jobs to none (fail fast off) when absent', () =>
+    expect(parsePolicyData(mutate('queue_ref.fail_fast_jobs', DELETE)).queueRef.failFastJobs).toEqual([]));
+  it('reads a fail_fast_jobs list', () =>
+    expect(parsePolicyData(mutate('queue_ref.fail_fast_jobs', ['Lint', 'Node tests (shard */4)'])).queueRef.failFastJobs).toEqual(['Lint', 'Node tests (shard */4)']));
+  it('rejects a fail_fast_jobs value that is not a list', () => rejects(mutate('queue_ref.fail_fast_jobs', 'Lint'), '$.queue_ref.fail_fast_jobs'));
+  it('rejects a duplicate fail_fast_jobs entry', () => rejects(mutate('queue_ref.fail_fast_jobs', ['Lint', 'Lint']), '$.queue_ref.fail_fast_jobs'));
+  it('rejects an empty fail_fast_jobs entry', () => rejects(mutate('queue_ref.fail_fast_jobs', ['']), '$.queue_ref.fail_fast_jobs[0]'));
   it('rejects a duplicate label', () => rejects(mutate('labels.queue', ['queue', 'queue']), '$.labels.queue'));
   it('rejects an unknown verdict', () => rejects(mutate('hooks.admit', [120, 'merge']), '$.hooks.admit[1]'));
   it('rejects a default that is another hook\'s verdict (it would leave the PR waiting forever)', () => {

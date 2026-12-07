@@ -7,7 +7,13 @@ import assert from 'node:assert/strict';
 import type { MeshData } from '@ifc-lite/geometry';
 import { mapSunToSky, rotateY, skySunPosition, SKY_MAX_ELEVATION_DEG } from './photoreal-sun';
 import { photorealMaterialKey, photorealMaterialParams } from './photoreal-materials';
-import { collectPhotorealScene, collectPhotorealSceneAsync, PHOTOREAL_MAX_TRIANGLES_PER_GROUP } from './photoreal-scene';
+import {
+  collectPhotorealScene, collectPhotorealSceneAsync, PHOTOREAL_MAX_TRIANGLES_PER_GROUP, type PhotorealGroup, type PhotorealSceneData, type PhotorealSceneGroup,
+} from './photoreal-scene';
+
+// Not the new `isFreshGroup` export: a named import of it stops the revert oracle loading this file.
+const isFreshGroup = (group: PhotorealSceneGroup): group is PhotorealGroup => 'positions' in group;
+const fresh = (scene: PhotorealSceneData) => scene.groups.filter(isFreshGroup);
 
 const toSun = (elevationDeg: number, azimuthDeg: number): [number, number, number] => {
   const e = (elevationDeg * Math.PI) / 180, a = (azimuthDeg * Math.PI) / 180;
@@ -108,7 +114,7 @@ describe('collectPhotorealScene', () => {
     ]));
     assert.equal(scene.groups.length, 2);
     assert.equal(scene.triangles, 3);
-    const greyGroup = scene.groups.find((g) => g.material.color === grey);
+    const greyGroup = fresh(scene).find((g) => g.material.color === grey);
     assert.ok(greyGroup);
     assert.deepEqual(Array.from(greyGroup!.indices), [0, 1, 2, 3, 4, 5]);
     // Second piece's first vertex is at world far + 10.
@@ -155,7 +161,9 @@ describe('collectPhotorealScene', () => {
     const expected = collectPhotorealScene(sourceOf([wall]));
     for (const ifcType of ['IfcSpace', 'IfcWall']) {
       const scene = collectPhotorealScene(sourceOf([{ ...mixed, ifcType }]), { ownerType });
-      assert.deepEqual(scene.groups, expected.groups);
+      // Same traced geometry; the ids differ because they fingerprint the source pieces.
+      const traced = ({ groups }: PhotorealSceneData) => groups.map(({ id: _id, ...group }) => group);
+      assert.deepEqual(traced(scene), traced(expected));
       assert.deepEqual(scene.bounds, expected.bounds);
     }
   });
@@ -204,10 +212,48 @@ describe('collectPhotorealScene', () => {
     assert.ok(sliced, 'no unchangedFrom: always a scene');
     assert.deepEqual(sliced.anchor, sync.anchor);
     assert.equal(sliced.triangles, sync.triangles);
-    assert.deepEqual(sliced.groups.map((g) => Array.from(g.positions)), sync.groups.map((g) => Array.from(g.positions)));
+    assert.deepEqual(fresh(sliced).map((g) => Array.from(g.positions)), fresh(sync).map((g) => Array.from(g.positions)));
     const aborted = new AbortController();
     aborted.abort();
     const big = Array.from({ length: 20_000 }, (_, i) => triangle(i, [i, 0, 0], grey));
     await assert.rejects(collectPhotorealSceneAsync(sourceOf(big), {}, { signal: aborted.signal }), { name: 'AbortError' });
+  });
+
+  const worldBounds = ({ anchor, bounds }: PhotorealSceneData) =>
+    bounds && [...bounds.min.map((v, i) => v + anchor[i]), ...bounds.max.map((v, i) => v + anchor[i])];
+
+  it('copies only the groups that changed since the scene the worker holds (#12593)', () => {
+    const pieces = [triangle(1, [0, 0, 0], grey), triangle(2, [10, 0, 0], red), triangle(3, [20, 0, 0], red)];
+    const held = collectPhotorealScene(sourceOf(pieces));
+    const hidden = { hiddenIds: new Set([3]) };
+    const next = collectPhotorealScene(sourceOf(pieces), hidden, held);
+    assert.equal(next.anchor, held.anchor, 'a nearby centre keeps the anchor');
+    const greyId = fresh(held).find((g) => g.material.color === grey)?.id;
+    assert.deepEqual(next.groups.filter((g) => !isFreshGroup(g)).map((g) => g.id), [greyId]);
+    assert.deepEqual(fresh(next).map((g) => g.material.color), [red]);
+
+    const cold = collectPhotorealScene(sourceOf(pieces), hidden);
+    assert.equal(next.triangles, cold.triangles);
+    assert.equal(next.signature, cold.signature);
+    const [reused, built] = [worldBounds(next), worldBounds(cold)];
+    assert.ok(reused && built, 'both scenes have bounds');
+    assert.equal(reused.length, 6);
+    reused.forEach((v, i) => assert.ok(Math.abs(v - built[i]) < 1e-4, `bounds ${v} vs ${built[i]}`));
+  });
+
+  it('copies a group whose vertices were mirrored in place (#12593)', () => {
+    // Two sign flips used to cancel in the FNV hash, so the old mesh was kept.
+    const wall = triangle(1, [0, 0, 0], grey);
+    const held = collectPhotorealScene(sourceOf([wall, triangle(2, [10, 0, 0], red)]));
+    const mirrored = { ...wall, positions: Float32Array.from(wall.positions, (v, i) => (i === 3 || i === 7 ? -v : v)) };
+    const next = collectPhotorealScene(sourceOf([mirrored, triangle(2, [10, 0, 0], red)]), {}, held);
+    assert.deepEqual(fresh(next).map((g) => g.material.color), [grey]);
+  });
+
+  it('re-anchors and copies everything when the scene moves far away (#12593)', () => {
+    const held = collectPhotorealScene(sourceOf([triangle(1, [0, 0, 0], grey)]));
+    const moved = collectPhotorealScene(sourceOf([triangle(1, [0, 0, 0], grey), triangle(2, [5000, 0, 0], red)]), {}, held);
+    assert.notEqual(moved.anchor, held.anchor);
+    assert.equal(fresh(moved).length, moved.groups.length);
   });
 });

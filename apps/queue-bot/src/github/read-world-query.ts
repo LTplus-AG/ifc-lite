@@ -49,10 +49,12 @@ fragment QueuePr on PullRequest {
   body
   isDraft
   isCrossRepository
+  baseRefName
   headRefName
   headRefOid
   mergeable
   mergeStateStatus
+  reviewDecision
   author { login }
   labels(first: 50) { nodes { name } }
   files(first: 100) { pageInfo { hasNextPage } nodes { path } }
@@ -132,10 +134,12 @@ export interface RawPr {
   body: string | null;
   isDraft: boolean;
   isCrossRepository: boolean;
+  baseRefName?: string;
   headRefName: string;
   headRefOid: string;
   mergeable: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN';
   mergeStateStatus: string;
+  reviewDecision?: 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED' | null;
   author: { login: string } | null;
   labels: { nodes: Array<{ name: string }> };
   files: { pageInfo: { hasNextPage: boolean }; nodes: Array<{ path: string }> };
@@ -253,6 +257,7 @@ export function toPrState(pr: RawPr, headSeenAt: Millis = Number.POSITIVE_INFINI
     number: pr.number,
     headSha: pr.headRefOid,
     headRef: pr.headRefName,
+    ...(pr.baseRefName !== undefined ? { baseRef: pr.baseRefName } : {}),
     headRepoIsFork: pr.isCrossRepository,
     forkWorkflowsApproved: false,
     draft: pr.isDraft,
@@ -261,6 +266,7 @@ export function toPrState(pr: RawPr, headSeenAt: Millis = Number.POSITIVE_INFINI
     checks,
     checksIncomplete: commit?.statusCheckRollup?.contexts.pageInfo?.hasNextPage === true,
     unresolvedThreads: unresolvedThreads(pr),
+    ...(pr.reviewDecision === 'CHANGES_REQUESTED' ? { changesRequested: true } : {}),
     reviewPostedAtHead: checks[REVIEW_POSTED_CHECK] === 'success',
     changesFiles: pr.files.nodes.map((f) => f.path),
     workflowApproval: workflowApproval(pr, headSeenAt),

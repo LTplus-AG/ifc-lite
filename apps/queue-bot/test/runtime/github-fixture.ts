@@ -18,6 +18,7 @@ export function rawPr(number: number, over: Partial<RawPr> = {}): RawPr {
     body: 'body',
     isDraft: false,
     isCrossRepository: false,
+    baseRefName: 'main',
     headRefName: `feat/${number}`,
     headRefOid: head,
     mergeable: 'MERGEABLE',

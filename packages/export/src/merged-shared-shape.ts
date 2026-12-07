@@ -65,7 +65,8 @@ export interface ShapeReconcileInput {
   mode: { lengthFactor: number; effectiveScale: number };
   /** Ids the export writes, or null when everything is. */
   included: ReadonlySet<number> | null;
-  guidToFinalId: ReadonlyMap<string, EmittedRecord>;
+  /** The record a repeat of `guid` was unified onto as `finalId`: the original or a re-stamped copy (#12648). */
+  guidToFinalId: { unifiedOnto(guid: string, finalId: number | undefined): EmittedRecord | undefined };
   /** The lines written so far; the kept product's record is one of them. */
   lines: string[];
   /** Id offset of this model's records in the output. */
@@ -247,8 +248,8 @@ export class SharedProductShapes {
     const metres = mode.lengthFactor * mode.effectiveScale;
     const adopted: Array<{ finalId: number; rep: number; placement: number | null }> = [];
     for (const [id, guid] of plan.localGuids) {
-      const prior = guidToFinalId.get(guid);
-      if (prior === undefined || prior.modelId === undefined || prior.localId === undefined || prior.metres === undefined || plan.sharedRemap.get(id) !== prior.finalId) continue;
+      const prior = guidToFinalId.unifiedOnto(guid, plan.sharedRemap.get(id));
+      if (prior === undefined || prior.modelId === undefined || prior.localId === undefined || prior.metres === undefined) continue;
       if (input.included !== null && !input.included.has(id)) continue; // not written, so nothing of it is unused
       const later = recordOf(model.dataStore, id);
       if (later === null || !getProductTypes().has(later.type) || later.slots.length <= REPRESENTATION_SLOT) continue;

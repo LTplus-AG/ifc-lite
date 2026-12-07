@@ -84,25 +84,29 @@ pub fn declared_schemas(content: &[u8]) -> Vec<String> {
 }
 
 fn schema_values_before_section(content: &[u8], fallback: usize) -> Vec<String> {
-    // The walk gives up on a statement longer than it reads (an over-long
-    // `FILE_DESCRIPTION`); the keyword search still finds the section end.
-    let boundary = header_bounds(content)
-        .header_end
-        .or_else(|| {
-            [
-                find_keyword_then(content, b"ENDSEC", Then::Semicolon),
-                find_keyword_then(content, b"DATA", Then::ParenOrSemicolon),
-            ]
-            .into_iter()
-            .flatten()
-            .map(|hit| hit.start)
-            .min()
-        })
-        .unwrap_or(fallback);
+    let boundary = header_end(content).unwrap_or(fallback);
     let text = String::from_utf8_lossy(&content[..boundary]);
     extract_record_args(&text, "FILE_SCHEMA")
         .map(|record| decode_string_list(&record))
         .unwrap_or_default()
+}
+
+/// Where the header's text ends: [`header_bounds`]'s `header_end`, else the
+/// first `ENDSEC;` or `DATA` marker keyword. The walk gives up on a statement
+/// longer than it reads (an over-long `FILE_DESCRIPTION`) and on a record
+/// before `ISO-10303-21;`; the keyword search still finds the section end
+/// then. `None` when neither finds one.
+pub fn header_end(content: &[u8]) -> Option<usize> {
+    header_bounds(content).header_end.or_else(|| {
+        [
+            find_keyword_then(content, b"ENDSEC", Then::Semicolon),
+            find_keyword_then(content, b"DATA", Then::ParenOrSemicolon),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|hit| hit.start)
+        .min()
+    })
 }
 
 /// Read schema identifiers from a bounded header window.

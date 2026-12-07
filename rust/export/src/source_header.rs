@@ -15,7 +15,7 @@
 //! to quote state mis-splits.
 
 use ifc_lite_core::parser::header::{decode_opt_string, decode_opt_string_list,
-    decode_string_list, extract_record_args, header_bounds, split_top_level, MAX_HEADER_BYTES};
+    decode_string_list, extract_record_args, header_end, split_top_level, MAX_HEADER_BYTES};
 pub(crate) use ifc_lite_core::parser::header::{declared_schema, declared_schemas};
 
 /// The `HEADER` records a source file carried, decoded to Unicode.
@@ -53,7 +53,7 @@ pub struct SourceHeader {
 /// Returns `None` when no recognisable header record is present (a non-STEP
 /// input), which is the caller's signal to fall back to its own defaults rather
 /// than to write empty fields. Cheap: only the first [`MAX_HEADER_BYTES`] are
-/// examined, as in the TypeScript twin, and cut where [`header_bounds`] ends
+/// examined, as in the TypeScript twin, and cut where [`header_end`] ends
 /// the header so `DATA` is never scanned; the twin cuts at the first `ENDSEC;`
 /// keyword, which differs only on a header with no `ENDSEC;` statement.
 pub fn parse_source_header(content: &[u8]) -> Option<SourceHeader> {
@@ -63,7 +63,7 @@ pub fn parse_source_header(content: &[u8]) -> Option<SourceHeader> {
     // the literal `ENDSEC`, and a raw byte search cannot tell that from the
     // terminator. The offset comes from the string itself, so it is already a
     // char boundary.
-    let text = &raw[..header_bounds(raw.as_bytes()).header_end.unwrap_or(raw.len())];
+    let text = &raw[..header_end(raw.as_bytes()).unwrap_or(raw.len())];
 
     let desc_record = extract_record_args(text, "FILE_DESCRIPTION");
     let name_record = extract_record_args(text, "FILE_NAME");

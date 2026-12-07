@@ -224,7 +224,29 @@ fn without_marker(text: &[u8], header_end: Option<usize>, last: std::ops::Range<
             let at = last.start + hit.start;
             Some(HeaderBounds::marker(header_end, at, marker_end(statement, last.start + hit.then)?))
         })
-        .unwrap_or(HeaderBounds { header_end, body_start })
+        .unwrap_or_else(|| {
+            // A missing `;` can also join the first record to `last`
+            // (`ENDSEC` and `DATA` both without one): the scan starts there.
+            let body_start = match first_record(&statement[last.start..]) {
+                Some(at) if body_start > 0 => body_start.min(last.start + at),
+                _ => body_start,
+            };
+            HeaderBounds { header_end, body_start }
+        })
+}
+
+/// Offset of the first `#` outside literals and comments.
+fn first_record(text: &[u8]) -> Option<usize> {
+    let mut i = 0;
+    while i < text.len() {
+        match text[i] {
+            b'\'' => i = step_string_literal_end(text, i)?,
+            b'/' if text.get(i + 1) == Some(&b'*') => i = skip_step_comment(text, i)?,
+            b'#' => return Some(i),
+            _ => i += 1,
+        }
+    }
+    None
 }
 
 /// Just past a marker whose `;` or `(` is at `then`: the `;`, or the `;` after

@@ -80,12 +80,13 @@ fn a_longer_identifier_ending_in_data_is_not_the_marker() {
 #[test]
 fn the_scanner_finds_the_marker_at_any_header_length() {
     assert_eq!(MAX_HEADER_BYTES, 256 * 1024);
+    let decoy = "FILE_DESCRIPTION(('#99=IFCWALL($);'),'2;1');\n";
     let pad = "/* ".to_owned() + &"x".repeat(100_000) + " */\n";
-    let file = format!("ISO-10303-21;\nHEADER;\n{pad}ENDSEC;\nDATA;\n{BODY}");
+    let file = format!("ISO-10303-21;\nHEADER;\n{pad}{decoy}ENDSEC;\nDATA;\n{BODY}");
     assert_eq!(ids(&file), vec![1]);
     // Past the bounded readers' window too.
     let far = " ".repeat(MAX_HEADER_BYTES);
-    let file = format!("ISO-10303-21;\nHEADER;\n{far}DATA;\n{BODY}");
+    let file = format!("ISO-10303-21;\nHEADER;\n{far}{decoy}DATA;\n{BODY}");
     assert_eq!(ids(&file), vec![1]);
 }
 
@@ -169,7 +170,7 @@ fn a_record_before_the_header_does_not_hide_its_schema() {
 fn a_marker_missing_its_semicolon_keeps_the_next_record() {
     let body = "#1=IFCWALL('a',$);\n#2=IFCSLAB('b',$);\nENDSEC;\nEND-ISO-10303-21;\n";
     let decoy = "FILE_DESCRIPTION(('#99=IFCWALL($);'),'2;1');\n";
-    for tail in ["ENDSEC;\nDATA\n", "ENDSEC\n", "ENDSEC;\nDATA /* c */ "] {
+    for tail in ["ENDSEC;\nDATA\n", "ENDSEC\n", "ENDSEC;\nDATA /* c */ ", "ENDSEC\nDATA\n", "ENDSEC;\nFOO\n"] {
         let file = format!("ISO-10303-21;\nHEADER;\n{decoy}FILE_SCHEMA(('IFC4'));\n{tail}{body}");
         assert_eq!(ids(&file), vec![1, 2], "tail {tail:?}");
     }

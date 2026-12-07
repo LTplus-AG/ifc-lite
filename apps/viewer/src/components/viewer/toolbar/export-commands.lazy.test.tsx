@@ -18,6 +18,7 @@ import { cleanup, click, render, waitFor } from '@/test/render.js';
 import { fixtureDataStore, fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { useViewerStore } from '@/store';
 import { renderPanelBody } from '@/lib/panels/renderPanelBody.js';
+import { resolve } from '@/i18n/registry';
 import { TOUR_ANCHORS } from '@/lib/tours/anchors';
 import { EXPORT_COMMANDS, type ExportDialogCommand } from './export-commands.js';
 import { useExportRunner } from '../useExportRunner.js';
@@ -110,19 +111,54 @@ describe('deferred export dialogs and PropertiesPanel cold-boot facade', () => {
     }));
 
     const container = render(renderPanelBody('properties', () => {}));
+    const emptyTitle = resolve('properties.panel.emptyTitle');
+    const singleHint = resolve('properties.panel.emptyHintSingleModel');
+    const multiHint = resolve('properties.panel.emptyHintMultiModel');
     assert.ok(
       container.querySelector(`[data-tour="${TOUR_ANCHORS.propertiesPanel}"]`),
       'properties tour anchor is present synchronously on cold boot',
     );
     assert.ok(container.querySelector('h2'), 'properties header chrome is present synchronously');
+    assert.ok(
+      (container.textContent ?? '').includes(emptyTitle) && (container.textContent ?? '').includes(singleHint),
+      'cold-boot empty chrome renders the empty-selection title and single-model hint synchronously',
+    );
+    assert.equal(
+      (container.textContent ?? '').includes('ArchShell_Unique42.ifc'),
+      false,
+      'model name is absent before a model is loaded',
+    );
 
+    const archModel = {
+      ...fixtureModel('ArchShell_Unique42.ifc'),
+      loadedAt: Date.now(),
+      fileSize: 1024,
+      schemaVersion: 'IFC4' as const,
+    };
+    const structModel = {
+      ...fixtureModel('StructFrame_Unique99.ifc'),
+      loadedAt: Date.now(),
+      fileSize: 2048,
+      schemaVersion: 'IFC4' as const,
+    };
     act(() => useViewerStore.setState({
-      ...fixtureModels(fixtureModel('m')),
-      selectedModelId: 'm',
+      ...fixtureModels(archModel),
+      selectedModelId: 'ArchShell_Unique42.ifc',
     }));
     await waitFor(
-      () => (container.textContent ?? '').includes('m'),
-      'full PropertiesPanel activates once a model is selected',
+      () => (container.textContent ?? '').includes('ArchShell_Unique42.ifc')
+        && !(container.textContent ?? '').includes(emptyTitle),
+      'full PropertiesPanel activates once a model is selected and replaces empty chrome',
+    );
+
+    // Multi-model session with no selection switches to the multi-model empty hint.
+    act(() => useViewerStore.setState({
+      ...fixtureModels(archModel, structModel),
+      selectedModelId: null,
+    }));
+    await waitFor(
+      () => (container.textContent ?? '').includes(multiHint),
+      'multi-model session with no selection renders the multi-model empty hint',
     );
   });
 });

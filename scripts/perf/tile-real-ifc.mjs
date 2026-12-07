@@ -10,7 +10,8 @@
  * Each tile `t` gets:
  *   - express IDs shifted by `t * stride` (outside string literals and inline
  *     comments; refs to `IfcProject` stay pointed at tile 0's `IfcProject`)
- *   - deterministic unique 22-char IFC Base64 GlobalIds for `IfcRoot` entities
+ *   - deterministic collision-free 22-char IFC Base64 GlobalIds for schema
+ *     `IfcRoot` subtypes (tracked in a bounded 128-bit typed-array table)
  *   - a dedicated tile root `IFCLOCALPLACEMENT` at `(dx, dy, 0)` attached as
  *     `PlacementRelTo` of every root `IFCLOCALPLACEMENT($, ...)` in tile `t >= 1`
  *     (shared `(0,0,0)` points remain untouched so offsets never multiply)
@@ -18,25 +19,20 @@
  *     across all tiles so multi-site and sibling objects are never orphaned
  *   - `FILE_DESCRIPTION` explicitly marked as synthetic tiled output
  *
- * Streams in constant memory and destroys every `ReadStream` cleanly on exit.
+ * Streams with bounded memory, writes atomically via a sibling temp file,
+ * and destroys every `ReadStream` cleanly on exit.
  */
 
-import { createReadStream, createWriteStream, existsSync, realpathSync, statSync } from 'node:fs';
+import { createWriteStream, existsSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
-import { createInterface } from 'node:readline';
 import { finished } from 'node:stream/promises';
 import { parseArgs } from 'node:util';
 import { isMainEntry } from '../lib/is-main-entry.mjs';
+import { getIfcRootTypes, GuidTable } from './tile-real-ifc-schema.mjs';
 import {
-  attachRootPlacementParent,
-  expandProjectAggregate,
-  forEachDataRecord,
-  injectSyntheticDescription,
-  parseEntityHeader,
-  parseRef,
-  parseRefList,
-  rewriteStepRecord,
-  splitStepArgs,
+  attachRootPlacementParent, expandProjectAggregate, extractFileSchemas, extractFirstArgGuid,
+  forEachDataRecord, injectSyntheticDescription, parseEntityHeader, parseRef, parseRefList,
+  readHeaderSection, rewriteStepRecord, splitStepArgs,
 } from './tile-real-ifc-step.mjs';
 
 const U32_MAX = 0xFFFFFFFF;
@@ -52,15 +48,15 @@ const CONVERSION_NAME_PER_METRE = { FOOT: 1 / 0.3048, FEET: 1 / 0.3048, INCH: 1 
 
 function parseMeasureNumeric(token) {
   const m = /(?:^|\()\s*([+-]?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][+-]?\d+)?)/.exec(token ?? '');
-  return m ? Number(m[1]) : null;
+  if (!m) return null;
+  const val = Number(m[1]);
+  return Number.isFinite(val) ? val : null;
 }
 
 function formatStepReal(value) {
   if (value === 0) return '0.0';
   const abs = Math.abs(value);
-  if (abs < 1e-4 || abs >= 1e15) {
-    return value.toExponential(6).toUpperCase();
-  }
+  if (abs < 1e-4 || abs >= 1e15) return value.toExponential(6).toUpperCase();
   const rounded = +value.toFixed(6);
   const s = String(Object.is(rounded, -0) ? 0 : rounded);
   return (s.includes('.') || s.includes('e') || s.includes('E')) ? s : `${s}.0`;
@@ -77,9 +73,17 @@ function sameFilePath(inputPath, outputPath) {
   const resOut = resolve(outputPath);
   if (resIn === resOut) return true;
   if (existsSync(resIn) && existsSync(resOut)) {
-    try { return realpathSync(resIn) === realpathSync(resOut); } catch {
-      // swallow-ok: fallback to resolved path comparison if realpath fails
-      return false;
+    try {
+      if (realpathSync(resIn) === realpathSync(resOut)) return true;
+    } catch {
+      // swallow-ok: continue to device/inode comparison when realpath fails
+    }
+    try {
+      const stIn = statSync(resIn, { bigint: true });
+      const stOut = statSync(resOut, { bigint: true });
+      if (stIn.ino !== 0n && stIn.dev === stOut.dev && stIn.ino === stOut.ino) return true;
+    } catch {
+      // swallow-ok: fallback to resolved path comparison when stat fails
     }
   }
   return false;
@@ -88,28 +92,31 @@ function sameFilePath(inputPath, outputPath) {
 function resolveProjectUnitsPerMetre({
   unitsInContextId, unitAssignments, siLengthUnits, unknownSiPrefixes, conversionLengthUnits, measureWithUnits,
 }) {
-  const resolveUnit = (uid) => {
+  const resolveUnit = (uid, visiting) => {
     if (siLengthUnits.has(uid)) return siLengthUnits.get(uid);
     if (unknownSiPrefixes.has(uid)) {
       throw new Error(`Unrecognised IfcSIPrefix ${unknownSiPrefixes.get(uid)} on length unit #${uid}; pass explicit --spacing`);
     }
     const conv = conversionLengthUnits.get(uid);
-    if (!conv) return null;
-    const mwu = conv.factorId !== null ? measureWithUnits.get(conv.factorId) : null;
-    if (mwu && mwu.value > 0) {
-      if (unknownSiPrefixes.has(mwu.baseUnitId)) {
-        throw new Error(`Unrecognised IfcSIPrefix ${unknownSiPrefixes.get(mwu.baseUnitId)} on base unit #${mwu.baseUnitId}; pass explicit --spacing`);
+    if (!conv || visiting.has(uid)) return null;
+    visiting.add(uid);
+    try {
+      const mwu = conv.factorId !== null ? measureWithUnits.get(conv.factorId) : null;
+      if (mwu && mwu.value > 0) {
+        const baseUnitsPerMetre = resolveUnit(mwu.baseUnitId, visiting);
+        if (baseUnitsPerMetre !== null && baseUnitsPerMetre > 0) {
+          const unitsPerMetre = baseUnitsPerMetre / mwu.value;
+          if (Number.isFinite(unitsPerMetre) && unitsPerMetre > 0) return unitsPerMetre;
+        }
       }
-      if (siLengthUnits.has(mwu.baseUnitId)) {
-        const metresPerUnit = mwu.value / siLengthUnits.get(mwu.baseUnitId);
-        if (metresPerUnit > 0) return 1 / metresPerUnit;
-      }
+      return CONVERSION_NAME_PER_METRE[conv.name] ?? null;
+    } finally {
+      visiting.delete(uid);
     }
-    return CONVERSION_NAME_PER_METRE[conv.name] ?? null;
   };
   if (unitsInContextId !== null && unitAssignments.has(unitsInContextId)) {
     for (const uid of unitAssignments.get(unitsInContextId)) {
-      const resolved = resolveUnit(uid);
+      const resolved = resolveUnit(uid, new Set());
       if (resolved !== null) return resolved;
     }
   }
@@ -122,77 +129,76 @@ function resolveProjectUnitsPerMetre({
   return 1;
 }
 
-/** First pass over source to collect max express ID, project, project aggregates, owner histories, and length units. */
-async function inspectSource(sourcePath, explicitSpacing) {
+/**
+ * First pass over source to collect max express ID, project, project aggregates,
+ * root placement count, reserved source `IfcRoot` GlobalIds, and (only when
+ * `--spacing` is omitted) project length units.
+ */
+async function inspectSource(sourcePath, explicitSpacing, rootEntityTypes, tiles) {
+  const needUnits = explicitSpacing === null;
   let maxId = 0, projectId = null, unitsInContextId = null, rootPlacementCount = 0;
   let sawAggregateBeforeProject = false;
   const projectAggIds = new Set();
-  const ownerHistoryIds = new Set();
-  const unitAssignments = new Map();
-  const siLengthUnits = new Map();
-  const unknownSiPrefixes = new Map();
-  const conversionLengthUnits = new Map();
-  const measureWithUnits = new Map();
+  const guidTable = tiles > 1 ? new GuidTable() : null;
+  const units = needUnits ? {
+    assignments: new Map(), si: new Map(), unknownSi: new Map(), conv: new Map(), mwu: new Map(),
+  } : null;
 
   await forEachDataRecord(sourcePath, (record) => {
     const hdr = parseEntityHeader(record);
     if (!hdr) return;
     if (hdr.id > maxId) maxId = hdr.id;
+    if (guidTable && rootEntityTypes.has(hdr.type)) {
+      const guid = extractFirstArgGuid(record, hdr.openIdx);
+      if (guid !== null) guidTable.add(guid);
+    }
     switch (hdr.type) {
       case 'IFCPROJECT':
         if (projectId === null) {
           projectId = hdr.id;
-          const args = splitStepArgs(hdr.argsStr);
-          unitsInContextId = parseRef(args[8]);
+          if (needUnits) unitsInContextId = parseRef(splitStepArgs(hdr.argsStr)[8]);
         }
-        break;
-      case 'IFCOWNERHISTORY':
-        ownerHistoryIds.add(hdr.id);
         break;
       case 'IFCRELAGGREGATES': {
-        if (projectId === null) {
-          sawAggregateBeforeProject = true;
-          break;
-        }
+        if (projectId === null) { sawAggregateBeforeProject = true; break; }
         const args = splitStepArgs(hdr.argsStr);
         if (parseRef(args[4]) === projectId && parseRefList(args[5]).length > 0) projectAggIds.add(hdr.id);
         break;
       }
-      case 'IFCLOCALPLACEMENT': {
-        const args = splitStepArgs(hdr.argsStr);
-        if (args[0] === '$') rootPlacementCount++;
+      case 'IFCLOCALPLACEMENT':
+        if (splitStepArgs(hdr.argsStr)[0] === '$') rootPlacementCount++;
         break;
-      }
-      case 'IFCUNITASSIGNMENT': {
-        const args = splitStepArgs(hdr.argsStr);
-        unitAssignments.set(hdr.id, parseRefList(args[0]));
+      case 'IFCUNITASSIGNMENT':
+        if (units) units.assignments.set(hdr.id, parseRefList(splitStepArgs(hdr.argsStr)[0]));
         break;
-      }
-      case 'IFCSIUNIT': {
-        const args = splitStepArgs(hdr.argsStr);
-        if (args[1]?.toUpperCase() === '.LENGTHUNIT.' && args[3]?.toUpperCase() === '.METRE.') {
-          const prefix = args[2]?.toUpperCase() ?? '$';
-          const perMetre = SI_PREFIX_PER_METRE[prefix];
-          if (perMetre !== undefined) siLengthUnits.set(hdr.id, perMetre);
-          else unknownSiPrefixes.set(hdr.id, prefix);
+      case 'IFCSIUNIT':
+        if (units) {
+          const args = splitStepArgs(hdr.argsStr);
+          if (args[1]?.toUpperCase() === '.LENGTHUNIT.' && args[3]?.toUpperCase() === '.METRE.') {
+            const prefix = args[2]?.toUpperCase() ?? '$';
+            const perMetre = SI_PREFIX_PER_METRE[prefix];
+            if (perMetre !== undefined) units.si.set(hdr.id, perMetre);
+            else units.unknownSi.set(hdr.id, prefix);
+          }
         }
         break;
-      }
-      case 'IFCCONVERSIONBASEDUNIT': {
-        const args = splitStepArgs(hdr.argsStr);
-        if (args[1]?.toUpperCase() === '.LENGTHUNIT.') {
-          const name = (args[2] ?? '').replace(/^'|'$/g, '').trim().toUpperCase();
-          conversionLengthUnits.set(hdr.id, { name, factorId: parseRef(args[3]) });
+      case 'IFCCONVERSIONBASEDUNIT':
+      case 'IFCCONVERSIONBASEDUNITWITHOFFSET':
+        if (units) {
+          const args = splitStepArgs(hdr.argsStr);
+          if (args[1]?.toUpperCase() === '.LENGTHUNIT.') {
+            const name = (args[2] ?? '').replace(/^'|'$/g, '').trim().toUpperCase();
+            units.conv.set(hdr.id, { name, factorId: parseRef(args[3]) });
+          }
         }
         break;
-      }
-      case 'IFCMEASUREWITHUNIT': {
-        const args = splitStepArgs(hdr.argsStr);
-        const value = parseMeasureNumeric(args[0]);
-        const baseUnitId = parseRef(args[1]);
-        if (value !== null && baseUnitId !== null) measureWithUnits.set(hdr.id, { value, baseUnitId });
+      case 'IFCMEASUREWITHUNIT':
+        if (units) {
+          const args = splitStepArgs(hdr.argsStr);
+          const value = parseMeasureNumeric(args[0]), baseUnitId = parseRef(args[1]);
+          if (value !== null && baseUnitId !== null) units.mwu.set(hdr.id, { value, baseUnitId });
+        }
         break;
-      }
       default:
         break;
     }
@@ -207,13 +213,18 @@ async function inspectSource(sourcePath, explicitSpacing) {
       if (parseRef(args[4]) === projectId && parseRefList(args[5]).length > 0) projectAggIds.add(hdr.id);
     });
   }
-  const lengthUnitsPerMetre = explicitSpacing !== null
-    ? 1
-    : resolveProjectUnitsPerMetre({
-      unitsInContextId, unitAssignments, siLengthUnits, unknownSiPrefixes, conversionLengthUnits, measureWithUnits,
-    });
+  const lengthUnitsPerMetre = units
+    ? resolveProjectUnitsPerMetre({
+      unitsInContextId,
+      unitAssignments: units.assignments,
+      siLengthUnits: units.si,
+      unknownSiPrefixes: units.unknownSi,
+      conversionLengthUnits: units.conv,
+      measureWithUnits: units.mwu,
+    })
+    : 1;
   const stride = Math.ceil((maxId + 1000) / 1_000_000) * 1_000_000;
-  return { maxId, stride, projectId, projectAggIds, ownerHistoryIds, rootPlacementCount, lengthUnitsPerMetre };
+  return { maxId, stride, projectId, projectAggIds, guidTable, rootPlacementCount, lengthUnitsPerMetre };
 }
 
 function createSafeWriter(stream) {
@@ -262,7 +273,9 @@ export async function tileRealIfc({ input, output, tiles, spacing = null, gridCo
     throw new Error(`Refusing to overwrite input file in place: ${resolve(input)}`);
   }
 
-  const info = await inspectSource(input, spacing);
+  const headerRaw = await readHeaderSection(input);
+  const rootEntityTypes = getIfcRootTypes(extractFileSchemas(headerRaw));
+  const info = await inspectSource(input, spacing, rootEntityTypes, tiles);
   if (info.projectId === null || info.projectAggIds.size === 0) {
     throw new Error(`Could not locate IFCPROJECT and project IFCRELAGGREGATES in ${input}`);
   }
@@ -276,27 +289,14 @@ export async function tileRealIfc({ input, output, tiles, spacing = null, gridCo
   const rawDefaultSpacing = 200 * info.lengthUnitsPerMetre;
   const tileSpacing = spacing ?? (rawDefaultSpacing >= 1e-3 ? +rawDefaultSpacing.toFixed(4) : rawDefaultSpacing);
 
-  const out = createWriteStream(output, { encoding: 'latin1', highWaterMark: 4 * 1024 * 1024 });
+  const tmpOutput = `${output}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`;
+  const out = createWriteStream(tmpOutput, { encoding: 'latin1', highWaterMark: 4 * 1024 * 1024 });
   const writer = createSafeWriter(out);
   const sourceName = basename(input);
   let totalLines = 0;
 
   try {
-    let inData = false;
-    const headerLines = [];
-    const headerRs = createReadStream(input, { encoding: 'latin1', highWaterMark: 256 * 1024 });
-    const headerRl = createInterface({ input: headerRs, crlfDelay: Infinity });
-    try {
-      for await (const rawLine of headerRl) {
-        headerLines.push(rawLine);
-        if (rawLine.trim().toUpperCase() === 'DATA;') { inData = true; break; }
-      }
-    } finally {
-      headerRl.close();
-      headerRs.destroy();
-    }
-    if (!inData) throw new Error(`DATA; section not found in ${input}`);
-    const rewrittenHeader = injectSyntheticDescription(`${headerLines.join('\n')}\n`, tiles, sourceName, tileSpacing);
+    const rewrittenHeader = injectSyntheticDescription(headerRaw, tiles, sourceName, tileSpacing);
     await writer.write(rewrittenHeader);
 
     for (let tile = 0; tile < tiles; tile++) {
@@ -321,7 +321,7 @@ export async function tileRealIfc({ input, output, tiles, spacing = null, gridCo
         if (tile === 0 && info.projectAggIds.has(origId)) {
           rewritten = expandProjectAggregate(record, tiles, info.stride);
         } else {
-          rewritten = rewriteStepRecord(record, offset, tile, info.projectId, info.ownerHistoryIds);
+          rewritten = rewriteStepRecord(record, offset, tile, info.projectId, rootEntityTypes, info.guidTable);
           if (tile > 0 && hdr?.type === 'IFCLOCALPLACEMENT') {
             const attached = attachRootPlacementParent(rewritten, tileParentId);
             rewritten = attached.rewritten;
@@ -336,20 +336,26 @@ export async function tileRealIfc({ input, output, tiles, spacing = null, gridCo
           await writer.write(chunk);
         }
       });
-      if (tile > 0 && attachedRoots === 0) {
-        throw new Error(`Tile ${tile} attached zero root IFCLOCALPLACEMENT($, ...) records`);
+      if (tile > 0 && attachedRoots !== info.rootPlacementCount) {
+        throw new Error(
+          `Tile ${tile} attached ${attachedRoots}/${info.rootPlacementCount} root IFCLOCALPLACEMENT($, ...) records`,
+        );
       }
       if (buf.length > 0) await writer.write(buf);
     }
     await writer.write('ENDSEC;\nEND-ISO-10303-21;\n');
     await writer.finish();
+    renameSync(tmpOutput, output);
   } catch (err) {
     out.destroy();
+    try { rmSync(tmpOutput, { force: true }); } catch {
+      // swallow-ok: temp file may already be absent if open failed
+    }
     throw err;
   }
 
   const bytes = statSync(output).size;
-  const { ownerHistoryIds: _ownerHistoryIds, ...publicInfo } = info;
+  const { guidTable: _guidTable, ...publicInfo } = info;
   return {
     output, tiles, spacing: tileSpacing, bytes, totalLines, stride: info.stride,
     info: { ...publicInfo, projectAggIds: [...info.projectAggIds] },

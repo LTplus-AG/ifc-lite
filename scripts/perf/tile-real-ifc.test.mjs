@@ -5,15 +5,19 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync, linkSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const CLI_PATH = fileURLToPath(new URL('./tile-real-ifc.mjs', import.meta.url));
+const IFC_GUID_RE = /^[0-3][0-9A-Za-z_$]{21}$/;
 
 const SHARED_ORIGIN_IFC = `ISO-10303-21;
 HEADER;
+/* Example comment mentioning FILE_DESCRIPTION(('fake'),'2;1'); before real header record */
 FILE_DESCRIPTION (
   ('ViewDefinition [CoordinationView]'),
   '2;1');
@@ -33,18 +37,19 @@ DATA;
 #2=IFCCARTESIANPOINT((0.,0.,0.));#3=IFCAXIS2PLACEMENT3D(#2,$,$);
 /* comment before root placement */
   #5000 = IFCLOCALPLACEMENT ($, #3); /* (root site) */
-#5001=IFCLOCALPLACEMENT($,#3);
+#5001=IFCLOCALPLACEMENT(/* site note */$,#3);
 #5=IFCSITE('1agYHi$sn9YRZHYv5blz1H',$,'Site, #42',$,$,#5000,$,$,.ELEMENT.,$,$,$,$,$);
 #8=IFCLOCALPLACEMENT(#5000,#3);
 #9=IFCBUILDING('1000000000000000000001',$,'20260101_Wall_Type_001',$,$,#8,$,$,.ELEMENT.,$,$,$);
 #10=IFCRELDECLARES('2000000000000000000002',$,'Decl',$,
   #1,(#9),'20260101_Wall_Type_001');
-#11=IFCWALL('30ZWCgJUDEBg2JHAwBEUZv',$,'Wall ''#99'' #12',/* don't break */$,$,#8,$,$,$);
+#11=IFCWALL('30ZWCgJUDEBg2JHAwBEUZv',$,'Wall ''#99'' /* keep #1 */ #12',/* don't break */$,$,#8,$,$,$);
 #12=IFCWALL('0123456789abcdefghijkl''tail #1',$,'EscGuidGuard',$,$,#8,$,$,$);
 #13=IFCMATERIAL('20260101_Wall_Type_001');
 #14=IFCGRIDAXIS('20260101_Wall_Type_001',#2,.T.);
 #15=IFCCOLOURRGB($,1.,1.,1.);
 #17=IFCLIGHTSOURCEAMBIENT('0123456789abcdefghijkl',#15,$,$);
+#19=IFCREFERENCE('0123456789abcdefghijkl',$,$,$,$);
 #18=IFCRELAGGREGATES('3QuYkH5Hn1oOlgk0OYiOpA',$,$,$,#5,(#9));
 #98=IFCSITE('2agYHi$sn9YRZHYv5blz1H',$,'Site2',$,$,#5001,$,$,.ELEMENT.,$,$,$,$,$);
 /* comment before highest ID */
@@ -77,20 +82,39 @@ ENDSEC;
 END-ISO-10303-21;
 `;
 
-/** Parse complete STEP records from emitted output and check zero duplicate IDs, zero dangling #refs, and exact ENDSEC count. */
+/**
+ * Parse complete STEP records from emitted output and assert:
+ * - zero duplicate express IDs and zero dangling #refs
+ * - exact DATA `ENDSEC;` count (1) followed by `END-ISO-10303-21;` with no trailing non-whitespace
+ */
 function parseAndValidateStepGraph(stepOutput) {
   const byId = new Map();
   const byType = new Map();
   let inData = false;
   let endsecCount = 0;
+  let sawTrailer = false;
+  let trailingNonWhitespace = false;
   let cur = '';
   const records = [];
   for (const line of stepOutput.split('\n')) {
-    if (line.trim() === 'DATA;') { inData = true; continue; }
-    if (!inData) continue;
-    if (line.trim() === 'ENDSEC;') { endsecCount++; continue; }
-    if (line.trim() === 'END-ISO-10303-21;') break;
-    if (!line.trim()) continue;
+    const trimmed = line.trim();
+    if (sawTrailer) {
+      if (trimmed.length > 0) trailingNonWhitespace = true;
+      continue;
+    }
+    if (!inData) {
+      // @source-text-assertion-ok parsing generated IFC output in tmpdir, not a source file
+      if (trimmed === 'DATA;' || trimmed.endsWith('DATA;')) inData = true;
+      continue;
+    }
+    if (trimmed === 'ENDSEC;') { endsecCount++; continue; }
+    if (trimmed === 'END-ISO-10303-21;') {
+      assert.equal(endsecCount, 1, 'END-ISO-10303-21; must appear after DATA ENDSEC;');
+      sawTrailer = true;
+      continue;
+    }
+    if (!trimmed) continue;
+    assert.equal(endsecCount, 0, `unexpected content between DATA ENDSEC; and trailer: ${trimmed}`);
     cur = cur ? `${cur}\n${line}` : line;
     // @source-text-assertion-ok the read file is the CLI's generated IFC output in tmpdir, not a source file
     if (cur.trimEnd().endsWith(';') || /;\s*\/\*[\s\S]*\*\/\s*$/.test(cur)) {
@@ -99,11 +123,13 @@ function parseAndValidateStepGraph(stepOutput) {
     }
   }
   assert.equal(endsecCount, 1, 'exactly one DATA ENDSEC; must appear in tiled output');
+  assert.equal(sawTrailer, true, 'generated IFC must end with END-ISO-10303-21; trailer');
+  assert.equal(trailingNonWhitespace, false, 'no non-whitespace content may follow END-ISO-10303-21;');
   assert.equal(cur, '', 'no unclosed multi-line STEP fragment should remain');
 
   const refEdges = [];
   for (const recStr of records) {
-    const m = /^\s*#(\d+)\s*=\s*([A-Z0-9_]+)\s*\(([\s\S]*)\);/.exec(recStr);
+    const m = /^\s*#(\d+)\s*=\s*([A-Z0-9_]+)\s*\(([\s\S]*)\)\s*;/.exec(recStr);
     assert.ok(m, `every DATA record must be a valid entity definition: ${recStr}`);
     const id = Number(m[1]);
     assert.equal(byId.has(id), false, `duplicate express ID #${id}`);
@@ -122,8 +148,17 @@ function parseAndValidateStepGraph(stepOutput) {
   return { byId, byType };
 }
 
+function extractRequiredGuid(byId, id) {
+  assert.equal(byId.has(id), true, `expected entity #${id} to exist in tiled output`);
+  // @source-text-assertion-ok parsing generated IFC output record in tmpdir
+  const m = /^\s*'([^']+)'/.exec(byId.get(id).args);
+  // @source-text-assertion-ok validating generated IFC GlobalId format from tmpdir output
+  assert.ok(m && IFC_GUID_RE.test(m[1]), `entity #${id} must have a valid 22-char IFC GlobalId, got ${byId.get(id).args}`);
+  return m[1];
+}
+
 describe('tile-real-ifc CLI', () => {
-  it('handles standalone comments, multi-statement lines, multi-aggregate rows, root placements, escaped first-arg quotes, and full graph integrity', () => {
+  it('handles comments, commented root placements, schema IfcRoot check, multi-statement lines, and full graph integrity', () => {
     const dir = mkdtempSync(join(tmpdir(), 'tile-real-ifc-test-'));
     try {
       const input = join(dir, "mini'$'s.ifc");
@@ -141,7 +176,10 @@ describe('tile-real-ifc CLI', () => {
 
       assert.equal(res.tiles, 3);
       assert.equal(res.info.maxId, 5002, 'comment before #5002 must not undercount maxId');
-      // Spaced multi-line FILE_DESCRIPTION receives synthetic marker without regex `$'` corruption.
+      assert.equal(res.info.rootPlacementCount, 2, 'both plain and inline-commented root placements must be counted');
+      // Header comment with fake FILE_DESCRIPTION stays intact while real FILE_DESCRIPTION gets the marker.
+      // @source-text-assertion-ok the read file is the CLI's generated IFC output in tmpdir, not a source file
+      assert.equal(emitted.includes("/* Example comment mentioning FILE_DESCRIPTION(('fake'),'2;1'); before real header record */"), true);
       // @source-text-assertion-ok the read file is the CLI's generated IFC output in tmpdir, not a source file
       assert.equal(emitted.includes("'SYNTHETIC_TILED_MODEL [tiles=3, source=mini''$''s.ifc, spacing=100000]','ViewDefinition"), true);
       assert.equal(byType.get('IFCPROJECT')?.length, 1);
@@ -156,37 +194,38 @@ describe('tile-real-ifc CLI', () => {
       // @source-text-assertion-ok the read file is the CLI's generated IFC output in tmpdir, not a source file
       assert.equal(byId.get(16)?.args.endsWith(`#1,(#98,#${98 + s},#${98 + 2 * s})`), true);
 
-      // Shared (0,0,0) point stays untouched; BOTH root placements (#5000 after comment + #5001) attach to tile root.
+      // Shared (0,0,0) point stays untouched; BOTH root placements (#5000 AND inline-commented #5001) attach to tile root.
       assert.equal(byId.get(2 + s)?.args, '(0.,0.,0.)');
       assert.equal(byId.get(3 + s)?.args, `#${2 + s},$,$`, 'second statement on same line (#3) shifts cleanly');
       assert.equal(byId.get(s + maxId + 1)?.args, '(100000.0,0.0,0.)');
       assert.equal(byId.get(2 * s + maxId + 1)?.args, '(0.0,100000.0,0.)');
-      assert.equal(byId.get(5000 + s)?.args, `#${s + maxId + 3}, #${3 + s}`);
-      assert.equal(byId.get(5001 + s)?.args, `#${s + maxId + 3},#${3 + s}`);
+      assert.equal(byId.get(5000 + s)?.args.trim(), `#${s + maxId + 3}, #${3 + s}`);
+      assert.equal(byId.get(5001 + s)?.args.trim(), `#${s + maxId + 3},#${3 + s}`);
       assert.equal(byId.get(8 + s)?.args, `#${5000 + s},#${3 + s}`);
 
       // Continuation line #1 ref preserved AND continuation-line 22-char string not rehashed.
       // @source-text-assertion-ok the read file is the CLI's generated IFC output in tmpdir, not a source file
       assert.equal(byId.get(10 + s)?.args.includes(`#1,(#${9 + s}),'20260101_Wall_Type_001'`), true);
 
-      // First-arg escaped '' right after 22 chars on an IfcRoot (IFCWALL, mayHaveGuid === true) stays verbatim AND #8 shifts.
+      // First-arg escaped '' right after 22 chars on an IfcRoot stays verbatim AND #8 shifts.
       assert.equal(byId.get(12 + s)?.args, `'0123456789abcdefghijkl''tail #1',$,'EscGuidGuard',$,$,#${8 + s},$,$,$`);
 
-      // Non-IfcRoot first-arg 22-char strings (IFCMATERIAL, IFCGRIDAXIS, IFCLIGHTSOURCEAMBIENT) are NOT hashed into GUIDs.
+      // Non-IfcRoot first-arg 22-char strings (incl. IFCREFERENCE with 5 args & '$' in arg 1) are NEVER hashed.
       assert.equal(byId.get(13 + s)?.args, "'20260101_Wall_Type_001'");
       assert.equal(byId.get(14 + s)?.args, `'20260101_Wall_Type_001',#${2 + s},.T.`);
       assert.equal(byId.get(17 + s)?.args, `'0123456789abcdefghijkl',#${15 + s},$,$`);
-      // Non-project IFCRELAGGREGATES (#18) stays tile-local and is NOT merged into tile 0.
+      assert.equal(byId.get(19 + s)?.args, "'0123456789abcdefghijkl',$,$,$,$");
       assert.equal(byId.has(18 + s), true);
 
-      // Inline comment with apostrophe does not corrupt subsequent #ref shifting.
+      // Comment-like text inside string literal stays verbatim AND inline comment does not break #ref shifting.
+      // @source-text-assertion-ok the read file is the CLI's generated IFC output in tmpdir, not a source file
+      assert.equal(byId.get(11 + s)?.args.includes("'Wall ''#99'' /* keep #1 */ #12'"), true);
       // @source-text-assertion-ok the read file is the CLI's generated IFC output in tmpdir, not a source file
       assert.equal(byId.get(11 + s)?.args.includes(`,#${8 + s},`), true);
 
-      // Distinct valid GlobalIds for #11 across all 3 tiles AND #5002 (preceded by comment) across all 3 tiles.
-      // @source-text-assertion-ok the read file is the CLI's generated IFC output in tmpdir, not a source file
-      const g5002 = [5002, 5002 + s, 5002 + 2 * s].map((id) => /^'([^']+)'/.exec(byId.get(id)?.args ?? '')?.[1] ?? '');
-      assert.equal(new Set(g5002).size, 3, 'entity preceded by standalone comment must still get unique GlobalIds');
+      // Every expected #5002 copy must exist with a valid 22-char IFC GlobalId, and all 3 must be distinct.
+      const g5002 = [5002, 5002 + s, 5002 + 2 * s].map((id) => extractRequiredGuid(byId, id));
+      assert.equal(new Set(g5002).size, 3, 'entity preceded by standalone comment must get 3 unique valid GlobalIds');
 
       // Second run produces byte-identical output.
       const output2 = join(dir, 'mini-3x-b.ifc');
@@ -195,6 +234,95 @@ describe('tile-real-ifc CLI', () => {
       ], { encoding: 'utf8' });
       assert.equal(run2.status, 0);
       assert.equal(readFileSync(output2, 'latin1'), emitted);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('resolves chained conversion units, non-ASCII basenames, single-line DATA;, GUID collisions, hard links, and atomic writes', () => {
+    assert.ok(existsSync(CLI_PATH), 'tile-real-ifc CLI script must exist');
+    const dir = mkdtempSync(join(tmpdir(), 'tile-real-ifc-edge-'));
+    try {
+      // 1. Chained conversion units: YARD -> 3 * CUSTOM_FOOT -> 0.3048 * METRE => 200 m / 0.9144 m = 218.7227 yd.
+      const yardIn = join(dir, 'yard.ifc');
+      const yardOut = join(dir, 'yard-2x.ifc');
+      const yardIfc = SCIENTIFIC_UNIT_IFC
+        .replace(
+          "#3=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(1.E-3),#2);\n#4=IFCCONVERSIONBASEDUNIT(#5,.LENGTHUNIT.,'CUSTOM_MM',#3);",
+          "#3=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048),#2);\n"
+            + "#4=IFCCONVERSIONBASEDUNIT(#5,.LENGTHUNIT.,'CUSTOM_FOOT',#3);\n"
+            + "#6=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(3.0),#4);\n"
+            + "#7=IFCCONVERSIONBASEDUNIT(#5,.LENGTHUNIT.,'YARD',#6);",
+        )
+        .replace('#10=IFCUNITASSIGNMENT((#4));', '#10=IFCUNITASSIGNMENT((#7));');
+      writeFileSync(yardIn, yardIfc, 'latin1');
+      const yardRun = spawnSync(process.execPath, [CLI_PATH, '--input', yardIn, '--output', yardOut, '--tiles', '2'], { encoding: 'utf8' });
+      assert.equal(yardRun.status, 0, yardRun.stderr);
+      assert.equal(JSON.parse(yardRun.stdout).spacing, 218.7227, 'chained YARD->CUSTOM_FOOT->METRE conversion must resolve to 218.7227 yd');
+
+      // 2. Non-ASCII basename (U+0127 'ħ', whose low byte is 0x27 apostrophe) + single-line `ENDSEC; DATA; #1=...;`
+      //    + pre-existing source GlobalId colliding with tile 1's default remapped GlobalId for `gA`.
+      const gA = '1000000000000000000001';
+      const probeIn = join(dir, 'probe-guid.ifc');
+      const probeOut = join(dir, 'probe-guid-2x.ifc');
+      writeFileSync(probeIn, SCIENTIFIC_UNIT_IFC.replace('1agYHi$sn9YRZHYv5blz1H', gA), 'latin1');
+      const probeRun = spawnSync(process.execPath, [CLI_PATH, '--input', probeIn, '--output', probeOut, '--tiles', '2'], { encoding: 'utf8' });
+      assert.equal(probeRun.status, 0, probeRun.stderr);
+      const probeRes = JSON.parse(probeRun.stdout);
+      const probeGraph = parseAndValidateStepGraph(readFileSync(probeOut, 'latin1'));
+      const gB = extractRequiredGuid(probeGraph.byId, 14 + probeRes.stride);
+      assert.notEqual(gA, gB);
+      const unicodeIn = join(dir, '\u0127.ifc');
+      const unicodeOut = join(dir, 'unicode-2x.ifc');
+      const singleLineDataIfc = [
+        'ISO-10303-21;',
+        'HEADER;',
+        "FILE_DESCRIPTION(('View'),'2;1');",
+        "FILE_NAME('u.ifc','2026-01-01T00:00:00',(''),(''),'','','');",
+        "FILE_SCHEMA(('IFC4'));",
+        `ENDSEC; DATA; #1=IFCPROJECT('033Ij_6zrF1A$9VrCZJBVg',$,'Proj',$,$,$,$,$,#10);`,
+        '#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+        '#10=IFCUNITASSIGNMENT((#2));',
+        '#11=IFCCARTESIANPOINT((0.,0.,0.));',
+        '#12=IFCAXIS2PLACEMENT3D(#11,$,$);',
+        '#13=IFCLOCALPLACEMENT($,#12);',
+        `#14=IFCSITE('${gA}',$,'SiteA',$,$,#13,$,$,.ELEMENT.,$,$,$,$,$);`,
+        `#16=IFCSITE('${gB}',$,'SiteB',$,$,#13,$,$,.ELEMENT.,$,$,$,$,$);`,
+        "#15=IFCRELAGGREGATES('2QuYkH5Hn1oOlgk0OYiOp8',$,$,$,#1,(#14,#16));",
+        'ENDSEC;',
+        'END-ISO-10303-21;',
+        '',
+      ].join('\n');
+      writeFileSync(unicodeIn, singleLineDataIfc, 'latin1');
+      const uniRun = spawnSync(process.execPath, [CLI_PATH, '--input', unicodeIn, '--output', unicodeOut, '--tiles', '2'], { encoding: 'utf8' });
+      assert.equal(uniRun.status, 0, uniRun.stderr);
+      const uniRes = JSON.parse(uniRun.stdout);
+      const uniText = readFileSync(unicodeOut, 'latin1');
+      const uniGraph = parseAndValidateStepGraph(uniText);
+      // @source-text-assertion-ok checking STEP escape encoding in generated tmpdir IFC header
+      assert.equal(uniText.includes('source=\\X2\\0127\\X0\\.ifc'), true, 'non-ASCII basename must use STEP \\X2\\ escape');
+      const siteGuids = [14, 16, 14 + uniRes.stride, 16 + uniRes.stride].map((id) => extractRequiredGuid(uniGraph.byId, id));
+      assert.equal(new Set(siteGuids).size, 4, 'remapped GlobalId must never collide with an existing source GlobalId');
+
+      // 3. Hard-linked --output path must be rejected without modifying the shared source file.
+      const hardLinkOut = join(dir, 'hardlink-out.ifc');
+      linkSync(yardIn, hardLinkOut);
+      const hlRun = spawnSync(process.execPath, [CLI_PATH, '--input', yardIn, '--output', hardLinkOut, '--tiles', '2'], { encoding: 'utf8' });
+      assert.notEqual(hlRun.status, 0, 'hard-linked output path must be rejected');
+      assert.equal(readFileSync(yardIn, 'latin1'), yardIfc, 'hard-linked source must remain untouched');
+
+      // 4. Atomic write: an error during tiling must NOT truncate an existing --output fixture or leave .tmp files.
+      const existingOut = join(dir, 'existing.ifc');
+      const sentinel = 'ISO-10303-21;\n/* existing valid fixture */\n';
+      writeFileSync(existingOut, sentinel, 'latin1');
+      const lastEndsec = SCIENTIFIC_UNIT_IFC.lastIndexOf('ENDSEC;');
+      const truncIn = join(dir, 'truncated-atomic.ifc');
+      writeFileSync(truncIn, `${SCIENTIFIC_UNIT_IFC.slice(0, lastEndsec)}#99=IFCWALL('abc`, 'latin1');
+      const failRun = spawnSync(process.execPath, [CLI_PATH, '--input', truncIn, '--output', existingOut, '--tiles', '2'], { encoding: 'utf8' });
+      assert.equal(failRun.status, 1, 'truncated DATA record at EOF must exit 1');
+      assert.match(failRun.stderr, /Truncated STEP record at EOF/);
+      assert.equal(readFileSync(existingOut, 'latin1'), sentinel, 'existing output fixture must be preserved on error');
+      assert.equal(readdirSync(dir).some((name) => name.includes('.tmp.')), false, 'temp sibling must be removed on error');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -209,7 +337,7 @@ describe('tile-real-ifc CLI', () => {
       assert.ok(existsSync(CLI_PATH), 'tile-real-ifc CLI script must exist');
 
       const run = spawnSync(process.execPath, [CLI_PATH, '--input', input, '--output', output, '--tiles', '2'], { encoding: 'utf8' });
-      assert.equal(run.status, 0, `scientific-unit IFC tiling exited with status ${run.status}`);
+      assert.equal(run.status, 0, `scientific-unit IFC tiling exited with status ${run.status}: ${run.stderr}`);
       const res = JSON.parse(run.stdout);
       assert.equal(res.spacing, 200000, 'IFCLENGTHMEASURE(1.E-3) * METRE = 0.001 m -> 200,000 units for 200 m');
       const emitted = readFileSync(output, 'latin1');
@@ -231,8 +359,7 @@ describe('tile-real-ifc CLI', () => {
       const tinyGraph = parseAndValidateStepGraph(readFileSync(tinyOut, 'latin1'));
       assert.equal(tinyGraph.byId.get(tinyRes.stride + tinyRes.info.maxId + 1)?.args, '(1.000000E-7,0.0,0.)');
 
-      // .MICRO. SI prefix scales default spacing to 200,000,000 units instead of falling back to metres,
-      // while an unrecognised SI prefix fails fast unless explicit --spacing is supplied.
+      // .MICRO. SI prefix scales default spacing to 200,000,000 units; unrecognised SI prefix fails fast without --spacing.
       const microIn = join(dir, 'micro.ifc');
       const microOut = join(dir, 'micro-2x.ifc');
       writeFileSync(microIn, SCIENTIFIC_UNIT_IFC.replace('#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);', '#2=IFCSIUNIT(*,.LENGTHUNIT.,.MICRO.,.METRE.);').replace('#10=IFCUNITASSIGNMENT((#4));', '#10=IFCUNITASSIGNMENT((#2));'), 'latin1');
@@ -244,6 +371,8 @@ describe('tile-real-ifc CLI', () => {
       writeFileSync(unknownPrefixIn, SCIENTIFIC_UNIT_IFC.replace('#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);', '#2=IFCSIUNIT(*,.LENGTHUNIT.,.BOGUS.,.METRE.);').replace('#10=IFCUNITASSIGNMENT((#4));', '#10=IFCUNITASSIGNMENT((#2));'), 'latin1');
       const badPrefixRun = spawnSync(process.execPath, [CLI_PATH, '--input', unknownPrefixIn, '--output', join(dir, 'bad-prefix-2x.ifc'), '--tiles', '2'], { encoding: 'utf8' });
       assert.notEqual(badPrefixRun.status, 0, 'unknown IfcSIPrefix must fail fast when no explicit --spacing is given');
+      const explicitSpacingRun = spawnSync(process.execPath, [CLI_PATH, '--input', unknownPrefixIn, '--output', join(dir, 'explicit-prefix-2x.ifc'), '--tiles', '2', '--spacing', '100'], { encoding: 'utf8' });
+      assert.equal(explicitSpacingRun.status, 0, 'explicit --spacing must skip unit collection and succeed');
 
       // Refuses --input === --output without truncating input.
       const same = spawnSync(process.execPath, [CLI_PATH, '--input', input, '--output', input, '--tiles', '2'], { encoding: 'utf8' });
@@ -253,12 +382,6 @@ describe('tile-real-ifc CLI', () => {
       // Non-existent output directory must fail non-zero.
       const badOut = spawnSync(process.execPath, [CLI_PATH, '--input', input, '--output', join(dir, 'no-such-dir', 'out.ifc'), '--tiles', '2'], { encoding: 'utf8' });
       assert.notEqual(badOut.status, 0);
-
-      // Truncated DATA record at EOF without ENDSEC; must fail non-zero rather than writing invalid IFC.
-      const truncIn = join(dir, 'truncated.ifc');
-      writeFileSync(truncIn, `${SCIENTIFIC_UNIT_IFC.replace(/ENDSEC;[\s\S]*$/, '')}#99=IFCWALL('abc`, 'latin1');
-      const truncRun = spawnSync(process.execPath, [CLI_PATH, '--input', truncIn, '--output', join(dir, 'trunc-2x.ifc'), '--tiles', '2'], { encoding: 'utf8' });
-      assert.notEqual(truncRun.status, 0, 'truncated DATA record at EOF must fail fast');
 
       for (const extra of [['--spacing', ''], ['--spacing', '0'], ['--cols', '0'], ['--tiles', '0']]) {
         const bad = spawnSync(process.execPath, [CLI_PATH, '--input', input, '--output', output, '--tiles', '2', ...extra], { encoding: 'utf8' });

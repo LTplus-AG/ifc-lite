@@ -831,11 +831,15 @@ describe('transient mergeable unknown', () => {
       world({
         prs: [p2],
         policy: sizeThree,
+        switches: { queueEnabled: true, grokKill: 'on' },
         base: { ref: 'main', sha: sha('m1'), tree: 't1' },
-        memory: res.memory,
+        memory: { ...res.memory, batches: [] },
       }),
     );
     expect(ofKind(nextTick.actions, 'buildBatch')).toEqual([]);
+    expect(nextTick.actions).toContainEqual(
+      expect.objectContaining({ kind: 'queueCheck', pr: 2, status: 'waiting', title: 'Ejected. Push a fix to requeue' }),
+    );
     expect(nextTick.memory.entries['2'].ejectedHead).toBe(p2.headSha);
 
     const retried = step(
@@ -844,7 +848,7 @@ describe('transient mergeable unknown', () => {
         policy: sizeThree,
         switches: { queueEnabled: true, grokKill: 'on' },
         base: { ref: 'main', sha: sha('m1'), tree: 't1' },
-        memory: { ...nextTick.memory, batches: [] },
+        memory: nextTick.memory,
         commands: [
           {
             commentId: 991,

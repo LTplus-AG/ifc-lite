@@ -65,7 +65,7 @@ fn crs_draft(rec: &Records, from: &str, crs: u32) -> Option<Draft> {
         };
         properties.push(((*name).to_string(), value));
     }
-    Some(Draft {
+    (!properties.is_empty()).then_some(Draft {
         name: "ePSet_ProjectedCRS",
         properties,
     })
@@ -137,7 +137,7 @@ fn conversion_draft(
         let (number, _) = bare_measure(token, kind)?;
         properties.push(((*name).to_string(), format!("{kind}({number})")));
     }
-    Some(Draft {
+    (!properties.is_empty()).then_some(Draft {
         name: if ty == "IFCMAPCONVERSION" {
             "ePSet_MapConversion"
         } else {
@@ -354,7 +354,6 @@ impl GeorefPsets {
             },
             None => return,
         };
-        drafts.retain(|draft| !draft.properties.is_empty());
         let Some(added) = write_drafts(&drafts, &owner, (host, &host_guid), allocate) else {
             return;
         };
@@ -373,7 +372,7 @@ impl GeorefPsets {
         if drafts.len() == 1 && drafts[0].name == "ePSet_ProjectedCRS" {
             msg.push_str(" The CRS remains in the file as ePSet_ProjectedCRS, but is not returned on readback when none of ePSet_MapConversion, ePSet_MapConversionScaled, or ePSet_RigidOperation exists (#12665).");
         }
-        self.warning = (!drafts.is_empty()).then_some(msg);
+        self.warning = Some(msg);
         self.added = added;
         self.omitted = targets;
     }

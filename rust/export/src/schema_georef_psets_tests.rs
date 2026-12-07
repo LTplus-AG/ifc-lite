@@ -271,6 +271,20 @@ fn named_imperial_project_units_and_positive_length_measure_factors_are_admitted
 }
 
 #[test]
+fn all_unset_crs_or_conversion_refuses_instead_of_silently_dropping_12564() {
+    let empty_crs_body = ifc4().replace(
+        "'EPSG:2056','Swiss LV95','CH1903+','LN02','Transverse Mercator','Zone 1',#7",
+        "$,$,$,$,$,$,$",
+    );
+    let empty_crs_alone = empty_crs_body.replace(MAP, "");
+    let empty_conversion = ifc4().replace(MAP, "#13=IFCMAPCONVERSION(#11,#12,$,$,$,$,$,$);");
+    for source in [empty_crs_alone, empty_crs_body, empty_conversion] {
+        let error = down(&model("IFC4", &source)).unwrap_err();
+        assert!(error.contains("IFCPROJECTEDCRS"), "{error}");
+    }
+}
+
+#[test]
 fn what_it_cannot_carry_whole_still_refuses_12564() {
     for source in [
         format!("{}\n#20=IFCPROJECTEDCRS('EPSG:21781',$,$,$,$,$,$);", ifc4()),

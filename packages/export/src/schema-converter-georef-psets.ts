@@ -175,6 +175,7 @@ export class GeorefPsets {
       if (text === null) return;
       crsSet.properties.push({ name, value: `${name === 'Description' ? 'IFCTEXT' : 'IFCLABEL'}(${literal(text)})` });
     }
+    if (crsSet.properties.length === 0) return;
     sets.push(crsSet);
 
     const [conversion] = conversions;
@@ -192,6 +193,7 @@ export class GeorefPsets {
         if (number === null) return;
         set.properties.push({ name, value: `${measure}(${number})` });
       }
+      if (set.properties.length === 0) return;
       sets.push(set);
     }
 
@@ -206,7 +208,7 @@ export class GeorefPsets {
     this.host = hosts[0];
     this.hostGuid = hostGuid;
     this.owner = slotUnset(ownerSlot) ? '$' : `#${slotRef(ownerSlot)}`;
-    this.sets = sets.filter((set) => set.properties.length > 0);
+    this.sets = sets;
     this.omitted = targets;
   }
 

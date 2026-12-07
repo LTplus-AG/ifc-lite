@@ -157,6 +157,25 @@ describe('IfcProjectedCRS + IfcMapConversion to IFC2X3 (#12564)', () => {
     await expect(Promise.resolve().then(async () => down(await parse(model('IFC4', withProjectUnit(zeroFactor)))))).rejects.toThrow(/Cannot convert #12=IFCPROJECTEDCRS/);
   });
 
+  it('refuses when IfcProjectedCRS or IfcMapConversion has all-unset attributes instead of silently dropping records', async () => {
+    const emptyCrsBody = IFC4.replace(
+      "'EPSG:2056','Swiss LV95','CH1903+','LN02','Transverse Mercator','Zone 1',#7",
+      '$,$,$,$,$,$,$',
+    );
+    const emptyCrsAlone = emptyCrsBody.replace(MAP, '');
+    await expect(Promise.resolve().then(async () => down(await parse(model('IFC4', emptyCrsAlone))))).rejects.toThrow(/Cannot convert #12=IFCPROJECTEDCRS/);
+    const lossReport = analyzeConversionLoss(await parse(model('IFC4', emptyCrsAlone)), 'IFC4', 'IFC2X3');
+    expect(lossReport.hasBlocking).toBe(true);
+    expect(lossReport.entries.find((e) => e.sourceType === 'IFCPROJECTEDCRS')?.kind).toBe('blocked');
+
+    // All-unset CRS paired with a populated conversion must also refuse rather than dropping #12 without ePSet_ProjectedCRS.
+    await expect(Promise.resolve().then(async () => down(await parse(model('IFC4', emptyCrsBody))))).rejects.toThrow(/Cannot convert #12=IFCPROJECTEDCRS/);
+
+    // Populated CRS paired with an all-unset conversion must also refuse rather than dropping #13 without ePSet_MapConversion.
+    const emptyConversion = IFC4.replace(MAP, '#13=IFCMAPCONVERSION(#11,#12,$,$,$,$,$,$);');
+    await expect(Promise.resolve().then(async () => down(await parse(model('IFC4', emptyConversion))))).rejects.toThrow(/Cannot convert #12=IFCPROJECTEDCRS/);
+  });
+
   it('still refuses what it cannot carry whole: a second CRS, a CRS something else names, an unreadable map unit', async () => {
     const refuses = async (ifc4: string) => {
       await expect(Promise.resolve().then(async () => down(await parse(model('IFC4', ifc4))))).rejects.toThrow(/Cannot convert #12=IFCPROJECTEDCRS/);

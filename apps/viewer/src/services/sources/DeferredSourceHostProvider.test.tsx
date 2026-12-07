@@ -16,6 +16,8 @@ import { coordinationSources } from '@/services/coordination-hosts';
 import { SourceFavouritesList } from '@/components/sources/SourceFavouritesList';
 import { saveFavourites } from '@/lib/sources/favourites';
 import { syncSourceCatalogCacheOwner } from '@/lib/sources/persistence';
+import { SourceHost } from './source-host';
+import { SourceHostProvider } from './SourceHostProvider';
 import { useViewerStore } from '@/store';
 import { PLUGIN_API_VERSION, type FileSourceProvider } from '@ifc-lite/plugin-api';
 
@@ -217,5 +219,18 @@ describe('DeferredSourceHostProvider', () => {
       () => !(container.textContent ?? '').includes('Previous Account Folder'),
       'SourceFavouritesList re-derives and hides unsettled interactive account rows after store-triggered hydration',
     );
+    cleanup();
+
+    // 5. Rejects loudly when no provider host is mounted (never silently succeeds with empty host),
+    // while eager <SourceHostProvider> and manually populated hosts resolve immediately.
+    await assert.rejects(() => ensureBuiltInSourceProviders(), /not mounted/);
+    const unmountedEmptyHost = new SourceHost();
+    await assert.rejects(() => ensureBuiltInSourceProviders(unmountedEmptyHost), /not mounted/);
+    const prepopulatedHost = new SourceHost();
+    assert.equal(prepopulatedHost.register(fakeProvider('direct-test-provider')), true);
+    await ensureBuiltInSourceProviders(prepopulatedHost);
+
+    render(<SourceHostProvider><ReactiveProbe /></SourceHostProvider>);
+    await ensureBuiltInSourceProviders();
   });
 });

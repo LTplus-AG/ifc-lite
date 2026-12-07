@@ -27,6 +27,7 @@ export type BuiltInProvidersModuleLoader = () => Promise<{
 }>;
 
 const defaultProvidersLoader: BuiltInProvidersModuleLoader = () => import('./registered-providers');
+const RESOLVED_BUILT_IN_LOADER = (): Promise<void> => Promise.resolve();
 
 function hasOAuthCallbackParams(): boolean {
   if (typeof window === 'undefined') return false;
@@ -70,9 +71,11 @@ export function useAttachSourceHost(
     mountedRef.current = true;
     const detach = attachCoordinationSources(host);
     if (!deferBuiltIns) {
+      registerBuiltInSourceProvidersLoader(host, RESOLVED_BUILT_IN_LOADER);
       return () => {
         mountedRef.current = false;
         detach();
+        registerBuiltInSourceProvidersLoader(host, null);
       };
     }
 

@@ -79,14 +79,21 @@ export function registerBuiltInSourceProvidersLoader(
   }
 }
 
+function isPrepopulatedHost(host?: SourceHost | null): boolean {
+  return Boolean(host && (host.list().length > 0 || host.getRegistrationFailures().length > 0));
+}
+
 /**
  * Ensure built-in cloud source providers have been loaded and registered.
  * When invoked during initial render or StrictMode remount before the provider's
  * `useLayoutEffect` commits, queues for one microtask so the live host binds first.
+ * Rejects if no provider host commits (or after unmount) so callers never mistake
+ * an unmounted host for an empty provider list.
  */
 export function ensureBuiltInSourceProviders(host?: SourceHost | null): Promise<void> {
   const direct = host ? hostLoaders.get(host) : activeBuiltInLoader;
   if (direct) return direct();
+  if (isPrepopulatedHost(host)) return Promise.resolve();
   return new Promise<void>((resolve, reject) => {
     pendingBeforeMount.push({ host, resolve, reject });
     if (!microtaskScheduled) {
@@ -97,8 +104,10 @@ export function ensureBuiltInSourceProviders(host?: SourceHost | null): Promise<
           const loader = waiter.host ? hostLoaders.get(waiter.host) : activeBuiltInLoader;
           if (loader) {
             loader().then(waiter.resolve, waiter.reject);
-          } else {
+          } else if (isPrepopulatedHost(waiter.host)) {
             waiter.resolve();
+          } else {
+            waiter.reject(new Error('Built-in source provider host is not mounted.'));
           }
         }
       });

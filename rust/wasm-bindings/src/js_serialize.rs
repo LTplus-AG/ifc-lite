@@ -156,17 +156,17 @@ fn budget_refusals_to_js(refusals: &[BudgetRefusal]) -> JsValue {
         set(
             &obj,
             "productId",
-            product_id.map_or(JsValue::UNDEFINED, |id| JsValue::from_f64(id as f64)),
+            product_id.map_or(JsValue::NULL, |id| JsValue::from_f64(id as f64)),
         );
         set(
             &obj,
             "productType",
-            product_type.as_deref().map_or(JsValue::UNDEFINED, JsValue::from_str),
+            product_type.as_deref().map_or(JsValue::NULL, JsValue::from_str),
         );
         set(
             &obj,
             "GlobalId",
-            global_id.as_deref().map_or(JsValue::UNDEFINED, JsValue::from_str),
+            global_id.as_deref().map_or(JsValue::NULL, JsValue::from_str),
         );
         arr.set(i as u32, obj.into());
     }

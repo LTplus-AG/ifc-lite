@@ -32,7 +32,7 @@ import { getCompleteEntityIndex, getMaxExpressId, type CompleteEntityIndex, type
 import { bakeMutatedModels, mergeWarningLabel, needsBake } from './merged-bake.js';
 import type { StepGeoreferencingOptions } from './step-coordinate-options.js';
 import { rescaleEntityLengths, computeNormalizeFactor } from './unit-normalize.js';
-import { inheritedUnitLookup } from './merged-inherited-units.js';
+import { inheritedUnitLookup, type InheritedUnits } from './merged-inherited-units.js';
 import { profileMeasureFactors, readProfileProjectUnits } from './merged-profile-units.js';
 import { planInfrastructureUnify, resolvePrimaryContextState, unitScalesEqual, type PrimaryContextState } from './merged-context.js';
 import { MintedRecords, georefNormalizeCaveat, normalizeGeorefRecord, planGeorefNormalize, type GeorefNormalizePlan } from './merged-georef-normalize.js';
@@ -157,7 +157,7 @@ interface ModelMode {
   lengthFactor: number;
   areaFactor: number;
   volumeFactor: number;
-  inheritedUnits?: ReturnType<typeof inheritedUnitLookup>;
+  inheritedUnits?: InheritedUnits;
   profileFactors?: ReadonlyMap<string, number>;
   /**
    * Unit space the model's emitted entities end up in — the primary scale when
@@ -1196,13 +1196,11 @@ export class MergedExporter {
     // Only numeric literals and the georeference (#10886) change here.
     const georef = normalizeGeorefRecord(finalText, localId, mode.georef);
     if (georef !== undefined) finalText = georef;
-    else if (mode.normalized && !mode.inheritedUnits?.selectionHasExplicitUnit(entityRef.type, entityText)) {
+    else if (mode.normalized && mode.inheritedUnits) {
       const type = entityRef.type.toUpperCase();
       const legacySchema = isTypedPropertyUpgrade(type, sourceSchema, targetSchema) ? 'IFC2X3' : undefined;
-      const sampleUnit = mode.inheritedUnits?.sampleUnit(type, localId);
-      const scaled = sampleUnit === 'explicit' ? finalText : rescaleEntityLengths(finalText, type, mode.lengthFactor, mode.areaFactor, mode.volumeFactor, mode.profileFactors, legacySchema, mode.inheritedUnits?.tableCellNormalizer(type, localId));
-      if (sampleUnit === 'mixed' && scaled !== finalText) throw new Error(`Cannot normalize shared time series sample #${localId} with both project and explicit units`);
-      finalText = scaled;
+      finalText = mode.inheritedUnits.rescale(type, localId, entityText, finalText, (text, cells) =>
+        rescaleEntityLengths(text, type, mode.lengthFactor, mode.areaFactor, mode.volumeFactor, mode.profileFactors, legacySchema, cells));
     }
     if (converting) {
       // No `withheldRefIds` (6th arg), so `resolveUnrepresentedEntity` never omits here (#4206): the federated

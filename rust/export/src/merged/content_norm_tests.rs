@@ -1,9 +1,18 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Unit tests for cross-unit and cross-schema content-key normalisation.
 
-use super::{factors_for_models, normalize_record, UnitFactors};
+use super::{factors_for_models, keyed_record, normalize_record, KeySource, UnitFactors};
+use super::scale::format_scaled_real;
 use super::super::super::units::{resolve_model_modes, UnitReconciliation};
 use super::super::super::MergedModel;
+
+/// Normalise `bytes` from an IFC4 model whose records are `model`, under `factors`.
+fn normalize(bytes: &[u8], factors: UnitFactors) -> String {
+    let src = KeySource { schema: "IFC4", target_schema: "IFC4", factors, record: &|_| None, time_scale: &|| None };
+    String::from_utf8(normalize_record(bytes, &src).expect("normalizes").into_owned()).unwrap()
+}
+
+const MM_TO_M: UnitFactors = UnitFactors { length: 0.001, area: 1e-6, volume: 1e-9, mass_per_length: 1000.0 };
 
 const METRE_HEADER: &[u8] = b"ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
 #1=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n\
@@ -58,54 +67,76 @@ fn assume_shared_keeps_identity_factors_while_normalize_computes_ratio() {
 
 #[test]
 fn normalize_record_scales_mm_door_quantity_and_property_into_metres() {
-    let mm_to_m = UnitFactors { length: 0.001, area: 1e-6, volume: 1e-9 };
-
-    let door = normalize_record(
-        b"#20=IFCDOOR('3333333333333333333333',$,'D1',$,$,$,$,$,2100.,900.,$,$,$);",
-        "IFC4",
-        "IFC4",
-        mm_to_m,
-    )
-    .expect("door normalizes");
-    assert_eq!(
-        std::str::from_utf8(&door).unwrap(),
-        "#20=IFCDOOR('3333333333333333333333',$,'D1',$,$,$,$,$,2.1,0.9,$,$,$);"
-    );
-
-    let qty = normalize_record(
-        b"#30=IFCQUANTITYLENGTH('Height',$,$,2100.,$);",
-        "IFC4",
-        "IFC4",
-        mm_to_m,
-    )
-    .expect("quantity normalizes");
-    assert_eq!(
-        std::str::from_utf8(&qty).unwrap(),
-        "#30=IFCQUANTITYLENGTH('Height',$,$,2.1,$);"
-    );
-
+    let door = normalize(b"#20=IFCDOOR('3333333333333333333333',$,'D1',$,$,$,$,$,2100.,900.,$,$,$);", MM_TO_M);
+    assert_eq!(door, "#20=IFCDOOR('3333333333333333333333',$,'D1',$,$,$,$,$,2.1,0.9,$,$,$);");
+    let qty = normalize(b"#30=IFCQUANTITYLENGTH('Height',$,$,2100.,$);", MM_TO_M);
+    assert_eq!(qty, "#30=IFCQUANTITYLENGTH('Height',$,$,2.1,$);");
     // Explicit unit override (#99) suppresses project-unit rescaling of the value.
-    let qty_override = normalize_record(
-        b"#31=IFCQUANTITYLENGTH('Height',$,#99,2100.,$);",
-        "IFC4",
-        "IFC4",
-        mm_to_m,
-    )
-    .expect("unit-overridden quantity preserves its explicit-unit value");
-    assert_eq!(
-        std::str::from_utf8(&qty_override).unwrap(),
-        "#31=IFCQUANTITYLENGTH('Height',$,#99,2100.,$);"
-    );
+    let qty_override = normalize(b"#31=IFCQUANTITYLENGTH('Height',$,#99,2100.,$);", MM_TO_M);
+    assert_eq!(qty_override, "#31=IFCQUANTITYLENGTH('Height',$,#99,2100.,$);");
+    let prop = normalize(b"#40=IFCPROPERTYSINGLEVALUE('Height',$,IFCLENGTHMEASURE(2100.),$);", MM_TO_M);
+    assert_eq!(prop, "#40=IFCPROPERTYSINGLEVALUE('Height',$,IFCLENGTHMEASURE(2.1),$);");
+}
 
-    let prop = normalize_record(
-        b"#40=IFCPROPERTYSINGLEVALUE('Height',$,IFCLENGTHMEASURE(2100.),$);",
-        "IFC4",
-        "IFC4",
-        mm_to_m,
-    )
-    .expect("property normalizes");
-    assert_eq!(
-        std::str::from_utf8(&prop).unwrap(),
-        "#40=IFCPROPERTYSINGLEVALUE('Height',$,IFCLENGTHMEASURE(2.1),$);"
-    );
+#[test]
+fn exact_decimal_ties_round_away_from_zero_like_to_precision() {
+    // 1234.619140625 is exactly representable: its 13th digit is a tie.
+    assert_eq!(format_scaled_real(1234.619140625).as_deref(), Some("1234.61914063"));
+    assert_eq!(format_scaled_real(-1234.619140625).as_deref(), Some("-1234.61914063"));
+    assert_eq!(format_scaled_real(0.5).as_deref(), Some("0.5"));
+    // 999999999999.5 rounds up into a new decade.
+    assert_eq!(format_scaled_real(999_999_999_999.5).as_deref(), Some("1000000000000."));
+    // Not a tie: the nearest double to 1.0000000000005 lies below it.
+    assert_eq!(format_scaled_real(1.000_000_000_000_5).as_deref(), Some("1."));
+    assert_eq!(format_scaled_real(2.1).as_deref(), Some("2.1"));
+}
+
+const MM_GRAM_HEADER: &[u8] = b"ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+#1=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n\
+#4=IFCSIUNIT(*,.MASSUNIT.,$,.GRAM.);\n\
+#2=IFCUNITASSIGNMENT((#1,#4));\n\
+#3=IFCPROJECT('0000000000000000000001',$,'P',$,$,$,$,$,#2);\n\
+ENDSEC;\nEND-ISO-10303-21;\n";
+
+#[test]
+fn mass_per_length_scales_by_the_mass_ratio_over_the_length_ratio() {
+    let models = [MergedModel::new(METRE_HEADER), MergedModel::new(MM_GRAM_HEADER), MergedModel::new(MILLI_HEADER)];
+    let modes = resolve_model_modes(&models, UnitReconciliation::Normalize, 1.0);
+    let factors = factors_for_models(&models, &modes, true);
+    // 1 g/mm is 1 kg/m; 1 kg/mm is 1000 kg/m.
+    assert!((factors[1].mass_per_length - 1.0).abs() < 1e-12, "{factors:?}");
+    assert!((factors[2].mass_per_length - 1000.0).abs() < 1e-9, "{factors:?}");
+    let line = b"#40=IFCPROPERTYSINGLEVALUE('LinearMass',$,IFCMASSPERLENGTHMEASURE(1.),$);";
+    assert_eq!(normalize(line, factors[1]), "#40=IFCPROPERTYSINGLEVALUE('LinearMass',$,IFCMASSPERLENGTHMEASURE(1.),$);");
+    assert_eq!(normalize(line, factors[2]), "#40=IFCPROPERTYSINGLEVALUE('LinearMass',$,IFCMASSPERLENGTHMEASURE(1000.),$);");
+}
+
+/// A wall type whose property set holds one enumerated length selection `value`,
+/// from an enumeration of `values` in `unit` (`$` inherits the project unit).
+fn wall_type_key(value: &str, values: &str, unit: &str, factors: UnitFactors) -> Option<String> {
+    let records = [
+        format!("#5=IFCPROPERTYENUMERATION('Widths',({values}),{unit});"),
+        "#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);".to_owned(),
+        format!("#7=IFCPROPERTYENUMERATEDVALUE('Width',$,(IFCLENGTHMEASURE({value})),#5);"),
+        "#8=IFCPROPERTYSET('2222222222222222222222',$,'Pset_Own',$,(#7));".to_owned(),
+        "#9=IFCWALLTYPE('1111111111111111111111',$,'WT',$,$,(#8),$,$,$,.STANDARD.);".to_owned(),
+    ];
+    let record = |id: u32| records.iter().find(|r| r.starts_with(&format!("#{id}="))).map(String::as_bytes);
+    let src = KeySource { schema: "IFC4", target_schema: "IFC4", factors, record: &record, time_scale: &|| None };
+    keyed_record(record(9).unwrap(), &src)
+}
+
+#[test]
+fn an_enumerated_selection_with_an_explicit_unit_keys_unscaled_12720() {
+    // The primary (metre) selects 1., the millimetre copy 1000.: emission writes both raw,
+    // as the enumeration declares millimetres, so the edited type must not key as the primary.
+    let mm = "IFCLENGTHMEASURE(1000.),IFCLENGTHMEASURE(2000.)";
+    let primary = wall_type_key("1.", mm, "#6", UnitFactors::IDENTITY);
+    let edited = wall_type_key("1000.", mm, "#6", MM_TO_M);
+    assert!(primary.is_some() && edited.is_some());
+    assert_ne!(primary, edited, "an explicit-unit selection must not be rescaled into a match");
+    assert_eq!(edited, wall_type_key("1000.", mm, "#6", UnitFactors::IDENTITY));
+    // A selection inheriting the project unit still scales: 1000 mm is 1 m.
+    let m = "IFCLENGTHMEASURE(1.),IFCLENGTHMEASURE(2.)";
+    assert_eq!(wall_type_key("1000.", mm, "$", MM_TO_M), wall_type_key("1.", m, "$", UnitFactors::IDENTITY));
 }

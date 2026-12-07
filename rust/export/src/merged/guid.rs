@@ -14,7 +14,7 @@ use ifc_lite_core::{guid, parser::{keyword_starts_with, StepRecord}, IfcType};
 
 use crate::step_index::RecordIndex;
 
-use content_norm::{factors_for_models, keyed_record, UnitFactors};
+use content_norm::{factors_for_models, keyed_record, KeySource, UnitFactors};
 use super::plan::{ModelIndex, ModelPlan, PlanCtx};
 use super::units::{units_compatible, ModelUnitMode};
 use super::MergedModel;
@@ -84,6 +84,8 @@ pub(super) struct Origin<'a> {
     target_schema: &'static str,
     factors: UnitFactors,
     content: &'a [u8],
+    /// The project time unit, read only when a key converts a work-control duration.
+    time_scale: OnceCell<Option<f64>>,
     /// The live [`ModelIndex`]'s spans, shared rather than indexed again.
     live: RefCell<Weak<Spans>>,
     /// Indexed once, only when a key needs a member after the model's index
@@ -104,6 +106,7 @@ impl<'a> Origin<'a> {
             target_schema,
             factors,
             content: model.content,
+            time_scale: OnceCell::new(),
             live: RefCell::new(Weak::new()),
             own: OnceCell::new(),
         }).collect()
@@ -138,7 +141,10 @@ pub(super) struct SourceRecord<'a> {
 impl SourceRecord<'_> {
     fn key(&self) -> Option<&str> {
         let o = self.origin;
-        self.key.get_or_init(|| keyed_record(self.line, o.schema, o.target_schema, o.factors, &|id| o.line(id))).as_deref()
+        self.key.get_or_init(|| keyed_record(self.line, &KeySource {
+            schema: o.schema, target_schema: o.target_schema, factors: o.factors, record: &|id| o.line(id),
+            time_scale: &|| *o.time_scale.get_or_init(|| crate::schema_project_time_unit::project_time_scale(o.content)),
+        })).as_deref()
     }
 }
 

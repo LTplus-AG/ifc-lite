@@ -17,10 +17,16 @@ import { asSourceBytes, type IfcDataStore } from '@ifc-lite/parser';
 import { getCompleteEntityIndex } from './entity-iteration.js';
 import { unitScalesEqual } from './merged-context.js';
 import { mergedEnums } from './merged-header.js';
+import { inheritedUnitLookup } from './merged-inherited-units.js';
 import { profileMeasureFactors, readProfileProjectUnits } from './merged-profile-units.js';
+import { DATE_CARRIERS } from './schema-calendar-date-values.js';
 import { Ifc2x3SlotFill } from './schema-converter-ifc2x3-slots.js';
+import type { EnumReconciliation } from './schema-converter-enums.js';
 import { decodeTypedPropertyRecord } from './schema-converter-typed-properties.js';
+import { outputRecordId } from './schema-converter-unrooted-upgrade.js';
 import { convertStepLine, needsConversion, type IfcSchemaVersion } from './schema-converter.js';
+import { sourceTimeScale } from './schema-project-time-unit.js';
+import { forEachExpressRef } from './step-ref-scan.js';
 import { computeNormalizeFactor, rescaleEntityLengths } from './unit-normalize.js';
 import type { ModelOrigin, RecordSpan } from './merged-content-guids.js';
 
@@ -78,11 +84,14 @@ export function buildModelOrigins<M extends { id: string; dataStore: IfcDataStor
       volume: unitRatio(resolveDerived(model.dataStore, 'VOLUMEUNIT', length, 3), primary.volume),
       profileFactors: profileMeasureFactors(readProfileProjectUnits(model.dataStore), primaryProfileUnits, length, primary.length),
     };
+    let timeScale: { value: number | undefined } | undefined;
     origins.set(model.id, {
       schema: (model.dataStore.schemaVersion as IfcSchemaVersion) || 'IFC4',
       targetSchema,
       scale: length,
       factors,
+      units: factorsAreIdentity(factors) ? undefined : inheritedUnitLookup(model.dataStore),
+      timeScale: () => (timeScale ??= { value: sourceTimeScale(model.dataStore) }).value,
       bytes: asSourceBytes(model.dataStore.source),
       index: getCompleteEntityIndex(model.dataStore),
     });
@@ -112,8 +121,12 @@ export function normalizeRecordForContentKey(origin: ModelOrigin, span: RecordSp
 
   if (scaling && factors !== undefined) {
     try {
+      const type = span.type.toUpperCase();
       const legacySchema = sourceSchema === 'IFC2X3' ? 'IFC2X3' : undefined;
-      text = rescaleEntityLengths(text, span.type.toUpperCase(), factors.length, factors.area, factors.volume, factors.profileFactors, legacySchema);
+      const scale = (record: string, cells?: Parameters<typeof rescaleEntityLengths>[7]) =>
+        rescaleEntityLengths(record, type, factors.length, factors.area, factors.volume, factors.profileFactors, legacySchema, cells);
+      // Emission leaves a record with an explicit unit unscaled, so its key does too.
+      text = origin.units ? origin.units.rescale(type, outputRecordId(text), text, text, scale) : scale(text);
     } catch {
       // swallow-ok: unscalable record cannot be verified for content unification and stays separate
       return null;
@@ -122,6 +135,8 @@ export function normalizeRecordForContentKey(origin: ModelOrigin, span: RecordSp
 
   if (converting) {
     try {
+      const enums = mergedEnums(targetSchema);
+      enums.forms.durations.upgradeScale = origin.timeScale;
       const converted = convertStepLine(
         text,
         sourceSchema,
@@ -130,11 +145,11 @@ export function normalizeRecordForContentKey(origin: ModelOrigin, span: RecordSp
         new Ifc2x3SlotFill(),
         undefined,
         undefined,
-        mergedEnums(targetSchema),
+        enums,
         Number.MAX_SAFE_INTEGER,
       );
       if (converted === null) return null;
-      text = converted;
+      text = finishTemporalValues(converted, enums, origin);
     } catch {
       // swallow-ok: unconvertible record cannot be verified for content unification and stays separate
       return null;
@@ -142,4 +157,29 @@ export function normalizeRecordForContentKey(origin: ModelOrigin, span: RecordSp
   }
 
   return text;
+}
+
+/**
+ * Finish the deferred work-control durations and IFC2X3 calendar dates of `text` as emission does
+ * after the merge (`finishMergedConversion`): durations in the model's project time unit, and dates
+ * read from the date records the model holds, so equal values key alike (#12720). A keyed record is
+ * never a date record, so it stays first.
+ */
+function finishTemporalValues(text: string, enums: EnumReconciliation, origin: ModelOrigin): string {
+  const lines = [text];
+  const seen = new Set<number>();
+  const visit = (record: string) => forEachExpressRef(record, (id) => {
+    const span = seen.has(id) ? undefined : origin.index.get(id);
+    seen.add(id);
+    if (span && DATE_CARRIERS.has(span.type.toUpperCase())) {
+      const carrier = origin.bytes.decodeUtf8(span.byteOffset, span.byteOffset + span.byteLength);
+      lines.push(carrier);
+      visit(carrier);
+    }
+    return false;
+  });
+  visit(text);
+  enums.forms.durations.finish(lines, Number.MAX_SAFE_INTEGER);
+  enums.forms.dates.finish(lines, Number.MAX_SAFE_INTEGER);
+  return lines[0];
 }

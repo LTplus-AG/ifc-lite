@@ -25,6 +25,7 @@ mod work_control_durations;
 
 #[path = "schema_calendar_dates.rs"]
 mod calendar_dates;
+pub(crate) use calendar_dates::carrier as date_carrier;
 
 /// The form of one STEP value as written, or `None` for `$`, `*` and anything unread.
 fn value_form(value: &str) -> Option<String> {

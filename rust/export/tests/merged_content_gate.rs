@@ -170,8 +170,10 @@ fn compares_converted_content_across_ifc2x3_and_ifc4_12720() {
     let mut ifc4_same = building("b", &Building { storey_name: "L1 (IFC4)", ..Default::default() });
     ifc4_same[5] = format!("#6=IFCWALLSTANDARDCASE('{}',$,'Wall',$,$,$,$,'W-1',$);", guid("wall"));
     ifc4_same[6] = door("2.1,0.9,$,$,$");
+    // By name only: the renamed storey unifies by GlobalId, not by the elevation fallback.
+    let by_name = MergedOptions { merge_storeys: StoreyMergeStrategy::ByName, ..ifc4() };
     let files_same = vec![("a".into(), file("IFC2X3", &ifc2x3)), ("b".into(), file("IFC4", &ifc4_same))];
-    let (out_same, w_same) = merge(&files_same, &ifc4());
+    let (out_same, w_same) = merge(&files_same, &by_name);
     assert_eq!(lines_of(&out_same, "IFCBUILDINGSTOREY").len(), 1, "{out_same}");
     assert_eq!(lines_of(&out_same, "IFCWALLSTANDARDCASE").len(), 1, "{out_same}");
     assert_eq!(lines_of(&out_same, "IFCDOOR").len(), 1, "{out_same}");
@@ -181,7 +183,7 @@ fn compares_converted_content_across_ifc2x3_and_ifc4_12720() {
     ifc4_edit[5] = format!("#6=IFCWALLSTANDARDCASE('{}',$,'Wall (edited)',$,$,$,$,'W-1',$);", guid("wall"));
     ifc4_edit[6] = door("2.4,0.9,$,$,$");
     let files_edit = vec![("a".into(), file("IFC2X3", &ifc2x3)), ("b".into(), file("IFC4", &ifc4_edit))];
-    let (out_edit, w_edit) = merge(&files_edit, &ifc4());
+    let (out_edit, w_edit) = merge(&files_edit, &by_name);
     assert_eq!(lines_of(&out_edit, "IFCBUILDINGSTOREY").len(), 1, "{out_edit}");
     assert_eq!(lines_of(&out_edit, "IFCWALLSTANDARDCASE").len(), 2, "{out_edit}");
     assert_eq!(lines_of(&out_edit, "IFCDOOR").len(), 2, "{out_edit}");
@@ -229,7 +231,7 @@ fn compares_raw_content_across_m_and_mm_under_assume_shared_12720() {
     // Under AssumeShared emission does not rescale values, so content keys stay
     // unscaled: a caller supplying pre-normalized raw 2.1/0.9 values under a
     // .MILLI. declaration stays unified, while edited raw 2.4/0.9 splits.
-    let opts = MergedOptions { unit_reconciliation: UnitReconciliation::AssumeShared, ..ifc4() };
+    let opts = MergedOptions { unit_reconciliation: UnitReconciliation::AssumeShared, merge_storeys: StoreyMergeStrategy::ByName, ..ifc4() };
     let mm_same_raw = Building { unit: ".MILLI.", storey_name: "L1 (mm)", door: door("2.1,0.9,.DOOR.,$,$"), ..Default::default() };
     let (out_same, w_same) = merge(&pair(building("a", &Building::default()), building("b", &mm_same_raw)), &opts);
     assert_eq!(lines_of(&out_same, "IFCBUILDINGSTOREY").len(), 1, "{out_same}");
@@ -1572,4 +1574,54 @@ fn equal_length_models_keep_area_and_volume_unscaled_under_normalize_12720() {
     let (out_vol, w_vol) = merge(&pair(a, edited_vol), &opts);
     assert_eq!(lines_of(&out_vol, "IFCELEMENTQUANTITY").len(), 2, "{out_vol}");
     assert!(w_vol.iter().any(|w| w.contains(&qset_guid)), "{w_vol:?}");
+}
+
+/// A project whose time unit is `minutes` or seconds, with one work-control record.
+fn work_control(tag: &str, minutes: bool, record: &str) -> Vec<String> {
+    let mut lines = vec![
+        format!("#1=IFCPROJECT('{}',$,'P',$,$,$,$,$,#2);", guid(&format!("p{tag}"))),
+        format!("#2=IFCUNITASSIGNMENT((#3,{}));", if minutes { "#6" } else { "#4" }),
+        "#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);".into(),
+        "#4=IFCSIUNIT(*,.TIMEUNIT.,$,.SECOND.);".into(),
+    ];
+    if minutes {
+        lines.extend([
+            "#5=IFCMEASUREWITHUNIT(IFCRATIOMEASURE(60.),#4);".into(),
+            "#7=IFCDIMENSIONALEXPONENTS(0,0,1,0,0,0,0);".into(),
+            "#6=IFCCONVERSIONBASEDUNIT(#7,.TIMEUNIT.,'MINUTE',#5);".into(),
+        ]);
+    }
+    lines.push(record.into());
+    lines
+}
+
+#[test]
+fn an_unedited_ifc2x3_work_plan_in_minutes_unifies_with_its_ifc4_copy_12720() {
+    let wp = guid("workplan");
+    let legacy = work_control("a", true, &format!("#10=IFCWORKPLAN('{wp}',$,'Plan',$,$,'id',$,$,$,10.,$,$,$,.ACTUAL.,$);"));
+    let modern = |duration: &str| work_control("b", false, &format!("#10=IFCWORKPLAN('{wp}',$,'Plan',$,$,'id',$,$,$,'{duration}',$,$,$,.ACTUAL.);"));
+    for (duration, plans) in [("PT600S", 1), ("PT10S", 2)] {
+        let files = vec![("a".into(), file("IFC2X3", &legacy)), ("b".into(), file("IFC4", &modern(duration)))];
+        let (out, warnings) = merge(&files, &ifc4());
+        assert_eq!(lines_of(&out, "IFCWORKPLAN").len(), plans, "{duration}: {out}");
+        assert_eq!(warnings.iter().any(|w| w.contains(&wp)), plans == 2, "{duration}: {warnings:?}");
+    }
+}
+
+#[test]
+fn an_unedited_ifc2x3_work_schedule_date_unifies_with_its_ifc4_copy_12720() {
+    let ws = guid("workschedule");
+    let mut legacy = work_control("a", false, &format!("#10=IFCWORKSCHEDULE('{ws}',$,'S',$,$,'id',#20,$,$,$,$,$,$,.ACTUAL.,$);"));
+    legacy.extend([
+        "#20=IFCDATEANDTIME(#21,#22);".into(),
+        "#21=IFCCALENDARDATE(29,2,2024);".into(),
+        "#22=IFCLOCALTIME(10,30,15.,$,$);".into(),
+    ]);
+    let modern = |date: &str| work_control("b", false, &format!("#10=IFCWORKSCHEDULE('{ws}',$,'S',$,$,'id','{date}',$,$,$,$,$,$,.ACTUAL.);"));
+    for (date, schedules) in [("2024-02-29T10:30:15", 1), ("2024-03-01T10:30:15", 2)] {
+        let files = vec![("a".into(), file("IFC2X3", &legacy)), ("b".into(), file("IFC4", &modern(date)))];
+        let (out, warnings) = merge(&files, &ifc4());
+        assert_eq!(lines_of(&out, "IFCWORKSCHEDULE").len(), schedules, "{date}: {out}");
+        assert_eq!(warnings.iter().any(|w| w.contains(&ws)), schedules == 2, "{date}: {warnings:?}");
+    }
 }

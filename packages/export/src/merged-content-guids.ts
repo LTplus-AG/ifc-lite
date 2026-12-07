@@ -16,6 +16,7 @@ import { stepContentKey } from './merged-content-key.js';
 import { buildModelOrigins, normalizeRecordForContentKey, type ContentUnitFactors } from './merged-content-normalize.js';
 import { keptApartWarnings } from './merged-duplicate-sets.js';
 import { isSharedContainerType, readLeadingGuid } from './merged-guid.js';
+import type { InheritedUnits } from './merged-inherited-units.js';
 import type { GuidShapeSource } from './merged-shared-shape.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 
@@ -33,6 +34,10 @@ export interface ModelOrigin {
   scale: number;
   /** Multiplicative unit factors into the merge's primary units (#12720). */
   factors?: ContentUnitFactors;
+  /** Which records keep an explicit unit, as emission reads them; set with non-identity `factors`. */
+  units?: InheritedUnits;
+  /** The project time unit in seconds, for IFC2X3 work-control durations (#11192). */
+  timeScale?: () => number | undefined;
   bytes: IfcSourceBytes;
   /** Every record of the model by local id: a property set's members are read through it. */
   index: { get(localId: number): RecordSpan | undefined };

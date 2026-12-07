@@ -118,7 +118,8 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
       `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,2.1,0.9,$,$,$);`,
       building('b')[7],
     ];
-    const unedited = await merge([await model('a', ifc2x3, 'IFC2X3'), await model('b', ifc4Unedited)]);
+    // By name only: the renamed storey unifies by GlobalId, not by the elevation fallback.
+    const unedited = await merge([await model('a', ifc2x3, 'IFC2X3'), await model('b', ifc4Unedited)], { mergeStoreys: 'by-name' });
     expect(linesOf(unedited.content, 'IFCBUILDINGSTOREY')).toHaveLength(1);
     expect(linesOf(unedited.content, 'IFCWALLSTANDARDCASE')).toHaveLength(1);
     expect(linesOf(unedited.content, 'IFCDOOR')).toHaveLength(1);
@@ -130,7 +131,7 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
       `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,2.4,0.9,$,$,$);`,
       building('b')[7],
     ];
-    const edited = await merge([await model('a', ifc2x3, 'IFC2X3'), await model('b', ifc4Edited)]);
+    const edited = await merge([await model('a', ifc2x3, 'IFC2X3'), await model('b', ifc4Edited)], { mergeStoreys: 'by-name' });
     expect(linesOf(edited.content, 'IFCBUILDINGSTOREY')).toHaveLength(1);
     expect(linesOf(edited.content, 'IFCWALLSTANDARDCASE')).toHaveLength(2);
     expect(linesOf(edited.content, 'IFCDOOR')).toHaveLength(2);
@@ -178,7 +179,7 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
       storeyName: 'L1 (mm)',
       door: `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,2100.,900.,.DOOR.,$,$);`,
     });
-    const same = await merge([await model('a', building('a')), await model('b', mmSame)], { unitReconciliation });
+    const same = await merge([await model('a', building('a')), await model('b', mmSame)], { unitReconciliation, mergeStoreys: 'by-name' });
     expect(linesOf(same.content, 'IFCBUILDINGSTOREY')).toHaveLength(1);
     expect(linesOf(same.content, 'IFCWALL')).toHaveLength(1);
     expect(linesOf(same.content, 'IFCDOOR')).toHaveLength(1);
@@ -189,7 +190,7 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
       wallName: 'Wall (edited)',
       door: `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,2400.,900.,.DOOR.,$,$);`,
     });
-    const edited = await merge([await model('a', building('a')), await model('b', mmEdited)], { unitReconciliation });
+    const edited = await merge([await model('a', building('a')), await model('b', mmEdited)], { unitReconciliation, mergeStoreys: 'by-name' });
     expect(linesOf(edited.content, 'IFCBUILDINGSTOREY')).toHaveLength(1);
     expect(linesOf(edited.content, 'IFCWALL')).toHaveLength(2);
     expect(linesOf(edited.content, 'IFCDOOR')).toHaveLength(2);
@@ -232,7 +233,7 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
       storeyName: 'L1 (mm)',
       door: `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,2.1,0.9,.DOOR.,$,$);`,
     });
-    const same = await merge([await model('a', building('a')), await model('b', mmSameRaw)], { unitReconciliation });
+    const same = await merge([await model('a', building('a')), await model('b', mmSameRaw)], { unitReconciliation, mergeStoreys: 'by-name' });
     expect(linesOf(same.content, 'IFCBUILDINGSTOREY')).toHaveLength(1);
     expect(linesOf(same.content, 'IFCWALL')).toHaveLength(1);
     expect(linesOf(same.content, 'IFCDOOR')).toHaveLength(1);
@@ -243,7 +244,7 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
       wallName: 'Wall (edited)',
       door: `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,2.4,0.9,.DOOR.,$,$);`,
     });
-    const edited = await merge([await model('a', building('a')), await model('b', mmEditedRaw)], { unitReconciliation });
+    const edited = await merge([await model('a', building('a')), await model('b', mmEditedRaw)], { unitReconciliation, mergeStoreys: 'by-name' });
     expect(linesOf(edited.content, 'IFCBUILDINGSTOREY')).toHaveLength(1);
     expect(linesOf(edited.content, 'IFCWALL')).toHaveLength(2);
     expect(linesOf(edited.content, 'IFCDOOR')).toHaveLength(2);
@@ -1458,5 +1459,70 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     const resSame = await merge([primary, samePhysical], { unitReconciliation: 'normalize' });
     expect(linesOf(resSame.content, 'IFCPROPERTYSET')).toHaveLength(1);
     expect(keptApart(resSame.warnings)).toEqual([]);
+  });
+
+  it('keeps an edited type apart when its enumerated selection has an explicit unit, under normalize (#12720)', async () => {
+    const wtGuid = guid('wtenum');
+    const psetGuid = guid('psetenum');
+    // The enumeration declares millimetres in both models, so emission writes each selection raw.
+    const withType = (tag: string, unit: string, selection: string) => [
+      ...building(tag, unit, { door: `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,${unit === '$' ? '2.1,0.9' : '2100.,900.'},.DOOR.,$,$);` }),
+      '#19=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);',
+      "#20=IFCPROPERTYENUMERATION('Widths',(IFCLENGTHMEASURE(1.),IFCLENGTHMEASURE(1000.)),#19);",
+      `#21=IFCPROPERTYENUMERATEDVALUE('Width',$,(IFCLENGTHMEASURE(${selection})),#20);`,
+      `#30=IFCPROPERTYSET('${psetGuid}',$,'Pset_Own',$,(#21));`,
+      `#40=IFCWALLTYPE('${wtGuid}',$,'WT',$,$,(#30),$,$,$,.STANDARD.);`,
+    ];
+    const metre = await model('a', withType('a', '$', '1.'));
+    const edited = await merge([metre, await model('b', withType('b', '.MILLI.', '1000.'))], { unitReconciliation: 'normalize', mergeStoreys: 'by-name' });
+    expect(linesOf(edited.content, 'IFCWALLTYPE')).toHaveLength(2);
+    expect(linesOf(edited.content, 'IFCPROPERTYENUMERATEDVALUE').some(line => line.includes('IFCLENGTHMEASURE(1000.)'))).toBe(true);
+    expect(keptApart(edited.warnings).some(w => w.includes(wtGuid))).toBe(true);
+    expect(dangling(edited.content)).toEqual([]);
+
+    const same = await merge([metre, await model('b', withType('b', '.MILLI.', '1.'))], { unitReconciliation: 'normalize', mergeStoreys: 'by-name' });
+    expect(linesOf(same.content, 'IFCWALLTYPE')).toHaveLength(1);
+    expect(keptApart(same.warnings)).toEqual([]);
+  });
+
+  /** A project whose time unit is minutes or seconds, with one work-control record. */
+  const workControl = (tag: string, minutes: boolean, record: string) => [
+    `#1=IFCPROJECT('${guid(`p${tag}`)}',$,'P',$,$,$,$,$,#2);`,
+    `#2=IFCUNITASSIGNMENT((#3,${minutes ? '#6' : '#4'}));`,
+    '#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+    '#4=IFCSIUNIT(*,.TIMEUNIT.,$,.SECOND.);',
+    ...(minutes ? [
+      '#5=IFCMEASUREWITHUNIT(IFCRATIOMEASURE(60.),#4);',
+      '#7=IFCDIMENSIONALEXPONENTS(0,0,1,0,0,0,0);',
+      "#6=IFCCONVERSIONBASEDUNIT(#7,.TIMEUNIT.,'MINUTE',#5);",
+    ] : []),
+    record,
+  ];
+
+  it('unifies an unedited IFC2X3 work plan in minutes with its IFC4 copy (#12720)', async () => {
+    const wp = guid('workplan');
+    const legacy = await model('a', workControl('a', true, `#10=IFCWORKPLAN('${wp}',$,'Plan',$,$,'id',$,$,$,10.,$,$,$,.ACTUAL.,$);`), 'IFC2X3');
+    for (const [duration, plans] of [['PT600S', 1], ['PT10S', 2]] as const) {
+      const modern = await model('b', workControl('b', false, `#10=IFCWORKPLAN('${wp}',$,'Plan',$,$,'id',$,$,$,'${duration}',$,$,$,.ACTUAL.);`));
+      const { content, warnings } = await merge([legacy, modern]);
+      expect(linesOf(content, 'IFCWORKPLAN'), duration).toHaveLength(plans);
+      expect(keptApart(warnings).some(w => w.includes(wp)), duration).toBe(plans === 2);
+    }
+  });
+
+  it('unifies an unedited IFC2X3 work schedule date with its IFC4 copy (#12720)', async () => {
+    const ws = guid('workschedule');
+    const legacy = await model('a', [
+      ...workControl('a', false, `#10=IFCWORKSCHEDULE('${ws}',$,'S',$,$,'id',#20,$,$,$,$,$,$,.ACTUAL.,$);`),
+      '#20=IFCDATEANDTIME(#21,#22);',
+      '#21=IFCCALENDARDATE(29,2,2024);',
+      '#22=IFCLOCALTIME(10,30,15.,$,$);',
+    ], 'IFC2X3');
+    for (const [date, schedules] of [['2024-02-29T10:30:15', 1], ['2024-03-01T10:30:15', 2]] as const) {
+      const modern = await model('b', workControl('b', false, `#10=IFCWORKSCHEDULE('${ws}',$,'S',$,$,'id','${date}',$,$,$,$,$,$,.ACTUAL.);`));
+      const { content, warnings } = await merge([legacy, modern]);
+      expect(linesOf(content, 'IFCWORKSCHEDULE'), date).toHaveLength(schedules);
+      expect(keptApart(warnings).some(w => w.includes(ws)), date).toBe(schedules === 2);
+    }
   });
 });

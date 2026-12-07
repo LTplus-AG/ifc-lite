@@ -1,4 +1,5 @@
 ---
+"@ifc-lite/cli": patch
 "@ifc-lite/extensions": minor
 "@ifc-lite/sandbox": minor
 "@ifc-lite/semantic": minor

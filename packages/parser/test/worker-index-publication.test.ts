@@ -360,6 +360,10 @@ describe('immutable worker index publication (#3985)', () => {
     const env = new WorkerIndexPublisher('columns-by-type-v1').serialize(storeWithUnsorted, true);
     expect(env.payload.packedOnDemand?.property?.order).toBeDefined();
     expect(env.payload.packedOnDemand?.quantity?.order).toBeUndefined();
+    // Inspect full ordered entries on a separate clone so `hydrated` stays completely unmaterialized before republication
+    const firstInspect = new WorkerIndexReceiver().hydrate(structuredClone(env.payload), parsed.source);
+    expect([...firstInspect.onDemandPropertyMap!.entries()]).toEqual([[30, [100]], [10, [200]], [20, [300]]]);
+    expect([...firstInspect.onDemandQuantityMap!.entries()]).toEqual([[10, [1]], [20, [2]]]);
     const hydrated = new WorkerIndexReceiver().hydrate(structuredClone(env.payload, { transfer: env.transfers }), parsed.source);
     expect([...hydrated.onDemandPropertyMap!.keys()]).toEqual([30, 10, 20]);
     expect([...hydrated.onDemandQuantityMap!.keys()]).toEqual([10, 20]);
@@ -368,10 +372,12 @@ describe('immutable worker index publication (#3985)', () => {
     const env2 = new WorkerIndexPublisher('columns-by-type-v1').serialize(hydrated, true);
     expect(publication.LazyPackedIdListMap).toBeDefined();
     expect(hydrated.onDemandPropertyMap).toBeInstanceOf(publication.LazyPackedIdListMap);
+    expect(hydrated.onDemandQuantityMap).toBeInstanceOf(publication.LazyPackedIdListMap);
     expect((hydrated.onDemandPropertyMap as { materializedCount?: number }).materializedCount).toBe(0);
+    expect((hydrated.onDemandQuantityMap as { materializedCount?: number }).materializedCount).toBe(0);
     const hydrated2 = new WorkerIndexReceiver().hydrate(structuredClone(env2.payload, { transfer: env2.transfers }), parsed.source);
-    expect([...hydrated2.onDemandPropertyMap!.keys()]).toEqual([30, 10, 20]);
-    expect(hydrated2.onDemandPropertyMap!.get(10)).toEqual([200]);
+    expect([...hydrated2.onDemandPropertyMap!.entries()]).toEqual([[30, [100]], [10, [200]], [20, [300]]]);
+    expect([...hydrated2.onDemandQuantityMap!.entries()]).toEqual([[10, [1]], [20, [2]]]);
   });
 });
 

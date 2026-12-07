@@ -134,22 +134,36 @@ function takeEntityIndex(): NonNullable<typeof pendingEntityIndex> | null {
  * pre-pass aborted, etc.), we fall through to the regular WASM scan after
  * the timeout instead of hanging the parse forever.
  */
-function awaitEntityIndex(timeoutMs: number): Promise<NonNullable<typeof pendingEntityIndex> | null> {
+function awaitEntityIndex(
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<NonNullable<typeof pendingEntityIndex> | null> {
   const taken = takeEntityIndex();
   if (taken) return Promise.resolve(taken);
+  if (signal?.aborted) return Promise.resolve(null);
   return new Promise((resolve) => {
     let settled = false;
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      entityIndexWaiter = null;
+      resolve(null);
+    };
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
+      signal?.removeEventListener('abort', onAbort);
       entityIndexWaiter = null;
       console.warn(`[parser.worker] entity-index timeout after ${timeoutMs}ms — falling back to WASM scan`);
       resolve(null);
     }, timeoutMs);
+    signal?.addEventListener('abort', onAbort, { once: true });
     entityIndexWaiter = (value) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
       pendingEntityIndex = null;
       resolve(value);
     };
@@ -228,9 +242,13 @@ self.onmessage = async (event: MessageEvent<ParserInbound>) => {
     // Settle into a result union at creation so a transient failure before
     // `await publisherModPromise` (or an earlier `wasmInit` throw) never raises
     // an unhandledrejection.
+    const waitAbort = new AbortController();
     const publisherModPromise = import('./worker-index-publisher.js').then(
       (mod) => ({ ok: true as const, mod }),
-      (err: unknown) => ({ ok: false as const, err }),
+      (err: unknown) => {
+        waitAbort.abort();
+        return { ok: false as const, err };
+      },
     );
 
     // If the host promised to ship an entity index, hold here until it
@@ -245,8 +263,12 @@ self.onmessage = async (event: MessageEvent<ParserInbound>) => {
       // flag to paths that actually emit, so timeouts shouldn't fire
       // in practice.
       const waitSpan = trace.begin('parser.entityIndexWait');
-      preScanned = await awaitEntityIndex(60_000);
+      preScanned = await awaitEntityIndex(60_000, waitAbort.signal);
       trace.end(waitSpan, { handedOver: preScanned !== null });
+      if (waitAbort.signal.aborted) {
+        const failed = await publisherModPromise;
+        if (!failed.ok) throw failed.err;
+      }
       if (!preScanned) {
         // The promised index never came (pre-pass aborted / path mismatch):
         // we now DO need the wasm scan, so compile it — serially here, which

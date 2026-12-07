@@ -252,14 +252,22 @@ export class LazyByTypeMap extends Map<string, number[]> {
   }
 
   override *values(): MapIterator<number[]> {
+    let coldMaterialized = 0;
     for (const key of this.keyOrder) {
+      if (this.unmaterialized.has(key) && ++coldMaterialized > 1) {
+        this.materializeAll();
+      }
       const list = this.get(key);
       if (list !== undefined || super.has(key)) yield list as number[];
     }
   }
 
   override *entries(): MapIterator<[string, number[]]> {
+    let coldMaterialized = 0;
     for (const key of this.keyOrder) {
+      if (this.unmaterialized.has(key) && ++coldMaterialized > 1) {
+        this.materializeAll();
+      }
       const list = this.get(key);
       if (list !== undefined || super.has(key)) yield [key, list as number[]];
     }
@@ -273,7 +281,11 @@ export class LazyByTypeMap extends Map<string, number[]> {
     callbackfn: (value: number[], key: string, map: Map<string, number[]>) => void,
     thisArg?: unknown,
   ): void {
+    let coldMaterialized = 0;
     for (const key of this.keyOrder) {
+      if (this.unmaterialized.has(key) && ++coldMaterialized > 1) {
+        this.materializeAll();
+      }
       const list = this.get(key);
       if (list !== undefined || super.has(key)) callbackfn.call(thisArg, list as number[], key, this);
     }

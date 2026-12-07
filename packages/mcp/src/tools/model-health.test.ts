@@ -7,6 +7,7 @@ import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { DoorTopologyEvidence } from '@ifc-lite/sdk';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { fullScope } from '../auth/scope.js';
 import { DEFAULT_CONFIG, InMemoryModelRegistry, NOOP_PROGRESS, SILENT_LOGGER, type ToolContext } from '../context.js';
@@ -53,6 +54,45 @@ it('computes statistics from a real IFC wall model', async () => {
   const result = await run('model_stats', {});
   expect(result.structuredContent).toMatchObject({
     schema: model.store.schemaVersion, elements: { IfcWall: 1 }, validation: { duplicateGlobalIds: 0 },
+  });
+});
+
+it('reports converted SI totals and source units in model_stats (#12374)', async () => {
+  const imperialPath = join(root, 'imperial.ifc');
+  await writeFile(imperialPath, `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
+FILE_NAME('imp.ifc','2026-12-06T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPERSON($,$,'',$,$,$,$,$);
+#2=IFCORGANIZATION($,'',$,$,$);
+#3=IFCPERSONANDORGANIZATION(#1,#2,$);
+#4=IFCAPPLICATION(#2,'1','t','t');
+#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,0);
+#7=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#10=IFCDIMENSIONALEXPONENTS(2,0,0,0,0,0,0);
+#11=IFCMEASUREWITHUNIT(IFCAREAMEASURE(0.09290304),#12);
+#12=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);
+#13=IFCCONVERSIONBASEDUNIT(#10,.AREAUNIT.,'square foot',#11);
+#21=IFCUNITASSIGNMENT((#7,#13));
+#22=IFCPROJECT('0000000000000000000001',#5,'P',$,$,$,$,$,#21);
+#40=IFCWALL('0000000000000000000010',#5,'W1',$,$,$,$,$,.NOTDEFINED.);
+#41=IFCRELDEFINESBYPROPERTIES('0000000000000000000011',#5,$,$,(#40),#42);
+#42=IFCELEMENTQUANTITY('0000000000000000000012',#5,'Qto_WallBaseQuantities',$,$,(#43));
+#43=IFCQUANTITYAREA('GrossSideArea',$,$,100.,$);
+ENDSEC;
+END-ISO-10303-21;
+`);
+  ctx.registry.add(await loadIfcModel(imperialPath));
+  const result = await run('model_stats', {});
+  expect(result.structuredContent).toMatchObject({
+    quantities: { totalWallArea: 9.29, sourceUnits: { totalWallArea: ['square foot'] } },
+  });
+  expect(result.content[0]).toMatchObject({
+    type: 'text',
+    text: expect.stringContaining('converted to SI from square foot'),
   });
 });
 
@@ -106,6 +146,28 @@ it.skipIf(!existsSync(wasmPath) || !existsSync(topologyFixture))('pages a real r
     status: 'found', spaces: [34191, 21283], doors: [19199], total_doors: 2, next_offset: null,
     work_limit_reached: false,
   });
+});
+
+const duplexFixture = fileURLToPath(new URL('../../../../tests/models/ara3d/duplex.ifc', import.meta.url));
+it.skipIf(!existsSync(wasmPath) || !existsSync(duplexFixture))('reads every authored boundary of a disputed door (#12540)', async () => {
+  ctx.registry.add(await loadIfcModel(duplexFixture));
+  const all = await run('model_door_topology', { limit: 100 });
+  const offset = (all.structuredContent as { doors: DoorTopologyEvidence[] }).doors.findIndex(({ door }) => door === 35413);
+  const page = await run('model_door_topology', { limit: 1, offset });
+  const paged = (page.structuredContent as { doors: (DoorTopologyEvidence & { authored_boundary_count: number })[] }).doors;
+  expect(paged).toMatchObject([{ door: 35413, authored_boundary_count: 6 }]);
+  expect(paged[0].authored_boundaries).toHaveLength(1);
+  const detail = await run('model_door_topology', { door: 35413 });
+  expect(detail.structuredContent).toMatchObject({
+    door: { door: 35413, spaces: [1059, 3197], routing_eligible: false, authored_boundary_count: 6 },
+  });
+  const spaces = (detail.structuredContent as { door: DoorTopologyEvidence }).door.authored_boundaries.map(({ space }) => space);
+  expect(spaces).toHaveLength(6);
+  expect(new Set(spaces)).toEqual(new Set([819, 1059, 3197]));
+  await expect(run('model_door_topology', { door: 1 })).rejects.toMatchObject({ code: 'ENTITY_NOT_FOUND' });
+  for (const extra of [{ from_space: 1059, to_space: 3197 }, { spatial: true }, { limit: 5 }]) {
+    await expect(run('model_door_topology', { door: 35413, ...extra })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+  }
 });
 
 it.skipIf(!existsSync(wasmPath) || !existsSync(topologyFixture))('pages spatial routes using connector IDs (#12430)', async () => {

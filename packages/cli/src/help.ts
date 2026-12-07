@@ -67,7 +67,7 @@ export function buildHelp(version: string): string {
     rekey     <table.csv|json> --lineage F --out F  Carry a table keyed on old element keys across a revision
     validate  <file.ifc>                          Structural validation checks
     bsdd      <class|search|psets|qsets> <arg>     buildingSMART Data Dictionary lookup
-    stats     <file.ifc>                          Auto-calculated model KPIs and health check
+    stats     <file.ifc>                          Model KPIs and health check (areas m2, volumes m3, in SI; unreadable units left out)
     mutate    <file.ifc> --id N --set P=V --out F  Modify properties/attributes and save
     generate-spaces <file.ifc> --out F           Derive IfcSpace from walls (slab/roof-aware height)
     derive-structural <file.ifc> --out F         Derive a linked structural analysis model from beams, columns, slabs, walls

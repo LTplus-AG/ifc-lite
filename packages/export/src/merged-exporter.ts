@@ -11,7 +11,7 @@
  */
 
 import type { IfcDataStore, IfcSourceBytes, ProjectUnits } from '@ifc-lite/parser';
-import { asSourceBytes } from '@ifc-lite/parser';
+import { asSourceBytes, SI_PREFIX_MULTIPLIERS } from '@ifc-lite/parser';
 import { decodeIfcString, stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { buildMergedHeader, finishMergedConversion, mergedEnums } from './merged-header.js';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
@@ -38,6 +38,7 @@ import { planInfrastructureUnify, resolvePrimaryContextState, unitScalesEqual, t
 import { MintedRecords, georefNormalizeCaveat, normalizeGeorefRecord, planGeorefNormalize, type GeorefNormalizePlan } from './merged-georef-normalize.js';
 import { listKeptContexts } from './merged-project-contexts.js';
 import { remapEntityText } from './merged-remap.js';
+import { planApplicationUnify, type WrittenApplications } from './merged-application.js';
 import { armMergedModel } from './schema-converter-material-referent.js';
 import { PlannerGuids } from './merged-planner-guids.js';
 import { SharedProductShapes } from './merged-shared-shape.js';
@@ -80,13 +81,6 @@ function canUnifyConvertedType(type: string, from: IfcSchemaVersion, to: IfcSche
   return kind !== 'blocked' && kind !== 'proxied' && canUnifyByGlobalId(type, targetType);
 }
 
-/** SI prefix multipliers, for resolving prefixed area/volume units (rarely used). */
-const SI_PREFIX_MULTIPLIERS: Record<string, number> = {
-  ATTO: 1e-18, FEMTO: 1e-15, PICO: 1e-12, NANO: 1e-9, MICRO: 1e-6, MILLI: 1e-3,
-  CENTI: 1e-2, DECI: 1e-1, DECA: 1e1, HECTO: 1e2, KILO: 1e3, MEGA: 1e6,
-  GIGA: 1e9, TERA: 1e12, PETA: 1e15, EXA: 1e18,
-};
-
 /** Source schemas the IFC4 length registry does not fully cover (see #1475 review). */
 const NORMALIZE_UNCOVERED_SCHEMAS = new Set(['IFC4X3', 'IFC5']);
 
@@ -111,6 +105,8 @@ interface MergeSetup {
   firstModelInfraMap: Map<string, number[]>;
   /** Primary model's subcontexts-by-key and context WCS frame — see `merged-context.ts`. */
   firstModelContext: PrimaryContextState;
+  /** Output ids of the IfcApplications written so far, so a repeat of one is written once (UR1/UR2). */
+  applications: WrittenApplications;
   /** Kept top-level contexts that a folded model's own IfcProject listed, as output ids (#10798). */
   keptContexts: number[];
   /** Records a normalized model's georeference names, written once past every model's ids (#10886, #10915). */
@@ -856,6 +852,7 @@ export class MergedExporter {
       firstModelInfraMap,
       firstModelContext: resolvePrimaryContextState(firstModel.dataStore, firstModelInfraMap.get('IFCGEOMETRICREPRESENTATIONSUBCONTEXT') ?? [], primaryScale, firstModelOffset),
       keptContexts: [],
+      applications: new Map(),
       minted: new MintedRecords(nextAvailableId),
       firstProjectIds: this.findEntitiesByType(firstModel.dataStore, 'IFCPROJECT'),
       spatialLookup: this.buildSpatialLookup(firstModel.dataStore),
@@ -1111,6 +1108,8 @@ export class MergedExporter {
       for (const id of withheldTypeSets(completeIndex, origin.bytes, skipEntityIds, localGuids, visibility)) skipEntityIds.add(id); // sets only a unified type named (#12648)
     }
 
+    // Last: an application a GUID or infrastructure rule already withheld is not written, so it is no first occurrence.
+    planApplicationUnify(model.dataStore, setup.applications, setup.modelOffsets.get(model.id)!, sharedRemap, skipEntityIds);
     return { sharedRemap, skipEntityIds, modelId: model.id, localGuids, relMemberStrip, origin, keptApart };
   }
 

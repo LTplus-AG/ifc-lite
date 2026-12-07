@@ -19,6 +19,8 @@
  *   batch waits; the answer (or the default at the deadline, or at once when
  *   the kill switch is on) is acted on as its class.
  * - `pr`: eject the culprit with evidence; batches above are rebuilt without it.
+ *   A batch of several PRs is bisected instead (batching.ts): nobody is
+ *   ejected, the PRs are retested in smaller groups until one fails alone.
  *
  * Every failed run attempt is acted on exactly once: the action is recorded
  * in `batch.failures` under `<runId>#<attempt>`, so the same red result read
@@ -37,13 +39,18 @@
  * (plan-batches.ts checks it before any non-passing result).
  */
 
-import { classifyBatch, type Classification, type FailureClass } from './classify.js';
-import { evaluateRuns, isPassing, type BatchResult } from './plan-batches.js';
+import { bisectGroups } from './batching.js';
+import { classifyBatch, isAggregate, type Classification, type FailureClass } from './classify.js';
+import { jobNameMatches } from './glob.js';
+import { evaluateRuns, isPassing, latestJobs, settledJob, type BatchResult } from './plan-batches.js';
 import type { PlanContext } from './plan-context.js';
 import { eject, failureEvidence } from './plan-eject.js';
-import type { BatchMemory, FailureRecord, JobState, Verdict } from './world.js';
+import type { BatchEntry, BatchMemory, FailureRecord, JobState, Verdict } from './world.js';
 
 export type FailedResult = Extract<BatchResult, { state: 'failed' }>;
+
+/** Key prefix of the records fail fast (plan-fail-fast.ts) keeps in `batch.failures`: `early:<runId>#<attempt>`. */
+export const EARLY_KEY_PREFIX = 'early:';
 
 /** Refused rerun requests for one run before its failure is handled without a rerun. */
 export const MAX_RERUN_REFUSALS = 3;
@@ -75,9 +82,15 @@ export function handleFailure(ctx: PlanContext, b: BatchMemory, failed: FailedRe
 
   let cls: Classification;
   if (prior?.action === 'decide') {
-    const verdict = decisionVerdict(ctx, prior.decisionId ?? '');
-    if (verdict === null) return 'keep';
-    cls = { class: verdictClass(verdict), rule: `classify_unknown ${prior.decisionId ?? ''} answered ${verdict}` };
+    const early = b.failures[EARLY_KEY_PREFIX + key];
+    const reusedEarly = early?.action === 'decide' && early.decisionId === prior.decisionId;
+    if (!reusedEarly || canReuseEarly(ctx, b, result, early)) {
+      const verdict = decisionVerdict(ctx, prior.decisionId ?? '');
+      if (verdict === null) return 'keep';
+      cls = { class: verdictClass(verdict), rule: `classify_unknown ${prior.decisionId ?? ''} answered ${verdict}` };
+    } else {
+      cls = classifyBatch(result.failed, ctx.policy);
+    }
   } else {
     cls = classifyBatch(result.failed, ctx.policy);
   }
@@ -221,45 +234,137 @@ function breaker(ctx: PlanContext, b: BatchMemory, n: number, rule: string): voi
   });
 }
 
-function ejectCulprit(ctx: PlanContext, b: BatchMemory, result: FailedResult, key: string, cls: Classification): FailureOutcome {
+/** Ejects the batch's culprit for a real failure; `note` is appended to the evidence. Also used by fail-fast (plan-fail-fast.ts). */
+export function ejectCulprit(ctx: PlanContext, b: BatchMemory, result: Pick<FailedResult, 'failed'>, key: string, cls: Classification, note = ''): FailureOutcome {
   ctx.mem.counters.consecutiveInfra = 0;
-  (b.failures ??= {})[key] = { class: 'pr', action: 'eject', rule: cls.rule };
-  // Batch size 1: the only unmerged entry is the culprit. Bisect (C-8) replaces this.
-  const culprit = b.entries.find((e) => !e.merged);
+  const landed = b.entries.filter((e) => e.merged);
+  const unmerged = b.entries.filter((e) => !e.merged);
   const evidence = failureEvidence(result.failed);
+  // After partial landing, a batch-wide tip failure may come from an already-merged
+  // entry rather than the remaining PRs: drop and requeue without ejecting anyone.
+  if (landed.length > 0) {
+    (b.failures ??= {})[key] = { class: 'pr', action: 'rebuild', rule: cls.rule };
+    ctx.emit({
+      kind: 'alert',
+      severity: 'info',
+      text: `${b.ref} failed after #${landed.map((e) => e.pr).join(', #')} already merged (${evidence}${note}); not blaming remaining ${unmerged.map((e) => `#${e.pr}`).join(', ')}, requeuing on main`,
+    });
+    for (const e of unmerged) ctx.notes.set(e.pr, `${b.ref} failed after partial merge; requeuing on main`);
+    return 'discard';
+  }
+  // More than one PR: the culprit is unknown, so nobody is ejected; the PRs are retested in smaller groups (C-8).
+  if (unmerged.length > 1) {
+    (b.failures ??= {})[key] = { class: 'pr', action: 'bisect', rule: cls.rule };
+    bisect(ctx, b, unmerged, `${evidence}${note}`);
+    return 'discard';
+  }
+  (b.failures ??= {})[key] = { class: 'pr', action: 'eject', rule: cls.rule };
+  // One PR left: it is the culprit.
+  const culprit = unmerged[0];
   const again = cls.rule.startsWith('failed again') ? ' (failed again after one rerun)' : '';
-  if (culprit) eject(ctx, culprit.pr, culprit.headSha, 'ci-failure', `${evidence}${again}`);
+  if (culprit) eject(ctx, culprit.pr, culprit.headSha, 'ci-failure', `${evidence}${again}${note}`);
   return 'discard';
 }
 
+function canReuseEarly(
+  ctx: PlanContext,
+  b: BatchMemory,
+  result: FailedResult,
+  early: FailureRecord | undefined,
+): early is FailureRecord & { decisionId: string } {
+  if (early?.action !== 'decide' || !early.decisionId) return false;
+  const onlyAggregateGates = result.failed.length > 0 && result.failed.every((j) => j.conclusion === 'failure' && isAggregate(j));
+  return onlyAggregateGates && uncoveredFailFastJobs(ctx, b, result, early.failedJobs).length === 0;
+}
+
+/** Puts each unmerged PR of a failed batch into a bisect group; they go back to the front of the queue (batching.ts). */
+function bisect(ctx: PlanContext, b: BatchMemory, unmerged: readonly BatchEntry[], evidence: string): void {
+  const groups = bisectGroups(unmerged, ctx.policy.batching.parallel);
+  groups.forEach((g, i) => {
+    for (const e of g) {
+      const entry = ctx.mem.entries[String(e.pr)];
+      if (entry && entry.headSha === e.headSha) entry.group = `${b.id}/${i}`;
+    }
+  });
+  const split = groups.map((g) => g.map((e) => `#${e.pr}`).join(' + ')).join(', then ');
+  ctx.emit({ kind: 'alert', severity: 'info', text: `${b.ref} failed with ${unmerged.length} PRs (${evidence}); retesting ${split} to find the culprit` });
+  for (const e of unmerged) ctx.notes.set(e.pr, `${b.ref} failed; retesting in a smaller batch to find the culprit`);
+}
+
 function askUnknown(ctx: PlanContext, b: BatchMemory, result: FailedResult, key: string, cls: Classification): FailureOutcome {
+  // Fail fast (plan-fail-fast.ts) may already have asked about this same run attempt
+  // while it was going: one question per failure, so its decision is reused only when
+  // every failed required check is a failing aggregate gate (`isAggregate`) and every
+  // failed fail-fast job in the run is already covered.
+  const early = b.failures?.[EARLY_KEY_PREFIX + key];
+  if (canReuseEarly(ctx, b, result, early)) {
+    const id = early.decisionId;
+    const verdict = decisionVerdict(ctx, id);
+    if (verdict === null) {
+      (b.failures ??= {})[key] = { class: 'unknown', action: 'decide', rule: `${cls.rule}; reusing the fail-fast decision ${id}`, decisionId: id };
+      return 'keep';
+    }
+    return act(ctx, b, result, key, { class: verdictClass(verdict), rule: `classify_unknown ${id} answered ${verdict}` });
+  }
   const hp = ctx.policy.hooks.classifyUnknown;
-  const culprit = b.entries.find((e) => !e.merged);
   // Kill switch on (or unknown): nobody can answer, take the default now.
-  if (!ctx.grokAvailable || hp.deadlineS === 0 || !culprit) {
+  if (!ctx.grokAvailable || hp.deadlineS === 0 || b.entries.every((e) => e.merged)) {
     return act(ctx, b, result, key, { class: verdictClass(hp.default), rule: `unknown (${cls.rule}); classify_unknown default ${hp.default}` });
   }
+  openUnknownDecision(ctx, b, key, cls.rule);
+  return 'keep';
+}
+
+function uncoveredFailFastJobs(ctx: PlanContext, b: BatchMemory, result: FailedResult, covered?: readonly string[]): JobState[] {
+  if (covered === undefined || !b.refSha) return [];
+  const failFast = ctx.policy.queueRef.failFastJobs;
+  if (failFast.length === 0) return [];
+  const runKeys = new Set(result.runs.map((r) => `${r.runId}#${r.attempt}`));
+  const coveredSet = new Set(covered);
+  const out: JobState[] = [];
+  for (const [name, hit] of latestJobs(b.refSha, ctx.world.runs)) {
+    if (!runKeys.has(`${hit.run.runId}#${hit.run.attempt}`)) continue;
+    const job = settledJob(hit.job, hit.run);
+    if (!job || (job.conclusion !== 'failure' && job.conclusion !== 'timed_out')) continue;
+    if (!jobNameMatches(name, failFast) || coveredSet.has(name)) continue;
+    out.push(job);
+  }
+  return out;
+}
+
+/** Asks `classify_unknown` about `b` (PR-scoped when one unmerged entry remains, else `'queue'`) and records the open decision under `key`. */
+export function openUnknownDecision(
+  ctx: PlanContext,
+  b: BatchMemory,
+  key: string,
+  rule: string,
+  failedJobs?: string[],
+): void {
+  const hp = ctx.policy.hooks.classifyUnknown;
   const { mem, world } = ctx;
+  const unmerged = b.entries.filter((e) => !e.merged);
+  const single = unmerged.length === 1 ? unmerged[0] : null;
+  const subject: number | 'queue' = single ? single.pr : 'queue';
+  const headSha = single ? single.headSha : null;
   mem.counters.decisionSeq += 1;
   const id = `d-${String(mem.counters.decisionSeq).padStart(4, '0')}`;
   const deadline = hp.deadlineS === null ? null : world.now + hp.deadlineS * 1000;
   mem.decisions.push({
     id,
     hook: 'classify_unknown',
-    subject: culprit.pr,
-    headSha: culprit.headSha,
+    subject,
+    headSha,
     requestedAt: world.now,
     deadline,
     default: hp.default,
     answer: null,
   });
-  (b.failures ??= {})[key] = { class: 'unknown', action: 'decide', rule: cls.rule, decisionId: id };
-  ctx.emit({ kind: 'requestDecision', decisionId: id, hook: 'classify_unknown', subject: culprit.pr, deadline, default: hp.default });
-  return 'keep';
+  (b.failures ??= {})[key] = { class: 'unknown', action: 'decide', rule, decisionId: id, ...(failedJobs ? { failedJobs } : {}) };
+  ctx.emit({ kind: 'requestDecision', decisionId: id, hook: 'classify_unknown', subject, deadline, default: hp.default });
 }
 
 /** The answer to a `classify_unknown` decision, its default once due, or null while it is open. */
-function decisionVerdict(ctx: PlanContext, id: string): Verdict | null {
+export function decisionVerdict(ctx: PlanContext, id: string): Verdict | null {
   const d = ctx.mem.decisions.find((x) => x.id === id);
   if (!d) return ctx.policy.hooks.classifyUnknown.default;
   if (d.answer !== null) return d.answer;

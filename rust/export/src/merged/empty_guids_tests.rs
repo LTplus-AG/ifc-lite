@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::{GuidModel, PlannerGuids};
-use crate::merged::guid::Origin;
+use crate::merged::guid::{deterministic_global_id as deterministic, Origin};
 use crate::merged::plan::ModelIndex;
 use crate::merged::units::resolve_model_modes;
 use crate::{MergedModel, UnitReconciliation};
@@ -120,4 +120,36 @@ fn uses_source_order_for_first_local_and_marks_repeated_new_global_id_unknown() 
         let b_repeat = file(1, &[format!("#6=IFCWALL('{dup}',$,'Wall 1',$,$,$,$,'W-1',.STANDARD.);")]);
         assert_eq!(run(&[a_dup, b_repeat])[1], HashMap::new());
     }
+}
+
+#[test]
+fn a_re_stamp_skips_a_global_id_its_model_still_writes_so_a_later_repeat_unifies_onto_that_record() {
+    // B keeps its edited wall apart; its first mint candidate K is B's own #7, so the emit loop re-stamps the wall
+    // past K (#12719) and C's copy of #7 unifies onto it. Recording the wall under K would keep C's copy apart.
+    let wall = guid("wall");
+    let k = deterministic(&format!("{wall}#1"));
+    let models_text = [
+        file(0, &[format!("#6=IFCWALL('{wall}',$,'Wall',$,$,$,$,'W-1',.STANDARD.);")]),
+        file(1, &[
+            format!("#6=IFCWALL('{wall}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);"),
+            format!("#7=IFCWALL('{k}',$,'Other',$,$,$,$,'W-2',.STANDARD.);"),
+        ]),
+        file(2, &[format!("#7=IFCWALL('{k}',$,'Other',$,$,$,$,'W-2',.STANDARD.);")]),
+    ];
+    let models: Vec<MergedModel> = models_text.iter().enumerate()
+        .map(|(i, text)| MergedModel { content: text.as_bytes(), id: i.to_string(), included: None })
+        .collect();
+    let modes = resolve_model_modes(&models, UnitReconciliation::default(), 1.0);
+    let origins = Origin::all(&models, &modes);
+    let indexes: Vec<ModelIndex> = models.iter().map(|m| ModelIndex::build(m.content)).collect();
+    let included: Vec<HashSet<u32>> = indexes.iter().map(|index| index.order.iter().copied().collect()).collect();
+    let remap = HashMap::new();
+    let mut planner = PlannerGuids::new(1.0);
+    let mut plan = |i: usize| planner.plan(&GuidModel {
+        index: &indexes[i], included: &included[i], remap: &remap, first: i == 0, compatible: true,
+        base: i as u32 * 100, scale: 1.0, origin: &origins[i], salt: &models[i].id, schemas: ("IFC4", "IFC4"),
+    });
+    plan(0);
+    assert_eq!(plan(1), HashMap::new());
+    assert_eq!(plan(2), HashMap::from([(7, 107)]));
 }

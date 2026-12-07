@@ -10,7 +10,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { IfcParser, asSourceBytes } from '@ifc-lite/parser';
+import { IfcParser, asSourceBytes, deterministicGlobalId } from '@ifc-lite/parser';
 import { getCompleteEntityIndex } from './entity-iteration.js';
 import { isSharedContainerType, readLocalGuids } from './merged-guid.js';
 import { PlannerGuids, type PlannerGuidModel } from './merged-planner-guids.js';
@@ -91,5 +91,20 @@ describe('PlannerGuids (#12648)', () => {
       planner3.plan(aDup);
       expect(planner3.plan(bRepeat)).toEqual(new Map());
     }
+  });
+
+  it('skips a GlobalId the model still writes when replaying a re-stamp, so a later repeat unifies onto that record (#12719)', async () => {
+    // Twin of the Rust `a_re_stamp_skips_a_global_id_its_model_still_writes_so_a_later_repeat_unifies_onto_that_record`.
+    const wall = guid('wall'), k = deterministicGlobalId(`${wall}#1`);
+    const a = await plannerModel([`#6=IFCWALL('${wall}',$,'Wall',$,$,$,$,'W-1',.STANDARD.);`], 0);
+    const b = await plannerModel([
+      `#6=IFCWALL('${wall}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);`,
+      `#7=IFCWALL('${k}',$,'Other',$,$,$,$,'W-2',.STANDARD.);`,
+    ], 1);
+    const c = await plannerModel([`#7=IFCWALL('${k}',$,'Other',$,$,$,$,'W-2',.STANDARD.);`], 2);
+    const planner = new PlannerGuids(scale => scale === 1, isSharedContainerType);
+    planner.plan(a);
+    expect(planner.plan(b)).toEqual(new Map());
+    expect(planner.plan(c)).toEqual(new Map([[7, 107]]));
   });
 });

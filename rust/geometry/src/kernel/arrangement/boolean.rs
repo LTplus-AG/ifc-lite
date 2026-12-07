@@ -24,7 +24,7 @@ use num_traits::ToPrimitive;
 /// (e.g. duplicated cutter prisms) are kept once, owned by the LOWEST mesh index.
 ///
 /// Returns `(union, conforming)`. `conforming == false` ⇒ the N-way arrangement
-/// left an unrecovered constraint ([`MultiArrangement::unrecovered`]): some
+/// left an unrecovered constraint ([`super::MultiArrangement::unrecovered`]): some
 /// sub-triangle STRADDLES another operand's boundary and its centroid
 /// classification is unreliable, so the union may be TORN. This is the SAME
 /// non-conformity condition [`difference_all`] HARD-REJECTS — surfaced here as a

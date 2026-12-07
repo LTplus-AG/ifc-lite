@@ -475,3 +475,21 @@ fn mixed_explicit_and_lpi_straddling_plane_preserves_centroid_on_surface() {
     assert!(c.on_surface(&[t]));
     assert!(!budget::tripped());
 }
+
+#[test]
+fn underflowed_explicit_orient3d_does_not_accept_off_plane_centroid() {
+    let _caps = budget::GLOBAL_CAP_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _element = budget::enter_element();
+    budget::begin();
+    let s = 2.0_f64.powi(-400);
+    let t = [[0.0, 0.0, 0.0], [s, 0.0, s], [0.0, s, 0.0]];
+    let mut arr = crate::kernel::arrangement::arrange(&[], &[]);
+    // Exact centroid is (s/6, s/6, 7s/24), off the plane z = x by s/8, while
+    // triple products are O(s^3) = O(2^-1200) and underflow in Shewchuk f64.
+    let v0 = arr.interner.intern(e([s / 8.0, s / 8.0, s / 4.0]));
+    let v1 = arr.interner.intern(e([s / 4.0, s / 8.0, 3.0 * s / 8.0]));
+    let v2 = arr.interner.intern(e([s / 8.0, s / 4.0, s / 4.0]));
+    let c = BoundaryCentroid::new(&arr, [v0, v1, v2]).expect("within budget");
+    assert!(!c.on_surface(&[t]));
+    assert!(!budget::tripped());
+}

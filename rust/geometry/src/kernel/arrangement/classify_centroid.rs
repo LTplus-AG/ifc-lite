@@ -149,7 +149,18 @@ fn vertex_plane_sign(
     t: &Tri,
 ) -> Option<Sign> {
     if let ImplicitPoint::Explicit(p) = interner.get(v) {
-        return Some(orient3d_explicit(*p, t[0], t[1], t[2]));
+        let s = orient3d_explicit(*p, t[0], t[1], t[2]);
+        if s != Sign::Zero {
+            return Some(s);
+        }
+        // `orient3d_explicit` (Shewchuk f64 expansion) can underflow to 0.0
+        // when triple products fall below subnormal f64; only certify Zero via
+        // exact integer arithmetic (`fixed`), otherwise return None so the
+        // caller runs `orient3d_exact_pt`.
+        return interner
+            .lam(v)
+            .as_ref()
+            .and_then(|lam| crate::kernel::fixed::indirect_orient3d_from_lam(lam, t[0], t[1], t[2]));
     }
     let iv = interner.lam_iv(v);
     if let Some(s) = crate::kernel::interval::indirect_orient3d(&iv.0, iv.1, t[0], t[1], t[2]) {

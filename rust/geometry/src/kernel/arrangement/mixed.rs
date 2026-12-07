@@ -122,15 +122,11 @@ fn cmp_lam_iv_or_order(p: &ImplicitPoint, piv: &interval::IvLam, q: &ImplicitPoi
     order(p, q)
 }
 #[cfg_attr(target_arch = "wasm32", inline(never))]
-fn canonical_cached(
-    points: &mut Vec<ImplicitPoint>,
-) -> Option<(Vec<interval::IvLam>, Vec<std::cell::OnceCell<Option<crate::kernel::fixed::Lam>>>)> {
+fn canonical_cached(points: &mut Vec<ImplicitPoint>) -> Option<Vec<interval::IvLam>> {
     if !charge() { return None; }
     let n = points.len();
     if n <= 1 {
-        let lams = points.iter().map(interval::ilambda_cached).collect();
-        let fixed = (0..n).map(|_| std::cell::OnceCell::new()).collect();
-        return Some((lams, fixed));
+        return Some(points.iter().map(interval::ilambda_cached).collect());
     }
     let lams: Vec<interval::IvLam> = points.iter().map(interval::ilambda_cached).collect();
     let fixed: Vec<std::cell::OnceCell<Option<crate::kernel::fixed::Lam>>> =
@@ -145,16 +141,12 @@ fn canonical_cached(
     });
     if budget::tripped() { return None; }
     let mut old_pts: Vec<Option<ImplicitPoint>> = points.drain(..).map(Some).collect();
-    let mut old_fix: Vec<Option<std::cell::OnceCell<Option<crate::kernel::fixed::Lam>>>> =
-        fixed.into_iter().map(Some).collect();
     let mut out_lams = Vec::with_capacity(idx.len());
-    let mut out_fix = Vec::with_capacity(idx.len());
     for i in idx {
         points.push(old_pts[i].take().expect("unique index"));
         out_lams.push(lams[i]);
-        out_fix.push(old_fix[i].take().expect("unique index"));
     }
-    Some((out_lams, out_fix))
+    Some(out_lams)
 }
 fn canonical(points: &mut Vec<ImplicitPoint>) -> bool {
     canonical_cached(points).is_some()
@@ -242,7 +234,7 @@ pub(super) struct PreparedGenerated {
 pub(super) fn prepare_generated(generated: &[ImplicitPoint]) -> Option<PreparedGenerated> {
     if generated.is_empty() || budget::tripped() { return None; }
     let mut points = generated.to_vec();
-    let (lambdas, _) = canonical_cached(&mut points)?;
+    let lambdas = canonical_cached(&mut points)?;
     let boxes: Vec<Option<crate::kernel::broadphase::Aabb>> = points
         .iter()
         .zip(&lambdas)

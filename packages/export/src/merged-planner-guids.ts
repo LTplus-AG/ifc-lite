@@ -47,7 +47,7 @@
 import { deterministicGlobalId } from '@ifc-lite/parser';
 import { isTypeObject } from './merged-content-key.js';
 import { matchCopy, recordOrigin, textOf, type ModelOrigin, type RecordOrigin } from './merged-content-guids.js';
-import { canUnifyByGlobalId } from './merged-guid.js';
+import { canUnifyByGlobalId, sourceFirstOwners } from './merged-guid.js';
 import { typeSetIds } from './merged-type-sets.js';
 
 /** Where the emit pass will have recorded a GlobalId, or `null` when that is not knowable up front. */
@@ -131,12 +131,15 @@ export class PlannerGuids {
     }
     const mintedRecords: [string, KnownRecord][] = [];
     // Replay deterministic GlobalId minting in emit order (ascending express id,
-    // matching `CompactEntityIndex` in `MergedExporter`) rather than source byte order (#12719).
+    // matching `CompactEntityIndex` in `MergedExporter`) rather than source byte order.
+    // A GlobalId this model repeats stays with its source-first copy, as at emit (#12719).
+    const owners = sourceFirstOwners(model.guids, id => !model.unifiedEarlier(id) && model.isIncluded(id) && !unified.has(id), this.emitted);
     for (const [id, guid] of inEmitOrder(model.guids)) {
       if (model.unifiedEarlier(id) || !model.isIncluded(id) || unified.has(id)) continue;
       const type = model.typeOf(id);
       const uncertainEntity = !canUnifyByGlobalId(type) || typeSets.has(id) || this.isContainer(type);
-      if (!this.emitted.has(guid)) {
+      const owner = owners.get(guid);
+      if (!this.emitted.has(guid) && (owner === undefined || owner === id)) {
         this.emitted.set(guid, true);
         if (uncertainEntity) this.uncertainEmitted.add(guid);
         continue;
@@ -144,8 +147,8 @@ export class PlannerGuids {
       let emittedGuid = deterministicGlobalId(`${guid}#${model.modelId}`);
       let n = 0;
       let skippedUncertain = false;
-      while (this.emitted.has(emittedGuid)) {
-        if (this.uncertainEmitted.has(emittedGuid) || uncertainGuids.has(emittedGuid)) skippedUncertain = true;
+      while (this.emitted.has(emittedGuid) || owners.has(emittedGuid)) {
+        if (this.uncertainEmitted.has(emittedGuid) || uncertainGuids.has(emittedGuid) || owners.has(emittedGuid)) skippedUncertain = true;
         emittedGuid = deterministicGlobalId(`${guid}#${model.modelId}#${n++}`);
       }
       const mintUncertain = uncertainEntity || this.uncertainEmitted.has(guid) || uncertainGuids.has(guid) || skippedUncertain;

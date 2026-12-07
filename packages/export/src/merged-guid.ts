@@ -104,22 +104,48 @@ export function readLeadingGuid(entityText: string): string | null {
   return GLOBAL_ID_RE.test(raw) ? raw : null;
 }
 
+const NO_GUIDS: ReadonlyMap<string, unknown> = new Map();
+
+/**
+ * The GlobalIds one model introduces on more than one written record, each
+ * mapped to the local id that comes first in source byte order. That record
+ * keeps the GlobalId and the others are re-stamped, as in Rust, which emits in
+ * `ModelIndex::order`; the TS emit loop runs in express-id order (#12719).
+ * `localGuids` must be in source order (`readLocalGuids`). A GlobalId already
+ * in `emitted` is left out: an earlier model owns it.
+ */
+export function sourceFirstOwners(
+  localGuids: ReadonlyMap<number, string>,
+  written: (localId: number) => boolean,
+  emitted: ReadonlyMap<string, unknown>,
+): Map<string, number> {
+  const owners = new Map<string, number>(), repeated = new Set<string>();
+  for (const [id, guid] of localGuids) {
+    if (!written(id) || emitted.has(guid)) continue;
+    if (owners.has(guid)) repeated.add(guid);
+    else owners.set(guid, id);
+  }
+  for (const guid of owners.keys()) if (!repeated.has(guid)) owners.delete(guid);
+  return owners;
+}
+
 /**
  * Mint a fresh, deterministic, collision-free GlobalId for an entity whose id
  * collides. Seeded from the original GlobalId and the model's stable id so the
  * output is reproducible and does not churn when an unrelated earlier model
- * changes size; checked against both already-emitted ids and the ids minted
- * so far for this model.
+ * changes size; checked against already-emitted ids, the ids minted so far
+ * for this model, and `reserved` (source-first owners not yet written).
  */
 export function mintUniqueGuid(
   original: string,
   modelId: string,
   emitted: ReadonlyMap<string, unknown>,
   pendingMinted: Set<string>,
+  reserved: ReadonlyMap<string, unknown> = NO_GUIDS,
 ): string {
   let candidate = deterministicGlobalId(`${original}#${modelId}`);
   let n = 0;
-  while (emitted.has(candidate) || pendingMinted.has(candidate)) {
+  while (emitted.has(candidate) || pendingMinted.has(candidate) || reserved.has(candidate)) {
     candidate = deterministicGlobalId(`${original}#${modelId}#${n++}`);
   }
   pendingMinted.add(candidate);

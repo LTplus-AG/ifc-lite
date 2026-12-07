@@ -1345,7 +1345,7 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     expect(dangling(dropped.content)).toEqual([]);
   });
 
-  it('keeps B\'s site when A introduces a repeated GlobalId out of expressId order under dropEmptyContainers (#12719)', async () => {
+  it('gives the source-first copy a GlobalId A repeats out of expressId order, and keeps B\'s site (#12719)', async () => {
     const dupGuid = guid('dupnew');
     // Model A introduces dupGuid twice with #9 ('Wall 1') before #6 ('Wall 2') in source order.
     // The drop planner marks newly-introduced repeated GlobalIds as unknown (matching Rust empty_guids.rs)
@@ -1369,9 +1369,41 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
       `#6=IFCWALL('${dupGuid}',$,'Wall 1',$,$,$,$,'W-1',.STANDARD.);`,
       `#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('rcb_dup')}',$,$,$,(#6),#4);`,
     ];
-    const { content } = await merge([await model('a', a), await model('b', b)], { dropEmptyContainers: true, mergeSites: 'by-name' });
-    expect(content).toContain(guid('siteb_dup'));
-    expect(dangling(content)).toEqual([]);
+    const inputs = [await model('a', a), await model('b', b)];
+    for (const dropEmptyContainers of [false, true]) {
+      const options = { schema: 'IFC4' as const, dropEmptyContainers, mergeSites: 'by-name' as const };
+      const { content } = await merge(inputs, options);
+      expect(new TextDecoder().decode((await new MergedExporter(inputs).exportAsync(options)).content)).toBe(content); // both writers
+      // The source-first copy (#9 'Wall 1') keeps dupGuid, as in Rust, so B's 'Wall 1' unifies onto it.
+      const walls = linesOf(content, 'IFCWALL');
+      expect(walls).toHaveLength(2);
+      expect(walls.filter(line => line.includes(`'${dupGuid}'`))).toEqual([expect.stringContaining("'Wall 1'")]);
+      const wall2 = walls.find(line => line.includes("'Wall 2'"))!;
+      expect(wall2).toBeDefined();
+      expect(wall2).not.toContain(dupGuid);
+      expect(content).toContain(guid('siteb_dup'));
+      expect(dangling(content)).toEqual([]);
+    }
+  });
+
+  it('never mints a re-stamped copy onto a GlobalId a source-first copy still has to write (#12719)', async () => {
+    const dupGuid = guid('dupnew'), minted = deterministicGlobalId(`${dupGuid}#a`);
+    // Emit order is #6, #7, #9, #10. #6 is re-stamped first; its first candidate is
+    // `minted`, which #10 (source-first over #7) has not written yet.
+    const a = [
+      `#1=IFCPROJECT('${guid('pa_res')}',$,'P',$,$,$,$,$,#3);`,
+      '#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      '#3=IFCUNITASSIGNMENT((#2));',
+      `#9=IFCWALL('${dupGuid}',$,'Wall 1',$,$,$,$,'W-1',.STANDARD.);`,
+      `#6=IFCWALL('${dupGuid}',$,'Wall 2',$,$,$,$,'W-2',.STANDARD.);`,
+      `#10=IFCWALL('${minted}',$,'Wall 3',$,$,$,$,'W-3',.STANDARD.);`,
+      `#7=IFCWALL('${minted}',$,'Wall 4',$,$,$,$,'W-4',.STANDARD.);`,
+    ];
+    const walls = linesOf((await merge([await model('a', a)])).content, 'IFCWALL');
+    const guidOf = (name: string) => { const line = walls.find(l => l.includes(`'${name}'`))!; return line.slice(line.indexOf("'") + 1, line.indexOf("'") + 23); };
+    expect(guidOf('Wall 1')).toBe(dupGuid);
+    expect(guidOf('Wall 3')).toBe(minted);
+    expect(new Set(walls.map(line => line.slice(line.indexOf("'") + 1, line.indexOf("'") + 23))).size).toBe(4);
   });
 
   it('replays deterministic minting in emit order so C carrying a minted GlobalId never drops Site C when B repeats WALL out of expressId order (#12719)', async () => {

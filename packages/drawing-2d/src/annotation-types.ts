@@ -57,6 +57,8 @@ export interface AnnotationText {
   hAlign: 'left' | 'center' | 'right';
   /** Which line of the text sits on `at` across the baseline. */
   vAlign: 'baseline' | 'bottom' | 'middle' | 'top';
+  /** Authored CSS text colour (`#rrggbb`); falls back to black when absent. */
+  color?: string;
   /** Express id of the owning `IfcAnnotation`, when known. */
   entityId?: number;
 }

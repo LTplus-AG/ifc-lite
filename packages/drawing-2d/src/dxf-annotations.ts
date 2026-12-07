@@ -50,6 +50,9 @@ export function writeAnnotationTexts(
     const along = Math.hypot(bx, by);
     const scale = along > 1e-12 ? Math.abs(bx * ay - by * ax) / along : Math.hypot(ax, ay);
     const height = Number.isFinite(scale) && scale > 0 ? t.height * scale : t.height;
-    writeText(writer, { position: t.at, text: t.value, height, direction: t.direction, hAlign: t.hAlign, vAlign: t.vAlign }, layer, map);
+    writeText(writer, {
+      position: t.at, text: t.value, height, direction: t.direction, hAlign: t.hAlign, vAlign: t.vAlign,
+      ...(t.color ? { color: t.color } : {}),
+    }, layer, map);
   }
 }

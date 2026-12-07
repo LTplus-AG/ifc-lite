@@ -86,4 +86,32 @@ describe('annotation text channel', () => {
     expect(svg).toContain('font-size="0.350"');
     expect(svg.match(/<text /g)).toHaveLength(2);
   });
+
+  it('SVG and DXF preserve authored text colour and fall back to black when absent', () => {
+    const redLabel: AnnotationText = { ...label, value: 'RED', color: '#ff0000' };
+    const svg = exportToSVG(drawing([redLabel, label]));
+    const texts = svg.match(/<text [^>]*>[^<]*<\/text>/g) ?? [];
+    expect(texts).toHaveLength(2);
+    expect(texts[0]).toContain('fill="#ff0000"');
+    expect(texts[1]).not.toContain('fill=');
+
+    const dxfTexts = parseDxf(exportToDXF(drawing([redLabel, label]))).entities
+      .filter((e): e is DxfTextEntity => e.kind === 'text');
+    expect(dxfTexts).toHaveLength(2);
+    expect(dxfTexts[0].colorNumber).toBe(1); // ACI 1 = #ff0000
+    expect(dxfTexts[1].colorNumber).not.toBe(1);
+  });
+
+  it('SVG: preserves small positive model-space font sizes, anchors, and rotation pivots without changing ordinary text', () => {
+    const svg = createAnnotationTextLayer([
+      { ...label, value: 'TINY', at: { x: 0.0004, y: 0.0004 }, height: 0.0001, direction: { x: 0, y: 1 } },
+      { ...label, value: 'SMALL', height: 0.00035 },
+      { ...label, value: 'NORMAL', height: 0.35 },
+    ], (p) => p);
+    const sizes = [...svg.matchAll(/font-size="([\d.]+)"/g)].map((m) => m[1]);
+    expect(sizes).toEqual(['0.000100', '0.000350', '0.350']);
+    expect(svg).toContain('x="0.000400" y="0.000400" font-size="0.000100"');
+    expect(svg).toContain('rotate(90.000 0.000400 0.000400)');
+    expect(svg).toContain('x="5.000" y="5.000" font-size="0.350"');
+  });
 });

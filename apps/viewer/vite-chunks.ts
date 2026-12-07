@@ -123,6 +123,19 @@ export const stepExportChunkGroup = {
   ].join('')),
 };
 
+/**
+ * Claim DXF drawing-export writers (and annotation DXF helpers) before the
+ * recursive `drawing-2d` group, which is eager because startup slices read
+ * presets and section helpers from `@ifc-lite/drawing-2d`. Only the lazy
+ * Drawing panel export path calls `exportToDXF`.
+ */
+export const dxfExportChunkGroup = {
+  name: 'dxf-export',
+  priority: 50,
+  includeDependenciesRecursively: false,
+  test: /\/packages\/drawing-2d\/src\/(?:dxf-exporter|dxf-annotations)\.(?:ts|js)$/,
+};
+
 /** A non-recursive group that claims exactly these `apps/viewer/src` modules (`.ts`, no query). */
 function allowlistGroup(name: string, modules: readonly string[]) {
   const escaped = modules.map((module) => module.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'));

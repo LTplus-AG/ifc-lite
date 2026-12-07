@@ -326,6 +326,17 @@ fn hatch_distance_accepts_an_ifc_vector_directly() {
         panic!("hatch expected")
     };
     assert!(approx(spacing, 0.15), "{spacing}");
+
+    // Equivalent direction ratios with extreme exponents must not underflow/overflow when normalized.
+    for dir in ["(0.,1.E-200)", "(0.,1.E200)"] {
+        let extreme = s.replace("#66=IFCDIRECTION((0.,1.));", &format!("#66=IFCDIRECTION({dir});"));
+        let SymbolicFillStyle::Hatch { spacing, .. } =
+            style_of(RADIAN_PROJECT, &extreme, Some("#24"))
+        else {
+            panic!("hatch expected for {dir}");
+        };
+        assert!(approx(spacing, 0.15), "{dir}: {spacing}");
+    }
 }
 
 /// A one-component direction is malformed, not `(x, 0)`: with lines along +Y

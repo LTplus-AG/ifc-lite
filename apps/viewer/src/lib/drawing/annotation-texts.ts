@@ -16,6 +16,12 @@ import type { AnnotationText, Drawing2D, Point2D } from '@ifc-lite/drawing-2d';
 import type { AnnotationText2D } from '@/lib/overlay-parse/symbolic-shapes';
 import { drawingCoveringPoints } from './annotation-bounds';
 
+const hex = (v: number): string => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0');
+const cssColor = (c: readonly [number, number, number, number] | undefined): string | undefined => {
+  if (!c || !(c[3] > 0) || !c.every(Number.isFinite)) return undefined;
+  return `#${hex(c[0])}${hex(c[1])}${hex(c[2])}`;
+};
+
 /**
  * An IFC `BoxAlignment` ("bottom-left", "top-middle", "center", ...) as the
  * text-box anchor. The IFC string is vertical first, horizontal second; a
@@ -53,12 +59,14 @@ export function annotationTextsToDrawing(texts: readonly AnnotationText2D[]): An
     const len = Math.hypot(t.dirX, t.dirY);
     const dir = len > 1e-9 ? { x: t.dirX / len, y: t.dirY / len } : { x: 1, y: 0 };
     const down = -(t.lineYOffset ?? 0);
+    const color = cssColor(t.color);
     out.push({
       at: { x: t.x - dir.y * down, y: t.y + dir.x * down },
       value: t.content,
       height: t.height,
       direction: dir,
       ...boxAlignment(t.alignment),
+      ...(color ? { color } : {}),
       entityId: t.ownerId,
     });
   }

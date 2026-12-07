@@ -134,7 +134,12 @@ fn read_hatching(
         let [rx, ry, rz] = decoder
             .direction3(vector.ref_at(slot::IfcVector::ORIENTATION)?)
             .ok()?;
-        let rnorm = (rx * rx + ry * ry + rz * rz).sqrt();
+        let max_c = rx.abs().max(ry.abs()).max(rz.abs());
+        if !max_c.is_finite() || max_c <= 0.0 {
+            return None;
+        }
+        let (sx, sy, sz) = (rx / max_c, ry / max_c, rz / max_c);
+        let rnorm = (sx * sx + sy * sy + sz * sz).sqrt();
         if !rnorm.is_finite() || rnorm <= 0.0 {
             return None;
         }
@@ -142,8 +147,7 @@ fn read_hatching(
         if !mag.is_finite() || mag <= 0.0 {
             return None;
         }
-        let scale = mag / rnorm;
-        (rx * scale, ry * scale, rz * scale)
+        ((sx / rnorm) * mag, (sy / rnorm) * mag, (sz / rnorm) * mag)
     } else {
         let dist = start.as_float()?.abs() * unit_scale;
         if !dist.is_finite() || dist <= 0.0 {

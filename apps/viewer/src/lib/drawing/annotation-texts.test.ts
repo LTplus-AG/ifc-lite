@@ -40,6 +40,15 @@ describe('annotationTextsToDrawing', () => {
   it('drops text it cannot draw', () => {
     assert.equal(annotationTextsToDrawing([text({ content: '' }), text({ height: 0 }), text({ x: NaN })]).length, 0);
   });
+
+  it('preserves authored text colour and omits it when absent or transparent', () => {
+    const [red] = annotationTextsToDrawing([text({ color: [1, 0, 0, 1] })]);
+    assert.equal(red.color, '#ff0000');
+    const [transparent] = annotationTextsToDrawing([text({ color: [1, 0, 0, 0] })]);
+    assert.equal(transparent.color, undefined);
+    const [unstyled] = annotationTextsToDrawing([text()]);
+    assert.equal(unstyled.color, undefined);
+  });
 });
 
 describe('boxAlignment', () => {

@@ -140,6 +140,19 @@ describe('annotation fill channel', () => {
     expect(width).toBeGreaterThan(0);
   });
 
+  it('SVG: submillimetre fill rings remain nondegenerate while ordinary polygons keep 3 decimals', () => {
+    const tiny: AnnotationFill = { polygon: { outer: square(0, 0, 0.0004), holes: [] }, style: { kind: 'solid', color: '#3366cc' }, entityId: 21 };
+    const tinyOffset: AnnotationFill = { polygon: { outer: square(10, 10, 0.0004), holes: [] }, style: { kind: 'solid', color: '#3366cc' }, entityId: 22 };
+    const body = createAnnotationFillLayer([tiny, tinyOffset, solid], (p) => p, 0.0002);
+    const ds = [...body.matchAll(/<path d="([^"]+)"/g)].map((m) => m[1]);
+    expect(ds).toHaveLength(3);
+    expect(ds[0]).toContain('0.000400');
+    expect(new Set(ds[0].replace(/^M | Z$/g, '').split(' L ')).size).toBe(4);
+    expect(ds[1]).toContain('10.000400');
+    expect(new Set(ds[1].replace(/^M | Z$/g, '').split(' L ')).size).toBe(4);
+    expect(ds[2]).toBe('M 1.000 1.000 L 5.000 1.000 L 5.000 5.000 L 1.000 5.000 Z');
+  });
+
   it('DXF: the background of a hatch is not written (R12 has no fill); the boundary is, in the line colour', () => {
     const withBg: AnnotationFill = { ...hatched, style: { kind: 'hatch', color: '#aa0000', angle: 30, spacing: 0.5, background: { color: '#0000ff' } } };
     const dxf = exportToDXF(drawing([withBg]));

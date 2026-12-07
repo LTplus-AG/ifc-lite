@@ -148,3 +148,16 @@ test('#11247 claims STEP writers and conversion tables ahead of recursive export
     'declared-property-type.ts',
   ]) assert.equal(group.test.test(`/repo/packages/export/src/${file}`), false, file);
 });
+
+test('dxfExportChunkGroup claims DXF drawing writers ahead of recursive drawing-2d', () => {
+  const group = (chunks as Record<string, unknown>).dxfExportChunkGroup as Group | undefined;
+  assert.ok(group, 'DXF drawing export needs its own chunk group');
+  assert.ok(group.priority > 0, 'must outrank the recursive legacy group');
+  assert.equal(group.includeDependenciesRecursively, false);
+  for (const file of ['dxf-exporter.ts', 'dxf-annotations.ts']) {
+    assert.ok(group.test.test(`/repo/packages/drawing-2d/src/${file}`), file);
+  }
+  for (const file of ['index.ts', 'styles.ts', 'svg-exporter.ts']) {
+    assert.equal(group.test.test(`/repo/packages/drawing-2d/src/${file}`), false, file);
+  }
+});

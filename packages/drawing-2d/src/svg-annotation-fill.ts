@@ -14,14 +14,31 @@ const sigNum = (n: number): string => {
   return n.toFixed(Math.min(12, Math.max(3, 2 - Math.floor(Math.log10(n)))));
 };
 
-const ring = (points: readonly Point2D[], map: (p: Point2D) => Point2D): string => {
+/** Decimal places for ring coordinates: 3 for ordinary spans, scaled up so submillimetre rings stay nondegenerate. */
+const coordDigits = (pts: readonly Point2D[]): number => {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const q of pts) {
+    if (q.x < minX) minX = q.x;
+    if (q.y < minY) minY = q.y;
+    if (q.x > maxX) maxX = q.x;
+    if (q.y > maxY) maxY = q.y;
+  }
+  const span = Math.max(maxX - minX, maxY - minY);
+  return span > 0 && Number.isFinite(span) ? Math.min(12, Math.max(3, 2 - Math.floor(Math.log10(span)))) : 3;
+};
+
+const mappedRing = (points: readonly Point2D[], map: (p: Point2D) => Point2D): { d: string; digits: number } | null => {
   const out: Point2D[] = [];
   for (const p of points) {
     const q = map(p);
     if (Number.isFinite(q.x) && Number.isFinite(q.y)) out.push(q);
   }
-  if (out.length < 3) return '';
-  return `M ${out.map((q) => `${svgNum(q.x)} ${svgNum(q.y)}`).join(' L ')} Z`;
+  if (out.length < 3) return null;
+  const digits = coordDigits(out);
+  return { d: `M ${out.map((q) => `${svgNum(q.x, digits)} ${svgNum(q.y, digits)}`).join(' L ')} Z`, digits };
 };
 
 /**
@@ -44,8 +61,13 @@ export function createAnnotationFillLayer(
   let body = '';
   const patterns = new Map<string, string>();
   for (const fill of fills) {
-    const d = [fill.polygon.outer, ...fill.polygon.holes].map((r) => ring(r, map)).filter(Boolean);
-    if (!d[0] || !ring(fill.polygon.outer, map)) continue; // a hole alone is not a region
+    const outer = mappedRing(fill.polygon.outer, map);
+    if (!outer) continue; // a hole alone is not a region
+    const d = [outer.d];
+    for (const h of fill.polygon.holes) {
+      const hole = mappedRing(h, map);
+      if (hole) d.push(hole.d);
+    }
     const id = fill.entityId !== undefined ? entityIdAttr(fill.entityId) : '';
     const path = d.join(' ');
     const { style } = fill;
@@ -69,7 +91,7 @@ export function createAnnotationFillLayer(
       const width = style.lineWidth && style.lineWidth > 0 ? style.lineWidth * unit : pitch * DEFAULT_HATCH_WIDTH;
       // The lines run through the region's first boundary point, as on the
       // canvas, so the screen and the file put them in the same places.
-      const phase = `${svgNum(o.x)} ${svgNum(o.y)}|${svgNum(turn)}`;
+      const phase = `${svgNum(o.x, outer.digits)} ${svgNum(o.y, outer.digits)}|${svgNum(turn)}`;
       const bg = style.background;
       const key = `${phase}|${sigNum(pitch)}|${sigNum(width)}|${style.color}|${bg ? `${bg.color}/${bg.opacity ?? 1}` : ''}`;
       let pid = patterns.get(key);
@@ -81,7 +103,7 @@ export function createAnnotationFillLayer(
           ? `      <rect x="0" y="0" width="${p}" height="${p}" fill="${escapeXml(bg.color)}"${bg.opacity !== undefined && bg.opacity < 1 ? ` fill-opacity="${svgNum(Math.max(0, bg.opacity))}"` : ''} stroke="none"/>\n`
           : '';
         // Tile row `pitch/2` lies on the line through `o`.
-        defs += `    <pattern id="${pid}" patternUnits="userSpaceOnUse" width="${p}" height="${p}" patternTransform="translate(${svgNum(o.x)} ${svgNum(o.y)}) rotate(${svgNum(turn)}) translate(0 ${svgNum(-pitch / 2, 6)})">\n`
+        defs += `    <pattern id="${pid}" patternUnits="userSpaceOnUse" width="${p}" height="${p}" patternTransform="translate(${svgNum(o.x, outer.digits)} ${svgNum(o.y, outer.digits)}) rotate(${svgNum(turn)}) translate(0 ${svgNum(-pitch / 2, 6)})">\n`
           + backdrop
           + `      <line x1="0" y1="${sigNum(pitch / 2)}" x2="${p}" y2="${sigNum(pitch / 2)}" stroke="${escapeXml(style.color)}" stroke-width="${sigNum(width)}"/>\n    </pattern>\n`;
       }

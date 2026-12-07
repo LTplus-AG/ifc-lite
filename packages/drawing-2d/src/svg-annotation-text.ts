@@ -13,6 +13,10 @@ const BASELINE = {
 } as const;
 const ANCHOR = { left: 'start', center: 'middle', right: 'end' } as const;
 
+/** Decimal places giving a positive glyph height at least three significant digits (min 3, max 12). */
+const sizeDigits = (n: number): number =>
+  Number.isFinite(n) && n > 0 ? Math.min(12, Math.max(3, 2 - Math.floor(Math.log10(n)))) : 3;
+
 /**
  * The authored annotation text layer, empty when there is none.
  *
@@ -32,9 +36,13 @@ export function createAnnotationTextLayer(texts: readonly AnnotationText[], map:
     // The size follows the output scale: how far a unit of baseline travels.
     const size = dirLen > 0 ? t.height * (outLen / dirLen) : 0;
     if (!(size > 0) || !Number.isFinite(size) || !Number.isFinite(at.x) || !Number.isFinite(at.y)) continue;
+    const digits = sizeDigits(size);
+    const x = svgNum(at.x, digits);
+    const y = svgNum(at.y, digits);
     const angle = outLen > 1e-12 ? (Math.atan2(tip.y - at.y, tip.x - at.x) * 180) / Math.PI : 0;
-    const turn = Math.abs(angle) > 1e-9 ? ` transform="rotate(${svgNum(angle)} ${svgNum(at.x)} ${svgNum(at.y)})"` : '';
-    body += `    <text x="${svgNum(at.x)}" y="${svgNum(at.y)}" font-size="${svgNum(size)}" text-anchor="${ANCHOR[t.hAlign]}" dominant-baseline="${BASELINE[t.vAlign]}"${turn}>${escapeXml(t.value)}</text>\n`;
+    const turn = Math.abs(angle) > 1e-9 ? ` transform="rotate(${svgNum(angle)} ${x} ${y})"` : '';
+    const fill = t.color ? ` fill="${escapeXml(t.color)}"` : '';
+    body += `    <text x="${x}" y="${y}" font-size="${svgNum(size, digits)}" text-anchor="${ANCHOR[t.hAlign]}" dominant-baseline="${BASELINE[t.vAlign]}"${fill}${turn}>${escapeXml(t.value)}</text>\n`;
   }
   if (!body) return '';
   return `  <g id="annotation-text" font-family="Arial, sans-serif" fill="#000000" stroke="none" xml:space="preserve">\n${body}  </g>\n`;

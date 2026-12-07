@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet};
 use crate::deterministic_global_id;
 use crate::step_text::quoted;
 
-use super::base::{qty, PSet, QSet};
+use super::base::{pvt, qty, PSet, Prop, QSet};
 use super::collect::Collected;
 use super::cow::{SourceEnums, SourceEnumeration, SourceMembers};
 use super::jsval::{to_step_real, JsVal};
@@ -77,14 +77,28 @@ pub(crate) const AMBIGUOUS_ENUM_MEMBER: &str = "";
 /// so the value is split at its separators in every way that names only
 /// members: it is written as members when exactly one way does, and as a
 /// single value when none does or several do.
-fn enumerated_tokens(pass: &Pass<'_, '_>, source: Option<&SourceEnumeration>, value: &serde_json::Value) -> Option<(u32, Vec<String>)> {
+fn enumerated_tokens(pass: &Pass<'_, '_>, source: Option<&SourceEnumeration>, prop: &Prop) -> Option<(u32, Vec<String>)> {
     let source = source?;
-    let value = value.as_str()?;
+    let value = prop.value.as_str()?;
     if !pass.will_be_emitted(source.reference) || pass.skip.contains(&source.reference) {
         return None;
     }
+    if let Some(unit) = prop.unit.as_deref().filter(|u| !u.is_empty()) {
+        let preferred = normalize_map_unit_name(unit);
+        let requested = find_length_unit_reference(&preferred, pass.src, &|id| pass.is_deleted(id))?;
+        if source.unit_ref != Some(requested) || !pass.will_be_emitted(requested) || pass.skip.contains(&requested) {
+            return None;
+        }
+    }
+    let required = match prop.ty {
+        pvt::STRING | pvt::ENUM => None,
+        pvt::LABEL => Some("IFCLABEL("),
+        pvt::IDENTIFIER => Some("IFCIDENTIFIER("),
+        pvt::TEXT => Some("IFCTEXT("),
+        _ => return None,
+    };
     let tokens = unique_split(&source.tokens, &value.split(", ").collect::<Vec<_>>())?;
-    if tokens.iter().any(|t| t == AMBIGUOUS_ENUM_MEMBER) {
+    if tokens.iter().any(|t| t == AMBIGUOUS_ENUM_MEMBER || required.is_some_and(|p| !t.starts_with(p))) {
         return None;
     }
     Some((source.reference, tokens))
@@ -179,7 +193,7 @@ fn pset_lines(
             }
             // An edited enumerated value stays one when the new value is one
             // of its enumeration's; otherwise it is a single value.
-            if let Some((reference, tokens)) = enumerated_tokens(pass, enums.and_then(|e| e.get(&prop.name)), &prop.value) {
+            if let Some((reference, tokens)) = enumerated_tokens(pass, enums.and_then(|e| e.get(&prop.name)), prop) {
                 let id = pass.allocate()?;
                 lines.push((
                     id,

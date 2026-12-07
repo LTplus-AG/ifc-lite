@@ -160,14 +160,20 @@ export function unmodifiedSourceMembers(
   return members;
 }
 
-/** An edited `IfcPropertyEnumeratedValue`'s enumeration: its reference and the STEP token each allowed value is written with. */
+/** An edited `IfcPropertyEnumeratedValue`'s enumeration: its reference, member tokens, optional unedited Unit ref, and any edit-declared dataType. */
 export interface SourceEnumeration {
   readonly ref: number;
   readonly tokens: ReadonlyMap<string, string>;
+  /** Source `IfcPropertyEnumeration.Unit` reference (slot 2), when present and unedited. */
+  readonly unitRef?: number;
+  /** Explicit `IfcValue` wrapper declared by the edit (`mutation.dataType`, uppercase), or `null` when the edit declared none. */
+  readonly declaredDataType?: string | null;
 }
 
 /** `IfcPropertyEnumeration.EnumerationValues`: a positional edit of this slot changes what the enumeration allows. */
 const ENUMERATION_VALUES_SLOT = 1;
+/** `IfcPropertyEnumeration.Unit`: a positional edit of this slot changes the enumeration's unit. */
+const ENUMERATION_UNIT_SLOT = 2;
 /** `IfcPropertyEnumeratedValue.EnumerationReference` in every bundled schema. */
 const ENUMERATION_REFERENCE_SLOT = 3;
 
@@ -192,7 +198,11 @@ export function editedSourceEnumerations(
 ): Map<string, SourceEnumeration> {
   const found = new Map<string, SourceEnumeration>();
   const extractor = ctx.entityExtractor;
-  if (!extractor || typeof view.getPropertyMutation !== 'function') return found;
+  if (!extractor || typeof view.getPropertyMutation !== 'function'
+    || typeof view.getPositionalMutationsForEntity !== 'function'
+    || typeof view.getAttributeMutationsForEntity !== 'function'
+    || typeof view.isDeleted !== 'function'
+    || typeof view.getTypeMutations !== 'function') return found;
   const seen = new Set<string>();
   // getTypeMutations() copies the whole retype map, so take one snapshot per call and only once a member needs it.
   let retypes: ReturnType<MutablePropertyView['getTypeMutations']> | undefined;
@@ -205,7 +215,8 @@ export function editedSourceEnumerations(
     if (!entity || typeof name !== 'string' || seen.has(name)) continue;
     seen.add(name);
     if (entity.type.toUpperCase() !== 'IFCPROPERTYENUMERATEDVALUE') continue;
-    if (view.getPropertyMutation(entityId, setName, name) === undefined) continue;
+    const mutation = view.getPropertyMutation(entityId, setName, name);
+    if (mutation === undefined) continue;
     const enumRef = entity.attributes[3];
     if (typeof enumRef !== 'number') continue;
     // A member whose own EnumerationReference the session edited names another enumeration than the source's: its value is a single value.
@@ -220,8 +231,13 @@ export function editedSourceEnumerations(
     // @raw-entity-enumeration-ok point lookup of the source enumeration; a deleted, retyped or edited one was skipped on the lines above
     const enumEntry = ctx.dataStore.entityIndex.byId.get(enumRef);
     if (!enumEntry || !ctx.isReadableSourceRef(enumEntry)) continue;
-    const members = extractor.extractEntity(enumEntry)?.attributes[1];
+    const enumAttrs = extractor.extractEntity(enumEntry)?.attributes;
+    const members = enumAttrs?.[1];
     if (!Array.isArray(members)) continue;
+    const enumUnitEdited = view.getPositionalMutationsForEntity(enumRef)?.has(ENUMERATION_UNIT_SLOT)
+      || view.getAttributeMutationsForEntity(enumRef).some((edit) => edit.name === 'Unit');
+    const unitRef = !enumUnitEdited && typeof enumAttrs?.[2] === 'number' ? enumAttrs[2] : undefined;
+    const declaredDataType = mutation.dataType?.trim().toUpperCase() || null;
     const tokens = new Map<string, string>();
     let writable = true;
     for (const m of members) {
@@ -233,7 +249,7 @@ export function editedSourceEnumerations(
       const seenToken = tokens.get(m[1]);
       tokens.set(m[1], seenToken !== undefined && seenToken !== token ? AMBIGUOUS_ENUM_MEMBER : token);
     }
-    if (writable && tokens.size > 0) found.set(name, { ref: enumRef, tokens });
+    if (writable && tokens.size > 0) found.set(name, { ref: enumRef, tokens, ...(unitRef !== undefined ? { unitRef } : {}), declaredDataType });
   }
   return found;
 }

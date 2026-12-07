@@ -13,6 +13,10 @@ import { IfcParser, extractPropertiesOnDemand, type IfcDataStore } from '@ifc-li
 import { PropertyValueType } from '@ifc-lite/data';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { StepExporter } from './step-exporter.js';
+import { generatePropertySetEntities } from './step-property-set-generators.js';
+import type { PropertySetContext } from './step-property-set-readers.js';
+import { createSourceRefReader } from './source-ref-bounds.js';
+import { getEffectiveEntityIndex } from './effective-index.js';
 
 const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 
@@ -215,5 +219,125 @@ describe('the limits of an enumerated edit (#12552 review)', () => {
         expect(out).toMatch(new RegExp(`IFCPROPERTYSINGLEVALUE\\('Status',\\$,IFCLABEL\\('${value}'\\),\\$\\);`));
       }
     });
+  });
+
+  it('preserves pre-PR positional parameter order on generatePropertySetEntities (sourceUnits, sourceText, then sourceEnums)', async () => {
+    const { store, view } = await setup();
+    let nextId = 100;
+    const ctx: PropertySetContext = {
+      dataStore: store,
+      entityExtractor: null,
+      mutationView: view,
+      isReadableSourceRef: createSourceRefReader(store.source),
+      allocateExpressId: () => nextId++,
+      ownerHistory: { fallbackRef: null, byEntity: new Map() },
+      applySourceLineMutations: (_id, text) => ({ text, attributed: false, retyped: false, positional: false, unreadable: false }),
+    };
+    const effective = getEffectiveEntityIndex(store, view, true);
+    const psets = [{
+      name: 'Pset_WallCommon',
+      globalId: '18KOgExr53LPlg5lwhO6kc',
+      properties: [
+        { name: 'Mass', value: 12.5, type: PropertyValueType.Real },
+        { name: 'Status', value: 'EXISTING', type: PropertyValueType.String },
+      ],
+    }];
+    const sourceUnits = new Map([['Pset_WallCommon', new Map([['Mass', 99]])]]);
+    const sourceText = new Map([['Pset_WallCommon', { description: "'Wall desc'" }]]);
+    const sourceEnums = new Map([['Pset_WallCommon', new Map([['Status', { ref: 20, tokens: new Map([['EXISTING', "IFCLABEL('EXISTING')"]]) }]])]]);
+    const canRef = (id: number) => id === 99 || id === 20;
+
+    // Pre-PR 11-argument positional call (sourceEnums omitted): sourceUnits (10th) and sourceText (11th) must stay in their slots.
+    const withoutEnums = generatePropertySetEntities(
+      ctx, 8, psets, () => true, effective, undefined, undefined, undefined, canRef, sourceUnits, sourceText,
+    ).lines.join('\n');
+    expect(withoutEnums).toContain("IFCPROPERTYSINGLEVALUE('Mass',$,IFCREAL(12.5),#99);");
+    expect(withoutEnums).toMatch(/IFCPROPERTYSET\('[^']+',\$,'Pset_WallCommon','Wall desc',\(/);
+    expect(withoutEnums).toContain("IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('EXISTING'),$);");
+
+    // 12-argument positional call with sourceEnums appended at the end: keeps unit, description, and enumeration together.
+    const withEnums = generatePropertySetEntities(
+      ctx, 8, psets, () => true, effective, undefined, undefined, undefined, canRef, sourceUnits, sourceText, sourceEnums,
+    ).lines.join('\n');
+    expect(withEnums).toContain("IFCPROPERTYSINGLEVALUE('Mass',$,IFCREAL(12.5),#99);");
+    expect(withEnums).toMatch(/IFCPROPERTYSET\('[^']+',\$,'Pset_WallCommon','Wall desc',\(/);
+    expect(withEnums).toContain("IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('EXISTING')),#20);");
+  });
+
+  it('preserves an explicitly supplied unit unless the source enumeration carries that same unit', async () => {
+    const withUnits = (enumUnit: string) => FIXTURE
+      .replace("#1=IFCPROJECT('3hDMyWaBD34QvUUlT4RWFp',$,'My Project',$,$,$,$,$,$);",
+        "#1=IFCPROJECT('3hDMyWaBD34QvUUlT4RWFp',$,'My Project',$,$,$,$,$,#5);\n#5=IFCUNITASSIGNMENT((#6,#7));\n#6=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n#7=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);")
+      .replace("#20=IFCPROPERTYENUMERATION('PEnum_Status',(IFCLABEL('NEW'),IFCLABEL('EXISTING'),IFCLABEL('DEMOLISH')),$);",
+        `#20=IFCPROPERTYENUMERATION('PEnum_Status',(IFCLABEL('100'),IFCLABEL('200')),${enumUnit});`);
+
+    // Source enumeration has Unit=$: explicit METRE must route to single value so #6 is written.
+    const noEnumUnit = await setup(withUnits('$'));
+    noEnumUnit.view.setProperty(8, 'Pset_WallCommon', 'Status', '100', PropertyValueType.String, 'METRE');
+    const outNoUnit = exportOf(noEnumUnit.store, noEnumUnit.view);
+    expect(outNoUnit).not.toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status'/);
+    expect(outNoUnit).toContain("IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('100'),#6);");
+
+    // Source enumeration carries a different unit (#7 mm): explicit METRE must write #6 via single value.
+    const otherEnumUnit = await setup(withUnits('#7'));
+    otherEnumUnit.view.setProperty(8, 'Pset_WallCommon', 'Status', '100', PropertyValueType.String, 'METRE');
+    const outOtherUnit = exportOf(otherEnumUnit.store, otherEnumUnit.view);
+    expect(outOtherUnit).not.toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status'/);
+    expect(outOtherUnit).toContain("IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('100'),#6);");
+
+    // Source enumeration already carries the requested unit (#6): stays enumerated.
+    const sameEnumUnit = await setup(withUnits('#6'));
+    sameEnumUnit.view.setProperty(8, 'Pset_WallCommon', 'Status', '100', PropertyValueType.String, 'METRE');
+    const outSameUnit = exportOf(sameEnumUnit.store, sameEnumUnit.view);
+    expect(outSameUnit).toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status',\$,\(IFCLABEL\('100'\)\),#20\);/);
+    expect(outSameUnit).not.toMatch(/IFCPROPERTYSINGLEVALUE\('Status'/);
+
+    // Value-only edit (no explicit unit) stays enumerated even when the enumeration has Unit=$.
+    const valueOnly = await setup(withUnits('$'));
+    valueOnly.view.setProperty(8, 'Pset_WallCommon', 'Status', '100', PropertyValueType.String);
+    expect(exportOf(valueOnly.store, valueOnly.view)).toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status',\$,\(IFCLABEL\('100'\)\),#20\);/);
+  });
+
+  it('honours explicitly declared valueType and dataType instead of silently forcing the enumeration wrapper', async () => {
+    // Incompatible named valueType (Text / Identifier) on an IFCLABEL enumeration routes to single value.
+    const textEdit = await setup();
+    textEdit.view.setProperty(8, 'Pset_WallCommon', 'Status', 'EXISTING', PropertyValueType.Text);
+    const outText = exportOf(textEdit.store, textEdit.view);
+    expect(outText).not.toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status'/);
+    expect(outText).toContain("IFCPROPERTYSINGLEVALUE('Status',$,IFCTEXT('EXISTING'),$);");
+
+    const idEdit = await setup();
+    idEdit.view.setProperty(8, 'Pset_WallCommon', 'Status', 'EXISTING', PropertyValueType.Identifier);
+    expect(exportOf(idEdit.store, idEdit.view)).toContain("IFCPROPERTYSINGLEVALUE('Status',$,IFCIDENTIFIER('EXISTING'),$);");
+
+    // Non-string valueType (Real) on a string enumeration routes to single value.
+    const realEdit = await setup(FIXTURE.replace("(IFCLABEL('NEW'),IFCLABEL('EXISTING'),IFCLABEL('DEMOLISH'))", "(IFCLABEL('100'),IFCLABEL('200'))"));
+    realEdit.view.setProperty(8, 'Pset_WallCommon', 'Status', '100', PropertyValueType.Real);
+    expect(exportOf(realEdit.store, realEdit.view)).toContain("IFCPROPERTYSINGLEVALUE('Status',$,IFCREAL(100.),$);");
+
+    // Explicit incompatible dataType (IfcText) on an IFCLABEL enumeration routes to single value.
+    const dtEdit = await setup();
+    dtEdit.view.setProperty(8, 'Pset_WallCommon', 'Status', 'EXISTING', PropertyValueType.String, undefined, false, 'IfcText');
+    const outDt = exportOf(dtEdit.store, dtEdit.view);
+    expect(outDt).not.toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status'/);
+    expect(outDt).toContain("IFCPROPERTYSINGLEVALUE('Status',$,IFCTEXT('EXISTING'),$);");
+
+    // Conflicting named valueType (Label) + explicit dataType (IfcText) also falls through to single value, while matching Label + IfcLabel stays enumerated.
+    const conflictEdit = await setup();
+    conflictEdit.view.setProperty(8, 'Pset_WallCommon', 'Status', 'EXISTING', PropertyValueType.Label, undefined, false, 'IfcText');
+    expect(exportOf(conflictEdit.store, conflictEdit.view)).not.toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status'/);
+
+    const labelDtMatch = await setup();
+    labelDtMatch.view.setProperty(8, 'Pset_WallCommon', 'Status', 'EXISTING', PropertyValueType.Label, undefined, false, 'IfcLabel');
+    expect(exportOf(labelDtMatch.store, labelDtMatch.view)).toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status',\$,\(IFCLABEL\('EXISTING'\)\),#20\);/);
+
+    // Matching named valueType (Label on IFCLABEL, Text on IFCTEXT) and matching dataType stay enumerated.
+    const labelMatch = await setup();
+    labelMatch.view.setProperty(8, 'Pset_WallCommon', 'Status', 'EXISTING', PropertyValueType.Label);
+    expect(exportOf(labelMatch.store, labelMatch.view)).toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status',\$,\(IFCLABEL\('EXISTING'\)\),#20\);/);
+
+    const textMatch = await setup(FIXTURE.replace("(IFCLABEL('NEW'),IFCLABEL('EXISTING'),IFCLABEL('DEMOLISH'))", "(IFCTEXT('NEW'),IFCTEXT('EXISTING'))"));
+    textMatch.view.setProperty(8, 'Pset_WallCommon', 'Status', 'EXISTING', PropertyValueType.Text);
+    expect(exportOf(textMatch.store, textMatch.view)).toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status',\$,\(IFCTEXT\('EXISTING'\)\),#20\);/);
   });
 });

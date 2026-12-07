@@ -98,9 +98,9 @@ export function generatePropertyAndQuantitySetEntities(
       options.guidRandom,
       sourceMembers,
       canReferenceSourceMember,
-      sourceEnums,
       sourceUnits,
       sourceText,
+      sourceEnums,
     );
     pass.entities.push(...convertAppendedLines(pass, options, newEntities.lines));
     pass.newEntityCount += newEntities.count;

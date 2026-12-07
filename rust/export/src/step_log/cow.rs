@@ -28,14 +28,17 @@ pub(crate) type SourceMembers = HashMap<String, HashMap<String, u32>>;
 /// `IfcPropertyEnumeration.EnumerationValues`: a positional edit of this slot
 /// changes what the enumeration allows.
 const ENUMERATION_VALUES_SLOT: usize = 1;
+/// `IfcPropertyEnumeration.Unit`: a positional edit of this slot changes the enumeration's unit.
+const ENUMERATION_UNIT_SLOT: usize = 2;
 /// `IfcPropertyEnumeratedValue.EnumerationReference` in every bundled schema.
 const ENUMERATION_REFERENCE_SLOT: usize = 3;
 
-/// An edited `IfcPropertyEnumeratedValue`'s enumeration: its reference and the
-/// STEP token each allowed value is written with.
+/// An edited `IfcPropertyEnumeratedValue`'s enumeration: its reference, member
+/// tokens, and optional unedited `Unit` reference (slot 2).
 pub(crate) struct SourceEnumeration {
     pub(crate) reference: u32,
     pub(crate) tokens: HashMap<String, String>,
+    pub(crate) unit_ref: Option<u32>,
 }
 
 /// Property name -> its enumeration, per regenerated set name.
@@ -213,6 +216,9 @@ pub(crate) fn edited_source_enumerations(
         }
         let Some((_, enum_attrs)) = pass.src.entity(reference) else { continue };
         let Some(members) = enum_attrs.get(1).and_then(JsVal::as_arr) else { continue };
+        let unit_edited = pass.overlay.positional.get(&reference).is_some_and(|e| e.iter().any(|(s, _)| *s == ENUMERATION_UNIT_SLOT))
+            || pass.overlay.attributes.get(&reference).is_some_and(|e| e.iter().any(|(n, _)| n == "Unit"));
+        let unit_ref = (!unit_edited).then(|| enum_attrs.get(2).and_then(JsVal::as_num).map(|n| n as u32)).flatten();
         let mut tokens = HashMap::new();
         let mut writable = true;
         for m in members {
@@ -238,7 +244,7 @@ pub(crate) fn edited_source_enumerations(
             }
         }
         if writable && !tokens.is_empty() {
-            found.insert(name.to_string(), SourceEnumeration { reference, tokens });
+            found.insert(name.to_string(), SourceEnumeration { reference, tokens, unit_ref });
         }
     }
     found

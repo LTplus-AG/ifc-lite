@@ -10,7 +10,7 @@
  */
 
 import { serializeValue, ref, getAttributeNamesForSchema } from '@ifc-lite/parser';
-import type { PropertySet, QuantitySet, Quantity } from '@ifc-lite/data';
+import { PropertyValueType, type Property, type PropertySet, type QuantitySet, type Quantity } from '@ifc-lite/data';
 import type { RandomSource } from '@ifc-lite/encoding';
 import type { EffectiveEntityIndex } from './effective-index.js';
 import type { SourceSetText } from './step-property-set-source-text.js';
@@ -43,13 +43,33 @@ export const AMBIGUOUS_ENUM_MEMBER = '';
  * do (`'A, B'` over `A`, `B` and `A, B` is two selections or one).
  */
 function enumeratedValueTokens(
+  ctx: PropertySetContext,
+  effective: EffectiveEntityIndex,
   source: SourceEnumeration | undefined,
-  value: unknown,
+  prop: Property,
   canReference: (id: number) => boolean,
 ): { ref: number; tokens: string[] } | null {
-  if (!source || typeof value !== 'string' || !canReference(source.ref)) return null;
-  const tokens = uniqueSplit(source.tokens, value.split(', '));
-  return tokens && !tokens.includes(AMBIGUOUS_ENUM_MEMBER) ? { ref: source.ref, tokens } : null;
+  if (!source || typeof prop.value !== 'string' || !canReference(source.ref)) return null;
+  // An explicitly supplied unit must stay on the single-value path unless the source enumeration carries that same unit.
+  if (prop.unit) {
+    const requestedUnit = findUnitId(ctx, prop.unit, effective);
+    if (requestedUnit === null || source.unitRef !== requestedUnit || !canReference(requestedUnit)) return null;
+  }
+  // An explicit named valueType or declared dataType must match every emitted member's wrapper; non-string types fall through.
+  const named = prop.type === PropertyValueType.Label ? 'IFCLABEL'
+    : prop.type === PropertyValueType.Identifier ? 'IFCIDENTIFIER'
+    : prop.type === PropertyValueType.Text ? 'IFCTEXT'
+    : prop.type === PropertyValueType.String || prop.type === PropertyValueType.Enum ? undefined
+    : null;
+  if (named === null) return null;
+  const declared = source.declaredDataType !== undefined
+    ? (source.declaredDataType ?? undefined)
+    : prop.dataType?.trim().toUpperCase() || undefined;
+  const tokens = uniqueSplit(source.tokens, prop.value.split(', '));
+  if (!tokens || tokens.includes(AMBIGUOUS_ENUM_MEMBER)) return null;
+  if (named && tokens.some((token) => !token.startsWith(`${named}(`))) return null;
+  if (declared && tokens.some((token) => !token.startsWith(`${declared}(`))) return null;
+  return { ref: source.ref, tokens };
 }
 
 /** The longest value `uniqueSplit` reads, in characters: a longer one is written as a single value rather than scanned. An `IfcLabel` or `IfcIdentifier` holds at most 255. */
@@ -98,9 +118,9 @@ export function generatePropertySetEntities(
   random?: RandomSource,
   sourceMembers?: ReadonlyMap<string, ReadonlyMap<string, number>>,
   canReferenceSourceMember: (id: number) => boolean = willBeEmitted,
-  sourceEnums?: ReadonlyMap<string, ReadonlyMap<string, SourceEnumeration>>,
   sourceUnits?: ReadonlyMap<string, ReadonlyMap<string, number>>,
   sourceText?: ReadonlyMap<string, SourceSetText>,
+  sourceEnums?: ReadonlyMap<string, ReadonlyMap<string, SourceEnumeration>>,
 ): { lines: string[]; count: number; generatedTypeOwnedPsetIds: Map<string, number> } {
   const lines: string[] = [];
   let count = 0;
@@ -140,7 +160,7 @@ export function generatePropertySetEntities(
       // the enumeration (or an enumeration that is not written) falls through
       // to a single value, which is valid where an out-of-set enumerated value
       // would break `IfcPropertyEnumeratedValue` WR1.
-      const enumeratedValue = enumeratedValueTokens(enums?.get(prop.name), prop.value, canReferenceSourceMember);
+      const enumeratedValue = enumeratedValueTokens(ctx, effective, enums?.get(prop.name), prop, canReferenceSourceMember);
       if (enumeratedValue) {
         const enumId = ctx.allocateExpressId();
         count++;

@@ -176,3 +176,81 @@ fn an_ambiguous_string_makes_only_itself_a_single_value() {
         assert!(enumerated(&out).is_none() && single(&out), "{value}: {out}");
     }
 }
+
+#[test]
+fn preserves_explicit_unit_unless_enumeration_matches() {
+    let run = |enum_unit: &str, prop_unit: &str| {
+        let source = format!(
+            "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+#1=IFCPROJECT('3hDMyWaBD34QvUUlT4RWFp',$,'P',$,$,$,$,$,#5);\n\
+#5=IFCUNITASSIGNMENT((#6,#7));\n\
+#6=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n\
+#7=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n\
+#8=IFCWALL('2Z2BGIG3j5fRzbeoRb82Lt',$,'Wall',$,$,$,$,$,.STANDARD.);\n\
+#20=IFCPROPERTYENUMERATION('PEnum_Status',(IFCLABEL('100'),IFCLABEL('200')),{enum_unit});\n\
+#21=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('100')),#20);\n\
+#23=IFCPROPERTYSET('18KOgExr53LPlg5lwhO6kc',$,'Pset_WallCommon',$,(#21));\n\
+#24=IFCRELDEFINESBYPROPERTIES('3RvuyBKU97PewBz7cjM$Si',$,$,$,(#8),#23);\n\
+ENDSEC;\nEND-ISO-10303-21;\n"
+        );
+        let unit_field = if prop_unit.is_empty() { String::new() } else { format!(r#","unit":"{prop_unit}""#) };
+        let log = MutationLog::from_json(&format!(
+            r#"{{"mutations":[{{"type":"CREATE_PROPERTY_SET","entityId":8,"psetName":"Pset_WallCommon","newValue":[{{"name":"Status","value":"100","type":0{unit_field}}}]}}]}}"#
+        ))
+        .expect("log");
+        export_step_with_log(source.as_bytes(), &StepOptions::default(), &log)
+            .expect("export")
+            .0
+    };
+    let no_enum_unit = run("$", "METRE");
+    assert!(enumerated(&no_enum_unit).is_none(), "{no_enum_unit}");
+    assert!(no_enum_unit.contains("IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('100'),#6);"), "{no_enum_unit}");
+
+    let other_enum_unit = run("#7", "METRE");
+    assert!(enumerated(&other_enum_unit).is_none(), "{other_enum_unit}");
+    assert!(other_enum_unit.contains("IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('100'),#6);"), "{other_enum_unit}");
+
+    let same_enum_unit = run("#6", "METRE");
+    assert!(enumerated(&same_enum_unit).is_some_and(|l| l.contains("(IFCLABEL('100')),#20)")), "{same_enum_unit}");
+    assert!(!single(&same_enum_unit), "{same_enum_unit}");
+
+    let value_only = run("$", "");
+    assert!(enumerated(&value_only).is_some_and(|l| l.contains("(IFCLABEL('100')),#20)")), "{value_only}");
+}
+
+#[test]
+fn honours_explicit_value_type_on_enumerated_edit() {
+    let run = |members: &str, value: &str, value_type: u8| {
+        let source = format!(
+            "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+#1=IFCPROJECT('3hDMyWaBD34QvUUlT4RWFp',$,'P',$,$,$,$,$,$);\n\
+#8=IFCWALL('2Z2BGIG3j5fRzbeoRb82Lt',$,'Wall',$,$,$,$,$,.STANDARD.);\n\
+#20=IFCPROPERTYENUMERATION('PEnum_Status',({members}),$);\n\
+#21=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#20);\n\
+#23=IFCPROPERTYSET('18KOgExr53LPlg5lwhO6kc',$,'Pset_WallCommon',$,(#21));\n\
+#24=IFCRELDEFINESBYPROPERTIES('3RvuyBKU97PewBz7cjM$Si',$,$,$,(#8),#23);\n\
+ENDSEC;\nEND-ISO-10303-21;\n"
+        );
+        let log = MutationLog::from_json(&format!(
+            r#"{{"mutations":[{{"type":"UPDATE_PROPERTY","entityId":8,"psetName":"Pset_WallCommon","propName":"Status","oldValue":"NEW","newValue":"{value}","valueType":{value_type}}}]}}"#
+        ))
+        .expect("log");
+        export_step_with_log(source.as_bytes(), &StepOptions::default(), &log)
+            .expect("export")
+            .0
+    };
+    let label_members = "IFCLABEL('NEW'),IFCLABEL('EXISTING')";
+    // Text (7) and Identifier (6) mismatch IFCLABEL -> single value.
+    let text_out = run(label_members, "EXISTING", 7);
+    assert!(enumerated(&text_out).is_none() && text_out.contains("IFCPROPERTYSINGLEVALUE('Status',$,IFCTEXT('EXISTING'),$);"), "{text_out}");
+    let id_out = run(label_members, "EXISTING", 6);
+    assert!(enumerated(&id_out).is_none() && id_out.contains("IFCPROPERTYSINGLEVALUE('Status',$,IFCIDENTIFIER('EXISTING'),$);"), "{id_out}");
+    // Real (1) mismatches string enumeration -> single value.
+    let real_out = run("IFCLABEL('100'),IFCLABEL('200')", "100", 1);
+    assert!(enumerated(&real_out).is_none() && real_out.contains("IFCPROPERTYSINGLEVALUE('Status',$,IFCREAL(100.),$);"), "{real_out}");
+    // Matching Label (5) on IFCLABEL and Text (7) on IFCTEXT stay enumerated.
+    let label_match = run(label_members, "EXISTING", 5);
+    assert!(enumerated(&label_match).is_some_and(|l| l.contains("(IFCLABEL('EXISTING')),#20)")), "{label_match}");
+    let text_match = run("IFCTEXT('NEW'),IFCTEXT('EXISTING')", "EXISTING", 7);
+    assert!(enumerated(&text_match).is_some_and(|l| l.contains("(IFCTEXT('EXISTING')),#20)")), "{text_match}");
+}

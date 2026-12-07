@@ -211,7 +211,7 @@ export function roofCreaseLines(
   if (plane.axis !== 'y' || plane.customPlane || !isRoofType(mesh.ifcType)) return [];
   const view = vec3Normalize(getViewDirectionForPlane(plane));
   const target = alreadyOriented ? mesh : orientMeshFaces(mesh);
-  const seen = extractor.extractEdges(target).filter((e) => e.type === 'crease' && e.face0Normal !== null && e.face1Normal !== null
+  const seen = extractor.extractEdges(target, { preserveNormals: true }).filter((e) => e.type === 'crease' && e.face0Normal !== null && e.face1Normal !== null
     && vec3Dot(e.face0Normal, view) < -FACING_EPSILON && vec3Dot(e.face1Normal, view) < -FACING_EPSILON);
   return extractor.edgesToProjectionLines(seen.flatMap((e) => splitAtCut(e, plane)), plane, bands);
 }

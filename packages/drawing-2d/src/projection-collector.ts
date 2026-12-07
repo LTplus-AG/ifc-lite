@@ -28,7 +28,7 @@ import { type CutSide, type ProjectionBandDepths, getViewDirectionForPlane, outl
 import { isFeatureElementType } from './feature-elements.js';
 import { type BandedMesh, meshSpansPlanCut, projectionBandMeshes, splitMeshAtCut } from './projection-clip.js';
 import { removeCoveredOverhead } from './projection-overlap.js';
-import { orientRoofMesh, roofBands, roofCreaseLines } from './roof-plan.js';
+import { isRoofType, orientRoofMesh, roofBands, roofCreaseLines } from './roof-plan.js';
 
 export interface ProjectionCollectorOptions {
   includeEdges: boolean;
@@ -89,6 +89,7 @@ export class ProjectionCollector {
       const entity = makeEntityKey(source.modelIndex ?? 0, source.expressId);
       if (isFeatureElementType(source.ifcType) || this.coveredKeys.has(entity)) continue;
       // A roof the plan sees is drawn to its eaves, with its ridges, hips and valleys.
+      const isRoofPlan = config.plane.axis === 'y' && !config.plane.customPlane && isRoofType(source.ifcType);
       const oriented = orientRoofMesh(source, config.plane);
       const bands = roofBands(oriented, config.plane, this.bands);
       this.lines.push(...roofCreaseLines(oriented, config.plane, bands, true));
@@ -100,7 +101,7 @@ export class ProjectionCollector {
         if (outlined) {
           this.lines.push(...outlined);
         } else {
-          const edges = this.edgeExtractor.extractEdges(mesh);
+          const edges = this.edgeExtractor.extractEdges(mesh, isRoofPlan ? { preserveNormals: true } : undefined);
           const silhouettes = this.edgeExtractor.extractSilhouettes(edges, viewDir);
           this.lines.push(...this.edgeExtractor.edgesToProjectionLines(silhouettes, config.plane, bands));
         }

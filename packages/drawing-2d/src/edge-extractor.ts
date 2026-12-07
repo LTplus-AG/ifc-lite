@@ -114,7 +114,7 @@ export class EdgeExtractor {
   /**
    * Extract all feature edges from a mesh
    */
-  extractEdges(mesh: MeshData): EdgeData[] {
+  extractEdges(mesh: MeshData, options?: { preserveNormals?: boolean }): EdgeData[] {
     const { positions, indices, expressId, ifcType, modelIndex, origin } = mesh;
 
     // Weld coincident vertices first (issue #8161): adjacency is keyed by the
@@ -152,14 +152,11 @@ export class EdgeExtractor {
       this.registerEdge(edgeMap, vertexCount, r2, r0, face);
     }
 
-    // Orient closed solids outward before classification (issue #2682). An open
-    // shell's signed-volume sum depends on `indices[0]`, so only closed meshes
-    // (no boundary edges) may flip normals via `windingSign`.
-    let closed = true;
-    for (const info of edgeMap.values()) {
-      if (info.faceIndices.length === 1) { closed = false; break; }
-    }
-    if (closed && this.windingSign(positions, indices) < 0) {
+    // Orient solids outward before classification (issue #2682). Callers that
+    // already oriented a mesh (such as pre-oriented roof plans) opt out via
+    // `preserveNormals: true` so an open shell's `indices[0]`-dependent volume
+    // sum cannot undo their orientation.
+    if (!options?.preserveNormals && this.windingSign(positions, indices) < 0) {
       for (let f = 0; f < faceNormals.length; f++) {
         const n = faceNormals[f];
         faceNormals[f] = vec3(-n.x, -n.y, -n.z);

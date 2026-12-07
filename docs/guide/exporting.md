@@ -1040,7 +1040,7 @@ const result = exporter.export({
 });
 await saveFile('model.ifcx', result.content);  // string; result.stats has counts
 
-// Convert IFCX (STEP-backed or native IFC5) to STEP IFC4
+// Convert STEP-backed IFCX back to its preserved STEP schema (or native IFC5 to IFC4)
 const restored = exportIfcxToStep(result.content);
 await saveFile('restored.ifc', restored.content);
 ```

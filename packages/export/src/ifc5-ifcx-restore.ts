@@ -21,7 +21,7 @@ import { utf8ByteLength } from './ifc5-step-roundtrip.js';
 import { withoutComments } from './step-comment-skip.js';
 
 interface StoredIfcxPayload {
-  formatVersion: number; docStartId?: number; stepDigest?: string;
+  formatVersion: number; docStartId: number; stepDigest: string;
   header: IfcxFile['header']; imports: IfcxFile['imports']; schemas: IfcxFile['schemas'];
   meshRefs?: Array<[number, number]>; guidToPath?: Record<string, string>;
   psetNameMap?: Record<string, Record<string, string>>; propKeyMap?: Record<string, Record<string, string>>;
@@ -195,19 +195,18 @@ export function tryRestoreIfcxFromStep(dataStore: IfcDataStore, mutationView: Mu
   const { payload: parsed, chunkCount } = stored;
 
   const source = asSourceBytes(dataStore.source);
-  if (typeof parsed.stepDigest === 'string' && typeof parsed.docStartId === 'number' && Number.isSafeInteger(parsed.docStartId)) {
-    const docEndId = parsed.docStartId + chunkCount + 1;
-    const digestLines: string[] = [];
-    for (const id of [...dataStore.entityIndex.byId.keys()].sort((a, b) => a - b)) {
-      if (id >= parsed.docStartId && id <= docEndId) continue;
-      const ref = dataStore.entityIndex.byId.get(id)!;
-      const t = ref.type.toUpperCase();
-      if (t === 'IFCCARTESIANPOINTLIST3D' || t === 'IFCTRIANGULATEDFACESET') continue;
-      if (ref.byteOffset < 0 || ref.byteOffset + ref.byteLength > source.byteLength) return undefined;
-      digestLines.push(source.decodeUtf8(ref.byteOffset, ref.byteOffset + ref.byteLength).trim());
-    }
-    if (blake3Digest(digestLines.join('\n')) !== parsed.stepDigest) return undefined;
+  if (typeof parsed.stepDigest !== 'string' || typeof parsed.docStartId !== 'number' || !Number.isSafeInteger(parsed.docStartId)) return undefined;
+  const docEndId = parsed.docStartId + chunkCount + 1;
+  const digestLines: string[] = [];
+  for (const id of [...dataStore.entityIndex.byId.keys()].sort((a, b) => a - b)) {
+    if (id >= parsed.docStartId && id <= docEndId) continue;
+    const ref = dataStore.entityIndex.byId.get(id)!;
+    const t = ref.type.toUpperCase();
+    if (t === 'IFCCARTESIANPOINTLIST3D' || t === 'IFCTRIANGULATEDFACESET') continue;
+    if (ref.byteOffset < 0 || ref.byteOffset + ref.byteLength > source.byteLength) return undefined;
+    digestLines.push(source.decodeUtf8(ref.byteOffset, ref.byteOffset + ref.byteLength).trim());
   }
+  if (blake3Digest(digestLines.join('\n')) !== parsed.stepDigest) return undefined;
 
   const meshRefByIndex = new Map<number, number>();
   if (parsed.meshRefs !== undefined) {

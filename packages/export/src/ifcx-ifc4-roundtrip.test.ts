@@ -103,6 +103,9 @@ describe('Native IFCX -> IFC4 -> IFCX lossless round-trip', () => {
     const extEdited = text.replace("IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.T.),$);", "IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.F.),$);");
     const extRestored = composeIfcx(JSON.parse(new Ifc5Exporter(await parseStep(new TextEncoder().encode(extEdited))).export({ preserveStep: true }).content) as IfcxFile);
     expect([...extRestored.values()].some((n) => n.attributes.get('bsi::ifc::prop::IsExternal') === false)).toBe(true);
+    const noDigestEdited = extEdited.replace(/"stepDigest":"[^"]+",/, '');
+    const noDigestRestored = composeIfcx(JSON.parse(new Ifc5Exporter(await parseStep(new TextEncoder().encode(noDigestEdited))).export({ preserveStep: true }).content) as IfcxFile);
+    expect([...noDigestRestored.values()].some((n) => n.attributes.get('bsi::ifc::prop::IsExternal') === false)).toBe(true);
 
     // Re-hydrated PnIndex remapping, IFC4X3 TagList slot, and malformed STEP geometry rejection
     const pnText = text.replace('((1,2,3),(1,3,4)),$);', '((4,3,2),(4,2,1)),(4,3,2,1));').replace(/IFCCARTESIANPOINTLIST3D\(\(([^;]+)\)\);/, "IFCCARTESIANPOINTLIST3D(($1),('a','b','c','d'));");

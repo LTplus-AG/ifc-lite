@@ -10,9 +10,11 @@
 //!
 //! [`withheld_type_sets`] finds them for the plan to skip:
 //! - the roots are the property set definitions a skipped type object names in
-//!   `HasPropertySets`;
+//!   `HasPropertySets`, and the non-rooted member targets (attributes past the
+//!   `IfcRoot` header) of any skipped property/quantity set definition (#12718);
 //! - the candidates are the roots and what they name, through records that are
-//!   neither skipped nor rooted: an object a property names is kept as is;
+//!   neither skipped, rooted, nor explicitly selected: an object a property
+//!   names is kept as is;
 //! - a candidate is withheld when every record naming it is skipped, outside
 //!   the included closure or withheld, so a set another written record names
 //!   is still written. A cycle among candidates keeps them.
@@ -30,11 +32,29 @@ use super::line_edit::arg_refs;
 use super::plan::ModelIndex;
 use crate::step_text::ref_spans;
 
+/// `IfcRoot` has 4 attributes (`GlobalId, OwnerHistory, Name, Description`);
+/// property-set members (`HasProperties`, `Quantities`, ...) start at slot 4.
+const PSET_MEMBER_START: usize = 4;
+
 /// What a type object's source record names in `HasPropertySets`.
 pub(super) fn type_set_ids(record: &[u8]) -> Vec<u32> {
     StepRecord::parse(record)
         .and_then(|r| r.attrs().nth(HAS_PROPERTY_SETS))
         .map(|slot| ref_spans(slot).filter_map(|span| span.id).collect())
+        .unwrap_or_default()
+}
+
+/// What a property/quantity set definition's source record names past its
+/// `IfcRoot` header (#12718).
+fn pset_member_ids(record: &[u8]) -> Vec<u32> {
+    StepRecord::parse(record)
+        .map(|r| {
+            r.attrs()
+                .skip(PSET_MEMBER_START)
+                .flat_map(ref_spans)
+                .filter_map(|span| span.id)
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -54,10 +74,22 @@ pub(super) fn withheld_type_sets(
     let is = |id: u32, ty: IfcType| index.type_of.get(&id).is_some_and(|t| IfcType::from_str(t).is_subtype_of(ty));
     let (mut candidates, mut seen) = (Vec::new(), HashSet::new());
     for &id in index.order.iter().filter(|id| rooted.contains_key(id) && prunable_types.contains(id)) {
-        if !included.contains(&id) || !is(id, IfcType::IfcTypeObject) { continue; }
-        for set in type_set_ids(line(id)) {
-            if !skipped.contains(&set) && !pinned.contains(&set) && is(set, IfcType::IfcPropertySetDefinition) && seen.insert(set) {
-                candidates.push(set);
+        if !included.contains(&id) { continue; }
+        if is(id, IfcType::IfcTypeObject) {
+            for set in type_set_ids(line(id)) {
+                if !skipped.contains(&set) && !pinned.contains(&set) && is(set, IfcType::IfcPropertySetDefinition) && seen.insert(set) {
+                    candidates.push(set);
+                }
+            }
+        } else if is(id, IfcType::IfcPropertySetDefinition) {
+            for member in pset_member_ids(line(id)) {
+                let open = index.line_bytes(member).is_some()
+                    && !skipped.contains(&member)
+                    && !rooted.contains_key(&member)
+                    && !pinned.contains(&member);
+                if open && seen.insert(member) {
+                    candidates.push(member);
+                }
             }
         }
     }

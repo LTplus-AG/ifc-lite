@@ -259,6 +259,8 @@ fn an_element_with_two_same_name_sets_is_named_when_the_later_relation_is_wrappe
 fn a_property_set_whose_members_are_the_same_still_unifies() {
     let (out, warnings) = merge(&pair(with_pset("a", "a", 20), with_pset("b", "a", 21)), &ifc4());
     assert_eq!(lines_of(&out, "IFCPROPERTYSET").len(), 1, "{out}");
+    assert_eq!(lines_of(&out, "IFCPROPERTYSINGLEVALUE").len(), 1, "orphaned member from model b must be withheld:\n{out}");
+    assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
     assert!(warnings.is_empty(), "{warnings:?}");
 }
 
@@ -1462,4 +1464,66 @@ fn retracts_kept_apart_headline_counts_and_guids_when_omitted_by_upgrade_pruning
         )]);
         assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
     }
+}
+
+#[test]
+fn withholds_orphaned_members_of_unified_sets_while_keeping_shared_and_selected_members_12718() {
+    // 1. Unified IfcPropertySet with nested IfcComplexProperty drops both complex and leaf orphans.
+    let complex_pset = |tag: &str| {
+        let mut lines = building(tag, &Building::default());
+        lines.extend([
+            "#20=IFCPROPERTYSINGLEVALUE('Leaf',$,IFCLABEL('v1'),$);".into(),
+            "#21=IFCCOMPLEXPROPERTY('Group',$,'Usage',(#20));".into(),
+            format!("#30=IFCPROPERTYSET('{}',$,'Pset_Complex',$,(#21));", guid("psetcmplx")),
+            format!("#31=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#6),#30);", guid(&format!("rdc{tag}"))),
+        ]);
+        lines
+    };
+    let (complex_out, _) = merge(&pair(complex_pset("a"), complex_pset("b")), &ifc4());
+    assert_eq!(lines_of(&complex_out, "IFCPROPERTYSET").len(), 1, "{complex_out}");
+    assert_eq!(lines_of(&complex_out, "IFCCOMPLEXPROPERTY").len(), 1, "{complex_out}");
+    assert_eq!(lines_of(&complex_out, "IFCPROPERTYSINGLEVALUE").len(), 1, "{complex_out}");
+    assert!(dangling(&complex_out).is_empty(), "{:?}\n{complex_out}", dangling(&complex_out));
+
+    // 2. Unified IfcElementQuantity with nested IfcPhysicalComplexQuantity drops orphaned quantities.
+    let qto_set = |tag: &str| {
+        let mut lines = building(tag, &Building::default());
+        lines.extend([
+            "#20=IFCQUANTITYLENGTH('Width',$,$,1.5,$);".into(),
+            "#21=IFCPHYSICALCOMPLEXQUANTITY('Sub',$,(#20),'Part',$,$);".into(),
+            format!("#30=IFCELEMENTQUANTITY('{}',$,'Qto_Own',$,$,(#21));", guid("qtoown")),
+            format!("#31=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#6),#30);", guid(&format!("rdq{tag}"))),
+        ]);
+        lines
+    };
+    let (qto_out, _) = merge(&pair(qto_set("a"), qto_set("b")), &ifc4());
+    assert_eq!(lines_of(&qto_out, "IFCELEMENTQUANTITY").len(), 1, "{qto_out}");
+    assert_eq!(lines_of(&qto_out, "IFCPHYSICALCOMPLEXQUANTITY").len(), 1, "{qto_out}");
+    assert_eq!(lines_of(&qto_out, "IFCQUANTITYLENGTH").len(), 1, "{qto_out}");
+    assert!(dangling(&qto_out).is_empty(), "{:?}\n{qto_out}", dangling(&qto_out));
+
+    // 3. A member shared with a surviving property set stays written.
+    let mut shared_b = with_pset("b", "a", 20);
+    shared_b.extend([
+        format!("#35=IFCPROPERTYSET('{}',$,'Pset_Other',$,(#20));", guid("psetother")),
+        format!("#36=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#7),#35);", guid("rdpother")),
+    ]);
+    let (shared_out, _) = merge(&pair(with_pset("a", "a", 20), shared_b), &ifc4());
+    assert_eq!(lines_of(&shared_out, "IFCPROPERTYSET").len(), 2, "{shared_out}");
+    assert_eq!(lines_of(&shared_out, "IFCPROPERTYSINGLEVALUE").len(), 2, "{shared_out}");
+    assert!(dangling(&shared_out).is_empty(), "{:?}\n{shared_out}", dangling(&shared_out));
+
+    // 4. An explicitly selected member survives even when its owning property set unifies.
+    let a_str = file("IFC4", &with_pset("a", "a", 20));
+    let b_str = file("IFC4", &with_pset("b", "a", 20));
+    let (selected_out, _) = export_merged_models(
+        &[
+            MergedModel { content: a_str.as_bytes(), id: "a".into(), included: None },
+            MergedModel { content: b_str.as_bytes(), id: "b".into(), included: Some(vec![1, 4, 5, 6, 7, 8, 20, 30, 31]) },
+        ],
+        &ifc4(),
+    );
+    assert_eq!(lines_of(&selected_out, "IFCPROPERTYSET").len(), 1, "{selected_out}");
+    assert_eq!(lines_of(&selected_out, "IFCPROPERTYSINGLEVALUE").len(), 2, "{selected_out}");
+    assert!(dangling(&selected_out).is_empty(), "{:?}\n{selected_out}", dangling(&selected_out));
 }

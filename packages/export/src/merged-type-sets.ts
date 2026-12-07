@@ -13,9 +13,11 @@
  *
  * {@link withheldTypeSets} finds them for `planModel` to skip:
  * - the roots are the property set definitions a skipped type object names in
- *   `HasPropertySets`;
+ *   `HasPropertySets`, and the non-rooted member targets (attributes past the
+ *   `IfcRoot` header) of any skipped property/quantity set definition (#12718);
  * - the candidates are the roots and what they name, through records that are
- *   neither skipped nor rooted: an object a property names is kept as is;
+ *   neither skipped, rooted, nor explicitly selected: an object a property
+ *   names is kept as is;
  * - a candidate is withheld when no record naming it is written: each is
  *   skipped, withheld, or left out by `visibleOnly` (outside the closure, or
  *   a relationship whose subjects are all hidden). A set another written
@@ -42,10 +44,22 @@ export interface TypeSetVisibility {
   selectedIds?: ReadonlySet<number> | null;
 }
 
+/** `IfcRoot` has 4 attributes (`GlobalId, OwnerHistory, Name, Description`); property-set members start at slot 4. */
+const PSET_MEMBER_START = 4;
+
 /** What a type object's source record names in `HasPropertySets`. */
 export function typeSetIds(record: string): number[] {
   const slot = readStepSlots(record)?.slots[HAS_PROPERTY_SETS];
   return slot === undefined ? [] : refsOutsideStrings(slot);
+}
+
+/** What a property/quantity set definition's source record names past its `IfcRoot` header (#12718). */
+function psetMemberIds(record: string): number[] {
+  const slots = readStepSlots(record)?.slots;
+  if (slots === undefined) return [];
+  const out: number[] = [];
+  for (let i = PSET_MEMBER_START; i < slots.length; i++) out.push(...refsOutsideStrings(slots[i]));
+  return out;
 }
 
 /** The local ids of one later model that no written record would name: see the module header. */
@@ -66,11 +80,18 @@ export function withheldTypeSets(
   const candidates = new Set<number>();
   for (const id of rooted.keys()) {
     if (visibility && !visibility.included.has(id)) continue;
-    if (!prunableTypes.has(id) || !isTypeObject(index.get(id)!.type.toUpperCase())) continue;
-    for (const set of typeSetIds(textOf(bytes, index.get(id)!))) {
-      const ref = index.get(set);
-      const isSet = ref !== undefined && isPropertySetDefinition(ref.type.toUpperCase());
-      if (isSet && !skipped.has(set) && !isSelected(set)) candidates.add(set);
+    if (!prunableTypes.has(id)) continue;
+    const type = index.get(id)!.type.toUpperCase();
+    if (isTypeObject(type)) {
+      for (const set of typeSetIds(textOf(bytes, index.get(id)!))) {
+        const ref = index.get(set);
+        const isSet = ref !== undefined && isPropertySetDefinition(ref.type.toUpperCase());
+        if (isSet && !skipped.has(set) && !isSelected(set)) candidates.add(set);
+      }
+    } else if (isPropertySetDefinition(type)) {
+      for (const member of psetMemberIds(textOf(bytes, index.get(id)!))) {
+        if (index.has(member) && !skipped.has(member) && !rooted.has(member) && !isSelected(member)) candidates.add(member);
+      }
     }
   }
   if (candidates.size === 0) return [];

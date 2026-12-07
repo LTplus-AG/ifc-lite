@@ -25,6 +25,7 @@ export type ReadinessRule =
   | 'hold'
   | 'required-check'
   | 'review-posted'
+  | 'changes-requested'
   | 'unresolved-threads'
   | 'viewer-selection'
   | 'mergeable';
@@ -69,6 +70,10 @@ export function readiness(pr: PrState, policy: QueuePolicy): Readiness {
 
   if (policy.readiness.requireReviewPostedAtHead && !pr.reviewPostedAtHead) {
     return blocked('review-posted', `review not yet posted at ${pr.headSha.slice(0, 7)}`, true);
+  }
+
+  if (pr.changesRequested) {
+    return blocked('changes-requested', 'changes requested by a reviewer with write access');
   }
 
   if (policy.readiness.requireZeroUnresolvedThreads && pr.unresolvedThreads > 0) {

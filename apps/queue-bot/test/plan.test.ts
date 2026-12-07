@@ -664,4 +664,125 @@ describe('transient mergeable unknown', () => {
     expect(out.entries['1'].admitted).toBe(false);
     expect(out.entries['1'].readySince).toBe(T0 - 20_000);
   });
+
+  it('keeps CHANGES_REQUESTED PRs waiting and ejects them from an active batch while clean PRs continue', () => {
+    const p1 = pr(1, { changesRequested: true });
+    const p2 = pr(2);
+    const p3 = pr(3);
+    const sizeThree = policy((p) => {
+      p.batching.maxSize = 3;
+      p.batching.adaptiveBelowFailureRate = 0.3;
+    });
+    const { actions, memory: out } = step(
+      world({
+        prs: [p1, p2, p3],
+        policy: sizeThree,
+        memory: memory((m) => {
+          m.recentOutcomes = outcomes(10);
+          admitted(m, p2, T0 - 20_000);
+          admitted(m, p3, T0 - 10_000);
+        }),
+      }),
+    );
+    expect(actions).toContainEqual(
+      expect.objectContaining({ kind: 'queueCheck', pr: 1, status: 'waiting', title: 'Waiting: changes requested by a reviewer with write access' }),
+    );
+    expect(actions).toContainEqual(expect.objectContaining({ kind: 'buildBatch', prs: [2, 3] }));
+    expect(out.entries['1']).toMatchObject({ readySince: null, admitted: false });
+
+    const inFlight = step(
+      world({
+        prs: [p1, p2, p3],
+        policy: sizeThree,
+        memory: memory((m) => {
+          m.baseSha = MAIN;
+          m.recentOutcomes = outcomes(10);
+          admitted(m, p2, T0 - 20_000);
+          admitted(m, p3, T0 - 10_000);
+          m.batches = [
+            {
+              id: 'b-0001',
+              ref: 'queue/main/b-0001',
+              baseSha: MAIN,
+              status: 'testing',
+              entries: [p1, p2, p3].map((x) => ({ pr: x.number, headSha: x.headSha, tree: `tree-${x.number}`, merged: false })),
+              refSha: sha('tip1'),
+              tipTree: 'tree-3',
+              createdAt: T0 - 60_000,
+              testingSince: T0 - 50_000,
+              singleton: false,
+              conflict: null,
+            },
+          ];
+        }),
+      }),
+    );
+    expect(inFlight.actions).toContainEqual(
+      expect.objectContaining({ kind: 'eject', pr: 1, reason: 'not-ready', evidence: 'changes requested by a reviewer with write access' }),
+    );
+    expect(inFlight.actions).toContainEqual({ kind: 'deleteRef', name: 'queue/main/b-0001' });
+    expect(inFlight.actions).toContainEqual(expect.objectContaining({ kind: 'buildBatch', prs: [2, 3] }));
+  });
+
+  it('auto-holds a PR on repeated 405 repository rule violations instead of re-batching it', () => {
+    const p1 = pr(1);
+    const p2 = pr(2);
+    const p3 = pr(3);
+    const sizeThree = policy((p) => {
+      p.batching.maxSize = 3;
+      p.batching.adaptiveBelowFailureRate = 0.3;
+    });
+    const res = step(
+      world({
+        prs: [p2, p3],
+        policy: sizeThree,
+        runs: [greenRun(sha('tip1'))],
+        base: { ref: 'main', sha: sha('m1'), tree: 't1' },
+        memory: memory((m) => {
+          m.baseSha = sha('m1');
+          m.recentOutcomes = outcomes(20);
+          admitted(m, p2, T0 - 200_000);
+          admitted(m, p3, T0 - 100_000);
+          m.batches = [
+            {
+              id: 'b-0001',
+              ref: 'queue/main/b-0001',
+              baseSha: MAIN,
+              status: 'testing',
+              entries: [
+                { pr: 1, headSha: p1.headSha, tree: 't1', merged: true, mergeSha: sha('m1') },
+                {
+                  pr: 2,
+                  headSha: p2.headSha,
+                  tree: 't12',
+                  merged: false,
+                  mergeRefused: {
+                    count: 3,
+                    at: T0 - 1_000,
+                    detail: 'GitHub refused to merge #2 (405): Repository rule violations found\n\n1 review requesting changes by reviewers with write access.\n\n',
+                  },
+                },
+                { pr: 3, headSha: p3.headSha, tree: 't123', merged: false },
+              ],
+              refSha: sha('tip1'),
+              tipTree: 't123',
+              createdAt: T0 - 300_000,
+              testingSince: T0 - 250_000,
+              lastMergedAt: T0 - 2_000,
+              singleton: false,
+              conflict: null,
+            },
+          ];
+        }),
+      }),
+    );
+    expect(res.actions).toContainEqual({ kind: 'label', pr: 2, add: ['queue:hold'], remove: [] });
+    expect(res.actions).toContainEqual(
+      expect.objectContaining({ kind: 'comment', target: 2, inReplyTo: null, body: expect.stringContaining('Placed on `queue:hold`') }),
+    );
+    expect(res.actions).toContainEqual({ kind: 'deleteRef', name: 'queue/main/b-0001' });
+    expect(res.actions).toContainEqual(expect.objectContaining({ kind: 'buildBatch', base: sha('m1'), prs: [3] }));
+    expect(res.actions).toContainEqual(expect.objectContaining({ kind: 'queueCheck', pr: 2, status: 'held', title: 'Waiting: on hold (queue:hold)' }));
+    expect(res.memory.batches.map((b) => b.entries.map((e) => e.pr))).toEqual([[3]]);
+  });
 });

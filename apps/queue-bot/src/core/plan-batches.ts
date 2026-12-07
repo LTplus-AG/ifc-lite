@@ -159,6 +159,26 @@ function mergeNext(ctx: PlanContext, b: BatchMemory, notYet: ReadonlyMap<number,
   if (!next) return 'keep';
   const refused = next.mergeRefused;
   if (refused && refused.count >= MAX_MERGE_REFUSALS) {
+    if (RULE_VIOLATION_REFUSAL.test(refused.detail)) {
+      const hold = ctx.policy.labels.hold;
+      const reason = refused.detail.replace(/\s+/g, ' ').trim();
+      ctx.patchPr(next.pr, (p) => (p.labels.includes(hold) ? p : { ...p, labels: [...p.labels, hold] }));
+      ctx.mutate({ kind: 'label', pr: next.pr, add: [hold], remove: [] });
+      if (ctx.enabled) {
+        ctx.emit({
+          kind: 'comment',
+          target: next.pr,
+          inReplyTo: null,
+          body: `Placed on \`${hold}\` after GitHub refused to merge this PR from \`${b.ref}\` ${refused.count} times due to a repository rule violation (${reason}). Resolve the blocking rule, then remove \`${hold}\` or comment \`/queue release\`.`,
+        });
+      }
+      ctx.emit({
+        kind: 'alert',
+        severity: 'info',
+        text: `GitHub refused to merge #${next.pr} from ${b.ref} ${refused.count} times (rule violation); placed #${next.pr} on ${hold} and rebuilding remaining PRs on main`,
+      });
+      return 'discard';
+    }
     ctx.emit({
       kind: 'alert',
       severity: 'info',
@@ -197,6 +217,9 @@ function mergeNext(ctx: PlanContext, b: BatchMemory, notYet: ReadonlyMap<number,
  * modified", 409, 422, a PR closed or retargeted) before the batch is dropped
  * and its PRs rebuilt. Below it, the merge is planned again after a backoff.
  */
+/** GitHub 405 merge refusals that reflect a standing branch/ruleset rule rather than a transient race. */
+const RULE_VIOLATION_REFUSAL = /\(405\):[\s\S]*(?:repository rule violations|review requesting changes|required status check)/i;
+
 export const MAX_MERGE_REFUSALS = 3;
 
 /** Maximum time a partly merged batch may wait between entries (e.g. pending PR signal) before dropping. */

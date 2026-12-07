@@ -9,7 +9,7 @@
 //! `packages/export/src/merged-exporter.content.test.ts`.
 
 use ifc_lite_core::EntityScanner;
-use ifc_lite_export::{export_merged_models, ContainerMergeStrategy, MergedModel, MergedOptions, UnitReconciliation};
+use ifc_lite_export::{export_merged_models, ContainerMergeStrategy, MergedModel, MergedOptions, StoreyMergeStrategy, UnitReconciliation};
 
 fn guid(label: &str) -> String {
     format!("{label:0<22}")
@@ -138,7 +138,8 @@ fn an_unedited_copy_still_unifies_however_it_is_spelled() {
 #[test]
 fn a_storey_whose_name_differs_unifies_containers_are_shared_on_purpose() {
     let renamed = Building { storey_name: "L1 (structure)", ..Default::default() };
-    let (out, warnings) = merge(&pair(building("a", &Building::default()), building("b", &renamed)), &ifc4());
+    let opts = MergedOptions { merge_storeys: StoreyMergeStrategy::ByName, ..ifc4() };
+    let (out, warnings) = merge(&pair(building("a", &Building::default()), building("b", &renamed)), &opts);
     assert_eq!(lines_of(&out, "IFCBUILDINGSTOREY").len(), 1, "{out}");
     assert_eq!(lines_of(&out, "IFCWALL").len(), 1);
     assert!(warnings.is_empty(), "{warnings:?}");
@@ -979,4 +980,185 @@ fn preserves_explicitly_selected_property_set_when_its_matching_type_is_also_sel
     assert_eq!(only_psets.len(), 1, "{type_only}");
     assert!(only_psets[0].contains(&format!("'{}'", guid("p1"))), "{type_only}");
     assert!(dangling(&type_only).is_empty(), "{:?}\n{type_only}", dangling(&type_only));
+}
+
+#[test]
+fn distinguishes_explicit_property_units_from_inherited_and_unifies_equal_explicit_units() {
+    let pset_guid = guid("psetunit");
+    let with_inherited = |tag: &str| {
+        let mut lines = building(tag, &Building::default());
+        lines.extend([
+            "#20=IFCPROPERTYSINGLEVALUE('Thickness',$,IFCLENGTHMEASURE(1.),$);".into(),
+            format!("#30=IFCPROPERTYSET('{pset_guid}',$,'Pset_Unit',$,(#20));"),
+            format!("#31=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#6),#30);", guid(&format!("rdu{tag}"))),
+        ]);
+        lines
+    };
+    let with_explicit_mm = |tag: &str, unit_id: u32| {
+        let mut lines = building(tag, &Building::default());
+        lines.extend([
+            format!("#{unit_id}=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);"),
+            format!("#20=IFCPROPERTYSINGLEVALUE('Thickness',$,IFCLENGTHMEASURE(1.),#{unit_id});"),
+            format!("#30=IFCPROPERTYSET('{pset_guid}',$,'Pset_Unit',$,(#20));"),
+            format!("#31=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#6),#30);", guid(&format!("rdu{tag}"))),
+        ]);
+        lines
+    };
+    let (diff_out, diff_w) = merge(&pair(with_inherited("a"), with_explicit_mm("b", 50)), &ifc4());
+    assert_eq!(lines_of(&diff_out, "IFCPROPERTYSET").len(), 2, "{diff_out}");
+    assert!(diff_w.iter().any(|w| w.contains(&pset_guid)), "{diff_w:?}");
+
+    let (same_out, same_w) = merge(&pair(with_explicit_mm("a", 50), with_explicit_mm("b", 99)), &ifc4());
+    assert_eq!(lines_of(&same_out, "IFCPROPERTYSET").len(), 1, "{same_out}");
+    assert!(same_w.is_empty(), "{same_w:?}");
+}
+
+#[test]
+fn bounds_total_expanded_key_bytes_for_shared_property_list_values() {
+    let wt_guid = guid("walltypebig");
+    let big_payload = format!("'{}'", "X".repeat(16384));
+    let make_big = |tag: &str| {
+        let mut lines = building(tag, &Building::default());
+        lines.push(format!("#20=IFCPROPERTYLISTVALUE('Big',$,(IFCLABEL({big_payload}),IFCLABEL({big_payload})),$);"));
+        let mut set_refs = Vec::new();
+        for i in 0..40u32 {
+            let id = 100 + i;
+            lines.push(format!("#{id}=IFCPROPERTYSET('{}',$,'Pset_{i}',$,(#20));", guid(&format!("bs{tag}{i}"))));
+            set_refs.push(format!("#{id}"));
+        }
+        lines.push(format!("#40=IFCWALLTYPE('{wt_guid}',$,'WT',$,$,({}),$,$,$,.STANDARD.);", set_refs.join(",")));
+        lines
+    };
+    let (out, warnings) = merge(&pair(make_big("a"), make_big("b")), &ifc4());
+    assert_eq!(lines_of(&out, "IFCWALLTYPE").len(), 2, "{out}");
+    assert!(warnings.iter().any(|w| w.contains(&wt_guid)), "{warnings:?}");
+}
+
+#[test]
+fn does_not_prune_type_property_sets_after_cross_schema_global_id_only_fallback() {
+    let wt_guid = guid("walltypex");
+    let mut a = building("a", &Building::default());
+    a.extend([
+        "#20=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('30'),$);".into(),
+        format!("#30=IFCPROPERTYSET('{}',$,'Pset_WallCommon',$,(#20));", guid("xp1")),
+        format!("#40=IFCWALLTYPE('{wt_guid}',$,'WT',$,$,(#30),$,$,$,.STANDARD.);"),
+        format!("#41=IFCRELDEFINESBYTYPE('{}',$,$,$,(#6),#40);", guid("xrdta")),
+    ]);
+    let mut b = building("b", &Building::default());
+    b.extend([
+        "#20=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('60'),$);".into(),
+        format!("#30=IFCPROPERTYSET('{}',$,'Pset_WallCommon',$,(#20));", guid("xp2")),
+        format!("#40=IFCWALLTYPE('{wt_guid}',$,'WT',$,$,(#30),$,$,$,.STANDARD.);"),
+    ]);
+    let a_file = file("IFC4", &a);
+    let b_file = file("IFC4X3", &b);
+    let opts = MergedOptions { schema: Some("IFC4X3".into()), ..Default::default() };
+    let (out, _) = export_merged_models(
+        &[
+            MergedModel { content: a_file.as_bytes(), id: "a".into(), included: None },
+            MergedModel { content: b_file.as_bytes(), id: "b".into(), included: None },
+        ],
+        &opts,
+    );
+    assert_eq!(lines_of(&out, "IFCWALLTYPE").len(), 1, "{out}");
+    let psets = lines_of(&out, "IFCPROPERTYSET");
+    assert_eq!(psets.len(), 2, "{out}");
+    assert!(psets.iter().any(|l| l.contains(&format!("'{}'", guid("xp2")))), "{out}");
+    assert!(out.contains("IFCLABEL('60')"), "{out}");
+    assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
+}
+
+#[test]
+fn drops_later_empty_site_when_c_remerges_edited_wall_under_minted_global_id() {
+    let site_with_edited_wall = |tag: &str, wall_guid: &str| vec![
+        format!("#1=IFCPROJECT('{}',$,'P',$,$,$,$,$,#3);", guid(&format!("pm{tag}"))),
+        "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);".into(),
+        "#3=IFCUNITASSIGNMENT((#2));".into(),
+        format!("#4=IFCSITE('{}',$,'Site {tag}',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);", guid(&format!("sitem{tag}"))),
+        format!("#5=IFCRELAGGREGATES('{}',$,$,$,#1,(#4));", guid(&format!("ram{tag}"))),
+        format!("#6=IFCWALL('{wall_guid}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);"),
+        format!("#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('{}',$,$,$,(#6),#4);", guid(&format!("rcm{tag}"))),
+    ];
+    let wall = guid("wall");
+    let (first_out, _) = merge(&pair(building("a", &Building::default()), site_with_edited_wall("b", &wall)), &ifc4());
+    let edited_wall = lines_of(&first_out, "IFCWALL").into_iter().find(|l| l.contains("'Wall (edited)'")).unwrap();
+    let start = edited_wall.find('\'').unwrap() + 1;
+    let minted = edited_wall[start..start + 22].to_string();
+    assert_ne!(minted, wall);
+
+    let files: Vec<(String, String)> = [
+        ("a", building("a", &Building::default())),
+        ("b", site_with_edited_wall("b", &wall)),
+        ("c", site_with_edited_wall("c", &minted)),
+        ("d", site_with_edited_wall("d", &wall)),
+    ]
+    .into_iter()
+    .map(|(id, lines)| (id.to_string(), file("IFC4", &lines)))
+    .collect();
+    let opts = MergedOptions { drop_empty_containers: true, merge_sites: ContainerMergeStrategy::ByName, ..ifc4() };
+    let (out, _) = merge(&files, &opts);
+    assert!(out.contains(&guid("sitemb")), "{out}");
+    assert!(!out.contains(&guid("sitemc")), "{out}");
+    assert!(!out.contains(&guid("sitemd")), "{out}");
+    assert_eq!(lines_of(&out, "IFCWALL").len(), 2, "{out}");
+    assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
+}
+
+#[test]
+fn refuses_underflowing_nonzero_reals_while_unifying_authored_zeroes() {
+    let pset_guid = guid("psetuf");
+    let with_real = |tag: &str, literal: &str| {
+        let mut lines = building(tag, &Building::default());
+        lines.extend([
+            format!("#20=IFCPROPERTYSINGLEVALUE('Tiny',$,IFCREAL({literal}),$);"),
+            format!("#30=IFCPROPERTYSET('{pset_guid}',$,'Pset_Real',$,(#20));"),
+            format!("#31=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#6),#30);", guid(&format!("rduf{tag}"))),
+        ]);
+        lines
+    };
+    let (uf_out, uf_w) = merge(&pair(with_real("a", "1.E-400"), with_real("b", "2.E-400")), &ifc4());
+    assert_eq!(lines_of(&uf_out, "IFCPROPERTYSET").len(), 2, "{uf_out}");
+    assert!(uf_w.iter().any(|w| w.contains(&pset_guid)), "{uf_w:?}");
+
+    let (z_out, z_w) = merge(&pair(with_real("a", "0."), with_real("b", "-0.0E5")), &ifc4());
+    assert_eq!(lines_of(&z_out, "IFCPROPERTYSET").len(), 1, "{z_out}");
+    assert!(z_w.is_empty(), "{z_w:?}");
+}
+
+#[test]
+fn records_winning_relating_type_with_leading_comment_trivia_without_false_warning() {
+    let wt_guid = guid("walltypecmt");
+    let w2_guid = guid("wall2cmt");
+    let mut a = building("a", &Building::default());
+    a.extend([
+        format!("#40=IFCWALLTYPE('{wt_guid}',$,'WT A',$,$,$,$,$,$,.STANDARD.);"),
+        format!("#41=IFCRELDEFINESBYTYPE('{}',$,$,$,(#6),#40);", guid("rdtca")),
+    ]);
+    let edited_with_w2 = |tag: &str, type_ref: &str| {
+        let mut lines = building(tag, &Building::default());
+        lines.extend([
+            format!("#10=IFCWALL('{w2_guid}',$,'Wall 2',$,$,$,$,'W-2',.STANDARD.);"),
+            format!("#11=IFCRELCONTAINEDINSPATIALSTRUCTURE('{}',$,$,$,(#10),#4);", guid(&format!("rc2c{tag}"))),
+            format!("#40=IFCWALLTYPE('{wt_guid}',$,'WT B',$,$,$,$,$,$,.STANDARD.);"),
+            format!("#41=IFCRELDEFINESBYTYPE('{}',$,$,$,(#10),{type_ref});", guid(&format!("rdtc{tag}"))),
+        ]);
+        lines
+    };
+    let files: Vec<(String, String)> = [
+        ("a", a),
+        ("b", edited_with_w2("b", "/* note */#40")),
+        ("c", edited_with_w2("c", "#40")),
+    ]
+    .into_iter()
+    .map(|(id, lines)| (id.to_string(), file("IFC4", &lines)))
+    .collect();
+    let models: Vec<MergedModel> = files.iter().map(|(id, text)| MergedModel { content: text.as_bytes(), id: id.clone(), included: None }).collect();
+    let (out, stats) = export_merged_models(&models, &ifc4());
+    assert_eq!(lines_of(&out, "IFCWALLTYPE").len(), 2, "{out}");
+    assert_eq!(lines_of(&out, "IFCRELDEFINESBYTYPE").len(), 2, "{out}");
+    assert!(
+        !stats.warnings.iter().any(|w| w.contains("not typed by")),
+        "commented winning RelatingType must not emit a false 'not typed by' warning: {:?}",
+        stats.warnings
+    );
 }

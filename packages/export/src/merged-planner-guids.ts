@@ -44,7 +44,7 @@
 
 import { isTypeObject } from './merged-content-key.js';
 import { matchCopy, recordOrigin, textOf, type ModelOrigin, type RecordOrigin } from './merged-content-guids.js';
-import { canUnifyByGlobalId } from './merged-guid.js';
+import { canUnifyByGlobalId, mintUniqueGuid } from './merged-guid.js';
 import { typeSetIds } from './merged-type-sets.js';
 
 /** Where the emit pass will have recorded a GlobalId, or `null` when that is not knowable up front. */
@@ -59,6 +59,8 @@ export interface PlannerGuidModel {
   typeOf: (localId: number) => string;
   /** The model's source, as `planModel` records it. */
   origin: ModelOrigin;
+  /** The model's stable id, used as the minting salt (matching `renderEntity`). */
+  modelId: string;
   isFirst: boolean;
   compatible: boolean;
   offset: number;
@@ -78,6 +80,9 @@ export class PlannerGuids {
   private readonly records = new Map<string, GuidRecord>();
   /** Copies the emit pass re-stamps from a GlobalId because their content differs (#12648), in write order. */
   private readonly copies = new Map<string, KnownRecord[]>();
+  /** GlobalIds emitted so far (mirrors `guidToFinalId` keys for deterministic mint collision replay). */
+  private readonly emitted = new Map<string, true>();
+  private hasCrossSchema = false;
 
   constructor(
     private readonly isPrimaryUnit: (scale: number) => boolean,
@@ -93,14 +98,17 @@ export class PlannerGuids {
     const unified = new Map<number, number>();
     const settled = new Set<number>();
     const copies: [string, KnownRecord][] = [];
+    const copyById = new Map<number, KnownRecord>();
     const typeSets = this.typeSets(model);
+    const uncertainGuids = new Set<string>();
     const seenLocal = new Set<string>();
     for (const [id, guid] of model.guids) {
       if (model.unifiedEarlier(id) || !model.isIncluded(id)) continue;
+      const type = model.typeOf(id);
+      if (!canUnifyByGlobalId(type) || typeSets.has(id) || this.isContainer(type)) uncertainGuids.add(guid);
       const firstLocal = !seenLocal.has(guid);
       seenLocal.add(guid);
       if (!this.records.has(guid)) continue;
-      const type = model.typeOf(id);
       // An earlier record exists: the emit pass unifies or re-stamps, and never records this GlobalId again.
       settled.add(id);
       const prior = this.records.get(guid)!;
@@ -111,9 +119,25 @@ export class PlannerGuids {
       if (onto !== undefined && onto !== 'apart' && firstLocal && onto.container === this.isContainer(type)) unified.set(id, onto.finalId);
       else if (onto === 'apart' && !typeSets.has(id) && model.isIncluded(id) && model.keepsGuids
         && canUnifyByGlobalId(type)) {
-        copies.push([guid, { finalId: id + model.offset, scale: model.effectiveScale, container: this.isContainer(type), ...later }]);
+        const copy: KnownRecord = { finalId: id + model.offset, scale: model.effectiveScale, container: this.isContainer(type), ...later };
+        copies.push([guid, copy]);
+        copyById.set(id, copy);
       }
     }
+    const mintedRecords: [string, KnownRecord][] = [];
+    for (const [id, guid] of model.guids) {
+      if (model.unifiedEarlier(id) || !model.isIncluded(id) || unified.has(id)) continue;
+      let emittedGuid = guid;
+      if (this.emitted.has(emittedGuid)) {
+        emittedGuid = mintUniqueGuid(emittedGuid, model.modelId, this.emitted, new Set());
+        const copy = copyById.get(id);
+        if (copy !== undefined && !this.hasCrossSchema && model.keepsGuids && !uncertainGuids.has(guid) && !this.records.has(emittedGuid)) {
+          mintedRecords.push([emittedGuid, copy]);
+        }
+      }
+      this.emitted.set(emittedGuid, true);
+    }
+    if (!model.keepsGuids) this.hasCrossSchema = true;
     for (const [guid, copy] of copies) this.copies.set(guid, [...this.copies.get(guid) ?? [], copy]);
     const written = new Map<string, GuidRecord>();
     for (const [id, guid] of model.guids) {
@@ -122,7 +146,12 @@ export class PlannerGuids {
       const known = model.keepsGuids && canUnifyByGlobalId(type) && !typeSets.has(id);
       written.set(guid, known ? { finalId: id + model.offset, scale: model.effectiveScale, container: this.isContainer(type), ...recordOrigin(model.origin, id) } : null);
     }
-    for (const [guid, record] of written) this.records.set(guid, record);
+    for (const [minted, copy] of mintedRecords) {
+      if (!this.records.has(minted)) this.records.set(minted, copy);
+    }
+    for (const [guid, record] of written) {
+      if (!this.records.has(guid)) this.records.set(guid, record);
+    }
     return unified;
   }
 

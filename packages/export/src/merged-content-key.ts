@@ -5,53 +5,21 @@
 /**
  * A STEP record's content as a key, so the merge can tell whether a later
  * record that repeats an earlier model's GlobalId is the same record (#12648).
- * The twin of `rust/export/src/merged/content_key.rs`; both normalise the same way:
+ * Twin of `rust/export/src/merged/content_key.rs`:
  *
  * - outside string literals, comments and whitespace are dropped and ASCII
- *   letters upper-cased (the type name, enumerations, typed-value names);
- * - string literals are compared by their decoded text (the shared
- *   `decodeStepStringLiteral`), so `\X2\00FC\X0\`, `\X\FC` and a raw `ü`
- *   match; the text itself is kept exactly, case included;
- * - every reference `#n` and every unset `$` become one placeholder, so
- *   references count as positions only. A `$` against a `#n` placement or
- *   representation still matches, which the shape adoption of #12265
- *   (`merged-shared-shape.ts`) depends on;
- * - numbers are read by the shared STEP literal reader (`numberEnd`) and
- *   compared by value, so `1.`, `1.0` and `1.E0` match, as do `.5` and `0.5`;
- * - one exception to positions only: in a property set definition
- *   ({@link keyedKind}), a reference inside a list (`HasProperties`,
- *   `Quantities`, `ReinforcementSectionDefinitions`) is replaced by its
- *   member's own key. A set's own record does not change when a property value
- *   is edited; its members do. `SET` attributes (`IfcPropertySet.HasProperties`,
- *   `IfcElementQuantity.Quantities`, `IfcComplexProperty.HasProperties`,
- *   `IfcPhysicalComplexQuantity.HasQuantities`, `IfcTypeObject.HasPropertySets`)
- *   are sorted; `LIST` attributes (`IfcReinforcementDefinitionProperties`,
- *   `IfcSoundProperties`) preserve declared order. A compound member
- *   (`IfcComplexProperty`, `IfcPhysicalComplexQuantity`) recurses into its own
- *   member list (sorted, folded to a fixed-size digest and memoized with its
- *   subtree height per acyclic node so shared DAGs stay linear and depth
- *   checks stay member-order-independent, bounded by {@link MAX_COMPOUND_DEPTH}
- *   and {@link MAX_COMPOUND_VISITS}; exceeding either budget or encountering an
- *   overflowing non-finite REAL returns `null` so unverified records stay
- *   separate rather than unifying);
- * - the top-level `GlobalId` (attribute 0 of any `IfcRoot` subtype) is left
- *   out of the key because GlobalId lookup already matched the candidate and a
- *   re-stamped copy's source bytes still carry its original GlobalId;
- * - a type object's own property sets (`HasPropertySets`) are part of its
- *   content: each is replaced by the set's key, members (and any nested
- *   compound properties/quantities) included, and sorted. An edited type
- *   property set so keeps its type apart too, and the re-stamped type points
- *   at it rather than leaving it orphaned. The set's own GlobalId is left
- *   out, as some exporters mint a new one on every export; anything in that
- *   list but a property set definition is a position, so a type naming itself
- *   there cannot recurse.
- *
- * Known limitation: beyond those levels, references are positions only, so
- * an edit inside any other referenced record (a placement's point, a
- * representation's items) does not change the referencing record's key.
- *
- * The key is read from SOURCE bytes on both sides. The earlier record's written
- * text has been remapped, rescaled or converted, so it is never compared.
+ *   letters upper-cased; string literals compare by decoded text;
+ * - numbers compare by value; non-finite or underflowing non-zero REALs mark
+ *   the key unverified (`null`);
+ * - product/generic refs and `$` become `#` (positions only, preserving #12265
+ *   shape adoption); inside leaf properties/quantities (`IfcSimpleProperty`
+ *   except `IfcPropertyReferenceValue`, `IfcPhysicalSimpleQuantity`), `$` stays
+ *   distinct from `#` and unit/enumeration refs expand by content (cycle/missing
+ *   /unrecognised marks unverified);
+ * - property/quantity sets, compound members, and `IfcTypeObject.HasPropertySets`
+ *   expand members (SETs sorted, LISTs ordered, compound DAGs height-memoized),
+ *   bounded by depth, visit, and total expanded-byte budgets (`MAX_KEY_BYTES`).
+ * - top-level `GlobalId` (and a type's sets' `GlobalId`s) are excluded.
  */
 
 import { deterministicGlobalId, getInheritanceChainAcrossSchemas } from '@ifc-lite/parser';
@@ -64,30 +32,55 @@ import { stepRecordHead } from './step-record-frame.js';
 const PLACEHOLDER = '#';
 /** What a member reference with no record becomes. */
 const MISSING_MEMBER = '#?';
-/** Maximum nesting depth for recursive compound properties/quantities. */
+/** Maximum nesting depth for recursive compound properties/quantities and unit graphs. */
 const MAX_COMPOUND_DEPTH = 32;
-/** Maximum total compound member expansions per record key before keeping unverified records separate. */
+/** Maximum total recursive member/unit expansions per record key before keeping unverified records separate. */
 const MAX_COMPOUND_VISITS = 512;
+/** Maximum total expanded UTF-8 bytes across leaf, set, and type-set key construction (#12648). */
+const MAX_KEY_BYTES = 1024 * 1024;
 
 interface CompoundWalk {
   ancestors: number[];
   memo: Map<number, { digest: string; height: number }>;
   visits: number;
+  bytes: number;
   unverified: boolean;
+}
+
+function utf8ByteLength(text: string): number {
+  let bytes = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c < 0x80) bytes += 1;
+    else if (c < 0x800) bytes += 2;
+    else if (c >= 0xd800 && c <= 0xdbff) { bytes += 4; i++; }
+    else bytes += 3;
+  }
+  return bytes;
+}
+
+function chargeBytes(walk: CompoundWalk, bytes: number): boolean {
+  walk.bytes += bytes;
+  if (walk.bytes > MAX_KEY_BYTES) {
+    walk.unverified = true;
+    return false;
+  }
+  return true;
 }
 
 const isDigit = (code: number) => code >= 0x30 && code <= 0x39;
 const isWordCode = (code: number) => isDigit(code) || (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a) || code === 0x5f;
 
 /**
- * Which references a record keys by content: none, unordered SET members of
- * `IfcPropertySet`/`IfcQuantitySet`, ordered LIST members of other property
- * set definitions (`IfcReinforcementDefinitionProperties`, `IfcSoundProperties`),
- * a nested compound property/quantity's SET members, or a type object's
- * `HasPropertySets`.
+ * Which references a record keys by content: none, leaf property/quantity (expands
+ * explicit unit/enumeration refs and keeps `$` distinct from `#`), derived unit
+ * (`Elements` SET sorted), unordered SET members of `IfcPropertySet`/`IfcQuantitySet`,
+ * ordered LIST members of other property set definitions, a nested compound
+ * property/quantity's SET members, or a type object's `HasPropertySets`.
  */
-type Keyed = 'none' | 'members' | 'orderedMembers' | 'compound' | 'typeSets';
+type Keyed = 'none' | 'leaf' | 'derivedUnit' | 'members' | 'orderedMembers' | 'compound' | 'typeSets';
 const keyedKinds = new Map<string, Keyed>();
+const unitTypes = new Map<string, boolean>();
 /** `HasPropertySets`, IfcTypeObject's sixth attribute in every schema. */
 export const HAS_PROPERTY_SETS = 5;
 
@@ -100,8 +93,28 @@ function keyedKind(typeUpper: string): Keyed {
       : chain.includes('IfcPropertySetDefinition') ? 'orderedMembers'
       : chain.includes('IfcComplexProperty') || chain.includes('IfcPhysicalComplexQuantity') ? 'compound'
       : chain.includes('IfcTypeObject') ? 'typeSets'
+      : chain.includes('IfcDerivedUnit') && !chain.includes('IfcDerivedUnitElement') ? 'derivedUnit'
+      : (chain.includes('IfcSimpleProperty') && !chain.includes('IfcPropertyReferenceValue'))
+        || chain.includes('IfcPhysicalSimpleQuantity') ? 'leaf'
       : 'none';
     keyedKinds.set(typeUpper, known);
+  }
+  return known;
+}
+
+/** Unit and enumeration records expanded by content inside leaf properties/quantities. Rust: `is_unit_or_enum`. */
+function isUnitOrEnumType(typeUpper: string): boolean {
+  let known = unitTypes.get(typeUpper);
+  if (known === undefined) {
+    const chain = getInheritanceChainAcrossSchemas(typeUpper);
+    known = chain.includes('IfcNamedUnit')
+      || chain.includes('IfcDerivedUnit')
+      || chain.includes('IfcDerivedUnitElement')
+      || chain.includes('IfcMonetaryUnit')
+      || chain.includes('IfcMeasureWithUnit')
+      || chain.includes('IfcDimensionalExponents')
+      || chain.includes('IfcPropertyEnumeration');
+    unitTypes.set(typeUpper, known);
   }
   return known;
 }
@@ -127,7 +140,13 @@ function numberAt(record: string, i: number): number {
   return next === 0x2c || next === 0x29 || isStepSpaceCode(next) || (next === 0x2f && record.charCodeAt(end + 1) === 0x2a) ? end : -1;
 }
 
-/** Keep integer digits exact; finite REAL tokens retain binary64 semantics, non-finite marks unverified. */
+function hasZeroMantissa(token: string): boolean {
+  const exp = token.search(/[Ee]/);
+  const mantissa = exp === -1 ? token : token.slice(0, exp);
+  return !/[1-9]/.test(mantissa);
+}
+
+/** Keep integer digits exact; finite non-underflowing REAL tokens retain binary64 semantics, non-finite or underflowing marks unverified. */
 function numberKey(token: string, walk: CompoundWalk): string {
   if (!/[.Ee]/.test(token)) {
     const digits = token.replace(/^[+-]?0*/, '');
@@ -135,10 +154,11 @@ function numberKey(token: string, walk: CompoundWalk): string {
     return token.startsWith('-') ? '-' + digits : digits;
   }
   const value = Number(token);
-  if (!Number.isFinite(value)) {
+  if (!Number.isFinite(value) || (value === 0 && !hasZeroMantissa(token))) {
     walk.unverified = true;
     return '';
   }
+  if (value === 0) return '0';
   // Shortest float formatting can differ from the integer represented (e.g. 2^60).
   if (Number.isInteger(value) && !Number.isSafeInteger(value)) return BigInt(value).toString();
   return String(value);
@@ -163,8 +183,8 @@ export function stepContentKey(record: string, member: (id: number) => string | 
   const head = stepRecordHead(record);
   const typeUpper = head === null ? '' : record.slice(head.typeStart, head.typeEnd).toUpperCase();
   const keyed = head === null ? 'none' : keyedKind(typeUpper);
-  const walk: CompoundWalk = { ancestors: [], memo: new Map(), visits: 0, unverified: false };
-  if (keyed === 'compound') {
+  const walk: CompoundWalk = { ancestors: [], memo: new Map(), visits: 0, bytes: 0, unverified: false };
+  if (keyed === 'compound' || keyed === 'leaf' || keyed === 'derivedUnit') {
     const id = recordId(record);
     if (id !== undefined) walk.ancestors.push(id);
   }
@@ -172,7 +192,45 @@ export function stepContentKey(record: string, member: (id: number) => string | 
   return walk.unverified ? null : key;
 }
 
-/** A property-set or compound member's key: recurses into compound properties/quantities with height-checked memoized digests. */
+/** A referenced unit/enumeration record's memoized digest, or unverified on cycle/missing/non-unit. */
+function unitRefKey(
+  id: number,
+  text: string | undefined,
+  member: (id: number) => string | undefined,
+  walk: CompoundWalk,
+): { digest: string; height: number } | undefined {
+  if (text === undefined) { walk.unverified = true; return undefined; }
+  const head = stepRecordHead(text);
+  const typeUpper = head === null ? '' : text.slice(head.typeStart, head.typeEnd).toUpperCase();
+  if (!isUnitOrEnumType(typeUpper) || walk.ancestors.includes(id)) {
+    walk.unverified = true;
+    return undefined;
+  }
+  const cached = walk.memo.get(id);
+  if (cached !== undefined) {
+    if (walk.ancestors.length + cached.height > MAX_COMPOUND_DEPTH) { walk.unverified = true; return undefined; }
+    return cached;
+  }
+  if (walk.ancestors.length >= MAX_COMPOUND_DEPTH || walk.visits >= MAX_COMPOUND_VISITS) {
+    walk.unverified = true;
+    return undefined;
+  }
+  walk.visits++;
+  walk.ancestors.push(id);
+  const mode: Keyed = keyedKind(typeUpper) === 'derivedUnit' ? 'derivedUnit' : 'leaf';
+  let child: { key: string; cyclic: boolean; maxChildHeight: number };
+  try {
+    child = normalise(text, member, mode, false, walk);
+  } finally {
+    walk.ancestors.pop();
+  }
+  if (walk.unverified) return undefined;
+  const entry = { digest: `~${deterministicGlobalId(child.key)}`, height: 1 + child.maxChildHeight };
+  walk.memo.set(id, entry);
+  return entry;
+}
+
+/** A property-set or compound member's key: recurses into compound properties/quantities and explicit unit definitions. */
 function memberKey(
   id: number,
   text: string,
@@ -181,7 +239,10 @@ function memberKey(
 ): { key: string | undefined; cyclic: boolean; height: number } {
   const head = stepRecordHead(text);
   const kind = head === null ? 'none' : keyedKind(text.slice(head.typeStart, head.typeEnd).toUpperCase());
-  if (kind !== 'compound') return { key: normalise(text, member, 'none', false, walk).key, cyclic: false, height: 0 };
+  if (kind !== 'compound') {
+    const mode: Keyed = kind === 'leaf' || kind === 'derivedUnit' ? kind : 'none';
+    return { key: normalise(text, member, mode, false, walk).key, cyclic: false, height: 0 };
+  }
   if (walk.ancestors.includes(id)) return { key: undefined, cyclic: true, height: 0 };
   const cached = walk.memo.get(id);
   if (cached !== undefined) {
@@ -235,7 +296,13 @@ function normalise(
   let maxChildHeight = 0;
   const keyedHere = () => keyed === 'members' || keyed === 'orderedMembers' || keyed === 'compound'
     ? depth >= 2
-    : keyed === 'typeSets' && depth >= 2 && attribute === HAS_PROPERTY_SETS;
+    : keyed === 'leaf' || keyed === 'derivedUnit'
+      ? depth >= 1
+      : keyed === 'typeSets' && depth >= 2 && attribute === HAS_PROPERTY_SETS;
+  const isSetList = () => keyed === 'members' || keyed === 'compound' || keyed === 'derivedUnit' || keyed === 'typeSets';
+  const append = (chunk: string) => {
+    if (chargeBytes(walk, utf8ByteLength(chunk))) out += chunk;
+  };
   for (let i = 0; i < record.length && !walk.unverified;) {
     const code = record.charCodeAt(i);
     const past = skipStepTrivia(record, i);
@@ -243,56 +310,66 @@ function normalise(
       i = past === -1 ? record.length : past;
     } else if (code === 0x27) { // a string literal, by its decoded text
       const end = stepStringLiteralEnd(record, i);
-      if (withoutGlobalId && depth === 1 && attribute === 0) out += PLACEHOLDER;
-      else out += end === -1 ? record.slice(i) : `'${decodeStepStringLiteral(record.slice(i + 1, end - 1)).replaceAll("'", "''")}'`;
+      if (withoutGlobalId && depth === 1 && attribute === 0) append(PLACEHOLDER);
+      else append(end === -1 ? record.slice(i) : `'${decodeStepStringLiteral(record.slice(i + 1, end - 1)).replaceAll("'", "''")}'`);
       i = end === -1 ? record.length : end;
-    } else if (code === 0x24) { // `$`
-      out += PLACEHOLDER;
+    } else if (code === 0x24) { // `$`: kept distinct from `#` inside leaf properties/units
+      append(keyed === 'leaf' || keyed === 'derivedUnit' ? '$' : PLACEHOLDER);
       i++;
     } else if (code === 0x23 && isDigit(record.charCodeAt(i + 1))) { // `#n`
       const start = ++i;
       while (isDigit(record.charCodeAt(i))) i++;
       if (!keyedHere()) {
-        out += PLACEHOLDER;
+        append(PLACEHOLDER);
       } else {
         const id = Number(record.slice(start, i));
         const text = member(id);
-        // A set's member recurses into compound properties/quantities (memoized and bounded);
-        // a type's set keys its own members, anything else a type names there is a position.
-        let key: string | undefined;
-        if (text !== undefined) {
-          if (keyed === 'typeSets') {
-            key = typeSetKey(text, member, walk);
-          } else {
-            const resolved = memberKey(id, text, member, walk);
-            if (resolved.cyclic) cyclic = true;
+        if (keyed === 'leaf' || keyed === 'derivedUnit') {
+          const resolved = unitRefKey(id, text, member, walk);
+          if (resolved !== undefined) {
             if (resolved.height > maxChildHeight) maxChildHeight = resolved.height;
-            key = resolved.key;
+            append(`#{${resolved.digest}}`);
           }
+        } else {
+          // A set's member recurses into compound properties/quantities (memoized and bounded);
+          // a type's set keys its own members, anything else a type names there is a position.
+          let key: string | undefined;
+          if (text !== undefined) {
+            if (keyed === 'typeSets') {
+              key = typeSetKey(text, member, walk);
+            } else {
+              const resolved = memberKey(id, text, member, walk);
+              if (resolved.cyclic) cyclic = true;
+              if (resolved.height > maxChildHeight) maxChildHeight = resolved.height;
+              key = resolved.key;
+            }
+          }
+          if (!walk.unverified) append(text === undefined ? MISSING_MEMBER : key === undefined ? PLACEHOLDER : `#{${key}}`);
         }
-        out += text === undefined ? MISSING_MEMBER : key === undefined ? PLACEHOLDER : `#{${key}}`;
       }
     } else {
       const end = numberAt(record, i);
       if (end !== -1) {
-        out += numberKey(record.slice(i, end), walk);
+        const num = numberKey(record.slice(i, end), walk);
+        if (!walk.unverified) append(num);
         i = end;
       } else if (set !== undefined && depth === 2 && (code === 0x2c || code === 0x29)) { // a SET member ends
         set.push(out.slice(setStart));
         out = out.slice(0, setStart);
         if (code === 0x29) {
-          out += `${set.sort().join(',')})`;
+          const joined = `${set.sort().join(',')})`;
+          if (chargeBytes(walk, Math.max(0, set.length))) out += joined; // commas + ')'
           set = undefined;
           depth--;
         }
         i++;
       } else {
-        if (code === 0x28 && ++depth === 2 && keyedHere() && keyed !== 'orderedMembers') {
+        if (code === 0x28 && ++depth === 2 && keyedHere() && isSetList()) {
           set = [];
           setStart = out.length + 1;
         } else if (code === 0x29) depth--;
         else if (code === 0x2c && depth === 1) attribute++;
-        out += code >= 0x61 && code <= 0x7a ? String.fromCharCode(code - 0x20) : record[i];
+        append(code >= 0x61 && code <= 0x7a ? String.fromCharCode(code - 0x20) : record[i]);
         i++;
       }
     }

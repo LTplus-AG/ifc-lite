@@ -209,13 +209,12 @@ pub(super) fn reconcile_global_ids<'a>(index: &ModelIndex<'a>, compatible: bool,
         // is compared, so the count matches the TypeScript writer's.
         let copies = ctx.kept_apart.copies_of(guid, ctx.guid_to_final)
             .filter(|r| r.can_unify && units_compatible(r.scale, ctx.primary_scale))
-            .map(|r| (r.final_id, &r.source));
+            .map(|r| ((r.final_id, r.source.origin.schema == ctx.origin.schema && units_compatible(r.source.origin.scale, ctx.origin.scale)), &r.source));
         match match_copy(copies, ty, &ctx.origin.record(index.line_bytes(id))) {
             Match::Apart => { plan.kept_apart.insert(id); }
-            // Only the first local copy unifies; the emit loop re-stamps the others.
-            Match::Onto(final_id) if first_local => {
-                plan.shared_remap.insert(id, final_id);
-                plan.skip.insert(id);
+            Match::Onto((final_id, verified)) if first_local => {
+                plan.shared_remap.insert(id, final_id); plan.skip.insert(id);
+                if verified { plan.verified_types.insert(id); }
             }
             _ => {}
         }

@@ -55,6 +55,7 @@ export function withheldTypeSets(
   skipped: ReadonlySet<number>,
   rooted: ReadonlyMap<number, string>,
   visibility?: TypeSetVisibility | null,
+  prunableTypes: ReadonlySet<number> = skipped,
 ): number[] {
   // Comment-aware, as the writer's remap is: an apostrophe in a comment must not hide a reference. Own id included.
   const refsOf = (id: number) => {
@@ -65,7 +66,7 @@ export function withheldTypeSets(
   const candidates = new Set<number>();
   for (const id of rooted.keys()) {
     if (visibility && !visibility.included.has(id)) continue;
-    if (!skipped.has(id) || !isTypeObject(index.get(id)!.type.toUpperCase())) continue;
+    if (!prunableTypes.has(id) || !isTypeObject(index.get(id)!.type.toUpperCase())) continue;
     for (const set of typeSetIds(textOf(bytes, index.get(id)!))) {
       const ref = index.get(set);
       const isSet = ref !== undefined && isPropertySetDefinition(ref.type.toUpperCase());

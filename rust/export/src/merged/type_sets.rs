@@ -43,16 +43,17 @@ pub(super) fn type_set_ids(record: &[u8]) -> Vec<u32> {
 pub(super) fn withheld_type_sets(
     index: &ModelIndex,
     skipped: &HashSet<u32>,
+    prunable_types: &HashSet<u32>,
     rooted: &HashMap<u32, String>,
     included: &HashSet<u32>,
     selected: Option<&[u32]>,
 ) -> Vec<u32> {
-    if skipped.is_empty() { return Vec::new(); } // no type unified, as in the first model
+    if prunable_types.is_empty() { return Vec::new(); } // no content-verified type unified
     let pinned: HashSet<u32> = selected.into_iter().flatten().copied().collect();
     let line = |id: u32| index.line_bytes(id).unwrap_or_default();
     let is = |id: u32, ty: IfcType| index.type_of.get(&id).is_some_and(|t| IfcType::from_str(t).is_subtype_of(ty));
     let (mut candidates, mut seen) = (Vec::new(), HashSet::new());
-    for &id in index.order.iter().filter(|id| rooted.contains_key(id) && skipped.contains(id)) {
+    for &id in index.order.iter().filter(|id| rooted.contains_key(id) && prunable_types.contains(id)) {
         if !included.contains(&id) || !is(id, IfcType::IfcTypeObject) { continue; }
         for set in type_set_ids(line(id)) {
             if !skipped.contains(&set) && !pinned.contains(&set) && is(set, IfcType::IfcPropertySetDefinition) && seen.insert(set) {

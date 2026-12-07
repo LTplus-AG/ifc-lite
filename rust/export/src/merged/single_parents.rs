@@ -138,9 +138,9 @@ enum Side {
 }
 
 fn read_side(line: &str, index: usize) -> Option<Side> {
-    let arg = nth_attr(line, index)?.trim();
+    let arg = crate::step_slot::without_comments(nth_attr(line, index)?);
     if arg.starts_with('(') {
-        return Some(Side::List(parse_ref_list(arg)));
+        return Some(Side::List(parse_ref_list(&arg)));
     }
     arg.strip_prefix('#')?.parse().ok().map(Side::Single)
 }

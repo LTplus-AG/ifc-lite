@@ -38,15 +38,30 @@ fn numbers_compare_by_value() {
 
 #[test]
 fn a_property_set_keys_its_members_one_level_deep() {
-    let lines: [(u32, &[u8]); 3] = [
+    let lines: [(u32, &[u8]); 5] = [
+        (5, b"#5=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);"),
+        (6, b"#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);"),
         (20, b"#20=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('a'),$);"),
         (21, b"#21=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('changed'),$);"),
-        (22, b"#22=IFCPROPERTYSINGLEVALUE( 'A' ,$,IFCLABEL('a'),#5);"),
+        (22, b"#22=IFCPROPERTYSINGLEVALUE( 'A' ,$,IFCLABEL('a'),$);"),
     ];
-    let members = |id: u32| lines.iter().find(|(n, _)| *n == id).map(|(_, line)| *line);
+    let with_unit: [(u32, &[u8]); 3] = [
+        (23, b"#23=IFCPROPERTYSINGLEVALUE('A',$,IFCLENGTHMEASURE(1.),#5);"),
+        (24, b"#24=IFCPROPERTYSINGLEVALUE('A',$,IFCLENGTHMEASURE(1.),#6);"),
+        (25, b"#25=IFCPROPERTYSINGLEVALUE('A',$,IFCLENGTHMEASURE(1.),#99);"),
+    ];
+    let members = |id: u32| {
+        lines.iter().chain(with_unit.iter()).find(|(n, _)| *n == id).map(|(_, line)| *line)
+    };
     let set = |member: u32| content_key(format!("#30=IFCPROPERTYSET('g',#5,'Pset_Own',$,(#{member}));").as_bytes(), &members).unwrap();
     assert_ne!(set(20), set(21), "an edited value");
-    assert_eq!(set(20), set(22), "the same value, its own references positions only");
+    assert_eq!(set(20), set(22), "the same value with different spacing");
+    assert_ne!(set(23), set(24), "different explicit property units differ");
+    assert_eq!(
+        content_key(b"#30=IFCPROPERTYSET('g',#5,'Pset_Own',$,(#25));", &members),
+        None,
+        "a dangling explicit property unit fails closed",
+    );
     assert_ne!(set(20), set(99), "a member with no record");
     assert_eq!(set(20), content_key(b"#30= ifcPropertySet('g',#5,'Pset_Own',$,(#22));", &members).unwrap(), "the type is read from the record");
     // Only list members are looked up: not the owner history, not a reference in a literal.
@@ -74,7 +89,11 @@ fn keyed_kinds_are_the_property_set_definitions_compounds_and_types() {
     for ty in ["IFCWALLTYPE", "IFCTYPEOBJECT", "IFCDOORSTYLE"] {
         assert!(keyed_kind(ty) == Keyed::TypeSets, "{ty}");
     }
-    for ty in ["IFCWALL", "IFCPROPERTYSINGLEVALUE", "IFCRELDEFINESBYPROPERTIES"] {
+    for ty in ["IFCPROPERTYSINGLEVALUE", "IFCQUANTITYLENGTH"] {
+        assert!(keyed_kind(ty) == Keyed::Leaf, "{ty}");
+    }
+    assert!(keyed_kind("IFCDERIVEDUNIT") == Keyed::DerivedUnit);
+    for ty in ["IFCWALL", "IFCPROPERTYREFERENCEVALUE", "IFCRELDEFINESBYPROPERTIES"] {
         assert!(keyed_kind(ty) == Keyed::None, "{ty}");
     }
 }

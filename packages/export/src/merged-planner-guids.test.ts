@@ -28,7 +28,7 @@ async function plannerModel(lines: string[], position: number): Promise<PlannerG
   const bytes = asSourceBytes(dataStore.source!);
   return {
     guids: readLocalGuids(index, bytes), typeOf: id => index.get(id)!.type.toUpperCase(),
-    origin: { schema: 'IFC4', scale: 1, bytes, index }, isFirst: position === 0, compatible: true,
+    origin: { schema: 'IFC4', scale: 1, bytes, index }, modelId: String(position), isFirst: position === 0, compatible: true,
     offset: position * 100, effectiveScale: 1, keepsGuids: true, canUnify: () => true,
     unifiedEarlier: () => false, isIncluded: () => true,
   };

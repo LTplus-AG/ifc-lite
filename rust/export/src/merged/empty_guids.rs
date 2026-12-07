@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use ifc_lite_core::IfcType;
 
-use super::super::guid::{can_unify_by_global_id, can_unify_converted_type, extract_global_id_fast, match_copy, Match, Origin, SourceRecord};
+use super::super::guid::{can_unify_by_global_id, can_unify_converted_type, extract_global_id_fast, match_copy, GuidMinter, Match, Origin, SourceRecord};
 use super::super::plan::ModelIndex;
 use super::super::type_sets::type_set_ids;
 use super::super::units::units_compatible;
@@ -30,6 +30,8 @@ pub(super) struct GuidModel<'a, 'c> {
     pub(super) scale: f64,
     /// The model's source, for the content comparison (#12648).
     pub(super) origin: &'c Origin<'c>,
+    /// The model's minting salt (matching `model_salt` in the emit loop).
+    pub(super) salt: &'a str,
     /// Exported across schemas: a placeholder may replace the source GlobalId.
     pub(super) schemas: (&'static str, &'static str),
 }
@@ -64,11 +66,22 @@ pub(super) struct PlannerGuids<'c> {
     records: HashMap<String, Record<'c>>,
     /// Copies the emit loop re-stamps from a GlobalId because their content differs, in write order.
     copies: HashMap<String, Vec<Known<'c>>>,
+    /// GlobalIds emitted so far (mirrors `emitted_guids` + `GuidMinter` for deterministic mint replay).
+    emitted: HashSet<String>,
+    minter: GuidMinter,
+    has_cross_schema: bool,
 }
 
 impl<'c> PlannerGuids<'c> {
     pub(super) fn new(primary_scale: f64) -> Self {
-        Self { primary_scale, records: HashMap::new(), copies: HashMap::new() }
+        Self {
+            primary_scale,
+            records: HashMap::new(),
+            copies: HashMap::new(),
+            emitted: HashSet::new(),
+            minter: GuidMinter::new(),
+            has_cross_schema: false,
+        }
     }
 
     /// Local id → final id for the entities the emit loop is sure to unify by
@@ -91,9 +104,16 @@ impl<'c> PlannerGuids<'c> {
             .filter(|(_, ty, g)| self.records.contains_key(g) && IfcType::from_str(ty).is_subtype_of(IfcType::IfcTypeObject))
             .flat_map(|(id, ..)| type_set_ids(m.index.line_bytes(*id).unwrap_or_default()))
             .collect();
+        let mut uncertain_guids: HashSet<&str> = HashSet::new();
+        for (id, ty, g) in &guids {
+            if !can_unify_by_global_id(ty, None) || type_sets.contains(id) || is_container_type(ty) {
+                uncertain_guids.insert(g.as_str());
+            }
+        }
         let mut unified = HashMap::new();
         let mut written: Vec<(String, Record<'c>)> = Vec::new();
         let mut copies_made: Vec<(String, Known<'c>)> = Vec::new();
+        let mut copy_by_id: HashMap<u32, usize> = HashMap::new();
         let source = |id: u32| m.origin.record(m.index.line_bytes(id));
         let mut local = HashSet::new();
         for (id, ty, g) in &guids {
@@ -111,6 +131,7 @@ impl<'c> PlannerGuids<'c> {
                         }
                         Match::Apart if !type_sets.contains(id) && m.schemas.0 == m.schemas.1
                             && can_unify_by_global_id(ty, None) => {
+                            copy_by_id.insert(*id, copies_made.len());
                             copies_made.push((g.clone(), (id.saturating_add(m.base), m.scale, is_container_type(ty), later)));
                         }
                         _ => {}
@@ -124,8 +145,32 @@ impl<'c> PlannerGuids<'c> {
                 }
             }
         }
+        let mut minted_records: Vec<(String, Known<'c>)> = Vec::new();
+        for (id, _, g) in &guids {
+            if unified.contains_key(id) { continue; }
+            let mut emitted_guid = g.clone();
+            if self.emitted.contains(&emitted_guid) {
+                emitted_guid = self.minter.mint(&emitted_guid, m.salt, &self.emitted, &HashSet::new());
+                if copy_by_id.contains_key(id)
+                    && !self.has_cross_schema
+                    && m.schemas.0 == m.schemas.1
+                    && !uncertain_guids.contains(g.as_str())
+                    && !self.records.contains_key(&emitted_guid)
+                {
+                    let ty = m.index.type_of.get(id).map(String::as_str).unwrap_or("");
+                    minted_records.push((emitted_guid.clone(), (id.saturating_add(m.base), m.scale, is_container_type(ty), source(*id))));
+                }
+            }
+            self.emitted.insert(emitted_guid);
+        }
+        if m.schemas.0 != m.schemas.1 {
+            self.has_cross_schema = true;
+        }
+        for (minted, copy) in minted_records {
+            self.records.entry(minted).or_insert(Some(copy));
+        }
         for (g, record) in written {
-            self.records.insert(g, record);
+            self.records.entry(g).or_insert(record);
         }
         for (g, copy) in copies_made {
             self.copies.entry(g).or_default().push(copy);

@@ -271,6 +271,8 @@ pub(super) struct ModelPlan {
     pub(super) local_guids: HashMap<u32, String>,
     /// Local express ids that repeat an earlier GlobalId with other content (#12648): re-stamped, and reported.
     pub(super) kept_apart: HashSet<u32>,
+    /// Unified records whose equivalence was verified by content (same source schema & unit), eligible for type-set pruning (#12648).
+    pub(super) verified_types: HashSet<u32>,
 }
 
 impl ModelPlan {
@@ -359,8 +361,8 @@ pub(super) fn build_plan(
     // Reconcile GlobalIds for every model — including the first, whose two rooted
     // entities can share a GlobalId (a defective source) and must not both survive.
     super::guid::reconcile_global_ids(index, compatible, &mut plan, &ctx);
-    // The sets only a unified type named (#12648).
-    let withheld = super::type_sets::withheld_type_sets(index, &plan.skip, &plan.local_guids, ctx.included, ctx.selected);
+    // The sets only a content-verified unified type named (#12648).
+    let withheld = super::type_sets::withheld_type_sets(index, &plan.skip, &plan.verified_types, &plan.local_guids, ctx.included, ctx.selected);
     plan.skip.extend(withheld);
 
     plan

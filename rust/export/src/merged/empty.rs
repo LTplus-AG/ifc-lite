@@ -186,7 +186,8 @@ fn plan_container_drops(models: &[MergedModel], ctx: &DropCtx) -> DropPlan {
         // GlobalId unification the emit loop is sure to repeat (#5937).
         let schemas = (crate::schema_convert::canon(&detect_schema(model.content)), crate::schema_convert::canon(ctx.schema));
         let scale = mode.map_or(1.0, |m| m.scale);
-        let guid_model = GuidModel { index: &index, included: &included, remap: &remap, first: i == 0, compatible, base, scale, origin: &ctx.origins[i], schemas };
+        let salt = super::plan::model_salt(model, i);
+        let guid_model = GuidModel { index: &index, included: &included, remap: &remap, first: i == 0, compatible, base, scale, origin: &ctx.origins[i], salt: &salt, schemas };
         let mut resolved = guids.plan(&guid_model);
         resolved.extend(remap.iter().map(|(&k, &v)| (k, v)));
         let withheld = claims.withheld(&index, &included, &resolved, base, i > 0 && compatible);

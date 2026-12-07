@@ -88,7 +88,10 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
   });
 
   it('unifies a storey whose Name differs: containers are shared by GlobalId on purpose', async () => {
-    const { content, warnings } = await merge([await model('a', building('a')), await model('b', building('b', '$', { storeyName: 'L1 (structure)' }))]);
+    const { content, warnings } = await merge(
+      [await model('a', building('a')), await model('b', building('b', '$', { storeyName: 'L1 (structure)' }))],
+      { mergeStoreys: 'by-name' },
+    );
     expect(linesOf(content, 'IFCBUILDINGSTOREY')).toHaveLength(1);
     expect(linesOf(content, 'IFCWALL')).toHaveLength(1);
     expect(keptApart(warnings)).toEqual([]);
@@ -608,7 +611,8 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     const walls = linesOf(content, 'IFCWALL');
     expect(walls).toHaveLength(3);
     expect(walls.filter(l => l.includes("'Wall (edited)'"))).toHaveLength(1);
-    const wallGuids = walls.map(l => /'([^']{22})'/.exec(l)?.[1]);
+    const wallGuids = walls.map(l => /IFCWALL\(\s*'([0-9A-Za-z_$]{22})'/.exec(l)?.[1]);
+    expect(wallGuids.every((g): g is string => typeof g === 'string' && g.length === 22)).toBe(true);
     expect(new Set(wallGuids).size).toBe(3);
     expect(wallGuids.filter(g => g === WALL)).toHaveLength(1);
     expect(keptApart(warnings)).toEqual([
@@ -798,5 +802,156 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     expect(linesOf(typeOnly.content, 'IFCWALLTYPE')).toHaveLength(1);
     expect(linesOf(typeOnly.content, 'IFCPROPERTYSET')).toEqual([expect.stringContaining(`'${guid('p1')}'`)]);
     expect(dangling(typeOnly.content)).toEqual([]);
+  });
+
+  it('distinguishes explicit property units from inherited $ units while unifying equal explicit units', async () => {
+    const psetGuid = guid('psetunit');
+    const withInherited = (tag: string) => [
+      ...building(tag),
+      "#20=IFCPROPERTYSINGLEVALUE('Thickness',$,IFCLENGTHMEASURE(1.),$);",
+      `#30=IFCPROPERTYSET('${psetGuid}',$,'Pset_Unit',$,(#20));`,
+      `#31=IFCRELDEFINESBYPROPERTIES('${guid(`rdu${tag}`)}',$,$,$,(#6),#30);`,
+    ];
+    const withExplicitMm = (tag: string, unitId: number) => [
+      ...building(tag),
+      `#${unitId}=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);`,
+      `#20=IFCPROPERTYSINGLEVALUE('Thickness',$,IFCLENGTHMEASURE(1.),#${unitId});`,
+      `#30=IFCPROPERTYSET('${psetGuid}',$,'Pset_Unit',$,(#20));`,
+      `#31=IFCRELDEFINESBYPROPERTIES('${guid(`rdu${tag}`)}',$,$,$,(#6),#30);`,
+    ];
+    // Inherited metre ($) vs explicit millimetre (#50) must stay apart and warn.
+    const diff = await merge([await model('a', withInherited('a')), await model('b', withExplicitMm('b', 50))]);
+    expect(linesOf(diff.content, 'IFCPROPERTYSET')).toHaveLength(2);
+    expect(keptApart(diff.warnings).some(w => w.includes(psetGuid))).toBe(true);
+
+    // Matching explicit millimetre units at different local ids (#50 vs #99) still unify.
+    const sameExplicit = await merge([await model('a', withExplicitMm('a', 50)), await model('b', withExplicitMm('b', 99))]);
+    expect(linesOf(sameExplicit.content, 'IFCPROPERTYSET')).toHaveLength(1);
+    expect(keptApart(sameExplicit.warnings)).toEqual([]);
+  });
+
+  it('bounds total expanded key bytes when many type sets share one large IfcPropertyListValue', async () => {
+    const wtGuid = guid('walltypebig');
+    const bigPayload = `'${'X'.repeat(16384)}'`;
+    const makeBig = (tag: string) => {
+      const lines = [
+        ...building(tag),
+        `#20=IFCPROPERTYLISTVALUE('Big',$,(IFCLABEL(${bigPayload}),IFCLABEL(${bigPayload})),$);`,
+      ];
+      const setRefs: string[] = [];
+      for (let i = 0; i < 40; i++) {
+        const id = 100 + i;
+        lines.push(`#${id}=IFCPROPERTYSET('${guid(`bs${tag}${i}`)}',$,'Pset_${i}',$,(#20));`);
+        setRefs.push(`#${id}`);
+      }
+      lines.push(`#40=IFCWALLTYPE('${wtGuid}',$,'WT',$,$,(${setRefs.join(',')}),$,$,$,.STANDARD.);`);
+      return lines;
+    };
+    // 40 sets × ~32 KiB shared list exceeds the 1 MiB key-byte budget -> unverified -> kept apart without throwing.
+    const res = await merge([await model('a', makeBig('a')), await model('b', makeBig('b'))]);
+    expect(linesOf(res.content, 'IFCWALLTYPE')).toHaveLength(2);
+    expect(keptApart(res.warnings).some(w => w.includes(wtGuid))).toBe(true);
+  });
+
+  it('does not prune a later type property set after cross-schema GlobalId-only type fallback', async () => {
+    const wtGuid = guid('walltypex');
+    const a = [
+      ...building('a'),
+      "#20=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('30'),$);",
+      `#30=IFCPROPERTYSET('${guid('xp1')}',$,'Pset_WallCommon',$,(#20));`,
+      `#40=IFCWALLTYPE('${wtGuid}',$,'WT',$,$,(#30),$,$,$,.STANDARD.);`,
+      `#41=IFCRELDEFINESBYTYPE('${guid('xrdta')}',$,$,$,(#6),#40);`,
+    ];
+    const b = [
+      ...building('b'),
+      "#20=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('60'),$);",
+      `#30=IFCPROPERTYSET('${guid('xp2')}',$,'Pset_WallCommon',$,(#20));`,
+      `#40=IFCWALLTYPE('${wtGuid}',$,'WT',$,$,(#30),$,$,$,.STANDARD.);`,
+    ];
+    const { content } = await merge(
+      [await model('a', a, 'IFC4'), await model('b', b, 'IFC4X3')],
+      { schema: 'IFC4X3' },
+    );
+    expect(linesOf(content, 'IFCWALLTYPE')).toHaveLength(1);
+    const psets = linesOf(content, 'IFCPROPERTYSET');
+    expect(psets).toHaveLength(2);
+    expect(psets).toContainEqual(expect.stringContaining(`'${guid('xp2')}'`));
+    expect(content).toContain("IFCLABEL('60')");
+    expect(dangling(content)).toEqual([]);
+  });
+
+  it('drops C\'s empty site when C re-merges B\'s edited wall under its minted GlobalId', async () => {
+    const siteWithEditedWall = (tag: string, wallGuid: string) => [
+      `#1=IFCPROJECT('${guid(`pm${tag}`)}',$,'P',$,$,$,$,$,#3);`,
+      '#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      '#3=IFCUNITASSIGNMENT((#2));',
+      `#4=IFCSITE('${guid(`sitem${tag}`)}',$,'Site ${tag}',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);`,
+      `#5=IFCRELAGGREGATES('${guid(`ram${tag}`)}',$,$,$,#1,(#4));`,
+      `#6=IFCWALL('${wallGuid}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);`,
+      `#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(`rcm${tag}`)}',$,$,$,(#6),#4);`,
+    ];
+    // Discover the minted GlobalId H that B gets for WALL.
+    const first = await merge([await model('a', building('a')), await model('b', siteWithEditedWall('b', WALL))]);
+    const editedWall = linesOf(first.content, 'IFCWALL').find(l => l.includes("'Wall (edited)'"))!;
+    const minted = /IFCWALL\(\s*'([0-9A-Za-z_$]{22})'/.exec(editedWall)![1];
+    expect(minted).not.toBe(WALL);
+
+    // Model C carries the same edited wall already under minted GlobalId H; Model D still uses WALL.
+    const { content } = await merge(
+      [
+        await model('a', building('a')),
+        await model('b', siteWithEditedWall('b', WALL)),
+        await model('c', siteWithEditedWall('c', minted)),
+        await model('d', siteWithEditedWall('d', WALL)),
+      ],
+      { dropEmptyContainers: true, mergeSites: 'by-name' },
+    );
+    expect(content).toContain(guid('sitemb'));
+    expect(content).not.toContain(guid('sitemc'));
+    expect(content).not.toContain(guid('sitemd'));
+    expect(linesOf(content, 'IFCWALL')).toHaveLength(2);
+    expect(dangling(content)).toEqual([]);
+  });
+
+  it('refuses content keys for underflowing non-zero REAL literals while unifying authored zeroes', async () => {
+    const psetGuid = guid('psetuf');
+    const withReal = (tag: string, literal: string) => [
+      ...building(tag),
+      `#20=IFCPROPERTYSINGLEVALUE('Tiny',$,IFCREAL(${literal}),$);`,
+      `#30=IFCPROPERTYSET('${psetGuid}',$,'Pset_Real',$,(#20));`,
+      `#31=IFCRELDEFINESBYPROPERTIES('${guid(`rduf${tag}`)}',$,$,$,(#6),#30);`,
+    ];
+    const underflow = await merge([await model('a', withReal('a', '1.E-400')), await model('b', withReal('b', '2.E-400'))]);
+    expect(linesOf(underflow.content, 'IFCPROPERTYSET')).toHaveLength(2);
+    expect(keptApart(underflow.warnings).some(w => w.includes(psetGuid))).toBe(true);
+
+    const zero = await merge([await model('a', withReal('a', '0.')), await model('b', withReal('b', '-0.0E5'))]);
+    expect(linesOf(zero.content, 'IFCPROPERTYSET')).toHaveLength(1);
+    expect(keptApart(zero.warnings)).toEqual([]);
+  });
+
+  it('records winning RelatingType with leading STEP comment trivia without a false untyped warning', async () => {
+    const wtGuid = guid('walltypecmt');
+    const w2Guid = guid('wall2cmt');
+    const a = [
+      ...building('a'),
+      `#40=IFCWALLTYPE('${wtGuid}',$,'WT A',$,$,$,$,$,$,.STANDARD.);`,
+      `#41=IFCRELDEFINESBYTYPE('${guid('rdtca')}',$,$,$,(#6),#40);`,
+    ];
+    const editedWithW2 = (tag: string, typeRef: string) => [
+      ...building(tag),
+      `#10=IFCWALL('${w2Guid}',$,'Wall 2',$,$,$,$,'W-2',.STANDARD.);`,
+      `#11=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(`rc2c${tag}`)}',$,$,$,(#10),#4);`,
+      `#40=IFCWALLTYPE('${wtGuid}',$,'WT B',$,$,$,$,$,$,.STANDARD.);`,
+      `#41=IFCRELDEFINESBYTYPE('${guid(`rdtc${tag}`)}',$,$,$,(#10),${typeRef});`,
+    ];
+    const { content, warnings } = await merge([
+      await model('a', a),
+      await model('b', editedWithW2('b', '/* note */#40')),
+      await model('c', editedWithW2('c', '#40')),
+    ]);
+    expect(linesOf(content, 'IFCWALLTYPE')).toHaveLength(2);
+    expect(linesOf(content, 'IFCRELDEFINESBYTYPE')).toHaveLength(2);
+    expect(warnings.some(w => w.includes('not typed by'))).toBe(false);
   });
 });

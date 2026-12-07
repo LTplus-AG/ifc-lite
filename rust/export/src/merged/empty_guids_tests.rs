@@ -59,6 +59,7 @@ fn records_no_copy_of_a_set_the_emit_loop_withholds_with_its_unified_type() {
         base: i as u32 * 100,
         scale: 1.0,
         origin: &origins[i],
+        salt: &models[i].id,
         schemas: ("IFC4", "IFC4"),
     });
     plan(0);

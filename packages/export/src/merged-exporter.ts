@@ -43,7 +43,7 @@ import { armMergedModel } from './schema-converter-material-referent.js';
 import { PlannerGuids } from './merged-planner-guids.js';
 import { SharedProductShapes } from './merged-shared-shape.js';
 import { withheldTypeSets, type TypeSetVisibility } from './merged-type-sets.js';
-import { MergedGuids, recordOrigin, type ModelOrigin } from './merged-content-guids.js';
+import { isContentComparable, MergedGuids, recordOrigin, type ModelOrigin } from './merged-content-guids.js';
 import {
   canUnifyByGlobalId, canUnifyEmittedRecord, isRootedType, isRelationshipType,
   mintUniqueGuid, readLeadingGuid, replaceGlobalId, readLocalGuids,
@@ -773,7 +773,7 @@ export class MergedExporter {
       const claimParents = () => {
         const typeOf = (id: number) => entities.get(id)!.type.toUpperCase(); // GlobalId unification the emit pass is sure to repeat (#5937)
         const from = (model.dataStore.schemaVersion as IfcSchemaVersion) || 'IFC4', to = options.schema || 'IFC4';
-        const unified = guids.plan({ guids: readLocalGuids(entities, source), typeOf, origin: setup.origins.get(model.id)!, isFirst: index === 0, compatible: mode.compatible, offset: setup.modelOffsets.get(model.id)!,
+        const unified = guids.plan({ guids: readLocalGuids(entities, source), typeOf, origin: setup.origins.get(model.id)!, modelId: model.id, isFirst: index === 0, compatible: mode.compatible, offset: setup.modelOffsets.get(model.id)!,
           effectiveScale: mode.effectiveScale, isIncluded: id => visibility === null || visibility.included.has(id), keepsGuids: !needsConversion(from, to), canUnify: type => canUnifyConvertedType(type, from, to),
           unifiedEarlier: id => sharedRemap.has(id) || (index > 0 && mode.compatible && setup.firstProjectIds.length > 0 && typeOf(id) === 'IFCPROJECT') });
         const withheld = { sharedRemap: new Map([...sharedRemap, ...unified]), skipEntityIds: new Set<number>(), relMemberStrip: new Map<number, Set<number>>() };
@@ -1060,7 +1060,7 @@ export class MergedExporter {
     const sharedRemap = new Map<number, number>();
     const skipEntityIds = new Set<number>();
     const sourceSchema = (model.dataStore.schemaVersion as IfcSchemaVersion) || 'IFC4';
-    const relMemberStrip = new Map<number, Set<number>>(), keptApart = new Set<number>();
+    const relMemberStrip = new Map<number, Set<number>>(), keptApart = new Set<number>(), verifiedTypes = new Set<number>();
     const origin = setup.origins.get(model.id)!;
 
     // One cheap pass to read each rooted entity's GlobalId (first attribute).
@@ -1102,10 +1102,10 @@ export class MergedExporter {
         const prior = guidToFinalId.match(guid, type, recordOrigin(origin, id), copy => copy.canUnify && unitScalesEqual(copy.scale, setup.primaryScale));
         if (prior === 'apart') keptApart.add(id);
         if (prior === undefined || prior === 'apart' || !firstLocal) continue;
-        sharedRemap.set(id, prior.finalId);
-        skipEntityIds.add(id);
+        sharedRemap.set(id, prior.finalId); skipEntityIds.add(id);
+        if (isContentComparable(prior, origin)) verifiedTypes.add(id);
       }
-      for (const id of withheldTypeSets(completeIndex, origin.bytes, skipEntityIds, localGuids, visibility)) skipEntityIds.add(id); // sets only a unified type named (#12648)
+      for (const id of withheldTypeSets(completeIndex, origin.bytes, skipEntityIds, localGuids, visibility, verifiedTypes)) skipEntityIds.add(id); // sets only a content-verified unified type named (#12648)
     }
 
     // Last: an application a GUID or infrastructure rule already withheld is not written, so it is no first occurrence.

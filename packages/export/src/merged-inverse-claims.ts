@@ -14,6 +14,7 @@
  */
 
 import type { IfcDataStore } from '@ifc-lite/parser';
+import { withoutComments } from './step-comment-skip.js';
 import { filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
 import { readStepSlots, replaceStepArgument } from './step-argument-parser.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
@@ -309,7 +310,7 @@ export function claimInverses(
  */
 function readSide(attr: string | null, isEmitted: (id: number) => boolean): Side | 'withheld' | null {
   if (!attr) return null;
-  const trimmed = attr.trim();
+  const trimmed = withoutComments(attr);
   const list = trimmed.startsWith('(');
   // A single side is claimable only as a bare ref: an IFC4 IfcPropertySetDefinitionSet(...) is not one entity.
   if (!list && !/^#\d+$/.test(trimmed)) return null;

@@ -64,30 +64,54 @@ use ifc_lite_core::IfcType;
 const PLACEHOLDER: &str = "#";
 /// What a member reference with no record becomes.
 const MISSING_MEMBER: &str = "#?";
-/// Maximum nesting depth for recursive compound properties/quantities.
+/// Maximum nesting depth for recursive compound properties/quantities and unit graphs.
 const MAX_COMPOUND_DEPTH: usize = 32;
-/// Maximum total compound member expansions per record key before keeping unverified records separate.
+/// Maximum total recursive member/unit expansions per record key before keeping unverified records separate.
 const MAX_COMPOUND_VISITS: usize = 512;
+/// Maximum total expanded UTF-8 bytes across leaf, set, and type-set key construction (#12648).
+const MAX_KEY_BYTES: usize = 1024 * 1024;
 
 #[derive(Default)]
 struct CompoundWalk {
     ancestors: Vec<u32>,
     memo: HashMap<u32, (String, usize)>,
     visits: usize,
+    bytes: usize,
     unverified: bool,
+}
+
+fn charge_bytes(walk: &mut CompoundWalk, added: usize) -> bool {
+    walk.bytes = walk.bytes.saturating_add(added);
+    if walk.bytes > MAX_KEY_BYTES {
+        walk.unverified = true;
+        return false;
+    }
+    true
+}
+
+fn push_str(out: &mut String, chunk: &str, walk: &mut CompoundWalk) {
+    if charge_bytes(walk, chunk.len()) {
+        out.push_str(chunk);
+    }
+}
+
+fn has_zero_mantissa(token: &[u8]) -> bool {
+    !token.iter().take_while(|&&b| !matches!(b, b'e' | b'E')).any(|b| matches!(b, b'1'..=b'9'))
 }
 
 /// Resolves a local id to its record's source bytes, in the same model.
 pub(super) type Members<'m> = &'m dyn Fn(u32) -> Option<&'m [u8]>;
 
-/// Which references a record keys by content: none, unordered SET members of
-/// `IfcPropertySet`/`IfcQuantitySet`, ordered LIST members of other property
-/// set definitions (`IfcReinforcementDefinitionProperties`, `IfcSoundProperties`),
-/// a nested compound property/quantity's SET members, or a type object's
-/// `HasPropertySets`.
+/// Which references a record keys by content: none, leaf property/quantity (expands
+/// explicit unit/enumeration refs and keeps `$` distinct from `#`), derived unit
+/// (`Elements` SET sorted), unordered SET members of `IfcPropertySet`/`IfcQuantitySet`,
+/// ordered LIST members of other property set definitions, a nested compound
+/// property/quantity's SET members, or a type object's `HasPropertySets`.
 #[derive(Clone, Copy, PartialEq)]
 enum Keyed {
     None,
+    Leaf,
+    DerivedUnit,
     Members,
     OrderedMembers,
     Compound,
@@ -97,9 +121,7 @@ enum Keyed {
 /// `HasPropertySets`, IfcTypeObject's sixth attribute in every schema.
 pub(in crate::merged) const HAS_PROPERTY_SETS: usize = 5;
 
-/// TypeScript: `keyedKind`. Not cached, unlike the twin: `IfcType::from_str`
-/// is a perfect-hash lookup and `is_subtype_of` an allocation-free walk of
-/// the enum's parents.
+/// TypeScript: `keyedKind`.
 fn keyed_kind(keyword: &str) -> Keyed {
     let ty = IfcType::from_str(keyword);
     if ty.is_subtype_of(IfcType::IfcPropertySet) || ty.is_subtype_of(IfcType::IfcQuantitySet) {
@@ -110,15 +132,41 @@ fn keyed_kind(keyword: &str) -> Keyed {
         Keyed::Compound
     } else if ty.is_subtype_of(IfcType::IfcTypeObject) {
         Keyed::TypeSets
+    } else if ty.is_subtype_of(IfcType::IfcDerivedUnit) && !ty.is_subtype_of(IfcType::IfcDerivedUnitElement) {
+        Keyed::DerivedUnit
+    } else if (ty.is_subtype_of(IfcType::IfcSimpleProperty) && !ty.is_subtype_of(IfcType::IfcPropertyReferenceValue))
+        || ty.is_subtype_of(IfcType::IfcPhysicalSimpleQuantity)
+    {
+        Keyed::Leaf
     } else {
         Keyed::None
     }
 }
 
+/// Unit and enumeration records expanded by content inside leaf properties/quantities.
+fn is_unit_or_enum(keyword: &str) -> bool {
+    let ty = IfcType::from_str(keyword);
+    [
+        IfcType::IfcNamedUnit,
+        IfcType::IfcDerivedUnit,
+        IfcType::IfcDerivedUnitElement,
+        IfcType::IfcMonetaryUnit,
+        IfcType::IfcMeasureWithUnit,
+        IfcType::IfcDimensionalExponents,
+        IfcType::IfcPropertyEnumeration,
+    ]
+    .into_iter()
+    .any(|parent| ty.is_subtype_of(parent))
+}
+
 /// Whether a reference at `depth` in attribute `attribute` is keyed by content.
 fn keys(keyed: Keyed, depth: i32, attribute: usize) -> bool {
-    depth >= 2 && (matches!(keyed, Keyed::Members | Keyed::OrderedMembers | Keyed::Compound)
-        || (keyed == Keyed::TypeSets && attribute == HAS_PROPERTY_SETS))
+    match keyed {
+        Keyed::Members | Keyed::OrderedMembers | Keyed::Compound => depth >= 2,
+        Keyed::Leaf | Keyed::DerivedUnit => depth >= 1,
+        Keyed::TypeSets => depth >= 2 && attribute == HAS_PROPERTY_SETS,
+        Keyed::None => false,
+    }
 }
 
 /// The content key of one STEP record (`#n=TYPE(...);`), normalised as the
@@ -132,7 +180,7 @@ pub(super) fn content_key(record: &[u8], members: Members<'_>) -> Option<String>
     let keyed = keyword.map_or(Keyed::None, keyed_kind);
     let without_global_id = keyword.is_some_and(|kw| super::is_rooted_entity_type(&kw.to_ascii_uppercase()));
     let mut walk = CompoundWalk::default();
-    if keyed == Keyed::Compound {
+    if matches!(keyed, Keyed::Compound | Keyed::Leaf | Keyed::DerivedUnit) {
         if let Some(id) = parsed.and_then(|r| r.id()) {
             walk.ancestors.push(id);
         }
@@ -141,12 +189,40 @@ pub(super) fn content_key(record: &[u8], members: Members<'_>) -> Option<String>
     (!walk.unverified).then_some(key)
 }
 
-/// A property-set or compound member's key: recurses into compound
-/// properties/quantities with height-checked memoized digests.
+/// A referenced unit/enumeration record's memoized digest, or unverified on cycle/missing/non-unit.
+fn unit_ref_key(id: u32, record: Option<&[u8]>, members: Members<'_>, walk: &mut CompoundWalk) -> Option<(String, usize)> {
+    let Some(bytes) = record else { walk.unverified = true; return None; };
+    let keyword = StepRecord::parse(bytes).and_then(|r| r.keyword()).unwrap_or("");
+    if !is_unit_or_enum(keyword) || walk.ancestors.contains(&id) {
+        walk.unverified = true;
+        return None;
+    }
+    if let Some((cached, height)) = walk.memo.get(&id) {
+        if walk.ancestors.len() + *height > MAX_COMPOUND_DEPTH { walk.unverified = true; return None; }
+        return Some((cached.clone(), *height));
+    }
+    if walk.ancestors.len() >= MAX_COMPOUND_DEPTH || walk.visits >= MAX_COMPOUND_VISITS {
+        walk.unverified = true;
+        return None;
+    }
+    walk.visits += 1;
+    walk.ancestors.push(id);
+    let mode = if keyed_kind(keyword) == Keyed::DerivedUnit { Keyed::DerivedUnit } else { Keyed::Leaf };
+    let (raw, _, max_child_height) = normalise_with(bytes, members, mode, false, walk);
+    walk.ancestors.pop();
+    if walk.unverified { return None; }
+    let height = 1 + max_child_height;
+    let digest = format!("~{}", deterministic(&raw));
+    walk.memo.insert(id, (digest.clone(), height));
+    Some((digest, height))
+}
+
+/// A property-set or compound member's key: recurses into compound properties/quantities and explicit unit definitions.
 fn member_key(id: u32, record: &[u8], members: Members<'_>, walk: &mut CompoundWalk) -> (Option<String>, bool, usize) {
     let kind = StepRecord::parse(record).and_then(|r| r.keyword()).map_or(Keyed::None, keyed_kind);
     if kind != Keyed::Compound {
-        return (Some(normalise_with(record, members, Keyed::None, false, walk).0), false, 0);
+        let mode = if matches!(kind, Keyed::Leaf | Keyed::DerivedUnit) { kind } else { Keyed::None };
+        return (Some(normalise_with(record, members, mode, false, walk).0), false, 0);
     }
     if walk.ancestors.contains(&id) {
         return (None, true, 0);
@@ -193,9 +269,10 @@ fn normalise_with(record: &[u8], members: Members<'_>, keyed: Keyed, without_glo
     // Lossy, as the TypeScript twin decodes the source as UTF-8.
     let text = String::from_utf8_lossy(record);
     let bytes = text.as_bytes();
-    let (mut out, mut depth, mut i, mut cyclic, mut max_child_height) = (String::with_capacity(bytes.len()), 0i32, 0usize, false, 0usize);
+    let (mut out, mut depth, mut i, mut cyclic, mut max_child_height) = (String::with_capacity(bytes.len().min(MAX_KEY_BYTES)), 0i32, 0usize, false, 0usize);
     // A keyed SET member list, sorted when it closes.
     let (mut set, mut set_start, mut attribute): (Option<Vec<String>>, usize, usize) = (None, 0, 0);
+    let mut scratch = String::new();
     while i < bytes.len() && !walk.unverified {
         let byte = bytes[i];
         let past = skip_step_trivia(bytes, i).unwrap_or(bytes.len()); // an unclosed comment runs to the end
@@ -204,21 +281,35 @@ fn normalise_with(record: &[u8], members: Members<'_>, keyed: Keyed, without_glo
         } else if byte == b'\'' {
             let stop = step_string_literal_end(bytes, i).unwrap_or(bytes.len());
             match decode_step_literal(&bytes[i..stop]) {
-                _ if without_global_id && depth == 1 && attribute == 0 => out.push_str(PLACEHOLDER),
+                _ if without_global_id && depth == 1 && attribute == 0 => push_str(&mut out, PLACEHOLDER, walk),
                 Some(decoded) => {
-                    let _ = write!(out, "'{}'", decoded.replace('\'', "''"));
+                    scratch.clear();
+                    let _ = write!(scratch, "'{}'", decoded.replace('\'', "''"));
+                    push_str(&mut out, &scratch, walk);
                 }
-                None => out.push_str(&text[i..stop]), // unclosed: runs to the end
+                None => push_str(&mut out, &text[i..stop], walk), // unclosed: runs to the end
             }
             i = stop;
         } else if byte == b'$' {
-            out.push_str(PLACEHOLDER);
+            push_str(&mut out, if matches!(keyed, Keyed::Leaf | Keyed::DerivedUnit) { "$" } else { PLACEHOLDER }, walk);
             i += 1;
         } else if byte == b'#' && bytes.get(i + 1).is_some_and(u8::is_ascii_digit) {
             let start = i + 1;
             i = start + bytes[start..].iter().take_while(|b| b.is_ascii_digit()).count();
             if !keys(keyed, depth, attribute) {
-                out.push_str(PLACEHOLDER);
+                push_str(&mut out, PLACEHOLDER, walk);
+            } else if matches!(keyed, Keyed::Leaf | Keyed::DerivedUnit) {
+                let target = text[start..i].parse::<u32>().ok().map(|id| (id, members(id)));
+                if let Some((id, record)) = target {
+                    if let Some((digest, height)) = unit_ref_key(id, record, members, walk) {
+                        max_child_height = max_child_height.max(height);
+                        scratch.clear();
+                        let _ = write!(scratch, "#{{{digest}}}");
+                        push_str(&mut out, &scratch, walk);
+                    }
+                } else {
+                    walk.unverified = true;
+                }
             } else if let Some((id, member)) = text[start..i].parse::<u32>().ok().and_then(|id| members(id).map(|m| (id, m))) {
                 // A set's member recurses into compound properties/quantities (memoized and bounded);
                 // a type's set keys its own members, anything else a type names there is a position.
@@ -230,33 +321,43 @@ fn normalise_with(record: &[u8], members: Members<'_>, keyed: Keyed, without_glo
                     max_child_height = max_child_height.max(height);
                     resolved
                 };
-                match key {
-                    Some(key) => {
-                        let _ = write!(out, "#{{{key}}}");
+                if !walk.unverified {
+                    match key {
+                        Some(key) => {
+                            if charge_bytes(walk, key.len().saturating_add(3)) {
+                                let _ = write!(out, "#{{{key}}}");
+                            }
+                        }
+                        None => push_str(&mut out, PLACEHOLDER, walk),
                     }
-                    None => out.push_str(PLACEHOLDER),
                 }
             } else {
-                out.push_str(MISSING_MEMBER);
+                push_str(&mut out, MISSING_MEMBER, walk);
             }
         } else if let Some((number, len)) = (i == 0 || !is_word(bytes[i - 1])).then(|| read_step_number(&bytes[i..])).flatten() {
+            scratch.clear();
             match number {
-                StepNumber::Integer(n) => { let _ = write!(out, "{n}"); }
-                StepNumber::Real(0.0) => out.push('0'),
+                StepNumber::Integer(n) => { let _ = write!(scratch, "{n}"); }
+                StepNumber::Real(0.0) => {
+                    if has_zero_mantissa(&bytes[i..i + len]) { scratch.push('0'); } else { walk.unverified = true; }
+                }
                 StepNumber::Real(r) if !r.is_finite() => { walk.unverified = true; }
                 // A shortest float spelling can differ from the exact integer it represents.
-                StepNumber::Real(r) if r.abs() >= (1_u64 << 53) as f64 => { let _ = write!(out, "{r:.0}"); }
-                StepNumber::Real(r) => { let _ = write!(out, "{r}"); }
+                StepNumber::Real(r) if r.abs() >= (1_u64 << 53) as f64 => { let _ = write!(scratch, "{r:.0}"); }
+                StepNumber::Real(r) => { let _ = write!(scratch, "{r}"); }
                 StepNumber::Unrepresentable(_) => { walk.unverified = true; }
             }
+            if !walk.unverified { push_str(&mut out, &scratch, walk); }
             i += len;
         } else if let Some(items) = set.as_mut().filter(|_| depth == 2 && matches!(byte, b',' | b')')) {
             // A SET member ends.
             items.push(out.split_off(set_start));
             if byte == b')' {
                 items.sort_unstable();
-                out.push_str(&items.join(","));
-                out.push(')');
+                if charge_bytes(walk, items.len()) {
+                    out.push_str(&items.join(","));
+                    out.push(')');
+                }
                 set = None;
                 depth -= 1;
             }
@@ -265,7 +366,7 @@ fn normalise_with(record: &[u8], members: Members<'_>, keyed: Keyed, without_glo
             match byte {
                 b'(' => {
                     depth += 1;
-                    if depth == 2 && keys(keyed, depth, attribute) && keyed != Keyed::OrderedMembers {
+                    if depth == 2 && keys(keyed, depth, attribute) && matches!(keyed, Keyed::Members | Keyed::Compound | Keyed::DerivedUnit | Keyed::TypeSets) {
                         set = Some(Vec::new());
                         set_start = out.len() + 1;
                     }
@@ -275,7 +376,10 @@ fn normalise_with(record: &[u8], members: Members<'_>, keyed: Keyed, without_glo
                 _ => {}
             }
             let ch = text[i..].chars().next().unwrap_or('\u{fffd}');
-            out.push(ch.to_ascii_uppercase());
+            let up = ch.to_ascii_uppercase();
+            if charge_bytes(walk, up.len_utf8()) {
+                out.push(up);
+            }
             i += ch.len_utf8();
         }
     }

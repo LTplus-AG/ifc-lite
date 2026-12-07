@@ -326,26 +326,27 @@ describe('generateRust — entity categorisation', () => {
     expect(standaloneTags).toBe(generatedTags);
   });
 
-  it('preserves first-declaration reverse ID mapping without throwing on colliding CRC32s', () => {
+  it('preserves first-declaration reverse ID mapping across categories without throwing on colliding CRC32s', () => {
     const colliding = parseExpressSchema(`
       SCHEMA TEST_COLLISION;
 
       ENTITY IfcCollisionNkyohnteca;
       END_ENTITY;
 
-      ENTITY IfcCollisionQzyesboitc;
+      ENTITY IfcWall369gg3e;
       END_ENTITY;
 
       END_SCHEMA;
     `);
-    expect(crc32('IfcCollisionNkyohnteca')).toBe(crc32('IfcCollisionQzyesboitc'));
+    expect(crc32('IfcCollisionNkyohnteca')).toBe(crc32('IfcWall369gg3e'));
     const generated = generateRust(colliding);
+    // IfcWall369gg3e sorts into Building Elements (tag 0) before IfcCollisionNkyohnteca in Other (tag 1),
+    // but declaration order puts IfcCollisionNkyohnteca first so KNOWN_ID_TAGS must preserve tag 1.
+    expect(generated.schema).toContain('    IfcWall369gg3e,\n');
     expect(generated.schema).toContain('    IfcCollisionNkyohnteca,\n');
-    expect(generated.schema).toContain('    IfcCollisionQzyesboitc,\n');
-    // Both entries keep the colliding CRC32 in KNOWN_IDS, while KNOWN_ID_KEYS keeps the first tag (0).
     const shared = crc32('IfcCollisionNkyohnteca');
     expect(generated.schema).toContain(`const KNOWN_IDS: [u32; 2] = [${shared}, ${shared}];`);
     expect(generated.schema).toContain(`const KNOWN_ID_KEYS: [u32; 1] = [${shared}];`);
-    expect(generated.schema).toContain('const KNOWN_ID_TAGS: [u16; 1] = [0];');
+    expect(generated.schema).toContain('const KNOWN_ID_TAGS: [u16; 1] = [1];');
   });
 });

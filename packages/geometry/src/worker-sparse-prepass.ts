@@ -182,10 +182,15 @@ export function runSparsePrepass(
   const rawHeader = firstEntityStart > 0 && firstEntityStart <= MAX_SPARSE_HEADER_BYTES ? source.read(0, firstEntityStart) : null;
   if (firstEntityStart > MAX_SPARSE_HEADER_BYTES) unsupportedReason = 'oversized header';
   const headerBytes = rawHeader ? (rawHeader.buffer instanceof ArrayBuffer ? rawHeader : rawHeader.slice()) : new Uint8Array(0);
-  // Reserve=0 lets the pre-pass arena grow on demand to only the records Stages 1-2 install.
+  const emitRefusal = (reason: string) => emit({
+    type: 'sparse-facts', unsupported: reason,
+    preamble: new Uint8Array(0), inverseTargets: new Uint32Array(0), inverseReferrers: new Uint32Array(0),
+  });
+  // Reserve=0 lets the pre-pass arena grow on demand to only the records Stages 1-3 install.
   api.sparseBegin(headerBytes, 0);
 
   try {
+    if (unsupportedReason !== undefined) { emitRefusal(unsupportedReason); return; }
     // ── Stage 1: Meta (units, RTC, site rotation/origin) + SparseFacts ──
     // Pull RTC candidates in exact file order across ALL geometry jobs (regardless of
     // disabledTypes, matching whole-file `file_geometry_spans`), expanding lazily until
@@ -264,7 +269,8 @@ export function runSparsePrepass(
         EMPTY_F64,
       ) as typeof metaResult;
       if (handleMisses(metaResult.misses, missAttempts < MAX_STAGE_RETRIES)) { missAttempts++; continue; }
-      if (metaResult.sparseFacts.unsupported) break;
+      if (metaResult.misses.length > 0) { emitRefusal('sparse pre-pass Stage 1 exceeded retry budget'); return; }
+      if (typeof metaResult.sparseFacts.unsupported === 'string') { emitRefusal(metaResult.sparseFacts.unsupported); return; }
       if (!metaResult.rtcResolved && expandRtcCandidates(RTC_BATCH_STEP)) {
         rtcCandidatesArr = u32From(rtcCandidates); missAttempts = 0; continue;
       }
@@ -274,14 +280,9 @@ export function runSparsePrepass(
       break;
     }
 
-    if (unsupportedReason !== undefined) {
-      metaResult.sparseFacts.unsupported = unsupportedReason;
-    }
     const rawUnitScale = metaResult.meta.unitScale as number | undefined;
     const lengthUnitScale = typeof rawUnitScale === 'number' && Number.isFinite(rawUnitScale) ? rawUnitScale : 1.0;
     const planeAngleToRadians = (metaResult.meta.planeAngleToRadians as number | undefined) ?? 1.0;
-    emit(metaResult.meta);
-    emit(metaResult.sparseFacts);
 
     // ── Stage 2: Styles, Voids, Material Colours, PrepassColumns ──
     const styledIdsArr = u32From(styledIds), materialDefIdsArr = u32From(materialDefIds);
@@ -319,39 +320,15 @@ export function runSparsePrepass(
       ),
       Float64Array.of(planeAngleToRadians),
     );
+    if (stage2.misses.length > 0) { emitRefusal('sparse pre-pass Stage 2 exceeded retry budget'); return; }
 
-    emit(stage2.styles);
-    emit(stage2.columns);
-
-    // ── Stage 3: Emit Geometry Jobs + Optional Type-Library Jobs ──
-    const chunkSize = Math.max(1024, msg.chunkSize ?? 50_000);
-    let totalJobs = 0;
-    const emitRowsSlice = (from: number, to: number) => {
-      const count = to - from;
-      if (count <= 0) return;
-      const jobs = new Uint32Array(count * 3);
-      for (let k = 0; k < count; k++) {
-        const row = geomJobRows[from + k];
-        const o = k * 3;
-        jobs[o] = fileIds[row];
-        jobs[o + 1] = fileStarts[row];
-        jobs[o + 2] = fileStarts[row] + fileLengths[row];
-      }
-      totalJobs += count;
-      emit({ type: 'jobs', jobs });
-    };
-
-    const firstWave = Math.min(FIRST_WAVE_JOBS, geomJobRows.length);
-    emitRowsSlice(0, firstWave);
-    for (let offset = firstWave; offset < geomJobRows.length; offset += chunkSize) {
-      emitRowsSlice(offset, Math.min(geomJobRows.length, offset + chunkSize));
-    }
-
+    // ── Stage 3: Optional Type-Library Jobs (complete before emitting so any refusal restarts whole-file pre-pass cleanly) ──
     let omittedTypeRecords = 0;
+    let typeJobIds: Uint32Array = EMPTY_U32;
     if (!skipTypeGeometry && hasRepresentationMap && typeCandidateIds.length > 0) {
       const candidatesArr = u32From(typeCandidateIds);
-      const referencedRepmaps = (stage2.columns.referencedRepmaps as Uint32Array | undefined) ?? new Uint32Array(0);
-      const instantiatedTypeIds = (stage2.columns.instantiatedTypeIds as Uint32Array | undefined) ?? new Uint32Array(0);
+      const referencedRepmaps = (stage2.columns.referencedRepmaps as Uint32Array | undefined) ?? EMPTY_U32;
+      const instantiatedTypeIds = (stage2.columns.instantiatedTypeIds as Uint32Array | undefined) ?? EMPTY_U32;
       installSparseIds(api, source, index, candidatesArr, stats, scratch);
       const refSet = referencedRepmaps.length > 0 ? new Set(referencedRepmaps) : null;
       const allMapRefs = expandRecordAttrs(api, candidatesArr, Uint32Array.of(6));
@@ -366,27 +343,50 @@ export function runSparsePrepass(
         packU32Slices(candidatesArr, referencedRepmaps, instantiatedTypeIds),
         Float64Array.of(lengthUnitScale, planeAngleToRadians),
       );
+      if (stage3.misses.length > 0) { emitRefusal('sparse pre-pass Stage 3 exceeded retry budget'); return; }
       omittedTypeRecords = stage3.omittedTypeRecords ?? 0;
-      if (stage3.typeJobIds.length > 0) {
-        const jobs = new Uint32Array(stage3.typeJobIds.length * 3);
-        let written = 0;
-        for (let i = 0; i < stage3.typeJobIds.length; i++) {
-          const id = stage3.typeJobIds[i];
-          const row = findIndexRow(index.ids, id);
-          if (row < 0) continue;
-          const o = written * 3;
-          jobs[o] = id;
-          jobs[o + 1] = index.starts[row];
-          jobs[o + 2] = index.starts[row] + index.lengths[row];
-          written++;
-        }
-        if (written > 0) {
-          totalJobs += written;
-          emit({ type: 'jobs', jobs: written === stage3.typeJobIds.length ? jobs : jobs.subarray(0, written * 3) });
-        }
-      }
+      typeJobIds = stage3.typeJobIds;
     }
 
+    // All stages succeeded with zero unresolved misses: emit canonical event stream.
+    emit(metaResult.meta);
+    emit(metaResult.sparseFacts);
+    emit(stage2.styles);
+    emit(stage2.columns);
+
+    const chunkSize = Math.max(1024, msg.chunkSize ?? 50_000);
+    let totalJobs = 0;
+    const emitRowsSlice = (from: number, to: number) => {
+      const count = to - from;
+      if (count <= 0) return;
+      const jobs = new Uint32Array(count * 3);
+      for (let k = 0; k < count; k++) {
+        const row = geomJobRows[from + k], o = k * 3;
+        jobs[o] = fileIds[row]; jobs[o + 1] = fileStarts[row]; jobs[o + 2] = fileStarts[row] + fileLengths[row];
+      }
+      totalJobs += count;
+      emit({ type: 'jobs', jobs });
+    };
+    const firstWave = Math.min(FIRST_WAVE_JOBS, geomJobRows.length);
+    emitRowsSlice(0, firstWave);
+    for (let offset = firstWave; offset < geomJobRows.length; offset += chunkSize) {
+      emitRowsSlice(offset, Math.min(geomJobRows.length, offset + chunkSize));
+    }
+    if (typeJobIds.length > 0) {
+      const jobs = new Uint32Array(typeJobIds.length * 3);
+      let written = 0;
+      for (let i = 0; i < typeJobIds.length; i++) {
+        const id = typeJobIds[i], row = findIndexRow(index.ids, id);
+        if (row < 0) continue;
+        const o = written * 3;
+        jobs[o] = id; jobs[o + 1] = index.starts[row]; jobs[o + 2] = index.starts[row] + index.lengths[row];
+        written++;
+      }
+      if (written > 0) {
+        totalJobs += written;
+        emit({ type: 'jobs', jobs: written === typeJobIds.length ? jobs : jobs.subarray(0, written * 3) });
+      }
+    }
     emit({ type: 'complete', totalJobs, omittedTypeRecords });
   } finally {
     api.sparseEnd();

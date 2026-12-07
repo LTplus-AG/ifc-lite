@@ -115,13 +115,12 @@ describe('runSparsePrepass', () => {
   it('normalizes mixed-case STEP keywords, copies SAB header, includes IfcSite in RTC without double-emitting jobs, and respects disabledTypes', () => {
     // Mixed-case typeStrings as emitted by EntityScanner verbatim:
     // #1 IfcProject (code=2), #2 IfcSite (code=3 | 0x80 to test no double-push), #3 IfcWall (0x80, disabled),
-    // #4 IfcSlab (0x80), #5 IfcAnnotationFillArea (0), #6 IfcRepresentationMap (0), #7 IfcWallType (0x40).
+    // #4 IfcSlab (0x80), #6 IfcRepresentationMap (0), #7 IfcWallType (0x40).
     const fixture = buildSourceAndIndex('ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n', [
       { id: 1, text: '#1=IfcProject();\n', cls: 2, type: 'IfcProject' },
       { id: 2, text: '#2=IfcSite();\n', cls: 3 | 0x80, type: 'IfcSite' },
       { id: 3, text: '#3=IfcWall();\n', cls: 0x80, type: 'IfcWall' },
       { id: 4, text: '#4=IfcSlab();\n', cls: 0x80, type: 'IfcSlab' },
-      { id: 5, text: '#5=IfcAnnotationFillArea();\n', cls: 0, type: 'IfcAnnotationFillArea' },
       { id: 6, text: '#6=IfcRepresentationMap();\n', cls: 0, type: 'IfcRepresentationMap' },
       { id: 7, text: '#7=IfcWallType();\n', cls: 0x40, type: 'IfcWallType' },
     ]);
@@ -140,13 +139,13 @@ describe('runSparsePrepass', () => {
     expect(getBeginHeader()?.buffer).toBeInstanceOf(ArrayBuffer);
     expect(getEnded()).toBe(1);
 
-    // Stage 1 receives mixed-case IfcProject closure root, IfcSite record root + RTC candidate, and emits annotation fill-area refusal.
+    // Stage 1 receives mixed-case IfcProject closure root, IfcSite record root + RTC candidate.
     const stage1Slices = stageCalls[1][0].slices;
-    expect(Array.from(stage1Slices[0])).toEqual([1, 1, 1, 2, 7, 7, 0]); // hasProject, projectId, hasSite, siteId, total, unique, allowFallback
+    expect(Array.from(stage1Slices[0])).toEqual([1, 1, 1, 2, 6, 6, 0]); // hasProject, projectId, hasSite, siteId, total, unique, allowFallback
     expect(Array.from(stage1Slices[1])).toEqual([2, 3, 4]); // rtcCandidates includes IfcSite (#2) and disabled IfcWall (#3)
     expect(Array.from(stage1Slices[2])).toEqual([1]); // closureRoots
     expect(Array.from(stage1Slices[3])).toEqual([2]); // recordRoots
-    expect(events.find((e) => e.type === 'sparse-facts')?.unsupported).toBe('annotation fill areas');
+    expect(events.find((e) => e.type === 'sparse-facts')?.unsupported).toBeUndefined();
 
     // Stage 3 runs because mixed-case IfcRepresentationMap set hasRepresentationMap=true.
     expect(stageCalls[3]).toHaveLength(1);
@@ -159,6 +158,18 @@ describe('runSparsePrepass', () => {
       for (let i = 0; i < arr.length; i += 3) emittedIds.push(arr[i]);
     }
     expect(emittedIds).toEqual([2, 4]);
+
+    // Mixed-case IfcAnnotationFillArea fails closed immediately without emitting meta/styles/jobs/complete.
+    const fillFixture = buildSourceAndIndex('ISO-10303-21;\nDATA;\n', [
+      { id: 1, text: '#1=IfcProject();\n', cls: 2, type: 'IfcProject' },
+      { id: 5, text: '#5=IfcAnnotationFillArea();\n', cls: 0, type: 'IfcAnnotationFillArea' },
+    ]);
+    const fillMock = makeMockApi();
+    const fillEvents: Record<string, unknown>[] = [];
+    runSparsePrepass(fillMock.api, { type: 'prepass-streaming-sparse', ...fillFixture }, (evt) => fillEvents.push(evt));
+    expect(fillMock.stageCalls[1]).toHaveLength(0);
+    expect(fillEvents.map((e) => e.type)).toEqual(['sparse-facts']);
+    expect(fillEvents[0].unsupported).toBe('annotation fill areas');
   });
 
   it('retries Stage 1, 2, and 3 after marking dangling absent references and sets allowPlacementFallback when rtcSampleCount === 0', () => {
@@ -233,7 +244,67 @@ describe('runSparsePrepass', () => {
     }, (evt) => events.push(evt));
 
     expect(getBeginHeader()?.byteLength).toBe(0);
-    expect(events.find((e) => e.type === 'sparse-facts')?.unsupported).toBe('oversized header');
+    expect(events.map((e) => e.type)).toEqual(['sparse-facts']);
+    expect(events[0].unsupported).toBe('oversized header');
+  });
+
+  it('aborts fail-closed without emitting meta/styles/jobs or expanding extra RTC batches on Stage 1 refusal or retry-budget exhaustion across Stages 1-3', () => {
+    // 1) Stage 1 refusal with > 64 geometry jobs must NOT expand extra RTC batches or emit placeholder meta.
+    const manyRecords: Array<{ id: number; text: string; cls: number; type: string }> = [
+      { id: 1, text: '#1=IFCPROJECT();\n', cls: 2, type: 'IFCPROJECT' },
+    ];
+    for (let i = 0; i < 80; i++) {
+      manyRecords.push({ id: 100 + i, text: `#${100 + i}=IFCWALL();\n`, cls: 0x80, type: 'IFCWALL' });
+    }
+    const manyFixture = buildSourceAndIndex('ISO-10303-21;\nDATA;\n', manyRecords);
+    const s1Refuse = makeMockApi({
+      stage1: () => ({
+        meta: { type: 'meta', unitScale: 1, planeAngleToRadians: 1, rtcOffset: new Float64Array(3), needsShift: false },
+        sparseFacts: { type: 'sparse-facts', unsupported: 'missing IfcProject id requires whole-file unit resolution', preamble: new Uint8Array(0), inverseTargets: new Uint32Array(0), inverseReferrers: new Uint32Array(0) },
+        rtcSampleCount: 0,
+        rtcResolved: false,
+        misses: new Uint32Array(0),
+      }),
+    });
+    const s1RefuseEvents: Record<string, unknown>[] = [];
+    runSparsePrepass(s1Refuse.api, { type: 'prepass-streaming-sparse', ...manyFixture }, (evt) => s1RefuseEvents.push(evt));
+    expect(s1Refuse.stageCalls[1]).toHaveLength(1);
+    expect(s1Refuse.stageCalls[2]).toHaveLength(0);
+    expect(s1RefuseEvents.map((e) => e.type)).toEqual(['sparse-facts']);
+    expect(s1RefuseEvents[0].unsupported).toContain('missing IfcProject id');
+
+    // 2) Persistent known misses exhausting MAX_STAGE_RETRIES in Stage 1, Stage 2, and Stage 3 each fail closed.
+    const retryFixture = buildSourceAndIndex('ISO-10303-21;\nDATA;\n', [
+      { id: 1, text: '#1=IFCPROJECT();\n', cls: 2, type: 'IFCPROJECT' },
+      { id: 2, text: '#2=IFCREPRESENTATIONMAP();\n', cls: 0, type: 'IFCREPRESENTATIONMAP' },
+      { id: 3, text: '#3=IFCWALLTYPE();\n', cls: 0x40, type: 'IFCWALLTYPE' },
+      { id: 4, text: '#4=IFCWALL();\n', cls: 0x80, type: 'IFCWALL' },
+    ]);
+    for (const stage of [1, 2, 3] as const) {
+      const mock = makeMockApi({
+        ...(stage === 1 ? {
+          stage1: () => ({
+            meta: { type: 'meta', unitScale: 1, planeAngleToRadians: 1, rtcOffset: new Float64Array(3), needsShift: false },
+            sparseFacts: { type: 'sparse-facts', preamble: new Uint8Array(0), inverseTargets: new Uint32Array(0), inverseReferrers: new Uint32Array(0) },
+            rtcSampleCount: 1, rtcResolved: true, misses: Uint32Array.of(4),
+          }),
+        } : {}),
+        ...(stage === 2 ? {
+          stage2: () => ({
+            styles: { type: 'styles', styleIds: new Uint32Array(0), styleColors: new Uint8Array(0), voidKeys: new Uint32Array(0), voidCounts: new Uint32Array(0), voidValues: new Uint32Array(0) },
+            columns: { type: 'prepass-columns', referencedRepmaps: new Uint32Array(0), instantiatedTypeIds: new Uint32Array(0), mliElementIds: new Uint32Array(0), mliAxis: new Uint32Array(0), mliLayerCounts: new Uint32Array(0), mliDirectionSense: new Float64Array(0), mliOffset: new Float64Array(0), mliLayerMaterialIds: new Uint32Array(0), mliLayerThicknesses: new Uint32Array(0) },
+            misses: Uint32Array.of(4),
+          }),
+        } : {}),
+        ...(stage === 3 ? {
+          stage3: () => ({ typeJobIds: new Uint32Array(0), omittedTypeRecords: 0, misses: Uint32Array.of(4) }),
+        } : {}),
+      });
+      const evts: Record<string, unknown>[] = [];
+      runSparsePrepass(mock.api, { type: 'prepass-streaming-sparse', ...retryFixture }, (evt) => evts.push(evt));
+      expect(evts.map((e) => e.type)).toEqual(['sparse-facts']);
+      expect(evts[0].unsupported).toContain(`Stage ${stage} exceeded retry budget`);
+    }
   });
 
   it('schedules bare CLASS_SITE (3) from Rust shard classifier unless IFCSITE is disabled while always passing sitePos to Stage 1', () => {

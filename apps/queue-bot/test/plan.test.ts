@@ -722,6 +722,40 @@ describe('transient mergeable unknown', () => {
     );
     expect(inFlight.actions).toContainEqual({ kind: 'deleteRef', name: 'queue/main/b-0001' });
     expect(inFlight.actions).toContainEqual(expect.objectContaining({ kind: 'buildBatch', prs: [2, 3] }));
+
+    const p1Pending = pr(1, { changesRequested: true, checks: { CLA: 'success', 'PR review signal': 'pending' } });
+    const withPendingCheck = step(
+      world({
+        prs: [p1Pending, p2, p3],
+        policy: sizeThree,
+        memory: memory((m) => {
+          m.baseSha = MAIN;
+          m.recentOutcomes = outcomes(10);
+          admitted(m, p2, T0 - 20_000);
+          admitted(m, p3, T0 - 10_000);
+          m.batches = [
+            {
+              id: 'b-0001',
+              ref: 'queue/main/b-0001',
+              baseSha: MAIN,
+              status: 'testing',
+              entries: [p1Pending, p2, p3].map((x) => ({ pr: x.number, headSha: x.headSha, tree: `tree-${x.number}`, merged: false })),
+              refSha: sha('tip1'),
+              tipTree: 'tree-3',
+              createdAt: T0 - 60_000,
+              testingSince: T0 - 50_000,
+              singleton: false,
+              conflict: null,
+            },
+          ];
+        }),
+      }),
+    );
+    expect(withPendingCheck.actions).toContainEqual(
+      expect.objectContaining({ kind: 'eject', pr: 1, reason: 'not-ready', evidence: 'changes requested by a reviewer with write access' }),
+    );
+    expect(withPendingCheck.actions).toContainEqual({ kind: 'deleteRef', name: 'queue/main/b-0001' });
+    expect(withPendingCheck.actions).toContainEqual(expect.objectContaining({ kind: 'buildBatch', prs: [2, 3] }));
   });
 
   it('auto-holds a PR on repeated 405 repository rule violations instead of re-batching it', () => {

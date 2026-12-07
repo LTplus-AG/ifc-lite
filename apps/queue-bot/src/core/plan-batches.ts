@@ -217,10 +217,10 @@ function mergeNext(ctx: PlanContext, b: BatchMemory, notYet: ReadonlyMap<number,
  * modified", 409, 422, a PR closed or retargeted) before the batch is dropped
  * and its PRs rebuilt. Below it, the merge is planned again after a backoff.
  */
+export const MAX_MERGE_REFUSALS = 3;
+
 /** GitHub 405 merge refusals that reflect a standing branch/ruleset rule rather than a transient race. */
 const RULE_VIOLATION_REFUSAL = /\(405\):[\s\S]*(?:repository rule violations|review requesting changes|required status check)/i;
-
-export const MAX_MERGE_REFUSALS = 3;
 
 /** Maximum time a partly merged batch may wait between entries (e.g. pending PR signal) before dropping. */
 export const LANDING_TIMEOUT_MS = 15 * 60_000;

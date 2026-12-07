@@ -83,6 +83,27 @@ describe('readiness: one fixture per rule', () => {
     expect(readiness(pr(1, { changesRequested: false }), POLICY)).toEqual({ ready: true });
   });
 
+  it('changesRequested beats pending checks and checksIncomplete without delaying clean pending waits', () => {
+    expect(readiness(pr(1, { changesRequested: true, checks: { CLA: 'success', 'PR review signal': 'pending' } }), POLICY)).toEqual({
+      ready: false,
+      rule: 'changes-requested',
+      reason: 'changes requested by a reviewer with write access',
+      pending: false,
+    });
+    expect(readiness(pr(1, { changesRequested: true, checksIncomplete: true }), POLICY)).toEqual({
+      ready: false,
+      rule: 'changes-requested',
+      reason: 'changes requested by a reviewer with write access',
+      pending: false,
+    });
+    expect(readiness(pr(1, { changesRequested: false, checks: { CLA: 'success', 'PR review signal': 'pending' } }), POLICY)).toEqual({
+      ready: false,
+      rule: 'required-check',
+      reason: 'PR review signal pending',
+      pending: true,
+    });
+  });
+
   it('viewer selection skipped or missing does not block', () => {
     expect(readiness(pr(1, { checks: { CLA: 'success', 'PR review signal': 'success' } }), POLICY)).toEqual({ ready: true });
     expect(readiness(pr(1, { checks: { CLA: 'success', 'PR review signal': 'success', 'PR viewer selection': 'skipped' } }), POLICY)).toEqual({ ready: true });

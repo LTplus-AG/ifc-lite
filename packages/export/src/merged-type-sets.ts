@@ -101,7 +101,7 @@ export function withheldTypeSets(
     }
   }
   if (candidates.size === 0) return [];
-  // What a written skipped product names as its shape or placement: `SharedProductShapes` decides those.
+  // What a skipped product in the closure names as its shape or placement: the kept product may adopt it (`SharedProductShapes`).
   for (const id of rooted.keys()) {
     const ref = index.get(id)!;
     if (!skipped.has(id) || (visibility && !visibility.included.has(id)) || !getProductTypes().has(ref.type.toUpperCase())) continue;

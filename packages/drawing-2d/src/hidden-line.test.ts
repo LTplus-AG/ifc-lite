@@ -598,9 +598,9 @@ describe('depth raster size (issue #12711)', () => {
   });
 
   it('caps added pixels at maxPixels, while a caller-supplied resolution overrides the cap', () => {
-    const { width, height } = rasterSize(300, 100);
-    expect(width * height).toBeLessThanOrEqual(sizing.maxPixels);
-    expect(width).toBe(Math.floor(Math.sqrt(sizing.maxPixels * 3)));
+    const capped = rasterSize(300, 100);
+    expect(capped).toEqual({ width: 2508, height: 836 });
+    expect(capped.width * capped.height).toBeLessThanOrEqual(sizing.maxPixels);
     expect(rasterSize(300, 300, { ...sizing, maxPixels: 1000 })).toEqual({ width: 1024, height: 1024 });
     expect(rasterSize(300, 100, { resolution: 2048, maxPixelSize: 0.03, maxPixels: 100_000 }))
       .toEqual({ width: 2048, height: 682 });

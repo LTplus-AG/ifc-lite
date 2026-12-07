@@ -163,7 +163,11 @@ and deletions. Exporting and reloading an IFC file first is unnecessary.
 
 ### Model health
 
-Use `model_stats` for building quantities, element and storey counts, and
+Use `model_stats` for building quantities (areas in m2 and volumes in m3,
+converted from the file's own units with contributing source units reported in
+`quantities.sourceUnits` and `materials[].sourceUnits` when converted; distinct
+quantity members read by totals whose own unit cannot be read are left out and
+counted in `validation.unresolvedQuantityUnits`), element and storey counts, and
 basic naming and GlobalId checks. `model_diagnose_geometry` runs the STEP
 geometry engine and reports opening and CSG failures. Its product and type
 filters narrow the worst-host list while retaining model totals.

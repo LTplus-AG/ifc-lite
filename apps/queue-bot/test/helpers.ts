@@ -86,6 +86,20 @@ export function batch(id: string, p: PrState, over: Partial<BatchMemory> = {}): 
   };
 }
 
+/**
+ * A batch of several PRs: entry i's tree is `tree-<id>-<i+1>`, and the last
+ * one is the tip tree CI tested.
+ */
+export function multiBatch(id: string, prs: readonly PrState[], over: Partial<BatchMemory> = {}): BatchMemory {
+  const entries = prs.map((p, i) => ({ pr: p.number, headSha: p.headSha, tree: `tree-${id}-${i + 1}`, merged: false }));
+  return batch(id, prs[0], { entries, tipTree: entries[entries.length - 1].tree, ...over });
+}
+
+/** Recent PR outcomes for the adaptive batch size: `merged` merges then `failed` failures. */
+export function outcomes(merged: number, failed = 0): Array<'merged' | 'failed'> {
+  return [...Array<'merged'>(merged).fill('merged'), ...Array<'failed'>(failed).fill('failed')];
+}
+
 export function job(name: string, conclusion: JobState['conclusion'], over: Partial<JobState> = {}): JobState {
   return { name, status: conclusion === null ? 'in_progress' : 'completed', conclusion, ...over };
 }

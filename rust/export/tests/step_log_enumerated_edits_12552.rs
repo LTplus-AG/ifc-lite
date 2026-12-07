@@ -4,7 +4,11 @@
 use ifc_lite_export::{export_step_with_log, MutationLog, StepOptions};
 
 fn export(members: &str, value: &str, extra_log: &str) -> String {
-    let source = format!(
+    export_source(&source(members), value, extra_log)
+}
+
+fn source(members: &str) -> String {
+    format!(
         "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
 #1=IFCPROJECT('3hDMyWaBD34QvUUlT4RWFp',$,'P',$,$,$,$,$,$);\n\
 #8=IFCWALL('2Z2BGIG3j5fRzbeoRb82Lt',$,'Wall',$,$,$,$,$,.STANDARD.);\n\
@@ -15,7 +19,10 @@ fn export(members: &str, value: &str, extra_log: &str) -> String {
 #24=IFCRELDEFINESBYPROPERTIES('3RvuyBKU97PewBz7cjM$Si',$,$,$,(#8),#23);\n\
 #26=IFCPROPERTYENUMERATION('PEnum_Other',(IFCLABEL('EXISTING')),$);\n\
 ENDSEC;\nEND-ISO-10303-21;\n"
-    );
+    )
+}
+
+fn export_source(source: &str, value: &str, extra_log: &str) -> String {
     let log = MutationLog::from_json(&format!(
         r#"{{"mutations":[{{"type":"UPDATE_PROPERTY","entityId":8,"psetName":"Pset_WallCommon","propName":"Status","oldValue":"NEW","newValue":"{value}","valueType":0}}{extra_log}]}}"#
     ))
@@ -326,4 +333,40 @@ ENDSEC;\nEND-ISO-10303-21;\n";
         .0;
     assert!(enumerated(&out_pset_text).is_none(), "{out_pset_text}");
     assert!(out_pset_text.contains("IFCPROPERTYSINGLEVALUE('Status',$,IFCTEXT('EXISTING'),$);"), "{out_pset_text}");
+}
+
+// #12585: twins of `which source member an edited name reuses the enumeration of (#12585 review)`.
+#[test]
+fn a_name_two_source_members_share_reuses_no_enumeration() {
+    let members = "IFCLABEL('NEW'),IFCLABEL('EXISTING')";
+    let repeated = source(members)
+        .replace(
+            "#22=",
+            "#27=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('GONE')),#26);\n#22=",
+        )
+        .replace("(#21,#22)", "(#21,#22,#27)")
+        .replace("(IFCLABEL('EXISTING')),$)", "(IFCLABEL('EXISTING'),IFCLABEL('GONE')),$)");
+    assert!(repeated.contains("(#21,#22,#27)") && repeated.contains("(IFCLABEL('EXISTING'),IFCLABEL('GONE')),$)"), "{repeated}");
+    let out = export_source(&repeated, "EXISTING", "");
+    assert!(enumerated(&out).is_none(), "{out}");
+    assert!(out.contains("IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('EXISTING'),$);"), "{out}");
+}
+
+// #12585: a member the session renamed passes no enumeration to a property added under its old name.
+#[test]
+fn a_property_added_under_a_renamed_members_old_name_gets_no_enumeration() {
+    let source = source("IFCLABEL('NEW'),IFCLABEL('EXISTING')");
+    for rename in [
+        r#"{"type":"UPDATE_ATTRIBUTE","entityId":21,"attributeName":"Name","newValue":"Phase"}"#,
+        r#"{"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":21,"attributeName":"@0","newValue":"Phase"}"#,
+    ] {
+        // The rename comes first, as in the session: `Status` is then added under the member's old name.
+        let log = MutationLog::from_json(&format!(
+            r#"{{"mutations":[{rename},{{"type":"UPDATE_PROPERTY","entityId":8,"psetName":"Pset_WallCommon","propName":"Status","oldValue":"NEW","newValue":"EXISTING","valueType":0}}]}}"#
+        ))
+        .expect("log");
+        let out = export_step_with_log(source.as_bytes(), &StepOptions::default(), &log).expect("export").0;
+        assert!(enumerated(&out).is_none(), "{rename}: {out}");
+        assert!(out.contains("IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('EXISTING'),$);"), "{rename}: {out}");
+    }
 }

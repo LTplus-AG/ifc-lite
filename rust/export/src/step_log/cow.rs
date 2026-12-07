@@ -25,6 +25,8 @@ use super::refilter::detach_related_objects;
 /// Property name -> source member atom id, per regenerated set name.
 pub(crate) type SourceMembers = HashMap<String, HashMap<String, u32>>;
 
+/// `IfcProperty.Name`: a positional edit of this slot renames the member.
+const PROPERTY_NAME_SLOT: usize = 0;
 /// `IfcPropertyEnumeration.EnumerationValues`: a positional edit of this slot
 /// changes what the enumeration allows.
 const ENUMERATION_VALUES_SLOT: usize = 1;
@@ -32,6 +34,12 @@ const ENUMERATION_VALUES_SLOT: usize = 1;
 const ENUMERATION_UNIT_SLOT: usize = 2;
 /// `IfcPropertyEnumeratedValue.EnumerationReference` in every bundled schema.
 const ENUMERATION_REFERENCE_SLOT: usize = 3;
+
+/// The session edited attribute `name` (slot `slot`) of `id`, positionally or by name.
+fn attribute_edited(pass: &Pass<'_, '_>, id: u32, slot: usize, name: &str) -> bool {
+    pass.overlay.positionals(id).iter().any(|(s, _)| *s == slot)
+        || pass.overlay.attributes.get(&id).is_some_and(|edits| edits.iter().any(|(n, _)| n == name))
+}
 
 /// An edited `IfcPropertyEnumeratedValue`'s enumeration: its reference, member
 /// tokens, optional unedited `Unit` reference (slot 2), and any edit-declared
@@ -178,8 +186,10 @@ pub(crate) fn unmodified_source_members(pass: &Pass<'_, '_>, entity: u32, set_na
 
 /// `editedSourceEnumerations`: property name -> the enumeration of each member
 /// of `set` that is an `IfcPropertyEnumeratedValue` the session edited. Only
-/// enumerations of string members are carried; anything else is left to the
-/// single-value path.
+/// enumerations of string members are carried; anything else, a name several
+/// source members share (one name-based edit reaches all of them) or a member
+/// the session renamed (a property added under its old name is not it) is left
+/// to the single-value path.
 pub(crate) fn edited_source_enumerations(
     pass: &Pass<'_, '_>,
     entity: u32,
@@ -192,7 +202,12 @@ pub(crate) fn edited_source_enumerations(
     for member in readers::property_ids_in_set(&line) {
         let Some((ty, attrs)) = pass.src.entity(member) else { continue };
         let Some(name) = attrs.first().and_then(|v| v.as_str()) else { continue };
-        if !seen.insert(name.to_string()) || !ty.eq_ignore_ascii_case("IFCPROPERTYENUMERATEDVALUE") {
+        // One name-based edit reaches every member of that name, so no one of them can say whose enumeration it keeps.
+        if !seen.insert(name.to_string()) {
+            found.remove(name);
+            continue;
+        }
+        if !ty.eq_ignore_ascii_case("IFCPROPERTYENUMERATEDVALUE") {
             continue;
         }
         let Some(edit) = pass.overlay.props.get(&(entity, set_name.to_string(), name.to_string())) else {
@@ -206,10 +221,8 @@ pub(crate) fn edited_source_enumerations(
                 .map(str::to_ascii_uppercase),
         );
         let Some(reference) = attrs.get(3).and_then(JsVal::as_num).map(|n| n as u32) else { continue };
-        // A member whose own EnumerationReference the session edited names another enumeration than the source's: its value is a single value.
-        if pass.overlay.positional.get(&member).is_some_and(|edits| edits.iter().any(|(slot, _)| *slot == ENUMERATION_REFERENCE_SLOT))
-            || pass.overlay.attributes.get(&member).is_some_and(|edits| edits.iter().any(|(name, _)| name == "EnumerationReference"))
-        {
+        // A member the session renamed is not the property edited under its old name; one whose own EnumerationReference it edited names another enumeration than the source's.
+        if attribute_edited(pass, member, PROPERTY_NAME_SLOT, "Name") || attribute_edited(pass, member, ENUMERATION_REFERENCE_SLOT, "EnumerationReference") {
             continue;
         }
         // A member the session retyped or deleted is no longer an enumerated value, whatever its source type says: an explicit retype stays a single value.
@@ -219,16 +232,13 @@ pub(crate) fn edited_source_enumerations(
         // An enumeration whose values the same session edited, retyped or deleted is not the one in the source.
         if pass.overlay.tombstones.contains(&reference)
             || pass.overlay.retypes.contains_key(&reference)
-            || pass.overlay.positional.get(&reference).is_some_and(|edits| edits.iter().any(|(slot, _)| *slot == ENUMERATION_VALUES_SLOT))
-            || pass.overlay.attributes.get(&reference).is_some_and(|edits| edits.iter().any(|(name, _)| name == "EnumerationValues"))
+            || attribute_edited(pass, reference, ENUMERATION_VALUES_SLOT, "EnumerationValues")
         {
             continue;
         }
         let Some((_, enum_attrs)) = pass.src.entity(reference) else { continue };
         let Some(members) = enum_attrs.get(1).and_then(JsVal::as_arr) else { continue };
-        let unit_edited = pass.overlay.positional.get(&reference).is_some_and(|e| e.iter().any(|(s, _)| *s == ENUMERATION_UNIT_SLOT))
-            || pass.overlay.attributes.get(&reference).is_some_and(|e| e.iter().any(|(n, _)| n == "Unit"));
-        let unit_ref = (!unit_edited).then(|| enum_attrs.get(2).and_then(JsVal::as_num).map(|n| n as u32)).flatten();
+        let unit_ref = (!attribute_edited(pass, reference, ENUMERATION_UNIT_SLOT, "Unit")).then(|| enum_attrs.get(2).and_then(JsVal::as_num).map(|n| n as u32)).flatten();
         let mut tokens = HashMap::new();
         let mut writable = true;
         for m in members {

@@ -192,11 +192,10 @@ function ensureEmptyGeometryArrays(mesh: MeshData): void {
  * shell over its payload (in place). Meshes without a tag are left alone.
  */
 export function adoptCompactMeshes(meshes: readonly MeshData[], payloads: readonly CompactPayload[] | undefined): void {
-  const hasPayloads = Boolean(payloads && payloads.length > 0);
   for (const mesh of meshes) {
     const wire = (mesh as { compact?: unknown }).compact as CompactWireRef | undefined;
     if (!wire || typeof wire.batch !== 'number') continue;
-    const payload = hasPayloads ? payloads![wire.batch] : undefined;
+    const payload = payloads?.[wire.batch];
     if (payload) {
       installShell(mesh, { payload, row: wire.row });
     } else {

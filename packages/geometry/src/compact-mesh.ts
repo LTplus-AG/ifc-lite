@@ -40,7 +40,8 @@ export function compactGeometryLoaded(): boolean {
 
 /**
  * Main side: turn each mesh a worker tagged with a row into a compact shell
- * over its payload (in place). A no-op for a batch without payloads.
+ * over its payload (in place). Without payloads, strips any stray wire tags
+ * and restores empty arrays once the decoder is loaded (no-op before load).
  */
 export function adoptCompactMeshes(meshes: readonly MeshData[], payloads: readonly CompactPayload[] | undefined): void {
   if (!payloads || payloads.length === 0) {

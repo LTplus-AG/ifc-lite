@@ -301,6 +301,11 @@ describe('unpackShardResultMessage and runWithMaterializedSab', () => {
     // When Stage 1 refuses due to duplicates, SparsePool falls back sharing the sorted deduped SAB index.
     sparse.offerFacts({ unsupported: 'duplicate expressIds', preamble: new Uint8Array(0), inverseTargets: new Uint32Array(0), inverseReferrers: new Uint32Array(0) });
     expect(sharedIndexes).toEqual([{ ids: [2, 5], starts: [20, 40] }]);
+
+    // Once sparse.ready is settled, a later offerSortedIndex (e.g. from restarted whole-file prepass) is a no-op with zero SAB copy.
+    const offerIndexSpy = vi.spyOn(sparse, 'offerIndex');
+    sparse.offerSortedIndex(Uint32Array.of(2, 5), Uint32Array.of(20, 40), Uint32Array.of(12, 14));
+    expect(offerIndexSpy).not.toHaveBeenCalled();
   });
 });
 
@@ -322,6 +327,8 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
       const bytes = new Uint8Array(10 * 1024 * 1024);
       const file = mode === 'file' ? new File([bytes], 'unsupported.ifc') : undefined;
       const decisions: boolean[] = [];
+      const onEntityIndex = vi.fn();
+      const offerSortedIndexSpy = vi.spyOn(SparsePool.prototype, 'offerSortedIndex');
 
       vi.stubGlobal('Worker', vi.fn().mockImplementation(function () {
         const worker = {
@@ -368,6 +375,7 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
             } else if (message.type === 'prepass-streaming') {
               queueMicrotask(() => {
                 emit({ type: 'meta', unitScale: 0.001, rtcOffset: new Float64Array([500000, 600000, 0]), needsShift: true });
+                emit({ type: 'entity-index', ids: Uint32Array.of(1, 2), starts: Uint32Array.of(5 * 1024 * 1024, 0), lengths: Uint32Array.of(4, 4) });
                 emit({ type: 'styles', styleIds: new Uint32Array(0), styleColors: new Uint8Array(0), voidKeys: new Uint32Array(0), voidCounts: new Uint32Array(0), voidValues: new Uint32Array(0) });
                 emit({
                   type: 'prepass-columns',
@@ -398,6 +406,7 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
         outOfCore: true,
         workerCountOverride: 2,
         globalInstancing: false,
+        onEntityIndex,
         onOutOfCoreDecision: (ran) => { decisions.push(ran); },
       })) {
         events.push({ type: ev.type });
@@ -405,17 +414,22 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
 
       expect(decisions).toEqual([false]);
       expect(events.at(-1)?.type).toBe('complete');
+      expect(onEntityIndex).toHaveBeenCalledTimes(1);
+      expect(offerSortedIndexSpy).not.toHaveBeenCalled();
+      offerSortedIndexSpy.mockRestore();
 
       // Pre-pass worker (index 2) must restart whole-file `prepass-streaming` after `prepass-streaming-sparse` refuses.
       const prepassMsgs = created[2].received.filter((m) => m.type === 'prepass-streaming-sparse' || m.type === 'prepass-streaming');
       expect(prepassMsgs.map((m) => m.type)).toEqual(['prepass-streaming-sparse', 'prepass-streaming']);
       expect(prepassMsgs[1].emitSparseFacts).toBeUndefined();
 
-      // Process workers (indices 0 and 1) must receive canonical shifted stream-start + strict FIFO setup order.
+      // Process workers (indices 0 and 1) must receive canonical shifted stream-start + strict FIFO setup order without duplicate set-entity-index.
       for (const w of created.slice(0, 2)) {
         const types = w.received.map((m) => m.type);
+        expect(types.filter((t) => t === 'set-entity-index')).toHaveLength(1);
         const idxIdx = types.indexOf('set-entity-index');
         const startIdx = types.indexOf('stream-start');
+        const stylesIdx = types.indexOf('set-styles');
         const colsIdx = types.indexOf('set-prepass-columns');
         const endIdx = types.indexOf('stream-end');
         if (mode === 'file') {
@@ -424,7 +438,8 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
           expect(idxIdx).toBeGreaterThan(srcIdx);
         }
         expect(startIdx).toBeGreaterThan(idxIdx);
-        expect(colsIdx).toBeGreaterThan(startIdx);
+        expect(stylesIdx).toBeGreaterThan(startIdx);
+        expect(colsIdx).toBeGreaterThan(stylesIdx);
         expect(endIdx).toBeGreaterThan(colsIdx);
         const startMsg = w.received[startIdx];
         expect(startMsg.needsShift).toBe(true);

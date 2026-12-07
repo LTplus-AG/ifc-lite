@@ -1202,9 +1202,9 @@ export async function* processParallel(
         const starts = evt.starts as Uint32Array;
         const lengths = evt.lengths as Uint32Array;
         if (entityIndexDeliveredEarly) {
-          // Out of core the sharded pre-pass sends its sorted index (the shards' stitch is in file order); otherwise
-          // it skips this event, so this only guards against double delivery.
-          if (sparse) sparse.offerSortedIndex(ids, starts, lengths);
+          // Out of core the sharded pre-pass sends its sorted index (the shards' stitch is in file order);
+          // once `sparse.ready` is set (e.g. restarted whole-file pre-pass), skip redundant SAB copies.
+          if (sparse && !sparse.ready) sparse.offerSortedIndex(ids, starts, lengths);
           else console.log(`[stream] pre-pass entity-index arrived @ ${elapsed()}ms (already delivered via shards; ignoring)`);
         } else {
           // TODO(#3699): the Rust pre-pass emits no malformed count yet, so

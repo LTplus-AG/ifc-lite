@@ -95,6 +95,7 @@ export class SparsePool {
 
   /** The shared index columns: the workers look ids up in them from JS and never build an index inside wasm. */
   offerIndex(ids: SharedArrayBuffer, starts: SharedArrayBuffer, lengths: SharedArrayBuffer): void {
+    if (this.ready) return;
     this.index = { ids, starts, lengths };
     this.send();
   }
@@ -104,6 +105,7 @@ export class SparsePool {
    * them (`findIndexRow`), and the shards' stitch is in file order. Copied once into shared memory.
    */
   offerSortedIndex(ids: Uint32Array, starts: Uint32Array, lengths: Uint32Array): void {
+    if (this.ready) return;
     const shared = (column: Uint32Array): SharedArrayBuffer => {
       const buffer = new SharedArrayBuffer(column.byteLength);
       new Uint32Array(buffer).set(column);

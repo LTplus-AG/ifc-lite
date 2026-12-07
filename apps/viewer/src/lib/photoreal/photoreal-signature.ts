@@ -12,6 +12,7 @@
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
+import type { PhotorealClipPlane } from './photoreal-clip.js';
 
 const WORDS_PER_STEP = 65_536;
 const floatScratch = new Float32Array(1);
@@ -113,6 +114,21 @@ export class PhotorealSignature {
     yield* this.mixLarge(md.normals);
     yield* this.mixLarge(md.indices);
     return this.end(md, scene);
+  }
+
+  addClipPlanes(planes: readonly PhotorealClipPlane[] | undefined): void {
+    if (!planes?.length) return;
+    this.mix(planes.length);
+    for (const p of planes) {
+      this.mix(p.normal[0]);
+      this.hash ^= this.hash >>> 16;
+      this.mix(p.normal[1]);
+      this.hash ^= this.hash >>> 16;
+      this.mix(p.normal[2]);
+      this.hash ^= this.hash >>> 16;
+      this.mix(p.distance);
+      this.hash ^= this.hash >>> 16;
+    }
   }
 
   value(): string {

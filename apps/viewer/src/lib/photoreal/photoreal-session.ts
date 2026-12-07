@@ -5,6 +5,7 @@
 import type { RenderOptions } from '@ifc-lite/renderer';
 import { viewerEntityType } from '@/components/viewer/walk/walkEntityType.js';
 import { collectPhotorealSceneAsync, type PhotorealSceneData } from './photoreal-scene.js';
+import { photorealCollectVisibility } from './photoreal-clip.js';
 import { PhotorealPresenter, photorealBackdrop } from './photoreal-overlay.js';
 import { readViewerCamera, type ViewerCameraSnapshot } from './photoreal-camera.js';
 import {
@@ -130,9 +131,10 @@ export class PhotorealSession {
       const blocker = this.readBlocker(frame);
       if (blocker) throw new PhotorealBlockedError(blocker);
       const revision = this.readContentRevision();
-      const key = photorealContentKey(frame, revision);
-      const { hiddenIds, isolatedIds } = frame;
-      const scene = await collectPhotorealSceneAsync(this.options.renderer.getScene(), { hiddenIds, isolatedIds, ownerType: viewerEntityType }, {
+      const sceneSource = this.options.renderer.getScene();
+      const overrides = sceneSource.getColorOverrides?.();
+      const key = photorealContentKey(frame, revision, overrides);
+      const scene = await collectPhotorealSceneAsync(sceneSource, photorealCollectVisibility(frame, sceneSource, viewerEntityType), {
         signal: this.abort.signal, readGeometryRevision: () => this.geometryEvents,
       });
       if (this.disposed) return null;
@@ -140,7 +142,7 @@ export class PhotorealSession {
       const currentBlocker = this.readBlocker(this.options.renderOptions());
       if (currentBlocker) throw new PhotorealBlockedError(currentBlocker);
       if (!scene?.pieces) throw new PhotorealBlockedError('empty');
-      this.content.update(frame, revision, () => true);
+      this.content.update(frame, revision, () => true, overrides);
       return scene;
     }
     return null;
@@ -241,7 +243,7 @@ export class PhotorealSession {
    * re-collect the whole model on every click.
    */
   private readContentKey(frame = this.options.renderOptions()): string {
-    return photorealContentKey(frame, this.readContentRevision());
+    return photorealContentKey(frame, this.readContentRevision(), this.options.renderer.getScene().getColorOverrides?.());
   }
 
   private readContentRevision(): number {
@@ -263,7 +265,7 @@ export class PhotorealSession {
     const key = this.readContentKey(frame);
     if (key !== this.content.key) {
       const scene = this.options.renderer.getScene();
-      if (!this.content.update(frame, this.readContentRevision(), (id) => hasPhotorealEntity(scene, id, viewerEntityType))) {
+      if (!this.content.update(frame, this.readContentRevision(), (id) => hasPhotorealEntity(scene, id, viewerEntityType), scene.getColorOverrides?.())) {
         this.pauseTracing();
         this.hideOverlay();
       }
@@ -297,9 +299,8 @@ export class PhotorealSession {
     try {
       // A geometry event that changed nothing visible (GPU paging, a count
       // replay, a type Render excludes) ends after the walk: no copies, no BVH.
-      const data = await collectPhotorealSceneAsync(this.options.renderer.getScene(), {
-        hiddenIds: frame.hiddenIds, isolatedIds: frame.isolatedIds, ownerType: viewerEntityType,
-      }, {
+      const sceneSource = this.options.renderer.getScene();
+      const data = await collectPhotorealSceneAsync(sceneSource, photorealCollectVisibility(frame, sceneSource, viewerEntityType), {
         signal: this.abort.signal, unchangedFrom: this.traced?.signature, reuse: this.traced,
         readGeometryRevision: () => this.readContentRevision(),
         onChanged: () => { this.pauseTracing(); this.hideOverlay(); },
@@ -378,13 +379,11 @@ export class PhotorealSession {
   }
 
   private emit(): void { this.options.onStats?.(this.getStats()); }
-
   private showOverlay(): void {
     if (!this.presenter) return;
     this.presenter.present(this.presentedKey, this.backdrop());
     this.stats.presentedSceneRevision = this.stats.sceneRevision;
   }
-
   private hideOverlay(): void { this.presenter?.hide(); }
 
   private resize(): void {

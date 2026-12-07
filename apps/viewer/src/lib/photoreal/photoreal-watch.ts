@@ -17,6 +17,7 @@
 import { isEntityVisible, type Renderer, type RenderOptions } from '@ifc-lite/renderer';
 import { isPhotorealExcludedType } from './photoreal-merged-mesh.js';
 import type { PhotorealVisibility } from './photoreal-scene.js';
+import { photorealClipKey } from './photoreal-clip.js';
 
 /**
  * `empty`: nothing visible to trace (every model unloaded, or everything hidden).
@@ -24,10 +25,12 @@ import type { PhotorealVisibility } from './photoreal-scene.js';
  */
 export type PhotorealBlocker = 'section' | 'world' | 'empty';
 
-type WatchedOptions = Pick<RenderOptions, 'hiddenIds' | 'isolatedIds' | 'sectionPlane' | 'extraSectionPlanes' | 'clipBox' | 'terrainClipY'>;
+type WatchedOptions = Pick<RenderOptions, 'hiddenIds' | 'isolatedIds' | 'sectionPlane' | 'extraSectionPlanes' | 'clipBox' | 'terrainClipY' | 'buildingRotation'>;
+type ColorOverrides = ReadonlyMap<number, readonly [number, number, number, number]> | null | undefined;
 
 const SMALL_VISIBILITY_LIMIT = 32;
 const versions = new WeakMap<ReadonlySet<number>, { token: number; size: number; snapshot?: ReadonlySet<number> }>();
+const overrideVersions = new WeakMap<ReadonlyMap<number, readonly [number, number, number, number]>, { token: number; size: number }>();
 let nextToken = 1;
 
 function sameMembers(ids: ReadonlySet<number>, snapshot: ReadonlySet<number>): boolean {
@@ -58,9 +61,18 @@ function visibilityKey(ids: ReadonlySet<number> | null | undefined): number {
   return token;
 }
 
+function overrideKey(overrides: ColorOverrides): number {
+  if (!overrides || overrides.size === 0) return 0;
+  const previous = overrideVersions.get(overrides);
+  if (previous?.size === overrides.size) return previous.token;
+  const token = nextToken++;
+  overrideVersions.set(overrides, { token, size: overrides.size });
+  return token;
+}
+
 /** Geometry revisions include paging events that the collector may filter out. */
-export function photorealContentKey(frame: WatchedOptions, geometryRevision: number): string {
-  return `${geometryRevision}|h${visibilityKey(frame.hiddenIds)}|i${frame.isolatedIds === null ? 'null' : visibilityKey(frame.isolatedIds)}`;
+export function photorealContentKey(frame: WatchedOptions, geometryRevision: number, colorOverrides?: ColorOverrides): string {
+  return `${geometryRevision}|h${visibilityKey(frame.hiddenIds)}|i${frame.isolatedIds === null ? 'null' : visibilityKey(frame.isolatedIds)}|c${photorealClipKey(frame)}|o${overrideKey(colorOverrides)}`;
 }
 
 /** Check indexed geometry without expanding instances or extracting merged batches. */
@@ -115,36 +127,39 @@ export class PhotorealContentWatch {
   private revision = -1;
   private hiddenKey = 0;
   private isolatedKey = 0;
+  private clipKey = '';
+  private colorOverrideKey = 0;
 
   /** Record a content change and return whether the old image can still be shown. */
-  update(frame: WatchedOptions, revision: number, hasEntity: (id: number) => boolean): boolean {
+  update(frame: WatchedOptions, revision: number, hasEntity: (id: number) => boolean, colorOverrides?: ColorOverrides): boolean {
     const previous = this.previous;
     const hiddenKey = visibilityKey(frame.hiddenIds);
     const isolatedKey = visibilityKey(frame.isolatedIds);
+    const clipKey = photorealClipKey(frame);
+    const colorOverrideKey = overrideKey(colorOverrides);
     const fresh = previous !== undefined && revision === this.revision
+      && clipKey === this.clipKey && colorOverrideKey === this.colorOverrideKey
       // A mutated Set has already lost its old contents.
       && (previous.hiddenIds !== frame.hiddenIds || this.hiddenKey === hiddenKey)
       && (previous.isolatedIds !== frame.isolatedIds || this.isolatedKey === isolatedKey)
       && !visibilityMayChange(previous, frame, hasEntity);
-    this.key = photorealContentKey(frame, revision);
+    this.key = photorealContentKey(frame, revision, colorOverrides);
     this.previous = { hiddenIds: frame.hiddenIds, isolatedIds: frame.isolatedIds };
     this.revision = revision;
     this.hiddenKey = hiddenKey;
     this.isolatedKey = isolatedKey;
+    this.clipKey = clipKey;
+    this.colorOverrideKey = colorOverrideKey;
     return fresh;
   }
 }
 
 /** Why the current view cannot be rendered yet, or null when it can. */
 export function photorealBlocker(
-  frame: WatchedOptions,
+  _frame: WatchedOptions,
   worldContext = false,
 ): PhotorealBlocker | null {
   if (worldContext) return 'world';
-  if (frame.sectionPlane?.enabled) return 'section';
-  if (frame.extraSectionPlanes?.some((plane) => plane.enabled)) return 'section';
-  if (frame.clipBox?.enabled) return 'section';
-  if (frame.terrainClipY != null) return 'section';
   return null;
 }
 

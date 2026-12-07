@@ -79,3 +79,97 @@ export function* visibleMergedMesh(mesh: MeshData, visibility: PhotorealVisibili
   }
   return { ...mesh, positions: positions.subarray(0, vertices * 3), normals: normals.subarray(0, vertices * 3), indices: filtered };
 }
+
+function colorBucketKey(c: readonly [number, number, number, number]): string {
+  return `${Math.round(c[0] * 1000)},${Math.round(c[1] * 1000)},${Math.round(c[2] * 1000)},${Math.round(c[3] * 1000)}`;
+}
+
+/**
+ * Filter a colour-merged batch by visibility and split out any triangles whose
+ * owning entity has an active lens/colour override (#12386).
+ */
+export function* visibleMergedMeshes(mesh: MeshData, visibility: PhotorealVisibility): Generator<void, MeshData[]> {
+  const { entityIds, indices } = mesh;
+  const overrides = visibility.colorOverrides;
+  if (!entityIds?.length || !overrides?.size) {
+    const filtered = yield* visibleMergedMesh(mesh, visibility);
+    return filtered ? [filtered] : [];
+  }
+
+  const { hiddenIds, isolatedIds, ownerType } = visibility;
+  const meshTypeExcluded = isPhotorealExcludedType(mesh.ifcType);
+  const owners = new Map<number, boolean>();
+  const isVisibleOwner = (id: number): boolean => {
+    const cached = owners.get(id);
+    if (cached !== undefined) return cached;
+    const type = ownerType?.(id);
+    const excluded = type ? isPhotorealExcludedType(type) : id === mesh.expressId && meshTypeExcluded;
+    const visible = !excluded && !hiddenIds?.has(id) && (!isolatedIds || isolatedIds.has(id));
+    owners.set(id, visible);
+    return visible;
+  };
+
+  let anyOverride = false;
+  for (let i = 0; i < indices.length; i += 3) {
+    const id = entityIds[indices[i]] ?? mesh.expressId;
+    if (isVisibleOwner(id) && overrides.has(id)) { anyOverride = true; break; }
+    if (i % 24_576 === 24_573) yield;
+  }
+  if (!anyOverride) {
+    const filtered = yield* visibleMergedMesh(mesh, visibility);
+    return filtered ? [filtered] : [];
+  }
+
+  const buckets = new Map<string, { color: [number, number, number, number]; tris: number[] }>();
+  const defaultKey = colorBucketKey(mesh.color);
+  for (let i = 0; i < indices.length; i += 3) {
+    const id = entityIds[indices[i]] ?? mesh.expressId;
+    if (isVisibleOwner(id)) {
+      const ov = overrides.get(id);
+      const key = ov ? colorBucketKey(ov) : defaultKey;
+      let bucket = buckets.get(key);
+      if (!bucket) {
+        const c = ov ?? mesh.color;
+        bucket = { color: [c[0], c[1], c[2], c[3]], tris: [] };
+        buckets.set(key, bucket);
+      }
+      bucket.tris.push(indices[i], indices[i + 1], indices[i + 2]);
+    }
+    if (i % 24_576 === 24_573) yield;
+  }
+
+  const out: MeshData[] = [];
+  const totalVerts = mesh.positions.length / 3;
+  for (const { color, tris } of buckets.values()) {
+    const remap = new Uint32Array(totalVerts);
+    const positions = new Float32Array(Math.min(mesh.positions.length, tris.length * 3));
+    const normals = new Float32Array(positions.length);
+    const filtered = new Uint32Array(tris.length);
+    let vertices = 0;
+    for (let k = 0; k < tris.length; k++) {
+      const v = tris[k];
+      if (!remap[v]) {
+        const source = v * 3;
+        const target = vertices * 3;
+        positions[target] = mesh.positions[source];
+        positions[target + 1] = mesh.positions[source + 1];
+        positions[target + 2] = mesh.positions[source + 2];
+        normals[target] = mesh.normals[source];
+        normals[target + 1] = mesh.normals[source + 1];
+        normals[target + 2] = mesh.normals[source + 2];
+        remap[v] = ++vertices;
+      }
+      filtered[k] = remap[v] - 1;
+    }
+    out.push({
+      ...mesh,
+      color,
+      entityIds: undefined,
+      positions: positions.subarray(0, vertices * 3),
+      normals: normals.subarray(0, vertices * 3),
+      indices: filtered,
+    });
+    yield;
+  }
+  return out;
+}

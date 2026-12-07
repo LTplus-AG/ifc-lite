@@ -13,11 +13,12 @@
  * elements but only tens to hundreds of distinct appearances.
  */
 
-import { isPhotorealExcludedType, visibleMergedMesh } from './photoreal-merged-mesh.js';
+import { isPhotorealExcludedType, visibleMergedMeshes } from './photoreal-merged-mesh.js';
 import type { MeshData } from '@ifc-lite/geometry';
 import { yieldForPaint } from '@ifc-lite/data';
 import { mixNumber, mixWord, PhotorealSignature } from './photoreal-signature.js';
 import { photorealMaterialKey, type PhotorealMaterialInput } from './photoreal-materials.js';
+import { clipGroupByPlanes, type PhotorealClipPlane } from './photoreal-clip.js';
 
 /** Split merged groups above this many triangles so BVH builds parallelise across workers. */
 export const PHOTOREAL_MAX_TRIANGLES_PER_GROUP = 1_000_000;
@@ -65,6 +66,8 @@ export interface PhotorealVisibility {
   hiddenIds?: ReadonlySet<number>;
   isolatedIds?: ReadonlySet<number> | null;
   ownerType?: (id: number) => string | undefined;
+  colorOverrides?: ReadonlyMap<number, readonly [number, number, number, number]> | null;
+  clipPlanes?: readonly PhotorealClipPlane[];
 }
 
 interface PendingGroup {
@@ -228,17 +231,24 @@ function* collectSteps(
     if (work >= WORK_PER_STEP) { work = 0; yield; }
     if (!isPhotorealVisible(piece, visibility)) continue;
     if (!hasUsableGeometry(piece)) { skippedPieces++; continue; }
-    const md = piece.entityIds?.length ? yield* visibleMergedMesh(piece, visibility) : piece;
-    if (!md) continue;
-    pieces.push(md);
-    pieceHashes.push(fingerprint.tryAdd(md) ?? (yield* fingerprint.add(md)));
-    const ox = md.origin?.[0] ?? 0, oy = md.origin?.[1] ?? 0, oz = md.origin?.[2] ?? 0;
-    // One vertex per piece is enough for the anchor: it only has to sit near the model.
-    minX = Math.min(minX, ox + md.positions[0]); maxX = Math.max(maxX, ox + md.positions[0]);
-    minY = Math.min(minY, oy + md.positions[1]); maxY = Math.max(maxY, oy + md.positions[1]);
-    minZ = Math.min(minZ, oz + md.positions[2]); maxZ = Math.max(maxZ, oz + md.positions[2]);
+    let resolved: MeshData[];
+    if (piece.entityIds?.length) {
+      resolved = yield* visibleMergedMeshes(piece, visibility);
+    } else {
+      const ov = visibility.colorOverrides?.get(piece.expressId);
+      resolved = [ov ? { ...piece, color: [ov[0], ov[1], ov[2], ov[3]] } : piece];
+    }
+    for (const md of resolved) {
+      pieces.push(md);
+      pieceHashes.push(fingerprint.tryAdd(md) ?? (yield* fingerprint.add(md)));
+      const ox = md.origin?.[0] ?? 0, oy = md.origin?.[1] ?? 0, oz = md.origin?.[2] ?? 0;
+      minX = Math.min(minX, ox + md.positions[0]); maxX = Math.max(maxX, ox + md.positions[0]);
+      minY = Math.min(minY, oy + md.positions[1]); maxY = Math.max(maxY, oy + md.positions[1]);
+      minZ = Math.min(minZ, oz + md.positions[2]); maxZ = Math.max(maxZ, oz + md.positions[2]);
+    }
   }
 
+  fingerprint.addClipPlanes(visibility.clipPlanes);
   // The walk is done: the caller may stop here when nothing changed.
   const signature = fingerprint.value();
   yield signature;
@@ -285,6 +295,7 @@ function* collectSteps(
     }
   }
   let triangles = 0;
+  const hasClip = Boolean(visibility.clipPlanes?.length);
   let bx0 = Infinity, by0 = Infinity, bz0 = Infinity;
   let bx1 = -Infinity, by1 = -Infinity, bz1 = -Infinity;
   const include = (bounds: Bounds | null) => {
@@ -297,7 +308,7 @@ function* collectSteps(
       let id = chunk.id;
       if (repeated.has(id)) for (let copy = 1; ids.has(id); copy++) id = `${chunk.id}#${copy}`;
       ids.add(id);
-      const kept = repeated.has(chunk.id) ? undefined : held.get(id);
+      const kept = hasClip || repeated.has(chunk.id) ? undefined : held.get(id);
       if (kept) {
         groups.push(kept);
         triangles += kept.triangles;
@@ -328,12 +339,11 @@ function* collectSteps(
             positions[v * 3 + k] = x;
             positions[v * 3 + k + 1] = y;
             positions[v * 3 + k + 2] = z;
-            if (x < gx0) gx0 = x;
-            if (x > gx1) gx1 = x;
-            if (y < gy0) gy0 = y;
-            if (y > gy1) gy1 = y;
-            if (z < gz0) gz0 = z;
-            if (z > gz1) gz1 = z;
+            if (!hasClip) {
+              if (x < gx0) gx0 = x; if (x > gx1) gx1 = x;
+              if (y < gy0) gy0 = y; if (y > gy1) gy1 = y;
+              if (z < gz0) gz0 = z; if (z > gz1) gz1 = z;
+            }
           }
           normals.set(md.normals.subarray(start, end), v * 3 + start);
           if (end < src.length) yield;
@@ -350,12 +360,21 @@ function* collectSteps(
         work += PIECE_WORK + src.length + idx.length;
         if (work >= WORK_PER_STEP) { work = 0; yield; }
       }
-      const bounds: Bounds | null = gx0 <= gx1 ? { min: [gx0, gy0, gz0], max: [gx1, gy1, gz1] } : null;
-      include(bounds);
-      triangles += indices.length / 3;
-      groups.push({ id, triangles: indices.length / 3, bounds, material: chunk.material, positions, normals, indices });
+      const groupBounds: Bounds | null = gx0 <= gx1 ? { min: [gx0, gy0, gz0], max: [gx1, gy1, gz1] } : null;
+      const rawGroup: PhotorealGroup = { id, triangles: indices.length / 3, bounds: groupBounds, material: chunk.material, positions, normals, indices };
+      if (hasClip) {
+        const clipped = clipGroupByPlanes(rawGroup, anchor, visibility.clipPlanes!);
+        if (!clipped) continue;
+        include(clipped.group.bounds);
+        triangles += clipped.group.triangles;
+        groups.push(clipped.group);
+      } else {
+        include(groupBounds);
+        triangles += rawGroup.triangles;
+        groups.push(rawGroup);
+      }
     }
   }
-  const bounds: Bounds | null = bx0 <= bx1 ? { min: [bx0, by0, bz0], max: [bx1, by1, bz1] } : null;
-  return { anchor, groups, signature, bounds, triangles, pieces: pieces.length, skippedPieces };
+  const bounds: Bounds | null = (hasClip ? groups.length > 0 : bx0 <= bx1) ? { min: [bx0, by0, bz0], max: [bx1, by1, bz1] } : null;
+  return { anchor, groups, signature, bounds, triangles, pieces: hasClip && triangles === 0 ? 0 : pieces.length, skippedPieces };
 }

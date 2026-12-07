@@ -51,14 +51,28 @@ describe('photorealBlocker', () => {
     assert.equal(photorealBlocker({ sectionPlane: plane(false), extraSectionPlanes: [plane(false)] }), null);
   });
 
-  it('refuses the terrain clip including a height of zero (#12386)', () => {
-    assert.equal(photorealBlocker({ terrainClipY: 0 }), 'section');
+  it('allows active section planes, clip boxes and terrain clip (#12386)', () => {
+    assert.equal(photorealBlocker({ terrainClipY: 0 }), null);
+    assert.equal(photorealBlocker({ sectionPlane: plane(true) }), null);
+    assert.equal(photorealBlocker({ extraSectionPlanes: [plane(false), plane(true)] }), null);
+    assert.equal(photorealBlocker({ clipBox: { min: [0, 0, 0], max: [1, 1, 1], enabled: true } }), null);
   });
 
-  it('refuses any active section plane or box, which the path tracer cannot cut yet', () => {
-    assert.equal(photorealBlocker({ sectionPlane: plane(true) }), 'section');
-    assert.equal(photorealBlocker({ extraSectionPlanes: [plane(false), plane(true)] }), 'section');
-    assert.equal(photorealBlocker({ clipBox: { min: [0, 0, 0], max: [1, 1, 1], enabled: true } }), 'section');
+  it('tracks section, clip box, terrain clip and colour overrides in photorealContentKey (#12386)', () => {
+    const base = photorealContentKey({}, 7);
+    assert.notEqual(photorealContentKey({ sectionPlane: plane(true) }, 7), base);
+    assert.notEqual(
+      photorealContentKey({ sectionPlane: { ...plane(true), position: 60 } }, 7),
+      photorealContentKey({ sectionPlane: plane(true) }, 7),
+    );
+    assert.notEqual(photorealContentKey({ clipBox: { min: [0, 0, 0], max: [1, 1, 1], enabled: true } }, 7), base);
+    assert.notEqual(photorealContentKey({ terrainClipY: 0 }, 7), base);
+    const overrides = new Map<number, readonly [number, number, number, number]>([[1, [1, 0, 0, 1]]]);
+    assert.notEqual(photorealContentKey({}, 7, overrides), base);
+    const watch = new PhotorealContentWatch();
+    watch.update({}, 7, () => true);
+    assert.equal(watch.update({ sectionPlane: plane(true) }, 7, () => true), false);
+    assert.equal(watch.update({ sectionPlane: plane(true) }, 7, () => true, overrides), false);
   });
 
 });

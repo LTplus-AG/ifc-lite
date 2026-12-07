@@ -256,4 +256,66 @@ describe('collectPhotorealScene', () => {
     assert.notEqual(moved.anchor, held.anchor);
     assert.equal(fresh(moved).length, moved.groups.length);
   });
+
+  it('clips triangles against section planes and clip boxes and updates bounds (#12386)', () => {
+    // Triangle from x=0 to x=2, y=0..2: cutting at x <= 1 clips off the x=2 corner (leaves a quad = 2 tris).
+    const tri = triangle(1, [0, 0, 0], grey, {
+      positions: new Float32Array([0, 0, 0, 2, 0, 0, 0, 2, 0]),
+    });
+    const clipped = collectPhotorealScene(sourceOf([tri]), {
+      clipPlanes: [{ normal: [1, 0, 0], distance: 1 }],
+    });
+    assert.equal(clipped.triangles, 2);
+    assert.ok(clipped.bounds);
+    const maxWorldX = clipped.anchor[0] + clipped.bounds.max[0];
+    assert.ok(Math.abs(maxWorldX - 1) < 1e-5, `expected clipped max X=1, got ${maxWorldX}`);
+
+    // Flipped plane keeps x >= 1 (1 smaller triangle with min X = 1, max X = 2).
+    const flipped = collectPhotorealScene(sourceOf([tri]), {
+      clipPlanes: [{ normal: [-1, 0, 0], distance: -1 }],
+    });
+    assert.equal(flipped.triangles, 1);
+    assert.ok(flipped.bounds);
+    assert.ok(Math.abs((flipped.anchor[0] + flipped.bounds.min[0]) - 1) < 1e-5);
+    assert.ok(Math.abs((flipped.anchor[0] + flipped.bounds.max[0]) - 2) < 1e-5);
+    assert.notEqual(clipped.signature, flipped.signature);
+
+    // Clip plane completely excluding the triangle yields an empty scene.
+    const empty = collectPhotorealScene(sourceOf([tri]), {
+      clipPlanes: [{ normal: [1, 0, 0], distance: -5 }],
+    });
+    assert.equal(empty.pieces, 0);
+    assert.equal(empty.triangles, 0);
+    assert.equal(empty.bounds, null);
+  });
+
+  it('applies colour overrides to flat meshes and splits overridden entities out of merged batches (#12386)', () => {
+    const flat = triangle(1, [0, 0, 0], grey);
+    const merged: MeshData = {
+      expressId: 10,
+      color: grey,
+      positions: new Float32Array([
+        0, 0, 0, 1, 0, 0, 0, 1, 0,
+        5, 0, 0, 6, 0, 0, 5, 1, 0,
+      ]),
+      normals: new Float32Array([
+        0, 0, 1, 0, 0, 1, 0, 0, 1,
+        0, 0, 1, 0, 0, 1, 0, 0, 1,
+      ]),
+      indices: new Uint32Array([0, 1, 2, 3, 4, 5]),
+      entityIds: new Uint32Array([10, 10, 10, 11, 11, 11]),
+    };
+    const blue: [number, number, number, number] = [0.1, 0.2, 0.9, 1];
+    const overrides = new Map<number, readonly [number, number, number, number]>([
+      [1, red],
+      [11, blue],
+    ]);
+    const scene = collectPhotorealScene(sourceOf([flat, merged]), { colorOverrides: overrides });
+    assert.equal(scene.triangles, 3);
+    assert.equal(scene.groups.length, 3, 'entity 1 -> red, entity 10 -> grey, entity 11 -> blue');
+    const colors = fresh(scene).map((g) => g.material.color);
+    assert.ok(colors.some((c) => Math.abs(c[0] - red[0]) < 1e-4 && Math.abs(c[1] - red[1]) < 1e-4));
+    assert.ok(colors.some((c) => Math.abs(c[2] - blue[2]) < 1e-4));
+    assert.ok(colors.some((c) => Math.abs(c[0] - grey[0]) < 1e-4 && Math.abs(c[1] - grey[1]) < 1e-4));
+  });
 });

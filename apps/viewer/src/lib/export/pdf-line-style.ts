@@ -33,6 +33,9 @@ export interface PdfLineStyle {
   rgb: [number, number, number];
 }
 
+/** The only colour form `rgbChannels` parses correctly. */
+const HEX_RRGGBB = /^#[0-9a-f]{6}$/i;
+
 /**
  * Weight, dash and colour for a drawing line.
  *
@@ -50,8 +53,8 @@ export function pdfLineStyleFor(
   ifcType?: string,
 ): PdfLineStyle {
   const { widthMm, dashMm, color } = resolveDrawingPen(category, visibility, ifcType);
-  // `LINE_STYLES` is exported and mutable, so anything but `#rrggbb` strokes black rather than NaN.
+  // `LINE_STYLES` is exported and mutable, so anything but `#rrggbb` strokes black.
+  if (!HEX_RRGGBB.test(color)) return { lineWidthMm: widthMm, dash: dashMm, rgb: [0, 0, 0] };
   const [r, g, b] = rgbChannels(color).map((c) => Math.round(c * 255));
-  const rgb: [number, number, number] = [r, g, b].every(Number.isFinite) ? [r, g, b] : [0, 0, 0];
-  return { lineWidthMm: widthMm, dash: dashMm, rgb };
+  return { lineWidthMm: widthMm, dash: dashMm, rgb: [r, g, b] };
 }

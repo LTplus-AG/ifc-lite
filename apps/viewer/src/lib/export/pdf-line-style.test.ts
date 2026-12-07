@@ -52,11 +52,16 @@ describe('pdfLineStyleFor', () => {
     assert.ok(occludedSilhouette.lineWidthMm > pdfLineStyleFor('crease', 'hidden').lineWidthMm);
   });
 
-  it('strokes a non-#rrggbb pen colour black instead of NaN (LINE_STYLES is mutable)', () => {
+  it('strokes a non-#rrggbb pen colour black (LINE_STYLES is mutable)', () => {
     const original = LINE_STYLES.crease.color;
-    LINE_STYLES.crease.color = '#000';
     try {
-      assert.deepEqual(pdfLineStyleFor('crease', 'visible').rgb, BLACK);
+      // '#000' would parse to NaN; 'rebeccapurple' would slice to [235, 236, 202].
+      for (const color of ['#000', 'rebeccapurple', '#1z2z3z']) {
+        LINE_STYLES.crease.color = color;
+        assert.deepEqual(pdfLineStyleFor('crease', 'visible').rgb, BLACK, color);
+      }
+      LINE_STYLES.crease.color = '#A1b2C3';
+      assert.deepEqual(pdfLineStyleFor('crease', 'visible').rgb, [0xa1, 0xb2, 0xc3]);
     } finally {
       LINE_STYLES.crease.color = original;
     }

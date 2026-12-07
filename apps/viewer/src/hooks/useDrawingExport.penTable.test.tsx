@@ -351,6 +351,8 @@ describe('one pen table across the drawing writers (#12697)', () => {
     };
     const widths = [...(await exportFile('svg', 0.5, thin)).matchAll(/stroke-width="([^"]+)"/g)].map((m) => m[1]);
     assert.ok(widths.length >= 3, `the space outline and both lines are stroked: ${JSON.stringify(widths)}`);
+    // 0.09 mm * 0.5 / 1000, written as itself rather than rounded up or down to 4 decimals.
+    assert.ok(widths.includes('0.000045'), `the 0.09 mm IfcSpace pen keeps its width: ${JSON.stringify(widths)}`);
     for (const w of widths) {
       assert.ok(Number(w) > 0, `stroke-width="${w}" must stay positive`);
       assert.match(w, /^\d+\.\d+$/, 'plain decimal, no exponent');

@@ -10,9 +10,11 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  EntityExtractor,
   IfcParser,
   extractPredefinedPropertySetNames,
   extractPropertiesOnDemand,
+  extractTypeEntityOwnProperties,
   type IfcDataStore,
 } from '@ifc-lite/parser';
 import { PropertyValueType } from '@ifc-lite/data';
@@ -94,6 +96,50 @@ describe('exporting beside a door type\'s predefined set (#12375)', () => {
     // Only the ordinary set exports the edited property; the lining's own attributes are not turned into properties.
     expect(text.match(/'D-02'/g)?.length).toBe(1);
     expect(text).not.toMatch(/IFCPROPERTYSINGLEVALUE\('LiningDepth'/);
+
+    // Reparse and follow #60's HasPropertySets references directly to confirm ownership and payload.
+    const reparsed = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer);
+    const extractor = new EntityExtractor(reparsed.source);
+    const typeRef = reparsed.entityIndex.byId.get(60);
+    expect(typeRef).toBeDefined();
+    const hasPropertySets = extractor.extractEntity(typeRef!)?.attributes?.[5];
+    expect(Array.isArray(hasPropertySets)).toBe(true);
+    const ownedIds = (hasPropertySets as unknown[]).filter((id): id is number => typeof id === 'number');
+    expect(ownedIds).toHaveLength(2);
+    expect(ownedIds.map((id) => reparsed.entityIndex.byId.get(id)?.type.toUpperCase()).sort()).toEqual([
+      'IFCDOORLININGPROPERTIES',
+      'IFCPROPERTYSET',
+    ]);
+    const liningId = ownedIds.find((id) => reparsed.entityIndex.byId.get(id)?.type.toUpperCase() === 'IFCDOORLININGPROPERTIES')!;
+    const liningAttrs = extractor.extractEntity(reparsed.entityIndex.byId.get(liningId)!)?.attributes;
+    expect(liningAttrs?.[0]).toBe('1Ce0tO3vL7gR2pN6mS4aU1');
+    expect(liningAttrs?.[2]).toBe('Door Lining');
+    expect(liningAttrs?.[4]).toBe(0.1);
+    expect(liningAttrs?.[5]).toBe(0.05);
+    const psetId = ownedIds.find((id) => reparsed.entityIndex.byId.get(id)?.type.toUpperCase() === 'IFCPROPERTYSET')!;
+    const psetAttrs = extractor.extractEntity(reparsed.entityIndex.byId.get(psetId)!)?.attributes;
+    expect(psetAttrs?.[2]).toBe('Door Lining');
+    const propIds = Array.isArray(psetAttrs?.[4]) ? psetAttrs[4].filter((id): id is number => typeof id === 'number') : [];
+    expect(propIds).toHaveLength(1);
+    const propAttrs = extractor.extractEntity(reparsed.entityIndex.byId.get(propIds[0])!)?.attributes;
+    expect(propAttrs?.[0]).toBe('Reference');
+    expect(propAttrs?.[2]).toEqual(['IFCIDENTIFIER', 'D-02']);
+    const ownedSets = extractTypeEntityOwnProperties(reparsed, 60);
+    expect(ownedSets.find((s) => s.predefined)).toMatchObject({
+      name: 'Door Lining',
+      globalId: '1Ce0tO3vL7gR2pN6mS4aU1',
+      predefined: true,
+    });
+    expect(ownedSets.find((s) => s.predefined)?.properties.map((p) => [p.name, p.value])).toEqual([
+      ['LiningDepth', 0.1],
+      ['LiningThickness', 0.05],
+    ]);
+    expect(ownedSets.find((s) => !s.predefined)).toMatchObject({
+      name: 'Door Lining',
+    });
+    expect(ownedSets.find((s) => !s.predefined)?.properties.map((p) => [p.name, p.value])).toEqual([
+      ['Reference', 'D-02'],
+    ]);
   });
 
   it('refuses edits and avoids duplicate ordinary export when a type or occurrence lining is attached only through IfcRelDefinesByProperties', async () => {

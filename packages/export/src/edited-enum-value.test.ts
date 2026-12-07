@@ -166,7 +166,11 @@ describe('an edited IfcPropertyEnumeratedValue stays enumerated', () => {
       exportOf(store, view);
       return n;
     };
-    expect(await calls(two, ['Status', 'Phase'])).toBe(await calls(two, ['Status']));
+    const withoutEnum = await calls(two, ['Note']);
+    const oneEnum = await calls(two, ['Status']);
+    const twoEnums = await calls(two, ['Status', 'Phase']);
+    expect(oneEnum).toBe(withoutEnum + 1);
+    expect(twoEnums).toBe(oneEnum);
   });
 });
 

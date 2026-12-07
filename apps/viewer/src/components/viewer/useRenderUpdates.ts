@@ -185,21 +185,16 @@ export function useRenderUpdates(params: UseRenderUpdatesParams): void {
     renderer.requestRender();
   }, [extraCaps, inactiveSectionPlanes, boxCapPlanes, boxFillMode, activeTool, isInitialized, coordinateInfo, show3DOverlay, showHiddenLines, fillMode, geometryHeld]);
 
-  // Re-render when visibility, selection, or section plane changes.
+  // Re-render when visibility, selection, or section plane changes, and once post-load work settles so deferred post-passes engage.
   useEffect(() => {
     const renderer = rendererRef.current;
     if (!renderer || !isInitialized) return;
 
     renderer.requestRender();
-  }, [hiddenEntities, isolatedEntities, ghostExceptEntities, selectedEntityId, selectedEntityIds, selectedModelIndex, isInitialized, sectionPlane, inactiveSectionPlanes, activeTool, sectionRange, coordinateInfo?.buildingRotation, geometryHeld]);
-
-  // Re-render once post-load work settles (loading, streaming, finalize, shards, queued meshes) so deferred post-passes engage.
-  useEffect(() => {
-    const renderer = rendererRef.current;
-    if (!renderer || !isInitialized || loading || geometryStreamingActive) return;
-    if (isSceneSettled()) { renderer.requestRender(); return; }
-    return afterSceneSettled((settled) => { if (settled) rendererRef.current?.requestRender(); });
-  }, [isInitialized, loading, geometryStreamingActive]);
+    if (!loading && !geometryStreamingActive && !isSceneSettled()) {
+      return afterSceneSettled((settled) => { if (settled) rendererRef.current?.requestRender(); });
+    }
+  }, [hiddenEntities, isolatedEntities, ghostExceptEntities, selectedEntityId, selectedEntityIds, selectedModelIndex, isInitialized, sectionPlane, inactiveSectionPlanes, activeTool, sectionRange, coordinateInfo?.buildingRotation, geometryHeld, loading, geometryStreamingActive]);
 }
 
 export default useRenderUpdates;

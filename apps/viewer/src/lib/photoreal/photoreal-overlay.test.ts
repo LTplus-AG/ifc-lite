@@ -5,7 +5,9 @@
 import '@/test/setup-dom.js';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { clearColorCss, coverRasterCanvas, createPhotorealOverlay } from './photoreal-overlay';
+import {
+  coverRasterCanvas, createPhotorealOverlay, PHOTOREAL_CHECKERBOARD, PhotorealPresenter, photorealBackdrop,
+} from './photoreal-overlay';
 
 // Assertions compare strings and booleans only: a failing assert on a DOM node
 // makes node:test inspect the whole happy-dom tree.
@@ -52,8 +54,31 @@ describe('Render overlay keeps the viewport interactive (#12386)', () => {
     assert.equal(overlay.getAttribute('aria-hidden'), 'true');
   });
 
-  it('paints the viewer clear colour behind the traced image, clamped to 0-255', () => {
-    assert.equal(clearColorCss([0.5, 1.2, -0.1, 0.75]), 'rgba(128,255,0,0.75)');
-    assert.equal(clearColorCss(undefined), '');
+  it('paints the viewer clear colour behind the traced image, a checkerboard for transparent, nothing for sky', () => {
+    assert.equal(photorealBackdrop('viewer', [0.5, 1.2, -0.1, 0.75]), 'rgba(128,255,0,0.75)');
+    assert.equal(photorealBackdrop('viewer', undefined), '');
+    assert.equal(photorealBackdrop('transparent', [1, 1, 1, 1]), PHOTOREAL_CHECKERBOARD);
+    assert.equal(photorealBackdrop('sky', [1, 1, 1, 1]), '');
+  });
+});
+
+describe('Render presenter (#12386)', () => {
+  it('re-shows a hidden image only while the view still matches it', () => {
+    const { canvas } = viewport();
+    const presenter = new PhotorealPresenter(canvas);
+    assert.equal(presenter.reshow('view-a', ''), false, 'nothing finished yet');
+    presenter.present('view-a', '');
+    assert.equal(presenter.shown, true);
+    assert.equal(canvas.style.opacity, '0', 'raster covered while the render shows');
+    presenter.hide();
+    assert.equal(presenter.shown, false);
+    assert.equal(canvas.style.opacity, '', 'raster uncovered');
+    assert.equal(presenter.reshow('view-b', ''), false, 'a different view must wait for its own image');
+    assert.equal(presenter.shown, false);
+    assert.equal(presenter.reshow('view-a', ''), true, 'back to the traced view: no new finished event will come');
+    assert.equal(presenter.shown, true);
+    presenter.dispose();
+    assert.equal(canvas.nextElementSibling === null || !canvas.nextElementSibling.hasAttribute('data-photoreal'), true);
+    assert.equal(canvas.style.opacity, '');
   });
 });

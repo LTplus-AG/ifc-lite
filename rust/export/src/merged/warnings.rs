@@ -7,8 +7,6 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use ifc_lite_core::EntityScanner;
-
 use super::{plan::GuidRecord, MergedStats};
 use crate::step_ids::IdAllocator;
 
@@ -136,14 +134,15 @@ pub(super) fn finish_output(
     parents: super::single_parents::ParentClaims,
     upgrade: &MergedUpgrade,
     offset: u32,
+    data: usize,
 ) -> std::io::Result<()> {
     // The deferred passes read a DATA section from its first byte, so each is
-    // handed what follows the file's `DATA` marker; the header stays as written.
-    let data = EntityScanner::new(out.as_bytes()).position();
+    // handed what follows `data`, where the header ends; the header stays as
+    // written.
     if let Some((text, added)) = checks.finish_typed_properties(&out.as_bytes()[data..], || {
         // Earlier conversion output may have used IDs beyond the model offset.
         let mut max_id = offset;
-        let mut scanner = EntityScanner::new(out);
+        let mut scanner = ifc_lite_core::EntityScanner::new_at(out.as_bytes(), data);
         while let Some((id, _, _, _)) = scanner.next_entity() {
             max_id = max_id.max(id);
         }
@@ -154,7 +153,7 @@ pub(super) fn finish_output(
     }
     stats.warnings.extend(slot_fill.warnings());
     stats.written = stats.written.saturating_add_signed(checks.finish_temporal_values(out, data));
-    stats.warnings.extend(parents.apply_folds(out)); // #5774 folds, after every model is written
+    stats.warnings.extend(parents.apply_folds(out, data)); // #5774 folds, after every model is written
     // One product per placement in IFC2X3 (#9209).
     stats.written = stats.written.saturating_add_signed(crate::schema_ifc2x3_placements::place_text_for_schema(schema, out, data));
     if let Some((pruned, _, losses)) = crate::schema_unrooted_upgrade::prune(&out[data..], &upgrade.omitted, schema) {

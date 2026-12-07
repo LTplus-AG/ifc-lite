@@ -7,7 +7,7 @@
  * style so the two exporters are exercised against comparable input.
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { exportToDXF, isDxfDimensionExportable } from './dxf-exporter.js';
 import { parseDxf } from './dxf/parser.js';
 import { cssToAci } from './dxf/aci-colors.js';
@@ -506,4 +506,89 @@ it('rejects invalid shared dimension graphics with the preflight predicate (#100
   const entities = parseDxf(exportToDXF(emptyDrawing(), { dimensions: [...rejected, valid] })).entities;
   expect(entities.filter(e => e.kind === 'text')).toHaveLength(1);
   expect(entities.filter(e => e.kind === 'line')).toHaveLength(1);
+});
+
+describe('DXFExporter coincident geometry (#12666)', () => {
+  const square = [{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 4 }, { x: 0, y: 4 }];
+  const edgeLines = (pts: { x: number; y: number }[]): DrawingLine[] =>
+    pts.map((p, i) => makeLine({ line: { start: p, end: pts[(i + 1) % pts.length] } }));
+  const lineCount = (dxf: string) => parseDxf(dxf).entities.filter(e => e.kind === 'line').length;
+  const polyCount = (dxf: string) => parseDxf(dxf).entities.filter(e => e.kind === 'polyline').length;
+
+  it('does not repeat an explicitly closed cut polygon ring whose every edge is already an IFC-CUT line', () => {
+    const drawing = emptyDrawing();
+    drawing.cutPolygons = [makePolygon({ polygon: { outer: [...square, square[0]], holes: [] } })];
+    // Cut lines run the other way round for two edges: coincidence is undirected.
+    drawing.lines = edgeLines(square).map((l, i) => i % 2 ? { ...l, line: { start: l.line.end, end: l.line.start } } : l);
+    const dxf = exportToDXF(drawing);
+    expect(lineCount(dxf)).toBe(4);
+    expect(polyCount(dxf)).toBe(0);
+  });
+
+  it('still warns about a covered ring it leaves out when a vertex is non-finite', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const drawing = emptyDrawing();
+      drawing.cutPolygons = [makePolygon({ polygon: { outer: [{ x: NaN, y: 0 }, ...square.slice(1)], holes: [] } })];
+      drawing.lines = edgeLines(square);
+      const dxf = exportToDXF(drawing);
+      expect(polyCount(dxf)).toBe(0);
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('keeps a ring that is only partly covered by IFC-CUT lines', () => {
+    const drawing = emptyDrawing();
+    drawing.cutPolygons = [makePolygon({ polygon: { outer: [...square, square[0]], holes: [] } })];
+    drawing.lines = edgeLines(square).slice(0, 3);
+    const dxf = exportToDXF(drawing);
+    expect(lineCount(dxf)).toBe(3);
+    expect(polyCount(dxf)).toBe(1);
+  });
+
+  it('keeps a ring that collapses to one point at the written precision', () => {
+    const drawing = emptyDrawing();
+    const outer = [{ x: 0, y: 0 }, { x: 1e-8, y: 0 }, { x: 0, y: 1e-8 }];
+    drawing.cutPolygons = [makePolygon({ polygon: { outer, holes: [] } })];
+    expect(polyCount(exportToDXF(drawing))).toBe(1);
+  });
+
+  it('judges each ring on its own: a covered outer drops, an uncovered hole stays', () => {
+    const hole = [{ x: 1, y: 1 }, { x: 3, y: 1 }, { x: 3, y: 3 }, { x: 1, y: 3 }];
+    const drawing = emptyDrawing();
+    drawing.cutPolygons = [makePolygon({ polygon: { outer: square, holes: [hole] } })];
+    drawing.lines = edgeLines(square);
+    const polys = parseDxf(exportToDXF(drawing)).entities.filter((e): e is DxfPolylineEntity => e.kind === 'polyline');
+    expect(polys).toHaveLength(1);
+    expect(polys[0].vertices[0]).toMatchObject({ x: 1, y: 1 });
+  });
+
+  it('does not treat a hidden line over a cut edge as the cut line', () => {
+    const drawing = emptyDrawing();
+    drawing.cutPolygons = [makePolygon({ polygon: { outer: square, holes: [] } })];
+    drawing.lines = edgeLines(square).map(l => ({ ...l, visibility: 'hidden' as const }));
+    expect(polyCount(exportToDXF(drawing))).toBe(1);
+  });
+
+  it('writes identical LINEs of one layer once, whichever way round they run', () => {
+    const drawing = emptyDrawing();
+    drawing.lines = [
+      makeLine(),
+      makeLine({ entityId: 9 }),
+      makeLine({ line: { start: { x: 5, y: 0 }, end: { x: 0, y: 0 } } }),
+    ];
+    expect(lineCount(exportToDXF(drawing))).toBe(1);
+  });
+
+  it('keeps coincident LINEs that sit on different layers', () => {
+    const drawing = emptyDrawing();
+    drawing.lines = [
+      makeLine(),
+      makeLine({ category: 'projection' }),
+      makeLine({ category: 'projection', visibility: 'hidden' }),
+    ];
+    expect(lineCount(exportToDXF(drawing))).toBe(3);
+  });
 });

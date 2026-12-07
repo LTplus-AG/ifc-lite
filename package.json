@@ -1,6 +1,6 @@
 {
   "name": "ifc-lite",
-  "version": "15.0.0",
+  "version": "16.0.0",
   "description": "High-performance browser IFC parser & renderer",
   "private": true,
   "type": "module",
@@ -212,6 +212,7 @@
       "@radix-ui/react-popover@1.1.23": "patches/@radix-ui__react-popover@1.1.23.patch",
       "typedoc@0.28.20": "patches/typedoc@0.28.20.patch",
       "@luma.gl/splats@9.4.2": "patches/@luma.gl__splats@9.4.2.patch",
+      "@meimu/mutracer@0.4.0": "patches/@meimu__mutracer@0.4.0.patch",
       "@a2ui/web_core@0.16.1": "patches/@a2ui__web_core@0.16.1.patch",
       "@a2ui/agent@0.2.1": "patches/@a2ui__agent@0.2.1.patch",
       "@a2ui/react@0.16.1": "patches/@a2ui__react@0.16.1.patch",

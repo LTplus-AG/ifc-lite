@@ -19,7 +19,7 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Point2D, DrawingLine, Bounds2D, VisibilityState, SectionPlaneConfig } from './types.js';
 import { point2DLerp, point2DDistance, EPSILON } from './math.js';
-import { buildDepthRaster, createDepthRaster, rasterizeOccluders, type DepthRaster } from './hidden-line-raster.js';
+import { buildDepthRaster, createDepthRaster, ownerKey, rasterizeOccluders, type DepthRaster } from './hidden-line-raster.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // TYPES
@@ -219,6 +219,8 @@ export class HiddenLineClassifier {
 
   private classifySingleLine(line: DrawingLine): VisibilityResult {
     const { samplesPerLine, depthBias } = this.options;
+    // A nearest-extent line is never hidden by its own element (#12711).
+    const owner = line.nearestExtent ? ownerKey(line.modelIndex, line.entityId) : undefined;
     const lineLength = point2DDistance(line.line.start, line.line.end);
 
     // View depth varies along the line when the producer supplied a
@@ -233,7 +235,7 @@ export class HiddenLineClassifier {
     const segments: VisibilitySegment[] = [];
     let currentStart = line.line.start;
     let currentT = 0;
-    let currentVisible = this.sampleVisibility(line.line.start, depthAt(0), depthBias);
+    let currentVisible = this.sampleVisibility(line.line.start, depthAt(0), depthBias, owner);
     let visibleCount = currentVisible ? 1 : 0;
 
     for (let i = 1; i <= numSamples; i++) {
@@ -244,7 +246,7 @@ export class HiddenLineClassifier {
       // misreading a fully occluded endpoint as visible (PR #2644 review).
       const point =
         i === numSamples ? line.line.end : pointAt(t);
-      const isVisible = this.sampleVisibility(point, depthAt(t), depthBias);
+      const isVisible = this.sampleVisibility(point, depthAt(t), depthBias, owner);
 
       if (isVisible) visibleCount++;
 
@@ -260,7 +262,7 @@ export class HiddenLineClassifier {
         let hi = t;
         for (let step = 0; step < bisectionSteps; step++) {
           const mid = (lo + hi) / 2;
-          const midVisible = this.sampleVisibility(pointAt(mid), depthAt(mid), depthBias);
+          const midVisible = this.sampleVisibility(pointAt(mid), depthAt(mid), depthBias, owner);
           if (midVisible === currentVisible) lo = mid;
           else hi = mid;
         }
@@ -326,7 +328,12 @@ export class HiddenLineClassifier {
     return Math.min(MAX_TRANSITION_BISECTION_STEPS, Math.max(MIN_TRANSITION_BISECTION_STEPS, steps));
   }
 
-  private sampleVisibility(point: Point2D, lineDepth: number, depthBias: number): boolean {
+  private sampleVisibility(
+    point: Point2D,
+    lineDepth: number,
+    depthBias: number,
+    owner: number | undefined,
+  ): boolean {
     const raster = this.raster;
     // No raster means no occluder rasterized into the kept half: nothing can
     // hide the line (issue #2639 - the previous code indexed the buffer with
@@ -360,7 +367,9 @@ export class HiddenLineClassifier {
     const ix = Math.max(0, Math.min(width - 1, Math.floor(px)));
     const iy = Math.max(0, Math.min(height - 1, Math.floor(py)));
 
-    const bufferDepth = buffer[iy * width + ix];
+    const idx = iy * width + ix;
+    // An element's own nearest surface does not hide its nearest-extent lines.
+    const bufferDepth = owner !== undefined && raster.owner[idx] === owner ? raster.other[idx] : buffer[idx];
 
     // Line is visible if it's at or in front of the depth buffer
     return lineDepth <= bufferDepth + depthBias;

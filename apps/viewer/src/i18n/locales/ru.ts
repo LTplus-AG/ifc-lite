@@ -67,6 +67,7 @@ import { filterOperatorsRu } from './ru/filter-operators';
 import { flowAssistantRu } from './ru/flow-assistant';
 import { flowPanelRu } from './ru/flow-panel';
 import { flowReviewRu } from './ru/flow-review';
+import { renderPanelRu } from './ru/render-panel';
 import { flowStartupRu } from './ru/flow-startup';
 import { ganttWorkCalendarRu } from './ru/gantt-work-calendar';
 import { geometryExportDialogsRu } from './ru/geometry-export-dialogs';
@@ -230,6 +231,7 @@ export default {
   ...flowAssistantRu,
   ...flowPanelRu,
   ...flowReviewRu,
+  ...renderPanelRu,
   ...flowStartupRu,
   ...ganttWorkCalendarRu,
   ...geometryExportDialogsRu,

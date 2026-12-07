@@ -18,6 +18,7 @@ export const WORKFLOW_PATHS: readonly string[] = ['.github/workflows/**'];
 export const WORKFLOW_HOLD_REASON = 'Workflow change: waiting for maintainer confirmation (/queue approve-workflows)';
 
 export type ReadinessRule =
+  | 'base-branch'
   | 'draft'
   | 'fork-workflows'
   | 'workflow-change'
@@ -41,6 +42,10 @@ function checkState(pr: PrState, name: string): CheckState {
 }
 
 export function readiness(pr: PrState, policy: QueuePolicy): Readiness {
+  if (pr.baseRef !== undefined && pr.baseRef !== policy.base) {
+    return blocked('base-branch', `targets ${pr.baseRef}, not ${policy.base}`);
+  }
+
   if (pr.draft) return blocked('draft', 'PR is a draft');
 
   if (pr.headRepoIsFork && !pr.forkWorkflowsApproved) {

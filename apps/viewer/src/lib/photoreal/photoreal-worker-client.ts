@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import type { PhotorealSettings } from './photoreal-settings.js';
+import type { PhotorealHdri } from './photoreal-settings-store.js';
 import type { PhotorealSceneData } from './photoreal-scene.js';
 import type {
   PhotorealWorkerCommand, PhotorealWorkerEvent, PhotorealWorkerUpdate, PhotorealWorkerView,
@@ -18,7 +20,6 @@ export class PhotorealWorkerClient {
 
   constructor(
     overlay: HTMLCanvasElement,
-    maxSamples: number,
     onUpdate: (update: PhotorealWorkerUpdate) => void,
     onError: (error: Error) => void,
   ) {
@@ -56,7 +57,7 @@ export class PhotorealWorkerClient {
       this.worker.onmessageerror = () => fail(new Error('Render worker message could not be read.'));
       this.readyTimer = setTimeout(() => fail(new Error('Render worker initialization timed out.')), READY_TIMEOUT_MS);
       try {
-        this.post({ type: 'init', canvas, maxSamples }, [canvas]);
+        this.post({ type: 'init', canvas }, [canvas]);
       } catch (error) {
         this.worker.terminate();
         fail(error instanceof Error ? error : new Error(String(error)));
@@ -76,6 +77,8 @@ export class PhotorealWorkerClient {
     this.post({ type: 'scene', scene }, [...transfer]);
   }
 
+  setHdri(hdri: PhotorealHdri | null): void { this.post({ type: 'hdri', hdri }); }
+  setDisplay(settings: PhotorealSettings): void { this.post({ type: 'display', settings }); }
   run(view: PhotorealWorkerView): void { this.post({ type: 'run', view }); }
   pause(): void { this.post({ type: 'pause' }); }
 

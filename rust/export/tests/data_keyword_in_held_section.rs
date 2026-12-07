@@ -121,3 +121,19 @@ fn a_merged_downgrade_reads_the_time_unit_before_a_data_record() {
     assert!(merged.lines().any(|line| line.contains("IFCWORKPLAN(") && line.contains(",10.,")), "{merged}");
     assert!(!stats.warnings.iter().any(|warning| warning.contains("assumed seconds")), "{:?}", stats.warnings);
 }
+
+/// The scanner looks for the `DATA` marker in the first 256 KiB only, so the
+/// merged export takes it from where its header ends, however long that is
+/// (#12748 follow-up).
+#[test]
+fn a_record_named_in_a_merged_header_past_256_kib_is_not_rewritten() {
+    let record = "#2=IFCGENERALMATERIALPROPERTIES(#1,$,$,42.);";
+    let description = format!("{}{record}", "x".repeat(ifc_lite_core::parser::header::MAX_HEADER_BYTES));
+    let source = ifc2x3(&format!("#1=IFCMATERIAL('B',$,$);\n{record}\n"));
+    let options = MergedOptions { schema: Some("IFC4".into()), description: description.clone(), ..Default::default() };
+    let (output, _) = ifc_lite_export::export_merged_models(&[MergedModel::new(source.as_bytes())], &options);
+    assert!(output.starts_with("ISO-10303-21;\nHEADER;\n"), "{}", &output[..output.len().min(200)]);
+    assert!(output.contains(&format!("FILE_DESCRIPTION(('{description}'),")), "the header is kept as written");
+    let data = &output[output.find("ENDSEC;\nDATA;\n").unwrap()..];
+    assert!(data.contains("#2=IFCMATERIALPROPERTIES('Pset_MaterialCommon',$,(#3),#1);"), "{data}");
+}

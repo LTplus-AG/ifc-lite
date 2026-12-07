@@ -19,7 +19,7 @@ export type { AdapterInfoSnapshot } from './device.js';
 export { RenderPipeline } from './pipeline.js';
 export { Camera } from './camera.js';
 // The MEASURED surface `getScene()` publishes — see its docs.
-export type { SceneContents } from './scene-contents.js';
+export type { SceneContents, SceneInstancedPiece } from './scene-contents.js';
 export { decodeSceneSnapshot, encodeSceneSnapshot, encodeSceneSnapshotInSlices, type SceneCaptureCallback, type SceneCaptureDrop, type SceneSnapshot } from './scene-snapshot.js';
 export { reorderSnapshotPieces } from './scene-snapshot-batches.js';
 export { appearanceSourceTriangle, expandAppearanceCorners, equivalentAppearanceGeometry } from './appearance-uvs.js';

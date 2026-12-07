@@ -12,6 +12,7 @@
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
+import type { SceneInstancedPiece } from '@ifc-lite/renderer';
 
 const WORDS_PER_STEP = 65_536;
 const floatScratch = new Float32Array(1);
@@ -40,6 +41,7 @@ export class PhotorealSignature {
   private vertices = 0;
   private indices = 0;
   private hash = 0;
+  private readonly bufferHashes = new Map<Float32Array | Uint32Array, number>();
 
   private mix(n: number): void {
     this.hash = mixNumber(this.hash, n);
@@ -113,6 +115,56 @@ export class PhotorealSignature {
     yield* this.mixLarge(md.normals);
     yield* this.mixLarge(md.indices);
     return this.end(md, scene);
+  }
+
+  private *mixCachedBuffer(buffer: Float32Array | Uint32Array): Generator<void> {
+    let cached = this.bufferHashes.get(buffer);
+    if (cached === undefined) {
+      let h = 0;
+      if (buffer instanceof Uint32Array) {
+        for (let start = 0; start < buffer.length; start += WORDS_PER_STEP) {
+          const end = Math.min(start + WORDS_PER_STEP, buffer.length);
+          for (let i = start; i < end; i++) h = mixWord(h, buffer[i]);
+          if (end < buffer.length) yield;
+        }
+      } else {
+        for (let start = 0; start < buffer.length; start += WORDS_PER_STEP) {
+          const end = Math.min(start + WORDS_PER_STEP, buffer.length);
+          for (let i = start; i < end; i++) {
+            floatScratch[0] = buffer[i];
+            h = mixWord(h, floatBits[0]);
+          }
+          if (end < buffer.length) yield;
+        }
+      }
+      cached = h;
+      this.bufferHashes.set(buffer, cached);
+    }
+    this.hash = mixWord(this.hash, cached);
+  }
+
+  *addInstanced(piece: SceneInstancedPiece): Generator<void, number> {
+    this.pieces++;
+    this.vertices += piece.positions.length;
+    this.indices += piece.indices.length;
+    const scene = this.hash;
+    this.hash = 0;
+    this.mix(1);
+    this.mix(piece.expressId);
+    this.mix(piece.modelIndex);
+    this.mix(piece.positions.length);
+    this.mix(piece.indices.length);
+    this.mix(piece.origin[0]); this.mix(piece.origin[1]); this.mix(piece.origin[2]);
+    for (let i = 0; i < 9; i++) this.mix(piece.linear[i]);
+    yield* this.mixCachedBuffer(piece.positions);
+    yield* this.mixCachedBuffer(piece.normals);
+    yield* this.mixCachedBuffer(piece.indices);
+    this.mix(piece.color[0]); this.mix(piece.color[1]); this.mix(piece.color[2]); this.mix(piece.color[3]);
+    this.mix(-1); this.mix(-1);
+    const pieceHash = this.hash;
+    this.hash = scene;
+    this.mix(pieceHash);
+    return pieceHash;
   }
 
   value(): string {

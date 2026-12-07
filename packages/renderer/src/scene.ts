@@ -12,7 +12,8 @@ import { GeometryChangeSignal } from './geometry-change-signal.js';
 import { SceneTriangleCounts } from './triangle-counts.js';
 import { destroyInstancedTemplateGpu, type InstancedTemplateGPU, type InstancedOccurrence, type InstancedTemplateCpu } from './scene-instance-types.js';
 import { invalidateInstancedRteDeltas } from './instanced-rte.js';
-import { materializeInstances } from './scene-instance-materialization.js';
+import { iterateInstancedPieces, materializeInstances } from './scene-instance-materialization.js';
+import type { SceneInstancedPiece } from './scene-contents.js';
 import { InstanceSuppression } from './scene-instance-suppression.js';
 import { createSceneBatch } from './scene-batch-upload.js';
 import { SceneSnapshotLifecycle, type SceneSnapshotHost } from './scene-snapshot-lifecycle.js';
@@ -1020,8 +1021,7 @@ export class Scene {
     yield* this.iterateFlatMeshData();
     if (!this.geometryReleased) yield* this.iterateInstancedMeshData();
   }
-
-  private *iterateFlatMeshData(): IterableIterator<MeshData> {
+  *iterateFlatMeshData(): IterableIterator<MeshData> {
     const seen = new Set<MeshData>();
     for (const pieces of this.meshDataMap.values()) {
       for (const piece of pieces) {
@@ -1031,6 +1031,7 @@ export class Scene {
       }
     }
   }
+  *iterateInstancedPieces(): IterableIterator<SceneInstancedPiece> { if (!this.geometryReleased) yield* iterateInstancedPieces(this.instancedEntityMap, this.instancedTemplateCpu, this.instanceSuppression); }
 
   /** The pieces listed under `expressId`, across models, as stored (not split or copied). */
   getMeshDataPieceList(expressId: number): readonly MeshData[] | undefined { return this.meshDataMap.get(expressId); }
@@ -3112,9 +3113,7 @@ export class Scene {
    *  retained — for one-shot full-geometry consumers (glTF / IFC5 export) that must
    *  include the instanced occurrences absent from geometryResult.meshes. Returns []
    *  when no instanced data is loaded or after geometry release (templates freed). */
-  getAllInstancedMeshData(): MeshData[] {
-    return Array.from(this.iterateInstancedMeshData());
-  }
+  getAllInstancedMeshData(): MeshData[] { return Array.from(this.iterateInstancedMeshData()); }
   private *iterateInstancedMeshData(): IterableIterator<MeshData> {
     for (const eid of this.instancedEntityMap.keys()) {
       const pieces = this.getInstancedMeshDataPieces(eid);

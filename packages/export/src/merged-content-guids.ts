@@ -111,6 +111,18 @@ export function matchCopy<R extends RecordOrigin>(copies: Iterable<R>, typeUpper
 /** How many entries each container-diff warning names. */
 const NAMED_GUIDS = 3;
 
+/** Compare two strings by Unicode scalar value (matching Rust `str::cmp` / `BTreeSet<String>`). */
+function compareCodePoints(a: string, b: string): number {
+  let i = 0, j = 0;
+  while (i < a.length && j < b.length) {
+    const ca = a.codePointAt(i)!, cb = b.codePointAt(j)!;
+    if (ca !== cb) return ca - cb;
+    i += ca > 0xffff ? 2 : 1;
+    j += cb > 0xffff ? 2 : 1;
+  }
+  return a.length - b.length;
+}
+
 /** What an emitted GlobalId resolves to: the record that wrote it, its unit scale, and whether a later repeat may unify onto it. */
 export interface GuidRecord extends GuidShapeSource, RecordOrigin {
   finalId: number;
@@ -204,7 +216,7 @@ export class MergedGuids extends Map<string, GuidRecord> {
       out.push(...keptApartWarnings(lines, this.keptApartById, untyped, modelOffsets, readLeadingGuid));
     }
     if (this.containerDiffsCount > 0) {
-      const named = [...this.containerDiffs].sort().slice(0, NAMED_GUIDS).join('; ');
+      const named = [...this.containerDiffs].sort(compareCodePoints).slice(0, NAMED_GUIDS).join('; ');
       out.push(
         `${this.containerDiffsCount} spatial container(s) unified by GlobalId with differing attributes; the earlier model's attributes were kept (#12661): ${named}`,
       );

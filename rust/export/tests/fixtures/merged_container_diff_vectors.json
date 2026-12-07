@@ -230,6 +230,45 @@
       ],
       "expectedCounts": { "IFCBUILDINGSTOREY": 1 },
       "expectedWarnings": []
+    },
+    {
+      "name": "non-BMP model IDs sort by Unicode scalar value identically in TS and Rust",
+      "models": [
+        {
+          "id": "a",
+          "lines": [
+            "#1=IFCPROJECT('pa00000000000000000000',$,'P',$,$,$,$,$,#3);",
+            "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+            "#3=IFCUNITASSIGNMENT((#2));",
+            "#4=IFCBUILDINGSTOREY('storey0000000000000000',$,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+            "#5=IFCRELAGGREGATES('raa0000000000000000000',$,$,$,#1,(#4));"
+          ]
+        },
+        {
+          "id": "\uD800\uDC00",
+          "lines": [
+            "#1=IFCPROJECT('pb00000000000000000000',$,'P',$,$,$,$,$,#3);",
+            "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+            "#3=IFCUNITASSIGNMENT((#2));",
+            "#4=IFCBUILDINGSTOREY('storey0000000000000000',$,'Level 1',$,$,$,$,$,.ELEMENT.,3.5);",
+            "#5=IFCRELAGGREGATES('rab0000000000000000000',$,$,$,#1,(#4));"
+          ]
+        },
+        {
+          "id": "\uE000",
+          "lines": [
+            "#1=IFCPROJECT('pc00000000000000000000',$,'P',$,$,$,$,$,#3);",
+            "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+            "#3=IFCUNITASSIGNMENT((#2));",
+            "#4=IFCBUILDINGSTOREY('storey0000000000000000',$,'Level 1',$,$,$,$,$,.ELEMENT.,4.0);",
+            "#5=IFCRELAGGREGATES('rac0000000000000000000',$,$,$,#1,(#4));"
+          ]
+        }
+      ],
+      "expectedCounts": { "IFCBUILDINGSTOREY": 1 },
+      "expectedWarnings": [
+        "2 spatial container(s) unified by GlobalId with differing attributes; the earlier model's attributes were kept (#12661): IfcBuildingStorey storey0000000000000000 from model \uE000; IfcBuildingStorey storey0000000000000000 from model \uD800\uDC00"
+      ]
     }
   ]
 }

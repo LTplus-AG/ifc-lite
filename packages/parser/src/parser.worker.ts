@@ -73,27 +73,30 @@ function postOutput(message: ParserWorkerOutputMessage, transfers?: Transferable
  * entity set (IFCSIUNIT, IFCMATERIAL, IFCCLASSIFICATIONREFERENCE, …), so
  * a filtered scan would build an incomplete index.
  */
+type WasmModule = typeof import('@ifc-lite/wasm');
+let cachedWasmMod: WasmModule | null = null;
 let cachedFullScanApi: Pick<WasmScanApi, 'scanEntitiesFastBytes'> | null = null;
 let initPromise: Promise<void> | null = null;
 
 async function ensureWasmScanApi(): Promise<Pick<WasmScanApi, 'scanEntitiesFastBytes'>> {
   if (cachedFullScanApi) return cachedFullScanApi;
-  // Load `@ifc-lite/wasm` JS glue on demand: on >= 2 MB files with
-  // `waitForEntityIndex`, the geometry pre-pass hands over the entity index and
-  // this worker never touches WASM, so keeping the JS bindings off the startup
-  // chunk avoids fetching and parsing them on every large load.
-  const wasmMod = await import('@ifc-lite/wasm');
-  // `init` is wrapped in `initWasmWithRetry` so a transient engine-binary
-  // download failure is retried once before failing. Clear `initPromise` on
-  // failure so a later call can recover (e.g. the network came back) instead
-  // of memoising the rejection forever.
+  // Load `@ifc-lite/wasm` JS glue and instantiate the engine inside
+  // `initWasmWithRetry` so transient network errors on either chunk get a
+  // one-shot retry. On >= 2 MB handoff loads, this function is never called,
+  // keeping the WASM JS bindings off the worker's startup chunk. Clear
+  // `initPromise` on failure so a later call can recover instead of memoising
+  // the rejection forever.
   if (!initPromise) {
-    initPromise = initWasmWithRetry(() => wasmMod.default(), { label: 'parser.worker' }).catch((err) => {
+    initPromise = initWasmWithRetry(async () => {
+      cachedWasmMod ??= await import('@ifc-lite/wasm');
+      await cachedWasmMod.default();
+    }, { label: 'parser.worker' }).catch((err) => {
       initPromise = null;
       throw err;
     });
   }
   await initPromise;
+  const wasmMod = cachedWasmMod ?? (cachedWasmMod = await import('@ifc-lite/wasm'));
   const api = new wasmMod.IfcAPI();
   cachedFullScanApi = {
     // Bind so `parseColumnar` can call without needing the IfcAPI receiver.
@@ -207,7 +210,13 @@ self.onmessage = async (event: MessageEvent<ParserInbound>) => {
     // Load the transport serializer chunk in parallel with WASM init / entity-index
     // wait so cold worker startup only evaluates the parser core and keeps the
     // serializer + transport table builders off the initial worker chunk.
-    const publisherModPromise = import('./worker-index-publisher.js');
+    // Settle into a result union at creation so a transient failure before
+    // `await publisherModPromise` (or an earlier `wasmInit` throw) never raises
+    // an unhandledrejection.
+    const publisherModPromise = import('./worker-index-publisher.js').then(
+      (mod) => ({ ok: true as const, mod }),
+      (err: unknown) => ({ ok: false as const, err }),
+    );
 
     // If the host promised to ship an entity index, hold here until it
     // arrives. The streaming geometry pre-pass already walked the file
@@ -240,7 +249,9 @@ self.onmessage = async (event: MessageEvent<ParserInbound>) => {
     const scanner = wasmInit ? await trace.span('parser.wasmInit', () => wasmInit) : undefined;
     const wasmApi = scanner ? meterTypedArrayArgs(scanner, 'wasm') : undefined;
     const parser = new IfcParser();
-    const { WorkerIndexPublisher } = await publisherModPromise;
+    const publisherMod = await publisherModPromise;
+    if (!publisherMod.ok) throw publisherMod.err;
+    const { WorkerIndexPublisher } = publisherMod.mod;
     const indexPublisher = new WorkerIndexPublisher(data.indexTransport ?? false);
     let publishedContentKey: string | null | undefined;
     let fingerprintChosen = false;

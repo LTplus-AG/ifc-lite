@@ -87,12 +87,17 @@ function packIdListMap(map: Map<number, number[]> | undefined, transfers: Transf
 }
 
 function isMatchingLazyByType(byType: Map<string, number[]>, byId: CompactEntityIndexColumns): byType is LazyByTypeMap {
-  if (!(byType instanceof LazyByTypeMap) || !byType.isPristineColumnsView) return false;
+  if (!(byType instanceof LazyByTypeMap)) return false;
   const cols = byType.sourceColumns;
-  return cols.expressIds === byId.expressIds
-    && cols.typeIndices === byId.typeIndices
-    && cols.typeStrings.length === byId.typeStrings.length
-    && cols.typeStrings.every((name, i) => name === byId.typeStrings[i]);
+  if (
+    cols.expressIds !== byId.expressIds
+    || cols.typeIndices !== byId.typeIndices
+    || cols.typeStrings.length !== byId.typeStrings.length
+    || !cols.typeStrings.every((name, i) => name === byId.typeStrings[i])
+  ) {
+    return false;
+  }
+  return byType.isPristineColumnsView;
 }
 
 function packIndex(

@@ -5,10 +5,12 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { IfcParser, LazyByTypeMap } from '../src/index.js';
+import * as parserIndex from '../src/index.js';
+import { IfcParser } from '../src/index.js';
 import type { IfcDataStore } from '../src/columnar-parser.js';
 import { compactEntityIndexToColumns } from '../src/compact-entity-index-transport.js';
 import { CompactEntityIndex } from '../src/compact-entity-index.js';
+import * as publication from '../src/worker-index-publication.js';
 import { WorkerIndexPublisher, WorkerIndexReceiver } from '../src/worker-index-publication.js';
 import { toTransport } from '../src/data-store-transport.js';
 import { contiguousSourceBytes } from '../src/source-bytes.js';
@@ -259,8 +261,10 @@ describe('immutable worker index publication (#3985)', () => {
   });
 
   it('materializes cold LazyByTypeMap in a single pass for toTransport and publishedPartial fallback, and checks pristineness once per serialize', () => {
+    expect(parserIndex.LazyByTypeMap).toBeDefined();
+    const LazyByTypeCtor = parserIndex.LazyByTypeMap;
     const cols = compactEntityIndexToColumns(store.entityIndex.byId as CompactEntityIndex);
-    const lazy = new LazyByTypeMap(cols);
+    const lazy = new LazyByTypeCtor(cols);
     let materializeAllCalls = 0;
     const origMaterializeAll = lazy.materializeAll.bind(lazy);
     lazy.materializeAll = () => { materializeAllCalls++; origMaterializeAll(); };
@@ -274,7 +278,7 @@ describe('immutable worker index publication (#3985)', () => {
     expect(transport.payload.entityIndex.byType.length).toBeGreaterThan(0);
 
     // Mutated LazyByTypeMap passed directly to publishedPartial calls materializeAll() once.
-    const lazyFallback = new LazyByTypeMap(cols);
+    const lazyFallback = new LazyByTypeCtor(cols);
     lazyFallback.set('EXTRA_TYPE', [999]);
     let fallbackMatCalls = 0;
     const origFallbackMat = lazyFallback.materializeAll.bind(lazyFallback);
@@ -286,9 +290,9 @@ describe('immutable worker index publication (#3985)', () => {
     expect(fallbackMatCalls).toBe(1);
 
     // serialize() checks isPristineColumnsView at most once per call (no duplicate check inside packIndex).
-    const lazyOnce = new LazyByTypeMap(cols);
+    const lazyOnce = new LazyByTypeCtor(cols);
     let pristineChecks = 0;
-    const desc = Object.getOwnPropertyDescriptor(LazyByTypeMap.prototype, 'isPristineColumnsView')!;
+    const desc = Object.getOwnPropertyDescriptor(LazyByTypeCtor.prototype, 'isPristineColumnsView')!;
     Object.defineProperty(lazyOnce, 'isPristineColumnsView', {
       get() {
         pristineChecks++;
@@ -360,8 +364,11 @@ describe('immutable worker index publication (#3985)', () => {
     expect([...hydrated.onDemandPropertyMap!.keys()]).toEqual([30, 10, 20]);
     expect([...hydrated.onDemandQuantityMap!.keys()]).toEqual([10, 20]);
 
-    // Pristine re-publication retains exact unsorted insertion order too
+    // Pristine re-publication retains exact unsorted insertion order without materializing entries
     const env2 = new WorkerIndexPublisher('columns-by-type-v1').serialize(hydrated, true);
+    expect(publication.LazyPackedIdListMap).toBeDefined();
+    expect(hydrated.onDemandPropertyMap).toBeInstanceOf(publication.LazyPackedIdListMap);
+    expect((hydrated.onDemandPropertyMap as { materializedCount?: number }).materializedCount).toBe(0);
     const hydrated2 = new WorkerIndexReceiver().hydrate(structuredClone(env2.payload, { transfer: env2.transfers }), parsed.source);
     expect([...hydrated2.onDemandPropertyMap!.keys()]).toEqual([30, 10, 20]);
     expect(hydrated2.onDemandPropertyMap!.get(10)).toEqual([200]);

@@ -13,6 +13,8 @@
 
 import { describe, it, expect } from 'vitest';
 import { MergedExporter, type MergeModelInput } from './merged-exporter.js';
+import { argRefs, classifyRefs, leadingGuid, refList } from './merged-empty-containers-refs.js';
+import { collectRefsInByteRange } from './reference-collector.js';
 import { asSourceBytes, type IfcDataStore } from '@ifc-lite/parser';
 
 type MockEntityRef = { expressId: number; type: string; byteOffset: number; byteLength: number; lineNumber: number };
@@ -281,5 +283,89 @@ describe('MergedExporter dropEmptyContainers', () => {
     expect(content).toContain("'Occupied level'");
     expect(content).toContain('=IFCBUILDING(');
     expect(danglingRefs(content)).toEqual([]);
+  });
+
+  // #12740: STEP `/* ... */` comments (including comments with apostrophes, `#`
+  // or `=`) must be skipped before opening `'...'` string literals across the
+  // empty-container reference scanners, matching Rust `line_edit::arg_refs`.
+  it('argRefs, refList, classifyRefs, and leadingGuid skip comments and match collectRefsInByteRange (#12740)', () => {
+    const encoder = new TextEncoder();
+    const cases: Array<[string, number[]]> = [
+      ["#31=IFCRELCONTAINEDINSPATIALSTRUCTURE('g',$,$,/* it's */$,(#9),#6);", [9, 6]],
+      ["#31=IFCRELCONTAINEDINSPATIALSTRUCTURE('g',/* #99 it's */$,$,(#9),/* ' #88 */#6);", [9, 6]],
+      ["#31=IFCRELCONTAINEDINSPATIALSTRUCTURE('it''s #99',$,$,$,(#9),#6);", [9, 6]],
+      ["#31=IFCRELCONTAINEDINSPATIALSTRUCTURE('a /* not a comment',$,$,$,(#9),#6);", [9, 6]],
+      ["#31=IFCRELCONTAINEDINSPATIALSTRUCTURE('a\\S\\'#99',$,$,$,(#9),#6);", [9, 6]],
+      ["#31/* k=v */=IFCRELCONTAINEDINSPATIALSTRUCTURE('g',$,$,$,(#9),#6);", [9, 6]],
+      ["#31=IFCRELCONTAINEDINSPATIALSTRUCTURE('g',$,$,/* unterminated #99", []],
+      ["#31=IFCRELCONTAINEDINSPATIALSTRUCTURE('g',$,$,/*/#99", []],
+    ];
+    for (const [line, expected] of cases) {
+      const bytes = encoder.encode(line);
+      expect(argRefs(line), `string: ${line}`).toEqual(expected);
+      expect(argRefs(bytes), `bytes: ${line}`).toEqual(expected);
+      // Parity with `collectRefsInByteRange` (which includes the leading `#31` id).
+      expect(collectRefsInByteRange(bytes, 0, bytes.length).slice(1), `parity: ${line}`).toEqual(expected);
+    }
+
+    // Fragment with `=` inside a quoted string must not jump into the string.
+    expect(argRefs("IFCCOMPOUND('a=b',#6)")).toEqual([6]);
+    expect(classifyRefs("#4=IFCSOMETHING('g',IFCCOMPOUND('a=b',#6));")).toEqual([[6, true]]);
+
+    // Comment-wrapped list attributes and comment-prefixed GlobalIds.
+    expect(refList("/* it's */(#9,#6)/* end */")).toEqual([9, 6]);
+    expect(classifyRefs("#31=IFCRELCONTAINEDINSPATIALSTRUCTURE('g',$,$,$,/* it's */(#9),#6);")).toEqual([
+      [9, false],
+      [6, false],
+    ]);
+    expect(leadingGuid("#4=IFCBUILDINGSTOREY(/* it's */'0123456789012345678901',$,'Level 0',$,$,$,$,$,$,0.);"))
+      .toBe('0123456789012345678901');
+  });
+
+  it('dropEmptyContainers keeps a container referenced past an apostrophe in a comment (#12740)', () => {
+    // Non-relationship referrer with an apostrophe inside a `/* ... */` comment before `#2`:
+    // before #12740, `argRefs` opened a fake string at `it's`, missed `#2`, and dropped the space.
+    const blockedByCommentedReferrer = buildModel('m0', [
+      [1, 'IFCPROJECT', `#1=IFCPROJECT('${guid('p')}',$,'P',$,$,$,$,$,$);`],
+      [2, 'IFCSPACE', `#2=IFCSPACE('${guid('sp')}',$,'Space',$,$,$,$,$,$,$,$);`],
+      [3, 'IFCRELAGGREGATES', `#3=IFCRELAGGREGATES('${guid('a')}',$,$,$,#1,(#2));`],
+      [4, 'IFCPRESENTATIONLAYERASSIGNMENT', "#4=IFCPRESENTATIONLAYERASSIGNMENT('L',/* it's */$,(#2),$);"],
+    ]);
+    const blockedRes = new MergedExporter([blockedByCommentedReferrer] as MergeModelInput[])
+      .export({ ...OPTIONS, dropEmptyContainers: true });
+    const blockedOut = decode(blockedRes.content);
+    expect(blockedRes.stats.droppedContainerCount).toBe(0);
+    expect(blockedOut).toContain('=IFCSPACE(');
+    expect(danglingRefs(blockedOut)).toEqual([]);
+
+    // Later model filling an earlier model's storey through the exact `#12740` comment shape
+    // plus a comment-wrapped RelatedElements list `/* it's */(#9)`: storey stays and wall keeps it.
+    const m0 = buildModel('m0', [
+      [1, 'IFCPROJECT', `#1=IFCPROJECT('${guid('p0')}',$,'P',$,$,$,$,$,$);`],
+      [2, 'IFCSITE', `#2=IFCSITE('${guid('s0')}',$,'Site',$,$,$,$,$,$,$,$,$,$,$);`],
+      [3, 'IFCBUILDING', `#3=IFCBUILDING('${guid('b0')}',$,'Building',$,$,$,$,$,$,$,$,$);`],
+      [4, 'IFCBUILDINGSTOREY', `#4=IFCBUILDINGSTOREY('${guid('st')}',$,'Level 0',$,$,$,$,$,$,0.);`],
+      [5, 'IFCRELAGGREGATES', `#5=IFCRELAGGREGATES('${guid('a0')}',$,$,$,#1,(#2));`],
+      [6, 'IFCRELAGGREGATES', `#6=IFCRELAGGREGATES('${guid('c0')}',$,$,$,#2,(#3));`],
+      [7, 'IFCRELAGGREGATES', `#7=IFCRELAGGREGATES('${guid('d0')}',$,$,$,#3,(#4));`],
+    ]);
+    const m1 = buildModel('m1', [
+      [1, 'IFCPROJECT', `#1=IFCPROJECT('${guid('p1')}',$,'P',$,$,$,$,$,$);`],
+      [2, 'IFCSITE', `#2=IFCSITE('${guid('s1')}',$,'Site',$,$,$,$,$,$,$,$,$,$,$);`],
+      [3, 'IFCBUILDING', `#3=IFCBUILDING('${guid('b1')}',$,'Building',$,$,$,$,$,$,$,$,$);`],
+      [6, 'IFCBUILDINGSTOREY', `#6=IFCBUILDINGSTOREY(/* it's */'${guid('st')}',$,'Level 0',$,$,$,$,$,$,0.);`],
+      [9, 'IFCWALL', `#9=IFCWALL('${guid('w1')}',$,'Wall',$,$,$,$,$,$);`],
+      [10, 'IFCRELAGGREGATES', `#10=IFCRELAGGREGATES('${guid('a1')}',$,$,$,#1,(#2));`],
+      [11, 'IFCRELAGGREGATES', `#11=IFCRELAGGREGATES('${guid('c1')}',$,$,$,#2,(#3));`],
+      [12, 'IFCRELAGGREGATES', `#12=IFCRELAGGREGATES('${guid('d1')}',$,$,$,#3,(#6));`],
+      [31, 'IFCRELCONTAINEDINSPATIALSTRUCTURE', `#31=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('e1')}',$,$,/* it's */$,/* it's */(#9),#6);`],
+    ]);
+    const merged = new MergedExporter([m0, m1] as MergeModelInput[])
+      .export({ ...OPTIONS, dropEmptyContainers: true });
+    const mergedOut = decode(merged.content);
+    expect(merged.stats.droppedContainerCount).toBe(0);
+    expect(mergedOut).toContain("'Level 0'");
+    expect(mergedOut).toContain('=IFCRELCONTAINEDINSPATIALSTRUCTURE(');
+    expect(danglingRefs(mergedOut)).toEqual([]);
   });
 });

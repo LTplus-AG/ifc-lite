@@ -21,10 +21,6 @@ import type { Point2D, DrawingLine, Bounds2D, VisibilityState, SectionPlaneConfi
 import { point2DLerp, point2DDistance, EPSILON } from './math.js';
 import { buildDepthRaster, createDepthRaster, ownerKey, rasterizeOccluders, type DepthRaster } from './hidden-line-raster.js';
 
-// ═══════════════════════════════════════════════════════════════════════════
-// TYPES
-// ═══════════════════════════════════════════════════════════════════════════
-
 export interface VisibilitySegment {
   start: Point2D;
   end: Point2D;
@@ -107,10 +103,6 @@ function lineDepthAt(line: DrawingLine): (t: number) => number {
   return (t: number) => depthStart + (depthEnd - depthStart) * t;
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// HIDDEN LINE CLASSIFIER
-// ═══════════════════════════════════════════════════════════════════════════
-
 export class HiddenLineClassifier {
   private options: Required<HiddenLineOptions>;
 
@@ -142,20 +134,8 @@ export class HiddenLineClassifier {
    * @param occluderDepth How far into the kept half occluders rasterize
    * @param bounds Optional pre-computed 2D bounds
    */
-  buildDepthBuffer(
-    meshes: MeshData[],
-    plane: SectionPlaneConfig,
-    occluderDepth: number,
-    bounds?: Bounds2D
-  ): void {
-    this.raster = buildDepthRaster(
-      meshes,
-      plane,
-      occluderDepth,
-      this.options,
-      this.options.depthBias,
-      bounds,
-    );
+  buildDepthBuffer(meshes: MeshData[], plane: SectionPlaneConfig, occluderDepth: number, bounds?: Bounds2D): void {
+    this.raster = buildDepthRaster(meshes, plane, occluderDepth, this.options, this.options.depthBias, bounds);
     this.built = true;
   }
 
@@ -175,22 +155,10 @@ export class HiddenLineClassifier {
     if (this.raster) rasterizeOccluders(this.raster, meshes, plane, occluderDepth, this.options.depthBias);
   }
 
-  /**
-   * Classify lines as visible or hidden based on depth buffer
-   */
+  /** Classify lines as visible or hidden based on depth buffer. */
   classifyLines(lines: DrawingLine[]): VisibilityResult[] {
-    if (!this.built) {
-      throw new Error('Depth buffer not built. Call buildDepthBuffer first.');
-    }
-
-    const results: VisibilityResult[] = [];
-
-    for (const line of lines) {
-      const result = this.classifySingleLine(line);
-      results.push(result);
-    }
-
-    return results;
+    if (!this.built) throw new Error('Depth buffer not built. Call buildDepthBuffer first.');
+    return lines.map((line) => this.classifySingleLine(line));
   }
 
   /**
@@ -239,10 +207,6 @@ export class HiddenLineClassifier {
 
     return output;
   }
-
-  // ═══════════════════════════════════════════════════════════════════════════
-  // PRIVATE METHODS
-  // ═══════════════════════════════════════════════════════════════════════════
 
   private classifySingleLine(line: DrawingLine): VisibilityResult {
     const { samplesPerLine, depthBias } = this.options;
@@ -323,14 +287,9 @@ export class HiddenLineClassifier {
     // this is equivalent to deriving it from the segments: all samples
     // visible = one visible segment, none visible = one hidden segment,
     // anything else opened at least one transition.
-    let overallVisibility: VisibilityState;
-    if (visibleCount === numSamples + 1) {
-      overallVisibility = 'visible';
-    } else if (visibleCount === 0) {
-      overallVisibility = 'hidden';
-    } else {
-      overallVisibility = 'partial';
-    }
+    const overallVisibility: VisibilityState = visibleCount === numSamples + 1
+      ? 'visible'
+      : visibleCount === 0 ? 'hidden' : 'partial';
 
     return { line, segments, overallVisibility };
   }

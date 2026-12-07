@@ -129,7 +129,8 @@ pub struct HeaderBounds {
     /// the walk found none of them.
     pub header_end: Option<usize>,
     /// Where the entity scan starts: just past the marker, else the first
-    /// record after an `ENDSEC;`, else 0.
+    /// record after the header closes, else the statement that ended the walk
+    /// after it closed (`END-ISO-10303-21`), else 0.
     pub(crate) body_start: usize,
 }
 
@@ -204,10 +205,19 @@ pub fn header_bounds(text: &[u8]) -> HeaderBounds {
         if keyword.eq_ignore_ascii_case(b"ENDSEC") {
             header_end = header_end.or(Some(start));
             (closed, in_reference) = (true, false);
-        } else if keyword.eq_ignore_ascii_case(b"REFERENCE") {
+        } else if keyword.eq_ignore_ascii_case(b"REFERENCE") || keyword.eq_ignore_ascii_case(b"ANCHOR") {
+            // Their entries name records (`<a>=#7;`, `#99=<uri>;`).
             in_reference = true;
         } else if keyword.eq_ignore_ascii_case(b"HEADER") || keyword.eq_ignore_ascii_case(b"ISO-10303-21") {
             opened = true;
+        }
+        // After the header closes, a missing `;` can join the first record to
+        // this statement (`ENDSEC` and `DATA` both without one): the scan
+        // starts at that record.
+        if closed && !in_reference {
+            if let Some(record) = first_record(&text[keyword_end..end]) {
+                return HeaderBounds { header_end, body_start: keyword_end + record };
+            }
         }
         last = start..end + 1;
         at = end + 1;
@@ -224,15 +234,7 @@ fn without_marker(text: &[u8], header_end: Option<usize>, last: std::ops::Range<
             let at = last.start + hit.start;
             Some(HeaderBounds::marker(header_end, at, marker_end(statement, last.start + hit.then)?))
         })
-        .unwrap_or_else(|| {
-            // A missing `;` can also join the first record to `last`
-            // (`ENDSEC` and `DATA` both without one): the scan starts there.
-            let body_start = match first_record(&statement[last.start..]) {
-                Some(at) if body_start > 0 => body_start.min(last.start + at),
-                _ => body_start,
-            };
-            HeaderBounds { header_end, body_start }
-        })
+        .unwrap_or(HeaderBounds { header_end, body_start })
 }
 
 /// Offset of the first `#` outside literals and comments.

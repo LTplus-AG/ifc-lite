@@ -131,7 +131,7 @@ fn a_record_named_data_is_not_the_marker() {
 #[test]
 fn ed3_sections_before_the_marker_are_skipped() {
     let file = format!(
-        "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nANCHOR;\n<a>=#1;\nENDSEC;\nREFERENCE;\n#99=<http://x.ifc#w>;\nENDSEC;\nDATA;\n{BODY}"
+        "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nANCHOR;\n<a>=#7;\nENDSEC;\nREFERENCE;\n#99=<http://x.ifc#w>;\nENDSEC;\nDATA;\n{BODY}"
     );
     assert_eq!(ids(&file), vec![1]);
 }
@@ -173,6 +173,8 @@ fn a_marker_missing_its_semicolon_keeps_the_next_record() {
     for tail in ["ENDSEC;\nDATA\n", "ENDSEC\n", "ENDSEC;\nDATA /* c */ ", "ENDSEC\nDATA\n", "ENDSEC;\nFOO\n"] {
         let file = format!("ISO-10303-21;\nHEADER;\n{decoy}FILE_SCHEMA(('IFC4'));\n{tail}{body}");
         assert_eq!(ids(&file), vec![1, 2], "tail {tail:?}");
+        let trailer = format!("ISO-10303-21;\nHEADER;\n{decoy}{tail}#1=IFCWALL('a',$);\nENDSEC;\nEND-ISO-10303-21;\n");
+        assert_eq!(ids(&trailer), vec![1], "tail {tail:?}, one record");
     }
 }
 

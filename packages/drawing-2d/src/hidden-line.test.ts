@@ -559,14 +559,14 @@ describe('HiddenLineClassifier raster pixel size on a long drawing (issue #12711
     depth: 7,
   });
 
-  it('keeps an edge 4 cm clear of a near wall visible', () => {
-    const classifier = new HiddenLineClassifier();
+  it('keeps an edge 4 cm clear of a near wall visible when opting into maxPixelSize', () => {
+    const classifier = new HiddenLineClassifier({ maxPixelSize: 0.03 });
     classifier.buildDepthBuffer([wall], { axis: 'z', position: 0, flipped: false }, 10, bounds);
     expect(classifier.classifyLines([edge(50.04)])[0].overallVisibility).toBe('visible');
   });
 
-  it('still hides an edge 4 cm inside the wall', () => {
-    const classifier = new HiddenLineClassifier();
+  it('still hides an edge 4 cm inside the wall when opting into maxPixelSize', () => {
+    const classifier = new HiddenLineClassifier({ maxPixelSize: 0.03 });
     classifier.buildDepthBuffer([wall], { axis: 'z', position: 0, flipped: false }, 10, bounds);
     expect(classifier.classifyLines([edge(49.96)])[0].overallVisibility).toBe('hidden');
   });
@@ -583,20 +583,28 @@ describe('depth raster size (issue #12711)', () => {
     return { width, height };
   };
 
+  it('retains the 1024 px default on long drawings when maxPixelSize is not set', () => {
+    expect(rasterSize(75, 15.6, {})).toEqual({ width: 1024, height: 212 });
+    expect(rasterSize(100, 3, {})).toEqual({ width: 1024, height: 30 });
+  });
+
   it('keeps 1024 px on a drawing whose pixels are already under the size', () => {
     expect(rasterSize(18, 7.3)).toEqual({ width: 1024, height: 415 });
     expect(rasterSize(7.3, 18)).toEqual({ width: 415, height: 1024 });
   });
 
-  it('adds pixels so none is larger than maxPixelSize', () => {
-    expect(rasterSize(75, 15.6)).toEqual({ width: 2500, height: 520 });
+  it('adds pixels when maxPixelSize is explicitly set so none is larger than maxPixelSize', () => {
+    expect(rasterSize(75, 15.6, { maxPixelSize: 0.03 })).toEqual({ width: 2500, height: 520 });
   });
 
-  it('caps the total at maxPixels, never below resolution', () => {
+  it('caps added pixels at maxPixels, while a caller-supplied resolution overrides the cap', () => {
     const { width, height } = rasterSize(300, 100);
     expect(width * height).toBeLessThanOrEqual(sizing.maxPixels);
     expect(width).toBe(Math.floor(Math.sqrt(sizing.maxPixels * 3)));
     expect(rasterSize(300, 300, { ...sizing, maxPixels: 1000 })).toEqual({ width: 1024, height: 1024 });
+    expect(rasterSize(300, 100, { resolution: 2048, maxPixelSize: 0.03, maxPixels: 100_000 }))
+      .toEqual({ width: 2048, height: 682 });
+    expect(rasterSize(300, 300, { resolution: 2048, maxPixels: 1000 })).toEqual({ width: 2048, height: 2048 });
   });
 
   it('caps the total when the short axis rounds to one pixel', () => {

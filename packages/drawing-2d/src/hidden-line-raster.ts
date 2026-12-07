@@ -80,13 +80,14 @@ export function buildDepthRaster(
 /**
  * How many pixels a depth raster gets.
  *
- * `resolution` is the minimum number of pixels on the longest axis. When that
- * leaves a pixel larger than `maxPixelSize` (model units), the longest axis
- * gets `ceil(longest / maxPixelSize)` pixels instead, so a pixel on a long
- * building is not 1/1024 of its whole length (issue #12711). `maxPixels`
- * bounds the total, and so memory and rasterization time, on a very long
- * drawing, where pixels may then exceed `maxPixelSize`; it never takes the
- * longest axis below `resolution`.
+ * `resolution` is the minimum number of pixels on the longest axis. When a
+ * positive `maxPixelSize` (model units) is supplied and `resolution` leaves a
+ * pixel larger than `maxPixelSize`, the longest axis gets
+ * `ceil(longest / maxPixelSize)` pixels instead, so a pixel on a long building
+ * is not 1/1024 of its whole length (issue #12711). `maxPixels` bounds the
+ * total pixels added by `maxPixelSize` (including slivers where the short axis
+ * rounds to 1 pixel), while a caller-supplied `resolution` remains the
+ * longest-axis floor and therefore overrides `maxPixels`.
  */
 export interface DepthRasterSizing {
   resolution: number;

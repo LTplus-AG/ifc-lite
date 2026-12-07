@@ -47,15 +47,24 @@ export interface VisibilityResult {
 }
 
 export interface HiddenLineOptions {
-  /** Minimum depth-buffer pixels on the longest axis */
+  /**
+   * Minimum depth-buffer pixels on the longest axis. Also acts as the
+   * longest-axis floor, so a caller-supplied `resolution` overrides
+   * `maxPixels` when `resolution` itself exceeds the added-pixel cap.
+   */
   resolution: number;
   /**
-   * Largest depth-buffer pixel, in model units (metres for ifc-lite meshes).
-   * A drawing longer than `resolution * maxPixelSize` gets more pixels than
-   * `resolution`, up to `maxPixels`. 0 disables it.
+   * Optional opt-in bound on depth-buffer pixel size, in model units (metres
+   * for ifc-lite meshes). Defaults to `0` (disabled) so the default 1024 px
+   * performance bar is retained. When positive, a drawing longer than
+   * `resolution * maxPixelSize` gets more pixels than `resolution`, up to
+   * `maxPixels` (e.g. `0.03` for 30 mm).
    */
   maxPixelSize?: number;
-  /** Cap on depth-buffer pixels (width x height) that `maxPixelSize` may add. 0 disables it. */
+  /**
+   * Cap on depth-buffer pixels (width x height) that `maxPixelSize` may add.
+   * `0` disables the cap. Never reduces the longest axis below `resolution`.
+   */
   maxPixels?: number;
   /** Number of samples along each line for visibility testing */
   samplesPerLine: number;
@@ -65,10 +74,10 @@ export interface HiddenLineOptions {
 
 const DEFAULT_OPTIONS: Required<HiddenLineOptions> = {
   resolution: 1024,
-  // 30 mm (0.3 mm on paper at 1:100) and twice the pixels of a square
-  // 1024 x 1024 buffer: measured on the duplex, FZK-Haus and BIMcollab ARC
-  // elevations in issue #12711. A drawing up to 30.72 m long keeps 1024 px.
-  maxPixelSize: 0.03,
+  // Opt-in (0 = disabled by default): retains the fixed 1024 px default
+  // performance bar. Callers needing finer boundary fidelity on long drawings
+  // pass `maxPixelSize` explicitly (e.g. 0.03 m / 30 mm, measured in #12711).
+  maxPixelSize: 0,
   maxPixels: 2 * 1024 * 1024,
   samplesPerLine: 10,
   depthBias: 0.001,

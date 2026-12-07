@@ -46,6 +46,48 @@ describe('prepareActions', () => {
     ]);
     expect(prepared[0]).toMatchObject({ expectedBaseSha: MAIN, ref: 'queue/main/b-0001' });
     expect(prepared[1]).toMatchObject({ entries: [{ pr: 42, headSha: p.headSha, title: 'feat: x', body: 'b' }] });
+    expect('anchorBaseSha' in prepared[1]).toBe(false);
+  });
+
+  it('sets anchorBaseSha to real main only when stacking onto a chain whose bottom batch sits on an older base', () => {
+    const p1 = pr(1);
+    const p2 = pr(2);
+    const p3 = pr(3);
+    const tip1 = sha('tip-b-0001');
+    const tip2 = sha('tip-b-0002');
+    const buildOnTip2: Action = { kind: 'buildBatch', batchId: 'b-0003', ref: 'queue/main/b-0003', base: tip2, prs: [3] };
+
+    // Bottom batch sits on an older base (survived via baseEquivalent): stacked build must anchor on MAIN.
+    const divergedMem = memory((x) => {
+      x.baseSha = MAIN;
+      x.batches.push(batch('b-0002', p2, { baseSha: tip1, refSha: tip2 }));
+      x.batches.push(batch('b-0003', p3, { baseSha: tip2, refSha: null, status: 'building' }));
+    });
+    const [anchored] = prepareActions([buildOnTip2], world({ prs: [p2, p3], memory: divergedMem }), new Map(), divergedMem);
+    expect(anchored).toMatchObject({ anchorBaseSha: MAIN });
+
+    // Bottom batch still sits directly on MAIN: stacked build shares history with MAIN, no anchor needed.
+    const rootedMem = memory((x) => {
+      x.baseSha = MAIN;
+      x.batches.push(batch('b-0001', p1, { baseSha: MAIN, refSha: tip1 }));
+      x.batches.push(batch('b-0002', p2, { baseSha: tip1, refSha: tip2 }));
+      x.batches.push(batch('b-0003', p3, { baseSha: tip2, refSha: null, status: 'building' }));
+    });
+    const [unanchored] = prepareActions([buildOnTip2], world({ prs: [p1, p2, p3], memory: rootedMem }), new Map(), rootedMem);
+    expect('anchorBaseSha' in unanchored).toBe(false);
+
+    // Building directly on MAIN itself never sets anchorBaseSha.
+    const onMainMem = memory((x) => {
+      x.baseSha = MAIN;
+      x.batches.push(batch('b-0001', p1, { baseSha: MAIN, refSha: null, status: 'building' }));
+    });
+    const [direct] = prepareActions(
+      [{ kind: 'buildBatch', batchId: 'b-0001', ref: 'queue/main/b-0001', base: MAIN, prs: [1] }],
+      world({ prs: [p1], memory: onMainMem }),
+      new Map(),
+      onMainMem,
+    );
+    expect('anchorBaseSha' in direct).toBe(false);
   });
 });
 
@@ -284,6 +326,18 @@ describe('buildBatch', () => {
     expect(out.status).toBe('done');
     const deletes = h.gh.calls('DELETE', /\/git\/refs\/heads\//).map((r) => r.path.replace(`${API}/git/refs/heads/`, ''));
     expect(deletes.slice(0, 2)).toEqual(['queue-build/main/b-0003', 'queue/main/b-0003']);
+  });
+
+  it('forwards anchorBaseSha into buildBatch so stacked builds anchor on main', async () => {
+    const h = harness();
+    const base = scriptBuild(h.gh);
+    const prepared = { ...buildPrepared(base), anchorBaseSha: MAIN } as Extract<PreparedAction, { anchorBaseSha?: string }>;
+    const out = await executeAction(prepared, ctx(h));
+    expect(out.status).toBe('done');
+    const commits = h.gh.calls('POST', `${API}/git/commits`).map((r) => r.body as { tree: string; parents: string[] });
+    expect(commits).toHaveLength(2);
+    expect(commits[0]).toMatchObject({ tree: sha('basetree'), parents: [MAIN] });
+    expect(commits[1]).toMatchObject({ tree: sha('t1'), parents: [sha('squash')] });
   });
 });
 

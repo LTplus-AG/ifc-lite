@@ -20,6 +20,8 @@ export type PreparedAction =
       key: string | null;
       action: Extract<Action, { kind: 'buildBatch' }>;
       entries: Array<{ pr: number; headSha: string; title: string; body: string | null }>;
+      /** Real `main` sha to anchor the staging ref on when stacking past a `baseEquivalent` merge. */
+      anchorBaseSha?: string;
     }
   | { key: string | null; action: Extract<Action, { kind: 'mergeEntry' }>; expectedBaseSha: string; ref: string }
   | { key: string | null; action: Extract<Action, { kind: 'eject' }>; batchId: string | null; headSha: string | null }

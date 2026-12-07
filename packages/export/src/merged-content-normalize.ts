@@ -17,6 +17,7 @@ import { asSourceBytes, type IfcDataStore } from '@ifc-lite/parser';
 import { getCompleteEntityIndex } from './entity-iteration.js';
 import { unitScalesEqual } from './merged-context.js';
 import { mergedEnums } from './merged-header.js';
+import { profileMeasureFactors, readProfileProjectUnits } from './merged-profile-units.js';
 import { Ifc2x3SlotFill } from './schema-converter-ifc2x3-slots.js';
 import { decodeTypedPropertyRecord } from './schema-converter-typed-properties.js';
 import { convertStepLine, needsConversion, type IfcSchemaVersion } from './schema-converter.js';
@@ -28,12 +29,20 @@ export interface ContentUnitFactors {
   readonly length: number;
   readonly area: number;
   readonly volume: number;
+  readonly profileFactors?: ReadonlyMap<string, number>;
 }
 
 export const IDENTITY_UNIT_FACTORS: ContentUnitFactors = { length: 1, area: 1, volume: 1 };
 
 export function factorsAreIdentity(factors: ContentUnitFactors | undefined): boolean {
-  return factors === undefined || (factors.length === 1 && factors.area === 1 && factors.volume === 1);
+  if (factors === undefined) return true;
+  if (factors.length !== 1 || factors.area !== 1 || factors.volume !== 1) return false;
+  if (factors.profileFactors) {
+    for (const f of factors.profileFactors.values()) {
+      if (f !== 1) return false;
+    }
+  }
+  return true;
 }
 
 function unitRatio(modelScale: number, primaryScale: number): number {
@@ -59,6 +68,7 @@ export function buildModelOrigins<M extends { id: string; dataStore: IfcDataStor
   rescaleUnits = false,
 ): Map<string, ModelOrigin> {
   const origins = new Map<string, ModelOrigin>();
+  const primaryProfileUnits = rescaleUnits && models[0] ? readProfileProjectUnits(models[0].dataStore) : undefined;
   models.forEach((model, index) => {
     if (!model.dataStore.source) return;
     const length = resolveLength(model);
@@ -66,6 +76,7 @@ export function buildModelOrigins<M extends { id: string; dataStore: IfcDataStor
       length: unitRatio(length, primary.length),
       area: unitRatio(resolveDerived(model.dataStore, 'AREAUNIT', length, 2), primary.area),
       volume: unitRatio(resolveDerived(model.dataStore, 'VOLUMEUNIT', length, 3), primary.volume),
+      profileFactors: profileMeasureFactors(readProfileProjectUnits(model.dataStore), primaryProfileUnits, length, primary.length),
     };
     origins.set(model.id, {
       schema: (model.dataStore.schemaVersion as IfcSchemaVersion) || 'IFC4',
@@ -102,7 +113,7 @@ export function normalizeRecordForContentKey(origin: ModelOrigin, span: RecordSp
   if (scaling && factors !== undefined) {
     try {
       const legacySchema = sourceSchema === 'IFC2X3' ? 'IFC2X3' : undefined;
-      text = rescaleEntityLengths(text, span.type.toUpperCase(), factors.length, factors.area, factors.volume, undefined, legacySchema);
+      text = rescaleEntityLengths(text, span.type.toUpperCase(), factors.length, factors.area, factors.volume, factors.profileFactors, legacySchema);
     } catch {
       // swallow-ok: unscalable record cannot be verified for content unification and stays separate
       return null;

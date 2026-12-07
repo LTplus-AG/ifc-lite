@@ -1402,7 +1402,7 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
       `#102=IFCSIUNIT(*,.VOLUMEUNIT.,${volPrefix},.CUBIC_METRE.);`,
       '#103=IFCUNITASSIGNMENT((#100,#101,#102));',
       `#1=IFCPROJECT('${guid('proj')}',$,'P',$,$,$,$,$,#103);`,
-      ...building(tag).slice(1),
+      ...building(tag).slice(3),
       `#20=IFCQUANTITYAREA('NetArea',$,$,${areaVal},$);`,
       `#21=IFCQUANTITYVOLUME('NetVolume',$,$,${volVal},$);`,
       `#30=IFCELEMENTQUANTITY('${qsetGuid}',$,'Qto_WallBaseQuantities',$,$,(#20,#21));`,
@@ -1428,5 +1428,35 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     const resVol = await merge([a, editedVol], { unitReconciliation: 'normalize' });
     expect(linesOf(resVol.content, 'IFCELEMENTQUANTITY')).toHaveLength(2);
     expect(keptApart(resVol.warnings).some(w => w.includes(qsetGuid))).toBe(true);
+  });
+
+  it('applies project profile-measure factors (mass/length) in content keys under normalize (#12720)', async () => {
+    const psetGuid = guid('psetmpl');
+    const withMassPerLength = (tag: string, lenPrefix: string, massPrefix: string, val: string) => [
+      `#100=IFCSIUNIT(*,.LENGTHUNIT.,${lenPrefix},.METRE.);`,
+      `#101=IFCSIUNIT(*,.MASSUNIT.,${massPrefix},.GRAM.);`,
+      '#102=IFCUNITASSIGNMENT((#100,#101));',
+      `#1=IFCPROJECT('${guid('proj')}',$,'P',$,$,$,$,$,#102);`,
+      ...building(tag, lenPrefix, {
+        door: `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,${lenPrefix === '.MILLI.' ? '2100.,900.' : '2.1,0.9'},.DOOR.,$,$);`,
+      }).slice(3),
+      `#20=IFCPROPERTYSINGLEVALUE('LinearMass',$,IFCMASSPERLENGTHMEASURE(${val}),$);`,
+      `#30=IFCPROPERTYSET('${psetGuid}',$,'Pset_Beam',$,(#20));`,
+      `#31=IFCRELDEFINESBYPROPERTIES('${guid(`rdp${tag}`)}',$,$,$,(#6),#30);`,
+    ];
+
+    // Primary: metres + kilograms (1 kg/m).
+    const primary = await model('m_kg', withMassPerLength('a', '$', '.KILO.', '1.'));
+    // Secondary: millimetres + grams. 0.001 g/mm == 0.001 kg/m != 1 kg/m -> MUST split!
+    const diffPhysical = await model('mm_g_diff', withMassPerLength('b', '.MILLI.', '$', '0.001'));
+    const resDiff = await merge([primary, diffPhysical], { unitReconciliation: 'normalize' });
+    expect(linesOf(resDiff.content, 'IFCPROPERTYSET')).toHaveLength(2);
+    expect(keptApart(resDiff.warnings).some(w => w.includes(psetGuid))).toBe(true);
+
+    // Secondary: millimetres + grams. 1 g/mm == 1 kg/m -> MUST unify!
+    const samePhysical = await model('mm_g_same', withMassPerLength('c', '.MILLI.', '$', '1.'));
+    const resSame = await merge([primary, samePhysical], { unitReconciliation: 'normalize' });
+    expect(linesOf(resSame.content, 'IFCPROPERTYSET')).toHaveLength(1);
+    expect(keptApart(resSame.warnings)).toEqual([]);
   });
 });

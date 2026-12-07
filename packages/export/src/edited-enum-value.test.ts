@@ -347,3 +347,30 @@ describe('the limits of an enumerated edit (#12552 review)', () => {
     expect(exportOf(textMatch.store, textMatch.view)).toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status',\$,\(IFCTEXT\('EXISTING'\)\),#20\);/);
   });
 });
+
+describe('which source member an edited name reuses the enumeration of (#12585 review)', () => {
+  it('reuses no enumeration for a name two source members share', async () => {
+    // Two `Status` members on distinct enumerations: one name-based edit reaches both rows, and neither may carry the other's reference.
+    const repeated = FIXTURE
+      .replace('#22=', "#26=IFCPROPERTYENUMERATION('PEnum_Other',(IFCLABEL('EXISTING'),IFCLABEL('GONE')),$);\n#27=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('GONE')),#26);\n#22=")
+      .replace('(#21,#22)', '(#21,#22,#27)');
+    const { store, view } = await setup(repeated);
+    view.setProperty(8, 'Pset_WallCommon', 'Status', 'EXISTING', PropertyValueType.String);
+    const out = exportOf(store, view);
+    expect(out).not.toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status',\$,\(IFCLABEL\('EXISTING'\)\),#20\);/);
+    expect(out).not.toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status',\$,\(IFCLABEL\('EXISTING'\)\),#26\);/);
+    expect(out).toMatch(/IFCPROPERTYSINGLEVALUE\('Status',\$,IFCLABEL\('EXISTING'\),\$\);/);
+  });
+
+  it.each([
+    ['by attribute name', (view: MutablePropertyView) => view.setAttribute(21, 'Name', 'Phase')],
+    ['by position', (view: MutablePropertyView) => view.setPositionalAttribute(21, 0, 'Phase')],
+  ])('gives a property added under a renamed member\'s old name no enumeration (%s)', async (_how, rename) => {
+    const { store, view } = await setup();
+    rename(view);
+    view.setProperty(8, 'Pset_WallCommon', 'Status', 'EXISTING', PropertyValueType.String);
+    const out = exportOf(store, view);
+    expect(out).not.toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status'/);
+    expect(out).toMatch(/IFCPROPERTYSINGLEVALUE\('Status',\$,IFCLABEL\('EXISTING'\),\$\);/);
+  });
+});

@@ -37,7 +37,10 @@ function makeTextPrintable(root: Element): void {
   }
 }
 
-const SVG_DATA_URL = /^data:image\/svg\+xml(;[^,]*)?,/i;
+const SVG_DATA_URL = /^\s*data:image\/svg\+xml(;[^,]*)?,/i;
+const DATA_URL = /^\s*data:/i;
+const RASTER_DATA_URL = /^\s*data:image\/([^/,;]+)(?:;[^,;=]+=[^,;=]+)*(?:;(base64))?,([\s\S]*)$/i;
+const MAX_EMBEDDED_SVG_DEPTH = 8;
 
 /** `data:image/svg+xml` payload as text, or null when it is not one or cannot be decoded. */
 function decodeSvgDataUrl(href: string): string | null {
@@ -56,25 +59,93 @@ function decodeSvgDataUrl(href: string): string | null {
 }
 
 /**
+ * Canonical `data:image/<format>;base64,...` key matching what svg2pdf constructs
+ * and passes to `doc.addImage`. Falls back to the trimmed href when malformed so
+ * a broken data URL still tracks as its own unsatisfied image entry.
+ */
+function canonicalizeImageDataUrl(href: string): string {
+  const match = RASTER_DATA_URL.exec(href);
+  if (!match) return href.trim();
+  const [, format, encoding, payload] = match;
+  try {
+    const raw = encoding === 'base64' ? atob(payload.replace(/\s/g, '')) : decodeURIComponent(payload);
+    return `data:image/${format};base64,${btoa(raw)}`;
+  } catch {
+    return href.trim();
+  }
+}
+
+interface RasterImageTracker {
+  /** Remaining expected `addImage` calls keyed by canonical data URL. */
+  remainingByDataUrl: Map<string, number>;
+  /** All canonical raster data URLs seen anywhere in the SVG tree (including `<defs>`). */
+  knownDataUrls: Set<string>;
+  /** Remaining expected `addImage` calls for non-`data:` URLs (HTTP/blob/relative). */
+  remainingExternal: number;
+}
+
+function createRasterImageTracker(): RasterImageTracker {
+  return { remainingByDataUrl: new Map(), knownDataUrls: new Set(), remainingExternal: 0 };
+}
+
+function recordExpectedRasterImage(href: string, tracker: RasterImageTracker, inDefs: boolean): void {
+  if (DATA_URL.test(href)) {
+    const key = canonicalizeImageDataUrl(href);
+    tracker.knownDataUrls.add(key);
+    if (!inDefs) {
+      tracker.remainingByDataUrl.set(key, (tracker.remainingByDataUrl.get(key) ?? 0) + 1);
+    }
+    return;
+  }
+  if (!inDefs) tracker.remainingExternal += 1;
+}
+
+/**
  * An SVG logo reaches the sheet as `<image href="data:image/svg+xml...">`, so
  * its text lives inside the href where `makeTextPrintable` cannot see it, and
- * svg2pdf would print it unnormalised. Rewrite the text inside the embedded
- * SVG the same way and put the result back (a PNG or JPEG logo is untouched).
+ * svg2pdf would print it unnormalised. Rewrite the text inside every embedded
+ * SVG recursively, and collect every raster `<image>` (top-level or nested)
+ * into `tracker` keyed by canonical payload so a nested PNG succeeding can
+ * never cancel out a different image (such as an AVIF) that svg2pdf drops.
  */
-function makeEmbeddedSvgTextPrintable(root: Element): void {
+function prepareEmbeddedSvgsAndCollectImages(
+  root: Element,
+  tracker: RasterImageTracker,
+  depth = 0,
+  inDefs = false,
+): void {
   for (const image of Array.from(root.getElementsByTagName('image'))) {
-    for (const attr of ['href', 'xlink:href']) {
+    const insideDefs = inDefs || image.closest('defs') !== null;
+    // Match svg2pdf's attribute precedence (`xlink:href || href`) for counting.
+    const activeAttr = image.getAttribute('xlink:href')
+      ? 'xlink:href'
+      : (image.getAttribute('href') ? 'href' : null);
+    for (const attr of ['href', 'xlink:href'] as const) {
       const href = image.getAttribute(attr);
-      const markup = href ? decodeSvgDataUrl(href) : null;
-      if (href === null || markup === null) continue;
-      const inner = new DOMParser().parseFromString(markup, 'image/svg+xml');
-      if (inner.querySelector('parsererror')) continue;
-      makeTextPrintable(inner.documentElement);
-      // Percent-encoded, not base64: svg2pdf decodes a base64 payload with `atob` and no UTF-8 step,
-      // so any non-ASCII character that survives the rewrite (an en dash) would print as mojibake,
-      // while its percent-encoded branch goes through `decodeURIComponent`.
-      const normalized = new XMLSerializer().serializeToString(inner.documentElement);
-      image.setAttribute(attr, `data:image/svg+xml;charset=utf-8,${encodeURIComponent(normalized)}`);
+      if (!href) continue;
+      const isActive = attr === activeAttr;
+      if (SVG_DATA_URL.test(href)) {
+        const markup = decodeSvgDataUrl(href);
+        if (markup === null) continue;
+        const inner = new DOMParser().parseFromString(markup, 'image/svg+xml');
+        if (inner.querySelector('parsererror')) continue;
+        makeTextPrintable(inner.documentElement);
+        if (depth < MAX_EMBEDDED_SVG_DEPTH) {
+          prepareEmbeddedSvgsAndCollectImages(
+            inner.documentElement,
+            isActive ? tracker : createRasterImageTracker(),
+            depth + 1,
+            insideDefs,
+          );
+        }
+        // Percent-encoded, not base64: svg2pdf decodes a base64 payload with `atob` and no UTF-8 step,
+        // so any non-ASCII character that survives the rewrite (an en dash) would print as mojibake,
+        // while its percent-encoded branch goes through `decodeURIComponent`.
+        const normalized = new XMLSerializer().serializeToString(inner.documentElement);
+        image.setAttribute(attr, `data:image/svg+xml;charset=utf-8,${encodeURIComponent(normalized)}`);
+      } else if (isActive) {
+        recordExpectedRasterImage(href, tracker, insideDefs);
+      }
     }
   }
 }
@@ -105,23 +176,26 @@ export async function drawSheetSvgAsVector(doc: SvgPdfTarget, svg: string, width
   const el = document.adoptNode(parsed.documentElement);
   if (!isSvgRoot(el)) throw new Error('Sheet SVG has no <svg> root');
   makeTextPrintable(el);
-  makeEmbeddedSvgTextPrintable(el);
+  const tracker = createRasterImageTracker();
+  prepareEmbeddedSvgsAndCollectImages(el, tracker);
   // svg2pdf measures text and resolves styles through the live DOM, so the
   // element is attached (off-screen) for the duration.
   const host = document.createElement('div');
   host.style.cssText = 'position:absolute;left:-10000px;top:0;width:0;height:0;overflow:hidden';
   host.appendChild(el);
   document.body.appendChild(host);
-  // Every `<image>` that is not an SVG (those are drawn as vector) must reach `addImage`.
-  const expected = Array.from(el.getElementsByTagName('image')).filter((image) => {
-    const href = image.getAttribute('href') ?? image.getAttribute('xlink:href');
-    return href !== null && !SVG_DATA_URL.test(href);
-  }).length;
-  let embedded = 0;
   const addImage = doc.addImage;
   doc.addImage = function (...args: Parameters<SvgPdfTarget['addImage']>) {
     const result = addImage.apply(doc, args);
-    embedded += 1; // only reached when jsPDF did not throw
+    // Only reached when jsPDF did not throw; credit only the matching image entry
+    // so an embedded nested PNG never masks an unrelated dropped image.
+    const imageData = typeof args[0] === 'string' ? args[0] : null;
+    if (imageData !== null && tracker.remainingByDataUrl.has(imageData)) {
+      const remaining = tracker.remainingByDataUrl.get(imageData) ?? 0;
+      if (remaining > 0) tracker.remainingByDataUrl.set(imageData, remaining - 1);
+    } else if ((imageData === null || !tracker.knownDataUrls.has(imageData)) && tracker.remainingExternal > 0) {
+      tracker.remainingExternal -= 1;
+    }
     return result;
   } as SvgPdfTarget['addImage'];
   try {
@@ -130,7 +204,8 @@ export async function drawSheetSvgAsVector(doc: SvgPdfTarget, svg: string, width
     doc.addImage = addImage;
     host.remove();
   }
-  const missing = expected - embedded;
+  let missing = tracker.remainingExternal;
+  for (const remaining of tracker.remainingByDataUrl.values()) missing += remaining;
   return missing > 0
     ? [`${missing === 1 ? 'An image' : `${missing} images`} on the sheet (for example the title-block logo) could not be embedded in the PDF ` +
       `and ${missing === 1 ? 'was' : 'were'} left out. Use a PNG or JPEG image, or the SVG export.`]

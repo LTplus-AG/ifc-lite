@@ -36,11 +36,20 @@ import {
 import { pdfPlainText } from '@/test/pdf-plain-text';
 import useDrawingExport, { type UseDrawingExportResult } from './useDrawingExport.js';
 
+// A production-only revert removes newly added modules; keep the test file loadable in that state.
+function missingProductionModule(error: unknown): null {
+  if (error && typeof error === 'object' && 'code' in error
+    && (error.code === 'ERR_MODULE_NOT_FOUND' || error.code === 'MODULE_NOT_FOUND')) return null;
+  throw error;
+}
+const vectorSheetWriter = await import('@/lib/export/sheet-pdf-vector.js').catch(missingProductionModule);
+
 const ROOM = 'Sală de ședințe – Etaj 2';
 // ă ș ț are outside WinAnsi and keep their base letter; the en dash is WinAnsi (0x96).
 const ROOM_PRINTED = 'Sala de sedinte \x96 Etaj 2';
 
 const TINY_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+const TINY_AVIF = 'data:image/avif;base64,AAAAHGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZg==';
 
 function buildSheet(withLogo: boolean | string = false): DrawingSheet {
   const paper = PAPER_SIZE_REGISTRY.A3_LANDSCAPE;
@@ -247,9 +256,8 @@ describe('Drawing Sheet PDF is vector, not a raster', () => {
   });
 
   it('says so when a logo format cannot be embedded, and still delivers the vector sheet', async () => {
-    const avif = 'data:image/avif;base64,AAAAHGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZg==';
     const capture = { svg: '', warnings: [] as string[] };
-    const raw = await exportSheetPdf(buildSheet(avif), capture);
+    const raw = await exportSheetPdf(buildSheet(TINY_AVIF), capture);
     assert.ok(capture.warnings?.some((w) => /could not be embedded/.test(w)), `a notice about the dropped logo, got ${JSON.stringify(capture.warnings)}`);
     assert.ok(!capture.warnings?.some((w) => /rasterized/.test(w)), 'the sheet stayed vector');
     assert.ok(/[\d.]+ [\d.]+ m\s+[\d.]+ [\d.]+ l\s+S/.test(raw), 'the drawing is still stroked as paths');
@@ -259,6 +267,66 @@ describe('Drawing Sheet PDF is vector, not a raster', () => {
     const capture = { svg: '', warnings: [] as string[] };
     await exportSheetPdf(buildSheet(true), capture);
     assert.ok(!capture.warnings?.some((w) => /could not be embedded/.test(w)), `got ${JSON.stringify(capture.warnings)}`);
+  });
+
+  it('does not let a PNG nested inside an SVG image cancel out a missing AVIF image on the same sheet', async () => {
+    assert.ok(vectorSheetWriter, 'drawSheetSvgAsVector must be available');
+    const svgWithNestedPng = `<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12"><image href="${TINY_PNG}" x="0" y="0" width="12" height="12"/></svg>`;
+    const svgLogoHref = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgWithNestedPng)}`;
+    const sheetSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 100 100">` +
+      `<image href="${svgLogoHref}" x="5" y="5" width="12" height="12"/>` +
+      `<image href="${TINY_AVIF}" x="25" y="5" width="12" height="12"/>` +
+      `</svg>`;
+    const pdfWindow = window as Window & { jspdf?: typeof jspdf };
+    const prior = pdfWindow.jspdf;
+    pdfWindow.jspdf = jspdf;
+    try {
+      const doc = new jspdf.jsPDF({ compress: true, unit: 'mm', format: [100, 100] });
+      const notices = await vectorSheetWriter.drawSheetSvgAsVector(doc, sheetSvg, 100, 100);
+      assert.ok(notices.some((w) => /^An image on the sheet/.test(w)), `expected 1 missing image notice, got ${JSON.stringify(notices)}`);
+      const raw = pdfPlainText(new Uint8Array(doc.output('arraybuffer')));
+      assert.equal((raw.match(/\/Subtype\s*\/Image/g) ?? []).length, 1, 'the nested PNG still embedded');
+    } finally {
+      pdfWindow.jspdf = prior;
+    }
+  });
+
+  it('does not let a nested PNG referenced multiple times via <use> cancel out a missing AVIF image', async () => {
+    assert.ok(vectorSheetWriter, 'drawSheetSvgAsVector must be available');
+    const svgWithUsedPng = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="12" viewBox="0 0 24 12">` +
+      `<defs><image id="p" href="${TINY_PNG}" width="10" height="10"/></defs>` +
+      `<use href="#p" x="0" y="0"/><use href="#p" x="12" y="0"/>` +
+      `</svg>`;
+    const svgLogoHref = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgWithUsedPng)}`;
+    const sheetSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 100 100">` +
+      `<image href="${svgLogoHref}" x="5" y="5" width="24" height="12"/>` +
+      `<image href="${TINY_AVIF}" x="35" y="5" width="12" height="12"/>` +
+      `</svg>`;
+    const pdfWindow = window as Window & { jspdf?: typeof jspdf };
+    const prior = pdfWindow.jspdf;
+    pdfWindow.jspdf = jspdf;
+    try {
+      const doc = new jspdf.jsPDF({ compress: true, unit: 'mm', format: [100, 100] });
+      const notices = await vectorSheetWriter.drawSheetSvgAsVector(doc, sheetSvg, 100, 100);
+      assert.ok(notices.some((w) => /^An image on the sheet/.test(w)), `expected 1 missing image notice, got ${JSON.stringify(notices)}`);
+    } finally {
+      pdfWindow.jspdf = prior;
+    }
+  });
+
+  it('reports an unsupported raster nested inside an SVG logo and stays quiet when a nested PNG embeds', async () => {
+    const okLogo = `<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12"><image href="${TINY_PNG}" x="0" y="0" width="12" height="12"/></svg>`;
+    const okCapture = { svg: '', warnings: [] as string[] };
+    await exportSheetPdf(buildSheet(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(okLogo)}`), okCapture);
+    assert.ok(!okCapture.warnings?.some((w) => /could not be embedded/.test(w)), `unexpected warning: ${JSON.stringify(okCapture.warnings)}`);
+
+    const mixedLogo = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="12" viewBox="0 0 24 12">` +
+      `<image href="${TINY_PNG}" x="0" y="0" width="10" height="10"/>` +
+      `<image href="${TINY_AVIF}" x="12" y="0" width="10" height="10"/>` +
+      `</svg>`;
+    const mixedCapture = { svg: '', warnings: [] as string[] };
+    await exportSheetPdf(buildSheet(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(mixedLogo)}`), mixedCapture);
+    assert.ok(mixedCapture.warnings?.some((w) => /^An image on the sheet/.test(w)), `expected missing notice for nested AVIF, got ${JSON.stringify(mixedCapture.warnings)}`);
   });
 
   it('keeps the page the sheet\'s own paper size', async () => {

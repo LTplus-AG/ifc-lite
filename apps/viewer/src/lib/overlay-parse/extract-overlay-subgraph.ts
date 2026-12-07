@@ -16,7 +16,7 @@
  * same overlay primitives in a few dozen kilobytes instead of gigabytes.
  */
 
-import type { IfcDataStore, IfcSourceBytes, IfcSourceTransfer } from '@ifc-lite/parser';
+import { forEachTypeId, LazyByTypeMap, type IfcDataStore, type IfcSourceBytes, type IfcSourceTransfer } from '@ifc-lite/parser';
 import { getWholeSourceForWorker } from './source-handoff.js';
 
 /** Below this source size, whole-source overlay parsing is already cheap. */
@@ -193,15 +193,9 @@ function isSymbolicStylableKeyword(bytes: Uint8Array): boolean {
 interface ByteRangeIndexLike {
   getByteRange(id: number): { byteOffset: number; byteLength: number } | undefined;
 }
-interface LazyByTypeLike {
-  forEachId(type: string, fn: (id: number) => void): void;
-}
 
 function hasGetByteRange(byId: unknown): byId is ByteRangeIndexLike {
   return typeof byId === 'object' && byId !== null && typeof (byId as Partial<ByteRangeIndexLike>).getByteRange === 'function';
-}
-function hasForEachId(byType: unknown): byType is LazyByTypeLike {
-  return typeof byType === 'object' && byType !== null && typeof (byType as Partial<LazyByTypeLike>).forEachId === 'function';
 }
 
 function lookupByteRange(
@@ -237,12 +231,12 @@ export function extractOverlaySubgraph(
   const deferredById = store.deferredEntityIndex;
   if (!byId || !byType || byId.size === 0 || byType.size === 0) return null;
 
-  const lazyByType = hasForEachId(byType) ? byType : null;
+  const isLazyByType = byType instanceof LazyByTypeMap;
   let upperKeysMap: Map<string, string[]> | null = null;
   const resolveSpan = (id: number) =>
     lookupByteRange(byId, id) ?? (deferredById ? lookupByteRange(deferredById, id) : undefined);
   const forEachOfType = (upperType: string, fn: (id: number) => void): void => {
-    if (lazyByType) { lazyByType.forEachId(upperType, fn); return; }
+    if (isLazyByType) { forEachTypeId(byType, upperType, fn); return; }
     const direct = byType.get(upperType);
     if (direct) { for (let i = 0; i < direct.length; i++) fn(direct[i]); return; }
     if (!upperKeysMap) {

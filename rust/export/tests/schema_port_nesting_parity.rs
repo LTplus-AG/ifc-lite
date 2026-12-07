@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! #12560: the vectors the TypeScript twin (`schema-converter-port-nesting.test.ts`) reads too.
-use ifc_lite_export::{export_step_with_diagnostics, StepOptions};
+use ifc_lite_export::{export_step_with_diagnostics, PropMutation, StepOptions};
 
 /// The message `schema_port_nesting::METADATA_LOST` and the TypeScript `PORT_NESTING_METADATA_LOST` carry.
 const METADATA_LOST: &str = "IfcRelConnectsPortToElement OwnerHistory, Name or Description differing from the element's first connection is not carried by its IfcRelNests";
@@ -160,7 +160,7 @@ fn port_nesting_reports_a_dropped_claim_on_another_proxy_12560() {
         #20=IFCBUILDINGELEMENTPROXY('1YvctVUKr0kugbFTf53O9M',$,'ProxyB',$,$,$,$,$,$);\n\
         #11=IFCDISTRIBUTIONPORT('2YvctVUKr0kugbFTf53O9L',$,'A',$,$,$,$);\n\
         #21=IFCDISTRIBUTIONPORT('3YvctVUKr0kugbFTf53O9L',$,'B',$,$,$,$);\n\
-        #30=IFCRELCONNECTSPORTTOELEMENT('4YvctVUKr0kugbFTf53O9L',$,'First',$,#11,#10);\n\
+        #30=IFCRELCONNECTSPORTTOELEMENT('4YvctVUKr0kugbFTf53O9L',$,'Claimant',$,#11,#10);\n\
         #31=IFCRELCONNECTSPORTTOELEMENT('5YvctVUKr0kugbFTf53O9L',$,'First',$,#21,#20);\n\
         #32=IFCRELCONNECTSPORTTOELEMENT('6YvctVUKr0kugbFTf53O9L',$,'Other',$,#11,#20);\n";
     let (out, warnings) = convert_with_warnings(data, "IFC4");
@@ -177,4 +177,46 @@ fn port_nesting_reports_a_dropped_claim_on_another_proxy_12560() {
     assert_eq!(lost, [&expected]);
     let (_, same) = convert_with_warnings(&data.replace("'Other'", "'First'"), "IFC4");
     assert!(!same.iter().any(|w| w.contains(METADATA_LOST)), "{same:?}");
+}
+
+#[test]
+fn port_nesting_refuses_property_mutations_on_consumed_connections_12560() {
+    let data = "#10=IFCBUILDINGELEMENTPROXY('1YvctVUKr0kugbFTf53O9L',$,'Proxy',$,$,$,$,$,$);\n\
+        #11=IFCDISTRIBUTIONPORT('2YvctVUKr0kugbFTf53O9L',$,'A',$,$,$,$);\n\
+        #12=IFCDISTRIBUTIONPORT('3YvctVUKr0kugbFTf53O9L',$,'B',$,$,$,$);\n\
+        #20=IFCDISTRIBUTIONELEMENT('4YvctVUKr0kugbFTf53O9L',$,'Dist',$,$,$,$,$);\n\
+        #21=IFCDISTRIBUTIONPORT('5YvctVUKr0kugbFTf53O9L',$,'C',$,$,$,$);\n\
+        #30=IFCRELCONNECTSPORTTOELEMENT('6YvctVUKr0kugbFTf53O9L',$,'First',$,#11,#10);\n\
+        #31=IFCRELCONNECTSPORTTOELEMENT('7YvctVUKr0kugbFTf53O9L',$,'First',$,#12,#10);\n\
+        #32=IFCRELCONNECTSPORTTOELEMENT('8YvctVUKr0kugbFTf53O9L',$,'First',$,#11,#20);\n\
+        #35=IFCRELCONNECTSPORTTOELEMENT('9YvctVUKr0kugbFTf53O9L',$,'Keep',$,#21,#20);";
+    let input = format!(
+        "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('t','',(''),(''),'','','');\n\
+         FILE_SCHEMA(('IFC2X3'));\nENDSEC;\nDATA;\n{data}\nENDSEC;\nEND-ISO-10303-21;\n"
+    );
+    let prop = |express_id: u32, name: &str| PropMutation {
+        express_id,
+        pset_name: format!("Pset_{express_id}"),
+        prop_name: name.into(),
+        value: "IFCLABEL('v')".into(),
+    };
+    let options = StepOptions {
+        schema: Some("IFC4".into()),
+        property_mutations: vec![
+            prop(30, "Lead"),
+            prop(31, "Absorbed"),
+            prop(32, "DuplicateClaim"),
+            prop(35, "Kept"),
+        ],
+        ..Default::default()
+    };
+    let (out, stats, _) = export_step_with_diagnostics(input.as_bytes(), &options).unwrap();
+    // #31 (absorbed into #30's IfcRelNests) and #32 (duplicate port claim) are not written.
+    assert_eq!(stats.property_mutations_refused, 2, "{out}");
+    assert!(!out.lines().any(|l| l.starts_with("#31=") || l.starts_with("#32=")), "{out}");
+    let defs = records(&out, "IFCRELDEFINESBYPROPERTIES");
+    assert_eq!(defs.len(), 2, "{out}");
+    assert!(defs.iter().any(|l| l.contains("(#30),")), "{out}");
+    assert!(defs.iter().any(|l| l.contains("(#35),")), "{out}");
+    assert!(!defs.iter().any(|l| l.contains("(#31),") || l.contains("(#32),")), "{out}");
 }

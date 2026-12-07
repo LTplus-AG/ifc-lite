@@ -96,7 +96,7 @@ describe('IfcRelConnectsPortToElement on an IFC2X3 upgrade (#12560)', () => {
       "#11=IFCDISTRIBUTIONPORT('2YvctVUKr0kugbFTf53O9L',$,'A',$,$,$,$);",
       "#21=IFCDISTRIBUTIONPORT('3YvctVUKr0kugbFTf53O9L',$,'B',$,$,$,$);",
       // #30 claims port #11 for ProxyA; #31 sets up ProxyB's nesting; #32 connects #11 to ProxyB with a Name of its own.
-      "#30=IFCRELCONNECTSPORTTOELEMENT('4YvctVUKr0kugbFTf53O9L',$,'First',$,#11,#10);",
+      "#30=IFCRELCONNECTSPORTTOELEMENT('4YvctVUKr0kugbFTf53O9L',$,'Claimant',$,#11,#10);",
       "#31=IFCRELCONNECTSPORTTOELEMENT('5YvctVUKr0kugbFTf53O9L',$,'First',$,#21,#20);",
       "#32=IFCRELCONNECTSPORTTOELEMENT('6YvctVUKr0kugbFTf53O9L',$,'Other',$,#11,#20);",
     ].join('\n');

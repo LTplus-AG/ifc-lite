@@ -137,11 +137,14 @@ function frameOf(m: readonly number[] | undefined): Frame | null {
 
 const AXIS_INDEX = { x: 0, y: 1, z: 2 } as const;
 
-/** Cut `line` into dashes of about `dash` with gaps of `gap`, starting and ending on a dash. */
+/**
+ * Cut `line` into dashes of about `dash` with gaps of `gap`, starting and ending on a dash. A line shorter than
+ * its gaps allow stays one dash: `n` dashes need `(n - 1) * gap <= length`, or the dash length goes negative.
+ */
 function dashed(line: Line2D, dash: number, gap: number): Line2D[] {
   const length = Math.hypot(line.end.x - line.start.x, line.end.y - line.start.y);
   if (!(length > 0)) return [];
-  const n = Math.max(1, Math.round((length + gap) / (dash + gap)));
+  const n = Math.max(1, Math.min(Math.round((length + gap) / (dash + gap)), Math.floor(length / gap) + 1));
   if (n === 1) return [line];
   const on = (length - (n - 1) * gap) / n;
   const at = (s: number): Point2D => ({ x: line.start.x + ((line.end.x - line.start.x) * s) / length, y: line.start.y + ((line.end.y - line.start.y) * s) / length });

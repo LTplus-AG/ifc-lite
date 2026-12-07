@@ -4,7 +4,7 @@
 
 import { describe, it, expect } from 'vitest';
 import type { MeshData } from '@ifc-lite/geometry';
-import { Drawing2DGenerator, createSectionConfig } from './drawing-generator.js';
+import { Drawing2DGenerator, createSectionConfig, generateSection } from './drawing-generator.js';
 import { generateWithPlanSymbols, type PlanOpeningInfo } from './symbols/opening-symbols.js';
 import { exportToSVG } from './svg-exporter.js';
 import { exportToDXF } from './dxf-exporter.js';
@@ -13,12 +13,12 @@ import { makeEntityKey, type Drawing2D, type Point2D } from './types.js';
 
 type V3 = [number, number, number];
 
-/** A 0.9 x 2.1 m door standing out of a wall, x 1 to 1.9; `localToWorld` rows are the placement's (row-major, Y-up). */
-function door(id: number, rows: { x?: V3; z?: V3 } = {}, ifcType = 'IfcDoor'): MeshData {
+/** A 0.9 x 2.1 m door standing out of a wall, x 1 to 1.9 (to `maxX`); `localToWorld` rows are the placement's (row-major, Y-up). */
+function door(id: number, rows: { x?: V3; z?: V3 } = {}, ifcType = 'IfcDoor', maxX = 1.9): MeshData {
   const x = rows.x ?? [1, 0, 0];
   const z = rows.z ?? [0, 0, 1];
   const localToWorld = [x[0], 0, z[0], 1, x[1], 1, z[1], 0, x[2], 0, z[2], 0, 0, 0, 0, 1];
-  return box(id, [1, 0, -0.1], [1.9, 2.1, 0], { ifcType, localToWorld });
+  return box(id, [1, 0, -0.1], [maxX, 2.1, 0], { ifcType, localToWorld });
 }
 const wall = box(1, [-2, 0, -0.3], [4, 2.7, -0.1]);
 
@@ -101,10 +101,26 @@ describe('elevations draw door and window opening lines (#13064)', () => {
     expect(has(left, lo, 1.05)).toBe(true); // the tip
     expect(has(left, hi, 1.05)).toBe(true); // the tail
     expect(Math.max(...left.map((p) => p.y))).toBeLessThan(1.3);
-    const tipLeft = lo;
-    const right = points(await elevation([wall, door(20)], info('SLIDING_TO_RIGHT')));
-    expect(xRange(right)[1]).toBeGreaterThan(tipLeft + 0.5);
     expect(left.filter((p) => p.x === lo).length).toBeGreaterThan(1); // the head's two barbs meet at the tip
+    // The right arrow's tip is at 0.8 of the leaf, x = 1.72: the shaft and both barbs end there, and the tail is at x = 1.18.
+    const right = points(await elevation([wall, door(20)], info('SLIDING_TO_RIGHT')));
+    expect(xRange(right)[0]).toBeCloseTo(1.18, 4);
+    expect(xRange(right)[1]).toBeCloseTo(1.72, 4);
+    expect(right.filter((p) => Math.abs(p.x - 1.72) < 1e-4 && Math.abs(p.y - 1.05) < 1e-4).length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('keeps the barbs of an arrow shorter than its dash gap whole, not reversed past their ends', async () => {
+    // A 0.8 m door at scale 1:100: the barbs are 0.089 m long against a 0.1 m gap, so they cannot be cut in two.
+    const narrow = door(20, {}, 'IfcDoor', 1.8);
+    const pts = points(await elevation([wall, narrow], info('SLIDING_TO_LEFT')));
+    // Barbs run from (1.24, 1.01 or 1.09) to the tip (1.16, 1.05); a dash of negative length would leave that box.
+    for (const p of pts) {
+      expect(p.x).toBeGreaterThanOrEqual(1.16 - 1e-4);
+      expect(p.y).toBeGreaterThanOrEqual(1.01 - 1e-4);
+      expect(p.y).toBeLessThanOrEqual(1.09 + 1e-4);
+    }
+    expect(has(pts, 1.24, 1.09)).toBe(true);
+    expect(has(pts, 1.24, 1.01)).toBe(true);
   });
 
   it('draws nothing for a door at a glancing angle or edge-on, and does at a slight angle', async () => {
@@ -133,6 +149,15 @@ describe('elevations draw door and window opening lines (#13064)', () => {
     const tilt = points(await elevation([wall, window()], new Map([[20, { panelOperations: ['TILTANDTURNLEFTHAND'] }]])));
     expect(has(tilt, 1, 1.05)).toBe(true);
     expect(has(tilt, 1.45, 0)).toBe(true); // the tilt triangle's apex, in the middle of the bottom
+  });
+
+  it('reaches the lines through generateSection with openingSymbols, and leaves a section without it unchanged', async () => {
+    const options = { useGPU: false, includeHiddenLines: false };
+    const operations = new Map([[makeEntityKey(0, 20), { operationType: 'SINGLE_SWING_LEFT' }]]);
+    const with_ = await generateSection([wall, door(20)], 'z', 1, { ...options, openingSymbols: true, openings: operations });
+    expect(has(points(with_), 1, 1.05)).toBe(true);
+    const without = await generateSection([wall, door(20)], 'z', 1, options);
+    expect(without.planSymbols ?? []).toEqual([]);
   });
 
   it('exports the lines through the SVG and DXF symbol layers', async () => {

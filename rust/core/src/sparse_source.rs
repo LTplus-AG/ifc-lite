@@ -341,7 +341,7 @@ pub fn build_sparse_preamble(
     build_sparse_preamble_dyn(content, &lookup, closure_roots, record_roots)
 }
 
-#[inline(never)]
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn build_sparse_preamble_dyn(
     content: &[u8], lookup: &dyn Fn(u32) -> Option<(usize, usize)>,
     closure_roots: &[u32], record_roots: &[u32],
@@ -383,7 +383,7 @@ impl<'a> crate::EntityDecoder<'a> {
         Self::with_sparse_index_slice(content.as_ref(), index)
     }
 
-    #[inline(never)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     fn with_sparse_index_slice(content: &'a [u8], index: Arc<SparseIndex>) -> Self {
         let mut decoder = Self::new(content);
         decoder.entity_index = Some(crate::columnar_index::EntityIndexStore::Hash(Arc::clone(&index.map)));

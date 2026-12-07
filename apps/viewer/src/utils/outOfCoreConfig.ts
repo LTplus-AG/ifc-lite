@@ -10,18 +10,22 @@ import { isPerfFlagOff, isPerfFlagOn } from './hugeGeometryConfig.js';
 /**
  * Resolve the effective explicit `processor.outOfCore` override for a load
  * (honoring global/`?perf.ooc`, the primary first-attempt `perf-ooc` PostHog
- * ramp including its `false` rollback arm, and whole-file fallback on retries),
- * or `undefined` to let the geometry pool apply its `>= 200 MiB` threshold.
+ * opt-in ramp, the `perf-ooc = false` rollback kill-switch across primary and
+ * federated loads, and whole-file fallback on retries), or `undefined` to let
+ * the geometry pool apply its `>= 200 MiB` automatic threshold.
  */
 export function resolveOutOfCoreSetting(
   { primary, retry }: { primary: boolean; retry: boolean },
   readFeatureFlag?: (key: string) => unknown,
 ): boolean | undefined {
-  const ramp = primary && !retry ? readFeatureFlag : () => undefined;
-  const resolved = resolvePerfFlag(getPerfFlagDefinition('outOfCore'), ramp);
-  return isPerfFlagOn(resolved)
-    ? true
-    : (isPerfFlagOff(resolved) || retry ? false : undefined);
+  const def = getPerfFlagDefinition('outOfCore');
+  const explicit = resolvePerfFlag(def, () => undefined);
+  if (isPerfFlagOn(explicit)) return true;
+  if (isPerfFlagOff(explicit) || retry) return false;
+  const withRamp = resolvePerfFlag(def, readFeatureFlag);
+  if (primary && isPerfFlagOn(withRamp)) return true;
+  if (isPerfFlagOff(withRamp)) return false;
+  return undefined;
 }
 
 /**
@@ -30,12 +34,13 @@ export function resolveOutOfCoreSetting(
  * PostHog ramp reaches a load only through `processor.outOfCore`, set here, so it never reaches exports or other
  * processors.
  *
- * The ramp applies to a first attempt of a primary load only. A federated add and a retry (resource or tier) follow the
- * explicit global or URL param alone: a retry then takes the whole-file path the file opened with before the ramp,
- * and the arm (one per session) stays the primary's. The primary records whether its pool meshed out of core as the
- * telemetry arm, while it is still the current load (`isCurrent`), so a superseded load cannot label the next one.
- * {@link resetOutOfCoreArm} starts every primary load from the default, so a small file (fast path), a cache reopen,
- * a server load or a file the arena cannot serve reports off.
+ * The opt-in ramp applies to a first attempt of a primary load only, while an explicit PostHog `perf-ooc = false`
+ * rollback disables `>= 200 MiB` auto-arming for both primary and federated loads unless overridden by global/`?perf.ooc`.
+ * A retry (resource or tier) follows the explicit global or URL param alone, otherwise forcing whole-file ingest.
+ * The primary records whether its pool meshed out of core as the telemetry arm, while it is still the current load
+ * (`isCurrent`), so a superseded load cannot label the next one. {@link resetOutOfCoreArm} starts every primary load
+ * from the default, so a small file (fast path), a cache reopen, a server load or a file the arena cannot serve
+ * reports off.
  */
 export function configureOutOfCore(
   processor: Pick<GeometryProcessor, 'outOfCore' | 'onOutOfCoreDecision'>,

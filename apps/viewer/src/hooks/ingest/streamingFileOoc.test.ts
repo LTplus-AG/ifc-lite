@@ -106,8 +106,14 @@ describe('canStreamFileOutOfCore', () => {
     );
     assert.equal(
       canStreamFileOutOfCore({ ...base(), primary: false, retry: false, readFeatureFlag: oocOffRamp }),
+      false,
+      'federated add must honor PostHog perf-ooc=false rollback to match configureOutOfCore',
+    );
+    const oocOnRamp = (key: string) => (key === 'perf-ooc' ? true : undefined);
+    assert.equal(
+      canStreamFileOutOfCore({ ...base(), primary: false, retry: false, readFeatureFlag: oocOnRamp }),
       true,
-      'federated add ignores PostHog ramp and keeps >= 200 MiB default',
+      'federated add ignores opt-in ramp and still keeps >= 200 MiB automatic default',
     );
     assert.equal(
       canStreamFileOutOfCore({ ...base(), primary: true, retry: true }),

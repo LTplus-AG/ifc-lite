@@ -235,4 +235,48 @@ describe('runSparsePrepass', () => {
     expect(getBeginHeader()?.byteLength).toBe(0);
     expect(events.find((e) => e.type === 'sparse-facts')?.unsupported).toBe('oversized header');
   });
+
+  it('passes representationless IfcSite to Stage 1 sitePos without scheduling it as a geometry job', () => {
+    const step = [
+      'ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n',
+      '#1=IFCPROJECT(\'0\',$,\'P\',$,$,$,$,$,$);\n',
+      '#2=IFCSITE(\'1\',$,\'S\',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);\n',
+      '#3=IFCWALL(\'2\',$,\'W\',$,$,$,$,$);\n',
+    ];
+    const text = step.join('');
+    const bytes = new TextEncoder().encode(text);
+    const sab = new SharedArrayBuffer(bytes.byteLength);
+    new Uint8Array(sab).set(bytes);
+    const s1 = text.indexOf('#1='), s2 = text.indexOf('#2='), s3 = text.indexOf('#3=');
+    const l1 = step[1].length, l2 = step[2].length, l3 = step[3].length;
+    const { api, stageCalls } = makeMockApi();
+    const events: Record<string, unknown>[] = [];
+    runSparsePrepass(api, {
+      type: 'prepass-streaming-sparse',
+      source: sab,
+      sortedIds: Uint32Array.of(1, 2, 3),
+      sortedStarts: Uint32Array.of(s1, s2, s3),
+      sortedLengths: Uint32Array.of(l1, l2, l3),
+      fileIds: Uint32Array.of(1, 2, 3),
+      fileStarts: Uint32Array.of(s1, s2, s3),
+      fileLengths: Uint32Array.of(l1, l2, l3),
+      // #2 is CLASS_SITE (3) WITHOUT CLASS_FLAG_GEOMETRY_JOB (0x80); #3 is code 0 WITH 0x80.
+      fileClasses: Uint8Array.of(2, 3, 0x80),
+      fileTypeIndices: Uint16Array.of(0, 1, 2),
+      typeStrings: ['IFCPROJECT', 'IFCSITE', 'IFCWALL'],
+      totalRecords: 3,
+    }, (evt) => events.push(evt));
+
+    // Stage 1 header slice encodes [hasProject, projectId, hasSite, siteId, ...] for building rotation / RTC.
+    expect(stageCalls[1][0].slices[0][2]).toBe(1);
+    expect(stageCalls[1][0].slices[0][3]).toBe(2);
+    const emittedJobs = events.filter((e) => e.type === 'jobs').flatMap((e) => {
+      const arr = e.jobs as Uint32Array;
+      const ids: number[] = [];
+      for (let i = 0; i < arr.length; i += 3) ids.push(arr[i]);
+      return ids;
+    });
+    expect(emittedJobs).toEqual([3]);
+    expect(events.find((e) => e.type === 'complete')?.totalJobs).toBe(1);
+  });
 });

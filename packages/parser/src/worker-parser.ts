@@ -178,7 +178,11 @@ export class WorkerParser {
           ? contiguousSourceBytes(new Uint8Array(source), payload.sourceContentKey ?? undefined)
           : source.kind === 'contiguous'
             ? contiguousSourceBytes(source.bytes, source.contentKey ?? payload.sourceContentKey ?? undefined)
-            : sourceBytesFromTransferable(source);
+            : sourceBytesFromTransferable(
+                !source.contentKey && payload.sourceContentKey
+                  ? { ...source, contentKey: payload.sourceContentKey }
+                  : source,
+              );
         return indexReceiver.hydrate(payload, sourceBytes);
       };
 

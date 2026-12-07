@@ -56,10 +56,12 @@ describe('out-of-core config', () => {
 
     const federatedProcessor: Processor = {};
     configureOutOfCore(federatedProcessor, { ...primary, primary: false }, ramp(true));
-    assert.equal(federatedProcessor.outOfCore, undefined, 'federated add ignores ramp and defers to pool');
+    assert.equal(federatedProcessor.outOfCore, undefined, 'federated add ignores opt-in ramp and defers to pool');
+    configureOutOfCore(federatedProcessor, { ...primary, primary: false }, ramp(false));
+    assert.equal(federatedProcessor.outOfCore, false, 'federated add honors PostHog perf-ooc=false rollback so >= 200 MiB auto-arm can be killed globally');
     setSearch('?perf.ooc=1');
-    configureOutOfCore(federatedProcessor, { ...primary, primary: false }, ramp(true));
-    assert.equal(federatedProcessor.outOfCore, true, 'explicit ?perf.ooc=1 still applies on federated add');
+    configureOutOfCore(federatedProcessor, { ...primary, primary: false }, ramp(false));
+    assert.equal(federatedProcessor.outOfCore, true, 'explicit ?perf.ooc=1 beats perf-ooc=false rollback on federated add');
     Reflect.deleteProperty(globalThis, 'location');
   });
 

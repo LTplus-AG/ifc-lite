@@ -114,11 +114,11 @@ export async function scanFileShard(
   if (!Number.isInteger(rangeStart) || !Number.isInteger(rangeEnd) || rangeStart < 0 || rangeEnd < rangeStart || rangeEnd > fileSize) {
     throw new RangeError(`scanFileShard: invalid range [${rangeStart}, ${rangeEnd}) for fileSize=${fileSize}`);
   }
-  if (rangeStart % FILE_SHARD_BLOCK_SIZE !== 0) {
-    throw new RangeError(`scanFileShard: rangeStart (${rangeStart}) must be a multiple of ${FILE_SHARD_BLOCK_SIZE}`);
+  if (rangeStart % FILE_SHARD_ALIGN_BYTES !== 0) {
+    throw new RangeError(`scanFileShard: rangeStart (${rangeStart}) must be a multiple of ${FILE_SHARD_ALIGN_BYTES}`);
   }
-  if (rangeEnd < fileSize && rangeEnd % FILE_SHARD_BLOCK_SIZE !== 0) {
-    throw new RangeError(`scanFileShard: non-final rangeEnd (${rangeEnd}) must be a multiple of ${FILE_SHARD_BLOCK_SIZE}`);
+  if (rangeEnd < fileSize && rangeEnd % FILE_SHARD_ALIGN_BYTES !== 0) {
+    throw new RangeError(`scanFileShard: non-final rangeEnd (${rangeEnd}) must be a multiple of ${FILE_SHARD_ALIGN_BYTES}`);
   }
   const lz4Scratch = createLz4CompressScratch(FILE_SHARD_BLOCK_SIZE);
   const subShards: ShardScanColumns[] = [];

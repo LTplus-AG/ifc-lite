@@ -88,7 +88,7 @@ export function useSearchIndex(): void {
       } else if (claimed) continue;
       const existing = useViewerStore.getState().searchIndexes.get(modelId);
       if (existing && existing.status !== 'pending') continue;
-      if (!searchActive && (model.fileSize ?? 0) >= HUGE_MODEL_LAZY_TIER1_BYTES) continue;
+      if (!searchActive && model.fileSize !== undefined && (!Number.isFinite(model.fileSize) || model.fileSize >= HUGE_MODEL_LAZY_TIER1_BYTES)) continue;
 
       const controller = new AbortController();
       controllers.set(modelId, controller);

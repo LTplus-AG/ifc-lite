@@ -298,7 +298,7 @@ describe('ColumnarParser on blocked LZ4 IfcSourceBytes', () => {
     expect(blockedGeo).toEqual(contigGeo);
   });
 
-  it('preserves worker-computed sourceContentKey on contiguous IfcSourceTransfer in WorkerParser', async () => {
+  it('preserves worker-computed sourceContentKey on contiguous and blocked IfcSourceTransfer in WorkerParser', async () => {
     const { raw } = buildPreScannedIndex(SAMPLE_IFC);
     const parsed = await new IfcParser().parseColumnar(raw.buffer.slice(0), { disableWorkerScan: true });
     const pub = new WorkerIndexPublisher('columns-by-type-v1').serialize(parsed, true);
@@ -313,7 +313,7 @@ describe('ColumnarParser on blocked LZ4 IfcSourceBytes', () => {
         if (msg.type === 'parse') {
           queueMicrotask(() => {
             this.onmessage?.({
-              data: { type: 'complete', id: msg.id, payload: pub.payload, memory: { workerHeapMB: 1, transportBytes: 1 } },
+              data: { type: 'complete', id: msg.id, payload: structuredClone(pub.payload), memory: { workerHeapMB: 1, transportBytes: 1 } },
             } as MessageEvent);
           });
         }
@@ -325,6 +325,16 @@ describe('ColumnarParser on blocked LZ4 IfcSourceBytes', () => {
       const wp = new WorkerParser({ workerUrl: 'stub://worker' });
       const hydrated = await wp.parseColumnar({ kind: 'contiguous', bytes: raw.slice(), contentKey: null });
       expect(hydrated.source.contentKey).toBe('worker-precomputed-sha256');
+      const hydratedBlocked = await wp.parseColumnar({
+        kind: 'blocked',
+        blocks: raw.slice(),
+        index: Uint32Array.of(0, raw.byteLength),
+        storedMask: Uint8Array.of(1),
+        blockSize: 65536,
+        totalLength: raw.byteLength,
+        contentKey: '',
+      });
+      expect(hydratedBlocked.source.contentKey).toBe('worker-precomputed-sha256');
       wp.terminate();
     } finally {
       (globalThis as { Worker?: unknown }).Worker = origWorker;

@@ -16,7 +16,6 @@
  */
 
 import { readPrepassFingerprint } from './prepass-source-fingerprint.js';
-import init, { IfcAPI } from '@ifc-lite/wasm';
 import { initWasmWithRetry } from './wasm-init-retry.js';
 import { IfcParser } from './ifc-parser.js';
 import { extractGeoreferencingOnDemand } from './on-demand-georeferencing.js';
@@ -24,7 +23,10 @@ import type { IfcDataStore } from './columnar-parser.js';
 import type { WasmScanApi } from './entity-scanner.js';
 import type { ParserMemorySnapshot } from './data-store-transport.js';
 import { sourceBytesFromTransferable } from './source-bytes.js';
-import { WorkerIndexPublisher } from './worker-index-publication.js';
+import { takeWasmPanicStash } from './wasm-panic-forward.js';
+import { createLogger } from '@ifc-lite/data';
+import { meterTypedArrayArgs } from '@ifc-lite/load-trace';
+import { columnarPhaseSpan, createParserWorkerTrace, finishParseTrace } from './parser-worker-trace.js';
 import type {
   ParserWorkerEntityIndexMessage,
   ParserWorkerInputMessage,
@@ -40,10 +42,6 @@ export type {
   ParserWorkerPartialStoreMessage,
   ParserWorkerProgressMessage,
 } from './parser-worker-messages.js';
-import { takeWasmPanicStash } from './wasm-panic-forward.js';
-import { createLogger } from '@ifc-lite/data';
-import { meterTypedArrayArgs } from '@ifc-lite/load-trace';
-import { columnarPhaseSpan, createParserWorkerTrace, finishParseTrace } from './parser-worker-trace.js';
 
 const parseLiteLog = createLogger('parseLite');
 const trace = createParserWorkerTrace(); // #6979 load-trace spans, off until enabled
@@ -75,23 +73,31 @@ function postOutput(message: ParserWorkerOutputMessage, transfers?: Transferable
  * entity set (IFCSIUNIT, IFCMATERIAL, IFCCLASSIFICATIONREFERENCE, …), so
  * a filtered scan would build an incomplete index.
  */
+type WasmModule = typeof import('@ifc-lite/wasm');
+let cachedWasmMod: WasmModule | null = null;
 let cachedFullScanApi: Pick<WasmScanApi, 'scanEntitiesFastBytes'> | null = null;
 let initPromise: Promise<void> | null = null;
 
 async function ensureWasmScanApi(): Promise<Pick<WasmScanApi, 'scanEntitiesFastBytes'>> {
   if (cachedFullScanApi) return cachedFullScanApi;
-  // `init` is wrapped in `initWasmWithRetry` so a transient engine-binary
-  // download failure is retried once before failing. Clear `initPromise` on
-  // failure so a later call can recover (e.g. the network came back) instead
-  // of memoising the rejection forever.
+  // Load `@ifc-lite/wasm` JS glue and instantiate the engine inside
+  // `initWasmWithRetry` so transient network errors on either chunk get a
+  // one-shot retry. On >= 2 MB handoff loads, this function is never called,
+  // keeping the WASM JS bindings off the worker's startup chunk. Clear
+  // `initPromise` on failure so a later call can recover instead of memoising
+  // the rejection forever.
   if (!initPromise) {
-    initPromise = initWasmWithRetry(() => init(), { label: 'parser.worker' }).catch((err) => {
+    initPromise = initWasmWithRetry(async () => {
+      cachedWasmMod ??= await import('@ifc-lite/wasm');
+      await cachedWasmMod.default();
+    }, { label: 'parser.worker' }).catch((err) => {
       initPromise = null;
       throw err;
     });
   }
   await initPromise;
-  const api = new IfcAPI();
+  const wasmMod = cachedWasmMod ?? (cachedWasmMod = await import('@ifc-lite/wasm'));
+  const api = new wasmMod.IfcAPI();
   cachedFullScanApi = {
     // Bind so `parseColumnar` can call without needing the IfcAPI receiver.
     scanEntitiesFastBytes: api.scanEntitiesFastBytes.bind(api),
@@ -179,6 +185,21 @@ self.onmessage = async (event: MessageEvent<ParserInbound>) => {
   const parseSpan = trace.begin('parser.parse');
 
   try {
+    // Validate `source` synchronously before kicking off WASM or serializer chunk loads
+    // so invalid messages fail fast without leaking background dynamic imports.
+    let sourceInput: SharedArrayBuffer | ArrayBuffer | ReturnType<typeof sourceBytesFromTransferable>;
+    if (typeof source === 'object' && source !== null && 'kind' in source) {
+      sourceInput = sourceBytesFromTransferable(source);
+    } else {
+      const rawSource: unknown = source;
+      const isShared = typeof SharedArrayBuffer !== 'undefined' && rawSource instanceof SharedArrayBuffer;
+      if (!isShared && !(rawSource instanceof ArrayBuffer)) {
+        throw new TypeError('parser.worker: parse source must be a SharedArrayBuffer, ArrayBuffer, or IfcSourceTransfer');
+      }
+      sourceInput = rawSource;
+    }
+    const sourceByteLength = sourceInput.byteLength;
+
     // The SAB itself is shared by reference — both this worker and the
     // main thread (and the geometry workers) hold views of the same bytes.
     // We never transfer or clone it. The parser's UTF-8 reader also supports
@@ -201,6 +222,16 @@ self.onmessage = async (event: MessageEvent<ParserInbound>) => {
     // arrives. (#1185 shipped the parallel-compile; this trims the case where
     // that compile is never consumed.)
     let wasmApiPromise = waitForEntityIndex ? null : ensureWasmScanApi();
+    // Load the transport serializer chunk in parallel with WASM init / entity-index
+    // wait so cold worker startup only evaluates the parser core and keeps the
+    // serializer + transport table builders off the initial worker chunk.
+    // Settle into a result union at creation so a transient failure before
+    // `await publisherModPromise` (or an earlier `wasmInit` throw) never raises
+    // an unhandledrejection.
+    const publisherModPromise = import('./worker-index-publisher.js').then(
+      (mod) => ({ ok: true as const, mod }),
+      (err: unknown) => ({ ok: false as const, err }),
+    );
 
     // If the host promised to ship an entity index, hold here until it
     // arrives. The streaming geometry pre-pass already walked the file
@@ -233,11 +264,12 @@ self.onmessage = async (event: MessageEvent<ParserInbound>) => {
     const scanner = wasmInit ? await trace.span('parser.wasmInit', () => wasmInit) : undefined;
     const wasmApi = scanner ? meterTypedArrayArgs(scanner, 'wasm') : undefined;
     const parser = new IfcParser();
+    const publisherMod = await publisherModPromise;
+    if (!publisherMod.ok) throw publisherMod.err;
+    const { WorkerIndexPublisher } = publisherMod.mod;
     const indexPublisher = new WorkerIndexPublisher(data.indexTransport ?? false);
     let publishedContentKey: string | null | undefined;
     let fingerprintChosen = false;
-    const sourceInput = 'kind' in source ? sourceBytesFromTransferable(source) : source;
-    const sourceByteLength = sourceInput.byteLength;
     const chooseContentKey = (store: IfcDataStore): string | null => {
       if (!fingerprintChosen) {
         const prepassKey = readPrepassFingerprint(data.sourceFingerprint, sourceByteLength);

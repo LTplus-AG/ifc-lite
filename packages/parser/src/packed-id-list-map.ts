@@ -15,6 +15,8 @@
  * search lookup and on-demand per-entity array materialization.
  */
 
+import { PACKED_ID_LIST_BRAND } from './worker-index-types.js';
+
 export interface PackedIdListColumns {
   /** Strictly ascending u32 keys. */
   keys: Uint32Array;
@@ -39,6 +41,7 @@ function normalizeKey(key: number): number {
 }
 
 export class LazyPackedIdListMap extends Map<number, number[]> {
+  readonly [PACKED_ID_LIST_BRAND] = true as const;
   private readonly packedKeys: Uint32Array;
   private readonly packedOffsets: Uint32Array;
   private readonly packedValues: Uint32Array;
@@ -86,7 +89,11 @@ export class LazyPackedIdListMap extends Map<number, number[]> {
     this.packedOrder = columns.order;
   }
 
-  /** True while untouched by `set`/`delete`/`clear` (safe to re-export raw columns). */
+  /**
+   * True while untouched by `set`/`delete`/`clear`. Re-exporting raw columns
+   * without scanning entries additionally requires `materializedCount === 0`,
+   * because callers may mutate a returned value array in place after `get()`.
+   */
   get isPristine(): boolean {
     return !this.mutated;
   }
@@ -209,14 +216,14 @@ export class LazyPackedIdListMap extends Map<number, number[]> {
   override *values(): MapIterator<number[]> {
     for (const k of this.keys()) {
       const v = this.get(k);
-      if (v !== undefined) yield v;
+      if (v !== undefined || super.has(k)) yield v as number[];
     }
   }
 
   override *entries(): MapIterator<[number, number[]]> {
     for (const k of this.keys()) {
       const v = this.get(k);
-      if (v !== undefined) yield [k, v];
+      if (v !== undefined || super.has(k)) yield [k, v as number[]];
     }
   }
 

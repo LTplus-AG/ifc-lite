@@ -32,6 +32,13 @@ export class LazyByTypeMap extends Map<string, number[]> {
   private columnCounts: Map<string, number> | null = null;
   private mutated = false;
 
+  /**
+   * When `orderedTypeKeys` is omitted, keys are discovered from
+   * `columns.typeStrings`; any `typeStrings` entry with zero rows in
+   * `typeIndices` still appears as a key with count 0 (`has(T) === true`,
+   * `get(T) === []`). Pass `orderedTypeKeys` (as the parser does) to expose
+   * only types observed in the primary index.
+   */
   constructor(columns: LazyByTypeColumns, orderedTypeKeys?: readonly string[]) {
     super();
     if (columns.expressIds.length !== columns.typeIndices.length) {
@@ -76,17 +83,17 @@ export class LazyByTypeMap extends Map<string, number[]> {
     if (this.mutated) return false;
     if (super.size === 0) return true;
     const counts = this.ensureColumnCounts();
-    const checks = new Map<number, { arr: number[]; pos: number }>();
+    const { expressIds, typeIndices, typeStrings } = this.columns;
+    const checks: Array<{ arr: number[]; pos: number } | undefined> = new Array(typeStrings.length);
     for (const [key, arr] of super.entries()) {
-      if (arr.length !== (counts.get(key) ?? -1)) return false;
+      if (arr === undefined || arr.length !== (counts.get(key) ?? -1)) return false;
       const group = this.groups.get(key);
       if (!group) return false;
       const entry = { arr, pos: 0 };
-      for (let g = 0; g < group.length; g++) checks.set(group[g], entry);
+      for (let g = 0; g < group.length; g++) checks[group[g]] = entry;
     }
-    const { expressIds, typeIndices } = this.columns;
     for (let i = 0; i < typeIndices.length; i++) {
-      const entry = checks.get(typeIndices[i]);
+      const entry = checks[typeIndices[i]];
       if (!entry) continue;
       if (entry.pos >= entry.arr.length || !Object.is(entry.arr[entry.pos++], expressIds[i])) return false;
     }
@@ -154,101 +161,24 @@ export class LazyByTypeMap extends Map<string, number[]> {
     if (!this.mutated && super.size === 0) return columnCounts;
     const out = new Map<string, number>();
     for (const key of this.keyOrder) {
-      const materialized = super.get(key);
-      out.set(key, materialized !== undefined ? materialized.length : (columnCounts.get(key) ?? 0));
+      if (super.has(key)) {
+        const materialized = super.get(key);
+        out.set(key, materialized !== undefined ? materialized.length : 0);
+      } else {
+        out.set(key, columnCounts.get(key) ?? 0);
+      }
     }
     return out;
   }
 
   /** Count of entities under `key` without materializing its ID array. */
   getCount(key: string): number {
-    const materialized = super.get(key);
-    if (materialized !== undefined) return materialized.length;
+    if (super.has(key)) {
+      const materialized = super.get(key);
+      return materialized !== undefined ? materialized.length : 0;
+    }
     if (!this.unmaterialized.has(key)) return 0;
     return this.ensureColumnCounts().get(key) ?? 0;
-  }
-
-  /** Visit every entity ID under `key` without allocating or caching a `number[]`. */
-  forEachId(key: string, fn: (id: number) => void): void {
-    const materialized = super.get(key);
-    if (materialized !== undefined) {
-      for (let i = 0; i < materialized.length; i++) fn(materialized[i]);
-      return;
-    }
-    if (!this.unmaterialized.has(key)) return;
-    const group = this.groups.get(key);
-    if (!group) return;
-    const { expressIds, typeIndices } = this.columns;
-    const n = expressIds.length;
-    if (group.length === 1) {
-      const target = group[0];
-      for (let i = 0; i < n; i++) if (typeIndices[i] === target) fn(expressIds[i]);
-    } else {
-      const targets = new Set(group);
-      for (let i = 0; i < n; i++) if (targets.has(typeIndices[i])) fn(expressIds[i]);
-    }
-  }
-
-  /**
-   * Evenly strided sample of up to `max` entity IDs under `key` (excluding any
-   * key present in `exclude`), computed directly over `columns` without
-   * materializing multi-million-entry buckets such as `IFCCARTESIANPOINT`.
-   */
-  sampleIds(key: string, max: number, exclude?: ReadonlyMap<number, unknown>): number[] {
-    if (!(max > 0)) return [];
-    const limit = max === Infinity ? Infinity : Math.floor(max);
-    if (limit <= 0) return [];
-    const materialized = super.get(key);
-    if (materialized !== undefined) {
-      const filtered = exclude && exclude.size > 0 ? materialized.filter((id) => !exclude.has(id)) : materialized;
-      if (filtered.length <= limit) return [...filtered];
-      const step = filtered.length / limit;
-      const out: number[] = [];
-      for (let i = 0; i < limit; i++) out.push(filtered[Math.floor(i * step)]);
-      return out;
-    }
-    if (!this.unmaterialized.has(key)) return [];
-    const group = this.groups.get(key);
-    if (!group) return [];
-    const { expressIds, typeIndices } = this.columns;
-    const n = expressIds.length;
-    const single = group.length === 1 ? group[0] : -1;
-    const targets = single >= 0 ? null : new Set(group);
-    const hasExclude = exclude !== undefined && exclude.size > 0;
-    let total = 0;
-    for (let i = 0; i < n; i++) {
-      if (single >= 0 ? typeIndices[i] !== single : !targets!.has(typeIndices[i])) continue;
-      if (hasExclude && exclude!.has(expressIds[i])) continue;
-      total++;
-    }
-    if (total === 0) return [];
-    const take = Math.min(total, limit);
-    const out = new Array<number>(take);
-    if (total <= limit) {
-      let at = 0;
-      for (let i = 0; i < n; i++) {
-        if (single >= 0 ? typeIndices[i] !== single : !targets!.has(typeIndices[i])) continue;
-        const id = expressIds[i];
-        if (hasExclude && exclude!.has(id)) continue;
-        out[at++] = id;
-      }
-      return out;
-    }
-    const step = total / limit;
-    let picked = 0;
-    let nextTarget = 0;
-    let matchIdx = 0;
-    for (let i = 0; i < n && picked < take; i++) {
-      if (single >= 0 ? typeIndices[i] !== single : !targets!.has(typeIndices[i])) continue;
-      const id = expressIds[i];
-      if (hasExclude && exclude!.has(id)) continue;
-      if (matchIdx === nextTarget) {
-        out[picked++] = id;
-        nextTarget = Math.floor(picked * step);
-      }
-      matchIdx++;
-    }
-    return out;
   }
 
   override get size(): number {
@@ -261,7 +191,7 @@ export class LazyByTypeMap extends Map<string, number[]> {
 
   override get(key: string): number[] | undefined {
     const cached = super.get(key);
-    if (cached !== undefined) return cached;
+    if (cached !== undefined || super.has(key)) return cached;
     if (!this.unmaterialized.has(key)) return undefined;
 
     const group = this.groups.get(key);
@@ -324,14 +254,14 @@ export class LazyByTypeMap extends Map<string, number[]> {
   override *values(): MapIterator<number[]> {
     for (const key of this.keyOrder) {
       const list = this.get(key);
-      if (list !== undefined) yield list;
+      if (list !== undefined || super.has(key)) yield list as number[];
     }
   }
 
   override *entries(): MapIterator<[string, number[]]> {
     for (const key of this.keyOrder) {
       const list = this.get(key);
-      if (list !== undefined) yield [key, list];
+      if (list !== undefined || super.has(key)) yield [key, list as number[]];
     }
   }
 
@@ -345,7 +275,7 @@ export class LazyByTypeMap extends Map<string, number[]> {
   ): void {
     for (const key of this.keyOrder) {
       const list = this.get(key);
-      if (list !== undefined) callbackfn.call(thisArg, list, key, this);
+      if (list !== undefined || super.has(key)) callbackfn.call(thisArg, list as number[], key, this);
     }
   }
 }

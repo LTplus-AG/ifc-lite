@@ -237,6 +237,40 @@ fn missing_or_unreadable_project_length_unit_refuses_admission_12564() {
 }
 
 #[test]
+fn named_imperial_project_units_and_positive_length_measure_factors_are_admitted_12564() {
+    let with_project_unit = |units: &str| {
+        format!(
+            "{}\n{units}",
+            ifc4().replace("#8=IFCUNITASSIGNMENT((#14));", "#8=IFCUNITASSIGNMENT((#15));")
+        )
+    };
+    let foot_chain = "#16=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);
+#19=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(25.4),#14);
+#18=IFCCONVERSIONBASEDUNIT(#16,.LENGTHUNIT.,'INCH',#19);
+#17=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(12.),#18);
+#15=IFCCONVERSIONBASEDUNIT(#16,.LENGTHUNIT.,'FOOT',#17);";
+    let (out, _) = down(&model("IFC4", &with_project_unit(foot_chain))).unwrap();
+    assert_eq!(records(&out, "IFCPROPERTYSET").len(), 2);
+
+    // Arbitrary unnamed chain (VENDOR_UNIT -> 12 INCH) still refuses.
+    let vendor_chain = foot_chain.replace("'FOOT'", "'VENDOR_UNIT'");
+    let error = down(&model("IFC4", &with_project_unit(&vendor_chain))).unwrap_err();
+    assert!(error.contains("IFCPROJECTEDCRS"), "{error}");
+
+    // IFCPOSITIVELENGTHMEASURE conversion factor against SI metre is admitted.
+    let positive_factor = "#16=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);
+#17=IFCMEASUREWITHUNIT(IFCPOSITIVELENGTHMEASURE(0.5),#7);
+#15=IFCCONVERSIONBASEDUNIT(#16,.LENGTHUNIT.,'CUSTOM_UNIT',#17);";
+    let (out, _) = down(&model("IFC4", &with_project_unit(positive_factor))).unwrap();
+    assert_eq!(records(&out, "IFCPROPERTYSET").len(), 2);
+
+    // Non-positive factor still refuses.
+    let zero_factor = positive_factor.replace("0.5", "0.");
+    let error = down(&model("IFC4", &with_project_unit(&zero_factor))).unwrap_err();
+    assert!(error.contains("IFCPROJECTEDCRS"), "{error}");
+}
+
+#[test]
 fn what_it_cannot_carry_whole_still_refuses_12564() {
     for source in [
         format!("{}\n#20=IFCPROJECTEDCRS('EPSG:21781',$,$,$,$,$,$);", ifc4()),

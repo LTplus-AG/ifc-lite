@@ -2,4 +2,4 @@
 "@ifc-lite/parser": minor
 ---
 
-Export `inferMapUnitScaleFromLabel`, the table that gives an `ePSet_ProjectedCRS.MapUnit` label its metre scale, so a writer of that property can check the label reads back at the scale it means.
+Export `inferMapUnitScaleFromLabel` and `CONVERSION_BASED_UNIT_FACTORS`, so writers checking `ePSet_ProjectedCRS.MapUnit` labels and named conversion-based project length units share the same tables as the parser.

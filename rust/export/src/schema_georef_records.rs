@@ -68,7 +68,9 @@ fn conversion_scale(rec: &Records, token: &str) -> Option<f64> {
     } else {
         ifc_lite_core::si_prefix(&enum_name(&unit[2])?)?.factor
     };
-    let scale = bare_measure(&measure[0], "IFCLENGTHMEASURE")?.1 * prefix;
+    let (_, raw) = bare_measure(&measure[0], "IFCLENGTHMEASURE")
+        .or_else(|| bare_measure(&measure[0], "IFCPOSITIVELENGTHMEASURE"))?;
+    let scale = raw * prefix;
     (scale.is_finite() && scale > 0.0).then_some(scale)
 }
 
@@ -118,7 +120,17 @@ fn readable_length_unit(rec: &Records, unit: u32) -> bool {
             || enum_name(&slots[2]).is_some_and(|name| ifc_lite_core::si_prefix(&name).is_some());
         return prefix_ok && enum_name(&slots[3]).as_deref() == Some("METRE");
     }
-    ty.eq_ignore_ascii_case("IFCCONVERSIONBASEDUNIT") && conversion_scale(rec, &slots[3]).is_some()
+    if !ty.eq_ignore_ascii_case("IFCCONVERSIONBASEDUNIT") {
+        return false;
+    }
+    if step_string(&slots[2])
+        .and_then(|raw| ifc_lite_core::step_encoding::decode_step_literal(raw.as_bytes()))
+        .and_then(|decoded| ifc_lite_core::units::get_conversion_based_unit_factor(&decoded))
+        .is_some()
+    {
+        return true;
+    }
+    conversion_scale(rec, &slots[3]).is_some()
 }
 
 /// Whether `IfcProject` `host` declares one readable project length unit in `UnitsInContext` (attr 8).

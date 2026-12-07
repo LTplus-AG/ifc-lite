@@ -131,6 +131,32 @@ describe('IfcProjectedCRS + IfcMapConversion to IFC2X3 (#12564)', () => {
     await refuses('IFC4', IFC4.replace('#14=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);', '#14=IFCSIUNIT(*,.LENGTHUNIT.,.FOO.,.METRE.);'));
   });
 
+  it('accepts named imperial conversion-based project units and IFCPOSITIVELENGTHMEASURE factors, while refusing unnamed chains', async () => {
+    const withProjectUnit = (unitRecords: string) =>
+      `${IFC4.replace('#8=IFCUNITASSIGNMENT((#14));', '#8=IFCUNITASSIGNMENT((#15));')}\n${unitRecords}`;
+    // Named imperial unit FOOT chained through INCH (12 INCH) resolves via CONVERSION_BASED_UNIT_FACTORS.
+    const footChain = `#16=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);
+#19=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(25.4),#14);
+#18=IFCCONVERSIONBASEDUNIT(#16,.LENGTHUNIT.,'INCH',#19);
+#17=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(12.),#18);
+#15=IFCCONVERSIONBASEDUNIT(#16,.LENGTHUNIT.,'FOOT',#17);`;
+    expect(record(text(down(await parse(model('IFC4', withProjectUnit(footChain))))), 'IFCPROPERTYSET')).toHaveLength(2);
+
+    // Arbitrary unnamed chain (VENDOR_UNIT -> 12 INCH) is still refused.
+    const vendorChain = footChain.replace("'FOOT'", "'VENDOR_UNIT'");
+    await expect(Promise.resolve().then(async () => down(await parse(model('IFC4', withProjectUnit(vendorChain)))))).rejects.toThrow(/Cannot convert #12=IFCPROJECTEDCRS/);
+
+    // Conversion-based project unit using IFCPOSITIVELENGTHMEASURE factor against an SI metre unit is accepted.
+    const positiveFactor = `#16=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);
+#17=IFCMEASUREWITHUNIT(IFCPOSITIVELENGTHMEASURE(0.5),#7);
+#15=IFCCONVERSIONBASEDUNIT(#16,.LENGTHUNIT.,'CUSTOM_UNIT',#17);`;
+    expect(record(text(down(await parse(model('IFC4', withProjectUnit(positiveFactor))))), 'IFCPROPERTYSET')).toHaveLength(2);
+
+    // Non-positive IFCPOSITIVELENGTHMEASURE factor is still refused.
+    const zeroFactor = positiveFactor.replace('0.5', '0.');
+    await expect(Promise.resolve().then(async () => down(await parse(model('IFC4', withProjectUnit(zeroFactor)))))).rejects.toThrow(/Cannot convert #12=IFCPROJECTEDCRS/);
+  });
+
   it('still refuses what it cannot carry whole: a second CRS, a CRS something else names, an unreadable map unit', async () => {
     const refuses = async (ifc4: string) => {
       await expect(Promise.resolve().then(async () => down(await parse(model('IFC4', ifc4))))).rejects.toThrow(/Cannot convert #12=IFCPROJECTEDCRS/);

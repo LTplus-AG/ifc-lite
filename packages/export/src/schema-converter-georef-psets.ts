@@ -15,7 +15,7 @@
  * `schema_georef_psets.rs`.
  */
 import { decodeStepStringLiteral } from '@ifc-lite/encoding';
-import { SI_PREFIX_MULTIPLIERS, deterministicGlobalId, georefPsetKey, inferMapUnitScaleFromLabel } from '@ifc-lite/parser';
+import { CONVERSION_BASED_UNIT_FACTORS, SI_PREFIX_MULTIPLIERS, deterministicGlobalId, georefPsetKey, inferMapUnitScaleFromLabel } from '@ifc-lite/parser';
 import { attrNameTable, type IfcSchemaVersion } from './schema-converter.js';
 import { bareMeasure, slotRef, slotUnset, stepString, type SourceRecords } from './schema-converter-structural-source.js';
 import { listItems } from './schema-converter-structural-axes.js';
@@ -47,7 +47,7 @@ function conversionScale(source: SourceRecords, token: string | undefined): numb
   const unit = unitId === null ? undefined : source.slots(unitId);
   if (!measure || !unit || unit.length !== 4 || source.type(unitId) !== 'IFCSIUNIT' || enumName(unit[1]) !== 'LENGTHUNIT' || enumName(unit[3]) !== 'METRE') return null;
   const prefix = slotUnset(unit[2]) ? 1 : SI_PREFIX_MULTIPLIERS[enumName(unit[2]) ?? ''];
-  const value = bareMeasure(measure[0], 'IFCLENGTHMEASURE');
+  const value = bareMeasure(measure[0], 'IFCLENGTHMEASURE') ?? bareMeasure(measure[0], 'IFCPOSITIVELENGTHMEASURE');
   const scale = prefix === undefined || value === null ? null : Number(value) * prefix;
   return scale !== null && Number.isFinite(scale) && scale > 0 ? scale : null;
 }
@@ -75,7 +75,7 @@ function unitLabel(source: SourceRecords, ref: number): string | null {
   return name && label !== undefined && factor !== null && Math.abs(label - factor) <= 1e-9 * Math.abs(label) ? literal(name) : null;
 }
 
-/** Whether `ref` is a readable length unit (`IfcSIUnit` in metres or `IfcConversionBasedUnit` with positive metre factor). */
+/** Whether `ref` is a readable length unit (`IfcSIUnit` in metres, or `IfcConversionBasedUnit` with a known imperial name or positive metre factor). */
 function readableLengthUnit(source: SourceRecords, ref: number): boolean {
   const slots = source.slots(ref);
   if (!slots || slots.length !== 4 || enumName(slots[1]) !== 'LENGTHUNIT') return false;
@@ -84,7 +84,10 @@ function readableLengthUnit(source: SourceRecords, ref: number): boolean {
     const prefix = slotUnset(slots[2]) ? '' : enumName(slots[2]);
     return prefix !== null && (prefix === '' || Object.hasOwn(SI_PREFIX_MULTIPLIERS, prefix)) && enumName(slots[3]) === 'METRE';
   }
-  return type === 'IFCCONVERSIONBASEDUNIT' && conversionScale(source, slots[3]) !== null;
+  if (type !== 'IFCCONVERSIONBASEDUNIT') return false;
+  const name = stepString(slots[2]);
+  if (name !== null && Object.hasOwn(CONVERSION_BASED_UNIT_FACTORS, decodeStepStringLiteral(name).toUpperCase())) return true;
+  return conversionScale(source, slots[3]) !== null;
 }
 
 /** Whether `IfcProject` `host` declares one readable project length unit in `UnitsInContext` (attr 8). */

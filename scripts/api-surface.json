@@ -8742,6 +8742,7 @@
     "BoundaryConditionInfo: interface",
     "COMPLEX_PROPERTY_BUDGET_MARKER: const",
     "COMPRESSION_MIN_BYTES: const",
+    "CONVERSION_BASED_UNIT_FACTORS: const",
     "ClassCensusEntry: interface",
     "Classification: interface",
     "ClassificationInfo: interface",

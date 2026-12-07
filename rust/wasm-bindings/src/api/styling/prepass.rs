@@ -69,7 +69,6 @@ fn scan_pre_pass(content: &[u8], build_index: bool) -> PrePassScan {
 
     let mut mapped_item_spans = Vec::new();
     let mut type_candidate_spans = Vec::new();
-    let mut has_rep_map = false;
     let mut has_layer_set = false;
 
     let mut scanner = EntityScanner::new(content);
@@ -90,16 +89,8 @@ fn scan_pre_pass(content: &[u8], build_index: bool) -> PrePassScan {
         }
         if class == ifc_lite_processing::scan::ScanClass::MappedItem {
             mapped_item_spans.push((id, start, end));
-        } else {
-            if !has_rep_map
-                && type_name.len() == 20
-                && ifc_lite_core::keyword_eq(type_name, "IFCREPRESENTATIONMAP")
-            {
-                has_rep_map = true;
-            }
-            if let Some(ty) = ifc_lite_core::type_product_ifc_type(type_name) {
-                type_candidate_spans.push((id, start, end, ty));
-            }
+        } else if let Some(ty) = ifc_lite_core::type_product_ifc_type(type_name) {
+            type_candidate_spans.push((id, start, end, ty));
         }
         if let Some(ty) = job {
             let jobs = if ifc_lite_core::has_geometry_by_name(type_name) && ifc_lite_core::is_simple_geometry_type(type_name) {
@@ -109,9 +100,6 @@ fn scan_pre_pass(content: &[u8], build_index: bool) -> PrePassScan {
             };
             jobs.push((id, start, end, ty));
         }
-    }
-    if !has_rep_map {
-        type_candidate_spans.clear();
     }
     let index = if build_index {
         ifc_lite_core::report_scan_diagnostics(

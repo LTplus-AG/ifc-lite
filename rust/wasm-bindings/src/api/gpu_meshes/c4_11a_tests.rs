@@ -152,3 +152,32 @@ fn c4_11a_source_after_columns_preserves_inputs_and_settings_7782() {
     assert!(api.skip_small_cuts());
     assert_eq!(api.tessellation_quality(), ifc_lite_geometry::TessellationQuality::Highest);
 }
+
+#[test]
+fn batch_wire_map_caches_distinguish_interior_entries() {
+    let api = IfcAPI::new();
+    let src = PLAIN.as_bytes();
+    let rgba_a = vec![10, 0, 0, 255, 20, 0, 0, 255, 30, 0, 0, 255];
+    let rgba_b = vec![10, 0, 0, 255, 99, 0, 0, 255, 30, 0, 0, 255];
+    api.process_geometry_batch(src, &[], 1.0, 0.0, 0.0, 0.0, false,
+        &[1, 2, 3], &[1, 1, 1], &[10, 20, 30], &[], &[], None,
+        Some(vec![1, 2, 3]), Some(vec![1, 1, 1]), Some(rgba_a.clone()));
+    let v1 = std::sync::Arc::clone(&api.content.cached_void_index.lock().unwrap().as_ref().unwrap().1);
+    let m1 = std::sync::Arc::clone(&api.content.cached_material_colors.lock().unwrap().as_ref().unwrap().1);
+    // Identical slices reuse cached Arcs.
+    api.process_geometry_batch(src, &[], 1.0, 0.0, 0.0, 0.0, false,
+        &[1, 2, 3], &[1, 1, 1], &[10, 20, 30], &[], &[], None,
+        Some(vec![1, 2, 3]), Some(vec![1, 1, 1]), Some(rgba_a));
+    let v2 = std::sync::Arc::clone(&api.content.cached_void_index.lock().unwrap().as_ref().unwrap().1);
+    let m2 = std::sync::Arc::clone(&api.content.cached_material_colors.lock().unwrap().as_ref().unwrap().1);
+    assert!(std::sync::Arc::ptr_eq(&v1, &v2));
+    assert!(std::sync::Arc::ptr_eq(&m1, &m2));
+    // Distinct interior key or RGBA bytes must never collide with the cached entry.
+    api.process_geometry_batch(src, &[], 1.0, 0.0, 0.0, 0.0, false,
+        &[1, 9, 3], &[1, 1, 1], &[10, 20, 30], &[], &[], None,
+        Some(vec![1, 2, 3]), Some(vec![1, 1, 1]), Some(rgba_b));
+    let v3 = std::sync::Arc::clone(&api.content.cached_void_index.lock().unwrap().as_ref().unwrap().1);
+    let m3 = std::sync::Arc::clone(&api.content.cached_material_colors.lock().unwrap().as_ref().unwrap().1);
+    assert!(!std::sync::Arc::ptr_eq(&v1, &v3) && v3.contains_key(&9) && !v3.contains_key(&2));
+    assert!(!std::sync::Arc::ptr_eq(&m1, &m3) && m3[&2][0][0] > 0.3);
+}

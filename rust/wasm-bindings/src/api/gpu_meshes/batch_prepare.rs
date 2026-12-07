@@ -218,25 +218,27 @@ impl IfcAPI {
 
     fn batch_voids(&self, keys: &[u32], counts: &[u32], values: &[u32]) -> Arc<rustc_hash::FxHashMap<u32, Vec<u32>>> {
         if keys.is_empty() || counts.len() != keys.len() { return Arc::default(); }
-        let sig = (keys.len(), counts.len(), keys[0], *keys.last().unwrap(), values.len(), values.first().copied().unwrap_or(0), values.last().copied().unwrap_or(0));
         let mut slot = self.content.cached_void_index.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((cached_sig, arc)) = slot.as_ref() {
-            if *cached_sig == sig { return Arc::clone(arc); }
+        if let Some(((ck, cc, cv), arc)) = slot.as_ref() {
+            if ck.as_slice() == keys && cc.as_slice() == counts && cv.as_slice() == values {
+                return Arc::clone(arc);
+            }
         }
         let arc = Arc::new(ifc_lite_processing::prepass::voids_from_flat(keys, counts, values));
-        *slot = Some((sig, Arc::clone(&arc)));
+        *slot = Some(((keys.to_vec(), counts.to_vec(), values.to_vec()), Arc::clone(&arc)));
         arc
     }
 
     fn batch_material_colors(&self, ids: &[u32], counts: &[u32], rgba: &[u8]) -> Arc<rustc_hash::FxHashMap<u32, Vec<[f32; 4]>>> {
         if ids.is_empty() || counts.len() != ids.len() { return Arc::default(); }
-        let sig = (ids.len(), counts.len(), ids[0], *ids.last().unwrap(), rgba.len(), rgba.first().copied().map_or(0, u32::from), rgba.last().copied().map_or(0, u32::from));
         let mut slot = self.content.cached_material_colors.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((cached_sig, arc)) = slot.as_ref() {
-            if *cached_sig == sig { return Arc::clone(arc); }
+        if let Some(((ci, cc, cr), arc)) = slot.as_ref() {
+            if ci.as_slice() == ids && cc.as_slice() == counts && cr.as_slice() == rgba {
+                return Arc::clone(arc);
+            }
         }
         let arc = Arc::new(ifc_lite_processing::prepass::material_colors_from_flat(ids, counts, rgba));
-        *slot = Some((sig, Arc::clone(&arc)));
+        *slot = Some(((ids.to_vec(), counts.to_vec(), rgba.to_vec()), Arc::clone(&arc)));
         arc
     }
 }

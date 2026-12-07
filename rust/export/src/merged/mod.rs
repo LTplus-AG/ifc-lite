@@ -32,6 +32,7 @@ mod guid;
 mod header;
 mod line_edit;
 pub(crate) use line_edit::arg_refs;
+mod orphan_shape;
 mod plan;
 mod single_parents;
 mod spatial;
@@ -209,6 +210,7 @@ pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (St
     let mut minter = GuidMinter::new();
     let mut kept_apart = KeptApart::default(); // #12648
     let mut applications = application::WrittenApplications::new(); // UR1/UR2: one per identifier, name, version
+    let mut dropped_shapes: HashSet<u32> = HashSet::new(); // #12738
     let mut offset: u32 = 0;
     let mut slot_fill = Ifc2x3SlotFill::new(None);
     let mut checks = ConversionChecks::new(crate::schema_material_referent::MaterialReferents::for_target(crate::schema_convert::canon(&schema)));
@@ -268,6 +270,7 @@ pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (St
         application::unify_applications(&index, &included, offset, &mut plan, &mut applications);
 
         parents.separate_ids.extend(plan.kept_apart.iter().map(|id| id.saturating_add(offset)));
+        if !is_first { orphan_shape::collect_dropped_roots(&index, &plan, &included, &guid_to_final, &kept_apart, offset, &mut dropped_shapes); }
 
         // IFC2X3 `$` OwnerHistory: this model's first written one, else an earlier model's (#4686).
         if crate::schema_convert::targets_ifc2x3(&schema) {
@@ -382,7 +385,7 @@ pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (St
         offset = next;
     }
     warnings::push_merge_warnings(&mut stats, refused_refs_total, unrepresented_types_kept, &schema);
-    let untyped = match warnings::finish_merged_output(&mut out, &mut stats, &schema, &slot_fill, &mut checks, parents, &mut kept_apart, &upgrade, offset, data) {
+    let untyped = match warnings::finish_merged_output(&mut out, &mut stats, &schema, &slot_fill, &mut checks, parents, &mut kept_apart, &upgrade, &dropped_shapes, offset, data) {
         Ok(untyped) => untyped,
         Err(error) => return stats.refused(error),
     };

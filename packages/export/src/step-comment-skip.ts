@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { stepStringLiteralEnd } from '@ifc-lite/encoding';
+import { skipStepTrivia } from './step-slot-grammar.js';
 
 /**
  * Skip a comment-delimiter-bounded region atomically, starting at the index
@@ -45,4 +46,46 @@ export function withoutComments(value: string): string {
 export function holdsValue(slot: string): boolean {
   const v = withoutComments(slot);
   return v !== '' && v !== '$' && v !== '*';
+}
+
+/**
+ * Locate the outer `(` and `)` of a STEP list attribute slot using STEP trivia
+ * rules (whitespace and `/* ... *\/` comments). Returns `{ leading, inner,
+ * trailing }` when the whole slot is a single parenthesised list, or `null`
+ * otherwise (e.g. a non-list value, unclosed list/comment, or trailing tokens).
+ */
+export function unwrapStepListSlot(
+  slot: string,
+): { leading: string; inner: string; trailing: string } | null {
+  const open = skipStepTrivia(slot, 0);
+  if (open === -1 || slot.charCodeAt(open) !== 0x28 /* '(' */) return null;
+  let depth = 0;
+  let close = -1;
+  for (let i = open; i < slot.length;) {
+    const code = slot.charCodeAt(i);
+    if (code === 0x27 /* "'" */) {
+      const end = stepStringLiteralEnd(slot, i);
+      if (end === -1) return null;
+      i = end;
+    } else if (code === 0x2f /* '/' */ && slot.charCodeAt(i + 1) === 0x2a /* '*' */) {
+      const end = slot.indexOf('*/', i + 2);
+      if (end === -1) return null;
+      i = end + 2;
+    } else if (code === 0x28 /* '(' */) {
+      depth++;
+      i++;
+    } else if (code === 0x29 /* ')' */) {
+      depth--;
+      if (depth === 0) { close = i; break; }
+      i++;
+    } else {
+      i++;
+    }
+  }
+  if (close === -1 || skipStepTrivia(slot, close + 1) !== slot.length) return null;
+  return {
+    leading: slot.slice(0, open),
+    inner: slot.slice(open + 1, close),
+    trailing: slot.slice(close + 1),
+  };
 }

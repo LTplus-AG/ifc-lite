@@ -530,7 +530,7 @@ export function createDrawingExport({
     for (const { polygon, style: { strokeColor, lineWeight }, geometry: pathData } of styledPolygons) {
       if (pathData) {
         // lineWeight is in mm on paper
-        const svgLineWeight = lineWeight * 0.3; // Scale down for better appearance
+        const svgLineWeight = lineWeight;
         svg += `      <path d="${pathData}" fill="none" stroke="${escapeXml(strokeColor)}" stroke-width="${svgNum(svgLineWeight, 4)}" ${entityIdAttr(polygon.entityId)}/>\n`;
       }
     }
@@ -578,7 +578,7 @@ export function createDrawingExport({
       const paperEnd = modelToPaper(end.x, end.y);
 
       // lineWidth is in mm on paper
-      const svgLineWidth = lineWidth * 0.3;
+      const svgLineWidth = lineWidth;
       const dashAttr = dashArray ? ` stroke-dasharray="${dashArray}"` : '';
       svg += `      <line x1="${svgNum(paperStart.x, 4)}" y1="${svgNum(paperStart.y, 4)}" x2="${svgNum(paperEnd.x, 4)}" y2="${svgNum(paperEnd.y, 4)}" stroke="${strokeColor}" stroke-width="${svgNum(svgLineWidth, 4)}"${dashAttr}/>\n`;
     }
@@ -685,6 +685,7 @@ export function createDrawingExport({
       : undefined;
     const markups = markupsDxf({ areas: polygonArea2DResults, texts: textAnnotations2D, clouds: cloudAnnotations2D }, drawing, svgExportScale(displayOptions.scale), coordinateTransform);
     const dxf = exportToDXF(drawing, {
+      plotPenColors: true,
       showHiddenLines: displayOptions.showHiddenLines,
       coordinateTransform,
       metadataComment,

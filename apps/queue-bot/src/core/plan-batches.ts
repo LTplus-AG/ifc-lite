@@ -160,22 +160,13 @@ function mergeNext(ctx: PlanContext, b: BatchMemory, notYet: ReadonlyMap<number,
   const refused = next.mergeRefused;
   if (refused && refused.count >= MAX_MERGE_REFUSALS) {
     if (RULE_VIOLATION_REFUSAL.test(refused.detail)) {
-      const hold = ctx.policy.labels.hold;
       const reason = refused.detail.replace(/\s+/g, ' ').trim();
-      ctx.patchPr(next.pr, (p) => (p.labels.includes(hold) ? p : { ...p, labels: [...p.labels, hold] }));
-      ctx.mutate({ kind: 'label', pr: next.pr, add: [hold], remove: [] });
-      if (ctx.enabled) {
-        ctx.emit({
-          kind: 'comment',
-          target: next.pr,
-          inReplyTo: null,
-          body: `Placed on \`${hold}\` after GitHub refused to merge this PR from \`${b.ref}\` ${refused.count} times due to a repository rule violation (${reason}). Resolve the blocking rule, then remove \`${hold}\` or comment \`/queue release\`.`,
-        });
-      }
+      eject(ctx, next.pr, next.headSha, 'not-ready', `${reason} (fix the blocking rule, then push or comment /queue retry)`);
+      ctx.mem.entries[String(next.pr)].ejectedHead = next.headSha;
       ctx.emit({
         kind: 'alert',
         severity: 'info',
-        text: `GitHub refused to merge #${next.pr} from ${b.ref} ${refused.count} times (rule violation); placed #${next.pr} on ${hold} and rebuilding remaining PRs on main`,
+        text: `GitHub refused to merge #${next.pr} from ${b.ref} ${refused.count} times (rule violation); ejected #${next.pr} and rebuilding remaining PRs on main`,
       });
       return 'discard';
     }

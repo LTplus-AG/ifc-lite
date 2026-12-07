@@ -758,7 +758,7 @@ describe('transient mergeable unknown', () => {
     expect(withPendingCheck.actions).toContainEqual(expect.objectContaining({ kind: 'buildBatch', prs: [2, 3] }));
   });
 
-  it('auto-holds a PR on repeated 405 repository rule violations instead of re-batching it', () => {
+  it('ejects a PR durably on repeated 405 repository rule violations instead of re-batching it', () => {
     const p1 = pr(1);
     const p2 = pr(2);
     const p3 = pr(3);
@@ -810,13 +810,55 @@ describe('transient mergeable unknown', () => {
         }),
       }),
     );
-    expect(res.actions).toContainEqual({ kind: 'label', pr: 2, add: ['queue:hold'], remove: [] });
     expect(res.actions).toContainEqual(
-      expect.objectContaining({ kind: 'comment', target: 2, inReplyTo: null, body: expect.stringContaining('Placed on `queue:hold`') }),
+      expect.objectContaining({
+        kind: 'eject',
+        pr: 2,
+        reason: 'not-ready',
+        evidence: expect.stringContaining('Repository rule violations found'),
+      }),
     );
     expect(res.actions).toContainEqual({ kind: 'deleteRef', name: 'queue/main/b-0001' });
     expect(res.actions).toContainEqual(expect.objectContaining({ kind: 'buildBatch', base: sha('m1'), prs: [3] }));
-    expect(res.actions).toContainEqual(expect.objectContaining({ kind: 'queueCheck', pr: 2, status: 'held', title: 'Waiting: on hold (queue:hold)' }));
+    expect(res.actions).toContainEqual(
+      expect.objectContaining({ kind: 'queueCheck', pr: 2, status: 'waiting', title: expect.stringContaining('Push a fix to requeue') }),
+    );
+    expect(res.memory.entries['2'].ejectedHead).toBe(p2.headSha);
     expect(res.memory.batches.map((b) => b.entries.map((e) => e.pr))).toEqual([[3]]);
+
+    // Next tick with no hold label still keeps #2 excluded until a new head or /queue retry.
+    const nextTick = step(
+      world({
+        prs: [p2],
+        policy: sizeThree,
+        base: { ref: 'main', sha: sha('m1'), tree: 't1' },
+        memory: res.memory,
+      }),
+    );
+    expect(ofKind(nextTick.actions, 'buildBatch')).toEqual([]);
+    expect(nextTick.memory.entries['2'].ejectedHead).toBe(p2.headSha);
+
+    const retried = step(
+      world({
+        prs: [p2],
+        policy: sizeThree,
+        switches: { queueEnabled: true, grokKill: 'on' },
+        base: { ref: 'main', sha: sha('m1'), tree: 't1' },
+        memory: { ...nextTick.memory, batches: [] },
+        commands: [
+          {
+            commentId: 991,
+            target: 2,
+            author: 'louistrue',
+            authorCanWrite: true,
+            body: '/queue retry',
+            grokRun: null,
+            createdAt: T0 + 120_000,
+          },
+        ],
+      }),
+    );
+    expect(retried.memory.entries['2'].ejectedHead).toBeNull();
+    expect(retried.actions).toContainEqual(expect.objectContaining({ kind: 'buildBatch', prs: [2] }));
   });
 });

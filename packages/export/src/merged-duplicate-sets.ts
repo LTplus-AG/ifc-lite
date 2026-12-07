@@ -25,7 +25,7 @@ import { withoutComments } from './step-comment-skip.js';
 import { stepRecordFrame, frameArgs } from './step-record-frame.js';
 import { refsOutsideStrings } from './step-subset-relations.js';
 
-/** How many elements the warning names. */
+/** How many elements or GlobalIds each warning names. */
 const NAMED_ELEMENTS = 3;
 
 const refOf = (item: string | undefined): number | undefined => {
@@ -57,12 +57,12 @@ function summary(count: number, head: string, entries: ReadonlySet<string>): str
  */
 export function keptApartWarnings(
   lines: readonly string[],
-  keptApart: ReadonlySet<number>,
+  keptApartById: ReadonlyMap<number, string>,
   untyped: readonly (readonly [number, number, number])[],
   modelOffsets: ReadonlyMap<string, number>,
   guidOf: (line: string) => string | null,
 ): string[] {
-  if (keptApart.size === 0) return [];
+  if (keptApartById.size === 0) return [];
   const names = new Map<number, string>(), setsOf = new Map<number, number[]>(), lineOf = new Map<number, string>();
   for (const line of lines) {
     const frame = stepRecordFrame(line);
@@ -88,6 +88,15 @@ export function keptApartWarnings(
       }
     }
   }
+  const keptApart = new Set<number>(), keptGuids = new Set<string>();
+  for (const [id, origGuid] of keptApartById) {
+    if (!lineOf.has(id)) continue;
+    keptApart.add(id);
+    keptGuids.add(origGuid);
+  }
+  if (keptApart.size === 0) return [];
+  const namedGuids = [...keptGuids].sort().slice(0, NAMED_ELEMENTS).join(', ');
+  const headline = `${keptApart.size} record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): ${namedGuids}`;
   const label = modelLabel(modelOffsets);
   const guid = (id: number) => guidOf(lineOf.get(id) ?? '') ?? `#${id}`;
   const entries = new Set<string>(), elements = new Set<number>();
@@ -105,7 +114,7 @@ export function keptApartWarnings(
   }
   const occurrences = new Set<number>(), typeEntries = new Set<string>();
   for (const [occurrence, type, rel] of untyped) {
-    if (!keptApart.has(type)) continue;
+    if (!keptApart.has(type) || !lineOf.has(occurrence)) continue;
     const line = lineOf.get(occurrence) ?? '';
     const frame = stepRecordFrame(line);
     const keyword = frame === null ? 'occurrence' : line.slice(frame.head.typeStart, frame.head.typeEnd).toLowerCase();
@@ -115,5 +124,5 @@ export function keptApartWarnings(
   }
   const sameName = 'element(s) now carry property sets of the same name from different models, all kept';
   const keptType = "occurrence(s) keep the first model's type over a later model's edited type";
-  return [...summary(elements.size, sameName, entries), ...summary(occurrences.size, keptType, typeEntries)];
+  return [headline, ...summary(elements.size, sameName, entries), ...summary(occurrences.size, keptType, typeEntries)];
 }

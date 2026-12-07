@@ -377,15 +377,15 @@ pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (St
             out.push('\n');
             stats.written += 1;
         }
-        if i + 1 < models.len() { warnings::forget_omitted_guids(&out[model_start..], &schema, &upgrade.omitted, &mut upgrade_omissions, &mut guid_to_final, &mut emitted_guids, &mut parents); }
+        if i + 1 < models.len() { warnings::forget_omitted_guids(&out[model_start..], &schema, &upgrade.omitted, &mut upgrade_omissions, &mut guid_to_final, &mut emitted_guids, &mut parents, &mut kept_apart); }
         checks.forms.durations.finish_merged_model(model.content, plan.written_projects(&index.projects, &included, offset));
         offset = next;
     }
     warnings::push_merge_warnings(&mut stats, refused_refs_total, unrepresented_types_kept, &schema);
-    let untyped = std::mem::take(&mut parents.untyped);
-    if let Err(error) = warnings::finish_output(&mut out, &mut stats, &schema, &slot_fill, &mut checks, parents, &upgrade, offset, data) {
-        return stats.refused(error);
-    }
+    let untyped = match warnings::finish_merged_output(&mut out, &mut stats, &schema, &slot_fill, &mut checks, parents, &mut kept_apart, &upgrade, offset, data) {
+        Ok(untyped) => untyped,
+        Err(error) => return stats.refused(error),
+    };
     stats.warnings.extend(kept_apart.warnings(&out, &untyped)); // on the final records, as TypeScript reads them
     (out, stats)
 }

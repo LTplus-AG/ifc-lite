@@ -1404,3 +1404,62 @@ fn releases_untyped_warnings_when_losing_typing_rel_is_omitted_by_upgrade_prunin
     );
     assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
 }
+
+#[test]
+fn retracts_kept_apart_headline_counts_and_guids_when_omitted_by_upgrade_pruning() {
+    let grid_guid = guid("0gridomit"); // sorts before WALL so a stale leak appears first
+    let wall = guid("wall");
+    let building_2x3 = |tag: &str, wall_name: &str| vec![
+        format!("#1=IFCPROJECT('{}',$,'P',$,$,$,$,$,#3);", guid(&format!("pg{tag}"))),
+        "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);".into(),
+        "#3=IFCUNITASSIGNMENT((#2));".into(),
+        format!("#4=IFCBUILDINGSTOREY('{}',$,'Ground',$,$,$,$,$,.ELEMENT.,0.);", guid(&format!("sg{tag}"))),
+        format!("#5=IFCRELAGGREGATES('{}',$,$,$,#1,(#4));", guid(&format!("rag{tag}"))),
+        format!("#6=IFCWALL('{wall}',$,'{wall_name}',$,$,$,$,'W-1');"),
+        format!("#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('{}',$,$,$,(#6),#4);", guid(&format!("rcg{tag}"))),
+    ];
+    let grid_with_curve = |name: &str, bezier: bool| vec![
+        "#50=IFCCARTESIANPOINT((0.,0.));".into(),
+        "#51=IFCCARTESIANPOINT((1.,1.));".into(),
+        if bezier { "#52=IFCBEZIERCURVE(1,(#50,#51),.UNSPECIFIED.,.F.,.F.);" } else { "#52=IFCPOLYLINE((#50,#51));" }.into(),
+        "#53=IFCCARTESIANPOINT((0.,0.,0.));".into(),
+        "#54=IFCAXIS2PLACEMENT3D(#53,$,$);".into(),
+        "#55=IFCLOCALPLACEMENT($,#54);".into(),
+        "#56=IFCGRIDAXIS('U',#52,.T.);".into(),
+        "#57=IFCGRIDAXIS('V',#52,.T.);".into(),
+        format!("#58=IFCGRID('{grid_guid}',$,'{name}',$,$,#55,$,(#56),(#57),$);"),
+    ];
+    let mut a = building_2x3("a", "Wall");
+    a.extend(grid_with_curve("Grid A", false));
+
+    // (a) All kept-apart records omitted (2-model final prune and 3-model mid-merge release_omitted): zero warning.
+    let mut b_only_omitted = building_2x3("b", "Wall");
+    b_only_omitted.extend(grid_with_curve("Grid B", true));
+    for models in [
+        vec![("a", a.clone()), ("b", b_only_omitted.clone())],
+        vec![("a", a.clone()), ("b", b_only_omitted), ("c", building_2x3("c", "Wall"))],
+    ] {
+        let files: Vec<(String, String)> = models.into_iter().map(|(id, lines)| (id.to_string(), file("IFC2X3", &lines))).collect();
+        let (out, warnings) = merge(&files, &ifc4());
+        assert_eq!(lines_of(&out, "IFCGRID").len(), 1, "{out}");
+        assert!(warnings.is_empty(), "all kept-apart records were omitted: {warnings:?}");
+        assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
+    }
+
+    // (b) One kept-apart record omitted (grid_guid) and one survives (wall): headline reports count 1 naming only wall.
+    let mut b_partial = building_2x3("b", "Wall (edited)");
+    b_partial.extend(grid_with_curve("Grid B", true));
+    for models in [
+        vec![("a", a.clone()), ("b", b_partial.clone())],
+        vec![("a", a), ("b", b_partial), ("c", building_2x3("c", "Wall"))],
+    ] {
+        let files: Vec<(String, String)> = models.into_iter().map(|(id, lines)| (id.to_string(), file("IFC2X3", &lines))).collect();
+        let (out, warnings) = merge(&files, &ifc4());
+        assert_eq!(lines_of(&out, "IFCGRID").len(), 1, "{out}");
+        assert_eq!(lines_of(&out, "IFCWALL").len(), 2, "{out}");
+        assert_eq!(warnings, vec![format!(
+            "1 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): {wall}"
+        )]);
+        assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
+    }
+}

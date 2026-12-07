@@ -46,11 +46,11 @@ fn summary(count: usize, head: &str, entries: &BTreeSet<String>) -> Option<Strin
 /// second's copy. `models` is each model's id offset and label, in merge order.
 pub(super) fn kept_apart_warnings(
     out: &str,
-    kept_apart: &HashSet<u32>,
+    kept_apart_by_id: &HashMap<u32, String>,
     untyped: &[(u32, u32, u32)],
     models: &[(u32, String)],
 ) -> Vec<String> {
-    if kept_apart.is_empty() {
+    if kept_apart_by_id.is_empty() {
         return Vec::new();
     }
     let (mut names, mut sets_of, mut line_of) = (HashMap::new(), HashMap::<u32, Vec<u32>>::new(), HashMap::new());
@@ -75,6 +75,23 @@ pub(super) fn kept_apart_warnings(
             }
         }
     }
+    let mut kept_apart = HashSet::new();
+    let mut kept_guids: BTreeSet<&str> = BTreeSet::new();
+    for (&id, orig_guid) in kept_apart_by_id {
+        if line_of.contains_key(&id) {
+            kept_apart.insert(id);
+            kept_guids.insert(orig_guid.as_str());
+        }
+    }
+    if kept_apart.is_empty() {
+        return Vec::new();
+    }
+    let named_guids: Vec<&str> = kept_guids.iter().take(NAMED_ELEMENTS).copied().collect();
+    let headline = format!(
+        "{} record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): {}",
+        kept_apart.len(),
+        named_guids.join(", "),
+    );
     let guid = |id: u32| {
         line_of.get(&id).and_then(|(_, line)| read_leading_guid(line)).unwrap_or_else(|| format!("#{id}"))
     };
@@ -96,7 +113,7 @@ pub(super) fn kept_apart_warnings(
         }
     }
     let (mut occurrences, mut typed) = (HashSet::new(), BTreeSet::new());
-    for &(occurrence, ty, rel) in untyped.iter().filter(|(_, ty, _)| kept_apart.contains(ty)) {
+    for &(occurrence, ty, rel) in untyped.iter().filter(|&&(occ, ty, _)| kept_apart.contains(&ty) && line_of.contains_key(&occ)) {
         let kind = line_of.get(&occurrence).map_or("occurrence".to_owned(), |(keyword, _)| {
             let lower = keyword.to_ascii_lowercase();
             lower.strip_prefix("ifc").unwrap_or(&lower).to_owned()
@@ -107,6 +124,6 @@ pub(super) fn kept_apart_warnings(
     }
     let same_name = "element(s) now carry property sets of the same name from different models, all kept";
     let kept_type = "occurrence(s) keep the first model's type over a later model's edited type";
-    let warnings = [summary(elements.len(), same_name, &entries), summary(occurrences.len(), kept_type, &typed)];
+    let warnings = [Some(headline), summary(elements.len(), same_name, &entries), summary(occurrences.len(), kept_type, &typed)];
     warnings.into_iter().flatten().collect()
 }

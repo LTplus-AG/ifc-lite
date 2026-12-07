@@ -1217,4 +1217,56 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     expect(warnings.some(w => w.includes('not typed by'))).toBe(false);
     expect(dangling(content)).toEqual([]);
   });
+
+  it('retracts kept-apart headline counts and GlobalIds when kept-apart records are omitted by upgrade pruning', async () => {
+    const gridGuid = guid('0gridomit'); // sorts before WALL so a stale leak appears first
+    const building2x3 = (tag: string, wallName = 'Wall') => [
+      `#1=IFCPROJECT('${guid(`pg${tag}`)}',$,'P',$,$,$,$,$,#3);`,
+      '#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      '#3=IFCUNITASSIGNMENT((#2));',
+      `#4=IFCBUILDINGSTOREY('${guid(`sg${tag}`)}',$,'Ground',$,$,$,$,$,.ELEMENT.,0.);`,
+      `#5=IFCRELAGGREGATES('${guid(`rag${tag}`)}',$,$,$,#1,(#4));`,
+      `#6=IFCWALL('${WALL}',$,'${wallName}',$,$,$,$,'W-1');`,
+      `#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(`rcg${tag}`)}',$,$,$,(#6),#4);`,
+    ];
+    const gridWithCurve = (name: string, bezier: boolean) => [
+      '#50=IFCCARTESIANPOINT((0.,0.));',
+      '#51=IFCCARTESIANPOINT((1.,1.));',
+      bezier ? '#52=IFCBEZIERCURVE(1,(#50,#51),.UNSPECIFIED.,.F.,.F.);' : '#52=IFCPOLYLINE((#50,#51));',
+      '#53=IFCCARTESIANPOINT((0.,0.,0.));',
+      '#54=IFCAXIS2PLACEMENT3D(#53,$,$);',
+      '#55=IFCLOCALPLACEMENT($,#54);',
+      "#56=IFCGRIDAXIS('U',#52,.T.);",
+      "#57=IFCGRIDAXIS('V',#52,.T.);",
+      `#58=IFCGRID('${gridGuid}',$,'${name}',$,$,#55,$,(#56),(#57),$);`,
+    ];
+    const a = [...building2x3('a'), ...gridWithCurve('Grid A', false)];
+
+    // (a) All kept-apart records omitted (both 2-model final prune and 3-model mid-merge releaseOmitted): zero kept-apart warning.
+    const bOnlyOmitted = [...building2x3('b'), ...gridWithCurve('Grid B', true)];
+    for (const inputs of [
+      [await model('a', a, 'IFC2X3'), await model('b', bOnlyOmitted, 'IFC2X3')],
+      [await model('a', a, 'IFC2X3'), await model('b', bOnlyOmitted, 'IFC2X3'), await model('c', building2x3('c'), 'IFC2X3')],
+    ]) {
+      const { content, warnings } = await merge(inputs, { schema: 'IFC4' });
+      expect(linesOf(content, 'IFCGRID')).toHaveLength(1);
+      expect(keptApart(warnings)).toEqual([]);
+      expect(dangling(content)).toEqual([]);
+    }
+
+    // (b) One kept-apart record omitted (gridGuid) and one survives (WALL): headline reports count 1 naming only WALL.
+    const bPartial = [...building2x3('b', 'Wall (edited)'), ...gridWithCurve('Grid B', true)];
+    for (const inputs of [
+      [await model('a', a, 'IFC2X3'), await model('b', bPartial, 'IFC2X3')],
+      [await model('a', a, 'IFC2X3'), await model('b', bPartial, 'IFC2X3'), await model('c', building2x3('c'), 'IFC2X3')],
+    ]) {
+      const { content, warnings } = await merge(inputs, { schema: 'IFC4' });
+      expect(linesOf(content, 'IFCGRID')).toHaveLength(1);
+      expect(linesOf(content, 'IFCWALL')).toHaveLength(2);
+      expect(keptApart(warnings)).toEqual([
+        `1 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): ${WALL}`,
+      ]);
+      expect(dangling(content)).toEqual([]);
+    }
+  });
 });

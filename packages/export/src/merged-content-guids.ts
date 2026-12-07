@@ -104,9 +104,6 @@ export function matchCopy<R extends RecordOrigin>(copies: Iterable<R>, typeUpper
   return apart ? 'apart' : undefined;
 }
 
-/** How many GlobalIds the kept-apart warning names. */
-const NAMED_GUIDS = 3;
-
 /** What an emitted GlobalId resolves to: the record that wrote it, its unit scale, and whether a later repeat may unify onto it. */
 export interface GuidRecord extends GuidShapeSource, RecordOrigin {
   finalId: number;
@@ -124,19 +121,26 @@ export interface GuidRecord extends GuidShapeSource, RecordOrigin {
  * edit unifies onto it rather than being re-stamped again.
  */
 export class MergedGuids extends Map<string, GuidRecord> {
-  private keptApart = 0;
-  private readonly keptApartGuids = new Set<string>();
-  private readonly copies = new Map<string, string[]>();
-  private readonly keptApartIds = new Set<number>();
+  /** Final id → repeated GlobalId for each kept-apart copy; single source of truth for warnings and releaseOmitted. */
+  private readonly keptApartById = new Map<number, string>();
+  private readonly copies = new Map<string, Array<{ finalId: number; minted: string }>>();
 
   /** A record repeating `guid` was kept apart by content and re-stamped as `minted`, written as `finalId`. */
   noteKeptApart(guid: string, minted: string, finalId: number): void {
-    this.keptApart++;
-    this.keptApartIds.add(finalId);
-    this.keptApartGuids.add(guid);
+    this.keptApartById.set(finalId, guid);
     const copies = this.copies.get(guid);
-    if (copies === undefined) this.copies.set(guid, [minted]);
-    else copies.push(minted);
+    if (copies === undefined) this.copies.set(guid, [{ finalId, minted }]);
+    else copies.push({ finalId, minted });
+  }
+
+  /** Drop kept-apart state for records omitted by a later pass (e.g. schema-upgrade pruning). */
+  releaseOmitted(omitted: ReadonlySet<number>): void {
+    for (const id of omitted) this.keptApartById.delete(id);
+    for (const [guid, list] of this.copies) {
+      const kept = list.filter(entry => !omitted.has(entry.finalId));
+      if (kept.length === 0) this.copies.delete(guid);
+      else if (kept.length !== list.length) this.copies.set(guid, kept);
+    }
   }
 
   /** {@link matchCopy} over the record written under `guid` and every copy re-stamped from it. */
@@ -150,24 +154,23 @@ export class MergedGuids extends Map<string, GuidRecord> {
   }
 
   private copiesOf(guid: string): GuidRecord[] {
-    return [guid, ...this.copies.get(guid) ?? []].map(g => this.get(g)).filter((r): r is GuidRecord => r !== undefined);
+    return [guid, ...(this.copies.get(guid) ?? []).map(entry => entry.minted)]
+      .map(g => this.get(g))
+      .filter((r): r is GuidRecord => r !== undefined);
   }
 
   /**
    * The kept-apart warning, then {@link keptApartWarnings} over the written
-   * `lines`. `untyped` holds each occurrence a later typing relation lost to an earlier one, with that relation's
-   * type and the relation itself.
+   * `lines` (deriving headline count and named GlobalIds from surviving records
+   * only). `untyped` holds each occurrence a later typing relation lost to an
+   * earlier one, with that relation's type and the relation itself.
    */
   warnings(
     lines: readonly string[],
     modelOffsets: ReadonlyMap<string, number>,
     untyped: readonly (readonly [number, number, number])[],
   ): string[] {
-    if (this.keptApart === 0) return [];
-    const named = [...this.keptApartGuids].sort().slice(0, NAMED_GUIDS).join(', ');
-    return [
-      `${this.keptApart} record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): ${named}`,
-      ...keptApartWarnings(lines, this.keptApartIds, untyped, modelOffsets, readLeadingGuid),
-    ];
+    if (this.keptApartById.size === 0) return [];
+    return keptApartWarnings(lines, this.keptApartById, untyped, modelOffsets, readLeadingGuid);
   }
 }

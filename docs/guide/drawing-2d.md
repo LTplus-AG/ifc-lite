@@ -228,8 +228,9 @@ const marked = withLevelMarkers(section, [
   anchorBounds: section.bounds,
 });
 
-// marked.bounds holds the markers; marked.geometryBounds keeps the section's own extent.
-const withMarkers = boundsWithLevelMarkerExtents(marked.geometryBounds!, marked.levelMarkers ?? []);
+// marked.bounds holds the markers. marked.geometryBounds keeps the section's own
+// extent, and is set only when markers were added.
+const withMarkers = boundsWithLevelMarkerExtents(marked.geometryBounds ?? marked.bounds, marked.levelMarkers ?? []);
 ```
 
 The viewer anchors the markers to the extent its Fit frames, so a small detached object far from the building does not stretch the datum lines.

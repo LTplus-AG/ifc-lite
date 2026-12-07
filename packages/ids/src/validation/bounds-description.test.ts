@@ -165,7 +165,7 @@ describe('a bounds restriction is described by every facet it checks (#13031)', 
       'Code maxLength 3': 'Property "Probe_Set.Code" must be at most 3 characters long',
       'Code minLength 5': 'Property "Probe_Set.Code" must be at least 5 characters long',
       'Code length 2': 'Property "Probe_Set.Code" must be exactly 2 characters long',
-      'Ratio 0 to 10, fractionDigits 1': 'Property "Probe_Set.Ratio" must be between 0 and 10 and given to at most 1 decimal places',
+      'Ratio 0 to 10, fractionDigits 1': 'Property "Probe_Set.Ratio" must be between 0 and 10 and given to at most 1 decimal place',
       'Ratio totalDigits 2': 'Property "Probe_Set.Ratio" must be at most 2 digits long',
       'Ratio over 0 and under 5': 'Property "Probe_Set.Ratio" must be greater than 0 and less than 5',
       'Ratio at least 0 and under 5': 'Property "Probe_Set.Ratio" must be at least 0 and less than 5',
@@ -177,7 +177,7 @@ describe('a bounds restriction is described by every facet it checks (#13031)', 
       'Code maxLength 3': 'Eigenschaft "Probe_Set.Code" muss höchstens 3 Zeichen lang sein',
       'Code minLength 5': 'Eigenschaft "Probe_Set.Code" muss mindestens 5 Zeichen lang sein',
       'Code length 2': 'Eigenschaft "Probe_Set.Code" muss genau 2 Zeichen lang sein',
-      'Ratio 0 to 10, fractionDigits 1': 'Eigenschaft "Probe_Set.Ratio" muss zwischen 0 und 10 und mit höchstens 1 Nachkommastellen angegeben sein',
+      'Ratio 0 to 10, fractionDigits 1': 'Eigenschaft "Probe_Set.Ratio" muss zwischen 0 und 10 und mit höchstens 1 Nachkommastelle angegeben sein',
       'Ratio totalDigits 2': 'Eigenschaft "Probe_Set.Ratio" muss höchstens 2-stellig sein',
       'Ratio over 0 and under 5': 'Eigenschaft "Probe_Set.Ratio" muss größer als 0 und kleiner als 5 sein',
       'Ratio at least 0 and under 5': 'Eigenschaft "Probe_Set.Ratio" muss mindestens 0 und kleiner als 5 sein',
@@ -232,7 +232,7 @@ describe('a bounds restriction is described by every facet it checks (#13031)', 
       ru: {
         lengths: 'длиной не менее 2 симв. и длиной не более 8 симв.',
         exactLength: 'длиной ровно 4 симв.',
-        digits: 'не более 5 цифр и не более 2 знаков после запятой',
+        digits: 'с числом цифр не более 5 и с числом знаков после запятой не более 2',
         exclusivePair: 'больше, чем 0 и меньше 1',
         unreadable: 'в пределах нечитаемого ограничения (xs:maxLength="three")',
       },
@@ -243,6 +243,53 @@ describe('a bounds restriction is described by every facet it checks (#13031)', 
       exactLength: 'exactly 4 characters',
       digits: '<= 5 total digits and <= 2 fraction digits',
       exclusivePair: '> 0 and < 1',
+    });
+  });
+
+  it('a count of 1 reads in the singular, and the facets that were read stay beside one that was not', () => {
+    const shapes: Record<string, IDSConstraint> = {
+      lengthOne: { type: 'bounds', length: 1 },
+      lengthsOne: { type: 'bounds', minLength: 1, maxLength: 1 },
+      digitsOne: { type: 'bounds', totalDigits: 1, fractionDigits: 1 },
+      // `<xs:minInclusive value="0"/><xs:maxInclusive value="oops"/>` on xs:double.
+      partlyUnreadable: { type: 'bounds', minInclusive: 0, unparseableFacets: [{ facet: 'maxInclusive', rawValue: 'oops' }] },
+    };
+    const locales: SupportedLocale[] = ['en', 'de', 'fr', 'it', 'ru'];
+    const described = Object.fromEntries(locales.map((locale) => {
+      const t = createTranslationService(locale);
+      return [locale, Object.fromEntries(Object.entries(shapes).map(([k, c]) => [k, t.describeConstraint(c)]))];
+    }));
+    expect(described).toEqual({
+      en: {
+        lengthOne: 'exactly 1 character long',
+        lengthsOne: 'at least 1 character long and at most 1 character long',
+        digitsOne: 'at most 1 digit long and given to at most 1 decimal place',
+        partlyUnreadable: 'at least 0 and within a restriction that cannot be read (xs:maxInclusive="oops")',
+      },
+      de: {
+        lengthOne: 'genau 1 Zeichen lang',
+        lengthsOne: 'mindestens 1 Zeichen lang und höchstens 1 Zeichen lang',
+        digitsOne: 'höchstens 1-stellig und mit höchstens 1 Nachkommastelle angegeben',
+        partlyUnreadable: 'mindestens 0 und innerhalb einer nicht lesbaren Einschränkung (xs:maxInclusive="oops")',
+      },
+      fr: {
+        lengthOne: "d'une longueur de 1 caractère exactement",
+        lengthsOne: "d'une longueur d'au moins 1 caractère et d'une longueur d'au plus 1 caractère",
+        digitsOne: "d'au plus 1 chiffre et d'au plus 1 décimale",
+        partlyUnreadable: 'au moins 0 et dans une restriction illisible (xs:maxInclusive="oops")',
+      },
+      it: {
+        lengthOne: 'di esattamente 1 carattere',
+        lengthsOne: 'di almeno 1 carattere e di al massimo 1 carattere',
+        digitsOne: 'di al massimo 1 cifra e di al massimo 1 cifra decimale',
+        partlyUnreadable: 'almeno 0 e entro una restrizione illeggibile (xs:maxInclusive="oops")',
+      },
+      ru: {
+        lengthOne: 'длиной ровно 1 симв.',
+        lengthsOne: 'длиной не менее 1 симв. и длиной не более 1 симв.',
+        digitsOne: 'с числом цифр не более 1 и с числом знаков после запятой не более 1',
+        partlyUnreadable: 'не менее 0 и в пределах нечитаемого ограничения (xs:maxInclusive="oops")',
+      },
     });
   });
 });

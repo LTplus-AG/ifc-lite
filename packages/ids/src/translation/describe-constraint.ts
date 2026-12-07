@@ -106,14 +106,6 @@ function describeBounds(
   translations: Translations
 ): string {
   const t = translations.constraints.bounds;
-  // A facet that could not be read makes the restriction reject every
-  // value (#4231); "any value" said the opposite (#13031).
-  const unreadable = constraint.unparseableFacets ?? [];
-  if (unreadable.length > 0) {
-    return interpolate(t.unreadable, {
-      facets: unreadable.map((f) => `xs:${f.facet}="${f.rawValue}"`).join(', '),
-    });
-  }
 
   // Date, time and duration bounds are kept as lexemes (#7399).
   const tb = constraint.temporalBounds;
@@ -131,15 +123,26 @@ function describeBounds(
   if (minExclusive !== undefined) parts.push(interpolate(t.greaterThan, { min: minExclusive }));
   if (!pair && maxInclusive !== undefined) parts.push(interpolate(t.atMost, { max: maxInclusive }));
   if (maxExclusive !== undefined) parts.push(interpolate(t.lessThan, { max: maxExclusive }));
-  const counts: Array<[keyof typeof t, number | undefined]> = [
-    ['length', constraint.length],
-    ['minLength', constraint.minLength],
-    ['maxLength', constraint.maxLength],
-    ['totalDigits', constraint.totalDigits],
-    ['fractionDigits', constraint.fractionDigits],
+  // A count of 1 takes its own words ("1 decimal place", not "places").
+  const counts: Array<[keyof typeof t, keyof typeof t, number | undefined]> = [
+    ['length', 'lengthOne', constraint.length],
+    ['minLength', 'minLengthOne', constraint.minLength],
+    ['maxLength', 'maxLengthOne', constraint.maxLength],
+    ['totalDigits', 'totalDigitsOne', constraint.totalDigits],
+    ['fractionDigits', 'fractionDigitsOne', constraint.fractionDigits],
   ];
-  for (const [key, count] of counts) {
-    if (count !== undefined) parts.push(interpolate(t[key], { count }));
+  for (const [key, keyOne, count] of counts) {
+    if (count !== undefined) parts.push(interpolate(t[count === 1 ? keyOne : key], { count }));
+  }
+
+  // A facet that could not be read makes the restriction reject every
+  // value (#4231); "any value" said the opposite (#13031). The facets that
+  // were read are still named, before it.
+  const unreadable = constraint.unparseableFacets ?? [];
+  if (unreadable.length > 0) {
+    parts.push(interpolate(t.unreadable, {
+      facets: unreadable.map((f) => `xs:${f.facet}="${f.rawValue}"`).join(', '),
+    }));
   }
 
   if (parts.length === 0) return 'any value';

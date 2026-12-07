@@ -94,7 +94,7 @@ export function destroyInstancedRteDeltaStream(stream: InstancedRteDeltaStream):
 
 /** Force the next upload to repack every occurrence (its canonical anchors changed). */
 export function invalidateInstancedRteDeltas(stream: InstancedRteDeltaStream): void {
-  getGpuCodecRuntime()?.freeRte(stream.gpu);
+  getGpuCodecRuntime()?.drop(stream.gpu);
   stream.gpu = undefined;
   stream.srcBuf = undefined;
   stream.srcExact = false;
@@ -131,9 +131,8 @@ export function uploadInstancedRteDeltas(
     }
     const stream = template.rteDeltas;
     if (sameCamera(stream.camera, camera)) return stream.runs;
-    if (stream.scratch.length < template.instanceCount * DELTA_FLOATS) {
-      stream.scratch = new Float32Array(template.instanceCount * DELTA_FLOATS);
-    }
+    const need = Math.max(template.instanceCount, (stream.buffer.size / INSTANCED_RTE_DELTA_STRIDE_BYTES) | 0) * DELTA_FLOATS;
+    if (stream.scratch.length < need) stream.scratch = new Float32Array(need);
     const runs = packInstanceDeltas(template.canonicalAnchors, template.instanceCount, camera, stream.scratch);
     if (runs.length > 0) {
       const first = runs[0]!.first, last = runs[runs.length - 1]!;
@@ -145,7 +144,7 @@ export function uploadInstancedRteDeltas(
     return runs;
   };
   const codec = getGpuCodecRuntime();
-  return codec ? codec.uploadRte(device, templates, camera, checkSourceAxis, uploadCpu) : templates.map(uploadCpu);
+  return codec ? codec.rte(device, templates, camera, checkSourceAxis, uploadCpu) : templates.map(uploadCpu);
 }
 
 /**
@@ -162,7 +161,7 @@ export function extendInstancedRteDeltas(
   first: number,
   count: number,
 ): void {
-  if (getGpuCodecRuntime()?.extendRte(device, stream, anchors, first, count, invalidateInstancedRteDeltas)) return;
+  if (getGpuCodecRuntime()?.ext(device, stream, anchors, first, count, invalidateInstancedRteDeltas)) return;
   if (stream.gpu) { invalidateInstancedRteDeltas(stream); return; }
   const camera = stream.camera;
   if (!camera || count <= 0) return;

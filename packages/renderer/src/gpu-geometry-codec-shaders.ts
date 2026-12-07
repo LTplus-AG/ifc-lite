@@ -307,3 +307,10 @@ fn expand_inst_affine(@builtin(global_invocation_id) gid: vec3<u32>) {
   dst[o + 21u] = src[s + 15u];
 }
 `;
+
+/** True when `device` exposes WebGPU compute pipeline APIs (lazy-chunk copy so codec chunk has zero eager imports). */
+export function canUseGpuCompute(d: GPUDevice): boolean {
+  const f = (v: unknown): boolean => typeof v === 'function';
+  return f(d.createComputePipeline) && f(d.createShaderModule) && f(d.createCommandEncoder)
+    && f(d.createBindGroup) && f(d.createBindGroupLayout) && f(d.createPipelineLayout);
+}

@@ -15,7 +15,7 @@
  * `gpu-instance-cull.ts`) so 5,000 km georeferenced models stay sub-millimetre.
  */
 
-import { canUseGpuCompute } from './gpu-codec-loader.js';
+import { canUseGpuCompute } from './gpu-geometry-codec-shaders.js';
 import { computeDispatch2D } from './gpu-geometry-codec-shaders.js';
 import type { WorldPoint } from './relative-to-eye.js';
 import type { InstanceRun, InstancedRteDeltaStream, InstancedRteTemplate } from './instanced-rte.js';
@@ -314,6 +314,7 @@ export function dispatchGpuRteDeltas(
 const INSTANCED_RTE_STRIDE = 32;
 const MAX_SOURCE_ABS = 1e9;
 const MAX_EYE_REL = 1e6;
+const failedRteStreams = new WeakSet<InstancedRteDeltaStream>();
 
 function collectDrawableRunsOnly(
   anchors: Float64Array, count: number, camera: WorldPoint, checkAxis: (v: number) => void,
@@ -350,7 +351,7 @@ export function uploadInstancedRteDeltasGpu(
     }
     const stream = template.rteDeltas, cam = stream.camera;
     if (cam !== null && cam[0] === camera[0] && cam[1] === camera[1] && cam[2] === camera[2]) return stream.runs;
-    if (template.instanceCount > 0 && canComputeRteDeltasOnGpu(device, stream.buffer)) {
+    if (template.instanceCount > 0 && !failedRteStreams.has(stream) && canComputeRteDeltasOnGpu(device, stream.buffer)) {
       const runs = collectDrawableRunsOnly(template.canonicalAnchors, template.instanceCount, camera, checkAxis);
       if (runs.length === 0) { stream.camera = [camera[0], camera[1], camera[2]]; stream.runs = runs; return runs; }
       let cache = stream.gpu;
@@ -366,8 +367,19 @@ export function uploadInstancedRteDeltasGpu(
     return cpuFallback(template);
   });
   if (dispatches.length > 0) {
-    dispatchGpuRteDeltas(device, camera, dispatches);
-    for (const { stream, runs } of commits) { stream.camera = [camera[0], camera[1], camera[2]]; stream.runs = runs; }
+    const scoped = typeof device.pushErrorScope === 'function' && typeof device.popErrorScope === 'function';
+    if (scoped) device.pushErrorScope('validation');
+    let submitted = false;
+    try {
+      dispatchGpuRteDeltas(device, camera, dispatches);
+      submitted = true;
+    } finally {
+      if (scoped) {
+        const fail = () => { for (const { stream } of commits) { destroyGpuRteStreamCache(stream.gpu); stream.gpu = undefined; stream.camera = null; failedRteStreams.add(stream); } };
+        void device.popErrorScope().then((err) => { if (err) fail(); }, fail);
+      }
+    }
+    if (submitted) for (const { stream, runs } of commits) { stream.camera = [camera[0], camera[1], camera[2]]; stream.runs = runs; }
   }
   return results;
 }
@@ -377,7 +389,7 @@ export function extendInstancedRteDeltasGpu(
   device: GPUDevice, stream: InstancedRteDeltaStream, anchors: Float64Array, first: number, count: number,
   invalidate: (s: InstancedRteDeltaStream) => void,
 ): boolean {
-  if (!stream.gpu && !canComputeRteDeltasOnGpu(device, stream.buffer)) return false;
+  if (failedRteStreams.has(stream) || (!stream.gpu && !canComputeRteDeltasOnGpu(device, stream.buffer))) return false;
   if (stream.gpu && extendGpuRteStreamCache(device, stream.gpu, anchors, first, count)) { stream.camera = null; return true; }
   invalidate(stream);
   return true;

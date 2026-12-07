@@ -8,7 +8,7 @@
  * `Renderer.init()`.
  */
 
-import { assembleStreamBuffersGpu, stageSceneBatchBuffersGpu } from './gpu-codec-adapters.js';
+import { assembleStreamIndicesGpu, stageSceneBatchBuffersGpu } from './gpu-codec-adapters.js';
 import {
   appendKeyedInstanceGpu,
   growKeyedTemplateGpu,
@@ -25,16 +25,16 @@ import { releaseTopologyDict } from './gpu-topology-dict.js';
 import { releaseVertexDict } from './gpu-vertex-expander.js';
 import type { GpuCodecRuntime } from './gpu-codec-loader.js';
 
-export const gpuCodecRuntime: GpuCodecRuntime = {
-  stageBatch: stageSceneBatchBuffersGpu,
-  assembleStream: assembleStreamBuffersGpu,
-  releaseDicts: (device) => { releaseTopologyDict(device); releaseVertexDict(device); },
-  beginInstBatch: (device) => new InstancedUploadBatch(device),
-  uploadTemplate: uploadInstancedTemplateGpu,
-  openKeyed: openKeyedTemplateBuffersGpu,
-  appendKeyed: appendKeyedInstanceGpu,
-  growKeyed: growKeyedTemplateGpu,
-  freeRte: destroyGpuRteStreamCache,
-  uploadRte: uploadInstancedRteDeltasGpu,
-  extendRte: extendInstancedRteDeltasGpu,
+export const rt: GpuCodecRuntime = {
+  batch: stageSceneBatchBuffersGpu,
+  asm: assembleStreamIndicesGpu,
+  free: (device) => { releaseTopologyDict(device); releaseVertexDict(device); },
+  inst: (device) => new InstancedUploadBatch(device),
+  tpl: uploadInstancedTemplateGpu,
+  open: openKeyedTemplateBuffersGpu,
+  add: appendKeyedInstanceGpu,
+  grow: growKeyedTemplateGpu,
+  drop: destroyGpuRteStreamCache,
+  rte: uploadInstancedRteDeltasGpu,
+  ext: extendInstancedRteDeltasGpu,
 };

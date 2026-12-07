@@ -8,7 +8,7 @@ import { mergeGeometry } from './scene-geometry.js';
 import { BATCH_CONSTANTS } from './constants.js';
 import { latticeCollapsesGeometry, quantizeInterleaved, type LatticeFrame } from './quantize.js';
 import { createStaticGpuBuffer } from './gpu-static-upload.js';
-import { canUseGpuCompute, getGpuCodecRuntime } from './gpu-codec-loader.js';
+import { getGpuCodecFor } from './gpu-codec-loader.js';
 import type { MergedBatchBytes } from './scene-snapshot-batches.js';
 import { meshUniformArena, type MeshUniformSlot } from './mesh-uniform-arena.js';
 import type { BatchQuantization } from './scene-derived-batches.js';
@@ -94,32 +94,33 @@ export function createSceneBatch(
     allocated.push(buffer);
     return buffer;
   };
-  const codec = canUseGpuCompute(device) ? getGpuCodecRuntime() : null;
+  const codec = getGpuCodecFor(device);
   try {
     let quantized: { min: [number, number, number]; step: number } | undefined;
     let vertexBuffer: GPUBuffer;
     let indexBuffer: GPUBuffer;
     let lod1IndexBuffer: GPUBuffer | undefined;
     let lod1IndexCount: number | undefined;
-    const vertexCount = (merged.vertexData.length / (BATCH_CONSTANTS.BYTES_PER_VERTEX / 4)) | 0;
+    const fPV = BATCH_CONSTANTS.BYTES_PER_VERTEX / 4;
+    const vertexCount = (merged.vertexData.length / fPV) | 0;
     // `auto` also stays f32 when the ~1 mm lattice would collapse or crumple an
     // entity's shape (#9068, #11444); `required` keeps its source batch's decision (#4832).
     const wantsQuant = options.quantized === 'required' || (options.quantized === 'auto'
-      && !latticeCollapsesGeometry(merged.vertexData, BATCH_CONSTANTS.BYTES_PER_VERTEX / 4, merged.indices, meshDataArray));
+      && !latticeCollapsesGeometry(merged.vertexData, fPV, merged.indices, meshDataArray));
     const lodIndices = (options.lod && bucketKey !== undefined && merged.bounds && merged.indices.length >= LOD_MIN_TRIANGLES * 3)
       ? simplifyIndicesByClustering(
-          merged.vertexData, BATCH_CONSTANTS.BYTES_PER_VERTEX / 4, merged.indices,
+          merged.vertexData, fPV, merged.indices,
           lodCellSizeForBounds(merged.bounds.min, merged.bounds.max), { frameOrigin: options.origin },
         )
       : undefined;
     let quantizedData: ReturnType<typeof quantizeInterleaved> = null;
     if (codec) {
-      [vertexBuffer, indexBuffer, quantized, quantizedData, lod1IndexBuffer, lod1IndexCount] = codec.stageBatch(
+      [vertexBuffer, indexBuffer, quantized, quantizedData, lod1IndexBuffer, lod1IndexCount] = codec.batch(
         device, meshDataArray, merged, vertexCount, wantsQuant, lodIndices, options,
         quantizeInterleaved, createStaticGpuBuffer, track, () => { allocated.pop(); },
       );
     } else {
-      quantizedData = wantsQuant ? quantizeInterleaved(merged.vertexData, BATCH_CONSTANTS.BYTES_PER_VERTEX / 4, options.lattice) : null;
+      quantizedData = wantsQuant ? quantizeInterleaved(merged.vertexData, fPV, options.lattice) : null;
       if (!quantizedData && options.quantized === 'required') {
         console.warn(
           `[Scene] derived batch ${options.colorKey} could not inherit its source batch's quantization; ` +
@@ -170,7 +171,7 @@ export function createSceneBatch(
     });
   } catch (error) {
     uniformSlot?.release();
-    codec?.releaseDicts(device);
+    codec?.free(device);
     for (const buffer of allocated) {
       try {
         buffer.destroy();

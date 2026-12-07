@@ -20,7 +20,7 @@
  *    single `GPUCommandEncoder` / `queue.submit()`.
  */
 
-import { canUseGpuCompute } from './gpu-codec-loader.js';
+import { canUseGpuCompute } from './gpu-geometry-codec-shaders.js';
 import { computeDispatch2D, INSTANCED_EXPAND_WGSL, packOct16x2 } from './gpu-geometry-codec-shaders.js';
 import { encodeExpandSingleIndexArray, releaseTopologyDict } from './gpu-topology-dict.js';
 

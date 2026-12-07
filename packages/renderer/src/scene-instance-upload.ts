@@ -9,13 +9,7 @@
  */
 
 import { createStaticGpuBuffer } from './gpu-static-upload.js';
-import { canUseGpuCompute, getGpuCodecRuntime, type InstancedUploadBatch } from './gpu-codec-loader.js';
-
-/** Create a per-shard GPU expansion batch when compute is available on `device`. */
-export function beginInstancedUploadBatch(device: GPUDevice): InstancedUploadBatch | undefined {
-  const codec = canUseGpuCompute(device) ? getGpuCodecRuntime() : null;
-  return codec ? codec.beginInstBatch(device) : undefined;
-}
+import { getGpuCodecFor, type InstancedUploadBatch } from './gpu-codec-loader.js';
 import { occurrenceSphereRadius, poolStandInBuffer } from './gpu-instance-pool.js';
 import type { SceneInstancePool } from './scene-gpu-instancing.js';
 import { createInstancedRteDeltaStream, destroyInstancedRteDeltaStream, type InstancedRteDeltaStream } from './instanced-rte.js';
@@ -103,7 +97,15 @@ export function uploadInstancedTemplate(
   host.modelTranslations.placeInstances(t.instanceBuffer, modelIndex, INSTANCE_STRIDE_BYTES, t.canonicalAnchors, t.canonicalMatrixTranslations);
   // GPU pool: it holds the records and every pass draws from it, so no per-template records or delta stream (stand-ins keep the shape).
   const pooled = host.instancePool.enabled;
+  const drop = (v: GPUBuffer, i?: GPUBuffer, n?: GPUBuffer, r?: InstancedRteDeltaStream): void => {
+    v.destroy(); i?.destroy(); n?.destroy(); if (r) destroyInstancedRteDeltaStream(r);
+  };
   const commit = (vertexBuffer: GPUBuffer, indexBuffer: GPUBuffer, instanceBuffer: GPUBuffer, rteDeltas: InstancedRteDeltaStream): void => {
+    let pool: ReturnType<typeof host.instancePool.ensure>, poolBase = -1, poolRadii: Float32Array | null = null;
+    try {
+      pool = host.instancePool.ensure(device);
+      if (pool && (poolBase = pool.allocate(t.instanceCount)) >= 0) poolRadii = new Float32Array(t.instanceCount).fill(Infinity);
+    } catch (err) { drop(vertexBuffer, indexBuffer, instanceBuffer, rteDeltas); throw err; }
     const templateIndex = host.instancedTemplates.length;
     const template: InstancedTemplateGPU = {
       modelIndex, vertexBuffer, indexBuffer, indexCount: t.indices.length, instanceBuffer, instanceCount: t.instanceCount,
@@ -120,17 +122,14 @@ export function uploadInstancedTemplate(
       canonicalAnchors: t.canonicalAnchors, canonicalMatrixTranslations: t.canonicalMatrixTranslations,
       localMin: box.min, localMax: box.max,
     };
-    const pool = host.instancePool.ensure(device);
-    const poolBase = pool ? pool.allocate(t.instanceCount) : -1;
-    const poolRadii = poolBase >= 0 ? new Float32Array(t.instanceCount).fill(Infinity) : null; // -1: past the device limits, not pooled
     registerInstancedOccurrences(host, templateIndex, template, t, 0, box.min, box.max, late, poolBase, poolRadii);
     if (pool && poolRadii) {
       template.poolGroup = pool.addTemplate(templateIndex, poolBase, { vertexBuffer, indexBuffer, indexCount: t.indices.length, positions: t.positions, normals: t.normals, indices: t.indices }, t.instanceBuffer, t.canonicalAnchors, poolRadii);
     }
   };
-  const codec = canUseGpuCompute(device) ? getGpuCodecRuntime() : null;
+  const codec = getGpuCodecFor(device);
   if (codec) {
-    codec.uploadTemplate(
+    codec.tpl(
       device, t, pooled ? poolStandInBuffer(device) : undefined, batch,
       createStaticGpuBuffer, interleaveTemplateVertices, createInstancedRteDeltaStream, destroyInstancedRteDeltaStream, commit,
     );
@@ -146,10 +145,7 @@ export function uploadInstancedTemplate(
       ? poolStandInBuffer(device)
       : createStaticGpuBuffer(device, new Uint8Array(t.instanceBuffer, 0, t.instanceCount * INSTANCE_STRIDE_BYTES), GPUBufferUsage.VERTEX);
     rteDeltas = createInstancedRteDeltaStream(device, pooled ? 0 : t.instanceCount);
-  } catch (error) {
-    vertexBuffer.destroy(); indexBuffer?.destroy(); instanceBuffer?.destroy();
-    throw error;
-  }
+  } catch (error) { drop(vertexBuffer, indexBuffer, instanceBuffer); throw error; }
   commit(vertexBuffer, indexBuffer, instanceBuffer, rteDeltas);
 }
 

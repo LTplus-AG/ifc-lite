@@ -47,7 +47,7 @@ interface MockBuffer {
 
 function createComputeMockDevice() {
   const writes: Array<{ label: string; bytes: number; offset: number; data: Uint8Array; buffer: MockBuffer }> = [];
-  const copies: Array<{ src: MockBuffer; dst: MockBuffer; size: number }> = [];
+  const copies: Array<{ src: MockBuffer; srcOffset: number; dst: MockBuffer; dstOffset: number; size: number }> = [];
   const dispatches: Array<{ pass: string; wx: number; wy: number; buffers: MockBuffer[] }> = [];
   const buffers: MockBuffer[] = [];
   let submits = 0;
@@ -77,8 +77,8 @@ function createComputeMockDevice() {
       buffers: Array.from(desc.entries, (e) => (e.resource as GPUBufferBinding).buffer as unknown as MockBuffer),
     }),
     createCommandEncoder: () => ({
-      copyBufferToBuffer(src: GPUBuffer, _so: number, dst: GPUBuffer, _do: number, size: number) {
-        copies.push({ src: src as unknown as MockBuffer, dst: dst as unknown as MockBuffer, size });
+      copyBufferToBuffer(src: GPUBuffer, srcOffset: number, dst: GPUBuffer, dstOffset: number, size: number) {
+        copies.push({ src: src as unknown as MockBuffer, srcOffset, dst: dst as unknown as MockBuffer, dstOffset, size });
       },
       beginComputePass(desc?: { label?: string }) {
         const label = desc?.label ?? '';
@@ -200,25 +200,47 @@ describe('GPU write reduction pipeline', () => {
     renderer.destroy();
   });
 
-  it('defers retained streaming fragments while the quantized pipeline probe is pending', () => {
+  it('defers retained streaming fragments during quantized probe, flushes on settle, and finalizes all entities', () => {
     const scene = new Scene();
     scene['cachedMaxBufferSize'] = 256 * 1024 * 1024;
-    const built: boolean[] = [];
+    const built: Array<{ isFragment: boolean; ids: number[] }> = [];
     scene['createBatchedMesh'] = (meshes: MeshData[], color: [number, number, number, number], _d: GPUDevice, _p: RenderPipeline, key?: string) => {
-      built.push(key === undefined);
+      const ids = meshes.map((m) => m.expressId);
+      built.push({ isFragment: key === undefined, ids });
       const buf = { destroy() {} };
-      return { id: built.length, colorKey: key ?? 'frag', color, indexCount: meshes.length * 36, vertexBuffer: buf, indexBuffer: buf, expressIds: meshes.map((m) => m.expressId) } as unknown as BatchedMesh;
+      return { id: built.length, colorKey: key ?? 'frag', color, indexCount: meshes.length * 36, vertexBuffer: buf, indexBuffer: buf, expressIds: ids } as unknown as BatchedMesh;
     };
     const { device } = createComputeMockDevice();
     const settle = scene.beginQuantizedProbe();
     scene.appendToBatches([makeBox(1, 0)], device, fakePipeline, true);
     assert.equal(built.length, 0, 'must not build throwaway f32 fragment while quantized probe is pending');
     assert.equal(scene.hasStreamingFragments(), true, 'bucketed mesh still awaits finalize');
+    assert.equal(scene.flushProbeFragments(device, fakePipeline), false, 'does not flush while probe is still pending');
     settle();
+    assert.equal(scene.flushProbeFragments(device, fakePipeline), true, 'flushes deferred mesh once quantized probe settles');
+    assert.deepEqual(built, [{ isFragment: true, ids: [1] }], 'publishes deferred mesh 1 as streaming fragment');
     scene.appendToBatches([makeBox(2, 5)], device, fakePipeline, true);
-    assert.deepEqual(built, [true], 'streams fragments normally once quantized probe settles');
+    assert.deepEqual(built, [{ isFragment: true, ids: [1] }, { isFragment: true, ids: [2] }], 'streams later chunks normally');
     scene.finalizeStreaming(device, fakePipeline);
-    assert.equal(built[built.length - 1], false, 'finalize builds consolidated bucket batch');
+    assert.equal(built[built.length - 1]!.isFragment, false, 'finalize builds consolidated bucket batch');
+    const finalIds = scene.getBatchedMeshes().flatMap((b) => b.expressIds ?? []).sort((a, b) => a - b);
+    assert.deepEqual(finalIds, [1, 2], 'finalized draw list includes both entity 1 and entity 2 exactly once');
+
+    // When fragment budget is already exhausted (0) before probe settles, flushProbeFragments is a no-op.
+    const capped = new Scene();
+    capped['cachedMaxBufferSize'] = 256 * 1024 * 1024;
+    let cappedFragments = 0;
+    capped['createBatchedMesh'] = (meshes: MeshData[], color: [number, number, number, number], _d: GPUDevice, _p: RenderPipeline, key?: string) => {
+      if (key === undefined) cappedFragments++;
+      const buf = { destroy() {} };
+      return { id: 1, colorKey: key ?? 'frag', color, indexCount: meshes.length * 36, vertexBuffer: buf, indexBuffer: buf, expressIds: meshes.map((m) => m.expressId) } as unknown as BatchedMesh;
+    };
+    const settleCapped = capped.beginQuantizedProbe();
+    capped.appendToBatches([makeBox(10, 0)], device, fakePipeline, true);
+    capped.limitStreamingFragments(0);
+    settleCapped();
+    assert.equal(capped.flushProbeFragments(device, fakePipeline), false, 'skips deferred fragment flush when fragment budget is 0');
+    assert.equal(cappedFragments, 0, 'creates no throwaway fragments when budget is 0');
   });
 
   it('compresses repeated flat batches far below raw vertex + index upload size', () => {
@@ -266,6 +288,11 @@ describe('GPU write reduction pipeline', () => {
     assert.ok(assembled, 'fragments assemble cleanly');
     const rawIndexBytes = 2 * 36 * 4;
     assert.ok(mock.copies.length >= 3, 'copies both vertex runs and zero-base index run on GPU');
+    const directIdxCopy = mock.copies.find((c) => c.src === (frag1.indexBuffer as unknown) && c.dst === (assembled.indexBuffer as unknown));
+    assert.ok(directIdxCopy, 'copies frag1 zero-base indices directly into assembled indexBuffer');
+    assert.equal(directIdxCopy.srcOffset, 0, 'direct index copy starts at srcOffset 0');
+    assert.equal(directIdxCopy.dstOffset, 0, 'direct index copy writes at dstOffset 0');
+    assert.equal(directIdxCopy.size, 36 * 4, 'direct index copy transfers exact 144 bytes of frag1 indices');
     const rebaseDispatch = mock.dispatches.find((d) => d.pass === 'index-rebase-pass');
     assert.ok(rebaseDispatch, 'rebases second run indices on GPU');
     assert.equal(rebaseDispatch.buffers[1], frag2.indexBuffer as unknown, 'rebase pass binds frag2 indexBuffer, not frag1');
@@ -399,9 +426,10 @@ describe('GPU write reduction pipeline', () => {
     // Repeated boxes (dict hits) + a unique mesh with zero/missing normals (raw 8B fallback)
     const m1 = makeBox(11, 13.5, -7.0, 5.1);
     const m2 = makeBox(12, 16.25, -5.75, 5.1);
+    const m2b = makeBox(14, 15.0, -6.5, 5.1);
     const m3 = makeBox(13, 18.111, -6.333, 5.444);
     m3.normals = new Float32Array(0);
-    const meshes = [m1, m2, m3];
+    const meshes = [m1, m2, m2b, m3];
 
     const cpuMerged = mergeGeometry(meshes, origin);
     const cpuQuant = quantizeInterleaved(cpuMerged.vertexData, 7);
@@ -625,6 +653,8 @@ describe('GPU write reduction pipeline', () => {
     assert.equal(u32[3], 0xffffffff, 'missing normal encodes as zero-normal sentinel, not +Z');
 
     // Snapshot capture (onMerged) on an f32 batch uses CPU upload so captured bytes match GPU bit-for-bit.
+    const refMerged = mergeGeometry([m], [0, 0, 0]);
+    const refBytes = new Uint8Array(refMerged.vertexData.buffer, refMerged.vertexData.byteOffset, refMerged.vertexData.byteLength);
     mock.resetCounters();
     const captured: Uint8Array[] = [];
     const snapBatch = createSceneBatch([m], GREY, mock.device, fakePipeline, {
@@ -638,7 +668,8 @@ describe('GPU write reduction pipeline', () => {
     assert.equal(captured[0]!.byteLength, 24 * 28);
     const vbWrite = mock.writes.find((w) => w.buffer === (snapBatch.vertexBuffer as unknown));
     assert.ok(vbWrite, 'uploads f32 vertex buffer directly from CPU');
-    assert.deepEqual(captured[0], vbWrite.data, 'captured snapshot vertex bytes must equal GPU vertex buffer bytes');
+    assert.deepEqual(captured[0], refBytes, 'captured snapshot vertex bytes must equal independent mergeGeometry reference');
+    assert.deepEqual(vbWrite.data, refBytes, 'GPU vertex buffer bytes must equal independent mergeGeometry reference');
     assert.ok(!mock.dispatches.some((d) => d.pass === 'vert-expand-f32-pass'), 'skips oct16 lossy f32 normal expand when capturing snapshot');
   });
 
@@ -721,7 +752,7 @@ describe('GPU write reduction pipeline', () => {
     assert.equal(mock.getSubmits(), 1, 'flushes encoder so template 1 already in scene does not draw zeroed buffers');
   });
 
-  it('does not double-submit or double-register templates when a post-submit commit callback throws', () => {
+  it('does not double-submit or publish a partial template when a post-submit commit callback throws', () => {
     const mock = createComputeMockDevice();
     const scene = new Scene();
     const pool = scene['instancePool'] as unknown as { ensure: (d: GPUDevice) => unknown };
@@ -733,11 +764,11 @@ describe('GPU write reduction pipeline', () => {
     };
     assert.throws(() => scene.addInstancedShard(mock.device, makeInstancedShard(2, 3, false), 0), /boom-commit-2/);
     assert.equal(mock.getSubmits(), 1, 'does not re-submit encoder inside abort() after finish() already submitted');
-    assert.equal(scene['instancedTemplates'].length, 2, 'registers each submitted template once without duplicating template 1');
-    assert.equal(scene['instancedTemplates'].filter((t) => t !== undefined).length, 2, 'no duplicate template slots');
-    // Verify template 1 entity has exactly 1 occurrence (not duplicated by a second commit pass).
-    const firstEid = 1000;
-    assert.equal(scene['instancedEntityMap'].get(firstEid)?.length, 1, 'template 1 entity registered exactly once');
+    assert.equal(scene['instancedTemplates'].length, 1, 'does not publish template 2 when pool.ensure throws');
+    assert.equal(scene['instancedTemplateCpu'].length, 1, 'does not publish CPU state for failed template 2');
+    // Verify template 1 entity has 1 occurrence and failed template 2 entity is absent.
+    assert.equal(scene['instancedEntityMap'].get(1000)?.length, 1, 'template 1 entity registered exactly once');
+    assert.equal(scene['instancedEntityMap'].has(1003), false, 'failed template 2 entity is never registered');
   });
 
   it('extends georeferenced keyed RTE anchor buffers in O(appended) without full re-upload', () => {
@@ -764,5 +795,99 @@ describe('GPU write reduction pipeline', () => {
     const tailF32 = new Float32Array(tailWrite.data.buffer, tailWrite.data.byteOffset, 6);
     assert.equal(tailF32[0], 5_000_006, 'first appended anchor preserves high X');
     assert.equal(tailF32[3], 0.015625, 'first appended anchor preserves low X f64 residual');
+  });
+
+  it('skips GPU expanders and index rebase when metadata overhead exceeds raw static bytes', () => {
+    const mock = createComputeMockDevice();
+    const tri = (id: number, x: number): MeshData => ({
+      expressId: id, modelIndex: 0, color: GREY,
+      positions: new Float32Array([x, 0, 0, x + 1, 0, 0, x, 1, 0]),
+      normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+      indices: new Uint32Array([0, 1, 2]),
+    });
+    // Single 3-vertex / 3-index triangle: quantized raw = 36 B (< 96 B GPU), u32 indices = 12 B (< 40 B GPU).
+    createSceneBatch([tri(1, 0)], GREY, mock.device, fakePipeline, {
+      id: 1, colorKey: 'tiny', origin: [0, 0, 0], quantized: 'auto', lod: false,
+    }, 'tiny');
+    assert.ok(!mock.dispatches.some((d) => d.pass === 'vert-expand-quant-pass'), 'skips vertex expander when GPU payload >= static bytes');
+    assert.ok(!mock.dispatches.some((d) => d.pass === 'topo-expand-pass'), 'skips topology expander when GPU payload >= raw u32 indices');
+
+    // Tiny StreamAssembly (24 B total indices < 256 B aligned rebase uniform) falls back to direct CPU index upload.
+    const assembly = new StreamAssembly();
+    const t1 = tri(2, 0), t2 = tri(3, 5);
+    const lattice = assembly.latticeFor('tiny-asm');
+    const f1 = createSceneBatch([t1], GREY, mock.device, fakePipeline, { id: 2, colorKey: 'f1', origin: [0, 0, 0], quantized: 'auto', lod: false, copySource: true, lattice });
+    const f2 = createSceneBatch([t2], GREY, mock.device, fakePipeline, { id: 3, colorKey: 'f2', origin: [0, 0, 0], quantized: 'auto', lod: false, copySource: true, lattice });
+    assembly.record(f1, [t1]);
+    assembly.record(f2, [t2]);
+    assembly.beginFinalize([f1, f2]);
+    mock.resetCounters();
+    const assembled = assembly.assemble([t1, t2], GREY, mock.device, fakePipeline, { id: 4, colorKey: 'tiny-asm', origin: [0, 0, 0], quantized: 'auto', lod: false });
+    assert.ok(assembled, 'tiny fragments still assemble');
+    assert.ok(!mock.dispatches.some((d) => d.pass === 'index-rebase-pass'), 'skips index-rebase compute pass when uniform padding exceeds dstBytes');
+  });
+
+  it('preserves +0 bit pattern when mesh.origin is omitted at zero batch origin', () => {
+    const mock = createComputeMockDevice();
+    const m = makeBox(42, 0, 0, 0);
+    // Vertex 0 is (0, 0, 1) with undefined mesh.origin; subtracting [0, 0, 0] must yield +0, not -0.
+    createSceneBatch([m], GREY, mock.device, fakePipeline, {
+      id: 1, colorKey: 'pos-zero', origin: [0, 0, 0], quantized: 'off', lod: false,
+    }, 'pos-zero');
+    const rawW = mock.writes.find((w) => w.label === 'vert-raw-16b');
+    assert.ok(rawW, 'uploads 16B f32 vertex payload');
+    const u32 = new Uint32Array(rawW.data.buffer, rawW.data.byteOffset, 4);
+    assert.equal(u32[0], 0, 'x=0 keeps +0 bits (0x00000000), not -0 (0x80000000)');
+    assert.equal(u32[1], 0, 'y=0 keeps +0 bits (0x00000000), not -0 (0x80000000)');
+  });
+
+  it('invalidates GPU RTE streams on validation error scope and sizes CPU fallback scratch to backing capacity', async () => {
+    const mock = createComputeMockDevice();
+    let nextValidationError: { message: string } | null = { message: 'simulated validation error' };
+    (mock.device as unknown as { pushErrorScope: (f: string) => void; popErrorScope: () => Promise<{ message: string } | null> }).pushErrorScope = () => {};
+    (mock.device as unknown as { popErrorScope: () => Promise<{ message: string } | null> }).popErrorScope = () => {
+      const err = nextValidationError; nextValidationError = null; return Promise.resolve(err);
+    };
+    const capacity = 16;
+    const anchors = new Float64Array(capacity * 3);
+    for (let i = 0; i < 10; i++) anchors[i * 3] = 5_000_000 + i;
+    const stream = createInstancedRteDeltaStream(mock.device, capacity);
+    assert.equal(stream.scratch.length, 0, 'GPU-capable stream starts with zero-length CPU scratch');
+    const tpl = { instanceCount: 4, canonicalAnchors: anchors.subarray(0, 12), rteDeltas: stream };
+
+    uploadInstancedRteDeltas(mock.device, [tpl], [5_000_000, 0, 0]);
+    assert.equal(mock.dispatches.some((d) => d.pass === 'inst-rte-deltas-pass'), true, 'attempts GPU compute dispatch first');
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(stream.camera, null, 'validation error invalidates cached camera so next frame recomputes');
+    assert.equal(stream.gpu, undefined, 'validation error clears GPU stream cache');
+
+    mock.resetCounters();
+    uploadInstancedRteDeltas(mock.device, [tpl], [5_000_000, 0, 0]);
+    assert.equal(mock.dispatches.length, 0, 'failed GPU RTE stream falls back cleanly to CPU writeBuffer');
+    assert.ok(mock.writes.some((w) => w.buffer === (stream.buffer as unknown)), 'CPU fallback populates delta buffer');
+    assert.equal(stream.scratch.length, capacity * 8, 'CPU fallback sizes scratch to backing capacity');
+    const firstScratch = stream.scratch;
+    tpl.instanceCount = 10;
+    tpl.canonicalAnchors = anchors.subarray(0, 30);
+    uploadInstancedRteDeltas(mock.device, [tpl], [5_000_001, 0, 0]);
+    assert.equal(stream.scratch, firstScratch, 'grows instanceCount within backing capacity without reallocating scratch');
+  });
+
+  it('keeps keyed template instanceCount and canonicalAnchors intact if append upload throws', () => {
+    const mock = createComputeMockDevice();
+    const scene = new Scene();
+    scene.addInstancedShard(mock.device, makeInstancedShard(1, 4, false, 'atomic-key'), 0);
+    const tpl = scene['instancedTemplates'][0]!;
+    const cpu = scene['instancedTemplateCpu'][0]!;
+    assert.equal(tpl.instanceCount, 4);
+    const origWrite = mock.device.queue.writeBuffer.bind(mock.device.queue);
+    mock.device.queue.writeBuffer = () => { throw new Error('boom-append-write'); };
+    assert.throws(() => scene.addInstancedShard(mock.device, makeInstancedShard(1, 2, false, 'atomic-key'), 0), /boom-append-write/);
+    assert.equal(tpl.instanceCount, 4, 'failed keyed append does not advance live instanceCount');
+    assert.equal(tpl.canonicalAnchors.length, 12, 'failed keyed append does not advance template.canonicalAnchors');
+    assert.equal(cpu.canonicalAnchors.length, 12, 'failed keyed append does not advance cpu.canonicalAnchors');
+    assert.equal(cpu.canonicalMatrixTranslations.length, 12, 'failed keyed append does not advance cpu.canonicalMatrixTranslations');
+    mock.device.queue.writeBuffer = origWrite;
   });
 });

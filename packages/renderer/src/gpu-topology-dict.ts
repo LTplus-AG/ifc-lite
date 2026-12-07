@@ -12,7 +12,7 @@
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
-import { canUseGpuCompute } from './gpu-codec-loader.js';
+import { canUseGpuCompute } from './gpu-geometry-codec-shaders.js';
 import { computeDispatch2D, TOPO_EXPAND_WGSL } from './gpu-geometry-codec-shaders.js';
 
 const INITIAL_POOL_WORDS = 65536; // 256 KiB = 131,072 u16 indices
@@ -258,6 +258,7 @@ export function encodeExpandFlatIndices(
   }
 
   if (planned.length === 0 || dstOff !== totalIndices || planned.length * 16 > maxStorage) return false;
+  if (pendingWords * 4 + planned.length * 16 + 16 >= totalIndices * 4) return false;
   if (!ensurePoolCapacity(device, encoder, dict, startUsedWords + pendingWords, retiredBuffers)) return false;
 
   if (pendingWords > 0) {

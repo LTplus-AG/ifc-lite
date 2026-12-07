@@ -193,35 +193,28 @@ export class StreamAssembly {
     try {
       const vertexBytes = vertexCount * stride;
       const arenaUsage = options.arenaCopySource ? GPUBufferUsage.COPY_SRC : 0;
-      const codec = getGpuCodecRuntime();
-      let vertexBuffer: GPUBuffer;
-      let indexBuffer: GPUBuffer;
-      let indices: Uint32Array | null;
-      let copyBytes: number;
-      if (codec) {
-        [vertexBuffer, indexBuffer, indices, copyBytes] = codec.assembleStream(
-          device, runs, stride, arenaUsage, Boolean(options.onMerged) || (options.lod && indexCount >= LOD_MIN_TRIANGLES * 3),
-          buildIndices, createStaticGpuBuffer, track,
-        );
-      } else {
-        indices = buildIndices(indexCount);
-        vertexBuffer = track(device.createBuffer({
-          size: Math.max(4, Math.ceil(vertexBytes / 4) * 4),
-          usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST | arenaUsage,
-        }));
-        const encoder = device.createCommandEncoder();
-        let offset = 0;
-        for (const { fragment, meshes: own } of runs) {
-          let bytes = 0;
-          for (const mesh of own) bytes += (mesh.positions.length / 3) * stride;
-          if (bytes > 0) encoder.copyBufferToBuffer(fragment.vertexBuffer, 0, vertexBuffer, offset, bytes);
-          offset += bytes;
-        }
-        device.queue.submit([encoder.finish()]);
-        copyBytes = offset;
-        indexBuffer = track(createStaticGpuBuffer(device, indices, GPUBufferUsage.INDEX | arenaUsage));
+      const vertexBuffer = track(device.createBuffer({
+        size: Math.max(4, Math.ceil(vertexBytes / 4) * 4),
+        usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST | arenaUsage,
+      }));
+      const encoder = device.createCommandEncoder();
+      let offset = 0;
+      for (const { fragment, meshes: own } of runs) {
+        let bytes = 0;
+        for (const mesh of own) bytes += (mesh.positions.length / 3) * stride;
+        if (bytes > 0) encoder.copyBufferToBuffer(fragment.vertexBuffer, 0, vertexBuffer, offset, bytes);
+        offset += bytes;
       }
-      perfTally('gpu.assembleCopy', copyBytes);
+      const gpuIdx = getGpuCodecRuntime()?.asm(device, encoder, runs, indexCount, arenaUsage, track) ?? null;
+      try {
+        device.queue.submit([encoder.finish()]);
+      } finally {
+        gpuIdx?.[1]();
+      }
+      perfTally('gpu.assembleCopy', offset + (gpuIdx ? indexCount * 4 : 0));
+      const needsCpu = !gpuIdx || !!options.onMerged || (options.lod && indexCount >= LOD_MIN_TRIANGLES * 3);
+      const indices = needsCpu ? buildIndices(indexCount) : null;
+      const indexBuffer = gpuIdx ? gpuIdx[0] : track(createStaticGpuBuffer(device, indices!, GPUBufferUsage.INDEX | arenaUsage));
       const uniform = createBatchUniform(device, pipeline);
       uniformSlot = uniform.uniformSlot;
 

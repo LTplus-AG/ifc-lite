@@ -155,57 +155,40 @@ export function stageSceneBatchBuffersGpu(
   }
 }
 
-/** Assemble a streamed bucket's vertex and index buffers on the GPU, avoiding CPU index uploads when eligible. */
-export function assembleStreamBuffersGpu(
+/** Encode GPU copy/rebase for a streamed bucket's index buffer into `encoder`, returning `[indexBuffer, disposeTransient]` or null. */
+export function assembleStreamIndicesGpu(
   device: GPUDevice,
+  encoder: GPUCommandEncoder,
   runs: readonly StreamRunInput[],
-  stride: number,
+  indexCount: number,
   arenaUsage: number,
-  needsCpuIndicesForCaller: boolean,
-  buildCpuIndices: (indexCount: number) => Uint32Array,
-  createStatic: StaticGpuBufFn,
   track: (buffer: GPUBuffer) => GPUBuffer,
-): [vertexBuffer: GPUBuffer, indexBuffer: GPUBuffer, indices: Uint32Array | null, copyBytes: number] {
+): [indexBuffer: GPUBuffer, disposeTransient: () => void] | null {
   const indexRuns: IndexRebaseRun[] = [];
-  let vertexCount = 0, indexCount = 0;
+  let vertexCount = 0, dstOffset = 0;
   for (const { fragment, meshes } of runs) {
     let rv = 0, ri = 0;
     for (const m of meshes) { rv += m.positions.length / 3; ri += m.indices.length; }
-    indexRuns.push({ buffer: fragment.indexBuffer, indexCount: ri, dstOffset: indexCount, baseVertex: vertexCount });
+    indexRuns.push({ buffer: fragment.indexBuffer, indexCount: ri, dstOffset, baseVertex: vertexCount });
     vertexCount += rv;
-    indexCount += ri;
+    dstOffset += ri;
   }
   const indexBytes = Math.max(4, indexCount * 4);
-  const gpuIndex = canAssembleIndicesOnGpu(device, indexRuns, indexBytes);
-  const indices = (!gpuIndex || needsCpuIndicesForCaller) ? buildCpuIndices(indexCount) : null;
+  if (!canAssembleIndicesOnGpu(device, indexRuns, indexBytes)) return null;
   const transient: GPUBuffer[] = [];
-  try {
-    const vertexBuffer = track(device.createBuffer({
-      size: Math.max(4, Math.ceil((vertexCount * stride) / 4) * 4),
-      usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST | arenaUsage,
-    }));
-    const encoder = device.createCommandEncoder();
-    let offset = 0;
-    for (const { fragment, meshes } of runs) {
-      let bytes = 0;
-      for (const m of meshes) bytes += (m.positions.length / 3) * stride;
-      if (bytes > 0) encoder.copyBufferToBuffer(fragment.vertexBuffer, 0, vertexBuffer, offset, bytes);
-      offset += bytes;
-    }
-    let indexBuffer: GPUBuffer;
-    if (gpuIndex) {
-      const hasRebase = indexRuns.some((r) => r.baseVertex > 0 && r.indexCount > 0);
-      indexBuffer = track(device.createBuffer({
-        size: indexBytes,
-        usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST | (hasRebase ? GPUBufferUsage.STORAGE : 0) | arenaUsage,
-      }));
-      encodeAssembleIndicesOnGpu(device, encoder, indexRuns, indexBuffer, transient);
-    } else {
-      indexBuffer = track(createStatic(device, indices!, GPUBufferUsage.INDEX | arenaUsage));
-    }
-    device.queue.submit([encoder.finish()]);
-    return [vertexBuffer, indexBuffer, indices, offset + (gpuIndex ? indexCount * 4 : 0)];
-  } finally {
+  const dispose = (): void => {
     for (const buf of transient) { try { buf.destroy(); } catch (e) { console.warn('[Scene] transient disposal failed', e); } }
+  };
+  try {
+    const hasRebase = indexRuns.some((r) => r.baseVertex > 0 && r.indexCount > 0);
+    const indexBuffer = track(device.createBuffer({
+      size: indexBytes,
+      usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST | (hasRebase ? GPUBufferUsage.STORAGE : 0) | arenaUsage,
+    }));
+    encodeAssembleIndicesOnGpu(device, encoder, indexRuns, indexBuffer, transient);
+    return [indexBuffer, dispose];
+  } catch (err) {
+    dispose();
+    throw err;
   }
 }

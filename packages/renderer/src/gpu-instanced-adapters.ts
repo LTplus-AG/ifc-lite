@@ -152,15 +152,15 @@ export function openKeyedTemplateBuffersGpu(
   return [vertexBuffer, finalIndex, backing];
 }
 
-/** Encode a keyed append's instance records on GPU and bind transactional commit/rollback on `batch`. */
+/** Encode a keyed append's instance records on GPU, publishing live count/views only after encode succeeds. */
 export function appendKeyedInstanceGpu(
   device: GPUDevice,
   template: InstancedTemplateGPU,
   cpu: KeyedCpuState,
   chunk: InstancedRenderTemplate,
   count: number,
-  prevAnchorsView: Float64Array,
-  prevMatTransView: Float32Array,
+  nextAnchorsView: Float64Array,
+  nextMatTransView: Float32Array,
   batch: InstancedUploadBatch | undefined,
   commitAppend: () => void,
 ): void {
@@ -168,6 +168,11 @@ export function appendKeyedInstanceGpu(
   if (!encodeExpandInstanceRecords(device, chunk.instanceBuffer, n, template.instanceBuffer, count, batch)) {
     device.queue.writeBuffer(template.instanceBuffer, count * INSTANCE_STRIDE_BYTES, new Uint8Array(chunk.instanceBuffer, 0, n * INSTANCE_STRIDE_BYTES));
   }
+  const prevAnchorsView = template.canonicalAnchors;
+  const prevMatTransView = cpu.canonicalMatrixTranslations;
+  template.instanceCount = count + n;
+  template.canonicalAnchors = cpu.canonicalAnchors = nextAnchorsView;
+  cpu.canonicalMatrixTranslations = nextMatTransView;
   if (batch) {
     batch.onCommitted.push(commitAppend);
     batch.onSubmitFailed.push(() => {

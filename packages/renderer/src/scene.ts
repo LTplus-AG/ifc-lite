@@ -14,14 +14,14 @@ import { destroyInstancedTemplateGpu, type InstancedTemplateGPU, type InstancedO
 import { invalidateInstancedRteDeltas } from './instanced-rte.js';
 import { materializeInstances } from './scene-instance-materialization.js';
 import { InstanceSuppression } from './scene-instance-suppression.js';
-import { createSceneBatch } from './scene-batch-upload.js'; import { noteSceneCodecDevice, releaseGpuGeometryDictionaries } from './gpu-codec-loader.js';
+import { createSceneBatch } from './scene-batch-upload.js'; import { beginInstancedUploadBatch, noteSceneCodecDevice, releaseGpuGeometryDictionaries } from './gpu-codec-loader.js';
 import { SceneSnapshotLifecycle, type SceneSnapshotHost } from './scene-snapshot-lifecycle.js';
 import type { CompactSceneStats, SceneCompact, SceneCompactHost } from './scene-compact.js';
 import { createCompactPages } from './compact-page-deps.js';
 import { copyMeshShell, materializeCompactMeshes } from '@ifc-lite/geometry/compact';
 import type { SceneCaptureCallback, SceneCaptureDrop, SceneSnapshot } from './scene-snapshot.js';
 import { flushQueuedMeshes } from './scene-flush.js';
-import { beginInstancedUploadBatch, uploadInstancedTemplate, type InstanceUploadHost } from './scene-instance-upload.js';
+import { uploadInstancedTemplate, type InstanceUploadHost } from './scene-instance-upload.js';
 import { KeyedInstancing } from './scene-keyed-instancing.js';
 import { createSceneAppearancePreview, rebindSceneAppearanceAccess, type SceneAppearanceAccess } from './scene-appearance-preview.js';
 import { AppearanceBuckets } from './scene-appearance-buckets.js';
@@ -311,7 +311,7 @@ export class Scene {
   // 12-byte quantized batch vertices (issue #1682 phase 6): off unless the
   // renderer probed its quantized pipelines and enabled it.
   private quantizedBatchesEnabled = false;
-  private quantizedProbes = 0;
+  private quantizedProbes = 0; private probeQ: MeshData[] = [];
   // True while a (possibly time-sliced) finalize rebuild is running. The
   // preamble clears streamingFragments synchronously, so hasStreamingFragments
   // alone under-reports "still settling" — settle-sensitive consumers
@@ -393,7 +393,7 @@ export class Scene {
     if (this.releasedMembership?.awaitsRebuild(this)) return { ok: false, reason: 'cpu-geometry-released' };
     return prepareSceneDeviceRecovery(this as unknown as SceneRecoveryHost);
   }
-  discardGpuResourcesForRecovery(): void { this.keyedInstancing.seal(this as unknown as InstanceUploadHost); discardSceneGpuResourcesForRecovery(this as unknown as SceneRecoveryHost); this.bumpPickGeometryRevision(); this.fragmentPieces.retainOnly(this.streamingFragments); this.streamWork.clear(); releaseGpuGeometryDictionaries(this); /* its fragments are gone */ }
+  discardGpuResourcesForRecovery(): void { this.probeQ.length = 0; this.keyedInstancing.seal(this as unknown as InstanceUploadHost); discardSceneGpuResourcesForRecovery(this as unknown as SceneRecoveryHost); this.bumpPickGeometryRevision(); this.fragmentPieces.retainOnly(this.streamingFragments); this.streamWork.clear(); releaseGpuGeometryDictionaries(this); /* its fragments are gone */ }
   restoreGpuResourcesAfterRecovery(device: GPUDevice, pipeline: RenderPipeline): void { this.keyedInstancing.seal(this as unknown as InstanceUploadHost); restoreSceneGpuResourcesAfterRecovery(this as unknown as SceneRecoveryHost, device, pipeline); this.bumpPickGeometryRevision(); }
 
   /**
@@ -592,11 +592,16 @@ export class Scene {
 
   get quantizedBatchesPending(): boolean { return this.quantizedProbes > 0; }
 
-  /** Hold queued compact meshes until this probe settles. Releasing a hold twice is safe. */
-  beginQuantizedProbe(): () => void {
-    this.quantizedProbes++;
-    let settled = false;
-    return () => { if (!settled) { settled = true; this.quantizedProbes--; } };
+  private endBudget(): void { this.probeQ.length = 0; this.streamingFragmentIndexBudget = Number.POSITIVE_INFINITY; }
+  /** Hold queued compact meshes and streaming fragments until this probe settles. */
+  beginQuantizedProbe(): () => void { this.quantizedProbes++; let settled = false; return () => { if (!settled) { settled = true; this.quantizedProbes--; } }; }
+  flushProbeFragments(device: GPUDevice, pipeline: RenderPipeline): boolean {
+    const q = this.probeQ; if (this.quantizedProbes || !q.length || this.finalizeInProgress) return false;
+    this.probeQ = []; let b = this.streamingFragmentIndexBudget;
+    if (b <= 0 || this.ephemeralStreamingMode) return false;
+    const live: MeshData[] = [];
+    for (const m of q) { if (b <= 0) break; if (this.meshDataBucket.has(m)) { live.push(m); b -= m.indices.length; } }
+    if (!live.length) return false; this.createStreamingFragments(live, device, pipeline); this.streamingFragmentIndexBudget = b; return true;
   }
 
   /** The draw origin of the textured drawable rendering `meshData`, or null
@@ -1185,16 +1190,11 @@ export class Scene {
     }
 
     if (isStreaming) {
-      // STREAMING: Create small fragment batches from ONLY the new meshes.
-      // Avoids the O(N²) cost of re-merging all accumulated data every batch.
-      // finalizeStreaming() destroys fragments and merges the streamed buckets.
-      // `renderable` excludes textured meshes (drawn via the textured pipeline).
-      // Past the fragment budget a retained mesh only joins its bucket and is
-      // first drawn by finalize; ephemeral mode keeps no bucket, so it always draws.
-      if (!retainStreamingGeometry || (this.streamingFragmentIndexBudget > 0 && !this.quantizedBatchesPending)) {
+      // STREAMING: Create lightweight fragment batches (O(N) vs O(N²)); finalizeStreaming merges buckets.
+      if (!retainStreamingGeometry || (this.streamingFragmentIndexBudget > 0 && !this.quantizedProbes)) {
         this.createStreamingFragments(renderable, device, pipeline);
         for (const mesh of renderable) this.streamingFragmentIndexBudget -= mesh.indices.length;
-      }
+      } else if (this.streamingFragmentIndexBudget > 0 && this.quantizedProbes) for (const mesh of renderable) this.probeQ.push(mesh);
       if (!retainStreamingGeometry) { unionEntityWorldBounds(this.boundingBoxes, meshDataArray); this.modelTranslations.unionReleasedEntityBounds(meshDataArray); } // after its fragments: a throw leaves no bounds
       if (!sourceCounted) { this.triangleCounts.noteSources(meshDataArray); this.geometryChanges.changed(); }
       return;
@@ -1954,13 +1954,13 @@ export class Scene {
    */
   finalizeStreaming(device: GPUDevice, pipeline: RenderPipeline): void {
     this.compact?.settle(device, pipeline);
-    if (!this.hasStreamingFragments()) { this.streamingFragmentIndexBudget = Number.POSITIVE_INFINITY; releaseGpuGeometryDictionaries(device); return; }
+    if (!this.hasStreamingFragments()) { this.endBudget(); releaseGpuGeometryDictionaries(device); return; }
     this.finalizeInProgress = true;
     try {
       this.finalizeStreamingInner(device, pipeline);
     } finally {
       this.finalizeInProgress = false;
-      this.streamingFragmentIndexBudget = Number.POSITIVE_INFINITY;
+      this.endBudget();
       this.streamWork.endFinalize(); releaseGpuGeometryDictionaries(device);
     }
   }
@@ -2068,7 +2068,7 @@ export class Scene {
     }
     this.compact?.settle(device, pipeline);
     // A compact load with no stream (all on pages, queued, or moved to buckets by the settle): no rebuild, but its armed capture ends here (`not-exact`).
-    if (!this.hasStreamingFragments()) { this.streamingFragmentIndexBudget = Number.POSITIVE_INFINITY; releaseGpuGeometryDictionaries(device); if (this.compact?.took) this.snapshots.completeCapture(this.snapshots.beginFinalize(0), trace, span); trace?.end(span); return Promise.resolve(); }
+    if (!this.hasStreamingFragments()) { this.endBudget(); releaseGpuGeometryDictionaries(device); if (this.compact?.took) this.snapshots.completeCapture(this.snapshots.beginFinalize(0), trace, span); trace?.end(span); return Promise.resolve(); }
     // Mark the rebuild as in-flight: the preamble empties streamingFragments
     // synchronously, so settle-sensitive consumers need this flag until the
     // time-sliced rebuild swaps the new batch array in.
@@ -2180,7 +2180,7 @@ export class Scene {
           scene.fragmentPieces.retainOnly(scene.batchedMeshes); // a batch built here may already have a record
           perfCount('render.finalize.batches', createdOwned.length);
           scene.finalizeInProgress = false;
-          scene.streamingFragmentIndexBudget = Number.POSITIVE_INFINITY;
+          scene.endBudget();
           scene.streamWork.endFinalize(assembling); releaseGpuGeometryDictionaries(device);
           scene.snapshots.completeCapture(claimed, trace, span);
           trace?.end(span, { batches: createdOwned.length, chunks });
@@ -2217,7 +2217,7 @@ export class Scene {
     this.compact?.demote(); // pages cannot follow this: draw from buckets first
     this.snapshots.dropCapture();
     this.streamWork.clear(); releaseGpuGeometryDictionaries(this);
-    this.streamingFragmentIndexBudget = Number.POSITIVE_INFINITY; this.modelTranslations.forgetPlacements(); // before the early return: a rolled-back pass placed meshes too
+    this.endBudget(); this.modelTranslations.forgetPlacements(); // before the early return: a rolled-back pass placed meshes too
     if (this.streamingFragments.length === 0) {
       this.ephemeralStreamingMode = false;
       return;
@@ -3680,7 +3680,7 @@ export class Scene {
     this.cachedMaxBufferSize = 0;
     this.pendingBatchKeys.clear();
     this.streamedBucketKeys.clear();
-    this.streamingFragmentIndexBudget = Number.POSITIVE_INFINITY;
+    this.endBudget();
     this.meshQueue = [];
     this.meshQueueReadIndex = 0;
     this.geometryReleased = false;

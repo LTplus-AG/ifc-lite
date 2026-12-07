@@ -32,10 +32,10 @@ export function packMeshEntityLane(mesh: MeshData): number {
   return (((mesh.expressId >>> 0) & 0x00ffffff) | (salt << 24)) >>> 0;
 }
 
-/** `mesh.origin - origin` in f64 (identical to `frameShift` in `scene-geometry.ts`). */
+/** `mesh.origin - origin` in f64 (identical to `frameShift` in `scene-geometry.ts`, preserving `+0` when both are zero). */
 export function meshFrameShift(mesh: MeshData, origin: readonly [number, number, number]): [number, number, number] {
-  const o = mesh.origin;
-  return o ? [o[0] - origin[0], o[1] - origin[1], o[2] - origin[2]] : [-origin[0], -origin[1], -origin[2]];
+  const o = mesh.origin ?? [0, 0, 0];
+  return [o[0] - origin[0], o[1] - origin[1], o[2] - origin[2]];
 }
 
 function octEncode(nx: number, ny: number, nz: number): [number, number] {

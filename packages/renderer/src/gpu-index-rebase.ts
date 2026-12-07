@@ -10,7 +10,7 @@
  * streaming fragment indices during finalize.
  */
 
-import { canUseGpuCompute } from './gpu-codec-loader.js';
+import { canUseGpuCompute } from './gpu-geometry-codec-shaders.js';
 
 const WORKGROUP_SIZE = 64;
 const MAX_WORKGROUPS_X = 65535;
@@ -81,7 +81,7 @@ export function canAssembleIndicesOnGpu(
 ): boolean {
   if (runs.length === 0 || dstBytes === 0) return false;
   const maxStorage = device.limits?.maxStorageBufferBindingSize ?? 128 * 1024 * 1024;
-  let needsCompute = false;
+  let rebaseRuns = 0;
   for (const run of runs) {
     if (run.indexCount === 0) continue;
     const usage = run.buffer.usage;
@@ -89,13 +89,15 @@ export function canAssembleIndicesOnGpu(
     if (run.baseVertex === 0) {
       if ((usage & GPUBufferUsage.COPY_SRC) === 0) return false;
     } else {
-      needsCompute = true;
+      rebaseRuns++;
       if ((usage & GPUBufferUsage.STORAGE) === 0) return false;
       if (run.buffer.size > maxStorage) return false;
     }
   }
-  if (needsCompute) {
+  if (rebaseRuns > 0) {
     if (!canUseGpuCompute(device) || dstBytes > maxStorage) return false;
+    const align = Math.max(16, device.limits?.minUniformBufferOffsetAlignment ?? 256);
+    if (rebaseRuns * align >= dstBytes) return false;
   }
   return true;
 }

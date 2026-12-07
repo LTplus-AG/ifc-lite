@@ -29,7 +29,7 @@
 
 import type { DecodedInstancedShard } from '@ifc-lite/geometry';
 import { createStaticGpuBuffer } from './gpu-static-upload.js';
-import { canUseGpuCompute, getGpuCodecRuntime, type InstancedUploadBatch } from './gpu-codec-loader.js';
+import { canUseGpuCompute, getGpuCodecFor, type InstancedUploadBatch } from './gpu-codec-loader.js';
 import { createInstancedRteDeltaStream, destroyInstancedRteDeltaStream, extendInstancedRteDeltas } from './instanced-rte.js';
 import { INSTANCE_STRIDE_BYTES, type InstancedRenderTemplate } from './instanced-render.js';
 import {
@@ -183,23 +183,22 @@ export class KeyedInstancing {
     if (count + n > slot.capacity) this.grow(device, slot, template, cpu, capacity, batch);
     const bytes = new Uint8Array(chunk.instanceBuffer, 0, n * INSTANCE_STRIDE_BYTES);
     new Uint8Array(cpu.instanceData).set(bytes, count * INSTANCE_STRIDE_BYTES);
-    const prevAnchorsView = template.canonicalAnchors;
-    const prevMatTransView = cpu.canonicalMatrixTranslations;
     slot.anchors.set(chunk.canonicalAnchors, count * 3);
     slot.matrixTranslations.set(chunk.canonicalMatrixTranslations, count * 3);
-    template.instanceCount = count + n;
     const nextAnchorsView = slot.anchors.subarray(0, (count + n) * 3);
-    template.canonicalAnchors = cpu.canonicalAnchors = nextAnchorsView;
-    cpu.canonicalMatrixTranslations = slot.matrixTranslations.subarray(0, (count + n) * 3);
+    const nextMatTransView = slot.matrixTranslations.subarray(0, (count + n) * 3);
     const commitAppend = (): void => {
       extendInstancedRteDeltas(device, template.rteDeltas, nextAnchorsView, count, n);
       registerInstancedOccurrences(host, slot.templateIndex, template, chunk, count, cpu.localMin, cpu.localMax, late);
     };
-    const codec = canUseGpuCompute(device) ? getGpuCodecRuntime() : null;
+    const codec = getGpuCodecFor(device);
     if (codec) {
-      codec.appendKeyed(device, template, cpu, chunk, count, prevAnchorsView, prevMatTransView, batch, commitAppend);
+      codec.add(device, template, cpu, chunk, count, nextAnchorsView, nextMatTransView, batch, commitAppend);
     } else {
       device.queue.writeBuffer(template.instanceBuffer, count * INSTANCE_STRIDE_BYTES, bytes);
+      template.instanceCount = count + n;
+      template.canonicalAnchors = cpu.canonicalAnchors = nextAnchorsView;
+      cpu.canonicalMatrixTranslations = nextMatTransView;
       commitAppend();
     }
   }
@@ -207,9 +206,9 @@ export class KeyedInstancing {
   private open(host: InstanceUploadHost, device: GPUDevice, slotKey: string, def: InstancedRenderTemplate, modelIndex: number, capacity: number, batch?: InstancedUploadBatch): KeyedSlot {
     const box = templateLocalBox(def.positions);
     const templateIndex = host.instancedTemplates.length;
-    const codec = canUseGpuCompute(device) ? getGpuCodecRuntime() : null;
+    const codec = getGpuCodecFor(device);
     const [vertexBuffer, indexBuffer, backing] = codec
-      ? codec.openKeyed(
+      ? codec.open(
           device, def, capacity, batch, createStaticGpuBuffer, allocBacking, interleaveTemplateVertices,
           destroyInstancedRteDeltaStream, this.slots, slotKey, host.instancedTemplates, host.instancedTemplateCpu, templateIndex,
         )
@@ -236,9 +235,9 @@ export class KeyedInstancing {
   }
 
   private grow(device: GPUDevice, slot: KeyedSlot, template: InstancedTemplateGPU, cpu: { instanceData: ArrayBuffer; canonicalAnchors: Float64Array; canonicalMatrixTranslations: Float32Array }, capacity: number, batch?: InstancedUploadBatch): void {
-    const codec = getGpuCodecRuntime();
+    const codec = getGpuCodecFor(device);
     if (codec) {
-      codec.growKeyed(device, slot, template, cpu, capacity, batch, allocBacking, destroyInstancedRteDeltaStream);
+      codec.grow(device, slot, template, cpu, capacity, batch, allocBacking, destroyInstancedRteDeltaStream);
       return;
     }
     const count = template.instanceCount;
@@ -282,7 +281,7 @@ export class KeyedInstancing {
   /** Forget one model's slots (its templates were freed). */
   removeModel(modelIndex: number): void {
     const prefix = `${modelIndex}|`;
-    for (const key of [...this.slots.keys()]) if (key.startsWith(prefix)) this.slots.delete(key);
+    for (const key of this.slots.keys()) if (key.startsWith(prefix)) this.slots.delete(key);
     this.sealedModels.delete(modelIndex);
     this.keyedModels.delete(modelIndex);
   }

@@ -18,7 +18,7 @@
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
-import { canUseGpuCompute } from './gpu-codec-loader.js';
+import { canUseGpuCompute } from './gpu-geometry-codec-shaders.js';
 import { computeDispatch2D, packOct16x2, VERTEX_EXPAND_WGSL } from './gpu-geometry-codec-shaders.js';
 import {
   chooseExactDictPlan,
@@ -230,6 +230,9 @@ export function encodeExpandFlatVertices(
   const rawWords = totalRawVerts * (isQuant ? 2 : 4);
   const combinedWords = rawWords + totalDeltaWords + totalPatches * 2;
   if (combinedWords * 4 > maxStorage) return false;
+  const staticBytes = totalVerts * (isQuant ? 12 : 28);
+  const gpuBytes = pendingDictVerts * 16 + combinedWords * 4 + planned.length * 32 + 16 + (totalPatches > 0 ? 16 : 0);
+  if ((pendingDictVerts === 0 || !options.internAll) && gpuBytes >= staticBytes) return false;
   if (pendingDictVerts > 0 && !ensureDictCapacity(device, encoder, dict, startUsedVerts + pendingDictVerts, retiredBuffers)) return false;
 
   if (pendingDictVerts > 0) {

@@ -54,9 +54,6 @@ export function interactiveProbeIfcx(count) {
   const published = loads.map((l) => end(l, 'finalize.publish'));
   // Only this load's models (trace loadId = model id): an earlier open's failed model may still be in the store.
   const mine = loads.map((l) => s.models?.get?.(l.loadId));
-  // Outside an overlay commit, armLoadClock (shared with the IFC rule) judges settle over every model, so a model left by an earlier open would
-  // keep its settle paint unset and the mark would fall back to the poll time. The scoreboard opens each sample in a
-  // fresh context; anything else is a failed sample, not a quietly worse mark.
   // Models present when the clock was armed (st.before) are stale even if their trace falls in the window.
   const stale = [...(s.models?.keys?.() ?? [])].filter((id) => (st.before ?? []).includes(id) || !loads.some((l) => l.loadId === id));
   // An overlay commit (`st.replaces`) keeps the old model until the recomposed one is published: wait, up to then.
@@ -66,6 +63,9 @@ export function interactiveProbeIfcx(count) {
   if (failed) return { error: `IFCX load failed: ${failed.loadError ?? 'no reason recorded'}` };
   // A commit that fails before the reset leaves only the old model and a store error.
   if (replacing && s.error) return { error: `IFCX overlay commit failed: ${s.error}` };
+  // Outside a commit, armLoadClock (shared with the IFC rule) judges settle over every model, so a model left by an
+  // earlier open would keep its settle paint unset and the mark would fall back to the poll time. The scoreboard opens
+  // each sample in a fresh context; anything else is a failed sample, not a quietly worse mark.
   if (stale.length) return replacing ? null : { error: `IFCX probe needs a fresh page: the store still holds ${stale.length} model(s) from an earlier open` };
   const settled = !s.loading && mine.every((m) => m && (m.loadState === 'complete' || m.loadState === undefined));
   if (published.some((v) => v === null) || !settled) return null;

@@ -64,8 +64,8 @@ function readCommit({ path, key }) {
 }
 
 /** One fresh browser: the cold open, then `commits` commits. */
-async function session({ chromium, baseUrl, fixture, path, commits, overlayDir }) {
-  const file = join(ROOT, fixture.path);
+async function session({ chromium, baseUrl, fixture, commits, overlayDir }) {
+  const file = join(ROOT, fixture.path), path = fixture.editPath;
   const profile = mkdtempSync(join(tmpdir(), 'ifcx-commit-'));
   let context;
   try {
@@ -142,7 +142,7 @@ async function main() {
     for (let round = 1; round <= rounds; round++) {
       for (const fixture of fixtures) {
         const load1 = loadavg()[0]; // before this session's Chrome starts: other work on the machine
-        const result = await session({ chromium, baseUrl, fixture, path: fixture.editPath, commits, overlayDir });
+        const result = await session({ chromium, baseUrl, fixture, commits, overlayDir });
         sessions[fixture.name].push({ load1, ...result });
         console.error(`round ${round} ${fixture.name}: load ${load1.toFixed(1)}, cold ${result.cold.ms.toFixed(0)} ms, commits ${result.commits.map((c) => c.ms.toFixed(0)).join(' ')} ms`);
       }

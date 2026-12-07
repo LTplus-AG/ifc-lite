@@ -11,7 +11,7 @@
  *   populated data store; `settle`/`settlePaint`: the store leaving its
  *   loading state with every model complete, and the next frame after it (H7).
  * With `replaces` (an overlay commit) the pick replaces the open model, so the
- * clock reads the add input and only judges models that were not there at the arm.
+ * clock only judges models that were not there at the arm.
  */
 export function armLoadClock({ count, replaces, inputId }) {
   const store = globalThis.__ifc_lite_viewer_store__;

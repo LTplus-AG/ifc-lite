@@ -52,7 +52,7 @@ interface DrawingRuntimeHostProps {
 
 export function DrawingRuntimeHost({ mergedGeometry, computedIsolatedIds }: DrawingRuntimeHostProps = {}) {
   const activeModelId = useViewerStore((s) => s.activeModelId);
-  const hasModels = useViewerStore((s) => s.models.size > 0);
+  const hasModels = useViewerStore((s) => s.models.size > 0 || s.ifcDataStore !== null || (s.geometryResult?.meshes?.length ?? 0) > 0);
   const panelVisible = useViewerStore(isDrawingPanelShown);
   const activeTool = useViewerStore((s) => s.activeTool);
   const hasDrawing = useViewerStore((s) => s.drawing2D !== null);
@@ -60,6 +60,8 @@ export function DrawingRuntimeHost({ mergedGeometry, computedIsolatedIds }: Draw
   const [engineAttempt, setEngineAttempt] = useState(0);
   const mountedRef = useRef(true);
   const engineFailedRef = useRef(false);
+  const needsEngine = panelVisible || activeTool === 'section' || hasDrawing;
+  const prevNeedsEngineRef = useRef(needsEngine);
 
   const onEngineError = useCallback((error: Error) => {
     engineFailedRef.current = true;
@@ -82,11 +84,20 @@ export function DrawingRuntimeHost({ mergedGeometry, computedIsolatedIds }: Draw
     return () => { mountedRef.current = false; unregister(); };
   }, [activateEngine]);
 
-  const needsEngine = panelVisible || activeTool === 'section' || hasDrawing;
-  const mountPersistence = useLatch(activeModelId !== null || hasModels || needsEngine || Engine !== null);
+  const hasMergedMeshes = (mergedGeometry?.meshes?.length ?? 0) > 0;
+  const mountPersistence = useLatch(activeModelId !== null || hasModels || hasMergedMeshes || needsEngine || Engine !== null);
 
   useEffect(() => {
-    if (!needsEngine || Engine) return;
+    const openedNow = needsEngine && !prevNeedsEngineRef.current;
+    prevNeedsEngineRef.current = needsEngine;
+    if (!needsEngine) {
+      if (engineFailedRef.current) { engineFailedRef.current = false; setEngine(null); setEngineAttempt((n) => n + 1); }
+      return;
+    }
+    if (Engine) {
+      if (openedNow && engineFailedRef.current) { engineFailedRef.current = false; setEngineAttempt((n) => n + 1); }
+      return;
+    }
     let cancelled = false;
     void loadDrawingGeneration().then(
       (Comp) => { if (!cancelled) setEngine(() => Comp); },

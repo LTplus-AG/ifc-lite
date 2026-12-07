@@ -425,7 +425,8 @@ describe('fail fast: never early', () => {
       m.batches = [multiBatch];
     });
     const first = step(world({ prs: [p1, p2], runs: [running([realJob])], memory: multiMem }));
-    expect(kinds(first.actions)).toContain('requestDecision');
+    expect(first.actions).toContainEqual(expect.objectContaining({ kind: 'requestDecision', hook: 'classify_unknown', subject: 'queue' }));
+    expect(first.memory.decisions[0]).toMatchObject({ subject: 'queue', headSha: null });
     const nextMem = structuredClone(first.memory);
     nextMem.decisions[0].answer = 'pr';
     const second = step(world({ now: T0 + 60_000, prs: [p1, p2], runs: [running([realJob])], memory: nextMem }));

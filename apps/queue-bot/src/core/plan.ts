@@ -371,5 +371,5 @@ function cleanup(ctx: PlanContext): void {
     }
   }
   const referenced = new Set<string | null>([...Object.values(mem.entries).map((e) => e.admitDecisionId), ...pendingFailureDecisions(mem.batches)]);
-  mem.decisions = mem.decisions.filter((d) => d.subject === 'queue' || referenced.has(d.id));
+  mem.decisions = mem.decisions.filter((d) => (d.subject === 'queue' && d.hook !== 'classify_unknown') || referenced.has(d.id));
 }

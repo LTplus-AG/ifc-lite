@@ -99,7 +99,14 @@ function run(ctx: PlanContext, cmd: Command, c: QueueCommand, grokRun: string | 
     case 'decide': {
       const d = mem.decisions.find((x) => x.id === c.decisionId);
       if (!d) return `No pending decision \`${c.decisionId}\`.`;
-      if (typeof cmd.target === 'number' && d.subject !== cmd.target) {
+      const forBatchPr =
+        typeof cmd.target === 'number' &&
+        mem.batches.some(
+          (b) =>
+            Object.values(b.failures ?? {}).some((f) => f.decisionId === d.id) &&
+            b.entries.some((e) => !e.merged && e.pr === cmd.target),
+        );
+      if (typeof cmd.target === 'number' && d.subject !== cmd.target && !forBatchPr) {
         return `Decision \`${d.id}\` is not about this PR; answer it on its PR or on the queue control issue.`;
       }
       if (!HOOK_VERDICTS[d.hook].includes(c.verdict)) {

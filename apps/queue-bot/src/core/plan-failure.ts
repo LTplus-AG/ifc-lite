@@ -307,12 +307,11 @@ function askUnknown(ctx: PlanContext, b: BatchMemory, result: FailedResult, key:
     return act(ctx, b, result, key, { class: verdictClass(verdict), rule: `classify_unknown ${id} answered ${verdict}` });
   }
   const hp = ctx.policy.hooks.classifyUnknown;
-  const culprit = b.entries.find((e) => !e.merged);
   // Kill switch on (or unknown): nobody can answer, take the default now.
-  if (!ctx.grokAvailable || hp.deadlineS === 0 || !culprit) {
+  if (!ctx.grokAvailable || hp.deadlineS === 0 || b.entries.every((e) => e.merged)) {
     return act(ctx, b, result, key, { class: verdictClass(hp.default), rule: `unknown (${cls.rule}); classify_unknown default ${hp.default}` });
   }
-  openUnknownDecision(ctx, b, key, cls.rule, culprit);
+  openUnknownDecision(ctx, b, key, cls.rule);
   return 'keep';
 }
 
@@ -333,32 +332,35 @@ function uncoveredFailFastJobs(ctx: PlanContext, b: BatchMemory, result: FailedR
   return out;
 }
 
-/** Asks `classify_unknown` about `culprit` and records the open decision under `key`. */
+/** Asks `classify_unknown` about `b` (PR-scoped when one unmerged entry remains, else `'queue'`) and records the open decision under `key`. */
 export function openUnknownDecision(
   ctx: PlanContext,
   b: BatchMemory,
   key: string,
   rule: string,
-  culprit: { pr: number; headSha: string },
   failedJobs?: string[],
 ): void {
   const hp = ctx.policy.hooks.classifyUnknown;
   const { mem, world } = ctx;
+  const unmerged = b.entries.filter((e) => !e.merged);
+  const single = unmerged.length === 1 ? unmerged[0] : null;
+  const subject: number | 'queue' = single ? single.pr : 'queue';
+  const headSha = single ? single.headSha : null;
   mem.counters.decisionSeq += 1;
   const id = `d-${String(mem.counters.decisionSeq).padStart(4, '0')}`;
   const deadline = hp.deadlineS === null ? null : world.now + hp.deadlineS * 1000;
   mem.decisions.push({
     id,
     hook: 'classify_unknown',
-    subject: culprit.pr,
-    headSha: culprit.headSha,
+    subject,
+    headSha,
     requestedAt: world.now,
     deadline,
     default: hp.default,
     answer: null,
   });
   (b.failures ??= {})[key] = { class: 'unknown', action: 'decide', rule, decisionId: id, ...(failedJobs ? { failedJobs } : {}) };
-  ctx.emit({ kind: 'requestDecision', decisionId: id, hook: 'classify_unknown', subject: culprit.pr, deadline, default: hp.default });
+  ctx.emit({ kind: 'requestDecision', decisionId: id, hook: 'classify_unknown', subject, deadline, default: hp.default });
 }
 
 /** The answer to a `classify_unknown` decision, its default once due, or null while it is open. */

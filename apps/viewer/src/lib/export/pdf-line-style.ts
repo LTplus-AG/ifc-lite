@@ -50,7 +50,8 @@ export function pdfLineStyleFor(
   ifcType?: string,
 ): PdfLineStyle {
   const { widthMm, dashMm, color } = resolveDrawingPen(category, visibility, ifcType);
-  // Pen colours are `#rrggbb` constants from the drawing-2d tables.
+  // `LINE_STYLES` is exported and mutable, so anything but `#rrggbb` strokes black rather than NaN.
   const [r, g, b] = rgbChannels(color).map((c) => Math.round(c * 255));
-  return { lineWidthMm: widthMm, dash: dashMm, rgb: [r, g, b] };
+  const rgb: [number, number, number] = [r, g, b].every(Number.isFinite) ? [r, g, b] : [0, 0, 0];
+  return { lineWidthMm: widthMm, dash: dashMm, rgb };
 }

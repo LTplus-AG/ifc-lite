@@ -350,6 +350,7 @@ export function writeDrawing(
     doc.line(p0.x, p0.y, p1.x, p1.y);
     strokeCount++;
   }
+  doc.setDrawColor(0, 0, 0);
   doc.setLineDashPattern([], 0);
   return strokeCount;
 }

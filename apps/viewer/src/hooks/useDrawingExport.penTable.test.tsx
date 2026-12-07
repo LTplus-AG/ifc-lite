@@ -34,6 +34,7 @@ import {
   type DrawingSheet,
 } from '@ifc-lite/drawing-2d';
 import { useViewerStore } from '@/store';
+import { rgbChannels } from '@/lib/color-contrast';
 import useDrawingExport from './useDrawingExport.js';
 
 /** ISO 128 hidden dash: the dash `LINE_STYLES.hidden` and the plain SVG already carried. */
@@ -285,7 +286,7 @@ const close = (a: number, b: number): boolean => Math.abs(a - b) < 1e-3;
 
 /** `hex` as it reads back from jsPDF, which writes colour channels at 2 decimals (#888888 -> `0.53 G` -> #878787). */
 const asJsPdf = (hex: string): string =>
-  pdfHex([1, 3, 5].map((i) => Math.round((parseInt(hex.slice(i, i + 2), 16) / 255) * 100) / 100));
+  pdfHex(rgbChannels(hex).map((c) => Math.round(c * 100) / 100));
 
 describe('one pen table across the drawing writers (#12697)', () => {
   for (const factor of [50, 100]) {

@@ -14,6 +14,7 @@
 
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { LINE_STYLES } from '@ifc-lite/drawing-2d';
 import { pdfLineStyleFor } from './pdf-line-style.js';
 
 const BLACK = [0, 0, 0];
@@ -49,6 +50,16 @@ describe('pdfLineStyleFor', () => {
     // The hierarchy survives occlusion: a hidden silhouette still outweighs a
     // hidden crease.
     assert.ok(occludedSilhouette.lineWidthMm > pdfLineStyleFor('crease', 'hidden').lineWidthMm);
+  });
+
+  it('strokes a non-#rrggbb pen colour black instead of NaN (LINE_STYLES is mutable)', () => {
+    const original = LINE_STYLES.crease.color;
+    LINE_STYLES.crease.color = '#000';
+    try {
+      assert.deepEqual(pdfLineStyleFor('crease', 'visible').rgb, BLACK);
+    } finally {
+      LINE_STYLES.crease.color = original;
+    }
   });
 
   it("leaves 'partial' visibility on the solid, full-weight path", () => {

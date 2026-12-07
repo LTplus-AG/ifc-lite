@@ -88,8 +88,6 @@ proptest! {
         let file = step_file("IFC4", &records);
         let mut scanner = EntityScanner::new(&file);
         let ids: Vec<u32> = std::iter::from_fn(|| scanner.next_entity().map(|e| e.0)).collect();
-        for id in expected_ids {
-            prop_assert!(ids.contains(&id), "scanner dropped valid record #{id}; got {ids:?}");
-        }
+        prop_assert_eq!(ids, expected_ids);
     }
 }

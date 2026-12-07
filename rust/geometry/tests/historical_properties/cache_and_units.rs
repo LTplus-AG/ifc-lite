@@ -46,15 +46,20 @@ proptest! {
         let e2 = decoder.decode_by_id(29).unwrap();
 
         let warm = GeometryRouter::with_scale_and_local_frame(1.0, false);
-        let _first = warm.process_element(&e1, &mut decoder).map_err(|e| TestCaseError::fail(e.to_string()))?;
+        let first = warm.process_element(&e1, &mut decoder).map_err(|e| TestCaseError::fail(e.to_string()))?;
         let second_warm = warm.process_element(&e2, &mut decoder).map_err(|e| TestCaseError::fail(e.to_string()))?;
 
         let cold = GeometryRouter::with_scale_and_local_frame(1.0, false);
         let second_cold = cold.process_element(&e2, &mut decoder).map_err(|e| TestCaseError::fail(e.to_string()))?;
 
-        prop_assert_eq!(second_warm.positions, second_cold.positions);
+        // Anti-vacuity premises: both elements share identical f32 positions,
+        // while their f64-derived normals genuinely differ by at least one bit.
+        prop_assert_eq!(&first.positions, &second_cold.positions);
+        let first_bits: Vec<u32> = first.normals.iter().map(|v| v.to_bits()).collect();
         let warm_bits: Vec<u32> = second_warm.normals.iter().map(|v| v.to_bits()).collect();
         let cold_bits: Vec<u32> = second_cold.normals.iter().map(|v| v.to_bits()).collect();
+        prop_assert_ne!(&first_bits, &cold_bits);
+        prop_assert_eq!(second_warm.positions, second_cold.positions);
         prop_assert_eq!(warm_bits, cold_bits);
     }
 
@@ -126,15 +131,16 @@ proptest! {
     ) {
         let real_ch = char::from_u32(real_cp).unwrap();
         let hex_tail = if with_hex_escape { r"\X\DF" } else { "" };
-        let content = format!(
-            "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4X1'));\nENDSEC;\nDATA;\n\
-             #1=IFCPROJECT('p',$,$,$,$,$,$,$,#2);\n\
-             #2=IFCUNITASSIGNMENT((#3));#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n\
-             #10=IFCCARTESIANPOINT((0.,0.,0.));#11=IFCCARTESIANPOINT((10.,0.,1.));\n\
-             #12=IFCPOLYLINE((#10,#11));\n\
-             #20=IFCALIGNMENT('{prefix}\\\\X2\\\\{literal_cp:04X}\\\\X0\\\\',$,\
-             '{prefix}\\\\X2\\\\{literal_cp:04X}\\\\X0\\\\ \\X2\\{real_cp:04X}\\X0\\{hex_tail}',$,$,$,$,#12);\n\
-             ENDSEC;\nEND-ISO-10303-21;\n"
+        let content = super::step_file(
+            "IFC4X1",
+            &format!(
+                "#1=IFCPROJECT('p',$,$,$,$,$,$,$,#2);\n\
+                 #2=IFCUNITASSIGNMENT((#3));#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n\
+                 #10=IFCCARTESIANPOINT((0.,0.,0.));#11=IFCCARTESIANPOINT((10.,0.,1.));\n\
+                 #12=IFCPOLYLINE((#10,#11));\n\
+                 #20=IFCALIGNMENT('{prefix}\\\\X2\\\\{literal_cp:04X}\\\\X0\\\\',$,\
+                 '{prefix}\\\\X2\\\\{literal_cp:04X}\\\\X0\\\\ \\X2\\{real_cp:04X}\\X0\\{hex_tail}',$,$,$,$,#12);"
+            ),
         );
 
         let axis = AlignmentAxis::from_content(&content, 20)

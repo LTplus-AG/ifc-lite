@@ -21,6 +21,8 @@ fn signed_xy(mesh: &Mesh, t: &[u32]) -> f64 {
     ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) * 0.5
 }
 
+// Kept local (instead of importing `mesh_check`) so this witness module compiles
+// against historical commits pre-dating `pub mod mesh_check` (#7735..#7794).
 fn open_edge_count(mesh: &Mesh) -> usize {
     let q = |i: u32| {
         let k = i as usize * 3;
@@ -80,8 +82,7 @@ proptest! {
         let mesh = router.process_element(&product, &mut decoder).map_err(|e| TestCaseError::fail(e.to_string()))?;
         let expected_area = ow * oh - hw * hh;
         prop_assert!((mesh_area(&mesh) - expected_area).abs() <= 1.0e-3);
-        let ox = mesh.origin[0];
-        let oy = mesh.origin[1];
+        let (ox, oy) = (mesh.origin[0], mesh.origin[1]);
         for t in mesh.indices.chunks_exact(3) {
             prop_assert!(signed_xy(&mesh, t) > 0.0, "planar loop winding flipped");
             let cx: f64 = t.iter().map(|&i| f64::from(mesh.positions[i as usize * 3]) + ox).sum::<f64>() / 3.0;
@@ -136,8 +137,11 @@ proptest! {
         let mut seen = vec![false; count];
         for t in mesh.indices.chunks_exact(3) {
             let cx = t.iter().map(|&i| f64::from(mesh.positions[i as usize * 3])).sum::<f64>() / 3.0;
-            let region = (cx / stride).floor() as usize;
-            prop_assert!(region < count);
+            prop_assert!(cx >= -1.0e-3, "triangle centroid has negative x: {cx}");
+            let region = (cx.max(0.0) / stride).floor() as usize;
+            prop_assert!(region < count, "triangle centroid beyond last region: cx={cx}");
+            let local_x = cx - region as f64 * stride;
+            prop_assert!((-1.0e-3..=s + 1.0e-3).contains(&local_x), "centroid in gap: cx={cx}, local_x={local_x}");
             seen[region] = true;
         }
         prop_assert!(seen.into_iter().all(|v| v));
@@ -189,8 +193,6 @@ proptest! {
         prop_assert!((mesh_area(&mesh) - expected_area).abs() <= 1.0e-2, "got {}, expected {expected_area}", mesh_area(&mesh));
         let signs: Vec<f64> = mesh.indices.chunks_exact(3).map(|t| signed_xy(&mesh, t)).collect();
         prop_assert!(!signs.is_empty());
-        // Flat trimmed B-splines follow their planar outer bound winding;
-        // untrimmed B-splines follow surface parameterisation and SameSense.
         let expected_positive = trimmed || same_sense;
         prop_assert!(
             signs.iter().all(|&a| if expected_positive { a > 0.0 } else { a < 0.0 }),
@@ -246,8 +248,9 @@ proptest! {
         let mesh = router.process_element(&product, &mut decoder).map_err(|e| TestCaseError::fail(e.to_string()))?;
         let base_area = 0.75 * wf * hf;
         let expected = if tapered { base_area * (7.0 / 12.0) * df } else { base_area * df };
+        prop_assert!(!mesh.is_empty());
         prop_assert_eq!(open_edge_count(&mesh), 0);
-        prop_assert!((mesh_volume(&mesh) - expected).abs() <= 2.0e-2, "got {}, expected {expected}", mesh_volume(&mesh));
+        prop_assert!((mesh_volume(&mesh) - expected).abs() <= 1.0e-3, "got {}, expected {expected}", mesh_volume(&mesh));
     }
 
     // #8178: material layer slicing succeeds and partitions the outer shell area
@@ -384,9 +387,7 @@ proptest! {
         prop_assert!(!mesh.is_empty());
         let (lo, hi) = mesh.bounds();
         let z1 = z0 + grade * len;
-        let expected_lo = z0.min(z1) - r;
-        let expected_hi = z0.max(z1) + r;
-        prop_assert!((f64::from(lo.z) - expected_lo).abs() <= 0.25, "lo.z={} vs {expected_lo}", lo.z);
-        prop_assert!((f64::from(hi.z) - expected_hi).abs() <= 0.25, "hi.z={} vs {expected_hi}", hi.z);
+        prop_assert!((f64::from(lo.z) - (z0.min(z1) - r)).abs() <= 0.05, "lo.z={} vs {}", lo.z, z0.min(z1) - r);
+        prop_assert!((f64::from(hi.z) - (z0.max(z1) + r)).abs() <= 0.05, "hi.z={} vs {}", hi.z, z0.max(z1) + r);
     }
 }

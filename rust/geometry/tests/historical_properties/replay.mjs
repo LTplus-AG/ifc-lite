@@ -237,17 +237,17 @@ function score(sample, destination) {
 
 const witnessDirectory = 'rust/geometry/tests/historical_properties';
 const historicalClasses = new Map([
-  ['STEP string encoding', 'strings'],
-  ['STEP token boundaries', 'tokens'],
+  ['STEP string encoding', ['strings', 'cache_and_units']],
+  ['STEP token boundaries', ['tokens', 'strings']],
   ['Attribute value decoding', ['attributes', 'cache_and_units']],
   ['Schema dispatch and attribute layout', 'schema'],
   ['Project units', ['units', 'cache_and_units']],
-  ['Placement composition and coordinate frames', ['mapped', 'placement', 'crs']],
+  ['Placement composition and coordinate frames', ['mapped', 'placement', 'crs', 'surfaces']],
   ['Profile and surface tessellation', ['solid', 'surfaces']],
   ['Mesh normals and winding', ['solid', 'surfaces', 'cache_and_units']],
   ['Mesh indexing and upload', 'solid'],
   ['Representation traversal', 'mapped'],
-  ['Boolean topology and openings', ['solid', 'voids']],
+  ['Boolean topology and openings', ['solid', 'voids', 'clipping']],
 ]);
 
 export function readCommittedWitness(repoRoot, commit, gitPath) {
@@ -285,16 +285,27 @@ export function witnessesFor(record) {
   return [historicalClasses.get(record.class ?? record.classification)].flat().filter(Boolean);
 }
 
+function isValidLibtestRun(run) {
+  if (!run || !Array.isArray(run.testNames) || run.testNames.length === 0) return false;
+  const names = new Set();
+  for (const name of run.testNames) {
+    if (typeof name !== 'string' || !name.length || names.has(name)) return false;
+    names.add(name);
+  }
+  if (run.verdict === 'passed') {
+    return run.failedTests === undefined
+      || (Array.isArray(run.failedTests) && run.failedTests.length === 0);
+  }
+  if (run.verdict === 'caught') {
+    return Array.isArray(run.failedTests)
+      && run.failedTests.length > 0
+      && run.failedTests.every((name) => typeof name === 'string' && names.has(name));
+  }
+  return false;
+}
+
 export function pairVerdict(fixed, before) {
-  const validRun = (run) => Boolean(
-    run
-      && Array.isArray(run.testNames)
-      && run.testNames.length > 0
-      && (run.verdict === 'passed'
-        ? (run.failedTests?.length ?? 0) === 0
-        : run.verdict === 'caught' && Array.isArray(run.failedTests) && run.failedTests.length > 0),
-  );
-  if (!validRun(fixed) || !validRun(before)
+  if (!isValidLibtestRun(fixed) || !isValidLibtestRun(before)
     || JSON.stringify(before.testNames) !== JSON.stringify(fixed.testNames)) {
     return 'inconclusive';
   }
@@ -331,8 +342,8 @@ function scorePairs(input, destination) {
           git(checkout, 'merge-base', '--is-ancestor', landed, control);
           for (const witness of witnesses) {
             const fixed = runHistoricalWitness(checkout, commit, landed, witness);
-            const hasFixedPass = ['passed', 'caught'].includes(fixed.verdict)
-              && (fixed.testNames?.length ?? 0) > (fixed.failedTests?.length ?? 0);
+            const hasFixedPass = isValidLibtestRun(fixed)
+              && fixed.testNames.length > (fixed.failedTests?.length ?? 0);
             const before = hasFixedPass ? runHistoricalWitness(checkout, commit, parent, witness) : undefined;
             const verdict = pairVerdict(fixed, before);
             const fixedFailed = new Set(fixed.failedTests ?? []);

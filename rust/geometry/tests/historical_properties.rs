@@ -6,6 +6,8 @@
 mod attributes;
 #[path = "historical_properties/cache_and_units.rs"]
 mod cache_and_units;
+#[path = "historical_properties/clipping.rs"]
+mod clipping;
 #[path = "historical_properties/common.rs"]
 mod common;
 #[path = "historical_properties/crs.rs"]

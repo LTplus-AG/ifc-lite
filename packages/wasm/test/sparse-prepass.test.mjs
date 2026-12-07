@@ -118,6 +118,11 @@ describe('sparse pre-pass WASM APIs', { skip: !existsSync(wasmPath) }, () => {
         spans.set(shard.ids[i], [shard.starts[i], shard.lengths[i]]);
       }
       const header = bytes.subarray(0, shard.starts[0]);
+      // Stage 0 fails loudly when no sparse session is active (matching Stages 1-3).
+      assert.throws(
+        () => api.sparsePrepass(0, packU32Slices(Uint32Array.of(12), Uint32Array.of(5)), EMPTY_F64),
+        /no sparse session/,
+      );
       api.sparseBegin(header, 0);
 
       const installIds = (ids) => {
@@ -144,6 +149,23 @@ describe('sparse pre-pass WASM APIs', { skip: !existsSync(wasmPath) }, () => {
         Array.from(api.sparsePrepass(0, packU32Slices(Uint32Array.of(12), Uint32Array.of(5, 6)), EMPTY_F64)),
         [6],
       );
+
+      // Stage 1 without an explicit IfcProject id refuses sparse pre-pass instead of
+      // scanning the partial arena or silently defaulting to metres (unitScale = 1.0).
+      const noProjectStage1 = api.sparsePrepass(
+        1,
+        packU32Slices(
+          Uint32Array.of(0, 0, 1, 7, shard.ids.length, shard.ids.length, 0),
+          Uint32Array.of(41),
+          EMPTY_U32,
+          Uint32Array.of(7),
+          Uint32Array.of(30),
+          EMPTY_U32,
+        ),
+        EMPTY_F64,
+      );
+      assert.equal(noProjectStage1.misses.length, 0);
+      assert.match(noProjectStage1.sparseFacts.unsupported, /missing IfcProject id/);
 
       // Stage 1 before installing #1/#7 reports BOTH #1 and #7 as misses and does not
       // prematurely refuse placement fallback while misses are still outstanding.
@@ -283,9 +305,14 @@ describe('sparse pre-pass WASM APIs', { skip: !existsSync(wasmPath) }, () => {
       assert.deepEqual(Array.from(stage3.typeJobIds), [60]);
       assert.equal(stage3.omittedTypeRecords, 0);
 
-      // Malformed stage or truncated packed payload fails loudly.
+      // Malformed stage, truncated packed payload, or post-sparseEnd Stage 0 fails loudly.
       assert.throws(() => api.sparsePrepass(99, EMPTY_U32, EMPTY_F64), /unknown stage/);
       assert.throws(() => api.sparsePrepass(0, Uint32Array.of(5, 1), EMPTY_F64), /out of bounds/);
+      api.sparseEnd();
+      assert.throws(
+        () => api.sparsePrepass(0, packU32Slices(Uint32Array.of(12), Uint32Array.of(5)), EMPTY_F64),
+        /no sparse session/,
+      );
     } finally {
       api.free();
     }

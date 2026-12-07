@@ -37,10 +37,10 @@ export async function readE57LogicalRange(
   throwIfAborted(signal);
   // A NaN, non-finite, or negative offset/length would otherwise fall through
   // as a clamped or empty read, even in strict mode.
-  if (!Number.isFinite(logStart) || !Number.isFinite(logLength) || logStart < 0) {
+  if (!Number.isFinite(logStart) || !Number.isFinite(logLength) || logStart < 0 || logLength < 0) {
     throw new Error(`E57: invalid logical range (offset ${logStart}, length ${logLength})`);
   }
-  if (logLength <= 0) return new Uint8Array(0);
+  if (logLength === 0) return new Uint8Array(0);
   const payloadPerPage = pageSize - 4;
   const firstPage = Math.floor(logStart / payloadPerPage);
   const logicalPageStart = firstPage * payloadPerPage;

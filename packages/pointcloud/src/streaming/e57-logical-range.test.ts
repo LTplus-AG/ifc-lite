@@ -42,12 +42,17 @@ describe('readE57LogicalRange (#5203)', () => {
       .rejects.toThrow('E57: logical range I/O short read expects 4 bytes at logical offset 10, got 0 (source size 22)');
   });
 
-  it('rejects a non-finite or negative offset or non-finite length instead of returning an empty "success"', async () => {
-    for (const [start, len] of [[0, Number.NaN], [Number.NaN, 4], [0, Infinity], [-1, 4]]) {
+  it('rejects a non-finite or negative offset or length instead of returning an empty "success"', async () => {
+    for (const [start, len] of [[0, Number.NaN], [Number.NaN, 4], [0, Infinity], [-1, 4], [0, -4]]) {
       await expect(readE57LogicalRange(pagedSource(), start, len, 16, undefined, { strict: true }))
         .rejects.toThrow('invalid logical range');
       await expect(readE57LogicalRange(pagedSource(), start, len, 16))
         .rejects.toThrow('invalid logical range');
     }
+  });
+
+  it('returns an empty buffer for a zero-length read in both strict and non-strict modes', async () => {
+    expect([...await readE57LogicalRange(pagedSource(), 0, 0, 16, undefined, { strict: true })]).toEqual([]);
+    expect([...await readE57LogicalRange(pagedSource(), 0, 0, 16)]).toEqual([]);
   });
 });

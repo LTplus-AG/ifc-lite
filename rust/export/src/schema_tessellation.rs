@@ -13,9 +13,11 @@
 //!   unset `Closed` is written as the surface model: a solid is a claim the
 //!   source did not make, and a closed surface model is no weaker file. So is
 //!   a closed set that loses a face or hole naming three or more distinct
-//!   points (a dropped face takes its holes): its shell is open. So is a closed
-//!   set whose faces fall into patches that share no point: an `IfcClosedShell`
-//!   is one connected shell, so each patch is a face set of the surface model;
+//!   points (a dropped face takes its holes), or loses any loop and keeps
+//!   faces that do not meet every edge exactly twice: its shell is open. So
+//!   is a closed set whose faces fall into patches that share no point: an
+//!   `IfcClosedShell` is one connected shell, so each patch is a face set of
+//!   the surface model;
 //! - one `IfcCartesianPoint` per point actually used, shared by every face (and
 //!   every face set over the same list) that indexes it; `CoordIndex` is
 //!   1-based and, when `PnIndex` is set, indexes it first;
@@ -24,8 +26,8 @@
 //! - the point list, the polygonal face records, the colour and texture maps
 //!   (and the lists and texture coordinate records only those maps name) of a
 //!   converted set are omitted, but only when no other record names them;
-//! - an `IfcShapeRepresentation` of type `Tessellation` whose items are all
-//!   converted sets becomes `Brep` or `SurfaceModel`; where its items mix, the
+//! - an `IfcShapeRepresentation` of type `Tessellation` or `SurfaceOrSolidModel`
+//!   whose items are all converted sets becomes `Brep` or `SurfaceModel`; where its items mix, the
 //!   closed ones are written as surface models so one type holds for all;
 //! - `Normals`, a point list's `TagList`, colour maps and texture maps have no
 //!   IFC2X3 slot: dropped and reported.
@@ -248,7 +250,7 @@ impl Tessellation {
             out.push(format!("{} face set(s) leave Closed unset and were written as IfcFaceBasedSurfaceModel, not as a solid (#12565).", self.unset));
         }
         if self.opened > 0 {
-            out.push(format!("{} closed face set(s) lost a face or hole that may have had area and were written as IfcFaceBasedSurfaceModel, not as a solid (#12565).", self.opened));
+            out.push(format!("{} closed face set(s) lost a face or hole that may have had area, or kept faces that do not meet every edge exactly twice, and were written as IfcFaceBasedSurfaceModel, not as a solid (#12565).", self.opened));
         }
         if self.split > 0 {
             out.push(format!("{} closed face set(s) hold faces that share no point and were written as IfcFaceBasedSurfaceModel, one IfcConnectedFaceSet per body, not as a solid: an IfcClosedShell is one connected shell (#12565).", self.split));
@@ -275,6 +277,22 @@ impl Tessellation {
         }
         out
     }
+}
+
+/// Whether every edge of the loops of `faces` is met exactly twice, as an `IfcClosedShell`'s edges are.
+pub(crate) fn sealed(faces: &[crate::schema_tessellation_plan::Face]) -> bool {
+    let mut edges: Vec<(usize, usize)> = faces
+        .iter()
+        .flat_map(|(outer, voids)| std::iter::once(outer).chain(voids))
+        .flat_map(|lp| {
+            (0..lp.len()).map(move |i| {
+                let (p, q) = (lp[i], lp[(i + 1) % lp.len()]);
+                (p.min(q), p.max(q))
+            })
+        })
+        .collect();
+    edges.sort_unstable();
+    edges.chunk_by(|a, b| a == b).all(|run| run.len() == 2)
 }
 
 /// The faces of an open set grouped into patches that share a point, as the face numbers of each, in order of first face: an `IfcConnectedFaceSet`'s faces are arcwise connected, so each patch becomes its own set.

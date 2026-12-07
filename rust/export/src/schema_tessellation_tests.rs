@@ -118,6 +118,39 @@ fn an_open_set_is_a_face_based_surface_model() {
 }
 
 #[test]
+fn a_surface_or_solid_model_representation_is_retyped_like_a_tessellation_one() {
+    for (closed, ty) in [(".T.", "Brep"), (".F.", "SurfaceModel")] {
+        let data = cube(closed, "$").replace("'Tessellation'", "'SurfaceOrSolidModel'");
+        let (out, _) = convert("IFC4", &data).unwrap();
+        assert_eq!(
+            record(&out, 12),
+            format!("#12=IFCSHAPEREPRESENTATION(#2,'Body','{ty}',(#11));")
+        );
+    }
+}
+
+#[test]
+fn a_property_edit_leaves_tessellation_to_the_refusal() {
+    let opts = StepOptions {
+        property_mutations: vec![crate::step_api::PropMutation {
+            express_id: 1,
+            pset_name: "Pset_X".into(),
+            prop_name: "P".into(),
+            value: "IFCLABEL('v')".into(),
+        }],
+        ..to2x3()
+    };
+    let source = model("IFC4", &cube(".T.", "$"));
+    let err = export_step_with_diagnostics(source.as_bytes(), &opts)
+        .err()
+        .map(|e| e.to_string())
+        .unwrap_or_default();
+    assert!(err.contains("IFCCARTESIANPOINTLIST3D") || err.contains("IFCTRIANGULATEDFACESET"), "{err}");
+    // Without the edit the same source converts.
+    assert!(convert("IFC4", &cube(".T.", "$")).is_ok());
+}
+
+#[test]
 fn an_unset_closed_is_a_surface_model_and_is_reported() {
     let (out, warnings) = convert("IFC4", &cube("$", "$")).unwrap();
     assert!(record(&out, 11).starts_with("#11=IFCFACEBASEDSURFACEMODEL("));
@@ -535,13 +568,33 @@ fn a_closed_set_that_loses_a_face_with_area_is_a_surface_model() {
             .contains("1 closed face set(s) lost a face or hole that may have had area"),
         "{warnings:?}"
     );
-    // A triangle left out for naming a point twice had no area: the shell stays closed.
-    let (cube_out, _) =
+}
+
+#[test]
+fn a_closed_set_whose_kept_faces_leave_an_edge_open_is_a_surface_model() {
+    // (1,3,1) has no area and is left out, but it stood where (1,3,2) belongs: the eleven kept triangles leave three edges open.
+    let (out, warnings) =
         convert("IFC4", &cube(".T.", "$").replace("((1,3,2),", "((1,3,1),")).unwrap();
     assert!(
-        record(&cube_out, 11).starts_with("#11=IFCFACETEDBREP("),
-        "{cube_out}"
+        record(&out, 11).starts_with("#11=IFCFACEBASEDSURFACEMODEL(("),
+        "{out}"
     );
+    assert!(of_type(&out, "IFCCLOSEDSHELL").is_empty());
+    assert!(
+        warnings.join("\n").contains(
+            "1 closed face set(s) lost a face or hole that may have had area, or kept faces that do not meet every edge exactly twice"
+        ),
+        "{warnings:?}"
+    );
+    // The whole cube with that degenerate triangle added still closes: it stays a brep.
+    let (kept, warnings) =
+        convert("IFC4", &cube(".T.", "$").replace("((1,3,2),", "((1,3,2),(1,3,1),")).unwrap();
+    assert!(record(&kept, 11).starts_with("#11=IFCFACETEDBREP("), "{kept}");
+    assert!(!warnings.join("\n").contains("closed face set(s) lost"), "{warnings:?}");
+    // Two tetrahedra sharing edge 1-2 meet it four times: no IfcClosedShell, whose edges are each met twice.
+    let pair = format!("{CONTEXT}\n#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(0.,1.,0.),(0.,0.,1.),(0.,-1.,0.),(0.,0.,-1.)));\n#11=IFCTRIANGULATEDFACESET(#10,$,.T.,((1,2,3),(1,4,2),(2,4,3),(3,4,1),(1,2,5),(1,6,2),(2,6,5),(5,6,1),(1,2,1)),$);\n{}", shape("#11"));
+    let (out, _) = convert("IFC4", &pair).unwrap();
+    assert!(record(&out, 11).starts_with("#11=IFCFACEBASEDSURFACEMODEL(("), "{out}");
 }
 
 #[test]
@@ -583,8 +636,22 @@ fn a_closed_set_that_loses_a_hole_with_area_is_a_surface_model() {
     assert!(warnings
         .join("\n")
         .contains("1 closed face set(s) lost a face or hole that may have had area"));
-    // (5,6,5) names two points: no area, so the shell stays closed.
-    let (kept, _) = convert("IFC4", &voided("(5,6,5)", ".T.")).unwrap();
+    // (5,6,5) names two points: no area, but the one face kept is no closed shell either.
+    let (single, _) = convert("IFC4", &voided("(5,6,5)", ".T.")).unwrap();
+    assert!(
+        record(&single, 11).starts_with("#11=IFCFACEBASEDSURFACEMODEL(("),
+        "{single}"
+    );
+    // On a box whose six faces close, the same hole (9,10,9) is left out and the shell stays closed.
+    let points = &CUBE_POINTS[1..CUBE_POINTS.len() - 1];
+    let faces = ["(5,6,7,8)", "(1,2,6,5)", "(2,3,7,6)", "(3,4,8,7)", "(4,1,5,8)"]
+        .iter()
+        .enumerate()
+        .map(|(i, f)| format!("#{}=IFCINDEXEDPOLYGONALFACE({f});", 21 + i))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let data = format!("{CONTEXT}\n#10=IFCCARTESIANPOINTLIST3D(({points},(0.2,0.2,0.),(0.4,0.2,0.)));\n#20=IFCINDEXEDPOLYGONALFACEWITHVOIDS((1,4,3,2),((9,10,9)));\n{faces}\n#11=IFCPOLYGONALFACESET(#10,.T.,(#20,#21,#22,#23,#24,#25),$);\n{}", shape("#11"));
+    let (kept, _) = convert("IFC4", &data).unwrap();
     assert!(
         record(&kept, 11).starts_with("#11=IFCFACETEDBREP("),
         "{kept}"

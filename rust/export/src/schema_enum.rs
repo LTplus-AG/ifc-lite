@@ -231,10 +231,7 @@ pub(crate) struct ConversionChecks {
     /// `convert_record`'s per-type decisions, resolved once per distinct type.
     pub(crate) plans: crate::schema_plan::PlanCache,
     pub(crate) merged: bool,
-    /// Non-`$` source values the converted record has no slot for (#7683):
-    /// a trimmed tail, an alignment proxy's attributes past IfcProduct's, and
-    /// by-name remap sources with no same-named target attribute, and the
-    /// face set Normals and point list TagLists tessellation drops (#12565).
+    /// Non-`$` source values the converted record has no slot for (#7683): a trimmed tail, an alignment proxy's attributes past IfcProduct's, by-name remap sources with no same-named target attribute, and tessellation's Normals and TagLists (#12565).
     pub(crate) attribute_values_dropped: usize,
     upgrade_omissions: Vec<String>,
 }
@@ -274,10 +271,10 @@ impl ConversionChecks {
             checks.structural.defer_varying = from == "IFC2X3" && to == "IFC4";
             return checks;
         }
-        // #12611: scan indexed curves before tessellation so shared 3D point lists omit once all consumers convert.
+        // #12611 before #12565, so shared 3D point lists omit once all consumers convert. Tessellation also waits for no property edit to write (#12565); one baked into `content` is no edit here.
         checks.indexed_curves = crate::schema_indexed_curves::IndexedCurves::scan(content, from, to, kept, &mut *allocate);
         checks.attribute_values_dropped += checks.indexed_curves.dropped_values();
-        checks.tessellation = crate::schema_tessellation::Tessellation::scan(content, from, to, kept, &mut *allocate, checks.indexed_curves.list_claims());
+        checks.tessellation = if opts.property_mutations.is_empty() { crate::schema_tessellation::Tessellation::scan(content, from, to, kept, &mut *allocate, checks.indexed_curves.list_claims()) } else { Default::default() };
         checks.attribute_values_dropped += checks.tessellation.values_dropped();
         checks.documents = crate::schema_document_links::DocumentLinks::scan(content, from, to, kept);
         match (from, to) {

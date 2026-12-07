@@ -31,7 +31,7 @@ pub(crate) struct Span {
 pub(crate) struct Set {
     pub(crate) id: u32,
     pub(crate) closed: bool,
-    /// Marked closed, but a face or hole that may have had area was left out: written as a surface model.
+    /// Marked closed, but a face or hole that may have had area was left out, or the faces kept do not meet every edge exactly twice: written as a surface model.
     pub(crate) opened: bool,
     pub(crate) unset: bool,
     pub(crate) demoted: bool,
@@ -49,11 +49,13 @@ fn text(content: &[u8], s: &Span) -> String {
     String::from_utf8_lossy(&content[s.start..s.end]).into_owned()
 }
 
-/// Whether the slot is the string `Tessellation`, in any case, escapes decoded.
-fn is_tessellation(slot: &str) -> bool {
+/// Whether the slot is the string `Tessellation` or `SurfaceOrSolidModel`, in any case, escapes decoded:
+/// IFC2X3 has neither label (`IfcShapeRepresentation` WR24), so a representation over converted sets is retyped.
+fn is_retyped_label(slot: &str) -> bool {
     let bare = crate::step_slot::without_comments(slot);
-    ifc_lite_core::step_encoding::decode_step_literal(bare.as_bytes())
-        .is_some_and(|t| t.eq_ignore_ascii_case("tessellation"))
+    ifc_lite_core::step_encoding::decode_step_literal(bare.as_bytes()).is_some_and(|t| {
+        t.eq_ignore_ascii_case("tessellation") || t.eq_ignore_ascii_case("surfaceorsolidmodel")
+    })
 }
 
 /// The tessellation-related records of a source: their types, spans, and the sets in file order.
@@ -194,7 +196,11 @@ impl<'a> Index<'a> {
                 .raw_faces(triangles, &slots)
                 .and_then(|raw| plan_faces(list.len(), &slots[pn_at], &raw));
             let Some(plan) = plan else { continue };
-            let opened = closed == ".T." && plan.opened;
+            // A loop without area can stand in for a face that is missing: once one is left out, the kept loops must close by themselves.
+            let opened = closed == ".T."
+                && (plan.opened
+                    || ((plan.left > 0 || plan.inner_left > 0)
+                        && !crate::schema_tessellation::sealed(&plan.faces)));
             let split = closed == ".T."
                 && !opened
                 && crate::schema_tessellation::patches(&plan.faces).len() > 1;
@@ -215,7 +221,7 @@ impl<'a> Index<'a> {
         sets
     }
 
-    /// Every all-converted `Tessellation` representation, with its items as indices into `sets`.
+    /// Every all-converted `Tessellation` or `SurfaceOrSolidModel` representation, with its items as indices into `sets`.
     pub(crate) fn representations(&self, sets: &[Set]) -> Vec<(u32, Vec<usize>)> {
         let by_id: HashMap<u32, usize> = sets.iter().enumerate().map(|(i, s)| (s.id, i)).collect();
         let mut reps: Vec<(u32, Vec<usize>)> = Vec::new();
@@ -226,7 +232,7 @@ impl<'a> Index<'a> {
             let Some((_, slots)) = self.read_record(id) else {
                 continue;
             };
-            if slots.len() <= 3 || !is_tessellation(&slots[REPRESENTATION_TYPE]) {
+            if slots.len() <= 3 || !is_retyped_label(&slots[REPRESENTATION_TYPE]) {
                 continue;
             }
             let Some(refs) = list_items(&slots[3])

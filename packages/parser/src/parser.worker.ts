@@ -185,6 +185,14 @@ self.onmessage = async (event: MessageEvent<ParserInbound>) => {
   const parseSpan = trace.begin('parser.parse');
 
   try {
+    // Validate `source` synchronously before kicking off WASM or serializer chunk loads
+    // so invalid messages fail fast without leaking background dynamic imports.
+    const rawSource: unknown = source;
+    const isShared = typeof SharedArrayBuffer !== 'undefined' && rawSource instanceof SharedArrayBuffer;
+    if (!isShared && !(rawSource instanceof ArrayBuffer)) {
+      throw new TypeError('parser.worker: parse source must be a SharedArrayBuffer or ArrayBuffer');
+    }
+
     // The SAB itself is shared by reference — both this worker and the
     // main thread (and the geometry workers) hold views of the same bytes.
     // We never transfer or clone it. The parser's UTF-8 reader also supports

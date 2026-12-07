@@ -170,16 +170,16 @@ describe('plan scenarios across ticks', () => {
     });
     const switches = { queueEnabled: true, grokKill: 'on' as const };
     const ps = [pr(1), pr(2), pr(3)];
-    const queued = () =>
+    const queued = (recent = outcomes(20)) =>
       memory((m) => {
         ps.forEach((p, i) => admitted(m, p, T0 - 300_000 + i * 1000));
-        m.recentOutcomes = outcomes(20);
+        m.recentOutcomes = recent;
       });
     const red = (tip: string) => run(tip, [job(REQUIRED[0], 'failure', { failedStep: 'Run build', logExcerpt: 'Error: build failed' })]);
     const mainAt = (s: string, tree: string) => ({ ref: 'main' as const, sha: s, tree });
 
     it('a batch of 3 lands entry by entry, each on the previous merge, and main ends on the tested tip tree', () => {
-      let t = tick(world({ prs: ps, policy: size3, switches, memory: queued() }));
+      let t = tick(world({ prs: ps, policy: size3, switches, memory: queued(outcomes(19, 1)) }));
       expect(t.actions.find((a) => a.kind === 'buildBatch')).toMatchObject({ batchId: 'b-0001', base: MAIN, prs: [1, 2, 3] });
 
       let w = t.next({});
@@ -203,7 +203,7 @@ describe('plan scenarios across ticks', () => {
       expect(w.memory.batches).toEqual([]);
       expect(w.memory.baseSha).toBe(sha('m3'));
       expect(w.memory.baseEquivalent).toBe(sha('tip1'));
-      expect(w.memory.recentOutcomes?.slice(-3)).toEqual(['merged', 'merged', 'merged']);
+      expect(w.memory.recentOutcomes?.slice(-4)).toEqual(['failed', 'merged', 'merged', 'merged']);
       t = tick({ ...w, prs: [], runs: [], base: mainAt(sha('m3'), 'tree-abc'), queueRefs: [{ name: 'queue/main/b-0001', sha: sha('tip1') }] });
       expect(t.actions).toEqual([{ kind: 'deleteRef', name: 'queue/main/b-0001' }]);
     });

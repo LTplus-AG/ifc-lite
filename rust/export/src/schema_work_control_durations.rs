@@ -67,7 +67,7 @@ impl WorkControlDurations {
     }
 
     /// Whether [`Self::finish`] may rewrite the section.
-    pub(super) fn defers(&self) -> bool {
+    pub(crate) fn defers(&self) -> bool {
         !self.controls.is_empty()
     }
 

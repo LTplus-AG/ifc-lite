@@ -152,7 +152,11 @@ pub(super) fn normalize_record<'a>(bytes: &'a [u8], src: &KeySource<'a, '_>) -> 
             Err(e) if e.reason.is_none() => {}
             Err(_) => return None,
         }
-        // A downgrade writes new date records the key would read as bare refs, so its dates stay unfinished and keep copies apart.
+        // Only an upgrade is finished. A downgrade writes new date records the key would read as bare refs, so its
+        // dates stay strings; its durations are written in a unit only the output knows, so the record is unverified.
+        if source_schema != "IFC2X3" && checks.forms.durations.defers() {
+            return None;
+        }
         if source_schema == "IFC2X3" && checks.forms.defers_temporal_values() {
             text = finish_temporal_values(text, local_id, &mut checks, src)?;
         }

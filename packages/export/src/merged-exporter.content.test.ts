@@ -1508,6 +1508,11 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
       expect(linesOf(content, 'IFCWORKPLAN'), duration).toHaveLength(plans);
       expect(keptApart(warnings).some(w => w.includes(wp)), duration).toBe(plans === 2);
     }
+    // Downgrading, the IFC4 duration is written in the output's time unit, so an edit stays apart.
+    const edited = await model('b', workControl('b', false, `#10=IFCWORKPLAN('${wp}',$,'Plan',$,$,'id',$,$,$,'PT10S',$,$,$,.ACTUAL.);`));
+    const down = await merge([legacy, edited], { schema: 'IFC2X3' });
+    expect(linesOf(down.content, 'IFCWORKPLAN')).toHaveLength(2);
+    expect(keptApart(down.warnings).some(w => w.includes(wp))).toBe(true);
   });
 
   it('unifies an unedited IFC2X3 work schedule date with its IFC4 copy (#12720)', async () => {
@@ -1529,5 +1534,11 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     const down = await merge([legacy, edited], { schema: 'IFC2X3' });
     expect(linesOf(down.content, 'IFCWORKSCHEDULE')).toHaveLength(2);
     expect(keptApart(down.warnings).some(w => w.includes(ws))).toBe(true);
+    // Two IFC4 copies downgraded keep their dates as strings: equal unifies, different stays apart.
+    const ifc4 = (date: string) => workControl('b', false, `#10=IFCWORKSCHEDULE('${ws}',$,'S',$,$,'id','${date}',$,$,$,$,$,$,.ACTUAL.);`);
+    for (const [date, schedules] of [['2024-02-29T10:30:15', 1], ['2025-01-01T00:00:00', 2]] as const) {
+      const pair = await merge([await model('a', ifc4('2024-02-29T10:30:15')), await model('b', ifc4(date))], { schema: 'IFC2X3' });
+      expect(linesOf(pair.content, 'IFCWORKSCHEDULE'), date).toHaveLength(schedules);
+    }
   });
 });

@@ -1606,6 +1606,11 @@ fn an_unedited_ifc2x3_work_plan_in_minutes_unifies_with_its_ifc4_copy_12720() {
         assert_eq!(lines_of(&out, "IFCWORKPLAN").len(), plans, "{duration}: {out}");
         assert_eq!(warnings.iter().any(|w| w.contains(&wp)), plans == 2, "{duration}: {warnings:?}");
     }
+    // Downgrading, the IFC4 duration is written in the output's time unit, so an edit stays apart.
+    let files = vec![("a".into(), file("IFC2X3", &legacy)), ("b".into(), file("IFC4", &modern("PT10S")))];
+    let (out, warnings) = merge(&files, &MergedOptions { schema: Some("IFC2X3".into()), ..Default::default() });
+    assert_eq!(lines_of(&out, "IFCWORKPLAN").len(), 2, "{out}");
+    assert!(warnings.iter().any(|w| w.contains(&wp)), "{warnings:?}");
 }
 
 #[test]
@@ -1629,4 +1634,10 @@ fn an_unedited_ifc2x3_work_schedule_date_unifies_with_its_ifc4_copy_12720() {
     let (out, warnings) = merge(&files, &MergedOptions { schema: Some("IFC2X3".into()), ..Default::default() });
     assert_eq!(lines_of(&out, "IFCWORKSCHEDULE").len(), 2, "{out}");
     assert!(warnings.iter().any(|w| w.contains(&ws)), "{warnings:?}");
+    // Two IFC4 copies downgraded keep their dates as strings: equal unifies, different stays apart.
+    for (date, schedules) in [("2024-02-29T10:30:15", 1), ("2025-01-01T00:00:00", 2)] {
+        let files = vec![("a".into(), file("IFC4", &modern("2024-02-29T10:30:15"))), ("b".into(), file("IFC4", &modern(date)))];
+        let (out, _) = merge(&files, &MergedOptions { schema: Some("IFC2X3".into()), ..Default::default() });
+        assert_eq!(lines_of(&out, "IFCWORKSCHEDULE").len(), schedules, "{date}: {out}");
+    }
 }

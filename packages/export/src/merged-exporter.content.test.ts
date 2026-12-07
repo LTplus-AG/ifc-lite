@@ -40,7 +40,11 @@ const linesOf = (content: string, type: string) => content.split('\n').filter(li
   return head !== null && line.slice(head.typeStart, head.typeEnd).toUpperCase() === type.toUpperCase();
 });
 /** The GlobalId a rooted record leads with. */
-const guidOf = (line: string) => readLeadingGuid(line)!;
+const guidOf = (line: string): string => {
+  const read = readLeadingGuid(line);
+  if (read === null) throw new Error(`no GlobalId in ${line}`);
+  return read;
+};
 const keptApart = (warnings: string[]) => warnings.filter(warning => warning.includes('(#12648)'));
 /** References no line defines; string literals and comments left out. */
 const dangling = (content: string) => {

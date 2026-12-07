@@ -189,6 +189,9 @@ function checkSparsePrepassParity(IfcAPI, bytes, refEvents) {
       if (refEvents.meta.buildingRotation != null) {
         assert.equal(got.meta.buildingRotation, refEvents.meta.buildingRotation, `${label}: buildingRotation`);
       }
+      if (refEvents.meta.siteOrigin != null) {
+        assert.deepEqual(Array.from(got.meta.siteOrigin ?? []), Array.from(refEvents.meta.siteOrigin), `${label}: siteOrigin`);
+      }
       assert.equal(got.meta.needsShift, refEvents.meta.needsShift, `${label}: needsShift`);
       assert.deepEqual(Array.from(got.meta.rtcOffset), Array.from(refEvents.meta.rtcOffset), `${label}: rtcOffset`);
       // Sparse arena installs closure records in BFS depth order rather than file order,
@@ -197,14 +200,27 @@ function checkSparsePrepassParity(IfcAPI, bytes, refEvents) {
       const normLines = (u8) => new TextDecoder().decode(u8).split('\n').sort();
       assert.deepEqual(normLines(got['sparse-facts'].preamble), normLines(refEvents['sparse-facts'].preamble), `${label}: preamble records`);
       sameBytes(got['sparse-facts'].inverseTargets, refEvents['sparse-facts'].inverseTargets, `${label}: inverseTargets`);
+      sameBytes(got['sparse-facts'].inverseReferrers, refEvents['sparse-facts'].inverseReferrers, `${label}: inverseReferrers`);
       sameBytes(got.styles.styleIds, refEvents.styles.styleIds, `${label}: styleIds`);
       sameBytes(got.styles.styleColors, refEvents.styles.styleColors, `${label}: styleColors`);
       sameBytes(got.styles.styleFinishes, refEvents.styles.styleFinishes, `${label}: styleFinishes`);
       sameBytes(got.styles.voidKeys, refEvents.styles.voidKeys, `${label}: voidKeys`);
+      sameBytes(got.styles.voidCounts, refEvents.styles.voidCounts, `${label}: voidCounts`);
       sameBytes(got.styles.voidValues, refEvents.styles.voidValues, `${label}: voidValues`);
       sameBytes(got.styles.materialElementIds, refEvents.styles.materialElementIds, `${label}: materialElementIds`);
+      sameBytes(got.styles.materialColorCounts, refEvents.styles.materialColorCounts, `${label}: materialColorCounts`);
+      sameBytes(got.styles.materialColors, refEvents.styles.materialColors, `${label}: materialColors`);
       sameBytes(got['prepass-columns'].referencedRepmaps, refEvents['prepass-columns'].referencedRepmaps, `${label}: referencedRepmaps`);
       sameBytes(got['prepass-columns'].instantiatedTypeIds, refEvents['prepass-columns'].instantiatedTypeIds, `${label}: instantiatedTypeIds`);
+      sameBytes(got['prepass-columns'].mappedInstancePlan, refEvents['prepass-columns'].mappedInstancePlan, `${label}: mappedInstancePlan`);
+      sameBytes(got['prepass-columns'].mliElementIds, refEvents['prepass-columns'].mliElementIds, `${label}: mliElementIds`);
+      sameBytes(got['prepass-columns'].mliAxis, refEvents['prepass-columns'].mliAxis, `${label}: mliAxis`);
+      sameBytes(got['prepass-columns'].mliLayerCounts, refEvents['prepass-columns'].mliLayerCounts, `${label}: mliLayerCounts`);
+      sameBytes(got['prepass-columns'].mliDirectionSense, refEvents['prepass-columns'].mliDirectionSense, `${label}: mliDirectionSense`);
+      sameBytes(got['prepass-columns'].mliOffset, refEvents['prepass-columns'].mliOffset, `${label}: mliOffset`);
+      sameBytes(got['prepass-columns'].mliLayerMaterialIds, refEvents['prepass-columns'].mliLayerMaterialIds, `${label}: mliLayerMaterialIds`);
+      sameBytes(got['prepass-columns'].mliLayerThicknesses, refEvents['prepass-columns'].mliLayerThicknesses, `${label}: mliLayerThicknesses`);
+      assert.equal(got.complete.totalJobs, refEvents.complete.totalJobs, `${label}: complete.totalJobs`);
       const gotJobs = Uint32Array.from(got.jobs.flatMap((c) => Array.from(c)));
       const refJobs = Uint32Array.from(refEvents.jobs.flatMap((c) => Array.from(c)));
       sameBytes(gotJobs, refJobs, `${label}: emitted geometry jobs`);

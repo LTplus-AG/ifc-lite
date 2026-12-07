@@ -71,17 +71,19 @@ export class SparsePool {
   private facts: SparseFacts | null = null;
   private source: SharedSourceBacking | null;
   private sourceSize: number;
+  readonly budgetBytes: number;
 
   constructor(
     sharedBuffer: SharedSourceBacking | null,
     private readonly host: SparsePoolHost,
-    readonly budgetBytes: number = readOutOfCoreBudgetBytes(
-      sharedBuffer ? sharedSourceByteLength(sharedBuffer) : sourceSizeBytes,
-    ),
+    budgetBytes?: number,
     sourceSizeBytes?: number,
   ) {
     this.source = sharedBuffer;
     this.sourceSize = sharedBuffer ? sharedSourceByteLength(sharedBuffer) : (sourceSizeBytes ?? 0);
+    this.budgetBytes = budgetBytes ?? readOutOfCoreBudgetBytes(
+      sharedBuffer ? sharedSourceByteLength(sharedBuffer) : sourceSizeBytes,
+    );
   }
 
   /** Attach the shared backing (e.g. assembled blocked source from file-shard scan). */

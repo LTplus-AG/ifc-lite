@@ -26,6 +26,7 @@ const CLASS_REL_FILLS = 9, CLASS_REL_AGGREGATES = 10, CLASS_MAPPED_ITEM = 11;
 const CLASS_REL_DEFINES_BY_TYPE = 12, CLASS_MATERIAL_LAYER_SET = 13;
 const CLASS_FLAG_TYPE_CANDIDATE = 0x40, CLASS_FLAG_GEOMETRY_JOB = 0x80;
 const FIRST_WAVE_JOBS = 1024, INITIAL_RTC_SAMPLE_COUNT = 64, RTC_BATCH_STEP = 128, MAX_STAGE_RETRIES = 16;
+const MAX_SPARSE_HEADER_BYTES = 2 * 1024 * 1024;
 
 export interface GeometryWorkerPrePassSparseMessage {
   type: 'prepass-streaming-sparse';
@@ -108,20 +109,13 @@ export function runSparsePrepass(
 
   // Build O(1) lookup flags indexed by u16 typeIndex (~100-800 distinct types).
   const tCount = typeStrings.length;
-  const isDisabledType = new Uint8Array(tCount);
-  const isClosureRootType = new Uint8Array(tCount);
-  const isRecordRootType = new Uint8Array(tCount);
-  const isTextureMapType = new Uint8Array(tCount);
-  const isFillAreaType = new Uint8Array(tCount);
-  const isRepMapType = new Uint8Array(tCount);
+  const isDisabledType = new Uint8Array(tCount), isClosureRootType = new Uint8Array(tCount);
+  const isRecordRootType = new Uint8Array(tCount), isTextureMapType = new Uint8Array(tCount);
+  const isFillAreaType = new Uint8Array(tCount), isRepMapType = new Uint8Array(tCount);
   for (let t = 0; t < tCount; t++) {
-    const kw = typeStrings[t];
+    const kw = typeStrings[t].toUpperCase();
     if (disabledSet.has(kw)) isDisabledType[t] = 1;
-    if (
-      kw === 'IFCPROJECT'
-      || kw === 'IFCGEOMETRICREPRESENTATIONCONTEXT'
-      || kw === 'IFCGEOMETRICREPRESENTATIONSUBCONTEXT'
-    ) isClosureRootType[t] = 1;
+    if (kw === 'IFCPROJECT' || kw === 'IFCGEOMETRICREPRESENTATIONCONTEXT' || kw === 'IFCGEOMETRICREPRESENTATIONSUBCONTEXT') isClosureRootType[t] = 1;
     if (kw === 'IFCSITE' || kw === 'IFCGRID') isRecordRootType[t] = 1;
     if (kw === 'IFCINDEXEDTRIANGLETEXTUREMAP') isTextureMapType[t] = 1;
     if (kw === 'IFCANNOTATIONFILLAREA') isFillAreaType[t] = 1;
@@ -172,16 +166,15 @@ export function runSparsePrepass(
       case CLASS_REL_DEFINES_BY_TYPE: definesByTypeIds.push(id); break;
       case CLASS_MATERIAL_LAYER_SET: hasLayerSet = true; break;
     }
-    if ((cls & CLASS_FLAG_GEOMETRY_JOB) !== 0 && !isDisabledType[ti]) {
-      geomJobRows.push(i);
-    }
-    if (!skipTypeGeometry && (cls & CLASS_FLAG_TYPE_CANDIDATE) !== 0) {
-      typeCandidateIds.push(id);
+    if (code === 0) {
+      if ((cls & CLASS_FLAG_GEOMETRY_JOB) !== 0 && !isDisabledType[ti]) geomJobRows.push(i);
+      if (!skipTypeGeometry && (cls & CLASS_FLAG_TYPE_CANDIDATE) !== 0) typeCandidateIds.push(id);
     }
   }
 
-  const headerLen = Math.min(firstEntityStart, 256 * 1024);
-  const headerBytes = headerLen > 0 ? source.read(0, headerLen) : new Uint8Array(0);
+  const rawHeader = firstEntityStart > 0 && firstEntityStart <= MAX_SPARSE_HEADER_BYTES ? source.read(0, firstEntityStart) : null;
+  if (firstEntityStart > MAX_SPARSE_HEADER_BYTES) unsupportedReason = 'oversized header';
+  const headerBytes = rawHeader ? (rawHeader.buffer instanceof ArrayBuffer ? rawHeader : rawHeader.slice()) : new Uint8Array(0);
   // Reserve=0 lets the pre-pass arena grow on demand to only the records Stages 1-2 install.
   api.sparseBegin(headerBytes, 0);
 
@@ -195,7 +188,8 @@ export function runSparsePrepass(
     const expandRtcCandidates = (batchSize: number): boolean => {
       const startLen = rtcCandidates.length;
       while (rtcScanRow < n && rtcCandidates.length - startLen < batchSize) {
-        if ((fileClasses[rtcScanRow] & CLASS_FLAG_GEOMETRY_JOB) !== 0) {
+        const c = fileClasses[rtcScanRow];
+        if ((c & CLASS_FLAG_GEOMETRY_JOB) !== 0 || (c & CLASS_CODE_MASK) === CLASS_SITE) {
           rtcCandidates.push(fileIds[rtcScanRow]);
         }
         rtcScanRow++;
@@ -246,9 +240,9 @@ export function runSparsePrepass(
       ) as typeof metaResult;
       const { known, absent } = splitMisses(metaResult.misses, index);
       if (absent.length > 0) api.sparseMarkAbsent(absent);
-      if (known.length > 0 && missAttempts < MAX_STAGE_RETRIES) {
+      if ((known.length > 0 || absent.length > 0) && missAttempts < MAX_STAGE_RETRIES) {
         missAttempts++;
-        installSparseIds(api, source, index, known, stats, scratch);
+        if (known.length > 0) installSparseIds(api, source, index, known, stats, scratch);
         continue;
       }
       if (!metaResult.rtcResolved && expandRtcCandidates(RTC_BATCH_STEP)) {
@@ -310,8 +304,8 @@ export function runSparsePrepass(
       ) as typeof stage2;
       const { known, absent } = splitMisses(stage2.misses, index);
       if (absent.length > 0) api.sparseMarkAbsent(absent);
-      if (known.length > 0 && attempt < MAX_STAGE_RETRIES) {
-        installSparseIds(api, source, index, known, stats, scratch);
+      if ((known.length > 0 || absent.length > 0) && attempt < MAX_STAGE_RETRIES) {
+        if (known.length > 0) installSparseIds(api, source, index, known, stats, scratch);
         continue;
       }
       break;
@@ -365,7 +359,10 @@ export function runSparsePrepass(
         ) as typeof stage3;
         const { known, absent } = splitMisses(stage3.misses, index);
         if (absent.length > 0) api.sparseMarkAbsent(absent);
-        if (known.length > 0 && attempt < MAX_STAGE_RETRIES) { installSparseIds(api, source, index, known, stats, scratch); continue; }
+        if ((known.length > 0 || absent.length > 0) && attempt < MAX_STAGE_RETRIES) {
+          if (known.length > 0) installSparseIds(api, source, index, known, stats, scratch);
+          continue;
+        }
         break;
       }
       omittedTypeRecords = stage3.omittedTypeRecords ?? 0;

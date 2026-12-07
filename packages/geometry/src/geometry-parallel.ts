@@ -37,6 +37,7 @@ import { planLoadWorkerCount } from './worker-count.js';
 import { globalInstancingApplies, readBatchSizingOverride, readShardScanFlag, readVisibilityFilterOverride } from './perf-flags.js';
 import { forwardKeyPlan, globalKeyPlanningField, globalPlanColumns, globalPlanCountsMatch } from './global-instance-plan.js';
 import { sparsePoolFor } from './geometry-parallel-sparse.js';
+import { byteSourceFromBacking } from './blocked-source.js';
 import { createSparseLocalityQueue, dispatchWorkerShardScans, launchSparsePrepass, runWithMaterializedSab, unpackShardResultMessage } from './geometry-parallel-ooc-dispatch.js';
 import type { SparseLocalityWorkQueue } from './geometry-parallel-ooc-dispatch.js';
 import type { FileShardBlockPiece } from './shard-stitch-index.js';
@@ -243,6 +244,8 @@ export async function* processParallel(
   let entityIndexDeliveredEarly = false;
   const shardResults: (ShardColumns | null)[] = [];
   const fileBlockPieces: (FileShardBlockPiece | null)[] = [];
+  let pendingPrepassColumnsBroadcast: (() => void) | null = null;
+  let hungReadSource: ReturnType<typeof byteSourceFromBacking> | null = sharedBuffer ? byteSourceFromBacking(sharedBuffer) : null;
   let shardResultsRemaining = 0;
   let shardScanDispatchedAt = -1, shardScanSpan = -1;
   // #4902: settles once, normally or via the bounded-wait timeout below.
@@ -297,8 +300,7 @@ export async function* processParallel(
         return;
       }
       if (msg.type === 'shard-result') {
-        // SPIKE: one worker's entity-index shard. Store it; when all shards are
-        // in, stitch on this thread and deliver the index early.
+        if (shardScanSettled) return;
         const si = msg.shardIndex as number;
         const unpacked = unpackShardResultMessage(msg);
         shardResults[si] = unpacked.columns;
@@ -720,6 +722,7 @@ export async function* processParallel(
   /** Drain queued chunks once all gating conditions are met. */
   const drainQueuedChunksIfReady = () => {
     if (!streamStartSentToWorkers || !stylesReceived || !entityIndexReceived || sparse?.ready === false || setupLog.holding) return;
+    if (pendingPrepassColumnsBroadcast) { const fn = pendingPrepassColumnsBroadcast; pendingPrepassColumnsBroadcast = null; fn(); }
     while (queuedChunks.length > 0) {
       const c = queuedChunks.shift()!;
       dispatchJobsChunkInternal(c.jobs, c.affinity);
@@ -842,14 +845,16 @@ export async function* processParallel(
    */
   const ensureSharedBuffer = (onReady: (sab: SharedArrayBuffer) => void, updateSparse = true) => {
     runWithMaterializedSab(fileSource, sharedBuffer, (sab) => {
+      if (aborted) return;
       const fresh = sharedBuffer !== sab;
       sharedBuffer = sab;
+      hungReadSource = byteSourceFromBacking(sab);
       if (fresh) {
         if (updateSparse) sparse?.setSource(sab);
         broadcastSetup((w) => w.postMessage({ type: 'set-source-buffer' as const, sharedBuffer: sab }));
       }
       onReady(sab);
-    }, (err) => { prepassError = err; prepassDone = true; wake(); });
+    }, (err) => { if (!aborted) { prepassError = err; prepassDone = true; wake(); } });
   };
   const onAllShardsReceived = () => {
     // A late straggler shard result may land after the #4902 bound already fell back.
@@ -858,7 +863,13 @@ export async function* processParallel(
     gateTracker.markShardScanDone();
     trace.end(shardScanSpan);
     const shards = shardResults.every(Boolean) ? shardResults as ShardColumns[] : null; // null: a window refused
+    const pieces = fileSource && fileBlockPieces.length === shardResults.length && fileBlockPieces.every(Boolean)
+      ? fileBlockPieces.slice() as FileShardBlockPiece[]
+      : null;
     const stitched = shards && trace.span('shard.stitch', () => stitchShards(shards), undefined, poolSpan);
+    // Release per-shard raw arrays & compressed pieces (~200-600 MiB on 1 GB+ files) before meshing.
+    shardResults.length = 0;
+    fileBlockPieces.length = 0;
     if (!stitched || stitched.ids.length === 0) {
       console.warn(`[stream][shard] stitch fallback (${stitched ? 'no entities' : shards ? 'handoff not found' : 'unconfirmed window'}) — serial pre-pass`);
       startPrepass(false);
@@ -869,14 +880,12 @@ export async function* processParallel(
     entityIndexDeliveredEarly = true;
     const oversizedIdCount = stitched.oversizedIdCount, malformedRecordCount = stitched.malformedRecordCount;
     if (sparse && stitched.typeIndices && stitched.typeStrings) {
-      const pieces = fileSource && fileBlockPieces.length === shardResults.length && fileBlockPieces.every(Boolean)
-        ? fileBlockPieces as FileShardBlockPiece[]
-        : null;
       void launchSparsePrepass({
         stitched, filePieces: pieces, fileSize: sourceTotalBytes, sharedBuffer, sparse,
-        visibilityFilter, options, prepassWorker,
+        visibilityFilter, options, prepassWorker, isAborted: () => aborted,
+        onSourceReady: (backing) => { hungReadSource = byteSourceFromBacking(backing); },
         onIndexReady: () => { entityIndexReceived = true; gateTracker.markEntityIndexReceived(); drainQueuedChunksIfReady(); },
-      }).catch((err) => { prepassError = err instanceof Error ? err : new Error(String(err)); prepassDone = true; wake(); });
+      }).catch((err) => { if (!aborted) { prepassError = err instanceof Error ? err : new Error(String(err)); prepassDone = true; wake(); } });
       return;
     }
     deliverEntityIndex(ids, starts, lengths, 'sharded', oversizedIdCount, malformedRecordCount, stitched.typeIndices, stitched.typeStrings);
@@ -986,30 +995,27 @@ export async function* processParallel(
     && workers.length >= 2;
   if (shardActive) {
     const len = sourceTotalBytes;
-    const n = workers.length;
-    shardResults.length = n;
-    fileBlockPieces.length = n;
-    shardResultsRemaining = n;
     shardScanDispatchedAt = elapsed();
-    shardScanSpan = trace.begin('geometry.shardScan', { shards: n }, poolSpan);
+    const dispatched = dispatchWorkerShardScans(workers, len, fileSource, sharedBuffer, Boolean(sparse), sourceSessionId);
+    shardResults.length = dispatched;
+    fileBlockPieces.length = dispatched;
+    shardResultsRemaining = dispatched;
+    shardScanSpan = trace.begin('geometry.shardScan', { shards: dispatched }, poolSpan);
     gateTracker.markShardScanStarted();
-    console.log(`[stream][shard] dispatching ${n} ${fileSource ? 'file-' : ''}shard scans over ${(len / (1024 * 1024)).toFixed(1)}MB @ ${shardScanDispatchedAt}ms`);
-    dispatchWorkerShardScans(workers, len, fileSource, sharedBuffer, Boolean(sparse), sourceSessionId);
+    console.log(`[stream][shard] dispatching ${dispatched} ${fileSource ? 'file-' : ''}shard scans over ${(len / (1024 * 1024)).toFixed(1)}MB @ ${shardScanDispatchedAt}ms`);
     // #4902 bound: falls back to the serial pre-pass, same as an unresolved
     // stitch (`onAllShardsReceived`'s `!stitched` branch) — see stall-phase.ts.
     phaseBoundTimers.arm(fileSizeMB, () => shardScanSettled, () => {
       shardScanSettled = true;
       gateTracker.markShardScanDone();
-      console.warn(`[stream][shard] ${shardResultsRemaining}/${n} shard scan(s) silent — falling back to the serial pre-pass (#4902)`);
+      console.warn(`[stream][shard] ${shardResultsRemaining}/${dispatched} shard scan(s) silent — falling back to the serial pre-pass (#4902)`);
       trace.end(shardScanSpan, { fallback: true });
       diagnostics = mergeGeometryDiagnostics(diagnostics, preWorkerPhaseFailureDiagnostics('shard-scan-timeout'));
-      // Replace every worker still silent on scan-shard BEFORE continuing:
-      // `scan-shard` is a synchronous WASM call, so a missing reply means
-      // that worker is wedged, not just slow — and the fallback's own
-      // stream-start/chunks/stream-end would queue forever behind it.
-      for (let i = 0; i < n; i++) {
+      for (let i = 0; i < dispatched; i++) {
         if (shardResults[i] === undefined) replacePreWorkerPhaseWorker(i, 'shard-scan-timeout'); // null: a refused window answered
       }
+      shardResults.length = 0;
+      fileBlockPieces.length = 0;
       startPrepass(false);
     });
   }
@@ -1028,6 +1034,8 @@ export async function* processParallel(
   let aborted = false;
   const onAbort = () => {
     aborted = true;
+    shardResults.length = 0;
+    fileBlockPieces.length = 0;
     for (const w of workers) terminateWorkerQuietly(w, 'process worker (abort)');
     terminateWorkerQuietly(prepassWorker, 'pre-pass worker (abort)');
     wake();
@@ -1043,7 +1051,9 @@ export async function* processParallel(
     replaySetup: (w) => setupLog.replayTo(w),
     postChunk: (idx, sub, maxBatchJobs) => { sparseWorkQueue?.noteExternalDispatch(idx); postChunk(idx, sub, maxBatchJobs); },
     streamEndSent: () => endSentToWorkers,
-    terminate: terminateWorkerQuietly, source: sharedBuffer ? new Uint8Array(sharedBuffer) : new Uint8Array(0), skipped: skippedHungElements,
+    terminate: terminateWorkerQuietly, source: sharedBuffer ? new Uint8Array(sharedBuffer) : new Uint8Array(0),
+    readJobRange: (start, end) => hungReadSource ? hungReadSource.read(start, end) : new Uint8Array(0),
+    skipped: skippedHungElements,
     isLive: () => !aborted && !workerError && !prepassError,
     onLiveness: () => { sparseWorkQueue?.pump(); eventQueue.push({ type: 'progress', phase: 'workers' }); wake(); },
     onFailed: (error) => { workerError ??= error; wake(); },
@@ -1223,47 +1233,37 @@ export async function* processParallel(
         const mliLayerMaterialIds = evt.mliLayerMaterialIds as Uint32Array;
         const mliLayerThicknesses = evt.mliLayerThicknesses as Float64Array;
         console.log(`[stream] prepass-columns @ ${elapsed()}ms (${referencedRepmaps.length} repmaps, ${instantiatedTypeIds.length} inst-types, ${mliElementIds.length} layer-elems)`);
-        broadcastSetup((w) => {
-          try {
-            const rRepmaps = referencedRepmaps.slice();
-            const rTypeIds = instantiatedTypeIds.slice();
-            const rMappedPlan = mappedInstancePlan.slice();
-            const mIds = mliElementIds.slice();
-            const mAxis = mliAxis.slice();
-            const mCounts = mliLayerCounts.slice();
-            const mDir = mliDirectionSense.slice();
-            const mOff = mliOffset.slice();
-            const mMatIds = mliLayerMaterialIds.slice();
-            const mThick = mliLayerThicknesses.slice();
-            w.postMessage(
-              {
-                type: 'set-prepass-columns' as const,
-                referencedRepmaps: rRepmaps,
-                instantiatedTypeIds: rTypeIds,
-                mappedInstancePlan: rMappedPlan, ...globalPlanColumns(evt, globalPlan),
-                mliElementIds: mIds,
-                mliAxis: mAxis,
-                mliLayerCounts: mCounts,
-                mliDirectionSense: mDir,
-                mliOffset: mOff,
-                mliLayerMaterialIds: mMatIds,
-                mliLayerThicknesses: mThick,
-              },
-              [
-                rRepmaps.buffer, rTypeIds.buffer, rMappedPlan.buffer, mIds.buffer, mAxis.buffer, mCounts.buffer,
-                mDir.buffer, mOff.buffer, mMatIds.buffer, mThick.buffer,
-              ],
-            );
-          } catch (err) {
-            prepassColumnsFailed = true;
-            console.warn('[stream] set-prepass-columns dispatch failed:', err);
+        const postPrepassColumns = () => {
+          broadcastSetup((w) => {
+            try {
+              const rRepmaps = referencedRepmaps.slice(), rTypeIds = instantiatedTypeIds.slice();
+              const rMappedPlan = mappedInstancePlan.slice(), mIds = mliElementIds.slice();
+              const mAxis = mliAxis.slice(), mCounts = mliLayerCounts.slice();
+              const mDir = mliDirectionSense.slice(), mOff = mliOffset.slice();
+              const mMatIds = mliLayerMaterialIds.slice(), mThick = mliLayerThicknesses.slice();
+              w.postMessage(
+                {
+                  type: 'set-prepass-columns' as const,
+                  referencedRepmaps: rRepmaps, instantiatedTypeIds: rTypeIds,
+                  mappedInstancePlan: rMappedPlan, ...globalPlanColumns(evt, globalPlan),
+                  mliElementIds: mIds, mliAxis: mAxis, mliLayerCounts: mCounts,
+                  mliDirectionSense: mDir, mliOffset: mOff, mliLayerMaterialIds: mMatIds, mliLayerThicknesses: mThick,
+                },
+                [rRepmaps.buffer, rTypeIds.buffer, rMappedPlan.buffer, mIds.buffer, mAxis.buffer, mCounts.buffer, mDir.buffer, mOff.buffer, mMatIds.buffer, mThick.buffer],
+              );
+            } catch (err) {
+              prepassColumnsFailed = true;
+              console.warn('[stream] set-prepass-columns dispatch failed:', err);
+            }
+          });
+          if (globalPlan) { // armed, or counts that do not match the plan; a held pool hears it when the columns are released
+            const armed = globalPlanCountsMatch(evt);
+            heldPlanReport = setupLog.holding ? armed : null;
+            if (!setupLog.holding) options?.onGlobalInstancingDecision?.(armed && !prepassColumnsFailed);
           }
-        });
-        if (globalPlan) { // armed, or counts that do not match the plan; a held pool hears it when the columns are released
-          const armed = globalPlanCountsMatch(evt);
-          heldPlanReport = setupLog.holding ? armed : null;
-          if (!setupLog.holding) options?.onGlobalInstancingDecision?.(armed && !prepassColumnsFailed);
-        }
+        };
+        if (sparse?.ready === false) pendingPrepassColumnsBroadcast = postPrepassColumns;
+        else postPrepassColumns();
 
         // Not a dispatch gate (see dispatchJobsChunk); the pre-pass emits this
         // before the first jobs chunk, so drain here only for symmetry with the
@@ -1350,9 +1350,7 @@ export async function* processParallel(
     // needed. The dedicated zero-jobs branch in the outer loop
     // handles their teardown.
     if (streamStartSentToWorkers) {
-      if (queuedChunks.length > 0 || (shardActive && !stylesReceived)) {
-        // Sharded mode: chunks are (or will be) queued behind the async
-        // styles finalize — ending the workers now would drop those jobs.
+      if (queuedChunks.length > 0 || (shardActive && !stylesReceived) || sparse?.ready === false) {
         streamEndPendingQueueDrain = true;
       } else {
         sendStreamEnd();

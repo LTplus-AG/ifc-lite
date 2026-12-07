@@ -260,3 +260,69 @@ ENDSEC;\nEND-ISO-10303-21;\n"
     let date_label = run(date_members, "2026-12-05", 5);
     assert!(enumerated(&date_label).is_none() && date_label.contains("IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('2026-12-05'),$);"), "{date_label}");
 }
+
+#[test]
+fn honours_explicit_data_type_on_update_property_enumerated_edit() {
+    let run_update = |members: &str, value: &str, value_type: u8, data_type: Option<&str>| {
+        let source = format!(
+            "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+#1=IFCPROJECT('3hDMyWaBD34QvUUlT4RWFp',$,'P',$,$,$,$,$,$);\n\
+#8=IFCWALL('2Z2BGIG3j5fRzbeoRb82Lt',$,'Wall',$,$,$,$,$,.STANDARD.);\n\
+#20=IFCPROPERTYENUMERATION('PEnum_Status',({members}),$);\n\
+#21=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#20);\n\
+#23=IFCPROPERTYSET('18KOgExr53LPlg5lwhO6kc',$,'Pset_WallCommon',$,(#21));\n\
+#24=IFCRELDEFINESBYPROPERTIES('3RvuyBKU97PewBz7cjM$Si',$,$,$,(#8),#23);\n\
+ENDSEC;\nEND-ISO-10303-21;\n"
+        );
+        let dt_field = data_type.map_or_else(String::new, |dt| format!(r#","dataType":"{dt}""#));
+        let log = MutationLog::from_json(&format!(
+            r#"{{"mutations":[{{"type":"UPDATE_PROPERTY","entityId":8,"psetName":"Pset_WallCommon","propName":"Status","oldValue":"NEW","newValue":"{value}","valueType":{value_type}{dt_field}}}]}}"#
+        ))
+        .expect("log");
+        export_step_with_log(source.as_bytes(), &StepOptions::default(), &log)
+            .expect("export")
+            .0
+    };
+    let label_members = "IFCLABEL('NEW'),IFCLABEL('EXISTING')";
+
+    // Explicit incompatible dataType ("IfcText") on IFCLABEL enum routes to single IFCTEXT value.
+    let text_override = run_update(label_members, "EXISTING", 0, Some("IfcText"));
+    assert!(enumerated(&text_override).is_none(), "{text_override}");
+    assert!(text_override.contains("IFCPROPERTYSINGLEVALUE('Status',$,IFCTEXT('EXISTING'),$);"), "{text_override}");
+
+    // Conflicting named valueType (Label) + explicit dataType ("IfcText") routes to single value.
+    let conflict = run_update(label_members, "EXISTING", 5, Some("IfcText"));
+    assert!(enumerated(&conflict).is_none() && single(&conflict), "{conflict}");
+
+    // Matching dataType ("IfcLabel") stays enumerated with String (0) or Label (5).
+    let label_match_str = run_update(label_members, "EXISTING", 0, Some("IfcLabel"));
+    assert!(enumerated(&label_match_str).is_some_and(|l| l.contains("(IFCLABEL('EXISTING')),#20)")), "{label_match_str}");
+    let label_match_lbl = run_update(label_members, "EXISTING", 5, Some("IfcLabel"));
+    assert!(enumerated(&label_match_lbl).is_some_and(|l| l.contains("(IFCLABEL('EXISTING')),#20)")), "{label_match_lbl}");
+
+    // Heterogeneous IFCDATE enum: omitted dataType stays IFCDATE, explicit IfcText falls through to single IFCTEXT.
+    let date_members = "IFCDATE('2026-12-04'),IFCDATE('2026-12-05')";
+    let date_keep = run_update(date_members, "2026-12-05", 0, None);
+    assert!(enumerated(&date_keep).is_some_and(|l| l.contains("(IFCDATE('2026-12-05')),#20)")), "{date_keep}");
+    let date_text = run_update(date_members, "2026-12-05", 0, Some("IfcText"));
+    assert!(enumerated(&date_text).is_none() && date_text.contains("IFCPROPERTYSINGLEVALUE('Status',$,IFCTEXT('2026-12-05'),$);"), "{date_text}");
+
+    // CREATE_PROPERTY_SET member dataType override also routes through PropMut::data_type.
+    let source = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+#1=IFCPROJECT('3hDMyWaBD34QvUUlT4RWFp',$,'P',$,$,$,$,$,$);\n\
+#8=IFCWALL('2Z2BGIG3j5fRzbeoRb82Lt',$,'Wall',$,$,$,$,$,.STANDARD.);\n\
+#20=IFCPROPERTYENUMERATION('PEnum_Status',(IFCLABEL('NEW'),IFCLABEL('EXISTING')),$);\n\
+#21=IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('NEW')),#20);\n\
+#23=IFCPROPERTYSET('18KOgExr53LPlg5lwhO6kc',$,'Pset_WallCommon',$,(#21));\n\
+#24=IFCRELDEFINESBYPROPERTIES('3RvuyBKU97PewBz7cjM$Si',$,$,$,(#8),#23);\n\
+ENDSEC;\nEND-ISO-10303-21;\n";
+    let pset_text = MutationLog::from_json(
+        r#"{"mutations":[{"type":"CREATE_PROPERTY_SET","entityId":8,"psetName":"Pset_WallCommon","newValue":[{"name":"Status","value":"EXISTING","type":0,"dataType":"IfcText"}]}]}"#,
+    )
+    .expect("log");
+    let out_pset_text = export_step_with_log(source.as_bytes(), &StepOptions::default(), &pset_text)
+        .expect("export")
+        .0;
+    assert!(enumerated(&out_pset_text).is_none(), "{out_pset_text}");
+    assert!(out_pset_text.contains("IFCPROPERTYSINGLEVALUE('Status',$,IFCTEXT('EXISTING'),$);"), "{out_pset_text}");
+}

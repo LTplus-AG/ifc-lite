@@ -195,21 +195,25 @@ impl Overlay {
         Value::Null
     }
 
-    /// `setProperty(entity, set, name, value, valueType)` as the replay calls it.
-    pub(crate) fn set_property(&mut self, base: &mut BaseSets<'_, '_>, e: u32, set: &str, name: &str, value: Value, ty: u8) {
+    /// `setProperty(entity, set, name, value, valueType, …, dataType)` as the replay calls it.
+    pub(crate) fn set_property(&mut self, base: &mut BaseSets<'_, '_>, e: u32, set: &str, prop: Prop) {
         let in_base = base.psets(e).iter().any(|p| p.name == set);
         let in_new = self.new_pset(e, set).is_some();
-        let prop = Prop { name: name.to_string(), ty, value: value.clone(), unit: None, data_type: None };
         if !in_base && !in_new {
-            self.put_new_pset(e, PSet { name: set.to_string(), global_id: String::new(), properties: vec![prop] });
+            self.put_new_pset(e, PSet { name: set.to_string(), global_id: String::new(), properties: vec![prop.clone()] });
         } else if in_new {
             let pset = self.new_pset(e, set).expect("checked above");
-            match pset.properties.iter_mut().find(|p| p.name == name) {
-                Some(slot) => *slot = prop,
-                None => pset.properties.push(prop),
+            match pset.properties.iter_mut().find(|p| p.name == prop.name) {
+                Some(slot) => *slot = prop.clone(),
+                None => pset.properties.push(prop.clone()),
             }
         }
-        self.set_prop(e, set, name, PropMut { op: Op::Set, value, value_type: Some(ty), unit: None, data_type: None });
+        self.set_prop(
+            e,
+            set,
+            &prop.name,
+            PropMut { op: Op::Set, value: prop.value, value_type: Some(prop.ty), unit: prop.unit, data_type: prop.data_type },
+        );
         self.touch(e, set, false);
     }
 
@@ -248,7 +252,8 @@ impl Overlay {
             let value = m.get("value").cloned().unwrap_or(Value::Null);
             let ty = m.get("type").and_then(json_number).map_or(pvt::STRING, |n| n as u8);
             let unit = m.get("unit").and_then(Value::as_str).map(str::to_string);
-            properties.push(Prop { name, ty, value, unit, data_type: None });
+            let data_type = m.get("dataType").and_then(Value::as_str).map(str::to_string);
+            properties.push(Prop { name, ty, value, unit, data_type });
         }
         self.put_new_pset(e, PSet { name: set.to_string(), global_id: String::new(), properties: properties.clone() });
         for p in properties {

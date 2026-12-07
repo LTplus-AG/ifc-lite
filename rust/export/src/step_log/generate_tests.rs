@@ -7,7 +7,7 @@ use serde_json::Value;
 use super::super::base::{pvt, BaseSets, Prop};
 use super::super::collect::collect;
 use super::super::cow::SourceEnumeration;
-use super::super::overlay::{Op, Overlay, PropMut};
+use super::super::overlay::Overlay;
 use super::super::pass::Pass;
 use super::super::source::Source;
 use super::{enumerated_tokens, generate};
@@ -73,20 +73,9 @@ fn declared_data_type_gates_enumerated_tokens_like_ts() {
 fn overlay_prop_mut_data_type_routes_through_collect_and_generate() {
     let run = |ty: u8, data_type: Option<&str>| {
         let src = Source::index(FIXTURE);
-        let mut overlay = Overlay::default();
-        overlay.prop_keys.insert(8, vec![("Pset_WallCommon".to_string(), "Status".to_string())]);
-        overlay.props.insert(
-            (8, "Pset_WallCommon".to_string(), "Status".to_string()),
-            PropMut {
-                op: Op::Set,
-                value: Value::String("EXISTING".to_string()),
-                value_type: Some(ty),
-                unit: None,
-                data_type: data_type.map(str::to_string),
-            },
-        );
-        overlay.touch(8, "Pset_WallCommon", false);
         let mut base = BaseSets::new(&src, &[8].into_iter().collect());
+        let mut overlay = Overlay::default();
+        overlay.set_property(&mut base, 8, "Pset_WallCommon", prop(ty, "EXISTING", data_type));
         let mut pass = Pass::new(&src, "IFC4", overlay);
         let collected = collect(&mut pass, &mut base);
         generate(&mut pass, collected).expect("generate");

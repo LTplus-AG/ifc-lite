@@ -294,7 +294,7 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
               typeStrings: ['IFCPROJECT'],
               compressedBlocks: new Uint8Array(blocksInShard),
               blockSizes: new Uint32Array(blocksInShard).fill(1),
-              storedMask: new Uint8Array(blocksInShard).fill(1),
+              storedMask: new Uint8Array(blocksInShard).fill(2),
               sha256ChunkHexes: ['aa'],
             }));
           } else if (message.type === 'prepass-streaming-sparse') {
@@ -457,7 +457,7 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
                 typeStrings: ['IFCPROJECT'],
                 compressedBlocks: new Uint8Array(Math.ceil(((message.rangeEnd as number) - (message.rangeStart as number)) / (64 * 1024))),
                 blockSizes: new Uint32Array(Math.ceil(((message.rangeEnd as number) - (message.rangeStart as number)) / (64 * 1024))).fill(1),
-                storedMask: new Uint8Array(Math.ceil(((message.rangeEnd as number) - (message.rangeStart as number)) / (64 * 1024))).fill(1),
+                storedMask: new Uint8Array(Math.ceil(((message.rangeEnd as number) - (message.rangeStart as number)) / (64 * 1024))).fill(2),
                 sha256ChunkHexes: ['aa'],
               },
             }));
@@ -525,7 +525,7 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
                 ...(first ? {
                   compressedBlocks: new Uint8Array(blocksInShard),
                   blockSizes: new Uint32Array(blocksInShard).fill(1),
-                  storedMask: new Uint8Array(blocksInShard).fill(1),
+                  storedMask: new Uint8Array(blocksInShard).fill(2),
                   sha256ChunkHexes: ['aa'],
                 } : {}),
               },

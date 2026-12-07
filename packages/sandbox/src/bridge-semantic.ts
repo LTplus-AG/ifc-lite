@@ -12,12 +12,7 @@
 
 import type { Capability } from '@ifc-lite/extensions';
 import type { NamespaceSchema } from './bridge-schema.js';
-import {
-  SemanticDeniedError,
-  hasSemanticEvaluateGrant,
-  validateSemanticRuleRequest,
-  type SemanticRuleRunner,
-} from './semantic-rules.js';
+import type { SemanticRuleRunner } from './semantic-rules.js';
 
 export function buildSemanticNamespace(
   grants: readonly Capability[],
@@ -36,6 +31,11 @@ export function buildSemanticNamespace(
         tsParamTypes: ['BimSemantic.SemanticRuleRequest'],
         tsReturn: 'Promise<BimSemantic.SemanticRuleResult>',
         call: async (_sdk, args, context) => {
+          const {
+            SemanticDeniedError,
+            hasSemanticEvaluateGrant,
+            validateSemanticRuleRequest,
+          } = await import('./semantic-rules.js');
           if (!hasSemanticEvaluateGrant(grants)) {
             throw new SemanticDeniedError(
               'bim.semantic.evaluate refused: extension does not hold the semantic.evaluate capability',

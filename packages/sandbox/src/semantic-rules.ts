@@ -129,7 +129,7 @@ export type SemanticRuleRunner = (
   signal?: AbortSignal,
 ) => Promise<SemanticRuleResult>;
 
-export const SEMANTIC_RULE_DEFAULTS = Object.freeze({
+export const SEMANTIC_RULE_DEFAULTS = /*#__PURE__*/ Object.freeze({
   maxGraphTriples: 20_000,
   maxImportBytes: 5 * 1024 * 1024,
   maxOutputTriples: 1_000,
@@ -144,7 +144,7 @@ export const SEMANTIC_RULE_DEFAULTS = Object.freeze({
   maxTotalSelectBytes: 2 * 1024 * 1024,
 });
 
-export const SEMANTIC_RULE_CEILINGS = Object.freeze({
+export const SEMANTIC_RULE_CEILINGS = /*#__PURE__*/ Object.freeze({
   maxGraphTriples: 50_000,
   maxImportBytes: 5 * 1024 * 1024,
   maxOutputTriples: 5_000,

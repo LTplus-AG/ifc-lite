@@ -212,6 +212,27 @@ describe('buildBatch', () => {
     expect(refs.size).toBe(0);
   });
 
+  it('aborts on first conflict and deletes staging without publishing queue/ when stopOnConflict is true', async () => {
+    const { gh, client } = harness();
+    const refs = gitModel(gh, { [HEAD_A]: { tree: sha('tA') }, [HEAD_B]: 'conflict', [HEAD_C]: { tree: sha('tAC') } });
+    const result = await buildBatch(client, {
+      repo: REPO,
+      batchId: 'b-stop',
+      baseSha: BASE,
+      stopOnConflict: true,
+      entries: [
+        { pr: 1, headSha: HEAD_A, title: 'a' },
+        { pr: 2, headSha: HEAD_B, title: 'b' },
+        { pr: 3, headSha: HEAD_C, title: 'c' },
+      ],
+    });
+    expect(result.kind).toBe('nothingApplied');
+    expect(result.record.entries.map((e) => e.status)).toEqual(['applied', 'conflict']);
+    expect(gh.calls('POST', `${API}/merges`)).toHaveLength(2);
+    expect(writesUnder(gh, 'queue/')).toHaveLength(0);
+    expect(refs.size).toBe(0);
+  });
+
   it('records an already-contained head (204) as empty without a commit', async () => {
     const { gh, client } = harness();
     gitModel(gh, { [HEAD_A]: 'empty' });
@@ -321,6 +342,70 @@ describe('buildBatch', () => {
     await expect(buildBatch(client, { repo: REPO, batchId: 'ok', baseSha: BASE, entries, stagingPrefix: 'queue/main/' })).rejects.toThrow(/overlaps/);
     await expect(buildBatch(client, { repo: REPO, batchId: 'ok', baseSha: BASE, entries: [] })).rejects.toThrow(/at least one entry/);
     expect(gh.requests).toHaveLength(0);
+  });
+
+  it('anchors the staging ref on anchorBaseSha when stacking past a baseEquivalent merge', async () => {
+    const MAIN_REAL = sha('realmain');
+    const { gh, client } = harness();
+    const refs = gitModel(gh, { [HEAD_A]: { tree: sha('tA') } });
+
+    const record = published(
+      await buildBatch(client, {
+        repo: REPO,
+        batchId: 'b-anchor',
+        baseSha: BASE,
+        anchorBaseSha: MAIN_REAL,
+        entries: [{ pr: 11, headSha: HEAD_A, title: 'feat: a' }],
+      }),
+    );
+
+    const commits = gh.calls('POST', `${API}/git/commits`).map((r) => r.body as { message: string; tree: string; parents: string[] });
+    expect(commits).toHaveLength(2);
+    expect(commits[0]).toMatchObject({ tree: BASE_TREE, parents: [MAIN_REAL] });
+    expect(commits[0].message).toContain(`anchor b-anchor on ${MAIN_REAL.slice(0, 7)}`);
+    expect(commits[1]).toMatchObject({ tree: sha('tA'), parents: [sha('squash1')] });
+    expect(gh.calls('POST', `${API}/git/refs`).map((r) => r.body)).toEqual([
+      { ref: 'refs/heads/queue-build/main/b-anchor', sha: sha('squash1') },
+      { ref: 'refs/heads/queue/main/b-anchor', sha: sha('squash3') },
+    ]);
+    expect(record.baseSha).toBe(BASE);
+    expect(record.baseTree).toBe(BASE_TREE);
+    expect(record.tipSha).toBe(sha('squash3'));
+    expect([...refs.entries()]).toEqual([['refs/heads/queue/main/b-anchor', sha('squash3')]]);
+  });
+
+  it('creates no anchor commit when anchorBaseSha matches baseSha', async () => {
+    const { gh, client } = harness();
+    gitModel(gh, { [HEAD_A]: { tree: sha('tA') } });
+    await buildBatch(client, {
+      repo: REPO,
+      batchId: 'b-same',
+      baseSha: BASE,
+      anchorBaseSha: BASE,
+      entries: [{ pr: 11, headSha: HEAD_A, title: 'feat: a' }],
+    });
+    const commits = gh.calls('POST', `${API}/git/commits`).map((r) => r.body as { parents: string[] });
+    expect(commits).toHaveLength(1);
+    expect(commits[0].parents).toEqual([BASE]);
+  });
+
+  it('fails cleanly before creating refs if creating the anchor commit fails', async () => {
+    const { gh, client } = harness();
+    gh.on('GET', `${API}/git/commits/${BASE}`, { status: 200, body: { sha: BASE, tree: { sha: BASE_TREE }, parents: [] } });
+    gh.on('POST', `${API}/git/commits`, { status: 500, body: { message: 'Internal Error' } });
+
+    const error = (await buildBatch(client, {
+      repo: REPO,
+      batchId: 'b-anchor-fail',
+      baseSha: BASE,
+      anchorBaseSha: sha('realmain'),
+      entries: [{ pr: 11, headSha: HEAD_A, title: 'feat: a' }],
+    }).catch((e: unknown) => e)) as TreeBuildError;
+
+    expect(error).toBeInstanceOf(TreeBuildError);
+    expect(error.message).toContain(`could not anchor queue-build/main/b-anchor-fail on ${sha('realmain').slice(0, 7)}`);
+    expect(error.refsCreated).toEqual([]);
+    expect(gh.calls('POST', `${API}/git/refs`)).toHaveLength(0);
   });
 });
 

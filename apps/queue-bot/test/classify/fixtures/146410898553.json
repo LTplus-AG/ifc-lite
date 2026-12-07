@@ -1,0 +1,17 @@
+{
+  "id": "146410898553",
+  "runId": 47753252503,
+  "date": "2026-12-07",
+  "queuePr": 12422,
+  "job": "Rust tests",
+  "failedStep": "Rust tests",
+  "conclusion": "failure",
+  "logExcerpt": "        PASS [   0.011s] (7269/8874) ifc-lite-processing result_cache::codec_tests::round_trip_preserves_every_field_bits_and_texture_sharing\n        PASS [   0.010s] (7270/8874) ifc-lite-processing result_cache::codec_tests::seal_reproduces_the_encoder\n        FAIL [   0.020s] (7271/8874) ifc-lite-processing result_cache::store_tests::a_lock_held_for_a_moment_does_not_skip_publication\n  stdout ───\n    running 1 test\n    test result_cache::store_tests::a_lock_held_for_a_moment_does_not_skip_publication ... FAILED\n    failures:\n    failures:\n        result_cache::store_tests::a_lock_held_for_a_moment_does_not_skip_publication\n    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 894 filtered out; finished in 0.01s\n  stderr ───\n    thread 'result_cache::store_tests::a_lock_held_for_a_moment_does_not_skip_publication' (38133) panicked at rust/processing/src/result_cache/store_tests.rs:329:5:\n    not published: SkippedConcurrentWriter\n    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n        PASS [   0.032s] (7272/8874) ifc-lite-processing result_cache::key::tests::an_in_place_edit_with_restored_mtime_changes_the_identity\n…\n        FAIL [   0.020s] (7271/8874) ifc-lite-processing result_cache::store_tests::a_lock_held_for_a_moment_does_not_skip_publication\nerror: test run failed\n##[error]Process completed with exit code 100.",
+  "aggregate": {
+    "job": "Build + WASM + Rust + Node",
+    "failedStep": "Gate on dependencies"
+  },
+  "label": "flake-suspect",
+  "reason": "result_cache lock-contention race (not published: SkippedConcurrentWriter) on a loaded Rust runner during an unrelated PR.",
+  "evidence": "race, unrelated PR"
+}

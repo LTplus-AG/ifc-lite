@@ -13,6 +13,7 @@ import { serializeValue, ref, getAttributeNamesForSchema } from '@ifc-lite/parse
 import type { PropertySet, QuantitySet, Quantity } from '@ifc-lite/data';
 import type { RandomSource } from '@ifc-lite/encoding';
 import type { EffectiveEntityIndex } from './effective-index.js';
+import type { SourceSetText } from './step-property-set-source-text.js';
 import { internalPropertySetIds } from './step-internal-pset-ids.js';
 import { derivedSetGlobalIds } from './step-derived-quantities.js';
 import { escapeStepString, toStepReal, quantityTypeToIfcType } from './step-serialization.js';
@@ -99,6 +100,7 @@ export function generatePropertySetEntities(
   canReferenceSourceMember: (id: number) => boolean = willBeEmitted,
   sourceEnums?: ReadonlyMap<string, ReadonlyMap<string, SourceEnumeration>>,
   sourceUnits?: ReadonlyMap<string, ReadonlyMap<string, number>>,
+  sourceText?: ReadonlyMap<string, SourceSetText>,
 ): { lines: string[]; count: number; generatedTypeOwnedPsetIds: Map<string, number> } {
   const lines: string[] = [];
   let count = 0;
@@ -187,8 +189,8 @@ export function generatePropertySetEntities(
     const stable = internalPropertySetIds(ctx, entityId, pset.name);
     const globalId = stable?.set ?? generateGlobalId(random);
 
-    // #ID=IFCPROPERTYSET('GlobalId',#ownerHistory,'Name',$,(#props));
-    const psetLine = `#${psetId}=IFCPROPERTYSET('${globalId}',${ownerHistoryRef},'${escapeStepString(pset.name)}',$,(${propRefs}));`;
+    // #ID=IFCPROPERTYSET('GlobalId',#ownerHistory,'Name','Description',(#props));
+    const psetLine = `#${psetId}=IFCPROPERTYSET('${globalId}',${ownerHistoryRef},'${escapeStepString(pset.name)}',${sourceText?.get(pset.name)?.description ?? '$'},(${propRefs}));`;
     lines.push(psetLine);
 
     if (typeOwnedPsetNames?.has(pset.name)) {
@@ -239,6 +241,7 @@ export function generateQuantitySetEntities(
   effective: EffectiveEntityIndex,
   random?: RandomSource,
   typeOwned = false,
+  sourceText?: ReadonlyMap<string, SourceSetText>,
 ): { lines: string[]; count: number; generatedSetIds: number[] } {
   const lines: string[] = [];
   const generatedSetIds: number[] = [];
@@ -264,8 +267,9 @@ export function generateQuantitySetEntities(
     const stable = derivedSetGlobalIds(ctx.mutationView, entityId, qset);
     const globalId = stable?.set ?? generateGlobalId(random);
 
-    // #ID=IFCELEMENTQUANTITY('GlobalId',#ownerHistory,'Name',$,$,(#quants));
-    const qsetLine = `#${qsetId}=IFCELEMENTQUANTITY('${globalId}',${ownerHistoryRef},'${escapeStepString(qset.name)}',$,$,(${quantRefs}));`;
+    // #ID=IFCELEMENTQUANTITY('GlobalId',#ownerHistory,'Name','Description','MethodOfMeasurement',(#quants));
+    const text = sourceText?.get(qset.name);
+    const qsetLine = `#${qsetId}=IFCELEMENTQUANTITY('${globalId}',${ownerHistoryRef},'${escapeStepString(qset.name)}',${text?.description ?? '$'},${text?.method ?? '$'},(${quantRefs}));`;
     lines.push(qsetLine);
     generatedSetIds.push(qsetId);
 

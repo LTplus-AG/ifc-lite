@@ -236,7 +236,7 @@ describe('runSparsePrepass', () => {
     expect(events.find((e) => e.type === 'sparse-facts')?.unsupported).toBe('oversized header');
   });
 
-  it('passes representationless IfcSite to Stage 1 sitePos without scheduling it as a geometry job', () => {
+  it('schedules bare CLASS_SITE (3) from Rust shard classifier unless IFCSITE is disabled while always passing sitePos to Stage 1', () => {
     const step = [
       'ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n',
       '#1=IFCPROJECT(\'0\',$,\'P\',$,$,$,$,$,$);\n',
@@ -249,9 +249,7 @@ describe('runSparsePrepass', () => {
     new Uint8Array(sab).set(bytes);
     const s1 = text.indexOf('#1='), s2 = text.indexOf('#2='), s3 = text.indexOf('#3=');
     const l1 = step[1].length, l2 = step[2].length, l3 = step[3].length;
-    const { api, stageCalls } = makeMockApi();
-    const events: Record<string, unknown>[] = [];
-    runSparsePrepass(api, {
+    const baseMsg: GeometryWorkerPrePassSparseMessage = {
       type: 'prepass-streaming-sparse',
       source: sab,
       sortedIds: Uint32Array.of(1, 2, 3),
@@ -260,23 +258,35 @@ describe('runSparsePrepass', () => {
       fileIds: Uint32Array.of(1, 2, 3),
       fileStarts: Uint32Array.of(s1, s2, s3),
       fileLengths: Uint32Array.of(l1, l2, l3),
-      // #2 is CLASS_SITE (3) WITHOUT CLASS_FLAG_GEOMETRY_JOB (0x80); #3 is code 0 WITH 0x80.
+      // Rust's `classify_with_geometry` emits bare PREPASS_CLASS_SITE (3) without 0x80 for ALL IfcSite rows.
       fileClasses: Uint8Array.of(2, 3, 0x80),
       fileTypeIndices: Uint16Array.of(0, 1, 2),
       typeStrings: ['IFCPROJECT', 'IFCSITE', 'IFCWALL'],
       totalRecords: 3,
-    }, (evt) => events.push(evt));
-
-    // Stage 1 header slice encodes [hasProject, projectId, hasSite, siteId, ...] for building rotation / RTC.
-    expect(stageCalls[1][0].slices[0][2]).toBe(1);
-    expect(stageCalls[1][0].slices[0][3]).toBe(2);
-    const emittedJobs = events.filter((e) => e.type === 'jobs').flatMap((e) => {
+    };
+    const collectJobs = (evts: Record<string, unknown>[]) => evts.filter((e) => e.type === 'jobs').flatMap((e) => {
       const arr = e.jobs as Uint32Array;
       const ids: number[] = [];
       for (let i = 0; i < arr.length; i += 3) ids.push(arr[i]);
       return ids;
     });
-    expect(emittedJobs).toEqual([3]);
-    expect(events.find((e) => e.type === 'complete')?.totalJobs).toBe(1);
+
+    // Default: bare CLASS_SITE (3) populates Stage 1 sitePos AND schedules IfcSite as a geometry job.
+    const enabled = makeMockApi();
+    const enabledEvents: Record<string, unknown>[] = [];
+    runSparsePrepass(enabled.api, baseMsg, (evt) => enabledEvents.push(evt));
+    expect(enabled.stageCalls[1][0].slices[0][2]).toBe(1);
+    expect(enabled.stageCalls[1][0].slices[0][3]).toBe(2);
+    expect(collectJobs(enabledEvents)).toEqual([2, 3]);
+    expect(enabledEvents.find((e) => e.type === 'complete')?.totalJobs).toBe(2);
+
+    // Disabled IFCSITE: still populates Stage 1 sitePos for building rotation/RTC, but omits job #2.
+    const disabled = makeMockApi();
+    const disabledEvents: Record<string, unknown>[] = [];
+    runSparsePrepass(disabled.api, { ...baseMsg, disabledTypes: ['IFCSITE'] }, (evt) => disabledEvents.push(evt));
+    expect(disabled.stageCalls[1][0].slices[0][2]).toBe(1);
+    expect(disabled.stageCalls[1][0].slices[0][3]).toBe(2);
+    expect(collectJobs(disabledEvents)).toEqual([3]);
+    expect(disabledEvents.find((e) => e.type === 'complete')?.totalJobs).toBe(1);
   });
 });

@@ -157,7 +157,10 @@ export function runSparsePrepass(
       case CLASS_PROJECT: if (projectId === undefined) projectId = id; break;
       case CLASS_SITE:
         if (siteId === undefined) siteId = id;
-        if ((cls & CLASS_FLAG_GEOMETRY_JOB) !== 0 && !isDisabledType[ti]) geomJobRows.push(i);
+        // Rust's shard classifier (`shard_classes.rs`) emits bare PREPASS_CLASS_SITE (3)
+        // without PREPASS_CLASS_FLAG_GEOMETRY_JOB, matching `prepass_discovery.rs`:
+        // schedule IfcSite unless disabled so terrain/DGM site geometry is never dropped.
+        if (!isDisabledType[ti]) geomJobRows.push(i);
         break;
       case CLASS_STYLED_ITEM: styledIds.push(id); break;
       case CLASS_INDEXED_COLOUR_MAP: colourMapIds.push(id); break;
@@ -261,6 +264,7 @@ export function runSparsePrepass(
         EMPTY_F64,
       ) as typeof metaResult;
       if (handleMisses(metaResult.misses, missAttempts < MAX_STAGE_RETRIES)) { missAttempts++; continue; }
+      if (metaResult.sparseFacts.unsupported) break;
       if (!metaResult.rtcResolved && expandRtcCandidates(RTC_BATCH_STEP)) {
         rtcCandidatesArr = u32From(rtcCandidates); missAttempts = 0; continue;
       }

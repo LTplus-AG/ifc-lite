@@ -447,8 +447,7 @@ fn resolve_stream_meta_sparse_rejects_non_geometry_site_and_never_runs_partial_b
     // site building rotation.
     let mut dec_sparse = EntityDecoder::with_index(content, full_index);
     let (got, sample_count) = resolve_stream_meta_sparse(
-        content,
-        Some(1),
+        1,
         Some((20, site.0, site.1)),
         &[20],
         &mut dec_sparse,
@@ -470,7 +469,7 @@ ENDSEC;\nEND-ISO-10303-21;\n";
     let idx = ifc_lite_core::build_entity_index(points_only);
     let mut dec_points = EntityDecoder::with_index(points_only, idx);
     let (meta_points, count_points) =
-        resolve_stream_meta_sparse(points_only, Some(1), None, &[], &mut dec_points);
+        resolve_stream_meta_sparse(1, None, &[], &mut dec_points);
     assert_eq!(count_points, 0);
     assert!(!meta_points.frame.needs_shift(), "partial arena must never run placement-bounds fallback");
 }
@@ -489,8 +488,7 @@ fn resolve_stream_meta_sparse_samples_candidates_in_caller_order_and_suppresses_
 
     let mut dec_sparse = EntityDecoder::with_index(content, full);
     let (meta, sample_count) = resolve_stream_meta_sparse(
-        content,
-        Some(1),
+        1,
         Some((20, site.0, site.1)),
         &[40],
         &mut dec_sparse,
@@ -545,13 +543,13 @@ fn resolve_stream_meta_sparse_samples_candidates_in_caller_order_and_suppresses_
     let many_idx = ifc_lite_core::build_entity_index(many_bytes);
     let mut dec_near = EntityDecoder::with_index(many_bytes, many_idx.clone());
     let (meta_near, count_near) =
-        resolve_stream_meta_sparse(many_bytes, Some(1), None, &near_first, &mut dec_near);
+        resolve_stream_meta_sparse(1, None, &near_first, &mut dec_near);
     assert_eq!(count_near, 50);
     assert!(!meta_near.frame.needs_shift(), "first 50 candidates are near origin");
 
     let mut dec_far = EntityDecoder::with_index(many_bytes, many_idx);
     let (meta_far, count_far) =
-        resolve_stream_meta_sparse(many_bytes, Some(1), None, &far_first, &mut dec_far);
+        resolve_stream_meta_sparse(1, None, &far_first, &mut dec_far);
     assert_eq!(count_far, 50);
     assert!(meta_far.frame.needs_shift(), "first 50 candidates in far_first are at 800 km");
 }
@@ -590,12 +588,20 @@ END-ISO-10303-21;
         source.install(&spans, bytes);
     };
 
+    // Round 0: project #1 not installed yet -> #1 itself must be reported as a miss.
+    {
+        let arena = source.bytes();
+        let mut dec = EntityDecoder::with_sparse_index(arena.as_slice(), source.index()).with_strict_reals();
+        let _ = resolve_stream_meta_sparse(1, None, &[], &mut dec);
+    }
+    assert!(source.take_misses().contains(&1), "missing IfcProject #1 must be reported");
+
     // Round 1: install #1, #8, #9 only -> #10 (IfcMeasureWithUnit) must be reported as a miss.
     install(&mut source, &[1, 8, 9]);
     {
         let arena = source.bytes();
         let mut dec = EntityDecoder::with_sparse_index(arena.as_slice(), source.index()).with_strict_reals();
-        let _ = resolve_stream_meta_sparse(arena.as_slice(), Some(1), None, &[], &mut dec);
+        let _ = resolve_stream_meta_sparse(1, None, &[], &mut dec);
     }
     assert!(source.take_misses().contains(&10), "missing IfcMeasureWithUnit #10 must be reported");
 
@@ -604,7 +610,7 @@ END-ISO-10303-21;
     {
         let arena = source.bytes();
         let mut dec = EntityDecoder::with_sparse_index(arena.as_slice(), source.index()).with_strict_reals();
-        let _ = resolve_stream_meta_sparse(arena.as_slice(), Some(1), None, &[], &mut dec);
+        let _ = resolve_stream_meta_sparse(1, None, &[], &mut dec);
     }
     assert!(source.take_misses().contains(&11), "missing IfcSIUnit #11 must be reported");
 
@@ -613,7 +619,7 @@ END-ISO-10303-21;
     let (meta, _) = {
         let arena = source.bytes();
         let mut dec = EntityDecoder::with_sparse_index(arena.as_slice(), source.index()).with_strict_reals();
-        resolve_stream_meta_sparse(arena.as_slice(), Some(1), None, &[], &mut dec)
+        resolve_stream_meta_sparse(1, None, &[], &mut dec)
     };
     assert!(source.take_misses().is_empty(), "all unit records installed -> no misses");
     assert!((meta.length_unit_scale - 0.3048).abs() < 1e-12, "got {}", meta.length_unit_scale);
@@ -626,7 +632,7 @@ END-ISO-10303-21;
     let oidx = ifc_lite_core::build_entity_index(obytes);
     let mut dec_strict = EntityDecoder::with_index(obytes, oidx.clone()).with_strict_reals();
     let (meta_refused, _) =
-        resolve_stream_meta_sparse(obytes, Some(1), None, &[], &mut dec_strict);
+        resolve_stream_meta_sparse(1, None, &[], &mut dec_strict);
     let mut dec_full = EntityDecoder::with_index(obytes, oidx).with_strict_reals();
     let expected_refused = resolve_stream_meta(MetaMode::SmallFileSingle, obytes, Some(1), None, &mut dec_full);
     assert_eq!(meta_refused.length_unit_refused, Some(10));

@@ -120,10 +120,22 @@ function buildSheet(factor: number): DrawingSheet {
 
 type Mode = 'svg' | 'sheet-svg' | 'sheet-pdf' | 'pdf';
 
-function Harness({ mode, factor, onReady }: { mode: Mode; factor: number; onReady: (fn: () => void) => void }): null {
+function Harness({
+  mode,
+  factor,
+  drawing,
+  overridesEnabled = false,
+  onReady,
+}: {
+  mode: Mode;
+  factor: number;
+  drawing: Drawing2D;
+  overridesEnabled?: boolean;
+  onReady: (fn: () => void) => void;
+}): null {
   const isSheet = mode === 'sheet-svg' || mode === 'sheet-pdf';
   const hook = useDrawingExport({
-    drawing: buildDrawing(),
+    drawing,
     displayOptions: {
       showHiddenLines: true,
       scale: factor,
@@ -134,7 +146,7 @@ function Harness({ mode, factor, onReady }: { mode: Mode; factor: number; onRead
     sectionPlane: { axis: 'down', position: 50, flipped: false },
     activePresetId: null,
     entityColorMap: new Map(),
-    overridesEnabled: false,
+    overridesEnabled,
     overrideEngine: new GraphicOverrideEngine(),
     measure2DResults: [],
     polygonArea2DResults: [],
@@ -152,7 +164,12 @@ function Harness({ mode, factor, onReady }: { mode: Mode; factor: number; onRead
 }
 
 /** Run the real export and return the saved file (or sheet-PDF SVG source) as latin1 text. */
-async function exportFile(mode: Mode, factor: number): Promise<string> {
+async function exportFile(
+  mode: Mode,
+  factor: number,
+  drawing: Drawing2D = buildDrawing(),
+  overridesEnabled = false,
+): Promise<string> {
   useViewerStore.setState({ models: new Map() });
   const wantType = mode === 'pdf' ? 'application/pdf' : 'image/svg+xml';
   const container = document.createElement('div');
@@ -169,7 +186,15 @@ async function exportFile(mode: Mode, factor: number): Promise<string> {
   try {
     await act(async () => {
       root = createRoot(container);
-      root.render(<Harness mode={mode} factor={factor} onReady={(fn) => { exportFn = fn; }} />);
+      root.render(
+        <Harness
+          mode={mode}
+          factor={factor}
+          drawing={drawing}
+          overridesEnabled={overridesEnabled}
+          onReady={(fn) => { exportFn = fn; }}
+        />,
+      );
     });
     let blob: Blob | null = null;
     await act(async () => {
@@ -291,4 +316,51 @@ describe('one pen table across the drawing writers (#12697)', () => {
       }
     });
   }
+
+  it('gives reconstructed IfcWall vs IfcSlab cut polygons their per-type cut pens (0.7 vs 0.5 mm) in plain SVG, sheet SVG, sheet PDF and vector PDF (#12697)', async () => {
+    const polyDrawing: Drawing2D = {
+      ...buildDrawing(),
+      lines: [],
+      cutPolygons: [
+        {
+          polygon: { outer: [{ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 2, y: 0.3 }, { x: 0, y: 0.3 }], holes: [] },
+          entityId: 10,
+          ifcType: 'IfcWall',
+          modelIndex: 0,
+          isCut: true,
+        },
+        {
+          polygon: { outer: [{ x: 2.5, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 0.3 }, { x: 2.5, y: 0.3 }], holes: [] },
+          entityId: 11,
+          ifcType: 'IfcSlab',
+          modelIndex: 0,
+          isCut: true,
+        },
+      ],
+      bounds: { min: { x: 0, y: 0 }, max: { x: 4, y: 0.3 } },
+    };
+    const svgOutlineWidthsMm = (svg: string, mode: 'svg' | 'sheet-svg' | 'sheet-pdf', factor: number): number[] => {
+      const group = svg.slice(svg.indexOf('<g id="polygon-outlines">'));
+      const end = group.indexOf('</g>');
+      const toMm = mode === 'svg' ? 1000 / factor : 1;
+      return [...group.slice(0, end).matchAll(/stroke-width="([^"]+)"/g)].map((m) => Number(m[1]) * toMm);
+    };
+
+    for (const overridesEnabled of [false, true]) {
+      const plain = svgOutlineWidthsMm(await exportFile('svg', 100, polyDrawing, overridesEnabled), 'svg', 100);
+      const sheet = svgOutlineWidthsMm(await exportFile('sheet-svg', 100, polyDrawing, overridesEnabled), 'sheet-svg', 100);
+      const sheetPdf = svgOutlineWidthsMm(await exportFile('sheet-pdf', 100, polyDrawing, overridesEnabled), 'sheet-pdf', 100);
+      const pdf = pdfPens(await exportFile('pdf', 100, polyDrawing, overridesEnabled)).map((p) => p.widthMm);
+      for (const [name, widths] of [
+        ['plain SVG', plain],
+        ['sheet SVG', sheet],
+        ['sheet PDF', sheetPdf],
+        ['vector PDF', pdf],
+      ] as const) {
+        assert.equal(widths.length, 2, `${name} (overridesEnabled=${overridesEnabled}) strokes both cut polygons: ${JSON.stringify(widths)}`);
+        assert.ok(close(widths[0], WALL_CUT_MM), `${name} (overridesEnabled=${overridesEnabled}) IfcWall cut polygon is ${widths[0]} mm, want ${WALL_CUT_MM}`);
+        assert.ok(close(widths[1], SLAB_CUT_MM), `${name} (overridesEnabled=${overridesEnabled}) IfcSlab cut polygon is ${widths[1]} mm, want ${SLAB_CUT_MM}`);
+      }
+    }
+  });
 });

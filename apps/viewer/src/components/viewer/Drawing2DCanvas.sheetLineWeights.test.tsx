@@ -141,6 +141,7 @@ function renderCanvasStrokes(options: {
   drawing: Drawing2D;
   sheetEnabled: boolean;
   scale?: number;
+  overridesEnabled?: boolean;
   dxfUnderlays?: readonly DxfUnderlayRenderData[];
   ifcAnnotationLines?: readonly DrawingLine2D[];
 }): RecordedStroke[] {
@@ -157,7 +158,7 @@ function renderCanvasStrokes(options: {
           transform={{ x: 0, y: 0, scale: options.scale ?? PX_PER_MM }}
           showHiddenLines={true}
           overrideEngine={new GraphicOverrideEngine()}
-          overridesEnabled={false}
+          overridesEnabled={options.overridesEnabled ?? false}
           entityColorMap={new Map()}
           useIfcMaterials={false}
           sectionAxis="down"
@@ -224,9 +225,47 @@ describe('Drawing2DCanvas sheet preview line weights (#12696)', () => {
     const withContent = renderSheetStrokes({ drawing });
     const drawingStrokes = withContent.slice(baseline.length);
 
-    // At 10 px/mm: cut outline 0.5 mm -> 5.0 px, IfcWall projection 0.35 mm -> 3.5 px
+    // At 10 px/mm: IfcWall cut outline 0.7 mm -> 7.0 px, IfcWall projection 0.35 mm -> 3.5 px
     // (TYPE_LINE_WEIGHTS, #12697), silhouette 0.35 -> 3.5 px, annotation 0.13 -> 1.3 px.
-    assertCloseArray(drawingStrokes, [5.0, 3.5, 3.5, 1.3], 'sheet drawing strokes');
+    assertCloseArray(drawingStrokes, [7.0, 3.5, 3.5, 1.3], 'sheet drawing strokes');
+  });
+
+  it('strokes IfcWall vs IfcSlab cut polygons at per-type cut pens (0.7 vs 0.5 mm) in sheet and direct modes (#12697)', () => {
+    const drawing = emptyDrawing();
+    drawing.cutPolygons = [
+      {
+        polygon: { outer: [{ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 2, y: 0.3 }, { x: 0, y: 0.3 }], holes: [] },
+        ifcType: 'IfcWall',
+        entityId: 1,
+        modelIndex: 0,
+        isCut: true,
+      },
+      {
+        polygon: { outer: [{ x: 2.5, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 0.3 }, { x: 2.5, y: 0.3 }], holes: [] },
+        ifcType: 'IfcSlab',
+        entityId: 2,
+        modelIndex: 0,
+        isCut: true,
+      },
+    ];
+
+    const baselineSheet = renderCanvasStrokes({ drawing: emptyDrawing(), sheetEnabled: true });
+    for (const overridesEnabled of [false, true]) {
+      const sheetStrokes = renderCanvasStrokes({ drawing, sheetEnabled: true, overridesEnabled }).slice(baselineSheet.length);
+      assertCloseArray(
+        sheetStrokes.map((s) => s.width),
+        [7.0, 5.0],
+        `sheet cut-polygon outlines (overridesEnabled=${overridesEnabled})`,
+      );
+
+      const directScale = 20;
+      const directStrokes = renderCanvasStrokes({ drawing, sheetEnabled: false, scale: directScale, overridesEnabled });
+      assertCloseArray(
+        directStrokes.map((s) => s.width * directScale),
+        [0.7, 0.5],
+        `direct cut-polygon outlines (overridesEnabled=${overridesEnabled})`,
+      );
+    }
   });
 
   it('applies shared per-type pens and [2, 1] mm hidden dash in both sheet and direct modes (#12697)', () => {

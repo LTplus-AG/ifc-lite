@@ -666,19 +666,20 @@ export function Drawing2DCanvas({
           ctx.globalAlpha = 1;
         }
 
-        // Stroke polygon outlines
+        // Stroke polygon outlines using the shared cut pen (#12697)
         for (const polygon of drawing.cutPolygons) {
-          let strokeColor = '#000000';
-          let lineWeight = 0.5;
+          const pen = resolveDrawingPen('cut', 'visible', polygon.ifcType);
+          let strokeColor = pen.color;
+          let lineWeight = pen.widthMm;
 
           if (overridesEnabled) {
             const elementData: ElementData = {
               expressId: polygon.entityId,
               ifcType: polygon.ifcType, properties: getElementProperties(polygon.entityId),
             };
-            const result = overrideEngine.applyOverrides(elementData);
+            const result = overrideEngine.applyOverrides(elementData, { strokeColor, lineWeight });
             strokeColor = result.style.strokeColor;
-            lineWeight = result.style.lineWeight;
+            lineWeight = Number.isFinite(result.style.lineWeight) ? Math.max(0, result.style.lineWeight) : pen.widthMm;
           }
 
           ctx.strokeStyle = strokeColor;
@@ -1012,17 +1013,18 @@ export function Drawing2DCanvas({
       // 2. STROKE CUT POLYGON OUTLINES (with color from override engine)
       // ═══════════════════════════════════════════════════════════════════════
       for (const polygon of drawing.cutPolygons) {
+        const pen = resolveDrawingPen('cut', 'visible', polygon.ifcType);
         let strokeColor = paperTheme.ink;
-        let lineWeight = 0.5;
+        let lineWeight = pen.widthMm;
 
         if (overridesEnabled) {
           const elementData: ElementData = {
             expressId: polygon.entityId,
             ifcType: polygon.ifcType, properties: getElementProperties(polygon.entityId),
           };
-          const result = overrideEngine.applyOverrides(elementData);
+          const result = overrideEngine.applyOverrides(elementData, { strokeColor, lineWeight });
           strokeColor = result.style.strokeColor;
-          lineWeight = result.style.lineWeight;
+          lineWeight = Number.isFinite(result.style.lineWeight) ? Math.max(0, result.style.lineWeight) : pen.widthMm;
         }
 
         ctx.strokeStyle = strokeColor;

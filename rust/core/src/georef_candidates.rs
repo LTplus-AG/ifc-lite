@@ -58,6 +58,8 @@ impl GeoRefExtractor {
     /// (`ePSet_MapConversion`, `ePSet_ProjectedCRS` and the IFC4X3 operation
     /// sets): the answer the file's entities give, else the `IfcSite`
     /// latitude and longitude, else `None`.
+    /// It never reads the `IfcPropertySet` entries of `entity_types`, so a
+    /// caller may drop them first.
     pub fn extract_with_details_skipping_property_sets(
         decoder: &mut EntityDecoder,
         entity_types: &[(u32, IfcType)],

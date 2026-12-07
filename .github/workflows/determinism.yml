@@ -120,6 +120,12 @@ jobs:
           IFC_LITE_REQUIRE_FIXTURES: "1"
         run: cargo test -p ifc-lite-export --test export_golden
 
+      # ifcx-param bake through the ifc-lite kernel: outputDigest and node path
+      # pins from the ifcx-param examples, asserted on arm64.
+      - name: ifcx-param kernel pins (arm64)
+        if: ${{ !cancelled() }}
+        run: cargo test -p ifc-lite-ifcx-kernel --test kernel
+
   wasm32-mesh-determinism:
     name: wasm32 mesh-output manifest vs pinned native manifest pair
     # Free GitHub-hosted runner - same weekly + on-demand cost profile as the
@@ -154,6 +160,12 @@ jobs:
       # wasm32 file. See docs/architecture/mesh-determinism.md.
       - name: Mesh-output determinism manifest (wasm32 in Node)
         run: wasm-pack test --node rust/wasm-bindings --test mesh_determinism
+
+      # ifcx-param bake through the ifc-lite kernel: the arm64 job's tests, with the
+      # same pins in rust/ifcx-kernel/tests/slice/mod.rs, on wasm32.
+      - name: ifcx-param kernel pins (wasm32 in Node)
+        if: ${{ !cancelled() }}
+        run: wasm-pack test --node rust/ifcx-kernel --test kernel
 
   report-scheduled-failure:
     needs: [arm64-determinism, wasm32-mesh-determinism]

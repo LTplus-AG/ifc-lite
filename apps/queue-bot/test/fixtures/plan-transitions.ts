@@ -115,6 +115,7 @@ const workflowPr = (over: Parameters<typeof pr>[1] = {}) =>
 const p4 = pr(4);
 const size3 = policy((p) => {
   p.batching.maxSize = 3;
+  p.batching.adaptiveBelowFailureRate = 0.15;
   p.batching.parallel = 3;
 });
 const singletonP1 = pr(1, { changesFiles: ['tests/perf-ratchets/ceilings.json'] });

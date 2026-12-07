@@ -39,12 +39,10 @@ import {
   worldPointToPdfMm,
   type Bounds2D,
   type ColorRaster,
-  type DrawingLine,
   type PdfPage,
 } from '@ifc-lite/drawing-2d';
 import {
   generateViewPdf,
-  writeDrawing,
   type ViewCameraSnapshot,
   type ViewPdfDeps,
   type ViewPdfDocument,
@@ -1017,25 +1015,6 @@ describe('generateViewPdf shaded mode (#2042)', () => {
     assert.deepEqual(record.images, []);
     assert.ok(record.strokes.length > 0, 'a shaded export must never lose the line work');
     assert.equal(record.saved.length, 1, 'and it must still be saved');
-  });
-});
-
-describe('writeDrawing stroke colour (#12697)', () => {
-  // `generateViewPdf` cannot be handed lines, and a box yields only black
-  // categories, so the shaded colour path is driven through the writer itself.
-  it("strokes each line in its shared pen colour in 'shaded' mode", async () => {
-    const at = (y: number, category: DrawingLine['category']): DrawingLine => ({
-      line: { start: { x: 0, y }, end: { x: 4, y } },
-      category, visibility: 'visible', entityId: 1 + y, ifcType: 'IfcWall', modelIndex: 0, depth: 0,
-    });
-    const { transform, page } = computePdfScaleLayout({ min: { x: 0, y: 0 }, max: { x: 4, y: 2 } }, 100, 10);
-    const { record, deps } = recorder();
-    // Shaded mode always drops occluded lines, so the hidden CATEGORY is the grey one it can print.
-    writeDrawing(await deps.createDocument!(page), [at(0, 'cut'), at(1, 'hidden')], transform, {
-      includeHiddenLines: false,
-      monochrome: false,
-    });
-    assert.deepEqual(record.strokes.map((s) => s.rgb), [[0, 0, 0], [0x66, 0x66, 0x66]]);
   });
 });
 

@@ -317,8 +317,7 @@ export async function generateViewPdf(
 // WRITING
 // ═══════════════════════════════════════════════════════════════════════════
 
-/** Strokes `lines` onto `doc`. Exported for its colour test; callers go through `generateViewPdf`. */
-export function writeDrawing(
+function writeDrawing(
   doc: ViewPdfDocument,
   lines: readonly DrawingLine[],
   transform: PdfScaleTransform,

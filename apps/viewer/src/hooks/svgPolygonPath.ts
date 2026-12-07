@@ -15,8 +15,8 @@
 
 type Pt = { x: number; y: number };
 
-/** `M x y L ... Z` for one ring, or '' when it is empty or has a non-finite vertex. */
-function ringToPath(ring: readonly Pt[], map: (x: number, y: number) => Pt): string {
+/** `M x y L ... Z` for one ring (no `Z` for an open run), or '' when it is empty or has a non-finite vertex. */
+function ringToPath(ring: readonly Pt[], map: (x: number, y: number) => Pt, closed = true): string {
   if (ring.length === 0) return '';
   let path = '';
   for (let i = 0; i < ring.length; i++) {
@@ -24,7 +24,7 @@ function ringToPath(ring: readonly Pt[], map: (x: number, y: number) => Pt): str
     if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return '';
     path += `${i === 0 ? 'M' : ' L'} ${p.x.toFixed(4)} ${p.y.toFixed(4)}`;
   }
-  return `${path} Z`;
+  return closed ? `${path} Z` : path;
 }
 
 export function polygonPathData(
@@ -40,4 +40,16 @@ export function polygonPathData(
     if (ring) path += `${path ? ' ' : ''}${ring}`;
   }
   return path;
+}
+
+/**
+ * Path data for a cut polygon's stroke: its rings, or for a polygon joined with
+ * a like cut (`DrawingPolygon.outline`) only the joined region's outline runs.
+ */
+export function polygonOutlinePathData(
+  polygon: { polygon: { outer: readonly Pt[]; holes: readonly (readonly Pt[])[] }; outline?: readonly { points: readonly Pt[]; closed: boolean }[] },
+  map: (x: number, y: number) => Pt,
+): string {
+  if (!polygon.outline) return polygonPathData(polygon.polygon, map);
+  return polygon.outline.map((run) => ringToPath(run.points, map, run.closed)).filter(Boolean).join(' ');
 }

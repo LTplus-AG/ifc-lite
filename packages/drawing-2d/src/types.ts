@@ -201,6 +201,15 @@ export interface DrawingPolygon {
    *  see-through hole. Carried only in `Drawing2D.layerBaseCutPolygons` (never in
    *  `cutPolygons`), so the flat 2D drawing / export / measure paths never see it. */
   isLayerBase?: boolean;
+  /** Set when this polygon joins a like cut polygon it touches (`joinLikeCuts`): the parts of its rings
+   *  that outline the joined region. Renderers stroke these instead of the rings (`cutOutlineRuns`). */
+  outline?: OutlineRun[];
+}
+
+/** A stroked run of a cut polygon's outline: open, or a whole ring. */
+export interface OutlineRun {
+  points: Point2D[];
+  closed: boolean;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

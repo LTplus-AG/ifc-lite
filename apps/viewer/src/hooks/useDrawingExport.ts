@@ -44,7 +44,7 @@ import { rasterizeSvgToPngDataUrl, SHEET_PDF_DPI } from './drawing-svg-raster';
 export { rasterizeSvgToPngDataUrl, SHEET_PDF_DPI, MAX_SHEET_RASTER_PIXELS, MAX_SHEET_RASTER_DIMENSION_PX } from './drawing-svg-raster';
 import { DEFAULT_SCAN_SVG_CAP, type ScanBandPoint } from '@/hooks/scanSectionMath';
 import { assertValidSvgDrawingBounds, computeSvgExportViewport, svgExportMmToWorld, svgExportScale } from '@/hooks/svgExportViewport';
-import { polygonPathData } from '@/hooks/svgPolygonPath';
+import { polygonOutlinePathData, polygonPathData } from '@/hooks/svgPolygonPath';
 import { makePropertiesGetter } from '@/hooks/drawingElementProperties';
 import { styleCutPolygons, type CutPolygonStyleContext } from '@/components/viewer/drawing/cut-polygon-style';
 import { drawCutPolygonsPdf, isPagePoint, prepareCutPolygonsPdf, type PdfCutPolygon } from '@/lib/export/section-pdf-cut-polygons';
@@ -259,9 +259,10 @@ export function createDrawingExport({
 
     // 2. STROKE CUT POLYGON OUTLINES (with color from override engine)
     svg += '  <g id="polygon-outlines">\n';
-    for (const { polygon, style: { strokeColor, lineWeight }, geometry: pathData } of styledPolygons) {
+    for (const { polygon, style: { strokeColor, lineWeight }, geometry } of styledPolygons) {
       // Convert line weight (mm on paper) to model units
       const svgLineWeight = mmToModel(lineWeight);
+      const pathData = geometry && polygonOutlinePathData(polygon, (x, y) => ({ x: flipX ? -x : x, y: flipY ? -y : y }));
       if (!pathData) continue;
       svg += `    <path d="${pathData}" fill="none" stroke="${escapeXml(strokeColor)}" stroke-width="${svgNum(svgLineWeight, 4)}" ${entityIdAttr(polygon.entityId)}/>\n`;
     }
@@ -527,7 +528,8 @@ export function createDrawingExport({
 
     // Render polygon outlines
     svg += '    <g id="polygon-outlines">\n';
-    for (const { polygon, style: { strokeColor, lineWeight }, geometry: pathData } of styledPolygons) {
+    for (const { polygon, style: { strokeColor, lineWeight }, geometry } of styledPolygons) {
+      const pathData = geometry && polygonOutlinePathData(polygon, modelToPaper);
       if (pathData) {
         // lineWeight is in mm on paper
         const svgLineWeight = lineWeight * 0.3; // Scale down for better appearance

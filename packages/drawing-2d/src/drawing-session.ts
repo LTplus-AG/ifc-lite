@@ -35,6 +35,7 @@ import type { GPUSectionCutter } from './gpu-section-cutter.js';
 import { clipMeshToProjectionWindow } from './projection-clip.js';
 import { ProjectionCollector, type ProjectionCollectorOptions } from './projection-collector.js';
 import { boundsEmpty, boundsExtendLine } from './math.js';
+import { joinLikeCuts, type LikeCutKey } from './cut-join.js';
 
 export interface DrawingSessionOptions extends ProjectionCollectorOptions {
   useGPU: boolean;
@@ -42,6 +43,7 @@ export interface DrawingSessionOptions extends ProjectionCollectorOptions {
   includeProjection: boolean;
   mergeLines: boolean;
   extraLines?: DrawingLine[];
+  likeCuts?: LikeCutKey | false;
   onProgress?: (stage: string, progress: number) => void;
   signal?: AbortSignal;
 }
@@ -193,14 +195,14 @@ export class DrawingSession {
     // ─────────────────────────────────────────────────────────────────────────
     this.report('polygons', 0);
     const openSurfaces = this.freeEdges!.index(), openSurfaceSegments = new Set<CutSegment>();
-    const cutPolygons = this.polygonBuilder.buildPolygons(cutSegments, openSurfaces, openSurfaceSegments);
+    const builtPolygons = this.polygonBuilder.buildPolygons(cutSegments, openSurfaces, openSurfaceSegments);
     // Opaque base cross-section per multi-material entity, for the 3D overlay to
     // draw behind the per-layer fills (never see-through). Kept out of
     // `cutPolygons` so the flat 2D drawing / export / measure paths are untouched.
     const layerBaseCutPolygons = this.polygonBuilder.buildBasePolygons(cutSegments, openSurfaces);
     this.report('polygons', 1);
 
-    const cutLines: DrawingLine[] = cutSegments.map((seg) => ({
+    const segmentLines: DrawingLine[] = cutSegments.map((seg) => ({
       line: { start: seg.p0_2d, end: seg.p1_2d },
       category: 'cut' as LineCategory,
       ...(openSurfaceSegments.has(seg) ? { openSurfaceCut: true as const } : {}),
@@ -210,6 +212,10 @@ export class DrawingSession {
       modelIndex: seg.modelIndex,
       depth: 0,
     }));
+    // Like cut faces drawn as one region where they meet: no mitre at an L, no line across a T.
+    const { polygons: cutPolygons, cutLines } = opts.likeCuts === false
+      ? { polygons: builtPolygons, cutLines: segmentLines }
+      : joinLikeCuts(builtPolygons, segmentLines, opts.likeCuts);
 
     // ─────────────────────────────────────────────────────────────────────────
     // Hidden line removal

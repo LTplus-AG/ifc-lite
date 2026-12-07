@@ -69,14 +69,14 @@ export { DEFAULT_SECTION_CONFIG, isPolygonCutLine, makeEntityKey, parseEntityKey
 // SECTION CUTTING
 // ═══════════════════════════════════════════════════════════════════════════
 
-export { SectionCutter, cutMeshesStreaming } from './section-cutter.js';
-export type { StreamingSectionCutterOptions } from './section-cutter.js';
+export { SectionCutter, cutMeshesStreaming, type StreamingSectionCutterOptions } from './section-cutter.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // POLYGON BUILDING
 // ═══════════════════════════════════════════════════════════════════════════
 
 export { PolygonBuilder, simplifyPolygon, polygonBounds } from './polygon-builder.js';
+export { joinLikeCuts, sameMaterialCutKey, cutOutlineRuns, type LikeCutKey, type OutlineRun } from './cut-join.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // LINE MERGING

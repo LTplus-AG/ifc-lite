@@ -293,9 +293,16 @@ export class SVGExporter {
       fill = `url(#hatch-${pattern.type})`;
     }
 
-    return `    <path d="${pathData}" fill="${fill}"
-          stroke="${escapeXml(pattern.strokeColor)}" stroke-width="${pattern.lineWeight}"
-          ${entityIdAttr(polygon.entityId)} data-ifc-type="${escapeXml(polygon.ifcType)}"/>\n`;
+    const ids = `${entityIdAttr(polygon.entityId)} data-ifc-type="${escapeXml(polygon.ifcType)}"`;
+    const stroke = `stroke="${escapeXml(pattern.strokeColor)}" stroke-width="${pattern.lineWeight}"`;
+    if (!polygon.outline) return `    <path d="${pathData}" fill="${fill}"\n          ${stroke}\n          ${ids}/>\n`;
+    // Joined with a like cut it touches: filled whole, stroked only where it is the joined region's outline.
+    const runs = polygon.outline.map(({ points, closed }) => points.map((point, i) => {
+      const p = transformPoint(point, transform);
+      return `${i === 0 ? 'M' : 'L'} ${svgNum(p.x)} ${svgNum(p.y)}`;
+    }).join(' ') + (closed ? ' Z' : '')).join(' ');
+    return `    <path d="${pathData}" fill="${fill}" stroke="none"${ids}/>\n`
+      + (runs ? `    <path d="${runs}" fill="none" ${stroke} stroke-linecap="round"${ids} data-ifc-outline="joined"/>\n` : '');
   }
 
   private polygonToPath(polygon: { outer: Point2D[]; holes: Point2D[][] }, transform: Transform2D): string {

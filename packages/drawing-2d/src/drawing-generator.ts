@@ -30,6 +30,7 @@ import type { SVGExportOptions } from './svg-exporter.js';
 import { GPUSectionCutter } from './gpu-section-cutter.js';
 import { meshArraySource, type DrawingMeshSource } from './drawing-mesh-source.js';
 import { DrawingSession } from './drawing-session.js';
+import type { LikeCutKey } from './cut-join.js';
 import { storeyCutElevation, type StoreyCut } from './storey-cut.js';
 import { generateWithPlanSymbols, type PlanSymbolOptions } from './symbols/opening-symbols.js';
 
@@ -73,6 +74,15 @@ export interface GeneratorOptions {
    * can sit behind other geometry and must print dashed.
    */
   extraLines?: DrawingLine[];
+  /**
+   * Which cut polygons draw as one region where they touch (no mitre line at
+   * an L corner, no line across a T): a key per polygon, alike when equal,
+   * `null` never joined. Defaults to `sameMaterialCutKey` (walls, slabs, roofs
+   * and columns, each with its own kind, of one `IfcMaterial` id). `false`
+   * draws every polygon's own outline, as before. Polygons stay one per
+   * element and layer; a joined one carries `DrawingPolygon.outline`.
+   */
+  likeCuts?: LikeCutKey | false;
   /** Progress callback */
   onProgress?: (stage: string, progress: number) => void;
   /** Abandons the drawing between batches: the promise rejects with the signal's reason. */

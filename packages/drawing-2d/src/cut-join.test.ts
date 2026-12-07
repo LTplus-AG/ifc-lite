@@ -1,0 +1,202 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * Walls, slabs, roofs and columns of one material that meet on a plan or a
+ * section draw as one cut region: no mitre diagonal at an L corner, no line
+ * across a T. Every element keeps its own cut polygon.
+ */
+
+import { describe, it, expect } from 'vitest';
+import type { MeshData } from '@ifc-lite/geometry';
+import { Drawing2DGenerator } from './drawing-generator.js';
+import { SVGExporter } from './svg-exporter.js';
+import { DXFExporter } from './dxf-exporter.js';
+import type { Drawing2D, Point2D, SectionConfig } from './types.js';
+
+/** What a renderer strokes for a polygon (`cutOutlineRuns`, written out so the test also runs where it does not exist). */
+const cutOutlineRuns = (p: Drawing2D['cutPolygons'][number]): { points: Point2D[]; closed: boolean }[] =>
+  p.outline ?? [p.polygon.outer, ...p.polygon.holes].map((points) => ({ points, closed: true }));
+type LikeCutKey = (p: Drawing2D['cutPolygons'][number]) => string | null | undefined;
+
+type XZ = [number, number];
+
+/** A vertical prism over the convex plan `footprint` (x, z), from y0 to y1. */
+function prism(expressId: number, footprint: XZ[], materialId: number | undefined, ifcType = 'IfcWall', y0 = 0, y1 = 3): MeshData {
+  const n = footprint.length;
+  const positions = new Float32Array([
+    ...footprint.flatMap(([x, z]) => [x, y0, z]),
+    ...footprint.flatMap(([x, z]) => [x, y1, z]),
+  ]);
+  const indices: number[] = [];
+  for (let i = 1; i + 1 < n; i++) indices.push(0, i + 1, i, n, n + i, n + i + 1);
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    indices.push(i, j, n + j, i, n + j, n + i);
+  }
+  return {
+    expressId, ifcType, modelIndex: 0, positions, normals: new Float32Array(positions.length),
+    indices: new Uint32Array(indices), color: [0.7, 0.7, 0.7, 1], ...(materialId !== undefined ? { materialId } : {}),
+  };
+}
+
+/** A box from `min` to `max` (x, y, z), for a section. */
+function box(expressId: number, min: [number, number, number], max: [number, number, number], materialId: number, ifcType: string): MeshData {
+  return prism(expressId, [[min[0], min[2]], [max[0], min[2]], [max[0], max[2]], [min[0], max[2]]], materialId, ifcType, min[1], max[1]);
+}
+
+const PLAN: SectionConfig = {
+  plane: { axis: 'y', position: 1.5, flipped: false },
+  projectionDepth: 3, includeHiddenLines: false, creaseAngle: 30, scale: 100,
+};
+
+async function draw(meshes: MeshData[], likeCuts?: LikeCutKey | false, config: SectionConfig = PLAN): Promise<Drawing2D> {
+  const generator = new Drawing2DGenerator();
+  await generator.initialize();
+  return generator.generate(meshes, config, {
+    useGPU: false, includeProjection: false, includeEdges: false, includeHiddenLines: false, mergeLines: false,
+    ...(likeCuts !== undefined ? { likeCuts } : {}),
+  });
+}
+
+/** Every stroked segment of a drawing's cut: its cut lines, and its polygons' outline runs. */
+function cutLineSegments(drawing: Drawing2D): [Point2D, Point2D][] {
+  return drawing.lines.filter((l) => l.category === 'cut').map((l) => [l.line.start, l.line.end]);
+}
+function outlineSegments(drawing: Drawing2D): [Point2D, Point2D][] {
+  return drawing.cutPolygons.flatMap((p) => cutOutlineRuns(p).flatMap(({ points, closed }) => {
+    const out: [Point2D, Point2D][] = [];
+    for (let i = 0; i + 1 < points.length; i++) out.push([points[i], points[i + 1]]);
+    if (closed) out.push([points[points.length - 1], points[0]]);
+    return out;
+  }));
+}
+const mid = ([a, b]: [Point2D, Point2D]): Point2D => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+const length = (segs: [Point2D, Point2D][]): number => segs.reduce((s, [a, b]) => s + Math.hypot(b.x - a.x, b.y - a.y), 0);
+
+const E = 1e-6;
+/** The inside of the L the two mitred walls make: x in [0, 4] by z in [0, 0.2], and x in [0, 0.2] by z in [0, 4]. */
+const insideL = (p: Point2D): boolean =>
+  (p.x > E && p.x < 4 - E && p.y > E && p.y < 0.2 - E) || (p.x > E && p.x < 0.2 - E && p.y > E && p.y < 4 - E);
+/** The inside of the T: x in [0, 4] by z in [0, 0.2], and x in [1.9, 2.1] by z in [0.2, 3] (their shared edge included). */
+const insideT = (p: Point2D): boolean =>
+  (p.x > E && p.x < 4 - E && p.y > E && p.y < 0.2 - E) || (p.x > 1.9 + E && p.x < 2.1 - E && p.y > E && p.y < 3 - E);
+
+const L_A: XZ[] = [[0, 0], [4, 0], [4, 0.2], [0.2, 0.2]];
+const L_B: XZ[] = [[0, 0], [0.2, 0.2], [0.2, 4], [0, 4]];
+/** The L's outline: 4 + 4 + 0.2 + 0.2 + 3.8 + 3.8. */
+const L_PERIMETER = 16;
+
+describe('like cut faces drawn as one region', () => {
+  it('draws no mitre diagonal where two walls of one material meet at an L, and keeps both walls\' polygons', async () => {
+    const drawing = await draw([prism(1, L_A, 7), prism(2, L_B, 7)]);
+
+    expect(drawing.cutPolygons.map((p) => p.entityId).sort()).toEqual([1, 2]);
+    expect(cutLineSegments(drawing).length).toBeGreaterThan(0);
+    expect(cutLineSegments(drawing).filter((s) => insideL(mid(s)))).toEqual([]);
+    expect(outlineSegments(drawing).filter((s) => insideL(mid(s)))).toEqual([]);
+    expect(length(outlineSegments(drawing))).toBeCloseTo(L_PERIMETER, 6);
+    expect(length(cutLineSegments(drawing))).toBeCloseTo(L_PERIMETER, 6);
+    // Each wall keeps its fill region whole: only the stroke changes.
+    for (const p of drawing.cutPolygons) expect(p.polygon.outer.length).toBeGreaterThanOrEqual(4);
+  });
+
+  it('draws no line across a T where a wall butts into another of its material', async () => {
+    const drawing = await draw([
+      prism(1, [[0, 0], [4, 0], [4, 0.2], [0, 0.2]], 7),
+      prism(2, [[1.9, 0.2], [2.1, 0.2], [2.1, 3], [1.9, 3]], 7),
+    ]);
+
+    expect(cutLineSegments(drawing).filter((s) => insideT(mid(s)))).toEqual([]);
+    expect(outlineSegments(drawing).filter((s) => insideT(mid(s)))).toEqual([]);
+    // 8.4 + 6 for the two rectangles, less the 0.2 they share, counted on both.
+    expect(length(outlineSegments(drawing))).toBeCloseTo(14, 6);
+    expect(length(cutLineSegments(drawing))).toBeCloseTo(14, 6);
+  });
+
+  it('keeps the mitre where the two walls are of different materials', async () => {
+    const drawing = await draw([prism(1, L_A, 7), prism(2, L_B, 8)]);
+
+    const diagonal = Math.hypot(0.2, 0.2);
+    expect(drawing.cutPolygons.every((p) => p.outline === undefined)).toBe(true);
+    expect(length(outlineSegments(drawing).filter((s) => insideL(mid(s))))).toBeCloseTo(2 * diagonal, 6);
+    expect(length(cutLineSegments(drawing).filter((s) => insideL(mid(s))))).toBeCloseTo(2 * diagonal, 6);
+  });
+
+  it('leaves elements without a material, and `likeCuts: false`, drawn one by one', async () => {
+    for (const drawing of [
+      await draw([prism(1, L_A, undefined), prism(2, L_B, undefined)]),
+      await draw([prism(1, L_A, 7), prism(2, L_B, 7)], false),
+    ]) {
+      expect(drawing.cutPolygons.every((p) => p.outline === undefined)).toBe(true);
+      expect(cutLineSegments(drawing).filter((s) => insideL(mid(s))).length).toBeGreaterThan(0);
+    }
+  });
+
+  it('joins by a host key: elements without a material join when the host says they are alike', async () => {
+    const drawing = await draw([prism(1, L_A, undefined), prism(2, L_B, undefined)], (p) => `wall|${p.modelIndex}`);
+    expect(cutLineSegments(drawing).filter((s) => insideL(mid(s)))).toEqual([]);
+  });
+
+  it('keeps the line between a wall and the slab it stands on, of one material', async () => {
+    const section: SectionConfig = { ...PLAN, plane: { axis: 'z', position: 2, flipped: false } };
+    const drawing = await draw([
+      box(1, [0, 0, 0], [4, 0.2, 4], 7, 'IfcSlab'),
+      box(2, [0, 0.2, 0], [0.2, 3, 4], 7, 'IfcWall'),
+    ], undefined, section);
+
+    // The wall's foot, x in [0, 0.2] at y = 0.2 (the section draws x, y), stays drawn.
+    const foot = cutLineSegments(drawing).filter(([a, b]) => Math.abs(a.y - 0.2) < E && Math.abs(b.y - 0.2) < E && mid([a, b]).x < 0.2);
+    expect(length(foot)).toBeGreaterThan(0.2 - E);
+    expect(drawing.cutPolygons.every((p) => p.outline === undefined)).toBe(true);
+  });
+
+  it('joins a layered wall layer by layer: the layers meet without a mitre, the line between them stays', async () => {
+    // Two layered walls at an L, an outer layer (material 11) 0.1 thick and an inner one (12) 0.2 thick, mitred.
+    const drawing = await draw([
+      prism(1, [[0, 0], [4, 0], [4, 0.1], [0.1, 0.1]], 11),
+      prism(1, [[0.1, 0.1], [4, 0.1], [4, 0.3], [0.3, 0.3]], 12),
+      prism(2, [[0, 0], [0.1, 0.1], [0.1, 4], [0, 4]], 11),
+      prism(2, [[0.1, 0.1], [0.3, 0.3], [0.3, 4], [0.1, 4]], 12),
+    ]);
+
+    expect(drawing.cutPolygons).toHaveLength(4);
+    const onDiagonal = (s: [Point2D, Point2D]) => Math.abs(s[0].x - s[0].y) < E && Math.abs(s[1].x - s[1].y) < E && Math.abs(s[0].x - s[1].x) > E;
+    expect(cutLineSegments(drawing).filter(onDiagonal)).toEqual([]);
+    expect(outlineSegments(drawing).filter(onDiagonal)).toEqual([]);
+    // Wall 1's line between its layers (z = 0.1, x from 0.1 to 4) is drawn by both layers' outlines, and as its cut lines.
+    const between = (segs: [Point2D, Point2D][]) => length(segs.filter(([a, b]) => Math.abs(a.y - 0.1) < E && Math.abs(b.y - 0.1) < E));
+    expect(between(outlineSegments(drawing))).toBeCloseTo(2 * 3.9, 6);
+    expect(between(cutLineSegments(drawing))).toBeCloseTo(2 * 3.9, 6);
+  });
+});
+
+describe('exporters stroke a joined cut by its outline', () => {
+  it('SVG strokes a joined polygon\'s outline runs, not its ring, and keeps its fill per element', async () => {
+    const joined = new SVGExporter().export(await draw([prism(1, L_A, 7), prism(2, L_B, 7)]), { showHatching: true });
+    const apart = new SVGExporter().export(await draw([prism(1, L_A, 7), prism(2, L_B, 7)], false), { showHatching: true });
+
+    const outlinePaths = (svg: string) => [...svg.matchAll(/<path d="([^"]*)" fill="none"[^>]*data-ifc-outline/g)].map((m) => m[1]);
+    expect(outlinePaths(apart)).toEqual([]);
+    expect(outlinePaths(joined)).toHaveLength(2);
+    // Each wall's fill is still its own element's path, unstroked.
+    expect([...joined.matchAll(/stroke="none"\s+data-entity-id="(\d+)"/g)].map((m) => m[1]).sort()).toEqual(['1', '2']);
+  });
+
+  it('DXF writes no fill boundary across the joint', async () => {
+    const drawing = await draw([prism(1, L_A, 7), prism(2, L_B, 7)]);
+    /** The IFC-FILL polyline edges as long as the mitre (no other edge of the L is). */
+    const mitres = (d: Drawing2D) => new DXFExporter().export(d, { showHatching: true }).split('0\nPOLYLINE\n8\nIFC-FILL\n').slice(1).flatMap((entity) => {
+      const body = entity.split('0\nSEQEND')[0];
+      const pts = [...body.matchAll(/VERTEX\n8\nIFC-FILL\n10\n(\S+)\n20\n(\S+)\n/g)].map((m) => ({ x: Number(m[1]), y: Number(m[2]) }));
+      const closed = /\n70\n1\n/.test(body.split('0\nVERTEX')[0]);
+      const edges = pts.slice(1).map((p, i) => [pts[i], p]);
+      if (closed) edges.push([pts[pts.length - 1], pts[0]]);
+      return edges.filter(([a, b]) => Math.abs(Math.hypot(b.x - a.x, b.y - a.y) - Math.hypot(0.2, 0.2)) < 1e-4);
+    });
+    expect(mitres(drawing)).toEqual([]);
+    // Bounded by its whole ring instead, each wall writes its mitre edge.
+    expect(mitres({ ...drawing, cutPolygons: drawing.cutPolygons.map(({ outline: _outline, ...p }) => p) })).toHaveLength(2);
+  });
+});

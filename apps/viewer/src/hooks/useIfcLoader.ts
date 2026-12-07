@@ -1318,7 +1318,7 @@ export function useIfcLoader() {
         // forwards its collected shards with that model's index + its
         // express-id offset, so the shards this produces have somewhere to
         // go.
-        enableInstancing: true,
+        enableInstancing: true, deferMainThreadInit: true,
       }); configureGlobalInstancing(geometryProcessor, { recordArm: target.kind === 'primary' }); // the plan's flag incl. its PostHog ramp, for this load's pool only
       // Armed BEFORE init() so an engine-init failure still frees whatever the
       // partially-initialised bridge allocated (dispose() is a no-op when it

@@ -243,7 +243,7 @@ export class GeometryProcessor {
   private enableInstancing: boolean;
   private tessellationQuality: TessellationQuality | null;
   private skipSmallCuts: boolean;
-  private skipVoids: boolean; outOfCore?: boolean; onOutOfCoreDecision?: (ran: boolean) => void; // out-of-core ingest as the host decided it (unset = explicit global/URL) and whether each pool load ran it (`ProcessParallelOptions`)
+  private skipVoids: boolean; private deferMainThreadInit: boolean; outOfCore?: boolean; onOutOfCoreDecision?: (ran: boolean) => void; // out-of-core ingest as the host decided it (unset = explicit global/URL) and whether each pool load ran it (`ProcessParallelOptions`)
   compactCellSize?: number; // worker-pool compact GPU records at this cell size, after `loadCompactGeometry()` (`ProcessParallelOptions.compactCellSize`); unset = off
   globalInstancing?: boolean; onGlobalInstancingDecision?: (applies: boolean) => void; // the plan's flag as the host decided it (unset = explicit global/URL) and whether it ran per pool load (`ProcessParallelOptions`)
 
@@ -256,6 +256,7 @@ export class GeometryProcessor {
     this.tessellationQuality = options.tessellationQuality ?? null;
     this.skipSmallCuts = options.skipSmallCuts === true;
     this.skipVoids = options.skipVoids === true;
+    this.deferMainThreadInit = options.deferMainThreadInit === true;
     if (this.isNative && this.skipVoids) {
       throw new Error("skipVoids requires preferNative: false; the third-party native bridge has no gross-geometry contract.");
     }
@@ -758,7 +759,8 @@ export class GeometryProcessor {
     /** See `ProcessParallelOptions.stallPhaseHandle` (#4902). */
     stallPhaseHandle?: StallPhaseHandle, trace?: ProcessParallelOptions['trace'], // #6956
   ): AsyncGenerator<StreamingGeometryEvent> {
-    // Workers compile/share the WASM module via compileSharedWasmModule — no main-thread IfcAPI needed.
+    // Initialize main-thread bridge unless caller explicitly opted into deferring it.
+    if (!this.deferMainThreadInit && !this.bridge?.isInitialized()) await this.init();
     yield* processParallel(buffer, this.coordinateHandler, sharedRtcOffset, existingSab, {
       onEntityIndex,
       sourceFingerprint,
@@ -831,10 +833,10 @@ export class GeometryProcessor {
     const batchConfig = options.batchSize ?? 25;
     const useParallel = buffer.length >= sizeThreshold && canRunWorkerPool();
 
-    // Initialize main-thread bridge only when not delegating straight to workers.
+    // Initialize main-thread bridge unless delegating straight to workers with deferMainThreadInit.
     if (this.isNative) {
       if (!this.platformBridge) await this.init();
-    } else if (!useParallel && !this.bridge?.isInitialized()) {
+    } else if (!(useParallel && this.deferMainThreadInit) && !this.bridge?.isInitialized()) {
       await this.init();
     }
 

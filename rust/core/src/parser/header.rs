@@ -10,15 +10,12 @@ use std::borrow::Cow;
 #[path = "header_scan.rs"]
 mod scan;
 
-pub use scan::{close_paren, find_keyword_then, header_bounds, HeaderBounds, KeywordHit, Then};
+pub use scan::{close_paren, find_keyword_then, KeywordHit, Then};
 
-/// The window the bounded header readers read: [`declared_schemas_bounded`]
-/// and the export writer's `parse_source_header`, matching the TypeScript
-/// header reader. Real headers are under 2 KB. The end of the header is found
-/// by [`header_bounds`] for every reader and for the entity scanner. Its walk
-/// stops at the first statement after the header, so a header of any length
-/// is skipped; only a malformed first line or a record before the header
-/// sends it to this window.
+/// The scan window for the source header, shared by the header readers and
+/// the scanner's `DATA;` search (F4-2): one cap, so a header both read agree
+/// on is a header both find the end of. Real headers are under 2 KB; the cap
+/// keeps a file with no HEADER at all from costing a pass over its body.
 pub const MAX_HEADER_BYTES: usize = 256 * 1024;
 
 /// Split STEP record arguments at top-level commas, respecting parenthesis
@@ -78,37 +75,26 @@ pub fn decode_opt_string_list(arg: &str) -> Option<Vec<String>> {
 /// This is the uncapped schema-detection entry point. It shares this module's
 /// lexical and record parser, but does not widen the export writer's
 /// public 256 KiB allocation contract. If a malformed header omits its own
-/// `ENDSEC;`, the `DATA` marker or the first record still ends it before the
-/// model body ([`header_bounds`]). With no
+/// `ENDSEC;`, `DATA;` still stops the window before the model body. With no
 /// recognisable section boundary at all, the allocation remains capped.
 pub fn declared_schemas(content: &[u8]) -> Vec<String> {
     schema_values_before_section(content, content.len().min(MAX_HEADER_BYTES))
 }
 
 fn schema_values_before_section(content: &[u8], fallback: usize) -> Vec<String> {
-    let boundary = header_end(content).unwrap_or(fallback);
+    let boundary = [
+        find_keyword_then(content, b"ENDSEC", Then::Semicolon),
+        find_keyword_then(content, b"DATA", Then::ParenOrSemicolon),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|hit| hit.start)
+    .min()
+    .unwrap_or(fallback);
     let text = String::from_utf8_lossy(&content[..boundary]);
     extract_record_args(&text, "FILE_SCHEMA")
         .map(|record| decode_string_list(&record))
         .unwrap_or_default()
-}
-
-/// Where the header's text ends: [`header_bounds`]'s `header_end`, else the
-/// first `ENDSEC;` or `DATA` marker keyword. The walk gives up on a statement
-/// longer than it reads (an over-long `FILE_DESCRIPTION`) and on a record
-/// before a header whose `HEADER;` is not in the first 256 KiB; the keyword
-/// search still finds the section end then. `None` when neither finds one.
-pub fn header_end(content: &[u8]) -> Option<usize> {
-    header_bounds(content).header_end.or_else(|| {
-        [
-            find_keyword_then(content, b"ENDSEC", Then::Semicolon),
-            find_keyword_then(content, b"DATA", Then::ParenOrSemicolon),
-        ]
-        .into_iter()
-        .flatten()
-        .map(|hit| hit.start)
-        .min()
-    })
 }
 
 /// Read schema identifiers from a bounded header window.

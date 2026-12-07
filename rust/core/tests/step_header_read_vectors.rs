@@ -148,14 +148,6 @@ fn a_marker_after_a_missing_semicolon_is_found() {
     }
 }
 
-/// A complete HEADER followed by records with no marker: the scan starts at
-/// the first record, not in the header (#12846 follow-up).
-#[test]
-fn records_after_a_complete_header_without_a_marker_skip_the_header() {
-    let file = format!("ISO-10303-21;\nHEADER;\n{DECOY}ENDSEC;\n{BODY}");
-    assert_eq!(ids(&file), vec![1]);
-}
-
 /// A record before `ISO-10303-21;` does not end the header the schema is
 /// read from (#12846 follow-up).
 #[test]
@@ -164,18 +156,53 @@ fn a_record_before_the_header_does_not_hide_its_schema() {
     assert_eq!(declared_schemas(file.as_bytes()), vec!["IFC4".to_owned()]);
 }
 
-/// `DATA` or `ENDSEC` missing its `;` right before the first record: that
-/// record is model data, not part of the marker (#12846 follow-up).
+/// A header with no `DATA` marker statement (a `;` missing after `DATA`, or
+/// no `DATA` at all) has nothing that says where the model data starts: the
+/// scan starts at the top, as for a partial file, and reads the header's
+/// strings too (#12846 follow-up).
 #[test]
-fn a_marker_missing_its_semicolon_keeps_the_next_record() {
+fn a_header_without_a_marker_is_scanned_from_the_top() {
     let body = "#1=IFCWALL('a',$);\n#2=IFCSLAB('b',$);\nENDSEC;\nEND-ISO-10303-21;\n";
     let decoy = "FILE_DESCRIPTION(('#99=IFCWALL($);'),'2;1');\n";
-    for tail in ["ENDSEC;\nDATA\n", "ENDSEC\n", "ENDSEC;\nDATA /* c */ ", "ENDSEC\nDATA\n", "ENDSEC;\nFOO\n"] {
+    for tail in ["ENDSEC;\n", "ENDSEC;\nDATA\n", "ENDSEC\n", "ENDSEC;\nDATA /* c */ ", "ENDSEC\nDATA\n", "ENDSEC;\nFOO\n"] {
         let file = format!("ISO-10303-21;\nHEADER;\n{decoy}FILE_SCHEMA(('IFC4'));\n{tail}{body}");
-        assert_eq!(ids(&file), vec![1, 2], "tail {tail:?}");
-        let trailer = format!("ISO-10303-21;\nHEADER;\n{decoy}{tail}#1=IFCWALL('a',$);\nENDSEC;\nEND-ISO-10303-21;\n");
-        assert_eq!(ids(&trailer), vec![1], "tail {tail:?}, one record");
+        assert_eq!(ids(&file), vec![99, 1, 2], "tail {tail:?}");
     }
+}
+
+/// Inputs a statement walk from the top read differently from the window
+/// search: a record before or inside the header, or two files joined. The
+/// window search's answer stands (#12846 follow-up).
+#[test]
+fn a_marker_in_the_window_is_the_answer_for_malformed_headers() {
+    let header = "FILE_DESCRIPTION(('#99=IFCWALL($);'),'2;1');\n";
+    let schema = "FILE_SCHEMA(('IFC4'));\n";
+    let tail = "ENDSEC;\nDATA;\n#1=IFCWALL('a',$);";
+    for file in [
+        format!("ISO-10303-21;\n#5=IFCSLAB('x',$);\nHEADER;\n{header}{schema}{tail}"),
+        format!("ISO-10303-21;\nHEADER;\n{header}#5=IFCSLAB('x',$);\n{schema}{tail}"),
+        format!("#5=IFCSLAB('x',$);\nISO-10303-21;\n{header}{schema}{tail}"),
+    ] {
+        assert_eq!(ids(&file), vec![1], "{file}");
+        assert_eq!(declared_schemas(file.as_bytes()), vec!["IFC4".to_owned()], "{file}");
+        assert_eq!(declared_schemas_bounded(file.as_bytes()), vec!["IFC4".to_owned()], "{file}");
+    }
+    // A record named DATA after `HEADER;` is still taken for the marker.
+    let named = format!("ISO-10303-21;\nHEADER;\n{header}#8=DATA;\n{schema}ENDSEC;\n#1=IFCWALL('a',$);");
+    assert_eq!(ids(&named), vec![1]);
+    let joined = "ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;END-ISO-10303-21;ISO-10303-21;HEADER;FILE_DESCRIPTION(('#99=IFCWALL($);'),'2;1');ENDSEC;DATA;#1=IFCWALL('a',$);";
+    assert_eq!(ids(joined), vec![1]);
+    assert_eq!(declared_schemas(joined.as_bytes()), vec!["IFC4".to_owned()]);
+}
+
+/// The walk past the window stops at 4 MiB: a header that never reaches its
+/// marker before then is scanned from the top, so a file of header-like
+/// statements costs at most that walk per scanner (#12846 follow-up).
+#[test]
+fn the_walk_past_the_window_is_capped() {
+    let filler = "a;".repeat(2 * 1024 * 1024 + 1);
+    let file = format!("ISO-10303-21;\nHEADER;\n{filler}{DECOY}ENDSEC;\nDATA;\n{BODY}");
+    assert_eq!(ids(&file), vec![99, 1]);
 }
 
 /// A header statement longer than the walk reads still leaves the schema

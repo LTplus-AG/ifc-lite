@@ -15,7 +15,8 @@
 //! to quote state mis-splits.
 
 use ifc_lite_core::parser::header::{decode_opt_string, decode_opt_string_list,
-    decode_string_list, extract_record_args, header_end, split_top_level, MAX_HEADER_BYTES};
+    decode_string_list, extract_record_args, find_keyword_then, split_top_level, Then,
+    MAX_HEADER_BYTES};
 pub(crate) use ifc_lite_core::parser::header::{declared_schema, declared_schemas};
 
 /// The `HEADER` records a source file carried, decoded to Unicode.
@@ -53,22 +54,24 @@ pub struct SourceHeader {
 /// Returns `None` when no recognisable header record is present (a non-STEP
 /// input), which is the caller's signal to fall back to its own defaults rather
 /// than to write empty fields. Cheap: only the first [`MAX_HEADER_BYTES`] are
-/// examined, as in the TypeScript twin, and cut where [`header_end`] ends
-/// the header so `DATA` is never scanned; the twin cuts at the first `ENDSEC;`
-/// keyword, which differs only on a malformed header: no `ENDSEC;` statement,
-/// a record inside it, or a malformed first line.
+/// examined, truncated at the first `ENDSEC` so `DATA` is never scanned.
 pub fn parse_source_header(content: &[u8]) -> Option<SourceHeader> {
     let cap = content.len().min(MAX_HEADER_BYTES);
     let raw = String::from_utf8_lossy(&content[..cap]);
-    // The walk skips quoted text: a header field's plain-text VALUE can carry
-    // the literal `ENDSEC`, and a raw byte search cannot tell that from the
-    // terminator. The offset comes from the string itself, so it is already a
+    // The search skips quoted text, for the reason `schema_detect::detect_schema`
+    // gives at its own `ENDSEC;` search: a header field's plain-text VALUE can
+    // carry the literal `ENDSEC`, and a raw byte search cannot tell that from
+    // the terminator — it would cut the header short and drop every record
+    // after it. The offset comes from the string itself, so it is already a
     // char boundary.
-    let text = &raw[..header_end(raw.as_bytes()).unwrap_or(raw.len())];
+    let text = match find_keyword_then(raw.as_bytes(), b"ENDSEC", Then::Semicolon) {
+        Some(hit) => raw[..hit.start].to_string(),
+        None => raw.to_string(),
+    };
 
-    let desc_record = extract_record_args(text, "FILE_DESCRIPTION");
-    let name_record = extract_record_args(text, "FILE_NAME");
-    let schema_record = extract_record_args(text, "FILE_SCHEMA");
+    let desc_record = extract_record_args(&text, "FILE_DESCRIPTION");
+    let name_record = extract_record_args(&text, "FILE_NAME");
+    let schema_record = extract_record_args(&text, "FILE_SCHEMA");
 
     if desc_record.is_none() && name_record.is_none() && schema_record.is_none() {
         return None;

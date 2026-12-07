@@ -110,10 +110,8 @@ The crate also exports `attribute_slot`, `columnar_index`, `compatibility`,
 `ifc_lite_core::declared_schema_bounded(ifc_bytes)` reads the first actual
 `FILE_SCHEMA` identifier in the first 256 KiB of the STEP header. It skips
 comments and quoted decoys and stops at the header section boundary, returning
-`None` when no declaration is found in that window
-(`parser::header::MAX_HEADER_BYTES`). The header's end is found by
-`parser::header::header_bounds`, the statement walk the entity scanner also uses;
-`parser::header::header_end` adds a keyword search for where that walk gives up. Keywords are found by
+`None` when no declaration is found in that window (`parser::header::MAX_HEADER_BYTES`,
+the same window the scanner searches for `DATA;`). Keywords are found by
 `parser::header::find_keyword_then`, a literal's text is
 `step_encoding::decode_step_literal`, and `parser::split_top_level_args` splits
 top-level arguments, all ignoring comments and quoted decoys.

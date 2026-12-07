@@ -164,11 +164,11 @@ function hashGuidWords(w0, w1, w2, w3) {
  */
 export class GuidTable {
   constructor(initialSlots = 1024, maxSlots = 1 << 22) {
-    if (!Number.isInteger(initialSlots) || initialSlots < 1 || (initialSlots & (initialSlots - 1)) !== 0) {
-      throw new Error(`initialSlots must be a positive power of 2, got ${initialSlots}`);
+    if (!Number.isInteger(initialSlots) || initialSlots < 1 || initialSlots > (1 << 30) || (initialSlots & (initialSlots - 1)) !== 0) {
+      throw new Error(`initialSlots must be a positive power of 2 <= 2^30, got ${initialSlots}`);
     }
-    if (!Number.isInteger(maxSlots) || maxSlots < initialSlots || (maxSlots & (maxSlots - 1)) !== 0) {
-      throw new Error(`maxSlots must be a power of 2 >= initialSlots, got ${maxSlots}`);
+    if (!Number.isInteger(maxSlots) || maxSlots < initialSlots || maxSlots > (1 << 30) || (maxSlots & (maxSlots - 1)) !== 0) {
+      throw new Error(`maxSlots must be a power of 2 in [initialSlots, 2^30], got ${maxSlots}`);
     }
     this.capacity = initialSlots;
     this.maxSlots = maxSlots;

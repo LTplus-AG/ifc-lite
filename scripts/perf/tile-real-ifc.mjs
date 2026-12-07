@@ -266,8 +266,8 @@ function createSafeWriter(stream) {
 export async function tileRealIfc({ input, output, tiles, spacing = null, gridCols = 2, maxGuidSlots = 1 << 22 }) {
   if (!Number.isInteger(tiles) || tiles < 1) throw new Error(`tiles must be a positive integer, got ${tiles}`);
   if (!Number.isInteger(gridCols) || gridCols < 1) throw new Error(`gridCols must be a positive integer, got ${gridCols}`);
-  if (!Number.isInteger(maxGuidSlots) || maxGuidSlots < 1 || (maxGuidSlots & (maxGuidSlots - 1)) !== 0) {
-    throw new Error(`maxGuidSlots must be a positive power of 2, got ${maxGuidSlots}`);
+  if (!Number.isInteger(maxGuidSlots) || maxGuidSlots < 1 || maxGuidSlots > (1 << 30) || (maxGuidSlots & (maxGuidSlots - 1)) !== 0) {
+    throw new Error(`maxGuidSlots must be a positive power of 2 <= 2^30, got ${maxGuidSlots}`);
   }
   if (spacing !== null && (!Number.isFinite(spacing) || spacing <= 0)) {
     throw new Error(`spacing must be a positive finite number, got ${spacing}`);
@@ -351,6 +351,7 @@ export async function tileRealIfc({ input, output, tiles, spacing = null, gridCo
     renameSync(tmpOutput, output);
   } catch (err) {
     out.destroy();
+    if (!out.closed) await new Promise((resolveClose) => out.once('close', resolveClose));
     try { rmSync(tmpOutput, { force: true }); } catch {
       // swallow-ok: temp file may already be absent if open failed
     }

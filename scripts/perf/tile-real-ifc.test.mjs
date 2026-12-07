@@ -341,6 +341,7 @@ describe('tile-real-ifc CLI', () => {
       writeFileSync(join(existingDir, 'keep.txt'), 'preserve-me', 'utf8');
       const renameFail = spawnSync(process.execPath, [CLI_PATH, '--input', yardIn, '--output', existingDir, '--tiles', '2'], { encoding: 'utf8' });
       assert.equal(renameFail.status, 1, 'renaming tiled output over an existing directory must fail');
+      assert.match(renameFail.stderr, /EISDIR|EPERM|EACCES|ENOTEMPTY|rename/i);
       assert.equal(readFileSync(join(existingDir, 'keep.txt'), 'utf8'), 'preserve-me', 'target directory must remain intact');
       assert.equal(readdirSync(dir).some((name) => name.includes('.tmp.')), false, 'temp sibling must be removed on rename error');
     } finally {

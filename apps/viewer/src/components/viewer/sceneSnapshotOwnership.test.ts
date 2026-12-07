@@ -6,8 +6,10 @@ import { beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Renderer } from '@ifc-lite/renderer';
 import type { MeshData } from '@ifc-lite/geometry';
-import { adoptedSceneOutlivesEmptyGeometry, sceneSnapshotKey, setPendingSceneSnapshot, takeSceneSnapshotGeometry, takeSnapshotModelArrival, withdrawPendingSceneSnapshot } from './sceneSnapshotOwnership.js';
+import { adoptedSceneOutlivesEmptyGeometry, clearDirectSnapshotOwner, directSnapshotOutlivesEmptyGeometry, hasActiveDirectSnapshotOwner, lastFinalFitBounds, noteFinalFitBounds, registerDirectSnapshotOwner, sceneSnapshotKey, setPendingSceneSnapshot, takeSceneSnapshotGeometry, takeSnapshotModelArrival, withdrawPendingSceneSnapshot } from './sceneSnapshotOwnership.js';
 import { currentSceneGeometry, noteSceneGeometry } from '@/lib/released-mesh-provenance';
+import { useViewerStore } from '@/store';
+import { setGlobalRendererRef } from '@/lib/renderer-ref';
 
 const bounds = { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } };
 const point = { x: 1, y: 2, z: 3 };
@@ -169,6 +171,99 @@ describe('takeSceneSnapshotGeometry', () => {
 
     it('does nothing without an adoption', () => {
       assert.equal(adoptedSceneOutlivesEmptyGeometry(scene(false)), false);
+    });
+  });
+
+  describe('direct GPU snapshot ownership', () => {
+    it('tracks owner lifecycle, syncs bounds when active, and clears on explicit release', () => {
+      const fit = {
+        fitBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 10, y: 5, z: 4 } },
+        sceneBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 10, y: 5, z: 4 } },
+        orbitAnchorBounds: null,
+      };
+      const directScene = { hasDirectSnapshot: () => true };
+      const refs = {
+        geometryBoundsRef: { current: { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } } },
+        cameraFittedRef: { current: false },
+        finalBoundsRefittedRef: { current: false },
+      };
+      assert.equal(hasActiveDirectSnapshotOwner(), false);
+      assert.equal(directSnapshotOutlivesEmptyGeometry(directScene, refs), false);
+
+      registerDirectSnapshotOwner({ modelId: 'model-opfs-1', adoption: {}, fit, typeToken: {} });
+      assert.equal(hasActiveDirectSnapshotOwner(), true);
+      assert.equal(lastFinalFitBounds(), fit.fitBounds);
+      assert.equal(directSnapshotOutlivesEmptyGeometry(directScene, refs), true);
+      assert.deepEqual(refs.geometryBoundsRef.current, fit.fitBounds);
+      assert.equal(refs.cameraFittedRef.current, true);
+
+      // Clearing an unrelated modelId (including falsy empty string '') leaves the active owner intact
+      clearDirectSnapshotOwner({ modelId: 'other-model', keepGpu: true });
+      clearDirectSnapshotOwner({ modelId: '', keepGpu: true });
+      assert.equal(hasActiveDirectSnapshotOwner(), true);
+      assert.equal(lastFinalFitBounds(), fit.fitBounds);
+
+      // Clearing the owning modelId releases ownership and clears its finalFitBounds cleanly
+      clearDirectSnapshotOwner({ modelId: 'model-opfs-1', keepGpu: true });
+      assert.equal(hasActiveDirectSnapshotOwner(), false);
+      assert.equal(lastFinalFitBounds(), null);
+      assert.equal(directSnapshotOutlivesEmptyGeometry(directScene, refs), false);
+
+      // If a newer load recorded its own finalFitBounds before this owner cleared, keep the newer bounds
+      const newerBounds = { min: { x: 2, y: 2, z: 2 }, max: { x: 8, y: 8, z: 8 } };
+      registerDirectSnapshotOwner({ modelId: 'model-opfs-2', adoption: {}, fit, typeToken: {} });
+      noteFinalFitBounds(newerBounds);
+      clearDirectSnapshotOwner({ modelId: 'model-opfs-2', keepGpu: true });
+      assert.equal(lastFinalFitBounds(), newerBounds);
+
+      // clearAllModels() before the model enters the store still releases direct snapshot ownership
+      registerDirectSnapshotOwner({ modelId: 'model-pre-insert', adoption: {}, fit, typeToken: {} });
+      assert.equal(hasActiveDirectSnapshotOwner(), true);
+      useViewerStore.getState().clearAllModels();
+      assert.equal(hasActiveDirectSnapshotOwner(), false);
+
+      // Registering when the model is already visible: false immediately applies GPU hidden state,
+      // and replacing a hidden owner with a visible model resets hidden state back to false.
+      const hiddenCalls: boolean[] = [];
+      let sceneHidden = false;
+      let renders = 0;
+      setGlobalRendererRef({
+        current: {
+          getScene: () => ({
+            setDirectSnapshotHidden: (h: boolean) => {
+              hiddenCalls.push(h);
+              if (sceneHidden === h) return false;
+              sceneHidden = h;
+              return true;
+            },
+            hasDirectSnapshot: () => false,
+          }),
+          requestRender: () => { renders++; },
+        } as never,
+      });
+      const prevModels = useViewerStore.getState().models;
+      useViewerStore.setState({
+        models: new Map([
+          ['model-hidden', { id: 'model-hidden', visible: false } as never],
+          ['model-visible', { id: 'model-visible', visible: true } as never],
+        ]),
+      });
+      try {
+        registerDirectSnapshotOwner({ modelId: 'model-hidden', adoption: {}, fit, typeToken: {} });
+        assert.deepEqual(hiddenCalls, [true]);
+        assert.equal(renders, 1);
+        // Replacing the hidden owner with an already-visible model clears scene hidden state
+        registerDirectSnapshotOwner({ modelId: 'model-visible', adoption: {}, fit, typeToken: {} });
+        assert.deepEqual(hiddenCalls, [true, false]);
+        assert.equal(renders, 2);
+        // Viewport unmount (clearGlobalRefs -> null renderer) releases the module-scoped owner
+        setGlobalRendererRef(null);
+        assert.equal(hasActiveDirectSnapshotOwner(), false);
+      } finally {
+        clearDirectSnapshotOwner({ keepGpu: true });
+        useViewerStore.setState({ models: prevModels });
+        setGlobalRendererRef(null);
+      }
     });
   });
 });

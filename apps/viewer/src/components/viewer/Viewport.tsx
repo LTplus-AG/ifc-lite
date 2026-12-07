@@ -52,7 +52,7 @@ import { configureGpuInstancing, configureKeyedInstancing } from '../../utils/gp
 import { forgetAppliedRenderPaths } from '../../utils/hugeGeometryConfig.js';
 import { unionEntityBounds, getThemeClearColor, hasPendingMeasurementState, type BoundingBox3D } from '../../utils/viewportUtils.js';
 import { registerAgentViewportHost } from '@/lib/agent-bridge/viewport-host';
-import { setGlobalCanvasRef, setGlobalRendererRef, clearGlobalRefs } from '../../hooks/useBCF.js';
+import { markGlobalRendererConfigured, setGlobalCanvasRef, setGlobalRendererRef, clearGlobalRefs } from '../../hooks/useBCF.js';
 import { installViewportDebugHooks, clearViewportDebugHooks } from '@/lib/viewport-debug-hooks';
 import { expandToGeometryBearingIds } from '../../utils/aggregation.js';
 import { hasNoRenderableTarget } from '@/lib/presentation/resolvePresentationIds';
@@ -611,7 +611,7 @@ export function Viewport({
 
     // Register refs for BCF hook access (snapshot capture, camera control)
     setGlobalCanvasRef(canvasRef);
-    setGlobalRendererRef(rendererRef);
+    setGlobalRendererRef(rendererRef, { awaitingConfiguration: true });
     const unregisterAgentViewport = registerAgentViewportHost({ canvas, renderer, getPickOptions });
 
     renderer.init().then(() => {
@@ -653,7 +653,13 @@ export function Viewport({
         // may produce 12B buffers; batches built in the meantime stay f32.
         void renderer.enableQuantizedBatches().then((on) => {
           console.log(`[Viewport] quantized vertices ${on ? 'on (12B lattice)' : 'UNAVAILABLE (pipeline probe failed)'}`);
+        }, (err: unknown) => {
+          console.warn('[Viewport] quantized pipeline probe failed:', err);
+        }).finally(() => {
+          if (rendererRef.current === renderer) markGlobalRendererConfigured(renderer);
         });
+      } else {
+        markGlobalRendererConfigured(renderer);
       }
       // Read-only debug/e2e hooks, cleared on viewport teardown below.
       installViewportDebugHooks(renderer, () => ({ hiddenIds: hiddenEntitiesRef.current, isolatedIds: isolatedEntitiesRef.current }), () => annotationLineVertexCountRef.current);

@@ -17,6 +17,9 @@ import type { Renderer, SceneContents } from '@ifc-lite/renderer';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Bounds } from './streamingBounds.js';
 import { noteSceneGeometry } from '@/lib/released-mesh-provenance';
+import { getGlobalRenderer, subscribeGlobalRenderer } from '@/lib/renderer-ref';
+import { clearSnapshotTypeIndex } from './snapshot-type-index.js';
+import { useViewerStore } from '@/store';
 
 /** The framing a snapshot was finalized under. */
 export interface SnapshotCameraFit {
@@ -25,9 +28,22 @@ export interface SnapshotCameraFit {
   orbitAnchorBounds: Bounds | null;
 }
 
+interface DirectSnapshotOwner {
+  modelId: string;
+  adoption: object;
+  fit: SnapshotCameraFit;
+  typeToken: object;
+  registeredInStore: boolean;
+  initialGen: number;
+  renderer: Renderer | null;
+  unsubscribe: () => void;
+  unsubRenderer: () => void;
+}
+
 let pending: { adoption: object; fit: SnapshotCameraFit | null; requeueShards: () => void; trace: LoadTrace; committedShards: () => void } | null = null;
 let finalFitBounds: Bounds | null = null;
 let modelArrivalPending = false;
+let directSnapshotOwner: DirectSnapshotOwner | null = null;
 
 /**
  * What a snapshot's bytes depend on: the renderer's policy. Its batches hold
@@ -102,6 +118,111 @@ export function adoptedSceneOutlivesEmptyGeometry(scene: SnapshotScene): boolean
   if (!pending) return true;
   settlePendingSnapshot(scene, []);
   return false;
+}
+
+/** True when a committed GPU-only OPFS snapshot owns the empty flat mesh list; syncs its camera fit bounds. */
+export function directSnapshotOutlivesEmptyGeometry(
+  scene: Pick<SceneContents, 'hasDirectSnapshot'>,
+  refs?: { geometryBoundsRef: MutableRefObject<Bounds>; cameraFittedRef: MutableRefObject<boolean>; finalBoundsRefittedRef: MutableRefObject<boolean> },
+): boolean {
+  if (!directSnapshotOwner || !scene.hasDirectSnapshot?.()) return false;
+  if (refs) {
+    refs.geometryBoundsRef.current = directSnapshotOwner.fit.fitBounds;
+    refs.cameraFittedRef.current = true;
+    refs.finalBoundsRefittedRef.current = true;
+  }
+  return true;
+}
+
+/** True while a committed GPU-only OPFS snapshot is still owned by an active model in the store. */
+export function hasActiveDirectSnapshotOwner(): boolean {
+  return directSnapshotOwner !== null;
+}
+
+/**
+ * Bind a committed GPU-only OPFS snapshot to its owning `modelId`: toggles GPU
+ * visibility on `model.visible` changes and clears `typeToken` + GPU buffers
+ * automatically on `removeModel(modelId)` or `clearAllModels()`.
+ */
+export function registerDirectSnapshotOwner(params: {
+  modelId: string;
+  adoption: object;
+  fit: SnapshotCameraFit;
+  typeToken: object;
+}): void {
+  clearDirectSnapshotOwner({ keepGpu: true });
+  const initialState = useViewerStore.getState();
+  const existingModel = initialState.models.get(params.modelId);
+  const registeredInStore = existingModel !== undefined;
+  modelArrivalPending = !registeredInStore;
+  finalFitBounds = params.fit.fitBounds;
+  const syncHidden = (r: ReturnType<typeof getGlobalRenderer>, hidden: boolean) => {
+    if (r?.getScene().setDirectSnapshotHidden?.(hidden)) r.requestRender();
+  };
+  const ownerRenderer = getGlobalRenderer();
+  syncHidden(ownerRenderer, existingModel ? !existingModel.visible : false);
+  const owner: DirectSnapshotOwner = {
+    modelId: params.modelId,
+    adoption: params.adoption,
+    fit: params.fit,
+    typeToken: params.typeToken,
+    registeredInStore,
+    initialGen: initialState.analysisRunGeneration,
+    renderer: ownerRenderer,
+    unsubscribe: () => {},
+    unsubRenderer: () => {},
+  };
+  owner.unsubRenderer = subscribeGlobalRenderer(() => {
+    if (directSnapshotOwner !== owner) { owner.unsubRenderer(); return; }
+    const current = getGlobalRenderer();
+    if (!owner.renderer && current) {
+      owner.renderer = current;
+      const model = useViewerStore.getState().models.get(owner.modelId);
+      syncHidden(current, model ? !model.visible : false);
+      return;
+    }
+    if (owner.renderer && current !== owner.renderer) {
+      clearDirectSnapshotOwner({ modelId: owner.modelId, keepGpu: true });
+    }
+  });
+  owner.unsubscribe = useViewerStore.subscribe((state, prevState) => {
+    if (directSnapshotOwner !== owner) { owner.unsubscribe(); return; }
+    const model = state.models.get(owner.modelId);
+    if (model) {
+      owner.registeredInStore = true;
+      const renderer = getGlobalRenderer();
+      if (renderer?.getScene().setDirectSnapshotHidden?.(!model.visible)) {
+        renderer.requestRender();
+      }
+    } else if (
+      owner.registeredInStore
+      || state.analysisRunGeneration !== owner.initialGen
+      || (state.models !== prevState.models && state.models.size === 0)
+    ) {
+      clearDirectSnapshotOwner({ modelId: owner.modelId });
+    }
+  });
+  directSnapshotOwner = owner;
+}
+
+/** Release direct OPFS snapshot ownership, clearing its `typeToken` and (unless `keepGpu`) GPU batches. */
+export function clearDirectSnapshotOwner(options?: { modelId?: string; keepGpu?: boolean }): void {
+  const owner = directSnapshotOwner;
+  if (!owner) return;
+  if (options?.modelId !== undefined && owner.modelId !== options.modelId) return;
+  directSnapshotOwner = null;
+  modelArrivalPending = false;
+  if (finalFitBounds === owner.fit.fitBounds) finalFitBounds = null;
+  owner.unsubscribe();
+  owner.unsubRenderer();
+  clearSnapshotTypeIndex(owner.typeToken);
+  if (!options?.keepGpu) {
+    const renderer = getGlobalRenderer();
+    if (renderer?.getScene().hasDirectSnapshot?.()) {
+      renderer.getScene().clearDirectSnapshot?.();
+      renderer.requestRender();
+    }
+  }
 }
 
 /**

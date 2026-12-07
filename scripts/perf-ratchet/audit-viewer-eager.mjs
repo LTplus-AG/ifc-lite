@@ -58,7 +58,7 @@ if (args.includes('--expect-lazy')) {
     '/components/viewer/PropertiesPanel.tsx',
     '/components/viewer/ExportDialog.tsx',
     '/lib/collab/collab-session-runtime.ts',
-    '/packages/renderer/dist/pointcloud/point-cloud-renderer.js',
+    '/packages/renderer/src/pointcloud/point-cloud-renderer.ts',
     '/hooks/useBCF.ts',
     '/hooks/ingest/dxfIngest.ts',
     '/hooks/useDrawingGeneration.ts',

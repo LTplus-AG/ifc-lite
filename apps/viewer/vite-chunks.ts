@@ -137,15 +137,15 @@ function allowlistGroup(name: string, modules: readonly string[]) {
 export const drawingSharedModules = [
   // Eager: tiny runtime helpers shared between boot and lazy drawing/operation chunks.
   'components/viewer/tools/computePolygonArea', 'components/viewer/tools/formatDistance',
-  'services/coordination-loader', 'lib/renderer/line-overlay-rte',
+  'services/coordination-loader', 'lib/renderer/line-overlay-rte', 'lib/drawing/drawing-runtime',
 ] as const;
 export const drawingSharedChunkGroup = allowlistGroup('drawing-shared', drawingSharedModules);
 
 /** Lazy: small drawing, DXF, georef and appearance modules the Drawing panel and operations share. */
 export const drawingLeavesModules = [
   'hooks/useDxfUnderlay', 'hooks/dxfUnderlayWorldLines', 'hooks/dxfUnderlayMath', 'hooks/dxfExportGeoref', 'hooks/pdfSectionLayout',
-  'hooks/ingest/dxfIngest', 'lib/drawing/element-tags', 'lib/drawing/drawing-runtime',
-  'lib/drawing2d-markup/dimension-graphics', 'lib/geo/use-projection-kind', 'lib/geo/useAnchorGeoreference',
+  'hooks/ingest/dxfIngest', 'lib/drawing/element-tags',
+  'lib/drawing2d-markup/dimension-graphics', 'lib/geo/useAnchorGeoreference',
   'lib/drawing/center-dxf', 'lib/drawing/dxf-text-layout', 'hooks/dxfDrawingBounds',
   'lib/appearance/references/drawing', 'lib/appearance/face-masks', 'lib/appearance/settings',
 ] as const;

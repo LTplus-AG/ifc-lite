@@ -1,5 +1,37 @@
 # @ifc-lite/renderer
 
+## 9.0.0
+
+### Major Changes
+
+- [#12759](https://github.com/LTplus-AG/ifc-lite/pull/12759) [`c3da06e`](https://github.com/LTplus-AG/ifc-lite/commit/c3da06e7ec70bb257ce966855afdf7419fe93ded) Thanks [@louistrue](https://github.com/louistrue)! - Compact-geometry loads now write the warm-reopen cache. They write the scene snapshot under the rules every snapshot follows, such as an untextured scene with a zero model translation. One of those rules, that the stream put meshes into buckets, is one a compact load can fail: an all-paged load puts none there. One rule is new: the compact pages must have settled by the finalize. A reopen draws the meshes the cold load kept on compact pages from compact pages again, without decoding them to f32; meshes the cold load moved into buckets come back in the snapshot's bucket batches, as before.
+  
+  - `@ifc-lite/cache` format v29: a geometry chunk that holds a compact mesh carries the new `GeometryChunkFlags.CompactRows` and stores each compact mesh as its GPU records (12-byte quantized vertices and u16 indices), read back as a compact mesh. Every other chunk is laid out as in v28. The viewer's cache key carries the format version, so it never opens an older entry and caches a fresh v29 one; this release does not make `BinaryCacheReader` refuse older formats.
+  - `@ifc-lite/renderer`: a finished-scene snapshot can now be captured from a scene that draws compact pages. Beyond the existing capture conditions, which include bucket pieces from the stream, nothing may still be queued for or leaving the pages at the finalize. It holds the bucket batches only. A hydrating reopen queues its compact meshes for pages again, keeping the verdicts the cold load reached.
+  - `@ifc-lite/renderer` (breaking): `SceneSnapshot` has a new required `paged` field and `SceneSnapshotBatch` a new required `pieceIndexCounts` field, and the snapshot format moves to revision 4. Hydration now matches the reopen's meshes to the snapshot by structure, not just by count: compact meshes by their sorted `[expressId, vertexCount, indexCount]`, and bucket pieces by entity at each position plus each piece's index count. It refuses on any mismatch. Contents are not compared, so a caller must hydrate a snapshot only with the meshes it was captured from. The viewer does: it attaches a snapshot only to the cache write it was captured with (compare-and-set on that write's `createdAt` and `fullSourceHash`), and a reopen decodes its meshes from that same record. Older snapshots are refused, and a reopen of one falls back to the mesh cache.
+    Migration: code that builds a `SceneSnapshot` itself adds `paged` (sorted `[expressId, vertexCount, indexCount]` triples of the compact meshes left on pages; `new Uint32Array(0)` when there are none) and, per batch, `pieceIndexCounts` (each piece's index count, parallel to `expressIds`). Snapshots captured by `Scene` already carry both.
+  - `@ifc-lite/viewer`: a compact load is cacheable and keyed apart (`-cg`), so a load with compact geometry off never reads its entry.
+  - `@ifc-lite/viewer`: after a scene-snapshot reopen, Home frames the box the original load framed (type-hidden elements left out) instead of the full scene box, so it matches a fresh load.
+  - `@ifc-lite/geometry/compact`: `compactDecodedArrays(mesh)` reports the f32 arrays a compact shell has decoded and keeps, without decoding it, so a memory budget can count them.
+
+- [#12679](https://github.com/LTplus-AG/ifc-lite/pull/12679) [`769504d`](https://github.com/LTplus-AG/ifc-lite/commit/769504d3a3157f4ebb1bb45b24efe1a4de5a9e5f) Thanks [@louistrue](https://github.com/louistrue)! - The renderer skips meshes with invalid placed origins and warns once per append. A placed origin is the mesh origin after model translation. The warning covers NaN, infinite, and out-of-float32-range origin coordinates. Other meshes in the same append or streamed chunk still draw. Frame selection rejects out-of-range bounding-box centre frames, and model bounds exclude meshes with invalid placed origins.
+  
+  This changes frame admission for callers of `Scene.appendToBatches`: an invalid placed origin is refused even when local vertices offset it enough to yield a finite alternate frame.
+
+### Minor Changes
+
+- [#12880](https://github.com/LTplus-AG/ifc-lite/pull/12880) [`ddb092c`](https://github.com/LTplus-AG/ifc-lite/commit/ddb092c3522ea7186f8e64d0b35df4dd8c9ef668) Thanks [@louistrue](https://github.com/louistrue)! - `SceneContents` exposes `getMeshDataPieceList(expressId)`: the pieces stored under an entity, with a colour-merged batch listed whole rather than extracted. Render mode reads piece types through it, so hiding an element no longer copies geometry out of a merged batch just to read its type.
+
+### Patch Changes
+
+- [#12904](https://github.com/LTplus-AG/ifc-lite/pull/12904) [`08508c9`](https://github.com/LTplus-AG/ifc-lite/commit/08508c981a3bcb5085a52b93ef8824f510cc3d05) Thanks [@louistrue](https://github.com/louistrue)! - A compact scene now settles when its owed page trim loses its queued meshes, either to a removal or to a bucket upload that threw. `hasQueuedMeshes()` reports the owed trim so the viewer's drain loop pays it, the way an upload would have: it waits for the pipeline probe while pages exist, and an owed judgment of f32 writes still runs on pages already trimmed. Before, the obligation stayed set and finished-scene snapshots were refused until the scene was reset or new compact work arrived.
+
+- [#12774](https://github.com/LTplus-AG/ifc-lite/pull/12774) [`99c2023`](https://github.com/LTplus-AG/ifc-lite/commit/99c2023b4d0ce38d07cfe36c570b4b26cf6dca6d) Thanks [@louistrue](https://github.com/louistrue)! - Sun shadows no longer change when the camera orbits or zooms. The shadow map keeps one stable fit: anchored on the model, limited to a few fixed zoom levels, snapped to whole texels, and used both while moving and at rest. Its camera window is now clipped against the model conservatively, so visible receivers no longer fall outside the map and render lit. Shadowed frames draw full detail instead of simplified LOD geometry, which had shaded ragged acne and spikes against the full-detail shadow map. Receiver bias now follows the texel size, faces turned away from the sun no longer sample through thin slabs, and the edge filter no longer crawls with the screen.
+  
+  Simplified (LOD1) geometry no longer shades roofs and slabs dark from above. Clustering moves a face's corners onto vertices of other faces, so its vertex normals could point the wrong way; LOD1 draws now orient faces toward the eye. The manual time-of-day sun (models without a site) now crosses the south at noon, matching the georeferenced study, instead of the north.
+- Updated dependencies [[`c3da06e`](https://github.com/LTplus-AG/ifc-lite/commit/c3da06e7ec70bb257ce966855afdf7419fe93ded), [`aaf26a4`](https://github.com/LTplus-AG/ifc-lite/commit/aaf26a4ce266a007b436ea52d4272e2b32ca34db), [`c286451`](https://github.com/LTplus-AG/ifc-lite/commit/c286451bff3d40af45a54409a4207beed4c2bc3a)]:
+  - @ifc-lite/geometry@10.1.0
+
 ## 8.1.0
 
 ### Minor Changes

@@ -24,6 +24,7 @@ describe('PR mapping', () => {
     const s = toPrState(rawPr(7));
     expect(s).toMatchObject({
       number: 7,
+      baseRef: 'main',
       headRef: 'feat/7',
       headRepoIsFork: false,
       draft: false,
@@ -33,6 +34,7 @@ describe('PR mapping', () => {
       reviewPostedAtHead: true,
       changesFiles: ['packages/x/src/a.ts'],
     });
+    expect(toPrState(rawPr(7, { baseRefName: 'release/v2' })).baseRef).toBe('release/v2');
     expect(s.checks).toEqual({ CLA: 'success', 'PR review signal': 'success', 'Review posted': 'success', 'PR viewer selection': 'success' });
   });
 
@@ -144,6 +146,7 @@ describe('workflow approval and comment heads', () => {
 describe('buildWorldQuery', () => {
   it('fetches batch PRs and the control issue on the first page only', () => {
     const first = buildWorldQuery({ labels: ['queue', 'mergify-trial'], extraPrs: [12, 15], controlIssue: 9, firstPage: true, pageSize: 25 });
+    expect(first).toContain('baseRefName');
     expect(first).toContain('labels: ["queue", "mergify-trial"]');
     expect(first).toContain('pr12: pullRequest(number: 12)');
     expect(first).toContain('control: issue(number: 9)');

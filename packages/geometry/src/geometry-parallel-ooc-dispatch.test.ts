@@ -647,4 +647,63 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
     };
     await expect(drainMissingPiece()).rejects.toThrow(/SharedArrayBuffer or assembled file shard blocks/);
   });
+
+  it('does not restart prepass-streaming when whole-file prepass itself emits sparse-facts.unsupported', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    type Msg = { type: string; [k: string]: unknown };
+    const created: Array<{ received: Msg[]; onmessage: ((e: { data: unknown }) => void) | null; terminate: ReturnType<typeof vi.fn> }> = [];
+    const shared = new SharedArrayBuffer(10 * 1024 * 1024);
+    const decisions: boolean[] = [];
+
+    vi.stubGlobal('Worker', vi.fn().mockImplementation(function () {
+      const worker = {
+        onmessage: null as ((e: { data: unknown }) => void) | null,
+        onerror: null as ((e: unknown) => void) | null,
+        terminate: vi.fn(),
+        received: [] as Msg[],
+        postMessage(message: Msg) {
+          worker.received.push(message);
+          const reply = (data: unknown) => worker.onmessage?.({ data });
+          const emit = (event: Record<string, unknown>) => reply({ type: 'prepass-stream', event });
+          if (message.type === 'scan-shard') {
+            // Empty stitch forces fallback directly to serial whole-file prepass-streaming (sparsePrepassActive === false).
+            queueMicrotask(() => reply({
+              type: 'shard-result', shardIndex: message.shardIndex,
+              ids: new Uint32Array(0), starts: new Uint32Array(0), lengths: new Uint32Array(0), classes: new Uint8Array(0), handoff: -1,
+            }));
+          } else if (message.type === 'prepass-streaming') {
+            queueMicrotask(() => {
+              emit({ type: 'meta', unitScale: 1, rtcOffset: new Float64Array([0, 0, 0]), needsShift: false });
+              emit({ type: 'entity-index', ids: Uint32Array.of(1), starts: Uint32Array.of(0), lengths: Uint32Array.of(4) });
+              if (message.emitSparseFacts) {
+                emit({ type: 'sparse-facts', unsupported: 'annotation fill areas', preamble: new Uint8Array(0), inverseTargets: new Uint32Array(0), inverseReferrers: new Uint32Array(0) });
+              }
+              emit({ type: 'styles', styleIds: new Uint32Array(0), styleColors: new Uint8Array(0), voidKeys: new Uint32Array(0), voidCounts: new Uint32Array(0), voidValues: new Uint32Array(0) });
+              emit({ type: 'complete', totalJobs: 0 });
+            });
+          } else if (message.type === 'stream-end') {
+            queueMicrotask(() => reply({ type: 'complete' }));
+          }
+        },
+      };
+      created.push(worker);
+      return worker;
+    }));
+
+    for await (const _ev of processParallel(new Uint8Array(shared), new CoordinateHandler(), undefined, shared, {
+      outOfCore: true,
+      workerCountOverride: 2,
+      globalInstancing: false,
+      onOutOfCoreDecision: (ran) => { decisions.push(ran); },
+    })) {
+      // drain
+    }
+
+    const sent = created.flatMap((w) => w.received.map((m) => m.type));
+    expect(decisions).toEqual([false]);
+    expect(sent).not.toContain('set-sparse-source');
+    expect(sent).toContain('set-entity-index');
+    expect(sent.filter((type) => type === 'prepass-streaming')).toHaveLength(1);
+  });
 });

@@ -319,6 +319,7 @@
     "representation::WalkCtx": "struct { element: Option<&'a DecodedEntity>; path: &'a [MappedLevel]; shape_rep: Option<&'a DecodedEntity> }",
     "representation::WalkRefusal": "enum { Budget { details: WalkBudgetRefusal; max_levels: u32 }; Cyclic; Decode(ifc_lite_core::Error); MissingItems; MissingMappedRepresentation; MissingSource; TooDeep { max_depth: u32 }; UnresolvedMappedRepresentation; UnresolvedSource }",
     "representation::WalkVisitor": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
+    "representation::is_non_body_meshed_representation": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "representation::mapped_item_representation_id": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "representation::meshed_representations": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",
     "representation::meshed_representations_with_context": "unresolved (not a local struct/enum — fn/const/trait/type or unknown)",

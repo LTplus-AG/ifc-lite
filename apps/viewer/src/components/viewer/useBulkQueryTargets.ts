@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { evaluateFilterGroupsFederated, type EvaluatorModel, type FilterGroup } from '@ifc-lite/rules';
 import { BulkQueryEngine, MutablePropertyView } from '@ifc-lite/mutations';
 import { useViewerStore, type ViewerState } from '@/store';
@@ -42,38 +42,39 @@ export async function resolveBulkQueryIds(
 /** The count beside Run always belongs to the current editor/model snapshot. */
 export function useBulkQueryTargets(open: boolean, suspended: boolean, modelId: string, groups: readonly FilterGroup[]) {
   const mutationVersion = useViewerStore((state) => state.mutationVersion);
-  const [ids, setIds] = useState<number[]>([]);
-  const [computing, setComputing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const enabled = open && !!modelId;
+  const request = useMemo(() => ({ enabled, suspended, modelId, groups, mutationVersion }),
+    [enabled, suspended, modelId, groups, mutationVersion]);
+  const [query, setQuery] = useState<{
+    request: typeof request;
+    snapshot: { ids: number[]; computing: boolean; error: string | null };
+  }>(() => ({ request, snapshot: { ids: [], computing: enabled && !suspended, error: null } }));
+
+  // Keep the displayed snapshot while a bulk run writes, then refresh once.
+  if (query.request !== request) {
+    setQuery({
+      request,
+      snapshot: enabled && suspended ? query.snapshot : { ids: [], computing: enabled, error: null },
+    });
+  }
 
   useEffect(() => {
+    if (!request.enabled || request.suspended) return;
     const controller = new AbortController();
-    if (!open || !modelId) {
-      setIds([]);
-      setComputing(false);
-      setError(null);
-      return () => controller.abort();
-    }
-    // A Bulk run increments mutationVersion after every written chunk. Keep
-    // its displayed snapshot until the run ends, then refresh it once.
-    if (suspended) return () => controller.abort();
-    setIds([]);
-    setComputing(true);
-    setError(null);
-    void resolveBulkQueryIds(useViewerStore.getState(), modelId, groups, controller.signal)
-      .then((next) => {
-        if (!controller.signal.aborted) setIds(next);
-      })
-      .catch((cause: unknown) => {
+    const settle = (ids: number[], error: string | null) => {
+      if (controller.signal.aborted) return;
+      setQuery(current => current.request === request
+        ? { request, snapshot: { ids, error, computing: false } }
+        : current);
+    };
+    void resolveBulkQueryIds(useViewerStore.getState(), request.modelId, request.groups, controller.signal)
+      .then(ids => settle(ids, null), (cause: unknown) => {
         if (controller.signal.aborted) return;
         console.error('[bulk-edit] rule query failed', cause);
-        setError(cause instanceof Error ? cause.message : String(cause));
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setComputing(false);
+        settle([], cause instanceof Error ? cause.message : String(cause));
       });
     return () => controller.abort();
-  }, [open, suspended, modelId, groups, mutationVersion]);
+  }, [request]);
 
-  return { ids, computing, error };
+  return query.snapshot;
 }

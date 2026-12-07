@@ -11,14 +11,28 @@
 
 import { getInheritanceChainAcrossSchemas } from '@ifc-lite/parser';
 import { findPropertyInSets } from '@ifc-lite/query';
+import {
+  createSourceUnitTracker,
+  type ScalableQuantitySet,
+  type SourceUnitTracker,
+  type UnresolvedQuantityRecorder,
+} from './stats-units.js';
+
+export {
+  createProjectUnitsResolver,
+  createSourceUnitTracker,
+  createUnresolvedUnitCounter,
+  resolveQuantitySourceUnit,
+  withSiQuantities,
+  type SourceUnitTracker,
+  type UnresolvedQuantityRecorder,
+} from './stats-units.js';
+
 const isBlank = (value: string | undefined | null): boolean => value == null || value.trim() === '';
 const firstNonBlank = (...values: Array<string | undefined | null>): string | undefined =>
   values.find((value): value is string => !isBlank(value));
 
-export interface QuantitySet {
-  name: string;
-  quantities: Array<{ name: string; value: unknown }>;
-}
+export type QuantitySet = ScalableQuantitySet;
 
 export interface PropertySet {
   name: string;
@@ -34,26 +48,24 @@ export interface PropertyBim<R = unknown> {
   properties: (ref: R) => PropertySet[];
 }
 
-/**
- * Sum a named quantity across every quantity set on every element ref,
- * adding up all matches ("Gross" and "Net" names given as alternatives —
- * Gross/Net are two names for a slot the model only ever fills one of, not
- * two quantities to add). A quantity set holding two quantities with the
- * same name is not valid IFC — IfcElementQuantity's UniqueQuantityNames
- * WHERE rule forbids it — so this function does not try to guess intent
- * for non-compliant data; it just sums whatever is present. Returns 0 for
- * an empty list — the caller decides what an empty aggregate means (e.g. a
- * GFA fallback).
- */
-export function sumQuantity<R>(bim: QuantityBim<R>, refs: R[], quantityNames: string[]): number {
+export function sumQuantity<R>(
+  bim: QuantityBim<R>,
+  refs: R[],
+  quantityNames: string[],
+  onUnresolved?: UnresolvedQuantityRecorder<R>,
+  unitTracker?: SourceUnitTracker,
+): number {
   let total = 0;
   for (const ref of refs) {
     const qsets = bim.quantities(ref);
-    for (const qset of qsets) {
-      for (const q of qset.quantities) {
-        if (quantityNames.includes(q.name)) {
-          total += Number(q.value) || 0;
-        }
+    for (let qi = 0; qi < qsets.length; qi++) {
+      const quantities = qsets[qi]!.quantities;
+      for (let mi = 0; mi < quantities.length; mi++) {
+        const q = quantities[mi]!;
+        if (!quantityNames.includes(q.name)) continue;
+        if (q.explicitUnitUnresolved) { onUnresolved?.(ref, qi, mi); continue; }
+        total += Number(q.value) || 0;
+        unitTracker?.record(q);
       }
     }
   }
@@ -92,33 +104,58 @@ export interface WallAggregate {
  * of `totalWallArea` (every exterior wall's area is counted in both), not a
  * separate quantity — callers must not sum them.
  */
+export interface WallAggregateTrackers {
+  totalWallArea?: SourceUnitTracker;
+  exteriorWallArea?: SourceUnitTracker;
+  totalWallVolume?: SourceUnitTracker;
+}
+
 export function aggregateWalls<R>(
   bim: QuantityBim<R> & PropertyBim<R>,
   walls: Array<{ ref: R }>,
+  onUnresolved?: UnresolvedQuantityRecorder<R>,
+  trackers?: WallAggregateTrackers,
 ): WallAggregate {
   let totalWallArea = 0;
   let exteriorWallArea = 0;
   let totalWallVolume = 0;
   for (const w of walls) {
     let wallArea = 0;
+    let wallAreaSource: { sourceUnit?: string; convertedFromNonSi?: true } | undefined;
     let wallVolume = 0;
+    let wallVolumeSource: { sourceUnit?: string; convertedFromNonSi?: true } | undefined;
     const qsets = bim.quantities(w.ref);
-    for (const qset of qsets) {
-      for (const q of qset.quantities) {
+    for (let qsetIndex = 0; qsetIndex < qsets.length; qsetIndex++) {
+      const qset = qsets[qsetIndex]!;
+      for (let quantityIndex = 0; quantityIndex < qset.quantities.length; quantityIndex++) {
+        const q = qset.quantities[quantityIndex]!;
         if (q.name === 'GrossSideArea' || q.name === 'NetSideArea') {
-          wallArea = Number(q.value) || 0;
+          if (q.explicitUnitUnresolved) {
+            onUnresolved?.(w.ref, qsetIndex, quantityIndex);
+          } else {
+            wallArea = Number(q.value) || 0;
+            wallAreaSource = q;
+          }
         }
         if (q.name === 'GrossVolume' || q.name === 'NetVolume') {
-          wallVolume = Number(q.value) || 0;
+          if (q.explicitUnitUnresolved) {
+            onUnresolved?.(w.ref, qsetIndex, quantityIndex);
+          } else {
+            wallVolume = Number(q.value) || 0;
+            wallVolumeSource = q;
+          }
         }
       }
     }
     totalWallArea += wallArea;
     totalWallVolume += wallVolume;
+    if (wallAreaSource) trackers?.totalWallArea?.record(wallAreaSource);
+    if (wallVolumeSource) trackers?.totalWallVolume?.record(wallVolumeSource);
 
     const isExternal = getPropertyValue(bim, w.ref, 'Pset_WallCommon', 'IsExternal');
     if (isTruthyIfcBoolean(isExternal)) {
       exteriorWallArea += wallArea;
+      if (wallAreaSource) trackers?.exteriorWallArea?.record(wallAreaSource);
     }
   }
   return { totalWallArea, exteriorWallArea, totalWallVolume };
@@ -146,8 +183,10 @@ export function computeGrossFloorArea<R>(
   bim: QuantityBim<R>,
   storeys: Array<{ ref: R }>,
   fallbackTotalFloorArea: number,
+  onUnresolved?: UnresolvedQuantityRecorder<R>,
+  unitTracker?: SourceUnitTracker,
 ): number {
-  const grossFloorArea = sumQuantity(bim, storeys.map(s => s.ref), ['GrossFloorArea']);
+  const grossFloorArea = sumQuantity(bim, storeys.map(s => s.ref), ['GrossFloorArea'], onUnresolved, unitTracker);
   return grossFloorArea === 0 ? fallbackTotalFloorArea : grossFloorArea;
 }
 
@@ -173,6 +212,7 @@ export interface MaterialSummaryEntry {
   name: string;
   count: number;
   volume: number;
+  sourceUnits?: string[];
 }
 
 export interface MaterialsBim<R = unknown> extends QuantityBim<R> {
@@ -187,9 +227,11 @@ export function computeMaterialSummary<R>(
   bim: MaterialsBim<R>,
   elements: Array<{ ref: R }>,
   round: (n: number) => number,
+  onUnresolved?: UnresolvedQuantityRecorder<R>,
 ): MaterialSummaryEntry[] {
   const materialVolumes = new Map<string, number>();
   const materialCounts = new Map<string, number>();
+  const materialUnitTrackers = new Map<string, SourceUnitTracker>();
   for (const e of elements) {
     const mat = bim.materials(e.ref);
     const first = mat?.materials?.[0];
@@ -209,10 +251,22 @@ export function computeMaterialSummary<R>(
     // vendor-specific set alongside the standard Qto_ set) restates the same
     // physical volume rather than adding to it.
     const qsets = bim.quantities(e.ref);
-    qsetLoop: for (const qset of qsets) {
-      for (const q of qset.quantities) {
+    qsetLoop: for (let qsetIndex = 0; qsetIndex < qsets.length; qsetIndex++) {
+      const qset = qsets[qsetIndex]!;
+      for (let quantityIndex = 0; quantityIndex < qset.quantities.length; quantityIndex++) {
+        const q = qset.quantities[quantityIndex]!;
         if (q.name === 'GrossVolume' || q.name === 'NetVolume') {
+          if (q.explicitUnitUnresolved) {
+            onUnresolved?.(e.ref, qsetIndex, quantityIndex);
+            continue;
+          }
           materialVolumes.set(matName, (materialVolumes.get(matName) ?? 0) + (Number(q.value) || 0));
+          let tracker = materialUnitTrackers.get(matName);
+          if (!tracker) {
+            tracker = createSourceUnitTracker();
+            materialUnitTrackers.set(matName, tracker);
+          }
+          tracker.record(q);
           break qsetLoop;
         }
       }
@@ -221,11 +275,15 @@ export function computeMaterialSummary<R>(
 
   return [...materialCounts.entries()]
     .sort((a, b) => b[1] - a[1])
-    .map(([name, count]) => ({
-      name,
-      count,
-      volume: round(materialVolumes.get(name) ?? 0),
-    }));
+    .map(([name, count]) => {
+      const sourceUnits = materialUnitTrackers.get(name)?.units();
+      return {
+        name,
+        count,
+        volume: round(materialVolumes.get(name) ?? 0),
+        ...(sourceUnits ? { sourceUnits } : {}),
+      };
+    });
 }
 
 /**

@@ -2,8 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import * as ooc from './out-of-core.js';
+import * as perfFlags from './perf-flags.js';
 import type { OutOfCoreByteSource, OutOfCoreIndex, SparseFetchStats, SparseSourceApi } from './out-of-core.js';
 const { batchRoots, buildVoidLookup, ensureSparseClosure, installChunk, findIndexRow, planReads, sabByteSource, SPARSE_FULL_CLOSURE } = ooc;
 
@@ -261,5 +262,31 @@ describe('installSparseIds packing, class readInto binding, fallback, and EOF cl
       size: 5,
       read: (off, len) => new Uint8Array(sab).subarray(off, Math.min(5, off + len)),
     }, truncatedIndex, Uint32Array.of(1), newStats(), scratch)).toThrow(RangeError);
+  });
+});
+
+describe('size-aware out-of-core perf flags', () => {
+  const g = globalThis as Record<string, unknown>;
+  afterEach(() => {
+    delete g.__IFC_LITE_OOC;
+    delete g.__IFC_LITE_OOC_BUDGET_MB;
+  });
+
+  it('defaults files >= 512 MiB to a 96 MiB arena budget while keeping smaller files at 192 MiB', () => {
+    expect(perfFlags.readOutOfCoreBudgetBytes(512 * 1024 * 1024)).toBe(96 * 1024 * 1024);
+    expect(perfFlags.readOutOfCoreBudgetBytes(511 * 1024 * 1024)).toBe(192 * 1024 * 1024);
+  });
+
+  it('readOutOfCoreFlagForSize auto-arms at >= 200 MiB while honoring explicit 0/false/1 overrides', () => {
+    expect(perfFlags.readOutOfCoreFlagForSize).toBeDefined();
+    expect(perfFlags.AUTO_OUT_OF_CORE_MIN_BYTES).toBe(200 * 1024 * 1024);
+    expect(perfFlags.readOutOfCoreFlagForSize(199 * 1024 * 1024)).toBe(false);
+    expect(perfFlags.readOutOfCoreFlagForSize(200 * 1024 * 1024)).toBe(true);
+    g.__IFC_LITE_OOC = 0;
+    expect(perfFlags.readOutOfCoreFlagForSize(1024 * 1024 * 1024)).toBe(false);
+    g.__IFC_LITE_OOC = 'false';
+    expect(perfFlags.readOutOfCoreFlagForSize(1024 * 1024 * 1024)).toBe(false);
+    g.__IFC_LITE_OOC = 1;
+    expect(perfFlags.readOutOfCoreFlagForSize(1024)).toBe(true);
   });
 });

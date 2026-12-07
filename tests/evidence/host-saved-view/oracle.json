@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Keep the saved-view resolver loadable but ignore the model a reference names: a GlobalId two discipline models share then resolves in the wrong model or not at all, so the resolution table must go red.",
-  "key": "apps/viewer/src/lib/host-view/host-view-resolve.ts",
-  "mutation": "tests/evidence/host-saved-view/behaviour.oracle.patch",
-  "test": "apps/viewer/src/lib/host-view/host-view-resolve.test.ts"
-}

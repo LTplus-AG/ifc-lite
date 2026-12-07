@@ -6,7 +6,11 @@
  * ifc-lite stats <file.ifc>
  *
  * Auto-calculated model KPIs and health check.
- * Provides a one-command overview of building metrics.
+ * Provides a one-command overview of building metrics. Areas are in m2 and
+ * volumes in m3 (also in `--json`) whatever units the file is written in, with
+ * the source unit(s) stated whenever non-SI quantities are converted. A
+ * quantity read by a total whose own `Unit` cannot be read is left out of the
+ * totals and counted under Validation (`validation.unresolvedQuantityUnits`).
  */
 
 import { createHeadlessContext } from '../loader.js';
@@ -23,9 +27,12 @@ export async function statsCommand(args: string[]): Promise<void> {
   const stats = computeModelStats(bim, store);
   const {
     building: buildingName, schema, storeyCount, storeys: storeyNames, elements: elementCounts, totalElements,
-    quantities: { totalWallArea, exteriorWallArea, totalFloorArea, grossFloorArea, totalWindowArea, windowWallRatio, totalVolume },
-    materials: materialSummary, validation: { duplicateGlobalIds, unnamedElements },
+    quantities: {
+      totalWallArea, exteriorWallArea, totalFloorArea, grossFloorArea, totalWindowArea, windowWallRatio, totalVolume, sourceUnits,
+    },
+    materials: materialSummary, validation: { duplicateGlobalIds, unnamedElements, unresolvedQuantityUnits },
   } = stats;
+  const convertedNote = (units?: string[]): string => (units && units.length > 0 ? ` (converted from ${units.join(', ')})` : '');
 
   if (jsonOutput) {
     printJson(stats);
@@ -50,15 +57,15 @@ export async function statsCommand(args: string[]): Promise<void> {
   // Quantities
   if (totalWallArea > 0 || totalFloorArea > 0 || totalVolume > 0) {
     process.stdout.write('  Quantities:\n');
-    if (totalWallArea > 0) process.stdout.write(`    Total wall area: ${round(totalWallArea)} m2\n`);
-    if (exteriorWallArea > 0) process.stdout.write(`    Exterior wall area: ${round(exteriorWallArea)} m2\n`);
-    if (totalFloorArea > 0) process.stdout.write(`    Total floor area: ${round(totalFloorArea)} m2\n`);
+    if (totalWallArea > 0) process.stdout.write(`    Total wall area: ${round(totalWallArea)} m2${convertedNote(sourceUnits?.totalWallArea)}\n`);
+    if (exteriorWallArea > 0) process.stdout.write(`    Exterior wall area: ${round(exteriorWallArea)} m2${convertedNote(sourceUnits?.exteriorWallArea)}\n`);
+    if (totalFloorArea > 0) process.stdout.write(`    Total floor area: ${round(totalFloorArea)} m2${convertedNote(sourceUnits?.totalFloorArea)}\n`);
     if (grossFloorArea > 0 && grossFloorArea !== totalFloorArea) {
-      process.stdout.write(`    Gross floor area (GFA): ${round(grossFloorArea)} m2\n`);
+      process.stdout.write(`    Gross floor area (GFA): ${round(grossFloorArea)} m2${convertedNote(sourceUnits?.grossFloorArea)}\n`);
     }
-    if (totalWindowArea > 0) process.stdout.write(`    Total window area: ${round(totalWindowArea)} m2\n`);
+    if (totalWindowArea > 0) process.stdout.write(`    Total window area: ${round(totalWindowArea)} m2${convertedNote(sourceUnits?.totalWindowArea)}\n`);
     if (windowWallRatio > 0) process.stdout.write(`    Window-Wall Ratio: ${round(windowWallRatio)}%\n`);
-    if (totalVolume > 0) process.stdout.write(`    Total volume: ${round(totalVolume)} m3\n`);
+    if (totalVolume > 0) process.stdout.write(`    Total volume: ${round(totalVolume)} m3${convertedNote(sourceUnits?.totalVolume)}\n`);
     process.stdout.write('\n');
   }
 
@@ -66,7 +73,8 @@ export async function statsCommand(args: string[]): Promise<void> {
   if (materialSummary.length > 0) {
     process.stdout.write('  Materials:\n');
     for (const m of materialSummary) {
-      const volStr = m.volume > 0 ? ` (${m.volume} m3)` : '';
+      const matUnits = m.sourceUnits && m.sourceUnits.length > 0 ? `, converted from ${m.sourceUnits.join(', ')}` : '';
+      const volStr = m.volume > 0 ? ` (${m.volume} m3${matUnits})` : '';
       process.stdout.write(`    ${m.name}: ${m.count} elements${volStr}\n`);
     }
     process.stdout.write('\n');
@@ -83,6 +91,9 @@ export async function statsCommand(args: string[]): Promise<void> {
     process.stdout.write(`    ! ${unnamedElements} unnamed elements\n`);
   } else {
     process.stdout.write(`    ok All elements named\n`);
+  }
+  if (unresolvedQuantityUnits > 0) {
+    process.stdout.write(`    ! ${unresolvedQuantityUnits} quantities with a Unit that cannot be read are left out of the totals\n`);
   }
   process.stdout.write('\n');
 }

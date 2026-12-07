@@ -15,6 +15,8 @@ import { fileURLToPath } from 'node:url';
 import { IfcParser } from '@ifc-lite/parser';
 import { MergedExporter, type MergeExportOptions, type MergeModelInput } from './merged-exporter.js';
 import { stepRecordHead } from './step-record-frame.js';
+import { readStepSlots } from './step-argument-parser.js';
+import { parseStepNumber } from './step-slot-grammar.js';
 
 interface ModelSpec {
   id: string;
@@ -27,6 +29,8 @@ interface Case {
   unitReconciliation?: MergeExportOptions['unitReconciliation'];
   models: ModelSpec[];
   expectedCounts: Record<string, number>;
+  /** The emitted storeys' Elevation (their last attribute), in output order. */
+  expectedStoreyElevations?: number[];
   expectedWarnings: string[];
 }
 
@@ -54,6 +58,13 @@ function countType(content: string, typeUpper: string): number {
   }).length;
 }
 
+function storeyElevations(content: string): number[] {
+  return content.split('\n').flatMap(line => {
+    const record = readStepSlots(line);
+    return record?.type.toUpperCase() === 'IFCBUILDINGSTOREY' ? [parseStepNumber(record.slots.at(-1) ?? '')] : [];
+  });
+}
+
 describe('merged container-diff warning parity vectors (#12661)', () => {
   it('has cases', () => expect(cases.length).toBeGreaterThan(0));
 
@@ -68,6 +79,7 @@ describe('merged container-diff warning parity vectors (#12661)', () => {
       for (const [typeUpper, expected] of Object.entries(c.expectedCounts)) {
         expect(countType(content, typeUpper), typeUpper).toBe(expected);
       }
+      if (c.expectedStoreyElevations) expect(storeyElevations(content)).toEqual(c.expectedStoreyElevations);
       const containerWarnings = result.stats.warnings.filter(w => w.includes('(#12661)') || w.includes('(#12648)'));
       expect(containerWarnings).toEqual(c.expectedWarnings);
     });

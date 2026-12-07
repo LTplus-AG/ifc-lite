@@ -51,6 +51,16 @@ function contentKeyOf({ origin, span }: RecordOrigin): string | null {
   });
 }
 
+/** Whether two records can be compared by source content (same schema and length unit). */
+export function isContentComparable(earlier: RecordOrigin, later: ModelOrigin): boolean {
+  return earlier.origin.schema === later.schema && unitScalesEqual(earlier.origin.scale, later.scale);
+}
+
+/** `r`'s content key, read once: a self-merge, or N models repeating one record, reads the earlier once. */
+function cachedKey(r: RecordOrigin): string | null {
+  return r.key !== undefined ? r.key : (r.key = contentKeyOf(r));
+}
+
 /**
  * Whether a later record that repeats the GlobalId `earlier` was written
  * under, and meets every other condition for unifying onto it, is unified
@@ -69,24 +79,23 @@ function contentKeyOf({ origin, span }: RecordOrigin): string | null {
  * as before. Known gap: an edit made together with a schema conversion or a
  * unit change goes undetected.
  */
-/** Whether two records can be compared by source content (same schema and length unit). */
-export function isContentComparable(earlier: RecordOrigin, later: ModelOrigin): boolean {
-  return earlier.origin.schema === later.schema && unitScalesEqual(earlier.origin.scale, later.scale);
-}
-
-/** Whether two records share schema & unit and have equal own content keys (references as positions only). */
-export function contentMatches(earlier: RecordOrigin, later: RecordOrigin): boolean {
+export function unifiesByContent(typeUpper: string, earlier: RecordOrigin, later: RecordOrigin): boolean {
+  if (isSharedContainerType(typeUpper)) return true;
   if (!isContentComparable(earlier, later.origin)) return true;
-  // Both keys are kept: a self-merge, or N models repeating one record, reads the earlier once, and a
-  // later record compared with several copies (`matchCopy`) is read once too. `null` means the compound
-  // expansion budget was exceeded, so unverified records stay separate rather than unifying.
-  const earlierKey = earlier.key !== undefined ? earlier.key : (earlier.key = contentKeyOf(earlier));
-  const laterKey = later.key !== undefined ? later.key : (later.key = contentKeyOf(later));
+  // `null` means the compound expansion budget was exceeded, so unverified records stay separate rather than unifying.
+  const earlierKey = cachedKey(earlier), laterKey = cachedKey(later);
   return earlierKey !== null && laterKey !== null && earlierKey === laterKey;
 }
 
-export function unifiesByContent(typeUpper: string, earlier: RecordOrigin, later: RecordOrigin): boolean {
-  return isSharedContainerType(typeUpper) || contentMatches(earlier, later);
+/**
+ * Whether two comparable records' own content is known to differ (#12661). An
+ * unverified key (`null`) is no evidence of a difference, so it reports none.
+ * The Rust twin is `guid::content_differs`.
+ */
+export function contentDiffers(earlier: RecordOrigin, later: RecordOrigin): boolean {
+  if (!isContentComparable(earlier, later.origin)) return false;
+  const earlierKey = cachedKey(earlier), laterKey = cachedKey(later);
+  return earlierKey !== null && laterKey !== null && earlierKey !== laterKey;
 }
 
 /**
@@ -107,9 +116,6 @@ export function matchCopy<R extends RecordOrigin>(copies: Iterable<R>, typeUpper
   }
   return apart ? 'apart' : undefined;
 }
-
-/** How many entries each container-diff warning names. */
-const NAMED_GUIDS = 3;
 
 /** Compare two strings by Unicode scalar value (matching Rust `str::cmp` / `BTreeSet<String>`). */
 function compareCodePoints(a: string, b: string): number {
@@ -143,7 +149,6 @@ export class MergedGuids extends Map<string, GuidRecord> {
   /** Final id → repeated GlobalId for each kept-apart copy; single source of truth for warnings and releaseOmitted. */
   private readonly keptApartById = new Map<number, string>();
   private readonly copies = new Map<string, Array<{ finalId: number; minted: string }>>();
-  private containerDiffsCount = 0;
   private readonly containerDiffs = new Set<string>();
 
   /** A record repeating `guid` was kept apart by content and re-stamped as `minted`, written as `finalId`. */
@@ -173,13 +178,14 @@ export class MergedGuids extends Map<string, GuidRecord> {
     modelId: string,
     included?: ReadonlySet<number> | null,
   ): void {
-    for (const [id, guid] of localGuids) {
+    // Only unified records can lose their attributes; the diffs are sorted when the warning is built.
+    for (const [id, finalId] of sharedRemap) {
       if (included && !included.has(id)) continue;
-      const prior = this.get(guid);
-      if (prior === undefined || sharedRemap.get(id) !== prior.finalId) continue;
+      const guid = localGuids.get(id);
+      const prior = guid === undefined ? undefined : this.get(guid);
+      if (guid === undefined || prior === undefined || prior.finalId !== finalId) continue;
       const type = (completeIndex.get(id)?.type ?? '').toUpperCase();
-      if (!isSharedContainerType(type) || contentMatches(prior, recordOrigin(origin, id))) continue;
-      this.containerDiffsCount++;
+      if (!isSharedContainerType(type) || !contentDiffers(prior, recordOrigin(origin, id))) continue;
       this.containerDiffs.add(`${normalizeIfcTypeName(type)} ${guid} from model ${modelId}`);
     }
   }
@@ -215,10 +221,10 @@ export class MergedGuids extends Map<string, GuidRecord> {
     if (this.keptApartById.size > 0) {
       out.push(...keptApartWarnings(lines, this.keptApartById, untyped, modelOffsets, readLeadingGuid));
     }
-    if (this.containerDiffsCount > 0) {
-      const named = [...this.containerDiffs].sort(compareCodePoints).slice(0, NAMED_GUIDS).join('; ');
+    if (this.containerDiffs.size > 0) {
+      const named = [...this.containerDiffs].sort(compareCodePoints).join('; ');
       out.push(
-        `${this.containerDiffsCount} spatial container(s) unified by GlobalId with differing attributes; the earlier model's attributes were kept (#12661): ${named}`,
+        `${this.containerDiffs.size} spatial container(s) unified by GlobalId with differing attributes; the earlier model's attributes were kept (#12661): ${named}`,
       );
     }
     return out;

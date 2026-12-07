@@ -22,7 +22,7 @@ use ifc_lite_core::step_encoding::decode_step_literal;
 use ifc_lite_core::{slot, EntityScanner, IfcType};
 
 use super::super::plan::{ModelIndex, ModelPlan, PlanCtx};
-use super::{content_matches, is_shared_container_type, read_leading_guid, GuidRecord};
+use super::{content_differs, is_shared_container_type, read_leading_guid, GuidRecord};
 use crate::step_text::ref_spans;
 
 /// How many elements the warning names.
@@ -136,7 +136,6 @@ pub(in crate::merged) struct KeptApart {
     by_id: HashMap<u32, String>,
     copies: HashMap<String, Vec<(u32, String)>>,
     models: Vec<(u32, String)>,
-    container_diffs_count: usize,
     container_diffs: BTreeSet<String>,
 }
 
@@ -164,7 +163,6 @@ impl KeptApart {
     /// Record unified spatial containers whose own attributes differed from the earlier model's (#12661).
     pub(in crate::merged) fn note_container_diffs(&mut self, diffs: &[(String, String)], model_label: &str) {
         for (ty, guid) in diffs {
-            self.container_diffs_count += 1;
             self.container_diffs.insert(format!("{ty} {guid} from model {model_label}"));
         }
     }
@@ -181,11 +179,11 @@ impl KeptApart {
         if !self.by_id.is_empty() {
             out_warnings.extend(kept_apart_warnings(out, &self.by_id, untyped, &self.models));
         }
-        if self.container_diffs_count > 0 {
-            let named: Vec<&str> = self.container_diffs.iter().take(NAMED_ELEMENTS).map(String::as_str).collect();
+        if !self.container_diffs.is_empty() {
+            let named: Vec<&str> = self.container_diffs.iter().map(String::as_str).collect();
             out_warnings.push(format!(
                 "{} spatial container(s) unified by GlobalId with differing attributes; the earlier model's attributes were kept (#12661): {}",
-                self.container_diffs_count, named.join("; "),
+                named.len(), named.join("; "),
             ));
         }
         out_warnings
@@ -194,13 +192,13 @@ impl KeptApart {
 
 /// Collect included shared containers that unified onto an earlier record with the same GlobalId while differing in own attributes (#12661).
 pub(super) fn collect_container_diffs(index: &ModelIndex, plan: &mut ModelPlan, ctx: &PlanCtx) {
-    for &id in &index.order {
+    // Only unified records can lose their attributes; the diffs are sorted when the warning is built.
+    for (&id, &final_id) in &plan.shared_remap {
         if !ctx.included.contains(&id) { continue; }
         let Some(guid) = plan.local_guids.get(&id) else { continue };
-        let Some(prior) = ctx.guid_to_final.get(guid) else { continue };
-        if plan.shared_remap.get(&id) != Some(&prior.final_id) { continue; }
+        let Some(prior) = ctx.guid_to_final.get(guid).filter(|prior| prior.final_id == final_id) else { continue };
         let ty = index.type_of.get(&id).map(String::as_str).unwrap_or("");
-        if !is_shared_container_type(ty) || content_matches(&prior.source, &ctx.origin.record(index.line_bytes(id))) { continue; }
+        if !is_shared_container_type(ty) || !content_differs(&prior.source, &ctx.origin.record(index.line_bytes(id))) { continue; }
         plan.container_diffs.push((IfcType::from_str(ty).name().to_owned(), guid.clone()));
     }
 }

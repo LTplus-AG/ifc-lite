@@ -1506,16 +1506,23 @@ fn does_not_emit_container_diff_warning_for_excluded_or_dropped_empty_container(
         format!("#4=IFCBUILDINGSTOREY('{}',$,'{name}',$,$,$,$,$,.ELEMENT.,0.);", guid("emptystorey")),
         format!("#5=IFCRELAGGREGATES('{}',$,$,$,#1,(#4));", guid(&format!("rae{tag}"))),
     ];
-    let opts = MergedOptions { drop_empty_containers: true, ..ifc4() };
     let ea = file("IFC4", &empty_storey("a", "Empty A"));
     let eb = file("IFC4", &empty_storey("b", "Empty B"));
-    let (dropped_out, dropped_stats) = export_merged_models(
-        &[
-            MergedModel { content: ea.as_bytes(), id: "a".into(), included: None },
-            MergedModel { content: eb.as_bytes(), id: "b".into(), included: None },
-        ],
-        &opts,
+    let empty_models = [
+        MergedModel { content: ea.as_bytes(), id: "a".into(), included: None },
+        MergedModel { content: eb.as_bytes(), id: "b".into(), included: None },
+    ];
+    // Kept, the shared empty storey reports its Name diff; dropped, it is never written, so none is reported.
+    let (_, kept_stats) = export_merged_models(&empty_models, &ifc4());
+    assert_eq!(
+        kept_stats.warnings.iter().filter(|w| w.contains("(#12661)")).cloned().collect::<Vec<_>>(),
+        vec![format!(
+            "1 spatial container(s) unified by GlobalId with differing attributes; the earlier model's attributes were kept (#12661): IfcBuildingStorey {} from model b",
+            guid("emptystorey"),
+        )],
     );
+    let opts = MergedOptions { drop_empty_containers: true, ..ifc4() };
+    let (dropped_out, dropped_stats) = export_merged_models(&empty_models, &opts);
     assert!(lines_of(&dropped_out, "IFCBUILDINGSTOREY").is_empty(), "{dropped_out}");
     assert!(dropped_stats.warnings.iter().all(|w| !w.contains("(#12661)")), "{:?}", dropped_stats.warnings);
 }

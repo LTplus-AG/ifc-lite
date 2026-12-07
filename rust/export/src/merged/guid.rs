@@ -109,6 +109,11 @@ impl<'a> Origin<'a> {
         *self.live.borrow_mut() = Rc::downgrade(index.spans());
     }
 
+    /// Whether records from here and `other` compare by content: same source schema and length unit.
+    pub(super) fn comparable(&self, other: &Origin) -> bool {
+        self.schema == other.schema && units_compatible(self.scale, other.scale)
+    }
+
     /// The source record of `id` in this model, read lazily: nothing is keyed
     /// until a repeat reaches the content comparison.
     pub(super) fn record(&'a self, line: Option<&'a [u8]>) -> SourceRecord<'a> {
@@ -161,15 +166,17 @@ pub(super) struct GuidRecord<'a> {
 /// own conversion would otherwise duplicate it. Such repeats unify by GlobalId
 /// alone, as before. Known gap: an edit made together with a schema conversion
 /// or a unit change goes undetected.
-/// Whether two records share schema & unit and have equal own content keys (references as positions only).
-pub(super) fn content_matches(earlier: &SourceRecord, later: &SourceRecord) -> bool {
-    earlier.origin.schema != later.origin.schema
-        || !units_compatible(earlier.origin.scale, later.origin.scale)
+pub(super) fn unifies_by_content(type_upper: &str, earlier: &SourceRecord, later: &SourceRecord) -> bool {
+    is_shared_container_type(type_upper)
+        || !earlier.origin.comparable(later.origin)
         || earlier.key().zip(later.key()).is_some_and(|(a, b)| a == b)
 }
 
-pub(super) fn unifies_by_content(type_upper: &str, earlier: &SourceRecord, later: &SourceRecord) -> bool {
-    is_shared_container_type(type_upper) || content_matches(earlier, later)
+/// Whether two comparable records' own content is known to differ (#12661). An
+/// unverified key (`None`) is no evidence of a difference, so it reports none.
+/// The TypeScript twin is `contentDiffers`.
+pub(super) fn content_differs(earlier: &SourceRecord, later: &SourceRecord) -> bool {
+    earlier.origin.comparable(later.origin) && earlier.key().zip(later.key()).is_some_and(|(a, b)| a != b)
 }
 
 /// What a later record repeating a GlobalId unifies onto (#12648).
@@ -213,7 +220,7 @@ pub(super) fn reconcile_global_ids<'a>(index: &ModelIndex<'a>, compatible: bool,
         // is compared, so the count matches the TypeScript writer's.
         let copies = ctx.kept_apart.copies_of(guid, ctx.guid_to_final)
             .filter(|r| r.can_unify && units_compatible(r.scale, ctx.primary_scale))
-            .map(|r| ((r.final_id, r.source.origin.schema == ctx.origin.schema && units_compatible(r.source.origin.scale, ctx.origin.scale)), &r.source));
+            .map(|r| ((r.final_id, r.source.origin.comparable(ctx.origin)), &r.source));
         match match_copy(copies, ty, &ctx.origin.record(index.line_bytes(id))) {
             Match::Apart => { plan.kept_apart.insert(id); }
             Match::Onto((final_id, verified)) if first_local => {

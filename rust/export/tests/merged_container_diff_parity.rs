@@ -6,7 +6,8 @@
 
 use std::collections::BTreeMap;
 
-use ifc_lite_core::EntityScanner;
+use ifc_lite_core::parser::split_top_level_args_str;
+use ifc_lite_core::{parse_step_real, EntityScanner};
 use ifc_lite_export::{export_merged_models, MergedModel, MergedOptions, UnitReconciliation};
 use serde::Deserialize;
 
@@ -30,6 +31,8 @@ struct Case {
     unit_reconciliation: Option<String>,
     models: Vec<ModelSpec>,
     expected_counts: BTreeMap<String, usize>,
+    /// The emitted storeys' Elevation (their last attribute), in output order.
+    expected_storey_elevations: Option<Vec<f64>>,
     expected_warnings: Vec<String>,
 }
 
@@ -49,6 +52,19 @@ fn count_type(out: &str, ty: &str) -> usize {
     std::iter::from_fn(|| scanner.next_entity())
         .filter(|(_, keyword, _, _)| keyword.eq_ignore_ascii_case(ty))
         .count()
+}
+
+fn storey_elevations(out: &str) -> Vec<f64> {
+    let mut scanner = EntityScanner::new(out);
+    std::iter::from_fn(|| scanner.next_entity())
+        .filter(|(_, keyword, _, _)| keyword.eq_ignore_ascii_case("IFCBUILDINGSTOREY"))
+        .map(|(_, _, start, end)| {
+            let record = &out[start..end];
+            let args = &record[record.find('(').expect("open paren") + 1..record.rfind(')').expect("close paren")];
+            let last = *split_top_level_args_str(args).last().expect("storey has attributes");
+            parse_step_real(last.trim().as_bytes()).unwrap_or_else(|| panic!("storey elevation {last:?}"))
+        })
+        .collect()
 }
 
 #[test]
@@ -85,6 +101,9 @@ fn merged_container_diff_parity_vectors() {
         let (out, stats) = export_merged_models(&models, &opts);
         for (ty, &expected) in &case.expected_counts {
             assert_eq!(count_type(&out, ty), expected, "case '{}' type {ty}\n{out}", case.name);
+        }
+        if let Some(expected) = &case.expected_storey_elevations {
+            assert_eq!(&storey_elevations(&out), expected, "case '{}' storey elevations\n{out}", case.name);
         }
         let warnings: Vec<String> = stats
             .warnings

@@ -14,16 +14,19 @@
  * that `IfcRelNests` (preserving any remaining IFC2X3-valid members and STEP
  * trivia), and omits the `IfcRelNests` completely when no members remain.
  *
- * A port is linked once: a port the source already connects with an
- * `IfcRelConnectsPortToElement`, or nests under more than one element, keeps
- * its first connection (the first nesting, by record id, wins), and is still
- * pruned from element-hosted `IfcRelNests` so no `IfcRelNests.WR1` violation
- * remains. The element must be an `IfcElement` in IFC4 and keep an `IfcElement`
- * type in IFC2X3, the type `RelatedElement` takes there; a port nested under a
- * type object (no eligible `IfcElement` host), a host the downgrade writes as
- * an `IFCPROXY` (`IfcSurfaceFeature`), or any other non-element host gets no
- * connection and its `IfcRelNests` stays unchanged. Reads the source records,
- * so only an unedited full export arms it. Twin of `schema_port_links.rs`.
+ * A port is linked once: a port the source already connects with a surviving
+ * `IfcRelConnectsPortToElement`, or nests under more than one eligible
+ * element, keeps its first connection (the first eligible nesting, by record
+ * id, wins), and is still pruned from element-hosted `IfcRelNests` so no
+ * `IfcRelNests.WR1` violation remains. Source connections and nestings that
+ * name a withheld id (and so become `IFCPROXY` / are refused for rewrite) do
+ * not reserve ports. The element must be an `IfcElement` in IFC4 and keep an
+ * `IfcElement` type in IFC2X3, the type `RelatedElement` takes there; a port
+ * nested under a type object (no eligible `IfcElement` host), a host the
+ * downgrade writes as an `IFCPROXY` (`IfcSurfaceFeature`), or any other
+ * non-element host gets no connection and its `IfcRelNests` stays unchanged.
+ * Reads the source records, so only an unedited full export arms it. Twin of
+ * `schema_port_links.rs`.
  */
 import { deterministicGlobalId } from '@ifc-lite/parser';
 import { splitTopLevelStepArguments } from './step-argument-parser.js';
@@ -59,16 +62,18 @@ export class PortLinks {
   private readonly plan = new Map<number, { element: number; ports: number[]; body: string | null }>();
   private readonly pending: string[] = [];
 
-  fromStore(source: SourceRecords, from: string, to: string): void {
+  fromStore(source: SourceRecords, from: string, to: string, withheld?: ReadonlySet<number>): void {
     if (conversionMode(from, to) !== 'downgrade') return;
     const taken = new Set<number>();
     for (const id of source.ids(CONNECTS)) {
-      const port = slotRef(source.slots(id)?.[4]);
+      const args = source.slots(id);
+      if (!args || args.length !== 6 || namesWithheld(args, withheld)) continue;
+      const port = slotRef(args[4]);
       if (port !== null) taken.add(port);
     }
     for (const id of [...source.ids(NESTS)].sort((a, b) => a - b)) {
       const args = source.slots(id);
-      if (args?.length !== 6) continue;
+      if (args?.length !== 6 || namesWithheld(args, withheld)) continue;
       const element = slotRef(args[4]);
       const host = source.type(element);
       if (element === null || !isSubtype('IFC4', host, 'IfcElement') || !becomes(host, 'IfcElement')) continue;

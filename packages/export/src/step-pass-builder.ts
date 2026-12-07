@@ -350,7 +350,7 @@ export function buildExportPass(input: PassBuildInput): ExportPass {
   if (documentLinksApply(sourceSchema, schema) && uneditedFull() && options.includeRelationships !== false) {
     const source = new SourceRecords(dataStore);
     const pair = (sourceSchema === 'IFC2X3' && schema === 'IFC4') || (sourceSchema === 'IFC4' && schema === 'IFC2X3');
-    if (pair) pass.enums.structural.fromStore(dataStore, sourceSchema, schema, source);
+    if (pair) pass.enums.structural.fromStore(dataStore, sourceSchema, schema, source, pass.withheldRefIds);
     pass.enums.documents.fromSource(source, sourceSchema, schema); // #10846
   } else if (sourceSchema === 'IFC2X3' && schema === 'IFC4') {
     pass.enums.structural.deferredVarying = { includeRelationships: options.includeRelationships !== false };

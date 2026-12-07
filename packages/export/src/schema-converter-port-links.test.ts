@@ -90,4 +90,38 @@ describe('IfcRelNests of ports on an IFC4 -> IFC2X3 downgrade', () => {
       "#8=IFCRELNESTS('1ZvctVUKr0kugbFTf53O9L',$,'TypePorts',$,#7,(#6));",
     ]);
   });
+
+  it('does not reserve a port for a source connection that names a withheld id and becomes an IFCPROXY', async () => {
+    const withProxiedConn = [
+      '#20=IFCSTRUCTURALLOADCONFIGURATION($,(),$);',
+      IFC4,
+      "#9=IFCRELCONNECTSPORTTOELEMENT('6ZvctVUKr0kugbFTf53O9L',#20,$,$,#3,#2);",
+    ].join('\n');
+    const out = exportToStep(await parse(model('IFC4', withProxiedConn)), { schema: 'IFC2X3' });
+    expect(out).toMatch(/^#9=IFCPROXY\(/m);
+    const rels = connections(out);
+    expect(rels).toHaveLength(2);
+    expect(rels.filter((l) => /,#3,#2\);$/.test(l))).toHaveLength(1);
+    expect(rels.filter((l) => /,#4,#2\);$/.test(l))).toHaveLength(1);
+    expect(nestings(out)).toEqual([
+      "#8=IFCRELNESTS('1ZvctVUKr0kugbFTf53O9L',$,'TypePorts',$,#7,(#6));",
+    ]);
+  });
+
+  it('does not reserve ports for a refused nesting naming a withheld id, so a later eligible nesting still connects them', async () => {
+    const withRefusedNest = [
+      '#20=IFCSTRUCTURALLOADCONFIGURATION($,(),$);',
+      IFC4.replace('(#3,#4));', '(#3,#4,#20));'),
+      "#9=IFCRELNESTS('7ZvctVUKr0kugbFTf53O9L',$,'Eligible',$,#2,(#3));",
+    ].join('\n');
+    const out = exportToStep(await parse(model('IFC4', withRefusedNest)), { schema: 'IFC2X3' });
+    expect(out).toMatch(/^#5=IFCPROXY\(/m);
+    const rels = connections(out);
+    expect(rels).toHaveLength(1);
+    expect(rels[0]).toMatch(/^#\d+=IFCRELCONNECTSPORTTOELEMENT\('[^']{22}',\$,\$,\$,#3,#2\);$/);
+    // #9 was emptied and omitted; #8 (type-object nesting) remains unchanged.
+    expect(nestings(out)).toEqual([
+      "#8=IFCRELNESTS('1ZvctVUKr0kugbFTf53O9L',$,'TypePorts',$,#7,(#6));",
+    ]);
+  });
 });

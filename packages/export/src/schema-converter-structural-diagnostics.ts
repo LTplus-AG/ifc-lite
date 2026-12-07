@@ -63,12 +63,12 @@ export class StructuralDiagnostics {
    * The source prepasses for an IFC2X3 <-> IFC4 export; the caller arms them
    * only for an unedited full export.
    */
-  fromStore(store: SourceStore, from: string, to: string, source = new SourceRecords(store)): void {
+  fromStore(store: SourceStore, from: string, to: string, source = new SourceRecords(store), withheld?: ReadonlySet<number>): void {
     if (from !== 'IFC2X3') this.links.fromStore(store);
     this.varying.fromSource(source, from, to);
     this.axes.fromStore(source, from, to);
     this.carriers.fromStore(source, from, to);
-    this.ports.fromStore(source, from, to);
+    this.ports.fromStore(source, from, to, withheld);
     this.thickness.fromStore(source, from, to);
   }
 
@@ -236,11 +236,11 @@ export function structuralRoundTrip(store: SourceStore, from: string, to: string
     const records = ids.filter((id) => source.type(id)?.startsWith('IFCSTRUCTURAL'));
     if (!records.length) return NO_ROUND_TRIP;
     const run = new StructuralDiagnostics(true);
-    run.fromStore(store, from, to, source);
-    // Nothing is written, so every added record may take the same id.
-    run.ids = () => 0;
     // Only an IFC2X3 target withholds ids.
     const withheld = to === 'IFC2X3' ? computeWithheldRefIds(store, to) : undefined;
+    run.fromStore(store, from, to, source, withheld);
+    // Nothing is written, so every added record may take the same id.
+    run.ids = () => 0;
     for (const id of records) {
       const slots = source.slots(id);
       if (slots) run.rewrite(id, source.type(id)!, slots, withheld);

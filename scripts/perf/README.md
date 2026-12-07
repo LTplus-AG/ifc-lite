@@ -20,7 +20,7 @@ fixed-width exact-kernel instantiations into generic `fixed_ops`, gating
 fast paths to index builders, and moving single-threaded WASM builds onto a
 scoped `[profile.wasm-core]` (inheriting `release`'s `-O3`, Fat LTO,
 `strip = true`, `panic = "abort"`, and `ifc-lite-landxml` `-Os`, keeping
-`ifc-lite-export` at `-Os`, and setting cold external leaf crates to `-Oz`)
+`ifc-lite-export` at `-Oz` (#12982), and setting cold external leaf crates to `-Oz`)
 shrinks the single-thread engine WASM with zero JS/TS API changes while
 preserving `#1196/#2527` panic-location telemetry (`panic = "abort"`).
 

@@ -136,10 +136,11 @@ echo "🟢 Building single-thread bundle → $OUT_DIR"
 # and docker workflows, Vercel -- sets it.
 # Scoped `[profile.wasm-core]` lives in workspace `Cargo.toml`: keeps our own
 # engine crates (`ifc-lite-*`) and exact-CSG deps at `-O3` with full Fat LTO,
-# keeps `ifc-lite-export`/`ifc-lite-landxml` at `-Os` and cold external leaf
-# crates at `-Oz`, keeps `panic = "abort"` (`#1196/#2527` panic-location
-# telemetry intact), and keeps default std sort algorithms (avoiding
-# `optimize_for_size` heapsort divergence). Native builds keep their existing profiles.
+# keeps `ifc-lite-landxml` at `-Os`, and sets `ifc-lite-export` (#12982) and
+# cold external leaf crates to `-Oz`, keeps `panic = "abort"` (`#1196/#2527`
+# panic-location telemetry intact), and keeps default std sort algorithms
+# (avoiding `optimize_for_size` heapsort divergence). Native builds keep their
+# existing profiles.
 if ! CARGO_PROFILE_WASM_CORE_TRIM_PATHS="all" \
   rustup run nightly-2025-11-15 "$WASM_PACK" build rust/wasm-bindings \
   --target web \

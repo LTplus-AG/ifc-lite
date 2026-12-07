@@ -237,6 +237,39 @@ describe('point clouds in the pick-geometry revision (#9029)', () => {
     assert.equal(isPointRteSnapshotCurrent(camera, snapshot), false,
       'installing new embedded point clouds still refreshes bounds and invalidates the pick snapshot');
   });
+
+  it('in-place chunk positions or bbox replacement on the same chunk object still bumps revision and refreshes bounds (#12878)', () => {
+    const { renderer, bumps } = setup();
+    const camera = renderer.getCamera();
+    camera.setAspect(4 / 3);
+    camera.setPosition(10, 12, 15);
+    camera.setTarget(0, 0, 0);
+    const mutableChunk = chunk(4);
+    const asset = { expressId: 3, chunk: mutableChunk };
+    renderer.setPointClouds([asset]);
+
+    // Replacing positions on the same chunk object must count as a change and refresh bounds.
+    const snap1 = capturePointRteSnapshot(camera)!;
+    mutableChunk.positions = new Float32Array([10, 0, 0]);
+    assert.equal(bumps(() => renderer.setPointClouds([asset])), true,
+      'replacing chunk.positions in place must bump pick geometry revision');
+    assert.equal(isPointRteSnapshotCurrent(camera, snap1), false,
+      'replacing chunk.positions in place must refresh placement bounds');
+
+    // Mutating chunk.bbox values in place on the same chunk object must also count and update camera bounds.
+    const snap2 = capturePointRteSnapshot(camera)!;
+    mutableChunk.bbox.max[0] = 50;
+    assert.equal(bumps(() => renderer.setPointClouds([asset])), true,
+      'mutating chunk.bbox in place must bump pick geometry revision');
+    assert.equal(isPointRteSnapshotCurrent(camera, snap2), false,
+      'mutating chunk.bbox in place must refresh placement bounds');
+    assert.equal(camera.getSceneBounds()?.max.x, 50);
+
+    // Re-sending the exact same chunk with unchanged positions and bbox stays quiet.
+    const snap3 = capturePointRteSnapshot(camera)!;
+    assert.equal(bumps(() => renderer.setPointClouds([asset])), false);
+    assert.equal(isPointRteSnapshotCurrent(camera, snap3), true);
+  });
 });
 
 const curve = (expressId: number, x = 0): SourceSnapCurve => ({

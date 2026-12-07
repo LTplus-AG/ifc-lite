@@ -35,6 +35,7 @@
  * defensively here would change what both observers see.
  */
 
+import { isUsableBounds } from './camera-guards.js';
 import { drawableOrigin } from './renderable-coordinates.js';
 
 /** World-space axis-aligned box, in the object shape `Renderer` exposes. */
@@ -57,19 +58,19 @@ function isPlaceholderBounds(b: ModelBoundsBox): boolean {
 
 /**
  * Expand `current` to enclose `incoming`, or return `null` when `current`
- * already contains `incoming` on all three axes. Keeps overlay bounds syncs
- * from shrinking snapshot-seeded camera bounds or triggering redundant
- * `Camera.setSceneBounds` invalidations during an in-flight pick (#12878).
+ * already contains `incoming` on all three axes (or `incoming` is non-finite /
+ * inverted). Replaces a missing or non-finite `current` box with `incoming`
+ * rather than letting `Math.min`/`Math.max` perpetuate `NaN` (#12878).
  */
 function expandBoundsIfNeeded(current: ModelBoundsBox | null, incoming: ModelBoundsBox): ModelBoundsBox | null {
+    if (!isUsableBounds(incoming.min, incoming.max)) return null;
+    if (!current || !isUsableBounds(current.min, current.max)) return incoming;
     if (
-        current !== null
-        && current.min.x <= incoming.min.x && current.min.y <= incoming.min.y && current.min.z <= incoming.min.z
+        current.min.x <= incoming.min.x && current.min.y <= incoming.min.y && current.min.z <= incoming.min.z
         && current.max.x >= incoming.max.x && current.max.y >= incoming.max.y && current.max.z >= incoming.max.z
     ) {
         return null;
     }
-    if (!current) return incoming;
     return {
         min: {
             x: Math.min(current.min.x, incoming.min.x),
@@ -117,9 +118,9 @@ export class ModelBoundsTracker {
     resolveOverlayCameraBounds(current: ModelBoundsBox | null): ModelBoundsBox | null {
         const expanded = this.overlayExpandedSinceSync;
         this.overlayExpandedSinceSync = false;
-        if (!this.bounds) return null;
+        if (!this.bounds || !isUsableBounds(this.bounds.min, this.bounds.max)) return null;
         if (current === this.bounds) return expanded ? this.bounds : null;
-        if (!current || isPlaceholderBounds(current)) return this.bounds;
+        if (!current || !isUsableBounds(current.min, current.max) || isPlaceholderBounds(current)) return this.bounds;
         return expandBoundsIfNeeded(current, this.bounds);
     }
 
@@ -247,8 +248,8 @@ export class ModelBoundsTracker {
         coordinateAt: (index: number, axis: 0 | 1 | 2) => number,
     ): void {
         if (length === 0) return;
-        // The placeholder gives way at the first finite vertex, so a buffer of none keeps it.
-        let replace = this.bounds !== null && isPlaceholderBounds(this.bounds);
+        // The placeholder (or any poisoned non-finite box) gives way at the first finite vertex.
+        let replace = this.bounds !== null && (isPlaceholderBounds(this.bounds) || !isUsableBounds(this.bounds.min, this.bounds.max));
         let expanded = false;
         for (let i = 0; i + 2 < length; i += stride) {
             const x = coordinateAt(i, 0);

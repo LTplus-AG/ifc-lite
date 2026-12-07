@@ -206,4 +206,86 @@ describe('Renderer.getPickGeometryRevision (#8998)', () => {
       }, 'annotation-only upload must still replace the [-100, 100] placeholder cube on the camera');
     }
   });
+
+  it('unchanged setModelRotation and instanced setModelTranslation preserve an in-flight RTE pick snapshot (#12878)', () => {
+    const { renderer, scene, device } = setup();
+    scene.addInstancedShard(device, {
+      carriesItemIds: false,
+      templates: [{
+        positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+        normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+        indices: new Uint32Array([0, 1, 2]),
+        origin: [0, 0, 0],
+      }],
+      instances: [{
+        templateIndex: 0,
+        entityId: 42,
+        transform: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]),
+        color: [1, 1, 1, 1],
+      }],
+    }, 0);
+    const camera = renderer.getCamera();
+    camera.setAspect(4 / 3);
+    camera.setPosition(10, 12, 15);
+    camera.setTarget(0, 0, 0);
+    const snapshot = capturePointRteSnapshot(camera)!;
+
+    renderer.setModelTranslation(0, [0, 0, 0]);
+    assert.equal(isPointRteSnapshotCurrent(camera, snapshot), true,
+      'unchanged translation on a GPU-instanced model must not invalidate an in-flight pick snapshot');
+    assert.equal(renderer.setModelRotation(0, 0, [0, 0, 0]), false);
+    assert.equal(isPointRteSnapshotCurrent(camera, snapshot), true,
+      'unchanged GPU-instanced rotation must not invalidate an in-flight pick snapshot');
+
+    assert.equal(renderer.setModelRotation(0, Math.PI / 4, [0, 0, 0]), true);
+    assert.equal(isPointRteSnapshotCurrent(camera, snapshot), false,
+      'a real GPU-instanced rotation still refreshes bounds and invalidates the pick snapshot');
+  });
+
+  it('Camera.setSceneBounds rejects non-finite/inverted bounds and overlay sync heals a poisoned NaN box (#12878)', () => {
+    const { renderer } = setup();
+    const camera = renderer.getCamera();
+    camera.setAspect(4 / 3);
+    camera.setPosition(10, 12, 15);
+    camera.setTarget(0, 0, 0);
+    const internals = renderer as unknown as { overlays: { section2DOverlayRenderer: { setLineOverlay(): void } } };
+    internals.overlays.section2DOverlayRenderer = { setLineOverlay() {} };
+
+    const valid = { min: { x: -10, y: -10, z: -10 }, max: { x: 10, y: 10, z: 10 } };
+    camera.setSceneBounds(valid);
+    const snapshot = capturePointRteSnapshot(camera)!;
+
+    for (const bad of [
+      { min: { x: Number.NaN, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } },
+      { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: Number.POSITIVE_INFINITY, z: 1 } },
+      { min: { x: Number.NEGATIVE_INFINITY, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } },
+      { min: { x: 5, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } },
+    ]) {
+      camera.setSceneBounds(bad);
+      assert.deepEqual(camera.getSceneBounds(), valid, 'non-finite or inverted bounds must not poison camera.sceneBounds');
+      assert.equal(isPointRteSnapshotCurrent(camera, snapshot), true,
+        'rejected malformed sceneBounds must not invalidate an in-flight pick snapshot');
+    }
+
+    // Even if an existing sceneBounds box was mutated to NaN in place, a finite overlay upload replaces it instead of perpetuating NaN.
+    const poisoned = { min: { x: -10, y: -10, z: -10 }, max: { x: 10, y: 10, z: 10 } };
+    camera.setSceneBounds(poisoned);
+    poisoned.min.x = Number.NaN;
+    renderer.setLineOverlay('annotation', new Float32Array([0, 0, 0, 2, 2, 2]));
+    assert.deepEqual(camera.getSceneBounds(), {
+      min: { x: 0, y: 0, z: 0 },
+      max: { x: 2, y: 2, z: 2 },
+    }, 'finite overlay upload must self-heal a poisoned NaN camera sceneBounds instead of unioning NaN');
+
+    // Incoming non-finite modelBounds must never poison a valid finite camera sceneBounds.
+    const good = { min: { x: -5, y: -5, z: -5 }, max: { x: 5, y: 5, z: 5 } };
+    camera.setSceneBounds(good);
+    renderer.setModelBounds({ min: { x: Number.NaN, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } });
+    renderer.setLineOverlay('annotation', new Float32Array([Number.NaN, Number.NaN, Number.NaN, Number.NaN, Number.NaN, Number.NaN]));
+    assert.deepEqual(camera.getSceneBounds(), good, 'non-finite overlay/model bounds must not overwrite valid camera sceneBounds');
+
+    // Passing null still clears sceneBounds.
+    camera.setSceneBounds(null);
+    assert.equal(camera.getSceneBounds(), null);
+  });
 });

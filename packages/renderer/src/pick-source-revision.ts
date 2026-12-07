@@ -8,11 +8,28 @@ import type { SourceSnapCurve } from './source-curve-snap.js';
 import type { PointCloudAsset } from '@ifc-lite/geometry';
 
 /** Same points, same pick identity: the viewer re-stamps `modelIndex` into a fresh object on every merge. */
-type EmbeddedKey = readonly [PointCloudAsset['chunk'], number, number, number, number, number];
+type EmbeddedKey = readonly [
+  PointCloudAsset['chunk'],
+  Float32Array,
+  number,
+  number, number, number,
+  number, number, number,
+  number, number,
+  number, number, number,
+];
 /** `setAssets` skips zero-point descriptors (streamed scans' identities), so they are not part of the list either.
- * Origin components are snapshotted so value changes, including in-place edits, count. */
+ * Origin components, `chunk.positions` reference, `pointCount`, and `chunk.bbox` values are snapshotted so
+ * in-place edits on a retained chunk object still refresh bounds and pick revisions (#12878). */
 const embeddedKeys = (assets: readonly PointCloudAsset[]): EmbeddedKey[] =>
-  assets.filter(isRenderablePointCloud).map((a) => [a.chunk, a.expressId, a.modelIndex ?? 0, a.origin?.[0] ?? 0, a.origin?.[1] ?? 0, a.origin?.[2] ?? 0]);
+  assets.filter(isRenderablePointCloud).map((a) => [
+    a.chunk,
+    a.chunk.positions,
+    a.chunk.pointCount,
+    a.chunk.bbox.min[0], a.chunk.bbox.min[1], a.chunk.bbox.min[2],
+    a.chunk.bbox.max[0], a.chunk.bbox.max[1], a.chunk.bbox.max[2],
+    a.expressId, a.modelIndex ?? 0,
+    a.origin?.[0] ?? 0, a.origin?.[1] ?? 0, a.origin?.[2] ?? 0,
+  ]);
 
 /** What identifies a curve's snap points: its authored identity and where it evaluates. */
 function curveSetKey(curves: readonly SourceSnapCurve[]): string {

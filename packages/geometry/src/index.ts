@@ -50,7 +50,7 @@ export { geometryAabbAt, geometryVolumeAt } from './geometry-fingerprints.js';
 export { BufferBuilder } from './buffer-builder.js';
 export { CoordinateHandler, NORMAL_COORD_THRESHOLD_M } from './coordinate-handler.js';
 export type { RtcFrame } from './rtc-frame.js';
-export { canRunWorkerPool, computeWorkerCount, pickWorkerCount, type WorkerCountInputs, type WorkerCountResult } from './worker-count.js';
+export { canRunWorkerPool, computeWorkerCount, pickWorkerCount, planLoadWorkerCount, type WorkerCountInputs, type WorkerCountResult } from './worker-count.js';
 export { getGeometryStreamWatchdogMs, type WatchdogInputs } from './watchdog.js';
 export { DEFAULT_HUNG_JOB_TIMEOUT_MS, type SkippedHungElements } from './hung-job-recovery.js';
 // #4902: which pre-worker pipeline phase a consumer's own stream watchdog
@@ -62,7 +62,7 @@ export { type StallPhase, type StallPhaseHandle } from './stall-phase.js';
 export { prewarmSharedWasmModule, compileSharedWasmModule } from './wasm-shared-module.js';
 export type { GeometryMeshingSettings } from './meshing-settings.js';
 // `__IFC_LITE_*` flag bindings the host reads; the viewer registry spreads these (#6962).
-export { AUTO_OUT_OF_CORE_MIN_BYTES, GEOMETRY_PERF_FLAG_BINDINGS, GLOBAL_INSTANCING_MIN_BYTES, globalInstancingApplies, inSmallFileTier, readGlobalInstancingFlag, readOutOfCoreFlagForSize } from './perf-flags.js';
+export { AUTO_OUT_OF_CORE_MIN_BYTES, GEOMETRY_PERF_FLAG_BINDINGS, GLOBAL_INSTANCING_MIN_BYTES, globalInstancingApplies, inSmallFileTier, readGlobalInstancingFlag, readOutOfCoreBudgetBytes, readOutOfCoreFlagForSize } from './perf-flags.js';
 export type { BlockedSourceTransfer } from './blocked-source.js';
 // Stale-deployment WASM-asset detection (#1363). The host app subscribes to
 // WASM_ASSET_UNAVAILABLE_EVENT and uses `isWasmAssetUnavailableError` to

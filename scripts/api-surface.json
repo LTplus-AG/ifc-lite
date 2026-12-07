@@ -7200,9 +7200,11 @@
     "localViewerToProjected: function",
     "mergeGeometryDiagnostics: function",
     "pickWorkerCount: function",
+    "planLoadWorkerCount: function",
     "prewarmSharedWasmModule: function",
     "projectedToLocalViewer: function",
     "readGlobalInstancingFlag: function",
+    "readOutOfCoreBudgetBytes: function",
     "readOutOfCoreFlagForSize: function",
     "resolveSpatialPlacement: function",
     "terrainRefusalReason: function"

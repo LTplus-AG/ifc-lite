@@ -23,6 +23,7 @@ import { planCacheWrite, decideCacheHit, decideCacheLoadOutcome } from './cacheT
 import { createStreamWatchdogState, geometryFailureCaptureProps, pullWithStallWatchdog } from './ingest/geometryStreamWatchdog.js';
 import { buildModelLoadReportPatch, type ModelLoadReportFields } from '../lib/loadReport';
 import { identifyLoadedPlacementSource, startLoadSourceIdentity } from '@/lib/model-placement/loaded-source-identity';
+import { placementSourceIdentity } from '@/lib/model-placement/source-identity';
 import { IfcParser, detectFormat, unwrapIfcZipWithResources, type IfcDataStore } from '@ifc-lite/parser';
 import { attachTextureBitmaps, type TextureBitmapStore } from '../utils/textureResources.js';
 import { modelAppearanceAssets } from '../lib/appearance/model-assets.js';
@@ -31,7 +32,7 @@ import { createModelLoadCompletion } from './ingest/modelLoadCompletion.js';
 import { pendingPrimarySession, waitForPrimaryInitialization } from './ingest/pendingPrimarySession.js';
 import { beginGeometryKernel, runPickStart, claimFastGeometry, ADAPTIVE_SYNC_THRESHOLD_BYTES } from './ingest/geometryEventSource.js';
 import { createGeometryStreamScope } from './ingest/geometryStreamScope.js';
-import { canStreamFileOutOfCore, createStreamingFileOocSession } from './ingest/streamingFileOoc.js';
+import { canStreamFileOutOfCore, createStreamingFileOocSession, type StreamingFileOocSession } from './ingest/streamingFileOoc.js';
 import { memoryAccounting } from '../lib/perf/memoryAccounting.js';
 import { loadTracer, nextPaintOrTimeout } from '../lib/perf/loadTrace.js';
 import { countCopy } from '@ifc-lite/load-trace'; // #6957 full source-copy counters
@@ -410,6 +411,7 @@ export function useIfcLoader() {
 
     const settleResumable = file && !options?.ifcxOverlays ? beginResumableLoad(file) : undefined; const discardPhantom = failedPlaceholderDiscard(modelId); // a stack does not resume as its base alone; discard before this load's shards
     let replacedScene = options?.replacedScene; // what a failed primary reopens (ingest/primaryReplacement.ts)
+    let oocSession: StreamingFileOocSession = createStreamingFileOocSession(false);
     try {
       const fileSize = processedModel?.bytes ?? file?.size ?? 0;
       if (target.kind === 'primary' && gpuOnlyRequested(fileSize)) {
@@ -669,6 +671,8 @@ export function useIfcLoader() {
           modelSourceIdentity = `${file.name}:${fingerprint.hex}`;
           updateModel(modelId, { sourceFingerprint: modelSourceIdentity });
           placementIdentity = startLoadSourceIdentity(modelId, file, () => isStale());
+        } else if (file && oocSession.active) {
+          oocSession.resolveServerIdentity(() => placementSourceIdentity(file, () => isStale()));
         }
         const state = useViewerStore.getState();
         const parts = served ? await servedModelParts(served, metadataAbort.signal, isStale, modelId) : { ifcDataStore: state.ifcDataStore, geometryResult: state.geometryResult, instancedShards: [] };
@@ -755,8 +759,9 @@ export function useIfcLoader() {
         format = 'ifc';
         if (!await localAdmission.admit(file.size)) return;
       }
-      const oocSession = createStreamingFileOocSession(canStreamFileOutOfCore({
-        fileSize: file.size, headBuf, pointCloudFormat, mergeLayers: useViewerStore.getState().mergeLayers, kernel: geometryKernel,
+      const mergeLayersAtLoad = useViewerStore.getState().mergeLayers;
+      oocSession = createStreamingFileOocSession(canStreamFileOutOfCore({
+        fileSize: file.size, headBuf, pointCloudFormat, mergeLayers: mergeLayersAtLoad, kernel: geometryKernel,
       }));
       const streamingFileOoc = oocSession.active;
       const fileReadStart = performance.now();
@@ -799,6 +804,7 @@ export function useIfcLoader() {
       const sourceKeyFingerprint = streamingFileOoc
         ? await trace.span('source.fingerprint', () => computeSourceFingerprintFromBlob(file))
         : trace.span('source.fingerprint', () => computeSourceFingerprint(new Uint8Array(buffer)));
+      if (isStale()) return;
       modelSourceIdentity = `${file.name}:${sourceKeyFingerprint.hex}`;
       if (target.kind === 'primary' && !options?.ifcxOverlays) updateModel(modelId, { sourceFingerprint: modelSourceIdentity });
       format = pointCloudFormat ?? (streamingFileOoc ? 'ifc' : detectFormat(buffer instanceof ArrayBuffer ? buffer : headBuf));
@@ -1095,13 +1101,7 @@ export function useIfcLoader() {
       if (format === '3dm') { await (await import('./ingest/rhinoLoad.js')).loadRhino3dmModel({ buffer, modelId, fileName: file.name, fileSizeMB, targetKind: target.kind, totalStartTime, wasHidden: wasHidden(), trace, signal: metadataAbort.signal, isStale, setProgress, settleLoadUi, onPrimary: (r) => { setGeometryResult(r.geometryResult); setIfcDataStore(r.dataStore); }, finalize: finalizeModel, onError: (code, message) => { updateModel(modelId, { loadState: 'error', loadError: message }); showLoadError(message, `rhino3dm_${code.replace(/-/g, '_')}`); } }); return; }  // awaited, never returned as a promise: the `finally` below aborts `metadataAbort`, which would cancel the read mid-flight.
 
       // The sampled cache key is a lookup hint, validated by the mtime/full
-      // hash gates below. Placement matching uses its separate full identity.
-      // Snapshot the merge-layers flag *before* the cache lookup: it is a
-      // load-time WASM tessellation input (issue #540) and must discriminate
-      // the cache key, otherwise toggling it + reloading serves geometry built
-      // with the previous flag (issue #1107). Reused below for the
-      // GeometryProcessor so the key and the actual tessellation agree.
-      const mergeLayersAtLoad = useViewerStore.getState().mergeLayers;
+      // hash gates below; `mergeLayersAtLoad` was snapshotted before OOC eligibility above (#540, #1107).
       // Snapshot the geometry-fidelity mode the same way: it is a load-time
       // tessellation input, so it must discriminate the cache key and be reused
       // for the GeometryProcessor. `fast` = skip sub-10% cuts + auto-low density
@@ -1473,9 +1473,9 @@ export function useIfcLoader() {
           .finally(() => { geometryHandle?.parseSettled(); });
       };
 
-      const fallbackIdentity = () => startLoadSourceIdentity(modelId, file, () => isStale());
-      const handleBlockedSource = (blocked: Parameters<typeof oocSession.onBlockedSource>[0], identity: string | undefined) => oocSession.onBlockedSource(blocked, identity, fallbackIdentity, startDataModelParsing);
-      const triggerOocParserFallback = () => { if (streamingFileOoc && oocSession.isParserPending()) oocSession.onFallbackToDirectFile(fallbackIdentity, startDataModelParsing); };
+      const fallbackIdentity = () => placementSourceIdentity(file, () => isStale());
+      const handleBlockedSource = (blocked: Parameters<StreamingFileOocSession['onBlockedSource']>[0], identity: string | undefined) => { if (!isStale() && !metadataAbort.signal.aborted) oocSession.onBlockedSource(blocked, identity, fallbackIdentity, startDataModelParsing); };
+      const triggerOocParserFallback = () => { if (streamingFileOoc && !isStale() && !metadataAbort.signal.aborted && oocSession.isParserPending()) oocSession.onFallbackToDirectFile(fallbackIdentity, startDataModelParsing); };
 
       geometryHandle.parseScheduled();
       if (!streamingFileOoc) setTimeout(startDataModelParsing, 0);
@@ -2142,7 +2142,7 @@ export function useIfcLoader() {
       metadataAbort.abort();
       releaseCanceller(); // #1959: every exit releases its ownership; freeing waits for the parser's raw handle (geometryHandleDisposal)
       try { appearanceLoad?.finishForModel(useViewerStore.getState().models.get(modelId)); }
-      finally { geometryHandle?.release(); const restore = target.kind === 'primary' ? planReplacedSceneRestore(replacedScene, { initialized, current: isCurrent(), cancelled, modelId, file, freed: Promise.all([options?.freedBefore, geometryHandle?.disposed]) }, (source, reopen, kept) => loadModel(source, reopen, { ...kept, workflowOwner: options?.workflowOwner })) : undefined;
+      finally { oocSession.cleanup(() => geometryHandle?.parseSettled()); geometryHandle?.release(); const restore = target.kind === 'primary' ? planReplacedSceneRestore(replacedScene, { initialized, current: isCurrent(), cancelled, modelId, file, freed: Promise.all([options?.freedBefore, geometryHandle?.disposed]) }, (source, reopen, kept) => loadModel(source, reopen, { ...kept, workflowOwner: options?.workflowOwner })) : undefined;
         if (target.kind === 'primary') discardPhantom(file); if (restore) void restore(); } // decided before discardPhantom drops the failed row; the restore defers itself, so this load's caller reads the failure first
     }
   }, [setLoading, setGeometryStreamingActive, setError, setProgress, setIfcDataStore, setGeometryResult, appendGeometryBatch, updateMeshColors, updateCoordinateInfo, loadFromCache, saveToCache, loadFromServer, revalidateServedCacheHit]);

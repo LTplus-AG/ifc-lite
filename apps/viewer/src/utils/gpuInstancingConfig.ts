@@ -53,12 +53,17 @@ export function configureKeyedInstancing(scene: Pick<SceneContents, 'keyedInstan
  * plans too but leaves the arm to its primary. {@link resetGlobalInstancingArm} starts every primary load from the
  * default, so a small file, a cache reopen or a server load reports it.
  */
+/** Resolve the viewer's global instance plan flag (global, URL param, then PostHog ramp). */
+export function isGlobalInstancingEnabled(readFeatureFlag?: (key: string) => unknown): boolean {
+  return isPerfFlagOn(resolvePerfFlag(getPerfFlagDefinition('globalInstancing'), readFeatureFlag));
+}
+
 export function configureGlobalInstancing(
   processor: Pick<GeometryProcessor, 'globalInstancing' | 'onGlobalInstancingDecision'>,
   { recordArm }: { recordArm: boolean },
   readFeatureFlag?: (key: string) => unknown,
 ): void {
-  processor.globalInstancing = isPerfFlagOn(resolvePerfFlag(getPerfFlagDefinition('globalInstancing'), readFeatureFlag));
+  processor.globalInstancing = isGlobalInstancingEnabled(readFeatureFlag);
   processor.onGlobalInstancingDecision = recordArm ? (ran) => recordAppliedPerfFlag('globalInstancing', ran) : undefined;
 }
 

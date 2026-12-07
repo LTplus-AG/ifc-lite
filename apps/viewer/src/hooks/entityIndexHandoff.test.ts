@@ -30,15 +30,23 @@ type OnEntityIndex = NonNullable<
   NonNullable<Parameters<GeometryProcessor['processAdaptive']>[1]>['onEntityIndex']
 >;
 
-type Call = [Uint32Array, Uint32Array, Uint32Array, number | undefined, number | undefined];
+type Call = [
+  Uint32Array,
+  Uint32Array,
+  Uint32Array,
+  number | undefined,
+  number | undefined,
+  Uint16Array | undefined,
+  string[] | undefined,
+];
 
 function recordingSink(): { sink: EntityIndexSink; calls: Call[] } {
   const calls: Call[] = [];
   return {
     calls,
     sink: {
-      setEntityIndex(ids, starts, lengths, oversizedIdCount, malformedRecordCount) {
-        calls.push([ids, starts, lengths, oversizedIdCount, malformedRecordCount]);
+      setEntityIndex(ids, starts, lengths, oversizedIdCount, malformedRecordCount, typeIndices, typeStrings) {
+        calls.push([ids, starts, lengths, oversizedIdCount, malformedRecordCount, typeIndices, typeStrings]);
       },
     },
   };
@@ -120,6 +128,25 @@ describe('forwardEntityIndexTo (#3790 pre-pass handoff)', () => {
     // pins all seven parameters (columns, both refusal counts, and scan-time types).
     assert.equal(forwardEntityIndexTo(() => null).length, 7);
   });
+
+  it('forwards scan-time typeIndices and typeStrings (args 6 and 7) immediately and on deferred release', () => {
+    const typeIndices = Uint16Array.from([0]);
+    const typeStrings = ['IFCWALL'];
+
+    const imm = recordingSink();
+    forwardEntityIndexTo(() => imm.sink)(IDS, STARTS, LENGTHS, 0, 0, typeIndices, typeStrings);
+    assert.equal(imm.calls[0][5], typeIndices);
+    assert.equal(imm.calls[0][6], typeStrings);
+
+    const def = recordingSink();
+    const handoff = forwardEntityIndexTo(() => def.sink, true);
+    handoff(IDS, STARTS, LENGTHS, 1, 0, typeIndices, typeStrings);
+    assert.equal(def.calls.length, 0);
+    handoff.release();
+    assert.equal(def.calls.length, 1);
+    assert.equal(def.calls[0][5], typeIndices);
+    assert.equal(def.calls[0][6], typeStrings);
+  });
 });
 
 describe('deferred entity-index handoff for cold-load memory', () => {
@@ -134,7 +161,7 @@ describe('deferred entity-index handoff for cold-load memory', () => {
     assert.equal(calls[0][0], IDS, 'do not copy the shared index');
     assert.equal(calls[0][1], STARTS);
     assert.equal(calls[0][2], LENGTHS);
-    assert.deepEqual(calls[0].slice(3), [3, 1]);
+    assert.deepEqual(calls[0].slice(3, 5), [3, 1]);
   });
 
   it('forwards a late index when the geometry completion signal arrived first', () => {
@@ -142,7 +169,7 @@ describe('deferred entity-index handoff for cold-load memory', () => {
     const handoff = forwardEntityIndexTo(() => sink, true);
     handoff.release();
     handoff(IDS, STARTS, LENGTHS, 0, 0);
-    assert.deepEqual(calls, [[IDS, STARTS, LENGTHS, 0, 0]]);
+    assert.deepEqual(calls, [[IDS, STARTS, LENGTHS, 0, 0, undefined, undefined]]);
   });
 
   it('uses the current parser when an empty or failed stream releases metadata', () => {
@@ -152,7 +179,7 @@ describe('deferred entity-index handoff for cold-load memory', () => {
     const { sink, calls } = recordingSink();
     parser = sink;
     handoff.release();
-    assert.deepEqual(calls, [[IDS, STARTS, LENGTHS, undefined, undefined]]);
+    assert.deepEqual(calls, [[IDS, STARTS, LENGTHS, undefined, undefined, undefined, undefined]]);
   });
 
   it('does not retain an obsolete handoff after the parser falls back', () => {
@@ -165,7 +192,7 @@ describe('deferred entity-index handoff for cold-load memory', () => {
     handoff.release();
     assert.equal(calls.length, 0);
     handoff(IDS, STARTS, LENGTHS, 0, 0);
-    assert.deepEqual(calls, [[IDS, STARTS, LENGTHS, 0, 0]]);
+    assert.deepEqual(calls, [[IDS, STARTS, LENGTHS, 0, 0, undefined, undefined]]);
   });
 
   it('releases a slow geometry stream before the parser needs its own fallback scan', { timeout: 2000 }, async () => {
@@ -176,7 +203,7 @@ describe('deferred entity-index handoff for cold-load memory', () => {
       }), true, 1);
       handoff(IDS, STARTS, LENGTHS, 3, 1);
     });
-    assert.deepEqual(calls, [[IDS, STARTS, LENGTHS, 3, 1]]);
+    assert.deepEqual(calls, [[IDS, STARTS, LENGTHS, 3, 1, undefined, undefined]]);
   });
 
   it('reports delivery failure without retrying stale columns at shutdown', () => {

@@ -10,7 +10,8 @@
 import {
   AUTO_OUT_OF_CORE_MIN_BYTES,
   canRunWorkerPool,
-  readGlobalInstancingFlag,
+  planLoadWorkerCount,
+  readOutOfCoreBudgetBytes,
   readOutOfCoreFlagForSize,
   type BlockedSourceTransfer,
 } from '@ifc-lite/geometry';
@@ -18,7 +19,8 @@ import { WorkerParser } from '@ifc-lite/parser/browser';
 import { detectFormat, sourceBytesFromTransferable, type IfcSourceBytes } from '@ifc-lite/parser';
 import { headIsZip } from './sourceBuffers.js';
 import { planCacheWrite } from '../cacheTier.js';
-import { isMeshOnlyCacheEnabled } from '../../store/constants.js';
+import { getGeomWorkerOverride, isMeshOnlyCacheEnabled } from '../../store/constants.js';
+import { isGlobalInstancingEnabled } from '../../utils/gpuInstancingConfig.js';
 import { CACHE_MAX_SOURCE_SIZE, CACHE_MESH_ONLY_MAX_SIZE, CACHE_SIZE_THRESHOLD } from '../../utils/ifcConfig.js';
 import type { GeometryKernelLoad } from './geometryEventSource.js';
 
@@ -28,6 +30,8 @@ export interface StreamingFileOocCheck {
   pointCloudFormat: string | null;
   mergeLayers: boolean;
   kernel: GeometryKernelLoad;
+  readFeatureFlag?: (key: string) => unknown;
+  workerCountOverride?: number;
 }
 
 /**
@@ -40,8 +44,17 @@ export function canStreamFileOutOfCore(input: StreamingFileOocCheck): boolean {
   if (detectFormat(input.headBuf) !== 'ifc') return false;
   if (input.fileSize < AUTO_OUT_OF_CORE_MIN_BYTES) return false;
   if (!canRunWorkerPool() || !WorkerParser.isSupported()) return false;
-  if (input.kernel.kind !== 'exact' || input.mergeLayers || readGlobalInstancingFlag()) return false;
+  if (input.kernel.kind !== 'exact' || input.mergeLayers || isGlobalInstancingEnabled(input.readFeatureFlag)) return false;
   if (!readOutOfCoreFlagForSize(input.fileSize)) return false;
+  const fileSizeMB = input.fileSize / (1024 * 1024);
+  const plannedWorkers = planLoadWorkerCount(
+    fileSizeMB,
+    input.workerCountOverride ?? getGeomWorkerOverride(),
+    true,
+    readOutOfCoreBudgetBytes(input.fileSize) / (1024 * 1024),
+  ).count;
+  // geometry-parallel.ts gates file-shard scanning on `workers.length >= 2`.
+  if (plannedWorkers < 2) return false;
   const cache = input.kernel.cachePlan(planCacheWrite(input.fileSize, {
     meshOnlyEnabled: isMeshOnlyCacheEnabled(),
     minSize: CACHE_SIZE_THRESHOLD,
@@ -66,6 +79,18 @@ function createDeferredPlacementIdentity(): DeferredPlacementIdentity {
   };
 }
 
+function safeFallbackIdentity(fallback: () => Promise<string | undefined>): Promise<string | undefined> {
+  try {
+    return Promise.resolve(fallback()).catch((err) => {
+      console.warn('[useIfc] OOC fallback placement identity failed:', err);
+      return undefined;
+    });
+  } catch (err) {
+    console.warn('[useIfc] OOC fallback placement identity threw:', err);
+    return Promise.resolve(undefined);
+  }
+}
+
 export interface StreamingFileOocSession {
   readonly active: boolean;
   bindPlacementIdentity(publish: (identity: string) => void, isStale: () => boolean): Promise<string | undefined> | null;
@@ -82,6 +107,8 @@ export interface StreamingFileOocSession {
     fallbackIdentity: () => Promise<string | undefined>,
     startParser: () => void,
   ): void;
+  /** Resolve deferred identity from File when a server load handles the model instead of local geometry. */
+  resolveServerIdentity(fallbackIdentity: () => Promise<string | undefined>): void;
   markParserStarted(): void;
   resolveMainThreadSource(buffer: ArrayBuffer | SharedArrayBuffer, file: File): Promise<ArrayBuffer | IfcSourceBytes>;
   cleanup(onUnlaunchedParser: () => void): void;
@@ -109,14 +136,22 @@ export function createStreamingFileOocSession(active: boolean): StreamingFileOoc
     getBlockedSource: () => blockedSource,
     isParserPending: () => parserLaunchPending,
     onBlockedSource(blocked, identity, fallbackIdentity, startParser) {
-      deferred?.resolve(identity ?? fallbackIdentity());
+      if (!parserLaunchPending) return;
+      parserLaunchPending = false;
       blockedSource = blocked;
-      if (parserLaunchPending) startParser();
+      deferred?.resolve(identity ?? safeFallbackIdentity(fallbackIdentity));
+      startParser();
     },
     onFallbackToDirectFile(fallbackIdentity, startParser) {
       if (!parserLaunchPending) return;
-      deferred?.resolve(fallbackIdentity());
+      parserLaunchPending = false;
+      deferred?.resolve(safeFallbackIdentity(fallbackIdentity));
       startParser();
+    },
+    resolveServerIdentity(fallbackIdentity) {
+      if (!active) return;
+      parserLaunchPending = false;
+      deferred?.resolve(safeFallbackIdentity(fallbackIdentity));
     },
     markParserStarted() {
       parserLaunchPending = false;

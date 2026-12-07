@@ -358,4 +358,32 @@ describe('assembleBlockedSource & blockStoreByteSource', () => {
     expect(a1.blockedSource.contentKey).toBe(a2.blockedSource.contentKey);
     expect(a1.blockedSource.contentKey).not.toBe(b1.blockedSource.contentKey);
   });
+
+  it('rejects unaligned verbatim blocks and unknown storedMask values during assembly', async () => {
+    expect(stitch.assembleBlockedSource).toBeDefined();
+    const fileSize = stitch.FILE_SHARD_BLOCK_SIZE + 2; // 65,538 bytes -> 2 blocks (65,536 + 2)
+    await expect(stitch.assembleBlockedSource([
+      {
+        compressedBlocks: new Uint8Array(stitch.FILE_SHARD_BLOCK_SIZE - 1),
+        blockSizes: Uint32Array.from([stitch.FILE_SHARD_BLOCK_SIZE - 1]),
+        storedMask: Uint8Array.from([1]),
+        sha256ChunkHexes: [],
+      },
+      {
+        compressedBlocks: new Uint8Array(3),
+        blockSizes: Uint32Array.from([3]),
+        storedMask: Uint8Array.from([1]),
+        sha256ChunkHexes: [],
+      },
+    ], fileSize)).rejects.toThrow(/verbatim block size/);
+
+    await expect(stitch.assembleBlockedSource([
+      {
+        compressedBlocks: new Uint8Array(4),
+        blockSizes: Uint32Array.from([4]),
+        storedMask: Uint8Array.from([9]),
+        sha256ChunkHexes: [],
+      },
+    ], 4)).rejects.toThrow(/unknown storedMask/);
+  });
 });

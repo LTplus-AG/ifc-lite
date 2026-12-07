@@ -157,7 +157,7 @@ export function runSparsePrepass(
       case CLASS_PROJECT: if (projectId === undefined) projectId = id; break;
       case CLASS_SITE:
         if (siteId === undefined) siteId = id;
-        if (!isDisabledType[ti]) geomJobRows.push(i);
+        if ((cls & CLASS_FLAG_GEOMETRY_JOB) !== 0 && !isDisabledType[ti]) geomJobRows.push(i);
         break;
       case CLASS_STYLED_ITEM: styledIds.push(id); break;
       case CLASS_INDEXED_COLOUR_MAP: colourMapIds.push(id); break;

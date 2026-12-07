@@ -131,8 +131,8 @@ export type GeorefPsetKey = keyof typeof GEOREF_PSET_NAMES;
 /**
  * Which of the present georeferencing property sets the reader takes: the
  * operation sets (`mapConversionScaled` then `mapConversion`, else
- * `rigidOperation`), and the CRS set (`projectedCRS`, else `geographicCRS` for
- * a rigid operation) when there is an operation to place by. The one statement of that rule.
+ * `rigidOperation`), and the CRS set: `projectedCRS`, with or without an
+ * operation (#12665), else `geographicCRS` for a rigid operation. The one statement of that rule.
  */
 export function georefPsetsInUse(present: Partial<Record<GeorefPsetKey, unknown>>): {
   operation: GeorefPsetKey[];
@@ -143,9 +143,8 @@ export function georefPsetsInUse(present: Partial<Record<GeorefPsetKey, unknown>
     ? (['mapConversionScaled', 'mapConversion'] as const).filter(has)
     : has('rigidOperation') ? ['rigidOperation'] : [];
   // A geographic CRS set is lon/lat: it places only a rigid operation (in plane angles), never a conversion set.
-  const crs = operation.length === 0 ? undefined
-    : has('projectedCRS') ? 'projectedCRS'
-      : has('geographicCRS') && operation[0] === 'rigidOperation' ? 'geographicCRS' : undefined;
+  const crs = has('projectedCRS') ? 'projectedCRS'
+    : has('geographicCRS') && operation[0] === 'rigidOperation' ? 'geographicCRS' : undefined;
   return { operation, crs };
 }
 
@@ -184,6 +183,9 @@ function asString(value: string | number | undefined): string | undefined {
   if (typeof value === 'number') return String(value);
   return undefined;
 }
+
+/** {@link asString}, with a blank name as no name, as in Rust (#12665). */
+const nonBlank = (value: string | number | undefined): string | undefined => asString(value)?.trim() ? asString(value) : undefined;
 
 /**
  * Delegates outright rather than short-circuiting an already-`number` value.
@@ -264,8 +266,12 @@ export function extractEPSetMapConversion(
   const used = georefPsetsInUse(found);
   const operationPsets = used.operation.flatMap((key) => found[key] ?? []);
   const rigidPset = used.operation[0] === 'rigidOperation' ? found.rigidOperation : undefined;
-  const pset = operationPsets[operationPsets.length - 1];
-  if (!pset) return null;
+  const pset = operationPsets.at(-1);
+  const crsPset = used.crs && found[used.crs];
+  // With no operation set, an ePSet_ProjectedCRS still declares its CRS,
+  // placing nothing, as an IfcProjectedCRS without an IfcMapConversion does (#12665).
+  const idOwner = pset ?? crsPset;
+  if (!idOwner) return null;
   const copies = operationPsets.flatMap((p) => readPsetNominalValues(entities, p).map(([name, nominal]) => ({ p, name, nominal })));
   const values = scalarValues(copies.map(({ name, nominal }) => [name, nominal] as const));
 
@@ -273,12 +279,11 @@ export function extractEPSetMapConversion(
   // operation's TargetCRS (the ifc-georeferencer tool writes both as the
   // same EPSG label). Without this the EPSG code in the file was never
   // surfaced on the property-set path.
-  const crsPset = used.crs && found[used.crs];
   const crs: CrsPset | null = crsPset
     ? { pset: crsPset, values: readPsetSingleValues(entities, crsPset), geographic: used.crs === 'geographicCRS' }
     : null;
-  const crsName = asString(crs?.values['Name']) ?? asString(values['TargetCRS']);
-  const projectedCRS = crsFromPset(crs, crsName, pset.expressId);
+  const crsName = nonBlank(crs?.values['Name']) ?? nonBlank(values['TargetCRS']);
+  const projectedCRS = crsFromPset(crs, crsName, idOwner.expressId);
 
   // The twin of the refusal in `georef-map-conversion.ts`: a placement
   // component the double range cannot hold refuses the placement instead of
@@ -301,7 +306,7 @@ export function extractEPSetMapConversion(
     );
   }
 
-  const mapConversion: MapConversion | null = refused
+  const mapConversion: MapConversion | null = refused || !pset
     ? null
     : rigidPset
       ? readRigidOperation(entities, entitiesByType, rigidPset, crs)
@@ -337,7 +342,7 @@ export function extractEPSetMapConversion(
   }
 
   if (!mapConversion) {
-    // Parity with the native path, where a refused conversion leaves
+    // A CRS-only file (#12665), or parity with the native path, where a refused conversion leaves
     // `mapConversion` and `transformMatrix` absent while an `IfcProjectedCRS`
     // still claims `hasGeoreference` — the file does declare a CRS, it just
     // carries no usable placement. `source` stays absent for the same reason

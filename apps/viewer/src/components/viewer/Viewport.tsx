@@ -13,6 +13,7 @@ import { createPlacedEntityBoundsLookup, placedBoundsExcludingTypes } from '@/li
 import { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import { Renderer, type VisualEnhancementOptions, type LightingEnvironment } from '@ifc-lite/renderer';
 import type { MeshData, CoordinateInfo, PointCloudAsset } from '@ifc-lite/geometry';
+import { applyViewpointToCamera } from '@/lib/presentation/apply-viewpoint';
 import { useViewerStore, resolveEntityRef, type CameraViewpoint } from '@/store';
 import { LIGHTING_PRESETS } from '@/lib/lighting-presets';
 import { presetViewRotation } from '@/lib/preset-view-orientation';
@@ -659,25 +660,9 @@ export function Viewport({
         renderer.requestRender();
       };
       const applyViewpoint = (viewpoint: CameraViewpoint, animate = true, durationMs = 300) => {
-        camera.setProjectionMode(viewpoint.projectionMode);
+        applyViewpointToCamera(camera, viewpoint, animate, durationMs);
         // Unchanged mode: skip the store write, which notifies every subscriber.
         if (useViewerStore.getState().projectionMode !== viewpoint.projectionMode) useViewerStore.setState({ projectionMode: viewpoint.projectionMode });
-        camera.setFOV(viewpoint.fov);
-        if (
-          viewpoint.projectionMode === 'orthographic' &&
-          typeof viewpoint.orthoSize === 'number' &&
-          Number.isFinite(viewpoint.orthoSize)
-        ) {
-          camera.setOrthoSize(viewpoint.orthoSize);
-        }
-
-        if (animate) {
-          camera.animateToWithUp(viewpoint.position, viewpoint.target, viewpoint.up, durationMs);
-        } else {
-          camera.setPosition(viewpoint.position.x, viewpoint.position.y, viewpoint.position.z);
-          camera.setTarget(viewpoint.target.x, viewpoint.target.y, viewpoint.target.z);
-          camera.setUp(viewpoint.up.x, viewpoint.up.y, viewpoint.up.z);
-        }
 
         renderCurrent();
         updateCameraRotationRealtime(camera.getRotation());

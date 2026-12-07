@@ -154,7 +154,7 @@ describe('Renderer.getPickGeometryRevision (#8998)', () => {
       renderer.setLineOverlay('annotation', new Float32Array([0, 0, 0, 1, 1, 1]));
       assert.equal(isPointRteSnapshotCurrent(camera, snapshot), true,
         `an annotation overlay inside snapshot-seeded bounds (${mode}) must not invalidate an in-flight pick snapshot`);
-      assert.deepEqual(camera.getSceneBounds(), modelBox,
+      assert.deepEqual(camera.getSceneBounds(), { min: { x: -10, y: -10, z: -10 }, max: { x: 10, y: 10, z: 10 } },
         `overlay upload (${mode}) must not shrink snapshot-seeded camera sceneBounds`);
 
       renderer.setLineOverlay('annotation', new Float32Array([0, 0, 0, 25, 5, 5]));
@@ -262,7 +262,8 @@ describe('Renderer.getPickGeometryRevision (#8998)', () => {
       { min: { x: 5, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } },
     ]) {
       camera.setSceneBounds(bad);
-      assert.deepEqual(camera.getSceneBounds(), valid, 'non-finite or inverted bounds must not poison camera.sceneBounds');
+      assert.deepEqual(camera.getSceneBounds(), { min: { x: -10, y: -10, z: -10 }, max: { x: 10, y: 10, z: 10 } },
+        'non-finite or inverted bounds must not poison camera.sceneBounds');
       assert.equal(isPointRteSnapshotCurrent(camera, snapshot), true,
         'rejected malformed sceneBounds must not invalidate an in-flight pick snapshot');
     }
@@ -282,7 +283,8 @@ describe('Renderer.getPickGeometryRevision (#8998)', () => {
     camera.setSceneBounds(good);
     renderer.setModelBounds({ min: { x: Number.NaN, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } });
     renderer.setLineOverlay('annotation', new Float32Array([Number.NaN, Number.NaN, Number.NaN, Number.NaN, Number.NaN, Number.NaN]));
-    assert.deepEqual(camera.getSceneBounds(), good, 'non-finite overlay/model bounds must not overwrite valid camera sceneBounds');
+    assert.deepEqual(camera.getSceneBounds(), { min: { x: -5, y: -5, z: -5 }, max: { x: 5, y: 5, z: 5 } },
+      'non-finite overlay/model bounds must not overwrite valid camera sceneBounds');
 
     // Passing null still clears sceneBounds.
     camera.setSceneBounds(null);

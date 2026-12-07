@@ -618,21 +618,8 @@ export class Camera {
     this.updateMatrices();
   }
 
-  /**
-   * Set scene bounds for tight orthographic near/far plane computation.
-   * Call this when geometry is loaded or changed.
-   */
-  /**
-   * Set scene bounds for automatic orthographic near/far plane calculation.
-   * Rejects non-finite or inverted boxes so malformed viewpoints cannot poison
-   * `sceneBounds` (#2441/#12878). Pass `{ preservePerspectivePick: true }` when
-   * an overlay upload only updates bounds metadata without changing the active
-   * perspective projection (#12878).
-   */
-  setSceneBounds(
-    bounds: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } } | null,
-    options?: { preservePerspectivePick?: boolean },
-  ): void {
+  /** Set scene bounds for orthographic near/far fit; ignores non-finite/inverted boxes (#12878). */
+  setSceneBounds(bounds: Bounds3 | null, options?: { preservePerspectivePick?: boolean }): void {
     if (bounds !== null && !isUsableBounds(bounds.min, bounds.max)) return;
     this.state.sceneBounds = bounds;
     if (options?.preservePerspectivePick && this.state.projectionMode !== 'orthographic') return;

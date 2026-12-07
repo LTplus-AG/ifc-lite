@@ -149,6 +149,8 @@ export class MergedGuids extends Map<string, GuidRecord> {
   /** Final id → repeated GlobalId for each kept-apart copy; single source of truth for warnings and releaseOmitted. */
   private readonly keptApartById = new Map<number, string>();
   private readonly copies = new Map<string, Array<{ finalId: number; minted: string }>>();
+  /** Per occurrence: two models can share a label, so the named set may be smaller. */
+  private containerDiffsCount = 0;
   private readonly containerDiffs = new Set<string>();
 
   /** A record repeating `guid` was kept apart by content and re-stamped as `minted`, written as `finalId`. */
@@ -186,6 +188,7 @@ export class MergedGuids extends Map<string, GuidRecord> {
       if (guid === undefined || prior === undefined || prior.finalId !== finalId) continue;
       const type = (completeIndex.get(id)?.type ?? '').toUpperCase();
       if (!isSharedContainerType(type) || !contentDiffers(prior, recordOrigin(origin, id))) continue;
+      this.containerDiffsCount++;
       this.containerDiffs.add(`${normalizeIfcTypeName(type)} ${guid} from model ${modelId}`);
     }
   }
@@ -221,10 +224,10 @@ export class MergedGuids extends Map<string, GuidRecord> {
     if (this.keptApartById.size > 0) {
       out.push(...keptApartWarnings(lines, this.keptApartById, untyped, modelOffsets, readLeadingGuid));
     }
-    if (this.containerDiffs.size > 0) {
+    if (this.containerDiffsCount > 0) {
       const named = [...this.containerDiffs].sort(compareCodePoints).join('; ');
       out.push(
-        `${this.containerDiffs.size} spatial container(s) unified by GlobalId with differing attributes; the earlier model's attributes were kept (#12661): ${named}`,
+        `${this.containerDiffsCount} spatial container(s) unified by GlobalId with differing attributes; the earlier model's attributes were kept (#12661): ${named}`,
       );
     }
     return out;

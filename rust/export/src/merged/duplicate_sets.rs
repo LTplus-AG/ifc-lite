@@ -136,6 +136,8 @@ pub(in crate::merged) struct KeptApart {
     by_id: HashMap<u32, String>,
     copies: HashMap<String, Vec<(u32, String)>>,
     models: Vec<(u32, String)>,
+    /// Per occurrence: two models can share a label, so the named set may be smaller.
+    container_diffs_count: usize,
     container_diffs: BTreeSet<String>,
 }
 
@@ -163,6 +165,7 @@ impl KeptApart {
     /// Record unified spatial containers whose own attributes differed from the earlier model's (#12661).
     pub(in crate::merged) fn note_container_diffs(&mut self, diffs: &[(String, String)], model_label: &str) {
         for (ty, guid) in diffs {
+            self.container_diffs_count += 1;
             self.container_diffs.insert(format!("{ty} {guid} from model {model_label}"));
         }
     }
@@ -179,11 +182,11 @@ impl KeptApart {
         if !self.by_id.is_empty() {
             out_warnings.extend(kept_apart_warnings(out, &self.by_id, untyped, &self.models));
         }
-        if !self.container_diffs.is_empty() {
+        if self.container_diffs_count > 0 {
             let named: Vec<&str> = self.container_diffs.iter().map(String::as_str).collect();
             out_warnings.push(format!(
                 "{} spatial container(s) unified by GlobalId with differing attributes; the earlier model's attributes were kept (#12661): {}",
-                named.len(), named.join("; "),
+                self.container_diffs_count, named.join("; "),
             ));
         }
         out_warnings

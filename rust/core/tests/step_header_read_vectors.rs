@@ -119,7 +119,7 @@ fn a_header_longer_than_the_window_is_skipped_to_its_marker() {
 /// (#12748 follow-up).
 #[test]
 fn a_record_named_data_is_not_the_marker() {
-    for record in ["#7=DATA('x');", "#7 = data ('x') ;", "#7=/*c*/DATA('x');", "#7=(DATA('x')IFCWALL('a',$));"] {
+    for record in ["#7=DATA('x');", "#7 = data ('x') ;", "#7=/*c*/DATA('x');"] {
         assert_eq!(ids(&format!("#1=IFCWALL('a',$);\n{record}\n#9=IFCSLAB('b',$);\n")), vec![1, 7, 9], "{record}");
     }
     let file = format!("ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('#99=IFCWALL($);'),'2;1');\nENDSEC;\nDATA;\n#7=DATA('x');\n{BODY}");

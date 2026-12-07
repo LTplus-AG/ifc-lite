@@ -135,10 +135,11 @@ const MAX_HEADER_WALK_BYTES: usize = 16 * MAX_HEADER_BYTES;
 /// the top as before. Without it, `#99=...` in the strings of a header past
 /// the window was scanned as a record (#12846 follow-up).
 ///
-/// Not handled, on purpose: an ed.3 REFERENCE or ANCHOR section with
-/// `#50=<uri>;` entries (the `#` ends the walk), a malformed first line such
-/// as `ISO_10303_21;`, and joined exchange files whose second header is past
-/// the window (`END-ISO-10303-21` ends the walk). Those still scan from the
+/// Not handled, on purpose: an ed.3 REFERENCE section with `#50=<uri>;`
+/// entries (the `#` ends the walk), a malformed first line such as
+/// `ISO_10303_21;`, a header statement missing its `;` before the marker,
+/// and joined exchange files whose second header is past the window
+/// (`END-ISO-10303-21` ends the walk). Those still scan from the
 /// top when their marker is past the window.
 fn marker_past_window(bytes: &[u8]) -> Option<usize> {
     let text = &bytes[..bytes.len().min(MAX_HEADER_WALK_BYTES)];

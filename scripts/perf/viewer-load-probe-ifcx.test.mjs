@@ -92,6 +92,8 @@ test('an overlay commit waits while the model it replaces is still open, then ta
   Object.assign(globalThis.__benchSettle, { replaces: true, before: ['old'] });
   globalThis.__ifc_lite_viewer_store__ = both;
   assert.equal(interactiveProbeIfcx(1), null, 'not published yet: the old model is expected');
+  globalThis.__ifc_lite_viewer_store__ = { getState: () => ({ ...both.getState(), error: 'refused' }) };
+  assert.match(interactiveProbeIfcx(1).error, /overlay commit failed: refused/, 'no wait for the timeout');
   page({ spans: [span('finalize.publish', 290, 300), span('camera.fit', 330, 345)], hook: () => true });
   Object.assign(globalThis.__benchSettle, { replaces: true, before: ['old'] });
   assert.equal(interactiveProbeIfcx(1).interactiveMs, 410);

@@ -17,6 +17,7 @@
  * the committed value, the expected layer count and the cold load's mesh count.
  */
 
+import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -72,8 +73,9 @@ async function session({ chromium, baseUrl, fixture, path, commits, overlayDir }
       args: ['--no-first-run', '--window-size=1920,1080', '--window-position=0,0'] });
     await context.addInitScript(BOOT_OBSERVERS, { countersOff: true });
     const page = await openViewerPage(context, `${baseUrl}/?perfTrace=1`);
+    let quietTimeouts = 0; // picks armed while earlier work still ran
     const timed = async (files, overlayCommit) => {
-      await waitShellQuiet(page);
+      if ((await waitShellQuiet(page)).timedOut) quietTimeouts++;
       const open = await openAndWaitInteractive(page, files, { timeoutMs: 10 * 60 * 1000, overlayCommit });
       if (open.clockFrom !== 'change event') throw new Error(`${fixture.name}: clock started at the ${open.clockFrom}`);
       return open;
@@ -91,15 +93,18 @@ async function session({ chromium, baseUrl, fixture, path, commits, overlayDir }
       }
       done.push({ ms: open.interactiveMs, publishMs: open.propsMs });
     }
-    return { cold: { ms: cold.interactiveMs, publishMs: cold.propsMs }, commits: done, meshes, ...browser };
+    return { cold: { ms: cold.interactiveMs, publishMs: cold.propsMs }, commits: done, meshes, quietTimeouts, ...browser };
   } finally {
     await context?.close();
     rmSync(profile, { recursive: true, force: true });
   }
 }
 
-const stats = (xs) => ({ n: xs.length, median: Math.round(median(xs)), q1: Math.round(quantile(xs, 0.25)), q3: Math.round(quantile(xs, 0.75)),
-  min: Math.round(Math.min(...xs)), max: Math.round(Math.max(...xs)) });
+function stats(xs, digits = 0) {
+  const round = (x) => Number(x.toFixed(digits));
+  return { n: xs.length, median: round(median(xs)), q1: round(quantile(xs, 0.25)), q3: round(quantile(xs, 0.75)),
+    min: round(Math.min(...xs)), max: round(Math.max(...xs)) };
+}
 
 function summarize(sessions, commits) {
   const all = sessions.flatMap((s) => s.commits);
@@ -107,7 +112,8 @@ function summarize(sessions, commits) {
     coldMs: stats(sessions.map((s) => s.cold.ms)),
     commitMs: stats(all.map((c) => c.ms)),
     commitPublishMs: stats(all.map((c) => c.publishMs)),
-    load1: stats(sessions.map((s) => s.load1)),
+    load1: stats(sessions.map((s) => s.load1), 1),
+    quietTimeouts: sessions.reduce((sum, s) => sum + s.quietTimeouts, 0),
     // By position in the session: shows drift with stack depth and with memory pressure.
     commitMedianByIndexMs: Array.from({ length: commits }, (_, i) => Math.round(median(sessions.map((s) => s.commits[i].ms)))),
   };
@@ -148,6 +154,8 @@ async function main() {
   const git = (...args) => execFileSync('git', ['-C', ROOT, ...args], { encoding: 'utf8' }).trim();
   const report = {
     commit: git('rev-parse', 'HEAD'), dirty: git('status', '--porcelain') !== '',
+    // The build measured may not be this checkout's: index.html names its hashed bundles.
+    distIndexSha256: createHash('sha256').update(readFileSync(join(dist, 'index.html'))).digest('hex'),
     machine: { cpu: cpus()[0].model, cores: cpus().length, memoryGiB: Math.round(totalmem() / 2 ** 30), platform: process.platform, release: release() },
     rounds, commits,
     summary: Object.fromEntries(Object.entries(sessions).map(([name, s]) => [name, summarize(s, commits)])),

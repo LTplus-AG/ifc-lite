@@ -58,8 +58,8 @@ describe('IfcProjectedCRS + IfcMapConversion to IFC2X3 (#12564)', () => {
     expect(property(out, 'XAxisAbscissa')).toContain('IFCREAL(0.8660254)');
     expect(property(out, 'XAxisOrdinate')).toContain('IFCREAL(0.5)');
     expect(property(out, 'Scale')).toContain('IFCREAL(1.0001)');
-    // Byte-identical on a second export.
-    expect(text(down(await parse(model('IFC4', IFC4))))).toBe(out);
+    // Byte-identical DATA section on a second export (ignoring wall-clock FILE_NAME timestamp).
+    expect(text(down(await parse(model('IFC4', IFC4)))).split('DATA;\n')[1]).toBe(out.split('DATA;\n')[1]);
   });
 
   it('is read back by the georeference reader as the same georeference', async () => {
@@ -95,12 +95,40 @@ describe('IfcProjectedCRS + IfcMapConversion to IFC2X3 (#12564)', () => {
     expect(extractGeoreferencingOnDemand(await parse(out))?.mapConversion?.eastings).toBe(2600000.5);
   });
 
-  it('writes a CRS alone, and leaves unset values out', async () => {
+  it('writes a CRS alone, leaves unset values out, and warns about the CRS-only readback limitation (#12665)', async () => {
     const bare = IFC4.replace(MAP, '').replace("'EPSG:2056','Swiss LV95','CH1903+','LN02','Transverse Mercator','Zone 1',#7", "'EPSG:2056',$,$,$,$,$,$");
-    const out = text(down(await parse(model('IFC4', bare))));
+    const result = down(await parse(model('IFC4', bare)));
+    const out = text(result);
     expect(record(out, 'IFCPROPERTYSET')).toHaveLength(1);
     expect(property(out, 'Description')).toBeUndefined();
     expect(property(out, 'MapUnit')).toBeUndefined();
+    const warning = result.stats.warnings.join('\n');
+    expect(warning).toContain('ePSet_ProjectedCRS');
+    expect(warning).toContain('not returned on readback');
+    expect(warning).toContain('ePSet_MapConversion');
+    expect(warning).toContain('ePSet_MapConversionScaled');
+    expect(warning).toContain('ePSet_RigidOperation');
+    expect(warning).toContain('#12665');
+  });
+
+  it('rejects unknown SI prefixes on MapUnit while accepting unprefixed METRE and known prefixes', async () => {
+    const unknownPrefix = IFC4.replace('#7=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);', '#7=IFCSIUNIT(*,.LENGTHUNIT.,.FOO.,.METRE.);');
+    await expect(Promise.resolve().then(async () => down(await parse(model('IFC4', unknownPrefix))))).rejects.toThrow(/Cannot convert #12=IFCPROJECTEDCRS/);
+    const kilo = IFC4.replace('#7=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);', '#7=IFCSIUNIT(*,.LENGTHUNIT.,.KILO.,.METRE.);');
+    expect(property(text(down(await parse(model('IFC4', kilo)))), 'MapUnit')).toContain("IFCLABEL('KILOMETRE')");
+  });
+
+  it('refuses admission when IfcProject lacks a readable project length unit in UnitsInContext', async () => {
+    const refuses = async (schema: string, data: string) => {
+      await expect(Promise.resolve().then(async () => down(await parse(model(schema, data))))).rejects.toThrow(/Cannot convert #12=IFCPROJECTEDCRS/);
+    };
+    const noUnitsInContext = IFC4.replace("'Zone 1',#7)", "'Zone 1',$)").replace('(#11),#8);', '(#11),$);');
+    await refuses('IFC4X3', noUnitsInContext);
+    const lossReport = analyzeConversionLoss(await parse(model('IFC4X3', noUnitsInContext)), 'IFC4X3', 'IFC2X3');
+    expect(lossReport.hasBlocking).toBe(true);
+    expect(lossReport.entries.find((e) => e.sourceType === 'IFCPROJECTEDCRS')?.kind).toBe('blocked');
+    await refuses('IFC4', IFC4.replace('#8=IFCUNITASSIGNMENT((#14));', '#8=IFCUNITASSIGNMENT(());'));
+    await refuses('IFC4', IFC4.replace('#14=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);', '#14=IFCSIUNIT(*,.LENGTHUNIT.,.FOO.,.METRE.);'));
   });
 
   it('still refuses what it cannot carry whole: a second CRS, a CRS something else names, an unreadable map unit', async () => {
@@ -184,10 +212,15 @@ describe('IfcProjectedCRS + IfcMapConversion to IFC2X3 (#12564)', () => {
     }
   });
 
-  it('reports a carried georeference as carried, not blocked', async () => {
-    const report = analyzeConversionLoss(await parse(model('IFC4', IFC4)), 'IFC4', 'IFC2X3');
+  it('reports a carried georeference as carried unless sourcePrePasses is false', async () => {
+    const store = await parse(model('IFC4', IFC4));
+    const report = analyzeConversionLoss(store, 'IFC4', 'IFC2X3');
     expect(report.hasBlocking).toBe(false);
     expect(report.entries.map((e) => e.sourceType)).not.toContain('IFCPROJECTEDCRS');
+    const noPrePasses = analyzeConversionLoss(store, 'IFC4', 'IFC2X3', { sourcePrePasses: false });
+    expect(noPrePasses.hasBlocking).toBe(true);
+    expect(noPrePasses.entries.find((e) => e.sourceType === 'IFCPROJECTEDCRS')?.kind).toBe('blocked');
+    expect(noPrePasses.entries.find((e) => e.sourceType === 'IFCMAPCONVERSION')?.kind).toBe('blocked');
     const second = analyzeConversionLoss(await parse(model('IFC4', `${IFC4}\n#20=IFCPROJECTEDCRS('EPSG:21781',$,$,$,$,$,$);`)), 'IFC4', 'IFC2X3');
     expect(second.entries.find((e) => e.sourceType === 'IFCPROJECTEDCRS')?.kind).toBe('blocked');
   });

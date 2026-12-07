@@ -2,9 +2,10 @@
 //! The source records and length units `schema_georef_psets.rs` reads (#12564):
 //! lookups by id and type, and the `MapUnit` label of a length unit record.
 
+use crate::schema_structural_axes::list_items;
 use crate::schema_structural_links::{slot_ref, slot_unset};
 use crate::schema_structural_values::{bare_measure, step_string};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 pub(crate) type Index<'a> = BTreeMap<u32, (&'a str, usize, usize)>;
 
@@ -67,7 +68,8 @@ fn conversion_scale(rec: &Records, token: &str) -> Option<f64> {
     } else {
         ifc_lite_core::si_prefix(&enum_name(&unit[2])?)?.factor
     };
-    Some(bare_measure(&measure[0], "IFCLENGTHMEASURE")?.1 * prefix)
+    let scale = bare_measure(&measure[0], "IFCLENGTHMEASURE")?.1 * prefix;
+    (scale.is_finite() && scale > 0.0).then_some(scale)
 }
 
 /// The `MapUnit` label the georeference reader takes for a length unit record: an SI unit as its
@@ -85,7 +87,9 @@ pub(crate) fn unit_label(rec: &Records, unit: u32) -> Option<String> {
         let prefix = if slot_unset(&slots[2]) {
             String::new()
         } else {
-            enum_name(&slots[2])?
+            let name = enum_name(&slots[2])?;
+            ifc_lite_core::si_prefix(&name)?;
+            name
         };
         return (enum_name(&slots[3]).as_deref() == Some("METRE"))
             .then(|| format!("'{prefix}METRE'"));
@@ -97,4 +101,54 @@ pub(crate) fn unit_label(rec: &Records, unit: u32) -> Option<String> {
     let label = ifc_lite_core::infer_map_unit_scale(unquoted(name)?)?;
     let factor = conversion_scale(rec, &slots[3])?;
     ((label - factor).abs() <= 1e-9 * label.abs()).then(|| name.to_string())
+}
+
+fn readable_length_unit(rec: &Records, unit: u32) -> bool {
+    let Some(slots) = rec.slots(unit) else {
+        return false;
+    };
+    let Some(ty) = rec.type_of(unit) else {
+        return false;
+    };
+    if slots.len() != 4 || enum_name(&slots[1]).as_deref() != Some("LENGTHUNIT") {
+        return false;
+    }
+    if ty.eq_ignore_ascii_case("IFCSIUNIT") {
+        let prefix_ok = slot_unset(&slots[2])
+            || enum_name(&slots[2]).is_some_and(|name| ifc_lite_core::si_prefix(&name).is_some());
+        return prefix_ok && enum_name(&slots[3]).as_deref() == Some("METRE");
+    }
+    ty.eq_ignore_ascii_case("IFCCONVERSIONBASEDUNIT") && conversion_scale(rec, &slots[3]).is_some()
+}
+
+/// Whether `IfcProject` `host` declares one readable project length unit in `UnitsInContext` (attr 8).
+pub(crate) fn has_readable_project_length_unit(rec: &Records, host: u32) -> bool {
+    let Some(assign_id) = rec.slots(host).and_then(|s| slot_ref(s.get(8)?)) else {
+        return false;
+    };
+    if !rec
+        .type_of(assign_id)
+        .is_some_and(|ty| ty.eq_ignore_ascii_case("IFCUNITASSIGNMENT"))
+    {
+        return false;
+    }
+    let Some(items) = rec
+        .slots(assign_id)
+        .and_then(|s| (s.len() == 1).then(|| list_items(&s[0])).flatten())
+    else {
+        return false;
+    };
+    let mut length_units = HashSet::new();
+    for item in items {
+        let Some(id) = slot_ref(&item) else { continue };
+        let Some(slots) = rec.slots(id) else { continue };
+        if slots.get(1).and_then(|t| enum_name(t)).as_deref() != Some("LENGTHUNIT") {
+            continue;
+        }
+        if !readable_length_unit(rec, id) {
+            return false;
+        }
+        length_units.insert(id);
+    }
+    length_units.len() == 1
 }

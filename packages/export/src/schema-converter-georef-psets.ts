@@ -48,7 +48,8 @@ function conversionScale(source: SourceRecords, token: string | undefined): numb
   if (!measure || !unit || unit.length !== 4 || source.type(unitId) !== 'IFCSIUNIT' || enumName(unit[1]) !== 'LENGTHUNIT' || enumName(unit[3]) !== 'METRE') return null;
   const prefix = slotUnset(unit[2]) ? 1 : SI_PREFIX_MULTIPLIERS[enumName(unit[2]) ?? ''];
   const value = bareMeasure(measure[0], 'IFCLENGTHMEASURE');
-  return prefix === undefined || value === null ? null : Number(value) * prefix;
+  const scale = prefix === undefined || value === null ? null : Number(value) * prefix;
+  return scale !== null && Number.isFinite(scale) && scale > 0 ? scale : null;
 }
 
 /**
@@ -65,12 +66,44 @@ function unitLabel(source: SourceRecords, ref: number): string | null {
   const type = source.type(ref);
   if (type === 'IFCSIUNIT') {
     const prefix = slotUnset(slots[2]) ? '' : enumName(slots[2]);
-    return prefix !== null && enumName(slots[3]) === 'METRE' ? literal(`${prefix}METRE`) : null;
+    if (prefix === null || (prefix !== '' && !Object.hasOwn(SI_PREFIX_MULTIPLIERS, prefix))) return null;
+    return enumName(slots[3]) === 'METRE' ? literal(`${prefix}METRE`) : null;
   }
   const name = type === 'IFCCONVERSIONBASEDUNIT' ? stepString(slots[2]) : null;
   const label = name ? inferMapUnitScaleFromLabel(name) : undefined;
   const factor = label === undefined ? null : conversionScale(source, slots[3]);
   return name && label !== undefined && factor !== null && Math.abs(label - factor) <= 1e-9 * Math.abs(label) ? literal(name) : null;
+}
+
+/** Whether `ref` is a readable length unit (`IfcSIUnit` in metres or `IfcConversionBasedUnit` with positive metre factor). */
+function readableLengthUnit(source: SourceRecords, ref: number): boolean {
+  const slots = source.slots(ref);
+  if (!slots || slots.length !== 4 || enumName(slots[1]) !== 'LENGTHUNIT') return false;
+  const type = source.type(ref);
+  if (type === 'IFCSIUNIT') {
+    const prefix = slotUnset(slots[2]) ? '' : enumName(slots[2]);
+    return prefix !== null && (prefix === '' || Object.hasOwn(SI_PREFIX_MULTIPLIERS, prefix)) && enumName(slots[3]) === 'METRE';
+  }
+  return type === 'IFCCONVERSIONBASEDUNIT' && conversionScale(source, slots[3]) !== null;
+}
+
+/** Whether `IfcProject` `host` declares one readable project length unit in `UnitsInContext` (attr 8). */
+function hasReadableProjectLengthUnit(source: SourceRecords, host: number): boolean {
+  const assignId = slotRef(source.slots(host)?.[8]);
+  if (assignId === null || source.type(assignId) !== 'IFCUNITASSIGNMENT') return false;
+  const assignSlots = source.slots(assignId);
+  const items = assignSlots?.length === 1 ? listItems(assignSlots[0]) : null;
+  if (!items || items.length === 0) return false;
+  const lengthUnits = new Set<number>();
+  for (const item of items) {
+    const id = slotRef(item);
+    if (id === null) continue;
+    const slots = source.slots(id);
+    if (!slots || enumName(slots[1]) !== 'LENGTHUNIT') continue;
+    if (!readableLengthUnit(source, id)) return false;
+    lengthUnits.add(id);
+  }
+  return lengthUnits.size === 1;
 }
 
 /** Whether a CoordinateSpaceDimension token is the STEP integer 3, in any spelling (`3`, `+3`, `03`). */
@@ -112,6 +145,7 @@ export class GeorefPsets {
     const conversions = CONVERSIONS.flatMap((type) => source.ids(type));
     const hosts = source.ids('IFCPROJECT');
     if (crsIds.length !== 1 || conversions.length > 1 || hosts.length === 0) return;
+    if (!hasReadableProjectLengthUnit(source, hosts[0])) return;
     const hostGuid = stepString(source.slots(hosts[0])?.[0]);
     if (hostGuid === null) return;
     const [crs] = crsIds;
@@ -213,7 +247,11 @@ export class GeorefPsets {
   warnings(): string[] {
     if (this.sets.length === 0) return [];
     const names = this.sets.map((set) => set.name).join(' and ');
-    return [`${this.omitted.size} IfcProjectedCRS/IfcMapConversion record(s) are written as the ${names} propert${this.sets.length === 1 ? 'y set' : 'y sets'} of IfcProject #${this.host}: IFC2X3 has neither entity (#12564).`];
+    const base = `${this.omitted.size} IfcProjectedCRS/IfcMapConversion record(s) are written as the ${names} propert${this.sets.length === 1 ? 'y set' : 'y sets'} of IfcProject #${this.host}: IFC2X3 has neither entity (#12564).`;
+    if (this.sets.length === 1 && this.sets[0].name === 'ePSet_ProjectedCRS') {
+      return [`${base} The CRS remains in the file as ePSet_ProjectedCRS, but is not returned on readback when none of ePSet_MapConversion, ePSet_MapConversionScaled, or ePSet_RigidOperation exists (#12665).`];
+    }
+    return [base];
   }
 }
 

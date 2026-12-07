@@ -178,14 +178,62 @@ fn a_scaled_conversion_keeps_its_factors_12564() {
 }
 
 #[test]
-fn a_crs_alone_is_written_and_unset_values_are_left_out_12564() {
+fn a_crs_alone_is_written_and_warns_about_readback_limitation_12564() {
     let bare = ifc4().replace(MAP, "").replace(
         "'EPSG:2056','Swiss LV95','CH1903+','LN02','Transverse Mercator','Zone 1',#7",
         "'EPSG:2056',$,$,$,$,$,$",
     );
-    let (out, _) = down(&model("IFC4", &bare)).unwrap();
+    let (out, warnings) = down(&model("IFC4", &bare)).unwrap();
     assert_eq!(records(&out, "IFCPROPERTYSET").len(), 1);
     assert!(property(&out, "Description").is_none() && property(&out, "MapUnit").is_none());
+    let joined = warnings.join("\n");
+    for needle in [
+        "ePSet_ProjectedCRS",
+        "not returned on readback",
+        "ePSet_MapConversion",
+        "ePSet_MapConversionScaled",
+        "ePSet_RigidOperation",
+        "#12665",
+    ] {
+        assert!(joined.contains(needle), "missing {needle:?} in {joined}");
+    }
+}
+
+#[test]
+fn unknown_si_prefix_on_map_unit_is_refused_while_known_prefixes_are_carried_12564() {
+    let unknown = ifc4().replace(
+        "#7=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+        "#7=IFCSIUNIT(*,.LENGTHUNIT.,.FOO.,.METRE.);",
+    );
+    let error = down(&model("IFC4", &unknown)).unwrap_err();
+    assert!(error.contains("IFCPROJECTEDCRS"), "{error}");
+
+    let kilo = ifc4().replace(
+        "#7=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+        "#7=IFCSIUNIT(*,.LENGTHUNIT.,.KILO.,.METRE.);",
+    );
+    let (out, _) = down(&model("IFC4", &kilo)).unwrap();
+    assert!(property(&out, "MapUnit").is_some_and(|l| l.contains("IFCLABEL('KILOMETRE')")));
+}
+
+#[test]
+fn missing_or_unreadable_project_length_unit_refuses_admission_12564() {
+    let no_units = ifc4()
+        .replace("'Zone 1',#7)", "'Zone 1',$)")
+        .replace("(#11),#8);", "(#11),$);");
+    let error = down(&model("IFC4X3", &no_units)).unwrap_err();
+    assert!(error.contains("IFCPROJECTEDCRS"), "{error}");
+
+    for bad in [
+        ifc4().replace("#8=IFCUNITASSIGNMENT((#14));", "#8=IFCUNITASSIGNMENT(());"),
+        ifc4().replace(
+            "#14=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+            "#14=IFCSIUNIT(*,.LENGTHUNIT.,.FOO.,.METRE.);",
+        ),
+    ] {
+        let error = down(&model("IFC4", &bad)).unwrap_err();
+        assert!(error.contains("IFCPROJECTEDCRS"), "{error}");
+    }
 }
 
 #[test]

@@ -17,9 +17,11 @@ so any wasm32 line that differs from native fails. The pin is absolute, not a
 native-vs-wasm32 diff, because no single run sees both targets: each leg can
 only compare itself with a recorded value, as `mesh_determinism` does.
 
-Box inputs carry per-face outward normals, as an extrusion emits them. The
-boolean and clip outputs do not read input normals; only results that hand an
-input back carry them.
+Box inputs carry per-face outward normals, as an extrusion emits them.
+`clip_mesh` recomputes each output triangle's normal (`add_triangle_to_mesh` in
+`csg/mod.rs`). For the boolean cases here, changing the input normals from
+zero to face normals left every kernel and subtract line unchanged; only the
+`union_mesh` results that hand an input back moved.
 
 Inputs are built without trig except where a case says so: boxes, rotations by
 the exact 0.6/0.8 cosine/sine pair, and literal profile points.

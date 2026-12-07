@@ -87,6 +87,7 @@ fn cuboid(o: [f64; 3], size: [f64; 3]) -> Mesh {
 /// literals, so no target libm is involved), then translated. Normals turn
 /// with the positions.
 fn rotated(m: &Mesh, t: [f64; 3]) -> Mesh {
+    assert_eq!(m.normals.len(), m.positions.len(), "rotated() needs one normal per vertex");
     let (c, s) = (0.6_f64, 0.8_f64);
     let mut out = Mesh::with_capacity(m.vertex_count(), m.indices.len());
     for (p, n) in m.positions.chunks_exact(3).zip(m.normals.chunks_exact(3)) {
@@ -103,7 +104,8 @@ fn rotated(m: &Mesh, t: [f64; 3]) -> Mesh {
 
 /// Overlapping unit boxes whose seams drift a few µm off the snap grid, so
 /// faces are near-coplanar and the exact predicates escalate past the
-/// interval filter (the #1109 budget fixture from `bool_failure_test.rs`),
+/// interval filter (the #1109 budget fixture's geometry from
+/// `bool_failure_test.rs`, built here with per-face vertices),
 /// and the unit box the budget cases subtract from or union with it.
 fn near_coplanar_pair() -> (Mesh, Mesh) {
     let mut host = Mesh::new();

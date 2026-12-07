@@ -47,19 +47,7 @@ pub(super) fn format_scaled_real(v: f64) -> Option<String> {
     if v == 0.0 {
         return Some("0.".to_owned());
     }
-    let rounded = round_12_significant(v)?;
-    if !rounded.is_finite() {
-        return None;
-    }
-    let mut s = format!("{rounded}");
-    if let Some(pos) = s.find(['e', 'E']) {
-        let (mant, exp) = s.split_at(pos);
-        let exp_upper = exp.to_ascii_uppercase();
-        s = if mant.contains('.') { format!("{mant}{exp_upper}") } else { format!("{mant}.{exp_upper}") };
-    } else if !s.contains('.') {
-        s.push('.');
-    }
-    Some(s)
+    round_12_significant(v).filter(|r| r.is_finite()).map(crate::step_log::format_step_real)
 }
 
 fn number_to_f64(n: StepNumber) -> Option<f64> {

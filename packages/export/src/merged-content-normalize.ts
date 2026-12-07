@@ -90,7 +90,7 @@ export function buildModelOrigins<M extends { id: string; dataStore: IfcDataStor
       targetSchema,
       scale: length,
       factors,
-      units: factorsAreIdentity(factors) ? undefined : inheritedUnitLookup(model.dataStore),
+      units: inheritedUnitLookup(model.dataStore),
       timeScale: () => (timeScale ??= { value: sourceTimeScale(model.dataStore) }).value,
       bytes: asSourceBytes(model.dataStore.source),
       index: getCompleteEntityIndex(model.dataStore),
@@ -123,10 +123,9 @@ export function normalizeRecordForContentKey(origin: ModelOrigin, span: RecordSp
     try {
       const type = span.type.toUpperCase();
       const legacySchema = sourceSchema === 'IFC2X3' ? 'IFC2X3' : undefined;
-      const scale = (record: string, cells?: Parameters<typeof rescaleEntityLengths>[7]) =>
-        rescaleEntityLengths(record, type, factors.length, factors.area, factors.volume, factors.profileFactors, legacySchema, cells);
       // Emission leaves a record with an explicit unit unscaled, so its key does too.
-      text = origin.units ? origin.units.rescale(type, outputRecordId(text), text, text, scale) : scale(text);
+      text = origin.units.rescale(type, outputRecordId(text), text, text, (record, cells) =>
+        rescaleEntityLengths(record, type, factors.length, factors.area, factors.volume, factors.profileFactors, legacySchema, cells));
     } catch {
       // swallow-ok: unscalable record cannot be verified for content unification and stays separate
       return null;
@@ -166,6 +165,7 @@ export function normalizeRecordForContentKey(origin: ModelOrigin, span: RecordSp
  * never a date record, so it stays first.
  */
 function finishTemporalValues(text: string, enums: EnumReconciliation, origin: ModelOrigin): string {
+  if (!enums.forms.durations.defers() && !enums.forms.dates.defers()) return text;
   const lines = [text];
   const seen = new Set<number>();
   const visit = (record: string) => forEachExpressRef(record, (id) => {

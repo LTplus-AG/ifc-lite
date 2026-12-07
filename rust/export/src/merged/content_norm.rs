@@ -15,12 +15,11 @@ use ifc_lite_core::{EntityDecoder, ProjectUnits};
 
 use super::super::units::{units_compatible, ModelUnitMode};
 use super::super::MergedModel;
-use crate::schema_convert::{convert_step_line, holds_value};
+use crate::schema_convert::convert_step_line;
 use crate::schema_enum::ConversionChecks;
 use crate::schema_ifc2x3_slots::Ifc2x3SlotFill;
 use crate::schema_material_referent::MaterialReferents;
 use crate::step_record_frame::record_frame;
-use crate::step_slot::{split_top_level_args, without_comments};
 use scale::rescale_for_content_key;
 
 /// Source-to-primary multiplicative factors for dimensional attributes.
@@ -73,17 +72,13 @@ pub(super) fn model_unit_scales(content: &[u8], length: f64) -> UnitScales {
             .filter(|&s| s > 0.0 && s.is_finite())
             .unwrap_or(fallback)
     };
-    let declared = |unit_type: &str, measure: &str| match units.unit_for_measure(measure) {
-        None => Some(f64::NAN),
-        Some(_) => units.resolved_for_unit_type(unit_type).map(|u| u.si_scale).map(|s| if s > 0.0 && s.is_finite() { s } else { f64::NAN }),
+    let mass_per_length = match units.unit_for_measure("IFCMASSPERLENGTHMEASURE") {
+        None => f64::NAN,
+        Some(_) => units.resolved_for_unit_type("MASSPERLENGTHUNIT").map_or_else(
+            || units.unit_for_measure("IFCMASSMEASURE").map_or(f64::NAN, |u| u.si_scale) / length,
+            |u| if u.si_scale > 0.0 && u.si_scale.is_finite() { u.si_scale } else { f64::NAN },
+        ),
     };
-    let mass_per_length = declared("MASSPERLENGTHUNIT", "IFCMASSPERLENGTHMEASURE").unwrap_or_else(|| {
-        let mass = match units.unit_for_measure("IFCMASSMEASURE") {
-            None => f64::NAN,
-            Some(_) => units.resolved_for_unit_type("MASSUNIT").map_or(1.0, |u| u.si_scale),
-        };
-        mass / length
-    });
     [length, derived("AREAUNIT", length * length), derived("VOLUMEUNIT", length * length * length), mass_per_length]
 }
 
@@ -118,23 +113,14 @@ pub(super) struct KeySource<'a, 'f> {
     pub(super) time_scale: &'f dyn Fn() -> Option<f64>,
 }
 
-/// The id `#n` that slot `index` of `line` names, if it names one.
-fn slot_ref(line: &str, index: usize) -> Option<u32> {
-    let frame = record_frame(line)?;
-    let args = split_top_level_args(frame.args(line))?;
-    without_comments(args.get(index)?).trim().strip_prefix('#')?.parse().ok()
-}
-
 /// Whether `line` is an enumerated value whose enumeration declares its own
 /// unit: emission leaves such a selection unscaled (TS `selectionHasExplicitUnit`).
 fn selection_has_explicit_unit(line: &str, src: &KeySource<'_, '_>) -> bool {
-    let is = |line: &str, ty: &str| record_frame(line).is_some_and(|f| f.head.type_name(line).eq_ignore_ascii_case(ty));
-    if !is(line, "IFCPROPERTYENUMERATEDVALUE") {
-        return false;
-    }
-    let Some(domain) = slot_ref(line, 3).and_then(|id| (src.record)(id)).map(String::from_utf8_lossy) else { return false };
-    is(&domain, "IFCPROPERTYENUMERATION")
-        && record_frame(&domain).and_then(|f| split_top_level_args(f.args(&domain))).is_some_and(|args| args.get(2).is_some_and(|u| holds_value(u)))
+    StepRecord::parse(line.as_bytes())
+        .filter(|selection| selection.keyword_is(b"IFCPROPERTYENUMERATEDVALUE"))
+        .and_then(|selection| (src.record)(selection.ref_at(3)?))
+        .and_then(StepRecord::parse)
+        .is_some_and(|domain| domain.keyword_is(b"IFCPROPERTYENUMERATION") && domain.is_present(2))
 }
 
 /// Normalise one source record into the merge's primary unit and target schema

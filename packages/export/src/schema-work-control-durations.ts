@@ -27,6 +27,11 @@ export class WorkControlDurations {
     this.pending.set(id, slots);
   }
 
+  /** Whether {@link finish} may rewrite a line. */
+  defers(): boolean {
+    return this.pending.size > 0;
+  }
+
   finish(lines: string[], bound = 0xffffffff): void {
     if (!this.pending.size) return;
     const downgrade = Array.from(this.pending.values()).some(slots => slots.some(slot => !slot.up));

@@ -34,8 +34,8 @@ export interface ModelOrigin {
   scale: number;
   /** Multiplicative unit factors into the merge's primary units (#12720). */
   factors?: ContentUnitFactors;
-  /** Which records keep an explicit unit, as emission reads them; set with non-identity `factors`. */
-  units?: InheritedUnits;
+  /** Which records keep an explicit unit, as emission reads them. */
+  units: InheritedUnits;
   /** The project time unit in seconds, for IFC2X3 work-control durations (#11192). */
   timeScale?: () => number | undefined;
   bytes: IfcSourceBytes;

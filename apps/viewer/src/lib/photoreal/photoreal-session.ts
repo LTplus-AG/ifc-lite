@@ -5,41 +5,49 @@
 import type { RenderOptions } from '@ifc-lite/renderer';
 import { viewerEntityType } from '@/components/viewer/walk/walkEntityType.js';
 import { collectPhotorealSceneAsync, type PhotorealSceneData } from './photoreal-scene.js';
-import { clearColorCss, coverRasterCanvas, createPhotorealOverlay } from './photoreal-overlay.js';
+import { PhotorealPresenter, photorealBackdrop } from './photoreal-overlay.js';
 import { readViewerCamera, type ViewerCameraSnapshot } from './photoreal-camera.js';
 import {
   hasPhotorealEntity, PhotorealBlockedError, photorealBlocker, photorealContentKey, PhotorealContentWatch, type PhotorealBlocker,
 } from './photoreal-watch.js';
-import type { PhotorealSessionOptions, PhotorealStats } from './photoreal-types.js';
+import { initialPhotorealStats, type PhotorealSessionOptions, type PhotorealStats } from './photoreal-types.js';
 import { PhotorealWorkerClient } from './photoreal-worker-client.js';
-import { mapSunToSky } from './photoreal-sun.js';
+import { PHOTOREAL_DEFAULT_SUN, PhotorealLightingSun } from './photoreal-sun.js';
 import type { PhotorealWorkerUpdate } from './photoreal-worker-protocol.js';
+import { DEFAULT_PHOTOREAL_SETTINGS, photorealSettingsCost, type PhotorealSettings } from './photoreal-settings.js';
+import type { PhotorealHdri } from './photoreal-settings-store.js';
 
 type Vec3 = [number, number, number];
-const DEFAULT_SUN: Vec3 = [-0.4, 0.83, 0.45];
 
 /** Geometry / visibility edits within this window re-collect the scene once. */
 const REBUILD_DEBOUNCE_MS = 150;
-/** Camera must hold still this long before tracing resumes. */
-const SETTLE_MS = 200;
-/** Samples before the denoised image is shown. OIDN turns this into a clean frame. */
-const DEFAULT_MAX_SAMPLES = 64;
+
+/**
+ * Worker statuses whose canvas holds a presentable, denoised image: a preview
+ * while navigating, an intermediate filtered image while converging, the
+ * last one while the final denoise runs, or the finished image.
+ */
+const PRESENTABLE = new Set(['previewing', 'converging', 'denoising', 'finished']);
 
 export class PhotorealSession {
   private worker: PhotorealWorkerClient | null = null;
   private running = false;
   private traceKey = '';
   private traceRevision = 0;
-  private overlay: HTMLCanvasElement | null = null;
+  /** Everything but the camera; the worker keeps its loop running while only the camera changes. */
+  private traceEpoch = '';
+  /** Scene revision and size of the image on the canvas; a change hides the overlay until a new image. */
+  private canvasKey = '';
+  private presenter: PhotorealPresenter | null = null;
   private resizeObserver: ResizeObserver | null = null;
   private disposed = false;
-  private sun = mapSunToSky(DEFAULT_SUN);
-  private lastSunKey = '';
-  private skyKey = ''; // the sky actually traced (after clamping)
+  private readonly lightingSun = new PhotorealLightingSun();
+  private traceSettingsRevision = 0;
+  private settings: PhotorealSettings = DEFAULT_PHOTOREAL_SETTINGS;
+  private hdri: PhotorealHdri | null = null;
   private width = 1;
   private height = 1;
   private watchFrame = 0;
-  private uncoverRaster: (() => void) | null = null;
   private readonly content = new PhotorealContentWatch();
   private invalidated = false;
   private rebuilding = false;
@@ -47,20 +55,21 @@ export class PhotorealSession {
   private readonly abort = new AbortController();
   private geometryEvents = 0; // scene geometry events seen; part of the content key
   private unsubscribeGeometry: (() => void) | null = null;
-  private signature = ''; // fingerprint of the traced scene (photoreal-signature.ts)
+  private traced: PhotorealSceneData | undefined; // the scene the worker holds; its arrays are detached
   private presentedKey = ''; // imageKey() of the finished image on the overlay canvas
   private lastCameraKey = '';
-  private lastMoveAt = 0;
-  private resumedAt = 0;
-  private readonly stats: PhotorealStats = {
-    status: 'preparing', samples: 0, triangles: 0, groups: 0, pieces: 0,
-    backend: 'worker', sharedDevice: false, completedScans: 0, sceneRevision: 0, presentedSceneRevision: 0,
-    collectMs: 0, firstSampleMs: null, settleToSmoothMs: null, paused: false, sunClamped: false,
-  };
+  /** When the traced view last changed: camera, light, quality, geometry or size. */
+  private traceChangedAt = 0;
+  private readonly stats = initialPhotorealStats();
 
   constructor(private readonly options: PhotorealSessionOptions) {}
 
-  getStats(): PhotorealStats { return { ...this.stats }; }
+  getStats(): PhotorealStats {
+    const sunClamped = this.settings.sunSource === 'lighting'
+      ? (!this.hdri || this.stats.hdriFailed) && this.lightingSun.clamped
+      : this.stats.sunClamped;
+    return { ...this.stats, sunClamped };
+  }
 
   async start(): Promise<void> {
     const { renderer } = this.options;
@@ -68,14 +77,14 @@ export class PhotorealSession {
     const startedAt = performance.now();
     const sceneSource = renderer.getScene();
     this.unsubscribeGeometry = sceneSource.onGeometryChange?.(() => { this.geometryEvents++; }) ?? null;
-    const overlay = createPhotorealOverlay(host);
-    this.overlay = overlay;
+    const presenter = new PhotorealPresenter(host);
+    this.presenter = presenter;
 
     let scene = await this.collectInitialScene();
     if (!scene) return;
     let collectMs = performance.now() - startedAt;
     const worker = new PhotorealWorkerClient(
-      overlay, this.options.maxSamples ?? DEFAULT_MAX_SAMPLES,
+      presenter.canvas,
       (event) => this.onWorkerUpdate(event, startedAt),
       (error) => this.options.onError?.(error),
     );
@@ -97,7 +106,8 @@ export class PhotorealSession {
 
     this.setScene(worker, scene, collectMs);
     this.stats.completedScans++;
-    this.applySun(this.options.renderOptions());
+    this.settings = this.options.settings();
+    this.refreshEnvironment();
     this.resize();
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(host);
@@ -138,7 +148,7 @@ export class PhotorealSession {
 
   private setScene(worker: PhotorealWorkerClient, scene: PhotorealSceneData, collectMs: number): void {
     worker.setScene(scene);
-    this.signature = scene.signature;
+    this.traced = scene;
     this.stats.collectMs = collectMs;
     this.stats.triangles = scene.triangles;
     this.stats.groups = scene.groups.length;
@@ -151,43 +161,31 @@ export class PhotorealSession {
     if (event.type === 'sample') {
       this.stats.samples = event.samples;
       this.stats.firstSampleMs ??= performance.now() - startedAt;
+    } else if (event.type === 'environment') {
+      this.stats.hdriFailed = event.hdriFailed;
+      this.stats.sunClamped = event.sunClamped;
     } else {
       this.stats.status = event.status;
-      if (event.status === 'finished') {
+      if (PRESENTABLE.has(event.status)) {
         this.presentedKey = this.traceKey;
-        if (this.running && !this.stats.paused && !this.rebuilding
-            && !this.overlay?.ownerDocument.hidden && !this.readBlocker(this.options.renderOptions())
-            && readViewerCamera(this.options.renderer).key === this.lastCameraKey
+        if (this.running && !this.rebuilding
+            && !this.presenter?.canvas.ownerDocument.hidden && !this.readBlocker(this.options.renderOptions())
             && this.readContentKey() === this.content.key) {
           this.showOverlay();
-          this.stats.settleToSmoothMs = performance.now() - this.resumedAt;
         }
-      } else if (this.presentedKey) {
-        this.presentedKey = '';
-        this.hideOverlay();
+        if (event.status === 'finished') this.stats.settleToSmoothMs = performance.now() - this.traceChangedAt;
       }
     }
     this.emit();
   }
 
-  /** Pause as soon as the camera moves and let the viewer own the GPU. */
   private watchCamera(): void {
-    const tick = (now: number) => {
+    const tick = () => {
       if (this.disposed || !this.worker || this.checkInvalidated()) return;
       const camera = readViewerCamera(this.options.renderer);
-      if (camera.key !== this.lastCameraKey) {
-        this.lastCameraKey = camera.key;
-        this.lastMoveAt = now;
-        if (!this.stats.paused) {
-          this.pauseTracing();
-          this.stats.paused = true;
-          this.hideOverlay();
-          this.emit();
-        }
-      } else if (this.stats.paused && !this.rebuilding && now - this.lastMoveAt >= SETTLE_MS) {
-        this.stats.paused = false;
-        this.emit();
-      }
+      if (camera.key !== this.lastCameraKey) this.lastCameraKey = camera.key;
+      // Every camera change goes to the worker at once: its preview follows
+      // the navigation and the final image refines as soon as it stops.
       this.syncTracing(camera);
       this.watchFrame = requestAnimationFrame(tick);
     };
@@ -202,27 +200,38 @@ export class PhotorealSession {
 
   private syncTracing(camera: ViewerCameraSnapshot): void {
     const worker = this.worker;
-    if (!worker || this.invalidated || this.stats.paused || this.rebuilding || this.overlay?.ownerDocument.hidden) return;
+    if (!worker || this.invalidated || this.rebuilding || this.presenter?.canvas.ownerDocument.hidden) return;
     const key = this.imageKey();
     if (key === this.traceKey && this.running) {
-      if (this.presentedKey === key && this.overlay?.style.opacity !== '1') this.showOverlay();
+      if (this.presentedKey === key && !this.presenter?.shown) this.showOverlay();
       return;
     }
     if (key !== this.traceKey) {
       this.traceKey = key;
+      this.traceChangedAt = performance.now();
       this.traceRevision++;
-      this.stats.status = 'preparing';
+      this.traceEpoch = this.epochKey();
       this.stats.samples = 0;
-      this.presentedKey = '';
-      this.hideOverlay();
+      const canvasKey = `${this.stats.sceneRevision}|${this.width}x${this.height}`;
+      if (canvasKey !== this.canvasKey) {
+        // Different geometry or size: never show the old image over it.
+        this.canvasKey = canvasKey;
+        this.stats.status = 'preparing';
+        this.presentedKey = '';
+        this.hideOverlay();
+      } else if (this.stats.status === 'finished') {
+        // The old image stays up, but the new view has no finished image yet;
+        // the worker reports its real status next.
+        this.stats.status = 'previewing';
+      }
     } else if (this.presentedKey === key) {
-      // A move can settle back at the exact same camera before the worker
-      // received any different view. Its already completed canvas is valid.
       this.showOverlay();
     }
     this.running = true;
-    this.resumedAt = performance.now();
-    worker.run({ revision: this.traceRevision, camera, sun: this.sun, width: this.width, height: this.height });
+    worker.run({
+      revision: this.traceRevision, epoch: this.traceEpoch, camera, sun: this.lightingSun.direction, settings: this.settings,
+      width: this.width, height: this.height,
+    });
     this.emit();
   }
 
@@ -240,13 +249,9 @@ export class PhotorealSession {
   }
 
   private readBlocker(frame: RenderOptions): PhotorealBlocker | null {
-    return photorealBlocker(frame, this.options.renderer.getCamera().getActiveLensShift(), this.options.worldContext?.() ?? false);
+    return photorealBlocker(frame, this.options.worldContext?.() ?? false);
   }
 
-  /**
-   * Follow the viewer: a view Render mode cannot draw is reported once (true);
-   * a geometry or visibility edit schedules an in-place rebuild.
-   */
   private checkInvalidated(): boolean {
     if (this.invalidated) return true;
     const frame = this.options.renderOptions();
@@ -295,7 +300,8 @@ export class PhotorealSession {
       const data = await collectPhotorealSceneAsync(this.options.renderer.getScene(), {
         hiddenIds: frame.hiddenIds, isolatedIds: frame.isolatedIds, ownerType: viewerEntityType,
       }, {
-        signal: this.abort.signal, unchangedFrom: this.signature, readGeometryRevision: () => this.readContentRevision(),
+        signal: this.abort.signal, unchangedFrom: this.traced?.signature, reuse: this.traced,
+        readGeometryRevision: () => this.readContentRevision(),
         onChanged: () => { this.pauseTracing(); this.hideOverlay(); },
       });
       if (this.disposed || this.checkInvalidated()) return;
@@ -320,17 +326,42 @@ export class PhotorealSession {
     }
   }
 
-  /** Everything the traced image depends on: equal keys mean the canvas still shows this view. */
-  private imageKey(): string {
-    return `${this.lastCameraKey}|${this.stats.sceneRevision}|${this.skyKey}|${this.width}x${this.height}`;
+  private epochKey(): string {
+    return `${this.stats.sceneRevision}|${this.lightingSun.key}|${this.traceSettingsRevision}|${this.width}x${this.height}`;
   }
 
-  /** Re-read the sun from the viewer's environment; cheap when unchanged. */
+  private imageKey(): string {
+    return `${this.lastCameraKey}|${this.epochKey()}`;
+  }
+
   refreshEnvironment(): void {
     const frame = this.options.renderOptions();
-    if (this.uncoverRaster && this.overlay) this.overlay.style.backgroundColor = clearColorCss(frame.clearColor);
-    this.applySun(frame);
+    if (this.presenter?.shown) this.presenter.show(this.backdrop(frame));
+    if (!this.worker) return;
+    const hdri = this.settings.environment === 'hdri' ? this.options.hdri() : null;
+    if (hdri !== this.hdri) {
+      this.worker.setHdri(hdri);
+      this.hdri = hdri;
+      this.stats.hdriFailed = false;
+      this.traceSettingsRevision++;
+    }
+    const sun = (frame.environment?.sunDirection as Vec3 | undefined) ?? PHOTOREAL_DEFAULT_SUN;
+    const useViewerSun = this.settings.sunSource === 'lighting' && (!hdri || this.stats.hdriFailed);
+    const change = this.lightingSun.update(sun, useViewerSun);
+    if (change === 'warning') this.emit();
   }
+
+  applySettings(): void {
+    const next = this.options.settings();
+    const cost = photorealSettingsCost(this.settings, next);
+    this.settings = next;
+    this.refreshEnvironment();
+    if (cost === 'display') this.worker?.setDisplay(next);
+    // The current image stays up while the new light or quality traces.
+    if (cost === 'trace') this.traceSettingsRevision++;
+  }
+
+  private backdrop(frame = this.options.renderOptions()): string { return photorealBackdrop(this.settings.background, frame.clearColor); }
 
   dispose(): void {
     this.disposed = true;
@@ -341,49 +372,20 @@ export class PhotorealSession {
     this.hideOverlay();
     this.resizeObserver?.disconnect();
     this.worker?.dispose();
-    this.overlay?.remove();
-    this.worker = null; this.overlay = null;
+    this.presenter?.dispose();
+    this.worker = null;
+    this.presenter = null;
   }
 
   private emit(): void { this.options.onStats?.(this.getStats()); }
 
-  /**
-   * Swap to the finished render. The raster canvas turns transparent
-   * underneath (still receiving every pointer event, see
-   * `photoreal-overlay.ts`), so its in-canvas annotations, dimensions and grid
-   * labels never show through the overlay's transparent background; the
-   * overlay paints the viewer's clear colour there instead.
-   */
   private showOverlay(): void {
-    if (!this.overlay) return;
-    this.overlay.style.backgroundColor = clearColorCss(this.options.renderOptions().clearColor);
-    this.overlay.style.opacity = '1';
+    if (!this.presenter) return;
+    this.presenter.present(this.presentedKey, this.backdrop());
     this.stats.presentedSceneRevision = this.stats.sceneRevision;
-    this.uncoverRaster ??= coverRasterCanvas(this.options.renderer.getCanvas());
   }
 
-  private hideOverlay(): void {
-    if (this.overlay) this.overlay.style.opacity = '0';
-    this.uncoverRaster?.();
-    this.uncoverRaster = null;
-  }
-
-  private applySun(frame: RenderOptions): void {
-    const sun = (frame.environment?.sunDirection as Vec3 | undefined) ?? DEFAULT_SUN;
-    const key = sun.map((n) => n.toFixed(4)).join(',');
-    if (key === this.lastSunKey) return;
-    this.lastSunKey = key;
-    const mapping = mapSunToSky(sun);
-    this.stats.sunClamped = mapping.clampedElevation;
-    // A sun the sky clamps to the same place changes nothing MuTracer traces:
-    // hiding the image then would wait for a 'finished' that never comes.
-    const skyKey = `${mapping.time.toFixed(6)},${mapping.rotationY.toFixed(6)}`;
-    if (skyKey === this.skyKey) return;
-    this.skyKey = skyKey;
-    this.sun = mapping;
-    this.hideOverlay();
-    this.resumedAt = performance.now();
-  }
+  private hideOverlay(): void { this.presenter?.hide(); }
 
   private resize(): void {
     const host = this.options.renderer.getCanvas();

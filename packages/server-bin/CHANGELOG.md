@@ -1,5 +1,21 @@
 # @ifc-lite/server-bin
 
+## 4.2.2
+
+### Patch Changes
+
+- [#12669](https://github.com/LTplus-AG/ifc-lite/pull/12669) [`9d21199`](https://github.com/LTplus-AG/ifc-lite/commit/9d21199c1841fa72ccd2bd5ba7e0532045e8f8bd) Thanks [@louistrue](https://github.com/louistrue)! - The linux-x64 and linux-arm64 server binaries run on glibc 2.35 again, so
+  Ubuntu 22.04 and Debian 12 (including `node:*-bookworm-slim` images) work. 4.2.0 needed
+  glibc 2.38 and exited at startup on those systems ([#12658](https://github.com/LTplus-AG/ifc-lite/issues/12658)).
+
+## 4.2.1
+
+### Patch Changes
+
+- [#12392](https://github.com/LTplus-AG/ifc-lite/pull/12392) [`5f884ea`](https://github.com/LTplus-AG/ifc-lite/commit/5f884eae013e08edce111f712896816a3024f9d0) Thanks [@louistrue](https://github.com/louistrue)! - The 400 for an upload that is not IFC-SPF now names every header the server
+  accepts: `ISO-10303-21;`, `ISO 10303-21;` or `ISO10303-21;`, in any letter case.
+  It used to name only `ISO-10303-21;`.
+
 ## 4.2.0
 
 ### Minor Changes

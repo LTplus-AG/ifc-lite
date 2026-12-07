@@ -5,9 +5,12 @@
 import { useEffect, type RefObject } from 'react';
 import { useViewerStore } from '@/store';
 import { isGeometryHeld } from '@/lib/pick-gating';
+import { isPhotorealFocusPicking } from '@/lib/photoreal/photoreal-focus-picker';
 
 export function setViewportInteractionCursor(canvas: HTMLCanvasElement, cursor: string): void {
-  if (!isGeometryHeld(useViewerStore.getState())) canvas.style.cursor = cursor;
+  if (!isGeometryHeld(useViewerStore.getState())) {
+    canvas.style.cursor = cursor === 'default' && isPhotorealFocusPicking(canvas) ? 'crosshair' : cursor;
+  }
 }
 
 export function useViewportCursor(
@@ -28,7 +31,7 @@ export function useViewportCursor(
     } else if (activeTool === 'measure' || activeTool === 'annotate' || (activeTool === 'section' && sectionPickMode)) {
       canvas.style.cursor = 'crosshair';
     } else {
-      canvas.style.cursor = 'default';
+      setViewportInteractionCursor(canvas, 'default');
     }
     return () => { if (frame) cancelAnimationFrame(frame); };
   }, [canvasRef, activeTool, sectionPickMode, setSectionPickMode, held]);

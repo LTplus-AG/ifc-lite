@@ -4,14 +4,17 @@
 
 //! Read-only geometry evidence for room connections through hosted doors.
 
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
 use ifc_lite_geometry::{
+    space_index::SpaceIndex,
     space_portal::{connected_rooms, PortalRefusal, PortalSide, SpacePortal},
     space_volume::SpaceVolume,
     Mesh,
 };
 use serde::Serialize;
 
+use crate::scan_segmentation::extent::{convex_hull, min_area_rectangle};
+use crate::spatial_topology::SpatialTopology;
 use crate::{process, Features, ProcessingRequest};
 
 #[derive(Debug, Serialize)]
@@ -61,7 +64,15 @@ use inputs::unique_id;
 
 /// Analyze using the canonical processing pass. Host vertex visits and probe
 /// triangle tests share one budget across doors, in ascending EXPRESS ID order.
-pub fn analyze_door_topology(content: &[u8], mut triangle_budget: usize) -> DoorTopology {
+pub fn analyze_door_topology(content: &[u8], triangle_budget: usize) -> DoorTopology {
+    analyze_topology(content, triangle_budget, false).doors
+}
+
+pub(crate) fn analyze_topology(
+    content: &[u8],
+    mut triangle_budget: usize,
+    spatial: bool,
+) -> SpatialTopology {
     let mut inputs = DoorTopologyInputs::default();
     let mut request = ProcessingRequest::default()
         .features(
@@ -71,6 +82,7 @@ pub fn analyze_door_topology(content: &[u8], mut triangle_budget: usize) -> Door
         )
         .retain_meshes(true);
     request.door_topology = true;
+    request.spatial_topology = spatial;
     let result = process(content, &request, &mut inputs);
 
     let mut meshes = BTreeMap::new();
@@ -86,13 +98,16 @@ pub fn analyze_door_topology(content: &[u8], mut triangle_budget: usize) -> Door
     let mut rooms = Vec::new();
     let mut unavailable_spaces = Vec::new();
     let spaces: Vec<_> = inputs.spaces.into_iter().collect();
-    for &id in &spaces {
-        if let Some(solid) = unique_mesh(meshes.get(&id)).and_then(SpaceVolume::new) {
+    let bodies: Vec<_> = spaces.iter().map(|id| space_body(meshes.get(id))).collect();
+    for (&id, body) in spaces.iter().zip(&bodies) {
+        if let Some(solid) = body.as_deref().and_then(SpaceVolume::new) {
             rooms.push((id, solid));
         } else {
             unavailable_spaces.push(id);
         }
     }
+    let obstacles = inputs.separators.iter().filter_map(|&id| Some((id, meshes.get(&id)?.as_slice())));
+    let rooms = SpaceIndex::with_obstacles(rooms, obstacles);
     let doors = inputs
         .doors
         .into_iter()
@@ -127,7 +142,7 @@ pub fn analyze_door_topology(content: &[u8], mut triangle_budget: usize) -> Door
             if let Some(portal) = portal {
                 evidence.status = if unavailable_spaces.is_empty() {
                     let host_parts = meshes.get(&host).map_or(&[][..], Vec::as_slice);
-                    evaluate(portal, host_parts, &rooms, &mut triangle_budget, &mut evidence)
+                    evaluate(portal, host, host_parts, &rooms, &mut triangle_budget, &mut evidence)
                 } else {
                     DoorStatus::IncompleteSpaceCoverage
                 };
@@ -136,21 +151,40 @@ pub fn analyze_door_topology(content: &[u8], mut triangle_budget: usize) -> Door
             evidence
         })
         .collect();
-    DoorTopology {
+    let doors = DoorTopology {
         spaces,
         doors,
         unavailable_spaces,
+    };
+    let unavailable = crate::spatial_topology::unavailable_regions(&doors.unavailable_spaces, &meshes);
+    let evidence = crate::spatial_topology::analyze_products(
+        inputs.products,
+        &meshes,
+        &rooms,
+        unavailable.as_deref(),
+        &mut triangle_budget,
+    );
+    // A door that stopped at the work limit also makes the graph partial,
+    // even when every later product finished within the remaining budget.
+    let work_limit_reached = evidence.work_limit_reached || doors.work_limit_reached();
+    SpatialTopology {
+        doors,
+        occupancy: evidence.occupancy,
+        shared_walls: evidence.shared_walls,
+        circulation: evidence.circulation,
+        work_limit_reached,
     }
 }
 
 fn evaluate(
     portal: SpacePortal,
+    host_id: u32,
     host: &[Mesh],
-    rooms: &[(u32, SpaceVolume<'_>)],
+    rooms: &SpaceIndex<'_>,
     budget: &mut usize,
     evidence: &mut DoorEvidence,
 ) -> DoorStatus {
-    match portal.probe_through_host(host, rooms, budget) {
+    match portal.probe_through_host_indexed(host_id, host, rooms, budget) {
         Err(PortalRefusal::BlockedAperture) => DoorStatus::BlockedAperture,
         Err(PortalRefusal::UnavailableHostGeometry) => DoorStatus::UnavailableHostGeometry,
         Err(PortalRefusal::WorkLimit) => DoorStatus::WorkLimit,
@@ -172,14 +206,34 @@ fn evaluate(
     }
 }
 
-fn unique_mesh(meshes: Option<&Vec<Mesh>>) -> Option<&Mesh> {
-    match meshes?.as_slice() {
-        [mesh] => Some(mesh),
-        _ => None,
+/// One body per space. A body split into several render meshes (by an
+/// indexed colour map, say) is joined into one buffer; vertices are not
+/// shared, and `SpaceVolume::new` still requires the joined body to close.
+fn space_body(parts: Option<&Vec<Mesh>>) -> Option<Cow<'_, Mesh>> {
+    match parts?.as_slice() {
+        [] => None,
+        [mesh] => Some(Cow::Borrowed(mesh)),
+        parts => {
+            // An index past its own part must not land in the next one.
+            let vertices = |part: &Mesh| part.positions.len() / 3;
+            let in_range = parts.iter().all(|part| {
+                part.positions.len() % 3 == 0 && part.indices.iter().all(|&index| (index as usize) < vertices(part))
+            });
+            u32::try_from(parts.iter().map(vertices).sum::<usize>()).ok().filter(|_| in_range)?;
+            let mut body = Mesh::default();
+            body.merge_all(parts);
+            Some(Cow::Owned(body))
+        }
     }
 }
 
-fn opening_portal(parts: &[Mesh]) -> Option<SpacePortal> {
+/// A door-shaped plan fit: the width must clearly exceed the depth.
+pub(crate) fn opening_portal(parts: &[Mesh]) -> Option<SpacePortal> {
+    plan_fit(parts).filter(|fit| fit.width >= 1.25 * fit.depth)
+}
+
+/// Plan rectangle with `across` along its longer side, and its height.
+pub(crate) fn plan_fit(parts: &[Mesh]) -> Option<SpacePortal> {
     let origin = parts.first()?.origin;
     // Express each part in the first part's frame before fitting the opening.
     let points = || {
@@ -190,28 +244,24 @@ fn opening_portal(parts: &[Mesh]) -> Option<SpacePortal> {
             })
         })
     };
-    let mut count = 0;
-    let mut sum = [0.; 2];
-    for point in points() {
-        if point.iter().any(|value| !value.is_finite()) {
-            return None;
-        }
-        count += 1;
-        sum[0] += point[0];
-        sum[1] += point[1];
-    }
-    if count == 0 {
+    let plan: Vec<_> = points()
+        .map(|point| point.iter().all(|value| value.is_finite()).then_some([point[0], point[1]]))
+        .collect::<Option<_>>()?;
+    if plan.is_empty() {
         return None;
     }
-
-    let mean = sum.map(|value| value / f64::from(count));
-    let (xx, xy, yy) = points().fold((0., 0., 0.), |(xx, xy, yy), p| {
-        let x = p[0] - mean[0];
-        let y = p[1] - mean[1];
-        (xx + x * x, xy + x * y, yy + y * y)
-    });
-    let angle = 0.5 * (2. * xy).atan2(xx - yy);
-    let (sin, cos) = angle.sin_cos();
+    // The minimum-area plan rectangle depends only on the hull, so a finely
+    // subdivided face cannot outvote the corners and turn the fit.
+    let hull = convex_hull(plan);
+    let ([mut cos, mut sin], [along, across]) = min_area_rectangle(&hull);
+    if along < across {
+        [cos, sin] = [-sin, cos];
+    }
+    // Keep the width axis in the half-plane the earlier fit used, so the
+    // side order of a plain box is unchanged.
+    if cos < -1e-6 || (cos.abs() <= 1e-6 && sin < 0.) {
+        [cos, sin] = [-cos, -sin];
+    }
     let mut low = [f64::INFINITY; 3];
     let mut high = [f64::NEG_INFINITY; 3];
     for [x, y, z] in points() {
@@ -222,7 +272,7 @@ fn opening_portal(parts: &[Mesh]) -> Option<SpacePortal> {
         }
     }
     let [width, depth, height] = std::array::from_fn(|i| high[i] - low[i]);
-    if width < 1.25 * depth || depth < 0.01 || height < 0.01 {
+    if depth < 0.01 || height < 0.01 {
         return None;
     }
     let [x, y, z] = std::array::from_fn(|i| (high[i] + low[i]) / 2.);

@@ -3,11 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { cooperativeOverlay, type OverlaySnapshot } from './cooperative-overlay-access.js';
-import { withoutEntityExposure } from './entity-read-barrier.js';
 import type { MutablePropertyView } from './mutable-property-view.js';
 import { NewEntityMap } from './new-entity-map.js';
 import { sameOverlayValue } from './overlay-value-equality.js';
-import { materializeOverlay } from './sparse-overlay.js';
+import { cloneMaterializedOverlay } from './sparse-overlay.js';
 import { attributeKey, propertyKey, quantityKey, type Mutation } from './types.js';
 
 function mapUnion<K, V>(lower: Map<K, V>, preferred: Map<K, V>): Map<K, V> {
@@ -92,7 +91,7 @@ function assertCompatible(from: OverlaySnapshot, other: OverlaySnapshot): void {
 }
 
 function captureSnapshot(access: ReturnType<typeof cooperativeOverlay>): OverlaySnapshot {
-  return withoutEntityExposure(() => structuredClone(materializeOverlay(access.capture())));
+  return cloneMaterializedOverlay(access.capture());
 }
 
 function mergeSnapshots(preferred: OverlaySnapshot, other: OverlaySnapshot): OverlaySnapshot {

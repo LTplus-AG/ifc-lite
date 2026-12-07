@@ -12,10 +12,12 @@
  *           build from source, no restore, no save.
  *   shadow  restore AND build from source, compare the two byte for byte,
  *           annotate a mismatch, use the fresh build.
- *   on      a pull_request run uses the restored output on a hit and builds
- *           on a miss. Every other run (push, merge_group, workflow_dispatch,
- *           a Mergify batch PR) still builds from source and compares, so
- *           drift shows at one build per merge.
+ *   on      a pull_request run, or a queue bot run (a push to
+ *           refs/heads/queue/main/*), uses the restored output on a hit and
+ *           builds on a miss. Every other run (a push to main, merge_group,
+ *           workflow_dispatch, a Mergify batch PR) still builds from source
+ *           and compares, so drift shows at one build per merge: every push
+ *           to main rebuilds and wasm-build-cache.yml compares strictly.
  * In either mode only runs on main save (planDecision says why).
  *
  * The key is a digest of the git object id of every path in
@@ -94,15 +96,24 @@ export function normalizeMode(raw) {
 
 /**
  * Before the restore. `verify` runs always build from source; only an `on`
- * pull_request run (not a Mergify batch) may skip the build. `store`: only
+ * pull_request run (not a Mergify batch) or an `on` queue bot run (a push to
+ * a `refs/heads/queue/main/` batch ref) may skip the build. A queue run's
+ * hit is an entry main saved for exactly the same inputs, and the push that
+ * lands the batch rebuilds from source and compares, so a key that missed an
+ * input shows on main at the next push. `store`: only
  * main saves. Every PR reads main's entries; nothing reads merge_group or
  * batch-PR entries; and a PR's own entry would only serve a later push with
  * the same inputs, which for a PR that changed them also trips the `rust`
  * filter, whose toolchain setup makes turbo rebuild the WASM anyway.
  */
+/** The queue bot's batch refs (.github/queue-bot.yml queue_ref.prefix). */
+export const QUEUE_REF_PREFIX = 'refs/heads/queue/main/';
+
 export function planDecision({ mode, event, batch, ref }) {
   const active = mode !== 'off';
-  const verify = active && (mode === 'shadow' || event !== 'pull_request' || batch === 'true');
+  const queueRun = event === 'push' && typeof ref === 'string' && ref.startsWith(QUEUE_REF_PREFIX);
+  const prRun = event === 'pull_request' && batch !== 'true';
+  const verify = active && (mode === 'shadow' || !(prRun || queueRun));
   const store = active && ref === 'refs/heads/main';
   return { active, verify, store };
 }

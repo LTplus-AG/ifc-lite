@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import type { ClashFocusMode } from '@/hooks/useClash';
 import type { AsyncRun } from '@/hooks/useAsyncRun';
 import { useViewerStore } from '@/store';
@@ -22,11 +23,8 @@ import {createNativeClashTopic,StaleCaptureError} from '@/lib/clash/clash-native
 import { sortClashes, type Clash, type ClashSeverity, type ClashSortBy } from '@ifc-lite/clash';
 import { useTranslation } from '@/i18n';
 import { useResultSelection } from './result/useResultSelection';
+import { SEVERITY, SEVERITY_ORDER } from './clash/severity';
 
-const SEVERITY_ORDER: ClashSeverity[] = ['critical', 'major', 'minor', 'info'];
-const SEVERITY_COLOR: Record<ClashSeverity, string> = {
-  critical: '#f7768e', major: '#ff9e64', minor: '#e0af68', info: '#7aa2f7',
-};
 
 export interface ManualClashSection {
   key: string;
@@ -95,9 +93,11 @@ export function useManualClashGroups({
   const setBcfPanelVisible = useViewerStore((state) => state.setBcfPanelVisible);
   const { t } = useTranslation();
 
-  useEffect(() => dispatchSelection({ type: 'clear' }), [clashes, dispatchSelection]);
+  const workspaceChanged = useChanged([workspaceId]);
+  const clashesChanged = useChanged([clashes]);
+  if (workspaceChanged || clashesChanged) dispatchSelection({ type: 'clear' });
+  if (workspaceChanged) setDialog(null);
   useEffect(() => { void clashGroupLibrary.initialize(); }, []);
-  useEffect(() => { dispatchSelection({ type: 'clear' }); setDialog(null); }, [workspaceId, dispatchSelection]);
 
   const resolved = useMemo(
     () => resolveManualClashGroups(definitions, clashes ?? []),
@@ -116,7 +116,7 @@ export function useManualClashGroups({
         return {
           key: definition.id,
           label: definition.name,
-          color: SEVERITY_COLOR[severity],
+          color: SEVERITY[severity].color,
           items,
           manualGroupId: definition.id,
         };

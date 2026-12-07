@@ -201,7 +201,7 @@ import { SkyPass } from './sky-pass.js';
 import { skyShaderSource } from './shaders/sky.wgsl.js';
 import { resolveEnvironment } from './environment.js';
 import { ShadowPass, resolveShadowMapResolution } from './shadow-pass.js';
-import { fitSunLightMatrix, cameraFrustumFocusCorners, resolveShadowNormalBiasMetres } from './shadow-light-matrix.js';
+import { fitSunLightMatrix, cameraFrustumFocusCorners, resolveShadowNormalBiasMetres, shadowReceiverDepthBias, shadowTexelWorld } from './shadow-light-matrix.js';
 import { collectShadowOccluders } from './shadow-occluders.js';
 import { drawInstanceRuns, uploadInstancedRteDeltas, type InstanceRun } from './instanced-rte.js';
 import { INSTANCED_RTE_DELTA_SLOT } from './instanced-vertex-layout.js';
@@ -1999,39 +1999,35 @@ export class Renderer {
                     const boundsMax: [number, number, number] = [
                         bounds.max.x - shadowEye[0], bounds.max.y - shadowEye[1], bounds.max.z - shadowEye[2],
                     ];
-                    // Lateral shadow fit. AT REST: fit to the camera frustum
-                    // clipped to the model (maintainer #1) so a small building on
-                    // a large site keeps sharp shadows instead of spending the
-                    // map on distant terrain. DURING INTERACTION: fall back to a
-                    // whole-bounds fit — it is camera-INDEPENDENT, so orbiting or
-                    // scroll-zooming can't make the focus box breathe and drop
-                    // receivers off the map edge (which read as chunks of shadow
-                    // vanishing, #2670 follow-up). Depth always spans the whole
+                    // Lateral shadow fit: the camera frustum clipped to the model
+                    // (maintainer #1), so a small building on a large site keeps
+                    // sharp shadows. The fit is quantized to power-of-two zoom
+                    // levels and snapped to whole texels in a model-anchored
+                    // light frame (shadow-light-matrix.ts), so orbiting keeps the
+                    // same map — the same fit while moving and at rest, with no
+                    // refit when an orbit ends. Depth always spans the whole
                     // model so up-sun occluders keep casting.
-                    let focusCorners: readonly Vec3Type[] | undefined;
-                    if (!interacting) {
-                        const camEye = this.camera.getPosition();
-                        const camBasisFit = viewBasis(camEye, this.camera.getTarget(), this.camera.getUp());
-                        focusCorners = cameraFrustumFocusCorners({
-                            eye: camEye,
-                            forward: camBasisFit.forward,
-                            right: camBasisFit.right,
-                            up: camBasisFit.up,
-                            fovY: this.camera.getFOV(),
-                            aspect: this.canvas.height > 0 ? this.canvas.width / this.canvas.height : 1,
-                            ortho: this.camera.getProjectionMode() === 'orthographic',
-                            orthoHalfHeight: this.camera.getOrthoSize(),
-                            lensShift: this.camera.getActiveLensShift(),
-                            boundsMin: sourceBoundsMin,
-                            boundsMax: sourceBoundsMax,
-                        })?.map((corner) => ({
-                            x: corner.x - shadowEye[0],
-                            y: corner.y - shadowEye[1],
-                            z: corner.z - shadowEye[2],
-                        }));
-                    }
+                    const camEye = this.camera.getPosition();
+                    const camBasisFit = viewBasis(camEye, this.camera.getTarget(), this.camera.getUp());
+                    const focusCorners: readonly Vec3Type[] | undefined = cameraFrustumFocusCorners({
+                        eye: camEye,
+                        forward: camBasisFit.forward,
+                        right: camBasisFit.right,
+                        up: camBasisFit.up,
+                        fovY: this.camera.getFOV(),
+                        aspect: this.canvas.height > 0 ? this.canvas.width / this.canvas.height : 1,
+                        ortho: this.camera.getProjectionMode() === 'orthographic',
+                        orthoHalfHeight: this.camera.getOrthoSize(),
+                        lensShift: this.camera.getActiveLensShift(),
+                        boundsMin: sourceBoundsMin,
+                        boundsMax: sourceBoundsMax,
+                    })?.map((corner) => ({
+                        x: corner.x - shadowEye[0],
+                        y: corner.y - shadowEye[1],
+                        z: corner.z - shadowEye[2],
+                    }));
                     const sun = resolveEnvironment(options.environment).sunDirection;
-                    const fit = fitSunLightMatrix({ sunDirection: sun, boundsMin, boundsMax, focusCorners });
+                    const fit = fitSunLightMatrix({ sunDirection: sun, boundsMin, boundsMax, focusCorners, resolution });
                     const occluders = collectShadowOccluders(
                         {
                             // Cast from the same visibility the colour pass draws: a
@@ -2077,7 +2073,7 @@ export class Renderer {
                     // wider penumbra samples farther, so the normal offset must
                     // grow with it or the kernel edge self-shadows (the hardware
                     // slope bias in ShadowPass handles the grazing-angle case).
-                    const texelWorld = (2 * fit.orthoHalfWidth) / resolution;
+                    const texelWorld = shadowTexelWorld(fit, resolution);
                     const sunAngleDeg = shadowOpts.sunAngleDeg ?? 0.53;
                     const pcfRadius = Math.min(Math.max(sunAngleDeg * 3.0, 0.75), 8.0);
                     const normalBias = resolveShadowNormalBiasMetres(texelWorld, pcfRadius);
@@ -2087,8 +2083,8 @@ export class Renderer {
                     s[17] = 1;               // enabled
                     s[18] = normalBias;
                     s[19] = pcfRadius;
-                    s[20] = 0.0006;          // depthBias (reverse-Z clip units)
-                    s[21] = 0; s[22] = 0; s[23] = 0;
+                    s[20] = shadowReceiverDepthBias(texelWorld, fit.depthRange); // per slope × kernel, reverse-Z clip units
+                    s[21] = fit.texelCentre[0]; s[22] = fit.texelCentre[1]; s[23] = 0; // seeds the PCF rotation per model-anchored texel
                     this.pipeline.updateShadowUniform(s);
                     this.pipeline.setShadowDepthView(this.shadowPass.getDepthTextureView());
                     this.shadowsWired = true;
@@ -2241,7 +2237,9 @@ export class Renderer {
                 );
                 // LOD1 (issue #1682 phase 5): batches projecting below this draw their simplified indices, except a highlighted entity's (full-detail-batches.ts).
                 // Shares the cull camera; a batch below the CULL threshold is skipped, so a lod threshold at or below it never fires.
-                const lodScreenPx = options.lod && options.lod.screenPx > 0 ? options.lod.screenPx : 0;
+                // No LOD1 under sun shadows: the map holds full detail, and a simplified receiver sits off
+                // that surface, so it self-shadows into ragged acne that flips as parts cross the LOD radius.
+                const lodScreenPx = !shadowsThisFrame && options.lod && options.lod.screenPx > 0 ? options.lod.screenPx : 0;
                 const lodBatches = new Set<number>();
                 let cullCam: CullCameraState | null = null;
                 if (contribThresholdPx > 0 || lodScreenPx > 0) {
@@ -2476,7 +2474,7 @@ export class Renderer {
                         pass, mode: flatMode, allowBundles: !ortho, ortho: ortho && this.pipeline.visibility.getBinding() ? this.pipeline.visibility : undefined,
                         visible: (min, max) => isRteAabbVisible(frustum, { min, max }, rteCullCamera),
                         projectedPx: (min, max) => (cullCam ? projectedAabbRadiusPx(min, max, cullCam) : Infinity),
-                        contribPx: contribThresholdPx, lodPx: lodScreenPx, eye: this.camera.getPosition(), interacting, fullDetail,
+                        contribPx: contribThresholdPx, lodPx: lodScreenPx, noProxies: shadowsThisFrame, eye: this.camera.getPosition(), interacting, fullDetail,
                         projection: { ortho, orthoHalfHeight: this.camera.getOrthoSize(), fovYRadians: this.camera.getFOV(), viewportHeightPx: this.canvas.height / this.pixelRatio },
                     }, (b) => this.scene.recordBatchDrawn(b));
                     frameDrawCalls += frameStream.draws; frameBatchesDrawn += frameStream.draws;

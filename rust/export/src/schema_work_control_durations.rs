@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 use super::durations;
-use crate::schema_project_time_unit::{project_time_scale, scale_for_projects};
+use crate::schema_project_time_unit::{project_time_scale, scale_for_projects, section_time_scale};
 use crate::step_record_frame::record_frame;
 use crate::step_slot::split_top_level_args;
-use ifc_lite_core::{EntityDecoder, EntityScanner};
 use std::collections::HashMap;
 
 // A merge has one source schema and one applicable project group per input model.
@@ -76,18 +75,19 @@ impl WorkControlDurations {
         if !self.defers() {
             return None;
         }
-        let mut decoder = EntityDecoder::new(text.as_bytes());
+        // Indexed only when a written project's units are read.
+        let mut decoder = None;
         let mut scales = Vec::new();
         for units in &self.models {
             scales.push(match units {
                 ProjectUnits::Source(scale) => *scale,
-                ProjectUnits::Written(projects) => scale_for_projects(&mut decoder, projects),
+                ProjectUnits::Written(projects) => scale_for_projects(decoder.get_or_insert_with(|| crate::step_text::data_decoder(text, |_, _| {})), projects),
             });
         }
         if scales.is_empty() {
-            scales.push(project_time_scale(self.log_unit_graph.as_deref().unwrap_or(text).as_bytes()));
+            scales.push(section_time_scale(self.log_unit_graph.as_deref().unwrap_or(text)));
         }
-        let mut scanner = EntityScanner::new(text);
+        let mut scanner = crate::step_text::data_scanner(text);
         let mut output = String::new();
         let mut last = 0;
         while let Some((id, _, start, end)) = scanner.next_entity() {

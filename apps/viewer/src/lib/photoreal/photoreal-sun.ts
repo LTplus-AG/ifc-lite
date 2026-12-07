@@ -71,7 +71,7 @@ export function mapSunToSky(sunDirection: readonly [number, number, number]): Sk
   const targetAzimuth = horizontal > 1e-6 ? Math.atan2(z, x) : (sky.azimuthDeg * Math.PI) / 180;
   // R_y(θ) maps azimuth a → a − θ (see the module comment's frame).
   const rotationY = (sky.azimuthDeg * Math.PI) / 180 - targetAzimuth;
-  return { time, rotationY, elevationDeg: sky.elevationDeg, clampedElevation: requestedDeg !== elevationDeg };
+  return { time, rotationY, elevationDeg: sky.elevationDeg, clampedElevation: Math.abs(requestedDeg - elevationDeg) > 1e-9 };
 }
 
 /** Column-major 4×4 rotation about +Y, the layout `EnvironmentLight.transform` takes. */
@@ -89,4 +89,33 @@ export function rotateY(theta: number, v: readonly [number, number, number]): [n
     m[1] * v[0] + m[5] * v[1] + m[9] * v[2],
     m[2] * v[0] + m[6] * v[1] + m[10] * v[2],
   ];
+}
+
+type SunDirection = [number, number, number];
+export const PHOTOREAL_DEFAULT_SUN: SunDirection = [-0.4, 0.83, 0.45];
+
+/** Tracks the requested Lighting sun separately from the sky's rendered key. */
+export class PhotorealLightingSun {
+  private sun = PHOTOREAL_DEFAULT_SUN;
+  private mapping = mapSunToSky(this.sun);
+  private skySun: SunDirection | null = null;
+  private skyKey = '';
+
+  get direction(): SunDirection { return this.sun; }
+  get clamped(): boolean { return this.mapping.clampedElevation; }
+  get key(): string { return this.skyKey; }
+
+  update(sun: readonly [number, number, number], active: boolean): 'sky' | 'warning' | null {
+    const wasClamped = this.clamped;
+    if (sun[0] !== this.sun[0] || sun[1] !== this.sun[1] || sun[2] !== this.sun[2]) {
+      this.sun = [...sun];
+      this.mapping = mapSunToSky(this.sun);
+    }
+    if (!active || this.skySun === this.sun) return null;
+    this.skySun = this.sun;
+    const key = `${this.mapping.time.toFixed(6)},${this.mapping.rotationY.toFixed(6)}`;
+    if (key === this.skyKey) return wasClamped !== this.clamped ? 'warning' : null;
+    this.skyKey = key;
+    return 'sky';
+  }
 }

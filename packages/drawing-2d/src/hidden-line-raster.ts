@@ -34,9 +34,22 @@ import { signedDepth, projectPointForPlane } from './projection-bands.js';
 import type { RasterVertex } from './raster-core.js';
 import { getVertex, barycentricCoords, computeProjectedBounds } from './raster-core.js';
 
+/** Identity of an element across federated models, as one exact double. */
+export function ownerKey(modelIndex: number | undefined, expressId: number): number {
+  return (modelIndex ?? 0) * 4294967296 + expressId;
+}
+
 export interface DepthRaster {
   /** Per-pixel minimum view depth; Infinity where nothing rasterized. */
   buffer: Float32Array;
+  /** Per pixel, {@link ownerKey} of the element that wrote `buffer`. */
+  owner: Float64Array;
+  /**
+   * Per pixel, the minimum view depth among elements OTHER than `owner`;
+   * Infinity where there is none. Lets a line be tested against everything but
+   * its own element (#12711) without a buffer per element.
+   */
+  other: Float32Array;
   width: number;
   height: number;
   bounds: Bounds2D;
@@ -141,7 +154,9 @@ export function createDepthRaster(b: Bounds2D, size: DepthRasterSizing): DepthRa
 
   const buffer = new Float32Array(width * height);
   buffer.fill(Infinity);
-  return { buffer, width, height, bounds: b };
+  const owner = new Float64Array(width * height).fill(-1);
+  const other = new Float32Array(width * height).fill(Infinity);
+  return { buffer, owner, other, width, height, bounds: b };
 }
 
 /** Rasterize one batch of occluders into `raster`. */
@@ -163,6 +178,7 @@ function rasterizeMesh(
   depthBias: number,
 ): void {
   const { positions, indices, origin } = mesh;
+  const key = ownerKey(mesh.modelIndex, mesh.expressId);
   const triangleCount = indices.length / 3;
 
   const inWindow = (viewDepth: number) => viewDepth >= 0 && viewDepth <= occluderDepth;
@@ -191,6 +207,7 @@ function rasterizeMesh(
       { x: uv1.x, y: uv1.y, depth: depth1 },
       { x: uv2.x, y: uv2.y, depth: depth2 },
       depthBias,
+      key,
     );
   }
 }
@@ -201,8 +218,9 @@ function rasterizeTriangle(
   p1: RasterVertex,
   p2: RasterVertex,
   depthBias: number,
+  key: number,
 ): void {
-  const { buffer, width, height, bounds } = raster;
+  const { buffer, owner, other, width, height, bounds } = raster;
 
   const toPixelX = (x: number) => ((x - bounds.min.x) / (bounds.max.x - bounds.min.x)) * (width - 1);
   const toPixelY = (y: number) =>
@@ -232,7 +250,13 @@ function rasterizeTriangle(
 
         const idx = py * width + px;
         if (depth < buffer[idx]) {
+          // A new nearest from a different element demotes the old nearest to
+          // the runner-up; from the same element the runner-up is unchanged.
+          if (owner[idx] !== key) other[idx] = buffer[idx];
           buffer[idx] = depth;
+          owner[idx] = key;
+        } else if (owner[idx] !== key && depth < other[idx]) {
+          other[idx] = depth;
         }
       }
     }

@@ -4,7 +4,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
-import { generateCloudArcs, generateCloudSVGPath } from './cloudPathGenerator.js';
+import { drawCloudOnCanvas, generateCloudArcs, generateCloudSVGPath } from './cloudPathGenerator.js';
 
 describe('generateCloudArcs', () => {
   it('generates arcs for a simple rectangle', () => {
@@ -115,4 +115,51 @@ describe('generateCloudSVGPath', () => {
     assert.ok(path.length > 0, 'Should produce a non-empty path');
     assert.ok(path.endsWith('Z'), 'Path should be closed');
   });
+});
+
+describe('cloud scallops bulge outward under every section flip (#12705)', () => {
+  const p1 = { x: 0, y: 0 };
+  const p2 = { x: 4, y: 2 };
+  const flips = [[false, false], [false, true], [true, false], [true, true]] as const;
+  const mapper = (flipX: boolean, flipY: boolean) => ({ tx: (x: number) => (flipX ? -x : x), ty: (y: number) => (flipY ? -y : y) });
+  /** True when `q` lies outside the mapped rectangle by at least half a scallop. */
+  const outside = (q: { x: number; y: number }, tx: (x: number) => number, ty: (y: number) => number, margin: number) => {
+    const xs = [tx(p1.x), tx(p2.x)].sort((a, b) => a - b);
+    const ys = [ty(p1.y), ty(p2.y)].sort((a, b) => a - b);
+    return q.x < xs[0] - margin || q.x > xs[1] + margin || q.y < ys[0] - margin || q.y > ys[1] + margin;
+  };
+
+  for (const [flipX, flipY] of flips) {
+    it(`SVG path, flipX=${flipX} flipY=${flipY}`, () => {
+      const { tx, ty } = mapper(flipX, flipY);
+      const path = generateCloudSVGPath(p1, p2, 0.5, tx, ty);
+      let at = path.match(/^M (\S+) (\S+)/)!.slice(1).map(Number);
+      const arcs = [...path.matchAll(/A (\S+) \S+ 0 0 (\d) (\S+) (\S+)/g)];
+      assert.ok(arcs.length > 0);
+      for (const [, r, sweep, ex, ey] of arcs) {
+        const [sx, sy] = at;
+        const end = [Number(ex), Number(ey)];
+        const len = Math.hypot(end[0] - sx, end[1] - sy);
+        const [ux, uy] = [(end[0] - sx) / len, (end[1] - sy) / len];
+        // A semicircle sweeping the positive angle direction (sweep 1, y-down) bulges to (uy, -ux).
+        const side = sweep === '1' ? 1 : -1;
+        const bulge = { x: (sx + end[0]) / 2 + side * Number(r) * uy, y: (sy + end[1]) / 2 - side * Number(r) * ux };
+        assert.ok(outside(bulge, tx, ty, Number(r) / 2), `scallop at (${bulge.x}, ${bulge.y}) bulges inward`);
+        at = end;
+      }
+    });
+
+    it(`canvas, flipX=${flipX} flipY=${flipY}`, () => {
+      const { tx, ty } = mapper(flipX, flipY);
+      const calls: { cx: number; cy: number; r: number; start: number; ccw: boolean }[] = [];
+      const ctx = { beginPath() {}, closePath() {}, arc(cx: number, cy: number, r: number, start: number, _end: number, ccw: boolean) { calls.push({ cx, cy, r, start, ccw }); } };
+      drawCloudOnCanvas(ctx as unknown as CanvasRenderingContext2D, p1, p2, 0.5, tx, ty, 1);
+      assert.ok(calls.length > 0);
+      for (const { cx, cy, r, start, ccw } of calls) {
+        const mid = start + (ccw ? -Math.PI / 2 : Math.PI / 2);
+        const bulge = { x: cx + r * Math.cos(mid), y: cy + r * Math.sin(mid) };
+        assert.ok(outside(bulge, tx, ty, r / 2), `scallop at (${bulge.x}, ${bulge.y}) bulges inward`);
+      }
+    });
+  }
 });

@@ -13,7 +13,7 @@
  * can be saved and reopened in a later session (#7370).
  */
 
-import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useMemo, useRef, useState } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -72,12 +72,17 @@ export function CompareReconcileSection({ result }: { result: CompareResult }) {
   // Bumped when the analysis kind changes: a save still running reports only to the view it started in.
   const saveView = useRef(0);
 
-  useEffect(() => {
+  const focusInputs = { focus, stored, result };
+  const [seenFocus, setSeenFocus] = useState<typeof focusInputs>();
+  if (seenFocus?.focus !== focus || seenFocus?.stored !== stored || seenFocus?.result !== result) {
+    setSeenFocus(focusInputs);
     const outcome = stored?.comparison === result ? stored.outcome : null;
-    if (!focus || !outcome?.ok || outcome.baseRunId !== focus.baseRunId || outcome.headRunId !== focus.headRunId
-      || !outcome.findings.some(row => row.identity === focus.identity)) return;
-    setKind(outcome.kind); setPicked({ base: focus.baseRunId, head: focus.headRunId });
-  }, [focus, stored, result]);
+    if (focus && outcome?.ok && outcome.baseRunId === focus.baseRunId && outcome.headRunId === focus.headRunId
+      && outcome.findings.some(row => row.identity === focus.identity)) {
+      setKind(outcome.kind);
+      setPicked({ base: focus.baseRunId, head: focus.headRunId });
+    }
+  }
 
   const runs = useMemo(() => captures.filter(run => run.kind === kind), [captures, kind]);
   // Newest first: the head defaults to the latest capture, the base to the one before it (or the same run).

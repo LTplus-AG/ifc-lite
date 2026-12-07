@@ -13,6 +13,7 @@ import { serializeValue, ref, getAttributeNamesForSchema } from '@ifc-lite/parse
 import type { PropertySet, QuantitySet, Quantity } from '@ifc-lite/data';
 import type { RandomSource } from '@ifc-lite/encoding';
 import type { EffectiveEntityIndex } from './effective-index.js';
+import type { SourceSetText } from './step-property-set-source-text.js';
 import { internalPropertySetIds } from './step-internal-pset-ids.js';
 import { derivedSetGlobalIds } from './step-derived-quantities.js';
 import { escapeStepString, toStepReal, quantityTypeToIfcType } from './step-serialization.js';
@@ -37,6 +38,8 @@ export function generatePropertySetEntities(
   random?: RandomSource,
   sourceMembers?: ReadonlyMap<string, ReadonlyMap<string, number>>,
   canReferenceSourceMember: (id: number) => boolean = willBeEmitted,
+  sourceUnits?: ReadonlyMap<string, ReadonlyMap<string, number>>,
+  sourceText?: ReadonlyMap<string, SourceSetText>,
 ): { lines: string[]; count: number; generatedTypeOwnedPsetIds: Map<string, number> } {
   const lines: string[] = [];
   let count = 0;
@@ -79,7 +82,15 @@ export function generatePropertySetEntities(
       // `IFCREAL`). See `declared-property-type.ts` for when the source token
       // is trusted (#2482).
       const valueStr = serializeNominalValue(prop.value, prop.type, prop.dataType);
-      const unitId = prop.unit ? findUnitId(ctx, prop.unit, effective) : null;
+      // A unit the edit did not name stays the source member's own `Unit`
+      // reference: `findUnitId` resolves length units only, so a mass, angle or
+      // derived unit would be re-emitted as `$` (the property would then read in
+      // the project unit). `sourceUnits` only holds members whose edit named no
+      // unit, so reuse does not depend on the overlay carrying a unit symbol.
+      const sourceUnitId = sourceUnits?.get(pset.name)?.get(prop.name);
+      const unitId = sourceUnitId !== undefined && canReferenceSourceMember(sourceUnitId)
+        ? sourceUnitId
+        : prop.unit ? findUnitId(ctx, prop.unit, effective) : null;
       const unitStr = unitId !== null ? ref(unitId) : null;
 
       // A list value is an `IfcPropertyListValue`: `NominalValue` is a single
@@ -103,8 +114,8 @@ export function generatePropertySetEntities(
     const stable = internalPropertySetIds(ctx, entityId, pset.name);
     const globalId = stable?.set ?? generateGlobalId(random);
 
-    // #ID=IFCPROPERTYSET('GlobalId',#ownerHistory,'Name',$,(#props));
-    const psetLine = `#${psetId}=IFCPROPERTYSET('${globalId}',${ownerHistoryRef},'${escapeStepString(pset.name)}',$,(${propRefs}));`;
+    // #ID=IFCPROPERTYSET('GlobalId',#ownerHistory,'Name','Description',(#props));
+    const psetLine = `#${psetId}=IFCPROPERTYSET('${globalId}',${ownerHistoryRef},'${escapeStepString(pset.name)}',${sourceText?.get(pset.name)?.description ?? '$'},(${propRefs}));`;
     lines.push(psetLine);
 
     if (typeOwnedPsetNames?.has(pset.name)) {
@@ -155,6 +166,7 @@ export function generateQuantitySetEntities(
   effective: EffectiveEntityIndex,
   random?: RandomSource,
   typeOwned = false,
+  sourceText?: ReadonlyMap<string, SourceSetText>,
 ): { lines: string[]; count: number; generatedSetIds: number[] } {
   const lines: string[] = [];
   const generatedSetIds: number[] = [];
@@ -180,8 +192,9 @@ export function generateQuantitySetEntities(
     const stable = derivedSetGlobalIds(ctx.mutationView, entityId, qset);
     const globalId = stable?.set ?? generateGlobalId(random);
 
-    // #ID=IFCELEMENTQUANTITY('GlobalId',#ownerHistory,'Name',$,$,(#quants));
-    const qsetLine = `#${qsetId}=IFCELEMENTQUANTITY('${globalId}',${ownerHistoryRef},'${escapeStepString(qset.name)}',$,$,(${quantRefs}));`;
+    // #ID=IFCELEMENTQUANTITY('GlobalId',#ownerHistory,'Name','Description','MethodOfMeasurement',(#quants));
+    const text = sourceText?.get(qset.name);
+    const qsetLine = `#${qsetId}=IFCELEMENTQUANTITY('${globalId}',${ownerHistoryRef},'${escapeStepString(qset.name)}',${text?.description ?? '$'},${text?.method ?? '$'},(${quantRefs}));`;
     lines.push(qsetLine);
     generatedSetIds.push(qsetId);
 

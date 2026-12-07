@@ -163,7 +163,11 @@ and deletions. Exporting and reloading an IFC file first is unnecessary.
 
 ### Model health
 
-Use `model_stats` for building quantities, element and storey counts, and
+Use `model_stats` for building quantities (areas in m2 and volumes in m3,
+converted from the file's own units with contributing source units reported in
+`quantities.sourceUnits` and `materials[].sourceUnits` when converted; distinct
+quantity members read by totals whose own unit cannot be read are left out and
+counted in `validation.unresolvedQuantityUnits`), element and storey counts, and
 basic naming and GlobalId checks. `model_diagnose_geometry` runs the STEP
 geometry engine and reports opening and CSG failures. Its product and type
 filters narrow the worst-host list while retaining model totals.
@@ -1138,3 +1142,10 @@ returned door sequence. A door with a disputed association is excluded
 from routes, and a missing route refers to the known graph. Both `found`
 and `no_known_route` report `work_limit_reached` when door analysis runs
 out of work budget. A shorter route may exist when the flag is true.
+Pages list at most `limit` authored boundaries per door and report the full
+`authored_boundary_count`. Pass `door` alone with an IfcDoor EXPRESS ID to
+read that door with every authored boundary.
+
+Set `spatial: true` to include sampled room occupancy, shared walls, and stair
+and ramp endpoints. With both route endpoints, this mode returns `connectors`
+instead of `doors` so the path can include vertical connections.

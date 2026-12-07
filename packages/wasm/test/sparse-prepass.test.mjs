@@ -118,7 +118,7 @@ describe('sparse pre-pass WASM APIs', { skip: !existsSync(wasmPath) }, () => {
         spans.set(shard.ids[i], [shard.starts[i], shard.lengths[i]]);
       }
       const header = bytes.subarray(0, shard.starts[0]);
-      api.sparseBegin(header);
+      api.sparseBegin(header, 0);
 
       const installIds = (ids) => {
         const present = ids.filter((id) => spans.has(id));
@@ -145,11 +145,12 @@ describe('sparse pre-pass WASM APIs', { skip: !existsSync(wasmPath) }, () => {
         [6],
       );
 
-      // Stage 1 before installing #1/#7 reports BOTH #1 and #7 as misses.
+      // Stage 1 before installing #1/#7 reports BOTH #1 and #7 as misses and does not
+      // prematurely refuse placement fallback while misses are still outstanding.
       const missStage1 = api.sparsePrepass(
         1,
         packU32Slices(
-          Uint32Array.of(1, 1, 1, 7, shard.ids.length, shard.ids.length, 0),
+          Uint32Array.of(1, 1, 1, 7, shard.ids.length, shard.ids.length, 1),
           Uint32Array.of(41),
           Uint32Array.of(1),
           Uint32Array.of(7),
@@ -162,6 +163,7 @@ describe('sparse pre-pass WASM APIs', { skip: !existsSync(wasmPath) }, () => {
       assert.ok(missStage1.misses.includes(7), 'missing site #7 reported in misses');
       assert.ok(missStage1.misses.includes(41), 'missing RTC candidate #41 reported in misses');
       assert.ok(missStage1.misses.includes(30), 'missing colour map #30 reported in misses');
+      assert.equal(missStage1.sparseFacts.unsupported, undefined, 'misses must not trigger premature placement-fallback refusal');
 
       // Install everything EXCEPT #20 and #25 (the geometry targets of #11 and #22),
       // and omit #61 initially so Stage 3 miss reporting is exercised too.

@@ -29,12 +29,61 @@ queue_ref:
   prefix: "queue/main/"
   required_checks: ["Build + WASM + Rust + Node", "Viewer tests (shard 0)", "Rust tests (feature builds)"]
   batch_timeout_min: 90
+  # Fail fast. "Build + WASM + Rust + Node" (test.yml job `test`) reports only after
+  # every job it `needs` has finished, and fails if any of them failed. These are
+  # those jobs, as Actions names them (`*` = a matrix value or a called workflow's
+  # job), minus the two its gate excuses (native-adapter-reuse, native-adapter-verdict).
+  # One ending failure/timed_out on the bottom batch's tip is acted on at once
+  # instead of waiting for the slowest lane (core/plan-fail-fast.ts). Never list an
+  # advisory or continue-on-error job: test/fail-fast-jobs.test.ts derives this list
+  # from test.yml's `needs:` and requires it to equal FAIL_FAST_JOBS.
+  fail_fast_jobs:
+    - "Detect changes"
+    - "Build packages + WASM"
+    - "Build checks (conformance, ratchets, bundle)"
+    - "Changed tests observe production"
+    - "Typecheck"
+    - "Lint"
+    - "Node guards"
+    - "Node scripts tests (shard */2)"
+    - "Node tests (shard */4)"
+    - "Provenance tests"
+    - "Viewer tests (shard *)"
+    - "Viewer E2E smoke (*/8)"
+    - "Rust tests"
+    - "Rust tests (retained *)"
+    - "Rust tests (*)"
+    - "Rust crate semver"
+    - "Geometry watertightness census"
+    - "CSG accept gates (*)"
+    - "Plato clash-math freshness"
+    - "Docs checks (docs-only PRs)"
+    - "Docs site build (mkdocs --strict)"
+    - "AGENTS.md ratchet"
+    - "MPL license headers"
+    - "Silent revert guard"
+    - "Native instruction counts"
+    - "Perf ratchet ceilings"
+    - "Release PR checks"
+    - "Native adapter (merge-queue batch) / na-native"
+    - "Native adapter (merge-queue batch) / na-emscripten"
+    - "Native adapter (merge-queue batch) / na-wasm"
+    - "Native adapter (merge-queue batch) / na-viewer"
+    - "Native adapter (merge-queue batch) / na-browser"
+    - "Native adapter (merge-queue batch) / na-cli-parity"
+    - "Native adapter (merge-queue batch) / native-adapter"
 # parallel: queue runs testing at once, each stacked on the one ahead. A run is
-# about 60 jobs; the org's Team plan allows 60 concurrent standard-runner jobs,
-# so 3 runs (plus PR CI) wait a few minutes for runners at peak but land about
-# a quarter more PRs per hour than 2. max_size is parsed but not yet used: every
-# run holds one PR (core/plan.ts build()) until batching lands.
-batching: { max_size: 1, adaptive_below_failure_rate: 0.15, parallel: 3 }
+# about 60 jobs (about 490 runner-minutes) and the org's Team plan allows 60
+# concurrent standard-runner jobs. At 3 (2026-12-06) the runs starved each
+# other: the first three ran past batch_timeout_min and were rebuilt. Two runs
+# get close to their ~28 min critical path, landing about as many PRs per hour
+# as 3 with less timeout risk and less CI lost when a run fails.
+# max_size: PRs per run (apps/queue-bot/src/core/batching.ts). A run takes up to
+# max_size consecutive PRs while fewer than adaptive_below_failure_rate of the
+# last 20 PRs tested failed for real (and at least 5 were tested); otherwise one.
+# Each PR still lands as its own squash commit; only the last one's tree is the
+# tested tree. A real failure of a multi-PR run bisects it instead of ejecting.
+batching: { max_size: 1, adaptive_below_failure_rate: 0.15, parallel: 2 }
 singletons: { paths: ["tests/perf-ratchets/**"] }
 # Signatures are regexes tested (case-insensitively) against "<job>:<failed step>" and
 # the failed step's log excerpt. Order of decision: infra signature, setup step,

@@ -118,7 +118,7 @@ export class GeoreferencingSession {
     if (top) {
       // IFC2X3 keeps its georeferencing in ordinary property sets, which any later edit can create or change: read them
       // back whenever there are any, also after a remove() that left the cached state empty.
-      if (top.state.storage === 'propertySets' && view && (top.state.hasGeoreference || conventionSetsOf(this.deps.store, view).copies.length > 0)) return this.liveEPSetState();
+      if (top.state.storage === 'propertySets' && view && (top.state.hasGeoreference || conventionSetsOf(this.deps.store, view).copies.length > 0)) return this.liveEPSetState(true);
       // A record the cached state names was deleted outside bim.georef (generic store API): the
       // cache describes a file the export will not write, so report the source minus deletions.
       // The pending edit still stands (the exporter refuses to create from it), hence `pending`.
@@ -131,7 +131,7 @@ export class GeoreferencingSession {
     // No georeferencing write, but an ordinary property edit of an IFC2X3 convention set
     // changes what the export says: read the sets back from the overlay, as after a write.
     return view && source.storage === 'propertySets' && conventionSetsOf(this.deps.store, view).touched
-      ? this.liveEPSetState(source)
+      ? this.liveEPSetState(false, source)
       : view ? withAttributeEdits(source, view) : source;
   }
 
@@ -175,14 +175,13 @@ export class GeoreferencingSession {
   /**
    * An IFC2X3 write lives in ordinary property sets, which any later property
    * edit or deletion can change; read them back from the overlay so `get()`
-   * stays what the export will say. The reader takes `ePSet_ProjectedCRS`
-   * only alongside an operation set, so without one nothing is georeferenced
-   * (the IfcSite fallback aside). The IFC4X3 operation sets
+   * stays what the export will say. A named `ePSet_ProjectedCRS` with no
+   * operation set reads as that CRS with no placement (#12665). The IFC4X3 operation sets
    * (`ePSet_RigidOperation` & co) are not read back: while one is present the
    * result is the file's own reading (`source`, when the caller already has
    * it), untrusted.
    */
-  private liveEPSetState(source?: GeoreferencingState): GeoreferencingState {
+  private liveEPSetState(pending: boolean, source?: GeoreferencingState): GeoreferencingState {
     const view = this.deps.view();
     const none = () => readWithoutGeoreferencing(this.deps.store, this.deps.modelId, true, view ? (id) => view.isDeleted(id) : undefined);
     if (!view) return none();
@@ -195,7 +194,7 @@ export class GeoreferencingSession {
       return {
         ...file,
         // The file's reading, but a bim.georef write still stands for the export.
-        pending: this.hasPendingChanges(),
+        pending,
         ...(file.ProjectedCRS ? { ProjectedCRS: { ...file.ProjectedCRS, mapUnitResolved: false } } : {}),
         untrusted: [`${operationSets.join(', ')} also place the model and were edited around; bim.georef does not read them back`],
       };
@@ -208,11 +207,18 @@ export class GeoreferencingSession {
       return n === 0 && FACTOR_FIELDS.has(field) ? undefined : n;
     };
     const pick = (loc: GeorefModelFacts['ePSetMapConversion'], fields: readonly string[], numeric = false) =>
-      loc ? Object.fromEntries(fields.map((f) => [f, numeric ? number(f, loc.values[f]) : text(loc.values[f])]).filter(([, value]) => value !== undefined)) : null;
+      loc ? Object.fromEntries(fields.map((f) => [f, numeric ? number(f, loc.values[f]) : text(loc.values[f])])
+        // A blank Name is no name, as the reader says (#12665).
+        .filter(([f, value]) => value !== undefined && (f !== 'Name' || String(value).trim() !== ''))) : null;
     const mc = pick(facts.ePSetMapConversion, MC_FIELDS, true);
     const crs = pick(facts.ePSetProjectedCRS, CRS_FIELDS);
-    if (!mc) return none();
-    const state = stateAfter({ modelId: this.deps.modelId, facts }, 'propertySets', crs as GeorefProjectedCRSAttributes | null, mc as unknown as GeorefMapConversionAttributes);
+    // With no usable Name of its own, the reader names the CRS by the operation's TargetCRS (#12665).
+    const target = text(facts.ePSetMapConversion?.values['TargetCRS']);
+    if (crs && mc && crs.Name === undefined && target?.trim()) crs.Name = target;
+    // A named ePSet_ProjectedCRS with no operation set still declares its CRS, as the reader says (#12665).
+    if (!mc && crs?.Name === undefined) return none();
+    // stateAfter describes a write; this is a read-back, pending only while a bim.georef write stands.
+    const state = { ...stateAfter({ modelId: this.deps.modelId, facts }, 'propertySets', crs as GeorefProjectedCRSAttributes | null, mc as unknown as GeorefMapConversionAttributes | null), pending };
     // The unit's resolution is the source reading's while the label is the file's own; a label the session
     // wrote or an edit changed is resolved only when the writer can express it. Never marked resolved by presence alone.
     const unit = state.ProjectedCRS?.MapUnit;

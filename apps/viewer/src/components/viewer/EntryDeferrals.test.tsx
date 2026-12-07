@@ -4,29 +4,43 @@
 
 /**
  * Behavioral tests for PR 8 entry deferrals (`SpaceMouseControlsHost`,
- * `FederationSetupControlsHost`, and deferred `useIfcServer`). Top-level
- * imports use only pre-existing modules for revert-oracle compatibility.
+ * `FederationSetupControlsHost`, deferred walk controller, and deferred
+ * `useIfcServer`). Top-level imports use only pre-existing modules for
+ * revert-oracle compatibility.
  */
 
 import '@/test/setup-dom.js';
 import 'fake-indexeddb/auto';
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { act } from 'react';
+import { act, useRef } from 'react';
 import { Camera, type Renderer } from '@ifc-lite/renderer';
 import { cleanup, render, waitFor } from '@/test/render.js';
+import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
 import { useViewerStore } from '@/store';
 import { useIfcServer } from '@/hooks/useIfcServer';
 import { ProcessedModelUnavailable } from '@/hooks/ingest/processedModel';
+import { useKeyboardControls, type UseKeyboardControlsParams } from './useKeyboardControls.js';
+import { startWalkAt, takeWalkStart } from './walk/walkStart.js';
+import { walkStatusStore } from './walk/walkStatusStore.js';
 
 type SpaceMouseHostMod = typeof import('./SpaceMouseControlsHost');
 type SpaceMouseWakeMod = typeof import('./spaceMouseWake');
 type FederationHostMod = typeof import('./FederationSetupControlsHost');
 
 const initialState = useViewerStore.getState();
+const originalHidDescriptor = Object.getOwnPropertyDescriptor(navigator, 'hid');
+let resetSpaceMouseWake: (() => void) | null = null;
 
 afterEach(() => {
   cleanup();
+  resetSpaceMouseWake?.();
+  if (originalHidDescriptor) {
+    Object.defineProperty(navigator, 'hid', originalHidDescriptor);
+  } else {
+    delete (navigator as { hid?: unknown }).hid;
+  }
+  takeWalkStart();
   useViewerStore.setState(initialState, true);
 });
 
@@ -35,8 +49,9 @@ describe('PR 8 entry-chunk deferrals', () => {
     const hostMod = await import('./SpaceMouseControlsHost').then((m) => m as SpaceMouseHostMod, () => null);
     const wakeMod = await import('./spaceMouseWake').then((m) => m as SpaceMouseWakeMod, () => null);
     assert.ok(hostMod && wakeMod, 'SpaceMouseControlsHost and spaceMouseWake must be present');
-
+    resetSpaceMouseWake = wakeMod.resetSpaceMouseHostRequestForTests;
     wakeMod.resetSpaceMouseHostRequestForTests();
+
     const hid = Object.assign(new EventTarget(), {
       getDevices: async () => [],
       requestDevice: async () => [],
@@ -77,6 +92,11 @@ describe('PR 8 entry-chunk deferrals', () => {
     const hostMod = await import('./FederationSetupControlsHost').then((m) => m as FederationHostMod, () => null);
     assert.ok(hostMod, 'FederationSetupControlsHost must be present');
 
+    useViewerStore.setState({
+      ...fixtureModels(fixtureModel('TaggedModel.ifc')),
+      activeModelId: 'TaggedModel.ifc',
+    });
+
     const originalClick = HTMLInputElement.prototype.click;
     let clicked = false;
     let duringDispatch = false;
@@ -96,23 +116,107 @@ describe('PR 8 entry-chunk deferrals', () => {
       dispatching = false;
       assert.equal(clicked, true, 'open-federation-setup clicks the hidden JSON file input');
       assert.equal(duringDispatch, true, 'file input click happens synchronously inside the event gesture');
+
+      act(() => { window.dispatchEvent(new Event('ifc-lite:edit-model-tags')); });
+      await waitFor(
+        () => Boolean(document.querySelector('[role="dialog"]')?.textContent?.includes('TaggedModel.ifc')),
+        'ifc-lite:edit-model-tags lazily mounts ModelTagsCommand and opens the tag editor for the active model',
+      );
     } finally {
       HTMLInputElement.prototype.click = originalClick;
     }
   });
 
-  it('useIfcServer short-circuits unreachable servers without loading server-client', async () => {
-    const implMod = await import('@/hooks/ingest/loadFromServerImpl').then((m) => m, () => null);
-    assert.ok(implMod && typeof implMod.loadFromServerImpl === 'function', 'loadFromServerImpl must be extracted');
+  it('useKeyboardControls clears pending walkStart on walk->select cancel and applies queued collision toggles on spawn', async () => {
+    const pose = { position: { x: 0, y: 1.6, z: 0 }, target: { x: 0, y: 1.6, z: 5 } };
+    const scene = {
+      getAllMeshDataExpressIds: () => [], getBatchedMeshes: () => [], getMeshes: () => [], getInstancedEntityCount: () => 0,
+    };
+    const renderer = {
+      getCamera: () => ({
+        setPosition: (x: number, y: number, z: number) => { pose.position = { x, y, z }; },
+        setTarget: (x: number, y: number, z: number) => { pose.target = { x, y, z }; },
+        getPosition: () => ({ ...pose.position }),
+        getTarget: () => ({ ...pose.target }),
+        getUp: () => ({ x: 0, y: 1, z: 0 }),
+        setUp: () => {},
+        pan: () => {},
+        stopInertia: () => {},
+        getRotation: () => ({ azimuth: 0, elevation: 0 }),
+      }),
+      getScene: () => scene,
+      requestRender: () => {},
+    } as unknown as UseKeyboardControlsParams['rendererRef']['current'];
 
+    const activeToolRef = { current: 'select' };
+    function WalkHarness() {
+      useKeyboardControls({
+        rendererRef: useRef(renderer),
+        isInitialized: true,
+        keyboardHandlersRef: useRef({ handleKeyDown: null, handleKeyUp: null }),
+        firstPersonModeRef: useRef(false),
+        geometryBoundsRef: useRef({ min: { x: 0, y: 0, z: 0 }, max: { x: 10, y: 10, z: 10 } }),
+        coordinateInfoRef: useRef(undefined),
+        geometryRef: useRef([]),
+        selectedEntityIdRef: useRef(null),
+        hiddenEntitiesRef: useRef(new Set()),
+        isolatedEntitiesRef: useRef(null),
+        selectedModelIndexRef: useRef(undefined),
+        clearColorRef: useRef([0, 0, 0, 1]),
+        activeToolRef,
+        sectionPlaneRef: useRef(null as never),
+        sectionRangeRef: useRef(null),
+        updateCameraRotationRealtime: () => {},
+        calculateScale: () => {},
+      });
+      return null;
+    }
+
+    render(<WalkHarness />);
+    // Abandoning a placed walk start clears walkStart so a later walk does not teleport.
+    startWalkAt({ point: { x: 99, y: 99, z: 99 }, normal: { x: 0, y: 1, z: 0 }, look: { x: 0, y: 0, z: 1 } });
+    act(() => {
+      activeToolRef.current = 'walk';
+      useViewerStore.setState({ activeTool: 'walk' });
+      activeToolRef.current = 'select';
+      useViewerStore.setState({ activeTool: 'select' });
+    });
+    assert.equal(takeWalkStart(), null, 'leaving walk mode clears any unconsumed walkStart');
+
+    // Entering walk mode and pressing collision toggle (`g`) before the first tick applies after spawn.
+    act(() => {
+      activeToolRef.current = 'walk';
+      useViewerStore.setState({ activeTool: 'walk' });
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'g', bubbles: true, cancelable: true }));
+    });
+    await waitFor(() => walkStatusStore.get().active, 'walk controller activates asynchronously');
+    await waitFor(() => walkStatusStore.get().physics === false, 'pre-load/pre-spawn collision toggle applies once spawned');
+  });
+
+  it('useIfcServer short-circuits unreachable servers before loading loadFromServerImpl', async () => {
     let api: ReturnType<typeof useIfcServer> | undefined;
     function Probe() { api = useIfcServer(); return null; }
     render(<Probe />);
     assert.ok(api);
 
+    // Local upload with unreachable/empty server URL returns false without throwing.
+    const localResult = await api.loadFromServer(
+      new File(['ISO-10303-21;'], 'local.ifc'),
+      new ArrayBuffer(12),
+      undefined,
+      undefined,
+      'm-local',
+    );
+    assert.equal(localResult, false);
+
+    // Processed model with empty server URL throws ProcessedModelUnavailable('no-server').
     await assert.rejects(
       () => api!.loadFromServer({ sha256: 'a'.repeat(64), bytes: 10, serverUrl: '' }, new ArrayBuffer(0), undefined, undefined, 'm1'),
       (err: unknown) => err instanceof ProcessedModelUnavailable && err.reason === 'no-server',
     );
+
+    // Verify the extracted lazy runtime exists (revert-oracle witness).
+    const implMod = await import('@/hooks/ingest/loadFromServerImpl').then((m) => m, () => null);
+    assert.ok(implMod && typeof implMod.loadFromServerImpl === 'function', 'loadFromServerImpl must be extracted');
   });
 });

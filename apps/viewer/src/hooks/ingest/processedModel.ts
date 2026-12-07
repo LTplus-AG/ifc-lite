@@ -71,11 +71,13 @@ export function failedFederatedProcessedModel(slot: {
   };
 }
 
-function isIfcServerError(error: unknown): error is Error & { status: number } {
+function isIfcServerError(error: unknown): error is Error & { status: number; code: string } {
   return error instanceof Error
     && error.name === 'IfcServerError'
     && 'status' in error
-    && typeof error.status === 'number';
+    && typeof error.status === 'number'
+    && 'code' in error
+    && typeof error.code === 'string';
 }
 
 /** `error` is what the load threw; `null` when it ended without saying why. */

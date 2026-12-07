@@ -87,6 +87,8 @@ export function useKeyboardControls(params: UseKeyboardControlsParams): void {
     const pendingWalkKeys = new Set<string>();
     let pendingJump = false;
     let pendingTogglePhysics = false;
+    const clearPendingWalkKeys = () => { pendingWalkKeys.clear(); };
+    window.addEventListener('blur', clearPendingWalkKeys);
     const syncWalk = (tool: string) => {
       if (tool === 'walk') {
         if (walk || walkLoading) return;
@@ -117,6 +119,7 @@ export function useKeyboardControls(params: UseKeyboardControlsParams): void {
           }
         }).catch((error: unknown) => {
           if (seq === walkLoadSeq) walkLoading = false;
+          if (aborted || seq !== walkLoadSeq) return;
           console.warn('[walk] Failed to load walk controller:', error);
           if (isChunkLoadError(error)) recoverChunkLoad();
         });
@@ -126,6 +129,8 @@ export function useKeyboardControls(params: UseKeyboardControlsParams): void {
         pendingWalkKeys.clear();
         pendingJump = false;
         pendingTogglePhysics = false;
+        // Clear any pending "Walk from here" start so abandoning Walk mid-load never teleports a later walk entry.
+        takeWalkStart();
         if (walk) {
           walk.dispose();
           walk = null;
@@ -247,7 +252,7 @@ export function useKeyboardControls(params: UseKeyboardControlsParams): void {
       registerKeyboardCommand('walk.toggleCollision', (event) => {
         if (!event.repeat) {
           if (walk) walk.togglePhysics();
-          else pendingTogglePhysics = true;
+          else pendingTogglePhysics = !pendingTogglePhysics;
         }
       }, { active: isWalkMode }),
       registerKeyboardCommand('camera.viewTop', () => { setViewAndRender('top'); }),
@@ -272,6 +277,7 @@ export function useKeyboardControls(params: UseKeyboardControlsParams): void {
       }
       for (const unregister of registrations) unregister();
       unsubscribeTool();
+      window.removeEventListener('blur', clearPendingWalkKeys);
       walkLoadSeq += 1;
       walkLoading = false;
       pendingWalkKeys.clear();

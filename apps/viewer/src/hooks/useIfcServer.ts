@@ -43,7 +43,15 @@ export function useIfcServer() {
       return false;
     }
 
-    const { loadFromServerImpl } = await import('./ingest/loadFromServerImpl.js');
+    let loadFromServerImpl: (typeof import('./ingest/loadFromServerImpl.js'))['loadFromServerImpl'];
+    try {
+      ({ loadFromServerImpl } = await import('./ingest/loadFromServerImpl.js'));
+    } catch (err) {
+      if (cancelled()) return false;
+      if (processed) throw err;
+      console.error('[useIfc] Failed to load server parse module:', err);
+      return false;
+    }
     if (cancelled()) return false;
     return loadFromServerImpl({ file, buffer, isStale, signal, modelId, beforePublish, sink });
   }, []);

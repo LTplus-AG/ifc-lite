@@ -29,14 +29,15 @@ function isWebHidPresent(): boolean {
 export function SpaceMouseControlsHost(props: UseSpaceMouseControlsParams) {
   const useDriver = useViewerStore((s) => s.spaceMouseUseDriver);
   const [requested, setRequested] = useState(isSpaceMouseHostRequested);
-  const { isInitialized } = props;
+  const { rendererRef, isInitialized } = props;
 
   useLayoutEffect(() => {
+    if (requested) return;
     const activate = () => setRequested(true);
     const unsubWake = subscribeSpaceMouseHostRequest(activate);
     if (isSpaceMouseHostRequested()) activate();
 
-    if (!isInitialized) {
+    if (!rendererRef.current || !isInitialized) {
       return () => { unsubWake(); };
     }
 
@@ -62,7 +63,7 @@ export function SpaceMouseControlsHost(props: UseSpaceMouseControlsParams) {
       unsubWake();
       navigator.hid?.removeEventListener('connect', onHidConnect);
     };
-  }, [isInitialized]);
+  }, [rendererRef, isInitialized, requested]);
 
   const active = useLatch(requested || useDriver);
   return active ? <Suspense fallback={null}><SpaceMouseControlsActive {...props} /></Suspense> : null;

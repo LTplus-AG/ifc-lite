@@ -74,8 +74,9 @@ fn a_longer_identifier_ending_in_data_is_not_the_marker() {
     assert_eq!(ids(&file), vec![1]);
 }
 
-/// CORE-9: the scanner and the header reader find the header's end with one
-/// walk, and the scanner reads no window.
+/// CORE-9, #12846 follow-up: the scanner and the header reader find the
+/// header's end with one walk, and the scanner reads no window, so the marker
+/// is found past the bounded readers' 256 KiB too.
 #[test]
 fn the_scanner_finds_the_marker_at_any_header_length() {
     assert_eq!(MAX_HEADER_BYTES, 256 * 1024);
@@ -159,5 +160,28 @@ fn records_after_a_complete_header_without_a_marker_skip_the_header() {
 #[test]
 fn a_record_before_the_header_does_not_hide_its_schema() {
     let file = "#5=IFCWALL('a',$);\nISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n";
+    assert_eq!(declared_schemas(file.as_bytes()), vec!["IFC4".to_owned()]);
+}
+
+/// `DATA` or `ENDSEC` missing its `;` right before the first record: that
+/// record is model data, not part of the marker (#12846 follow-up).
+#[test]
+fn a_marker_missing_its_semicolon_keeps_the_next_record() {
+    let body = "#1=IFCWALL('a',$);\n#2=IFCSLAB('b',$);\nENDSEC;\nEND-ISO-10303-21;\n";
+    let decoy = "FILE_DESCRIPTION(('#99=IFCWALL($);'),'2;1');\n";
+    for tail in ["ENDSEC;\nDATA\n", "ENDSEC\n", "ENDSEC;\nDATA /* c */ "] {
+        let file = format!("ISO-10303-21;\nHEADER;\n{decoy}FILE_SCHEMA(('IFC4'));\n{tail}{body}");
+        assert_eq!(ids(&file), vec![1, 2], "tail {tail:?}");
+    }
+}
+
+/// A header statement longer than the walk reads still leaves the schema
+/// readable (#12846 follow-up).
+#[test]
+fn an_over_long_header_statement_keeps_the_schema() {
+    let long = "x".repeat(1_100_000);
+    let file = format!(
+        "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('{long}'),'2;1');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n{BODY}"
+    );
     assert_eq!(declared_schemas(file.as_bytes()), vec!["IFC4".to_owned()]);
 }

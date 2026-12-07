@@ -159,8 +159,9 @@ const MAX_STATEMENT_BYTES: usize = 4 * super::MAX_HEADER_BYTES;
 /// above. A literal or comment that never closes, or a statement longer than
 /// [`MAX_STATEMENT_BYTES`], ends the walk with no marker.
 ///
-/// A header missing a `;` (`ENDSEC` with none, then `DATA;`) joins the marker
-/// to the statement before it, so when the walk ends without a marker, the
+/// `DATA` or `ENDSEC` with no `;` before a record starts the body at that
+/// record. A header missing a `;` (`ENDSEC` with none, then `DATA;`) joins the
+/// marker to the statement before it, so when the walk ends without a marker, the
 /// last statement it read is searched for one with [`find_keyword_then`].
 pub fn header_bounds(text: &[u8]) -> HeaderBounds {
     let mut header_end = None;
@@ -177,6 +178,16 @@ pub fn header_bounds(text: &[u8]) -> HeaderBounds {
         if (text[start] == b'#' && !in_reference) || keyword.eq_ignore_ascii_case(b"END-ISO-10303-21") {
             let header_end = if opened { header_end.or(Some(start)) } else { header_end };
             return without_marker(text, header_end, last, if closed { start } else { 0 });
+        }
+        // `DATA` or `ENDSEC` missing its `;` right before a record: the
+        // record starts the body, it is not part of the marker's statement.
+        if let Some(record) = skip_step_trivia(limit, keyword_end).filter(|&n| limit.get(n) == Some(&b'#')) {
+            if keyword.eq_ignore_ascii_case(b"DATA") {
+                return HeaderBounds::marker(header_end, start, record);
+            }
+            if keyword.eq_ignore_ascii_case(b"ENDSEC") {
+                return HeaderBounds { header_end: header_end.or(Some(start)), body_start: record };
+            }
         }
         let Some(end) = statement_end(limit, keyword_end) else {
             return without_marker(text, header_end, last, 0);

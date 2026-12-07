@@ -84,7 +84,21 @@ pub fn declared_schemas(content: &[u8]) -> Vec<String> {
 }
 
 fn schema_values_before_section(content: &[u8], fallback: usize) -> Vec<String> {
-    let boundary = header_bounds(content).header_end.unwrap_or(fallback);
+    // The walk gives up on a statement longer than it reads (an over-long
+    // `FILE_DESCRIPTION`); the keyword search still finds the section end.
+    let boundary = header_bounds(content)
+        .header_end
+        .or_else(|| {
+            [
+                find_keyword_then(content, b"ENDSEC", Then::Semicolon),
+                find_keyword_then(content, b"DATA", Then::ParenOrSemicolon),
+            ]
+            .into_iter()
+            .flatten()
+            .map(|hit| hit.start)
+            .min()
+        })
+        .unwrap_or(fallback);
     let text = String::from_utf8_lossy(&content[..boundary]);
     extract_record_args(&text, "FILE_SCHEMA")
         .map(|record| decode_string_list(&record))

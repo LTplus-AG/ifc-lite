@@ -167,6 +167,7 @@ const MAX_STATEMENT_BYTES: usize = 4 * super::MAX_HEADER_BYTES;
 pub fn header_bounds(text: &[u8]) -> HeaderBounds {
     let mut header_end = None;
     let (mut opened, mut closed, mut in_reference) = (false, false, false);
+    let mut reference_from = 0;
     let mut last = 0..0;
     let mut at: usize = if text.starts_with(b"\xEF\xBB\xBF") { 3 } else { 0 };
     loop {
@@ -177,6 +178,11 @@ pub fn header_bounds(text: &[u8]) -> HeaderBounds {
         let limit = &text[..text.len().min(start.saturating_add(MAX_STATEMENT_BYTES))];
         let keyword_end = start + limit[start..].iter().take_while(|&&b| is_ident(b) || b == b'-').count();
         let keyword = &text[start..keyword_end];
+        // An ANCHOR or REFERENCE section is short; one that never closes is
+        // not read to the end of the file for every scanner made over it.
+        if in_reference && start - reference_from > MAX_STATEMENT_BYTES {
+            return without_marker(text, header_end, last, 0);
+        }
         if (text[start] == b'#' && !in_reference) || keyword.eq_ignore_ascii_case(b"END-ISO-10303-21") {
             let header_end = if opened { header_end.or(Some(start)) } else { header_end };
             return without_marker(text, header_end, last, if closed { start } else { 0 });
@@ -208,9 +214,16 @@ pub fn header_bounds(text: &[u8]) -> HeaderBounds {
             (closed, in_reference) = (true, false);
         } else if keyword.eq_ignore_ascii_case(b"REFERENCE") || keyword.eq_ignore_ascii_case(b"ANCHOR") {
             // Their entries name records (`<a>=#7;`, `#99=<uri>;`).
-            in_reference = true;
+            (in_reference, reference_from) = (true, start);
         } else if keyword.eq_ignore_ascii_case(b"HEADER") || keyword.eq_ignore_ascii_case(b"ISO-10303-21") {
             opened = true;
+        }
+        last = start..end + 1;
+        // A file that does not open with `ISO-10303-21;` or `HEADER;` has no
+        // header to walk: the scan starts at the top, and text that is not
+        // STEP is not read to its end for every scanner made over it.
+        if !opened {
+            return without_marker(text, header_end, last, 0);
         }
         // After the header closes, a missing `;` can join the first record to
         // this statement (`ENDSEC` and `DATA` both without one): the scan
@@ -220,7 +233,6 @@ pub fn header_bounds(text: &[u8]) -> HeaderBounds {
                 return HeaderBounds { header_end, body_start: keyword_end + record };
             }
         }
-        last = start..end + 1;
         at = end + 1;
     }
 }

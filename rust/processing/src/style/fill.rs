@@ -34,19 +34,23 @@ pub(crate) fn fill_style_from_styled_item(
 ) -> Option<super::GeometryStyleInfo> {
     let item_ref = styled.get_ref(0)?;
     if !decoder.is_sparse() {
-        let raw = decoder.get_raw_bytes(item_ref)?;
-        if !ifc_lite_core::parser::StepRecord::parse(raw)?.keyword_is(b"IFCANNOTATIONFILLAREA") {
-            return None;
+        // Fast whole-file rejection for file-backed non-fill targets without
+        // decoding the target entity or walking attr 1 style assignments;
+        // cache-only authored entities (e.g. `pdf_fill` via `inject_shared_cache`)
+        // have no raw span and fall through to `decode_by_id` below.
+        if let Some(raw) = decoder.get_raw_bytes(item_ref) {
+            if !ifc_lite_core::parser::StepRecord::parse(raw)?.keyword_is(b"IFCANNOTATIONFILLAREA") {
+                return None;
+            }
         }
     }
     let refs = styled.get_refs(1)?;
     if refs.len() > 64 {
         return None;
     }
-    // Resolve `IfcFillAreaStyle` from attr 1 BEFORE decoding attr 0 (`Item`):
-    // ordinary `IfcCurveStyle`/`IfcTextStyle`/empty `IfcStyledItem`s return
-    // `None` here without touching geometry records (preventing miss storms on
-    // sparse-arena pre-pass and unnecessary geometry decodes on whole-file).
+    // On sparse decoders (and cache-only authored items), resolve `IfcFillAreaStyle`
+    // from attr 1 BEFORE decoding attr 0 (`Item`) so ordinary `IfcCurveStyle`/
+    // `IfcTextStyle`/empty `IfcStyledItem`s never record geometry misses.
     let mut found = None;
     for style_ref in refs {
         let Ok(style) = decoder.decode_by_id(style_ref) else { continue };

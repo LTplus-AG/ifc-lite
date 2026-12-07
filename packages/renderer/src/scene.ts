@@ -591,16 +591,16 @@ export class Scene {
   }
 
   get quantizedBatchesPending(): boolean { return this.quantizedProbes > 0; }
-
   private endBudget(): void { this.probeQ.length = 0; this.streamingFragmentIndexBudget = Number.POSITIVE_INFINITY; }
-  /** Hold queued compact meshes and streaming fragments until this probe settles. */
   beginQuantizedProbe(): () => void { this.quantizedProbes++; let settled = false; return () => { if (!settled) { settled = true; this.quantizedProbes--; } }; }
   flushProbeFragments(device: GPUDevice, pipeline: RenderPipeline): boolean {
     const q = this.probeQ; if (this.quantizedProbes || !q.length || this.finalizeInProgress) return false;
-    this.probeQ = []; let b = this.streamingFragmentIndexBudget;
-    if (b <= 0 || this.ephemeralStreamingMode) return false;
-    const live: MeshData[] = [];
-    for (const m of q) { if (b <= 0) break; if (this.meshDataBucket.has(m)) { live.push(m); b -= m.indices.length; } }
+    this.probeQ = []; let b = this.streamingFragmentIndexBudget; if (b <= 0 || this.ephemeralStreamingMode) return false;
+    const live: MeshData[] = [], seen = new Set<MeshData>(); for (const m of q) {
+      if (b <= 0) break; const bk = this.meshDataBucket.get(m), bm = bk?.batchedMesh; if (!bk) continue;
+      if (bm) { const rec = this.fragmentPieces.forBatch(bm); if (!rec) continue; seen.clear(); rec.collect(m, seen); if (seen.has(m)) continue; }
+      live.push(m); b -= m.indices.length;
+    }
     if (!live.length) return false; this.createStreamingFragments(live, device, pipeline); this.streamingFragmentIndexBudget = b; return true;
   }
 

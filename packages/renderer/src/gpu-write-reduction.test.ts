@@ -241,6 +241,28 @@ describe('GPU write reduction pipeline', () => {
     settleCapped();
     assert.equal(capped.flushProbeFragments(device, fakePipeline), false, 'skips deferred fragment flush when fragment budget is 0');
     assert.equal(cappedFragments, 0, 'creates no throwaway fragments when budget is 0');
+
+    // Recoloring a queued mesh while probe is pending publishes it via its new bucket batch;
+    // flushProbeFragments must skip the already-published mesh while still flushing unbuilt meshes.
+    const recolored = new Scene();
+    recolored['cachedMaxBufferSize'] = 256 * 1024 * 1024;
+    const recBuilt: Array<{ isFragment: boolean; ids: number[] }> = [];
+    recolored['createBatchedMesh'] = (meshes: MeshData[], color: [number, number, number, number], _d: GPUDevice, _p: RenderPipeline, key?: string) => {
+      const ids = meshes.map((m) => m.expressId);
+      recBuilt.push({ isFragment: key === undefined, ids });
+      const buf = { destroy() {} };
+      return { id: recBuilt.length, colorKey: key ?? 'frag', color, indexCount: meshes.length * 36, vertexBuffer: buf, indexBuffer: buf, expressIds: ids } as unknown as BatchedMesh;
+    };
+    const settleRec = recolored.beginQuantizedProbe();
+    const unbuiltBlue = { ...makeBox(22, 4), color: [0, 0, 1, 1] as [number, number, number, number] };
+    recolored.appendToBatches([makeBox(21, 0), makeBox(23, 8), unbuiltBlue], device, fakePipeline, true);
+    recolored.updateMeshColors(new Map([[21, [1, 0, 0, 1] as [number, number, number, number]]]), device, fakePipeline);
+    settleRec();
+    assert.equal(recolored.flushProbeFragments(device, fakePipeline), true, 'flushes still-unbuilt queued mesh 22');
+    const fragIds = recBuilt.filter((b) => b.isFragment).flatMap((b) => b.ids);
+    assert.deepEqual(fragIds, [22], 'skips already-published meshes 21 and 23 while flushing unbuilt mesh 22');
+    const liveIds = recolored.getBatchedMeshes().flatMap((b) => b.expressIds ?? []).sort((a, b) => a - b);
+    assert.deepEqual(liveIds, [21, 22, 23], 'each mesh appears once across published bucket batches and streaming fragment');
   });
 
   it('compresses repeated flat batches far below raw vertex + index upload size', () => {

@@ -5,9 +5,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { initMock, initExtrasMock, freeMock } = vi.hoisted(() => ({
-  initMock: vi.fn(async () => undefined),
-  initExtrasMock: vi.fn(async () => undefined),
-  freeMock: vi.fn(),
+  initMock: vi.fn<() => Promise<void>>(async () => undefined),
+  initExtrasMock: vi.fn<() => Promise<void>>(async () => undefined),
+  freeMock: vi.fn<() => void>(),
+}));
+
+vi.mock('./node-wasm-bytes.js', () => ({
+  readNodeWasmBytes: async () => new Uint8Array([0, 0x61, 0x73, 0x6d]),
 }));
 
 vi.mock('@ifc-lite/wasm', () => {
@@ -30,17 +34,16 @@ vi.mock('@ifc-lite/wasm', () => {
 
 import { GeometryProcessor, IfcLiteBridge } from './index.js';
 
-describe('IfcLiteBridge / GeometryProcessor ensureExtras lifecycle guard', () => {
+describe('IfcLiteBridge / GeometryProcessor ensureExtras lifecycle', () => {
   beforeEach(() => {
-    initMock.mockClear();
-    initExtrasMock.mockClear();
-    freeMock.mockClear();
+    initMock.mockReset().mockResolvedValue(undefined);
+    initExtrasMock.mockReset().mockResolvedValue(undefined);
+    freeMock.mockReset();
   });
 
-  it('no-ops before init() and after dispose(), and loads extras once initialized', async () => {
+  it('loads extras after init() and no-ops after dispose()', async () => {
     const bridge = new IfcLiteBridge();
-    await bridge.ensureExtras();
-    expect(initExtrasMock).toHaveBeenCalledTimes(0);
+    expect(typeof bridge.ensureExtras).toBe('function');
 
     await bridge.init();
     await bridge.ensureExtras();
@@ -53,8 +56,41 @@ describe('IfcLiteBridge / GeometryProcessor ensureExtras lifecycle guard', () =>
     expect(initExtrasMock).toHaveBeenCalledTimes(1);
   });
 
+  it('caches pre-init ensureExtras() and replays it when init() runs', async () => {
+    const bridge = new IfcLiteBridge();
+    expect(typeof bridge.ensureExtras).toBe('function');
+
+    await bridge.ensureExtras();
+    expect(initExtrasMock).toHaveBeenCalledTimes(0);
+
+    await bridge.init();
+    expect(initMock).toHaveBeenCalledTimes(1);
+    expect(initExtrasMock).toHaveBeenCalledTimes(1);
+
+    bridge.dispose();
+  });
+
+  it('loads extras when called concurrently with in-flight init()', async () => {
+    let releaseInit!: () => void;
+    initMock.mockImplementationOnce(
+      () => new Promise<void>((resolve) => { releaseInit = resolve; }),
+    );
+    const bridge = new IfcLiteBridge();
+    expect(typeof bridge.ensureExtras).toBe('function');
+
+    const pendingInit = bridge.init();
+    const pendingExtras = bridge.ensureExtras();
+    await pendingExtras;
+    expect(initExtrasMock).toHaveBeenCalledTimes(1);
+
+    releaseInit();
+    await pendingInit;
+    bridge.dispose();
+  });
+
   it('skips loading extras when GeometryProcessor.init() is stubbed without initializing the bridge', async () => {
     const processor = new GeometryProcessor({ preferNative: false });
+    expect(typeof processor.ensureExtras).toBe('function');
     const initSpy = vi.spyOn(processor, 'init').mockResolvedValue(undefined);
     try {
       await processor.init();

@@ -102,6 +102,7 @@ export class IfcLiteBridge {
    */
   private skipSmallCuts: boolean = false;
   private skipVoids = false;
+  private extrasRequested = false;
 
   private isWasmRuntimeError(error: unknown): boolean {
     return isWasmRuntimeTrap(error);
@@ -154,17 +155,14 @@ export class IfcLiteBridge {
 
   private async startEngine(attempt: LifetimeAttempt): Promise<void> {
     try {
-      // In the browser/worker, wasm-bindgen resolves and fetches the .wasm
-      // itself; under Node the bytes are read from the installed package.
-      const wasmInitArg = await readNodeWasmBytes('@ifc-lite/wasm/ifc-lite_bg.wasm');
-      // Raw package resolution and Node's supplied bytes retain their paths; the
-      // browser path joins the realm's one main-thread init (#7036), which a host
-      // may already have started when the load was requested.
-      if (wasmInitArg) {
-        await initWasmWithRetry(async () => { await init({ module_or_path: wasmInitArg }); }, { label: 'ifc-lite-bridge' });
-      } else {
-        await initMainThreadEngine();
-      }
+      // Node reads bytes from the installed package; browsers join the shared main-thread init (#7036).
+      const coreInit = async () => {
+        const wasmInitArg = await readNodeWasmBytes('@ifc-lite/wasm/ifc-lite_bg.wasm');
+        if (wasmInitArg) await initWasmWithRetry(() => init({ module_or_path: wasmInitArg }), { label: 'ifc-lite-bridge' });
+        else await initMainThreadEngine();
+      };
+      if (this.extrasRequested) await Promise.all([coreInit(), ensureWasmExtras()]);
+      else await coreInit();
 
       // The WASM bundle has no in-WASM thread pool; rayon `par_iter()`
       // (e.g. FacetedBrep preprocessing) runs sequentially on the main
@@ -221,14 +219,14 @@ export class IfcLiteBridge {
     this.ifcApi = null;
   }
 
-  /**
-   * Lazily load `@ifc-lite/wasm/extras` before calling exporter/analysis methods.
-   * No-ops when the bridge is uninitialized or already disposed (matching every
-   * exporter's `if (!this.ifcApi) return null` guard).
-   */
+  /** Lazily load `@ifc-lite/wasm/extras`; replays on `init()` if called before init, no-ops after `dispose()`. */
   ensureExtras(): Promise<void> {
-    if (!this.ifcApi) return Promise.resolve();
-    return ensureWasmExtras();
+    if (this.ifcApi || this.lifetime.state.kind === 'initializing') {
+      this.extrasRequested = true;
+      return ensureWasmExtras();
+    }
+    if (this.lifetime.state.kind !== 'disposed') this.extrasRequested = true;
+    return Promise.resolve();
   }
 
   /**
@@ -245,6 +243,7 @@ export class IfcLiteBridge {
    * a later `init()` builds a fresh handle (audit P6).
    */
   dispose(): void {
+    this.extrasRequested = false;
     this.lifetime.dispose();
     // reset() even if free() throws, so the next init() rebuilds.
     try { this.ifcApi?.free(); } finally { this.reset(); }

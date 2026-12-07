@@ -70,7 +70,7 @@ export interface ProjectionBandDepths {
 }
 
 /**
- * How far past a band's edge geometry still counts as on it, metres. The viewer derives the cut position as
+ * How far past a band's edge geometry still counts as on it, metres. The viewer derives a cardinal cut's position as
  * `min + (percent / 100) * (max - min)` over the render frame's bounds, so it is off by a few ulps of its own
  * magnitude (0.4 * 3 is 1.2000000000000002). 1e-9 m covers that for coordinates up to ~1e4 m, and the
  * `Number.EPSILON * |position|` term keeps the allowance above it at larger ones (a 5e6 m coordinate has an
@@ -81,16 +81,17 @@ export function bandEdgeTolerance(position: number): number {
 }
 
 /**
- * The band depths of `config`, each widened by `bandEdgeTolerance` on a plan (a `y` plane with no picked
- * plane): the band edge is `position - depth`, and the position carries the rounding of its percentage round
- * trip, so a slab top exactly on the edge would otherwise fall one rounding error outside it. Sections and
- * elevations keep their exact depths. A side with no depth stays at none.
+ * The band depths of `config`, each widened by `bandEdgeTolerance` on a cardinal plane (an `x`, `y` or `z` plane with
+ * no picked plane): the band edge is `position - depth`, and the viewer derives a plan's, a section's and an
+ * elevation's position alike from a percentage of the model's extent, so the position carries the rounding of that
+ * round trip and a slab top or a wall face exactly on the edge would otherwise fall one rounding error outside it. A
+ * picked plane keeps its exact depths: its position is the picked face's own offset. A side with no depth stays at
+ * none.
  */
 export function bandsWithEdgeTolerance(
   config: Pick<SectionConfig, 'plane' | 'projectionDepth' | 'projectionBelowDepth' | 'projectionAboveDepth'>,
 ): ProjectionBandDepths {
-  const isPlan = config.plane.axis === 'y' && !config.plane.customPlane;
-  const slack = isPlan ? bandEdgeTolerance(config.plane.position) : 0;
+  const slack = config.plane.customPlane ? 0 : bandEdgeTolerance(config.plane.position);
   const widen = (depth: number) => (depth > 0 ? depth + slack : depth);
   return {
     below: widen(config.projectionBelowDepth ?? config.projectionDepth),

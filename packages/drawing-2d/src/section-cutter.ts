@@ -142,14 +142,15 @@ export class SectionCutter {
       const d1 = signedDistanceToPlane(v1, this.planeNormal, this.planeDistance);
       const d2 = signedDistanceToPlane(v2, this.planeNormal, this.planeDistance);
 
-      // Each vertex's plane tolerance is sized off its LOCAL (pre-origin)
-      // coordinates, the float32 noise floor of the values as stored, never the
-      // world-lifted ones: a small element far from the model origin keeps a
-      // tight tolerance (#2622). See `vertexPlaneEpsilon` for the 10 µm floor.
+      // Each vertex's plane tolerance is the float32 noise of its signed
+      // distance, read off its LOCAL (pre-origin) coordinates along the plane
+      // normal, never the world-lifted ones: a small element far from the
+      // model origin keeps a tight tolerance (#2622). See `vertexPlaneEpsilon`.
       const localMaxCoord = this.localMaxCoord(positions, i0, i1, i2);
+      const n = this.planeNormal;
       const intersection = intersectTrianglePlane(
         v0, v1, v2, d0, d1, d2,
-        vertexPlaneEpsilon(positions, i0), vertexPlaneEpsilon(positions, i1), vertexPlaneEpsilon(positions, i2),
+        vertexPlaneEpsilon(positions, i0, n), vertexPlaneEpsilon(positions, i1, n), vertexPlaneEpsilon(positions, i2, n),
         this.viewed,
       );
 

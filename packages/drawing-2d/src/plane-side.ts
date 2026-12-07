@@ -34,14 +34,18 @@ export function viewedSide(plane: Pick<SectionPlaneConfig, 'flipped'>): 1 | -1 {
 }
 
 /**
- * The plane tolerance of vertex `index`: `PLANE_EPSILON`, floored to the float32 rounding noise of its coordinates.
- * The noise is measured on the LOCAL (pre-origin) values as stored, never the world-lifted ones, so a small element
- * far from the model origin keeps a tight tolerance (#2622). It depends on the vertex alone, so every triangle that
- * shares the vertex puts it on the same side of the plane.
+ * The plane tolerance of vertex `index` against a plane of unit `normal`: `PLANE_EPSILON`, floored to the float32
+ * rounding noise of the vertex's signed distance. That distance reads each coordinate weighted by its normal
+ * component, so its noise is `sum |normal_i * p_i| * 2^-22` over the stored coordinates `p`: on an axis plane, the
+ * noise of the one coordinate along the normal. A coordinate the plane does not read adds none; sized off the largest
+ * coordinate, a box stored at x = 500000 got a 0.12 m tolerance against a plan, every vertex fell within it, and the
+ * plan cut nothing. The noise is measured on the LOCAL (pre-origin) values as stored, never the world-lifted ones, so
+ * a small element far from the model origin keeps a tight tolerance (#2622). It depends on the vertex and the plane
+ * alone, so every triangle that shares the vertex puts it on the same side of the plane.
  */
-export function vertexPlaneEpsilon(positions: Float32Array, index: number): number {
+export function vertexPlaneEpsilon(positions: Float32Array, index: number, normal: Vec3): number {
   const base = index * 3;
-  const m = Math.max(Math.abs(positions[base]), Math.abs(positions[base + 1]), Math.abs(positions[base + 2]));
+  const m = Math.abs(normal.x * positions[base]) + Math.abs(normal.y * positions[base + 1]) + Math.abs(normal.z * positions[base + 2]);
   return Math.max(PLANE_EPSILON, m * 2 ** -22);
 }
 

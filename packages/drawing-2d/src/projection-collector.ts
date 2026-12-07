@@ -48,7 +48,7 @@ export class ProjectionCollector {
     private readonly edgeExtractor: EdgeExtractor,
     profiles: readonly ProfileEntry[] | undefined,
   ) {
-    this.bands = bandsWithEdgeTolerance(config); // a slab top on the band edge stays in the band
+    this.bands = bandsWithEdgeTolerance(config); // geometry on a band edge stays in the band
     // Feature elements (IfcOpeningElement & the void/feature family) are
     // boolean operands, not building structure — they must never project
     // (issue #979 follow-up). Filter them from BOTH the profile path and the

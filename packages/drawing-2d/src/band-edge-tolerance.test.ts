@@ -5,7 +5,8 @@
 /**
  * A slab whose top lies exactly on the plan's band edge. The viewer derives the cut height as
  * `min + (percent / 100) * (max - min)`, so a 1.2 m cut over a 0 to 3 m model is 0.4 * 3 = 1.2000000000000002,
- * and a 1.2 m view depth puts the band edge one rounding error above the slab's top.
+ * and a 1.2 m view depth puts the band edge one rounding error above the slab's top. The viewer derives a section's
+ * or an elevation's position the same way, so a wall whose face lies on a section's band edge is the same case.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -57,5 +58,35 @@ describe('a slab on the plan band edge', () => {
   it('is not drawn when its top is 1 µm under the band edge', async () => {
     expect(await slabLines(-1e-6, true)).toBe(0);
     expect(await slabLines(-1e-6, false)).toBe(0);
+  });
+});
+
+/** The projection lines drawn for a 0.3 m wall with its face at `face`, on an `axis` section at `CUT` with a 1.2 m view depth. */
+async function wallLines(axis: 'x' | 'z', face: number): Promise<number> {
+  const lo: [number, number, number] = [0, 0, 0];
+  const hi: [number, number, number] = [4, 3, 4];
+  const i = axis === 'x' ? 0 : 2;
+  lo[i] = face - 0.3;
+  hi[i] = face;
+  const wall = box(9, 'IfcWall', lo, hi);
+  const config = createSectionConfig(axis, CUT, { projectionDepth: 1.2, clipProjectionBands: true });
+  const generator = new Drawing2DGenerator();
+  try {
+    const drawing = await generator.generate([wall], config, OPTIONS);
+    return drawing.lines.filter((l) => l.entityId === 9 && l.category === 'projection').length;
+  } finally {
+    generator.dispose();
+  }
+}
+
+describe('a wall on a section\'s band edge', () => {
+  it('is drawn when its face lies on the band edge', async () => {
+    expect(await wallLines('x', 0)).toBeGreaterThan(0);
+    expect(await wallLines('z', 0)).toBeGreaterThan(0);
+  });
+
+  it('is not drawn when its face is 1 µm short of the band edge', async () => {
+    expect(await wallLines('x', -1e-6)).toBe(0);
+    expect(await wallLines('z', -1e-6)).toBe(0);
   });
 });

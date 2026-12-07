@@ -29,6 +29,7 @@ export const IFCX_DOC_PSET_NAME = 'IfcLite_IfcxDocument';
 export const IFCX_DOC_CHUNK_PREFIX = 'IfcxChunk_';
 const IFCX_CHUNK_CHARS = 65_536;
 const STANDARD_TOP_KEYS = new Set(['header', 'imports', 'schemas', 'data']);
+const ROOT_PROP_KEYS = new Set(['Name', 'Description', 'ObjectType']);
 
 function pushMap<K, V>(map: Map<K, V[]>, key: K, val: V): void {
   let list = map.get(key);
@@ -113,7 +114,9 @@ export function exportNativeIfcxToStep(file: IfcxFile, options: { timeStamp?: st
     return fsId;
   };
 
-  const guidToPath: Record<string, string> = {};
+  const guidToPath: Record<string, string> = Object.create(null);
+  const psetNameMap: Record<string, Record<string, string>> = Object.create(null);
+  const propKeyMap: Record<string, Record<string, string>> = Object.create(null);
   const recordGuidMapping = (guid: string, path: string): void => {
     if (path === guid) return;
     if (isValidUuid(path) && path === path.toLowerCase() && uuidToIfcGuid(path) === guid && !allDataPaths.has(guid)) return;
@@ -230,9 +233,7 @@ export function exportNativeIfcxToStep(file: IfcxFile, options: { timeStamp?: st
     if (isSpatial) spatialEntityPaths.add(node.path);
 
     const psets = new Map<string, Map<string, string>>();
-    const psetNameByRaw = new Map<string, string>();
-    const usedPsetNames = new Set<string>();
-    const usedPropNamesByPset = new Map<string, Set<string>>();
+    const psetNameByRaw = new Map<string, string>(), usedPsetNames = new Set<string>(), usedPropNamesByPset = new Map<string, Set<string>>();
     for (const [k, v] of node.attributes) {
       if (k === 'bsi::ifc::prop::Name' || k === 'bsi::ifc::prop::Description' || k === 'bsi::ifc::prop::ObjectType') continue;
       const v5a = parseV5aKey(k);
@@ -242,11 +243,18 @@ export function exportNativeIfcxToStep(file: IfcxFile, options: { timeStamp?: st
       const nominal = serializePropertyNominal(v);
       if (!nominal || truncateLabel(rawPset).length === 0 || truncateLabel(rawProp).length === 0) continue;
       let psetName = psetNameByRaw.get(rawPset);
-      if (psetName === undefined) psetNameByRaw.set(rawPset, psetName = uniqueTruncatedLabel(rawPset, usedPsetNames));
-      let props = psets.get(psetName);
-      let usedProps = usedPropNamesByPset.get(psetName);
+      if (psetName === undefined) {
+        psetNameByRaw.set(rawPset, psetName = uniqueTruncatedLabel(rawPset, usedPsetNames));
+        if (psetName !== rawPset) (psetNameMap[node.path] ??= Object.create(null))[psetName] = rawPset;
+      }
+      let props = psets.get(psetName), usedProps = usedPropNamesByPset.get(psetName);
       if (!props) { psets.set(psetName, props = new Map()); usedPropNamesByPset.set(psetName, usedProps = new Set()); }
-      props.set(uniqueTruncatedLabel(rawProp, usedProps!), nominal);
+      const propName = uniqueTruncatedLabel(rawProp, usedProps!);
+      props.set(propName, nominal);
+      if (psetName !== rawPset || propName !== rawProp
+        || (v5a && psetName === 'Pset_Ifc5Properties' && !ROOT_PROP_KEYS.has(propName) && node.attributes.has(`${ATTR.PROP_PREFIX}${propName}`))) {
+        (propKeyMap[node.path] ??= Object.create(null))[`${psetName}\0${propName}`] = k;
+      }
     }
     for (const [psetName, props] of psets) {
       if (props.size === 0) continue;
@@ -273,23 +281,18 @@ export function exportNativeIfcxToStep(file: IfcxFile, options: { timeStamp?: st
     emit(`IFCRELASSOCIATESMATERIAL('${deterministicGuid(`relmat:${matId}`, usedGuids)}',#${ownerId},$,$,(${targets.map((id) => `#${id}`).join(',')}),#${matId});`);
   }
 
-  const aggregatesByParent = new Map<number, number[]>();
-  const aggParentOf = new Map<number, number>();
-  const containsBySpatial = new Map<number, number[]>();
+  const aggregatesByParent = new Map<number, number[]>(), aggParentOf = new Map<number, number>(), containsBySpatial = new Map<number, number[]>();
   const findNearestSpatialParent = (path: string): number | undefined => {
     const visited = new Set<string>([path]);
-    let cur = parentPathOf.get(path);
-    while (cur !== undefined && !visited.has(cur)) {
+    for (let cur = parentPathOf.get(path); cur !== undefined && !visited.has(cur); cur = parentPathOf.get(cur)) {
       visited.add(cur);
       const info = productEntityIds.get(cur);
       if (info?.isSpatial) return info.id;
-      cur = parentPathOf.get(cur);
     }
     return undefined;
   };
   const wouldCreateCycle = (parentId: number, childId: number): boolean => {
-    let cur: number | undefined = parentId;
-    while (cur !== undefined) { if (cur === childId) return true; cur = aggParentOf.get(cur); }
+    for (let cur: number | undefined = parentId; cur !== undefined; cur = aggParentOf.get(cur)) if (cur === childId) return true;
     return false;
   };
 
@@ -337,6 +340,8 @@ export function exportNativeIfcxToStep(file: IfcxFile, options: { timeStamp?: st
   const payload = JSON.stringify({
     formatVersion: 1, header: file.header, imports: file.imports ?? [], schemas: file.schemas ?? {}, meshRefs,
     ...(Object.keys(guidToPath).length > 0 ? { guidToPath } : {}),
+    ...(Object.keys(psetNameMap).length > 0 ? { psetNameMap } : {}),
+    ...(Object.keys(propKeyMap).length > 0 ? { propKeyMap } : {}),
     ...(Object.keys(extraTopLevel).length > 0 ? { extraTopLevel } : {}),
     data: compactData,
   });

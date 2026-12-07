@@ -23,7 +23,8 @@ import { withoutComments } from './step-comment-skip.js';
 interface StoredIfcxPayload {
   formatVersion: number; header: IfcxFile['header']; imports: IfcxFile['imports'];
   schemas: IfcxFile['schemas']; meshRefs?: Array<[number, number]>;
-  guidToPath?: Record<string, string>; extraTopLevel?: Record<string, unknown>; data: IfcxNode[];
+  guidToPath?: Record<string, string>; psetNameMap?: Record<string, Record<string, string>>;
+  propKeyMap?: Record<string, Record<string, string>>; extraTopLevel?: Record<string, unknown>; data: IfcxNode[];
 }
 
 const ROOT_PROP_NAMES = new Set(['Name', 'Description', 'ObjectType']);
@@ -159,7 +160,10 @@ function parseStoredPayload(props: Array<{ name: string; value: unknown }>): Sto
   const parsed = JSON.parse(indexedChunks.map((c) => c.text).join('')) as StoredIfcxPayload;
   if (!isPlainObject(parsed) || parsed.formatVersion !== 1 || !isPlainObject(parsed.header) || typeof parsed.header.ifcxVersion !== 'string'
     || !Array.isArray(parsed.imports) || !isPlainObject(parsed.schemas) || !Array.isArray(parsed.data)
-    || (parsed.guidToPath !== undefined && !isPlainObject(parsed.guidToPath)) || (parsed.extraTopLevel !== undefined && !isPlainObject(parsed.extraTopLevel))) {
+    || (parsed.guidToPath !== undefined && !isPlainObject(parsed.guidToPath))
+    || (parsed.psetNameMap !== undefined && !isPlainObject(parsed.psetNameMap))
+    || (parsed.propKeyMap !== undefined && !isPlainObject(parsed.propKeyMap))
+    || (parsed.extraTopLevel !== undefined && !isPlainObject(parsed.extraTopLevel))) {
     throw new Error(`Invalid ${IFCX_DOC_PSET_NAME} payload.`);
   }
   for (let i = 0; i < parsed.data.length; i++) {
@@ -248,10 +252,17 @@ export function tryRestoreIfcxFromStep(dataStore: IfcDataStore, mutationView: Mu
       if (isValidIfcGuid(guid)) { const uuid = ifcGuidToUuid(guid); if (allPaths.has(uuid)) return uuid; }
       return undefined;
     };
+    const readNested = (map: Record<string, Record<string, string>> | undefined, path: string, key: string): string | undefined => {
+      const row = map && Object.hasOwn(map, path) && isPlainObject(map[path]) ? map[path] : undefined;
+      return row && Object.hasOwn(row, key) && typeof row[key] === 'string' ? row[key] : undefined;
+    };
+    const resolveRawPset = (targetPath: string, setName: string): string => readNested(parsed.psetNameMap, targetPath, setName) ?? setName;
     const resolvePropKey = (targetPath: string, setName: string, propName: string): string => {
-      const flatKey = `${ATTR.PROP_PREFIX}${propName}`;
-      return setName === 'Pset_Ifc5Properties' && !ROOT_PROP_NAMES.has(propName) && composed.get(targetPath)?.attributes.has(flatKey)
-        ? flatKey : `${V5A_ATTR_PREFIX}${setName}::${propName}`;
+      const exact = readNested(parsed.propKeyMap, targetPath, `${setName}\0${propName}`);
+      if (exact !== undefined) return exact;
+      const rawPset = resolveRawPset(targetPath, setName), flatKey = `${ATTR.PROP_PREFIX}${propName}`;
+      return rawPset === 'Pset_Ifc5Properties' && !ROOT_PROP_NAMES.has(propName) && composed.get(targetPath)?.attributes.has(flatKey)
+        ? flatKey : `${V5A_ATTR_PREFIX}${rawPset}::${propName}`;
     };
     const rank = (kind: string): number => (kind === 'pset-deleted' ? 0 : kind === 'pset-added' ? 1 : 2);
     const orderedChanges = [...(mutationView.getEffectiveChanges?.() ?? [])].sort((a, b) => rank(a.kind) - rank(b.kind));
@@ -278,10 +289,10 @@ export function tryRestoreIfcxFromStep(dataStore: IfcDataStore, mutationView: Mu
         const pset = mutationView.getForEntity(change.entityId).find((s) => s.name === change.setName);
         if (pset) for (const prop of pset.properties) patch[resolvePropKey(targetPath, change.setName, prop.name)] = prop.value ?? null;
       } else if (change.kind === 'pset-deleted' && change.setName) {
-        const prefix = `${V5A_ATTR_PREFIX}${change.setName}::`;
+        const rawPset = resolveRawPset(targetPath, change.setName), prefix = `${V5A_ATTR_PREFIX}${rawPset}::`;
         for (const k of composed.get(targetPath)?.attributes.keys() ?? []) {
           if (k.startsWith(prefix)) patch[k] = null;
-          else if (change.setName === 'Pset_Ifc5Properties' && k.startsWith(ATTR.PROP_PREFIX) && !ROOT_PROP_NAMES.has(k.slice(ATTR.PROP_PREFIX.length))) patch[k] = null;
+          else if (rawPset === 'Pset_Ifc5Properties' && k.startsWith(ATTR.PROP_PREFIX) && !ROOT_PROP_NAMES.has(k.slice(ATTR.PROP_PREFIX.length))) patch[k] = null;
         }
       } else {
         throw new Error(`Cannot reconcile ${change.kind} mutation on STEP entity #${change.entityId} into restored IFCX document.`);

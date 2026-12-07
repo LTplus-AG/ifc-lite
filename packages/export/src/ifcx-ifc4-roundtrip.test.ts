@@ -116,11 +116,9 @@ describe('Native IFCX -> IFC4 -> IFCX lossless round-trip', () => {
     const hwPath = resolve(__dirname, '../../../apps/viewer/public/samples/hello-wall.ifcx');
     const hwStep = exportIfcxToStep(new Uint8Array(readFileSync(hwPath)));
     const text = new TextDecoder().decode(hwStep.content);
-    expect(text).toMatch(/IFCWALL\([^;]*,#\d+,#\d+,\$/);
-    expect(text).toMatch(/IFCWINDOW\([^;]*,#\d+,#\d+,\$/);
+    expect(text).toMatch(/IFCWALL\([^;]*,#\d+,#\d+,\$/); expect(text).toMatch(/IFCWINDOW\([^;]*,#\d+,#\d+,\$/);
     // Reconcile inherited flat Pset_Ifc5Properties edit + delete on inheriting Window instance (NOT prototype)
-    const hwStore = await parseStep(hwStep.content);
-    const hwView = new MutablePropertyView(hwStore.properties, 'hw');
+    const hwStore = await parseStep(hwStep.content), hwView = new MutablePropertyView(hwStore.properties, 'hw');
     hwView.setOnDemandExtractor((id) => extractPropertiesOnDemand(hwStore, id));
     const winId = hwStore.entities.getExpressIdByGlobalId('0iBLIV_VvE8eMGLY$QWQQG');
     expect(winId).toBeGreaterThan(0);
@@ -128,16 +126,14 @@ describe('Native IFCX -> IFC4 -> IFCX lossless round-trip', () => {
     hwView.deleteProperty(winId, 'Pset_Ifc5Properties', 'Volume');
     const hwComp = composeIfcx(JSON.parse(new Ifc5Exporter(hwStore, null, hwView).export({ preserveStep: true }).content) as IfcxFile);
     const winAttrs = hwComp.get('2c2d549f-f9fe-4e22-8590-562fda81a690')?.attributes;
-    expect(winAttrs?.get('bsi::ifc::prop::Height')).toBe(2.5);
-    expect(winAttrs?.has('bsi::ifc::prop::Volume')).toBe(false);
+    expect(winAttrs?.get('bsi::ifc::prop::Height')).toBe(2.5); expect(winAttrs?.has('bsi::ifc::prop::Volume')).toBe(false);
     expect(winAttrs?.has('bsi::ifc::v5a::Pset_Ifc5Properties::Height')).toBe(false);
     expect(hwComp.get('25503984-6605-43a1-8597-eae657ff5bea')?.attributes.get('bsi::ifc::prop::Height')).toBe(1.2);
   });
 
   it('reconciles STEP edits across collisions, uppercase UUIDs, empty paths, undo, properties, psets, and deletions', async () => {
-    const upperUuid = 'A1B2C3D4-E5F6-4789-ABCD-EF0123456789';
-    const lowerUuid = 'a1b2c3d4-e5f6-4789-abcd-ef0123456789';
-    const longWallName = `L${'b'.repeat(270)}`;
+    const upperUuid = 'A1B2C3D4-E5F6-4789-ABCD-EF0123456789', lowerUuid = 'a1b2c3d4-e5f6-4789-abcd-ef0123456789';
+    const longWallName = `L${'b'.repeat(270)}`, longProp = `Prop${'x'.repeat(260)}`, longPset = `Pset_${'p'.repeat(260)}`;
     const frag: IfcxFile = {
       header: { id: 'frag', ifcxVersion: 'ifcx_alpha', dataVersion: '1', author: '', timestamp: 'not-a-date' },
       imports: [], schemas: {},
@@ -149,7 +145,7 @@ describe('Native IFCX -> IFC4 -> IFCX lossless round-trip', () => {
         { path: '2XiiFKvVP7YR_hvG4ZPMbf', attributes: { [ATTR.CLASS]: { code: 'IfcWall', uri: 'u' }, 'bsi::ifc::prop::Name': 'WallGUID', 'bsi::ifc::prop::Height': 3.2 } },
         { path: upperUuid, attributes: { [ATTR.CLASS]: { code: 'IfcWall', uri: 'u' }, 'bsi::ifc::prop::Name': 'WallUpper' } },
         { path: '', attributes: { [ATTR.CLASS]: { code: 'IfcWall', uri: 'u' }, 'bsi::ifc::prop::Name': 'WallEmpty' } },
-        { path: 'long-wall', attributes: { [ATTR.CLASS]: { code: 'IfcWall', uri: 'u' }, 'bsi::ifc::prop::Name': longWallName } },
+        { path: 'long-wall', attributes: { [ATTR.CLASS]: { code: 'IfcWall', uri: 'u' }, 'bsi::ifc::prop::Name': longWallName, [`bsi::ifc::v5a::Pset_WallCommon::${longProp}A`]: 42, [`bsi::ifc::v5a::Pset_WallCommon::${longProp}B`]: 99, [`bsi::ifc::v5a::${longPset}A::Old`]: 1 } },
         { path: 'del-wall', attributes: { [ATTR.CLASS]: { code: 'IfcWall', uri: 'u' }, 'bsi::ifc::prop::Name': 'ToDelete' } },
       ],
     };
@@ -158,31 +154,25 @@ describe('Native IFCX -> IFC4 -> IFCX lossless round-trip', () => {
     expect(new TextDecoder().decode(fragStep.content)).toMatch(/IFCWALL\([^;]*'WallUUID'[^;]*,#\d+,#\d+,\$/);
     const store = await parseStep(fragStep.content);
     const idByName = (prefix: string): number => {
-      for (let i = 0; i < store.entities.count; i++) {
-        const id = store.entities.expressId[i];
-        if (store.entities.getName(id).startsWith(prefix)) return id;
-      }
+      for (let i = 0; i < store.entities.count; i++) if (store.entities.getName(store.entities.expressId[i]).startsWith(prefix)) return store.entities.expressId[i];
       throw new Error(`Missing ${prefix}`);
     };
     const view = new MutablePropertyView(store.properties, 'test');
     view.setOnDemandExtractor((id) => extractPropertiesOnDemand(store, id));
     view.setAttributeExtractor((id, attr) => (attr === 'Name' ? store.entities.getName(id) : null));
-    const uuidId = idByName('WallUUID');
-    view.setAttribute(uuidId, 'Name', 'EditedUUID');
-    view.deletePropertySet(uuidId, 'Pset_WallCommon');
+    const uuidId = idByName('WallUUID'), longId = idByName('Lbbb');
+    view.setAttribute(uuidId, 'Name', 'EditedUUID'); view.deletePropertySet(uuidId, 'Pset_WallCommon');
     view.createPropertySet(uuidId, 'Pset_WallCommon', [{ name: 'IsExternal', value: false, type: PropertyValueType.Boolean }]);
     view.deletePropertySet(idByName('WallGUID'), 'Pset_Ifc5Properties');
     view.setProperty(idByName('WallUpper'), 'Pset_Ifc5Properties', 'Name', 'V5aOnly', PropertyValueType.Label);
-    view.setAttribute(idByName('WallUpper'), 'Name', 'EditedUpper');
-    view.setAttribute(idByName('WallEmpty'), 'Name', 'EditedEmpty');
-    const longId = idByName('Lbbb');
-    view.setAttribute(longId, 'Name', 'Temp');
-    view.setAttribute(longId, 'Name', store.entities.getName(longId));
-    view.setAttribute(longId, 'Description', 'DescOnly');
+    view.setAttribute(idByName('WallUpper'), 'Name', 'EditedUpper'); view.setAttribute(idByName('WallEmpty'), 'Name', 'EditedEmpty');
+    view.setAttribute(longId, 'Name', 'Temp'); view.setAttribute(longId, 'Name', store.entities.getName(longId)); view.setAttribute(longId, 'Description', 'DescOnly');
+    const stepPropA = `${longProp}A`.slice(0, 255), stepPropB = `${`${longProp}B`.slice(0, 253)}_2`, stepLongPset = `${longPset}A`.slice(0, 255);
+    view.setProperty(longId, 'Pset_WallCommon', stepPropA, 777, PropertyValueType.Integer); view.deleteProperty(longId, 'Pset_WallCommon', stepPropB);
+    view.deletePropertySet(longId, stepLongPset); view.createPropertySet(longId, stepLongPset, [{ name: 'Added', value: 5, type: PropertyValueType.Integer }]);
     view.deleteEntity(idByName('ToDelete'));
 
-    const after = JSON.parse(new Ifc5Exporter(store, null, view).export({ preserveStep: true }).content) as IfcxFile;
-    const comp = composeIfcx(after);
+    const comp = composeIfcx(JSON.parse(new Ifc5Exporter(store, null, view).export({ preserveStep: true }).content) as IfcxFile);
     expect(comp.get(lowerUuid)?.attributes.get('bsi::ifc::prop::Name')).toBe('EditedUUID');
     expect(comp.get(lowerUuid)?.attributes.get('bsi::ifc::v5a::Pset_WallCommon::IsExternal')).toBe(false);
     expect(comp.get(lowerUuid)?.attributes.has('bsi::ifc::v5a::Pset_WallCommon::FireRating')).toBe(false);
@@ -191,8 +181,11 @@ describe('Native IFCX -> IFC4 -> IFCX lossless round-trip', () => {
     expect(comp.get(upperUuid)?.attributes.get('bsi::ifc::prop::Name')).toBe('EditedUpper');
     expect(comp.get(upperUuid)?.attributes.get('bsi::ifc::v5a::Pset_Ifc5Properties::Name')).toBe('V5aOnly');
     expect(comp.get('')?.attributes.get('bsi::ifc::prop::Name')).toBe('EditedEmpty');
-    expect(comp.get('long-wall')?.attributes.get('bsi::ifc::prop::Name')).toBe(longWallName);
-    expect(comp.get('long-wall')?.attributes.get('bsi::ifc::prop::Description')).toBe('DescOnly');
+    const longAttrs = comp.get('long-wall')?.attributes;
+    expect(longAttrs?.get('bsi::ifc::prop::Name')).toBe(longWallName); expect(longAttrs?.get('bsi::ifc::prop::Description')).toBe('DescOnly');
+    expect(longAttrs?.get(`bsi::ifc::v5a::Pset_WallCommon::${longProp}A`)).toBe(777); expect(longAttrs?.has(`bsi::ifc::v5a::Pset_WallCommon::${stepPropA}`)).toBe(false);
+    expect(longAttrs?.has(`bsi::ifc::v5a::Pset_WallCommon::${longProp}B`)).toBe(false);
+    expect(longAttrs?.has(`bsi::ifc::v5a::${longPset}A::Old`)).toBe(false); expect(longAttrs?.get(`bsi::ifc::v5a::${longPset}A::Added`)).toBe(5);
     expect(comp.has('del-wall')).toBe(false);
   });
 

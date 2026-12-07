@@ -15,7 +15,7 @@ import type { MeshData } from '@ifc-lite/geometry';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { IfcParser } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
-import { planOpeningSymbols } from './plan-opening-symbols';
+import { planOpeningSymbols, planPlacementAxes } from './plan-opening-symbols';
 
 const STEP = `ISO-10303-21;
 HEADER;
@@ -216,4 +216,21 @@ it('skips a degenerate vertical triangle or near-plane sliver ahead of a valid c
   const { plan } = await cut(config, prependTriangles(degenerate));
   const drawing = plan.attach(cutPlan(config), none);
   assert.deepEqual(drawing.planSymbols?.map((s) => [s.entityId, s.kind]), [[11, 'window']]);
+});
+
+it('rejects non-finite placement axes as null and skips symbol generation (#12672)', async () => {
+  const config = createSectionConfig('y', 1.2);
+  const nanX = [Number.NaN, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0.2, 0, 0, 0, 1];
+  const nanZ = [1, 0, Number.NaN, 1, 0, 1, 0, 0, 0, 0, 1, 0.2, 0, 0, 0, 1];
+  const infX = [Number.POSITIVE_INFINITY, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0.2, 0, 0, 0, 1];
+  const nanY = [1, 0, 0, 1, Number.NaN, 1, 0, 0, 0, 0, 1, 0.2, 0, 0, 0, 1];
+  assert.equal(planPlacementAxes(nanX, config.plane), null, 'NaN alen must return null');
+  assert.equal(planPlacementAxes(nanZ, config.plane), null, 'NaN blen must return null');
+  assert.equal(planPlacementAxes(infX, config.plane), null, 'Infinity axis must return null');
+  assert.equal(planPlacementAxes(nanY, config.plane), null, 'NaN off-plane axis component must return null');
+
+  const malformedDoor: MeshData = { ...door(10, 'IfcDoor'), localToWorld: nanX };
+  const { plan } = await cut(config, malformedDoor);
+  const drawing = plan.attach(cutPlan(config), none);
+  assert.equal(drawing.planSymbols, undefined, 'malformed placement door keeps cut body without NaN symbol');
 });

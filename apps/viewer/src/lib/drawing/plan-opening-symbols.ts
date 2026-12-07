@@ -93,16 +93,23 @@ function conjugateZupToYup(m: readonly number[], unitScale: number): number[] {
   ];
 }
 
-function planPlacementAxes(m: readonly number[], plane: SectionPlaneConfig): PlanAxesInfo | null {
-  const a2 = projectTo2D({ x: m[0], y: m[4], z: m[8] }, plane.axis, plane.flipped);
-  const b2 = projectTo2D({ x: -m[2], y: -m[6], z: -m[10] }, plane.axis, plane.flipped);
+export function planPlacementAxes(m: readonly number[], plane: SectionPlaneConfig): PlanAxesInfo | null {
+  const ux = m[0], uy = m[4], uz = m[8];
+  const vx = m[2], vy = m[6], vz = m[10];
+  if (
+    !Number.isFinite(ux) || !Number.isFinite(uy) || !Number.isFinite(uz) ||
+    !Number.isFinite(vx) || !Number.isFinite(vy) || !Number.isFinite(vz)
+  ) return null;
+  const a2 = projectTo2D({ x: ux, y: uy, z: uz }, plane.axis, plane.flipped);
+  const b2 = projectTo2D({ x: -vx, y: -vy, z: -vz }, plane.axis, plane.flipped);
   const alen = Math.hypot(a2.x, a2.y);
   const blen = Math.hypot(b2.x, b2.y);
-  if (alen <= 1e-9 || blen <= 1e-9) return null;
+  if (!Number.isFinite(alen) || !(alen > 1e-9) || !Number.isFinite(blen) || !(blen > 1e-9)) return null;
   const ax = a2.x / alen, ay = a2.y / alen;
   const bx = b2.x / blen, by = b2.y / blen;
-  if (Math.abs(ax * by - ay * bx) <= MIN_AXES_SINE) return null;
-  return { ux: m[0], uy: m[4], uz: m[8], vx: m[2], vy: m[6], vz: m[10], ax, ay, bx, by };
+  const sine = Math.abs(ax * by - ay * bx);
+  if (!Number.isFinite(sine) || !(sine > MIN_AXES_SINE)) return null;
+  return { ux, uy, uz, vx, vy, vz, ax, ay, bx, by };
 }
 
 function resolvePlacementLocalToWorld(

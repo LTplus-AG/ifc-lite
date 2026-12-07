@@ -376,6 +376,21 @@ describe('railing.place (#6232 D1)', () => {
     type(RAILING_PLACE, 'length', MAX_RAILING_SEGMENT);
     assert.equal(gesture<RailingPlaceGesture>().length, MAX_RAILING_SEGMENT, 'the limit itself is a valid end');
     assert.equal(pathOf(gesture<RailingPlaceGesture>()).length, 3);
+
+    // At a non-axis angle (e.g. 60 deg), floating-point hypot(cos, sin) * 9999 exceeds 9999 by ~2e-12;
+    // the accepted typed length must stay finishable and click-placeable.
+    useViewerStore.getState().startCommand('railing.place');
+    click(0, 0);
+    type(RAILING_PLACE, 'length', MAX_RAILING_SEGMENT);
+    type(RAILING_PLACE, 'angle', 60);
+    assert.equal(gesture<RailingPlaceGesture>().length, MAX_RAILING_SEGMENT);
+    assert.equal(pathOf(gesture<RailingPlaceGesture>()).length, 2, 'non-axis max length grows the path');
+    const angledBar = render(<CommandBarContent tier={0} />);
+    const angledFinish = [...angledBar.querySelectorAll('button')].find((b) => b.textContent === 'Finish') as HTMLButtonElement;
+    assert.equal(angledFinish.disabled, false, 'Finish stays enabled at non-axis max length');
+    cleanup();
+    click(1, 1);
+    assert.equal(gesture<RailingPlaceGesture>().chain.length, 2, 'clicking places the accepted non-axis max-length segment');
   });
 
   it('Finish leaves a free cursor off the railing and keeps a typed length', () => {

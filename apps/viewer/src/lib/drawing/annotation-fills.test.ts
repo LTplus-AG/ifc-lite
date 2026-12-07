@@ -4,9 +4,10 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import type { Drawing2D } from '@ifc-lite/drawing-2d';
-import type { AnnotationFill2D } from '@/lib/overlay-parse/symbolic-shapes';
+import { DEFAULT_SECTION_CONFIG, exportToSVG, type Drawing2D } from '@ifc-lite/drawing-2d';
+import type { AnnotationFill2D, AnnotationText2D } from '@/lib/overlay-parse/symbolic-shapes';
 import { annotationFillStyle, annotationFillsToDrawing, withAnnotationFills } from './annotation-fills';
+import { withAnnotationTexts } from './annotation-texts';
 
 const ring = (x: number, y: number, s: number) => [x, y, x + s, y, x + s, y + s, x, y + s];
 const fill = (over: Partial<AnnotationFill2D> = {}): AnnotationFill2D => ({
@@ -81,5 +82,37 @@ describe('withAnnotationFills', () => {
     const out = withAnnotationFills(drawing, [fill()]);
     assert.equal(out?.annotationFills?.length, 1);
     assert.equal(drawing.annotationFills, undefined);
+  });
+  it('preserves bounds already contributed by texts on a geometry-free drawing in either order and keeps both inside the SVG viewport', () => {
+    const empty: Drawing2D = {
+      config: { ...DEFAULT_SECTION_CONFIG, plane: { axis: 'y', position: 0, flipped: false }, scale: 100 },
+      lines: [], cutPolygons: [], projectionPolygons: [],
+      bounds: { min: { x: 0, y: 0 }, max: { x: 0, y: 0 } },
+      stats: { cutLineCount: 0, projectionLineCount: 0, hiddenLineCount: 0, silhouetteLineCount: 0, polygonCount: 0, totalTriangles: 0, processingTimeMs: 0 },
+    };
+    const label: AnnotationText2D = { x: 100, y: 50, dirX: 1, dirY: 0, height: 1, content: 'ROOM', alignment: 'center', ownerId: 9 };
+    const patch = fill({ points: new Float32Array(ring(0, 0, 1)) });
+
+    const textsThenFills = withAnnotationFills(withAnnotationTexts(empty, [label]), [patch])!;
+    assert.ok(textsThenFills.bounds.min.x <= 0 && textsThenFills.bounds.min.y <= 0, `expected fill origin in bounds: ${JSON.stringify(textsThenFills.bounds)}`);
+    assert.ok(textsThenFills.bounds.max.x >= 100 && textsThenFills.bounds.max.y >= 50, `expected label extent preserved: ${JSON.stringify(textsThenFills.bounds)}`);
+
+    // Exported SVG viewBox must contain both the fill path and the x=100 label.
+    const svg = exportToSVG(textsThenFills);
+    const vb = svg.match(/viewBox="([-\d.]+) ([-\d.]+) ([-\d.]+) ([-\d.]+)"/);
+    assert.ok(vb, 'expected SVG viewBox');
+    const [vx, vy, vw, vh] = vb.slice(1).map(Number);
+    const textPos = svg.match(/<text[^>]*\bx="([-\d.]+)"[^>]*\by="([-\d.]+)"/);
+    assert.ok(textPos, 'expected exported ROOM text');
+    const [tx, ty] = textPos.slice(1).map(Number);
+    assert.ok(tx >= vx && tx <= vx + vw && ty >= vy && ty <= vy + vh, `label (${tx},${ty}) outside viewBox ${vb[0]}`);
+    const fillPt = svg.match(/<g id="annotation-fill">[\s\S]*?<path d="M ([-\d.]+) ([-\d.]+)/);
+    assert.ok(fillPt, 'expected exported annotation fill');
+    const [fx, fy] = fillPt.slice(1).map(Number);
+    assert.ok(fx >= vx && fx <= vx + vw && fy >= vy && fy <= vy + vh, `fill (${fx},${fy}) outside viewBox ${vb[0]}`);
+
+    const fillsThenTexts = withAnnotationTexts(withAnnotationFills(empty, [patch]), [label])!;
+    assert.ok(fillsThenTexts.bounds.min.x <= 0 && fillsThenTexts.bounds.min.y <= 0, `expected fill origin preserved: ${JSON.stringify(fillsThenTexts.bounds)}`);
+    assert.ok(fillsThenTexts.bounds.max.x >= 100 && fillsThenTexts.bounds.max.y >= 50, `expected label extent in bounds: ${JSON.stringify(fillsThenTexts.bounds)}`);
   });
 });

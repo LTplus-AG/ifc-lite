@@ -101,10 +101,8 @@ pub(crate) fn request_cache_key(data: &[u8], query: &ParseQuery, quality: Tessel
 /// v7 with PROCESSING-5 (#7691): `metadata.schema_version` is now header-only;
 /// GUID or DATA text no longer reports IFC4 (a whole-file search matched
 /// `ifc4` inside GUIDs, so many IFC2X3 models were cached as IFC4).
-/// v8 with #12726: each `symbolic_data.fills[]` entry carries its authored
-/// `style` (none / solid / hatch). A v7 entry has no `style`, which reads as
-/// `none` while its `fill_color` still holds the authored colour, so a solid or
-/// hatched fill would come back as a bare outline.
+/// v8 with #12726: `symbolic_data.fills[]` carries authored `style`
+/// (none/solid/hatch); v7 entries have no `style` and read back as outlines.
 /// Bump again on any change to what `ParseResponse` means on the wire.
 pub(crate) fn json_response_cache_key(cache_key: &str) -> String {
     format!("{cache_key}-json-v8")
@@ -335,8 +333,7 @@ pub(crate) async fn stored_size(cache: &DiskCache, key: &str) -> Result<u64, Api
 /// Build the symbolic-data cache key for a given file cache key.
 /// v2 requires direct fill provenance (#4459); v1 remains decodable but is
 /// not a fresh extraction for 3D routing. Geometry namespaces stay unchanged.
-/// v5 adds each fill's authored `style` (#12726); a v4 entry has none, which
-/// reads as an unstyled fill although its `fill_color` is the authored colour.
+/// v5 adds each fill's authored `style` (#12726); v4 entries lack it.
 /// v3 re-bases the stream by the mesh frame selection, placement-bounds
 /// fallback included (#4665). A v2 entry for a model the sampler cannot read
 /// is left unshifted, up to the whole offset away from the meshes.

@@ -80,5 +80,5 @@ export function withAnnotationTexts(drawing: Drawing2D | null, texts: readonly A
       corners.push({ x: t.at.x + t.direction.x * along - t.direction.y * across, y: t.at.y + t.direction.y * along + t.direction.x * across });
     }
   }
-  return drawingCoveringPoints({ ...drawing, annotationTexts }, corners);
+  return { ...drawingCoveringPoints(drawing, corners), annotationTexts };
 }

@@ -76,5 +76,5 @@ export function withAnnotationFills(drawing: Drawing2D | null, fills: readonly A
   const annotationFills = annotationFillsToDrawing(fills);
   if (annotationFills.length === 0) return drawing;
   // The exports' viewport comes from `bounds`: cover the regions too.
-  return drawingCoveringPoints({ ...drawing, annotationFills }, annotationFills.flatMap((f) => f.polygon.outer));
+  return { ...drawingCoveringPoints(drawing, annotationFills.flatMap((f) => f.polygon.outer)), annotationFills };
 }

@@ -354,3 +354,70 @@ fn undrawable_hatching_falls_back_to_the_colour() {
         }
     );
 }
+
+#[test]
+fn hatch_spacing_follows_mapped_item_uniform_and_non_uniform_scale() {
+    let mapped = |op: &str, start: &str, angle: &str| {
+        let s = hatch_entities(start, angle, "#60");
+        let styled = "#25=IFCSTYLEDITEM(#22,(#24),$);";
+        let map = format!(
+            "#80=IFCREPRESENTATIONMAP(#2,#30);{op}#82=IFCMAPPEDITEM(#80,#81);\
+             #83=IFCSHAPEREPRESENTATION(#3,'Annotation','MappedRepresentation',(#82));\
+             #84=IFCPRODUCTDEFINITIONSHAPE($,$,(#83));"
+        );
+        let step = format!("{HEAD}{RADIAN_PROJECT}{s}{styled}{TAIL}")
+            .replace(
+                "#31=IFCPRODUCTDEFINITIONSHAPE($,$,(#30));",
+                &map,
+            )
+            .replace(
+                "#40=IFCANNOTATION('0000000000000000000001',$,'Fill',$,$,#32,#31);",
+                "#40=IFCANNOTATION('0000000000000000000001',$,'Fill',$,$,#32,#84);",
+            );
+        let data = extract_symbolic_data(step.as_bytes()).expect("extraction completes");
+        assert_eq!(data.fills.len(), 1);
+        let SymbolicFillStyle::Hatch { spacing, .. } = data.fills[0].style else {
+            panic!("hatch expected: {:?}", data.fills[0].style);
+        };
+        spacing
+    };
+
+    // Uniform scale 2x: 100 mm -> 0.2 m, repeat-factor 150 mm -> 0.3 m.
+    let uniform = "#81=IFCCARTESIANTRANSFORMATIONOPERATOR2D($,$,#10,2.);";
+    let s1 = mapped(uniform, "IFCPOSITIVELENGTHMEASURE(100.)", "0.");
+    assert!(approx(s1, 0.2), "uniform positive length: {s1}");
+    let s2 = mapped(uniform, "#68", "0.");
+    assert!(approx(s2, 0.3), "uniform repeat factor: {s2}");
+
+    // Non-uniform scale (sx=2, sy=3):
+    // - horizontal lines (angle 0): perpendicular offset along Y scales by sy=3 (100 mm -> 0.3 m).
+    let non_uniform = "#81=IFCCARTESIANTRANSFORMATIONOPERATOR2DNONUNIFORM($,$,#10,2.,3.);";
+    let s3 = mapped(non_uniform, "IFCPOSITIVELENGTHMEASURE(100.)", "0.");
+    assert!(approx(s3, 0.3), "non-uniform horizontal: {s3}");
+    // - 45 deg lines: transformed perpendicular distance is 0.1 * (2*3) / sqrt((2^2 + 3^2)/2).
+    let expected_45 = (0.1_f64 * 6.0 / (13.0_f64 / 2.0).sqrt()) as f32;
+    let s4 = mapped(
+        non_uniform,
+        "IFCPOSITIVELENGTHMEASURE(100.)",
+        &format!("{:.15}", std::f64::consts::FRAC_PI_4),
+    );
+    assert!(approx(s4, expected_45), "non-uniform 45deg: {s4} vs {expected_45}");
+}
+
+#[test]
+fn hatch_spacing_overflowing_or_underflowing_f32_falls_back_to_colour() {
+    for extreme in ["IFCPOSITIVELENGTHMEASURE(1.E-50)", "IFCPOSITIVELENGTHMEASURE(1.E45)"] {
+        let s = format!(
+            "{}#23=IFCCOLOURRGB($,0.,1.,0.);#24=IFCFILLAREASTYLE('h',(#69,#23),.F.);",
+            hatch_entities(extreme, "0.", "$")
+                .replace("#24=IFCFILLAREASTYLE('h',(#69),.F.);", "")
+        );
+        assert_eq!(
+            style_of(RADIAN_PROJECT, &s, Some("#24")),
+            SymbolicFillStyle::Solid {
+                rgba: [0.0, 1.0, 0.0, 1.0]
+            },
+            "{extreme}"
+        );
+    }
+}

@@ -46,7 +46,7 @@ function fixture(): FlatSymbolic {
   f.typeNames = [ANNOTATION_TYPE, GRID_TYPE];
 
   f.fillPoints = Float32Array.from([0, 0, 4 * C, 4 * S, 4 * C, 4 * S + 2, 0, 2]);
-  f.fillPointStart = Uint32Array.from([0, 4]);
+  f.fillPointStart = Uint32Array.from([0, 8]);
   f.fillHoles = new Uint32Array(0);
   f.fillHoleStart = Uint32Array.from([0, 0]);
   f.fillColor = Float32Array.from([1, 0, 0, 1]);

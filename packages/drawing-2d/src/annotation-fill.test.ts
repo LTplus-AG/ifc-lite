@@ -4,6 +4,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { exportToSVG } from './svg-exporter.js';
+import { createAnnotationFillLayer } from './svg-annotation-fill.js';
 import { exportToDXF } from './dxf-exporter.js';
 import { parseDxf } from './dxf/parser.js';
 import { DEFAULT_SECTION_CONFIG, type AnnotationFill, type Drawing2D } from './types.js';
@@ -130,11 +131,22 @@ describe('annotation fill channel', () => {
     expect(Number(body.match(/<line [^>]*stroke-width="([\d.]+)"/)?.[1])).toBeGreaterThan(0);
   });
 
+  it('SVG: a very fine outline width (e.g. 0.2 mm at 1:1 in model metres) does not round to zero', () => {
+    const body = createAnnotationFillLayer([bare], (p) => p, 0.0002);
+    const width = Number(body.match(/stroke-width="([\d.]+)"/)?.[1]);
+    expect(width).toBeCloseTo(0.0002, 6);
+    expect(width).toBeGreaterThan(0);
+  });
+
   it('DXF: the background of a hatch is not written (R12 has no fill); the boundary is, in the line colour', () => {
     const withBg: AnnotationFill = { ...hatched, style: { kind: 'hatch', color: '#aa0000', angle: 30, spacing: 0.5, background: { color: '#0000ff' } } };
     const dxf = exportToDXF(drawing([withBg]));
-    expect(dxf).not.toContain('0000ff');
-    const polys = parseDxf(dxf).entities.filter((e): e is DxfPolylineEntity => e.kind === 'polyline' && e.layer === 'IFC-ANNOTATION-FILL');
+    const parsed = parseDxf(dxf);
+    expect(parsed.entities).toHaveLength(1);
+    const polys = parsed.entities.filter((e): e is DxfPolylineEntity => e.kind === 'polyline' && e.layer === 'IFC-ANNOTATION-FILL');
     expect(polys).toHaveLength(1);
+    // #aa0000 maps to ACI 14 (dark red), never ACI 5 (blue background #0000ff).
+    expect(polys[0].colorNumber).toBe(14);
+    expect(polys[0].colorNumber).not.toBe(5);
   });
 });

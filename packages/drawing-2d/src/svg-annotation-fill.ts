@@ -53,7 +53,7 @@ export function createAnnotationFillLayer(
       const opacity = style.opacity !== undefined && style.opacity < 1 ? ` fill-opacity="${svgNum(Math.max(0, style.opacity))}"` : '';
       body += `    <path d="${path}" fill="${escapeXml(style.color)}"${opacity} fill-rule="evenodd" stroke="none"${id}/>\n`;
     } else if (style.kind === 'none') {
-      body += `    <path d="${path}" fill="none" stroke="#000000" stroke-width="${svgNum(outlineWidth)}"${id}/>\n`;
+      body += `    <path d="${path}" fill="none" stroke="#000000" stroke-width="${sigNum(outlineWidth)}"${id}/>\n`;
     } else {
       const origin = fill.polygon.outer[0];
       const a = (style.angle * Math.PI) / 180;

@@ -35,14 +35,6 @@ import { resolveDrawingPaperTheme, type DrawingPaperTheme } from './drawing/pape
 
 // ─── IFC annotation overlay helpers (issue #812) ─────────────────────────────
 
-/** Linear sRGB straight-alpha [0..1] tuple → CSS `rgba(...)`. */
-function rgbaToCss(c: readonly [number, number, number, number]): string {
-  const r = Math.round(Math.max(0, Math.min(1, c[0])) * 255);
-  const g = Math.round(Math.max(0, Math.min(1, c[1])) * 255);
-  const b = Math.round(Math.max(0, Math.min(1, c[2])) * 255);
-  return `rgba(${r}, ${g}, ${b}, ${Math.max(0, Math.min(1, c[3]))})`;
-}
-
 /**
  * Render IFC annotation fills, lines, and text into the canvas, in screen
  * pixels. The caller supplies:

@@ -53,15 +53,20 @@ describe('createDrawingAnnotationCollector', () => {
   it('keeps grid tags and grid fills out of the export set, in both orientations', () => {
     for (const flipped of [false, true]) {
       const c = createDrawingAnnotationCollector(flipped);
+      const annotFill: AnnotationFill2D = { ...fill(A), ownerId: 10, points: Float32Array.from([1, 2, 3, 2, 3, 4, 1, 4]) };
+      const gridFill: AnnotationFill2D = { ...fill(A), ownerId: 20, points: Float32Array.from([10, 20, 12, 20, 12, 22, 10, 22]) };
       c.pushText(text('DIM'), false);
       c.pushText(text('A'), true);
-      c.pushFill(fill(A), false);
-      c.pushFill(fill(A), true);
+      c.pushFill(annotFill, false);
+      c.pushFill(gridFill, true);
       const r = c.result();
       assert.deepEqual(r.texts.map((t) => t.content), ['DIM', 'A'], 'the canvas paints both');
       assert.deepEqual(r.exportTexts.map((t) => t.content), ['DIM']);
       assert.equal(r.fills.length, 2);
       assert.equal(r.exportFills.length, 1);
+      assert.equal(r.exportFills[0].ownerId, 10);
+      const sign = flipped ? -1 : 1;
+      assert.deepEqual(Array.from(r.exportFills[0].points), [1 * sign, 2, 3 * sign, 2, 3 * sign, 4, 1 * sign, 4]);
     }
   });
 

@@ -259,6 +259,9 @@ export function createDrawingExport({
     }
     svg += '  </g>\n';
 
+    // 1b. AUTHORED FILL AREAS (IfcAnnotationFillArea), above cut fills and under cut outlines
+    svg += createAnnotationFillLayer(drawing.annotationFills ?? [], (p) => ({ x: flipX ? -p.x : p.x, y: flipY ? -p.y : p.y }), mmToModel(0.2));
+
     // 2. STROKE CUT POLYGON OUTLINES (with color from override engine)
     svg += '  <g id="polygon-outlines">\n';
     for (const { polygon, style: { strokeColor, lineWeight }, geometry: pathData } of styledPolygons) {
@@ -268,9 +271,6 @@ export function createDrawingExport({
       svg += `    <path d="${pathData}" fill="none" stroke="${escapeXml(strokeColor)}" stroke-width="${svgNum(svgLineWeight, 4)}" ${entityIdAttr(polygon.entityId)}/>\n`;
     }
     svg += '  </g>\n';
-
-    // 2b. AUTHORED FILL AREAS (IfcAnnotationFillArea), under the linework
-    svg += createAnnotationFillLayer(drawing.annotationFills ?? [], (p) => ({ x: flipX ? -p.x : p.x, y: flipY ? -p.y : p.y }), mmToModel(0.2));
 
     // 3. DRAW PROJECTION/SILHOUETTE LINES
     // Pre-compute bounds for line validation
@@ -531,6 +531,8 @@ export function createDrawingExport({
     }
     svg += '    </g>\n';
 
+    svg += createAnnotationFillLayer(drawing.annotationFills ?? [], (p) => modelToPaper(p.x, p.y), 0.2);
+
     // Render polygon outlines
     svg += '    <g id="polygon-outlines">\n';
     for (const { polygon, style: { strokeColor, lineWeight }, geometry: pathData } of styledPolygons) {
@@ -541,8 +543,6 @@ export function createDrawingExport({
       }
     }
     svg += '    </g>\n';
-
-    svg += createAnnotationFillLayer(drawing.annotationFills ?? [], (p) => modelToPaper(p.x, p.y), 0.2);
 
     // Render drawing lines
     const lineBounds = drawing.bounds;

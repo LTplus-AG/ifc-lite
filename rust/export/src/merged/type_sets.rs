@@ -5,8 +5,8 @@
 //! ([`super::guid`]'s content key), so a type whose sets only got new
 //! GlobalIds on re-export unifies. The later type is not written, but its sets
 //! repeat no GlobalId and were, with nothing naming them. They equal the
-//! earlier type's sets when the content was compared; across a schema or unit
-//! they unify by GlobalId alone and are left unreachable all the same.
+//! earlier type's sets: content is compared after schema and unit
+//! normalisation (#12720).
 //!
 //! [`withheld_type_sets`] finds them for the plan to skip:
 //! - the roots are the property set definitions a skipped type object names in

@@ -178,7 +178,7 @@ function recordId(record: string): number | undefined {
  * text of a record of the same model, for the members a property set
  * definition or a type keys.
  */
-export function stepContentKey(record: string, member: (id: number) => string | undefined): string | null {
+export function stepContentKey(record: string, member: (id: number) => string | null | undefined): string | null {
   const head = stepRecordHead(record);
   const typeUpper = head === null ? '' : record.slice(head.typeStart, head.typeEnd).toUpperCase();
   const keyed = head === null ? 'none' : keyedKind(typeUpper);
@@ -195,7 +195,7 @@ export function stepContentKey(record: string, member: (id: number) => string | 
 function unitRefKey(
   id: number,
   text: string | undefined,
-  member: (id: number) => string | undefined,
+  member: (id: number) => string | null | undefined,
   walk: CompoundWalk,
 ): { digest: string; height: number } | undefined {
   if (text === undefined) { walk.unverified = true; return undefined; }
@@ -233,7 +233,7 @@ function unitRefKey(
 function memberKey(
   id: number,
   text: string,
-  member: (id: number) => string | undefined,
+  member: (id: number) => string | null | undefined,
   walk: CompoundWalk,
 ): { key: string | undefined; cyclic: boolean; height: number } {
   const head = stepRecordHead(text);
@@ -272,7 +272,7 @@ function memberKey(
 }
 
 /** A type's property set as its key, GlobalId left out, members included; undefined for anything else. */
-function typeSetKey(text: string, member: (id: number) => string | undefined, walk: CompoundWalk): string | undefined {
+function typeSetKey(text: string, member: (id: number) => string | null | undefined, walk: CompoundWalk): string | undefined {
   const head = stepRecordHead(text);
   const kind = head === null ? 'none' : keyedKind(text.slice(head.typeStart, head.typeEnd).toUpperCase());
   return kind === 'members' || kind === 'orderedMembers'
@@ -282,7 +282,7 @@ function typeSetKey(text: string, member: (id: number) => string | undefined, wa
 
 function normalise(
   record: string,
-  member: (id: number) => string | undefined,
+  member: (id: number) => string | null | undefined,
   keyed: Keyed,
   withoutGlobalId: boolean,
   walk: CompoundWalk,
@@ -324,6 +324,10 @@ function normalise(
       } else {
         const id = Number(record.slice(start, i));
         const text = member(id);
+        if (text === null) {
+          walk.unverified = true;
+          continue;
+        }
         if (keyed === 'leaf' || keyed === 'derivedUnit') {
           const resolved = unitRefKey(id, text, member, walk);
           if (resolved !== undefined) {

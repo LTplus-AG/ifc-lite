@@ -13,10 +13,13 @@
 
 import type { IfcSourceBytes } from '@ifc-lite/parser';
 import { stepContentKey } from './merged-content-key.js';
+import { buildModelOrigins, normalizeRecordForContentKey, type ContentUnitFactors } from './merged-content-normalize.js';
 import { keptApartWarnings } from './merged-duplicate-sets.js';
-import { unitScalesEqual } from './merged-context.js';
 import { isSharedContainerType, readLeadingGuid } from './merged-guid.js';
 import type { GuidShapeSource } from './merged-shared-shape.js';
+import type { IfcSchemaVersion } from './schema-converter.js';
+
+export { buildModelOrigins };
 
 /** Where a record's source bytes are in its model, and its type. */
 export interface RecordSpan { byteOffset: number; byteLength: number; type: string }
@@ -25,7 +28,11 @@ export interface RecordSpan { byteOffset: number; byteLength: number; type: stri
 export interface ModelOrigin {
   /** The model's own source schema and length unit scale, before any conversion or rescale. */
   schema: string;
+  /** The merge's target schema; defaults to `schema` when omitted. */
+  targetSchema?: IfcSchemaVersion;
   scale: number;
+  /** Multiplicative unit factors into the merge's primary units (#12720). */
+  factors?: ContentUnitFactors;
   bytes: IfcSourceBytes;
   /** Every record of the model by local id: a property set's members are read through it. */
   index: { get(localId: number): RecordSpan | undefined };
@@ -45,41 +52,29 @@ export const recordOrigin = (origin: ModelOrigin, localId: number): RecordOrigin
 export const textOf = (bytes: IfcSourceBytes, span: RecordSpan): string => bytes.decodeUtf8(span.byteOffset, span.byteOffset + span.byteLength);
 
 function contentKeyOf({ origin, span }: RecordOrigin): string | null {
-  return stepContentKey(textOf(origin.bytes, span), id => {
+  const normalized = normalizeRecordForContentKey(origin, span);
+  if (normalized === null) return null;
+  return stepContentKey(normalized, id => {
     const member = origin.index.get(id);
-    return member === undefined ? undefined : textOf(origin.bytes, member);
+    return member === undefined ? undefined : normalizeRecordForContentKey(origin, member);
   });
 }
 
 /**
  * Whether a later record that repeats the GlobalId `earlier` was written
  * under, and meets every other condition for unifying onto it, is unified
- * (#12648). A container always is ({@link isSharedContainerType}). Anything
- * else is only when its content matches the earlier record's
- * (`merged-content-key.ts`); otherwise the caller keeps it, re-stamped, and
- * reports it. The emit pass (`planModel`) and the drop planner
- * (`PlannerGuids`) both decide through this, so their verdicts agree. The Rust
- * twin is `guid::unifies_by_content`.
- *
- * Content is compared only between models with the same source schema and the
- * same source length unit: across those the same record is written
- * differently (an IFC2X3 wall has no PredefinedType, a door's OverallHeight is
- * `2100.` in millimetres and `2.1` in metres), and merging a file with its own
- * conversion would otherwise duplicate it. Such repeats unify by GlobalId alone,
- * as before. Known gap: an edit made together with a schema conversion or a
- * unit change goes undetected.
+ * (#12648, #12720). A container always is ({@link isSharedContainerType}).
+ * Anything else is compared by its content key after unit scaling and schema
+ * conversion into the merge's target schema and primary units; otherwise the
+ * caller keeps it, re-stamped, and reports it. The emit pass (`planModel`) and
+ * the drop planner (`PlannerGuids`) both decide through this, so their verdicts
+ * agree. The Rust twin is `guid::unifies_by_content`.
  */
-/** Whether two records can be compared by source content (same schema and length unit). */
-export function isContentComparable(earlier: RecordOrigin, later: ModelOrigin): boolean {
-  return earlier.origin.schema === later.schema && unitScalesEqual(earlier.origin.scale, later.scale);
-}
-
 export function unifiesByContent(typeUpper: string, earlier: RecordOrigin, later: RecordOrigin): boolean {
   if (isSharedContainerType(typeUpper)) return true;
-  if (!isContentComparable(earlier, later.origin)) return true;
   // Both keys are kept: a self-merge, or N models repeating one record, reads the earlier once, and a
   // later record compared with several copies (`matchCopy`) is read once too. `null` means the compound
-  // expansion budget was exceeded, so unverified records stay separate rather than unifying.
+  // expansion budget was exceeded or normalisation failed, so unverified records stay separate.
   const earlierKey = earlier.key !== undefined ? earlier.key : (earlier.key = contentKeyOf(earlier));
   const laterKey = later.key !== undefined ? later.key : (later.key = contentKeyOf(later));
   return earlierKey !== null && laterKey !== null && earlierKey === laterKey;

@@ -668,6 +668,82 @@
    "#82=IFCRELDEFINESBYPROPERTIES('5typeSetRelGlobalId001',#5,$,$,(#8),#81);",
    "ENDSEC;",
    "END-ISO-10303-21;"
+  ],
+  "content2x3": [
+   "ISO-10303-21;",
+   "HEADER;",
+   "FILE_DESCRIPTION((''),'2;1');",
+   "FILE_NAME('m.ifc','2026-01-01T00:00:00',(''),(''),'t','t','');",
+   "FILE_SCHEMA(('IFC2X3'));",
+   "ENDSEC;",
+   "DATA;",
+   "#1=IFCPROJECT('0pa2x30000000000000000',$,'P',$,$,$,$,$,#3);",
+   "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+   "#3=IFCUNITASSIGNMENT((#2));",
+   "#4=IFCBUILDINGSTOREY('0storey000000000000001',$,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+   "#5=IFCRELAGGREGATES('0ra2x30000000000000000',$,$,$,#1,(#4));",
+   "#6=IFCWALLSTANDARDCASE('0wall00000000000000001',$,'Wall',$,$,$,$,'W-1');",
+   "#7=IFCDOOR('0door00000000000000001',$,'Door',$,$,$,$,$,2.1,0.9);",
+   "#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('0rc2x30000000000000000',$,$,$,(#6,#7),#4);",
+   "ENDSEC;",
+   "END-ISO-10303-21;"
+  ],
+  "content4Edit": [
+   "ISO-10303-21;",
+   "HEADER;",
+   "FILE_DESCRIPTION((''),'2;1');",
+   "FILE_NAME('m.ifc','2026-01-01T00:00:00',(''),(''),'t','t','');",
+   "FILE_SCHEMA(('IFC4'));",
+   "ENDSEC;",
+   "DATA;",
+   "#1=IFCPROJECT('0pb4000000000000000000',$,'P',$,$,$,$,$,#3);",
+   "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+   "#3=IFCUNITASSIGNMENT((#2));",
+   "#4=IFCBUILDINGSTOREY('0storey000000000000001',$,'Level 1 (IFC4)',$,$,$,$,$,.ELEMENT.,0.);",
+   "#5=IFCRELAGGREGATES('0ra4000000000000000000',$,$,$,#1,(#4));",
+   "#6=IFCWALLSTANDARDCASE('0wall00000000000000001',$,'Wall',$,$,$,$,'W-1',$);",
+   "#7=IFCDOOR('0door00000000000000001',$,'Door',$,$,$,$,$,2.4,0.9,$,$,$);",
+   "#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('0rc4000000000000000000',$,$,$,(#6,#7),#4);",
+   "ENDSEC;",
+   "END-ISO-10303-21;"
+  ],
+  "contentMetre": [
+   "ISO-10303-21;",
+   "HEADER;",
+   "FILE_DESCRIPTION((''),'2;1');",
+   "FILE_NAME('m.ifc','2026-01-01T00:00:00',(''),(''),'t','t','');",
+   "FILE_SCHEMA(('IFC4'));",
+   "ENDSEC;",
+   "DATA;",
+   "#1=IFCPROJECT('0pm0000000000000000000',$,'P',$,$,$,$,$,#3);",
+   "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+   "#3=IFCUNITASSIGNMENT((#2));",
+   "#4=IFCBUILDINGSTOREY('0storey000000000000002',$,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+   "#5=IFCRELAGGREGATES('0ram000000000000000000',$,$,$,#1,(#4));",
+   "#6=IFCWALL('0wall00000000000000002',$,'Wall',$,$,$,$,'W-1',.STANDARD.);",
+   "#7=IFCDOOR('0door00000000000000002',$,'Door',$,$,$,$,$,2.1,0.9,.DOOR.,$,$);",
+   "#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('0rcm000000000000000000',$,$,$,(#6,#7),#4);",
+   "ENDSEC;",
+   "END-ISO-10303-21;"
+  ],
+  "contentMmEdit": [
+   "ISO-10303-21;",
+   "HEADER;",
+   "FILE_DESCRIPTION((''),'2;1');",
+   "FILE_NAME('m.ifc','2026-01-01T00:00:00',(''),(''),'t','t','');",
+   "FILE_SCHEMA(('IFC4'));",
+   "ENDSEC;",
+   "DATA;",
+   "#1=IFCPROJECT('0pmm000000000000000000',$,'P',$,$,$,$,$,#3);",
+   "#2=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+   "#3=IFCUNITASSIGNMENT((#2));",
+   "#4=IFCBUILDINGSTOREY('0storey000000000000002',$,'Level 1 (mm)',$,$,$,$,$,.ELEMENT.,0.);",
+   "#5=IFCRELAGGREGATES('0ramm00000000000000000',$,$,$,#1,(#4));",
+   "#6=IFCWALL('0wall00000000000000002',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);",
+   "#7=IFCDOOR('0door00000000000000002',$,'Door',$,$,$,$,$,2100.,900.,.DOOR.,$,$);",
+   "#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('0rcmm00000000000000000',$,$,$,(#6,#7),#4);",
+   "ENDSEC;",
+   "END-ISO-10303-21;"
   ]
  },
  "cases": [
@@ -2063,7 +2139,7 @@
       "psetName": "Pset_WallCommon",
       "propName": "FireRating",
       "oldValue": "2HR",
-      "newValue": 1e-07,
+      "newValue": 1e-7,
       "valueType": 1
      },
      {
@@ -5237,7 +5313,7 @@
        null,
        "Detail",
        3,
-       1e-05,
+       0.00001,
        "#11",
        null
       ]
@@ -5449,7 +5525,7 @@
        null,
        "Plan",
        3,
-       1e-05,
+       0.00001,
        "#11",
        null
       ]
@@ -7757,6 +7833,85 @@
     "#99=IFCELEMENTQUANTITY('<GUID>',#52,'Qto_Door',$,$,(#95,#96,#97,#98));",
     "#100=IFCRELDEFINESBYPROPERTIES('<GUID>',#52,$,$,(#65),#99);",
     "#102=IFCWALL('<GUID>',#52,'Merged new');",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "merged-cross-schema-content-12720",
+   "why": "#12720: IFC2X3 + IFC4 merge compares converted records: unedited wall and renamed storey unify while edited door is re-stamped in both writers.",
+   "schema": "IFC4",
+   "models": [
+    {
+     "source": "content2x3",
+     "log": {
+      "modelId": "model",
+      "mutations": [],
+      "exportedAt": 0
+     }
+    },
+    {
+     "source": "content4Edit",
+     "log": {
+      "modelId": "model",
+      "mutations": [],
+      "exportedAt": 0
+     }
+    }
+   ],
+   "expected": [
+    "DATA;",
+    "#1=IFCPROJECT('0pa2x30000000000000000',$,'P',$,$,$,$,$,#3);",
+    "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#3=IFCUNITASSIGNMENT((#2));",
+    "#4=IFCBUILDINGSTOREY('0storey000000000000001',$,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+    "#5=IFCRELAGGREGATES('0ra2x30000000000000000',$,$,$,#1,(#4));",
+    "#6=IFCWALLSTANDARDCASE('0wall00000000000000001',$,'Wall',$,$,$,$,'W-1',$);",
+    "#7=IFCDOOR('0door00000000000000001',$,'Door',$,$,$,$,$,2.1,0.9,$,$,$);",
+    "#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('0rc2x30000000000000000',$,$,$,(#6,#7),#4);",
+    "#10=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#15=IFCDOOR('<GUID>',$,'Door',$,$,$,$,$,2.4,0.9,$,$,$);",
+    "#16=IFCRELCONTAINEDINSPATIALSTRUCTURE('0rc4000000000000000000',$,$,$,(#15),#4);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "merged-cross-unit-content-12720",
+   "why": "#12720: m + mm merge under assume-shared compares scaled records: unedited 2100/900mm door and renamed storey unify while edited wall is re-stamped in both writers.",
+   "schema": "IFC4",
+   "unitReconciliation": "assume-shared",
+   "models": [
+    {
+     "source": "contentMetre",
+     "log": {
+      "modelId": "model",
+      "mutations": [],
+      "exportedAt": 0
+     }
+    },
+    {
+     "source": "contentMmEdit",
+     "log": {
+      "modelId": "model",
+      "mutations": [],
+      "exportedAt": 0
+     }
+    }
+   ],
+   "expected": [
+    "DATA;",
+    "#1=IFCPROJECT('0pm0000000000000000000',$,'P',$,$,$,$,$,#3);",
+    "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#3=IFCUNITASSIGNMENT((#2));",
+    "#4=IFCBUILDINGSTOREY('0storey000000000000002',$,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+    "#5=IFCRELAGGREGATES('0ram000000000000000000',$,$,$,#1,(#4));",
+    "#6=IFCWALL('0wall00000000000000002',$,'Wall',$,$,$,$,'W-1',.STANDARD.);",
+    "#7=IFCDOOR('0door00000000000000002',$,'Door',$,$,$,$,$,2.1,0.9,.DOOR.,$,$);",
+    "#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('0rcm000000000000000000',$,$,$,(#6,#7),#4);",
+    "#10=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#14=IFCWALL('<GUID>',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);",
+    "#16=IFCRELCONTAINEDINSPATIALSTRUCTURE('0rcmm00000000000000000',$,$,$,(#14),#4);",
     "ENDSEC;",
     "END-ISO-10303-21;"
    ]

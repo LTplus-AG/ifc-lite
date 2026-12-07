@@ -52,6 +52,7 @@
 //! written text has been remapped, rescaled or converted, so it is never
 //! compared.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
@@ -82,25 +83,25 @@ struct CompoundWalk {
 
 fn charge_bytes(walk: &mut CompoundWalk, added: usize) -> bool {
     walk.bytes = walk.bytes.saturating_add(added);
-    if walk.bytes > MAX_KEY_BYTES {
-        walk.unverified = true;
-        return false;
-    }
+    if walk.bytes > MAX_KEY_BYTES { walk.unverified = true; return false; }
     true
 }
 
 fn push_str(out: &mut String, chunk: &str, walk: &mut CompoundWalk) {
-    if charge_bytes(walk, chunk.len()) {
-        out.push_str(chunk);
-    }
+    if charge_bytes(walk, chunk.len()) { out.push_str(chunk); }
 }
 
 fn has_zero_mantissa(token: &[u8]) -> bool {
     !token.iter().take_while(|&&b| !matches!(b, b'e' | b'E')).any(|b| matches!(b, b'1'..=b'9'))
 }
 
-/// Resolves a local id to its record's source bytes, in the same model.
+#[cfg(test)]
 pub(super) type Members<'m> = &'m dyn Fn(u32) -> Option<&'m [u8]>;
+
+/// Result of resolving and normalising a member record for [`content_key_normalized`].
+pub(super) enum MemberLookup<'m> { Missing, Unverified, Found(Cow<'m, [u8]>) }
+
+pub(super) type NormalizedMembers<'m> = &'m dyn Fn(u32) -> MemberLookup<'m>;
 
 /// Which references a record keys by content: none, leaf property/quantity (expands
 /// explicit unit/enumeration refs and keeps `$` distinct from `#`), derived unit
@@ -144,17 +145,9 @@ fn keyed_kind(keyword: &str) -> Keyed {
 /// Unit and enumeration records expanded by content inside leaf properties/quantities.
 fn is_unit_or_enum(keyword: &str) -> bool {
     let ty = IfcType::from_str(keyword);
-    [
-        IfcType::IfcNamedUnit,
-        IfcType::IfcDerivedUnit,
-        IfcType::IfcDerivedUnitElement,
-        IfcType::IfcMonetaryUnit,
-        IfcType::IfcMeasureWithUnit,
-        IfcType::IfcDimensionalExponents,
-        IfcType::IfcPropertyEnumeration,
-    ]
-    .into_iter()
-    .any(|parent| ty.is_subtype_of(parent))
+    [IfcType::IfcNamedUnit, IfcType::IfcDerivedUnit, IfcType::IfcDerivedUnitElement,
+     IfcType::IfcMonetaryUnit, IfcType::IfcMeasureWithUnit, IfcType::IfcDimensionalExponents,
+     IfcType::IfcPropertyEnumeration].into_iter().any(|p| ty.is_subtype_of(p))
 }
 
 /// Whether a reference at `depth` in attribute `attribute` is keyed by content.
@@ -172,7 +165,17 @@ fn keys(keyed: Keyed, depth: i32, attribute: usize) -> bool {
 /// expansion budget (or held an unrepresentable REAL) and could not be verified.
 /// `members` resolves the members a property set definition or a type keys, in
 /// the same model.
+#[cfg(test)]
 pub(super) fn content_key(record: &[u8], members: Members<'_>) -> Option<String> {
+    content_key_normalized(record, &|id| match members(id) {
+        Some(bytes) => MemberLookup::Found(Cow::Borrowed(bytes)),
+        None => MemberLookup::Missing,
+    })
+}
+
+/// [`content_key`] where each resolved member may already be normalised into
+/// the merge's primary unit and target schema (#12720).
+pub(super) fn content_key_normalized(record: &[u8], members: NormalizedMembers<'_>) -> Option<String> {
     let parsed = StepRecord::parse(record);
     let keyword = parsed.as_ref().and_then(|r| r.keyword());
     let keyed = keyword.map_or(Keyed::None, keyed_kind);
@@ -188,21 +191,15 @@ pub(super) fn content_key(record: &[u8], members: Members<'_>) -> Option<String>
 }
 
 /// A referenced unit/enumeration record's memoized digest, or unverified on cycle/missing/non-unit.
-fn unit_ref_key(id: u32, record: Option<&[u8]>, members: Members<'_>, walk: &mut CompoundWalk) -> Option<(String, usize)> {
+fn unit_ref_key(id: u32, record: Option<&[u8]>, members: NormalizedMembers<'_>, walk: &mut CompoundWalk) -> Option<(String, usize)> {
     let Some(bytes) = record else { walk.unverified = true; return None; };
     let keyword = StepRecord::parse(bytes).and_then(|r| r.keyword()).unwrap_or("");
-    if !is_unit_or_enum(keyword) || walk.ancestors.contains(&id) {
-        walk.unverified = true;
-        return None;
-    }
+    if !is_unit_or_enum(keyword) || walk.ancestors.contains(&id) { walk.unverified = true; return None; }
     if let Some((cached, height)) = walk.memo.get(&id) {
         if walk.ancestors.len() + *height > MAX_COMPOUND_DEPTH { walk.unverified = true; return None; }
         return Some((cached.clone(), *height));
     }
-    if walk.ancestors.len() >= MAX_COMPOUND_DEPTH || walk.visits >= MAX_COMPOUND_VISITS {
-        walk.unverified = true;
-        return None;
-    }
+    if walk.ancestors.len() >= MAX_COMPOUND_DEPTH || walk.visits >= MAX_COMPOUND_VISITS { walk.unverified = true; return None; }
     walk.visits += 1;
     walk.ancestors.push(id);
     let mode = if keyed_kind(keyword) == Keyed::DerivedUnit { Keyed::DerivedUnit } else { Keyed::Leaf };
@@ -216,7 +213,7 @@ fn unit_ref_key(id: u32, record: Option<&[u8]>, members: Members<'_>, walk: &mut
 }
 
 /// A property-set or compound member's key: recurses into compound properties/quantities and explicit unit definitions.
-fn member_key(id: u32, record: &[u8], members: Members<'_>, walk: &mut CompoundWalk) -> (Option<String>, bool, usize) {
+fn member_key(id: u32, record: &[u8], members: NormalizedMembers<'_>, walk: &mut CompoundWalk) -> (Option<String>, bool, usize) {
     let kind = StepRecord::parse(record).and_then(|r| r.keyword()).map_or(Keyed::None, keyed_kind);
     if kind != Keyed::Compound {
         let mode = if matches!(kind, Keyed::Leaf | Keyed::DerivedUnit) { kind } else { Keyed::None };
@@ -254,7 +251,7 @@ fn member_key(id: u32, record: &[u8], members: Members<'_>, walk: &mut CompoundW
 
 /// A type's property set as its key, GlobalId left out, members included;
 /// `None` for anything else.
-fn type_set_key(record: &[u8], members: Members<'_>, walk: &mut CompoundWalk) -> Option<String> {
+fn type_set_key(record: &[u8], members: NormalizedMembers<'_>, walk: &mut CompoundWalk) -> Option<String> {
     let keyed = StepRecord::parse(record).and_then(|r| r.keyword()).map_or(Keyed::None, keyed_kind);
     matches!(keyed, Keyed::Members | Keyed::OrderedMembers)
         .then(|| normalise_with(record, members, keyed, true, walk).0)
@@ -264,7 +261,7 @@ fn is_word(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'
 }
 
-fn normalise_with(record: &[u8], members: Members<'_>, keyed: Keyed, without_global_id: bool, walk: &mut CompoundWalk) -> (String, bool, usize) {
+fn normalise_with(record: &[u8], members: NormalizedMembers<'_>, keyed: Keyed, without_global_id: bool, walk: &mut CompoundWalk) -> (String, bool, usize) {
     // Lossy, as the TypeScript twin decodes the source as UTF-8.
     let text = String::from_utf8_lossy(record);
     let bytes = text.as_bytes();
@@ -297,39 +294,42 @@ fn normalise_with(record: &[u8], members: Members<'_>, keyed: Keyed, without_glo
             i = start + bytes[start..].iter().take_while(|b| b.is_ascii_digit()).count();
             if !keys(keyed, depth, attribute) {
                 push_str(&mut out, PLACEHOLDER, walk);
-            } else if matches!(keyed, Keyed::Leaf | Keyed::DerivedUnit) {
-                let target = text[start..i].parse::<u32>().ok().map(|id| (id, members(id)));
-                if let Some((id, record)) = target {
-                    if let Some((digest, height)) = unit_ref_key(id, record, members, walk) {
-                        max_child_height = max_child_height.max(height);
-                        scratch.clear();
-                        let _ = write!(scratch, "#{{{digest}}}");
-                        push_str(&mut out, &scratch, walk);
+            } else if let Ok(id) = text[start..i].parse::<u32>() {
+                match members(id) {
+                    MemberLookup::Found(member) if matches!(keyed, Keyed::Leaf | Keyed::DerivedUnit) => {
+                        if let Some((digest, height)) = unit_ref_key(id, Some(&member), members, walk) {
+                            max_child_height = max_child_height.max(height);
+                            scratch.clear();
+                            let _ = write!(scratch, "#{{{digest}}}");
+                            push_str(&mut out, &scratch, walk);
+                        }
                     }
-                } else {
-                    walk.unverified = true;
-                }
-            } else if let Some((id, member)) = text[start..i].parse::<u32>().ok().and_then(|id| members(id).map(|m| (id, m))) {
-                // A set's member recurses into compound properties/quantities (memoized and bounded);
-                // a type's set keys its own members, anything else a type names there is a position.
-                let key = if keyed == Keyed::TypeSets {
-                    type_set_key(member, members, walk)
-                } else {
-                    let (resolved, child_cyclic, height) = member_key(id, member, members, walk);
-                    cyclic |= child_cyclic;
-                    max_child_height = max_child_height.max(height);
-                    resolved
-                };
-                if !walk.unverified {
-                    match key {
-                        Some(key) => {
-                            if charge_bytes(walk, key.len().saturating_add(3)) {
-                                let _ = write!(out, "#{{{key}}}");
+                    MemberLookup::Found(member) => {
+                        // A set's member recurses into compound properties/quantities (memoized and bounded);
+                        // a type's set keys its own members, anything else a type names there is a position.
+                        let key = if keyed == Keyed::TypeSets {
+                            type_set_key(&member, members, walk)
+                        } else {
+                            let (resolved, child_cyclic, height) = member_key(id, &member, members, walk);
+                            cyclic |= child_cyclic;
+                            max_child_height = max_child_height.max(height);
+                            resolved
+                        };
+                        if !walk.unverified {
+                            match key {
+                                Some(key) => {
+                                    if charge_bytes(walk, key.len().saturating_add(3)) { let _ = write!(out, "#{{{key}}}"); }
+                                }
+                                None => push_str(&mut out, PLACEHOLDER, walk),
                             }
                         }
-                        None => push_str(&mut out, PLACEHOLDER, walk),
                     }
+                    MemberLookup::Unverified => { walk.unverified = true; }
+                    MemberLookup::Missing if matches!(keyed, Keyed::Leaf | Keyed::DerivedUnit) => { walk.unverified = true; }
+                    MemberLookup::Missing => push_str(&mut out, MISSING_MEMBER, walk),
                 }
+            } else if matches!(keyed, Keyed::Leaf | Keyed::DerivedUnit) {
+                walk.unverified = true;
             } else {
                 push_str(&mut out, MISSING_MEMBER, walk);
             }

@@ -160,30 +160,124 @@ fn the_warning_names_the_three_lowest_globalids_and_counts_every_record() {
 }
 
 #[test]
-fn an_ifc2x3_file_unifies_with_its_ifc4_copy() {
+fn compares_converted_content_across_ifc2x3_and_ifc4_12720() {
     let base = building("a", &Building::default());
     let mut ifc2x3 = base[..5].to_vec();
     ifc2x3.push(format!("#6=IFCWALLSTANDARDCASE('{}',$,'Wall',$,$,$,$,'W-1');", guid("wall")));
     ifc2x3.push(door("2.1,0.9"));
     ifc2x3.push(base[7].clone());
-    let mut ifc4_copy = building("b", &Building::default());
-    ifc4_copy[5] = format!("#6=IFCWALLSTANDARDCASE('{}',$,'Wall',$,$,$,$,'W-1',.NOTDEFINED.);", guid("wall"));
-    let files = vec![("a".into(), file("IFC2X3", &ifc2x3)), ("b".into(), file("IFC4", &ifc4_copy))];
-    let (out, warnings) = merge(&files, &ifc4());
-    assert_eq!(lines_of(&out, "IFCWALLSTANDARDCASE").len(), 1, "{out}");
-    assert_eq!(lines_of(&out, "IFCDOOR").len(), 1);
-    assert!(warnings.is_empty(), "{warnings:?}");
+
+    let mut ifc4_same = building("b", &Building { storey_name: "L1 (IFC4)", ..Default::default() });
+    ifc4_same[5] = format!("#6=IFCWALLSTANDARDCASE('{}',$,'Wall',$,$,$,$,'W-1',$);", guid("wall"));
+    ifc4_same[6] = door("2.1,0.9,$,$,$");
+    let files_same = vec![("a".into(), file("IFC2X3", &ifc2x3)), ("b".into(), file("IFC4", &ifc4_same))];
+    let (out_same, w_same) = merge(&files_same, &ifc4());
+    assert_eq!(lines_of(&out_same, "IFCBUILDINGSTOREY").len(), 1, "{out_same}");
+    assert_eq!(lines_of(&out_same, "IFCWALLSTANDARDCASE").len(), 1, "{out_same}");
+    assert_eq!(lines_of(&out_same, "IFCDOOR").len(), 1, "{out_same}");
+    assert!(w_same.is_empty(), "{w_same:?}");
+
+    let mut ifc4_edit = building("b", &Building { storey_name: "L1 (IFC4)", ..Default::default() });
+    ifc4_edit[5] = format!("#6=IFCWALLSTANDARDCASE('{}',$,'Wall (edited)',$,$,$,$,'W-1',$);", guid("wall"));
+    ifc4_edit[6] = door("2.4,0.9,$,$,$");
+    let files_edit = vec![("a".into(), file("IFC2X3", &ifc2x3)), ("b".into(), file("IFC4", &ifc4_edit))];
+    let (out_edit, w_edit) = merge(&files_edit, &ifc4());
+    assert_eq!(lines_of(&out_edit, "IFCBUILDINGSTOREY").len(), 1, "{out_edit}");
+    assert_eq!(lines_of(&out_edit, "IFCWALLSTANDARDCASE").len(), 2, "{out_edit}");
+    assert_eq!(lines_of(&out_edit, "IFCDOOR").len(), 2, "{out_edit}");
+    assert_eq!(w_edit, vec![format!(
+        "2 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): {}, {}",
+        guid("door"), guid("wall"),
+    )]);
+
+    // Downgrade target (IFC4 + IFC2X3 -> IFC2X3): trailing IFC4 slots trim before keying.
+    let mut ifc4_src = building("a", &Building::default());
+    ifc4_src[5] = format!("#6=IFCWALLSTANDARDCASE('{}',$,'Wall',$,$,$,$,'W-1',.STANDARD.);", guid("wall"));
+    let down_files = vec![("a".into(), file("IFC4", &ifc4_src)), ("b".into(), file("IFC2X3", &ifc2x3))];
+    let (out_down, w_down) = merge(&down_files, &MergedOptions { schema: Some("IFC2X3".into()), ..Default::default() });
+    assert_eq!(lines_of(&out_down, "IFCWALLSTANDARDCASE").len(), 1, "{out_down}");
+    assert_eq!(lines_of(&out_down, "IFCDOOR").len(), 1, "{out_down}");
+    assert!(w_down.is_empty(), "{w_down:?}");
+
+    // Quantity set members convert across schemas too (IFC2X3 4-slot vs IFC4 5-slot IfcQuantityLength).
+    let qto_guid = guid("qschema");
+    let mut q2x3 = ifc2x3.clone();
+    q2x3.extend([
+        "#20=IFCQUANTITYLENGTH('Width',$,$,1.5);".into(),
+        format!("#30=IFCELEMENTQUANTITY('{qto_guid}',$,'Qto_Wall',$,$,(#20));"),
+        format!("#31=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#6),#30);", guid("rq2x3")),
+    ]);
+    let q4 = |len: &str| {
+        let mut lines = ifc4_same.clone();
+        lines.extend([
+            format!("#20=IFCQUANTITYLENGTH('Width',$,$,{len},$);"),
+            format!("#30=IFCELEMENTQUANTITY('{qto_guid}',$,'Qto_Wall',$,$,(#20));"),
+            format!("#31=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#6),#30);", guid("rq4")),
+        ]);
+        lines
+    };
+    let (qs_out, qs_w) = merge(&[("a".into(), file("IFC2X3", &q2x3)), ("b".into(), file("IFC4", &q4("1.5")))], &ifc4());
+    assert_eq!(lines_of(&qs_out, "IFCELEMENTQUANTITY").len(), 1, "{qs_out}");
+    assert!(qs_w.is_empty(), "{qs_w:?}");
+    let (qe_out, qe_w) = merge(&[("a".into(), file("IFC2X3", &q2x3)), ("b".into(), file("IFC4", &q4("2.5")))], &ifc4());
+    assert_eq!(lines_of(&qe_out, "IFCELEMENTQUANTITY").len(), 2, "{qe_out}");
+    assert!(qe_w[0].contains(&qto_guid), "{qe_w:?}");
 }
 
 #[test]
-fn a_metre_door_unifies_with_its_millimetre_copy_under_assume_shared() {
-    // Normalize federates a differing-unit model in Rust, so only assume-shared unifies across units here.
-    let mm = Building { unit: ".MILLI.", door: door("2100.,900.,.DOOR.,$,$"), ..Default::default() };
+fn compares_scaled_content_across_m_and_mm_under_assume_shared_12720() {
+    // Normalize federates a differing-unit model in Rust, so AssumeShared is the cross-unit unifying path.
     let opts = MergedOptions { unit_reconciliation: UnitReconciliation::AssumeShared, ..ifc4() };
-    let (out, warnings) = merge(&pair(building("a", &Building::default()), building("b", &mm)), &opts);
-    assert_eq!(lines_of(&out, "IFCWALL").len(), 1, "{out}");
-    assert_eq!(lines_of(&out, "IFCDOOR").len(), 1);
-    assert!(warnings.is_empty(), "{warnings:?}");
+    let mm_same = Building { unit: ".MILLI.", storey_name: "L1 (mm)", door: door("2100.,900.,.DOOR.,$,$"), ..Default::default() };
+    let (out_same, w_same) = merge(&pair(building("a", &Building::default()), building("b", &mm_same)), &opts);
+    assert_eq!(lines_of(&out_same, "IFCBUILDINGSTOREY").len(), 1, "{out_same}");
+    assert_eq!(lines_of(&out_same, "IFCWALL").len(), 1, "{out_same}");
+    assert_eq!(lines_of(&out_same, "IFCDOOR").len(), 1, "{out_same}");
+    assert!(w_same.is_empty(), "{w_same:?}");
+
+    let mm_edit = Building {
+        unit: ".MILLI.",
+        storey_name: "L1 (mm)",
+        wall_name: "Wall (edited)",
+        door: door("2400.,900.,.DOOR.,$,$"),
+    };
+    let (out_edit, w_edit) = merge(&pair(building("a", &Building::default()), building("b", &mm_edit)), &opts);
+    assert_eq!(lines_of(&out_edit, "IFCBUILDINGSTOREY").len(), 1, "{out_edit}");
+    assert_eq!(lines_of(&out_edit, "IFCWALL").len(), 2, "{out_edit}");
+    assert_eq!(lines_of(&out_edit, "IFCDOOR").len(), 2, "{out_edit}");
+    assert_eq!(w_edit, vec![format!(
+        "2 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): {}, {}",
+        guid("door"), guid("wall"),
+    )]);
+
+    // Dimensional quantities and typed length measures scale across units (including 300 * 0.001 = 0.3).
+    let q_guid = guid("qunit");
+    let p_guid = guid("punit");
+    let with_dims = |tag: &str, unit: &str, door_tail: &str, len: &str| {
+        let mut lines = building(tag, &Building { unit, door: door(door_tail), ..Default::default() });
+        lines.extend([
+            format!("#20=IFCQUANTITYLENGTH('Width',$,$,{len},$);"),
+            format!("#30=IFCELEMENTQUANTITY('{q_guid}',$,'Qto_Unit',$,$,(#20));"),
+            format!("#31=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#6),#30);", guid(&format!("rqu{tag}"))),
+            format!("#22=IFCPROPERTYSINGLEVALUE('Thickness',$,IFCLENGTHMEASURE({len}),$);"),
+            format!("#32=IFCPROPERTYSET('{p_guid}',$,'Pset_Unit',$,(#22));"),
+            format!("#33=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#6),#32);", guid(&format!("rpu{tag}"))),
+        ]);
+        lines
+    };
+    let dim_a = with_dims("a", "$", "0.3,0.9,.DOOR.,$,$", "0.3");
+    let dim_b_same = with_dims("b", ".MILLI.", "300.,900.,.DOOR.,$,$", "300.");
+    let dim_b_edit = with_dims("b", ".MILLI.", "300.,900.,.DOOR.,$,$", "450.");
+    let (ds_out, ds_w) = merge(&pair(dim_a.clone(), dim_b_same), &opts);
+    assert_eq!(lines_of(&ds_out, "IFCDOOR").len(), 1, "{ds_out}");
+    assert_eq!(lines_of(&ds_out, "IFCELEMENTQUANTITY").len(), 1, "{ds_out}");
+    assert_eq!(lines_of(&ds_out, "IFCPROPERTYSET").len(), 1, "{ds_out}");
+    assert!(ds_w.is_empty(), "{ds_w:?}");
+    let (de_out, de_w) = merge(&pair(dim_a, dim_b_edit), &opts);
+    assert_eq!(lines_of(&de_out, "IFCDOOR").len(), 1, "{de_out}");
+    assert_eq!(lines_of(&de_out, "IFCELEMENTQUANTITY").len(), 2, "{de_out}");
+    assert_eq!(lines_of(&de_out, "IFCPROPERTYSET").len(), 2, "{de_out}");
+    assert!(de_w[0].contains(&p_guid) && de_w[0].contains(&q_guid), "{de_w:?}");
 }
 
 /// A wall with Pset_Own (A = `value`), its member at `member`, as a re-export would number it.
@@ -1035,7 +1129,7 @@ fn bounds_total_expanded_key_bytes_for_shared_property_list_values() {
 }
 
 #[test]
-fn does_not_prune_type_property_sets_after_cross_schema_global_id_only_fallback() {
+fn keeps_cross_schema_type_with_different_property_set_apart_and_keeps_its_set_12720() {
     let wt_guid = guid("walltypex");
     let mut a = building("a", &Building::default());
     a.extend([
@@ -1050,24 +1144,17 @@ fn does_not_prune_type_property_sets_after_cross_schema_global_id_only_fallback(
         format!("#30=IFCPROPERTYSET('{}',$,'Pset_WallCommon',$,(#20));", guid("xp2")),
         format!("#40=IFCWALLTYPE('{wt_guid}',$,'WT',$,$,(#30),$,$,$,.STANDARD.);"),
     ]);
-    let a_file = file("IFC4", &a);
-    let b_file = file("IFC4X3", &b);
     let opts = MergedOptions { schema: Some("IFC4X3".into()), ..Default::default() };
-    let (out, _) = export_merged_models(
-        &[
-            MergedModel { content: a_file.as_bytes(), id: "a".into(), included: None },
-            MergedModel { content: b_file.as_bytes(), id: "b".into(), included: None },
-        ],
-        &opts,
-    );
-    assert_eq!(lines_of(&out, "IFCWALLTYPE").len(), 1, "{out}");
+    let (out, warnings) = merge(&[("a".into(), file("IFC4", &a)), ("b".into(), file("IFC4X3", &b))], &opts);
+    assert_eq!(lines_of(&out, "IFCWALLTYPE").len(), 2, "{out}");
+    assert!(warnings.iter().any(|w| w.contains(&wt_guid)), "{warnings:?}");
     let psets = lines_of(&out, "IFCPROPERTYSET");
     assert_eq!(psets.len(), 2, "{out}");
-    let xp2_line = psets.iter().find(|l| l.contains(&format!("'{}'", guid("xp2")))).expect("{out}");
+    let xp2_line = psets.iter().find(|l| l.contains(&format!("'{}'", guid("xp2")))).unwrap_or_else(|| panic!("{out}"));
     let list_open = xp2_line.rfind("(#").expect(xp2_line);
     let member_id: String = xp2_line[list_open + 2..].chars().take_while(|c| c.is_ascii_digit()).collect();
     let member_prefix = format!("#{member_id}=");
-    let member_line = out.lines().find(|l| l.starts_with(&member_prefix)).expect("{out}");
+    let member_line = out.lines().find(|l| l.starts_with(&member_prefix)).unwrap_or_else(|| panic!("{out}"));
     assert!(member_line.contains("IFCLABEL('60')"), "xp2 target {member_line} must carry '60'\n{out}");
     assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
 }

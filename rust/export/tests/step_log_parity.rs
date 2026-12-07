@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 
 use ifc_lite_export::{
     export_merged_models_with_logs, export_step_with_log, export_step_with_log_to_writer, MergedModel, MergedOptions,
-    MutationLog, StepOptions,
+    MutationLog, StepOptions, UnitReconciliation,
 };
 use serde::Deserialize;
 
@@ -43,12 +43,15 @@ struct MergedInput {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct MergedCase {
     name: String,
     #[allow(dead_code)] // documentation for the reader of the fixture
     why: String,
     #[serde(default)]
     schema: Option<String>,
+    #[serde(default)]
+    unit_reconciliation: Option<String>,
     models: Vec<MergedInput>,
     expected: Vec<String>,
 }
@@ -191,7 +194,16 @@ fn merged_export_bakes_each_log_as_the_typescript_merge_does() {
             })
             .collect();
         let log_refs: Vec<Option<&MutationLog>> = logs.iter().map(Some).collect();
-        let opts = MergedOptions { schema: Some(case.schema.clone().unwrap_or_else(|| "IFC4".into())), ..MergedOptions::default() };
+        let unit_reconciliation = match case.unit_reconciliation.as_deref() {
+            Some("assume-shared") => UnitReconciliation::AssumeShared,
+            Some("normalize") => UnitReconciliation::Normalize,
+            _ => UnitReconciliation::Auto,
+        };
+        let opts = MergedOptions {
+            schema: Some(case.schema.clone().unwrap_or_else(|| "IFC4".into())),
+            unit_reconciliation,
+            ..MergedOptions::default()
+        };
         let (out, _) = export_merged_models_with_logs(&models, &log_refs, &opts).expect("merge succeeds");
         let data = &out[out.find("DATA;\n").expect("a DATA section")..];
         let got: Vec<String> = data

@@ -47,6 +47,7 @@ interface MergedCase {
   name: string;
   why: string;
   schema?: StepExportOptions['schema'];
+  unitReconciliation?: 'auto' | 'normalize' | 'assume-shared';
   models: Array<{ source: string; log: Case['log'] }>;
   expected: string[];
 }
@@ -140,7 +141,10 @@ describe('mutation-log STEP export parity with the Rust writer (#5941)', () => {
         view.importMutations(JSON.stringify(m.log));
         inputs.push({ id: `m${i}`, name: `m${i}`, dataStore: store, mutationView: view });
       }
-      const result = await new MergedExporter(inputs).exportAsync({ schema: c.schema ?? 'IFC4' });
+      const result = await new MergedExporter(inputs).exportAsync({
+        schema: c.schema ?? 'IFC4',
+        ...(c.unitReconciliation ? { unitReconciliation: c.unitReconciliation } : {}),
+      });
       const text = new TextDecoder().decode(result.content);
       const lines = text.slice(text.indexOf('DATA;\n')).split('\n');
       if (lines[lines.length - 1] === '') lines.pop();

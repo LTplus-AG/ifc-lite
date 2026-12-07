@@ -43,7 +43,7 @@ import { armMergedModel } from './schema-converter-material-referent.js';
 import { PlannerGuids } from './merged-planner-guids.js';
 import { SharedProductShapes } from './merged-shared-shape.js';
 import { withheldTypeSets, type TypeSetVisibility } from './merged-type-sets.js';
-import { isContentComparable, MergedGuids, recordOrigin, type ModelOrigin } from './merged-content-guids.js';
+import { buildModelOrigins, MergedGuids, recordOrigin, type ModelOrigin } from './merged-content-guids.js';
 import {
   canUnifyByGlobalId, canUnifyEmittedRecord, isRootedType, isRelationshipType,
   mintUniqueGuid, readLeadingGuid, replaceGlobalId, readLocalGuids,
@@ -866,7 +866,7 @@ export class MergedExporter {
       mergeSites: options.mergeSites,
       mergeBuildings: options.mergeBuildings,
       mergeStoreys: options.mergeStoreys,
-      origins: new Map<string, ModelOrigin>(models.filter(m => m.dataStore.source).map(m => [m.id, { schema: m.dataStore.schemaVersion || 'IFC4', scale: this.resolveUnitScale(m), bytes: asSourceBytes(m.dataStore.source!), index: getCompleteEntityIndex(m.dataStore) }])),
+      origins: buildModelOrigins(models, options.schema || 'IFC4', m => this.resolveUnitScale(m), (ds, t, l, p) => this.resolveDerivedUnitScale(ds, t, l, p), { length: primaryScale, area: this.resolveDerivedUnitScale(firstModel.dataStore, 'AREAUNIT', primaryScale, 2), volume: this.resolveDerivedUnitScale(firstModel.dataStore, 'VOLUMEUNIT', primaryScale, 3) }),
     };
   }
 
@@ -1102,8 +1102,7 @@ export class MergedExporter {
         const prior = guidToFinalId.match(guid, type, recordOrigin(origin, id), copy => copy.canUnify && unitScalesEqual(copy.scale, setup.primaryScale));
         if (prior === 'apart') keptApart.add(id);
         if (prior === undefined || prior === 'apart' || !firstLocal) continue;
-        sharedRemap.set(id, prior.finalId); skipEntityIds.add(id);
-        if (isContentComparable(prior, origin)) verifiedTypes.add(id);
+        sharedRemap.set(id, prior.finalId); skipEntityIds.add(id); verifiedTypes.add(id);
       }
       for (const id of withheldTypeSets(completeIndex, origin.bytes, skipEntityIds, localGuids, visibility, verifiedTypes)) skipEntityIds.add(id); // sets only a content-verified unified type named (#12648)
     }

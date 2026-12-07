@@ -576,9 +576,14 @@ describe('depth raster size (issue #12711)', () => {
   const sizing = { resolution: 1024, maxPixelSize: 0.03, maxPixels: 2 * 1024 * 1024 };
   // The raster is the classifier's own state: read it through the classifier,
   // which exists on main, not through a helper this change introduces.
-  const rasterSize = (w: number, h: number, options: object = sizing) => {
+  const rasterSize = (w: number, h: number, options: object = sizing, mode: 'begin' | 'build' = 'begin') => {
     const classifier = new HiddenLineClassifier(options);
-    classifier.beginDepthBuffer({ min: { x: 0, y: 0 }, max: { x: w, y: h } });
+    const bounds = { min: { x: 0, y: 0 }, max: { x: w, y: h } };
+    if (mode === 'build') {
+      classifier.buildDepthBuffer([], { axis: 'z', position: 0, flipped: false }, 10, bounds);
+    } else {
+      classifier.beginDepthBuffer(bounds);
+    }
     const { width, height } = (classifier as unknown as { raster: { width: number; height: number } }).raster;
     return { width, height };
   };
@@ -610,5 +615,18 @@ describe('depth raster size (issue #12711)', () => {
   it('caps the total when the short axis rounds to one pixel', () => {
     const options = { resolution: 16, maxPixelSize: 0.03, maxPixels: 1000 };
     expect(rasterSize(1000, 0.1, options)).toEqual({ width: 1000, height: 1 });
+  });
+
+  it('normalizes explicit undefined maxPixels/maxPixelSize to defaults while keeping maxPixels: 0 uncapped', () => {
+    // Explicit `maxPixels: undefined` must fall back to the default 2,097,152-pixel cap on both
+    // `beginDepthBuffer` and `buildDepthBuffer`, rather than disabling the cap (~33M pixels on 300x100).
+    expect(rasterSize(300, 100, { maxPixelSize: 0.03, maxPixels: undefined })).toEqual({ width: 2508, height: 836 });
+    expect(rasterSize(300, 100, { maxPixelSize: 0.03, maxPixels: undefined }, 'build')).toEqual({ width: 2508, height: 836 });
+
+    // Explicit `maxPixelSize: undefined` keeps the default 1024 px behavior.
+    expect(rasterSize(100, 3, { maxPixelSize: undefined, maxPixels: undefined })).toEqual({ width: 1024, height: 30 });
+
+    // Explicit `maxPixels: 0` remains valid and disables the pixel cap (1600x1600 = 2.56M > 2.097M).
+    expect(rasterSize(80, 80, { maxPixelSize: 0.05, maxPixels: 0 })).toEqual({ width: 1600, height: 1600 });
   });
 });

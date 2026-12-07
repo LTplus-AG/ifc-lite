@@ -119,7 +119,12 @@ export class HiddenLineClassifier {
   private built = false;
 
   constructor(options: Partial<HiddenLineOptions> = {}) {
-    this.options = { ...DEFAULT_OPTIONS, ...options };
+    this.options = {
+      ...DEFAULT_OPTIONS,
+      ...options,
+      maxPixelSize: options.maxPixelSize ?? DEFAULT_OPTIONS.maxPixelSize,
+      maxPixels: options.maxPixels ?? DEFAULT_OPTIONS.maxPixels,
+    };
   }
 
   /**

@@ -211,6 +211,29 @@ const config = createSectionConfig('z', 5.0);
 const drawing = await generateSection(meshData, 'z', 5.0);
 ```
 
+### Level Markers
+
+A vertical section or elevation can carry one datum line, level symbol and label (`Ground ±0.00`, `First +3.10`) per storey. `elevation` is the storey's `Elevation` in metres and only sets the label. `y` is the storey's height in the drawing frame and places the line. Plans and custom planes get no markers.
+
+```typescript
+import { boundsWithLevelMarkerExtents, generateSection, withLevelMarkers } from '@ifc-lite/drawing-2d';
+
+const section = await generateSection(meshData, 'z', 5.0);
+const marked = withLevelMarkers(section, [
+  { name: 'Ground', elevation: 0, y: 0 },
+  { name: 'First', elevation: 3.1, y: 3.1 },
+], {
+  // Optional: the extent the datum lines span and the symbols sit beside.
+  // Defaults to the drawing's bounds.
+  anchorBounds: section.bounds,
+});
+
+// marked.bounds holds the markers; marked.geometryBounds keeps the section's own extent.
+const withMarkers = boundsWithLevelMarkerExtents(marked.geometryBounds!, marked.levelMarkers ?? []);
+```
+
+The viewer anchors the markers to the extent its Fit frames, so a small detached object far from the building does not stretch the datum lines.
+
 ### SVG Export
 
 ```typescript

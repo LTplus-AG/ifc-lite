@@ -18,8 +18,8 @@
  * drawing Y (see `sheetFlipsY`), so `y` is used verbatim.
  */
 
-import type { Drawing2D, LevelMarker, Line2D } from './types.js';
-import { estimateLevelLabelWidth } from './svg-level-markers.js';
+import type { Bounds2D, Drawing2D, LevelMarker, Line2D } from './types.js';
+import { boundsWithLevelMarkerExtents } from './svg-level-markers.js';
 
 /** One storey to mark. */
 export interface LevelStorey {
@@ -48,6 +48,13 @@ export interface LevelMarkerOptions {
    * metres.
    */
   labelUnitScale?: number;
+  /**
+   * The extent, in drawing metres, the datum lines span and the symbols sit
+   * beside. Default `drawing.bounds`. A host that frames only part of the
+   * drawing (the viewer's Fit leaves detached far-off objects out) passes that
+   * frame, so the markers stay next to what it shows.
+   */
+  anchorBounds?: Bounds2D;
 }
 
 /** Cardinal vertical cuts only: a plan has no height axis, a custom plane no fixed one. */
@@ -69,7 +76,7 @@ export function formatLevel(elevation: number, unitScale = 1): string {
 
 /**
  * The markers for `storeys`, one per storey with finite numbers, lowest first.
- * Empty for a plan, a custom plane, or no storeys.
+ * Empty for a plan, a custom plane, no storeys, or empty anchor bounds.
  */
 export function buildLevelMarkers(
   storeys: readonly LevelStorey[],
@@ -86,9 +93,12 @@ export function buildLevelMarkers(
     ?? usable.find((s) => s.elevation === 0)?.elevation
     ?? Math.min(...usable.map((s) => s.elevation));
 
-  const symbolX = drawing.bounds.min.x - symbol;
+  const anchor = options.anchorBounds ?? drawing.bounds;
+  // A cut through nothing has empty (infinite) bounds: nothing to stand beside.
+  if (!Number.isFinite(anchor.min.x) || !Number.isFinite(anchor.max.x)) return [];
+  const symbolX = anchor.min.x - symbol;
   const lineStart = symbolX - symbol / 2;
-  const lineEnd = drawing.bounds.max.x;
+  const lineEnd = anchor.max.x;
   const sorted = [...usable].sort((a, b) => a.y - b.y);
   return sorted.map((storey) => {
     const elevation = storey.elevation - reference;
@@ -134,24 +144,7 @@ export function withLevelMarkers(
     min: { ...drawing.bounds.min },
     max: { ...drawing.bounds.max },
   };
-  let { min, max } = drawing.bounds;
-  min = { ...min };
-  max = { ...max };
-  for (const marker of levelMarkers) {
-    const textWidth = estimateLevelLabelWidth(marker.label, marker.text.heightM);
-    min.x = Math.min(min.x, marker.line.start.x, marker.text.at.x - textWidth);
-    max.x = Math.max(max.x, marker.line.end.x);
-    // The label is centred on its line and may be taller than the symbol.
-    min.y = Math.min(min.y, marker.text.at.y - marker.text.heightM / 2);
-    max.y = Math.max(max.y, marker.text.at.y + marker.text.heightM / 2);
-    for (const l of marker.symbol) {
-      for (const p of [l.start, l.end]) {
-        min.y = Math.min(min.y, p.y);
-        max.y = Math.max(max.y, p.y);
-      }
-    }
-  }
-  return { ...drawing, levelMarkers, bounds: { min, max }, geometryBounds };
+  return { ...drawing, levelMarkers, bounds: boundsWithLevelMarkerExtents(drawing.bounds, levelMarkers), geometryBounds };
 }
 
-export { createLevelMarkerLayer, estimateLevelLabelWidth, fitSheetViewportForLevelMarkers, placeLevelMarkerOnSheet, type PlacedLevelMarker } from './svg-level-markers.js';
+export { boundsWithLevelMarkerExtents, createLevelMarkerLayer, estimateLevelLabelWidth, fitSheetViewportForLevelMarkers, placeLevelMarkerOnSheet, type PlacedLevelMarker } from './svg-level-markers.js';

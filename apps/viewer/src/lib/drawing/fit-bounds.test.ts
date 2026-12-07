@@ -64,8 +64,8 @@ describe('drawingFitBounds', () => {
         elevation: 0,
         y: 0,
         label: 'Level 1 ±0.00',
-        // Matches `buildLevelMarkers` when `drawing.bounds.max.x` includes the detached object at x=101.
-        line: { start: { x: -0.45, y: 0 }, end: { x: 101, y: 0 } },
+        // As `drawingWithLevelMarkers` anchors it: to the Fit frame (x 0..10), not the detached object at x=101.
+        line: { start: { x: -0.45, y: 0 }, end: { x: 10, y: 0 } },
         symbol: [
           { start: { x: -0.45, y: 0.26 }, end: { x: -0.15, y: 0.26 } },
           { start: { x: -0.15, y: 0.26 }, end: { x: -0.3, y: 0 } },

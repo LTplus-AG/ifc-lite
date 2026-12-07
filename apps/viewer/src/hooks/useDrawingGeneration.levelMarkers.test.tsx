@@ -19,7 +19,9 @@ import { contiguousSourceBytes, type IfcDataStore } from '@ifc-lite/parser';
 import type { Drawing2D } from '@ifc-lite/drawing-2d';
 import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
+import { drawingFitBounds } from '@/lib/drawing/fit-bounds';
 import { useDrawingGeneration } from './useDrawingGeneration.js';
+import { drawingWithLevelMarkers } from './drawingLevelMarkers.js';
 
 const FRONT_SECTION = { axis: 'front' as const, position: 50, flipped: false };
 const DISPLAY_OPTIONS = {
@@ -97,8 +99,10 @@ function buildStore(options: {
   withHierarchy: 'full' | 'empty' | 'absent';
   unitScale?: number;
   useEntitiesFallback?: boolean;
+  namePrefix?: string;
 }): IfcDataStore {
   const unitScale = options.unitScale ?? 1;
+  const [ground, first, roof] = ['Ground', 'First', 'Roof'].map((name) => `${options.namePrefix ?? ''}${name}`);
   const inv = 1 / unitScale;
   // Building placed at Z = 100 m; storeys at local Z = 0 m, 3.1 m, 6.2 m (last has null Elevation).
   const raw = new Map<number, RawEntity>([
@@ -108,18 +112,18 @@ function buildStore(options: {
     [20, { type: 'IFCCARTESIANPOINT', attributes: [[0, 0, 0]] }],
     [21, { type: 'IFCAXIS2PLACEMENT3D', attributes: [20, null, null] }],
     [22, { type: 'IFCLOCALPLACEMENT', attributes: [12, 21] }],
-    [23, { type: 'IFCBUILDINGSTOREY', attributes: ['g0', null, 'Ground', null, null, 22, null, null, null, 0] }],
+    [23, { type: 'IFCBUILDINGSTOREY', attributes: ['g0', null, ground, null, null, 22, null, null, null, 0] }],
     [30, { type: 'IFCCARTESIANPOINT', attributes: [[0, 0, 3.1 * inv]] }],
     [31, { type: 'IFCAXIS2PLACEMENT3D', attributes: [30, null, null] }],
     [32, { type: 'IFCLOCALPLACEMENT', attributes: [12, 31] }],
-    [33, { type: 'IFCBUILDINGSTOREY', attributes: ['g1', null, 'First', null, null, 32, null, null, null, 3.1 * inv] }],
+    [33, { type: 'IFCBUILDINGSTOREY', attributes: ['g1', null, first, null, null, 32, null, null, null, 3.1 * inv] }],
     [40, { type: 'IFCCARTESIANPOINT', attributes: [[0, 0, 6.2 * inv]] }],
     [41, { type: 'IFCAXIS2PLACEMENT3D', attributes: [40, null, null] }],
     [42, { type: 'IFCLOCALPLACEMENT', attributes: [12, 41] }],
-    [43, { type: 'IFCBUILDINGSTOREY', attributes: ['g2', null, 'Roof', null, null, 42, null, null, null, null] }],
+    [43, { type: 'IFCBUILDINGSTOREY', attributes: ['g2', null, roof, null, null, 42, null, null, null, null] }],
   ]);
 
-  const names = new Map<number, string>([[23, 'Ground'], [33, 'First'], [43, 'Roof']]);
+  const names = new Map<number, string>([[23, ground], [33, first], [43, roof]]);
   const storeyIds = [23, 33, 43];
   const byType = new Map<string, number[]>(options.useEntitiesFallback ? [] : [['IFCBUILDINGSTOREY', storeyIds]]);
   const storeyElevations = options.withHierarchy === 'full'
@@ -259,6 +263,48 @@ describe('useDrawingGeneration level markers on cache-reopened stores (#12707)',
     );
   });
 
+  it('labels a null-Elevation storey at its edited placement height, not the parse-time one', async () => {
+    const moved = new MutablePropertyView(null, 'legacy');
+    moved.setPositionalAttribute(40, 0, [0, 0, 7.5]);
+    const chainEdit = await runGeneration(buildStore({ withHierarchy: 'full' }), moved);
+    assert.deepEqual(
+      chainEdit.levelMarkers?.map((m) => [m.label, Number(m.y.toFixed(6))]),
+      [['Ground ±0.00', 0], ['First +3.10', 3.1], ['Roof +7.50', 7.5]],
+    );
+    const repointed = new MutablePropertyView(null, 'legacy');
+    repointed.setPositionalAttribute(43, 5, '#32');
+    const placementEdit = await runGeneration(buildStore({ withHierarchy: 'full' }), repointed);
+    assert.deepEqual(
+      placementEdit.levelMarkers?.map((m) => [m.label, Number(m.y.toFixed(6))]),
+      [['Ground ±0.00', 0], ['First +3.10', 3.1], ['Roof +3.10', 3.1]],
+    );
+  });
+
+  it('anchors markers to the framed building, so detached objects on either side stay out of Fit', () => {
+    const rect = (x0: number, y0: number, x1: number, y1: number) =>
+      [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
+    const detached = (entityId: number, x: number) => ({
+      line: { start: { x, y: 0 }, end: { x: x + 1, y: 1 } }, category: 'projection', visibility: 'visible',
+      entityId, ifcType: 'IfcBuildingElementProxy', modelIndex: 0,
+    });
+    const drawing = {
+      config: { plane: { axis: 'z', position: 0, flipped: false }, projectionDepth: 10, includeHiddenLines: false, creaseAngle: 30, scale: 100 },
+      cutPolygons: [{ polygon: { outer: rect(0, 0, 10, 8), holes: [] }, entityId: 1, ifcType: 'IfcWall', modelIndex: 0, isCut: true }],
+      lines: [detached(2, -101), detached(3, 100)],
+      projectionPolygons: [],
+      bounds: { min: { x: -101, y: 0 }, max: { x: 101, y: 8 } },
+    } as unknown as Drawing2D;
+    const marked = drawingWithLevelMarkers(drawing, buildStore({ withHierarchy: 'full' }), geometry(100));
+    assert.equal(marked.levelMarkers?.length, 3);
+    for (const marker of marked.levelMarkers ?? []) {
+      assert.equal(marker.line.end.x, 10, 'datum ends at the framed building, not the detached object at x=101');
+      assert.ok(marker.line.start.x > -1, `datum starts beside the building, got ${marker.line.start.x}`);
+    }
+    const fit = drawingFitBounds(marked);
+    assert.equal(fit.max.x, 10);
+    assert.ok(fit.min.x > -5, `Fit must not reach the detached object at x=-101, got min.x ${fit.min.x}`);
+  });
+
   it('resolves overlay-created storeys and their placement references on cache-reopened models', async () => {
     const view = new MutablePropertyView(null, 'legacy');
     view.createEntity('IfcBuildingStorey', ['g9', null, 'Mezzanine', null, null, '#32', null, null, null, 4.5]);
@@ -271,7 +317,7 @@ describe('useDrawingGeneration level markers on cache-reopened stores (#12707)',
 
   it('skips storey markers when the owning active model is hidden in a federated session', async () => {
     const storeA = buildStore({ withHierarchy: 'full' });
-    const storeB = buildStore({ withHierarchy: 'full' });
+    const storeB = buildStore({ withHierarchy: 'full', namePrefix: 'B-' });
     const hiddenModels = new Map([
       ['model-a', { id: 'model-a', name: 'A', ifcDataStore: storeA, visible: false }],
       ['model-b', { id: 'model-b', name: 'B', ifcDataStore: storeB, visible: true }],
@@ -284,6 +330,10 @@ describe('useDrawingGeneration level markers on cache-reopened stores (#12707)',
       ['model-b', { id: 'model-b', name: 'B', ifcDataStore: storeB, visible: true }],
     ]);
     const visibleOut = await runGeneration(storeA, undefined, visibleModels);
-    assert.equal(visibleOut.levelMarkers?.length, 3, 'visible active model must keep its level markers');
+    assert.deepEqual(
+      visibleOut.levelMarkers?.map((m) => m.label),
+      ['Ground ±0.00', 'First +3.10', 'Roof +6.20'],
+      'visible active model must keep its own level markers, not model B\'s',
+    );
   });
 });

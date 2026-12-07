@@ -6,6 +6,7 @@ import { withLevelMarkers, type Drawing2D } from '@ifc-lite/drawing-2d';
 import type { GeometryResult } from '@ifc-lite/geometry';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { useViewerStore, type ViewerState } from '@/store';
+import { drawingFitBounds } from '@/lib/drawing/fit-bounds';
 import { getIfcLengthUnitScale } from '@/lib/geo/effective-georef';
 import { displayedTranslation } from '@/lib/model-placement/state';
 import { toRenderTranslation } from '@/lib/model-placement/translation';
@@ -31,8 +32,13 @@ export function drawingWithLevelMarkers(
   const shiftY = drawingRenderShift(geometryResult.coordinateInfo).y;
   const displacementY = owner ? toRenderTranslation(displayedTranslation(state.modelPlacement, owner))[1] : 0;
   const mutationView = (owner ? state.mutationViews?.get(owner) : state.mutationViews?.get('legacy')) ?? null;
+  const storeys = levelStoreys(store, shiftY, displacementY, mutationView);
+  if (storeys.length === 0) return drawing;
   // Labels print in the project's length unit (metres per unit, `1` when undeclared).
-  return withLevelMarkers(drawing, levelStoreys(store, shiftY, displacementY, mutationView), {
+  // Markers sit beside what Fit frames, so a detached far-off object on
+  // either side neither stretches the datum lines nor drags Fit out to them.
+  return withLevelMarkers(drawing, storeys, {
     labelUnitScale: getIfcLengthUnitScale(store),
+    anchorBounds: drawingFitBounds(drawing),
   });
 }

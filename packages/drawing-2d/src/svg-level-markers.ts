@@ -60,6 +60,23 @@ export function estimateLevelLabelWidth(text: string, fontSize: number): number 
   return ems * fontSize;
 }
 
+/** `bounds` grown to hold `markers` at their metre coordinates: datum line, symbol and label (ending at `text.at`, centred on its line). */
+export function boundsWithLevelMarkerExtents(bounds: Bounds2D, markers: readonly LevelMarker[]): Bounds2D {
+  const min = { ...bounds.min }, max = { ...bounds.max };
+  const include = (x: number, y: number) => {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    min.x = Math.min(min.x, x); min.y = Math.min(min.y, y);
+    max.x = Math.max(max.x, x); max.y = Math.max(max.y, y);
+  };
+  for (const { line, symbol, text: { at, heightM, value } } of markers) {
+    for (const { start, end } of [line, ...symbol]) { include(start.x, start.y); include(end.x, end.y); }
+    if (!(heightM > 0) || !Number.isFinite(heightM)) continue;
+    include(at.x - estimateLevelLabelWidth(value, heightM), at.y - heightM / 2);
+    include(at.x, at.y + heightM / 2);
+  }
+  return { min, max };
+}
+
 function hasPaperMm(marker: LevelMarker): boolean {
   const paper = marker.paperMm;
   return Boolean(
@@ -223,15 +240,17 @@ export function computeTransformForLevelMarkers(
   reserveBottomMm = 0,
 ): Transform2D {
   const sized = markers?.filter(hasPaperMm) ?? [];
+  // A marker without paper sizes is drawn at its metre coordinates, so it fits like geometry.
+  const fitBounds = boundsWithLevelMarkerExtents(bounds, markers?.filter((m) => !hasPaperMm(m)) ?? []);
   if (sized.length === 0) {
-    return computeTransform(bounds, paperSize, scale, padding, flipY, flipX);
+    return computeTransform(fitBounds, paperSize, scale, padding, flipY, flipX);
   }
   const effectivePadding = resolveEffectivePadding(paperSize, padding);
   const fullBottom = paperSize.height - effectivePadding;
   const reservedBottom = reserveBottomMm > 0 ? Math.min(fullBottom, paperSize.height - reserveBottomMm) : fullBottom;
   const rectBottom = reservedBottom > effectivePadding ? reservedBottom : fullBottom;
   return fitPaperRectForLevelMarkers(
-    bounds,
+    fitBounds,
     sized,
     {
       x: effectivePadding,

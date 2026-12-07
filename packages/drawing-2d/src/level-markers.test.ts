@@ -15,6 +15,8 @@ import { Drawing2DGenerator, createSectionConfig, generateFloorPlan, generateSec
 import { exportToSVG } from './svg-exporter.js';
 import { exportToDXF } from './dxf-exporter.js';
 import { parseDxf } from './dxf/parser.js';
+import { withLevelMarkers } from './level-markers.js';
+import { boundsEmpty } from './math.js';
 import type { DxfLineEntity, DxfTextEntity } from './dxf/types.js';
 import { COMMON_SCALES, PAPER_SIZES } from './styles.js';
 
@@ -399,5 +401,25 @@ describe('level markers', () => {
     // Datum runs from edge - 4.5 mm to edge + 12 m * 20 mm/m (240 mm) -> total span 244.5 mm at exact 1:50!
     const datumSpanMm = Math.abs(Number(datumLine[3]) - Number(datumLine[1]));
     expect(datumSpanMm).toBeCloseTo(244.5, 1);
+  });
+  it('keeps a marker without paperMm on the paper when geometry bounds leave its metre extent out', async () => {
+    const generated = await marked();
+    const geometryBounds = generated.geometryBounds!;
+    expect(geometryBounds.max.x - geometryBounds.min.x).toBeCloseTo(12, 6);
+    // Assembled outside `withLevelMarkers`: no paper sizes, datum reaching 30 m left of the section.
+    const levelMarkers = generated.levelMarkers!.map(({ paperMm: _paperMm, ...m }) => ({
+      ...m,
+      line: { start: { x: -30, y: m.line.start.y }, end: m.line.end },
+    }));
+    const svg = svgOf({ ...generated, levelMarkers });
+    const layer = /<g id="level-markers"[^>]*>([\s\S]*?)<\/g>\s*<\/svg>/.exec(svg)![1];
+    const xs = [...layer.matchAll(/x[12]?="([-\d.]+)"/g)].map((m) => Number(m[1]));
+    expect(xs.length).toBeGreaterThan(0);
+    expect(Math.min(...xs)).toBeGreaterThanOrEqual(0);
+    expect(Math.max(...xs)).toBeLessThanOrEqual(PAPER_SIZES.A3_LANDSCAPE.width);
+  });
+  it('marks nothing when the cut holds nothing, rather than writing infinite coordinates', async () => {
+    const empty = { ...(await section('z')), lines: [], cutPolygons: [], projectionPolygons: [], bounds: boundsEmpty() };
+    expect(withLevelMarkers(empty, STOREYS)).toBe(empty);
   });
 });

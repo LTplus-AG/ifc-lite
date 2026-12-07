@@ -5971,6 +5971,7 @@
     "boundsExtendPoint: function",
     "boundsSize: function",
     "boundsValid: function",
+    "boundsWithLevelMarkerExtents: function",
     "buildCameraSectionPlane: function",
     "buildColorRaster: function",
     "buildLevelMarkers: function",

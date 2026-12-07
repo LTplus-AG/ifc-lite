@@ -145,12 +145,16 @@ export function levelStoreys(
     const hasNameOverride = created || retyped || Boolean(positional?.has(2) || positional?.has(7))
       || named.some((m) => m.name === 'Name' || m.name === 'LongName');
 
+    // A null Elevation reads the live placement Z: the hierarchy holds only its
+    // parse-time copy, which a placement edit leaves behind.
+    const rawElevation = parseElevationValue(entity?.attributes?.[9]);
     let elevation: number;
-    if (!hasElevationOverride && fromHierarchy?.has(storeyId)) {
+    if (rawElevation === null) {
+      elevation = placement.localZ;
+    } else if (!hasElevationOverride && fromHierarchy?.has(storeyId)) {
       elevation = fromHierarchy.get(storeyId)!;
     } else {
-      const rawElevation = parseElevationValue(entity?.attributes?.[9]);
-      elevation = rawElevation !== null ? rawElevation * unitScale : placement.localZ;
+      elevation = rawElevation * unitScale;
     }
     if (!Number.isFinite(elevation)) continue;
     out.push({

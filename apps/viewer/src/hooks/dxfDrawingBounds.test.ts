@@ -74,3 +74,27 @@ test('aligned DXF text bounds leave room for narrow measured glyphs', async () =
   // 6 / (4 × 0.2 em) = 7.5 high, beyond the 2.5 estimate.
   assert.equal(result.bounds.max.y, 7.5);
 });
+
+test('references also widen the pre-marker geometry bounds that sheet and export fits read (#12707)', async () => {
+  const { drawingWithDxfBounds, referenceOnlyBounds } = await loadDrawingBounds();
+  const { drawingWithReferenceBounds } = await import('@/lib/appearance/references/drawing');
+  const { withLevelMarkers } = await import('@ifc-lite/drawing-2d');
+  const box = (x0: number, y0: number, x1: number, y1: number) => ({ min: { x: x0, y: y0 }, max: { x: x1, y: y1 } });
+  const line: Drawing2D['lines'][number] = {line:{start:{x:0,y:0},end:{x:12,y:6}},category:'cut',visibility:'visible',entityId:1,ifcType:'IfcWall',modelIndex:0,depth:0};
+  const section: Drawing2D = { ...drawing, config: { ...drawing.config, plane: { axis: 'x', position: 0, flipped: false } }, lines: [line], bounds: box(0, 0, 12, 6) };
+  const marked = withLevelMarkers(section, [{ name: 'Ground', elevation: 0, y: 0 }]);
+  assert.ok(marked.bounds.min.x < -1, 'markers widen bounds to the left of the section');
+  assert.deepEqual(marked.geometryBounds, box(0, 0, 12, 6));
+  const corners = [{ x: 50, y: 1 }, { x: 60, y: 1 }, { x: 60, y: 2 }, { x: 50, y: 2 }] as const;
+  const cad = { id: 'cad', opacity: 1, lines: [{ points: [corners[0], corners[2]], closed: false, color: '#000' }], fills: [], texts: [] };
+  const dxf = drawingWithDxfBounds(marked, [cad])!;
+  const raster = drawingWithReferenceBounds(marked, [corners]);
+  for (const result of [dxf, raster]) {
+    assert.deepEqual(result.geometryBounds, box(0, 0, 60, 6));
+    assert.deepEqual(result.bounds, { min: marked.bounds.min, max: { x: 60, y: marked.bounds.max.y } });
+  }
+  // The references' own extent leaves the markers out, as it leaves the geometry out.
+  assert.deepEqual(referenceOnlyBounds(marked, [corners], [cad]), box(50, 1, 60, 2));
+  // An unmarked drawing gains no geometry-bounds channel.
+  assert.equal(drawingWithReferenceBounds(section, [corners]).geometryBounds, undefined);
+});

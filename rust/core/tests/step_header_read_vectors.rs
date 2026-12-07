@@ -75,7 +75,7 @@ fn a_longer_identifier_ending_in_data_is_not_the_marker() {
 }
 
 /// CORE-9, #12846 follow-up: the scanner and the header reader find the
-/// header's end with one walk, and the scanner reads no window, so the marker
+/// header's end with one walk, which is not cut at the window, so the marker
 /// is found past the bounded readers' 256 KiB too.
 #[test]
 fn the_scanner_finds_the_marker_at_any_header_length() {
@@ -216,4 +216,13 @@ fn a_malformed_first_line_still_finds_the_marker() {
 fn a_record_before_the_header_does_not_make_the_header_records() {
     let file = format!("#5=IFCWALL('a',$);\nISO-10303-21;\nHEADER;\n{DECOY}ENDSEC;\nDATA;\n{BODY}");
     assert_eq!(ids(&file), vec![1]);
+}
+
+/// Records before a header with no DATA marker are kept: without the marker
+/// nothing says where the model data starts (#12846 follow-up).
+#[test]
+fn records_before_a_header_without_a_marker_are_kept() {
+    let file = "#5=IFCWALL('a',$);\nISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\n#1=IFCWALL('b',$);\n";
+    let found = ids(file);
+    assert!(found.contains(&5) && found.contains(&1), "{found:?}");
 }

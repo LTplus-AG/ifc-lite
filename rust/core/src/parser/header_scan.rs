@@ -132,12 +132,14 @@ pub struct HeaderBounds {
     /// record after the header closes, else the statement that ended the walk
     /// after it closed (`END-ISO-10303-21`), else 0.
     pub(crate) body_start: usize,
+    /// Whether `body_start` is just past a DATA marker.
+    marked: bool,
 }
 
 impl HeaderBounds {
     /// A marker at `at` whose `;` ends at `data`.
     fn marker(header_end: Option<usize>, at: usize, data: usize) -> Self {
-        Self { header_end: Some(header_end.map_or(at, |end| end.min(at))), body_start: data }
+        Self { header_end: Some(header_end.map_or(at, |end| end.min(at))), body_start: data, marked: true }
     }
 }
 
@@ -165,11 +167,15 @@ const MAX_STATEMENT_BYTES: usize = 4 * super::MAX_HEADER_BYTES;
 /// marker to the statement before it, so when the walk ends without a marker, the
 /// last statement it read is searched for one with [`find_keyword_then`].
 pub fn header_bounds(text: &[u8]) -> HeaderBounds {
+    walk(text, if text.starts_with(b"\xEF\xBB\xBF") { 3 } else { 0 })
+}
+
+/// [`header_bounds`] from the statement at or after `at`.
+fn walk(text: &[u8], mut at: usize) -> HeaderBounds {
     let mut header_end = None;
     let (mut opened, mut closed, mut in_reference) = (false, false, false);
     let mut reference_from = 0;
     let mut last = 0..0;
-    let mut at: usize = if text.starts_with(b"\xEF\xBB\xBF") { 3 } else { 0 };
     loop {
         let Some(start) = skip_step_trivia(text, at).filter(|&start| start < text.len()) else {
             return without_marker(text, header_end, last, 0);
@@ -184,13 +190,17 @@ pub fn header_bounds(text: &[u8]) -> HeaderBounds {
             return without_marker(text, header_end, last, 0);
         }
         // A record before the header opens (`#5=...;` then `ISO-10303-21;`):
-        // walk on from a `HEADER;` in the bounded readers' window, as before
-        // the walk, so the header's strings are not read as records.
+        // when a `HEADER;` in the bounded readers' window leads to a DATA
+        // marker, the scan starts past it, as before the walk, so the
+        // header's strings are not read as records. Without a marker the
+        // leading records are kept and the scan starts at the top.
         if text[start] == b'#' && !opened {
             let window = &text[start..text.len().min(super::MAX_HEADER_BYTES).max(start)];
             if let Some(hit) = find_keyword_then(window, b"HEADER", Then::Semicolon) {
-                at = start + hit.start;
-                continue;
+                let rest = walk(text, start + hit.start);
+                if rest.marked {
+                    return rest;
+                }
             }
         }
         if (text[start] == b'#' && !in_reference) || keyword.eq_ignore_ascii_case(b"END-ISO-10303-21") {
@@ -213,7 +223,7 @@ pub fn header_bounds(text: &[u8]) -> HeaderBounds {
                 return HeaderBounds::marker(header_end, start, record);
             }
             if keyword.eq_ignore_ascii_case(b"ENDSEC") {
-                return HeaderBounds { header_end: header_end.or(Some(start)), body_start: record };
+                return HeaderBounds { header_end: header_end.or(Some(start)), body_start: record, marked: false };
             }
         }
         let Some(end) = statement_end(limit, keyword_end) else {
@@ -224,7 +234,7 @@ pub fn header_bounds(text: &[u8]) -> HeaderBounds {
             if matches!(text[next], b';' | b'(') {
                 return match marker_end(&text[..=end], next) {
                     Some(data) => HeaderBounds::marker(header_end, start, data),
-                    None => HeaderBounds { header_end, body_start: 0 },
+                    None => HeaderBounds { header_end, body_start: 0, marked: false },
                 };
             }
         }
@@ -243,7 +253,7 @@ pub fn header_bounds(text: &[u8]) -> HeaderBounds {
         // starts at that record.
         if closed && !in_reference {
             if let Some(record) = first_record(&text[keyword_end..end]) {
-                return HeaderBounds { header_end, body_start: keyword_end + record };
+                return HeaderBounds { header_end, body_start: keyword_end + record, marked: false };
             }
         }
         at = end + 1;
@@ -260,7 +270,7 @@ fn without_marker(text: &[u8], header_end: Option<usize>, last: std::ops::Range<
             let at = last.start + hit.start;
             Some(HeaderBounds::marker(header_end, at, marker_end(statement, last.start + hit.then)?))
         })
-        .unwrap_or(HeaderBounds { header_end, body_start })
+        .unwrap_or(HeaderBounds { header_end, body_start, marked: false })
 }
 
 /// Offset of the first `#` outside literals and comments.

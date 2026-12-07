@@ -15,8 +15,10 @@ pub use scan::{close_paren, find_keyword_then, header_bounds, HeaderBounds, Keyw
 /// The window the bounded header readers read: [`declared_schemas_bounded`]
 /// and the export writer's `parse_source_header`, matching the TypeScript
 /// header reader. Real headers are under 2 KB. The end of the header is found
-/// by [`header_bounds`] for every reader and for the entity scanner, which
-/// reads no window: its walk stops at the first statement after the header.
+/// by [`header_bounds`] for every reader and for the entity scanner. Its walk
+/// stops at the first statement after the header, so a header of any length
+/// is skipped; only a malformed first line or a record before the header
+/// sends it to this window.
 pub const MAX_HEADER_BYTES: usize = 256 * 1024;
 
 /// Split STEP record arguments at top-level commas, respecting parenthesis

@@ -55,7 +55,8 @@ pub struct SourceHeader {
 /// than to write empty fields. Cheap: only the first [`MAX_HEADER_BYTES`] are
 /// examined, as in the TypeScript twin, and cut where [`header_end`] ends
 /// the header so `DATA` is never scanned; the twin cuts at the first `ENDSEC;`
-/// keyword, which differs only on a header with no `ENDSEC;` statement.
+/// keyword, which differs only on a malformed header: no `ENDSEC;` statement,
+/// a record inside it, or a malformed first line.
 pub fn parse_source_header(content: &[u8]) -> Option<SourceHeader> {
     let cap = content.len().min(MAX_HEADER_BYTES);
     let raw = String::from_utf8_lossy(&content[..cap]);

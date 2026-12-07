@@ -306,15 +306,18 @@ describe('assembleBlockedSource & blockStoreByteSource', () => {
     const bs = stitch.blockStoreByteSource(blockedSource);
     expect(bs.read(0, file.size)).toEqual(bytes);
 
-    // Reject files > 4 GiB (offsets cannot fit in Uint32Array) and unaligned non-final shard ranges.
+    // Reject files > 4 GiB (offsets cannot fit in Uint32Array) and ranges not aligned to 1 MiB (both 64 KiB block and 1 MiB SHA grid).
     const oversizedFile = new File([], 'huge.ifc');
     Object.defineProperty(oversizedFile, 'size', { value: 0x1_0000_0001 });
-    await expect(stitch.scanFileShard(mockApi, oversizedFile, 0, stitch.FILE_SHARD_BLOCK_SIZE))
+    await expect(stitch.scanFileShard(mockApi, oversizedFile, 0, stitch.FILE_SHARD_ALIGN_BYTES))
       .rejects.toThrow(/4 GiB/);
-    const twoBlockFile = new File([new Uint8Array(stitch.FILE_SHARD_BLOCK_SIZE + 128)], 'two-block.ifc');
-    await expect(stitch.scanFileShard(mockApi, twoBlockFile, 1, stitch.FILE_SHARD_BLOCK_SIZE))
+    const midMbFile = new File([new Uint8Array(Math.floor(stitch.FILE_SHARD_ALIGN_BYTES * 1.5))], 'mid-mb.ifc');
+    const halfMb = stitch.FILE_SHARD_ALIGN_BYTES / 2;
+    await expect(stitch.scanFileShard(mockApi, midMbFile, 1, stitch.FILE_SHARD_ALIGN_BYTES))
       .rejects.toThrow(/rangeStart/);
-    await expect(stitch.scanFileShard(mockApi, twoBlockFile, 0, stitch.FILE_SHARD_BLOCK_SIZE - 1))
+    await expect(stitch.scanFileShard(mockApi, midMbFile, halfMb, midMbFile.size))
+      .rejects.toThrow(/rangeStart/);
+    await expect(stitch.scanFileShard(mockApi, midMbFile, 0, halfMb))
       .rejects.toThrow(/rangeEnd/);
   });
 

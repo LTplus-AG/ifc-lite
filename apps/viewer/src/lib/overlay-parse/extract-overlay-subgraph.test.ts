@@ -175,6 +175,16 @@ describe('extractOverlaySubgraph', () => {
     assert.ok(defSub !== null);
     assert.ok(new TextDecoder().decode(defSub).includes('#10=IFCCARTESIANPOINT'));
 
+    // Missing referenced span absent from both byId and deferredEntityIndex fails closed (returns null)
+    assert.equal(
+      extractOverlaySubgraph(
+        { ...store, entityIndex: { ...store.entityIndex, byId: primaryById } },
+        store.source,
+        { rootTypes: ['IFCGRID'], minBytes: 0 },
+      ),
+      null,
+    );
+
     // Empty entityIndex returns null (falls back to whole source)
     assert.equal(
       extractOverlaySubgraph(

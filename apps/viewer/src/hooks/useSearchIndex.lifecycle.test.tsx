@@ -305,5 +305,12 @@ describe('one search-index owner across viewer lifecycle (#3993)', () => {
     await settle();
     assert.equal(useViewerStore.getState().searchIndexes.get('huge')?.status, 'ready');
     assert.deepEqual(completions, ['huge', 'huge']);
+
+    // Non-finite fileSize (NaN) is treated as unknown size and also deferred while search is closed.
+    const unknownSize = { ...model('nan-size'), fileSize: Number.NaN };
+    act(() => useViewerStore.setState({ searchQuery: '', searchOpen: false, searchModalOpen: false, ...fixtureModels(unknownSize) }));
+    await settle();
+    assert.equal(useViewerStore.getState().searchIndexes.has('nan-size'), false, 'NaN fileSize defers Tier-1 build while search is closed');
+    assert.deepEqual(completions, ['huge', 'huge']);
   });
 });

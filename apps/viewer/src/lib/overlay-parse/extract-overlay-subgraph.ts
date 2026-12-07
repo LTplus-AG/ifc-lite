@@ -288,8 +288,7 @@ export function extractOverlaySubgraph(
     while (headIdx < queue.length) {
       const id = queue[headIdx++];
       const span = resolveSpan(id);
-      if (!span) continue;
-      if (!isValidSpan(span, source.byteLength)) return false;
+      if (!span || !isValidSpan(span, source.byteLength)) return false;
       if (totalBytes + span.byteLength + 1 > maxBytes) return false;
       const slice = source.slice(span.byteOffset, span.byteOffset + span.byteLength);
       totalBytes += slice.byteLength + 1;
@@ -317,8 +316,7 @@ export function extractOverlaySubgraph(
       forEachOfType('IFCRELDEFINESBYTYPE', (relId) => {
         if (invalidSpan || visited.has(relId)) return;
         const span = resolveSpan(relId);
-        if (!span) return;
-        if (!isValidSpan(span, source.byteLength)) { invalidSpan = true; return; }
+        if (!span || !isValidSpan(span, source.byteLength)) { invalidSpan = true; return; }
         const slice = source.slice(span.byteOffset, span.byteOffset + span.byteLength);
         refsScratch.length = 0;
         collectEntityRefs(slice, refsScratch);
@@ -334,8 +332,7 @@ export function extractOverlaySubgraph(
         forEachOfType('IFCSTYLEDITEM', (styledId) => {
           if (invalidSpan || visited.has(styledId)) return;
           const span = resolveSpan(styledId);
-          if (!span) return;
-          if (!isValidSpan(span, source.byteLength)) { invalidSpan = true; return; }
+          if (!span || !isValidSpan(span, source.byteLength)) { invalidSpan = true; return; }
           const slice = source.slice(span.byteOffset, span.byteOffset + span.byteLength);
           const target = firstEntityRef(slice);
           if (target >= 0 && visited.has(target)) { enqueue(styledId); foundStyled = true; }

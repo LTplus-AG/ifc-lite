@@ -216,7 +216,9 @@ export class Picker {
 
   /** Let instanced picks draw from the scene's GPU-driven pool when it exists. */
   setInstancePoolProvider(provider: (() => GpuInstancePool | null) | null): void { this.instancePoolProvider = provider; }
-  waitForReady(): Promise<void> | null { const l = this.lanePass?.whenReady() ?? null; return this.instancedPickDone && !l ? null : Promise.all([this.instancedPickDone ? null : this.instancedPickValidation, l]).then(() => undefined); }
+  waitForReady(needLanes = true, needInstanced = true): Promise<void> | null {
+    const l = needLanes ? (this.lanePass?.whenReady() ?? null) : null, i = needInstanced && !this.instancedPickDone ? this.instancedPickValidation : null;
+    return !i && !l ? null : Promise.all([i, l]).then(() => undefined); }
 
   /**
    * Whether a pick can draw colour batches whole (#10264 S1). `withInstanced`:

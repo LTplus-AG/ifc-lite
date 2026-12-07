@@ -171,26 +171,26 @@ export class PickingManager {
         };
     }
 
-    /**
-     * Pick object at screen coordinates
-     * Respects visibility filtering so users can only select visible elements
-     * Returns PickResult with expressId and modelIndex for multi-model support
-     *
-     * Note: x, y are CSS pixel coordinates relative to the canvas element.
-     * These are scaled internally to match the actual canvas pixel dimensions.
-     */
-    private async awaitReadyRoute(
-        ready: Promise<void>, viewport: PickViewport, pickerEpoch: number, invalidationEpoch: number | undefined,
-        snapshot: RelativeToEyeSnapshot | undefined, options: PickOptions | undefined, route: PickRoute,
-    ): Promise<PickRoute | null> {
-        const rev = this.scene.getPickGeometryRevision?.(), released = this.scene.isGeometryDataReleased?.();
-        await ready;
-        if (!this.isPickRequestCurrent(viewport, pickerEpoch, invalidationEpoch)
-            || (snapshot && !isPointRteSnapshotCurrent(this.camera, snapshot))) return null;
-        return this.scene.getPickGeometryRevision?.() !== rev || this.scene.isGeometryDataReleased?.() !== released
-            ? this.pickRoute(options) : route;
+    private pickerReady(picker: Picker, route: PickRoute): Promise<void> | null {
+        return route === 'cpu' ? null : (picker.waitForReady?.(route === 'lanes', (this.scene.getInstancedTemplates?.()?.length ?? 0) > 0) ?? null);
     }
 
+    private async awaitReadyRoute(
+        picker: Picker, ready: Promise<void>, viewport: PickViewport, pickerEpoch: number, invalidationEpoch: number | undefined,
+        snapshot: RelativeToEyeSnapshot | undefined, options: PickOptions | undefined, route: PickRoute,
+    ): Promise<PickRoute | null> {
+        for (let next: Promise<void> | null = ready; next;) {
+            const rev = this.scene.getPickGeometryRevision?.(), released = this.scene.isGeometryDataReleased?.(), hadInst = (this.scene.getInstancedTemplates?.()?.length ?? 0) > 0;
+            await next;
+            if (!this.isPickRequestCurrent(viewport, pickerEpoch, invalidationEpoch) || (snapshot && !isPointRteSnapshotCurrent(this.camera, snapshot))) return null;
+            const changed = this.scene.getPickGeometryRevision?.() !== rev || this.scene.isGeometryDataReleased?.() !== released;
+            if (changed) route = this.pickRoute(options);
+            next = changed || (!hadInst && (this.scene.getInstancedTemplates?.()?.length ?? 0) > 0) ? this.pickerReady(picker, route) : null;
+        }
+        return route;
+    }
+
+    /** Pick object at CSS coordinates (scaled internally to canvas texels); respects visibility filters. */
     async pick(x: number, y: number, options?: PickOptions, clip?: PickClipState | null): Promise<PickResult | null> {
         if (options?.isStreaming || !isPointRteFrameAvailable(this.camera)) return null;
         const picker = this.ensurePicker();
@@ -208,8 +208,8 @@ export class PickingManager {
         // valid click into an absolute-coordinate jump after navigation.
         const pointRteSnapshot = capturePointRteSnapshot(this.camera);
         let route: PickRoute | null = this.pickRoute(options);
-        const ready = route !== 'cpu' ? picker.waitForReady?.() : null;
-        if (ready) route = await this.awaitReadyRoute(ready, viewport, pickerEpoch, invalidationEpoch, pointRteSnapshot, options, route);
+        const ready = this.pickerReady(picker, route);
+        if (ready) route = await this.awaitReadyRoute(picker, ready, viewport, pickerEpoch, invalidationEpoch, pointRteSnapshot, options, route);
         if (!route) return null;
         const annotations = this.annotationPickProvider?.(x, y, viewport.width / viewport.scaleX, viewport.height / viewport.scaleY, options, clip) ?? null;
         // The batch route culls to, and refines along, the ray through the
@@ -301,8 +301,8 @@ export class PickingManager {
 
         const pointRteSnapshot = capturePointRteSnapshot(this.camera);
         let route: PickRoute | null = this.pickRoute(options);
-        const ready = route !== 'cpu' ? picker.waitForReady?.() : null;
-        if (ready) route = await this.awaitReadyRoute(ready, viewport, pickerEpoch, invalidationEpoch, pointRteSnapshot, options, route);
+        const ready = this.pickerReady(picker, route);
+        if (ready) route = await this.awaitReadyRoute(picker, ready, viewport, pickerEpoch, invalidationEpoch, pointRteSnapshot, options, route);
         if (!route) return new Set();
         const plan = this.gpuPickPlan(route, options, pointRteSnapshot, null, clip);
         if (!plan) {

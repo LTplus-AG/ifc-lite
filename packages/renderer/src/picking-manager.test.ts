@@ -807,5 +807,38 @@ describe('PickingManager', () => {
       assert.equal((await rectPromise).size, 0);
       assert.equal(gpuRectPicks, 0);
     });
+
+    it('passes needLanes and needInstanced flags to picker.waitForReady() based on scene route', async () => {
+      const calls: Array<[boolean, boolean]> = [];
+      let released = false;
+      let instanced: unknown[] = [];
+      const scene = {
+        getMeshes: () => [{ expressId: 1 }],
+        getBatchedMeshes: () => (released ? [{ expressIds: [1] }] : []),
+        getTexturedMeshes: () => [],
+        isGeometryDataReleased: () => released,
+        getInstancedTemplates: () => instanced,
+        getPickGeometryRevision: () => 0,
+        raycast: () => null,
+      };
+      const picker = {
+        waitForReady: (needLanes: boolean, needInstanced: boolean) => { calls.push([needLanes, needInstanced]); return null; },
+        canPickLanes: () => false,
+        pick: async () => ({ expressId: 1, modelIndex: 0 }),
+      };
+      const camera = {
+        getViewProjMatrix: () => ({ m: new Float32Array(16) }),
+        unprojectToRay: () => ({ origin: { x: 0, y: 0, z: 0 }, direction: { x: 0, y: 0, z: -1 } }),
+      };
+      const canvas = { width: 100, height: 100, getBoundingClientRect: () => ({ width: 100, height: 100 }) };
+      const manager = new PickingManager(camera as never, scene as never, picker as never, canvas as HTMLCanvasElement, () => ({ ok: true as const, value: undefined }));
+
+      await manager.pick(10, 10);
+      instanced = [{}];
+      await manager.pick(10, 10);
+      released = true;
+      await manager.pick(10, 10);
+      assert.deepEqual(calls, [[false, false], [false, true], [true, true]]);
+    });
   });
 });

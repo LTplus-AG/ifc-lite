@@ -11,7 +11,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import type { Drawing2D } from '@ifc-lite/drawing-2d';
 import { useViewerStore } from '@/store';
-import { isDrawingGenerationPending, markActiveDrawingGenerationCompleted } from '@/lib/drawing/active-canvas-snapshot';
+import { markActiveDrawingGenerationCompleted, replaceCapturableDrawing } from '@/lib/drawing/active-canvas-snapshot';
 import type { AuthoredSymbols, PlanOpeningSymbols } from '@/lib/drawing/plan-opening-symbols';
 
 interface PlanOpeningSnapshot<Plane> {
@@ -64,12 +64,28 @@ export function usePlanOpeningMetadataSync<Plane>(
     }
     const nextKey = snap.planSymbols.metadataKey(snap.authored);
     if (nextKey === snap.metadataKey) return;
+    const previousAttached = snap.attachedDrawing;
     const rebuilt = snap.planSymbols.attach(snap.baseDrawing, snap.authored);
     snap.metadataKey = nextKey;
     snap.attachedDrawing = rebuilt;
     snap.seenAttached = false;
-    setDrawing(rebuilt, snap.plane);
-    if (!isDrawingGenerationPending()) markActiveDrawingGenerationCompleted(rebuilt);
+    const state = useViewerStore.getState();
+    const isStoreBacked = state.drawing2D === previousAttached;
+    if (isStoreBacked && setDrawing === state.setDrawing2D) {
+      // Production path: replace only `drawing2D` so an in-flight cut's
+      // `'generating'` status or a failed cut's `'error'`/message stays intact.
+      useViewerStore.setState({ drawing2D: rebuilt });
+    } else {
+      const { drawing2DStatus, drawing2DError } = state;
+      setDrawing(rebuilt, snap.plane);
+      if (isStoreBacked) {
+        const after = useViewerStore.getState();
+        if (after.drawing2D === rebuilt && (after.drawing2DStatus !== drawing2DStatus || after.drawing2DError !== drawing2DError)) {
+          useViewerStore.setState({ drawing2DStatus, drawing2DError });
+        }
+      }
+    }
+    replaceCapturableDrawing(previousAttached, rebuilt);
   }, [drawing, mutationVersion, mutationViews, setDrawing]);
 
   return publish;

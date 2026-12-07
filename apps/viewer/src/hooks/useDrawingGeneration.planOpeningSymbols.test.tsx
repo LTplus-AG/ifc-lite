@@ -27,7 +27,14 @@ import { settle } from '@/test/render.js';
 import { fixtureModel } from '@/test/store-fixture.js';
 import { __setOverlayWorkerFactoryForTest } from '@/lib/overlay-parse';
 import { createEmptyFlatSymbolic } from '@/lib/overlay-parse/symbolic-flat';
-import { isDrawingGenerationPending, markActiveDrawingGenerationSettled, markActiveDrawingGenerationStarted } from '@/lib/drawing/active-canvas-snapshot';
+import {
+  hasActiveDrawingCanvas,
+  isDrawingGenerationPending,
+  markActiveDrawingCanvasRendered,
+  markActiveDrawingGenerationSettled,
+  markActiveDrawingGenerationStarted,
+  registerActiveDrawingCanvas,
+} from '@/lib/drawing/active-canvas-snapshot';
 import { getDefaultDrawing2DState } from '@/store/slices/drawing2DSlice';
 import { useDrawingGeneration } from './useDrawingGeneration.js';
 
@@ -263,5 +270,99 @@ it('re-attaches plan symbols when setAttribute changes door OperationType withou
     assert.equal(isDrawingGenerationPending(), true, 'metadata refresh does not clear pending generation capture gate');
   } finally {
     markActiveDrawingGenerationSettled();
+  }
+});
+
+it('preserves drawing2DStatus, drawing2DError, and uncapturable state during metadata-only symbol refresh (#12672)', async () => {
+  const store = useViewerStore.getState().ifcDataStore!;
+  useViewerStore.getState().registerMutationView('__legacy__', new MutablePropertyView(store.properties, '__legacy__'));
+
+  // Re-mount using the exact production setDrawing2D action (as DrawingRuntimeHost wires it).
+  let prodGenerate: (() => Promise<void>) | null = null;
+  function ProdHarness(): null {
+    const sectionPlane = useViewerStore((s) => s.sectionPlane);
+    const displayOptions = useViewerStore((s) => s.drawing2DDisplayOptions);
+    const models = useViewerStore((s) => s.models);
+    const drawing = useViewerStore((s) => s.drawing2D);
+    const setDrawing = useViewerStore((s) => s.setDrawing2D);
+    const { generateDrawing } = useDrawingGeneration({
+      activeTool: 'select',
+      geometryResult,
+      ifcDataStore: null,
+      sectionPlane,
+      displayOptions,
+      combinedHiddenIds: new Set<number>(),
+      combinedIsolatedIds: null,
+      computedIsolatedIds: null,
+      models,
+      panelVisible: false,
+      typeVisibility: { spaces: true, spatialZones: true, openings: true, virtualElements: true, site: true, ifcAnnotations: true },
+      drawing,
+      setDrawing,
+      setDrawingStatus: useViewerStore.getState().setDrawing2DStatus,
+      setDrawingProgress: () => {},
+      setDrawingError: useViewerStore.getState().setDrawing2DError,
+    });
+    prodGenerate = generateDrawing;
+    return null;
+  }
+
+  await act(async () => { root!.render(<ProdHarness />); });
+  await act(async () => {
+    useViewerStore.getState().setSectionPlaneAxis('down');
+    useViewerStore.getState().setSectionPlanePosition((1.2 / 2.5) * 100);
+  });
+  await act(async () => { await prodGenerate!(); });
+  const initial = useViewerStore.getState().drawing2D;
+  assert.ok(initial, 'initial plan published to store');
+  const initialLeftSide = hingeSide(initial, LEFT_DOOR);
+
+  // Register a fake painted canvas so we can observe the capture gate directly.
+  const canvas = { width: 100, height: 100, toDataURL: () => 'data:image/png;base64,' } as unknown as HTMLCanvasElement;
+  const unregister = registerActiveDrawingCanvas(canvas, initial);
+  try {
+    // Simulate a subsequent cut failing: earlier drawing remains on screen, status is 'error',
+    // error text is preserved, and the stale bitmap is uncapturable.
+    markActiveDrawingGenerationStarted();
+    useViewerStore.getState().setDrawing2DError('Cut failed');
+    markActiveDrawingGenerationSettled();
+
+    const seenStatuses: Array<{ status: string; error: string | null }> = [];
+    const unsub = useViewerStore.subscribe((s) => {
+      seenStatuses.push({ status: s.drawing2DStatus, error: s.drawing2DError });
+    });
+    try {
+      await act(async () => {
+        useViewerStore.getState().setAttribute('__legacy__', RIGHT_DOOR, 'OperationType', 'SINGLE_SWING_LEFT');
+      });
+      await settle();
+    } finally {
+      unsub();
+    }
+
+    const updated = useViewerStore.getState().drawing2D;
+    assert.ok(updated, 'updated drawing remains in store');
+    assert.equal(hingeSide(updated, RIGHT_DOOR), initialLeftSide, 'door #10 swing still refreshed');
+    assert.equal(useViewerStore.getState().drawing2DStatus, 'error', 'failed cut status must not be overwritten to ready');
+    assert.equal(useViewerStore.getState().drawing2DError, 'Cut failed', 'failed cut error message must be preserved');
+    assert.ok(
+      seenStatuses.every((s) => s.status === 'error' && s.error === 'Cut failed'),
+      'drawing2DStatus/drawing2DError must never momentarily flash to ready/null',
+    );
+    markActiveDrawingCanvasRendered(canvas, updated, true);
+    assert.equal(hasActiveDrawingCanvas(), false, 'failed cut must stay uncapturable after metadata refresh');
+
+    // Simulate an in-flight regeneration: status stays 'generating' and capture remains gated.
+    markActiveDrawingGenerationStarted();
+    useViewerStore.getState().setDrawing2DStatus('generating');
+    await act(async () => {
+      useViewerStore.getState().setAttribute('__legacy__', RIGHT_DOOR, 'OperationType', 'SINGLE_SWING_RIGHT');
+    });
+    await settle();
+    assert.equal(useViewerStore.getState().drawing2DStatus, 'generating', 'pending cut status must stay generating');
+    assert.equal(isDrawingGenerationPending(), true, 'pending capture gate must stay active');
+  } finally {
+    markActiveDrawingGenerationSettled();
+    unregister();
   }
 });

@@ -1082,9 +1082,7 @@ export class MergedExporter {
       const kept = planInfrastructureUnify(model.dataStore, this.findInfrastructureEntities(model.dataStore), setup.firstModelInfraMap, setup.firstModelContext, setup.firstModelOffset, setup.assumeShared ? setup.primaryScale : this.resolveUnitScale(model), sharedRemap, skipEntityIds, offset);
       if (folded) setup.keptContexts.push(...kept.map(id => id + offset)); // its project folded above
 
-      // Unify spatial hierarchy: match Site, Building, Storey to first model.
-      // Under normalize, this model's raw elevations are in its own unit, so the
-      // elevation match is done in the primary unit (rawElevation * lengthFactor).
+      // Unify spatial hierarchy (Site, Building, Storey); under normalize, elevations scale into the primary unit.
       this.unifySpatialEntities(model.dataStore, setup.spatialLookup, setup.firstModelOffset, lengthFactor, sharedRemap, skipEntityIds, setup);
     }
 
@@ -1106,6 +1104,7 @@ export class MergedExporter {
         if (isContentComparable(prior, origin)) verifiedTypes.add(id);
       }
       for (const id of withheldTypeSets(completeIndex, origin.bytes, skipEntityIds, localGuids, visibility, verifiedTypes)) skipEntityIds.add(id); // sets only a content-verified unified type named (#12648)
+      if (compatible) guidToFinalId.noteUnifiedContainerDiffs(localGuids, completeIndex, sharedRemap, origin, model.id, visibility?.included); // #12661
     }
 
     // Last: an application a GUID or infrastructure rule already withheld is not written, so it is no first occurrence.

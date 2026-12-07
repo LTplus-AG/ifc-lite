@@ -11,7 +11,7 @@
  * or `merged-context` into the eager startup bundle.
  */
 
-import type { IfcSourceBytes } from '@ifc-lite/parser';
+import { normalizeIfcTypeName, type IfcSourceBytes } from '@ifc-lite/parser';
 import { stepContentKey } from './merged-content-key.js';
 import { keptApartWarnings } from './merged-duplicate-sets.js';
 import { unitScalesEqual } from './merged-context.js';
@@ -74,8 +74,8 @@ export function isContentComparable(earlier: RecordOrigin, later: ModelOrigin): 
   return earlier.origin.schema === later.schema && unitScalesEqual(earlier.origin.scale, later.scale);
 }
 
-export function unifiesByContent(typeUpper: string, earlier: RecordOrigin, later: RecordOrigin): boolean {
-  if (isSharedContainerType(typeUpper)) return true;
+/** Whether two records share schema & unit and have equal own content keys (references as positions only). */
+export function contentMatches(earlier: RecordOrigin, later: RecordOrigin): boolean {
   if (!isContentComparable(earlier, later.origin)) return true;
   // Both keys are kept: a self-merge, or N models repeating one record, reads the earlier once, and a
   // later record compared with several copies (`matchCopy`) is read once too. `null` means the compound
@@ -83,6 +83,10 @@ export function unifiesByContent(typeUpper: string, earlier: RecordOrigin, later
   const earlierKey = earlier.key !== undefined ? earlier.key : (earlier.key = contentKeyOf(earlier));
   const laterKey = later.key !== undefined ? later.key : (later.key = contentKeyOf(later));
   return earlierKey !== null && laterKey !== null && earlierKey === laterKey;
+}
+
+export function unifiesByContent(typeUpper: string, earlier: RecordOrigin, later: RecordOrigin): boolean {
+  return isSharedContainerType(typeUpper) || contentMatches(earlier, later);
 }
 
 /**
@@ -104,6 +108,9 @@ export function matchCopy<R extends RecordOrigin>(copies: Iterable<R>, typeUpper
   return apart ? 'apart' : undefined;
 }
 
+/** How many entries each container-diff warning names. */
+const NAMED_GUIDS = 3;
+
 /** What an emitted GlobalId resolves to: the record that wrote it, its unit scale, and whether a later repeat may unify onto it. */
 export interface GuidRecord extends GuidShapeSource, RecordOrigin {
   finalId: number;
@@ -124,6 +131,8 @@ export class MergedGuids extends Map<string, GuidRecord> {
   /** Final id → repeated GlobalId for each kept-apart copy; single source of truth for warnings and releaseOmitted. */
   private readonly keptApartById = new Map<number, string>();
   private readonly copies = new Map<string, Array<{ finalId: number; minted: string }>>();
+  private containerDiffsCount = 0;
+  private readonly containerDiffs = new Set<string>();
 
   /** A record repeating `guid` was kept apart by content and re-stamped as `minted`, written as `finalId`. */
   noteKeptApart(guid: string, minted: string, finalId: number): void {
@@ -140,6 +149,26 @@ export class MergedGuids extends Map<string, GuidRecord> {
       const kept = list.filter(entry => !omitted.has(entry.finalId));
       if (kept.length === 0) this.copies.delete(guid);
       else if (kept.length !== list.length) this.copies.set(guid, kept);
+    }
+  }
+
+  /** Record each included shared container that unified onto an earlier model's record carrying its GlobalId with differing own attributes (#12661). */
+  noteUnifiedContainerDiffs(
+    localGuids: ReadonlyMap<number, string>,
+    completeIndex: { get(localId: number): RecordSpan | undefined },
+    sharedRemap: ReadonlyMap<number, number>,
+    origin: ModelOrigin,
+    modelId: string,
+    included?: ReadonlySet<number> | null,
+  ): void {
+    for (const [id, guid] of localGuids) {
+      if (included && !included.has(id)) continue;
+      const prior = this.get(guid);
+      if (prior === undefined || sharedRemap.get(id) !== prior.finalId) continue;
+      const type = (completeIndex.get(id)?.type ?? '').toUpperCase();
+      if (!isSharedContainerType(type) || contentMatches(prior, recordOrigin(origin, id))) continue;
+      this.containerDiffsCount++;
+      this.containerDiffs.add(`${normalizeIfcTypeName(type)} ${guid} from model ${modelId}`);
     }
   }
 
@@ -170,7 +199,16 @@ export class MergedGuids extends Map<string, GuidRecord> {
     modelOffsets: ReadonlyMap<string, number>,
     untyped: readonly (readonly [number, number, number])[],
   ): string[] {
-    if (this.keptApartById.size === 0) return [];
-    return keptApartWarnings(lines, this.keptApartById, untyped, modelOffsets, readLeadingGuid);
+    const out: string[] = [];
+    if (this.keptApartById.size > 0) {
+      out.push(...keptApartWarnings(lines, this.keptApartById, untyped, modelOffsets, readLeadingGuid));
+    }
+    if (this.containerDiffsCount > 0) {
+      const named = [...this.containerDiffs].sort().slice(0, NAMED_GUIDS).join('; ');
+      out.push(
+        `${this.containerDiffsCount} spatial container(s) unified by GlobalId with differing attributes; the earlier model's attributes were kept (#12661): ${named}`,
+      );
+    }
+    return out;
   }
 }

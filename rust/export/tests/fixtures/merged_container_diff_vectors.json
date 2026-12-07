@@ -1,0 +1,235 @@
+{
+  "about": "Shared TS/Rust parity vectors for #12661: spatial containers that unify by GlobalId with differing own attributes stay unified and emit an identical merge warning.",
+  "cases": [
+    {
+      "name": "storey elevation differs with same GlobalId and same Name",
+      "models": [
+        {
+          "id": "a",
+          "lines": [
+            "#1=IFCPROJECT('pa00000000000000000000',$,'P',$,$,$,$,$,#3);",
+            "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+            "#3=IFCUNITASSIGNMENT((#2));",
+            "#4=IFCBUILDINGSTOREY('storey0000000000000000',$,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+            "#5=IFCRELAGGREGATES('raa0000000000000000000',$,$,$,#1,(#4));",
+            "#6=IFCWALL('wall000000000000000000',$,'Wall',$,$,$,$,'W-1',.STANDARD.);",
+            "#7=IFCRELCONTAINEDINSPATIALSTRUCTURE('rca0000000000000000000',$,$,$,(#6),#4);"
+          ]
+        },
+        {
+          "id": "b",
+          "lines": [
+            "#1=IFCPROJECT('pb00000000000000000000',$,'P',$,$,$,$,$,#3);",
+            "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+            "#3=IFCUNITASSIGNMENT((#2));",
+            "#4=IFCBUILDINGSTOREY('storey0000000000000000',$,'Level 1',$,$,$,$,$,.ELEMENT.,3.5);",
+            "#5=IFCRELAGGREGATES('rab0000000000000000000',$,$,$,#1,(#4));",
+            "#6=IFCWALL('wall000000000000000000',$,'Wall',$,$,$,$,'W-1',.STANDARD.);",
+            "#7=IFCRELCONTAINEDINSPATIALSTRUCTURE('rcb0000000000000000000',$,$,$,(#6),#4);"
+          ]
+        }
+      ],
+      "expectedCounts": { "IFCBUILDINGSTOREY": 1, "IFCWALL": 1 },
+      "expectedWarnings": [
+        "1 spatial container(s) unified by GlobalId with differing attributes; the earlier model's attributes were kept (#12661): IfcBuildingStorey storey0000000000000000 from model b"
+      ]
+    },
+    {
+      "name": "storey Name differs with same GlobalId and same Elevation",
+      "models": [
+        {
+          "id": "a",
+          "lines": [
+            "#1=IFCPROJECT('pa00000000000000000000',$,'P',$,$,$,$,$,#3);",
+            "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+            "#3=IFCUNITASSIGNMENT((#2));",
+            "#4=IFCBUILDINGSTOREY('storey0000000000000000',$,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+            "#5=IFCRELAGGREGATES('raa0000000000000000000',$,$,$,#1,(#4));"
+          ]
+        },
+        {
+          "id": "b",
+          "lines": [
+            "#1=IFCPROJECT('pb00000000000000000000',$,'P',$,$,$,$,$,#3);",
+            "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+            "#3=IFCUNITASSIGNMENT((#2));",
+            "#4=IFCBUILDINGSTOREY('storey0000000000000000',$,'L1 (structure)',$,$,$,$,$,.ELEMENT.,0.);",
+            "#5=IFCRELAGGREGATES('rab0000000000000000000',$,$,$,#1,(#4));"
+          ]
+        }
+      ],
+      "expectedCounts": { "IFCBUILDINGSTOREY": 1 },
+      "expectedWarnings": [
+        "1 spatial container(s) unified by GlobalId with differing attributes; the earlier model's attributes were kept (#12661): IfcBuildingStorey storey0000000000000000 from model b"
+      ]
+    },
+    {
+      "name": "four container types differ with same GlobalIds: counts all four and names first three sorted",
+      "models": [
+        {
+          "id": "a",
+          "lines": [
+            "#1=IFCPROJECT('proj000000000000000000',$,'Proj A',$,$,$,$,$,#3);",
+            "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+            "#3=IFCUNITASSIGNMENT((#2));",
+            "#4=IFCSITE('site000000000000000000',$,'Site A',$,$,$,$,$,.ELEMENT.,(47,22,0),(8,32,0),400.,$,$);",
+            "#5=IFCBUILDING('bldg000000000000000000',$,'Bldg A',$,$,$,$,$,.ELEMENT.,0.,0.,$);",
+            "#6=IFCSPACE('spac000000000000000000',$,'Room 1',$,$,$,$,'Office A',.ELEMENT.,.INTERNAL.,$);",
+            "#7=IFCRELAGGREGATES('ra1a000000000000000000',$,$,$,#1,(#4));",
+            "#8=IFCRELAGGREGATES('ra2a000000000000000000',$,$,$,#4,(#5));",
+            "#9=IFCRELAGGREGATES('ra3a000000000000000000',$,$,$,#5,(#6));"
+          ]
+        },
+        {
+          "id": "b",
+          "lines": [
+            "#1=IFCPROJECT('proj000000000000000000',$,'Proj B',$,$,$,$,$,#3);",
+            "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+            "#3=IFCUNITASSIGNMENT((#2));",
+            "#4=IFCSITE('site000000000000000000',$,'Site B',$,$,$,$,$,.ELEMENT.,(47,22,0),(8,32,0),405.,$,$);",
+            "#5=IFCBUILDING('bldg000000000000000000',$,'Bldg B',$,$,$,$,$,.ELEMENT.,1.5,0.,$);",
+            "#6=IFCSPACE('spac000000000000000000',$,'Room 1',$,$,$,$,'Office B',.ELEMENT.,.INTERNAL.,$);",
+            "#7=IFCRELAGGREGATES('ra1b000000000000000000',$,$,$,#1,(#4));",
+            "#8=IFCRELAGGREGATES('ra2b000000000000000000',$,$,$,#4,(#5));",
+            "#9=IFCRELAGGREGATES('ra3b000000000000000000',$,$,$,#5,(#6));"
+          ]
+        }
+      ],
+      "expectedCounts": { "IFCPROJECT": 1, "IFCSITE": 1, "IFCBUILDING": 1, "IFCSPACE": 1 },
+      "expectedWarnings": [
+        "4 spatial container(s) unified by GlobalId with differing attributes; the earlier model's attributes were kept (#12661): IfcBuilding bldg000000000000000000 from model b; IfcProject proj000000000000000000 from model b; IfcSite site000000000000000000 from model b"
+      ]
+    },
+    {
+      "name": "identical own attributes with different local reference ids emit no warning",
+      "models": [
+        {
+          "id": "a",
+          "lines": [
+            "#1=IFCPROJECT('proj000000000000000000',$,'P',$,$,$,$,$,#3);",
+            "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+            "#3=IFCUNITASSIGNMENT((#2));",
+            "#10=IFCLOCALPLACEMENT($,$);",
+            "#4=IFCSITE('site000000000000000000',$,'Site 1',$,$,#10,$,$,.ELEMENT.,$,$,400.,$,$);",
+            "#5=IFCBUILDINGSTOREY('storey0000000000000000',$,'Level 1',$,$,#10,$,$,.ELEMENT.,0.);",
+            "#6=IFCRELAGGREGATES('ra1a000000000000000000',$,$,$,#1,(#4));",
+            "#7=IFCRELAGGREGATES('ra2a000000000000000000',$,$,$,#4,(#5));"
+          ]
+        },
+        {
+          "id": "b",
+          "lines": [
+            "#1=IFCPROJECT('proj000000000000000000',$,'P',$,$,$,$,$,#3);",
+            "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+            "#3=IFCUNITASSIGNMENT((#2));",
+            "#99=IFCLOCALPLACEMENT($,$);",
+            "#4=IFCSITE('site000000000000000000',$,'Site 1',$,$,#99,$,$,.ELEMENT.,$,$,400.0,$,$);",
+            "#5=IFCBUILDINGSTOREY('storey0000000000000000',$,'Level 1',$,$,#99,$,$,.ELEMENT.,0.0);",
+            "#6=IFCRELAGGREGATES('ra1b000000000000000000',$,$,$,#1,(#4));",
+            "#7=IFCRELAGGREGATES('ra2b000000000000000000',$,$,$,#4,(#5));"
+          ]
+        }
+      ],
+      "expectedCounts": { "IFCPROJECT": 1, "IFCSITE": 1, "IFCBUILDINGSTOREY": 1 },
+      "expectedWarnings": []
+    },
+    {
+      "name": "different GlobalIds unified by project folding or single-instance strategy emit no #12661 warning",
+      "models": [
+        {
+          "id": "a",
+          "lines": [
+            "#1=IFCPROJECT('pa00000000000000000000',$,'Proj A',$,$,$,$,$,#3);",
+            "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+            "#3=IFCUNITASSIGNMENT((#2));",
+            "#4=IFCSITE('sitea00000000000000000',$,'Site A',$,$,$,$,$,.ELEMENT.,$,$,400.,$,$);",
+            "#5=IFCBUILDINGSTOREY('storeya000000000000000',$,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+            "#6=IFCRELAGGREGATES('ra1a000000000000000000',$,$,$,#1,(#4));",
+            "#7=IFCRELAGGREGATES('ra2a000000000000000000',$,$,$,#4,(#5));"
+          ]
+        },
+        {
+          "id": "b",
+          "lines": [
+            "#1=IFCPROJECT('pb00000000000000000000',$,'Proj B',$,$,$,$,$,#3);",
+            "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+            "#3=IFCUNITASSIGNMENT((#2));",
+            "#4=IFCSITE('siteb00000000000000000',$,'Site B',$,$,$,$,$,.ELEMENT.,$,$,410.,$,$);",
+            "#5=IFCBUILDINGSTOREY('storeyb000000000000000',$,'Level 1',$,$,$,$,$,.ELEMENT.,0.2);",
+            "#6=IFCRELAGGREGATES('ra1b000000000000000000',$,$,$,#1,(#4));",
+            "#7=IFCRELAGGREGATES('ra2b000000000000000000',$,$,$,#4,(#5));"
+          ]
+        }
+      ],
+      "expectedCounts": { "IFCPROJECT": 1, "IFCSITE": 1, "IFCBUILDINGSTOREY": 1 },
+      "expectedWarnings": []
+    },
+    {
+      "name": "three models where B and C both differ from A report both models",
+      "models": [
+        {
+          "id": "a",
+          "lines": [
+            "#1=IFCPROJECT('pa00000000000000000000',$,'P',$,$,$,$,$,#3);",
+            "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+            "#3=IFCUNITASSIGNMENT((#2));",
+            "#4=IFCBUILDINGSTOREY('storey0000000000000000',$,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+            "#5=IFCRELAGGREGATES('raa0000000000000000000',$,$,$,#1,(#4));"
+          ]
+        },
+        {
+          "id": "b",
+          "lines": [
+            "#1=IFCPROJECT('pb00000000000000000000',$,'P',$,$,$,$,$,#3);",
+            "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+            "#3=IFCUNITASSIGNMENT((#2));",
+            "#4=IFCBUILDINGSTOREY('storey0000000000000000',$,'Level 1',$,$,$,$,$,.ELEMENT.,3.5);",
+            "#5=IFCRELAGGREGATES('rab0000000000000000000',$,$,$,#1,(#4));"
+          ]
+        },
+        {
+          "id": "c",
+          "lines": [
+            "#1=IFCPROJECT('pc00000000000000000000',$,'P',$,$,$,$,$,#3);",
+            "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+            "#3=IFCUNITASSIGNMENT((#2));",
+            "#4=IFCBUILDINGSTOREY('storey0000000000000000',$,'Level 1',$,$,$,$,$,.ELEMENT.,4.0);",
+            "#5=IFCRELAGGREGATES('rac0000000000000000000',$,$,$,#1,(#4));"
+          ]
+        }
+      ],
+      "expectedCounts": { "IFCBUILDINGSTOREY": 1 },
+      "expectedWarnings": [
+        "2 spatial container(s) unified by GlobalId with differing attributes; the earlier model's attributes were kept (#12661): IfcBuildingStorey storey0000000000000000 from model b; IfcBuildingStorey storey0000000000000000 from model c"
+      ]
+    },
+    {
+      "name": "cross-unit container unification emits no #12661 warning (deferred to #12720)",
+      "unitReconciliation": "assume-shared",
+      "models": [
+        {
+          "id": "a",
+          "lines": [
+            "#1=IFCPROJECT('pa00000000000000000000',$,'P',$,$,$,$,$,#3);",
+            "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+            "#3=IFCUNITASSIGNMENT((#2));",
+            "#4=IFCBUILDINGSTOREY('storey0000000000000000',$,'Level 1',$,$,$,$,$,.ELEMENT.,3.0);",
+            "#5=IFCRELAGGREGATES('raa0000000000000000000',$,$,$,#1,(#4));"
+          ]
+        },
+        {
+          "id": "b",
+          "lines": [
+            "#1=IFCPROJECT('pb00000000000000000000',$,'P',$,$,$,$,$,#3);",
+            "#2=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+            "#3=IFCUNITASSIGNMENT((#2));",
+            "#4=IFCBUILDINGSTOREY('storey0000000000000000',$,'Level 1',$,$,$,$,$,.ELEMENT.,3000.);",
+            "#5=IFCRELAGGREGATES('rab0000000000000000000',$,$,$,#1,(#4));"
+          ]
+        }
+      ],
+      "expectedCounts": { "IFCBUILDINGSTOREY": 1 },
+      "expectedWarnings": []
+    }
+  ]
+}

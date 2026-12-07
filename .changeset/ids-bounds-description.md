@@ -2,7 +2,7 @@
 "@ifc-lite/ids": patch
 ---
 
-IDS: the words for a bounds restriction now name every facet it checks (#ISSUE). Which values pass or fail does not change.
+IDS: the words for a bounds restriction now name every facet it checks (#13031). Which values pass or fail does not change.
 
 What changes:
 

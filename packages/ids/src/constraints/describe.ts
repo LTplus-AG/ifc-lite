@@ -106,7 +106,7 @@ function getBoundsMismatchReason(
   }
 
   // `matchBounds` reads the length facets first and rejects on them before
-  // any bound, so a text that breaks one is named by its length (#ISSUE).
+  // any bound, so a text that breaks one is named by its length (#13031).
   const lengthReason = getLengthMismatchReason(constraint, actualValue);
   if (lengthReason !== undefined) return lengthReason;
 
@@ -123,7 +123,7 @@ function getBoundsMismatchReason(
   const violations: string[] = [];
 
   // The same comparisons as `matchBounds`, which applies no tolerance: a
-  // value it rejects by less than 1e-6 used to get an empty reason (#ISSUE).
+  // value it rejects by less than 1e-6 used to get an empty reason (#13031).
   if (constraint.minInclusive !== undefined && num < constraint.minInclusive) {
     violations.push(`must be >= ${constraint.minInclusive}`);
   }
@@ -336,7 +336,7 @@ function formatBounds(constraint: IDSBoundsConstraint): string {
   const maxExclusive = t?.maxExclusive ?? constraint.maxExclusive;
 
   // Every facet is enforced, so every facet is named: a min and max pair
-  // used to return here and drop the rest (#ISSUE).
+  // used to return here and drop the rest (#13031).
   if (minInclusive !== undefined && maxInclusive !== undefined) {
     parts.push(`between ${minInclusive} and ${maxInclusive}`);
   } else if (minInclusive !== undefined) {

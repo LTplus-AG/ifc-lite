@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * #ISSUE: the words for a bounds restriction said less than the check
+ * #13031: the words for a bounds restriction said less than the check
  * enforces. The expected value had no words for xs:length, xs:minLength and
  * xs:maxLength ("any value") and dropped every facet after a min and max
  * pair; the mismatch reason called a too long text "not a valid number" and
@@ -65,7 +65,7 @@ const ROWS: Array<[string, string]> = [
 
 const IDS = `<?xml version="1.0" encoding="UTF-8"?>
 <ids xmlns="http://standards.buildingsmart.org/IDS" xmlns:xs="http://www.w3.org/2001/XMLSchema">
-  <info><title>#ISSUE</title></info>
+  <info><title>#13031</title></info>
   <specifications>${ROWS.map(([name, requirement]) => `
     <specification name="${name}" ifcVersion="IFC4">
       <applicability minOccurs="0" maxOccurs="unbounded"><entity><name>${sv('IFCWALL')}</name></entity></applicability>
@@ -90,7 +90,7 @@ function byRow(report: IDSValidationReport, field: 'expectedValue' | 'failureRea
   }));
 }
 
-describe('a bounds restriction is described by every facet it checks (#ISSUE)', () => {
+describe('a bounds restriction is described by every facet it checks (#13031)', () => {
   it('expectedValue names the lengths and keeps every facet after a min and max pair', async () => {
     const shown = byRow(await run(), 'expectedValue');
     // Its exact text predates this change; it must still name the facet.

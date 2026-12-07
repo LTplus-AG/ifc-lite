@@ -40,12 +40,6 @@ export function generateCompactIfcTypeImpl(
     offsets.push(upperBlob.length);
     const id = crc32(entity.name);
     knownIds.push(id);
-    if (!seenIds.has(id)) {
-      // Keep KNOWN_ID_KEYS strictly unique and preserve the first declaration's
-      // reverse ID mapping (matching the prior `match id` arm order).
-      seenIds.add(id);
-      idPairs.push({ id, tag });
-    }
     let parentTag = 0xffff;
     if (entity.supertype !== undefined) {
       const resolved = tagByName.get(entity.supertype);
@@ -55,6 +49,19 @@ export function generateCompactIfcTypeImpl(
       parentTag = resolved;
     }
     knownParents.push(parentTag);
+  }
+  for (const entity of typeUniverse.entities) {
+    const tag = tagByName.get(entity.name);
+    if (tag === undefined) {
+      throw new Error(`missing enum tag for ${entity.name}`);
+    }
+    const id = knownIds[tag];
+    if (!seenIds.has(id)) {
+      // Keep KNOWN_ID_KEYS strictly unique and preserve the first declaration's
+      // reverse ID mapping (matching the prior `match id` arm order).
+      seenIds.add(id);
+      idPairs.push({ id, tag });
+    }
   }
   const offsetType = upperBlob.length <= 0xffff ? 'u16' : 'u32';
   idPairs.sort((a, b) => a.id - b.id);

@@ -177,12 +177,14 @@ function renderSheet(
 // Standard Helvetica/Arial AFM glyph advances (in em units, independent of production's glyph-width heuristic).
 const ARIAL_ADVANCE_EM: Record<string, number> = {
   L: 0.556,
+  W: 0.944,
   e: 0.556,
   v: 0.5,
   l: 0.222,
   ' ': 0.278,
   '1': 0.556,
   '+': 0.584,
+  '±': 0.549,
   '3': 0.556,
   '.': 0.278,
   '0': 0.556,
@@ -318,5 +320,66 @@ describe('Drawing2DCanvas level markers (#12707)', () => {
         assert.ok(label.y + 1.25 * zoom <= vpBottomPx + 1e-3, `${axis}: label clipped on bottom`);
       } finally { stub.restore(); }
     }
+  });
+
+  it('keeps a wide all-W label inside the sheet viewport and fits geometry without generation-scale marker bounds', () => {
+    const zoom = 4;
+    const sheet100 = sheetAt(100);
+    const vp = sheet100.viewportBounds;
+    const wideLabel = `${'W'.repeat(40)} ±0.00`;
+    const wideLabelMarker: LevelMarker = {
+      ...PAPER_MARKER,
+      name: 'W'.repeat(40),
+      label: wideLabel,
+      line: { start: { x: -0.45, y: 8 }, end: { x: 35, y: 8 } },
+      text: { at: { x: -0.6, y: 8 }, heightM: 0.25, value: wideLabel },
+    };
+    const wideLabelDrawing: Drawing2D = {
+      ...drawing([wideLabelMarker]),
+      bounds: { min: { x: -11, y: 0 }, max: { x: 35, y: 10 } },
+      geometryBounds: { min: { x: 0, y: 0 }, max: { x: 35, y: 10 } },
+    };
+    for (const axis of ['front', 'side'] as const) {
+      const stub = renderSheet(wideLabelDrawing, sheet100, axis, zoom);
+      try {
+        const label = stub.texts.find((t) => t.value === wideLabel);
+        assert.ok(label, `${axis}: expected all-W label`);
+        const widthPx = measureArialWidthPx(label.value, 10);
+        const minX = label.align === 'right' ? label.x - widthPx : label.x;
+        const maxX = label.align === 'right' ? label.x : label.x + widthPx;
+        assert.ok(minX >= vp.x * zoom - 1e-3, `${axis}: all-W label clipped on left (${minX} < ${vp.x * zoom})`);
+        assert.ok(maxX <= (vp.x + vp.width) * zoom + 1e-3, `${axis}: all-W label clipped on right (${maxX} > ${(vp.x + vp.width) * zoom})`);
+      } finally { stub.restore(); }
+    }
+
+    // 12 m wide x 6 m tall section built at 1:1000 (widened bounds min.x = -26 m) previewed on a 1:50 A3 sheet:
+    // geometry (240 x 120 mm) + marker (~26 mm) fits in the padded viewport at exact 1:50 (20 mm/m -> 978 px datum).
+    const sheet50 = sheetAt(50);
+    const scale1000Marker: LevelMarker = {
+      ...PAPER_MARKER,
+      y: 3,
+      line: { start: { x: -0.45, y: 3 }, end: { x: 12, y: 3 } },
+      symbol: [
+        { start: { x: -0.45, y: 3 + 0.3 * 0.866 }, end: { x: -0.15, y: 3 + 0.3 * 0.866 } },
+        { start: { x: -0.15, y: 3 + 0.3 * 0.866 }, end: { x: -0.3, y: 3 } },
+        { start: { x: -0.3, y: 3 }, end: { x: -0.45, y: 3 + 0.3 * 0.866 } },
+      ],
+      text: { at: { x: -0.6, y: 3 }, heightM: 0.25, value: 'Level 1 +3.00' },
+    };
+    const scale1000Drawing: Drawing2D = {
+      ...drawing([scale1000Marker]),
+      bounds: { min: { x: -26, y: 0 }, max: { x: 12, y: 6 } },
+      geometryBounds: { min: { x: 0, y: 0 }, max: { x: 12, y: 6 } },
+    };
+    const stub50 = renderSheet(scale1000Drawing, sheet50, 'front', zoom);
+    try {
+      const label = stub50.texts.find((t) => t.value === 'Level 1 +3.00')!;
+      const datum = stub50.segs.find(
+        (s) => Math.abs(s.y1 - label.y) < 1e-3 && Math.abs(s.y2 - label.y) < 1e-3 && Math.abs(s.x2 - s.x1) > 400,
+      );
+      assert.ok(datum, 'expected un-clamped 1:50 datum line');
+      // Datum spans 4.5 mm + 12 m * 20 mm/m = 244.5 mm * 4 px/mm = 978 px at exact 1:50.
+      assert.ok(Math.abs(Math.abs(datum.x2 - datum.x1) - 978) < 1, `expected ~978 px datum at 1:50, got ${Math.abs(datum.x2 - datum.x1)}`);
+    } finally { stub50.restore(); }
   });
 });

@@ -29,7 +29,7 @@ import {
   type TitleBlockExtras,
 } from '@ifc-lite/drawing-2d';
 import { computePdfSectionLayout, makeSectionMapPoint } from '@/hooks/pdfSectionLayout';
-import { resolveSheetTransform } from '@/lib/drawing/sheet-transform';
+import { resolveSheetTransform, sheetBoundsForDrawing } from '@/lib/drawing/sheet-transform';
 import type { CachedSheetTransform } from '@/lib/drawing/sheet-geometry-key';
 import { formatDistance } from '@/components/viewer/tools/formatDistance';
 import { formatArea, computePolygonCentroid } from '@/components/viewer/tools/computePolygonArea';
@@ -52,7 +52,7 @@ import { drawCutPolygonsPdf, isPagePoint, prepareCutPolygonsPdf, type PdfCutPoly
 import { titleBlockWithEffectiveScale } from '@/hooks/titleBlockScaleField';
 import { scanOutlineDxfLayers, type ScanOutlineLayer } from '@/lib/scan-outline/scan-outline';
 import { boundsWithDimensions, dimensionsToSvg, drawDimensionsPdf } from '@/lib/export/dimension-export';
-import { boundsWithLevelMarkers, drawLevelMarkersPdf, levelMarkersToSvg } from '@/lib/export/level-marker-export';
+import { boundsWithLevelMarkers, drawLevelMarkersPdf, levelMarkersToSvg, preparePdfLevelMarkers } from '@/lib/export/level-marker-export';
 import { noticeOtherCutDimensionsLeftOut, useExportDimensionGraphics, type ExportDimensionGraphics } from '@/hooks/useExportDimensions';
 
 type DrawingSvg = { svg: string; warnings: string[] };
@@ -215,7 +215,7 @@ export function createDrawingExport({
     // Same scale as the viewport below, so a negative or NaN scale cannot size the dimensions differently.
     const exportScale = svgExportScale(displayOptions.scale);
     const dims = dimensionGraphicsAt(exportScale, sectionPlane.axis); // the viewBox must hold them too
-    const viewportBounds = boundsWithLevelMarkers(boundsWithDimensions(bounds, dims), drawing.levelMarkers, exportScale);
+    const viewportBounds = boundsWithLevelMarkers(boundsWithDimensions(drawing.geometryBounds ?? bounds, dims), drawing.levelMarkers, exportScale);
     const viewport = computeSvgExportViewport(viewportBounds, displayOptions.scale, sectionPlane.axis);
     const { widthMm: svgWidthMm, heightMm: svgHeightMm, viewBoxMinX, viewBoxMinY, viewBoxWidth: viewWidth, viewBoxHeight: viewHeight, flipX, flipY, effectiveScale } = viewport;
 
@@ -444,7 +444,6 @@ export function createDrawingExport({
   const generateSheetSVG = (): DrawingSvg | null => {
     if (!drawing || !activeSheet) return null;
 
-    const { bounds } = drawing;
     const styleContext = cutPolygonStyleContext();
 
     // Sheet dimensions in mm
@@ -465,7 +464,7 @@ export function createDrawingExport({
     // what is on screen.
     const resolved = resolveSheetTransform({
       sheet: activeSheet,
-      drawingBounds: { minX: bounds.min.x, minY: bounds.min.y, maxX: bounds.max.x, maxY: bounds.max.y },
+      drawingBounds: sheetBoundsForDrawing(drawing),
       axis: sectionPlane.axis,
       isPinned,
       cached: cachedSheetTransformRef?.current,
@@ -852,8 +851,10 @@ export function createDrawingExport({
     // coordinates (showstopper found on PR #2119).
     const currentAxis = sectionPlane.axis;
     const dimensionSnapshot = dimensionGraphicsAt(effectiveScale, currentAxis);
+    const pdfLevelMarkers = preparePdfLevelMarkers(drawing.levelMarkers);
+    for (const message of pdfLevelMarkers.warnings) warn(message);
     let layout: PdfScaleLayout;
-    const pdfBounds = boundsWithLevelMarkers(boundsWithDimensions(drawing.bounds, dimensionSnapshot), drawing.levelMarkers, effectiveScale);
+    const pdfBounds = boundsWithLevelMarkers(boundsWithDimensions(drawing.geometryBounds ?? drawing.bounds, dimensionSnapshot), pdfLevelMarkers.markers, effectiveScale);
     try { layout = computePdfSectionLayout(pdfBounds, currentAxis, effectiveScale, 10); }
     catch (err) { throw new InvalidPdfScaleError(err instanceof Error ? err.message : String(err)); }
     const mapPoint = makeSectionMapPoint(currentAxis, layout);
@@ -925,7 +926,7 @@ export function createDrawingExport({
           doc.line(p0.x, p0.y, p1.x, p1.y);
         }
         doc.setLineDashPattern([], 0);
-        drawLevelMarkersPdf(doc, drawing.levelMarkers, mapPoint);
+        drawLevelMarkersPdf(doc, pdfLevelMarkers.markers, mapPoint);
         drawElementTagsPdf(doc, tagSnapshot, mapPoint);
         drawDimensionsPdf(doc, dimensionSnapshot, mapPoint);
         // v1 has no title block, so this filename is the SOLE record of the

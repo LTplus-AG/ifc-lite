@@ -25,8 +25,10 @@ export function drawingWithLevelMarkers(
   state: ViewerState = useViewerStore.getState(),
 ): Drawing2D {
   if (!store || drawing.config.plane.axis === 'y') return drawing;
+  const ownerEntry = [...state.models].find(([, model]) => model.ifcDataStore === store);
+  if (ownerEntry && ownerEntry[1].visible === false) return drawing;
+  const owner = ownerEntry?.[0];
   const shiftY = drawingRenderShift(geometryResult.coordinateInfo).y;
-  const owner = [...state.models].find(([, model]) => model.ifcDataStore === store)?.[0];
   const displacementY = owner ? toRenderTranslation(displayedTranslation(state.modelPlacement, owner))[1] : 0;
   const mutationView = (owner ? state.mutationViews?.get(owner) : state.mutationViews?.get('legacy')) ?? null;
   // Labels print in the project's length unit (metres per unit, `1` when undeclared).

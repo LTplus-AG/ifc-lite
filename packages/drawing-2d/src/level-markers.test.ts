@@ -215,13 +215,14 @@ describe('level markers', () => {
     }
   });
 
+  const makeBox = (x1: number, y1: number, axis: 'z' | 'x' = 'z'): MeshData => {
+    const [x0, bx1, y0, z0, z1] = axis === 'z' ? [0, x1, 0, -1, 1] : [-1, 1, 0, 0, x1];
+    const positions = new Float32Array([x0, y0, z0, bx1, y0, z0, bx1, y1, z0, x0, y1, z0, x0, y0, z1, bx1, y0, z1, bx1, y1, z1, x0, y1, z1]);
+    const indices = new Uint32Array([0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 3, 7, 6, 3, 6, 2, 0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5]);
+    return { expressId: 1, ifcType: 'IfcWall', modelIndex: 0, positions, normals: new Float32Array(positions.length), indices, color: [1, 1, 1, 1] };
+  };
+
   it('fits paper-space level markers inside the sheet and requested padding on tall and wide sections', async () => {
-    const makeBox = (x1: number, y1: number): MeshData => {
-      const [x0, y0, z0, z1] = [0, 0, -1, 1];
-      const positions = new Float32Array([x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1]);
-      const indices = new Uint32Array([0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 3, 7, 6, 3, 6, 2, 0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5]);
-      return { expressId: 1, ifcType: 'IfcWall', modelIndex: 0, positions, normals: new Float32Array(positions.length), indices, color: [1, 1, 1, 1] };
-    };
     const scale100 = COMMON_SCALES.find((s) => s.factor === 100)!;
     const paper = PAPER_SIZES.A3_LANDSCAPE;
 
@@ -304,5 +305,99 @@ describe('level markers', () => {
     } finally {
       console.warn = origWarn;
     }
+  });
+
+  it('keeps wide all-W level labels inside the paper bounds on both front and side axes', async () => {
+    const paper = PAPER_SIZES.A3_LANDSCAPE;
+    const scale100 = COMMON_SCALES.find((s) => s.factor === 100)!;
+    const padding = 20;
+    const cases = [
+      // Actual Arial/Helvetica AFM advances: 'W' = 0.944 em, '©' = 0.737 em, '¼' = 0.834 em.
+      { name: 'W'.repeat(40), charEm: 0.944 },
+      { name: '©'.repeat(40), charEm: 0.737 },
+      { name: '¼'.repeat(40), charEm: 0.834 },
+    ];
+    for (const { name, charEm } of cases) {
+      const actualWidthMm = (40 * charEm + 3.08) * 2.5;
+      for (const axis of ['z', 'x'] as const) {
+        const drawing = await generateSection([makeBox(35, 10, axis)], axis, 0, {
+          useGPU: false,
+          mergeLines: false,
+          levelStoreys: [{ name, elevation: 0, y: 0 }],
+        });
+        const svg = exportToSVG(drawing, { paperSize: paper, scale: scale100, padding });
+        const layer = /<g id="level-markers"[^>]*>([\s\S]*?)<\/g>\s*<\/svg>/.exec(svg)![1];
+        const text = /<text x="([-\d.]+)" y="([-\d.]+)"[^>]*font-size="([\d.]+)"[^>]*text-anchor="(start|end)"[^>]*>([^<]+)<\/text>/.exec(layer)!;
+        const x = Number(text[1]);
+        const anchor = text[4];
+        const minX = anchor === 'end' ? x - actualWidthMm : x;
+        const maxX = anchor === 'end' ? x : x + actualWidthMm;
+        expect(minX, `${axis} ${name[0]} label left`).toBeGreaterThanOrEqual(padding - 1e-3);
+        expect(maxX, `${axis} ${name[0]} label right`).toBeLessThanOrEqual(paper.width - padding + 1e-3);
+      }
+    }
+  });
+
+  it('keeps level markers clear of the title block when showTitleBlock is enabled', async () => {
+    const paper = PAPER_SIZES.A3_LANDSCAPE;
+    const scale100 = COMMON_SCALES.find((s) => s.factor === 100)!;
+    // Mirrored ('x' axis) 30 x 24 m section at 1:100 on A3: without excluding the title block,
+    // the y=0 label lands inside the title block rectangle (x=230..410, y=237..287).
+    const drawing = await generateSection([makeBox(30, 24, 'x')], 'x', 0, {
+      useGPU: false,
+      mergeLines: false,
+      levelStoreys: [
+        { name: 'Ground', elevation: 0, y: 0 },
+        { name: 'Roof', elevation: 24, y: 24 },
+      ],
+    });
+    const svgWithTitle = exportToSVG(drawing, { paperSize: paper, scale: scale100, padding: 20, showTitleBlock: true });
+    const titleBlockTop = paper.height - 60;
+    const layer = /<g id="level-markers"[^>]*>([\s\S]*?)<\/g>\s*<g id="title-block"/.exec(svgWithTitle)?.[1];
+    expect(layer, 'expected level-markers layer before title-block').toBeDefined();
+    const lines = [...layer!.matchAll(/<line[^>]*y1="([-\d.]+)"[^>]*y2="([-\d.]+)"/g)];
+    const texts = [...layer!.matchAll(/<text[^>]*y="([-\d.]+)"[^>]*font-size="([\d.]+)"[^>]*>([^<]+)<\/text>/g)];
+    expect(lines.length).toBeGreaterThanOrEqual(8);
+    expect(texts.map((m) => m[3])).toEqual(['Ground ±0.00', 'Roof +24.00']);
+    for (const [, y1s, y2s] of lines) {
+      expect(Number(y1s)).toBeLessThan(titleBlockTop);
+      expect(Number(y2s)).toBeLessThan(titleBlockTop);
+    }
+    for (const [, ys, fs] of texts) {
+      expect(Number(ys) + Number(fs) / 2).toBeLessThan(titleBlockTop);
+    }
+
+    // With showTitleBlock disabled, the existing full-height fit is preserved (bottom marker sits below titleBlockTop).
+    const svgPlain = exportToSVG(drawing, { paperSize: paper, scale: scale100, padding: 20, showTitleBlock: false });
+    const plainLayer = /<g id="level-markers"[^>]*>([\s\S]*?)<\/g>\s*<\/svg>/.exec(svgPlain)![1];
+    const groundTextY = Number(/<text[^>]*y="([-\d.]+)"[^>]*>Ground ±0\.00<\/text>/.exec(plainLayer)![1]);
+    expect(groundTextY).toBeGreaterThan(titleBlockTop);
+  });
+
+  it('fits paper exports using geometry-only bounds rather than generation-scale marker padding', async () => {
+    const paper = PAPER_SIZES.A3_LANDSCAPE;
+    const scale50 = COMMON_SCALES.find((s) => s.factor === 50)!;
+    // 12 m wide section generated at 1:1000: widened drawing.bounds extends ~26 m left of model,
+    // but at 1:50 on A3 (380 mm printable width) geometry (240 mm) + paper marker (~26 mm) fits un-clamped!
+    const drawing = await new Drawing2DGenerator().generate(
+      [makeBox(12, 6)],
+      createSectionConfig('z', 0, { scale: 1000 }),
+      {
+        useGPU: false,
+        mergeLines: false,
+        levelStoreys: [{ name: 'Level 1', elevation: 0, y: 0 }],
+      },
+    );
+    // Metre-based drawing.bounds stays widened for direct/DXF consumers.
+    expect(drawing.bounds.min.x).toBeLessThan(-20);
+    expect(drawing.geometryBounds?.min.x).toBeCloseTo(0, 6);
+    expect(drawing.geometryBounds?.max.x).toBeCloseTo(12, 6);
+
+    const svg = exportToSVG(drawing, { paperSize: paper, scale: scale50, padding: 20 });
+    const layer = /<g id="level-markers"[^>]*>([\s\S]*?)<\/g>\s*<\/svg>/.exec(svg)![1];
+    const datumLine = /<line x1="([-\d.]+)" y1="([-\d.]+)" x2="([-\d.]+)" y2="([-\d.]+)"/.exec(layer)!;
+    // Datum runs from edge - 4.5 mm to edge + 12 m * 20 mm/m (240 mm) -> total span 244.5 mm at exact 1:50!
+    const datumSpanMm = Math.abs(Number(datumLine[3]) - Number(datumLine[1]));
+    expect(datumSpanMm).toBeCloseTo(244.5, 1);
   });
 });

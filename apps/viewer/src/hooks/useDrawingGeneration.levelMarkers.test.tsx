@@ -163,6 +163,7 @@ function buildStore(options: {
 async function runGeneration(
   store: IfcDataStore,
   mutationView?: MutablePropertyView,
+  models?: Map<string, { id: string; name: string; ifcDataStore: IfcDataStore; visible: boolean }>,
 ): Promise<Drawing2D> {
   if (root) {
     await act(async () => root!.unmount());
@@ -171,12 +172,13 @@ async function runGeneration(
     container = null;
   }
   const publications: Drawing2D[] = [];
+  const ownerId = models ? [...models.keys()].find((id) => models.get(id)?.ifcDataStore === store) ?? 'legacy' : 'legacy';
   act(() => {
     useViewerStore.setState({
       geometryResult: geometry(100),
       ifcDataStore: store,
-      models: new Map(),
-      mutationViews: mutationView ? new Map([['legacy', mutationView]]) : new Map(),
+      models: (models ?? new Map()) as ReturnType<typeof useViewerStore.getState>['models'],
+      mutationViews: mutationView ? new Map([[ownerId, mutationView]]) : new Map(),
     });
   });
   let run: (() => Promise<void>) | null = null;
@@ -245,5 +247,43 @@ describe('useDrawingGeneration level markers on cache-reopened stores (#12707)',
       out.levelMarkers?.map((m) => [m.label, Number(m.y.toFixed(6))]),
       [['Ground ±0.00', 0], ['Roof +6.20', 6.2]],
     );
+  });
+
+  it('uses the effective Elevation mutation for marker labels while keeping placement line height separate', async () => {
+    const view = new MutablePropertyView(null, 'legacy');
+    view.setPositionalAttribute(33, 9, 4.5);
+    const out = await runGeneration(buildStore({ withHierarchy: 'full' }), view);
+    assert.deepEqual(
+      out.levelMarkers?.map((m) => [m.label, Number(m.y.toFixed(6))]),
+      [['Ground ±0.00', 0], ['First +4.50', 3.1], ['Roof +6.20', 6.2]],
+    );
+  });
+
+  it('resolves overlay-created storeys and their placement references on cache-reopened models', async () => {
+    const view = new MutablePropertyView(null, 'legacy');
+    view.createEntity('IfcBuildingStorey', ['g9', null, 'Mezzanine', null, null, '#32', null, null, null, 4.5]);
+    const out = await runGeneration(buildStore({ withHierarchy: 'absent' }), view);
+    const mezzanine = out.levelMarkers?.find((m) => m.name === 'Mezzanine');
+    assert.ok(mezzanine, `expected overlay-created Mezzanine marker in ${JSON.stringify(out.levelMarkers?.map((m) => m.label))}`);
+    assert.equal(mezzanine.label, 'Mezzanine +4.50');
+    assert.equal(Number(mezzanine.y.toFixed(6)), 3.1);
+  });
+
+  it('skips storey markers when the owning active model is hidden in a federated session', async () => {
+    const storeA = buildStore({ withHierarchy: 'full' });
+    const storeB = buildStore({ withHierarchy: 'full' });
+    const hiddenModels = new Map([
+      ['model-a', { id: 'model-a', name: 'A', ifcDataStore: storeA, visible: false }],
+      ['model-b', { id: 'model-b', name: 'B', ifcDataStore: storeB, visible: true }],
+    ]);
+    const hiddenOut = await runGeneration(storeA, undefined, hiddenModels);
+    assert.equal(hiddenOut.levelMarkers?.length ?? 0, 0, 'hidden active model must not inject its level markers');
+
+    const visibleModels = new Map([
+      ['model-a', { id: 'model-a', name: 'A', ifcDataStore: storeA, visible: true }],
+      ['model-b', { id: 'model-b', name: 'B', ifcDataStore: storeB, visible: true }],
+    ]);
+    const visibleOut = await runGeneration(storeA, undefined, visibleModels);
+    assert.equal(visibleOut.levelMarkers?.length, 3, 'visible active model must keep its level markers');
   });
 });

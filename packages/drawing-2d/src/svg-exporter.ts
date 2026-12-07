@@ -119,13 +119,14 @@ export class SVGExporter {
     } = options;
 
     const transform = computeTransformForLevelMarkers(
-      drawing.bounds,
+      drawing.geometryBounds ?? drawing.bounds,
       drawing.levelMarkers,
       paperSize,
       scale,
       padding,
       sheetFlipsY(drawing.config.plane),
       sheetFlipsX(drawing.config.plane),
+      showTitleBlock ? 65 : 0,
     );
 
     // Build SVG

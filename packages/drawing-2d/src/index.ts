@@ -341,7 +341,7 @@ export type {
 
 export { DoorSymbolGenerator, WindowSymbolGenerator, SymbolRenderer, generateDoorSymbol, generateWindowSymbol, generateStairArrow } from './symbols/index.js';
 export type { PlanSymbol, PlanOpeningInfo, PlanSymbolOptions } from './symbols/opening-symbols.js';
-export { buildLevelMarkers, withLevelMarkers, supportsLevelMarkers, formatLevel, createLevelMarkerLayer, fitSheetViewportForLevelMarkers, placeLevelMarkerOnSheet, type LevelStorey, type LevelMarkerOptions, type PlacedLevelMarker } from './level-markers.js';
+export { buildLevelMarkers, withLevelMarkers, supportsLevelMarkers, formatLevel, createLevelMarkerLayer, estimateLevelLabelWidth, fitSheetViewportForLevelMarkers, placeLevelMarkerOnSheet, type LevelStorey, type LevelMarkerOptions, type PlacedLevelMarker } from './level-markers.js';
 
 export type {
   // Symbol types

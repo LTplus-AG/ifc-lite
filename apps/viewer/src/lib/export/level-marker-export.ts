@@ -13,6 +13,7 @@
 
 import {
   escapeXml,
+  estimateLevelLabelWidth,
   getLineStyle,
   placeLevelMarkerOnSheet,
   svgNum,
@@ -20,20 +21,43 @@ import {
   type Point2D,
 } from '@ifc-lite/drawing-2d';
 import type { jsPDF } from 'jspdf';
-import { toStandardFontText } from '@/lib/document/standard-font-text';
+import { StandardFontLedger, toStandardFontText } from '@/lib/document/standard-font-text';
 import { pdfLineStyleFor } from './pdf-line-style';
 
 const PT_PER_MM = 72 / 25.4;
 
-/** Conservative Arial/Helvetica advance width (in user units) so wide uppercase labels never clip. */
-function estimateLabelWidth(text: string, fontSize: number): number {
-  let ems = 0;
-  for (const ch of text) {
-    if (ch === 'M' || ch === 'W' || ch === 'm' || ch === 'w' || ch === '@' || ch === '%') ems += 0.95;
-    else if (ch >= 'A' && ch <= 'Z') ems += 0.72;
-    else ems += 0.6;
-  }
-  return ems * fontSize;
+export interface PreparedPdfLevelMarkers {
+  /** Markers whose label text is converted to printable standard-font PDF text before layout. */
+  markers: readonly LevelMarker[];
+  /** Export warnings emitted when any storey label was transliterated or replaced by `?`. */
+  warnings: string[];
+}
+
+/**
+ * Convert level-marker labels to printable standard-font PDF text ahead of
+ * page sizing so layout and painting measure the exact same string, and
+ * collect any character substitutions for the export warning path.
+ */
+export function preparePdfLevelMarkers(
+  markers: readonly LevelMarker[] | undefined,
+): PreparedPdfLevelMarkers {
+  if (!markers || markers.length === 0) return { markers: [], warnings: [] };
+  const ledger = new StandardFontLedger();
+  const prepared = markers.map((marker) => {
+    const printable = ledger.print(marker.text.value);
+    return printable === marker.text.value
+      ? marker
+      : { ...marker, label: printable, text: { ...marker.text, value: printable } };
+  });
+  const notice = ledger.notice();
+  const warnings = notice
+    ? [
+        ledger.replaced.size > 0
+          ? `${notice} Use SVG export to preserve original storey names.`
+          : notice,
+      ]
+    : [];
+  return { markers: prepared, warnings };
 }
 
 function isFinitePoint(p: Point2D): boolean {
@@ -71,7 +95,7 @@ export function boundsWithLevelMarkers<B extends { min: Point2D; max: Point2D }>
       include(b);
     }
     if (isFinitePoint(placed.at) && Number.isFinite(placed.fontSize) && placed.fontSize > 0) {
-      const textWidthM = estimateLabelWidth(marker.text.value, placed.fontSize);
+      const textWidthM = estimateLevelLabelWidth(marker.text.value, placed.fontSize);
       const halfHeightM = placed.fontSize / 2;
       include({ x: placed.at.x - textWidthM, y: placed.at.y - halfHeightM });
       include({ x: placed.at.x, y: placed.at.y + halfHeightM });

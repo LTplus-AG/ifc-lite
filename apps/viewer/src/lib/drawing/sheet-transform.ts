@@ -5,6 +5,7 @@
 import {
   calculateDrawingTransformForAxis,
   fitSheetViewportForLevelMarkers,
+  type Drawing2D,
   type DrawingSheet,
   type LevelMarker,
 } from '@ifc-lite/drawing-2d';
@@ -18,6 +19,14 @@ export interface DrawingBoundsRect {
   minY: number;
   maxX: number;
   maxY: number;
+}
+
+/** Pre-marker geometry bounds for sheet placement so paper-mm fits never double-count generation-scale marker padding. */
+export function sheetBoundsForDrawing(
+  drawing: Pick<Drawing2D, 'bounds' | 'geometryBounds'>,
+): DrawingBoundsRect {
+  const b = drawing.geometryBounds ?? drawing.bounds;
+  return { minX: b.min.x, minY: b.min.y, maxX: b.max.x, maxY: b.max.y };
 }
 
 export interface ResolveSheetTransformArgs {

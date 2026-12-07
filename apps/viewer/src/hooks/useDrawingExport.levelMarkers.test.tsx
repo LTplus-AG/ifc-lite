@@ -96,7 +96,11 @@ type Handlers = ReturnType<typeof useDrawingExport>;
 
 const mounted: Array<{ root: Root; container: HTMLElement }> = [];
 
-function mountHandlers(drawing: Drawing2D, axis: 'front' | 'side', displayScale: number): Handlers {
+function mountHandlers(
+  drawing: Drawing2D,
+  axis: 'front' | 'side',
+  displayScale: number,
+): Handlers {
   let handlers!: Handlers;
   function Harness(): null {
     handlers = useDrawingExport({
@@ -141,7 +145,11 @@ afterEach(() => {
   }
 });
 
-async function captureSvgExport(axis: 'front' | 'side', exportScale: number): Promise<string> {
+async function captureSvgExport(
+  axis: 'front' | 'side',
+  exportScale: number,
+  drawingOverride?: Drawing2D,
+): Promise<string> {
   const blobs: Blob[] = [];
   const origCreateObjectURL = URL.createObjectURL;
   const origRevokeObjectURL = URL.revokeObjectURL;
@@ -153,7 +161,7 @@ async function captureSvgExport(axis: 'front' | 'side', exportScale: number): Pr
   URL.revokeObjectURL = () => {};
   HTMLAnchorElement.prototype.click = () => {};
   try {
-    const handlers = mountHandlers(buildMarkedDrawing(axis), axis, exportScale);
+    const handlers = mountHandlers(drawingOverride ?? buildMarkedDrawing(axis), axis, exportScale);
     handlers.handleExportSVG();
     assert.equal(blobs.length, 1, 'expected handleExportSVG to emit one SVG blob');
     return await blobs[0].text();
@@ -270,5 +278,76 @@ describe('useDrawingExport non-sheet level markers (#12707)', () => {
         assert.ok(s.y1 >= -0.1 && s.y1 <= pageHeightMm + 0.1 && s.y2 >= -0.1 && s.y2 <= pageHeightMm + 0.1, `${axis}: PDF line Y outside page`);
       }
     }
+  });
+
+  it('keeps long CJK storey names inside the non-sheet SVG viewBox', async () => {
+    const cjkName = '一'.repeat(80);
+    const label = `${cjkName} ±0.00`;
+    const d: Drawing2D = {
+      ...buildMarkedDrawing('front'),
+      geometryBounds: { min: { x: 0, y: 0 }, max: { x: 12, y: 6 } },
+      levelMarkers: [makeMarker(cjkName, 0, 0, label)],
+    };
+    const svg = await captureSvgExport('front', 100, d);
+    const vbMatch = /viewBox="([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)"/.exec(svg);
+    assert.ok(vbMatch, 'missing viewBox');
+    const vbX = Number(vbMatch[1]);
+    const textMatch = /<text x="([-\d.]+)" y="([-\d.]+)"[^>]*font-size="([\d.]+)"[^>]*text-anchor="(start|end)"[^>]*>([^<]+)<\/text>/.exec(
+      /<g id="level-markers"[^>]*>([\s\S]*?)<\/g>\s*<\/svg>/.exec(svg)?.[1] ?? '',
+    );
+    assert.ok(textMatch, 'missing CJK level marker text');
+    assert.equal(textMatch[5], label, 'SVG must preserve original CJK storey name');
+    const anchorX = Number(textMatch[1]);
+    const fontSize = Number(textMatch[3]);
+    // 80 full-width CJK ideographs (1.0 em each) + ' ±0.00' (~3.1 em) at fontSize = 0.25 m -> ~20.78 m.
+    const cjkLabelWidthM = (80 * 1.0 + 3.1) * fontSize;
+    assert.ok(
+      anchorX - cjkLabelWidthM >= vbX - 1e-3,
+      `CJK label left (${anchorX - cjkLabelWidthM}) clipped outside viewBox minX (${vbX})`,
+    );
+  });
+
+  it('sizes the vector PDF page from the expanded printable label when symbols transliterate', async () => {
+    const name = '∞'.repeat(8);
+    const rawLabel = `${name} ±0.00`;
+    const printedLabel = `${'infinity'.repeat(8)} \u00b10.00`;
+    const d: Drawing2D = {
+      ...buildMarkedDrawing('front'),
+      geometryBounds: { min: { x: 0, y: 0 }, max: { x: 12, y: 6 } },
+      levelMarkers: [makeMarker(name, 0, 0, rawLabel)],
+    };
+    const handlers = mountHandlers(d, 'front', 100);
+    const artifact = await handlers.createPdfArtifact(100);
+    const pdf = new TextDecoder('latin1').decode(await artifact.blob.arrayBuffer());
+    const boxMatch = /\/MediaBox\s*\[\s*([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s*\]/.exec(pdf);
+    assert.ok(boxMatch, 'missing MediaBox');
+    const pageWidthMm = Number(boxMatch[3]) / PT_PER_MM;
+
+    const textBlock = [...pdf.matchAll(/BT[\s\S]*?\/F\d+\s+([\d.]+)\s+Tf[\s\S]*?([-\d.]+)\s+([-\d.]+)\s+Td\s*\(([^)]+)\)\s*Tj[\s\S]*?ET/g)]
+      .find((m) => m[4] === printedLabel);
+    assert.ok(textBlock, 'expected transliterated infinity label in vector PDF');
+    // jsPDF right-aligns by shifting Td X to the text's left start; that start must stay inside the page.
+    const leftXMm = Number(textBlock[2]) / PT_PER_MM;
+    assert.ok(leftXMm >= 0 && leftXMm < pageWidthMm, `expanded PDF label start x=${leftXMm} mm fell outside [0, ${pageWidthMm}]`);
+    assert.ok(artifact.warnings.length > 0, 'expected transliteration notice in PDF export warnings');
+  });
+
+  it('warns through the export warning path when vector PDF replaces non-ASCII storey names with ?', async () => {
+    const d: Drawing2D = {
+      ...buildMarkedDrawing('front'),
+      geometryBounds: { min: { x: 0, y: 0 }, max: { x: 12, y: 6 } },
+      levelMarkers: [
+        makeMarker('一階', 0, 0, '一階 ±0.00'),
+        makeMarker('二階', 3.1, 3.1, '二階 +3.10'),
+      ],
+    };
+    const svg = await captureSvgExport('front', 100, d);
+    assert.ok(svg.includes('一階 ±0.00') && svg.includes('二階 +3.10'), 'SVG export must preserve CJK storey names');
+
+    const handlers = mountHandlers(d, 'front', 100);
+    const artifact = await handlers.createPdfArtifact(100);
+    assert.ok(artifact.warnings.length > 0, 'vector PDF must report CJK character replacement in artifact.warnings');
+    assert.match(artifact.warnings.join('\n'), /replaced by "\?"/, 'warning must explain ? substitution');
+    assert.match(artifact.warnings.join('\n'), /SVG/i, 'warning must advise SVG export to preserve storey names');
   });
 });

@@ -302,30 +302,26 @@ export interface LevelMarker {
 export interface Drawing2D {
   /** Section configuration used */
   config: SectionConfig;
-
   /** All classified lines */
   lines: DrawingLine[];
-
   /** Cut polygons (for hatching) */
   cutPolygons: DrawingPolygon[];
-
   /** Opaque base cross-sections (one set per multi-material entity) drawn behind
    *  the per-layer fills in the 3D section overlay so a cut never reads hollow.
    *  Consumed ONLY by the 3D overlay; absent from `cutPolygons` so the flat 2D
    *  drawing, SVG export, and measure/snap paths are unaffected. Empty/omitted
    *  when no multi-material (layered) element is cut. */
   layerBaseCutPolygons?: DrawingPolygon[];
-
   /** Projection polygons (visible surfaces beyond cut) */
   projectionPolygons: DrawingPolygon[];
   /** Door and window symbols standing in for their bodies, and stair arrows; set by `generateFloorPlan`. */
   planSymbols?: PlanSymbol[];
   /** Storey level markers of a vertical section or elevation; set by `withLevelMarkers`. */
   levelMarkers?: LevelMarker[];
-
-  /** Bounding box in 2D drawing space */
+  /** Bounding box in 2D drawing space (includes generation-scale level markers when present) */
   bounds: Bounds2D;
-
+  /** Pre-marker geometry bounds preserved by `withLevelMarkers` so paper-mm fits never double-count generation-scale marker padding. */
+  geometryBounds?: Bounds2D;
   /** Processing statistics */
   stats: {
     cutLineCount: number;

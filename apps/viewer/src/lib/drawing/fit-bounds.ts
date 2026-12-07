@@ -28,7 +28,7 @@
  * keeps the previous rule and frames all of its content.
  */
 
-import type { Drawing2D } from '@ifc-lite/drawing-2d';
+import { estimateLevelLabelWidth, type Drawing2D } from '@ifc-lite/drawing-2d';
 
 export type DrawingBounds = Drawing2D['bounds'];
 
@@ -108,6 +108,22 @@ export function drawingFitBounds(drawing: Drawing2D, referenceBounds: DrawingBou
     const { min, max } = referenceBounds;
     grow(frame, min.x, min.y);
     grow(frame, max.x, max.y);
+  }
+  const retainedMaxX = frame.maxX;
+  for (const marker of drawing.levelMarkers ?? []) {
+    grow(frame, marker.line.start.x, marker.line.start.y);
+    // Do not let a datum line widened to a far-off detached element pull Fit past the retained geometry.
+    grow(frame, Math.min(marker.line.end.x, retainedMaxX), marker.line.end.y);
+    for (const seg of marker.symbol) {
+      grow(frame, seg.start.x, seg.start.y);
+      grow(frame, seg.end.x, seg.end.y);
+    }
+    if (Number.isFinite(marker.text.heightM) && marker.text.heightM > 0) {
+      const labelWidth = estimateLevelLabelWidth(marker.text.value, marker.text.heightM);
+      const halfHeight = marker.text.heightM / 2;
+      grow(frame, marker.text.at.x - labelWidth, marker.text.at.y - halfHeight);
+      grow(frame, marker.text.at.x, marker.text.at.y + halfHeight);
+    }
   }
   return { min: { x: frame.minX, y: frame.minY }, max: { x: frame.maxX, y: frame.maxY } };
 }

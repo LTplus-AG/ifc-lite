@@ -33,8 +33,32 @@ export interface PlacedLevelMarker {
   fontSize: number;
 }
 
-/** Average glyph advance of the label font, matching `level-markers.ts`. */
-const GLYPH_ADVANCE = 0.6;
+/**
+ * Conservative upper-bound advance width (in `fontSize` units) for Arial /
+ * Helvetica and fallback CJK/symbol fonts so fitted viewports, pages, and
+ * viewBoxes never clip wide uppercase (`W`, `M`, `@`, `O`), ligature, or
+ * full-width non-Latin storey labels.
+ */
+export function estimateLevelLabelWidth(text: string, fontSize: number): number {
+  let ems = 0;
+  for (const ch of text) {
+    const cp = ch.codePointAt(0) ?? 0;
+    if (cp > 0x024f) {
+      ems += 1.05;
+    } else if (ch === '@' || ch === 'Æ' || ch === 'Œ' || ch === 'æ' || ch === 'œ') {
+      ems += 1.05;
+    } else if (ch === 'W' || ch === 'M' || ch === 'm' || ch === 'w' || ch === '%') {
+      ems += 0.96;
+    } else if (ch === 'O' || ch === 'Q' || ch === 'G' || ch === 'C' || ch === 'D' || (cp >= 0x0080 && cp <= 0x024f)) {
+      ems += 0.85;
+    } else if ((ch >= 'A' && ch <= 'Z') || ch === '&') {
+      ems += 0.74;
+    } else {
+      ems += 0.62;
+    }
+  }
+  return ems * fontSize;
+}
 
 function hasPaperMm(marker: LevelMarker): boolean {
   const paper = marker.paperMm;
@@ -144,7 +168,7 @@ function fitPaperRectForLevelMarkers(
 
     const aEdge = flipX ? -edgeX : edgeX;
     const aEnd = flipX ? -endX : endX;
-    const labelWidthMm = marker.text.value.length * paper.text * GLYPH_ADVANCE;
+    const labelWidthMm = estimateLevelLabelWidth(marker.text.value, paper.text);
     const outerDelta = away * (2 * paper.symbol + labelWidthMm);
     const innerDelta = away * (paper.symbol / 2);
     xLowers.push({ a: aEnd, b: 0 }, { a: aEdge, b: Math.min(0, outerDelta, innerDelta) });
@@ -196,12 +220,16 @@ export function computeTransformForLevelMarkers(
   padding: number,
   flipY = true,
   flipX = false,
+  reserveBottomMm = 0,
 ): Transform2D {
   const sized = markers?.filter(hasPaperMm) ?? [];
   if (sized.length === 0) {
     return computeTransform(bounds, paperSize, scale, padding, flipY, flipX);
   }
   const effectivePadding = resolveEffectivePadding(paperSize, padding);
+  const fullBottom = paperSize.height - effectivePadding;
+  const reservedBottom = reserveBottomMm > 0 ? Math.min(fullBottom, paperSize.height - reserveBottomMm) : fullBottom;
+  const rectBottom = reservedBottom > effectivePadding ? reservedBottom : fullBottom;
   return fitPaperRectForLevelMarkers(
     bounds,
     sized,
@@ -209,7 +237,7 @@ export function computeTransformForLevelMarkers(
       x: effectivePadding,
       y: effectivePadding,
       width: paperSize.width - effectivePadding * 2,
-      height: paperSize.height - effectivePadding * 2,
+      height: rectBottom - effectivePadding,
     },
     scale,
     flipY,

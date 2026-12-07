@@ -6001,6 +6001,7 @@
     "ensureCW: function",
     "entityIdAttr: function",
     "escapeXml: function",
+    "estimateLevelLabelWidth: function",
     "exportToDXF: function",
     "exportToSVG: function",
     "fitRasterPixels: function",

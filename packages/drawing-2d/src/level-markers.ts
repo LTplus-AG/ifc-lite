@@ -19,6 +19,7 @@
  */
 
 import type { Drawing2D, LevelMarker, Line2D } from './types.js';
+import { estimateLevelLabelWidth } from './svg-level-markers.js';
 
 /** One storey to mark. */
 export interface LevelStorey {
@@ -65,9 +66,6 @@ export function formatLevel(elevation: number, unitScale = 1): string {
   if (rounded === 0) return '±0.00';
   return `${rounded > 0 ? '+' : '-'}${Math.abs(rounded).toFixed(2)}`;
 }
-
-/** Average glyph advance of the label font, as a fraction of its height. */
-const GLYPH_ADVANCE = 0.6;
 
 /**
  * The markers for `storeys`, one per storey with finite numbers, lowest first.
@@ -132,11 +130,15 @@ export function withLevelMarkers(
 ): Drawing2D {
   const levelMarkers = buildLevelMarkers(storeys, drawing, options);
   if (levelMarkers.length === 0) return drawing;
+  const geometryBounds = drawing.geometryBounds ?? {
+    min: { ...drawing.bounds.min },
+    max: { ...drawing.bounds.max },
+  };
   let { min, max } = drawing.bounds;
   min = { ...min };
   max = { ...max };
   for (const marker of levelMarkers) {
-    const textWidth = marker.label.length * marker.text.heightM * GLYPH_ADVANCE;
+    const textWidth = estimateLevelLabelWidth(marker.label, marker.text.heightM);
     min.x = Math.min(min.x, marker.line.start.x, marker.text.at.x - textWidth);
     max.x = Math.max(max.x, marker.line.end.x);
     // The label is centred on its line and may be taller than the symbol.
@@ -149,7 +151,7 @@ export function withLevelMarkers(
       }
     }
   }
-  return { ...drawing, levelMarkers, bounds: { min, max } };
+  return { ...drawing, levelMarkers, bounds: { min, max }, geometryBounds };
 }
 
-export { createLevelMarkerLayer, fitSheetViewportForLevelMarkers, placeLevelMarkerOnSheet, type PlacedLevelMarker } from './svg-level-markers.js';
+export { createLevelMarkerLayer, estimateLevelLabelWidth, fitSheetViewportForLevelMarkers, placeLevelMarkerOnSheet, type PlacedLevelMarker } from './svg-level-markers.js';

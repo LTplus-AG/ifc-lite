@@ -19,18 +19,28 @@ export interface PhotorealWorkerView {
   height: number;
 }
 
-/** One fixed-size still (#12437). */
+/** A camera per frame, encoded as video (#12438). */
+export interface PhotorealAnimation {
+  cameras: ViewerCameraSnapshot[];
+  fps: number;
+}
+
+/** One fixed-size still (#12437), or with `animation` a video of its frames. */
 export interface PhotorealExportRequest {
   id: number;
   view: Omit<PhotorealWorkerView, 'revision' | 'epoch'>;
   /** CSS colour composited behind the image; null keeps the traced alpha. */
   backdrop: string | null;
+  animation?: PhotorealAnimation;
 }
 
 export interface PhotorealExportProgress {
   stage: 'pilot' | 'final' | 'denoising';
   samples: number;
   targetSamples: number;
+  /** A video's frame being traced, from 0, and its frame count. */
+  frame?: number;
+  frames?: number;
 }
 
 export type PhotorealExportEvent =

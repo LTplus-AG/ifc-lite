@@ -122,6 +122,7 @@
     "jspdf-autotable": "^5.0.9",
     "lucide-react": "^1.73.0",
     "maplibre-gl": "^6.18.0",
+    "mediabunny": "^1.66.5",
     "parquet-wasm": "^0.9.0",
     "pdfjs-dist": "6.3.289",
     "playcanvas": "2.24.3",

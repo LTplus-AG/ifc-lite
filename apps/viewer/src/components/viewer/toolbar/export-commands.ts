@@ -41,7 +41,7 @@ import { UsdExportDialog } from '../UsdExportDialog';
 import { RhinoExportCommand } from '../RhinoExportCommand';
 import { LandXmlTerrainExportCommand } from '../LandXmlTerrainExportCommand';
 import { PdfViewExportDialog } from '../PdfViewExportDialog';
-import { RenderStillExportDialog } from '../RenderStillExportDialog';
+import { RenderStillExportDialog, RenderVideoExportDialog } from '../RenderStillExportDialog';
 
 /** The CSV tables the exporter can emit. */
 export type CsvExportType = 'entities' | 'properties' | 'quantities' | 'spatial';
@@ -313,6 +313,19 @@ export const EXPORT_COMMANDS = [
     labelKey: 'exportCommands.renderStill.label',
     menuLabelKey: 'exportCommands.renderStill.menuLabel',
     tooltipKey: 'exportCommands.renderStill.tooltip',
+    requires: 'model',
+    feature: 'view.render',
+    group: 4,
+    emphasis: 'small',
+  },
+  {
+    // A path-traced video of the saved presentation views (#12438).
+    id: 'render-video',
+    kind: 'dialog',
+    Dialog: RenderVideoExportDialog,
+    labelKey: 'exportCommands.renderVideo.label',
+    menuLabelKey: 'exportCommands.renderVideo.menuLabel',
+    tooltipKey: 'exportCommands.renderVideo.tooltip',
     requires: 'model',
     feature: 'view.render',
     group: 4,

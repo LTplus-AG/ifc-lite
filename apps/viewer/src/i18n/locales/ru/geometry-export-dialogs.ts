@@ -176,5 +176,14 @@ export const geometryExportDialogsRu = {
   "geometryExport.renderStill.exported": "Рендер-изображение сохранено.",
   "geometryExport.renderStill.cancelled": "Экспорт остановлен.",
   "geometryExport.renderStill.failed": "Не удалось экспортировать рендер: {reason}",
-  "geometryExport.renderStill.unavailable": "Режиму рендера нужны WebGPU и 3D-вид."
+  "geometryExport.renderStill.unavailable": "Режиму рендера нужны WebGPU и 3D-вид.",
+  "geometryExport.renderVideo.description": "Трассирует каждый кадр сохранённых видов презентации с настройками рендера и сохраняет MP4. Кадры следуют камере и переходу каждого вида; модель остаётся такой, как показана сейчас.",
+  "geometryExport.renderVideo.fpsLabel": "Частота кадров",
+  "geometryExport.renderVideo.fps": "{fps} кадров в секунду",
+  "geometryExport.renderVideo.sequence": "Сохранённых видов: {views}. Кадров: {frames}, {seconds} с.",
+  "geometryExport.renderVideo.noViews": "Сначала сохраните виды презентации с камерой.",
+  "geometryExport.renderVideo.progress": "Кадр {frame} из {frames}: {status}",
+  "geometryExport.renderVideo.exported": "Рендер-видео сохранено.",
+  "geometryExport.renderVideo.refused.webcodecs": "Этот браузер не может кодировать видео (нет WebCodecs). Используйте актуальный Chrome, Edge или Safari.",
+  "geometryExport.renderVideo.refused.codec": "В этом браузере нет MP4-видеокодера для этого размера. Попробуйте размер поменьше."
 } satisfies Catalogue;

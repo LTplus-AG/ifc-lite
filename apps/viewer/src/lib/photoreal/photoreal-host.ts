@@ -23,7 +23,9 @@ import {
   PHOTOREAL_UNKNOWN_LIMITS, PhotorealExportSizeError, photorealExportSizeProblem, photorealTraceSize,
   type PhotorealExportLimits, type PhotorealExportSize,
 } from './photoreal-export-size.js';
-import type { PhotorealExportProgress } from './photoreal-worker-protocol.js';
+import type { PhotorealAnimation, PhotorealExportProgress } from './photoreal-worker-protocol.js';
+import { photorealVideoCameras } from './photoreal-video.js';
+import type { CameraViewpoint } from '@/store/types';
 import type { PhotorealStats } from './photoreal-types.js';
 import type { PhotorealBlocker } from './photoreal-watch.js';
 import {
@@ -178,11 +180,36 @@ export function photorealExportLimits(): PhotorealExportLimits | null {
  * mode first if it is off. The viewport keeps its own Render image unless the
  * still commits changes it lacks, which restarts the viewport's trace.
  */
-export async function exportPhotorealStill(
+export function exportPhotorealStill(
   size: PhotorealExportSize,
   alpha: boolean,
   onProgress: (progress: PhotorealExportProgress) => void = () => {},
   signal?: AbortSignal,
+): Promise<Blob> {
+  return exportPhotoreal(size, signal, (current) => current.exportStill(size, alpha, onProgress, signal));
+}
+
+/**
+ * Render a video (#12438), one sampled camera per frame, as `exportPhotorealStill`
+ * renders a still.
+ */
+export function exportPhotorealVideo(
+  size: PhotorealExportSize,
+  frames: readonly CameraViewpoint[],
+  video: Omit<PhotorealAnimation, 'cameras'>,
+  onProgress: (progress: PhotorealExportProgress) => void = () => {},
+  signal?: AbortSignal,
+): Promise<Blob> {
+  return exportPhotoreal(size, signal, (current) => {
+    const cameras = photorealVideoCameras(frames, registration?.renderer.getCamera().getLensShift() ?? { x: 0, y: 0 });
+    return current.exportStill(size, false, onProgress, signal, { ...video, cameras });
+  });
+}
+
+async function exportPhotoreal(
+  size: PhotorealExportSize,
+  signal: AbortSignal | undefined,
+  run: (session: PhotorealSession) => Promise<Blob>,
 ): Promise<Blob> {
   signal?.throwIfAborted();
   // A size no device takes (a fraction, below the minimum) is refused before Render mode starts.
@@ -205,7 +232,7 @@ export async function exportPhotorealStill(
   const limits = session.exportLimits();
   const problem = limits && photorealExportSizeProblem(size, limits);
   if (problem) throw new PhotorealExportSizeError(problem, limits);
-  return session.exportStill(size, alpha, onProgress, signal);
+  return run(session);
 }
 
 type AutomationHandle = {

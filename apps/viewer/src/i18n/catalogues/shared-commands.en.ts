@@ -83,6 +83,9 @@ export const sharedCommandsEn = {
   'exportCommands.renderStill.label': 'Render image',
   'exportCommands.renderStill.menuLabel': 'Export rendered image (PNG)',
   'exportCommands.renderStill.tooltip': 'Export a path-traced still of the current view as PNG',
+  'exportCommands.renderVideo.label': 'Render video',
+  'exportCommands.renderVideo.menuLabel': 'Export rendered video (MP4)',
+  'exportCommands.renderVideo.tooltip': 'Export a path-traced video of the saved presentation views as MP4',
 
   'exportCommands.modifiedIfc.label': 'Modified IFC',
   'exportCommands.modifiedIfc.menuLabel': 'Export modified IFC…',

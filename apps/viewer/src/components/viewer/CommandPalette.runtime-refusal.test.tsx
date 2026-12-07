@@ -113,7 +113,7 @@ function mount(initialHost: BoundaryHost, ribbon = false) {
 const icons: ExportIconSet = {
   ifc: Puzzle, anonymized: Puzzle, 'modified-ifc': Puzzle, glb: Puzzle, kmz: Puzzle, cityjson: Puzzle,
   ion: Puzzle, usd: Puzzle, '3dm': Puzzle, energy: Puzzle, 'landxml-terrain': Puzzle, csv: Puzzle,
-  json: Puzzle, screenshot: Puzzle, pdf: Puzzle, 'render-still': Puzzle, extension: Puzzle,
+  json: Puzzle, screenshot: Puzzle, pdf: Puzzle, 'render-still': Puzzle, 'render-video': Puzzle, extension: Puzzle,
 };
 
 beforeEach(() => {

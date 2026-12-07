@@ -106,5 +106,17 @@ describe('PlannerGuids (#12648)', () => {
     planner.plan(a);
     expect(planner.plan(b)).toEqual(new Map());
     expect(planner.plan(c)).toEqual(new Map([[7, 107]]));
+
+    // B wrote K before the re-stamp skips it: that skip is certain, so the re-stamped copy is recorded and C's
+    // repeat of it unifies.
+    const bWroteK = await plannerModel([
+      `#5=IFCWALL('${k}',$,'Other',$,$,$,$,'W-2',.STANDARD.);`,
+      `#6=IFCWALL('${wall}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);`,
+    ], 1);
+    const cRepeat = await plannerModel([`#6=IFCWALL('${deterministicGlobalId(`${wall}#1#0`)}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);`], 2);
+    const planner2 = new PlannerGuids(scale => scale === 1, isSharedContainerType);
+    planner2.plan(a);
+    expect(planner2.plan(bWroteK)).toEqual(new Map());
+    expect(planner2.plan(cRepeat)).toEqual(new Map([[6, 106]]));
   });
 });

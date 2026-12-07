@@ -161,8 +161,9 @@ impl<'c> PlannerGuids<'c> {
             let mut n: u32 = 0;
             let mut skipped_uncertain = false;
             while self.emitted.contains(&emitted_guid) || reserved.contains(&emitted_guid) {
-                // Every record the emit loop withholds is not visible here, so a skip only `reserved` causes is uncertain.
-                if self.uncertain_emitted.contains(&emitted_guid) || uncertain_guids.contains(emitted_guid.as_str()) || reserved.contains(&emitted_guid) {
+                // The emit loop may withhold a record this pass cannot see, so a skip only an unwritten `reserved` id causes is uncertain.
+                let unwritten_reserved = reserved.contains(&emitted_guid) && !self.emitted.contains(&emitted_guid);
+                if self.uncertain_emitted.contains(&emitted_guid) || uncertain_guids.contains(emitted_guid.as_str()) || unwritten_reserved {
                     skipped_uncertain = true;
                 }
                 emitted_guid = deterministic(&format!("{g}#{}#{n}", m.salt));

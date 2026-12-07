@@ -148,8 +148,8 @@ export class PlannerGuids {
       let n = 0;
       let skippedUncertain = false;
       while (this.emitted.has(emittedGuid) || introduced.has(emittedGuid)) {
-        // `writes` cannot see every record the emit pass withholds, so a skip it alone causes is uncertain.
-        if (this.uncertainEmitted.has(emittedGuid) || uncertainGuids.has(emittedGuid) || introduced.has(emittedGuid)) skippedUncertain = true;
+        // `writes` cannot see every record the emit pass withholds, so a skip only a GlobalId not yet written causes is uncertain.
+        if (this.uncertainEmitted.has(emittedGuid) || uncertainGuids.has(emittedGuid) || (introduced.has(emittedGuid) && !this.emitted.has(emittedGuid))) skippedUncertain = true;
         emittedGuid = deterministicGlobalId(`${guid}#${model.modelId}#${n++}`);
       }
       const mintUncertain = uncertainEntity || this.uncertainEmitted.has(guid) || uncertainGuids.has(guid) || skippedUncertain;

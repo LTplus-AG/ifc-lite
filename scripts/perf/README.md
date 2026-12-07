@@ -986,6 +986,33 @@ parametric-objects PRs that touch ingest get a before and after.
   --out DIR`, five rounds, then pass its `report.json` as `--aa-reference` for later comparisons. Until that report
   exists, the IFCX wrapper refuses a comparison.
 
+## IFCX commit cost (`ifcx-commit-cost.mjs`)
+
+Verdict (**provisional**, macOS, busy machine): one commit through `addIfcxOverlays` costs the same order as a cold
+load, because it re-parses and recomposes the whole stack through `loadFile` (ifcx-param ADR 0021, until incremental
+recompose). A measuring tool, no product change. This is the ifcx-param M0 "commit cost recorded" number
+(LTplus-AG/ifcx-param#3, W1.20).
+
+| fixture | cold open, median (min to max), n=5 | commit, median (min to max), n=25 | commit quartiles |
+|---|---|---|---|
+| `tekla-house` (42 MB) | 3761 ms (3624 to 5036) | 3356 ms (2841 to 3890) | 2969 to 3428 ms |
+| `ifc-hero` (20 MB) | 636 ms (525 to 811) | 382 ms (327 to 537) | 358 to 409 ms |
+
+- **Measured.** Product code at `7ca2cba0dc`, `pnpm turbo build --filter=@ifc-lite/viewer...`, 2026-12-07. Apple M5
+  Pro (15 cores, 48 GiB), macOS 27.0.1, installed Chrome 158 headed, WebGPU on Metal. 1-minute load was 8.5 to 17:
+  other builds ran and the machine did not go idle in a 90 minute wait. A run at load near 30 read about 20% higher.
+- **Method.** `node scripts/perf/ifcx-commit-cost.mjs`: 5 rounds, each a fresh Chrome profile per fixture, one cold
+  open then 5 commits in that page. Both use the IFCX readiness rule above, from the input's change event. A commit
+  picks a one-layer overlay through `#file-input-add`, the product route into `addIfcxOverlays`.
+- **The edit.** One string attribute (`bsi::ifc::prop::FireRating`) on the first `IfcWall`. Neither fixture authors a
+  property value, so the first commit adds it and later ones change it. It moves no geometry, and no parametric
+  evaluator runs. Each commit is checked for the value, the layer count and the mesh count.
+- **Depth.** The stack grows from 2 to 6 layers over a session; the per-position medians show no trend.
+- **Not comparable as one-for-one.** The cold open is the first load of a tab and pays one-time setup.
+- **Outstanding (M0.5).** Linux bench-host numbers with an A/A (two runs over one build). Set M0.5 targets from
+  those. The script launches installed Chrome with no GPU flags, so the host's Xvfb launch
+  (`load-scoreboard-browser.mjs`) has to be added first.
+
 ## Presentation layer attribute reads (#9928)
 
 Resolve schema positions once per type during each index build and read only

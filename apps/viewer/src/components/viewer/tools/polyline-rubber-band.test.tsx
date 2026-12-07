@@ -24,10 +24,11 @@
  */
 
 import '@/test/setup-dom.js';
-import { describe, it, beforeEach, after } from 'node:test';
+import { describe, it, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
 import { useViewerStore } from '@/store/index.js';
+import * as toolHudRegistry from '@/lib/viewport-ui/tool-hud-registry';
 import { ToolOverlays } from '../ToolOverlays.js';
 import { SceneOverlayRoot } from '@/components/viewport-ui/scene';
 import { render, cleanup } from '@/test/render.js';
@@ -52,6 +53,7 @@ function rubberBand(container: HTMLElement): SVGLineElement | null {
   return container.querySelector('line[stroke-dasharray="3,3"]');
 }
 
+before(() => (toolHudRegistry as { loadMeasureTool?: () => Promise<void> }).loadMeasureTool?.());
 after(cleanup);
 
 beforeEach(() => {

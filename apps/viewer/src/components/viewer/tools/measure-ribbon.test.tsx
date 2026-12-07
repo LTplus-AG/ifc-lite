@@ -57,8 +57,14 @@ import { SceneOverlayRoot } from '@/components/viewport-ui/scene';
 import { ViewportHud } from '../../viewport-ui/hud/ViewportHud.js';
 import { renderPanelBody } from '@/lib/panels/renderPanelBody.js';
 import { preloadDeferredPanel } from '@/lib/panels/deferred-panel-modules.js';
+import * as toolHudRegistry from '@/lib/viewport-ui/tool-hud-registry';
 
-before(() => preloadDeferredPanel('measurements'));
+before(async () => {
+  await Promise.all([
+    preloadDeferredPanel('measurements'),
+    (toolHudRegistry as { loadMeasureTool?: () => Promise<void> }).loadMeasureTool?.(),
+  ]);
+});
 import { RibbonToolbar } from '../ribbon/RibbonToolbar.js';
 import { HomeTab } from '../ribbon/tabs/HomeTab.js';
 import { ViewportContainer } from '../ViewportContainer.js';

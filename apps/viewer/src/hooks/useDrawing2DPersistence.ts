@@ -33,9 +33,12 @@
 
 import { restoreElementTags } from '@/lib/drawing/tag-persistence';
 import type { DrawingSheet } from '@ifc-lite/drawing-2d';
+import type { GeometryResult } from '@ifc-lite/geometry';
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { useViewerStore } from '@/store';
 import { getDefaultDrawing2DState } from '@/store/slices/drawing2DSlice.js';
+import { FIRST_SECTION_PLANE_NAME } from '@/lib/section/section-plane-set';
+import { restoredCutPosition } from '@/lib/section/section-distance';
 import { rebaseDimensionHistory } from '@/store/slices/drawing2DDimensionHistory.js';
 import { identifyLoadedPlacementSource } from '@/lib/model-placement/loaded-source-identity';
 import { placementSourceIdentity } from '@/lib/model-placement/source-identity';
@@ -44,8 +47,8 @@ import { setCachedHash, notifyDecided } from './drawingMarkupRestorePrecedence.j
 import { absorbEmbeddedMarkup, absorbEmbeddedMarkupOnceReadable, forgetAbsorbedEmbeddedMarkup } from '@/lib/drawing2d-markup/drawing-markup-absorbed';
 import { legacyEntryEmbeddedMarkupIdentities } from '@/lib/drawing2d-markup/drawing-markup-legacy-absorbed';
 import {
-  resetSaveState, beginRestore, endRestore, setRestoredSectionConfig, ensureSaveSubscription,
-  subscribeModelActivations, modelActivationEpoch,
+  resetSaveState, beginRestore, endRestore, setRestoredSectionConfig, consumeRestoredSectionConfig,
+  ensureSaveSubscription, subscribeModelActivations, modelActivationEpoch,
 } from './drawingMarkupSave.js';
 import { ensureSheetPersistence, hasUnsavedSheetEdit, settleSheetHash } from './sheetPersistence.js';
 import {
@@ -270,4 +273,45 @@ export function useDrawing2DPersistence(): void {
         notifyDecided(activeModelId);
       });
   }, [activeModelId, activeSourceFile, activation]);
+}
+
+const AXIS_MAP_REVERSE: Record<'x' | 'y' | 'z', 'down' | 'front' | 'side'> = { y: 'down', z: 'front', x: 'side' };
+
+/**
+ * Consume the one-shot restored `SectionConfig` from persistence and write the
+ * store `sectionPlane` (#4153 / #5893) so saved cuts restore on reload even
+ * while `DrawingGenerationActive` stays dormant.
+ */
+export function useRestoredSectionPlane(
+  geometryResult: GeometryResult | null | undefined,
+  displayOptionsOverride?: unknown,
+): void {
+  const storeDisplayOptions = useViewerStore((s) => s.drawing2DDisplayOptions);
+  const activeModelId = useViewerStore((s) => s.activeModelId);
+  const displayOptions = displayOptionsOverride ?? storeDisplayOptions;
+  useEffect(() => {
+    const bounds = geometryResult?.coordinateInfo?.shiftedBounds;
+    if (!bounds || !activeModelId) return;
+    const restored = consumeRestoredSectionConfig(activeModelId);
+    if (!restored) return;
+    const { axis, position: worldPos, flipped, customPlane } = restored.plane;
+    const position = restoredCutPosition(worldPos, bounds.min[axis], bounds.max[axis]);
+    useViewerStore.setState((state) => ({
+      sectionPlane: {
+        ...state.sectionPlane,
+        name: state.sectionPlane.name || FIRST_SECTION_PLANE_NAME,
+        axis: AXIS_MAP_REVERSE[axis],
+        position,
+        flipped,
+        enabled: true,
+        custom: customPlane ? {
+          normal: [customPlane.normal.x, customPlane.normal.y, customPlane.normal.z],
+          distance: customPlane.distance,
+          pickedAt: [customPlane.origin.x, customPlane.origin.y, customPlane.origin.z],
+          tangent: [customPlane.tangent.x, customPlane.tangent.y, customPlane.tangent.z],
+          bitangent: [customPlane.bitangent.x, customPlane.bitangent.y, customPlane.bitangent.z],
+        } : undefined,
+      },
+    }));
+  }, [geometryResult, displayOptions, activeModelId]);
 }

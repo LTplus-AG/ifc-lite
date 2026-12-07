@@ -42,9 +42,10 @@
  * along: the edges to them are withheld by the drop either way.
  */
 
+import { deterministicGlobalId } from '@ifc-lite/parser';
 import { isTypeObject } from './merged-content-key.js';
 import { matchCopy, recordOrigin, textOf, type ModelOrigin, type RecordOrigin } from './merged-content-guids.js';
-import { canUnifyByGlobalId, mintUniqueGuid } from './merged-guid.js';
+import { canUnifyByGlobalId } from './merged-guid.js';
 import { typeSetIds } from './merged-type-sets.js';
 
 /** Where the emit pass will have recorded a GlobalId, or `null` when that is not knowable up front. */
@@ -82,6 +83,8 @@ export class PlannerGuids {
   private readonly copies = new Map<string, KnownRecord[]>();
   /** GlobalIds emitted so far (mirrors `guidToFinalId` keys for deterministic mint collision replay). */
   private readonly emitted = new Map<string, true>();
+  /** GlobalIds in `emitted` whose owning entity may be omitted by the emit pass (rels, containers, type sets). */
+  private readonly uncertainEmitted = new Set<string>();
   private hasCrossSchema = false;
 
   constructor(
@@ -127,15 +130,27 @@ export class PlannerGuids {
     const mintedRecords: [string, KnownRecord][] = [];
     for (const [id, guid] of model.guids) {
       if (model.unifiedEarlier(id) || !model.isIncluded(id) || unified.has(id)) continue;
-      let emittedGuid = guid;
-      if (this.emitted.has(emittedGuid)) {
-        emittedGuid = mintUniqueGuid(emittedGuid, model.modelId, this.emitted, new Set());
-        const copy = copyById.get(id);
-        if (copy !== undefined && !this.hasCrossSchema && model.keepsGuids && !uncertainGuids.has(guid) && !this.records.has(emittedGuid)) {
-          mintedRecords.push([emittedGuid, copy]);
-        }
+      const type = model.typeOf(id);
+      const uncertainEntity = !canUnifyByGlobalId(type) || typeSets.has(id) || this.isContainer(type);
+      if (!this.emitted.has(guid)) {
+        this.emitted.set(guid, true);
+        if (uncertainEntity) this.uncertainEmitted.add(guid);
+        continue;
+      }
+      let emittedGuid = deterministicGlobalId(`${guid}#${model.modelId}`);
+      let n = 0;
+      let skippedUncertain = false;
+      while (this.emitted.has(emittedGuid)) {
+        if (this.uncertainEmitted.has(emittedGuid) || uncertainGuids.has(emittedGuid)) skippedUncertain = true;
+        emittedGuid = deterministicGlobalId(`${guid}#${model.modelId}#${n++}`);
+      }
+      const mintUncertain = uncertainEntity || this.uncertainEmitted.has(guid) || uncertainGuids.has(guid) || skippedUncertain;
+      const copy = copyById.get(id);
+      if (copy !== undefined && !this.hasCrossSchema && model.keepsGuids && !mintUncertain && !this.records.has(emittedGuid)) {
+        mintedRecords.push([emittedGuid, copy]);
       }
       this.emitted.set(emittedGuid, true);
+      if (mintUncertain) this.uncertainEmitted.add(emittedGuid);
     }
     if (!model.keepsGuids) this.hasCrossSchema = true;
     for (const [guid, copy] of copies) this.copies.set(guid, [...this.copies.get(guid) ?? [], copy]);

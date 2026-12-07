@@ -233,3 +233,30 @@ fn depth_limit_on_shared_compound_is_member_order_independent() {
     assert!(pset("(#50,#2)").is_some(), "height 32 succeeds when #50 is visited first");
     assert_eq!(pset("(#50,#2)"), pset("(#2,#50)"), "height 32 produces the same key in both member orders");
 }
+
+#[test]
+fn leaf_unit_height_propagates_for_member_order_independent_depth_checks() {
+    // Compound #60 holds a leaf with an explicit SI unit (#50), so #60 has height 2
+    // (1 for #60 + 1 for #50). Chain #1 -> ... -> #31 -> #60 reaches total depth 33 (> 32);
+    // chain #2 -> ... -> #31 -> #60 reaches total depth 32 (at the limit).
+    let mut nodes: Vec<(u32, String)> = (1..=30u32)
+        .map(|n| (n, format!("#{n}=IFCCOMPLEXPROPERTY('C{n}',$,'U',(#{}));", n + 1)))
+        .collect();
+    nodes.push((31, "#31=IFCCOMPLEXPROPERTY('C31',$,'U',(#60));".to_owned()));
+    nodes.push((50, "#50=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);".to_owned()));
+    nodes.push((60, "#60=IFCCOMPLEXPROPERTY('X',$,'U',(#99));".to_owned()));
+    nodes.push((99, "#99=IFCPROPERTYSINGLEVALUE('Len',$,IFCLENGTHMEASURE(1.),#50);".to_owned()));
+    let members = |id: u32| nodes.iter().find(|(n, _)| *n == id).map(|(_, line)| line.as_bytes());
+    let pset = |list: &str| content_key(format!("#90=IFCPROPERTYSET('g',$,'Pset_UnitDepth',$,{list});").as_bytes(), &members);
+    assert_eq!(pset("(#60,#1)"), None, "direct-first rejects depth 33 with explicit leaf unit");
+    assert_eq!(pset("(#1,#60)"), None, "chain-first also rejects depth 33 with explicit leaf unit");
+    assert!(pset("(#60,#2)").is_some(), "depth 32 with explicit leaf unit succeeds");
+    assert_eq!(pset("(#60,#2)"), pset("(#2,#60)"), "depth 32 matches in both member orders");
+
+    // Unit-free leaf retains height 0: 31 compounds + #60 = depth 32 succeeds in both orders.
+    nodes.last_mut().unwrap().1 = "#99=IFCPROPERTYSINGLEVALUE('Len',$,IFCLENGTHMEASURE(1.),$);".to_owned();
+    let members_no_unit = |id: u32| nodes.iter().find(|(n, _)| *n == id).map(|(_, line)| line.as_bytes());
+    let pset_no_unit = |list: &str| content_key(format!("#90=IFCPROPERTYSET('g',$,'Pset_UnitDepth',$,{list});").as_bytes(), &members_no_unit);
+    assert!(pset_no_unit("(#60,#1)").is_some(), "unit-free leaf retains height 0 at depth 32");
+    assert_eq!(pset_no_unit("(#60,#1)"), pset_no_unit("(#1,#60)"));
+}

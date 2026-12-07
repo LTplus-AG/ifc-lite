@@ -14,7 +14,7 @@
  */
 
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { withoutComments } from './step-comment-skip.js';
+import { unwrapStepListSlot, withoutComments } from './step-comment-skip.js';
 import { filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
 import { readStepSlots, replaceStepArgument } from './step-argument-parser.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
@@ -377,11 +377,13 @@ export function applyInverseFolds(lines: string[], claims: InverseClaims): strin
     const rel = Number(/^#(\d+)=/.exec(lines[i])?.[1]);
     const fold = pending.get(rel);
     if (fold === undefined) continue;
-    const list = readStepSlots(lines[i], maxReferenceId)?.slots[fold.partnerIndex]?.trim();
-    if (list === undefined || !list.startsWith('(') || !list.endsWith(')')) continue;
-    const inner = list.slice(1, -1).trim();
+    const rawList = readStepSlots(lines[i], maxReferenceId)?.slots[fold.partnerIndex];
+    const list = rawList === undefined ? null : unwrapStepListSlot(rawList);
+    if (list === null) continue;
+    const inner = list.inner.trim();
     const added = fold.ids.map(ref => `#${ref}`).join(',');
-    const next = replaceStepArgument(lines[i], fold.partnerIndex, `(${inner === '' ? added : `${inner},${added}`})`, maxReferenceId);
+    const body = withoutComments(list.inner) === '' ? `${inner}${added}` : `${inner},${added}`;
+    const next = replaceStepArgument(lines[i], fold.partnerIndex, `${list.leading}(${body})${list.trailing}`, maxReferenceId);
     if (next === null) continue;
     lines[i] = next;
     pending.delete(rel);

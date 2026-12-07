@@ -1063,8 +1063,12 @@ fn does_not_prune_type_property_sets_after_cross_schema_global_id_only_fallback(
     assert_eq!(lines_of(&out, "IFCWALLTYPE").len(), 1, "{out}");
     let psets = lines_of(&out, "IFCPROPERTYSET");
     assert_eq!(psets.len(), 2, "{out}");
-    assert!(psets.iter().any(|l| l.contains(&format!("'{}'", guid("xp2")))), "{out}");
-    assert!(out.contains("IFCLABEL('60')"), "{out}");
+    let xp2_line = psets.iter().find(|l| l.contains(&format!("'{}'", guid("xp2")))).expect("{out}");
+    let list_open = xp2_line.rfind("(#").expect(xp2_line);
+    let member_id: String = xp2_line[list_open + 2..].chars().take_while(|c| c.is_ascii_digit()).collect();
+    let member_prefix = format!("#{member_id}=");
+    let member_line = out.lines().find(|l| l.starts_with(&member_prefix)).expect("{out}");
+    assert!(member_line.contains("IFCLABEL('60')"), "xp2 target {member_line} must carry '60'\n{out}");
     assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
 }
 
@@ -1161,4 +1165,151 @@ fn records_winning_relating_type_with_leading_comment_trivia_without_false_warni
         "commented winning RelatingType must not emit a false 'not typed by' warning: {:?}",
         stats.warnings
     );
+}
+
+#[test]
+fn folds_into_and_strips_hidden_members_from_comment_prefixed_relationship_lists() {
+    let wt_guid = guid("walltypecf");
+    let w2_guid = guid("wall2cf");
+    let mut fold_a = building("a", &Building::default());
+    fold_a.extend([
+        format!("#40=IFCWALLTYPE('{wt_guid}',$,'WT A',$,$,$,$,$,$,.STANDARD.);"),
+        format!("#41=IFCRELDEFINESBYTYPE('{}',$,$,$,/* members */(#6),/* type */#40);", guid("rdtcfa")),
+    ]);
+    let mut fold_b = building("b", &Building::default());
+    fold_b.extend([
+        format!("#10=IFCWALL('{w2_guid}',$,'Wall 2',$,$,$,$,'W-2',.STANDARD.);"),
+        format!("#11=IFCRELCONTAINEDINSPATIALSTRUCTURE('{}',$,$,$,(#10),#4);", guid("rc2cfb")),
+        format!("#40=IFCWALLTYPE('{wt_guid}',$,'WT A',$,$,$,$,$,$,.STANDARD.);"),
+        format!("#41=IFCRELDEFINESBYTYPE('{}',$,$,$,(#10),#40);", guid("rdtcfb")),
+    ]);
+    let (folded_out, folded_w) = merge(&pair(fold_a.clone(), fold_b), &ifc4());
+    let folded_rels = lines_of(&folded_out, "IFCRELDEFINESBYTYPE");
+    assert_eq!(folded_rels.len(), 1, "{folded_out}");
+    assert!(!folded_w.iter().any(|w| w.contains("Could not add")), "{folded_w:?}");
+    assert!(folded_rels[0].contains("/* members */("), "{}", folded_rels[0]);
+    let wall2_line = lines_of(&folded_out, "IFCWALL").into_iter().find(|l| l.contains(&w2_guid)).unwrap();
+    let wall2_id: String = wall2_line[1..].chars().take_while(|c| c.is_ascii_digit()).collect();
+    assert!(folded_rels[0].contains(&format!("#{wall2_id}")), "{}", folded_rels[0]);
+    assert!(dangling(&folded_out).is_empty(), "{:?}\n{folded_out}", dangling(&folded_out));
+
+    let mut strip_b = building("b", &Building::default());
+    strip_b.extend([
+        format!("#10=IFCWALL('{w2_guid}',$,'Wall 2',$,$,$,$,'W-2',.STANDARD.);"),
+        format!("#11=IFCRELCONTAINEDINSPATIALSTRUCTURE('{}',$,$,$,(#10),#4);", guid("rc2sb")),
+        format!("#40=IFCWALLTYPE('{wt_guid}',$,'WT B',$,$,$,$,$,$,.STANDARD.);"),
+        format!("#41=IFCRELDEFINESBYTYPE('{}',$,$,$,/* members */(#6,#10),#40);", guid("rdtsb")),
+    ]);
+    let (strip_out, _) = merge(&pair(fold_a.clone(), strip_b), &ifc4());
+    let strip_rels = lines_of(&strip_out, "IFCRELDEFINESBYTYPE");
+    assert_eq!(strip_rels.len(), 2, "{strip_out}");
+    let b_rel = strip_rels.iter().find(|l| l.contains(&guid("rdtsb"))).unwrap();
+    let wall1_line = lines_of(&strip_out, "IFCWALL").into_iter().find(|l| l.contains(&guid("wall"))).unwrap();
+    let wall1_id: String = wall1_line[1..].chars().take_while(|c| c.is_ascii_digit()).collect();
+    let b_wall2_line = lines_of(&strip_out, "IFCWALL").into_iter().find(|l| l.contains(&w2_guid)).unwrap();
+    let b_wall2_id: String = b_wall2_line[1..].chars().take_while(|c| c.is_ascii_digit()).collect();
+    assert!(b_rel.contains(&format!("/* members */(#{b_wall2_id})")), "{b_rel}");
+    assert!(!b_rel.contains(&format!("#{wall1_id}")), "{b_rel}");
+
+    let mut strip_all_b = building("b", &Building::default());
+    strip_all_b.extend([
+        format!("#40=IFCWALLTYPE('{wt_guid}',$,'WT B',$,$,$,$,$,$,.STANDARD.);"),
+        format!("#41=IFCRELDEFINESBYTYPE('{}',$,$,$,/* members */(#6),#40);", guid("rdtsall")),
+    ]);
+    let (all_out, _) = merge(&pair(fold_a, strip_all_b), &ifc4());
+    assert_eq!(lines_of(&all_out, "IFCRELDEFINESBYTYPE").len(), 1, "{all_out}");
+    assert!(!all_out.contains(&guid("rdtsall")), "{all_out}");
+}
+
+#[test]
+fn does_not_register_minted_alias_when_uncertain_relationship_collided_with_first_candidate() {
+    let wt_guid = guid("walltypeunc");
+    let wall = guid("wall");
+    let first_candidate = ifc_lite_core::guid::deterministic(&format!("{wall}#b"));
+    let second_candidate = ifc_lite_core::guid::deterministic(&format!("{wall}#b#0"));
+    let mut a = building("a", &Building::default());
+    a.extend([
+        format!("#40=IFCWALLTYPE('{wt_guid}',$,'WT A',$,$,$,$,$,$,.STANDARD.);"),
+        format!("#41=IFCRELDEFINESBYTYPE('{}',$,$,$,(#6),#40);", guid("rdtua")),
+    ]);
+    let b = vec![
+        format!("#1=IFCPROJECT('{}',$,'P',$,$,$,$,$,#3);", guid("pub")),
+        "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);".into(),
+        "#3=IFCUNITASSIGNMENT((#2));".into(),
+        format!("#4=IFCSITE('{}',$,'Site b',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);", guid("siteub")),
+        format!("#5=IFCRELAGGREGATES('{}',$,$,$,#1,(#4));", guid("raub")),
+        format!("#40=IFCWALLTYPE('{wt_guid}',$,'WT A',$,$,$,$,$,$,.STANDARD.);"),
+        format!("#41=IFCRELDEFINESBYTYPE('{first_candidate}',$,$,$,(#6),#40);"),
+        format!("#6=IFCWALL('{wall}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);"),
+        format!("#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('{}',$,$,$,(#6),#4);", guid("rcub")),
+    ];
+    let c = vec![
+        format!("#1=IFCPROJECT('{}',$,'P',$,$,$,$,$,#3);", guid("puc")),
+        "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);".into(),
+        "#3=IFCUNITASSIGNMENT((#2));".into(),
+        format!("#4=IFCSITE('{}',$,'Site c',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);", guid("siteuc")),
+        format!("#5=IFCRELAGGREGATES('{}',$,$,$,#1,(#4));", guid("rauc")),
+        format!("#6=IFCWALL('{second_candidate}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);"),
+        format!("#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('{}',$,$,$,(#6),#4);", guid("rcuc")),
+    ];
+    let files: Vec<(String, String)> = [("a", a), ("b", b), ("c", c)]
+        .into_iter()
+        .map(|(id, lines)| (id.to_string(), file("IFC4", &lines)))
+        .collect();
+    let opts = MergedOptions { drop_empty_containers: true, merge_sites: ContainerMergeStrategy::ByName, ..ifc4() };
+    let (out, _) = merge(&files, &opts);
+    assert_eq!(lines_of(&out, "IFCWALL").len(), 3, "{out}");
+    assert!(out.contains(&guid("siteub")), "{out}");
+    assert!(out.contains(&guid("siteuc")), "{out}");
+    assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
+}
+
+#[test]
+fn does_not_prune_type_property_sets_with_uncompared_property_reference_values() {
+    let wt_guid = guid("walltyperef");
+    let with_ref_set = |tag: &str, set_guid: &str, mat_name: &str, nested: bool| {
+        let mut lines = building(tag, &Building::default());
+        lines.push(format!("#50=IFCMATERIAL('{mat_name}',$,$);"));
+        lines.push("#20=IFCPROPERTYREFERENCEVALUE('Finish',$,$,#50);".into());
+        if nested {
+            lines.push("#21=IFCCOMPLEXPROPERTY('Group',$,'Usage',(#20));".into());
+        }
+        let member = if nested { "#21" } else { "#20" };
+        lines.push(format!("#30=IFCPROPERTYSET('{set_guid}',$,'Pset_Ref',$,({member}));"));
+        lines.push(format!("#40=IFCWALLTYPE('{wt_guid}',$,'WT',$,$,(#30),$,$,$,.STANDARD.);"));
+        if tag == "a" {
+            lines.push(format!("#41=IFCRELDEFINESBYTYPE('{}',$,$,$,(#6),#40);", guid("rdtrefa")));
+        }
+        lines
+    };
+    for nested in [false, true] {
+        let (out, _) = merge(
+            &pair(with_ref_set("a", &guid("refp1"), "Paint", nested), with_ref_set("b", &guid("refp2"), "Tile", nested)),
+            &ifc4(),
+        );
+        assert_eq!(lines_of(&out, "IFCWALLTYPE").len(), 1, "{out}");
+        assert_eq!(lines_of(&out, "IFCPROPERTYSET").len(), 2, "{out}");
+        assert!(out.contains(&guid("refp2")), "{out}");
+        assert!(out.contains("IFCMATERIAL('Tile',$,$)"), "{out}");
+        assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
+    }
+
+    // Control: matching scalar/unit sets on a unified type still prune cleanly.
+    let with_scalar_set = |tag: &str, set_guid: &str| {
+        let mut lines = building(tag, &Building::default());
+        lines.extend([
+            "#50=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);".into(),
+            "#20=IFCPROPERTYSINGLEVALUE('Thickness',$,IFCLENGTHMEASURE(0.2),#50);".into(),
+            format!("#30=IFCPROPERTYSET('{set_guid}',$,'Pset_Scalar',$,(#20));"),
+            format!("#40=IFCWALLTYPE('{wt_guid}',$,'WT',$,$,(#30),$,$,$,.STANDARD.);"),
+        ]);
+        if tag == "a" {
+            lines.push(format!("#41=IFCRELDEFINESBYTYPE('{}',$,$,$,(#6),#40);", guid("rdtsca")));
+        }
+        lines
+    };
+    let (scalar_out, _) = merge(&pair(with_scalar_set("a", &guid("scp1")), with_scalar_set("b", &guid("scp2"))), &ifc4());
+    assert_eq!(lines_of(&scalar_out, "IFCWALLTYPE").len(), 1, "{scalar_out}");
+    assert_eq!(lines_of(&scalar_out, "IFCPROPERTYSET").len(), 1, "{scalar_out}");
+    assert!(!scalar_out.contains(&guid("scp2")), "{scalar_out}");
 }

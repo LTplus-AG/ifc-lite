@@ -26,6 +26,7 @@ use std::collections::{HashMap, HashSet};
 use ifc_lite_core::{parser::StepRecord, IfcType};
 
 use super::guid::content_key::HAS_PROPERTY_SETS;
+use super::guid::SourceRecord;
 use super::line_edit::arg_refs;
 use super::plan::ModelIndex;
 use crate::step_text::ref_spans;
@@ -36,6 +37,53 @@ pub(super) fn type_set_ids(record: &[u8]) -> Vec<u32> {
         .and_then(|r| r.attrs().nth(HAS_PROPERTY_SETS))
         .map(|slot| ref_spans(slot).filter_map(|span| span.id).collect())
         .unwrap_or_default()
+}
+
+/// Attribute index of the member-list slot for property/quantity containers.
+fn member_list_slot(ty: IfcType) -> Option<usize> {
+    if ty.is_subtype_of(IfcType::IfcPropertySet) {
+        Some(4) // HasProperties
+    } else if ty.is_subtype_of(IfcType::IfcQuantitySet) {
+        Some(5) // Quantities (IfcElementQuantity)
+    } else if ty.is_subtype_of(IfcType::IfcComplexProperty) {
+        Some(3) // HasProperties
+    } else if ty.is_subtype_of(IfcType::IfcPhysicalComplexQuantity) {
+        Some(2) // HasQuantities
+    } else {
+        None
+    }
+}
+
+/// True when a type object's `HasPropertySets` contains an `IfcPropertyReferenceValue` with a non-`$` reference.
+fn record_has_uncompared_ref(record: &SourceRecord<'_>) -> bool {
+    let Some(kw) = StepRecord::parse(record.line).and_then(|r| r.keyword()) else { return false };
+    if !IfcType::from_str(kw).is_subtype_of(IfcType::IfcTypeObject) { return false; }
+    let mut queue = type_set_ids(record.line);
+    let mut visited: HashSet<u32> = queue.iter().copied().collect();
+    let mut i = 0;
+    while let Some(&id) = queue.get(i) {
+        i += 1;
+        let Some(bytes) = record.origin.line(id) else { continue };
+        let Some(parsed) = StepRecord::parse(bytes) else { return true };
+        let Some(member_kw) = parsed.keyword() else { continue };
+        let ty = IfcType::from_str(member_kw);
+        if ty.is_subtype_of(IfcType::IfcPropertyReferenceValue) {
+            let Some(slot) = parsed.attrs().nth(3) else { return true };
+            if ref_spans(slot).next().is_some() { return true; }
+            continue;
+        }
+        let Some(list_idx) = member_list_slot(ty) else { continue };
+        let Some(slot) = parsed.attrs().nth(list_idx) else { return true };
+        for next in ref_spans(slot).filter_map(|span| span.id) {
+            if visited.insert(next) { queue.push(next); }
+        }
+    }
+    false
+}
+
+/// Whether either unified type carries an uncompared `IfcPropertyReferenceValue` reference (#12648).
+pub(super) fn has_uncompared_ref(earlier: &SourceRecord<'_>, later: &SourceRecord<'_>) -> bool {
+    record_has_uncompared_ref(earlier) || record_has_uncompared_ref(later)
 }
 
 /// The local ids of one later model that no written record would name: see

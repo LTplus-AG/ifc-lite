@@ -241,7 +241,8 @@ function memberKey(
   const kind = head === null ? 'none' : keyedKind(text.slice(head.typeStart, head.typeEnd).toUpperCase());
   if (kind !== 'compound') {
     const mode: Keyed = kind === 'leaf' || kind === 'derivedUnit' ? kind : 'none';
-    return { key: normalise(text, member, mode, false, walk).key, cyclic: false, height: 0 };
+    const leaf = normalise(text, member, mode, false, walk);
+    return { key: leaf.key, cyclic: false, height: leaf.maxChildHeight };
   }
   if (walk.ancestors.includes(id)) return { key: undefined, cyclic: true, height: 0 };
   const cached = walk.memo.get(id);

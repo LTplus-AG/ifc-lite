@@ -222,7 +222,8 @@ fn member_key(id: u32, record: &[u8], members: Members<'_>, walk: &mut CompoundW
     let kind = StepRecord::parse(record).and_then(|r| r.keyword()).map_or(Keyed::None, keyed_kind);
     if kind != Keyed::Compound {
         let mode = if matches!(kind, Keyed::Leaf | Keyed::DerivedUnit) { kind } else { Keyed::None };
-        return (Some(normalise_with(record, members, mode, false, walk).0), false, 0);
+        let (raw, _, height) = normalise_with(record, members, mode, false, walk);
+        return (Some(raw), false, height);
     }
     if walk.ancestors.contains(&id) {
         return (None, true, 0);

@@ -10,7 +10,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { IfcParser } from '@ifc-lite/parser';
+import { deterministicGlobalId, IfcParser } from '@ifc-lite/parser';
 import { MergedExporter, type MergeExportOptions, type MergeModelInput } from './merged-exporter.js';
 import { stepRecordHead } from './step-record-frame.js';
 
@@ -875,8 +875,12 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     expect(linesOf(content, 'IFCWALLTYPE')).toHaveLength(1);
     const psets = linesOf(content, 'IFCPROPERTYSET');
     expect(psets).toHaveLength(2);
-    expect(psets).toContainEqual(expect.stringContaining(`'${guid('xp2')}'`));
-    expect(content).toContain("IFCLABEL('60')");
+    const xp2Line = psets.find(l => l.includes(`'${guid('xp2')}'`));
+    expect(xp2Line).toBeDefined();
+    const memberId = /\(\s*#(\d+)\s*\)\s*\)\s*;/.exec(xp2Line!)?.[1];
+    expect(memberId).toBeDefined();
+    const memberLine = content.split('\n').find(l => l.startsWith(`#${memberId}=`));
+    expect(memberLine).toContain("IFCLABEL('60')");
     expect(dangling(content)).toEqual([]);
   });
 
@@ -953,5 +957,187 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     expect(linesOf(content, 'IFCWALLTYPE')).toHaveLength(2);
     expect(linesOf(content, 'IFCRELDEFINESBYTYPE')).toHaveLength(2);
     expect(warnings.some(w => w.includes('not typed by'))).toBe(false);
+  });
+
+  it('folds into and strips hidden members from comment-prefixed relationship list slots', async () => {
+    const wtGuid = guid('walltypecf');
+    const w2Guid = guid('wall2cf');
+    // Part A: fold B's wall #10 into A's comment-prefixed RelatedObjects list.
+    const foldA = [
+      ...building('a'),
+      `#40=IFCWALLTYPE('${wtGuid}',$,'WT A',$,$,$,$,$,$,.STANDARD.);`,
+      `#41=IFCRELDEFINESBYTYPE('${guid('rdtcfa')}',$,$,$,/* members */(#6),/* type */#40);`,
+    ];
+    const foldB = [
+      ...building('b'),
+      `#10=IFCWALL('${w2Guid}',$,'Wall 2',$,$,$,$,'W-2',.STANDARD.);`,
+      `#11=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('rc2cfb')}',$,$,$,(#10),#4);`,
+      `#40=IFCWALLTYPE('${wtGuid}',$,'WT A',$,$,$,$,$,$,.STANDARD.);`,
+      `#41=IFCRELDEFINESBYTYPE('${guid('rdtcfb')}',$,$,$,(#10),#40);`,
+    ];
+    const folded = await merge([await model('a', foldA), await model('b', foldB)]);
+    const foldedRels = linesOf(folded.content, 'IFCRELDEFINESBYTYPE');
+    expect(foldedRels).toHaveLength(1);
+    expect(folded.warnings.some(w => w.includes('Could not add'))).toBe(false);
+    expect(foldedRels[0]).toContain('/* members */(');
+    const wall2Id = /^#(\d+)=/.exec(linesOf(folded.content, 'IFCWALL').find(l => l.includes(w2Guid))!)![1];
+    expect(foldedRels[0]).toContain(`#${wall2Id}`);
+    expect(dangling(folded.content)).toEqual([]);
+
+    // Part B: strip claimed #6 from B's comment-prefixed list /* members */(#6,#10), leaving only #10.
+    const stripB = [
+      ...building('b'),
+      `#10=IFCWALL('${w2Guid}',$,'Wall 2',$,$,$,$,'W-2',.STANDARD.);`,
+      `#11=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('rc2sb')}',$,$,$,(#10),#4);`,
+      `#40=IFCWALLTYPE('${wtGuid}',$,'WT B',$,$,$,$,$,$,.STANDARD.);`,
+      `#41=IFCRELDEFINESBYTYPE('${guid('rdtsb')}',$,$,$,/* members */(#6,#10),#40);`,
+    ];
+    const stripped = await merge([await model('a', foldA), await model('b', stripB)]);
+    const strippedRels = linesOf(stripped.content, 'IFCRELDEFINESBYTYPE');
+    expect(strippedRels).toHaveLength(2);
+    const bRel = strippedRels.find(l => l.includes(guid('rdtsb')))!;
+    const wall1Id = /^#(\d+)=/.exec(linesOf(stripped.content, 'IFCWALL').find(l => l.includes(WALL))!)![1];
+    const bWall2Id = /^#(\d+)=/.exec(linesOf(stripped.content, 'IFCWALL').find(l => l.includes(w2Guid))!)![1];
+    expect(bRel).toContain(`/* members */(#${bWall2Id})`);
+    expect(bRel).not.toContain(`#${wall1Id}`);
+
+    // When all members of a comment-prefixed list are stripped, withhold the relationship.
+    const stripAllB = [
+      ...building('b'),
+      `#40=IFCWALLTYPE('${wtGuid}',$,'WT B',$,$,$,$,$,$,.STANDARD.);`,
+      `#41=IFCRELDEFINESBYTYPE('${guid('rdtsall')}',$,$,$,/* members */(#6),#40);`,
+    ];
+    const strippedAll = await merge([await model('a', foldA), await model('b', stripAllB)]);
+    expect(linesOf(strippedAll.content, 'IFCRELDEFINESBYTYPE')).toHaveLength(1);
+    expect(strippedAll.content).not.toContain(guid('rdtsall'));
+  });
+
+  it('does not register a minted alias when an uncertain relationship collided with the first mint candidate', async () => {
+    const wtGuid = guid('walltypeunc');
+    const firstCandidate = deterministicGlobalId(`${WALL}#b`);
+    const secondCandidate = deterministicGlobalId(`${WALL}#b#0`);
+    const a = [
+      ...building('a'),
+      `#40=IFCWALLTYPE('${wtGuid}',$,'WT A',$,$,$,$,$,$,.STANDARD.);`,
+      `#41=IFCRELDEFINESBYTYPE('${guid('rdtua')}',$,$,$,(#6),#40);`,
+    ];
+    // Model B places a redundant (omitted by claimInverses) IFCRELDEFINESBYTYPE with GlobalId === firstCandidate
+    // BEFORE B's edited wall. Replay skips firstCandidate -> secondCandidate, while emit omits the rel and uses firstCandidate.
+    const b = [
+      `#1=IFCPROJECT('${guid('pub')}',$,'P',$,$,$,$,$,#3);`,
+      '#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      '#3=IFCUNITASSIGNMENT((#2));',
+      `#4=IFCSITE('${guid('siteub')}',$,'Site b',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);`,
+      `#5=IFCRELAGGREGATES('${guid('raub')}',$,$,$,#1,(#4));`,
+      `#40=IFCWALLTYPE('${wtGuid}',$,'WT A',$,$,$,$,$,$,.STANDARD.);`,
+      `#41=IFCRELDEFINESBYTYPE('${firstCandidate}',$,$,$,(#6),#40);`,
+      `#6=IFCWALL('${WALL}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);`,
+      `#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('rcub')}',$,$,$,(#6),#4);`,
+    ];
+    // Model C carries an edited wall under secondCandidate in its own Site c: must NOT unify onto B's wall, so Site c survives.
+    const c = [
+      `#1=IFCPROJECT('${guid('puc')}',$,'P',$,$,$,$,$,#3);`,
+      '#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      '#3=IFCUNITASSIGNMENT((#2));',
+      `#4=IFCSITE('${guid('siteuc')}',$,'Site c',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);`,
+      `#5=IFCRELAGGREGATES('${guid('rauc')}',$,$,$,#1,(#4));`,
+      `#6=IFCWALL('${secondCandidate}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);`,
+      `#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('rcuc')}',$,$,$,(#6),#4);`,
+    ];
+    const { content } = await merge(
+      [await model('a', a), await model('b', b), await model('c', c)],
+      { dropEmptyContainers: true, mergeSites: 'by-name' },
+    );
+    expect(linesOf(content, 'IFCWALL')).toHaveLength(3);
+    expect(content).toContain(guid('siteub'));
+    expect(content).toContain(guid('siteuc'));
+    expect(dangling(content)).toEqual([]);
+  });
+
+  it('does not prune type property sets carrying uncompared IfcPropertyReferenceValue references', async () => {
+    const wtGuid = guid('walltyperef');
+    const withRefSet = (tag: string, setGuid: string, matName: string, nested: boolean) => [
+      ...building(tag),
+      `#50=IFCMATERIAL('${matName}',$,$);`,
+      "#20=IFCPROPERTYREFERENCEVALUE('Finish',$,$,#50);",
+      ...(nested ? ["#21=IFCCOMPLEXPROPERTY('Group',$,'Usage',(#20));"] : []),
+      `#30=IFCPROPERTYSET('${setGuid}',$,'Pset_Ref',$,(${nested ? '#21' : '#20'}));`,
+      `#40=IFCWALLTYPE('${wtGuid}',$,'WT',$,$,(#30),$,$,$,.STANDARD.);`,
+      ...(tag === 'a' ? [`#41=IFCRELDEFINESBYTYPE('${guid('rdtrefa')}',$,$,$,(#6),#40);`] : []),
+    ];
+    for (const nested of [false, true]) {
+      const { content } = await merge([
+        await model('a', withRefSet('a', guid('refp1'), 'Paint', nested)),
+        await model('b', withRefSet('b', guid('refp2'), 'Tile', nested)),
+      ]);
+      expect(linesOf(content, 'IFCWALLTYPE')).toHaveLength(1);
+      expect(linesOf(content, 'IFCPROPERTYSET')).toHaveLength(2);
+      expect(content).toContain(guid('refp2'));
+      expect(content).toContain("IFCMATERIAL('Tile',$,$)");
+      expect(dangling(content)).toEqual([]);
+    }
+
+    // Control: matching scalar/unit sets on a unified type still prune cleanly.
+    const withScalarSet = (tag: string, setGuid: string) => [
+      ...building(tag),
+      '#50=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      "#20=IFCPROPERTYSINGLEVALUE('Thickness',$,IFCLENGTHMEASURE(0.2),#50);",
+      `#30=IFCPROPERTYSET('${setGuid}',$,'Pset_Scalar',$,(#20));`,
+      `#40=IFCWALLTYPE('${wtGuid}',$,'WT',$,$,(#30),$,$,$,.STANDARD.);`,
+      ...(tag === 'a' ? [`#41=IFCRELDEFINESBYTYPE('${guid('rdtsca')}',$,$,$,(#6),#40);`] : []),
+    ];
+    const scalarRes = await merge([
+      await model('a', withScalarSet('a', guid('scp1'))),
+      await model('b', withScalarSet('b', guid('scp2'))),
+    ]);
+    expect(linesOf(scalarRes.content, 'IFCWALLTYPE')).toHaveLength(1);
+    expect(linesOf(scalarRes.content, 'IFCPROPERTYSET')).toHaveLength(1);
+    expect(scalarRes.content).not.toContain(guid('scp2'));
+  });
+
+  it('propagates leaf unit height so shared-compound depth checks are member-order independent', async () => {
+    const psetGuid = guid('psetuh');
+    const makeModel = (tag: string, order: string, chainLen: number, withUnit: boolean) => {
+      const lines = [
+        ...building(tag),
+        '#50=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+        `#99=IFCPROPERTYSINGLEVALUE('Len',$,IFCLENGTHMEASURE(1.),${withUnit ? '#50' : '$'});`,
+        "#60=IFCCOMPLEXPROPERTY('X',$,'U',(#99));",
+      ];
+      for (let i = 1; i <= chainLen; i++) {
+        const next = i === chainLen ? 60 : 100 + i + 1;
+        lines.push(`#${100 + i}=IFCCOMPLEXPROPERTY('C${i}',$,'U',(#${next}));`);
+      }
+      lines.push(
+        `#30=IFCPROPERTYSET('${psetGuid}',$,'Pset_Depth',$,${order});`,
+        `#31=IFCRELDEFINESBYPROPERTIES('${guid(`rduh${tag}`)}',$,$,$,(#6),#30);`,
+      );
+      return lines;
+    };
+    // 31 compounds + X + SIUnit = depth 33 (> 32): BOTH direct-first and chain-first fail closed (kept apart).
+    const directFirst = await merge([
+      await model('a', makeModel('a', '(#60,#101)', 31, true)),
+      await model('b', makeModel('b', '(#60,#101)', 31, true)),
+    ]);
+    expect(linesOf(directFirst.content, 'IFCPROPERTYSET')).toHaveLength(2);
+    const chainFirst = await merge([
+      await model('a', makeModel('a', '(#101,#60)', 31, true)),
+      await model('b', makeModel('b', '(#101,#60)', 31, true)),
+    ]);
+    expect(linesOf(chainFirst.content, 'IFCPROPERTYSET')).toHaveLength(2);
+
+    // 30 compounds + X + SIUnit = depth 32: succeeds and unifies regardless of member order.
+    const atLimitWithUnit = await merge([
+      await model('a', makeModel('a', '(#60,#101)', 30, true)),
+      await model('b', makeModel('b', '(#101,#60)', 30, true)),
+    ]);
+    expect(linesOf(atLimitWithUnit.content, 'IFCPROPERTYSET')).toHaveLength(1);
+
+    // Unit-free leaf keeps height 0: 31 compounds + X = depth 32 succeeds and unifies regardless of order.
+    const unitFreeAtLimit = await merge([
+      await model('a', makeModel('a', '(#60,#101)', 31, false)),
+      await model('b', makeModel('b', '(#101,#60)', 31, false)),
+    ]);
+    expect(linesOf(unitFreeAtLimit.content, 'IFCPROPERTYSET')).toHaveLength(1);
   });
 });

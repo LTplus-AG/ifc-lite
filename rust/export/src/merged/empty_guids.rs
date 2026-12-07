@@ -4,9 +4,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use ifc_lite_core::IfcType;
+use ifc_lite_core::{guid::deterministic, IfcType};
 
-use super::super::guid::{can_unify_by_global_id, can_unify_converted_type, extract_global_id_fast, match_copy, GuidMinter, Match, Origin, SourceRecord};
+use super::super::guid::{can_unify_by_global_id, can_unify_converted_type, extract_global_id_fast, match_copy, Match, Origin, SourceRecord};
 use super::super::plan::ModelIndex;
 use super::super::type_sets::type_set_ids;
 use super::super::units::units_compatible;
@@ -66,9 +66,10 @@ pub(super) struct PlannerGuids<'c> {
     records: HashMap<String, Record<'c>>,
     /// Copies the emit loop re-stamps from a GlobalId because their content differs, in write order.
     copies: HashMap<String, Vec<Known<'c>>>,
-    /// GlobalIds emitted so far (mirrors `emitted_guids` + `GuidMinter` for deterministic mint replay).
+    /// GlobalIds emitted so far (mirrors `emitted_guids` for deterministic mint replay).
     emitted: HashSet<String>,
-    minter: GuidMinter,
+    /// GlobalIds in `emitted` whose owning entity may be omitted by the emit loop (rels, containers, type sets).
+    uncertain_emitted: HashSet<String>,
     has_cross_schema: bool,
 }
 
@@ -79,7 +80,7 @@ impl<'c> PlannerGuids<'c> {
             records: HashMap::new(),
             copies: HashMap::new(),
             emitted: HashSet::new(),
-            minter: GuidMinter::new(),
+            uncertain_emitted: HashSet::new(),
             has_cross_schema: false,
         }
     }
@@ -146,21 +147,37 @@ impl<'c> PlannerGuids<'c> {
             }
         }
         let mut minted_records: Vec<(String, Known<'c>)> = Vec::new();
-        for (id, _, g) in &guids {
+        for (id, ty, g) in &guids {
             if unified.contains_key(id) { continue; }
-            let mut emitted_guid = g.clone();
-            if self.emitted.contains(&emitted_guid) {
-                emitted_guid = self.minter.mint(&emitted_guid, m.salt, &self.emitted, &HashSet::new());
-                if copy_by_id.contains_key(id)
-                    && !self.has_cross_schema
-                    && m.schemas.0 == m.schemas.1
-                    && !uncertain_guids.contains(g.as_str())
-                    && !self.records.contains_key(&emitted_guid)
-                {
-                    let ty = m.index.type_of.get(id).map(String::as_str).unwrap_or("");
-                    minted_records.push((emitted_guid.clone(), (id.saturating_add(m.base), m.scale, is_container_type(ty), source(*id))));
-                }
+            let uncertain_entity = !can_unify_by_global_id(ty, None) || type_sets.contains(id) || is_container_type(ty);
+            if !self.emitted.contains(g) {
+                self.emitted.insert(g.clone());
+                if uncertain_entity { self.uncertain_emitted.insert(g.clone()); }
+                continue;
             }
+            let mut emitted_guid = deterministic(&format!("{g}#{}", m.salt));
+            let mut n: u32 = 0;
+            let mut skipped_uncertain = false;
+            while self.emitted.contains(&emitted_guid) {
+                if self.uncertain_emitted.contains(&emitted_guid) || uncertain_guids.contains(emitted_guid.as_str()) {
+                    skipped_uncertain = true;
+                }
+                emitted_guid = deterministic(&format!("{g}#{}#{n}", m.salt));
+                n = n.wrapping_add(1);
+            }
+            let mint_uncertain = uncertain_entity
+                || self.uncertain_emitted.contains(g)
+                || uncertain_guids.contains(g.as_str())
+                || skipped_uncertain;
+            if copy_by_id.contains_key(id)
+                && !self.has_cross_schema
+                && m.schemas.0 == m.schemas.1
+                && !mint_uncertain
+                && !self.records.contains_key(&emitted_guid)
+            {
+                minted_records.push((emitted_guid.clone(), (id.saturating_add(m.base), m.scale, is_container_type(ty), source(*id))));
+            }
+            if mint_uncertain { self.uncertain_emitted.insert(emitted_guid.clone()); }
             self.emitted.insert(emitted_guid);
         }
         if m.schemas.0 != m.schemas.1 {

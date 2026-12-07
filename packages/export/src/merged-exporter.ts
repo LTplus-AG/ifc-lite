@@ -42,7 +42,7 @@ import { planApplicationUnify, type WrittenApplications } from './merged-applica
 import { armMergedModel } from './schema-converter-material-referent.js';
 import { PlannerGuids } from './merged-planner-guids.js';
 import { SharedProductShapes } from './merged-shared-shape.js';
-import { withheldTypeSets, type TypeSetVisibility } from './merged-type-sets.js';
+import { hasUncomparedTypeSetRef, withheldTypeSets, type TypeSetVisibility } from './merged-type-sets.js';
 import { isContentComparable, MergedGuids, recordOrigin, type ModelOrigin } from './merged-content-guids.js';
 import {
   canUnifyByGlobalId, canUnifyEmittedRecord, isRootedType, isRelationshipType,
@@ -1103,7 +1103,7 @@ export class MergedExporter {
         if (prior === 'apart') keptApart.add(id);
         if (prior === undefined || prior === 'apart' || !firstLocal) continue;
         sharedRemap.set(id, prior.finalId); skipEntityIds.add(id);
-        if (isContentComparable(prior, origin)) verifiedTypes.add(id);
+        if (isContentComparable(prior, origin) && !hasUncomparedTypeSetRef(prior, origin, id)) verifiedTypes.add(id);
       }
       for (const id of withheldTypeSets(completeIndex, origin.bytes, skipEntityIds, localGuids, visibility, verifiedTypes)) skipEntityIds.add(id); // sets only a content-verified unified type named (#12648)
     }

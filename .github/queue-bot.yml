@@ -77,9 +77,12 @@ queue_ref:
 # concurrent standard-runner jobs. At 3 (2026-12-06) the runs starved each
 # other: the first three ran past batch_timeout_min and were rebuilt. Two runs
 # get close to their ~28 min critical path, landing about as many PRs per hour
-# as 3 with less timeout risk and less CI lost when a run fails. max_size is
-# parsed but not yet used: every run holds one PR (core/plan.ts build()) until
-# batching lands.
+# as 3 with less timeout risk and less CI lost when a run fails.
+# max_size: PRs per run (apps/queue-bot/src/core/batching.ts). A run takes up to
+# max_size consecutive PRs while fewer than adaptive_below_failure_rate of the
+# last 20 PRs tested failed for real (and at least 5 were tested); otherwise one.
+# Each PR still lands as its own squash commit; only the last one's tree is the
+# tested tree. A real failure of a multi-PR run bisects it instead of ejecting.
 batching: { max_size: 1, adaptive_below_failure_rate: 0.15, parallel: 2 }
 singletons: { paths: ["tests/perf-ratchets/**"] }
 # Signatures are regexes tested (case-insensitively) against "<job>:<failed step>" and

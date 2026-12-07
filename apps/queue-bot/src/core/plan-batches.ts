@@ -108,6 +108,103 @@ export function evaluateRuns(refSha: string, runs: readonly RunState[], required
 function discard(ctx: PlanContext, b: BatchMemory): void {
   ctx.deleteRef(b.ref);
   if (b.refSha !== null) ctx.cancelRuns(b.id, b.ref, b.refSha);
+  const landed = b.entries.filter((e) => e.merged);
+  if (landed.length > 0) {
+    const rest = b.entries.filter((e) => !e.merged).map((e) => `#${e.pr}`);
+    const lastMerged = landed[landed.length - 1];
+    const onIntermediate = lastMerged?.mergeSha !== undefined && lastMerged.mergeSha === ctx.world.base.sha;
+    const where = onIntermediate ? 'main holds an exact but untested intermediate tree' : `main moved to ${ctx.world.base.sha.slice(0, 7)}`;
+    ctx.emit({
+      kind: 'alert',
+      severity: 'info',
+      text: `${b.ref} dropped after #${landed.map((e) => e.pr).join(', #')} merged: ${where}; ${rest.join(', ')} requeued`,
+    });
+  }
+}
+
+/**
+ * The batch still sits where it was built. Stacked: on the tip of the batch
+ * below. At the bottom with nothing merged: on `main` or the tip `main`'s tree
+ * equals. Partly merged (C-8): `main` must still be the commit its last merged
+ * entry landed as; anything else means something landed between two entries
+ * of one batch, and the batch is dropped before another entry merges
+ * (`checkBase` has already safety-paused for a `main` the queue did not write).
+ */
+function onValidBase(ctx: PlanContext, b: BatchMemory, prev: BatchMemory | undefined): boolean {
+  const { mem } = ctx;
+  if (prev) return b.baseSha === prev.refSha;
+  const lastMerged = b.entries.filter((e) => e.merged).pop();
+  if (lastMerged) return lastMerged.mergeSha !== undefined && lastMerged.mergeSha === mem.baseSha;
+  return b.baseSha === mem.baseSha || b.baseSha === mem.baseEquivalent;
+}
+
+/**
+ * Merges the next entry of a green batch on `main`, one entry per tick: each
+ * merge needs the commit the previous one landed as (`expectedBaseSha`), which
+ * only the runtime learns. Every entry's merge is checked by `merge.ts`
+ * against the tree recorded for it on the batch ref, on the previous entry's
+ * commit; the last entry's tree is the tested tip tree, so once the batch has
+ * landed `main` equals what CI tested.
+ *
+ * Nothing merges until every unmerged entry is ready to: a batch that starts
+ * landing should finish, not stop half-way behind a pending signal.
+ *
+ * A clean refusal (GitHub did not merge) comes back as `mergeRefused` on the
+ * entry: retried after a backoff, and after `MAX_MERGE_REFUSALS` the batch is
+ * dropped and rebuilt, so a refusal never waits for the batch timeout.
+ */
+function mergeNext(ctx: PlanContext, b: BatchMemory, notYet: ReadonlyMap<number, string>): 'keep' | 'discard' {
+  const open = b.entries.filter((e) => !e.merged);
+  const next = open[0];
+  if (!next) return 'keep';
+  const refused = next.mergeRefused;
+  if (refused && refused.count >= MAX_MERGE_REFUSALS) {
+    ctx.emit({
+      kind: 'alert',
+      severity: 'info',
+      text: `GitHub refused to merge #${next.pr} from ${b.ref} ${refused.count} times (last: ${refused.detail}); dropping the batch, its PRs are rebuilt on main`,
+    });
+    return 'discard';
+  }
+  const waiting = open.find((e) => notYet.has(e.pr));
+  if (waiting) {
+    for (const e of open) {
+      ctx.notes.set(e.pr, e === waiting ? `Passed on ${b.ref}; waiting to merge: ${notYet.get(e.pr)}` : `Passed on ${b.ref}; waiting to merge with #${waiting.pr}`);
+    }
+    return 'keep';
+  }
+  const missing = open.find((e) => e.tree === null || e.tree === '');
+  if (missing) {
+    ctx.emit({ kind: 'alert', severity: 'page', text: `${b.ref} passed but has no recorded tree for #${missing.pr}; not merging` });
+    return 'keep';
+  }
+  const last = b.entries[b.entries.length - 1];
+  if (b.tipTree && last.tree !== b.tipTree) {
+    ctx.emit({ kind: 'alert', severity: 'page', text: `${b.ref} passed but its last entry's tree ${last.tree?.slice(0, 7)} is not the tested tip tree ${b.tipTree.slice(0, 7)}; not merging` });
+    return 'keep';
+  }
+  if (refused && ctx.world.now < refused.at + mergeRetryMs(refused.count)) {
+    ctx.notes.set(next.pr, `Passed on ${b.ref}; GitHub refused the merge (${refused.detail}), retrying`);
+    return 'keep';
+  }
+  ctx.mutate({ kind: 'mergeEntry', batchId: b.id, pr: next.pr, headSha: next.headSha, expectTree: next.tree ?? '' });
+  ctx.notes.set(next.pr, `Merging from ${b.ref}${b.entries.length > 1 ? ` (${b.entries.length - open.length + 1} of ${b.entries.length})` : ''}`);
+  return 'keep';
+}
+
+/**
+ * Clean merge refusals of one entry (GitHub did not act: 405 "Base branch was
+ * modified", 409, 422, a PR closed or retargeted) before the batch is dropped
+ * and its PRs rebuilt. Below it, the merge is planned again after a backoff.
+ */
+export const MAX_MERGE_REFUSALS = 3;
+
+/** Maximum time a partly merged batch may wait between entries (e.g. pending PR signal) before dropping. */
+export const LANDING_TIMEOUT_MS = 15 * 60_000;
+
+/** Spacing after a refused merge: 30 s on the 1st refusal, 60 s on the 2nd (3rd drops the batch). */
+export function mergeRetryMs(refused: number): number {
+  return 30_000 * 2 ** Math.min(Math.max(refused - 1, 0), 2);
 }
 
 /** Grace window past `batch_timeout_min` for a green batch held only by a pending PR-side readiness signal. */
@@ -117,6 +214,8 @@ const PASSED_WAIT_GRACE_MS = 15 * 60_000;
 export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
   const { world, mem, policy } = ctx;
   const kept: BatchMemory[] = [];
+  /** Batches whose required checks passed AND every batch below them passed this tick. */
+  const passed = new Set<string>();
   let broken = false;
 
   for (const b of mem.batches) {
@@ -126,48 +225,56 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
       continue;
     }
 
-    if (b.conflict) {
-      const culprit = b.entries.find((e) => e.pr === b.conflict?.pr);
-      eject(ctx, b.conflict.pr, culprit?.headSha ?? '', 'conflict', b.conflict.detail);
+    if (!onValidBase(ctx, b, prev)) {
       discard(ctx, b);
       broken = true;
       continue;
     }
 
-    const validBases = prev ? [prev.refSha] : [mem.baseSha, mem.baseEquivalent];
-    if (!validBases.includes(b.baseSha)) {
-      discard(ctx, b);
-      broken = true;
-      continue;
-    }
-
+    const conflictIdx = b.conflict ? b.entries.findIndex((e) => e.pr === b.conflict?.pr) : -1;
     let invalid = false;
+    let prefixInvalid = false;
     // A required signal still pending on an entry holds that entry's merge (but never ejects).
     const notYet = new Map<number, string>();
-    for (const e of b.entries) {
+    for (let i = 0; i < b.entries.length; i++) {
+      const e = b.entries[i];
       if (e.merged) continue;
+      const isConflictPr = b.conflict !== null && i === conflictIdx;
+      const inPrefix = b.conflict !== null && (conflictIdx < 0 || i <= conflictIdx);
       const pr = ctx.prs.get(e.pr);
       if (!pr || !isQueueLabelled(pr, policy)) {
         delete mem.entries[String(e.pr)];
         invalid = true;
+        if (inPrefix) prefixInvalid = true;
         continue;
       }
       if (pr.headSha !== e.headSha) {
         // New head: the PR goes back to WAITING (entry reset in the candidate pass).
         ctx.notes.set(e.pr, `Removed from ${b.ref}: new commits pushed`);
         invalid = true;
+        if (inPrefix) prefixInvalid = true;
         continue;
       }
       const r = readiness(pr, policy);
       // Pending signals (mergeability recomputing after a merge) never eject.
       if (!r.ready && !r.pending) {
+        // A PR conflicting with main may also read `mergeable: dirty`; keep `conflict` as the ejection reason.
+        if (isConflictPr && r.rule === 'mergeable') continue;
         invalid = true;
-        if (r.rule === 'hold') continue;
+        if (inPrefix) prefixInvalid = true;
+        if (r.rule === 'hold' || r.rule === 'base-branch') continue;
         eject(ctx, e.pr, e.headSha, 'not-ready', r.reason);
       } else if (!r.ready && r.rule !== 'mergeable') {
         // Mergeability recomputing is GitHub's own state, not a signal: the tested tree is what lands.
         notYet.set(e.pr, r.reason);
       }
+    }
+    if (b.conflict && !prefixInvalid) {
+      const culprit = conflictIdx >= 0 ? b.entries[conflictIdx] : undefined;
+      eject(ctx, b.conflict.pr, culprit?.headSha ?? '', 'conflict', b.conflict.detail);
+      discard(ctx, b);
+      broken = true;
+      continue;
     }
     if (invalid) {
       discard(ctx, b);
@@ -184,11 +291,14 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
     // A batch stuck in `building` (the runtime never recorded the build) times out from creation.
     const since = b.testingSince ?? b.createdAt;
     const age = world.now - since;
-    // A green batch with nothing holding the merge is not discarded for age: the
-    // bottom one merges, a stacked one waits for `prev`, and a safety pause keeps it.
-    // One held by a pending PR-side signal gets a short grace, then is dropped
-    // (the PR keeps its place and is rebuilt once that signal clears).
-    if (result?.state === 'passed' && notYet.size > 0 && age > timeoutMs + PASSED_WAIT_GRACE_MS) {
+    // A batch that has started landing gets a dedicated landing timeout (`LANDING_TIMEOUT_MS`)
+    // instead of the 90-min test timeout: a merge past minute 89 still finishes, while any
+    // non-safety-paused stall (pending PR signals or repeated HTTP 429s that do not record
+    // `mergeRefused`) drops instead of leaving `main` on an intermediate tree indefinitely.
+    // Safety-paused time is excluded because `resumeQueue` / `resumeSafety` refresh `lastMergedAt`.
+    // A green batch not yet landing gets PASSED_WAIT_GRACE_MS past batch_timeout_min.
+    const landing = b.entries.some((e) => e.merged);
+    if (!landing && result?.state === 'passed' && notYet.size > 0 && age > timeoutMs + PASSED_WAIT_GRACE_MS) {
       ctx.emit({
         kind: 'alert',
         severity: 'info',
@@ -198,7 +308,7 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
       broken = true;
       continue;
     }
-    if (result?.state !== 'passed' && age > timeoutMs) {
+    if (!landing && result?.state !== 'passed' && age > timeoutMs) {
       ctx.emit({
         kind: 'alert',
         severity: 'info',
@@ -208,8 +318,30 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
       broken = true;
       continue;
     }
+    if (landing && !mem.pause.safety) {
+      const landingSince = b.lastMergedAt ?? since + timeoutMs;
+      if (world.now - landingSince > LANDING_TIMEOUT_MS) {
+        ctx.emit({
+          kind: 'alert',
+          severity: 'info',
+          text: `${b.ref} timed out while landing remaining entries after ${Math.round(LANDING_TIMEOUT_MS / 60_000)} min; dropping and requeuing`,
+        });
+        discard(ctx, b);
+        broken = true;
+        continue;
+      }
+    }
 
     if (result) {
+      if (result.state === 'passed' && (!prev || passed.has(prev.id))) passed.add(b.id);
+      if (result.state === 'failed' && prev && !passed.has(prev.id)) {
+        // A stacked batch carries every PR below it, so a failure here may be
+        // theirs: judge it only once the batch below has passed. If that one
+        // fails, `broken` drops this one unjudged; batch_timeout_min bounds the wait.
+        for (const e of b.entries) ctx.notes.set(e.pr, `Failed on ${b.ref}; waiting for ${prev.ref} below before judging it`);
+        kept.push(b);
+        continue;
+      }
       if (result.state === 'failed') {
         // C-5: rerun a flake suspect once, trip the breaker on repeated infra,
         // ask about `unknown`, eject a real failure (plan-failure.ts).
@@ -222,24 +354,17 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
         continue;
       }
       // Fail fast: a job the aggregate gates failed for real before the aggregate reported
-      // (plan-fail-fast.ts). Bottom batch only: a stacked batch holds the PRs below it.
-      if (result.state === 'pending' && !prev && handleEarlyFailure(ctx, b) === 'discard') {
+      // (plan-fail-fast.ts). Bottom batch only (and not once landing has started).
+      if (result.state === 'pending' && !prev && !landing && handleEarlyFailure(ctx, b) === 'discard') {
         discard(ctx, b);
         broken = true;
         continue;
       }
       // Only a safety pause stops a merge; a manual pause lets green batches land in order.
-      if (result.state === 'passed' && !prev && !mem.pause.safety) {
-        const next = b.entries.find((e) => !e.merged);
-        const wait = next && notYet.get(next.pr);
-        if (next && wait) {
-          ctx.notes.set(next.pr, `Passed on ${b.ref}; waiting to merge: ${wait}`);
-        } else if (next && next.tree !== null) {
-          ctx.mutate({ kind: 'mergeEntry', batchId: b.id, pr: next.pr, headSha: next.headSha, expectTree: next.tree });
-          ctx.notes.set(next.pr, `Merging from ${b.ref}`);
-        } else if (next) {
-          ctx.emit({ kind: 'alert', severity: 'page', text: `${b.ref} passed but has no recorded tree for #${next.pr}; not merging` });
-        }
+      if (result.state === 'passed' && !prev && !mem.pause.safety && mergeNext(ctx, b, notYet) === 'discard') {
+        discard(ctx, b);
+        broken = true;
+        continue;
       }
     }
     kept.push(b);

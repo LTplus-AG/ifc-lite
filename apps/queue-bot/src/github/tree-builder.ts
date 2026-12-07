@@ -49,7 +49,8 @@ export interface BuildBatchInput {
   entries: readonly BatchEntryInput[];
   /** Prefix of the published test ref CI runs on (default `queue/main/`). */
   refPrefix?: string;
-  /** Prefix of the staging ref the commits are built on (default
+  /**
+   * Prefix of the staging ref the commits are built on (default
    * `queue-build/main/`). Must not overlap `refPrefix`, and must be as
    * write-protected as it.
    */
@@ -60,6 +61,8 @@ export interface BuildBatchInput {
    * (`tree` of `baseSha`, `parent` `anchorBaseSha`) so 3-way merges see `main`.
    */
   anchorBaseSha?: string;
+  /** Abort on the first conflict and delete the staging ref without publishing `record.ref`. */
+  stopOnConflict?: boolean;
 }
 
 export type EntryResult =
@@ -187,13 +190,15 @@ export async function buildBatch(client: GitHubClient, input: BuildBatchInput): 
 
   for (const entry of input.entries) {
     try {
-      record.entries.push(await applyEntry(client, base, stagingRef, record, entry));
+      const applied = await applyEntry(client, base, stagingRef, record, entry);
+      record.entries.push(applied);
+      if (input.stopOnConflict && applied.status === 'conflict') break;
     } catch (error) {
       throw new TreeBuildError(`could not apply #${entry.pr} to ${stagingRef}`, record, refsCreated, error);
     }
   }
 
-  if (!record.entries.some((e) => e.status === 'applied')) {
+  if ((input.stopOnConflict && record.entries.some((e) => e.status === 'conflict')) || !record.entries.some((e) => e.status === 'applied')) {
     const stagingLeft = (await tryDelete(client, input.repo, stagingRef)) ? undefined : stagingRef;
     return stagingLeft === undefined ? { kind: 'nothingApplied', record } : { kind: 'nothingApplied', record, stagingLeft };
   }

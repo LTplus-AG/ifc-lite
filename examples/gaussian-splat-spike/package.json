@@ -12,7 +12,7 @@
   },
   "dependencies": {
     "playcanvas": "2.24.3",
-    "@luma.gl/core": "9.4.2",
+    "@luma.gl/core": "10.0.0",
     "@luma.gl/webgpu": "9.4.2",
     "@luma.gl/splats": "9.4.2",
     "@playcanvas/splat-transform": "3.12.0"

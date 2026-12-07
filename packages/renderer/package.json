@@ -28,7 +28,7 @@
     "@ifc-lite/geometry": "workspace:^",
     "@ifc-lite/load-trace": "workspace:^",
     "@ifc-lite/spatial": "workspace:^",
-    "@luma.gl/core": "9.4.2",
+    "@luma.gl/core": "10.0.0",
     "@luma.gl/splats": "9.4.2",
     "@luma.gl/webgpu": "9.4.2"
   },

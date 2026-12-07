@@ -189,13 +189,28 @@ function splitAtCut(edge: EdgeData, plane: SectionPlaneConfig): EdgeData[] {
 }
 
 /**
+ * Consistently orient individual triangles of a roof mesh seen in a plan so creases, silhouettes and eaves agree
+ * even when individual triangles have reversed winding. Returns `mesh` unchanged for non-roofs or non-plan views.
+ */
+export function orientRoofMesh(mesh: MeshData, plane: SectionPlaneConfig): MeshData {
+  if (plane.axis !== 'y' || plane.customPlane || !isRoofType(mesh.ifcType)) return mesh;
+  return orientMeshFaces(mesh);
+}
+
+/**
  * The projection lines of the creases of `mesh` whose two faces both face the viewer of `plane`: the ridges, hips and
  * valleys of a roof seen in a plan. None for a mesh that is not a roof or a plane that is not a plan's.
  */
-export function roofCreaseLines(mesh: MeshData, plane: SectionPlaneConfig, bands: ProjectionBandDepths): DrawingLine[] {
+export function roofCreaseLines(
+  mesh: MeshData,
+  plane: SectionPlaneConfig,
+  bands: ProjectionBandDepths,
+  alreadyOriented: boolean = false,
+): DrawingLine[] {
   if (plane.axis !== 'y' || plane.customPlane || !isRoofType(mesh.ifcType)) return [];
   const view = vec3Normalize(getViewDirectionForPlane(plane));
-  const seen = extractor.extractEdges(orientMeshFaces(mesh)).filter((e) => e.type === 'crease' && e.face0Normal !== null && e.face1Normal !== null
+  const target = alreadyOriented ? mesh : orientMeshFaces(mesh);
+  const seen = extractor.extractEdges(target).filter((e) => e.type === 'crease' && e.face0Normal !== null && e.face1Normal !== null
     && vec3Dot(e.face0Normal, view) < -FACING_EPSILON && vec3Dot(e.face1Normal, view) < -FACING_EPSILON);
   return extractor.edgesToProjectionLines(seen.flatMap((e) => splitAtCut(e, plane)), plane, bands);
 }

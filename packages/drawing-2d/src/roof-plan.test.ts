@@ -97,12 +97,36 @@ describe('a roof plan shows the roof', () => {
     expect(coverage(visible, RIDGE), 'no solid ridge').toBeLessThan(0.05);
   });
 
-  it('draws the ridge and hips when an individual slope triangle has reversed winding', async () => {
-    // Reversing only [0,4,5] -> [0,5,4] leaves the mesh volume positive, so global volume orientation alone misses it.
-    const mixed = TRIANGLES.map((tri, i) => (i === 0 ? [tri[0], tri[2], tri[1]] : tri));
-    const lines = drawn((await generateFloorPlan([roof('IfcRoof', mixed)], 6.5, { ...OPTIONS, outlineProvider: footprint })).lines, 'visible');
-    expect(coverage(lines, RIDGE), 'ridge').toBeGreaterThan(0.95);
-    HIPS.forEach((hip, i) => expect(coverage(lines, hip), `hip ${i}`).toBeGreaterThan(0.95));
+  it('draws the ridge, hips, eaves, and cut styles when a whole slope has reversed winding', async () => {
+    // Reversing the south slope's triangles ([0,4,5] and [0,5,1]) leaves net volume positive, so global volume orientation misses them.
+    const reversedSouth = TRIANGLES.map((tri, i) => (i <= 1 ? [tri[0], tri[2], tri[1]] : tri));
+    const singleFlipped = TRIANGLES.map((tri, i) => (i === 0 ? [tri[0], tri[2], tri[1]] : tri));
+
+    for (const [label, tris] of [['single triangle', singleFlipped], ['whole south slope', reversedSouth]] as const) {
+      const above = drawn((await generateFloorPlan([roof('IfcRoof', tris)], 6.5, { ...OPTIONS, outlineProvider: footprint })).lines, 'visible');
+      expect(coverage(above, RIDGE), `${label}: ridge`).toBeGreaterThan(0.95);
+      HIPS.forEach((hip, i) => expect(coverage(above, hip), `${label}: hip ${i}`).toBeGreaterThan(0.95));
+      EAVES.forEach((eave, i) => expect(coverage(above, eave), `${label}: eave ${i}`).toBeGreaterThan(0.95));
+
+      // Without an outlineProvider, eaves come from silhouettes and must remain intact too.
+      const sil = (await generateFloorPlan([roof('IfcRoof', tris)], 6.5, OPTIONS)).lines.filter((l) => l.category === 'projection');
+      EAVES.forEach((eave, i) => expect(coverage(sil, eave), `${label}: silhouette eave ${i}`).toBeGreaterThan(0.95));
+      expect(coverage(drawn(sil, 'visible'), RIDGE), `${label}: silhouette ridge`).toBeGreaterThan(0.95);
+
+      // Cut at y = 4.2: cut styles remain intact (each hip solid lower 80% / dashed upper 20%, ridge dashed, cut lines present).
+      const cutLines = (await generateFloorPlan([roof('IfcRoof', tris)], 4.2, { ...OPTIONS, outlineProvider: footprint })).lines;
+      const visible = drawn(cutLines, 'visible');
+      const hidden = drawn(cutLines, 'hidden');
+      HIPS.forEach(([eave, ridge], i) => {
+        const cut: Point2D = { x: eave.x + (ridge.x - eave.x) * 0.8, y: eave.y + (ridge.y - eave.y) * 0.8 };
+        expect(coverage(visible, [eave, cut]), `${label}: hip ${i} lower solid`).toBeGreaterThan(0.95);
+        expect(coverage(hidden, [cut, ridge]), `${label}: hip ${i} upper dashed`).toBeGreaterThan(0.95);
+        expect(coverage(visible, [cut, ridge]), `${label}: hip ${i} upper not solid`).toBeLessThan(0.05);
+      });
+      expect(coverage(hidden, RIDGE), `${label}: ridge overhead`).toBeGreaterThan(0.95);
+      expect(coverage(visible, RIDGE), `${label}: no solid ridge`).toBeLessThan(0.05);
+      expect(cutLines.filter((l) => l.category === 'cut').length, `${label}: cut section lines`).toBeGreaterThan(0);
+    }
   });
 
   it('excludes creases on a vaulted roof underside while orienting reversed top faces', async () => {

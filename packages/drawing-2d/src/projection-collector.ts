@@ -28,7 +28,7 @@ import { type CutSide, type ProjectionBandDepths, getViewDirectionForPlane, outl
 import { isFeatureElementType } from './feature-elements.js';
 import { type BandedMesh, meshSpansPlanCut, projectionBandMeshes, splitMeshAtCut } from './projection-clip.js';
 import { removeCoveredOverhead } from './projection-overlap.js';
-import { roofBands, roofCreaseLines } from './roof-plan.js';
+import { orientRoofMesh, roofBands, roofCreaseLines } from './roof-plan.js';
 
 export interface ProjectionCollectorOptions {
   includeEdges: boolean;
@@ -89,11 +89,12 @@ export class ProjectionCollector {
       const entity = makeEntityKey(source.modelIndex ?? 0, source.expressId);
       if (isFeatureElementType(source.ifcType) || this.coveredKeys.has(entity)) continue;
       // A roof the plan sees is drawn to its eaves, with its ridges, hips and valleys.
-      const bands = roofBands(source, config.plane, this.bands);
-      this.lines.push(...roofCreaseLines(source, config.plane, bands));
-      if (!config.clipProjectionBands && this.addSplitAtCut(source, entity, bands)) continue;
+      const oriented = orientRoofMesh(source, config.plane);
+      const bands = roofBands(oriented, config.plane, this.bands);
+      this.lines.push(...roofCreaseLines(oriented, config.plane, bands, true));
+      if (!config.clipProjectionBands && this.addSplitAtCut(oriented, entity, bands)) continue;
       const parts: Array<Partial<BandedMesh> & { mesh: MeshData }> = config.clipProjectionBands
-        ? projectionBandMeshes(source, config.plane, bands.below, bands.above) : [{ mesh: source }];
+        ? projectionBandMeshes(oriented, config.plane, bands.below, bands.above) : [{ mesh: oriented }];
       for (const { mesh, side } of parts) {
         const outlined = this.outlineLines(mesh, bands, side);
         if (outlined) {

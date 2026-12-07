@@ -76,7 +76,10 @@ describe('RibbonToolbar with a registered locale (#4785)', () => {
     setLocale('ribbon-counts');
     const container = render(<RibbonToolbar />);
 
-    showTab(container, 'elements');
+    await act(async () => {
+      showTab(container, 'elements');
+      await import('./tabs/ElementsTab');
+    });
     assert.ok(container.querySelector('[role="group"][aria-label="Auswahl · 3"]'), 'selection count group');
     assert.ok(container.querySelector('[role="tabpanel"][aria-label="Befehle: Elemente"]'), 'band label');
 

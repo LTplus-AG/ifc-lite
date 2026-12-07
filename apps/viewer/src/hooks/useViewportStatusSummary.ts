@@ -25,7 +25,7 @@ import {
 } from '@/lib/physical-objects';
 import { getLegacyMutationView } from '@/sdk/adapters/model-compat';
 import { effectiveContextType } from '@/components/viewer/EntityContextMenu.effective-selection';
-import { effectiveAttribute } from '@/lib/document/effective-binding-fields';
+import { effectiveEntityName } from '@/lib/effective-entity-name';
 import { toGlobalIdFromModels } from '@/store/globalId';
 import { resolveEntityRef } from '@/store/resolveEntityRef';
 import { useLoadWindowHold } from '@/hooks/loadWindow';
@@ -61,7 +61,7 @@ export function useViewportStatusSummary(): ViewportStatusSummary {
             const view = models.size > 0 ? mutationViews.get(modelId) ?? null
               : getLegacyMutationView(mutationViews) ?? null;
             if (view?.isDeleted(expressId) || effectiveContextType(store, view, expressId) !== 'IfcBuildingStorey') return null;
-            return effectiveAttribute({ id: modelId, name: model?.name ?? '', store, view: view ?? undefined }, expressId, 'Name') || null;
+            return effectiveEntityName(store, view, expressId);
           };
           const activeMatches = activeStorey && (id === activeStorey.expressId
             || id === toGlobalIdFromModels(models, activeStorey.modelId, activeStorey.expressId));

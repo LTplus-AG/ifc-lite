@@ -13,6 +13,8 @@
  * Hosting (doors and windows). Every edit is one undo step.
  */
 
+import '@/i18n/catalogues/storey-manager.register';
+import '@/i18n/catalogues/model-inspector.register';
 import { Suspense, useId, useMemo, useState } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { ChevronRight, X } from 'lucide-react';

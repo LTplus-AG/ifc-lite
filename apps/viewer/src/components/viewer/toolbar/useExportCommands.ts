@@ -13,7 +13,7 @@
  */
 
 import { useCallback, useMemo } from 'react';
-import { getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { captureViewportFrame } from '@/lib/viewport-capture';
 import { selectHasModelsLoaded, selectModelCount } from '@/hooks/model-presence';
 import { useChangedModels } from '@/hooks/useUnexportedChanges';
@@ -21,9 +21,7 @@ import { totalChangeCount } from '@/lib/export/model-changes';
 import { useExtensionExporters } from '@/components/extensions/useExtensionExporters';
 import { useViewerStore } from '@/store';
 import { listIonExportModels } from '../export-model-selection';
-import { buildCommandPaletteJsonEntities } from '../commandPaletteJsonExport';
 import { MESH_DERIVED_EXPORTS, EXACT_ONLY_EXPORTS } from '@/lib/export/native-policy';
-import { exportCsvFromBytes } from '@/lib/export/csv';
 import { activeModelName, downloadFile, downloadDataUrl, modelExportFilename } from '@/lib/export/download';
 import { toast } from '@/components/ui/toast';
 import { recordActivity } from '@/lib/activity/activity-journal';
@@ -121,7 +119,10 @@ export function useExportCommands(surface: ExportSurface) {
       await recordActivity({ kind: 'export', title: CSV_ACTIVITY_TITLE[type],
         subject: `${sourceName}${activeModelOnlyNote}` }, async () => {
         // The model as edited, not the file as loaded (#5397).
-        const { editedModelBytes } = await import('@/lib/export/edited-model-bytes');
+        const [{ editedModelBytes }, { exportCsvFromBytes }] = await Promise.all([
+          import('@/lib/export/edited-model-bytes'),
+          import('@/lib/export/csv'),
+        ]);
         const bytes = editedModelBytes(sourceStore, mutationView);
         const csv = await exportCsvFromBytes(bytes, type, { includeProperties: type === 'entities' });
         downloadFile(csv, filename, 'text/csv');
@@ -134,10 +135,11 @@ export function useExportCommands(surface: ExportSurface) {
     }
   }, [surface]);
 
-  const handleExportJSON = useCallback(() => {
+  const handleExportJSON = useCallback(async () => {
     if (!ifcDataStore) return;
     try {
       // One row builder for both JSON exports; the model as edited (#5249).
+      const { buildCommandPaletteJsonEntities } = await import('../commandPaletteJsonExport');
       const { activeModelId, getMutationView } = useViewerStore.getState();
       const entities = buildCommandPaletteJsonEntities(ifcDataStore, activeModelId ? getMutationView(activeModelId) : null);
 
@@ -171,7 +173,7 @@ export function useExportCommands(surface: ExportSurface) {
 
   /** Dispatch for the registry's one-click (`kind: 'action'`) commands. */
   const runExportAction = useCallback((action: 'json' | 'screenshot') => {
-    if (action === 'json') handleExportJSON();
+    if (action === 'json') void handleExportJSON();
     else void handleScreenshot();
   }, [handleExportJSON, handleScreenshot]);
 

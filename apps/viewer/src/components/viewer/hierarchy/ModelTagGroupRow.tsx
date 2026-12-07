@@ -12,6 +12,7 @@
  * `HierarchyNode` gains one line.
  */
 
+import '@/i18n/catalogues/hierarchy.register';
 import { Eye, EyeOff, Tag } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { useViewerStore } from '@/store';

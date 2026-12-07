@@ -33,7 +33,7 @@ import { liftStartFold } from './welcome/useEmptyStartFold';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { useSandbox } from '@/hooks/useSandbox';
 import { useSlotContributions } from '@/hooks/useSlotContributions';
-import { useOptionalExtensionHost } from '@/sdk/ExtensionHostProvider';
+import { useOptionalExtensionHost } from '@/sdk/extension-host-context';
 import type { CommandContribution } from '@ifc-lite/extensions';
 import { getRecentFiles, getCachedFileNames } from '@/lib/recent-files';
 import type { RecentFileEntry } from '@/lib/recent-files';

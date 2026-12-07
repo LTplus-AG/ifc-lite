@@ -14,6 +14,7 @@
  * (canvas moves) and a window `pointerup`, not pointer capture.
  */
 
+import '@/i18n/catalogues/modeling-command.register';
 import { useViewerStore } from '@/store';
 import { authoringDim } from '@/store/slices/authoringDefaultsSlice';
 import { resolveEntityRef } from '@/store/resolveEntityRef';

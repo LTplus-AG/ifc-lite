@@ -17,6 +17,7 @@
  * nothing said about the missing model.
  */
 
+import '@/i18n/catalogues/export-dialogs.register';
 import type { MergeModelInput } from '@ifc-lite/export';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcDataStore } from '@ifc-lite/parser';

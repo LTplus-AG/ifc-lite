@@ -1,6 +1,8 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import '@/i18n/catalogues/model-inspector.register';
 /** Existing control/workflow inventory. A binding means the native handler is
  * callable, not that every IFC file supports every native modeling algorithm.
  * Native review/refusal diagnostics remain part of the operation result. */

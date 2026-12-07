@@ -8,6 +8,7 @@
  * switch, and the lazy-loaded globe placement control.
  */
 
+import '@/i18n/catalogues/georeferencing.register';
 import { Suspense } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { Mountain } from 'lucide-react';

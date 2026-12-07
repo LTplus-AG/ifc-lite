@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** #7091: saved failures remain historical until a native compatible run re-examines them (#7371). */
+import '@/i18n/catalogues/review-workspace.register';
 import type { TranslatableMessage, TranslationKey } from '@/i18n';
 import type { SavedValidationReport } from '../../validation/reports/history';
 import { reexamineSavedValidation, type CurrentValidationRun, type Reexamination, type ReexaminationGap, type RowReexamination } from '../../validation/reports/reexamine';

@@ -13,6 +13,7 @@
  * shown but not clickable.
  */
 
+import '@/i18n/catalogues/anonymized-export.register';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
 import type { TypeCategory } from './useAnonymizedExportSet';

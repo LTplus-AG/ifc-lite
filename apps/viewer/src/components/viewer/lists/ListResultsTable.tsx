@@ -12,6 +12,7 @@
  * rows), so 100K+ rows stay smooth.
  */
 
+import '@/i18n/catalogues/lists.register';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ArrowUp, ArrowDown, ChevronDown } from 'lucide-react';

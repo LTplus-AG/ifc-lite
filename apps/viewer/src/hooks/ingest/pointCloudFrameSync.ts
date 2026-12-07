@@ -2,7 +2,7 @@
 import { totalYupOffset } from '@/lib/geo/coordinate-frame';
 import { sharedRenderFrame } from '@/lib/render-frame/sharedRenderFrame';
 import { useViewerStore } from '@/store';
-import { getGlobalRenderer } from '../useBCF.js';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { reframeRegisteredPointClouds, type PointCloudTransformTarget } from './pointCloudAlignmentRegistry.js';
 
 let subscribed = false;

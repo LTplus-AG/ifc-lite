@@ -31,8 +31,7 @@ import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
 import { IconButton } from './icon-button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './dropdown-menu';
-import { useTourStore } from '@/lib/tours/tour-store';
-import { getTour } from '@/lib/tours/registry';
+import { resolveCurrentTourAnchor, useTourStore } from '@/lib/tours/tour-store';
 
 export interface PanelHeaderAction {
   /** Stable key; also `data-panel-action` on the rendered control. */
@@ -81,9 +80,7 @@ export function PanelHeader({
   icon, title, meta, actions = [], leading, onClose, closeLabel, untitled = false, className,
 }: PanelHeaderProps) {
   const { t } = useTranslation();
-  const tourAnchor = useTourStore((s) => (
-    !s.tourId || s.status === 'idle' ? null : getTour(s.tourId)?.steps[s.stepIndex]?.anchor ?? null
-  ));
+  const tourAnchor = useTourStore(resolveCurrentTourAnchor);
   const listed = actions.filter((action): action is PanelHeaderAction => Boolean(action));
   const toured = tourAnchor ? listed.find((action) => action.data?.['data-tour'] === tourAnchor) : undefined;
   const present = toured ? [toured, ...listed.filter((action) => action !== toured)] : listed;

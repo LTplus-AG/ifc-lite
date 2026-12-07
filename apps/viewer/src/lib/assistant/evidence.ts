@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import '@/i18n/catalogues/assistant-lazy.register';
 import { admitNativePins, nativePinBaseline } from '@/lib/actions/native-pin-transport';
 import { preserveNativeExpectedProjection } from '@/lib/actions/native-authoring-evidence';
 import { useViewerStore } from '@/store';
@@ -12,6 +13,10 @@ import { sameIdentity } from './adapters/types';
 import { evidenceJson, ROW_LIMIT, TEXT_LIMIT } from './projection';
 import { admitSelectionCosts, selectionCostBaseline } from './selection-cost-admission';
 import { admitSelectionGroups, selectionGroupBaseline } from './selection-group-admission';
+import type { WorkspacePanelId } from '@/lib/panels/registry';
+import { replaceEvidence } from './conversation';
+import { openAssistant } from './placement';
+import { registerAssistantLauncher } from './panel-source';
 
 export type { AssistantSource } from './sources';
 export { evidenceJson } from './projection';
@@ -124,3 +129,11 @@ export function evidenceIsCurrent(snapshot: EvidenceSnapshot): boolean {
       return model !== undefined && model.sourceFingerprint === pin.fingerprint;
     });
 }
+
+export function launchAssistant(source: AssistantSource, panel: WorkspacePanelId | null): void {
+  replaceEvidence(captureEvidence(source));
+  // The user's placement choice decides the host; the source panel stays visible or becomes the return target.
+  openAssistant(panel ?? adapterFor(source).panelIds[0]);
+}
+
+registerAssistantLauncher(launchAssistant);

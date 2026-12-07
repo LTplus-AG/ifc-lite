@@ -8,6 +8,7 @@
  * record, identity map — rendered from the layer document itself.
  */
 
+import '@/i18n/catalogues/layers.register';
 import { useState } from 'react';
 import { readProvenance } from '@ifc-lite/ifcx';
 import type { IfcxFile, StoredProvenance } from '@ifc-lite/ifcx';

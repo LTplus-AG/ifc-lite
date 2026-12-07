@@ -15,8 +15,10 @@
 import { isFeatureEnabled, type FeatureId } from '@/lib/features';
 import { toolFeatureRows } from '@/lib/features/tools';
 import { isPanelAvailable, PANEL_FEATURE } from '@/lib/panels/availability';
+import type { WorkspacePanelId } from '@/lib/panels/registry';
 import type { SurfaceCommandDefinition } from './surface-command-types';
-import { surfaceCommand, type SurfaceCommandId } from './surface-command-registry';
+import { tryLookupSurfaceCommand } from './surface-command-lookup';
+import type { SurfaceCommandId } from './surface-command-registry';
 
 /** A command with several features needs all of them on. */
 export const COMMAND_FEATURE: Readonly<Partial<Record<SurfaceCommandId, FeatureId | readonly FeatureId[]>>> = {
@@ -93,16 +95,30 @@ export function isSurfaceCommandAvailable(command: Pick<SurfaceCommandDefinition
   return command.panelId === undefined || isPanelAvailable(command.panelId);
 }
 
+const PANEL_COMMAND_ALIASES: Readonly<Record<string, WorkspacePanelId>> = {
+  'panel:tree': 'hierarchy',
+  'panel:chat': 'script',
+  'panel:agentBridge': 'sources',
+};
+
+function commandRefForAvailability(id: SurfaceCommandId): Pick<SurfaceCommandDefinition, 'id' | 'panelId'> {
+  const registered = tryLookupSurfaceCommand(id);
+  if (registered) return registered;
+  if (id in PANEL_COMMAND_ALIASES) return { id, panelId: PANEL_COMMAND_ALIASES[id] };
+  if (id.startsWith('panel:')) return { id, panelId: id.slice('panel:'.length) as WorkspacePanelId };
+  return { id };
+}
+
 /**
  * Whether a ribbon group built from `commands` shows anything. Tabs leave out
  * a group (and its divider) when none of its commands is available, decided
  * from the same table at render time.
  */
 export function anyRibbonCommandAvailable(commands: readonly SurfaceCommandId[]): boolean {
-  return commands.some((id) => isSurfaceCommandAvailable(surfaceCommand(id, 'ribbon')));
+  return commands.some((id) => isSurfaceCommandAvailable(commandRefForAvailability(id)));
 }
 
 /** The AI chat is a pane of the Script panel, so it needs both `ai.assistant` and scripting. */
 export function isAiChatAvailable(): boolean {
-  return isSurfaceCommandAvailable(surfaceCommand('panel:chat', 'palette'));
+  return isSurfaceCommandAvailable({ id: 'panel:chat', panelId: 'script' });
 }

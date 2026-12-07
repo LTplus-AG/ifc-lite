@@ -13,7 +13,7 @@ import { ExtensionHostContext } from '@/sdk/ExtensionHostProvider.js';
 import { Toaster } from '@/components/ui/toast.js';
 import { SettingsDialogHost } from '@/components/viewer/settings/SettingsDialog.js';
 import { registerLocale, setLocale } from '@/i18n';
-import { advance, cleanup, click, render } from '@/test/render.js';
+import { waitFor, advance, cleanup, click, render } from '@/test/render.js';
 import { latestToast } from '@/test/toasts.js';
 import { usePrivacyDisclosure } from './usePrivacyDisclosure.js';
 import * as consent from '@/lib/analytics-consent';
@@ -62,7 +62,7 @@ it('translates the analytics disclosure and opens Settings → Privacy (#5866)',
   const action = [...document.querySelectorAll('button')].find((button) => button.textContent?.includes('OPEN TRANSLATED PRIVACY'));
   assert.ok(action, 'the disclosure has a Settings → Privacy action');
   click(action);
-  assert.ok(document.querySelector('[data-settings-dialog] #settings-analytics-opt-out'));
+  await waitFor(() => !!document.querySelector('[data-settings-dialog] #settings-analytics-opt-out'), 'Privacy settings are ready');
   assert.ok(localStorage.getItem('ifclite.extensions.privacy-disclosure.v2'));
 });
 

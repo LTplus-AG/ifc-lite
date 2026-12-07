@@ -17,6 +17,7 @@
  * as a prop, already counting `scheduleRows`.
  */
 
+import '@/i18n/catalogues/lists.register';
 import React, { useCallback, useMemo } from 'react';
 import type { Virtualizer } from '@tanstack/react-virtual';
 import { ArrowUp, ArrowDown } from 'lucide-react';

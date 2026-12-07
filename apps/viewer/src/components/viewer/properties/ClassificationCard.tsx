@@ -6,6 +6,7 @@
  * Classification display component for IFC element classifications.
  */
 
+import '@/i18n/catalogues/properties.register';
 import { CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { ChevronDown, Tag } from 'lucide-react';
 import type { ClassificationInfo } from '@ifc-lite/parser';

@@ -4,7 +4,7 @@
 import { transientMutationDenialReason } from '@/store/mutation-permission';
 import { mutationRefusal } from './mutation-refusal';
 import { useViewerStore } from '@/store';
-import { getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { viewerOperation, emptySchema, type ViewerOperationContext } from './contract';
 import { assertToolActive } from '../cancellation';
 import { decodeAppearanceSettings } from './appearance-native-common';

@@ -31,7 +31,7 @@ import { agentBridgeEn } from '@/i18n/catalogues/agent-bridge.en';
 import { hasModelForPairing } from '@/lib/agent-bridge/model-tabs';
 import { ModelTabPicker } from './ModelTabPicker';
 import { useViewerStore } from '@/store';
-import { useBim } from '@/sdk/BimProvider';
+import { useBim } from '@/sdk/bim-context';
 import { isFramed } from '@/lib/agent-bridge/pairing-fragment';
 import {
   updateAgentBridgeState, useAgentBridgeState, type AgentBridgeDialogRequest, type AgentBridgeStatus,

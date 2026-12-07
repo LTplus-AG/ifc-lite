@@ -9,6 +9,8 @@
  * opening, the filling follows it, and the host re-meshes with the void.
  */
 
+import '@/i18n/catalogues/hosted-place.register';
+import '@/i18n/catalogues/model-inspector.register';
 import { useId, useMemo } from 'react';
 import { readHostedFill } from '@ifc-lite/create';
 import { Button } from '@/components/ui/button';

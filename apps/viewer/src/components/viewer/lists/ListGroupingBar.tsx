@@ -8,6 +8,7 @@
  * the connective tissue between the table and the list definition.
  */
 
+import '@/i18n/catalogues/lists.register';
 import { Group, Sigma, X, ChevronsDownUp, ChevronsUpDown, ListTree, Table2 } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';

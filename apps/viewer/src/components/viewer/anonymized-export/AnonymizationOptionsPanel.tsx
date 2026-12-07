@@ -14,6 +14,7 @@
  * hand.
  */
 
+import '@/i18n/catalogues/anonymized-export.register';
 import type { AnonymizeOptions } from '@ifc-lite/export';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';

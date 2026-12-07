@@ -7,6 +7,7 @@
  * the dataset), an optional stack column, the measure, and top-N. Native
  * selects, like the clash panel's — nothing here needs a portal.
  */
+import '@/i18n/catalogues/charts.register';
 import { useMemo, useState } from 'react';
 import { HelpCircle } from 'lucide-react';
 import { trimSelectorWhitespace } from '@ifc-lite/query';

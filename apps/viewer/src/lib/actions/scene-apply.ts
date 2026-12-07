@@ -16,7 +16,7 @@
  */
 
 import { useViewerStore } from '@/store';
-import { getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { resolvePresentationIds } from '@/lib/presentation/resolvePresentationIds';
 import { idsColorsOnScreen } from '@/lib/ids/color-ownership';
 import type { EvidenceSnapshot } from '@/lib/assistant/evidence';

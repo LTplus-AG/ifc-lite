@@ -13,6 +13,7 @@
  * the command never answers with a toast the user cannot act on (#10603).
  */
 
+import '@/i18n/catalogues/site-context.register';
 import { resolve as t } from '@/i18n/registry';
 import { toast } from '@/components/ui/toast';
 import { useViewerStore } from '@/store';

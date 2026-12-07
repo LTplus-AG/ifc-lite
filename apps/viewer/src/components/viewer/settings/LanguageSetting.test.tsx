@@ -7,7 +7,7 @@ import '@/test/setup-dom.js';
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
-import { advance, cleanup, click, render } from '@/test/render.js';
+import { waitFor, advance, cleanup, click, render } from '@/test/render.js';
 import { SettingsDialogHost } from './SettingsDialog';
 import { openSettings } from '@/lib/settings/open-settings';
 import { settingsEn } from '@/i18n/catalogues/settings.en';
@@ -41,9 +41,10 @@ function install(languages: readonly string[], failing: readonly string[] = []) 
   return storage;
 }
 
-function openGeneral(): HTMLElement {
+async function openGeneral(): Promise<HTMLElement> {
   render(<SettingsDialogHost />);
   act(() => openSettings('general'));
+  await waitFor(() => !!document.querySelector('#settings-language'), 'the language setting is ready');
   const trigger = document.querySelector<HTMLElement>('#settings-language');
   assert.ok(trigger, 'Settings → General shows the language combobox');
   assert.equal(trigger.getAttribute('role'), 'combobox');
@@ -73,7 +74,7 @@ afterEach(() => {
 describe('Settings → Language (#9061)', () => {
   it('lists Auto, then every shipped locale under its own name, with Auto selected when nothing is stored', async () => {
     install(['en']);
-    const trigger = openGeneral();
+    const trigger = await openGeneral();
     assert.equal(trigger.getAttribute('aria-label'), settingsEn['settings.general.language']);
     assert.equal(trigger.textContent, AUTO);
     const listed = await options(trigger);
@@ -83,7 +84,7 @@ describe('Settings → Language (#9061)', () => {
 
   it('switches the UI without a reload and remembers the choice; Auto forgets it', async () => {
     const storage = install(['en']);
-    const trigger = openGeneral();
+    const trigger = await openGeneral();
 
     await pick(trigger, 'Deutsch');
     assert.equal(getLocale(), 'de');
@@ -98,14 +99,14 @@ describe('Settings → Language (#9061)', () => {
     assert.equal(trigger.textContent, AUTO);
   });
 
-  it('shows the stored choice when the dialog opens', () => {
+  it('shows the stored choice when the dialog opens', async () => {
     const storage = install(['en']);
     storage.values.set(LOCALE_STORAGE_KEY, 'ru');
-    assert.equal(openGeneral().textContent, 'Русский');
+    assert.equal((await openGeneral()).textContent, 'Русский');
   });
   it('#9075 review: a locale that fails to load is not shown as chosen, and the failure is announced', async () => {
     const storage = install(['en'], ['fr']);
-    const trigger = openGeneral();
+    const trigger = await openGeneral();
     const originalWarn = console.warn;
     console.warn = () => {};
     try {
@@ -120,9 +121,9 @@ describe('Settings → Language (#9061)', () => {
     assert.equal(status?.textContent, settingsEn['settings.general.languageFailed']);
   });
 
-  it('#9075 review: the Language label belongs to the combobox', () => {
+  it('#9075 review: the Language label belongs to the combobox', async () => {
     install(['en']);
-    const trigger = openGeneral();
+    const trigger = await openGeneral();
     const label = document.querySelector<HTMLLabelElement>('label[for="settings-language"]');
     assert.ok(label, 'the visible Language text is a label for the combobox');
     assert.equal(label.textContent, settingsEn['settings.general.language']);

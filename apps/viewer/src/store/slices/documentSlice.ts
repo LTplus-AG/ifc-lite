@@ -4,9 +4,8 @@
 
 import type { StateCreator } from 'zustand';
 import type { DocumentSpec } from '@/lib/document/types';
-import { documentContent } from '../../lib/document/persistence.js';
-import type { ContentCommitReceipt } from '@/lib/storage/content-library';
-import { createContentLibrary, initialContentStatus, type ContentStatus } from '@/lib/storage/content-library';
+import { initialContentStatus, type ContentCommitReceipt, type ContentStatus } from '@/lib/storage/content-library';
+import { createLazyContentLibrary } from '@/lib/storage/content-library-lazy';
 import { defineSliceTeardown, notApplicable } from '../teardown.js';
 
 export interface DocumentSlice {
@@ -26,12 +25,18 @@ export interface DocumentSlice {
 }
 
 export const createDocumentSlice: StateCreator<DocumentSlice, [], [], DocumentSlice> = (set, get) => {
-  const library = createContentLibrary(documentContent, () => get().documents, (entries, status) => set({ documents: entries, documentsStorage: status }));
+  const library = createLazyContentLibrary<DocumentSpec>(
+    'document',
+    'ifc-lite-documents',
+    () => import('../../lib/document/persistence.js').then((m) => m.documentContent),
+    () => get().documents,
+    (entries, status) => set({ documents: entries, documentsStorage: status }),
+  );
   return {
     documents: [], documentsStorage: initialContentStatus(), activeDocumentId: null, documentPanelVisible: false,
     initializeDocuments: library.initialize, refreshDocuments: library.refresh, retryDocumentsSave: library.retry,
     restoreDocuments: library.restore,
-    stageDocument: entry => { const document = documentContent.decode(entry); if (document) library.stage(document.id, document); },
+    stageDocument: entry => { library.stage(entry.id, entry); },
     upsertDocument: document => library.put(document.id, document),
     deleteDocument: id => {
       if (get().activeDocumentId === id) set({ activeDocumentId: null });

@@ -30,6 +30,7 @@
  * surface on `!isNativeLazySelection`.
  */
 
+import '@/i18n/catalogues/export-dialogs.register';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Copy, Move as MoveIcon, RotateCw, Slice as KnifeIcon, Trash2, ChevronDown, ChevronUp } from 'lucide-react';
 

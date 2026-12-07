@@ -16,7 +16,7 @@ import type { Renderer } from '@ifc-lite/renderer';
 import type { ViewerState } from '@/store';
 import { anyInstancedShards, hasInstancedShards } from '@/store/instancedShardModels';
 import { hasPendingInstancedShards, subscribeInstancedShards } from '@/store/instancedShardQueue';
-import { subscribeGlobalRenderer } from '@/hooks/useBCF';
+import { subscribeGlobalRenderer } from '@/lib/renderer-ref';
 import { GeometryUnavailableError } from '@/lib/geometry-backing/geometry-readback';
 
 /** Instanced shards of the drawn models are queued but not yet in the scene; a drain retriggers the drawing. */

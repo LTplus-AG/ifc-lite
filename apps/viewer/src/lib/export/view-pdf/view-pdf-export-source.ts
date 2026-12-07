@@ -32,7 +32,7 @@
 
 import { resolveViewHiddenEntities, retypedClasses } from '@/lib/visibility/structural-view';
 import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
-import { getGlobalCanvas, getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalCanvas, getGlobalRenderer } from '@/lib/renderer-ref';
 import { resolveBoxSectionInputs, resolveExtraSectionInputs, resolveSectionInput } from '@/lib/section/section-plane-inputs';
 import { selectModelMeshes } from '@/lib/type-view-visibility';
 import { computeIsolationFilterSet } from '@/store/basketVisibleSet';

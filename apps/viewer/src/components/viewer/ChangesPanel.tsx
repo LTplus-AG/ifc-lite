@@ -2,6 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import '@/i18n/catalogues/export-dialogs.register';
+import '@/i18n/catalogues/changes-panel.register';
 import { useMemo, useState } from 'react';
 import { Bot, Focus, History, RotateCcw, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';

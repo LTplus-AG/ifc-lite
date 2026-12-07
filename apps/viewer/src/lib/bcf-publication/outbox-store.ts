@@ -17,6 +17,7 @@ import type { ContentDefinition } from '../storage/content-migration.js';
 import { decodePublication } from './outbox-codec.js';
 import { recoverInterrupted } from './outbox-state.js';
 import type { BcfPublication } from './outbox-types.js';
+import { useBcfOutboxSendingCount } from './outbox-running-count.js';
 
 export const BCF_OUTBOX_LEGACY_KEY = 'ifc-lite-bcf-outbox';
 export const bcfOutboxContent: ContentDefinition<BcfPublication> = {
@@ -28,7 +29,11 @@ export const useBcfOutbox = create<{ entries: BcfPublication[]; status: ContentS
 }));
 export const bcfOutboxLibrary = createContentLibrary(bcfOutboxContent,
   () => useBcfOutbox.getState().entries,
-  (entries, status) => useBcfOutbox.setState({ entries, status }));
+  (entries, status) => {
+    useBcfOutbox.setState({ entries, status });
+    useBcfOutboxSendingCount.setState(entries.filter(record => record.entries.some(entry => entry.state === 'sending')).length);
+  },
+  { onActivate: () => initializeBcfOutbox() });
 
 /** Entries this tab is sending right now; recovery must not mark them interrupted. */
 export const inFlightEntries = new Set<string>();

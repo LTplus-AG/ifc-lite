@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import '@/i18n/catalogues/assistant-lazy.register';
 import { isScriptWithinSizeLimit, type SaveResult } from '@/lib/scripts/persistence';
 import { useViewerStore } from '@/store';
 import { emptySchema } from './contract';

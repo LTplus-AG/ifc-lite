@@ -14,6 +14,7 @@
  * advanced filter's "matches" chip.
  */
 
+import '@/i18n/catalogues/lists.register';
 import { AlertCircle, X } from 'lucide-react';
 import { IconButton } from '@/components/ui/icon-button';
 import { useTranslation } from '@/i18n/useTranslation';

@@ -1,10 +1,11 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import '@/i18n/catalogues/sources.register';
 import { CloudUpload } from 'lucide-react';
 import { IconButton } from '@/components/ui/icon-button';
 import { useViewerStore } from '@/store';
-import { useOptionalSourceHost } from '@/services/sources/SourceHostProvider';
+import { useOptionalSourceHost } from '@/services/sources/source-host-context';
 import { useShallow } from 'zustand/react/shallow';
 import { canWriteBackModel } from '@/services/sources/model-writeback-binding';
 import { openSourceWriteBack } from '@/services/sources/source-writeback-command';

@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import '@/i18n/catalogues/export-dialogs.register';
 import type { MergeExportResult } from '@ifc-lite/export';
 import { formatLocaleNumber, getLocale, type UseTranslationResult } from '@/i18n';
 

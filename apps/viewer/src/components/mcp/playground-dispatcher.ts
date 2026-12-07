@@ -27,6 +27,7 @@
  * for those.
  */
 
+import '@/i18n/catalogues/mcp.register';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { removeProductRecorded } from '@ifc-lite/create';
 import {

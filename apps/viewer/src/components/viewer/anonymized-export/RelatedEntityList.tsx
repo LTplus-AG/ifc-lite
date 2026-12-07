@@ -11,6 +11,7 @@
  * flattened row count passes ~200, matching `HierarchyPanel.tsx`.
  */
 
+import '@/i18n/catalogues/anonymized-export.register';
 import { useEffect, useMemo, useRef } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { RelatedEntities } from '@ifc-lite/export';

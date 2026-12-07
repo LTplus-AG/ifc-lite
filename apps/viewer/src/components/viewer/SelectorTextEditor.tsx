@@ -14,6 +14,7 @@
  * reading silently — the reason this component exists in the first place.
  */
 
+import '@/i18n/catalogues/search-filters.register';
 import { useCallback, useState } from 'react';
 import { HelpCircle, Wand2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';

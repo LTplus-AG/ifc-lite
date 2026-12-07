@@ -8,6 +8,7 @@
  * the slice refuses the rest and this says how many (#12219).
  */
 
+import '@/i18n/catalogues/properties.register';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';

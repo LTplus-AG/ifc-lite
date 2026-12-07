@@ -6,8 +6,7 @@ import type { CoordinateInfo } from '@ifc-lite/geometry';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';
 
 import { findClampAnchorY } from './clamp-anchor';
-import { computeModelCenterInIfcMeters } from './reproject';
-import { effectiveMapConversionForGeometry, viewerFrameCenter } from './map-absolute';
+import { computeModelCenterInIfcMeters, effectiveMapConversionForGeometry, viewerFrameCenter } from './map-absolute';
 import { getEffectiveAxisScales, resolveMapUnitToMetreScale } from './geo-scale';
 import { divideByAxisScale, viewerUpScaleForGeometry } from './viewer-up-scale';
 import { ifcToViewerAxes } from './coordinate-frame';

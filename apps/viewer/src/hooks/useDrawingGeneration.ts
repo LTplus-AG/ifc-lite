@@ -51,7 +51,7 @@ import { constructionProjectionEnabled } from '@/lib/drawing/construction-projec
 import { drawingWithMaterialLayerFills } from '@/lib/drawing/material-layer-fills';
 import { isGeometryHeld } from '@/lib/pick-gating';
 import { assertInstancedReady, DrawingGeometryPendingError, drawingHasGeometry, instancedEpoch, useInstancedDrawingRevision } from '@/lib/drawing/drawing-instanced-presence';
-import { getGlobalRenderer } from './useBCF.js';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 // The winding-robust Rust `meshOutline2d` binding (issue #979) is gitignored →
 // CI-built, so reference it defensively: against an older wasm bundle it's
 // undefined and projection falls back to the TS mesh silhouette. The wasm

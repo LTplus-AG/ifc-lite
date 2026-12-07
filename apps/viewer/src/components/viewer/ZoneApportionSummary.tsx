@@ -17,6 +17,7 @@
  * reasons are different modelling problems with different fixes.
  */
 
+import '@/i18n/catalogues/zones-panel.register';
 import { Scissors } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useViewerStore } from '@/store';

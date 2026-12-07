@@ -12,6 +12,7 @@
  * There is deliberately no score: a chip states an outcome, not a grade.
  */
 
+import '@/i18n/catalogues/result-view.register';
 import type { ComponentType } from 'react';
 import {
   AlertTriangle, Ban, CheckCircle2, CircleDashed, CircleMinus, Clock, FilePen, HelpCircle, PauseCircle,

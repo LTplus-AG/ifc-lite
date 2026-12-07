@@ -18,6 +18,7 @@
  * - Error-to-LLM feedback loop for failed scripts
  */
 
+import '@/i18n/catalogues/assistant-lazy.register';
 import { isFeatureEnabled } from '@/lib/features';
 import { useCallback, useRef, useEffect, useState, type KeyboardEvent, type DragEvent } from 'react';
 import { X, Send, Square, Trash2, Paperclip, ArrowDown, Zap, Wrench, Image as ImageIcon, KeyRound } from 'lucide-react';
@@ -68,7 +69,7 @@ import { ByokKeyModal } from './chat/ByokKeyModal';
 import { ByokStreamingPill } from './chat/ByokStreamingPill';
 import type { BYOKProvider } from '@/lib/llm/clipboard-detect';
 import { useSandbox } from '@/hooks/useSandbox';
-import { useOptionalExtensionHost } from '@/sdk/ExtensionHostProvider';
+import { useOptionalExtensionHost } from '@/sdk/extension-host-context';
 import {
   classifyIntent,
   packBundle,

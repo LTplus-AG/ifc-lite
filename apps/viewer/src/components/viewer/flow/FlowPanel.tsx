@@ -9,6 +9,9 @@
  * executes — Export writes it unchanged.
  */
 
+import '@/i18n/catalogues/assistant-lazy.register';
+import '@/i18n/catalogues/flow-panel.register';
+import '@/i18n/catalogues/automation-editor.register';
 import { trackExportCompleted } from '@/lib/analytics';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ReactFlowProvider } from '@xyflow/react';

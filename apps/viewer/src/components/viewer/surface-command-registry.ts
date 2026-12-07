@@ -6,16 +6,17 @@
 
 import {
   ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Building2, ChevronsUpDown,
-  Crosshair, FolderOpen, Home, Layers3, Maximize2, Orbit, Save,
+  Crosshair, FolderOpen, Layers3, Maximize2, Orbit, Save,
   SquareStack, Sun, Tag, Mountain, Droplets,
 } from 'lucide-react';
 import { resolve as t, resolveEnglish } from '@/i18n/registry';
 import { panelTitleKey } from '@/lib/panels/registry';
 import { useViewerStore } from '@/store';
-import { goHomeFromStore } from '@/store/homeView';
 import { applyLevelDisplayMode } from '@/store/levelDisplay';
 import { openSettings } from '@/lib/settings/open-settings';
 import type { Command } from './commandPaletteSearch';
+import { BOOT_VIEW_HOME_COMMAND } from './surface-commands-boot';
+import { lookupSurfaceCommand, registerSurfaceCommands } from './surface-command-lookup';
 import { CAMERA_ORIENTATION_COMMANDS } from './surface-commands-camera-orientations';
 import { LOAD_SURFACE_COMMANDS } from './surface-commands-load';
 import { MODEL_EDIT_SURFACE_COMMANDS } from './surface-commands-model-edit';
@@ -68,13 +69,7 @@ const FILE_AND_VIEW_SURFACE_COMMANDS = [
     category: 'File', icon: Tag, surfaces: paletteAndRibbon, enabled: alwaysEnabled,
     run: () => { window.dispatchEvent(new CustomEvent('ifc-lite:edit-model-tags')); },
   },
-  {
-    id: 'view:home', labelKey: 'commandPalette.view.home.label', ribbonLabelKey: 'ribbon.home.home', ribbonTooltipKey: 'ribbon.home.homeTooltip',
-    searchLabel: 'Home', keywords: 'isometric fit camera', category: 'View', icon: Home,
-    surfaces: ['palette', 'mobile', 'ribbon'], enabled: alwaysEnabled, shortcut: 'camera.home',
-    mobileLabelKey: () => 'shellChrome.mobileToolbar.homeAriaLabel',
-    run: () => { goHomeFromStore(); },
-  },
+  BOOT_VIEW_HOME_COMMAND,
   {
     id: 'view:fit', labelKey: 'commandPalette.view.fit.label', ribbonLabelKey: 'cameraCommands.fitAll.label', ribbonTooltipKey: 'cameraCommands.fitAll.tooltip',
     searchLabel: 'Fit All', keywords: 'zoom extents entire model', category: 'View', icon: Maximize2,
@@ -239,15 +234,14 @@ export const SURFACE_COMMANDS: readonly (SurfaceCommandDefinition & { id: Surfac
   ...VISIBILITY_SURFACE_COMMANDS,
 ];
 
+registerSurfaceCommands(SURFACE_COMMANDS);
+
 export function surfaceCommand<const Id extends SurfaceCommandId>(
   id: Id,
   surface: CommandSurface,
 ): SurfaceCommandDefinition & { readonly id: Id };
 export function surfaceCommand(id: SurfaceCommandId, surface: CommandSurface): SurfaceCommandDefinition {
-  const definition = SURFACE_COMMANDS.find((command) => command.id === id);
-  if (!definition) throw new Error(`Unknown surface command: ${id}`);
-  if (!definition.surfaces.some((registered) => registered === surface)) throw new Error(`${id} is not registered for ${surface}`);
-  return definition;
+  return lookupSurfaceCommand(id, surface);
 }
 
 /** One row projection for the palette and mobile command menus. */

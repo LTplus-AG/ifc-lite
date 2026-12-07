@@ -11,35 +11,33 @@
  * hosts stay in lock-step.
  */
 
-import { loadBcfPanel, loadValidationPanel, loadLensPanel, loadGanttPanel, loadListPanel, loadExtensionsPanel, loadRenderPanel } from './deferred-panel-modules';
+import {
+  loadBcfPanel, loadValidationPanel, loadLensPanel, loadGanttPanel, loadListPanel, loadExtensionsPanel,
+  loadRenderPanel, loadRoomPanel, loadChangesPanel, loadChangeSetPanel, loadPlacementPanel, loadModelInspectorPanel,
+  loadZonesPanel, loadCostPanel, loadMeasurementsPanel,
+} from './deferred-panel-modules';
 import { DeferredPanel } from './DeferredPanel';
 import { stopPhotorealLazily } from '@/lib/photoreal/photoreal-state';
-import { AssistantSourceContext } from '@/components/viewer/assistant/AssistantAction';
+import { AssistantSourceContext } from '@/components/viewer/assistant/assistant-source-context';
 import { Suspense, type ReactNode } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { panelModelGateMode, type WorkspacePanelId } from './registry';
 import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
-import { HierarchyPanel } from '@/components/viewer/HierarchyPanel';
-import { PropertiesPanel } from '@/components/viewer/PropertiesPanel';
+import { HierarchyPanelHost } from '@/components/viewer/HierarchyPanelHost';
+import { PropertiesPanelHost } from '@/components/viewer/PropertiesPanelHost';
 const InfluxPanel = lazyChunk(() => import('@/components/viewer/influx/InfluxPanel').then(module => ({ default: module.InfluxPanel })));
 
 const ComparePanel = lazyChunk(() => import('@/components/viewer/ComparePanel').then(module => ({ default: module.ComparePanel })));
 const ClashPanel = lazyChunk(() => import('@/components/viewer/ClashPanel').then(module => ({ default: module.ClashPanel })));
-import { RoomPanel } from '@/components/viewer/RoomPanel';
-import { ZonesPanel } from '@/components/viewer/ZonesPanel';
 // Opened on demand; kept off the boot path (eager-bundle ratchet, #8341).
 const LoadReportPanel = lazyChunk(() => import('@/components/viewer/LoadReportPanel').then((m) => ({ default: m.LoadReportPanel })));
-import { ChangesPanel } from '@/components/viewer/ChangesPanel';
-import { ChangeSetPanel } from '@/components/viewer/change-sets/ChangeSetPanel';
-import { CostPanel } from '@/components/viewer/CostPanel';
 const EnvironmentPanel = lazyChunk(() => import('@/components/viewer/EnvironmentPanel').then((m) => ({ default: m.EnvironmentPanel })));
-import { MeasurementsPanel } from '@/components/viewer/MeasurementsPanel';
-import { PlacementPanel } from '@/components/viewer/placement/PlacementPanel';
-import { ModelInspectorPanel } from '@/components/viewer/model-inspector/ModelInspectorPanel';
 import { PanelModelGate } from '@/components/viewer/PanelModelGate';
 import { isPanelAvailable } from './availability';
 import { TOUR_ANCHORS, tourAnchor } from '@/lib/tours/anchors';
 import { loadIdsStudioRuntime } from '@/lib/ids-studio/runtime-loader';
+import { ensureViewerRuntime } from '@/sdk/extension-host-context';
+import { ensureBuiltInSourceProviders } from '@/services/sources/source-host-context';
 import { useViewerStore } from '@/store';
 // Lazy: the Layers panel pulls in @ifc-lite/merge (engine + blake3); a
 // dynamic chunk keeps it out of the initial bundle until first opened.
@@ -48,9 +46,10 @@ const LayersPanel = lazyChunk(() =>
 );
 // Lazy: the Sources panel (cloud-source browser + provider plumbing) is only
 // needed once a user opens it — keep it out of the first-paint bundle.
-const SourcesPanel = lazyChunk(() =>
-  import('@/components/sources/SourcesPanel').then((m) => ({ default: m.SourcesPanel })),
-);
+const SourcesPanel = lazyChunk(() => Promise.all([
+  import('@/components/sources/SourcesPanel'),
+  ensureBuiltInSourceProviders(),
+]).then(([m]) => ({ default: m.SourcesPanel })));
 
 // Lazy: the Point Clouds panel carries scan-to-BIM detection, review and creation (#6894);
 // it stays out of the first-paint bundle until first opened.
@@ -59,16 +58,25 @@ const PointCloudPanel = lazyChunk(() => import('@/components/viewer/PointCloudPa
 const ChartsPanel = lazyChunk(() => import('@/components/viewer/charts/ChartsPanel').then((m) => ({ default: m.ChartsPanel })));
 const DocumentPanel = lazyChunk(() => import('@/components/viewer/document/DocumentPanel').then((m) => ({ default: m.DocumentPanel })));
 // Lazy: the Flow panel pulls in React Flow; it stays out of the first-paint bundle.
-const FlowPanel = lazyChunk(() => import('@/components/viewer/flow/FlowPanel').then((m) => ({ default: m.FlowPanel })));
+const FlowPanel = lazyChunk(() => Promise.all([
+  import('@/components/viewer/flow/FlowPanel'),
+  ensureViewerRuntime(),
+]).then(([m]) => ({ default: m.FlowPanel })));
 // Lazy: the drawing view pulls in its canvas, export and underlay code; its runtime
 // (generation, persistence) is DrawingRuntimeHost, mounted eagerly in ViewportContainer.
 const DrawingPanel = lazyChunk(() => import('@/components/viewer/drawing/DrawingPanel').then((m) => ({ default: m.DrawingPanel })));
 // Lazy: the filmstrip of saved basket views (#5508), out of the first-paint bundle like the other bottom panels.
 const PresentationPanel = lazyChunk(() => import('@/components/viewer/presentation/PresentationPanel').then((m) => ({ default: m.PresentationPanel })));
 
-const ScriptPanel = lazyChunk(() => import('@/components/viewer/ScriptPanel').then(m => ({ default: m.ScriptPanel })));
+const ScriptPanel = lazyChunk(() => Promise.all([
+  import('@/components/viewer/ScriptPanel'),
+  ensureViewerRuntime(),
+]).then(([m]) => ({ default: m.ScriptPanel })));
 
-const AssistantPanel = lazyChunk(() => import('@/components/viewer/assistant/AssistantPanel').then(m => ({ default: m.AssistantPanel })));
+const AssistantPanel = lazyChunk(() => Promise.all([
+  import('@/components/viewer/assistant/AssistantPanel'),
+  ensureViewerRuntime(),
+]).then(([m]) => ({ default: m.AssistantPanel })));
 
 const SemanticPanel = lazyChunk(() => import('@/components/viewer/SemanticPanel').then(m => ({ default: m.SemanticPanel })));
 function SemanticPanelBody() {
@@ -187,11 +195,11 @@ function panelBody(id: WorkspacePanelId, onClose: () => void): ReactNode {
     case 'influx': return <ChunkErrorBoundary key="influx" label="InfluxDB 2"><Suspense fallback={null}><InfluxPanel /></Suspense></ChunkErrorBoundary>;
     case 'assistant': return <ChunkErrorBoundary label="Assistant panel"><Suspense fallback={null}><AssistantPanel /></Suspense></ChunkErrorBoundary>;
     case 'appearance': return <AppearancePanelBody />;
-    case 'hierarchy': return <HierarchyPanel />;
+    case 'hierarchy': return <HierarchyPanelHost />;
     // The anchor wraps every Information branch (entity, model metadata,
     // multi-selection, empty): the welcome tour's "Read its data" step broke
     // whenever the panel showed one of the branches that lacked it.
-    case 'properties': return <div {...tourAnchor(TOUR_ANCHORS.propertiesPanel)} className="h-full"><PropertiesPanel /></div>;
+    case 'properties': return <div {...tourAnchor(TOUR_ANCHORS.propertiesPanel)} className="h-full"><PropertiesPanelHost /></div>;
     case 'compare': return <ChunkErrorBoundary key="compare" label="Compare models"><Suspense fallback={null}><ComparePanel onClose={onClose} /></Suspense></ChunkErrorBoundary>;
     case 'bcf': return <DeferredPanel id="bcf" onClose={onClose} load={loadBcfPanel} />;
     case 'validation': return <DeferredPanel id="validation" onClose={onClose} load={loadValidationPanel} />;
@@ -201,27 +209,27 @@ function panelBody(id: WorkspacePanelId, onClose: () => void): ReactNode {
     case 'script': return <ChunkErrorBoundary label="Script panel"><Suspense fallback={null}><ScriptPanel /></Suspense></ChunkErrorBoundary>;
     case 'gantt': return <DeferredPanel id="gantt" onClose={onClose} load={loadGanttPanel} />;
     case 'lists': return <DeferredPanel id="lists" onClose={onClose} load={loadListPanel} />;
-    case 'collab': return <RoomPanel onClose={onClose} />;
-    case 'zones': return <ZonesPanel onClose={onClose} />;
+    case 'collab': return <DeferredPanel id="collab" onClose={onClose} load={loadRoomPanel} />;
+    case 'zones': return <DeferredPanel id="zones" onClose={onClose} load={loadZonesPanel} />;
     case 'loadReport': return <LoadReportPanelBody onClose={onClose} />;
-    case 'changes': return <ChangesPanel onClose={onClose} />;
+    case 'changes': return <DeferredPanel id="changes" onClose={onClose} load={loadChangesPanel} />;
     case 'layers': return <LayersPanelBody onClose={onClose} />;
     case 'sources': return <SourcesPanelBody onClose={onClose} />;
     case 'charts': return <ChartsPanelBody />;
     case 'flow': return <FlowPanelBody />;
     case 'document': return <DocumentPanelBody />;
-    case 'cost': return <CostPanel onClose={onClose} />;
+    case 'cost': return <DeferredPanel id="cost" onClose={onClose} load={loadCostPanel} />;
     case 'render': return <DeferredPanel id="render" load={loadRenderPanel} onClose={stopRenderThen(onClose)} />;
     case 'environment': return <ChunkErrorBoundary key="environment" label="Environment panel"><Suspense fallback={null}><EnvironmentPanel onClose={onClose} /></Suspense></ChunkErrorBoundary>;
     case 'drawing': return <DrawingPanelBody />;
     case 'presentation': return <PresentationPanelBody />;
     case 'pointclouds': return <PointCloudPanelBody onClose={onClose} />;
-    case 'measurements': return <MeasurementsPanel onClose={onClose} />;
-    case 'placement': return <PlacementPanel onClose={onClose} />;
-    case 'model': return <ModelInspectorPanel onClose={onClose} />;
+    case 'measurements': return <DeferredPanel id="measurements" onClose={onClose} load={loadMeasurementsPanel} />;
+    case 'placement': return <DeferredPanel id="placement" onClose={onClose} load={loadPlacementPanel} />;
+    case 'model': return <DeferredPanel id="model" onClose={onClose} load={loadModelInspectorPanel} />;
     case 'semantic': return <SemanticPanelBody />;
     case 'review': return <ReviewPanelBody />;
     case 'idsStudio': return <IdsStudioPanelBody />;
-    case 'changeSets': return <ChangeSetPanel onClose={onClose} />;
+    case 'changeSets': return <DeferredPanel id="changeSets" onClose={onClose} load={loadChangeSetPanel} />;
   }
 }

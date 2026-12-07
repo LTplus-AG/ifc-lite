@@ -18,6 +18,7 @@
  * Spec: docs/architecture/ai-customization/06-self-improvement.md §3.
  */
 
+import '@/i18n/catalogues/extensions-panels.register';
 import { useEffect, useState } from 'react';
 import { ArrowRight, Lightbulb, MessageSquarePlus, Sparkles, Wrench } from 'lucide-react';
 import {
@@ -29,7 +30,7 @@ import {
 } from '@ifc-lite/extensions';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { useExtensionHost } from '@/sdk/ExtensionHostProvider';
+import { useExtensionHost } from '@/sdk/extension-host-context';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { PlanCard } from './PlanCard';

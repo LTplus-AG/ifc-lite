@@ -1,6 +1,8 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import '@/i18n/catalogues/assistant-lazy.register';
 /** Existing domain controls only. Layout/filter/focus widgets are presentation unless an operation names a native result. */
 export const coordinationControlInventory = [
   { owner: 'compare', operations: ['compare.analyze', 'compare.bindSavedAnalysisRun', 'compare.captureRun', 'compare.deleteSavedAnalysisRun', 'compare.deleteSavedReport', 'compare.exportReport', 'compare.identityDecision', 'compare.openSavedReport', 'compare.read', 'compare.reconcile', 'compare.removeRun', 'compare.renameSavedReport', 'compare.run', 'compare.runs', 'compare.saveAnalysisRun', 'compare.saveReport', 'compare.savedAnalysisRuns', 'compare.savedReports', 'compare.showUnchanged', 'compare.exportSidecar', 'compare.importSidecar'],

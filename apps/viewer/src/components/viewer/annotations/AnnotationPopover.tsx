@@ -29,6 +29,7 @@
  * the layer and clipped, since the layer is smaller than the window.
  */
 
+import '@/i18n/catalogues/annotations.register';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useChanged } from '@/hooks/useChanged';
 import { Pencil, Trash2, X, Check } from 'lucide-react';

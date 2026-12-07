@@ -9,6 +9,7 @@
  * touch users, who have no Enter or double-click.
  */
 
+import '@/i18n/catalogues/stair-railing.register';
 import { Check } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 import { formatLocaleNumber } from '@/i18n/intlFormat';

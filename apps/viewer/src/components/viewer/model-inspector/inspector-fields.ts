@@ -8,6 +8,8 @@
  * defaults slice keys them by) and how a length is shown and read back.
  */
 
+import '@/i18n/catalogues/stair-railing.register';
+import '@/i18n/catalogues/model-inspector.register';
 import type { TranslationKey } from '@/i18n';
 import type { AuthoredElementKind } from '@/store/slices/authoringDefaultsSlice';
 

@@ -8,6 +8,7 @@
  * another storey, or delete them with it. Both counts are shown.
  */
 
+import '@/i18n/catalogues/storey-manager.register';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { StoreySummary } from '@ifc-lite/create';
 import { useTranslation } from '@/i18n';

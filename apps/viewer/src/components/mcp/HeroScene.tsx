@@ -33,6 +33,7 @@
  * forwards `step` into the scene handle.
  */
 
+import '@/i18n/catalogues/mcp.register';
 import { useEffect, useRef } from 'react';
 import { useTranslation } from '@/i18n';
 import { useThreeScene } from './useThreeScene';

@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { ViewerState } from '@/store';
-import { getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import type { ElementAABB } from './types';
 /** #7322: ownership of the actual native Scene evaluation, never inferred from a timestamp. */
 const owners = new WeakMap<ViewerState['zoneAssignments'], { id: string; signature: string; scene: unknown; bounds: string }>();

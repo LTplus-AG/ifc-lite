@@ -3,16 +3,17 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useEffect, useRef, useState } from 'react';
-import { useIfcLoader } from '@/hooks/useIfcLoader';
+import { useIfcLoaderLazy } from '@/hooks/ifcLoaderBridge';
 import { useViewerStore } from '@/store';
 import { sanitizeFilename } from '@/lib/export/download';
 import { RegistryError } from '@/lib/registry/protocol';
 import { useHandoffWorkspace } from '@/lib/registry/handoff-workspace';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
+import { ensureBuiltInSourceProviders } from '@/services/sources/source-host-context';
 /** Digest-verified IFC data enters the same load path as every other model. */
 export function RegistryLaunchLoader() {
-  const { t } = useTranslation(), { loadFile } = useIfcLoader();
+  const { t } = useTranslation(), { loadFile } = useIfcLoaderLazy();
   const loader = useRef(loadFile);
   useEffect(() => { loader.current = loadFile; }, [loadFile]);
   const [attempt, setAttempt] = useState(0), [busy, setBusy] = useState(true), [error, setError] = useState('');
@@ -20,6 +21,7 @@ export function RegistryLaunchLoader() {
     const controller = new AbortController(); let disposed = false;
     queueMicrotask(() => {
       if (disposed) return;
+      void ensureBuiltInSourceProviders().catch((cause: unknown) => console.warn('[sources] Failed to load built-in providers for registry handoff:', cause));
       setBusy(true); setError('');
       void (async () => {
         const { handoff, sourceSession } = useHandoffWorkspace.getState();

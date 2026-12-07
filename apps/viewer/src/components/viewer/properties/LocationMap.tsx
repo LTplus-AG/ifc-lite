@@ -13,7 +13,7 @@
  *   - Apply pin position back to IfcMapConversion (eastings/northings/height)
  *   - Links to Google Maps, OpenStreetMap, and Google Earth (KMZ export)
  */
-
+import '@/i18n/catalogues/properties.register';
 import { useLocationMapReady } from './use-location-map-ready.js';
 import { LocationMapWaiting } from './LocationMapWaiting.js';
 import { trackExportCompleted } from '@/lib/analytics';

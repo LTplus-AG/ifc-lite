@@ -9,6 +9,7 @@
  * next element, the inspector and the bar agree.
  */
 
+import '@/i18n/catalogues/modeling-command.register';
 import { RoofPlaceBar } from './RoofPlaceBar';
 import { Link2 } from 'lucide-react';
 import { useTranslation, type TranslationKey } from '@/i18n';

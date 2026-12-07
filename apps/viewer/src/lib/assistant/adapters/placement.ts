@@ -15,6 +15,7 @@
  * values. `MapConversion` / `ProjectedCRS` keep their frozen field names.
  */
 
+import '@/i18n/catalogues/assistant-lazy.register';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { ViewerState } from '@/store';
 import { getEffectiveGeoreference } from '@/lib/geo/effective-georef';

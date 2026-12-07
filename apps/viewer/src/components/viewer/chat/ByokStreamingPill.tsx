@@ -13,6 +13,7 @@
  * default tier.
  */
 
+import '@/i18n/catalogues/assistant-lazy.register';
 import { useEffect, useState } from 'react';
 import { Lock } from 'lucide-react';
 import { cn } from '@/lib/utils';

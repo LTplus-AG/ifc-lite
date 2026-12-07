@@ -6,6 +6,7 @@
  * BCFTopicDetail - Topic detail view with comments, viewpoints, and editing.
  */
 
+import '@/i18n/catalogues/bcf.register';
 import React, { useCallback, useState, useMemo } from 'react';
 import {
   X,

@@ -11,6 +11,7 @@
  * creates the topic + attaches the viewpoint on submit.
  */
 
+import '@/i18n/catalogues/bcf.register';
 import { useCallback, useEffect, useState } from 'react';
 import { useChanged } from '@/hooks/useChanged';
 import { useViewerStore } from '@/store';

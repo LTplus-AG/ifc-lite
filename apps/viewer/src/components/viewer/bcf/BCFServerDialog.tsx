@@ -11,6 +11,7 @@
  * whole existing BCF UI works on server data unchanged.
  */
 
+import '@/i18n/catalogues/bcf.register';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CheckCircle2, CloudDownload, LogOut, XCircle } from 'lucide-react';
 import { useAsyncRun } from '@/hooks/useAsyncRun';

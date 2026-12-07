@@ -21,6 +21,7 @@
  *  - Filter tabs (All / Errors / Warnings) when any issues exist.
  */
 
+import '@/i18n/catalogues/validation.register';
 import React, { useMemo, useState } from 'react';
 import { AlertCircle, AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, Info } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';

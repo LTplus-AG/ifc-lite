@@ -10,6 +10,7 @@
  * dashboard as a `ReportSpec`, so the next export of the same dashboard is
  * one click.
  */
+import '@/i18n/catalogues/charts.register';
 import { useCallback, useMemo, useState } from 'react';
 import { FileText } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';

@@ -20,6 +20,7 @@
  * Spec: docs/architecture/ai-customization/02-security.md §12.
  */
 
+import '@/i18n/catalogues/extensions-panels.register';
 import { trackExportCompleted } from '@/lib/analytics';
 import { useEffect, useState } from 'react';
 import { Download, Trash2, FileText, Filter, X } from 'lucide-react';
@@ -27,7 +28,7 @@ import type { AuditEvent, AuditEventKind } from '@ifc-lite/extensions';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { useExtensionHost } from '@/sdk/ExtensionHostProvider';
+import { useExtensionHost } from '@/sdk/extension-host-context';
 import { downloadFile } from '@/lib/export/download';
 import { toast } from '@/components/ui/toast';
 import { useDialogs } from '@/components/ui/confirm-dialog';

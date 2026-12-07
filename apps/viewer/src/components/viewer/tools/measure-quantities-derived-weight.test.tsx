@@ -22,10 +22,11 @@
  */
 
 import '@/test/setup-dom.js';
-import { describe, it, beforeEach, after } from 'node:test';
+import { describe, it, before, beforeEach, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { waitFor } from '@/test/render.js';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { useViewerStore } from '@/store/index.js';
 import { renderPanelBody } from '@/lib/panels/renderPanelBody.js';
@@ -65,6 +66,12 @@ function unmountAll(): void {
     container.remove();
   }
 }
+
+before(async () => {
+  const warmed = render();
+  await waitFor(() => warmed.querySelector('[role="tab"]') !== null, 'Measurements panel loaded');
+  unmountAll();
+});
 
 /**
  * A store with one element carrying one material whose `Pset_MaterialCommon`

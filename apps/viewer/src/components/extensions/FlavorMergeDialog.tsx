@@ -24,6 +24,7 @@
  * Phase 3 T13. Spec: docs/architecture/ai-customization/05-flavors-and-sharing.md §5.
  */
 
+import '@/i18n/catalogues/extensions-panels.register';
 import { useEffect, useMemo, useState } from 'react';
 import { Check, GitMerge, X } from 'lucide-react';
 import {
@@ -35,7 +36,7 @@ import {
 } from '@ifc-lite/extensions';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { useExtensionHost } from '@/sdk/ExtensionHostProvider';
+import { useExtensionHost } from '@/sdk/extension-host-context';
 import { toast } from '@/components/ui/toast';
 import { useTranslation, type UseTranslationResult } from '@/i18n';
 import { formatLocaleNumber } from '@/i18n/intlFormat';

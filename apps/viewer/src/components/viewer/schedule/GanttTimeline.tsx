@@ -7,6 +7,7 @@
  * milestone diamonds, dependency arrows, and the playback cursor.
  */
 
+import '@/i18n/catalogues/schedule.register';
 import { memo, useMemo, useCallback, useRef, useLayoutEffect, useState } from 'react';
 import { CalendarOff } from 'lucide-react';
 import type { ScheduleExtraction } from '@ifc-lite/parser';

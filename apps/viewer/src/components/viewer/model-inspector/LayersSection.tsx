@@ -21,6 +21,7 @@
  * theirs before Apply, and names any occurrence that could not follow after.
  */
 
+import '@/i18n/catalogues/model-inspector.register';
 import { DEFAULT_MATERIAL_COLOUR } from '@/lib/authoring/material-colour';
 import { useMemo, useState } from 'react';
 import { Plus, X } from 'lucide-react';

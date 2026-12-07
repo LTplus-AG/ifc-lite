@@ -3,74 +3,24 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** Static Tools palette family. The key-command table remains the chord source. */
+import '@/i18n/catalogues/hosted-place.register';
+import '@/i18n/catalogues/stair-railing.register';
 import {
-  AlignHorizontalJustifyStart, ArrowRightToLine, ArrowUpFromLine, Crosshair, GitFork, MapPin, MousePointer2, PenLine, PersonStanding, Ruler, Scissors, ScissorsLineDashed,
-  Slice, StickyNote,
+  AlignHorizontalJustifyStart, ArrowRightToLine, ArrowUpFromLine, GitFork, ScissorsLineDashed,
+  Slice,
 } from 'lucide-react';
-import { openRepositionModels } from '@/lib/model-placement/commands';
 import { launchModelCommand, launchSlabTool } from '@/lib/commands/modeling/keys-workspace';
 import { BeamIcon, ColumnIcon, CurtainWallIcon, DoorIcon, GridIcon, OpeningIcon, RoofIcon, RoomIcon, SlabIcon, WallIcon, WindowIcon } from './model/model-icons';
 import { RailingIcon, StairIcon } from './model/stair-railing-icons';
 import { useViewerStore } from '@/store';
-import { toggleWalkStartPick } from './walk/walkStart';
+import { BOOT_EDIT_MODE_COMMAND, BOOT_TOOL_START_COMMANDS } from './surface-commands-boot';
 import type { SurfaceCommandDefinition, SurfaceCommandState } from './surface-commands';
 
 const paletteOnly = ['palette'] as const;
-const paletteMobileRibbon = ['palette', 'mobile', 'ribbon'] as const;
-const alwaysEnabled = (_state: SurfaceCommandState): boolean => true;
 const editable = (state: SurfaceCommandState): boolean => state.canEditInSession;
 
 export const TOOL_SURFACE_COMMANDS = [
-  {
-    id: 'tool:select', labelKey: 'commandPalette.tool.select.label', ribbonLabelKey: 'ribbon.home.select',
-    searchLabel: 'Select', keywords: 'pick click pointer', category: 'Tools', icon: MousePointer2,
-    surfaces: paletteMobileRibbon, enabled: alwaysEnabled, shortcut: 'tool.select',
-    mobileLabelKey: () => 'shellChrome.mobileToolbar.selectTool',
-    run: () => { useViewerStore.getState().setActiveTool('select'); },
-  },
-  {
-    id: 'tool:walk', labelKey: 'commandPalette.tool.walk.label', ribbonLabelKey: 'ribbon.home.walk',
-    searchLabel: 'Walk', keywords: 'first person navigate wasd', category: 'Tools', icon: PersonStanding,
-    surfaces: paletteMobileRibbon, enabled: alwaysEnabled, shortcut: 'tool.walk',
-    mobileLabelKey: () => 'shellChrome.mobileToolbar.walkMode',
-    run: ({ surface }) => {
-      const state = useViewerStore.getState();
-      state.setActiveTool(surface === 'mobile' && state.activeTool === 'walk' ? 'select' : 'walk');
-    },
-  },
-  {
-    // Pick a spot on the model, then walk from there (#12224).
-    id: 'tool:walkFromPoint', labelKey: 'commandPalette.tool.walkFromPoint.label', ribbonLabelKey: 'ribbon.home.walkFromPoint', ribbonTooltipKey: 'ribbon.home.walkFromPointTooltip',
-    searchLabel: 'Walk from a point', keywords: 'first person place start spot click walkthrough', category: 'Tools', icon: MapPin,
-    surfaces: ['palette', 'ribbon'], enabled: alwaysEnabled,
-    run: () => { toggleWalkStartPick(); },
-  },
-  {
-    id: 'model:reposition', labelKey: 'commandPalette.tool.reposition.label', ribbonLabelKey: 'ribbon.home.reposition', ribbonTooltipKey: 'ribbon.home.repositionTooltip',
-    searchLabel: 'Reposition models', keywords: 'move align pointcloud origin offset translate',
-    category: 'Tools', icon: Crosshair, surfaces: ['palette', 'ribbon'], enabled: alwaysEnabled,
-    run: () => { openRepositionModels(); },
-  },
-  {
-    id: 'tool:measure', labelKey: 'commandPalette.tool.measure.label', ribbonLabelKey: 'ribbon.home.measure',
-    searchLabel: 'Measure', keywords: 'distance ruler dimension', category: 'Tools', icon: Ruler,
-    surfaces: paletteMobileRibbon, enabled: alwaysEnabled, shortcut: 'tool.measure',
-    mobileLabelKey: () => 'shellChrome.mobileToolbar.measureTool',
-    run: () => { useViewerStore.getState().setActiveTool('measure'); },
-  },
-  {
-    id: 'tool:section', labelKey: 'commandPalette.tool.section.label', ribbonLabelKey: 'ribbon.home.section',
-    searchLabel: 'Section', keywords: 'clip cut plane', keywordsKey: 'commandPalette.paths.section', detailKey: 'commandPalette.paths.section', category: 'Tools', icon: Scissors,
-    surfaces: paletteMobileRibbon, enabled: alwaysEnabled, shortcut: 'tool.section',
-    mobileLabelKey: () => 'shellChrome.mobileToolbar.sectionTool',
-    run: () => { useViewerStore.getState().setActiveTool('section'); },
-  },
-  {
-    id: 'tool:annotate', labelKey: 'commandPalette.tool.annotate.label', ribbonLabelKey: 'ribbon.home.annotate',
-    searchLabel: 'Annotate', keywords: 'pin note comment marker', category: 'Tools', icon: StickyNote,
-    surfaces: ['palette', 'ribbon'], enabled: alwaysEnabled, shortcut: 'tool.annotate',
-    run: () => { useViewerStore.getState().setActiveTool('annotate'); },
-  },
+  ...BOOT_TOOL_START_COMMANDS,
   {
     // The Model workspace rail's Wall (#6232); enters the workspace first.
     id: 'tool:wall', labelKey: 'commandPalette.tool.wall.label',
@@ -163,13 +113,7 @@ export const TOOL_SURFACE_COMMANDS = [
     shortcut: 'model.window',
     run: () => { launchModelCommand('window.place'); },
   },
-  {
-    id: 'tool:edit-mode', labelKey: 'commandPalette.tool.editMode.label', ribbonLabelKey: 'ribbon.author.editMode',
-    searchLabel: 'Toggle Edit Mode', keywords: 'edit mode pen unlock readonly properties geometry author modify',
-    category: 'Tools', icon: PenLine, surfaces: ['palette', 'ribbon'], enabled: editable,
-    shortcut: 'edit.toggleEditMode',
-    run: () => { useViewerStore.getState().toggleEditEnabled(); },
-  },
+  BOOT_EDIT_MODE_COMMAND,
   {
     id: 'tool:split', labelKey: 'commandPalette.tool.split.label',
     searchLabel: 'Split selected entity',

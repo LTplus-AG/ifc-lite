@@ -10,6 +10,7 @@
  * model is loaded the controls are hidden — alignment is a federation concept.
  */
 
+import '@/i18n/catalogues/properties.register';
 import { useCallback, useMemo, useState } from 'react';
 import { Anchor, RefreshCw, AlertTriangle, Check } from 'lucide-react';
 import { useViewerStore } from '@/store';

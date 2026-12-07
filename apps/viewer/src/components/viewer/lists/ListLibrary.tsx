@@ -9,6 +9,7 @@
  * views) to keep that file under the module-size budget.
  */
 
+import '@/i18n/catalogues/lists.register';
 import { Plus, Play, FileSpreadsheet, Trash2, Download, Pencil, Copy, Table2 } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';

@@ -32,6 +32,7 @@
  * this same guard).
  */
 
+import '@/i18n/catalogues/cost-panel.register';
 import { Coins, Download, X } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { Button } from '@/components/ui/button';

@@ -15,6 +15,7 @@
  * a minimal viewer context — model loaded / selection count / etc).
  */
 
+import '@/i18n/catalogues/extensions-panels.register';
 import { useLayoutEffect, useMemo, useRef } from 'react';
 import type { ResolvedToolbarContribution } from '@ifc-lite/extensions';
 import { evaluateWhen, parseWhen } from '@ifc-lite/extensions';
@@ -22,7 +23,7 @@ import { IconButton } from '@/components/ui/icon-button';
 import { toast } from '@/components/ui/toast';
 import { describeRunCommandError } from '@/services/extensions/runtime-errors';
 import { useSlotContributions } from '@/hooks/useSlotContributions';
-import { useOptionalExtensionHost } from '@/sdk/ExtensionHostProvider';
+import { useOptionalExtensionHost } from '@/sdk/extension-host-context';
 import { useViewerStore } from '@/store';
 import { resolveExtensionIcon } from './icon-registry';
 import { useTranslation } from '@/i18n';

@@ -8,6 +8,7 @@
  * makes the wall reach the storey above; both changes are one undo step.
  */
 
+import '@/i18n/catalogues/modeling-command.register';
 import { PropertyValueType } from '@ifc-lite/data';
 import { commitElementSize } from '@/lib/element-size-commit';
 import { effectiveStoreyId } from '@/lib/effective-storey';

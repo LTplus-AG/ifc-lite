@@ -3,6 +3,7 @@
   "version": "0.2.2",
   "description": "OpenCDE Documents API 1.0 client: select, download, query and upload documents against a buildingSMART Documents API server",
   "type": "module",
+  "sideEffects": false,
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {

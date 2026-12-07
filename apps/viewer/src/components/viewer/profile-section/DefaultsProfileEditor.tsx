@@ -10,6 +10,7 @@
  * next element gets.
  */
 
+import '@/i18n/catalogues/model-inspector.register';
 import { toast } from '@/components/ui/toast';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';

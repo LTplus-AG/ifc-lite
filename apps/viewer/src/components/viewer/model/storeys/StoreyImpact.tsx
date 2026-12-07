@@ -9,6 +9,7 @@
  * with a way to select those elements.
  */
 
+import '@/i18n/catalogues/storey-manager.register';
 import type { StoreySummary } from '@ifc-lite/create';
 import { Eye, Info } from 'lucide-react';
 import { useTranslation } from '@/i18n';

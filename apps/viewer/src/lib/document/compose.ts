@@ -12,6 +12,7 @@
  * Units are PDF points; page sizes and margin come from the report's
  * `compose.ts` so a document and a report share a frame.
  */
+import '@/i18n/catalogues/document.register';
 import { chartFontScale, type ReportPageSetup } from '@ifc-lite/charts';
 import { scaledPageHeight, zoomItem, scaledFrame } from './compose-scale.js';
 export { scaledPageHeight } from './compose-scale.js';

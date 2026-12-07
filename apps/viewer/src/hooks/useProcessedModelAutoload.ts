@@ -19,16 +19,15 @@
  */
 
 import { useEffect, useRef } from 'react';
-import { useIfcLoader } from './useIfcLoader.js';
+import { ensureIfcLoaderRuntime, preloadIfcLoaderRuntime, useIfcFederationLazy, useIfcLoaderLazy } from './ifcLoaderBridge.js';
 import { watchLoadSupersession } from './modelLoadCanceller.js';
-import { useIfcFederation } from './useIfcFederation.js';
 import { useWebGpuOpenGuard } from './useWebGpuOpenGuard';
 import { showLoadError } from '@/lib/analytics';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { markLoadIntent } from '@/lib/load-intent';
-import { normalizeProcessedModelHash, processedModelSize } from '@ifc-lite/server-client';
-import { isFederationRequest, onProcessedModelRequest, processedModelId, openProcessedModelFromUrl, startViewOf, startViewScope, takeProcessedModelRequest, type ProcessedModelRequest, type StartViewScope } from '@/lib/processed-model';
+import { normalizeProcessedModelHash, processedModelSize } from '@ifc-lite/server-client/processed-model';
+import { isFederationRequest, onProcessedModelRequest, processedModelId, processedModelRequested, openProcessedModelFromUrl, startViewOf, startViewScope, takeProcessedModelRequest, type ProcessedModelRequest, type StartViewScope } from '@/lib/processed-model';
 import { trackStartView } from '@/lib/host-view/host-view-bridge';
 
 /** The model `?processed=` names, `'malformed'` when the hash is not one, `null` when the parameter is absent. */
@@ -46,8 +45,8 @@ export function processedModelFromQuery(search: string): ProcessedModelRequest |
 let requestsTaken = 0;
 
 export function useProcessedModelAutoload(): void {
-  const { loadFile, loadProcessedModel } = useIfcLoader();
-  const { addProcessedModel } = useIfcFederation(loadFile, loadProcessedModel);
+  const { loadProcessedModel } = useIfcLoaderLazy();
+  const { addProcessedModel } = useIfcFederationLazy();
   const { webgpu, guard: guardWebGpu } = useWebGpuOpenGuard();
   const { t } = useTranslation();
   // Navigation may change the query while the adapter probe is pending. Keep what this mount asked for.
@@ -55,6 +54,7 @@ export function useProcessedModelAutoload(): void {
   if (queryRef.current === undefined) queryRef.current = processedModelFromQuery(window.location.search);
 
   useEffect(() => {
+    if (queryRef.current && queryRef.current !== 'malformed') preloadIfcLoaderRuntime();
     // Wait for the async adapter probe, as `?model=` does, so the guard gets a definitive answer.
     if (webgpu.checking) return;
     const query = queryRef.current;
@@ -63,7 +63,7 @@ export function useProcessedModelAutoload(): void {
       const { setError, setLastLoadRetry } = useViewerStore.getState();
       showLoadError(setError, setLastLoadRetry, t('viewportLighting.container.processedModelAutoload.malformedLink'), 'processed_model_malformed', null);
     }
-    const loadWaiting = () => {
+    const startWaitingRequest = () => {
       const request = takeProcessedModelRequest();
       if (!request) return;
       const taken = ++requestsTaken;
@@ -110,7 +110,21 @@ export function useProcessedModelAutoload(): void {
       };
       attempt();
     };
+    let disposed = false;
+    const loadWaiting = () => {
+      if (!processedModelRequested()) return;
+      // Ensure the lazy loader runtime is mounted BEFORE taking the queued request so
+      // `processedModelRequested()` stays true until `loadProcessedModel` synchronously
+      // sets `loading = true` and installs its canceller ahead of `watchLoadSupersession`.
+      void ensureIfcLoaderRuntime().then(() => {
+        if (!disposed) startWaitingRequest();
+      });
+    };
     loadWaiting(); // filed before this viewer mounted, or just now from the URL
-    return onProcessedModelRequest(loadWaiting);
+    const unsubscribe = onProcessedModelRequest(loadWaiting);
+    return () => {
+      disposed = true;
+      unsubscribe();
+    };
   }, [addProcessedModel, guardWebGpu, loadProcessedModel, t, webgpu.checking]);
 }

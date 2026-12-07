@@ -3,6 +3,12 @@
   "version": "10.1.0",
   "description": "Geometry processing bridge for IFC-Lite - exact-arithmetic CSG, streamed across workers",
   "type": "module",
+  "sideEffects": [
+    "./src/geometry.worker.ts",
+    "./dist/geometry.worker.js",
+    "./src/remesh/remesh.worker.ts",
+    "./dist/remesh/remesh.worker.js"
+  ],
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {

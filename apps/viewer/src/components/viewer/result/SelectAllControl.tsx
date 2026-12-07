@@ -10,6 +10,7 @@
  * complete-population actions stay disabled (`canActOnPopulation`).
  */
 
+import '@/i18n/catalogues/result-view.register';
 import type { ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';

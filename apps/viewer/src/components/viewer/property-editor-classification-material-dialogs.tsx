@@ -11,6 +11,7 @@
  * a `Select` via `FieldContext` rather than by cloning props onto it).
  */
 
+import '@/i18n/catalogues/property-editor.register';
 import { DEFAULT_MATERIAL_COLOUR } from '@/lib/authoring/material-colour';
 import { useState, useCallback } from 'react';
 import { Tag, Layers } from 'lucide-react';

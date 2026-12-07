@@ -19,7 +19,7 @@ import type { GeometryResult } from '@ifc-lite/geometry';
 import { bcfExportFilename, downloadBlob } from '@/lib/export/download';
 import { IDS_BCF_MAX_TOPICS } from '@/lib/ids/bcf-topic-estimate';
 import { collectIdsBcfEntityBounds } from './idsBcfBounds';
-import { getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { bcfWorldOffset, projectViewpointsToWorld } from '@/hooks/bcf/viewpoint-world-frame';
 import type { FederatedModel } from '@/store';
 import { useViewerStore } from '@/store';

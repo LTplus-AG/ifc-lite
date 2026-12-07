@@ -8,7 +8,7 @@
  */
 
 import { useEffect, type MutableRefObject } from 'react';
-import { isEntityVisible, type Renderer } from '@ifc-lite/renderer';
+import { isEntityVisible, type Renderer } from '@ifc-lite/renderer/core';
 import type { MeshData, CoordinateInfo } from '@ifc-lite/geometry';
 import { useViewerStore, type SectionPlane } from '@/store';
 import { goHomeFromStore } from '@/store/homeView';
@@ -17,9 +17,7 @@ import { eventKey, WALK_MOVEMENT_KEYS } from '@/lib/keyboard-event';
 import { dispatchKeyboardDown, registerKeyboardBinding, registerKeyboardCommand, registerKeyboardKeyUp } from '@/lib/commands/dispatcher';
 import { getEntityBounds } from '../../utils/viewportUtils.js';
 import { flySpeedStore } from './flySpeedStore.js';
-import { createWalkController, type WalkController } from './walk/walkController.js';
-import { viewerEntityType } from './walk/walkEntityType.js';
-import { takeWalkStart } from './walk/walkStart.js';
+import type { WalkController } from './walk/walkController.js';
 
 export interface UseKeyboardControlsParams {
   rendererRef: MutableRefObject<Renderer | null>;
@@ -79,19 +77,40 @@ export function useKeyboardControls(params: UseKeyboardControlsParams): void {
     };
 
     // Walk mode: a physics walker owns the camera while the Walk tool is active.
+    // Loaded dynamically on first activation so walk collision/floor-detection stays off boot.
     let walk: WalkController | null = null;
+    let walkGen = 0;
     const syncWalk = (tool: string) => {
       if (tool === 'walk' && !walk) {
-        walk = createWalkController(
-          renderer,
-          (id) => isEntityVisible(id, hiddenEntitiesRef.current, isolatedEntitiesRef.current),
-          () => useViewerStore.getState().mutationVersion,
-          viewerEntityType,
-          takeWalkStart() ?? undefined,
-        );
-      } else if (tool !== 'walk' && walk) {
-        walk.dispose();
-        walk = null;
+        const gen = ++walkGen;
+        void Promise.all([
+          import('./walk/walkController.js'),
+          import('./walk/walkEntityType.js'),
+          import('./walk/walkStart.js'),
+        ]).then(([{ createWalkController }, { viewerEntityType }, { takeWalkStart }]) => {
+          if (aborted || gen !== walkGen || useViewerStore.getState().activeTool !== 'walk' || walk) return;
+          walk = createWalkController(
+            renderer,
+            (id) => isEntityVisible(id, hiddenEntitiesRef.current, isolatedEntitiesRef.current),
+            () => useViewerStore.getState().mutationVersion,
+            viewerEntityType,
+            takeWalkStart() ?? undefined,
+          );
+          for (const [k, pressed] of Object.entries(keyState)) {
+            if (pressed) {
+              walk.setKey(k, true);
+              keyState[k] = false;
+            }
+          }
+        }).catch((err) => {
+          console.warn('[useKeyboardControls] failed to load walk controller:', err);
+        });
+      } else if (tool !== 'walk') {
+        walkGen++;
+        if (walk) {
+          walk.dispose();
+          walk = null;
+        }
       }
     };
     syncWalk(useViewerStore.getState().activeTool);

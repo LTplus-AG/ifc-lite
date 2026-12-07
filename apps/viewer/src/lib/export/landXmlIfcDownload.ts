@@ -13,6 +13,7 @@
  * without mounting React.
  */
 
+import '@/i18n/catalogues/export-dialogs.register';
 import type { LandXmlIfcOptions } from '@ifc-lite/create';
 import { buildExportFilename, downloadBlob, stripExtension } from './download.js';
 import { landXmlCrsName, landXmlIfcSource, type LandXmlExportPlan } from './landXmlIfcPlan.js';

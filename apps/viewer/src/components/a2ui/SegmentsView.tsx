@@ -9,7 +9,7 @@
  */
 
 import { useContext, useMemo, useSyncExternalStore, type ReactNode } from 'react';
-import { BimReactContext } from '@/sdk/BimProvider';
+import { BimReactContext } from '@/sdk/bim-context';
 import { useTranslation } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { createBimViewerHost, type A2uiViewerHost } from '@/lib/a2ui/host';

@@ -6,7 +6,7 @@ import '@/test/setup-dom.js';
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { IfcParser } from '@ifc-lite/parser';
-import { render, click, cleanup } from '@/test/render';
+import { render, click, cleanup, waitFor } from '@/test/render';
 import { fixtureModel, fixtureModels, type FixtureEntity } from '@/test/store-fixture';
 import { renderPanelBody } from '@/lib/panels/renderPanelBody';
 import { useViewerStore, type FederatedModel } from '@/store';
@@ -131,6 +131,7 @@ test('zones are unavailable without sets or assignment, and available-empty when
 test('the Zones panel header discusses the zones source', async () => {
   await seed();
   const ui = render(renderPanelBody('zones', () => undefined));
+  await waitFor(() => ui.querySelector('button[aria-label="Discuss with AI"]') !== null, 'Zones panel mounted');
   const button = ui.querySelector('button[aria-label="Discuss with AI"]');
   assert.ok(button);
   click(button);

@@ -14,6 +14,7 @@
  * never offers a conversation that cannot open.
  */
 
+import '@/i18n/catalogues/result-view.register';
 import type { ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';

@@ -11,6 +11,7 @@
  * command and the inspector look and behave the same.
  */
 
+import '@/i18n/catalogues/model-inspector.register';
 import { useId } from 'react';
 import { profileSectionExtent, type ProfileSection, type ProfileSectionType } from '@ifc-lite/create';
 import { useTranslation } from '@/i18n';

@@ -14,9 +14,8 @@
  * per key), and `<html lang>` follows the active locale so screen readers and
  * hyphenation pick the right language. There is no URL override (#9061).
  */
-import { checkCatalogue, isCatalogueRecord } from './catalogue-problems';
 import { negotiateLocale } from './negotiate-locale';
-import { getLocale, registerLocale, setLocale, type Locale } from './registry';
+import { getLocale, registerEnglish, registerLocale, setLocale, type Locale } from './registry';
 
 export const LOCALE_STORAGE_KEY = 'ifc-lite:locale';
 
@@ -121,23 +120,28 @@ export function createLocaleActivator(
       if (match === 'en') return apply('en');
 
       let catalogue: unknown;
+      let problemsModule: typeof import('./catalogue-problems');
       try {
-        catalogue = await loaders[match]();
+        [catalogue, problemsModule] = await Promise.all([
+          loaders[match](),
+          import('./catalogue-problems'),
+        ]);
       } catch (error) {
         console.warn(`[i18n] Could not load locale "${match}"; keeping English.`, error);
         return request === latestRequest ? apply('en') : getLocale();
       }
       // A newer request superseded this one while the catalogue loaded.
       if (request !== latestRequest) return getLocale();
-      if (!isCatalogueRecord(catalogue)) {
+      if (!problemsModule.isCatalogueRecord(catalogue)) {
         console.warn(`[i18n] locales/${match} has no default-exported catalogue object; keeping English.`);
         return apply('en');
       }
-      const checked = checkCatalogue(catalogue);
+      const checked = problemsModule.checkCatalogue(catalogue);
       if (checked.problems.length > 0) {
         const count = checked.problems.length;
         console.warn(`[i18n] locales/${match}: ${count} problem(s), affected messages fall back to English:\n${checked.problems.join('\n')}`);
       }
+      registerEnglish(problemsModule.deferredEnglishCatalogues);
       registerLocale(match, checked.catalogue);
       return apply(match);
     },

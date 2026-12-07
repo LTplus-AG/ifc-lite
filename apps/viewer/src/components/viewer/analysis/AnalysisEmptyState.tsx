@@ -13,6 +13,7 @@
  * open the empty state keeps its own action alone.
  */
 
+import '@/i18n/catalogues/analysis-panel.register';
 import { isFeatureEnabled } from '@/lib/features';
 import { useState, type ReactNode } from 'react';
 import { Sparkles } from 'lucide-react';

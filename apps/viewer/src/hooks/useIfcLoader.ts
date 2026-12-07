@@ -81,7 +81,6 @@ import { runProcessedModelLoad, servedModelParts, type ServedModelSink } from '.
 
 import { prepareGlbViewerModel } from './ingest/glbTextureValidation.js';
 import { getMaxExpressId, getViewerSchemaVersion, parseIfcxViewerModel } from './ingest/viewerModelIngest.js';
-import { composeIfcxViewerModel, publishIfcxLayerStack } from './ingest/federatedIfcxComposition.js';
 import { isLandXmlFileName } from './ingest/landXmlSniff.js';
 import { drapeIfGeoRaster } from './ingest/drapeIfGeoRaster.js';
 import { createLocalIfcLoadAdmission } from './ingest/confirmLocalIfcAdmission.js';
@@ -95,15 +94,13 @@ import { inspectGaussianAdmission } from './ingest/gaussianAdmission.js';
 import { loadGaussianCapture } from './ingest/gaussianLoad.js';
 import { detectPointCloudFormat } from './ingest/pointCloudFormat.js';
 import { bindPointCloudIdentity } from './ingest/pointCloudIdentity.js';
-import { pointCloudSpatialReferenceFromMetadata, preparePointCloudSpatialLoad } from './ingest/pointCloudSpatialLoad.js';
 import { removePointCloudScanCache } from './ingest/pointCloudScanCache.js';
-import { stopCopcLodStream } from './ingest/copc/copcLodStream.js';
-import { getGlobalRenderer } from './useBCF.js';
+import { stopCopcLodStream } from './ingest/copc/copcStreamStop.js';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import type { FederatedLandXmlStreamingFinalization } from './ingest/federatedLandXmlStreaming.js';
 import { extractModelSpatialPlacement, findReferenceSpatialModel } from './ingest/federationAlign.js';
 import { finalizeFederatedSpatialPlacement } from './ingest/federatedSpatialFinalize.js';
 import { computePointCloudAlignment, unregisterPointCloudAlignment, hasRegisteredPointCloudAlignment, type PointCloudSourceUnit } from './ingest/pointCloudAlignment.js';
-import { realignPointCloudsToAnchor } from './ingest/pointCloudAlignmentRealign.js';
 import { toast } from '../components/ui/toast.js';
 import { posthog } from '../lib/analytics.js';
 import { failedPlaceholderDiscard, loadFailureReporter, settleKernelRefusal } from './ingest/loadFailureReport.js';
@@ -617,7 +614,7 @@ export function useIfcLoader() {
           // transaction restores every prior GPU transform, while this valid
           // IFC model remains loaded and the user gets an actionable warning.
           try {
-            realignPointCloudsToAnchor(getGlobalRenderer(), findReferenceSpatialModel()?.placement ?? null);
+            if (hasRegisteredPointCloudAlignment()) (await import('./ingest/pointCloudAlignmentRealign.js')).realignPointCloudsToAnchor(getGlobalRenderer(), findReferenceSpatialModel()?.placement ?? null);
             useViewerStore.getState().setPointCloudAlignmentAvailable(hasRegisteredPointCloudAlignment());
           } catch (error) {
             console.error('[useIfc] point-cloud anchor realignment failed:', error);
@@ -853,6 +850,7 @@ export function useIfcLoader() {
         // metres by spec (ASTM E2807) and PCD/PLY/PTS/XYZ have no format
         // convention so metres is the documented assumption here too.
         const sourceUnit: PointCloudSourceUnit = format === 'las' || format === 'laz' ? 'mapUnit' : 'metre';
+        const { pointCloudSpatialReferenceFromMetadata, preparePointCloudSpatialLoad } = await import('./ingest/pointCloudSpatialLoad.js');
         let { sourceSpatialReference, alignment } = await preparePointCloudSpatialLoad(
           file, format, sourceUnit, () => isCurrent(),
         );
@@ -1000,7 +998,8 @@ export function useIfcLoader() {
         const overlays = target.kind === 'primary' ? options?.ifcxOverlays : undefined; // a composed stack whose base is this file; it replaces the scene, so primary only (#12217)
         try {
           const source = sourceArrayBuffer(buffer, 'source.arrayBuffer');
-          const composed = overlays ? await composeIfcxViewerModel([{ buffer: source, name: file.name }, ...overlays], (progress) => { if (isCurrent()) setProgress(progress); }) : null;
+          const ifcxComp = overlays ? await import('./ingest/federatedIfcxComposition.js') : null;
+          const composed = ifcxComp && overlays ? await ifcxComp.composeIfcxViewerModel([{ buffer: source, name: file.name }, ...overlays], (progress) => { if (isCurrent()) setProgress(progress); }) : null;
           const result = composed ?? await parseIfcxViewerModel(source, setProgress);
           // Stale-guard-after-await sweep: a newer load (or model removal) may
           // have superseded this one during the parse. IFCX acquires no
@@ -1014,7 +1013,7 @@ export function useIfcLoader() {
             setIfcDataStore(result.dataStore);
           }
           await finalizeModel(result.dataStore, result.geometryResult, result.schemaVersion, { loadPath: 'wasm' });
-          if (composed && useViewerStore.getState().models.get(modelId)?.ifcDataStore === result.dataStore) publishIfcxLayerStack(composed, modelId); // whenever the model registered
+          if (composed && ifcxComp && useViewerStore.getState().models.get(modelId)?.ifcDataStore === result.dataStore) ifcxComp.publishIfcxLayerStack(composed, modelId); // whenever the model registered
           if (isStale()) return;
           captureModelLoaded({ format: 'ifcx', file_size_mb: Math.round(fileSizeMB * 100) / 100, load_target: target.kind, load_path: 'wasm', total_elapsed_ms: Math.round(performance.now() - totalStartTime), was_hidden: wasHidden() }, snapshotFromGeometry(fileSizeMB, result.geometryResult), trace);
           settleLoadUi(LOAD_COMPLETE);

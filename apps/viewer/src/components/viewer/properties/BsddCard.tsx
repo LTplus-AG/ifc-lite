@@ -10,6 +10,8 @@
  * properties to the element in one click.
  */
 
+import '@/i18n/catalogues/properties.register';
+import '@/i18n/catalogues/property-editor.register';
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useChanged } from '@/hooks/useChanged';
 import { BookOpen, Plus, Check, ExternalLink, ChevronDown, ChevronRight, ArrowRight } from 'lucide-react';

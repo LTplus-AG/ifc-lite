@@ -29,7 +29,7 @@ import { borderedGpuUvs, decodeDrapeTexture, type DrapeTexture } from '@/lib/ter
 import type { GeoRasterBundle } from '@/lib/terrain-imagery/raster-bundle.js';
 import { readGeoRasterBundle, type GeoRasterMime } from '@/lib/terrain-imagery/read-raster.js';
 import { computeFullSourceHash } from '@/utils/sourceContentHash.js';
-import { getGlobalRenderer } from '../useBCF.js';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { isLandXmlSchema } from './landXmlSemantics.js';
 import { planTerrainDrape, terrainCrsOf, type TerrainDrapePlan } from './terrainImageryPlan.js';
 

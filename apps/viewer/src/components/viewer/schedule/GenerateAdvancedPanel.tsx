@@ -9,6 +9,7 @@
  * so the main dialog stays readable.
  */
 
+import '@/i18n/catalogues/schedule.register';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useId } from 'react';
 import { Input } from '@/components/ui/input';

@@ -10,6 +10,9 @@
  * store-held draft through `useCesiumPlacementController`, so dragging in the
  * 3D view and nudging here stay in lock-step.
  */
+import '@/i18n/catalogues/cesium-geo.register';
+import '@/i18n/catalogues/georeferencing.register';
+import '@/i18n/catalogues/placement-lazy.register';
 import { Check, RotateCcw } from 'lucide-react';
 import type { CoordinateInfo } from '@ifc-lite/geometry';
 import type { MapConversion, ProjectedCRS } from '@ifc-lite/parser';

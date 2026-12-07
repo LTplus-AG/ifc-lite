@@ -11,6 +11,7 @@
  * one undo step.
  */
 
+import '@/i18n/catalogues/storey-manager.register';
 import { Suspense, useRef, useState } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { effectiveStoreyElevation, type StoreyDeletePlan } from '@ifc-lite/create';

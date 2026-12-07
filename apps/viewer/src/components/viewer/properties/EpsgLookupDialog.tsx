@@ -9,6 +9,7 @@
  * and works offline once the bundle is loaded.
  */
 
+import '@/i18n/catalogues/properties.register';
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { Search, Globe } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';

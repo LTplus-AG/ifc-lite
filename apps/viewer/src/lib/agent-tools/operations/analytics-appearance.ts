@@ -5,7 +5,7 @@ import type { JSONSchemaType } from 'ajv';
 import type { Renderer } from '@ifc-lite/renderer';
 import { useViewerStore } from '@/store';
 import { mutationPermission } from '@/store/mutation-permission';
-import { getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { compareNativeAppearancePreview } from '@/lib/appearance/appearance-native-preview';
 import { appearanceRevision, commitAppearance } from '@/lib/appearance/command';
 import { createAppearancePlanner } from '@/lib/appearance/planner-worker-client';

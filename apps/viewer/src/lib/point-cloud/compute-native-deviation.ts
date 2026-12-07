@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import '@/i18n/catalogues/misc-panels-a.register';
 import type { Renderer } from '@ifc-lite/renderer';
 import { resolve } from '@/i18n/registry';
 import { useViewerStore } from '@/store';
@@ -22,6 +23,7 @@ export async function computeNativeDeviation(renderer: Pick<Renderer, 'computeDe
   const placement = placementSnapshot(useViewerStore.getState());
   const t0 = performance.now();
   noteDeviationWrite(renderer);
+  await import('@ifc-lite/renderer');
   const result = await renderer.computeDeviations({ maxRange: clipRange });
   if (!placementSnapshotIsCurrent(placement, useViewerStore.getState())) throw new NativeDeviationError('deviationPanel.positionsChangedError');
   if (result.pointsProcessed === 0) throw new NativeDeviationError('deviationPanel.noPointsError');

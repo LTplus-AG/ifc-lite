@@ -2,22 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { createContext, useContext, useState, useEffect, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { SourceHost, type FileSourceProviderFactory } from './source-host';
-import { attachCoordinationSources } from '../coordination-hosts';
+import { useAttachSourceHost } from './DeferredSourceHostProvider';
 import { BUILT_IN_PROVIDER_FACTORIES } from './registered-providers';
+import { SourceHostContext } from './source-host-context';
 
-const SourceHostContext = createContext<SourceHost | null>(null);
-
-export function useSourceHost(): SourceHost {
-  const host = useContext(SourceHostContext);
-  if (!host) throw new Error('useSourceHost must be used within <SourceHostProvider>');
-  return host;
-}
-
-export function useOptionalSourceHost(): SourceHost | null {
-  return useContext(SourceHostContext);
-}
+export { useSourceHost, useOptionalSourceHost } from './source-host-context';
 
 /**
  * Builds the `SourceHost` used by the whole app: the built-in providers from
@@ -62,7 +53,7 @@ export function SourceHostProvider({ children, additionalProviders }: SourceHost
   // re-read (it would construct every provider again and drop their state).
   const [host] = useState(() => buildSourceHost(additionalProviders));
 
-  useEffect(() => attachCoordinationSources(host), [host]);
+  useAttachSourceHost(host, false);
 
   return (
     <SourceHostContext value={host}>

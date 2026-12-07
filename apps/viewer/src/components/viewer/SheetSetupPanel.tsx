@@ -13,6 +13,7 @@
  * - Scale bar and north arrow
  */
 
+import '@/i18n/catalogues/section-2d.register';
 import React, { useCallback, useState, useMemo } from 'react';
 import {
   ChevronDown,

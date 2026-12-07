@@ -9,6 +9,7 @@
  * drapes are viewer-only (§15.2 item 7).
  */
 
+import '@/i18n/catalogues/site-context.register';
 import { useState } from 'react';
 import { Image as ImageIcon } from 'lucide-react';
 import type { FederatedModel } from '@/store';

@@ -8,33 +8,68 @@
  * `openSettings(section?)` (see `lib/settings/open-settings.ts`).
  */
 
-import { useEffect, useState, useSyncExternalStore, type ComponentType } from 'react';
+import { Suspense, useEffect, useState, useSyncExternalStore } from 'react';
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useTranslation, type TranslationKey } from '@/i18n';
+import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
+import { captureUnavailableChunk, lazyChunk } from '@/lib/lazy-chunk';
 import {
   EVENT_OPEN_SETTINGS,
   SETTINGS_SECTIONS,
   type OpenSettingsDetail,
   type SettingsSection,
 } from '@/lib/settings/open-settings';
-import { GeneralSection } from './GeneralSection';
-import { DisplaySection } from './DisplaySection';
-import { PerformanceSection } from './PerformanceSection';
-import { PrivacyPanel } from '@/components/extensions/PrivacyPanel';
-import { CollaborationSection } from './CollaborationSection';
-import { FeatureFlagsSection } from './FeatureFlagsSection';
 import { isFeatureEnabled } from '@/lib/features';
 import { isRegistryAvailable } from '@/lib/features/registry';
+import { ensureViewerRuntime } from '@/sdk/extension-host-context';
 
-const SECTIONS: Record<SettingsSection, { label: TranslationKey; Body: ComponentType }> = {
-  general: { label: 'settings.sections.general', Body: GeneralSection },
-  display: { label: 'settings.sections.display', Body: DisplaySection },
-  performance: { label: 'settings.sections.performance', Body: PerformanceSection },
-  privacy: { label: 'settings.sections.privacy', Body: PrivacyPanel },
-  collaboration: { label: 'settings.sections.collaboration', Body: CollaborationSection },
-  'feature-flags': { label: 'settings.sections.feature-flags', Body: FeatureFlagsSection },
+const SECTION_LABELS: Record<SettingsSection, TranslationKey> = {
+  general: 'settings.sections.general',
+  display: 'settings.sections.display',
+  performance: 'settings.sections.performance',
+  privacy: 'settings.sections.privacy',
+  collaboration: 'settings.sections.collaboration',
+  'feature-flags': 'settings.sections.feature-flags',
 };
+
+type Sections = typeof import('./SettingsSectionBodies')['settingsSectionBodies'];
+let loadedSections: Sections | undefined;
+let pendingSections: Promise<Sections> | undefined;
+
+function loadSections(): Promise<Sections> {
+  return pendingSections ??= Promise.all([
+    import('./SettingsSectionBodies'),
+    ensureViewerRuntime(),
+  ]).then(([{ settingsSectionBodies }]) =>
+    loadedSections = settingsSectionBodies);
+}
+
+export function preloadSettingsSections(): void {
+  void loadSections().catch((error: unknown) => captureUnavailableChunk(error));
+}
+
+const LazySettingsSectionBody = lazyChunk(() =>
+  loadSections().then((sections) => ({
+    default: function LoadedSettingsSectionBody({ id }: { id: SettingsSection }) {
+      const Body = sections[id];
+      return <Body />;
+    },
+  })),
+);
+
+function SettingsSectionBody({ id }: { id: SettingsSection }) {
+  const { t } = useTranslation();
+  if (loadedSections) {
+    const Body = loadedSections[id];
+    return <Body />;
+  }
+  return (
+    <Suspense fallback={<output className="text-sm text-muted-foreground">{t('shellChrome.statusBar.loadingFallback')}</output>}>
+      <LazySettingsSectionBody id={id} />
+    </Suspense>
+  );
+}
 
 export interface SettingsDialogProps {
   open: boolean;
@@ -105,16 +140,17 @@ export function SettingsDialog({ open, section, onSectionChange, onOpenChange }:
           <TabsList scrollable className={TAB_LIST_CLASS}>
             {sections.map((id) => (
               <TabsTrigger key={id} value={id} className={TAB_TRIGGER_CLASS}>
-                {t(SECTIONS[id].label)}
+                {t(SECTION_LABELS[id])}
               </TabsTrigger>
             ))}
           </TabsList>
           {sections.map((id) => {
-            const { Body } = SECTIONS[id];
             return (
               <DialogBody key={id} asChild>
                 <TabsContent value={id} className="mt-0 min-w-0 px-5 pb-5 pt-3 sm:max-h-[60vh] sm:p-0">
-                  <Body />
+                  <ChunkErrorBoundary label="Settings">
+                    <SettingsSectionBody id={id} />
+                  </ChunkErrorBoundary>
                 </TabsContent>
               </DialogBody>
             );

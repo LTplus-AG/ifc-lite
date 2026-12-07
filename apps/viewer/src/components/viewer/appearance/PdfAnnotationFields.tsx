@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useViewerStore } from '@/store';
-import { getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { checkPdfReferenceVectors, type PdfReferenceVectorCheck, type PreparedPdfReferenceAnnotation } from '@/lib/appearance/pdf/prepare-reference-annotation';
 import type { PdfFidelityReport } from '@/lib/appearance/pdf/vector-types';
 import { AppearanceMeshPreview } from './AppearanceMeshPreview';

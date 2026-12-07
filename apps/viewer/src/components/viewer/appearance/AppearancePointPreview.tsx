@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { useMemo } from 'react';
+import '@ifc-lite/renderer';
 import type { Renderer } from '@ifc-lite/renderer';
 import { Button } from '@/components/ui/button';
 import { pickScanPoint, type ScanPointSource } from '@/lib/appearance/scan/point-source';

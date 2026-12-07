@@ -8,6 +8,7 @@
  * connection's compatibility is visible before it is attempted.
  */
 
+import '@/i18n/catalogues/flow-panel.register';
 import { memo } from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import type { PortDef } from '@ifc-lite/flow';

@@ -12,6 +12,7 @@
  * separate explicit action in Flow.
  */
 
+import '@/i18n/catalogues/assistant-lazy.register';
 import { referencedSecrets, type FlowDocument } from '@ifc-lite/flow';
 import { useViewerStore } from '@/store';
 import { preflightWorkflow, isAutomationGraph } from '../flow/preflight';

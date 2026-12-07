@@ -9,6 +9,8 @@
  * the report's jsPDF path; the document itself is a template saved as
  * `.ifclite-document.json` and re-opened on the next model revision.
  */
+import '@/i18n/catalogues/document.register';
+import '@/i18n/catalogues/assistant-lazy.register';
 import { ContentStorageNotice } from '../ContentStorageNotice';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FileText, Plus } from 'lucide-react';

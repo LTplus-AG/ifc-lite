@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { JSONSchemaType } from 'ajv';
 import { useViewerStore } from '@/store';
-import { getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { captureAnalysisStamp, stampAnalysisReport, isAnalysisStale, analysisStampOf } from '@/hooks/useAnalysisStaleness';
 import { computeNativeDeviation } from '@/lib/point-cloud/compute-native-deviation';
 import { summarizeDeviationRun, countDeviationWithinTolerance, withToleranceShare, type PointCloudDeviationStatistics } from '@/lib/point-cloud/deviation-run-statistics';

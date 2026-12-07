@@ -13,6 +13,7 @@
  * a useEffect triggers actual sandbox execution automatically.
  */
 
+import '@/i18n/catalogues/assistant-lazy.register';
 import { memo, useCallback, useState, useEffect, useRef } from 'react';
 import { Play, Copy, CheckCircle2, AlertCircle, FileCode2, RefreshCw, Terminal, ChevronDown, ChevronRight } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner';
@@ -22,7 +23,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
 import { resolveChatViewportScreenshot } from './chatViewportCapture.js';
-import { getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { captureViewportFrame } from '@/lib/viewport-capture';
 import { formatArg, levelPrefix, captureCompressedCanvasImage } from './executableCodeBlockHelpers';
 import { ScriptSurfaces } from '../script-surfaces/ScriptSurfaces';

@@ -9,6 +9,7 @@
  * one workspace `resetLayout()`.
  */
 
+import '@/i18n/catalogues/workspace-migration.register';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';

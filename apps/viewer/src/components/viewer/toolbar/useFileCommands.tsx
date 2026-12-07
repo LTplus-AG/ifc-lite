@@ -11,8 +11,7 @@
 import { isFeatureEnabled } from '@/lib/features';
 import React, { Suspense, useRef, useState, useCallback, useEffect, useMemo } from 'react';
 import { useViewerStore, isIfcxDataStore, type FederatedModel } from '@/store';
-import { useIfcLoader } from '@/hooks/useIfcLoader';
-import { useIfcFederation } from '@/hooks/useIfcFederation';
+import { useIfcLoaderLazy, useIfcFederationLazy } from '@/hooks/ifcLoaderBridge';
 import { selectCanRefreshModels, selectHasModelsLoaded } from '@/hooks/model-presence';
 import { recordRecentFiles, cacheFileBlobs } from '@/lib/recent-files';
 import {
@@ -27,12 +26,12 @@ import { lazyChunk } from '@/lib/lazy-chunk';
 import { useCollabShareReview } from '@/lib/collab/share-review';
 import { useTranslation } from '@/i18n';
 import { isCollabEnabled } from '@/lib/collab/config';
-import { ingestDxfFiles, splitDxfFiles } from '@/hooks/ingest/dxfIngest';
+import { splitDxfFiles } from '@/hooks/ingest/dxfSniff';
 import { reportFileOpenRejected } from '@/hooks/ingest/fileOpenRejected';
 import { usePreparedModelFileRoute } from '@/hooks/ingest/usePreparedModelFileRoute';
 import { useFileHostRegistration } from './useFileHostRegistration';
 import { isIfcxModelFile, useAgentModelLoader } from './useAgentModelLoader';
-import { FederationSetupControls } from '../FederationSetupControls';
+import { FederationSetupControlsHost } from '../FederationSetupControlsHost';
 
 import { FILE_ACCEPT, isModelSidecarFile, isSupportedModelFile } from '@/services/supported-model-files';
 import { captureModelTags, restoreModelTags } from '@/lib/model-tags/carry-over';
@@ -87,8 +86,8 @@ export function useFileCommands(): FileCommands {
   const addModelInputRef = useRef<HTMLInputElement>(null);
   // Narrow selectors (#6232 perf): `useIfc()` subscribes to `models` and
   // `geometryResult`, re-rendering the toolbar on every geometry update.
-  const { loadFile } = useIfcLoader();
-  const { loadFilesSequentially, loadFederatedIfcx, addIfcxOverlays, addModel } = useIfcFederation(loadFile);
+  const { loadFile } = useIfcLoaderLazy();
+  const { loadFilesSequentially, loadFederatedIfcx, addIfcxOverlays, addModel } = useIfcFederationLazy();
   const ifcDataStore = useViewerStore((s) => s.ifcDataStore);
   const clearAllModels = useViewerStore((s) => s.clearAllModels);
   const resetViewerState = useViewerStore((state) => state.resetViewerState);
@@ -186,7 +185,7 @@ export function useFileCommands(): FileCommands {
 
     // DXF reference underlays split off before model routing (issue #1782).
     const { dxfFiles, modelFiles } = splitDxfFiles(Array.from(files));
-    if (dxfFiles.length > 0) void ingestDxfFiles(dxfFiles);
+    if (dxfFiles.length > 0) void import('@/hooks/ingest/dxfIngest').then((m) => m.ingestDxfFiles(dxfFiles));
 
     // Filter to supported files (IFC, IFCX, GLB, point clouds)
     const supportedFiles = modelFiles.filter(file => isSupportedModelFile(file) || isModelSidecarFile(file));
@@ -237,7 +236,7 @@ export function useFileCommands(): FileCommands {
     if (!files || files.length === 0) return;
     // DXF reference underlays split off before model routing (issue #1782).
     const { dxfFiles, modelFiles } = splitDxfFiles(Array.from(files));
-    if (dxfFiles.length > 0) void ingestDxfFiles(dxfFiles);
+    if (dxfFiles.length > 0) void import('@/hooks/ingest/dxfIngest').then((m) => m.ingestDxfFiles(dxfFiles));
     // <input> yields no live handle, so models added this way aren't refreshable.
     const supportedFiles = modelFiles.filter(file => isSupportedModelFile(file) || isModelSidecarFile(file));
     if (supportedFiles.length === 0 && modelFiles.length > 0) reportFileOpenRejected(modelFiles);
@@ -258,7 +257,7 @@ export function useFileCommands(): FileCommands {
     if (!opened) return;
     // DXF reference underlays split off before model routing (issue #1782).
     const dxfPicked = opened.filter(o => o.file.name.toLowerCase().endsWith('.dxf'));
-    if (dxfPicked.length > 0) void ingestDxfFiles(dxfPicked.map(o => o.file));
+    if (dxfPicked.length > 0) void import('@/hooks/ingest/dxfIngest').then((m) => m.ingestDxfFiles(dxfPicked.map(o => o.file)));
     const supported = opened.filter(o => isSupportedModelFile(o.file) || isModelSidecarFile(o.file));
     prepareAndAdd(supported.map(o => o.file), supported.map(o => o.handle));
   }, [prepareAndAdd]);
@@ -277,7 +276,7 @@ export function useFileCommands(): FileCommands {
     if (!picked) return; // cancelled, unavailable, or picker failed
     // DXF reference underlays split off before model routing (issue #1782).
     const dxfPicked = picked.filter(o => o.file.name.toLowerCase().endsWith('.dxf'));
-    if (dxfPicked.length > 0) void ingestDxfFiles(dxfPicked.map(o => o.file));
+    if (dxfPicked.length > 0) void import('@/hooks/ingest/dxfIngest').then((m) => m.ingestDxfFiles(dxfPicked.map(o => o.file)));
     // The picker keeps an "all files" option, so drop anything unsupported
     // before it reaches the load pipeline (matches the <input> + Add Model paths).
     const opened = picked.filter(o => isSupportedModelFile(o.file) || isModelSidecarFile(o.file));
@@ -383,7 +382,7 @@ export function useFileCommands(): FileCommands {
           <ShareDialog open={shareDialogOpen} onOpenChange={setShareDialogOpen} />
         </Suspense>
       )}
-      <FederationSetupControls />
+      <FederationSetupControlsHost />
     </>
   );
 

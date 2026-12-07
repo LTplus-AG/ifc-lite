@@ -18,7 +18,7 @@
  * complaint was "I don't see how I can change colours". Each swatch is a
  * 20 px clickable preview bound to a native `<input type="color">`.
  */
-
+import '@/i18n/catalogues/schedule.register';
 import { useCallback, useId } from 'react';
 import { Sparkles, RotateCcw, Paintbrush, Palette, Eye } from 'lucide-react';
 import { Button } from '@/components/ui/button';

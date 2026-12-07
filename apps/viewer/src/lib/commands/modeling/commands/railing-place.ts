@@ -14,6 +14,8 @@
  * the railing re-meshed (#6391).
  */
 
+import '@/i18n/catalogues/stair-railing.register';
+import '@/i18n/catalogues/modeling-command.register';
 import { useViewerStore } from '@/store';
 import { addRailingIn } from '@/store/slices/mutation-stair-railing';
 import { RailingPlaceBar } from '@/components/viewer/tools/command/StairRailingBars';

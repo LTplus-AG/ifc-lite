@@ -12,6 +12,7 @@
  * numerous — stay in collapsible groups below.
  */
 
+import '@/i18n/catalogues/lists.register';
 import React, { useCallback, useMemo, useState } from 'react';
 import { Play, Plus, Trash2, ChevronDown, ChevronRight, ChevronUp, Save, Check, GripVertical, Pencil } from 'lucide-react';
 import { Button } from '@/components/ui/button';

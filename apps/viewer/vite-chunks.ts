@@ -2,19 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/** The viewer's original `manualChunks` function. */
-export function legacyManualChunk(id: string): string | undefined {
+/** Group large third-party payloads without claiming their shared dependencies. */
+export function vendorChunk(id: string): string | undefined {
   // Assistant text edits need ChangeSet, not the lazy CodeMirror editor UI.
   // Keep state separate so sharing it cannot pull the whole editor into startup.
   if (id.includes('/node_modules/@codemirror/state/')) return 'codemirror-state';
-  if (id.includes('/packages/sandbox/')) return 'sandbox';
-  if (id.includes('/packages/export/')) return 'exporters';
-  if (id.includes('/packages/server-client/')) return 'server-client';
-  if (id.includes('/packages/bcf-api/')) return 'bcf-api';
-  if (id.includes('/packages/bcf/')) return 'bcf';
-  if (id.includes('/packages/ids/')) return 'ids';
-  if (id.includes('/packages/lens/')) return 'lens';
-  if (id.includes('/packages/drawing-2d/')) return 'drawing-2d';
   if (id.includes('/node_modules/jszip/')) return 'zip';
   if (id.includes('/node_modules/apache-arrow/')) return 'arrow';
   if (id.includes('/node_modules/parquet-wasm/')) return 'parquet';
@@ -142,16 +134,17 @@ function allowlistGroup(name: string, modules: readonly string[]) {
  * src/test/vite-chunks.test.ts checks that each member still exists.
  */
 export const drawingSharedModules = [
-  // Eager: the Drawing panel's host and DXF/point-cloud ingest.
-  'hooks/useDxfUnderlay', 'hooks/dxfUnderlayWorldLines', 'hooks/dxfUnderlayMath', 'hooks/dxfExportGeoref', 'hooks/pdfSectionLayout',
-  'hooks/ingest/dxfIngest', 'hooks/ingest/pointCloudScanCache', 'lib/drawing/element-tags', 'lib/drawing/drawing-runtime',
-  'lib/drawing2d-markup/dimension-graphics', 'components/viewer/tools/computePolygonArea', 'components/viewer/tools/formatDistance',
-  'services/coordination-loader', 'lib/renderer/line-overlay-rte', 'lib/geo/use-projection-kind', 'lib/geo/useAnchorGeoreference',
+  // Eager: tiny runtime helpers shared between boot and lazy drawing/operation chunks.
+  'components/viewer/tools/computePolygonArea', 'components/viewer/tools/formatDistance',
+  'services/coordination-loader', 'lib/renderer/line-overlay-rte',
 ] as const;
 export const drawingSharedChunkGroup = allowlistGroup('drawing-shared', drawingSharedModules);
 
-/** Lazy: small drawing and appearance modules the Drawing panel and operations share. */
+/** Lazy: small drawing, DXF, georef and appearance modules the Drawing panel and operations share. */
 export const drawingLeavesModules = [
+  'hooks/useDxfUnderlay', 'hooks/dxfUnderlayWorldLines', 'hooks/dxfUnderlayMath', 'hooks/dxfExportGeoref', 'hooks/pdfSectionLayout',
+  'hooks/ingest/dxfIngest', 'lib/drawing/element-tags', 'lib/drawing/drawing-runtime',
+  'lib/drawing2d-markup/dimension-graphics', 'lib/geo/use-projection-kind', 'lib/geo/useAnchorGeoreference',
   'lib/drawing/center-dxf', 'lib/drawing/dxf-text-layout', 'hooks/dxfDrawingBounds',
   'lib/appearance/references/drawing', 'lib/appearance/face-masks', 'lib/appearance/settings',
 ] as const;
@@ -171,3 +164,36 @@ export const appearanceWorkflowsModules = [
   'lib/appearance/scan/transfer-frame', 'lib/appearance/scan/prepare-transfer', 'components/viewer/appearance/scan-validation-message',
 ] as const;
 export const appearanceWorkflowsChunkGroup = allowlistGroup('appearance-workflows', appearanceWorkflowsModules);
+
+/**
+ * Pure tiny boot leaves shared between store slices and lazy feature packages.
+ * Claimed non-recursively so Rolldown never coalesces them with heavy lazy
+ * modules in the same workspace package (`proj4`, `DXFParser`/`SVGExporter`,
+ * `@ifc-lite/rules` evaluator, `@ifc-lite/parser` STEP parser).
+ */
+export const bootPackageLeavesChunkGroups = [
+  {
+    name: 'geo-crs-aliases',
+    priority: 50,
+    includeDependenciesRecursively: false,
+    test: /\/packages\/geo\/(?:src|dist)\/well-known-crs\.(?:ts|js)$/,
+  },
+  {
+    name: 'rules-boot-leaves',
+    priority: 50,
+    includeDependenciesRecursively: false,
+    test: /\/packages\/rules\/(?:src|dist)\/filter\/(?:empty-filter-group|model-tag)\.(?:ts|js)$/,
+  },
+  {
+    name: 'drawing-boot-presets',
+    priority: 50,
+    includeDependenciesRecursively: false,
+    test: /\/packages\/drawing-2d\/(?:src|dist)\/(?:dxf\/types|styles|graphic-overrides\/(?:presets|rule-engine|ifc-type-hierarchy)|sheet\/(?:paper-sizes|frame-types|title-block-types|scale-bar-types|sheet-types))\.(?:ts|js)$/,
+  },
+  {
+    name: 'parser-schedule-leaves',
+    priority: 50,
+    includeDependenciesRecursively: false,
+    test: /\/packages\/parser\/(?:src|dist)\/(?:deterministic-global-id|schedule-task-products|schedule-types)\.(?:ts|js)$/,
+  },
+];

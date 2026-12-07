@@ -11,6 +11,7 @@
  * - List library (saved lists + presets)
  */
 
+import '@/i18n/catalogues/lists.register';
 import React, { useCallback, useState } from 'react';
 import { ArrowLeft, Plus, Settings2, Table2, Upload } from 'lucide-react';
 import { Button } from '@/components/ui/button';

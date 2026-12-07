@@ -7,6 +7,7 @@
  * `.ifclite-document.json` file — the template you re-open on the next
  * revision of the model. Same shape as the dashboard menu.
  */
+import '@/i18n/catalogues/document-menu.register';
 import { useRef } from 'react';
 import { Copy, Download, MoreHorizontal, Pencil, Trash2, Upload } from 'lucide-react';
 import { Button } from '@/components/ui/button';

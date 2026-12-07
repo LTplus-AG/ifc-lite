@@ -8,8 +8,9 @@
  * catalogue slot, a host-owned AI surface and an unknown slot id each say so.
  */
 
+import '@/i18n/catalogues/workspace-migration.register';
 import { useEffect, useState } from 'react';
-import { useOptionalExtensionHost } from '@/sdk/ExtensionHostProvider';
+import { useOptionalExtensionHost } from '@/sdk/extension-host-context';
 import { useTranslation } from '@/i18n';
 import { unavailablePlacements, type PlacementReason, type UnavailablePlacement } from '@/lib/extensions/slot-placements';
 

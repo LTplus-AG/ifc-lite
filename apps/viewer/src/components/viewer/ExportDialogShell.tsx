@@ -41,6 +41,7 @@
  *    depended on).
  */
 
+import '@/i18n/catalogues/export-dialogs.register';
 import type { ReactNode } from 'react';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { AlertCircle, Check } from 'lucide-react';

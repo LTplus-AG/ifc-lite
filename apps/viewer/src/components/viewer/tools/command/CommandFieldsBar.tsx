@@ -11,6 +11,7 @@
  * digit; Enter in a field applies the value and commits the command.
  */
 
+import '@/i18n/catalogues/modeling-command.register';
 import { Fragment, useLayoutEffect, useRef } from 'react';
 import { useViewerStore } from '@/store';
 import { useTranslation, type TranslationKey } from '@/i18n';

@@ -10,6 +10,8 @@
  * does not exist yet has no row: each command's PR adds its own.
  */
 
+import '@/i18n/catalogues/hosted-place.register';
+import '@/i18n/catalogues/stair-railing.register';
 import type { ComponentType } from 'react';
 import { AlignHorizontalJustifyStart, ArrowRightToLine, ArrowUpFromLine, CopyPlus, LogOut, MousePointer2, Move, RotateCw, ScissorsLineDashed, Slice } from 'lucide-react';
 import { BeamIcon, ColumnIcon, CurtainWallIcon, DoorIcon, GridIcon, OpeningIcon, RoofIcon, RoomIcon, SlabIcon, WallIcon, WindowIcon } from './model-icons';

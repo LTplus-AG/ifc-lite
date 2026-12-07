@@ -23,6 +23,7 @@
  * use for level display modes or floorplan navigation).
  */
 
+import '@/i18n/catalogues/hierarchy.register';
 import { Layers3, ChevronsUpDown, SquareStack, Building2 } from 'lucide-react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { IconButton } from '@/components/ui/icon-button';

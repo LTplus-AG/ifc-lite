@@ -16,6 +16,7 @@
  * command bars and the inspector already edit stay the one source for it.
  */
 
+import '@/i18n/catalogues/model-inspector.register';
 import type { ProfileSection, ProfileSectionType } from '@ifc-lite/create';
 import { validateProfileSection } from '@ifc-lite/create';
 import type { TranslationKey } from '@/i18n';

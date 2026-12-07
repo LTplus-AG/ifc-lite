@@ -8,6 +8,8 @@
  * Edit values and exported file contents are never included.
  */
 
+import '@/i18n/catalogues/assistant-lazy.register';
+import '@/i18n/catalogues/model-inspector.register';
 import { changeSetSummaries, groupChangeSetByElement } from '@/lib/change-sets/change-set-view';
 import { evidenceRow, unavailableCapture, type EvidenceAdapter } from './types';
 

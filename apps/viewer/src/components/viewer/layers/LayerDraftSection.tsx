@@ -9,6 +9,7 @@
  * the published layer appears in the stack it just changed.
  */
 
+import '@/i18n/catalogues/layers.register';
 import { useCallback, useMemo, useState } from 'react';
 import { PenLine, UploadCloud } from 'lucide-react';
 import { Button } from '@/components/ui/button';

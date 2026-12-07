@@ -11,6 +11,7 @@
  * paste is one undo step; the copies are selected.
  */
 
+import '@/i18n/catalogues/modeling-command.register';
 import type { CopyTransform } from '@ifc-lite/create';
 import type { TranslationKey } from '@/i18n';
 import { resolve as translate } from '@/i18n/registry';

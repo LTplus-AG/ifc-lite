@@ -6,7 +6,7 @@ import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
-import { cleanup, click, type as enterText } from '@/test/render';
+import { cleanup, click, waitFor, type as enterText } from '@/test/render';
 import { useViewerStore } from '@/store';
 import { SettingsDialogHost } from './settings/SettingsDialog';
 import { SearchModal } from './SearchModal';
@@ -41,11 +41,13 @@ for (const [section, label, query] of [
   const other = [...dialog().querySelectorAll<HTMLElement>('[role="tab"]')].find(t => t.textContent === (section === 'general' ? 'Privacy' : 'General'));
   assert.ok(other); click(other);
   await launchDestination(`settings:${section}`, query);
-  assert.match(dialog().querySelector('[role="tabpanel"][data-state="active"]')?.textContent ?? '', section === 'display' ? /SpaceMouse/ : section === 'privacy' ? /Action log/ : section === 'collaboration' ? /Display name/ : section === 'performance' ? /overrides/i : /Theme/);
+  const expectedBody = section === 'display' ? /SpaceMouse/ : section === 'privacy' ? /Action log/ : section === 'collaboration' ? /Display name/ : section === 'performance' ? /overrides/i : /Theme/;
+  await waitFor(() => expectedBody.test(dialog().querySelector('[role="tabpanel"][data-state="active"]')?.textContent ?? ''), `${label} settings are ready`);
 });
 test('#8947 Settings destinations expose navigation, helpers, override reset and saved identity actions', async () => {
   localStorage.setItem(GEOM_WORKERS_STORAGE_KEY, '4'); mount();
   await launchDestination('settings:general', 'helpers');
+  await waitFor(() => !!dialog().querySelector('#settings-hover-tooltips'), 'General settings are ready');
   const helper = dialog().querySelector('#settings-hover-tooltips'); assert.ok(helper);
   const before = useViewerStore.getState().hoverTooltipsEnabled; click(helper);
   assert.equal(useViewerStore.getState().hoverTooltipsEnabled, !before);
@@ -69,6 +71,7 @@ test('searching for OCI Registry opens its switch in Feature Flags (#11948)', as
   mount();
   await launchDestination('settings:feature-flags', 'OCI Registry');
   assert.equal(dialog().querySelector('[role="tab"][aria-selected="true"]')?.textContent, 'Feature Flags');
+  await waitFor(() => !!dialog().querySelector('[role="tabpanel"][data-state="active"] [role="switch"]'), 'Feature flags are ready');
   assert.equal(dialog().querySelector('[role="tabpanel"][data-state="active"] [role="switch"]')?.getAttribute('aria-checked'), 'false');
 });
 

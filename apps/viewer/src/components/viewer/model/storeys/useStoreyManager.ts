@@ -9,6 +9,7 @@
  * keeps the preview as the single undo step, Escape reverts it.
  */
 
+import '@/i18n/catalogues/storey-manager.register';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { StoreyLevelEdit, StoreyLevelPlan, StoreySummary } from '@ifc-lite/create';
 import { useViewerStore } from '@/store';

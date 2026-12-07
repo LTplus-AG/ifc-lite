@@ -11,6 +11,7 @@
  * pointed at did not exist and nothing said why.
  */
 
+import '@/i18n/catalogues/georeferencing.register';
 import { useRef } from 'react';
 import { GEOREF_FOCUS_CLASS, useGeorefSectionFocus } from '@/lib/site-context/georef-section-focus';
 import { Globe } from 'lucide-react';

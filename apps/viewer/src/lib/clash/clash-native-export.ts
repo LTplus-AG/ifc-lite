@@ -6,7 +6,7 @@ import { useViewerStore } from '@/store';
 import { groupClashes, clashReviewKey, type Clash, type ClashGroup, type ClashReviewStatus } from '@ifc-lite/clash';
 import { createBCFFromClashResult } from '@ifc-lite/clash/bcf';
 import { writeBCF } from '@ifc-lite/bcf';
-import { getGlobalRenderer } from '@/hooks/useBCF';
+import { getGlobalRenderer } from '@/lib/renderer-ref';
 import { bcfWorldOffset } from '@/hooks/bcf/viewpoint-world-frame';
 import { filterResultBySeverity } from '@/lib/clash/severity-filter';
 import type { ClashBcfConfig } from '@/lib/clash/bcf-export-config';

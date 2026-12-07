@@ -9,14 +9,20 @@
  * teal "World" chip that truncated Z.
  */
 
-import type { ComponentProps } from 'react';
+import '@/i18n/catalogues/properties-panel.register';
+import { Suspense, type ComponentProps } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import { useTranslation } from '@/i18n';
+import { lazyChunk } from '@/lib/lazy-chunk';
 import { CoordRow, CoordVal } from './CoordinateDisplay';
-import { GeoreferencingPanel } from './GeoreferencingPanel';
+import type { GeoreferencingPanel as GeoreferencingPanelComponent } from './GeoreferencingPanel';
 import { InspectorRow } from './inspector-ui';
 import { usePersistentDisclosure } from './usePersistentDisclosure';
+
+const GeoreferencingPanel = lazyChunk(() =>
+  import('./GeoreferencingPanel').then((m) => ({ default: m.GeoreferencingPanel })),
+);
 
 interface Vec3 { x: number; y: number; z: number }
 
@@ -28,7 +34,7 @@ export interface EntityCoordinates {
 export function EntityPositionSection({ coordinates, crsName, georefPanel }: {
   coordinates: EntityCoordinates | null;
   crsName?: string | null;
-  georefPanel: ComponentProps<typeof GeoreferencingPanel>;
+  georefPanel: ComponentProps<typeof GeoreferencingPanelComponent>;
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = usePersistentDisclosure('coordinates', false);
@@ -82,7 +88,7 @@ export function EntityPositionSection({ coordinates, crsName, georefPanel }: {
           </div>
         )}
         {size && <InspectorRow label={t('properties.panel.sizeLabel')} value={t('properties.panel.sizeDisplay', size)} mono copy={false} />}
-        <GeoreferencingPanel {...georefPanel} />
+        {open && <Suspense fallback={null}><GeoreferencingPanel {...georefPanel} /></Suspense>}
       </CollapsibleContent>
     </Collapsible>
   );

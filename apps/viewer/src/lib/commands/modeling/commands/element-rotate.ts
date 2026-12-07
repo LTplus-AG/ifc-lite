@@ -14,6 +14,7 @@
  * host. ONE transaction, one undo step; the command then ends.
  */
 
+import '@/i18n/catalogues/modeling-command.register';
 import { ElementRotateBar, ElementRotatePlan, ElementRotateScene } from '@/components/viewer/tools/command/ElementRotateLayers';
 import { modelEditTarget } from '@/store/slices/mutation-modelling-records';
 import { commitElementTransform } from '@/lib/element-transform/commit';

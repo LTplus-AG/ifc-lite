@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import '@/i18n/catalogues/extensions-panels.register';
 import type { TranslationKey, UseTranslationResult } from '@/i18n';
 import { formatLocaleList } from '@/i18n/intlFormat';
 import type { UnappliedFlavorPart } from '@/services/extensions/host';

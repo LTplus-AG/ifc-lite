@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { ExpressSchema } from './generator-schema.js';
+import { buildEntityTagMap } from './rust-entity-categories.js';
 
 const U64 = (1n << 64n) - 1n;
 const HASH_MULTIPLIER = 0x9e3779b97f4a7c15n;
@@ -118,9 +119,7 @@ function tryNameTable(names: string[], bucketCount: number): NameTable | undefin
  */
 export function generateTypeNameParser(
   schema: ExpressSchema,
-  tagByUpper: ReadonlyMap<string, number> = new Map(
-    schema.entities.map((entity, index) => [entity.name.toUpperCase(), index]),
-  ),
+  tagByUpper: ReadonlyMap<string, number> = buildEntityTagMap(schema),
 ): string {
   const names = schema.entities.map((entity) => entity.name.toUpperCase());
   const { displacements, slots } = buildNameTable(names);

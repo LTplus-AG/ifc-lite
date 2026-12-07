@@ -165,14 +165,32 @@ describe('generateRust — schema.rs IfcType enum', () => {
   });
 
   it('maps from_id on the CRC32 id', () => {
-    expect(rust.schema).toContain('const KNOWN_ID_KEYS: [u32; 3] = [');
-    expect(rust.schema).toContain(String(crc32('IfcWall')));
+    const enumBody = rust.schema.match(/pub enum IfcType \{([\s\S]*?)\n\}/)?.[1] ?? '';
+    const variants = [...enumBody.matchAll(/^    (Ifc[A-Za-z0-9_]+),$/gm)].map((m) => m[1]);
+    const wallTag = variants.indexOf('IfcWall');
+    expect(wallTag).toBeGreaterThanOrEqual(0);
+    const keysRaw = rust.schema.match(/const KNOWN_ID_KEYS: \[u32; 3\] = \[([^\]]+)\];/)?.[1];
+    const tagsRaw = rust.schema.match(/const KNOWN_ID_TAGS: \[u16; 3\] = \[([^\]]+)\];/)?.[1];
+    expect(keysRaw).toBeDefined();
+    expect(tagsRaw).toBeDefined();
+    const keys = keysRaw!.split(',').map((s) => s.trim()).filter(Boolean).map(Number);
+    const tags = tagsRaw!.split(',').map((s) => s.trim()).filter(Boolean).map(Number);
+    const wallKeyIdx = keys.indexOf(crc32('IfcWall'));
+    expect(wallKeyIdx).toBeGreaterThanOrEqual(0);
+    expect(tags[wallKeyIdx]).toBe(wallTag);
     expect(rust.schema).toContain('Self::KNOWN_ID_KEYS\n            .binary_search(&id)');
   });
 
   it('id() round-trips the same constant that type_ids.rs exports', () => {
-    expect(rust.schema).toContain('const KNOWN_IDS: [u32; 3] = [');
-    expect(rust.schema).toContain(String(crc32('IfcWall')));
+    const enumBody = rust.schema.match(/pub enum IfcType \{([\s\S]*?)\n\}/)?.[1] ?? '';
+    const variants = [...enumBody.matchAll(/^    (Ifc[A-Za-z0-9_]+),$/gm)].map((m) => m[1]);
+    const wallTag = variants.indexOf('IfcWall');
+    expect(wallTag).toBeGreaterThanOrEqual(0);
+    const idsRaw = rust.schema.match(/const KNOWN_IDS: \[u32; 3\] = \[([^\]]+)\];/)?.[1];
+    expect(idsRaw).toBeDefined();
+    const ids = idsRaw!.split(',').map((s) => s.trim()).filter(Boolean).map(Number);
+    expect(ids[wallTag]).toBe(crc32('IfcWall'));
+    expect(rust.typeIds).toContain(`pub const IFCWALL: u32 = ${crc32('IfcWall')};`);
   });
 
   it('keeps as_str() UPPERCASE and name() PascalCase (they must not collapse)', () => {
@@ -298,5 +316,37 @@ describe('generateRust — entity categorisation', () => {
       const variant = `    ${entity.name},\n`;
       expect(declaration?.split(variant).length, entity.name).toBe(2);
     }
+  });
+
+  it('standalone generateTypeNameParser(schema) emits the same category-ordered SLOT_TAGS as generateRust', () => {
+    const standalone = generateTypeNameParser(schema);
+    const standaloneTags = standalone.match(/const SLOT_TAGS: \[u16; 3\] = \[([^\]]+)\];/)?.[1];
+    const generatedTags = rust.schema.match(/const SLOT_TAGS: \[u16; 3\] = \[([^\]]+)\];/)?.[1];
+    expect(standaloneTags).toBeDefined();
+    expect(standaloneTags).toBe(generatedTags);
+  });
+
+  it('preserves first-declaration reverse ID mapping across categories without throwing on colliding CRC32s', () => {
+    const colliding = parseExpressSchema(`
+      SCHEMA TEST_COLLISION;
+
+      ENTITY IfcCollisionNkyohnteca;
+      END_ENTITY;
+
+      ENTITY IfcWall369gg3e;
+      END_ENTITY;
+
+      END_SCHEMA;
+    `);
+    expect(crc32('IfcCollisionNkyohnteca')).toBe(crc32('IfcWall369gg3e'));
+    const generated = generateRust(colliding);
+    // IfcWall369gg3e sorts into Building Elements (tag 0) before IfcCollisionNkyohnteca in Other (tag 1),
+    // but declaration order puts IfcCollisionNkyohnteca first so KNOWN_ID_TAGS must preserve tag 1.
+    expect(generated.schema).toContain('    IfcWall369gg3e,\n');
+    expect(generated.schema).toContain('    IfcCollisionNkyohnteca,\n');
+    const shared = crc32('IfcCollisionNkyohnteca');
+    expect(generated.schema).toContain(`const KNOWN_IDS: [u32; 2] = [${shared}, ${shared}];`);
+    expect(generated.schema).toContain(`const KNOWN_ID_KEYS: [u32; 1] = [${shared}];`);
+    expect(generated.schema).toContain('const KNOWN_ID_TAGS: [u16; 1] = [1];');
   });
 });

@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /** Emit compact implementations for the public entity type, backed by its `#[repr(C, u16)]` tag. */
-export function generateTypeTraits(): string {
+export function generateTypeTraits(_entityNames?: readonly string[]): string {
   return `impl Clone for IfcType {
     #[inline]
     fn clone(&self) -> Self {

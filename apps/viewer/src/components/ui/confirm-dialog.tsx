@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import type { FormEvent, KeyboardEvent } from 'react';
 import { Button } from './button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './dialog';
@@ -103,8 +104,9 @@ export function ConfirmDialogHost() {
     };
   }, []);
 
+  if (useChanged([current])) setValue(current?.kind === 'prompt' ? current.options.defaultValue ?? '' : '');
+
   useEffect(() => {
-    setValue(current?.kind === 'prompt' ? current.options.defaultValue ?? '' : '');
     if (current?.kind === 'prompt') inputRef.current?.focus();
     else if (current) cancelRef.current?.focus();
   }, [current]);

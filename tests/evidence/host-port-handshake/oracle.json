@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Keep the version 2 endpoint loadable but stop a new hello from ending the open connection: the replacement row of the handshake test must go red.",
-  "key": "apps/viewer/src/lib/host-bridge/port-endpoint.ts",
-  "mutation": "tests/evidence/host-port-handshake/behaviour.oracle.patch",
-  "test": "apps/viewer/src/lib/host-bridge/port-handshake.test.ts"
-}

@@ -205,12 +205,12 @@ export function startEarlyGeometryScout(
       const owned = clearedSlots || clearedGpu;
       const isCurrent = attached?.isCurrent() ?? false;
       if (!isCurrent && !owned) {
-        superseded = true; provisionalActive = false; uploadedToGpu = false; mirroredToStore = false;
+        superseded = true; provisionalActive = false; uploadedToGpu = false; mirroredToStore = false; handle.cancel();
         return;
       }
       if (!provisionalActive && !uploadedToGpu && !mirroredToStore && !owned) return;
       const hadStore = mirroredToStore;
-      superseded = true; provisionalActive = false; uploadedToGpu = false; mirroredToStore = false;
+      superseded = true; provisionalActive = false; uploadedToGpu = false; mirroredToStore = false; handle.cancel();
       setAuthoritativeScoutReplacement(false);
       if (preserveInstanced) {
         if (hadStore) {

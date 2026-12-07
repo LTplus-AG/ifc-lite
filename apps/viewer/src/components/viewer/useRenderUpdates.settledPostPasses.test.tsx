@@ -14,6 +14,7 @@ import { cleanup, render, settle } from '@/test/render.js';
 import { useRenderUpdates } from './useRenderUpdates.js';
 
 const SECTION: SectionPlane = { axis: 'down', position: 50, enabled: false, flipped: false } as SectionPlane;
+const EMPTY_HIDDEN = new Set<number>();
 
 function makeRenderer() {
   let renders = 0;
@@ -29,7 +30,7 @@ function Probe({ renderer }: { renderer: Renderer }) {
     rendererRef: useRefOf<Renderer | null>(renderer), isInitialized: true, theme: 'light',
     clearColorRef: useRefOf<[number, number, number, number]>([0, 0, 0, 1]),
     visualEnhancementRef: useRefOf({} as VisualEnhancementOptions),
-    hiddenEntities: new Set(), isolatedEntities: null, ghostExceptEntities: null,
+    hiddenEntities: EMPTY_HIDDEN, isolatedEntities: null, ghostExceptEntities: null,
     selectedEntityId: null, selectedEntityIds: undefined, selectedModelIndex: undefined,
     activeTool: 'select', sectionPlane: SECTION, sectionRange: null,
     hiddenEntitiesRef: useRefOf(new Set<number>()), isolatedEntitiesRef: useRefOf<Set<number> | null>(null),

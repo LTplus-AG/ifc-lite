@@ -123,7 +123,7 @@ export function createLocalIfcLoadAdmission(file: File, options: {
         // Without SIMD admit refuses (or falls back to the server, #10784): sampling would be wasted.
         // A ZIP is still inspected above: that decides whether it may go to the server at all.
         // Bounded windows, each under 1 MiB. An unreadable sample keeps the size-only rate.
-        denseShare = await (await import('./geometryDensity')).sampleDenseGeometryShare(file).catch((error: unknown) => {
+        denseShare = await import('./geometryDensity').then((m) => m.sampleDenseGeometryShare(file)).catch((error: unknown) => {
           console.warn('[loader] geometry density sample failed; admitting at the size-only rate:', error);
           return undefined;
         });

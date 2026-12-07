@@ -1718,7 +1718,7 @@ export function useIfcLoader() {
                 // AS THEY STREAM IN. Primary-only: its id-offset
                 // is always 0 (the federation registry is cleared before every
                 // primary load), so there is nothing to wait on.
-                if (event.instancedShards && event.instancedShards.length > 0) { if (!earlyScout?.isProvisionalActive()) earlyScout?.supersede(); enqueueInstancedShards(modelId, event.instancedShards, shardGeneration); }
+                if (event.instancedShards && event.instancedShards.length > 0) { if (earlyScout?.isProvisionalActive() && event.meshes.length === 0 && pendingMeshes.length === 0) earlyScout.clearProvisionalIfActive(setGeometryResult, true); else if (!earlyScout?.isProvisionalActive()) earlyScout?.supersede(); enqueueInstancedShards(modelId, event.instancedShards, shardGeneration); }
                 // Accumulate meshes for batched rendering
                 for (let i = 0; i < event.meshes.length; i++) pendingMeshes.push(event.meshes[i]);
 

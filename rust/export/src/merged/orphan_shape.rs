@@ -22,7 +22,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use ifc_lite_core::parser::{is_step_value, parse_ref, StepRecord};
+use ifc_lite_core::parser::{is_step_value, keyword_eq, keyword_starts_with, parse_ref, StepRecord};
 use ifc_lite_core::{slot, EntityScanner, IfcType, StepListItems};
 
 use super::line_edit::arg_refs;
@@ -67,19 +67,20 @@ pub(super) fn collect_dropped_roots(
 
 /// Records that name other records without owning them (1:1 with TS `pointsInto`).
 fn points_into(keyword: &str) -> bool {
-    keyword.as_bytes().get(..6).is_some_and(|p| p.eq_ignore_ascii_case(b"IFCREL"))
-        || matches!(
-            keyword.to_ascii_uppercase().as_str(),
-            "IFCSTYLEDITEM"
-                | "IFCPRESENTATIONLAYERASSIGNMENT"
-                | "IFCPRESENTATIONLAYERWITHSTYLE"
-                | "IFCSHAPEASPECT"
-                | "IFCINDEXEDCOLOURMAP"
-                | "IFCINDEXEDTEXTUREMAP"
-                | "IFCINDEXEDPOLYGONALTEXTUREMAP"
-                | "IFCINDEXEDTRIANGLETEXTUREMAP"
-                | "IFCTEXTUREMAP"
-        )
+    keyword_starts_with(keyword, "IFCREL")
+        || [
+            "IFCSTYLEDITEM",
+            "IFCPRESENTATIONLAYERASSIGNMENT",
+            "IFCPRESENTATIONLAYERWITHSTYLE",
+            "IFCSHAPEASPECT",
+            "IFCINDEXEDCOLOURMAP",
+            "IFCINDEXEDTEXTUREMAP",
+            "IFCINDEXEDPOLYGONALTEXTUREMAP",
+            "IFCINDEXEDTRIANGLETEXTUREMAP",
+            "IFCTEXTUREMAP",
+        ]
+        .into_iter()
+        .any(|upper| keyword_eq(keyword, upper))
 }
 
 fn closed_items<'a>(mut items: StepListItems<'a>) -> Option<Vec<&'a [u8]>> {

@@ -41,8 +41,7 @@ fn keeps_surviving_member_of_layer_whose_list_has_comments() {
         lines.push(layer(list));
         let (removed, remaining) = run(&lines, &[50]);
         assert_eq!(removed, 3, "{list}: {remaining:?}");
-        let layer_line = remaining.iter().find(|l| l.starts_with("#95=")).unwrap_or_else(|| panic!("{list}: {remaining:?}"));
-        assert_eq!(layer_line, &layer(kept), "{list}: {remaining:?}");
+        assert!(remaining.contains(&layer(kept)), "{list}: {remaining:?}");
     }
 }
 

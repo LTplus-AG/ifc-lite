@@ -28,11 +28,11 @@ const TRIANGLES = [
   [0, 1, 2], [0, 2, 3], // underside
 ];
 
-function roof(ifcType: string): MeshData {
-  const positions = new Float32Array(V.flat());
+function roof(ifcType: string, triangles: number[][] = TRIANGLES, vertices: P3[] = V): MeshData {
+  const positions = new Float32Array(vertices.flat());
   return {
     expressId: 7, ifcType, modelIndex: 0, positions, normals: new Float32Array(positions.length),
-    indices: new Uint32Array(TRIANGLES.flat()), color: [1, 1, 1, 1],
+    indices: new Uint32Array(triangles.flat()), color: [1, 1, 1, 1],
   };
 }
 
@@ -84,10 +84,52 @@ describe('a roof plan shows the roof', () => {
 
   it('a plan cutting the roof draws the hips below the cut solid and the ridge above it dashed', async () => {
     const lines = (await generateFloorPlan([roof('IfcRoof')], 4.2, { ...OPTIONS, outlineProvider: footprint })).lines;
-    // The cut crosses each hip 0.3 m under the ridge: solid from the eave to the cut, 80 % of the hip.
-    HIPS.forEach((hip, i) => expect(coverage(drawn(lines, 'visible'), hip), `hip ${i}`).toBeGreaterThan(0.75));
-    expect(coverage(drawn(lines, 'hidden'), RIDGE), 'ridge, overhead').toBeGreaterThan(0.95);
-    expect(coverage(drawn(lines, 'visible'), RIDGE), 'no solid ridge').toBeLessThan(0.05);
+    const visible = drawn(lines, 'visible');
+    const hidden = drawn(lines, 'hidden');
+    // The cut crosses each hip 0.3 m under the ridge: solid on the lower 80%, dashed on the upper 20%.
+    HIPS.forEach(([eave, ridge], i) => {
+      const cut: Point2D = { x: eave.x + (ridge.x - eave.x) * 0.8, y: eave.y + (ridge.y - eave.y) * 0.8 };
+      expect(coverage(visible, [eave, cut]), `hip ${i} lower solid`).toBeGreaterThan(0.95);
+      expect(coverage(hidden, [cut, ridge]), `hip ${i} upper dashed`).toBeGreaterThan(0.95);
+      expect(coverage(visible, [cut, ridge]), `hip ${i} upper not solid`).toBeLessThan(0.05);
+    });
+    expect(coverage(hidden, RIDGE), 'ridge, overhead').toBeGreaterThan(0.95);
+    expect(coverage(visible, RIDGE), 'no solid ridge').toBeLessThan(0.05);
+  });
+
+  it('draws the ridge and hips when an individual slope triangle has reversed winding', async () => {
+    // Reversing only [0,4,5] -> [0,5,4] leaves the mesh volume positive, so global volume orientation alone misses it.
+    const mixed = TRIANGLES.map((tri, i) => (i === 0 ? [tri[0], tri[2], tri[1]] : tri));
+    const lines = drawn((await generateFloorPlan([roof('IfcRoof', mixed)], 6.5, { ...OPTIONS, outlineProvider: footprint })).lines, 'visible');
+    expect(coverage(lines, RIDGE), 'ridge').toBeGreaterThan(0.95);
+    HIPS.forEach((hip, i) => expect(coverage(lines, hip), `hip ${i}`).toBeGreaterThan(0.95));
+  });
+
+  it('excludes creases on a vaulted roof underside while orienting reversed top faces', async () => {
+    // Vaulted underside crease runs from (0, 3.5, 2) to (8, 3.5, 2), offset from the top ridge at z = 3.
+    const vaultedV: P3[] = [
+      ...V,
+      [0, 3.5, 2], [8, 3.5, 2], // 6, 7: interior soffit crease
+    ];
+    const vaultedTris: number[][] = [
+      [0, 5, 4], [0, 5, 1], // south slope with [0,4,5] reversed
+      [1, 5, 2], // east hip end
+      [2, 5, 4], [2, 4, 3], // north slope
+      [3, 4, 0], // west hip end
+      [0, 1, 7], [0, 7, 6], // south underside slope (facing down)
+      [6, 7, 2], [6, 2, 3], // north underside slope (facing down)
+      [1, 2, 7], [3, 0, 6], // east & west underside end caps
+    ];
+    const soffitCrease: [Point2D, Point2D] = [
+      projectTo2D({ x: 0, y: 3.5, z: 2 }, 'y', false),
+      projectTo2D({ x: 8, y: 3.5, z: 2 }, 'y', false),
+    ];
+    const lines = drawn(
+      (await generateFloorPlan([roof('IfcRoof', vaultedTris, vaultedV)], 6.5, { ...OPTIONS, outlineProvider: footprint })).lines,
+      'visible',
+    );
+    expect(coverage(lines, RIDGE), 'top ridge').toBeGreaterThan(0.95);
+    expect(coverage(lines, soffitCrease), 'underside crease excluded').toBeLessThan(0.05);
   });
 
   it('draws no creases for a mesh that is not a roof', async () => {

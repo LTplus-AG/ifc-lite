@@ -5,7 +5,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { IfcParser } from '../src/index.js';
+import { IfcParser, LazyByTypeMap } from '../src/index.js';
 import type { IfcDataStore } from '../src/columnar-parser.js';
 import { compactEntityIndexToColumns } from '../src/compact-entity-index-transport.js';
 import { CompactEntityIndex } from '../src/compact-entity-index.js';
@@ -236,7 +236,7 @@ describe('immutable worker index publication (#3985)', () => {
     expect(final.getProperties(1)).toEqual(store.getProperties(1));
   });
 
-  it('rejects columns-by-type-v1 payloads with mismatched byId column lengths', () => {
+  it('rejects columns-by-type-v1 payloads with mismatched byId column lengths or out-of-range typeIndices', () => {
     const envelope = new WorkerIndexPublisher('columns-by-type-v1').serialize(store, true);
     const badPayload = structuredClone(envelope.payload);
     const cols = compactEntityIndexToColumns(store.entityIndex.byId as CompactEntityIndex);
@@ -246,6 +246,61 @@ describe('immutable worker index publication (#3985)', () => {
       names: ['IFCWALL'],
     };
     expect(() => new WorkerIndexReceiver().hydrate(badPayload, store.source)).toThrow(/column lengths/);
+
+    const badTypeIdx = structuredClone(envelope.payload);
+    const oobTypeIndices = cols.typeIndices.slice();
+    oobTypeIndices[0] = cols.typeStrings.length;
+    badTypeIdx.entityIndex = {
+      format: 'columns-by-type-v1',
+      byId: { ...cols, typeIndices: oobTypeIndices },
+      names: ['IFCWALL'],
+    };
+    expect(() => new WorkerIndexReceiver().hydrate(badTypeIdx, store.source)).toThrow(/typeIndices out of range/);
+  });
+
+  it('materializes cold LazyByTypeMap in a single pass for toTransport and publishedPartial fallback, and checks pristineness once per serialize', () => {
+    const cols = compactEntityIndexToColumns(store.entityIndex.byId as CompactEntityIndex);
+    const lazy = new LazyByTypeMap(cols);
+    let materializeAllCalls = 0;
+    const origMaterializeAll = lazy.materializeAll.bind(lazy);
+    lazy.materializeAll = () => { materializeAllCalls++; origMaterializeAll(); };
+
+    const lazyStore: IfcDataStore = {
+      ...store,
+      entityIndex: { ...store.entityIndex, byType: lazy },
+    };
+    const transport = toTransport(lazyStore);
+    expect(materializeAllCalls).toBe(1);
+    expect(transport.payload.entityIndex.byType.length).toBeGreaterThan(0);
+
+    // Mutated LazyByTypeMap passed directly to publishedPartial calls materializeAll() once.
+    const lazyFallback = new LazyByTypeMap(cols);
+    lazyFallback.set('EXTRA_TYPE', [999]);
+    let fallbackMatCalls = 0;
+    const origFallbackMat = lazyFallback.materializeAll.bind(lazyFallback);
+    lazyFallback.materializeAll = () => { fallbackMatCalls++; origFallbackMat(); };
+    new WorkerIndexPublisher('columns-by-type-v1').publishedPartial({
+      ...store,
+      entityIndex: { ...store.entityIndex, byType: lazyFallback },
+    });
+    expect(fallbackMatCalls).toBe(1);
+
+    // serialize() checks isPristineColumnsView at most once per call (no duplicate check inside packIndex).
+    const lazyOnce = new LazyByTypeMap(cols);
+    let pristineChecks = 0;
+    const desc = Object.getOwnPropertyDescriptor(LazyByTypeMap.prototype, 'isPristineColumnsView')!;
+    Object.defineProperty(lazyOnce, 'isPristineColumnsView', {
+      get() {
+        pristineChecks++;
+        return desc.get!.call(this);
+      },
+    });
+    const env = new WorkerIndexPublisher('columns-by-type-v1').serialize({
+      ...store,
+      entityIndex: { ...store.entityIndex, byType: lazyOnce },
+    }, true);
+    expect('format' in env.payload.entityIndex && env.payload.entityIndex.format).toBe('columns-by-type-v1');
+    expect(pristineChecks).toBe(1);
   });
 
   it('does not drop in-place edits on materialized LazyByTypeMap or LazyPackedIdListMap during publish', async () => {

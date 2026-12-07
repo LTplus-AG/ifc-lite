@@ -16,14 +16,12 @@
  */
 
 import { readPrepassFingerprint } from './prepass-source-fingerprint.js';
-import init, { IfcAPI } from '@ifc-lite/wasm';
 import { initWasmWithRetry } from './wasm-init-retry.js';
 import { IfcParser } from './ifc-parser.js';
 import { extractGeoreferencingOnDemand } from './on-demand-georeferencing.js';
 import type { IfcDataStore } from './columnar-parser.js';
 import type { WasmScanApi } from './entity-scanner.js';
 import type { ParserMemorySnapshot } from './data-store-transport.js';
-import { WorkerIndexPublisher } from './worker-index-publication.js';
 import { takeWasmPanicStash } from './wasm-panic-forward.js';
 import { createLogger } from '@ifc-lite/data';
 import { meterTypedArrayArgs } from '@ifc-lite/load-trace';
@@ -80,18 +78,23 @@ let initPromise: Promise<void> | null = null;
 
 async function ensureWasmScanApi(): Promise<Pick<WasmScanApi, 'scanEntitiesFastBytes'>> {
   if (cachedFullScanApi) return cachedFullScanApi;
+  // Load `@ifc-lite/wasm` JS glue on demand: on >= 2 MB files with
+  // `waitForEntityIndex`, the geometry pre-pass hands over the entity index and
+  // this worker never touches WASM, so keeping the JS bindings off the startup
+  // chunk avoids fetching and parsing them on every large load.
+  const wasmMod = await import('@ifc-lite/wasm');
   // `init` is wrapped in `initWasmWithRetry` so a transient engine-binary
   // download failure is retried once before failing. Clear `initPromise` on
   // failure so a later call can recover (e.g. the network came back) instead
   // of memoising the rejection forever.
   if (!initPromise) {
-    initPromise = initWasmWithRetry(() => init(), { label: 'parser.worker' }).catch((err) => {
+    initPromise = initWasmWithRetry(() => wasmMod.default(), { label: 'parser.worker' }).catch((err) => {
       initPromise = null;
       throw err;
     });
   }
   await initPromise;
-  const api = new IfcAPI();
+  const api = new wasmMod.IfcAPI();
   cachedFullScanApi = {
     // Bind so `parseColumnar` can call without needing the IfcAPI receiver.
     scanEntitiesFastBytes: api.scanEntitiesFastBytes.bind(api),
@@ -201,6 +204,10 @@ self.onmessage = async (event: MessageEvent<ParserInbound>) => {
     // arrives. (#1185 shipped the parallel-compile; this trims the case where
     // that compile is never consumed.)
     let wasmApiPromise = waitForEntityIndex ? null : ensureWasmScanApi();
+    // Load the transport serializer chunk in parallel with WASM init / entity-index
+    // wait so cold worker startup only evaluates the parser core and keeps the
+    // serializer + transport table builders off the initial worker chunk.
+    const publisherModPromise = import('./worker-index-publisher.js');
 
     // If the host promised to ship an entity index, hold here until it
     // arrives. The streaming geometry pre-pass already walked the file
@@ -233,6 +240,7 @@ self.onmessage = async (event: MessageEvent<ParserInbound>) => {
     const scanner = wasmInit ? await trace.span('parser.wasmInit', () => wasmInit) : undefined;
     const wasmApi = scanner ? meterTypedArrayArgs(scanner, 'wasm') : undefined;
     const parser = new IfcParser();
+    const { WorkerIndexPublisher } = await publisherModPromise;
     const indexPublisher = new WorkerIndexPublisher(data.indexTransport ?? false);
     let publishedContentKey: string | null | undefined;
     let fingerprintChosen = false;

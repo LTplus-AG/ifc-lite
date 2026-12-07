@@ -45,6 +45,7 @@ import { asSourceBytes, type IfcSourceBytes } from './source-bytes.js';
 import type { IfcDataStore, EntityByIdIndex } from './columnar-parser.js';
 import { attachDataStoreAccessors } from './data-store-accessors.js';
 import type { GeoreferenceInfo } from './georef-extractor.js';
+import { LazyByTypeMap } from './lazy-by-type-map.js';
 
 export type { CompactEntityIndexColumns };
 
@@ -346,9 +347,13 @@ export function toTransport(
   omitOnDemandMaps?: boolean,
 ): DataStoreTransportEnvelope {
   const byTypeEntries: Array<[string, number[]]> = [];
-  // @raw-entity-enumeration-ok Worker transport copies the parsed source index before live edits exist.
-  for (const [key, value] of indexOverride ? [] : store.entityIndex.byType) {
-    byTypeEntries.push([key, [...value]]);
+  if (!indexOverride) {
+    // @raw-entity-enumeration-ok Worker transport copies the parsed source index before live edits exist.
+    const byType = store.entityIndex.byType;
+    if (byType instanceof LazyByTypeMap) byType.materializeAll();
+    for (const [key, value] of byType) {
+      byTypeEntries.push([key, [...value]]);
+    }
   }
 
   // @raw-entity-enumeration-ok Worker transport requires parsed compact source-index columns.

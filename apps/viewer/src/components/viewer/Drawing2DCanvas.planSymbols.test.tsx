@@ -81,18 +81,20 @@ const RED_DOORS = new GraphicOverrideEngine([{
 
 const mounted: Array<{ root: Root; container: HTMLElement }> = [];
 
-function strokedColors(options: { sheetEnabled: boolean; dark?: boolean; overrideEngine?: GraphicOverrideEngine }): string[] {
-  const colors: string[] = [];
-  let current = '';
+function strokedCalls(options: { sheetEnabled: boolean; dark?: boolean; overrideEngine?: GraphicOverrideEngine }): Array<{ color: string; lineWidth: number }> {
+  const strokes: Array<{ color: string; lineWidth: number }> = [];
+  let currentColor = '';
+  let currentWidth = 0;
   const ctx = new Proxy({}, {
     get(_t, prop) {
       if (prop === 'canvas') return { width: 800, height: 600 };
       if (prop === 'measureText') return () => ({ width: 0 });
-      if (prop === 'stroke') return () => { colors.push(current); };
+      if (prop === 'stroke') return () => { strokes.push({ color: currentColor, lineWidth: currentWidth }); };
       return () => undefined;
     },
     set(_t, prop, value) {
-      if (prop === 'strokeStyle') current = String(value);
+      if (prop === 'strokeStyle') currentColor = String(value);
+      if (prop === 'lineWidth') currentWidth = Number(value);
       return true;
     },
   }) as unknown as CanvasRenderingContext2D;
@@ -123,11 +125,14 @@ function strokedColors(options: { sheetEnabled: boolean; dark?: boolean; overrid
         />,
       );
     });
-    return colors;
+    return strokes;
   } finally {
     HTMLCanvasElement.prototype.getContext = original;
   }
 }
+
+const strokedColors = (options: { sheetEnabled: boolean; dark?: boolean; overrideEngine?: GraphicOverrideEngine }): string[] =>
+  strokedCalls(options).map((s) => s.color);
 
 afterEach(() => {
   useViewerStore.getState().setIfcDataStore(null);
@@ -175,5 +180,23 @@ describe('Drawing2DCanvas plan symbol graphic overrides (#12672)', () => {
     }]);
     const strokes = strokedColors({ sheetEnabled: false, dark: false, overrideEngine: fireDoorEngine });
     assert.deepEqual(strokes, ['#cc0000', '#1f2335']);
+  });
+
+  it('preserves lineWeight overrides on replacement symbols in both direct and sheet mode (#12672)', () => {
+    const thickDoors = new GraphicOverrideEngine([{
+      id: 'thick-doors', name: 'Thick doors', enabled: true, priority: 10,
+      criteria: { type: 'ifcType', ifcTypes: ['IfcDoor'] },
+      style: { strokeColor: '#cc0000', lineWeight: 2 },
+    }]);
+    const direct = strokedCalls({ sheetEnabled: false, dark: false, overrideEngine: thickDoors });
+    assert.equal(direct.length, 2);
+    assert.equal(direct[0].color, '#cc0000');
+    assert.ok(Math.abs(direct[0].lineWidth - 2 / 10) < 1e-9, `direct door lineWidth expected 0.2, got ${direct[0].lineWidth}`);
+    assert.ok(Math.abs(direct[1].lineWidth - 0.25 / 10) < 1e-9, `direct window lineWidth expected 0.025, got ${direct[1].lineWidth}`);
+
+    const sheet = strokedCalls({ sheetEnabled: true, overrideEngine: thickDoors }).slice(-2);
+    assert.equal(sheet[0].color, '#cc0000');
+    assert.equal(sheet[1].color, '#000000');
+    assert.ok(sheet[0].lineWidth > sheet[1].lineWidth * 2, `sheet door lineWidth (${sheet[0].lineWidth}) must honor lineWeight: 2 over default 0.25 (${sheet[1].lineWidth})`);
   });
 });

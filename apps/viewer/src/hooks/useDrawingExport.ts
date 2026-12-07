@@ -15,7 +15,7 @@ import { toast } from '@/components/ui/toast';
 import { useTranslation, type UseTranslationResult } from '@/i18n';
 import { recordActivity } from '@/lib/activity/activity-journal';
 import { pdfLineStyleFor } from '@/lib/export/pdf-line-style';
-import { drawPlanSymbolsPdf, planSymbolsSvg } from '@/lib/drawing/plan-symbol-export';
+import { drawPlanSymbolsPdf, planSymbolsSvg, snapshotPlanSymbolStyles } from '@/lib/drawing/plan-symbol-export';
 import {
   GraphicOverrideEngine,
   renderFrame,
@@ -191,12 +191,15 @@ export function createDrawingExport({
     };
   };
 
-  const planSymbolColorFor = (styleContext: CutPolygonStyleContext) =>
+  const planSymbolStyleFor = (styleContext: CutPolygonStyleContext) =>
     styleContext.overridesEnabled
-      ? (symbol: { entityId: number; ifcType: string }) => styleContext.overrideEngine.applyOverrides(
-          { expressId: symbol.entityId, ifcType: symbol.ifcType, properties: styleContext.getElementProperties(symbol.entityId) },
-          { strokeColor: '#000000' },
-        ).style.strokeColor
+      ? (symbol: { entityId: number; ifcType: string }) => {
+          const { style } = styleContext.overrideEngine.applyOverrides(
+            { expressId: symbol.entityId, ifcType: symbol.ifcType, properties: styleContext.getElementProperties(symbol.entityId) },
+            { strokeColor: '#000000', lineWeight: 0.25 },
+          );
+          return { strokeColor: style.strokeColor, lineWeight: style.lineWeight };
+        }
       : undefined;
 
   // A nonempty outer ring produces no path when a mapped vertex is non-finite.
@@ -354,7 +357,7 @@ export function createDrawingExport({
       svg += `    <line x1="${svgNum(startT.x, 4)}" y1="${svgNum(startT.y, 4)}" x2="${svgNum(endT.x, 4)}" y2="${svgNum(endT.y, 4)}" stroke="${strokeColor}" stroke-width="${svgNum(svgLineWidth, 4)}"${dashAttr}/>\n`;
     }
     svg += '  </g>\n';
-    svg += planSymbolsSvg(drawing, (x, y) => ({ x: flipX ? -x : x, y: flipY ? -y : y }), mmToModel(0.25), planSymbolColorFor(styleContext));
+    svg += planSymbolsSvg(drawing, (x, y) => ({ x: flipX ? -x : x, y: flipY ? -y : y }), mmToModel(0.25), planSymbolStyleFor(styleContext));
 
     // 5. DRAW POLYGON AREA MEASUREMENTS
     if (polygonArea2DResults.length > 0) {
@@ -595,7 +598,7 @@ export function createDrawingExport({
       svg += `      <line x1="${svgNum(paperStart.x, 4)}" y1="${svgNum(paperStart.y, 4)}" x2="${svgNum(paperEnd.x, 4)}" y2="${svgNum(paperEnd.y, 4)}" stroke="${strokeColor}" stroke-width="${svgNum(svgLineWidth, 4)}"${dashAttr}/>\n`;
     }
     svg += '    </g>\n';
-    svg += planSymbolsSvg(drawing, modelToPaper, 0.25 * 0.3, planSymbolColorFor(styleContext)); // as projection lines
+    svg += planSymbolsSvg(drawing, modelToPaper, 0.25 * 0.3, planSymbolStyleFor(styleContext)); // as projection lines
     // POINT-CLOUD SCAN OVERLAY (issue #1805) — on top, inside the clipped
     // drawing-content group like everything else. `modelToPaper` already
     // applies the same flip + scale/translate the rest of the sheet uses.
@@ -864,6 +867,7 @@ export function createDrawingExport({
     const shown = withoutSymbolizedBodies(drawing); // door swings stand in for their bodies (#12672)
     const pdfStyleContext = cutPolygonStyleContext();
     const cutPolygons = prepareCutPolygonsPdf(shown.cutPolygons, pdfStyleContext, mapPoint);
+    const pdfSymbolStyle = snapshotPlanSymbolStyles(drawing, planSymbolStyleFor(pdfStyleContext));
     const referenceSnapshot = snapshotDrawingReferences(useViewerStore.getState(), drawing.config.plane);
     // Own mapped vectors at click time; model/reference edits during async export
     // cannot replace the geometry whose bounds/scale were used above.
@@ -928,7 +932,7 @@ export function createDrawingExport({
           doc.line(p0.x, p0.y, p1.x, p1.y);
         }
         doc.setLineDashPattern([], 0);
-        drawPlanSymbolsPdf(doc, drawing, mapPoint, planSymbolColorFor(pdfStyleContext)); // door swings (#12672)
+        drawPlanSymbolsPdf(doc, drawing, mapPoint, pdfSymbolStyle); // door swings (#12672)
         drawElementTagsPdf(doc, tagSnapshot, mapPoint);
         drawDimensionsPdf(doc, dimensionSnapshot, mapPoint);
         // v1 has no title block, so this filename is the SOLE record of the

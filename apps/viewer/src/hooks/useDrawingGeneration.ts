@@ -46,7 +46,7 @@ import { ifcToViewerAxes } from '@/lib/geo/coordinate-frame';
 import { useDrawingRtcContext } from './useDrawingRtcContext.js';
 import { FIRST_SECTION_PLANE_NAME } from '@/lib/section/section-plane-set';
 import { restoredCutPosition } from '@/lib/section/section-distance';
-import { markActiveDrawingGenerationCompleted } from '@/lib/drawing/active-canvas-snapshot';
+import { usePlanOpeningMetadataSync } from './usePlanOpeningMetadataSync.js';
 import { constructionProjectionEnabled } from '@/lib/drawing/construction-projection';
 import { drawingWithMaterialLayerFills } from '@/lib/drawing/material-layer-fills';
 import { isGeometryHeld } from '@/lib/pick-gating';
@@ -164,6 +164,7 @@ export function useDrawingGeneration({
 }: UseDrawingGenerationParams): UseDrawingGenerationResult {
   const structuralViewMode = useViewerStore((s) => s.structuralViewMode);
   const retypedClasses = useRetypedClasses();
+  const publishDrawingWithPlanSymbols = usePlanOpeningMetadataSync(drawing, setDrawing);
   const symbolicStore = useViewerStore((s) => {
     if (ifcDataStore) return ifcDataStore;
     if (models.size === 0) return null;
@@ -831,8 +832,7 @@ export function useDrawingGeneration({
 
         completedDrawing = hybridDrawing; authoredSymbols = authoredLocalIds;
       }
-      completedDrawing = planSymbols.attach(completedDrawing, { store: symbolicStore, entities: authoredSymbols }); // an authored symbol wins
-      setDrawing(completedDrawing, sectionPlane); markActiveDrawingGenerationCompleted(completedDrawing);
+      completedDrawing = publishDrawingWithPlanSymbols(completedDrawing, planSymbols, { store: symbolicStore, entities: authoredSymbols }, sectionPlane); // an authored symbol wins
 
       // Remember the SectionConfig that produced this view so the markup
       // persistence bridge (issue #4153) can save it alongside the results —
@@ -869,7 +869,7 @@ export function useDrawingGeneration({
     models,
     drawingRtcContext,
     drawingRtcContextKey,
-    setDrawing,
+    publishDrawingWithPlanSymbols,
     setDrawingStatus,
     setDrawingProgress,
     setDrawingError,

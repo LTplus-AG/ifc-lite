@@ -15,9 +15,13 @@ import assert from 'node:assert/strict';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  GraphicOverrideEngine, PAPER_SIZE_REGISTRY, FRAME_PRESETS, TITLE_BLOCK_PRESETS, DEFAULT_TITLE_BLOCK_FIELDS,
+  GraphicOverrideEngine, andCriteria, ifcTypeCriterion, propertyCriterion,
+  PAPER_SIZE_REGISTRY, FRAME_PRESETS, TITLE_BLOCK_PRESETS, DEFAULT_TITLE_BLOCK_FIELDS,
   DEFAULT_SCALE_BAR, DEFAULT_NORTH_ARROW, calculateViewportBounds, type Drawing2D, type DrawingSheet, type PlanSymbol,
 } from '@ifc-lite/drawing-2d';
+import { MutablePropertyView } from '@ifc-lite/mutations';
+import { IfcParser, extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
+import { useViewerStore } from '@/store';
 import useDrawingExport, { type UseDrawingExportResult } from './useDrawingExport.js';
 
 const DOOR = 10;
@@ -60,6 +64,7 @@ async function exporter(
   source: Drawing2D,
   sheetEnabled = false,
   overrides?: { enabled: boolean; engine: GraphicOverrideEngine },
+  ifcDataStore: IfcDataStore | null = null,
 ): Promise<UseDrawingExportResult> {
   let result: UseDrawingExportResult | null = null;
   function Harness(): null {
@@ -71,7 +76,7 @@ async function exporter(
       overridesEnabled: overrides?.enabled ?? false,
       overrideEngine: overrides?.engine ?? new GraphicOverrideEngine(),
       measure2DResults: [], polygonArea2DResults: [], textAnnotations2D: [], cloudAnnotations2D: [],
-      sheetEnabled, activeSheet: sheetEnabled ? sheet() : null, dxfUnderlays: [], ifcDataStore: null, coordinateInfo: undefined,
+      sheetEnabled, activeSheet: sheetEnabled ? sheet() : null, dxfUnderlays: [], ifcDataStore, coordinateInfo: undefined,
       scanSection: { points: [] },
     });
     return null;
@@ -115,18 +120,77 @@ it('the PDF strokes the swing lines and not the body line (#12672)', async () =>
   assert.equal(await strokes(drawing(true)) - await strokes(drawing(false)), symbol.lines.length - 1, 'two swing lines in, one body line out');
 });
 
-it('applies graphic override stroke colour to plan symbols in SVG, sheet SVG, and vector PDF (#12672)', async () => {
+it('applies graphic override stroke colour and lineWeight to plan symbols in SVG, sheet SVG, and vector PDF (#12672)', async () => {
   const engine = new GraphicOverrideEngine([{
     id: 'red-doors', name: 'Red doors', enabled: true, priority: 10,
     criteria: { type: 'ifcType', ifcTypes: ['IfcDoor'] },
-    style: { strokeColor: '#cc0000' },
+    style: { strokeColor: '#cc0000', lineWeight: 2 },
   }]);
   const direct = await svgOf(drawing(true), false, { enabled: true, engine });
   const onSheet = await svgOf(drawing(true), true, { enabled: true, engine });
-  assert.match(direct, /data-symbol="door" stroke="#cc0000"/);
-  assert.match(onSheet, /data-symbol="door" stroke="#cc0000"/);
+  assert.match(direct, /data-symbol="door" stroke="#cc0000" stroke-width="0\.1000"/, 'direct SVG scales 2 mm override at 1:50 to 0.1 m');
+  assert.match(onSheet, /data-symbol="door" stroke="#cc0000" stroke-width="0\.6000"/, 'sheet SVG scales 2 mm override by 0.3 to 0.6');
   const pdf = new TextDecoder('latin1').decode(
     await (await (await exporter(drawing(true), false, { enabled: true, engine })).createPdfArtifact(50)).blob.arrayBuffer(),
   );
   assert.match(pdf, /0\.80* 0\.0* 0\.0* RG/, 'vector PDF applies the #cc0000 stroke override to the door symbol');
+  assert.match(pdf, /5\.669\d* w/, 'vector PDF applies the 2 mm (5.669 pt) lineWeight override to the door symbol');
+});
+
+it('snapshots door symbol colours synchronously before async PDF export awaits (#12672)', async () => {
+  const step = `ISO-10303-21;
+HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('m','2026',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
+DATA;
+#10=IFCDOOR('DOOR000000000000000001',$,'D1',$,$,$,$,'D01',2.1,0.9,$,$,$);
+#20=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('T30'),$);
+#21=IFCPROPERTYSET('PSET000000000000000001',$,'Pset_DoorCommon',$,(#20));
+#22=IFCRELDEFINESBYPROPERTIES('REL0000000000000000001',$,$,$,(#10),#21);
+ENDSEC;
+END-ISO-10303-21;`;
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(step).buffer as ArrayBuffer, { disableWorkerScan: true });
+  const view = new MutablePropertyView(store.properties, 'legacy');
+  view.setOnDemandExtractor((id) => extractPropertiesOnDemand(store, id));
+  useViewerStore.getState().resetViewerState();
+  useViewerStore.getState().clearAllModels();
+  useViewerStore.setState({ ifcDataStore: store, mutationViews: new Map([['legacy', view]]) });
+  try {
+    const engine = new GraphicOverrideEngine([{
+      id: 'fire-door', name: 'Fire Door', enabled: true, priority: 20,
+      criteria: andCriteria(ifcTypeCriterion(['IfcDoor']), propertyCriterion('FireRating', 'exists')),
+      style: { strokeColor: '#cc0000' },
+    }]);
+    const exp = await exporter(drawing(true), false, { enabled: true, engine }, store);
+    // Start PDF export; mutate FireRating out immediately while async export awaits jsPDF/references.
+    const pending = exp.createPdfArtifact(50);
+    view.deleteProperty(DOOR, 'Pset_DoorCommon', 'FireRating');
+    const pdf = new TextDecoder('latin1').decode(await (await pending).blob.arrayBuffer());
+    assert.match(pdf, /0\.80* 0\.0* 0\.0* RG/, 'PDF must keep the click-time Fire Safety colour for the door symbol');
+  } finally {
+    useViewerStore.getState().resetViewerState();
+    useViewerStore.getState().clearAllModels();
+  }
+});
+
+it('normalizes 8-digit hex override colours with alpha and falls back on invalid colours in PDF (#12672)', async () => {
+  const alphaEngine = new GraphicOverrideEngine([{
+    id: 'alpha-door', name: 'Alpha Door', enabled: true, priority: 10,
+    criteria: { type: 'ifcType', ifcTypes: ['IfcDoor'] },
+    style: { strokeColor: '#1976D280' },
+  }]);
+  const alphaPdf = new TextDecoder('latin1').decode(
+    await (await (await exporter(drawing(true), false, { enabled: true, engine: alphaEngine })).createPdfArtifact(50)).blob.arrayBuffer(),
+  );
+  assert.doesNotMatch(alphaPdf, /#1976D280/, 'must not emit raw 8-digit hex operand to jsPDF');
+  assert.match(alphaPdf, /0\.10* 0\.460* 0\.820* RG/, 'normalized RGB stroke colour emitted');
+  assert.match(alphaPdf, /\/CA 0\.5\b/, 'stroke alpha applied via ExtGState');
+
+  const invalidEngine = new GraphicOverrideEngine([{
+    id: 'bad-door', name: 'Bad Door', enabled: true, priority: 10,
+    criteria: { type: 'ifcType', ifcTypes: ['IfcDoor'] },
+    style: { strokeColor: 'not-a-color' },
+  }]);
+  const invalidPdf = new TextDecoder('latin1').decode(
+    await (await (await exporter(drawing(true), false, { enabled: true, engine: invalidEngine })).createPdfArtifact(50)).blob.arrayBuffer(),
+  );
+  assert.doesNotMatch(invalidPdf, /not-a-color/, 'must not emit invalid colour operand to jsPDF');
 });

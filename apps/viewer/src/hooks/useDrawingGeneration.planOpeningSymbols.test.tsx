@@ -20,12 +20,14 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { exportToDXF, exportToSVG, parseDxf, withoutSymbolizedBodies, type Drawing2D } from '@ifc-lite/drawing-2d';
 import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
+import { MutablePropertyView } from '@ifc-lite/mutations';
 import { IfcParser } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
 import { settle } from '@/test/render.js';
 import { fixtureModel } from '@/test/store-fixture.js';
 import { __setOverlayWorkerFactoryForTest } from '@/lib/overlay-parse';
 import { createEmptyFlatSymbolic } from '@/lib/overlay-parse/symbolic-flat';
+import { isDrawingGenerationPending, markActiveDrawingGenerationSettled, markActiveDrawingGenerationStarted } from '@/lib/drawing/active-canvas-snapshot';
 import { getDefaultDrawing2DState } from '@/store/slices/drawing2DSlice';
 import { useDrawingGeneration } from './useDrawingGeneration.js';
 
@@ -80,11 +82,13 @@ END-ISO-10303-21;`;
 
 let runGenerate: (() => Promise<void>) | null = null;
 let lastDrawing: Drawing2D | null = null;
+let publishCount = 0;
 
 function Harness(): null {
   const sectionPlane = useViewerStore((s) => s.sectionPlane);
   const displayOptions = useViewerStore((s) => s.drawing2DDisplayOptions);
   const models = useViewerStore((s) => s.models);
+  const drawing = useViewerStore((s) => s.drawing2D);
   const { generateDrawing } = useDrawingGeneration({
     activeTool: 'select',
     geometryResult,
@@ -97,8 +101,8 @@ function Harness(): null {
     models,
     panelVisible: false,
     typeVisibility: { spaces: true, spatialZones: true, openings: true, virtualElements: true, site: true, ifcAnnotations: true },
-    drawing: null,
-    setDrawing: (d) => { lastDrawing = d; },
+    drawing,
+    setDrawing: (d, plane) => { publishCount++; lastDrawing = d; useViewerStore.getState().setDrawing2D(d, plane); },
     setDrawingStatus: () => {},
     setDrawingProgress: () => {},
     setDrawingError: () => {},
@@ -117,6 +121,7 @@ beforeEach(async () => {
   useViewerStore.setState({ drawing2DDisplayOptions: getDefaultDrawing2DState().drawing2DDisplayOptions, ifcDataStore: store });
   await settle();
   lastDrawing = null;
+  publishCount = 0;
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -220,5 +225,43 @@ it('lets an authored door symbol win in a federated model when ifcDataStore is n
     );
   } finally {
     __setOverlayWorkerFactoryForTest(previous);
+  }
+});
+
+it('re-attaches plan symbols when setAttribute changes door OperationType without recutting on unrelated edits (#12672)', async () => {
+  const store = useViewerStore.getState().ifcDataStore!;
+  useViewerStore.getState().registerMutationView('__legacy__', new MutablePropertyView(store.properties, '__legacy__'));
+  const initial = await generate('down', 1.2, 2.5);
+  const initialRightSide = hingeSide(initial, RIGHT_DOOR);
+  const initialLeftSide = hingeSide(initial, LEFT_DOOR);
+  assert.equal(initialRightSide, -initialLeftSide);
+  const afterInitialPublishes = publishCount;
+
+  // Unrelated property edit must not trigger a recut or republish.
+  await act(async () => {
+    useViewerStore.getState().setAttribute('__legacy__', WALL, 'Name', 'RenamedWall');
+  });
+  await settle();
+  assert.equal(publishCount, afterInitialPublishes, 'unrelated attribute edit must not republish or recut');
+
+  // Changing door OperationType flips its swing automatically without a manual regenerate.
+  await act(async () => {
+    useViewerStore.getState().setAttribute('__legacy__', RIGHT_DOOR, 'OperationType', 'SINGLE_SWING_LEFT');
+  });
+  await settle();
+  assert.ok(lastDrawing, 'updated drawing published');
+  assert.equal(hingeSide(lastDrawing, RIGHT_DOOR), initialLeftSide, 'door #10 swing flipped to left after setAttribute');
+  assert.equal(publishCount, afterInitialPublishes + 1, 're-attached symbols once without extra churn');
+
+  // If a regeneration is already pending, a metadata refresh must not clear the pending capture gate.
+  markActiveDrawingGenerationStarted();
+  try {
+    await act(async () => {
+      useViewerStore.getState().setAttribute('__legacy__', RIGHT_DOOR, 'OperationType', 'SINGLE_SWING_RIGHT');
+    });
+    await settle();
+    assert.equal(isDrawingGenerationPending(), true, 'metadata refresh does not clear pending generation capture gate');
+  } finally {
+    markActiveDrawingGenerationSettled();
   }
 });

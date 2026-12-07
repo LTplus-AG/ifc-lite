@@ -4,26 +4,35 @@
 
 import type { PlanSymbol } from '@ifc-lite/drawing-2d';
 
-/** Door swings and window frames of a plan, batched by stroke colour, in the space `map` returns. */
+export interface PlanSymbolStrokeStyle {
+  color: string;
+  lineWidth: number;
+}
+
+/** Door swings and window frames of a plan, batched by stroke colour and width, in the space `map` returns. */
 export function drawPlanSymbols2D(
   ctx: CanvasRenderingContext2D,
   symbols: readonly PlanSymbol[] | undefined,
   map: (x: number, y: number) => { x: number; y: number },
   lineWidth: number,
-  color: string | ((symbol: PlanSymbol) => string),
+  color: string | ((symbol: PlanSymbol) => string | PlanSymbolStrokeStyle),
 ): void {
   if (!symbols?.length) return;
-  ctx.lineWidth = lineWidth;
   ctx.setLineDash([]);
-  const byColor = new Map<string, PlanSymbol[]>();
+  const batches = new Map<string, { stroke: string; width: number; group: PlanSymbol[] }>();
   for (const symbol of symbols) {
-    const stroke = typeof color === 'function' ? color(symbol) : color;
-    const bucket = byColor.get(stroke);
-    if (bucket) bucket.push(symbol);
-    else byColor.set(stroke, [symbol]);
+    const resolved = typeof color === 'function' ? color(symbol) : color;
+    const stroke = typeof resolved === 'string' ? resolved : resolved.color;
+    const width = typeof resolved === 'string' ? lineWidth : resolved.lineWidth;
+    if (!(width > 0)) continue;
+    const key = `${stroke}\0${width}`;
+    const bucket = batches.get(key);
+    if (bucket) bucket.group.push(symbol);
+    else batches.set(key, { stroke, width, group: [symbol] });
   }
-  for (const [stroke, group] of byColor) {
+  for (const { stroke, width, group } of batches.values()) {
     ctx.strokeStyle = stroke;
+    ctx.lineWidth = width;
     ctx.beginPath();
     for (const { lines } of group) {
       for (const { start, end } of lines) {

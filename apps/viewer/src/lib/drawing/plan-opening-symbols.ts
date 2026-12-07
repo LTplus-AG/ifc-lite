@@ -123,11 +123,17 @@ function resolvePlacementLocalToWorld(
   return placed ? conjugateZupToYup(placed, store.lengthUnitScale ?? 1) : undefined;
 }
 
-/** Find one mesh triangle that actually produces a section segment at `cutY`. */
-function findCrossingTriangle(mesh: MeshData, cutY: number, cutter: SectionCutter): [Vec3Tuple, Vec3Tuple, Vec3Tuple] | null {
+/** Find one mesh triangle that produces a section segment at `cutY` in the compact rebased frame (`compactOrigin`). */
+function findCrossingTriangle(
+  mesh: MeshData,
+  cutY: number,
+  cutter: SectionCutter,
+  compactOrigin: Vec3Tuple,
+): [Vec3Tuple, Vec3Tuple, Vec3Tuple] | null {
   const p = mesh.positions;
   const idx = mesh.indices;
   const o = mesh.origin ?? [0, 0, 0];
+  const [cox, coy, coz] = compactOrigin;
   const triPos = new Float32Array(9);
   const triIdx = new Uint32Array([0, 1, 2]);
   const triNormals = new Float32Array(9);
@@ -142,10 +148,10 @@ function findCrossingTriangle(mesh: MeshData, cutY: number, cutter: SectionCutte
       [p[b] + o[0], by, p[b + 2] + o[2]],
       [p[c] + o[0], cy, p[c + 2] + o[2]],
     ];
-    triPos[0] = p[a]; triPos[1] = p[a + 1]; triPos[2] = p[a + 2];
-    triPos[3] = p[b]; triPos[4] = p[b + 1]; triPos[5] = p[b + 2];
-    triPos[6] = p[c]; triPos[7] = p[c + 1]; triPos[8] = p[c + 2];
-    if (cutter.cutSingleMesh({ ...mesh, positions: triPos, normals: triNormals, indices: triIdx }).segments.length > 0) {
+    triPos[0] = tri[0][0] - cox; triPos[1] = tri[0][1] - coy; triPos[2] = tri[0][2] - coz;
+    triPos[3] = tri[1][0] - cox; triPos[4] = tri[1][1] - coy; triPos[5] = tri[1][2] - coz;
+    triPos[6] = tri[2][0] - cox; triPos[7] = tri[2][1] - coy; triPos[8] = tri[2][2] - coz;
+    if (cutter.cutSingleMesh({ ...mesh, positions: triPos, normals: triNormals, indices: triIdx, origin: compactOrigin }).segments.length > 0) {
       return tri;
     }
   }
@@ -181,8 +187,8 @@ function addMeshToSummary(summary: OpeningSummary, mesh: MeshData, plane: Sectio
       updateMin(ex[2], wz, wx, wy, wz); updateMax(ex[3], wz, wx, wy, wz);
     }
   }
-  if (!DOOR_TYPES.test(summary.ifcType) && !summary.cutTri && pieceMinY < plane.position && pieceMaxY > plane.position) {
-    summary.cutTri = findCrossingTriangle(mesh, plane.position, cutter);
+  if (!DOOR_TYPES.test(summary.ifcType) && !summary.cutTri && summary.origin && pieceMinY < plane.position && pieceMaxY > plane.position) {
+    summary.cutTri = findCrossingTriangle(mesh, plane.position, cutter, summary.origin);
   }
 }
 
@@ -293,11 +299,17 @@ export interface PlanOpeningSymbols {
    * and section caps; renderers draw the symbol instead (`withoutSymbolizedBodies`).
    */
   attach: (drawing: Drawing2D, authored: AuthoredSymbols) => Drawing2D;
+  /** True when the cut pass saw at least one door or window opening. */
+  hasOpenings: () => boolean;
+  /** Fingerprint of effective opening metadata (`OperationType` / `PartitioningType`) for re-attaching on edits. */
+  metadataKey: (authored: AuthoredSymbols) => string;
 }
 
 export function planOpeningSymbols(config: SectionConfig): PlanOpeningSymbols {
   const summaries = new Map<EntityKey, OpeningSummary>();
-  if (config.plane.axis !== 'y' || config.plane.customPlane) return { tee: (source) => source, attach: (drawing) => drawing };
+  if (config.plane.axis !== 'y' || config.plane.customPlane) {
+    return { tee: (source) => source, attach: (drawing) => drawing, hasOpenings: () => false, metadataKey: () => '' };
+  }
   const cutter = new SectionCutter(config.plane);
   return {
     tee: (source) => ({
@@ -358,6 +370,14 @@ export function planOpeningSymbols(config: SectionConfig): PlanOpeningSymbols {
       const existing = drawing.planSymbols;
       const planSymbols = existing?.length ? [...existing, ...symbols] : symbols;
       return { ...drawing, planSymbols, bounds };
+    },
+    hasOpenings: () => summaries.size > 0,
+    metadataKey: (authored) => {
+      const infos = openingInfos(summaries, authored);
+      if (infos.size === 0) return '';
+      const parts: string[] = [];
+      for (const [key, info] of infos) parts.push(`${key}:${info.operationType ?? ''}:${info.partitioningType ?? ''}`);
+      return parts.join('|');
     },
   };
 }

@@ -234,3 +234,25 @@ it('rejects non-finite placement axes as null and skips symbol generation (#1267
   const drawing = plan.attach(cutPlan(config), none);
   assert.equal(drawing.planSymbols, undefined, 'malformed placement door keeps cut body without NaN symbol');
 });
+
+it('validates crossing window triangles in the compact rebased frame matching planeEps (#12672)', async () => {
+  const config = createSectionConfig('y', 1.2);
+  const base = door(11, 'IfcWindow');
+  // First vertex (-3, 0, 0) sets compact origin; candidate (0, 1.19999945, 0)-(0.5, 1.8, 0)-(0, 1.8, 0.2)
+  // passes un-rebased planeEps but collapses after rebasing to localMaxCoord=3.5; valid box follows.
+  const extra = new Float32Array([
+    -3, 0, 0,  -3, 0.1, 0,  -3, 0, 0.1,
+    0, 1.19999945, 0,  0.5, 1.8, 0,  0, 1.8, 0.2,
+  ]);
+  const extraVerts = extra.length / 3;
+  const positions = new Float32Array(extra.length + base.positions.length);
+  positions.set(extra, 0);
+  positions.set(base.positions, extra.length);
+  const indices = new Uint32Array(extraVerts + base.indices.length);
+  for (let i = 0; i < extraVerts; i++) indices[i] = i;
+  for (let i = 0; i < base.indices.length; i++) indices[extraVerts + i] = base.indices[i] + extraVerts;
+  const mesh: MeshData = { ...base, positions, normals: new Float32Array(positions.length), indices };
+  const { plan } = await cut(config, mesh);
+  const drawing = plan.attach(cutPlan(config), none);
+  assert.deepEqual(drawing.planSymbols?.map((s) => [s.entityId, s.kind]), [[11, 'window']]);
+});

@@ -32,3 +32,26 @@ it('batches strokes by per-symbol colour callback when graphic overrides apply (
   drawPlanSymbols2D(ctx, [symbol, win], (x, y) => ({ x, y }), 1, (s) => (s.ifcType === 'IfcDoor' ? '#ff0000' : '#000000'));
   assert.deepEqual(strokes, ['#ff0000', '#000000']);
 });
+
+it('batches strokes by both colour and lineWidth when a style callback returns an object (#12672)', () => {
+  const win = { kind: 'window', entityId: 2, ifcType: 'IfcWindow', modelIndex: 0,
+    lines: [{ start: { x: 2, y: 0 }, end: { x: 3, y: 0 } }] } as unknown as PlanSymbol;
+  const strokes: Array<{ color: string; lineWidth: number }> = [];
+  let strokeStyle = '';
+  let lineWidth = 0;
+  const ctx = new Proxy({}, {
+    get: (_t, name: string) => name === 'stroke' ? () => { strokes.push({ color: strokeStyle, lineWidth }); } : () => undefined,
+    set: (_t, name: string, value: unknown) => {
+      if (name === 'strokeStyle') strokeStyle = String(value);
+      if (name === 'lineWidth') lineWidth = Number(value);
+      return true;
+    },
+  }) as unknown as CanvasRenderingContext2D;
+  drawPlanSymbols2D(ctx, [symbol, win], (x, y) => ({ x, y }), 0.25, (s) =>
+    s.ifcType === 'IfcDoor' ? { color: '#cc0000', lineWidth: 2 } : { color: '#cc0000', lineWidth: 0.25 },
+  );
+  assert.deepEqual(strokes, [
+    { color: '#cc0000', lineWidth: 2 },
+    { color: '#cc0000', lineWidth: 0.25 },
+  ]);
+});

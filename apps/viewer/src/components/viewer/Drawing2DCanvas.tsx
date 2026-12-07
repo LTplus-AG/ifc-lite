@@ -282,12 +282,18 @@ export function Drawing2DCanvas({
     ctx.fillStyle = sheetEnabled && activeSheet ? paperTheme.desk : paperTheme.paper;
     ctx.fillRect(0, 0, canvasSize.width, canvasSize.height);
 
-    const planSymbolColor = (fallback: string): string | ((symbol: PlanSymbol) => string) =>
+    const planSymbolStyle = (
+      fallback: string,
+      widthForWeight: (weight: number) => number,
+    ): string | ((symbol: PlanSymbol) => { color: string; lineWidth: number }) =>
       overridesEnabled
-        ? (symbol) => overrideEngine.applyOverrides(
-            { expressId: symbol.entityId, ifcType: symbol.ifcType, properties: getElementProperties(symbol.entityId) },
-            { strokeColor: fallback },
-          ).style.strokeColor
+        ? (symbol) => {
+            const { style } = overrideEngine.applyOverrides(
+              { expressId: symbol.entityId, ifcType: symbol.ifcType, properties: getElementProperties(symbol.entityId) },
+              { strokeColor: fallback, lineWeight: 0.25 },
+            );
+            return { color: style.strokeColor, lineWidth: widthForWeight(style.lineWeight) };
+          }
         : fallback;
 
     // ═══════════════════════════════════════════════════════════════════════
@@ -762,7 +768,7 @@ export function Drawing2DCanvas({
           ctx.stroke();
           ctx.setLineDash([]);
         }
-        drawPlanSymbols2D(ctx, drawing.planSymbols, modelToScreen, Math.max(0.5, mmToScreen(0.25) * 0.3), planSymbolColor(resolveDrawingPaperTheme('light', true).ink));
+        drawPlanSymbols2D(ctx, drawing.planSymbols, modelToScreen, Math.max(0.5, mmToScreen(0.25) * 0.3), planSymbolStyle(resolveDrawingPaperTheme('light', true).ink, (w) => Math.max(0.5, mmToScreen(w) * 0.3)));
         // IFC annotation overlay (issue #812)
         drawIfcAnnotationsScreenSpace(
           ctx,
@@ -1147,7 +1153,7 @@ export function Drawing2DCanvas({
 
         ctx.setLineDash([]);
       }
-      drawPlanSymbols2D(ctx, drawing.planSymbols, (x, y) => ({ x, y }), 0.25 / transform.scale, planSymbolColor(paperTheme.ink));
+      drawPlanSymbols2D(ctx, drawing.planSymbols, (x, y) => ({ x, y }), 0.25 / transform.scale, planSymbolStyle(paperTheme.ink, (w) => w / transform.scale));
 
       ctx.restore();
 

@@ -31,6 +31,7 @@ import type { IfcDataStore, IfcSourceBytes } from '@ifc-lite/parser';
 import { asSourceBytes, STEP_TRIVIA } from '@ifc-lite/parser';
 import type { EffectiveEntityIndex } from './effective-index.js';
 import { readStepSlots, splitTopLevelListItems } from './step-argument-parser.js';
+import { unwrapStepListSlot, withoutComments } from './step-comment-skip.js';
 import { opensStepRecord } from './step-record-frame.js';
 import { stepBytesLiteralEnd } from './step-ref-scan.js';
 import { readRelationshipSlotLowerBound } from './relationship-slot-bounds.js';
@@ -575,9 +576,9 @@ export function filterHiddenRefsFromRelationshipLine(
     const attr = rawAttr.trim();
     const leading = rawAttr.slice(0, rawAttr.indexOf(attr));
     const trailing = rawAttr.slice(rawAttr.indexOf(attr) + attr.length);
-    if (attr.length >= 2 && attr.charCodeAt(0) === 0x28 /* '(' */ && attr.charCodeAt(attr.length - 1) === 0x29 /* ')' */) {
-      const inner = attr.slice(1, -1);
-      const items = inner.trim() === '' ? [] : splitTopLevelListItems(inner);
+    const list = unwrapStepListSlot(rawAttr);
+    if (list !== null) {
+      const items = withoutComments(list.inner) === '' ? [] : splitTopLevelListItems(list.inner);
       const survivors = items.filter((item) => {
         const refMatch = item.match(BARE_REF_RE);
         return !(refMatch && isExcluded(Number(refMatch[1])));
@@ -598,7 +599,7 @@ export function filterHiddenRefsFromRelationshipLine(
           }
         }
         changed = true;
-        nextAttrs.push(`${leading}(${survivors.join(',')})${trailing}`);
+        nextAttrs.push(`${list.leading}(${survivors.join(',')})${list.trailing}`);
         continue;
       }
       nextAttrs.push(rawAttr);
@@ -740,10 +741,9 @@ export function relationshipRefsSurviveExclusion(
  * comments (#2637) call out as a defect source.
  */
 export function refGroupFromArg(attr: string): number | number[] | undefined {
-  attr = attr.trim();
-  if (attr.length >= 2 && attr.charCodeAt(0) === 0x28 /* '(' */ && attr.charCodeAt(attr.length - 1) === 0x29 /* ')' */) {
-    const inner = attr.slice(1, -1);
-    const items = inner.trim() === '' ? [] : splitTopLevelListItems(inner);
+  const list = unwrapStepListSlot(attr);
+  if (list !== null) {
+    const items = withoutComments(list.inner) === '' ? [] : splitTopLevelListItems(list.inner);
     const ids: number[] = [];
     let hasNonRefItem = false;
     for (const item of items) {

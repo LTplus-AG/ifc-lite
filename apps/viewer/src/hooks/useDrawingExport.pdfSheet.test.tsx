@@ -838,3 +838,49 @@ describe('sheet CAD reference lineweights (#6615)', () => {
     assert.equal(Number(line.getAttribute('stroke-width')), 0.35, 'sheet SVG coordinates and lineweight are both paper millimetres');
   });
 });
+
+describe('Drawing Sheet line weights are print millimetres (#12696)', () => {
+  type Cat = 'projection' | 'hidden' | 'annotation';
+  const NOMINAL_MM: Record<Cat, number> = { projection: 0.25, hidden: 0.18, annotation: 0.13 };
+
+  function drawingWithEveryCategory(): Drawing2D {
+    const drawing = buildDrawing();
+    const cats: Cat[] = ['projection', 'hidden', 'annotation'];
+    drawing.lines = cats.map((category, i) => ({
+      line: { start: { x: 0, y: i * 0.1 }, end: { x: 4, y: i * 0.1 } },
+      category,
+      visibility: 'visible' as const,
+      entityId: 10 + i,
+      ifcType: 'IfcSpace',
+      modelIndex: 0,
+      depth: 0,
+    }));
+    drawing.bounds = { min: { x: 0, y: 0 }, max: { x: 4, y: 0.3 } };
+    return drawing;
+  }
+
+  /** `stroke-width` of the line group's i-th <line>, in document order. */
+  function lineWidths(svg: string): number[] {
+    const group = svg.match(/<g id="drawing-lines">([\s\S]*?)<\/g>/)?.[1] ?? '';
+    return [...group.matchAll(/<line [^>]*stroke-width="([\d.]+)"/g)].map((m) => Number(m[1]));
+  }
+
+  for (const factor of [50, 100]) {
+    it(`prints each category at its ISO 128 pen width at 1:${factor}`, async () => {
+      const { svg } = await exportPdfForSheet(buildSheet('A3_LANDSCAPE', factor, `1:${factor}`), drawingWithEveryCategory());
+      assert.deepEqual(lineWidths(svg), [NOMINAL_MM.projection, NOMINAL_MM.hidden, NOMINAL_MM.annotation]);
+    });
+  }
+
+  it('draws a cut polygon outline at no less than the thinnest ISO pen', async () => {
+    const drawing = drawingWithEveryCategory();
+    drawing.cutPolygons = [{
+      polygon: { outer: [{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 0.3 }, { x: 0, y: 0.3 }], holes: [] },
+      ifcType: 'IfcWall', entityId: 1, modelIndex: 0, isCut: true,
+    }];
+    const { svg } = await exportPdfForSheet(buildSheet('A3_LANDSCAPE', 100, '1:100'), drawing);
+    const outline = svg.match(/<g id="polygon-outlines">[\s\S]*?stroke-width="([\d.]+)"/)?.[1];
+    assert.ok(outline, 'outline present');
+    assert.ok(Number(outline) >= 0.25, `outline stroke-width ${outline} mm is below the projection pen`);
+  });
+});

@@ -39,8 +39,17 @@ describe('PR mapping', () => {
   });
 
   it('asks GitHub for check-run start times in both context queries', () => {
-    expect(buildWorldQuery({ labels: ['queue'], extraPrs: [], controlIssue: 0, firstPage: true, pageSize: 5 })).toContain('... on CheckRun { databaseId name status conclusion startedAt completedAt }');
+    const q = buildWorldQuery({ labels: ['queue'], extraPrs: [], controlIssue: 0, firstPage: true, pageSize: 5 });
+    expect(q).toContain('... on CheckRun { databaseId name status conclusion startedAt completedAt }');
+    expect(q).toContain('reviewDecision');
     expect(CONTEXTS_PAGE_QUERY).toContain('... on CheckRun { databaseId name status conclusion startedAt completedAt }');
+  });
+
+  it('maps CHANGES_REQUESTED reviewDecision to changesRequested without flagging clean verdicts', () => {
+    expect(toPrState(rawPr(1, { reviewDecision: 'CHANGES_REQUESTED' })).changesRequested).toBe(true);
+    for (const reviewDecision of ['APPROVED', 'REVIEW_REQUIRED', null, undefined] as const) {
+      expect(toPrState(rawPr(1, { reviewDecision })).changesRequested).toBeUndefined();
+    }
   });
 
   it('binds Review posted to the current head only', () => {

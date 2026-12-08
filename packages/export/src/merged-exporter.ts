@@ -1224,9 +1224,9 @@ export class MergedExporter {
       let emittedGuid = readLeadingGuid(finalText);
       if (emittedGuid !== null) {
         const guids = plan.guidOwners ??= sourceOrderGuids(plan.localGuids, id => (includedIds?.has(id) ?? true) && !plan.skipEntityIds.has(id), id => completeIndex.get(id)!.type, guidToFinalId, plan.modelId);
-        const owner = guids.owners.get(emittedGuid), early = emittedGuid === plan.localGuids.get(localId) ? guids.mints.get(localId) : undefined;
+        const owner = guids.owners.get(emittedGuid);
         if (guidToFinalId.has(emittedGuid) || (owner ?? localId) !== localId) { // minted up front in source order, as Rust (#12719)
-          const minted = early !== undefined && !guidToFinalId.has(early) ? early : mintUniqueGuid(emittedGuid, plan.modelId, guidToFinalId, guids.minted, guids.written);
+          const early = guids.mints.get(localId), minted = early !== undefined && emittedGuid === plan.localGuids.get(localId) && !guidToFinalId.has(early) ? early : mintUniqueGuid(emittedGuid, plan.modelId, guidToFinalId, guids.minted, guids.written);
           if (plan.keptApart.has(localId)) guidToFinalId.noteKeptApart(emittedGuid, minted, localId + offset, plan.origin, entityRef.byteOffset);
           finalText = replaceGlobalId(finalText, emittedGuid = minted);
         }

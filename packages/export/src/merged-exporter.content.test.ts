@@ -1401,8 +1401,8 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
 
   it('never mints a re-stamped copy onto a GlobalId a later record of the model still has to write (#12719)', async () => {
     const dupGuid = guid('dupnew'), minted = deterministicGlobalId(`${dupGuid}#a`);
-    // Emit order is #6, #7, #9, #10. #6 is re-stamped first; its first candidate is
-    // `minted`, which #10 (source-first over #7) has not written yet.
+    // #9 keeps dupGuid and #6 is re-stamped; its first candidate is `minted`,
+    // which #10 (source-first over #7) still writes.
     const a = [
       `#1=IFCPROJECT('${guid('pa_res')}',$,'P',$,$,$,$,$,#3);`,
       '#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',

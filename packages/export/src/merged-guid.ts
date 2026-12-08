@@ -110,8 +110,6 @@ export interface LocalGuidOwners {
   owners: Map<string, number>;
   /** Every GlobalId the model introduces → its source-first local id; a mint avoids these. */
   written: Map<string, number>;
-  /** The written records re-stamped (an earlier model or an earlier copy holds their GlobalId), in source order. */
-  restamped: number[];
 }
 
 /**
@@ -132,30 +130,28 @@ export function sourceFirstOwners(
   typeOf: (localId: number) => string,
   emitted: ReadonlyMap<string, unknown>,
 ): LocalGuidOwners {
-  const result: LocalGuidOwners = { owners: new Map(), written: new Map(), restamped: [] };
+  const result: LocalGuidOwners = { owners: new Map(), written: new Map() };
   for (const [id, guid] of localGuids) {
-    if (!written(id) || isRelationshipType(typeOf(id).toUpperCase())) continue;
-    const owner = emitted.has(guid) ? -1 : result.written.get(guid);
+    if (!written(id) || emitted.has(guid) || isRelationshipType(typeOf(id).toUpperCase())) continue;
+    const owner = result.written.get(guid);
     if (owner === undefined) result.written.set(guid, id);
-    else {
-      if (owner !== -1) result.owners.set(guid, owner);
-      result.restamped.push(id);
-    }
+    else result.owners.set(guid, owner);
   }
   return result;
 }
 
 /** {@link LocalGuidOwners} with every re-stamp minted up front: {@link sourceOrderGuids}. */
 export interface SourceOrderGuids extends LocalGuidOwners {
-  /** A `restamped` local id → the GlobalId it is written with. */
+  /** A re-stamped local id → the GlobalId it is written with. */
   mints: Map<number, string>;
   /** Every GlobalId minted for the model; a later mint avoids these. */
   minted: Set<string>;
 }
 
 /**
- * {@link sourceFirstOwners}, then each `restamped` record's GlobalId minted in
- * source order, as Rust's emit loop and both drop planners do. Minting as the
+ * {@link sourceFirstOwners}, then the GlobalId of each record it re-stamps (an
+ * earlier model or an earlier copy holds its GlobalId) minted in source order,
+ * as Rust's emit loop and both drop planners do. Minting as the
  * express-id emit loop reaches each record would hand the copies of one
  * repeated GlobalId their mints in another order, so a later model repeating
  * one would unify onto a different copy than in Rust (#12719).
@@ -168,8 +164,11 @@ export function sourceOrderGuids(
   modelId: string,
 ): SourceOrderGuids {
   const owners = sourceFirstOwners(localGuids, written, typeOf, emitted);
-  const minted = new Set<string>();
-  const mints = new Map(owners.restamped.map(id => [id, mintUniqueGuid(localGuids.get(id)!, modelId, emitted, minted, owners.written)]));
+  const minted = new Set<string>(), mints = new Map<number, string>();
+  for (const [id, guid] of localGuids) {
+    if (owners.written.get(guid) === id || !written(id) || isRelationshipType(typeOf(id).toUpperCase())) continue;
+    mints.set(id, mintUniqueGuid(guid, modelId, emitted, minted, owners.written));
+  }
   return { ...owners, mints, minted };
 }
 

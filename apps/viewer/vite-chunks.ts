@@ -164,6 +164,17 @@ export const drawing2dCoreModules = [
 export const drawing2dCoreChunkGroup = allowlistGroup('drawing-2d-core', drawing2dCoreModules, '/packages/drawing-2d/src/', 50);
 
 /**
+ * Lazy, apart from the generator: small helpers that report, PDF and appearance
+ * code imports statically (pens, level markers, DXF text encoding, half-space
+ * clipping). Without this group they would share the generator's chunk and
+ * load it on those routes. Members import only core or each other.
+ */
+export const drawing2dLightModules = [
+  'drawing-pen', 'level-markers', 'svg-level-markers', 'svg-transform', 'dxf/encoding', 'half-space-clip',
+] as const;
+export const drawing2dLightChunkGroup = allowlistGroup('drawing-2d-light', drawing2dLightModules, '/packages/drawing-2d/src/', 48);
+
+/**
  * Lazy: the rest of `@ifc-lite/drawing-2d`. Not recursive: the generator
  * imports `@ifc-lite/geometry` modules that startup code shares, and a
  * recursive group would pull them in and make this chunk eager.

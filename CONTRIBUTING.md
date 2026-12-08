@@ -131,10 +131,7 @@ merges land clean.
   (the `main` ruleset lists them, `PR review signal` and `CLA` among them) and
   every conversation resolved (`main` branch protection). Neither requires an
   approving review. Merges are squash only.
-- PRs merge through the Mergify merge queue (`.mergify.yml`). A PR with the
-  `mergify-trial` label enters the queue once it is not a draft, `CLA` passes,
-  `PR review signal` is green, no review thread is unresolved, and the
-  `PR viewer selection` status is neither failing nor pending.
+- PRs merge through the `apps/queue-bot` merge queue ([policy](.github/queue-bot.yml), [spec](apps/queue-bot/README.md)). Enqueue with `mergify-trial` (or `queue`). A PR enters once it is not a draft, `CLA` and `PR review signal` pass, zero review threads are unresolved, `PR viewer selection` is neither failing nor pending, no `queue:hold` label is present, and—for `.github/workflows/**` changes—a maintainer posts an unmarked `/queue approve-workflows` comment at head. The `Queue` check reports per-PR queue status; PR comment commands (`/queue hold`, `/queue release`, `/queue priority`, `/queue retry`, `/queue status`) control queuing.
 - Keep client and project identifiers out of code, tests, commit messages, and
   PR text.
 

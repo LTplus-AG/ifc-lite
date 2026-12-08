@@ -61,15 +61,14 @@ function isSmViewport(): boolean {
 }
 
 /**
- * Phone (below `sm`, #8802): the sections are one horizontally scrolling tab
- * strip under the header, each tab a 44 px target, the selected one in the
- * R4 active state, and the edge that hides more tabs fades (`TabsList
- * scrollable`). Its classes carry `!` so they win over the theme rules that
- * repaint every `[data-state="active"]` in dark.
- * Desktop keeps the vertical side list.
+ * Phone (below `sm`, #8802): the sections are one horizontally scrolling
+ * strip under the header, each a 44 px target, and the edge that hides more
+ * sections fades (`TabsList scrollable`). Desktop keeps the vertical side
+ * list. Either way this is a list of sections, not a tab row, so the selected
+ * one takes the selected-option tint rather than the tabs' underline.
  */
 const TAB_LIST_CLASS = 'flex h-auto w-full shrink-0 justify-start gap-1 rounded-none border-b bg-transparent px-3 py-1.5 sm:w-40 sm:flex-col sm:items-stretch sm:overflow-visible sm:border-b-0 sm:p-0';
-const TAB_TRIGGER_CLASS = 'min-h-11 shrink-0 justify-start px-3 data-[state=active]:font-medium data-[state=active]:shadow-none max-sm:data-[state=active]:bg-active-surface! max-sm:data-[state=active]:text-active! max-sm:data-[state=active]:ring-1 max-sm:data-[state=active]:ring-inset max-sm:data-[state=active]:ring-active-border sm:min-h-0 sm:whitespace-normal sm:text-left sm:data-[state=active]:bg-muted sm:data-[state=active]:text-foreground';
+const TAB_TRIGGER_CLASS = 'min-h-11 shrink-0 justify-start px-3 data-[state=active]:font-medium data-[state=active]:shadow-none max-sm:data-[state=active]:bg-active-surface max-sm:data-[state=active]:text-active max-sm:data-[state=active]:ring-1 max-sm:data-[state=active]:ring-inset max-sm:data-[state=active]:ring-active-border sm:min-h-0 sm:whitespace-normal sm:text-left sm:data-[state=active]:bg-muted sm:data-[state=active]:text-foreground';
 
 /**
  * Desktop keeps a steady height across sections: the 20rem body floor it had

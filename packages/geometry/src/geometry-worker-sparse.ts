@@ -96,6 +96,10 @@ export class WorkerSparseSession {
     rounds: 0, reads: 0, bytesRead: 0, records: 0, readMs: 0,
     batches: 0, retries: 0, resets: 0, peakArenaBytes: 0, fetchMs: 0,
   };
+  /** The largest arena growth one batch has caused so far (the headroom the next batch is assumed to need), and the arena after the last batch. */
+  private maxBatchGrowth = 0;
+  private arenaAfterBatch = 0;
+  private arenaBaseline = 0; // the arena right after begin or a reset: nothing to free below it
 
   /**
    * `source` reads the backing. A block-compressed backing needs one from `byteSourceFromBacking`
@@ -121,6 +125,13 @@ export class WorkerSparseSession {
       api.sparseBegin(preamble.slice(), reserve);
     }
     api.sparseSetInverseEdges(this.setup.inverseTargets, this.setup.inverseReferrers);
+    this.arenaAfterBatch = this.arenaBaseline = api.sparseStats()[0] ?? 0;
+  }
+
+  private resetArena(api: SparseBatchApi): void {
+    api.sparseReset();
+    this.stats.resets++;
+    this.arenaAfterBatch = this.arenaBaseline = api.sparseStats()[0] ?? 0;
   }
 
   private voidLookup(keys: Uint32Array, counts: Uint32Array, values: Uint32Array): Map<number, Uint32Array> {
@@ -156,6 +167,9 @@ export class WorkerSparseSession {
     voids: { keys: Uint32Array; counts: Uint32Array; values: Uint32Array },
     call: () => T,
   ): T {
+    // Reset BEFORE a batch whose expected growth would cross the budget, so the arena peaks near the budget rather than one
+    // batch's closure past it (an after-the-fact reset let 1 GB loads peak at 115-138 MiB on a 96 MiB budget).
+    if (this.arenaAfterBatch > this.arenaBaseline && this.arenaAfterBatch + this.maxBatchGrowth > this.setup.budgetBytes) this.resetArena(api);
     const fetchStart = performance.now();
     ensureSparseClosure(api, this.source, this.index, batchRoots(jobs, this.voidLookup(voids.keys, voids.counts, voids.values)), this.stats, undefined, this.scratch);
     this.stats.fetchMs += performance.now() - fetchStart;
@@ -181,12 +195,13 @@ export class WorkerSparseSession {
       }
       const arenaBytes = api.sparseStats()[0] ?? 0;
       if (arenaBytes > this.stats.peakArenaBytes) this.stats.peakArenaBytes = arenaBytes;
-      if (arenaBytes > this.setup.budgetBytes) {
-        api.sparseReset();
-        this.stats.resets++;
-      }
+      // Decays, so one outsized batch does not reset the arena before every later one.
+      this.maxBatchGrowth = Math.max(arenaBytes - this.arenaAfterBatch, this.maxBatchGrowth * 0.75);
+      this.arenaAfterBatch = arenaBytes;
+      if (arenaBytes > this.setup.budgetBytes) this.resetArena(api);
     } catch (error) {
       output?.free();
+      try { this.arenaAfterBatch = api.sparseStats()[0] ?? 0; } catch { /* the error below is the one to report */ }
       throw error;
     }
     return output;

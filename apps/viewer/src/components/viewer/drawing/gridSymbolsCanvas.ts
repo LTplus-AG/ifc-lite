@@ -2,24 +2,29 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { GRID_DASH_PATTERN, GRID_TAG_FONT_SCALE, type GridSymbol } from '@ifc-lite/drawing-2d';
+import { GRID_DASH_PATTERN, GRID_TAG_FONT_SCALE, getLineStyle, type GridSymbol } from '@ifc-lite/drawing-2d';
 
 /** Smallest tag font worth painting, in CSS pixels. */
 const MIN_TAG_PX = 4;
 
+/** The grid pen, as the SVG and DXF exports draw it. */
+const GRID_PEN_MM = getLineStyle('projection').weight;
+
 /**
  * Paints the design grid (#12776) in screen space: chain-dotted axis, a circle per
  * bubble and the tag centred in it. `toScreen` maps drawing space to canvas pixels;
- * a bubble's radius follows from the distance it maps one drawing metre to.
+ * a bubble's radius follows from the distance it maps one drawing metre to. `penPx` is
+ * the view's own mm-to-pixel rule for its drawing lines, so the grid weighs like them.
  */
 export function drawGridSymbols(
   ctx: CanvasRenderingContext2D,
   symbols: readonly GridSymbol[] | undefined,
   toScreen: (x: number, y: number) => { x: number; y: number },
   ink: string,
-  lineWidthPx = 1,
+  penPx: (mm: number) => number,
 ): void {
   if (!symbols?.length) return;
+  const lineWidthPx = penPx(GRID_PEN_MM);
   const origin = toScreen(0, 0);
   const unit = toScreen(1, 0);
   const pxPerMetre = Math.hypot(unit.x - origin.x, unit.y - origin.y);

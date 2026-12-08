@@ -736,7 +736,7 @@ export function Drawing2DCanvas({
           ctx.setLineDash([]);
         }
 
-        drawGridSymbols(ctx, drawing.gridSymbols, modelToScreen, '#000000', Math.max(0.5, mmToScreen(0.25))); // design grid (#12776): white paper, the export's 0.25 mm pen
+        drawGridSymbols(ctx, drawing.gridSymbols, modelToScreen, '#000000', (mm) => Math.max(0.5, mmToScreen(mm))); // design grid (#12776): paper mm, like the sheet's own lines
 
         // IFC annotation overlay (issue #812)
         drawIfcAnnotationsScreenSpace(
@@ -1094,7 +1094,7 @@ export function Drawing2DCanvas({
       // ctx.scale applied above (which would inverse-scale everything).
       const directScaleX = sectionAxis === 'side' ? -transform.scale : transform.scale;
       const directScaleY = sectionAxis === 'down' ? transform.scale : -transform.scale;
-      drawGridSymbols(ctx, drawing.gridSymbols, (x, y) => ({ x: x * directScaleX + transform.x, y: y * directScaleY + transform.y }), paperTheme.ink); // design grid (#12776)
+      drawGridSymbols(ctx, drawing.gridSymbols, (x, y) => ({ x: x * directScaleX + transform.x, y: y * directScaleY + transform.y }), paperTheme.ink, () => 1); // design grid (#12776): constant on screen like the lines above, at a 1 px floor so the chain dots stay legible
       drawIfcAnnotationsScreenSpace(
         ctx,
         ifcAnnotationLines,

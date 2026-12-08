@@ -345,4 +345,20 @@ describe('Drawing2DCanvas sheet preview line weights (#12696)', () => {
     // At 10 px/mm: projection 0.25 mm -> 2.5 px.
     assertCloseArray(markerStrokes, [2.5], 'sheet level-marker strokes');
   });
+
+  it('strokes the design grid at the projection pen on sheets and at a constant pixel in direct mode (#12776)', () => {
+    const drawing = emptyDrawing();
+    drawing.gridSymbols = [{
+      entityId: 7, tag: 'A', tagHeight: 0.3,
+      line: { start: { x: 1, y: 0 }, end: { x: 1, y: 0.3 } },
+      bubbles: [{ center: { x: 1, y: 0.7 }, radius: 0.4 }],
+    }];
+    const gridStrokes = (sheetEnabled: boolean, scale?: number) =>
+      renderCanvasStrokes({ drawing, sheetEnabled, scale }).slice(-2).map((s) => s.width);
+    // At 10 px/mm: projection 0.25 mm -> 2.5 px for the axis and its bubble.
+    assertCloseArray(gridStrokes(true), [2.5, 2.5], 'sheet grid strokes');
+    // Direct mode draws its lines at a constant on-screen width, so the grid does too.
+    assertCloseArray(gridStrokes(false, 20), [1, 1], 'direct grid strokes at 20 px/m');
+    assertCloseArray(gridStrokes(false, 2000), [1, 1], 'direct grid strokes at 2000 px/m');
+  });
 });

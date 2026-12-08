@@ -13,6 +13,10 @@ import { dimensionGraphicsList } from '@/lib/export/dimension-export';
 import { axisFlipForSection, type SectionAxis } from '@/hooks/pdfSectionLayout';
 import { toast } from '@/components/ui/toast';
 import type { UseTranslationResult } from '@/i18n';
+import type { IfcDataStore } from '@ifc-lite/parser';
+import type { DrawingLine } from '@ifc-lite/drawing-2d';
+import { drawingAnnotationSegments, ifcDimensionLabels } from '@/lib/drawing/ifc-dimension-labels';
+import type { Dimension2D } from '@/store/slices/drawing2DDimensions';
 
 /** Paper scale denominator (100 for 1:100) and the section flip (or the axis to derive it from) an export draws with. */
 export type ExportDimensionGraphics = (paperScale: number, flip: SectionAxis | { flipX: boolean; flipY: boolean }) => DimensionGraphics[];
@@ -37,6 +41,27 @@ export function createExportDimensionGraphics(measurements: readonly {
       format,
       flip: typeof flip === 'string' ? axisFlipForSection(flip) : flip,
     });
+}
+
+/**
+ * `graphicsAt` followed by the length labels of the drawing's IfcAnnotation
+ * DIMENSION lines (#13078), text only: the writers already draw the lines.
+ */
+export function withIfcDimensionLabels(
+  graphicsAt: ExportDimensionGraphics,
+  store: IfcDataStore | null | undefined,
+  lines: readonly DrawingLine[],
+): ExportDimensionGraphics {
+  let labels: Dimension2D[] | undefined;
+  return (paperScale, flip) => {
+    labels ??= ifcDimensionLabels(store, drawingAnnotationSegments(lines));
+    const placed = dimensionGraphicsList(labels, {
+      paperScale,
+      format: () => '',
+      flip: typeof flip === 'string' ? axisFlipForSection(flip) : flip,
+    });
+    return [...graphicsAt(paperScale, flip), ...placed.map((g) => ({ ...g, labelOnly: true }))];
+  };
 }
 
 export function useExportDimensionGraphics(measurements: readonly {

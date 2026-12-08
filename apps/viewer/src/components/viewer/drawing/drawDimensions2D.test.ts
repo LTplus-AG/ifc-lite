@@ -75,6 +75,19 @@ describe('drawDimensions2D', () => {
     assert.deepEqual(texts, ['4000', '6000']);
   });
 
+  it('draws an IfcAnnotation DIMENSION label as text only, where the exports put it (#13078)', () => {
+    const { ctx, calls } = recordingContext();
+    const label: Dimension2D = { id: 'ifc', a: { x: 0, y: 0 }, b: { x: 4.2624, y: 0 }, offset: 0, orientation: 'aligned', text: '4262' };
+    drawDimensions2D(ctx, { dimensions: [], labels: [label], currentPlane: null, selectedId: null, layout: layout(200) });
+    assert.deepEqual(calls.filter((c) => c.op === 'fillText').map((c) => c.args[0]), ['4262']);
+    assert.equal(calls.filter((c) => c.op === 'stroke').length, 0, 'the line is the annotation\'s own, not redrawn');
+    // Same placement as the SVG and DXF: the shared layout of an offset-0 aligned dimension.
+    const at = dimensionScreenLayout(label, layout(200)).text.at;
+    const [x, y] = calls.find((c) => c.op === 'translate')!.args as number[];
+    assert.deepEqual({ x, y }, at);
+    assert.ok(Math.abs(x - 4.2624 / 2 * 200) < 1e-9, 'centred on the line');
+  });
+
   it('draws one distinct glyph per snap mode', () => {
     const signatures = new Set<string>();
     for (const mode of ['endpoint', 'midpoint', 'intersection', 'perpendicular', 'nearest'] as SnapMode[]) {

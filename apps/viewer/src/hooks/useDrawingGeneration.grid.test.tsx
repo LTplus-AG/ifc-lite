@@ -188,13 +188,17 @@ describe('IfcGridAxis in the plan (#12776)', () => {
     assert.ok(drawing.bounds.max.y >= 30 + symbol.bubbles[0].radius, 'the bounds hold the grid');
   });
 
-  it('drops an axis hidden by id or isolated away, keeping the wall', async () => {
+  it('drops an axis hidden by id, keeping the wall', async () => {
     const hidden = await drawingFor({ flat: symbolic([WALL_LINE, PLAN_AXIS]), hidden: new Set([AXIS]) });
     // Empty, not absent: the drawing still owns the grid, so the annotation overlay does not add the axis back.
     assert.deepEqual(hidden.gridSymbols, []);
     assert.ok(hidden.lines.some((l) => l.entityId === WALL));
+  });
+
+  // apps/viewer/AGENTS.md (#8767): the grid is a reference layer, so isolation does not hide it.
+  it('keeps the grid when the wall is isolated', async () => {
     const isolated = await drawingFor({ flat: symbolic([WALL_LINE, PLAN_AXIS]), isolated: new Set([WALL]) });
-    assert.deepEqual(isolated.gridSymbols, []);
+    assert.equal(isolated.gridSymbols?.length, 1);
   });
 
   it('draws one symbol for the same tag at the same place', async () => {

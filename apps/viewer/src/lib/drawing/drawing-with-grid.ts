@@ -37,8 +37,8 @@ export function gridAxesFromLines(lines: readonly SymbolicDrawingLine[]): GridAx
  * the cut-entity gate never see it; the axes come straight from the symbolic stream.
  * A plan draws every visible axis; a cardinal vertical section draws a vertical line and
  * bubble where the plane crosses each one, not limited by the annotation depth slab. A
- * face-pick custom plane draws none. `keep` is the drawing's mesh filter (hiding, isolation),
- * and the Grid class toggle applies too. Once the symbolic stream is parsed the drawing owns
+ * face-pick custom plane draws none. The grid is a reference layer (apps/viewer/AGENTS.md, #8767):
+ * hiding an axis and the Grid class toggle apply, isolation does not. Once the symbolic stream is parsed the drawing owns
  * the grid: `gridSymbols` is set even when empty, so the annotation overlay does not add back
  * the axes hidden here.
  */
@@ -52,14 +52,13 @@ export function drawingWithGrid(
     custom: boolean;
     /** The model's vertical extent in the render frame; a section whose cut is flat (or empty) still spans it. */
     elevation: { min: number; max: number };
-    keep: (mesh: { expressId: number; ifcType: string; geometryClass: number }) => boolean;
+    hiddenIds: ReadonlySet<number>;
   },
 ): Drawing2D {
   if (view.custom || symbolicLines.length === 0) return drawing;
   const owned: Drawing2D = { ...drawing, gridSymbols: [] };
   if (useViewerStore.getState().typeVisibility?.ifcGrid === false) return owned;
-  const axes = gridAxesFromLines(symbolicLines)
-    .filter((axis) => view.keep({ expressId: axis.entityId, ifcType: 'IfcGridAxis', geometryClass: 0 }));
+  const axes = gridAxesFromLines(symbolicLines).filter((axis) => !view.hiddenIds.has(axis.entityId));
   if (axes.length === 0) return owned;
   if (view.axis === 'y') return withGridSymbols(owned, planGridSymbols(axes, view.flipped));
   const elevation = {

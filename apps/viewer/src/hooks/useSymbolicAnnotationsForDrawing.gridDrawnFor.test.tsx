@@ -4,7 +4,8 @@
 
 /**
  * #12776: a drawing that carries its own grid (`Drawing2D.gridSymbols`) asks the
- * annotation overlay to leave the grid out, so a plan does not draw every axis twice.
+ * annotation overlay to leave that store's grid out, so a plan does not draw every axis
+ * twice, while a sibling model's grid stays in the overlay.
  * Driven through the real hook and the real symbolic parse of a two-axis IfcGrid
  * beside an IfcAnnotation outline, both loose (no storey), surfaced via `fallbackY`.
  */
@@ -84,10 +85,10 @@ async function parseStore(): Promise<IfcDataStore> {
 }
 
 /** Overlay lines once the parse has landed (the annotation outline is always there). */
-async function overlayLines(includeGrid: boolean): Promise<DrawingAnnotationData['lines']> {
+async function overlayLines(gridDrawnFor: object | null): Promise<DrawingAnnotationData['lines']> {
   let latest: DrawingAnnotationData = { lines: [], texts: [], fills: [] };
   function Harness(): null {
-    latest = useSymbolicAnnotationsForDrawing({ enabled: true, axis: 'down', sectionPosWorld: 0, viewDepth: 1.2, flipped: false, fallbackY: 0, includeGrid });
+    latest = useSymbolicAnnotationsForDrawing({ enabled: true, axis: 'down', sectionPosWorld: 0, viewDepth: 1.2, flipped: false, fallbackY: 0, gridDrawnFor });
     return null;
   }
   const container = document.createElement('div');
@@ -113,14 +114,21 @@ const isGridAxisLine = ({ line: { start, end } }: DrawingAnnotationData['lines']
 describe('the drawing overlay leaves the grid to the drawing (#12776)', () => {
   it('draws the grid axes by default, beside the annotation', async () => {
     useViewerStore.setState({ ifcDataStore: await parseStore() });
-    const lines = await overlayLines(true);
+    const lines = await overlayLines(null);
     assert.equal(lines.filter(isGridAxisLine).length, 2, `grid axes in the overlay: ${JSON.stringify(lines.map((l) => l.line))}`);
   });
 
-  it('leaves the grid out, and keeps the annotation, when the drawing draws the grid', async () => {
-    useViewerStore.setState({ ifcDataStore: await parseStore() });
-    const lines = await overlayLines(false);
+  it('leaves the grid out, and keeps the annotation, when the drawing draws this store\'s grid', async () => {
+    const store = await parseStore();
+    useViewerStore.setState({ ifcDataStore: store });
+    const lines = await overlayLines(store);
     assert.ok(lines.length > 0, 'the annotation outline is still drawn');
     assert.equal(lines.filter(isGridAxisLine).length, 0);
+  });
+
+  it('keeps the grid of a store the drawing did not parse (a federated sibling)', async () => {
+    useViewerStore.setState({ ifcDataStore: await parseStore() });
+    const lines = await overlayLines(await parseStore());
+    assert.equal(lines.filter(isGridAxisLine).length, 2);
   });
 });

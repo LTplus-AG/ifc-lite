@@ -46,7 +46,8 @@ export function useDrawingLayers(vm: DrawingViewModel) {
     viewDepth: ifcAnnotationsForDrawing.viewDepth,
     flipped: drawnPlane.flipped,
     fallbackY: ifcAnnotationsForDrawing.fallbackY,
-    includeGrid: drawing?.gridSymbols === undefined,
+    // Only the store the drawing parsed draws its grid itself; sibling models keep the overlay's.
+    gridDrawnFor: drawing?.gridSymbols === undefined ? null : ifcDataStore,
   });
 
   const dxfUnderlayData = vm.dxfUnderlayData;

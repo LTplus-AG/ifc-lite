@@ -22,6 +22,9 @@ import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
 import { __setOverlayWorkerFactoryForTest } from '@/lib/overlay-parse';
 import { createEmptyFlatSymbolic } from '@/lib/overlay-parse/symbolic-flat';
+import { emptyPlacementState } from '@/lib/model-placement/state';
+import { ZERO_ROTATION } from '@/lib/model-placement/rotation';
+import { fixtureModel } from '@/test/store-fixture.js';
 import { useDrawingGeneration } from './useDrawingGeneration.js';
 
 type Plane = { axis: 'down' | 'front' | 'side'; position: number; flipped: boolean };
@@ -101,6 +104,8 @@ interface Scene {
   visibility?: typeof TYPE_VISIBILITY;
   displayOptions?: typeof DISPLAY_OPTIONS;
   panelVisible?: boolean;
+  /** The parsed store as a federated model with this id offset and displayed IFC translation. */
+  owner?: { idOffset?: number; translation?: [number, number, number] };
 }
 
 interface DrawingOutcome {
@@ -127,7 +132,13 @@ async function runDrawing(scene: Scene = {}): Promise<DrawingOutcome> {
   });
   const store = { source: contiguousSourceBytes(new TextEncoder().encode('grid drawing #12776')) } as unknown as IfcDataStore;
   useViewerStore.getState().clearDrawing2D();
-  useViewerStore.setState({ models: new Map(), activeModelId: null, ifcDataStore: store, geometryResult: result, loading: false } as never);
+  const models = new Map();
+  const placements = new Map();
+  if (scene.owner) {
+    models.set('m', { ...fixtureModel('m', { idOffset: scene.owner.idOffset }), ifcDataStore: store });
+    placements.set('m', { translation: scene.owner.translation ?? [0, 0, 0], rotation: ZERO_ROTATION, locked: false });
+  }
+  useViewerStore.setState({ models, activeModelId: null, ifcDataStore: store, geometryResult: result, loading: false, modelPlacement: { ...emptyPlacementState(), placements } } as never);
   let resolvePublished: (() => void) | null = null;
   const published = new Promise<void>((resolve) => { resolvePublished = resolve; });
   let run: (() => Promise<void>) | null = null;
@@ -201,6 +212,18 @@ describe('IfcGridAxis in the plan (#12776)', () => {
     assert.equal(isolated.gridSymbols?.length, 1);
   });
 
+  it('tests hiding in the global id namespace of the model the grid was parsed from', async () => {
+    const owner = { idOffset: 1000 };
+    assert.deepEqual(await grid(PLAN_AXIS, { owner, hidden: new Set([AXIS + 1000]) }), []);
+    assert.equal((await grid(PLAN_AXIS, { owner, hidden: new Set([AXIS]) })).length, 1);
+  });
+
+  it('moves the grid with its model\'s displayed placement, like the cut meshes', async () => {
+    const [symbol] = await grid(PLAN_AXIS, { owner: { translation: [10, -2, 0] } });
+    // IFC +10 x and -2 y are render +10 x and +2 z: the plan's (x, z).
+    assert.deepEqual(symbol?.line, { start: { x: 7, y: 32 }, end: { x: 22, y: 32 } });
+  });
+
   it('draws one symbol for the same tag at the same place', async () => {
     const twin = { ...PLAN_AXIS, id: AXIS + 1 };
     assert.equal((await drawingFor({ flat: symbolic([WALL_LINE, PLAN_AXIS, twin]) })).gridSymbols?.length, 1);
@@ -254,6 +277,7 @@ describe('IfcGridAxis in a vertical section (#12776)', () => {
     assert.ok(symbol, 'the crossing axis is drawn');
     assert.equal(symbol.line.start.x, 0.5);
     const cutXs = drawing.lines.filter((l) => l.entityId === WALL).flatMap((l) => [l.line.start.x, l.line.end.x]);
-    assert.ok(cutXs.length > 0 && cutXs.every((x) => x >= -1e-6 && x <= 2 + 1e-6), 'the wall spans render z 0..2 in the same frame');
+    assert.ok(cutXs.length > 0, 'the wall is drawn');
+    assert.ok(Math.abs(Math.min(...cutXs)) < 1e-6 && Math.abs(Math.max(...cutXs) - 2) < 1e-6, 'the wall spans render z 0..2 in the same frame');
   });
 });

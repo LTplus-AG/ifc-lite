@@ -86,7 +86,7 @@ jobs:
     # once the PR leaves draft. Optional lane, in no ruleset or queue gate.
     if: >-
       (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'server-v'))
-      && (github.event_name != 'pull_request' || github.event.pull_request.draft != true)
+      && (github.event_name != 'pull_request' || (github.event.pull_request.draft != true && github.event.pull_request.head.ref != 'changeset-release/main'))
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     strategy:

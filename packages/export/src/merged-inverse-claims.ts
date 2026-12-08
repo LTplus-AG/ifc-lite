@@ -10,17 +10,13 @@
  * unified across two models is named by both models' rels, and where IFC
  * bounds the inverse those rels fill to one (`SET [0:1]`), the output breaks
  * it. {@link inverseRules} lists those inverses per output schema, and
- * {@link claimInverses} is the one pass that keeps each of them to one.
- *
- * Split out of {@link ../merged-exporter.ts} (kept under its module-size
- * budget) rather than duplicated: `findEntitiesByType`/`extractStepAttribute`
- * stay the single source of truth in `MergedExporter` and are passed in here,
- * so this file has no data-model logic of its own to drift from it.
+ * {@link claimInverses} keeps each of them to one.
  */
 
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
-import { readStepSlots, replaceStepArgument } from './step-argument-parser.js';
+import { BARE_REF_RE, filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
+import { readStepSlots, replaceStepArgument, splitStepListBody, unwrapStepListSlot } from './step-argument-parser.js';
+import { stepRecordId } from './step-record-frame.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 
 /**
@@ -138,6 +134,9 @@ export class InverseClaims {
   readonly folds = new Map<number, { partnerIndex: number; ids: number[] }>();
   /** Later rels withheld with partners no owner could take: final rel id → how many. */
   readonly unfolded = new Map<number, number>();
+  readonly separateIds = new Set<number>(); // final ids planned for separate emission across models
+  readonly untyped: Array<[number, number, number]> = []; // occurrence a later typing rel lost, its type, the rel (#12648)
+  readonly typeOfRel = new Map<number, number>(); // winning IFCRELDEFINESBYTYPE final id → its type final id
 
   /** `only` narrows the claimed relationship types (the #5725 drop planner's view). */
   constructor(outputSchema: IfcSchemaVersion, only: (relType: string) => boolean = () => true) {
@@ -152,19 +151,18 @@ export class InverseClaims {
 
   releaseOmitted(omitted: ReadonlySet<number>): void {
     const revived = new Set<number>();
-    for (const [rel, fold] of this.folds) {
-      if (omitted.has(rel) && fold.ids.some(id => !omitted.has(id))) revived.add(rel);
-    }
-    for (const members of this.members.values()) {
-      for (const [member, rel] of members) {
-        if (omitted.has(rel) && !revived.has(rel)) members.delete(member);
-      }
-    }
-    for (const owners of this.owners.values()) {
-      for (const [id, owner] of owners) {
-        // A later fold can still supply a missing required list member.
-        if (omitted.has(owner.rel) && !owner.foldable) owners.delete(id);
-      }
+    for (const [rel, fold] of this.folds) if (omitted.has(rel) && fold.ids.some(id => !omitted.has(id))) revived.add(rel);
+    const dropped = (rel: number) => omitted.has(rel) && !revived.has(rel);
+    for (const members of this.members.values()) for (const [m, rel] of members) if (dropped(rel)) members.delete(m);
+    // A later fold can still supply a missing required list member.
+    for (const owners of this.owners.values()) for (const [id, o] of owners) if (omitted.has(o.rel) && !o.foldable) owners.delete(id);
+    for (const id of omitted) this.separateIds.delete(id);
+    const droppedType = new Set<number>();
+    for (const [rel, ty] of this.typeOfRel) if (dropped(rel) || omitted.has(ty)) { this.typeOfRel.delete(rel); droppedType.add(rel); }
+    const typed = this.members.get('IsTypedBy') ?? this.members.get('IsDefinedBy');
+    for (let i = this.untyped.length - 1; i >= 0; i--) {
+      const [occ, ty, rel] = this.untyped[i], win = typed?.get(occ);
+      if (omitted.has(occ) || omitted.has(ty) || dropped(rel) || win === undefined || droppedType.has(win)) this.untyped.splice(i, 1);
     }
   }
 
@@ -186,6 +184,7 @@ export class InverseClaims {
 /** What {@link claimInverses} needs to know about one model's plan. */
 export interface InverseClaimInput {
   dataStore: IfcDataStore;
+  keptApart?: ReadonlySet<number>;
   /** Local id → final id for every unified entity (spatial, infrastructure, GlobalId). */
   sharedRemap: ReadonlyMap<number, number>;
   /** This model's id offset: an unremapped local id's final id is `id + idOffset`. */
@@ -224,19 +223,10 @@ interface Side {
  * of it, so a later model's rel stays in place for an entity whose primary rel
  * is not in the output.
  *
- * With `dedupe`, a later rel naming an already-claimed entity is resolved by
- * the claimed side's shape:
- * - a LIST side (an object's parent, #5471): the claimed members are stripped
- *   into `relMemberStrip` for {@link applyRelMemberStrip}, and a rel left with
- *   none is skipped. The first parent wins. A unified member with no parent yet
- *   is kept, since that rel is then its only parentage statement (#3550).
- * - a SINGLE side (a property set's one definer, #5774): the rel is skipped.
- *   If its partner side is a list naming objects the owning rel does not, those
- *   are folded into the owning rel ({@link InverseClaims.fold}, written by
- *   {@link applyInverseFolds}), so the entity keeps one rel and loses no member.
- *   Where no fold is possible (a single partner, an owner of another rel type,
- *   or a partner list a WHERE rule bounds to one) the first rel wins, and
- *   {@link applyInverseFolds} reports the objects that lost the relationship.
+ * With `dedupe`, a list side loses already-claimed members and is skipped if
+ * empty (#5471). A unified member without a parent keeps its edge (#3550).
+ * A claimed single side is skipped (#5774). {@link applyInverseFolds} adds
+ * new partners to the owning rel when possible and reports those lost.
  */
 export function claimInverses(
   input: InverseClaimInput,
@@ -246,6 +236,7 @@ export function claimInverses(
 ): void {
   const { dataStore, sharedRemap, idOffset, skipEntityIds, relMemberStrip, isEmitted, isIncluded, dedupe } = input;
   const finalId = (ref: number) => sharedRemap.get(ref) ?? ref + idOffset;
+  for (const id of input.keptApart ?? []) claims.separateIds.add(finalId(id));
   for (const [relType, rules] of claims.rules) {
     const indices = [...new Set(rules.flatMap(rule => [rule.claimed, rule.partner]))];
     for (const relId of findEntitiesByType(dataStore, relType)) {
@@ -271,7 +262,16 @@ export function claimInverses(
           const members = live(rule.claimed);
           const claimedIds = claims.membersOf(rule.inverse);
           const redundant = dedupe ? members.filter(ref => claimedIds.has(finalId(ref))) : [];
+          const typeRef = redundant.length > 0 && relType === 'IFCRELDEFINESBYTYPE' ? sides.get(rule.partner)?.refs[0] : undefined;
           for (const ref of redundant) strip.add(ref);
+          const typeId = typeRef === undefined ? undefined : finalId(typeRef);
+          if (typeId !== undefined && claims.separateIds.has(typeId)) {
+            const rel = finalId(relId);
+            for (const ref of redundant) {
+              const occ = finalId(ref);
+              if (claims.typeOfRel.get(claimedIds.get(occ)!) !== typeId) claims.untyped.push([occ, typeId, rel]);
+            }
+          }
           if (redundant.length > 0 && redundant.length === members.length) skip = true;
         } else {
           const owners = claims.ownersOf(rule.inverse);
@@ -288,20 +288,18 @@ export function claimInverses(
         if (skip) break;
       }
       if (fold !== undefined) claims.fold(fold.owner, fold.ids);
-      if (skip && fold === undefined) {
-        skipEntityIds.add(relId);
-        continue;
-      }
+      if (skip && fold === undefined) { skipEntityIds.add(relId); continue; }
       // Kept, or folded into its owner: either way its surviving members are now written.
       for (const rule of rules) {
         if (!sides.get(rule.claimed)?.list) continue;
-        const members = claims.membersOf(rule.inverse);
-        for (const ref of live(rule.claimed)) members.set(finalId(ref), fold?.owner.rel ?? finalId(relId));
+        const members = claims.membersOf(rule.inverse), winRel = fold?.owner.rel ?? finalId(relId);
+        if (relType === 'IFCRELDEFINESBYTYPE') {
+          const t = sides.get(rule.partner)?.refs[0];
+          if (t !== undefined && !claims.typeOfRel.has(winRel)) claims.typeOfRel.set(winRel, finalId(t));
+        }
+        for (const ref of live(rule.claimed)) members.set(finalId(ref), winRel);
       }
-      if (skip) {
-        skipEntityIds.add(relId);
-        continue;
-      }
+      if (skip) { skipEntityIds.add(relId); continue; }
       if (strip.size > 0) relMemberStrip.set(relId, strip);
       for (const [owners, ref, rule] of newOwners) {
         owners.set(finalId(ref), { rel: finalId(relId), relType, partnerIndex: rule.partner, foldable: !!sides.get(rule.partner)?.list && !rule.onePartner, partners: new Set(live(rule.partner).map(finalId)) });
@@ -317,23 +315,22 @@ export function claimInverses(
  */
 function readSide(attr: string | null, isEmitted: (id: number) => boolean): Side | 'withheld' | null {
   if (!attr) return null;
-  const trimmed = attr.trim();
-  const list = trimmed.startsWith('(');
   // A single side is claimable only as a bare ref: an IFC4 IfcPropertySetDefinitionSet(...) is not one entity.
-  if (!list && !/^#\d+$/.test(trimmed)) return null;
-  const all = listRefs(trimmed);
+  const single = BARE_REF_RE.exec(attr);
+  if (single !== null) {
+    const id = Number(single[1]);
+    return isEmitted(id) ? { list: false, refs: [id] } : 'withheld';
+  }
+  const list = unwrapStepListSlot(attr);
+  if (list === null) return null;
+  const all: number[] = [];
+  for (const item of splitStepListBody(list.body)) {
+    const m = BARE_REF_RE.exec(item);
+    if (m !== null) all.push(Number(m[1]));
+  }
   if (all.length === 0) return null;
   const refs = all.filter(isEmitted);
-  return refs.length === 0 ? 'withheld' : { list, refs };
-}
-
-/** The `#id`s in one STEP attribute, in order; `[]` for a missing one. */
-function listRefs(attr: string): number[] {
-  const refs: number[] = [];
-  const refRegex = /#(\d+)/g;
-  let match: RegExpExecArray | null;
-  while ((match = refRegex.exec(attr)) !== null) refs.push(parseInt(match[1], 10));
-  return refs;
+  return refs.length === 0 ? 'withheld' : { list: true, refs };
 }
 
 /**
@@ -381,14 +378,15 @@ export function applyInverseFolds(lines: string[], claims: InverseClaims): strin
   const pending = new Map(claims.folds);
   const maxReferenceId = Number.MAX_SAFE_INTEGER;
   for (let i = 0; i < lines.length && pending.size > 0; i++) {
-    const rel = Number(/^#(\d+)=/.exec(lines[i])?.[1]);
-    const fold = pending.get(rel);
-    if (fold === undefined) continue;
-    const list = readStepSlots(lines[i], maxReferenceId)?.slots[fold.partnerIndex]?.trim();
-    if (list === undefined || !list.startsWith('(') || !list.endsWith(')')) continue;
-    const inner = list.slice(1, -1).trim();
+    const rel = stepRecordId(lines[i]);
+    const fold = rel === null ? undefined : pending.get(rel);
+    if (rel === null || fold === undefined) continue;
+    const rawSlot = readStepSlots(lines[i], maxReferenceId)?.slots[fold.partnerIndex];
+    const list = rawSlot === undefined ? null : unwrapStepListSlot(rawSlot);
+    if (list === null) continue;
     const added = fold.ids.map(ref => `#${ref}`).join(',');
-    const next = replaceStepArgument(lines[i], fold.partnerIndex, `(${inner === '' ? added : `${inner},${added}`})`, maxReferenceId);
+    const body = splitStepListBody(list.body).length === 0 ? `${list.body}${added}` : `${list.body.trim()},${added}`;
+    const next = replaceStepArgument(lines[i], fold.partnerIndex, `${list.leading}(${body})${list.trailing}`, maxReferenceId);
     if (next === null) continue;
     lines[i] = next;
     pending.delete(rel);

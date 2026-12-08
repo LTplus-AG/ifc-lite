@@ -18,6 +18,7 @@ import { serverUploadsEnabled } from '@/lib/processing-server';
 import { calculateMeshBounds, createCoordinateInfo } from '@/utils/localParsingUtils';
 import { clearSceneSupersedingReplays, reshapeSceneKeepingPresentInstanced } from '@/components/viewer/geometry-rebuild';
 import { runGpuUpload } from '@/components/viewer/gpu-upload-guard';
+import { captureCameraFit } from '@/components/viewer/streamingBounds';
 import { invalidateLandXmlGpuOwnershipAfterSceneClear } from './landXmlGpuOwnership.js';
 import { getGlobalRenderer } from '../useBCF.js';
 import {
@@ -64,7 +65,7 @@ function tryDirectUploadScout(owner: object, meshes: MeshData[], coordinateInfo:
   camera.reset();
   camera.fitBoundsAdaptive(fittedBounds, { viewportShortPx: canvasShort > 0 ? canvasShort : undefined });
   camera.setSceneBounds(fittedBounds);
-  setDirectUploadedScout(owner, meshes, fittedBounds);
+  setDirectUploadedScout(owner, meshes, { bounds: fittedBounds, cameraSnapshot: captureCameraFit(camera) });
   renderer.clearCaches();
   notifyGeometryUploadedToGpu();
   renderer.requestRender();

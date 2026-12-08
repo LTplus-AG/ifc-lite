@@ -3216,6 +3216,22 @@ describe('ambient occlusion post pass (#5384)', () => {
     });
     const aoTargets = (h: Harness) => h.stats.textures.filter((t) => t.label === 'ao-target' || t.label === 'ao-scratch');
 
+    it('encodes AO for visible point-cloud draws with EDL disabled (#12962)', () => {
+        const h = makeHarness();
+        h.renderer['pointCloudInit'] = { format: 'rgba8unorm', sampleCount: 1 };
+        h.renderer.setEdlOptions({ enabled: false });
+        h.renderer.addPointClouds([{ expressId: 42, chunk: {
+            pointCount: 1, positions: new Float32Array([0, 0, 0]),
+            bbox: { min: [0, 0, 0], max: [0, 0, 0] },
+        } }]);
+
+        h.render({ ...aoFrame('low'), hiddenIds: new Set([42]) });
+        assert.ok(!h.stats.passes.includes('ao'), 'an entirely hidden cloud leaves the frame empty');
+        h.render(aoFrame('low'));
+        assert.deepEqual(h.stats.passes.filter((label) => AO_PASSES.includes(label)), AO_PASSES);
+        assert.ok(!h.stats.passes.includes('edl'));
+    });
+
     it('encodes AO, a separable blur and the composite after the scene pass', () => {
         const h = makeHarness();
         seedBatches(h);

@@ -9,10 +9,16 @@
 
 import type { CoordinateInfo, GeometryResult, MeshData } from '@ifc-lite/geometry';
 import type { LoadTrace } from '@ifc-lite/load-trace';
+import type { CameraFitSnapshot } from '../../components/viewer/streamingBounds.js';
 
 export interface ScoutBounds {
   min: { x: number; y: number; z: number };
   max: { x: number; y: number; z: number };
+}
+
+interface ScoutFit {
+  bounds: ScoutBounds;
+  cameraSnapshot: CameraFitSnapshot;
 }
 
 export interface EarlyScoutAttach {
@@ -49,7 +55,7 @@ let lastGpuUploadTime = 0;
 let primaryLoadEpoch = 0;
 let provisionalSlot: { owner: object; meshes: readonly MeshData[] } | null = null;
 let authoritativeReplacementPending = false;
-let directUploadedScout: { owner: object; meshes: readonly MeshData[]; bounds: ScoutBounds } | null = null;
+let directUploadedScout: { owner: object; meshes: readonly MeshData[]; fit: ScoutFit } | null = null;
 let gpuScoutOwner: object | null = null;
 let registeredStarter: EarlyScoutStarter | null = null;
 let gpuClearer: (() => void) | null = null;
@@ -93,8 +99,8 @@ export function takeAuthoritativeScoutReplacement(): boolean {
   return true;
 }
 
-export function setDirectUploadedScout(owner: object, meshes: readonly MeshData[], bounds: ScoutBounds): void {
-  directUploadedScout = { owner, meshes, bounds };
+export function setDirectUploadedScout(owner: object, meshes: readonly MeshData[], fit: ScoutFit): void {
+  directUploadedScout = { owner, meshes, fit };
   gpuScoutOwner = owner;
 }
 
@@ -118,11 +124,11 @@ export function clearScoutSlotsForOwner(owner: object): boolean {
   return cleared;
 }
 
-export function takeScoutDirectUpload(geometry: readonly MeshData[]): { bounds: ScoutBounds } | null {
+export function takeScoutDirectUpload(geometry: readonly MeshData[]): ScoutFit | null {
   const cur = directUploadedScout;
   if (!cur || !sameMeshList(geometry, cur.meshes)) return null;
   directUploadedScout = null;
-  return { bounds: cur.bounds };
+  return cur.fit;
 }
 
 export function registerEarlyScoutStarter(starter: EarlyScoutStarter, clearGpu?: () => void): () => void {

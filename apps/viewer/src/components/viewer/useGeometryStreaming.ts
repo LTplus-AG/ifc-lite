@@ -34,7 +34,7 @@ import { useMeshEditDrain } from './useMeshEditDrain.js';
 import { clearGpuScoutOwnership, getPrimaryLoadEpoch, hasDirectUploadedScout, hasGpuScoutOwner, isProvisionalScoutGeometry, notifyGeometryUploadedToGpu, takeAuthoritativeScoutReplacement, takeScoutDirectUpload } from '@/hooks/ingest/earlyScoutSlot';
 import { invalidateLandXmlGpuOwnershipAfterSceneClear, takeLandXmlGpuUploaded } from '../../hooks/ingest/landXmlGpuOwnership.js';
 import { adoptedSceneOutlivesEmptyGeometry, noteFinalFitBounds, takeSceneSnapshotGeometry, takeSnapshotModelArrival } from './sceneSnapshotOwnership.js';
-import { computeBounds, userMovedCamera, withoutIds, type Bounds } from './streamingBounds.js';
+import { captureCameraFit, computeBounds, userMovedCamera, withoutIds, type Bounds, type CameraFitSnapshot } from './streamingBounds.js';
 import { activeLoadTrace, tracePhaseOnce } from '@/lib/perf/activeLoadTrace';
 import { isQuantizedEnabled } from '../../utils/quantizedConfig.js';
 
@@ -116,7 +116,7 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
   const robustFitAccRef = useRef(createRobustFitBoundsAccumulator());
   const fitExcludedIdsRef = useRef(fitExcludedIds); fitExcludedIdsRef.current = fitExcludedIds; // read at finalize
   const finalBoundsRefittedRef = useRef(false);
-  const cameraSnapshotRef = useRef<{ px: number; py: number; pz: number; tx: number; ty: number; tz: number } | null>(null);
+  const cameraSnapshotRef = useRef<CameraFitSnapshot | null>(null);
   // Tracks which fit branch the post-load auto-fit took. Linear models get a
   // one-time status-line hint via the viewer store; the home button can also
   // mirror the same policy on re-press without re-deriving the bbox shape.
@@ -236,8 +236,7 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
       prevModelCountRef.current = modelCount; lastContentVersionRef.current = geometryContentVersion ?? 0;
       finalBoundsRefittedRef.current = false; robustFitAccRef.current.reset();
       cameraFittedRef.current = true; geometryBoundsRef.current = scoutDirect.bounds;
-      const pos = renderer.getCamera().getPosition(), tgt = renderer.getCamera().getTarget();
-      cameraSnapshotRef.current = { px: pos.x, py: pos.y, pz: pos.z, tx: tgt.x, ty: tgt.y, tz: tgt.z };
+      cameraSnapshotRef.current = scoutDirect.cameraSnapshot;
       return;
     }
 
@@ -516,9 +515,7 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
         tracePhaseOnce(activeLoadTrace(), 'camera.fit').record('camera.fit', fitStart, performance.now(), { policy: lastFitPolicyKindRef.current ?? 'none', robust: robustEarly !== null });
         renderer.getCamera().setSceneBounds(sceneBoundsFull ?? geometryBoundsRef.current);
         renderer.getCamera().setOrbitAnchorBounds(robustEarly);
-        const pos = renderer.getCamera().getPosition();
-        const tgt = renderer.getCamera().getTarget();
-        cameraSnapshotRef.current = { px: pos.x, py: pos.y, pz: pos.z, tx: tgt.x, ty: tgt.y, tz: tgt.z };
+        cameraSnapshotRef.current = captureCameraFit(renderer.getCamera());
         if (lastFitPolicyKindRef.current === 'linear' && !linearFitHintShown) {
           linearFitHintShown = true;
           toast.info('Linear infrastructure — pan along the alignment, or select an element and press F to zoom in');

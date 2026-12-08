@@ -808,6 +808,47 @@ describe('PickingManager', () => {
       assert.equal(gpuRectPicks, 0);
     });
 
+    it('rehydrates flat meshes retired while pick and pickRect wait for instanced readiness (#12962)', async () => {
+      const wall = { expressId: 1, modelIndex: 0 };
+      let meshes = [wall];
+      let resolveReady!: () => void;
+      let hydrations = 0;
+      const scene = {
+        getMeshes: () => meshes,
+        getBatchedMeshes: () => [{ expressIds: [1] }],
+        getTexturedMeshes: () => [],
+        isGeometryDataReleased: () => false,
+        getAllMeshDataExpressIds: () => [1],
+        visibleMeshDataEntitiesExceed: () => false,
+        getMeshDataPieces: () => [wall],
+        getInstancedTemplates: () => [{}],
+        getPickGeometryRevision: () => 0,
+      };
+      const picker = {
+        waitForReady: () => new Promise<void>((resolve) => { resolveReady = resolve; }),
+        pick: async (_x: number, _y: number, _w: number, _h: number, draws: typeof meshes) => draws.find((mesh) => mesh.expressId === 1) ?? null,
+        pickRect: async (_x0: number, _y0: number, _x1: number, _y1: number, _w: number, _h: number, draws: typeof meshes) => new Set(draws.map((mesh) => mesh.expressId)),
+      };
+      const camera = { getViewProjMatrix: () => ({ m: new Float32Array(16) }) };
+      const canvas = { width: 100, height: 100, getBoundingClientRect: () => ({ width: 100, height: 100 }) };
+      const manager = new PickingManager(camera as never, scene as never, picker as never, canvas as HTMLCanvasElement, () => {
+        meshes.push(wall);
+        hydrations += 1;
+        return { ok: true as const, value: undefined };
+      });
+
+      const click = manager.pick(10, 10);
+      meshes = [{ expressId: 2, modelIndex: 0 }]; // same length, different list
+      resolveReady();
+      assert.deepEqual(await click, wall);
+
+      const marquee = manager.pickRect(0, 0, 20, 20);
+      meshes.pop(); // same list, one fewer mesh
+      resolveReady();
+      assert.deepEqual(await marquee, new Set([1, 2]));
+      assert.equal(hydrations, 2);
+    });
+
     it('passes needLanes and needInstanced flags to picker.waitForReady() based on scene route', async () => {
       const calls: Array<[boolean, boolean]> = [];
       let released = false;

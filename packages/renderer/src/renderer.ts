@@ -220,6 +220,7 @@ import { XRayAlpha, XRayEpochTracker, type AlphaBatchLike } from './xray-alpha.j
 import { PartialBatchRequests } from './partial-batch-requests.js';
 import { uploadIndividualMesh, type IndividualMeshFrame } from './individual-mesh-upload.js';
 import type { PointCloudRenderer, PointCloudAssetHandle, ResolvedPointCloudRenderOptions } from './pointcloud/point-cloud-renderer.js';
+import { snapshotPointCloudOptions } from './pointcloud/point-cloud-class-mask.js';
 import type { RasterResolve } from './raster-resolve.js';
 import { pointCloudSupport, pointCloudsUnavailableError } from './point-cloud-support.js';
 import {
@@ -1100,7 +1101,7 @@ export class Renderer {
 
     /** Apply rendering options (color mode, fixed override, point size). */
     setPointCloudOptions(opts: import('./pointcloud/point-cloud-renderer.js').PointCloudRenderOptions): void {
-        this.pendingPointCloudOptions = { ...this.pendingPointCloudOptions, ...Object.fromEntries(Object.entries(opts).filter(([, v]) => v !== undefined)) };
+        this.pendingPointCloudOptions = { ...this.pendingPointCloudOptions, ...snapshotPointCloudOptions(opts) };
         if (this.pointCloudRenderer) this.pickSources.setPointCloudOptions(this.pointCloudRenderer, opts);
         this.requestRender();
     }
@@ -2816,8 +2817,9 @@ export class Renderer {
             // Shares the depth buffer + section plane state with the mesh pipeline so
             // points occlude triangles and vice versa. The splat shader needs the
             // viewport size to convert pixel sizes into clip-space offsets.
+            let drewPoints = false;
             if (this.pointCloudRenderer && this.pointCloudRenderer.hasAssets()) {
-                this.pointCloudRenderer.draw(pass, {
+                drewPoints = this.pointCloudRenderer.draw(pass, {
                     hiddenIds: options.hiddenIds, isolatedIds: options.isolatedIds,
                     viewProj: relativeToEyeFrame.getViewProjection().m,
                     relativeToEyeFrame,
@@ -2882,10 +2884,10 @@ export class Renderer {
                 instancePool,
             });
             // Created lazily on the first non-empty frame (empty frames skip compiling AO/edge/outline pipelines).
-            const postEdl = this.edlOptions.enabled && this.pointCloudRenderer?.hasAssets() ? this.edlOptions : null;
+            const postEdl = this.edlOptions.enabled && drewPoints ? this.edlOptions : null;
             const hasSelectionOutline = selectionOutline !== null && (selectionOutline.selected.length > 0 || selectionOutline.hovered.length > 0 || selectionOutline.instanced !== null);
             this.rasterResolve?.encode(encoder, canvasView, renderPassTimestampWrites(encoder, 'raster-resolve'));
-            if (this.postPasses || frameDrawCalls > 0 || hasSelectionOutline || postEdl) {
+            if (this.postPasses || frameDrawCalls > 0 || drewPoints || hasSelectionOutline) {
                 this.postPasses ??= new PostPassChain(this.device, this.pipeline.getSampleCount(), this.pipeline.getBindGroupLayout());
                 this.postPasses.encode({
                     encoder, targetView: canvasView, width: this.canvas.width, height: this.canvas.height,

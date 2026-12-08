@@ -14,6 +14,12 @@ import { NORMAL_COORD_THRESHOLD_M } from '@ifc-lite/geometry';
 const MAX_VALID_COORD = NORMAL_COORD_THRESHOLD_M;
 
 export type Bounds = { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } };
+export type CameraFitSnapshot = { px: number; py: number; pz: number; tx: number; ty: number; tz: number };
+
+export function captureCameraFit(camera: ReturnType<Renderer['getCamera']>): CameraFitSnapshot {
+  const pos = camera.getPosition(), target = camera.getTarget();
+  return { px: pos.x, py: pos.y, pz: pos.z, tx: target.x, ty: target.y, tz: target.z };
+}
 
 export function computeBounds(meshes: MeshData[]): Bounds | null {
   let minX = Infinity, minY = Infinity, minZ = Infinity;
@@ -45,7 +51,7 @@ export function withoutIds(meshes: MeshData[], ids: ReadonlySet<number> | null |
 
 export function userMovedCamera(
   renderer: Renderer,
-  snapshot: { px: number; py: number; pz: number; tx: number; ty: number; tz: number } | null,
+  snapshot: CameraFitSnapshot | null,
 ): boolean {
   if (!snapshot) return false;
   const pos = renderer.getCamera().getPosition();

@@ -181,11 +181,16 @@ export class PickingManager {
     ): Promise<PickRoute | null> {
         for (let next: Promise<void> | null = ready; next;) {
             const rev = this.scene.getPickGeometryRevision?.(), released = this.scene.isGeometryDataReleased?.(), hadInst = (this.scene.getInstancedTemplates?.()?.length ?? 0) > 0;
+            const meshes = route === 'gpu' ? this.scene.getMeshes() : null;
+            const meshCount = meshes?.length;
             await next;
             if (!this.isPickRequestCurrent(viewport, pickerEpoch, invalidationEpoch) || (snapshot && !isPointRteSnapshotCurrent(this.camera, snapshot))) return null;
-            const changed = this.scene.getPickGeometryRevision?.() !== rev || this.scene.isGeometryDataReleased?.() !== released;
-            if (changed) route = this.pickRoute(options);
-            next = changed || (!hadInst && (this.scene.getInstancedTemplates?.()?.length ?? 0) > 0) ? this.pickerReady(picker, route) : null;
+            const sceneChanged = this.scene.getPickGeometryRevision?.() !== rev || this.scene.isGeometryDataReleased?.() !== released;
+            const currentMeshes = meshes ? this.scene.getMeshes() : null;
+            const previousRoute = route;
+            // Selection can retire hydrated meshes without advancing the geometry revision.
+            if (sceneChanged || currentMeshes !== meshes || currentMeshes?.length !== meshCount) route = this.pickRoute(options);
+            next = sceneChanged || route !== previousRoute || (!hadInst && (this.scene.getInstancedTemplates?.()?.length ?? 0) > 0) ? this.pickerReady(picker, route) : null;
         }
         return route;
     }

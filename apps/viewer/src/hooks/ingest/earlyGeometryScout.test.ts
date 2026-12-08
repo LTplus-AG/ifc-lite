@@ -20,10 +20,12 @@ import {
   setAuthoritativeScoutReplacement,
   setDirectUploadedScout,
   takeAuthoritativeScoutReplacement,
+  takeScoutDirectUpload,
 } from './earlyScoutSlot.js';
 import { installEarlyGeometryScout, startEarlyGeometryScout } from './earlyGeometryScout.js';
 
 const SCOUT_BOUNDS = { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 0 } };
+const SCOUT_FIT = { bounds: SCOUT_BOUNDS, cameraSnapshot: { px: 8, py: 0, pz: 0, tx: 1, ty: 0, tz: 0 } };
 
 function makeMesh(expressId: number): MeshData {
   return {
@@ -115,7 +117,7 @@ describe('beginEarlyGeometryScout', () => {
     const unregister = registerEarlyScoutStarter(() => null, () => { cleared += 1; });
     try {
       const owner = {};
-      setDirectUploadedScout(owner, [makeMesh(7)], SCOUT_BOUNDS);
+      setDirectUploadedScout(owner, [makeMesh(7)], SCOUT_FIT);
       assert.equal(hasGpuScoutOwner(), true);
       // Simulates supersede(): drops direct/provisional slot refs while leaving GPU preview alive.
       assert.equal(clearScoutSlotsForOwner(owner), true);
@@ -124,7 +126,7 @@ describe('beginEarlyGeometryScout', () => {
       assert.equal(cleared, 1, 'Cancel after supersede() still clears GPU scout');
       assert.equal(hasGpuScoutOwner(), false);
       // Once authoritative geometry releases GPU ownership, Cancel does not double-clear.
-      setDirectUploadedScout(owner, [makeMesh(8)], SCOUT_BOUNDS);
+      setDirectUploadedScout(owner, [makeMesh(8)], SCOUT_FIT);
       assert.equal(clearGpuScoutOwnership(), true);
       clearDirectScoutOnCancel();
       assert.equal(cleared, 1);
@@ -189,12 +191,14 @@ describe('beginEarlyGeometryScout', () => {
       // uploadedToGpu so later WASM batches never re-arm replacement and complete never wipes flat geometry.
       let flatClears = 0;
       let directUploads = 0;
+      let uploadedMeshes: MeshData[] = [];
+      const position = { x: 0, y: 0, z: 0 }, target = { x: 0, y: 0, z: 0 };
       const fakeScene = {
         clear: () => {},
         clearFlatGeometry: () => { flatClears += 1; },
         getInstancedModelIndices: () => [] as number[],
         removeInstancedTemplatesForModel: () => {},
-        appendToBatches: () => { directUploads += 1; },
+        appendToBatches: (meshes: MeshData[]) => { directUploads += 1; uploadedMeshes = meshes; },
         getBatchedMeshes: () => [],
         getMeshes: () => [],
       };
@@ -204,7 +208,11 @@ describe('beginEarlyGeometryScout', () => {
         getPipeline: () => ({}),
         getScene: () => fakeScene,
         getCanvas: () => null,
-        getCamera: () => ({ reset() {}, fitBoundsAdaptive() {}, setSceneBounds() {} }),
+        getCamera: () => ({
+          reset() {}, setSceneBounds() {},
+          fitBoundsAdaptive() { position.x = 8; target.x = 1; },
+          getPosition: () => position, getTarget: () => target,
+        }),
         clearCaches: () => {},
         requestRender: () => {},
         getFrameStats: () => null,
@@ -233,6 +241,9 @@ describe('beginEarlyGeometryScout', () => {
         scout3.attach({ modelId: 'm3', fileName: 'corrupt-cache.ifc', trace: NOOP_LOAD_TRACE, isCurrent: () => true, onFirstAppend: () => {}, onFirstVisible: () => {} });
         await new Promise((r) => setTimeout(r, 10));
         assert.equal(hasGpuScoutOwner(), true, 'direct GPU upload owns GPU scout');
+        position.x += 5;
+        target.x += 5;
+        assert.deepEqual(takeScoutDirectUpload(uploadedMeshes), SCOUT_FIT, 'the store handoff retains the fit pose after a pan (#12962)');
         const clearsBefore = flatClears;
         // Cache hit supersedes once: arms one-shot replacement, keeps GPU scout owner until replaced.
         scout3.supersede(() => {});

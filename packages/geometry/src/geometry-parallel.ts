@@ -38,7 +38,7 @@ import { globalInstancingApplies, readBatchSizingOverride, readShardScanFlag, re
 import { forwardKeyPlan, globalKeyPlanningField, globalPlanColumns, globalPlanCountsMatch } from './global-instance-plan.js';
 import { sparsePoolFor } from './geometry-parallel-sparse.js';
 import type { OutOfCoreByteSource } from './out-of-core.js';
-import { createSparseLocalityQueue, dispatchWorkerShardScans, launchSparsePrepass, readJobRangeFromSource, runWithMaterializedSab, unpackShardResultMessage } from './geometry-parallel-ooc-dispatch.js';
+import { createSparseLocalityQueue, dispatchWorkerShardScans, launchSparsePrepass, readJobRangeFromSource, runWithMaterializedSab, sparseLaunchRestarts, unpackShardResultMessage } from './geometry-parallel-ooc-dispatch.js';
 import type { SparseLocalityWorkQueue } from './geometry-parallel-ooc-dispatch.js';
 import type { FileShardBlockPiece } from './shard-stitch-index.js';
 import { notifyIfWasmAssetUnavailable, notifyIfWorkerScriptUnavailable } from './wasm-asset-error.js';
@@ -242,14 +242,12 @@ export async function* processParallel(
   if (!sparse) options?.onOutOfCoreDecision?.(false); // the arm is what ran: a sparse pool reports once its scan decides
   const shardScanEnabled = readShardScanFlag();
   let entityIndexDeliveredEarly = false;
-  let sparsePrepassActive = false;
-  /** Hand the sparse pool its facts; a refusal while the sparse pre-pass ran restarts the whole-file pre-pass. */
-  function onSparseFacts(evt: Record<string, unknown>): void {
+  let sparsePrepassActive = false; // hand the sparse pool its facts; a refusal while it ran restarts the whole-file pre-pass
+  function onSparseFacts(evt: Record<string, unknown>, attachSource = false): void {
     const restartWholeFile = sparsePrepassActive && typeof evt.unsupported === 'string';
     sparsePrepassActive = false;
     const finish = () => { sparse?.offerFacts(evt); if (restartWholeFile) startPrepass(false); };
-    if (typeof evt.unsupported === 'string' && !sharedBuffer && fileSource) ensureSharedBuffer(finish, false);
-    else finish();
+    if (typeof evt.unsupported === 'string' && !sharedBuffer && fileSource) ensureSharedBuffer(finish, attachSource); else finish();
   }
   const shardResults: (ShardColumns | null)[] = [];
   const fileBlockPieces: (FileShardBlockPiece | null)[] = [];
@@ -894,13 +892,17 @@ export async function* processParallel(
     const oversizedIdCount = stitched.oversizedIdCount, malformedRecordCount = stitched.malformedRecordCount;
     if (sparse && stitched.typeIndices && stitched.typeStrings) {
       sparsePrepassActive = true;
+      let sourceReady = false, indexReady = false;
       void launchSparsePrepass({
         stitched, filePieces: pieces, fileSize: sourceTotalBytes, sharedBuffer, sparse,
         visibilityFilter, options, prepassWorker, isAborted: () => aborted,
-        onSourceReady: (source) => { hungReadSource = source; },
-        onIndexReady: () => { entityIndexReceived = true; gateTracker.markEntityIndexReceived(); drainQueuedChunksIfReady(); },
-      }).catch((err) => { // a main-thread failure (lazy chunk, block assembly, index) refuses the pool: whole-file restart
-        if (!aborted) onSparseFacts({ type: 'sparse-facts', unsupported: `sparse pre-pass failed: ${err instanceof Error ? err.message : String(err)}` });
+        onSourceReady: (source) => { hungReadSource = source; sourceReady = true; },
+        onIndexReady: () => { indexReady = entityIndexReceived = true; gateTracker.markEntityIndexReceived(); drainQueuedChunksIfReady(); },
+      }).catch((err: Error) => { // a refusal the whole-file pre-pass absorbs restarts it; anything else fails as before
+        if (aborted) return;
+        if (!sparseLaunchRestarts(err, sharedBuffer !== null)) { prepassError = err; prepassDone = true; wake(); return; }
+        if (!indexReady) entityIndexDeliveredEarly = false; // the restarted pre-pass delivers the index
+        onSparseFacts({ type: 'sparse-facts', unsupported: `sparse pre-pass failed: ${err.message}` }, !sourceReady);
       });
       return;
     }

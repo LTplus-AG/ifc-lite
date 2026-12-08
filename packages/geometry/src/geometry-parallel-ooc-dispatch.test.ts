@@ -600,7 +600,7 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
     expect(abortCreated.some((w) => w.received.some((m) => m.type === 'prepass-streaming-sparse'))).toBe(false);
 
     // Case 2: shard 1 omits compressed blockPiece (`blockPiece: null`) -> the sparse pool refuses and the load restarts
-    // on the whole-file pre-pass instead of crashing on the sparse hole or failing the load.
+    // on the whole-file pre-pass, which delivers the entity index and completes (not a hang on an "early" index).
     const missingCreated: Array<{ received: Msg[] }> = [];
     vi.stubGlobal('Worker', vi.fn().mockImplementation(function () {
       const worker = {
@@ -610,30 +610,39 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
         received: [] as Msg[],
         postMessage(message: Msg) {
           worker.received.push(message);
+          const reply = (data: unknown) => worker.onmessage?.({ data });
+          const emit = (event: Record<string, unknown>) => reply({ type: 'prepass-stream', event });
           if (message.type === 'scan-file-shard') {
             const first = message.shardIndex === 0;
             const rangeStart = message.rangeStart as number;
             const rangeEnd = message.rangeEnd as number;
             const blocksInShard = Math.ceil((rangeEnd - rangeStart) / (64 * 1024));
-            queueMicrotask(() => worker.onmessage?.({
-              data: {
-                type: 'shard-result',
-                shardIndex: message.shardIndex,
-                ids: Uint32Array.of(first ? 1 : 2),
-                starts: Uint32Array.of(rangeStart),
-                lengths: Uint32Array.of(4),
-                classes: Uint8Array.of(2),
-                handoff: first ? rangeEnd : -1,
-                typeIndices: Uint16Array.of(0),
-                typeStrings: ['IFCPROJECT'],
-                ...(first ? {
-                  compressedBlocks: new Uint8Array(blocksInShard),
-                  blockSizes: new Uint32Array(blocksInShard).fill(1),
-                  storedMask: new Uint8Array(blocksInShard).fill(2),
-                  sha256ChunkHexes: ['aa'],
-                } : {}),
-              },
+            queueMicrotask(() => reply({
+              type: 'shard-result',
+              shardIndex: message.shardIndex,
+              ids: Uint32Array.of(first ? 1 : 2),
+              starts: Uint32Array.of(rangeStart),
+              lengths: Uint32Array.of(4),
+              classes: Uint8Array.of(2),
+              handoff: first ? rangeEnd : -1,
+              typeIndices: Uint16Array.of(0),
+              typeStrings: ['IFCPROJECT'],
+              ...(first ? {
+                compressedBlocks: new Uint8Array(blocksInShard),
+                blockSizes: new Uint32Array(blocksInShard).fill(1),
+                storedMask: new Uint8Array(blocksInShard).fill(2),
+                sha256ChunkHexes: ['aa'],
+              } : {}),
             }));
+          } else if (message.type === 'prepass-streaming') {
+            queueMicrotask(() => {
+              emit({ type: 'meta', unitScale: 1, rtcOffset: new Float64Array(3), needsShift: false });
+              emit({ type: 'entity-index', ids: Uint32Array.of(1, 2), starts: Uint32Array.of(0, 5 * 1024 * 1024), lengths: Uint32Array.of(4, 4) });
+              emit({ type: 'styles', styleIds: new Uint32Array(0), styleColors: new Uint8Array(0), voidKeys: new Uint32Array(0), voidCounts: new Uint32Array(0), voidValues: new Uint32Array(0) });
+              emit({ type: 'complete', totalJobs: 0 });
+            });
+          } else if (message.type === 'stream-end') {
+            queueMicrotask(() => reply({ type: 'complete' }));
           }
         },
       };
@@ -641,23 +650,20 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
       return worker;
     }));
 
-    const missingController = new AbortController();
-    const drained = (async () => {
-      for await (const _ev of processParallel(new Uint8Array(0), new CoordinateHandler(), undefined, undefined, {
-        file,
-        workerCountOverride: 2,
-        globalInstancing: false,
-        signal: missingController.signal,
-      })) {
-        // drained until aborted below
-      }
-    })();
-    const restarted = () => missingCreated.some((w) => w.received.some((m) => m.type === 'prepass-streaming'));
-    for (let i = 0; i < 200 && !restarted(); i++) await new Promise((r) => setTimeout(r, 5));
-    expect(restarted()).toBe(true);
+    const missingOnEntityIndex = vi.fn();
+    const missingEvents: string[] = [];
+    for await (const ev of processParallel(new Uint8Array(0), new CoordinateHandler(), undefined, undefined, {
+      file,
+      workerCountOverride: 2,
+      globalInstancing: false,
+      onEntityIndex: missingOnEntityIndex,
+    })) {
+      missingEvents.push(ev.type);
+    }
+    expect(missingEvents.at(-1)).toBe('complete');
+    expect(missingOnEntityIndex).toHaveBeenCalledTimes(1);
+    expect(missingCreated.some((w) => w.received.some((m) => m.type === 'prepass-streaming'))).toBe(true);
     expect(missingCreated.some((w) => w.received.some((m) => m.type === 'prepass-streaming-sparse'))).toBe(false);
-    missingController.abort();
-    await drained.catch(() => {});
   });
 
   it('does not restart prepass-streaming when whole-file prepass itself emits sparse-facts.unsupported', async () => {

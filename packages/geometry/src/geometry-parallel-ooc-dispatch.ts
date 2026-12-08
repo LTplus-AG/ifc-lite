@@ -349,6 +349,17 @@ async function materializeFileToSab(file: File): Promise<SharedArrayBuffer> {
   return sab;
 }
 
+/**
+ * Whether a failed sparse pre-pass launch restarts the whole-file pre-pass rather than failing the load: always while a
+ * SAB already holds the file (the restart allocates nothing), otherwise only for refusals that restart cheaply (missing
+ * shard blocks, a stale lazy chunk). Anything else, such as an out-of-memory while assembling blocks, would only fail
+ * again on the whole-file copy a `File` load needs first, under a different error.
+ */
+export function sparseLaunchRestarts(err: unknown, hasSharedBuffer: boolean): boolean {
+  const message = err instanceof Error ? err.message : String(err);
+  return hasSharedBuffer || /assembled file shard blocks|dynamically imported module|module script failed/i.test(message);
+}
+
 /** Invoke `onSab` immediately when `existingSab` is ready, or materialise `file` once first. */
 export function runWithMaterializedSab(
   file: File | undefined,

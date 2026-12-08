@@ -30,6 +30,7 @@
  */
 
 import type { ShardColumns } from './worker-prepass-source.js';
+import { SAB_SUB_WINDOW_THRESHOLD_BYTES, SHARD_WINDOW_MARGIN_BYTES, SHARD_WINDOW_MAX_MARGIN_BYTES } from './ooc-limits.js';
 
 /**
  * What `scanEntityIndexShard` returns; offsets relative to the bytes it was given (`handoff` is the start of the
@@ -46,10 +47,7 @@ export interface ShardScanApi {
   scanEntityIndexShard(data: Uint8Array, rangeStart: number, rangeEnd: number, withTypes?: boolean | null): ShardScanColumns;
 }
 
-/** First margin past `rangeEnd`; it grows 8x per retry. Records past 1 MiB are rare. */
-export const SHARD_WINDOW_MARGIN_BYTES = 1 << 20;
-/** The largest margin tried: a window is at most its shard plus this. */
-export const SHARD_WINDOW_MAX_MARGIN_BYTES = 64 << 20;
+export { SHARD_WINDOW_MARGIN_BYTES, SHARD_WINDOW_MAX_MARGIN_BYTES };
 
 const isStepSpace = (b: number): boolean => b === 0x20 || b === 0x0a || b === 0x0d || b === 0x09;
 
@@ -83,9 +81,6 @@ export function rebaseShardColumns(shard: ShardScanColumns, base: number): Shard
 
 /** Sub-window cap for huge SAB shards so WASM linear memory stays <= ~32 MiB. */
 const SAB_SUB_WINDOW_BYTES = 16 << 20;
-const SAB_SUB_WINDOW_THRESHOLD_BYTES = 32 << 20;
-/** The largest window one shard scan copies into a worker's wasm heap (its range, or sub-window, plus the largest margin). */
-export const SHARD_WINDOW_MAX_BYTES = SAB_SUB_WINDOW_THRESHOLD_BYTES + SHARD_WINDOW_MAX_MARGIN_BYTES;
 
 function scanSingleWindow(
   bytes: Uint8Array,

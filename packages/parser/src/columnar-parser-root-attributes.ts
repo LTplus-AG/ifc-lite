@@ -96,19 +96,13 @@ export function extractAllEntityAttributes(
     const tableName = store.entities.getTypeName(entityId);
     const typeName = tableName && tableName !== 'Unknown' ? tableName : ref.type;
     // Named in the model's own schema, so an IFC4X3 `IfcAnnotation` reports
-    // the `PredefinedType` IFC4 lacks and an IFC4X3 property reads
-    // `Specification` where IFC4 has `Description` (#13101). A class that
-    // schema does not carry, and an IFC5 store, fall back to the bundled union
-    // so a by-name read (the model-diff adapters' `PredefinedType`) never meets
-    // an empty list it cannot tell apart from an unset slot.
-    //
-    // IFC2X3 keeps the IFC4 names on purpose: its `ShapeType` (roof, stair,
-    // ramp), `InteriorOrExteriorSpace`, `CompositionType` (proxy) and
-    // `OperationType` (transport element) slots hold the values IFC4 calls
-    // `PredefinedType`, and lens filters, IDS and lists read them by that name.
-    const attrNames = store.schemaVersion === 'IFC2X3'
-        ? getAttributeNamesAcrossSchemas(typeName)
-        : attributeNamesFor(typeName, store.schemaVersion);
+    // the `PredefinedType` IFC4 lacks (#13101) and an IFC2X3 `IfcTask` reads
+    // `Status` from its own slot 6, not IFC4's `LongDescription` (#13114). A
+    // class that schema does not carry, and an IFC5 store, fall back to the
+    // bundled union so a by-name read (the model-diff adapters'
+    // `PredefinedType`) never meets an empty list it cannot tell apart from an
+    // unset slot.
+    const attrNames = attributeNamesFor(typeName, store.schemaVersion);
 
     const result: Array<{ name: string; value: string | number | boolean }> = [];
     const len = Math.min(attrs.length, attrNames.length);
@@ -173,7 +167,38 @@ export function extractAllEntityAttributes(
         }
     }
 
+    if (store.schemaVersion === 'IFC2X3') addIfc2x3PredefinedTypeAlias(typeName, result);
     return result;
+}
+
+/**
+ * IFC2X3 slots that hold what IFC4 renamed to `PredefinedType`, with the same
+ * enum values. Lens filters, IDS and lists read the predefined type by that
+ * name, so these records also report it as `PredefinedType` (#13114). Only
+ * slots the toolkit already treats as the predefined type are listed: the
+ * schema converter's renames (`OperationType`, `WorkControlType`), the
+ * authoring code's shared roof and stair slot (`ShapeType`), and the space and
+ * proxy slots those reads relied on. `BarRole` and `InventoryType` stay out:
+ * the rebar export (EXPORT-DATA-26) and the IDS corpus keep them distinct.
+ */
+const IFC2X3_PREDEFINED_TYPE_SLOTS: Readonly<Record<string, string>> = {
+    IFCBUILDINGELEMENTPROXY: 'CompositionType',
+    IFCRAMP: 'ShapeType',
+    IFCROOF: 'ShapeType',
+    IFCSPACE: 'InteriorOrExteriorSpace',
+    IFCSTAIR: 'ShapeType',
+    IFCTRANSPORTELEMENT: 'OperationType',
+    IFCWORKPLAN: 'WorkControlType',
+    IFCWORKSCHEDULE: 'WorkControlType',
+};
+
+function addIfc2x3PredefinedTypeAlias(
+    typeName: string,
+    result: Array<{ name: string; value: string | number | boolean }>,
+): void {
+    const slot = IFC2X3_PREDEFINED_TYPE_SLOTS[typeName.toUpperCase()];
+    const carried = slot === undefined ? undefined : result.find((attribute) => attribute.name === slot);
+    if (carried) result.push({ name: 'PredefinedType', value: carried.value });
 }
 
 /**

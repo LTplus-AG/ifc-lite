@@ -267,7 +267,7 @@ export function createDrawingExport({
       const svgLineWeight = mmToModel(lineWeight);
       const pathData = geometry && polygonOutlinePathData(polygon, (x, y) => ({ x: flipX ? -x : x, y: flipY ? -y : y }));
       if (!pathData) continue;
-      svg += `    <path d="${pathData}" fill="none" stroke="${escapeXml(strokeColor)}" stroke-width="${svgStrokeWidth(svgLineWeight)}" ${entityIdAttr(polygon.entityId)}/>\n`;
+      svg += `    <path d="${pathData}" fill="none" stroke="${escapeXml(strokeColor)}" stroke-width="${svgStrokeWidth(svgLineWeight)}" stroke-linecap="round" ${entityIdAttr(polygon.entityId)}/>\n`;
     }
     svg += '  </g>\n';
 
@@ -500,7 +500,7 @@ export function createDrawingExport({
       if (pathData) {
         // lineWeight is in mm on paper
         const svgLineWeight = lineWeight;
-        svg += `      <path d="${pathData}" fill="none" stroke="${escapeXml(strokeColor)}" stroke-width="${svgNum(svgLineWeight, 4)}" ${entityIdAttr(polygon.entityId)}/>\n`;
+        svg += `      <path d="${pathData}" fill="none" stroke="${escapeXml(strokeColor)}" stroke-width="${svgNum(svgLineWeight, 4)}" stroke-linecap="round" ${entityIdAttr(polygon.entityId)}/>\n`;
       }
     }
     svg += '    </g>\n';

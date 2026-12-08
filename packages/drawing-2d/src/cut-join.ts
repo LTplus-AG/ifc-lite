@@ -17,7 +17,7 @@
  */
 
 import type { DrawingLine, DrawingPolygon, OutlineRun, Point2D } from './types.js';
-import { JOIN_TOL, joinPieces, onSegment, runsOf, segmentGrid, type Seg } from './cut-join-pieces.js';
+import { JOIN_CONTACT, JOIN_TOL, joinPieces, onSegment, runsOf, segmentGrid, type Seg } from './cut-join-pieces.js';
 
 export type { OutlineRun };
 
@@ -96,7 +96,7 @@ function withoutSpans(line: DrawingLine, near: (q: Seg) => Seg[]): DrawingLine[]
   const along = (p: Point2D) => ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2;
   const spans: [number, number][] = [];
   for (const s of near({ a, b })) {
-    if (off(s.a) > JOIN_TOL * 10 || off(s.b) > JOIN_TOL * 10) continue;
+    if (off(s.a) > JOIN_CONTACT || off(s.b) > JOIN_CONTACT) continue;
     const t0 = Math.max(0, Math.min(along(s.a), along(s.b)));
     const t1 = Math.min(1, Math.max(along(s.a), along(s.b)));
     if (t1 - t0 > 1e-9) spans.push([t0, t1]);
@@ -104,14 +104,24 @@ function withoutSpans(line: DrawingLine, near: (q: Seg) => Seg[]): DrawingLine[]
   if (spans.length === 0) return [line];
   spans.sort((p, q) => p[0] - q[0]);
   const at = (t: number): Point2D => ({ x: a.x + dx * t, y: a.y + dy * t });
+  const d0 = line.depth;
+  const d1 = line.depthEnd ?? line.depth;
+  /** The part of `line` from `t0` to `t1`, with its depth taken at its own ends. */
+  const piece = (t0: number, t1: number): DrawingLine => {
+    const out: DrawingLine = { ...line, line: { start: at(t0), end: at(t1) }, depth: d0 + (d1 - d0) * t0 };
+    const depthEnd = d0 + (d1 - d0) * t1;
+    if (depthEnd !== out.depth) out.depthEnd = depthEnd;
+    else delete out.depthEnd;
+    return out;
+  };
   const out: DrawingLine[] = [];
   let from = 0;
   const minT = JOIN_TOL / len;
   for (const [t0, t1] of spans) {
-    if (t0 - from > minT) out.push({ ...line, line: { start: at(from), end: at(t0) } });
+    if (t0 - from > minT) out.push(piece(from, t0));
     from = Math.max(from, t1);
   }
-  if (1 - from > minT) out.push({ ...line, line: { start: at(from), end: at(1) } });
+  if (1 - from > minT) out.push(piece(from, 1));
   return out;
 }
 
@@ -146,7 +156,7 @@ export function joinLikeCuts(
   const keptOf = new Map<number, Seg[]>();
   for (const members of groups.values()) {
     if (members.length < 2) continue;
-    for (const cluster of clusters(members, (i) => boxOf(polygons[i].polygon.outer, JOIN_TOL * 10))) {
+    for (const cluster of clusters(members, (i) => boxOf(polygons[i].polygon.outer, JOIN_CONTACT))) {
       if (cluster.length < 2) continue;
       const pieces = joinPieces(cluster.map((i) => polygons[i].polygon));
       if (!pieces) continue;

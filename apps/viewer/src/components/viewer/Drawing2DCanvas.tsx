@@ -667,7 +667,10 @@ export function Drawing2DCanvas({
           ctx.globalAlpha = 1;
         }
 
-        // Stroke polygon outlines using the shared cut pen (#12697)
+        // Stroke polygon outlines using the shared cut pen (#12697). Round caps close the
+        // corners where a joined outline's open runs meet (`cutOutlineRuns`).
+        const screenLineCap = ctx.lineCap;
+        ctx.lineCap = 'round';
         for (const polygon of drawing.cutPolygons) {
           const pen = resolveDrawingPen('cut', 'visible', polygon.ifcType);
           let strokeColor = pen.color;
@@ -696,6 +699,7 @@ export function Drawing2DCanvas({
           }
           ctx.stroke();
         }
+        ctx.lineCap = screenLineCap;
 
         // Draw lines (projection, silhouette, etc.)
         const lineBox = lineCullBox(drawing.bounds);
@@ -999,6 +1003,9 @@ export function Drawing2DCanvas({
       // ═══════════════════════════════════════════════════════════════════════
       // 2. STROKE CUT POLYGON OUTLINES (with color from override engine)
       // ═══════════════════════════════════════════════════════════════════════
+      // Round caps close the corners where a joined outline's open runs meet (`cutOutlineRuns`).
+      const sheetLineCap = ctx.lineCap;
+      ctx.lineCap = 'round';
       for (const polygon of drawing.cutPolygons) {
         const pen = resolveDrawingPen('cut', 'visible', polygon.ifcType);
         let strokeColor = paperTheme.ink;
@@ -1024,6 +1031,7 @@ export function Drawing2DCanvas({
         }
         ctx.stroke();
       }
+      ctx.lineCap = sheetLineCap;
 
       // ═══════════════════════════════════════════════════════════════════════
       // 3. DRAW PROJECTION/SILHOUETTE LINES (skip 'cut' - already in polygons)

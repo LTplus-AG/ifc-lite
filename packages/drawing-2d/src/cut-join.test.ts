@@ -13,7 +13,8 @@ import type { MeshData } from '@ifc-lite/geometry';
 import { Drawing2DGenerator } from './drawing-generator.js';
 import { SVGExporter } from './svg-exporter.js';
 import { DXFExporter } from './dxf-exporter.js';
-import type { Drawing2D, Point2D, SectionConfig } from './types.js';
+import { joinLikeCuts } from './index.js';
+import type { Drawing2D, DrawingLine, DrawingPolygon, Point2D, SectionConfig } from './types.js';
 
 /** What a renderer strokes for a polygon (`cutOutlineRuns`, written out so the test also runs where it does not exist). */
 const cutOutlineRuns = (p: Drawing2D['cutPolygons'][number]): { points: Point2D[]; closed: boolean }[] =>
@@ -204,6 +205,33 @@ describe('like cut faces drawn as one region: review findings', () => {
     ]);
     const wall1 = drawing.lines.filter((l) => l.category === 'cut' && l.entityId === 1).map((l): [Point2D, Point2D] => [l.line.start, l.line.end]);
     expect(covers(wall1, { x: 2, y: 0.1 })).toBe(true);
+  });
+
+  it('still joins two faces when a third lies a contact tolerance away (closure accepts what contact accepts)', async () => {
+    // A and B abut at x 1; C sits 0.2 mm past B, close enough to count as touching it.
+    const drawing = await draw([prism(1, sq(0, 0, 1, 1), 7), prism(2, sq(1, 0, 2, 1), 7), prism(3, sq(2.0002, 0, 3.0002, 1), 7)]);
+    const onSeamAB = (s: [Point2D, Point2D]) => Math.abs(mid(s).x - 1) < 1e-4 && mid(s).y > E && mid(s).y < 1 - E;
+    expect(outlineSegments(drawing).filter(onSeamAB)).toEqual([]);
+    expect(cutLineSegments(drawing).filter(onSeamAB)).toEqual([]);
+  });
+
+  it('gives each trimmed piece of a sloped line the depth at its own ends', () => {
+    const face = (entityId: number, x0: number, x1: number): DrawingPolygon => ({
+      polygon: { outer: [{ x: x0, y: 0 }, { x: x1, y: 0 }, { x: x1, y: 1 }, { x: x0, y: 1 }], holes: [] },
+      entityId, ifcType: 'IfcWall', modelIndex: 0, isCut: true,
+    });
+    // A's line runs along the A–B seam (y 0..1) and past it both ways, its depth rising 0 → 3 over y -1 → 2.
+    const line: DrawingLine = {
+      line: { start: { x: 1, y: -1 }, end: { x: 1, y: 2 } }, category: 'cut', visibility: 'visible',
+      entityId: 1, ifcType: 'IfcWall', modelIndex: 0, depth: 0, depthEnd: 3,
+    };
+    const { trim } = joinLikeCuts([face(1, 0, 1), face(2, 1, 2)], [], () => 'like');
+    const pieces = trim([line]).map((l) => [l.line.start.y, l.line.end.y, l.depth, l.depthEnd ?? l.depth]);
+    expect(pieces).toHaveLength(2);
+    for (const [y0, y1, d0, d1] of pieces) {
+      expect(d0).toBeCloseTo(y0 + 1);
+      expect(d1).toBeCloseTo(y1 + 1);
+    }
   });
 
   it('does not let the line merger bridge a trimmed T contact narrower than its gap', async () => {

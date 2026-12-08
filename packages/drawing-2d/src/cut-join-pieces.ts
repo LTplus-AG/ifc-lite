@@ -26,6 +26,9 @@ import type { Point2D, Polygon2D } from './types.js';
  */
 export const JOIN_TOL = 5e-5;
 const TOL = JOIN_TOL;
+/** How close a point must be to an edge to touch it. Closing the kept rings accepts the same gap, so a contact found while splitting never leaves a ring open. */
+export const JOIN_CONTACT = TOL * 10;
+const CONTACT = JOIN_CONTACT;
 /** How far beside an edge its inside is looked for, when no edge of the other face runs along it to say. */
 const SIDE = 1e-3;
 
@@ -81,7 +84,7 @@ export function onSegment(p: Point2D, a: Point2D, b: Point2D): boolean {
   if (len2 < TOL * TOL) return Math.hypot(p.x - a.x, p.y - a.y) < TOL;
   const t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2;
   if (t < -TOL || t > 1 + TOL) return false;
-  return Math.hypot(a.x + t * dx - p.x, a.y + t * dy - p.y) < TOL * 10;
+  return Math.hypot(a.x + t * dx - p.x, a.y + t * dy - p.y) < CONTACT;
 }
 
 function insideRing(p: Point2D, ring: readonly Point2D[]): boolean {
@@ -150,10 +153,10 @@ export function segmentGrid<S extends Seg>(segs: readonly S[]): (q: Seg) => S[] 
   const cells = new Map<number, S[]>();
   const clamp = (v: number) => Math.max(0, Math.min(n, v));
   const range = (e: Seg, f: (k: number) => void) => {
-    const x0 = clamp(Math.floor((Math.min(e.a.x, e.b.x) - minX - TOL * 10) / cw));
-    const x1 = clamp(Math.floor((Math.max(e.a.x, e.b.x) - minX + TOL * 10) / cw));
-    const y0 = clamp(Math.floor((Math.min(e.a.y, e.b.y) - minY - TOL * 10) / ch));
-    const y1 = clamp(Math.floor((Math.max(e.a.y, e.b.y) - minY + TOL * 10) / ch));
+    const x0 = clamp(Math.floor((Math.min(e.a.x, e.b.x) - minX - CONTACT) / cw));
+    const x1 = clamp(Math.floor((Math.max(e.a.x, e.b.x) - minX + CONTACT) / cw));
+    const y0 = clamp(Math.floor((Math.min(e.a.y, e.b.y) - minY - CONTACT) / ch));
+    const y1 = clamp(Math.floor((Math.max(e.a.y, e.b.y) - minY + CONTACT) / ch));
     for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) f(x * 1031 + y);
   };
   for (const e of segs) range(e, (k) => { const c = cells.get(k); if (c) c.push(e); else cells.set(k, [e]); });
@@ -164,16 +167,16 @@ export function segmentGrid<S extends Seg>(segs: readonly S[]): (q: Seg) => S[] 
   };
 }
 
-const cell = (v: number): number => Math.round(v / (TOL * 4));
+const cell = (v: number): number => Math.round(v / CONTACT);
 const key = (p: Point2D): string => `${cell(p.x)},${cell(p.y)}`;
-/** The keys of the cells round `p`: two points within the tolerance may fall either side of a cell edge. */
+/** The keys of the cells round `p`: points within `CONTACT` of each other are at most one cell apart. */
 const keysNear = (p: Point2D): string[] => {
   const cx = cell(p.x), cy = cell(p.y);
   const out: string[] = [];
   for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) out.push(`${cx + dx},${cy + dy}`);
   return out;
 };
-const near2 = (p: Point2D, q: Point2D): boolean => Math.hypot(p.x - q.x, p.y - q.y) <= TOL * 2;
+const near2 = (p: Point2D, q: Point2D): boolean => Math.hypot(p.x - q.x, p.y - q.y) <= CONTACT;
 
 /** Whether the pieces chain, end to start, into closed rings. */
 function closes(pieces: readonly Seg[]): boolean {
@@ -208,7 +211,7 @@ export function joinPieces(faces: readonly Polygon2D[]): JoinPieces | null {
   const boxes = faces.map((f) => {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const p of f.outer) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }
-    return { x0: x0 - TOL * 10, y0: y0 - TOL * 10, x1: x1 + TOL * 10, y1: y1 + TOL * 10 };
+    return { x0: x0 - CONTACT, y0: y0 - CONTACT, x1: x1 + CONTACT, y1: y1 + CONTACT };
   });
   const byFace: Edge[][] = faces.map(() => []);
   for (const e of edges) byFace[e.face].push(e);

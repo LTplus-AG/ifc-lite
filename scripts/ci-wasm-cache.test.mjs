@@ -421,6 +421,9 @@ test('plan turns the cache off when the build step adds env, an inline assignmen
       'runs `|`': KEYABLE_WORKFLOW.replace('run: bash scripts/ci-wasm-build.sh', 'run: |\n          export RUSTFLAGS=-Cx\n          bash scripts/ci-wasm-build.sh'),
       'runs `bash scripts/ci-wasm-build.sh && bash scripts/build-wasm.sh`': KEYABLE_WORKFLOW.replace('ci-wasm-build.sh', 'ci-wasm-build.sh && bash scripts/build-wasm.sh'),
       'no step runs': KEYABLE_WORKFLOW.replace('scripts/ci-wasm-build.sh', 'scripts/build-wasm.sh'),
+      // YAML folds a deeper line into the plain `run:` value: two commands.
+      'continues a value on line 7': `${KEYABLE_WORKFLOW}          - unused && DEBUG_GEOMETRY=1 bash scripts/ci-wasm-build.sh\n`,
+      'continues a value on line 6': KEYABLE_WORKFLOW.replace('        run: bash', '          always()\n        run: bash'),
       'sets `"env": {RUSTFLAGS': KEYABLE_WORKFLOW.replace('        run: bash', '        "env": {RUSTFLAGS: "-C opt-level=1"}\n        run: bash'),
     };
     for (const [problem, workflow] of Object.entries(variants)) {

@@ -162,7 +162,10 @@ impl IfcAPI {
     /// counts), each job's `planIndex` with its chunk, and a closing
     /// `global-key-plan-complete` event with the final counts. The jobs are hashed
     /// in doubling stages, so the first wave dispatches before the rest is
-    /// hashed. Off by default; off leaves the pre-pass events unchanged.
+    /// hashed. A model with more than 200,000 jobs is not planned: its events
+    /// are those of key planning off, and its `prepass-columns` event carries
+    /// `globalPlanSkipped: "job-cap"`. Off by default; off leaves the pre-pass
+    /// events unchanged.
     #[wasm_bindgen(js_name = setGlobalKeyPlanning)]
     pub fn set_global_key_planning(&self, on: bool) {
         self.global_key_planning.store(on, std::sync::atomic::Ordering::Relaxed);

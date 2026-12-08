@@ -16,12 +16,13 @@ fn run(n: u32, first_wave: usize, chunk: usize) -> (Vec<String>, Vec<u32>) {
     plan_and_emit(&jobs, key_of, &FxHashSet::default(), chunk, first_wave, 0.0, || 0.0, |e| {
         match e {
             PlanEmit::Plan { keys, planned_jobs } => log.push(format!("P({keys},{planned_jobs})")),
-            PlanEmit::Jobs { jobs, affinity, plan: p } => {
+            PlanEmit::Jobs { jobs, affinity, plan: Some(p) } => {
                 assert_eq!((affinity.len(), p.len()), (jobs.len(), jobs.len()), "columns parallel to the chunk");
                 log.push(format!("J({})", jobs.len()));
                 plan.extend_from_slice(p);
             }
             PlanEmit::Complete { keys, planned_jobs, .. } => log.push(format!("C({keys},{planned_jobs})")),
+            PlanEmit::Jobs { plan: None, .. } => panic!("a planned chunk carries its plan"),
         }
         Ok::<(), ()>(())
     })
@@ -56,4 +57,67 @@ fn plan_event_precedes_the_first_jobs_and_complete_closes_the_staged_plan() {
 #[test]
 fn no_jobs_emit_the_plan_then_complete() {
     assert_eq!(run(0, 1024, 1500).0, vec!["P(0,0)".to_string(), "C(0,0)".to_string()]);
+}
+
+/// Synthetic keys: eight repeated shapes and one-offs, routed by id % 97.
+struct TestKeys;
+
+impl JobKeys for TestKeys {
+    fn item_key(&mut self, &(id, ..): &Job) -> Option<u128> {
+        Some(if id % 3 == 0 { 1_000 + u128::from(id) } else { u128::from(id % 12) })
+    }
+    fn routing_key(&mut self, &(id, ..): &Job) -> u32 {
+        id % 97
+    }
+}
+
+/// Every emission of [`emit_jobs`] over `n` jobs, with each chunk's ids,
+/// affinity and plan column (`-` when it has none).
+fn emitted(planning: KeyPlanning, n: u32) -> Vec<String> {
+    let jobs: Vec<Job> = (1..=n).map(|id| (id, 0, 0, IfcType::IfcWall)).collect();
+    let mut log = Vec::new();
+    emit_jobs(planning, &jobs, &mut TestKeys, FxHashSet::default, 25_000, 1024, 0.0, || 0.0, |e| {
+        log.push(match e {
+            PlanEmit::Plan { keys, planned_jobs } => format!("P({keys},{planned_jobs})"),
+            PlanEmit::Jobs { jobs, affinity, plan } => {
+                let ids: Vec<u32> = jobs.iter().map(|&(id, ..)| id).collect();
+                format!("J({ids:?},{affinity:?},{})", plan.map_or("-".into(), |p| format!("{p:?}")))
+            }
+            PlanEmit::Complete { keys, planned_jobs, .. } => format!("C({keys},{planned_jobs})"),
+        });
+        Ok::<(), ()>(())
+    })
+    .unwrap();
+    log
+}
+
+/// The cap boundary: up to [`GLOBAL_KEY_PLAN_MAX_JOBS`] a requested plan
+/// plans; one job more and it is capped. Unrequested is off at any size.
+#[test]
+fn key_planning_is_capped_one_job_past_the_cap() {
+    assert_eq!(GLOBAL_KEY_PLAN_MAX_JOBS, 200_000);
+    assert_eq!(KeyPlanning::decide(true, GLOBAL_KEY_PLAN_MAX_JOBS), KeyPlanning::Planned);
+    assert_eq!(KeyPlanning::decide(true, GLOBAL_KEY_PLAN_MAX_JOBS + 1), KeyPlanning::Capped);
+    assert_eq!(KeyPlanning::decide(false, GLOBAL_KEY_PLAN_MAX_JOBS), KeyPlanning::Off);
+    assert_eq!(KeyPlanning::decide(false, GLOBAL_KEY_PLAN_MAX_JOBS + 1), KeyPlanning::Off);
+    assert_eq!(KeyPlanning::decide(true, 0), KeyPlanning::Planned);
+}
+
+/// Past the cap the jobs go out exactly as with key planning off: the same
+/// chunks in the same order with the same affinity, no plan column and no
+/// plan events. At the cap the staged plan runs.
+#[test]
+fn past_the_cap_emits_the_jobs_exactly_as_off() {
+    let n = GLOBAL_KEY_PLAN_MAX_JOBS as u32;
+    let capped = emitted(KeyPlanning::decide(true, n as usize + 1), n + 1);
+    assert_eq!(capped, emitted(KeyPlanning::Off, n + 1));
+    assert!(capped.iter().all(|e| e.starts_with("J(") && e.ends_with(",-)")), "no plan event, no plan column");
+    // Off: the first wave by id in one chunk, then routing-key chunks.
+    assert_eq!(capped.len(), 1 + (n as usize + 1 - 1024).div_ceil(25_000));
+    assert!(capped[0].starts_with("J([1, 2, 3,") && capped[0].contains("], [1, 2, 3,"));
+    assert!(capped[1].starts_with("J([1025, 1026,") && capped[1].contains("], [55, 56,"));
+
+    let planned = emitted(KeyPlanning::decide(true, n as usize), n);
+    assert!(planned.first().is_some_and(|e| e.starts_with("P(")) && planned.last().is_some_and(|e| e.starts_with("C(")));
+    assert!(planned[1..planned.len() - 1].iter().all(|e| !e.ends_with(",-)")), "every planned chunk carries its plan");
 }

@@ -78,9 +78,19 @@ export function globalKeyPlanningField(applies: boolean): GlobalKeyPlanningField
   return applies ? { globalInstancing: true } : {};
 }
 
-/** Prepass-columns fields for the workers: the counts when the plan applies to this load and they match the plan. */
+/** Why the pre-pass ran a requested plan's load per batch, as off: `job-cap`, more jobs than it plans content keys for
+ *  (`GLOBAL_KEY_PLAN_MAX_JOBS` in the wasm pre-pass). */
+export type GlobalPlanSkip = 'job-cap';
+
+/** The `prepass-columns` event's {@link GlobalPlanSkip}, when the pre-pass skipped the requested plan. */
+export function globalPlanSkip(evt: Record<string, unknown>): GlobalPlanSkip | undefined {
+  return evt.globalPlanSkipped === 'job-cap' ? 'job-cap' : undefined;
+}
+
+/** Prepass-columns fields for the workers: the counts when the plan applies to this load, the pre-pass did not skip
+ *  it ({@link globalPlanSkip}) and they match the plan. */
 export function globalPlanColumns(evt: Record<string, unknown>, applies: boolean): GlobalPlanColumns {
-  if (!applies || !globalPlanCountsMatch(evt)) return {};
+  if (!applies || globalPlanSkip(evt) || !globalPlanCountsMatch(evt)) return {};
   return { globalInstancing: true, mappedInstanceCounts: (evt.mappedInstanceCounts as Uint32Array).slice() };
 }
 

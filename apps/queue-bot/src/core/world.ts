@@ -72,7 +72,6 @@ export interface WorkflowApproval {
   by: string;
   /** PR head sha when the comment was made. */
   atHeadSha: string;
-  /** Comment identity used to carry this approval forward across reads. */
   commentId?: number | null;
   /** A newer head verified to have the same workflow content. */
   verifiedHeadSha?: string;

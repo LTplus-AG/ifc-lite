@@ -9,6 +9,7 @@
  * edit without a word.
  */
 
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { deterministicGlobalId, IfcParser } from '@ifc-lite/parser';
 import { MergedExporter, type MergeExportOptions, type MergeModelInput } from './merged-exporter.js';
@@ -1434,6 +1435,23 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     expect(keptApart(resVol.warnings).some(w => w.includes(qsetGuid))).toBe(true);
   });
 
+  it('normalizes profile measures using the declared centimetre-based units in a millimetre project (#12720)', async () => {
+    const { primary, secondary, records }: {
+      primary: string[];
+      secondary: string[];
+      records: Array<{ source: string; expected: string }>;
+    } = JSON.parse(readFileSync(
+      new URL('../../../rust/export/tests/fixtures/merged_content_scale_parity_vectors.json', import.meta.url),
+      'utf8',
+    ));
+    const a = await model('a', primary, 'IFC2X3');
+    const b = await model('b', [...secondary, ...records.map(record => record.source)], 'IFC2X3');
+    const { content } = await merge([a, b], { schema: 'IFC2X3', unitReconciliation: 'normalize' });
+    const recordBody = (line: string) => line.slice(line.indexOf('=') + 1);
+    const bodies = content.split('\n').map(recordBody);
+    for (const { expected } of records) expect(bodies).toContain(recordBody(expected));
+  });
+
   it('applies project profile-measure factors (mass/length) in content keys under normalize (#12720)', async () => {
     const psetGuid = guid('psetmpl');
     const withMassPerLength = (tag: string, lenPrefix: string, massPrefix: string, val: string) => [
@@ -1516,6 +1534,21 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     const down = await merge([legacy, edited], { schema: 'IFC2X3' });
     expect(linesOf(down.content, 'IFCWORKPLAN')).toHaveLength(2);
     expect(keptApart(down.warnings).some(w => w.includes(wp))).toBe(true);
+  });
+
+  it('compares IFC4 work-plan durations in seconds when downgrading to IFC2X3 (#12720)', async () => {
+    const { primary, cases }: { primary: string; cases: Array<{ secondary: string; plans: number }> } =
+      JSON.parse(readFileSync(new URL('../../../rust/export/tests/fixtures/merged_work_control_parity_vectors.json', import.meta.url), 'utf8'));
+    const wp = guid('workplan');
+    const modern = (id: string, duration: string) => model(id, workControl(
+      id, true, `#10=IFCWORKPLAN('${wp}',$,'Plan',$,$,'id',$,$,$,'${duration}',$,$,$,.ACTUAL.);`,
+    ));
+    const a = await modern('a', primary);
+    for (const { secondary, plans } of cases) {
+      const { content, warnings } = await merge([a, await modern('b', secondary)], { schema: 'IFC2X3' });
+      expect(linesOf(content, 'IFCWORKPLAN'), secondary).toHaveLength(plans);
+      expect(keptApart(warnings).some(w => w.includes(wp)), secondary).toBe(plans === 2);
+    }
   });
 
   it('unifies an unedited IFC2X3 work schedule date with its IFC4 copy (#12720)', async () => {

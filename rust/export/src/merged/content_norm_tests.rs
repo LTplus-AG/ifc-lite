@@ -12,7 +12,7 @@ fn normalize(bytes: &[u8], factors: UnitFactors) -> String {
     String::from_utf8(normalize_record(bytes, &src).expect("normalizes").into_owned()).unwrap()
 }
 
-const MM_TO_M: UnitFactors = UnitFactors { length: 0.001, area: 1e-6, volume: 1e-9, mass_per_length: 1000.0 };
+const MM_TO_M: UnitFactors = UnitFactors { length: 0.001, area: 1e-6, volume: 1e-9, mass_per_length: 1000.0, moment_of_inertia: 1e-12, section_modulus: 1e-9, warping_constant: 1e-18 };
 
 const METRE_HEADER: &[u8] = b"ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
 #1=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n\
@@ -139,4 +139,45 @@ fn an_enumerated_selection_with_an_explicit_unit_keys_unscaled_12720() {
     // A selection inheriting the project unit still scales: 1000 mm is 1 m.
     let m = "IFCLENGTHMEASURE(1.),IFCLENGTHMEASURE(2.)";
     assert_eq!(wall_type_key("1000.", mm, "$", MM_TO_M), wall_type_key("1.", m, "$", UnitFactors::IDENTITY));
+}
+
+#[test]
+fn declared_profile_units_match_typescript_content_keys_12720() {
+    #[derive(serde::Deserialize)]
+    struct Record {
+        source: String,
+        expected: String,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Fixture {
+        primary: Vec<String>,
+        secondary: Vec<String>,
+        records: Vec<Record>,
+    }
+
+    fn file(lines: &[String]) -> String {
+        format!(
+            "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC2X3'));\nENDSEC;\nDATA;\n{}\nENDSEC;\nEND-ISO-10303-21;\n",
+            lines.join("\n")
+        )
+    }
+
+    let fixture: Fixture = serde_json::from_str(include_str!(
+        "../../tests/fixtures/merged_content_scale_parity_vectors.json"
+    )).unwrap();
+    let primary = file(&fixture.primary);
+    let secondary = file(&fixture.secondary);
+    let models = [MergedModel::new(primary.as_bytes()), MergedModel::new(secondary.as_bytes())];
+    let modes = resolve_model_modes(&models, UnitReconciliation::Normalize, 1.0);
+    let factors = factors_for_models(&models, &modes, true);
+    let src = KeySource {
+        schema: "IFC2X3", target_schema: "IFC2X3", factors: factors[1],
+        record: &|_| None, time_scale: &|| None,
+    };
+    let target = KeySource { factors: factors[0], ..src };
+    for record in &fixture.records {
+        let expected = keyed_record(record.expected.as_bytes(), &target).expect("verifiable target");
+        assert_eq!(keyed_record(record.source.as_bytes(), &src).as_deref(), Some(expected.as_str()), "{}", record.source);
+    }
 }

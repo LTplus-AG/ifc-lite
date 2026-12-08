@@ -1628,6 +1628,36 @@ fn an_unedited_ifc2x3_work_plan_in_minutes_unifies_with_its_ifc4_copy_12720() {
 }
 
 #[test]
+fn work_plan_downgrade_compares_durations_in_seconds_12720() {
+    #[derive(serde::Deserialize)]
+    struct Case {
+        secondary: String,
+        plans: usize,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Fixture {
+        primary: String,
+        cases: Vec<Case>,
+    }
+
+    let fixture: Fixture = serde_json::from_str(include_str!(
+        "fixtures/merged_work_control_parity_vectors.json"
+    )).unwrap();
+    let wp = guid("workplan");
+    let modern = |id, duration: &str| work_control(id, true, &format!(
+        "#10=IFCWORKPLAN('{wp}',$,'Plan',$,$,'id',$,$,$,'{duration}',$,$,$,.ACTUAL.);"
+    ));
+    let a = modern("a", &fixture.primary);
+    let opts = MergedOptions { schema: Some("IFC2X3".into()), ..Default::default() };
+    for Case { secondary, plans } in fixture.cases {
+        let (out, warnings) = merge(&pair(a.clone(), modern("b", &secondary)), &opts);
+        assert_eq!(lines_of(&out, "IFCWORKPLAN").len(), plans, "{secondary}: {out}");
+        assert_eq!(warnings.iter().any(|w| w.contains(&wp)), plans == 2, "{secondary}: {warnings:?}");
+    }
+}
+
+#[test]
 fn an_unedited_ifc2x3_work_schedule_date_unifies_with_its_ifc4_copy_12720() {
     let ws = guid("workschedule");
     let mut legacy = work_control("a", false, &format!("#10=IFCWORKSCHEDULE('{ws}',$,'S',$,$,'id',#20,$,$,$,$,$,$,.ACTUAL.,$);"));

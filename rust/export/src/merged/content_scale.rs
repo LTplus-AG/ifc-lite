@@ -54,7 +54,8 @@ fn number_to_f64(n: StepNumber) -> Option<f64> {
     match n {
         StepNumber::Integer(i) => Some(i as f64),
         StepNumber::Real(r) if r.is_finite() => Some(r),
-        StepNumber::Real(_) | StepNumber::Unrepresentable(_) => None,
+        StepNumber::Unrepresentable(token) => ifc_lite_core::parse_step_real(token),
+        StepNumber::Real(_) => None,
     }
 }
 
@@ -65,9 +66,6 @@ fn is_word(b: u8) -> bool {
 /// Scale one bare numeric slot (allowing surrounding STEP trivia), leaving `$`
 /// or non-numeric tokens intact. Returns `None` only on finite-to-nonfinite overflow.
 fn scale_scalar_arg(arg: &str, factor: f64) -> Option<String> {
-    if factor == 1.0 {
-        return Some(arg.to_owned());
-    }
     let bytes = arg.as_bytes();
     let start = skip_step_trivia(bytes, 0)?;
     let Some((num, len)) = read_step_number(&bytes[start..]) else {
@@ -87,9 +85,6 @@ fn scale_scalar_arg(arg: &str, factor: f64) -> Option<String> {
 /// Scale all bare numeric literals in a coordinate-list slot outside strings,
 /// comments and `#id` references.
 fn scale_number_literals(text: &str, factor: f64) -> Option<String> {
-    if factor == 1.0 {
-        return Some(text.to_owned());
-    }
     let bytes = text.as_bytes();
     let mut out = String::with_capacity(text.len());
     let mut i = 0;
@@ -147,9 +142,9 @@ fn typed_measure_factor(keyword_upper: &str, f: UnitFactors) -> Option<f64> {
         "IFCAREAMEASURE" => f.area,
         "IFCVOLUMEMEASURE" => f.volume,
         "IFCMASSPERLENGTHMEASURE" => f.mass_per_length,
-        "IFCMOMENTOFINERTIAMEASURE" => f.length.powi(4),
-        "IFCSECTIONMODULUSMEASURE" => f.length.powi(3),
-        "IFCWARPINGCONSTANTMEASURE" => f.length.powi(6),
+        "IFCMOMENTOFINERTIAMEASURE" => f.moment_of_inertia,
+        "IFCSECTIONMODULUSMEASURE" => f.section_modulus,
+        "IFCWARPINGCONSTANTMEASURE" => f.warping_constant,
         _ => return None,
     })
 }
@@ -230,6 +225,10 @@ pub(super) fn rescale_for_content_key(line: &str, source_schema: &str, factors: 
     if slots.is_empty() && !has_measure {
         return Some(line.to_owned());
     }
+    if slots.is_empty() {
+        let scaled = scale_typed_measures(inner, factors)?;
+        return Some(frame.with_args(line, &scaled));
+    }
     let mut args = split_top_level_args(inner)?;
     if type_upper == "IFCPROPERTYTABLEVALUE" {
         for (vals, unit) in [(2usize, 5usize), (3usize, 6usize)] {
@@ -252,9 +251,9 @@ pub(super) fn rescale_for_content_key(line: &str, source_schema: &str, factors: 
                 DimSlotKind::Area => scale_scalar_arg(slot_text, factors.area)?,
                 DimSlotKind::Volume => scale_scalar_arg(slot_text, factors.volume)?,
                 DimSlotKind::MassPerLength => scale_scalar_arg(slot_text, factors.mass_per_length)?,
-                DimSlotKind::MomentOfInertia => scale_scalar_arg(slot_text, factors.length.powi(4))?,
-                DimSlotKind::SectionModulus => scale_scalar_arg(slot_text, factors.length.powi(3))?,
-                DimSlotKind::WarpingConstant => scale_scalar_arg(slot_text, factors.length.powi(6))?,
+                DimSlotKind::MomentOfInertia => scale_scalar_arg(slot_text, factors.moment_of_inertia)?,
+                DimSlotKind::SectionModulus => scale_scalar_arg(slot_text, factors.section_modulus)?,
+                DimSlotKind::WarpingConstant => scale_scalar_arg(slot_text, factors.warping_constant)?,
                 DimSlotKind::UnitGuard => continue,
             };
         }

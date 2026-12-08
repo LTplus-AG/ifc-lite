@@ -200,20 +200,9 @@ function buildEntityLengthPlan(typeUpper: string, legacySchema?: 'IFC2X3'): Enti
   return empty ? EMPTY_PLAN : { listIdx, scalarIdx, areaIdx, volumeIdx, profileMeasures, unitGuardIdx, empty };
 }
 
-/**
- * Format a number as a valid ISO-10303-21 STEP REAL, after a unit multiply.
- *
- * Rounds to 12 significant digits first to erase floating-point noise from the
- * multiply (e.g. `0.3048 * 100 = 30.479999999999997` → `30.48`) — 12 digits keeps
- * sub-micron precision at building scale. Always emits a decimal point, and
- * rewrites JavaScript's lowercase exponent (`1.5e-7`) into STEP's uppercase form
- * with a mantissa dot (`1.5E-7`), so small/large magnitudes stay parseable.
- */
+/** Round a scaled STEP real to 12 significant digits to remove multiplication noise. */
 export function toStepRealScaled(v: number): string {
-  if (!Number.isFinite(v)) return '0.';
-  if (v === 0) return '0.'; // also normalizes -0
-  // Round to 12 significant digits to erase the multiply's FP noise, then reuse
-  // the shared mantissa/`E` rewrite so scaled and unscaled reals format alike.
+  if (!Number.isFinite(v) || v === 0) return '0.';
   return formatStepReal(parseFloat(v.toPrecision(12)));
 }
 
@@ -221,10 +210,19 @@ const NUMBER_SOURCE = /[+-]?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][+-]?\d+)?/.source;
 const COMMENT_SOURCE = /\/\*[\s\S]*?(?:\*\/|$)/.source;
 const NUMBER_TOKEN_RE = new RegExp(String.raw`${COMMENT_SOURCE}|#\d+|${NUMBER_SOURCE}`, 'g');
 
+function scaleFiniteReal(value: number, factor: number): string {
+  const scaled = value * factor;
+  if (!Number.isFinite(scaled)) throw new Error('Cannot normalize IFC measure: scaled value is not finite');
+  return toStepRealScaled(scaled);
+}
+
 /** Scale coordinate literals and leave references, strings and comments intact. */
 export function scaleNumberLiterals(text: string, factor: number): string {
-  return mapOutsideStepStrings(text, (code) => code.replace(NUMBER_TOKEN_RE, (tok) =>
-    tok.startsWith('#') || tok.startsWith('/') ? tok : toStepRealScaled(parseFloat(tok) * factor)));
+  return mapOutsideStepStrings(text, (code) => code.replace(NUMBER_TOKEN_RE, (token) => {
+    if (token.startsWith('#') || token.startsWith('/')) return token;
+    const value = parseFloat(token);
+    return Number.isFinite(value) ? scaleFiniteReal(value, factor) : token;
+  }));
 }
 
 const NUMERIC_SLOT = `(${STEP_TRIVIA})(${NUMBER_SOURCE})(${STEP_TRIVIA})`;
@@ -270,7 +268,7 @@ function scaleMeasureNumber(before: string, num: string, after: string, factor: 
   const n = Number(num);
   if (!Number.isFinite(n)) return undefined;
   const value = n * factor;
-  const scaled = preserveTrivia && value === n ? num : toStepRealScaled(value);
+  const scaled = preserveTrivia && value === n ? num : scaleFiniteReal(n, factor);
   if (preserveTrivia) return `${before}${scaled}${after}`;
   return `${before.includes('/*') ? before : ''}${scaled}${after.includes('/*') ? after : ''}`;
 }

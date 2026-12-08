@@ -13,7 +13,7 @@
  * units take a zero-conversion fast path.
  */
 
-import { asSourceBytes, type IfcDataStore } from '@ifc-lite/parser';
+import { asSourceBytes, type IfcDataStore, type ProjectUnits } from '@ifc-lite/parser';
 import { getCompleteEntityIndex } from './entity-iteration.js';
 import { unitScalesEqual } from './merged-context.js';
 import { mergedEnums } from './merged-header.js';
@@ -25,6 +25,11 @@ import type { EnumReconciliation } from './schema-converter-enums.js';
 import { decodeTypedPropertyRecord } from './schema-converter-typed-properties.js';
 import { outputRecordId } from './schema-converter-unrooted-upgrade.js';
 import { convertStepLine, needsConversion, type IfcSchemaVersion } from './schema-converter.js';
+import { rulesFor } from './schema-converter-value-forms.js';
+import { toStepReal } from './step-serialization.js';
+import { readStepSlots } from './step-argument-parser.js';
+import { parseStepNumber } from './step-slot-grammar.js';
+import { holdsValue, withoutComments } from './step-comment-skip.js';
 import { sourceTimeScale } from './schema-project-time-unit.js';
 import { forEachExpressRef } from './step-ref-scan.js';
 import { computeNormalizeFactor, rescaleEntityLengths } from './unit-normalize.js';
@@ -51,8 +56,27 @@ export function factorsAreIdentity(factors: ContentUnitFactors | undefined): boo
   return true;
 }
 
-function unitRatio(modelScale: number, primaryScale: number): number {
-  return unitScalesEqual(modelScale, primaryScale) ? 1 : computeNormalizeFactor(modelScale, primaryScale);
+/** Resolve area and volume with their declared unit, falling back to the corresponding power of length. */
+export function contentUnitFactors(
+  source: ProjectUnits | undefined,
+  target: ProjectUnits | undefined,
+  sourceLength: number,
+  targetLength: number,
+): ContentUnitFactors {
+  const scale = (units: ProjectUnits | undefined, type: 'AREAUNIT' | 'VOLUMEUNIT', fallback: number) => {
+    const declared = units?.resolvedForUnitType(type)?.siScale;
+    return declared !== undefined && Number.isFinite(declared) && declared > 0 ? declared : fallback;
+  };
+  const ratio = (type: 'AREAUNIT' | 'VOLUMEUNIT', power: number) => computeNormalizeFactor(
+    scale(source, type, sourceLength ** power),
+    scale(target, type, targetLength ** power),
+  );
+  return {
+    length: computeNormalizeFactor(sourceLength, targetLength),
+    area: ratio('AREAUNIT', 2),
+    volume: ratio('VOLUMEUNIT', 3),
+    profileFactors: profileMeasureFactors(source, target, sourceLength, targetLength),
+  };
 }
 
 /**
@@ -69,21 +93,17 @@ export function buildModelOrigins<M extends { id: string; dataStore: IfcDataStor
   models: readonly M[],
   targetSchema: IfcSchemaVersion,
   resolveLength: (model: M) => number,
-  resolveDerived: (ds: IfcDataStore, wantType: 'AREAUNIT' | 'VOLUMEUNIT', lengthScale: number, power: number) => number,
-  primary: { length: number; area: number; volume: number },
+  primaryLength: number,
+  primaryUnits: ProjectUnits | undefined,
   rescaleUnits = false,
 ): Map<string, ModelOrigin> {
   const origins = new Map<string, ModelOrigin>();
-  const primaryProfileUnits = rescaleUnits && models[0] ? readProfileProjectUnits(models[0].dataStore) : undefined;
   models.forEach((model, index) => {
     if (!model.dataStore.source) return;
     const length = resolveLength(model);
-    const factors: ContentUnitFactors = index === 0 || !rescaleUnits || unitScalesEqual(length, primary.length) ? IDENTITY_UNIT_FACTORS : {
-      length: unitRatio(length, primary.length),
-      area: unitRatio(resolveDerived(model.dataStore, 'AREAUNIT', length, 2), primary.area),
-      volume: unitRatio(resolveDerived(model.dataStore, 'VOLUMEUNIT', length, 3), primary.volume),
-      profileFactors: profileMeasureFactors(readProfileProjectUnits(model.dataStore), primaryProfileUnits, length, primary.length),
-    };
+    const factors = index === 0 || !rescaleUnits || unitScalesEqual(length, primaryLength)
+      ? IDENTITY_UNIT_FACTORS
+      : contentUnitFactors(readProfileProjectUnits(model.dataStore), primaryUnits, length, primaryLength);
     let timeScale: { value: number | undefined } | undefined;
     origins.set(model.id, {
       schema: (model.dataStore.schemaVersion as IfcSchemaVersion) || 'IFC4',
@@ -110,10 +130,7 @@ export function normalizeRecordForContentKey(origin: ModelOrigin, span: RecordSp
   const converting = needsConversion(sourceSchema, targetSchema);
   const factors = origin.factors;
   const scaling = !factorsAreIdentity(factors);
-
-  if (!converting && !scaling) {
-    return origin.bytes.decodeUtf8(span.byteOffset, span.byteOffset + span.byteLength);
-  }
+  const type = span.type.toUpperCase();
 
   let text = converting
     ? decodeTypedPropertyRecord(origin.bytes, span, sourceSchema, targetSchema)
@@ -121,7 +138,6 @@ export function normalizeRecordForContentKey(origin: ModelOrigin, span: RecordSp
 
   if (scaling && factors !== undefined) {
     try {
-      const type = span.type.toUpperCase();
       const legacySchema = sourceSchema === 'IFC2X3' ? 'IFC2X3' : undefined;
       // Emission leaves a record with an explicit unit unscaled, so its key does too.
       text = origin.units.rescale(type, outputRecordId(text), text, text, (record, cells) =>
@@ -148,9 +164,7 @@ export function normalizeRecordForContentKey(origin: ModelOrigin, span: RecordSp
         Number.MAX_SAFE_INTEGER,
       );
       if (converted === null) return null;
-      // Only an upgrade is finished. A downgrade writes new date records the key would read as bare refs, so its
-      // dates stay strings; its durations are written in a unit only the output knows, so the record is unverified.
-      if (sourceSchema !== 'IFC2X3' && enums.forms.durations.defers()) return null;
+      // Only finish upgrades. Downgraded dates stay strings, and downgraded durations are already in seconds.
       text = sourceSchema === 'IFC2X3' ? finishTemporalValues(converted, enums, origin) : converted;
     } catch {
       // swallow-ok: unconvertible record cannot be verified for content unification and stays separate
@@ -158,7 +172,27 @@ export function normalizeRecordForContentKey(origin: ModelOrigin, span: RecordSp
     }
   }
 
-  return text;
+  return sourceSchema === 'IFC2X3' && targetSchema === 'IFC2X3'
+    ? legacyDurationsInSeconds(text, type, origin.timeScale)
+    : text;
+}
+
+/** Downgrades produce seconds before emission. Compare legacy durations in that same unit. */
+function legacyDurationsInSeconds(text: string, type: string, timeScale: ModelOrigin['timeScale']): string | null {
+  if (type !== 'IFCWORKPLAN' && type !== 'IFCWORKSCHEDULE') return text;
+  const scale = timeScale?.() ?? 1;
+  if (scale === 1) return text;
+  const record = readStepSlots(text, Number.MAX_SAFE_INTEGER);
+  const { rules, arity } = rulesFor('IFC4', 'IFC2X3', type);
+  if (!record || record.slots.length !== arity) return null;
+  const slots = [...record.slots];
+  for (const { index, forms } of rules) {
+    if (forms.get('S') !== 'D-' || !holdsValue(slots[index])) continue;
+    const seconds = parseStepNumber(withoutComments(slots[index])) * scale;
+    if (!Number.isFinite(seconds)) return null;
+    slots[index] = toStepReal(seconds);
+  }
+  return record.prefix + slots.join(',') + record.suffix;
 }
 
 /**

@@ -263,9 +263,7 @@ export class Renderer {
             this.modelBoundsTracker.expandWithFlatVertices(positions, stride),
         expandModelBoundsWithAnchoredLineVertices: (positions, origin, stride) =>
             this.modelBoundsTracker.expandWithAnchoredVertices(positions, origin, stride),
-        syncCameraSceneBounds: () => {
-            if (this.modelBounds) this.camera.setSceneBounds(this.modelBounds);
-        },
+        syncCameraSceneBounds: () => { const next = this.modelBoundsTracker.resolveOverlayCameraBounds(this.camera.getSceneBounds()); if (next) this.camera.setSceneBounds(next, { preservePerspectivePick: true }); },
         requestRender: () => this.requestRender(),
     });
     private readonly referenceImages = createReferenceImageManager(this);
@@ -1018,7 +1016,7 @@ export class Renderer {
             throw pointCloudSupport() ? new Error('Renderer not initialized. Call init() first.') : pointCloudsUnavailableError();
         }
         for (const asset of assets) this.pointCloudRenderer.setModelTranslation(asset.modelIndex ?? 0, this.scene.getModelTranslation(asset.modelIndex ?? 0));
-        this.pickSources.setEmbeddedClouds(this.pointCloudRenderer, assets);
+        if (!this.pickSources.setEmbeddedClouds(this.pointCloudRenderer, assets)) return;
         this.refreshPlacementBounds();
     }
 
@@ -1111,7 +1109,8 @@ export class Renderer {
         const moved = this.scene.setModelTranslation(modelIndex, translation);
         this.pointCloudRenderer?.setModelTranslation(modelIndex, translation);
         this.gaussianLayer.setModelTranslation(modelIndex);
-        if (moved) this.raycastEngine.modelMoved(modelIndex); // the viewer re-sends unchanged placements
+        if (!moved) return; // the viewer re-sends unchanged placements; skip bounds refresh and RTE invalidation (#12878)
+        this.raycastEngine.modelMoved(modelIndex);
         this.refreshPlacementBounds();
     }
 
@@ -1126,7 +1125,7 @@ export class Renderer {
 
     /** Streamed clouds are addressed by durable asset handle. */
     setPointCloudTranslation(handle: { id: number }, translation: readonly [number, number, number]): void {
-        const points = this.pointCloudRenderer; if (points) this.pickSources.placePointCloud(points, handle, () => points.setAssetTranslation(handle, translation)); // the pick caches hold meshes only (#12125)
+        const points = this.pointCloudRenderer; if (!points || !this.pickSources.placePointCloud(points, handle, () => points.setAssetTranslation(handle, translation))) return; // the pick caches hold meshes only (#12125)
         this.refreshPlacementBounds();
     }
 
@@ -1161,7 +1160,7 @@ export class Renderer {
         handle: import('./pointcloud/point-cloud-renderer.js').PointCloudAssetHandle,
         matrix: Float32Array | Float64Array | null,
     ): void {
-        const points = this.pointCloudRenderer; if (points) this.pickSources.placePointCloud(points, handle, () => points.setAssetTransform(handle, matrix));
+        const points = this.pointCloudRenderer; if (!points || !this.pickSources.placePointCloud(points, handle, () => points.setAssetTransform(handle, matrix))) return;
         this.refreshPlacementBounds();
     }
 

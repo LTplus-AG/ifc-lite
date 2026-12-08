@@ -1030,6 +1030,25 @@ parametric-objects PRs that touch ingest get a before and after.
   --out DIR`, five rounds, then pass its `report.json` as `--aa-reference` for later comparisons. Until that report
   exists, the IFCX wrapper refuses a comparison.
 
+## IFCX commit cost (`ifcx-commit-cost.mjs`)
+
+Lesson: one commit through `addIfcxOverlays` is a full reload today (it re-parses and recomposes the whole stack
+through `loadFile`; ifcx-param ADR 0021, until incremental recompose), so commit cost tracks cold open. A measuring
+tool, no product change, for the ifcx-param M0 "commit cost recorded" item (LTplus-AG/ifcx-param#3, W1.20).
+
+- **Run.** Build the viewer (`pnpm turbo build --filter=@ifc-lite/viewer...`), fetch fixtures (`pnpm fixtures`), then
+  `node scripts/perf/ifcx-commit-cost.mjs`. It needs an installed Chrome, headed, with WebGPU.
+- **What it measures.** Each round is a fresh Chrome profile per fixture of `ifcx-load-plan.json`: one cold open, then
+  commits in that page, 5 rounds of 5 by default. Both use the IFCX readiness rule above, from the input's change
+  event. A commit picks a one-layer overlay through `#file-input-add`, the product route into `addIfcxOverlays`, so
+  the stack grows by one layer each time. The cold open is the first load of a tab and also pays one-time setup.
+- **The edit it times.** One string attribute (`bsi::ifc::prop::FireRating`) on the first `IfcWall`. Neither fixture
+  authors a property value, so the first commit adds it and later ones change it. It moves no geometry, and no
+  parametric evaluator runs. Each commit is checked for the value, the layer count and the mesh count. In a fresh
+  profile the first commit also opens the Layers panel, and later commits run with it open.
+- **Outstanding (M0.5).** A Linux bench-host run with an A/A (two runs over one build). The script launches Chrome
+  with no GPU flags, so the host's Xvfb launch (`load-scoreboard-browser.mjs`) has to be added first.
+
 ## Presentation layer attribute reads (#9928)
 
 Resolve schema positions once per type during each index build and read only

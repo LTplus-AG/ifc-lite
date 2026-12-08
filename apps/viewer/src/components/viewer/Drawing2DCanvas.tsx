@@ -293,7 +293,7 @@ export function Drawing2DCanvas({
       const frame = activeSheet.frame;
       const viewport = activeSheet.viewportBounds;
       const scaleBar = activeSheet.scaleBar;
-      const northArrow = sheetNorthArrow(activeSheet.northArrow, { axis: sectionAxis }, printedSheet); // same resolver as the SVG export
+      const northArrow = sheetNorthArrow(snapshotSourceDrawing, activeSheet.northArrow, { axis: sectionAxis }, printedSheet); // same resolver as the SVG export
       const drawingBounds = sheetBoundsForDrawing(drawing);
 
       // Flips, cache read and the axis-corrected transform all come from the

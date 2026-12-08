@@ -28,6 +28,7 @@ import { useDrawingRequests } from './useDrawingRequests.js';
 import { createMeshOutlineProvider, type MeshOutline2dFn } from './meshOutlineProvider.js';
 import { type GeometryResult } from '@ifc-lite/geometry';
 import { getWholeSourceForWorker, parseProfilesFlat } from '@/lib/overlay-parse/index.js';
+import { captureDrawingTrueNorth } from '@/lib/drawing/sheet-north-arrow';
 import { placedConstructionProfiles } from '@/lib/model-placement/construction-profiles';
 import { buildProfileEntries, warnAboutSkippedProfiles } from '@/lib/overlay-parse/profile-entries.js';
 import { type SymbolicDrawingLine } from '@/lib/overlay-parse/symbolic-drawing-lines.js';
@@ -205,6 +206,8 @@ export function useDrawingGeneration({
       setDrawingError('No visible geometry');
       return;
     }
+
+    const recordTrueNorth = captureDrawingTrueNorth();
 
     // Type-library geometry is dropped (issue #2058) by `drawingMeshFilter` and,
     // for floor scoping, by the same `modelMeshGate`: AC20-FZK-Haus alone
@@ -820,6 +823,7 @@ export function useDrawingGeneration({
         completedDrawing = hybridDrawing;
       }
       if (ifcDataStore && completedDrawing.config.plane.axis !== 'y') { const { drawingWithLevelMarkers } = await import('./drawingLevelMarkers.js'); if (!isCurrent()) return; assertInstancedReady(useViewerStore.getState(), getGlobalRenderer(), instancedAtStart); completedDrawing = drawingWithLevelMarkers(completedDrawing, ifcDataStore as IfcDataStore, geometryResult); }
+      recordTrueNorth(completedDrawing);
       setDrawing(completedDrawing, sectionPlane); markActiveDrawingGenerationCompleted(completedDrawing);
 
       // Remember the SectionConfig that produced this view so the markup

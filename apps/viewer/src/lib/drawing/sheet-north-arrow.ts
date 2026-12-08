@@ -12,7 +12,7 @@
  * the stored arrow; a rotation the user set wins (`resolveNorthArrow`).
  */
 
-import { resolveNorthArrow, type NorthArrowConfig } from '@ifc-lite/drawing-2d';
+import { resolveNorthArrow, type Drawing2D, type NorthArrowConfig } from '@ifc-lite/drawing-2d';
 import { readModelTrueNorth } from '@ifc-lite/georef-check';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { drawnSectionPlane, isPlanCut } from '@/lib/drawing/drawn-section-plane';
@@ -67,15 +67,26 @@ function anchorTrueNorth(state: SheetNorthState): Vec2 | null {
   return trueNorthOf(state.ifcDataStore);
 }
 
+// Keep the placed direction with the source cut, including a known absence of TrueNorth.
+const generatedTrueNorth = new WeakMap<Drawing2D, Vec2 | null>();
+
+export function captureDrawingTrueNorth() {
+  const north = anchorTrueNorth(useViewerStore.getState());
+  return (drawing: Drawing2D): void => { generatedTrueNorth.set(drawing, north); };
+}
+
 /**
  * The north arrow to print for the cut. `plane` overrides fields of the cut on screen, as in
  * `printedTitleBlock`; a plan is `isPlanCut`, so a custom plane that carries axis `down` is a section.
  */
 export function sheetNorthArrow(
+  drawing: Drawing2D,
   arrow: NorthArrowConfig,
   plane: Partial<{ axis: SectionPlaneAxis; custom?: unknown }> = {},
   state: SheetNorthState = useViewerStore.getState(),
 ): NorthArrowConfig {
   const isPlan = isPlanCut({ ...drawnSectionPlane(state), ...plane });
-  return resolveNorthArrow(arrow, { isPlan, trueNorth: isPlan ? anchorTrueNorth(state) : null });
+  const generated = generatedTrueNorth.get(drawing);
+  const trueNorth = isPlan && generated === undefined ? anchorTrueNorth(state) : generated;
+  return resolveNorthArrow(arrow, { isPlan, trueNorth: trueNorth ?? null });
 }

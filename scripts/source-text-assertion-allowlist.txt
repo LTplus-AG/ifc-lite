@@ -99,3 +99,5 @@ scripts/release-crates-order.test.mjs  # 12 hits
 scripts/release-tag-commit.test.mjs  # 8 hits
 scripts/release-version-changed.test.mjs  # 6 hits
 scripts/sync-versions.test.mjs  # 15 hits
+
+scripts/check-benchmark-regression.test.mjs                                 # behavioural: spawns the checker against temp baseline/result JSON and asserts on its stdout and on the markdown report the checker itself writes (read back with readFileSync). No assertion reads a source file.

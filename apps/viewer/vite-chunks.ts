@@ -62,6 +62,30 @@ export const quickjsRuntimeChunkGroup = {
 };
 
 /**
+ * Request validation and defaults for `bim.semantic.evaluate`, loaded only when
+ * an extension invokes the capability. Claimed before the recursive `sandbox`
+ * group so it stays off the eager startup bundle.
+ */
+export const semanticRulesChunkGroup = {
+  name: 'sandbox-semantic-rules',
+  priority: 50,
+  includeDependenciesRecursively: false,
+  test: /\/packages\/sandbox\/(?:src|dist)\/semantic-rules\.(?:ts|js)$/,
+};
+
+/**
+ * QuickJS bridge runtime and TypeScript transpiler for the sandbox, loaded
+ * only when a sandbox initializes or evaluates a script. Claimed before the
+ * recursive `sandbox` group so they stay off the eager startup bundle.
+ */
+export const sandboxRuntimeChunkGroup = {
+  name: 'sandbox-runtime',
+  priority: 50,
+  includeDependenciesRecursively: false,
+  test: /\/packages\/sandbox\/(?:src|dist)\/(?:transpile|bridge|bridge-runtime|bridge-async|bridge-marshal|bridge-unmarshal|script-surfaces)\.(?:ts|js)$/,
+};
+
+/**
  * Vite's dynamic-import preload helper, claimed so it does not land in
  * whichever vendor chunk reaches it first. It did: the hosted entry
  * (`main-hosted.tsx`), whose only dynamic import is the viewer itself, pulled

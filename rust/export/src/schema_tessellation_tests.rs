@@ -229,10 +229,26 @@ fn sets_over_one_list_share_points_and_a_mixed_representation_is_a_surface_model
         record(&out, 12),
         "#12=IFCSHAPEREPRESENTATION(#2,'Body','SurfaceModel',(#11,#13));"
     );
-    assert!(record(&out, 11).starts_with("#11=IFCFACEBASEDSURFACEMODEL("));
-    assert!(warnings
-        .join("\n")
-        .contains("1 closed face set(s) share a representation with an open one"));
+    assert!(record(&out, 11).starts_with("#11=IFCFACETEDBREP("));
+    assert!(record(&out, 13).starts_with("#13=IFCFACEBASEDSURFACEMODEL("));
+    assert!(!warnings.join("\n").contains("share a representation"));
+}
+
+#[test]
+fn a_brep_and_an_existing_extrusion_form_a_solid_model() {
+    let extrusion = "#20=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,2.,3.);\n#21=IFCDIRECTION((0.,0.,1.));\n#22=IFCEXTRUDEDAREASOLID(#20,#3,#21,4.);";
+    let data = format!("{}\n{extrusion}", cube(".T.", "$").replace(
+        &shape("#11"),
+        "#12=IFCSHAPEREPRESENTATION(#2,'Body','SurfaceOrSolidModel',(#11,#22));",
+    ));
+    let (out, _) = convert("IFC4", &data).unwrap();
+    assert_eq!(record(&out, 12), "#12=IFCSHAPEREPRESENTATION(#2,'Body','SolidModel',(#11,#22));");
+    assert!(record(&out, 11).starts_with("#11=IFCFACETEDBREP("));
+    assert!(record(&out, 22).starts_with("#22=IFCEXTRUDEDAREASOLID("));
+
+    let incompatible = data.replace(",.T.,", ",.F.,");
+    let error = convert("IFC4", &incompatible).unwrap_err();
+    assert!(error.contains("no IFC2X3 representation type accepts all converted items"), "{error}");
 }
 
 #[test]

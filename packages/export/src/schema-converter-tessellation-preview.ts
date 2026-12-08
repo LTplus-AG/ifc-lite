@@ -13,7 +13,7 @@
 import type { ConversionLossEntry } from './schema-conversion-loss-report.js';
 import { slotUnset, type SourceRecords } from './schema-converter-structural-source.js';
 import { attrNameTable, type IfcSchemaVersion } from './schema-converter.js';
-import { FACE, FACE_WITH_VOIDS, POINTS, POLYGONAL, TRIANGULATED, TessellationConversion, tessellationApplies } from './schema-converter-tessellation.js';
+import { FACE, FACE_WITH_VOIDS, POINTS, POLYGONAL, SHAPE, TRIANGULATED, TessellationConversion, tessellationApplies } from './schema-converter-tessellation.js';
 import { MAP_TYPES, TEXTURE_INDICES, TEXTURE_INDICES_WITH_VOIDS } from './schema-converter-tessellation-omit.js';
 
 /** Records of one source type that share one outcome. */
@@ -82,10 +82,13 @@ export function previewTessellation(
       // Faces or inner loops the export leaves out are named by the slot that holds them.
       const lost = set.lossy ? [type === TRIANGULATED ? 'CoordIndex' : 'Faces'] : [];
       // A closed set written as a surface model loses the claim that it bounds a solid; an unset Closed claimed none.
-      const closed = set.demoted || set.opened || set.split ? ['Closed'] : [];
+      const closed = set.opened || set.split ? ['Closed'] : [];
       const dropped = [...(type === TRIANGULATED && populated(id, 1) ? ['Normals'] : []), ...closed, ...lost];
       note(type, id, set.kind === 'brep' ? 'IFCFACETEDBREP' : 'IFCFACEBASEDSURFACEMODEL', dropped.length > 0 ? 'lossy' : 'renamed', dropped);
     }
+  }
+  for (const id of source.ids(SHAPE)) {
+    if (conversion.isRefused(id)) note(SHAPE, id, SHAPE, 'blocked', attributes(SHAPE));
   }
   for (const id of source.ids(POINTS)) {
     if (alreadyHandled?.has(id)) continue;

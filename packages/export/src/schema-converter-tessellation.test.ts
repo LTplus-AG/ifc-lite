@@ -108,25 +108,36 @@ ${shape(12, '#11')}`;
     expect(ofType(step, 'IFCCARTESIANPOINT')).toHaveLength(4); // 3 used + the context origin; the unused point is not written
   });
 
-  it('shares points between two face sets over one list', async () => {
+  it('shares points and preserves the closed B-rep in a mixed SurfaceModel', async () => {
     const data = `${CUBE_POINTS_DATA()}
 #13=IFCTRIANGULATEDFACESET(#10,$,.F.,((1,2,3)),$);
 ${shape(12, '#11,#13')}`;
-    const { step } = await convert(data);
+    const { step, warnings } = await convert(data);
     expect(ofType(step, 'IFCCARTESIANPOINT')).toHaveLength(9);
     expect(record(step, 12)).toBe("#12=IFCSHAPEREPRESENTATION(#2,'Body','SurfaceModel',(#11,#13));");
-    expect(step).toContain('#11=IFCFACEBASEDSURFACEMODEL(');
+    expect(record(step, 11)).toMatch(/^#11=IFCFACETEDBREP\(/);
+    expect(record(step, 13)).toMatch(/^#13=IFCFACEBASEDSURFACEMODEL\(/);
+    expect(warnings.join('\n')).not.toContain('share a representation');
+    const entries = analyzeConversionLoss(await parse(model('IFC4', data)), 'IFC4', 'IFC2X3').entries;
+    expect(entries.filter((entry) => entry.sourceType === 'IFCTRIANGULATEDFACESET')).toEqual([]);
   });
 
-  it('writes the closed set of a mixed representation as a surface model and says so', async () => {
-    const data = `${CUBE_POINTS_DATA()}
-#13=IFCTRIANGULATEDFACESET(#10,$,.F.,((1,2,3)),$);
-${shape(12, '#11,#13')}`;
-    const { warnings } = await convert(data);
-    expect(warnings.join('\n')).toContain('1 closed face set(s) share a representation with an open one');
-    // The preview says so too: the closed set loses its Closed claim, the open one loses nothing.
-    const entries = analyzeConversionLoss(await parse(model('IFC4', data)), 'IFC4', 'IFC2X3').entries.filter((e) => e.sourceType === 'IFCTRIANGULATEDFACESET');
-    expect(entries).toMatchObject([{ kind: 'lossy', targetType: 'IFCFACEBASEDSURFACEMODEL', droppedAttributes: ['Closed'], expressIds: [11] }]);
+  it('uses SolidModel for a B-rep sharing a representation with an existing extrusion', async () => {
+    const data = `${cube('.T.').replace(shape(12, '#11'), shape(12, '#11,#22', 'SurfaceOrSolidModel'))}
+#20=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,2.,3.);
+#21=IFCDIRECTION((0.,0.,1.));
+#22=IFCEXTRUDEDAREASOLID(#20,#3,#21,4.);`;
+    const { step } = await convert(data);
+    expect(record(step, 12)).toBe("#12=IFCSHAPEREPRESENTATION(#2,'Body','SolidModel',(#11,#22));");
+    expect(record(step, 11)).toMatch(/^#11=IFCFACETEDBREP\(/);
+    expect(record(step, 22)).toMatch(/^#22=IFCEXTRUDEDAREASOLID\(/);
+
+    const incompatible = data.replace(',.T.,', ',.F.,');
+    await expect(convert(incompatible)).rejects.toThrow(/no IFC2X3 representation type accepts all converted items/);
+    const entries = analyzeConversionLoss(await parse(model('IFC4', incompatible)), 'IFC4', 'IFC2X3').entries;
+    expect(entries).toContainEqual(expect.objectContaining({
+      sourceType: 'IFCSHAPEREPRESENTATION', kind: 'blocked', expressIds: [12],
+    }));
   });
 
   it('writes a polygonal set with voids: inner coordinate indices become IfcFaceBound', async () => {

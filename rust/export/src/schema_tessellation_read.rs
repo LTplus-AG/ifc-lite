@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Reading a source for the tessellation conversion (#12565): the records
 //! that matter, the sets the pre-pass can write with their faces planned, the
-//! representations over them, and the demotion that gives each one kind.
+//! representations over them and their IFC2X3 labels.
 //! Part of `schema_tessellation.rs`.
 
 use ifc_lite_core::slot::IfcIndexedPolygonalFaceWithVoids;
@@ -35,7 +35,6 @@ pub(crate) struct Set {
     /// Marked closed, but a face or hole that may have had area was left out, or the faces kept do not meet every edge exactly twice: written as a surface model.
     pub(crate) opened: bool,
     pub(crate) unset: bool,
-    pub(crate) demoted: bool,
     /// Marked closed, but the faces fall into patches that share no point: an `IfcClosedShell` is one connected shell, so each patch is a face set of a surface model.
     pub(crate) split: bool,
     pub(crate) normals: bool,
@@ -96,7 +95,7 @@ impl<'a> Index<'a> {
                     | SHAPE
                     | STYLED
             );
-            if related {
+            if related || existing_item_kind(&ty).is_some() {
                 if ty == TRIANGULATED || ty == POLYGONAL {
                     index.order.push(id);
                 }
@@ -211,7 +210,6 @@ impl<'a> Index<'a> {
                 opened,
                 split,
                 unset: closed == "$",
-                demoted: false,
                 normals: triangles && !slot_unset(&slots[1]),
                 points,
                 face_records,
@@ -222,10 +220,9 @@ impl<'a> Index<'a> {
         sets
     }
 
-    /// Every all-converted `Tessellation` or `SurfaceOrSolidModel` representation, with its items as indices into `sets`.
-    pub(crate) fn representations(&self, sets: &[Set]) -> Vec<(u32, Vec<usize>)> {
+    pub(crate) fn representations(&self, sets: &[Set]) -> HashMap<u32, Option<&'static str>> {
         let by_id: HashMap<u32, usize> = sets.iter().enumerate().map(|(i, s)| (s.id, i)).collect();
-        let mut reps: Vec<(u32, Vec<usize>)> = Vec::new();
+        let mut reps: HashMap<u32, Option<&'static str>> = HashMap::new();
         for (&id, ty) in &self.kinds {
             if ty != SHAPE {
                 continue;
@@ -245,33 +242,44 @@ impl<'a> Index<'a> {
                 .into_iter()
                 .filter(|r| self.type_of(*r) != Some(STYLED))
                 .collect();
-            if !items.is_empty() && items.iter().all(|i| by_id.contains_key(i)) {
-                reps.push((id, items.iter().map(|i| by_id[i]).collect()));
+            if !items.iter().any(|item| by_id.contains_key(item)) {
+                continue;
             }
+            let kinds: Vec<_> = items.iter().map(|item| {
+                if let Some(&i) = by_id.get(item) {
+                    return if sets[i].closed { ItemKind::Brep } else { ItemKind::Surface };
+                }
+                self.type_of(*item).and_then(existing_item_kind).unwrap_or(ItemKind::Unsupported)
+            }).collect();
+            let label = if kinds.iter().all(|kind| matches!(kind, ItemKind::Brep)) {
+                Some("Brep")
+            } else if kinds.iter().all(|kind| matches!(kind, ItemKind::Brep | ItemKind::Surface)) {
+                Some("SurfaceModel")
+            } else if kinds.iter().all(|kind| matches!(kind, ItemKind::Brep | ItemKind::Solid)) {
+                Some("SolidModel")
+            } else {
+                None
+            };
+            reps.insert(id, label);
         }
-        reps.sort_by_key(|(id, _)| *id);
         reps
     }
 }
 
-/// Demotes the closed sets that share a representation with an open one, until every representation holds one kind.
-pub(crate) fn demote(sets: &mut [Set], reps: &[(u32, Vec<usize>)]) {
-    loop {
-        let mut changed = false;
-        for (_, items) in reps {
-            if items.iter().all(|&i| sets[i].closed) {
-                continue;
-            }
-            for &i in items {
-                if sets[i].closed {
-                    sets[i].closed = false;
-                    sets[i].demoted = true;
-                    changed = true;
-                }
-            }
-        }
-        if !changed {
-            break;
-        }
+enum ItemKind {
+    Brep,
+    Surface,
+    Solid,
+    Unsupported,
+}
+
+// Concrete IFC2X3 item types accepted by IfcShapeRepresentationTypes.
+fn existing_item_kind(kind: &str) -> Option<ItemKind> {
+    match kind {
+        "IFCFACETEDBREP" | "IFCFACETEDBREPWITHVOIDS" => Some(ItemKind::Brep),
+        "IFCFACEBASEDSURFACEMODEL" | "IFCSHELLBASEDSURFACEMODEL" => Some(ItemKind::Surface),
+        "IFCCSGSOLID" | "IFCEXTRUDEDAREASOLID" | "IFCREVOLVEDAREASOLID"
+            | "IFCSURFACECURVESWEPTAREASOLID" | "IFCSWEPTDISKSOLID" => Some(ItemKind::Solid),
+        _ => None,
     }
 }

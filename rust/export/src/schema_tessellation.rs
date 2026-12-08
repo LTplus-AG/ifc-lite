@@ -27,8 +27,8 @@
 //!   (and the lists and texture coordinate records only those maps name) of a
 //!   converted set are omitted, but only when no other record names them;
 //! - an `IfcShapeRepresentation` of type `Tessellation` or `SurfaceOrSolidModel`
-//!   whose items are all converted sets becomes `Brep` or `SurfaceModel`; where its items mix, the
-//!   closed ones are written as surface models so one type holds for all;
+//!   with converted sets becomes `Brep`, `SurfaceModel` or `SolidModel` according to
+//!   its output items; incompatible mixtures are refused;
 //! - `Normals`, a point list's `TagList`, colour maps and texture maps have no
 //!   IFC2X3 slot: dropped and reported.
 //!
@@ -44,7 +44,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::schema_tessellation_omit::{omit_resources, Converted, MAPS};
 use crate::schema_tessellation_read::{
-    demote, Index, Set, POLYGONAL, REPRESENTATION_TYPE, TRIANGULATED,
+    Index, Set, POLYGONAL, REPRESENTATION_TYPE, TRIANGULATED,
 };
 
 /// What [`Tessellation::apply`] decided for one record.
@@ -53,13 +53,14 @@ pub(crate) enum Applied {
     Done(String),
     /// The record with its RepresentationType changed; it converts on from there.
     Retyped(String),
+    Refused,
 }
 
 #[derive(Default)]
 pub(crate) struct Tessellation {
     written: HashMap<u32, String>,
     omitted: HashSet<u32>,
-    retyped: HashMap<u32, &'static str>,
+    retyped: HashMap<u32, Option<&'static str>>,
     added: Vec<String>,
     normals: usize,
     tag_lists: usize,
@@ -69,7 +70,6 @@ pub(crate) struct Tessellation {
     surface: usize,
     unset: usize,
     opened: usize,
-    demoted: usize,
     split: usize,
     degenerate: usize,
     holes: usize,
@@ -101,19 +101,11 @@ impl Tessellation {
         }
         let index = Index::read(content, kept);
         // 1. The sets the pre-pass can read and write, their faces planned.
-        let mut sets = index.sets();
+        let sets = index.sets();
         if sets.is_empty() {
             return Self::default();
         }
-        // 2. Representations: retype every all-converted one, demote closed sets sharing one with open ones.
-        let reps = index.representations(&sets);
-        demote(&mut sets, &reps);
-        let mut out = Self::default();
-        for (id, items) in &reps {
-            let brep = sets[items[0]].closed;
-            out.retyped
-                .insert(*id, if brep { "Brep" } else { "SurfaceModel" });
-        }
+        let mut out = Self { retyped: index.representations(&sets), ..Self::default() };
         // 3. Write every set, ids from the allocator in file order.
         if out.write_sets(&sets, allocate).is_none() {
             return Self::default();
@@ -211,7 +203,6 @@ impl Tessellation {
             self.holes += set.plan.inner_left;
             self.unset += usize::from(set.unset);
             self.opened += usize::from(set.opened);
-            self.demoted += usize::from(set.demoted);
             self.split += usize::from(set.split);
             self.normals += usize::from(set.normals);
         }
@@ -226,7 +217,9 @@ impl Tessellation {
         if let Some(text) = self.written.get(&id) {
             return Some(Applied::Done(text.clone()));
         }
-        let retyped = self.retyped.get(&id)?;
+        let Some(retyped) = self.retyped.get(&id)? else {
+            return Some(Applied::Refused);
+        };
         crate::step_log::replace_argument(line, REPRESENTATION_TYPE, &format!("'{retyped}'"))
             .map(Applied::Retyped)
     }
@@ -255,9 +248,7 @@ impl Tessellation {
         if self.split > 0 {
             out.push(format!("{} closed face set(s) hold faces that share no point and were written as IfcFaceBasedSurfaceModel, one IfcConnectedFaceSet per body, not as a solid: an IfcClosedShell is one connected shell (#12565).", self.split));
         }
-        if self.demoted > 0 {
-            out.push(format!("{} closed face set(s) share a representation with an open one and were written as IfcFaceBasedSurfaceModel so one RepresentationType holds (#12565).", self.demoted));
-        }
+
         let mut gone = vec![(self.normals, "face set Normals")];
         gone.extend(MAPS.iter().zip(self.maps).map(|(m, n)| (n, m.3)));
         gone.push((self.tag_lists, "IfcCartesianPointList3D TagList"));

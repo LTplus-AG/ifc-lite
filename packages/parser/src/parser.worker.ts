@@ -260,14 +260,11 @@ self.onmessage = async (event: MessageEvent<ParserInbound>) => {
     // 6–10 s scan inside this worker.
     let preScanned: NonNullable<typeof pendingEntityIndex> | null = null;
     if (waitForEntityIndex) {
-      // 60 s is generous — pre-pass on a 1 GB file completes in ~5 s.
-      // The fallback path (own WASM scan) costs ~10 s, so an over-long
-      // wait here would hurt more than it helps. The host gates this
-      // flag to paths that actually emit, so timeouts shouldn't fire
-      // in practice.
+      // A resident source waits 60 s, which is generous (a 1 GB pre-pass takes ~5 s; the own WASM scan ~10 s);
+      // the host gates this flag to paths that emit, so the timeout shouldn't fire. A block-compressed
+      // (out-of-core) source has no own scan short of inflating the whole file, so it waits for the index its
+      // geometry pool always sends, or for the host to terminate this worker.
       const waitSpan = trace.begin('parser.entityIndexWait');
-      // A block-compressed (out-of-core) source has no fallback scan short of inflating the whole file, so it
-      // waits for the index its geometry pool always sends, or for the host to terminate this worker.
       const blockedInput = 'isResident' in sourceInput && !sourceInput.isResident;
       preScanned = await awaitEntityIndex(blockedInput ? null : 60_000, waitAbort.signal);
       trace.end(waitSpan, { handedOver: preScanned !== null });

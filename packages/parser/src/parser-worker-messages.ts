@@ -25,7 +25,8 @@ export interface ParserWorkerInputMessage {
    * If set, the worker holds the parse before the WASM scan until a
    * `set-entity-index` message arrives. The streaming geometry pre-pass
    * already builds the same index in another worker — handing it across
-   * via SAB lets us skip a second 6–10 s file scan.
+   * via SAB lets us skip a second 6–10 s file scan. A block-compressed source
+   * waits with no timeout (resident ones fall back to their own scan after 60 s).
    */
   waitForEntityIndex?: boolean;
 }

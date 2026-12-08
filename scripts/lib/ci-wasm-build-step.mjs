@@ -24,10 +24,26 @@ const isCode = (line) => line.trim() !== '' && !line.trimStart().startsWith('#')
 /** Line `index` and the lines that enclose it by indentation, innermost first. */
 function enclosingLines(lines, index) {
   const chain = [index];
-  for (let i = index - 1; i >= 0; i -= 1) {
-    if (isCode(lines[i]) && indentOf(lines[i]) < indentOf(lines[chain.at(-1)])) chain.push(i);
+  let indent = indentOf(lines[index]);
+  for (let i = index - 1; i >= 0 && indent > 0; i -= 1) {
+    if (isCode(lines[i]) && indentOf(lines[i]) < indent) {
+      chain.push(i);
+      indent = indentOf(lines[i]);
+    }
   }
   return chain;
+}
+
+/**
+ * The step in `chain`: a `- ` item whose parent is a `steps:` key. Walking up
+ * by indentation passes over `- ` lines inside a `run: |` script.
+ */
+function stepStart(lines, chain) {
+  for (let n = 0; n + 1 < chain.length; n += 1) {
+    const isItem = /^\s*- /.test(lines[chain[n]]);
+    if (isItem && /^steps:\s*(#.*)?$/.test(lines[chain[n + 1]].trim())) return chain[n];
+  }
+  return -1;
 }
 
 /** Problems with the steps of `workflowText` that run the build script. */
@@ -38,12 +54,14 @@ export function buildStepProblems(workflowText) {
   lines.forEach((line, index) => {
     if (!isCode(line) || !line.includes(BUILD_SCRIPT)) return;
     const chain = enclosingLines(lines, index);
-    // A step is a `- ` item whose parent is a `steps:` key. Walking up by
-    // indentation skips `- ` lines inside a `run: |` script.
-    const at = chain.findIndex((i, n) => /^\s*- /.test(lines[i]) && /^steps:\s*(#.*)?$/.test(lines[chain[n + 1]]?.trim()));
-    if (at >= 0) starts.add(chain[at]);
+    const start = stepStart(lines, chain);
+    if (start >= 0) {
+      starts.add(start);
+      return;
+    }
     // Trigger filters (#13055 added the script to `on.push.paths`) run nothing.
-    else if (!/^["']?on["']?:/.test(lines[chain.at(-1)])) problems.push(`line ${index + 1} names ${BUILD_SCRIPT} outside any step`);
+    if (/^(on|"on"|'on'):/.test(lines[chain.at(-1)])) return;
+    problems.push(`line ${index + 1} names ${BUILD_SCRIPT} outside any step`);
   });
   if (starts.size === 0) problems.push(`no step runs ${BUILD_RUN}`);
   for (const start of starts) {

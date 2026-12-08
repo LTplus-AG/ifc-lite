@@ -15,7 +15,6 @@ import { Drawing2DGenerator, createSectionConfig, generateFloorPlan, generateSec
 import { exportToSVG } from './svg-exporter.js';
 import { exportToDXF } from './dxf-exporter.js';
 import { parseDxf } from './dxf/parser.js';
-import { withLevelMarkers } from './level-markers.js';
 import { boundsEmpty } from './math.js';
 import type { DxfLineEntity, DxfTextEntity } from './dxf/types.js';
 import { COMMON_SCALES, PAPER_SIZES } from './styles.js';
@@ -419,7 +418,16 @@ describe('level markers', () => {
     expect(Math.max(...xs)).toBeLessThanOrEqual(PAPER_SIZES.A3_LANDSCAPE.width);
   });
   it('marks nothing when the cut holds nothing, rather than writing infinite coordinates', async () => {
-    const empty = { ...(await section('z')), lines: [], cutPolygons: [], projectionPolygons: [], bounds: boundsEmpty() };
-    expect(withLevelMarkers(empty, STOREYS)).toBe(empty);
+    // z = 50 misses the wall (z -1..1): nothing is cut, the bounds stay empty.
+    const empty = await generateSection([wall()], 'z', 50, { useGPU: false, mergeLines: false, levelStoreys: STOREYS });
+    expect(Number.isFinite(empty.bounds.min.x)).toBe(false);
+    expect(empty.levelMarkers).toBeUndefined();
+    expect(empty.geometryBounds).toBeUndefined();
+  });
+
+  it('marks nothing when the anchor bounds it is given are empty', async () => {
+    const drawing = await marked('z', { anchorBounds: boundsEmpty() });
+    expect(drawing.levelMarkers).toBeUndefined();
+    expect(drawing.bounds).toEqual((await section('z')).bounds);
   });
 });

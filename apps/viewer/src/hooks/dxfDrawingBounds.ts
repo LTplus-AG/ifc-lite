@@ -58,10 +58,12 @@ export function referenceOnlyBounds(
 }
 
 /** Empty generated geometry has no model centre, even when display references
- * have enlarged its derived bounds. A one-dimensional section still has one. */
+ * have enlarged its derived bounds. A one-dimensional section still has one.
+ * Level markers widen `bounds` unevenly (symbols and labels beside the
+ * geometry), so a marked drawing centres on `geometryBounds`. */
 export function drawingModelCenter(drawing: Drawing2D | null | undefined): Point2D | null {
   if (!drawing || !hasGeneratedGeometry(drawing)) return null;
-  const { min, max } = drawing.bounds;
+  const { min, max } = drawing.geometryBounds ?? drawing.bounds;
   if (![min.x, min.y, max.x, max.y].every(Number.isFinite)
     || max.x < min.x || max.y < min.y || (max.x === min.x && max.y === min.y)) return null;
   return { x: min.x / 2 + max.x / 2, y: min.y / 2 + max.y / 2 };

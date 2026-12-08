@@ -32,6 +32,16 @@ test('reference-only bounds supply no model centre, while a finite one-dimension
   assert.equal(drawingModelCenter({...drawing,lines:[line],bounds:{min:{x:NaN,y:0},max:{x:1,y:1}}}),null);
 });
 
+test('the model centre of a marked drawing ignores the level-marker margin (#12707)', async () => {
+  const { drawingModelCenter } = await loadDrawingBounds();
+  const line: Drawing2D['lines'][number] = {line:{start:{x:0,y:0},end:{x:12,y:6}},category:'cut',visibility:'visible',entityId:1,ifcType:'IfcWall',modelIndex:0,depth:0};
+  const unmarked: Drawing2D = {...drawing,lines:[line],bounds:{min:{x:-8,y:0},max:{x:12,y:6}}};
+  // Markers widen `bounds` to the left; the centre stays on the geometry.
+  assert.deepEqual(drawingModelCenter({...unmarked,geometryBounds:{min:{x:0,y:0},max:{x:12,y:6}}}),{x:6,y:3});
+  // An unmarked drawing has no geometryBounds and centres on `bounds`.
+  assert.deepEqual(drawingModelCenter(unmarked),{x:2,y:3});
+});
+
 
 test('multiline DXF fit encloses every rotated glyph row and alignment (#6615)', async () => {
   const { drawingWithDxfBounds } = await loadDrawingBounds();

@@ -104,6 +104,7 @@ failure:
     - "The runner has received a shutdown signal"   # the runner was reclaimed mid-job
     - "HTTP 5\\d\\d"                                 # a registry or service answered with a server error
     - "403 Forbidden.*registry"                     # the package registry refused the install
+    - 'npm error 404 Not Found - GET https://registry\.npmjs\.org/\S+/-/\S+\.tgz - Not found'  # a newly published npm tarball had not propagated (job 147305301972)
     - "Unable to (download artifact|make request: E[A-Z]+)"   # the Actions service was unreachable (real: ETIMEDOUT listing the build artifact)
     - "REGISTRY_LOOKUP_FAILED|returned 429 for https?://"      # a registry rate-limited the lookup (real: crates.io 429 in the semver gate)
     - "Not retried: the first attempt left no \\.last-run\\.json"  # the shard-retry wrapper saw no report at all: the test process was killed, not failed

@@ -71,6 +71,7 @@ export function buildStepProblems(workflowText) {
     const where = `step at line ${start + 1}`;
     const keys = [];
     let run = null;
+    let continued = null;
     for (let i = start; i < lines.length; i += 1) {
       const line = i === start ? `${' '.repeat(keyIndent)}${lines[i].trimStart().slice(2)}` : lines[i];
       if (!isCode(line)) continue;
@@ -78,7 +79,7 @@ export function buildStepProblems(workflowText) {
       if (indentOf(line) !== keyIndent) {
         // Every value in the allowed shape fits on its key's line. A deeper
         // line continues one: YAML folds `&& more` or `- more` into `run:`.
-        problems.push(`${where} continues a value on line ${i + 1}`);
+        continued ??= i + 1;
         continue;
       }
       const match = line.trim().match(/^([\w-]+):(.*)$/);
@@ -90,6 +91,7 @@ export function buildStepProblems(workflowText) {
       keys.push(match[1]);
       if (match[1] === 'run') run = match[2].trim();
     }
+    if (continued) problems.push(`${where} continues a value on line ${continued}`);
     for (const key of keys.filter((k) => !ALLOWED_KEYS.has(k))) problems.push(`${where} sets \`${key}:\``);
     if (run !== BUILD_RUN) problems.push(`${where} runs \`${run ?? '(nothing)'}\`, not exactly \`${BUILD_RUN}\``);
   }

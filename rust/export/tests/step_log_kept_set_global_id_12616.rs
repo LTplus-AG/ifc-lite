@@ -183,6 +183,6 @@ ENDSEC;\nEND-ISO-10303-21;\n";
         source,
         r#"{"type":"UPDATE_QUANTITY","entityId":8,"psetName":"Qto_Type","propName":"Length","newValue":7,"quantityType":0}"#,
     );
-    assert!(output.contains("7."), "{output}");
+    assert!(output.contains("=IFCQUANTITYLENGTH('Length',$,$,7.,$);"), "{output}");
     assert!(!output.contains("1typeQsetGlobalId00001") && !output.contains("1typeQrelGlobalId00001"), "{output}");
 }

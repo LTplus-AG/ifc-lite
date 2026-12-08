@@ -11,7 +11,7 @@ import {
   canRunWorkerPool,
   planLoadWorkerCount,
   readOutOfCoreBudgetBytes,
-  type BlockedSourceTransfer,
+  type SharedSourceBacking,
 } from '@ifc-lite/geometry';
 import { detectFormat, sourceBytesFromTransferable, type IfcSourceBytes } from '@ifc-lite/parser';
 import { headIsZip } from './sourceBuffers.js';
@@ -36,6 +36,8 @@ export interface StreamingFileOocCheck {
   mergeLayers: boolean;
   kernel: GeometryKernelLoad;
   primary?: boolean;
+  /** The server is tried before local geometry: it, not this check, decides whether the file is read. */
+  serverFirst?: boolean;
   retry?: boolean;
   readFeatureFlag?: (key: string) => unknown;
   workerCountOverride?: number;
@@ -47,17 +49,16 @@ export interface StreamingFileOocCheck {
  * allocating a contiguous whole-file `SharedArrayBuffer` on the main thread.
  */
 export function canStreamFileOutOfCore(input: StreamingFileOocCheck): boolean {
+  // A federated add never streams, explicit flag or not; a server-first load reads no ramp before the server answers.
+  if (input.primary === false || input.serverFirst) return false;
   if (input.pointCloudFormat || headIsZip(input.headBuf)) return false;
   if (detectFormat(input.headBuf) !== 'ifc') return false;
   if (input.fileSize < STREAMING_FILE_OOC_MIN_BYTES) return false;
   if (!canRunWorkerPool() || !parserWorkerAvailable()) return false;
   if (input.kernel.kind !== 'exact' || input.mergeLayers || isGlobalInstancingEnabled(input.readFeatureFlag)) return false;
-  // Only a load out-of-core ingest is armed for (global, `?perf.ooc`, or the `perf-ooc` ramp on a primary first
+  // Only a primary load out-of-core ingest is armed for (global, `?perf.ooc`, or the `perf-ooc` ramp on a first
   // attempt) streams; everything else reads the whole file as before.
-  const armed = resolveOutOfCoreSetting(
-    { primary: input.primary ?? true, retry: input.retry ?? false },
-    input.readFeatureFlag,
-  );
+  const armed = resolveOutOfCoreSetting({ primary: true, retry: input.retry ?? false }, input.readFeatureFlag);
   if (armed !== true) return false;
   const fileSizeMB = input.fileSize / (1024 * 1024);
   const plannedWorkers = planLoadWorkerCount(
@@ -107,10 +108,11 @@ function safeFallbackIdentity(fallback: () => Promise<string | undefined>): Prom
 export interface StreamingFileOocSession {
   readonly active: boolean;
   bindPlacementIdentity(publish: (identity: string) => void, isStale: () => boolean): Promise<string | undefined> | null;
-  getBlockedSource(): BlockedSourceTransfer | null;
+  /** The shared source geometry handed over: compressed blocks, or the SAB a fallback read from the file. */
+  getBlockedSource(): SharedSourceBacking | null;
   isParserPending(): boolean;
   onBlockedSource(
-    blocked: BlockedSourceTransfer,
+    blocked: SharedSourceBacking,
     identity: string | undefined,
     fallbackIdentity: () => Promise<string | undefined>,
     startParser: () => void,
@@ -122,9 +124,9 @@ export interface StreamingFileOocSession {
   ): void;
   /** Resolve deferred identity from File when a server load handles the model instead of local geometry. */
   resolveServerIdentity(fallbackIdentity: () => Promise<string | undefined>): void;
-  markParserStarted(): void;
-  resolveMainThreadSource(buffer: ArrayBuffer | SharedArrayBuffer, file: File): Promise<ArrayBuffer | IfcSourceBytes>;
-  cleanup(onUnlaunchedParser: () => void): void;
+  resolveMainThreadSource(file: File): Promise<ArrayBuffer | IfcSourceBytes>;
+  /** Settle a parser that never launched; `release` (at the load's end) also drops the shared source. */
+  cleanup(onUnlaunchedParser: () => void, release?: boolean): void;
 }
 
 /**
@@ -134,7 +136,7 @@ export interface StreamingFileOocSession {
  */
 export function createStreamingFileOocSession(active: boolean): StreamingFileOocSession {
   const deferred = active ? createDeferredPlacementIdentity() : null;
-  let blockedSource: BlockedSourceTransfer | null = null;
+  let blockedSource: SharedSourceBacking | null = null;
   let parserLaunchPending = active;
   return {
     active,
@@ -166,16 +168,13 @@ export function createStreamingFileOocSession(active: boolean): StreamingFileOoc
       parserLaunchPending = false;
       deferred?.resolve(safeFallbackIdentity(fallbackIdentity));
     },
-    markParserStarted() {
-      parserLaunchPending = false;
+    async resolveMainThreadSource(file) {
+      if (blockedSource instanceof SharedArrayBuffer) return new Uint8Array(blockedSource).slice().buffer; // main thread: never a SAB (#7632)
+      return blockedSource ? sourceBytesFromTransferable(blockedSource) : file.arrayBuffer();
     },
-    async resolveMainThreadSource(buffer, file) {
-      if (blockedSource) return sourceBytesFromTransferable(blockedSource);
-      if (active) return file.arrayBuffer();
-      return buffer instanceof ArrayBuffer ? buffer : new Uint8Array(buffer).slice().buffer;
-    },
-    cleanup(onUnlaunchedParser) {
+    cleanup(onUnlaunchedParser, release = false) {
       deferred?.resolve(undefined);
+      if (release) blockedSource = null; // #2183: a surviving closure must not pin the compressed source
       if (parserLaunchPending) {
         parserLaunchPending = false;
         onUnlaunchedParser();

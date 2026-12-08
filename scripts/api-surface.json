@@ -7146,6 +7146,7 @@
     "SimplifiedElementMesh: interface",
     "SimplifyMeshesResult: interface",
     "SkippedHungElements: interface",
+    "SharedSourceBacking: type",
     "SourceCoordinateFrame: interface",
     "SpatialAffineTransform: interface",
     "SpatialAxisDirection: type",

@@ -761,7 +761,7 @@ export function useIfcLoader() {
       }
       const mergeLayersAtLoad = useViewerStore.getState().mergeLayers;
       oocSession = createStreamingFileOocSession(canStreamFileOutOfCore({
-        fileSize: file.size, headBuf, pointCloudFormat, mergeLayers: mergeLayersAtLoad, kernel: geometryKernel, primary: target.kind === 'primary', retry: isResourceRetryLoad || options?.tierOverride !== undefined,
+        fileSize: file.size, headBuf, pointCloudFormat, mergeLayers: mergeLayersAtLoad, kernel: geometryKernel, primary: target.kind === 'primary', serverFirst: !serverAttempted && serverUploadsEnabled() && geometryKernel.serverEnabled, retry: isResourceRetryLoad || options?.tierOverride !== undefined,
       }));
       const streamingFileOoc = oocSession.active;
       const fileReadStart = performance.now();
@@ -1304,6 +1304,7 @@ export function useIfcLoader() {
       // partially-initialised bridge allocated (dispose() is a no-op when it
       // allocated nothing).
       geometryHandle = createGeometryProcessorDisposer(() => geometryProcessor.dispose()); configureOutOfCore(geometryProcessor, { primary: target.kind === 'primary', retry: isResourceRetryLoad || options?.tierOverride !== undefined, isCurrent }); // out-of-core incl. its PostHog ramp, for this load's pool only
+      if (streamingFileOoc) { geometryProcessor.outOfCore = true; geometryProcessor.globalInstancing = false; } // a streamed load read no whole file: keep the arm it streamed under
       // The engine binary's own download lives here (wasm-bindgen fetches
       // `ifc-lite_bg.wasm` from `import.meta.url`), so this is the one stage a
       // first-visit user can fail in before a single IFC byte is touched.
@@ -1403,7 +1404,7 @@ export function useIfcLoader() {
         // the geometry processor's WASM instance with the parser without
         // risking corruption.
         const parserWasmApi = geometryProcessor.getApi();
-        const source = streamingFileOoc ? await oocSession.resolveMainThreadSource(buffer, file) : buffer;
+        const source = streamingFileOoc ? await oocSession.resolveMainThreadSource(file) : buffer;
         return trace.span('parser.mainThread', () => new IfcParser().parseColumnar(source, {
           wasmApi: parserWasmApi ?? undefined,
           onSpatialReady: onPartialDataStore, onDiagnostic: scanOutcome.onDiagnostic,
@@ -1425,7 +1426,6 @@ export function useIfcLoader() {
         && fileSizeMB >= ADAPTIVE_SYNC_THRESHOLD_MB && geometryKernel.kind === 'exact';
 
       const startDataModelParsing = () => {
-        oocSession.markParserStarted();
         if (metadataAbort.signal.aborted || isStale()) { geometryHandle?.parseSettled(); return; }
         metadataStartMs = trace.milestone('parser.start');
         console.log(`[useIfc] Data model parsing start for ${file.name}: ${metadataStartMs.toFixed(0)}ms (${useParserWorker ? 'worker' : 'main-thread'})`);
@@ -1484,8 +1484,8 @@ export function useIfcLoader() {
       // Use adaptive processing: sync for small files, streaming for large files
       let estimatedTotal = 0;
       let totalMeshes = 0;
-      const retainForFinalizeOrCache = target.kind === 'federated' || cachePlan.shouldCache;
-      const allMeshes: MeshData[] = []; // Collect all meshes for federated finalize or cache write
+      const retainForFinalizeOrCache = !streamingFileOoc; // a streamed load (primary, never cached) keeps no mesh or shard copies
+      const allMeshes: MeshData[] = []; // Collect all meshes for finalize, the cache write and load stats
       let seenMeshCount = 0, seenVertexCount = 0, seenTriangleCount = 0;
       let hasTexturedMeshes = false;
       const compactRecords = compactRecordsSeen(); // the records the workers returned: the cache write's key and `compact_records`
@@ -2143,7 +2143,7 @@ export function useIfcLoader() {
       metadataAbort.abort();
       releaseCanceller(); // #1959: every exit releases its ownership; freeing waits for the parser's raw handle (geometryHandleDisposal)
       try { appearanceLoad?.finishForModel(useViewerStore.getState().models.get(modelId)); }
-      finally { oocSession.cleanup(() => geometryHandle?.parseSettled()); geometryHandle?.release(); const restore = target.kind === 'primary' ? planReplacedSceneRestore(replacedScene, { initialized, current: isCurrent(), cancelled, modelId, file, freed: Promise.all([options?.freedBefore, geometryHandle?.disposed]) }, (source, reopen, kept) => loadModel(source, reopen, { ...kept, workflowOwner: options?.workflowOwner })) : undefined;
+      finally { oocSession.cleanup(() => geometryHandle?.parseSettled(), true); geometryHandle?.release(); const restore = target.kind === 'primary' ? planReplacedSceneRestore(replacedScene, { initialized, current: isCurrent(), cancelled, modelId, file, freed: Promise.all([options?.freedBefore, geometryHandle?.disposed]) }, (source, reopen, kept) => loadModel(source, reopen, { ...kept, workflowOwner: options?.workflowOwner })) : undefined;
         if (target.kind === 'primary') discardPhantom(file); if (restore) void restore(); } // decided before discardPhantom drops the failed row; the restore defers itself, so this load's caller reads the failure first
     }
   }, [setLoading, setGeometryStreamingActive, setError, setProgress, setIfcDataStore, setGeometryResult, appendGeometryBatch, updateMeshColors, updateCoordinateInfo, loadFromCache, saveToCache, loadFromServer, revalidateServedCacheHit]);

@@ -134,6 +134,20 @@ describe('canStreamFileOutOfCore', () => {
       true,
       'explicit __IFC_LITE_OOC=1 still enables streamingFileOoc on retry',
     );
+    assert.equal(
+      canStreamFileOutOfCore({ ...base(), primary: false, retry: false }),
+      false,
+      'a federated add never streams, even with out-of-core explicitly on',
+    );
+  });
+
+  it('never streams (or reads a ramp) when the server is tried first', () => {
+    stubBrowserEnv({ cores: 8, memory: 8, hasWorker: true });
+    const reads: string[] = [];
+    const ramp = (key: string) => { reads.push(key); return oocOnRamp(key); };
+    assert.equal(canStreamFileOutOfCore({ ...base(), serverFirst: true, readFeatureFlag: ramp }), false);
+    assert.deepEqual(reads, [], 'no PostHog exposure before the server answers');
+    assert.equal(canStreamFileOutOfCore({ ...base(), serverFirst: false, readFeatureFlag: ramp }), true);
   });
 
   it('rejects when PostHog globalInstancing ramp is on or when the worker pool would run a single worker', () => {
@@ -165,9 +179,6 @@ describe('createStreamingFileOocSession', () => {
     assert.equal(session.active, false);
     assert.equal(session.isParserPending(), false);
     assert.equal(session.bindPlacementIdentity(() => {}, () => false), null);
-    const ab = new Uint8Array([1, 2, 3]).buffer;
-    const out = await session.resolveMainThreadSource(ab, new File([], 'a.ifc'));
-    assert.equal(out, ab);
   });
 
   it('resolves placement identity, starts parser once on blocked handoff, clears parserLaunchPending automatically, and wraps blocked source', async () => {
@@ -179,7 +190,7 @@ describe('createStreamingFileOocSession', () => {
 
     let starts = 0;
     const blocked = makeBlockedTransfer('ISO-10303-21;');
-    // Intentionally omit markParserStarted() inside startParser to prove self-enforcement.
+    // startParser does not clear the pending launch itself: the session does.
     session.onBlockedSource(blocked, 'sha256:123', async () => 'fallback', () => { starts++; });
 
     assert.equal(starts, 1);
@@ -193,8 +204,33 @@ describe('createStreamingFileOocSession', () => {
     session.onBlockedSource(blocked, 'sha256:999', async () => 'unused', () => { starts++; });
     assert.equal(starts, 1);
 
-    const src = await session.resolveMainThreadSource(new ArrayBuffer(0), new File([], 'a.ifc'));
+    const src = await session.resolveMainThreadSource(new File([], 'a.ifc'));
     assert.equal(src instanceof ArrayBuffer, false);
+
+    // The load's end drops the source so a surviving closure cannot pin it (#2183).
+    session.cleanup(() => { starts++; }, true);
+    assert.equal(session.getBlockedSource(), null);
+    assert.equal(starts, 1);
+  });
+
+  it('hands the parser the SAB a geometry fallback read, and copies it for a main-thread parse', async () => {
+    const session = createStreamingFileOocSession(true);
+    const sab = new SharedArrayBuffer(3);
+    new Uint8Array(sab).set([1, 2, 3]);
+    let starts = 0;
+    session.onBlockedSource(sab, undefined, async () => 'fallback', () => { starts++; });
+    assert.equal(starts, 1);
+    assert.equal(session.getBlockedSource(), sab, 'the parser worker reads the SAB, never the file again');
+    const src = await session.resolveMainThreadSource(new File([new Uint8Array([9])], 'a.ifc'));
+    assert.ok(src instanceof ArrayBuffer);
+    assert.deepEqual([...new Uint8Array(src as ArrayBuffer)], [1, 2, 3]);
+  });
+
+  it('reads the file on the main thread only when geometry handed over no source', async () => {
+    const session = createStreamingFileOocSession(true);
+    session.onFallbackToDirectFile(async () => 'fallback', () => {});
+    const src = await session.resolveMainThreadSource(new File([new Uint8Array([7, 8])], 'a.ifc'));
+    assert.deepEqual([...new Uint8Array(src as ArrayBuffer)], [7, 8]);
   });
 
   it('falls back to fallbackIdentity when blocked handoff passes identity=undefined, and degrades rejected/throwing fallbacks safely', async () => {

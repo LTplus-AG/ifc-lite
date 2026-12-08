@@ -174,7 +174,7 @@ export function RawStepRow({
             }}
             className={`flex-1 min-w-0 h-7 px-2 text-xs font-mono bg-card border outline-none focus:ring-1 ${
               error
-                ? 'border-danger-border focus:ring-red-400'
+                ? 'border-danger-border focus:ring-line-strong'
                 : 'border-overlay-accent/40 focus:ring-overlay-accent'
             }`}
             spellCheck={false}
@@ -194,7 +194,7 @@ export function RawStepRow({
         <button
           type="button"
           onClick={() => onNavigate(refTargetId)}
-          className="min-w-0 text-left font-mono text-xs truncate px-1.5 py-0.5 rounded text-emerald-700 dark:text-emerald-400 bg-emerald-50/50 dark:bg-emerald-950/25 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 hover:underline decoration-dotted underline-offset-2"
+          className="min-w-0 text-left font-mono text-xs truncate px-1.5 py-0.5 rounded text-foreground bg-muted hover:bg-accent hover:underline decoration-dotted underline-offset-2"
           title={t('properties.rawStepRow.drillIntoTooltip', { token: display })}
         >
           {display}
@@ -258,9 +258,9 @@ export function RawStepRow({
           <IconButton
             label={t('properties.rawStepRow.editTooltip')}
             onClick={startEdit}
-            className="h-6 w-6 p-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
+            className="h-6 w-6 p-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-ink-3 hover:text-foreground group-hover:text-foreground transition-opacity"
           >
-            <PenLine className="h-3.5 w-3.5 text-overlay-accent" />
+            <PenLine className="h-3.5 w-3.5" />
           </IconButton>
         ) : (
           <span className="h-6 w-6" aria-hidden />

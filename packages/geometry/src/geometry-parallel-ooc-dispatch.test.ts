@@ -320,7 +320,7 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
     delete (globalThis as { __IFC_LITE_OOC_STATS__?: unknown }).__IFC_LITE_OOC_STATS__;
   });
 
-  it('restarts canonical whole-file prepass on fail-closed sparse-facts.unsupported fallback and preserves strict FIFO worker setup order (file-backed and SAB-backed)', async () => {
+  it('restarts canonical whole-file prepass on fail-closed sparse-facts.unsupported fallback and preserves strict FIFO worker setup order (file-backed)', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.spyOn(console, 'warn').mockImplementation(() => {});
 
@@ -455,7 +455,45 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
     };
 
     await runFallbackCase('file');
-    await runFallbackCase('sab');
+  });
+
+  it('keeps a SAB-backed out-of-core load on the sharded whole-file pre-pass, whose affinity column per-batch instancing needs (#13010)', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    type Msg = { type: string; [k: string]: unknown };
+    const created: Array<{ received: Msg[] }> = [];
+    vi.stubGlobal('Worker', vi.fn().mockImplementation(function () {
+      const worker = {
+        onmessage: null as ((e: { data: unknown }) => void) | null,
+        onerror: null as ((e: unknown) => void) | null,
+        terminate: vi.fn(),
+        received: [] as Msg[],
+        postMessage(message: Msg) {
+          worker.received.push(message);
+          if (message.type !== 'scan-shard') return;
+          const first = message.shardIndex === 0;
+          queueMicrotask(() => worker.onmessage?.({ data: {
+            type: 'shard-result', shardIndex: message.shardIndex,
+            ids: Uint32Array.of(first ? 2 : 1), starts: Uint32Array.of(message.rangeStart as number), lengths: Uint32Array.of(4),
+            classes: Uint8Array.of(2), handoff: first ? (message.rangeEnd as number) : -1,
+            typeIndices: Uint16Array.of(0), typeStrings: ['IFCPROJECT'],
+          } }));
+        },
+      };
+      created.push(worker);
+      return worker;
+    }));
+    const shared = new SharedArrayBuffer(10 * 1024 * 1024);
+    const controller = new AbortController();
+    const gen = processParallel(new Uint8Array(shared), new CoordinateHandler(), undefined, shared, {
+      outOfCore: true, workerCountOverride: 2, globalInstancing: false, signal: controller.signal,
+    });
+    const drained = (async () => { for await (const _ev of gen) { /* pull */ } })();
+    const prepassTypes = () => created.flatMap((w) => w.received.map((m) => m.type)).filter((t) => t.startsWith('prepass-streaming'));
+    for (let i = 0; i < 100 && prepassTypes().length === 0; i++) await new Promise((r) => setTimeout(r, 5));
+    expect(prepassTypes()).toEqual(['prepass-streaming-sharded']);
+    controller.abort();
+    await drained;
   });
 
   it('startHungJobMonitor resolves IFC keyword past file midpoint on both SAB and BlockedSourceTransfer via readJobRangeFromSource', () => {

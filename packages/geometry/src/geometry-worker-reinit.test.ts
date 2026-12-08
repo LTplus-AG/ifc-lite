@@ -24,6 +24,7 @@ const wasm = vi.hoisted(() => {
     }
     sparseBegin(preamble: Uint8Array) { this.state.sparsePreambleBytes = preamble.byteLength; }
     sparseSetInverseEdges() {}
+    sparseStats() { return Float64Array.of(0); }
     free() { this.state.freed = true; }
   }
   return { created, MockIfcAPI, init: vi.fn(async () => undefined), initSync: vi.fn() };

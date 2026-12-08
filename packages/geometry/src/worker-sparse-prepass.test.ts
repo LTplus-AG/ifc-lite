@@ -307,6 +307,72 @@ describe('runSparsePrepass', () => {
     }
   });
 
+  it('installs the forward closure of a Stage 1 miss, so a reference chain deeper than the retry budget resolves in one retry (#13010)', () => {
+    // The RTC vertex probe stops at the first uninstalled record, so with only the missed id installed each
+    // reference level (rep -> mapped item -> map -> brep -> ... -> each polyloop point) cost one retry.
+    const depth = 24; // > MAX_STAGE_RETRIES (16)
+    const records: Array<{ id: number; text: string; cls: number; type: string }> = [
+      { id: 1, text: '#1=IFCPROJECT();\n', cls: 2, type: 'IFCPROJECT' },
+      { id: 2, text: '#2=IFCWALL();\n', cls: 0x80, type: 'IFCWALL' },
+    ];
+    for (let i = 0; i < depth; i++) records.push({ id: 100 + i, text: `#${100 + i}=IFCCARTESIANPOINT();\n`, cls: 0, type: 'IFCCARTESIANPOINT' });
+    const fixture = buildSourceAndIndex('ISO-10303-21;\nDATA;\n', records);
+    const installed = new Set<number>();
+    const firstMissing = (): number | undefined => { for (let i = 0; i < depth; i++) if (!installed.has(100 + i)) return 100 + i; return undefined; };
+    const mock = makeMockApi({
+      stage1: () => {
+        const miss = firstMissing();
+        return {
+          meta: { type: 'meta', unitScale: 1, planeAngleToRadians: 1, rtcOffset: new Float64Array(3), needsShift: false },
+          sparseFacts: { type: 'sparse-facts', preamble: new Uint8Array(0), inverseTargets: new Uint32Array(0), inverseReferrers: new Uint32Array(0) },
+          rtcSampleCount: 1, rtcResolved: miss === undefined, misses: miss === undefined ? new Uint32Array(0) : Uint32Array.of(miss),
+        };
+      },
+    });
+    mock.raw.sparseInstall.mockImplementation((spans: Uint32Array) => { for (let i = 0; i < spans.length; i += 3) installed.add(spans[i]); });
+    // Each chain record references the next one; the closure walk returns what is still uninstalled.
+    mock.raw.sparseExpand.mockImplementation((walk: Uint32Array) => Uint32Array.from(
+      Array.from(walk, (id) => id + 1).filter((id) => id < 100 + depth && !installed.has(id)),
+    ));
+    const events: Record<string, unknown>[] = [];
+    runSparsePrepass(mock.api, { type: 'prepass-streaming-sparse', ...fixture }, (evt) => events.push(evt));
+    expect(events.find((e) => typeof e.unsupported === 'string')).toBeUndefined();
+    expect(mock.stageCalls[1]).toHaveLength(2);
+    expect(installed.size).toBeGreaterThanOrEqual(depth);
+  });
+
+  it('caps the Stage 1 closure reads per load, so a huge sampled closure falls back to one level per retry and refuses (#13010)', () => {
+    const depth = 24;
+    const huge = `#101=IFCCARTESIANPOINTLIST3D(${'0'.repeat(33 * 1024 * 1024)});\n`; // past the 32 MiB closure cap on its own
+    const records: Array<{ id: number; text: string; cls: number; type: string }> = [
+      { id: 1, text: '#1=IFCPROJECT();\n', cls: 2, type: 'IFCPROJECT' },
+      { id: 2, text: '#2=IFCWALL();\n', cls: 0x80, type: 'IFCWALL' },
+    ];
+    for (let i = 0; i < depth; i++) records.push({ id: 100 + i, text: i === 1 ? huge : `#${100 + i}=IFCCARTESIANPOINT();\n`, cls: 0, type: 'IFCCARTESIANPOINT' });
+    const fixture = buildSourceAndIndex('ISO-10303-21;\nDATA;\n', records);
+    const installed = new Set<number>();
+    const firstMissing = (): number | undefined => { for (let i = 0; i < depth; i++) if (!installed.has(100 + i)) return 100 + i; return undefined; };
+    const mock = makeMockApi({
+      stage1: () => {
+        const miss = firstMissing();
+        return {
+          meta: { type: 'meta', unitScale: 1, planeAngleToRadians: 1, rtcOffset: new Float64Array(3), needsShift: false },
+          sparseFacts: { type: 'sparse-facts', preamble: new Uint8Array(0), inverseTargets: new Uint32Array(0), inverseReferrers: new Uint32Array(0) },
+          rtcSampleCount: 1, rtcResolved: miss === undefined, misses: miss === undefined ? new Uint32Array(0) : Uint32Array.of(miss),
+        };
+      },
+    });
+    mock.raw.sparseInstall.mockImplementation((spans: Uint32Array) => { for (let i = 0; i < spans.length; i += 3) installed.add(spans[i]); });
+    mock.raw.sparseExpand.mockImplementation((walk: Uint32Array) => Uint32Array.from(
+      Array.from(walk, (id) => id + 1).filter((id) => id < 100 + depth && !installed.has(id)),
+    ));
+    const events: Record<string, unknown>[] = [];
+    runSparsePrepass(mock.api, { type: 'prepass-streaming-sparse', ...fixture }, (evt) => events.push(evt));
+    expect(events.map((e) => e.unsupported).filter(Boolean)).toEqual(['sparse pre-pass Stage 1 exceeded retry budget']);
+    expect(installed.has(101)).toBe(true);
+    expect(installed.has(100 + depth - 1)).toBe(false);
+  });
+
   it('schedules bare CLASS_SITE (3) from Rust shard classifier unless IFCSITE is disabled while always passing sitePos to Stage 1', () => {
     const step = [
       'ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n',

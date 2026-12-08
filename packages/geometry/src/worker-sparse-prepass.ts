@@ -26,7 +26,7 @@ const CLASS_REL_DEFINES_BY_TYPE = 12, CLASS_MATERIAL_LAYER_SET = 13;
 const CLASS_FLAG_TYPE_CANDIDATE = 0x40, CLASS_FLAG_GEOMETRY_JOB = 0x80;
 // Stage 1 grows RTC candidates to at most MAX_RTC_CANDIDATES, then refuses (each pass re-decodes the whole list).
 const FIRST_WAVE_JOBS = 1024, INITIAL_RTC_SAMPLE_COUNT = 64, RTC_BATCH_STEP = 128, MAX_STAGE_RETRIES = 16, MAX_RTC_CANDIDATES = 8192;
-const MAX_SPARSE_HEADER_BYTES = 2 * 1024 * 1024;
+const MAX_SPARSE_HEADER_BYTES = 2 * 1024 * 1024, MAX_STAGE1_CLOSURE_BYTES = 32 * 1024 * 1024;
 
 export interface GeometryWorkerPrePassSparseMessage {
   type: 'prepass-streaming-sparse';
@@ -235,11 +235,15 @@ export function runSparsePrepass(
     if (colourMapIdsArr.length > 0) installSparseIds(api, source, index, colourMapIdsArr, stats, scratch);
     if (textureMapIdsArr.length > 0) installSparseIds(api, source, index, textureMapIdsArr, stats, scratch);
 
-    const handleMisses = (misses: Uint32Array, canRetry: boolean): boolean => {
+    // `closure`: Stage 1's RTC probe stops at the first uninstalled record, so install a miss's forward closure; capped per load (a sampled site's terrain must not fill the heap), then one level per retry.
+    let closureBytes = 0; const handleMisses = (misses: Uint32Array, canRetry: boolean, closure = false): boolean => {
       const { known, absent } = splitMisses(misses, index);
       if (absent.length > 0) api.sparseMarkAbsent(absent);
       if (!canRetry || (known.length === 0 && absent.length === 0)) return false;
+      const b0 = stats.bytesRead;
       if (known.length > 0) installSparseIds(api, source, index, known, stats, scratch);
+      if (closure && known.length > 0) ensureSparseClosure(api, source, index, known, stats, undefined, scratch, MAX_STAGE1_CLOSURE_BYTES - closureBytes - (stats.bytesRead - b0));
+      if (closure) closureBytes += stats.bytesRead - b0;
       return true;
     };
     const runStage = <T extends { misses: Uint32Array }>(stage: number, packed: Uint32Array, scalars: Float64Array): T => {
@@ -270,7 +274,7 @@ export function runSparsePrepass(
         EMPTY_F64,
       ) as typeof metaResult;
       if (typeof metaResult.sparseFacts.unsupported === 'string') { emitRefusal(metaResult.sparseFacts.unsupported); return; }
-      if (handleMisses(metaResult.misses, missAttempts < MAX_STAGE_RETRIES)) { missAttempts++; continue; }
+      if (handleMisses(metaResult.misses, missAttempts < MAX_STAGE_RETRIES, true)) { missAttempts++; continue; }
       if (metaResult.misses.length > 0) { emitRefusal('sparse pre-pass Stage 1 exceeded retry budget'); return; }
       if (!metaResult.rtcResolved && rtcCandidates.length >= MAX_RTC_CANDIDATES && expandRtcCandidates(0)) { emitRefusal('sparse pre-pass RTC sample budget exhausted'); return; }
       if (!metaResult.rtcResolved && expandRtcCandidates(RTC_BATCH_STEP)) {

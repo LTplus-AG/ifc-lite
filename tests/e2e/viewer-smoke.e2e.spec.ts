@@ -105,6 +105,7 @@ test('serves the Subsoil package handoff discovery document directly', async ({ 
     apps: [{
       id: 'ifc-lite',
       name: 'IFC Lite',
+      description: 'Open and inspect IFC models in your browser.',
       protocol: 'oci-handoff/1',
       launch_path: '/open-artifact',
       callback_paths: ['/open-artifact/callback', '/oauth/registry/callback'],

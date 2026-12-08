@@ -730,7 +730,7 @@ fn a_polygon_closing_vertex_with_equal_coordinates_is_dropped_12610() {
 }
 
 #[test]
-fn a_closed_set_with_a_face_wound_against_its_neighbours_is_a_surface_model() {
+fn a_closed_set_with_a_face_wound_against_its_neighbours_is_a_surface_model_12565() {
     // (1,2,3) runs each of its edges the way the neighbouring face does: every edge is still met twice.
     let (out, warnings) =
         convert("IFC4", &cube(".T.", "$").replace("((1,3,2),", "((1,2,3),")).unwrap();
@@ -758,7 +758,7 @@ fn frame(bottom_hole: &str, top_hole: &str) -> String {
 }
 
 #[test]
-fn a_closed_set_with_a_tunnel_is_checked_by_the_direction_its_holes_are_written() {
+fn a_closed_set_with_a_tunnel_is_checked_by_the_direction_its_holes_are_written_12565() {
     // Holes stored against their outer loop are written .T., holes stored with it .F.: both shells close.
     for (bottom, top, suffix) in [("(9,10,11,12)", "(13,16,15,14)", ",.T.);"), ("(9,12,11,10)", "(13,14,15,16)", ",.F.);")] {
         let (out, warnings) = convert("IFC4", &frame(bottom, top)).unwrap();
@@ -778,7 +778,7 @@ fn touching(closed: &str) -> String {
 }
 
 #[test]
-fn a_closed_set_whose_two_solids_touch_at_one_point_is_refused() {
+fn a_closed_set_whose_two_solids_touch_at_one_point_is_refused_12565() {
     let error = convert("IFC4", &touching(".T.")).unwrap_err();
     assert_eq!(error, "Cannot convert #11 (IFCTRIANGULATEDFACESET) to IFC2X3: its closed faces touch at a point without sharing an edge there, and an IfcClosedShell must be a 2-manifold");
     // A representation written first over it and a set that converts is left to the set's refusal, which names the cause.

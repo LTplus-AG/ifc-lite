@@ -598,7 +598,7 @@ describe('tessellation follow-ups (#12610)', () => {
     expect(ofType(step, 'IFCCLOSEDSHELL')).toHaveLength(0);
   });
 
-  it('writes a closed set with a face wound against its neighbours as a surface model', async () => {
+  it('writes a closed set with a face wound against its neighbours as a surface model (#12565)', async () => {
     // (1,2,3) runs each of its edges the way the neighbouring face does: every edge is still met twice.
     const flipped = cube('.T.').replace('((1,3,2),', '((1,2,3),');
     const { step, warnings } = await convert(flipped);
@@ -609,7 +609,7 @@ describe('tessellation follow-ups (#12610)', () => {
     expect(entry).toMatchObject({ kind: 'lossy', targetType: 'IFCFACEBASEDSURFACEMODEL', droppedAttributes: ['Closed'] });
   });
 
-  it('checks a closed set with a tunnel by the direction its holes are written, whichever way they are stored', async () => {
+  it('checks a closed set with a tunnel by the direction its holes are written, whichever way they are stored (#12565)', async () => {
     // A 3 x 3 x 1 block with a 1 x 1 hole through it: the bottom and top faces each have a hole, four walls line the tunnel.
     const frame = (bottomHole: string, topHole: string) => `${CONTEXT}
 #10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(3.,0.,0.),(3.,3.,0.),(0.,3.,0.),(0.,0.,1.),(3.,0.,1.),(3.,3.,1.),(0.,3.,1.),(1.,1.,0.),(2.,1.,0.),(2.,2.,0.),(1.,2.,0.),(1.,1.,1.),(2.,1.,1.),(2.,2.,1.),(1.,2.,1.)));
@@ -634,7 +634,7 @@ ${shape(12, '#11')}`;
     }
   });
 
-  it('refuses a closed set whose two solids touch at one point, and writes the same faces unclosed as a surface model', async () => {
+  it('refuses a closed set whose two solids touch at one point, and writes the same faces unclosed as a surface model (#12565)', async () => {
     // A second cube shifted by (1,1,1) whose first corner is the first cube's point 7.
     const touching = (closed: string) => `${CONTEXT}
 #10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(1.,1.,0.),(0.,1.,0.),(0.,0.,1.),(1.,0.,1.),(1.,1.,1.),(0.,1.,1.),(2.,1.,1.),(2.,2.,1.),(1.,2.,1.),(1.,1.,2.),(2.,1.,2.),(2.,2.,2.),(1.,2.,2.)));

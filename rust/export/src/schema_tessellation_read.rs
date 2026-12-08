@@ -233,6 +233,7 @@ impl<'a> Index<'a> {
 
     pub(crate) fn representations(&self, sets: &[Set], refused: &[Refusal]) -> HashMap<u32, Option<&'static str>> {
         let by_id: HashMap<u32, usize> = sets.iter().enumerate().map(|(i, s)| (s.id, i)).collect();
+        let refused: std::collections::HashSet<u32> = refused.iter().map(|r| r.id).collect();
         let mut reps: HashMap<u32, Option<&'static str>> = HashMap::new();
         for (&id, ty) in &self.kinds {
             if ty != SHAPE {
@@ -255,7 +256,7 @@ impl<'a> Index<'a> {
                 .collect();
             // A representation over a refused set is left to that set's refusal, the reason the export gives.
             if !items.iter().any(|item| by_id.contains_key(item))
-                || items.iter().any(|item| refused.iter().any(|r| r.id == *item))
+                || items.iter().any(|item| refused.contains(item))
             {
                 continue;
             }

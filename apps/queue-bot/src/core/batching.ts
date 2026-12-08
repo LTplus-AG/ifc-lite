@@ -7,9 +7,9 @@
  *
  * **Size.** A batch holds up to `batching.max_size` consecutive PRs from the
  * head of the queue while the recent failure rate is below
- * `batching.adaptive_below_failure_rate`; otherwise one PR. The failure rate is
- * per PR, over the last `OUTCOME_WINDOW` PRs that finished queue testing
- * (`DoMemory.recentOutcomes`):
+ * `batching.adaptive_below_failure_rate`. Otherwise the limit is
+ * `batching.min_size`. The failure rate is per PR, over the last
+ * `OUTCOME_WINDOW` PRs that finished queue testing (`DoMemory.recentOutcomes`):
  *
  * - `merged`: the PR landed from a queue batch (`recordMerge`);
  * - `failed`: the PR was ejected for a real CI failure on a queue ref
@@ -18,8 +18,8 @@
  * Conflicts, readiness losses, head pushes, timeouts and infra or flake
  * failures are not outcomes: they say nothing about whether a PR's change is
  * broken. Below `MIN_OUTCOMES` outcomes (a fresh Durable Object) the rate is
- * unknown and the size is 1. A bisected batch counts one `failed` for the
- * culprit and one `merged` per innocent PR, never a failure per retest.
+ * unknown. A bisected batch counts one `failed` for the culprit and one
+ * `merged` per innocent PR, never a failure per retest.
  *
  * **Bisection.** A multi-PR batch that fails for a real reason does not eject
  * anyone. Its unmerged PRs get a bisect group (`EntryMemory.group`) and go
@@ -37,7 +37,7 @@ import type { BatchEntry, DoMemory, PrState } from './world.js';
 
 /** PR outcomes the failure rate is computed over. */
 export const OUTCOME_WINDOW = 20;
-/** Fewer outcomes than this: the rate is unknown and batches hold one PR. */
+/** Fewer outcomes than this: the rate is unknown. */
 export const MIN_OUTCOMES = 5;
 
 export type PrOutcome = 'merged' | 'failed';
@@ -63,17 +63,17 @@ export function failureRate(mem: DoMemory): FailureRate {
 
 /** How many PRs a new batch may hold this tick. */
 export function batchSize(mem: DoMemory, policy: QueuePolicy): number {
-  const { maxSize, adaptiveBelowFailureRate } = policy.batching;
+  const { maxSize, minSize, adaptiveBelowFailureRate } = policy.batching;
   if (maxSize <= 1) return 1;
   const { rate } = failureRate(mem);
-  return rate !== null && rate < adaptiveBelowFailureRate ? maxSize : 1;
+  return rate !== null && rate < adaptiveBelowFailureRate ? maxSize : minSize;
 }
 
 /** One line for `/queue status`. */
 export function batchSizeText(mem: DoMemory, policy: QueuePolicy): string {
   const r = failureRate(mem);
   const rate = r.rate === null ? `unknown below ${MIN_OUTCOMES} outcomes` : `${r.failed} of the last ${r.total} PRs failed`;
-  return `Batch size: ${batchSize(mem, policy)} (max ${policy.batching.maxSize}; ${rate}; multi-PR batches while under ${+(policy.batching.adaptiveBelowFailureRate * 100).toFixed(2)}%).`;
+  return `Batch size: ${batchSize(mem, policy)} (min ${policy.batching.minSize}, max ${policy.batching.maxSize}; ${rate}; max applies below ${+(policy.batching.adaptiveBelowFailureRate * 100).toFixed(2)}%).`;
 }
 
 /** The bisect group a queued PR is in, or undefined. */

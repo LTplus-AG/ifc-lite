@@ -34,7 +34,7 @@ import { parsePolicy } from '../core/policy.js';
 import type { Command, DoMemory, Millis, PrState, QueuePolicy, World } from '../core/world.js';
 import type { GitHubClient } from './client.js';
 import type { RepoRef } from './commit-message.js';
-import { GitHubApiError } from './errors.js';
+import { BudgetExceededError, GitHubApiError, RateLimitError } from './errors.js';
 import {
   CONTEXTS_PAGE_QUERY,
   buildContextsBatchQuery,
@@ -292,15 +292,27 @@ async function listFiles(client: GitHubClient, api: string, pr: number): Promise
   return files.map((f) => f.filename);
 }
 
-/** Fork PRs: approved when Actions ran at the head and no run awaits approval. Unreadable is not approved. */
+/** Label toggles and edits add runs at one head. A head with more runs than this holds: an unread run may await approval. */
+const FORK_RUN_PAGES = 3;
+
+/**
+ * Fork PRs: approved when Actions ran at the head and each workflow has a run past approval. Per workflow, because
+ * a queue label spawns `labeled` runs that await approval again on an already approved head (#12995). Unreadable is not approved.
+ */
 async function forkRunsApproved(client: GitHubClient, api: string, headSha: string): Promise<boolean> {
   try {
-    const res = await client.get<{ workflow_runs: Array<{ conclusion: string | null }> }>(`${api}/actions/runs`, {
-      query: { head_sha: headSha, event: 'pull_request', per_page: 30 },
-    });
-    const runs = res.data.workflow_runs;
-    return runs.length > 0 && runs.every((r) => r.conclusion !== 'action_required');
-  } catch {
+    const pages = await client.paginatePages<{ total_count?: number; workflow_runs: Array<{ workflow_id: number; conclusion: string | null }> }>(
+      `${api}/actions/runs`,
+      { query: { head_sha: headSha, event: 'pull_request', exclude_pull_requests: true } },
+      FORK_RUN_PAGES,
+    );
+    const runs = pages.flatMap((p) => p.workflow_runs);
+    if (runs.length < (pages[0]?.total_count ?? 0)) return false;
+    const approved = new Set(runs.filter((r) => r.conclusion !== 'action_required').map((r) => r.workflow_id));
+    return runs.length > 0 && runs.every((r) => approved.has(r.workflow_id));
+  } catch (error) {
+    if (error instanceof RateLimitError || error instanceof BudgetExceededError) throw error;
+    /* swallow-ok: an unreadable run list holds the fork PR, which is the safe answer */
     return false;
   }
 }

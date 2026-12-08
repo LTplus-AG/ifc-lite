@@ -10,7 +10,7 @@
 //! naming its first point or its coordinates again, is collapsed; any other repeat, or fewer than
 //! three distinct points, leaves the loop out.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::schema_structural_axes::list_items;
 use crate::schema_structural_links::slot_unset;
@@ -93,6 +93,67 @@ pub(crate) fn loop_area(indices: &[usize], points: &[Point]) -> [f64; 3] {
         }
     }
     area
+}
+
+/// Whether `hole` winds as `outer` does: its bound is then written `.F.`, since a hole's effective winding opposes its outer loop.
+pub(crate) fn same_winding(outer: &[usize], hole: &[usize], points: &[Point]) -> bool {
+    let (normal, area) = (loop_area(outer, points), loop_area(hole, points));
+    normal[0] * area[0] + normal[1] * area[1] + normal[2] * area[2] > 0.0
+}
+
+/// Whether every edge of `faces`, each loop in the direction it is written, is met once each way, as the faces of an `IfcClosedShell` meet.
+pub(crate) fn sealed(faces: &[Face], points: &[Point]) -> bool {
+    let mut uses: HashMap<(usize, usize), usize> = HashMap::new();
+    for (outer, voids) in faces {
+        let written = voids.iter().map(|hole| {
+            let mut hole = hole.clone();
+            if same_winding(outer, &hole, points) {
+                hole.reverse();
+            }
+            hole
+        });
+        for lp in std::iter::once(outer.clone()).chain(written) {
+            for i in 0..lp.len() {
+                *uses.entry((lp[i], lp[(i + 1) % lp.len()])).or_default() += 1;
+            }
+        }
+    }
+    uses.iter().all(|(&(p, q), &n)| n == 1 && uses.get(&(q, p)) == Some(&1))
+}
+
+/// Whether a point of sealed `faces` is reached by fans of faces that share no edge there, as closed parts touching at one
+/// point are: an `IfcClosedShell` must be a 2-manifold, and such a set is refused rather than split into solids.
+pub(crate) fn pinched(faces: &[Face]) -> bool {
+    fn find(parent: &mut [usize], mut c: usize) -> usize {
+        while parent[c] != c {
+            parent[c] = parent[parent[c]];
+            c = parent[c];
+        }
+        c
+    }
+    let (mut parent, mut point_of) = (Vec::new(), Vec::new());
+    // Each corner of a loop meets the corner across each of its two edges at the same point.
+    let mut across: HashMap<(usize, usize), usize> = HashMap::new();
+    for lp in faces.iter().flat_map(|(outer, voids)| std::iter::once(outer).chain(voids)) {
+        for i in 0..lp.len() {
+            let corner = parent.len();
+            parent.push(corner);
+            point_of.push(lp[i]);
+            for q in [lp[(i + lp.len() - 1) % lp.len()], lp[(i + 1) % lp.len()]] {
+                if let Some(&other) = across.get(&(lp[i], q)) {
+                    let (a, b) = (find(&mut parent, corner), find(&mut parent, other));
+                    parent[a] = b;
+                } else {
+                    across.insert((lp[i], q), corner);
+                }
+            }
+        }
+    }
+    let mut fan: HashMap<usize, usize> = HashMap::new();
+    (0..parent.len()).any(|corner| {
+        let root = find(&mut parent, corner);
+        *fan.entry(point_of[corner]).or_insert(root) != root
+    })
 }
 
 /// `at` without a point repeated back to back (the ring's end meeting its start included), or `None` when fewer than three distinct points, or any repeat, remain.

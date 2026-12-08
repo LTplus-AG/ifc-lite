@@ -482,7 +482,7 @@ ${shape(12, '#11')}`;
     const { step, warnings } = await convert(open);
     expect(record(step, 11)).toMatch(/^#11=IFCFACEBASEDSURFACEMODEL\(\(/);
     expect(ofType(step, 'IFCCLOSEDSHELL')).toHaveLength(0);
-    expect(warnings.join('\n')).toContain('1 closed face set(s) lost a face or hole that may have had area, or kept faces that do not meet every edge exactly twice');
+    expect(warnings.join('\n')).toContain('1 closed face set(s) lost a face or hole that may have had area, or kept faces that do not meet every edge once each way');
     const [entry] = analyzeConversionLoss(await parse(model('IFC4', open)), 'IFC4', 'IFC2X3').entries.filter((e) => e.sourceType === 'IFCTRIANGULATEDFACESET');
     expect(entry).toMatchObject({ kind: 'lossy', targetType: 'IFCFACEBASEDSURFACEMODEL', droppedAttributes: expect.arrayContaining(['Closed']) });
     // The whole cube with that degenerate triangle added still closes: it stays a brep.
@@ -596,6 +596,58 @@ describe('tessellation follow-ups (#12610)', () => {
     const { step } = await convert(cube('.T.').replace(CUBE_TRIANGLES, '((1,3,2))'));
     expect(record(step, 11)).toMatch(/^#11=IFCFACEBASEDSURFACEMODEL\(/);
     expect(ofType(step, 'IFCCLOSEDSHELL')).toHaveLength(0);
+  });
+
+  it('writes a closed set with a face wound against its neighbours as a surface model', async () => {
+    // (1,2,3) runs each of its edges the way the neighbouring face does: every edge is still met twice.
+    const flipped = cube('.T.').replace('((1,3,2),', '((1,2,3),');
+    const { step, warnings } = await convert(flipped);
+    expect(record(step, 11)).toMatch(/^#11=IFCFACEBASEDSURFACEMODEL\(\(/);
+    expect(ofType(step, 'IFCCLOSEDSHELL')).toHaveLength(0);
+    expect(warnings.join('\n')).toContain('1 closed face set(s) lost a face or hole that may have had area, or kept faces that do not meet every edge once each way');
+    const [entry] = analyzeConversionLoss(await parse(model('IFC4', flipped)), 'IFC4', 'IFC2X3').entries.filter((e) => e.sourceType === 'IFCTRIANGULATEDFACESET');
+    expect(entry).toMatchObject({ kind: 'lossy', targetType: 'IFCFACEBASEDSURFACEMODEL', droppedAttributes: ['Closed'] });
+  });
+
+  it('checks a closed set with a tunnel by the direction its holes are written, whichever way they are stored', async () => {
+    // A 3 x 3 x 1 block with a 1 x 1 hole through it: the bottom and top faces each have a hole, four walls line the tunnel.
+    const frame = (bottomHole: string, topHole: string) => `${CONTEXT}
+#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(3.,0.,0.),(3.,3.,0.),(0.,3.,0.),(0.,0.,1.),(3.,0.,1.),(3.,3.,1.),(0.,3.,1.),(1.,1.,0.),(2.,1.,0.),(2.,2.,0.),(1.,2.,0.),(1.,1.,1.),(2.,1.,1.),(2.,2.,1.),(1.,2.,1.)));
+#11=IFCPOLYGONALFACESET(#10,.T.,(#20,#21,#22,#23,#24,#25,#26,#27,#28,#29),$);
+#20=IFCINDEXEDPOLYGONALFACEWITHVOIDS((1,4,3,2),(${bottomHole}));
+#21=IFCINDEXEDPOLYGONALFACEWITHVOIDS((5,6,7,8),(${topHole}));
+#22=IFCINDEXEDPOLYGONALFACE((1,2,6,5));
+#23=IFCINDEXEDPOLYGONALFACE((2,3,7,6));
+#24=IFCINDEXEDPOLYGONALFACE((3,4,8,7));
+#25=IFCINDEXEDPOLYGONALFACE((4,1,5,8));
+#26=IFCINDEXEDPOLYGONALFACE((9,13,14,10));
+#27=IFCINDEXEDPOLYGONALFACE((10,14,15,11));
+#28=IFCINDEXEDPOLYGONALFACE((11,15,16,12));
+#29=IFCINDEXEDPOLYGONALFACE((12,16,13,9));
+${shape(12, '#11')}`;
+    // Holes stored against their outer loop are written .T., holes stored with it .F.: both shells close.
+    for (const [bottom, top, flag] of [['(9,10,11,12)', '(13,16,15,14)', 'T'], ['(9,12,11,10)', '(13,14,15,16)', 'F']]) {
+      const { step, warnings } = await convert(frame(bottom, top));
+      expect(record(step, 11)).toMatch(/^#11=IFCFACETEDBREP\(/);
+      expect(ofType(step, 'IFCFACEBOUND').map((l) => l.slice(-5))).toEqual([`.${flag}.);`, `.${flag}.);`]);
+      expect(warnings.join('\n')).not.toContain('closed face set(s) lost');
+    }
+  });
+
+  it('refuses a closed set whose two solids touch at one point, and writes the same faces unclosed as a surface model', async () => {
+    // A second cube shifted by (1,1,1) whose first corner is the first cube's point 7.
+    const shifted = CUBE_POINTS.slice(2, -2).split('),(').slice(1).map((p) => `(${p.split(',').map((n) => `${parseFloat(n) + 1}.`).join(',')})`);
+    const second = CUBE_TRIANGLES.slice(1, -1).replace(/\d+/g, (i) => String(i === '1' ? 7 : Number(i) + 7));
+    const touching = (closed: string) => `${CONTEXT}
+#10=IFCCARTESIANPOINTLIST3D((${CUBE_POINTS.slice(1, -1)},${shifted.join(',')}));
+#11=IFCTRIANGULATEDFACESET(#10,$,${closed},(${CUBE_TRIANGLES.slice(1, -1)},${second}),$);
+${shape(12, '#11')}`;
+    await expect(convert(touching('.T.'))).rejects.toThrow('Cannot convert #11 (IFCTRIANGULATEDFACESET) to IFC2X3: its closed faces touch at a point without sharing an edge there, and an IfcClosedShell must be a 2-manifold.');
+    const report = analyzeConversionLoss(await parse(model('IFC4', touching('.T.'))), 'IFC4', 'IFC2X3');
+    expect(report.entries.find((e) => e.sourceType === 'IFCTRIANGULATEDFACESET')).toMatchObject({ kind: 'blocked', expressIds: [11] });
+    expect(report.hasBlocking).toBe(true);
+    const { step } = await convert(touching('.F.'));
+    expect(record(step, 11)).toMatch(/^#11=IFCFACEBASEDSURFACEMODEL\(\(#\d+\)\);$/);
   });
 
   it('drops a polygon closing vertex with equal coordinates at another index', async () => {

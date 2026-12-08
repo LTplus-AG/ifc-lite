@@ -18,10 +18,13 @@
  *   `Closed` is written as the surface model: a solid is a claim the source did
  *   not make, a closed surface model is not a weaker file. So is a closed set
  *   that loses a face or hole naming three or more distinct points (a dropped
- *   face takes its holes), or has kept faces that do not meet
- *   every edge exactly twice: its shell is open. So is a closed set whose faces
+ *   face takes its holes), or has kept faces that do not meet every edge once
+ *   each way, as written (a hole winding with its outer loop is reversed): its
+ *   shell is open or inconsistently oriented. So is a closed set whose faces
  *   fall into patches that share no point: an IfcClosedShell is one connected
- *   shell, so each patch is a face set of the surface model;
+ *   shell, so each patch is a face set of the surface model. A closed set whose
+ *   parts touch at a point without sharing an edge there is refused: an
+ *   IfcClosedShell is a 2-manifold, and no split is guessed;
  * - one `IfcCartesianPoint` per point actually used, shared by every face (and
  *   every face set over the same list) that indexes it; `CoordIndex` is 1-based
  *   and, when `PnIndex` is set, indexes it first;
@@ -49,7 +52,7 @@ import { slotRef, slotUnset, stepString, type SourceRecords } from './schema-con
 import { replaceStepArgument } from './step-argument-parser.js';
 import { withoutComments } from './step-comment-skip.js';
 import { skipStepTrivia } from './step-slot-grammar.js';
-import { indexList, loopArea, planFaces, readPoints, type Face, type Point } from './schema-converter-tessellation-plan.js';
+import { indexList, pinched, planFaces, readPoints, sameWinding, sealed, type Face, type Point } from './schema-converter-tessellation-plan.js';
 import { MAP_LABEL, MAP_TYPES, omitResources, type MapType } from './schema-converter-tessellation-omit.js';
 
 export const TRIANGULATED = 'IFCTRIANGULATEDFACESET';
@@ -61,6 +64,7 @@ export const SHAPE = 'IFCSHAPEREPRESENTATION';
 const REPRESENTATION_TYPE = 2;
 const RETYPED_LABELS = ['tessellation', 'surfaceorsolidmodel'];
 const BOTH_TARGETS = 'IFCFACETEDBREP or IFCFACEBASEDSURFACEMODEL';
+const PINCHED = 'its closed faces touch at a point without sharing an edge there, and an IfcClosedShell must be a 2-manifold';
 
 type Kind = 'brep' | 'surface';
 /** How the pre-pass writes one face set. */
@@ -68,7 +72,7 @@ interface FaceSet {
   kind: Kind;
   /** `Closed` was `$`. */
   unset: boolean;
-  /** `Closed` was `.T.` but a face or hole that may have had area was left out, or the faces kept do not meet every edge exactly twice: the shell is open. */
+  /** `Closed` was `.T.` but a face or hole that may have had area was left out, or the faces kept do not meet every edge once each way: the shell is open or inconsistently oriented. */
   opened: boolean;
   /** `Closed` was `.T.` but the faces fall into patches that share no point: an IfcClosedShell is one connected shell, so each patch is a face set of a surface model. */
   split: boolean;
@@ -145,9 +149,11 @@ export class TessellationConversion {
         // Refused or converted, the set is the one record that stops or replaces what it names.
         lists.set(points, (lists.get(points) ?? 0) + 1);
         if (typeof why === 'string') { this.refused.set(id, why); continue; }
-        // A declared closed set must still meet each edge twice.
-        const opened = closed === '.T.' && (why.opened || !sealed(why.faces, (this.points(points) as readonly Point[]).length));
+        // A declared closed set must still meet each edge once each way, and be one 2-manifold shell.
+        const list = this.points(points) as readonly Point[];
+        const opened = closed === '.T.' && (why.opened || !sealed(why.faces, list));
         const split = closed === '.T.' && !opened && patches(why.faces).length > 1;
+        if (closed === '.T.' && !opened && !split && pinched(why.faces, list.length)) { this.refused.set(id, PINCHED); continue; }
         this.sets.set(id, { kind: closed === '.T.' && !opened && !split ? 'brep' : 'surface', unset: closed === '$', opened, split, lossy: why.left > 0 || why.innerLeft > 0 });
         if (where.normals >= 0 && !slotUnset(slots[where.normals])) this.normals++;
       }
@@ -285,16 +291,7 @@ export class TessellationConversion {
       return bid;
     };
     const faceIds = plan.faces.map(({ outer, inner }) => {
-      const bounds = [bound(outer, true)];
-      if (inner.length > 0) {
-        const normal = loopArea(outer, points);
-        for (const hole of inner) {
-          // A hole's effective winding must oppose the outer loop.
-          const area = loopArea(hole, points);
-          const sameWinding = normal[0] * area[0] + normal[1] * area[1] + normal[2] * area[2] > 0;
-          bounds.push(bound(hole, false, !sameWinding));
-        }
-      }
+      const bounds = [bound(outer, true), ...inner.map((hole) => bound(hole, false, !sameWinding(outer, hole, points)))];
       const fid = this.ids();
       lines.push(`#${fid}=IFCFACE((${bounds.map((b) => `#${b}`).join(',')}));`);
       return fid;
@@ -322,7 +319,7 @@ export class TessellationConversion {
       out.push(`${this.brep + this.surface} tessellated face set(s) were written without IfcTriangulatedFaceSet or IfcPolygonalFaceSet, which IFC2X3 lacks: ${this.brep} as IfcFacetedBrep, ${this.surface} as IfcFaceBasedSurfaceModel (#12565).`);
     }
     if (this.unset > 0) out.push(`${this.unset} face set(s) leave Closed unset and were written as IfcFaceBasedSurfaceModel, not as a solid (#12565).`);
-    if (this.opened > 0) out.push(`${this.opened} closed face set(s) lost a face or hole that may have had area, or kept faces that do not meet every edge exactly twice, and were written as IfcFaceBasedSurfaceModel, not as a solid (#12565).`);
+    if (this.opened > 0) out.push(`${this.opened} closed face set(s) lost a face or hole that may have had area, or kept faces that do not meet every edge once each way, and were written as IfcFaceBasedSurfaceModel, not as a solid (#12565).`);
     if (this.split > 0) out.push(`${this.split} closed face set(s) hold faces that share no point and were written as IfcFaceBasedSurfaceModel, one IfcConnectedFaceSet per body, not as a solid: an IfcClosedShell is one connected shell (#12565).`);
     const gone = [[this.normals, 'face set Normals'], ...MAP_TYPES.map((type) => [this.maps.get(type) ?? 0, MAP_LABEL[type]]), [this.tagLists, 'IfcCartesianPointList3D TagList']].filter(([n]) => (n as number) > 0);
     if (gone.length > 0) out.push(`${gone.map(([n, what]) => `${n} ${what}`).join(', ')} dropped: IFC2X3 has no equivalent for a tessellated face set's normals, point labels, colours or textures (#12565).`);
@@ -354,25 +351,6 @@ function patches(faces: readonly Face[]): number[][] {
     if (group) group.push(i); else groups.set(key, [i]);
   });
   return [...groups.values()];
-}
-
-/** Whether every edge of the loops of `faces`, over `count` points, is met exactly twice, as an IfcClosedShell's edges are. */
-function sealed(faces: readonly Face[], count: number): boolean {
-  const uses = new Map<number, number>();
-  const walk = (loop: readonly number[]): void => {
-    for (let i = 0; i < loop.length; i++) {
-      const p = loop[i], q = loop[(i + 1) % loop.length];
-      // Exact while count stays under about 9.4e7 points: (count + 1)^2 fits a double's integers.
-      const edge = Math.min(p, q) * (count + 1) + Math.max(p, q);
-      uses.set(edge, (uses.get(edge) ?? 0) + 1);
-    }
-  };
-  for (const { outer, inner } of faces) {
-    walk(outer);
-    for (const loop of inner) walk(loop);
-  }
-  for (const n of uses.values()) if (n !== 2) return false;
-  return true;
 }
 
 /** Whether a conversion between the schemas writes face sets as faceted breps or surface models. */

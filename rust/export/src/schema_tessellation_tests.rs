@@ -598,7 +598,7 @@ fn a_closed_set_whose_kept_faces_leave_an_edge_open_is_a_surface_model() {
     assert!(of_type(&out, "IFCCLOSEDSHELL").is_empty());
     assert!(
         warnings.join("\n").contains(
-            "1 closed face set(s) lost a face or hole that may have had area, or kept faces that do not meet every edge exactly twice"
+            "1 closed face set(s) lost a face or hole that may have had area, or kept faces that do not meet every edge once each way"
         ),
         "{warnings:?}"
     );
@@ -727,4 +727,61 @@ fn a_polygon_closing_vertex_with_equal_coordinates_is_dropped_12610() {
         .replace("(1,2,3,4)", "(1,2,3,4,8)");
     let (out, _) = convert("IFC4", &data).unwrap();
     assert_eq!(refs(&of_type(&out, "IFCPOLYLOOP")[0]).len(), 4, "{out}");
+}
+
+#[test]
+fn a_closed_set_with_a_face_wound_against_its_neighbours_is_a_surface_model() {
+    // (1,2,3) runs each of its edges the way the neighbouring face does: every edge is still met twice.
+    let (out, warnings) =
+        convert("IFC4", &cube(".T.", "$").replace("((1,3,2),", "((1,2,3),")).unwrap();
+    assert!(record(&out, 11).starts_with("#11=IFCFACEBASEDSURFACEMODEL(("), "{out}");
+    assert!(of_type(&out, "IFCCLOSEDSHELL").is_empty());
+    assert!(warnings.join("\n").contains("1 closed face set(s) lost a face or hole that may have had area, or kept faces that do not meet every edge once each way"));
+}
+
+/// A 3 x 3 x 1 block with a 1 x 1 hole through it: the bottom and top faces each have a hole, four walls line the tunnel.
+fn frame(bottom_hole: &str, top_hole: &str) -> String {
+    format!("{CONTEXT}
+#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(3.,0.,0.),(3.,3.,0.),(0.,3.,0.),(0.,0.,1.),(3.,0.,1.),(3.,3.,1.),(0.,3.,1.),(1.,1.,0.),(2.,1.,0.),(2.,2.,0.),(1.,2.,0.),(1.,1.,1.),(2.,1.,1.),(2.,2.,1.),(1.,2.,1.)));
+#11=IFCPOLYGONALFACESET(#10,.T.,(#20,#21,#22,#23,#24,#25,#26,#27,#28,#29),$);
+#20=IFCINDEXEDPOLYGONALFACEWITHVOIDS((1,4,3,2),({bottom_hole}));
+#21=IFCINDEXEDPOLYGONALFACEWITHVOIDS((5,6,7,8),({top_hole}));
+#22=IFCINDEXEDPOLYGONALFACE((1,2,6,5));
+#23=IFCINDEXEDPOLYGONALFACE((2,3,7,6));
+#24=IFCINDEXEDPOLYGONALFACE((3,4,8,7));
+#25=IFCINDEXEDPOLYGONALFACE((4,1,5,8));
+#26=IFCINDEXEDPOLYGONALFACE((9,13,14,10));
+#27=IFCINDEXEDPOLYGONALFACE((10,14,15,11));
+#28=IFCINDEXEDPOLYGONALFACE((11,15,16,12));
+#29=IFCINDEXEDPOLYGONALFACE((12,16,13,9));
+{}", shape("#11"))
+}
+
+#[test]
+fn a_closed_set_with_a_tunnel_is_checked_by_the_direction_its_holes_are_written() {
+    // Holes stored against their outer loop are written .T., holes stored with it .F.: both shells close.
+    for (bottom, top, suffix) in [("(9,10,11,12)", "(13,16,15,14)", ",.T.);"), ("(9,12,11,10)", "(13,14,15,16)", ",.F.);")] {
+        let (out, warnings) = convert("IFC4", &frame(bottom, top)).unwrap();
+        assert!(record(&out, 11).starts_with("#11=IFCFACETEDBREP("), "{out}");
+        let bounds = of_type(&out, "IFCFACEBOUND");
+        assert!(bounds.len() == 2 && bounds.iter().all(|b| b.ends_with(suffix)), "{out}");
+        assert!(!warnings.join("\n").contains("closed face set(s) lost"));
+    }
+}
+
+/// A second cube shifted by (1,1,1) whose first corner is the first cube's point 7.
+fn touching(closed: &str) -> String {
+    format!("{CONTEXT}
+#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(1.,1.,0.),(0.,1.,0.),(0.,0.,1.),(1.,0.,1.),(1.,1.,1.),(0.,1.,1.),(2.,1.,1.),(2.,2.,1.),(1.,2.,1.),(1.,1.,2.),(2.,1.,2.),(2.,2.,2.),(1.,2.,2.)));
+#11=IFCTRIANGULATEDFACESET(#10,$,{closed},({},(7,10,9),(7,11,10),(12,13,14),(12,14,15),(7,9,13),(7,13,12),(9,10,14),(9,14,13),(10,11,15),(10,15,14),(11,7,12),(11,12,15)),$);
+{}", &CUBE_TRIANGLES[1..CUBE_TRIANGLES.len() - 1], shape("#11"))
+}
+
+#[test]
+fn a_closed_set_whose_two_solids_touch_at_one_point_is_refused() {
+    let error = convert("IFC4", &touching(".T.")).unwrap_err();
+    assert_eq!(error, "Cannot convert #11 (IFCTRIANGULATEDFACESET) to IFC2X3: its closed faces touch at a point without sharing an edge there, and an IfcClosedShell must be a 2-manifold");
+    let (out, _) = convert("IFC4", &touching(".F.")).unwrap();
+    let model = record(&out, 11);
+    assert!(model.starts_with("#11=IFCFACEBASEDSURFACEMODEL((") && refs(&model).len() == 1, "{out}");
 }

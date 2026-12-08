@@ -32,11 +32,13 @@ pub(crate) struct Span {
 pub(crate) struct Set {
     pub(crate) id: u32,
     pub(crate) closed: bool,
-    /// Marked closed, but a face or hole that may have had area was left out, or the faces kept do not meet every edge exactly twice: written as a surface model.
+    /// Marked closed, but a face or hole that may have had area was left out, or the faces kept do not meet every edge once each way: written as a surface model.
     pub(crate) opened: bool,
     pub(crate) unset: bool,
     /// Marked closed, but the faces fall into patches that share no point: an `IfcClosedShell` is one connected shell, so each patch is a face set of a surface model.
     pub(crate) split: bool,
+    /// Marked closed, but its parts touch at a point without sharing an edge there: refused at its record, named by this type.
+    pub(crate) pinched: Option<&'static str>,
     pub(crate) normals: bool,
     pub(crate) points: u32,
     /// The polygonal face records it names; empty for a triangulated set.
@@ -196,17 +198,20 @@ impl<'a> Index<'a> {
                 .raw_faces(triangles, &slots)
                 .and_then(|raw| plan_faces(&list, &slots[pn_at], &raw));
             let Some(plan) = plan else { continue };
-            // A declared closed set must still meet each edge twice.
+            // A declared closed set must still meet each edge once each way, and be one 2-manifold shell.
             let opened = closed == ".T."
-                && (plan.opened || !crate::schema_tessellation::sealed(&plan.faces));
+                && (plan.opened || !crate::schema_tessellation_plan::sealed(&plan.faces, &list));
             let split = closed == ".T."
                 && !opened
                 && crate::schema_tessellation::patches(&plan.faces).len() > 1;
+            let solid = closed == ".T." && !opened && !split;
+            let pinched = solid && crate::schema_tessellation_plan::pinched(&plan.faces);
             sets.push(Set {
                 id,
-                closed: closed == ".T." && !opened && !split,
+                closed: solid && !pinched,
                 opened,
                 split,
+                pinched: pinched.then_some(if triangles { TRIANGULATED } else { POLYGONAL }),
                 unset: closed == "$",
                 normals: triangles && !slot_unset(&slots[1]),
                 points,
@@ -219,7 +224,8 @@ impl<'a> Index<'a> {
     }
 
     pub(crate) fn representations(&self, sets: &[Set]) -> HashMap<u32, Option<&'static str>> {
-        let by_id: HashMap<u32, usize> = sets.iter().enumerate().map(|(i, s)| (s.id, i)).collect();
+        // A refused set converts to nothing, so it shapes no representation, as in the TypeScript twin.
+        let by_id: HashMap<u32, usize> = sets.iter().enumerate().filter(|(_, s)| s.pinched.is_none()).map(|(i, s)| (s.id, i)).collect();
         let mut reps: HashMap<u32, Option<&'static str>> = HashMap::new();
         for (&id, ty) in &self.kinds {
             if ty != SHAPE {

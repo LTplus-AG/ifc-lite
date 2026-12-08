@@ -140,7 +140,7 @@ describe('inSourceOrder (#12719)', () => {
 
   it('merges the primary index and deferred atoms by byte offset', () => {
     const store = storeWithDeferred();
-    (store.entityIndex.byId as Map<number, ExportEntityRef>).set(3, ref('IFCWALL', 50));
+    (store.entityIndex.byId as unknown as Map<number, ExportEntityRef>).set(3, ref('IFCWALL', 50));
     const ids = [...inSourceOrder(getCompleteEntityIndex(store))].map(([id]) => id);
     expect(ids).toEqual([1, 2, 7, 3, 8, 9]);
   });

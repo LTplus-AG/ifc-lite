@@ -19,7 +19,7 @@
 
 use super::batch_wire::{BatchSource, BatchWire};
 use super::global_instancing::KEY_TRAILER_MAGIC;
-use super::global_key_plan::{build_key_plan, voided_hosts};
+use super::global_key_plan::{build_staged_key_plan, voided_hosts};
 use super::global_plan::GLOBAL_INSTANCE_GATE;
 use super::prepass_once::PrepassOnceData;
 use crate::api::IfcAPI;
@@ -91,7 +91,8 @@ fn prepare(content: &[u8]) -> Prepared {
         }
     }
     let ids: Vec<u32> = jobs.iter().map(|j| j[0]).collect();
-    let plan = build_key_plan(&ids, &keys, &voided_hosts(content, &void_rels), GLOBAL_INSTANCE_GATE);
+    // As the pre-pass plans: the first wave from its own keys, the rest from all (`prepass_key_plan.rs`).
+    let (_, plan) = build_staged_key_plan(&ids, &keys, &voided_hosts(content, &void_rels), GLOBAL_INSTANCE_GATE, super::prepass_emit::FIRST_WAVE_JOBS);
     let mut decoder = ifc_lite_core::EntityDecoder::with_arc_columnar_index(content, index);
     let types = ifc_lite_processing::discovery::TypeGeometryPlan::from_file(
         content,

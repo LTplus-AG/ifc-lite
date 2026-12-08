@@ -7,11 +7,12 @@
 //! Most repetition in real models is not `IfcMappedItem`: it is elements whose
 //! geometry items are structurally identical (identical direct solids). When
 //! key planning is on, the streaming pre-pass hashes every job's geometry
-//! items ([`ifc_lite_geometry::GeometryRouter::geometry_item_key`]) before the
-//! first dispatch, counts each key over the jobs that host no opening, and
-//! plans every key at or above the gate. Plan indices are dense and ordered by
-//! each key's smallest member id, so the plan depends on the file only, never
-//! on batch size or worker count.
+//! items ([`ifc_lite_geometry::GeometryRouter::geometry_item_key`]), counts
+//! each key over the jobs that host no opening, and plans every key at or
+//! above the gate. Plan indices are dense and ordered by each key's smallest
+//! member id, so the plan depends on the file only, never on batch size or
+//! worker count. The first wave is planned from its own keys and dispatched
+//! before the rest is hashed ([`build_staged_key_plan`]).
 //!
 //! A template key is a u64 (`hi`, `lo`):
 //! - mapped source: `hi` = the `IfcRepresentationMap` id (top bit clear),
@@ -49,24 +50,59 @@ pub(super) fn is_mapped_key_id(id: u32) -> bool {
 
 /// Count `keys` (parallel to `job_ids`) over jobs not in `voided`; plan every
 /// key with at least `gate` members, indexed by ascending smallest member id.
+#[cfg(test)]
 pub(super) fn build_key_plan(job_ids: &[u32], keys: &[Option<u128>], voided: &FxHashSet<u32>, gate: u32) -> KeyPlan {
+    build_staged_key_plan(job_ids, keys, voided, gate, 0).1
+}
+
+/// The plan in two stages, for a pre-pass that dispatches its first `first`
+/// jobs before hashing the rest: those jobs are planned from their own keys
+/// alone (stage one), then every job from all keys (stage two). A key stage
+/// one planned keeps its index; keys only the full count plans follow it, by
+/// ascending smallest member id. A first-stage job keeps its stage-one entry
+/// (it was already dispatched), so a key planned only by the full count
+/// instances its later members and leaves the first-stage ones flat. Both
+/// stages depend on the file only. Returns (stage one, stage two); with
+/// `first == 0` stage two is [`build_key_plan`]'s plan.
+pub(super) fn build_staged_key_plan(
+    job_ids: &[u32],
+    keys: &[Option<u128>],
+    voided: &FxHashSet<u32>,
+    gate: u32,
+    first: usize,
+) -> (KeyPlan, KeyPlan) {
     let eligible: Vec<Option<u128>> =
         job_ids.iter().zip(keys).map(|(id, key)| key.filter(|_| !voided.contains(id))).collect();
+    let first = first.min(eligible.len());
+    let early_index = plan_index(&job_ids[..first], &eligible[..first], gate, &FxHashMap::default());
+    let index = plan_index(job_ids, &eligible, gate, &early_index);
+    let lookup = |key: &Option<u128>, index: &FxHashMap<u128, u32>| key.and_then(|k| index.get(&k).copied()).unwrap_or(KEY_PLAN_NONE);
+    let early = KeyPlan { keys: early_index.len(), job_plan: eligible[..first].iter().map(|k| lookup(k, &early_index)).collect() };
+    let job_plan = early.job_plan.iter().copied().chain(eligible[first..].iter().map(|k| lookup(k, &index))).collect();
+    (early, KeyPlan { keys: index.len(), job_plan })
+}
+
+/// Plan indices of every key with at least `gate` members of `keys`: the
+/// `kept` keys at their indices, the rest after them by ascending smallest member id.
+fn plan_index(job_ids: &[u32], keys: &[Option<u128>], gate: u32, kept: &FxHashMap<u128, u32>) -> FxHashMap<u128, u32> {
     let mut groups: FxHashMap<u128, (u32, u32)> = FxHashMap::default();
-    for (&id, key) in job_ids.iter().zip(&eligible) {
+    for (&id, key) in job_ids.iter().zip(keys) {
         if let Some(k) = key {
             let group = groups.entry(*k).or_insert((0, u32::MAX));
             group.0 += 1;
             group.1 = group.1.min(id);
         }
     }
-    let mut planned: Vec<(u32, u128)> =
-        groups.into_iter().filter(|(_, (n, _))| *n >= gate).map(|(k, (_, first))| (first, k)).collect();
+    let mut planned: Vec<(u32, u128)> = groups
+        .into_iter()
+        .filter(|(k, (n, _))| *n >= gate && !kept.contains_key(k))
+        .map(|(k, (_, first))| (first, k))
+        .collect();
     planned.sort_unstable();
-    planned.truncate(KEY_PLAN_MAX_KEYS);
-    let index: FxHashMap<u128, u32> = planned.iter().enumerate().map(|(i, (_, k))| (*k, i as u32)).collect();
-    let job_plan = eligible.iter().map(|key| key.and_then(|k| index.get(&k).copied()).unwrap_or(KEY_PLAN_NONE)).collect();
-    KeyPlan { keys: planned.len(), job_plan }
+    planned.truncate(KEY_PLAN_MAX_KEYS.saturating_sub(kept.len()));
+    let mut index = kept.clone();
+    index.extend(planned.iter().enumerate().map(|(i, (_, k))| (*k, (kept.len() + i) as u32)));
+    index
 }
 
 /// Element ids that host an opening (`IfcRelVoidsElement.RelatingBuildingElement`).

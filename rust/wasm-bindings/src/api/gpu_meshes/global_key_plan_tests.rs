@@ -27,6 +27,25 @@ fn plan_counts_unvoided_members_and_orders_by_first_member() {
     assert_eq!(build_key_plan(&ids, &keys, &voided, 3).keys, 0, "two unvoided members miss a gate of three");
 }
 
+/// The staged plan: the first wave plans from its own keys and keeps those
+/// entries; the full count adds keys after the first wave's indices, and a
+/// first-wave member of a key only the full count plans stays flat.
+#[test]
+fn staged_plan_keeps_the_first_waves_entries_and_indices() {
+    let ids = [10, 11, 12, 13, 14, 15, 16, 17, 18];
+    let k = |v: u128| Some(v);
+    // First wave (4 jobs): key 7 twice (planned there), key 8 once (planned only by the full count).
+    let keys = [k(8), k(7), k(7), None, k(8), k(9), k(7), k(8), k(9)];
+    let none = FxHashSet::default();
+    let (early, full) = build_staged_key_plan(&ids, &keys, &none, 2, 4);
+    assert_eq!(early.keys, 1);
+    assert_eq!(early.job_plan, vec![KEY_PLAN_NONE, 0, 0, KEY_PLAN_NONE]);
+    assert_eq!(full.keys, 3);
+    assert_eq!(full.job_plan, vec![KEY_PLAN_NONE, 0, 0, KEY_PLAN_NONE, 1, 2, 0, 1, 2], "key 8 (first member 10) then key 9 (15)");
+    assert_eq!(build_staged_key_plan(&ids, &keys, &none, 2, 0).1, build_key_plan(&ids, &keys, &none, 2), "no first wave: the one-stage plan");
+    assert_eq!(build_staged_key_plan(&ids, &keys, &none, 2, 99).0, build_staged_key_plan(&ids, &keys, &none, 2, 99).1, "all first wave");
+}
+
 /// Two meshes of one plan entry with different topology (a winding flipped
 /// by orientation) never share a template key; equal topology always does.
 #[test]

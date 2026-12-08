@@ -13,6 +13,9 @@ use ifc_lite_geometry::GeometryRouter;
 use js_sys::Function;
 use wasm_bindgen::prelude::*;
 
+/// Jobs in the pre-pass's first `jobs` chunk, spread by id for first paint.
+pub(super) const FIRST_WAVE_JOBS: usize = 1024;
+
 pub(super) fn emit_scanned(
     api: &IfcAPI,
     content: &[u8],
@@ -94,7 +97,6 @@ pub(super) fn emit_scanned(
         && ifc_lite_core::find_keyword(content, b"IFCREPRESENTATIONMAP").is_some();
     let mut type_plan =
         super::prepass_columns::emit_columns(api, on_event, content, &discovery, &mut decoder)?;
-    const FIRST_WAVE_JOBS: usize = 1024;
     if api.global_key_planning() {
         super::prepass_key_plan::emit_planned_jobs(
             on_event,

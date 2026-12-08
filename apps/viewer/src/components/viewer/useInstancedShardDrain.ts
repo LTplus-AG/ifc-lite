@@ -123,15 +123,14 @@ function subscribeDrain(latest: MutableRefObject<InstancedShardDrainParams>, sch
         if (uploaded === 0) return;
         if (instanceOnlyLoadPossible(p.geometryKernel, scene) && p.geometry?.length === 0 && !p.appearanceSourceGeometry?.length
           && scene.getInstancedModelIndices().length > 0) {
-          // A shard-only arrival owns the load. The retained kernel fits now. An exact load under
-          // the global instance plan may still stream flat geometry, so it fits at completion: in
-          // finalize, or here when its shards drain after the stream already ended.
-          if (p.geometryKernel === 'retained' || !p.isStreaming) {
-            fitInstanceOnlyBounds({ renderer, cameraFittedRef: p.cameraFittedRef, cameraSnapshotRef: p.cameraSnapshotRef,
-              geometryBoundsRef: p.geometryBoundsRef, finalBoundsRefittedRef: p.finalBoundsRefittedRef,
-              lastFitPolicyKindRef: p.lastFitPolicyKindRef, complete: p.geometryKernel !== 'retained',
-              initialAtCompletion: p.geometryKernel !== 'retained' });
-          }
+          // A shard-only arrival owns the load and fits now, as the first flat batch would. An exact
+          // load under the global instance plan may still stream flat geometry: its first flat batch
+          // takes the camera over, and completion refits the whole scene (finalize, or here when its
+          // shards drain after the stream already ended).
+          const completed = p.geometryKernel !== 'retained' && !p.isStreaming;
+          fitInstanceOnlyBounds({ renderer, cameraFittedRef: p.cameraFittedRef, cameraSnapshotRef: p.cameraSnapshotRef,
+            geometryBoundsRef: p.geometryBoundsRef, finalBoundsRefittedRef: p.finalBoundsRefittedRef,
+            lastFitPolicyKindRef: p.lastFitPolicyKindRef, complete: completed, initialAtCompletion: completed });
           p.lastGeometryRef.current = p.geometry;
         }
         renderer.requestRender();

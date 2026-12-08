@@ -42,12 +42,9 @@ const standIns = new WeakMap<GPUDevice, GPUBuffer>();
 const standInBuffers = new WeakSet<GPUBuffer>();
 
 /**
- * The stand-in every pooled template on `device` holds for its per-template
- * instance records and delta stream: the pool holds the records and every pass
- * draws from its compacted streams. ONE per device, never one per template:
- * D3D12 places every buffer at 64 KiB, so two tiny buffers per template cost
- * 128 KiB of VRAM each (4141 templates: +0.5 GiB, gpu-instancing-phase2.md).
- * It lives as long as its device; `destroyTemplateBuffer` never frees it.
+ * The 16 B stand-in for a pooled template's records and delta stream (the pool holds both). One per device:
+ * D3D12 places each buffer at 64 KiB, so two per template cost ~0.5 GiB on 4141 templates (Holter, joint arm).
+ * Lives as long as the device; `destroyTemplateBuffer` skips it.
  */
 export function poolStandInBuffer(device: GPUDevice): GPUBuffer {
   let buffer = standIns.get(device);
@@ -64,8 +61,8 @@ export function poolStandInDeltas(device: GPUDevice): InstancedRteDeltaStream {
 }
 
 /** Free a template's per-template buffer; the shared pool stand-in stays (other templates hold it). */
-export function destroyTemplateBuffer(buffer: GPUBuffer): void {
-  if (!standInBuffers.has(buffer)) buffer.destroy();
+export function destroyTemplateBuffer(buffer: GPUBuffer | undefined): void {
+  if (buffer && !standInBuffers.has(buffer)) buffer.destroy();
 }
 
 /** Pool tables grow and trim in steps of this many occurrences (244 B each: about 1 MiB a step). */

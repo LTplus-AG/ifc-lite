@@ -9,7 +9,8 @@
  */
 
 import { createStaticGpuBuffer } from './gpu-static-upload.js';
-import { destroyTemplateBuffer, occurrenceSphereRadius, poolStandInBuffer, poolStandInDeltas } from './gpu-instance-pool.js';
+import { occurrenceSphereRadius } from './gpu-instance-pool.js';
+import { destroyTemplateBuffer, poolStandInBuffer, poolStandInDeltas } from './gpu-instance-groups.js';
 import type { SceneInstancePool } from './scene-gpu-instancing.js';
 import { createInstancedRteDeltaStream, type InstancedRteDeltaStream } from './instanced-rte.js';
 import {

@@ -16,7 +16,7 @@ import { SceneInstancePool } from './scene-gpu-instancing.js';
 import { POOL_STATE_HIDDEN, POOL_STATE_SELECTED, POOL_STATE_USER_HIDDEN } from './gpu-instance-cull.js';
 import type { InstancedOccurrence } from './scene-instance-types.js';
 
-/** Pool capacity step (`POOL_CAPACITY_STEP` in gpu-instance-groups.ts); a literal so the test loads against main for the revert oracle. */
+/** Pool capacity step (`POOL_CAPACITY_STEP` in gpu-instance-groups.ts); a literal so the test loads against main for the revert oracle; keep it equal to the source constant. */
 const POOL_CAPACITY_STEP = 4096;
 
 const host = globalThis as Record<string, unknown>;

@@ -16,8 +16,8 @@
  * per-template path) buy no frame time a user can see, so an ordinary model
  * allocates nothing.
  */
-import { destroyTemplateBuffer, GpuInstancePool, occurrenceSphereRadius, poolStandInBuffer, poolStandInDeltas } from './gpu-instance-pool.js';
-import { sameArray } from './gpu-instance-groups.js';
+import { GpuInstancePool, occurrenceSphereRadius } from './gpu-instance-pool.js';
+import { destroyTemplateBuffer, poolStandInBuffer, poolStandInDeltas, sameArray } from './gpu-instance-groups.js';
 import { POOL_STATE_HOVER, POOL_STATE_ISOLATED, POOL_STATE_USER_HIDDEN } from './gpu-instance-cull.js';
 import { INSTANCE_COLOR_OFFSET, INSTANCE_FLAGS_OFFSET, INSTANCE_STRIDE_BYTES } from './instanced-render.js';
 import type { InstancedOccurrence, InstancedTemplateCpu, InstancedTemplateGPU } from './scene-instance-types.js';

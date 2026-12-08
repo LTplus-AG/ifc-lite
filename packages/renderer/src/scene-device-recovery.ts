@@ -12,7 +12,8 @@ import type { TexturedMesh } from './scene.js';
 import { destroyGpuResources, splitMeshDataForBufferLimit } from './scene-geometry.js';
 import { cloneOverrides } from './scene-derived-batches.js';
 import { foldOccurrenceWorldBox, INSTANCE_STRIDE_BYTES } from './instanced-render.js';
-import { destroyTemplateBuffer, occurrenceSphereRadius, poolStandInBuffer, poolStandInDeltas } from './gpu-instance-pool.js';
+import { occurrenceSphereRadius } from './gpu-instance-pool.js';
+import { destroyTemplateBuffer, poolStandInBuffer, poolStandInDeltas } from './gpu-instance-groups.js';
 import { composeInstancedOverrideColor } from './instanced-override-color.js';
 import { BATCH_CONSTANTS } from './constants.js';
 import { createSceneBatchShell } from './scene-batch-upload.js';
@@ -330,7 +331,7 @@ function restoreInstancedTemplates(host: SceneRecoveryHost, device: GPUDevice): 
         bounds: null, maxOccRadius: 0, selectedCount: 0,
       };
     } catch (error) {
-      vertexBuffer?.destroy(); indexBuffer?.destroy(); if (instanceBuffer) destroyTemplateBuffer(instanceBuffer); if (rteDeltas) destroyTemplateBuffer(rteDeltas.buffer);
+      vertexBuffer?.destroy(); indexBuffer?.destroy(); destroyTemplateBuffer(instanceBuffer); destroyTemplateBuffer(rteDeltas?.buffer);
       throw error;
     }
   }

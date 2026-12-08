@@ -250,6 +250,40 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     expect(keptApart(dEdit.warnings)[0]).toContain(qGuid);
   });
 
+  it('uses IFC2X3 area slots to compare and write IfcSpaceProgram under normalize (#12720)', async () => {
+    const program = (tag: string, prefix: string, area: string) => [
+      ...building(tag, prefix).slice(0, 3),
+      `#10=IFCSPACEPROGRAM('${guid('program')}',$,'Program',$,$,'P',${area},$,$,$);`,
+    ];
+    const primary = await model('a', program('a', '$', '1.'), 'IFC2X3');
+    for (const [area, count] of [['1000000.', 1], ['2000000.', 2]] as const) {
+      const secondary = await model('b', program('b', '.MILLI.', area), 'IFC2X3');
+      const { content } = await merge([primary, secondary], { schema: 'IFC2X3', unitReconciliation: 'normalize' });
+      const programs = linesOf(content, 'IFCSPACEPROGRAM');
+      expect(programs).toHaveLength(count);
+      expect(programs.at(-1)).toContain(`,'P',${count}.,`);
+    }
+  });
+
+  it.each([
+    ['AREAUNIT', 'IFCQUANTITYAREA', '1000000.'],
+    ['VOLUMEUNIT', 'IFCQUANTITYVOLUME', '1000000000.'],
+  ])('keeps the project and repeated quantities with unresolved %s under normalize (#12720)', async (unit, quantity, raw) => {
+    const quantities = (tag: string, prefix: string, value: string, unresolved: boolean) => [
+      ...building(tag, prefix).map(line => unresolved ? line.replace('((#2))', '((#2,#40))') : line),
+      ...(unresolved ? [`#40=IFCCONVERSIONBASEDUNIT(*,.${unit}.,'unknown',#41);`] : []),
+      `#20=${quantity}('Net',$,$,${value},$);`,
+      `#30=IFCELEMENTQUANTITY('${guid('unresolved')}',$,'Qto',$,$,(#20));`,
+      `#31=IFCRELDEFINESBYPROPERTIES('${guid('rqu' + tag)}',$,$,$,(#6),#30);`,
+    ];
+    const primary = await model('a', quantities('a', '$', '1.', false));
+    const secondary = await model('b', quantities('b', '.MILLI.', raw, true));
+    const { content } = await merge([primary, secondary], { unitReconciliation: 'normalize' });
+    expect(linesOf(content, 'IFCPROJECT')).toHaveLength(2);
+    expect(linesOf(content, 'IFCELEMENTQUANTITY')).toHaveLength(2);
+    expect(linesOf(content, quantity).at(-1)).toContain(`,${raw},`);
+  });
+
   it('keeps raw values unscaled under assume-shared: matching raw 2.1 unifies, edited raw 2.4 splits, containers still unify (#12720)', async () => {
     const unitReconciliation = 'assume-shared' as const;
     // Caller already normalized both models to raw 2.1/0.9 despite differing unit declarations.
@@ -1543,7 +1577,7 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
   it('unifies an unedited IFC2X3 work plan in minutes with its IFC4 copy (#12720)', async () => {
     const wp = guid('workplan');
     const legacy = await model('a', workControl('a', true, `#10=IFCWORKPLAN('${wp}',$,'Plan',$,$,'id',$,$,$,10.,$,$,$,.ACTUAL.,$);`), 'IFC2X3');
-    for (const [duration, plans] of [['PT600S', 1], ['PT10S', 2]] as const) {
+    for (const [duration, plans] of [['PT600S', 1], ['PT10M', 1], ['PT10S', 2]] as const) {
       const modern = await model('b', workControl('b', false, `#10=IFCWORKPLAN('${wp}',$,'Plan',$,$,'id',$,$,$,'${duration}',$,$,$,.ACTUAL.);`));
       const { content, warnings } = await merge([legacy, modern]);
       expect(linesOf(content, 'IFCWORKPLAN'), duration).toHaveLength(plans);
@@ -1579,19 +1613,15 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
       '#21=IFCCALENDARDATE(29,2,2024);',
       '#22=IFCLOCALTIME(10,30,15.,$,$);',
     ], 'IFC2X3');
-    for (const [date, schedules] of [['2024-02-29T10:30:15', 1], ['2024-03-01T10:30:15', 2]] as const) {
-      const modern = await model('b', workControl('b', false, `#10=IFCWORKSCHEDULE('${ws}',$,'S',$,$,'id','${date}',$,$,$,$,$,$,.ACTUAL.);`));
-      const { content, warnings } = await merge([legacy, modern]);
-      expect(linesOf(content, 'IFCWORKSCHEDULE'), date).toHaveLength(schedules);
-      expect(keptApart(warnings).some(w => w.includes(ws)), date).toBe(schedules === 2);
-    }
-    // Downgrading, the IFC4 date becomes a new date record the key cannot compare, so an edit stays apart.
-    const edited = await model('b', workControl('b', false, `#10=IFCWORKSCHEDULE('${ws}',$,'S',$,$,'id','2025-01-01T00:00:00',$,$,$,$,$,$,.ACTUAL.);`));
-    const down = await merge([legacy, edited], { schema: 'IFC2X3' });
-    expect(linesOf(down.content, 'IFCWORKSCHEDULE')).toHaveLength(2);
-    expect(keptApart(down.warnings).some(w => w.includes(ws))).toBe(true);
-    // Two IFC4 copies downgraded keep their dates as strings: equal unifies, different stays apart.
     const ifc4 = (date: string) => workControl('b', false, `#10=IFCWORKSCHEDULE('${ws}',$,'S',$,$,'id','${date}',$,$,$,$,$,$,.ACTUAL.);`);
+    for (const schema of ['IFC4', 'IFC2X3'] as const) {
+      for (const [date, schedules] of [['2024-02-29T10:30:15', 1], ['2025-01-01T00:00:00', 2]] as const) {
+        const { content, warnings } = await merge([legacy, await model('b', ifc4(date))], { schema });
+        expect(linesOf(content, 'IFCWORKSCHEDULE'), `${schema}: ${date}`).toHaveLength(schedules);
+        expect(keptApart(warnings).some(w => w.includes(ws)), date).toBe(schedules === 2);
+      }
+    }
+    // Two IFC4 copies downgraded keep their dates as strings: equal unifies, different stays apart.
     for (const [date, schedules] of [['2024-02-29T10:30:15', 1], ['2025-01-01T00:00:00', 2]] as const) {
       const pair = await merge([await model('a', ifc4('2024-02-29T10:30:15')), await model('b', ifc4(date))], { schema: 'IFC2X3' });
       expect(linesOf(pair.content, 'IFCWORKSCHEDULE'), date).toHaveLength(schedules);

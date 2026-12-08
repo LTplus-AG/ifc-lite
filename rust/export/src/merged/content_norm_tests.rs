@@ -189,3 +189,37 @@ fn declared_profile_units_match_typescript_content_keys_12720() {
     assert_ne!(area, edited_area, "distinct AreaValue values must produce distinct keys");
     assert_eq!(area, "#=IFCQUANTITYAREA('Area',$,$,3);");
 }
+
+#[test]
+fn unresolved_area_and_volume_scales_keep_inherited_quantities_unverified_12720() {
+    for (unit, quantity, value) in [
+        ("AREAUNIT", "IFCQUANTITYAREA", "1000000."),
+        ("VOLUMEUNIT", "IFCQUANTITYVOLUME", "1000000000."),
+    ] {
+        let mm = std::str::from_utf8(MILLI_HEADER).unwrap()
+            .replace("#2=IFCUNITASSIGNMENT((#1));", &format!(
+                "#2=IFCUNITASSIGNMENT((#1,#40));\n#40=IFCCONVERSIONBASEDUNIT(*,.{unit}.,'unknown',#41);"
+            ));
+        let models = [MergedModel::new(METRE_HEADER), MergedModel::new(mm.as_bytes())];
+        let modes = resolve_model_modes(&models, UnitReconciliation::Normalize, 1.0);
+        let factors = factors_for_models(&models, &modes, true)[1];
+        let src = KeySource { schema: "IFC4", target_schema: "IFC4", factors, record: &|_| None, time_scale: &|| None };
+        let line = format!("#20={quantity}('Net',$,$,{value},$);");
+        assert!(normalize_record(line.as_bytes(), &src).is_none(), "{unit}");
+    }
+}
+
+#[test]
+fn nonzero_length_that_scales_to_zero_is_unverified_12720() {
+    let src = KeySource { schema: "IFC4", target_schema: "IFC4", factors: MM_TO_M, record: &|_| None, time_scale: &|| None };
+    assert!(normalize_record(b"#20=IFCCARTESIANPOINT((1.E-323,0.));", &src).is_none());
+    assert_eq!(normalize(b"#20=IFCCARTESIANPOINT((0.,0.));", MM_TO_M), "#20=IFCCARTESIANPOINT((0.,0.));");
+}
+
+#[test]
+fn ifc2x3_space_program_uses_its_area_slots_for_the_key_12720() {
+    let src = KeySource { schema: "IFC2X3", target_schema: "IFC2X3", factors: MM_TO_M, record: &|_| None, time_scale: &|| None };
+    let line = b"#10=IFCSPACEPROGRAM('program000000000000000',$,'Program',$,$,'P',2000000.,$,$,$);";
+    let expected = b"#10=IFCSPACEPROGRAM('program000000000000000',$,'Program',$,$,'P',2.,$,$,$);";
+    assert_eq!(normalize_record(line, &src).unwrap().as_ref(), expected);
+}

@@ -15,11 +15,14 @@ use ifc_lite_core::{measure_unit, EntityDecoder, MeasureUnit, ProjectUnits};
 
 use super::super::units::{units_compatible, ModelUnitMode};
 use super::super::MergedModel;
-use crate::schema_convert::convert_step_line;
+use crate::generated::value_forms::{ValueFormSlot, VALUE_FORM_SLOTS};
+use crate::schema_convert::{convert_step_line, holds_value, schema_attribute_names};
 use crate::schema_enum::ConversionChecks;
 use crate::schema_ifc2x3_slots::Ifc2x3SlotFill;
 use crate::schema_material_referent::MaterialReferents;
+use crate::schema_value_forms::key_duration;
 use crate::step_record_frame::record_frame;
+use crate::step_slot::{split_top_level_args, without_comments};
 use scale::rescale_for_content_key;
 
 /// Project-unit scales in SI, or their source-to-primary ratios for keying.
@@ -50,19 +53,12 @@ impl UnitFactors {
     }
 
     fn between(self, primary: Self) -> Self {
-        let ratio = |source: f64, target: f64| {
-            if source.is_finite() && target.is_finite() && source > 0.0 && target > 0.0 {
-                source / target
-            } else {
-                1.0
-            }
-        };
-        // A declared profile unit that cannot be resolved stays NaN, so only
+        // A declared dimensional unit that cannot be resolved stays NaN, so only
         // records with a value that inherits it fail to scale.
         Self {
-            length: ratio(self.length, primary.length),
-            area: ratio(self.area, primary.area),
-            volume: ratio(self.volume, primary.volume),
+            length: self.length / primary.length,
+            area: self.area / primary.area,
+            volume: self.volume / primary.volume,
             mass_per_length: self.mass_per_length / primary.mass_per_length,
             moment_of_inertia: self.moment_of_inertia / primary.moment_of_inertia,
             section_modulus: self.section_modulus / primary.section_modulus,
@@ -78,7 +74,14 @@ fn model_unit_scales(content: &[u8], length: f64) -> UnitFactors {
     let units = ProjectUnits::resolve_file(&mut decoder);
     let declared_scale = |kind: &str| units.resolved_for_unit_type(kind).map(|u| u.si_scale);
     let positive = |scale: &f64| scale.is_finite() && *scale > 0.0;
-    let derived = |kind, power| declared_scale(kind).filter(positive).unwrap_or_else(|| length.powi(power));
+    let derived = |kind, measure, power| {
+        if units.unit_for_measure(measure).is_none() {
+            return f64::NAN;
+        }
+        declared_scale(kind).map_or_else(|| length.powi(power), |scale| {
+            if positive(&scale) { scale } else { f64::NAN }
+        })
+    };
     let profile = |measure, implicit: &dyn Fn() -> f64| {
         let Some(MeasureUnit::Typed { unit_type, .. }) = measure_unit(measure) else {
             return f64::NAN;
@@ -92,8 +95,8 @@ fn model_unit_scales(content: &[u8], length: f64) -> UnitFactors {
     };
     UnitFactors {
         length,
-        area: derived("AREAUNIT", 2),
-        volume: derived("VOLUMEUNIT", 3),
+        area: derived("AREAUNIT", "IFCAREAMEASURE", 2),
+        volume: derived("VOLUMEUNIT", "IFCVOLUMEMEASURE", 3),
         mass_per_length: profile("IFCMASSPERLENGTHMEASURE", &|| {
             units.unit_for_measure("IFCMASSMEASURE").map_or(f64::NAN, |u| u.si_scale) * length.recip()
         }),
@@ -148,9 +151,16 @@ fn selection_has_explicit_unit(line: &str, src: &KeySource<'_, '_>) -> bool {
 /// for content-keying. Returns `None` when the record cannot be verified.
 pub(super) fn normalize_record<'a>(bytes: &'a [u8], src: &KeySource<'a, '_>) -> Option<Cow<'a, [u8]>> {
     let (source_schema, target_schema, factors) = (src.schema, src.target_schema, src.factors);
-    let legacy_durations = source_schema == "IFC2X3" && target_schema == "IFC2X3"
-        && StepRecord::parse(bytes).is_some_and(|r| r.keyword_is(b"IFCWORKPLAN") || r.keyword_is(b"IFCWORKSCHEDULE"));
-    if source_schema == target_schema && factors.is_identity() && !legacy_durations {
+    let record = StepRecord::parse(bytes);
+    let modern_work_control = matches!(target_schema, "IFC4" | "IFC4X3")
+        && record.as_ref().is_some_and(|r| r.keyword_is(b"IFCWORKPLAN") || r.keyword_is(b"IFCWORKSCHEDULE"));
+    let legacy_rules = if source_schema == "IFC2X3" && target_schema == "IFC2X3" {
+        record.as_ref().and_then(StepRecord::keyword).map(|ty| temporal_rules("IFC4", &ty.to_ascii_uppercase()))
+            .filter(|rules| rules.iter().any(|rule| rule.5.iter().any(|op| op.starts_with("S>C-:") || *op == "S>D-")))
+    } else {
+        None
+    };
+    if source_schema == target_schema && factors.is_identity() && legacy_rules.is_none() && !modern_work_control {
         return Some(Cow::Borrowed(bytes));
     }
     let mut text = if crate::schema_typed_properties::applies_to_source(bytes, source_schema, target_schema) {
@@ -177,41 +187,74 @@ pub(super) fn normalize_record<'a>(bytes: &'a [u8], src: &KeySource<'a, '_>) -> 
         }
         // Downgraded dates stay strings, and downgraded durations are already in seconds.
         if source_schema == "IFC2X3" && checks.forms.defers_temporal_values() {
-            text = finish_temporal_values(text, local_id, &mut checks, src)?;
+            text = finish_temporal_values(text, local_id, &mut checks, src, false)?;
         }
     }
-    if legacy_durations {
-        text = legacy_durations_in_seconds(text, (src.time_scale)().unwrap_or(1.0))?;
+    if let Some(rules) = legacy_rules {
+        text = legacy_temporal_values(text, rules, src)?;
+    } else if modern_work_control {
+        text = canonical_durations(text, target_schema)?;
     }
     Some(Cow::Owned(text.into_bytes()))
 }
 
-/// Downgrades produce seconds before emission. Compare legacy durations in that same unit.
-fn legacy_durations_in_seconds(line: String, scale: f64) -> Option<String> {
-    use crate::generated::value_forms::VALUE_FORM_SLOTS;
-    use crate::schema_convert::{holds_value, schema_attribute_names};
-    use crate::step_slot::{split_top_level_args, without_comments};
+fn temporal_rules(from: &str, ty: &str) -> &'static [ValueFormSlot] {
+    VALUE_FORM_SLOTS
+        .binary_search_by_key(&(from, "IFC2X3", ty), |&(from, to, ty, _)| (from, to, ty))
+        .map_or(&[], |i| VALUE_FORM_SLOTS[i].3)
+}
 
-    if scale == 1.0 {
-        return Some(line);
-    }
+/// Legacy dates compare by value, and legacy work-control durations compare in seconds.
+fn legacy_temporal_values(line: String, rules: &[ValueFormSlot], src: &KeySource<'_, '_>) -> Option<String> {
     let frame = record_frame(&line)?;
     let ty = frame.head.type_name(&line).to_ascii_uppercase();
-    let index = VALUE_FORM_SLOTS
-        .binary_search_by_key(&("IFC4", "IFC2X3", ty.as_str()), |&(from, to, ty, _)| (from, to, ty))
-        .ok()?;
     let mut args = split_top_level_args(frame.args(&line))?;
     if schema_attribute_names("IFC2X3", &ty)?.len() != args.len() {
         return None;
     }
-    for &(slot, _, _, _, _, rules) in VALUE_FORM_SLOTS[index].3 {
-        let value = &mut args[usize::from(slot)];
-        if rules.contains(&"S>D-") && holds_value(value) {
+    let id = StepRecord::parse(line.as_bytes())?.id()?;
+    let mut checks = ConversionChecks::new(MaterialReferents::for_target("IFC4"));
+    checks.forms.defer_temporal_values();
+    for &(slot, _, _, _, _, rules) in rules {
+        let value = args.get_mut(usize::from(slot))?;
+        if !holds_value(value) {
+            continue;
+        }
+        if let Some(kind) = rules.iter().find_map(|rule| rule.strip_prefix("S>C-:")) {
+            checks.forms.defer_key_date(id, slot, kind);
+        } else if rules.contains(&"S>D-") {
+            let scale = (src.time_scale)().unwrap_or(1.0);
+            if scale == 1.0 {
+                continue;
+            }
             let seconds = ifc_lite_core::parse_step_real(without_comments(value).as_bytes())? * scale;
             if !seconds.is_finite() {
                 return None;
             }
             *value = crate::step_log::format_step_real(seconds);
+        }
+    }
+    let text = frame.with_args(&line, &args.join(","));
+    if checks.forms.defers_temporal_values() {
+        finish_temporal_values(text, id, &mut checks, src, true)
+    } else {
+        Some(text)
+    }
+}
+
+fn canonical_durations(line: String, schema: &str) -> Option<String> {
+    let frame = record_frame(&line)?;
+    let ty = frame.head.type_name(&line).to_ascii_uppercase();
+    let mut args = split_top_level_args(frame.args(&line))?;
+    if schema_attribute_names(schema, &ty)?.len() != args.len() {
+        return None;
+    }
+    for &(slot, _, _, _, _, rules) in temporal_rules(schema, &ty) {
+        if rules.contains(&"S>D-") {
+            let value = args.get_mut(usize::from(slot))?;
+            if let Some(fixed) = key_duration(&without_comments(value)) {
+                *value = fixed;
+            }
         }
     }
     Some(frame.with_args(&line, &args.join(",")))
@@ -221,7 +264,7 @@ fn legacy_durations_in_seconds(line: String, scale: f64) -> Option<String> {
 /// `text` as emission does after the merge (`finish_merged_model`,
 /// `finish_temporal_values`): durations in the model's project time unit, and
 /// dates read from the date records the model holds, so equal values key alike.
-fn finish_temporal_values(text: String, id: u32, checks: &mut ConversionChecks, src: &KeySource<'_, '_>) -> Option<String> {
+fn finish_temporal_values(text: String, id: u32, checks: &mut ConversionChecks, src: &KeySource<'_, '_>, reject_loss: bool) -> Option<String> {
     checks.forms.durations.finish_model(src.time_scale);
     let len = text.len();
     let mut section = text + "\n";
@@ -237,10 +280,14 @@ fn finish_temporal_values(text: String, id: u32, checks: &mut ConversionChecks, 
             section.push('\n');
         }
     }
-    let Some((finished, _)) = checks.forms.finish_temporal_values(&section, &mut 0, &mut |_| {}) else {
+    let mut dropped = 0;
+    let Some((finished, _)) = checks.forms.finish_temporal_values(&section, &mut dropped, &mut |_| {}) else {
         section.truncate(len);
         return Some(section);
     };
+    if reject_loss && dropped != 0 {
+        return None;
+    }
     let mut scanner = crate::step_text::data_scanner(&finished);
     std::iter::from_fn(|| scanner.next_entity()).find(|e| e.0 == id).map(|(_, _, start, end)| finished[start..end].to_owned())
 }

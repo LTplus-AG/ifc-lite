@@ -38,6 +38,11 @@ describe('toStepRealScaled', () => {
 });
 
 describe('scaleNumberLiterals', () => {
+  it('rejects a nonzero measure that would underflow to zero (#12720)', () => {
+    expect(() => scaleNumberLiterals('(1.E-323)', 0.001)).toThrow(/underflow/);
+    expect(scaleNumberLiterals('(0.)', 0.001)).toBe('(0.)');
+  });
+
   it('scales every coordinate incl. the canonical trailing-dot form', () => {
     expect(scaleNumberLiterals('(3000.,0.,-1.5)', 0.001)).toBe('(3.,0.,-0.0015)');
   });

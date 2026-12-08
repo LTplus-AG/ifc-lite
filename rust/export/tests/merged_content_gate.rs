@@ -241,6 +241,23 @@ fn compares_converted_content_across_ifc2x3_and_ifc4_12720() {
 }
 
 #[test]
+fn native_normalize_federates_metre_and_millimetre_repeats_12720() {
+    let mm = Building { unit: ".MILLI.", door: door("2100.,900.,.DOOR.,$,$"), ..Default::default() };
+    let files = pair(building("a", &Building::default()), building("b", &mm));
+    let models: Vec<_> = files.iter().map(|(id, text)| MergedModel {
+        content: text.as_bytes(), id: id.clone(), included: None,
+    }).collect();
+    let options = MergedOptions { unit_reconciliation: UnitReconciliation::Normalize, ..ifc4() };
+    let (out, stats) = export_merged_models(&models, &options);
+    assert!(stats.unit_rescale_required);
+    assert_eq!(lines_of(&out, "IFCPROJECT").len(), 2);
+    let doors = lines_of(&out, "IFCDOOR");
+    assert_eq!(doors.len(), 2);
+    assert!(doors[0].contains(",2.1,0.9,"));
+    assert!(doors[1].contains(",2100.,900.,"));
+}
+
+#[test]
 fn compares_raw_content_across_m_and_mm_under_assume_shared_12720() {
     // Under AssumeShared emission does not rescale values, so content keys stay
     // unscaled: a caller supplying pre-normalized raw 2.1/0.9 values under a
@@ -1614,7 +1631,7 @@ fn an_unedited_ifc2x3_work_plan_in_minutes_unifies_with_its_ifc4_copy_12720() {
     let wp = guid("workplan");
     let legacy = work_control("a", true, &format!("#10=IFCWORKPLAN('{wp}',$,'Plan',$,$,'id',$,$,$,10.,$,$,$,.ACTUAL.,$);"));
     let modern = |duration: &str| work_control("b", false, &format!("#10=IFCWORKPLAN('{wp}',$,'Plan',$,$,'id',$,$,$,'{duration}',$,$,$,.ACTUAL.);"));
-    for (duration, plans) in [("PT600S", 1), ("PT10S", 2)] {
+    for (duration, plans) in [("PT600S", 1), ("PT10M", 1), ("PT10S", 2)] {
         let files = vec![("a".into(), file("IFC2X3", &legacy)), ("b".into(), file("IFC4", &modern(duration)))];
         let (out, warnings) = merge(&files, &ifc4());
         assert_eq!(lines_of(&out, "IFCWORKPLAN").len(), plans, "{duration}: {out}");
@@ -1943,11 +1960,13 @@ fn an_unedited_ifc2x3_work_schedule_date_unifies_with_its_ifc4_copy_12720() {
         assert_eq!(lines_of(&out, "IFCWORKSCHEDULE").len(), schedules, "{date}: {out}");
         assert_eq!(warnings.iter().any(|w| w.contains(&ws)), schedules == 2, "{date}: {warnings:?}");
     }
-    // Downgrading, the IFC4 date becomes a new date record the key cannot compare, so an edit stays apart.
-    let files = vec![("a".into(), file("IFC2X3", &legacy)), ("b".into(), file("IFC4", &modern("2025-01-01T00:00:00")))];
-    let (out, warnings) = merge(&files, &MergedOptions { schema: Some("IFC2X3".into()), ..Default::default() });
-    assert_eq!(lines_of(&out, "IFCWORKSCHEDULE").len(), 2, "{out}");
-    assert!(warnings.iter().any(|w| w.contains(&ws)), "{warnings:?}");
+    let downgrade = MergedOptions { schema: Some("IFC2X3".into()), ..Default::default() };
+    for (date, schedules) in [("2024-02-29T10:30:15", 1), ("2025-01-01T00:00:00", 2)] {
+        let files = vec![("a".into(), file("IFC2X3", &legacy)), ("b".into(), file("IFC4", &modern(date)))];
+        let (out, warnings) = merge(&files, &downgrade);
+        assert_eq!(lines_of(&out, "IFCWORKSCHEDULE").len(), schedules, "{date}: {out}");
+        assert_eq!(warnings.iter().any(|w| w.contains(&ws)), schedules == 2, "{warnings:?}");
+    }
     // Two IFC4 copies downgraded keep their dates as strings: equal unifies, different stays apart.
     for (date, schedules) in [("2024-02-29T10:30:15", 1), ("2025-01-01T00:00:00", 2)] {
         let files = vec![("a".into(), file("IFC4", &modern("2024-02-29T10:30:15"))), ("b".into(), file("IFC4", &modern(date)))];

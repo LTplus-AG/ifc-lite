@@ -26,7 +26,7 @@ import { firstWrittenOwnerHistoryRef, Ifc2x3SlotFill } from './schema-converter-
 import { Ifc4SlotCheck } from './schema-converter-ifc4-slots.js';
 import type { EnumReconciliation } from './schema-converter-enums.js';
 import { assembleStepBytes, assembleStepBlob } from './step-file-assembly.js';
-import { decodeTypedPropertyRecord, isTypedPropertyUpgrade } from './schema-converter-typed-properties.js';
+import { decodeTypedPropertyRecord } from './schema-converter-typed-properties.js';
 import { placeObjectsForSchema } from './schema-ifc2x3-placements.js';
 import { getCompleteEntityIndex, getMaxExpressId, inSourceOrder, type CompleteEntityIndex, type ExportEntityRef } from './entity-iteration.js';
 import { bakeMutatedModels, mergeWarningLabel, needsBake } from './merged-bake.js';
@@ -739,7 +739,7 @@ export class MergedExporter {
         `therefore contains ${federatedModelCount + 1} IfcProject instances, which intentionally relaxes ` +
         `the IfcSingleProjectInstance rule (SIZEOF(IfcProject) <= 1). Some single-project viewers may ` +
         `only show the first project. Pass unitReconciliation:'normalize' to rescale them into one ` +
-        `single-unit project, or 'assume-shared' when units are already normalised.`,
+        `single-unit project when dimensional unit scales can be resolved, or 'assume-shared' when units are already normalised.`,
       );
     }
     warnings.push(...normalizeWarnings);
@@ -891,7 +891,8 @@ export class MergedExporter {
     }
     if (setup.normalize) {
       const factors = contentUnitFactors(readProfileProjectUnits(model.dataStore), setup.primaryUnits, modelScale, setup.primaryScale);
-      return {
+      // An unresolved dimensional unit has no safe conversion into the primary project.
+      if (Number.isFinite(factors.area) && Number.isFinite(factors.volume)) return {
         compatible: true,
         lengthFactor: factors.length,
         areaFactor: factors.area,
@@ -903,7 +904,7 @@ export class MergedExporter {
         georef: planGeorefNormalize(model.dataStore, setup.minted, modelScale, setup.primaryScale),
       };
     }
-    // auto: federate the differing-unit model, coordinates untouched.
+    // Retain the model's original project units when no safe rescaling is available.
     return { compatible: false, lengthFactor: 1, areaFactor: 1, volumeFactor: 1, effectiveScale: modelScale, normalized: false };
   }
 
@@ -1124,7 +1125,7 @@ export class MergedExporter {
     if (georef !== undefined) finalText = georef;
     else if (mode.normalized) {
       const type = entityRef.type.toUpperCase();
-      const legacySchema = isTypedPropertyUpgrade(type, sourceSchema, targetSchema) ? 'IFC2X3' : undefined;
+      const legacySchema = sourceSchema === 'IFC2X3' ? 'IFC2X3' : undefined;
       finalText = mode.inheritedUnits.rescale(type, localId, entityText, finalText, (text, cells) =>
         rescaleEntityLengths(text, type, mode.lengthFactor, mode.areaFactor, mode.volumeFactor, mode.profileFactors, legacySchema, cells));
     }

@@ -213,6 +213,9 @@ const NUMBER_TOKEN_RE = new RegExp(String.raw`${COMMENT_SOURCE}|#\d+|${NUMBER_SO
 function scaleFiniteReal(value: number, factor: number): string {
   const scaled = value * factor;
   if (!Number.isFinite(scaled)) throw new Error('Cannot normalize IFC measure: scaled value is not finite');
+  if (value !== 0 && factor !== 0 && scaled === 0) {
+    throw new Error('Cannot normalize IFC measure: scaled value would underflow to zero');
+  }
   return toStepRealScaled(scaled);
 }
 
@@ -297,7 +300,7 @@ export function rescaleEntityLengths(
   normalizeCell?: (cell: string, column: number, scale: (value: string) => string) => string,
 ): string {
   if (lengthFactor === 1 && areaFactor === 1 && volumeFactor === 1 && !profileFactors?.size) return line;
-  if (!Number.isFinite(lengthFactor) || !Number.isFinite(areaFactor) || !Number.isFinite(volumeFactor)) return line;
+  if (!Number.isFinite(lengthFactor)) return line;
   if (isRescaleExcluded(typeUpper)) return line;
 
   const plan = getEntityLengthPlan(typeUpper, legacySchema);

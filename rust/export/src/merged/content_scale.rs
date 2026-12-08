@@ -50,6 +50,14 @@ pub(super) fn format_scaled_real(v: f64) -> Option<String> {
     round_12_significant(v).filter(|r| r.is_finite()).map(crate::step_log::format_step_real)
 }
 
+fn scale_real(value: f64, factor: f64) -> Option<String> {
+    let scaled = value * factor;
+    if value != 0.0 && factor != 0.0 && scaled == 0.0 {
+        return None;
+    }
+    format_scaled_real(scaled)
+}
+
 fn number_to_f64(n: StepNumber) -> Option<f64> {
     match n {
         StepNumber::Integer(i) => Some(i as f64),
@@ -64,7 +72,7 @@ fn is_word(b: u8) -> bool {
 }
 
 /// Scale one bare numeric slot (allowing surrounding STEP trivia), leaving `$`
-/// or non-numeric tokens intact. Returns `None` only on finite-to-nonfinite overflow.
+/// or non-numeric tokens intact. Returns `None` when the scaled value is unrepresentable.
 fn scale_scalar_arg(arg: &str, factor: f64) -> Option<String> {
     let bytes = arg.as_bytes();
     let start = skip_step_trivia(bytes, 0)?;
@@ -78,7 +86,7 @@ fn scale_scalar_arg(arg: &str, factor: f64) -> Option<String> {
     let Some(val) = number_to_f64(num) else {
         return Some(arg.to_owned());
     };
-    let scaled = format_scaled_real(val * factor)?;
+    let scaled = scale_real(val, factor)?;
     Some(format!("{}{scaled}{}", &arg[..start], &arg[end..]))
 }
 
@@ -103,7 +111,7 @@ fn scale_number_literals(text: &str, factor: f64) -> Option<String> {
             i = end;
         } else if let Some((num, len)) = (i == 0 || !is_word(bytes[i - 1])).then(|| read_step_number(&bytes[i..])).flatten() {
             match number_to_f64(num) {
-                Some(v) => out.push_str(&format_scaled_real(v * factor)?),
+                Some(v) => out.push_str(&scale_real(v, factor)?),
                 None => out.push_str(&text[i..i + len]),
             }
             i += len;
@@ -181,7 +189,7 @@ fn scale_typed_measures(text: &str, factors: UnitFactors) -> Option<String> {
                                     let scaled = if factor == 1.0 {
                                         text[num_start..num_end].to_owned()
                                     } else {
-                                        format_scaled_real(val * factor)?
+                                        scale_real(val, factor)?
                                     };
                                     out.push_str(&text[i..num_start]);
                                     out.push_str(&scaled);

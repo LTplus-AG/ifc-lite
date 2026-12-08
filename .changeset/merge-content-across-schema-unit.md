@@ -2,4 +2,4 @@
 "@ifc-lite/export": patch
 ---
 
-Compare repeated GlobalId record content across differing source schemas (after schema conversion) and differing length units (after unit scaling into the merge's primary unit) in both TypeScript and Rust merged STEP export, keeping edited copies apart while continuing to unify spatial containers by GlobalId. Work-control durations, IFC2X3 calendar dates and enumerated values with an explicit unit compare as they are written. Profile values use declared profile units, and repeated work plans compare durations in seconds when exporting to IFC2X3.
+Compare repeated GlobalId records across source schemas in TypeScript and Rust merged STEP exports. TypeScript `normalize` also compares records after conversion to the primary project's dimensional units and keeps a separate project when inherited area or volume units cannot be resolved. Native Rust keeps differing length units in separate projects and reports `unit_rescale_required`. The comparison recognizes equivalent fixed work-control durations and resolves IFC2X3 calendar references for either target schema.

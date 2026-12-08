@@ -19,12 +19,13 @@ import { unitScalesEqual } from './merged-context.js';
 import { mergedEnums } from './merged-header.js';
 import { inheritedUnitLookup } from './merged-inherited-units.js';
 import { profileMeasureFactors, readProfileProjectUnits } from './merged-profile-units.js';
-import { DATE_CARRIERS } from './schema-calendar-date-values.js';
+import { DATE_CARRIERS, fromLegacyDate, type CalendarKind } from './schema-calendar-date-values.js';
+import { durationFromSeconds, durationToSeconds } from './schema-converter-durations.js';
 import { Ifc2x3SlotFill } from './schema-converter-ifc2x3-slots.js';
 import type { EnumReconciliation } from './schema-converter-enums.js';
 import { decodeTypedPropertyRecord } from './schema-converter-typed-properties.js';
 import { outputRecordId } from './schema-converter-unrooted-upgrade.js';
-import { convertStepLine, needsConversion, type IfcSchemaVersion } from './schema-converter.js';
+import { attrNameTable, convertStepLine, needsConversion, type IfcSchemaVersion } from './schema-converter.js';
 import { rulesFor } from './schema-converter-value-forms.js';
 import { toStepReal } from './step-serialization.js';
 import { readStepSlots } from './step-argument-parser.js';
@@ -64,13 +65,13 @@ export function contentUnitFactors(
   targetLength: number,
 ): ContentUnitFactors {
   const scale = (units: ProjectUnits | undefined, type: 'AREAUNIT' | 'VOLUMEUNIT', fallback: number) => {
-    const declared = units?.resolvedForUnitType(type)?.siScale;
-    return declared !== undefined && Number.isFinite(declared) && declared > 0 ? declared : fallback;
+    const measure = type === 'AREAUNIT' ? 'IFCAREAMEASURE' : 'IFCVOLUMEMEASURE';
+    if (units?.unitForMeasure(measure) === null) return NaN;
+    const value = units?.resolvedForUnitType(type)?.siScale ?? fallback;
+    return Number.isFinite(value) && value > 0 ? value : NaN;
   };
-  const ratio = (type: 'AREAUNIT' | 'VOLUMEUNIT', power: number) => computeNormalizeFactor(
-    scale(source, type, sourceLength ** power),
-    scale(target, type, targetLength ** power),
-  );
+  const ratio = (type: 'AREAUNIT' | 'VOLUMEUNIT', power: number) =>
+    scale(source, type, sourceLength ** power) / scale(target, type, targetLength ** power);
   return {
     length: computeNormalizeFactor(sourceLength, targetLength),
     area: ratio('AREAUNIT', 2),
@@ -172,25 +173,52 @@ export function normalizeRecordForContentKey(origin: ModelOrigin, span: RecordSp
     }
   }
 
-  return sourceSchema === 'IFC2X3' && targetSchema === 'IFC2X3'
-    ? legacyDurationsInSeconds(text, type, origin.timeScale)
-    : text;
+  if (targetSchema === 'IFC2X3') {
+    return sourceSchema === 'IFC2X3' ? legacyTemporalValues(text, type, origin) : text;
+  }
+  return targetSchema === 'IFC5' ? text : canonicalDurations(text, type, targetSchema);
 }
 
-/** Downgrades produce seconds before emission. Compare legacy durations in that same unit. */
-function legacyDurationsInSeconds(text: string, type: string, timeScale: ModelOrigin['timeScale']): string | null {
-  if (type !== 'IFCWORKPLAN' && type !== 'IFCWORKSCHEDULE') return text;
-  const scale = timeScale?.() ?? 1;
-  if (scale === 1) return text;
-  const record = readStepSlots(text, Number.MAX_SAFE_INTEGER);
+/** Legacy calendar refs compare by value, and legacy work-control durations compare in seconds. */
+function legacyTemporalValues(text: string, type: string, origin: ModelOrigin): string | null {
   const { rules, arity } = rulesFor('IFC4', 'IFC2X3', type);
+  const temporal = rules.filter(rule => rule.hasCalendar || rule.forms.get('S') === 'D-');
+  if (!temporal.length) return text;
+  const record = readStepSlots(text, Number.MAX_SAFE_INTEGER);
   if (!record || record.slots.length !== arity) return null;
   const slots = [...record.slots];
-  for (const { index, forms } of rules) {
+  for (const { index, forms } of temporal) {
+    if (!holdsValue(slots[index])) continue;
+    const operator = forms.get('S');
+    if (operator === 'D-') {
+      const scale = origin.timeScale?.() ?? 1;
+      if (scale === 1) continue;
+      const seconds = parseStepNumber(withoutComments(slots[index])) * scale;
+      if (!Number.isFinite(seconds)) return null;
+      slots[index] = toStepReal(seconds);
+    } else if (operator?.startsWith('C-:')) {
+      const date = fromLegacyDate(slots[index], operator.slice(3) as CalendarKind, (id) => {
+        const span = id === null ? undefined : origin.index.get(id);
+        if (!span || !DATE_CARRIERS.has(span.type.toUpperCase())) return undefined;
+        return readStepSlots(origin.bytes.decodeUtf8(span.byteOffset, span.byteOffset + span.byteLength), Number.MAX_SAFE_INTEGER) ?? undefined;
+      });
+      if (!date || date.narrowed) return null;
+      slots[index] = date.value;
+    }
+  }
+  return record.prefix + slots.join(',') + record.suffix;
+}
+
+/** Fixed IFC4/IFC4X3 work-control durations share a seconds spelling in the key. */
+function canonicalDurations(text: string, type: string, schema: IfcSchemaVersion): string | null {
+  if (type !== 'IFCWORKPLAN' && type !== 'IFCWORKSCHEDULE') return text;
+  const record = readStepSlots(text, Number.MAX_SAFE_INTEGER);
+  if (!record || record.slots.length !== attrNameTable(schema)?.get(type)?.length) return null;
+  const slots = [...record.slots];
+  for (const { index, forms } of rulesFor(schema, 'IFC2X3', type).rules) {
     if (forms.get('S') !== 'D-' || !holdsValue(slots[index])) continue;
-    const seconds = parseStepNumber(withoutComments(slots[index])) * scale;
-    if (!Number.isFinite(seconds)) return null;
-    slots[index] = toStepReal(seconds);
+    const seconds = durationToSeconds(withoutComments(slots[index]));
+    if (seconds !== null) slots[index] = durationFromSeconds(seconds) ?? slots[index];
   }
   return record.prefix + slots.join(',') + record.suffix;
 }

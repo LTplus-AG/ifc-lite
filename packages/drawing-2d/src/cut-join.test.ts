@@ -14,11 +14,18 @@ import { Drawing2DGenerator } from './drawing-generator.js';
 import { SVGExporter } from './svg-exporter.js';
 import { DXFExporter } from './dxf-exporter.js';
 import { joinLikeCuts } from './index.js';
-import type { Drawing2D, DrawingLine, DrawingPolygon, Point2D, SectionConfig } from './types.js';
+import type { Drawing2D, DrawingLine, DrawingPolygon, Point2D, Polygon2D, SectionConfig } from './types.js';
 
 /** What a renderer strokes for a polygon (`cutOutlineRuns`, written out so the test also runs where it does not exist). */
 const cutOutlineRuns = (p: Drawing2D['cutPolygons'][number]): { points: Point2D[]; closed: boolean }[] =>
   p.outline ?? [p.polygon.outer, ...p.polygon.holes].map((points) => ({ points, closed: true }));
+/** The segments a renderer strokes for a polygon. */
+const strokeSegments = (p: Drawing2D['cutPolygons'][number]): [Point2D, Point2D][] =>
+  cutOutlineRuns(p).flatMap(({ points, closed }) =>
+    (closed ? [...points, points[0]] : points).slice(1).map((b, i): [Point2D, Point2D] => [points[i], b]));
+/** Whether `p` strokes a vertical run at `x` longer than 0.3 mm. */
+const strokesUpright = (p: Drawing2D['cutPolygons'][number], x: number): boolean =>
+  strokeSegments(p).some(([a, b]) => Math.abs(a.x - x) < 1e-9 && Math.abs(b.x - x) < 1e-9 && Math.abs(a.y - b.y) > 0.0003);
 type LikeCutKey = (p: Drawing2D['cutPolygons'][number]) => string | null | undefined;
 
 type XZ = [number, number];
@@ -66,12 +73,7 @@ function cutLineSegments(drawing: Drawing2D): [Point2D, Point2D][] {
   return drawing.lines.filter((l) => l.category === 'cut').map((l) => [l.line.start, l.line.end]);
 }
 function outlineSegments(drawing: Drawing2D): [Point2D, Point2D][] {
-  return drawing.cutPolygons.flatMap((p) => cutOutlineRuns(p).flatMap(({ points, closed }) => {
-    const out: [Point2D, Point2D][] = [];
-    for (let i = 0; i + 1 < points.length; i++) out.push([points[i], points[i + 1]]);
-    if (closed) out.push([points[points.length - 1], points[0]]);
-    return out;
-  }));
+  return drawing.cutPolygons.flatMap(strokeSegments);
 }
 const mid = ([a, b]: [Point2D, Point2D]): Point2D => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
 const length = (segs: [Point2D, Point2D][]): number => segs.reduce((s, [a, b]) => s + Math.hypot(b.x - a.x, b.y - a.y), 0);
@@ -234,10 +236,49 @@ describe('like cut faces drawn as one region: review findings', () => {
       entityId, ifcType: 'IfcCovering', modelIndex: 0, isCut: true,
     });
     const { polygons } = joinLikeCuts([rect(1, 0, 0.0004), rect(2, 0.0004, 1)], [], () => 'like');
-    const strokes = cutOutlineRuns(polygons[0]).flatMap(({ points, closed }) =>
-      (closed ? [...points, points[0]] : points).slice(1).map((b, i): [Point2D, Point2D] => [points[i], b]));
-    for (const x of [0, 1]) {
-      expect(strokes.some(([p, q]) => Math.abs(p.x - x) < 1e-9 && Math.abs(q.x - x) < 1e-9 && Math.abs(p.y - q.y) > 0.0003)).toBe(true);
+    for (const x of [0, 1]) expect(strokesUpright(polygons[0], x)).toBe(true);
+  });
+
+  it('keeps a face edge that only grazes a like face, in either order (#13067)', () => {
+    // The quad's 0.4 mm edge at x 0.5 ends on the square's bottom edge, crossing it, not running along it.
+    const square: Polygon2D = { outer: [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }], holes: [] };
+    const quad: Polygon2D = { outer: [{ x: 0.5, y: -0.0004 }, { x: 2, y: -2 }, { x: 2, y: -1 }, { x: 0.5, y: 0 }], holes: [] };
+    const face = (entityId: number, polygon: Polygon2D): DrawingPolygon => ({ polygon, entityId, ifcType: 'IfcWall', modelIndex: 0, isCut: true });
+    for (const order of [[square, quad], [quad, square]]) {
+      const { polygons } = joinLikeCuts(order.map((p, i) => face(i + 1, p)), [], () => 'like');
+      expect(strokesUpright(polygons[order.indexOf(quad)], 0.5)).toBe(true);
+    }
+  });
+
+  it('keeps a short face edge that leaves a like face at an angle, in either order (#13067)', () => {
+    // g overlaps the square; its 0.4 mm edge from (0.5, 0) heads down at 30° outside it, so it bounds the union.
+    const square: Polygon2D = { outer: [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }], holes: [] };
+    const tip = { x: 0.5 + 0.0004 * Math.cos(Math.PI / 6), y: -0.0004 * Math.sin(Math.PI / 6) };
+    const g: Polygon2D = { outer: [{ x: 0.5, y: 0 }, tip, { x: 2, y: -1 }, { x: 2, y: 0.5 }], holes: [] };
+    const face = (entityId: number, polygon: Polygon2D): DrawingPolygon => ({ polygon, entityId, ifcType: 'IfcWall', modelIndex: 0, isCut: true });
+    const edgeMid = { x: (0.5 + tip.x) / 2, y: tip.y / 2 };
+    for (const order of [[square, g], [g, square]]) {
+      const { polygons } = joinLikeCuts(order.map((p, i) => face(i + 1, p)), [], () => 'like');
+      const joined = polygons[order.indexOf(g)];
+      expect(joined.outline).toBeDefined();
+      expect(strokeSegments(joined).map(mid).some((m) => Math.hypot(m.x - edgeMid.x, m.y - edgeMid.y) < 1e-9)).toBe(true);
+    }
+  });
+
+  it('drops the piece of an edge that crosses a thin like face, in either order (#13067)', () => {
+    // A 0.4 mm strip crossed by a triangle's 30° edge (the strip is too thin for its 1 mm side probes to land in, so
+    // only its midpoint says the piece is inside) and by a rectangle's upright edge (both probes land in the strip).
+    const strip: Polygon2D = { outer: [{ x: 0, y: 0 }, { x: 2.5, y: 0 }, { x: 2.5, y: 0.0004 }, { x: 0, y: 0.0004 }], holes: [] };
+    const slanted: Polygon2D = { outer: [{ x: 1, y: -0.5 }, { x: 2.732, y: 0.5 }, { x: 1, y: 0.5 }], holes: [] };
+    const upright: Polygon2D = { outer: [{ x: 1, y: -0.5 }, { x: 1.5, y: -0.5 }, { x: 1.5, y: 0.5 }, { x: 1, y: 0.5 }], holes: [] };
+    const face = (entityId: number, polygon: Polygon2D): DrawingPolygon => ({ polygon, entityId, ifcType: 'IfcWall', modelIndex: 0, isCut: true });
+    for (const other of [slanted, upright]) {
+      for (const order of [[strip, other], [other, strip]]) {
+        const { polygons } = joinLikeCuts(order.map((p, i) => face(i + 1, p)), [], () => 'like');
+        const joined = polygons[order.indexOf(other)];
+        expect(joined.outline).toBeDefined();
+        expect(strokeSegments(joined).map(mid).filter((m) => m.x > 0 && m.x < 2.5 && m.y > 1e-5 && m.y < 0.0004 - 1e-5)).toEqual([]);
+      }
     }
   });
 

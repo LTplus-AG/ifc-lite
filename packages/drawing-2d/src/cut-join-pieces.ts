@@ -247,10 +247,21 @@ export function joinPieces(faces: readonly Polygon2D[]): JoinPieces | null {
         if (onEdges(m, byFace[f])) {
           // Shared: abutting faces (the other's inside on our outside) are joined there; overlapping ones keep the edge once.
           const along = sameDirection(e, m, byFace[f]);
-          // With no edge along ours, they abut only where the other face lies on our outside: a face's end grazing
-          // another's side (a thin strip on a block) is not shared.
-          if (along === false || (along === undefined && insideFace(outSide, faces[f]) && !insideFace(inSide, faces[f]))) { verdict = 'interior'; break; }
-          if (f < e.face) verdict = 'twin';
+          if (along === undefined) {
+            // No edge along ours, so no other edge strokes this piece, and the side probes decide. The other face on our
+            // outside abuts (or, on both sides, holds the piece); on our inside only, the piece bounds the union and is
+            // kept. On neither side (they can step over a face thinner than SIDE), the face holds the piece if it holds
+            // its midpoint (a thin face crossed), else it only grazes it (a thin strip's end on a block).
+            if (insideFace(outSide, faces[f]) || (!insideFace(inSide, faces[f]) && insideFace(m, faces[f]))) {
+              verdict = 'interior';
+              break;
+            }
+          } else if (!along) {
+            verdict = 'interior';
+            break;
+          } else if (f < e.face) {
+            verdict = 'twin';
+          }
         } else if (insideFace(m, faces[f])) {
           verdict = 'interior';
           break;

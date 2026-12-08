@@ -202,7 +202,8 @@ test.describe('Viewer Performance Benchmarks', () => {
         ? metrics.firstBatchWaitMs === null ? null : 'geometry-pool'
         : fastPathFirstBatchObserved
           ? 'fast-path-claim'
-          : noWorkerPoolObserved
+          // A claimed fast path that fell back lost its first batch: keep it comparable (null), not N/A.
+          : noWorkerPoolObserved && !fastPathClaimed
             ? 'not-applicable'
             : null;
       const metadataFailureMarker = metrics.metadataFailedMs !== null

@@ -114,7 +114,7 @@ export class EdgeExtractor {
   /**
    * Extract all feature edges from a mesh
    */
-  extractEdges(mesh: MeshData): EdgeData[] {
+  extractEdges(mesh: MeshData, options?: { preserveNormals?: boolean }): EdgeData[] {
     const { positions, indices, expressId, ifcType, modelIndex, origin } = mesh;
 
     // Weld coincident vertices first (issue #8161): adjacency is keyed by the
@@ -152,15 +152,11 @@ export class EdgeExtractor {
       this.registerEdge(edgeMap, vertexCount, r2, r0, face);
     }
 
-    // Orient the face normals OUTWARD before classification (issue #2682).
-    // ifc-lite's winding is explicitly unreliable (see `MeshData.indices`), and
-    // the silhouette test is winding-sensitive, so an inward-wound solid
-    // silhouettes its far side and can lose its line work entirely. Negating
-    // every normal is exactly what reversing every triangle does, so a mesh and
-    // its reversed twin now classify identically. Crease classification is
-    // unaffected: the dihedral angle between two normals is invariant under
-    // negating both.
-    if (this.windingSign(positions, indices) < 0) {
+    // Orient solids outward before classification (issue #2682). Callers that
+    // already oriented a mesh (such as pre-oriented roof plans) opt out via
+    // `preserveNormals: true` so an open shell's `indices[0]`-dependent volume
+    // sum cannot undo their orientation.
+    if (!options?.preserveNormals && this.windingSign(positions, indices) < 0) {
       for (let f = 0; f < faceNormals.length; f++) {
         const n = faceNormals[f];
         faceNormals[f] = vec3(-n.x, -n.y, -n.z);

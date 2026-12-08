@@ -22,7 +22,7 @@
  */
 import { IfcTypeEnumFromString, isSpatialStructureType } from '@ifc-lite/data';
 import { slotRef } from './schema-converter-structural-source.js';
-import { withoutComments } from './step-comment-skip.js';
+import { splitStepListBody, unwrapStepListSlot } from './step-argument-parser.js';
 import {
   splitTopLevelArgs,
   STRUCTURE_RELATIONS,
@@ -66,11 +66,9 @@ export function structureParents(
       const parentType = IfcTypeEnumFromString(instances.get(parentId)?.type ?? '');
       if (!isSpatialStructureType(parentType)) continue;
     }
-    const setText = withoutComments(args[relatedIdx]);
-    if (!setText.startsWith('(') || !setText.endsWith(')')) continue;
-    const members = splitTopLevelArgs(setText.slice(1, -1));
-    if (members === null) continue;
-    for (const member of members) {
+    const list = unwrapStepListSlot(args[relatedIdx]);
+    if (list === null) continue;
+    for (const member of splitStepListBody(list.body)) {
       const childId = slotRef(member);
       if (childId === null) continue;
       const existing = parents.get(childId);

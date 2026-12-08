@@ -3,41 +3,24 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * `handleExportPDF` has two writers, and which one runs decides whether the
- * exported PDF is resolution-independent. That split is a documented
- * trade-off (see the long note on the `sheetEnabled && activeSheet` branch
- * in useDrawingExport.ts) and until now nothing pinned it:
+ * `handleExportPDF` writes true-vector PDFs in both modes, and this file pins
+ * that, because a regression to a bitmap still succeeds, still has the right
+ * page size and still looks right at 100%:
  *
- *  - SHEET mode rasterizes `generateSheetSVG()` to a PNG and places that one
- *    image across the paper. This is what fixed #2941 (no frame, title block
- *    or scale bar) and #2942 (not to scale) — the sheet layout only exists
- *    inside `generateSheetSVG`, and jsPDF has no SVG import — at the cost of
- *    a PDF that pixelates under zoom.
+ *  - SHEET mode draws `generateSheetSVG()` (frame, title block, scale bar and
+ *    the drawing, all in paper millimetres) through svg2pdf as path operators
+ *    and real text. It used to place one PNG across the paper (the cost of
+ *    fixing #2941/#2942, recorded in #3080); the raster survives only as the
+ *    fallback when the vector writer cannot draw the sheet, pinned in
+ *    useDrawingExport.pdfSheetRasterCap.test.tsx.
  *  - NON-SHEET mode ("as displayed" / scaled, #2042) writes jsPDF vector
- *    primitives and rasterizes nothing.
+ *    primitives directly and rasterizes nothing. Routing it through the sheet
+ *    path would change its page layout and scale handling, so it stays on its
+ *    own writer.
  *
- * Both halves matter and each protects the other. Without the first, a
- * future "make the sheet vector again" change would quietly reintroduce
- * #2941/#2942 unless it also re-derived the whole sheet layout. Without the
- * second, routing everything through the raster helper — the obvious
- * simplification, since it already handles one case — would silently make
- * the viewer's only true-vector PDF OF THE DRAWING a bitmap, with nothing
- * to catch it: the export still succeeds, still has the right page size,
- * and still looks right at 100%. (`lib/lists/export/pdf.ts` also emits
- * pure vector, through `jspdf-autotable`, but that is a tabular report
- * rather than a drawing; `lib/export/view-pdf/` is a raster.)
- *
- * The observation is what reaches jsPDF: `addImage` (a raster was embedded)
- * versus `lines` (vector primitives were written). Both are spied on
- * `jsPDF.API`, not `jsPDF.prototype` — jsPDF copies its plugin methods onto
- * each instance as own properties at construction time, so patching the
- * prototype patches nothing a real instance calls.
- *
- * `HTMLCanvasElement`'s 2D context and `Image` decoding do not exist under
- * happy-dom, so the sheet path's browser rasterization plumbing is stubbed
- * exactly as useDrawingExport.pdfSheet.test.tsx stubs it. That stub is what
- * makes `addImage` reachable at all here; it does not decide which branch
- * runs, which is the only thing these tests assert on.
+ * The observation is the FILE, not a spy on jsPDF: an embedded bitmap shows up
+ * as a `/Subtype /Image` object and a vector stroke as a moveto, lineto and
+ * stroke operator.
  */
 
 import '@/test/setup-dom.js';
@@ -45,6 +28,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import * as jspdf from 'jspdf';
 import {
   GraphicOverrideEngine,
   PAPER_SIZE_REGISTRY,
@@ -58,12 +42,9 @@ import {
   type Drawing2D,
   type DrawingSheet,
 } from '@ifc-lite/drawing-2d';
+import { pdfPlainText } from '@/test/pdf-plain-text';
 import useDrawingExport from './useDrawingExport.js';
 import { activityCanceller, useActivityJournal } from '@/lib/activity/activity-journal';
-
-/** A valid 1x1 PNG so jsPDF's own decoder accepts the stubbed raster. */
-const TINY_PNG_B64 =
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 
 /** A real, renderable sheet, built from the package's own preset tables the
  *  way `sheetSlice.createDefaultSheet` does. */
@@ -172,35 +153,6 @@ function Harness({ sheetEnabled, activeSheet, onReady }: HarnessProps): null {
   return null;
 }
 
-/** Stub the SVG -> canvas -> PNG plumbing happy-dom cannot do. */
-function stubRasterization(): () => void {
-  const originalGetContext = HTMLCanvasElement.prototype.getContext;
-  // @ts-expect-error -- test stub, narrower signature than the DOM lib's overloaded getContext
-  HTMLCanvasElement.prototype.getContext = function (type: string) {
-    if (type === '2d') return { fillStyle: '', fillRect() {}, drawImage() {} };
-    return (originalGetContext as (contextId: string) => RenderingContext | null).call(this, type);
-  };
-  const originalToDataURL = HTMLCanvasElement.prototype.toDataURL;
-  HTMLCanvasElement.prototype.toDataURL = function () {
-    return `data:image/png;base64,${TINY_PNG_B64}`;
-  };
-  const OriginalImage = globalThis.Image;
-  class FakeImage {
-    onload: (() => void) | null = null;
-    onerror: (() => void) | null = null;
-    set src(_v: string) {
-      queueMicrotask(() => this.onload?.());
-    }
-  }
-  // @ts-expect-error -- test stub replacing the global Image constructor
-  globalThis.Image = FakeImage;
-  return () => {
-    HTMLCanvasElement.prototype.getContext = originalGetContext;
-    HTMLCanvasElement.prototype.toDataURL = originalToDataURL;
-    globalThis.Image = OriginalImage;
-  };
-}
-
 /**
  * Run the real `handleExportPDF` and return the PDF it actually produced, as
  * latin1 text (jsPDF writes these objects uncompressed).
@@ -211,11 +163,14 @@ function stubRasterization(): () => void {
  * `lines` and `output` are per-instance own properties installed by the
  * constructor, not entries on `jsPDF.API` (verified directly), so there is
  * nothing shared to patch. The sheet path also creates an object URL for its
- * intermediate SVG blob, hence the `application/pdf` filter.
+ * intermediate blobs, hence the `application/pdf` filter.
  */
 async function exportPdf(sheetEnabled: boolean, failDownload = false): Promise<string> {
   useActivityJournal.setState({ jobs: [] });
-  const restoreRaster = stubRasterization();
+  // svg2pdf's Node entry looks for its jsPDF dependency on the DOM window.
+  const pdfWindow = window as Window & { jspdf?: typeof jspdf };
+  const priorJspdf = pdfWindow.jspdf;
+  pdfWindow.jspdf = jspdf;
   const container = document.createElement('div');
   document.body.appendChild(container);
   let root: Root | null = null;
@@ -268,13 +223,10 @@ async function exportPdf(sheetEnabled: boolean, failDownload = false): Promise<s
       if (failDownload) assert.equal(finished[0].detail, 'PDF download refused #7100');
     });
     if (failDownload) return '';
-    const bytes = new Uint8Array(await (blob as unknown as Blob).arrayBuffer());
-    let text = '';
-    for (let i = 0; i < bytes.length; i++) text += String.fromCharCode(bytes[i]);
-    return text;
+    return pdfPlainText(new Uint8Array(await (blob as unknown as Blob).arrayBuffer()));
   } finally {
     URL.createObjectURL = originalCreate;
-    restoreRaster();
+    pdfWindow.jspdf = priorJspdf;
     if (root) await act(async () => { (root as Root).unmount(); });
     container.remove();
   }
@@ -288,7 +240,7 @@ const EMBEDDED_IMAGE = '/Subtype /Image';
 
 /** A stroked path in an uncompressed jsPDF content stream: a moveto, a
  *  lineto, and the stroke operator, each on its own line. */
-const STROKED_PATH = /\d m\n[-\d. ]+ l\nS\n/;
+const STROKED_PATH = /\d\.? m\n[-\d. ]+ l\nS\n/;
 
 describe('handleExportPDF — which PDFs are vector and which are raster', () => {
   for (const sheet of [false, true]) {
@@ -296,16 +248,17 @@ describe('handleExportPDF — which PDFs are vector and which are raster', () =>
       await exportPdf(sheet, true);
     });
   }
-  it('is a RASTER in sheet mode — the documented cost of fixing #2941/#2942', async () => {
+  it('is TRUE VECTOR in sheet mode too — frame, title block and drawing as paths and text', async () => {
     const text = await exportPdf(true);
     assert.ok(
-      text.includes(EMBEDDED_IMAGE),
-      'a sheet PDF carries its page as an embedded bitmap; if that stops being true, the trade-off note on the sheet branch of handleExportPDF is stale',
+      STROKED_PATH.test(text),
+      'the sheet PDF must stroke the frame and drawing as vector paths',
     );
     assert.ok(
-      !STROKED_PATH.test(text),
-      'the sheet path must not ALSO stroke the geometry as vectors — the raster is the whole page, and drawing it twice would double-print it',
+      !text.includes(EMBEDDED_IMAGE),
+      'the sheet PDF must embed no bitmap; a page-sized PNG would look identical at 100% and only show under a loupe or a plotter',
     );
+    assert.ok(/\) Tj/.test(text), 'the title block and frame labels are real text operators');
   });
 
   it('stays TRUE VECTOR for the non-sheet "as displayed" / scaled PDF (#2042)', async () => {

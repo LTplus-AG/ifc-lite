@@ -137,6 +137,9 @@ test('#11247 claims STEP writers and conversion tables ahead of recursive export
     'generated/ifc2x3-required-slots.ts',
     'step-header.ts',
     'step-property-set-readers.ts',
+    // Imports step-property-set-readers; eager, it pulled step-exporter.ts into startup (#12512).
+    'step-property-set-source-text.ts',
+    'step-source-property.ts', 'step-source-save.ts',
   ]) assert.ok(group.test.test(`/repo/packages/export/src/${file}`), file);
   for (const file of [
     'appearance-dependencies.ts',

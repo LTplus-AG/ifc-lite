@@ -149,4 +149,26 @@ describe('extractAllEntityAttributes across the bundled schema union', () => {
     expect(byId.get(55)?.get('ShapeType')).toBe('FLAT_ROOF');
     expect(byId.get(55)?.get('PredefinedType')).toBe('FLAT_ROOF');
   });
+
+  it('aliases every listed IFC2X3 slot, and reads IfcCostSchedule from its own slot (#13114)', async () => {
+    const product = (type: string, tail: string) => `IFC${type}('0X',$,'n',$,$,$,$,${tail});`;
+    const cases: Array<[record: string, slot: string, value: string]> = [
+      [product('RAMP', `'t',.STRAIGHT_RUN_RAMP.`), 'ShapeType', 'STRAIGHT_RUN_RAMP'],
+      [product('STAIR', `'t',.SPIRAL_STAIR.`), 'ShapeType', 'SPIRAL_STAIR'],
+      [product('SPACE', `'ln',.ELEMENT.,.INTERNAL.,$`), 'InteriorOrExteriorSpace', 'INTERNAL'],
+      [product('TRANSPORTELEMENT', `'t',.ELEVATOR.,$,$`), 'OperationType', 'ELEVATOR'],
+      [product('ELECTRICDISTRIBUTIONPOINT', `'t',.SWITCHBOARD.,$`), 'DistributionPointFunction', 'SWITCHBOARD'],
+      [`IFCPROCEDURE('0X',$,'n',$,$,'P-1',.CALIBRATION.,$);`, 'ProcedureType', 'CALIBRATION'],
+      [`IFCWORKPLAN('0X',$,'n',$,$,'W',#1,$,$,$,$,#1,$,.PLANNED.,$);`, 'WorkControlType', 'PLANNED'],
+      [`IFCWORKSCHEDULE('0X',$,'n',$,$,'W',#1,$,$,$,$,#1,$,.ACTUAL.,$);`, 'WorkControlType', 'ACTUAL'],
+      [`IFCCOSTSCHEDULE('0X',$,'n',$,$,$,#1,$,'s',$,$,'C-1',.BUDGET.);`, 'PredefinedType', 'BUDGET'],
+    ];
+    const model = stepModel('IFC2X3', cases.map(([record], i) => `#${100 + i}= ${record}`));
+    const byId = await attributesById(model, cases.map((_, i) => 100 + i));
+
+    cases.forEach(([, slot, value], i) => {
+      expect(byId.get(100 + i)?.get(slot), slot).toBe(value);
+      expect(byId.get(100 + i)?.get('PredefinedType'), slot).toBe(value);
+    });
+  });
 });

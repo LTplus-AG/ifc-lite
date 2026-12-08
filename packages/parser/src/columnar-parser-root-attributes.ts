@@ -168,17 +168,19 @@ export function extractAllEntityAttributes(
 }
 
 /**
- * IFC2X3 slots that hold what IFC4 renamed to `PredefinedType`, with the same
- * enum values. Lens filters, IDS and lists read the predefined type by that
- * name, so these records also report it as `PredefinedType` (#13114). Only
- * slots the toolkit already treats as the predefined type are listed: the
- * schema converter's renames (`OperationType`, `WorkControlType`), the
- * authoring code's shared roof and stair slot (`ShapeType`), and the space and
- * proxy slots those reads relied on. `BarRole` and `InventoryType` stay out:
- * the rebar export (EXPORT-DATA-26) and the IDS corpus keep them distinct.
+ * IFC2X3 slots that hold what IFC4 renamed to `PredefinedType`; their values
+ * are the IFC4 tokens or a subset of them. Lens filters, IDS and lists read the
+ * predefined type by that name, so these records also report it as
+ * `PredefinedType` (#13114). Only slots the toolkit already treats as the
+ * predefined type are listed: the schema converter's renames, the authoring
+ * code's shared roof and stair slot (`ShapeType`), and the space and proxy
+ * slots those reads relied on. `BarRole` and `InventoryType` stay out: the
+ * rebar export (EXPORT-DATA-26) and the IDS corpus keep them distinct.
  */
 const IFC2X3_PREDEFINED_TYPE_SLOTS: Readonly<Record<string, string>> = {
     IFCBUILDINGELEMENTPROXY: 'CompositionType',
+    IFCELECTRICDISTRIBUTIONPOINT: 'DistributionPointFunction',
+    IFCPROCEDURE: 'ProcedureType',
     IFCRAMP: 'ShapeType',
     IFCROOF: 'ShapeType',
     IFCSPACE: 'InteriorOrExteriorSpace',

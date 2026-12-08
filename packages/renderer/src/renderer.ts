@@ -3205,9 +3205,9 @@ export class Renderer {
     /**
      * GPU-driven instancing (`gpu-instance-pool.ts`): occurrence tables, a
      * compute cull and indirect draws instead of per-template CPU culls and
-     * repacks. Off by default. Set before instanced shards stream in;
-     * templates already uploaded stay on the per-template path until the
-     * scene is cleared.
+     * repacks. Off by default. Set before instanced shards stream in. On
+     * only requests the pool: it engages once a load holds enough instanced
+     * occurrences to pay for its tables (`scene-gpu-instancing.ts`).
      */
     setGpuInstancing(enabled: boolean): boolean {
         this.requestRender();

@@ -59,7 +59,7 @@ import { residentBatchBytes, sumResidentGpuBytes, type ResidentGpuBytes } from '
 import { composeInstancedOverrideColor, originalColorWithAlpha } from './instanced-override-color.js';
 import { writeInstanceLane } from './instance-lane-write.js';
 import type { GpuInstancePool } from './gpu-instance-pool.js';
-import { SceneInstancePool } from './scene-gpu-instancing.js';
+import { engageGpuInstancePool, SceneInstancePool, type GpuInstancingStats, type PoolEngageHost } from './scene-gpu-instancing.js';
 import { bucketBaseKeyFor, colorKey, type ChunkAnchorSource, type MaterialKeySource, type SpatialChunkingConfig } from './chunk-grid.js';
 import { cloneOverrides, inheritedQuantization, type BatchQuantization } from './scene-derived-batches.js';
 import { EntityColorTable, entityIdPageKey } from './entity-color-table.js';
@@ -1953,7 +1953,7 @@ export class Scene {
    * re-grouped by their CURRENT colour.
    */
   finalizeStreaming(device: GPUDevice, pipeline: RenderPipeline): void {
-    this.compact?.settle(device, pipeline);
+    this.compact?.settle(device, pipeline); this.instancePool.trim(); // the load settled: the pool's growth slack goes
     if (!this.hasStreamingFragments()) return;
     this.finalizeInProgress = true;
     try {
@@ -2066,7 +2066,7 @@ export class Scene {
       trace?.end(span);
       return Promise.resolve();
     }
-    this.compact?.settle(device, pipeline);
+    this.compact?.settle(device, pipeline); this.instancePool.trim();
     // A compact load with no stream (all on pages, queued, or moved to buckets by the settle): no rebuild, but its armed capture ends here (`not-exact`).
     if (!this.hasStreamingFragments()) { if (this.compact?.took) this.snapshots.completeCapture(this.snapshots.beginFinalize(0), trace, span); trace?.end(span); return Promise.resolve(); }
     // Mark the rebuild as in-flight: the preamble empties streamingFragments
@@ -2837,11 +2837,11 @@ export class Scene {
   }
 
   /**
-   * Switch new instanced uploads to the GPU-driven pool (`gpu-instance-pool.ts`).
-   * Call before geometry streams in; templates already uploaded stay on the
-   * per-template path until the scene is cleared.
+   * Request the GPU-driven pool (`gpu-instance-pool.ts`): it engages once a load holds `minOccurrences` instanced
+   * occurrences (`scene-gpu-instancing.ts`). Call before geometry streams in; refused while templates exist.
    */
-  setGpuInstancing(enabled: boolean): boolean { return this.instancePool.setEnabled(enabled, this.instancedEntityMap.size > 0 || this.liveInstancedTemplates.length > 0); }
+  setGpuInstancing(enabled: boolean, minOccurrences?: number): boolean { return this.instancePool.setEnabled(enabled, this.instancedEntityMap.size > 0 || this.liveInstancedTemplates.length > 0, minOccurrences); }
+  getInstancingStats(): GpuInstancingStats & { occurrences: number; templates: number } { return { ...this.instancePool.stats(), occurrences: this.liveInstancedTemplates.reduce((n, t) => n + t.instanceCount, 0), templates: this.liveInstancedTemplates.length }; }
   /** GPU pool: keep the hovered entity's occurrences past the contribution cull (hover outline). */
   setGpuPoolHover(id: number | null, model?: number): void { this.instancePool.setHover(id === null ? undefined : this.instancedEntityMap.get(id), (loc) => model === undefined || this.instancedTemplates[loc.templateIndex]?.modelIndex === model); }
 
@@ -2921,8 +2921,7 @@ export class Scene {
     for (let i = 0; i < this.instancedTemplates.length; i++) {
       const t = this.instancedTemplates[i];
       if (!t || t.modelIndex !== modelIndex) continue;
-      destroyInstancedTemplateGpu(t);
-      this.instancePool.pool?.removeTemplate(i);
+      destroyInstancedTemplateGpu(t, this.instancePool.removeTemplate(i, t.instanceCount)); // keeps a base mesh other pool group members draw
       this.instancedTemplates[i] = undefined;
       this.instancedTemplateCpu[i] = undefined;
       freed.add(i);
@@ -3027,6 +3026,7 @@ export class Scene {
     }
     this.instancedDevice = device; this.bumpPickGeometryRevision(); // cached for per-instance selection/overlay writeBuffer
     const prepared = prepareInstancedRender(shard);
+    if (this.instancePool.wantsEngage(prepared.reduce((n, t) => n + t.instanceCount, 0))) engageGpuInstancePool(this as unknown as PoolEngageHost, device); // a requested pool crossed its threshold
     // Selected ids whose occurrences arrived in THIS shard (selection recorded
     // before the shard streamed in) — their flags are written after upload.
     const lateSelectedEids = new Set<number>();
@@ -3573,7 +3573,7 @@ export class Scene {
     this.instancedTemplates = [];
     this.liveInstancedTemplates = [];
     this.instancedTemplateCpu = []; this.keyedInstancing.clear();
-    this.instancePool.clear();
+    this.instancePool.reset();
     this.instanceSuppression.forget();
     if (this.instancedEntityMap.size) this.instancedEntityRevision++;
     this.instancedEntityMap.clear(); this.bumpPickGeometryRevision();
@@ -3593,7 +3593,7 @@ export class Scene {
   }
 
   /** Keep occurrence transforms, drop template vertices: the pool's draw groups held the same arrays (#11373). */
-  releaseInstancedCpuGeometry(): void { releaseInstanceVertices(this.instancedTemplateCpu); this.instancePool.pool?.releaseCpuGeometry(); }
+  releaseInstancedCpuGeometry(): void { releaseInstanceVertices(this.instancedTemplateCpu); this.instancePool.releaseCpuGeometry(); }
   resetReleasedForRebuild(): void { this.destroyAllInstancedTemplates(); this.clearFlatGeometry(); this.setEphemeralStreamingMode(false); } // released device recovery (#10264): no flat or instanced piece, placements kept
   clear(): void {
     this.clearEpoch++; this.modelTranslations.clear(); this.releasedMembership?.forget(this); // new content; clearFlatGeometry() moves replayEpoch

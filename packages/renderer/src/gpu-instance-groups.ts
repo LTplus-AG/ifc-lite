@@ -29,13 +29,25 @@ export interface PoolGroup {
   floats: number;
   /** The members' CPU arrays were dropped with the scene's geometry (`DrawGroups.releaseCpu`). */
   released: boolean;
-  /** Template slots sharing this geometry, with their own buffers. */
+  /** Template slots sharing this geometry; every member holds the group's one base mesh (`join`). */
   members: { slot: number; vertexBuffer: GPUBuffer; indexBuffer: GPUBuffer; positions: Float32Array; normals: Float32Array; indices: Uint32Array; count: number }[];
   indexCount: number;
   /** First occurrence of the group's compacted region, and its size (`layout`). */
   base: number;
   capacity: number;
 }
+
+/**
+ * A pooled template's 16 B stand-in for its per-template instance records: the
+ * pool holds the records and every pass draws from its compacted streams.
+ */
+export function poolStandInBuffer(device: GPUDevice): GPUBuffer {
+  return device.createBuffer({ label: 'instanced-pool-standin', size: 16, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+}
+
+/** Pool tables grow and trim in steps of this many occurrences (244 B each: about 1 MiB a step). */
+export const POOL_CAPACITY_STEP = 4096;
+export const roundCapacity = (n: number): number => Math.max(POOL_CAPACITY_STEP, Math.ceil(n / POOL_CAPACITY_STEP) * POOL_CAPACITY_STEP);
 
 /** Element-wise equality; Float32Arrays compare bit patterns (so -0/NaN match exactly). */
 export function sameArray(a: ArrayLike<number>, b: ArrayLike<number>): boolean {
@@ -77,7 +89,9 @@ export class DrawGroups {
       const list = this.byHash.get(hash);
       if (list) list.push(group); else this.byHash.set(hash, [group]);
     }
-    this.groups[group]!.members.push({ slot, vertexBuffer: geometry.vertexBuffer, indexBuffer: geometry.indexBuffer, positions: geometry.positions, normals: geometry.normals, indices: geometry.indices, count });
+    // One base mesh per group: a joiner draws (and is drawn) with the first member's buffers, so its own copy can go.
+    const first = this.groups[group]!.members[0];
+    this.groups[group]!.members.push({ slot, vertexBuffer: first?.vertexBuffer ?? geometry.vertexBuffer, indexBuffer: first?.indexBuffer ?? geometry.indexBuffer, positions: geometry.positions, normals: geometry.normals, indices: geometry.indices, count });
     return group;
   }
 
@@ -87,9 +101,11 @@ export class DrawGroups {
     for (const g of this.groups) { g.released = true; for (const m of g.members) Object.assign(m, none); }
   }
 
-  leave(group: number, slot: number): void {
+  /** Drop `slot` from `group`; true when no member is left (the shared base mesh is then free to destroy). */
+  leave(group: number, slot: number): boolean {
     const g = this.groups[group];
     if (g) g.members = g.members.filter((m) => m.slot !== slot);
+    return !g || g.members.length === 0;
   }
 
   /**
@@ -200,6 +216,13 @@ export class FreeRanges {
     if (next && base + count === next.base) { this.ranges[i]!.count += next.count; this.ranges.splice(i + 1, 1); }
     const prev = this.ranges[i - 1];
     if (prev && prev.base + prev.count === base) { prev.count += this.ranges[i]!.count; this.ranges.splice(i, 1); }
+  }
+  /** The first id of a released range ending at `end` (dropping that range), else `end`. */
+  popTail(end: number): number {
+    const last = this.ranges[this.ranges.length - 1];
+    if (!last || last.base + last.count !== end) return end;
+    this.ranges.pop();
+    return last.base;
   }
   /** First of `count` reused occurrences, or -1 when no released range fits. */
   take(count: number): number {

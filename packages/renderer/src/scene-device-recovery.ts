@@ -357,7 +357,7 @@ function hasRenderableTexture(mesh: MeshData): boolean {
   return Boolean(mesh.uvs) && Boolean(mesh.texture || (mesh.textureRef && mesh.textureBitmap));
 }
 
-function restoreInstancedAppearance(host: SceneRecoveryHost, device: GPUDevice): void {
+export function /* every instanced id's flags and colour, re-written through the lane writes (a rebuilt or newly engaged pool starts blank) */ restoreInstancedAppearance(host: Pick<SceneRecoveryHost, 'instancedEntityMap' | 'writeInstanceFlags' | 'instancedOverrideColors' | 'writeInstanceColor' | 'instancedGhosted' | 'lastGhostAlpha' | 'writeOriginalInstanceColors'>, device: GPUDevice): void {
   for (const eid of host.instancedEntityMap.keys()) {
     host.writeInstanceFlags(device, eid);
     const override = host.instancedOverrideColors?.get(eid);

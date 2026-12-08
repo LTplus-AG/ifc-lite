@@ -7,35 +7,55 @@
  * new instanced uploads go to the pool, the pool itself, its hide/isolate
  * bookkeeping, and its rebuild after device loss. Off by default; the scene
  * keeps its per-template path untouched while `pool` is null.
+ *
+ * Adaptive: switching it on only REQUESTS the pool. A load's templates stay on
+ * the per-template path (keyed slots of the global instance plan included)
+ * until its instanced occurrences reach `minOccurrences`; the pool then
+ * engages and takes every uploaded template over (`engageGpuInstancePool`).
+ * Below that, the pool's tables (244 B per occurrence against 120 B on the
+ * per-template path) buy no frame time a user can see, so an ordinary model
+ * allocates nothing.
  */
-import { GpuInstancePool } from './gpu-instance-pool.js';
+import { GpuInstancePool, occurrenceSphereRadius, poolStandInBuffer } from './gpu-instance-pool.js';
 import { sameArray } from './gpu-instance-groups.js';
 import { POOL_STATE_HOVER, POOL_STATE_ISOLATED, POOL_STATE_USER_HIDDEN } from './gpu-instance-cull.js';
-import { INSTANCE_STRIDE_BYTES } from './instanced-render.js';
+import { INSTANCE_COLOR_OFFSET, INSTANCE_FLAGS_OFFSET, INSTANCE_STRIDE_BYTES } from './instanced-render.js';
+import { createInstancedRteDeltaStream } from './instanced-rte.js';
 import type { InstancedOccurrence, InstancedTemplateCpu, InstancedTemplateGPU } from './scene-instance-types.js';
+import { restoreInstancedAppearance, type SceneRecoveryHost } from './scene-device-recovery.js';
+import type { InstanceUploadHost } from './scene-instance-upload.js';
 
 type Ids = ReadonlySet<number> | null | undefined;
 
-export class SceneInstancePool {
-  private on = false;
-  /** New instanced uploads go to the pool (`Scene.setGpuInstancing`). */
-  get enabled(): boolean { return this.on; }
+/** `SceneInstancePool.stats`: the request, its engagement and the pool's tables. */
+export type GpuInstancingStats = { requested: boolean; engaged: boolean; minOccurrences: number; seen: number } & ReturnType<GpuInstancePool['stats']>;
 
-  /**
-   * Switch the path. Every pass draws either the pool or the per-template
-   * buffers, never both, so the switch is refused while instanced templates
-   * exist (set it before geometry streams in, or after the scene is cleared).
-   */
-  setEnabled(enabled: boolean, hasTemplates: boolean): boolean {
-    if (enabled === this.on) return true;
-    if (hasTemplates) {
-      console.warn('[Scene] GPU-driven instancing can only change before instanced geometry loads; ignoring setGpuInstancing(' + enabled + ')');
-      return false;
-    }
-    this.on = enabled;
-    this.clear(); // an emptied pool must not outlive the switch (passes take the pool path while one exists)
-    return true;
-  }
+/**
+ * Instanced occurrences a load needs before the requested pool engages. Picked
+ * from the phase-2 PC measurements (`gpu-instancing-phase2.md`): the ordinary
+ * models that gained nothing visible stay below it, Holter (frame cost -35%)
+ * and the repetitive synthetic tiers cross it.
+ */
+export const GPU_INSTANCING_MIN_OCCURRENCES = 16384;
+
+/** A template that joined an existing draw group draws with the group's base mesh: drop its own copy. */
+function shareGroupGeometry(pool: GpuInstancePool, t: InstancedTemplateGPU): void {
+  const shared = t.poolGroup === undefined ? undefined : pool.groupGeometry(t.poolGroup);
+  if (!shared || shared.vertexBuffer === t.vertexBuffer) return;
+  t.vertexBuffer.destroy(); t.indexBuffer.destroy();
+  t.vertexBuffer = shared.vertexBuffer; t.indexBuffer = shared.indexBuffer;
+}
+
+export class SceneInstancePool {
+  private requested = false;
+  private on = false;
+  /** Occurrences a load needs before a requested pool engages (0: from the first upload). */
+  private minOccurrences = GPU_INSTANCING_MIN_OCCURRENCES;
+  /** Live instanced occurrences: uploads since the scene was last cleared, less removed templates'. */
+  private seen = 0;
+  /** The scene released its CPU geometry (templates can no longer be grouped), or the load would not fit the
+   *  pool's device limits (`decline`): the pool does not engage until the scene is cleared. */
+  private blocked = false;
   private current: GpuInstancePool | null = null;
   /** Hide/isolate inputs last applied (their own copies). */
   private hidden = new Set<number>();
@@ -44,14 +64,103 @@ export class SceneInstancePool {
   private appliedRegistrations = 0;
   /** Pool indices carrying the HOVER bit. */
   private hovered: number[] = [];
+  /** New instanced uploads go to the pool: requested and engaged. */
+  get enabled(): boolean { return this.on; }
+
+  /**
+   * Request the pool (it engages at `minOccurrences`), or switch it off. Every pass draws either the pool or the
+   * per-template buffers, never both, so the switch is refused while instanced templates
+   * exist (set it before geometry streams in, or after the scene is cleared).
+   */
+  setEnabled(enabled: boolean, hasTemplates: boolean, minOccurrences = GPU_INSTANCING_MIN_OCCURRENCES): boolean {
+    if (enabled === this.requested && minOccurrences === this.minOccurrences) return true;
+    if (hasTemplates) {
+      console.warn('[Scene] GPU-driven instancing can only change before instanced geometry loads; ignoring setGpuInstancing(' + enabled + ')');
+      return false;
+    }
+    this.requested = enabled;
+    this.minOccurrences = Math.max(0, minOccurrences);
+    this.reset(); // an emptied pool must not outlive the switch (passes take the pool path while one exists)
+    return true;
+  }
+
+  /**
+   * Count `incoming` occurrences about to upload; true when they take a
+   * requested, not yet engaged pool to its threshold (the caller then engages
+   * it before uploading them, so they go straight to the pool).
+   */
+  wantsEngage(incoming: number): boolean {
+    this.seen += incoming;
+    return this.requested && !this.on && !this.blocked && this.seen >= this.minOccurrences;
+  }
+
+  /** The load would not fit the pool: stay on the per-template path, which draws every template, until a clear. */
+  decline(): void { this.blocked = true; }
+
+  /** A template's removal (model removal): its occurrences stop counting; true when its base mesh is free to destroy. */
+  removeTemplate(slot: number, instanceCount: number): boolean {
+    this.seen = Math.max(0, this.seen - instanceCount);
+    return this.current?.removeTemplate(slot) ?? true;
+  }
+
+  /** GPU-driven instancing diagnostics: requested, engaged, occurrence ids, table capacity, draw groups. */
+  stats(): GpuInstancingStats {
+    return { requested: this.requested, engaged: this.on, minOccurrences: this.minOccurrences, seen: this.seen, ...(this.current?.stats() ?? { poolOccurrences: 0, poolCapacity: 0, poolGroups: 0 }) };
+  }
+
+  /** The scene released its CPU geometry: drop the pool's copies, and never engage a waiting pool after it. */
+  releaseCpuGeometry(): void { this.blocked = true; this.current?.releaseCpuGeometry(); }
+
+  /** A settled load: give the tables' growth slack back. */
+  trim(): void { this.current?.trim(); }
+
+  /**
+   * Engage mid-load: every uploaded template's records move into a new pool
+   * (its per-template records and delta stream become stand-ins) and joins a
+   * draw group, sharing that group's base mesh. Keyed slots must be sealed
+   * first (exact-length records). Appearance and hide/isolate are re-applied
+   * by the caller (`engageGpuInstancePool`).
+   */
+  migrate(device: GPUDevice, templates: readonly (InstancedTemplateGPU | undefined)[], cpu: readonly (InstancedTemplateCpu | undefined)[],
+    occurrences: ReadonlyMap<number, readonly InstancedOccurrence[]>, worldBox: (eid: number, loc: InstancedOccurrence) => Parameters<typeof occurrenceSphereRadius>[0] | null): void {
+    this.on = true;
+    const radiiBySlot = new Map<number, Float32Array>();
+    for (let slot = 0; slot < templates.length; slot++) { const t = templates[slot]; if (t && cpu[slot]) radiiBySlot.set(slot, new Float32Array(t.instanceCount).fill(Infinity)); }
+    const views = new Map<number, DataView>();
+    for (const [eid, list] of occurrences) {
+      for (const loc of list) {
+        const radii = radiiBySlot.get(loc.templateIndex), c = cpu[loc.templateIndex], world = radii && c ? worldBox(eid, loc) : null;
+        if (c) { // the per-template path wrote overrides, ghosting, selection and hide into the CPU record too: the pool's
+          // source must be the record's own appearance (palette 0 and clear bits restore to it), re-applied as state after
+          let v = views.get(loc.templateIndex); if (!v) views.set(loc.templateIndex, v = new DataView(c.instanceData));
+          for (let k = 0; k < 4; k++) v.setFloat32(loc.byteOffset + INSTANCE_COLOR_OFFSET + 4 * k, loc.originalColor[k]!, true);
+          v.setUint32(loc.byteOffset + INSTANCE_FLAGS_OFFSET, (loc.finishBits ?? 0) >>> 0, true);
+        }
+        if (world) radii![loc.byteOffset / INSTANCE_STRIDE_BYTES] = occurrenceSphereRadius(world, c!.canonicalAnchors, loc.byteOffset / INSTANCE_STRIDE_BYTES);
+      }
+    }
+    this.rebuild(device, templates, cpu, occurrences, radiiBySlot);
+    for (const t of templates) {
+      if (!t || t.poolGroup === undefined) continue; // past the device limits: keeps its own records
+      t.instanceBuffer.destroy(); t.instanceBuffer = poolStandInBuffer(device);
+      t.rteDeltas.buffer.destroy(); t.rteDeltas = createInstancedRteDeltaStream(device, 0);
+    }
+  }
 
   /** The pool, or null when the per-template path is active. */
   get pool(): GpuInstancePool | null { return this.current; }
 
-  /** The pool for a new upload, created on first use; null when disabled. */
+  /** The pool for a new upload, created on first use; null when disabled or not engaged yet. */
   ensure(device: GPUDevice): GpuInstancePool | null {
     if (!this.on) return null;
     return (this.current ??= new GpuInstancePool(device));
+  }
+
+  /** Register a freshly uploaded template's occurrences at `base`; it shares its draw group's base mesh. */
+  addTemplate(pool: GpuInstancePool, slot: number, base: number, t: InstancedTemplateGPU, cpu: InstancedTemplateCpu, radii: Float32Array): void {
+    t.poolGroup = pool.addTemplate(slot, base, { vertexBuffer: t.vertexBuffer, indexBuffer: t.indexBuffer, indexCount: t.indexCount, positions: cpu.positions, normals: cpu.normals, indices: cpu.indices },
+      cpu.instanceData, cpu.canonicalAnchors, radii);
+    shareGroupGeometry(pool, t);
   }
 
   /** GPU bytes held by the pool (source, state and compacted tables). */
@@ -131,8 +240,7 @@ export class SceneInstancePool {
       const base = pool.allocate(t.instanceCount);
       if (base < 0) { t.poolGroup = undefined; continue; } // past the device limits: not pooled, not drawn
       bases.set(slot, base);
-      t.poolGroup = pool.addTemplate(slot, base, { vertexBuffer: t.vertexBuffer, indexBuffer: t.indexBuffer, indexCount: t.indexCount, positions: c.positions, normals: c.normals, indices: c.indices },
-        c.instanceData, c.canonicalAnchors, radii);
+      this.addTemplate(pool, slot, base, t, c, radii);
     }
     for (const list of occurrences.values()) {
       for (const loc of list) {
@@ -148,11 +256,55 @@ export class SceneInstancePool {
    * switch the path off with it, so a retry restores every template with full
    * records and no later upload starts a pool that would skip them.
    */
-  disable(): void { this.on = false; this.clear(); }
+  disable(): void { this.requested = this.on = false; this.clear(); }
 
-  /** Scene clear: drop the pool; the next instanced upload starts a new one if still enabled. */
+  /** Scene clear: drop the pool; a requested pool waits for the next load's threshold again. */
+  reset(): void {
+    this.clear();
+    this.seen = 0; this.blocked = false;
+    this.on = this.requested && this.minOccurrences === 0;
+  }
+
+  /** Drop the pool and its hide/isolate bookkeeping (device recovery rebuilds a new one). */
   clear(): void {
     this.current?.destroy(); this.current = null;
     this.hidden = new Set(); this.isolated = new Set(); this.appliedRegistrations = 0; this.hovered = [];
   }
+}
+
+/** The Scene state engaging the pool mid-load touches. */
+export type PoolEngageHost = InstanceUploadHost & Pick<SceneRecoveryHost, 'instanceSuppression' | 'unionInstancedWorldAabb' | 'writeInstanceFlags'
+  | 'writeInstanceColor' | 'writeOriginalInstanceColors' | 'instancedGhosted' | 'lastGhostAlpha' | 'refreshLiveInstancedTemplates'> & {
+  keyedInstancing: { seal(host: InstanceUploadHost): void };
+  instancedHidden: Set<number>;
+  instancedVisibilityDirty: boolean;
+};
+
+/**
+ * Engage a requested pool once a load crosses its threshold
+ * (`SceneInstancePool.wantsEngage`): seal open keyed slots (the global plan's
+ * model-wide templates become exact-length ones, and no new slot opens: the
+ * pool owns every record from here, its draw groups joining what the slots
+ * joined), move the uploaded templates into the pool, then re-apply what the
+ * per-template records carried. Hide/isolate becomes the pool's USER_HIDDEN
+ * and ISOLATED bits, so the per-template hidden set is cleared before the
+ * flags are re-written and the next visibility sync applies in full.
+ */
+export function engageGpuInstancePool(host: PoolEngageHost, device: GPUDevice): void {
+  // Every live occurrence must fit the pool's tables: one left out would stop drawing once passes take the pool path.
+  const limits = device.limits, fits = limits ? Math.floor(Math.min(limits.maxBufferSize, limits.maxStorageBufferBindingSize) / INSTANCE_STRIDE_BYTES) : Infinity;
+  if (host.instancePool.stats().seen > fits) { host.instancePool.decline(); return; }
+  host.keyedInstancing.seal(host);
+  const views = new Map<number, DataView>();
+  host.instancePool.migrate(device, host.instancedTemplates, host.instancedTemplateCpu, host.instancedEntityMap, (eid, loc) => {
+    const c = host.instancedTemplateCpu[loc.templateIndex];
+    if (!c || host.instanceSuppression.has(eid) || !Number.isFinite(c.localMin[0])) return null;
+    let view = views.get(loc.templateIndex);
+    if (!view) views.set(loc.templateIndex, view = new DataView(c.instanceData));
+    return host.unionInstancedWorldAabb(eid, view, loc.byteOffset, c.canonicalAnchors, ...c.localMin, ...c.localMax); // already in the id's box: the union is a no-op
+  });
+  host.instancedHidden = new Set();
+  restoreInstancedAppearance(host, device);
+  host.instancedVisibilityDirty = true;
+  host.refreshLiveInstancedTemplates();
 }

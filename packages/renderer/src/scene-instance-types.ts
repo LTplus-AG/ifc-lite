@@ -75,10 +75,9 @@ export interface InstancedTemplateCpu {
   localMax: [number, number, number];
 }
 
-/** Free every GPU buffer one instanced template owns. */
-export function destroyInstancedTemplateGpu(template: InstancedTemplateGPU): void {
-  template.vertexBuffer.destroy();
-  template.indexBuffer.destroy();
+/** Free every GPU buffer one instanced template owns; `geometry: false` keeps a base mesh other pool group members still draw. */
+export function destroyInstancedTemplateGpu(template: InstancedTemplateGPU, geometry = true): void {
+  if (geometry) { template.vertexBuffer.destroy(); template.indexBuffer.destroy(); }
   template.instanceBuffer.destroy();
   template.rteDeltas.buffer.destroy();
 }

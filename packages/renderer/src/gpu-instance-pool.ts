@@ -33,34 +33,19 @@
  * when the GPU found it empty.
  */
 
-import { MAX_RTE_SOURCE_ABS_METRES } from './relative-to-eye.js';
 import { INSTANCE_COLOR_OFFSET, INSTANCE_FLAGS_OFFSET, INSTANCE_FLAG_HIDDEN, INSTANCE_FLAG_SELECTED, INSTANCE_STRIDE_BYTES } from './instanced-render.js';
 import { INSTANCED_RTE_DELTA_STRIDE_BYTES } from './instanced-rte.js';
 import {
-  ARGS_WORDS, CULL_BYTES, CULL_FLOATS, gpuInstanceCullWgsl, packCullParams, PARAMS_BYTES, POOL_STATE_PALETTE_SHIFT,
-  POOL_STATE_DEAD, POOL_STATE_HIDDEN, POOL_STATE_SELECTED, POOL_VIEW_COLOUR, UNBOUNDED_RADIUS, WORKGROUP, type PoolCullParams, type PoolCullView,
+  ARGS_WORDS, CULL_BYTES, gpuInstanceCullWgsl, packCullEntries, packCullParams, PARAMS_BYTES, POOL_STATE_PALETTE_SHIFT,
+  POOL_STATE_DEAD, POOL_STATE_HIDDEN, POOL_STATE_SELECTED, POOL_VIEW_COLOUR, WORKGROUP, type PoolCullParams, type PoolCullView,
 } from './gpu-instance-cull.js';
-import { ColourPalette, DrawGroups, FreeRanges, type PoolGeometry } from './gpu-instance-groups.js';
+import { ColourPalette, DrawGroups, FreeRanges, roundCapacity, type PoolGeometry } from './gpu-instance-groups.js';
 
 export { occurrenceSphereRadius, POOL_VIEW_COLOUR, POOL_VIEW_PICK, POOL_VIEW_SHADOW, type PoolCullView } from './gpu-instance-cull.js';
+export { POOL_CAPACITY_STEP, poolStandInBuffer } from './gpu-instance-groups.js';
 
-
-interface PoolTemplate {
-  base: number;
-  count: number;
-  group: number;
-  /** Bounding-sphere radius per occurrence about its anchor (rigid moves keep it). */
-  radii: Float32Array;
-}
-
-
-/**
- * A pooled template's 16 B stand-in for its per-template instance records: the
- * pool holds the records and every pass draws from its compacted streams.
- */
-export function poolStandInBuffer(device: GPUDevice): GPUBuffer {
-  return device.createBuffer({ label: 'instanced-pool-standin', size: 16, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
-}
+/** `radii`: bounding-sphere radius per occurrence about its anchor (rigid moves keep it). */
+interface PoolTemplate { base: number; count: number; group: number; radii: Float32Array }
 
 export class GpuInstancePool {
   private readonly device: GPUDevice;
@@ -116,6 +101,8 @@ export class GpuInstancePool {
   }
 
   get occurrenceCount(): number { return this.count; }
+  /** Diagnostics: occurrence ids in use, table capacity, draw groups. */
+  stats(): { poolOccurrences: number; poolCapacity: number; poolGroups: number } { return { poolOccurrences: this.count, poolCapacity: this.capacity, poolGroups: this.groups.length }; }
   /** Bumped by every template add or removal: occurrence state may be fresh (reused or new ranges). */
   registrations = 0;
 
@@ -154,6 +141,9 @@ export class GpuInstancePool {
     return group;
   }
 
+  /** The base mesh `group` draws with: a template that joined an existing group shares it and drops its own copy. */
+  groupGeometry(group: number): { vertexBuffer: GPUBuffer; indexBuffer: GPUBuffer } | undefined { return this.groups.at(group)?.members[0]; }
+
   /**
    * Re-upload records and anchors after a placement moved them: the whole
    * template, or only the occurrences at `indices` (an entity move). A rigid
@@ -166,15 +156,23 @@ export class GpuInstancePool {
     for (const i of indices) if (i >= 0 && i < t.count) this.writeSource(t.base, records, anchors, t.radii, t.group, i, i + 1);
   }
 
-  /** Mark a removed template's occurrences dead and drop it from its group. */
-  removeTemplate(slot: number): void {
+  /**
+   * Mark a removed template's occurrences dead and drop it from its group.
+   * True when the group's shared base mesh has no member left (the caller may
+   * destroy it); false while another member still draws with it.
+   */
+  removeTemplate(slot: number): boolean {
     const t = this.templates.get(slot);
-    if (!t) return;
+    if (!t) return true;
     this.templates.delete(slot);
     for (let i = t.base; i < t.base + t.count; i++) { this.palette.release(this.state[i]! >>> POOL_STATE_PALETTE_SHIFT); this.setState(i, (this.state[i]! & 0xffff & ~POOL_STATE_SELECTED) | POOL_STATE_DEAD); } // palette reference dropped with it
-    this.groups.leave(t.group, slot);
+    const empty = this.groups.leave(t.group, slot);
     this.freeRanges.release(t.base, t.count);
+    const end = this.count; // a freed tail (released ranges merge) is not in use: trim can give it back
+    this.count = this.freeRanges.popTail(end);
+    for (let i = this.count; i < end; i++) this.setState(i, 0); // fresh state when those ids are allocated again
     this.registrations++;
+    return empty;
   }
 
   /**
@@ -185,23 +183,12 @@ export class GpuInstancePool {
    */
   private writeSource(base: number, records: ArrayBuffer, anchors: Float64Array, radii: Float32Array, group: number, lo: number, hi: number, takeHidden = false): void {
     this.device.queue.writeBuffer(this.srcRecords!, (base + lo) * INSTANCE_STRIDE_BYTES, records, lo * INSTANCE_STRIDE_BYTES, (hi - lo) * INSTANCE_STRIDE_BYTES);
-    const cull = new Float32Array((hi - lo) * CULL_FLOATS);
-    const cullU = new Uint32Array(cull.buffer);
     const flags = takeHidden ? new DataView(records) : null;
-    for (let i = lo; i < hi; i++) {
-      const ax = anchors[i * 3]!, ay = anchors[i * 3 + 1]!, az = anchors[i * 3 + 2]!;
-      const o = (i - lo) * CULL_FLOATS, at = base + i;
+    const cull = packCullEntries(anchors, radii, group, lo, hi, (i, ok) => {
+      const at = base + i;
       if (flags && (flags.getUint32(i * INSTANCE_STRIDE_BYTES + INSTANCE_FLAGS_OFFSET, true) & INSTANCE_FLAG_HIDDEN)) this.setState(at, this.state[at]! | POOL_STATE_HIDDEN);
-      const ok = Math.abs(ax) <= MAX_RTE_SOURCE_ABS_METRES && Math.abs(ay) <= MAX_RTE_SOURCE_ABS_METRES && Math.abs(az) <= MAX_RTE_SOURCE_ABS_METRES;
-      // Outside the f64 source envelope (or non-finite): not drawable, like the CPU packer, until a move brings it back.
       this.setState(at, ok ? this.state[at]! & ~POOL_STATE_DEAD : this.state[at]! | POOL_STATE_DEAD);
-      if (!ok) continue;
-      // f64 → (high, low) f32 split, inlined (no per-occurrence allocation on multi-million uploads).
-      const xh = Math.fround(ax), yh = Math.fround(ay), zh = Math.fround(az);
-      const r = radii[i]!;
-      cull[o] = xh; cull[o + 1] = yh; cull[o + 2] = zh; cull[o + 3] = Number.isFinite(r) && r >= 0 ? Math.min(r, UNBOUNDED_RADIUS) : UNBOUNDED_RADIUS;
-      cull[o + 4] = ax - xh; cull[o + 5] = ay - yh; cull[o + 6] = az - zh; cullU[o + 7] = group;
-    }
+    });
     this.device.queue.writeBuffer(this.srcCull!, (base + lo) * CULL_BYTES, cull);
   }
 
@@ -254,17 +241,29 @@ export class GpuInstancePool {
 
   // ── buffers ──────────────────────────────────────────────────────────
 
+  /**
+   * Size the tables to need: 1.5x growth in steps of `POOL_CAPACITY_STEP`
+   * occurrences (amortised O(n) copies while shards stream in), no fixed
+   * floor. `trim` gives the slack back once the load settles.
+   */
   private ensureCapacity(needed: number): void {
     if (needed <= this.capacity) return;
-    let cap = Math.max(65536, this.capacity);
-    while (cap < needed) cap *= 2;
-    cap = Math.min(cap, this.maxOccurrences); // allocate keeps `needed` within it
+    this.resize(Math.min(roundCapacity(Math.max(needed, this.capacity * 1.5)), this.maxOccurrences)); // allocate keeps `needed` within it
+  }
+
+  /** Release growth slack: shrink the tables to the occurrence ids in use (a settled load calls this). */
+  trim(): void {
+    const cap = Math.min(roundCapacity(this.count), this.maxOccurrences);
+    if (this.count > 0 && cap < this.capacity) this.resize(cap);
+  }
+
+  private resize(cap: number): void {
     const d = this.device;
     const make = (label: string, bytes: number, usage: number) => d.createBuffer({ label, size: Math.max(16, bytes), usage });
     const srcRecords = make('gpu-instance-pool-records', cap * INSTANCE_STRIDE_BYTES, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC);
     const srcCull = make('gpu-instance-pool-cull', cap * CULL_BYTES, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC);
     const stateBuffer = make('gpu-instance-pool-state', cap * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
-    if (this.srcRecords && this.srcCull && this.count > 0) {
+    if (this.srcRecords && this.srcCull && this.count > 0) { // count <= cap: grow and trim both keep every id in use
       const enc = d.createCommandEncoder({ label: 'gpu-instance-pool-grow' });
       enc.copyBufferToBuffer(this.srcRecords, 0, srcRecords, 0, this.count * INSTANCE_STRIDE_BYTES);
       enc.copyBufferToBuffer(this.srcCull, 0, srcCull, 0, this.count * CULL_BYTES);

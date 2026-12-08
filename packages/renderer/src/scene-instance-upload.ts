@@ -126,9 +126,7 @@ export function uploadInstancedTemplate(
   const poolBase = pool ? pool.allocate(t.instanceCount) : -1;
   const poolRadii = poolBase >= 0 ? new Float32Array(t.instanceCount).fill(Infinity) : null; // -1: past the device limits, not pooled
   registerInstancedOccurrences(host, templateIndex, template, t, 0, box.min, box.max, late, poolBase, poolRadii);
-  if (pool && poolRadii) {
-    template.poolGroup = pool.addTemplate(templateIndex, poolBase, { vertexBuffer, indexBuffer, indexCount: t.indices.length, positions: t.positions, normals: t.normals, indices: t.indices }, t.instanceBuffer, t.canonicalAnchors, poolRadii);
-  }
+  if (pool && poolRadii) host.instancePool.addTemplate(pool, templateIndex, poolBase, template, host.instancedTemplateCpu[templateIndex]!, poolRadii);
 }
 
 /**

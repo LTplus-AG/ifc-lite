@@ -111,7 +111,7 @@ function checkThresholds(
     )) continue;
     const currentValue = metrics[metricName];
     const baselineValue = baseline[metricName];
-    if (currentValue === null || typeof baselineValue !== 'number' || baselineValue <= 0) {
+    if (typeof currentValue !== 'number' || typeof baselineValue !== 'number' || baselineValue <= 0) {
       continue;
     }
     const increase = ((currentValue - baselineValue) / baselineValue) * 100;

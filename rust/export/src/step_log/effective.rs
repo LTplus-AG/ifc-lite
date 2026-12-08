@@ -28,8 +28,9 @@ fn claims<'n>(sets: impl Iterator<Item = (&'n str, Vec<&'n str>)>) -> (HashMap<(
     (member, first)
 }
 
-pub(crate) fn psets_for(o: &Overlay, base: &mut BaseSets<'_, '_>, e: u32) -> Vec<PSet> {
-    let base_sets = base.psets(e);
+/// `getForEntity` over `base_sets`, the viewer's base of `e`'s sets (renamed
+/// members under their new names, `renames.rs`).
+pub(crate) fn psets_for(o: &Overlay, base_sets: Vec<PSet>, e: u32) -> Vec<PSet> {
     let (member_claim, first) =
         claims(base_sets.iter().map(|s| (s.name.as_str(), s.properties.iter().map(|p| p.name.as_str()).collect())));
     let mut out = Vec::new();

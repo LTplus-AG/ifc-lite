@@ -68,7 +68,7 @@ export interface EffectiveChangesResolvers {
   attributeExtractor: AttributeExtractor | null;
   /** `MutablePropertyView.resolveBaseEntityId` — follows duplicate aliases. */
   resolveBaseEntityId: (entityId: number) => number;
-  /** `MutablePropertyView`'s private `getBasePropertiesForEntity`. */
+  /** `MutablePropertyView.getBasePropertiesForEntity`. */
   getBasePropertiesForEntity: (entityId: number) => PropertySet[];
   /** `MutablePropertyView`'s private `getBaseQuantitiesForEntity`. */
   getBaseQuantitiesForEntity: (entityId: number) => QuantitySet[];

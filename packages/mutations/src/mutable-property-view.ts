@@ -191,7 +191,7 @@ export class MutablePropertyView extends MutableOverlayState {
    * duplicate inherits its source's psets without paying the cost of
    * eagerly cloning them into the overlay.
    */
-  private getBasePropertiesForEntity(entityId: number): PropertySet[] {
+  getBasePropertiesForEntity(entityId: number): PropertySet[] {
     const baseId = this.resolveBaseEntityId(entityId);
     // Prefer on-demand extraction if available (client-side WASM parsing)
     if (this.onDemandExtractor) {

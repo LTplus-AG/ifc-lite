@@ -352,21 +352,51 @@ fn a_name_two_source_members_share_reuses_no_enumeration() {
     assert!(out.contains("IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('EXISTING'),$);"), "{out}");
 }
 
-// #12585: a member the session renamed passes no enumeration to a property added under its old name.
+const RENAMES: [&str; 2] = [
+    r#"{"type":"UPDATE_ATTRIBUTE","entityId":21,"attributeName":"Name","newValue":"Phase"}"#,
+    r#"{"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":21,"attributeName":"@0","newValue":"Phase"}"#,
+];
+
+/// `rename`, then `prop` set to `value` on `Pset_WallCommon`, as the session orders them.
+fn export_renamed(rename: &str, prop: &str, value: &str) -> String {
+    let source = source("IFCLABEL('NEW'),IFCLABEL('EXISTING')");
+    let log = MutationLog::from_json(&format!(
+        r#"{{"mutations":[{rename},{{"type":"UPDATE_PROPERTY","entityId":8,"psetName":"Pset_WallCommon","propName":"{prop}","oldValue":"NEW","newValue":"{value}","valueType":0}}]}}"#
+    ))
+    .expect("log");
+    export_step_with_log(source.as_bytes(), &StepOptions::default(), &log).expect("export").0
+}
+
+/// The ids `Pset_WallCommon`'s written set lists.
+fn wall_common_members(out: &str) -> Option<&str> {
+    let line = out.lines().find(|l| l.contains("=IFCPROPERTYSET(") && l.contains("'Pset_WallCommon'"))?;
+    line.rsplit_once(",(")?.1.strip_suffix("));")
+}
+
+/// The id of the first line containing `needle`.
+fn id_of<'o>(out: &'o str, needle: &str) -> Option<&'o str> {
+    out.lines().find(|l| l.contains(needle))?.strip_prefix('#')?.split('=').next()
+}
+
+// #12585: a member the session renamed passes no enumeration to a property added under its old name, and stays in the set under its new name.
 #[test]
 fn a_property_added_under_a_renamed_members_old_name_gets_no_enumeration() {
-    let source = source("IFCLABEL('NEW'),IFCLABEL('EXISTING')");
-    for rename in [
-        r#"{"type":"UPDATE_ATTRIBUTE","entityId":21,"attributeName":"Name","newValue":"Phase"}"#,
-        r#"{"type":"UPDATE_POSITIONAL_ATTRIBUTE","entityId":21,"attributeName":"@0","newValue":"Phase"}"#,
-    ] {
-        // The rename comes first, as in the session: `Status` is then added under the member's old name.
-        let log = MutationLog::from_json(&format!(
-            r#"{{"mutations":[{rename},{{"type":"UPDATE_PROPERTY","entityId":8,"psetName":"Pset_WallCommon","propName":"Status","oldValue":"NEW","newValue":"EXISTING","valueType":0}}]}}"#
-        ))
-        .expect("log");
-        let out = export_step_with_log(source.as_bytes(), &StepOptions::default(), &log).expect("export").0;
+    for rename in RENAMES {
+        let out = export_renamed(rename, "Status", "EXISTING");
         assert!(enumerated(&out).is_none(), "{rename}: {out}");
-        assert!(out.contains("IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('EXISTING'),$);"), "{rename}: {out}");
+        let status = id_of(&out, "=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('EXISTING'),$);").unwrap_or_else(|| panic!("{rename}: {out}"));
+        assert!(out.contains("#21=IFCPROPERTYENUMERATEDVALUE('Phase',$,(IFCLABEL('NEW')),#20);"), "{rename}: {out}");
+        assert_eq!(wall_common_members(&out), Some(format!("#21,#22,#{status}").as_str()), "{rename}: {out}");
+    }
+}
+
+// #12585: an edit under a renamed member's new name is that member, so it keeps its enumeration.
+#[test]
+fn a_renamed_member_edited_under_its_new_name_stays_enumerated() {
+    for rename in RENAMES {
+        let out = export_renamed(rename, "Phase", "EXISTING");
+        let phase = id_of(&out, "=IFCPROPERTYENUMERATEDVALUE('Phase',$,(IFCLABEL('EXISTING')),#20);").unwrap_or_else(|| panic!("{rename}: {out}"));
+        assert!(!out.contains("('Status'"), "{rename}: {out}");
+        assert_eq!(wall_common_members(&out), Some(format!("#{phase},#22").as_str()), "{rename}: {out}");
     }
 }

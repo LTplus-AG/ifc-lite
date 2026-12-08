@@ -54,6 +54,7 @@ mod readers;
 mod record;
 mod refilter;
 mod refs;
+mod renames;
 mod retype;
 mod replay;
 mod source;

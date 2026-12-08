@@ -37,10 +37,13 @@ DATA;
 ENDSEC;
 END-ISO-10303-21;`;
 
-async function setup(fixture = FIXTURE) {
+async function setup(fixture = FIXTURE, viewAware = false) {
   const store: IfcDataStore = await new IfcParser().parseColumnar(new TextEncoder().encode(fixture).buffer as ArrayBuffer);
   const view = new MutablePropertyView(null, 'test-model');
-  view.setOnDemandExtractor((id: number) => extractPropertiesOnDemand(store, id));
+  // `viewAware` is the viewer's and headless SDK's wiring: the base reads member records with the session's edits applied.
+  view.setOnDemandExtractor(viewAware
+    ? (id, current = view, occurrenceId = id) => extractPropertiesOnDemand(store, id, current, occurrenceId)
+    : (id: number) => extractPropertiesOnDemand(store, id));
   return { store, view };
 }
 
@@ -362,15 +365,45 @@ describe('which source member an edited name reuses the enumeration of (#12585 r
     expect(out).toMatch(/IFCPROPERTYSINGLEVALUE\('Status',\$,IFCLABEL\('EXISTING'\),\$\);/);
   });
 
-  it.each([
+  const renames = [
     ['by attribute name', (view: MutablePropertyView) => view.setAttribute(21, 'Name', 'Phase')],
     ['by position', (view: MutablePropertyView) => view.setPositionalAttribute(21, 0, 'Phase')],
-  ])('gives a property added under a renamed member\'s old name no enumeration (%s)', async (_how, rename) => {
-    const { store, view } = await setup();
+  ] as const;
+  const renameCases = renames.flatMap(([how, rename]) => [false, true].map((viewAware) => [how, viewAware, rename] as const));
+
+  it.each(renameCases)('gives a property added under a renamed member\'s old name no enumeration, and keeps the member (%s, view-aware base: %s)', async (_how, viewAware, rename) => {
+    const { store, view } = await setup(FIXTURE, viewAware);
     rename(view);
     view.setProperty(8, 'Pset_WallCommon', 'Status', 'EXISTING', PropertyValueType.String);
     const out = exportOf(store, view);
     expect(out).not.toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status'/);
-    expect(out).toMatch(/IFCPROPERTYSINGLEVALUE\('Status',\$,IFCLABEL\('EXISTING'\),\$\);/);
+    const status = /#(\d+)=IFCPROPERTYSINGLEVALUE\('Status',\$,IFCLABEL\('EXISTING'\),\$\);/.exec(out)?.[1];
+    expect(status).toBeDefined();
+    // The renamed member keeps its value and enumeration under its new name (#12585 review).
+    expect(out).toContain("#21=IFCPROPERTYENUMERATEDVALUE('Phase',$,(IFCLABEL('NEW')),#20);");
+    expect(out).toMatch(new RegExp(`IFCPROPERTYSET\\('[^']+',\\$,'Pset_WallCommon',\\$,\\(#21,#22,#${status}\\)\\);`));
+  });
+
+  it.each(renameCases)('keeps the enumeration of a renamed member edited under its new name (%s, view-aware base: %s)', async (_how, viewAware, rename) => {
+    const { store, view } = await setup(FIXTURE, viewAware);
+    rename(view);
+    view.setProperty(8, 'Pset_WallCommon', 'Phase', 'EXISTING', PropertyValueType.String);
+    const out = exportOf(store, view);
+    const phase = /#(\d+)=IFCPROPERTYENUMERATEDVALUE\('Phase',\$,\(IFCLABEL\('EXISTING'\)\),#20\);/.exec(out)?.[1];
+    expect(phase).toBeDefined();
+    expect(out).not.toMatch(/IFCPROPERTY\w+\('Status'/);
+    // The edit replaces the member, so its source line is not left behind unreferenced.
+    expect(out).not.toMatch(/^#21=/m);
+    expect(out).toMatch(new RegExp(`IFCPROPERTYSET\\('[^']+',\\$,'Pset_WallCommon',\\$,\\(#${phase},#22\\)\\);`));
+  });
+
+  it.each([false, true])('renames a member whose sibling the session deleted (view-aware base: %s)', async (viewAware) => {
+    const { store, view } = await setup(FIXTURE, viewAware);
+    view.deleteEntity(22);
+    view.setAttribute(21, 'Name', 'Phase');
+    view.setProperty(8, 'Pset_WallCommon', 'Phase', 'EXISTING', PropertyValueType.String);
+    const out = exportOf(store, view);
+    expect(out).toMatch(/IFCPROPERTYENUMERATEDVALUE\('Phase',\$,\(IFCLABEL\('EXISTING'\)\),#20\);/);
+    expect(out).not.toMatch(/IFCPROPERTYSINGLEVALUE\('Phase'/);
   });
 });

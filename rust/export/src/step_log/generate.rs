@@ -16,7 +16,7 @@ use crate::step_text::quoted;
 
 use super::base::{pvt, qty, PSet, Prop, QSet};
 use super::collect::Collected;
-use super::cow::{SourceEnums, SourceEnumeration, SourceMembers};
+use super::cow::{next_source_member, SourceEnums, SourceEnumeration, SourceMembers, SourceUnits};
 use super::jsval::{to_step_real, JsVal};
 use super::ledger::Kind;
 use super::nominal::serialize_nominal_value_with_override;
@@ -174,7 +174,7 @@ fn pset_lines(
     type_owned: &[String],
     source_members: &SourceMembers,
     source_enums: &SourceEnums,
-    source_units: &SourceMembers,
+    source_units: &SourceUnits,
 ) -> Result<PsetLines, Unwritable> {
     let mut lines = Vec::new();
     let mut owned_ids: Vec<(String, u32)> = Vec::new();
@@ -186,10 +186,11 @@ fn pset_lines(
         let mut refs = Vec::new();
         let members = source_members.get(&pset.name);
         let enums = source_enums.get(&pset.name);
+        let mut occurrences = HashMap::new();
         for prop in &pset.properties {
             // An unedited property keeps its source atom, and with it its IFC
             // class, when that atom is written (#5794).
-            let reused = members.and_then(|m| m.get(&prop.name)).copied();
+            let reused = next_source_member(members, &mut occurrences, &prop.name);
             if let Some(atom) = reused.filter(|&a| pass.will_be_emitted(a) && !pass.skip.contains(&a)) {
                 refs.push(format!("#{atom}"));
                 continue;

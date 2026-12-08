@@ -7983,7 +7983,7 @@
   },
   {
    "name": "property-added-under-renamed-member-name-is-single-by-attribute",
-   "why": "UPDATE_ATTRIBUTE Name renames an IfcPropertyEnumeratedValue member, then UPDATE_PROPERTY adds a property under its old name (#12585): the added property does not inherit the renamed member's enumeration and is written as a single value.",
+   "why": "UPDATE_ATTRIBUTE Name renames an IfcPropertyEnumeratedValue member, then UPDATE_PROPERTY adds a property under its old name (#12585): the added property does not inherit the renamed member's enumeration and is written as a single value, while the renamed member stays in the set under its new name.",
    "source": "enumerated",
    "log": {
     "modelId": "model",
@@ -7997,6 +7997,215 @@
       "attributeName": "Name",
       "newValue": "Condition",
       "oldValue": null
+     },
+     {
+      "id": "m2",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 18,
+      "psetName": "Pset_DoorCommon",
+      "propName": "Status",
+      "oldValue": "NEW",
+      "newValue": "EXISTING",
+      "valueType": 0
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 5 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#2=IFCORGANIZATION($,'Org',$,$,$);",
+    "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+    "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+    "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);",
+    "#9=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.0254),#6);",
+    "#10=IFCCONVERSIONBASEDUNIT(#8,.LENGTHUNIT.,'SPAN',#9);",
+    "#11=IFCUNITASSIGNMENT((#6,#7,#10));",
+    "#12=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#13=IFCAXIS2PLACEMENT3D(#12,$,$);",
+    "#14=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#13,$);",
+    "#15=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#14),#11);",
+    "#16=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+    "#17=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#5,$,$,#15,(#16));",
+    "#18=IFCDOOR('1hA2b3C4d5E6f7G8h9I0jK',$,'Door',$,$,$,$,'D1',2100.,900.,.DOOR.,.SINGLE_SWING_LEFT.,$);",
+    "#19=IFCPROPERTYENUMERATION('PEnum_Status',(IFCLABEL('NEW'),IFCLABEL('EXISTING'),IFCLABEL('DEMOLISH')),$);",
+    "#20=IFCPROPERTYENUMERATEDVALUE('Condition',$,(IFCLABEL('NEW')),#19);",
+    "#21=IFCPROPERTYENUMERATEDVALUE('Phases',$,(IFCLABEL('NEW')),#19);",
+    "#22=IFCPROPERTYENUMERATEDVALUE('Stage',$,(IFCLABEL('NEW')),#19);",
+    "#23=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('n'),$);",
+    "#26=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('EXISTING'),$);",
+    "#27=IFCPROPERTYSET('<GUID>',#5,'Pset_DoorCommon',$,(#20,#21,#22,#23,#26));",
+    "#28=IFCRELDEFINESBYPROPERTIES('<GUID>',#5,$,$,(#18),#27);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "property-added-under-renamed-member-name-is-single-by-position",
+   "why": "UPDATE_POSITIONAL_ATTRIBUTE @0 renames an IfcPropertyEnumeratedValue member, then UPDATE_PROPERTY adds a property under its old name (#12585): the added property does not inherit the renamed member's enumeration and is written as a single value, while the renamed member stays in the set under its new name.",
+   "source": "enumerated",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 20,
+      "attributeName": "@0",
+      "oldValue": null,
+      "newValue": "Condition"
+     },
+     {
+      "id": "m2",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 18,
+      "psetName": "Pset_DoorCommon",
+      "propName": "Status",
+      "oldValue": "NEW",
+      "newValue": "EXISTING",
+      "valueType": 0
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 5 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#2=IFCORGANIZATION($,'Org',$,$,$);",
+    "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+    "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+    "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);",
+    "#9=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.0254),#6);",
+    "#10=IFCCONVERSIONBASEDUNIT(#8,.LENGTHUNIT.,'SPAN',#9);",
+    "#11=IFCUNITASSIGNMENT((#6,#7,#10));",
+    "#12=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#13=IFCAXIS2PLACEMENT3D(#12,$,$);",
+    "#14=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#13,$);",
+    "#15=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#14),#11);",
+    "#16=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+    "#17=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#5,$,$,#15,(#16));",
+    "#18=IFCDOOR('1hA2b3C4d5E6f7G8h9I0jK',$,'Door',$,$,$,$,'D1',2100.,900.,.DOOR.,.SINGLE_SWING_LEFT.,$);",
+    "#19=IFCPROPERTYENUMERATION('PEnum_Status',(IFCLABEL('NEW'),IFCLABEL('EXISTING'),IFCLABEL('DEMOLISH')),$);",
+    "#20=IFCPROPERTYENUMERATEDVALUE('Condition',$,(IFCLABEL('NEW')),#19);",
+    "#21=IFCPROPERTYENUMERATEDVALUE('Phases',$,(IFCLABEL('NEW')),#19);",
+    "#22=IFCPROPERTYENUMERATEDVALUE('Stage',$,(IFCLABEL('NEW')),#19);",
+    "#23=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('n'),$);",
+    "#26=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('EXISTING'),$);",
+    "#27=IFCPROPERTYSET('<GUID>',#5,'Pset_DoorCommon',$,(#20,#21,#22,#23,#26));",
+    "#28=IFCRELDEFINESBYPROPERTIES('<GUID>',#5,$,$,(#18),#27);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "renamed-member-edited-under-its-new-name-stays-enumerated",
+   "why": "UPDATE_ATTRIBUTE Name renames an IfcPropertyEnumeratedValue member, then UPDATE_PROPERTY edits it under its new name (#12585): the edit is that member, so it stays enumerated under the new name and no property is left under the old one.",
+   "source": "enumerated",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 20,
+      "attributeName": "Name",
+      "newValue": "Condition",
+      "oldValue": null
+     },
+     {
+      "id": "m2",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 18,
+      "psetName": "Pset_DoorCommon",
+      "propName": "Condition",
+      "oldValue": "NEW",
+      "newValue": "EXISTING",
+      "valueType": 0
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 4 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#2=IFCORGANIZATION($,'Org',$,$,$);",
+    "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+    "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+    "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);",
+    "#9=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.0254),#6);",
+    "#10=IFCCONVERSIONBASEDUNIT(#8,.LENGTHUNIT.,'SPAN',#9);",
+    "#11=IFCUNITASSIGNMENT((#6,#7,#10));",
+    "#12=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#13=IFCAXIS2PLACEMENT3D(#12,$,$);",
+    "#14=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#13,$);",
+    "#15=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#14),#11);",
+    "#16=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+    "#17=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#5,$,$,#15,(#16));",
+    "#18=IFCDOOR('1hA2b3C4d5E6f7G8h9I0jK',$,'Door',$,$,$,$,'D1',2100.,900.,.DOOR.,.SINGLE_SWING_LEFT.,$);",
+    "#19=IFCPROPERTYENUMERATION('PEnum_Status',(IFCLABEL('NEW'),IFCLABEL('EXISTING'),IFCLABEL('DEMOLISH')),$);",
+    "#21=IFCPROPERTYENUMERATEDVALUE('Phases',$,(IFCLABEL('NEW')),#19);",
+    "#22=IFCPROPERTYENUMERATEDVALUE('Stage',$,(IFCLABEL('NEW')),#19);",
+    "#23=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('n'),$);",
+    "#26=IFCPROPERTYENUMERATEDVALUE('Condition',$,(IFCLABEL('EXISTING')),#19);",
+    "#27=IFCPROPERTYSET('<GUID>',#5,'Pset_DoorCommon',$,(#26,#21,#22,#23));",
+    "#28=IFCRELDEFINESBYPROPERTIES('<GUID>',#5,$,$,(#18),#27);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "property-edited-under-a-cleared-member-name-is-single",
+   "why": "UPDATE_POSITIONAL_ATTRIBUTE @0 clears an IfcPropertyEnumeratedValue member name to $, then UPDATE_PROPERTY edits the property under its source name (#12585): a cleared name gives the member no other name, so the edit replaces it as before and, its Name edited, is written as a single value.",
+   "source": "enumerated",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 20,
+      "attributeName": "@0",
+      "oldValue": null,
+      "newValue": null
      },
      {
       "id": "m2",
@@ -8051,21 +8260,21 @@
    ]
   },
   {
-   "name": "property-added-under-renamed-member-name-is-single-by-position",
-   "why": "UPDATE_POSITIONAL_ATTRIBUTE @0 renames an IfcPropertyEnumeratedValue member, then UPDATE_PROPERTY adds a property under its old name (#12585): the added property does not inherit the renamed member's enumeration and is written as a single value.",
+   "name": "member-renamed-onto-a-sibling-name-keeps-both",
+   "why": "UPDATE_ATTRIBUTE Name renames an IfcPropertyEnumeratedValue member onto a sibling member name, then UPDATE_PROPERTY sets a property under its old name (#12585): both members named Note stay in the set and the edit is a separate single value.",
    "source": "enumerated",
    "log": {
     "modelId": "model",
     "mutations": [
      {
       "id": "m1",
-      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "type": "UPDATE_ATTRIBUTE",
       "timestamp": 0,
       "modelId": "model",
       "entityId": 20,
-      "attributeName": "@0",
-      "oldValue": null,
-      "newValue": "Condition"
+      "attributeName": "Name",
+      "newValue": "Note",
+      "oldValue": null
      },
      {
       "id": "m2",
@@ -8085,7 +8294,7 @@
    "expected": [
     "ISO-10303-21;",
     "HEADER;",
-    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 4 modifications'),'2;1');",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 5 modifications'),'2;1');",
     "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
     "FILE_SCHEMA(('IFC4'));",
     "ENDSEC;",
@@ -8109,11 +8318,12 @@
     "#17=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#5,$,$,#15,(#16));",
     "#18=IFCDOOR('1hA2b3C4d5E6f7G8h9I0jK',$,'Door',$,$,$,$,'D1',2100.,900.,.DOOR.,.SINGLE_SWING_LEFT.,$);",
     "#19=IFCPROPERTYENUMERATION('PEnum_Status',(IFCLABEL('NEW'),IFCLABEL('EXISTING'),IFCLABEL('DEMOLISH')),$);",
+    "#20=IFCPROPERTYENUMERATEDVALUE('Note',$,(IFCLABEL('NEW')),#19);",
     "#21=IFCPROPERTYENUMERATEDVALUE('Phases',$,(IFCLABEL('NEW')),#19);",
     "#22=IFCPROPERTYENUMERATEDVALUE('Stage',$,(IFCLABEL('NEW')),#19);",
     "#23=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('n'),$);",
     "#26=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('EXISTING'),$);",
-    "#27=IFCPROPERTYSET('<GUID>',#5,'Pset_DoorCommon',$,(#26,#21,#22,#23));",
+    "#27=IFCPROPERTYSET('<GUID>',#5,'Pset_DoorCommon',$,(#20,#21,#22,#23,#26));",
     "#28=IFCRELDEFINESBYPROPERTIES('<GUID>',#5,$,$,(#18),#27);",
     "ENDSEC;",
     "END-ISO-10303-21;"

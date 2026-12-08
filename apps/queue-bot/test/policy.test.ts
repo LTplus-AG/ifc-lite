@@ -3,20 +3,15 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest';
-import { parse as parseYaml } from 'yaml';
 
 import { DEFAULT_SETUP_STEPS, PolicyError, parsePolicy, parsePolicyData } from '../src/core/policy.js';
-import { POLICY_TEXT } from './helpers.js';
-
-function raw(): Record<string, unknown> {
-  return parseYaml(POLICY_TEXT) as Record<string, unknown>;
-}
+import { POLICY_TEXT, rawFixturePolicy } from './helpers.js';
 
 const DELETE = Symbol('delete');
 
 /** Returns the committed policy data with the value at a dotted path replaced (or deleted). */
 function mutate(path: string, value: unknown): unknown {
-  const d = raw();
+  const d = rawFixturePolicy();
   const keys = path.split('.');
   let node = d;
   for (const k of keys.slice(0, -1)) node = node[k] as Record<string, unknown>;
@@ -36,9 +31,8 @@ function rejects(data: unknown, path: string): void {
 }
 
 describe('parsePolicy: the committed .github/queue-bot.yml', () => {
-  const p = parsePolicy(POLICY_TEXT);
-
   it('parses into the typed policy', () => {
+    const p = parsePolicy(POLICY_TEXT);
     expect(p.version).toBe(1);
     expect(p.base).toBe('main');
     expect(p.labels).toEqual({ queue: ['queue', 'mergify-trial'], hold: 'queue:hold', hotfix: 'queue:hotfix', halt: 'grok-bot:halt' });
@@ -54,7 +48,7 @@ describe('parsePolicy: the committed .github/queue-bot.yml', () => {
     expect(p.maintainers).toEqual(['louistrue']);
     expect(p.queueRef.prefix).toBe('queue/main/');
     expect(p.queueRef.requiredChecks).toHaveLength(3);
-    expect(p.batching).toEqual({ maxSize: 5, adaptiveBelowFailureRate: 0.3, parallel: 4 });
+    expect(p.batching).toEqual({ maxSize: 5, minSize: 3, adaptiveBelowFailureRate: 0.3, parallel: 4 });
     expect(p.singletons.paths).toEqual([]);
     expect(p.failure.infraBreakerConsecutive).toBe(2);
     expect(p.failure.rerunFlakeOnce).toBe(true);
@@ -71,6 +65,7 @@ describe('parsePolicy: the committed .github/queue-bot.yml', () => {
   });
 
   it('keeps the regex escapes from YAML', () => {
+    const p = parsePolicyData(rawFixturePolicy());
     expect(p.failure.infraSignatures).toContain('HTTP 5\\d\\d');
     expect(new RegExp(p.failure.infraSignatures[3]).test('HTTP 503')).toBe(true);
   });
@@ -93,6 +88,12 @@ describe('parsePolicy: strictness', () => {
     expect(p.readiness.requireReviewPostedAtHead).toBe(false);
     expect(p.failure.rerunUnclassifiedOnce).toBe(false);
   });
+  it('defaults min_size to 1 when absent', () =>
+    expect(parsePolicyData(mutate('batching.min_size', DELETE)).batching.minSize).toBe(1));
+  it('accepts min_size equal to max_size', () =>
+    expect(parsePolicyData(mutate('batching.min_size', 5)).batching.minSize).toBe(5));
+  it.each([0, 1.5, 6, '3', null])('rejects invalid min_size %s', (size) =>
+    rejects(mutate('batching.min_size', size), '$.batching.min_size'));
   it('rejects parallel 0', () => rejects(mutate('batching.parallel', 0), '$.batching.parallel'));
   it('rejects a fractional timeout', () => rejects(mutate('queue_ref.batch_timeout_min', 1.5), '$.queue_ref.batch_timeout_min'));
   it('rejects a failure rate above 1', () =>

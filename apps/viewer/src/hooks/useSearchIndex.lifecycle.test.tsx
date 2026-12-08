@@ -6,7 +6,7 @@ import '@/test/setup-dom.js';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { act, StrictMode, useState, type ReactNode } from 'react';
-import { createSyntheticDataStore } from '@ifc-lite/parser';
+import { createSyntheticDataStore, LazyByTypeMap } from '@ifc-lite/parser';
 import { render, cleanup, click } from '@/test/render.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
 import { useViewerStore } from '@/store';
@@ -32,6 +32,19 @@ function model(id: string) {
       { expressId: 43, type: 'IfcSlab', name: 'Slab B', globalId: `${id}-slab` },
     ] }),
   };
+}
+
+/** `model(id)` with the lazy type index an out-of-core load builds. */
+function lazyModel(id: string) {
+  const base = model(id);
+  const store = base.ifcDataStore;
+  const types: string[] = [], ids: number[] = [], typeIndices: number[] = [];
+  for (const [type, list] of store.entityIndex.byType) {
+    for (const expressId of list) { ids.push(expressId); typeIndices.push(types.length); }
+    types.push(type);
+  }
+  const byType = new LazyByTypeMap({ expressIds: Uint32Array.from(ids), typeIndices: Uint16Array.from(typeIndices), typeStrings: types });
+  return { ...base, ifcDataStore: { ...store, entityIndex: { ...store.entityIndex, byType } } };
 }
 
 function Owner({ children }: { children?: ReactNode }) {
@@ -272,8 +285,8 @@ describe('one search-index owner across viewer lifecycle (#3993)', () => {
     assert.deepEqual(completions, []);
   });
 
-  it('defers Tier-1 build for >= 512 MiB models until search opens (inline or modal) and still invalidates stale index on same-id swap', async () => {
-    const huge = { ...model('huge'), fileSize: 600 * 1024 * 1024 };
+  it('defers Tier-1 build for out-of-core (lazy-index) models until search opens (inline or modal) and still invalidates stale index on same-id swap', async () => {
+    const huge = lazyModel('huge');
     useViewerStore.setState({
       ...fixtureModels(huge),
       searchIndexes: new Map(),
@@ -292,8 +305,8 @@ describe('one search-index owner across viewer lifecycle (#3993)', () => {
     assert.equal(useViewerStore.getState().searchIndexes.get('huge')?.status, 'ready');
     assert.deepEqual(completions, ['huge']);
 
-    // Closing search and replacing 'huge' with a new >= 512 MiB store must invalidate the old ready index without eagerly rebuilding.
-    const replacement = { ...model('huge'), fileSize: 650 * 1024 * 1024 };
+    // Closing search and replacing 'huge' with a new out-of-core store must invalidate the old ready index without eagerly rebuilding.
+    const replacement = lazyModel('huge');
     act(() => useViewerStore.setState({ searchModalOpen: false }));
     act(() => useViewerStore.setState({ ...fixtureModels(replacement) }));
     await settle();
@@ -306,11 +319,11 @@ describe('one search-index owner across viewer lifecycle (#3993)', () => {
     assert.equal(useViewerStore.getState().searchIndexes.get('huge')?.status, 'ready');
     assert.deepEqual(completions, ['huge', 'huge']);
 
-    // Non-finite fileSize (NaN) is treated as unknown size and also deferred while search is closed.
-    const unknownSize = { ...model('nan-size'), fileSize: Number.NaN };
-    act(() => useViewerStore.setState({ searchQuery: '', searchOpen: false, searchModalOpen: false, ...fixtureModels(unknownSize) }));
+    // An eagerly indexed model builds at once whatever its size: every load but out-of-core indexes as before.
+    const eagerHuge = { ...model('eager'), fileSize: 900 * 1024 * 1024 };
+    act(() => useViewerStore.setState({ searchQuery: '', searchOpen: false, searchModalOpen: false, ...fixtureModels(eagerHuge) }));
     await settle();
-    assert.equal(useViewerStore.getState().searchIndexes.has('nan-size'), false, 'NaN fileSize defers Tier-1 build while search is closed');
-    assert.deepEqual(completions, ['huge', 'huge']);
+    assert.equal(useViewerStore.getState().searchIndexes.get('eager')?.status, 'ready', 'an eager model indexes while search is closed');
+    assert.deepEqual(completions, ['huge', 'huge', 'eager']);
   });
 });

@@ -56,6 +56,19 @@ async function parseSample(ifc = SAMPLE_IFC): Promise<IfcDataStore> {
   return new IfcParser().parseColumnar(bytes.buffer, { disableWorkerScan: true });
 }
 
+/** The store's type index as the lazy map an out-of-core load builds. */
+function lazyByTypeOf(store: IfcDataStore): LazyByTypeMap {
+  const types: string[] = [];
+  const ids: number[] = [];
+  const typeIdx: number[] = [];
+  for (const [t, list] of store.entityIndex.byType) {
+    const idx = types.length;
+    types.push(t);
+    for (const id of list) { ids.push(id); typeIdx.push(idx); }
+  }
+  return new LazyByTypeMap({ expressIds: Uint32Array.from(ids), typeIndices: Uint16Array.from(typeIdx), typeStrings: types });
+}
+
 describe('extractOverlaySubgraph', () => {
   it('handles \\S\\\' PAGE escapes, comments before =, and excludes unrelated walls', async () => {
     const extractOverlaySubgraph = await loadExtractor();
@@ -84,19 +97,7 @@ describe('extractOverlaySubgraph', () => {
   it('includes styled text/fill items and type relations over LazyByTypeMap without materializing buckets, and skips IFCSTYLEDITEM scan on polyline-only annotations', async () => {
     const extractOverlaySubgraph = await loadExtractor();
     const baseStore = await parseSample();
-    const types: string[] = [];
-    const ids: number[] = [];
-    const typeIdx: number[] = [];
-    for (const [t, list] of baseStore.entityIndex.byType) {
-      const idx = types.length;
-      types.push(t);
-      for (const id of list) { ids.push(id); typeIdx.push(idx); }
-    }
-    const lazy = new LazyByTypeMap({
-      expressIds: Uint32Array.from(ids),
-      typeIndices: Uint16Array.from(typeIdx),
-      typeStrings: types,
-    });
+    const lazy = lazyByTypeOf(baseStore);
     let materialized = 0;
     const origGet = lazy.get.bind(lazy);
     lazy.get = (k: string) => {
@@ -224,7 +225,13 @@ describe('extractOverlaySubgraph', () => {
     assert.equal(nanFallback instanceof Promise, false);
     assert.equal((nanFallback as { bytes: Uint8Array }).bytes.byteLength, store.source.byteLength);
 
-    const sub = await overlayParse.getOverlaySourceForWorker(store, store.source, true, { rootTypes: ['IFCGRID'], minBytes: 0 });
+    // An eagerly indexed store (every load but out-of-core) keeps the whole source, as before the subgraph existed.
+    const eager = overlayParse.getOverlaySourceForWorker(store, store.source, true, { rootTypes: ['IFCGRID'], minBytes: 0 });
+    assert.equal(eager instanceof Promise, false);
+    assert.equal((eager as { bytes: Uint8Array }).bytes.byteLength, store.source.byteLength);
+
+    const lazyStore: IfcDataStore = { ...store, entityIndex: { ...store.entityIndex, byType: lazyByTypeOf(store) } };
+    const sub = await overlayParse.getOverlaySourceForWorker(lazyStore, lazyStore.source, true, { rootTypes: ['IFCGRID'], minBytes: 0 });
     assert.equal(sub.kind, 'contiguous');
     assert.ok(sub.bytes.byteLength < store.source.byteLength);
     assert.equal(sub.contentKey, null);

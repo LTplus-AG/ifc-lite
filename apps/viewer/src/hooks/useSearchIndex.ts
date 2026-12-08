@@ -9,6 +9,7 @@
 
 import { useEffect, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
+import { LazyByTypeMap } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
 import { buildTier1Index } from '@/lib/search/tier1-index';
 import { modelLoadTrace, tracePhaseOnce } from '@/lib/perf/activeLoadTrace';
@@ -23,8 +24,10 @@ function indexSourceOf(store: object): object {
   return (store as { entities?: object }).entities ?? store;
 }
 
-/** Models at or above this size build Tier-1 search lazily when search opens; Tier-0 answers immediately. */
-const HUGE_MODEL_LAZY_TIER1_BYTES = 512 * 1024 * 1024;
+/** An out-of-core store (lazy type index) builds Tier-1 search when search opens: an eager build would materialise every type bucket. Tier-0 answers immediately. */
+function defersTier1(store: { entityIndex?: { byType?: unknown } }): boolean {
+  return store.entityIndex?.byType instanceof LazyByTypeMap;
+}
 
 export function useSearchIndex(): void {
   const {
@@ -88,7 +91,7 @@ export function useSearchIndex(): void {
       } else if (claimed) continue;
       const existing = useViewerStore.getState().searchIndexes.get(modelId);
       if (existing && existing.status !== 'pending') continue;
-      if (!searchActive && model.fileSize !== undefined && (!Number.isFinite(model.fileSize) || model.fileSize >= HUGE_MODEL_LAZY_TIER1_BYTES)) continue;
+      if (!searchActive && defersTier1(model.ifcDataStore)) continue;
 
       const controller = new AbortController();
       controllers.set(modelId, controller);

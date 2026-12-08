@@ -46,11 +46,10 @@ export function CesiumIonExportDialog({ trigger, upload = uploadToCesiumIon }: C
   const controller = useRef<AbortController | null>(null);
   const mounted = useRef(true);
   const modelList = useMemo(() => listIonExportModels(models, legacyStore), [models, legacyStore]);
-  useEffect(() => {
-    if (!modelList.some(model => model.id === selectedId)) {
-      setSelectedId(preferredExportModelId(modelList.map(model => model.id), activeModelId));
-    }
-  }, [modelList, selectedId, activeModelId]);
+  if (!modelList.some(model => model.id === selectedId)) {
+    const fallbackId = preferredExportModelId(modelList.map(model => model.id), activeModelId);
+    if (fallbackId !== selectedId) setSelectedId(fallbackId);
+  }
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; controller.current?.abort(); };
@@ -97,7 +96,7 @@ export function CesiumIonExportDialog({ trigger, upload = uploadToCesiumIon }: C
         },
         scheduleState: {
           scheduleData: state.scheduleData, scheduleIsEdited: state.scheduleIsEdited,
-          scheduleSourceModelId: state.scheduleSourceModelId,
+          scheduleSourceModelId: state.scheduleSourceModelId, loadedModelCount: state.models.size,
         },
       });
       abort.signal.throwIfAborted();

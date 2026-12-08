@@ -118,15 +118,16 @@ echo "🟢 Building single-thread bundle → $OUT_DIR"
 # is gated on $CI being unset. Anything that ships an artifact -- the release
 # and docker workflows, Vercel -- sets it.
 # Export and embedded JPEG decoding run on demand. Size-optimize those
-# crates in the main engine bundle while leaving WASM geometry and parsing
-# at -O3. Native builds keep their existing profiles.
+# crates in the main engine bundle (`z` for export, `s` for JPEG) while
+# leaving WASM geometry and parsing at -O3. Native builds keep their existing
+# profiles.
 if ! rustup run nightly-2025-11-15 "$WASM_PACK" build rust/wasm-bindings \
   --target web \
   --out-dir "$OUT_DIR" \
   --out-name ifc-lite \
   --release \
   $FEATURES \
-  -- --config 'profile.release.package.ifc-lite-export.opt-level="s"' \
+  -- --config 'profile.release.package.ifc-lite-export.opt-level="z"' \
     --config 'profile.release.package.jpeg-decoder.opt-level="s"'
 then
   if [ -z "${CI:-}" ] && [ -f "$EXPECTED_WASM" ]; then
@@ -367,5 +368,29 @@ build_payload "Rhino scene" rust/rhino-wasm pkg-rhino ifc-lite-rhino
 # @ifc-lite/wasm/geoparquet: the GeoParquet footprint writer (Arrow + Parquet),
 # fetched only when a GeoParquet export runs.
 build_payload GeoParquet rust/geoparquet-wasm pkg-geoparquet ifc-lite-geoparquet
+# @ifc-lite/wasm/semantic: bounded, fuel-metered Oxigraph RDF/SPARQL runtime for
+# extension rule evaluation, fetched only when an extension with semantic.evaluate runs.
+build_payload semantic rust/semantic-wasm pkg-semantic ifc-lite-semantic
+# Ensure every initSync/__wbg_init call instantiates a fresh Wasm instance and linear
+# memory rather than returning a cached instance (prevents cross-run memory retention or
+# stale state after a fuel-exhaustion trap in direct Node/in-realm callers).
+SEMANTIC_JS="packages/wasm/pkg-semantic/ifc-lite-semantic.js"
+if ! grep -q 'if (wasm !== undefined) return wasm;' "$SEMANTIC_JS"; then
+  echo "❌ Expected wasm-bindgen init guard in $SEMANTIC_JS"
+  exit 1
+fi
+sed -i.bak 's/if (wasm !== undefined) return wasm;//g' "$SEMANTIC_JS"
+if ! grep -qF '__wbg_init_promise.catch(() => { __wbg_init_promise = undefined; });' "$SEMANTIC_JS"; then
+  echo "❌ Expected wasm-bindgen init promise cleanup in $SEMANTIC_JS"
+  exit 1
+fi
+sed -i.bak 's/__wbg_init_promise.catch(() => { __wbg_init_promise = undefined; });/__wbg_init_promise.then(() => { __wbg_init_promise = undefined; }, () => { __wbg_init_promise = undefined; });/g' "$SEMANTIC_JS"
+rm -f "$SEMANTIC_JS.bak"
+echo "Metering semantic WebAssembly binary (fuel + bulk ops + 32 MiB linear memory cap)"
+env -u CARGO_UNSTABLE_BUILD_STD -u CARGO_UNSTABLE_TRIM_PATHS -u CARGO_PROFILE_RELEASE_TRIM_PATHS \
+  rustup run nightly-2025-11-15 cargo run --locked --release -p ifc-lite-semantic-wasm --features meter-cli --bin meter-semantic-wasm -- \
+    packages/wasm/pkg-semantic/ifc-lite-semantic_bg.wasm \
+    packages/wasm/pkg-semantic/ifc-lite-semantic_bg.wasm \
+    --max-memory-pages 512 --default-fuel 1000000000
 
 echo "✨ Build complete!"

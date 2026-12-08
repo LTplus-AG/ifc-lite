@@ -24,6 +24,7 @@ on:
       - 'rust-toolchain.toml'
       - 'scripts/check-glibc-baseline.sh'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - '.github/workflows/server-binaries.yml'
       - '.github/workflows/release.yml'
@@ -80,7 +81,12 @@ jobs:
     name: Validate Server Binary (${{ matrix.target }})
     # Changesets emits a release event for every scoped package. Only the
     # server-bin release (`server-v*`) should spend runners validating server bins.
-    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'server-v')
+    # DRAFTS SKIP (runner capacity for the merge queue): a draft PR's push
+    # starts nothing here; `ready_for_review` in on.pull_request.types runs it
+    # once the PR leaves draft. Optional lane, in no ruleset or queue gate.
+    if: >-
+      (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'server-v'))
+      && (github.event_name != 'pull_request' || (github.event.pull_request.draft != true && github.event.pull_request.head.ref != 'changeset-release/main'))
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     strategy:

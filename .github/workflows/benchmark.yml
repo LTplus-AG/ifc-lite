@@ -53,7 +53,7 @@ on:
     # `labeled` is the opt-in; `synchronize`/`reopened` keep an opted-in PR
     # measured on every later push. The job itself gates on the label, so an
     # unrelated label event skips in seconds.
-    types: [labeled, synchronize, reopened]
+    types: [labeled, synchronize, reopened, ready_for_review]
     paths:
       - 'rust/**'
       - 'packages/**'
@@ -103,7 +103,8 @@ jobs:
   benchmark:
     name: Viewer benchmark (advisory)
     # PRs opt in by label; diagnostic dispatches use the dedicated jobs below.
-    if: (github.event_name != 'workflow_dispatch' || inputs.diagnostic_6516 != true) && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:benchmark'))
+    # Drafts skip; `ready_for_review` runs a labelled PR once it leaves draft.
+    if: (github.event_name != 'workflow_dispatch' || inputs.diagnostic_6516 != true) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'ci:benchmark') && github.event.pull_request.draft != true))
     # Free GitHub-hosted runner (public repo). The benchmark measures a noisy
     # shared VM anyway; the +50% thresholds in benchmark:check absorb the
     # jitter, and the job is advisory. When Rust changed we compile wasm32

@@ -87,7 +87,7 @@ export function generatePropertyAndQuantitySetEntities(
     pass.willBeEmitted(id) && !pass.withheldRefIds.has(id) && !pass.skipPropertySetIds.has(id);
   // Source sets and relations whose GlobalId a copy has already kept (#12616).
   const claimedGlobalIds = new Set<number>();
-  for (const { entityId, psets, sourceMembers, sourceUnits, sourceSets } of pass.newPropertySets) {
+  for (const { entityId, psets, sourceMembers, sourceUnits, sourceSets, sourceText } of pass.newPropertySets) {
     // Nothing may be emitted FOR an entity that gets no defining line —
     // see `willBeEmitted` (#1978, #2030, #2012).
     if (!pass.willBeEmitted(entityId)) continue;
@@ -103,6 +103,7 @@ export function generatePropertyAndQuantitySetEntities(
       canReferenceSourceMember,
       sourceUnits,
       options.freshEditedSetGlobalIds ? undefined : keptSourceGlobalIds(pass, ctx, sourceSets, claimedGlobalIds),
+      sourceText,
     );
     pass.entities.push(...convertAppendedLines(pass, options, newEntities.lines));
     pass.newEntityCount += newEntities.count;
@@ -113,14 +114,14 @@ export function generatePropertyAndQuantitySetEntities(
   }
 
   // Type quantity generation precedes the shared HasPropertySets rewrite (#7355).
-  for (const { entityId, qsets, sourceSets } of pass.newQuantitySets) {
+  for (const { entityId, qsets, sourceSets, sourceText } of pass.newQuantitySets) {
     if (!pass.willBeEmitted(entityId)) continue;
     const typeOwned = pass.typeOwnedQuantityIdsByEntity.has(entityId);
     qsets.forEach((qset, index) => {
       const source = sourceSets?.[index];
       const generated = source
         ? generateTypeQuantityCopy(pass, options, ctx, entityId, qset, source)
-        : generateQuantitySetEntities(ctx, entityId, [qset], pass.willBeEmitted, pass.effective, options.guidRandom, typeOwned);
+        : generateQuantitySetEntities(ctx, entityId, [qset], pass.willBeEmitted, pass.effective, options.guidRandom, typeOwned, sourceText);
       // Generated quantity records are written in the source schema's layout.
       // One conversion site serves occurrence, new Type and copied Type sets (#7378).
       pass.entities.push(...convertAppendedLines(pass, options, generated.lines));

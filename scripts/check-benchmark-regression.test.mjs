@@ -67,11 +67,16 @@ test('PR #13126: route mismatch is partial, named in markdown, and fails non-adv
     markdown: true,
   });
   assert.equal(result.status, 1);
+  // @source-text-assertion-ok the checker's stdout and the report it writes are the artefact under test, not source text.
   assert.match(result.output, /Partial verdict/);
+  // @source-text-assertion-ok the checker's stdout and the report it writes are the artefact under test, not source text.
   assert.match(result.output, /first-batch timing\(s\) had a different route/);
+  // @source-text-assertion-ok the checker's stdout and the report it writes are the artefact under test, not source text.
   assert.match(result.output, /No complete verdict/);
   assert.doesNotMatch(result.output, /No threshold regressions detected\./);
+  // @source-text-assertion-ok the checker's stdout and the report it writes are the artefact under test, not source text.
   assert.match(result.report, /fast-path-claim \/ geometry-pool/);
+  // @source-text-assertion-ok the checker's stdout and the report it writes are the artefact under test, not source text.
   assert.match(result.report, /NOT compared: .*first-batch timing/);
 });
 
@@ -82,8 +87,10 @@ test('PR #13126: a legitimate no-pool result is N/A and does not trip lost-metri
     markdown: true,
   });
   assert.equal(result.status, 0);
+  // @source-text-assertion-ok the checker's stdout and the report it writes are the artefact under test, not source text.
   assert.match(result.output, /firstBatchWaitMs: N\/A \(this load used no worker pool\)/);
   assert.doesNotMatch(result.output, /not produced by this run/);
+  // @source-text-assertion-ok the checker's stdout and the report it writes are the artefact under test, not source text.
   assert.match(result.report, /\| firstBatchWaitMs \| N\/A \|/);
 });
 
@@ -93,6 +100,8 @@ test('PR #13126: a missing comparable pool timing remains a hard lost-metric fau
     baseline: baseline(),
   });
   assert.equal(result.status, 1);
+  // @source-text-assertion-ok the checker's stdout and the report it writes are the artefact under test, not source text.
   assert.match(result.output, /metric\(s\) the BASELINE had are not produced by this run/);
+  // @source-text-assertion-ok the checker's stdout and the report it writes are the artefact under test, not source text.
   assert.match(result.output, /sample\.ifc :: firstBatchWaitMs/);
 });

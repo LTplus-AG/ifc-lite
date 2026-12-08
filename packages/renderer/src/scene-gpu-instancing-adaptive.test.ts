@@ -66,7 +66,7 @@ describe('adaptive GPU instance pool', () => {
     const { device: d } = device();
     assert.equal(scene.setGpuInstancing(true, 10), true);
     scene.addInstancedShard(d, shard(4, 100), 0);
-    assert.equal(scene.getGpuInstancePool(), null);
+    assert.ok(scene.getGpuInstancePool() === null);
     const stats = scene.getInstancingStats();
     assert.deepEqual([stats.requested, stats.engaged, stats.occurrences, stats.poolCapacity], [true, false, 4, 0]);
     const t = (scene as unknown as Internals).instancedTemplates[0]!;
@@ -108,7 +108,7 @@ describe('adaptive GPU instance pool', () => {
     scene.addInstancedShard(d, shard(4, 100), 0);
     scene.releaseInstancedCpuGeometry();
     scene.addInstancedShard(d, shard(4, 200), 0);
-    assert.equal(scene.getGpuInstancePool(), null, 'templates without CPU geometry cannot be grouped');
+    assert.ok(scene.getGpuInstancePool() === null, 'templates without CPU geometry cannot be grouped');
   });
 
   it('removing a model keeps a base mesh another model\'s template still draws', () => {
@@ -164,7 +164,7 @@ describe('adaptive GPU instance pool', () => {
     scene.setGpuInstancing(true, 6);
     scene.addInstancedShard(d, shard(4, 100), 0);
     scene.addInstancedShard(d, shard(4, 200), 0);
-    assert.equal(scene.getGpuInstancePool(), null, 'every template keeps drawing on the per-template path');
+    assert.ok(scene.getGpuInstancePool() === null, 'every template keeps drawing on the per-template path');
   });
 
   it('counts live occurrences: a removed model no longer counts toward the threshold', () => {
@@ -174,7 +174,7 @@ describe('adaptive GPU instance pool', () => {
     scene.addInstancedShard(d, shard(4, 100), 0);
     scene.removeInstancedTemplatesForModel(0);
     scene.addInstancedShard(d, shard(4, 200), 1);
-    assert.equal(scene.getGpuInstancePool(), null);
+    assert.ok(scene.getGpuInstancePool() === null);
     assert.equal(scene.getInstancingStats().seen, 4);
   });
 
@@ -198,7 +198,7 @@ describe('keyed slots handed to the pool mid-load (joint policy)', () => {
     scene.addInstancedShard(d, shard(10, 100, '21:7'), 0); // ids 100..109 at x = 300 .. 327
     scene.addInstancedShard(d, shard(10, 200, '21:7'), 0);
     assert.equal(scene.getInstancedTemplates().length, 1, 'one keyed slot before the pool engages');
-    assert.equal(scene.getGpuInstancePool(), null);
+    assert.ok(scene.getGpuInstancePool() === null);
     scene.setInstancedSelection(new Set([105]));
     const hidden = new Set([107]);
     scene.setInstancedVisibility(hidden, null);

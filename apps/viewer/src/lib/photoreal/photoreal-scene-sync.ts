@@ -5,6 +5,7 @@
 import type { RenderOptions } from '@ifc-lite/renderer';
 import { viewerEntityType } from '@/components/viewer/walk/walkEntityType.js';
 import { collectPhotorealSceneAsync, type PhotorealSceneData } from './photoreal-scene.js';
+import { PhotorealEditWatch, photorealEditKey, photorealVisibility } from './photoreal-viewer-lookups.js';
 import {
   hasPhotorealEntity, PhotorealBlockedError, photorealContentKey, PhotorealContentWatch, type PhotorealBlocker,
 } from './photoreal-watch.js';
@@ -43,6 +44,7 @@ export class PhotorealSceneSync {
   private geometryEvents = 0; // scene geometry events seen; part of the content key
   private unsubscribeGeometry: (() => void) | null = null;
   private traced: PhotorealSceneData | undefined; // the scene the worker holds; its arrays are detached
+  private readonly edits = new PhotorealEditWatch(); // a material edit changes presets, not geometry
 
   constructor(private readonly host: PhotorealSceneHost) {}
 
@@ -74,8 +76,7 @@ export class PhotorealSceneSync {
       if (blocker) throw new PhotorealBlockedError(blocker);
       const revision = this.readRevision();
       const key = photorealContentKey(frame, revision);
-      const { hiddenIds, isolatedIds } = frame;
-      const scene = await collectPhotorealSceneAsync(options.renderer.getScene(), { hiddenIds, isolatedIds, ownerType: viewerEntityType }, {
+      const scene = await collectPhotorealSceneAsync(options.renderer.getScene(), photorealVisibility(frame), {
         signal: this.host.signal, readGeometryRevision: () => this.geometryEvents,
       });
       if (this.host.disposed()) return null;
@@ -102,12 +103,14 @@ export class PhotorealSceneSync {
 
   /** Notice a content change in `frame` and schedule its rebuild. */
   check(frame: RenderOptions): void {
-    if (this.readKey(frame) === this.content.key) return;
-    const scene = this.host.options.renderer.getScene();
-    if (!this.content.update(frame, this.readRevision(), (id) => hasPhotorealEntity(scene, id, viewerEntityType))) {
-      this.host.hide();
+    if (this.readKey(frame) !== this.content.key) {
+      const scene = this.host.options.renderer.getScene();
+      if (!this.content.update(frame, this.readRevision(), (id) => hasPhotorealEntity(scene, id, viewerEntityType))) {
+        this.host.hide();
+      }
+      this.scheduleRebuild();
     }
-    this.scheduleRebuild();
+    if (this.edits.changed()) this.scheduleRebuild();
   }
 
   /** Coalesce edits from the first change without resetting the timer on every edit. */
@@ -123,21 +126,20 @@ export class PhotorealSceneSync {
     const frame = host.options.renderOptions();
     const key = this.readKey(frame);
     const startedAt = performance.now();
+    const edits = photorealEditKey();
     const worker = host.worker();
     if (!worker) return;
     let retry = false;
     try {
       // A geometry event that changed nothing visible (GPU paging, a count
       // replay, a type Render excludes) ends after the walk: no copies, no BVH.
-      const data = await collectPhotorealSceneAsync(host.options.renderer.getScene(), {
-        hiddenIds: frame.hiddenIds, isolatedIds: frame.isolatedIds, ownerType: viewerEntityType,
-      }, {
+      const data = await collectPhotorealSceneAsync(host.options.renderer.getScene(), photorealVisibility(frame), {
         signal: host.signal, unchangedFrom: this.traced?.signature, reuse: this.traced,
         readGeometryRevision: () => this.readRevision(),
         onChanged: () => host.hide(),
       });
       if (host.disposed() || host.checkInvalidated()) return;
-      retry = key !== this.content.key;
+      retry = key !== this.content.key || edits !== photorealEditKey();
       if (retry) return;
       if (data) {
         if (data.pieces === 0) {

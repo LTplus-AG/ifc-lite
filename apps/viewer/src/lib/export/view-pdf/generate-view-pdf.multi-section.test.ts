@@ -63,7 +63,7 @@ async function sheet(section: ViewSectionResolveInput | null, extraSections: Vie
       const doc: ViewPdfDocument = {
         setDrawColor: () => {}, setFillColor: () => {}, setTextColor: () => {}, setLineCap: () => {},
         setLineWidth: (w) => { width = w; }, setLineDashPattern: () => {}, setFontSize: () => {},
-        line: (x1, y1, x2, y2) => { if (Math.abs(width - 0.5) < 1e-6) heavy.push({ x1, y1, x2, y2 }); },
+        line: (x1, y1, x2, y2) => { if (Math.abs(width - 0.7) < 1e-6) heavy.push({ x1, y1, x2, y2 }); },
         rect: () => {}, text: () => {}, addImage: () => {},
         output: () => new Blob([new Uint8Array([37, 80, 68, 70])], { type: 'application/pdf' }),
       };

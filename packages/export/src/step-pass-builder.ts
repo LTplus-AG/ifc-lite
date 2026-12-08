@@ -351,6 +351,7 @@ export function buildExportPass(input: PassBuildInput): ExportPass {
     const source = new SourceRecords(dataStore);
     const pair = (sourceSchema === 'IFC2X3' && schema === 'IFC4') || (sourceSchema === 'IFC4' && schema === 'IFC2X3');
     if (pair) pass.enums.structural.fromStore(dataStore, sourceSchema, schema, source);
+    else pass.enums.structural.nesting.fromStore(source, sourceSchema, schema);
     pass.enums.documents.fromSource(source, sourceSchema, schema); // #10846
     pass.enums.georef.fromSource(source, sourceSchema, schema); // #12564
   } else if (sourceSchema === 'IFC2X3' && schema === 'IFC4') {

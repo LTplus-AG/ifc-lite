@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 //! A conversion holds its DATA section, HEADER already written, and finishes
 //! it with deferred passes. A `DATA(...)` record there is not a marker to skip
-//! to: each pass still reads the records before it (#12500 follow-up).
+//! to: each pass still reads the records before it (#12500 follow-up). The
+//! same holds for a source read without its HEADER, and a source HEADER
+//! longer than 256 KiB is skipped, not read as records.
 
 use ifc_lite_export::{MergedModel, MergedOptions, MutationLog, StepOptions};
 
@@ -122,9 +124,8 @@ fn a_merged_downgrade_reads_the_time_unit_before_a_data_record() {
     assert!(!stats.warnings.iter().any(|warning| warning.contains("assumed seconds")), "{:?}", stats.warnings);
 }
 
-/// The scanner looks for the `DATA` marker in the first 256 KiB only, so the
-/// merged export takes it from where its header ends, however long that is
-/// (#12748 follow-up).
+/// The merged export takes its `DATA` offset from where its header ends,
+/// however long that is (#12748 follow-up).
 #[test]
 fn a_record_named_in_a_merged_header_past_256_kib_is_not_rewritten() {
     let record = "#2=IFCGENERALMATERIALPROPERTIES(#1,$,$,42.);";
@@ -136,4 +137,74 @@ fn a_record_named_in_a_merged_header_past_256_kib_is_not_rewritten() {
     assert!(output.contains(&format!("FILE_DESCRIPTION(('{description}'),")), "the header is kept as written");
     let data = &output[output.find("ENDSEC;\nDATA;\n").unwrap()..];
     assert!(data.contains("#2=IFCMATERIALPROPERTIES('Pset_MaterialCommon',$,(#3),#1);"), "{data}");
+}
+
+/// A source handed over without its HEADER: a `DATA(...)` record in it does
+/// not hide the records before it from the export that reads it (#12748
+/// follow-up).
+#[test]
+fn a_source_without_a_header_keeps_the_records_before_a_data_record() {
+    let source = "#1=IFCSLAB('2O2Fr$t4X7Zf8NOew3FLOJ',$,$,$,$,$,$,$,$);\n#7=DATA('x');\n#5=IFCWALL('2O2Fr$t4X7Zf8NOew3FLOH',$,$,$,$,$,$,$,$);\n";
+    for (output, _) in exports(source) {
+        assert!(output.contains("#1=IFCSLAB("), "{output}");
+        assert!(output.contains("IFCWALL('2O2Fr$t4X7Zf8NOew3FLOH'"), "{output}");
+    }
+}
+
+const LONG: usize = ifc_lite_core::parser::header::MAX_HEADER_BYTES;
+
+/// A source whose header string, past 256 KiB, names a record: the record is
+/// not read from the header (#12846 follow-up).
+#[test]
+fn a_record_named_in_a_source_header_past_256_kib_is_not_read() {
+    let wall = "IFCWALL('2O2Fr$t4X7Zf8NOew3FLOH',$,$,$,$,$,$,$,$);";
+    let source = format!(
+        "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('{}#5={wall}'),'2;1');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n#1=IFCSLAB('2O2Fr$t4X7Zf8NOew3FLOJ',$,$,$,$,$,$,$,$);\nENDSEC;\nEND-ISO-10303-21;\n",
+        "x".repeat(LONG)
+    );
+    for (output, _) in exports(&source) {
+        let data = &output[output.find("ENDSEC;\nDATA;\n").expect("a DATA section")..];
+        assert!(data.contains("=IFCSLAB("), "{data}");
+        assert!(!data.contains("IFCWALL("), "{data}");
+    }
+}
+
+/// An IFC4 model with a length unit of `prefix` metres and `header` as its
+/// description, or no HEADER at all for `None`.
+fn unit_model(prefix: &str, header: Option<&str>, tail: &str) -> String {
+    let data = format!("#1=IFCPROJECT('2O2Fr$t4X7Zf8NOew3FLOP',$,$,$,$,$,$,$,#2);\n#2=IFCUNITASSIGNMENT((#3));\n#3=IFCSIUNIT(*,.LENGTHUNIT.,{prefix},.METRE.);\n{tail}");
+    match header {
+        Some(description) => format!("ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('{description}'),'2;1');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n{data}ENDSEC;\nEND-ISO-10303-21;\n"),
+        None => data,
+    }
+}
+
+/// The merge of a metre model and `second`: its output and how many models it federated.
+fn merge_after_metre(second: &str) -> (String, usize) {
+    let metre = unit_model("$", Some(""), "");
+    let (output, stats) = ifc_lite_export::export_merged_with_stats(&[metre.as_bytes(), second.as_bytes()], &MergedOptions::default());
+    (output, stats.federated_model_count)
+}
+
+const MILLIMETRE: &str = "IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.)";
+
+/// A millimetre model handed over without its HEADER keeps its unit when a
+/// `DATA(...)` record follows it, so it is federated with that unit (#12748
+/// follow-up).
+#[test]
+fn a_merged_model_without_a_header_keeps_its_unit_before_a_data_record() {
+    let (output, federated) = merge_after_metre(&unit_model(".MILLI.", None, "#7=DATA('x');\n"));
+    assert_eq!(federated, 1);
+    assert!(output.contains(MILLIMETRE), "{output}");
+}
+
+/// A metre model whose header string, past 256 KiB, names a millimetre project
+/// is still metres (#12846 follow-up).
+#[test]
+fn a_merged_model_takes_its_unit_from_its_data_not_a_long_header() {
+    let decoy = format!("{};#90=IFCPROJECT($,$,$,$,$,$,$,$,#91);#91=IFCUNITASSIGNMENT((#92));#92={MILLIMETRE};", "x".repeat(LONG));
+    let (output, federated) = merge_after_metre(&unit_model("$", Some(&decoy), ""));
+    assert_eq!(federated, 0);
+    let data = &output[output.find("ENDSEC;\nDATA;\n").expect("a DATA section")..];
+    assert!(!data.contains(MILLIMETRE), "{}", &data[..data.len().min(400)]);
 }

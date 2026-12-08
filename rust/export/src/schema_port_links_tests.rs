@@ -1,14 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 use crate::step::{export_step_with_diagnostics, StepOptions};
 
-const IFC4: &str = "#1=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',$,'P',$,$,$,$,$,$);
-#2=IFCDUCTFITTING('1YvctVUKr0kugbFTf53O9L',$,'Fitting',$,$,$,$,$,.JUNCTION.);
-#3=IFCDISTRIBUTIONPORT('2YvctVUKr0kugbFTf53O9L',$,'In',$,$,$,.SINK.,$,$);
-#4=IFCDISTRIBUTIONPORT('3YvctVUKr0kugbFTf53O9L',$,'Out',$,$,$,.SOURCE.,$,$);
-#5=IFCRELNESTS('0ZvctVUKr0kugbFTf53O9L',$,'NestedPorts',$,#2,(#3,#4));
-#6=IFCDISTRIBUTIONPORT('4YvctVUKr0kugbFTf53O9L',$,'Other',$,$,$,.SINK.,$,$);
-#7=IFCDUCTFITTINGTYPE('5YvctVUKr0kugbFTf53O9L',$,'T',$,$,$,$,$,$,.JUNCTION.);
-#8=IFCRELNESTS('1ZvctVUKr0kugbFTf53O9L',$,'TypePorts',$,#7,(#6));";
+const IFC4: &str = include_str!("../tests/fixtures/schema_port_links.ifcdata");
 
 fn convert(data: &str, schema: &str) -> String {
     let source = format!("ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;\n{data}\nENDSEC;END-ISO-10303-21;");
@@ -40,8 +33,8 @@ fn connects_each_port_nested_under_an_element_on_a_downgrade() {
     let out = convert(IFC4, "IFC2X3");
     let rels = connections(&out);
     assert_eq!(rels.len(), 2, "{out}");
-    assert!(rels[0].ends_with(",$,$,#3,#2);"), "{}", rels[0]);
-    assert!(rels[1].ends_with(",$,$,#4,#2);"), "{}", rels[1]);
+    assert!(rels[0].ends_with(",'NestedPorts','Supply and return',#3,#2);"), "{}", rels[0]);
+    assert!(rels[1].ends_with(",'NestedPorts','Supply and return',#4,#2);"), "{}", rels[1]);
     assert_eq!(
         nestings(&out),
         vec!["#8=IFCRELNESTS('1ZvctVUKr0kugbFTf53O9L',$,'TypePorts',$,#7,(#6));"],
@@ -59,6 +52,34 @@ fn skips_a_connected_port_and_other_target_schemas() {
     assert_eq!(connections(&convert(&connected, "IFC4X3")).len(), 1);
 }
 
+#[test]
+fn connects_only_port_in_the_filtered_nesting_12587() {
+    let source = format!("DATA;\n{IFC4}\nENDSEC;");
+    let mut ids = 100..;
+    let ports = super::PortLinks::scan(source.as_bytes(), &|_, _| true, &mut || ids.next());
+    // Native export scans bytes directly. Exercise the rewrite boundary with the equivalent narrowed record.
+    let mut diagnostics = crate::schema_structural_diagnostics::StructuralDiagnostics::default();
+    diagnostics.ports = ports;
+    let args = crate::step_slot::split_top_level_args("'0ZvctVUKr0kugbFTf53O9L',$,'NestedPorts','Supply and return',#2,(#4)").unwrap();
+    let (body, dropped) = diagnostics.rewrite(5, "IFCRELNESTS", &args).unwrap();
+    assert!(body.is_empty());
+    assert_eq!(dropped, 0);
+    let connections = diagnostics.added();
+    assert_eq!(connections.len(), 1);
+    assert!(connections[0].ends_with(",'NestedPorts','Supply and return',#4,#2);"));
+    assert!(diagnostics.warnings().is_empty());
+}
+
+fn rewrite_nestings(links: &mut super::PortLinks, source: &str) {
+    let mut scanner = ifc_lite_core::EntityScanner::new(source.as_bytes());
+    while let Some((id, ty, start, end)) = scanner.next_entity() {
+        if ty == "IFCRELNESTS" {
+            let args = crate::schema_structural_varying::record(source.as_bytes(), start, end).unwrap();
+            links.rewrite(id, &args);
+        }
+    }
+}
+
 /// `planned` where the first record spelled `#id=` before `marker` is discarded, as the writer does for a duplicate id.
 fn planned_discarding(data: &str, id: u32, marker: &str) -> usize {
     let source = format!("ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;\n{data}\nENDSEC;END-ISO-10303-21;");
@@ -72,7 +93,7 @@ fn planned_discarding(data: &str, id: u32, marker: &str) -> usize {
             Some(next)
         },
     );
-    (1..=20).for_each(|i| { links.rewrite(i); });
+    rewrite_nestings(&mut links, &source);
     links.added().len()
 }
 
@@ -85,7 +106,7 @@ fn planned_lines(data: &str) -> Vec<String> {
         next += 1;
         Some(next)
     });
-    (1..=20).for_each(|id| { links.rewrite(id); });
+    rewrite_nestings(&mut links, &source);
     links.added()
 }
 
@@ -136,15 +157,15 @@ fn skips_port_reservation_for_source_connection_naming_a_withheld_id() {
     );
     let added = planned_lines(&proxied_conn);
     assert_eq!(added.len(), 2, "{added:?}");
-    assert!(added.iter().any(|l| l.ends_with(",$,$,#3,#2);")), "{added:?}");
-    assert!(added.iter().any(|l| l.ends_with(",$,$,#4,#2);")), "{added:?}");
+    assert!(added.iter().any(|l| l.ends_with(",#3,#2);")), "{added:?}");
+    assert!(added.iter().any(|l| l.ends_with(",#4,#2);")), "{added:?}");
     // Control: a surviving source connection (no withheld id) still suppresses a duplicate for #3.
     let surviving_conn = format!(
         "{config}{IFC4}\n#9=IFCRELCONNECTSPORTTOELEMENT('6ZvctVUKr0kugbFTf53O9L',$,$,$,#3,#2);"
     );
     let surviving_added = planned_lines(&surviving_conn);
     assert_eq!(surviving_added.len(), 1, "{surviving_added:?}");
-    assert!(surviving_added[0].ends_with(",$,$,#4,#2);"), "{surviving_added:?}");
+    assert!(surviving_added[0].ends_with(",#4,#2);"), "{surviving_added:?}");
 }
 
 /// A withheld-type record the writer discards (an earlier duplicate of a retained port's id) must not
@@ -178,6 +199,6 @@ fn an_exhausted_id_space_leaves_no_nesting_half_linked() {
         spent += 1;
         (spent <= 1).then_some(100 + spent)
     });
-    (1..=20).for_each(|id| { links.rewrite(id); });
+    rewrite_nestings(&mut links, &source);
     assert!(links.added().is_empty());
 }

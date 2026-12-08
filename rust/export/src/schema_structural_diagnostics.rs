@@ -119,7 +119,10 @@ impl StructuralDiagnostics {
             return Some((body, 0));
         }
         if entity == "IFCRELNESTS" {
-            if let Some(body) = self.ports.rewrite(id) {
+            if let Some((body, metadata_lost)) = self.ports.rewrite(id, args) {
+                if metadata_lost {
+                    self.record(crate::schema_port_links::METADATA_LOST.into());
+                }
                 return Some((body, 0));
             }
         }

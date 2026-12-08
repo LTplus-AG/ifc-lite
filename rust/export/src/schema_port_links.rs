@@ -31,6 +31,7 @@ use crate::schema_structural_varying::record;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 const ENVELOPE: &str = "#0=IFCDIRECTION";
+pub(crate) const METADATA_LOST: &str = "IfcRelNests OwnerHistory, Name or Description is omitted because no replacement IfcRelConnectsPortToElement is written";
 
 /// Split a STEP list slot into `(leading_trivia, raw_items, trailing_trivia)`.
 fn split_related_list(token: &str) -> Option<(&str, Vec<String>, &str)> {
@@ -70,12 +71,16 @@ const WITHHELD: [&str; 6] = [
     "IFCMATERIALPROFILEWITHOFFSETS",
 ];
 
+struct NestPlan {
+    element: u32,
+    ports: HashSet<u32>,
+    /// Port and allocated id for each replacement connection.
+    links: Vec<(u32, u32)>,
+}
+
 #[derive(Default)]
 pub(crate) struct PortLinks {
-    /// Nesting record id -> the connection records (id, body) it adds.
-    plan: HashMap<u32, Vec<(u32, String)>>,
-    /// Nesting record id -> pruned `IFCRELNESTS(...)` body, or empty string to omit.
-    rewrites: HashMap<u32, String>,
+    plans: HashMap<u32, NestPlan>,
     pending: BTreeMap<u32, String>,
 }
 
@@ -161,7 +166,7 @@ impl PortLinks {
         };
         // The IFC2X3 type the host is written as must still be an `IfcElement`.
         let element_in_target = |id: u32| types.get(&id).is_some_and(|t| becomes(t, "IfcElement"));
-        for ((id, args), (_, element, _)) in nests.iter().zip(&named) {
+        for ((id, args), (_, element, members)) in nests.iter().zip(&named) {
             if has_withheld(&withheld, args) {
                 continue;
             }
@@ -169,23 +174,17 @@ impl PortLinks {
             else {
                 continue;
             };
-            let Some((leading, raw_items, trailing)) = split_related_list(&args[5]) else {
+            let Some(members) = members else {
                 continue;
             };
-            let mut linked: Vec<u32> = Vec::new();
-            let mut kept_items: Vec<String> = Vec::new();
-            let mut removed = false;
-            for item in raw_items {
-                if let Some(port) = slot_ref(&item).filter(|p| is(*p, "IfcPort")) {
-                    removed = true;
-                    if !taken.contains(&port) && !linked.contains(&port) {
-                        linked.push(port);
-                    }
-                } else {
-                    kept_items.push(item);
+            let mut ports = HashSet::new();
+            let mut linked = Vec::new();
+            for port in members.iter().flatten().copied().filter(|p| is(*p, "IfcPort")) {
+                if ports.insert(port) && !taken.contains(&port) {
+                    linked.push(port);
                 }
             }
-            if !removed {
+            if ports.is_empty() {
                 continue;
             }
             // All of a nesting's connections or none: an exhausted id space never leaves it half linked.
@@ -197,42 +196,44 @@ impl PortLinks {
                 return result;
             };
             taken.extend(linked.iter().copied());
-            let seed = crate::step_slot::without_comments(&args[0]);
-            for (port, new) in linked.into_iter().zip(new_ids) {
-                let guid =
-                    crate::merged::deterministic_global_id(&format!("ifc4-port-nest:{seed}:#{port}"));
-                result.plan.entry(*id).or_default().push((
-                    new,
-                    format!(
-                        "IFCRELCONNECTSPORTTOELEMENT('{guid}',{},$,$,#{port},#{element})",
-                        args[1]
-                    ),
-                ));
-            }
-            let body = if kept_items.is_empty() {
-                String::new()
-            } else {
-                format!(
-                    "IFCRELNESTS({},{},{},{},{},{leading}({}){trailing})",
-                    args[0],
-                    args[1],
-                    args[2],
-                    args[3],
-                    args[4],
-                    kept_items.join(",")
-                )
-            };
-            result.rewrites.insert(*id, body);
+            let links = linked.into_iter().zip(new_ids).collect();
+            result.plans.insert(*id, NestPlan { element, ports, links });
         }
         result
     }
 
     /// Queue the connections of nesting `id`, returning its pruned body (or empty string to omit).
-    pub(crate) fn rewrite(&mut self, id: u32) -> Option<String> {
-        for (new, body) in self.plan.remove(&id).unwrap_or_default() {
-            self.pending.insert(new, format!("#{new}={body};"));
+    pub(crate) fn rewrite(&mut self, id: u32, args: &[String]) -> Option<(String, bool)> {
+        let [global_id, owner, name, description, host, members] = args else { return None };
+        let NestPlan { element, ports, links } = self.plans.remove(&id)?;
+        if slot_ref(host) != Some(element) {
+            return None;
         }
-        self.rewrites.remove(&id)
+        let (leading, mut kept, trailing) = split_related_list(members)?;
+        // Honor the writer's filtered argument list when rebuilding the nesting and adding links.
+        let mut surviving_ports = HashSet::new();
+        kept.retain(|item| match slot_ref(item).filter(|member| ports.contains(member)) {
+            Some(port) => { surviving_ports.insert(port); false }
+            None => true,
+        });
+        if surviving_ports.is_empty() {
+            return None;
+        }
+        let seed = crate::step_slot::without_comments(global_id);
+        let mut linked = false;
+        for (port, new) in links.into_iter().filter(|(port, _)| surviving_ports.contains(port)) {
+            let guid = crate::merged::deterministic_global_id(&format!("ifc4-port-nest:{seed}:#{port}"));
+            self.pending.insert(new, format!(
+                "#{new}=IFCRELCONNECTSPORTTOELEMENT('{guid}',{owner},{name},{description},#{port},#{element});"
+            ));
+            linked = true;
+        }
+        let body = if kept.is_empty() { String::new() } else {
+            format!("IFCRELNESTS({global_id},{owner},{name},{description},{host},{leading}({}){trailing})", kept.join(","))
+        };
+        let metadata_lost = body.is_empty() && !linked
+            && [owner, name, description].iter().any(|value| crate::schema_convert::holds_value(value));
+        Some((body, metadata_lost))
     }
 
     /// The connections written, to append after the source records.

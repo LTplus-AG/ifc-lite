@@ -30,7 +30,7 @@
  */
 import { deterministicGlobalId } from '@ifc-lite/parser';
 import { splitTopLevelStepArguments } from './step-argument-parser.js';
-import { withoutComments } from './step-comment-skip.js';
+import { holdsValue, withoutComments } from './step-comment-skip.js';
 import { frameArgs, stepRecordFrame } from './step-record-frame.js';
 import { skipStepTrivia } from './step-slot-grammar.js';
 import { conversionMode, isSubtype, namesWithheld, slotRef, type SourceRecords, type StructuralRewrite } from './schema-converter-structural-source.js';
@@ -39,6 +39,7 @@ import { becomes } from './schema-converter-structural-links.js';
 const NESTS = 'IFCRELNESTS';
 const CONNECTS = 'IFCRELCONNECTSPORTTOELEMENT';
 const ENVELOPE = '#0=IFCDIRECTION';
+const METADATA_LOST = 'IfcRelNests OwnerHistory, Name or Description is omitted because no replacement IfcRelConnectsPortToElement is written';
 
 function splitRelatedList(token: string): { leading: string; items: readonly string[]; trailing: string } | null {
   const start = skipStepTrivia(token, 0);
@@ -58,60 +59,68 @@ function splitRelatedList(token: string): { leading: string; items: readonly str
 export class PortLinks {
   /** The exporter's express-id allocator, shared with every other record it appends. */
   ids: (() => number) | null = null;
-  /** Nesting record id -> ports that gain a connection, host element, and rewritten body (`null` omits). */
-  private readonly plan = new Map<number, { element: number; ports: number[]; body: string | null }>();
+  /** Nesting record id -> host element, port members, and the ports this nesting can connect. */
+  private readonly plan = new Map<number, { element: number; ports: Set<number>; links: number[] }>();
   private readonly pending: string[] = [];
 
   fromStore(source: SourceRecords, from: string, to: string, withheld?: ReadonlySet<number>): void {
     if (conversionMode(from, to) !== 'downgrade') return;
     const taken = new Set<number>();
     for (const id of source.ids(CONNECTS)) {
-      const args = source.slots(id);
-      if (!args || args.length !== 6 || namesWithheld(args, withheld)) continue;
+      const args = source.relationshipSlots(id);
+      if (args?.length !== 6 || namesWithheld(args, withheld)) continue;
       const port = slotRef(args[4]);
       if (port !== null) taken.add(port);
     }
     for (const id of [...source.ids(NESTS)].sort((a, b) => a - b)) {
-      const args = source.slots(id);
+      const args = source.relationshipSlots(id);
       if (args?.length !== 6 || namesWithheld(args, withheld)) continue;
       const element = slotRef(args[4]);
       const host = source.type(element);
       if (element === null || !isSubtype('IFC4', host, 'IfcElement') || !becomes(host, 'IfcElement')) continue;
       const related = splitRelatedList(args[5]);
       if (!related) continue;
-      const ports: number[] = [];
-      const kept: string[] = [];
-      let removed = false;
+      const ports = new Set<number>();
+      const links: number[] = [];
       for (const item of related.items) {
         const member = slotRef(item);
-        if (member !== null && isSubtype('IFC4', source.type(member), 'IfcPort')) {
-          removed = true;
-          if (!taken.has(member)) {
-            taken.add(member);
-            ports.push(member);
-          }
-        } else {
-          kept.push(item);
+        if (member === null || !isSubtype('IFC4', source.type(member), 'IfcPort')) continue;
+        ports.add(member);
+        if (!taken.has(member)) {
+          taken.add(member);
+          links.push(member);
         }
       }
-      if (!removed) continue;
-      const body = kept.length === 0
-        ? null
-        : `${NESTS}(${args[0]},${args[1]},${args[2]},${args[3]},${args[4]},${related.leading}(${kept.join(',')})${related.trailing})`;
-      this.plan.set(id, { element, ports, body });
+      if (ports.size) this.plan.set(id, { element, ports, links });
     }
   }
 
   /** Queue connections for nesting `id` and return its pruned body (`null` to omit), unless it names a withheld id. */
   rewrite(id: number, entity: string, args: readonly string[], withheld: ReadonlySet<number> | undefined): StructuralRewrite | undefined {
     const planned = entity === NESTS ? this.plan.get(id) : undefined;
-    if (!planned || !this.ids || namesWithheld(args, withheld)) return undefined;
+    if (!planned || !this.ids || args.length !== 6 || slotRef(args[4]) !== planned.element || namesWithheld(args, withheld)) return undefined;
+    const related = splitRelatedList(args[5]);
+    if (!related) return undefined;
+    // Source iteration can remove unreadable members after the prepass.
+    const survivingPorts = new Set<number>();
+    const kept = related.items.filter((item) => {
+      const member = slotRef(item);
+      if (member === null || !planned.ports.has(member)) return true;
+      survivingPorts.add(member);
+      return false;
+    });
+    if (!survivingPorts.size) return undefined;
     const seed = withoutComments(args[0]);
-    for (const port of planned.ports) {
+    let linked = false;
+    for (const port of planned.links) {
+      if (!survivingPorts.has(port)) continue;
       const guid = deterministicGlobalId(`ifc4-port-nest:${seed}:#${port}`);
-      this.pending.push(`#${this.ids()}=${CONNECTS}('${guid}',${args[1]},$,$,#${port},#${planned.element});`);
+      this.pending.push(`#${this.ids()}=${CONNECTS}('${guid}',${args[1]},${args[2]},${args[3]},#${port},#${planned.element});`);
+      linked = true;
     }
-    return { body: planned.body, losses: [] };
+    const body = kept.length ? `${NESTS}(${args.slice(0, 5).join(',')},${related.leading}(${kept.join(',')})${related.trailing})` : null;
+    const losses = body === null && !linked && args.slice(1, 4).some(holdsValue) ? [METADATA_LOST] : [];
+    return { body, losses };
   }
 
   /** Records queued so far, to append after the source records. */

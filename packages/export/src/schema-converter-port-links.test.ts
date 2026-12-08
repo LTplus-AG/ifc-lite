@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 /** An IFC4 port nested under its element is connected to it on an IFC2X3 downgrade, where ContainedIn is [1:1]. */
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
-import { exportToStep } from './step-exporter.js';
+import { exportToStep, StepExporter } from './step-exporter.js';
 
 const model = (schema: string, data: string): string =>
   `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('t.ifc','',(''),(''),'','','');\nFILE_SCHEMA(('${schema}'));\nENDSEC;\nDATA;\n${data}\nENDSEC;\nEND-ISO-10303-21;\n`;
@@ -10,28 +11,47 @@ const parse = (text: string): Promise<IfcDataStore> => new IfcParser().parseColu
 const connections = (step: string): string[] => step.split('\n').filter((l) => /^#\d+=IFCRELCONNECTSPORTTOELEMENT\(/.test(l));
 const nestings = (step: string): string[] => step.split('\n').filter((l) => /^#\d+=IFCRELNESTS\(/.test(l));
 
-const IFC4 = `#1=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',$,'P',$,$,$,$,$,$);
-#2=IFCDUCTFITTING('1YvctVUKr0kugbFTf53O9L',$,'Fitting',$,$,$,$,$,.JUNCTION.);
-#3=IFCDISTRIBUTIONPORT('2YvctVUKr0kugbFTf53O9L',$,'In',$,$,$,.SINK.,$,$);
-#4=IFCDISTRIBUTIONPORT('3YvctVUKr0kugbFTf53O9L',$,'Out',$,$,$,.SOURCE.,$,$);
-#5=IFCRELNESTS('0ZvctVUKr0kugbFTf53O9L',$,'NestedPorts',$,#2,(#3,#4));
-#6=IFCDISTRIBUTIONPORT('4YvctVUKr0kugbFTf53O9L',$,'Other',$,$,$,.SINK.,$,$);
-#7=IFCDUCTFITTINGTYPE('5YvctVUKr0kugbFTf53O9L',$,'T',$,$,$,$,$,$,.JUNCTION.);
-#8=IFCRELNESTS('1ZvctVUKr0kugbFTf53O9L',$,'TypePorts',$,#7,(#6));`;
+const IFC4 = readFileSync(new URL('../../../rust/export/tests/fixtures/schema_port_links.ifcdata', import.meta.url), 'utf8').trimEnd();
 
 describe('IfcRelNests of ports on an IFC4 -> IFC2X3 downgrade', () => {
   it('converts element-nested ports, omits the emptied nesting, and leaves a type-object nesting unchanged', async () => {
     const out = exportToStep(await parse(model('IFC4', IFC4)), { schema: 'IFC2X3' });
     const rels = connections(out);
     expect(rels).toHaveLength(2);
-    expect(rels[0]).toMatch(/^#\d+=IFCRELCONNECTSPORTTOELEMENT\('[^']{22}',\$,\$,\$,#3,#2\);$/);
-    expect(rels[1]).toMatch(/^#\d+=IFCRELCONNECTSPORTTOELEMENT\('[^']{22}',\$,\$,\$,#4,#2\);$/);
+    expect(rels[0]).toMatch(/^#\d+=IFCRELCONNECTSPORTTOELEMENT\('[^']{22}',\$,'NestedPorts','Supply and return',#3,#2\);$/);
+    expect(rels[1]).toMatch(/^#\d+=IFCRELCONNECTSPORTTOELEMENT\('[^']{22}',\$,'NestedPorts','Supply and return',#4,#2\);$/);
     // #5 nested only ports under element #2, so removing them empties and omits #5 (avoiding IFC2X3 IfcRelNests.WR1).
     // #8 nests port #6 under type object #7 (no eligible IfcElement host): no connection is created and #8 stays verbatim.
     expect(rels.join('\n')).not.toContain('#6,');
     expect(nestings(out)).toEqual([
       "#8=IFCRELNESTS('1ZvctVUKr0kugbFTf53O9L',$,'TypePorts',$,#7,(#6));",
     ]);
+  });
+
+  // PR #12587: the relationship's filtered RelatedObjects list is authoritative.
+  it('connects only the port whose indexed byte range survives source filtering', async () => {
+    const store = await parse(model('IFC4', IFC4));
+    const byId = new Map(store.entityIndex.byId);
+    const port = byId.get(3)!;
+    byId.set(3, { ...port, byteLength: store.source.byteLength + 1 });
+    const out = exportToStep({ ...store, entityIndex: { ...store.entityIndex, byId } }, { schema: 'IFC2X3' });
+    expect(out).not.toMatch(/^#3=/m);
+    expect(connections(out)).toEqual([
+      expect.stringMatching(/,'NestedPorts','Supply and return',#4,#2\);$/),
+    ]);
+    expect(out).not.toMatch(/^#5=/m);
+  });
+
+  // PR #12587: no new connection can carry metadata if both ports already have one.
+  it('reports the metadata loss when an emptied nesting has no replacement connection', async () => {
+    const preconnected = `${IFC4}
+#9=IFCRELCONNECTSPORTTOELEMENT('6ZvctVUKr0kugbFTf53O9L',$,$,$,#3,#2);
+#10=IFCRELCONNECTSPORTTOELEMENT('7ZvctVUKr0kugbFTf53O9L',$,$,$,#4,#2);`;
+    const result = new StepExporter(await parse(model('IFC4', preconnected))).export({ schema: 'IFC2X3' });
+    const out = new TextDecoder().decode(result.content);
+    expect(connections(out)).toHaveLength(2);
+    expect(out).not.toMatch(/^#5=/m);
+    expect(result.stats.warnings).toContain('1 structural conversion record(s): IfcRelNests OwnerHistory, Name or Description is omitted because no replacement IfcRelConnectsPortToElement is written (#9668).');
   });
 
   it('prunes converted ports from a mixed IfcRelNests while preserving remaining IFC2X3-valid members and STEP trivia', async () => {
@@ -46,11 +66,12 @@ describe('IfcRelNests of ports on an IFC4 -> IFC2X3 downgrade', () => {
     const out = exportToStep(await parse(model('IFC4', mixed)), { schema: 'IFC2X3' });
     const rels = connections(out);
     expect(rels).toHaveLength(2);
-    expect(rels[0]).toMatch(/^#\d+=IFCRELCONNECTSPORTTOELEMENT\('[^']{22}',\$,\$,\$,#3,#2\);$/);
-    expect(rels[1]).toMatch(/^#\d+=IFCRELCONNECTSPORTTOELEMENT\('[^']{22}',\$,\$,\$,#4,#2\);$/);
+    expect(rels[0]).toMatch(/^#\d+=IFCRELCONNECTSPORTTOELEMENT\('[^']{22}',\$,'Mixed',\$,#3,#2\);$/);
+    expect(rels[1]).toMatch(/^#\d+=IFCRELCONNECTSPORTTOELEMENT\('[^']{22}',\$,'Mixed',\$,#4,#2\);$/);
     // Derived GlobalIds ignore STEP trivia around the nesting GlobalId slot.
     const plain = exportToStep(await parse(model('IFC4', IFC4)), { schema: 'IFC2X3' });
-    expect(rels.map((l) => l.replace(/^#\d+=/, ''))).toEqual(connections(plain).map((l) => l.replace(/^#\d+=/, '')));
+    const ids = (lines: string[]) => lines.map((line) => line.split("'")[1]);
+    expect(ids(rels)).toEqual(ids(connections(plain)));
     // #5 stays with only the non-port sibling #10 preserved (comments intact).
     expect(nestings(out)).toEqual([
       "#5=IFCRELNESTS('0ZvctVUKr0kugbFTf53O9L'/*g*/,$,'Mixed',$,/*host*/#2,/*pre*/(/*keep*/#10)/*post*/);",
@@ -86,7 +107,7 @@ describe('IfcRelNests of ports on an IFC4 -> IFC2X3 downgrade', () => {
     expect(out).toMatch(/#2=IFCPROXY\(/);
     expect(connections(out)).toHaveLength(0);
     expect(nestings(out)).toEqual([
-      "#5=IFCRELNESTS('0ZvctVUKr0kugbFTf53O9L',$,'NestedPorts',$,#2,(#3,#4));",
+      "#5=IFCRELNESTS('0ZvctVUKr0kugbFTf53O9L',$,'NestedPorts','Supply and return',#2,(#3,#4));",
       "#8=IFCRELNESTS('1ZvctVUKr0kugbFTf53O9L',$,'TypePorts',$,#7,(#6));",
     ]);
   });
@@ -118,7 +139,7 @@ describe('IfcRelNests of ports on an IFC4 -> IFC2X3 downgrade', () => {
     expect(out).toMatch(/^#5=IFCPROXY\(/m);
     const rels = connections(out);
     expect(rels).toHaveLength(1);
-    expect(rels[0]).toMatch(/^#\d+=IFCRELCONNECTSPORTTOELEMENT\('[^']{22}',\$,\$,\$,#3,#2\);$/);
+    expect(rels[0]).toMatch(/^#\d+=IFCRELCONNECTSPORTTOELEMENT\('[^']{22}',\$,'Eligible',\$,#3,#2\);$/);
     // #9 was emptied and omitted; #8 (type-object nesting) remains unchanged.
     expect(nestings(out)).toEqual([
       "#8=IFCRELNESTS('1ZvctVUKr0kugbFTf53O9L',$,'TypePorts',$,#7,(#6));",

@@ -7,14 +7,7 @@ use ifc_lite_export::{
     export_step_with_diagnostics, export_step_with_log, PropMutation, StepOptions,
 };
 
-const IFC4: &str = "#1=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',$,'P',$,$,$,$,$,$);
-#2=IFCDUCTFITTING('1YvctVUKr0kugbFTf53O9L',$,'Fitting',$,$,$,$,$,.JUNCTION.);
-#3=IFCDISTRIBUTIONPORT('2YvctVUKr0kugbFTf53O9L',$,'In',$,$,$,.SINK.,$,$);
-#4=IFCDISTRIBUTIONPORT('3YvctVUKr0kugbFTf53O9L',$,'Out',$,$,$,.SOURCE.,$,$);
-#5=IFCRELNESTS('0ZvctVUKr0kugbFTf53O9L',$,'NestedPorts',$,#2,(#3,#4));
-#6=IFCDISTRIBUTIONPORT('4YvctVUKr0kugbFTf53O9L',$,'Other',$,$,$,.SINK.,$,$);
-#7=IFCDUCTFITTINGTYPE('5YvctVUKr0kugbFTf53O9L',$,'T',$,$,$,$,$,$,.JUNCTION.);
-#8=IFCRELNESTS('1ZvctVUKr0kugbFTf53O9L',$,'TypePorts',$,#7,(#6));";
+const IFC4: &str = include_str!("fixtures/schema_port_links.ifcdata");
 
 fn source(data: &str) -> String {
     format!(
@@ -46,8 +39,8 @@ fn omits_emptied_port_nesting_and_leaves_type_nesting_unchanged_in_both_writers_
     for out in [&direct, &logged] {
         let rels = records(out, "IFCRELCONNECTSPORTTOELEMENT");
         assert_eq!(rels.len(), 2, "{out}");
-        assert!(rels[0].ends_with(",$,$,#3,#2);"), "{}", rels[0]);
-        assert!(rels[1].ends_with(",$,$,#4,#2);"), "{}", rels[1]);
+        assert!(rels[0].ends_with(",'NestedPorts','Supply and return',#3,#2);"), "{}", rels[0]);
+        assert!(rels[1].ends_with(",'NestedPorts','Supply and return',#4,#2);"), "{}", rels[1]);
         assert!(!rels.iter().any(|l| l.contains("#6,")), "{out}");
         assert_eq!(
             records(out, "IFCRELNESTS"),
@@ -55,6 +48,18 @@ fn omits_emptied_port_nesting_and_leaves_type_nesting_unchanged_in_both_writers_
             "{out}"
         );
     }
+}
+
+#[test]
+fn reports_metadata_when_an_emptied_nesting_has_no_replacement_12587() {
+    let preconnected = format!("{IFC4}\n\
+        #9=IFCRELCONNECTSPORTTOELEMENT('6ZvctVUKr0kugbFTf53O9L',$,$,$,#3,#2);\n\
+        #10=IFCRELCONNECTSPORTTOELEMENT('7ZvctVUKr0kugbFTf53O9L',$,$,$,#4,#2);");
+    let opts = StepOptions { schema: Some("IFC2X3".into()), ..Default::default() };
+    let (out, _, warnings) = export_step_with_diagnostics(source(&preconnected).as_bytes(), &opts).unwrap();
+    assert_eq!(records(&out, "IFCRELCONNECTSPORTTOELEMENT").len(), 2);
+    assert!(!out.lines().any(|line| line.starts_with("#5=")));
+    assert!(warnings.iter().any(|warning| warning == "1 structural conversion record(s): IfcRelNests OwnerHistory, Name or Description is omitted because no replacement IfcRelConnectsPortToElement is written (#9668)."), "{warnings:?}");
 }
 
 #[test]
@@ -75,13 +80,16 @@ fn prunes_converted_ports_from_mixed_nesting_preserving_valid_siblings_and_trivi
     let plain = export_step_with_diagnostics(source(IFC4).as_bytes(), &opts)
         .unwrap()
         .0;
-    let bodies = |s: &str| -> Vec<String> {
+    let global_ids = |s: &str| -> Vec<String> {
         records(s, "IFCRELCONNECTSPORTTOELEMENT")
             .into_iter()
-            .map(|l| l.split_once('=').unwrap().1.to_string())
+            .map(|l| l.split('\'').nth(1).unwrap().to_string())
             .collect()
     };
-    assert_eq!(bodies(&out), bodies(&plain), "{out}");
+    assert_eq!(global_ids(&out), global_ids(&plain), "{out}");
+    let rels = records(&out, "IFCRELCONNECTSPORTTOELEMENT");
+    assert!(rels[0].ends_with(",'Mixed',$,#3,#2);"), "{}", rels[0]);
+    assert!(rels[1].ends_with(",'Mixed',$,#4,#2);"), "{}", rels[1]);
     assert_eq!(
         records(&out, "IFCRELNESTS"),
         vec!["#5=IFCRELNESTS('0ZvctVUKr0kugbFTf53O9L'/*g*/,$,'Mixed',$,/*host*/#2,/*pre*/(/*keep*/#10)/*post*/);"],

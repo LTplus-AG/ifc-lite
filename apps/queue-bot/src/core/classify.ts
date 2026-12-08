@@ -9,7 +9,7 @@
  * classes is C-5.
  *
  * Signatures are regular expressions tested against `"<job>:<step>"` and
- * against the failed step's log excerpt, so `Detect changes:runner` targets a
+ * against the job log excerpt, so `Detect changes:runner` targets a
  * job/step pair while `exit code 137` targets log text.
  */
 

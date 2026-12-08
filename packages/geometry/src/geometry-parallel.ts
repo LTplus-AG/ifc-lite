@@ -890,7 +890,7 @@ export async function* processParallel(
     const ids = stitched.ids, starts = stitched.starts, lengths = stitched.lengths;
     entityIndexDeliveredEarly = true;
     const oversizedIdCount = stitched.oversizedIdCount, malformedRecordCount = stitched.malformedRecordCount;
-    if (sparse && stitched.typeIndices && stitched.typeStrings) {
+    if (sparse && !sharedBuffer && stitched.typeIndices && stitched.typeStrings) { // File-backed only: sparse jobs carry no affinity, which per-batch instancing needs
       sparsePrepassActive = true;
       let sourceReady = false, indexReady = false;
       void launchSparsePrepass({

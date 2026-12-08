@@ -75,6 +75,16 @@ export function formatLevel(elevation: number, unitScale = 1): string {
 }
 
 /**
+ * A storey name as one line of label text: every run of line breaks (CR, LF,
+ * VT, FF, NEL, U+2028, U+2029) and the spaces around it become one space. Every
+ * output writes the label as a single line and sizes its bounds for one, and
+ * jsPDF would otherwise split the text at each line feed.
+ */
+function oneLineName(name: string): string {
+  return name.replace(/\s*[\r\n\v\f\u0085\u2028\u2029]+\s*/g, ' ');
+}
+
+/**
  * The markers for `storeys`, one per storey with finite numbers, lowest first.
  * Empty for a plan, a custom plane, no storeys, or empty anchor bounds.
  */
@@ -102,7 +112,7 @@ export function buildLevelMarkers(
   const sorted = [...usable].sort((a, b) => a.y - b.y);
   return sorted.map((storey) => {
     const elevation = storey.elevation - reference;
-    const label = `${storey.name} ${formatLevel(elevation, options.labelUnitScale)}`;
+    const label = `${oneLineName(storey.name)} ${formatLevel(elevation, options.labelUnitScale)}`;
     const y = storey.y;
     const top = y + symbol * 0.866;
     const left = { x: symbolX - symbol / 2, y: top };

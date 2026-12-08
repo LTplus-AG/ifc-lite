@@ -18,6 +18,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import {
   DEFAULT_SECTION_CONFIG,
   GraphicOverrideEngine,
+  withLevelMarkers,
   type Drawing2D,
   type LevelMarker,
 } from '@ifc-lite/drawing-2d';
@@ -305,6 +306,15 @@ describe('useDrawingExport non-sheet level markers (#12707)', () => {
       anchorX - cjkLabelWidthM >= vbX - 1e-3,
       `CJK label left (${anchorX - cjkLabelWidthM}) clipped outside viewBox minX (${vbX})`,
     );
+  });
+
+  it('writes a storey name with line breaks as one PDF text line', async () => {
+    // jsPDF splits text at each line feed, so a raw multi-line name would print as stacked lines the page was not sized for.
+    const d = withLevelMarkers({ ...buildMarkedDrawing('front'), levelMarkers: undefined }, [{ name: 'Upper\nGround\r\nFloor', elevation: 0, y: 0 }]);
+    const artifact = await mountHandlers(d, 'front', 100).createPdfArtifact(100);
+    const pdf = new TextDecoder('latin1').decode(await artifact.blob.arrayBuffer());
+    assert.ok(pdf.includes('(Upper Ground Floor \u00b10.00) Tj'), 'expected the label as one PDF text line');
+    assert.ok(!pdf.includes('(Upper) Tj'), 'the label must not be split into separate PDF lines');
   });
 
   it('sizes the vector PDF page from the expanded printable label when symbols transliterate', async () => {

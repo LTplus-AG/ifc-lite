@@ -17,7 +17,7 @@
 import { asSourceBytes, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { IfcxNode, IfcxSchema } from '@ifc-lite/ifcx';
-import { readStepSlots } from './step-argument-parser.js';
+import { readStepSlots, replaceStepArgument } from './step-argument-parser.js';
 import { getIfcRootTypes } from './subset-roots.js';
 import { StepExporter } from './step-exporter.js';
 import { trySourceSave } from './step-source-save.js';
@@ -149,6 +149,8 @@ export function attachStepRoundtrip(
 
   const hasPendingEdits = applyMutations && mutationView !== null && mutationView.hasPendingChanges?.() !== false;
   let decoded = source.withMaterialized(decodeStepBytes);
+  const original = scanStepForIfcx(decoded.text);
+  let scanned = original;
   if (hasPendingEdits) {
     const options = { schema: sourceSchema, preserveSource: true };
     const baked = decoded.encoding === 'latin1'
@@ -156,10 +158,10 @@ export function attachStepRoundtrip(
       : new StepExporter(dataStore, mutationView).export(options);
     if (!baked) throw new Error('Cannot preserve STEP edits: the regular writer would re-encode the Latin-1 source.');
     decoded = decodeStepBytes(baked.content);
+    scanned = scanStepForIfcx(decoded.text);
   }
-  const { text, encoding } = decoded;
-  const scanned = scanStepForIfcx(text);
-  readPreservedStepSchema(sourceSchema, scanned.headerStatements);
+  const { encoding } = decoded;
+  readPreservedStepSchema(sourceSchema, original.headerStatements);
 
   // Track occupied and duplicate paths so we never collide or overwrite a shared path.
   const pathCounts = new Map<string, number>();
@@ -198,10 +200,16 @@ export function attachStepRoundtrip(
     }
   }
 
+  const bakedStamp = hasPendingEdits ? scanned.headerStatements
+    .map((stmt) => readStepSlots(`#1=${stmt}`))
+    .find((stmt) => stmt?.type === 'FILE_NAME')?.slots[1] : undefined;
   const headerValue: IfcxStepHeader = {
     schemaVersion: sourceSchema,
     ...(encoding === 'latin1' ? { encoding } : {}),
-    statements: scanned.headerStatements,
+    statements: bakedStamp === undefined ? original.headerStatements : original.headerStatements.map((stmt) => {
+      const line = `#1=${stmt}`;
+      return readStepSlots(line)?.type === 'FILE_NAME' ? replaceStepArgument(line, 1, bakedStamp)?.slice(3) ?? stmt : stmt;
+    }),
   };
   nodes.push({
     path: uniquePath(occupied, 'ifclite-step-header'),

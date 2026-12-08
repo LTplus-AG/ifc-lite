@@ -1036,7 +1036,7 @@ const result = exporter.export({
   includeGeometry: true,     // USD meshes (default true)
   includeProperties: true,   // default true
   prettyPrint: true,         // default true
-  preserveStep: true,        // optional: carry inline-schema STEP provenance for lossless IFCX -> STEP
+  preserveStep: true,        // requires original STEP source bytes for lossless IFCX -> STEP
 });
 await saveFile('model.ifcx', result.content);  // string; result.stats has counts
 

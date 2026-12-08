@@ -13,7 +13,6 @@ import { writeFile } from 'node:fs/promises';
 import { readModelInput } from '../model-input.js';
 import { loadIfcBytes } from '../loader.js';
 import { getFlag, hasFlag, fatal, printJson, positionals } from '../output.js';
-import { detectFormat } from '@ifc-lite/ifcx';
 import {
   Ifc5Exporter,
   StepExporter,
@@ -27,10 +26,10 @@ const VALID_SCHEMAS = ['IFC2X3', 'IFC4', 'IFC4X3', 'IFC5'];
 /** Flags that take a value: the value is never the model path (`--out x.ifc m.ifc`). */
 const CONVERT_VALUE_FLAGS = new Set(['--out', '--schema']);
 
-function sniffPrefixBuffer(bytes: Uint8Array): ArrayBuffer {
-  const prefix = new Uint8Array(Math.min(128, bytes.byteLength));
-  prefix.set(bytes.subarray(0, prefix.byteLength));
-  return prefix.buffer;
+function startsWithJsonObject(bytes: Uint8Array): boolean {
+  let i = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
+  while (bytes[i] === 0x20 || bytes[i] === 0x09 || bytes[i] === 0x0a || bytes[i] === 0x0d) i++;
+  return bytes[i] === 0x7b;
 }
 
 function decodeStrictUtf8(bytes: Uint8Array): string {
@@ -58,13 +57,13 @@ export async function convertCommand(args: string[]): Promise<void> {
 
   process.stderr.write(`Loading ${filePath}...\n`);
   const input = await readModelInput(filePath);
-  const format = detectFormat(sniffPrefixBuffer(input.bytes));
+  const isIfcx = startsWithJsonObject(input.bytes);
 
   let stepBytes = input.bytes;
   let sourceSchema: IfcSchemaVersion | undefined;
   let extraWarnings: string[] = [];
 
-  if (format === 'ifcx') {
+  if (isIfcx) {
     if (targetSchemaVersion === 'IFC5') {
       // Strictly validate UTF-8 (stripping optional BOM) and IFCX structure before saving verbatim.
       let parsed: { header?: { ifcxVersion?: unknown }; data?: unknown };
@@ -77,8 +76,9 @@ export async function convertCommand(args: string[]): Promise<void> {
         fatal(`Invalid IFCX file ${filePath}: ${err instanceof Error ? err.message : String(err)}`);
       }
       const version = parsed?.header?.ifcxVersion;
-      const validNodes = Array.isArray(parsed.data) && parsed.data.every(
-        (node) => node && typeof node === 'object' && typeof (node as { path?: unknown }).path === 'string',
+      const validNodes = Array.isArray(parsed?.data) && parsed.data.every(
+        (node) => node && typeof node === 'object' && typeof (node as { path?: unknown }).path === 'string'
+          && (node.attributes == null || (typeof node.attributes === 'object' && !Array.isArray(node.attributes))),
       );
       if (typeof version !== 'string' || !version.toLowerCase().includes('ifcx') || !validNodes) {
         fatal(`Invalid IFCX file ${filePath}: missing header.ifcxVersion or valid data array.`);
@@ -100,7 +100,9 @@ export async function convertCommand(args: string[]): Promise<void> {
       emitResult(outPath, 'IFC5', targetSchemaVersion, reconstructed.content.byteLength, [], reconstructed.stats.warnings, jsonOutput);
       return;
     }
-    stepBytes = reconstructed.content;
+    stepBytes = reconstructed.encoding === 'latin1'
+      ? Buffer.from(Buffer.from(reconstructed.content).toString('latin1'), 'utf8')
+      : reconstructed.content;
     sourceSchema = reconstructed.targetSchema;
     extraWarnings = reconstructed.stats.warnings;
   }
@@ -131,7 +133,7 @@ export async function convertCommand(args: string[]): Promise<void> {
     return;
   }
 
-  if (format !== 'ifcx') {
+  if (!isIfcx) {
     process.stderr.write(`Converting ${resolvedSource} → ${targetSchemaVersion}...\n`);
   }
 
@@ -162,7 +164,7 @@ export async function convertCommand(args: string[]): Promise<void> {
 
   emitResult(
     outPath,
-    format === 'ifcx' ? 'IFC5' : resolvedSource,
+    isIfcx ? 'IFC5' : resolvedSource,
     targetSchemaVersion,
     content.byteLength,
     lossReport.entries.map((e) => ({

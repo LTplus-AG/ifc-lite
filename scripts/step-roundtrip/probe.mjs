@@ -88,8 +88,10 @@ async function probe() {
       const parsedIfcx = await parseIfcx(ifcxBytes.buffer);
       const reconstructed = exportIfcxToStep(ifcxBytes);
       const roundtripMs = performance.now() - start;
+      const compared = compareStep(source, reconstructed.content, { allowRenumbering: false });
       ifc4ViaIfcx = {
-        ...compareStep(source, reconstructed.content, { allowRenumbering: false }),
+        ...compared,
+        ...(compared.status === 'pass' && !compared.headerEqual ? fail('STEP header changed') : {}),
         ifcxEntityCount: parsedIfcx.entityCount,
         ifcxBytes: ifcxBytes.byteLength,
         roundtripMs,

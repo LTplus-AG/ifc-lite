@@ -339,7 +339,7 @@ END-ISO-10303-21;`);
       expect(await readFile(downgraded, 'utf-8')).toContain("FILE_SCHEMA(('IFC2X3'))");
 
       const bomIfcx = join(dir, 'bom.ifcx');
-      await writeFile(bomIfcx, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(ifcxText, 'utf-8')]));
+      await writeFile(bomIfcx, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(' '.repeat(128) + ifcxText, 'utf-8')]));
       const sameIfcx = join(dir, 'same.ifcx');
       captureStdout(); captureStderr();
       await convertCommand([bomIfcx, '--schema', 'IFC5', '--out', sameIfcx, '--json']);
@@ -350,6 +350,10 @@ END-ISO-10303-21;`);
       captureStderr();
       await expect(convertCommand([badVersion, '--schema', 'IFC5', '--out', join(dir, 'nope.ifcx')])).rejects.toThrow();
       expect(stderrBuf).toContain('Invalid IFCX file');
+
+      const badAttributes = join(dir, 'bad-attrs.ifcx');
+      await writeFile(badAttributes, '{"header":{"ifcxVersion":"ifcx_alpha"},"data":[{"path":"a","attributes":[]}]}');
+      await expect(convertCommand([badAttributes, '--schema', 'IFC5', '--out', join(dir, 'nope3.ifcx')])).rejects.toThrow();
 
       const badUtf8 = join(dir, 'bad-utf8.ifcx');
       await writeFile(badUtf8, Buffer.from([0x7b, 0xff, 0xfe, 0x7d]));

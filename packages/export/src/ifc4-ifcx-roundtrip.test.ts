@@ -80,6 +80,7 @@ describe('IFC4 -> IFCX -> IFC4 lossless round-trip', () => {
     const ifcxResult = new Ifc5Exporter(store, null, view).export({ preserveStep: true, includeGeometry: false });
     const doc = JSON.parse(ifcxResult.content) as IfcxFile;
 
+    expect(Object.keys(doc.schemas ?? {})).toEqual(expect.arrayContaining([IFCX_STEP_HEADER, IFCX_STEP_INSTANCE, IFCX_STEP_RECORDS]));
     expect(validateIfcxFile(doc)).toEqual([]);
     expect(doc.data.some((n) => n.attributes?.[IFCX_STEP_HEADER])).toBe(true);
 
@@ -197,6 +198,15 @@ describe('IFC4 -> IFCX -> IFC4 lossless round-trip', () => {
     expect(() => new Ifc5Exporter(store, null, view).export({ preserveStep: true, applyMutations: true }))
       .toThrow(/Latin-1 source/);
 
+    const renamed = JSON.parse(ifcx.content) as IfcxFile;
+    renamed.data.push({ path: '3DqaUydM99ehywE4_2hm1u', attributes: { 'bsi::ifc::prop::Name': 'Ambiguous' } });
+    expect(() => exportApi.exportIfcxToStep(renamed)).toThrow(/attribute edits for chunked STEP entity/);
+    const chunk = renamed.data.find((node) => node.attributes?.[IFCX_STEP_RECORDS]);
+    if (!chunk) throw new Error('Expected a STEP provenance chunk');
+    renamed.data.push({ path: chunk.path, attributes: { [IFCLITE_ATTR.DELETED]: true } });
+    expect(() => exportApi.exportIfcxToStep(renamed, { applyIfcxEdits: false })).not.toThrow();
+    expect(() => exportApi.exportIfcxToStep(renamed)).toThrow(/Cannot tombstone STEP provenance carrier/);
+
     const badLatin1 = JSON.parse(ifcx.content) as IfcxFile;
     badLatin1.data.push({ path: 'bad-euro', attributes: { [IFCX_STEP_RECORDS]: ["#99=IFCLABEL('€');"] } });
     expect(() => exportApi.exportIfcxToStep(badLatin1)).toThrow(/latin1 STEP payload/);
@@ -253,6 +263,9 @@ describe('IFC4 -> IFCX -> IFC4 lossless round-trip', () => {
     const injectChunk = JSON.parse(preserved.content) as IfcxFile;
     injectChunk.data.push({ path: 'bad', attributes: { [IFCX_STEP_RECORDS]: ['#99=EVIL();ENDSEC;'] } });
     expect(() => exportApi.exportIfcxToStep(injectChunk)).toThrow(/Invalid preserved STEP entity body/);
+
+    injectChunk.data.at(-1)!.attributes = { [IFCX_STEP_RECORDS]: ['#99=IFCCARTESIANPOINT(BOGUS);'] };
+    expect(() => exportApi.exportIfcxToStep(injectChunk)).toThrow(/invalid arguments/);
 
     const injectHeader = JSON.parse(preserved.content) as IfcxFile;
     injectHeader.data.push({ path: 'h2', attributes: { [IFCX_STEP_HEADER]: { schemaVersion: 'IFC4', statements: ['ENDSEC;'] } } });

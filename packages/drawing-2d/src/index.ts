@@ -48,7 +48,7 @@ export type {
   SectionCutResult,
 
   // Complete output
-  Drawing2D,
+  Drawing2D, LevelMarker,
 
   // Edge data
   EdgeData,
@@ -230,9 +230,8 @@ export { GPUSectionCutter, isGPUComputeAvailable } from './gpu-section-cutter.js
 // HIGH-LEVEL GENERATOR
 // ═══════════════════════════════════════════════════════════════════════════
 
-export { Drawing2DGenerator, generateFloorPlan, generateSection } from './drawing-generator.js';
 export { createSectionConfig } from './section-config.js';
-export type { GeneratorOptions, GeneratorProgress } from './drawing-generator.js';
+export { Drawing2DGenerator, generateFloorPlan, generateSection, type GeneratorOptions, type GeneratorProgress } from './drawing-generator.js';
 export type { DrawingMeshSource, DrawingPass } from './drawing-mesh-source.js';
 export { DrawingSession } from './drawing-session.js';
 export type { DrawingOcclusionNeeds, DrawingSessionOptions } from './drawing-session.js';
@@ -333,6 +332,7 @@ export type {
 
 export { DoorSymbolGenerator, WindowSymbolGenerator, SymbolRenderer, generateDoorSymbol, generateWindowSymbol, generateStairArrow } from './symbols/index.js';
 export type { PlanSymbol, PlanOpeningInfo, PlanSymbolOptions } from './symbols/opening-symbols.js';
+export { buildLevelMarkers, withLevelMarkers, supportsLevelMarkers, formatLevel, boundsWithLevelMarkerExtents, createLevelMarkerLayer, estimateLevelLabelWidth, fitSheetViewportForLevelMarkers, placeLevelMarkerOnSheet, type LevelStorey, type LevelMarkerOptions, type PlacedLevelMarker } from './level-markers.js';
 
 export type {
   // Symbol types
@@ -369,10 +369,9 @@ export type {
   LayerDefinition,
   AIALayerCode,
   ArchitecturalDrawing2D,
+  // LineStyle shadows the style module's LineStyle, hence the alias
+  LineStyle as ArchitecturalLineStyle,
 } from './types.js';
-
-// Re-export LineStyle from types (note: this shadows the style module's LineStyle)
-export type { LineStyle as ArchitecturalLineStyle } from './types.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // OBJECT STYLES (Revit-like per-category graphic configuration)

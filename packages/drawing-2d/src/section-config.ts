@@ -12,7 +12,7 @@ import { DEFAULT_SECTION_CONFIG, type SectionConfig } from './types.js';
 export function createSectionConfig(
   axis: 'x' | 'y' | 'z',
   position: number,
-  options: Partial<Omit<SectionConfig, 'plane'>> = {}
+  options: Partial<Omit<SectionConfig, 'plane'>> = {},
 ): SectionConfig {
   return {
     plane: {

@@ -168,9 +168,9 @@ fn a_quantity_set_still_shared_keeps_its_global_ids_and_the_copy_gets_new_ones()
     assert!(rel_of(&output, copy).contains(",(#8),"), "{output}");
 }
 
-/// A type object's quantity set reached through a relation keeps no GlobalId.
-/// The TypeScript writer refuses this edit (`step-type-owned-quantities.ts`),
-/// so the Rust writer keeps main's output for it: new GlobalIds.
+/// A type object's related quantity set gets new GlobalIds: the TypeScript
+/// writer refuses this edit (`step-type-owned-quantities.ts`). Expect a
+/// refusal here once the Rust writer refuses it too.
 #[test]
 fn a_type_objects_related_quantity_set_gets_new_global_ids() {
     let source = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\

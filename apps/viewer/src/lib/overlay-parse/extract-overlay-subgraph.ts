@@ -3,8 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Sparse STEP subgraph extraction for overlay parses (`symbolic`, `grid-lines`,
- * `alignment-lines`).
+ * Sparse STEP subgraph extraction for overlay parses: `symbolic` (annotations and
+ * grid axes, via `IFCGRID` roots) and `alignment-lines`.
  *
  * `overlay-parse.worker.ts` decodes the bytes it receives to a UTF-8 JS string
  * and copies that string into WASM linear memory. On a 1 GB+ model that spikes

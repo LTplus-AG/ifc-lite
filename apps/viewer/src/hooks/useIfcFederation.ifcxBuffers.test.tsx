@@ -30,6 +30,7 @@
  */
 
 import '@/test/setup-dom.js';
+import { withFileSizedSharedArrayBuffer } from '@/test/file-sized-shared-array-buffer.js';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
@@ -93,26 +94,6 @@ function probedFile(path: string, name: string, probe: FileProbe): File {
   return file;
 }
 
-/**
- * Record file-sized SAB allocations without reserving hundreds of MiB.
- * Preserve small buffers used by the IFCX pipeline, including Atomics
- * bookkeeping, so the probe does not break the load itself (#13110).
- */
-function withCountedSharedArrayBuffer<T>(sizes: number[], body: () => Promise<T>): Promise<T> {
-  const real = globalThis.SharedArrayBuffer;
-  globalThis.SharedArrayBuffer = new Proxy(real, {
-    construct(target, args: [number]) {
-      const [byteLength] = args;
-      if (byteLength < 1024 * 1024) return Reflect.construct(target, args);
-      sizes.push(byteLength);
-      return new target(0);
-    },
-  });
-  return body().finally(() => {
-    globalThis.SharedArrayBuffer = real;
-  });
-}
-
 let hookApi: ReturnType<typeof useIfcFederation> | null = null;
 let loadFileCalls: Array<{ file: File; target: unknown }> = [];
 /** False records the call without loading, for the addModel delegation case. */
@@ -160,7 +141,7 @@ describe(
       const probe: FileProbe = { arrayBuffer: 0, stream: 0 };
       const sabSizes: number[] = [];
 
-      await withCountedSharedArrayBuffer(sabSizes, async () => {
+      await withFileSizedSharedArrayBuffer(sabSizes, 0, async () => {
         await act(async () => {
           await hookApi!.loadFederatedIfcx([probedFile(BASE_PATH, 'base.ifcx', probe)]);
         });
@@ -194,7 +175,7 @@ describe(
 
       const overlayProbe: FileProbe = { arrayBuffer: 0, stream: 0 };
       const sabSizes: number[] = [];
-      await withCountedSharedArrayBuffer(sabSizes, async () => {
+      await withFileSizedSharedArrayBuffer(sabSizes, 0, async () => {
         await act(async () => {
           await hookApi!.addIfcxOverlays([probedFile(OVERLAY_PATH, 'fire-rating.ifcx', overlayProbe)]);
         });

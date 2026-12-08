@@ -30,8 +30,9 @@ export function instanceOnlyLoadPossible(geometryKernel: string | undefined, sce
   return geometryKernel === 'retained' || scene.hasKeyedTemplates?.() === true;
 }
 
-/** Viewports (by their fitted flag) whose camera a streaming, partial instance-only fit framed last. */
-const partialShardFits = new WeakSet<MutableRefObject<boolean>>();
+/** Viewports (by their fitted flag) whose camera a streaming, partial instance-only fit framed last, with the fit
+ *  bounds it set: every reset or refit replaces that object, so a mark outlives neither its fit nor its load. */
+const partialShardFits = new WeakMap<MutableRefObject<boolean>, Bounds>();
 
 /** #11390: on the first flat batch of an exact load under the global instance plan that a shard-only arrival already
  * framed while streaming, keep that camera and the user's moves since: a reset jumped the view mid-load. Scene bounds,
@@ -40,17 +41,18 @@ const partialShardFits = new WeakSet<MutableRefObject<boolean>>();
 export function keepShardPartialFit(p: Pick<FitParams, 'renderer' | 'cameraFittedRef' | 'finalBoundsRefittedRef' | 'geometryBoundsRef'> & {
   geometryKernel: string | undefined; isStreaming: boolean | undefined; geometry: MeshData[]; shiftedBounds: Bounds | undefined;
 }): boolean {
-  if (!partialShardFits.delete(p.cameraFittedRef) || p.geometryKernel === 'retained' || !p.isStreaming || !p.cameraFittedRef.current
+  const marked = partialShardFits.get(p.cameraFittedRef);
+  partialShardFits.delete(p.cameraFittedRef);
+  if (!marked || marked !== p.geometryBoundsRef.current || p.geometryKernel === 'retained' || !p.isStreaming || !p.cameraFittedRef.current
     || p.finalBoundsRefittedRef.current || p.renderer.getScene().hasKeyedTemplates?.() !== true) return false;
   const sb = p.shiftedBounds; // always set, but empty until real bounds exist
   const size = sb ? Math.max(sb.max.x - sb.min.x, sb.max.y - sb.min.y, sb.max.z - sb.min.z) : 0;
   const flat = sb && size > 0 && Number.isFinite(size) ? sb : computeBounds(p.geometry);
-  if (flat) {
-    const camera = p.renderer.getCamera(), anchor = camera.getOrbitAnchorBounds();
-    camera.setSceneBounds(unionBounds(camera.getSceneBounds(), flat));
-    if (anchor) camera.setOrbitAnchorBounds(unionBounds(anchor, flat));
-    p.geometryBoundsRef.current = unionBounds(p.geometryBoundsRef.current, flat);
-  }
+  if (!flat) return false; // nothing to widen to: reset and fit the flat geometry as before
+  const camera = p.renderer.getCamera(), anchor = camera.getOrbitAnchorBounds();
+  camera.setSceneBounds(unionBounds(camera.getSceneBounds(), flat));
+  if (anchor) camera.setOrbitAnchorBounds(unionBounds(anchor, flat));
+  p.geometryBoundsRef.current = unionBounds(p.geometryBoundsRef.current, flat);
   return true;
 }
 
@@ -81,7 +83,7 @@ export function fitInstanceOnlyBounds(p: FitParams): void {
   p.geometryBoundsRef.current = fit;
   p.cameraFittedRef.current = true;
   if (p.complete) p.finalBoundsRefittedRef.current = true;
-  if (p.complete) partialShardFits.delete(p.cameraFittedRef); else partialShardFits.add(p.cameraFittedRef);
+  if (p.complete) partialShardFits.delete(p.cameraFittedRef); else partialShardFits.set(p.cameraFittedRef, fit);
   const phase = p.complete ? 'camera.refit' : 'camera.fit';
   tracePhaseOnce(activeLoadTrace(), phase).record(phase, started, performance.now(), { instancedOnly: true });
 }

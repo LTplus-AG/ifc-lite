@@ -424,7 +424,7 @@ clearPrePassCache(): void;
 
 The global instance plan is opt-in; nothing changes until it is installed.
 
-- `setGlobalKeyPlanning(true)` makes the streaming pre-pass plan repeated content. Before the first dispatch it emits a `global-key-plan` event (`keys`, `plannedJobs`). From then on every `jobs` event carries a `planIndex` column, one entry per job, with `0xffffffff` for an unplanned job. The plan is built in doubling stages so the first wave never waits on hashing the whole model: the first wave is planned from its own keys, and a key keeps the index of the stage at which it reached the gate. The `global-key-plan` counts are therefore the first wave's (provisional); a `global-key-plan-complete` event (`keys`, `plannedJobs`, `firstWaveMs`, `planMs`) after the last `jobs` event carries the final counts. `planIndex` is authoritative throughout.
+- `setGlobalKeyPlanning(true)` makes the streaming pre-pass plan repeated content. Before the first dispatch it emits a `global-key-plan` event (`keys`, `plannedJobs`). From then on every `jobs` event carries a `planIndex` column, one entry per job, with `0xffffffff` for an unplanned job. The plan is built in doubling stages so the first wave never waits on hashing the whole model: the first wave is planned from its own keys, and each key keeps the dense plan index it was assigned when its count reached the gate (keys that reach it in the same stage get distinct indices). The `global-key-plan` counts are therefore the first wave's (provisional); a `global-key-plan-complete` event (`keys`, `plannedJobs`, `firstWaveMs`, `planMs`) after the last planned `jobs` event carries the final counts. Type-geometry `jobs` (unplanned, when type geometry is on) may still follow it, so do not treat it as the end of the jobs; `complete` is. `planIndex` is authoritative throughout.
 - The `prepass-columns` event always carries `mappedInstanceCounts`, the model-wide `IfcMappedItem` count per `mappedInstancePlan` entry.
 - To install the plan, a worker passes both columns to `setGlobalInstancePlan`, then calls `addGlobalKeyPlan` with each chunk's planned job ids and indices.
 - With the plan installed, `processGeometryBatchPartitioned*` meshes exactly as without it, so flat meshes and geometry fingerprints are unchanged. It instances the planned geometry whatever the batch holds.
@@ -730,7 +730,7 @@ type PrePassEvent =
   | { type: 'styles'; styleIds: Uint32Array; styleColors: Uint8Array; voidKeys: Uint32Array; voidCounts: Uint32Array; voidValues: Uint32Array }
   | { type: 'prepass-columns'; referencedRepmaps: Uint32Array; instantiatedTypeIds: Uint32Array; mappedInstancePlan: Uint32Array; mappedInstanceCounts: Uint32Array; mliElementIds: Uint32Array }
   | { type: 'global-key-plan'; keys: number; plannedJobs: number }    // only under setGlobalKeyPlanning(true): before the first `jobs`, the first wave's counts
-  | { type: 'global-key-plan-complete'; keys: number; plannedJobs: number; firstWaveMs: number; planMs: number }   // only under setGlobalKeyPlanning(true): after the last `jobs`, the final counts
+  | { type: 'global-key-plan-complete'; keys: number; plannedJobs: number; firstWaveMs: number; planMs: number }   // only under setGlobalKeyPlanning(true): after the last planned `jobs`, the final counts
   | { type: 'sparse-facts'; preamble: Uint8Array; inverseTargets: Uint32Array; inverseReferrers: Uint32Array; unsupported?: string };   // after entity-index, only under setEmitSparseFacts(true); `unsupported` names why the file needs the whole-file path
 ```
 

@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { IfcSourceBytes } from '@ifc-lite/parser';
+import type { IfcDataStore, IfcSourceBytes } from '@ifc-lite/parser';
 
 /**
  * useDrawingGeneration - Custom hook for 2D drawing generation logic
@@ -18,11 +18,10 @@ import type { IfcSourceBytes } from '@ifc-lite/parser';
 
 import { useCallback, useEffect, useRef } from 'react';
 import {
-  Drawing2DGenerator,
   createSectionConfig,
   currentFloorBands,
   StoreyFloorLevels,
-  type Drawing2D, type DrawingLine, type SectionConfig, type ProfileEntry,
+  type Drawing2D, type Drawing2DGenerator, type DrawingLine, type SectionConfig, type ProfileEntry,
 } from '@ifc-lite/drawing-2d';
 import { annotationSlab, symbolicAxisRange } from './annotationSlab.js';
 import { useDrawingRequests } from './useDrawingRequests.js';
@@ -40,7 +39,7 @@ import { buildModelViewIdFilter, modelMeshGate } from '@/lib/type-view-visibilit
 import { type TypeVisibilityGate } from '@/store/typeVisibilityFilter';
 import { useRetypedClasses } from './useViewerSelectors.js';
 import { roomDrawingSymbolic } from '@/lib/collab/room-drawing-symbolic';
-import { ifcToViewerAxes } from '@/lib/geo/coordinate-frame';
+import { drawingRenderShift } from './drawingRenderShift.js';
 import { useDrawingRtcContext } from './useDrawingRtcContext.js';
 import { FIRST_SECTION_PLANE_NAME } from '@/lib/section/section-plane-set';
 import { restoredCutPosition } from '@/lib/section/section-distance';
@@ -111,9 +110,9 @@ interface UseDrawingGenerationParams {
   };
   displayOptions: { showHiddenLines: boolean; useSymbolicRepresentations: boolean; show3DOverlay: boolean; scale: number; showConstructionProjection: boolean | null; constructionProjectionDepth?: number | null };
   /**
-   * Class-level Visibility toggles (Spaces, Openings, Site, Virtual Elements,
-   * Spatial Zones, Annotations). Global, not 3D-only — see the filter in
-   * `generateDrawing` (issue #2060).
+   * Class-level Visibility toggles (Spaces, Site, Virtual Elements, Spatial Zones,
+   * Annotations); global (not 3D-only; see `drawingMeshFilter`, #2060). Openings
+   * never reach the drawing; see drawing-2d `feature-elements.ts` (#12561).
    */
   typeVisibility: TypeVisibilityGate;
   combinedHiddenIds: Set<number>;
@@ -344,7 +343,7 @@ export function useDrawingGeneration({
           // subtracts `originShift`, already in Y-up. It stays main-side because
           // `coordinateInfo` is main-thread state the worker cannot see.
           const ci = geometryResult.coordinateInfo;
-          const shift = ci.wasmRtcOffset ? ifcToViewerAxes(ci.wasmRtcOffset) : ci.originShift;
+          const shift = drawingRenderShift(ci);
           // Single-model (legacy) mode, so model index is always 0. Multi-model
           // profile extraction would require iterating over each model separately.
           profiles = buildProfileEntries(flat, shift, 0);
@@ -367,7 +366,7 @@ export function useDrawingGeneration({
 
     let generator: Drawing2DGenerator | null = null;
     try {
-      generator = new Drawing2DGenerator();
+      const { Drawing2DGenerator } = await import('@ifc-lite/drawing-2d'); if (!isCurrent()) return; generator = new Drawing2DGenerator();
       await generator.initialize();
       if (!isCurrent()) return;
       // Resident meshes as they are, released ones read back chunk by chunk (#10264); the source loads on first drawing.
@@ -820,6 +819,7 @@ export function useDrawingGeneration({
 
         completedDrawing = hybridDrawing;
       }
+      if (ifcDataStore && completedDrawing.config.plane.axis !== 'y') { const { drawingWithLevelMarkers } = await import('./drawingLevelMarkers.js'); if (!isCurrent()) return; assertInstancedReady(useViewerStore.getState(), getGlobalRenderer(), instancedAtStart); completedDrawing = drawingWithLevelMarkers(completedDrawing, ifcDataStore as IfcDataStore, geometryResult); }
       setDrawing(completedDrawing, sectionPlane); markActiveDrawingGenerationCompleted(completedDrawing);
 
       // Remember the SectionConfig that produced this view so the markup

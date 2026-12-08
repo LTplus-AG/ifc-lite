@@ -24,10 +24,11 @@ import type { DrawingLine, EntityKey, MeshOutline2D, ProfileEntry, SectionAxis, 
 import { makeEntityKey } from './types.js';
 import type { EdgeExtractor } from './edge-extractor.js';
 import { projectProfiles } from './profile-projector.js';
-import { type CutSide, type ProjectionBandDepths, getViewDirectionForPlane, outlineToProjectionLines } from './projection-bands.js';
+import { type CutSide, type ProjectionBandDepths, bandsWithEdgeTolerance, getViewDirectionForPlane, outlineToProjectionLines } from './projection-bands.js';
 import { isFeatureElementType } from './feature-elements.js';
 import { type BandedMesh, meshSpansPlanCut, projectionBandMeshes, splitMeshAtCut } from './projection-clip.js';
 import { removeCoveredOverhead } from './projection-overlap.js';
+import { isRoofType, orientRoofMesh, roofBands, roofCreaseLines } from './roof-plan.js';
 
 export interface ProjectionCollectorOptions {
   includeEdges: boolean;
@@ -48,10 +49,7 @@ export class ProjectionCollector {
     private readonly edgeExtractor: EdgeExtractor,
     profiles: readonly ProfileEntry[] | undefined,
   ) {
-    this.bands = {
-      below: config.projectionBelowDepth ?? config.projectionDepth,
-      above: config.projectionAboveDepth ?? config.projectionDepth,
-    };
+    this.bands = bandsWithEdgeTolerance(config); // geometry on a band edge stays in the band
     // Feature elements (IfcOpeningElement & the void/feature family) are
     // boolean operands, not building structure — they must never project
     // (issue #979 follow-up). Filter them from BOTH the profile path and the
@@ -82,20 +80,25 @@ export class ProjectionCollector {
   /** Outline every eligible mesh of one batch; keeps no reference to it. */
   add(meshes: readonly MeshData[]): void {
     if (!this.options.includeEdges) return;
-    const { config, bands } = this;
+    const { config } = this;
     const viewDir = getViewDirectionForPlane(config.plane);
     for (const source of meshes) {
       const entity = makeEntityKey(source.modelIndex ?? 0, source.expressId);
       if (isFeatureElementType(source.ifcType) || this.coveredKeys.has(entity)) continue;
-      if (!config.clipProjectionBands && this.addSplitAtCut(source, entity)) continue;
+      // A roof the plan sees is drawn to its eaves, with its ridges, hips and valleys.
+      const isRoofPlan = config.plane.axis === 'y' && !config.plane.customPlane && isRoofType(source.ifcType);
+      const oriented = orientRoofMesh(source, config.plane);
+      const bands = roofBands(oriented, config.plane, this.bands);
+      this.lines.push(...roofCreaseLines(oriented, config.plane, bands, true));
+      if (!config.clipProjectionBands && this.addSplitAtCut(oriented, entity, bands)) continue;
       const parts: Array<Partial<BandedMesh> & { mesh: MeshData }> = config.clipProjectionBands
-        ? projectionBandMeshes(source, config.plane, bands.below, bands.above) : [{ mesh: source }];
+        ? projectionBandMeshes(oriented, config.plane, bands.below, bands.above) : [{ mesh: oriented }];
       for (const { mesh, side } of parts) {
-        const outlined = this.outlineLines(mesh, side);
+        const outlined = this.outlineLines(mesh, bands, side);
         if (outlined) {
           this.lines.push(...outlined);
         } else {
-          const edges = this.edgeExtractor.extractEdges(mesh);
+          const edges = this.edgeExtractor.extractEdges(mesh, isRoofPlan ? { preserveNormals: true } : undefined);
           const silhouettes = this.edgeExtractor.extractSilhouettes(edges, viewDir);
           this.lines.push(...this.edgeExtractor.edgesToProjectionLines(silhouettes, config.plane, bands));
         }
@@ -109,14 +112,14 @@ export class ProjectionCollector {
    * cut: this path never truncates by depth. Only when every band outlines; otherwise the
    * caller draws the mesh unsplit, as before. Returns whether the mesh was drawn.
    */
-  private addSplitAtCut(source: MeshData, entity: EntityKey): boolean {
+  private addSplitAtCut(source: MeshData, entity: EntityKey, bands: ProjectionBandDepths): boolean {
     const { plane } = this.config;
-    if (plane.axis !== 'y' || !this.outlineProvider || !meshSpansPlanCut(source, plane, this.bands)) return false;
+    if (plane.axis !== 'y' || !this.outlineProvider || !meshSpansPlanCut(source, plane, bands)) return false;
     const halves = splitMeshAtCut(source, plane);
     if (halves.length === 0) return false;
     const lines: DrawingLine[] = [];
     for (const { mesh, side } of halves) {
-      const outlined = this.outlineLines(mesh, side);
+      const outlined = this.outlineLines(mesh, bands, side);
       if (!outlined) return false;
       lines.push(...outlined);
     }
@@ -126,13 +129,13 @@ export class ProjectionCollector {
   }
 
   /** The mesh's provider outline as banded lines, kept to `side` when given; `null` when it has none. */
-  private outlineLines(mesh: MeshData, side?: CutSide): DrawingLine[] | null {
+  private outlineLines(mesh: MeshData, bands: ProjectionBandDepths, side?: CutSide): DrawingLine[] | null {
     const { config, outlineProvider } = this;
     const outline = outlineProvider ? outlineProvider(mesh, config.plane.axis, config.plane.flipped) : null;
     if (!outline || outline.contours.length === 0) return null;
     return outlineToProjectionLines(outline,
       { entityId: mesh.expressId, ifcType: mesh.ifcType ?? 'Unknown', modelIndex: mesh.modelIndex ?? 0 },
-      config.plane, this.bands, side, mesh);
+      config.plane, bands, side, mesh);
   }
 
   /** The collected lines. Projection edges are bounded by depth and visibility, not the cut extent. */

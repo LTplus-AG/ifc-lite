@@ -91,6 +91,29 @@ describe('MergedExporter keeps one IfcRelDefinesByProperties per property set in
     expect(content).not.toContain(guid('rb'));
   });
 
+  it('claims and folds into comment-prefixed partner lists and comment-wrapped single refs (#12740)', async () => {
+    const rel = (project: string, objects: string[], relTag: string, listText: string, targetText: string) => [
+      `#1=IFCPROJECT('${guid(project)}',$,'P',$,$,$,$,$,$);`,
+      ...objects.map((tag, i) => proxy(10 + i, tag)),
+      "#2=IFCPROPERTYSINGLEVALUE('Reference',$,IFCIDENTIFIER('R'),$);",
+      `#3=IFCPROPERTYSET('${guid('pset')}',$,'Pset_Test',$,(#2));`,
+      `#4=IFCRELDEFINESBYPROPERTIES('${guid(relTag)}',$,$,$,${listText},${targetText});`,
+    ];
+    const { content, warnings } = await mergeWithStats([
+      await model('a', rel('pa', ['wall'], 'ra', '/* c */(/* a */#10)/* d */', '/* p */#3')),
+      await model('b', rel('pb', ['wall', 'door'], 'rb', '/* c */(/* a */#10,/* b */#11)/* d */', '/* p */#3')),
+    ]);
+    expect(warnings.some(w => w.includes('objects lost that relationship'))).toBe(false);
+    expect(content).toContain(guid('ra'));
+    expect(content).not.toContain(guid('rb'));
+    const wallId = idOf(content, guid('wall'));
+    const doorId = idOf(content, guid('door'));
+    const psetId = idOf(content, guid('pset'));
+    const relLines = content.split('\n').filter(l => l.includes('=IFCRELDEFINESBYPROPERTIES('));
+    expect(relLines).toHaveLength(1);
+    expect(relLines[0]).toContain(`/* c */(/* a */#${wallId},#${doorId})/* d */,/* p */#${psetId})`);
+  });
+
   it('folds into a relationship with output references above u32 (#11119)', async () => {
     const { content, warnings } = await mergeWithStats([
       await model('prefix', ['#4294967295=IFCCARTESIANPOINT((0.,0.));']),

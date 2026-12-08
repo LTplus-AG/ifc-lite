@@ -11,8 +11,9 @@
 import { PERF_FLAGS, readPerfFlag, type PerfFlagDefault, type PerfFlagId } from './flags.js';
 
 // The arms of the global instance plan (gpuInstancingConfig.ts) and out-of-core ingest (outOfCoreConfig.ts) are what a
-// primary load's pool reported; until one has, the default, never the user's PostHog ramp value.
-const appliedFlags = new Map<PerfFlagId, unknown>([['globalInstancing', false], ['outOfCore', false]]);
+// primary load's pool reported; until one has, the default, never the user's PostHog ramp value. The raster HDR arm is
+// what an initialised viewport renderer was built with (hugeGeometryConfig.ts), so never a bare URL re-read.
+const appliedFlags = new Map<PerfFlagId, unknown>([['globalInstancing', false], ['outOfCore', false], ['rasterHdr', false]]);
 
 /**
  * Record the value a read-once flag was applied with (renderer init), so the

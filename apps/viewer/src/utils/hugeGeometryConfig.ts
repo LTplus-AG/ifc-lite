@@ -46,7 +46,7 @@ export function readRampFlag(id: PerfFlagId, umbrellaOn: boolean, readFeatureFla
  */
 export function forgetAppliedRenderPaths(): void {
   recordAppliedPerfFlag('gpuInstancing', undefined);
-  recordAppliedPerfFlag('rasterHdr', undefined);
+  recordAppliedPerfFlag('rasterHdr', false); // no live renderer, so no HDR arm, whatever the URL says
 }
 
 /**
@@ -56,7 +56,10 @@ export function forgetAppliedRenderPaths(): void {
  * it on real models. OFF by default; read once, when the renderer is built.
  */
 export function viewportRendererOptions(): { rasterHdr: boolean } {
-  const rasterHdr = isPerfFlagOn(readPerfFlag('rasterHdr'));
-  recordAppliedPerfFlag('rasterHdr', rasterHdr);
-  return { rasterHdr };
+  return { rasterHdr: isPerfFlagOn(readPerfFlag('rasterHdr')) };
+}
+
+/** Record the construction options as applied once `init()` succeeds, so a renderer that never initialised reports no arm. */
+export function recordAppliedRendererOptions(options: ReturnType<typeof viewportRendererOptions>): void {
+  recordAppliedPerfFlag('rasterHdr', options.rasterHdr);
 }

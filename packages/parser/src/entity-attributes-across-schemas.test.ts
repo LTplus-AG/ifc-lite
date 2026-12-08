@@ -19,9 +19,11 @@
  * already knew — a diff fingerprint is derived from these names, so a changed
  * answer on an IFC4 class would move every hash in every stored identity map.
  *
- * A class both schemas carry is named in the file's own schema (#13101): IFC4X3
- * appended `PredefinedType` to `IfcAnnotation`, and naming it through the IFC4
- * pin dropped that slot on every IFC4X3 file.
+ * A class IFC4 and IFC4X3 both carry is named in the file's own schema
+ * (#13101): IFC4X3 appended `PredefinedType` to `IfcAnnotation`, and naming it
+ * through the IFC4 pin dropped that slot on every IFC4X3 file. IFC2X3 keeps the
+ * IFC4 names, whose `PredefinedType` is what its ShapeType / CompositionType
+ * slots carry.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -46,12 +48,14 @@ const IFC4X3_MODEL = stepModel('IFC4X3', [
 
 const IFC4_MODEL = stepModel('IFC4', [
   `#1= IFCPROJECT('0PROJ00000000000000000',$,'Proj',$,$,$,$,$,$);`,
+  `#50= IFCCOURSE('0COUR00000000000000000',$,'Base course',$,$,$,$,'c1',.PAVING.);`,
   `#53= IFCANNOTATION('0Dim00000000000000002',$,'D2',$,'dim',$,$);`,
   `#54= IFCPROPERTYSINGLEVALUE('Width','desc',IFCLENGTHMEASURE(0.5),$);`,
 ]);
 
 const IFC2X3_MODEL = stepModel('IFC2X3', [
   `#52= IFCBUILDINGELEMENTPROXY('0PROX00000000000000000',$,'Marker',$,$,$,$,'x1',.ELEMENT.);`,
+  `#55= IFCROOF('0ROOF00000000000000000',$,'Roof',$,$,$,$,'r1',.FLAT_ROOF.);`,
 ]);
 
 async function attributesById(model = IFC4X3_MODEL, ids = [50, 51, 52, 53, 54]): Promise<Map<number, Map<string, unknown>>> {
@@ -114,11 +118,18 @@ describe('extractAllEntityAttributes across the bundled schema union', () => {
     expect(byId.get(54)?.has('Specification')).toBe(false);
   });
 
-  it('names an IFC2X3 record in the IFC2X3 layout, not the IFC4 one (#13101)', async () => {
-    const byId = await attributesById(IFC2X3_MODEL, [52]);
+  it('falls back to the union for a class the file schema lacks (#13101)', async () => {
+    const byId = await attributesById(IFC4_MODEL, [50]);
 
-    // IFC2X3 proxies carry CompositionType where IFC4 has PredefinedType.
-    expect(byId.get(52)?.get('CompositionType')).toBe('ELEMENT');
-    expect(byId.get(52)?.has('PredefinedType')).toBe(false);
+    // IfcCourse is IFC4X3-only, so an IFC4-declared file names it from the union.
+    expect(byId.get(50)?.get('PredefinedType')).toBe('PAVING');
+  });
+
+  it('keeps the IFC4 PredefinedType name on IFC2X3 records (#13101)', async () => {
+    const byId = await attributesById(IFC2X3_MODEL, [52, 55]);
+
+    // IFC2X3 CompositionType / ShapeType carry what IFC4 calls PredefinedType.
+    expect(byId.get(52)?.get('PredefinedType')).toBe('ELEMENT');
+    expect(byId.get(55)?.get('PredefinedType')).toBe('FLAT_ROOF');
   });
 });

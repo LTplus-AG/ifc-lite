@@ -101,7 +101,14 @@ export function extractAllEntityAttributes(
     // schema does not carry, and an IFC5 store, fall back to the bundled union
     // so a by-name read (the model-diff adapters' `PredefinedType`) never meets
     // an empty list it cannot tell apart from an unset slot.
-    const attrNames = attributeNamesFor(typeName, store.schemaVersion);
+    //
+    // IFC2X3 keeps the IFC4 names on purpose: its `ShapeType` (roof, stair,
+    // ramp), `InteriorOrExteriorSpace`, `CompositionType` (proxy) and
+    // `OperationType` (transport element) slots hold the values IFC4 calls
+    // `PredefinedType`, and lens filters, IDS and lists read them by that name.
+    const attrNames = store.schemaVersion === 'IFC2X3'
+        ? getAttributeNamesAcrossSchemas(typeName)
+        : attributeNamesFor(typeName, store.schemaVersion);
 
     const result: Array<{ name: string; value: string | number | boolean }> = [];
     const len = Math.min(attrs.length, attrNames.length);

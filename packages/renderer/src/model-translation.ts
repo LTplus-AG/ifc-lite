@@ -7,7 +7,7 @@ import type { Mesh } from './types.js';
 import type { MeshData } from '@ifc-lite/geometry';
 import { copyMeshShell } from '@ifc-lite/geometry/compact';
 import type { BoundingBox } from './scene-raycaster.js';
-import { MeshPlacementCache } from './mesh-placement-cache.js';
+import { followSourceGeometry, MeshPlacementCache } from './mesh-placement-cache.js';
 import { worldAabbFromPieces } from './scene-geometry.js'; import { unionBox } from './released-entity-bounds.js';
 
 type Offset = readonly [number, number, number];
@@ -123,7 +123,7 @@ export class ModelTranslations {
     if (!entry) {
       entry = { source, placed: copyMeshShell(source) }; // a spread would decode a compact shell
       this.meshes.set(entry);
-    }
+    } else if (entry.source === source) followSourceGeometry(entry.placed, source); // a held copy passed back keeps its arrays (#11368)
     const delta = this.get(entry.source.modelIndex);
     entry.placed.origin = sum(entry.source.origin ?? ZERO, delta);
     if (entry.source.localToWorld) {

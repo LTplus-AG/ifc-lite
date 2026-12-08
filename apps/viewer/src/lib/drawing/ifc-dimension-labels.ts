@@ -52,11 +52,11 @@ function formatProjectLength(metres: number, lengthUnitScale: number): string {
   return (metres / scale).toFixed(decimals);
 }
 
-/** Order-independent key at 0.1 mm, so a segment repeated within a curve is labelled once. */
-function segmentKey(a: Pt, b: Pt): string {
+/** Order-independent key at 0.1 mm, so a segment repeated within one annotation's curve is labelled once. */
+function segmentKey(owner: number, a: Pt, b: Pt): string {
   const p = `${Math.round(a.x * 1e4)},${Math.round(a.y * 1e4)}`;
   const q = `${Math.round(b.x * 1e4)},${Math.round(b.y * 1e4)}`;
-  return p < q ? `${p}|${q}` : `${q}|${p}`;
+  return p < q ? `${owner}:${p}|${q}` : `${owner}:${q}|${p}`;
 }
 
 /** One label per distinct segment of a DIMENSION annotation, in drawing metres. */
@@ -69,7 +69,7 @@ export function ifcDimensionLabels(store: IfcDataStore | null | undefined, segme
     if (owner === undefined || !isDimensionAnnotation(store, owner)) continue;
     const length = Math.hypot(b.x - a.x, b.y - a.y);
     if (!Number.isFinite(length) || length <= 0) continue;
-    const key = segmentKey(a, b);
+    const key = segmentKey(owner, a, b);
     if (seen.has(key)) continue;
     seen.add(key);
     labels.push({

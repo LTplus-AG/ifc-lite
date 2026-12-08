@@ -52,8 +52,9 @@ export function useDrawingLayers(vm: DrawingViewModel) {
   // Length labels for IfcAnnotation DIMENSION lines (#13078), from the drawing's own lines (symbolic
   // plans, also exported), else the overlay's: one source per annotation, so a label is never doubled.
   const ifcDimensionLabels = useMemo(() => {
-    const drawn = drawingAnnotationSegments(drawing?.lines ?? [], displayOptions.showHiddenLines);
-    const owners = new Set(drawn.map((s) => s.owner));
+    const lines = drawing?.lines ?? [];
+    const owners = new Set(drawingAnnotationSegments(lines, true).map((s) => s.owner)); // a hidden line still owns its annotation
+    const drawn = drawingAnnotationSegments(lines, displayOptions.showHiddenLines);
     const overlay = ifcAnnotationData.lines.filter((l) => !owners.has(l.ownerId))
       .map((l) => ({ owner: l.ownerId, start: l.line.start, end: l.line.end }));
     return labelIfcDimensions(dimensionLabelStore(models.size, ifcDataStore), [...drawn, ...overlay]);

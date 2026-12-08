@@ -41,7 +41,7 @@
 
 Enable package tree-shaking metadata and lazy loaders:
 - Export `isRenderablePointCloud` and `loadCompactPages` from `@ifc-lite/renderer/core`, lazily upgrade point-cloud/deviation collaborators when the root entry is imported, and declare `sideEffects` metadata.
-- Load generated IFC schema tables in `@ifc-lite/data` via dynamic `import()` getters instead of eagerly bundling them.
+- Load generated IFC schema tables on demand through the async `@ifc-lite/data` getters. Synchronous descendant queries retain the compressed entity tables and decode them on first use.
 - Dynamically import `jszip` in `@ifc-lite/parser`'s `.ifczip` reader only when zip archives are opened.
 - Split `emptyFilterGroup` into a pure leaf module in `@ifc-lite/rules`.
 - Declare `"sideEffects"` metadata across published workspace packages so bundlers can tree-shake unused re-exports.

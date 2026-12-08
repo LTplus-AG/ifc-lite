@@ -412,6 +412,7 @@
     "EChartsOptionObject: type",
     "RenderSvgOptions: interface",
     "buildEChartsOption: function",
+    "registerEChartsModules: function",
     "renderChartSvg: function"
   ],
   "@ifc-lite/clash": [

@@ -75,7 +75,7 @@ export function RenderPanel({ onClose }: { onClose?: () => void }) {
   const hostHasHeader = useContext(PanelHostHeaderContext);
   const settleAutoStart = useRenderAutoStart(available);
   const [savingPng, setSavingPng] = useState(false);
-  const canSavePng = active && (stats?.presentedSceneRevision ?? 0) > 0 && !savingPng;
+  const canSavePng = active && Boolean(stats?.presented) && !savingPng;
   const handleSavePng = useCallback(async () => {
     setSavingPng(true);
     try {

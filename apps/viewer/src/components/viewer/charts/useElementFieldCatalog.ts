@@ -11,6 +11,7 @@
  * cannot change whether a field is offered as a number or a category.
  */
 import { useEffect, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { EntityFlags, yieldForPaint } from '@ifc-lite/data';
 import { useViewerStore } from '@/store';
 import { createElementFieldReader, type ElementFieldCatalog } from '@/lib/charts/element-field-reader';
@@ -29,15 +30,14 @@ export function useElementFieldCatalog(enabled: boolean): ElementFieldCatalogSta
   const models = useViewerStore((s) => s.models);
   const mutationViews = useViewerStore((s) => s.mutationViews);
   const mutationVersion = useViewerStore((s) => s.mutationVersion);
-  const [state, setState] = useState<ElementFieldCatalogState>({ catalog: EMPTY, loading: false });
+  const [state, setState] = useState<ElementFieldCatalogState>({ catalog: EMPTY, loading: enabled });
+  if (useChanged([enabled, models, mutationViews, mutationVersion])) {
+    setState({ catalog: EMPTY, loading: enabled });
+  }
 
   useEffect(() => {
-    if (!enabled) {
-      setState({ catalog: EMPTY, loading: false });
-      return;
-    }
+    if (!enabled) return;
     let cancelled = false;
-    setState({ catalog: EMPTY, loading: true });
     const run = async (): Promise<void> => {
       const observations = emptyObservations();
       for (const model of models.values()) {

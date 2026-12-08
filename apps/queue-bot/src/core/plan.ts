@@ -159,12 +159,18 @@ function candidate(ctx: PlanContext, pr: PrState): Display | 'queued' {
   const note = ctx.notes.get(pr.number);
 
   const r = readiness(pr, policy);
-  if (!r.ready) {
-    e.readySince = null;
-    e.admitted = false;
-    e.admitDecisionId = null;
-    // It rejoins at the back of the queue: a bisect group no longer applies.
-    delete e.group;
+  // GitHub resets `mergeable` to UNKNOWN for every open PR after each merge on main.
+  // Preserve readiness time, admission, and bisect group across that transient recompute;
+  // an already-admitted non-ejected PR stays queued (buildBatch rejects genuine conflicts via 409).
+  const transientMergeable = !r.ready && r.pending && r.rule === 'mergeable';
+  if (!r.ready && !(transientMergeable && e.admitted && e.ejectedHead !== pr.headSha)) {
+    if (!transientMergeable) {
+      e.readySince = null;
+      e.admitted = false;
+      e.admitDecisionId = null;
+      // It rejoins at the back of the queue: a bisect group no longer applies.
+      delete e.group;
+    }
     const title = waitingTitle(r);
     const held = r.rule === 'hold' || r.rule === 'workflow-change';
     return { status: held ? 'held' : 'waiting', title: note ? `${note}. ${title}` : title };

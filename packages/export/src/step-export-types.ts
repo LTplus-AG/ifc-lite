@@ -36,7 +36,7 @@ import type { createSourceRefReader } from './source-ref-bounds.js';
 import type { Ifc2x3SlotFill } from './schema-converter-ifc2x3-slots.js'; import type { Ifc4SlotCheck } from './schema-converter-ifc4-slots.js';
 import type { EnumReconciliation } from './schema-converter-enums.js';
 import type { StepCoordinateNormalizationOptions, StepGeoreferencingOptions } from './step-coordinate-options.js';
-import type { TypeQuantitySource } from './step-type-owned-quantities.js';
+import type { TypeQuantitySource } from './step-type-owned-quantities.js'; import type { SourceSetText } from './step-property-set-source-text.js';
 
 /** Options for STEP export */
 export interface StepExportOptions extends StepCoordinateNormalizationOptions, StepGeoreferencingOptions {
@@ -357,8 +357,8 @@ export interface ExportPass {
   // ---- the collection passes' output ----
   readonly modifiedEntities: Set<number>;
   readonly modifiedAttributes: Map<number, Map<string, string>>;
-  readonly newPropertySets: Array<{ entityId: number; psets: PropertySet[]; sourceMembers?: ReadonlyMap<string, ReadonlyMap<string, number>>; sourceUnits?: ReadonlyMap<string, ReadonlyMap<string, number>> }>; // set → property → reusable source atom (#5794); set → edited property → its source Unit
-  readonly newQuantitySets: Array<{ entityId: number; qsets: QuantitySet[]; sourceSets?: readonly (TypeQuantitySource | undefined)[] }>;
+  readonly newPropertySets: Array<{ entityId: number; psets: PropertySet[]; sourceMembers?: ReadonlyMap<string, ReadonlyMap<string, readonly number[]>>; sourceUnits?: ReadonlyMap<string, ReadonlyMap<string, number>>; sourceText?: ReadonlyMap<string, SourceSetText> }>; // set → property → reusable source atoms (#5794); set → edited property → its source Unit
+  readonly newQuantitySets: Array<{ entityId: number; qsets: QuantitySet[]; sourceSets?: readonly (TypeQuantitySource | undefined)[]; sourceText?: ReadonlyMap<string, SourceSetText> }>;
   readonly typeOwnedQuantityIdsByEntity: Map<number, Map<number, number | null>>;
   readonly addedTypeOwnedQuantityIds: Map<number, number[]>;
   readonly typeOwnedPsetNamesByEntity: Map<number, Set<string>>;

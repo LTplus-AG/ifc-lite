@@ -4,7 +4,7 @@
 
 import { Engine, RenderLoop, type Render, type RenderLoopStatus } from '@meimu/mutracer';
 import { applyViewerCamera } from './photoreal-camera.js';
-import { photorealMeshes } from './photoreal-meshes.js';
+import { PhotorealMeshes } from './photoreal-meshes.js';
 import type { PhotorealSceneData } from './photoreal-scene.js';
 import { PhotorealCamera } from './photoreal-projection.js';
 import { PhotorealEnvironment } from './photoreal-environment.js';
@@ -12,18 +12,23 @@ import { photorealDisplaySettings, photorealRenderSettings } from './photoreal-s
 import type { PhotorealHdri } from './photoreal-settings-store.js';
 import { photorealLoopSettingsKey, photorealRunOutcome } from './photoreal-run-outcome.js';
 import type { PhotorealWorkerCommand, PhotorealWorkerEvent, PhotorealWorkerView } from './photoreal-worker-protocol.js';
-import { PHOTOREAL_LOOP_OPTIONS, photorealCameraOnlyChange } from './photoreal-loop.js';
+import { PHOTOREAL_LOOP_OPTIONS, PHOTOREAL_PREVIEW_SCALE, photorealCameraOnlyChange } from './photoreal-loop.js';
+import { PhotorealPreviewScale } from './photoreal-preview-scale.js';
+import { PhotorealNavigationSync } from './photoreal-navigation.js';
 
 const post = (message: PhotorealWorkerEvent) => self.postMessage(message);
 
 let engine: Engine | null = null;
 let loop: RenderLoop | null = null;
+let navigation: PhotorealNavigationSync | null = null;
+const previewScale = new PhotorealPreviewScale(PHOTOREAL_PREVIEW_SCALE);
 let scene: Pick<PhotorealSceneData, 'anchor' | 'bounds'> | null = null;
 let revision = 0;
 let finishedRevision = 0;
 let lastView: PhotorealWorkerView | null = null;
 let settingsKey = '';
 let failed = false;
+const meshes = new PhotorealMeshes();
 let hdri: PhotorealHdri | null = null;
 const camera = new PhotorealCamera({ projection: 'perspective', fov: 45, near: 0.05, far: 100_000 });
 const environment = new PhotorealEnvironment();
@@ -37,10 +42,35 @@ function fail(error: unknown): void {
 
 /** Whether the canvas holds an image of the current scene at the current size. */
 let imageReady = false;
-/** The last Render instance successfully presented to the canvas, for PNG readback. */
+/** The last Render instance successfully presented to the canvas, as fallback for PNG readback. */
 let lastPresented: Render | null = null;
+/** The worker's WebGPU OffscreenCanvas, used to snapshot each presented frame. */
+let renderCanvas: OffscreenCanvas | null = null;
+/** Independent 2D snapshot of the last presented frame so capture never reads a mutating target. */
+let snapshotCanvas: OffscreenCanvas | null = null;
+let snapshotReady = false;
 /** A new scene arrived since the last full setup committed it. */
 let sceneReplaced = false;
+
+function capturePresentedSnapshot(): void {
+  if (!renderCanvas || renderCanvas.width <= 0 || renderCanvas.height <= 0 || typeof OffscreenCanvas === 'undefined') {
+    snapshotReady = false;
+    return;
+  }
+  try {
+    if (!snapshotCanvas || snapshotCanvas.width !== renderCanvas.width || snapshotCanvas.height !== renderCanvas.height) {
+      snapshotCanvas = new OffscreenCanvas(renderCanvas.width, renderCanvas.height);
+    }
+    const ctx = snapshotCanvas.getContext('2d');
+    if (!ctx) { snapshotReady = false; return; }
+    ctx.clearRect(0, 0, snapshotCanvas.width, snapshotCanvas.height);
+    ctx.drawImage(renderCanvas, 0, 0);
+    snapshotReady = true;
+  } catch {
+    // swallow-ok: headless/mock OffscreenCanvas environments may not support 2D drawImage; fallback to Display.toBlob
+    snapshotReady = false;
+  }
+}
 
 /** Statuses that tell the viewer to show the canvas. */
 const SHOWS_IMAGE = new Set<RenderLoopStatus>(['previewing', 'converging', 'denoising', 'finished']);
@@ -57,6 +87,7 @@ self.addEventListener('unhandledrejection', (event) => {
 });
 
 async function initialize(canvas: OffscreenCanvas): Promise<void> {
+  renderCanvas = canvas;
   const next = new Engine({ canvas, backend: 'webgpu' });
   try {
     await next.init();
@@ -68,6 +99,8 @@ async function initialize(canvas: OffscreenCanvas): Promise<void> {
   engine.bvhBuilder = 'tinybvh';
   engine.camera = camera;
   loop = new RenderLoop(engine, PHOTOREAL_LOOP_OPTIONS);
+  navigation = new PhotorealNavigationSync(engine);
+  loop.addSync(navigation);
   // MuTracer reports 'previewing' while it still holds back the first preview
   // frame, so the status alone does not say the canvas holds this scene's
   // image. Only a successful presentation does.
@@ -77,10 +110,17 @@ async function initialize(canvas: OffscreenCanvas): Promise<void> {
     const shown = present(render);
     if (shown) {
       lastPresented = shown;
+      capturePresentedSnapshot();
       if (!imageReady) {
         imageReady = true;
         if (loop) postStatus(loop.status);
       }
+    }
+    if (shown && loop && render === loop.preview && navigation?.active) {
+      const scale = previewScale.presented(performance.now());
+      if (scale !== undefined) loop.preview.resolutionScale = scale;
+    } else if (render !== loop?.preview || !navigation?.active) {
+      previewScale.pause();
     }
     return shown;
   };
@@ -101,6 +141,7 @@ async function initialize(canvas: OffscreenCanvas): Promise<void> {
 
 function run(view: PhotorealWorkerView): void {
   if (!engine || !loop || !scene || !engine.scene) return;
+  previewScale.setFramePeriod(view.framePeriodMs);
   if (view.revision === revision) {
     if (finishedRevision === revision) {
       // A pause can finish its last in-flight work without emitting a fresh
@@ -116,6 +157,7 @@ function run(view: PhotorealWorkerView): void {
     // cancel the preview's in-flight denoise on every frame of a drag, and
     // no preview would ever reach the canvas.
     applyViewerCamera(view.camera, scene.anchor, scene.bounds, camera, view.settings);
+    navigation?.moved(PHOTOREAL_LOOP_OPTIONS.idleMs);
     revision = view.revision;
     lastView = view;
     // The canvas still holds this scene's last image, so the overlay stays
@@ -125,11 +167,15 @@ function run(view: PhotorealWorkerView): void {
     postStatus(loop.status === 'finished' ? 'previewing' : loop.status);
   } else {
     loop.stop();
+    // A new scene, trace settings or size change what a preview costs: a
+    // scale that was too slow before may keep up now.
+    previewScale.reset();
     const resized = view.width !== lastView?.width || view.height !== lastView?.height;
     if (resized) {
       engine.display.setSize(view.width, view.height);
       imageReady = false;
       lastPresented = null;
+      snapshotReady = false;
     }
     const environmentChanged = environment.apply(engine.scene, view.settings, view.sun, hdri);
     applyViewerCamera(view.camera, scene.anchor, scene.bounds, camera, view.settings);
@@ -150,6 +196,7 @@ function run(view: PhotorealWorkerView): void {
     if (sceneReplaced) {
       imageReady = false;
       lastPresented = null;
+      snapshotReady = false;
       sceneReplaced = false;
     }
     revision = view.revision;
@@ -182,12 +229,12 @@ self.onmessage = async ({ data }: MessageEvent<PhotorealWorkerCommand>) => {
           scene = { anchor, bounds };
           imageReady = false;
           lastPresented = null;
+          snapshotReady = false;
           sceneReplaced = true;
-          engine.scene = {
-            meshes: [...photorealMeshes(data.scene), ...environment.meshesFor(data.scene)],
-            lights: [environment.light],
-            background: [0, 0, 0, 0],
-          };
+          // One scene object, meshes replaced in place: MuTracer then builds
+          // only the added meshes' BLASes. A new object is a full scene switch.
+          engine.scene ??= { meshes: [], lights: [environment.light], background: [0, 0, 0, 0] };
+          engine.scene.meshes = [...meshes.update(data.scene), ...environment.meshesFor(data.scene)];
         }
         break;
       case 'hdri':
@@ -206,12 +253,14 @@ self.onmessage = async ({ data }: MessageEvent<PhotorealWorkerCommand>) => {
         loop?.stop();
         break;
       case 'capture':
-        if (!engine || !lastPresented || !imageReady) {
+        if (!engine || !imageReady || (!snapshotReady && !lastPresented)) {
           post({ type: 'captured', requestId: data.requestId, blob: null });
           break;
         }
         try {
-          const blob = await engine.display.toBlob(lastPresented, { type: 'image/png' });
+          const blob = snapshotReady && snapshotCanvas
+            ? await snapshotCanvas.convertToBlob({ type: 'image/png' })
+            : await engine.display.toBlob(lastPresented!, { type: 'image/png' });
           post({ type: 'captured', requestId: data.requestId, blob });
         } catch (captureError) {
           post({

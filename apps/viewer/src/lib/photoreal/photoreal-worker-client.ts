@@ -4,7 +4,7 @@
 
 import type { PhotorealSettings } from './photoreal-settings.js';
 import type { PhotorealHdri } from './photoreal-settings-store.js';
-import type { PhotorealSceneData } from './photoreal-scene.js';
+import { isFreshGroup, type PhotorealSceneData } from './photoreal-scene.js';
 import type {
   PhotorealWorkerCommand, PhotorealWorkerEvent, PhotorealWorkerUpdate, PhotorealWorkerView,
 } from './photoreal-worker-protocol.js';
@@ -78,8 +78,9 @@ export class PhotorealWorkerClient {
   setScene(scene: PhotorealSceneData): void {
     // The collector owns these fresh arrays. The raster renderer's source
     // buffers and the scene metadata remain available on the main thread.
+    // Retained groups carry no arrays: the worker holds their meshes.
     const transfer = new Set<ArrayBuffer>();
-    for (const { positions, normals, indices } of scene.groups) {
+    for (const { positions, normals, indices } of scene.groups.filter(isFreshGroup)) {
       for (const { buffer } of [positions, normals, indices]) {
         if (buffer instanceof ArrayBuffer) transfer.add(buffer);
       }
@@ -98,6 +99,10 @@ export class PhotorealWorkerClient {
       this.pendingCaptures.set(requestId, { resolve, reject });
       this.post({ type: 'capture', requestId });
     });
+  }
+
+  abortCaptures(): void {
+    this.rejectCaptures(new DOMException('Render stopped', 'AbortError'));
   }
 
   private rejectCaptures(error: Error): void {

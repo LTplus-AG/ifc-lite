@@ -25,6 +25,14 @@ const MAX_COLLAPSED_AREA_FRACTION: f64 = 0.01;
 const MAX_TURNED_AREA_FRACTION: f64 = 0.05;
 /// cos² 20°, the turn `MAX_TURNED_AREA_FRACTION` counts (the renderer's `MIN_LATTICE_COS2`).
 const MIN_LATTICE_COS2: f64 = 0.883_022_221_559_489_1;
+/// Share of triangles with an edge distorted past 25% of its length (`MAX_DISTORTED_TRIANGLE_FRACTION`, #12879).
+const MAX_DISTORTED_TRIANGLE_FRACTION: f64 = 0.23;
+/// (0.25)², squared edge snap distortion threshold (`MAX_EDGE_SNAP_RATIO_SQ`).
+const MAX_EDGE_SNAP_RATIO_SQ: f64 = 0.25 * 0.25;
+/// Share of triangles with an edge distorted past 35% (`MAX_SEVERE_TRIANGLE_FRACTION`, #12879: 1 mm clearances).
+const MAX_SEVERE_TRIANGLE_FRACTION: f64 = 0.15;
+/// (0.35)², squared severe edge snap distortion threshold (`MAX_SEVERE_EDGE_SNAP_RATIO_SQ`).
+const MAX_SEVERE_EDGE_SNAP_RATIO_SQ: f64 = 0.35 * 0.35;
 
 /// Low bit of a record's oct code when set: a triangle whose FIRST vertex this is orients by that
 /// vertex's normal alone (WGSL `@interpolate(flat)`, `main.wgsl.ts`); clear, by its three vertices'
@@ -238,17 +246,17 @@ pub(super) fn weld_mesh(mesh: &MeshDataJs, window: [i64; 3], step: f64, s: &mut 
         s.weld_vertex(q, key, 0, true)?;
     }
     orient(mesh, s)?;
-    triangles(mesh, s)
+    triangles(mesh, step, s)
 }
 
 /// Remap the triangles in source corner order (each led by its first corner, `lead_vertex`), dropping
-/// those with a repeated lattice node, and refuse a mesh the lattice collapses or crumples (#9068,
-/// #11444) or leaves
-/// without a triangle.
-fn triangles(mesh: &MeshDataJs, s: &mut Scratch) -> Result<(), Refusal> {
+/// those with a repeated lattice node, and refuse a mesh the lattice collapses, crumples or
+/// distorts (#9068, #11444, #12879) or leaves without a triangle. `step` is the lattice step in metres.
+fn triangles(mesh: &MeshDataJs, step: f64, s: &mut Scratch) -> Result<(), Refusal> {
     let p = &mesh.positions;
     let mut rim_segments = std::collections::HashSet::new();
     let (mut area, mut collapsed, mut turned) = (0.0f64, 0.0f64, 0.0f64);
+    let (mut tris, mut distorted_tris, mut severe_tris) = (0usize, 0usize, 0usize);
     for t in mesh.indices.chunks_exact(3) {
         let (a, b, c) = (t[0] as usize, t[1] as usize, t[2] as usize);
         if a >= s.remap.len() || b >= s.remap.len() || c >= s.remap.len() {
@@ -263,6 +271,17 @@ fn triangles(mesh: &MeshDataJs, s: &mut Scratch) -> Result<(), Refusal> {
         let [na, nb, nc] = r.map(|i| s.nodes[i as usize]);
         if tri_area > 0.0 {
             area += tri_area;
+            tris += 1;
+            let bc = [corner(c, 0) - corner(b, 0), corner(c, 1) - corner(b, 1), corner(c, 2) - corner(b, 2)];
+            let tier = edge_distortion_tier(u, na, nb, step)
+                .max(edge_distortion_tier(bc, nb, nc, step))
+                .max(edge_distortion_tier(w, na, nc, step));
+            if tier > 0 {
+                distorted_tris += 1;
+                if tier > 1 {
+                    severe_tris += 1;
+                }
+            }
             match lattice_turn(&s.nodes, r, n, tri_area) {
                 Turn::Collapsed => {
                     // A flattened rim quad contributes two triangles on the same
@@ -296,7 +315,33 @@ fn triangles(mesh: &MeshDataJs, s: &mut Scratch) -> Result<(), Refusal> {
     if turned > area * MAX_TURNED_AREA_FRACTION {
         return Err(Refusal::Collapse);
     }
+    // And so is a mesh whose millimetre detail or 1 mm clearance it distorts.
+    if distorted_tris as f64 > tris as f64 * MAX_DISTORTED_TRIANGLE_FRACTION
+        || severe_tris as f64 > tris as f64 * MAX_SEVERE_TRIANGLE_FRACTION
+    {
+        return Err(Refusal::Collapse);
+    }
     Ok(())
+}
+
+/// Distortion tier of source edge `source` between lattice nodes `ni` and `nj`:
+/// 0 = within 25%, 1 = past 25%, 2 = past 35%. The mesh origin cancels in both.
+#[inline]
+fn edge_distortion_tier(source: [f64; 3], ni: [u16; 3], nj: [u16; 3], step: f64) -> u8 {
+    let (mut length, mut error) = (0.0f64, 0.0f64);
+    for axis in 0..3 {
+        let s = source[axis];
+        let moved = (nj[axis] as i64 - ni[axis] as i64) as f64 * step - s;
+        length += s * s;
+        error += moved * moved;
+    }
+    if !(error > MAX_EDGE_SNAP_RATIO_SQ * length) {
+        0
+    } else if error > MAX_SEVERE_EDGE_SNAP_RATIO_SQ * length {
+        2
+    } else {
+        1
+    }
 }
 
 /// What a triangle's lattice nodes do to its face.
@@ -327,6 +372,22 @@ fn lattice_turn(nodes: &[[u16; 3]], [a, b, c]: [u16; 3], source: [f64; 3], sourc
         return Turn::Turned;
     }
     Turn::Kept
+}
+
+/// All four distortion thresholds must stay bit-identical to `packages/renderer/src/quantize.ts`.
+#[cfg(test)]
+#[test]
+fn distortion_thresholds_match_renderer() {
+    let ts = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../packages/renderer/src/quantize.ts"));
+    let read = |name: &str| -> f64 {
+        let rest = ts.split_once(&format!("const {name} = ")).unwrap_or_else(|| panic!("missing {name}")).1;
+        rest.split(';').next().unwrap().trim().parse::<f64>().unwrap()
+    };
+    let (r1, r2) = (read("MAX_EDGE_SNAP_RATIO"), read("MAX_SEVERE_EDGE_SNAP_RATIO"));
+    assert_eq!(MAX_DISTORTED_TRIANGLE_FRACTION, read("MAX_DISTORTED_TRIANGLE_FRACTION"));
+    assert_eq!(MAX_EDGE_SNAP_RATIO_SQ, r1 * r1);
+    assert_eq!(MAX_SEVERE_TRIANGLE_FRACTION, read("MAX_SEVERE_TRIANGLE_FRACTION"));
+    assert_eq!(MAX_SEVERE_EDGE_SNAP_RATIO_SQ, r2 * r2);
 }
 
 /// The renderer computes `Math.cos((20 * Math.PI) / 180) ** 2` (`quantize.ts`): the two stay bit for bit.

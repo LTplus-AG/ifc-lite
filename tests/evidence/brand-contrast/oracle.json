@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Darken the dark line-strong token to #64635a, which falls under 3:1 on paper-2.",
-  "key": "packages/brand/src/tokens.ts",
-  "mutation": "tests/evidence/brand-contrast/behaviour.oracle.patch",
-  "test": "packages/brand/src/contrast.test.ts"
-}

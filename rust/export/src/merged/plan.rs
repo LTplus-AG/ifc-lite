@@ -5,14 +5,14 @@
 //! and spatial unification.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use crate::schema_material_referent::MaterialReferents;
 
-use super::guid::{can_unify_converted_type, extract_global_id_fast};
+use super::guid::{extract_global_id_fast, GuidRecord, KeptApart, Origin, Spans};
 use super::line_edit::rewrite_refs;
 use super::spatial::{
     ContainerMergeStrategy, SpatialLookup, StoreyMergeStrategy,
 };
-use super::units::units_compatible;
 use super::MergedModel;
 use crate::step_index::RecordIndex;
 use crate::step_text::{refs_in_line, refs_in_line_counted};
@@ -41,8 +41,9 @@ pub struct ModelIndex<'a> {
     content: &'a [u8],
     /// Express ids in source order, each once, at its kept (last) record.
     pub order: Vec<u32>,
-    /// id → byte span of the raw entity line.
-    line_of: HashMap<u32, (usize, usize)>,
+    /// id → byte span of the raw entity line, shared with the model's
+    /// [`Origin`] for the content keys (#12648).
+    line_of: Rc<Spans>,
     /// id → STEP type token, folded to uppercase.
     pub type_of: HashMap<u32, String>,
     /// All `IFCPROJECT` ids in the model.
@@ -88,7 +89,12 @@ impl<'a> ModelIndex<'a> {
             }
         }
         let RecordIndex { order, spans, duplicates, .. } = records;
-        ModelIndex { content, order, line_of: spans, type_of, projects, first_infra, site_count, building_count, duplicates }
+        ModelIndex { content, order, line_of: Rc::new(spans), type_of, projects, first_infra, site_count, building_count, duplicates }
+    }
+
+    /// The record spans, for [`Origin::share`].
+    pub(super) fn spans(&self) -> &Rc<Spans> {
+        &self.line_of
     }
 
     /// Raw bytes of the entity line for `id`.
@@ -263,6 +269,12 @@ pub(super) struct ModelPlan {
     pub(super) skip: HashSet<u32>,
     /// Local express id → its source GlobalId (rooted entities only).
     pub(super) local_guids: HashMap<u32, String>,
+    /// Local express ids that repeat an earlier GlobalId with other content (#12648): re-stamped, and reported.
+    pub(super) kept_apart: HashSet<u32>,
+    /// Unified records whose equivalence was verified by content (same source schema & unit), eligible for type-set pruning (#12648).
+    pub(super) verified_types: HashSet<u32>,
+    /// Shared containers unified onto an earlier record with the same GlobalId whose own attributes differed (#12661).
+    pub(super) container_diffs: Vec<(String, String)>,
 }
 
 impl ModelPlan {
@@ -276,13 +288,6 @@ impl ModelPlan {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct GuidRecord {
-    pub(super) final_id: u32,
-    pub(super) scale: f64,
-    pub(super) can_unify: bool,
-}
-
 /// Immutable-ish context threaded into [`build_plan`].
 pub(super) struct PlanCtx<'a> {
     pub(super) canonical_project: Option<u32>,
@@ -292,8 +297,16 @@ pub(super) struct PlanCtx<'a> {
     pub(super) merge_buildings: ContainerMergeStrategy,
     pub(super) merge_storeys: StoreyMergeStrategy,
     pub(super) primary_scale: f64,
-    pub(super) guid_to_final: &'a HashMap<String, GuidRecord>,
+    pub(super) guid_to_final: &'a HashMap<String, GuidRecord<'a>>,
     pub(super) schemas: (&'static str, &'static str),
+    /// The model's source, for the content comparison (#12648).
+    pub(super) origin: &'a Origin<'a>,
+    /// The copies re-stamped so far, which a repeat may unify onto (#12648).
+    pub(super) kept_apart: &'a KeptApart,
+    /// The model's included closure ([`resolve_included`]).
+    pub(super) included: &'a HashSet<u32>,
+    /// Explicitly selected roots when `MergedModel::included` is `Some` (#12648).
+    pub(super) selected: Option<&'a [u32]>,
 }
 
 /// Build the [`ModelPlan`] for one model: project / infrastructure / spatial
@@ -349,28 +362,12 @@ pub(super) fn build_plan(
 
     // Reconcile GlobalIds for every model — including the first, whose two rooted
     // entities can share a GlobalId (a defective source) and must not both survive.
-    reconcile_global_ids(index, compatible, &mut plan, &ctx);
+    super::guid::reconcile_global_ids(index, compatible, &mut plan, &ctx);
+    // The sets only a content-verified unified type named (#12648).
+    let withheld = super::type_sets::withheld_type_sets(index, &plan.skip, &plan.verified_types, &plan.local_guids, ctx.included, ctx.selected);
+    plan.skip.extend(withheld);
 
     plan
-}
-
-/// Plan only unifications. A record that survives is checked for an actual
-/// GlobalId collision after conversion, when its final GUID is known.
-fn reconcile_global_ids(index: &ModelIndex, compatible: bool, plan: &mut ModelPlan, ctx: &PlanCtx) {
-    let mut seen_local = HashSet::new();
-    for &id in &index.order {
-        if plan.skip.contains(&id) { continue; }
-        let Some(guid) = plan.local_guids.get(&id) else { continue };
-        if !seen_local.insert(guid) { continue; }
-        let Some(prior) = ctx.guid_to_final.get(guid) else { continue };
-        let ty = index.type_of.get(&id).map(String::as_str).unwrap_or("");
-        if compatible && prior.can_unify && units_compatible(prior.scale, ctx.primary_scale)
-            && can_unify_converted_type(ty, ctx.schemas)
-        {
-            plan.shared_remap.insert(id, prior.final_id);
-            plan.skip.insert(id);
-        }
-    }
 }
 
 /// The GlobalId-mint salt for a model: its stable id, or its index when empty.

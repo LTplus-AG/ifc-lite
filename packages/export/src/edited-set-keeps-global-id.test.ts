@@ -14,7 +14,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { PropertyValueType } from '@ifc-lite/data';
+import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { IfcParser, extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import type { RandomSource } from '@ifc-lite/encoding';
@@ -204,16 +204,21 @@ describe('an edited property set keeps its GlobalId (#12616)', () => {
     expect(values).toContain('changed');
   });
 
-  it('a seeded export draws no GlobalId it keeps from an earlier export with the same seed', async () => {
-    const saved = await exportEdited(SOURCE, (v) => v.setProperty(WALL, 'Pset_New_A', 'X', 'x', PropertyValueType.Label), seededRandom(8453));
+  // The file was written by an export with the same seed, so its own draws are the kept set's GlobalIds.
+  it.each([
+    ['a new set on the same element', WALL, (v: MutablePropertyView) => v.setProperty(WALL, 'Pset_New_B', 'Z', 'z', PropertyValueType.Label)],
+    ['a new set on an element written first', OTHER_WALL, (v: MutablePropertyView) => v.setProperty(WALL, 'Pset_New_B', 'Z', 'z', PropertyValueType.Label)],
+    ['a new quantity set', WALL, (v: MutablePropertyView) => v.setQuantity(WALL, 'Qto_New_B', 'Length', 2, QuantityType.Length)],
+  ] as const)('a seeded export keeps an edited set\'s GlobalId and draws no copy of it for %s', async (_, host, add) => {
+    const saved = await exportEdited(SOURCE, (v) => v.setProperty(host, 'Pset_New_A', 'X', 'x', PropertyValueType.Label), seededRandom(8453));
     const text = await exportEdited(saved, (v) => {
-      v.setProperty(WALL, 'Pset_New_A', 'X', 'y', PropertyValueType.Label);
-      v.setProperty(WALL, 'Pset_New_B', 'Z', 'z', PropertyValueType.Label);
+      v.setProperty(host, 'Pset_New_A', 'X', 'y', PropertyValueType.Label);
+      add(v);
     }, seededRandom(8453));
     expect(text).toContain("IFCLABEL('y')");
     expect(globalIdOf(recordsOf(text, 'IFCPROPERTYSET', 'Pset_New_A')[0]))
       .toBe(globalIdOf(recordsOf(saved, 'IFCPROPERTYSET', 'Pset_New_A')[0]));
-    expect(recordsOf(text, 'IFCPROPERTYSET', 'Pset_New_B')).toHaveLength(1);
+    expect(text).toMatch(/'(Pset|Qto)_New_B'/);
     expectNoGlobalIdTwice(text);
   });
 

@@ -25,6 +25,7 @@
  */
 
 import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { generateIfcGuid, type RandomSource } from '@ifc-lite/encoding';
 import type { ExportPass } from './step-export-types.js';
 import { filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
 import {
@@ -210,6 +211,48 @@ export function keptSourceGlobalIds(
     }
     return undefined;
   };
+}
+
+/**
+ * New GlobalIds for the export's regenerated sets and relations. With a
+ * seeded `guidRandom` and kept GlobalIds (#12616), a draw that equals the
+ * GlobalId of a withheld source set or relation is drawn again: the file may
+ * come from an export with the same seed, whose draws are those GlobalIds,
+ * and a copy may keep one. Every draw is a function of the seed, so the
+ * output stays reproducible.
+ */
+export function freshSetGlobalIds(
+  pass: ExportPass,
+  ctx: PropertySetContext,
+  options: KeptSetGlobalIdOptions & { guidRandom?: RandomSource },
+): () => string {
+  const random = options.guidRandom;
+  if (random === undefined || options.freshEditedSetGlobalIds) return () => generateIfcGuid(random);
+  let reserved: Set<string> | undefined;
+  return () => {
+    reserved ??= withheldSourceGlobalIds(pass, ctx);
+    for (let draw = 0; draw <= reserved.size; draw++) {
+      const guid = generateIfcGuid(random);
+      if (!reserved.has(guid)) return guid;
+    }
+    return generateIfcGuid(); // a source that only draws reserved GlobalIds
+  };
+}
+
+function withheldSourceGlobalIds(pass: ExportPass, ctx: PropertySetContext): Set<string> {
+  const guids = new Set<string>();
+  for (const { sourceSets } of pass.newPropertySets) {
+    for (const source of sourceSets?.values() ?? []) {
+      if (!source) continue;
+      for (const id of [source.setId, ...source.relIds]) {
+        if (!pass.skipPropertySetIds.has(id) && !pass.skipRelationshipIds.has(id)) continue;
+        const text = entityLineText(ctx, id);
+        const guid = text === null ? null : readLeadingGuid(text);
+        if (guid !== null) guids.add(guid);
+      }
+    }
+  }
+  return guids;
 }
 
 /**

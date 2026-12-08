@@ -9830,6 +9830,8 @@
     "IfcxNode: interface",
     "IfcxParseResult: interface",
     "LayerStack: class (type-only)",
+    "LazyByTypeColumns: type",
+    "LazyByTypeMap: class",
     "LengthUnitSource: type",
     "MapConversion: interface",
     "Material: interface",

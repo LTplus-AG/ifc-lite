@@ -31,6 +31,7 @@ import {
 } from './math.js';
 import { PolygonBuilder } from './polygon-builder.js';
 import { OpenSurfaceIndex } from './open-surface.js';
+import { cutPointNoiseCoord } from './cut-noise.js';
 import { yieldForPaint } from '@ifc-lite/data/yield';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -194,11 +195,9 @@ export class SectionCutter {
           // Per-layer colour and IfcMaterial: the polygon builder splits on both.
           color,
           ...(materialId !== undefined ? { materialId } : {}),
-          // LOCAL (pre-origin) magnitude — lets the polygon builder size its
-          // scale-aware weld tolerance off the element's own extent instead
-          // of `p0_2d`/`p1_2d`'s world-frame magnitude. See the field's
-          // doc comment in types.ts and `localMaxCoord` above.
-          localMaxCoord,
+          // LOCAL (pre-origin) magnitude behind the noise of `p0_2d`/`p1_2d`,
+          // for the polygon builder's weld tolerance; see the field in types.ts.
+          localMaxCoord: cutPointNoiseCoord(positions, i0, i1, i2, d0, d1, d2, this.config, localMaxCoord),
         });
       }
     }

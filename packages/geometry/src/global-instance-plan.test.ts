@@ -16,7 +16,8 @@ describe('global instance plan past the pre-pass job cap', () => {
   it('reads the skip reason from the prepass columns', () => {
     expect(globalPlanSkip(columns({ globalPlanSkipped: 'job-cap' }))).toBe('job-cap');
     expect(globalPlanSkip(columns())).toBeUndefined();
-    expect(globalPlanSkip(columns({ globalPlanSkipped: 'something-else' }))).toBeUndefined();
+    expect(globalPlanSkip(columns({ globalPlanSkipped: 'memory-cap' }))).toBe('memory-cap'); // a reason a newer engine adds
+    expect(globalPlanSkip(columns({ globalPlanSkipped: '' }))).toBeUndefined();
   });
 
   it('arms the workers when the plan applies and the pre-pass planned it', () => {

@@ -71,19 +71,26 @@ impl JobKeys for TestKeys {
     }
 }
 
-/// Every emission of [`emit_jobs`] over `n` jobs, with each chunk's ids,
-/// affinity and plan column (`-` when it has none).
-fn emitted(planning: KeyPlanning, n: u32) -> Vec<String> {
+/// One emission of [`emit_jobs`]: a plan event (`keys`, `planned`), or a
+/// chunk's ids, affinity and plan column (None when it has none).
+#[derive(Debug, PartialEq)]
+enum Emitted {
+    Plan(usize, usize),
+    Jobs(Vec<u32>, Vec<u32>, Option<Vec<u32>>),
+    Complete(usize, usize),
+}
+
+/// Every emission of [`emit_jobs`] over `n` jobs, in order.
+fn emitted(planning: KeyPlanning, n: u32) -> Vec<Emitted> {
     let jobs: Vec<Job> = (1..=n).map(|id| (id, 0, 0, IfcType::IfcWall)).collect();
     let mut log = Vec::new();
     emit_jobs(planning, &jobs, &mut TestKeys, FxHashSet::default, 25_000, 1024, 0.0, || 0.0, |e| {
         log.push(match e {
-            PlanEmit::Plan { keys, planned_jobs } => format!("P({keys},{planned_jobs})"),
+            PlanEmit::Plan { keys, planned_jobs } => Emitted::Plan(keys, planned_jobs),
             PlanEmit::Jobs { jobs, affinity, plan } => {
-                let ids: Vec<u32> = jobs.iter().map(|&(id, ..)| id).collect();
-                format!("J({ids:?},{affinity:?},{})", plan.map_or("-".into(), |p| format!("{p:?}")))
+                Emitted::Jobs(jobs.iter().map(|&(id, ..)| id).collect(), affinity.to_vec(), plan.map(<[u32]>::to_vec))
             }
-            PlanEmit::Complete { keys, planned_jobs, .. } => format!("C({keys},{planned_jobs})"),
+            PlanEmit::Complete { keys, planned_jobs, .. } => Emitted::Complete(keys, planned_jobs),
         });
         Ok::<(), ()>(())
     })
@@ -95,7 +102,6 @@ fn emitted(planning: KeyPlanning, n: u32) -> Vec<String> {
 /// plans; one job more and it is capped. Unrequested is off at any size.
 #[test]
 fn key_planning_is_capped_one_job_past_the_cap() {
-    assert_eq!(GLOBAL_KEY_PLAN_MAX_JOBS, 200_000);
     assert_eq!(KeyPlanning::decide(true, GLOBAL_KEY_PLAN_MAX_JOBS), KeyPlanning::Planned);
     assert_eq!(KeyPlanning::decide(true, GLOBAL_KEY_PLAN_MAX_JOBS + 1), KeyPlanning::Capped);
     assert_eq!(KeyPlanning::decide(false, GLOBAL_KEY_PLAN_MAX_JOBS), KeyPlanning::Off);
@@ -110,14 +116,16 @@ fn key_planning_is_capped_one_job_past_the_cap() {
 fn past_the_cap_emits_the_jobs_exactly_as_off() {
     let n = GLOBAL_KEY_PLAN_MAX_JOBS as u32;
     let capped = emitted(KeyPlanning::decide(true, n as usize + 1), n + 1);
-    assert_eq!(capped, emitted(KeyPlanning::Off, n + 1));
-    assert!(capped.iter().all(|e| e.starts_with("J(") && e.ends_with(",-)")), "no plan event, no plan column");
+    assert!(capped == emitted(KeyPlanning::Off, n + 1), "capped emits exactly as off");
+    assert!(capped.iter().all(|e| matches!(e, Emitted::Jobs(_, _, None))), "no plan event, no plan column");
     // Off: the first wave by id in one chunk, then routing-key chunks.
     assert_eq!(capped.len(), 1 + (n as usize + 1 - 1024).div_ceil(25_000));
-    assert!(capped[0].starts_with("J([1, 2, 3,") && capped[0].contains("], [1, 2, 3,"));
-    assert!(capped[1].starts_with("J([1025, 1026,") && capped[1].contains("], [55, 56,"));
+    let Emitted::Jobs(ids, affinity, _) = &capped[0] else { unreachable!() };
+    assert!(ids.len() == 1024 && ids == affinity, "the first wave spreads by id");
+    let Emitted::Jobs(ids, affinity, _) = &capped[1] else { unreachable!() };
+    assert_eq!((ids[0], affinity[0]), (1025, 1025 % 97), "later chunks route by key");
 
     let planned = emitted(KeyPlanning::decide(true, n as usize), n);
-    assert!(planned.first().is_some_and(|e| e.starts_with("P(")) && planned.last().is_some_and(|e| e.starts_with("C(")));
-    assert!(planned[1..planned.len() - 1].iter().all(|e| !e.ends_with(",-)")), "every planned chunk carries its plan");
+    assert!(matches!(planned.first(), Some(Emitted::Plan(..))) && matches!(planned.last(), Some(Emitted::Complete(..))));
+    assert!(planned[1..planned.len() - 1].iter().all(|e| matches!(e, Emitted::Jobs(_, _, Some(_)))), "every planned chunk carries its plan");
 }

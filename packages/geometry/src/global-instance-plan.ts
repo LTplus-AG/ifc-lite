@@ -78,13 +78,15 @@ export function globalKeyPlanningField(applies: boolean): GlobalKeyPlanningField
   return applies ? { globalInstancing: true } : {};
 }
 
-/** Why the pre-pass ran a requested plan's load per batch, as off: `job-cap`, more jobs than it plans content keys for
- *  (`GLOBAL_KEY_PLAN_MAX_JOBS` in the wasm pre-pass). */
-export type GlobalPlanSkip = 'job-cap';
+/** Why the pre-pass ran a requested plan's load per batch, exactly as off, mapped-item counts included: `job-cap`,
+ *  more occurrence jobs than it plans content keys for (`GLOBAL_KEY_PLAN_MAX_JOBS` in the wasm pre-pass). A reason
+ *  a newer engine adds skips the plan too. */
+export type GlobalPlanSkip = 'job-cap' | (string & {});
 
 /** The `prepass-columns` event's {@link GlobalPlanSkip}, when the pre-pass skipped the requested plan. */
 export function globalPlanSkip(evt: Record<string, unknown>): GlobalPlanSkip | undefined {
-  return evt.globalPlanSkipped === 'job-cap' ? 'job-cap' : undefined;
+  const reason = evt.globalPlanSkipped;
+  return typeof reason === 'string' && reason !== '' ? reason : undefined;
 }
 
 /** Field for the `complete` event: why the pre-pass skipped the requested plan; absent when it did not. */

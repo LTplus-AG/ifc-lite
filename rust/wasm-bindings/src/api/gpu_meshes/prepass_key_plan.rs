@@ -29,7 +29,7 @@ use wasm_bindgen::prelude::*;
 
 type Job = (u32, usize, usize, IfcType);
 
-/// Most jobs the pre-pass plans content keys for. Hashing is serial on the
+/// Most occurrence jobs (type-geometry jobs do not count) the pre-pass plans content keys for. Hashing is serial on the
 /// pre-pass worker (about 28 µs per job on the PC, 2026-12-08) and each stage
 /// dispatches only once it is hashed, so a model of small cheap elements
 /// streams at hashing speed: 1M jobs took 37.8 s against 16.3 s off. Real

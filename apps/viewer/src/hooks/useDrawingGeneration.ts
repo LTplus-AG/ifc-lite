@@ -111,9 +111,9 @@ interface UseDrawingGenerationParams {
   };
   displayOptions: { showHiddenLines: boolean; useSymbolicRepresentations: boolean; show3DOverlay: boolean; scale: number; showConstructionProjection: boolean | null; constructionProjectionDepth?: number | null };
   /**
-   * Class-level Visibility toggles (Spaces, Openings, Site, Virtual Elements,
-   * Spatial Zones, Annotations). Global, not 3D-only — see the filter in
-   * `generateDrawing` (issue #2060).
+   * Class-level Visibility toggles (Spaces, Site, Virtual Elements, Spatial Zones,
+   * Annotations); global (not 3D-only; see `drawingMeshFilter`, #2060). Openings
+   * never reach the drawing; see drawing-2d `feature-elements.ts` (#12561).
    */
   typeVisibility: TypeVisibilityGate;
   combinedHiddenIds: Set<number>;

@@ -67,6 +67,19 @@ describe('an edited IfcPropertyEnumeratedValue stays enumerated', () => {
     expect(out).toMatch(new RegExp(`#${ref}=IFCPROPERTYENUMERATION\\('PEnum_Status'`));
   });
 
+  it('preserves source bytes before an edit and writes the enumeration after it (#12931, #12552)', async () => {
+    const { store, view } = await setup();
+    const exporter = new StepExporter(store, view);
+    const options = { schema: 'IFC4', applyMutations: true, preserveSource: 'prefer' } as const;
+    expect(exporter.export(options).content).toEqual(new TextEncoder().encode(FIXTURE));
+
+    view.setProperty(8, 'Pset_WallCommon', 'Status', 'EXISTING', PropertyValueType.String);
+    const out = decode(exporter.export(options).content);
+    const ref = /IFCPROPERTYENUMERATEDVALUE\('Status',\$,\(IFCLABEL\('EXISTING'\)\),#(\d+)\);/.exec(out)?.[1];
+    expect(ref).toBeDefined();
+    expect(out).toContain(`#${ref}=IFCPROPERTYENUMERATION('PEnum_Status',(IFCLABEL('NEW'),IFCLABEL('EXISTING'),IFCLABEL('DEMOLISH')),$);`);
+  });
+
   it('keeps the enum intact when a sibling is edited', async () => {
     const { store, view } = await setup();
     view.setProperty(8, 'Pset_WallCommon', 'Note', 'edited', PropertyValueType.Text);

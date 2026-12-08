@@ -35,7 +35,8 @@ import { getProductTypes } from './entity-type-sets.js';
 import { WCS_TOLERANCE_M, unitScalesEqual } from './merged-context.js';
 import { withholdOrphanedShapes } from './merged-orphan-shape.js';
 import { decodeEntity } from './merged-subcontext.js';
-import { readStepSlots, replaceStepArgument, splitTopLevelListItems, splitTopLevelStepArguments } from './step-argument-parser.js';
+import { BARE_REF_RE } from './reference-collector.js';
+import { readStepSlots, replaceStepArgument, splitStepListBody, unwrapStepListSlot } from './step-argument-parser.js';
 import { withoutComments } from './step-comment-skip.js';
 import { isStepSpaceCode } from './step-slot-grammar.js';
 
@@ -90,15 +91,18 @@ function recordOf(ds: IfcDataStore, id: number): Rec | null {
 }
 
 const refOf = (raw: string | undefined): number | null => {
-  const match = raw === undefined ? null : /^#(\d+)$/.exec(raw);
+  const match = raw === undefined ? null : BARE_REF_RE.exec(raw);
   return match === null ? null : Number(match[1]);
 };
 
 function numbersOf(raw: string | undefined): number[] | null {
-  const inner = raw?.startsWith('(') && raw.endsWith(')') ? raw.slice(1, -1) : undefined;
-  const parts = inner === undefined ? null : splitTopLevelStepArguments(inner);
-  const values = parts?.map(part => Number(part.trim()));
-  return values && values.length >= 2 && values.every(Number.isFinite) ? values : null;
+  const list = raw === undefined ? null : unwrapStepListSlot(raw);
+  if (list === null) return null;
+  const values = splitStepListBody(list.body).map(part => {
+    const token = withoutComments(part);
+    return token === '' ? Number.NaN : Number(token);
+  });
+  return values.length >= 2 && values.every(Number.isFinite) ? values : null;
 }
 
 const normalized = (v: Vec): Vec | null => {
@@ -310,8 +314,9 @@ export class SharedProductShapes {
     const { model, plan } = input;
     // Only the unified contexts: a shape in a context the merge kept apart would sit in another frame.
     // Every item must be a reference and there must be one: an unread or empty list checks no context, so it is refused.
-    const list = recordOf(model.dataStore, rep.id)?.slots[2];
-    const items = list?.startsWith('(') && list.endsWith(')') ? splitTopLevelListItems(list.slice(1, -1)) : [];
+    const rawList = recordOf(model.dataStore, rep.id)?.slots[2];
+    const list = rawList === undefined ? null : unwrapStepListSlot(rawList);
+    const items = list === null ? [] : splitStepListBody(list.body);
     if (items.length === 0) return null;
     for (const item of items) {
       const n = refOf(item);

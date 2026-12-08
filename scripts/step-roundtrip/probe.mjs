@@ -16,26 +16,18 @@ const blocked = (cause) => ({ status: 'blocked', cause });
 
 async function probe() {
   const bytes = await readFile(join(root, entry.path));
-  if (createHash('sha256').update(bytes).digest('hex') !== entry.sha256) {
-    return { input: blocked('fixture digest mismatch') };
-  }
-
+  if (createHash('sha256').update(bytes).digest('hex') !== entry.sha256) return { input: blocked('fixture digest mismatch') };
   const parser = await load('parser');
-  if (/\.ifcx$/i.test(entry.path)) {
-    // The CLI convert route validates STEP before schema conversion.
-    return { ifcxViaIfc4: await reverseAttempt(parser, bytes) };
-  }
+  // The CLI convert route validates STEP before schema conversion.
+  if (/\.ifcx$/i.test(entry.path)) return { ifcxViaIfc4: await reverseAttempt(parser, bytes) };
 
-  let store;
-  let source;
+  let store, source;
   try {
     source = await parser.validateStepInput(bytes, entry.path);
     const buffer = source.buffer.slice(source.byteOffset, source.byteOffset + source.byteLength);
     store = await new parser.IfcParser().parseColumnar(buffer);
     parser.assertParsedEntities(store, source, entry.path);
-  } catch (error) {
-    return { input: fail('STEP loader refused input', error) };
-  }
+  } catch (error) { return { input: fail('STEP loader refused input', error) }; }
 
   const { StepExporter } = await load('export', 'step-exporter');
   const options = { schema: store.schemaVersion, preserveSource: true };
@@ -43,12 +35,9 @@ async function probe() {
   try {
     const start = performance.now();
     const output = new StepExporter(store).export(options).content;
-    const exportMs = performance.now() - start;
-    save = { ...compareStep(source, output, { allowRenumbering: false }), exportMs,
+    save = { ...compareStep(source, output, { allowRenumbering: false }), exportMs: performance.now() - start,
       originalBytesIdentical: Buffer.compare(bytes, output) === 0 };
-  } catch (error) {
-    save = fail('STEP writer threw', error);
-  }
+  } catch (error) { save = fail('STEP writer threw', error); }
 
   let property;
   try {
@@ -106,7 +95,7 @@ async function reverseAttempt(parser, bytes) {
 }
 
 const write = console.log;
-console.log = console.warn = (...values) => console.error(...values);
+console.log = console.warn = console.debug = console.info = (...values) => console.error(...values);
 try {
   write(JSON.stringify(await probe()));
 } catch (error) {

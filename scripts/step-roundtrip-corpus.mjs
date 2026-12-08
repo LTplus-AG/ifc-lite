@@ -9,12 +9,7 @@ import { compareStep } from './step-roundtrip/compare.mjs';
 const repo = resolve(import.meta.dirname, '..');
 const { values, positionals } = parseArgs({
   allowPositionals: true,
-  options: {
-    workspace: { type: 'string', default: repo },
-    models: { type: 'string', default: join(repo, 'tests/models') },
-    file: { type: 'string', multiple: true },
-    compare: { type: 'boolean' },
-  },
+  options: { workspace: { type: 'string', default: repo }, models: { type: 'string', default: join(repo, 'tests/models') }, file: { type: 'string', multiple: true }, compare: { type: 'boolean' } },
 });
 
 if (values.compare) {
@@ -42,7 +37,7 @@ const topLevel = spawnSync('git', ['-C', workspace, 'rev-parse', '--show-topleve
 const headRev = topLevel.status === 0 && realpathSync(topLevel.stdout.trim()) === realpathSync(workspace)
   ? spawnSync('git', ['-C', workspace, 'rev-parse', 'HEAD'], { encoding: 'utf8' })
   : null;
-const revision = headRev?.status === 0 ? headRev.stdout.trim() : 'unknown';
+const workspaceHead = headRev?.status === 0 ? headRev.stdout.trim() : 'unknown';
 const probe = join(import.meta.dirname, 'step-roundtrip/probe.mjs');
 const results = [];
 for (const entry of selected) {
@@ -69,14 +64,7 @@ function score(entries, key) {
     else (causes[outcome.cause] ??= []).push(result.path);
   }
   const applicable = entries.length - notApplicable.length;
-  return {
-    passed,
-    applicable,
-    total: entries.length,
-    percent: applicable ? Math.round(10000 * passed / applicable) / 100 : null,
-    causes,
-    notApplicable,
-  };
+  return { passed, applicable, total: entries.length, percent: applicable ? Math.round(10000 * passed / applicable) / 100 : null, causes, notApplicable };
 }
 
 const step = results.filter(({ path }) => /\.ifc$/i.test(path));
@@ -91,4 +79,4 @@ const summary = {
   undecidedIfc4Scope: step.filter(({ schema }) => schema === undefined).map(({ path }) => path),
   ifcxViaIfc4: score(ifcx, 'ifcxViaIfc4'),
 };
-console.log(JSON.stringify({ revision, summary, results }, null, 2));
+console.log(JSON.stringify({ workspaceHead, buildProvenance: 'unverified', summary, results }, null, 2));

@@ -142,12 +142,14 @@ function findCrossingTriangle(
     if (a + 2 >= p.length || b + 2 >= p.length || c + 2 >= p.length) continue;
     const ay = p[a + 1] + o[1], by = p[b + 1] + o[1], cy = p[c + 1] + o[1];
     const minY = Math.min(ay, by, cy), maxY = Math.max(ay, by, cy);
+    if (!Number.isFinite(minY) || !Number.isFinite(maxY)) continue;
     if (minY > cutY || maxY < cutY || minY === maxY) continue;
     const tri: [Vec3Tuple, Vec3Tuple, Vec3Tuple] = [
       [p[a] + o[0], ay, p[a + 2] + o[2]],
       [p[b] + o[0], by, p[b + 2] + o[2]],
       [p[c] + o[0], cy, p[c + 2] + o[2]],
     ];
+    if (!tri.every((vertex) => vertex.every(Number.isFinite))) continue;
     triPos[0] = tri[0][0] - cox; triPos[1] = tri[0][1] - coy; triPos[2] = tri[0][2] - coz;
     triPos[3] = tri[1][0] - cox; triPos[4] = tri[1][1] - coy; triPos[5] = tri[1][2] - coz;
     triPos[6] = tri[2][0] - cox; triPos[7] = tri[2][1] - coy; triPos[8] = tri[2][2] - coz;
@@ -167,6 +169,7 @@ function addMeshToSummary(summary: OpeningSummary, mesh: MeshData, plane: Sectio
   const ex = summary.extrema;
   for (let i = 0; i + 2 < p.length; i += 3) {
     const wx = p[i] + o[0], wy = p[i + 1] + o[1], wz = p[i + 2] + o[2];
+    if (!Number.isFinite(wx) || !Number.isFinite(wy) || !Number.isFinite(wz)) continue;
     if (!summary.origin) summary.origin = [wx, wy, wz];
     if (wy < pieceMinY) pieceMinY = wy;
     if (wy > pieceMaxY) pieceMaxY = wy;

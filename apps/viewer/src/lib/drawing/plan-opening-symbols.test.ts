@@ -218,6 +218,19 @@ it('skips a degenerate vertical triangle or near-plane sliver ahead of a valid c
   assert.deepEqual(drawing.planSymbols?.map((s) => [s.entityId, s.kind]), [[11, 'window']]);
 });
 
+it('ignores non-finite window vertices and still finds a valid crossing triangle (#12672)', async () => {
+  const config = createSectionConfig('y', 1.2);
+  const base = door(11, 'IfcWindow');
+  const malformed = [Infinity, 0, 0.1, 1.5, NaN, 0.1, 1, 2.1, Infinity];
+  const positions = new Float32Array([...malformed, ...base.positions]);
+  const indices = new Uint32Array([0, 1, 2, ...base.indices.map((index) => index + 3)]);
+  const clean = await cut(config, base);
+  const contaminated = await cut(config, { ...base, positions, indices, normals: new Float32Array(positions.length) });
+  const expected = clean.plan.attach(cutPlan(config), none).planSymbols;
+  assert.equal(expected?.[0]?.kind, 'window');
+  assert.deepEqual(contaminated.plan.attach(cutPlan(config), none).planSymbols, expected);
+});
+
 it('rejects non-finite placement axes as null and skips symbol generation (#12672)', async () => {
   const config = createSectionConfig('y', 1.2);
   const nanX = [Number.NaN, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0.2, 0, 0, 0, 1];

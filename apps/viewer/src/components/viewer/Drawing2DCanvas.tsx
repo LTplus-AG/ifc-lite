@@ -39,6 +39,10 @@ import { resolveDrawingPaperTheme, type DrawingPaperTheme } from './drawing/pape
 // ─── IFC annotation overlay helpers (issue #812) ─────────────────────────────
 
 /** Linear sRGB straight-alpha [0..1] tuple → CSS `rgba(...)`. */
+function overrideLineWeight(weight: number, fallback: number): number {
+  return Number.isFinite(weight) ? Math.max(0, weight) : fallback;
+}
+
 function rgbaToCss(c: readonly [number, number, number, number]): string {
   const r = Math.round(Math.max(0, Math.min(1, c[0])) * 255);
   const g = Math.round(Math.max(0, Math.min(1, c[1])) * 255);
@@ -284,6 +288,7 @@ export function Drawing2DCanvas({
     ctx.fillStyle = sheetEnabled && activeSheet ? paperTheme.desk : paperTheme.paper;
     ctx.fillRect(0, 0, canvasSize.width, canvasSize.height);
 
+    const planSymbolWeight = 0.25;
     const planSymbolStyle = (
       fallback: string,
       widthForWeight: (weight: number) => number,
@@ -292,9 +297,9 @@ export function Drawing2DCanvas({
         ? (symbol) => {
             const { style } = overrideEngine.applyOverrides(
               { expressId: symbol.entityId, ifcType: symbol.ifcType, properties: getElementProperties(symbol.entityId) },
-              { strokeColor: fallback, lineWeight: 0.25 },
+              { strokeColor: fallback, lineWeight: planSymbolWeight },
             );
-            return { color: style.strokeColor, lineWidth: widthForWeight(style.lineWeight) };
+            return { color: style.strokeColor, lineWidth: widthForWeight(overrideLineWeight(style.lineWeight, planSymbolWeight)) };
           }
         : fallback;
 
@@ -692,7 +697,7 @@ export function Drawing2DCanvas({
             };
             const result = overrideEngine.applyOverrides(elementData, { strokeColor, lineWeight });
             strokeColor = result.style.strokeColor;
-            lineWeight = Number.isFinite(result.style.lineWeight) ? Math.max(0, result.style.lineWeight) : pen.widthMm;
+            lineWeight = overrideLineWeight(result.style.lineWeight, pen.widthMm);
           }
 
           ctx.strokeStyle = strokeColor;
@@ -1041,7 +1046,7 @@ export function Drawing2DCanvas({
           };
           const result = overrideEngine.applyOverrides(elementData, { strokeColor, lineWeight });
           strokeColor = result.style.strokeColor;
-          lineWeight = Number.isFinite(result.style.lineWeight) ? Math.max(0, result.style.lineWeight) : pen.widthMm;
+          lineWeight = overrideLineWeight(result.style.lineWeight, pen.widthMm);
         }
 
         ctx.strokeStyle = strokeColor;

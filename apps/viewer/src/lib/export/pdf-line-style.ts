@@ -12,14 +12,16 @@
  * changes a weight — printing the same model at two different line hierarchies
  * from one app, with nothing failing. Both writers now read this table.
  *
- * The values are the shipped section-PDF ones, moved verbatim: this extraction
- * is behaviour-preserving, so the section PDF's bytes must not change.
+ * The pen itself (per-category and per-IFC-type width, hidden dash, colour)
+ * now lives in `resolveDrawingPen` in drawing-2d, shared with the SVG and
+ * canvas writers (#12697); this only adapts it to jsPDF's shape.
  *
  * mm on paper, not world units — line weights are a drafting convention and do
  * NOT scale with the drawing's 1:N factor.
  */
 
-import type { LineCategory, VisibilityState } from '@ifc-lite/drawing-2d';
+import { resolveDrawingPen, type LineCategory, type VisibilityState } from '@ifc-lite/drawing-2d';
+import { rgbChannels } from '@/lib/color-contrast';
 
 /** Stroke style for one line, in PDF page units (mm). */
 export interface PdfLineStyle {
@@ -27,29 +29,15 @@ export interface PdfLineStyle {
   lineWidthMm: number;
   /** jsPDF dash pattern in mm. Empty means a solid stroke. */
   dash: number[];
+  /** Stroke colour as 0-255 RGB, for `setDrawColor(r, g, b)`. */
+  rgb: [number, number, number];
 }
 
-/** Base stroke width per category, in mm on paper. */
-const BASE_LINE_WIDTH_MM: Readonly<Record<LineCategory, number>> = {
-  // Matches the cut-polygon outline stroke width; category `cut` lines are the
-  // fallback path for entities whose polygon reconstruction failed (#2119).
-  cut: 0.5,
-  hidden: 0.18,
-  silhouette: 0.35,
-  crease: 0.18,
-  boundary: 0.25,
-  annotation: 0.13,
-  projection: 0.25,
-};
-
-/** Width for a category the table does not know (kept from the old `default:`). */
-const FALLBACK_LINE_WIDTH_MM = 0.25;
-
-/** The one dash pattern used for anything occluded, in mm. */
-const HIDDEN_DASH_MM: readonly number[] = [1, 0.6];
+/** The only colour form `rgbChannels` parses correctly. */
+const HEX_RRGGBB = /^#[0-9a-f]{6}$/i;
 
 /**
- * Weight and dash for a drawing line.
+ * Weight, dash and colour for a drawing line.
  *
  * `visibility: 'hidden'` (the hidden-line pass found the segment occluded)
  * dashes the line and thins it to 70% — applied on top of the category weight,
@@ -62,11 +50,11 @@ const HIDDEN_DASH_MM: readonly number[] = [1, 0.6];
 export function pdfLineStyleFor(
   category: LineCategory,
   visibility: VisibilityState,
+  ifcType?: string,
 ): PdfLineStyle {
-  const base = BASE_LINE_WIDTH_MM[category] ?? FALLBACK_LINE_WIDTH_MM;
-  const dashed = category === 'hidden' || visibility === 'hidden';
-  return {
-    lineWidthMm: visibility === 'hidden' ? base * 0.7 : base,
-    dash: dashed ? [...HIDDEN_DASH_MM] : [],
-  };
+  const { widthMm, dashMm, color } = resolveDrawingPen(category, visibility, ifcType);
+  // `LINE_STYLES` is exported and mutable, so anything but `#rrggbb` strokes black.
+  if (!HEX_RRGGBB.test(color)) return { lineWidthMm: widthMm, dash: dashMm, rgb: [0, 0, 0] };
+  const [r, g, b] = rgbChannels(color).map((c) => Math.round(c * 255));
+  return { lineWidthMm: widthMm, dash: dashMm, rgb: [r, g, b] };
 }

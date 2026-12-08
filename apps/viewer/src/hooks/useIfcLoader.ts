@@ -95,7 +95,7 @@ import { inspectGaussianAdmission } from './ingest/gaussianAdmission.js';
 import { loadGaussianCapture } from './ingest/gaussianLoad.js';
 import { detectPointCloudFormat } from './ingest/pointCloudFormat.js';
 import { bindPointCloudIdentity } from './ingest/pointCloudIdentity.js';
-import { pointCloudSpatialReferenceFromMetadata, preparePointCloudSpatialLoad } from './ingest/pointCloudSpatialLoad.js';
+import { pointCloudSpatialReferenceFromMetadata, preparePointCloudSpatialLoad, settlePointCloudLoadFailure } from './ingest/pointCloudSpatialLoad.js';
 import { removePointCloudScanCache } from './ingest/pointCloudScanCache.js';
 import { stopCopcLodStream } from './ingest/copc/copcLodStream.js';
 import { getGlobalRenderer } from './useBCF.js';
@@ -861,9 +861,24 @@ export function useIfcLoader() {
         // metres by spec (ASTM E2807) and PCD/PLY/PTS/XYZ have no format
         // convention so metres is the documented assumption here too.
         const sourceUnit: PointCloudSourceUnit = format === 'las' || format === 'laz' ? 'mapUnit' : 'metre';
-        let { sourceSpatialReference, alignment } = await preparePointCloudSpatialLoad(
-          file, format, sourceUnit, () => isCurrent(),
-        );
+        const onPointCloudCancelled = () => {
+          activity.cancelled = true;
+          useViewerStore.getState().noteLoadCancelled();
+          setError(null);
+        };
+        const updatePointCloudError = (loadError: string) => updateModel(modelId, { loadState: 'error', loadError });
+        let spatialLoad: Awaited<ReturnType<typeof preparePointCloudSpatialLoad>>;
+        try {
+          spatialLoad = await preparePointCloudSpatialLoad(file, format, sourceUnit, () => isCurrent());
+        } catch (err) {
+          settlePointCloudLoadFailure(err, {
+            format, fileName: file.name, modelId, stage: 'preflight', isStale,
+            onCancelled: onPointCloudCancelled, updateModelError: updatePointCloudError, showLoadError, settleLoadUi,
+          });
+          return;
+        }
+        let { sourceSpatialReference } = spatialLoad;
+        const { alignment } = spatialLoad;
         // Publish alignment metadata only while this load owns the session.
         if (isStale()) return;
         const setAlignmentAvailable = useViewerStore.getState().setPointCloudAlignmentAvailable;
@@ -918,48 +933,19 @@ export function useIfcLoader() {
         try {
           await ingest.done;
         } catch (err) {
-          // Bail without touching store/UI state if a newer load
-          // session has already started — the more recent flow owns
-          // the spinner / model record now. Free the renderer handle
-          // so we don't leak the half-streamed asset.
-          if (isStale()) {
-            console.warn(
-              `[useIfc] pointcloud ingest rejected on stale session (handle=${ingest.rendererHandle.id}):`,
-              err,
-            );
-            renderer.removePointCloudAsset(ingest.rendererHandle);
-            // The stale asset never registers as a model, so the
-            // lifecycle hook can't drop its classification histogram —
-            // clear it here or the classes panel shows phantom counts.
-            setClassCounts(ingest.rendererHandle.id, null);
-            unregisterPointCloudAlignment(ingest.rendererHandle.id);
-            setAlignmentAvailable(hasRegisteredPointCloudAlignment());
-            removePointCloudScanCache(ingest.rendererHandle.id); stopCopcLodStream(ingest.rendererHandle.id);
-            clearOwnedCanceller();
-            return;
-          }
-          const message = err instanceof Error ? err.message : String(err);
-          // Distinguish a user-initiated abort from a real failure so
-          // the status bar shows "Cancelled" instead of a scary error.
-          const isAbort = err instanceof DOMException && err.name === 'AbortError';
-          if (isAbort) {
-            activity.cancelled = true;
-            useViewerStore.getState().noteLoadCancelled();
-            console.log(
-              `[useIfc] pointcloud ingest cancelled (model=${modelId}, handle=${ingest.rendererHandle.id})`,
-            );
-            updateModel(modelId, { loadState: 'error', loadError: 'cancelled' });
-            setError(null);
-          } else {
-            console.error(
-              `[useIfc] pointcloud ingest failed (format=${format}, model=${modelId}):`,
-              err,
-            );
-            updateModel(modelId, { loadState: 'error', loadError: message });
-            showLoadError(classifyLoadError(err) === 'invalid_input' ? formatLoadError(err) : `${format.toUpperCase()} parsing failed: ${message}`, `${format}_parse_failed`);
-          }
-          clearOwnedCanceller();
-          settleLoadUi(isAbort ? { phase: 'Cancelled', percent: 0 } : null);
+          settlePointCloudLoadFailure(err, {
+            format, fileName: file.name, modelId, stage: 'ingest', handleId: ingest.rendererHandle.id, isStale,
+            onStale: () => {
+              renderer.removePointCloudAsset(ingest.rendererHandle);
+              setClassCounts(ingest.rendererHandle.id, null);
+              unregisterPointCloudAlignment(ingest.rendererHandle.id);
+              setAlignmentAvailable(hasRegisteredPointCloudAlignment());
+              removePointCloudScanCache(ingest.rendererHandle.id); stopCopcLodStream(ingest.rendererHandle.id);
+              clearOwnedCanceller();
+            },
+            onCancelled: onPointCloudCancelled, updateModelError: updatePointCloudError,
+            showLoadError, onSettled: clearOwnedCanceller, settleLoadUi,
+          });
           return;
         }
         clearOwnedCanceller();

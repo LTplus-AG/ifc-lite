@@ -215,6 +215,12 @@ export function unresolvedMapUnit(where: string): GeoreferencingError {
   );
 }
 
+/** An empty read-back name can be carried through an existing unnamed IFC2X3 CRS. */
+export function restatesUnnamedEPSet(current: GeoreferencingState, name: unknown): boolean {
+  return name === '' && current.storage === 'propertySets'
+    && current.ProjectedCRS?.type === 'ePSet_ProjectedCRS' && current.ProjectedCRS.Name === '';
+}
+
 /** Validated, complete attribute sets for a `set`. */
 export function resolveFullInput(
   input: Pick<GeoreferencingSetInput, 'ProjectedCRS' | 'MapConversion' | 'rotationDegrees'>,
@@ -228,7 +234,8 @@ export function resolveFullInput(
     ['MapConversion.Northings', mcIn.Northings],
     ['MapConversion.OrthogonalHeight', mcIn.OrthogonalHeight],
   ], 'A georeferencing');
-  const crs: GeorefProjectedCRSAttributes = { Name: requireText(crsIn.Name, 'ProjectedCRS.Name') };
+  const unnamed = restatesUnnamedEPSet(ctx.current, crsIn.Name);
+  const crs: GeorefProjectedCRSAttributes = { Name: unnamed ? '' : requireText(crsIn.Name, 'ProjectedCRS.Name') };
   for (const f of CRS_FIELDS.slice(1, 6)) {
     if (crsIn[f] !== undefined) crs[f] = requireText(crsIn[f], `ProjectedCRS.${f}`);
   }
@@ -240,6 +247,9 @@ export function resolveFullInput(
     Northings: requireNumber(mcIn.Northings, 'MapConversion.Northings'),
     OrthogonalHeight: requireNumber(mcIn.OrthogonalHeight, 'MapConversion.OrthogonalHeight'),
   };
+  if (unnamed && mc.Eastings === 0 && mc.Northings === 0 && mc.OrthogonalHeight === 0) {
+    throw new GeoreferencingError('INVALID_INPUT', 'ProjectedCRS.Name is required when all three ePSet offsets are zero.', ['ProjectedCRS.Name']);
+  }
   const notes: string[] = [];
   const rotation = resolveRotation(mcIn, input.rotationDegrees);
   if (rotation.given === 'none') {
@@ -339,9 +349,10 @@ export function planSet(input: GeoreferencingSetInput, ctx: PlanContext): Georef
   const write = (canonical: string, kept: EPSetLocation | null, values: Array<[string, string | number, EPSetDataType]>): PropertySetOp[] => {
     const pset = kept?.name ?? canonical;
     const wanted = new Set(values.map(([prop]) => prop));
+    const existing = new Set(kept?.nominals.map(([name]) => name));
     return [
       ...(!kept && deletedHere.has(pset) ? [{ op: 'createSet' as const, hostId: anchor, pset }] : []),
-      ...Object.keys(kept?.values ?? {}).filter((prop) => !wanted.has(prop)).map((prop) => ({ op: 'deleteProperty' as const, hostId: anchor, pset, prop })),
+      ...[...existing].filter((prop) => !wanted.has(prop)).map((prop) => ({ op: 'deleteProperty' as const, hostId: anchor, pset, prop })),
       ...values.map(([prop, value, dataType]) => ({ op: 'set' as const, hostId: anchor, pset, prop, value, dataType })),
     ];
   };
@@ -352,7 +363,7 @@ export function planSet(input: GeoreferencingSetInput, ctx: PlanContext): Georef
     propertySetOps: [
       ...gone.ops,
       ...write(EPSET_MAP_CONVERSION, keep[0], ePSetValues(mc as unknown as Record<string, unknown>, MC_FIELDS)),
-      ...write(EPSET_PROJECTED_CRS, keep[1], ePSetValues(crs as unknown as Record<string, unknown>, CRS_FIELDS)),
+      ...write(EPSET_PROJECTED_CRS, keep[1], ePSetValues(crs as unknown as Record<string, unknown>, crs.Name ? CRS_FIELDS : CRS_FIELDS.slice(1))),
     ],
   };
 }

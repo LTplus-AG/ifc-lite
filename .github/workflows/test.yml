@@ -101,12 +101,26 @@ concurrency:
   # declines to. The `edited` run itself queues behind the in-flight one and is
   # evicted if a push arrives first, which is the right outcome.
   #
+  # A MERGIFY QUEUE DRAFT (a PR authored by mergify[bot]) NEVER CANCELS. The
+  # check keys on the author, not the head name, so a human PR on a `queue/...`
+  # or look-alike branch still cancels a superseded run on push. Its
+  # head commit is fixed for the draft's life (a changed tree gets a new
+  # draft), so a second run on the same ref tests the same tree and can only
+  # throw away a half-finished verdict. Mergify reads a cancelled run as
+  # "checks failed" and dequeues the PR: on 2026-12-04/05, 8 of 10 dequeued
+  # PRs had no failed job, only runs cancelled 5-28 min in by a later run on
+  # the same SHA. The later run now waits behind the first one; the
+  # cancel-closed-PR-runs workflow clears it once Mergify merges or closes the draft.
+  # A third run still evicts the second while it is PENDING (see above), but a
+  # pending run never started: it has no jobs and so no check runs, and the
+  # in-flight run's checks, which Mergify reads, are untouched.
+  #
   # A QUEUE REF (`queue/**` push) gets ONE group per ref and cancels: the queue
   # bot re-pushes a ref only to rebuild the batch, and the old batch's verdict
   # no longer matters. Only queue refs: a `main` push keeps its per-commit group
   # above and is never cancelled.
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'push' && !startsWith(github.ref, 'refs/heads/queue/') && github.sha || 'pull_request' }}
-  cancel-in-progress: ${{ (github.event_name == 'pull_request' && github.event.action != 'edited') || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) }}
+  cancel-in-progress: ${{ (github.event_name == 'pull_request' && github.event.action != 'edited' && github.event.pull_request.user.login != 'mergify[bot]') || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) }}
 
 permissions:
   contents: read
@@ -698,6 +712,7 @@ jobs:
               - 'tests/fixtures/ids/**'
               - 'tests/fixtures/renderer-density-6881/**'
               - 'tests/fixtures/tiled-federation/**'
+              - 'tests/vectors/**'
               # The UI overhaul's scene/council tooling (#8802) is walked by the
               # same conservative gate inputs as every other tests/ subtree.
               - 'tests/ui-scenes/**'
@@ -864,6 +879,10 @@ jobs:
     # in a few days; the prebuilt bundle remains a speed optimization only.
     runs-on: ${{ ((vars.SELF_HOSTED_QUEUE == 'true' && github.event_name == 'merge_group') || (vars.SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft == false && !contains(github.event.pull_request.labels.*.name, 'ci:hosted'))))) && fromJSON('["self-hosted","linux","x64","ifclite"]') || 'ubuntu-latest' }}
     timeout-minutes: 45
+    outputs:
+      # `true` when the WASM build cache built or restored the engine, and with
+      # it the decode-leak probe bundle (uploaded as `diff-decode-probe`).
+      wasm_cache_active: ${{ steps.wasmplan.outputs.active }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1084,91 +1103,13 @@ jobs:
           VITE_BUNDLE_ANALYSIS: "1"
         run: pnpm build
 
-      # #9584: the native .ifclite writer (rust/cache) against @ifc-lite/cache.
-      # Self-reproducible bytes across RAYON_NUM_THREADS, scalar sections
-      # byte-identical to the TS writer's for the same model, geometry equal
-      # after inflating every chunk, and the TS reader's acceptance and
-      # refusals; then two independent oracles: the data model against a TS
-      # parse of the same IFC, the meshes and CoordinateInfo against the
-      # canonical processing output. Needs cargo (armed by the rust filter,
-      # which lists the TS cache sources and these scripts) and the packages
-      # built above; committed fixtures mean it never runs empty, and the
-      # catalogued ones fetched above must be present.
-      - name: Native .ifclite writer conformance against @ifc-lite/cache
-        if: needs.changes.outputs.rust == 'true'
-        timeout-minutes: 15
-        env:
-          IFC_LITE_REQUIRE_FIXTURES: "1"
-        run: node scripts/cache-native-conformance.mjs
-
-      # Keep the score ratchet in build, not node-tests (skipped by fast PRs).
-      # This job has verified manifest fixtures and current workspace packages.
-      - name: Check structural coverage score ratchet
-        # Same env as "Build packages": VITE_BUNDLE_ANALYSIS is in turbo's build
-        # hash, so without it the scorer's turbo build misses that cache.
-        env:
-          VITE_BUNDLE_ANALYSIS: "1"
-        run: node tests/structural-coverage/score.mjs --check tests/structural-coverage/baseline/r13.json
-
-      # A separate feature bundle exposes only the test ownership probe.
-      # Do not overwrite pkg-diff or its committed production declarations.
-      # Runs after Build packages: the public-handle case imports packages/diff/dist.
-      # With the cache active the probe bundle was built (or restored) with
-      # the engine above, so only the test runs here.
-      - name: Fingerprint getter ownership (actual WASM, no skips)
-        if: needs.changes.outputs.wasm_prebuilt != 'true'
-        env:
-          WASM_CACHE_ACTIVE: ${{ steps.wasmplan.outputs.active }}
-        run: |
-          if [ "$WASM_CACHE_ACTIVE" = true ]; then
-            bash scripts/test-diff-decode-leaks.sh --test-only
-          else
-            pnpm test:diff-decode-leaks
-          fi
-
-      - name: Verify Rust fingerprint vectors against TypeScript
-        run: |
-          node scripts/diff-parity-vectors.mjs --check
-          node scripts/diff-core-vectors.mjs --check
-          node scripts/diff-content-vectors.mjs --check
-          node scripts/diff-split-vectors.mjs --check
-          node scripts/diff-successor-vectors.mjs --check
-          node scripts/diff-lineage-vectors.mjs --check
-          node scripts/diff-sidecar-vectors.mjs --check
-          node scripts/diff-sidecar-validation-vectors.mjs --check
-
-      # #7955 M2-B: the default (flag-off) viewer dist built above must not
-      # contain retained/SMLib code or assets.
-      - name: Verify default viewer is retained-free
-        run: node scripts/check-viewer-retained-free.mjs
-
-      # Fail the build if shared modules or a later static import pull these
-      # on-demand features back into the HTML/static-import startup closure.
-      - name: Verify viewer deferred panels remain lazy
-        run: node scripts/perf-ratchet/audit-viewer-eager.mjs --expect-lazy > "$RUNNER_TEMP/viewer-eager-breakdown.md"
-
-      # Perf ratchet, `bundle` family (#6959). `pnpm build` above already
-      # built the engine wasm and the viewer's dist/ (turbo builds apps/*
-      # too), so this only reads them: no second build. It MEASURES here and
-      # the `perf-ratchet` job JUDGES, so a ceiling breach goes red on its own
-      # check instead of failing `build` and skipping every lane that needs it.
-      # continue-on-error for the same reason: a measurer fault uploads no
-      # artifact, and `perf-ratchet` then fails on the missing download.
-      - name: Measure perf-ratchet bundle family
-        id: perf-ratchet-measure
-        continue-on-error: true
-        run: |
-          node scripts/perf-ratchet/measure-bundle.mjs --out "$RUNNER_TEMP/perf-ratchet/bundle.json"
-          printf '%s:%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$RUNNER_TEMP/perf-ratchet/bundle.attempt"
-
-      - name: Upload perf-ratchet measurements
-        if: steps.perf-ratchet-measure.outcome == 'success'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: perf-ratchet-measured
-          path: ${{ runner.temp }}/perf-ratchet/
-          retention-days: 7
-          if-no-files-found: error
+      # Nothing below this point may be a check: every lane that `needs: build`
+      # waits for this job to END, not for its artifacts, so each step here is
+      # on the critical path of the whole run. The checks that read the build
+      # (the .ifclite writer conformance, the structural coverage ratchet, the
+      # fingerprint getter test and vectors, the viewer bundle audits and the
+      # perf-ratchet measurement) run in `build-checks`, beside the test lanes,
+      # and the aggregate requires it like any other lane.
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1203,9 +1144,10 @@ jobs:
       # `vite preview` instead of rebuilding it per shard: measured 3.6 min x 4
       # shards of `pnpm build:e2e`, which with no turbo cache on the runner
       # rebuilt every package the viewer depends on before the vite build.
-      # Wherever viewer-e2e runs: PRs, or the merge queue in fast mode.
+      # Also read by `build-checks` (the retained-free and lazy-panel audits
+      # and the perf-ratchet bundle measurement), so it is uploaded on every
+      # run, not only where viewer-e2e runs.
       - name: Upload viewer app build
-        if: (github.event_name == 'pull_request' && needs.changes.outputs.lane != 'fast') || (github.event_name == 'merge_group' && vars.CI_PR_LANE == 'fast') || needs.changes.outputs.queue_push == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: viewer-dist
@@ -1216,6 +1158,178 @@ jobs:
           include-hidden-files: true
           retention-days: 1
           if-no-files-found: error
+
+      # The decode-leak probe bundle the WASM build cache built (or restored)
+      # with the engine, for `build-checks`' fingerprint getter test. Without
+      # the cache that job builds the probe itself.
+      - name: Upload decode-leak probe bundle
+        if: needs.changes.outputs.wasm_prebuilt != 'true' && steps.wasmplan.outputs.active == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diff-decode-probe
+          path: packages/wasm/pkg-diff-decode-test
+          retention-days: 1
+          if-no-files-found: error
+
+  # The checks that read `build`'s output but that no test lane needs, split out
+  # of `build` so the test lanes start as soon as the packages and WASM are
+  # uploaded: they waited for `build` to end, and these steps were ~5 min of it
+  # on merge-queue runs (2026-12). Same `if:` as `build`, so it runs wherever
+  # `build` does (both PR lanes, merge-queue batches, main) and skips with it.
+  # REQUIRED through the aggregate: it is in `test`'s `needs:` and results map
+  # like every other lane, so moving a step here drops no guard.
+  build-checks:
+    name: Build checks (conformance, ratchets, bundle)
+    needs: [changes, build]
+    if: (needs.changes.outputs.rust == 'true' || needs.changes.outputs.frontend == 'true' || needs.changes.outputs.perf_ratchet == 'true') && needs.changes.outputs.replay != 'true'
+    runs-on: ${{ ((vars.SELF_HOSTED_QUEUE == 'true' && github.event_name == 'merge_group') || (vars.SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft == false && !contains(github.event.pull_request.labels.*.name, 'ci:hosted'))))) && fromJSON('["self-hosted","linux","x64","ifclite"]') || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
+      - name: Restore pnpm store
+        if: github.ref != 'refs/heads/main'
+        uses: ./.github/actions/restore-pnpm-store
+      # Cargo for the .ifclite writer conformance (rust filter), and wasm-pack
+      # for the decode-leak probe when `build` had no WASM build cache to
+      # carry it. Its own cargo cache: `build` no longer compiles native code.
+      - name: Setup WASM build toolchain
+        if: needs.changes.outputs.rust == 'true' || (needs.changes.outputs.wasm_prebuilt != 'true' && needs.build.outputs.wasm_cache_active != 'true')
+        uses: ./.github/actions/setup-wasm-build
+        with:
+          cache-prefix: ci-build-checks
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Download build artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-output
+          path: packages
+      - name: Download viewer app build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: viewer-dist
+          path: apps/viewer/dist
+      - name: Download decode-leak probe bundle
+        if: needs.changes.outputs.wasm_prebuilt != 'true' && needs.build.outputs.wasm_cache_active == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: diff-decode-probe
+          path: packages/wasm/pkg-diff-decode-test
+      - name: Cache test fixtures
+        id: fixtures-cache
+        uses: ./.github/actions/main-cache
+        with:
+          path: tests/models
+          key: ci-fixtures-source-v2-${{ runner.os }}-${{ hashFiles('tests/models/manifest.json', 'tests/models/README.md', 'tests/models/.manifest-ignore') }}
+      - name: Fetch fixtures
+        if: steps.fixtures-cache.outputs.cache-hit != 'true'
+        run: pnpm fixtures
+      - name: Verify fixtures
+        run: pnpm fixtures:check
+
+      # Perf ratchet, `bundle` family (#6959). `build`'s `pnpm build` built the
+      # engine wasm and the viewer's dist/ (turbo builds apps/* too), both
+      # downloaded above, so this only reads them: no second build. It
+      # MEASURES here and the `perf-ratchet` job JUDGES, so a ceiling breach
+      # goes red on its own check. First in the job and continue-on-error, so
+      # a later check failing here still leaves the measurement to judge; a
+      # measurer fault uploads no artifact, and `perf-ratchet` then fails on
+      # the missing download.
+      - name: Measure perf-ratchet bundle family
+        id: perf-ratchet-measure
+        continue-on-error: true
+        run: |
+          node scripts/perf-ratchet/measure-bundle.mjs --out "$RUNNER_TEMP/perf-ratchet/bundle.json"
+          printf '%s:%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$RUNNER_TEMP/perf-ratchet/bundle.attempt"
+
+      - name: Upload perf-ratchet measurements
+        if: steps.perf-ratchet-measure.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: perf-ratchet-measured
+          path: ${{ runner.temp }}/perf-ratchet/
+          retention-days: 7
+          if-no-files-found: error
+          # A rerun of build-checks uploads the same name again; replace it so
+          # the rerun reaches the checks after this step. perf-ratchet reads
+          # the artifact only after every attempt has finished.
+          overwrite: true
+
+      # #9584: the native .ifclite writer (rust/cache) against @ifc-lite/cache.
+      # Self-reproducible bytes across RAYON_NUM_THREADS, scalar sections
+      # byte-identical to the TS writer's for the same model, geometry equal
+      # after inflating every chunk, and the TS reader's acceptance and
+      # refusals; then two independent oracles: the data model against a TS
+      # parse of the same IFC, the meshes and CoordinateInfo against the
+      # canonical processing output. Needs cargo (armed by the rust filter,
+      # which lists the TS cache sources and these scripts) and the packages
+      # `build` built (downloaded above); committed fixtures mean it never runs
+      # empty, and the catalogued ones fetched above must be present.
+      - name: Native .ifclite writer conformance against @ifc-lite/cache
+        if: needs.changes.outputs.rust == 'true'
+        timeout-minutes: 15
+        env:
+          IFC_LITE_REQUIRE_FIXTURES: "1"
+        run: node scripts/cache-native-conformance.mjs
+
+      # Keep the score ratchet off node-tests (skipped by fast PRs): this job
+      # runs in both lanes, with verified manifest fixtures and the packages
+      # `build` built for this commit. STRUCTURAL_COVERAGE_PREBUILT skips the
+      # scorer's own `turbo build`s (its packages and the CLI probe's): this
+      # runner has no turbo cache, so they would rebuild every package (and,
+      # with wasm-pack set up for the conformance step, the engine) only to
+      # reproduce the dist/ downloaded above. Measured on this PR's first run:
+      # 10.1 min with the CLI probe still building, against 0.6 min in `build`.
+      - name: Check structural coverage score ratchet
+        env:
+          STRUCTURAL_COVERAGE_PREBUILT: "1"
+        run: node tests/structural-coverage/score.mjs --check tests/structural-coverage/baseline/r13.json
+
+      # A separate feature bundle exposes only the test ownership probe.
+      # Do not overwrite pkg-diff or its committed production declarations.
+      # The public-handle case imports packages/diff/dist (downloaded above).
+      # With the cache active `build` built (or restored) the probe bundle with
+      # the engine and uploaded it, so only the test runs here.
+      - name: Fingerprint getter ownership (actual WASM, no skips)
+        if: needs.changes.outputs.wasm_prebuilt != 'true'
+        env:
+          WASM_CACHE_ACTIVE: ${{ needs.build.outputs.wasm_cache_active }}
+        run: |
+          if [ "$WASM_CACHE_ACTIVE" = true ]; then
+            bash scripts/test-diff-decode-leaks.sh --test-only
+          else
+            pnpm test:diff-decode-leaks
+          fi
+
+      - name: Verify Rust fingerprint vectors against TypeScript
+        run: |
+          node scripts/diff-parity-vectors.mjs --check
+          node scripts/diff-core-vectors.mjs --check
+          node scripts/diff-content-vectors.mjs --check
+          node scripts/diff-split-vectors.mjs --check
+          node scripts/diff-successor-vectors.mjs --check
+          node scripts/diff-lineage-vectors.mjs --check
+          node scripts/diff-sidecar-vectors.mjs --check
+          node scripts/diff-sidecar-validation-vectors.mjs --check
+
+      # #7955 M2-B: the default (flag-off) viewer dist `build` built must not
+      # contain retained/SMLib code or assets.
+      - name: Verify default viewer is retained-free
+        run: node scripts/check-viewer-retained-free.mjs
+
+      # Fail the build if shared modules or a later static import pull these
+      # on-demand features back into the HTML/static-import startup closure.
+      - name: Verify viewer deferred panels remain lazy
+        run: node scripts/perf-ratchet/audit-viewer-eager.mjs --expect-lazy > "$RUNNER_TEMP/viewer-eager-breakdown.md"
 
   # #3661: text review missed 10/10 independently confirmed defect cases even
   # after rubric retuning. This asks the executable question instead: do this
@@ -1477,11 +1591,13 @@ jobs:
   # location (scripts/typecheck-native-shadow.mjs).
   # Report only: continue-on-error, absent from the aggregate's `needs:`, and
   # not a ruleset or Mergify context. The required Typecheck stays on TS6.
-  # Skipped in the merge queue (and on `queue/**` pushes), which gets no signal from it.
+  # Skipped in the merge queue (and on `queue/**` pushes), which gets no signal
+  # from it, and on routine PR pushes unless `CI_TS7_SHADOW == 'on'` or `ci:full`
+  # is set (keeps PR runner usage lean while preserving main-branch telemetry).
   typecheck-native:
     name: Typecheck (TS7 shadow)
     needs: [changes, build]
-    if: (needs.changes.outputs.frontend == 'true') && needs.changes.outputs.replay != 'true' && github.event_name != 'merge_group' && needs.changes.outputs.queue_push != 'true'
+    if: (needs.changes.outputs.frontend == 'true') && needs.changes.outputs.replay != 'true' && github.event_name != 'merge_group' && needs.changes.outputs.queue_push != 'true' && (github.event_name != 'pull_request' || vars.CI_TS7_SHADOW == 'on' || contains(github.event.pull_request.labels.*.name, 'ci:full'))
     continue-on-error: true
     runs-on: ${{ ((vars.SELF_HOSTED_QUEUE == 'true' && github.event_name == 'merge_group') || (vars.SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft == false && !contains(github.event.pull_request.labels.*.name, 'ci:hosted'))))) && fromJSON('["self-hosted","linux","x64","ifclite"]') || 'ubuntu-latest' }}
     timeout-minutes: 25
@@ -1566,13 +1682,18 @@ jobs:
 
   # The viewer suite is split out of node-tests. It outgrew eight serial
   # shards (#7360) and ran on sixteen before VIEWER_TEST_CONCURRENCY was set
-  # to 2. With two files running at a time, fourteen shards retain enough
-  # headroom for runner variability and free two hosted slots per queue run.
+  # to 2. With two files running at a time it ran on fourteen; twenty shards
+  # take ~3-4 min off the queue run's critical path (median shard ~12 -> 8.6
+  # min), since the build no longer waits on post-build checks.
   #
   # Rollback: unset VIEWER_TEST_CONCURRENCY to run serially with a 35-minute
-  # job cap. To restore sixteen jobs as well, restore the viewer matrix,
-  # both TEST_SHARDS settings and the manifest count together. PR review
-  # signal and the dirty-PR scanner derive check names from literal lists.
+  # job cap. To change the shard count (back to fourteen, or to sixteen),
+  # change these together, or scripts-tests fails: the viewer matrix, both
+  # TEST_SHARDS settings, the manifest count, `SHARDS` in
+  # scripts/viewer-test-shards.test.mjs, and the shard-lane lists in
+  # scripts/lib/pr-review-signal.mjs and its tests
+  # (scripts/lib/pr-review-signal.test.mjs, scripts/check-pr-review-signal.test.mjs).
+  # PR review signal and the dirty-PR scanner derive check names from literal lists.
   #
   # The selector packs measured files from apps/viewer/test-durations.json
   # longest first onto the least-loaded shard. Adding or removing a file
@@ -1628,7 +1749,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
     env:
       HAS_MERGIFY_TOKEN: ${{ secrets.MERGIFY_TOKEN != '' }}
     steps:
@@ -1701,7 +1822,7 @@ jobs:
         continue-on-error: ${{ vars.CI_SHARD_RETRY == 'on' }}
         env:
           NODE_OPTIONS: --test-reporter=tap --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=mergify-junit.xml --test-reporter=${{ github.workspace }}/scripts/lib/test-file-reporter.mjs --test-reporter-destination=${{ runner.temp }}/viewer-test-file-durations.json${{ (vars.CI_SHARD_RETRY == 'shadow' || vars.CI_SHARD_RETRY == 'on') && format(' --test-reporter=tap --test-reporter-destination={0}/viewer-attempt1.tap', runner.temp) || '' }}
-          TEST_SHARDS: '14'
+          TEST_SHARDS: '20'
           TEST_SHARD: ${{ matrix.shard }}
           # Bounded by apps/viewer's test script, the one place the rule lives.
           # The serial timing refresh uses TAP logs. Concurrency 2 uses
@@ -1751,7 +1872,7 @@ jobs:
           JOB_TIMEOUT_MINUTES: ${{ vars.VIEWER_TEST_CONCURRENCY == '2' && 25 || 35 }}  # this job's timeout-minutes
           TAP_FILE: ${{ runner.temp }}/viewer-attempt1.tap
           REPORT_DIR: ${{ runner.temp }}/shard-retry
-          TEST_SHARDS: '14'
+          TEST_SHARDS: '20'
           TEST_SHARD: ${{ matrix.shard }}
           VIEWER_TEST_CONCURRENCY: ${{ vars.VIEWER_TEST_CONCURRENCY }}
       - name: Upload the retry record
@@ -2465,7 +2586,7 @@ jobs:
   scripts-tests:
     name: Node scripts tests (shard ${{ matrix.shard }}/2)
     needs: [changes, build]
-    if: (needs.changes.outputs.frontend == 'true' || needs.changes.outputs.rust == 'true') && needs.changes.outputs.replay != 'true'
+    if: (needs.changes.outputs.frontend == 'true' || needs.changes.outputs.rust == 'true') && needs.changes.outputs.replay != 'true' && needs.changes.outputs.lane != 'fast'
     runs-on: ${{ ((vars.SELF_HOSTED_QUEUE == 'true' && github.event_name == 'merge_group') || (vars.SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft == false && !contains(github.event.pull_request.labels.*.name, 'ci:hosted'))))) && fromJSON('["self-hosted","linux","x64","ifclite"]') || 'ubuntu-latest' }}
     timeout-minutes: 25
     strategy:
@@ -4221,7 +4342,7 @@ jobs:
   docs-site:
     name: Docs site build (mkdocs --strict)
     needs: changes
-    if: (needs.changes.outputs.docs == 'true') && needs.changes.outputs.replay != 'true'
+    if: (needs.changes.outputs.docs == 'true') && needs.changes.outputs.replay != 'true' && needs.changes.outputs.lane != 'fast'
     # Build declarations and the searchable reference before MkDocs; no Rust setup is needed.
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -4565,11 +4686,14 @@ jobs:
   # so it needs no install and no build of its own.
   perf-ratchet:
     name: Perf ratchet ceilings
-    needs: [changes, build, native-instructions]
+    needs: [changes, build, build-checks, native-instructions]
     # An explicit status predicate permits skipped native measurements and retires
     # cancelled runs (#7247). Failed measurements remain red in the aggregate.
+    # `build-checks` measures first, so a later check failing there still
+    # leaves a measurement to judge here.
     if: >-
       !cancelled() && needs.build.result == 'success'
+      && (needs.build-checks.result == 'success' || needs.build-checks.result == 'failure')
       && (needs.native-instructions.result == 'success' || needs.native-instructions.result == 'skipped')
       && (needs.changes.outputs.rust == 'true' || needs.changes.outputs.frontend == 'true' || needs.changes.outputs.perf_ratchet == 'true')
     runs-on: ubuntu-latest
@@ -4591,7 +4715,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-      # Fails the job when `build` produced no measurement: a gate that cannot
+      # Fails the job when `build-checks` produced no measurement: a gate that cannot
       # find its input is red, never a skipped comparison.
       - name: Download perf-ratchet measurements
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -4760,7 +4884,7 @@ jobs:
 
   test:
     name: Build + WASM + Rust + Node
-    needs: [changes, build, revert-oracle, typecheck, lint, node-guards, scripts-tests, node-tests, provenance-tests, viewer-tests, viewer-e2e, rust-tests, rust-retained, rust-full, rust-semver, geometry-census, csg-accept-gates, plato-check, docs-checks, docs-site, agents-md, license-headers, silent-revert, native-instructions, perf-ratchet, release-pr, native-adapter, native-adapter-reuse, native-adapter-verdict]
+    needs: [changes, build, build-checks, revert-oracle, typecheck, lint, node-guards, scripts-tests, node-tests, provenance-tests, viewer-tests, viewer-e2e, rust-tests, rust-retained, rust-full, rust-semver, geometry-census, csg-accept-gates, plato-check, docs-checks, docs-site, agents-md, license-headers, silent-revert, native-instructions, perf-ratchet, release-pr, native-adapter, native-adapter-reuse, native-adapter-verdict]
     # Preserve failed/skipped dependency judgement, but retire cancelled workflows (#7247).
     # `changes` is skipped ONLY on a queue push with QUEUE_REF_CI off (its `if:`);
     # then nothing ran, and this gate is skipped rather than reporting `success`.
@@ -4868,6 +4992,7 @@ jobs:
             # keeps this map and the `needs:` list above in step.
             [changes]="${{ needs.changes.result }}"
             [build]="${{ needs.build.result }}"
+            [build-checks]="${{ needs.build-checks.result }}"
             [revert-oracle]="${{ needs.revert-oracle.result }}"
             [typecheck]="${{ needs.typecheck.result }}"
             [lint]="${{ needs.lint.result }}"

@@ -5,8 +5,8 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  CONTEXTS_PAGE_QUERY,
   buildWorldQuery,
-  checkRunState,
   foldMergeable,
   grokCommits,
   grokMarker,
@@ -24,6 +24,7 @@ describe('PR mapping', () => {
     const s = toPrState(rawPr(7));
     expect(s).toMatchObject({
       number: 7,
+      baseRef: 'main',
       headRef: 'feat/7',
       headRepoIsFork: false,
       draft: false,
@@ -33,32 +34,22 @@ describe('PR mapping', () => {
       reviewPostedAtHead: true,
       changesFiles: ['packages/x/src/a.ts'],
     });
+    expect(toPrState(rawPr(7, { baseRefName: 'release/v2' })).baseRef).toBe('release/v2');
     expect(s.checks).toEqual({ CLA: 'success', 'PR review signal': 'success', 'Review posted': 'success', 'PR viewer selection': 'success' });
   });
 
-  it('folds duplicate check contexts to the worst state', () => {
-    const pr = rawPr(1);
-    pr.head.nodes[0].commit.statusCheckRollup?.contexts.nodes.push(
-      { __typename: 'CheckRun', name: 'CLA', status: 'COMPLETED', conclusion: 'FAILURE' },
-      { __typename: 'CheckRun', name: 'PR review signal', status: 'IN_PROGRESS', conclusion: null },
-    );
-    const s = toPrState(pr);
-    expect(s.checks.CLA).toBe('failure');
-    expect(s.checks['PR review signal']).toBe('pending');
+  it('asks GitHub for check-run start times in both context queries', () => {
+    const q = buildWorldQuery({ labels: ['queue'], extraPrs: [], controlIssue: 0, firstPage: true, pageSize: 5 });
+    expect(q).toContain('... on CheckRun { databaseId name status conclusion startedAt completedAt }');
+    expect(q).toContain('reviewDecision');
+    expect(CONTEXTS_PAGE_QUERY).toContain('... on CheckRun { databaseId name status conclusion startedAt completedAt }');
   });
 
-  it('a skipped duplicate never hides a success: CLA reports SKIPPED and SUCCESS on every ifc-lite head', () => {
-    // Read live from ifc-lite PR heads (2026-12-01): two CLA check runs, one
-    // SKIPPED and one SUCCESS. GitHub's required-check rule passes this; so must we.
-    const pr = rawPr(1);
-    const nodes = pr.head.nodes[0].commit.statusCheckRollup?.contexts.nodes ?? [];
-    nodes.unshift({ __typename: 'CheckRun', name: 'CLA', status: 'COMPLETED', conclusion: 'SKIPPED' });
-    expect(toPrState(pr).checks.CLA).toBe('success');
-    const onlySkipped = rawPr(2);
-    const n2 = onlySkipped.head.nodes[0].commit.statusCheckRollup?.contexts.nodes ?? [];
-    n2.splice(0, 1, { __typename: 'CheckRun', name: 'CLA', status: 'COMPLETED', conclusion: 'SKIPPED' });
-    // Skipped alone is not green: readiness reports it as not reported.
-    expect(toPrState(onlySkipped).checks.CLA).toBe('skipped');
+  it('maps CHANGES_REQUESTED reviewDecision to changesRequested without flagging clean verdicts', () => {
+    expect(toPrState(rawPr(1, { reviewDecision: 'CHANGES_REQUESTED' })).changesRequested).toBe(true);
+    for (const reviewDecision of ['APPROVED', 'REVIEW_REQUIRED', null, undefined] as const) {
+      expect(toPrState(rawPr(1, { reviewDecision })).changesRequested).toBeUndefined();
+    }
   });
 
   it('binds Review posted to the current head only', () => {
@@ -93,12 +84,6 @@ describe('PR mapping', () => {
     expect(foldMergeable('MERGEABLE', 'DRAFT')).toBe('clean');
   });
 
-  it('maps check-run conclusions', () => {
-    expect(checkRunState('COMPLETED', 'NEUTRAL')).toBe('success');
-    expect(checkRunState('COMPLETED', 'SKIPPED')).toBe('skipped');
-    expect(checkRunState('COMPLETED', 'STARTUP_FAILURE')).toBe('failure');
-    expect(checkRunState('QUEUED', null)).toBe('pending');
-  });
 });
 
 describe('markers and commands', () => {
@@ -170,6 +155,7 @@ describe('workflow approval and comment heads', () => {
 describe('buildWorldQuery', () => {
   it('fetches batch PRs and the control issue on the first page only', () => {
     const first = buildWorldQuery({ labels: ['queue', 'mergify-trial'], extraPrs: [12, 15], controlIssue: 9, firstPage: true, pageSize: 25 });
+    expect(first).toContain('baseRefName');
     expect(first).toContain('labels: ["queue", "mergify-trial"]');
     expect(first).toContain('pr12: pullRequest(number: 12)');
     expect(first).toContain('control: issue(number: 9)');

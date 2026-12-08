@@ -8,27 +8,12 @@
  * (mergeability, duplicate check contexts, truncated connections) is
  * unit-tested on plain objects.
  *
- * Folding rules, all fail-closed:
- * - A required name can report through two sources: check runs and commit
- *   statuses (`StatusContext`, which the rollup holds once per context, the
- *   latest). ifc-lite's `CLA` is a commit status set by `cla.yml`; the same
- *   job's check runs named `CLA` are often only `skipped` (issue_comment
- *   events), and on 102 of 276 heads Mergify merged in 2026-11-24..12-01 the
- *   status was the only green `CLA`. Each source is folded on its own, then
- *   the two are combined (`combineSources`): a failure in either is red, then
- *   pending in either waits, then a success in either is green. Red wins over
- *   a green from the other source on purpose: GitHub branch protection would
- *   accept either green, but a red `CLA` status is the signature check
- *   saying no, and the queue never merges on a contradiction.
- * - Duplicate check runs with one name (reruns, two workflows) fold to the
- *   worst state: failure > pending > success > skipped. A skipped duplicate
- *   never hides a success (`CLA`: one skipped and one successful run on most
- *   heads, which GitHub's required-check rule passes). Only skipped alone
- *   stays `skipped`, which readiness does not count as green, and neither
- *   does a name with no check run and no status (`missing`).
+ * Folding rules, all fail-closed (the check-context rules, from check runs
+ * and commit statuses, are in check-run-fold.ts):
  * - More than 100 check contexts: the reader pages the rest (heads carry 120
- *   to 180 check runs); if paging stops early the head is treated as having
- *   unread checks and every required check that was not seen stays missing.
+ *   to 180 check runs), several heads per follow-up query. If paging stops
+ *   early the head is treated as having unread checks and every required
+ *   check that was not seen stays missing.
  * - More than 100 review threads with none unresolved in the first page
  *   counts as one unresolved thread: the queue never admits a PR it could not
  *   read fully. A truncated file list is completed by REST in the reader.
@@ -36,6 +21,11 @@
 
 import type { CheckState, GrokCommit, Mergeable, Millis, PrState, WorkflowApproval } from '../core/world.js';
 import { BOT_COMMENT_MARKER } from './apply-types.js';
+import { foldContexts, type RawContext } from './check-run-fold.js';
+
+// Check-run folding lives in check-run-fold.ts; re-exported for existing callers.
+export { checkRunState, combineSources, foldContexts, provablyNewer, statusContextState, supersededCancel } from './check-run-fold.js';
+export type { RawContext } from './check-run-fold.js';
 
 /** The `Review posted` check: the reviewer's verdict reached the current head. */
 export const REVIEW_POSTED_CHECK = 'Review posted';
@@ -59,10 +49,12 @@ fragment QueuePr on PullRequest {
   body
   isDraft
   isCrossRepository
+  baseRefName
   headRefName
   headRefOid
   mergeable
   mergeStateStatus
+  reviewDecision
   author { login }
   labels(first: 50) { nodes { name } }
   files(first: 100) { pageInfo { hasNextPage } nodes { path } }
@@ -73,7 +65,7 @@ fragment QueuePr on PullRequest {
       pageInfo { hasNextPage endCursor }
       nodes {
         __typename
-        ... on CheckRun { name status conclusion }
+        ... on CheckRun { databaseId name status conclusion startedAt completedAt }
         ... on StatusContext { context state }
       }
     } } } }
@@ -135,10 +127,6 @@ export interface RawContexts {
   nodes: Array<RawContext | Record<string, never>>;
 }
 
-export type RawContext =
-  | { __typename: 'CheckRun'; name: string; status: string; conclusion: string | null }
-  | { __typename: 'StatusContext'; context: string; state: string };
-
 export interface RawPr {
   number: number;
   state: 'OPEN' | 'CLOSED' | 'MERGED';
@@ -146,10 +134,12 @@ export interface RawPr {
   body: string | null;
   isDraft: boolean;
   isCrossRepository: boolean;
+  baseRefName?: string;
   headRefName: string;
   headRefOid: string;
   mergeable: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN';
   mergeStateStatus: string;
+  reviewDecision?: 'APPROVED' | 'CHANGES_REQUESTED' | 'REVIEW_REQUIRED' | null;
   author: { login: string } | null;
   labels: { nodes: Array<{ name: string }> };
   files: { pageInfo: { hasNextPage: boolean }; nodes: Array<{ path: string }> };
@@ -169,7 +159,7 @@ export const CONTEXTS_PAGE_QUERY = `query QueueContexts($owner: String!, $name: 
         pageInfo { hasNextPage endCursor }
         nodes {
           __typename
-          ... on CheckRun { name status conclusion }
+          ... on CheckRun { databaseId name status conclusion startedAt completedAt }
           ... on StatusContext { context state }
         }
       } } }
@@ -177,8 +167,42 @@ export const CONTEXTS_PAGE_QUERY = `query QueueContexts($owner: String!, $name: 
   }
 }`;
 
+/** Heads whose next context page is fetched in one `QueueContextsBatch` round. A lone head stays on `QueueContexts`. */
+const CONTEXTS_BATCH_SIZE = 10;
+
+const QUEUE_CONTEXT_PAGE = `fragment QueueContextPage on StatusCheckRollupContextConnection {
+  pageInfo { hasNextPage endCursor }
+  nodes {
+    __typename
+    ... on CheckRun { databaseId name status conclusion startedAt completedAt }
+    ... on StatusContext { context state }
+  }
+}`;
+
+/**
+ * One follow-up page of check contexts for `count` commit oids.
+ * Variables are `$owner`, `$name`, then `$oid0` / `$after0` through `count - 1`.
+ */
+export function buildContextsBatchQuery(count: number): string {
+  if (!Number.isInteger(count) || count < 1 || count > CONTEXTS_BATCH_SIZE) {
+    throw new Error(`context batch covers 1..${CONTEXTS_BATCH_SIZE} commits, not ${count}`);
+  }
+  const vars = ['$owner: String!', '$name: String!'];
+  const selections: string[] = [];
+  for (let i = 0; i < count; i++) {
+    vars.push(`$oid${i}: GitObjectID!`, `$after${i}: String`);
+    selections.push(`    c${i}: object(oid: $oid${i}) { ... on Commit { statusCheckRollup { contexts(first: 100, after: $after${i}) { ...QueueContextPage } } } }`);
+  }
+  return [`query QueueContextsBatch(${vars.join(', ')}) {`, `  repository(owner: $owner, name: $name) {`, ...selections, `  }`, `}`, QUEUE_CONTEXT_PAGE].join('\n');
+}
+
 export interface RawContextsPage {
   repository: { object: { statusCheckRollup?: { contexts: RawContexts } | null } | null } | null;
+}
+
+/** `QueueContextsBatch`: alias `c0` .. `c{n-1}` is that head's next context page, or null when GitHub omitted it. */
+export interface RawContextsBatchPage {
+  repository: { [alias: `c${number}`]: { statusCheckRollup?: { contexts: RawContexts } | null } | null } | null;
 }
 
 export interface RawWorldPage {
@@ -193,34 +217,6 @@ export interface RawWorldPage {
 // ---------------------------------------------------------------------------
 // Mapping
 // ---------------------------------------------------------------------------
-
-const RANK: Record<CheckState, number> = { skipped: 0, success: 1, missing: 2, pending: 3, failure: 4 };
-
-function worst(a: CheckState | undefined, b: CheckState): CheckState {
-  return a === undefined || RANK[b] > RANK[a] ? b : a;
-}
-
-export function checkRunState(status: string, conclusion: string | null): CheckState {
-  if (status !== 'COMPLETED') return 'pending';
-  switch (conclusion) {
-    case 'SUCCESS':
-    case 'NEUTRAL':
-      return 'success';
-    case 'SKIPPED':
-      return 'skipped';
-    case null:
-      return 'pending';
-    default:
-      // FAILURE, TIMED_OUT, CANCELLED, ACTION_REQUIRED, STARTUP_FAILURE, STALE
-      return 'failure';
-  }
-}
-
-export function statusContextState(state: string): CheckState {
-  if (state === 'SUCCESS') return 'success';
-  if (state === 'PENDING' || state === 'EXPECTED') return 'pending';
-  return 'failure';
-}
 
 export function foldMergeable(mergeable: RawPr['mergeable'], mergeStateStatus: string): Mergeable {
   if (mergeable === 'CONFLICTING' || mergeStateStatus === 'DIRTY') return 'dirty';
@@ -238,31 +234,10 @@ export function foldMergeable(mergeable: RawPr['mergeable'], mergeStateStatus: s
   }
 }
 
-/**
- * One required name's state from its check runs and its commit status, each
- * already folded within its source. Fail-closed: failure in either source is
- * red, then pending in either waits, then a success in either is green, then
- * skipped, then missing (neither source reported).
- */
-export function combineSources(runs: CheckState | undefined, status: CheckState | undefined): CheckState {
-  const both = [runs, status];
-  for (const s of ['failure', 'pending', 'success', 'skipped'] as const) if (both.includes(s)) return s;
-  return 'missing';
-}
-
 export function foldChecks(pr: RawPr): Record<string, CheckState> {
-  const runs: Record<string, CheckState> = {};
-  const statuses: Record<string, CheckState> = {};
   const commit = pr.head.nodes[0]?.commit;
   if (!commit || commit.oid !== pr.headRefOid) return {};
-  for (const node of commit.statusCheckRollup?.contexts.nodes ?? []) {
-    if (!('__typename' in node)) continue;
-    if (node.__typename === 'CheckRun') runs[node.name] = worst(runs[node.name], checkRunState(node.status, node.conclusion));
-    else statuses[node.context] = worst(statuses[node.context], statusContextState(node.state));
-  }
-  const out: Record<string, CheckState> = {};
-  for (const name of new Set([...Object.keys(runs), ...Object.keys(statuses)])) out[name] = combineSources(runs[name], statuses[name]);
-  return out;
+  return foldContexts(commit.statusCheckRollup?.contexts.nodes ?? []);
 }
 
 export function unresolvedThreads(pr: RawPr): number {
@@ -282,6 +257,7 @@ export function toPrState(pr: RawPr, headSeenAt: Millis = Number.POSITIVE_INFINI
     number: pr.number,
     headSha: pr.headRefOid,
     headRef: pr.headRefName,
+    ...(pr.baseRefName !== undefined ? { baseRef: pr.baseRefName } : {}),
     headRepoIsFork: pr.isCrossRepository,
     forkWorkflowsApproved: false,
     draft: pr.isDraft,
@@ -290,6 +266,7 @@ export function toPrState(pr: RawPr, headSeenAt: Millis = Number.POSITIVE_INFINI
     checks,
     checksIncomplete: commit?.statusCheckRollup?.contexts.pageInfo?.hasNextPage === true,
     unresolvedThreads: unresolvedThreads(pr),
+    ...(pr.reviewDecision === 'CHANGES_REQUESTED' ? { changesRequested: true } : {}),
     reviewPostedAtHead: checks[REVIEW_POSTED_CHECK] === 'success',
     changesFiles: pr.files.nodes.map((f) => f.path),
     workflowApproval: workflowApproval(pr, headSeenAt),

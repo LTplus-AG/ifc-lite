@@ -18,6 +18,8 @@
 import { createServer } from 'node:http';
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { extname, join, normalize, sep } from 'node:path';
+import { interactiveProbeIfcx, isIfcxOpen } from './viewer-load-probe-ifcx.mjs';
+import { armLoadClock } from './viewer-load-probe-clock.mjs';
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.wasm': 'application/wasm', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml',
@@ -137,39 +139,6 @@ export async function openViewerPage(context, url, { onFailure } = {}) {
 }
 
 /**
- * In page: arm the clock and its explicit readiness witnesses. Returns t0 (the arm).
- * - `change`: the file input's change event, in a capture listener. The load
- *   clock starts there, so a busy boot tail delaying the event's dispatch is
- *   reported as input delay instead of being counted as load time (H2).
- * - `publishPaint`: the next frame after the store first holds every model's
- *   populated data store; `settle`/`settlePaint`: the store leaving its
- *   loading state with every model complete, and the next frame after it (H7).
- */
-function armLoadClock(count) {
-  const store = globalThis.__ifc_lite_viewer_store__;
-  globalThis.__benchSettle?.unsub?.();
-  const modelsOf = (s) => [...(s.models?.values?.() ?? [])];
-  const isSettled = (s) => {
-    const models = modelsOf(s);
-    return !s.loading && models.length >= count && models.every((m) => m.loadState === 'complete' || m.loadState === undefined);
-  };
-  const isPublished = (s) => { const models = modelsOf(s); return models.length >= count && models.every((m) => m.ifcDataStore); };
-  const frame = (key) => requestAnimationFrame(() => { st[key] = performance.now(); });
-  const st = { at: null, prev: isSettled(store.getState()), unsub: null, change: null, publish: null, publishPaint: null, settlePaint: null };
-  st.unsub = store.subscribe((s) => {
-    const ok = isSettled(s);
-    if (ok && !st.prev) { st.at = performance.now(); st.settlePaint = null; frame('settlePaint'); }
-    if (!ok) { st.at = null; st.settlePaint = null; }
-    st.prev = ok;
-    if (st.publish === null && isPublished(s)) { st.publish = performance.now(); frame('publishPaint'); }
-  });
-  const input = document.getElementById('file-input-open');
-  input?.addEventListener('change', () => { st.change ??= performance.now(); }, { capture: true, once: true });
-  globalThis.__benchSettle = st;
-  return (globalThis.__benchT0 = performance.now());
-}
-
-/**
  * In page: null until every model is fully interactive, then timings relative to the input event.
  * Gate on top of the span rule: the viewer's own settled check (`__ifc_lite_scene_settled__`: store not
  * streaming, renderer scene with no queued meshes, no streaming fragments, no finalize running; and, when the
@@ -265,14 +234,20 @@ export function interactiveProbe(count) {
 /**
  * Open `files` through the viewer's file input and wait until every model is
  * fully interactive. Timings are relative to the input event on the page clock.
+ * `overlayCommit` picks through the add-model input instead: IFCX files added to
+ * an open IFCX model go to `addIfcxOverlays`, which replaces it with the recomposed stack.
  */
-export async function openAndWaitInteractive(page, files, { timeoutMs = 45 * 60 * 1000 } = {}) {
-  const t0 = await page.evaluate(armLoadClock, files.length);
-  await page.locator('#file-input-open').setInputFiles(files);
-  const handle = await page.waitForFunction(interactiveProbe, files.length, { timeout: timeoutMs, polling: 100 });
+export async function openAndWaitInteractive(page, files, { timeoutMs = 45 * 60 * 1000, overlayCommit = false } = {}) {
+  // IFCX emits neither milestone the IFC rule waits for, so it has its own rule (viewer-load-probe-ifcx.mjs); several
+  // IFCX files open as one composed stack (useFileCommands.tsx routeOpenedFiles): one load, one model.
+  const ifcx = isIfcxOpen(files), count = ifcx ? 1 : files.length;
+  const inputId = overlayCommit ? 'file-input-add' : 'file-input-open';
+  const t0 = await page.evaluate(armLoadClock, { count, replaces: overlayCommit, inputId });
+  await page.locator(`#${inputId}`).setInputFiles(files);
+  const handle = await page.waitForFunction(ifcx ? interactiveProbeIfcx : interactiveProbe, count, { timeout: timeoutMs, polling: 100 });
   const value = await handle.jsonValue();
   await page.evaluate(() => globalThis.__benchSettle?.unsub?.());
-  // A load whose scene never settles is a failed sample with its reason, never a silent mark.
+  if (value.error) throw new Error(value.error); // a failed sample with its reason, never a silent mark: also a scene that never settles
   if (value.sceneSettleTimedOut) throw new Error(`scene never settled: the viewer still reported an unsettled scene ${value.sceneSettleHeldMs} ms after the load was otherwise ready`);
   return { ...value, t0 };
 }

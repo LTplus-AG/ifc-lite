@@ -1,5 +1,27 @@
 # @ifc-lite/lists
 
+## 3.3.13
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @ifc-lite/rules@0.8.14
+
+## 3.3.12
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @ifc-lite/rules@0.8.13
+
+## 3.3.11
+
+### Patch Changes
+
+- [#12591](https://github.com/LTplus-AG/ifc-lite/pull/12591) [`3872aa8`](https://github.com/LTplus-AG/ifc-lite/commit/3872aa824d54837cc19c20181ccbb5203aa67074) Thanks [@petruconduraru](https://github.com/petruconduraru)! - The Door Schedule and Window Schedule presets now fill Width and Height from the opening's OverallWidth and OverallHeight when the model has no Qto_DoorBaseQuantities or Qto_WindowBaseQuantities, so models from most authoring tools no longer show blank size columns. An authored quantity still wins.
+- Updated dependencies []:
+  - @ifc-lite/rules@0.8.12
+
 ## 3.3.10
 
 ### Patch Changes

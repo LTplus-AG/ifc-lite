@@ -33,6 +33,17 @@ export CARGO_UNSTABLE_BUILD_STD="std,panic_abort"
 # forms, as for `std` itself; it also keeps local paths out of published wasm.
 export CARGO_UNSTABLE_TRIM_PATHS=true
 export CARGO_PROFILE_RELEASE_TRIM_PATHS=all
+# Seed-independent bytes: on wasm32, arrow-array and parquet turn on ahash's
+# `compile-time-rng`, so ahash bakes `const_random!` seeds into the GeoParquet
+# payload (pkg-geoparquet), and const-random draws them from the OS RNG at
+# every compile unless CONST_RANDOM_SEED is set (it reads it with
+# `option_env!`, which rustc tracks, so cargo rebuilds when it changes).
+# Without it no two builds matched and the WASM build cache's strict compare
+# failed on every push to main. The seed is readable in the published wasm
+# either way, so pinning it costs nothing. Exported here, not in
+# .cargo/config.toml [env]: that file is a digested input of the committed
+# imported-geometry artifact (scripts/build-imported-geometry.mjs).
+export CONST_RANDOM_SEED=ifc-lite-reproducible-wasm
 
 # Build with wasm-pack
 echo "📦 Running wasm-pack..."
@@ -107,15 +118,16 @@ echo "🟢 Building single-thread bundle → $OUT_DIR"
 # is gated on $CI being unset. Anything that ships an artifact -- the release
 # and docker workflows, Vercel -- sets it.
 # Export and embedded JPEG decoding run on demand. Size-optimize those
-# crates in the main engine bundle while leaving WASM geometry and parsing
-# at -O3. Native builds keep their existing profiles.
+# crates in the main engine bundle (`z` for export, `s` for JPEG) while
+# leaving WASM geometry and parsing at -O3. Native builds keep their existing
+# profiles.
 if ! rustup run nightly-2025-11-15 "$WASM_PACK" build rust/wasm-bindings \
   --target web \
   --out-dir "$OUT_DIR" \
   --out-name ifc-lite \
   --release \
   $FEATURES \
-  -- --config 'profile.release.package.ifc-lite-export.opt-level="s"' \
+  -- --config 'profile.release.package.ifc-lite-export.opt-level="z"' \
     --config 'profile.release.package.jpeg-decoder.opt-level="s"'
 then
   if [ -z "${CI:-}" ] && [ -f "$EXPECTED_WASM" ]; then

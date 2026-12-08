@@ -39,7 +39,15 @@ impl Upgrade {
     /// The streaming writers hold the DATA section only when the source
     /// may emit a removed type. The output scan resolves edits and selection.
     pub(crate) fn seeds(self, content: &[u8]) -> impl Iterator<Item = u32> + '_ {
-        let mut scanner = EntityScanner::new(content);
+        self.seeds_from(EntityScanner::new(content))
+    }
+
+    /// [`Self::seeds`] of text with no HEADER: a held DATA section or one record.
+    pub(crate) fn section_seeds(self, section: &[u8]) -> impl Iterator<Item = u32> + '_ {
+        self.seeds_from(crate::step_text::data_scanner(section))
+    }
+
+    fn seeds_from(self, mut scanner: EntityScanner<'_>) -> impl Iterator<Item = u32> + '_ {
         std::iter::from_fn(move || {
             while let Some((id, ty, _, _)) = scanner.next_entity() {
                 if self.omitted_type(ty) {
@@ -51,7 +59,7 @@ impl Upgrade {
     }
 
     pub(crate) fn prune(self, text: &str, mut omitted: HashSet<u32>) -> Option<(String, HashSet<u32>, Vec<String>)> {
-        omitted.extend(self.seeds(text.as_bytes()));
+        omitted.extend(self.section_seeds(text.as_bytes()));
         prune(text, &omitted, self.to)
     }
 }
@@ -199,7 +207,7 @@ fn index(text: &str, seeds: &HashSet<u32>, schema: SchemaVersion, mut scanner: E
 /// Find omissions in one emitted model body, including references to earlier omissions.
 pub(crate) fn omitted_in_body(body: &str, known: &HashSet<u32>, to: &str) -> Option<HashSet<u32>> {
     let schema = SchemaVersion::from_file_schema(canon(to))?;
-    Some(index(body, known, schema, EntityScanner::new_at(body, 0)).1)
+    Some(index(body, known, schema, crate::step_text::data_scanner(body)).1)
 }
 
 fn rewrite(schema: SchemaVersion, line: &str, ty: &str, frame: RecordFrame, dropped: &HashSet<u32>) -> Option<String> {
@@ -238,7 +246,7 @@ pub(crate) fn prune_with_issue(text: &str, seeds: &HashSet<u32>, to: &str, issue
     // IFC5-labelled STEP uses IFC4X3 mappings for emitted assignments.
     let layout = if to == "IFC5" { "IFC4X3" } else { to };
     let schema = SchemaVersion::from_file_schema(layout)?;
-    let (records, dropped) = index(text, seeds, schema, EntityScanner::new(text));
+    let (records, dropped) = index(text, seeds, schema, crate::step_text::data_scanner(text));
     let mut out = String::with_capacity(text.len());
     let mut warnings = Vec::new();
     let mut copied = 0;

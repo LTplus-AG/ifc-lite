@@ -69,6 +69,7 @@ import { GEOM_TIER_STORAGE_KEY, type GeometryMode } from '@/store/geometryFideli
 import { resolveLoadTessellationTier } from '@/store/constants.js';
 import { computeSourceFingerprint } from '@ifc-lite/cache';
 import { buildGeometryCacheKey } from './geometryCacheKey.js';
+import { compactGeometryExpected } from '../utils/compactGeometryLoad.js';
 import { setCached } from '../services/cacheService.js';
 import { useIfcLoader } from './useIfcLoader.js';
 
@@ -151,7 +152,7 @@ function cacheKeyFor(buffer: ArrayBuffer, tierOverride?: TessellationQuality): s
   // the key derived here must resolve it the same way or the hit becomes a miss.
   const tessellationTier = tierOverride
     ?? resolveLoadTessellationTier(buffer.byteLength / (1024 * 1024), state.geometryMode);
-  return buildGeometryCacheKey(buffer.byteLength, hex, state.mergeLayers, undefined, skipSmallCuts, tessellationTier);
+  return buildGeometryCacheKey(buffer.byteLength, hex, state.mergeLayers, undefined, skipSmallCuts, tessellationTier, compactGeometryExpected('primary', buffer.byteLength));
 }
 
 // ─── Harness: the real hook, rendered ────────────────────────────────────

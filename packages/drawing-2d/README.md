@@ -82,9 +82,8 @@ const drawing = await generator.generate(meshes, config, {
 
 // Hatching is a separate pass, for callers rendering the drawing themselves:
 // it returns the cut polygons' hatch as DrawingLine[]. `exportToSVG`'s
-// `showHatching` does NOT consume these — it derives its own hatching layer
-// from `drawing.cutPolygons` (svg-exporter.ts:136), so passing both just
-// draws the same hatch twice.
+// `showHatching` does NOT consume these — it hatches `drawing.cutPolygons`
+// with SVG patterns, so drawing these lines on top would hatch twice.
 const hatchLines = generator.generateHatching(drawing);
 console.log(`${hatchLines.length} hatch lines`);
 
@@ -236,6 +235,8 @@ Unsupported entity types are counted in `underlay.skipped` rather than failing t
 ## DXF export
 
 `exportToDXF(drawing, options?)` writes a `Drawing2D` as an ASCII DXF string (the `DXFExporter` class underneath), for handing a generated plan or section to CAD. A cardinal `x` section is written as seen from +X, the same orientation `exportToSVG` draws, and a plan is written north-up (Y up); `coordinateTransform` receives the points after those flips. Underlays (world plan coordinates, +Y north, as for `exportToSVG`) go through the same flips, so they stay on the drawing.
+
+By default, DXF uses the drawing's appearance colours. Set `plotPenColors: true` to assign a distinct AutoCAD Color Index to each plot pen. The drawing guide lists the weights for a colour-dependent plot style table (CTB).
 
 ## GPU section cutting
 

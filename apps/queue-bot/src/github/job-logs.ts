@@ -57,10 +57,23 @@ export const FAILURE_MARKERS: readonly RegExp[] = [
   /^error(\[E\d+\])?:/,
 ];
 
-
 export type JobLogResult =
   | { ok: true; excerpt: string; marker: string | null; truncated: boolean }
   | { ok: false; stage: LogFetchStage; status: number | null; detail: string };
+
+/**
+ * Email redaction in linear time. The plain `[local]+@domain` pattern is
+ * retried from every position inside a run of local-part characters that is
+ * not followed by `@`, and each retry rescans the rest of the run: quadratic
+ * in the run length. A 1 KB alphanumeric line cost ~0.6 ms, a 100 KB one
+ * (base64, minified output, no newlines) ~6 s, past the Worker's CPU budget.
+ * Here the whole run is consumed once and the `@domain` part is optional, so
+ * the engine never backtracks into the run; runs without a domain are put
+ * back unchanged. `@` is not a local-part character, so an email can only
+ * start at the beginning of such a run, and the matches are exactly those of
+ * the plain pattern.
+ */
+const EMAIL_RUN = /[A-Za-z0-9._%+-]+(@[A-Za-z0-9.-]+\.[A-Za-z]{2,})?/g;
 
 /** Removes credentials and personal data a log line might carry. */
 export function scrub(line: string): string {
@@ -68,7 +81,7 @@ export function scrub(line: string): string {
     .replace(/\b(gh[pousr]_[A-Za-z0-9_]{16,}|github_pat_[A-Za-z0-9_]{20,})/g, '***')
     .replace(/\b(Bearer|token)\s+[A-Za-z0-9._~+/=-]{12,}/gi, '$1 ***')
     .replace(/([?&](?:sig|se|sp|sv|sr|skoid|sktid|skt|ske|sks|skv)=)[^&\s"']+/gi, '$1***')
-    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '<email>');
+    .replace(EMAIL_RUN, (run: string, domain: string | undefined) => (domain === undefined ? run : '<email>'));
 }
 
 function clean(line: string): string {
@@ -115,10 +128,92 @@ export function excerptAroundFirstFailure(log: string, count = EXCERPT_LINES, ta
   return [...window, '…', ...tailLines].join('\n');
 }
 
+interface MarkerMatch {
+  window: string[];
+  marker: string;
+  /** Non-trailing-blank lines observed after `window` ended (`Infinity` on unread cancellation). */
+  afterWindow: number;
+}
+
+/**
+ * Scans streamed chunks for the first failure marker across the entire read up
+ * to `MAX_READ_BYTES` (not just `HEAD_BYTES`), keeping `LEAD` context lines before
+ * it and up to `EXCERPT_LINES` total lines without buffering the skipped middle.
+ */
+class MarkerScanner {
+  private readonly decoder = new TextDecoder('utf-8', { fatal: false });
+  private parts: string[] = [];
+  private lead: string[] = [];
+  private window: string[] | null = null;
+  private markerLine: string | null = null;
+  private afterWindow = 0;
+  private trailingBlank = 0;
+
+  push(chunk: Uint8Array): void {
+    if (this.done()) return;
+    const text = this.decoder.decode(chunk, { stream: true });
+    let from = 0;
+    let nl = text.indexOf('\n', from);
+    while (nl >= 0) {
+      const seg = text.slice(from, nl);
+      const raw = this.parts.length > 0 ? (this.parts.push(seg), this.parts.join('')) : seg;
+      this.parts = [];
+      this.feedCleaned(clean(raw));
+      if (this.done()) return;
+      from = nl + 1;
+      nl = text.indexOf('\n', from);
+    }
+    if (from < text.length) this.parts.push(text.slice(from));
+  }
+
+  finish(eof = true): MarkerMatch | null {
+    if (eof && !this.done()) {
+      const tail = this.decoder.decode();
+      if (tail.length > 0) this.parts.push(tail);
+      if (this.parts.length > 0) {
+        const line = clean(this.parts.join(''));
+        this.parts = [];
+        if (line !== '') this.feedCleaned(line);
+      }
+    }
+    if (eof && this.window !== null && this.afterWindow === 0) {
+      while (this.window.at(-1) === '') this.window.pop();
+    }
+    this.parts = [];
+    return this.window && this.markerLine ? { window: this.window, marker: this.markerLine, afterWindow: eof ? this.afterWindow : Infinity } : null;
+  }
+
+  private done(): boolean {
+    return this.window !== null && this.window.length >= EXCERPT_LINES && this.afterWindow > TAIL_LINES;
+  }
+
+  private feedCleaned(line: string): void {
+    if (this.window !== null) {
+      if (this.window.length < EXCERPT_LINES) this.window.push(line);
+      else if (line === '') this.trailingBlank += 1;
+      else {
+        this.afterWindow += this.trailingBlank + 1;
+        this.trailingBlank = 0;
+      }
+      return;
+    }
+    if (FAILURE_MARKERS.some((m) => m.test(line))) {
+      this.markerLine = line.trim();
+      this.window = [...this.lead, line];
+      this.lead = [];
+      return;
+    }
+    this.lead.push(line);
+    if (this.lead.length > LEAD) this.lead.shift();
+  }
+}
+
 interface Body {
   head: string;
   /** The separately read end of the log, when it was too large to keep whole. */
   tail?: string;
+  /** Excerpt around the first failure marker seen while streaming chunks up to `MAX_READ_BYTES`. */
+  firstMatch?: MarkerMatch | null;
   truncated: boolean;
   /** The log passed the read cap and its end could not be read: no terminal verdict to classify from. */
   tailMissing?: { stage: LogFetchStage; status: number | null; detail: string };
@@ -129,18 +224,20 @@ interface Body {
  * `TAIL_BYTES`. `before` is the byte just ahead of the kept tail (null when
  * there is none), so a tail that begins on a line boundary keeps its first line.
  */
-async function readBounded(res: Response): Promise<{ head: Uint8Array; tail: Uint8Array | null; before: number | null; over: boolean }> {
+async function readBounded(res: Response): Promise<{ head: Uint8Array; tail: Uint8Array | null; before: number | null; over: boolean; firstMatch: MarkerMatch | null }> {
   const headParts: Uint8Array[] = [];
   let headLen = 0;
   let tailParts: Uint8Array[] = [];
   let tailLen = 0;
   let total = 0;
   let before: number | null = null;
-  if (!res.body) return { head: new Uint8Array(0), tail: null, before: null, over: false };
+  if (!res.body) return { head: new Uint8Array(0), tail: null, before: null, over: false, firstMatch: null };
+  const scanner = new MarkerScanner();
   const reader = res.body.getReader();
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
+    scanner.push(value);
     total += value.byteLength;
     let chunk = value;
     if (headLen < HEAD_BYTES) {
@@ -163,15 +260,16 @@ async function readBounded(res: Response): Promise<{ head: Uint8Array; tail: Uin
       await reader.cancel().catch(() => {
         /* swallow-ok: the bytes past the cap are not wanted; a failed cancel only leaves the stream to GC */
       });
-      return { head: concat(headParts), tail: null, before: null, over: true };
+      return { head: concat(headParts), tail: null, before: null, over: true, firstMatch: scanner.finish(false) };
     }
   }
   const tail = tailLen > 0 ? concat(tailParts) : null;
+  const firstMatch = scanner.finish();
   if (tail && tail.byteLength > TAIL_BYTES) {
     const cut = tail.byteLength - TAIL_BYTES;
-    return { head: concat(headParts), tail: tail.subarray(cut), before: tail[cut - 1], over: false };
+    return { head: concat(headParts), tail: tail.subarray(cut), before: tail[cut - 1], over: false, firstMatch };
   }
-  return { head: concat(headParts), tail, before, over: false };
+  return { head: concat(headParts), tail, before, over: false, firstMatch };
 }
 
 function concat(parts: readonly Uint8Array[]): Uint8Array {
@@ -193,16 +291,16 @@ const fromLineStart = (tail: Uint8Array, before: number | null): string => {
 };
 
 async function readBody(client: GitHubClient, res: Response, url: string | null): Promise<Body> {
-  const { head, tail, before, over } = await readBounded(res);
+  const { head, tail, before, over, firstMatch } = await readBounded(res);
   const headText = decode(head);
   if (!over) {
-    if (tail === null) return { head: headText, truncated: false };
+    if (tail === null) return { head: headText, firstMatch, truncated: false };
     // The log was larger than head + tail: the middle was dropped.
-    return { head: headText, tail: fromLineStart(tail, before), truncated: true };
+    return { head: headText, tail: fromLineStart(tail, before), firstMatch, truncated: true };
   }
   // Too large to read through: ask storage for the real end. One byte more
   // than kept says whether the kept tail starts on a line boundary.
-  if (url === null) return { head: headText, truncated: true, tailMissing: { stage: 'logs-request', status: null, detail: 'log larger than the read cap and served without a link to read its end' } };
+  if (url === null) return { head: headText, firstMatch, truncated: true, tailMissing: { stage: 'logs-request', status: null, detail: 'log larger than the read cap and served without a link to read its end' } };
   let status: number | null = null;
   let detail = 'log larger than the read cap and its end could not be read';
   try {
@@ -210,7 +308,7 @@ async function readBody(client: GitHubClient, res: Response, url: string | null)
     status = r.status;
     if (r.status === 206) {
       const end = (await readBounded(r)).head;
-      return { head: headText, tail: fromLineStart(end.subarray(1), end.length > 0 ? end[0] : null), truncated: true };
+      return { head: headText, tail: fromLineStart(end.subarray(1), end.length > 0 ? end[0] : null), firstMatch, truncated: true };
     }
     await r.body?.cancel().catch(() => {
       /* swallow-ok: an unused range answer; a failed cancel only leaves the stream to GC */
@@ -218,12 +316,17 @@ async function readBody(client: GitHubClient, res: Response, url: string | null)
   } catch (error) {
     detail = `${detail}: ${messageOf(error)}`;
   }
-  return { head: headText, truncated: true, tailMissing: { stage: 'blob-fetch', status, detail } };
+  return { head: headText, firstMatch, truncated: true, tailMissing: { stage: 'blob-fetch', status, detail } };
 }
 
 function result(body: Body): JobLogResult {
   // Never classify a log whose terminal verdict was not read (exit 137 sits at the end).
   if (body.tailMissing) return fail(body.tailMissing.stage, body.tailMissing.status, body.tailMissing.detail);
+  if (body.truncated && body.tail !== undefined && body.firstMatch) {
+    const { window, marker, afterWindow } = body.firstMatch;
+    const keepTail = afterWindow > 0 ? lines(body.tail).slice(-Math.min(afterWindow, TAIL_LINES)) : [];
+    return { ok: true, excerpt: [...window, ...(afterWindow > TAIL_LINES ? ['…'] : []), ...keepTail].join('\n'), marker, truncated: true };
+  }
   const excerpt = excerptAroundFirstFailure(body.head, EXCERPT_LINES, body.tail);
   const marker = firstMarkerLine(body.head) ?? (body.tail !== undefined ? firstMarkerLine(body.tail) : null);
   return { ok: true, excerpt, marker, truncated: body.truncated };

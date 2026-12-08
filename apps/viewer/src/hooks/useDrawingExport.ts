@@ -5,6 +5,7 @@
 import { useMemo } from 'react';
 import { resolvedElementTags, elementTagsSvg } from '@/lib/drawing/element-tags';
 import { elementTagsDxf, drawElementTagsPdf } from '@/lib/drawing/element-tag-export';
+import { markupsDxf } from '@/lib/export/drawing-markups-dxf';
 import { buildDxfUnderlaySvg, drawDxfUnderlaysPdf, mappedDxfUnderlayOptions } from '@/lib/export/drawing-vector-underlays';
 import { drawingReferenceSvg, snapshotDrawingReferences, rasterizeReferenceLayer } from '@/lib/export/drawing-raster-references';
 import type React from 'react';
@@ -31,7 +32,7 @@ import { resolveSheetTransform } from '@/lib/drawing/sheet-transform';
 import type { CachedSheetTransform } from '@/lib/drawing/sheet-geometry-key';
 import { formatDistance } from '@/components/viewer/tools/formatDistance';
 import { formatArea, computePolygonCentroid } from '@/components/viewer/tools/computePolygonArea';
-import { generateCloudSVGPath } from '@/components/viewer/tools/cloudPathGenerator';
+import { cloudArcRadius, generateCloudSVGPath } from '@/components/viewer/tools/cloudPathGenerator';
 import type { PolygonArea2DResult, TextAnnotation2D, CloudAnnotation2D } from '@/store/slices/drawing2DSlice';
 import type { DxfUnderlayRenderData } from '@/hooks/useDxfUnderlay';
 import type { GeometryResult } from '@ifc-lite/geometry';
@@ -396,9 +397,7 @@ export function createDrawingExport({
       svg += '  <g id="cloud-annotations">\n';
       for (const cloud of cloudAnnotations2D) {
         if (cloud.points.length < 2) continue;
-        const rectW = Math.abs(cloud.points[1].x - cloud.points[0].x);
-        const rectH = Math.abs(cloud.points[1].y - cloud.points[0].y);
-        const arcRadius = Math.min(rectW, rectH) * 0.15 || 0.2;
+        const arcRadius = cloudArcRadius(cloud.points[0], cloud.points[1]);
 
         const transformX = (x: number) => flipX ? -x : x;
         const transformY = (y: number) => flipY ? -y : y;
@@ -531,7 +530,7 @@ export function createDrawingExport({
     for (const { polygon, style: { strokeColor, lineWeight }, geometry: pathData } of styledPolygons) {
       if (pathData) {
         // lineWeight is in mm on paper
-        const svgLineWeight = lineWeight * 0.3; // Scale down for better appearance
+        const svgLineWeight = lineWeight;
         svg += `      <path d="${pathData}" fill="none" stroke="${escapeXml(strokeColor)}" stroke-width="${svgNum(svgLineWeight, 4)}" ${entityIdAttr(polygon.entityId)}/>\n`;
       }
     }
@@ -579,7 +578,7 @@ export function createDrawingExport({
       const paperEnd = modelToPaper(end.x, end.y);
 
       // lineWidth is in mm on paper
-      const svgLineWidth = lineWidth * 0.3;
+      const svgLineWidth = lineWidth;
       const dashAttr = dashArray ? ` stroke-dasharray="${dashArray}"` : '';
       svg += `      <line x1="${svgNum(paperStart.x, 4)}" y1="${svgNum(paperStart.y, 4)}" x2="${svgNum(paperEnd.x, 4)}" y2="${svgNum(paperEnd.y, 4)}" stroke="${strokeColor}" stroke-width="${svgNum(svgLineWidth, 4)}"${dashAttr}/>\n`;
     }
@@ -684,14 +683,17 @@ export function createDrawingExport({
     const metadataComment = isGeoreferenced
       ? `ifc-lite section export - units: metres, CRS: ${georeference!.projectedCRS.name || 'unknown'}`
       : undefined;
+    const markups = markupsDxf({ areas: polygonArea2DResults, texts: textAnnotations2D, clouds: cloudAnnotations2D }, drawing, svgExportScale(displayOptions.scale), coordinateTransform);
     const dxf = exportToDXF(drawing, {
+      plotPenColors: true,
       showHiddenLines: displayOptions.showHiddenLines,
       coordinateTransform,
       metadataComment,
       underlays: [...mappedDxfUnderlayOptions(dxfUnderlays, sectionPlane.axis), elementTagsDxf(drawing, 3.5 * displayOptions.scale / 1000)],
       // The traced scan outline (#6871) on its own layer, through the same
       // georeference transform as the cut.
-      polylineLayers: displayOptions.showScanSection ? scanOutlineDxfLayers(scanSection.outline) : [],
+      polylineLayers: [...(displayOptions.showScanSection ? scanOutlineDxfLayers(scanSection.outline) : []), ...markups.polylineLayers],
+      textLayers: markups.textLayers, // text boxes, area labels, revision clouds (#12678)
       dimensions: dimensionGraphicsAt(displayOptions.scale, sectionPlane.axis),
     });
     const stem = `section-${sectionPlane.axis}-${sectionPlane.position}`;

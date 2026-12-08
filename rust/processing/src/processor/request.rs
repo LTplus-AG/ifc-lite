@@ -140,6 +140,7 @@ pub struct ProcessingRequest {
     /// #1623 "don't-bake" instancing; needs `retain_meshes`.
     pub instancing: bool,
     pub(crate) door_topology: bool,
+    pub(crate) spatial_topology: bool,
     /// Restrict meshing to these express ids. `None` is the unfiltered pass;
     /// `Some(empty)` is an active filter that meshes nothing. The whole file is
     /// still scanned and resolved, so a selected wall keeps the opening cutters
@@ -247,6 +248,7 @@ impl ProcessingRequest {
             retain_meshes: options.retain_emitted_meshes,
             instancing: options.enable_instancing,
             door_topology: false,
+            spatial_topology: false,
             entity_ids: None,
             entity_index: options.entity_index,
             cancel: options.cancel,

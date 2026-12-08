@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-// The camera fit on a `?compactGeom` load (lane L5 flag-on qualification): scanning a compact shell's
+// The camera fit on a compact load (lane L5 flag-on qualification): scanning a compact shell's
 // `positions` decoded every mesh on the main thread and framed the lattice positions, which sit up to
 // half a step from the source, so the flag-on home view was shifted against the f32 load's.
 

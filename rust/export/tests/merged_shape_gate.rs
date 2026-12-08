@@ -146,3 +146,18 @@ fn a_wall_whose_mesh_is_past_the_key_budget_still_unifies_with_its_copy() {
     assert_eq!(walls.len(), 1, "a big mesh is not an edit");
     assert!(warnings.is_empty(), "{warnings:?}");
 }
+
+#[test]
+fn walls_still_unify_when_only_the_site_moved_or_the_context_precision_changed() {
+    let moved_site = placed().replace(
+        "#14=IFCLOCALPLACEMENT($,#11);",
+        "#14=IFCLOCALPLACEMENT($,#40);\n#40=IFCAXIS2PLACEMENT3D(#41,$,$);\n#41=IFCCARTESIANPOINT((0.,0.,3.));",
+    );
+    let finer = placed().replace("1.E-05", "1.E-06");
+    for other in [moved_site, finer] {
+        assert_ne!(other, placed());
+        let (walls, warnings) = merge(&placed(), &other);
+        assert_eq!(walls.len(), 1, "{walls:?}");
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+}

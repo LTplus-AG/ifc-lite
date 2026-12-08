@@ -31,8 +31,8 @@ async function file(id: string, lines: string[]): Promise<MergeModelInput> {
  * A project with a placed, shaped wall; `point` is the wall's placement origin, `depth` its extrusion depth, `slots` its placement and shape,
  * and a wall type whose representation map extrudes `mapDepth`.
  */
-function model(id: string, point: string, depth: string, slots: string, mapDepth = '2.'): Promise<MergeModelInput> {
-  return file(id, [
+function lines(point: string, depth: string, slots: string, mapDepth = '2.'): string[] {
+  return [
     '#1=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
     '#2=IFCUNITASSIGNMENT((#1));',
     '#10=IFCCARTESIANPOINT((0.,0.,0.));',
@@ -56,8 +56,10 @@ function model(id: string, point: string, depth: string, slots: string, mapDepth
     "#31=IFCSHAPEREPRESENTATION(#12,'Body','SweptSolid',(#30));",
     '#32=IFCREPRESENTATIONMAP(#11,#31);',
     `#33=IFCWALLTYPE('${WALL_TYPE}',$,'T',$,$,$,(#32),$,$,.STANDARD.);`,
-  ]);
+  ];
 }
+
+const model = (id: string, point: string, depth: string, slots: string, mapDepth = '2.') => file(id, lines(point, depth, slots, mapDepth));
 
 const placed = (id: string) => model(id, '1.,0.,0.', '3.', '#19,#24');
 
@@ -132,5 +134,19 @@ describe('merged export compares a repeated product\'s placement and shape (#130
     const { walls, warnings } = await merge(meshed('a'), meshed('b'));
     expect(walls).toHaveLength(1);
     expect(warnings).toEqual([]);
+  });
+
+  it('still unifies walls when only the site moved or the context precision changed', async () => {
+    const placedLines = lines('1.,0.,0.', '3.', '#19,#24');
+    for (const edit of [
+      (lines: string[]) => lines.flatMap(l => (l === '#14=IFCLOCALPLACEMENT($,#11);' ? ['#14=IFCLOCALPLACEMENT($,#40);', '#40=IFCAXIS2PLACEMENT3D(#41,$,$);', '#41=IFCCARTESIANPOINT((0.,0.,3.));'] : [l])),
+      (lines: string[]) => lines.map(l => l.replace('1.E-05', '1.E-06')),
+    ]) {
+      const edited = edit(placedLines);
+      expect(edited).not.toEqual(placedLines);
+      const { walls, warnings } = await merge(file('a', placedLines), file('b', edited));
+      expect(walls).toHaveLength(1);
+      expect(warnings).toEqual([]);
+    }
   });
 });

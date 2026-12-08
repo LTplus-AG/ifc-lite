@@ -12,9 +12,11 @@
 //!   own key, with no size budget: a mesh's point list alone can pass it),
 //!   then joined with what its references are, in order: the digest of a
 //!   referenced record, or `$`;
-//! - a reference to a rooted entity is a position, as in `content_key`.
-//!   Representation contexts are followed, as a shape in a context the merge
-//!   keeps apart sits in another frame;
+//! - a reference to a rooted entity is a position, as in `content_key`. So is
+//!   one to a representation context, which the merge reconciles on its own
+//!   terms, and a placement's `PlacementRelTo` (`$` still differs from a
+//!   reference): the parent is another product's placement, compared with that
+//!   product, and a container's (a moved storey) must not split its children;
 //! - a digest depends only on the record, so it is memoised per model: a
 //!   model's geometry is read at most once however many products share it.
 //!   The walk is iterative, so a long chain needs no depth cap. A cycle, or a
@@ -140,15 +142,24 @@ fn enter<'m>(id: u32, line: &dyn Fn(u32) -> Option<&'m [u8]>, memo: &mut Digests
     let Some(bytes) = line(id) else {
         return Some(Some(MISSING));
     };
-    if super::is_rooted_entity_type(StepRecord::parse(bytes).and_then(|r| r.keyword()).unwrap_or("")) {
+    let keyword = StepRecord::parse(bytes).and_then(|r| r.keyword()).unwrap_or("");
+    let ty = IfcType::from_str(keyword);
+    if super::is_rooted_entity_type(keyword) || ty.is_subtype_of(IfcType::IfcRepresentationContext) {
         return Some(Some(POSITION));
     }
     let Some(text) = record_key(bytes) else {
         memo.insert(id, None);
         return None;
     };
+    let refs = refs_of(bytes);
+    let mut frame = Frame { id, text, refs, next: 0, parts: String::new() };
+    // `PlacementRelTo`, every placement's first attribute.
+    if ty.is_subtype_of(IfcType::IfcObjectPlacement) && frame.refs.first().is_some_and(Option::is_some) {
+        frame.parts.push_str("#,");
+        frame.next = 1;
+    }
     on_path.insert(id);
-    stack.push(Frame { id, text, refs: refs_of(bytes), next: 0, parts: String::new() });
+    stack.push(frame);
     Some(None)
 }
 

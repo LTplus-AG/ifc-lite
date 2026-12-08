@@ -16,9 +16,11 @@
  *   own key, with no size budget: a mesh's point list alone can pass it),
  *   then joined with what its references are, in order: the digest of a
  *   referenced record, or `$`;
- * - a reference to a rooted entity is a position, as in `stepContentKey`.
- *   Representation contexts are followed, as a shape in a context the merge
- *   keeps apart sits in another frame;
+ * - a reference to a rooted entity is a position, as in `stepContentKey`. So
+ *   is one to a representation context, which the merge reconciles on its own
+ *   terms, and a placement's `PlacementRelTo` (`$` still differs from a
+ *   reference): the parent is another product's placement, compared with that
+ *   product, and a container's (a moved storey) must not split its children;
  * - a digest depends only on the record, so it is memoised per model: a
  *   model's geometry is read at most once however many products share it.
  *   The walk is iterative, so a long chain needs no depth cap. A cycle, or a
@@ -53,6 +55,14 @@ const POSITION = '#';
 /** What a reference with no record becomes. */
 const MISSING = '#?';
 
+const chains = new Map<string, readonly string[]>();
+/** Whether `typeUpper` is `parent` or one of its subtypes, in any schema. Rust: `IfcType::is_subtype_of`. */
+function inherits(typeUpper: string, parent: string): boolean {
+  let chain = chains.get(typeUpper);
+  if (chain === undefined) chains.set(typeUpper, chain = getInheritanceChainAcrossSchemas(typeUpper));
+  return chain.includes(parent);
+}
+
 const typeOf = (text: string): string => {
   const head = stepRecordHead(text);
   return head === null ? '' : text.slice(head.typeStart, head.typeEnd).toUpperCase();
@@ -68,7 +78,7 @@ export function shapeSlots(record: string, line: (id: number) => string | undefi
   // The type first, from the head alone: most repeats are not products, and some are long relationships.
   const type = resolveEntityNameAlias(typeOf(record)).toUpperCase();
   const product = getProductTypes().has(type);
-  const typeProduct = !product && getInheritanceChainAcrossSchemas(type).includes('IfcTypeProduct');
+  const typeProduct = !product && inherits(type, 'IfcTypeProduct');
   const parsed = product || typeProduct ? readStepSlots(record) : null;
   if (parsed === null) return [undefined, undefined];
   if (typeProduct) {
@@ -113,14 +123,17 @@ function digestOf(root: number, line: (id: number) => string | undefined, memo: 
     if (onPath.has(id)) return null; // a cycle
     const text = line(id);
     if (text === undefined) return MISSING;
-    if (isRootedType(typeOf(text))) return POSITION;
+    const type = typeOf(text);
+    if (isRootedType(type) || inherits(type, 'IfcRepresentationContext')) return POSITION;
     const key = stepRecordKey(text);
     if (key === null) {
       memo.set(id, null);
       return null;
     }
+    const refs = refsOf(text);
     onPath.add(id);
-    stack.push({ id, text: key, refs: refsOf(text), parts: [] });
+    // `PlacementRelTo`, every placement's first attribute.
+    stack.push({ id, text: key, refs, parts: inherits(type, 'IfcObjectPlacement') && typeof refs[0] === 'number' ? [POSITION] : [] });
     return undefined;
   };
   // Every record still on the path reaches the unverified one.

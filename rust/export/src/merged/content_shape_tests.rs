@@ -72,31 +72,48 @@ fn a_reference_and_an_unset_value_in_the_graph_are_told_apart() {
 }
 
 #[test]
-fn a_context_is_followed_so_an_edited_context_changes_only_the_representation_digest() {
+fn a_context_is_a_position_so_its_precision_is_not_compared() {
     let other = edited(2, "#3=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-06,#2,$);");
-    let (a, b) = (slots_of(WALL, 13).unwrap(), slots_of(&other, 13).unwrap());
-    assert_eq!(a[0], b[0]);
-    assert_ne!(a[1], b[1]);
+    assert_eq!(slots_of(WALL, 13).unwrap(), slots_of(&other, 13).unwrap());
 }
 
 #[test]
-fn a_cyclic_placement_leaves_the_product_unverified() {
-    assert_eq!(slots_of(&edited(3, "#4=IFCLOCALPLACEMENT(#7,#2);"), 13), None);
+fn a_parent_placement_is_a_position_but_an_absolute_one_still_differs() {
+    let mut moved = WALL.to_vec();
+    moved[3] = "#4=IFCLOCALPLACEMENT($,#14);";
+    moved.extend(["#14=IFCAXIS2PLACEMENT3D(#15,$,$);", "#15=IFCCARTESIANPOINT((0.,0.,3.));"]);
+    assert_eq!(slots_of(WALL, 13).unwrap(), slots_of(&moved, 13).unwrap(), "a moved storey does not split its walls");
+    let absolute = edited(6, "#7=IFCLOCALPLACEMENT($,#6);");
+    assert_ne!(slots_of(WALL, 13).unwrap()[0], slots_of(&absolute, 13).unwrap()[0]);
+}
+
+/// [`WALL`] whose body is a Boolean result naming itself through a second one.
+fn cyclic() -> Vec<&'static str> {
+    let mut lines = edited(9, "#10=IFCBOOLEANRESULT(.UNION.,#14,#8);");
+    lines.push("#14=IFCBOOLEANRESULT(.UNION.,#10,#8);");
+    lines
+}
+
+#[test]
+fn a_cyclic_shape_leaves_the_product_unverified() {
+    assert_eq!(slots_of(&cyclic(), 13), None);
 }
 
 #[test]
 fn a_shared_record_is_digested_once_and_a_long_chain_needs_no_depth_cap() {
-    let mut lines: Vec<String> = vec!["#1=IFCCARTESIANPOINT((0.,0.,0.));".into(), "#2=IFCAXIS2PLACEMENT3D(#1,$,$);".into(), "#3=IFCLOCALPLACEMENT($,#2);".into()];
+    let mut lines: Vec<String> = vec!["#1=IFCCARTESIANPOINT((0.,0.,0.));".into(), "#2=IFCAXIS2PLACEMENT3D(#1,$,$);".into(), "#3=IFCHALFSPACESOLID(#2,.F.);".into()];
     for n in 4..20_000 {
-        lines.push(format!("#{n}=IFCLOCALPLACEMENT(#{},#2);", n - 1));
+        lines.push(format!("#{n}=IFCBOOLEANRESULT(.DIFFERENCE.,#{},#3);", n - 1));
     }
-    lines.push("#20000=IFCWALL('3nZ2y9nY9FExK3Wg9nLvXP',$,'Wall',$,$,#19999,$,'W-1',.STANDARD.);".into());
+    lines.push("#20000=IFCSHAPEREPRESENTATION($,'Body','CSG',(#19999));".into());
+    lines.push("#20001=IFCPRODUCTDEFINITIONSHAPE($,$,(#20000));".into());
+    lines.push("#20002=IFCWALL('3nZ2y9nY9FExK3Wg9nLvXP',$,'Wall',$,$,$,#20001,'W-1',.STANDARD.);".into());
     let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
     let records = model(&lines);
     let mut memo = Digests::new();
-    let slots = shape_slots(&records[&20000], &|n| records.get(&n).map(Vec::as_slice), &mut memo).unwrap();
-    assert!(slots[0].is_some());
-    assert_eq!(memo.len(), 19_999, "each placement, the axis and the point once");
+    let slots = shape_slots(&records[&20002], &|n| records.get(&n).map(Vec::as_slice), &mut memo).unwrap();
+    assert!(slots[1].is_some());
+    assert_eq!(memo.len(), 20_001, "every record once, the shared half space and point included");
 }
 
 #[test]
@@ -146,9 +163,10 @@ fn an_exporter_stratum_alias_is_a_product() {
 
 #[test]
 fn every_record_on_the_path_to_a_cycle_is_memoised_unverified() {
-    let records = model(&edited(3, "#4=IFCLOCALPLACEMENT(#7,#2);"));
+    let records = model(&cyclic());
     let mut memo = Digests::new();
     assert_eq!(shape_slots(&records[&13], &|n| records.get(&n).map(Vec::as_slice), &mut memo), None);
-    assert_eq!(memo.get(&7), Some(&None));
-    assert_eq!(memo.get(&4), Some(&None));
+    for id in [12, 11, 10, 14] {
+        assert_eq!(memo.get(&id), Some(&None), "#{id}");
+    }
 }

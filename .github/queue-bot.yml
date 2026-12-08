@@ -75,7 +75,7 @@ queue_ref:
 # parallel: queue runs testing at once, each stacked on the one ahead. A run is
 # about 70 GitHub-hosted jobs while vars.SELF_HOSTED_CI is false (queue refs are
 # `push` events: SELF_HOSTED_CI would move them, SELF_HOSTED_QUEUE never does).
-# The org's Enterprise plan allows about 500 concurrent hosted jobs. A real
+# As of 2026-12-08 the org's Enterprise plan allows about 500 concurrent jobs. A real
 # failure rebuilds every run stacked above the failed one. Parallel 3 starved
 # under the old Team plan's 60-job cap (#12946); if runs again wait for runners
 # and pass batch_timeout_min, check the plan and PR CI load before lowering this.

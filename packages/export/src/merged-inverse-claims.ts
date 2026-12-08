@@ -14,6 +14,7 @@
  */
 
 import type { IfcDataStore } from '@ifc-lite/parser';
+import { releaseRetypes, type Retype } from './merged-retype.js';
 import { BARE_REF_RE, filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
 import { readStepSlots, replaceStepArgument, splitStepListBody, unwrapStepListSlot } from './step-argument-parser.js';
 import { stepRecordId } from './step-record-frame.js';
@@ -135,7 +136,7 @@ export class InverseClaims {
   /** Later rels withheld with partners no owner could take: final rel id → how many. */
   readonly unfolded = new Map<number, number>();
   readonly separateIds = new Set<number>(); // final ids planned for separate emission across models
-  readonly untyped: Array<[number, number, number]> = []; // occurrence a later typing rel lost, its type, the rel (#12648)
+  readonly retyped: Retype[] = []; // occurrences a later typing rel to an edited type took from an earlier one (#12741)
   readonly typeOfRel = new Map<number, number>(); // winning IFCRELDEFINESBYTYPE final id → its type final id
 
   /** `only` narrows the claimed relationship types (the #5725 drop planner's view). */
@@ -157,13 +158,9 @@ export class InverseClaims {
     // A later fold can still supply a missing required list member.
     for (const owners of this.owners.values()) for (const [id, o] of owners) if (omitted.has(o.rel) && !o.foldable) owners.delete(id);
     for (const id of omitted) this.separateIds.delete(id);
-    const droppedType = new Set<number>();
-    for (const [rel, ty] of this.typeOfRel) if (dropped(rel) || omitted.has(ty)) { this.typeOfRel.delete(rel); droppedType.add(rel); }
-    const typed = this.members.get('IsTypedBy') ?? this.members.get('IsDefinedBy');
-    for (let i = this.untyped.length - 1; i >= 0; i--) {
-      const [occ, ty, rel] = this.untyped[i], win = typed?.get(occ);
-      if (omitted.has(occ) || omitted.has(ty) || dropped(rel) || win === undefined || droppedType.has(win)) this.untyped.splice(i, 1);
-    }
+    for (const [rel, ty] of this.typeOfRel) if (dropped(rel) || omitted.has(ty)) this.typeOfRel.delete(rel);
+    const typing = this.rules.get('IFCRELDEFINESBYTYPE')?.[0].inverse;
+    if (typing !== undefined) releaseRetypes(this.retyped, this.membersOf(typing), omitted, dropped);
   }
 
   ownersOf(inverse: string): Map<number, Owner> {
@@ -263,16 +260,14 @@ export function claimInverses(
           const claimedIds = claims.membersOf(rule.inverse);
           const redundant = dedupe ? members.filter(ref => claimedIds.has(finalId(ref))) : [];
           const typeRef = redundant.length > 0 && relType === 'IFCRELDEFINESBYTYPE' ? sides.get(rule.partner)?.refs[0] : undefined;
-          for (const ref of redundant) strip.add(ref);
           const typeId = typeRef === undefined ? undefined : finalId(typeRef);
-          if (typeId !== undefined && claims.separateIds.has(typeId)) {
-            const rel = finalId(relId);
-            for (const ref of redundant) {
-              const occ = finalId(ref);
-              if (claims.typeOfRel.get(claimedIds.get(occ)!) !== typeId) claims.untyped.push([occ, typeId, rel]);
-            }
+          for (const ref of redundant) {
+            const occ = finalId(ref), from = claimedIds.get(occ)!;
+            // An edited type's typing wins over an earlier one (#12741).
+            if (typeId !== undefined && claims.separateIds.has(typeId) && claims.typeOfRel.get(from) !== typeId) claims.retyped.push({ occurrence: occ, type: typeId, rel: finalId(relId), from, live: true });
+            else strip.add(ref);
           }
-          if (redundant.length > 0 && redundant.length === members.length) skip = true;
+          if (members.length > 0 && members.every(ref => strip.has(ref))) skip = true;
         } else {
           const owners = claims.ownersOf(rule.inverse);
           const owner = owners.get(finalId(claimed.refs[0]));

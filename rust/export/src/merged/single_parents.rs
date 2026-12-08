@@ -37,6 +37,10 @@ use super::line_edit::{append_to_list_attr, decide_line, LineDecision};
 use super::plan::parse_ref_list;
 use super::spatial::nth_attr;
 
+#[path = "retype.rs"]
+mod retype;
+use retype::Retype;
+
 /// One relationship attribute whose entities carry a single-valued inverse:
 /// the entity named at `claimed` may be named there by at most one written rel
 /// (of any type sharing `inverse`). The twin of `InverseRule` in
@@ -170,8 +174,8 @@ pub(super) struct ParentClaims {
     unfolded: Vec<(u32, usize)>,
     /// Final ids planned for separate emission, including forward references in this model.
     pub(super) separate_ids: HashSet<u32>,
-    /// Occurrences a later typing rel lost to an earlier one, each with that rel's type and the rel (#12648).
-    pub(super) untyped: Vec<(u32, u32, u32)>,
+    /// Occurrences a later typing rel to an edited type took from an earlier one (#12741).
+    retyped: Vec<Retype>,
     /// Winning `IFCRELDEFINESBYTYPE` final id → its type final id (avoids false type-loss warnings on same-type duplicates).
     type_of_rel: HashMap<u32, u32>,
 }
@@ -221,10 +225,13 @@ impl ParentClaims {
                         if track_type {
                             if let Some(Side::Single(ty)) = read_side(&line, rule.partner) {
                                 if self.separate_ids.contains(&ty) {
+                                    // An edited type's typing wins over an earlier one (#12741).
                                     for member in redundant {
-                                        strip.insert(member);
-                                        if claimed.get(&member).and_then(|win| self.type_of_rel.get(win)) != Some(&ty) {
-                                            self.untyped.push((member, ty, rel));
+                                        let win = claimed[&member];
+                                        if self.type_of_rel.get(&win) == Some(&ty) {
+                                            strip.insert(member);
+                                        } else {
+                                            self.retyped.push(Retype::new(member, ty, rel, win));
                                         }
                                     }
                                     continue;
@@ -321,19 +328,8 @@ impl ParentClaims {
             owners.retain(|_, owner| owner.foldable || !omitted.contains(&owner.rel));
         }
         self.separate_ids.retain(|id| !omitted.contains(id));
-        let mut dropped_type = HashSet::new();
-        self.type_of_rel.retain(|&rel, ty| {
-            let drop = dropped(&rel) || omitted.contains(ty);
-            if drop { dropped_type.insert(rel); }
-            !drop
-        });
-        let typed = self.claimed.get("IsTypedBy").or_else(|| self.claimed.get("IsDefinedBy"));
-        self.untyped.retain(|&(occ, ty, rel)| {
-            !omitted.contains(&occ)
-                && !omitted.contains(&ty)
-                && !dropped(&rel)
-                && typed.and_then(|m| m.get(&occ)).is_some_and(|win| !dropped_type.contains(win))
-        });
+        self.type_of_rel.retain(|rel, ty| !dropped(rel) && !omitted.contains(ty));
+        self.release_retypes(omitted, &dropped);
     }
 
     /// Write the folds of [`Self::claim`] into the finished DATA section of

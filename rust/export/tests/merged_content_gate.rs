@@ -324,8 +324,8 @@ fn wall_typed(tag: &str, value: &str, members: &str, extra: &[String]) -> Vec<St
     lines
 }
 
-fn kept_type(warnings: &[String]) -> Vec<&str> {
-    warnings.iter().map(String::as_str).filter(|w| w.contains("keep the first model's type")).collect()
+fn took_type(warnings: &[String]) -> Vec<&str> {
+    warnings.iter().map(String::as_str).filter(|w| w.contains("take a later model's edited type")).collect()
 }
 
 /// The re-stamped wall type's id and GlobalId.
@@ -347,18 +347,16 @@ fn a_wall_type_is_restamped_with_its_edited_property_set_so_the_set_is_not_orpha
     assert!(!set.contains(&format!("'{}'", guid("tpset"))), "{set}");
     let member = set.rsplit("(#").next().unwrap().trim_end_matches("));");
     assert!(out.contains(&format!("#{member}=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('changed'),$);")), "{out}");
-    // The wall unified, and IsTypedBy is SET [0:1]: it keeps one typing relation, the first model's (#5471).
-    let original = types.iter().find(|l| l.contains(&format!("'{}'", guid("walltype")))).unwrap();
-    let original = original.split('=').next().unwrap();
-    let typing: Vec<&str> =
-        lines_of(&out, "IFCRELDEFINESBYTYPE").into_iter().filter(|l| l.contains("(#6)")).collect();
-    assert!(typing.len() == 1 && typing[0].ends_with(&format!(",{original});")), "{out}");
+    // The wall unified, and IsTypedBy is SET [0:1] (#5471): it keeps one typing relation, B's to the
+    // edited type (#12741). A's relation typed only the wall, so it is not written.
+    let typing = lines_of(&out, "IFCRELDEFINESBYTYPE");
+    assert!(typing.len() == 1 && typing[0].ends_with(&format!(",(#6),{edited_id});")), "{out}");
     assert_eq!(warnings, vec![format!(
         "2 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): {}, {}",
         guid("tpset"), guid("walltype"),
     ), format!(
-        // B's typing relation was dropped by that claim, so the wall is not typed by the edited type: said so.
-        "1 occurrence(s) keep the first model's type over a later model's edited type (#12648): wall {} not typed by {} from model b",
+        // The wall changed type: said so.
+        "1 occurrence(s) take a later model's edited type over an earlier model's type (#12648): wall {} typed by {} from model b",
         guid("wall"), edited_guid,
     )]);
 }
@@ -372,27 +370,28 @@ fn a_new_column_stays_typed_by_the_edited_type_and_only_the_unified_wall_is_name
     let column_id = lines_of(&out, "IFCCOLUMN")[0].split('=').next().unwrap();
     let typing_edited: Vec<&str> =
         lines_of(&out, "IFCRELDEFINESBYTYPE").into_iter().filter(|l| l.ends_with(&format!(",{edited_id});"))).collect();
-    assert!(typing_edited.len() == 1 && typing_edited[0].contains(&format!(",({column_id}),")), "{out}");
-    assert_eq!(kept_type(&warnings), vec![format!(
-        "1 occurrence(s) keep the first model's type over a later model's edited type (#12648): wall {} not typed by {edited_guid} from model b",
+    assert!(typing_edited.len() == 1 && typing_edited[0].contains(&format!(",(#6,{column_id}),")), "{out}");
+    assert_eq!(took_type(&warnings), vec![format!(
+        "1 occurrence(s) take a later model's edited type over an earlier model's type (#12648): wall {} typed by {edited_guid} from model b",
         guid("wall"),
     )]);
 }
 
 #[test]
-fn the_model_whose_typing_rel_was_dropped_is_named_and_an_occurrence_counts_once() {
-    // C repeats B's edit, so its type unifies onto B's re-stamped copy, and both later rels lose the wall.
+fn the_model_whose_typing_rel_types_the_wall_is_named_and_an_occurrence_counts_once() {
+    // C repeats B's edit, so its type unifies onto B's re-stamped copy: B's rel types the wall, C's repeats it.
     let files: Vec<(String, String)> = [("a", "a"), ("b", "changed"), ("c", "changed")]
         .iter()
         .map(|&(id, value)| (id.to_owned(), file("IFC4", &wall_typed(id, value, "#6", &[]))))
         .collect();
     let (out, warnings) = merge(&files, &ifc4());
     assert_eq!(lines_of(&out, "IFCWALLTYPE").len(), 2, "{out}");
-    let (_, edited_guid) = edited_type(&out);
-    let entry = |label: &str| format!("wall {} not typed by {edited_guid} from model {label}", guid("wall"));
-    assert_eq!(kept_type(&warnings), vec![format!(
-        "1 occurrence(s) keep the first model's type over a later model's edited type (#12648): {}; {}",
-        entry("b"), entry("c"),
+    let (edited_id, edited_guid) = edited_type(&out);
+    let typing = lines_of(&out, "IFCRELDEFINESBYTYPE");
+    assert!(typing.len() == 1 && typing[0].ends_with(&format!(",(#6),{edited_id});")), "{out}");
+    assert_eq!(took_type(&warnings), vec![format!(
+        "1 occurrence(s) take a later model's edited type over an earlier model's type (#12648): wall {} typed by {edited_guid} from model b",
+        guid("wall"),
     )]);
 }
 
@@ -868,8 +867,8 @@ fn duplicate_typing_rel_for_same_edited_type_strips_without_false_warning() {
     assert_eq!(lines_of(&out, "IFCWALLTYPE").len(), 2, "{out}");
     assert_eq!(lines_of(&out, "IFCRELDEFINESBYTYPE").len(), 2, "C's duplicate typing rel is stripped: {out}");
     assert!(
-        !stats.warnings.iter().any(|w| w.contains("not typed by")),
-        "same-type duplicate rel must not emit a false 'not typed by' warning: {:?}",
+        took_type(&stats.warnings).is_empty(),
+        "same-type duplicate rel must not emit a false retype warning: {:?}",
         stats.warnings
     );
 }
@@ -1175,8 +1174,8 @@ fn records_winning_relating_type_with_leading_comment_trivia_without_false_warni
     assert_eq!(lines_of(&out, "IFCWALLTYPE").len(), 2, "{out}");
     assert_eq!(lines_of(&out, "IFCRELDEFINESBYTYPE").len(), 2, "{out}");
     assert!(
-        !stats.warnings.iter().any(|w| w.contains("not typed by")),
-        "commented winning RelatingType must not emit a false 'not typed by' warning: {:?}",
+        took_type(&stats.warnings).is_empty(),
+        "commented winning RelatingType must not emit a false retype warning: {:?}",
         stats.warnings
     );
 }
@@ -1211,6 +1210,10 @@ fn folds_into_and_strips_hidden_members_from_comment_prefixed_relationship_lists
     assert!(folded_rels[0].contains(&format!("/* members */(#{fold_wall1_id},#{wall2_id})")), "{}", folded_rels[0]);
     assert!(dangling(&folded_out).is_empty(), "{:?}\n{folded_out}", dangling(&folded_out));
 
+    // B's edited type takes the wall from A's comment-prefixed rel, which keeps the door (#12741).
+    let mut strip_a = fold_a.clone();
+    *strip_a.last_mut().unwrap() =
+        format!("#41 /* owner */ =IFCRELDEFINESBYTYPE('{}',$,$,$,/* members */(#6,#7),/* type */#40);", guid("rdtcfa"));
     let mut strip_b = building("b", &Building::default());
     strip_b.extend([
         format!("#10=IFCWALL('{w2_guid}',$,'Wall 2',$,$,$,$,'W-2',.STANDARD.);"),
@@ -1218,25 +1221,25 @@ fn folds_into_and_strips_hidden_members_from_comment_prefixed_relationship_lists
         format!("#40=IFCWALLTYPE('{wt_guid}',$,'WT B',$,$,$,$,$,$,.STANDARD.);"),
         format!("#41=IFCRELDEFINESBYTYPE('{}',$,$,$,/* members */(#6,#10),#40);", guid("rdtsb")),
     ]);
-    let (strip_out, _) = merge(&pair(fold_a.clone(), strip_b), &ifc4());
+    let (strip_out, _) = merge(&pair(strip_a, strip_b), &ifc4());
     let strip_rels = lines_of(&strip_out, "IFCRELDEFINESBYTYPE");
     assert_eq!(strip_rels.len(), 2, "{strip_out}");
-    let b_rel = strip_rels.iter().find(|l| l.contains(&guid("rdtsb"))).unwrap();
-    let wall1_line = lines_of(&strip_out, "IFCWALL").into_iter().find(|l| l.contains(&guid("wall"))).unwrap();
-    let wall1_id: String = wall1_line[1..].chars().take_while(|c| c.is_ascii_digit()).collect();
+    let rel_of = |rel: &str| *strip_rels.iter().find(|l| l.contains(&guid(rel))).unwrap();
     let b_wall2_line = lines_of(&strip_out, "IFCWALL").into_iter().find(|l| l.contains(&w2_guid)).unwrap();
     let b_wall2_id: String = b_wall2_line[1..].chars().take_while(|c| c.is_ascii_digit()).collect();
-    assert!(b_rel.contains(&format!("/* members */(#{b_wall2_id})")), "{b_rel}");
-    assert!(!b_rel.contains(&format!("#{wall1_id}")), "{b_rel}");
+    assert!(rel_of("rdtcfa").contains("/* members */(#7)"), "{strip_out}");
+    assert!(rel_of("rdtsb").contains(&format!("/* members */(#6,#{b_wall2_id})")), "{strip_out}");
 
     let mut strip_all_b = building("b", &Building::default());
     strip_all_b.extend([
         format!("#40=IFCWALLTYPE('{wt_guid}',$,'WT B',$,$,$,$,$,$,.STANDARD.);"),
         format!("#41=IFCRELDEFINESBYTYPE('{}',$,$,$,/* members */(#6),#40);", guid("rdtsall")),
     ]);
+    // A's comment-prefixed rel typed only the wall, so it is not written, nor a blank line in its place.
     let (all_out, _) = merge(&pair(fold_a, strip_all_b), &ifc4());
-    assert_eq!(lines_of(&all_out, "IFCRELDEFINESBYTYPE").len(), 1, "{all_out}");
-    assert!(!all_out.contains(&guid("rdtsall")), "{all_out}");
+    let all_rels = lines_of(&all_out, "IFCRELDEFINESBYTYPE");
+    assert!(all_rels.len() == 1 && all_rels[0].contains(&guid("rdtsall")), "{all_out}");
+    assert!(!all_out.contains("\n\n") && dangling(&all_out).is_empty(), "{all_out}");
 }
 
 #[test]
@@ -1374,7 +1377,7 @@ fn keeps_types_apart_when_has_property_sets_carries_non_dollar_property_referenc
 }
 
 #[test]
-fn releases_untyped_warnings_when_losing_typing_rel_is_omitted_by_upgrade_pruning() {
+fn a_later_typing_rel_that_loses_a_pruned_member_still_takes_the_wall() {
     let wt_guid = guid("walltypeom");
     let wall = guid("wall");
     let building_2x3 = |tag: &str| vec![
@@ -1411,11 +1414,13 @@ fn releases_untyped_warnings_when_losing_typing_rel_is_omitted_by_upgrade_prunin
         .collect();
     let (out, warnings) = merge(&files, &ifc4());
     assert_eq!(lines_of(&out, "IFCWALLTYPE").len(), 2, "{out}");
-    assert_eq!(lines_of(&out, "IFCRELDEFINESBYTYPE").len(), 1, "{out}");
-    assert!(
-        !warnings.iter().any(|w| w.contains("not typed by")),
-        "omitted typing rel must not emit 'not typed by' warning: {warnings:?}"
-    );
+    // Pruning takes the grid out of B's rel; B's rel still takes the wall from A's (#12741).
+    let edited = lines_of(&out, "IFCWALLTYPE").into_iter().find(|l| !l.contains(&wt_guid)).expect("edited type");
+    let (edited_id, edited_guid) = (edited.split('=').next().unwrap(), edited.split('\'').nth(1).unwrap());
+    let typing = lines_of(&out, "IFCRELDEFINESBYTYPE");
+    assert!(typing.len() == 1 && typing[0].contains(&guid("rdtomb")) && typing[0].ends_with(&format!(",(#6),{edited_id});")), "{out}");
+    assert_eq!(took_type(&warnings).len(), 1, "{warnings:?}");
+    assert!(took_type(&warnings)[0].contains(&format!("wall {wall} typed by {edited_guid} from model b")), "{warnings:?}");
     assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
 }
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 //! An element that now carries two property sets of one name, and an
-//! occurrence a later model's re-stamped type no longer types (#12648).
+//! occurrence a later model's re-stamped type now types (#12648, #12741).
 //!
 //! A property set kept apart by content is written beside the earlier set it
 //! repeats, and the later model's relation attaches it to the element both
@@ -10,10 +10,10 @@
 //! output is final, and only when a copy was re-stamped. The TypeScript twin
 //! is `packages/export/src/merged-duplicate-sets.ts`.
 //!
-//! An occurrence typed in two models keeps the first model's type, as
-//! IsTypedBy is SET [0:1] (#5471). When the later type was re-stamped as an
-//! edited copy, that occurrence is not typed by it, and
-//! [`kept_apart_warnings`] says so.
+//! An occurrence typed in two models keeps one type, as IsTypedBy is
+//! SET [0:1] (#5471): the first model's, unless a later model's type was
+//! re-stamped as an edited copy. Then the edited copy types it (#12741, see
+//! `retype.rs`), and [`kept_apart_warnings`] says so.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -41,14 +41,13 @@ fn summary(count: usize, head: &str, entries: &BTreeSet<String>) -> Option<Strin
 
 /// The warnings over the written `out` when a copy was re-stamped (`kept_apart`, by final id): every
 /// element carrying property sets of one name from different models where one is such a copy, and every
-/// occurrence that keeps the first model's type while a later model's typing rel to such a copy was
-/// dropped by the one-parent claim. `untyped` holds each occurrence a typing rel lost with that rel's
-/// type and the rel, by final id; the model named is the rel's, as a third model's rel can name the
-/// second's copy. `models` is each model's id offset and label, in merge order.
+/// occurrence such a copy now types in place of an earlier model's type. `retyped` holds each such
+/// occurrence with the copy and the rel that types it, by final id; the model named is the rel's, as a
+/// third model's rel can name the second's copy. `models` is each model's id offset and label, in merge order.
 pub(super) fn kept_apart_warnings(
     out: &str,
     kept_apart_by_id: &HashMap<u32, String>,
-    untyped: &[(u32, u32, u32)],
+    retyped: &[(u32, u32, u32)],
     models: &[(u32, String)],
 ) -> Vec<String> {
     if kept_apart_by_id.is_empty() {
@@ -114,18 +113,18 @@ pub(super) fn kept_apart_warnings(
         }
     }
     let (mut occurrences, mut typed) = (HashSet::new(), BTreeSet::new());
-    for &(occurrence, ty, rel) in untyped.iter().filter(|&&(occ, ty, _)| kept_apart.contains(&ty) && line_of.contains_key(&occ)) {
+    for &(occurrence, ty, rel) in retyped.iter().filter(|&&(occ, ty, _)| kept_apart.contains(&ty) && line_of.contains_key(&occ)) {
         let kind = line_of.get(&occurrence).map_or("occurrence".to_owned(), |(keyword, _)| {
             let lower = keyword.to_ascii_lowercase();
             lower.strip_prefix("ifc").unwrap_or(&lower).to_owned()
         });
         occurrences.insert(occurrence);
         let (occurrence_guid, type_guid, label) = (guid(occurrence), guid(ty), model_label(models, rel));
-        typed.insert(format!("{kind} {occurrence_guid} not typed by {type_guid} from model {label}"));
+        typed.insert(format!("{kind} {occurrence_guid} typed by {type_guid} from model {label}"));
     }
     let same_name = "element(s) now carry property sets of the same name from different models, all kept";
-    let kept_type = "occurrence(s) keep the first model's type over a later model's edited type";
-    let warnings = [Some(headline), summary(elements.len(), same_name, &entries), summary(occurrences.len(), kept_type, &typed)];
+    let took_type = "occurrence(s) take a later model's edited type over an earlier model's type";
+    let warnings = [Some(headline), summary(elements.len(), same_name, &entries), summary(occurrences.len(), took_type, &typed)];
     warnings.into_iter().flatten().collect()
 }
 
@@ -177,10 +176,10 @@ impl KeptApart {
     }
 
     /// Merge content warnings: kept-apart records, duplicate sets/types (#12648), and unified container diffs (#12661).
-    pub(in crate::merged) fn warnings(&self, out: &str, untyped: &[(u32, u32, u32)]) -> Vec<String> {
+    pub(in crate::merged) fn warnings(&self, out: &str, retyped: &[(u32, u32, u32)]) -> Vec<String> {
         let mut out_warnings = Vec::new();
         if !self.by_id.is_empty() {
-            out_warnings.extend(kept_apart_warnings(out, &self.by_id, untyped, &self.models));
+            out_warnings.extend(kept_apart_warnings(out, &self.by_id, retyped, &self.models));
         }
         if self.container_diffs_count > 0 {
             let named: Vec<&str> = self.container_diffs.iter().map(String::as_str).collect();

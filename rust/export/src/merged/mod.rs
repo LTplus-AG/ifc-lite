@@ -370,11 +370,11 @@ pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (St
         offset = next;
     }
     warnings::push_merge_warnings(&mut stats, refused_refs_total, unrepresented_types_kept, &schema);
-    let untyped = match warnings::finish_merged_output(&mut out, &mut stats, &schema, &slot_fill, &mut checks, parents, &mut kept_apart, &upgrade, &dropped_shapes, offset, data) {
-        Ok(untyped) => untyped,
+    let retyped = match warnings::finish_merged_output(&mut out, &mut stats, &schema, &slot_fill, &mut checks, parents, &mut kept_apart, &upgrade, &dropped_shapes, offset, data) {
+        Ok(retyped) => retyped,
         Err(error) => return stats.refused(error),
     };
-    stats.warnings.extend(kept_apart.warnings(&out, &untyped)); // on the final records, as TypeScript reads them
+    stats.warnings.extend(kept_apart.warnings(&out, &retyped)); // on the final records, as TypeScript reads them
     (out, stats)
 }
 

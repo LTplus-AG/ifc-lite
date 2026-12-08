@@ -25,10 +25,11 @@ import type { AnnotationFill2D, AnnotationText2D } from '@/hooks/useSymbolicAnno
 import type { ScanBandPoint } from '@/hooks/scanSectionMath';
 import { drawScanSectionScreenSpace } from './drawing/scanSectionCanvas';
 import { drawMeasurements2D } from './drawing/drawMeasure2D';
+import { drawLevelMarkers2D } from './drawing/drawLevelMarkers2D';
 import { drawDimensions2D, sheetViewportScreenRect, type DimensionScene, type ScreenClipRect } from './drawing/drawDimensions2D';
 import { lineCullBox, lineInCullBox } from '@/lib/drawing2d-markup/drawing-line-cull';
 import { type CachedSheetTransform } from '@/lib/drawing/sheet-geometry-key';
-import { resolveSheetTransform } from '@/lib/drawing/sheet-transform';
+import { resolveSheetTransform, sheetBoundsForDrawing } from '@/lib/drawing/sheet-transform';
 import { useDrawingElementPropertiesLookup } from '@/hooks/useDrawingElementPropertiesLookup';
 import { markActiveDrawingCanvasRendered, registerActiveDrawingCanvas } from '@/lib/drawing/active-canvas-snapshot';
 import { getFillColorForType } from './drawing/ifc-fill-colors';
@@ -292,12 +293,7 @@ export function Drawing2DCanvas({
       const viewport = activeSheet.viewportBounds;
       const scaleBar = activeSheet.scaleBar;
       const northArrow = activeSheet.northArrow;
-      const drawingBounds = {
-        minX: drawing.bounds.min.x,
-        minY: drawing.bounds.min.y,
-        maxX: drawing.bounds.max.x,
-        maxY: drawing.bounds.max.y,
-      };
+      const drawingBounds = sheetBoundsForDrawing(drawing);
 
       // Flips, cache read and the axis-corrected transform all come from the
       // ONE resolver the print/export path also calls (`resolveSheetTransform`)
@@ -317,6 +313,7 @@ export function Drawing2DCanvas({
         axis: sectionAxis,
         isPinned: Boolean(isPinned),
         cached: cachedSheetTransformRef?.current,
+        levelMarkers: drawing.levelMarkers,
       });
       const { flipX, flipY } = resolved;
       const drawingTransform = resolved.transform;
@@ -739,11 +736,12 @@ export function Drawing2DCanvas({
           (mm) => Math.max(0.5, mmToScreen(mm)),
           (worldHeight) => Math.max(8, worldHeight * drawingTransform.scaleFactor * transform.scale),
         );
-
-        // Point-cloud scan overlay (issue #1805) — drawn last, on top of the
+        // Point-cloud scan overlay (issue #1805) — on top of the
         // cut geometry. `scanPoints` are already in the same drawing space
         // as `cutPolygons`/`lines`, so the same `modelToScreen` applies.
         drawScanSectionScreenSpace(ctx, scanPoints, modelToScreen, scanOpacity, scanOutline);
+        // Level markers over the scan, as the sheet SVG layers them.
+        drawLevelMarkers2D(ctx, drawing.levelMarkers, modelToScreen, (mm) => Math.max(0.5, mmToScreen(mm)), undefined, mmToScreen); // default black ink: sheets stay on white paper
       };
 
       drawModelContent();
@@ -1090,7 +1088,6 @@ export function Drawing2DCanvas({
         // 8 px floor so labels stay legible when zoomed way out.
         (worldHeight) => Math.max(8, worldHeight * transform.scale),
       );
-
       // Point-cloud scan overlay (issue #1805) — same drawing-space content
       // as `cutPolygons`/`lines`, so it uses the identical direct scale/
       // translate the main content used before `ctx.restore()`.
@@ -1101,6 +1098,8 @@ export function Drawing2DCanvas({
         scanOpacity,
         scanOutline,
       );
+      // Level markers over the scan, as the SVG export layers them.
+      drawLevelMarkers2D(ctx, drawing.levelMarkers, (x, y) => ({ x: x * directScaleX + transform.x, y: y * directScaleY + transform.y }), (mm) => Math.max(0.5, mm * transform.scale * 0.3), paperTheme.ink);
     }
 
     // ═══════════════════════════════════════════════════════════════════════

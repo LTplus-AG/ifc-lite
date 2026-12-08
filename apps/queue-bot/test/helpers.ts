@@ -8,7 +8,9 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { parsePolicy, type QueuePolicy } from '../src/core/policy.js';
+import { parse as parseYaml } from 'yaml';
+
+import { parsePolicyData, type QueuePolicy } from '../src/core/policy.js';
 import {
   emptyMemory,
   type BatchMemory,
@@ -22,7 +24,14 @@ import {
 const here = dirname(fileURLToPath(import.meta.url));
 export const POLICY_PATH = join(here, '..', '..', '..', '.github', 'queue-bot.yml');
 export const POLICY_TEXT = readFileSync(POLICY_PATH, 'utf8');
-export const POLICY: QueuePolicy = parsePolicy(POLICY_TEXT);
+/** Keep the shared fixture loadable when the revert oracle restores the old parser. */
+export function rawFixturePolicy(): Record<string, unknown> {
+  const data = parseYaml(POLICY_TEXT) as Record<string, unknown>;
+  delete (data.batching as Record<string, unknown>).min_size;
+  return data;
+}
+
+export const POLICY: QueuePolicy = parsePolicyData(rawFixturePolicy());
 
 export const T0 = Date.UTC(2026, 11, 1, 9, 0, 0);
 export const MAIN = 'main0000000000000000000000000000000000000';

@@ -8,6 +8,7 @@
 import type { LineCategory, VisibilityState } from './line-classification.js';
 import type { PlanSymbol } from './symbols/opening-symbols.js';
 import type { DoorOperationType, WindowPartitioningType } from './openings/operation-types.js';
+import type { OutlineRun } from './cut-join.js';
 
 // VECTOR TYPES
 // ═══════════════════════════════════════════════════════════════════════════
@@ -206,12 +207,6 @@ export interface DrawingPolygon {
   outline?: OutlineRun[];
 }
 
-/** A stroked run of a cut polygon's outline: open, or a whole ring. */
-export interface OutlineRun {
-  points: Point2D[];
-  closed: boolean;
-}
-
 // ═══════════════════════════════════════════════════════════════════════════
 // INTERMEDIATE RESULTS
 // ═══════════════════════════════════════════════════════════════════════════
@@ -289,34 +284,48 @@ export interface SectionCutResult {
 // COMPLETE DRAWING OUTPUT
 // ═══════════════════════════════════════════════════════════════════════════
 
+/** One storey's level marker, in drawing space (metres, Y up the section's vertical axis): a datum `line` from the `symbol` (an inverted triangle, apex on the line) to the far end, and a `label` text set on the side facing away from the drawing. */
+export interface LevelMarker {
+  name: string;
+  /** Height above the project's ±0.00 in metres (the label's number). */
+  elevation: number;
+  /** Drawing Y of the datum line. */
+  y: number;
+  /** `"<name> ±0.00"` or `"<name> +3.00"`. */
+  label: string;
+  line: Line2D;
+  symbol: Line2D[];
+  text: { at: Point2D; heightM: number; value: string };
+  /** Symbol width and label height on paper (mm) the geometry was sized for; an SVG export at another scale keeps them. */
+  paperMm?: { symbol: number; text: number };
+}
+
 /**
  * Complete 2D drawing result
  */
 export interface Drawing2D {
   /** Section configuration used */
   config: SectionConfig;
-
   /** All classified lines */
   lines: DrawingLine[];
-
   /** Cut polygons (for hatching) */
   cutPolygons: DrawingPolygon[];
-
   /** Opaque base cross-sections (one set per multi-material entity) drawn behind
    *  the per-layer fills in the 3D section overlay so a cut never reads hollow.
    *  Consumed ONLY by the 3D overlay; absent from `cutPolygons` so the flat 2D
    *  drawing, SVG export, and measure/snap paths are unaffected. Empty/omitted
    *  when no multi-material (layered) element is cut. */
   layerBaseCutPolygons?: DrawingPolygon[];
-
   /** Projection polygons (visible surfaces beyond cut) */
   projectionPolygons: DrawingPolygon[];
   /** Door and window symbols standing in for their bodies, and stair arrows; set by `generateFloorPlan`. */
   planSymbols?: PlanSymbol[];
-
-  /** Bounding box in 2D drawing space */
+  /** Storey level markers of a vertical section or elevation; set by `withLevelMarkers`. */
+  levelMarkers?: LevelMarker[];
+  /** Bounding box in 2D drawing space (includes generation-scale level markers when present) */
   bounds: Bounds2D;
-
+  /** Pre-marker geometry bounds preserved by `withLevelMarkers` so paper-mm fits never double-count generation-scale marker padding. */
+  geometryBounds?: Bounds2D;
   /** Processing statistics */
   stats: {
     cutLineCount: number;

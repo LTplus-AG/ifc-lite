@@ -16,10 +16,14 @@
  * rings. The joined elements' cut lines lose the same interior parts.
  */
 
-import type { DrawingLine, DrawingPolygon, OutlineRun, Point2D } from './types.js';
+import type { DrawingLine, DrawingPolygon, Point2D } from './types.js';
 import { JOIN_CONTACT, JOIN_TOL, joinPieces, onSegment, runsOf, segmentGrid, type Seg } from './cut-join-pieces.js';
 
-export type { OutlineRun };
+/** A stroked run of a cut polygon's outline (`DrawingPolygon.outline`): open, or a whole ring. */
+export interface OutlineRun {
+  points: Point2D[];
+  closed: boolean;
+}
 
 /** What makes two cut polygons alike; `null` or `undefined` never joins the polygon. */
 export type LikeCutKey = (polygon: DrawingPolygon) => string | null | undefined;

@@ -36,6 +36,7 @@ import { clipMeshToProjectionWindow } from './projection-clip.js';
 import { ProjectionCollector, type ProjectionCollectorOptions } from './projection-collector.js';
 import { boundsEmpty, boundsExtendLine } from './math.js';
 import { joinLikeCuts, type LikeCutKey } from './cut-join.js';
+import { withLevelMarkers, type LevelMarkerOptions, type LevelStorey } from './level-markers.js';
 import { isFeatureElementType } from './feature-elements.js';
 
 export interface DrawingSessionOptions extends ProjectionCollectorOptions {
@@ -47,6 +48,10 @@ export interface DrawingSessionOptions extends ProjectionCollectorOptions {
   likeCuts?: LikeCutKey | false;
   onProgress?: (stage: string, progress: number) => void;
   signal?: AbortSignal;
+  /** Storeys to mark with level markers (#12707): `finish()` returns the drawing with them, as `generateFromSource` does. */
+  levelStoreys?: readonly LevelStorey[];
+  /** How the level markers are drawn and labelled (with `levelStoreys`). */
+  levelMarkerOptions?: LevelMarkerOptions;
 }
 
 /** What the occlusion phase must be fed, known once the geometry phase ends. */
@@ -275,7 +280,7 @@ export class DrawingSession {
     this.report('complete', 1);
     this.opts.signal?.throwIfAborted(); // aborted while finishing (e.g. from a progress callback): no drawing
 
-    return {
+    const drawing: Drawing2D = {
       config,
       lines: allLines,
       cutPolygons,
@@ -292,5 +297,6 @@ export class DrawingSession {
         processingTimeMs,
       },
     };
+    return this.opts.levelStoreys ? withLevelMarkers(drawing, this.opts.levelStoreys, this.opts.levelMarkerOptions) : drawing;
   }
 }

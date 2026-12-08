@@ -54,8 +54,6 @@ const IFC4_MODEL = stepModel('IFC4', [
 ]);
 
 const IFC2X3_MODEL = stepModel('IFC2X3', [
-  `#52= IFCBUILDINGELEMENTPROXY('0PROX00000000000000000',$,'Marker',$,$,$,$,'x1',.ELEMENT.);`,
-  `#55= IFCROOF('0ROOF00000000000000000',$,'Roof',$,$,$,$,'r1',.FLAT_ROOF.);`,
   `#56= IFCTASK('0TASK00000000000000000',$,'Pour',$,$,'T-001','STARTED','Manual',.F.,5);`,
   `#57= IFCREINFORCINGBAR('0BAR000000000000000000',$,'Bar',$,$,$,$,'T1','B500B',12.,113.,1500.,.MAIN.,.PLAIN.);`,
 ]);
@@ -141,18 +139,11 @@ describe('extractAllEntityAttributes across the bundled schema union', () => {
     expect(byId.get(57)?.has('PredefinedType')).toBe(false);
   });
 
-  it('also reports the IFC2X3 slots that carry the predefined type as PredefinedType (#13114)', async () => {
-    const byId = await attributesById(IFC2X3_MODEL, [52, 55]);
-
-    expect(byId.get(52)?.get('CompositionType')).toBe('ELEMENT');
-    expect(byId.get(52)?.get('PredefinedType')).toBe('ELEMENT');
-    expect(byId.get(55)?.get('ShapeType')).toBe('FLAT_ROOF');
-    expect(byId.get(55)?.get('PredefinedType')).toBe('FLAT_ROOF');
-  });
-
   it('aliases every listed IFC2X3 slot, and reads IfcCostSchedule from its own slot (#13114)', async () => {
     const product = (type: string, tail: string) => `IFC${type}('0X',$,'n',$,$,$,$,${tail});`;
     const cases: Array<[record: string, slot: string, value: string]> = [
+      [product('BUILDINGELEMENTPROXY', `'t',.ELEMENT.`), 'CompositionType', 'ELEMENT'],
+      [product('ROOF', `'t',.FLAT_ROOF.`), 'ShapeType', 'FLAT_ROOF'],
       [product('RAMP', `'t',.STRAIGHT_RUN_RAMP.`), 'ShapeType', 'STRAIGHT_RUN_RAMP'],
       [product('STAIR', `'t',.SPIRAL_STAIR.`), 'ShapeType', 'SPIRAL_STAIR'],
       [product('SPACE', `'ln',.ELEMENT.,.INTERNAL.,$`), 'InteriorOrExteriorSpace', 'INTERNAL'],

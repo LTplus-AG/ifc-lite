@@ -30,8 +30,9 @@ const dimensionVerdicts = new WeakMap<IfcDataStore, Map<number, boolean>>();
 
 /**
  * Bonsai on IFC4 names the kind in `ObjectType` (IFC4 `IfcAnnotation` has no
- * `PredefinedType`), which is not a column of the client store. IFC4X3's
- * `PredefinedType` is not named by the attribute reader yet (#13101).
+ * `PredefinedType`). A server-parsed store carries it as a column; a client
+ * store does not, so its record is read. IFC4X3's `PredefinedType` is not
+ * named by the attribute reader yet (#13101).
  */
 function isDimensionAnnotation(store: IfcDataStore, id: number): boolean {
   let verdicts = dimensionVerdicts.get(store);
@@ -39,7 +40,7 @@ function isDimensionAnnotation(store: IfcDataStore, id: number): boolean {
   let hit = verdicts.get(id);
   if (hit === undefined) {
     hit = store.entities.getTypeName(id) === 'IfcAnnotation'
-      && extractEntityAttributesOnDemand(store, id).objectType.trim().toUpperCase() === 'DIMENSION';
+      && (store.entities.getObjectType(id) || extractEntityAttributesOnDemand(store, id).objectType).trim().toUpperCase() === 'DIMENSION';
     verdicts.set(id, hit);
   }
   return hit;

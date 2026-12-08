@@ -121,3 +121,9 @@ it('with several models loaded, line ids are not resolved against one model\'s s
   assert.equal((await dxfDimensionLayer(await parse('.MILLI.'), dimensionAndLeader, { modelCount: 2 })).length, 0);
   assert.equal((await dxfDimensionLayer(await parse('.MILLI.'), dimensionAndLeader, { modelCount: 1 })).length, 1);
 });
+
+it('a server-parsed store is read from its ObjectType column, with no source bytes (#13078)', async () => {
+  const parsed = await parse('.MILLI.');
+  const server = { ...parsed, source: new Uint8Array(0), entities: { ...parsed.entities, getObjectType: (id: number) => (id === 10 ? 'DIMENSION' : '') } } as IfcDataStore;
+  assert.deepEqual((await svgTexts(server, dimensionAndLeader)).map((t) => t.value), ['4262']);
+});

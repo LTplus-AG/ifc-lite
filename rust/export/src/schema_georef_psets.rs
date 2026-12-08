@@ -165,12 +165,13 @@ fn named_only_by_each_other(
     let mut refs = Vec::new();
     for &(_, start, end) in index.values() {
         let line = &content[start..end];
-        // Only the arguments name anything: the record's own `#id=` is not a reference to it.
-        let Some(open) = line.iter().position(|&b| b == b'(') else {
+        // Scan from just past the record's `#`: its own id is then no `#N`, and a comment before the
+        // arguments is skipped whole (as the TypeScript `naming` reads it).
+        let Some(args) = skip_step_trivia(line, 0).and_then(|hash| line.get(hash + 1..)) else {
             continue;
         };
         refs.clear();
-        crate::step_text::refs_in_line(&line[open..], &mut refs);
+        crate::step_text::refs_in_line(args, &mut refs);
         if !refs.iter().any(|r| targets.contains(r)) {
             continue;
         }

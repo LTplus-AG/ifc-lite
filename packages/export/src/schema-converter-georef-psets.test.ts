@@ -2,6 +2,7 @@
 /** #12564, as Rust `schema_georef_psets_tests.rs`: IfcProjectedCRS and IfcMapConversion downgrade to the two ePSet property sets. */
 import { describe, expect, it } from 'vitest';
 import { IfcParser, extractGeoreferencingOnDemand, type IfcDataStore } from '@ifc-lite/parser';
+import { MutablePropertyView } from '@ifc-lite/mutations';
 import { StepExporter } from './step-exporter.js';
 import { analyzeConversionLoss } from './schema-conversion-loss-report.js';
 
@@ -216,6 +217,25 @@ describe('IfcProjectedCRS + IfcMapConversion to IFC2X3 (#12564)', () => {
     expect(guids(other).filter((g) => guids(first).includes(g))).toEqual([]);
     expect(rels(other).filter((g) => rels(first).includes(g))).toEqual([]);
     expect(guids(text(down(await parse(model('IFC4', IFC4)))))).toEqual(guids(first));
+    // The same literals the Rust twin pins (written_global_ids_match_the_typescript_twin_12564): both seed from the unquoted IfcProject GlobalId.
+    expect(guids(first)).toEqual(['1QwQGaqcYR_mI_EqiUOENM', '21UzSbR2Tu4D_zdr4Ayo_h']);
+    expect(rels(first)).toEqual(['17fTJFWPY4nOW8kYUA23mn', '3UYtLgfGbK5qU4RCrDIq2Z']);
+  });
+
+  it('stays disarmed for an attribute edit with no property edit, on the IfcProject or elsewhere', async () => {
+    // Twin of Rust an_attribute_edit_without_a_property_edit_does_not_arm_the_prepass_12564.
+    for (const [id, index, value] of [[1, 0, '2aaaaaaaaaaaaaaaaaaaaa'], [11, 1, 'Plan']] as const) {
+      const store = await parse(model('IFC4', IFC4));
+      const view = new MutablePropertyView(null, 'm');
+      view.setPositionalAttribute(id, index, value);
+      expect(() => new StepExporter(store, view).export({ schema: 'IFC2X3', applyMutations: true })).toThrow(/Cannot convert #12=IFCPROJECTEDCRS/);
+    }
+  });
+
+  it('reads a comment holding ( and the CRS id before a record\'s arguments as naming nothing', async () => {
+    // Parity pin: the Rust scan was the one fixed.
+    const out = text(down(await parse(model('IFC4', IFC4.replace('#9=IFCCARTESIANPOINT((0.,0.,0.));', '#9=IFCCARTESIANPOINT/* (#12 */((0.,0.,0.));')))));
+    expect(record(out, 'IFCPROPERTYSET').map((l) => /,'(ePSet_\w+)',/.exec(l)?.[1])).toEqual(['ePSet_ProjectedCRS', 'ePSet_MapConversion']);
   });
 
   describe('a conversion based map unit', () => {

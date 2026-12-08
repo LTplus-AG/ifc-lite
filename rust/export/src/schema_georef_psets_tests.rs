@@ -403,24 +403,27 @@ fn a_property_mutation_leaves_no_dangling_reference_to_an_omitted_record_12564()
     assert!(down(&model("IFC4", &ifc4())).is_ok());
 }
 
-/// A root-attribute edit (here IfcProject.GlobalId, the seed of the written GlobalIds) is an edit too:
-/// the prepass is not armed, so the export refuses as it did before the conversion existed.
+/// An attribute edit with no property edit is an edit too, on the IfcProject (its GlobalId is the
+/// seed of the written GlobalIds) or on any other record: the prepass is not armed, so the export
+/// refuses as it did before the conversion existed.
 #[test]
-fn a_root_attribute_edit_does_not_arm_the_prepass_12564() {
-    let options = StepOptions {
-        schema: Some("IFC2X3".into()),
-        attribute_mutations: vec![crate::AttrMutation {
-            express_id: 1,
-            index: 0,
-            value: "'2aaaaaaaaaaaaaaaaaaaaa'".into(),
-        }],
-        ..StepOptions::default()
-    };
-    let Err(error) = export_step_with_diagnostics(model("IFC4", &ifc4()).as_bytes(), &options)
-    else {
-        panic!("an export with an edited IfcProject must refuse");
-    };
-    assert!(error.to_string().contains("IFCPROJECTEDCRS"), "{error}");
+fn an_attribute_edit_without_a_property_edit_does_not_arm_the_prepass_12564() {
+    for (express_id, index, value) in [(1, 0, "'2aaaaaaaaaaaaaaaaaaaaa'"), (11, 1, "'Plan'")] {
+        let options = StepOptions {
+            schema: Some("IFC2X3".into()),
+            attribute_mutations: vec![crate::AttrMutation {
+                express_id,
+                index,
+                value: value.into(),
+            }],
+            ..StepOptions::default()
+        };
+        let Err(error) = export_step_with_diagnostics(model("IFC4", &ifc4()).as_bytes(), &options)
+        else {
+            panic!("an export with an edited #{express_id} must refuse");
+        };
+        assert!(error.to_string().contains("IFCPROJECTEDCRS"), "{error}");
+    }
 }
 
 /// The IFC2X3 property set georeferences the whole project, so the conversion's SourceCRS must be
@@ -477,4 +480,40 @@ fn a_conversion_on_a_context_other_than_the_sole_model_context_refuses_12564() {
             "{error}"
         );
     }
+}
+
+/// The GlobalIds the TypeScript twin mints for the same file (the same literals are pinned in
+/// `schema-converter-georef-psets.test.ts`): both seed from the IfcProject GlobalId without its quotes.
+#[test]
+fn written_global_ids_match_the_typescript_twin_12564() {
+    let (out, _) = down(&model("IFC4", &ifc4())).unwrap();
+    let guids = |kind: &str| -> Vec<String> {
+        records(&out, kind)
+            .iter()
+            .filter_map(|l| l.split('\'').nth(1).map(str::to_string))
+            .collect()
+    };
+    assert_eq!(
+        guids("IFCPROPERTYSET"),
+        ["1QwQGaqcYR_mI_EqiUOENM", "21UzSbR2Tu4D_zdr4Ayo_h"]
+    );
+    assert_eq!(
+        guids("IFCRELDEFINESBYPROPERTIES"),
+        ["17fTJFWPY4nOW8kYUA23mn", "3UYtLgfGbK5qU4RCrDIq2Z"]
+    );
+}
+
+/// A comment holding `(` and the CRS id before a record's arguments names nothing: the scan for
+/// what names the CRS skips it whole, so the conversion is still carried.
+#[test]
+fn a_comment_before_the_arguments_names_nothing_12564() {
+    let commented = ifc4().replace(
+        "#9=IFCCARTESIANPOINT((0.,0.,0.));",
+        "#9=IFCCARTESIANPOINT/* (#12 */((0.,0.,0.));",
+    );
+    let (out, _) = down(&model("IFC4", &commented)).unwrap();
+    assert_eq!(
+        set_names(&out),
+        ["ePSet_ProjectedCRS", "ePSet_MapConversion"]
+    );
 }

@@ -25,6 +25,7 @@ describe('capabilitiesToPermissions — empty', () => {
       export: false,
       files: false,
       network: false,
+      semantic: false,
     });
   });
 });
@@ -90,6 +91,18 @@ describe('capabilitiesToPermissions — network', () => {
     expect(perms.network).toBe(true);
     expect(perms.model).toBe(false);
     expect(perms.export).toBe(false);
+    expect(perms.semantic).toBe(false);
+  });
+});
+
+describe('capabilitiesToPermissions — semantic', () => {
+  it('semantic.evaluate enables semantic without granting model, export, or network access', () => {
+    const perms = capabilitiesToPermissions([p('semantic.evaluate')]);
+    expect(perms.semantic).toBe(true);
+    expect(perms.model).toBe(false);
+    expect(perms.query).toBe(false);
+    expect(perms.export).toBe(false);
+    expect(perms.network).toBe(false);
   });
 });
 

@@ -101,8 +101,8 @@
    598 apps/viewer/src/hooks/ingest/federationAlign.ts
    525 apps/viewer/src/hooks/ingest/pointCloudIngest.ts
    461 apps/viewer/src/hooks/useAnnotation2D.ts
-  1067 apps/viewer/src/hooks/useDrawingExport.ts
-   998 apps/viewer/src/hooks/useDrawingGeneration.ts
+  1013 apps/viewer/src/hooks/useDrawingExport.ts
+   989 apps/viewer/src/hooks/useDrawingGeneration.ts
    525 apps/viewer/src/hooks/useIfcFederation.ts
   2168 apps/viewer/src/hooks/useIfcLoader.ts
    456 apps/viewer/src/hooks/useSymbolicAnnotations.ts
@@ -176,7 +176,6 @@
    436 packages/drawing-2d/src/line-merger.ts
    417 packages/drawing-2d/src/object-styles.ts
    753 packages/drawing-2d/src/polygon-builder.ts
-   409 packages/drawing-2d/src/section-cutter.ts
    403 packages/drawing-2d/src/sheet/scale-stamp.ts
    599 packages/drawing-2d/src/sheet/title-block-renderer.ts
    489 packages/drawing-2d/src/styles.ts
@@ -247,7 +246,6 @@
    572 packages/rules/src/filter/filter-evaluate.ts
    587 packages/sandbox/src/bridge-create.ts
    421 packages/sandbox/src/bridge-query.ts
-   484 packages/sandbox/src/bridge-schema.ts
    649 packages/sandbox/src/sandbox.ts
    458 packages/sdk/src/namespaces/bsdd.ts
    732 packages/sdk/src/types.ts

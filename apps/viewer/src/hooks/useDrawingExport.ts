@@ -55,6 +55,7 @@ import { titleBlockWithEffectiveScale } from '@/hooks/titleBlockScaleField';
 import { scanOutlineDxfLayers, type ScanOutlineLayer } from '@/lib/scan-outline/scan-outline';
 import { boundsWithDimensions, dimensionsToSvg, drawDimensionsPdf } from '@/lib/export/dimension-export';
 import { noticeOtherCutDimensionsLeftOut, useExportDimensionGraphics, withIfcDimensionLabels, type ExportDimensionGraphics } from '@/hooks/useExportDimensions';
+import { dimensionLabelStore } from '@/lib/drawing/ifc-dimension-labels';
 
 type DrawingSvg = { svg: string; warnings: string[] };
 
@@ -173,8 +174,6 @@ export function createDrawingExport({
   cachedSheetTransformRef,
 }: UseDrawingExportParams, services: { t: UseTranslationResult['t']; dimensionGraphicsAt: ExportDimensionGraphics; warn?: (message: string) => void }): UseDrawingExportResult {
   const { t } = services;
-  // The writers also label the drawing's IfcAnnotation DIMENSION lines (#13078); the export menu counts only placed dimensions.
-  const writerDimensionGraphicsAt = withIfcDimensionLabels(services.dimensionGraphicsAt, ifcDataStore, drawing?.lines ?? [], displayOptions.showHiddenLines);
   // Georef inputs for the DXF export (PR #1871 review, P1): placement edits
   // applied in CesiumPlacementEditor live in `georefMutations` (per model
   // id), not in `ifcDataStore`, and in a federation the georef frame is the
@@ -182,6 +181,9 @@ export function createDrawingExport({
   // fields ViewportContainer's Cesium georef memo reads so
   // `resolveDxfExportGeoreference` sees the identical inputs.
   const { models: storeModels, anchorModelIdOverride, georefMutations } = useViewerStore.getState();
+  // The writers also label the drawing's IfcAnnotation DIMENSION lines (#13078); the export menu counts only placed dimensions.
+  const writerDimensionGraphicsAt = withIfcDimensionLabels(services.dimensionGraphicsAt,
+    dimensionLabelStore(storeModels.size, ifcDataStore), drawing?.lines ?? [], displayOptions.showHiddenLines);
 
   // One properties cache per export, shared by every cut polygon it styles.
   const cutPolygonStyleContext = (): CutPolygonStyleContext => {

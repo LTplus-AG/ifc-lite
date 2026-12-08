@@ -15,7 +15,7 @@ import { toast } from '@/components/ui/toast';
 import type { UseTranslationResult } from '@/i18n';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { DrawingLine } from '@ifc-lite/drawing-2d';
-import { dimensionLabelStore, drawingAnnotationSegments, ifcDimensionLabels } from '@/lib/drawing/ifc-dimension-labels';
+import { drawingAnnotationSegments, ifcDimensionLabels } from '@/lib/drawing/ifc-dimension-labels';
 import type { Dimension2D } from '@/store/slices/drawing2DDimensions';
 
 /** Paper scale denominator (100 for 1:100) and the section flip (or the axis to derive it from) an export draws with. */
@@ -57,7 +57,7 @@ export function withIfcDimensionLabels(
 ): ExportDimensionGraphics {
   let labels: Dimension2D[] | undefined;
   return (paperScale, flip) => {
-    labels ??= ifcDimensionLabels(dimensionLabelStore(useViewerStore.getState().models.size, store), drawingAnnotationSegments(lines, showHiddenLines));
+    labels ??= ifcDimensionLabels(store, drawingAnnotationSegments(lines, showHiddenLines));
     const placed = dimensionGraphicsList(labels, {
       paperScale,
       format: () => '',

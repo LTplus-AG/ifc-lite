@@ -31,6 +31,7 @@ import type { MeshData } from '@ifc-lite/geometry';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { collectSpatialScheduleContainers } from './spatial-schedule-containers.js';
 import { hasEffectiveScheduleContainers } from '@/lib/effective-spatial-groups';
+import { inScheduleYearRange } from '@/lib/schedule/date-range';
 
 // ─────────────────────────────────────────────────────────────────────────
 // Public types
@@ -168,19 +169,14 @@ export function toLocalIso(d: Date): string {
 const MS_PER_DAY = 86_400_000;
 const MS_PER_HOUR = 3_600_000;
 
-/**
- * `iso` moved by `ms`, in the same form, or null when the result is not a
- * date in years 0000-9999 (an unparseable `iso`, or a year a 4-digit
- * IfcDateTime can't hold, where `toISOString()` throws or writes `+010000`
- * and `toLocalIso` writes `NaN`).
- */
+/** `iso` moved by `ms`, in the same form, or null when the result is not a date in years 0000-9999. */
 function addMs(iso: string, ms: number): string | null {
   const zoned = /^\d{4}-\d{2}-\d{2}$/.test(iso) || /(?:Z|[+-]\d{2}:?\d{2})$/i.test(iso);
   // Millisecond arithmetic preserves fractional days — `setDate()` with a
   // fractional argument silently truncates.
   const d = new Date(new Date(iso).getTime() + ms);
   const year = zoned ? d.getUTCFullYear() : d.getFullYear();
-  if (!(year >= 0 && year <= 9999)) return null;
+  if (!inScheduleYearRange(year)) return null;
   return zoned ? d.toISOString() : toLocalIso(d);
 }
 

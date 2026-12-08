@@ -22,20 +22,20 @@ use super::super::line_edit::{decide_line, LineDecision};
 use super::ParentClaims;
 
 /// One occurrence a later typing relation took from an earlier one, by final id.
-pub(in crate::merged) struct Retype {
-    pub(in crate::merged) occurrence: u32,
+pub(super) struct Retype {
+    occurrence: u32,
     /// The edited type the later relation names.
-    pub(in crate::merged) ty: u32,
+    ty: u32,
     /// The later relation, which keeps the occurrence.
-    pub(in crate::merged) rel: u32,
+    rel: u32,
     /// The earlier relation it is taken from.
-    pub(in crate::merged) from: u32,
+    from: u32,
     /// False once the later relation, its type or the occurrence is not written.
     live: bool,
 }
 
 impl Retype {
-    pub(in crate::merged) fn new(occurrence: u32, ty: u32, rel: u32, from: u32) -> Self {
+    pub(super) fn new(occurrence: u32, ty: u32, rel: u32, from: u32) -> Self {
         Self { occurrence, ty, rel, from, live: true }
     }
 }
@@ -56,18 +56,13 @@ impl ParentClaims {
         }
     }
 
-    /// Each retyped occurrence with the type and relation that type it in the
-    /// output: the last live retype of it.
-    fn winners(&self) -> HashMap<u32, &Retype> {
-        self.retyped.iter().filter(|r| r.live).map(|r| (r.occurrence, r)).collect()
-    }
-
     /// Take every retyped occurrence out of the earlier relations in the DATA
     /// section of `out` (from `data`), dropping a relation left with no
     /// occurrence, and lower `written` by the relations dropped. Returns
     /// (occurrence, type, relation) per retyped occurrence, by occurrence.
     pub(in crate::merged) fn apply_retypes(&self, out: &mut String, data: usize, written: &mut usize) -> Vec<(u32, u32, u32)> {
-        let winners = self.winners();
+        // Each retyped occurrence's last live retype: the relation that types it in the output.
+        let winners: HashMap<u32, &Retype> = self.retyped.iter().filter(|r| r.live).map(|r| (r.occurrence, r)).collect();
         let mut strips: HashMap<u32, HashSet<u32>> = HashMap::new();
         for retype in &self.retyped {
             if winners.get(&retype.occurrence).is_some_and(|win| win.rel != retype.from) {
@@ -78,18 +73,20 @@ impl ParentClaims {
             let mut rebuilt = String::with_capacity(out.len());
             let mut copied = 0;
             let mut scanner = EntityScanner::new_at(out.as_bytes(), data);
-            while let Some((id, _, start, end)) = scanner.next_entity() {
-                let Some(strip) = strips.get(&id) else { continue };
-                rebuilt.push_str(&out[copied..start]);
-                copied = end;
-                match decide_line(&out[start..end], strip) {
-                    LineDecision::Keep => copied = start,
-                    LineDecision::Rewrite(text) => rebuilt.push_str(&text),
+            while let (false, Some((id, _, start, end))) = (strips.is_empty(), scanner.next_entity()) {
+                let Some(strip) = strips.remove(&id) else { continue };
+                let (text, skip) = match decide_line(&out[start..end], &strip) {
+                    LineDecision::Keep => continue,
+                    LineDecision::Rewrite(text) => (text, 0),
                     LineDecision::Skip => {
                         *written -= 1;
-                        copied += out[end..].strip_prefix("\r\n").map_or(usize::from(out[end..].starts_with('\n')), |_| 2);
+                        let tail = &out[end..];
+                        (String::new(), if tail.starts_with("\r\n") { 2 } else { usize::from(tail.starts_with('\n')) })
                     }
-                }
+                };
+                rebuilt.push_str(&out[copied..start]);
+                rebuilt.push_str(&text);
+                copied = end + skip;
             }
             rebuilt.push_str(&out[copied..]);
             *out = rebuilt;

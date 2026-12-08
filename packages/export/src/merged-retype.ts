@@ -38,7 +38,8 @@ export interface Retype {
  * typing inverse's claims.
  */
 export function releaseRetypes(retyped: Retype[], typed: Map<number, number>, omitted: ReadonlySet<number>, dropped: (rel: number) => boolean): void {
-  for (const retype of [...retyped].reverse()) {
+  for (let i = retyped.length - 1; i >= 0; i--) {
+    const retype = retyped[i];
     if (!retype.live || !(omitted.has(retype.occurrence) || omitted.has(retype.type) || dropped(retype.rel))) continue;
     retype.live = false;
     if (!dropped(retype.from) && !omitted.has(retype.occurrence) && !typed.has(retype.occurrence)) typed.set(retype.occurrence, retype.from);
@@ -59,13 +60,16 @@ export function applyRetypes(lines: string[], retyped: readonly Retype[]): Array
     }
   }
   if (strips.size > 0) {
-    for (let i = lines.length - 1; i >= 0; i--) {
-      const strip = strips.get(stepRecordId(lines[i]) ?? -1);
-      if (strip === undefined) continue;
-      const next = filterHiddenRefsFromRelationshipLine(lines[i], id => strip.has(id));
-      if (next === null) lines.splice(i, 1);
-      else lines[i] = next;
+    // Compact in place: a splice per dropped relation would shift the whole output each time.
+    let kept = 0;
+    for (const line of lines) {
+      const rel = strips.size > 0 ? stepRecordId(line) : null;
+      const strip = rel === null ? undefined : strips.get(rel);
+      if (strip !== undefined) strips.delete(rel!);
+      const next = strip === undefined ? line : filterHiddenRefsFromRelationshipLine(line, id => strip.has(id));
+      if (next !== null) lines[kept++] = next;
     }
+    lines.length = kept;
   }
   return [...winners.values()].map(r => [r.occurrence, r.type, r.rel] as [number, number, number]).sort((a, b) => a[0] - b[0]);
 }

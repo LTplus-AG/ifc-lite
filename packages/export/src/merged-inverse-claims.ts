@@ -15,6 +15,7 @@
 
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { releaseRetypes, type Retype } from './merged-retype.js';
+export { applyRetypes } from './merged-retype.js';
 import { BARE_REF_RE, filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
 import { readStepSlots, replaceStepArgument, splitStepListBody, unwrapStepListSlot } from './step-argument-parser.js';
 import { stepRecordId } from './step-record-frame.js';
@@ -261,13 +262,15 @@ export function claimInverses(
           const redundant = dedupe ? members.filter(ref => claimedIds.has(finalId(ref))) : [];
           const typeRef = redundant.length > 0 && relType === 'IFCRELDEFINESBYTYPE' ? sides.get(rule.partner)?.refs[0] : undefined;
           const typeId = typeRef === undefined ? undefined : finalId(typeRef);
+          const edited = typeId !== undefined && claims.separateIds.has(typeId);
+          let stripped = 0;
           for (const ref of redundant) {
             const occ = finalId(ref), from = claimedIds.get(occ)!;
             // An edited type's typing wins over an earlier one (#12741).
-            if (typeId !== undefined && claims.separateIds.has(typeId) && claims.typeOfRel.get(from) !== typeId) claims.retyped.push({ occurrence: occ, type: typeId, rel: finalId(relId), from, live: true });
-            else strip.add(ref);
+            if (edited && claims.typeOfRel.get(from) !== typeId) claims.retyped.push({ occurrence: occ, type: typeId, rel: finalId(relId), from, live: true });
+            else { strip.add(ref); stripped++; }
           }
-          if (members.length > 0 && members.every(ref => strip.has(ref))) skip = true;
+          if (stripped > 0 && stripped === members.length) skip = true;
         } else {
           const owners = claims.ownersOf(rule.inverse);
           const owner = owners.get(finalId(claimed.refs[0]));

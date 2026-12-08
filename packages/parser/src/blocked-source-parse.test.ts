@@ -160,7 +160,8 @@ describe('ColumnarParser on blocked LZ4 IfcSourceBytes', () => {
     expect(bs.readInto(120.7, 136.9, dst, 0)).toBe(16);
     expect(bs.counters.boundaryStitches).toBe(1);
     expect(dst.subarray(0, 16)).toEqual(twoBlockRaw.subarray(120, 136));
-    expect(bs.readInto(Number.NaN, 10, dst, 0)).toBe(0);
+    expect(() => bs.readInto(Number.NaN, 10, dst, 0)).toThrow(RangeError);
+    expect(() => bs.readInto(0, Number.NaN, dst, 0)).toThrow(RangeError);
     expect(bs.readInto(-10, 0, dst, 0)).toBe(0);
     expect(() => bs.readInto(0, 16, new Uint8Array(4), 0)).toThrow(RangeError);
     expect(() => bs.readInto(0, 4, dst, Number.NaN)).toThrow(RangeError);

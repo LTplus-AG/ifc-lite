@@ -35,7 +35,7 @@ import { mergeGeometryDiagnostics, type GeometryDiagnostics } from './diagnostic
 import { omittedTypeRecordsField, parseOmittedTypeRecords } from './omitted-type-records.js';
 import { planLoadWorkerCount } from './worker-count.js';
 import { globalInstancingApplies, readBatchSizingOverride, readShardScanFlag, readVisibilityFilterOverride } from './perf-flags.js';
-import { forwardKeyPlan, globalKeyPlanningField, globalPlanColumns, globalPlanCountsMatch, globalPlanSkip, type GlobalPlanSkip } from './global-instance-plan.js';
+import { forwardKeyPlan, globalKeyPlanningField, globalPlanArmed, globalPlanColumns, globalPlanSkip, globalPlanSkippedField, type GlobalPlanSkip } from './global-instance-plan.js';
 import { sparsePoolFor } from './geometry-parallel-sparse.js';
 import { notifyIfWasmAssetUnavailable, notifyIfWorkerScriptUnavailable } from './wasm-asset-error.js';
 import { restashWasmPanicLocation } from './wasm-panic-forward.js';
@@ -1276,7 +1276,7 @@ export async function* processParallel(
         });
         if (globalPlan) { // armed, or counts that do not match the plan, or skipped past the job cap; a held pool hears it when the columns are released
           globalPlanSkipped = globalPlanSkip(evt); if (globalPlanSkipped) { trace.milestone('prepass.keyPlanSkipped'); console.log(`[stream] global instance plan skipped (${globalPlanSkipped}) @ ${elapsed()}ms: per-batch instancing, as off`); }
-          const armed = !globalPlanSkipped && globalPlanCountsMatch(evt);
+          const armed = globalPlanArmed(evt);
           heldPlanReport = setupLog.holding ? armed : null;
           if (!setupLog.holding) options?.onGlobalInstancingDecision?.(armed && !prepassColumnsFailed);
         }
@@ -1482,7 +1482,7 @@ export async function* processParallel(
         terminateWorkerQuietly(w, 'process worker');
       }
       const coordinateInfo = coordinator.getFinalCoordinateInfo();
-      yield { type: 'complete', totalMeshes: 0, coordinateInfo, ...omittedTypeRecordsField(omittedTypeRecords), ...(globalPlanSkipped ? { globalPlanSkipped } : {}) };
+      yield { type: 'complete', totalMeshes: 0, coordinateInfo, ...omittedTypeRecordsField(omittedTypeRecords), ...globalPlanSkippedField(globalPlanSkipped) };
       return;
     }
 
@@ -1520,7 +1520,7 @@ export async function* processParallel(
     coordinateInfo,
     ...(loadDiagnostics ? { diagnostics: loadDiagnostics } : {}),
     ...(skippedReport ? { skippedHungElements: skippedReport } : {}),
-    ...omittedTypeRecordsField(omittedTypeRecords), ...(globalPlanSkipped ? { globalPlanSkipped } : {}),
+    ...omittedTypeRecordsField(omittedTypeRecords), ...globalPlanSkippedField(globalPlanSkipped),
   };
   } finally {
     trace.end(poolSpan);

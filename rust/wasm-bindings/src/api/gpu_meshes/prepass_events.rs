@@ -21,7 +21,7 @@ pub(super) fn emit_meta(
 /// One `jobs` event: the `[id, start, end]` triples, their affinity and, when
 /// the pre-pass plans content keys, each job's plan index (`planIndex`,
 /// parallel to the jobs; see `prepass_key_plan.rs`).
-pub(super) fn emit_planned_jobs_chunk(
+pub(super) fn emit_jobs_chunk(
     on_event: &Function,
     jobs: &[(u32, usize, usize, IfcType)],
     affinity: &[u32],

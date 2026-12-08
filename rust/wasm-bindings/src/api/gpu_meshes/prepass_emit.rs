@@ -126,7 +126,7 @@ pub(super) fn emit_scanned(
             let type_affinity: Vec<u32> = type_jobs.iter().map(|&(id, ..)| id).collect();
             // Under key planning every `jobs` event carries a plan column; type geometry is never planned.
             let unplanned = (planning == KeyPlanning::Planned).then(|| vec![super::global_key_plan::KEY_PLAN_NONE; type_jobs.len()]);
-            super::prepass_events::emit_planned_jobs_chunk(on_event, &type_jobs, &type_affinity, unplanned.as_deref())?;
+            super::prepass_events::emit_jobs_chunk(on_event, &type_jobs, &type_affinity, unplanned.as_deref())?;
         }
     }
 

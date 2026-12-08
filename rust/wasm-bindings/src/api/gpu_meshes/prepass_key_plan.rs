@@ -19,7 +19,7 @@
 
 use super::global_key_plan::{key_plan_stages, voided_hosts, StagedKeyPlanner, KEY_PLAN_NONE};
 use super::prepass_affinity::fold_u128_to_u32;
-use super::prepass_events::emit_planned_jobs_chunk;
+use super::prepass_events::emit_jobs_chunk;
 use ifc_lite_core::{ColumnarEntityIndex, EntityDecoder, IfcType};
 use ifc_lite_geometry::GeometryRouter;
 use js_sys::Function;
@@ -159,7 +159,7 @@ struct PrepassKeys<'a> {
 }
 
 impl JobKeys for PrepassKeys<'_> {
-    fn item_key(&mut self, &(id, _, _, ifc_type): &Job) -> Option<u128> {
+    fn item_key(&mut self, &(id, _, _, ref ifc_type): &Job) -> Option<u128> {
         // A class the viewer toggles as a class never instances, so it neither
         // counts toward a key's gate nor gets planned (`CLASS_TOGGLED_TYPES`).
         if super::batch_partition::is_class_toggled(ifc_type.name()) {
@@ -209,7 +209,7 @@ pub(super) fn emit_prepass_jobs(
             crate::js_catch::call1(on_event, &JsValue::NULL, &plan_event("global-key-plan", keys, planned_jobs).into())
                 .map(|_| ())
         }
-        PlanEmit::Jobs { jobs, affinity, plan } => emit_planned_jobs_chunk(on_event, jobs, affinity, plan),
+        PlanEmit::Jobs { jobs, affinity, plan } => emit_jobs_chunk(on_event, jobs, affinity, plan),
         PlanEmit::Complete { keys, planned_jobs, first_wave_ms, plan_ms } => {
             let event = plan_event("global-key-plan-complete", keys, planned_jobs);
             crate::api::set_js_prop(&event, "firstWaveMs", &first_wave_ms.into());

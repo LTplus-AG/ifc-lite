@@ -174,7 +174,7 @@ export function createDrawingExport({
 }: UseDrawingExportParams, services: { t: UseTranslationResult['t']; dimensionGraphicsAt: ExportDimensionGraphics; warn?: (message: string) => void }): UseDrawingExportResult {
   const { t } = services;
   // The writers also label the drawing's IfcAnnotation DIMENSION lines (#13078); the export menu counts only placed dimensions.
-  const writerDimensionGraphicsAt = withIfcDimensionLabels(services.dimensionGraphicsAt, ifcDataStore, drawing?.lines ?? []);
+  const writerDimensionGraphicsAt = withIfcDimensionLabels(services.dimensionGraphicsAt, ifcDataStore, drawing?.lines ?? [], displayOptions.showHiddenLines);
   // Georef inputs for the DXF export (PR #1871 review, P1): placement edits
   // applied in CesiumPlacementEditor live in `georefMutations` (per model
   // id), not in `ifcDataStore`, and in a federation the georef frame is the

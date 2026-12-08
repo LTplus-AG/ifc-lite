@@ -213,27 +213,25 @@ export function insideScreenClip(clip: ScreenClipRect | null, p: Point2D): boole
 /**
  * Draw the scene. `clip` is the sheet viewport in sheet mode: dimensions are
  * drawing content and are clipped with it, never painted over the frame or
- * title block.
+ * title block. `labelInk` is the paper ink the drawing's lines use, for the
+ * IFC dimension labels.
  */
-export function drawDimensions2D(ctx: CanvasRenderingContext2D, scene: DimensionScene, clip: ScreenClipRect | null = null): void {
+export function drawDimensions2D(ctx: CanvasRenderingContext2D, scene: DimensionScene, clip: ScreenClipRect | null = null, labelInk = '#000000'): void {
   if (!clip) {
-    drawScene(ctx, scene);
+    drawScene(ctx, scene, labelInk);
     return;
   }
   ctx.save();
   ctx.beginPath();
   ctx.rect(clip[0], clip[1], clip[2], clip[3]);
   ctx.clip();
-  drawScene(ctx, scene);
+  drawScene(ctx, scene, labelInk);
   ctx.restore();
 }
 
-/** The ink of the IFC annotation overlay, which draws those lines. */
-const IFC_LABEL_COLOR = '#000000';
-
-function drawScene(ctx: CanvasRenderingContext2D, scene: DimensionScene): void {
+function drawScene(ctx: CanvasRenderingContext2D, scene: DimensionScene, labelInk: string): void {
   const { mapping } = scene.layout;
-  for (const label of scene.labels ?? []) drawText(ctx, dimensionScreenLayout(label, scene.layout).text, IFC_LABEL_COLOR);
+  for (const label of scene.labels ?? []) drawText(ctx, dimensionScreenLayout(label, scene.layout).text, labelInk);
   for (const dim of scene.dimensions) {
     const onPlane = isDimensionOnPlane(dim, scene.currentPlane);
     const selected = dim.id === scene.selectedId;

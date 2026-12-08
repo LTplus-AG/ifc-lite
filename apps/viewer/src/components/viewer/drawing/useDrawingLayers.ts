@@ -19,7 +19,7 @@ import { centerDxfPlacement } from '@/lib/drawing/center-dxf';
 import { useScanSectionLayer } from '@/hooks/useScanSectionLayer';
 import { publishDrawingExportFrame } from '@/lib/drawing/export-view-frame';
 import { useDrawingExport } from '@/hooks/useDrawingExport';
-import { drawingAnnotationSegments, ifcDimensionLabels as labelIfcDimensions } from '@/lib/drawing/ifc-dimension-labels';
+import { dimensionLabelStore, drawingAnnotationSegments, ifcDimensionLabels as labelIfcDimensions } from '@/lib/drawing/ifc-dimension-labels';
 import type { DrawingViewModel } from './useDrawingViewModel';
 
 export function useDrawingLayers(vm: DrawingViewModel) {
@@ -50,11 +50,11 @@ export function useDrawingLayers(vm: DrawingViewModel) {
   });
 
   // Length labels for IfcAnnotation DIMENSION lines (#13078), from the drawing's own lines (symbolic
-  // plans, also exported) and the overlay's. Overlay owner ids are per model, so one model only.
-  const ifcDimensionLabels = useMemo(() => labelIfcDimensions(models.size > 1 ? null : ifcDataStore, [
-    ...drawingAnnotationSegments(drawing?.lines ?? []),
+  // plans, also exported) and the overlay's.
+  const ifcDimensionLabels = useMemo(() => labelIfcDimensions(dimensionLabelStore(models.size, ifcDataStore), [
+    ...drawingAnnotationSegments(drawing?.lines ?? [], displayOptions.showHiddenLines),
     ...ifcAnnotationData.lines.map((l) => ({ owner: l.ownerId, start: l.line.start, end: l.line.end })),
-  ]), [models.size, ifcDataStore, drawing, ifcAnnotationData.lines]);
+  ]), [models.size, ifcDataStore, drawing, displayOptions.showHiddenLines, ifcAnnotationData.lines]);
 
   const dxfUnderlayData = vm.dxfUnderlayData;
 

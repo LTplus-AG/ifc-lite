@@ -43,11 +43,12 @@ function drawing(lines: DrawingLine[]): Drawing2D {
   };
 }
 
-function exporter(store: IfcDataStore, lines: DrawingLine[]) {
-  useViewerStore.setState({ models: new Map(), dimensions2D: [], drawing2DPlane: { axis: 'down', position: 0, flipped: false } });
+function exporter(store: IfcDataStore, lines: DrawingLine[], { showHiddenLines = true, modelCount = 0 } = {}) {
+  const models = new Map(Array.from({ length: modelCount }, (_, i) => [`m${i}`, {}] as [string, never]));
+  useViewerStore.setState({ models, dimensions2D: [], drawing2DPlane: { axis: 'down', position: 0, flipped: false } });
   return createDrawingExport({
     drawing: drawing(lines),
-    displayOptions: { showHiddenLines: true, scale: 100, showScanSection: false, scanSectionOpacity: 1, scanSectionIncludeInExport: false },
+    displayOptions: { showHiddenLines, scale: 100, showScanSection: false, scanSectionOpacity: 1, scanSectionIncludeInExport: false },
     sectionPlane: { axis: 'down', position: 0, flipped: false },
     activePresetId: null, entityColorMap: new Map(), overridesEnabled: false, overrideEngine: new GraphicOverrideEngine([]),
     measure2DResults: [], polygonArea2DResults: [], textAnnotations2D: [], cloudAnnotations2D: [],
@@ -62,8 +63,8 @@ async function svgTexts(store: IfcDataStore, lines: DrawingLine[]) {
   return [...svg.matchAll(/<text x="([-\d.]+)" y="([-\d.]+)"[^>]*>([^<]*)<\/text>/g)].map(([, x, y, value]) => ({ x: Number(x), y: Number(y), value }));
 }
 
-async function dxfDimensionLayer(store: IfcDataStore, lines: DrawingLine[]) {
-  const bytes = new Uint8Array(await exporter(store, lines).createDxfArtifact().blob.arrayBuffer());
+async function dxfDimensionLayer(store: IfcDataStore, lines: DrawingLine[], options?: Parameters<typeof exporter>[2]) {
+  const bytes = new Uint8Array(await exporter(store, lines, options).createDxfArtifact().blob.arrayBuffer());
   return parseDxf(new TextDecoder('windows-1252').decode(bytes)).entities.filter((e) => e.layer === 'IFC-DIMENSIONS');
 }
 
@@ -108,4 +109,15 @@ it('a chained DIMENSION is labelled once per segment, a repeated segment once (#
 it('a drawing without DIMENSION annotations exports no dimension layer (#13078)', async () => {
   assert.equal((await dxfDimensionLayer(await parse('.MILLI.'), [annotationLine(11, 0, 2, 1, 2)])).length, 0);
   assert.deepEqual(await svgTexts(await parse('.MILLI.'), [annotationLine(11, 0, 2, 1, 2)]), []);
+});
+
+it('a DIMENSION line left out as hidden takes its label with it (#13078)', async () => {
+  const hidden = { ...annotationLine(10, 0, 0, 4.2624, 0), visibility: 'hidden' as const };
+  assert.equal((await dxfDimensionLayer(await parse('.MILLI.'), [hidden], { showHiddenLines: false })).length, 0);
+  assert.equal((await dxfDimensionLayer(await parse('.MILLI.'), [hidden], { showHiddenLines: true })).length, 1);
+});
+
+it('with several models loaded, line ids are not resolved against one model\'s store (#13078)', async () => {
+  assert.equal((await dxfDimensionLayer(await parse('.MILLI.'), dimensionAndLeader, { modelCount: 2 })).length, 0);
+  assert.equal((await dxfDimensionLayer(await parse('.MILLI.'), dimensionAndLeader, { modelCount: 1 })).length, 1);
 });

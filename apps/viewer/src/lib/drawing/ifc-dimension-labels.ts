@@ -81,7 +81,19 @@ export function ifcDimensionLabels(store: IfcDataStore | null | undefined, segme
   return labels;
 }
 
-/** The segments of the drawing's own IfcAnnotation lines (symbolic plan mode). */
-export function drawingAnnotationSegments(lines: readonly { line: { start: Pt; end: Pt }; entityId?: number; ifcType?: string }[]): OwnedSegment[] {
-  return lines.filter((l) => l.ifcType === 'IfcAnnotation').map((l) => ({ owner: l.entityId, start: l.line.start, end: l.line.end }));
+/**
+ * The store the annotation line ids belong to. Symbolic plan lines and overlay
+ * lines carry per-model express ids, so labels are drawn for one model only.
+ */
+export function dimensionLabelStore(modelCount: number, store: IfcDataStore | null | undefined): IfcDataStore | null {
+  return modelCount > 1 ? null : store ?? null;
+}
+
+/** The segments of the drawing's own IfcAnnotation lines (symbolic plan mode) that are drawn. */
+export function drawingAnnotationSegments(
+  lines: readonly { line: { start: Pt; end: Pt }; entityId?: number; ifcType?: string; visibility?: string }[],
+  showHiddenLines: boolean,
+): OwnedSegment[] {
+  return lines.filter((l) => l.ifcType === 'IfcAnnotation' && (showHiddenLines || l.visibility !== 'hidden'))
+    .map((l) => ({ owner: l.entityId, start: l.line.start, end: l.line.end }));
 }

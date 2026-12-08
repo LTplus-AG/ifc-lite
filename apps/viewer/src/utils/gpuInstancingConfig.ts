@@ -7,7 +7,7 @@ import type { Renderer, SceneContents } from '@ifc-lite/renderer';
 import { readPerfFlagRaw } from '@ifc-lite/data';
 import { getPerfFlagDefinition, resolvePerfFlag } from '../lib/perf/flags.js';
 import { recordAppliedPerfFlag } from '../lib/perf/flags-applied.js';
-import { isHugeGeometryEnabled, isPerfFlagOff, isPerfFlagOn, readRampFlag } from './hugeGeometryConfig.js';
+import { isHugeGeometryEnabled, isPerfFlagOff, isPerfFlagOn, readPathFlag } from './hugeGeometryConfig.js';
 
 /**
  * GPU-driven instancing (`@ifc-lite/renderer` gpu-instance-pool.ts), OFF by
@@ -15,12 +15,11 @@ import { isHugeGeometryEnabled, isPerfFlagOff, isPerfFlagOn, readRampFlag } from
  * per-template CPU culls and repacks. Read once at renderer init, before
  * instanced shards stream in:
  *   ?perf.gpuInstancing=1   or   globalThis.__IFC_LITE_GPU_INSTANCING = 1
- * When unset, the huge-geometry umbrella (`hugeGeometryConfig.ts`) decides,
- * then the `perf-gpu-instancing` PostHog ramp.
+ * When unset, the huge-geometry umbrella (`hugeGeometryConfig.ts`) decides.
  */
 export function isGpuInstancingEnabled(readFeatureFlag?: (key: string) => unknown): boolean {
   const huge = isHugeGeometryEnabled();
-  const raw = readRampFlag('gpuInstancing', huge, readFeatureFlag);
+  const raw = readPathFlag('gpuInstancing', huge, readFeatureFlag);
   if (isPerfFlagOn(raw)) return true;
   return isPerfFlagOff(raw) ? false : huge; // unrecognised values do not override
 }
@@ -36,8 +35,8 @@ export function configureGpuInstancing(renderer: Pick<Renderer, 'setGpuInstancin
 /**
  * The scene joins keyed instanced records (global instance plan) by default, on every upload path, so a reopen
  * draws like its cold load. An explicit `?perf.globalInstancing=0` is the kill switch for the join as well: a reopen
- * of a snapshot cached with the plan then draws one template per record, as before the plan. The `perf-global-instancing`
- * ramp does not switch the join off. Read once at init.
+ * of a snapshot cached with the plan then draws one template per record, as before the plan. The global-instancing
+ * kill switch does not switch the join off. Read once at init.
  */
 export function configureKeyedInstancing(scene: Pick<SceneContents, 'keyedInstancing'>): boolean {
   if (!scene.keyedInstancing) return false;
@@ -47,9 +46,9 @@ export function configureKeyedInstancing(scene: Pick<SceneContents, 'keyedInstan
 }
 
 /**
- * The global instance plan for one exact load's processor: its flag resolved here (global, URL param, then the
- * `perf-global-instancing` PostHog ramp), so the ramp reaches only the viewer's own loads, never exports or other
- * processors. A primary load (`recordArm`) records whether the plan ran as the telemetry arm; a federated add
+ * The global instance plan for one exact load's processor: its flag resolved here (global or URL param; otherwise
+ * off), so the opt-in reaches only the viewer's own loads, never exports or other processors. A primary load
+ * (`recordArm`) records whether the plan ran as the telemetry arm; a federated add
  * plans too but leaves the arm to its primary. {@link resetGlobalInstancingArm} starts every primary load from the
  * default, so a small file, a cache reopen or a server load reports it.
  */

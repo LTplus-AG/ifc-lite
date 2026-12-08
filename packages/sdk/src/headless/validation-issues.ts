@@ -150,10 +150,11 @@ export function computeValidationIssues(store: IfcDataStore): ValidationIssue[] 
   // materials as a duplicate GlobalId.
   const globalIds = new Map<string, number[]>();
   // @raw-entity-enumeration-ok GlobalId uniqueness is checked on the parsed file being validated
-  for (const [typeName, ids] of store.entityIndex.byType) {
+  const byType = store.entityIndex.byType;
+  for (const typeName of byType.keys()) {
     const chain = getInheritanceChainAcrossSchemas(typeName);
     if (!chain.includes('IfcRoot')) continue;
-    for (const id of ids) {
+    for (const id of byType.get(typeName) ?? []) {
       const node = new EntityNode(store, id);
       const gid = node.globalId;
       if (gid) {

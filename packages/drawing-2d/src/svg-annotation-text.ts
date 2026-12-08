@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { AnnotationText, Point2D } from './types.js';
+import { mappedFrame } from './annotation-scale.js';
 import { escapeXml, svgNum } from './xml-escape.js';
 
 const BASELINE = {
@@ -29,17 +30,16 @@ export function createAnnotationTextLayer(texts: readonly AnnotationText[], map:
   let body = '';
   for (const t of texts) {
     if (!t.value.trim()) continue;
-    const at = map(t.at);
-    const tip = map({ x: t.at.x + t.direction.x, y: t.at.y + t.direction.y });
     const dirLen = Math.hypot(t.direction.x, t.direction.y);
-    const outLen = Math.hypot(tip.x - at.x, tip.y - at.y);
-    // The size follows the output scale: how far a unit of baseline travels.
-    const size = dirLen > 0 ? t.height * (outLen / dirLen) : 0;
+    if (!(dirLen > 0)) continue;
+    // The glyph height is across the baseline, so it scales by the output length across it.
+    const { from: at, tip, along, across } = mappedFrame(t.at, t.direction.x / dirLen, t.direction.y / dirLen, map);
+    const size = t.height * across;
     if (!(size > 0) || !Number.isFinite(size) || !Number.isFinite(at.x) || !Number.isFinite(at.y)) continue;
     const digits = sizeDigits(size);
     const x = svgNum(at.x, digits);
     const y = svgNum(at.y, digits);
-    const angle = outLen > 1e-12 ? (Math.atan2(tip.y - at.y, tip.x - at.x) * 180) / Math.PI : 0;
+    const angle = along > 1e-12 ? (Math.atan2(tip.y - at.y, tip.x - at.x) * 180) / Math.PI : 0;
     const turn = Math.abs(angle) > 1e-9 ? ` transform="rotate(${svgNum(angle)} ${x} ${y})"` : '';
     const fill = t.color ? ` fill="${escapeXml(t.color)}"` : '';
     body += `    <text x="${x}" y="${y}" font-size="${svgNum(size, digits)}" text-anchor="${ANCHOR[t.hAlign]}" dominant-baseline="${BASELINE[t.vAlign]}"${fill}${turn}>${escapeXml(t.value)}</text>\n`;

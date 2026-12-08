@@ -5,6 +5,7 @@
 import type { AnnotationFill, AnnotationText, Point2D } from './types.js';
 import type { DXFText } from './dxf-exporter.js';
 import type { DxfWriter } from './dxf/writer.js';
+import { mappedFrame } from './annotation-scale.js';
 
 /**
  * Authored `IfcAnnotationFillArea` regions as closed polylines on
@@ -35,20 +36,9 @@ export function writeAnnotationTexts(
   const layer = writer.layer('IFC-ANNOTATION-TEXT', '#000000');
   for (const t of texts) {
     if (!t.value.trim()) continue;
-    // `DXFText.height` is perpendicular to the mapped baseline: mapped area
-    // divided by mapped baseline length handles non-uniform scale on diagonals.
+    // `DXFText.height` is perpendicular to the mapped baseline.
     const len = Math.hypot(t.direction.x, t.direction.y) || 1;
-    const ux = t.direction.x / len;
-    const uy = t.direction.y / len;
-    const from = map(t.at);
-    const tip = map({ x: t.at.x + ux, y: t.at.y + uy });
-    const across = map({ x: t.at.x - uy, y: t.at.y + ux });
-    const bx = tip.x - from.x;
-    const by = tip.y - from.y;
-    const ax = across.x - from.x;
-    const ay = across.y - from.y;
-    const along = Math.hypot(bx, by);
-    const scale = along > 1e-12 ? Math.abs(bx * ay - by * ax) / along : Math.hypot(ax, ay);
+    const scale = mappedFrame(t.at, t.direction.x / len, t.direction.y / len, map).across;
     const height = Number.isFinite(scale) && scale > 0 ? t.height * scale : t.height;
     writeText(writer, {
       position: t.at, text: t.value, height, direction: t.direction, hAlign: t.hAlign, vAlign: t.vAlign,

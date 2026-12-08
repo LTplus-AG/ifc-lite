@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { AnnotationFill, Point2D } from './types.js';
+import { mappedFrame } from './annotation-scale.js';
 import { entityIdAttr, escapeXml, svgNum } from './xml-escape.js';
 
 /** Fraction of the line spacing a hatch line is thick when the style gives no width. */
@@ -77,18 +78,13 @@ export function createAnnotationFillLayer(
     } else if (style.kind === 'none') {
       body += `    <path d="${path}" fill="none" stroke="#000000" stroke-width="${sigNum(outlineWidth)}"${id}/>\n`;
     } else {
-      const origin = fill.polygon.outer[0];
       const a = (style.angle * Math.PI) / 180;
-      const along = { x: Math.cos(a), y: Math.sin(a) };
-      const across = { x: -Math.sin(a), y: Math.cos(a) };
-      const o = map(origin);
-      const tip = map({ x: origin.x + along.x, y: origin.y + along.y });
-      const step = map({ x: origin.x + across.x * style.spacing, y: origin.y + across.y * style.spacing });
-      const pitch = Math.hypot(step.x - o.x, step.y - o.y);
-      const unit = Math.hypot(tip.x - o.x, tip.y - o.y); // output length of one drawing unit along the lines
-      if (!(pitch > 1e-9) || !Number.isFinite(pitch) || !(unit > 0)) continue;
+      // Pitch and line width are across the lines, so they scale by the output length across them.
+      const { from: o, tip, along, across } = mappedFrame(fill.polygon.outer[0], Math.cos(a), Math.sin(a), map);
+      const pitch = Math.abs(style.spacing) * across;
+      if (!(pitch > 1e-9) || !Number.isFinite(pitch) || !(along > 0)) continue;
       const turn = (Math.atan2(tip.y - o.y, tip.x - o.x) * 180) / Math.PI;
-      const width = style.lineWidth && style.lineWidth > 0 ? style.lineWidth * unit : pitch * DEFAULT_HATCH_WIDTH;
+      const width = style.lineWidth && style.lineWidth > 0 ? style.lineWidth * across : pitch * DEFAULT_HATCH_WIDTH;
       // The lines run through the region's first boundary point, as on the
       // canvas, so the screen and the file put them in the same places.
       const phase = `${svgNum(o.x, outer.digits)} ${svgNum(o.y, outer.digits)}|${svgNum(turn)}`;

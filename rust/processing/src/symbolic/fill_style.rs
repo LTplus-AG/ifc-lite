@@ -130,6 +130,9 @@ fn read_hatching(
             }
             _ => return None,
         };
+        if vector.ifc_type != IfcType::IfcVector {
+            return None; // a repeat factor wrapping anything else is malformed
+        }
         // The canonical direction read: 2 or 3 finite ratios, no defaulted component.
         let [rx, ry, rz] = decoder
             .direction3(vector.ref_at(slot::IfcVector::ORIENTATION)?)

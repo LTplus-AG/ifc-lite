@@ -65,12 +65,24 @@ describe('annotation text channel', () => {
     expect(layer![1]).toContain('>HELLO PLAN</text>');
     expect(layer![1]).toContain('text-anchor="start"');
     expect(layer![1]).toContain('dominant-baseline="text-after-edge"');
-    // The glyph size follows the sheet scale: two anchors a unit apart give the millimetres per unit.
+    // At 1:100 one metre is 10 sheet mm: anchors a unit apart sit 10 mm apart and 0.175 m glyphs are 1.75 mm.
     const two = exportToSVG(drawing([{ ...label, at: { x: 0, y: 0 } }, { ...label, at: { x: 1, y: 0 } }]));
     const xs = [...two.matchAll(/<text x="([-\d.]+)"/g)].map((m) => Number(m[1]));
-    const perUnit = xs[1] - xs[0];
-    expect(perUnit).toBeGreaterThan(0);
-    expect(Number(layer![1].match(/font-size="([\d.]+)"/)![1])).toBeCloseTo(0.175 * perUnit, 2);
+    expect(xs[1] - xs[0]).toBeCloseTo(10, 6);
+    expect(Number(layer![1].match(/font-size="([\d.]+)"/)![1])).toBeCloseTo(1.75, 6);
+  });
+
+  it('layer: the glyph height scales across the baseline, not along it', () => {
+    const stretch = (p: { x: number; y: number }) => ({ x: 3 * p.x, y: p.y });
+    const sizes = (svg: string) => [...svg.matchAll(/font-size="([\d.]+)"/g)].map((m) => Number(m[1]));
+    // Along the baseline the stretch only widens the line; across it, it scales the height.
+    expect(sizes(createAnnotationTextLayer([{ ...label, height: 1 }], stretch))).toEqual([1]);
+    expect(sizes(createAnnotationTextLayer([{ ...label, height: 1, direction: { x: 0, y: 1 } }], stretch))).toEqual([3]);
+    // A diagonal baseline: mapped area over mapped baseline length, as the DXF writer does.
+    const [diag] = sizes(createAnnotationTextLayer([{ ...label, height: 1, direction: { x: 1, y: 1 } }], stretch));
+    expect(diag).toBeCloseTo(3 / Math.sqrt(5), 3);
+    // A mirror keeps the size.
+    expect(sizes(createAnnotationTextLayer([{ ...label, height: 1 }], (p) => ({ x: p.x, y: -p.y })))).toEqual([1]);
   });
 
   it('layer: rotation follows the mapped baseline, escapes markup, preserves authored whitespace, skips blanks', () => {

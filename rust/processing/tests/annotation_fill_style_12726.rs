@@ -351,6 +351,24 @@ fn hatch_distance_refuses_a_malformed_direction() {
     );
 }
 
+/// A repeat factor whose `RepeatFactor` is not an `IfcVector` is malformed:
+/// the hatch is undrawable and the colour beside it still paints the region.
+#[test]
+fn repeat_factor_wrapping_a_non_vector_falls_back_to_the_colour() {
+    let s = format!(
+        "{}#23=IFCCOLOURRGB($,1.,0.,0.);#24=IFCFILLAREASTYLE('h',(#69,#23),.F.);",
+        hatch_entities("#68", "0.", "$")
+            .replace("#68=IFCONEDIRECTIONREPEATFACTOR(#67);", "#68=IFCONEDIRECTIONREPEATFACTOR(#66);")
+            .replace("#24=IFCFILLAREASTYLE('h',(#69),.F.);", "")
+    );
+    assert_eq!(
+        style_of(RADIAN_PROJECT, &s, Some("#24")),
+        SymbolicFillStyle::Solid {
+            rgba: [1.0, 0.0, 0.0, 1.0]
+        }
+    );
+}
+
 #[test]
 fn undrawable_hatching_falls_back_to_the_colour() {
     let s = format!(

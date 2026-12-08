@@ -125,6 +125,24 @@ describe('annotation fill channel', () => {
     expect(turn).toBeCloseTo(30, 6);
   });
 
+  it('layer: hatch pitch and line width scale across the lines, not along them', () => {
+    const diagonal: AnnotationFill = { ...hatched, style: { kind: 'hatch', color: '#aa0000', angle: 45, spacing: 1, lineWidth: 0.1 } };
+    const hatchOf = (map: (p: { x: number; y: number }) => { x: number; y: number }) => {
+      const body = createAnnotationFillLayer([diagonal], map, 0.1);
+      return [
+        Number(body.match(/<pattern [^>]*height="([\d.]+)"/)?.[1]),
+        Number(body.match(/<line [^>]*stroke-width="([\d.]+)"/)?.[1]),
+      ];
+    };
+    // Under x * 3 the 45 deg lines lie 3 / sqrt(5) apart, not |(-3, 1)| / sqrt(2) = sqrt(5).
+    const [pitch, width] = hatchOf((p) => ({ x: 3 * p.x, y: p.y }));
+    expect(pitch).toBeCloseTo(3 / Math.sqrt(5), 3);
+    expect(width).toBeCloseTo(0.3 / Math.sqrt(5), 3);
+    // Uniform scales and mirrors are unchanged.
+    expect(hatchOf((p) => ({ x: 2 * p.x, y: 2 * p.y }))).toEqual([2, 0.2]);
+    expect(hatchOf((p) => ({ x: p.x, y: -p.y }))).toEqual([1, 0.1]);
+  });
+
   it('SVG: a very fine hatch keeps a positive stroke width and pitch', () => {
     const fine: AnnotationFill = { ...hatched, style: { kind: 'hatch', color: '#aa0000', angle: 0, spacing: 0.0005 } }; // 0.005 mm pitch (0.0003 mm stroke) at 1:100
     const body = layer(exportToSVG(drawing([fine])));

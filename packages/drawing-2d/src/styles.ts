@@ -370,7 +370,7 @@ export const TYPE_LINE_WEIGHTS: Record<string, Partial<Record<LineCategory, numb
 export function getLineStyle(category: LineCategory, ifcType?: string): LineStyle {
   const baseStyle = LINE_STYLES[category];
 
-  if (ifcType && TYPE_LINE_WEIGHTS[ifcType]) {
+  if (ifcType && Object.hasOwn(TYPE_LINE_WEIGHTS, ifcType)) {
     const override = TYPE_LINE_WEIGHTS[ifcType][category];
     if (override !== undefined) {
       return { ...baseStyle, weight: override };

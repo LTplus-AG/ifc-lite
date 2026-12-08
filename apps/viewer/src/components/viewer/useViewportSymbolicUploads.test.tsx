@@ -75,7 +75,8 @@ function fixture() {
 const empty = new Float32Array(0);
 const twoLines: RendererLineVertices = [
   { localVertices: new Float32Array([0, 0, 0, 1, 0, 0]), origin: [0, 0, 0] },
-  { localVertices: new Float32Array([0, 0, 0, 0, 1, 0]), origin: [2, 0, 0] },
+  // > 2 * MAX_RTE_LOCAL_METRES apart so both partitions remain distinct GPU allocations (#13050).
+  { localVertices: new Float32Array([0, 0, 0, 0, 1, 0]), origin: [20_000, 0, 0] },
 ];
 const twoFills: SymbolicFillInput[] = [0, 2].map<SymbolicFillInput>(x => ({
   points: new Float32Array([0, 0, 1, 0, 0, 1]), holesOffsets: new Uint32Array(0), worldY: 0, color: [1, 0, 0, 1], origin: [x, 0, 0],

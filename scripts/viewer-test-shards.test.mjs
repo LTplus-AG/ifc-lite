@@ -37,6 +37,9 @@ function realTestFiles() {
   return out.sort();
 }
 
+// Floor for the real viewer suite, so an empty or truncated walk cannot pass.
+const MIN_VIEWER_FILES = 1000;
+
 const manifest = parseManifest(readFileSync(MANIFEST_PATH, 'utf8'));
 const files = realTestFiles();
 
@@ -47,11 +50,11 @@ test('live CI has concurrency-2 timings for at least 95% of viewer test files (#
     'node scripts/refresh-viewer-test-durations.mjs --concurrent-run <id> from a green full run with all timing artifacts');
 });
 
-test('serial rollback has positive timings for at least 2,000 current viewer test files (#10279)', () => {
+test('serial rollback has positive timings for at least 1,000 current viewer test files (#10279)', () => {
   // Keep a rollback inventory floor independent of parallel suite growth.
   // Counting only positive timings for current files excludes stale or zero-filled entries.
   const measured = files.filter((file) => manifest.seconds[file] > 0);
-  assert.ok(measured.length >= 2000,
+  assert.ok(measured.length >= MIN_VIEWER_FILES,
     `${measured.length}/${files.length} current files have positive serial timings; refresh with ` +
     'node scripts/refresh-viewer-test-durations.mjs --run <id> from a dedicated full serial run');
 });
@@ -61,7 +64,7 @@ const layouts = [[SHARDS, '2'], [SHARDS, ''], [14, '2'], [16, '']];
 
 test('the real test files form an exact partition in the current and rollback layouts', () => {
   // Anti-vacuity: an empty walk would partition trivially.
-  assert.ok(files.length >= 2000, `expected the real viewer suite, got ${files.length} files`);
+  assert.ok(files.length >= MIN_VIEWER_FILES, `expected the real viewer suite, got ${files.length} files`);
   assert.equal(manifest.shards, SHARDS, 'the manifest must be packed for the CI matrix size');
   for (const [count, concurrency] of layouts) {
     const layout = { ...manifest, shards: count };

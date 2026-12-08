@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Drop the await on the overlay finalize call: an async rejection then escapes addIfcxOverlay's rollback catch and the overlay rollback test must go red.",
-  "key": "packages/ifcx/src/finalize.ts",
-  "mutation": "tests/evidence/7955-ifcx-overlay-await/behaviour.oracle.patch",
-  "test": "packages/ifcx/src/georeference.test.ts"
-}

@@ -100,9 +100,8 @@ after(() => {
 // Structure mirrors `rust/processing/tests/issue_843_symbolic_parity.rs`'s
 // `RICH_IFC` text-literal block (proven to parse through the same
 // `extract_symbolic_data` the WASM binding calls). Everything sits at the
-// world origin (Z=0 throughout the placement chain), so the primitive has no
-// resolvable storey and lands in the parser's "loose" bucket, surfaced via
-// `fallbackY` — same as a file with no spatial hierarchy at all.
+// ground plane (Z=0 throughout the placement chain). The parser groups the
+// primitives by that resolved elevation even without an IfcBuildingStorey.
 const ANNOTATION_TEXT = 'REDGATE_ANNOTATION_MARK';
 const ANNOTATION_IFC = `ISO-10303-21;
 HEADER;
@@ -270,10 +269,10 @@ it('keeps ownerless text and fill visible under isolation and preserves the flip
   const { waitFor, cleanup } = await runHarness(true, true);
   try {
     const drawing = await waitFor((data) => data.texts.length > 0 && data.fills.length > 0);
-    const parsed = getParseFor(store);
-    const line = parsed?.loose.find((item) => item.ownerId === 211);
-    const text = parsed?.looseTexts.find((item) => item.ownerId === 206);
-    const fill = parsed?.looseFills.find((item) => item.ownerId === 309);
+    const ground = getParseFor(store)?.byStorey.get(0);
+    const line = ground?.lines.find((item) => item.ownerId === 211);
+    const text = ground?.texts.find((item) => item.ownerId === 206);
+    const fill = ground?.fills.find((item) => item.ownerId === 309);
     assert.ok(line && text && fill, 'the IFC fixture must parse all three primitives');
     const flippedLine = drawing.lines.find((item) => item.ownerId === 211);
     assert.equal(flippedLine?.line.start.x, -line.line.start.x);

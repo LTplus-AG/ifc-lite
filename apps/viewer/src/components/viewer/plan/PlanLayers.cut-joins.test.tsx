@@ -98,6 +98,8 @@ describe('plan-cut overlay of like cuts joined at a mitre (#13061)', () => {
     const ui = render(<svg><CutLayer fit={FIT} polygons={plan.polygons} lines={plan.lines} axes={[]} /></svg>);
     assert.deepEqual([...ui.querySelectorAll('[data-plan-entity]')].map((p) => p.getAttribute('data-plan-entity')).sort(), ['1', '2']);
     assert.equal(mitreStrokes(ui), 0);
+    // The open runs meet at the outer corner: round caps close it, as in the 2D drawing.
+    assert.equal(ui.querySelector('[data-plan-layer="cut-outline"]')?.getAttribute('stroke-linecap'), 'round');
   });
 
   it('strokes the mitre when the walls are drawn one by one', async () => {

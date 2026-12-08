@@ -177,6 +177,11 @@ const keysNear = (p: Point2D): string[] => {
   return out;
 };
 const near2 = (p: Point2D, q: Point2D): boolean => Math.hypot(p.x - q.x, p.y - q.y) <= CONTACT;
+/**
+ * Whether two piece ends are the same vertex: within the `TOL` gaps that skipped sub-`TOL` edges leave, two in a row at most.
+ * Tighter than `near2`: runs keep only one of the two, so it must not merge distinct corners of a thin face.
+ */
+const sameVertex = (p: Point2D, q: Point2D): boolean => Math.hypot(p.x - q.x, p.y - q.y) <= TOL * 2;
 
 /** Whether the pieces chain, end to start, into closed rings. */
 function closes(pieces: readonly Seg[]): boolean {
@@ -260,14 +265,14 @@ export function runsOf(pieces: readonly Seg[]): { points: Point2D[]; closed: boo
   const runs: Point2D[][] = [];
   for (const s of pieces) {
     const last = runs.at(-1);
-    if (last && near2(last[last.length - 1], s.a)) last.push(s.b);
+    if (last && sameVertex(last[last.length - 1], s.a)) last.push(s.b);
     else runs.push([s.a, s.b]);
   }
-  if (runs.length > 1 && near2(runs[runs.length - 1].at(-1)!, runs[0][0])) {
+  if (runs.length > 1 && sameVertex(runs[runs.length - 1].at(-1)!, runs[0][0])) {
     const tail = runs.pop()!;
     runs[0] = [...tail, ...runs[0].slice(1)];
   }
-  if (runs.length === 1 && runs[0].length > 2 && near2(runs[0][runs[0].length - 1], runs[0][0])) {
+  if (runs.length === 1 && runs[0].length > 2 && sameVertex(runs[0][runs[0].length - 1], runs[0][0])) {
     return [{ points: runs[0].slice(0, -1), closed: true }];
   }
   return runs.map((points) => ({ points, closed: false }));

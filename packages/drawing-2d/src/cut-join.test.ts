@@ -207,7 +207,7 @@ describe('like cut faces drawn as one region: review findings', () => {
     expect(covers(wall1, { x: 2, y: 0.1 })).toBe(true);
   });
 
-  it('still joins two faces when a third lies a contact tolerance away (closure accepts what contact accepts)', async () => {
+  it('still joins two faces when a third lies a contact tolerance away (closure accepts what contact accepts, #13067)', async () => {
     // A and B abut at x 1; C sits 0.2 mm past B, close enough to count as touching it.
     const drawing = await draw([prism(1, sq(0, 0, 1, 1), 7), prism(2, sq(1, 0, 2, 1), 7), prism(3, sq(2.0002, 0, 3.0002, 1), 7)]);
     const onSeamAB = (s: [Point2D, Point2D]) => Math.abs(mid(s).x - 1) < 1e-4 && mid(s).y > E && mid(s).y < 1 - E;
@@ -215,7 +215,19 @@ describe('like cut faces drawn as one region: review findings', () => {
     expect(cutLineSegments(drawing).filter(onSeamAB)).toEqual([]);
   });
 
-  it('gives each trimmed piece of a sloped line the depth at its own ends', () => {
+  it('keeps every corner of a joined face thinner than the contact tolerance (#13067)', () => {
+    // Two 0.3 mm strips meeting end to end at x 1: A's outline is its other three sides, one open run of four corners.
+    const strip = (entityId: number, x0: number, x1: number): DrawingPolygon => ({
+      polygon: { outer: [{ x: x0, y: 0 }, { x: x1, y: 0 }, { x: x1, y: 0.0003 }, { x: x0, y: 0.0003 }], holes: [] },
+      entityId, ifcType: 'IfcCovering', modelIndex: 0, isCut: true,
+    });
+    const { polygons } = joinLikeCuts([strip(1, 0, 1), strip(2, 1, 2)], [], () => 'like');
+    const runs = polygons[0].outline ?? [];
+    expect(runs.map((r) => r.closed)).toEqual([false]);
+    expect(runs[0].points.map((p) => [p.x, p.y])).toEqual([[1, 0.0003], [0, 0.0003], [0, 0], [1, 0]]);
+  });
+
+  it('gives each trimmed piece of a sloped line the depth at its own ends (#13067)', () => {
     const face = (entityId: number, x0: number, x1: number): DrawingPolygon => ({
       polygon: { outer: [{ x: x0, y: 0 }, { x: x1, y: 0 }, { x: x1, y: 1 }, { x: x0, y: 1 }], holes: [] },
       entityId, ifcType: 'IfcWall', modelIndex: 0, isCut: true,

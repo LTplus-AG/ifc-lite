@@ -65,7 +65,7 @@ export const CutLayer = memo(function CutLayer({ fit, polygons, lines, axes }: C
           <path key={i} data-plan-entity={polygon.entityId} d={polygonPath(fit, polygon)} />
         ))}
       </g>
-      <g data-plan-layer="cut-outline" className="stroke-overlay-ink" strokeWidth={1} fill="none">
+      <g data-plan-layer="cut-outline" className="stroke-overlay-ink" strokeWidth={1} strokeLinecap="round" fill="none">
         {polygons.map((polygon, i) => (
           <path key={i} d={outlinePath(fit, polygon)} />
         ))}

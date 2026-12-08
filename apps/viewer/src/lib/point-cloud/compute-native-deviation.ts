@@ -6,6 +6,8 @@ import { resolve } from '@/i18n/registry';
 import { useViewerStore } from '@/store';
 import { placementSnapshot, placementSnapshotIsCurrent } from '../model-placement/placement-snapshot';
 import { noteDeviationWrite } from '../model-placement/preview-analysis';
+type DeviationResult = Awaited<ReturnType<Renderer['computeDeviations']>>;
+type DeviationRead = Awaited<ReturnType<Renderer['readDeviationDistances']>>;
 export class NativeDeviationError extends Error {
   constructor(readonly key: 'deviationPanel.positionsChangedError' | 'deviationPanel.noPointsError' | 'deviationPanel.noMeshError') { super(resolve(key)); }
 }
@@ -15,7 +17,8 @@ export class NativeDeviationReadError extends Error {
 /** One admitted GPU dispatch and readback; the UI and operation await this exact native path.
  * GPU work cannot be cancelled after dispatch. Callers must authorize before admission.
  */
-export async function computeNativeDeviation(renderer: Pick<Renderer, 'computeDeviations' | 'readDeviationDistances'>, clipRange: number, onComputed?: (stage: { result: Awaited<ReturnType<Renderer['computeDeviations']>>; revision: number; durationMs: number }) => void) {
+export async function computeNativeDeviation(renderer: Pick<Renderer, 'computeDeviations' | 'readDeviationDistances'>, clipRange: number, onComputed?: (stage: { result: DeviationResult; revision: number; durationMs: number }) => void,
+): Promise<{ result: DeviationResult; read: DeviationRead; revision: number; durationMs: number }> {
   const placement = placementSnapshot(useViewerStore.getState());
   const t0 = performance.now();
   noteDeviationWrite(renderer);
@@ -32,7 +35,7 @@ export async function computeNativeDeviation(renderer: Pick<Renderer, 'computeDe
   // Publish the admitted run before awaiting readback: native COPC can replace
   // it during this await, and the UI needs this revision to queue its refresh.
   onComputed?.({ result, revision, durationMs: performance.now() - t0 });
-  let read: Awaited<ReturnType<Renderer['readDeviationDistances']>>;
+  let read: DeviationRead;
   try { read = await renderer.readDeviationDistances(); }
   catch (error) { throw new NativeDeviationReadError(revision, error); }
   const after = useViewerStore.getState();

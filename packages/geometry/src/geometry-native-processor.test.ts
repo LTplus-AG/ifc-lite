@@ -97,6 +97,18 @@ async function drainWithDeadline(
 const streamOf = (processor: GeometryProcessor) =>
   drainWithDeadline(processor.processStreaming(new Uint8Array([65, 66, 67])));
 
+it('explains why door topology is unavailable after native initialization (#12430)', async () => {
+  const processor = new GeometryProcessor();
+  try {
+    await processor.init();
+    expect(() => processor.doorTopology(new Uint8Array())).toThrow(
+      'Door topology requires the WASM bridge.',
+    );
+  } finally {
+    processor.dispose();
+  }
+});
+
 describe('GeometryProcessor.processStreaming on the native branch', () => {
   beforeEach(() => {
     bridgeMocks.processGeometry.mockReset();

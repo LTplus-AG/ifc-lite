@@ -6,7 +6,7 @@
  * The #8802 R5 colour decisions, measured on mounted components.
  *
  * Each case mounts real viewer components (happy-dom), then paints that DOM in
- * real Chrome with the compiled app stylesheet, in light, dark and colorful:
+ * real Chrome with the compiled app stylesheet, in light and dark:
  *
  * 1. a selected option wears the shared active state, not a solid primary
  *    fill (the solid fill is reserved for a panel's one next action), and its
@@ -37,7 +37,7 @@ import { cleanup, render } from '@/test/render.js';
 import { CONTRAST_BROWSER_SKIP, closeContrastBrowser, warmContrastBrowser, withThemedPage, type Theme } from './render-harness.js';
 import { contrastRatio, parseRgba } from './wcag.js';
 
-const THEMES: readonly Theme[] = ['light', 'dark', 'colorful'];
+const THEMES: readonly Theme[] = ['light', 'dark'];
 const AA_TEXT = 4.5;
 const AA_NON_TEXT = 3;
 const ROLES = ['danger', 'warn', 'ok', 'info'] as const;
@@ -50,6 +50,7 @@ after(closeContrastBrowser);
 const REFERENCES = `
   <div id="ref-plain">ref</div>
   <div id="ref-active" class="bg-active-surface text-active">ref</div>
+  <div id="ref-muted" class="text-muted-foreground"><div id="ref-active-in-muted" class="text-active">ref</div></div>
   <div id="ref-primary" class="bg-primary text-primary-foreground">ref</div>
   ${ROLES.map((role) => `<div id="ref-${role}-solid" class="bg-${role}-solid text-solid-foreground">ref</div>`).join('')}
 `;
@@ -117,7 +118,9 @@ function assertClears(label: string, measured: number, threshold: number, theme:
 
 /** The element paints the active state and not the solid primary fill. */
 function assertActiveNotPrimary(name: string, p: Record<string, Painted>, theme: Theme) {
-  assert.notEqual(p.refActive.color, p.refPlain.color, `text-active in ${theme} paints its own ink`);
+  // IFClite: the active ink IS the foreground ink; the state reads from its
+  // surface and edge. Non-vacuous: inside muted text it still paints its own.
+  assert.notEqual(p.refActiveInMuted.color, p.refMuted.color, `text-active in ${theme} paints its own ink`);
   assert.equal(p[name].color, p.refActive.color, `${name} in ${theme} paints the active ink`);
   assert.equal(p[name].background, p.refActive.background, `${name} in ${theme} paints the active surface`);
   assert.notEqual(p[name].background, p.refPrimary.background, `${name} in ${theme} is not a solid primary fill`);
@@ -126,6 +129,7 @@ function assertActiveNotPrimary(name: string, p: Record<string, Painted>, theme:
 
 const REFS = {
   refPlain: '#ref-plain', refActive: '#ref-active', refPrimary: '#ref-primary',
+  refMuted: '#ref-muted', refActiveInMuted: '#ref-active-in-muted',
   ...Object.fromEntries(ROLES.map((role) => [`ref-${role}`, `#ref-${role}-solid`])),
 };
 
@@ -171,7 +175,9 @@ describe('R5 colour decisions (Refs 8802)', () => {
     }
 
     it(`every solid status fill clears 3:1 on panel, raised and input surfaces and carries AA ink in ${theme}`, { skip: CONTRAST_BROWSER_SKIP }, async () => {
-      const wells = ['bg-card', 'bg-muted', 'bg-input'] as const;
+      // The input well is `--surface-input`, the same value as the divider
+      // (`bg-input` is the control colour, a switch track, not a well).
+      const wells = ['bg-card', 'bg-muted', 'bg-divider'] as const;
       const html = wells.map((well) => `<div class="${well} p-2">${ROLES.map((role) =>
         `<span data-well="${well}" data-role="${role}" class="bg-${role}-solid text-solid-foreground px-1">9</span>`).join('')}</div>`).join('');
       const selectors: Record<string, string> = {};

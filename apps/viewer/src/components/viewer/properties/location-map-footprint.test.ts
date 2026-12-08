@@ -124,7 +124,7 @@ describe('location-map footprint', () => {
     assert.doesNotThrow(() => removeFootprintFromMap(asMap(m)));
   });
 
-  // #8802 R5 review: light <-> colorful keeps the basemap, so no style reload
+  // #8802 R5 review: an ink change can keep the basemap, so no style reload
   // re-adds the layers; a later update must repaint them in the new ink.
   it('repaints both layers in the container ink when that ink changes without a style reload', () => {
     const m = fakeMap();

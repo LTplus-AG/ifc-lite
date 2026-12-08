@@ -2,7 +2,7 @@
 cmake_minimum_required(VERSION 3.20)
 project(ifclite_smlib_adapter LANGUAGES C CXX)
 include(CTest)
-set(IFCLITE_SMLIB_REVISION c9c5979f04cea8c38213004d4f04df0dcfb40d05)
+set(IFCLITE_SMLIB_REVISION 9701dd0cf4b8f4fe379290b3032e9407deb220df)
 if(NOT IS_DIRECTORY "${SMLIB_SOURCE}/source/SMLib/src")
   message(FATAL_ERROR "Pass -DSMLIB_SOURCE=/path/to/usd-brep (checkout of ${IFCLITE_SMLIB_REVISION})")
 endif()

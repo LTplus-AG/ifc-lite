@@ -22,9 +22,9 @@ parts are unit-tested by `flag-qualify.test.mjs`, which CI runs with the other
 ## Flag sets
 
 `--flags` takes a registry flag id, a preset or a spec. A flag id
-(`drawStream`, `gpuInstancing`, ...) sets the URL param and the global of its
+(`gpuInstancing`, `hugeGeometry`, ...) sets the URL param and the global of its
 inline `bindings` in `apps/viewer/src/lib/perf/flags.ts` to `1`, so a new flag
-needs no edit here. The preset `drawStream-full` adds the arena and HLOD. A spec
+needs no edit here. The preset `drawStream-full` adds the draw stream's arenas and HLOD (URL params only, so the unit stage skips it). A spec
 is `name=value,...`: a `__IFC_LITE_*` name sets that page global (JSON value,
 commas allowed), any other name a URL param.
 
@@ -43,17 +43,17 @@ preload that sets the globals only; a param-only set is skipped there.
 Q=/tmp/qual   # output root; each flag set gets Q/<label>/
 
 # Viewer unit suite with the flag globals preloaded (CPU; fleet):
-node scripts/perf/flag-qualify.mjs unit --flags drawStream --out $Q --shards 4 --build-deps
+node scripts/perf/flag-qualify.mjs unit --flags gpuInstancing --out $Q --shards 4 --build-deps
 
 # Playwright e2e against the flagged build (needs a built viewer and Chrome):
-node scripts/perf/flag-qualify.mjs e2e --flags drawStream --out $Q --dist apps/viewer/dist --project viewer-e2e-ci
+node scripts/perf/flag-qualify.mjs e2e --flags gpuInstancing --out $Q --dist apps/viewer/dist --project viewer-e2e-ci
 
 # GPU: real models, interactions and the pixel gate (real GPU only):
 ~/build-workers/ifc-fleet run --route fleet --gpu --host pc-wsl --strict-host --cwd "$PWD" -- \
-  node scripts/perf/flag-qualify.mjs gpu --flags drawStream --out $Q --dist /abs/viewer-dist \
+  node scripts/perf/flag-qualify.mjs gpu --flags gpuInstancing --out $Q --dist /abs/viewer-dist \
     --models samples,real,campus-100k --real-dir /abs/real-models --models-dir /abs/generated
 
-node scripts/perf/flag-qualify.mjs report --flags drawStream --out $Q   # Q/<label>/report.md; GPU rows recomputed from the saved frames
+node scripts/perf/flag-qualify.mjs report --flags gpuInstancing --out $Q   # Q/<label>/report.md; GPU rows recomputed from the saved frames
 ```
 
 `unit` and `e2e` run the flags-off suite only when the flags-on run fails, and
@@ -106,9 +106,12 @@ from itself by more than the gate is inconclusive (`skip`), unless the flag
 differs by more than twice that plus the gate; failing steps get a diff
 image (`diffs/`, differing pixels in red). Main draws the same frame on every
 load up to 0.05% of isolated pixels (mixed-campus 100k, RTX 5070 Ti). The
-residue is the model's shared frame origin, which the first batch created sets:
+residue was the model's shared frame origin, which the first batch created set:
 a different origin moves the f32 vertex positions by a rounding step, which
 shifts single sub-pixel edges and, rarely, a vertex across a LOD1 cell edge.
+Since #11907 a model whose geometry lies within 1,024 m of its own frame draws
+in that frame whatever the load order (two loads of Holter, dental_clinic,
+schependomlaan and ifcbridge agree to within 0.004%).
 Before the LOD1 election became load-order independent, main differed from
 itself in 5.1% of pixels. Holter's section view looked bimodal (about 1%) only
 because the asynchronously generated cut drawing, which the 3D cap is drawn

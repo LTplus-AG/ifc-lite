@@ -113,23 +113,26 @@ fn a_batch_is_sorted_by_cell_then_colour() {
     assert_eq!(order, vec![1, 0, 2]);
 }
 
+/// #11907: a mesh the 1 mm lattice collapses stays on the f32 path with its source positions. The renderer's
+/// bucket batches hold it exactly (#9068); a finer-level row would put it where neither path draws it.
 #[test]
-fn a_thin_rod_moves_to_a_finer_lattice() {
-    // A 0.4 mm square bar, 0.9 m long: on the 1 mm lattice its cross-section
-    // collapses; it must encode at a finer level instead of being refused.
+fn a_thin_rod_stays_on_the_f32_path() {
+    // A 0.4 mm square bar, 0.9 m long: on the 1 mm lattice its cross-section collapses.
     let mut c = MeshCollection::new();
     let mut rod = flat_box(5, [0.3, 0.2, 0.1], 0.0004);
     for (k, p) in rod.positions.iter_mut().enumerate() {
         if k % 3 == 1 && *p > 0.0 { *p = 0.9; } // stretch one axis
     }
+    let source = rod.positions.clone();
     c.add(rod);
     let b = c.encode_records(32.0);
-    assert_eq!(b.mesh_count(), 1, "refusals {:?}", b.refusals);
-    assert!(b.table[5] > BASE_LEVEL, "level {}", b.table[5]);
+    assert_eq!(b.mesh_count(), 0);
+    assert_eq!(b.refusals[Refusal::Collapse as usize], 1, "{:?}", b.refusals);
+    assert_eq!(c.meshes[0].positions, source, "a refused mesh keeps its source positions");
 }
 
 #[test]
-fn a_plate_retains_its_thickness_when_its_sides_have_negligible_area() {
+fn a_plate_thinner_than_a_step_stays_on_the_f32_path() {
     let mut plate = flat_box(1, [0.0; 3], 0.6);
     for p in plate.positions.chunks_exact_mut(3) {
         p[2] *= 0.0001 / 0.6;
@@ -137,7 +140,7 @@ fn a_plate_retains_its_thickness_when_its_sides_have_negligible_area() {
     let mut collection = MeshCollection::new();
     let mut wall = flat_box(1, [0.0; 3], 3.0);
     for p in wall.positions.chunks_exact_mut(3) {
-        p[0] += 1.0; // Disjoint, but both solids fit in the finer window.
+        p[0] += 1.0; // Disjoint from the plate.
         p[1] *= 0.2 / 3.0;
     }
     let base = (plate.positions.len() / 3) as u32;
@@ -146,18 +149,24 @@ fn a_plate_retains_its_thickness_when_its_sides_have_negligible_area() {
     plate.indices.extend(wall.indices.into_iter().map(|i| base + i));
     collection.add(plate);
     let batch = collection.encode_records(32.0);
-    assert_eq!(batch.mesh_count(), 1);
-    assert!(batch.table[5] > BASE_LEVEL);
-    assert_eq!(batch.indices.len(), 72, "both closed solids retain every side");
+    // The plate's thickness is under a step: the bucket path keeps it exact, so the whole mesh stays f32 (#11907).
+    assert_eq!(batch.mesh_count(), 0);
+    assert_eq!(batch.refusals[Refusal::Collapse as usize], 1, "{:?}", batch.refusals);
+    assert_eq!(collection.meshes[0].indices.len(), 72, "both closed solids keep every side on the f32 path");
 }
 
+/// #11907: a mesh too wide for its level 10 window stays on the f32 path. A level 9 row put it on a 2 mm
+/// lattice, where the bucket path (1 mm or exact) never draws it: Office_A's long walls.
 #[test]
-fn a_wide_slab_moves_to_a_coarser_lattice() {
+fn a_wide_slab_stays_on_the_f32_path() {
     let mut c = MeshCollection::new();
     c.add(flat_box(9, [0.0, 0.0, 0.0], 80.0));
+    c.add(flat_box(10, [0.0, 0.0, 0.0], 1.0));
     let b = c.encode_records(32.0);
-    assert_eq!(b.mesh_count(), 1, "refusals {:?}", b.refusals);
-    assert_eq!(b.table[5], COARSER_LEVEL);
+    assert_eq!(b.mesh_count(), 1);
+    assert_eq!(b.refusals[Refusal::Extent as usize], 1, "{:?}", b.refusals);
+    assert_eq!(b.table[0], 1, "the narrow box is encoded");
+    assert!(b.table.chunks_exact(TABLE_STRIDE).all(|row| row[5] == BASE_LEVEL));
 }
 
 /// A sheet modelled with both of its sides (same positions, opposite normals), as IFC roofs and glazing
@@ -536,7 +545,7 @@ fn encoding_is_deterministic_across_batch_composition() {
         c.encode_records(32.0)
     };
     let mut c = MeshCollection::new();
-    c.add(flat_box(9, [0.0, 0.0, 0.0], 80.0)); // coarser level first: a different window and scratch state
+    c.add(flat_box(9, [40.0, 7.0, -3.0], 5.0)); // welded first: another window and scratch state
     c.add(flat_box(4, [3.3, 1.1, 2.2], 0.7));
     let b = c.encode_records(32.0);
     let row = b.table.chunks_exact(TABLE_STRIDE).position(|r| r[0] == 1).expect("the small box encodes");
@@ -571,12 +580,11 @@ fn a_huge_mesh_is_refused_with_a_bounded_weld_table() {
     assert!(scratch.weld_slots() <= 1 << 17, "{} slots", scratch.weld_slots());
 }
 
-/// A mesh that collapses on the base lattice and fits no finer window is counted as a collapse, the
-/// reason it left the base level, not as too wide.
+/// A mesh that collapses on the base lattice is counted as a collapse, not as too wide.
 #[test]
-fn a_collapse_no_finer_level_holds_is_reported_as_a_collapse() {
+fn a_collapse_is_reported_as_a_collapse() {
     // A 0.4 mm square bar, 40 m long, on the lattice: its cross-section collapses at level 10 (0.41
-    // steps), and the level-11 window is only 32 m wide.
+    // steps), and its length fits the base window.
     let mut c = MeshCollection::new();
     let mut rod = flat_box(5, [0.0, 0.0, 0.0], 0.0004);
     for (k, p) in rod.positions.iter_mut().enumerate() {
@@ -680,10 +688,10 @@ fn a_shared_corner_is_one_node_whatever_the_window() {
 
 /// #11444: the reported Ø12 mm U-bar (an `IfcSweptDiskSolid` along a faceted `IfcIndexedPolyCurve`),
 /// meshed by the kernel. Nothing of it collapses on the 1 mm lattice, but 10% or more of its area
-/// turns its face by more than 20°: crumpled bends and a non-round section. It must move to a finer
-/// level wherever it sits on the lattice.
+/// turns its face by more than 20°: crumpled bends and a non-round section. It must stay on the f32
+/// path wherever it sits on the lattice (#11907: a finer-level row is not where the bucket path draws it).
 #[test]
-fn a_thin_swept_rebar_moves_to_a_finer_lattice_11444() {
+fn a_thin_swept_rebar_stays_on_the_f32_path_11444() {
     let content = include_str!("../../../geometry/tests/fixtures/issue_11444_swept_disk_faceted_bends.ifc");
     let mut decoder = ifc_lite_core::EntityDecoder::with_index(content, ifc_lite_core::build_entity_index(content));
     let router = ifc_lite_geometry::GeometryRouter::with_units(content, &mut decoder);
@@ -695,8 +703,140 @@ fn a_thin_swept_rebar_moves_to_a_finer_lattice_11444() {
         let mut c = MeshCollection::new();
         c.add(MeshDataJs::new(70, "IfcReinforcingBar".to_string(), placed, [0.5, 0.5, 0.5, 1.0]));
         let b = c.encode_records(32.0);
-        assert_eq!(b.mesh_count(), 1, "origin {origin:?}: refusals {:?}", b.refusals);
-        assert!(b.table[5] > BASE_LEVEL, "origin {origin:?}: encoded at level {}", b.table[5]);
+        assert_eq!(b.mesh_count(), 0, "origin {origin:?}: encoded at level {:?}", b.table.get(5));
+        assert_eq!(b.refusals[Refusal::Collapse as usize], 1, "origin {origin:?}: refusals {:?}", b.refusals);
+    }
+}
+
+/// #12879: a steel plate (200 x 80 x 10 mm, turned 45°) with Ø18 mm and Ø22 mm bolt holes, meshed by
+/// the kernel. The lattice barely turns a face of it and its holes are a sliver of its area, but it
+/// moves the ends of their 1.6 to 1.9 mm rim edges by more than a quarter of their length: jagged
+/// holes. It must stay on the f32 path wherever it sits on the lattice, as the bucket path keeps it.
+#[test]
+fn a_plate_with_bolt_holes_stays_on_the_f32_path_12879() {
+    let content = include_str!("../../../geometry/tests/fixtures/issue_12879_plate_bolt_holes.ifc");
+    let mut decoder = ifc_lite_core::EntityDecoder::with_index(content, ifc_lite_core::build_entity_index(content));
+    let router = ifc_lite_geometry::GeometryRouter::with_units(content, &mut decoder);
+    let plate = decoder.decode_by_id(56).expect("decode the plate");
+    let voids: rustc_hash::FxHashMap<u32, Vec<u32>> = [(56, vec![68, 88])].into_iter().collect();
+    let mesh = router.process_element_with_voids(&plate, &mut decoder, &voids).expect("mesh the plate");
+    // 16 fixed, unrelated origins of up to 10 m: the share of distorted edges depends on where the vertices fall.
+    let mut seed = 12879u64;
+    let mut next = || {
+        seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+        (seed as f64 / 2_147_483_648.0 - 0.5) * 20.0
+    };
+    let origins: Vec<[f64; 3]> = std::iter::once([0.0; 3]).chain((0..15).map(|_| [next(), next(), next()])).collect();
+    for origin in origins {
+        let mut placed = mesh.clone();
+        placed.origin = origin;
+        let mut c = MeshCollection::new();
+        c.add(MeshDataJs::new(56, "IfcPlate".to_string(), placed, [0.5, 0.5, 0.5, 1.0]));
+        let b = c.encode_records(32.0);
+        assert_eq!(b.mesh_count(), 0, "origin {origin:?}: encoded");
+        assert_eq!(b.refusals[Refusal::Collapse as usize], 1, "origin {origin:?}: refusals {:?}", b.refusals);
+    }
+}
+
+/// #12879: vertical XZ plate (normal along Y, rotated 45° in-plane — the screenshot's orientation)
+/// with 2×Ø22 mm M20 bolt holes, and with two rectangular openings separated by a 1 mm pier, must
+/// stay on the f32 path at all 16 origins; a control plate with 2×Ø40 mm holes stays compact.
+#[test]
+fn vertical_plate_holes_and_1mm_clearance_match_renderer_rule_12879() {
+    let build = |openings: &str| {
+        format!(
+            concat!(
+                "ISO-10303-21;\n",
+                "HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('v.ifc','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;\n",
+                "DATA;\n",
+                "#1=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',$,'P',$,$,$,$,(#20),#7);\n",
+                "#2=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n",
+                "#3=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);\n",
+                "#7=IFCUNITASSIGNMENT((#2,#3));\n",
+                "#10=IFCCARTESIANPOINT((0.,0.,0.));\n",
+                "#11=IFCDIRECTION((0.,0.,1.));\n",
+                "#13=IFCAXIS2PLACEMENT3D(#10,$,$);\n",
+                "#20=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#13,$);\n",
+                "#21=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#20,$,.MODEL_VIEW.,$);\n",
+                "#30=IFCSITE('1YvctVUKr0kugbFTf53O9L',$,'S',$,$,#31,$,$,.ELEMENT.,$,$,$,$,$);\n",
+                "#31=IFCLOCALPLACEMENT($,#13);\n",
+                "#32=IFCRELAGGREGATES('2YvctVUKr0kugbFTf53O9L',$,$,$,#1,(#30));\n",
+                "#40=IFCCARTESIANPOINT((1234.,567.,890.));\n",
+                "#41=IFCDIRECTION((0.,1.,0.));\n",
+                "#42=IFCDIRECTION((0.7071067811865476,0.,0.7071067811865476));\n",
+                "#43=IFCAXIS2PLACEMENT3D(#40,#41,#42);\n",
+                "#44=IFCLOCALPLACEMENT(#31,#43);\n",
+                "#50=IFCRECTANGLEPROFILEDEF(.AREA.,$,#51,400.,200.);\n",
+                "#51=IFCAXIS2PLACEMENT2D(#52,$);\n",
+                "#52=IFCCARTESIANPOINT((0.,0.));\n",
+                "#53=IFCEXTRUDEDAREASOLID(#50,#13,#11,10.);\n",
+                "#54=IFCSHAPEREPRESENTATION(#21,'Body','SweptSolid',(#53));\n",
+                "#55=IFCPRODUCTDEFINITIONSHAPE($,$,(#54));\n",
+                "#56=IFCPLATE('3YvctVUKr0kugbFTf53O9L',$,'Plate',$,$,#44,#55,$,.NOTDEFINED.);\n",
+                "#57=IFCRELCONTAINEDINSPATIALSTRUCTURE('4YvctVUKr0kugbFTf53O9L',$,$,$,(#56),#30);\n",
+                "#64=IFCAXIS2PLACEMENT3D(#65,$,$);\n",
+                "#65=IFCCARTESIANPOINT((0.,0.,-5.));\n",
+                "#69=IFCLOCALPLACEMENT(#44,#13);\n",
+                "{}\n",
+                "ENDSEC;\n",
+                "END-ISO-10303-21;\n"
+            ),
+            openings
+        )
+    };
+    let circles = |r: f64| {
+        format!(
+            concat!(
+                "#60=IFCCIRCLEPROFILEDEF(.AREA.,$,#61,{r});#61=IFCAXIS2PLACEMENT2D(#62,$);#62=IFCCARTESIANPOINT((-50.,0.));\n",
+                "#63=IFCEXTRUDEDAREASOLID(#60,#64,#11,20.);#66=IFCSHAPEREPRESENTATION(#21,'Body','SweptSolid',(#63));#67=IFCPRODUCTDEFINITIONSHAPE($,$,(#66));\n",
+                "#68=IFCOPENINGELEMENT('5YvctVUKr0kugbFTf53O9L',$,'H1',$,$,#69,#67,$,.OPENING.);#70=IFCRELVOIDSELEMENT('6YvctVUKr0kugbFTf53O9L',$,$,$,#56,#68);\n",
+                "#80=IFCCIRCLEPROFILEDEF(.AREA.,$,#81,{r});#81=IFCAXIS2PLACEMENT2D(#82,$);#82=IFCCARTESIANPOINT((50.,0.));\n",
+                "#83=IFCEXTRUDEDAREASOLID(#80,#64,#11,20.);#86=IFCSHAPEREPRESENTATION(#21,'Body','SweptSolid',(#83));#87=IFCPRODUCTDEFINITIONSHAPE($,$,(#86));\n",
+                "#88=IFCOPENINGELEMENT('7YvctVUKr0kugbFTf53O9L',$,'H2',$,$,#69,#87,$,.OPENING.);#90=IFCRELVOIDSELEMENT('8YvctVUKr0kugbFTf53O9L',$,$,$,#56,#88);"
+            ),
+            r = r
+        )
+    };
+    let rect_gap = concat!(
+        "#60=IFCRECTANGLEPROFILEDEF(.AREA.,$,#61,60.,60.);#61=IFCAXIS2PLACEMENT2D(#62,$);#62=IFCCARTESIANPOINT((-30.5,0.));\n",
+        "#63=IFCEXTRUDEDAREASOLID(#60,#64,#11,20.);#66=IFCSHAPEREPRESENTATION(#21,'Body','SweptSolid',(#63));#67=IFCPRODUCTDEFINITIONSHAPE($,$,(#66));\n",
+        "#68=IFCOPENINGELEMENT('5YvctVUKr0kugbFTf53O9L',$,'O1',$,$,#69,#67,$,.OPENING.);#70=IFCRELVOIDSELEMENT('6YvctVUKr0kugbFTf53O9L',$,$,$,#56,#68);\n",
+        "#80=IFCRECTANGLEPROFILEDEF(.AREA.,$,#81,60.,60.);#81=IFCAXIS2PLACEMENT2D(#82,$);#82=IFCCARTESIANPOINT((30.5,0.));\n",
+        "#83=IFCEXTRUDEDAREASOLID(#80,#64,#11,20.);#86=IFCSHAPEREPRESENTATION(#21,'Body','SweptSolid',(#83));#87=IFCPRODUCTDEFINITIONSHAPE($,$,(#86));\n",
+        "#88=IFCOPENINGELEMENT('7YvctVUKr0kugbFTf53O9L',$,'O2',$,$,#69,#87,$,.OPENING.);#90=IFCRELVOIDSELEMENT('8YvctVUKr0kugbFTf53O9L',$,$,$,#56,#88);"
+    );
+    let mesh_for = |ifc: &str| {
+        let mut decoder = ifc_lite_core::EntityDecoder::with_index(ifc, ifc_lite_core::build_entity_index(ifc));
+        let router = ifc_lite_geometry::GeometryRouter::with_units(ifc, &mut decoder);
+        let plate = decoder.decode_by_id(56).expect("decode plate");
+        let voids: rustc_hash::FxHashMap<u32, Vec<u32>> = [(56, vec![68, 88])].into_iter().collect();
+        router.process_element_with_voids(&plate, &mut decoder, &voids).expect("mesh plate")
+    };
+    let mut seed = 12881u64;
+    let mut next = || {
+        seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+        (seed as f64 / 2_147_483_648.0 - 0.5) * 20.0
+    };
+    let origins: Vec<[f64; 3]> = std::iter::once([0.0; 3]).chain((0..15).map(|_| [next(), next(), next()])).collect();
+    for (name, ifc, expect_refused) in [
+        ("vertical 2xØ22 mm holes", build(&circles(11.0)), true),
+        ("vertical 1 mm rect clearance", build(rect_gap), true),
+        ("vertical 2xØ40 mm control", build(&circles(20.0)), false),
+    ] {
+        let mesh = mesh_for(&ifc);
+        for &origin in &origins {
+            let mut placed = mesh.clone();
+            placed.origin = origin;
+            let mut c = MeshCollection::new();
+            c.add(MeshDataJs::new(56, "IfcPlate".to_string(), placed, [0.5, 0.5, 0.5, 1.0]));
+            let b = c.encode_records(32.0);
+            if expect_refused {
+                assert_eq!(b.mesh_count(), 0, "{name} at {origin:?}: encoded");
+                assert_eq!(b.refusals[Refusal::Collapse as usize], 1, "{name} at {origin:?}: refusals {:?}", b.refusals);
+            } else {
+                assert_eq!(b.mesh_count(), 1, "{name} at {origin:?}: refused {:?}", b.refusals);
+            }
+        }
     }
 }
 

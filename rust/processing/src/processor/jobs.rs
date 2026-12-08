@@ -6,7 +6,7 @@
 //!
 //! [`run_job`] is the body of the parallel pass's `map` closure: one job = one
 //! product, meshed on a fresh router with the worker's warm CartesianPoint and
-//! placement caches moved in and back out. Everything it reads is the shared
+//! placement and representation-context caches moved in and back out. Everything it reads is the shared
 //! [`PassContext`]; everything it reports goes to `ctx.diag`.
 //! `build_color_updates_for_jobs` backfills deferred/orphan-type colours.
 
@@ -16,6 +16,7 @@ use super::job::EntityJob;
 use super::pass::PassContext;
 use crate::style::GeometryStyleInfo;
 use crate::types::mesh::MeshData;
+use ifc_lite_core::decoder::RepresentationContextCache;
 use ifc_lite_core::EntityDecoder;
 use ifc_lite_geometry::{GeometryRouter, RouterConfig};
 use rustc_hash::FxHashMap;
@@ -24,10 +25,15 @@ use rustc_hash::FxHashMap;
 /// worker thread, indexed by `rayon::current_thread_index()`.
 pub(super) type WorkerPointCaches = Vec<std::sync::Mutex<FxHashMap<u32, (f64, f64, f64)>>>;
 
-/// Per-rayon-worker placement-transform caches, indexed like [`WorkerPointCaches`];
-/// value is the opaque column-major `[f64; 16]` world transform the geometry
-/// router memoizes per IfcObjectPlacement id.
-pub(super) type WorkerPlacementCaches = Vec<std::sync::Mutex<FxHashMap<u32, [f64; 16]>>>;
+/// Model-scoped placement and representation-context caches, indexed by
+/// worker like [`WorkerPointCaches`].
+pub(super) type WorkerDecoderCaches<'c> = Vec<std::sync::Mutex<DecoderCaches<'c>>>;
+
+#[derive(Default)]
+pub(super) struct DecoderCaches<'c> {
+    placements: FxHashMap<u32, [f64; 16]>,
+    contexts: RepresentationContextCache<'c>,
+}
 
 /// One persistent CartesianPoint cache per rayon worker thread, indexed by
 /// `rayon::current_thread_index()`.
@@ -59,9 +65,9 @@ pub(super) fn new_worker_point_caches() -> WorkerPointCaches {
 /// per element. Pure memoization of a deterministic composition, so meshes stay
 /// byte-identical (`mesh_determinism` no-diff). Each slot is only ever locked by
 /// the one worker that owns that index; see the `try_lock` note at the call site.
-pub(super) fn new_worker_placement_caches() -> WorkerPlacementCaches {
+pub(super) fn new_worker_decoder_caches<'c>() -> WorkerDecoderCaches<'c> {
     (0..rayon::current_num_threads().max(1))
-        .map(|_| std::sync::Mutex::new(FxHashMap::default()))
+        .map(|_| std::sync::Mutex::new(DecoderCaches::default()))
         .collect()
 }
 
@@ -74,17 +80,28 @@ pub(super) fn new_worker_placement_caches() -> WorkerPlacementCaches {
 struct WorkerCacheGuard<'c, 's> {
     decoder: EntityDecoder<'c>,
     slot: &'s mut FxHashMap<u32, (f64, f64, f64)>,
-    // The worker's persistent placement-transform cache, written back on the
-    // same EVERY-exit-path guarantee as `slot` so a `decode_at` error or panic
-    // does not cold-start placement resolution for the worker's next element.
-    placement_slot: &'s mut FxHashMap<u32, [f64; 16]>,
+    decoder_slot: &'s mut DecoderCaches<'c>,
+}
+
+impl<'c, 's> WorkerCacheGuard<'c, 's> {
+    fn new(
+        mut decoder: EntityDecoder<'c>,
+        slot: &'s mut FxHashMap<u32, (f64, f64, f64)>,
+        decoder_slot: &'s mut DecoderCaches<'c>,
+    ) -> Self {
+        decoder.set_point_cache(std::mem::take(slot));
+        decoder.set_placement_transform_cache(std::mem::take(&mut decoder_slot.placements));
+        decoder.borrow_representation_context_cache(&mut decoder_slot.contexts);
+        Self { decoder, slot, decoder_slot }
+    }
 }
 
 impl Drop for WorkerCacheGuard<'_, '_> {
     fn drop(&mut self) {
         // Cheap: moves the map header (now warmer), not its entries.
         *self.slot = self.decoder.take_point_cache();
-        *self.placement_slot = self.decoder.take_placement_transform_cache();
+        self.decoder_slot.placements = self.decoder.take_placement_transform_cache();
+        self.decoder.return_representation_context_cache(&mut self.decoder_slot.contexts);
     }
 }
 
@@ -129,7 +146,17 @@ pub(super) fn run_job(job: &EntityJob, ctx: &PassContext<'_>) -> Vec<crate::elem
     if ifc_lite_geometry::resource::ambient_scope_active() {
         ctx.foreign_resource_scope.store(true, std::sync::atomic::Ordering::Relaxed);
     }
-    let widx = rayon::current_thread_index().unwrap_or(0) % ctx.worker_point_caches.len();
+    with_worker_caches(&ctx.worker_point_caches, &ctx.worker_decoder_caches, |points, decoder| {
+        mesh_job(job, ctx, points, decoder)
+    })
+}
+
+fn with_worker_caches<'c, T>(
+    point_caches: &WorkerPointCaches,
+    decoder_caches: &WorkerDecoderCaches<'c>,
+    run: impl FnOnce(&mut FxHashMap<u32, (f64, f64, f64)>, &mut DecoderCaches<'c>) -> T,
+) -> T {
+    let widx = rayon::current_thread_index().unwrap_or(0) % point_caches.len();
     // `try_lock`, not `lock`: faceted-brep triangulation nests a rayon
     // `par_iter`, so a worker blocked at that nested join can work-steal
     // another element job onto its OWN thread index and re-enter here.
@@ -140,30 +167,26 @@ pub(super) fn run_job(job: &EntityJob, ctx: &PassContext<'_>) -> Vec<crate::elem
     // cache instead. Output is byte-identical: the cache is pure
     // memoization of deterministic coordinates, so a miss just re-decodes.
     let mut fallback_cache = FxHashMap::default();
-    let mut slot_guard = ctx.worker_point_caches[widx].try_lock().ok();
+    let mut slot_guard = point_caches[widx].try_lock().ok();
     let worker_point_cache: &mut FxHashMap<u32, (f64, f64, f64)> = match slot_guard.as_deref_mut() {
         Some(cache) => cache,
         None => &mut fallback_cache,
     };
-    // Placement-transform slot: the SAME `try_lock` (not `lock`) discipline as
+    // Decoder cache slot: the same `try_lock` discipline as
     // the point cache above (#1587). On a re-entrant steal we fall back to a
     // throwaway cache; output stays byte-identical since the cache is pure
     // memoization of a deterministic composition.
-    let mut fallback_placement_cache = FxHashMap::default();
-    let mut placement_slot_guard = ctx.worker_placement_caches[widx].try_lock().ok();
-    let worker_placement_cache: &mut FxHashMap<u32, [f64; 16]> =
-        match placement_slot_guard.as_deref_mut() {
-            Some(cache) => cache,
-            None => &mut fallback_placement_cache,
-        };
-    mesh_job(job, ctx, worker_point_cache, worker_placement_cache)
+    let mut fallback_decoder_cache = DecoderCaches::default();
+    let mut decoder_slot_guard = decoder_caches[widx].try_lock().ok();
+    let worker_decoder_cache = decoder_slot_guard.as_deref_mut().unwrap_or(&mut fallback_decoder_cache);
+    run(worker_point_cache, worker_decoder_cache)
 }
 
 /// The per-job router: a fresh one at the pass scale, armed with the model-wide
 /// caches (content dedup #1109, brep signatures, IfcMappedItem sources #1623)
 /// and, when enabled, the #1623 Phase 2 don't-bake plan.
 fn job_router(ctx: &PassContext<'_>) -> GeometryRouter {
-    crate::execution::build_router(
+    let mut router = crate::execution::build_router(
         RouterConfig {
             unit_scale: ctx.unit_scale,
             tessellation_quality: ctx.quality,
@@ -179,38 +202,27 @@ fn job_router(ctx: &PassContext<'_>) -> GeometryRouter {
         ctx.material_layers.clone(),
         ctx.instancing_plan.as_ref(),
         ctx.indexed_colour_split_ids.as_ref(),
-    )
+    );
+    if ctx.reference_openings {
+        router.set_reference_openings(true);
+    }
+    router
 }
 
-fn mesh_job(
+fn mesh_job<'c>(
     job: &EntityJob,
-    ctx: &PassContext<'_>,
+    ctx: &PassContext<'c>,
     worker_point_cache: &mut FxHashMap<u32, (f64, f64, f64)>,
-    worker_placement_cache: &mut FxHashMap<u32, [f64; 16]>,
+    worker_decoder_cache: &mut DecoderCaches<'c>,
 ) -> Vec<crate::element::ProducedMesh> {
     if ctx.skipped_entity_ids.contains(&job.id) {
         return Vec::new();
     }
 
     let mut local_decoder = ctx.entity_index.decoder(ctx.content).with_strict_reals(); // #7678
-    // Adopt this worker's persistent point cache so faceted-brep polyloop points
-    // shared across elements are served from memory instead of re-parsed per element.
-    local_decoder.set_point_cache(std::mem::take(worker_point_cache));
-    // Adopt this worker's persistent placement-transform cache so a placement
-    // chain shared across elements (storey/building) is composed once per worker
-    // instead of re-resolved per element.
-    local_decoder.set_placement_transform_cache(std::mem::take(worker_placement_cache));
-    // Seed the unit-scale caches so curve/arc processing skips the O(file)
-    // IFCPROJECT scan that each fresh per-element decoder would otherwise repeat.
+    // Seed the unit scales so each fresh decoder skips the O(file) IFCPROJECT scan.
     local_decoder.seed_unit_scales(ctx.unit_scale, ctx.seed_plane_angle_to_radians);
-    // From here the decoder is owned by the guard, which writes its (warmer)
-    // point + placement caches back into the worker slots on Drop, so the early
-    // return below, and any panic, still hand the caches to the worker's next element.
-    let mut decoder = WorkerCacheGuard {
-        decoder: local_decoder,
-        slot: worker_point_cache,
-        placement_slot: worker_placement_cache,
-    };
+    let mut decoder = WorkerCacheGuard::new(local_decoder, worker_point_cache, worker_decoder_cache);
 
     let span = crate::execution::JobSpan { id: job.id, start: job.start, end: job.end };
     let entity = match crate::execution::decode_job(&mut decoder, span, crate::execution::SchedulerPolicy::PerJob) {
@@ -305,6 +317,7 @@ pub(super) fn build_color_updates_for_jobs(
 ) -> Vec<(u32, [f32; 4])> {
     let mut decoder = entity_index.decoder(content).with_strict_reals();
     let mut updates: Vec<(u32, [f32; 4])> = Vec::new();
+    let operand_styles = crate::element::BooleanOperandStyles::default();
 
     for job in jobs {
         // #957: synthetic type-only-geometry jobs resolve their colour from the
@@ -330,11 +343,17 @@ pub(super) fn build_color_updates_for_jobs(
         let Some(product_definition_shape_id) = entity.get_ref(6) else {
             continue;
         };
+        // The element-level walk ignores operand styles so they cannot reach a
+        // sibling item; the item path still colours a boolean by its styled
+        // FirstOperand, which one element-wide update can follow only when
+        // every drawn item agrees.
         let Some(color) = resolve_element_color_for_product_definition_shape(
             product_definition_shape_id,
             geometry_styles,
             &mut decoder,
-        ) else {
+        )
+        .or_else(|| crate::element::drawn_items_color(&entity, geometry_styles, &operand_styles, &mut decoder))
+        else {
             continue;
         };
         if color != job.element_color {
@@ -344,3 +363,7 @@ pub(super) fn build_color_updates_for_jobs(
     refused.extend(decoder.refused_record_ids()); // counted once, in `refused_prepass_records`
     updates
 }
+
+#[cfg(test)]
+#[path = "jobs_tests.rs"]
+mod tests;

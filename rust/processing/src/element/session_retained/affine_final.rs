@@ -31,11 +31,15 @@ pub fn affine_chord_admissible(sigma_max: f64, radius_m: f64, limits: NumericalL
 }
 fn contracting_or_linear(sigma_max: f64, curved: bool) -> bool { !curved || sigma_max <= 1. + 1e-12 }
 /// Opcode 18 certifies only BSpline/plane/cylinder/cone/sphere/torus surfaces
-/// (`affine.cpp` `surface_class`, status 7 otherwise). Pinned SDK c9c5979
-/// `SmPrimitiveCreation.cpp:1258-1340` (`CreateLinearSweep`) makes an SmPlane
-/// only from a line with |dot(line, sweep)| < SM_EFF_ZERO (1e-12) and an
-/// SmCylinder only from a full circle; every partial arc and every other line
-/// or circle becomes SmSurfOfExtrusion. `sweep` is in the profile frame.
+/// (`affine.cpp` `surface_class`, status 7 otherwise). Pinned SDK 9701dd0
+/// `SmPrimitiveCreation.cpp:1375-1460` (`CreateLinearSweep`) makes an SmPlane
+/// only from a line with |dot(line, unit sweep)| < SM_EFF_ZERO (1e-12) and an
+/// SmCylinder only from a full circle whose far cap lies within tolerance of
+/// the translated one (length * |axis x unit sweep| <= tol); every partial arc
+/// and every other line or circle becomes SmSurfOfExtrusion. The rule below
+/// admits sweeps within 1e-12 rad of the profile normal: the plane test then
+/// holds, and the cylinder test for any depth below tol / 1e-12.
+/// `sweep` is in the profile frame.
 pub fn affine_sweep_surfaces_certifiable(partial_arc: bool, sweep: [f64; 3]) -> bool {
     let norm = sweep[0].hypot(sweep[1]).hypot(sweep[2]);
     norm.is_finite() && norm > 0. && !partial_arc && sweep[0].hypot(sweep[1]) / norm < 1e-12

@@ -1,5 +1,49 @@
 # @ifc-lite/flow-nodes
 
+## 0.14.2
+
+### Patch Changes
+
+- Updated dependencies [[`aec2897`](https://github.com/LTplus-AG/ifc-lite/commit/aec289770a2ffaaac560050f4f52131a64748102), [`2630abe`](https://github.com/LTplus-AG/ifc-lite/commit/2630abef38182a8589632956772926b6b84b8c5e), [`4b387c4`](https://github.com/LTplus-AG/ifc-lite/commit/4b387c4b9c16f99a8f987cfb002dabf7c4937e02), [`4eb903f`](https://github.com/LTplus-AG/ifc-lite/commit/4eb903f5b5ffe1652ead315b66e706f3f438543d), [`3c22a74`](https://github.com/LTplus-AG/ifc-lite/commit/3c22a746c353155c3b82bb3e62765941716f2d3c), [`0fd9dc4`](https://github.com/LTplus-AG/ifc-lite/commit/0fd9dc43e7be1bc0c9f1cbbf99d105b1e7bef543), [`4af85d0`](https://github.com/LTplus-AG/ifc-lite/commit/4af85d056317dadf2b0195efc1a8423299b16747), [`899f3d3`](https://github.com/LTplus-AG/ifc-lite/commit/899f3d3e7c5c2c4594972a13dcf199bcf654d767), [`6a05149`](https://github.com/LTplus-AG/ifc-lite/commit/6a05149fb003b5aeafaef6817ac0cfb4ee2b07bb), [`36e5633`](https://github.com/LTplus-AG/ifc-lite/commit/36e5633a6d31a36a79c34c769ab2dd4d4586c515), [`fa1fd8a`](https://github.com/LTplus-AG/ifc-lite/commit/fa1fd8ab4678ee426fecb15ee6ec151e810cebee)]:
+  - @ifc-lite/extensions@0.13.0
+  - @ifc-lite/ids@4.0.8
+  - @ifc-lite/sandbox@4.1.0
+  - @ifc-lite/sdk@11.1.0
+  - @ifc-lite/export@7.1.2
+  - @ifc-lite/query@2.5.8
+  - @ifc-lite/mutations@4.2.2
+  - @ifc-lite/ids-authoring@0.3.16
+
+## 0.14.1
+
+### Patch Changes
+
+- Updated dependencies [[`bba0340`](https://github.com/LTplus-AG/ifc-lite/commit/bba03408b8b8108dd3f339481d57f31bb431503e), [`de44ef4`](https://github.com/LTplus-AG/ifc-lite/commit/de44ef4ee5e9aaee8452261029452bbd7e5217c8), [`282fc7d`](https://github.com/LTplus-AG/ifc-lite/commit/282fc7da4fd238969c25b5b39791d1495432c242)]:
+  - @ifc-lite/bcf-api@0.5.0
+  - @ifc-lite/ids@4.0.5
+  - @ifc-lite/export@7.0.1
+  - @ifc-lite/documents-api@0.2.2
+  - @ifc-lite/flow@0.9.1
+  - @ifc-lite/ids-authoring@0.3.13
+
+## 0.14.0
+
+### Minor Changes
+
+- [#11996](https://github.com/LTplus-AG/ifc-lite/pull/11996) [`ea6a034`](https://github.com/LTplus-AG/ifc-lite/commit/ea6a0348dc7b05fd5282be053a59a4fb3b0a13a5) Thanks [@louistrue](https://github.com/louistrue)! - `matchInfluxSeries` takes an optional `keyOf` to compare series tags with a target attribute other than `GlobalId`.
+
+## 0.13.0
+
+### Minor Changes
+
+- [#11995](https://github.com/LTplus-AG/ifc-lite/pull/11995) [`e04d0e4`](https://github.com/LTplus-AG/ifc-lite/commit/e04d0e4514d26b129318316011364378c53c42ce) Thanks [@louistrue](https://github.com/louistrue)! - InfluxDB query selections accept an optional absolute `start` and `end` (RFC 3339) in place of the relative `minutes` lookback.
+
+### Patch Changes
+
+- Updated dependencies [[`136e57c`](https://github.com/LTplus-AG/ifc-lite/commit/136e57c5344406699a0ae715cf34ecf1b85c4c37), [`475783a`](https://github.com/LTplus-AG/ifc-lite/commit/475783a7941d4cf0b656214c8d702565e5de1b9d)]:
+  - @ifc-lite/ids@4.0.4
+  - @ifc-lite/ids-authoring@0.3.12
+
 ## 0.12.6
 
 ### Patch Changes

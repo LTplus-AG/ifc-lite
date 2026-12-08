@@ -24,11 +24,13 @@ import type { CesiumPlacementDraft } from './cesiumSlice.js';
 import { applyThemeClasses, hasLoadedModel, initialPointerInput, initialShowPerformanceStats, persistShowPerformanceStats } from './uiSlice.helpers.js';
 import type { NavigationPreset } from '@/lib/navigation/presets.js';
 import type { WheelZoomSensitivity } from '@/lib/navigation/wheel-input.js';
+import { persistThemePreference, resolveTheme, systemPrefersDark, type ResolvedTheme, type ThemePreference } from '@/lib/theme-preference.js';
 import { DESKTOP_FORM_FACTOR, type FormFactor } from '@/lib/layout/form-factor.js';
 import type { SelectedDirectrixSegment } from '@/lib/analytic/segment-selection.js';
 import { getInitialHierarchyMode, getInitialNavigationPreset, getInitialWheelZoomSensitivity, persistHierarchyMode, persistNavigationPreset, persistWheelZoomSensitivity } from './uiPreferences.js';
 
-export type ThemeMode = 'light' | 'dark' | 'colorful';
+/** The resolved theme the chrome and the canvas paint in. */
+export type ThemeMode = ResolvedTheme;
 export type { GeometryReloadReason } from './geometryLoadSettings.js';
 
 export type HierarchyMode = 'spatial' | 'type' | 'ifc-type' | 'material' | 'groups' | 'presentation-layers';
@@ -124,6 +126,9 @@ export interface UISlice extends GeometryLoadSettingsState, GeometryLoadSettings
   /** Unfinished native backup imports belong to the tab, across panel remounts. */
   pendingStandaloneArtifactImport: StandaloneArtifactLibraries | null;
   contentStorageActionBusy: boolean;
+  /** The stored setting: `system` follows the operating system. */
+  themePreference: ThemePreference;
+  /** Derived from `themePreference` (and the system theme for `system`). */
   theme: ThemeMode;
   /** Derived: `formFactor.mode !== 'desktop'`, written only by `setFormFactor`. */
   isMobile: boolean;
@@ -171,10 +176,10 @@ export interface UISlice extends GeometryLoadSettingsState, GeometryLoadSettings
   /** Arm (or clear, with null) the one-shot property-focus request. */
   setPendingPropertyFocus: (focus: PropertyFocusTarget | null) => void;
   setPendingArtifactEditor: (target: ArtifactEditorTarget | null) => void;
-  setTheme: (theme: ThemeMode) => void;
+  setTheme: (preference: ThemePreference) => void;
   toggleTheme: () => void;
-  /** Shift+click secret: toggle colorful mode on/off */
-  toggleColorful: () => void;
+  /** The system theme changed; re-resolve when the preference follows it. */
+  syncSystemTheme: (prefersDark: boolean) => void;
   setFormFactor: (formFactor: FormFactor) => void;
   toggleHoverTooltips: () => void;
   setShowPerformanceStats: (enabled: boolean) => void;
@@ -226,7 +231,8 @@ export const createUISlice: StateCreator<UISlice & UICrossSliceState, [], [], UI
   pendingArtifactEditor: null,
   pendingStandaloneArtifactImport: null,
   contentStorageActionBusy: false,
-  theme: UI_DEFAULTS.THEME,
+  themePreference: UI_DEFAULTS.THEME_PREFERENCE,
+  theme: resolveTheme(UI_DEFAULTS.THEME_PREFERENCE, systemPrefersDark()),
   isMobile: false,
   formFactor: DESKTOP_FORM_FACTOR,
   hoverTooltipsEnabled: UI_DEFAULTS.HOVER_TOOLTIPS_ENABLED,
@@ -326,29 +332,23 @@ export const createUISlice: StateCreator<UISlice & UICrossSliceState, [], [], UI
   setPendingPropertyFocus: (pendingPropertyFocus) => set({ pendingPropertyFocus }),
   setPendingArtifactEditor: (pendingArtifactEditor) => set({ pendingArtifactEditor }),
 
-  setTheme: (theme) => {
+  setTheme: (themePreference) => {
+    const theme = resolveTheme(themePreference);
     applyThemeClasses(theme);
-    localStorage.setItem('ifc-lite-theme', theme);
-    set({ theme });
+    persistThemePreference(themePreference);
+    set({ themePreference, theme });
   },
 
   toggleTheme: () => {
-    // Normal toggle: dark ↔ light. If currently colorful, drop to dark.
-    const current = get().theme;
-    const newTheme = current === 'dark' ? 'light' : 'dark';
-    applyThemeClasses(newTheme);
-    localStorage.setItem('ifc-lite-theme', newTheme);
-    set({ theme: newTheme });
+    get().setTheme(get().theme === 'dark' ? 'light' : 'dark');
   },
 
-  toggleColorful: () => {
-    // Shift+click secret: toggle colorful on/off
-    // Into colorful from any state. Out of colorful → light (the storm clears).
-    const current = get().theme;
-    const newTheme: ThemeMode = current === 'colorful' ? 'light' : 'colorful';
-    applyThemeClasses(newTheme);
-    localStorage.setItem('ifc-lite-theme', newTheme);
-    set({ theme: newTheme });
+  syncSystemTheme: (prefersDark) => {
+    if (get().themePreference !== 'system') return;
+    const theme = resolveTheme('system', prefersDark);
+    if (theme === get().theme) return;
+    applyThemeClasses(theme);
+    set({ theme });
   },
 
   setFormFactor: (formFactor) => set({ formFactor, isMobile: formFactor.mode !== 'desktop' }),

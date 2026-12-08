@@ -25,10 +25,14 @@
 //!   positions, and so does its source vertex count (what a scan of the f32
 //!   mesh counts: the camera fit weighs meshes by it).
 //!
-//! Precision: a stored position is at most half a step from its source on each
-//! axis: 0.49 mm at level 10, 0.98 mm at level 9 (meshes too wide for a level
-//! 10 window), and finer at levels 11 to 14 (meshes the level 10 lattice would
-//! collapse or crumple, the renderer's #9068 and #11444 rule).
+//! Precision: a stored position is at most half a step (0.49 mm) from its source
+//! on each axis, on the same absolute lattice nodes the renderer's quantized
+//! bucket batches use. A mesh that lattice cannot hold as the bucket path would
+//! (too wide for its window, or collapsed or crumpled: the renderer's #9068 and
+//! #11444 rule) is refused, so it reaches the renderer with its source positions
+//! and the bucket path decides about it exactly as with compact geometry off.
+//! (Older encoders moved such meshes one level coarser or finer; the renderer
+//! still reads those rows.)
 //!
 //! Encoded meshes have their positions, normals and indices taken (emptied),
 //! so the per-mesh getters copy nothing for them. A mesh that cannot encode is
@@ -37,8 +41,8 @@
 //!
 //! Rows are sorted by (base-level cell, colour, finish), which keeps the
 //! meshes of one GPU bucket together. A row's window is named by its level AND
-//! cell: a mesh that moved to another level carries that level's cell index,
-//! so consumers group rows by (level, cell, colour), never by cell alone.
+//! cell: every row this encoder writes is at the base level, but consumers group
+//! rows by (level, cell, colour), never by cell alone, for older payloads.
 
 use super::{MeshCollection, MeshDataJs};
 use wasm_bindgen::prelude::*;
@@ -47,13 +51,8 @@ use wasm_bindgen::prelude::*;
 mod weld;
 use weld::{round_half_up, sort_indices, weld_mesh, with_mode, Scratch};
 
-/// Base lattice level: step 2^-10 m, the renderer's `QUANT_STEP`. A mesh that
-/// collapses on it retries at the finer levels (smaller step, proportionally
-/// smaller cells and windows); one too wide for its window retries one level
-/// coarser. Every level keeps 12-byte records and u16 offsets.
+/// The lattice level every record is written at: step 2^-10 m, the renderer's `QUANT_STEP`.
 const BASE_LEVEL: u32 = 10;
-const FINER_LEVELS: [u32; 4] = [11, 12, 13, 14];
-const COARSER_LEVEL: u32 = 9;
 
 fn step_of(level: u32) -> f64 {
     1.0 / (1u64 << level) as f64
@@ -64,7 +63,7 @@ const Q_MAX: i64 = 65535;
 /// Highest picking id the 24-bit entity lane carries (`packEntityLane`).
 const MAX_LANE_ID: u32 = 0x00FF_FFFF;
 /// Cell sizes `encode_compact` accepts: two base steps, up to half a base window (rounded up: a
-/// mesh exactly as wide as a 32 m cell can miss its window by a step and move one level coarser).
+/// mesh exactly as wide as a 32 m cell can miss its window by a step and stay on the f32 path).
 const MIN_CELL_METRES: f64 = 1.0 / 512.0;
 const MAX_CELL_METRES: f64 = 32.0;
 /// The record format `encodeCompact` writes: oct normals are authored corner codes whose low bit is
@@ -89,13 +88,11 @@ enum Refusal {
     NonFinite = 2,
     /// Express id past the 24-bit entity lane.
     IdRange = 3,
-    /// Wider than the base level's and the coarser level's window, or outside the i32 cell range.
+    /// Wider than its base-level window, or outside the i32 cell range.
     Extent = 4,
     /// More welded vertices than u16 indices address.
     WeldedVertices = 5,
-    /// Loses more than 1% of its area to triangles the lattice collapses, or 5% to faces it turns past 20°: at the base level with
-    /// no finer level holding it (whatever stops the retry there, the collapse is why it left the
-    /// base level), or at the coarser level for a mesh too wide for the base window.
+    /// Loses more than 1% of its area to triangles the lattice collapses, or 5% to faces it turns past 20°.
     Collapse = 6,
     /// No per-vertex normals.
     Normals = 7,
@@ -244,7 +241,7 @@ fn frame_bounds(mesh: &MeshDataJs) -> Result<[f64; 6], Refusal> {
 /// The cell that holds the box's minimum corner, and that cell's window origin
 /// in lattice steps. Cell `c` spans `[c·cell − cell/2, c·cell + cell/2)` and
 /// its window starts at the same corner, `Q_MAX` steps wide; `cell_q` is the
-/// cell size in steps (the same at every level).
+/// cell size in steps.
 fn cell_window(bounds: &[f64; 6], cell_q: i64, step: f64) -> Result<([i32; 3], [i64; 3]), Refusal> {
     let half_q = cell_q / 2;
     let mut cell = [0i32; 3];
@@ -270,36 +267,22 @@ fn cell_window(bounds: &[f64; 6], cell_q: i64, step: f64) -> Result<([i32; 3], [
     Ok((cell, window))
 }
 
-/// Where a mesh landed: its lattice level, cell and window.
+/// Where a mesh landed on the base lattice: its cell and window.
 struct Fit {
-    level: u32,
     cell: [i32; 3],
     window: [i64; 3],
 }
 
-/// Weld `mesh` at the first level that holds it, or the refusal: the base level, then one coarser
-/// when the mesh is too wide for its window, or the finer ones while the lattice collapses it.
+/// Weld `mesh` on the base lattice, or the refusal. No other level: the renderer's bucket batches
+/// hold a mesh either on this lattice or exactly (f32), so a row one level coarser or finer would
+/// put its vertices where neither path draws them. A mesh too wide for its window (`Extent`) or that
+/// the lattice collapses or crumples (`Collapse`) stays on the f32 path, which judges it as with
+/// compact geometry off.
 fn fit_mesh(mesh: &MeshDataJs, bounds: &[f64; 6], cell_q: i64, s: &mut Scratch) -> Result<Fit, Refusal> {
-    let mut level = BASE_LEVEL;
-    let mut finer = FINER_LEVELS.iter();
-    // One call site for the weld: the optimizer otherwise inlines the whole pass once per level branch.
-    loop {
-        let step = step_of(level);
-        let attempt = cell_window(bounds, cell_q, step).and_then(|(cell, window)| {
-            weld_mesh(mesh, window, step, s)?;
-            Ok(Fit { level, cell, window })
-        });
-        level = match attempt {
-            Err(Refusal::Extent) if level == BASE_LEVEL => COARSER_LEVEL,
-            Err(Refusal::Collapse) if level >= BASE_LEVEL => match finer.next() {
-                Some(&next) => next,
-                None => return Err(Refusal::Collapse),
-            },
-            // A finer level is only tried for a collapse, which stays the reason whatever stops the retry.
-            Err(_) if level > BASE_LEVEL => return Err(Refusal::Collapse),
-            other => return other,
-        };
-    }
+    let step = step_of(BASE_LEVEL);
+    let (cell, window) = cell_window(bounds, cell_q, step)?;
+    weld_mesh(mesh, window, step, s)?;
+    Ok(Fit { cell, window })
 }
 
 impl CompactBatch {
@@ -319,7 +302,7 @@ impl CompactBatch {
         s.append_lod_normals(mesh, &mut self.lod_normals);
         self.indices.extend_from_slice(&s.tris);
         let source_vertices = (mesh.positions.len() / 3) as u32;
-        self.table.extend_from_slice(&[index as u32, vertex_start, s.nodes.len() as u32, index_start, s.tris.len() as u32, fit.level, source_vertices]);
+        self.table.extend_from_slice(&[index as u32, vertex_start, s.nodes.len() as u32, index_start, s.tris.len() as u32, BASE_LEVEL, source_vertices]);
         self.windows.extend(fit.window.iter().map(|&w| w as f64));
         self.bounds.extend_from_slice(&bounds);
         self.cells.extend_from_slice(&fit.cell);
@@ -364,7 +347,7 @@ impl MeshCollection {
         for (i, mesh) in self.meshes.iter().enumerate() {
             match frame_bounds(mesh) {
                 Ok(b) => {
-                    // The base-level cell; a mesh that changes level later only splits a run.
+                    // The base-level cell, the one its row carries.
                     let cell = cell_window(&b, cell_q, base_step).map_or([i32::MAX; 3], |(c, _)| c);
                     plan.push((bucket_sort_key(cell, mesh), i, b));
                 }

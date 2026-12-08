@@ -17,7 +17,7 @@ export type GaussianDecodeRequest =
 /** Rows per `rows` request, and the worker's decode window (one window is normalized on the main thread at a time). */
 export const GAUSSIAN_STREAM_ROWS = 16_384;
 
-export interface GaussianCaptureSummary extends Pick<GaussianDecoded, 'count' | 'shDegree' | 'centerBounds' | 'decodeOrigin'> {
+export interface GaussianCaptureSummary extends Pick<GaussianDecoded, 'count' | 'shDegree' | 'centerBounds' | 'decodeOrigin' | 'sourceTransform'> {
   /** Highest SH band holding a non-zero coefficient. */
   effectiveShDegree: 0 | 1 | 2 | 3;
   /** Largest |SH coefficient| (higher-order bands only). */
@@ -67,7 +67,7 @@ export function createGaussianDecodeSession(open: (file: File, summary?: Gaussia
 
 /** Exact effective SH degree and coefficient range of a decoded capture. */
 export function summarizeGaussianDecoded(decoded: GaussianDecoded): GaussianCaptureSummary {
-  const { count, shDegree, centerBounds, decodeOrigin, columns } = decoded;
+  const { count, shDegree, centerBounds, decodeOrigin, sourceTransform, columns } = decoded;
   const basis = (shDegree + 1) ** 2 - 1;
   let effective = 0;
   let maxAbs = 0;
@@ -82,5 +82,5 @@ export function summarizeGaussianDecoded(decoded: GaussianDecoded): GaussianCapt
       }
     }
   }
-  return { count, shDegree, centerBounds, decodeOrigin, effectiveShDegree: effective as 0 | 1 | 2 | 3, maxAbsShCoefficient: maxAbs };
+  return { count, shDegree, centerBounds, decodeOrigin, ...(sourceTransform ? { sourceTransform } : {}), effectiveShDegree: effective as 0 | 1 | 2 | 3, maxAbsShCoefficient: maxAbs };
 }

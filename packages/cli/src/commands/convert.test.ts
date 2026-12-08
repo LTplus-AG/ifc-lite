@@ -264,4 +264,44 @@ END-ISO-10303-21;`);
       recordGroups: expected?.recordGroups,
     });
   });
+  describe('exporter warnings (#5365)', () => {
+    // IFC4 OwnerHistory.ChangeAction .NOTDEFINED. has no IFC2X3 spelling: the
+    // exporter keeps it and says so in `stats.warnings`.
+    const WARNED = MODEL.replace("FILE_SCHEMA(('IFC2X3'))", "FILE_SCHEMA(('IFC4'))")
+      .replace('.ADDED.,$,$,$,0', '.NOTDEFINED.,$,$,$,0');
+    const WARNING = 'IFCOWNERHISTORY.ChangeAction .NOTDEFINED.';
+
+    async function run(content: string, target: string, extra: string[] = []) {
+      captureStdout();
+      captureStderr();
+      const { dir, src } = await makeInput();
+      await writeFile(src, content);
+      await convertCommand([src, '--schema', target, '--out', join(dir, 'out.ifc'), ...extra]);
+    }
+
+    it('prints each exporter warning on stderr as "Warning: ..." and leaves stdout empty', async () => {
+      await run(WARNED, 'IFC2X3');
+      expect(stderrBuf).toMatch(new RegExp(`^Warning: .*${WARNING.replace(/\./g, '\\.')}`, 'm'));
+      expect(stdoutBuf).toBe('');
+    });
+
+    it('reports the warnings as a field of the --json output', async () => {
+      await run(WARNED, 'IFC2X3', ['--json']);
+      const report = JSON.parse(stdoutBuf);
+      expect(report.warnings).toHaveLength(1);
+      expect(report.warnings[0]).toContain(WARNING);
+      expect(stderrBuf).not.toMatch(/^Warning: /m);
+    });
+
+    it('control: a conversion with nothing to warn about prints no warning', async () => {
+      await run(MODEL, 'IFC4');
+      expect(stderrBuf).not.toMatch(/^Warning: /m);
+      expect(stderrBuf).toContain('Converted to');
+    });
+
+    it('reports an empty warnings list in --json when there is nothing to warn about', async () => {
+      await run(MODEL, 'IFC4', ['--json']);
+      expect(JSON.parse(stdoutBuf).warnings).toEqual([]);
+    });
+  });
 });

@@ -44,7 +44,11 @@ concurrency:
 jobs:
   label:
     name: PR risk label
-    if: ${{ !startsWith(github.event.pull_request.head.ref, 'mergify/merge-queue/') }}
+    # Batch PRs only: the exemption also requires the PR to be Mergify's own draft.
+    # A skipped required job reads as passed, and a branch name proves nothing
+    # (any fork or write-access contributor can name a branch `queue/...`). The
+    # queue bot pushes `queue/**` refs without opening PRs, so it needs no entry.
+    if: ${{ !((startsWith(github.event.pull_request.head.ref, 'mergify/merge-queue/') || startsWith(github.event.pull_request.head.ref, 'queue/')) && github.event.pull_request.user.login == 'mergify[bot]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

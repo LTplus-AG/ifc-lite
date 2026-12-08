@@ -132,9 +132,8 @@ export class SharedSetDetachments {
 }
 
 /**
- * Property name → source member atom id, for every member of `setId` whose
- * property the session left unedited on `entityId`. The first member wins a
- * duplicated name, matching what the base property read shows.
+ * Source member ids by property name, in the same order as the base property
+ * rows. Keep every untouched occurrence when a file repeats a name.
  */
 export function unmodifiedSourceMembers(
   ctx: PropertySetContext,
@@ -142,20 +141,62 @@ export function unmodifiedSourceMembers(
   entityId: number,
   setName: string,
   setId: number,
-): Map<string, number> {
-  const members = new Map<string, number>();
+): Map<string, number[]> {
+  const members = new Map<string, number[]>();
   const extractor = ctx.entityExtractor;
   if (!extractor || typeof view.getPropertyMutation !== 'function') return members;
   for (const memberId of getPropertyIdsInSet(ctx, setId)) {
+    if (typeof view.isDeleted === 'function' && view.isDeleted(memberId)) continue;
     // @raw-entity-enumeration-ok point lookup for a source member's decoded Name
     const ref = ctx.dataStore.entityIndex.byId.get(memberId);
     if (!ref || !ctx.isReadableSourceRef(ref)) continue;
     const name = extractor.extractEntity(ref)?.attributes[0];
-    if (typeof name !== 'string' || members.has(name)) continue;
-    if (view.getPropertyMutation(entityId, setName, name) !== undefined) continue;
-    members.set(name, memberId);
+    if (typeof name !== 'string' || view.getPropertyMutation(entityId, setName, name) !== undefined) continue;
+    const ids = members.get(name);
+    if (ids) ids.push(memberId);
+    else members.set(name, [memberId]);
   }
   return members;
+}
+
+/**
+ * The `Unit` reference of each source member the session EDITED without
+ * naming a unit of its own, by property name. An edit changes the value, not
+ * the unit it is measured in, and the regenerated member can only name a
+ * length unit from the symbol the overlay carries, so a mass, angle or
+ * derived unit would otherwise come back as `$`. Members the session did not
+ * touch are referenced whole (see {@link unmodifiedSourceMembers}) and need
+ * no entry. `IfcPropertyBoundedValue` keeps its `Unit` one slot later.
+ */
+export function editedSourceMemberUnits(
+  ctx: PropertySetContext,
+  view: MutablePropertyView,
+  entityId: number,
+  setName: string,
+  setId: number,
+): Map<string, number> {
+  const units = new Map<string, number>();
+  const extractor = ctx.entityExtractor;
+  if (!extractor || typeof view.getPropertyMutation !== 'function') return units;
+  const seen = new Set<string>();
+  for (const memberId of getPropertyIdsInSet(ctx, setId)) {
+    if (typeof view.isDeleted === 'function' && view.isDeleted(memberId)) continue;
+    // @raw-entity-enumeration-ok point lookup for a source member's Name and Unit
+    const ref = ctx.dataStore.entityIndex.byId.get(memberId);
+    if (!ref || !ctx.isReadableSourceRef(ref)) continue;
+    const entity = extractor.extractEntity(ref);
+    const name = entity?.attributes[0];
+    if (!entity || typeof name !== 'string' || seen.has(name)) continue;
+    seen.add(name);
+    const mutation = view.getPropertyMutation(entityId, setName, name);
+    if (mutation === undefined || mutation.unit !== undefined) continue;
+    const type = entity.type.toUpperCase();
+    const slot = type === 'IFCPROPERTYBOUNDEDVALUE' ? 4
+      : type === 'IFCPROPERTYSINGLEVALUE' || type === 'IFCPROPERTYLISTVALUE' ? 3 : -1;
+    const unitRef = slot >= 0 ? entity.attributes[slot] : undefined;
+    if (typeof unitRef === 'number') units.set(name, unitRef);
+  }
+  return units;
 }
 
 /**
@@ -166,7 +207,9 @@ export function unmodifiedSourceMembers(
 export function retainReusedSourceMembers(pass: ExportPass): void {
   for (const { sourceMembers } of pass.newPropertySets) {
     for (const members of sourceMembers?.values() ?? []) {
-      for (const memberId of members.values()) pass.skipPropertySetIds.delete(memberId);
+      for (const ids of members.values()) {
+        for (const memberId of ids) pass.skipPropertySetIds.delete(memberId);
+      }
     }
   }
 }

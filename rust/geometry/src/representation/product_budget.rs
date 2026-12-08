@@ -13,7 +13,7 @@ use super::{
     WalkVisitor,
 };
 use ifc_lite_core::{
-    execution_owner::ExecutionIdentity, DecodedEntity, EntityDecoder, MAX_MAPPED_ITEM_DEPTH,
+    execution_owner::ExecutionIdentity, DecodedEntity, EntityDecoder, IfcType, MAX_MAPPED_ITEM_DEPTH,
 };
 
 #[derive(Default)]
@@ -22,6 +22,7 @@ pub(crate) struct ProductItems {
     pub(crate) refusal: Option<Box<(DecodedEntity, WalkRefusal)>>,
     pub(crate) shape_error: Option<Box<ShapeError>>,
     pending: Option<u32>,
+    pub(crate) fallback: Option<Box<super::walk::ProductFallback>>,
     pub(crate) terminal: Option<Box<crate::resource::ProgramStop>>,
     owners: ProductOwners,
 }
@@ -110,8 +111,51 @@ pub(crate) fn admit_product(
     allowance: u32,
     router: &crate::GeometryRouter,
 ) -> ProductItems {
+    admit_product_pass(element, decoder, allowance, router, None)
+}
+
+pub(crate) fn admit_product_pass(
+    element: &DecodedEntity,
+    decoder: &mut EntityDecoder,
+    allowance: u32,
+    router: &crate::GeometryRouter,
+    fallback: Option<Box<super::walk::ProductFallback>>,
+) -> ProductItems {
+    let select = if router.reference_openings()
+        && element.ifc_type.is_subtype_of(IfcType::IfcOpeningElement)
+        && super::structural::reference_only_opening(element.id, decoder) == Some(true)
+    {
+        Select::Where(|_, _, ty| ty == Some("Reference"))
+    } else {
+        Select::Meshed
+    };
+    admit(decoder, allowance, router, select, |walk, decoder, plan| {
+        walk.product_admission(element, decoder, plan, fallback)
+    })
+}
+
+/// [`admit_product`] of the body tier predicted to draw alone, never a later
+/// one: for readers that cannot mesh (drawing profiles).
+pub(crate) fn admit_drawn_product(
+    element: &DecodedEntity,
+    decoder: &mut EntityDecoder,
+    allowance: u32,
+    router: &crate::GeometryRouter,
+) -> ProductItems {
+    admit(decoder, allowance, router, Select::Meshed, |walk, decoder, plan| {
+        walk.drawn_admission(element, decoder, plan)
+    })
+}
+
+fn admit(
+    decoder: &mut EntityDecoder,
+    allowance: u32,
+    router: &crate::GeometryRouter,
+    select: Select,
+    admission: impl FnOnce(&RepresentationWalk, &mut EntityDecoder, &mut ProductItems) -> Result<(), ShapeError>,
+) -> ProductItems {
     let walk = RepresentationWalk {
-        select: Select::Meshed,
+        select,
         nested: NestedMaps::Expand {
             max_depth: MAX_MAPPED_ITEM_DEPTH,
             max_levels: allowance,
@@ -124,10 +168,7 @@ pub(crate) fn admit_product(
     // Preserve the extractor's historical partial results on a later shape
     // error. Strict mesh consumers still propagate that error before meshing.
     if plan.check() == Flow::Continue {
-        plan.shape_error = walk
-            .product_admission(element, decoder, &mut plan)
-            .err()
-            .map(Box::new);
+        plan.shape_error = admission(&walk, decoder, &mut plan).err().map(Box::new);
     }
     plan.seal(router, decoder);
     plan

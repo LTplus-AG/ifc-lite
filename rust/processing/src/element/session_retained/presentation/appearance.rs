@@ -58,7 +58,7 @@ fn resolve_plan(
     } else {
         product_element_color(&entity, &ctx, &mut decoder, element_color)
     };
-    resolve_parts(&AssemblyJob::from(&job), &parts, element_color, &ctx, &mut decoder)
+    resolve_parts(&AssemblyJob::from(&job), &parts, element_color, model, &mut decoder)
 }
 
 /// Qualification seam: [`resolve_plan`] over a source and its model maps, with no kernel. A witness walks a real

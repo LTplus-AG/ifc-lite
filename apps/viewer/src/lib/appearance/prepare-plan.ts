@@ -5,6 +5,7 @@ import type { EntityOperation, EntityPreparationOptions, IfcAttributeValue, Muta
 import type { AppearanceEntityPlan } from './planner-types.js';
 import type { AppliedAppearanceEntities } from './apply-plan.js';
 import { validateAppearanceEntityPlan } from './validate-plan.js';
+import { yieldToTimer } from '@ifc-lite/data';
 
 function yieldAppearanceTask(): Promise<void> {
   const host = globalThis as typeof globalThis & {
@@ -14,7 +15,7 @@ function yieldAppearanceTask(): Promise<void> {
   // scheduler.yield() continuations can retain the initiating input priority.
   return typeof host.scheduler?.postTask === 'function'
     ? host.scheduler.postTask(() => undefined, { priority: 'background' })
-    : new Promise(resolve => setTimeout(resolve, 0));
+    : yieldToTimer();
 }
 
 /** Only owned records leave the mutations preparer; no draft view escapes. */

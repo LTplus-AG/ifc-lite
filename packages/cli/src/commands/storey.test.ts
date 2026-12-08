@@ -212,6 +212,17 @@ describe.skipIf(!existsSync(SAMPLE))('ifc-lite storey (#9025)', () => {
     expect(report.refusals[0].message).toMatch(/Storey "Missing" not found/);
   });
 
+  it('an --out that is not a path is refused as JSON with --json, by the shared --out rule (#12143)', async () => {
+    const run = await storey();
+    // No `--out -x` case here: before the fix, storey would write a file named `-x` into
+    // the working directory (out-flag-guard.test.ts covers `-x` without touching disk).
+    for (const out of [['--out', '--quiet', 'x.ifc'], ['--out', ''], ['--out', 'a.ifc', '--out', 'b.ifc']]) {
+      stdout = '';
+      await expect(run([SAMPLE, 'list', '--json', ...out])).rejects.toThrow('exit 1');
+      expect(JSON.parse(stdout).refusals[0].message).toMatch(/--out/);
+    }
+  });
+
   it('a delete dry run says where a move goes and what it moves, or what a delete removes (#9121 review)', async () => {
     const run = await storey();
     const two = join(dir, 'two.ifc');

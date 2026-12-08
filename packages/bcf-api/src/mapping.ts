@@ -214,6 +214,7 @@ export function commentFromApi(dto: BcfCommentDto): BCFComment {
 export function topicFromApi(dto: BcfTopicDto): BCFTopic {
   return {
     guid: dto.guid,
+    serverAssignedId: orUndefined(dto.server_assigned_id),
     title: dto.title ?? 'Untitled topic',
     description: orUndefined(dto.description),
     topicType: orUndefined(dto.topic_type),

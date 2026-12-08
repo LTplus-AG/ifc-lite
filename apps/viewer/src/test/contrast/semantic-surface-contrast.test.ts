@@ -15,7 +15,7 @@ import { CONTRAST_BROWSER_SKIP, closeContrastBrowser, measureTextContrastOnSurfa
 import { extractClassNameAfter } from './extract-classname';
 import { WCAG_AA_NORMAL_TEXT } from './wcag';
 
-const THEMES: Theme[] = ['light', 'dark', 'colorful'];
+const THEMES: Theme[] = ['light', 'dark'];
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SEARCHABLE_SELECT = join(HERE, '../../components/viewer/SearchableSelect.tsx');
 const EXECUTABLE_CODE_BLOCK = join(HERE, '../../components/viewer/chat/ExecutableCodeBlock.tsx');
@@ -94,7 +94,7 @@ describe('semantic text surfaces meet WCAG AA (#4792)', () => {
       const searchEmptyClass = extractClassNameAfter(SEARCHABLE_SELECT, '{filtered.length === 0 && (\n              <div ');
       const ratio = await measureTextContrastOnSurface(
         theme,
-        'popover-surface bg-white dark:bg-zinc-800',
+        'bg-popover',
         searchEmptyClass,
       );
       assert.ok(ratio >= WCAG_AA_NORMAL_TEXT, `search empty-state contrast was ${ratio.toFixed(2)}:1 in ${theme}`);

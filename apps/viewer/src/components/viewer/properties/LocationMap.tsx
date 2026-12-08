@@ -26,7 +26,7 @@ import type { IfcDataStore, MapConversion, ProjectedCRS } from '@ifc-lite/parser
 import type { CoordinateInfo, GeometryResult } from '@ifc-lite/geometry';
 import { downloadBlob, modelExportFilename } from '@/lib/export/download';
 import { reprojectFromLatLon, queryTerrainElevation, computeFootprintGeoJSON, type LatLon } from '@/lib/geo/reproject';
-import { buildKmzForResolvedGeoref } from '@/lib/geo/kmz-export';
+import { buildKmzForResolvedGeoref, kmzDocumentName } from '@/lib/geo/kmz-export';
 import type { KmzProcessor } from '@/lib/geo/kmz-exporter';
 import type { InstancedModelRange } from '@/utils/instancedExport';
 import { formatLocaleNumber, useTranslation } from '@/i18n';
@@ -74,7 +74,7 @@ export interface LocationMapProps {
    * range instead.
    */
   instancedModelRange?: InstancedModelRange | null;
-  modelName?: string; // the displayed model's; the KMZ download is filed under it (#5833)
+  modelName?: string; // the displayed model's; the KMZ download and its document are named after it (#5833, #12221)
   /** IFC project length unit → metres (e.g. 0.001 for mm models). Default 1 (metres). */
   lengthUnitScale?: number;
   /** Whether georeference origin editing is enabled */
@@ -508,7 +508,7 @@ export function LocationMap({
   }, [mapReady, latLon, locationKind, handleMapClick, mapUnavailable, degradeMap]);
 
   // Add/update the footprint when it or the style changes, and repaint it when the theme
-  // changes the container ink without a style reload (light <-> colorful keep the tiles).
+  // changes the container ink without a style reload.
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -576,7 +576,7 @@ export function LocationMap({
         // loaded model's instanced occurrences leak into this one export (PR
         // #2878 review).
         instancedModelRange,
-        name: t('properties.modelMetadata.ifcModel'),
+        name: kmzDocumentName(modelName), // as the Export KMZ dialog names it; it was always "IFC Model", a GLB or a .3dm included (#12221)
       }, createKmzProcessor);
       if (typeof kmz === 'string') {
         toast.error(t('properties.locationMap.kmzExportFailedWithReason', { reason: kmz }));

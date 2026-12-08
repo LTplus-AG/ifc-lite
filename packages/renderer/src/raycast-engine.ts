@@ -18,12 +18,13 @@ import type { PickClipState, PickOptions } from './types.js';
 import { pointClipped } from './scene-raycaster.js';
 import { CornerMarkerChannel } from './screen-corner-markers.js';
 import { ScreenCornerIndex } from './snap-screen-corners.js';
-import { withScreenCorner } from './raycast-screen-corner.js';
+import { visibilityProbe, withScreenCorner } from './raycast-screen-corner.js';
 import type { SourceSnapCurve } from './source-curve-snap.js';
 import { querySourceCurves } from './raycast-source-curve-query.js';
 import type { CpuGeometryVisitor } from './cpu-geometry-visit.js';
 import { releasedEdgeLock, type PointCloudRayProvider } from './raycast-point-cloud-query.js';
 import { withPointCloudSnap } from './raycast-point-cloud-snap.js';
+import { pushInstancedPiecesOnRay } from './raycast-instanced-pieces.js';
 export type { PointCloudRaySource, PointCloudRayProvider } from './raycast-point-cloud-query.js';
 /** Below this many flat pieces a BVH costs more than testing them all. */
 const BVH_THRESHOLD = 100;
@@ -56,30 +57,6 @@ export class RaycastEngine {
         this.snapDetector = new SnapDetector();
         this.flatIndex = new RaycastFlatIndex(scene, BVH_THRESHOLD);
         this.unsubscribeEviction = scene.onHostEviction?.(() => this.clearCaches());
-    }
-
-    /** Slab ray-AABB test, used to cull instanced occurrences before materializing
-     *  their (lazy) triangles. */
-    private rayHitsBounds(ray: Ray, b: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }): boolean {
-        const o = [ray.origin.x, ray.origin.y, ray.origin.z];
-        const d = [ray.direction.x, ray.direction.y, ray.direction.z];
-        const mn = [b.min.x, b.min.y, b.min.z];
-        const mx = [b.max.x, b.max.y, b.max.z];
-        let tmin = -Infinity, tmax = Infinity;
-        for (let i = 0; i < 3; i++) {
-            if (Math.abs(d[i]) < 1e-12) {
-                if (o[i] < mn[i] || o[i] > mx[i]) return false;
-            } else {
-                const inv = 1 / d[i];
-                let t1 = (mn[i] - o[i]) * inv;
-                let t2 = (mx[i] - o[i]) * inv;
-                if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
-                if (t1 > tmin) tmin = t1;
-                if (t2 < tmax) tmax = t2;
-                if (tmin > tmax) return false;
-            }
-        }
-        return tmax >= Math.max(tmin, 0);
     }
 
     private visibilityFilter(options?: PickOptions): ((piece: MeshData) => boolean) | undefined {
@@ -137,31 +114,7 @@ export class RaycastEngine {
         for (const piece of this.readbackForRay(at)) {
             if (isEntityVisible(piece.expressId, options?.hiddenIds, options?.isolatedIds)) allMeshData.push(piece);
         }
-        const seenInstancedKeys = new Set<string>();
-
-        // GPU-instanced occurrences live only in the shard, not meshDataMap. Materialize
-        // their per-occurrence triangles ON DEMAND so measure-snap / section-face-pick
-        // work over them — but only for occurrences whose world AABB the ray actually
-        // hits, so we never expand the whole instanced population per ray.
-        for (const eid of this.scene.getInstancedEntityIds(true)) {
-            if (!isEntityVisible(eid, options?.hiddenIds, options?.isolatedIds)) continue;
-            const bounds = this.scene.getInstancedEntityBounds(eid);
-            if (!bounds || !this.rayHitsBounds(ray, bounds)) continue;
-            const pieces = this.scene.getInstancedMeshDataPieces(eid);
-            if (!pieces) continue;
-            // Key by piece INDEX, not buffer sizes: an entity can have several
-            // sub-pieces with identical position/index lengths, which a
-            // size-based key would collide → the later piece dropped → raycast
-            // / snap silently misses part of the instance. (#1238 review)
-            for (let p = 0; p < pieces.length; p++) {
-                const piece = pieces[p];
-                const key = `${piece.expressId}:inst:${p}`;
-                if (seenInstancedKeys.has(key)) continue;
-                seenInstancedKeys.add(key);
-                allMeshData.push(piece);
-            }
-        }
-
+        pushInstancedPiecesOnRay(this.scene, ray, options, allMeshData);
         return allMeshData;
     }
 
@@ -272,6 +225,7 @@ export class RaycastEngine {
             // to the point-cloud query below instead of returning a hard
             // miss.
             const meshesToTest = this.meshesForRay(options, ray, { x, y });
+            const unclipped = (hit: Intersection) => !pointClipped(entityClip(clip, hit.expressId), hit.point.x, hit.point.y, hit.point.z);
 
             const cameraPos = this.camera.getPosition();
             const cameraFov = this.camera.getFOV();
@@ -281,8 +235,7 @@ export class RaycastEngine {
 
             if (meshesToTest.length > 0) {
                 // Same clip policy as raycastScene: what the section removed cannot be hit (#8659).
-                intersection = this.raycaster.raycast(ray, meshesToTest,
-                    hit => !pointClipped(entityClip(clip, hit.expressId), hit.point.x, hit.point.y, hit.point.z));
+                intersection = this.raycaster.raycast(ray, meshesToTest, unclipped);
 
                 // Use magnetic snap detection
                 magneticResult = this.snapDetector.detectMagneticSnap(
@@ -300,8 +253,11 @@ export class RaycastEngine {
             const ordinaryTarget = magneticResult.snapTarget;
             magneticResult = withScreenCorner(this.screenCorners,
                 { camera: this.camera, viewKey: () => [this.readbackViewKey(), this.scene.getPickGeometryRevision?.(), this.scene.getInstancedEntityRevision?.()].join('|'),
-                  snapOccurrences: this.scene.snapOccurrences?.bind(this.scene), getPieces: () => this.piecesForCorners(x, y), snapDetector: this.snapDetector },
-                magneticResult, x, y, ray, viewport, options, clip, intersection?.distance ?? null);
+                  snapOccurrences: this.scene.snapOccurrences?.bind(this.scene), getPieces: () => this.piecesForCorners(x, y), snapDetector: this.snapDetector,
+                  // Released geometry read back for the cursor ray alone cannot answer another ray: unknown, not a resident-only hit.
+                  probe: visibilityProbe(this.camera, viewport, (probeRay, at) => this.readbackCoverage !== null && !this.readbackCovers(at.x, at.y) ? null
+                      : this.raycaster.raycast(probeRay, this.meshesForRay(options, probeRay, at), unclipped)?.distance ?? null) },
+                magneticResult, x, y, ray, viewport, options, clip, intersection);
 
             const source = querySourceCurves(this.sourceSnapCurves, magneticResult.snapTarget,
                 this.camera, ray, x, y, viewport, options, clip);
@@ -333,11 +289,19 @@ export class RaycastEngine {
      * Invalidate BVH cache (call when geometry changes)
      */
     invalidateBVHCache(): void {
-        this.cornerInventory = null;
-        this.flatIndex.invalidate();
+        this.invalidateRayIndex();
         this.screenCorners.clear();
         this.cornerMarkers.set(null);
     }
+
+    /** A model was moved: the ray index and snap geometry are stale, the OTHER models' corner candidates are not. */
+    modelMoved(modelIndex: number): void {
+        this.invalidateRayIndex();
+        this.snapDetector.clearCache();
+        if (this.screenCorners.modelMoved(modelIndex)) this.cornerMarkers.set(null);
+    }
+
+    private invalidateRayIndex(): void { this.cornerInventory = null; this.flatIndex.invalidate(); }
 
     /** Diagnostic (#10264): CPU geometry the raycast index and its BVH still reference. */
     visitCpuGeometry(visit: CpuGeometryVisitor): void {
@@ -352,8 +316,7 @@ export class RaycastEngine {
     /** Release this engine before discarding it; create a new engine to resume picking. */
     dispose(): void {
         this.unsubscribeEviction?.();
-        this.cornerInventory = null;
-        this.flatIndex.invalidate();
+        this.invalidateRayIndex();
         this.snapDetector.clearCache();
         this.screenCorners.clear();
         this.cornerMarkers.set(null);

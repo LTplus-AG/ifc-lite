@@ -100,11 +100,24 @@ your corpus. Concretely for a single-replica box:
 
 ## Cache
 
-The disk cache (`CACHE_DIR`) has no size limit and NEVER self-prunes.
-`CACHE_MAX_AGE_DAYS` is parsed into `Config` and read by nothing else -- no
-code path evicts on age, so an entry written today is still there next year
-unless something removes it. `DELETE /api/v1/cache/{cache_key}` is the only
-removal path the server offers (short of deleting `CACHE_DIR` on disk). It
+The disk cache (`CACHE_DIR`) has no size limit; it is bounded by age only.
+`CACHE_MAX_AGE_DAYS` (default `7`) expires an entry that many days after it
+was WRITTEN (its index row's write time; reads do not refresh it, a re-parse
+does):
+
+- an expired entry is a miss on every read path, so a route holding the
+  upload re-parses and writes a fresh entry, and a read-only route answers
+  its miss status;
+- a sweep at startup and then every hour removes expired index rows and
+  reclaims their content blobs, except a blob a younger entry still shares.
+  It takes the same two gates as `DELETE` below: it waits for the index-walk
+  slot (a `DELETE` arriving mid-sweep is shed with `503`), and only when its
+  first, lock-free walk found an expired row does it take the cache write
+  lock for the removal walk, pausing cache writes for that walk.
+
+`CACHE_MAX_AGE_DAYS=0` turns expiry off: entries then stay until something
+removes them. A value that does not parse as a whole number falls back to
+`7`. `DELETE /api/v1/cache/{cache_key}` removes on demand. It
 takes the `cache_key` a parse returned (`{sha256}-{opening_filter}`, plus
 `-q{quality}` for a non-default tessellation quality), the same key
 `GET /api/v1/cache/{cache_key}` takes, and removes every cache entry derived
@@ -131,10 +144,11 @@ already private.
 The path segment must be a request `cache_key`; anything else is a `400` and
 never touches the index. That includes the bare 64-character sha256 this
 route took before #5750: pass the `cache_key` a parse returned instead. Each call
-walks the whole cache index (twice, the second pass under the cache's write
-lock), so one such walk runs at a time: a `DELETE` that arrives while another
-is in flight is shed with `503` and a `Retry-After` header rather than
-queued. The route is idempotent, so retrying is always safe.
+walks the whole cache index once, under the cache's write lock (cache writes
+wait for it), and removes nothing until that walk has completed, so a walk
+error leaves the cache untouched. One such walk runs at a time: a `DELETE`
+that arrives while another, or the `CACHE_MAX_AGE_DAYS` sweep, is in flight
+is shed with `503` and a `Retry-After` header rather than queued. The route is idempotent, so retrying is always safe.
 
 `DELETE` does not cancel or outrank an in-flight parse for the same hash: a
 cache fill that is already running (or queued behind the reclaim lock)

@@ -3,16 +3,19 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import '@/test/setup-dom.js';
+import { createRequire } from 'node:module';
 import { afterEach, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { act, useState } from 'react';
-import { render, cleanup, click, type as typeInput, waitFor } from '@/test/render';
+import { render, renderCommits, cleanup, click, type as typeInput, waitFor } from '@/test/render';
 import { DOCUMENT_VERSION, type DocumentSpec } from '@/lib/document/types';
 import { PageHeadingEditor } from './PageHeadingEditor';
+/** A file of @ifc-lite/brand, resolved through the package's exports. */
+const brandFile = (path: string) => createRequire(import.meta.url).resolve(path);
 
 afterEach(() => { cleanup(); mock.restoreAll(); });
-const png = readFileSync(new URL('../../../../public/favicon-16x16-cropped.png', import.meta.url));
+const png = readFileSync(brandFile('@ifc-lite/brand/mark/mark-16.png'));
 const spec: DocumentSpec = { version: DOCUMENT_VERSION, id: 'a', name: 'A', page: { size: 'A4', orientation: 'portrait' }, blocks: [] };
 
 function upload(ui: HTMLElement, band: 'heading' | 'footer' = 'heading'): void {
@@ -64,10 +67,17 @@ it('a delayed header-logo read cannot write another document or an earlier visit
       <button onClick={() => setDocument(spec)}>Open A again</button>
       <PageHeadingEditor document={document} onChange={setDocument} /></>;
   }
-  const held = holdRead(), ui = render(<Editor />);
+  const held = holdRead();
+  const logoDisabled = (container: HTMLElement) =>
+    container.querySelector<HTMLInputElement>('input[aria-label="Page heading logo"]')?.disabled;
+  const mounted = renderCommits(<Editor />, logoDisabled);
+  const ui = mounted.container;
   upload(ui);
+  assert.equal(logoDisabled(ui), true);
   const buttons = [...ui.querySelectorAll('button')];
-  const next = buttons.find(button => button.textContent === 'Open B'); assert.ok(next); click(next);
+  const next = buttons.find(button => button.textContent === 'Open B'); assert.ok(next);
+  // #12305: the next document can choose a logo from its first commit.
+  assert.deepEqual(mounted.during(() => click(next)), [false]);
   const original = buttons.find(button => button.textContent === 'Open A again'); assert.ok(original); click(original);
   await held.release();
   assert.equal(current.id, 'a');

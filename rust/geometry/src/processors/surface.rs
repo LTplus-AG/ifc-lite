@@ -80,11 +80,12 @@ impl SurfaceOfLinearExtrusionProcessor {
     /// The first swept vertex (file units, the item's own frame): Position
     /// applied to the first curve point. The router's raw-coordinate RTC
     /// probe reads it, so a national-grid surface is rebased before narrowing.
+    /// Any IfcSweptSurface: a revolution's generator lies on it at angle 0.
     pub(crate) fn first_vertex(
         entity: &DecodedEntity,
         decoder: &mut EntityDecoder,
     ) -> Option<(f64, f64, f64)> {
-        let curve_id = entity.get(slot::IfcSurfaceOfLinearExtrusion::SWEPT_CURVE.index())?.as_entity_ref()?;
+        let curve_id = entity.get(slot::IfcSweptSurface::SWEPT_CURVE.index())?.as_entity_ref()?;
         let position = Self::position_transform(entity, decoder).ok()?;
         let first = *Self::get_profile_curve_points(curve_id, decoder).ok()?.first()?;
         let p = position.transform_point(&Point3::new(first.x, first.y, 0.0));
@@ -96,7 +97,7 @@ impl SurfaceOfLinearExtrusionProcessor {
         decoder: &mut EntityDecoder,
     ) -> Result<Matrix4<f64>> {
         match entity
-            .get(slot::IfcSurfaceOfLinearExtrusion::POSITION.index())
+            .get(slot::IfcSweptSurface::POSITION.index())
             .and_then(|attr| attr.as_entity_ref()) {
             Some(pos_id) => Ok(Axis2Placement::read_id(pos_id, decoder)?.matrix()),
             None => Ok(Matrix4::identity()),

@@ -80,7 +80,10 @@ export function parseVerbosity(args: string[]): Verbosity {
 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
-    if (!GLOBAL_FLAGS.has(arg)) {
+    // A global flag typed where the `--out` path belongs stays in place, so the
+    // --out check sees `--out --quiet x.json` as a missing path (#12143) instead
+    // of reading `x.json` once `--quiet` is gone.
+    if (!GLOBAL_FLAGS.has(arg) || args[i - 1] === '--out') {
       rest.push(arg);
       continue;
     }

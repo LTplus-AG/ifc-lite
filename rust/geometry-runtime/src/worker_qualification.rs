@@ -125,10 +125,13 @@ impl SmlibWorker {
             let (bytes, segments) = recipe(loops, *oblique);
             let solid = self.create_sweep(&bytes, 1, loops.len() as u32, segments)?;
             let result = (|| {
-                let volume = self.volume(solid, 1e-8)?;
+                // usd-brep >= 1.0.1 meets the requested accuracy; a tenth of
+                // the band is enough and far cheaper than 1e-8.
+                let band = 1e-5;
+                let volume = self.volume(solid, band / 10.)?;
                 let height = if *oblique { 2.4 } else { 3. };
                 if !self.is_manifold(solid)?
-                    || (volume - area * height).abs() > area * height * 1e-5
+                    || (volume - area * height).abs() > area * height * band
                 {
                     return Err(WorkerError::Unqualified(
                         "ordered-region volume/manifold witness failed",

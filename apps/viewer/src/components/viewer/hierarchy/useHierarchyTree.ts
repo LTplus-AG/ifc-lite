@@ -196,7 +196,7 @@ export function useHierarchyTree({ models, ifcDataStore, isMultiModel, geometryR
   // selectable / hideable rows (issue #1480).
   const annotationEntityIds = useMemo(
     () => hasGeometrySource ? collectAnnotationEntityIds(models, ifcDataStore) : new Set<number>(),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- static per model; toGlobalId reads live store
+    // static per model; toGlobalId reads live store
     [models, ifcDataStore, hasGeometrySource]
   );
   const classTreeIds = useMemo(() => {

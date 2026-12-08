@@ -107,7 +107,7 @@ export const KEY_COMMANDS = [
   { id: 'walk.move', labelKey: 'commands.walk.move', category: 'tools', when: 'tool.walk', keys: [k('w'), k('a'), k('s'), k('d')] },
   { id: 'walk.moveArrows', labelKey: 'commands.walk.moveArrows', category: 'tools', when: 'tool.walk', keys: [k('arrowup'), k('arrowleft'), k('arrowdown'), k('arrowright')] },
   { id: 'walk.jump', labelKey: 'commands.walk.jump', category: 'tools', when: 'tool.walk', keys: [k(' ')] },
-  { id: 'walk.crouch', labelKey: 'commands.walk.crouch', category: 'tools', when: 'tool.walk', keys: [k('z')] },
+  { id: 'walk.crouch', labelKey: 'commands.walk.crouch', category: 'tools', when: 'tool.walk', keys: [k('z'), k('c')] },
   { id: 'walk.toggleCollision', labelKey: 'commands.walk.toggleCollision', category: 'tools', when: 'tool.walk', keys: [k('g')] },
   { id: 'measure.toggleSnap', labelKey: 'commands.measure.toggleSnap', category: 'tools', when: 'tool.measure', keys: [k('s')] },
   { id: 'measure.toggleXray', labelKey: 'commands.measure.toggleXray', category: 'tools', when: 'tool.measure', keys: [k('o')] },

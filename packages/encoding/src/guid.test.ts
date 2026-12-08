@@ -27,22 +27,9 @@ describe('guid', () => {
     // leaves uuidToIfcGuid/ifcGuidToUuid mutually consistent, so this test
     // pins an externally-verified value instead.
     //
-    // Expected value derived from IfcOpenShell's `legacy_compress`
-    // algorithm (identical to its current `ifcopenshell.guid.compress`),
-    // taken verbatim from
-    // https://github.com/IfcOpenShell/IfcOpenShell/blob/v0.9.0/src/ifcopenshell-python/test/test_guid.py
-    // and hand-executed here (not via this repo's own encoder). This is
-    // the same UUID buildingSMART's own documentation uses as its worked
-    // example (see packages/bcf/src/guid.test.ts):
-    //
-    //   uuid_orig = "3d2b2fa43b2f11e0b7a700163e7a5e00"
-    //   chars = string.digits + string.ascii_uppercase + string.ascii_lowercase + "_$"
-    //   def legacy_compress(g):
-    //       bs = [int(g[i:i+2], 16) for i in range(0, len(g), 2)]
-    //       def b64(v, l=4):
-    //           return "".join([chars[(v // (64 ** i)) % 64] for i in range(l)][::-1])
-    //       return "".join([b64(bs[0], 2)] + [b64((bs[i] << 16) + (bs[i+1] << 8) + bs[i+2]) for i in range(1, 16, 3)])
-    //   legacy_compress(uuid_orig)  # => "0zAo_aEoyHuBUd01O_Ubu0"
+    // Expected value matches IfcOpenShell's guid test: https://github.com/IfcOpenShell/IfcOpenShell/blob/ced7b3575c5f98941a27afe3971c249b81bc406a/src/ifcopenshell-python/test/test_guid.py
+    // Same UUID buildingSMART's own documentation uses as its worked example
+    // (see packages/bcf/src/guid.test.ts).
     //
     // Chosen (over other candidate vectors, e.g. the "656d1ed0..." UUID
     // used in that same IfcOpenShell test file) because its expected

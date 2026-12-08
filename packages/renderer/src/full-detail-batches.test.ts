@@ -4,7 +4,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { FullDetailBatches, scanBatchesHolding, type BatchesHolding } from './full-detail-batches.js';
+import { FullDetailBatches, type BatchesHolding } from './full-detail-batches.js';
 import { buildStreamNodes, linkHlodLeaves } from './draw-stream-nodes.js';
 import { collectStreamItems } from './draw-stream-cull.js';
 import { nodeKey, type HlodNode, type HlodTree } from './draw-stream-hlod.js';
@@ -15,16 +15,20 @@ function batch(id: number, ids: number[], x = 0): BatchedMesh {
   return { id, colorKey: `k${id}`, expressIds: ids, bounds: { min: [x, 0, 0], max: [x + 1, 1, 1] } } as unknown as BatchedMesh;
 }
 
-/** `scanBatchesHolding`, counting the ids it is asked for. */
+/** Every batch whose entries or lane ids hold a wanted id, uncached (the renderer passes the entity -> batch index). */
+const holding: BatchesHolding = (list, ids) =>
+  list.flatMap((b, index) => (b.expressIds.some((id) => ids.has(id)) || b.laneIds?.some((id) => ids.has(id)) ? [[b, index] as const] : []));
+
+/** `holding`, counting the ids it is asked for. */
 function countingLookup(): { lookup: BatchesHolding; asked: number[][] } {
   const asked: number[][] = [];
-  return { asked, lookup: (list, ids) => { asked.push([...ids]); return scanBatchesHolding(list, ids); } };
+  return { asked, lookup: (list, ids) => { asked.push([...ids]); return holding(list, ids); } };
 }
 
 describe('FullDetailBatches', () => {
   it('holds the batches of the selection and the hover, and counts a batch held by both once', () => {
     const list = [batch(1, [10, 11]), batch(2, [20]), batch(3, [30]), { ...batch(4, [40]), laneIds: [12] } as BatchedMesh];
-    const fd = new FullDetailBatches().resolve(list, 0, new Set([11, 12]), 10);
+    const fd = new FullDetailBatches().resolve(list, 0, new Set([11, 12]), 10, holding);
     assert.deepEqual(list.map((b) => fd.has(b)), [true, false, false, true], 'entries and lane ids');
     assert.equal(fd.size, 2);
   });
@@ -49,18 +53,18 @@ describe('FullDetailBatches', () => {
     const list = [batch(1, [10]), batch(2, [20])];
     const selected = new Set([10]);
     const fd = new FullDetailBatches();
-    fd.resolve(list, 0, selected, null);
+    fd.resolve(list, 0, selected, null, holding);
     selected.add(20);
-    assert.equal(fd.resolve(list, 0, selected, null).has(list[1]!), true);
+    assert.equal(fd.resolve(list, 0, selected, null, holding).has(list[1]!), true);
   });
 
   it('looks again when a held batch is swapped at the same index', () => {
     const list = [batch(1, [10]), batch(2, [20])];
     const fd = new FullDetailBatches();
-    fd.resolve(list, 0, new Set([10]), null);
+    fd.resolve(list, 0, new Set([10]), null, holding);
     const restored = batch(3, [10]);
     list[0] = restored; // a residency restore: same list, length and revision
-    fd.resolve(list, 0, new Set([10]), null);
+    fd.resolve(list, 0, new Set([10]), null, holding);
     assert.equal(fd.has(restored), true, 'the restored batch is held');
     assert.deepEqual([...fd.parts[0]!], [restored], 'and the replaced one is not');
   });
@@ -68,13 +72,13 @@ describe('FullDetailBatches', () => {
   it('looks again when the list grows in place, and when the pick geometry moves', () => {
     const list = [batch(1, [10]), batch(2, [99])];
     const fd = new FullDetailBatches();
-    fd.resolve(list, 0, new Set([10]), null);
+    fd.resolve(list, 0, new Set([10]), null, holding);
     const fragment = batch(3, [10]);
     list.push(fragment); // a streaming fragment appended to the scene's own array
-    assert.equal(fd.resolve(list, 0, new Set([10]), null).has(fragment), true, 'the appended fragment holding the entity');
+    assert.equal(fd.resolve(list, 0, new Set([10]), null, holding).has(fragment), true, 'the appended fragment holding the entity');
     const rebuilt = batch(4, [10, 99]);
     list[1] = rebuilt; // an unheld index rebuilt to hold the entity: same list and length, the scene bumps the revision
-    assert.equal(fd.resolve(list, 1, new Set([10]), null).has(rebuilt), true, 'the rebuilt batch, after the revision bump');
+    assert.equal(fd.resolve(list, 1, new Set([10]), null, holding).has(rebuilt), true, 'the rebuilt batch, after the revision bump');
   });
 });
 
@@ -106,5 +110,9 @@ describe('draw stream HLOD pins under a large selection', () => {
       assert.equal(items.some((it) => it.proxy === b), !hover.includes(far[1]!), 'the hovered region refines while hovered');
     }
     assert.equal(visits, 1, 'the selection part was marked once');
+    // Sun shadows pass noProxies, and DrawStream.encode then selects with hlodPx 0: every region refines.
+    const refined = collectStreamItems(frame([]), nodes, h, links, 0, far);
+    assert.equal(refined.some((it) => it.proxy), false, 'hlodPx 0 draws no proxy');
+    assert.deepEqual(refined.map((it) => it.leaf).sort((x, y) => nodes.indexOf(x!) - nodes.indexOf(y!)), nodes, 'every leaf draws itself instead');
   });
 });

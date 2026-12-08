@@ -1,6 +1,6 @@
 {
   "name": "@ifc-lite/spatial",
-  "version": "1.15.2",
+  "version": "1.16.2",
   "description": "Spatial indexing for IFC-Lite",
   "type": "module",
   "main": "./dist/index.js",
@@ -19,6 +19,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@ifc-lite/data": "workspace:^",
     "@ifc-lite/geometry": "workspace:^"
   },
   "devDependencies": {

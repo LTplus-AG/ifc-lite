@@ -430,8 +430,8 @@ export class ClashRunResult {
     readonly b: Uint32Array;
     readonly bounds: Float64Array;
     readonly depthFloor: Float64Array;
-    readonly distance: Float64Array;
     readonly distanceKind: Uint8Array;
+    readonly distance: Float64Array;
     readonly points: Float64Array;
     readonly status: Uint8Array;
 }
@@ -451,7 +451,7 @@ export class ClashSession {
      * - `idx_ranges`: 2 per element = [idx_offset, idx_len]
      * - `aabbs`: 6 per element = [minx,miny,minz,maxx,maxy,maxz]
      */
-    ingest(positions: Float32Array, pos_ranges: Uint32Array, indices: Uint32Array, idx_ranges: Uint32Array, aabbs: Float32Array): void;
+    ingest(positions: Float32Array | number[], pos_ranges: Uint32Array | number[], indices: Uint32Array | number[], idx_ranges: Uint32Array | number[], aabbs: Float32Array | number[]): void;
     constructor();
     /**
      * Run one rule. `group_a`/`group_b` are GLOBAL element indices.
@@ -462,7 +462,7 @@ export class ClashSession {
      * self" (#5354). `mode`: 0 = hard, 1 = clearance. Records carry GLOBAL
      * element indices.
      */
-    runRule(group_a: Uint32Array, group_b: Uint32Array | null | undefined, mode: number, tolerance: number, clearance: number, report_touch: boolean): ClashRunResult;
+    runRule(group_a: Uint32Array | number[], group_b: Uint32Array | number[] | null | undefined, mode: number, tolerance: number, clearance: number, report_touch: boolean): ClashRunResult;
 }
 
 /**
@@ -578,16 +578,16 @@ export class Contours2D {
      * construction, so `isEmpty`/`bounds()` report the same rings a later
      * boolean would keep rather than exposing an unsanitised soup.
      */
-    constructor(coords: Float64Array, ring_lengths: Uint32Array);
+    constructor(coords: Float64Array | number[], ring_lengths: Uint32Array | number[]);
+    /**
+     * Vertex count of each ring, in the same order as `coords()`.
+     */
+    ringLengths(): Uint32Array;
     /**
      * Ring `index` as a flat `[x0, y0, x1, y1, …]` array, or `undefined` when
      * out of range.
      */
     ring(index: number): Float64Array | undefined;
-    /**
-     * Vertex count of each ring, in the same order as `coords()`.
-     */
-    ringLengths(): Uint32Array;
     /**
      * Ring index at which each shape starts. Entry `s` is shape `s`'s OUTER
      * ring; the rings up to the next entry (or `ringCount`) are its holes.
@@ -671,12 +671,36 @@ export class IfcAPI {
      * pre-pass `jobs` events; unplanned entries are skipped). Effective only
      * once `setGlobalInstancePlan` armed the load. Mismatched lengths record nothing.
      */
-    addGlobalKeyPlan(job_ids: Uint32Array, plan_index: Uint32Array): void;
+    addGlobalKeyPlan(job_ids: Uint32Array | number[], plan_index: Uint32Array | number[]): void;
     /**
      * Run the pre-pass ONCE and return serialized results for worker distribution.
      * Takes raw bytes (&[u8]) to avoid TextDecoder overhead.
      */
-    buildPrePassOnce(data: Uint8Array): any;
+    buildPrePassOnce(data: Uint8Array | number[]): any;
+    /**
+     * Existing sharded prepass plus an exact full-source key in complete.
+     */
+    buildPrePassStreamingShardedWithSourceFingerprint(data: Uint8Array | number[], on_event: Function, chunk_size: number, disabled_type_names: string[] | null | undefined, skip_type_geometry: boolean, index_ids: Uint32Array | number[], index_starts: Uint32Array | number[], index_lengths: Uint32Array | number[], index_classes: Uint8Array | number[]): any;
+    /**
+     * Sharded pre-pass variant: same scan/discovery/jobs/columns pipeline as
+     * `buildPrePassStreaming`, but
+     *  1. the entity index is PREBUILT from the host's stitched shard columns
+     *     (file order; see `scanEntityIndexShard`) — the scan skips its inline
+     *     index build, the meta RTC ladder resolves against the FULL index
+     *     (no partial-ladder full-rescan detour), and the post-scan
+     *     `entity-index` event is skipped (the host already delivered it), and
+     *  2. styles resolution is EXTERNAL: the styled-item spans are resolved as
+     *     shard slices on the geometry workers (`resolveStyledItemsShard`);
+     *     this call stashes the SUPPORT spans + plane-angle scale, and the
+     *     follow-up `finalizePrepassStyles` merges + flattens into the exact
+     *     styles payload the serial path emits. NO `styles` event is emitted
+     *     here.
+     */
+    buildPrePassStreamingSharded(data: Uint8Array | number[], on_event: Function, chunk_size: number, disabled_type_names: string[] | null | undefined, skip_type_geometry: boolean, index_ids: Uint32Array | number[], index_starts: Uint32Array | number[], index_lengths: Uint32Array | number[], index_classes: Uint8Array | number[]): any;
+    /**
+     * Existing streaming prepass plus an exact full-source key in complete.
+     */
+    buildPrePassStreamingWithSourceFingerprint(data: Uint8Array | number[], on_event: Function, chunk_size: number, disabled_type_names: string[] | null | undefined, skip_type_geometry: boolean): any;
     /**
      * Streaming pre-pass: emits geometry jobs in chunks via a JS callback
      * instead of waiting for the full file scan to complete.
@@ -696,31 +720,7 @@ export class IfcAPI {
      *   `{ type: "jobs", jobs: Uint32Array }`     // [id, start, end] triples
      *   `{ type: "complete", totalJobs }`
      */
-    buildPrePassStreaming(data: Uint8Array, on_event: Function, chunk_size: number, disabled_type_names: string[] | null | undefined, skip_type_geometry: boolean): any;
-    /**
-     * Sharded pre-pass variant: same scan/discovery/jobs/columns pipeline as
-     * `buildPrePassStreaming`, but
-     *  1. the entity index is PREBUILT from the host's stitched shard columns
-     *     (file order; see `scanEntityIndexShard`) — the scan skips its inline
-     *     index build, the meta RTC ladder resolves against the FULL index
-     *     (no partial-ladder full-rescan detour), and the post-scan
-     *     `entity-index` event is skipped (the host already delivered it), and
-     *  2. styles resolution is EXTERNAL: the styled-item spans are resolved as
-     *     shard slices on the geometry workers (`resolveStyledItemsShard`);
-     *     this call stashes the SUPPORT spans + plane-angle scale, and the
-     *     follow-up `finalizePrepassStyles` merges + flattens into the exact
-     *     styles payload the serial path emits. NO `styles` event is emitted
-     *     here.
-     */
-    buildPrePassStreamingSharded(data: Uint8Array, on_event: Function, chunk_size: number, disabled_type_names: string[] | null | undefined, skip_type_geometry: boolean, index_ids: Uint32Array, index_starts: Uint32Array, index_lengths: Uint32Array, index_classes: Uint8Array): any;
-    /**
-     * Existing sharded prepass plus an exact full-source key in complete.
-     */
-    buildPrePassStreamingShardedWithSourceFingerprint(data: Uint8Array, on_event: Function, chunk_size: number, disabled_type_names: string[] | null | undefined, skip_type_geometry: boolean, index_ids: Uint32Array, index_starts: Uint32Array, index_lengths: Uint32Array, index_classes: Uint8Array): any;
-    /**
-     * Existing streaming prepass plus an exact full-source key in complete.
-     */
-    buildPrePassStreamingWithSourceFingerprint(data: Uint8Array, on_event: Function, chunk_size: number, disabled_type_names: string[] | null | undefined, skip_type_geometry: boolean): any;
+    buildPrePassStreaming(data: Uint8Array | number[], on_event: Function, chunk_size: number, disabled_type_names: string[] | null | undefined, skip_type_geometry: boolean): any;
     /**
      * Calibrate one raster plane from native-source landmarks and a measured
      * world span. Returns UTF-8 CalibratedPlane JSON. Constant bounded work;
@@ -732,7 +732,7 @@ export class IfcAPI {
      * JSON input is AppearanceCatalogRequest; output is AppearanceCatalog JSON.
      * Run in a worker and validate sourceRevision before using the selectors.
      */
-    catalogAppearance(content: Uint8Array, request_json: string): Uint8Array;
+    catalogAppearance(content: Uint8Array | number[], request_json: string): Uint8Array;
     /**
      * Clear the cached entity index (call between loads when reusing
      * the same `IfcAPI` instance — e.g. the parser worker keeps one
@@ -759,13 +759,23 @@ export class IfcAPI {
      * failures). Takes the raw IFC bytes (`Uint8Array`) so there is no input-size
      * cap. The produced meshes are dropped; only the diagnostics are returned.
      */
-    diagnoseGeometry(content: Uint8Array): any;
+    diagnoseGeometry(content: Uint8Array | number[]): any;
+    /**
+     * Analyze hosted door topology in a STEP model, or find a route between two spaces.
+     *
+     * Pass no endpoints for the graph or two positive, 32-bit integer space
+     * EXPRESS IDs for a route. Other endpoint combinations throw.
+     * With `spatial`, the graph adds occupancy, shared walls, stairs and ramps.
+     * A found spatial route lists the traversed doors, stairs and ramps in
+     * `connectors`. A found door-only route lists its doors in `doors`.
+     */
+    doorTopology(content: Uint8Array | number[], from?: number | null, to?: number | null, spatial?: boolean | null): string;
     /**
      * Export tabular **CSV**. `mode` ∈ {`"entities"`, `"properties"`, `"quantities"`,
      * `"spatial"`}. `delimiter` defaults to `,` when empty; `include_properties` adds
      * flattened `Pset_Prop` columns to the entities view.
      */
-    exportCsv(content: Uint8Array, mode: string, delimiter: string, include_properties: boolean): Uint8Array;
+    exportCsv(content: Uint8Array | number[], mode: string, delimiter: string, include_properties: boolean): Uint8Array;
     /**
      * Export the `IfcSpace` volumes in `content` as a Dragonfly **DFJSON** string.
      *
@@ -778,7 +788,49 @@ export class IfcAPI {
      * const dfjson = api.exportDfjson(ifcContent, "my_model");
      * ```
      */
-    exportDfjson(content: Uint8Array, name: string): string;
+    exportDfjson(content: Uint8Array | number[], name: string): string;
+    /**
+     * Assemble a **GLB** from already-produced meshes (the viewer's `MeshData`, flattened)
+     * — no re-meshing. Per mesh `i`: `vertex_counts[i]` verts + `index_counts[i]` indices
+     * taken in order from the concatenated `positions`/`normals`/`indices`; `colors` is
+     * RGBA per mesh, `origins` xyz per mesh, `express_ids` labels each mesh (indices are
+     * per-mesh local). The caller passes exactly the meshes it wants emitted.
+     *
+     * Fails CLOSED: if the declared vertex/index counts run past the flattened
+     * `positions` / `indices`, there are fewer `index_counts` than meshes, `normals`
+     * is empty or too short to cover every vertex, a mesh's index block is not a
+     * whole number of triangles, or an index names a vertex its own mesh does not
+     * have (glTF 2.0 3.7.2.1), this throws an `Error` whose message starts with
+     * `MALFORMED_MESH_INPUT` — instead of silently emitting a GLB with those meshes
+     * dropped, a TRIANGLES primitive whose count is not a multiple of 3, or the
+     * out-of-range index copied into the BIN chunk. (The viewer always passes
+     * fully-backed, normal-covered, whole-triangle, in-range arrays, so this only
+     * fires on a caller bug.)
+     *
+     * `world_matrix` is the frame the meshes were baked in (#7734): 16 finite
+     * numbers, a column-major 4x4 in IFC Z-up metres with `world = M * baked`
+     * (the viewer builds it from `CoordinateInfo`). The GLB root carries it, so
+     * a georeferenced model exports where the from-bytes `exportGlb` puts it
+     * instead of in the render frame. Omit it (`undefined`) for an unshifted
+     * model; a matrix that is not 16 finite numbers throws
+     * `MALFORMED_MESH_INPUT`.
+     */
+    exportGlbFromMeshes(positions: Float32Array | number[], normals: Float32Array | number[], indices: Uint32Array | number[], vertex_counts: Uint32Array | number[], index_counts: Uint32Array | number[], colors: Float32Array | number[], origins: Float64Array | number[], express_ids: Uint32Array | number[], include_metadata: boolean, lit?: boolean | null, emissive?: boolean | null, world_matrix?: Float64Array | number[] | null): Uint8Array;
+    /**
+     * [`IfcAPI::export_glb`], with each IFC element as one node directly under
+     * the scene, named by its `GlobalId` and holding that element's part
+     * nodes (#9011): for tools that identify objects by node name. Each
+     * element node carries a copy of the scene root's translation and site
+     * rotation, so every part keeps its world pose, and geometry, accessors
+     * and materials are those `exportGlb` writes. An element without a usable
+     * `GlobalId` keeps its own node, unnamed. Same parameters and the same
+     * fail-closed `NO_RENDER_GEOMETRY` refusal as `exportGlb`.
+     *
+     * A sibling method rather than a trailing parameter on `exportGlb`: the
+     * crate is published, and a new positional argument would break every
+     * Rust caller of `export_glb`.
+     */
+    exportGlbNamedByGlobalId(content: Uint8Array | number[], include_metadata: boolean, hidden: Uint32Array | number[], isolated: Uint32Array | number[] | null | undefined, hidden_types_csv: string, lit?: boolean | null, emissive?: boolean | null): Uint8Array;
     /**
      * Export the render geometry in `content` as a binary **GLB** (`Uint8Array`).
      *
@@ -809,66 +861,7 @@ export class IfcAPI {
      * CLI/MCP wrappers; making the boundary itself refuse means SDK/viewer/
      * direct callers inherit it too (the TS guards stay as defense-in-depth).
      */
-    exportGlb(content: Uint8Array, include_metadata: boolean, hidden: Uint32Array, isolated: Uint32Array | null | undefined, hidden_types_csv: string, lit?: boolean | null, emissive?: boolean | null): Uint8Array;
-    /**
-     * Assemble a **GLB** from already-produced meshes (the viewer's `MeshData`, flattened)
-     * — no re-meshing. Per mesh `i`: `vertex_counts[i]` verts + `index_counts[i]` indices
-     * taken in order from the concatenated `positions`/`normals`/`indices`; `colors` is
-     * RGBA per mesh, `origins` xyz per mesh, `express_ids` labels each mesh (indices are
-     * per-mesh local). The caller passes exactly the meshes it wants emitted.
-     *
-     * Fails CLOSED: if the declared vertex/index counts run past the flattened
-     * `positions` / `indices`, there are fewer `index_counts` than meshes, `normals`
-     * is empty or too short to cover every vertex, a mesh's index block is not a
-     * whole number of triangles, or an index names a vertex its own mesh does not
-     * have (glTF 2.0 3.7.2.1), this throws an `Error` whose message starts with
-     * `MALFORMED_MESH_INPUT` — instead of silently emitting a GLB with those meshes
-     * dropped, a TRIANGLES primitive whose count is not a multiple of 3, or the
-     * out-of-range index copied into the BIN chunk. (The viewer always passes
-     * fully-backed, normal-covered, whole-triangle, in-range arrays, so this only
-     * fires on a caller bug.)
-     *
-     * `world_matrix` is the frame the meshes were baked in (#7734): 16 finite
-     * numbers, a column-major 4x4 in IFC Z-up metres with `world = M * baked`
-     * (the viewer builds it from `CoordinateInfo`). The GLB root carries it, so
-     * a georeferenced model exports where the from-bytes `exportGlb` puts it
-     * instead of in the render frame. Omit it (`undefined`) for an unshifted
-     * model; a matrix that is not 16 finite numbers throws
-     * `MALFORMED_MESH_INPUT`.
-     */
-    exportGlbFromMeshes(positions: Float32Array, normals: Float32Array, indices: Uint32Array, vertex_counts: Uint32Array, index_counts: Uint32Array, colors: Float32Array, origins: Float64Array, express_ids: Uint32Array, include_metadata: boolean, lit?: boolean | null, emissive?: boolean | null, world_matrix?: Float64Array | null): Uint8Array;
-    /**
-     * [`IfcAPI::export_glb`], with each IFC element as one node directly under
-     * the scene, named by its `GlobalId` and holding that element's part
-     * nodes (#9011): for tools that identify objects by node name. Each
-     * element node carries a copy of the scene root's translation and site
-     * rotation, so every part keeps its world pose, and geometry, accessors
-     * and materials are those `exportGlb` writes. An element without a usable
-     * `GlobalId` keeps its own node, unnamed. Same parameters and the same
-     * fail-closed `NO_RENDER_GEOMETRY` refusal as `exportGlb`.
-     *
-     * A sibling method rather than a trailing parameter on `exportGlb`: the
-     * crate is published, and a new positional argument would break every
-     * Rust caller of `export_glb`.
-     */
-    exportGlbNamedByGlobalId(content: Uint8Array, include_metadata: boolean, hidden: Uint32Array, isolated: Uint32Array | null | undefined, hidden_types_csv: string, lit?: boolean | null, emissive?: boolean | null): Uint8Array;
-    /**
-     * Export the `IfcSpace` volumes in `content` as Honeybee **HBJSON** UTF-8 bytes.
-     *
-     * Returned as UTF-8 bytes (`Uint8Array`) so output is not capped by the
-     * V8 max-string ceiling (~512 MB); decode with `TextDecoder` when a string
-     * is genuinely needed.
-     *
-     * Rooms are built analytically from extruded-area profiles (watertight by construction);
-     * faces are typed Floor / RoofCeiling / Wall with outward normals. The result loads via
-     * `honeybee.model.Model.from_hbjson` and is ready for Ladybug Tools / Pollination.
-     *
-     * ```javascript
-     * const api = new IfcAPI();
-     * const hbjson = api.exportHbjson(ifcContent, "my_model");
-     * ```
-     */
-    exportHbjson(content: Uint8Array, name: string): Uint8Array;
+    exportGlb(content: Uint8Array | number[], include_metadata: boolean, hidden: Uint32Array | number[], isolated: Uint32Array | number[] | null | undefined, hidden_types_csv: string, lit?: boolean | null, emissive?: boolean | null): Uint8Array;
     /**
      * Like [`Self::export_hbjson`], but also returns the export's coverage stats
      * (`HbjsonStats`: spaces seen, rooms emitted, spaces skipped as degenerate, plus
@@ -886,16 +879,33 @@ export class IfcAPI {
      * if (stats.skipped > 0) console.warn(`${stats.skipped} spaces skipped as degenerate`);
      * ```
      */
-    exportHbjsonWithStats(content: Uint8Array, name: string): any;
+    exportHbjsonWithStats(content: Uint8Array | number[], name: string): any;
+    /**
+     * Export the `IfcSpace` volumes in `content` as Honeybee **HBJSON** UTF-8 bytes.
+     *
+     * Returned as UTF-8 bytes (`Uint8Array`) so output is not capped by the
+     * V8 max-string ceiling (~512 MB); decode with `TextDecoder` when a string
+     * is genuinely needed.
+     *
+     * Rooms are built analytically from extruded-area profiles (watertight by construction);
+     * faces are typed Floor / RoofCeiling / Wall with outward normals. The result loads via
+     * `honeybee.model.Model.from_hbjson` and is ready for Ladybug Tools / Pollination.
+     *
+     * ```javascript
+     * const api = new IfcAPI();
+     * const hbjson = api.exportHbjson(ifcContent, "my_model");
+     * ```
+     */
+    exportHbjson(content: Uint8Array | number[], name: string): Uint8Array;
     /**
      * Export **IFC5 / IFCX** (the USD-style node graph). `only_known_properties` keeps
      * only properties with an official IFC5 schema.
      */
-    exportIfcx(content: Uint8Array, only_known_properties: boolean, pretty: boolean): Uint8Array;
+    exportIfcx(content: Uint8Array | number[], only_known_properties: boolean, pretty: boolean): Uint8Array;
     /**
      * Export structured **JSON** (array of entity objects with typed property values).
      */
-    exportJson(content: Uint8Array, pretty: boolean, include_properties: boolean, include_quantities: boolean): Uint8Array;
+    exportJson(content: Uint8Array | number[], pretty: boolean, include_properties: boolean, include_quantities: boolean): Uint8Array;
     /**
      * Export **JSON-LD** (`@graph` of `ifc:` nodes). Empty `context` ⇒ buildingSMART
      * IFC4 OWL default.
@@ -909,7 +919,7 @@ export class IfcAPI {
      * the whole model when a filter matched nothing (#4659, the JSON-LD twin of
      * #4483/#4484). A non-empty `Uint32Array` is the ordinary allowlist.
      */
-    exportJsonld(content: Uint8Array, context: string, include_properties: boolean, include_quantities: boolean, pretty: boolean, included?: Uint32Array | null): Uint8Array;
+    exportJsonld(content: Uint8Array | number[], context: string, include_properties: boolean, include_quantities: boolean, pretty: boolean, included?: Uint32Array | number[] | null): Uint8Array;
     /**
      * Build a Google-Earth-ready **KMZ** (`Uint8Array`) straight from the viewer's
      * already-produced meshes — the working path (#1427). The model is embedded as
@@ -931,7 +941,7 @@ export class IfcAPI {
      * to ship as a "successful" archive: an empty one around a COLLADA
      * document the 1.4.1 schema rejects, or one with meshes or faces missing.
      */
-    exportKmzFromMeshes(positions: Float32Array, normals: Float32Array, indices: Uint32Array, vertex_counts: Uint32Array, index_counts: Uint32Array, colors: Float32Array, origins: Float64Array, latitude: number, longitude: number, altitude: number, x_axis_abscissa: number | null | undefined, x_axis_ordinate: number | null | undefined, name: string, altitude_mode?: string | null): Uint8Array;
+    exportKmzFromMeshes(positions: Float32Array | number[], normals: Float32Array | number[], indices: Uint32Array | number[], vertex_counts: Uint32Array | number[], index_counts: Uint32Array | number[], colors: Float32Array | number[], origins: Float64Array | number[], latitude: number, longitude: number, altitude: number, x_axis_abscissa: number | null | undefined, x_axis_ordinate: number | null | undefined, name: string, altitude_mode?: string | null): Uint8Array;
     /**
      * Export the terrain products `product_ids` (express ids) of `content` as
      * one LandXML 1.2 document, one `<Surface>` each.
@@ -942,14 +952,14 @@ export class IfcAPI {
      * `Error` whose message starts with `TERRAIN_REFUSED:` and names the
      * reason.
      */
-    exportLandXmlTerrain(content: Uint8Array, product_ids: Uint32Array, options: LandXmlTerrainOptionsJs): string;
+    exportLandXmlTerrain(content: Uint8Array | number[], product_ids: Uint32Array | number[], options: LandXmlTerrainOptionsJs): string;
     /**
      * Merge several IFC models into one STEP/IFC UTF-8 byte buffer (`Uint8Array`).
      * `concatenated` is every model's
      * bytes laid end-to-end; `lengths[i]` is the byte length of model `i`. The first model
      * keeps its ids; later models are id-offset and their project unified to the first.
      */
-    exportMerged(concatenated: Uint8Array, lengths: Uint32Array, schema: string): Uint8Array;
+    exportMerged(concatenated: Uint8Array | number[], lengths: Uint32Array | number[], schema: string): Uint8Array;
     /**
      * Export the render geometry in `content` as Wavefront **OBJ** UTF-8 bytes.
      *
@@ -975,7 +985,7 @@ export class IfcAPI {
      * const obj = api.exportObj(ifcContent, true, new Uint32Array(), undefined);
      * ```
      */
-    exportObj(content: Uint8Array, include_normals: boolean, hidden: Uint32Array, isolated?: Uint32Array | null): Uint8Array;
+    exportObj(content: Uint8Array | number[], include_normals: boolean, hidden: Uint32Array | number[], isolated?: Uint32Array | number[] | null): Uint8Array;
     /**
      * Re-serialize the model in `content` to STEP/IFC UTF-8 bytes.
      *
@@ -1005,7 +1015,7 @@ export class IfcAPI {
      * exporting the model with none of the caller's edits applied — mirrors
      * `exportGlb`'s and `exportMerged`'s fail-closed contract on this same API.
      */
-    exportStep(content: Uint8Array, schema: string, included: Uint32Array | null | undefined, mutations_json: string): Uint8Array;
+    exportStep(content: Uint8Array | number[], schema: string, included: Uint32Array | number[] | null | undefined, mutations_json: string): Uint8Array;
     /**
      * Export **OpenUSD** (`.usda` ASCII): a real Z-up USD stage — spatial hierarchy of
      * `Xform` prims, `UsdGeomMesh` geometry, `UsdPreviewSurface` materials, IFC
@@ -1015,7 +1025,7 @@ export class IfcAPI {
      * `Error` whose message starts with `NO_RENDER_GEOMETRY`, instead of
      * returning a stage with nothing to look at (#7695).
      */
-    exportUsd(content: Uint8Array): Uint8Array;
+    exportUsd(content: Uint8Array | number[]): Uint8Array;
     /**
      * Extract raw profile polygons from all building elements with `IfcExtrudedAreaSolid`
      * representations.
@@ -1047,14 +1057,18 @@ export class IfcAPI {
      * a null `directrix_metrics`; malformed representation walks report a
      * diagnostic and omit that product atomically.
      */
-    extractSweptDiskDescriptions(content: Uint8Array, ids?: Uint32Array | null): any;
+    extractSweptDiskDescriptions(content: Uint8Array | number[], ids?: Uint32Array | number[] | null): any;
     /**
      * `ids` is an optional product STEP-ID filter; `None` selects all and
      * `Some([])` selects no products, matching the Rust and Python APIs.
      * Matrices are column-major f64; profile_position and position_matrix are
      * applied before world_from_source. No mesh is decoded on this path.
      */
-    extrusionDefinitions(content: Uint8Array, ids?: Uint32Array | null): ExtrusionDefinitionsJs;
+    extrusionDefinitions(content: Uint8Array | number[], ids?: Uint32Array | number[] | null): ExtrusionDefinitionsJs;
+    /**
+     * Finalize prepass styles against the installed source and entity index.
+     */
+    finalizePrepassStylesFromSource(orphan_ids: Uint32Array | number[], orphan_colors: Float32Array | number[], geom_ids: Uint32Array | number[], geom_colors: Float32Array | number[], colour_map_spans: Uint32Array | number[], material_def_spans: Uint32Array | number[], rel_material_spans: Uint32Array | number[], void_spans: Uint32Array | number[], fills_spans: Uint32Array | number[], aggregate_spans: Uint32Array | number[], plane_angle_to_radians: number): any;
     /**
      * Sharded pre-pass: merge the shard-resolved styled-item columns with the
      * SUPPORT spans (extracted host-side from the shard classes) and run the
@@ -1067,11 +1081,7 @@ export class IfcAPI {
      * the geometry finishes a preceding `setPrepassGeometryFinishes` stashed
      * (consumed here); without that call they are all NaN.
      */
-    finalizePrepassStyles(data: Uint8Array, orphan_ids: Uint32Array, orphan_colors: Float32Array, geom_ids: Uint32Array, geom_colors: Float32Array, colour_map_spans: Uint32Array, material_def_spans: Uint32Array, rel_material_spans: Uint32Array, void_spans: Uint32Array, fills_spans: Uint32Array, aggregate_spans: Uint32Array, plane_angle_to_radians: number): any;
-    /**
-     * Finalize prepass styles against the installed source and entity index.
-     */
-    finalizePrepassStylesFromSource(orphan_ids: Uint32Array, orphan_colors: Float32Array, geom_ids: Uint32Array, geom_colors: Float32Array, colour_map_spans: Uint32Array, material_def_spans: Uint32Array, rel_material_spans: Uint32Array, void_spans: Uint32Array, fills_spans: Uint32Array, aggregate_spans: Uint32Array, plane_angle_to_radians: number): any;
+    finalizePrepassStyles(data: Uint8Array | number[], orphan_ids: Uint32Array | number[], orphan_colors: Float32Array | number[], geom_ids: Uint32Array | number[], geom_colors: Float32Array | number[], colour_map_spans: Uint32Array | number[], material_def_spans: Uint32Array | number[], rel_material_spans: Uint32Array | number[], void_spans: Uint32Array | number[], fills_spans: Uint32Array | number[], aggregate_spans: Uint32Array | number[], plane_angle_to_radians: number): any;
     /**
      * Get WASM memory for zero-copy access
      */
@@ -1093,11 +1103,15 @@ export class IfcAPI {
      * Cant exposes bracketing source records only; no transition value is
      * fabricated. Superelevation blocks preserve their authored bounds.
      */
-    inspectLandXmlAlignmentAtDistance(data: Uint8Array, alignment_source_id: string, distance: number): LandXmlAlignmentInspectionJs;
+    inspectLandXmlAlignmentAtDistance(data: Uint8Array | number[], alignment_source_id: string, distance: number): LandXmlAlignmentInspectionJs;
     /**
      * Create and initialize the IFC API
      */
     constructor();
+    /**
+     * Parse alignments in the exact RTC frame selected by the mesh pre-pass.
+     */
+    parseAlignmentLinesInFrame(content: string, frame: RtcFrame): Float32Array;
     /**
      * Parse the file and return every `IfcAlignment` directrix as a flat
      * `Float32Array` of 3D line-list vertices `[x0,y0,z0, x1,y1,z1, …]` in
@@ -1112,9 +1126,9 @@ export class IfcAPI {
      */
     parseAlignmentLines(content: string): Float32Array;
     /**
-     * Parse alignments in the exact RTC frame selected by the mesh pre-pass.
+     * Parse structured grid axes in the exact frame selected by the mesh pre-pass.
      */
-    parseAlignmentLinesInFrame(content: string, frame: RtcFrame): Float32Array;
+    parseGridAxesInFrame(content: string, frame: RtcFrame): GridAxisCollection;
     /**
      * Parse the file and return structured per-axis data (tag + endpoints) in
      * the renderer's Y-up world space (RTC-subtracted, metres). Use this when
@@ -1122,9 +1136,9 @@ export class IfcAPI {
      */
     parseGridAxes(content: string): GridAxisCollection;
     /**
-     * Parse structured grid axes in the exact frame selected by the mesh pre-pass.
+     * Parse grid line vertices in the exact frame selected by the mesh pre-pass.
      */
-    parseGridAxesInFrame(content: string, frame: RtcFrame): GridAxisCollection;
+    parseGridLinesInFrame(content: string, frame: RtcFrame): Float32Array;
     /**
      * Parse the file and return every `IfcGridAxis` as a flat `Float32Array`
      * of 3D line-list vertices `[x0,y0,z0, x1,y1,z1, …]` (one segment per
@@ -1137,30 +1151,32 @@ export class IfcAPI {
      */
     parseGridLines(content: string): Float32Array;
     /**
-     * Parse grid line vertices in the exact frame selected by the mesh pre-pass.
+     * Parse a source with explicit hostile-input bounds. Passing
+     * `cancelled: true` refuses before entering WASM; in-flight browser
+     * cancellation is performed by terminating the worker that owns this
+     * synchronous operation.
      */
-    parseGridLinesInFrame(content: string, frame: RtcFrame): Float32Array;
+    parseLandXmlSourceBytesWithOptions(data: Uint8Array | number[], options: any): LandXmlSourceDocumentJs;
     /**
      * Parse all currently supported LandXML source families from the original
      * bytes. Terrain-only and alignment-only sources both return an honest
      * empty sibling collection, allowing the viewer's single load path to
      * handle either form and mixed documents uniformly.
      */
-    parseLandXmlSourceBytes(data: Uint8Array): LandXmlSourceDocumentJs;
-    /**
-     * Parse a source with explicit hostile-input bounds. Passing
-     * `cancelled: true` refuses before entering WASM; in-flight browser
-     * cancellation is performed by terminating the worker that owns this
-     * synchronous operation.
-     */
-    parseLandXmlSourceBytesWithOptions(data: Uint8Array, options: any): LandXmlSourceDocumentJs;
+    parseLandXmlSourceBytes(data: Uint8Array | number[]): LandXmlSourceDocumentJs;
     /**
      * Parse a supported LandXML TIN document from its original bytes.
      *
      * The object is an owned serialization of the semantic document. Errors
      * deliberately use `LandXmlError::Display`, including its stable LXML code.
      */
-    parseLandXmlTinBytes(data: Uint8Array): LandXmlTinDocumentJs;
+    parseLandXmlTinBytes(data: Uint8Array | number[]): LandXmlTinDocumentJs;
+    /**
+     * Parse symbolic representations in the exact RTC frame selected by the
+     * browser mesh pre-pass rather than detecting a second frame from the
+     * whole source.
+     */
+    parseSymbolicRepresentationsInFrame(content: string, frame: RtcFrame): SymbolicRepresentationCollection;
     /**
      * Parse IFC file and extract symbolic representations (Plan,
      * Annotation, FootPrint, Axis). These are 2D curves used for
@@ -1183,55 +1199,49 @@ export class IfcAPI {
      */
     parseSymbolicRepresentations(content: string): SymbolicRepresentationCollection;
     /**
-     * Parse symbolic representations in the exact RTC frame selected by the
-     * browser mesh pre-pass rather than detecting a second frame from the
-     * whole source.
-     */
-    parseSymbolicRepresentationsInFrame(content: string, frame: RtcFrame): SymbolicRepresentationCollection;
-    /**
      * Create a calibrated image annotation through canonical native geometry.
      * Input is AnnotationPlaneRequest; output UTF-8 AnnotationPlanePlan JSON.
      * Does not mutate the IFC snapshot or decode the host-owned image.
      */
-    planAnnotationPlane(content: Uint8Array, request_json: string): Uint8Array;
+    planAnnotationPlane(content: Uint8Array | number[], request_json: string): Uint8Array;
     /**
      * Plan image/UV edits against an effective IFC snapshot without mutating it.
      * JSON input uses AppearanceRequest; output is UTF-8 AppearancePlan JSON.
      * Call from a worker, then validate sourceRevision and allocator before an
      * atomic host commit. Preview UVs describe an unsplit canonical mesh item.
      */
-    planAppearance(content: Uint8Array, request_json: string): Uint8Array;
+    planAppearance(content: Uint8Array | number[], request_json: string): Uint8Array;
     /**
      * Create a captured textured surface through canonical native geometry.
      * Input is CapturedMeshRequest; output UTF-8 CapturedMeshPlan JSON.
      * Does not mutate the IFC snapshot or decode the host-owned image.
      */
-    planCapturedMesh(content: Uint8Array, request_json: string): Uint8Array;
+    planCapturedMesh(content: Uint8Array | number[], request_json: string): Uint8Array;
     /**
      * Plan opt-in map similarity normalization on a completed STEP export.
      * Returns entity patches, allocated IDs and atomic refusal warnings as JSON.
      */
-    planMapConversionNormalization(content: Uint8Array): string;
+    planMapConversionNormalization(content: Uint8Array | number[]): string;
     /**
      * Registered mesh observations over canonical target albedo. Host verifies
      * original GLB identity against decoded source mesh/image and freezes frames.
      * Run in an owned cancellable worker. IFPA output adds `transfer` coverage;
      * `plan` is null when no sample is observed. Never infer accuracy approval.
      */
-    planMeshTransfer(content: Uint8Array, request_json: string, rgba: Uint8Array): Uint8Array;
+    planMeshTransfer(content: Uint8Array | number[], request_json: string, rgba: Uint8Array | number[]): Uint8Array;
     /**
      * Finite-page composition over original canonical albedo. RGBA is supplied
      * separately from the bounded JSON request. Result: IFPA magic, little-endian
      * u32 JSON byte length, metadata JSON, then PNG bytes addressed by metadata.
      * Run in a cancellable worker; atomically adopt every item asset and IFC edit.
      */
-    planPageAppearance(content: Uint8Array, request_json: string, rgba: Uint8Array): Uint8Array;
+    planPageAppearance(content: Uint8Array | number[], request_json: string, rgba: Uint8Array | number[]): Uint8Array;
     /**
      * Plan an opaque polygonal PDF fill page as canonical IfcAnnotation
      * geometry with a provenance property set. An exact page plans directly; a
      * page with visible omissions needs the accepted fidelity report digest.
      */
-    planPdfFillAnnotation(source: Uint8Array, request_json: string): Uint8Array;
+    planPdfFillAnnotation(source: Uint8Array | number[], request_json: string): Uint8Array;
     /**
      * Registered RGB point-cloud observations (#4381). `request_json.source`
      * is `{kind:'points', …}`; `positions` (3n f64, source-frame metres) and
@@ -1240,11 +1250,11 @@ export class IfcAPI {
      * `rgba` carries only the target's existing rasters. Same output as
      * `planMeshTransfer`; `transfer.source` records the orientation used.
      */
-    planPointTransfer(content: Uint8Array, request_json: string, rgba: Uint8Array, positions: Float64Array, colors: Uint8Array, normals: Float32Array, stations: Uint32Array): Uint8Array;
+    planPointTransfer(content: Uint8Array | number[], request_json: string, rgba: Uint8Array | number[], positions: Float64Array | number[], colors: Uint8Array | number[], normals: Float32Array | number[], stations: Uint32Array | number[]): Uint8Array;
     /**
      * Export-only exact section intersections in IFC world metres.
      */
-    planSectionExport(content: Uint8Array, planes_json: string, trim: boolean): string;
+    planSectionExport(content: Uint8Array | number[], planes_json: string, trim: boolean): string;
     /**
      * Prepare bounded ordered PDF vector graphics states and the page fidelity
      * report (convertible paths, omissions with extent, exact/raster-only).
@@ -1256,27 +1266,19 @@ export class IfcAPI {
      * deserialized records, discontinuities, unresolved references, and
      * unsupported transition domains are rejected rather than approximated.
      */
-    probeLandXmlAlignmentAtDistance(data: Uint8Array, alignment_source_id: string, distance: number, offset_right: number): LandXmlAlignmentProbeJs;
+    probeLandXmlAlignmentAtDistance(data: Uint8Array | number[], alignment_source_id: string, distance: number, offset_right: number): LandXmlAlignmentProbeJs;
     /**
      * Evaluate a bounded set of physical locations carrying a displayed
      * station label. A duplicate label is real, never collapsed; an
      * excessive number is refused rather than allocated synchronously.
      */
-    probeLandXmlAlignmentAtStation(data: Uint8Array, alignment_source_id: string, station: number, offset_right: number): LandXmlAlignmentProbesJs;
-    /**
-     * Process geometry for a subset of pre-scanned entities → flat
-     * MeshCollection. Takes raw bytes + pre-pass data from buildPrePassOnce.
-     * Thin wrapper over [`IfcAPI::produce_batch`]; converts each produced mesh
-     * to MeshDataJs (the IFC Z-up→WebGL Y-up rotation with preserved winding happens
-     * there). Flat indices preserve source order through this proper rotation.
-     */
-    processGeometryBatch(data: Uint8Array, jobs_flat: Uint32Array, unit_scale: number, rtc_x: number, rtc_y: number, rtc_z: number, needs_shift: boolean, void_keys: Uint32Array, void_counts: Uint32Array, void_values: Uint32Array, style_ids: Uint32Array, style_colors: Uint8Array, plane_angle_to_radians?: number | null, material_element_ids?: Uint32Array | null, material_color_counts?: Uint32Array | null, material_colors_rgba?: Uint8Array | null): MeshCollection;
+    probeLandXmlAlignmentAtStation(data: Uint8Array | number[], alignment_source_id: string, station: number, offset_right: number): LandXmlAlignmentProbesJs;
     /**
      * Like [`IfcAPI::process_geometry_batch`] but reads the source bytes held by
      * [`IfcAPI::set_source_bytes`] instead of taking `data`. Byte-for-byte
      * identical output — it delegates to the legacy twin with the held slice.
      */
-    processGeometryBatchFromSource(jobs_flat: Uint32Array, unit_scale: number, rtc_x: number, rtc_y: number, rtc_z: number, needs_shift: boolean, void_keys: Uint32Array, void_counts: Uint32Array, void_values: Uint32Array, style_ids: Uint32Array, style_colors: Uint8Array, plane_angle_to_radians?: number | null, material_element_ids?: Uint32Array | null, material_color_counts?: Uint32Array | null, material_colors_rgba?: Uint8Array | null): MeshCollection;
+    processGeometryBatchFromSource(jobs_flat: Uint32Array | number[], unit_scale: number, rtc_x: number, rtc_y: number, rtc_z: number, needs_shift: boolean, void_keys: Uint32Array | number[], void_counts: Uint32Array | number[], void_values: Uint32Array | number[], style_ids: Uint32Array | number[], style_colors: Uint8Array | number[], plane_angle_to_radians?: number | null, material_element_ids?: Uint32Array | number[] | null, material_color_counts?: Uint32Array | number[] | null, material_colors_rgba?: Uint8Array | number[] | null): MeshCollection;
     /**
      * Like [`IfcAPI::process_geometry_batch`] but collates the batch's meshes
      * into a GPU-instancing shard (IFNS wire format) instead of a flat
@@ -1289,7 +1291,17 @@ export class IfcAPI {
      * captures ~all the dedup and no cross-batch merge is needed. Returns empty
      * bytes only when the batch produced zero non-empty meshes.
      */
-    processGeometryBatchInstanced(data: Uint8Array, jobs_flat: Uint32Array, unit_scale: number, rtc_x: number, rtc_y: number, rtc_z: number, needs_shift: boolean, void_keys: Uint32Array, void_counts: Uint32Array, void_values: Uint32Array, style_ids: Uint32Array, style_colors: Uint8Array, plane_angle_to_radians?: number | null, material_element_ids?: Uint32Array | null, material_color_counts?: Uint32Array | null, material_colors_rgba?: Uint8Array | null): Uint8Array;
+    processGeometryBatchInstanced(data: Uint8Array | number[], jobs_flat: Uint32Array | number[], unit_scale: number, rtc_x: number, rtc_y: number, rtc_z: number, needs_shift: boolean, void_keys: Uint32Array | number[], void_counts: Uint32Array | number[], void_values: Uint32Array | number[], style_ids: Uint32Array | number[], style_colors: Uint8Array | number[], plane_angle_to_radians?: number | null, material_element_ids?: Uint32Array | number[] | null, material_color_counts?: Uint32Array | number[] | null, material_colors_rgba?: Uint8Array | number[] | null): Uint8Array;
+    /**
+     * Like [`IfcAPI::process_geometry_batch_partitioned`] but reads the source
+     * bytes held by [`IfcAPI::set_source_bytes`] instead of taking `data`.
+     * Byte-for-byte identical output — it delegates to the legacy twin.
+     */
+    processGeometryBatchPartitionedFromSource(jobs_flat: Uint32Array | number[], unit_scale: number, rtc_x: number, rtc_y: number, rtc_z: number, needs_shift: boolean, void_keys: Uint32Array | number[], void_counts: Uint32Array | number[], void_values: Uint32Array | number[], style_ids: Uint32Array | number[], style_colors: Uint8Array | number[], plane_angle_to_radians?: number | null, material_element_ids?: Uint32Array | number[] | null, material_color_counts?: Uint32Array | number[] | null, material_colors_rgba?: Uint8Array | number[] | null): PartitionedBatch;
+    /**
+     * `processGeometryBatchPartitionedFromSource` over the sparse arena.
+     */
+    processGeometryBatchPartitionedSparse(jobs_flat: Uint32Array | number[], unit_scale: number, rtc_x: number, rtc_y: number, rtc_z: number, needs_shift: boolean, void_keys: Uint32Array | number[], void_counts: Uint32Array | number[], void_values: Uint32Array | number[], style_ids: Uint32Array | number[], style_colors: Uint8Array | number[], plane_angle_to_radians?: number | null, material_element_ids?: Uint32Array | number[] | null, material_color_counts?: Uint32Array | number[] | null, material_colors_rgba?: Uint8Array | number[] | null): PartitionedBatch;
     /**
      * Produce a batch ONCE and PARTITION it (the instanced-ONLY path): opaque
      * ordinary occurrences (colour alpha >= 0.99 AND geometry_class == 0) are
@@ -1306,21 +1318,19 @@ export class IfcAPI {
      * place of processGeometryBatch — otherwise those features break for the
      * opaque bulk. See the instanced-only follow-ups.
      */
-    processGeometryBatchPartitioned(data: Uint8Array, jobs_flat: Uint32Array, unit_scale: number, rtc_x: number, rtc_y: number, rtc_z: number, needs_shift: boolean, void_keys: Uint32Array, void_counts: Uint32Array, void_values: Uint32Array, style_ids: Uint32Array, style_colors: Uint8Array, plane_angle_to_radians?: number | null, material_element_ids?: Uint32Array | null, material_color_counts?: Uint32Array | null, material_colors_rgba?: Uint8Array | null): PartitionedBatch;
-    /**
-     * Like [`IfcAPI::process_geometry_batch_partitioned`] but reads the source
-     * bytes held by [`IfcAPI::set_source_bytes`] instead of taking `data`.
-     * Byte-for-byte identical output — it delegates to the legacy twin.
-     */
-    processGeometryBatchPartitionedFromSource(jobs_flat: Uint32Array, unit_scale: number, rtc_x: number, rtc_y: number, rtc_z: number, needs_shift: boolean, void_keys: Uint32Array, void_counts: Uint32Array, void_values: Uint32Array, style_ids: Uint32Array, style_colors: Uint8Array, plane_angle_to_radians?: number | null, material_element_ids?: Uint32Array | null, material_color_counts?: Uint32Array | null, material_colors_rgba?: Uint8Array | null): PartitionedBatch;
-    /**
-     * `processGeometryBatchPartitionedFromSource` over the sparse arena.
-     */
-    processGeometryBatchPartitionedSparse(jobs_flat: Uint32Array, unit_scale: number, rtc_x: number, rtc_y: number, rtc_z: number, needs_shift: boolean, void_keys: Uint32Array, void_counts: Uint32Array, void_values: Uint32Array, style_ids: Uint32Array, style_colors: Uint8Array, plane_angle_to_radians?: number | null, material_element_ids?: Uint32Array | null, material_color_counts?: Uint32Array | null, material_colors_rgba?: Uint8Array | null): PartitionedBatch;
+    processGeometryBatchPartitioned(data: Uint8Array | number[], jobs_flat: Uint32Array | number[], unit_scale: number, rtc_x: number, rtc_y: number, rtc_z: number, needs_shift: boolean, void_keys: Uint32Array | number[], void_counts: Uint32Array | number[], void_values: Uint32Array | number[], style_ids: Uint32Array | number[], style_colors: Uint8Array | number[], plane_angle_to_radians?: number | null, material_element_ids?: Uint32Array | number[] | null, material_color_counts?: Uint32Array | number[] | null, material_colors_rgba?: Uint8Array | number[] | null): PartitionedBatch;
     /**
      * `processGeometryBatchFromSource` over the sparse arena.
      */
-    processGeometryBatchSparse(jobs_flat: Uint32Array, unit_scale: number, rtc_x: number, rtc_y: number, rtc_z: number, needs_shift: boolean, void_keys: Uint32Array, void_counts: Uint32Array, void_values: Uint32Array, style_ids: Uint32Array, style_colors: Uint8Array, plane_angle_to_radians?: number | null, material_element_ids?: Uint32Array | null, material_color_counts?: Uint32Array | null, material_colors_rgba?: Uint8Array | null): MeshCollection;
+    processGeometryBatchSparse(jobs_flat: Uint32Array | number[], unit_scale: number, rtc_x: number, rtc_y: number, rtc_z: number, needs_shift: boolean, void_keys: Uint32Array | number[], void_counts: Uint32Array | number[], void_values: Uint32Array | number[], style_ids: Uint32Array | number[], style_colors: Uint8Array | number[], plane_angle_to_radians?: number | null, material_element_ids?: Uint32Array | number[] | null, material_color_counts?: Uint32Array | number[] | null, material_colors_rgba?: Uint8Array | number[] | null): MeshCollection;
+    /**
+     * Process geometry for a subset of pre-scanned entities → flat
+     * MeshCollection. Takes raw bytes + pre-pass data from buildPrePassOnce.
+     * Thin wrapper over [`IfcAPI::produce_batch`]; converts each produced mesh
+     * to MeshDataJs (the IFC Z-up→WebGL Y-up rotation with preserved winding happens
+     * there). Flat indices preserve source order through this proper rotation.
+     */
+    processGeometryBatch(data: Uint8Array | number[], jobs_flat: Uint32Array | number[], unit_scale: number, rtc_x: number, rtc_y: number, rtc_z: number, needs_shift: boolean, void_keys: Uint32Array | number[], void_counts: Uint32Array | number[], void_values: Uint32Array | number[], style_ids: Uint32Array | number[], style_colors: Uint8Array | number[], plane_angle_to_radians?: number | null, material_element_ids?: Uint32Array | number[] | null, material_color_counts?: Uint32Array | number[] | null, material_colors_rgba?: Uint8Array | number[] | null): MeshCollection;
     /**
      * Propose IFC walls, slabs, columns and pipes from a scan segmentation
      * report (#6894). `report_json` is the JSON `segmentScanPoints`
@@ -1336,6 +1346,10 @@ export class IfcAPI {
      */
     registerScanCorrespondences(request_json: string): Uint8Array;
     /**
+     * Resolve styled-item spans against the installed source and entity index.
+     */
+    resolveStyledItemsShardFromSource(spans: Uint32Array | number[]): any;
+    /**
      * Sharded pre-pass: resolve ONE contiguous (file-ordered) slice of the
      * styled-item span list on this worker, against the entity index installed
      * by `setEntityIndex`. Returns raw resolved maps as flat columns:
@@ -1348,11 +1362,7 @@ export class IfcAPI {
      * then hands the merged columns to `finalizePrepassStyles`.
      * `spans` is `[id, start, len]` triples.
      */
-    resolveStyledItemsShard(data: Uint8Array, spans: Uint32Array): any;
-    /**
-     * Resolve styled-item spans against the installed source and entity index.
-     */
-    resolveStyledItemsShardFromSource(spans: Uint32Array): any;
+    resolveStyledItemsShard(data: Uint8Array | number[], spans: Uint32Array | number[]): any;
     /**
      * Run the opt-in retained engine, with no exact fallback. Buffers outcomes
      * until completion; next() then consumes them in canonical file order.
@@ -1361,13 +1371,22 @@ export class IfcAPI {
      * selects no products. One qualified worker is reused, with at most three
      * replacements, and a failed product is never retried.
      */
-    retainedModel(content: Uint8Array, ids?: Uint32Array | null): Promise<RetainedModelRun>;
+    retainedModel(content: Uint8Array | number[], ids?: Uint32Array | number[] | null): Promise<RetainedModelRun>;
     /**
      * Read-only walk of the model's authored extrusions and swept disks that
      * the retained route can represent. Starts no Worker and fetches nothing.
      * `ids` filters by product STEP ID as `extrusionDefinitions` does.
      */
-    retainedSources(content: Uint8Array, ids?: Uint32Array | null): RetainedBrowserSources;
+    retainedSources(content: Uint8Array | number[], ids?: Uint32Array | number[] | null): RetainedBrowserSources;
+    /**
+     * Fast entity scanning from raw bytes (avoids TextDecoder.decode on JS side).
+     * Accepts Uint8Array directly — saves ~2-5s for 487MB files by skipping
+     * JS string creation and UTF-16→UTF-8 conversion.
+     *
+     * Carries the same `oversizedIdCount` / `malformedRecordCount` array
+     * properties as `scanEntitiesFast` (#7393).
+     */
+    scanEntitiesFastBytes(data: Uint8Array | number[]): any;
     /**
      * Fast entity scanning using SIMD-accelerated Rust scanner
      * Returns array of entity references for data model parsing
@@ -1380,14 +1399,9 @@ export class IfcAPI {
      */
     scanEntitiesFast(content: string): any;
     /**
-     * Fast entity scanning from raw bytes (avoids TextDecoder.decode on JS side).
-     * Accepts Uint8Array directly — saves ~2-5s for 487MB files by skipping
-     * JS string creation and UTF-16→UTF-8 conversion.
-     *
-     * Carries the same `oversizedIdCount` / `malformedRecordCount` array
-     * properties as `scanEntitiesFast` (#7393).
+     * Scan a shard of the source installed by `setSourceBytes`.
      */
-    scanEntitiesFastBytes(data: Uint8Array): any;
+    scanEntityIndexShardFromSource(start: number, end: number): any;
     /**
      * SPIKE (sharded pre-pass): scan the entity index over a single byte range.
      *
@@ -1426,11 +1440,7 @@ export class IfcAPI {
      * what makes the number attributable to a record the stitch retained
      * (#3430).
      */
-    scanEntityIndexShard(data: Uint8Array, range_start: number, range_end: number): any;
-    /**
-     * Scan a shard of the source installed by `setSourceBytes`.
-     */
-    scanEntityIndexShardFromSource(start: number, end: number): any;
+    scanEntityIndexShard(data: Uint8Array | number[], range_start: number, range_end: number): any;
     /**
      * Fast geometry-only entity scanning
      * Scans only entities that have geometry, skipping 99% of non-geometry entities
@@ -1444,7 +1454,7 @@ export class IfcAPI {
      * `ScanSegmentationOptions` object (`{}` for the defaults). Returns the
      * UTF-8 JSON `ScanSegmentationReport`. Pure: loads and changes nothing.
      */
-    segmentScanPoints(positions: Float32Array, options_json: string): Uint8Array;
+    segmentScanPoints(positions: Float32Array | number[], options_json: string): Uint8Array;
     /**
      * Enable or disable per-entity geometry fingerprinting in
      * `processGeometryBatch`, used by the viewer's revision-diff feature.
@@ -1495,7 +1505,7 @@ export class IfcAPI {
      * error is raised, and a rejected or empty index leaves no index, so the
      * next batch scans the bytes it is given.
      */
-    setEntityIndex(ids: Uint32Array, starts: Uint32Array, lengths: Uint32Array): void;
+    setEntityIndex(ids: Uint32Array | number[], starts: Uint32Array | number[], lengths: Uint32Array | number[]): void;
     /**
      * Arm the global instance plan for this load. `source_ids` and `counts`
      * are the pre-pass columns' `mappedInstancePlan` and
@@ -1505,7 +1515,7 @@ export class IfcAPI {
      * Installed after `setEntityIndex`, which clears it on a content swap.
      * Arming starts the plan over, key plan included: call `addGlobalKeyPlan` after it.
      */
-    setGlobalInstancePlan(source_ids: Uint32Array, counts: Uint32Array): void;
+    setGlobalInstancePlan(source_ids: Uint32Array | number[], counts: Uint32Array | number[]): void;
     /**
      * Plan content keys in the streaming pre-pass of THIS instance: hash every
      * job's geometry items before the first dispatch, emit a
@@ -1518,7 +1528,7 @@ export class IfcAPI {
      * instantiates (#957 follow-up), so the worker's first type-product batch
      * skips the full-file walk once both precomputed sets are installed. Same injection contract as [`Self::set_referenced_repmaps`].
      */
-    setInstantiatedTypeIds(ids: Uint32Array): void;
+    setInstantiatedTypeIds(ids: Uint32Array | number[]): void;
     /**
      * Install the pre-computed #1623 Phase 3 don't-bake plan: the flat list of
      * `IfcRepresentationMap` ids that an `IfcMappedItem` instantiates >= 2 times.
@@ -1534,7 +1544,7 @@ export class IfcAPI {
      * stored as `(2, id)` — the batch-local router only needs the eligibility set
      * (count >= 2); the min-id template slot is unused in batch-local mode.
      */
-    setMappedInstancePlan(source_ids: Uint32Array): void;
+    setMappedInstancePlan(source_ids: Uint32Array | number[]): void;
     /**
      * Install the pre-computed [`ifc_lite_geometry::MaterialLayerIndex`] (#563)
      * from its flat SoA encoding, so the worker's first batch skips the
@@ -1549,7 +1559,7 @@ export class IfcAPI {
      * Same injection contract as [`Self::set_referenced_repmaps`]: installed
      * after `setEntityIndex`, and a no-op absence leaves the lazy build intact.
      */
-    setMaterialLayerIndex(element_ids: Uint32Array, axis: Uint32Array, layer_counts: Uint32Array, direction_sense: Float64Array, offset: Float64Array, layer_material_ids: Uint32Array, layer_thicknesses: Float64Array): void;
+    setMaterialLayerIndex(element_ids: Uint32Array | number[], axis: Uint32Array | number[], layer_counts: Uint32Array | number[], direction_sense: Float64Array | number[], offset: Float64Array | number[], layer_material_ids: Uint32Array | number[], layer_thicknesses: Float64Array | number[]): void;
     /**
      * Toggle the "render multilayer walls as a single solid" mode (issue #540).
      *
@@ -1572,7 +1582,7 @@ export class IfcAPI {
      * them and emits the aligned `styleFinishes`. Without this call that
      * finalize emits NaN finishes, as it always emitted colours only.
      */
-    setPrepassGeometryFinishes(geom_ids: Uint32Array, geom_finishes: Float32Array): void;
+    setPrepassGeometryFinishes(geom_ids: Uint32Array | number[], geom_finishes: Float32Array | number[]): void;
     /**
      * Enable or disable the PARAMETRIC rectangular-opening fast path (the
      * placement-frame, ground-truth-exact analytic cut) for `processGeometryBatch`.
@@ -1598,7 +1608,7 @@ export class IfcAPI {
      * swap), so the injected value survives. When this setter is never called
      * (native path, non-streaming callers), the lazy build path is unchanged.
      */
-    setReferencedRepmaps(ids: Uint32Array): void;
+    setReferencedRepmaps(ids: Uint32Array | number[]): void;
     /**
      * Toggle the tier-independent small-cut skip (#1286). When `true`,
      * `processGeometryBatch` drops `IfcBooleanResult` differences whose cutter is
@@ -1630,7 +1640,7 @@ export class IfcAPI {
      * Taking `Vec<u8>` (by value) means wasm-bindgen hands us ownership of the
      * single JS→wasm copy directly; we wrap it in `Arc` with no second copy.
      */
-    setSourceBytes(data: Uint8Array): void;
+    setSourceBytes(data: Uint8Array | number[]): void;
     /**
      * Install the prepass's authored metallic/roughness per style (#5582):
      * `styleFinishes` carries two floats per `styleIds` entry,
@@ -1646,7 +1656,7 @@ export class IfcAPI {
      * from (#5984). Occurrences that ride the instanced (IFNS) shard carry
      * theirs in the shard's per-instance finish field (v3).
      */
-    setStyleFinishes(style_ids: Uint32Array, style_finishes: Float32Array): void;
+    setStyleFinishes(style_ids: Uint32Array | number[], style_finishes: Float32Array | number[]): void;
     /**
      * Select the tessellation detail level applied by every subsequent
      * `processGeometryBatch` call (issue #976, step 4).
@@ -1680,14 +1690,14 @@ export class IfcAPI {
      * `rtcX/Y/Z` = `coordinateInfo.originShift` (IFC Z-up metres);
      * `unitScale` = metres per project length unit.
      */
-    simplifyMeshes(express_ids: Uint32Array, levels: Uint8Array, positions: Float32Array, normals: Float32Array, indices: Uint32Array, vertex_counts: Uint32Array, index_counts: Uint32Array, origins: Float64Array, local_to_world: Float64Array, local_to_world_present: Uint8Array, rtc_x: number, rtc_y: number, rtc_z: number, unit_scale: number, y_up: boolean): SimplifiedMeshes;
+    simplifyMeshes(express_ids: Uint32Array | number[], levels: Uint8Array | number[], positions: Float32Array | number[], normals: Float32Array | number[], indices: Uint32Array | number[], vertex_counts: Uint32Array | number[], index_counts: Uint32Array | number[], origins: Float64Array | number[], local_to_world: Float64Array | number[], local_to_world_present: Uint8Array | number[], rtc_x: number, rtc_y: number, rtc_z: number, unit_scale: number, y_up: boolean): SimplifiedMeshes;
     /**
      * Start an out-of-core session from the pre-pass preamble. Replaces any
      * previous content, like `setEntityIndex`. `reserve_bytes` sizes the
      * arena once (the host's budget plus headroom), so it never reallocates
      * below that; 0 lets it grow on demand.
      */
-    sparseBegin(preamble: Uint8Array, reserve_bytes: number): void;
+    sparseBegin(preamble: Uint8Array | number[], reserve_bytes: number): void;
     /**
      * End the session and free the arena.
      */
@@ -1696,12 +1706,12 @@ export class IfcAPI {
      * Ids reachable from `ids` within `max_depth` hops (`0xFFFFFFFF` for the
      * full closure) that are not installed yet, ascending.
      */
-    sparseExpand(ids: Uint32Array, max_depth: number): Uint32Array;
+    sparseExpand(ids: Uint32Array | number[], max_depth: number): Uint32Array;
     /**
      * Install records from one contiguous read. `spans` is flat
      * `[id, offset, length]` triples into `chunk`.
      */
-    sparseInstall(spans: Uint32Array, chunk: Uint8Array): void;
+    sparseInstall(spans: Uint32Array | number[], chunk: Uint8Array | number[]): void;
     /**
      * Forget results derived while a dependency was missing, before the batch
      * that reported the miss runs again.
@@ -1710,7 +1720,7 @@ export class IfcAPI {
     /**
      * Ids the file does not hold, so the walk stops asking for them.
      */
-    sparseMarkAbsent(ids: Uint32Array): void;
+    sparseMarkAbsent(ids: Uint32Array | number[]): void;
     /**
      * Drop every installed record but the preamble (the host's byte budget).
      * Mesh caches survive: they are keyed by entity id, not by arena offset.
@@ -1720,7 +1730,7 @@ export class IfcAPI {
      * Declare records that reference a target and must travel with it
      * (indexed colour and texture maps): `referrers[i]` references `targets[i]`.
      */
-    sparseSetInverseEdges(targets: Uint32Array, referrers: Uint32Array): void;
+    sparseSetInverseEdges(targets: Uint32Array | number[], referrers: Uint32Array | number[]): void;
     /**
      * `[arenaBytes, baseBytes, records, installedBytesTotal,
      * installedRecordsTotal, resets]`.
@@ -1745,17 +1755,17 @@ export class LandXmlTinStreamSession {
     free(): void;
     [Symbol.dispose](): void;
     abort(): void;
-    advanceChunk(data: Uint8Array): void;
+    advanceChunk(data: Uint8Array | number[]): void;
     /**
      * Drain only after the renderer has credited this many transport bytes.
      */
     drain(max_bytes: number): any;
-    finish(): any;
     /**
      * Start the resumable metadata cursor. Consumers must continue draining
      * until [`Self::output_pending`] is false, then abort/free the session.
      */
     finishCursor(): void;
+    finish(): any;
     header(): any;
     /**
      * Whether the host must grant more credited output drain capacity.
@@ -2284,7 +2294,7 @@ export class RetainedModelSession {
      * Callback exceptions reject the run after controller cleanup; terminate
      * the host Worker to cancel work immediately.
      */
-    run(content: Uint8Array, options: RetainedRunOptions, on_event: (event: RetainedSessionEvent) => void): Promise<RetainedRunSummary>;
+    run(content: Uint8Array | number[], options: RetainedRunOptions, on_event: (event: RetainedSessionEvent) => void): Promise<RetainedRunSummary>;
 }
 
 /**
@@ -2381,7 +2391,7 @@ export class SpacePlateHandle {
      * normalised to CCW; returns the new room patch. The room is its own
      * connected component — it does not merge into existing topology.
      */
-    addFace(coords: Float64Array, source: number): any;
+    addFace(coords: Float64Array | number[], source: number): any;
     /**
      * Bounding half-edges of a face paired with their source element —
      * `[{ edge, source }, …]` — for `IfcRelSpaceBoundary` at bake.
@@ -2425,7 +2435,7 @@ export class SpacePlateHandle {
      * interior). The room outline IS the net (inner-face) area; `gapBoundary`
      * gives the centre axis (½ thickness) and the gross outer face.
      */
-    static fromWallRects(rect_coords: Float64Array, snap_tolerance: number, min_area: number): SpacePlateHandle;
+    static fromWallRects(rect_coords: Float64Array | number[], snap_tolerance: number, min_area: number): SpacePlateHandle;
     /**
      * Face-based gap-room boundary as flat `[x0, y0, …]`: each edge pushed
      * OUTWARD (into the wall) by `factor × the source wall's half-thickness`.
@@ -2462,7 +2472,7 @@ export class SpacePlateHandle {
      * array (or all zeros) when thickness is unknown (centreline only).
      * `snapTolerance` / `minArea`: pass `<= 0` to take the defaults.
      */
-    constructor(seg_coords: Float64Array, seg_sources: Int32Array, seg_half_thickness: Float64Array, snap_tolerance: number, min_area: number);
+    constructor(seg_coords: Float64Array | number[], seg_sources: Int32Array | number[], seg_half_thickness: Float64Array | number[], snap_tolerance: number, min_area: number);
     /**
      * Sweep the whole plate clean: remove dangling spur walls, isolated nodes,
      * and redundant collinear nodes — the "clean up orphans" / eraser action.
@@ -2564,8 +2574,8 @@ export class SymbolicFillArea {
     readonly fillR: number;
     readonly geometryItemId: number | undefined;
     readonly hasHatching: boolean;
-    readonly hatchAngle: number;
     readonly hatchAngleSecondary: number;
+    readonly hatchAngle: number;
     readonly hatchLineWidth: number;
     readonly hatchSpacing: number;
     readonly holeCount: number;
@@ -2612,7 +2622,7 @@ export class SymbolicPolyline {
      */
     readonly points: Float32Array;
     /**
-     * Get representation identifier ("Plan", "Annotation", "FootPrint", "Axis")
+     * Get representation identifier ("Plan", "Annotation", "FootPrint", "Axis", or e.g. "Body" for a Plan-context symbol)
      */
     readonly repIdentifier: string;
     /**
@@ -2805,7 +2815,7 @@ export class ZoneSplitJs {
  * solid.free();
  * ```
  */
-export function clashIntersectionSolid(positions_a: Float32Array, indices_a: Uint32Array, positions_b: Float32Array, indices_b: Uint32Array): ClashIntersectionSolidJs;
+export function clashIntersectionSolid(positions_a: Float32Array | number[], indices_a: Uint32Array | number[], positions_b: Float32Array | number[], indices_b: Uint32Array | number[]): ClashIntersectionSolidJs;
 
 /**
  * `a - b`, keeping EVERY disjoint remnant.
@@ -2823,7 +2833,7 @@ export function difference2d(a: Contours2D, b: Contours2D): Contours2D;
  * Bounded host batch of baked Y-up meshes and controller-composed IFC frames.
  * Keys are full SHA256 hex strings, never truncated to the collator's u128 id.
  */
-export function encodeInstancedShard(meshes: { expressId: number; ifcType: string; positions: Float32Array; normals: Float32Array; indices: Uint32Array; color: number[]; worldFromObject: Float64Array; origin?: number[]; geometryClass?: number; geometryItemId?: number; material?: { metallic?: number; roughness?: number }; texture?: unknown }[], keys: string[], rtc: Float64Array): { shard: Uint8Array; flatIndices: Uint32Array; instanceCount: number; groupCount: number; verificationRejections: number };
+export function encodeInstancedShard(meshes: { expressId: number; ifcType: string; positions: Float32Array; normals: Float32Array; indices: Uint32Array; color: number[]; worldFromObject: Float64Array; origin?: number[]; geometryClass?: number; geometryItemId?: number; material?: { metallic?: number; roughness?: number }; texture?: unknown }[], keys: string[], rtc: Float64Array | number[]): { shard: Uint8Array; flatIndices: Uint32Array; instanceCount: number; groupCount: number; verificationRejections: number };
 
 /**
  * Get WASM memory to allow JavaScript to create TypedArray views
@@ -2871,7 +2881,7 @@ export function intersection2d(a: Contours2D, b: Contours2D): Contours2D;
  * }
  * ```
  */
-export function meshOutline2d(positions: Float32Array, indices: Uint32Array, axis: number, flipped: boolean): MeshOutlineJs | undefined;
+export function meshOutline2d(positions: Float32Array | number[], indices: Uint32Array | number[], axis: number, flipped: boolean): MeshOutlineJs | undefined;
 
 /**
  * Resolve a ring soup into disjoint outer/hole shapes without changing the
@@ -2945,7 +2955,7 @@ export function setGeometryProgressCallback(callback?: Function | null): void;
  * split.free();
  * ```
  */
-export function splitMeshByZones(positions: Float64Array, indices: Uint32Array, zones: Float64Array, footprints?: Float64Array | null, footprint_counts?: Uint32Array | null): ZoneSplitJs | undefined;
+export function splitMeshByZones(positions: Float64Array | number[], indices: Uint32Array | number[], zones: Float64Array | number[], footprints?: Float64Array | number[] | null, footprint_counts?: Uint32Array | number[] | null): ZoneSplitJs | undefined;
 
 /**
  * Trace closed outlines from slab points given in plane coordinates.
@@ -2953,7 +2963,7 @@ export function splitMeshByZones(positions: Float64Array, indices: Uint32Array, 
  * THROWS on invalid options or plane frame (unknown field, non-finite or
  * out-of-range value). Points that are not finite are skipped and counted.
  */
-export function traceScanOutline(plane_xy: Float32Array, options?: ScanOutlineOptionsJs | null, plane_frame?: ScanOutlinePlaneFrameJs | null): ScanOutlineJs;
+export function traceScanOutline(plane_xy: Float32Array | number[], options?: ScanOutlineOptionsJs | null, plane_frame?: ScanOutlinePlaneFrameJs | null): ScanOutlineJs;
 
 /**
  * `a ∪ b`.
@@ -3037,61 +3047,63 @@ export interface InitOutput {
     readonly clashsession_ingest: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => void;
     readonly clashsession_new: () => number;
     readonly clashsession_runRule: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => number;
-    readonly compactbatch_anchors: (a: number) => number;
-    readonly compactbatch_bounds: (a: number) => number;
-    readonly compactbatch_cells: (a: number) => number;
-    readonly compactbatch_indices: (a: number) => number;
-    readonly compactbatch_lodNormals: (a: number) => number;
+    readonly compactbatch_anchors: (a: number) => any;
+    readonly compactbatch_bounds: (a: number) => any;
+    readonly compactbatch_cells: (a: number) => any;
+    readonly compactbatch_indices: (a: number) => any;
+    readonly compactbatch_lodNormals: (a: number) => any;
     readonly compactbatch_meshCount: (a: number) => number;
     readonly compactbatch_normalModes: (a: number) => number;
-    readonly compactbatch_records: (a: number) => number;
-    readonly compactbatch_refusals: (a: number) => number;
-    readonly compactbatch_table: (a: number) => number;
-    readonly compactbatch_totals: (a: number) => number;
-    readonly compactbatch_windows: (a: number) => number;
-    readonly contours2d_bounds: (a: number) => number;
-    readonly contours2d_coords: (a: number) => number;
+    readonly compactbatch_records: (a: number) => any;
+    readonly compactbatch_refusals: (a: number) => any;
+    readonly compactbatch_table: (a: number) => any;
+    readonly compactbatch_totals: (a: number) => any;
+    readonly compactbatch_windows: (a: number) => any;
+    readonly contours2d_bounds: (a: number) => any;
+    readonly contours2d_coords: (a: number) => any;
     readonly contours2d_fromMeshOutline: (a: number) => number;
     readonly contours2d_isEmpty: (a: number) => number;
     readonly contours2d_new: (a: number, b: number, c: number, d: number, e: number) => void;
-    readonly contours2d_ring: (a: number, b: number) => number;
+    readonly contours2d_ring: (a: number, b: number) => any;
     readonly contours2d_ringCount: (a: number) => number;
-    readonly contours2d_ringLengths: (a: number) => number;
+    readonly contours2d_ringLengths: (a: number) => any;
     readonly contours2d_shapeCount: (a: number) => number;
-    readonly contours2d_shapeOffsets: (a: number) => number;
+    readonly contours2d_shapeOffsets: (a: number) => any;
     readonly difference2d: (a: number, b: number) => number;
-    readonly encodeInstancedShard: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly encodeInstancedShard: (a: number, b: any, c: any, d: number, e: number) => void;
+    readonly get_memory: () => any;
     readonly gridaxiscollection_getAxis: (a: number, b: number) => number;
     readonly gridaxiscollection_isEmpty: (a: number) => number;
     readonly gridaxiscollection_length: (a: number) => number;
     readonly gridaxisjs_axisId: (a: number) => number;
-    readonly gridaxisjs_end: (a: number) => number;
+    readonly gridaxisjs_end: (a: number) => any;
     readonly gridaxisjs_gridId: (a: number) => number;
-    readonly gridaxisjs_start: (a: number) => number;
+    readonly gridaxisjs_start: (a: number) => any;
     readonly gridaxisjs_tag: (a: number, b: number) => void;
     readonly ifcapi_addGlobalKeyPlan: (a: number, b: number, c: number, d: number, e: number) => void;
-    readonly ifcapi_buildPrePassOnce: (a: number, b: number, c: number) => number;
-    readonly ifcapi_buildPrePassStreaming: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
-    readonly ifcapi_buildPrePassStreamingSharded: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number) => void;
-    readonly ifcapi_buildPrePassStreamingShardedWithSourceFingerprint: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number) => void;
-    readonly ifcapi_buildPrePassStreamingWithSourceFingerprint: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
+    readonly ifcapi_buildPrePassOnce: (a: number, b: number, c: number) => any;
+    readonly ifcapi_buildPrePassStreaming: (a: number, b: number, c: number, d: number, e: any, f: number, g: number, h: number, i: number) => void;
+    readonly ifcapi_buildPrePassStreamingSharded: (a: number, b: number, c: number, d: number, e: any, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number) => void;
+    readonly ifcapi_buildPrePassStreamingShardedWithSourceFingerprint: (a: number, b: number, c: number, d: number, e: any, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number) => void;
+    readonly ifcapi_buildPrePassStreamingWithSourceFingerprint: (a: number, b: number, c: number, d: number, e: any, f: number, g: number, h: number, i: number) => void;
     readonly ifcapi_calibrateAppearancePlane: (a: number, b: number, c: number, d: number) => void;
     readonly ifcapi_catalogAppearance: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly ifcapi_clearPrePassCache: (a: number) => void;
     readonly ifcapi_createLandXmlTinStreamSession: (a: number, b: number, c: number, d: number) => void;
-    readonly ifcapi_diagnoseGeometry: (a: number, b: number, c: number) => number;
+    readonly ifcapi_diagnoseGeometry: (a: number, b: number, c: number) => any;
+    readonly ifcapi_doorTopology: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
     readonly ifcapi_exportCsv: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
     readonly ifcapi_exportDfjson: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly ifcapi_exportGlb: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => void;
     readonly ifcapi_exportGlbFromMeshes: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number, v: number, w: number) => void;
     readonly ifcapi_exportGlbNamedByGlobalId: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => void;
     readonly ifcapi_exportHbjson: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
-    readonly ifcapi_exportHbjsonWithStats: (a: number, b: number, c: number, d: number, e: number) => number;
+    readonly ifcapi_exportHbjsonWithStats: (a: number, b: number, c: number, d: number, e: number) => any;
     readonly ifcapi_exportIfcx: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly ifcapi_exportJson: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly ifcapi_exportJsonld: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => void;
     readonly ifcapi_exportKmzFromMeshes: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number, v: number, w: number, x: number, y: number, z: number, a1: number) => void;
-    readonly ifcapi_exportLandXmlTerrain: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
+    readonly ifcapi_exportLandXmlTerrain: (a: number, b: number, c: number, d: number, e: number, f: number, g: any) => void;
     readonly ifcapi_exportMerged: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
     readonly ifcapi_exportObj: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
     readonly ifcapi_exportStep: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => void;
@@ -3101,22 +3113,22 @@ export interface InitOutput {
     readonly ifcapi_extrusionDefinitions: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly ifcapi_finalizePrepassStyles: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number, v: number, w: number, x: number, y: number) => void;
     readonly ifcapi_finalizePrepassStylesFromSource: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number, p: number, q: number, r: number, s: number, t: number, u: number, v: number, w: number) => void;
-    readonly ifcapi_getMemory: (a: number) => number;
-    readonly ifcapi_getPipelineDiagnostics: (a: number) => number;
+    readonly ifcapi_getMemory: (a: number) => any;
+    readonly ifcapi_getPipelineDiagnostics: (a: number) => any;
     readonly ifcapi_inspectLandXmlAlignmentAtDistance: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly ifcapi_is_ready: (a: number) => number;
     readonly ifcapi_new: () => number;
-    readonly ifcapi_parseAlignmentLines: (a: number, b: number, c: number) => number;
-    readonly ifcapi_parseAlignmentLinesInFrame: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly ifcapi_parseAlignmentLines: (a: number, b: number, c: number) => any;
+    readonly ifcapi_parseAlignmentLinesInFrame: (a: number, b: number, c: number, d: number, e: any) => void;
     readonly ifcapi_parseGridAxes: (a: number, b: number, c: number) => number;
-    readonly ifcapi_parseGridAxesInFrame: (a: number, b: number, c: number, d: number, e: number) => void;
-    readonly ifcapi_parseGridLines: (a: number, b: number, c: number) => number;
-    readonly ifcapi_parseGridLinesInFrame: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly ifcapi_parseGridAxesInFrame: (a: number, b: number, c: number, d: number, e: any) => void;
+    readonly ifcapi_parseGridLines: (a: number, b: number, c: number) => any;
+    readonly ifcapi_parseGridLinesInFrame: (a: number, b: number, c: number, d: number, e: any) => void;
     readonly ifcapi_parseLandXmlSourceBytes: (a: number, b: number, c: number, d: number) => void;
-    readonly ifcapi_parseLandXmlSourceBytesWithOptions: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly ifcapi_parseLandXmlSourceBytesWithOptions: (a: number, b: number, c: number, d: number, e: any) => void;
     readonly ifcapi_parseLandXmlTinBytes: (a: number, b: number, c: number, d: number) => void;
     readonly ifcapi_parseSymbolicRepresentations: (a: number, b: number, c: number, d: number) => void;
-    readonly ifcapi_parseSymbolicRepresentationsInFrame: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly ifcapi_parseSymbolicRepresentationsInFrame: (a: number, b: number, c: number, d: number, e: any) => void;
     readonly ifcapi_planAnnotationPlane: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly ifcapi_planAppearance: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly ifcapi_planCapturedMesh: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
@@ -3140,13 +3152,13 @@ export interface InitOutput {
     readonly ifcapi_registerScanCorrespondences: (a: number, b: number, c: number, d: number) => void;
     readonly ifcapi_resolveStyledItemsShard: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly ifcapi_resolveStyledItemsShardFromSource: (a: number, b: number, c: number, d: number) => void;
-    readonly ifcapi_retainedModel: (a: number, b: number, c: number, d: number, e: number) => number;
+    readonly ifcapi_retainedModel: (a: number, b: number, c: number, d: number, e: number) => any;
     readonly ifcapi_retainedSources: (a: number, b: number, c: number, d: number, e: number) => number;
-    readonly ifcapi_scanEntitiesFast: (a: number, b: number, c: number) => number;
-    readonly ifcapi_scanEntitiesFastBytes: (a: number, b: number, c: number) => number;
-    readonly ifcapi_scanEntityIndexShard: (a: number, b: number, c: number, d: number, e: number) => number;
-    readonly ifcapi_scanEntityIndexShardFromSource: (a: number, b: number, c: number) => number;
-    readonly ifcapi_scanGeometryEntitiesFast: (a: number, b: number, c: number) => number;
+    readonly ifcapi_scanEntitiesFast: (a: number, b: number, c: number) => any;
+    readonly ifcapi_scanEntitiesFastBytes: (a: number, b: number, c: number) => any;
+    readonly ifcapi_scanEntityIndexShard: (a: number, b: number, c: number, d: number, e: number) => any;
+    readonly ifcapi_scanEntityIndexShardFromSource: (a: number, b: number, c: number) => any;
+    readonly ifcapi_scanGeometryEntitiesFast: (a: number, b: number, c: number) => any;
     readonly ifcapi_segmentScanPoints: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly ifcapi_setComputeGeometryHashes: (a: number, b: number, c: number) => void;
     readonly ifcapi_setEmitSparseFacts: (a: number, b: number) => void;
@@ -3177,6 +3189,7 @@ export interface InitOutput {
     readonly ifcapi_sparseStats: (a: number, b: number) => void;
     readonly ifcapi_sparseTakeMisses: (a: number, b: number) => void;
     readonly ifcapi_version: (a: number, b: number) => void;
+    readonly init: () => void;
     readonly instanceMinOccurrences: () => number;
     readonly intersection2d: (a: number, b: number) => number;
     readonly landxmltinstreamsession_abort: (a: number) => void;
@@ -3190,14 +3203,14 @@ export interface InitOutput {
     readonly landxmltinstreamsession_queuedEvents: (a: number) => number;
     readonly meshOutline2d: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly meshcollection_buildingRotation: (a: number, b: number) => void;
-    readonly meshcollection_diagnostics: (a: number) => number;
+    readonly meshcollection_diagnostics: (a: number) => any;
     readonly meshcollection_encodeCompact: (a: number, b: number, c: number) => number;
-    readonly meshcollection_geometryAabbValues: (a: number) => number;
-    readonly meshcollection_geometryClosureFlags: (a: number) => number;
+    readonly meshcollection_geometryAabbValues: (a: number) => any;
+    readonly meshcollection_geometryClosureFlags: (a: number) => any;
     readonly meshcollection_geometryHashCount: (a: number) => number;
-    readonly meshcollection_geometryHashIds: (a: number) => number;
-    readonly meshcollection_geometryHashValues: (a: number) => number;
-    readonly meshcollection_geometryVolumeValues: (a: number) => number;
+    readonly meshcollection_geometryHashIds: (a: number) => any;
+    readonly meshcollection_geometryHashValues: (a: number) => any;
+    readonly meshcollection_geometryVolumeValues: (a: number) => any;
     readonly meshcollection_get: (a: number, b: number) => number;
     readonly meshcollection_hasRtcOffset: (a: number) => number;
     readonly meshcollection_length: (a: number) => number;
@@ -3213,65 +3226,66 @@ export interface InitOutput {
     readonly meshdatajs_geometryItemId: (a: number) => number;
     readonly meshdatajs_hasTexture: (a: number) => number;
     readonly meshdatajs_ifcType: (a: number, b: number) => void;
-    readonly meshdatajs_indices: (a: number) => number;
+    readonly meshdatajs_indices: (a: number) => any;
     readonly meshdatajs_localBounds: (a: number, b: number) => void;
     readonly meshdatajs_localToWorld: (a: number, b: number) => void;
     readonly meshdatajs_materialId: (a: number) => number;
     readonly meshdatajs_metallic: (a: number) => number;
-    readonly meshdatajs_normals: (a: number) => number;
-    readonly meshdatajs_origin: (a: number) => number;
-    readonly meshdatajs_positions: (a: number) => number;
+    readonly meshdatajs_normals: (a: number) => any;
+    readonly meshdatajs_origin: (a: number) => any;
+    readonly meshdatajs_positions: (a: number) => any;
     readonly meshdatajs_roughness: (a: number) => number;
     readonly meshdatajs_shadingColor: (a: number, b: number) => void;
     readonly meshdatajs_textureHeight: (a: number) => number;
     readonly meshdatajs_textureId: (a: number) => number;
     readonly meshdatajs_textureRepeatS: (a: number) => number;
     readonly meshdatajs_textureRepeatT: (a: number) => number;
-    readonly meshdatajs_textureRgba: (a: number) => number;
+    readonly meshdatajs_textureRgba: (a: number) => any;
     readonly meshdatajs_textureUrl: (a: number, b: number) => void;
     readonly meshdatajs_textureWidth: (a: number) => number;
     readonly meshdatajs_triangleCount: (a: number) => number;
-    readonly meshdatajs_uvs: (a: number) => number;
+    readonly meshdatajs_uvs: (a: number) => any;
     readonly meshdatajs_vertexCount: (a: number) => number;
     readonly meshoutlinejs_axisMax: (a: number) => number;
     readonly meshoutlinejs_axisMin: (a: number) => number;
-    readonly meshoutlinejs_contour: (a: number, b: number) => number;
+    readonly meshoutlinejs_contour: (a: number, b: number) => any;
+    readonly meshoutlinejs_contourCount: (a: number) => number;
     readonly partitionedbatch_instancedOccurrences: (a: number) => number;
     readonly partitionedbatch_takeMeshes: (a: number) => number;
     readonly partitionedbatch_takeShard: (a: number, b: number) => void;
     readonly profilecollection_get: (a: number, b: number) => number;
     readonly profilecollection_length: (a: number) => number;
-    readonly profilecollection_skippedExpressIds: (a: number) => number;
+    readonly profilecollection_skippedExpressIds: (a: number) => any;
     readonly profileentryjs_expressId: (a: number) => number;
     readonly profileentryjs_extrusionDepth: (a: number) => number;
-    readonly profileentryjs_extrusionDir: (a: number) => number;
-    readonly profileentryjs_holeCounts: (a: number) => number;
-    readonly profileentryjs_holePoints: (a: number) => number;
+    readonly profileentryjs_extrusionDir: (a: number) => any;
+    readonly profileentryjs_holeCounts: (a: number) => any;
+    readonly profileentryjs_holePoints: (a: number) => any;
     readonly profileentryjs_ifcType: (a: number, b: number) => void;
     readonly profileentryjs_modelIndex: (a: number) => number;
-    readonly profileentryjs_outerPoints: (a: number) => number;
-    readonly profileentryjs_transform: (a: number) => number;
+    readonly profileentryjs_outerPoints: (a: number) => any;
+    readonly profileentryjs_transform: (a: number) => any;
     readonly resolve2d: (a: number) => number;
     readonly retainedbrowsercancellation_retire: (a: number) => void;
     readonly retainedbrowserexecutor_cancellation: (a: number) => number;
-    readonly retainedbrowserexecutor_capabilities: (a: number) => number;
+    readonly retainedbrowserexecutor_capabilities: (a: number) => any;
     readonly retainedbrowserexecutor_new: (a: number) => void;
-    readonly retainedbrowserexecutor_qualifyNumericalRoutes: (a: number) => number;
+    readonly retainedbrowserexecutor_qualifyNumericalRoutes: (a: number) => any;
     readonly retainedbrowserexecutor_retire: (a: number) => void;
-    readonly retainedbrowsersources_execute: (a: number, b: number, c: number, d: number, e: number, f: number) => number;
+    readonly retainedbrowsersources_execute: (a: number, b: number, c: number, d: number, e: number, f: number) => any;
     readonly retainedbrowsersources_refused: (a: number, b: number) => void;
     readonly retainedbrowsersources_sources: (a: number, b: number) => void;
-    readonly retainedmodelrun_next: (a: number) => number;
+    readonly retainedmodelrun_next: (a: number) => any;
     readonly retainedmodelsession_new: () => number;
-    readonly retainedmodelsession_run: (a: number, b: number, c: number, d: number, e: number) => number;
-    readonly scanoutlinejs_coords: (a: number) => number;
+    readonly retainedmodelsession_run: (a: number, b: number, c: number, d: any, e: any) => any;
+    readonly scanoutlinejs_coords: (a: number) => any;
     readonly scanoutlinejs_diagnostics: (a: number, b: number) => void;
     readonly scanoutlinejs_ringCount: (a: number) => number;
-    readonly scanoutlinejs_ringLengths: (a: number) => number;
-    readonly scanoutlinejs_ringParents: (a: number) => number;
+    readonly scanoutlinejs_ringLengths: (a: number) => any;
+    readonly scanoutlinejs_ringParents: (a: number) => any;
     readonly scanoutlinejs_shapeCount: (a: number) => number;
-    readonly scanoutlinejs_shapeOffsets: (a: number) => number;
-    readonly scanoutlinejs_worldCoords: (a: number) => number;
+    readonly scanoutlinejs_shapeOffsets: (a: number) => any;
+    readonly scanoutlinejs_worldCoords: (a: number) => any;
     readonly setGeometryProgressCallback: (a: number) => void;
     readonly simplifiedmeshes_cavitiesDropped: (a: number, b: number) => void;
     readonly simplifiedmeshes_elementIds: (a: number, b: number) => void;
@@ -3333,18 +3347,19 @@ export interface InitOutput {
     readonly symbolicfillarea_hatchLineWidth: (a: number) => number;
     readonly symbolicfillarea_hatchSpacing: (a: number) => number;
     readonly symbolicfillarea_holeCount: (a: number) => number;
-    readonly symbolicfillarea_holesOffsets: (a: number) => number;
+    readonly symbolicfillarea_holesOffsets: (a: number) => any;
     readonly symbolicfillarea_ifcType: (a: number, b: number) => void;
     readonly symbolicfillarea_pointCount: (a: number) => number;
-    readonly symbolicfillarea_points: (a: number) => number;
+    readonly symbolicfillarea_points: (a: number) => any;
     readonly symbolicfillarea_repIdentifier: (a: number, b: number) => void;
     readonly symbolicfillarea_worldY: (a: number) => number;
     readonly symbolicpolyline_expressId: (a: number) => number;
     readonly symbolicpolyline_ifcType: (a: number, b: number) => void;
     readonly symbolicpolyline_isClosed: (a: number) => number;
     readonly symbolicpolyline_pointCount: (a: number) => number;
-    readonly symbolicpolyline_points: (a: number) => number;
+    readonly symbolicpolyline_points: (a: number) => any;
     readonly symbolicpolyline_repIdentifier: (a: number, b: number) => void;
+    readonly symbolicpolyline_worldY: (a: number) => number;
     readonly symbolicrepresentationcollection_circleCount: (a: number) => number;
     readonly symbolicrepresentationcollection_fillCount: (a: number) => number;
     readonly symbolicrepresentationcollection_getCircle: (a: number, b: number) => number;
@@ -3360,43 +3375,43 @@ export interface InitOutput {
     readonly symbolicrepresentationcollection_truncatedLimit: (a: number) => number;
     readonly symbolicrepresentationcollection_truncatedReason: (a: number, b: number) => void;
     readonly symbolictext_alignment: (a: number, b: number) => void;
+    readonly symbolictext_colorA: (a: number) => number;
+    readonly symbolictext_colorB: (a: number) => number;
+    readonly symbolictext_colorG: (a: number) => number;
+    readonly symbolictext_colorR: (a: number) => number;
     readonly symbolictext_content: (a: number, b: number) => void;
+    readonly symbolictext_dirX: (a: number) => number;
+    readonly symbolictext_dirY: (a: number) => number;
+    readonly symbolictext_expressId: (a: number) => number;
+    readonly symbolictext_height: (a: number) => number;
     readonly symbolictext_ifcType: (a: number, b: number) => void;
     readonly symbolictext_repIdentifier: (a: number, b: number) => void;
+    readonly symbolictext_targetPx: (a: number) => number;
+    readonly symbolictext_worldY: (a: number) => number;
     readonly symbolictext_x: (a: number) => number;
     readonly symbolictext_y: (a: number) => number;
     readonly traceScanOutline: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly union2d: (a: number, b: number) => number;
     readonly version: (a: number) => void;
-    readonly zonepiecejs_indices: (a: number) => number;
-    readonly zonepiecejs_positions: (a: number) => number;
+    readonly zonepiecejs_indices: (a: number) => any;
+    readonly zonepiecejs_positions: (a: number) => any;
+    readonly zonepiecejs_volume: (a: number) => number;
     readonly zonepiecejs_zoneIndex: (a: number) => number;
     readonly zonesplitjs_piece: (a: number, b: number) => number;
     readonly zonesplitjs_pieceCount: (a: number) => number;
     readonly zonesplitjs_remainderFailed: (a: number) => number;
-    readonly meshoutlinejs_contourCount: (a: number) => number;
-    readonly get_memory: () => number;
-    readonly symbolicpolyline_worldY: (a: number) => number;
-    readonly symbolictext_colorA: (a: number) => number;
-    readonly symbolictext_colorB: (a: number) => number;
-    readonly symbolictext_colorG: (a: number) => number;
-    readonly symbolictext_colorR: (a: number) => number;
-    readonly symbolictext_dirX: (a: number) => number;
-    readonly symbolictext_dirY: (a: number) => number;
-    readonly symbolictext_expressId: (a: number) => number;
-    readonly symbolictext_height: (a: number) => number;
-    readonly symbolictext_targetPx: (a: number) => number;
-    readonly symbolictext_worldY: (a: number) => number;
-    readonly zonepiecejs_volume: (a: number) => number;
     readonly zonesplitjs_sumErrorRel: (a: number) => number;
     readonly zonesplitjs_wholeVolume: (a: number) => number;
-    readonly init: () => void;
     readonly __wbindgen_export: (a: number, b: number) => number;
     readonly __wbindgen_export2: (a: number, b: number, c: number, d: number) => number;
-    readonly __wbindgen_export3: (a: number) => void;
-    readonly __wbindgen_export4: (a: number, b: number, c: number) => void;
-    readonly __wbindgen_export5: (a: number, b: number) => void;
+    readonly __wbindgen_export3: (a: number, b: number, c: number) => void;
+    readonly __wbindgen_export4: (a: number) => void;
+    readonly __wbindgen_export5: () => number;
+    readonly __wbindgen_externrefs: WebAssembly.Table;
+    readonly __wbindgen_export6: (a: number, b: number) => void;
     readonly __wbindgen_add_to_stack_pointer: (a: number) => number;
+    readonly __wbindgen_export7: (a: number) => void;
+    readonly __wbindgen_export8: (a: number, b: number) => void;
     readonly __wbindgen_start: () => void;
 }
 

@@ -235,7 +235,17 @@ export interface ClashReview {
   comment?: string;
   /** Epoch-ms of the last edit — lets a merge keep the newest entry. */
   updatedAt?: number;
+  /**
+   * Why an `accepted` clash was accepted, when that is more than "accepted":
+   * `'ignored'` marks a clash the team decided is not a real clash. Optional
+   * and additive: a reader that does not know it still sees `accepted`, which
+   * is what the decision means for every status-based rule (aggregation, BCF).
+   */
+  disposition?: ClashReviewDisposition;
 }
+
+/** The kinds of acceptance a review can record (see {@link ClashReview.disposition}). */
+export type ClashReviewDisposition = 'ignored';
 
 export interface ClashSummary {
   total: number;

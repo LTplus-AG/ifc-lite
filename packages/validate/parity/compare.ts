@@ -4,8 +4,15 @@
 
 /** Per-rule agreement between our findings and the oracle's, at instance level. */
 
-import type { ValidationFinding } from '../src/index.js';
-import { keyString, oracleKey, ourKey, ruleFamily, type OracleFinding } from './normalize.js';
+import type { SchemaRuntime, ValidationFinding } from '../src/index.js';
+import { keyString, oracleKey, ourKey, ruleFamily, type Keyed, type OracleFinding } from './normalize.js';
+
+const INVERSE_PREFIX = 'inverse-cardinality:';
+
+function unqualifiedInverse(key: Keyed): Keyed {
+  if (!key.rule.startsWith(INVERSE_PREFIX) || !key.rule.includes('.')) return key;
+  return { ...key, rule: INVERSE_PREFIX + key.rule.slice(key.rule.lastIndexOf('.') + 1) };
+}
 
 export interface FileComparison {
   path: string;
@@ -40,15 +47,42 @@ export function compareFile(
   milliseconds: number,
   targets?: string,
   oracleError?: string,
+  attributeSchema?: SchemaRuntime,
 ): FileComparison {
   const counts = new Map<string, number>();
-  for (const f of oracle) {
-    const key = keyString(oracleKey(f));
+  const entityByInstance = new Map<number, string>();
+  for (const finding of ours) {
+    if (finding.instance !== undefined && finding.entity) entityByInstance.set(finding.instance, finding.entity);
+  }
+  const oracleKeys = oracle.map(f => {
+    const concrete = f.instance === null || f.instance === undefined ? undefined : entityByInstance.get(f.instance);
+    return oracleKey(f, concrete, attributeSchema);
+  });
+  const ourKeys = ours.map(f => ourKey(f, attributeSchema));
+  const inverseOwners = new Map<string, Set<string>>();
+  if (!attributeSchema) {
+    for (const key of [...oracleKeys, ...ourKeys]) {
+      const bare = unqualifiedInverse(key);
+      if (bare === key) continue;
+      const group = keyString(bare);
+      const owners = inverseOwners.get(group) ?? new Set<string>();
+      owners.add(key.rule);
+      inverseOwners.set(group, owners);
+    }
+  }
+  const comparisonKey = (key: Keyed): string => {
+    const bare = keyString(unqualifiedInverse(key));
+    // Without schema metadata, compare a concrete name with a declaring name
+    // only when the findings identify a single declaring owner for this slot.
+    return inverseOwners.get(bare)?.size === 1 ? bare : keyString(key);
+  };
+  for (const finding of oracleKeys) {
+    const key = comparisonKey(finding);
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
   const tp: string[] = [], fp: string[] = [], fn: string[] = [];
-  for (const f of ours) {
-    const key = keyString(ourKey(f));
+  for (const finding of ourKeys) {
+    const key = comparisonKey(finding);
     const left = counts.get(key) ?? 0;
     if (left > 0) {
       tp.push(key);

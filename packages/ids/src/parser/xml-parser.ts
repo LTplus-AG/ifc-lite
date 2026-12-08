@@ -9,7 +9,6 @@
 
 import type {
   IDSDocument,
-  IDSInfo,
   IDSSpecification,
   IDSApplicability,
   IDSRequirement,
@@ -27,14 +26,16 @@ import type {
   PartOfRelation,
 } from '../types.js';
 
+import { schemaFromIdentifier } from '@ifc-lite/parser';
 import {
   getChildElement,
   getChildElements,
   getChildElementNS,
-  getChildText,
   uriOf,
 } from './dom.js';
 import { parseRestriction } from './parse-restriction.js';
+import { markNameAuthored } from './authored-values.js';
+import { parseInfo } from './parse-info.js';
 import { applyIds11Preview } from '../preview/parse-ids11.js';
 import type { IDSPreviewFlags } from '../preview/types.js';
 
@@ -168,25 +169,6 @@ export function parseIDS(xmlContent: string | ArrayBuffer, options?: ParseIDSOpt
   return document;
 }
 
-/** Parse the <info> section */
-function parseInfo(root: Element): IDSInfo {
-  const info = getChildElement(root, 'info');
-  if (!info) {
-    return { title: 'Untitled IDS' };
-  }
-
-  return {
-    title: getChildText(info, 'title') || 'Untitled IDS',
-    copyright: getChildText(info, 'copyright'),
-    version: getChildText(info, 'version'),
-    author: getChildText(info, 'author'),
-    date: getChildText(info, 'date'),
-    purpose: getChildText(info, 'purpose'),
-    milestone: getChildText(info, 'milestone'),
-    description: getChildText(info, 'description'),
-  };
-}
-
 /** Parse the <specifications> section */
 function parseSpecifications(root: Element): IDSSpecification[] {
   const specsContainer = getChildElement(root, 'specifications');
@@ -202,7 +184,8 @@ function parseSpecifications(root: Element): IDSSpecification[] {
  * Parse a single <specification>
  */
 function parseSpecification(el: Element, index: number): IDSSpecification {
-  const name = el.getAttribute('name') || `Specification ${index + 1}`;
+  const nameAttr = el.getAttribute('name');
+  const name = nameAttr || `Specification ${index + 1}`;
   const ifcVersionAttr = el.getAttribute('ifcVersion') || 'IFC4';
 
   // Parse IFC versions (can be space-separated)
@@ -266,7 +249,7 @@ function parseSpecification(el: Element, index: number): IDSSpecification {
     ? parseRequirements(requirementsEl)
     : [];
 
-  return {
+  const spec: IDSSpecification = {
     id: el.getAttribute('identifier') || `spec-${index}`,
     name,
     description: el.getAttribute('description') || undefined,
@@ -279,28 +262,20 @@ function parseSpecification(el: Element, index: number): IDSSpecification {
     minOccurs,
     maxOccurs,
   };
+  // An authored "Specification <n>" is a name, not the fill-in (#10542).
+  if (nameAttr) markNameAuthored(spec);
+  return spec;
 }
 
 /**
- * Normalize IFC version string
+ * Normalize an IFC version string by the parser's FILE_SCHEMA family rule, so
+ * `IFC4X3_ADD2` and an IFC 4.4 draft (`IFC4X4_DEV_*`) are IFC4X3 here as they
+ * are for a model. IDS has no IFC5 version.
  */
 function normalizeIfcVersion(version: string): IFCVersion | null {
-  const upper = version.toUpperCase().replace(/[^A-Z0-9]/g, '');
-  switch (upper) {
-    case 'IFC2X3':
-      return 'IFC2X3';
-    case 'IFC4':
-      return 'IFC4';
-    case 'IFC4X3':
-    case 'IFC4X3ADD2':
-      return 'IFC4X3';
-    default:
-      // Try to match common patterns
-      if (upper.startsWith('IFC4X3')) return 'IFC4X3';
-      if (upper.startsWith('IFC4')) return 'IFC4';
-      if (upper.startsWith('IFC2X3')) return 'IFC2X3';
-      return null;
-  }
+  // No `toUpperCase()`: `schemaFromIdentifier` folds ASCII only, as the model parser does.
+  const family = schemaFromIdentifier(version.replace(/[^A-Za-z0-9]/g, ''));
+  return family === undefined || family === 'IFC5' ? null : family;
 }
 
 /**

@@ -29,10 +29,12 @@ Two more sources are built in:
 - **BIMcollab Documents** opens models from the BIMcollab space you connected for BCF, with no second sign-in. The saved BCF connection must point at a BIMcollab server and its access token must carry the space ID; any other BCF server or an opaque token leaves the source disconnected. Requests go through the same-origin `/api/bimcollab` relay. Set `VITE_SOURCE_BIMCOLLAB=false` to hide it on a deployment without that relay. See the [BIMcollab package](https://github.com/LTplus-AG/ifc-lite/blob/main/packages/source-bimcollab/README.md).
 - **buildagil** appears only when the build sets `VITE_BUILDAGIL_CLIENT_ID`. Sign-in also needs the `/api/buildagil` relay to hold the matching `BUILDAGIL_CLIENT_ID`. See the [buildagil package](https://github.com/LTplus-AG/ifc-lite/blob/main/packages/source-buildagil/README.md) for the relay variables.
 
-## Local OCI registry demo
+## OCI Registry
 
-For a local sign-in, pull, edit and publish walkthrough, see the
-[local registry guide](local-registry.md).
+Turn on **OCI Registry** in **Settings → Feature Flags** to add OCI file stores
+in Cloud storage and open registry links. The choice is saved in this browser.
+See the [registry guide](local-registry.md) for hosted file-store setup and a
+local pull, edit and publish walkthrough.
 
 ## Saving back to a source
 

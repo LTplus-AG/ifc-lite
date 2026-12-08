@@ -69,14 +69,42 @@ export function instanceCandidate(occ: SharedShapeOccurrence): boolean {
  */
 export const MAX_INSTANCE_ORIGIN_M = 1e4;
 
+/** Where {@link occurrenceMesh} writes one occurrence's copy (views sized to its shape). */
+export interface OccurrenceArrays { positions: Float32Array; normals: Float32Array; indices: Uint32Array }
+
+/**
+ * Views for `pairs`' copies, in order, into one positions, one normals and one indices buffer sized for them
+ * all. A batch's flat occurrences used to get three buffers each; tens of thousands of them per batch kept
+ * the garbage collector busy with buffers it then had to track and sweep while every model stayed resident.
+ * The copies stay distinct (each is its own range), so a rotation written into one touches no other.
+ * Like the decoder's shared batch buffers, never transfer one occurrence's buffer.
+ */
+export function pooledOccurrenceArrays(pairs: readonly (readonly [SharedShape, SharedShapeOccurrence])[]): OccurrenceArrays[] {
+  let p = 0, n = 0, i = 0;
+  for (const [shape] of pairs) { p += shape.positions.length; n += shape.normals.length; i += shape.indices.length; }
+  const positions = new Float32Array(p), normals = new Float32Array(n), indices = new Uint32Array(i);
+  p = 0; n = 0; i = 0;
+  return pairs.map(([shape]) => {
+    const views = {
+      positions: positions.subarray(p, p += shape.positions.length),
+      normals: normals.subarray(n, n += shape.normals.length),
+      indices: indices.subarray(i, i += shape.indices.length),
+    };
+    views.indices.set(shape.indices);
+    return views;
+  });
+}
+
 /**
  * One occurrence as the flat mesh the decoder would have produced for its row:
  * the block copied, rotated, and placed by `origin` (omitted at zero), with the
  * same arithmetic as `applyInstanceRotation`.
  */
-export function occurrenceMesh(shape: SharedShape, occ: SharedShapeOccurrence): ServerMeshData {
-  const positions = new Float32Array(shape.positions);
-  const normals = new Float32Array(shape.normals);
+export function occurrenceMesh(shape: SharedShape, occ: SharedShapeOccurrence, into?: OccurrenceArrays): ServerMeshData {
+  const positions = into?.positions ?? new Float32Array(shape.positions.length);
+  const normals = into?.normals ?? new Float32Array(shape.normals.length);
+  positions.set(shape.positions);
+  normals.set(shape.normals);
   const r = occ.rotation;
   if (r) {
     for (const buf of [positions, normals]) {
@@ -93,7 +121,7 @@ export function occurrenceMesh(shape: SharedShape, occ: SharedShapeOccurrence): 
     ifc_type: occ.ifc_type,
     positions,
     normals,
-    indices: new Uint32Array(shape.indices),
+    indices: into?.indices ?? new Uint32Array(shape.indices),
     color: occ.color,
     ...(occ.origin.some((v) => v !== 0) ? { origin: occ.origin } : {}),
     ...(occ.geometry_item_id !== undefined ? { geometry_item_id: occ.geometry_item_id } : {}),
@@ -115,12 +143,12 @@ export class SharedShapeRouting {
   /** Split `shapes` into the shapes to instance (candidate occurrences only) and flat meshes for the rest. */
   split(shapes: readonly SharedShape[] | undefined): { instanced: SharedShape[]; flat: ServerMeshData[] } {
     const instanced: SharedShape[] = [];
-    const flat: ServerMeshData[] = [];
+    const flatPairs: [SharedShape, SharedShapeOccurrence][] = [];
     for (const shape of shapes ?? []) {
       const candidates: SharedShapeOccurrence[] = [];
       for (const occ of shape.occurrences) {
         if (instanceCandidate(occ)) candidates.push(occ);
-        else flat.push(occurrenceMesh(shape, occ));
+        else flatPairs.push([shape, occ]);
       }
       if (candidates.length === 0) continue;
       const key = shape.stream_wide ? `${shape.vertex_start}:${shape.positions.length}:${shape.index_start}:${shape.indices.length}` : null;
@@ -128,8 +156,10 @@ export class SharedShapeRouting {
       const total = (key === null ? 0 : this.seen.get(key) ?? shape.flat_before ?? 0) + candidates.length;
       if (key !== null) this.seen.set(key, total);
       if (total >= INSTANCE_MIN_OCCURRENCES) instanced.push({ ...shape, occurrences: candidates });
-      else for (const occ of candidates) flat.push(occurrenceMesh(shape, occ));
+      else for (const occ of candidates) flatPairs.push([shape, occ]);
     }
+    const arrays = pooledOccurrenceArrays(flatPairs);
+    const flat = flatPairs.map(([shape, occ], k) => occurrenceMesh(shape, occ, arrays[k]));
     return { instanced, flat };
   }
 }

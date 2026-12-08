@@ -90,7 +90,6 @@ export async function loadPlaygroundGeometry(
       );
       if (cb.isCancelled()) return;
       const meshes = result.meshes ?? [];
-      // eslint-disable-next-line no-console
       console.log('[playground-viewer] geometry result:', {
         meshCount: meshes.length,
         firstMeshVerts: meshes[0]?.positions?.length,
@@ -111,7 +110,6 @@ export async function loadPlaygroundGeometry(
   } catch (err) {
     if (cb.isCancelled()) return;
     cb.onEmpty?.();
-    // eslint-disable-next-line no-console
     console.error('[playground-viewer] geometry processing failed', err);
     cb.setPhase('error');
     cb.setPhaseMsg({ text: err instanceof Error ? err.message : String(err) });

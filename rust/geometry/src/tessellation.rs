@@ -165,6 +165,18 @@ impl TessellationQuality {
         }
     }
 
+    /// Chord deviation budget, in model units, for a curve sampled adaptively:
+    /// [`CHORD_TOL_M`](crate::math::tol::CHORD_TOL_M) converted through
+    /// `length_unit_scale` (metres per model unit) and divided by the density
+    /// factor squared, because a chord's sagitta shrinks with the square of
+    /// its step. Segment counts then scale with the density factor, like
+    /// [`scale_segments`].
+    #[inline]
+    pub fn chord_tolerance(self, length_unit_scale: f64) -> f64 {
+        let f = self.density_factor();
+        crate::math::tol::CHORD_TOL_M / length_unit_scale / (f * f)
+    }
+
     /// Ring segment count for an `IfcSweptDiskSolid` of outer radius `radius_m`
     /// (metres).
     ///

@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { useEffect, useState, type PointerEvent } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import type { PdfRect } from '@/lib/appearance/pdf/types.js';
@@ -19,7 +20,8 @@ function Margin({ name, labelKey, ariaLabelKey, value, maximum, onChange, onInva
   const { t } = useTranslation();
   const [text, setText] = useState(displayMm(value));
   const invalid = text.trim() === '' || !Number.isFinite(Number(text)) || Number(text) < 0 || Number(text) >= maximum * mmPerPoint;
-  useEffect(() => { setText(displayMm(value)); onInvalid(name, false); }, [value, name, onInvalid]);
+  if (useChanged([value, name, onInvalid])) setText(displayMm(value));
+  useEffect(() => { onInvalid(name, false); }, [value, name, onInvalid]);
   useEffect(() => () => onInvalid(name, false), [name, onInvalid]);
   return <label className="block space-y-1 text-xs text-muted-foreground"><span>{t(labelKey)}</span>
     <Input aria-label={t(ariaLabelKey)} type="number" min="0" step="any"

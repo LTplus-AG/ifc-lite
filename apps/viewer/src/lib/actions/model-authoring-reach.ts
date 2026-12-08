@@ -79,7 +79,7 @@ export function reachParams(batch: ModelAuthoringBatch, op: ReachOp, boundary: E
 /** Native expected-state pins are checked again inside the unpublished/committing
  * draft, so earlier edits in the batch cannot silently alter the approved input. */
 export function writeAuthoringReach(batch: ModelAuthoringBatch, store: IfcDataStore, editor: StoreEditor, id: number,
-  op: ReachOp, boundary: ElementId | undefined, refs: ReadonlyMap<string, number>) {
+  op: ReachOp, boundary: ElementId | undefined, refs: ReadonlyMap<string, number>): ReturnType<typeof trimExtendElementInStore> {
   const view = editor.getMutationView();
   if (!uniqueSplitGuid(store, editor, op.target.globalId)) throw new Error('The native Trim/Extend target GlobalId is not unique');
   if ('wall' in op.boundary && !('ref' in op.boundary.wall) && !uniqueSplitGuid(store, editor, op.boundary.wall.globalId)) {

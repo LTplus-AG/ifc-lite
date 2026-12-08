@@ -2,7 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { useTranslation } from '@/i18n';
 import {
   landXmlPlanSourcePage,
@@ -185,14 +186,14 @@ export function LandXmlModelSourceNavigation({ modelId, document, selected, onSe
     [boundedPipePage, document.pipeNetworks],
   );
 
-  useEffect(() => {
+  if (useChanged([modelId, document])) {
     setSurfacePage(0);
     setOverlayPage(0);
     setRecordPage(0);
     setDiagnosticPage(0);
     setPlanPage(0);
     setPipePage(0);
-  }, [modelId, document]);
+  }
 
   return <>
     <NavigationSection title={t('properties.modelMetadata.sourceSurfaceRecords')}>

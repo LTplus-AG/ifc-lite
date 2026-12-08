@@ -86,9 +86,6 @@ bytes = "1.5"
 
 # Compression/decompression
 flate2 = "1.0"
-# .ifcZIP container unwrapping (issue #1494). Same crate/features as
-# rust/export; DEFLATE + store cover every real buildingSMART container.
-zip.workspace = true
 
 # Base64 encoding for SSE payloads
 base64 = "0.23"
@@ -106,6 +103,9 @@ tower = { version = "0.5", features = ["util"] }
 # Production writes and replays LZ4_RAW only (SERVER-34), so `zstd` (and its C
 # `zstd-sys`) is a bench-only feature rather than a runtime one.
 parquet = { workspace = true, features = ["zstd"] }
+# Builds `.ifcZIP` fixtures for the upload tests; production unwraps through
+# `ifc_lite_processing::unwrap_ifczip`.
+zip.workspace = true
 
 [[bench]]
 name = "serialization"

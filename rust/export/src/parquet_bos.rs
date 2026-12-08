@@ -14,24 +14,32 @@
 //! asserts the current (narrower) table set explicitly so this gap can't widen
 //! further without a test failure.
 //!
-//! Native-only (feature `parquet-bos`): parquet's native compression and the zip writer
-//! don't target wasm32 cleanly, and `.bos` isn't a browser-exposed format, so this stays
-//! out of the wasm bundle. Server / CLI builds opt in.
+//! Feature `parquet-bos` (off by default, uncompressed Parquet so it builds for wasm32):
+//! its own wasm payload (`rust/geoparquet-wasm`) carries it, the default engine never does.
 
 use std::io::Write;
 use std::sync::Arc;
 
 use arrow::array::{ArrayRef, BooleanArray, Float32Array, StringArray, UInt32Array};
+use arrow::datatypes::Schema;
 use arrow::record_batch::RecordBatch;
 use parquet::arrow::ArrowWriter;
+use parquet::file::metadata::KeyValue;
+use parquet::file::properties::WriterProperties;
 use serde_json::json;
 use zip::write::SimpleFileOptions;
 use zip::CompressionMethod;
 
-use ifc_lite_processing::{process, MeshData, MeshFrame, ProcessingRequest};
+use ifc_lite_processing::{process, MeshData, ProcessingRequest};
 
 use crate::error::ExportError;
 use crate::model::{build_export_model, fmt_num, ExportModel};
+
+#[path = "parquet_bos_footprints.rs"]
+mod footprints;
+#[path = "parquet_bos_geoparquet.rs"]
+mod geoparquet;
+pub use geoparquet::{export_geoparquet, GeoParquetExport};
 
 /// Wrap a downstream encoder error (Arrow/Parquet/zip/serde_json) as
 /// [`ExportError::Serialization`], tagged with the stage that failed.
@@ -62,9 +70,14 @@ fn str_col(vals: Vec<Option<String>>) -> ArrayRef {
 
 /// Serialize one RecordBatch to Parquet bytes.
 fn to_parquet(batch: &RecordBatch) -> Result<Vec<u8>, ExportError> {
+    to_parquet_with(batch, None)
+}
+
+/// [`to_parquet`] with writer properties (file key-value metadata).
+fn to_parquet_with(batch: &RecordBatch, props: Option<WriterProperties>) -> Result<Vec<u8>, ExportError> {
     let mut buf: Vec<u8> = Vec::new();
     {
-        let mut writer = ArrowWriter::try_new(&mut buf, batch.schema(), None)
+        let mut writer = ArrowWriter::try_new(&mut buf, batch.schema(), props)
             .map_err(ser_err("arrow writer"))?;
         writer.write(batch).map_err(ser_err("write parquet batch"))?;
         writer.close().map_err(ser_err("close parquet"))?;
@@ -72,7 +85,7 @@ fn to_parquet(batch: &RecordBatch) -> Result<Vec<u8>, ExportError> {
     Ok(buf)
 }
 
-fn entities_table(model: &ExportModel) -> Result<Vec<u8>, ExportError> {
+fn entities_table(model: &ExportModel, footprints: Option<&footprints::Footprints>) -> Result<Vec<u8>, ExportError> {
     let n = model.entities.len();
     let mut express = Vec::with_capacity(n);
     let mut global = Vec::with_capacity(n);
@@ -100,7 +113,20 @@ fn entities_table(model: &ExportModel) -> Result<Vec<u8>, ExportError> {
         ("HasGeometry", Arc::new(BooleanArray::from(has_geom)) as ArrayRef),
     ])
     .map_err(ser_err("entities batch"))?;
-    to_parquet(&batch)
+    let Some(footprints) = footprints else { return to_parquet(&batch) };
+
+    // Appended after the BOS columns, so readers that select by name or
+    // position see the table they always did.
+    let (extra, geo) = footprints.columns(model.entities.iter().map(|e| e.express_id))?;
+    let mut fields: Vec<_> = batch.schema().fields().iter().cloned().collect();
+    let mut columns = batch.columns().to_vec();
+    for (field, column) in extra {
+        fields.push(Arc::new(field));
+        columns.push(column);
+    }
+    let batch = RecordBatch::try_new(Arc::new(Schema::new(fields)), columns).map_err(ser_err("entities footprint batch"))?;
+    let props = WriterProperties::builder().set_key_value_metadata(Some(vec![KeyValue::new("geo".to_string(), geo)])).build();
+    to_parquet_with(&batch, Some(props))
 }
 
 fn properties_table(model: &ExportModel) -> Result<Vec<u8>, ExportError> {
@@ -161,17 +187,6 @@ fn quantities_table(model: &ExportModel) -> Result<Vec<u8>, ExportError> {
 
 /// (vertex_table, index_table, mesh_table, vertex_count, triangle_count) parquet bytes.
 type GeometryTables = (Vec<u8>, Vec<u8>, Vec<u8>, usize, usize);
-
-/// Returns the geometry parquet tables plus vertex/triangle totals, and the
-/// frame their vertices are in.
-fn geometry_tables(content: &[u8], layer_slicing: bool) -> Result<(GeometryTables, MeshFrame), ExportError> {
-    let result = process(
-        content,
-        &ProcessingRequest::full_pass().layer_slicing(layer_slicing),
-        &mut (),
-    );
-    Ok((geometry_tables_from_meshes(&result.meshes)?, result.frame))
-}
 
 /// The three geometry tables over an already-meshed model.
 ///
@@ -294,7 +309,28 @@ fn geometry_tables_from_meshes(meshes: &[MeshData]) -> Result<GeometryTables, Ex
 /// writer, Parquet writer, zip container, or the metadata JSON serializer)
 /// rejects the data — no encoder failure here panics the caller.
 pub fn export_bos(content: &[u8], opts: &ParquetBosOptions) -> Result<Vec<u8>, ExportError> {
+    write_bos(content, opts, false)
+}
+
+/// [`export_bos`] plus the GeoParquet `Footprint` (WKB) and `FootprintBbox`
+/// columns on `Entities.parquet`, in map coordinates when the model is
+/// georeferenced; `Metadata.json` gains a `footprints` entry with the CRS.
+/// A separate entry point rather than an option field, which would break
+/// struct-literal construction of [`ParquetBosOptions`].
+pub fn export_bos_with_footprints(content: &[u8], opts: &ParquetBosOptions) -> Result<Vec<u8>, ExportError> {
+    write_bos(content, opts, true)
+}
+
+fn write_bos(content: &[u8], opts: &ParquetBosOptions, with_footprints: bool) -> Result<Vec<u8>, ExportError> {
     let model = build_export_model(content);
+    let run = || process(content, &ProcessingRequest::full_pass().layer_slicing(opts.layer_slicing), &mut ());
+    // Footprints need the meshes before Entities is written, and share the
+    // pass with the mesh tables. Without them the pass runs after the
+    // property tables, so no geometry is held while those encode.
+    let mut pass = with_footprints.then(run);
+    let footprints =
+        pass.as_ref().map(|r| footprints::Footprints::build(content, &r.meshes, r.frame, model.entities.iter().map(|e| e.express_id)));
+    pass = pass.filter(|_| opts.include_geometry);
 
     let cursor = std::io::Cursor::new(Vec::new());
     let mut zip = zip::ZipWriter::new(cursor);
@@ -309,13 +345,16 @@ pub fn export_bos(content: &[u8], opts: &ParquetBosOptions) -> Result<Vec<u8>, E
         Ok(())
     };
 
-    add(&mut zip, "Entities.parquet", &entities_table(&model)?)?;
+    add(&mut zip, "Entities.parquet", &entities_table(&model, footprints.as_ref())?)?;
     add(&mut zip, "Properties.parquet", &properties_table(&model)?)?;
     add(&mut zip, "Quantities.parquet", &quantities_table(&model)?)?;
 
     let (mut vcount, mut tricount, mut frame) = (0usize, 0usize, None);
     if opts.include_geometry {
-        let ((vb, ib, mb, vc, tc), baked_in) = geometry_tables(content, opts.layer_slicing)?;
+        let result = pass.take().unwrap_or_else(run);
+        let (vb, ib, mb, vc, tc) = geometry_tables_from_meshes(&result.meshes)?;
+        let baked_in = result.frame;
+        drop(result);
         add(&mut zip, "VertexBuffer.parquet", &vb)?;
         add(&mut zip, "IndexBuffer.parquet", &ib)?;
         add(&mut zip, "Meshes.parquet", &mb)?;
@@ -343,6 +382,9 @@ pub fn export_bos(content: &[u8], opts: &ParquetBosOptions) -> Result<Vec<u8>, E
         meta["meshCoordinateSpace"] = json!(frame.coordinate_space());
         meta["worldTransform"] = json!(frame.world_matrix());
     }
+    if let Some(footprints) = &footprints {
+        meta["footprints"] = footprints.summary();
+    }
     let meta_bytes = serde_json::to_string_pretty(&meta).map_err(ser_err("metadata json"))?;
     add(&mut zip, "Metadata.json", meta_bytes.as_bytes())?;
 
@@ -353,3 +395,6 @@ pub fn export_bos(content: &[u8], opts: &ParquetBosOptions) -> Result<Vec<u8>, E
 #[cfg(test)]
 #[path = "parquet_bos_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "parquet_bos_footprints_tests.rs"]
+mod footprints_tests;

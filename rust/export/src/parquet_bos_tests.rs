@@ -9,6 +9,7 @@ use std::io::Read;
 use arrow::array::AsArray;
 use arrow::datatypes::{ArrowPrimitiveType, Float32Type, UInt32Type};
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
+use parquet::file::metadata::ParquetMetaData;
 
 #[test]
 fn duplex_exports_valid_bos() {
@@ -73,6 +74,12 @@ fn mesh(express_id: u32, positions: Vec<f32>, indices: Vec<u32>) -> MeshData {
 /// has (no `bytes` crate here, and the revert oracle cannot restore a
 /// dependency change, #4592).
 fn read_table(bytes: Vec<u8>) -> Vec<RecordBatch> {
+    read_table_with_metadata(bytes).0
+}
+
+/// [`read_table`] plus the file's Parquet metadata (key-value metadata,
+/// logical types, column statistics).
+pub(super) fn read_table_with_metadata(bytes: Vec<u8>) -> (Vec<RecordBatch>, Arc<ParquetMetaData>) {
     use std::sync::atomic::{AtomicUsize, Ordering};
     static N: AtomicUsize = AtomicUsize::new(0);
     let path = std::env::temp_dir().join(format!(
@@ -82,14 +89,15 @@ fn read_table(bytes: Vec<u8>) -> Vec<RecordBatch> {
     ));
     std::fs::write(&path, bytes).expect("write temp parquet");
     let file = std::fs::File::open(&path).expect("open temp parquet");
-    let batches = ParquetRecordBatchReaderBuilder::try_new(file)
-        .expect("parquet reader")
+    let builder = ParquetRecordBatchReaderBuilder::try_new(file).expect("parquet reader");
+    let metadata = Arc::clone(builder.metadata());
+    let batches = builder
         .build()
         .expect("record batch reader")
         .collect::<Result<Vec<_>, _>>()
         .expect("batches");
     let _ = std::fs::remove_file(&path);
-    batches
+    (batches, metadata)
 }
 
 /// Every value of one primitive column, across batches.

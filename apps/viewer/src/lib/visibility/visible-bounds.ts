@@ -20,6 +20,7 @@
 
 import type { BoundingBox3D } from '@/utils/viewportUtils';
 import { robustFitBoundsFull, type RobustFitMeshInput } from '@/components/viewer/robustFitBoundsAccumulator';
+import { localIdInParseRange, type OwnershipModel } from '@/store/globalId';
 
 export interface EffectiveVisibility {
   hidden: ReadonlySet<number>;
@@ -83,9 +84,9 @@ export function noModelShown(models: Iterable<{ visible: boolean }>): boolean {
 }
 
 /** Ids owned by a hidden model (its global range), or `undefined` when every model is shown. */
-export function hiddenModelIds(models: Iterable<{ visible: boolean; idOffset: number; maxExpressId: number }>): ((id: number) => boolean) | undefined {
-  const ranges = [...models].filter(model => !model.visible).map(model => [model.idOffset, model.idOffset + model.maxExpressId] as const);
-  return ranges.length === 0 ? undefined : (id) => ranges.some(([from, to]) => id >= from && id <= to);
+export function hiddenModelIds(models: Iterable<{ visible: boolean } & OwnershipModel>): ((id: number) => boolean) | undefined {
+  const hidden = [...models].filter(model => !model.visible);
+  return hidden.length === 0 ? undefined : (id) => hidden.some(model => localIdInParseRange(model, id) !== null);
 }
 
 /**

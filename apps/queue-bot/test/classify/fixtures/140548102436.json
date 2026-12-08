@@ -1,0 +1,17 @@
+{
+  "id": "140548102436",
+  "runId": 46009782465,
+  "date": "2026-11-27",
+  "queuePr": 11660,
+  "job": "Node tests (shard 1/4)",
+  "failedStep": "Package tests (shard 1/4)",
+  "conclusion": "failure",
+  "logExcerpt": "     ✓ [\"--client\",\"cursor\",\"--\",\"--transport\"] is refused 0ms\n     ✓ [\"--client\",\"cursor\",\"--\",\"--version\"] is refused 0ms\n     × [\"--client\",\"cursor\",\"model.ifc\",\"--\",\"--bridge\"] is refused 3ms\n     ✓ [\"--client\",\"cursor\",\"-v\"] is refused 0ms\n     ✓ [\"--client\",\"cursor\",\"--\",\"--readonly\"] is refused 0ms\n     ✓ [\"--client\",\"cursor\",\"--\",\"--bridge\",\"--bridge-port\",\"abc\"] is refused 0ms\n     ✓ [\"--client\",\"cursor\",\"--\",\"--bridge\",\"--bridge-port\",\"65536\"] is refused 0ms\n     ✓ [\"--client\",\"cursor\",\"--\",\"--bridge-port\",\"9000\"] is refused 0ms\n     ✓ [\"--client\",\"cursor\",\"--\",\"--viewer-port\",\"9000\"] is refused 0ms\n     ✓ [\"--client\",\"cursor\",\"--\",\"--viewer\",\"--viewer-port\",\"abc\"] is refused 0ms\n     ✓ [\"--client\",\"cursor\",\"\"] is refused 0ms\n     ✓ [\"--client\",\"cursor\",\"--\",\"--allow\",\"\"] is refused 0ms\n     ✓ [\"--client\",\"cursor\",\"--\",\"--token\",\"abc\"] is refused 0ms\n     ✓ [\"--client\",\"cursor\",\"--\",\"--read-only-token\",\"abc\"] is refused 0ms\n     ✓ [\"--client\",\"cursor\",\"--\",\"--transport\",\"invalid\"] is refused 0ms\n     ✓ [\"--client\",\"cursor\",\"--\",\"--insecure\"] is refused 0ms\n     ✓ [\"--client\",\"cursor\",\"--\",\"--read-only=true\"] is refused 0ms\n     ✓ [\"--client\",\"cursor\",\"--\",\"--allow\",\"--read-only\"] is refused 0ms\n     ✓ [\"--client\",\"cursor\",\"--\",\"--allow\"] is refused 0ms\n…\n   Duration  118.73s (tests 71%, import 27%, transform 1%)\n     Import  321 modules were evaluated 890 times · 71.29s total, 27% of tracked time\n             ~7.16s faster with isolate: false — shared modules are evaluated once per worker instead of once per file\n             learn more: https://vitest.dev/guide/improving-performance#test-isolation\n##[error]AssertionError: expected +0 to be 1 // Object.is equality\n- Expected\n+ Received\n- 1\n+ 0\n ❯ src/install/install.test.ts:499:31\n⎯⎯⎯⎯⎯⎯⎯ Mergify CI ⎯⎯⎯⎯⎯⎯⎯\nTest run ID: dda433ee93845334 (use it when contacting Mergify support)\n ELIFECYCLE  Test failed. See above for more details.\n##[group]@ifc-lite/sandbox:test\ncache bypass, force executing d39443bc65a0a3c5\n Tasks:    1 successful, 3 total\nCached:    0 cached, 3 total\n  Time:    2m25.596s\nFailed:    @ifc-lite/mcp#test\n##[error]Process completed with exit code 1.",
+  "aggregate": {
+    "job": "Build + WASM + Rust + Node",
+    "failedStep": "Gate on dependencies"
+  },
+  "label": "pr",
+  "reason": "Deterministic assertion in a package the PR changed (golden hash, unit, CLI or contract test).",
+  "evidence": "deterministic assertion"
+}

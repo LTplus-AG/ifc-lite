@@ -13,7 +13,7 @@ pub(super) fn decode(value: JsValue, max_bytes: u32) -> Result<RetainedTessellat
     info.buffer_bytes(u64::MAX).map_err(invalid)?;
     info.buffer_bytes(u64::from(max_bytes))
         .map_err(|message| BrowserError::ResourceLimit(message.into()))?;
-    let mesh: Mesh = serde_wasm_bindgen::from_value(value)
+    let mesh: Mesh = crate::js_sequence::from_value(value)
         .map_err(|error| BrowserError::Driver(error.to_string()))?;
     if mesh.positions.len() as u64 != u64::from(info.vertices) * 3
         || mesh.indices.len() as u64 != u64::from(info.triangles) * 3

@@ -49,6 +49,7 @@ import { storeGeometryOwners } from '@/lib/geometry-backing/store-geometry-owner
 import { releasedCopyFrom } from '@/lib/geometry-backing/store-mesh-readback';
 import type { ReleasedExportGeometry } from '@/lib/geometry-backing/export-readback';
 import type { MeshData } from '@ifc-lite/geometry';
+import { localIdInParseRange } from '@/store/globalId';
 
 /** This model's global-id bracket, for scoping `getAllInstancedMeshData()`'s
  *  unfiltered (all-models) output down to just this model's occurrences. */
@@ -75,6 +76,12 @@ export interface InstancedModelRange {
   rendererModelIndex?: number;
 }
 
+/** Whether `id` is one of `range`'s parse-time renderer ids. Local id 0 is never an entity. */
+function inParseRange(range: InstancedModelRange, id: number): boolean {
+  const local = localIdInParseRange(range, id);
+  return local !== null && local > 0;
+}
+
 /**
  * One export operation's read-back geometry (#10264, #10887), handed to its `run` by
  * {@link withReleasedExportGeometry} and passed explicitly to the collectors that operation calls.
@@ -92,7 +99,44 @@ type InstancedScene = {
   getAllInstancedMeshData(): MeshData[];
   getInstancedEntityIds?(): Iterable<number>;
   getInstancedMeshDataPieces?(expressId: number): MeshData[] | undefined;
+  getInstancedEntityBounds?(expressId: number): { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } } | null;
+  getInstancedTemplatesOf?(expressId: number, modelIndex?: number): readonly unknown[];
 };
+
+/** One instanced entity as a world box, the shape a spatial index takes (`MeshWithBounds`). */
+export interface InstancedEntityBox { expressId: number; bounds: { min: [number, number, number]; max: [number, number, number] } }
+
+/**
+ * `modelRange`'s instanced entities as world boxes, for a consumer that needs only bounds (the placed spatial
+ * index). The scene keeps each entity's box from its occurrences' current matrices, so nothing is
+ * materialized: building every occurrence as a full mesh just to take its AABB allocated the whole
+ * model's instanced geometry again after every load, and on a federation of large instanced models the
+ * collections that followed kept the page busy for minutes.
+ *
+ * `fallbackIds` lists the entities the boxes cannot answer for alone: an id whose occurrences also
+ * belong to another model (overlapping-id collab models share a global-id range), whose owner the
+ * scene cannot show, or that has no cached box (a suppressed entity, which materialization then
+ * skips as before, or one whose template boxes are not finite). Pass them to {@link withInstancedMeshes} as `instancedIds` to materialize just those.
+ * `null` when the scene has no per-entity bounds (callers materialize as before).
+ */
+export function instancedEntityBoxes(modelRange: InstancedModelRange): { boxes: InstancedEntityBox[]; fallbackIds: Set<number> } | null {
+  const scene = getGlobalRenderer()?.getScene() as InstancedScene | undefined;
+  if (!scene?.getInstancedEntityIds || !scene.getInstancedEntityBounds || !scene.getInstancedTemplatesOf) return null;
+  const owner = modelRange.rendererModelIndex ?? (modelRange.modelId ? modelIndices(getViewerState().models).get(modelRange.modelId) : undefined);
+  const boxes: InstancedEntityBox[] = [];
+  const fallbackIds = new Set<number>();
+  for (const id of scene.getInstancedEntityIds()) {
+    if (!inParseRange(modelRange, id)) continue;
+    const all = scene.getInstancedTemplatesOf(id).length;
+    const own = owner === undefined ? all : scene.getInstancedTemplatesOf(id, owner).length;
+    if (own === 0 && all > 0) continue; // another model's entity in the shared range
+    const box = scene.getInstancedEntityBounds(id);
+    // No cached box (suppressed, or no occurrence with a finite template box): materialization decides, as before.
+    if (!box || all === 0 || own !== all) { fallbackIds.add(id); continue; }
+    boxes.push({ expressId: id, bounds: { min: [box.min.x, box.min.y, box.min.z], max: [box.max.x, box.max.y, box.max.z] } });
+  }
+  return { boxes, fallbackIds };
+}
 
 /**
  * The scene's instanced occurrences a caller may keep. With a model range, only the
@@ -102,12 +146,14 @@ type InstancedScene = {
  * federations then spent minutes in back-to-back major GCs after the load). The id
  * filter below is unchanged; this only skips building what it would drop.
  */
-function liveInstancedMeshes(scene: InstancedScene, modelRange: InstancedModelRange | null): MeshData[] {
-  if (!modelRange || !scene.getInstancedEntityIds || !scene.getInstancedMeshDataPieces) return scene.getAllInstancedMeshData();
-  const lo = modelRange.idOffset, hi = modelRange.idOffset + modelRange.maxExpressId;
+function liveInstancedMeshes(scene: InstancedScene, modelRange: InstancedModelRange | null, only?: ReadonlySet<number>): MeshData[] {
+  if (!modelRange || !scene.getInstancedEntityIds || !scene.getInstancedMeshDataPieces) {
+    const all = scene.getAllInstancedMeshData();
+    return only ? all.filter((m) => only.has(m.expressId)) : all;
+  }
   const out: MeshData[] = [];
-  for (const id of scene.getInstancedEntityIds()) {
-    if (id <= lo || id > hi) continue;
+  for (const id of only ?? scene.getInstancedEntityIds()) {
+    if (!inParseRange(modelRange, id)) continue;
     const pieces = scene.getInstancedMeshDataPieces(id);
     if (pieces) for (const piece of pieces) out.push(piece);
   }
@@ -118,6 +164,8 @@ export function withInstancedMeshes(
   geometryResult: GeometryResult,
   modelRange: InstancedModelRange | null,
   context?: ReleasedExportContext,
+  /** Materialize only these instanced entities (the rest are taken as boxes, {@link instancedEntityBoxes}). */
+  instancedIds?: ReadonlySet<number>,
 ): GeometryResult {
   // Released CPU geometry (#10264): substitute what this operation read back; without its
   // context, fail rather than export empty arrays and no occurrences.
@@ -136,7 +184,7 @@ export function withInstancedMeshes(
   }
   geometryResult = placedViewGeometry(geometryResult, undefined, modelRange?.modelId);
   const scene = getGlobalRenderer()?.getScene();
-  const live = scene ? liveInstancedMeshes(scene, modelRange) : [];
+  const live = scene ? liveInstancedMeshes(scene, modelRange, instancedIds) : [];
   // An occurrence without a modelIndex belongs to the sole model (canonical index 0); in a
   // federation it is ambiguous, and an owner-scoped export must not guess.
   const singleModel = getViewerState().models.size <= 1;
@@ -146,7 +194,8 @@ export function withInstancedMeshes(
     if (index === undefined) throw new GeometryUnavailableError('A resident instanced export has no model owner');
     return prepared.scopeModelIndices.has(index) && !prepared.instancedModelIndices.has(index);
   }) : live;
-  const all = prepared ? [...prepared.instanced, ...residentInstances] : residentInstances;
+  const readBack = prepared && instancedIds ? prepared.instanced.filter((m) => instancedIds.has(m.expressId)) : prepared?.instanced ?? [];
+  const all = prepared ? [...readBack, ...residentInstances] : residentInstances;
   const ownerIndex = modelRange?.rendererModelIndex ?? (modelRange?.modelId
     ? modelIndices(getViewerState().models).get(modelRange.modelId) : undefined);
   const ownedBy = (m: MeshData, owner: number) => {
@@ -156,8 +205,7 @@ export function withInstancedMeshes(
   };
   const instanced = modelRange
     ? all.filter(
-        (m) => m.expressId > modelRange.idOffset && m.expressId <= modelRange.idOffset + modelRange.maxExpressId
-          && (ownerIndex === undefined || ownedBy(m, ownerIndex)),
+        (m) => inParseRange(modelRange, m.expressId) && (ownerIndex === undefined || ownedBy(m, ownerIndex)),
       )
     : all;
   if (instanced.length === 0) return geometryResult;

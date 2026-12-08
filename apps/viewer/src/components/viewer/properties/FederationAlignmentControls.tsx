@@ -97,17 +97,7 @@ export function FederationAlignmentControls({ modelId }: FederationAlignmentCont
     return null;
   }, [models, anchorModelIdOverride, hasValidGeoref]);
 
-  const thisModel = models.get(modelId);
-  if (!thisModel) return null;
-  if (models.size < 2) return null;
-
-  const isAnchor = effectiveAnchorId === modelId;
-  const status: FederatedModel['federationAlignmentStatus'] = isAnchor
-    ? 'anchor'
-    : thisModel.federationAlignmentStatus ?? 'none';
-  const badge = statusLabelKey(status);
-  const Icon = badge.icon;
-
+  // Every hook runs before the early returns below (#12212).
   const handleSetAnchor = useCallback(() => {
     setAnchorModelIdOverride(modelId);
   }, [modelId, setAnchorModelIdOverride]);
@@ -135,7 +125,18 @@ export function FederationAlignmentControls({ modelId }: FederationAlignmentCont
     } finally {
       setBusy(false);
     }
-  }, [realignFederation]);
+  }, [realignFederation, t]);
+
+  const thisModel = models.get(modelId);
+  if (!thisModel) return null;
+  if (models.size < 2) return null;
+
+  const isAnchor = effectiveAnchorId === modelId;
+  const status: FederatedModel['federationAlignmentStatus'] = isAnchor
+    ? 'anchor'
+    : thisModel.federationAlignmentStatus ?? 'none';
+  const badge = statusLabelKey(status);
+  const Icon = badge.icon;
 
   return (
     <div className="px-2 py-1.5 border-b border-border">

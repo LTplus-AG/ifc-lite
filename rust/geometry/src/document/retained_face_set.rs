@@ -13,6 +13,7 @@
 
 use super::{EvaluationBounds, RegionQualification, RetainedCompletion, RetainedRefusal, RetainedTessellation, SweepPayload};
 use super::retained_sweep::MAX_LOCAL_M;
+use crate::math::tol::{RETAINED_ROW_PLANE_RADIANS, RETAINED_SLIVER_AREA_PER_LENGTH};
 use nalgebra::{Matrix4, Vector3};
 
 const HEADER_BYTES: usize = 16;
@@ -98,6 +99,9 @@ impl RetainedFaceSet {
             for value in point { bytes.extend(value.to_le_bytes()); }
             local.push(point);
         }
+        if warped_row(&local, &self.triangles, &self.rows) {
+            return Err(RetainedRefusal::UnsupportedSource("face_set_row_off_normal_gate".into()));
+        }
         for value in self.triangles.iter().chain(&self.rows) { bytes.extend(value.to_le_bytes()); }
         let array = |m: &Matrix4<f64>| -> [f64; 16] { std::array::from_fn(|i| m[i]) };
         Ok(SweepPayload {
@@ -111,6 +115,28 @@ impl RetainedFaceSet {
             evaluation_from_source: array(&inverse),
         })
     }
+}
+
+/// Whether some authored row is not planar to the normal gate: one of its triangles turns
+/// further than [`RETAINED_ROW_PLANE_RADIANS`] from the row's plane, the sum of its triangles'
+/// area vectors (the Newell normal of the authored ring), or the row has no plane at all. Each
+/// facet is then a true normal of its own triangle only. A sliver's direction is noise, and the
+/// gate exempts it the same way (`oracle::normals_check::is_sliver`).
+fn warped_row(local: &[[f64; 3]], triangles: &[u32], rows: &[u32]) -> bool {
+    let facets: Vec<(Vector3<f64>, bool)> = triangles.chunks_exact(3).map(|corners| {
+        let [a, b, c] = std::array::from_fn(|i| Vector3::from(local[corners[i] as usize]));
+        let longest = [b - a, c - b, a - c].iter().map(|e| e.norm()).fold(0., f64::max);
+        let facet = (b - a).cross(&(c - a));
+        (facet, facet.norm() <= RETAINED_SLIVER_AREA_PER_LENGTH * longest)
+    }).collect();
+    // Keyed by the rows the triangles reference: a declared `row_count` bounds nothing here.
+    let mut planes = std::collections::BTreeMap::<u32, Vector3<f64>>::new();
+    for ((facet, _), &row) in facets.iter().zip(rows) { *planes.entry(row).or_insert_with(Vector3::zeros) += facet; }
+    facets.iter().zip(rows).filter(|((_, sliver), _)| !sliver).any(|((facet, _), row)| {
+        let plane = planes[row];
+        let angle = facet.cross(&plane).norm().atan2(facet.dot(&plane));
+        plane == Vector3::zeros() || angle.is_nan() || angle > RETAINED_ROW_PLANE_RADIANS
+    })
 }
 
 /// Decode wire format 3 into a kernel-free tessellation: `revision_local_faces`

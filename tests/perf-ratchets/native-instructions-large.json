@@ -8,14 +8,14 @@
       "unit": "Ir",
       "fixture": "tests/models/ara3d/ISSUE_129_N1540_17_EXE_MOD_448200_02_09_11SMC_IGC_V17.ifc",
       "description": "parse: entity scan + lookup + preprocess + untimed glue phase, callgrind Ir, single thread",
-      "ceiling": 245401423,
+      "ceiling": 245031741,
       "tolerance": {
         "kind": "relative",
         "value": 0.0005
       },
       "provenance": {
-        "commit": "e0632edf1e6f9e857a440239af8fd456c32c9fab",
-        "measuredAt": "2026-11-19T00:10:32.571Z"
+        "commit": "022bc27cdf9d1085c6378fe57118ea8146212a3b",
+        "measuredAt": "2026-12-01T20:11:03.262Z"
       }
     },
     {
@@ -24,14 +24,14 @@
       "unit": "Ir",
       "fixture": "tests/models/ara3d/ISSUE_129_N1540_17_EXE_MOD_448200_02_09_11SMC_IGC_V17.ifc",
       "description": "entity scan phase, callgrind Ir, single thread",
-      "ceiling": 240128505,
+      "ceiling": 239758784,
       "tolerance": {
         "kind": "relative",
         "value": 0.0005
       },
       "provenance": {
-        "commit": "e0632edf1e6f9e857a440239af8fd456c32c9fab",
-        "measuredAt": "2026-11-19T00:10:32.571Z"
+        "commit": "022bc27cdf9d1085c6378fe57118ea8146212a3b",
+        "measuredAt": "2026-12-01T20:11:03.262Z"
       }
     },
     {
@@ -56,14 +56,14 @@
       "unit": "Ir",
       "fixture": "tests/models/ara3d/ISSUE_129_N1540_17_EXE_MOD_448200_02_09_11SMC_IGC_V17.ifc",
       "description": "geometry phase, callgrind Ir, single thread",
-      "ceiling": 15875060449,
+      "ceiling": 15866404772,
       "tolerance": {
         "kind": "relative",
         "value": 0.0005
       },
       "provenance": {
-        "commit": "0641a4e0e054f0506b5093cdf73a2d2adb4ddddd",
-        "measuredAt": "2026-11-28T11:06:45.653Z"
+        "commit": "0a115ee584a7225d38c8df451f5d35e48f62317b",
+        "measuredAt": "2026-11-30T12:29:03.176Z"
       }
     },
     {
@@ -72,14 +72,14 @@
       "unit": "Ir",
       "fixture": "tests/models/ara3d/ISSUE_129_N1540_17_EXE_MOD_448200_02_09_11SMC_IGC_V17.ifc",
       "description": "whole pipeline (like total_time_ms) phase, callgrind Ir, single thread",
-      "ceiling": 16120469966,
+      "ceiling": 16111814267,
       "tolerance": {
         "kind": "relative",
         "value": 0.0005
       },
       "provenance": {
-        "commit": "0641a4e0e054f0506b5093cdf73a2d2adb4ddddd",
-        "measuredAt": "2026-11-28T11:06:45.653Z"
+        "commit": "0a115ee584a7225d38c8df451f5d35e48f62317b",
+        "measuredAt": "2026-11-30T12:29:03.176Z"
       }
     }
   ]

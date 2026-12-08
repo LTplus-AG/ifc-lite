@@ -7,7 +7,7 @@ import { viewerAliases } from './vite-aliases';
 import { a2uiNodeBuiltins } from './vite-a2ui-node-builtins';
 import { collectPackageVersions } from './vite-package-versions';
 import { bundleAnalysis } from './vite-bundle-analysis';
-import { appearanceWorkflowsChunkGroup, drawingLeavesChunkGroup, drawingSharedChunkGroup, legacyManualChunk, mergedExportChunkGroup, preloadHelperChunkGroup, processedModelRefChunkGroup, quickjsRuntimeChunkGroup, stepExportChunkGroup, tslibChunkGroup, wasmPrewarmChunkGroup } from './vite-chunks';
+import { appearanceWorkflowsChunkGroup, drawingLeavesChunkGroup, drawingSharedChunkGroup, legacyManualChunk, mergedExportChunkGroup, preloadHelperChunkGroup, processedModelRefChunkGroup, quickjsRuntimeChunkGroup, sandboxRuntimeChunkGroup, semanticRulesChunkGroup, stepExportChunkGroup, tslibChunkGroup, wasmPrewarmChunkGroup } from './vite-chunks';
 import { defineConfig, loadEnv } from 'vite';
 import { retainedEngine } from './vite-plugins/retained-engine';
 import react from '@vitejs/plugin-react';
@@ -15,10 +15,11 @@ import Icons from 'unplugin-icons/vite';
 import { FileSystemIconLoader } from 'unplugin-icons/loaders';
 import { optimize } from 'svgo';
 import wasm from 'vite-plugin-wasm';
-import topLevelAwait from 'vite-plugin-top-level-await';
+import { workerTopLevelAwait } from './vite-plugins/worker-top-level-await';
 import path from 'path';
 import fs from 'fs';
 import { cesiumStaticAssets } from './vite-plugins/cesium-assets';
+import { brandMark } from './vite-plugins/brand-mark';
 import { oauthCallbackRoutes } from './vite-plugins/oauth-callback';
 import { viewerHostConfig } from './vite-plugins/viewer-host-config';
 // Same allowlist the production relay uses, so dev and prod cannot disagree
@@ -34,12 +35,10 @@ interface ReleaseHighlight {
   type: 'feature' | 'fix' | 'perf';
   text: string;
 }
-
 interface PackageRelease {
   version: string;
   highlights: ReleaseHighlight[];
 }
-
 interface PackageChangelog {
   name: string;
   releases: PackageRelease[];
@@ -196,7 +195,7 @@ const appVersion = viewerPkg.version || rootPkg.version;
 const buildSha = (process.env.VERCEL_GIT_COMMIT_SHA || process.env.GITHUB_SHA || 'dev').slice(0, 12);
 
 export default defineConfig(({ mode }) => {
-  const env = { ...loadEnv(mode, __dirname, ['VITE_RETAINED_GEOMETRY', 'IFCLITE_RETAINED_ENGINE', 'VERCEL', 'VITE_REGISTRY_ENABLED', 'IFC_REGISTRY_TARGET']), ...process.env };
+  const env = { ...loadEnv(mode, __dirname, ['VITE_RETAINED_GEOMETRY', 'IFCLITE_RETAINED_ENGINE', 'VERCEL', 'IFC_REGISTRY_TARGET']), ...process.env };
   // #7955: `on` (retained preview: the retained module is eager), `lazy`
   // (production opt-in: only a choice and dynamic imports are eager) or off.
   const retainedMode = env.VITE_RETAINED_GEOMETRY === 'on' || env.VITE_RETAINED_GEOMETRY === 'lazy' ? env.VITE_RETAINED_GEOMETRY : 'off';
@@ -236,9 +235,10 @@ export default defineConfig(({ mode }) => {
     // await is emitted natively. The plugin wrapped every chunk with a dynamic
     // import() in one async function, which the browser parses on the main
     // thread when it runs, inside the app-start task. The worker build below
-    // keeps it; scripts/check-tla-chunk-await.mjs fails if a chunk evaluated
+    // keeps it for the other workers; scripts/check-tla-chunk-await.mjs fails if a chunk evaluated
     // at app start is wrapped again.
     cesiumStaticAssets(),
+    brandMark(), // favicon, touch and manifest icons straight from @ifc-lite/brand
     oauthCallbackRoutes(),
     // features.json beside index.html, and the hosted entry when a config URL is set.
     viewerHostConfig(),
@@ -257,8 +257,8 @@ export default defineConfig(({ mode }) => {
     bcfTokenRelayRoute(),
   ],
   define: {
-    ...(env.VITE_REGISTRY_ENABLED === 'true' ? {
-      'import.meta.env.VITE_REGISTRY_ADDRESS': JSON.stringify(env.IFC_REGISTRY_TARGET || 'http://127.0.0.1:5000'),
+    ...(env.IFC_REGISTRY_TARGET ? {
+      'import.meta.env.VITE_REGISTRY_ADDRESS': JSON.stringify(env.IFC_REGISTRY_TARGET),
     } : {}),
     __APP_VERSION__: JSON.stringify(appVersion),
     __BUILD_SHA__: JSON.stringify(buildSha),
@@ -282,7 +282,7 @@ export default defineConfig(({ mode }) => {
       allow: ['../..'],
     },
     proxy: {
-      ...(env.VITE_REGISTRY_ENABLED === 'true' ? registryProxy(env.IFC_REGISTRY_TARGET || 'http://127.0.0.1:5000') : {}),
+      ...(env.IFC_REGISTRY_TARGET ? registryProxy(env.IFC_REGISTRY_TARGET) : {}),
       '/api/autodesk': { target: 'http://127.0.0.1:3002', changeOrigin: false },
       '/api/chat': {
         // Single API source of truth lives at repo-root `api/chat.ts`.
@@ -336,18 +336,18 @@ export default defineConfig(({ mode }) => {
         // dynamic imports of '@ifc-lite/ifcx' (eager code uses the lightweight
         // ifcx modules: types, composition, provenance, appearance-wire,
         // detect-format). The QuickJS runtime group does the same for the
-        // 'sandbox' chunk (#9200). All other chunks keep the previous recursive
-        // behaviour.
+        // 'sandbox' chunk (#9200); other chunks stay recursive. A new lazy-only ifcx
+        // module must join the ifcx-parser regex (the perf ratchet catches a miss).
         codeSplitting: {
           groups: [
             {
               name: 'ifcx-parser',
               priority: 100,
               includeDependenciesRecursively: false,
-              test: /\/packages\/ifcx\/src\/(index|imported-[^/]*|geometry-extractor|pointcloud-extractor|generated\/[^/]*)\.(ts|js)$/,
+              test: /\/packages\/ifcx\/src\/(index|finalize|imported-[^/]*|geometry-extractor|pointcloud-extractor|generated\/[^/]*)\.(ts|js)$/,
             },
             tslibChunkGroup,
-            quickjsRuntimeChunkGroup,
+            quickjsRuntimeChunkGroup, sandboxRuntimeChunkGroup, semanticRulesChunkGroup,
             mergedExportChunkGroup,
             stepExportChunkGroup,
             preloadHelperChunkGroup,
@@ -368,7 +368,7 @@ export default defineConfig(({ mode }) => {
   optimizeDeps: {
     exclude: [
       '@duckdb/duckdb-wasm',
-      '@ifc-lite/wasm',
+      '@ifc-lite/wasm', '@meimu/mutracer', // MuTracer: TinyBVH wasm, BVH worker, OIDN weights (#12386)
       'parquet-wasm',
       'quickjs-emscripten',
       '@jitl/quickjs-wasmfile-release-asyncify',
@@ -394,7 +394,7 @@ export default defineConfig(({ mode }) => {
   },
   worker: {
     format: 'es',
-    plugins: () => [retainedEngine(retained), wasm(), topLevelAwait()],
+    plugins: () => [retainedEngine(retained), wasm(), workerTopLevelAwait()],
   },
   };
 });

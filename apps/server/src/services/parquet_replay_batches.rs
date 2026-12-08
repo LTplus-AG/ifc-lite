@@ -107,28 +107,53 @@ pub fn split_into_batches(geometry: &[u8]) -> Option<Vec<ReplayBatch>> {
 /// contiguously at the running end, and every shape it emits is referenced by
 /// one of its rows, so the batch ends at the furthest range its rows name.
 /// The spans must tile both tables exactly, or the blob is refused (`None`).
+///
+/// A blob written as ONE row group (a one-shot `serialize_to_parquet` entry:
+/// the model was processed by the non-streaming route) has no batch boundary
+/// to recover, and used to replay as one batch: hundreds of MB of base64 in a
+/// single event, decoded in one block before the client could upload
+/// anything. Its mesh rows are cut into runs of [`REPLAY_CHUNK_MESHES`]
+/// instead. The same planner invariant holds for any run of rows taken in
+/// order (each run's slice ends at the furthest range its rows name, and rows
+/// pointing back into earlier runs are exactly what cross-batch bases allow),
+/// and the tiling check below still refuses a blob that does not tile. A blob
+/// smaller than one run keeps replaying as the single batch it is.
 pub fn split_into_stream_batches(geometry: &[u8]) -> Option<Vec<ReplayBatch>> {
+    split_into_stream_batches_by(geometry, REPLAY_CHUNK_MESHES)
+}
+
+/// Mesh rows per replayed batch when the blob itself carries no boundaries.
+/// Small enough that the first batch decodes and uploads in well under a
+/// second, large enough that a 275k-mesh model is about 17 events.
+pub const REPLAY_CHUNK_MESHES: usize = 16_384;
+
+fn split_into_stream_batches_by(geometry: &[u8], chunk_meshes: usize) -> Option<Vec<ReplayBatch>> {
     let (mesh_bytes, vertex_bytes, index_bytes) = split_geometry_sections(geometry)?;
     let mesh = Section::open(mesh_bytes)?;
     let vertex = Section::open(vertex_bytes)?.read_all()?;
     let index = Section::open(index_bytes)?.read_all()?;
-    if mesh.row_groups() <= 1 {
-        return None;
-    }
+    let runs: Vec<RecordBatch> = if mesh.row_groups() > 1 {
+        (0..mesh.row_groups()).map(|i| mesh.read_row_group(i)).collect::<Option<_>>()?
+    } else {
+        let all = mesh.read_all()?;
+        if chunk_meshes == 0 || all.num_rows() <= chunk_meshes {
+            return None;
+        }
+        (0..all.num_rows()).step_by(chunk_meshes).map(|start| all.slice(start, chunk_meshes.min(all.num_rows() - start))).collect()
+    };
 
     let (mut vertex_base, mut index_base) = (0u64, 0u64);
-    let mut batches = Vec::with_capacity(mesh.row_groups());
-    for i in 0..mesh.row_groups() {
-        let mesh_rb = mesh.read_row_group(i)?;
-        let vertex_end = furthest_range_end(&mesh_rb, "vertex_start", "vertex_count")?.max(vertex_base);
-        let index_end = furthest_range_end(&mesh_rb, "index_start", "index_count")?.max(index_base);
+    let mut batches = Vec::with_capacity(runs.len());
+    for mesh_rb in &runs {
+        let vertex_end = furthest_range_end(mesh_rb, "vertex_start", "vertex_count")?.max(vertex_base);
+        let index_end = furthest_range_end(mesh_rb, "index_start", "index_count")?.max(index_base);
         if index_end % 3 != 0 || vertex_end > vertex.num_rows() as u64 || index_end / 3 > index.num_rows() as u64 {
             return None;
         }
         let bases = (u32::try_from(vertex_base).ok()?, u32::try_from(index_base).ok()?);
         let vertex_rb = vertex.slice(vertex_base as usize, (vertex_end - vertex_base) as usize);
         let index_rb = index.slice((index_base / 3) as usize, ((index_end - index_base) / 3) as usize);
-        batches.push(encode_batch(&mesh_rb, &vertex_rb, &index_rb, Some(bases))?);
+        batches.push(encode_batch(mesh_rb, &vertex_rb, &index_rb, Some(bases))?);
         vertex_base = vertex_end;
         index_base = index_end;
     }

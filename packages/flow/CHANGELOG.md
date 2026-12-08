@@ -1,5 +1,12 @@
 # @ifc-lite/flow
 
+## 0.9.1
+
+### Patch Changes
+
+- Updated dependencies [[`40affb8`](https://github.com/LTplus-AG/ifc-lite/commit/40affb80857d2d0ce7562a235c1fc25bb4d22a75)]:
+  - @ifc-lite/encoding@2.5.0
+
 ## 0.9.0
 
 ### Minor Changes

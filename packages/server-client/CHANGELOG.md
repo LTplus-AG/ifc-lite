@@ -1,5 +1,17 @@
 # @ifc-lite/server-client
 
+## 6.2.2
+
+### Patch Changes
+
+- [#12532](https://github.com/LTplus-AG/ifc-lite/pull/12532) [`f14a399`](https://github.com/LTplus-AG/ifc-lite/commit/f14a3996597def47398118fdef20ba749a8ab162) Thanks [@louistrue](https://github.com/louistrue)! - `decodeDataModel` reads each Parquet table one row group at a time through `ParquetFile`, instead of decoding the whole file at once. On a 16.8M-entity model the whole-file read took the wasm32 heap past 4 GiB and trapped with `RuntimeError: unreachable`, so the viewer showed no IFC types or properties. Works with every parquet-wasm version in the peer range (0.7, 0.8, 0.9).
+
+## 6.2.1
+
+### Patch Changes
+
+- [#12015](https://github.com/LTplus-AG/ifc-lite/pull/12015) [`48e1e1c`](https://github.com/LTplus-AG/ifc-lite/commit/48e1e1c0332ea391127ef2690bdf16a6a0eaf5d9) Thanks [@louistrue](https://github.com/louistrue)! - A model processed by the one-shot route is cached as one Parquet row group, and a by-hash streamed replay used to send it as one batch: hundreds of MB of base64 in a single event, decoded in one block before the viewer could upload anything. The server now replays it to a cross-batch client (`stream_shapes=cross-batch`, what the viewer requests) in runs of 16,384 mesh rows, with the vertex and index slices each run needs, so the first batch decodes and draws early. A blob smaller than one run, and replays to batch-local clients, are unchanged. `parseParquetStream` also reads the event stream in time linear in a line's length: it used to re-split everything received so far on every read, which grows with the square of a long `Batch` line.
+
 ## 6.2.0
 
 ### Minor Changes

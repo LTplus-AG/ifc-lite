@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Keep the new dialog loadable while reversing its confirmation guard, so the save tests detect that a confirmed upload never runs.",
-  "key": "apps/viewer/src/components/sources/SourceWriteBackDialog.tsx",
-  "mutation": "tests/evidence/source-writeback-10418/confirmation.oracle.patch",
-  "test": "apps/viewer/src/components/sources/SourceWriteBack.test.tsx"
-}

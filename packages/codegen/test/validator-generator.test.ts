@@ -35,6 +35,7 @@ function loadRules(source: string, runtime: Record<string, unknown>, entity = 'M
 }
 
 const setRuntime = {
+  assign: (items: number[]) => [...items],
   assignSet: (items: number[]) => {
     if (new Set(items).size !== items.length) throw new Error('duplicate SET member');
     return items;

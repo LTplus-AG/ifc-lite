@@ -23,7 +23,9 @@ import { DisplaySection } from './DisplaySection';
 import { PerformanceSection } from './PerformanceSection';
 import { PrivacyPanel } from '@/components/extensions/PrivacyPanel';
 import { CollaborationSection } from './CollaborationSection';
+import { FeatureFlagsSection } from './FeatureFlagsSection';
 import { isFeatureEnabled } from '@/lib/features';
+import { isRegistryAvailable } from '@/lib/features/registry';
 
 const SECTIONS: Record<SettingsSection, { label: TranslationKey; Body: ComponentType }> = {
   general: { label: 'settings.sections.general', Body: GeneralSection },
@@ -31,6 +33,7 @@ const SECTIONS: Record<SettingsSection, { label: TranslationKey; Body: Component
   performance: { label: 'settings.sections.performance', Body: PerformanceSection },
   privacy: { label: 'settings.sections.privacy', Body: PrivacyPanel },
   collaboration: { label: 'settings.sections.collaboration', Body: CollaborationSection },
+  'feature-flags': { label: 'settings.sections.feature-flags', Body: FeatureFlagsSection },
 };
 
 export interface SettingsDialogProps {
@@ -62,11 +65,11 @@ function isSmViewport(): boolean {
  * strip under the header, each tab a 44 px target, the selected one in the
  * R4 active state, and the edge that hides more tabs fades (`TabsList
  * scrollable`). Its classes carry `!` so they win over the theme rules that
- * repaint every `[data-state="active"]` in dark and colorful.
+ * repaint every `[data-state="active"]` in dark.
  * Desktop keeps the vertical side list.
  */
 const TAB_LIST_CLASS = 'flex h-auto w-full shrink-0 justify-start gap-1 rounded-none border-b bg-transparent px-3 py-1.5 sm:w-40 sm:flex-col sm:items-stretch sm:overflow-visible sm:border-b-0 sm:p-0';
-const TAB_TRIGGER_CLASS = 'min-h-11 shrink-0 justify-start px-3 data-[state=active]:font-medium data-[state=active]:shadow-none max-sm:data-[state=active]:bg-active-surface! max-sm:data-[state=active]:text-active! max-sm:data-[state=active]:ring-1 max-sm:data-[state=active]:ring-inset max-sm:data-[state=active]:ring-active-border sm:min-h-0 sm:data-[state=active]:bg-muted sm:data-[state=active]:text-foreground';
+const TAB_TRIGGER_CLASS = 'min-h-11 shrink-0 justify-start px-3 data-[state=active]:font-medium data-[state=active]:shadow-none max-sm:data-[state=active]:bg-active-surface! max-sm:data-[state=active]:text-active! max-sm:data-[state=active]:ring-1 max-sm:data-[state=active]:ring-inset max-sm:data-[state=active]:ring-active-border sm:min-h-0 sm:whitespace-normal sm:text-left sm:data-[state=active]:bg-muted sm:data-[state=active]:text-foreground';
 
 /**
  * Desktop keeps a steady height across sections: the 20rem body floor it had
@@ -80,8 +83,11 @@ const DIALOG_CLASS = 'max-w-2xl gap-0 p-0 sm:min-h-[min(calc(20rem+69px),calc(10
 export function SettingsDialog({ open, section, onSectionChange, onOpenChange }: SettingsDialogProps) {
   const { t } = useTranslation();
   const wide = useSyncExternalStore(subscribeSm, isSmViewport, () => true);
-  // A host that switched live sessions off has no collaboration settings to offer.
-  const sections = SETTINGS_SECTIONS.filter((id) => id !== 'collaboration' || isFeatureEnabled('collab.sessions'));
+  const sections = SETTINGS_SECTIONS.filter((id) => {
+    if (id === 'collaboration') return isFeatureEnabled('collab.sessions');
+    if (id === 'feature-flags') return isRegistryAvailable();
+    return true;
+  });
   const active = sections.includes(section) ? section : sections[0];
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

@@ -13,7 +13,8 @@
 //!
 //! [`SchemaVersion::from_file_schema`](crate::SchemaVersion::from_file_schema)
 //! stays the registry selector (exact family plus `_ADD`/`_TC`/`_RC` suffixes).
-//! A family is looser by design: any label that begins with the family name.
+//! A family is looser by design: any label that begins with the family name
+//! (or with `IFC4X4`, the IFC 4.4 draft, which is IFC4X3).
 
 use crate::parser::header::first_declared_schema;
 use crate::SchemaVersion;
@@ -22,9 +23,17 @@ use crate::SchemaVersion;
 /// names a family. The TS parser's figure (`detectSchemaVersion`).
 const FALLBACK_SCAN_BYTES: usize = 2000;
 
-/// Family names, longest first: `IFC4X3` begins with `IFC4`.
-const FAMILIES: [SchemaFamily; 4] =
-    [SchemaFamily::Ifc5, SchemaFamily::Ifc4x3, SchemaFamily::Ifc4, SchemaFamily::Ifc2x3];
+/// Label prefixes and the family each names, longest first: `IFC4X3` begins
+/// with `IFC4`. `IFC4X4` is the IFC 4.4 draft (`IFC4X4_DEV_20250101`,
+/// `IFC4X4_PREVIEW_...`); it extends IFC4X3 additively, so it reads as that
+/// family, the nearest one modelled. The TS twin is `schemaFromIdentifier`.
+const PREFIXES: [(&str, SchemaFamily); 5] = [
+    ("IFC5", SchemaFamily::Ifc5),
+    ("IFC4X4", SchemaFamily::Ifc4x3),
+    ("IFC4X3", SchemaFamily::Ifc4x3),
+    ("IFC4", SchemaFamily::Ifc4),
+    ("IFC2X3", SchemaFamily::Ifc2x3),
+];
 
 /// An IFC schema family.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -49,8 +58,9 @@ impl SchemaFamily {
 
     /// The family a `FILE_SCHEMA` label names, by prefix after trimming,
     /// ASCII-case-insensitively and longest family first (`IFC4X3_ADD2`,
-    /// `IFC2X3_TC1` and `IFC4X1` all occur in the wild). `IFCX` is IFC5.
-    /// `None` for a label naming no family.
+    /// `IFC2X3_TC1` and `IFC4X1` all occur in the wild). `IFCX` is IFC5 and an
+    /// IFC 4.4 draft (`IFC4X4_*`) is IFC4X3. `None` for a label naming no
+    /// family.
     pub fn from_label(label: &str) -> Option<Self> {
         Self::from_step_label(label).or_else(|| {
             let t = label.trim();
@@ -62,9 +72,8 @@ impl SchemaFamily {
     /// can declare. The TS twin (`detectSchemaVersion`) has no `IFCX` either.
     fn from_step_label(label: &str) -> Option<Self> {
         let t = label.trim().as_bytes();
-        FAMILIES.into_iter().find(|f| {
-            let name = f.as_str().as_bytes();
-            t.len() >= name.len() && t[..name.len()].eq_ignore_ascii_case(name)
+        PREFIXES.into_iter().find_map(|(prefix, family)| {
+            t.get(..prefix.len()).is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes())).then_some(family)
         })
     }
 
@@ -73,14 +82,15 @@ impl SchemaFamily {
     /// `tests/fixtures/schema_version_vectors.json`:
     /// 1. the first `FILE_SCHEMA` identifier that names a family wins (the
     ///    shared [`first_declared_schema`] selection);
-    /// 2. else the first 2000 bytes are searched for a family token, ASCII
+    /// 2. else the first 2000 bytes are searched for a family token (the
+    ///    label prefixes, so `IFC4X4` is IFC4X3 here too), ASCII
     ///    case-insensitively (a loose last resort, as the TS twin does);
     /// 3. else `None`.
     pub fn detect(content: &[u8]) -> Option<Self> {
         first_declared_schema(content, Self::from_step_label).or_else(|| {
             let head = &content[..content.len().min(FALLBACK_SCAN_BYTES)];
             let text = String::from_utf8_lossy(head).to_ascii_uppercase();
-            FAMILIES.into_iter().find(|f| text.contains(f.as_str()))
+            PREFIXES.into_iter().find_map(|(prefix, family)| text.contains(prefix).then_some(family))
         })
     }
 

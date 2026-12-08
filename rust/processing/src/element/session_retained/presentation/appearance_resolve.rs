@@ -8,7 +8,7 @@ use crate::element::StyleSource;
 use crate::element::session_retained::error::RetainedExecutionError as Error;
 use crate::element::session_retained::publication::PartAppearance;
 use crate::element::session_retained::refusal::{RefusalOrigin, RetainedProductRefusal};
-use crate::element::MeshProductionContext;
+use crate::element::OwnedMeshProductionContext;
 use ifc_lite_core::EntityDecoder;
 use ifc_lite_geometry::program::transactions::PresentationFacts;
 
@@ -87,9 +87,11 @@ pub(super) fn resolve_parts(
     job: &AssemblyJob<'_>,
     parts: &[Bound],
     element_color: ([f32; 4], StyleSource),
-    ctx: &MeshProductionContext<'_>,
+    model: &OwnedMeshProductionContext,
     decoder: &mut EntityDecoder,
 ) -> Result<Vec<PartAppearance>, Error> {
+    let ctx = model.borrowed();
+    let operand_styles = &model.operand_styles;
     let materials = ctx.element_material_colors.get(&job.id).map(Vec::as_slice);
     let fixed = crate::style::fixed_display_color_for_type(job.ifc_type).map(|fixed| fixed.to_array());
     let mut next_material = 0;
@@ -116,7 +118,7 @@ pub(super) fn resolve_parts(
                 // The model prepass joins material styles under their own ids, as
                 // exact's flat style wire does. Missing styles use the same product-wide
                 // material cursor as exact's collection; styled bands do not advance it.
-                let (rgba, material_name, style) = color(job, *id, &[], element_color, materials, &mut next_material, ctx, decoder, true);
+                let (rgba, material_name, style) = color(job, *id, &[], element_color, materials, &mut next_material, &ctx, operand_styles, decoder, true);
                 PartAppearance { rgba, geometry_class: crate::element::GEOM_CLASS_LAYER_SLICE,
                     style_id: style.style(),
                     material_name, geometry_item_id: None, material_id: Some(*id), texture_pending, palette_pending }
@@ -128,7 +130,7 @@ pub(super) fn resolve_parts(
                 let shared = match last.take() {
                     Some(shared) if shared.key.0 == *source && shared.key.1 == *occurrences => shared,
                     _ => {
-                        let (rgba, material_name, style) = color(job, *id, occurrences, element_color, materials, &mut next_material, ctx, decoder, true);
+                        let (rgba, material_name, style) = color(job, *id, occurrences, element_color, materials, &mut next_material, &ctx, operand_styles, decoder, true);
                         let style_id = style.style();
                         Shared { key: (*source, occurrences.clone()), rgba, material_name, style_id }
                     }

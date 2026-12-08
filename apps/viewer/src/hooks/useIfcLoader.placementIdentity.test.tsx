@@ -73,12 +73,26 @@ it('keys the model by its file identity without re-reading the file through Blob
     },
   });
 
-  await act(async () => {
-    await hookApi!.loadFile(file);
+  // Watched while the load runs: without a wasm engine here the load fails
+  // afterwards and its unpublished placeholder row is dropped.
+  let registered = false;
+  let identity: string | undefined;
+  const unsubscribe = useViewerStore.subscribe((state) => {
+    for (const model of state.models.values()) {
+      if (model.sourceFile !== file) continue;
+      registered = true;
+      identity = model.sourceContentHash ?? identity;
+    }
   });
+  try {
+    await act(async () => {
+      await hookApi!.loadFile(file);
+    });
+  } finally {
+    unsubscribe();
+  }
 
-  const [model] = useViewerStore.getState().models.values();
-  assert.ok(model, 'loadFile must have registered the model, or the read counter below is vacuous');
-  assert.equal(model.sourceContentHash, expected, 'the identity is still the file identity');
+  assert.ok(registered, 'loadFile must have registered the model, or the read counter below is vacuous');
+  assert.equal(identity, expected, 'the identity is still the file identity');
   assert.equal(chunkReads, 0, 'the identity came from the bytes the loader already held');
 });

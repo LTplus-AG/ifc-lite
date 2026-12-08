@@ -30,6 +30,15 @@ afterEach(() => {
 });
 
 describe('About tab — 3Dconnexion attribution (#9131)', () => {
+  it('formats the build date in the active viewer language', () => {
+    const container = render(<AboutTab />);
+    registerLocale('de-AT', {});
+    act(() => setLocale('de-AT'));
+    const date = new Date(__BUILD_DATE__);
+    const expected = new Intl.DateTimeFormat('de-AT', { year: 'numeric', month: 'short', day: 'numeric' }).format(date);
+    assert.ok(container.textContent?.includes(expected));
+  });
+
   it('shows the licence attribution verbatim', () => {
     const container = render(<AboutTab />);
     assert.ok((container.textContent ?? '').includes(ATTRIBUTION));

@@ -63,7 +63,7 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
-      "outputs": ["dist/**", "pkg/**", "pkg-diff/**", "pkg-rhino/**", "pkg-core/**"],
+      "outputs": ["dist/**", "pkg/**", "pkg-diff/**", "pkg-rhino/**", "pkg-geoparquet/**", "pkg-semantic/**", "pkg-core/**"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "src/**",
@@ -94,7 +94,6 @@
         "VITE_SOURCEMAP",
         "VITE_BUNDLE_ANALYSIS",
         "VITE_GAUSSIAN_SPLATS",
-        "VITE_REGISTRY_ENABLED",
         "IFC_REGISTRY_TARGET",
         "VERCEL_GIT_COMMIT_SHA",
         "VERCEL_DEPLOYMENT_ID",

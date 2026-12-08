@@ -5,8 +5,17 @@
 // Owned local peer for recorded coordinator journeys, never a production BCF service.
 import { startLocalBcfServer, LOCAL_BCF_PROJECT, LOCAL_BCF_TOKEN } from '../apps/viewer/src/test/bcf-http-server.js';
 
-const server = await startLocalBcfServer();
-console.log(`Local BCF test URL: ${server.baseUrl}`);
+// `--bcf-versions 2.1,3.0` serves both API versions (the viewer negotiates 3.0); default 2.1 only.
+const flag = process.argv.indexOf('--bcf-versions');
+const requested = flag === -1 ? ['2.1'] : (process.argv[flag + 1] ?? '').split(',').map(version => version.trim());
+const isBcfVersion = (version: string): version is '2.1' | '3.0' => version === '2.1' || version === '3.0';
+if (requested.length === 0 || !requested.every(isBcfVersion)) {
+  console.error('--bcf-versions takes a comma-separated list of 2.1 and 3.0');
+  process.exit(2);
+}
+const bcfVersions = requested.filter(isBcfVersion);
+const server = await startLocalBcfServer({ bcfVersions });
+console.log(`Local BCF test URL: ${server.baseUrl} (BCF API ${bcfVersions.join(', ')})`);
 console.log(`Local project ID: ${LOCAL_BCF_PROJECT}`);
 console.log(`Synthetic test token: ${LOCAL_BCF_TOKEN}`);
 console.log('In-memory test data only; Ctrl+C closes the server and discards it.');

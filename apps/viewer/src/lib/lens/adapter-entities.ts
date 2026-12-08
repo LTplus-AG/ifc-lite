@@ -4,6 +4,7 @@
 
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { iterateEffectiveEntityIds, type MutablePropertyView } from '@ifc-lite/mutations';
+import { localIdInParseRange } from '@/store/globalId';
 
 export interface ModelEntry {
   id: string;
@@ -68,8 +69,8 @@ export function resolveGlobalId(
   // Source-only callers may omit a resolver; live viewer callers provide the
   // modelSlice resolver so overlay-allocated ids remain addressable.
   for (const entry of entries) {
-    const localId = globalId - entry.idOffset;
-    if (localId >= 0 && localId <= entry.maxExpressId) {
+    const localId = localIdInParseRange(entry, globalId);
+    if (localId !== null) {
       _resolved.entry = entry;
       _resolved.expressId = localId;
       return _resolved;

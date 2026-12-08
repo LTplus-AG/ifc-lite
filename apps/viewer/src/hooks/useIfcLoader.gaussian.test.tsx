@@ -198,7 +198,7 @@ describe('Gaussian captures through the canonical loader (#8565)', () => {
     setGaussianBuild('disabled');
     await load(gaussianPly('capture.ply', CENTRES), { kind: 'primary', modelId: 'public' });
     assert.match(String(useViewerStore.getState().error), /Gaussian capture loading is turned off in this viewer build/);
-    assert.equal(model('public')?.loadState, 'error');
+    assert.equal(model('public'), undefined, 'a refused primary leaves no model row');
     assert.equal(worker.stats.created, 0, 'no decoder worker for a refused capture');
     assert.equal(splats().getStats().assets, 0);
     await load(gaussianPly('added.ply', CENTRES), { kind: 'federated', modelId: 'public-add' });

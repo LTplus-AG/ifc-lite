@@ -14,7 +14,8 @@
  * follows the input on scroll / resize.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { createPortal } from 'react-dom';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
@@ -62,7 +63,7 @@ export function ComboInput({
     return matches.slice(0, maxRendered);
   }, [options, value, maxRendered]);
 
-  useEffect(() => { setHighlight(0); }, [filtered]);
+  if (useChanged([filtered])) setHighlight(0);
 
   const reposition = useCallback(() => {
     const el = inputRef.current;
@@ -145,7 +146,7 @@ export function ComboInput({
           // so selecting a value doesn't also close the whole modal.
           style={{ position: 'fixed', left: anchor.left, top: anchor.top + 4, minWidth: anchor.width, pointerEvents: 'auto' }}
           onPointerDown={(e) => e.stopPropagation()}
-          className="popover-surface z-[120] max-h-60 w-max max-w-[20rem] overflow-y-auto rounded-md border border-zinc-200 bg-white py-1 shadow-lg dark:border-zinc-800"
+          className="z-[120] max-h-60 w-max max-w-[20rem] overflow-y-auto rounded-md border border-zinc-200 bg-white py-1 shadow-lg dark:border-zinc-800"
         >
           {filtered.map((o, i) => (
             <button

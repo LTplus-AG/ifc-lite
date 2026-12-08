@@ -103,11 +103,18 @@ impl GeometryRouter {
     /// site-local frame does for an item 10 km from its `IfcSite` (#10835).
     /// Otherwise it is rebased by `offset_meters` when that reduces its
     /// coordinate magnitude, and marked `rtc_applied`.
+    ///
+    /// `own_anchor` takes the own-anchor rebase without the local frame, for
+    /// a mapped source's item: the model RTC is a world offset, and a
+    /// MappingTarget that moves or turns the source leaves it far from the
+    /// item's raw coordinates. The anchor depends on the item alone, so the
+    /// source meshes the same for every occurrence (#12201 follow-up).
     pub(crate) fn raw_item_rebase(
         &self,
         item: &DecodedEntity,
         decoder: &mut EntityDecoder,
         offset_meters: (f64, f64, f64),
+        own_anchor: bool,
     ) -> Option<RawRebase> {
         // Without a model RTC there is no rebase to replace: skip the probe,
         // which decodes the item's coordinates, for every item of such a model.
@@ -126,7 +133,7 @@ impl GeometryRouter {
         let shifted = (point.0 - offset_meters.0, point.1 - offset_meters.1, point.2 - offset_meters.2);
         let rtc_benefits = rtc_rebase_benefits(point, shifted);
         // An item the model RTC already brings near keeps that rebase.
-        if local_frame && crate::coord_is_large(point) && crate::coord_is_large(shifted) {
+        if (local_frame || own_anchor) && crate::coord_is_large(point) && crate::coord_is_large(shifted) {
             if let Some(anchor) = referenced_centre
                 .or_else(|| self.representation_item_anchor_meters(item, decoder))
             {

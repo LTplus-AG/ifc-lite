@@ -1,5 +1,43 @@
 # @ifc-lite/mutations
 
+## 4.2.3
+
+### Patch Changes
+
+- [#12643](https://github.com/LTplus-AG/ifc-lite/pull/12643) [`2ae7138`](https://github.com/LTplus-AG/ifc-lite/commit/2ae71385c834ecd399d72a5e1fad4ffc5b1618c6) Thanks [@louistrue](https://github.com/louistrue)! - Created-entity maps now structured-clone in Safari because WebKit skips their non-enumerable index fields. If an overlay snapshot still fails to clone, the native `DataCloneError` includes a diagnostic path to a value that could not be cloned.
+
+## 4.2.2
+
+### Patch Changes
+
+- [#12464](https://github.com/LTplus-AG/ifc-lite/pull/12464) [`36e5633`](https://github.com/LTplus-AG/ifc-lite/commit/36e5633a6d31a36a79c34c769ab2dd4d4586c515) Thanks [@louistrue](https://github.com/louistrue)! - Fix WebKit overlay snapshots after creating or editing IFC entities, and overlay restores inside atomic transactions. Both clone entity data without including live reference-index metadata.
+
+## 4.2.1
+
+### Patch Changes
+
+- [#12284](https://github.com/LTplus-AG/ifc-lite/pull/12284) [`37b1b19`](https://github.com/LTplus-AG/ifc-lite/commit/37b1b19008d5d8bc7c5d9b960278f685610705f1) Thanks [@louistrue](https://github.com/louistrue)! - `@ifc-lite/data` now exports the one way to yield to the event loop:
+  `yieldForPaint()` (a `setTimeout(0)` timer while the tab is visible or there
+  is no document, `yieldToTask` while hidden), `yieldToEventLoop()`
+  (`scheduler.yield()` where available, else a MessageChannel task or the
+  fallback passed in), `yieldToTask()` (a MessageChannel task
+  that lets queued React renders run first) and `yieldToTimer()` (a plain
+  `setTimeout(0)`, for steps that must run after a queued timer). The local
+  copies and inline `setTimeout(0)` yields across these packages now call them.
+  
+  Yields that used `setTimeout(0)` and now call `yieldForPaint` behave as before
+  in a visible tab, in Node and in workers, but no longer slow to one yield per
+  second in a hidden tab. The clash kernel and the viewer's model-open check keep
+  a plain timer (`yieldToTimer`) because they depend on timer order, so their
+  hidden-tab pace is unchanged. The native geometry stream and
+  `buildSpatialIndexAsync` keep their exact previous yields (the stream still
+  falls back to a timer where `scheduler.yield` is missing, as in WebKit Tauri
+  shells). The native Tauri bridge no longer leaks a MessagePort per yield.
+  `@ifc-lite/rules`' `yieldToEventLoop` export is now a re-export of the shared
+  helper; in Node it uses a MessageChannel instead of `setImmediate`.
+- Updated dependencies [[`37b1b19`](https://github.com/LTplus-AG/ifc-lite/commit/37b1b19008d5d8bc7c5d9b960278f685610705f1)]:
+  - @ifc-lite/data@7.2.0
+
 ## 4.2.0
 
 ### Minor Changes

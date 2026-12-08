@@ -14,9 +14,9 @@ import { mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from
 import { join } from 'node:path';
 import { compareImages, decodePng, diffImage, encodePng } from './flag-qualify-pixels.mjs';
 
-/** Named flag sets beyond a single registry flag. */
+/** Named flag sets beyond a single registry flag. The draw stream is always on; this preset adds its arenas and HLOD. */
 export const FLAG_PRESETS = Object.freeze({
-  'drawStream-full': 'm6.stream=1,m6.arena=1,m6.hlod=1,__IFC_LITE_M6__={"stream":1,"arena":1,"hlod":1}',
+  'drawStream-full': 'm6.arena=1,m6.hlod=1',
 });
 
 /**
@@ -42,8 +42,8 @@ function parseGlobalValue(raw) {
 }
 
 /**
- * `"m6.stream=1,__IFC_LITE_M6__={\"arena\":1}"` (or a preset or registry flag id) ->
- * `{ name, params: { 'm6.stream': '1' }, globals: { __IFC_LITE_M6__: { arena: 1 } } }`.
+ * `"m6.arena=1,__IFC_LITE_HUGE=1"` (or a preset or registry flag id) ->
+ * `{ name, params: { 'm6.arena': '1' }, globals: { __IFC_LITE_HUGE: 1 } }`.
  * A `__IFC_LITE_*` name is a page global (its value parsed as JSON when it
  * parses); any other name is a URL query param. Commas inside a JSON value
  * are kept: an entry ends at the next `,name=`.

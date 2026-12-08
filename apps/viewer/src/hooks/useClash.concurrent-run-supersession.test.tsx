@@ -16,7 +16,7 @@
  *
  * This reproduces it with `run()` (an "All elements" detection over a large,
  * fully-overlapping element set - real narrow-phase work, so it holds the
- * thread across several `yieldToEventLoop()` checkpoints, hundreds of ms of
+ * thread across several `yieldToTimer()` checkpoints, hundreds of ms of
  * real wall time) started first, and `runDuplicates()` (bounded, effectively
  * a single 250 ms frame wait plus a synchronous scan) started SECOND, while
  * `run()` is already in its narrow phase. `runDuplicates()` legitimately

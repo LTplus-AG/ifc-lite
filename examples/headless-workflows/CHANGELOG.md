@@ -1,5 +1,31 @@
 # ifc-lite-headless-workflows
 
+## 0.1.8
+
+### Patch Changes
+
+- Updated dependencies [[`aec2897`](https://github.com/LTplus-AG/ifc-lite/commit/aec289770a2ffaaac560050f4f52131a64748102), [`2630abe`](https://github.com/LTplus-AG/ifc-lite/commit/2630abef38182a8589632956772926b6b84b8c5e), [`4eb903f`](https://github.com/LTplus-AG/ifc-lite/commit/4eb903f5b5ffe1652ead315b66e706f3f438543d), [`ec8c968`](https://github.com/LTplus-AG/ifc-lite/commit/ec8c968baeb3940eef9ed2af3ac060c7cb286ca7), [`3c22a74`](https://github.com/LTplus-AG/ifc-lite/commit/3c22a746c353155c3b82bb3e62765941716f2d3c), [`899f3d3`](https://github.com/LTplus-AG/ifc-lite/commit/899f3d3e7c5c2c4594972a13dcf199bcf654d767), [`6a05149`](https://github.com/LTplus-AG/ifc-lite/commit/6a05149fb003b5aeafaef6817ac0cfb4ee2b07bb), [`2611bea`](https://github.com/LTplus-AG/ifc-lite/commit/2611bea37407cc2bdff9365e888d8d857df43632)]:
+  - @ifc-lite/extensions@0.13.0
+  - @ifc-lite/ids@4.0.8
+  - @ifc-lite/sdk@11.1.0
+  - @ifc-lite/geometry@10.0.0
+  - @ifc-lite/flow-nodes@0.14.2
+
+## 0.1.7
+
+### Patch Changes
+
+- Updated dependencies [[`ea6a034`](https://github.com/LTplus-AG/ifc-lite/commit/ea6a0348dc7b05fd5282be053a59a4fb3b0a13a5)]:
+  - @ifc-lite/flow-nodes@0.14.0
+
+## 0.1.6
+
+### Patch Changes
+
+- Updated dependencies [[`136e57c`](https://github.com/LTplus-AG/ifc-lite/commit/136e57c5344406699a0ae715cf34ecf1b85c4c37), [`475783a`](https://github.com/LTplus-AG/ifc-lite/commit/475783a7941d4cf0b656214c8d702565e5de1b9d), [`e04d0e4`](https://github.com/LTplus-AG/ifc-lite/commit/e04d0e4514d26b129318316011364378c53c42ce)]:
+  - @ifc-lite/ids@4.0.4
+  - @ifc-lite/flow-nodes@0.13.0
+
 ## 0.1.5
 
 ### Patch Changes

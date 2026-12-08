@@ -136,7 +136,8 @@ enum ChildControl {
 }
 
 enum Merging {
-    /// A plain item's mesh, still in the model RTC frame if it was rebased.
+    /// A plain item's mesh, still in the model RTC frame if it was rebased
+    /// by it; one rebased by its own anchor carries it in its origin.
     Item(Mesh),
     /// A nested source's placed frame parts.
     Nested(Vec<Mesh>),
@@ -286,6 +287,10 @@ pub(super) struct MappingControl<'a> {
     action: Action<'a>,
     budget: super::mapping_budget::LogicalBudget,
     logical_stopped: bool,
+    probe: bool,
+    /// The structural member the walk meshes for, whose items take the
+    /// member rule (#9668). See [`Self::shares_sources`].
+    member: Option<&'a ifc_lite_core::DecodedEntity>,
 }
 
 impl<'a> MappingControl<'a> {

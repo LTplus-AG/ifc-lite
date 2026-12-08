@@ -11,11 +11,15 @@ use wasm_bindgen::prelude::*;
 // The contract assumes standard intrinsics: overriding String.prototype with
 // stateful/non-idempotent methods cannot preserve the TS observation sequence
 // while also keeping the Rust algorithm pure and the ASCII path host-call-free.
-#[wasm_bindgen(inline_js = "export function normalizeDiffClass(value) { return value.trim().toUpperCase(); }")]
+// The result goes through `out` and take (see crate::taken).
+#[wasm_bindgen(inline_js = "let out; export function normalizeDiffClassTake() { const value = out; out = undefined; return value; } export function normalizeDiffClass(value) { out = value.trim().toUpperCase(); }")]
 extern "C" {
+    #[wasm_bindgen(js_name = normalizeDiffClassTake)]
+    fn take() -> JsValue;
     #[wasm_bindgen(catch, js_name = normalizeDiffClass)]
-    fn normalize_class(value: &JsValue) -> Result<JsValue, JsValue>;
+    fn normalize_class_into(value: &JsValue) -> Result<(), JsValue>;
 }
+fn normalize_class(value: &JsValue) -> Result<JsValue, JsValue> { crate::taken(normalize_class_into(value), take) }
 
 fn non_ascii(value: &JsString) -> bool { value.units().iter().any(|unit| *unit > 0x7f) }
 

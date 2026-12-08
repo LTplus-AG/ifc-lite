@@ -19,6 +19,9 @@
 
 import { writeFile } from 'node:fs/promises';
 import { IfcCreator } from '@ifc-lite/create';
+import {
+  numericFlag, orFatal, parseColorArg, parseIntegerText, parseNumberListText, parseNumberText,
+} from './number-flags.js';
 import { viewerUrl } from '@ifc-lite/viewer-core/url';
 import type {
   WallParams, SlabParams, ColumnParams, BeamParams, StairParams, RoofParams, GableRoofParams,
@@ -26,7 +29,8 @@ import type {
   PlateParams, MemberParams, FootingParams, PileParams,
   SpaceParams, CurtainWallParams, FurnishingParams, ProxyParams,
 } from '@ifc-lite/create';
-import { getFlag, hasFlag, fatal, printJson, validateViewerPort } from '../output.js';
+import { getFlag, hasFlag, fatal, printJson, positionals, validateViewerPort } from '../output.js';
+import { CREATE_NUMBER_FLAGS, CREATE_TEXT_FLAGS, CREATE_VALUE_FLAGS } from './create-flags.js';
 
 export const ELEMENT_TYPES = [
   'wall', 'slab', 'column', 'beam', 'stair', 'roof', 'gable-roof',
@@ -38,7 +42,7 @@ export const ELEMENT_TYPES = [
 ];
 
 export async function createCommand(args: string[]): Promise<void> {
-  const elementType = args.find(a => !a.startsWith('-'));
+  const [elementType] = positionals(args, CREATE_VALUE_FLAGS);
   if (!elementType) {
     fatal(`Usage: ifc-lite create <type> [options] --out <file.ifc>\n\nTypes: ${ELEMENT_TYPES.join(', ')}`);
   }
@@ -48,7 +52,7 @@ export async function createCommand(args: string[]): Promise<void> {
 
   const projectName = getFlag(args, '--project') ?? 'CLI Project';
   const storeyName = getFlag(args, '--storey') ?? 'Ground Floor';
-  const storeyElevation = parseFloat(getFlag(args, '--elevation') ?? '0');
+  const storeyElevation = orFatal(() => parseNumberText('--elevation', numericFlag(args, '--elevation') ?? '0'));
   const jsonInput = hasFlag(args, '--from-json');
   const jsonOutput = hasFlag(args, '--json');
 
@@ -64,7 +68,7 @@ export async function createCommand(args: string[]): Promise<void> {
     }
     params = JSON.parse(input);
   } else {
-    params = parseElementParams(args);
+    params = orFatal(() => parseElementParams(args));
   }
 
   const elementId = addElement(creator, storey, elementType, params);
@@ -88,13 +92,8 @@ export async function createCommand(args: string[]): Promise<void> {
     creator.addIfcMaterial(elementId, mat);
   }
 
-  const colorStr = getFlag(args, '--color');
-  if (colorStr) {
-    const parts = colorStr.split(',').map(Number);
-    if (parts.length === 3) {
-      creator.setColor(elementId, 'CustomColor', parts as [number, number, number]);
-    }
-  }
+  const color = orFatal(() => parseColorArg(args));
+  if (color) creator.setColor(elementId, 'CustomColor', color);
 
   const result = creator.toIfc();
 
@@ -446,26 +445,15 @@ export function addElement(creator: IfcCreator, storey: number, elementType: str
 export function parseElementParams(args: string[]): Record<string, unknown> {
   const params: Record<string, unknown> = {};
 
-  const numFlags = [
-    '--height', '--thickness', '--width', '--depth', '--length',
-    '--radius', '--wall-thickness', '--diameter',
-    '--overall-width', '--overall-depth', '--web-thickness', '--flange-thickness',
-    '--fillet-radius', '--flange-width',
-    '--number-of-risers', '--riser-height', '--tread-length',
-    '--slope', '--overhang', '--rise', '--direction',
-    '--xdim', '--ydim',
-  ];
-  for (const flag of numFlags) {
-    const val = getFlag(args, flag);
+  for (const flag of CREATE_NUMBER_FLAGS) {
+    const val = numericFlag(args, flag);
     if (val != null) {
       const key = flagToKey(flag);
-      params[key] = parseFloat(val);
+      params[key] = parseNumberText(flag, val);
     }
   }
 
-  const strFlags = ['--name', '--description', '--object-type', '--tag', '--long-name',
-    '--predefined-type', '--operation-type', '--partitioning-type', '--proxy-type'];
-  for (const flag of strFlags) {
+  for (const flag of CREATE_TEXT_FLAGS) {
     const val = getFlag(args, flag);
     if (val != null) {
       const key = flagToKey(flag);
@@ -477,18 +465,18 @@ export function parseElementParams(args: string[]): Record<string, unknown> {
   if (hasFlag(args, '--is-rectangular')) params.IsRectangular = true;
 
   // Integer flags
-  const wallId = getFlag(args, '--wall-id');
-  if (wallId) params.WallId = parseInt(wallId, 10);
+  const wallId = numericFlag(args, '--wall-id');
+  if (wallId !== undefined) params.WallId = parseIntegerText('--wall-id', wallId);
 
   // Parse coordinate flags
-  const start = getFlag(args, '--start');
-  if (start) params.Start = start.split(',').map(Number);
+  const start = numericFlag(args, '--start');
+  if (start !== undefined) params.Start = parseNumberListText('--start', start);
 
-  const end = getFlag(args, '--end');
-  if (end) params.End = end.split(',').map(Number);
+  const end = numericFlag(args, '--end');
+  if (end !== undefined) params.End = parseNumberListText('--end', end);
 
-  const position = getFlag(args, '--position');
-  if (position) params.Position = position.split(',').map(Number);
+  const position = numericFlag(args, '--position');
+  if (position !== undefined) params.Position = parseNumberListText('--position', position);
 
   return params;
 }

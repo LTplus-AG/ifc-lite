@@ -80,6 +80,13 @@ Available on every command:
 | `--debug` | Verbose plus stack traces on error |
 | `--log-level <level>` | `error`, `warn`, `info`, or `debug` (explicit level wins over the shorthands) |
 
+`--out` is per command (see each command's usage line). Wherever a command
+takes it, a missing path, a path that is really the next flag (`--out --type
+IfcWall`) and a second `--out` are refused with exit 1 before anything is
+written.
+
+`--out=walls.csv` is the same as `--out walls.csv`.
+
 ### Models in OCI registries
 
 Commands that read an IFC model (all but `view` and the IFCX `layer`/`ref`
@@ -269,6 +276,15 @@ ifc-lite info model.ifc --json
 ### `stats` - Model KPIs
 
 Auto-calculated building metrics and a model health check in one command.
+Areas are in m2 and volumes in m3, in the text and in `--json` alike, whatever
+units the file is written in: a quantity with its own `Unit` is converted by
+that unit, any other by its owning project's area, volume or length unit. When
+a total converts non-SI quantities, the text output states the source unit(s)
+and `--json` records them in `quantities.sourceUnits` (and `materials[].sourceUnits`).
+Distinct quantity members read by the totals whose own `Unit` cannot be read
+have no known scale, so they are left out of the totals rather than summed as if
+they were SI, and the Validation block counts them (`validation.unresolvedQuantityUnits`
+in `--json`).
 
 ```bash
 ifc-lite stats model.ifc
@@ -328,7 +344,7 @@ ifc-lite query model.ifc --type IfcWall --limit 10 --offset 20
 | Flag | Description |
 |------|-------------|
 | `--type <T>` | Filter by IFC type (comma-separated) |
-| `--where <filter>` | Property filter: `PsetName.PropName=Value` |
+| `--where <filter>` | Property filter: `PsetName.PropName=Value`; a value defined on the element's type counts, the element's own value winning |
 | `--select <selector>` | IfcOpenShell-style selector (classes union with `--type`; properties AND with `--where`) |
 | `--storey <name>` | Filter to elements in a storey |
 | `--props` | Include property sets in output |
@@ -371,11 +387,11 @@ ifc-lite props model.ifc --id 42
 Returns a complete JSON object with:
 
 - `attributes` — IFC schema attributes (Name, Description, ObjectType, etc.)
-- `properties` — All IfcPropertySet data
-- `quantities` — All IfcElementQuantity data
+- `properties` — All IfcPropertySet data, with the values the entity's type supplies (the entity's own value wins)
+- `quantities` — All IfcElementQuantity data, merged with the type's the same way
 - `classifications` — Classification references
 - `materials` — Material assignments (layers, profiles, constituents)
-- `typeProperties` — Properties from the entity's type object
+- `typeProperties` — Property and quantity sets of the entity's type object, as defined on the type
 - `relationships` — Voids, fills, groups, connections
 
 ---
@@ -411,6 +427,10 @@ ifc-lite export model.ifc --format usd --out model.usda
 # in the model's EPSG CRS when its IfcMapConversion resolves (whole model)
 ifc-lite export model.ifc --format cityjson --out model.city.json
 
+# GeoParquet 1.1: one row per entity with its plan footprint (WKB), in map coordinates
+# when the model's IfcMapConversion resolves to an EPSG CRS (whole model, requires --out)
+ifc-lite export model.ifc --format geoparquet --out footprints.parquet
+
 # Limit results
 ifc-lite export model.ifc --format csv --type IfcWall --limit 50
 
@@ -422,12 +442,12 @@ ifc-lite export model.ifc --format csv --out walls.csv
 
 | Flag | Description |
 |------|-------------|
-| `--format <fmt>` | `csv`, `json`, `ifc`, `obj`, `gltf`, `glb`, `jsonld`, `step`, `ifcx`, `usd`, `3dm`, `hbjson`, `dfjson`, `cityjson`, or `cityjsonseq` |
+| `--format <fmt>` | `csv`, `json`, `ifc`, `obj`, `gltf`, `glb`, `jsonld`, `step`, `ifcx`, `usd`, `3dm`, `hbjson`, `dfjson`, `cityjson`, `cityjsonseq`, or `geoparquet` |
 | `--type <T>` | Filter entities by type |
 | `--where <filter>` | Property filter: `PsetName.PropName=Value` |
 | `--storey <name>` | Filter to elements in a storey |
 | `--columns <cols>` | Comma-separated columns (supports `PsetName.PropName`) |
-| `--separator <sep>` | CSV separator (default: `,`) |
+| `--separator <sep>` | CSV separator: one character (default: `,`); `\t` for tab |
 | `--schema <ver>` | IFC schema for STEP export (`IFC2X3`, `IFC4`, `IFC4X3`) |
 | `--name <str>` | Model name for geometry exports |
 | `--limit <N>` | Limit result count |
@@ -439,7 +459,11 @@ ifc-lite export model.ifc --format csv --out walls.csv
 | `--out <file>` | Write to file instead of stdout |
 
 The CityJSON mapping, LoD claims and georeferencing rules are in the
-[exporting guide](exporting.md#cityjson-export).
+[exporting guide](exporting.md#cityjson-export); the GeoParquet columns and CRS
+handling in [GeoParquet footprints](exporting.md#geoparquet-footprints-native-export).
+The GeoParquet export prints the CRS (or a warning when the model is not
+georeferenced) on stderr and writes it as PROJJSON in the file's
+`geo.columns.Footprint.crs`, or `null` with a warning when it has no definition for it.
 
 #### Rhino export options
 
@@ -654,6 +678,9 @@ ifc-lite lod model.ifc --level 1 --out model.glb --meta model.lod1.json
 # Machine-readable summary
 ifc-lite lod model.ifc --level 1 --out model.glb --json
 ```
+
+With `--level 0` and no `--out`, `--json` prints just the LOD0 document on stdout;
+the summary is printed only when `--out` names where the document went.
 
 `LOD0` produces JSON with:
 - world-space bounding boxes
@@ -1386,6 +1413,10 @@ All subcommands honour `--store <dir>` (default `<cwd>/.ifc-lite`). Exit codes:
 0 clean, 2 conflicts, 3 policy failure, 4 scope violation (with `--strict-scope`),
 5 unrelated merge base (override with `--allow-unrelated`), and 1 generic errors.
 
+On a local ref protected by `--require-human-approval`, merges of agent-authored
+layers and layers with an unreadable author kind or a missing or blank author
+principal require `--approved-by <principal>`.
+
 ---
 
 ### `ref` — Manage Named Refs
@@ -2003,7 +2034,7 @@ The `semantic` command reads JSON/SPARQL providers, generates shared profile art
 | `rekey` | Carry a table keyed on old element keys across a revision |
 | `validate` | Structural validation checks |
 | `bsdd` | buildingSMART Data Dictionary lookup |
-| `stats` | Auto-calculated model KPIs and health check |
+| `stats` | Model KPIs and health check (areas m2, volumes m3, in SI; unreadable units left out) |
 | `mutate` | Modify properties/attributes and save |
 | `generate-spaces` | Derive IfcSpace from walls (slab/roof-aware height) |
 | `derive-structural` | Derive a linked structural analysis model from beams, columns, slabs, walls |

@@ -49,9 +49,7 @@
 //!   boolean kernel's exact-arithmetic thresholds). Moving them would
 //!   separate a value from the proof that justifies it.
 
-// ---------------------------------------------------------------------
 // Linear algebra
-// ---------------------------------------------------------------------
 
 /// A 3x3 affine determinant below this is singular. Unit: dimensionless
 /// (placement chains carry the unit scale in the translation only, so the
@@ -83,6 +81,13 @@ pub const AXIS_MIN_LEN: f64 = 1e-9;
 /// two polygon edges, or a 2D edge or radial vector in profile units. Unit:
 /// model units (length^2 for the edge cross product).
 pub const EDGE_CROSS_MIN_LEN: f64 = 1e-10;
+
+// Spatial probes use metre distances, barycentric slack, and the sine of a ray/face angle.
+pub(crate) const SPATIAL_PROBE_SURFACE_EPS_M: f64 = 1e-7;
+pub(crate) const SPATIAL_PROBE_FACE_OFFSET_M: f64 = 0.05;
+pub(crate) const SPATIAL_PROBE_JAMB_MARGIN_M: f64 = 0.02;
+pub(crate) const SPACE_VOLUME_BARYCENTRIC_EPS: f64 = 1e-9;
+pub(crate) const SPACE_VOLUME_RAY_PARALLEL_SIN: f64 = 1e-12;
 
 /// Smallest accumulated direction accepted as a unit vector: an axis left
 /// after projecting it onto a plane, or a vertex normal summed from adjacent
@@ -131,9 +136,7 @@ pub const ORTHO_EPS: f64 = 1.0e-4;
 /// about 0.06 degrees). Scale-free, unlike an absolute cross-product floor.
 pub const MIN_SIN_THETA: f64 = 1.0e-3;
 
-// ---------------------------------------------------------------------
 // f32 rounding
-// ---------------------------------------------------------------------
 
 /// Half a unit in the last place of an f32, relative: `2^-24`. Unit:
 /// relative (ulps). The worst-case error of rounding one coordinate to f32.
@@ -156,9 +159,7 @@ pub const F32_ULP_SCALE: f64 = 1.0 / 4_194_304.0;
 /// ULPs.
 pub const F32_ULP_8: f64 = F32_ULP_REL * 8.0;
 
-// ---------------------------------------------------------------------
 // Curves and profiles (all in model units unless stated)
-// ---------------------------------------------------------------------
 
 /// Two consecutive profile or curve points closer than this (per axis, or in
 /// norm) are the same point and the second is dropped. Unit: model units.
@@ -172,6 +173,20 @@ pub const LENGTH_ZERO_EPS: f64 = 1e-9;
 /// loop. Unit: model units. Coarser than [`POINT_COINCIDENT_EPS`] because the
 /// two ends come from independently evaluated parametrisations.
 pub const CURVE_JUNCTION_EPS: f64 = 1e-6;
+
+/// Endpoints this close meet at a bounded surface's loop or segment joint.
+/// Unit: model length for a bounded plane, basis parameter coordinates for a p-curve.
+pub(crate) const SURFACE_BOUNDARY_JOIN_EPS: f64 = 1e-7;
+
+/// A bounded patch's loop point this close to a side of the loop's parameter
+/// rectangle, as a fraction of that rectangle's extent along the side's
+/// normal axis, lies on the side. Unit: relative.
+pub(crate) const SURFACE_RECTANGLE_REL: f64 = 1e-6;
+
+/// A parameter this close to a polyline vertex of a swept surface's curve is
+/// at the vertex, so an edge ending there does not cross it. Unit: polyline
+/// parameter (one per segment).
+pub(crate) const SURFACE_CREASE_EPS: f64 = 1e-9;
 
 /// Two consecutive composite-curve segment end points closer than this (per
 /// axis) are the same joint and the repeat is dropped. Unit: model units.
@@ -202,10 +217,81 @@ pub const PARAM_END_MARGIN: f64 = 1e-6;
 /// dimensionless.
 pub const BASIS_EPS: f64 = 1e-10;
 
+/// A loop point farther than this fraction of its loops' size from a curved
+/// B-spline surface is not on it, and the face is not trimmed. Unit:
+/// relative. Exporters place edges on the surface to their own modelling
+/// tolerance, far inside 1%.
+pub const BSPLINE_TRIM_OFF_SURFACE_REL: f64 = 1e-2;
+
+/// Two points of a B-spline surface within this fraction of its size are one
+/// point (a seam, a pole). Unit: relative.
+pub const BSPLINE_TRIM_COINCIDENT_REL: f64 = 1e-6;
+
+/// A point inverted from the previous loop point's parameters within this
+/// fraction of the surface's size is kept without a fresh grid seed, even
+/// held at a seam. Unit: relative.
+pub const BSPLINE_TRIM_TRUST_PREVIOUS_REL: f64 = 1e-9;
+
+/// A trim-loop point within this fraction of the parameter domain of the
+/// domain's edge is on that edge. Unit: dimensionless (domain fraction).
+pub const BSPLINE_TRIM_DOMAIN_EDGE: f64 = 1e-6;
+
+/// A trim loop on the domain's edge enclosing all but this fraction of the
+/// domain encloses all of it. Unit: dimensionless (domain area fraction).
+pub const BSPLINE_TRIM_DOMAIN_AREA_SLACK: f64 = 1e-5;
+
+/// A trim region whose extent along one parameter axis is below this
+/// fraction of that axis' domain is degenerate. Each axis is measured
+/// against its own domain, so scaling one axis' knots changes nothing. Unit:
+/// dimensionless (domain fraction).
+pub const BSPLINE_TRIM_EXTENT_REL: f64 = 1e-12;
+
+/// A trim ring enclosing less than this is degenerate. Unit: grid cells
+/// squared of the trim triangulation (dimensionless, per-axis normalised).
+pub const BSPLINE_TRIM_RING_AREA_EPS: f64 = 1e-12;
+
+/// A point-inversion normal matrix whose determinant is below this fraction
+/// of the product of its diagonal is singular (a pole or a fold). Unit:
+/// relative, invariant under scaling either parameter.
+pub const BSPLINE_INVERT_SINGULAR_REL: f64 = 1e-12;
+
+/// A loop point within this fraction of its loops' size of a curved
+/// B-spline surface is on it: a descent from the previous loop point that
+/// lands this close is kept, and two sheets both this close are ambiguous.
+/// Unit: relative. Above exporter modelling tolerance (CATIA writes edges
+/// about 1e-5 m off their surface), far below the off-surface reach.
+pub const BSPLINE_TRIM_ON_SURFACE_REL: f64 = 1e-4;
+
+/// Two positions round a trim box's perimeter this close are tied (unit: box
+/// sides, the perimeter runs 0 to 4), and so are two diagonal lengths this
+/// fraction apart (relative). A tie is broken one fixed way, so a loop
+/// rebased or rescaled by rounding meshes the same.
+pub const BSPLINE_TRIM_ZIP_TIE: f64 = 1e-9;
+
+/// An interior grid point closer than this to a trim-loop edge is left out,
+/// so no sliver separates it from the edge. Unit: grid cells of the trim
+/// triangulation (dimensionless).
+pub const BSPLINE_TRIM_EDGE_CLEARANCE: f64 = 0.25;
+
+/// Two trim-ring points closer than this are one point. Unit: grid cells of
+/// the trim triangulation (dimensionless).
+pub const BSPLINE_TRIM_RING_POINT_EPS: f64 = 1e-9;
+
+/// A point-inversion step below this has converged. Unit: dimensionless
+/// (fraction of the parameter span).
+pub const BSPLINE_INVERT_STEP_CONVERGED: f64 = 1e-13;
+
 /// Angles closer than this are the same angle when deduplicating arc
 /// breakpoints, and a span within this of 0 or tau is degenerate or full.
 /// Unit: radians.
 pub const ANGLE_EPS: f64 = 1e-6;
+
+/// A trim angle within this of a full turn is a full turn, and a latitude
+/// within this past a pole is the pole: about a millionth of a turn, the
+/// rounding of an angle written to six significant digits or converted by an
+/// eight-digit degree factor (360 x 0.017453293 is 1.7e-7 past a turn).
+/// Unit: radians.
+pub(crate) const SURFACE_ANGLE_LIMIT_EPS: f64 = std::f64::consts::TAU * 1e-6;
 
 /// Arc end points closer than this fraction of `max(radius, 1)` are
 /// coincident, so the arc is a full circle. Unit: relative.
@@ -214,6 +300,13 @@ pub const ARC_COINCIDENT_REL: f64 = 1e-6;
 /// A counter-clockwise arc sweep below this is zero (and promoted to a full
 /// circle when the end points coincide). Unit: radians.
 pub const ARC_SWEEP_MIN: f64 = 1e-9;
+
+/// Turning angle of one segment of an advanced-face edge curve at `Medium`:
+/// 12 degrees, 30 segments per full circle (divided by the quality's density
+/// factor). Circle and ellipse edges are walked at this step; a B-spline edge
+/// span turning by less is fine enough even when its chord misses
+/// [`CHORD_TOL_M`]. Unit: radians.
+pub const EDGE_SEGMENT_ANGLE: f64 = std::f64::consts::TAU / 30.0;
 
 /// Absolute chord deviation budget when tessellating an arc: 0.5 mm. Unit:
 /// metres. It is a physical budget, so it is only correct on data already
@@ -234,7 +327,6 @@ pub const MIN_PROFILE_DIMENSION: f64 = 0.001;
 pub const EXTRUSION_AXIS_COMPONENT_EPS: f64 = 0.001;
 
 // Retained numerical edge (already scaled to metres; not raw IFC units)
-// ---------------------------------------------------------------------
 
 /// Smallest admitted retained line length, circle radius or sweep thickness
 /// normal to the profile. Unit: metres. Floor of the retained request domain.
@@ -274,3 +366,35 @@ pub const RETAINED_RIGID_DOT_EPS: f64 = 1e-10;
 #[cfg(any(all(test, any(not(target_arch = "wasm32"), feature = "wasm_source_capture")), feature = "retained-runtime"))]
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const RETAINED_DEPENDENCY_RIGID_EPS: f64 = 1e-12;
+
+/// Retained face-set warp gate: m11-n `normalPlanarRadians`. Unit: radians.
+pub const RETAINED_ROW_PLANE_RADIANS: f64 = 1e-9;
+/// That gate's `is_sliver`: doubled area <= this x longest edge. Unit: metres.
+pub const RETAINED_SLIVER_AREA_PER_LENGTH: f64 = 1e-12;
+
+/// A loop point farther than this fraction of its loops' size from an
+/// `IfcSurfaceOfLinearExtrusion` is not on it, and the face keeps its planar
+/// boundary. Unit: relative. Same reasoning as `BSPLINE_TRIM_OFF_SURFACE_REL`.
+pub const EXTRUSION_FACE_OFF_SURFACE_REL: f64 = 1e-2;
+
+/// Two points of an extruded-surface face within this fraction of its loops'
+/// size are one point (a closed swept curve's seam, a repeated loop point).
+/// Unit: relative.
+pub const EXTRUSION_FACE_COINCIDENT_REL: f64 = 1e-9;
+
+/// Most work an `IfcSurfaceOfLinearExtrusion` face may cost before it keeps
+/// its planar boundary: loop points times swept-curve spans (mapping each
+/// loop point onto the curve), plus loop points times the interior points
+/// and triangles tested against the loops. A count, never a timer, so every
+/// build keeps the same faces. Unit: point-to-edge tests. The corpus's
+/// largest face costs under 50k (472_2222.ifc). A 700-point polyline sweep
+/// with a 1400-point loop costs 44M and meshes in 0.3 s; one of 8000 points
+/// with a 16000-point loop is refused, where it took over 20 s.
+pub const EXTRUSION_FACE_MAX_WORK: u64 = 50_000_000;
+
+/// Most loop points, outer and inner together, one advanced or bounded face
+/// may map, invert or triangulate (a curve-bounded plane, a trimmed B-spline
+/// face, an extruded-surface face). Past this the face takes its coarser
+/// fallback: a coarser boundary, the untrimmed grid, or its planar boundary.
+/// Unit: points.
+pub(crate) const FACE_MAX_LOOP_POINTS: usize = 16_384;

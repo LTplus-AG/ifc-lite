@@ -22,9 +22,12 @@ import { surfaceCommand, type SurfaceCommandId } from './surface-command-registr
 export const COMMAND_FEATURE: Readonly<Partial<Record<SurfaceCommandId, FeatureId | readonly FeatureId[]>>> = {
   // `tool:<name>` rows, the authoring tools included, come from `lib/features/tools`.
   ...toolFeatureRows('tool:'),
+  // Walk from a point ends in the Walk tool: off with it (#12224).
+  'tool:walkFromPoint': 'tools.walk',
 
   // Panel commands without a `panelId` take their panel's feature from PANEL_FEATURE.
   'view:lighting': PANEL_FEATURE.environment,
+  'view:render': 'view.render',
   'vis:save-view': PANEL_FEATURE.presentation,
   'vis:toggle-presentation': PANEL_FEATURE.presentation,
 
@@ -55,6 +58,7 @@ export const COMMAND_FEATURE: Readonly<Partial<Record<SurfaceCommandId, FeatureI
   'panel:agentBridge': 'ai.assistant',
   'file:share': 'collab.sessions',
   'settings:collaboration': 'collab.sessions',
+  'settings:feature-flags': ['files.sources', 'files.oci-registry'],
   'context:export-anonymized': 'export.files',
   // 3D world context streams imagery and terrain from an outside service.
   'view:world': 'privacy.third-party',

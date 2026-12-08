@@ -6,7 +6,7 @@ import type { GeometryResult } from '@ifc-lite/geometry';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { GaussianReadiness, Renderer } from '@ifc-lite/renderer';
 import { computeSourceFingerprintFromBlob } from '@ifc-lite/cache';
-import { useViewerStore } from '@/store';
+import { useViewerStore, type FederatedModel } from '@/store';
 import { identifyLoadedPlacementSource } from '@/lib/model-placement/loaded-source-identity';
 import { frameModels } from '@/lib/model-placement/scene';
 import { getGlobalRenderer } from '../useBCF.js';
@@ -14,6 +14,7 @@ import type { CaptureFailureCode } from '@/lib/analytics-capture-events';
 import type { GaussianAdmission } from './gaussianAdmission.js';
 import type { GaussianLoadOutcome, ModelLoadOptions } from '../modelLoadOptions.js';
 import { gaussianAdmissionEnabled, showcaseGaussianPlacement } from './gaussianAdmissionPolicy.js';
+import { declaredGaussianUpAxis } from './gaussianCaptureFrame.js';
 import { adoptGaussianAsset, forgetPendingGaussianAsset, uploadInGaussianFrame } from './gaussianAssets.js';
 import {
   gaussianModelShell, inMemoryGaussianCapture, prepareGaussianCapture, uploadGaussianCapture, type GaussianSplatModel, type GaussianUploadCapture,
@@ -23,6 +24,8 @@ import { reserveSceneSplats } from './gaussianSceneBudget.js';
 import { reportCaptureLoad } from './gaussianTelemetry.js';
 import { openGaussianCaptureRows, type decodeGaussianInWorker } from './gaussianWorker.js';
 import { LOAD_COMPLETE } from '../modelLoadCanceller.js';
+
+const FORMAT_LABEL: Readonly<Record<GaussianSplatModel['format'], string>> = { splat: '.splat', 'gaussian-ply': 'Gaussian PLY', 'gltf-splat': 'glTF Gaussian' };
 
 export interface GaussianLoadContext {
   file: File;
@@ -34,6 +37,8 @@ export interface GaussianLoadContext {
   /** The load's own cancellation: it terminates the decoder worker and the upload. */
   signal: AbortSignal;
   isCurrent(): boolean;
+  /** Called once the capture passes every refusal; a primary resets the viewer here, not before. */
+  begin(): void;
   showLoadError(message: string, code: string): void;
   /** Ends this load's share of the shared load UI, with its terminal progress (L2). */
   settleLoadUi(progress?: { phase: string; percent: number } | null): void;
@@ -44,7 +49,7 @@ export interface GaussianLoadContext {
 }
 
 /**
- * Gaussian PLY/.splat through the canonical loader (#8565/#8568): admission
+ * Gaussian PLY/.splat/glTF (KHR_gaussian_splatting) through the canonical loader (#8565/#8568): admission
  * and launch limits -> renderer readiness -> scene budget -> worker decode ->
  * normalized upload -> store publication. Every exit before adoption leaves no
  * worker, renderer asset, budget hold or model-index reservation; a superseded
@@ -70,10 +75,11 @@ export async function loadGaussianCapture(ctx: GaussianLoadContext): Promise<Gau
 
 async function runGaussianCapture(ctx: GaussianLoadContext, noteFailure: (code: CaptureFailureCode, refused: boolean) => void): Promise<GaussianLoadOutcome> {
   const store = useViewerStore.getState();
+  let begun = false;
   const fail = (message: string, code: CaptureFailureCode, refused = false): GaussianLoadOutcome => {
     noteFailure(code, refused);
     ctx.showLoadError(message, code);
-    if (ctx.target.kind === 'primary') store.updateModel(ctx.modelId, { loadState: 'error', loadError: message });
+    if (begun && ctx.target.kind === 'primary') store.updateModel(ctx.modelId, { loadState: 'error', loadError: message });
     ctx.settleLoadUi();
     return 'failed';
   };
@@ -92,10 +98,14 @@ async function runGaussianCapture(ctx: GaussianLoadContext, noteFailure: (code: 
   if (readiness.state !== 'blocked' || readiness.upstream === 'missing') {
     return refuse(captureRefusal({ kind: 'renderer', state: readiness.state }));
   }
-  const budget = reserveSceneSplats(ctx.admission.count, useViewerStore.getState().models, ctx.options?.gaussianReplacingModelId, ctx.modelId);
+  // A primary replaces every open model, so its budget counts an empty scene (plus other loads' holds).
+  const scene = ctx.target.kind === 'primary' ? new Map<string, FederatedModel>() : useViewerStore.getState().models;
+  const budget = reserveSceneSplats(ctx.admission.count, scene, ctx.options?.gaussianReplacingModelId, ctx.modelId);
   if (!budget.ok) return refuse(captureRefusal({ kind: 'scene', total: budget.total, limit: budget.limit }));
   let transferred = false;
   try {
+    ctx.begin();
+    begun = true;
     if (ctx.options?.gaussianReplacingModelId && ctx.options.onGaussianBudgetReserved) {
       ctx.options.onGaussianBudgetReserved(budget.release);
       transferred = true;
@@ -116,7 +126,7 @@ async function decodeAndPublish(
 ): Promise<GaussianLoadOutcome> {
   const store = useViewerStore.getState();
   const splats = renderer.gaussianSplats;
-  store.setProgress({ phase: `Decoding ${format === 'splat' ? '.splat' : 'Gaussian PLY'} capture`, percent: 10 });
+  store.setProgress({ phase: `Decoding ${FORMAT_LABEL[format]} capture`, percent: 10 });
   let upload: Awaited<ReturnType<typeof uploadGaussianCapture>>;
   let closeCapture = () => {};
   try {
@@ -134,7 +144,7 @@ async function decodeAndPublish(
       modelId: ctx.modelId, format, capture, splats, generation,
       currentGeneration: () => blockedGeneration(renderer), models: () => useViewerStore.getState().models,
       visible: ctx.target.visible ?? true, signal: ctx.signal, isCurrent: ctx.isCurrent,
-      upAxis: ctx.options?.gaussianUpAxis,
+      upAxis: ctx.options?.gaussianUpAxis ?? declaredGaussianUpAxis(format),
       frame,
       placement: ctx.options?.gaussianPlacement ?? showcaseGaussianPlacement(), attribution: ctx.options?.gaussianAttribution,
     }));

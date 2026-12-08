@@ -12,6 +12,7 @@
  */
 
 import { useEffect, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { Archive, Save } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -38,7 +39,7 @@ function ReportRow({ report, confirming, onConfirm, onCancel, onDeleted, onDocum
   const [name, setName] = useState(report.name);
   const target = useLibraryFocus(state => state.target);
   const requested = target?.kind === 'clash-report' && target.id === report.id;
-  useEffect(() => { setName(report.name); }, [report.name]);
+  if (useChanged([report.name])) setName(report.name);
   const persisted = (ok: boolean): void => { if (!ok) toast.error(t('clashTools.savedReports.storageFailed')); };
   const badges = clashReportLimitBadges(report, clashReportRevision(report, [...models.values()], mutationVersion), t);
   const state = useViewerStore.getState;
@@ -93,11 +94,9 @@ export function ClashSavedReportsDialogContent({ open, onOpenChange }: { open: b
   const stale = useAnalysisStaleness(analysisStampOf(rawResult ?? result));
   const [name, setName] = useState('');
   const [confirming, setConfirming] = useState<SavedClashReport | null>(null);
-  useEffect(() => {
-    if (confirming && !reports.some(report => report.id === confirming.id) && storage.items[confirming.id] === 'saved') {
-      setConfirming(null);
-    }
-  }, [confirming, reports, storage.items]);
+  if (confirming && !reports.some(report => report.id === confirming.id) && storage.items[confirming.id] === 'saved') {
+    setConfirming(null);
+  }
   // Keep the approval owner mounted while its own tombstone hides the row.
   const visibleReports = confirming && !reports.some(report => report.id === confirming.id)
     ? [...reports, confirming] : reports;

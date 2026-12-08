@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+import { yieldForPaint } from '@ifc-lite/data';
 import type { EntityPreparationOptions } from './cooperative-operation-types.js';
 
 export class CooperativeControl {
@@ -24,7 +25,7 @@ export class CooperativeControl {
       || !Number.isFinite(this.sliceMs) || this.sliceMs <= 0) {
       throw new RangeError('Cooperative preparation budgets must be finite and positive.');
     }
-    this.yieldTask = options.yieldTask ?? (() => new Promise(resolve => setTimeout(resolve, 0)));
+    this.yieldTask = options.yieldTask ?? yieldForPaint;
     this.deadline = performance.now() + this.sliceMs;
     this.checkAbort();
   }

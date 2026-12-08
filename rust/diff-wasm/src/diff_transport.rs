@@ -8,10 +8,14 @@ use wasm_bindgen::{prelude::*, JsCast};
 
 // Live projection exports also use this DTO reader. Array proxies and object
 // enumeration can execute caller code; catch it before returning to Rust.
+// Value results go through `out`/take (see crate::taken).
 #[wasm_bindgen(inline_js = r#"
+let out;
+export function diffTransportTake() { const value = out; out = undefined; return value; }
+export function diffTransportGet(value, key) { out = Reflect.get(value, key); }
 export function diffTransportArray(value) { return Array.isArray(value); }
 export function diffTransportLength(value) { return value.length >>> 0; }
-export function diffTransportKeys(value) { return Object.keys(value); }
+export function diffTransportKeys(value) { out = Object.keys(value); }
 "#)]
 extern "C" {
     #[wasm_bindgen(catch, js_name = diffTransportArray)]
@@ -19,7 +23,16 @@ extern "C" {
     #[wasm_bindgen(catch, js_name = diffTransportLength)]
     fn array_length(value: &JsValue) -> Result<u32, JsValue>;
     #[wasm_bindgen(catch, js_name = diffTransportKeys)]
-    fn object_keys(value: &JsValue) -> Result<js_sys::Array, JsValue>;
+    fn object_keys_into(value: &JsValue) -> Result<(), JsValue>;
+    #[wasm_bindgen(catch, js_name = diffTransportGet)]
+    fn reflect_get_into(value: &JsValue, key: &JsValue) -> Result<(), JsValue>;
+    #[wasm_bindgen(js_name = diffTransportTake)]
+    fn take() -> JsValue;
+}
+fn object_keys(value: &JsValue) -> Result<js_sys::Array, JsValue> { crate::taken(object_keys_into(value), take) }
+/// `Reflect.get`, as js_sys calls it, without its leaking catch-import return.
+pub(crate) fn reflect_get(value: &JsValue, key: &JsValue) -> Result<JsValue, JsValue> {
+    crate::taken(reflect_get_into(value, key), take)
 }
 
 pub(crate) fn string(value: &JsValue) -> Result<JsString, JsValue> {
@@ -51,7 +64,7 @@ fn read(value: JsValue, depth: usize) -> Result<Value, JsValue> {
     if value.is_string() { return string(&value).map(Value::String); }
     if is_array(&value)? {
         return (0..array_length(&value)?).map(|i| {
-            read(js_sys::Reflect::get(&value, &JsValue::from_f64(f64::from(i)))?, depth + 1)
+            read(reflect_get(&value, &JsValue::from_f64(f64::from(i)))?, depth + 1)
         })
             .collect::<Result<Vec<_>, _>>().map(Value::Array);
     }
@@ -59,7 +72,7 @@ fn read(value: JsValue, depth: usize) -> Result<Value, JsValue> {
         let object: js_sys::Object = value.unchecked_into();
         let mut entries = Vec::new();
         for key in object_keys(object.as_ref())?.iter() {
-            entries.push((string(&key)?, read(js_sys::Reflect::get(&object, &key)?, depth + 1)?));
+            entries.push((string(&key)?, read(reflect_get(&object, &key)?, depth + 1)?));
         }
         return Ok(Value::Object(entries));
     }

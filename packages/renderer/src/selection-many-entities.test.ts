@@ -1259,7 +1259,8 @@ it('review regression: mixed pieces in the same item keep triangle order (#10079
   load(h, [texture, flat]);
   const frame = frameCost(h, { selectedIds: new Set([1]) });
   const firstX = frame.highlightDraws.map((draw) => new Float32Array(draw.vertexBuffer.bytes!.buffer)[0]);
-  assert.deepEqual(firstX, [0, -0.5]);
+  // The flat piece's first corner (world x = 2) in its batch frame: the model's own frame (#11907), so local = world.
+  assert.deepEqual(firstX, [0, 2]);
 });
 
 it('CPU release preserves hidden borrowed selections but never resurrects deselected or retired draws (#10079)', () => {

@@ -138,7 +138,7 @@ it('renders the literal mobile command and export registry matrix with its label
   render(<BimReactContext.Provider value={{} as BimContext}><MobileToolbar /></BimReactContext.Provider>);
   await openMore();
 
-  const commands = SURFACE_COMMANDS.filter((item) => item.surfaces.some((surface) => surface === 'mobile'));
+  const commands = SURFACE_COMMANDS.filter((item) => item.id !== 'file:cancel-load' && item.surfaces.some((surface) => surface === 'mobile'));
   const rows = [...document.querySelectorAll<HTMLElement>('[data-command-id]')];
   assert.deepEqual(new Set(rows.map((row) => row.dataset.commandId)),
     new Set(commands.map((item) => item.id)), 'every declared mobile id has one rendered command');
@@ -227,4 +227,14 @@ it('mobile More actions opens the shared Settings dialog without a model', async
   const dialog = document.querySelector('[data-settings-dialog]');
   assert.ok(dialog, 'Settings opens from the mobile menu');
   assert.ok(dialog.querySelector('#settings-theme'), 'General preferences are available');
+});
+
+it('lets a phone user cancel the active model load from the file button', () => {
+  const cancel = mock.fn();
+  useViewerStore.setState({ loading: true, activeLoadCanceller: cancel });
+  render(<BimReactContext.Provider value={{} as BimContext}><MobileToolbar /></BimReactContext.Provider>);
+  const button = command('file:cancel-load');
+  assert.equal(button.getAttribute('aria-label'), 'Cancel model load');
+  click(button);
+  assert.equal(cancel.mock.callCount(), 1);
 });

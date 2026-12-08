@@ -56,18 +56,18 @@ function recordingRenderer() {
 const SECTION: SectionPlane = { axis: 'down', position: 50, enabled: false, flipped: false } as SectionPlane;
 
 function Probe({ renderer, theme }: { renderer: Renderer; theme: string }) {
-  const ref = <T,>(v: T) => useRef(v);
+  const useRefOf = <T,>(v: T) => useRef(v);
   useRenderUpdates({
-    rendererRef: ref<Renderer | null>(renderer), isInitialized: true, theme,
-    clearColorRef: ref<[number, number, number, number]>([0, 0, 0, 1]),
-    visualEnhancementRef: ref({} as VisualEnhancementOptions),
+    rendererRef: useRefOf<Renderer | null>(renderer), isInitialized: true, theme,
+    clearColorRef: useRefOf<[number, number, number, number]>([0, 0, 0, 1]),
+    visualEnhancementRef: useRefOf({} as VisualEnhancementOptions),
     hiddenEntities: new Set(), isolatedEntities: null, ghostExceptEntities: null,
     selectedEntityId: null, selectedEntityIds: undefined, selectedModelIndex: undefined,
     activeTool: 'select', sectionPlane: SECTION, sectionRange: null,
-    hiddenEntitiesRef: ref(new Set<number>()), isolatedEntitiesRef: ref<Set<number> | null>(null),
-    selectedEntityIdRef: ref<number | null>(null), selectedModelIndexRef: ref<number | undefined>(undefined),
-    selectedEntityIdsRef: ref<Set<number> | undefined>(undefined), sectionPlaneRef: ref(SECTION),
-    sectionRangeRef: ref<{ min: number; max: number } | null>(null), activeToolRef: ref('select'),
+    hiddenEntitiesRef: useRefOf(new Set<number>()), isolatedEntitiesRef: useRefOf<Set<number> | null>(null),
+    selectedEntityIdRef: useRefOf<number | null>(null), selectedModelIndexRef: useRefOf<number | undefined>(undefined),
+    selectedEntityIdsRef: useRefOf<Set<number> | undefined>(undefined), sectionPlaneRef: useRefOf(SECTION),
+    sectionRangeRef: useRefOf<{ min: number; max: number } | null>(null), activeToolRef: useRefOf('select'),
     drawing2D: null, show3DOverlay: false, showHiddenLines: false,
   });
   return null;

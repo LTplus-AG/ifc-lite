@@ -141,10 +141,11 @@ void validate_primitive(SmBrep* solid, double expected) {
         IFCLITE_SMLIB_KERNEL_ERROR, "invalid primitive volume; rebase or rescale geometry");
     SmBoolean manifold = FALSE;
     checked(SmApiBrepIsManifoldSolid(solid,manifold));
+    constexpr double band = 1e-5; // accuracy: see sweep.cpp
     double actual = 0;
-    checked(SmApiBrepComputeVolume(solid,1e-8,actual));
+    checked(SmApiBrepComputeVolume(solid,band/10,actual));
     require(manifold && std::isfinite(actual) && actual > 0 &&
-        std::abs(actual - expected) <= expected * 1e-5,
+        std::abs(actual - expected) <= expected * band,
         IFCLITE_SMLIB_KERNEL_ERROR, "primitive failed manifold/volume invariant; rebase geometry");
 }
 Solid copy(SmBrep* original) {

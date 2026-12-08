@@ -2,14 +2,13 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { writeFile } from 'node:fs/promises';
 import { exportRhinoScene, RHINO_UNITS, RHINO_COORDINATES, RHINO_LAYER_SCHEMES, RHINO_PROPERTIES, type RhinoSceneExportOptions } from '@ifc-lite/geometry';
 import { RHINO_3DM_VERSIONS, writeRhino3dm, type Rhino3dmVersion } from '@ifc-lite/rhino3dm';
 import { validateInput } from '../validate.js';
 import type { Tool } from './types.js';
 import { withIfcBytes, refusingEmpty } from './export-source.js';
 import { okResult, resolveModel, fmtInt } from './util.js';
-import { resolveSafePath } from '../safe-path.js';
+import { resolveSafePath, writeOutputFile } from '../safe-path.js';
 import { FILE_WRITE } from './annotations.js';
 
 const EMPTY_3DM = '3DM export produced 0 meshes - the model has no exportable render geometry.';
@@ -52,7 +51,7 @@ export const export3dmTool: Tool = {
       const scene = await withIfcBytes(m, bytes => exportRhinoScene(bytes, options as RhinoSceneExportOptions));
       return writeRhino3dm(scene, { version: version as Rhino3dmVersion | undefined });
     }, r => r.objectCount, EMPTY_3DM);
-    await writeFile(filePath, data);
+    await writeOutputFile(filePath, data);
     return okResult(`Wrote ${fmtInt(data.length)} bytes to ${filePath}.`, {
       filePath, bytes: data.length, objects: objectCount, warnings,
     });

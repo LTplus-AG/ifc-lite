@@ -1,0 +1,17 @@
+{
+  "id": "140400093134",
+  "runId": 45965541046,
+  "date": "2026-11-27",
+  "queuePr": 11550,
+  "job": "Viewer tests (shard 9)",
+  "failedStep": "Retry the failed viewer test files once",
+  "conclusion": "failure",
+  "logExcerpt": "# Subtest: agent tool arguments (\\#9523)\n    # Subtest: query_entities bounds limit and offset at both ends (review: limit -1 returned all but the last)\n    not ok 1 - query_entities bounds limit and offset at both ends (review: limit -1 returned all but the last)\n      ---\n      duration_ms: 224.530131\n      type: 'test'\n      location: '<repo>/apps/viewer/src/lib/agent-tools/agent-tools-inputs.test.ts:1:819'\n      failureType: 'testCodeFailure'\n      error: \"Cannot read properties of undefined (reading 'length')\"\n      code: 'ERR_TEST_FAILURE'\n      name: 'TypeError'\n      stack: |-\n        TestContext.<anonymous> (<repo>/apps/viewer/src/lib/agent-tools/agent-tools-inputs.test.ts:39:58)\n        async Test.run (node:internal/test_runner/test:1054:7)\n        async Promise.all (index 0)\n        async Suite.run (node:internal/test_runner/test:1442:7)\n        async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)\n      ...\n    # Subtest: an express_id that is not in the model is ENTITY_NOT_FOUND for every tool that takes one (review: get_entity returned a placeholder)\n…\n  ...\n1..1\n# tests 4\n# suites 1\n# pass 3\n# fail 1\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 6386.751822\n<repo>/apps/viewer:\n ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL  @ifc-lite/<email> test: `c=1; case \"${VIEWER_TEST_CONCURRENCY:-}\" in 2) c=2;; esac; files=$(find src -type f \\( -name '*.test.ts' -o -name '*.test.tsx' \\) | sort |\nExit status 1\n## Shard retry (`CI_SHARD_RETRY=on`): viewer shard 9\nThe first attempt failed. Retried once: **failed** (src/lib/agent-tools/agent-tools-inputs.test.ts: the retry exited 1).\n| Failed on the first attempt | File |\n| --- | --- |\n| query_entities bounds limit and offset at both ends (review: limit -1 returned all but the last) | `src/lib/agent-tools/agent-tools-inputs.test.ts` |\nThe job fails.\n##[error]Process completed with exit code 1.",
+  "aggregate": {
+    "job": "Build + WASM + Rust + Node",
+    "failedStep": "Gate on dependencies"
+  },
+  "label": "pr",
+  "reason": "Test files failed in the first attempt and again in the retry; deterministic assertion in viewer code.",
+  "evidence": "failed after retry"
+}

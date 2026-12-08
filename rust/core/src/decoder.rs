@@ -22,6 +22,9 @@ mod caches;
 pub(crate) mod source_caches;
 #[path = "decoder/execution.rs"]
 mod execution;
+mod record;
+mod representation_context;
+pub use representation_context::RepresentationContextCache;
 #[path = "decoder/fast_buffers.rs"]
 mod fast_buffers;
 #[path = "decoder/leaf_read.rs"]
@@ -122,6 +125,10 @@ pub struct EntityDecoder<'a> {
     /// worker's parts exactly like `point_cache`; see
     /// [`Self::take_placement_transform_cache`].
     placement_transform_cache: FxHashMap<u32, [f64; 16]>,
+    /// Context id -> can carry 3D geometry; cleared when the shared cache is injected.
+    pub(crate) representation_contexts: FxHashMap<u32, bool>,
+    sharing_representation_contexts: bool,
+    pub(crate) check_record_spans: bool,
     styled_item_index: std::sync::OnceLock<StyledItemIndexResult>,
     /// Declared `FILE_SCHEMA`, resolved on first use (see `schema_layout`).
     schema_version_cache: Option<Option<crate::generated::schema_registry::SchemaVersion>>,
@@ -163,6 +170,9 @@ impl<'a> EntityDecoder<'a> {
             geometric_precision_cache: None,
             uniform_precision_cache: Default::default(),
             placement_transform_cache: FxHashMap::default(),
+            representation_contexts: FxHashMap::default(),
+            sharing_representation_contexts: false,
+            check_record_spans: false,
             styled_item_index: std::sync::OnceLock::new(),
             schema_version_cache: None,
             grid_axis_index: Arc::default(),
@@ -197,40 +207,6 @@ impl<'a> EntityDecoder<'a> {
             return; // Already built
         }
         self.entity_index = Some(EntityIndexStore::Hash(Arc::new(build_entity_index(self.content))));
-    }
-
-    /// Decode entity at byte offset
-    /// Returns cached entity if already decoded
-    ///
-    /// Validates the `(start, end)` span against `self.content.len()` before
-    /// slicing. Out-of-range or inverted spans return `Error::parse` instead
-    /// of panicking — callers (e.g. `decode_and_cache`, `decode_at_with_id`,
-    /// the streaming pre-pass shard mergers) hand us spans derived from
-    /// untrusted/streamed entity-index data, and a malformed span must not
-    /// take down the whole worker.
-    #[inline]
-    pub fn decode_at(&mut self, start: usize, end: usize) -> Result<DecodedEntity> {
-        let (id, ifc_type, tokens) = self.parse_at(start, end, "decode_at")?;
-        // Direct reads may name an earlier duplicate. They remain readable,
-        // but cannot populate the canonical last-occurrence ID cache.
-        if self.source_bundle.is_some()
-            && self.entity_index.as_ref().and_then(|index| index.lookup(id)) != Some((start, end))
-        {
-            return self.admit(id, ifc_type, &tokens).map(|(entity, _)| entity);
-        }
-
-        // Check cache first - return clone of inner DecodedEntity
-        if let Some(entity_arc) = self.cache.get(&id) {
-            return Ok(entity_arc.as_ref().clone());
-        }
-
-        let (entity, unrepresentable) = self.admit(id, ifc_type, &tokens)?;
-        // A record holding an unrepresentable real is never cached, so a
-        // strict read of the same id still refuses it.
-        if !unrepresentable {
-            self.cache.insert(id, Arc::new(entity.clone()));
-        }
-        Ok(entity)
     }
 
     /// Convert a parsed record's tokens and apply input admission (#7678):
@@ -535,6 +511,7 @@ impl<'a> EntityDecoder<'a> {
     pub fn inject_shared_cache(&mut self, shared: &FxHashMap<u32, Arc<DecodedEntity>>) {
         self.revoke_cache_authority();
         self.execution_owner.changed();
+        self.clear_derived_state();
         self.cache.reserve(shared.len());
         for (&id, entity) in shared.iter() {
             self.cache.insert(id, Arc::clone(entity));

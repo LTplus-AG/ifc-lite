@@ -3,7 +3,7 @@
 //! this walk determines Difference polarity without reconstructing placements.
 use super::{disk, extrusion, AnalyticQuantitySources, Surface};
 use ifc_lite_core::{slot, EntityDecoder, EntityScanner, IfcType, SourceBundle};
-use ifc_lite_geometry::{analytic::AnalyticStatus, meshed_representations, GeometryRouter};
+use ifc_lite_geometry::{analytic::AnalyticStatus, representation::meshed_representations_with_context, GeometryRouter};
 use std::collections::BTreeMap;
 use ifc_lite_geometry::{placement::resolve_object_placement, representation::MappedLevel};
 use super::math::{IDENTITY, multiply};
@@ -66,7 +66,7 @@ fn orientations(decoder: &mut EntityDecoder<'_>, id: u32) -> Result<(Signs,Vec<S
     let representations = shape.ref_list_at(slot::IfcProductRepresentation::REPRESENTATIONS).ok_or("missing Representations")?
         .into_iter().map(|r| decoder.decode_by_id(r).map_err(|e| e.to_string())).collect::<Result<Vec<_>,_>>()?;
     let mut stack = Vec::new();
-    for rep in meshed_representations(&product,&representations) {
+    for rep in meshed_representations_with_context(&product, &representations, decoder) {
         for id in rep.ref_list_at(slot::IfcRepresentation::ITEMS).ok_or("missing Items")? {
             stack.push(Node {id,sign:1.,path:Vec::new(),maps:Vec::new(),world});
         }

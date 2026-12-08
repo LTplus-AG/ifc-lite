@@ -33,8 +33,8 @@ export interface FootprintMap {
 /** The footprint is drawn in the map container's ink, which LocationMap sets
  *  against the basemap (#8802 R5): dark on light tiles, light on dark ones,
  *  with no decorative hue. The ink is read on every call: a style flip
- *  re-adds the layers, and a theme switch that keeps the tiles (light <->
- *  colorful) repaints the existing ones, so the footprint never keeps a stale
+ *  re-adds the layers, and an ink change that keeps the tiles repaints the
+ *  existing ones, so the footprint never keeps a stale
  *  ink. */
 function footprintInk(map: FootprintMap): string {
   const container = map.getContainer?.();

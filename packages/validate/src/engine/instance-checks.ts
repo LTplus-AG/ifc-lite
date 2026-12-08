@@ -17,6 +17,25 @@ export interface InstanceCheckCounters {
   typeRuleEvaluations: number;
 }
 
+const qualifiedNamesCache = new WeakMap<ResolvedEntity, { attributes: Set<string>; inverses: Set<string> }>();
+
+function qualifiedNames(entity: ResolvedEntity): { attributes: Set<string>; inverses: Set<string> } {
+  let names = qualifiedNamesCache.get(entity);
+  if (names) return names;
+  function repeated(items: readonly { name: string }[]): Set<string> {
+    const seen = new Set<string>(), duplicates = new Set<string>();
+    for (const item of items) {
+      const name = item.name.toUpperCase();
+      if (seen.has(name)) duplicates.add(name);
+      else seen.add(name);
+    }
+    return duplicates;
+  }
+  names = { attributes: repeated(entity.attributes), inverses: repeated(entity.inverses) };
+  qualifiedNamesCache.set(entity, names);
+  return names;
+}
+
 function describe(v: Value): string {
   if (v === undefined) return '$';
   if (v === DERIVED) return '*';
@@ -80,6 +99,7 @@ export function checkInstance(m: Model, id: number, out: ValidationFinding[], co
     return;
   }
   const entity = inst.entity;
+  const qualified = qualifiedNames(entity);
   if (entity.meta.abstract) {
     out.push({ category: 'schema', rule: 'abstract', instance: id, entity: entity.name, message: `Entity ${entity.name} is abstract` });
   }
@@ -92,7 +112,8 @@ export function checkInstance(m: Model, id: number, out: ValidationFinding[], co
   }
   entity.attributes.forEach((a, i) => {
     const v = values[i];
-    const attribute = `${entity.name}.${a.name}`;
+    const sameName = qualified.attributes.has(a.name.toUpperCase());
+    const attribute = `${sameName ? a.declaredBy : entity.name}.${a.name}`;
     if (a.derived) {
       if (v !== DERIVED) out.push({ category: 'schema', rule: 'derived-in-subtype', instance: id, entity: entity.name, attribute, message: 'Attribute is derived in subtype' });
       return;
@@ -115,8 +136,9 @@ export function checkInstance(m: Model, id: number, out: ValidationFinding[], co
     const count = m.inverse(inst, inv).length;
     const high = inv.high;
     if (count < inv.low || (high !== undefined && count > high)) {
+      const sameName = qualified.inverses.has(inv.name.toUpperCase());
       out.push({
-        category: 'schema', rule: 'inverse-cardinality', instance: id, entity: entity.name, attribute: `${entity.name}.${inv.name}`,
+        category: 'schema', rule: 'inverse-cardinality', instance: id, entity: entity.name, attribute: `${sameName ? inv.declaredBy : entity.name}.${inv.name}`,
         message: `${inv.name} : ${inv.aggregate ?? ''}${inv.aggregate ? ` [${inv.low}:${high ?? '?'}] OF ` : ''}${inv.entity} FOR ${inv.forAttribute} has ${count}`,
       });
     }

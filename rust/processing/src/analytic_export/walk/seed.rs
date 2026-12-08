@@ -8,7 +8,7 @@ use super::WalkItem;
 use crate::analytic_export::placement::validate_placement_chain;
 use crate::analytic_export::MAX_VISITED_ITEMS;
 use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
-use ifc_lite_geometry::{meshed_representations, GeometryRouter};
+use ifc_lite_geometry::{representation::meshed_representations_with_context, GeometryRouter};
 use nalgebra::Matrix4;
 
 /// `None` means a product has no representation. Errors include the product
@@ -50,7 +50,7 @@ pub(super) fn seed_product(
         .map_err(|error| format!("product #{id}: placement: {error}"))?;
     let transform = Matrix4::from_column_slice(&matrix);
     let mut stack = Vec::new();
-    for rep in meshed_representations(product, &reps) {
+    for rep in meshed_representations_with_context(product, &reps, decoder) {
         let items_attr = rep.get(3).ok_or_else(|| format!(
             "product #{id}: representation #{} is missing Items", rep.id
         ))?;

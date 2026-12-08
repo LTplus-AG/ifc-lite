@@ -4,7 +4,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { makeExclusionSet, qualifiedKey, validateClashRunDocument, type Clash, type ClashResult, type ClashRunDocument } from '@ifc-lite/clash';
+import { makeExclusionSet, qualifiedKey, validateClashRunDocument, type Clash, type ClashResult, type AnyClashRunDocument } from '@ifc-lite/clash';
 import type { ClashExclusionRule } from './exclusions.js';
 import { Rule } from '@ifc-lite/rules';
 import { deliverClashRunEvent, onClashRunComplete, type ClashRunCompleteEvent } from './host-run-listeners.js';
@@ -28,7 +28,7 @@ const models = new Map([['m-arch', { id: 'm-arch', name: 'arch.ifc' }], ['m-stru
 const context: ClashRunHostContext = { models, presets: [], exclusions: new Set(), exclusionRules: [], tagInputs: null, rules: [], elementTypes: [] };
 
 /** The document of a successful event; fails the test on an error event. */
-function documentOf(event: ClashRunCompleteEvent | undefined): ClashRunDocument {
+function documentOf(event: ClashRunCompleteEvent | undefined): AnyClashRunDocument {
   assert.ok(event, 'an event was delivered');
   if (!event.ok) throw event.error;
   return event.document;

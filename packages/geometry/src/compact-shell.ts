@@ -13,10 +13,11 @@
  * that does gets ordinary f32 arrays instead of an empty mesh.
  *
  * The decode is not the source mesh: positions sit on the record's lattice (at
- * most half a step from the source on each axis, 0.49 mm at level 10), and the
- * triangles come back unwelded, three vertices each with the authored normal
- * the renderer reads for that corner (`decodeCompactMesh`), or, for records
- * without orientation modes, the face normal on the side they witness.
+ * most half a step from the source on each axis, 0.49 mm at level 10). Each
+ * corner carries the authored normal the renderer reads for it
+ * (`decodeCompactMesh`): corners that share a record and that normal share a
+ * vertex. Records without orientation modes come back unwelded, three vertices
+ * per triangle with the face normal on the side they witness.
  *
  * `compact` is a non-enumerable property, so a spread copy (`{ ...mesh }`) is a
  * plain f32 mesh: it reads the three arrays and leaves the row behind.
@@ -56,11 +57,13 @@ function octDecode(bx: number, by: number, out: Float64Array, at = 0): void {
 }
 
 /**
- * A compact row as unwelded f32 geometry (three vertices per triangle), positions relative to `origin`
- * (`world = origin + position`, as every `MeshData`). Records with orientation modes give each corner
- * the authored normal the renderer reads for it (its leading vertex's under the flat bit, else its own),
- * so a decoded mesh shades as its f32 source did; older records give the face normal on the side their
- * welded sums witness.
+ * A compact row as f32 geometry, positions relative to `origin` (`world = origin + position`, as every
+ * `MeshData`), triangles in record order. Records with orientation modes give each corner the authored
+ * normal the renderer reads for it (its leading vertex's under the flat bit, else its own), so a decoded
+ * mesh shades as its f32 source did; corners with the same record and normal record share one vertex,
+ * so a decode costs about what its source did (#11907: unwelded, a demoted page group outgrew its f32
+ * source on the GPU). Older records come back unwelded, three vertices per triangle with the face
+ * normal on the side their welded sums witness.
  */
 export function decodeCompactMesh(ref: CompactRef, origin: readonly [number, number, number] = [0, 0, 0]): DecodedGeometry {
   const { vertexStart, indexStart, indexCount, level } = compactRow(ref);
@@ -68,11 +71,14 @@ export function decodeCompactMesh(ref: CompactRef, origin: readonly [number, num
   const view = new DataView(records.buffer, records.byteOffset + vertexStart * COMPACT_RECORD_BYTES);
   const step = compactStep(level);
   const w = ref.row * 3;
-  const positions = new Float32Array(indexCount * 3);
-  const normals = new Float32Array(indexCount * 3);
+  let positions = new Float32Array(indexCount * 3);
+  let normals = new Float32Array(indexCount * 3);
   const indices = new Uint32Array(indexCount);
   const corner = new Float64Array(9), stored = new Float64Array(9);
   const modes = ref.payload.normalModes === true;
+  // Modes: one vertex per (record, the record its normal comes from); both are under 2^16 in a row.
+  const shared = modes ? new Map<number, number>() : null;
+  let vertices = 0;
   for (let t = 0; t < indexCount; t += 3) {
     for (let k = 0; k < 3; k++) {
       const at = source[indexStart + t + k] * COMPACT_RECORD_BYTES;
@@ -82,18 +88,25 @@ export function decodeCompactMesh(ref: CompactRef, origin: readonly [number, num
       const oct = view.getUint16(at + 6, true);
       octDecode(oct >> 8, oct & 0xff, stored, k * 3);
     }
-    const lead = view.getUint16(source[indexStart + t] * COMPACT_RECORD_BYTES + 6, true);
-    if (modes) cornerNormals(stored, (lead & COMPACT_FLAT_NORMAL_BIT) !== 0);
+    const leadRecord = source[indexStart + t];
+    const flat = (view.getUint16(leadRecord * COMPACT_RECORD_BYTES + 6, true) & COMPACT_FLAT_NORMAL_BIT) !== 0;
+    if (modes) cornerNormals(stored, flat);
     else faceNormal(corner, stored);
     for (let k = 0; k < 3; k++) {
-      const o = (t + k) * 3;
+      const record = source[indexStart + t + k];
+      const key = record * 0x10000 + (flat ? leadRecord : record);
+      const known = shared?.get(key);
+      if (known !== undefined) { indices[t + k] = known; continue; }
+      const o = vertices * 3;
       positions[o] = corner[k * 3] - origin[0];
       positions[o + 1] = corner[k * 3 + 1] - origin[1];
       positions[o + 2] = corner[k * 3 + 2] - origin[2];
       normals[o] = stored[k * 3]; normals[o + 1] = stored[k * 3 + 1]; normals[o + 2] = stored[k * 3 + 2];
-      indices[t + k] = t + k;
+      shared?.set(key, vertices);
+      indices[t + k] = vertices++;
     }
   }
+  if (vertices < indexCount) { positions = positions.slice(0, vertices * 3); normals = normals.slice(0, vertices * 3); }
   return { positions, normals, indices };
 }
 
@@ -124,6 +137,15 @@ function faceNormal(corner: Float64Array, n: Float64Array): void {
   for (let k = 0; k < 3; k++) { n[k * 3] = nx / length; n[k * 3 + 1] = ny / length; n[k * 3 + 2] = nz / length; }
 }
 
+/** Each shell's cell by its row ref (copies share both), so its retained decode can be measured without a read. */
+const cells = new WeakMap<CompactRef, ShellCell>();
+
+/** The f32 arrays a shell decoded and keeps: none before its first geometry read. Never decodes. */
+export function retainedDecode(ref: CompactRef): Array<Float32Array | Uint32Array> {
+  const decoded = cells.get(ref)?.decoded;
+  return decoded ? [decoded.positions, decoded.normals, decoded.indices] : [];
+}
+
 function hydrate(cell: ShellCell): DecodedGeometry {
   if (!cell.decoded) {
     cell.decoded = decodeCompactMesh(cell.ref, cell.origin);
@@ -136,6 +158,7 @@ function installShell(mesh: MeshData, ref: CompactRef): void {
   const o = mesh.origin;
   const cell: ShellCell = { ref, origin: o ? [o[0], o[1], o[2]] : [0, 0, 0] };
   ref.origin = cell.origin;
+  cells.set(ref, cell);
   for (const key of GEOMETRY_KEYS) {
     Object.defineProperty(mesh, key, {
       enumerable: true,

@@ -142,7 +142,7 @@ fn fixture(
         "#1000={rep}($,'Body','{rep_type}',(#900));#1001=IFCPRODUCTDEFINITIONSHAPE($,$,(#1000));",
     ));
     source.push_str(if matches!(shape, Shape::Structural) {
-        "#1002=IFCSTRUCTURALSURFACEMEMBER('0000000000000000000000',$,'Surface',$,$,#3,#1001,.SHELL.,0.2);"
+        "#1002=IFCSTRUCTURALSURFACEMEMBER('0000000000000000000000',$,'Surface',$,$,#3,#1001,.SHELL.,$);"
     } else {
         "#1002=IFCBUILDINGELEMENTPROXY('0000000000000000000000',$,'Member',$,$,#3,#1001,$);"
     });

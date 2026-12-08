@@ -168,7 +168,7 @@ describe('#5892 legacy operator adapters over one parsed IFC store', () => {
     }
   });
 
-  it('keeps null distinct from an empty string in converted numeric comparisons', async () => {
+  it('null and an empty string both fail converted numeric comparisons (#12128)', async () => {
     const { store, lists } = await fixture();
     const lensRule = legacyLensOperatorToFilterRule('gte', template('Nullable', '0'));
     const listRule = legacyListOperatorToFilterRule('gte', template('Nullable', '0'));
@@ -185,7 +185,9 @@ describe('#5892 legacy operator adapters over one parsed IFC store', () => {
     assert.deepEqual(canonicalIds(store, lensRule.value), lensIds);
     assert.deepEqual(canonicalIds(store, listRule.value), listIds);
     assert.deepEqual(lensIds, []);
-    assert.deepEqual(listIds, [20]);
+    // #12128: the empty string (#20) used to satisfy `>= 0` in Lists because
+    // Number('') is 0; a blank value is not a number, so it matches nothing.
+    assert.deepEqual(listIds, []);
   });
 
 });

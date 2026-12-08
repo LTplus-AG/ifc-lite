@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
 // Bounded general affine copy: classify, copy, convert to generic rational
 // geometry, then apply only checked proper placements and signed diagonal
-// scale. Pinned SDK c9c5979 sources behind each step:
-// - SmBrep.cpp:32782 TurnToNURBS copies rational subclasses directly but fits
+// scale. Pinned SDK 9701dd0 (usd-brep 1.0.2) sources behind each step:
+// - SmBrep.cpp:33106 TurnToNURBS copies rational subclasses directly but fits
 //   offset surfaces and non-rational edge curves and ignores some
 //   approximation statuses: the class whitelist excludes every fitting branch.
 // - SmBSplineCurve.cpp:196, SmBSplineSurface.cpp:309, SmNurbsCrv.cpp:386:
 //   copy constructors normalize close knots, so such sources refuse.
-// - SmBrep.cpp:28618 matrix Transform ignores SVD status and re-recognizes
-//   analytics (never used). SmBrep.cpp:28777 proper placement plus signed
+// - SmBrep.cpp:28929 matrix Transform ignores SVD status and re-recognizes
+//   analytics (never used). SmBrep.cpp:29088 proper placement plus signed
 //   scale transforms converted generic geometry; negative scale reverses
 //   radial edgeuse pairs and swaps faceuse shells.
 // - SmAxis2Placement.cpp:768 SetFrom4x4 ignores Z (never used).

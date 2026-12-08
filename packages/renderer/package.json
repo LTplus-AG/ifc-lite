@@ -1,6 +1,6 @@
 {
   "name": "@ifc-lite/renderer",
-  "version": "7.5.0",
+  "version": "9.0.0",
   "description": "WebGPU renderer for IFC-Lite",
   "type": "module",
   "main": "./dist/index.js",
@@ -24,6 +24,7 @@
     "test": "tsx --test src/*.test.ts"
   },
   "dependencies": {
+    "@ifc-lite/data": "workspace:^",
     "@ifc-lite/geometry": "workspace:^",
     "@ifc-lite/load-trace": "workspace:^",
     "@ifc-lite/spatial": "workspace:^",

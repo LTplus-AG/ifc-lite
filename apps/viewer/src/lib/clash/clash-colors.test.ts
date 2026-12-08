@@ -65,7 +65,7 @@ describe('setClashColorsFromTheme (#5484)', () => {
   afterEach(() => setClashColorsFromTheme('light'));
 
   it('sources the pair tints from the clash-a / clash-b tokens of the given theme', () => {
-    for (const theme of ['light', 'dark', 'colorful'] as const) {
+    for (const theme of ['light', 'dark'] as const) {
       setClashColorsFromTheme(theme);
       const palette = OVERLAY_PALETTES[theme];
       assert.deepEqual(CLASH_COLOR_A, tokenToRgba(palette['clash-a']), `${theme}: clash A`);

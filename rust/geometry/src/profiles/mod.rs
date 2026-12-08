@@ -15,6 +15,7 @@ use std::cell::Cell;
 mod curves_2d;
 mod curves_3d;
 pub(crate) mod directrix;
+pub(crate) mod indexed_3d;
 mod outline;
 mod placement;
 mod regions;
@@ -27,7 +28,6 @@ mod tests;
 
 use simplify::{mirror_profile_about_y_axis, simplify_smooth_curve_polyline};
 
-/// Maximum recursion depth for nested curve processing.
 /// Prevents stack overflow from deeply nested CompositeCurve → TrimmedCurve → CompositeCurve chains.
 /// Longest nested-curve chain the profile samplers will follow.
 ///

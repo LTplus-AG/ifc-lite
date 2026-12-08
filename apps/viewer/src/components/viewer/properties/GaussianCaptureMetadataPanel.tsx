@@ -21,6 +21,9 @@ import { gaussianStateLabel } from '../gaussian-capture-state';
 import { useTranslation } from '@/i18n';
 import { formatLocaleDate, formatLocaleNumber } from '@/i18n/intlFormat';
 
+const FORMAT_KEY = {
+  'gaussian-ply': 'gaussianCapture.format.gaussianPly', splat: 'gaussianCapture.format.splat', 'gltf-splat': 'gaussianCapture.format.gltf',
+} as const satisfies Record<GaussianSplatModel['format'], string>;
 /** The disclosed launch limitations (#8568), in the order the user guide lists them. */
 const GAUSSIAN_CAPTURE_LIMITATIONS = ['composition', 'clipping', 'uncalibrated', 'picking', 'measurement', 'export'] as const;
 
@@ -66,7 +69,7 @@ export function GaussianCaptureMetadataPanel({ model, capture }: { model: Federa
           </div>
         </div>
         <span className="text-2xs font-mono bg-primary/10 border border-primary/30 px-2 py-1 text-primary font-bold uppercase">
-          {t(capture.format === 'splat' ? 'gaussianCapture.format.splat' : 'gaussianCapture.format.gaussianPly')}
+          {t(FORMAT_KEY[capture.format])}
         </span>
       </div>
       <ScrollArea className="flex-1 min-h-0">

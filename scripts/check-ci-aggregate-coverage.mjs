@@ -135,6 +135,12 @@ export const UNJUDGED_BY_DESIGN = {
   // Posts the full-lane verdict of that status from the shards' result. It
   // tests nothing: the shards it reads are already in the aggregate's `needs`.
   'viewer-shards-status': 'posts the full-lane PR viewer selection status from viewer-tests; tests nothing',
+  // NATIVE_ADAPTER_REUSE=shadow only (#12012): logs whether an earlier verdict
+  // would have been reused. The native-adapter job it shadows stays judged.
+  'native-adapter-reuse-dry': 'shadow-only dry run of the native-adapter reuse decision; gates nothing, the native adapter itself stays in the aggregate',
+  'native-adapter-reuse-shadow': 'report-only shadow of native-adapter verdict reuse; the native adapter itself stays in the aggregate',
+  // TS7 shadow typecheck: compares diagnostics, gates nothing. Typecheck (TS6) stays judged.
+  'typecheck-native': 'report-only TypeScript 7 shadow of the Typecheck lane; the TS6 typecheck itself stays in the aggregate',
 };
 
 /**

@@ -9,7 +9,7 @@ loader/types, **not** the separately deployed retained engine binaries.
 
 Use the repository-pinned Rust/wasm-pack setup and Emscripten 4.0.15 from emsdk
 `3b3963d86a5c97adaf6eaa845cdfe0b811c2f960`. Check out usd-brep at
-`c9c5979f04cea8c38213004d4f04df0dcfb40d05`; keep kernel/API and licence files clean.
+`9701dd0cf4b8f4fe379290b3032e9407deb220df`; keep kernel/API and licence files clean.
 Build from clean committed source in the release qualification environment:
 
 ```sh

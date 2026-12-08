@@ -4,12 +4,19 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import { Scene } from '../../../../packages/renderer/src/scene.js';
 
+type AppearanceInstanceScene = {
+  scene: Scene;
+  device: GPUDevice;
+  pipeline: Parameters<Scene['appendToBatches']>[2];
+  preview: ReturnType<Scene['appearancePreview']>;
+};
+
 /** Real Scene ownership with only WebGPU allocation calls stubbed. Input is the
  * explicit native IFC fixture used by the mounted appearance tests: one triangle
  * by default, or the caller's shared template (#4404 face masks use a quad). */
 export function appearanceInstanceScene(originals: readonly MeshData[],
   template: { positions: Float32Array; normals: Float32Array; indices: Uint32Array } = {
-    positions: new Float32Array([0,0,0,1,0,0,0,1,0]), normals: new Float32Array([0,0,1,0,0,1,0,0,1]), indices: new Uint32Array([0,1,2]) }) {
+    positions: new Float32Array([0,0,0,1,0,0,0,1,0]), normals: new Float32Array([0,0,1,0,0,1,0,0,1]), indices: new Uint32Array([0,1,2]) }): AppearanceInstanceScene {
   Object.assign(globalThis, { GPUBufferUsage: { COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64 },
     GPUTextureUsage: { COPY_DST: 2, TEXTURE_BINDING: 4, RENDER_ATTACHMENT: 16 } });
   const device = {

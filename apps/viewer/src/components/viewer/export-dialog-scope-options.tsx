@@ -99,7 +99,7 @@ export function ExportDialogScopeOptions({
                 const displayName = exportModelLabels.get(m.id) ?? m.name;
                 return (
                   <SelectItem key={m.id} value={m.id} title={m.name}>
-                    {displayName}{m.isDirty ? ' *' : ''}{m.sourceSchema ? ` (${m.sourceSchema})` : m.schemaVersion ? ` (${m.schemaVersion})` : ''}
+                    {displayName}{m.isDirty ? ' *' : ''}{m.sourceTag ? ` (${m.sourceTag})` : ''}
                   </SelectItem>
                 );
               })}

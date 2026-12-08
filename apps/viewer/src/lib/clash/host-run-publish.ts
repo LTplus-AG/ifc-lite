@@ -15,21 +15,29 @@
  * Only types are imported from `@ifc-lite/clash` here.
  */
 
-import type { ClashResult, ClashRule, ClashRunSlotBinding, ExclusionSet } from '@ifc-lite/clash';
+import type { ClashResult, ClashReview, ClashRule, ClashRunSlotBinding, ExclusionSet } from '@ifc-lite/clash';
 import { gatheredModelIds } from './federation-identity';
 import type { ClashExclusionRule } from './exclusions';
 import type { ClashModelTagInputs } from './model-tag-inputs';
 import type { ClashSetFilters } from './set-filter';
 import { clashRunRegistrations, deliverClashRunEvent, type ClashRunCompleteEvent, type ClashRunListenerOptions } from './host-run-listeners';
 import type { ClashRunPinnedInputs } from './host-run-build';
+import { runDelivered, runPublished, runStarted } from './host-run-state';
+
+/** A rule's membership as a run document records it. */
+export type ClashRunPreset = ClashSetFilters & { id: string };
 
 export interface ModelLike { id: string; name: string }
 
 /** What the run was given, beyond the result itself, captured when it published. */
 export interface ClashRunHostContext {
   models: ReadonlyMap<string, ModelLike>;
-  /** The saved rules (presets) as the run started; explicit-member rules take their revision from these. */
-  presets: ReadonlyArray<ClashSetFilters & { id: string }>;
+  /**
+   * The saved rules (presets) as the run started; explicit-member rules take their revision from these.
+   * Every field outside `NON_MEMBERSHIP_FIELDS` (host-run-build.ts) describes membership, so a host
+   * rule passes its slots and selectors here (`hostRuleMemberships`).
+   */
+  presets: ReadonlyArray<ClashRunPreset>;
   /** The engine's exclusion set (voids/hosts, aggregates). */
   exclusions: ExclusionSet;
   /** The user's exclusion rules; enabled ones are recorded and their findings left out. */
@@ -39,6 +47,8 @@ export interface ClashRunHostContext {
   rules: readonly ClashRule[];
   /** The elements the run was given, so a document can record the types its type exclusions judge. */
   elementTypes: ReadonlyArray<{ model: string; key: string; tag: string }>;
+  /** The viewer's review decisions by `clashReviewKey` (legacy key); the document records them on their findings. */
+  reviews?: ReadonlyMap<string, ClashReview>;
 }
 
 /**
@@ -61,6 +71,9 @@ export function slotBindings(result: ClashResult, models: ReadonlyMap<string, Mo
   });
 }
 
+/** Per distinct options object: the run token it took when delivery started. */
+export type RunDocumentTokens = Map<ClashRunListenerOptions, number>;
+
 /** Per distinct options object: what it resolved to at publish, or why it could not. */
 export type ClashRunPinned = Map<ClashRunListenerOptions, ClashRunPinnedInputs | { error: Error }>;
 
@@ -72,10 +85,40 @@ const asError = (err: unknown): Error => (err instanceof Error ? err : new Error
  * which tests await and the viewer ignores.
  */
 export function notifyClashRunComplete(result: ClashResult, context: ClashRunHostContext): Promise<void> {
-  const registrations = clashRunRegistrations();
-  if (registrations.length === 0) return Promise.resolve();
-  const captured: ClashRunHostContext = { ...context, presets: [...context.presets], exclusionRules: [...context.exclusionRules] };
+  // Kept for "Submit to host" even before a host listens: one registering later can still be handed the
+  // run on screen. One run at most; the next publish replaces it.
+  lastPublished = { result, context: captureContext(context) };
+  // A new run is on screen: for every listener, in every mode, it starts now (lib/clash/host-run-state.ts),
+  // which clears the document decisions refer to. On-submit listeners stay pending until the user submits.
+  runPublished();
+  const tokens: RunDocumentTokens = new Map();
+  for (const delivery of ['every-run', 'on-submit'] as const) {
+    for (const { options } of clashRunRegistrations(delivery)) if (!tokens.has(options)) tokens.set(options, runStarted(options));
+  }
+  return deliverPublished(result, context, clashRunRegistrations(), tokens).then(() => undefined);
+}
+
+/** The latest published run, for "Submit to host". */
+let lastPublished: { result: ClashResult; context: ClashRunHostContext } | null = null;
+export const lastPublishedClashRun = () => lastPublished;
+
+const captureContext = (context: ClashRunHostContext): ClashRunHostContext =>
+  ({ ...context, presets: [...context.presets], exclusionRules: [...context.exclusionRules], ...(context.reviews ? { reviews: new Map(context.reviews) } : {}) });
+
+/** Deliver one published run to the given registrations (every-run at publish, on-submit when the user submits). */
+export function deliverPublished(
+  result: ClashResult,
+  context: ClashRunHostContext,
+  registrations: ReturnType<typeof clashRunRegistrations>,
+  /** The run tokens the publish already started; a submit starts its own. */
+  started?: RunDocumentTokens,
+): Promise<ClashRunCompleteEvent[]> {
+  if (registrations.length === 0) return Promise.resolve([]);
+  const captured = captureContext(context);
   const pinned: ClashRunPinned = new Map();
+  // Taken now, before the builder chunk loads: a newer run that starts meanwhile makes this one stale.
+  const tokens: RunDocumentTokens = new Map();
+  for (const { options } of registrations) if (!tokens.has(options)) tokens.set(options, started?.get(options) ?? runStarted(options));
   for (const { options } of registrations) {
     if (pinned.has(options)) continue;
     try {
@@ -87,12 +130,24 @@ export function notifyClashRunComplete(result: ClashResult, context: ClashRunHos
       pinned.set(options, { error: asError(err) });
     }
   }
-  return import('./host-run-document').then(
-    ({ deliverClashRun }) => deliverClashRun(result, captured, registrations, pinned),
+  return loadDocumentBuilder().then(
+    ({ deliverClashRun }) => deliverClashRun(result, captured, registrations, pinned, tokens),
     (err: unknown) => {
       console.error('[clash] host run document builder failed to load', err);
       const event: ClashRunCompleteEvent = Object.freeze({ ok: false, error: asError(err) });
-      for (const { listener } of registrations) deliverClashRunEvent(listener, event);
+      for (const { listener, options } of registrations) {
+        // As for a document that failed to build: decisions from now on must not name the previous run.
+        const token = tokens.get(options);
+        if (token !== undefined) runDelivered(options, token, null);
+        deliverClashRunEvent(listener, event);
+      }
+      return [event];
     },
   );
+}
+
+let loadDocumentBuilder = () => import('./host-run-document');
+/** Tests stand in a builder chunk that fails to load. */
+export function setRunDocumentLoaderForTests(loader: typeof loadDocumentBuilder | null): void {
+  loadDocumentBuilder = loader ?? (() => import('./host-run-document'));
 }

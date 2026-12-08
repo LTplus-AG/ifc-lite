@@ -165,6 +165,11 @@ const FIXTURES: &[Fixture] = &[
         path: "../processing/tests/fixtures/issue_8308_omitted_axis2_mirror.ifc",
         anchor: 100,
     },
+    // Styles on boolean operands, with and without material colours.
+    Fixture {
+        path: "../processing/tests/fixtures/boolean_operand_style.ifc",
+        anchor: 100,
+    },
 ];
 
 // Every exception binds the complete measured payloads and requires a reason.

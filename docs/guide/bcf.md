@@ -114,6 +114,8 @@ addTopicToProject(project, topic);
 const bcfBlob = await writeBCF(project);
 ```
 
+`createBCFTopic`, `createBCFComment` and `updateTopicStatus` record the author `ifc-lite` when given a blank one (`''` or whitespace only), because a blank author names nobody. `namesAuthor(author)` is the same check, for callers that want to refuse a blank author or pick their own default. Reading an archive is not affected: a file's own author is kept as written.
+
 ## Viewpoints
 
 Viewpoints capture the camera state and component visibility at the time a topic is created. IFClite provides utilities to convert between viewer camera state and BCF viewpoint format.
@@ -316,11 +318,12 @@ import {
   fetchProjectAsBCF,
 } from '@ifc-lite/bcf-api';
 
-// Normalizes the address and fetches the server's `/auth` document. Vendors
-// tell users to enter the bare space or instance URL (BIMcollab:
-// https://myspace.bimcollab.com) while serving the API under a path, so a
-// pathless address is also tried at `/bcf`; `baseUrl` is whichever answered.
-const { baseUrl, authInfo } = await discoverBcfService({
+// Normalizes the address, negotiates the BCF API version (3.0, else 2.1) and
+// fetches the server's `/auth` document. Vendors tell users to enter the bare
+// space or instance URL (BIMcollab: https://myspace.bimcollab.com) while
+// serving the API under a path, so a pathless address is also tried at
+// `/bcf`; `baseUrl` is whichever answered.
+const { baseUrl, version, authInfo } = await discoverBcfService({
   baseUrl: 'https://example.com/bcf',
 });
 
@@ -331,7 +334,7 @@ const token = await requestPasswordToken({
   password: 'secret',
 });
 
-const client = new BcfApiClient({ baseUrl, getAccessToken: () => token.access_token });
+const client = new BcfApiClient({ baseUrl, version, getAccessToken: () => token.access_token });
 const projects = await client.getProjects();
 
 // Topics, comments, viewpoints (cameras, selection, coloring, visibility)
@@ -340,7 +343,7 @@ const { project, warnings } = await fetchProjectAsBCF(client, projects[0].projec
 console.log(`Pulled ${project.topics.size} topics (${warnings.length} warnings)`);
 ```
 
-The client implements the BCF API 2.1 routes (projects, extensions, topics with OData paging, comments, viewpoints, component subresources, snapshots). Non-authentication per-item failures — a missing snapshot, an unreadable components resource — degrade to `warnings` entries; authentication failures (401) and an unreachable topics collection reject the whole pull.
+The client speaks BCF API 3.0 and 2.1 (projects, extensions, topics with OData paging, comments, viewpoints, component subresources, snapshots) with the same method signatures on both; on 3.0 `/auth` and `/current-user` come from the Foundation API. See the package README for what differs. Non-authentication per-item failures — a missing snapshot, an unreadable components resource — degrade to `warnings` entries; authentication failures (401) and an unreachable topics collection reject the whole pull.
 
 ### Request controls and write mapping
 

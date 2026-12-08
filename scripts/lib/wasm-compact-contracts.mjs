@@ -151,7 +151,8 @@ function checkRow(batch, row, reference) {
   const vertexStart = table[t + 1], vertexCount = table[t + 2], indexStart = table[t + 3], indexCount = table[t + 4];
   const step = 2 ** -table[t + 5];
   assert.equal(table[t + 6], reference.positions.length / 3, `row ${row}: source vertex count`);
-  assert.ok(table[t + 5] >= 9 && table[t + 5] <= 14, `row ${row}: level ${table[t + 5]}`);
+  // Only the base level: a coarser or finer row would sit where the bucket path never draws a vertex (#11907).
+  assert.equal(table[t + 5], 10, `row ${row}: level ${table[t + 5]}`);
   assert.ok(vertexCount > 0 && vertexCount <= 65535 && indexCount > 0 && indexCount % 3 === 0, `row ${row}: counts`);
   assert.ok((vertexStart + vertexCount) * RECORD_BYTES <= records.length && indexStart + indexCount <= indices.length, `row ${row}: ranges`);
 

@@ -33,11 +33,15 @@ import { browserIdleHost, type IdleHost, type IdleSlice } from './snap-idle-host
 export const DEFAULT_SETTLE_MS = 120;
 /** Longest one idle slice works, however much idle time the host offers. */
 export const DEFAULT_MAX_SLICE_MS = 6;
+/** A pick this recent means the user is still picking: a placement change then keeps the build going. */
+const PICKING_WINDOW_MS = 2000;
 
 /** What the build needs of the latest pick; replaced on every query. */
 export interface BuildContext {
   snapOccurrences?: import('./snap-corner-instances.js').SnapOccurrences;
   pieces: readonly MeshData[];
+  /** The scene's pieces as they are NOW; lets a placement change carry its replaced pieces into the pending build. */
+  refreshPieces?: () => readonly MeshData[];
   geometryFor: (mesh: MeshData) => MeshGeometryCache;
   /** The same cache built in bounded steps; preferred over `geometryFor`, which builds a piece in one call. */
   startGeometry?: (mesh: MeshData) => StepBuild<MeshGeometryCache>;
@@ -102,6 +106,7 @@ export class CornerBuildPipeline {
   private run: Run | null = null;
   private handle: unknown = null;
   private activeCache: { pieces: readonly MeshData[]; filterKey: string; list: MeshData[] } | null = null;
+  private lastPickAt = -Infinity;
 
   constructor(private readonly host: IdleHost = browserIdleHost()) {}
 
@@ -124,8 +129,40 @@ export class CornerBuildPipeline {
     }
     this.ctx = ctx;
     const t = ctx.now();
+    this.lastPickAt = t;
     if (this.seen?.key !== key) this.seen = { key, at: t };
     if (!this.isComplete(ctx, key)) this.schedule();
+  }
+
+  /**
+   * A model was placed somewhere else (a Reposition hover moves one on every
+   * pointer move). Its pieces keep their identity and only their placement
+   * changes, so what was built from them is stale and goes. The grid key holds
+   * the pick geometry revision, so the next pick starts a new grid anyway; the
+   * other models' candidates are kept per piece and fill it fast. While the user
+   * is picking, the pending build continues from the scene's current pieces.
+   * True when the grid being served held that model.
+   */
+  modelMoved(modelIndex: number): boolean {
+    const ctx = this.ctx;
+    if (!ctx) return false;
+    const moved = (p: MeshData) => (p.modelIndex ?? 0) === modelIndex;
+    const held = this.run?.grid.pieces.some(moved) ?? false;
+    const pieces = ctx.now() - this.lastPickAt < PICKING_WINDOW_MS ? ctx.refreshPieces?.() : undefined;
+    for (const piece of pieces ?? ctx.pieces) if (moved(piece)) this.forget(piece);
+    if (pieces) { this.ctx = { ...ctx, pieces }; this.schedule(); }
+    return held;
+  }
+
+  private forget(piece: MeshData): void {
+    const cand = this.candidates.get(piece);
+    if (cand) {
+      this.candidatePieces--;
+      this.candidateBytes -= candidateBytes(cand);
+      this.candidates.delete(piece);
+    }
+    this.building.delete(piece);
+    this.geometry.delete(piece);
   }
 
   stats(): BuildStats {
@@ -252,7 +289,7 @@ export class CornerBuildPipeline {
         this.building.delete(piece);
         this.candidates.set(piece, cand);
         this.candidatePieces++; this.candidateBuilds++;
-        this.candidateBytes += 8 * (cand.corners.length + cand.edges.length);
+        this.candidateBytes += candidateBytes(cand);
       }
       while (!run.grid.addPieceStep(piece, cand)) if (over()) break;
       if (!run.grid.has(piece)) break;
@@ -266,4 +303,8 @@ export class CornerBuildPipeline {
     this.gridsStarted++;
     return new CornerGrid(key, ctx.camera, ctx.viewport, ctx.cell, ctx.clip);
   }
+}
+
+function candidateBytes(cand: PieceCandidates): number {
+  return 8 * (cand.corners.length + cand.edges.length);
 }

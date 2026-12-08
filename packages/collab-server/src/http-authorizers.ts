@@ -38,7 +38,6 @@ export function makeRegistryAuthorizer(authenticate: AuthenticateFn): RegistryAu
     try {
       principal = await authenticate(token, REGISTRY_AUTH_ROOM);
     } catch (err) {
-      // eslint-disable-next-line no-console
       console.error('[collab-server] registry auth threw:', err);
       return null;
     }
@@ -56,7 +55,6 @@ export function makeBlobAuthorizer(authenticate: AuthenticateFn): BlobAuthorizeF
     try {
       principal = await authenticate(token, BLOB_AUTH_ROOM);
     } catch (err) {
-      // eslint-disable-next-line no-console
       console.error('[collab-server] blob auth threw:', err);
       return false;
     }

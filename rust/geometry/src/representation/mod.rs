@@ -16,14 +16,22 @@ pub(crate) mod product_budget;
 mod refusal;
 mod select;
 pub(crate) mod structural;
+mod tiers;
+pub(crate) use tiers::BodyTier;
+mod type_maps;
+pub use type_maps::retain_body_type_maps;
 pub use structural::{mapped_item_representation_id, pds_representation_ids, product_shape_id, rep_item_ids};
 pub(crate) mod unwrap;
 mod walk;
-pub use select::{meshed_representations, Select};
+pub use select::{
+    is_non_body_meshed_representation, meshed_representations,
+    meshed_representations_with_context, Select,
+};
+pub(crate) use walk::ProductFallback;
 pub use walk::{Flow, MappedLevel, NestedMaps, RepresentationWalk, WalkCtx, WalkBudgetRefusal, WalkRefusal, WalkVisitor, MAX_WALK_LEVELS};
 
 pub(crate) use select::{
-    effective_element_rep_type, effective_rep_type, is_body_representation,
+    casts_origin_vote, effective_element_rep_type, effective_rep_type, is_body_representation,
     is_drawing_camera_annotation,
 };
 
@@ -82,6 +90,8 @@ pub struct ProductShape {
     /// The `IfcProductDefinitionShape`'s id.
     pub id: u32,
     representations: Vec<DecodedEntity>,
+    body_roles: smallvec::SmallVec<[Option<select::BodyRole>; 2]>,
+    tiers: tiers::Tiers,
 }
 
 /// The shape of `element`: `Ok(None)` iff its `Representation` (attribute 6) is
@@ -124,24 +134,46 @@ fn product_shape_with_type_check(
         return Err(ShapeError::NotAProductDefinitionShape(shape.ifc_type));
     }
     let list = shape.get(2).ok_or(ShapeError::MissingRepresentations)?;
-    Ok(Some(ProductShape { id: shape.id, representations: decoder.resolve_ref_list(list)? }))
+    let representations = decoder.resolve_ref_list(list)?;
+    let body_roles = select::body_roles(&representations, decoder);
+    let tiers = tiers::Tiers::predicted(element, &representations, &body_roles, decoder);
+    Ok(Some(ProductShape { id: shape.id, representations, body_roles, tiers }))
 }
 
 impl ProductShape {
+    /// One body tier's representations: what one pass of the mesh program
+    /// walks. `element` is the product this shape was read for.
+    pub(crate) fn tier<'a>(&'a self, element: &DecodedEntity, tier: BodyTier)
+        -> impl Iterator<Item = &'a DecodedEntity> + 'a {
+        self.tiers.select(&self.representations, element, tier).into_iter()
+    }
+
+    /// The tier the mesh program tries when `tier` yields no triangles.
+    pub(crate) fn tier_after(&self, tier: BodyTier) -> Option<BodyTier> {
+        self.tiers.after(tier)
+    }
+
+    /// The predicted tier's body and surface representations, in list order:
+    /// [`Select::Meshed`] without the annotation, panel and structural shapes
+    /// drawn beside the body.
+    pub(crate) fn drawn_body<'a>(&'a self, element: &DecodedEntity) -> impl Iterator<Item = &'a DecodedEntity> + 'a {
+        self.tiers.drawn_body(&self.representations, element).into_iter()
+    }
+
     /// Every representation, in list order.
     pub fn representations(&self) -> &[DecodedEntity] {
         &self.representations
     }
 
-    /// The representations `select` admits for `element`, in list order.
+    /// The representations `select` admits for `element` (the product this
+    /// shape was read for), in list order; [`Select::RtcVotable`] puts the
+    /// drawn body tier first.
     pub fn select<'a>(
         &'a self,
-        element: &'a DecodedEntity,
+        element: &DecodedEntity,
         select: Select,
     ) -> impl Iterator<Item = &'a DecodedEntity> + 'a {
-        let direct =
-            select.needs_direct_geometry() && select::has_direct_geometry(element, &self.representations);
-        self.representations.iter().filter(move |rep| select.admits(element, rep, direct))
+        select.representations(element, &self.representations, &self.body_roles, &self.tiers)
     }
 }
 

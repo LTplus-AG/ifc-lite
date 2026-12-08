@@ -111,7 +111,6 @@ export function useShareRoomCreation({ open, hasModel, collabRoomId, awaitingCon
           setNotice(t('shareDialog.roomCreationFailed'));
         }
       } catch (err) {
-        // eslint-disable-next-line no-console
         console.error('[collab] room creation failed:', err);
         if (isCurrent()) setNotice(t('shareDialog.linkCreationFailed'));
       } finally {

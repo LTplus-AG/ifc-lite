@@ -81,7 +81,7 @@ export function revertChangeOperation(store: StoreApi<ViewerState>, requested: C
     return { ok: false, reason: 'stale' };
   }
   const permission = mutationPermissionForModels(state, live.modelIds);
-  if (!permission.allowed && (permission.reason === 'edit-mode' || permission.reason === 'workflow-running')) {
+  if (!permission.allowed && (permission.reason === 'edit-mode' || permission.reason === 'workflow-running' || permission.reason === 'layer-publishing')) {
     return { ok: false, reason: permission.reason };
   }
   // The generic history replay writes the local overlay, but only a property or

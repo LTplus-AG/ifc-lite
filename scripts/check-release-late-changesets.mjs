@@ -16,19 +16,43 @@
  * 9e5994c7f, which bumped 20 manifests with `cozy-seals-knock.md` (added two
  * minutes earlier by 77ace0aa6) still in its tree.
  *
- * The same hole opens without a stale PR: the merge queue lands up to five
- * entries in ONE push and Release runs once, on its tip, so a Version
- * Packages entry followed by an entry that adds a changeset publishes nothing
- * either. Hence `--base`: the comparison spans everything one push can carry.
+ * The same hole opens without a stale PR when one push carries several
+ * commits: Release runs once, on its tip, so a Version Packages commit
+ * followed by a commit that adds a changeset publishes nothing either. Hence
+ * `--base`: the comparison spans everything one push can carry. On a push to
+ * `main` that is `github.event.before`; on GitHub's own `merge_group` it is
+ * the current `main` tip, because that queue may land several entries at once.
+ *
+ * ONE ENTRY PER PUSH: THE QUEUE REF. Mergify runs `batch_size: 1` with
+ * squash merges, and Release has `concurrency: queue: max`, so every queued
+ * PR lands as its own push with its own Release run. Its temporary
+ * `mergify/merge-queue/*` PR still STACKS the entries ahead of it: the head
+ * is a chain of `Merge of PR <n>` commits on `main`, the entry under test is
+ * the tip, and the tip's first parent is the tree of the entries ahead. The
+ * Version Packages PR takes priority, so it is usually the entry ahead.
+ * Comparing that PR with `main` (the merge ref's HEAD~1) therefore saw the
+ * Version Packages bumps AND the changeset the PR under test adds, and kicked
+ * it. All 51 `Detect changes` failures of the queue between 2026-11-24 and
+ * 12-01 were that shape (27 queue PRs, every one an ordinary PR adding its
+ * own changeset behind `chore: version packages`), and none was a hazard: the
+ * Version Packages push publishes first, then the changeset lands on its own.
+ * So `--queue-ref <head ref> --queue-head <sha>` makes the base `<sha>^1`, the
+ * entries ahead, whenever the ref is a queue ref. The real hazards still fail
+ * against it: a stale Version Packages PR tested on `main` (its first parent
+ * is `main`, which gained a changeset it did not consume), and a Version
+ * Packages entry stacked on an entry that adds a changeset (the entries ahead
+ * carry the changeset, and the version commit lands with it unconsumed).
  *
  * Three callers, one verdict:
  *
  *   - `.github/workflows/test.yml`, `changes` job (feeds the required
- *     `Build + WASM + Rust + Node` context). On `merge_group` the tentative
- *     commit is checked against the current `main` tip, so a stale Version
- *     Packages PR, or a changeset entry queued behind a Version Packages
- *     entry, is kicked from the queue instead of landing. `--context merge`
- *     (`push` on a push to main, where it can only report).
+ *     `Build + WASM + Rust + Node` context). On a queue PR the entry is
+ *     checked against the entries ahead of it (`--queue-ref`), on
+ *     `merge_group` against the current `main` tip, so a stale Version
+ *     Packages PR, or a Version Packages entry that would land with a
+ *     changeset it did not consume, is kicked from the queue instead of
+ *     landing. `--context merge` (`push` on a push to main, where it can
+ *     only report).
  *   - `.github/workflows/release-pr-freshness.yml` (#5951). Merges normally
  *     bypass the queue, so on every push to `main` or `changeset-release/main`
  *     it squashes the open Version Packages PR onto the current `main` tip and
@@ -68,6 +92,29 @@ import { pendingChangesets } from './lib/pending-changesets.mjs';
 export { pendingChangesets } from './lib/pending-changesets.mjs';
 import { isMainEntry } from './lib/is-main-entry.mjs';
 import { versionChanged } from './release-version-changed.mjs';
+
+/**
+ * Head refs of a merge queue that lands ONE entry per push: Mergify's
+ * temporary PRs, and `queue/` for the queue bot that replaces it.
+ * TODO(B-3): replace with `isQueueRef()` from `scripts/lib/queue-ref.mjs`
+ * once that shared helper exists. test.yml's fetch matches these prefixes;
+ * a prefix it misses leaves `<head>^1` unfetched, which exits 2 (closed).
+ */
+export const QUEUE_REF_PREFIXES = ['mergify/merge-queue/', 'queue/'];
+
+export function isQueueRef(ref) {
+  const name = String(ref ?? '').replace(/^refs\/heads\//, '');
+  return QUEUE_REF_PREFIXES.some((prefix) => name.startsWith(prefix));
+}
+
+/**
+ * The base for a queue entry: the first parent of its head, i.e. the tree of
+ * the entries stacked ahead of it (or `main` when none is). `null` when
+ * `headRef` is not a queue ref, so the caller keeps its own `--base`.
+ */
+export function queueEntryBase(headRef, headRev) {
+  return isQueueRef(headRef) ? `${headRev}^1` : null;
+}
 
 /**
  * The verdict for the checked-out tree against `previousRev`, which may be
@@ -161,9 +208,15 @@ function evaluate(context, base) {
  * Pass the base of everything that will reach main in ONE push: the Release
  * run happens once per push, on its tip, so a Version Packages commit and a
  * changeset from a later commit of the same push publish nothing together.
- * The merge queue lands up to five entries in one push, so test.yml passes
- * the current `main` tip on `merge_group` and `github.event.before` on push;
- * release.yml passes `github.event.before`.
+ * test.yml passes the current `main` tip on `merge_group` (GitHub's queue
+ * may land several entries at once) and `github.event.before` on push;
+ * release.yml and release-pr-freshness.yml pass theirs as before.
+ *
+ * `--queue-ref <head ref> --queue-head <sha>` (test.yml, on a PR): when the
+ * ref is a queue ref (`QUEUE_REF_PREFIXES`) the entry lands alone, so the
+ * base becomes `<sha>^1`, the entries stacked ahead of it, and `--base` is
+ * ignored. On any other ref both are ignored. `--queue-ref` without
+ * `--queue-head` on a queue ref is a usage error (exit 2), never `--base`.
  *
  * `--record <file>` appends `status=<0|1|2>` to `<file>` and exits 0 instead
  * of exiting with the status. release.yml passes `$GITHUB_OUTPUT`: it must
@@ -178,10 +231,22 @@ function main(argv) {
   const withDefault = (v, dflt) => (v === undefined ? dflt : v);
   const context = withDefault(flagValue(argv, '--context'), 'merge');
   const record = flagValue(argv, '--record');
-  const base = withDefault(flagValue(argv, '--base'), 'HEAD~1');
-  if (!(context in REMEDY) || record === null || base === null) {
+  const queueRef = flagValue(argv, '--queue-ref');
+  const queueHead = flagValue(argv, '--queue-head');
+  const queued = typeof queueRef === 'string' && isQueueRef(queueRef);
+  let base = withDefault(flagValue(argv, '--base'), 'HEAD~1');
+  if (queued && typeof queueHead === 'string') base = queueEntryBase(queueRef, queueHead);
+  if (
+    !(context in REMEDY) ||
+    record === null ||
+    base === null ||
+    queueRef === null ||
+    queueHead === null ||
+    (queued && queueHead === undefined)
+  ) {
     process.stderr.write(
-      'usage: check-release-late-changesets.mjs [--context merge|push|release] [--base <rev>] [--record <file>]\n'
+      'usage: check-release-late-changesets.mjs [--context merge|push|release] [--base <rev>] ' +
+        '[--queue-ref <head ref> --queue-head <sha>] [--record <file>]\n'
     );
     return 2;
   }

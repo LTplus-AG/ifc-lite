@@ -51,8 +51,12 @@ export interface WorkerSparseStats extends SparseFetchStats {
   fetchMs: number;
 }
 
-/** What every batch variant takes after its source (`processGeometryBatchSparse` takes exactly these). */
-export type BatchCallArgs = Parameters<IfcAPI['processGeometryBatchSparse']>;
+/**
+ * What every batch variant takes after its source (`processGeometryBatchSparse` takes exactly these),
+ * as the worker builds them: typed arrays, never the `number[]` the glue also accepts.
+ */
+export type BatchCallArgs = TypedArrayArgs<Parameters<IfcAPI['processGeometryBatchSparse']>>;
+type TypedArrayArgs<T extends unknown[]> = { [K in keyof T]: Exclude<T[K], number[]> };
 
 /** The wasm surface a sparse session drives. */
 export type SparseBatchApi = Pick<IfcAPI,

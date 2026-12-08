@@ -64,16 +64,6 @@ export function bridgeFailureResult(err: BridgeCallError): CallToolResult {
 }
 
 /**
- * The 0.32 names of the surface tools, still callable (never listed) for one
- * minor release.
- * TODO(remove-by: @ifc-lite/mcp 0.34, louistrue): drop these aliases (#11545).
- */
-const LEGACY_ALIASES: ReadonlyMap<string, string> = new Map([
-  [BRIDGE_SURFACE_TOOL, TAB_SHOW_UI_TOOL],
-  ['viewer_ui_events', BRIDGE_UI_EVENTS_TOOL],
-]);
-
-/**
  * MCP names the bridge serves itself; a tab tool whose `tab_` name is one of
  * them is skipped. `BRIDGE_RESERVED_TOOLS` (protocol) holds the tab-side
  * names a tab may not register at all; these are the prefixed MCP names.
@@ -313,14 +303,13 @@ export class BridgeToolRegistry extends ToolRegistry {
 
   /** Register a tool that runs in this process. The bridge's names and the `tab_` prefix are taken. */
   override register(tool: Tool): void {
-    if (tool.name === BRIDGE_STATUS_TOOL || tool.name.startsWith(TAB_TOOL_PREFIX) || LEGACY_ALIASES.has(tool.name)) {
-      throw new Error(`'${tool.name}' is reserved for the bridge (bridge_status, every tab_* name and the 0.32 surface tool names).`);
+    if (tool.name === BRIDGE_STATUS_TOOL || tool.name.startsWith(TAB_TOOL_PREFIX)) {
+      throw new Error(`'${tool.name}' is reserved for the bridge (bridge_status and every tab_* name).`);
     }
     super.register(tool);
   }
 
-  override get(requested: string): Tool | null {
-    const name = LEGACY_ALIASES.get(requested) ?? requested;
+  override get(name: string): Tool | null {
     if (name === BRIDGE_STATUS_TOOL) return this.status;
     if (name === TAB_SHOW_UI_TOOL) return this.surface;
     // With no tab and nothing left to read, fail at once like the other tab_ stand-ins;
@@ -329,11 +318,11 @@ export class BridgeToolRegistry extends ToolRegistry {
       const tab = this.bridge.tab();
       if (tab?.a2uiSurface || this.bridge.uiEvents.hasNews) return this.events;
       // A paired tab without surfaces has no such tool; with no tab, fail at once.
-      return tab ? null : notConnectedTool(requested);
+      return tab ? null : notConnectedTool(name);
     }
     if (!name.startsWith(TAB_TOOL_PREFIX)) return super.get(name);
     const tab = this.bridge.tab();
-    if (!tab) return notConnectedTool(requested);
+    if (!tab) return notConnectedTool(name);
     const d = servable(tab.tools).find((t) => mcpName(t.name) === name);
     // A hidden (mutating, read-only) tool still resolves, so the call gets a
     // READ_ONLY refusal from `TabBridge.call` rather than "unknown tool".

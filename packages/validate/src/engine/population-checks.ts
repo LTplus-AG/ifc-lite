@@ -5,11 +5,10 @@
 /** Checks over whole populations: entity WHERE rules, UNIQUE rules, global RULEs and GlobalId format. */
 
 import { attr } from '../runtime/access.js';
-import { EntityInstance } from '../runtime/instance.js';
+import type { EntityInstance } from '../runtime/instance.js';
+import { same, uniqueTupleBucket } from '../runtime/compare.js';
 import { violated } from '../runtime/logic.js';
 import type { Model } from '../runtime/model.js';
-import type { TypeRef } from '../runtime/schema-meta.js';
-import { BinaryValue, EnumValue, prim, Typed, UNKNOWN, type Value } from '../runtime/values.js';
 import type { ValidationFinding } from './findings.js';
 import { guard } from './guard.js';
 
@@ -47,35 +46,12 @@ export function checkGlobalRules(m: Model, out: ValidationFinding[]): void {
   }
 }
 
-function uniqueKey(m: Model, v: Value, type?: TypeRef): string | undefined {
-  if (v instanceof Typed) {
-    const value = uniqueKey(m, v.value, { k: 'named', name: v.type });
-    return value === undefined ? undefined : JSON.stringify(['typed', v.type, value]);
-  }
-  if (Array.isArray(v)) {
-    const agg = m.schema.aggregateType(type);
-    const parts = v.map(item => uniqueKey(m, item, agg?.of));
-    if (parts.includes(undefined)) return undefined;
-    if (agg?.kind === 'SET' || agg?.kind === 'BAG') parts.sort();
-    return JSON.stringify(['aggregate', parts]);
-  }
-  const p = prim(v);
-  if (p instanceof BinaryValue) return `binary:${p.hex.toUpperCase()}`;
-
-  if (p === UNKNOWN) return 'logical:UNKNOWN';
-  if (p === undefined) return undefined;
-  if (typeof p === 'string' || typeof p === 'number' || typeof p === 'boolean') return `${typeof p}:${String(p)}`;
-  if (p instanceof EnumValue) return `enum:${p.name}`;
-  if (p instanceof EntityInstance) return `#${p.id}`;
-  return undefined;
-}
-
 /** UNIQUE rules: within the population of the declaring entity, no two instances share the attribute value tuple. */
 export function checkUniqueRules(m: Model, out: ValidationFinding[]): void {
   for (const entity of m.schema.entities.values()) {
     for (const unique of entity.meta.unique ?? []) {
       const rule = `${entity.name}.${unique.label}`;
-      const seen = new Map<string, EntityInstance>();
+      const seen = new Map<string, EntityInstance | EntityInstance[]>();
       const attributes = unique.attributes.map(attribute => {
         const name = attribute.toUpperCase();
         if (name.startsWith('SELF\\')) {
@@ -87,19 +63,26 @@ export function checkUniqueRules(m: Model, out: ValidationFinding[]): void {
         return { name, group };
       });
       for (const inst of m.population(entity.name)) {
-        const tuple = guard(out, rule, inst.id, inst.entity.name, () => attributes.map(({ name, group }) => {
-          const slot = inst.entity.slot(name, group);
-          return uniqueKey(m, attr(inst, name, group), slot?.k === 'explicit' ? slot.attribute.type : undefined);
-        }));
-        if (!tuple.ok) continue;
-        const parts = tuple.value;
-        if (parts.some((p) => p === undefined)) continue;
-        const key = JSON.stringify(parts);
-        const first = seen.get(key);
-        if (!first) {
+        const result = guard(out, rule, inst.id, inst.entity.name, () =>
+          attributes.map(({ name, group }) => attr(inst, name, group)));
+        if (!result.ok || result.value.includes(undefined)) continue;
+        const tuple = result.value;
+        const key = uniqueTupleBucket(tuple);
+        const bucket = seen.get(key);
+        if (!bucket) {
           seen.set(key, inst);
           continue;
         }
+        // Keep the first instance alone until a collision. Model attributes and derived results
+        // are cached, so distinct scalar keys need no retained copies of their tuples.
+        const matches = (prior: EntityInstance) => attributes.every(({ name, group }, i) =>
+          same(tuple[i], attr(prior, name, group)) === true);
+        const candidates = Array.isArray(bucket) ? bucket : [bucket];
+        const first = candidates.find(matches);
+        // Even a duplicate may match a later peer that the bucket's first instance cannot match.
+        candidates.push(inst);
+        if (candidates !== bucket) seen.set(key, candidates);
+        if (!first) continue;
         out.push({
           category: 'unique_rule', rule, instance: inst.id, entity: inst.entity.name,
           attribute: `${entity.name}.${unique.attributes.join(', ')}`,

@@ -1,5 +1,65 @@
 # @ifc-lite/server-bin
 
+## 4.2.2
+
+### Patch Changes
+
+- [#12669](https://github.com/LTplus-AG/ifc-lite/pull/12669) [`9d21199`](https://github.com/LTplus-AG/ifc-lite/commit/9d21199c1841fa72ccd2bd5ba7e0532045e8f8bd) Thanks [@louistrue](https://github.com/louistrue)! - The linux-x64 and linux-arm64 server binaries run on glibc 2.35 again, so
+  Ubuntu 22.04 and Debian 12 (including `node:*-bookworm-slim` images) work. 4.2.0 needed
+  glibc 2.38 and exited at startup on those systems ([#12658](https://github.com/LTplus-AG/ifc-lite/issues/12658)).
+
+## 4.2.1
+
+### Patch Changes
+
+- [#12392](https://github.com/LTplus-AG/ifc-lite/pull/12392) [`5f884ea`](https://github.com/LTplus-AG/ifc-lite/commit/5f884eae013e08edce111f712896816a3024f9d0) Thanks [@louistrue](https://github.com/louistrue)! - The 400 for an upload that is not IFC-SPF now names every header the server
+  accepts: `ISO-10303-21;`, `ISO 10303-21;` or `ISO10303-21;`, in any letter case.
+  It used to name only `ISO-10303-21;`.
+
+## 4.2.0
+
+### Minor Changes
+
+- [#12196](https://github.com/LTplus-AG/ifc-lite/pull/12196) [`224fdb2`](https://github.com/LTplus-AG/ifc-lite/commit/224fdb2d41b4795c4654c2479d98a0b987adf2f6) Thanks [@louistrue](https://github.com/louistrue)! - Every parse route now refuses an upload that is not IFC-SPF with a `400 BAD_REQUEST`. ifcXML (plain or gzipped), an empty file and arbitrary bytes used to return `200` with an empty model (0 entities, 0 meshes).
+  
+  Uploads must now start with the ISO 10303-21 signature, as the standard requires and as the CLI and viewer already enforce: after an optional UTF-8 BOM, whitespace and `/* */` comments, the identifier `ISO-10303-21`, `ISO 10303-21` or `ISO10303-21` (any letter case), then optional whitespace or comments and `;`. Files without it, including headerless `DATA` fragments, get `400` where the parser used to read them.
+
+### Patch Changes
+
+- [#12193](https://github.com/LTplus-AG/ifc-lite/pull/12193) [`676696a`](https://github.com/LTplus-AG/ifc-lite/commit/676696a3a42d52a1eb12b2c46602764622d27e56) Thanks [@louistrue](https://github.com/louistrue)! - The parse routes now refuse an `.ifcZIP` whose model entry is ifcXML with a `400` saying ifcXML is not supported. The server reads IFC-SPF only, so such an upload used to return `200` with an empty model (0 entities, 0 meshes).
+
+## 4.1.0
+
+### Minor Changes
+
+- [#12087](https://github.com/LTplus-AG/ifc-lite/pull/12087) [`7ed3cef`](https://github.com/LTplus-AG/ifc-lite/commit/7ed3cef12e318236109543c00a69cd791cc4684e) Thanks [@louistrue](https://github.com/louistrue)! - Structural analysis members mesh from their own attributes. An
+  `IfcStructuralCurveMember` is a 10 cm square tube along its edge (0.1 m at any
+  length unit, was 0.2 file units wide and flat), its sides facing the member's
+  local y and z with z from `Axis`. IFC2X3 members, which have no `Axis`, take
+  their placement's Z (its X when vertical). An `IfcStructuralSurfaceMember` with a
+  `Thickness` is a closed slab of that thickness centred on its face; without one
+  it stays the bare face. Direct callers of the Rust `IfcEdgeProcessor` now get
+  the capped tube instead of the flat ribbon.
+
+## 4.0.1
+
+### Patch Changes
+
+- [#12015](https://github.com/LTplus-AG/ifc-lite/pull/12015) [`48e1e1c`](https://github.com/LTplus-AG/ifc-lite/commit/48e1e1c0332ea391127ef2690bdf16a6a0eaf5d9) Thanks [@louistrue](https://github.com/louistrue)! - A model processed by the one-shot route is cached as one Parquet row group, and a by-hash streamed replay used to send it as one batch: hundreds of MB of base64 in a single event, decoded in one block before the viewer could upload anything. The server now replays it to a cross-batch client (`stream_shapes=cross-batch`, what the viewer requests) in runs of 16,384 mesh rows, with the vertex and index slices each run needs, so the first batch decodes and draws early. A blob smaller than one run, and replays to batch-local clients, are unchanged. `parseParquetStream` also reads the event stream in time linear in a line's length: it used to re-split everything received so far on every read, which grows with the square of a long `Batch` line.
+
+## 4.0.0
+
+### Major Changes
+
+- [#11933](https://github.com/LTplus-AG/ifc-lite/pull/11933) [`82ec67a`](https://github.com/LTplus-AG/ifc-lite/commit/82ec67a330192ed20395dedfbf3496a7e4d00fab) Thanks [@louistrue](https://github.com/louistrue)! - **Breaking:**
+  
+  - `ifc-lite-server` now exits with code 2 on an unknown flag, a stray positional argument, a flag with no value, or an unknown command. These used to be ignored and the server started anyway, so a start script that passes such arguments now fails. Remove the argument, or replace it with a flag the server reads (see below).
+  - Cache expiry is now on by default. `CACHE_MAX_AGE_DAYS` defaults to 7, and that default is now applied: on upgrade, entries written more than 7 days ago become misses and are deleted by the first sweep at startup. Set `CACHE_MAX_AGE_DAYS=0` to keep the old keep-forever behaviour. Expiry needs a server binary from 4.0.0 or later: the older fallback binary used when a version has no release binaries ignores `CACHE_MAX_AGE_DAYS` and never expires entries.
+  
+  `CACHE_MAX_AGE_DAYS` now does what it says. The server used to parse it and never apply it, so its disk cache grew without bound. A cache entry written more than that many days ago (default 7) is now a miss on every read path, so the parse that needs it writes a fresh entry, and a sweep at startup and then hourly deletes expired entries and reclaims their content, keeping any blob a younger entry still shares. `CACHE_MAX_AGE_DAYS=0` keeps entries until they are deleted.
+  
+  `ifc-lite-server start` now honours its flags. The server binary reads only environment variables, so flags such as `--port 3001` used to be passed to it and silently ignored. Each server variable is now accepted as a flag named after it in kebab case (`--port` sets `PORT`, `--cache-max-age-days` sets `CACHE_MAX_AGE_DAYS`, `--ifc-mem-budget-mb` sets `IFC_MEM_BUDGET_MB`); a flag overrides the same variable in the environment. An unknown flag or stray argument is now an error (exit code 2) instead of being dropped, and the bearer token stays environment-only. `runBinary(args, { env })` takes the server's environment; `args` still go to the binary verbatim. The `create-ifc-lite` native-server template documents both forms.
+
 ## 3.0.1
 
 ### Patch Changes

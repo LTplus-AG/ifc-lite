@@ -21,15 +21,17 @@ use ifc_lite_core::{DecodedEntity, IfcType};
 /// representation type `'Edge'`, and `IfcStructuralSurfaceMember` with
 /// representation type `'Face'`; either with `'Undefined'`, the topology
 /// representation type that states no kind (AxisVM writes it for every
-/// member, #9668), since the items' own types then route them. Point and
-/// surface connections remain out of scope.
+/// member, #9668), since the items' own types then route them; or with
+/// `'MappedRepresentation'`, whose mapped items reach the same topology.
+/// Point and surface connections remain out of scope.
 pub(crate) fn accepts(element: &DecodedEntity, rep_type: &str) -> bool {
-    (element
-        .ifc_type
-        .is_subtype_of(IfcType::IfcStructuralCurveMember)
-        && matches!(rep_type, "Edge" | "Undefined"))
-        || (element
-            .ifc_type
-            .is_subtype_of(IfcType::IfcStructuralSurfaceMember)
-            && matches!(rep_type, "Face" | "Undefined"))
+    match rep_type {
+        "Edge" => element.ifc_type.is_subtype_of(IfcType::IfcStructuralCurveMember),
+        "Face" => element.ifc_type.is_subtype_of(IfcType::IfcStructuralSurfaceMember),
+        "Undefined" | "MappedRepresentation" => {
+            element.ifc_type.is_subtype_of(IfcType::IfcStructuralCurveMember)
+                || element.ifc_type.is_subtype_of(IfcType::IfcStructuralSurfaceMember)
+        }
+        _ => false,
+    }
 }

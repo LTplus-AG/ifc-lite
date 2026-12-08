@@ -53,6 +53,7 @@ ifc-lite ships its public npm packages under the `@ifc-lite/*` scope, plus the `
 | [`@ifc-lite/a2ui`](https://www.npmjs.com/package/@ifc-lite/a2ui) | A2UI v1.0 catalog, agent helpers and surface builders for IFC result surfaces |
 | [`@ifc-lite/ai`](https://www.npmjs.com/package/@ifc-lite/ai) | Provider-independent AI request core: transport contract, typed outcomes, root budgets, usage receipts and bounded JSON output parsing |
 | [`@ifc-lite/bcf-api`](https://www.npmjs.com/package/@ifc-lite/bcf-api) | BCF API (OpenCDE) REST client for connecting to BCF servers |
+| [`@ifc-lite/brand`](https://www.npmjs.com/package/@ifc-lite/brand) | The IFClite visual identity: design tokens (CSS and JSON), self-hosted fonts, the mark and framework-free base component CSS |
 | [`@ifc-lite/charts`](https://www.npmjs.com/package/@ifc-lite/charts) | Headless chart data binding for IFC-Lite: aggregate model rows into buckets that keep their element ids, build ECharts options, render SVG |
 | [`@ifc-lite/documents-api`](https://www.npmjs.com/package/@ifc-lite/documents-api) | OpenCDE Documents API 1.0 client: select, download, query and upload documents against a buildingSMART Documents API server |
 | [`@ifc-lite/flood-check`](https://www.npmjs.com/package/@ifc-lite/flood-check) | Headless check of a georeferenced building model against a surface-runoff hazard map (Swiss BAFU provider included) |
@@ -60,6 +61,7 @@ ifc-lite ships its public npm packages under the `@ifc-lite/*` scope, plus the `
 | [`@ifc-lite/flow-nodes`](https://www.npmjs.com/package/@ifc-lite/flow-nodes) | Standard node library for @ifc-lite/flow over the ifc-lite SDK: model reads and writes, tables, viewer, and a sandboxed Script node |
 | [`@ifc-lite/geodata-ch`](https://www.npmjs.com/package/@ifc-lite/geodata-ch) | Typed headless client for Swiss federal geodata (address search, parcels, swissALTI3D terrain, swissBUILDINGS3D tiles, swissTLM3D features, ÖREB) as site context in LV95 |
 | [`@ifc-lite/georef-check`](https://www.npmjs.com/package/@ifc-lite/georef-check) | Diagnose IFC georeferencing: Levels of Georeferencing found, and findings with plain-language explanations and structured fixes (double map position, scale slips, zone prefixes, LV03/LV95, tool-default site locations) |
+| [`@ifc-lite/host-protocol`](https://www.npmjs.com/package/@ifc-lite/host-protocol) | Versioned message contract between the ifc-lite viewer and the app or panel that hosts it |
 | [`@ifc-lite/ids-agent`](https://www.npmjs.com/package/@ifc-lite/ids-agent) | Headless IDS authoring agent: a tool-calling loop over the IDS Studio op vocabulary, grounded by the gate, producing reviewable proposals |
 | [`@ifc-lite/ids-authoring`](https://www.npmjs.com/package/@ifc-lite/ids-authoring) | Headless IDS authoring core: Studio document with stable node ids, typed invertible operations, a grounding gate against the IFC schema tables, history, sidecar and re-identification |
 | [`@ifc-lite/load-trace`](https://www.npmjs.com/package/@ifc-lite/load-trace) | Dependency-free load-trace spans: performance.measure plus a per-load, cross-thread span tree with worker clock alignment and Chrome-trace export |
@@ -259,7 +261,7 @@ class GeometryProcessor {
 }
 ```
 
-Rhino `.3dm` scenes and CityJSON are standalone functions exported from the package, not processor methods: `exportRhinoScene` and `exportCityJson` load the separate `@ifc-lite/wasm/rhino` module on first use (see the `@ifc-lite/wasm` section below).
+Rhino `.3dm` scenes and CityJSON are standalone functions exported from the package, not processor methods: `exportRhinoScene` and `exportCityJson` load the separate `@ifc-lite/wasm/rhino` module on first use, and `exportGeoParquet` loads `@ifc-lite/wasm/geoparquet` (see the `@ifc-lite/wasm` section below).
 
 `extractSweptDiskDescriptions` returns `null` until `init()` completes. Omit
 `ids` to inspect every product, or pass an empty `Uint32Array` to select none.
@@ -1188,7 +1190,7 @@ Model Context Protocol server for ifc-lite: agent-native BIM via MCP over stdio 
 
 ## @ifc-lite/cli
 
-CLI toolkit for IFC files (binary name `ifc-lite`): query, validate (IDS), export (CSV/JSON/IFC/glTF/Parquet), create, merge, convert, diff, clash-check, and script the SDK.
+CLI toolkit for IFC files (binary name `ifc-lite`): query, validate (IDS), export (CSV/JSON/IFC/glTF/GeoParquet/Parquet), create, merge, convert, diff, clash-check, and script the SDK.
 
 ## @ifc-lite/collab
 
@@ -1240,6 +1242,13 @@ outside the default engine. `@ifc-lite/geometry`'s `exportRhinoScene` loads it o
 first use; `@ifc-lite/rhino3dm` writes the returned scene to a .3dm archive.
 It also holds the CityJSON 2.0 writer (`exportCityJson`), which
 `@ifc-lite/geometry`'s `exportCityJson` loads the same way.
+
+### Independent GeoParquet WASM module
+
+`@ifc-lite/wasm/geoparquet` holds the GeoParquet footprint writer
+(`exportGeoParquet`, Arrow + Parquet) in its own module, so neither the default
+engine nor the Rhino/CityJSON module carries it. `@ifc-lite/geometry`'s
+`exportGeoParquet` loads it on first use.
 
 ### Independent diff WASM module
 

@@ -10,6 +10,19 @@ export const SIGNATURE_FALLBACK_AGE_MS = 24 * 60 * 60 * 1000;
 const SIGNATURE_MAX_AGE_MS = 7 * SIGNATURE_FALLBACK_AGE_MS;
 const VERSION = /^[1-9]\d{0,11}$/;
 
+/**
+ * One log line naming why signature preparation failed. Only our own fixed
+ * `scanner_*` codes and a numeric FreshClam exit status are printed, never raw
+ * subprocess output. Model scans keep their single opaque failure line.
+ */
+export function describeSignatureFailure(error: unknown): string {
+  const code = error instanceof Error && /^scanner_[a-z_]{1,64}$/.test(error.message)
+    ? error.message
+    : "scanner_operation_failed";
+  const exit = error instanceof Error && "freshclamExit" in error ? error.freshclamExit : undefined;
+  return Number.isSafeInteger(exit) ? `${code} freshclam_exit=${exit}` : code;
+}
+
 export function isDailySignatureFresh(
   ageMs: number,
   dailyVersion: string,

@@ -10,7 +10,7 @@
 
 import type { MeshData } from '@ifc-lite/geometry';
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { buildSpatialIndexAsync } from '@ifc-lite/spatial';
+import { buildSpatialIndexAsync, type MeshWithBounds } from '@ifc-lite/spatial';
 import { placedMesh } from '@/lib/model-placement/placed-geometry';
 import { displayedTranslation } from '@/lib/model-placement/state';
 import { placementSnapshot, placementSnapshotIsCurrent } from '@/lib/model-placement/placement-snapshot';
@@ -31,13 +31,15 @@ export function buildSpatialIndexForModel(
   modelId: string,
   dataStore: IfcDataStore,
   coordinates: 'source' | 'placed' = 'source',
+  /** Entries already reduced to their world box (instanced entities, `instancedEntityBoxes`), in the same coordinates. */
+  boxes: readonly MeshWithBounds[] = [],
 ): Promise<boolean> {
-  if (meshes.length === 0) return Promise.resolve(true);
+  if (meshes.length === 0 && boxes.length === 0) return Promise.resolve(true);
 
   const initial = useViewerStore.getState(), snapshot = placementSnapshot(initial, [modelId], false);
   const generation = nextSpatialIndexGeneration(dataStore);
   const placed = coordinates === 'placed' ? meshes : meshes.map((mesh) => placedMesh(mesh, displayedTranslation(initial.modelPlacement, modelId)));
-  return buildSpatialIndexAsync(placed).then(spatialIndex => {
+  return buildSpatialIndexAsync(placed, undefined, boxes).then(spatialIndex => {
     const state = useViewerStore.getState();
     const model = state.models.get(modelId);
     // Model removed, or its store was replaced since this build started.

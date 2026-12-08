@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
+import type { CaptureFormat as GaussianCaptureFormat } from '@/lib/analytics-capture-events';
+import { isGlbHead, probeGltfSplat, type GltfSplatLayout } from './gaussianGltf.js';
 import { captureLimitBreach, shDegreeForRestColumns, type GaussianLimitBreach } from './gaussianLaunchLimits.js';
 
 /** #8565/#8568: content admission and the published launch limits, before any decode. */
@@ -15,12 +17,14 @@ const SCALAR_BYTES: Readonly<Record<string, number>> = {
 const DECODE_DIRECTIVES = ['ply', 'format', 'element', 'property', 'comment', 'end_header'];
 const DECODE_TYPES = ['char', 'uchar', 'short', 'ushort', 'int', 'uint', 'float', 'double'];
 
+export type { CaptureFormat as GaussianCaptureFormat } from '@/lib/analytics-capture-events';
+
 export type GaussianAdmission =
   | { kind: 'ordinary' }
-  | { kind: 'capture'; format: 'gaussian-ply' | 'splat'; count: number; shDegree: number }
+  | { kind: 'capture'; format: GaussianCaptureFormat; count: number; shDegree: number }
   /** `breach` names the launch limit a well-formed capture exceeds, for a translated refusal.
-   * `format` is what the content claimed to be (PLY magic or not), for diagnostics. */
-  | { kind: 'invalid'; reason: string; breach?: GaussianLimitBreach; format?: 'gaussian-ply' | 'splat' };
+   * `format` is what the content claimed to be (PLY magic, GLB framing or neither), for diagnostics. */
+  | { kind: 'invalid'; reason: string; breach?: GaussianLimitBreach; format?: GaussianCaptureFormat };
 
 type Invalid = Extract<GaussianAdmission, { kind: 'invalid' }>;
 const BREACH_REASON: Readonly<Record<GaussianLimitBreach['limit'], string>> = {
@@ -43,16 +47,30 @@ function headerEnd(text: string): number {
   return marker < 0 ? 0 : text.indexOf('\n', marker) + 1;
 }
 
+type Capture = Extract<GaussianAdmission, { kind: 'capture' }>;
 type GaussianDecodeAdmission = Exclude<GaussianAdmission, { kind: 'capture' }>
-  | (Extract<GaussianAdmission, { kind: 'capture' }> & { recordStride: number });
+  | (Capture & { format: 'gltf-splat'; layout: GltfSplatLayout })
+  | (Capture & { format: 'gaussian-ply' | 'splat'; recordStride: number });
 
 /** Keep the public admission result stable; decode uses the same validated layout. */
 export async function inspectGaussianAdmission(file: File, head: ArrayBuffer): Promise<GaussianAdmission> {
   const result = await inspectGaussianLayout(file, head, false);
-  if (result.kind === 'invalid') return { ...result, format: new TextDecoder().decode(head).startsWith('ply') ? 'gaussian-ply' : 'splat' };
+  if (result.kind === 'invalid') return { ...result, format: result.format ?? (new TextDecoder().decode(head).startsWith('ply') ? 'gaussian-ply' : 'splat') };
   if (result.kind !== 'capture') return result;
   const { kind, format, count, shDegree } = result;
   return { kind, format, count, shDegree };
+}
+
+/** A GLB is a capture only when a primitive carries KHR_gaussian_splatting; any other GLB stays ordinary. */
+async function inspectGltfLayout(file: File): Promise<GaussianDecodeAdmission> {
+  const probe = await probeGltfSplat(file);
+  if (probe.kind === 'none') return { kind: 'ordinary' };
+  if (probe.kind === 'invalid') return { ...probe, format: 'gltf-splat' };
+  const { layout } = probe;
+  // File bytes, then splat count, then SH degree (captureLimitBreach order); columns are the PLY-named
+  // decoded channels: 14 base plus the SH rest coefficients.
+  const refused = limits(file.size, layout.count, 14 + 3 * ((layout.shDegree + 1) ** 2 - 1), layout.shDegree);
+  return refused ? { ...refused, format: 'gltf-splat' } : { kind: 'capture', format: 'gltf-splat', count: layout.count, shDegree: layout.shDegree, layout };
 }
 
 /** Reads at most 64 KiB, never the body. Framing checks are not payload decoding/validation. */
@@ -67,6 +85,7 @@ function decodeHeaderEnd(text: string): number {
 }
 
 async function inspectGaussianLayout(file: File, head: ArrayBuffer, decode: boolean): Promise<GaussianDecodeAdmission> {
+  if (isGlbHead(head)) return inspectGltfLayout(file);
   // Decode the bounded probe before checking magic, just like parsePlyHeader.
   // TextDecoder consumes an initial UTF-8 BOM; a three-byte probe can contain
   // only that BOM and miss the following magic. Do not trim arbitrary prefixes.

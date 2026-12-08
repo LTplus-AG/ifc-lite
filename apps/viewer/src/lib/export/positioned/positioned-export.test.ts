@@ -90,7 +90,7 @@ it('Gaussian PLY reopens in project Z-up without replaying movement or losing so
   const decoded = await decodeGaussianFile(gaussianPly('capture.ply', [[1,2,3], [4,5,6]]));
   const matrix = [...identity]; matrix[12] = 5000000.125; matrix[13] = -2; matrix[14] = 3;
   const ply = new PositionedPly();
-  for await (const columns of positionedGaussianChunks(decoded, restoreGaussianOrigin(matrix, decoded.decodeOrigin))) ply.add(columns);
+  for await (const columns of positionedGaussianChunks(decoded, restoreGaussianOrigin(matrix, decoded))) ply.add(columns);
   const reopened = await decodeGaussianFile(new File([ply.finish()], 'positioned.ply'));
   assert.equal(reopened.count, 2);
   assert.deepEqual(reopened.centerBounds, { min: [5000001.125,0,6], max: [5000004.125,3,9] });
@@ -149,7 +149,7 @@ it('real plant capture downloads and reopens with placement baked in', async t =
   const original=await decodeGaussianFile(new File([readFileSync(path)],'plant.splat'));
   const matrix=[...identity];matrix[12]=12.125;matrix[13]=-7;matrix[14]=3;
   const writer=new PositionedPly();
-  for await (const columns of positionedGaussianChunks(original,restoreGaussianOrigin(matrix,original.decodeOrigin))) writer.add(columns);
+  for await (const columns of positionedGaussianChunks(original,restoreGaussianOrigin(matrix,original))) writer.add(columns);
   const result=await decodeGaussianFile(new File([writer.finish()],'plant-positioned.ply'));
   assert.equal(result.count,original.count);
   for (let axis=0;axis<3;axis++) {

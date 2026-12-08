@@ -1,0 +1,149 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/* IFClite data display: status chips, tables and tabs. Part of base.css; tokens only.
+   Red never styles a status: status reads from fill, pattern and label, all in ink. */
+
+/* ── chips (status) ───────────────────────────────────────────────────── */
+/* Status is carried by fill, pattern and the label text; never by colour. */
+
+.ifl-chip {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ifl-space-2);
+  min-height: 24px;
+  padding: 0 var(--ifl-space-2);
+  border: 1px solid var(--ifl-line-strong);
+  border-radius: var(--ifl-radius);
+  background: var(--ifl-paper);
+  color: var(--ifl-ink);
+  font-family: var(--ifl-mono);
+  font-size: var(--ifl-text-xs);
+  letter-spacing: var(--ifl-tracking);
+  text-transform: uppercase;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.ifl-chip--fail {
+  background: var(--ifl-ink);
+  border-color: var(--ifl-ink);
+  color: var(--ifl-paper);
+}
+
+.ifl-chip--pass {
+  background: transparent;
+  border-color: var(--ifl-line-strong);
+}
+
+/* A drawn tick, so a pass chip differs from a plain chip by more than its
+   word. Drawn with borders rather than a glyph, which the mono face lacks. */
+.ifl-chip--pass::before {
+  content: "";
+  flex: none;
+  width: 4px;
+  height: 8px;
+  margin: -2px 1px 0 1px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+
+.ifl-chip--progress {
+  border-color: var(--ifl-line-strong);
+  background-color: var(--ifl-paper);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    var(--ifl-line) 0 1px,
+    transparent 1px 5px
+  );
+}
+
+.ifl-chip--warn {
+  background: transparent;
+  border-color: var(--ifl-ink);
+}
+
+/* Optional count inside a chip, e.g. a warn chip with 12 findings. */
+.ifl-chip__count {
+  display: inline-flex;
+  align-items: center;
+  min-width: 16px;
+  height: 16px;
+  margin-right: calc(-1 * var(--ifl-space-1));
+  padding: 0 var(--ifl-space-1);
+  background: var(--ifl-ink);
+  color: var(--ifl-paper);
+  font-variant-numeric: tabular-nums;
+  justify-content: center;
+}
+
+/* ── table ────────────────────────────────────────────────────────────── */
+
+.ifl-table {
+  width: 100%;
+  border-collapse: collapse;
+  color: var(--ifl-ink);
+  font-size: var(--ifl-text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.ifl-table th {
+  padding: var(--ifl-space-2) var(--ifl-space-3);
+  border-bottom: 1px solid var(--ifl-ink);
+  color: var(--ifl-ink-2);
+  font-family: var(--ifl-mono);
+  font-size: var(--ifl-text-xs);
+  font-weight: 400;
+  letter-spacing: var(--ifl-tracking);
+  text-align: left;
+  text-transform: uppercase;
+}
+
+.ifl-table td {
+  padding: var(--ifl-space-2) var(--ifl-space-3);
+  border-bottom: 1px solid var(--ifl-line);
+  vertical-align: top;
+}
+
+.ifl-table .ifl-num {
+  font-family: var(--ifl-mono);
+  text-align: right;
+}
+
+/* ── tabs ─────────────────────────────────────────────────────────────── */
+
+.ifl-tabs {
+  display: flex;
+  gap: var(--ifl-space-5);
+  border-bottom: 1px solid var(--ifl-line);
+}
+
+.ifl-tab {
+  margin-bottom: -1px;
+  padding: var(--ifl-space-2) 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--ifl-ink-2);
+  font-family: var(--ifl-mono);
+  font-size: var(--ifl-text-xs);
+  letter-spacing: var(--ifl-tracking);
+  text-transform: uppercase;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.ifl-tab:hover {
+  color: var(--ifl-ink);
+}
+
+.ifl-tab[aria-selected="true"],
+.ifl-tab[aria-current="page"],
+.ifl-tab.is-active {
+  border-bottom-color: var(--ifl-ink);
+  color: var(--ifl-ink);
+}
+

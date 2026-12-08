@@ -10,7 +10,7 @@ use crate::{scale_segments, Point3, TessellationQuality};
 use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
 
 use super::bspline::evaluate_bspline_curve;
-use super::bspline_budget::{MAX_BSPLINE_CURVE_CONTROL_POINTS, MAX_BSPLINE_DEGREE};
+use super::bspline_budget::{MAX_BSPLINE_CURVE_CONTROL_POINTS, MAX_BSPLINE_DEGREE, MAX_BSPLINE_EDGE_SEGMENTS};
 use super::bspline_parse::expand_knots;
 
 /// Extract a CartesianPoint's coordinates from a VertexPoint entity.
@@ -241,7 +241,10 @@ pub(super) fn sample_bspline_edge_curve_range(
     quality: TessellationQuality,
 ) -> Result<Vec<Point3<f64>>, Refused> {
     Ok(match parse_bspline_curve(curve, decoder)? {
-        Some(parsed) => sample_between(&parsed, start, curve_forward, trim_range, quality),
+        Some(parsed) => {
+            let tolerance = quality.chord_tolerance(decoder.length_unit_scale());
+            sample_between(&parsed, start, curve_forward, trim_range, quality, tolerance)
+        }
         None => vec![*start],
     })
 }
@@ -259,7 +262,8 @@ pub(super) fn sample_bspline_curve_polyline(
         return Ok(Vec::new());
     };
     let (t_min, t_max) = parsed.domain();
-    let mut points = sample_between(&parsed, &parsed.at(t_min), true, None, quality);
+    let tolerance = quality.chord_tolerance(decoder.length_unit_scale());
+    let mut points = sample_between(&parsed, &parsed.at(t_min), true, None, quality, tolerance);
     let end = parsed.at(t_max);
     if points.last().is_none_or(|last| (last - end).norm_squared() >= tol::SAMPLE_END_COINCIDENT_SQ) {
         points.push(end);
@@ -269,12 +273,18 @@ pub(super) fn sample_bspline_curve_polyline(
 
 /// `start` plus the interior samples of `parsed` over its domain, or over
 /// `trim_range` clamped to it; the end point is left to the caller.
+///
+/// The parameters come from [`chord_samples`] and are always computed in
+/// the curve's own direction, then walked backwards when `curve_forward` is
+/// false, so two faces that share an edge in opposite senses get the same
+/// points bit for bit.
 fn sample_between(
     parsed: &BSplineCurve,
     start: &Point3<f64>,
     curve_forward: bool,
     trim_range: Option<(f64, f64)>,
     quality: TessellationQuality,
+    tolerance: f64,
 ) -> Vec<Point3<f64>> {
     let (t_min, t_max) = parsed.domain();
 
@@ -289,34 +299,85 @@ fn sample_between(
         None => (t_min, t_max),
     };
 
-    // Adaptive segment count based on control point density; scaled by quality.
-    let n_segments = scale_segments(parsed.control_points.len() * 2, 4, 16, quality);
-
-    let mut points = Vec::with_capacity(n_segments + 1);
-    // Add the start vertex first
-    points.push(*start);
-
-    // Sample intermediate points (skip last = next edge's start vertex)
-    for i in 1..n_segments {
-        let frac = i as f64 / n_segments as f64;
-        let t = if curve_forward {
-            t_lo + (t_hi - t_lo) * frac
-        } else {
-            t_hi - (t_hi - t_lo) * frac
-        };
-        let t_clamped = t.min(t_hi - tol::PARAM_END_MARGIN).max(t_lo);
-        let pt = parsed.at(t_clamped);
-        // Skip degenerate points (too close to previous)
-        if let Some(prev) = points.last() {
-            let dist_sq = (pt.x - prev.x).powi(2) + (pt.y - prev.y).powi(2) + (pt.z - prev.z).powi(2);
-            if dist_sq < tol::SAMPLE_COINCIDENT_SQ {
-                continue;
-            }
+    let samples = chord_samples(parsed, t_lo, t_hi, quality, tolerance);
+    // Interior samples in curve order, skipping one too close to the
+    // previous kept sample; the clamp keeps the evaluator off the closing knot.
+    let mut interior: Vec<Point3<f64>> = Vec::with_capacity(samples.len());
+    let mut prev = samples[0].1;
+    for &(t, p) in &samples[1..samples.len() - 1] {
+        let clamped = t.min(t_hi - tol::PARAM_END_MARGIN).max(t_lo);
+        let pt = if clamped == t { p } else { parsed.at(clamped) };
+        if (pt - prev).norm_squared() >= tol::SAMPLE_COINCIDENT_SQ {
+            interior.push(pt);
+            prev = pt;
         }
-        points.push(pt);
     }
-
+    if !curve_forward {
+        interior.reverse();
+    }
+    let mut points = Vec::with_capacity(interior.len() + 1);
+    points.push(*start);
+    points.extend(interior);
     points
+}
+
+/// Increasing `(parameter, point)` samples over `[t_lo, t_hi]`, both ends
+/// included.
+///
+/// The span starts as the historical uniform grid (twice the control-point
+/// count, 4..16 segments, scaled by `quality`), so a curve whose chords
+/// already meet `tolerance` samples exactly as before. Each grid span is then
+/// halved while the curve's midpoint lies further than `tolerance` (model
+/// units) from the chord AND the span turns by more than a circle edge's
+/// segment ([`tol::EDGE_SEGMENT_ANGLE`], read off the sagitta-to-chord ratio),
+/// so long gentle edges keep their grid. Refinement stops at a depth that
+/// keeps the whole curve within [`MAX_BSPLINE_EDGE_SEGMENTS`] (scaled by the
+/// density factor). Every span is refined on its own, so the result depends
+/// only on the curve, the span and the quality, never on which face or
+/// direction asks. A span whose midpoint happens to sit on its chord (an S
+/// over one grid span) keeps its grid chord, as every span did before.
+fn chord_samples(
+    parsed: &BSplineCurve,
+    t_lo: f64,
+    t_hi: f64,
+    quality: TessellationQuality,
+    tolerance: f64,
+) -> Vec<(f64, Point3<f64>)> {
+    let seeds = scale_segments(parsed.control_points.len() * 2, 4, 16, quality);
+    let cap = scale_segments(MAX_BSPLINE_EDGE_SEGMENTS, 1, MAX_BSPLINE_EDGE_SEGMENTS, quality);
+    let max_depth = if tolerance.is_finite() && tolerance > 0.0 { (cap / seeds).max(1).ilog2() } else { 0 };
+    // A circular arc turning by `step` has sagitta / chord = tan(step / 4) / 2.
+    let turn_ratio = (tol::EDGE_SEGMENT_ANGLE / quality.density_factor() / 4.0).tan() / 2.0;
+    let grid = |i: usize| t_lo + (t_hi - t_lo) * (i as f64 / seeds as f64);
+
+    let mut samples = vec![(t_lo, parsed.at(t_lo))];
+    for i in 1..=seeds {
+        let (lo, p_lo) = samples[samples.len() - 1];
+        let hi = grid(i);
+        let mut pending = vec![(lo, p_lo, hi, parsed.at(hi), 0u32)];
+        while let Some((lo, p_lo, hi, p_hi, depth)) = pending.pop() {
+            if depth < max_depth {
+                let mid = 0.5 * (lo + hi);
+                let p_mid = parsed.at(mid);
+                let sagitta = chord_distance(&p_mid, &p_lo, &p_hi);
+                if sagitta > tolerance && sagitta > turn_ratio * (p_hi - p_lo).norm() {
+                    pending.push((mid, p_mid, hi, p_hi, depth + 1));
+                    pending.push((lo, p_lo, mid, p_mid, depth + 1));
+                    continue;
+                }
+            }
+            samples.push((hi, p_hi));
+        }
+    }
+    samples
+}
+
+/// Distance from `p` to the segment `a`-`b`.
+fn chord_distance(p: &Point3<f64>, a: &Point3<f64>, b: &Point3<f64>) -> f64 {
+    let ab = b - a;
+    let len_sq = ab.norm_squared();
+    let s = if len_sq > 0.0 { ((p - a).dot(&ab) / len_sq).clamp(0.0, 1.0) } else { 0.0 };
+    (p - (a + ab * s)).norm()
 }
 
 #[cfg(test)]

@@ -104,7 +104,6 @@ function fakeSandbox(recordRanSource: (source: string) => void) {
       g.bim = (ctx as { bim?: unknown } | undefined)?.bim;
       try {
         // Trusted fixture wrapper, executed to assert actual handler behavior.
-        // eslint-disable-next-line no-eval
         // Execute only this trusted fixture through the real command wrapper.
         // eslint-disable-next-line no-eval
         const value = await (0, eval)(source);

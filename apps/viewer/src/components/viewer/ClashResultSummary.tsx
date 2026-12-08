@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import type { ClashSeverity } from '@ifc-lite/clash';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { ClashGroupStorage } from './ClashGroupStorage';
+import { ClashHostSubmitButton } from './clash/ClashHostSubmitButton';
 
 export type ClashResultView = 'pairs' | 'issues' | 'groups';
 
@@ -80,6 +81,8 @@ export function ClashResultSummary({
         <span className="text-2xl font-semibold tabular-nums">{count}</span>
         <span className="text-xs text-muted-foreground">{description}</span>
       </div>
+      {/* Any result, a clean run too: a host that files runs needs the clean ones as well. */}
+      <ClashHostSubmitButton />
       {total > 0 && (
         <>
           <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-muted">

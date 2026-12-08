@@ -28,7 +28,8 @@ import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { markLoadIntent } from '@/lib/load-intent';
 import { normalizeProcessedModelHash, processedModelSize } from '@ifc-lite/server-client';
-import { isFederationRequest, onProcessedModelRequest, openProcessedModelFromUrl, takeProcessedModelRequest, type ProcessedModelRequest } from '@/lib/processed-model';
+import { isFederationRequest, onProcessedModelRequest, processedModelId, openProcessedModelFromUrl, startViewOf, startViewScope, takeProcessedModelRequest, type ProcessedModelRequest, type StartViewScope } from '@/lib/processed-model';
+import { trackStartView } from '@/lib/host-view/host-view-bridge';
 
 /** The model `?processed=` names, `'malformed'` when the hash is not one, `null` when the parameter is absent. */
 export function processedModelFromQuery(search: string): ProcessedModelRequest | 'malformed' | null {
@@ -66,11 +67,35 @@ export function useProcessedModelAutoload(): void {
       const request = takeProcessedModelRequest();
       if (!request) return;
       const taken = ++requestsTaken;
+      const view = startViewOf(request);
+      // The configuration's saved view, once this request's models loaded; never after a newer request.
+      // What the view applies to: exactly this request's models, no newer request (startViewScope). Read now
+      // and again once the models settled; a partial federation gets the view on the slots that loaded.
+      const scope = (): StartViewScope => taken === requestsTaken ? startViewScope(request, useViewerStore.getState().models.values()) : { state: 'none' };
+      // Every configured view ends in exactly one reported outcome, whichever way its load ends.
+      const startView = trackStartView(view, scope);
       const attempt = () => {
         markLoadIntent();
         // Replay-safe (a request, no user gesture): Retry on the unsupported card may re-run it.
-        if (!guardWebGpu(attempt, { replay: 'free' })) return;
-        if (!isFederationRequest(request)) { void loadProcessedModel(request); return; }
+        // Refused (no WebGPU): no load starts, so the start view ends here, as refused.
+        if (!guardWebGpu(attempt, { replay: 'free' })) { startView.refused(); return; }
+        // A stable id, like a federation's slot ids: a saved view names the model by it and finds it again on reopen.
+        if (!isFederationRequest(request)) {
+          const loading = loadProcessedModel(request, { kind: 'primary', modelId: processedModelId(request.sha256) });
+          // Watched from just after this load installed its canceller, so only a newer primary aborts it.
+          const newer = watchLoadSupersession('primary');
+          void loading.then(() => {
+            newer.stop();
+            // A file the user opened meanwhile replaced it: dropped, as the federation branch reports it.
+            if (newer.signal.aborted) { startView.dropped(); return; }
+            // The loader resolves on failure, and a failed primary may reopen the scene it replaced (#12218), so
+            // only a complete record of this request is a loaded start view.
+            const record = useViewerStore.getState().models.get(processedModelId(request.sha256));
+            if (taken === requestsTaken && record?.loadState !== 'complete') startView.failed(new Error(record?.loadError ?? 'the model did not load'));
+            else startView.loaded();
+          }, (error: unknown) => { newer.stop(); startView.failed(error); });
+          return;
+        }
         // Its own chunk: only a host that configures a federation needs it. A newer request or primary load
         // (a file the user opens) that started while it loads wins: the federation then never starts.
         const newer = watchLoadSupersession('primary');
@@ -78,9 +103,10 @@ export function useProcessedModelAutoload(): void {
           openPrimary: (model, modelId, options) => loadProcessedModel(model, { kind: 'primary', modelId }, options),
           addSlot: addProcessedModel,
         }); }).then(outcome => {
-          if (!outcome) { console.info(`[viewer config] Federation ${request.id} not opened: a newer model request replaced it`); return; }
+          if (!outcome) { console.info(`[viewer config] Federation ${request.id} not opened: a newer model request replaced it`); startView.dropped(); return; }
+          startView.loaded();
           if (outcome.failed.length || outcome.skipped.length) console.info(`[viewer config] Federation ${request.id}: ${outcome.loaded.length} loaded, ${outcome.failed.length} failed, ${outcome.skipped.length} not started`);
-        }, (error: unknown) => console.error(`[viewer config] Federation ${request.id} could not be opened`, error));
+        }, (error: unknown) => { console.error(`[viewer config] Federation ${request.id} could not be opened`, error); startView.failed(error); });
       };
       attempt();
     };

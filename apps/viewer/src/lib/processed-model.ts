@@ -10,6 +10,8 @@
 import { assertProcessedModelHash, normalizeProcessedModelHash, processedModelSize, type ProcessedModelRef } from '@ifc-lite/server-client';
 import { getProcessingServerUrl, normalizeProcessingServerUrl, setProcessingServerUrl } from './processing-server';
 import type { ProcessedFederationStart, ViewerRuntimeConfig } from './features/runtime-config';
+import type { HostSavedView } from './host-view/host-view';
+import { reportStartView } from './host-view/host-view-bridge';
 
 export { getProcessingServerUrl, setProcessingServerUrl, serverUploadsEnabled } from './processing-server';
 
@@ -36,6 +38,8 @@ export interface ProcessedFederationRequest extends ProcessedFederationStart { r
 export type FiledProcessedRequest = FiledProcessedModelRequest | ProcessedFederationRequest;
 export const isFederationRequest = (request: FiledProcessedRequest): request is ProcessedFederationRequest => 'kind' in request && request.kind === 'federation';
 let pending: FiledProcessedRequest | null = null;
+/** The configuration's `open.view`, bound to the request it came with (never copied into the model record). */
+const startViews = new WeakMap<FiledProcessedRequest, HostSavedView>();
 const listeners = new Set<() => void>();
 const pendingListeners = new Set<() => void>();
 /** A host asked for a model (`openProcessedModel`, or the configuration's start model); a model named in the page URL then yields. */
@@ -50,9 +54,10 @@ const hostRequestListeners = new Set<() => void>();
  * model in the viewer, like any primary load. Throws on a hash that is not a
  * SHA-256, before anything is asked of the server.
  */
-export function openProcessedModel(model: ProcessedModelRequest, options?: OpenProcessedModelOptions): void {
+export function openProcessedModel(model: ProcessedModelRequest, options?: OpenProcessedModelOptions, view?: HostSavedView): void {
   const override = options?.serverUrl;
   const request = override == null ? normalizedRequest(model) : { ...normalizedRequest(model), serverUrl: normalizeProcessingServerUrl(override) };
+  if (view) startViews.set(request, view);
   hostRequested = true;
   // A callback can unsubscribe or register a listener during notification.
   for (const listener of Array.from(hostRequestListeners)) listener();
@@ -64,11 +69,18 @@ export function openProcessedModel(model: ProcessedModelRequest, options?: OpenP
  * viewer like any primary load. Throws on a slot hash that is not a SHA-256,
  * before anything is asked of the server.
  */
-export function openProcessedFederation(federation: ProcessedFederationStart): void {
+export function openProcessedFederation(federation: ProcessedFederationStart, view?: HostSavedView): void {
   const slots = federation.slots.map(slot => ({ ...slot, ...normalizedRequest(slot) }));
   hostRequested = true;
   for (const listener of Array.from(hostRequestListeners)) listener();
-  fileRequest({ kind: 'federation', id: federation.id, slots });
+  const request: ProcessedFederationRequest = { kind: 'federation', id: federation.id, slots };
+  if (view) startViews.set(request, view);
+  fileRequest(request);
+}
+
+/** The saved view a taken request should open at once its models loaded, if the configuration named one. */
+export function startViewOf(request: FiledProcessedRequest): HostSavedView | undefined {
+  return startViews.get(request);
 }
 
 /**
@@ -128,6 +140,9 @@ export function onPendingProcessedModelChange(listener: () => void): () => void 
 }
 
 function fileRequest(request: FiledProcessedRequest): void {
+  // Every request is filed here, so this is the one place a request still waiting to be taken is replaced:
+  // its configured view ends now, as superseded ('dropped'), and never goes unanswered.
+  if (pending && pending !== request && startViews.has(pending)) reportStartView({ state: 'dropped' });
   pending = request;
   for (const listener of pendingListeners) listener();
   for (const listener of Array.from(listeners)) listener();
@@ -139,21 +154,25 @@ export function applyProcessingConfig(
   initialModel?: FiledProcessedModelRequest,
 ) {
   if (config?.server) setProcessingServerUrl(config.server.url);
-  // An explicit start model wins over the configuration's; a federation over its single-model fallback.
-  const federation = initialModel ? undefined : config?.open?.federation;
+  // A configured view in a shape this viewer cannot read: the models still open, the host hears why.
+  if (config?.open?.viewError && !initialModel) reportStartView({ state: 'refused', reason: 'invalid-view', error: config.open.viewError });
+  // An explicit start model (`mountViewer({ processedModel })`) replaces the configured one, so its view ends here, as superseded.
+  if (initialModel && (config?.open?.view || config?.open?.viewError)) reportStartView({ state: 'dropped' });
+  const federation = effectiveFederation(config, initialModel);
   if (federation) {
     if (!getProcessingServerUrl()) console.error('[viewer config] open.federation requires server.url or VITE_IFC_SERVER_URL.');
-    openProcessedFederation(federation);
-    return { openProcessedModel, setProcessingServerUrl };
+    openProcessedFederation(federation, config?.open?.view);
+    return { openProcessedModel: (m: ProcessedModelRequest, o?: OpenProcessedModelOptions) => openProcessedModel(m, o), setProcessingServerUrl };
   }
   const model = initialModel ?? config?.open?.processedModel;
   if (model) {
     if (!(initialModel?.serverUrl ?? getProcessingServerUrl())) {
       console.error('[viewer config] open.processedModel requires server.url or VITE_IFC_SERVER_URL.');
     }
-    openProcessedModel(model, { serverUrl: initialModel?.serverUrl });
+    // The configured view belongs to the configured model, not to a start model the entry passed instead.
+    openProcessedModel(model, { serverUrl: initialModel?.serverUrl }, initialModel ? undefined : config?.open?.view);
   }
-  return { openProcessedModel, setProcessingServerUrl };
+  return { openProcessedModel: (m: ProcessedModelRequest, o?: OpenProcessedModelOptions) => openProcessedModel(m, o), setProcessingServerUrl };
 }
 
 /** The mounted viewer's side: take the waiting request, once. */
@@ -175,4 +194,68 @@ export function onProcessedModelRequest(listener: () => void): () => void {
 export function onHostProcessedModelRequest(listener: () => void): () => void {
   hostRequestListeners.add(listener);
   return () => { hostRequestListeners.delete(listener); };
+}
+
+/**
+ * Whether the open models are exactly what `request` opened: its primary is
+ * open, and nothing else is (a file the user opened, replacing or joining).
+ * A federation owns its slot ids; a single model owns only models of its hash.
+ * The configuration's `open.view` applies only while this holds.
+ */
+export function requestStillShown(
+  request: FiledProcessedRequest,
+  models: Iterable<{ id: string; processedModel?: { sha256: string } }>,
+): boolean {
+  const list = [...models];
+  if (isFederationRequest(request)) {
+    // Identity is slot id AND hash, never hash alone: two slots may hold the same stored result.
+    const slots = new Map(request.slots.map(slot => [slot.slot, slot.sha256]));
+    const own = (model: { id: string; processedModel?: { sha256: string } }) => slots.has(model.id) && model.processedModel?.sha256 === slots.get(model.id);
+    const primary = request.slots[0];
+    return !!primary && list.some(model => model.id === primary.slot && own(model)) && list.every(own);
+  }
+  const id = processedModelId(request.sha256);
+  return list.length > 0 && list.every(model => model.id === id && model.processedModel?.sha256 === request.sha256);
+}
+
+/**
+ * What a start view would apply to: `none` when the open models are not the
+ * request's (`requestStillShown`), `partial` with the slot ids that failed or
+ * never started, else `complete`.
+ */
+export type StartViewScope = { state: 'complete' | 'none' } | { state: 'partial'; missingSlots: string[] };
+
+export function startViewScope(
+  request: FiledProcessedRequest,
+  models: Iterable<{ id: string; processedModel?: { sha256: string }; loadState?: string }>,
+): StartViewScope {
+  let list = [...models];
+  if (isFederationRequest(request)) {
+    // A slot that failed before its stored result was read carries no hash to prove it is the request's.
+    // It holds nothing a view could apply to, so it is left out here and listed among the missing slots.
+    const slots = new Set(request.slots.map(slot => slot.slot));
+    list = list.filter(model => !(model.loadState === 'error' && !model.processedModel && slots.has(model.id)));
+  }
+  if (!requestStillShown(request, list)) return { state: 'none' };
+  // A single model whose load failed gets no view: the autoload reports it as failed.
+  if (!isFederationRequest(request)) return list.some(model => model.loadState === 'error') ? { state: 'none' } : { state: 'complete' };
+  const loaded = new Set(list.filter(model => model.loadState !== 'error').map(model => model.id));
+  const missingSlots = request.slots.map(slot => slot.slot).filter(slot => !loaded.has(slot));
+  return missingSlots.length ? { state: 'partial', missingSlots } : { state: 'complete' };
+}
+
+/** The model id a single processed model opens under: stable per stored result, so saved views find it again. */
+export const processedModelId = (sha256: string): string => `processed:${sha256}`;
+
+/**
+ * The federation the viewer actually opens: the configured one, unless an
+ * explicit start model (`mountViewer({ processedModel })`) overrides it. An
+ * explicit start model wins over the configuration's; a federation over its
+ * single-model fallback.
+ */
+export function effectiveFederation(
+  config: Pick<ViewerRuntimeConfig, 'open'> | undefined,
+  initialModel?: FiledProcessedModelRequest,
+): ProcessedFederationStart | undefined {
+  return initialModel ? undefined : config?.open?.federation;
 }

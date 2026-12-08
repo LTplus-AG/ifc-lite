@@ -24,7 +24,7 @@
  *   alpha multiplied by every ancestor's computed `opacity`;
  * - surface = every ancestor's computed `background-color`, from `<html>` down
  *   to the text's element, composited in paint order onto the white canvas.
- *   Glass surfaces (`.colorful .bg-background` is 48% white) therefore blend
+ *   Translucent surfaces (`bg-muted/40`) therefore blend
  *   with the ancestors beneath them instead of being treated as opaque.
  *   Known limit: a NON-ancestor layer painted underneath (a modal's
  *   `bg-black/80` overlay sibling under a translucent dialog) is not
@@ -47,7 +47,7 @@ import assert from 'node:assert/strict';
 import { withThemedPage, type Theme } from './render-harness';
 import { contrastRatio } from './wcag';
 
-export const THEMES: readonly Theme[] = ['light', 'dark', 'colorful'];
+export const THEMES: readonly Theme[] = ['light', 'dark'];
 
 /** The viewer shell every docked side panel sits in: `ViewerLayout`'s root
  *  `<div>` (`bg-background text-foreground`). Wrap a mounted panel body in it

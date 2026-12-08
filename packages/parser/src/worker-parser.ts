@@ -37,7 +37,11 @@ import { NOOP_LOAD_TRACE, accountWorkerMessages, enableWorkerTrace, isTraceSpans
 export interface WorkerParserOptions extends ParseOptions {
   /** Fresh per-request 16-byte prepass fingerprint cell; never awaited. */
   sourceFingerprint?: SharedArrayBuffer;
-  /** Override the worker URL. Default: bundler-resolved `parser.worker.ts`. */
+  /**
+   * Override the worker URL for this call. Takes precedence over the
+   * `WorkerParser` constructor's `workerUrl`. Default: bundler-resolved
+   * `parser.worker.ts` (or a prepared spare worker).
+   */
   workerUrl?: URL | string;
   /** Optional callback receiving the per-parse memory snapshot at completion. */
   onMemorySnapshot?: (snapshot: ParserMemorySnapshot) => void;
@@ -129,9 +133,12 @@ export class WorkerParser {
       try {
         // Inlining `new URL(..., import.meta.url)` inside `new Worker(...)`
         // is what makes Vite emit the worker as a separate `.js` chunk.
-        // Caller-supplied URLs are honored as-is.
-        worker = this.workerUrl !== null
-          ? new Worker(this.workerUrl, { type: 'module' })
+        // Caller-supplied URLs are honored as-is: a per-call
+        // `options.workerUrl` wins over the constructor's, and either one
+        // bypasses the prepared spare worker (it runs the default script).
+        const workerUrl = options.workerUrl ?? this.workerUrl;
+        worker = workerUrl != null
+          ? new Worker(workerUrl, { type: 'module' })
           : (takeSpareParserWorker() ?? spawnParserWorker());
       } catch (err) {
         reject(new Error(`Failed to spawn parser worker: ${err instanceof Error ? err.message : String(err)}`));

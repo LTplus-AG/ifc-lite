@@ -98,6 +98,7 @@ impl ProductionModel {
         Arc::new(OwnedMeshProductionContext {
             id,
             data,
+            operand_styles: super::BooleanOperandStyles::default(),
             state: Arc::clone(&self.state),
             #[cfg(any(test, feature = "retained-runtime"))]
             source: self.source.clone(),
@@ -124,6 +125,7 @@ impl ProductionModel {
 pub struct OwnedMeshProductionContext {
     id: ProductionContextId,
     data: OwnedMeshProductionData,
+    pub(super) operand_styles: super::BooleanOperandStyles,
     state: Arc<ModelState>,
     #[cfg(any(test, feature = "retained-runtime"))]
     source: Option<Arc<ifc_lite_core::SourceBundle>>,

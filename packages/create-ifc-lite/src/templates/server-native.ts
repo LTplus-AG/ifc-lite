@@ -107,7 +107,7 @@ MAX_BATCH_SIZE=1000
 # Cache directory (relative or absolute path)
 CACHE_DIR=./.cache
 
-# Cache retention in days
+# Days after it was written that a cache entry expires (0 = keep until deleted)
 CACHE_MAX_AGE_DAYS=7
 `);
 
@@ -367,17 +367,16 @@ npm run example ./your-model.ifc
 
 ## Configuration
 
-Set environment variables to configure the server:
+Set environment variables (or the matching kebab-case flags) to configure the server:
 
 \`\`\`bash
-# Custom port
-PORT=3001 npm run server:start
 
 # Debug logging
 RUST_LOG=debug npm run server:start
 
-# Multiple options
+# Multiple options, as variables or as flags (--port sets PORT)
 PORT=3001 WORKER_THREADS=8 npm run server:start
+npm run server:start -- --port 3001 --worker-threads 8
 \`\`\`
 
 See \`.env.example\` for all options.

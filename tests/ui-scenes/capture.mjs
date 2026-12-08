@@ -200,6 +200,8 @@ async function captureScene(context, baseUrl, scene, theme, outDir) {
     // second or so. It must keep flowing: setFixedTime freezes the Date.now-driven camera tweens.
     await page.clock.setSystemTime(new Date('2026-01-15T10:00:00Z'));
     await page.addInitScript(({ theme, css, firstRun }) => {
+      // Both keys: builds from before the brand theme setting read the legacy one.
+      localStorage.setItem('ifclite-theme', theme);
       localStorage.setItem('ifc-lite-theme', theme);
       localStorage.setItem('ifclite.extensions.privacy-disclosure.v2', 'ui-scenes');
       // The tour invite is part of the first-run scene only; elsewhere it would cover the panels.

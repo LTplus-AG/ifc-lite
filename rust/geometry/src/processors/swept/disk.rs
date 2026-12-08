@@ -11,6 +11,10 @@ use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcSchema, IfcType};
 use crate::router::GeometryProcessor;
 #[path = "disk_plan.rs"]
 mod plan;
+#[path = "disk_mesh.rs"]
+mod mesh;
+#[path = "disk_miter.rs"]
+mod miter;
 pub(crate) use plan::SweptDiskPlan;
 
 // Two directrix samples closer than this (model units) are one point for
@@ -97,13 +101,7 @@ pub(crate) fn build_tube_rmf(
         tangents.push(kept_tangents[o]);
     }
 
-    let up0 = if tangents[0].x.abs() < 0.9 {
-        Vector3::new(1.0, 0.0, 0.0)
-    } else {
-        Vector3::new(0.0, 1.0, 0.0)
-    };
-    let mut perp1 = tangents[0].cross(&up0).normalize();
-    let mut perp2 = tangents[0].cross(&perp1).normalize();
+    let (mut perp1, mut perp2) = tube_start_axes(tangents[0]);
     perp1s.push(perp1);
     perp2s.push(perp2);
 
@@ -139,6 +137,12 @@ pub(crate) fn build_tube_rmf(
     (tangents, perp1s, perp2s)
 }
 
+fn tube_start_axes(tangent: Vector3<f64>) -> miter::RingAxes {
+    let up = if tangent.x.abs() < 0.9 { Vector3::x() } else { Vector3::y() };
+    let perp1 = tangent.cross(&up).normalize();
+    (perp1, tangent.cross(&perp1).normalize())
+}
+
 /// Section frames along a curve's own evaluated unit tangents (an
 /// alignment): Axis1 is the normal to the left of the tangent across `up`,
 /// the directrix's own vertical carried into the frame of `tangents` (the
@@ -167,20 +171,6 @@ pub(crate) fn curve_frames(
     (perp1s, perp2s)
 }
 
-/// Mesh a circular (optionally annular) cross-section swept along
-/// `curve_points`: one ring of `segments` vertices per sample on the outer
-/// wall, a second ring per sample on the bore when `inner_radius` is set, and
-/// caps at both ends (discs for a rod, annuli for a tube). Returns
-/// `(positions, indices)`.
-///
-/// Every triangle is wound so its geometric normal points OUT of the material:
-/// outer wall radially outward, bore wall radially inward (toward the axis),
-/// start cap along `-t`, end cap along `+t`. The frame `(perp1, perp2, t)` is
-/// right-handed (`perp2 = t x perp1`), so a ring vertex at angle `theta` sits
-/// at `p + r(cos theta perp1 + sin theta perp2)` and CCW order in the
-/// `(perp1, perp2)` plane faces `+t`. `swept_disk_side_walls_face_outward` in
-/// `tests/swept_disk_winding_and_bore.rs` pins the sign. Production goes
-/// through [`build_tube_along`]; this chord-frame form remains for tests.
 #[cfg(test)]
 fn build_tube(
     curve_points: &[Point3<f64>],
@@ -188,101 +178,7 @@ fn build_tube(
     inner_radius: Option<f64>,
     segments: usize,
 ) -> (Vec<f32>, Vec<u32>) {
-    build_tube_along(curve_points, None, radius, inner_radius, segments)
-}
-
-/// [`build_tube`] with the directrix's own unit tangents when it has them.
-fn build_tube_along(
-    curve_points: &[Point3<f64>],
-    tangents: Option<&[Vector3<f64>]>,
-    radius: f64,
-    inner_radius: Option<f64>,
-    segments: usize,
-) -> (Vec<f32>, Vec<u32>) {
-    let n = curve_points.len();
-    let seg = segments as u32;
-    let walls = if inner_radius.is_some() { 2 } else { 1 };
-    let mut positions: Vec<f32> = Vec::with_capacity(3 * (walls * n * segments + 2));
-    let mut indices: Vec<u32> = Vec::with_capacity(6 * segments * walls * n);
-
-    // Build a rotation-minimising frame across all sample points up-front.
-    // (Per-iteration `up` selection caused frame flips at sharp bends.)
-    // The curve's own tangents when it has them (see `curve_frames`).
-    let (perp1s, perp2s) = match tangents {
-        Some(tangents) if tangents.len() == n => curve_frames(tangents, &Vector3::z()),
-        _ => {
-            let (_, perp1s, perp2s) = build_tube_rmf(curve_points);
-            (perp1s, perp2s)
-        }
-    };
-    let unit_circle: Vec<(f64, f64)> = (0..segments)
-        .map(|j| {
-            let angle = 2.0 * std::f64::consts::PI * j as f64 / segments as f64;
-            (angle.cos(), angle.sin())
-        })
-        .collect();
-
-    let push_ring = |positions: &mut Vec<f32>, i: usize, r: f64| {
-        let p = curve_points[i];
-        for &(cos, sin) in &unit_circle {
-            let vertex = p + (perp1s[i] * (r * cos) + perp2s[i] * (r * sin));
-            positions.extend_from_slice(&[vertex.x as f32, vertex.y as f32, vertex.z as f32]);
-        }
-    };
-    // Join ring `a` to ring `b`. `outward` is the outer wall's winding
-    // (ring i to ring i+1, normal away from the axis); `false` is its mirror.
-    // The bore wall and both annular caps (outer ring to bore ring) reuse it.
-    let push_strip = |indices: &mut Vec<u32>, a: u32, b: u32, outward: bool| {
-        for j in 0..seg {
-            let j_next = (j + 1) % seg;
-            if outward {
-                indices.extend_from_slice(&[a + j, b + j_next, b + j]);
-                indices.extend_from_slice(&[a + j, a + j_next, b + j_next]);
-            } else {
-                indices.extend_from_slice(&[a + j, b + j, b + j_next]);
-                indices.extend_from_slice(&[a + j, b + j_next, a + j_next]);
-            }
-        }
-    };
-
-    let ring = |i: usize| (i * segments) as u32;
-    for i in 0..n {
-        push_ring(&mut positions, i, radius);
-    }
-    for i in 0..n - 1 {
-        push_strip(&mut indices, ring(i), ring(i + 1), true);
-    }
-
-    match inner_radius {
-        Some(inner) => {
-            // Bore rings follow the outer rings, same sample order.
-            let bore = |i: usize| ring(n + i);
-            for i in 0..n {
-                push_ring(&mut positions, i, inner);
-            }
-            for i in 0..n - 1 {
-                push_strip(&mut indices, bore(i), bore(i + 1), false);
-            }
-            // Annular caps: start faces -t, end faces +t.
-            push_strip(&mut indices, ring(0), bore(0), false);
-            push_strip(&mut indices, ring(n - 1), bore(n - 1), true);
-        }
-        None => {
-            // Disc caps fanned from the sample point on the axis.
-            let (c0, c1) = (ring(n), ring(n) + 1);
-            for p in [curve_points[0], curve_points[n - 1]] {
-                positions.extend_from_slice(&[p.x as f32, p.y as f32, p.z as f32]);
-            }
-            let (o0, o1) = (ring(0), ring(n - 1));
-            for j in 0..seg {
-                let jn = (j + 1) % seg;
-                indices.extend_from_slice(&[c0, o0 + jn, o0 + j]); // start cap faces -t
-                indices.extend_from_slice(&[c1, o1 + j, o1 + jn]); // end cap faces +t
-            }
-        }
-    }
-
-    (positions, indices)
+    mesh::build_tube_along(curve_points, None, radius, inner_radius, segments, false, &[])
 }
 
 /// SweptDiskSolid processor
@@ -339,22 +235,32 @@ impl SweptDiskSolidProcessor {
         let (start_param, end_param) = crate::swept_disk_range::effective_range(
             directrix.ifc_type.clone(), start_param, end_param, decoder,
         );
-        // Swept-disk bounds are an IfcParameterValue, never a length.
-        let samples = self.profile_processor.get_directrix_samples(
-            &directrix,
-            decoder,
-            start_param.map(crate::profiles::directrix::CurveMeasure::Parameter),
-            end_param.map(crate::profiles::directrix::CurveMeasure::Parameter),
-            quality,
-        )?;
-        let (curve_points, tangents) = (samples.points, samples.tangents);
+        // Swept-disk bounds are an IfcParameterValue, never a length. An
+        // indexed poly curve is sampled whole, keeping its arc tangents so
+        // only real corners are mitred.
+        let (curve_points, tangents, arc_tangents) = if directrix.ifc_type == IfcType::IfcIndexedPolyCurve {
+            let samples = self.profile_processor.sample_indexed_directrix(&directrix, decoder, quality)?;
+            (samples.points, None, samples.arcs)
+        } else {
+            let samples = self.profile_processor.get_directrix_samples(
+                &directrix,
+                decoder,
+                start_param.map(crate::profiles::directrix::CurveMeasure::Parameter),
+                end_param.map(crate::profiles::directrix::CurveMeasure::Parameter),
+                quality,
+            )?;
+            (samples.points, samples.tangents, Vec::new())
+        };
+        let miter_chords = tangents.is_none()
+            && (matches!(directrix.ifc_type, IfcType::IfcPolyline | IfcType::IfcIndexedPolyCurve)
+                || directrix.ifc_type.is_subtype_of(IfcType::IfcCompositeCurve));
 
         if !directrix_is_sweepable(&curve_points)? {
             return Ok(None);
         }
 
         let segments = quality.swept_disk_segments(radius * decoder.length_unit_scale());
-        Ok(Some(SweptDiskPlan { curve_points, radius, inner_radius, segments, tangents }))
+        Ok(Some(SweptDiskPlan { curve_points, radius, inner_radius, segments, tangents, miter_chords, arc_tangents }))
     }
 }
 

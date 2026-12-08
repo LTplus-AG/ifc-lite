@@ -8,7 +8,7 @@
 use super::GeometryProcessor;
 use crate::processors::{
     AdvancedBrepProcessor, BSplineSurfaceProcessor, BlockProcessor, BooleanClippingProcessor,
-    CsgSolidProcessor, ExtrudedAreaSolidProcessor, ExtrudedAreaSolidTaperedProcessor,
+    BoundedSurfaceProcessor, CsgSolidProcessor, ExtrudedAreaSolidProcessor, ExtrudedAreaSolidTaperedProcessor,
     FaceBasedSurfaceModelProcessor, FacetedBrepProcessor, IfcAlignmentProcessor,
     IfcEdgeProcessor, IfcFaceSurfaceProcessor, PolygonalFaceSetProcessor,
     RevolvedAreaSolidProcessor, SectionedSolidHorizontalProcessor,
@@ -70,6 +70,7 @@ processor_families! { schema;
     FaceSurface => [IfcFaceSurface, IfcAdvancedFace] => IfcFaceSurfaceProcessor::new();
     // Documented and exported, but never registered before #7688 (PROC-S6).
     LinearExtrusionSurface => [IfcSurfaceOfLinearExtrusion] => SurfaceOfLinearExtrusionProcessor::new();
+    BoundedSurface => [IfcCurveBoundedPlane, IfcRectangularTrimmedSurface, IfcCurveBoundedSurface] => BoundedSurfaceProcessor;
 }
 
 fn slot(ifc_type: IfcType) -> Option<usize> {

@@ -3,20 +3,25 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * #8802 R1 review: the theme toggle's icon is hidden from assistive tech, so
- * its accessible name and tooltip must name the theme a click switches TO.
+ * The header's one theme control: its icon is hidden from assistive tech, so
+ * its accessible name says what it is and the stored preference in words;
+ * the menu offers the brand's three values.
  */
 import '@/test/setup-dom.js';
 import { afterEach, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanup, click, render } from '@/test/render';
+import { act } from 'react';
+import { cleanup, render } from '@/test/render';
 import { resolve } from '@/i18n/registry';
 import { useViewerStore } from '@/store';
+import { THEME_STORAGE_KEY } from '@/lib/theme-preference';
 import { ThemeSwitch } from './ThemeSwitch';
 
+const initial = useViewerStore.getState();
 afterEach(() => {
   cleanup();
-  useViewerStore.setState({ theme: 'dark' });
+  useViewerStore.setState({ theme: initial.theme, themePreference: initial.themePreference });
+  localStorage.removeItem(THEME_STORAGE_KEY);
 });
 
 function themeButton(container: HTMLElement): HTMLButtonElement {
@@ -25,26 +30,36 @@ function themeButton(container: HTMLElement): HTMLButtonElement {
   return button;
 }
 
-function description(button: HTMLElement): string {
-  return document.getElementById(button.getAttribute('aria-describedby') ?? '')?.textContent ?? '';
+function openMenu(button: HTMLElement) {
+  act(() => {
+    button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
+  });
 }
 
-it('names the destination theme in its label and description, and follows a click', () => {
-  useViewerStore.setState({ theme: 'dark' });
+it('names itself and states the stored preference in words', () => {
+  useViewerStore.setState({ themePreference: 'system', theme: 'dark' });
   const button = themeButton(render(<ThemeSwitch />));
-  assert.equal(button.getAttribute('aria-label'), resolve('ribbon.themeSwitchToLight'));
-  assert.equal(description(button), resolve('ribbon.themeSwitchToLightTooltip'));
-
-  click(button);
-  assert.equal(useViewerStore.getState().theme, 'light');
-  assert.equal(button.getAttribute('aria-label'), resolve('ribbon.themeSwitchToDark'));
-  assert.equal(description(button), resolve('ribbon.themeSwitchToDarkTooltip'));
+  assert.equal(button.getAttribute('aria-label'), resolve('ribbon.themeMenuSystemTooltip'));
+  assert.equal(button.getAttribute('data-theme-switch'), 'system');
 });
 
-it('offers dark from the colorful theme, where a plain click lands', () => {
-  useViewerStore.setState({ theme: 'colorful' });
+it('offers System, Light and Dark, and a choice stores and applies it', () => {
+  useViewerStore.setState({ themePreference: 'system', theme: 'light' });
   const button = themeButton(render(<ThemeSwitch />));
-  assert.equal(button.getAttribute('aria-label'), resolve('ribbon.themeSwitchToDark'));
-  click(button);
-  assert.equal(useViewerStore.getState().theme, 'dark');
+  openMenu(button);
+  const items = [...document.body.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
+  assert.deepEqual(items.map((el) => el.textContent?.trim()), [
+    resolve('settings.general.themeSystem'),
+    resolve('settings.general.themeLight'),
+    resolve('settings.general.themeDark'),
+  ]);
+  assert.equal(items[0].getAttribute('aria-checked'), 'true');
+
+  act(() => items[2].click());
+  const state = useViewerStore.getState();
+  assert.equal(state.themePreference, 'dark');
+  assert.equal(state.theme, 'dark');
+  assert.equal(localStorage.getItem(THEME_STORAGE_KEY), 'dark');
+  assert.equal(document.documentElement.dataset.theme, 'dark');
+  assert.equal(button.getAttribute('aria-label'), resolve('ribbon.themeMenuDarkTooltip'));
 });

@@ -34,7 +34,7 @@ pub(super) fn close_seams(cut: &Mesh, host: &Mesh) -> Option<Mesh> {
 fn close_welded_seams(cut: &Mesh, host: &Mesh) -> Option<Mesh> {
     let welded = dedup_cut_vertices_within(cut, host, true);
     let tol = weld_tolerance(&welded, host, &vec![true; welded.positions.len() / 3], true);
-    let closed = close_t_junctions(&welded, tol, LATTICE)?;
+    let closed = close_t_junctions(&welded, tol, LATTICE, None)?;
     if !closed_and_consistently_wound(&closed) { return None; }
     // The split moves nothing; the weld moves each vertex by at most `tol`, so
     // the enclosed volume can move by at most `tol` times the surface area.
@@ -53,22 +53,31 @@ fn close_material_seams(cut: &Mesh, host: &Mesh) -> Option<Mesh> {
         || EdgeLedger::closed_shell_ranges(host)?.len() < 2 {
         return None;
     }
-    let repaired = close_t_junctions(cut, crate::kernel::mesh_bridge::SNAP_GRID, exact)?;
+    let mut fans = Vec::new();
+    let mut repaired = close_t_junctions(cut, crate::kernel::mesh_bridge::SNAP_GRID, exact, Some(&mut fans))?;
     let before_exact = EdgeLedger::build(cut, exact, Degenerate::SkipTriangle);
-    let accepts = |mesh: &Mesh| [(grid, &before), (exact, &before_exact)].iter().all(|&(key, prior)| {
-        let after = EdgeLedger::build(mesh, key, Degenerate::SkipTriangle);
-        !after.is_empty() && after.directed_closed() && !after.overuse_increased_from(prior)
-    });
-    if !accepts(&repaired) { return None; }
+    let conflicts = |mesh: &Mesh| {
+        super::seam_face::Conflicts::between(mesh, [(exact, &before_exact), (grid, &before)])
+    };
+    let surplus = conflicts(&repaired)?;
+    if !surplus.is_empty() {
+        repaired = surplus.retriangulate(repaired, &fans)?;
+        if !conflicts(&repaired)?.is_empty() { return None; }
+    }
     if !repaired.needs_degenerate_cleanup() { return Some(repaired); }
     let finished = super::stored_seam::finish(repaired, host)?;
-    accepts(&finished).then_some(finished)
+    conflicts(&finished)?.is_empty().then_some(finished)
 }
 
 /// Split open edges at existing endpoints within `tol`. After a weld, ignore
 /// its endpoint band; on the exact keys even a very short sub-edge is real.
 /// Callers certify the resulting boundary in its original frame.
-fn close_t_junctions(cut: &Mesh, tol: f64, lattice: VertexKey) -> Option<Mesh> {
+fn close_t_junctions(
+    cut: &Mesh,
+    tol: f64,
+    lattice: VertexKey,
+    mut fans: Option<&mut Vec<std::ops::Range<usize>>>,
+) -> Option<Mesh> {
     let exact = lattice == VertexKey::BitsZeroFolded;
     let end_tol = if exact { 0.0 } else { tol };
     let vc = cut.positions.len() / 3;
@@ -179,9 +188,13 @@ fn close_t_junctions(cut: &Mesh, tol: f64, lattice: VertexKey) -> Option<Mesh> {
         // none is degenerate. Two or more split edges have no such corner.
         let apex_corner = (0..3).find(|&c| !split_edges[c] && !split_edges[(c + 2) % 3])?;
         let apex = ring.iter().position(|&v| v == t[apex_corner])?;
+        let start = indices.len();
         let n = ring.len();
         for k in 1..n - 1 {
             indices.extend_from_slice(&[ring[apex], ring[(apex + k) % n], ring[(apex + k + 1) % n]]);
+        }
+        if let Some(fans) = &mut fans {
+            fans.push(start..indices.len());
         }
         changed = true;
     }

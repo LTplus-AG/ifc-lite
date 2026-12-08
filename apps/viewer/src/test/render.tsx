@@ -15,7 +15,7 @@
  * before anything that pulls in `react-dom`. See that file for why.
  */
 
-import { act } from 'react';
+import { act, Profiler } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { ReactNode } from 'react';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -35,6 +35,35 @@ export function render(node: ReactNode): HTMLElement {
   });
   mounted.push({ root, container });
   return container;
+}
+
+/**
+ * Mount `node` and record `read(container)` at every React commit (#12305).
+ * State copied from a prop in an effect commits once with the old value and
+ * again with the new one; state adjusted during render commits once. So
+ * `during(action)` returns what each commit the action caused showed, and a
+ * stale first entry is the defect. `rerender(next)` is `during` for new props.
+ */
+export function renderCommits<T>(node: ReactNode, read: (container: HTMLElement) => T): {
+  container: HTMLElement;
+  during: (action: () => void) => T[];
+  rerender: (next: ReactNode) => T[];
+} {
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const commits: T[] = [];
+  const wrap = (child: ReactNode) => (
+    <TooltipProvider><Profiler id="commits" onRender={() => { commits.push(read(container)); }}>{child}</Profiler></TooltipProvider>
+  );
+  act(() => { root.render(wrap(node)); });
+  mounted.push({ root, container });
+  const during = (action: () => void): T[] => {
+    const from = commits.length;
+    act(action);
+    return commits.slice(from);
+  };
+  return { container, during, rerender: (next) => during(() => root.render(wrap(next))) };
 }
 
 /** Unmount everything {@link render} mounted. Safe to call when nothing is mounted. */

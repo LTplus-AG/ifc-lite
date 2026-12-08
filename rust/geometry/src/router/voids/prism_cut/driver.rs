@@ -127,6 +127,7 @@ impl Execution {
         }
 
         // ── Sequential analytic cuts ────────────────────────────────────────
+        let mut single_prism = None;
         let mut committed_ops = 0usize;
         let mut committed_cutter_volume = 0.0;
         // AABB (host-local frame) of every COMMITTED cutter prism, captured
@@ -206,6 +207,9 @@ impl Execution {
                                         hi[2] + REFINE_REGION_PAD,
                                     ],
                                 ));
+                                if cands.len() == 1 && residual_idx.is_empty() && existing_floors == [None; 2] {
+                                    single_prism = Some(pf);
+                                }
                             }
                             Err(reason) => defer(reason),
                         }
@@ -220,39 +224,14 @@ impl Execution {
             return None;
         }
 
-        let mut out = mesh_from_ptris(&tris, mesh);
-        // Merge the per-triangle CDT fragments and cap scaffolding with the
-        // same coplanar consolidation the exact kernel and rect/param fast
-        // paths apply (i_overlay union per plane bucket + CDT re-triangulation,
-        // watertight-preserving), collapsing each planar face back to a few
-        // large triangles — 2-3x fewer output triangles on the advanced_model
-        // walls, matching the exact kernel's tessellation density.
-        let (consolidated, consolidated_closure) =
-            reconsolidate::consolidate(out, mesh, || mesh_from_ptris(&tris, mesh));
-        let boundary = consolidated.boundary;
-        out = consolidated.mesh;
-        if consolidated_closure.closed_enough_to_emit()
-            && !consolidated_change_is_measurable(mesh, &out)
-        {
-            defer(4);
-            return None;
-        }
-        // Canonicalize rim vertices after the final cut. When a residual
-        // cutter remains, the exact path canonicalizes its own output.
-        if residual_idx.is_empty() && consolidated_closure.is_directed_closed() {
-            out = super::rim_refine::canonicalize_rim_vertices(out, &refine_boxes, boundary);
-        }
-        // The finalizer cleans before the ulp weld so discarded slivers cannot
-        // choose a surviving seam coordinate, then audits the exact mesh it
-        // returns. A closed pre-clean result remains the compatibility fallback.
-        let Some((finished, directed)) = finish_cut_verdict(out, mesh, boundary) else {
-            defer(9);
-            return None;
-        };
-        out = finished;
-        if !directed && (mesh.origin != [0.0; 3] || boundary == crate::csg::ConsolidationBoundary::Established) {
-            let closed = tjunction_close::close_seams(&out, mesh);
-            out = finish::adopt_seam_closure(out, closed, boundary);
+        let (mut out, unresolved) = finish_prism(mesh, &tris, &refine_boxes, residual_idx.is_empty())
+            .inspect_err(|&reason| defer(reason)).ok()?;
+        if unresolved {
+            if let Some(recut) = single_prism.and_then(|pf| {
+                super::interface_patch::recut(mesh, &out, &pf, &refine_boxes)
+            }) {
+                out = recut;
+            }
         }
 
         // Residual openings in their original classification order.
@@ -280,4 +259,47 @@ impl Execution {
         };
         Some((out, residual_ctx))
     }
+}
+
+pub(super) fn finish_prism(
+    mesh: &Mesh,
+    tris: &[PTri],
+    refine_boxes: &[(V3, V3)],
+    final_cut: bool,
+) -> Result<(Mesh, bool), usize> {
+    let mut out = mesh_from_ptris(tris, mesh);
+    // Merge the per-triangle CDT fragments and cap scaffolding with the
+    // same coplanar consolidation the exact kernel and rect/param fast
+    // paths apply (i_overlay union per plane bucket + CDT re-triangulation,
+    // watertight-preserving), collapsing each planar face back to a few
+    // large triangles — 2-3x fewer output triangles on the advanced_model
+    // walls, matching the exact kernel's tessellation density.
+    let (consolidated, consolidated_closure) =
+        reconsolidate::consolidate(out, mesh, || mesh_from_ptris(tris, mesh));
+    let boundary = consolidated.boundary;
+    out = consolidated.mesh;
+    if consolidated_closure.closed_enough_to_emit()
+        && !consolidated_change_is_measurable(mesh, &out)
+    {
+        return Err(4);
+    }
+    // Canonicalize rim vertices after the final cut. When a residual
+    // cutter remains, the exact path canonicalizes its own output.
+    if final_cut && consolidated_closure.is_directed_closed() {
+        out = super::rim_refine::canonicalize_rim_vertices(out, refine_boxes, boundary);
+    }
+    // The finalizer cleans before the ulp weld so discarded slivers cannot
+    // choose a surviving seam coordinate, then audits the exact mesh it
+    // returns. A closed pre-clean result remains the compatibility fallback.
+    let Some((finished, directed)) = finish_cut_verdict(out, mesh, boundary) else {
+        return Err(9);
+    };
+    out = finished;
+    let mut unresolved = false;
+    if !directed && (mesh.origin != [0.0; 3] || boundary == crate::csg::ConsolidationBoundary::Established) {
+        let closed = tjunction_close::close_seams(&out, mesh);
+        unresolved = closed.is_none();
+        out = finish::adopt_seam_closure(out, closed, boundary);
+    }
+    Ok((out, unresolved))
 }

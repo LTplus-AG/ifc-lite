@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, it, expect } from 'vitest';
+import { Ajv2020 } from 'ajv/dist/2020.js';
 import type { Clash, ClashElementRef, ClashResult, ClashRule } from './types.js';
 import { clashReviewKey, clashSlotReviewKey, parseClashReviewKey } from './review.js';
 import { makeExclusionSet, qualifiedKey } from './exclude.js';
@@ -14,7 +15,10 @@ import {
   type ClashRunSlotBinding,
 } from './run-document.js';
 import { CLASH_RUN_DOCUMENT_JSON_SCHEMA, validateClashRunDocument } from './run-document-schema.js';
+import { buildAnyClashRunDocument, validateAnyClashRunDocument, getClashRunDocumentV2JsonSchema, CLASH_RUN_DOCUMENT_V2_SCHEMA_ID } from './run-document-v2.js';
 import { carryForwardReviews, compareClashRunDocuments } from './run-compare.js';
+
+const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
 const GUID_DUCT = '2O2Fr$t4X7Zf8NOew3FLOH';
 const GUID_WALL = '0K7w7JN4X3Ae9wq8z_zF2v';
@@ -158,6 +162,77 @@ describe('buildClashRunDocument', () => {
   it('survives a JSON round trip and validates', () => {
     const doc = JSON.parse(JSON.stringify(run()));
     expect(validateClashRunDocument(doc)).toEqual({ ok: true, document: doc });
+  });
+
+  it('keeps version 1 exactly as it was; writes version 2 only for a review with a disposition', () => {
+    const key = run().findings[0].key!;
+    const input = (reviews: BuildClashRunDocumentInput['reviews']) => ({
+      result: result([clash(ref('load-1', GUID_WALL, 2), ref('load-2', GUID_BEAM, 3, 'IfcBeam'))]), slots: slots(SHA_A1, SHA_S1), reviews,
+      exclusions: new Set<string>(), exclusionRules: [], createdAt: '2026-11-28T10:00:00.000Z',
+    });
+    const ignoredReview = { [key]: { status: 'accepted' as const, disposition: 'ignored' as const, comment: 'not a clash' } };
+    // The version 1 writer never writes a disposition: its documents stay valid for version 1 readers.
+    const v1 = buildClashRunDocument(input(ignoredReview));
+    expect(v1.version).toBe(1);
+    expect(v1.findings[0].review).toEqual({ status: 'accepted', comment: 'not a clash' });
+    expect(validateClashRunDocument(JSON.parse(JSON.stringify(v1))).ok).toBe(true);
+    // Without a disposition the any-version writer gives the very same version 1 document.
+    expect(buildAnyClashRunDocument(input({ [key]: { status: 'accepted', comment: 'by design' } }))).toEqual(buildClashRunDocument(input({ [key]: { status: 'accepted', comment: 'by design' } })));
+    // With one, version 2.
+    const v2 = JSON.parse(JSON.stringify(buildAnyClashRunDocument(input(ignoredReview))));
+    expect([v2.version, v2.schema]).toEqual([2, CLASH_RUN_DOCUMENT_V2_SCHEMA_ID]);
+    expect(v2.findings[0].review).toEqual({ status: 'accepted', comment: 'not a clash', disposition: 'ignored' });
+    expect(validateAnyClashRunDocument(v2).ok).toBe(true);
+    expect(validateClashRunDocument(v2).ok).toBe(false); // a version 1 reader refuses version 2, as it should
+    expect(validateAnyClashRunDocument(JSON.parse(JSON.stringify(v1))).ok).toBe(true);
+    // Version 2 rules: 'ignored' only, on an accepted review only.
+    const onOpen = clone(v2); onOpen.findings[0].review.status = 'open';
+    const res = validateAnyClashRunDocument(onOpen);
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.errors).toContain('$.findings[0].review.disposition: only an accepted review has one');
+    const unknown = clone(v2); unknown.findings[0].review.disposition = 'dismissed';
+    expect(validateAnyClashRunDocument(unknown).ok).toBe(false);
+    // The version 1 schema is unchanged; the version 2 schema adds the field.
+    expect(CLASH_RUN_DOCUMENT_JSON_SCHEMA.properties.version).toEqual({ const: 1 });
+    expect('disposition' in CLASH_RUN_DOCUMENT_JSON_SCHEMA.properties.findings.items.properties.review.properties).toBe(false);
+    const v2Schema = getClashRunDocumentV2JsonSchema() as { properties: { version: unknown; findings: { items: { properties: { review: { properties: Record<string, unknown> } } } } } };
+    expect(v2Schema.properties.version).toEqual({ const: 2 });
+    expect(v2Schema.properties.findings.items.properties.review.properties.disposition).toEqual({ enum: ['ignored'] });
+    expect(getClashRunDocumentV2JsonSchema()).toBe(v2Schema); // built once, then kept
+    // Comparison and carry-forward read version 2 documents; the disposition is carried with its review.
+    const next = buildAnyClashRunDocument(input(undefined));
+    expect(carryForwardReviews(v2, next).reviews[key]).toEqual({ status: 'accepted', comment: 'not a clash', disposition: 'ignored' });
+  });
+
+  it('both public schemas compile under ajv strict mode and agree with the validators', () => {
+    // A host compiling the published schemas with `strict: true` (formats are the host's own choice).
+    const compile = (schema: object) => new Ajv2020({ strict: true, allErrors: true, validateFormats: false }).compile(schema);
+    const v1Check = compile(CLASH_RUN_DOCUMENT_JSON_SCHEMA);
+    const v2Check = compile(getClashRunDocumentV2JsonSchema());
+    const key = run().findings[0].key!;
+    const v2 = JSON.parse(JSON.stringify(buildAnyClashRunDocument({
+      result: result([clash(ref('load-1', GUID_WALL, 2), ref('load-2', GUID_BEAM, 3, 'IfcBeam'))]), slots: slots(SHA_A1, SHA_S1),
+      reviews: { [key]: { status: 'accepted', disposition: 'ignored' } }, exclusions: new Set<string>(), exclusionRules: [],
+    })));
+    expect(v1Check(JSON.parse(JSON.stringify(run())))).toBe(true);
+    expect(v2Check(v2)).toBe(true);
+    const onOpen = clone(v2); onOpen.findings[0].review.status = 'open';
+    expect(v2Check(onOpen)).toBe(false); // a disposition only on an accepted review, as validateAnyClashRunDocument says
+    delete onOpen.findings[0].review.disposition;
+    expect(v2Check(onOpen)).toBe(true); // an open review without one is fine
+  });
+
+  it('records a review found by legacy key, also on a finding without a slot-qualified key', () => {
+    const ambiguousClash = clash(ref('load-1', GUID_WALL, 2, 'IfcWall', { keyAmbiguous: true }), ref('load-2', GUID_BEAM, 3, 'IfcBeam'));
+    const input = { result: result([ambiguousClash]), slots: slots(SHA_A1, SHA_S1), exclusions: new Set<string>(), exclusionRules: [],
+      legacyReviews: { [clashReviewKey(ambiguousClash)]: { status: 'accepted' as const, disposition: 'ignored' as const } } };
+    const v1 = buildClashRunDocument(input);
+    expect(v1.findings[0].key).toBeNull();
+    expect(v1.findings[0].review).toEqual({ status: 'accepted' });
+    const v2 = buildAnyClashRunDocument(input);
+    expect(v2.version).toBe(2);
+    expect(v2.findings[0].review).toEqual({ status: 'accepted', disposition: 'ignored' });
+    expect(validateAnyClashRunDocument(JSON.parse(JSON.stringify(v2))).ok).toBe(true);
   });
 
   it('names every failing path', () => {

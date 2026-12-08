@@ -25,7 +25,7 @@ pub(super) fn apply(product: &mut ShapeOnlyProduct, context: &Context<'_>) -> Ve
         .map(|fact| fact.style_source_id).collect();
     let (rgba, _, _) = crate::element::presentation_source::color(&AssemblyJob::from(&job), item, &occurrences,
         (context.element_color, crate::element::StyleSource::Unavailable), model.element_material_colors.get(&product.product_id).map(Vec::as_slice),
-        &mut 0, &model, &mut decoder, false);
+        &mut 0, &model, &context.model.operand_styles, &mut decoder, false);
     let part = &mut product.parts[0];
     let rgba = part.appearance.as_ref().map_or(rgba, |p| p.rgba);
     if rgba[3] < 0.99 || !rgba[3].is_finite()

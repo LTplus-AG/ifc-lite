@@ -43,7 +43,6 @@ export function ManualValidationRing({ counts, name, size = 40, textClassName = 
       height={size}
       viewBox={`0 0 ${size} ${size}`}
       // An inline SVG chart needs the image role; an HTML img cannot hold live vector segments.
-      // eslint-disable-next-line jsx-a11y/prefer-tag-over-role
       role="img"
       aria-label={label}
       className="shrink-0"

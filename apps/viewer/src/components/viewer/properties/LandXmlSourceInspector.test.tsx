@@ -5,7 +5,7 @@
 import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { render, click, cleanup } from '@/test/render.js';
+import { render, renderCommits, click, cleanup } from '@/test/render.js';
 import { LandXmlSourceInspector } from './LandXmlSourceInspector.js';
 import { LandXmlModelSourceNavigation } from './LandXmlModelSourceNavigation.js';
 import { parseAlignmentProbeInputs, superelevationEventPage } from './LandXmlAlignmentSourceInspector.js';
@@ -303,5 +303,46 @@ describe('LandXmlSourceInspector (#5042)', () => {
     ] }], 100);
     assert.equal(page.total, 1);
     assert.deepEqual(page.items.map((event) => event.sourceId), ['only-event']);
+  });
+});
+
+// #12305: moving to another source starts its navigation on the first page in
+// the same commit, instead of committing once on the previous source's page.
+describe('LandXML source navigation reset (#12305)', () => {
+  const firstPoint = (container: HTMLElement) =>
+    [...container.querySelectorAll('button')].find((button) => button.textContent?.startsWith('Point: '))?.textContent;
+  const next = (container: HTMLElement) => {
+    const button = [...container.querySelectorAll('button')].find((item) => item.textContent === 'Next');
+    assert.ok(button);
+    click(button);
+  };
+  const models = new Map([['a', { landXmlDocument: document(250) }], ['b', { landXmlDocument: document(250) }]]);
+
+  it('#12305 the source inspector shows the new source\'s first page on its first commit', () => {
+    const inspector = (modelId: string) => <LandXmlSourceInspector models={models} selected={{ modelId, sourceId: 'surface' }} onSelect={() => {}} />;
+    const ui = renderCommits(inspector('a'), firstPoint);
+    next(ui.container);
+    assert.notEqual(firstPoint(ui.container), 'Point: P1');
+    assert.deepEqual(ui.rerender(inspector('b')), ['Point: P1']);
+    cleanup();
+  });
+
+  it('#12305 the alignment inspector shows another alignment\'s first page on its first commit', () => {
+    const source = document();
+    const primitive = { kind: 'line' as const, start: { kind: 'coordinates' as const, point: { northing: 0, easting: 0, elevation: null } }, end: { kind: 'coordinates' as const, point: { northing: 10, easting: 0, elevation: null } }, declaredLength: 10 };
+    source.alignments = [{ sourceId: 'alignment', ordinal: 1, name: 'Main', length: 2500, staStart: 0,
+      profileSourceIds: [], crossSectionSourceIds: [],
+      segments: Array.from({ length: 250 }, (_, index) => ({ sourceId: `segment-${index + 1}`, ordinal: index + 1, primitive })),
+      cantStations: [], superelevations: [], unsupportedTransitions: [] }];
+    const firstSegment = (container: HTMLElement) =>
+      [...container.querySelectorAll('button')].find((button) => button.textContent?.startsWith('Segment '))?.textContent;
+    const both = new Map([['a', { landXmlDocument: source }], ['b', { landXmlDocument: source }]]);
+    const inspector = (modelId: string) => <LandXmlSourceInspector models={both} selected={{ modelId, sourceId: 'alignment' }} onSelect={() => {}} />;
+    const ui = renderCommits(inspector('a'), firstSegment);
+    const shownFirst = firstSegment(ui.container);
+    next(ui.container);
+    assert.notEqual(firstSegment(ui.container), shownFirst);
+    assert.deepEqual(ui.rerender(inspector('b')), [shownFirst]);
+    cleanup();
   });
 });

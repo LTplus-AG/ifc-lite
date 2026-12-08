@@ -5,7 +5,7 @@
 /**
  * The read half of `bim.georef`: `@ifc-lite/parser`'s extractor result
  * (`GeoreferenceInfo`, frozen camelCase) restated in the SDK shape. No second
- * reader — every value comes from `extractGeoreferencingOnDemand`.
+ * reader — values come from the parser’s source or live ePSet reading.
  */
 
 import { extractGeoreferencingOnDemand, type GeoreferenceInfo, type IfcDataStore } from '@ifc-lite/parser';
@@ -129,7 +129,12 @@ function sourceOf(info: GeoreferenceInfo, store: IfcDataStore): GeorefSource | n
   }
 }
 
-function fromGeoreferenceInfo(state: GeoreferencingState, info: GeoreferenceInfo, store: IfcDataStore): GeoreferencingState {
+export function fromGeoreferenceInfo(
+  state: GeoreferencingState,
+  info: GeoreferenceInfo,
+  store: IfcDataStore,
+  livePropertySets = false,
+): GeoreferencingState {
   const source = sourceOf(info, store);
   const mc = info.mapConversion;
   const crs = info.projectedCRS;
@@ -144,12 +149,19 @@ function fromGeoreferenceInfo(state: GeoreferencingState, info: GeoreferenceInfo
   }
 
   if (crs) {
-    const type: GeorefProjectedCRSState['type'] = crs.kind === 'geographic'
-      ? 'IfcGeographicCRS'
-      : source === 'ePSet_MapConversion' ? 'ePSet_ProjectedCRS' : 'IfcProjectedCRS';
+    // A CRS a convention set carries is typed as a set, so its id is never taken for an entity's: by the reading's
+    // source, else (a CRS set beside a refused operation) by its record.
+    // @raw-entity-enumeration-ok point read of the one source record the reading names
+    const fromSet = livePropertySets || source === 'ePSet_MapConversion' || String(store.entityIndex.byId.get(crs.id)?.type ?? '').toUpperCase() === 'IFCPROPERTYSET';
+    // A geographic CRS's DEGREE (IfcGeographicCRS or ePset_GeographicCRS) is an angle unit, never a length map unit
+    // a write may carry.
+    const angular = crs.kind === 'geographic';
+    const type: GeorefProjectedCRSState['type'] = fromSet
+      ? 'ePSet_ProjectedCRS'
+      : crs.kind === 'geographic' ? 'IfcGeographicCRS' : 'IfcProjectedCRS';
     state.ProjectedCRS = compact({
       type,
-      expressId: crs.id,
+      expressId: livePropertySets ? undefined : crs.id,
       Name: crs.name,
       Description: crs.description,
       GeodeticDatum: crs.geodeticDatum,
@@ -158,11 +170,12 @@ function fromGeoreferenceInfo(state: GeoreferencingState, info: GeoreferenceInfo
       MapZone: crs.mapZone,
       MapUnit: crs.mapUnit,
       wellKnownText: crs.wellKnownText,
-      mapUnitResolved: crs.mapUnit === undefined ? undefined : crs.mapUnitResolved !== false,
+      mapUnitResolved: crs.mapUnit === undefined ? undefined : !angular && crs.mapUnitResolved !== false,
     });
   }
 
-  if (mc && source === 'IfcRigidOperation') {
+  // An ePSet_RigidOperation keeps the ePSet source (its CRS is an ePSet_ProjectedCRS) but is read, and refused, as a rigid operation.
+  if (mc && mc.operation === 'rigidOperation') {
     state.RigidOperation = {
       type: 'IfcRigidOperation',
       expressId: mc.id,
@@ -174,7 +187,7 @@ function fromGeoreferenceInfo(state: GeoreferencingState, info: GeoreferenceInfo
     const type = source as GeorefMapConversionState['type'];
     state.MapConversion = compact({
       type,
-      expressId: mc.id,
+      expressId: livePropertySets ? undefined : mc.id,
       Eastings: mc.eastings,
       Northings: mc.northings,
       OrthogonalHeight: mc.orthogonalHeight,

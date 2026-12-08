@@ -40,6 +40,7 @@ pub(super) struct ProductState<'j> {
     pub(super) element_style: StyleSource,
     /// `MeshProductionOptions::presentation_provenance`, read at planning.
     pub(super) provenance: bool,
+    pub(super) operand_styles: Option<&'j BooleanOperandStyles>,
     pub(super) keep_order: bool,
     /// Resumable-only state (`session_resumable`); no shipped method reads it.
     /// `None` once an unwind or a failed owner commit poisoned a resumable product.
@@ -101,6 +102,7 @@ impl<'j> ProductState<'j> {
             element_style,
             keep_order,
             provenance,
+            operand_styles: None,
             #[cfg(test)]
             scopes: None,
             #[cfg(test)]

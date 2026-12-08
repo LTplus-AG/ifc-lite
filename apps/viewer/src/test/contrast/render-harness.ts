@@ -133,7 +133,7 @@ export async function closeContrastBrowser(): Promise<void> {
   }
 }
 
-export type Theme = 'light' | 'dark' | 'colorful';
+export type Theme = 'light' | 'dark';
 
 /** Resolve an interactive text color before and after hover, alongside the
  * plain utility color the hover variant is expected to reveal. */
@@ -156,19 +156,11 @@ export async function measureTextHoverColors(
 }
 
 /** The class the real app puts on `<html>` for each theme, mirroring
- *  `apps/viewer/src/store/slices/uiSlice.ts`'s `applyTheme`
- *  (`el.classList.toggle('dark', theme === 'dark')`,
- *  `el.classList.toggle('colorful', theme === 'colorful')`) — the three
- *  states are mutually exclusive; light is the unmarked default. */
-function themeHtmlClass(theme: Theme): string {
-  switch (theme) {
-    case 'light':
-      return '';
-    case 'dark':
-      return 'dark';
-    case 'colorful':
-      return 'colorful';
-  }
+ *  `applyThemeToRoot` in `apps/viewer/src/lib/theme-preference.ts`: the
+ *  `dark` class (the viewer's `.dark` rules and `dark:` utilities) plus
+ *  `data-theme`, which the brand tokens switch on. */
+function themeHtmlAttributes(theme: Theme): string {
+  return `class="${theme === 'dark' ? 'dark' : ''}" data-theme="${theme}"`;
 }
 
 /** Resolves a CSS color string to an opaque {r,g,b} by compositing it (via a
@@ -250,7 +242,7 @@ export async function withThemedPage<T>(
   const page = await browser.newPage();
   try {
     await page.setContent(`<!doctype html>
-<html class="${themeHtmlClass(theme)}">
+<html ${themeHtmlAttributes(theme)}>
 <head><meta charset="utf-8"><style>${css}</style></head>
 <body>
   ${bodyHtml}

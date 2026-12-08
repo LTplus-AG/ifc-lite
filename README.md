@@ -29,7 +29,7 @@ IFC data and geometry tools for developers.
 
 Parse, view, query, edit, validate, and export IFC files, entirely client-side. A Rust core compiled to WASM does the parsing and geometry, a WebGPU renderer puts it on screen, and modular npm packages let you pick the pieces you need. Geometry runs on an exact-arithmetic CSG kernel, verified element-by-element against IfcOpenShell across the public benchmark corpus.
 
-Works with **IFC2X3**, **IFC4 / IFC4X3** and **IFC5 (IFCX)**. Beside IFC (including zipped `.ifczip`), the web viewer opens glTF/GLB, Rhino `.3dm`, LandXML, point clouds (LAS/LAZ, E57, PLY, PCD, PTS, XYZ), DXF reference underlays and [Gaussian splat captures](https://ifclite.dev/docs/guide/gaussian-captures/) (Gaussian PLY, `.splat`). Live demo at [ifclite.com](https://www.ifclite.com/) and more info at [ifclite.dev](https://www.ifclite.dev/).
+Works with **IFC2X3**, **IFC4 / IFC4X3** and **IFC5 (IFCX)**. Beside IFC (including zipped `.ifczip`), the web viewer opens glTF/GLB, Rhino `.3dm`, LandXML, point clouds (LAS/LAZ, E57, PLY, PCD, PTS, XYZ), DXF reference underlays and [Gaussian splat captures](https://ifclite.dev/docs/guide/gaussian-captures/) (Gaussian PLY, `.splat`, glTF/GLB with `KHR_gaussian_splatting`). Live demo at [ifclite.com](https://www.ifclite.com/) and more info at [ifclite.dev](https://www.ifclite.dev/).
 
 ## Get Started
 
@@ -58,7 +58,7 @@ To scaffold a rendering integration:
 
 ```bash
 npx create-ifc-lite my-viewer --template react
-cd my-viewer && npm install && npm run dev
+cd my-viewer && npm ci && npm run dev
 ```
 
 That gets you a working WebGPU IFC viewer with drag-and-drop loading and orbit/pan/zoom. Other templates: `basic`, `threejs`, `babylonjs`, `server`, `server-native`.
@@ -284,7 +284,7 @@ Full list: [API Reference](https://ifclite.dev/docs/api/typescript/) (npm packag
 - **Geometry speed:** native (server/CLI, multi-threaded) beats `web-ifc` on most of the benchmark corpus; in the browser the viewer streams geometry across workers so the first triangles render long before the file finishes processing.
 - **Parse speed:** a fast STEP tokenizer feeds a columnar parse; see the [performance guide](https://ifclite.dev/docs/guide/performance/) for measured throughput.
 - **Schema coverage:** 100% of IFC4 (776 entities) and IFC4X3 (876 entities).
-- **Footprint:** one lazily fetched engine WASM module plus small per-package JS wrappers; the Rhino `.3dm` and CityJSON exporters fetch a second module (`@ifc-lite/wasm/rhino`) only when used. The performance guide records the engine size.
+- **Footprint:** one lazily fetched engine WASM module plus small per-package JS wrappers; the Rhino `.3dm` and CityJSON exporters fetch a second module (`@ifc-lite/wasm/rhino`) only when used, and GeoParquet export its own (`@ifc-lite/wasm/geoparquet`). The performance guide records the engine size.
 
 See [benchmarks](https://ifclite.dev/docs/guide/performance/) for full numbers across model sizes and hardware.
 

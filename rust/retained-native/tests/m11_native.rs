@@ -40,7 +40,12 @@ const F_I: &str = "tests/fixtures/synthetic-retained/f-i-presentation.ifc";
 mod looks;
 use looks::{Key, Look, Looks, Split};
 /// Keys where exact's meshes and retained's parts carry the same looks in different numbers; each needs a reason.
-const SPLITS: &[Split] = &[];
+const SPLITS: &[Split] = &[Split {
+    model: "rust/geometry/tests/fixtures/issue_4560_wall_roof_polygonal_cutters.ifc",
+    product: 456,
+    item: None,
+    reason: "type-only window: exact merges its two face sets into one mesh, retained keeps one part per set",
+}];
 
 fn repo(path: &str) -> Vec<u8> {
     std::fs::read(format!("{ROOT}/{path}")).unwrap_or_else(|e| panic!("{path}: {e}"))
@@ -147,7 +152,9 @@ fn m11_a_every_committed_published_row_resolves_and_matches_exact_per_product_an
     assert_eq!(rows, expected, "IfcAppearance resolved on every committed published row");
     assert!(rows >= 131);
     let fzk: Vec<_> = styled_products.iter().filter(|(model, _)| model == FZK).collect();
-    assert_eq!(fzk.len(), 14, "FZK-Haus has 14 products with a direct IfcStyledItem colour: {fzk:?}");
+    // 14 direct styles, plus the four roof-clipped upper-floor walls (#60012,
+    // #67536, #67828, #75347) whose clipping result takes its FirstOperand's style.
+    assert_eq!(fzk.len(), 18, "FZK-Haus has 18 products with a direct IfcStyledItem colour: {fzk:?}");
     assert!(violations.is_empty(), "retained appearance differs from exact per (product, geometry_item_id): {violations:#?}");
     println!("sdk witness executed: m11_a_universe");
 }
@@ -247,12 +254,12 @@ fn issue_8291_palette_and_texture_products_publish_their_authored_surface_never_
 
 #[test]
 fn m11_a_stage_native_browser_reference() {
-    // The 14 FZK-Haus products with a direct IfcStyledItem plus the whole synthetic fixture: the
+    // The 18 FZK-Haus products with a direct IfcStyledItem plus the whole synthetic fixture: the
     // browser module Worker must resolve the same bits (IFCLITE_M11A_REFERENCE, staged by CI).
     let Some(fzk_all) = retained(FZK, None) else { return; };
     let fzk_ids: Vec<u32> = published(&fzk_all).filter(|p| p.parts.iter().any(|part| part.appearance.as_ref().is_some_and(|a| a.style_id.is_some())))
         .map(|p| p.product_id).collect();
-    assert_eq!(fzk_ids.len(), 14);
+    assert_eq!(fzk_ids.len(), 18);
     let synthetic = retained(APPEARANCE, None).unwrap();
     let shared = retained(F_I, None).unwrap();
     let rows = |outcomes: &[ProductOutcome], only: Option<&[u32]>| outcomes.iter().filter_map(|outcome| match outcome {

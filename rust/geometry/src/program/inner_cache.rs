@@ -8,6 +8,7 @@
 use super::inner::{ProgramError, ProgramStage};
 use super::item::{ItemControl, ItemStep};
 use crate::router::item_cache_program::{direct_rep_identity, CacheAdmission, CacheContext};
+use crate::processors::StructuralMemberItem;
 use crate::{GeometryRouter, Mesh, Result};
 use ifc_lite_core::{DecodedEntity, EntityDecoder};
 
@@ -41,19 +42,27 @@ impl CacheReply {
 /// is lent by its owner on every step, so an owning walk can drive it.
 pub(super) struct CacheControl {
     offset: (f64, f64, f64),
-    /// Passed on to the item: see `ItemControl::member_face`.
-    member_face: bool,
+    /// Passed on to the item: see `ItemControl::in_mapped_source`.
+    mapped_source: bool,
+    /// Passed on to the item: see `ItemControl::member`.
+    member: Option<StructuralMemberItem>,
     state: State,
 }
 
 impl CacheControl {
     pub(super) fn new(offset: (f64, f64, f64)) -> Self {
-        Self { offset, member_face: false, state: State::Begin }
+        Self { offset, mapped_source: false, member: None, state: State::Begin }
     }
 
-    /// See `ItemControl::member_face` (#9668).
-    pub(super) fn member_face(mut self, member_face: bool) -> Self {
-        self.member_face = member_face;
+    /// See `ItemControl::in_mapped_source`.
+    pub(super) fn in_mapped_source(mut self) -> Self {
+        self.mapped_source = true;
+        self
+    }
+
+    /// See `ItemControl::member` (#9668).
+    pub(super) fn member(mut self, member: Option<StructuralMemberItem>) -> Self {
+        self.member = member;
         self
     }
 
@@ -96,7 +105,8 @@ impl CacheControl {
             (State::Begin, CacheReply::Begin(Ok(CacheAdmission::Hit(mesh)))) => State::Complete(Ok(mesh)),
             (State::Begin, CacheReply::Begin(Err(error))) => State::Complete(Err(error)),
             (State::Begin, CacheReply::Begin(Ok(CacheAdmission::Miss(context)))) => {
-                State::Child(context, ItemControl::new(self.offset).member_face(self.member_face))
+                let control = ItemControl::new(self.offset).member(self.member);
+                State::Child(context, if self.mapped_source { control.in_mapped_source() } else { control })
             }
             (State::Child(context, mut item), CacheReply::Item(step)) => {
                 item.accept(step, router);

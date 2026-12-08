@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Let the 30 s header budget keep running through the body read, as one timer per request did before.",
-  "key": "packages/server-client/src/request-deadline.ts",
-  "mutation": "tests/evidence/11869-body-budget/behaviour.oracle.patch",
-  "test": "packages/server-client/src/poll-cached-data-timeouts.test.ts"
-}

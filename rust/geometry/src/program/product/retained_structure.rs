@@ -104,6 +104,10 @@ pub(super) fn validated_product_shape(
                 .push((rep.clone(), item_targets(members, decoder)?));
         }
     }
+    // Retained output is complete or refused, so it walks one body tier: the
+    // one predicted to draw. Unlike the mesh program it never moves to a later
+    // tier after an empty one, because failures recorded on the selection and
+    // allowance already charged cannot be withdrawn from a refused tier.
     if let Some(shape) = shape {
         let selected: std::collections::HashSet<_> = shape
             .select(element, Select::Meshed)

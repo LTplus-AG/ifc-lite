@@ -20,6 +20,8 @@
  * they can only be checked against each other while they sit side by side.
  */
 
+import { isWhollyNumeric } from '@ifc-lite/encoding';
+
 /**
  * `parseFloat`, but a value that is not a real number is reported as
  * `undefined` rather than as `NaN`/`Infinity`.
@@ -34,7 +36,11 @@
  * arrangement that let the gap open in the first place.
  */
 export function parseFiniteFloat(raw: string): number | undefined {
-  const value = parseFloat(raw);
+  // The whole trimmed text has to be decimal notation. `parseFloat` reads the
+  // longest numeric prefix and drops the rest, so "1,5" (a decimal comma) is
+  // 1 and "12abc" is 12: finite, wrong, and placed in the camera unnoticed.
+  const text = raw.trim();
+  const value = isWhollyNumeric(text) ? Number(text) : Number.NaN;
   return Number.isFinite(value) ? value : undefined;
 }
 

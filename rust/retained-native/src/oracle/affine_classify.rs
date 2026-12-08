@@ -35,7 +35,7 @@ pub(super) fn selected_items(d:&mut EntityDecoder<'_>,id:u32) -> Result<Vec<u32>
     let mut items=Vec::new();
     // Use the retained selector's predicate: RepresentationType selects body
     // geometry even without an identifier, and direct geometry suppresses maps.
-    for rep in ifc_lite_geometry::representation::meshed_representations(&p,&reps) {
+    for rep in ifc_lite_geometry::representation::meshed_representations_with_context(&p, &reps, d) {
         items.extend(rep.ref_list_at(slot::IfcRepresentation::ITEMS).ok_or_else(||unavailable("representation items"))?.into_iter().rev());
     }
     Ok(items)

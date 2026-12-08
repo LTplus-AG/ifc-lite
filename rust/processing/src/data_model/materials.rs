@@ -2,33 +2,27 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Material association extraction.
+//! Material definition resolution: one `RelatingMaterial` to its layers.
+//! The element-keyed table built from them is `material_rows`.
 
-use super::jobs::SplitDecoder;
-use super::material_units::MaterialUnitContext;
 use super::material_usages::UsageTerminals;
-use super::types::{EntityJob, MaterialAssociation};
 use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
-use rayon::prelude::*;
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
 
 /// One resolved material layer (intermediate, before element fan-out).
-struct ResolvedLayer {
-    kind: &'static str,
-    member_count: u32,
-    set_name: Option<String>,
-    layer_index: u32,
-    material_name: String,
-    material_name_present: bool,
-    material_id: Option<u32>,
-    member_name: Option<String>,
-    material_category: Option<String>,
-    fraction: Option<f64>,
-    thickness: Option<f64>,
-    is_ventilated: Option<bool>,
-    category: Option<String>,
+pub(super) struct ResolvedLayer {
+    pub(super) kind: &'static str,
+    pub(super) member_count: u32,
+    pub(super) set_name: Option<String>,
+    pub(super) layer_index: u32,
+    pub(super) material_name: String,
+    pub(super) material_name_present: bool,
+    pub(super) material_id: Option<u32>,
+    pub(super) member_name: Option<String>,
+    pub(super) material_category: Option<String>,
+    pub(super) fraction: Option<f64>,
+    pub(super) thickness: Option<f64>,
+    pub(super) is_ventilated: Option<bool>,
+    pub(super) category: Option<String>,
 }
 
 /// Resolve an `IfcMaterialLayer`'s referenced `IfcMaterial` name.
@@ -55,7 +49,7 @@ fn material_details_of(decoder: &mut EntityDecoder, material_id: u32) -> Option<
 /// down with it. Every acyclic input resolves exactly as it did before, and as
 /// the TS twin does (`resolveMaterial` in
 /// `packages/parser/src/material-definitions.ts`); a cycle resolves to nothing.
-fn resolve_material(
+pub(super) fn resolve_material(
     decoder: &mut EntityDecoder,
     usages: &UsageTerminals,
     id: u32,
@@ -288,107 +282,4 @@ fn resolve_definition(
         }
         _ => Vec::new(),
     }
-}
-
-/// Bytes of material rows the table may hold per input byte (floored at
-/// [`MATERIAL_TABLE_MIN_BYTES`]). One `IfcRelAssociatesMaterial` emits a row
-/// per related element per resolved layer, each cloning the layer's strings,
-/// so the table grows as elements x layers while the input grows as elements
-/// plus layers: a set listing one layer 1 000 times, related to 1 000 elements,
-/// was 1 000 000 rows from 8 KB (#7675, SERVER-26). A real element costs the
-/// file far more than its rows cost the table (its own record, placement and
-/// geometry), so 16 bytes per input byte binds only that product. A refusal
-/// fails the whole response on the routes that carry geometry and the data
-/// model together; the 121-fixture corpus peaks at 1.16% of this budget, and
-/// this constant is the knob if a real file ever meets it.
-const MATERIAL_TABLE_BYTES_PER_INPUT_BYTE: usize = 16;
-const MATERIAL_TABLE_MIN_BYTES: usize = 16 << 20;
-
-/// What one row built from `layer` holds: the row plus its owned strings.
-fn row_bytes(layer: &ResolvedLayer) -> usize {
-    let text = |s: &Option<String>| s.as_ref().map_or(0, String::len);
-    std::mem::size_of::<MaterialAssociation>()
-        + layer.kind.len()
-        + layer.material_name.len()
-        + text(&layer.set_name)
-        + text(&layer.member_name)
-        + text(&layer.material_category)
-        + text(&layer.category)
-}
-
-/// Extract material associations (`IfcRelAssociatesMaterial`). `Err` names the
-/// budget the table hit; nothing past it is built.
-pub(super) fn extract_materials(
-    rel_jobs: &[&EntityJob],
-    content: &[u8],
-    entity_index: &Arc<ifc_lite_core::EntityIndex>,
-    units: &MaterialUnitContext,
-) -> Result<Vec<MaterialAssociation>, String> {
-    tracing::debug!(count = rel_jobs.len(), "Extracting materials");
-
-    let usages = UsageTerminals::default();
-    let budget = content.len().saturating_mul(MATERIAL_TABLE_BYTES_PER_INPUT_BYTE).max(MATERIAL_TABLE_MIN_BYTES);
-    let used = AtomicUsize::new(0);
-    let refusal = || {
-        format!(
-            "material associations exceed {budget} bytes for a {}-byte file (elements x layers)",
-            content.len()
-        )
-    };
-    let tables: Vec<Vec<MaterialAssociation>> = rel_jobs
-        .par_iter()
-        .map_init(
-            || SplitDecoder::new(content, entity_index),
-            |split, job| {
-                let decoder = split.next_job(job);
-                let Ok(rel) = decoder.decode_at(job.start, job.end) else {
-                    return Ok(Vec::new());
-                };
-                let related = super::related_object_ids(&rel);
-                // RelatingMaterial is attribute 5.
-                let Some(material_id) = rel.get_ref(5) else {
-                    return Ok(Vec::new());
-                };
-                let mut resolved_by_scale: HashMap<u64, (Vec<ResolvedLayer>, usize)> = HashMap::new();
-                let mut rows = Vec::new();
-                for element_id in related {
-                    let scale = units.scale_for(element_id);
-                    let (layers, bytes) = resolved_by_scale.entry(scale.to_bits()).or_insert_with(|| {
-                        let layers = resolve_material(decoder, &usages, material_id, scale);
-                        let bytes = layers.iter().map(row_bytes).sum();
-                        (layers, bytes)
-                    });
-                    if units.has_mixed_type_scales(element_id)
-                        && layers.iter().any(|layer| layer.thickness.is_some())
-                    {
-                        continue;
-                    }
-                    // Charged before the rows exist, across every job.
-                    if used.fetch_add(*bytes, Ordering::Relaxed).saturating_add(*bytes) > budget {
-                        return Err(refusal());
-                    }
-                    rows.extend(layers.iter().map(|layer| MaterialAssociation {
-                        element_id,
-                        association_id: job.id,
-                        definition_id: material_id,
-                        member_count: layer.member_count,
-                        kind: layer.kind.to_string(),
-                        set_name: layer.set_name.clone(),
-                        layer_index: layer.layer_index,
-                        material_name: layer.material_name.clone(),
-                        material_name_present: layer.material_name_present,
-                        material_id: layer.material_id,
-                        member_name: layer.member_name.clone(),
-                        material_category: layer.material_category.clone(),
-                        fraction: layer.fraction,
-                        thickness: layer.thickness,
-                        is_ventilated: layer.is_ventilated,
-                        category: layer.category.clone(),
-                    }));
-                }
-                Ok(rows)
-            },
-        )
-        .collect::<Result<_, String>>()?;
-    Ok(tables.into_iter().flatten().collect())
 }

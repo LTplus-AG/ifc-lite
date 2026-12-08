@@ -6,7 +6,7 @@
  * Supports both IFC4 (STEP) and IFC5 (IFCX/JSON) formats
  */
 
-export { parseModel, IfcInputError, validateStepInput } from './parse-model.js';
+export { parseModel, IfcInputError, validateStepInput, assertParsedEntities } from './parse-model.js';
 export type { ParseModelOptions, ParsedModel, IfcInputErrorCode } from './parse-model.js';
 export type { EntityScanReport, ScanDiagnostic, ScanCompleteness } from './scan-report.js';
 import { unwrapIfcZip } from './ifczip.js';
@@ -81,7 +81,8 @@ export { ColumnarParser, type IfcDataStore, type EntityByIdIndex, extractPropert
 export { OccurrenceQuantityReadError } from './occurrence-quantity-read-error.js';
 export type { MaterialPropertiesView } from './on-demand-extractors.js';
 export type { IfcStoreBase, IfcSourceHeader, SpatialHierarchy, EntityTable } from '@ifc-lite/data';
-export { detectSchemaVersion, parseSourceHeader } from './source-header.js';
+export { parseSourceHeader } from './source-header.js';
+export { detectSchemaVersion, schemaFromIdentifier } from './schema-family.js';
 export type { ExtractedProperty } from './property-value-parser.js';
 export { COMPLEX_PROPERTY_BUDGET_MARKER } from './property-complex-value.js';
 export { complexPropertyCuts } from './complex-property-store.js';
@@ -120,6 +121,8 @@ export {
 export { extractMaterials, getMaterialForElement, getMaterialNameForElement, type MaterialsData, type Material, type MaterialLayer, type MaterialLayerSet } from './material-extractor.js';
 export { materialAssignmentsAvailable } from './material-overlay.js';
 export { extractGeoreferenceCandidates, type GeoreferenceCandidates } from './georef-candidates.js';
+export { isUnrepresentableNumericValue } from './attribute-helpers.js';
+export { GEOREF_PSET_NAMES, georefPsetKey, georefPsetsInUse, isCountedValue, readEPSetMapConversion, type GeorefPsetKey } from './georef-epset.js';
 export { extractGeoreferenceCandidatesOnDemand } from './on-demand-georeferencing.js';
 export { extractGeoreferencing, computeTransformMatrix, transformToWorld, transformToLocal, getCoordinateSystemDescription, computeAngleToGridNorth, type GeoreferenceInfo, type MapConversion, type ProjectedCRS } from './georef-extractor.js';
 export { extractClassifications, getClassificationsForElement, getClassificationCodeForElement, getClassificationPath, groupElementsByClassification, type ClassificationsData, type Classification, type ClassificationReference } from './classification-extractor.js';
@@ -226,6 +229,7 @@ export * from './native-metadata-public.js';
 export { IfcParser, type ParseOptions } from './ifc-parser.js';
 import { IfcParser, type ParseOptions } from './ifc-parser.js';
 import type { IfcDataStore } from './columnar-parser.js';
+import { assertParsedEntities } from './parse-model.js';
 
 // Import for auto-parser
 import { parseIfcx, detectFormat, type IfcxParseResult, type MeshData as IfcxMeshData } from '@ifc-lite/ifcx';
@@ -269,6 +273,7 @@ export async function parseAuto(
   if (format === 'ifc') {
     const parser = new IfcParser();
     const data = await parser.parseColumnar(buffer, options);
+    assertParsedEntities(data, new Uint8Array(buffer)); // a DATA section of only unreadable records is not a model
     return {
       format: 'ifc',
       data,

@@ -224,3 +224,125 @@ describe('write request controls (#6896)', () => {
     expect(init?.signal?.aborted).toBe(true);
   });
 });
+
+describe('BcfApiClient on BCF API 3.0', () => {
+  const user = { id: 'architect@example.com', name: 'Architect' };
+  const auth = { oauth2_token_url: 'https://host/oauth/token', supported_oauth2_flows: [] };
+
+  it('keeps resources under /bcf/3.0 and asks the Foundation API for /auth and /current-user', async () => {
+    const { fetchFn, requests } = mockFetch((url) => {
+      const { pathname } = new URL(url);
+      if (pathname === '/foundation/versions') return jsonResponse({ versions: [{ api_id: 'foundation', version_id: '1.1' }] });
+      if (pathname === '/foundation/1.1/current-user') return jsonResponse(user);
+      if (pathname === '/foundation/1.1/auth') return jsonResponse(auth);
+      return jsonResponse([]);
+    });
+    const client = new BcfApiClient({ baseUrl: 'https://host/bcf', version: '3.0', fetchFn, getAccessToken: () => 'tok' });
+    expect(await client.getCurrentUser()).toEqual(user);
+    expect(await client.getAuthInfo()).toEqual(auth);
+    await client.getProjects();
+    // The Foundation listing is read once and reused.
+    expect(requests.map((request) => request.url)).toEqual([
+      'https://host/foundation/versions',
+      'https://host/foundation/1.1/current-user',
+      'https://host/foundation/1.1/auth',
+      'https://host/bcf/3.0/projects',
+    ]);
+    // The listing is public and read without the token; the identity request carries it.
+    expect(new Headers(requests[0].init?.headers).get('Authorization')).toBeNull();
+    expect(new Headers(requests[1].init?.headers).get('Authorization')).toBe('Bearer tok');
+  });
+
+  it('uses /foundation/1.0 when the server has no Foundation listing, and asks again next time', async () => {
+    const { fetchFn, requests } = mockFetch((url) =>
+      new URL(url).pathname === '/foundation/1.0/current-user' ? jsonResponse(user) : jsonResponse({}, 404),
+    );
+    const client = new BcfApiClient({ baseUrl: 'https://host/bcf', version: '3.0', fetchFn });
+    await client.getCurrentUser();
+    await client.getCurrentUser();
+    expect(requests.map((request) => request.url)).toEqual([
+      'https://host/foundation/versions',
+      'https://host/foundation/1.0/current-user',
+      'https://host/foundation/versions',
+      'https://host/foundation/1.0/current-user',
+    ]);
+  });
+
+  it('follows a relocated Foundation api_base_url on the same origin or over https only', async () => {
+    const listing = (apiBaseUrl: string) => mockFetch((url) =>
+      new URL(url).pathname === '/foundation/versions'
+        ? jsonResponse({ versions: [{ api_id: 'foundation', version_id: '1.0', api_base_url: apiBaseUrl }] })
+        : jsonResponse(user),
+    );
+    const sameOrigin = listing('https://host/cde/foundation/1.0/');
+    await new BcfApiClient({ baseUrl: 'https://host/bcf', version: '3.0', fetchFn: sameOrigin.fetchFn }).getCurrentUser();
+    expect(sameOrigin.requests[1].url).toBe('https://host/cde/foundation/1.0/current-user');
+    // The bearer token must not follow a listing to plain http on another host.
+    const elsewhere = listing('http://identity.example/foundation/1.0');
+    await new BcfApiClient({ baseUrl: 'https://host/bcf', version: '3.0', fetchFn: elsewhere.fetchFn }).getCurrentUser();
+    expect(elsewhere.requests[1].url).toBe('https://host/foundation/1.0/current-user');
+  });
+
+  it('reads the origin Foundation API when none sits beside a relocated /bcf (CodeRabbit, local)', async () => {
+    const { fetchFn, requests } = mockFetch((url) => {
+      const { pathname } = new URL(url);
+      if (pathname === '/foundation/versions') return jsonResponse({ versions: [{ api_id: 'foundation', version_id: '1.0' }] });
+      if (pathname === '/foundation/1.0/current-user') return jsonResponse(user);
+      return jsonResponse({}, 404);
+    });
+    await new BcfApiClient({ baseUrl: 'https://host/somepath/bcf', version: '3.0', fetchFn }).getCurrentUser();
+    expect(requests.map((request) => request.url)).toEqual([
+      'https://host/somepath/foundation/versions',
+      'https://host/foundation/versions',
+      'https://host/foundation/1.0/current-user',
+    ]);
+  });
+
+  it('reads the Foundation API at the origin when the base does not end in /bcf', async () => {
+    const { fetchFn, requests } = mockFetch(() => jsonResponse(user));
+    await new BcfApiClient({ baseUrl: 'https://host/api/v1', version: '3.0', fetchFn }).getCurrentUser();
+    expect(requests[0].url).toBe('https://host/foundation/versions');
+  });
+
+  it('speaks a blank version as the default rather than building an empty segment (review #12098)', async () => {
+    const { fetchFn, requests } = mockFetch(() => jsonResponse([]));
+    await new BcfApiClient({ baseUrl: 'https://host/bcf', version: ' ', fetchFn }).getProjects();
+    expect(requests[0].url).toBe('https://host/bcf/2.1/projects');
+  });
+
+  it('keeps /auth and /current-user under the version segment on 2.1', async () => {
+    const { fetchFn, requests } = mockFetch(() => jsonResponse(user));
+    const client = new BcfApiClient({ baseUrl: 'https://host/bcf', fetchFn });
+    await client.getAuthInfo();
+    await client.getCurrentUser();
+    expect(requests.map((request) => request.url)).toEqual([
+      'https://host/bcf/2.1/auth',
+      'https://host/bcf/2.1/current-user',
+    ]);
+  });
+});
+
+describe('BcfApiClient.getExtensions', () => {
+  it("returns 3.0's `users` under 2.1's `user_id_type` too, and the reverse", async () => {
+    const v3 = mockFetch(() => jsonResponse({ topic_type: ['Issue'], users: ['a@example.com'] }));
+    const fromV3 = await new BcfApiClient({ baseUrl: 'https://host/bcf', version: '3.0', fetchFn: v3.fetchFn }).getExtensions('p1');
+    expect(fromV3).toEqual({ topic_type: ['Issue'], users: ['a@example.com'], user_id_type: ['a@example.com'] });
+    expect(v3.requests[0].url).toBe('https://host/bcf/3.0/projects/p1/extensions');
+    const v21 = mockFetch(() => jsonResponse({ user_id_type: ['b@example.com'] }));
+    const fromV21 = await new BcfApiClient({ baseUrl: 'https://host/bcf', fetchFn: v21.fetchFn }).getExtensions('p1');
+    expect(fromV21).toEqual({ users: ['b@example.com'], user_id_type: ['b@example.com'] });
+  });
+
+  it("prefers the version's own name when a server sends both", async () => {
+    const both = { users: [], user_id_type: ['legacy@example.com'] };
+    const v3 = mockFetch(() => jsonResponse(both));
+    expect((await new BcfApiClient({ baseUrl: 'https://host/bcf', version: '3.0', fetchFn: v3.fetchFn }).getExtensions('p1')).user_id_type).toEqual([]);
+    const v21 = mockFetch(() => jsonResponse(both));
+    expect((await new BcfApiClient({ baseUrl: 'https://host/bcf', fetchFn: v21.fetchFn }).getExtensions('p1')).users).toEqual(['legacy@example.com']);
+  });
+
+  it('leaves extensions that name no users as the server sent them', async () => {
+    const { fetchFn } = mockFetch(() => jsonResponse({ topic_type: ['Issue'] }));
+    expect(await new BcfApiClient({ baseUrl: 'https://host/bcf', fetchFn }).getExtensions('p1')).toEqual({ topic_type: ['Issue'] });
+  });
+});

@@ -13,6 +13,7 @@ import { HlodTree, nodeKey, proxySlotKey, type HlodNode } from './draw-stream-hl
 import type { MeshData } from '@ifc-lite/geometry';
 import { PROXY_WORKER_SOURCE } from './draw-stream-proxy-worker.js';
 import { resolveDrawStreamConfig } from './draw-stream-config.js';
+import { STREAM_LOD1_BIT } from './shaders/main-stream.wgsl.js';
 import { BASE_OPAQUE_MODE } from './opaque-draw-variants.js';
 import { cellOf, MemberPick, orthoSlot, pxPerMetre, type StreamFrameInputs, type StreamFrameStats } from './draw-stream-types.js';
 
@@ -115,13 +116,13 @@ describe('draw stream culling', () => {
     g.GPUBufferUsage ??= { COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128 }; g.GPUShaderStage ??= { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 };
     const cell = [batch(1, 0, { lod1: 6 }), batch(2, 2, { lod1: 6 }), batch(3, 6, { lod1: 6 })];
     for (const b of cell) (b as { lod1IndexBuffer: unknown }).lod1IndexBuffer = { tag: 'lod1' };
-    const stream = new DrawStream(device, pipeline, resolveDrawStreamConfig({ stream: true, bundles: false }));
+    const stream = new DrawStream(device, pipeline, resolveDrawStreamConfig({ bundles: false }));
     stream.sync(cell, 'g', 'k', 32, () => ({ alpha: 1, anchor: null, overrideBits: 0 }));
     stream.prepareFrame(new Float32Array(4), { getCameraWorld: () => [0, 0, 0], tryPackDrawableOrigin: () => true } as unknown as Parameters<DrawStream['prepareFrame']>[1]);
     const drawn: number[] = [];
     const px = (min: number[]) => ({ 0: 400, 2: 20, 6: 0.2 })[min[0]!] ?? 0;
     const s = stream.encode(fake({ pass: pass as unknown as GPURenderPassEncoder, projectedPx: px, contribPx: 0.5, lodPx: 48 }), (b) => drawn.push(b.id));
-    assert.deepEqual(draws, [[0, 0], [1, 1]], 'member 0 at LOD0, member 1 at LOD1, member 2 culled');
+    assert.deepEqual(draws, [[0, 0], [1, 1 | STREAM_LOD1_BIT]], 'member 0 at LOD0, member 1 at LOD1 (its record index with the LOD1 signal), member 2 culled');
     assert.deepEqual(drawn, [1, 2]);
     assert.deepEqual([s.draws, s.tris], [2, 10 + 2], 'stats count the drawn members at their LOD');
   });
@@ -146,7 +147,7 @@ describe('draw stream culling', () => {
     const pipeline = { getStreamBase: () => ({ environmentLayout: {}, descriptor: { fragment: { targets: [] } }, colorFormat: 'bgra8unorm', depthFormat: 'depth32float', sampleCount: 1 }),
       visibility: { create: () => ({}), createAsync: async () => ({}) }, getEnvironmentBindGroup: () => env } as unknown as ConstructorParameters<typeof DrawStream>[1];
     const cell = [batch(1, 0, { lod1: 6 }), batch(2, 2, { lod1: 6 })];
-    const stream = new DrawStream(device, pipeline, resolveDrawStreamConfig({ stream: true }));
+    const stream = new DrawStream(device, pipeline, resolveDrawStreamConfig());
     stream.sync(cell, 'g', 'k', 32, () => ({ alpha: 1, anchor: null, overrideBits: 0 }));
     stream.prepareFrame(new Float32Array(4), { getCameraWorld: () => [0, 0, 0], tryPackDrawableOrigin: () => true } as unknown as Parameters<DrawStream['prepareFrame']>[1]);
     const pass = { executeBundles: (b: unknown[]) => { executed.push([...b]); } } as unknown as GPURenderPassEncoder;
@@ -187,22 +188,11 @@ describe('renderer draw stream glue', () => {
   const pipeline = {} as Parameters<RendererDrawStream['begin']>[1];
   const inputs = { visibility: () => 'all', alpha: () => 1, colorOverrides: null, colorOverrideGen: 0, emphasize: false, xrayActive: false };
 
-  it('hands every batch to the per-batch loop while the stream is off', () => {
+  it('hands every batch to the per-batch loop until the batch set has settled', () => {
     const glue = new RendererDrawStream();
     assert.equal(glue.begin(device, pipeline, batches, 0, 'e', 32, inputs, BASE_OPAQUE_MODE), batches);
     assert.equal(glue.engaged, false);
-    assert.equal(glue.highlightIndex, false);
-    assert.equal(glue.enabled, false);
     assert.throws(() => glue.encode(new Float32Array(4), {} as Parameters<RendererDrawStream['encode']>[1], frame(), () => {}));
-  });
-
-  it('waits for the batch set to settle before engaging', () => {
-    const glue = new RendererDrawStream();
-    glue.configure(resolveDrawStreamConfig({ stream: true, settleMs: 60_000 }));
-    assert.equal(glue.begin(device, pipeline, batches, 0, 'e', 32, inputs, BASE_OPAQUE_MODE), batches);
-    assert.equal(glue.engaged, false);
-    assert.equal(glue.highlightIndex, true, 'the stream implies the highlight index');
-    assert.equal(glue.enabled, true);
   });
 });
 
@@ -249,7 +239,7 @@ describe('draw stream proxy simplifier keys', () => {
 });
 
 describe('draw stream gate', () => {
-  const config = resolveDrawStreamConfig({ stream: true, settleMs: 0 });
+  const config = resolveDrawStreamConfig({ settleMs: 0 });
   const inputs = { visibility: () => 'all', alpha: () => 1, colorOverrides: null, colorOverrideGen: 0, emphasize: false, xrayActive: false };
   const keyOf = (gate: DrawStreamGate, batches: BatchedMesh[]): string => {
     let key = '';
@@ -283,7 +273,7 @@ describe('draw stream gate', () => {
     const gate = new DrawStreamGate();
     let frames = 0;
     try {
-      assert.equal(gate.settled([batch(1, 0)], resolveDrawStreamConfig({ stream: true, settleMs: 5 }), 0, () => { frames++; }), false);
+      assert.equal(gate.settled([batch(1, 0)], resolveDrawStreamConfig({ settleMs: 5 }), 0, () => { frames++; }), false);
       t.mock.timers.tick(10);
       assert.equal(frames, 1);
     } finally { gate.cancel(); }
@@ -329,9 +319,9 @@ describe('draw stream reconfigure and cache keys', () => {
   it('re-arms the settle delay after a reset (configure)', () => {
     const gate = new DrawStreamGate();
     const batches = [batch(1, 0)];
-    assert.equal(gate.settled(batches, resolveDrawStreamConfig({ stream: true, settleMs: 0 }), 0), true);
+    assert.equal(gate.settled(batches, resolveDrawStreamConfig({ settleMs: 0 }), 0), true);
     gate.reset();
-    assert.equal(gate.settled(batches, resolveDrawStreamConfig({ stream: true, settleMs: 60_000 }), 0), false, 'same batches, but a new settle delay');
+    assert.equal(gate.settled(batches, resolveDrawStreamConfig({ settleMs: 60_000 }), 0), false, 'same batches, but a new settle delay');
     gate.cancel();
   });
 

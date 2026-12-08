@@ -282,7 +282,6 @@ export function applyMutationsBatch(
         // above this switch) — otherwise the entity is gone but its edits
         // survive as an orphan. (skippedCreateIds was already fully
         // populated in pass 1, above.)
-        // eslint-disable-next-line no-console
         console.warn(
           `applyMutations: CREATE_ENTITY for #${mutation.entityId} requires a NewEntity payload — ` +
             `restore via restoreNewEntity(). Skipping the record; dependent mutations recorded against ` +
@@ -298,7 +297,6 @@ export function applyMutationsBatch(
       default:
         // Surface unhandled mutation types instead of silently dropping
         // them, so future gaps in this switch are visible.
-        // eslint-disable-next-line no-console
         console.warn(
           `applyMutations: unhandled mutation type '${mutation.type}' for #${mutation.entityId} — skipped`,
         );

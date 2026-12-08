@@ -579,14 +579,14 @@ async function audit({
   return 0;
 }
 
+/** Every `packages/*` test program `--all` checks (also the TS7 shadow's). */
+const packageTestPrograms = () => workspaceDirs()
+  .filter((d) => toPosix(path.relative(REPO_ROOT, d)).startsWith('packages/'))
+  .flatMap((dir) => { const p = writeTestProgram(dir); return p ? [{ dir, config: p.config }] : []; });
+
 /** Repo-wide mode used by `pnpm typecheck:tests`: check every package. */
 async function checkAll() {
-  const dirs = workspaceDirs().filter((d) => toPosix(path.relative(REPO_ROOT, d)).startsWith('packages/'));
-  const targets = [];
-  for (const dir of dirs) {
-    const program = writeTestProgram(dir);
-    if (program) targets.push({ dir, config: program.config });
-  }
+  const targets = packageTestPrograms();
   let failures = 0;
   let next = 0;
   const worker = async () => {
@@ -655,7 +655,7 @@ export function parseCliMode(args) {
   return { error: `expected at most one argument, got ${args.map((a) => JSON.stringify(a)).join(' ')}` };
 }
 
-export { audit, writeTestProgram, GENERATED_CONFIG, relativeExtends };
+export { audit, writeTestProgram, packageTestPrograms, GENERATED_CONFIG, relativeExtends, TSC };
 
 // Only run the CLI when invoked as one: importing this must not typecheck the
 // repo and call process.exit. isMainEntry, not a path compare: through a

@@ -44,6 +44,7 @@ import { EVENT_SHOW_SHORTCUTS } from '@/lib/tours/events';
 import { trackUiEvent } from '@/lib/analytics';
 import { onFieldTelemetry } from '@/lib/perf/fieldTelemetryLoader';
 import { markLoadIntent } from '@/lib/load-intent';
+import { BrandWordmark } from './BrandMark';
 
 const FOCUS = 'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring';
 const ACTION = `inline-flex h-10 items-center gap-2 rounded-md px-4 text-sm font-semibold whitespace-nowrap transition-colors ${FOCUS} disabled:cursor-not-allowed disabled:opacity-45`;
@@ -131,6 +132,7 @@ export function ViewportWelcomeCard({ webgpu, onOpenClick, onStartBlank, recentF
 
   return (
     <div {...tourAnchor(TOUR_ANCHORS.emptyStateCard)} className="flex w-full max-w-[500px] flex-col">
+      <BrandWordmark className="mb-5 self-start text-base" />
       <h2 className="text-4xl font-extrabold leading-[1.05] tracking-[-0.035em] text-foreground md:text-5xl">
         {hostOpens ? t('viewportLighting.container.emptyState.hostOpens.heading') : t('viewportLighting.container.emptyState.heading')}
       </h2>
@@ -178,7 +180,7 @@ export function ViewportWelcomeCard({ webgpu, onOpenClick, onStartBlank, recentF
         </button>}
       </div>
 
-      {(local || !webgpu.supported) && <p className={`mt-3 text-xs leading-relaxed ${MUTED}`}>
+      {!webgpu.checking && (local || !webgpu.supported) && <p className={`mt-3 text-xs leading-relaxed ${MUTED}`}>
         {webgpu.supported ? t('viewportLighting.container.emptyState.dragDropHint') : <WebGpuDisabledCaption />}
       </p>}
       {webgpu.supported && local && <WelcomeFormats />}

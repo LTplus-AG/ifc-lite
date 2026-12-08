@@ -451,6 +451,67 @@ wall_areas = (
 print(wall_areas)
 ```
 
+### GeoParquet footprints (native export)
+
+The Rust `.bos` writer (feature `parquet-bos`) adds two columns to
+`Entities.parquet` when called as `export_bos_with_footprints` instead of
+`export_bos`:
+
+- `Footprint`: each element's outline seen from above, as a WKB
+  MultiPolygon (2D, OGC-valid), one part or several. The `geo` metadata
+  lists `MultiPolygon` as the only geometry type, so GDAL writes the
+  column to GeoPackage without `-nlt PROMOTE_TO_MULTI`. Null for openings
+  (they cut, not build), when the entity has no placed geometry (a type
+  without occurrences included), or when its meshes are all unexportable
+  (non-finite values, broken indices), have no plan area (a vertical
+  surface without thickness) or project only to slivers under 0.5 mm.
+  Elements with meshes but no footprint are counted in `Metadata.json`
+  `footprints.warnings`.
+- `FootprintBbox`: its `{xmin, ymin, xmax, ymax}` struct.
+
+The table then carries GeoParquet 1.1 `geo` metadata, so GeoParquet readers
+such as DuckDB and GeoPandas read `Footprint` as a geometry column. Coordinates are map
+coordinates (easting, northing, in the CRS's map unit: metres for a metric
+CRS) when the model has an `IfcMapConversion` to an `IfcProjectedCRS` that
+states an EPSG code ([how it is read](#reading-the-epsg-code)),
+else IFC world metres. The column's `geo.columns.Footprint.crs` is the CRS
+as full PROJJSON, which GDAL, DuckDB spatial and GeoPandas read as that EPSG
+code. The exporter has no CRS database, so it carries definitions only for the
+UTM zones of WGS 84, ETRS89 and NAD83 and 15 further projected CRSs
+(`scripts/generate-geoparquet-projjson.py`). The `crs` is `null` (unknown,
+never omitted, since an omitted `crs` means WGS 84 lon/lat) when the model is
+not georeferenced, when its CRS is compound or not in metres, or when the code
+has no bundled definition; a warning then says which.
+
+`Metadata.json` names the code under `footprints.crs` whenever one was
+resolved, including those last three cases; for a model that is not
+georeferenced it is `null`, since the coordinates are local IFC metres in no
+CRS. Setting that code by hand is only correct when the coordinates are in the
+CRS's own axis unit. For a compound CRS (use its horizontal part) or a code
+without a bundled definition, that means the map unit is a metre: the export
+then wrote metres, and there is no warning that the map unit is not a metre.
+With a non-metre map unit (that warning is present) the coordinates are in
+that map unit, so they match only a CRS whose axes use the same unit:
+
+```sql
+-- DuckDB, after unzipping model.bos, when the crs is null but
+-- footprints.crs is EPSG:3035 and the map unit is a metre
+LOAD spatial;
+SELECT Type, ST_Area(Footprint) AS area,
+       ST_SetCRS(Footprint, 'EPSG:3035') AS geom
+FROM 'Entities.parquet' WHERE Footprint IS NOT NULL;
+```
+
+The column is a plain BYTE_ARRAY, not Parquet's native GEOMETRY logical type
+(GeoParquet 2.0): pyarrow 17 to 19 cannot open a file that uses it.
+
+From the CLI, `ifc-lite export model.ifc --format geoparquet --out footprints.parquet`
+writes the same `Entities` table with these columns as a standalone GeoParquet file
+(no `.bos` around it). The CRS, or the warning saying why there is none, is printed
+on stderr instead of `Metadata.json`; `@ifc-lite/geometry`'s `exportGeoParquet`
+returns it as `crs` and `warnings`. Unlike the `.bos`, which keeps null footprints,
+the CLI refuses a model where no element produced a footprint and writes no file.
+
 ## JSON-LD Export
 
 Export as linked data for semantic web applications:
@@ -1052,7 +1113,9 @@ context, and are written as northing, easting, elevation in the chosen unit (US 
 heights in international feet; both units are declared). The header `date` and `time` are the
 export time in UTC; pass `now` in the options to fix them. Missing or ambiguous
 georeferencing refuses the export with a `TERRAIN_REFUSED:` error instead of guessing a CRS, unit
-or scale. The mapping table and the full list of refusals are in the
+or scale. Terrains whose `IfcProjectedCRS` declarations differ (for example in
+`MapZone`) are refused rather than merged under one `CoordinateSystem`; export them separately.
+The mapping table and the full list of refusals are in the
 [LandXML guide](landxml.md#ifc-terrain-landxml). The map conversion is interpreted the same way
 as in [map units](#map-units-for-interoperability) and
 [map rotation and scale](#map-rotation-and-scale-for-interoperability).
@@ -1160,15 +1223,55 @@ footprint.
 ### Georeferencing
 
 When the model has exactly one `IfcMapConversion` (or `IfcMapConversionScaled`) for its 3D `Model`
-context, to an `IfcProjectedCRS` whose `Name` is an EPSG code (`EPSG:2056`, an OGC URN or URL), every
+context, to an `IfcProjectedCRS` that states one EPSG code (see [below](#reading-the-epsg-code)), every
 vertex is taken through the full conversion: eastings, northings, orthogonal height, rotation, scale
 and the IFC4X3 per-axis factors, by the same code as the [LandXML terrain export](#landxml-terrain-export)
 and the same rules as [map units](#map-units-for-interoperability). Coordinates are written in metres
 for a metric map unit (in the map unit itself, with a warning, otherwise) and
-`metadata.referenceSystem` is `https://www.opengis.net/def/crs/EPSG/0/<code>`. A compound name
-(`EPSG:2056+5728`) writes its horizontal code with a warning.
+`metadata.referenceSystem` is `https://www.opengis.net/def/crs/EPSG/0/<code>`. A compound code
+(`EPSG:2056+5728`, or a compound OGC URN whose first part is EPSG) writes its horizontal code with a warning.
+A compound OGC URN gives its first, horizontal component: `urn:ogc:def:crs,crs:EPSG::2056,crs:EPSG::5728`
+is EPSG:2056. Earlier versions wrote the last, vertical component (EPSG:5728) as the map CRS. A
+compound URN whose horizontal component is not EPSG, such as
+`urn:ogc:def:crs,crs:IGNF::LAMB93,crs:EPSG::5720`, states no code, and the warning says so; earlier
+versions claimed the vertical EPSG:5720.
 
-Without a resolvable conversion (none, several, a CRS name that is not an EPSG code, a unit that
+#### Reading the EPSG code
+
+CityJSON and the GeoParquet footprints read the code with one resolver. Each of these states a
+code:
+
+| Where | Example |
+|---|---|
+| `Name` as an EPSG identifier | `EPSG:2056`, `epsg:2056`, `EPSG 2056`, `EPSG::2056`, `urn:ogc:def:crs:EPSG::2056`, `https://www.opengis.net/def/crs/EPSG/0/2056` |
+| `Name` as a bare number, when `MapProjection` is `EPSG` or `Description` starts with the word `EPSG` | `Name '2056'`, `MapProjection 'EPSG'` |
+| `MapProjection 'EPSG'` with the code in `MapZone` (Bentley OpenRoads) | `Name 'NC83'`, `MapProjection 'EPSG'`, `MapZone '32119'` |
+| `Description` or `MapZone` that is only an EPSG identifier | `Description 'EPSG:2056'` |
+| `MapProjection 'UTM'`, a `MapZone` with its hemisphere (`N`, `north` or `south`; a lone `S` is also a northern latitude band, so it is not read), and a `GeodeticDatum` of WGS 84, ETRS89 or NAD83 | `UTM`, `32N`, `ETRS89` is EPSG:25832 |
+| `Name` that is an EPSG CRS name: `<WGS 84, ETRS89 or NAD83> / UTM zone <n><N or S>`, or one of a short list of others (`CH1903+ / LV95`, `LV95`, `CH1903 / LV03`, `Amersfoort / RD New`, `OSGB36 / British National Grid`, `NAD83 / North Carolina`, `WGS 84 / Pseudo-Mercator`, `NZGD2000 / New Zealand Transverse Mercator 2000`) | `ETRS89 / UTM zone 32N` |
+| The top-level `ID` or `AUTHORITY` of an IFC4X3 `IfcWellKnownText` projected CRS | `PROJCRS[…,ID["EPSG",2056]]` |
+
+The `IfcProjectedCRS` must still have a `Name`, whichever place states the code. An IFC4X3 CRS defined
+only by an `IfcWellKnownText` leaves CityJSON and the GeoParquet footprints in local coordinates.
+
+A code spelled in `Name` (an EPSG identifier, URN or URL) wins: if another place states a
+different one, for example `Name 'EPSG:2056'` with `MapProjection 'EPSG'` and `MapZone '21781'`,
+EPSG:2056 is claimed, and a warning names the other code and where it was read. Without one, every
+place that states a code must state the same one; if two disagree, for example `MapProjection
+'EPSG'` with `MapZone '2056'` and an `IfcWellKnownText` saying 21781, no CRS is claimed and the
+warning names both. A label that is
+none of the above, such as `NC83` on its own, is not looked up, and a UTM zone with no hemisphere,
+a latitude band (`32U`) or another datum (`NAD83(2011)`) states nothing. When the code is not
+spelled out in `Name`, a warning says where it was read. A
+`Description` or `MapZone` counts only when its whole value is an identifier; a remark such as
+`Converted from urn:ogc:def:crs:EPSG::21781` is not a claim.
+
+The [LandXML terrain export](#landxml-terrain-export) does not use this resolver: it writes
+`epsgCode` only when the `Name` is exactly `EPSG:<n>`. Importing LandXML names the IFC CRS
+`EPSG:<epsgCode>`, so a code read from anywhere else would rename a CRS such as `CH1903+ / LV95` on a
+LandXML round trip.
+
+Without a resolvable conversion (none, several, a CRS that states no EPSG code or conflicting ones, a unit that
 cannot be converted exactly) the model is written in local IFC world coordinates in metres, Z up,
 without a reference system, and `warnings` says why. A CRS is never guessed, and neither is a
 missing `Scale`: the most common authoring error, a millimetre project with a metre map unit and no

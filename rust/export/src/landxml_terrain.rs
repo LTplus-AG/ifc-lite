@@ -185,10 +185,15 @@ fn export(content: &[u8], product_ids: &[u32], options: &LandXmlTerrainOptions) 
     let terrains = ids.iter()
         .map(|id| tin::read_terrain(*id, &facts, &router, &mut validator))
         .collect::<Result<Vec<_>, _>>()?;
-    let crs = terrains[0].crs.clone();
-    if let Some(other) = terrains.iter().find(|terrain| terrain.crs != crs) {
-        return Err(format!("#{} is in {} while #{} is in {}; one LandXML file carries one coordinate system", other.product_id, other.crs.name, terrains[0].product_id, crs.name));
+    let first = &terrains[0];
+    // Every pair, not each against the first: a Description stating no
+    // compound agrees with any, so agreement is not transitive.
+    let conflict = terrains.iter().enumerate()
+        .find_map(|(index, a)| terrains[index + 1..].iter().find_map(|b| crs_difference(a, b)));
+    if let Some(difference) = conflict {
+        return Err(format!("the selected terrains are in different coordinate systems: {difference}; one LandXML file carries one coordinate system, so export these terrains separately"));
     }
+    let crs = &first.crs;
 
     let names = unique_names(terrains.iter().map(|terrain| {
         options.surface_names.get(&terrain.product_id).map(|name| name.trim())
@@ -199,6 +204,10 @@ fn export(content: &[u8], product_ids: &[u32], options: &LandXmlTerrainOptions) 
     let _ = write!(xml, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<LandXML xmlns=\"{LANDXML_NAMESPACE}\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:schemaLocation=\"{LANDXML_NAMESPACE} {LANDXML_NAMESPACE}/LandXML-1.2.xsd\" version=\"1.2\" date=\"{}\" time=\"{}\">\n", options.date, options.time);
     let _ = write!(xml, "  <Units>\n    {}\n  </Units>\n", options.linear_unit.units_element());
     let _ = write!(xml, "  <CoordinateSystem name=\"{}\"", escape(&crs.name));
+    // Only a Name that is `EPSG:<n>` itself: LandXML -> IFC names the CRS
+    // `EPSG:<epsgCode>`, so a code read from anywhere else would rename a
+    // non-EPSG CRS on the round trip (#7604). CityJSON and the GeoParquet
+    // footprints read more (`crs_epsg`).
     if let Some(code) = crs.name.strip_prefix("EPSG:").filter(|code| !code.is_empty() && code.bytes().all(|b| b.is_ascii_digit())) {
         let _ = write!(xml, " epsgCode=\"{code}\"");
     }
@@ -224,7 +233,22 @@ fn export(content: &[u8], product_ids: &[u32], options: &LandXmlTerrainOptions) 
         points: terrain.points.len(),
         faces: terrain.faces.len(),
     }).collect();
-    Ok(LandXmlTerrainExport { xml, crs_name: crs.name, surfaces })
+    Ok(LandXmlTerrainExport { xml, crs_name: crs.name.clone(), surfaces })
+}
+
+/// The first `IfcProjectedCRS` attribute on which two terrains' target CRSs
+/// disagree, naming both terrains and both values. More is compared than the
+/// Name and datums LandXML writes: the same Name in another UTM zone, or two
+/// Descriptions stating compounds with another height code, is another
+/// coordinate system (`CrsDeclaration::first_difference` has the rule). The
+/// map conversions are not compared: each terrain's own is already applied,
+/// so its points are in map coordinates.
+fn crs_difference(a: &tin::Terrain, b: &tin::Terrain) -> Option<String> {
+    let (attribute, values) = a.crs.first_difference(&b.crs)?;
+    Some(match values {
+        Some([x, y]) => format!("{attribute} is {x} on #{} and {y} on #{}", a.product_id, b.product_id),
+        None => format!("the {attribute} of the target CRS differs between #{} and #{}", a.product_id, b.product_id),
+    })
 }
 
 fn write_surface(xml: &mut String, terrain: &tin::Terrain, name: &str, options: &LandXmlTerrainOptions) -> Result<(), String> {

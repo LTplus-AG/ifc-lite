@@ -43,6 +43,11 @@ export const clashToolsEn = {
   'clashTools.export.bcfArchiveTooltip': 'Export the clashes as a BCF archive for another BCF tool',
   'clashTools.export.bcfArchiveMenu': 'BCF archive…',
   'clashTools.export.csvMenu': 'CSV table',
+  'clashTools.host.submitButton': 'Submit to host',
+  'clashTools.host.submitTooltip': 'Send this clash run to the app that embeds this viewer',
+  'clashTools.host.submitted': 'Clash run submitted',
+  'clashTools.host.noRun': 'Run a clash check first: there is no current run to submit',
+  'clashTools.host.failed': 'The clash run could not be submitted',
   'clashTools.export.csvTooltip':
     "Download every clash in this run as a CSV table — one row per clash with both GlobalIds, review status and storey — for Excel / Power BI",
 

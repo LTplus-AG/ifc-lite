@@ -42,6 +42,12 @@ shared vertex cannot lead gets a vertex of its own. Mask the low bit before
 decoding the normal. Batches from this format expose `normalModes`; payloads
 without it hold the older welded-sum records.
 
+Every row is written at lattice level 10 (2^-10 m), the lattice the renderer's
+quantized batches use. A mesh too wide for its level-10 window, or one the 1 mm
+lattice collapses or crumples, is refused and keeps its f32 arrays. Older
+encoders wrote such meshes at level 9 or levels 11 to 14, and consumers still
+read those rows.
+
 ## Symbolic extraction errors and raw ABI migration
 
 `IfcAPI.parseSymbolicRepresentations(content)` and
@@ -810,6 +816,7 @@ bash scripts/build-wasm.sh
 # packages/wasm/pkg/ifc-lite.js
 # packages/wasm/pkg/ifc-lite_bg.wasm
 # packages/wasm/pkg/ifc-lite.d.ts
+# packages/wasm/pkg/snippets/   (imported by ifc-lite.js; deploy it too, see packages/wasm/README.md)
 ```
 
 ### Bundles
@@ -825,11 +832,13 @@ does not build the `bundler`, `nodejs` or `no-modules` targets.
 | Retained browser executor (`@ifc-lite/wasm/retained`) | `packages/wasm/pkg-retained/` | `BUILD_RETAINED=1` |
 | Diff (`@ifc-lite/wasm/diff`) | `packages/wasm/pkg-diff/` | Always (separate crate `rust/diff-wasm`) |
 | Rhino scene (`@ifc-lite/wasm/rhino`) | `packages/wasm/pkg-rhino/` | Always (separate crate `rust/rhino-wasm`) |
+| GeoParquet (`@ifc-lite/wasm/geoparquet`) | `packages/wasm/pkg-geoparquet/` | Always (separate crate `rust/geoparquet-wasm`) |
+| Semantic rules (`@ifc-lite/wasm/semantic`) | `packages/wasm/pkg-semantic/` | Always (separate crate `rust/semantic-wasm`, fuel-metered & memory-capped) |
 
 The published `@ifc-lite/wasm/retained` subpath ships only the loader
 (`retained.js`) and its types, not the engine. Build `pkg-retained` with
-`BUILD_RETAINED=1 scripts/build-wasm.sh`, deploy its `ifc-lite.js` and
-`ifc-lite_bg.wasm` with your app, and pass that URL to
+`BUILD_RETAINED=1 scripts/build-wasm.sh`, deploy its `ifc-lite.js`,
+`ifc-lite_bg.wasm` and `snippets/` with your app, and pass that URL to
 `loadRetainedEngine({ moduleUrl })`.
 
 

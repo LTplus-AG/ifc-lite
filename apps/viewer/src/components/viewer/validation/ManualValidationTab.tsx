@@ -60,7 +60,7 @@ export function ManualValidationTab({ manual }: { manual: UseManualValidationRes
         {saveError && <p role="alert" className="text-xs text-danger">{saveErrorMessage}</p>}
         <ManualValidationEntry
           onNew={() => { manual.newChecklist(); setEditing(true); }}
-          onOpenFile={async (file) => { await manual.openFromFile(file); setEditing(false); }}
+          onOpenFile={async (file) => { const opened = await manual.openFromFile(file); if (!opened.superseded) setEditing(false); }}
           onLoadRecent={(entry) => { manual.loadFromRecent(entry); setEditing(false); }}
           recent={manual.recent}
           error={manual.error}

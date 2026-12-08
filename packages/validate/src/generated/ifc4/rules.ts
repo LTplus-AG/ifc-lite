@@ -174,6 +174,8 @@ function fn_IfcConsecutiveSegments(m: r.Model, p_segments: r.Value): r.Value {
 }
 
 function fn_IfcConstraintsParamBSpline(m: r.Model, p_degree: r.Value, p_upknots: r.Value, p_upcp: r.Value, p_knotmult: r.Value, p_knots: r.Value): r.Value {
+  p_knotmult = r.assign(p_knotmult, { k: 'aggregate', kind: 'LIST', optional: false, unique: false, of: { k: 'simple', name: 'INTEGER' } }, m);
+  p_knots = r.assign(p_knots, { k: 'aggregate', kind: 'LIST', optional: false, unique: false, of: { k: 'named', name: "IfcParameterValue" } }, m);
   let v_result: r.Value = r.assign(true);
   let v_k: r.Value = undefined;
   let v_sum: r.Value = undefined;
@@ -408,7 +410,7 @@ function fn_IfcCorrectDimensions(m: r.Model, p_m: r.Value, p_dim: r.Value): r.Va
 }
 
 function fn_IfcCorrectFillAreaStyle(m: r.Model, p_styles: r.Value): r.Value {
-  p_styles = r.assignSet(p_styles);
+  p_styles = r.assignSet(p_styles, { k: 'aggregate', kind: 'SET', low: 1, optional: false, unique: false, of: { k: 'named', name: "IfcFillStyleSelect" } }, m);
   let v_hatching: r.Value = r.assign(0);
   let v_tiles: r.Value = r.assign(0);
   let v_colour: r.Value = r.assign(0);
@@ -434,6 +436,7 @@ function fn_IfcCorrectFillAreaStyle(m: r.Model, p_styles: r.Value): r.Value {
 }
 
 function fn_IfcCorrectLocalPlacement(m: r.Model, p_axisplacement: r.Value, p_relplacement: r.Value): r.Value {
+  p_axisplacement = r.assign(p_axisplacement, undefined, m);
   if (r.isTrue(r.exists(p_relplacement))) {
     if (r.isTrue(r.typeIs(m, p_relplacement, "IFCGRIDPLACEMENT"))) {
       return undefined;
@@ -458,7 +461,7 @@ function fn_IfcCorrectLocalPlacement(m: r.Model, p_axisplacement: r.Value, p_rel
 }
 
 function fn_IfcCorrectObjectAssignment(m: r.Model, p_constraint: r.Value, p_objects: r.Value): r.Value {
-  p_objects = r.assignSet(p_objects);
+  p_objects = r.assignSet(p_objects, { k: 'aggregate', kind: 'SET', low: 1, optional: false, unique: false, of: { k: 'named', name: "IfcObjectDefinition" } }, m);
   let v_count: r.Value = r.assign(0);
   if (r.isTrue(r.not(r.exists(p_constraint)))) {
     return true;
@@ -510,7 +513,7 @@ function fn_IfcCorrectObjectAssignment(m: r.Model, p_constraint: r.Value, p_obje
 }
 
 function fn_IfcCorrectUnitAssignment(m: r.Model, p_units: r.Value): r.Value {
-  p_units = r.assignSet(p_units);
+  p_units = r.assignSet(p_units, { k: 'aggregate', kind: 'SET', low: 1, optional: false, unique: false, of: { k: 'named', name: "IfcUnit" } }, m);
   let v_namedunitnumber: r.Value = r.assign(0);
   let v_derivedunitnumber: r.Value = r.assign(0);
   let v_monetaryunitnumber: r.Value = r.assign(0);
@@ -616,7 +619,7 @@ function fn_IfcCurveWeightsPositive(m: r.Model, p_b: r.Value): r.Value {
 }
 
 function fn_IfcDeriveDimensionalExponents(m: r.Model, p_unitelements: r.Value): r.Value {
-  p_unitelements = r.assignSet(p_unitelements);
+  p_unitelements = r.assignSet(p_unitelements, { k: 'aggregate', kind: 'SET', low: 1, optional: false, unique: false, of: { k: 'named', name: "IfcDerivedUnitElement" } }, m);
   let v_result: r.Value = r.assign(r.construct(m, "IfcDimensionalExponents", [0, 0, 0, 0, 0, 0, 0]));
   {
     const from_42 = r.int(r.loindex(p_unitelements)), to_43 = r.int(r.hiindex(p_unitelements)), by_44 = 1;
@@ -767,6 +770,7 @@ function fn_IfcFirstProjAxis(m: r.Model, p_zaxis: r.Value, p_arg: r.Value): r.Va
 }
 
 function fn_IfcGetBasisSurface(m: r.Model, p_c: r.Value): r.Value {
+  p_c = r.assign(p_c, undefined, m);
   let v_surfs: r.Value = undefined;
   let v_n: r.Value = undefined;
   v_surfs = r.assignSet(r.aggregate([]), { k: 'aggregate', kind: 'SET', low: 0, high: 2, optional: false, unique: false, of: { k: 'named', name: "IfcSurface" } }, m);
@@ -800,6 +804,7 @@ function fn_IfcGetBasisSurface(m: r.Model, p_c: r.Value): r.Value {
 }
 
 function fn_IfcListToArray(m: r.Model, p_lis: r.Value, p_low: r.Value, p_u: r.Value): r.Value {
+  p_lis = r.assign(p_lis, { k: 'aggregate', kind: 'LIST', low: 0, optional: false, unique: false, of: { k: 'generic' } }, m);
   let v_n: r.Value = undefined;
   let v_res: r.Value = undefined;
   v_n = r.assign(r.sizeof(p_lis));
@@ -870,6 +875,7 @@ function fn_IfcMlsTotalThickness(m: r.Model, p_layerset: r.Value): r.Value {
 }
 
 function fn_IfcNormalise(m: r.Model, p_arg: r.Value): r.Value {
+  p_arg = r.assign(p_arg, undefined, m);
   let v_ndim: r.Value = undefined;
   let v_v: r.Value = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[new r.StepReal(1)], [new r.StepReal(0)]])])]));
   let v_vec: r.Value = r.assign(r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcVector", [r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[new r.StepReal(1)], [new r.StepReal(0)]])])]), new r.StepReal(1)])]));
@@ -962,6 +968,8 @@ function fn_IfcPointListDim(m: r.Model, p_pointlist: r.Value): r.Value {
 }
 
 function fn_IfcSameAxis2Placement(m: r.Model, p_ap1: r.Value, p_ap2: r.Value, p_epsilon: r.Value): r.Value {
+  p_ap1 = r.assign(p_ap1, undefined, m);
+  p_ap2 = r.assign(p_ap2, undefined, m);
   return r.and(r.and(fn_IfcSameDirection(m, r.index(r.attr(p_ap1, "P"), 1), r.index(r.attr(p_ap2, "P"), 1), p_epsilon), () => fn_IfcSameDirection(m, r.index(r.attr(p_ap1, "P"), 2), r.index(r.attr(p_ap2, "P"), 2), p_epsilon)), () => fn_IfcSameCartesianPoint(m, r.attr(p_ap1, "LOCATION"), r.attr(p_ap1, "LOCATION"), p_epsilon));
   return undefined;
 }
@@ -1021,6 +1029,7 @@ function fn_IfcSameValue(m: r.Model, p_value1: r.Value, p_value2: r.Value, p_eps
 }
 
 function fn_IfcScalarTimesVector(m: r.Model, p_scalar: r.Value, p_vec: r.Value): r.Value {
+  p_vec = r.assign(p_vec, undefined, m);
   let v_v: r.Value = undefined;
   let v_mag: r.Value = undefined;
   let v_result: r.Value = undefined;
@@ -1068,7 +1077,7 @@ function fn_IfcSecondProjAxis(m: r.Model, p_zaxis: r.Value, p_xaxis: r.Value, p_
 }
 
 function fn_IfcShapeRepresentationTypes(m: r.Model, p_reptype: r.Value, p_items: r.Value): r.Value {
-  p_items = r.assignSet(p_items);
+  p_items = r.assignSet(p_items, { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcRepresentationItem" } }, m);
   let v_count: r.Value = r.assign(0);
   {
     const sel_90 = r.caseSelector(p_reptype);
@@ -1246,7 +1255,7 @@ function fn_IfcTaperedSweptAreaProfiles(m: r.Model, p_startarea: r.Value, p_enda
 }
 
 function fn_IfcTopologyRepresentationTypes(m: r.Model, p_reptype: r.Value, p_items: r.Value): r.Value {
-  p_items = r.assignSet(p_items);
+  p_items = r.assignSet(p_items, { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcRepresentationItem" } }, m);
   let v_count: r.Value = r.assign(0);
   {
     const sel_132 = r.caseSelector(p_reptype);
@@ -1281,7 +1290,7 @@ function fn_IfcTopologyRepresentationTypes(m: r.Model, p_reptype: r.Value, p_ite
 }
 
 function fn_IfcUniqueDefinitionNames(m: r.Model, p_relations: r.Value): r.Value {
-  p_relations = r.assignSet(p_relations);
+  p_relations = r.assignSet(p_relations, { k: 'aggregate', kind: 'SET', low: 1, optional: false, unique: false, of: { k: 'named', name: "IfcRelDefinesByProperties" } }, m);
   let v_definition: r.Value = undefined;
   let v_definitionset: r.Value = undefined;
   let v_properties: r.Value = r.assignSet(r.aggregate([]), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcPropertySetDefinition" } }, m);
@@ -1316,7 +1325,7 @@ function fn_IfcUniqueDefinitionNames(m: r.Model, p_relations: r.Value): r.Value 
 }
 
 function fn_IfcUniquePropertyName(m: r.Model, p_properties: r.Value): r.Value {
-  p_properties = r.assignSet(p_properties);
+  p_properties = r.assignSet(p_properties, { k: 'aggregate', kind: 'SET', low: 1, optional: false, unique: false, of: { k: 'named', name: "IfcProperty" } }, m);
   let v_names: r.Value = r.assignSet(r.aggregate([]), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcIdentifier" } }, m);
   {
     const from_147 = r.int(1), to_148 = r.int(r.hiindex(p_properties)), by_149 = 1;
@@ -1329,7 +1338,7 @@ function fn_IfcUniquePropertyName(m: r.Model, p_properties: r.Value): r.Value {
 }
 
 function fn_IfcUniquePropertySetNames(m: r.Model, p_properties: r.Value): r.Value {
-  p_properties = r.assignSet(p_properties);
+  p_properties = r.assignSet(p_properties, { k: 'aggregate', kind: 'SET', low: 1, optional: false, unique: false, of: { k: 'named', name: "IfcPropertySetDefinition" } }, m);
   let v_names: r.Value = r.assignSet(r.aggregate([]), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcLabel" } }, m);
   let v_unnamed: r.Value = r.assign(0);
   {
@@ -1347,7 +1356,7 @@ function fn_IfcUniquePropertySetNames(m: r.Model, p_properties: r.Value): r.Valu
 }
 
 function fn_IfcUniquePropertyTemplateNames(m: r.Model, p_properties: r.Value): r.Value {
-  p_properties = r.assignSet(p_properties);
+  p_properties = r.assignSet(p_properties, { k: 'aggregate', kind: 'SET', low: 1, optional: false, unique: false, of: { k: 'named', name: "IfcPropertyTemplate" } }, m);
   let v_names: r.Value = r.assignSet(r.aggregate([]), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcLabel" } }, m);
   {
     const from_155 = r.int(1), to_156 = r.int(r.hiindex(p_properties)), by_157 = 1;
@@ -1360,7 +1369,7 @@ function fn_IfcUniquePropertyTemplateNames(m: r.Model, p_properties: r.Value): r
 }
 
 function fn_IfcUniqueQuantityNames(m: r.Model, p_properties: r.Value): r.Value {
-  p_properties = r.assignSet(p_properties);
+  p_properties = r.assignSet(p_properties, { k: 'aggregate', kind: 'SET', low: 1, optional: false, unique: false, of: { k: 'named', name: "IfcPhysicalQuantity" } }, m);
   let v_names: r.Value = r.assignSet(r.aggregate([]), { k: 'aggregate', kind: 'SET', optional: false, unique: false, of: { k: 'named', name: "IfcLabel" } }, m);
   {
     const from_159 = r.int(1), to_160 = r.int(r.hiindex(p_properties)), by_161 = 1;
@@ -1373,6 +1382,8 @@ function fn_IfcUniqueQuantityNames(m: r.Model, p_properties: r.Value): r.Value {
 }
 
 function fn_IfcVectorDifference(m: r.Model, p_arg1: r.Value, p_arg2: r.Value): r.Value {
+  p_arg1 = r.assign(p_arg1, undefined, m);
+  p_arg2 = r.assign(p_arg2, undefined, m);
   let v_result: r.Value = undefined;
   let v_res: r.Value = undefined;
   let v_vec1: r.Value = undefined;
@@ -1423,6 +1434,8 @@ function fn_IfcVectorDifference(m: r.Model, p_arg1: r.Value, p_arg2: r.Value): r
 }
 
 function fn_IfcVectorSum(m: r.Model, p_arg1: r.Value, p_arg2: r.Value): r.Value {
+  p_arg1 = r.assign(p_arg1, undefined, m);
+  p_arg2 = r.assign(p_arg2, undefined, m);
   let v_result: r.Value = undefined;
   let v_res: r.Value = undefined;
   let v_vec1: r.Value = undefined;
@@ -3048,14 +3061,14 @@ export const RULES: r.CompiledRules = {
   },
   derived: {
     "IfcAxis1Placement.Z": (self: r.EntityInstance, m: r.Model): r.Value => r.nvl(fn_IfcNormalise(m, r.attr(self, "AXIS")), r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcDirection", [r.aggregate([[new r.StepReal(0)], [new r.StepReal(0)], [new r.StepReal(1)]])])])),
-    "IfcAxis2Placement2D.P": (self: r.EntityInstance, m: r.Model): r.Value => fn_IfcBuild2Axes(m, r.attr(self, "REFDIRECTION")),
-    "IfcAxis2Placement3D.P": (self: r.EntityInstance, m: r.Model): r.Value => fn_IfcBuildAxes(m, r.attr(self, "AXIS"), r.attr(self, "REFDIRECTION")),
+    "IfcAxis2Placement2D.P": (self: r.EntityInstance, m: r.Model): r.Value => r.aggregateResult(fn_IfcBuild2Axes(m, r.attr(self, "REFDIRECTION")), ["LIST"]),
+    "IfcAxis2Placement3D.P": (self: r.EntityInstance, m: r.Model): r.Value => r.aggregateResult(fn_IfcBuildAxes(m, r.attr(self, "AXIS"), r.attr(self, "REFDIRECTION")), ["LIST"]),
     "IfcBSplineCurve.UpperIndexOnControlPoints": (self: r.EntityInstance, m: r.Model): r.Value => r.sub(r.sizeof(r.attr(self, "CONTROLPOINTSLIST")), 1),
-    "IfcBSplineCurve.ControlPoints": (self: r.EntityInstance, m: r.Model): r.Value => fn_IfcListToArray(m, r.attr(self, "CONTROLPOINTSLIST"), 0, r.attr(self, "UPPERINDEXONCONTROLPOINTS")),
+    "IfcBSplineCurve.ControlPoints": (self: r.EntityInstance, m: r.Model): r.Value => r.aggregateResult(fn_IfcListToArray(m, r.attr(self, "CONTROLPOINTSLIST"), 0, r.attr(self, "UPPERINDEXONCONTROLPOINTS")), ["ARRAY"]),
     "IfcBSplineCurveWithKnots.UpperIndexOnKnots": (self: r.EntityInstance, m: r.Model): r.Value => r.sizeof(r.attr(self, "KNOTS")),
     "IfcBSplineSurface.UUpper": (self: r.EntityInstance, m: r.Model): r.Value => r.sub(r.sizeof(r.attr(self, "CONTROLPOINTSLIST")), 1),
     "IfcBSplineSurface.VUpper": (self: r.EntityInstance, m: r.Model): r.Value => r.sub(r.sizeof(r.index(r.attr(self, "CONTROLPOINTSLIST"), 1)), 1),
-    "IfcBSplineSurface.ControlPoints": (self: r.EntityInstance, m: r.Model): r.Value => fn_IfcMakeArrayOfArray(m, r.attr(self, "CONTROLPOINTSLIST"), 0, r.attr(self, "UUPPER"), 0, r.attr(self, "VUPPER")),
+    "IfcBSplineSurface.ControlPoints": (self: r.EntityInstance, m: r.Model): r.Value => r.aggregateResult(fn_IfcMakeArrayOfArray(m, r.attr(self, "CONTROLPOINTSLIST"), 0, r.attr(self, "UUPPER"), 0, r.attr(self, "VUPPER")), ["ARRAY","ARRAY"]),
     "IfcBSplineSurfaceWithKnots.KnotVUpper": (self: r.EntityInstance, m: r.Model): r.Value => r.sizeof(r.attr(self, "VKNOTS")),
     "IfcBSplineSurfaceWithKnots.KnotUUpper": (self: r.EntityInstance, m: r.Model): r.Value => r.sizeof(r.attr(self, "UKNOTS")),
     "IfcBooleanResult.Dim": (self: r.EntityInstance, m: r.Model): r.Value => r.attr(r.attr(self, "FIRSTOPERAND"), "DIM"),
@@ -3064,14 +3077,14 @@ export const RULES: r.CompiledRules = {
     "IfcCartesianPointList.Dim": (self: r.EntityInstance, m: r.Model): r.Value => fn_IfcPointListDim(m, self),
     "IfcCartesianTransformationOperator.Scl": (self: r.EntityInstance, m: r.Model): r.Value => r.nvl(r.attr(self, "SCALE"), new r.StepReal(1)),
     "IfcCartesianTransformationOperator.Dim": (self: r.EntityInstance, m: r.Model): r.Value => r.attr(r.attr(self, "LOCALORIGIN"), "DIM"),
-    "IfcCartesianTransformationOperator2D.U": (self: r.EntityInstance, m: r.Model): r.Value => fn_IfcBaseAxis(m, 2, r.attr(self, "AXIS1", "IFCCARTESIANTRANSFORMATIONOPERATOR"), r.attr(self, "AXIS2", "IFCCARTESIANTRANSFORMATIONOPERATOR"), undefined),
+    "IfcCartesianTransformationOperator2D.U": (self: r.EntityInstance, m: r.Model): r.Value => r.aggregateResult(fn_IfcBaseAxis(m, 2, r.attr(self, "AXIS1", "IFCCARTESIANTRANSFORMATIONOPERATOR"), r.attr(self, "AXIS2", "IFCCARTESIANTRANSFORMATIONOPERATOR"), undefined), ["LIST"]),
     "IfcCartesianTransformationOperator2DnonUniform.Scl2": (self: r.EntityInstance, m: r.Model): r.Value => r.nvl(r.attr(self, "SCALE2"), r.attr(self, "SCL", "IFCCARTESIANTRANSFORMATIONOPERATOR")),
-    "IfcCartesianTransformationOperator3D.U": (self: r.EntityInstance, m: r.Model): r.Value => fn_IfcBaseAxis(m, 3, r.attr(self, "AXIS1", "IFCCARTESIANTRANSFORMATIONOPERATOR"), r.attr(self, "AXIS2", "IFCCARTESIANTRANSFORMATIONOPERATOR"), r.attr(self, "AXIS3")),
+    "IfcCartesianTransformationOperator3D.U": (self: r.EntityInstance, m: r.Model): r.Value => r.aggregateResult(fn_IfcBaseAxis(m, 3, r.attr(self, "AXIS1", "IFCCARTESIANTRANSFORMATIONOPERATOR"), r.attr(self, "AXIS2", "IFCCARTESIANTRANSFORMATIONOPERATOR"), r.attr(self, "AXIS3")), ["LIST"]),
     "IfcCartesianTransformationOperator3DnonUniform.Scl2": (self: r.EntityInstance, m: r.Model): r.Value => r.nvl(r.attr(self, "SCALE2"), r.attr(self, "SCL", "IFCCARTESIANTRANSFORMATIONOPERATOR")),
     "IfcCartesianTransformationOperator3DnonUniform.Scl3": (self: r.EntityInstance, m: r.Model): r.Value => r.nvl(r.attr(self, "SCALE3"), r.attr(self, "SCL", "IFCCARTESIANTRANSFORMATIONOPERATOR")),
     "IfcCompositeCurve.NSegments": (self: r.EntityInstance, m: r.Model): r.Value => r.sizeof(r.attr(self, "SEGMENTS")),
     "IfcCompositeCurve.ClosedCurve": (self: r.EntityInstance, m: r.Model): r.Value => r.ne(r.attr(r.index(r.attr(self, "SEGMENTS"), r.attr(self, "NSEGMENTS")), "TRANSITION"), E_DISCONTINUOUS),
-    "IfcCompositeCurveOnSurface.BasisSurface": (self: r.EntityInstance, m: r.Model): r.Value => fn_IfcGetBasisSurface(m, self),
+    "IfcCompositeCurveOnSurface.BasisSurface": (self: r.EntityInstance, m: r.Model): r.Value => r.aggregateResult(fn_IfcGetBasisSurface(m, self), ["SET"]),
     "IfcCompositeCurveSegment.Dim": (self: r.EntityInstance, m: r.Model): r.Value => r.attr(r.attr(self, "PARENTCURVE"), "DIM"),
     "IfcCsgPrimitive3D.Dim": (self: r.EntityInstance, m: r.Model): r.Value => 3,
     "IfcCurve.Dim": (self: r.EntityInstance, m: r.Model): r.Value => fn_IfcCurveDim(m, self),
@@ -3092,15 +3105,15 @@ export const RULES: r.CompiledRules = {
     "IfcPlacement.Dim": (self: r.EntityInstance, m: r.Model): r.Value => r.attr(r.attr(self, "LOCATION"), "DIM"),
     "IfcPointOnCurve.Dim": (self: r.EntityInstance, m: r.Model): r.Value => r.attr(r.attr(self, "BASISCURVE"), "DIM"),
     "IfcPointOnSurface.Dim": (self: r.EntityInstance, m: r.Model): r.Value => r.attr(r.attr(self, "BASISSURFACE"), "DIM"),
-    "IfcRationalBSplineCurveWithKnots.Weights": (self: r.EntityInstance, m: r.Model): r.Value => fn_IfcListToArray(m, r.attr(self, "WEIGHTSDATA"), 0, r.attr(self, "UPPERINDEXONCONTROLPOINTS", "IFCBSPLINECURVE")),
-    "IfcRationalBSplineSurfaceWithKnots.Weights": (self: r.EntityInstance, m: r.Model): r.Value => fn_IfcMakeArrayOfArray(m, r.attr(self, "WEIGHTSDATA"), 0, r.attr(self, "UUPPER"), 0, r.attr(self, "VUPPER")),
+    "IfcRationalBSplineCurveWithKnots.Weights": (self: r.EntityInstance, m: r.Model): r.Value => r.aggregateResult(fn_IfcListToArray(m, r.attr(self, "WEIGHTSDATA"), 0, r.attr(self, "UPPERINDEXONCONTROLPOINTS", "IFCBSPLINECURVE")), ["ARRAY"]),
+    "IfcRationalBSplineSurfaceWithKnots.Weights": (self: r.EntityInstance, m: r.Model): r.Value => r.aggregateResult(fn_IfcMakeArrayOfArray(m, r.attr(self, "WEIGHTSDATA"), 0, r.attr(self, "UUPPER"), 0, r.attr(self, "VUPPER")), ["ARRAY","ARRAY"]),
     "IfcRevolvedAreaSolid.AxisLine": (self: r.EntityInstance, m: r.Model): r.Value => r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcCurve", []), r.construct(m, "IfcLine", [r.attr(r.attr(self, "AXIS"), "LOCATION"), r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcVector", [r.attr(r.attr(self, "AXIS"), "Z"), new r.StepReal(1)])])])]),
     "IfcSIUnit.Dimensions": (self: r.EntityInstance, m: r.Model): r.Value => fn_IfcDimensionsForSiUnit(m, r.attr(self, "NAME")),
     "IfcSectionedSpine.Dim": (self: r.EntityInstance, m: r.Model): r.Value => 3,
     "IfcShellBasedSurfaceModel.Dim": (self: r.EntityInstance, m: r.Model): r.Value => 3,
     "IfcSolidModel.Dim": (self: r.EntityInstance, m: r.Model): r.Value => 3,
     "IfcSurface.Dim": (self: r.EntityInstance, m: r.Model): r.Value => 3,
-    "IfcSurfaceCurve.BasisSurface": (self: r.EntityInstance, m: r.Model): r.Value => fn_IfcGetBasisSurface(m, self),
+    "IfcSurfaceCurve.BasisSurface": (self: r.EntityInstance, m: r.Model): r.Value => r.aggregateResult(fn_IfcGetBasisSurface(m, self), ["SET"]),
     "IfcSurfaceOfLinearExtrusion.ExtrusionAxis": (self: r.EntityInstance, m: r.Model): r.Value => r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcVector", [r.attr(self, "EXTRUDEDDIRECTION"), r.attr(self, "DEPTH")])]),
     "IfcSurfaceOfRevolution.AxisLine": (self: r.EntityInstance, m: r.Model): r.Value => r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcCurve", []), r.construct(m, "IfcLine", [r.attr(r.attr(self, "AXISPOSITION"), "LOCATION"), r.complex(m, [r.construct(m, "IfcRepresentationItem", []), r.construct(m, "IfcGeometricRepresentationItem", []), r.construct(m, "IfcVector", [r.attr(r.attr(self, "AXISPOSITION"), "Z"), new r.StepReal(1)])])])]),
     "IfcTable.NumberOfCellsInRow": (self: r.EntityInstance, m: r.Model): r.Value => r.hiindex(r.attr(r.index(r.attr(self, "ROWS"), 1), "ROWCELLS")),

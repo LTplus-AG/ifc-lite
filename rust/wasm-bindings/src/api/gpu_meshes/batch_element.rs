@@ -84,7 +84,7 @@ impl IfcAPI {
                 return;
             }
             let type_plan = self.get_or_build_type_geometry_plan(content, &mut setup.decoder);
-            let rep_maps = type_plan.maps_for(id, &rep_map_ids);
+            let rep_maps = type_plan.body_maps_for(id, &rep_map_ids, &mut setup.decoder);
             if rep_maps.is_empty() {
                 self.record_input_refusals(&setup.decoder, setup.router.length_unit_refused());
                 return;

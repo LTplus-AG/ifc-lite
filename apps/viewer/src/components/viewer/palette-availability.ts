@@ -16,11 +16,12 @@ import { canOpenModelPlan } from './model/open-model-plan';
 import type { AddKind } from './tools/sectionAddActions';
 import { selectedEntityActionTarget } from './selected-entity-actions';
 import { paletteModelBlock } from './palette-model-availability';
+import { photorealRequested } from '@/lib/photoreal/photoreal-state';
 import { hasWorkspaceHistory } from '@/lib/model-placement/history';
 import { isCollabEnabled } from '@/lib/collab/config';
 import type { TranslationKey } from '@/i18n';
 import { useViewerStore, type ViewerState } from '@/store';
-import { canMutate, mutationDenialKey, mutationPermission } from '@/store/mutation-permission';
+import { canMutate, mutationDenialKey, mutationPermission, transientMutationDenialReason } from '@/store/mutation-permission';
 import { hasRetainedShapeOnlyModel, RETAINED_SHAPE_ONLY_REASON } from '@/store/retainedGeometry';
 import { getWebGPUStatus } from '@/hooks/useWebGPU';
 import { selectCanRefreshModels, selectHasModelsLoaded } from '@/hooks/model-presence';
@@ -147,6 +148,8 @@ export function paletteAvailability(command: SurfaceCommandDefinition, context: 
     return blocked('commandPalette.availability.host');
   }
   if (id === 'author:undo' || id === 'author:redo') {
+    const denial = transientMutationDenialReason();
+    if (denial) return blocked(mutationDenialKey(denial));
     if (!hasWorkspaceHistory(s, id === 'author:undo' ? 'undo' : 'redo')) {
       return blocked(id === 'author:undo' ? 'commandPalette.availability.undo' : 'commandPalette.availability.redo');
     }
@@ -226,18 +229,19 @@ export function paletteAvailability(command: SurfaceCommandDefinition, context: 
 }
 
 /** Canonical toggles with known state; do not infer state from command wording. */
-export function paletteToggleState(id: string, s: ViewerState): TranslationKey | undefined {
+export function paletteToggleState(id: string, s: ViewerState, renderActive?: boolean): TranslationKey | undefined {
   if (id === 'vis:structuralGlyphs') return structuralGlyphsVisible(s.typeVisibility,s.structuralViewMode)
     ? 'commandPalette.state.on' : 'commandPalette.state.off';
   if (id === 'view:projection') return s.projectionMode === 'orthographic'
     ? 'shellChrome.mobileToolbar.orthographic' : 'shellChrome.mobileToolbar.perspective';
-  if (id === 'pref:theme' && s.theme !== 'colorful') return s.theme === 'dark'
+  if (id === 'view:render') return (renderActive ?? photorealRequested()) ? 'commandPalette.state.on' : 'commandPalette.state.off';
+  if (id === 'pref:theme') return s.theme === 'dark'
     ? 'settings.general.themeDark' : 'settings.general.themeLight';
   const states: Record<string, boolean> = {
     'view:centreline': s.centrelineOverlayEnabled, 'view:follow-work': s.ribbonContextualTabs,
     'view:move-georef': s.cesiumPlacementEditMode,
     'tool:edit-mode': s.editEnabled, 'pref:tooltips': s.hoverTooltipsEnabled,
-    'pref:hover-outline': s.hoverHighlightEnabled, 'pref:colorful': s.theme === 'colorful',
+    'pref:hover-outline': s.hoverHighlightEnabled,
     'vis:structural-both': (s.structuralViewMode ?? 'both') === 'both',
     'vis:structural-analytical': s.structuralViewMode === 'analytical', 'vis:structural-physical': s.structuralViewMode === 'physical',
     'view:stacked': s.levelDisplayMode === 'stacked',

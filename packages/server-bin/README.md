@@ -20,6 +20,7 @@ The server listens on all IPv4 interfaces (`0.0.0.0`) on port 8080 by default, s
 ```bash
 npx @ifc-lite/server-bin                # start server on PORT (default 8080)
 PORT=3001 npx @ifc-lite/server-bin       # custom port
+npx @ifc-lite/server-bin --port 3001     # same, as a flag
 npx @ifc-lite/server-bin download        # pre-fetch the binary (CI / pre-deploy)
 npx @ifc-lite/server-bin info            # show platform target + cache state
 npx @ifc-lite/server-bin version         # print the package version
@@ -27,6 +28,8 @@ npx @ifc-lite/server-bin help            # full help
 ```
 
 ## Configuration
+
+The server reads its configuration from environment variables only. For convenience, `start` (the default command) also takes each variable below as a flag named after it in kebab case: `--port 3001` sets `PORT`, `--cache-max-age-days 30` sets `CACHE_MAX_AGE_DAYS`, `--ifc-mem-budget-mb=2048` sets `IFC_MEM_BUDGET_MB`. A flag overrides the same variable already set in the environment. An unknown flag or a stray argument is an error (exit code 2) rather than being ignored. `IFC_SERVER_API_TOKEN` / `API_TOKEN` are environment-only, since a command line is readable by other users of the machine.
 
 ```bash
 PORT=8080 \
@@ -51,7 +54,7 @@ npx @ifc-lite/server-bin
 | `REQUEST_TIMEOUT_SECS` | `300` | Per-request timeout |
 | `INITIAL_BATCH_SIZE` | `100` | First streaming batch size (snappy first paint) |
 | `MAX_BATCH_SIZE` | `1000` | Steady-state streaming batch size (throughput) |
-| `CACHE_MAX_AGE_DAYS` | `7` | Parsed and stored, but nothing reads it yet: the server does no age-based cache eviction |
+| `CACHE_MAX_AGE_DAYS` | `7` | Cache entries written more than this many days ago are misses on read and are deleted by a sweep that runs at startup and then hourly; a re-parse writes a fresh entry. `0` keeps entries until deleted. Needs a server binary from this release or later: an older fallback binary (see [When a version has no release binaries](#when-a-version-has-no-release-binaries)) ignores it and never expires entries |
 | `CORS_ORIGINS` | `http://localhost:3000`, `:5173` and the `127.0.0.1` equivalents | Comma-separated allowed origins (`*` for all, development only) |
 | `IFC_SERVER_API_TOKEN` (or `API_TOKEN`) | unset | Bearer token required on the parse and cache routes; unset leaves them open and logs a warning. Health stays open |
 | `IFC_STREAM_IDLE_TIMEOUT_SECS` | `600` | Close a connection whose socket write makes no progress this long (`0` disables) |
@@ -77,9 +80,9 @@ console.log(`Binary at ${path}`);
 const info = getBinaryInfo();
 console.log(`Platform: ${info.platform.targetTriple}, cached: ${info.isCached}`);
 
-// Run the server (configured through the environment variables above);
-// resolves with the exit code
-const exitCode = await runBinary();
+// Run the server, configured through the environment variables above
+// (default: process.env); resolves with the exit code
+const exitCode = await runBinary([], { env: { ...process.env, PORT: '3001' } });
 ```
 
 ## Supported platforms
@@ -89,6 +92,9 @@ const exitCode = await runBinary();
 | macOS | x64 (Intel) ✅ &nbsp; arm64 (Apple Silicon) ✅ |
 | Linux | x64 glibc ✅ &nbsp; arm64 glibc ✅ &nbsp; x64 musl (Alpine) ✅ |
 | Windows | x64 ✅ |
+
+The Linux glibc builds need glibc 2.35 or newer (Ubuntu 22.04, Debian 12,
+`node:*-bookworm-slim`). CI fails a release whose binary needs more.
 
 ## Skip auto-download
 
@@ -123,7 +129,7 @@ cargo build --release
 
 | Function | Description |
 |---|---|
-| `runBinary(args?)` | Run the server with optional args — resolves with exit code |
+| `runBinary(args?, { env? })` | Run the server with the given environment (default `process.env`) — resolves with exit code. `args` go to the binary verbatim; it reads no configuration flags, so configure it through `env` |
 | `ensureBinary(onProgress?)` | Download if missing — resolves with binary path |
 | `downloadBinary(onProgress?)` | Force re-download — resolves with binary path |
 | `getBinaryInfo()` | Returns `{ platform, binaryPath, cacheDir, isCached }` |

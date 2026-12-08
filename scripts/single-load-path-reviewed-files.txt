@@ -1,0 +1,19 @@
+# #12216 viewer production files reviewed to call an IFC/IFCX parser entry
+# point. Gate and rules: scripts/check-single-load-path.mjs.
+# Row: <count> <path>  # <reason>. Count is the file's reviewed calls; the
+# reason says why the parse is the loadFile path or publishes no model.
+4 apps/viewer/src/hooks/useIfcLoader.ts  # loadFile itself: main-thread and worker STEP parse, IFCX branch
+1 apps/viewer/src/hooks/ingest/viewerModelIngest.ts  # parseIfcxViewerModel, the IFCX parse loadFile's IFCX branch calls
+1 apps/viewer/src/hooks/ingest/federatedIfcxComposition.ts  # parseFederatedIfcx, the composed-IFCX parse loadFile's IFCX branch calls (#12217)
+2 apps/viewer/src/store/slices/collabSlice.ts  # collab room: parses IFCX snapshots of the CRDT (owner geometry seed, recipient rebuild), not a file load
+1 apps/viewer/src/lib/collab/owner-seed.ts  # calls the injected deps.parseIfcx (wired in collabSlice) to re-read IFCX geometry for the room seed; publishes no model
+1 apps/viewer/src/lib/collab/room-reconstruct.ts  # calls the injected deps.parseIfcx on CRDT snapshots to rebuild room models; a CRDT re-derivation, not a file load
+2 apps/viewer/src/lib/collab/room-step-source.ts  # parses the room's portable STEP blob to bind symbolic rows onto the rebuilt room model; publishes no model
+2 apps/viewer/src/lib/collab/share-scope.ts  # re-parses the effective exported STEP of an edited model to seed the room; publishes no model
+2 apps/viewer/src/lib/actions/new-ifc-file.ts  # verifies a generated scaffold; the load itself is dispatched to loadFile via the load-file event
+2 apps/viewer/src/lib/effective-ifc-store.ts  # re-parses an export of the live mutation view for material queries; publishes no model
+2 apps/viewer/src/lib/appearance/query-scope.ts  # parses an exported effective IFC snapshot to evaluate an appearance filter; publishes no model
+2 apps/viewer/src/lib/export/section-export.tsx  # re-parses section-cropped STEP as merge-export input; publishes no model
+2 apps/viewer/src/components/mcp/playground-dispatcher.ts  # MCP playground route: headless BimContext, never enters the viewer store
+2 apps/viewer/src/components/mcp/playground-geometry-source.ts  # MCP playground route: re-parses edited bytes for its own mesher, never enters the viewer store
+2 apps/viewer/src/workers/idsValidation.worker.ts  # IDS validation worker parses its own copy of a loaded model's source; publishes no model

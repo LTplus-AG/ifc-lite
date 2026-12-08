@@ -171,7 +171,7 @@ export function useAnonymizedExportSet(active: boolean): AnonymizedExportSetResu
   const related = useMemo(() => {
     if (!targetModel?.ifcDataStore || seeds.length === 0) return null;
     return collectRelatedEntities(targetModel.ifcDataStore, seeds, options);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `options` is a plain object recreated on every setOption; its own identity is the intended dependency, not a deep-equality trap
+    // `options` is a plain object recreated on every setOption; its own identity is the intended dependency, not a deep-equality trap
   }, [targetModel, seeds, options]);
 
   const lockedIds = useMemo(() => lockedAnonymizedIds(related, seeds), [related, seeds]);

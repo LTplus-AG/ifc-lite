@@ -37,6 +37,8 @@ fn world_position(mesh: &MeshData, vertex: usize) -> [f64; 3] {
     ]
 }
 
+/// The midpoint of a tube side-0 vertex pair: the edge point offset along the
+/// local z only, which is global Z for these edges in the xy plane.
 fn pair_midpoint(mesh: &MeshData, first: usize) -> [f64; 3] {
     let a = world_position(mesh, first);
     let b = world_position(mesh, first + 1);
@@ -67,8 +69,8 @@ fn ifcopenshell_exported_edge_curve_honors_curve_sense_and_orientation() {
     let polyline = member_mesh(&result, polyline_id);
     assert_eq!(
         polyline.positions.len(),
-        6 * 3,
-        "two spans must share one ribbon vertex pair at the bend"
+        (4 * 3 * 2 + 2 * 4) * 3,
+        "two spans must share one tube vertex pair per side at the bend"
     );
     let polyline_start = pair_midpoint(polyline, 0);
     let polyline_bend = pair_midpoint(polyline, 2);
@@ -88,7 +90,9 @@ fn ifcopenshell_exported_edge_curve_honors_curve_sense_and_orientation() {
         circle.positions.len() > 6 * 3,
         "a circle arc must be sampled"
     );
-    let centers: Vec<_> = (0..circle.positions.len() / 3)
+    // Side 0 comes first: a quarter of the vertices before the eight cap ones.
+    let side = (circle.positions.len() / 3 - 8) / 4;
+    let centers: Vec<_> = (0..side)
         .step_by(2)
         .map(|vertex| pair_midpoint(circle, vertex))
         .collect();

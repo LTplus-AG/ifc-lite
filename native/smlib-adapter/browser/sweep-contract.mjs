@@ -96,11 +96,12 @@ export async function runSweepContract(transport, incarnation) {
     return { min, max };
   }
   const near = (actual, expected) => actual.every((value, i) => Math.abs(value - expected[i]) <= 0.002);
-  async function witness({ bytes, loops, segments }, format, check) {
+  // Volume accuracy is a tenth of each witness's band, as in the Rust twins.
+  async function witness({ bytes, loops, segments }, format, band, check) {
     const handle = await uploadSweep(transport, sessionId, bytes, { loops, segments, format }, incarnation);
     const solid = new Uint8Array(handle.bytes);
     try {
-      const volume = scalar(await call(6, session, solid, f64(1e-8)), true);
+      const volume = scalar(await call(6, session, solid, f64(band / 10)), true);
       assert(scalar(await call(7, session, solid), false) === 1, 'SDK manifold solid');
       await check(volume, solid);
       return volume;
@@ -111,7 +112,7 @@ export async function runSweepContract(transport, incarnation) {
     const regions = [];
     for (const { loops, area, half, halfDisk = false, oblique = false } of REGION_CASES) {
       const height = oblique ? 2.4 : 3;
-      regions.push(await witness(regionRecipe(loops, oblique), 1, async (volume, solid) => {
+      regions.push(await witness(regionRecipe(loops, oblique), 1, 1e-5, async (volume, solid) => {
         assert(Math.abs(volume - area * height) <= area * height * 1e-5, 'ordered-region volume witness');
         const values = await positions(solid), { min, max } = bounds(values);
         assert(near(min, [-half, halfDisk ? 0 : -half, 0]) && near(max, [half + (oblique ? 1.8 : 0), half, height]),
@@ -125,7 +126,7 @@ export async function runSweepContract(transport, incarnation) {
     }
     const disks = [];
     for (const curved of [false, true]) {
-      disks.push(await witness(diskRecipe(curved), 2, async (volume, solid) => {
+      disks.push(await witness(diskRecipe(curved), 2, 1e-4, async (volume, solid) => {
         const expected = Math.PI * 0.25 * 0.25 * (curved ? TAU : 5);
         assert(Math.abs(volume - expected) <= expected * 1e-4, 'rational pipe volume witness');
         if (!curved) {
@@ -139,7 +140,7 @@ export async function runSweepContract(transport, incarnation) {
     [3, 4, 4, 4].forEach((value, i) => tetraView.setUint32(i * 4, value, true));
     [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1].forEach((value, i) => tetraView.setFloat64(16 + i * 8, value, true));
     [0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3, 0, 1, 2, 3].forEach((value, i) => tetraView.setUint32(112 + i * 4, value, true));
-    const faceSet = await witness({ bytes: new Uint8Array(tetra), loops: 1, segments: 4 }, 3, async (volume) => {
+    const faceSet = await witness({ bytes: new Uint8Array(tetra), loops: 1, segments: 4 }, 3, 1e-6, async (volume) => {
       assert(Math.abs(volume - 1 / 6) <= 1e-6, 'face-set volume witness');
     });
     // Actual ABI cleanup: an invalid chunk discards, a later commit refuses it.

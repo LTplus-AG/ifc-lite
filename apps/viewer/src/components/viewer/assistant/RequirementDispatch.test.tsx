@@ -15,8 +15,8 @@ import 'fake-indexeddb/auto';
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { act } from 'react';
-import { render, click, cleanup, waitFor } from '@/test/render';
-import { useViewerStore } from '@/store';
+import { render, renderCommits, click, cleanup, waitFor } from '@/test/render';
+import { useViewerStore, type FederatedModel } from '@/store';
 import { seedAuthoringSample } from '@/test/authoring-sample-fixture';
 import { captureEvidence } from '@/lib/assistant/evidence';
 import { replaceEvidence, useAssistant, cancelAssistant } from '@/lib/assistant/conversation';
@@ -342,6 +342,37 @@ test('#7375 the IDS draft targets the IFC version of the loaded model', async ()
   assert.deepEqual(entry.document.specifications[0].ifcVersions, ['IFC2X3']);
 });
 
+// How the loader registers a model: the placeholder schema IFC4, and `loadFormat` only once finalized.
+for (const [label, row] of [
+  ['a GLB', { schemaVersion: 'IFC4', loadFormat: 'glb', loadState: 'complete' }],
+  ['a model still loading', { schemaVersion: 'IFC4', loadFormat: undefined, loadState: 'pending' }],
+] as const) test(`${label} beside the IFC model is not an IFC4 target for the IDS draft (#12221)`, async () => {
+  await converse();
+  const models = new Map<string, FederatedModel>([...useViewerStore.getState().models].map(([id, model]) => [id, { ...model, schemaVersion: 'IFC2X3' as const }]));
+  const [ifc] = models.values();
+  models.set('other', { ...ifc, id: 'other', name: 'other', ...row });
+  useViewerStore.setState({ models });
+  const ui = await mount();
+  click(button(card(ui, 'Native checks and documents')!, /Prepare native drafts/));
+  const ids = card(ui, 'Review IDS draft')!;
+  await waitFor(() => /Native IDS audit: 0 errors/.test(ids.textContent ?? ''), 'the IDS draft audits clean');
+  click(button(ids, /Dry run on loaded models/));
+  await waitFor(() => !button(ids, /Save to IDS library/).disabled, 'the IDS draft dry-runs');
+  click(button(ids, /Save to IDS library/));
+  const entry = loadDefinitionLibrary().library.entries.find(candidate => candidate.kind === 'ids');
+  assert.ok(entry?.kind === 'ids');
+  assert.deepEqual(entry.document.specifications[0].ifcVersions, ['IFC2X3'], 'IFC4 is not added for the GLB');
+});
+
+test('with only a model still loading, the IDS draft keeps the IFC4 default (#12221)', async () => {
+  await converse();
+  const models = new Map<string, FederatedModel>([...useViewerStore.getState().models].map(([id, model]) => [id, { ...model, loadFormat: undefined, loadState: 'streaming-geometry' as const }]));
+  useViewerStore.setState({ models });
+  const ui = await mount();
+  click(button(card(ui, 'Native checks and documents')!, /Prepare native drafts/));
+  assert.ok(card(ui, 'Review IDS draft'), 'the IDS draft is prepared, not refused');
+});
+
 test('#7375 with only IFC5 models loaded the IDS draft is refused, not targeted at IFC4', async () => {
   await converse();
   const { models } = useViewerStore.getState();
@@ -392,4 +423,20 @@ test('#7375 with an IFC4 and an IFC5 model loaded the IDS draft says which model
   click(button(card(ui, 'Native checks and documents')!, /Prepare native drafts/));
   assert.ok(card(ui, 'Review IDS draft'), 'the IFC4 model is still checked');
   assert.match(ui.textContent ?? '', /The IDS draft does not check 1 loaded model: IDS has no version for its IFC schema/);
+});
+
+// #12305: the withdrawal was an effect, so the commit that made the drafts stale still lacked the notice (it showed only the Prepare button).
+test('#12305 RequirementDispatch announces the withdrawal on the first commit after the drafts go stale', async () => {
+  await converse();
+  const ui = renderCommits(<SemanticProposalReview />, root => ({
+    withdrawn: /the unsaved drafts were withdrawn/.test(root.textContent ?? ''),
+    drafts: card(root, 'Review IDS draft') !== null,
+  }));
+  await waitFor(() => card(ui.container, 'Native checks and documents') !== null, 'the native targets show');
+  click(button(card(ui.container, 'Native checks and documents')!, /Prepare native drafts/));
+  assert.ok(card(ui.container, 'Review IDS draft'), 'the drafts are prepared');
+  const { models } = useViewerStore.getState();
+  const commits = ui.during(() => useViewerStore.setState({ models: new Map([...models].map(([id, model]) => [id, { ...model, schemaVersion: 'IFC2X3' as const }])) }));
+  assert.ok(commits.length > 0);
+  assert.deepEqual(commits[0], { withdrawn: true, drafts: false });
 });

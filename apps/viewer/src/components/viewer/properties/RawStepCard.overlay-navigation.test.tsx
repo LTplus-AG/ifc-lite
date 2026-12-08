@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { afterEach, it } from 'node:test';
 import { IfcParser } from '@ifc-lite/parser';
 import { MutablePropertyView } from '@ifc-lite/mutations';
-import { render, cleanup, click } from '@/test/render.js';
+import { render, renderCommits, cleanup, click } from '@/test/render.js';
 import { useViewerStore } from '@/store';
 import { RawStepCard } from './RawStepCard.js';
 
@@ -61,4 +61,19 @@ it('#5249 Raw STEP wrapper navigation follows an overlay-created wrapper', async
     entityType="IfcLocalPlacement" dataStore={dataStore} enableEditing />);
   follow(ui, wrapper.expressId);
   assert.ok(ui.querySelector('span[title$=" #4"]'), 'navigation passes through the created wrapper to #4');
+});
+
+const header = (container: HTMLElement) => container.querySelector('span.tracking-wide')?.textContent;
+
+it('#12305 a new selection shows its own entity on its first commit, not the drilled one', async () => {
+  const { dataStore } = await setup();
+  const ui = renderCommits(<RawStepCard modelId="raw-step-model" entityId={1}
+    entityType="IfcLocalPlacement" dataStore={dataStore} enableEditing />,
+  header);
+  follow(ui.container, 2);
+  assert.equal(header(ui.container), 'Unknown #3', 'drilled through the #2 wrapper');
+
+  const commits = ui.rerender(<RawStepCard modelId="raw-step-model" entityId={4}
+    entityType="IfcCartesianPoint" dataStore={dataStore} enableEditing />);
+  assert.deepEqual(commits, ['IfcCartesianPoint #4']);
 });

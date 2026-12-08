@@ -4,7 +4,6 @@
     "jsx": "react-jsx",
     "outDir": "./dist",
     "rootDir": "../..",
-    "baseUrl": ".",
     "paths": {
       "@/*": ["./src/*"],
       "@ifc-lite/viewer-retained": ["./src/lib/retained/index.ts"],
@@ -22,6 +21,7 @@
       "@ifc-lite/query": ["../../packages/query/src"],
       "@ifc-lite/spatial": ["../../packages/spatial/src"],
       "@ifc-lite/data": ["../../packages/data/src"],
+      "@ifc-lite/data/yield": ["../../packages/data/src/yield"],
       "@ifc-lite/export": ["../../packages/export/src"],
       "@ifc-lite/export/merged-exporter": ["../../packages/export/src/merged-exporter"],
       "@ifc-lite/cache/chunk-inflate-pool": ["../../packages/cache/src/chunk-inflate-pool"],
@@ -46,6 +46,8 @@
       "@ifc-lite/sandbox": ["../../packages/sandbox/src"],
       "@ifc-lite/sandbox/schema": ["../../packages/sandbox/src/bridge-schema"],
       "@ifc-lite/plugin-api": ["../../packages/plugin-api/src"],
+      "@ifc-lite/host-protocol": ["../../packages/host-protocol/src"],
+      "@ifc-lite/host-protocol/*": ["../../packages/host-protocol/src/*"],
       "@ifc-lite/source-dalux": ["../../packages/source-dalux/src"],
       "@ifc-lite/source-dropbox": ["../../packages/source-dropbox/src"],
       "@ifc-lite/source-msgraph": ["../../packages/source-msgraph/src"]

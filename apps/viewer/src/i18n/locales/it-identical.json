@@ -1,4 +1,12 @@
 {
+  "ribbon.view.render": {
+    "value": "Render",
+    "reason": "ribbon.view.render: “render” is the established Italian term for a computed image and for the command that makes one."
+  },
+  "renderPanel.start": {
+    "value": "Render",
+    "reason": "renderPanel.start: the button that starts a render; “render” is the established Italian term, as on the ribbon (ribbon.view.render)."
+  },
   "activityTray.announce": {
     "value": "{title}: {status}",
     "reason": "activityTray.announce: Announcement joins the supplied title, optional subject and already resolved status; punctuation adds no English wording."
@@ -634,6 +642,10 @@
   "gaussianCapture.format.splat": {
     "value": ".splat",
     "reason": "gaussianCapture.format.splat: This is the literal file-extension choice used by the export/import control, not a translatable description."
+  },
+  "gaussianCapture.format.gltf": {
+    "value": "glTF",
+    "reason": "gaussianCapture.format.gltf: glTF is the Khronos format name, not a translatable description."
   },
   "geometryExport.editCard.axisX": {
     "value": "X",

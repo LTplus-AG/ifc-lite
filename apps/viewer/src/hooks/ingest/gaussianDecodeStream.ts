@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import { createChunkDataPool, readPly, readSplat, ReadStream, type ChunkSource } from '@playcanvas/splat-transform';
 import { inspectGaussianDecodeAdmission } from './gaussianAdmission.js';
+import { readGltfSplatRows, type GltfSplatLayout } from './gaussianGltf.js';
 import { validateGaussianDecoded, gaussianDecodedChannels } from './gaussianDecoded.js';
 import type { GaussianCaptureSummary } from './gaussianDecodeSession.js';
 import { GAUSSIAN_LAYERS, materializeGaussianLayers } from './gaussianMaterialize.js';
@@ -96,10 +97,48 @@ interface Decoder {
   readonly count: number;
   readonly shDegree: 0 | 1 | 2 | 3;
   readonly chunkSize: number;
+  /** A glTF capture's node transform, carried into the summary for placement. */
+  readonly sourceTransform?: readonly number[];
   decodeRange(start: number, end: number): Promise<{ rows: number; columns: { name: string; data: Float32Array }[]; read: (row: number, axis: number) => number }>;
   recycle(columns: Iterable<{ name: string; data: Float32Array }>): void;
   clearRecycled(): void;
   close(): Promise<void>;
+}
+
+/** Column arrays handed back by the consumer (or by the summary pass), reused as decode destinations. */
+function columnPool() {
+  const free = new Map<string, Float32Array[]>();
+  return {
+    take(name: string, length: number): Float32Array {
+      const list = free.get(name);
+      const index = list ? list.findIndex(array => array.length === length) : -1;
+      return index >= 0 ? list!.splice(index, 1)[0] : new Float32Array(length);
+    },
+    recycle(columns: Iterable<{ name: string; data: Float32Array }>) {
+      for (const { name, data } of columns) {
+        if (!(data instanceof Float32Array) || data.buffer.byteLength === 0) continue; // detached or foreign
+        const list = free.get(name) ?? [];
+        if (list.length < 2) list.push(data); // one window in use, one prefetched
+        free.set(name, list);
+      }
+    },
+    clearRecycled: () => free.clear(),
+  };
+}
+
+/** KHR_gaussian_splatting rows range-read straight from the GLB's accessors; no upstream reader. */
+function openGltfDecoder(file: File, layout: GltfSplatLayout, windowRows: number): Decoder {
+  const { count } = layout;
+  const shDegree = layout.shDegree as 0 | 1 | 2 | 3; // admission refused degrees past the launch limit
+  const pool = columnPool();
+  return {
+    count, shDegree, chunkSize: Math.max(1, Math.min(windowRows, count)), sourceTransform: layout.sourceTransform,
+    recycle: pool.recycle, clearRecycled: pool.clearRecycled, close: async () => {},
+    async decodeRange(start, end) {
+      const { columns, positions } = await readGltfSplatRows(file, layout, start, end, pool.take);
+      return { rows: end - start, columns, read: (row, axis) => positions[row * 3 + axis] };
+    },
+  };
 }
 
 async function openDecoder(file: File, windowRows: number): Promise<Decoder> {
@@ -108,6 +147,7 @@ async function openDecoder(file: File, windowRows: number): Promise<Decoder> {
   if (admission.kind !== 'capture') {
     throw new Error(admission.kind === 'invalid' ? admission.reason : 'Not a Gaussian capture.');
   }
+  if (admission.format === 'gltf-splat') return openGltfDecoder(file, admission.layout, windowRows);
   const layout: GaussianPositionLayout = gaussianPositionLayout(new Uint8Array(head), admission.format, admission.recordStride);
   const input = new BlobReadSource(file);
   // Upstream allocates record scratch outside the pool's retained-byte cap; a chunk never exceeds SCRATCH_BYTES of records.
@@ -132,24 +172,9 @@ async function openDecoder(file: File, windowRows: number): Promise<Decoder> {
     const shDegree = meta.shBands as 0 | 1 | 2 | 3;
     gaussianDecodedChannels(count, shDegree);
     const opened = source;
-    // Column arrays handed back by the consumer (or by the summary pass), reused as decode destinations.
-    const free = new Map<string, Float32Array[]>();
-    const take = (name: string, length: number): Float32Array => {
-      const list = free.get(name);
-      const index = list ? list.findIndex(array => array.length === length) : -1;
-      return index >= 0 ? list!.splice(index, 1)[0] : new Float32Array(length);
-    };
+    const { take, recycle, clearRecycled } = columnPool();
     return {
-      count, shDegree, chunkSize, close,
-      recycle(columns) {
-        for (const { name, data } of columns) {
-          if (!(data instanceof Float32Array) || data.buffer.byteLength === 0) continue; // detached or foreign
-          const list = free.get(name) ?? [];
-          if (list.length < 2) list.push(data); // one window in use, one prefetched
-          free.set(name, list);
-        }
-      },
-      clearRecycled: () => free.clear(),
+      count, shDegree, chunkSize, close, recycle, clearRecycled,
       /** Decode rows [start, end) (chunk-aligned window, sliced) with their source centre reader. */
       async decodeRange(start, end) {
         const first = Math.floor(start / chunkSize);
@@ -278,6 +303,12 @@ export async function openGaussianDecodeStream(
       const shared = await remote;
       for (const [index, range] of others.entries()) parts.push(shared[index] ?? await summarizeWith(decoder, range[0], range[1]));
       summary = mergeGaussianSummaries(parts, count, shDegree);
+    }
+    // The file is the source of truth for its node transform on both paths: set it from the
+    // decoder, and drop one a `known` summary carries for a file that has none.
+    if (summary.sourceTransform !== decoder.sourceTransform) {
+      const { sourceTransform: _known, ...fromFile } = summary;
+      summary = decoder.sourceTransform ? { ...fromFile, sourceTransform: decoder.sourceTransform } : fromFile;
     }
     const origin = summary.decodeOrigin;
     const decodeRows = async (start: number, rows: number) => {

@@ -118,7 +118,6 @@ function runSymbolicParse(
     collection.free();
   }
   if (debug) {
-    // eslint-disable-next-line no-console
     console.log(
       `[annotations] parsed ${source.byteLength} bytes → ${flat.polyOwner.length} polylines, `
       + `${flat.circleOwner.length} circles, ${flat.textOwner.length} texts, `
@@ -157,11 +156,12 @@ function runProfilesParse(processor: GeometryProcessor, source: Uint8Array): Fla
  *
  * Two jobs arriving in the same tick (a model with both grids and alignments)
  * would otherwise both `await processor.init()` concurrently. `IfcLiteBridge`
- * guards on a PER-INSTANCE flag and wasm-bindgen's `__wbg_init` guards on a
- * module-level `wasm` binding that is only assigned AFTER its await, so both
- * pass both guards and the ~3.9 MB module is instantiated twice — two
+ * guards on a PER-INSTANCE flag, and before wasm-bindgen 0.2.130 `__wbg_init`
+ * guarded on a module-level `wasm` binding assigned only AFTER its await, so
+ * both passed both guards and the ~3.9 MB module was instantiated twice — two
  * `WebAssembly.Memory`s in a worker whose entire purpose is to bound memory.
- * In the worker the module is always cold, so this is the normal path.
+ * 0.2.130 shares the in-flight init; the queue keeps the worker independent
+ * of that. In the worker the module is always cold, so this is the normal path.
  *
  * `runParse` is fully synchronous, so serialising costs nothing: the only
  * concurrency ever available here was the init overlap.

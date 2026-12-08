@@ -8,7 +8,7 @@
 
 import { logger } from './logger.js';
 import { readModelInput, type ModelInput } from './model-input.js';
-import { IfcParser, IfcInputError, validateStepInput, type IfcDataStore } from '@ifc-lite/parser';
+import { IfcParser, IfcInputError, assertParsedEntities, validateStepInput, type IfcDataStore } from '@ifc-lite/parser';
 import { createBimContext, type BimContext } from '@ifc-lite/sdk';
 import { HeadlessBackend } from './headless-backend.js';
 import { createStreamingViewerAdapter, createStreamingVisibilityAdapter } from './streaming-viewer.js';
@@ -42,7 +42,6 @@ export async function loadIfcBytes(
   }
 }
 
-/** Bytes {@link parseIfcBytes} refused before parsing: empty, not STEP, truncated, or with no DATA section. */
 /** The `scan:` diagnostics each loaded store was parsed with (#7610). */
 const incompleteScans = new WeakMap<IfcDataStore, readonly string[]>();
 
@@ -56,6 +55,7 @@ export function scanCompletenessWarnings(store: IfcDataStore): readonly string[]
   return incompleteScans.get(store) ?? [];
 }
 
+/** Bytes {@link parseIfcBytes} refused: empty, not STEP, truncated, with no DATA section, or with no readable entity. */
 export class IfcBytesRejectedError extends Error {
   constructor(message: string) {
     super(message);
@@ -73,12 +73,15 @@ export async function parseIfcBytes(
   label = 'input',
 ): Promise<IfcDataStore> {
   try {
-    bytes = await validateStepInput(bytes, label);
+    return await parseValidStep(await validateStepInput(bytes, label), label);
   } catch (error) {
     if (!(error instanceof IfcInputError)) throw error;
     throw new IfcBytesRejectedError(error.message);
   }
+}
 
+/** Parse bytes that passed {@link validateStepInput}; throws `IfcInputError` for a store with no entity. */
+async function parseValidStep(bytes: Uint8Array, label: string): Promise<IfcDataStore> {
   const parser = new IfcParser();
 
   // Capture the parser's internal console.log/warn during parsing and route
@@ -110,13 +113,16 @@ export async function parseIfcBytes(
       // detail: every command would otherwise answer, and `mutate`/`export`
       // write, from a model missing records with nothing said (#7610). So
       // those go to stderr at warn level, which keeps stdout clean for
-      // payloads; the rest stays debug.
+      // payloads; the rest stays debug. A `schema:` line (an IFC 4.4 draft
+      // read as IFC4X3) is a warning too, but the model is not short.
       onDiagnostic: (m: string) => {
-        if (!m.startsWith('scan: ')) return logger.debug(`parser: ${m}`);
-        scanWarnings.push(m);
+        const short = m.startsWith('scan: ');
+        if (!short && !m.startsWith('schema: ')) return logger.debug(`parser: ${m}`);
+        if (short) scanWarnings.push(m);
         logger.warn(`Warning: ${label}: ${m}`);
       },
     });
+    assertParsedEntities(store, bytes, label); // a DATA section of only unreadable records is not a model
     store.fileSize = bytes.byteLength;
     if (scanWarnings.length > 0) incompleteScans.set(store, scanWarnings);
     return store;

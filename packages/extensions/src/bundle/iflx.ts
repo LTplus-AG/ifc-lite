@@ -206,7 +206,6 @@ export function unpackBundleWithSignature(
       // shared path. Log to help diagnose corrupted envelopes; treat
       // as unsigned rather than fail-closed (the user explicitly
       // opted into reading an unsigned bundle if they end up here).
-      // eslint-disable-next-line no-console
       console.warn(
         '[iflx] Signature envelope re-parse failed; treating bundle as unsigned.',
         err instanceof Error ? err.message : err,

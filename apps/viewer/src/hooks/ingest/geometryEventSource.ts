@@ -62,7 +62,8 @@ export interface GeometryKernelLoad {
    * here. The refusal is reported and the model record marked; the caller ends
    * its load UI and returns.
    */
-  refuseSource(format: string, byteLength: number, request: Pick<GeometryEventRequest, 'modelId' | 'activity'>): boolean;
+  /** The refusal goes to the error card and to `onLoadError`, this load's caller (#9497): the failed row is dropped. */
+  refuseSource(format: string, byteLength: number, request: Pick<GeometryEventRequest, 'modelId' | 'activity'> & { onLoadError?: (message: string) => void }): boolean;
   /** The kernel's own event stream; absent for exact, which streams through `processAdaptive`. */
   events?(request: GeometryEventRequest): AsyncIterable<StreamingGeometryEvent>;
   /** A geometry failure this kernel words itself; `retry` replaces the load's own (a retained run out of memory retries exact). */
@@ -90,10 +91,11 @@ export function beginGeometryKernel(
    * Required, so no caller hands the retained engine an empty file by default. `hasSourceBytes`
    * is false for a processed model: the server's exact geometry is all there is. Such a load is
    * exact whatever the setting, and never waits for, fetches or arms the retained engine.
+   * `exact` likewise: a model reopened after a failed replacement keeps the kernel it loaded with.
    */
-  source: { hasSourceBytes: boolean },
+  source: { hasSourceBytes: boolean; exact?: boolean },
 ): GeometryKernelLoad {
-  if (!file || !source.hasSourceBytes) return EXACT_GEOMETRY_KERNEL;
+  if (!file || !source.hasSourceBytes || source.exact) return EXACT_GEOMETRY_KERNEL;
   // `retainedKernel` is `null` in the default viewer (the alias maps to off.ts).
   return retainedKernel?.begin(file, target, retry) ?? EXACT_GEOMETRY_KERNEL;
 }

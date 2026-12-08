@@ -43,8 +43,8 @@ function ownedBy(tab: RibbonTabId, key: RibbonKey): boolean {
  * else in the catalogue must land on its control.
  */
 const NOT_RENDERED_IN_THIS_STATE: RibbonKey[] = [
-  'ribbon.themeSwitchToLight', // the theme is light, so the switch offers dark
-  'ribbon.themeSwitchToLightTooltip',
+  'ribbon.themeMenuLightTooltip', // the theme preference is System, so the switch states that one
+  'ribbon.themeMenuDarkTooltip',
   'ribbon.infoTooltip', // Radix tooltip content, only mounted on hover
   'ribbon.expand', // ribbon is expanded
   'ribbon.file.refreshModelsTooltip', // no models loaded
@@ -53,6 +53,9 @@ const NOT_RENDERED_IN_THIS_STATE: RibbonKey[] = [
   'ribbon.file.shareTooltip',
   'ribbon.file.roomTooltip',
   'ribbon.file.roomNotJoinedTooltip',
+  'ribbon.view.renderBlockedSection', // refusal toasts appear after a Render startup attempt
+  'ribbon.view.renderBlockedWorld',
+  'ribbon.view.renderBlockedEmpty',
   'ribbon.view.worldShowTooltip', // Cesium is enabled
   'ribbon.view.moveGeorefStopTooltip', // not in placement mode
   'ribbon.view.structural.bothTooltip', // no model: the unavailable reason replaces each structural tooltip
@@ -61,6 +64,10 @@ const NOT_RENDERED_IN_THIS_STATE: RibbonKey[] = [
   'ribbon.view.structural.deriveTooltip',
   'ribbon.view.structuralGlyphsTooltip',
   'ribbon.view.structuralGlyphsMaskedTooltip', // the glyphs are not masked by Physical
+  'ribbon.view.saveHostView', // Save view is offered only while an embedding host listens for views
+  'ribbon.view.saveHostViewTooltip',
+  'ribbon.view.saveHostViewDone', // toasts of the Save view command
+  'ribbon.view.saveHostViewNoModel',
   'ribbon.elements.selectionGroup', // a selection exists
   'ribbon.analyze.validateGroup', // Analyze group browser is closed
   'ribbon.analyze.compareGroup',
@@ -123,6 +130,7 @@ beforeEach(() => {
     cesiumAvailable: true,
     cesiumEnabled: true,
     cesiumPlacementEditMode: false,
+    themePreference: 'system',
   }));
 });
 
@@ -151,19 +159,25 @@ describe('RibbonToolbar localization (#4785)', () => {
     assert.equal(panel.getAttribute('aria-labelledby'), tabs[2].id);
   });
 
-  it('puts each key translation on the control that showed its English, on every tab', () => {
+  it('puts each key translation on the control that showed its English, on every tab', async () => {
     const container = render(<RibbonToolbar />);
     registerLocale('ribbon-pseudo', PSEUDO);
     const english = new Map<RibbonTabId, Map<string, string>>();
     for (const tab of TABS) {
-      showTab(container, tab);
+      await act(async () => {
+        showTab(container, tab);
+        if (tab === 'view') await import('./tabs/ViewTab');
+      });
       english.set(tab, readableSlots(container));
     }
 
     act(() => setLocale('ribbon-pseudo'));
     const covered = new Set<RibbonKey>();
     for (const tab of TABS) {
-      showTab(container, tab);
+      await act(async () => {
+        showTab(container, tab);
+        if (tab === 'view') await import('./tabs/ViewTab');
+      });
       const before = english.get(tab) ?? new Map<string, string>();
       const after = readableSlots(container);
       assert.equal(after.size, before.size, `${tab}: same readable slots in both locales`);

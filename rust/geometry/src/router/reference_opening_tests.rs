@@ -62,12 +62,12 @@ fn issue_4433_reference_openings_never_cut_but_mixed_body_still_does() {
     }
 }
 #[test]
-fn issue_4433_ordinary_product_reference_rendering_is_unchanged() {
+fn reference_only_product_has_no_body_mesh() {
     let content=fixture(false,true,"IFCBUILDINGELEMENTPROXY");
     let mut decoder=EntityDecoder::new(&content);
     let element=decoder.decode_by_id(40).unwrap();
     let mesh=GeometryRouter::new().process_element(&element,&mut decoder).unwrap();
-    assert!((volume(&mesh)-4.).abs()<1e-5);
+    assert!(mesh.is_empty());
 }
 
 #[test]

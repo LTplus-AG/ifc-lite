@@ -12,10 +12,6 @@
 import { LOGGING_LEVELS, type LoggingLevel, type LogNotification } from './protocol/index.js';
 import type { Logger } from './context.js';
 
-export function isLoggingLevel(value: unknown): value is LoggingLevel {
-  return typeof value === 'string' && (LOGGING_LEVELS as readonly string[]).includes(value);
-}
-
 export class ClientLogForwarder {
   private minimum: number | null = null;
 
@@ -28,6 +24,11 @@ export class ClientLogForwarder {
 
   setLevel(level: LoggingLevel): void {
     this.minimum = LOGGING_LEVELS.indexOf(level);
+  }
+
+  /** Back to forwarding nothing, as for a client that never set a level. */
+  reset(): void {
+    this.minimum = null;
   }
 
   /** The server's logger: writes to the base logger, and to the client at or above the set level. */

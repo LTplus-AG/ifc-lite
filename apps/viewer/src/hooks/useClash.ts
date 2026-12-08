@@ -2,9 +2,10 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { useCallback, useMemo, useRef } from 'react';
+import { choiceOf, type ClashReviewChoice } from '@/lib/clash/review-choice';
 import { useViewerStore } from '@/store';
 import type { ClashFocusMode } from '@/store/slices/clashSlice';
-import { clashReviewKey, type Clash, type ClashReviewStatus } from '@ifc-lite/clash';
+import { clashReviewKey, type Clash, type ClashReviewStatus, type ClashReviewDisposition } from '@ifc-lite/clash';
 import {
   elementPairExclusion,
   typeAnyExclusion,
@@ -51,6 +52,7 @@ export function useClash() {
     run,
     runAll,
     runMatrix,
+    runHostRules,
     runPreset,
     runDuplicates,
     focusClash,
@@ -68,6 +70,11 @@ export function useClash() {
     (clash: Clash): ClashReviewStatus => reviews.get(clashReviewKey(clash))?.status ?? 'open',
     [reviews],
   );
+  /** What every place that shows a review shows: the status, or "ignored" for an accepted clash ignored. */
+  const displayReviewOf = useCallback(
+    (clash: Clash): ClashReviewChoice => choiceOf(reviews.get(clashReviewKey(clash))),
+    [reviews],
+  );
   const reviewCommentOf = useCallback(
     (clash: Clash): string => reviews.get(clashReviewKey(clash))?.comment ?? '',
     [reviews],
@@ -78,6 +85,7 @@ export function useClash() {
       patch: {
         status?: ClashReviewStatus;
         comment?: string;
+        disposition?: ClashReviewDisposition | null;
       },
     ) => setClashReview(clashReviewKey(clash), patch),
     [setClashReview],
@@ -125,12 +133,14 @@ export function useClash() {
     setGroupBy,
     setPanelVisible,
     reviewOf,
+    displayReviewOf,
     reviewCommentOf,
     setReview,
     toggleStatusFilter,
     run,
     runAll,
     runMatrix,
+    runHostRules,
     runPreset,
     runDuplicates,
     cancelRun,

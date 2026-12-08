@@ -20,6 +20,11 @@ export const clashToolsDe = {
   'clashTools.export.bcfArchiveTooltip': 'Kollisionen als BCF-Archiv für ein anderes BCF-Programm exportieren',
   'clashTools.export.bcfArchiveMenu': 'BCF-Archiv …',
   'clashTools.export.csvMenu': 'CSV-Tabelle',
+  'clashTools.host.submitButton': 'An Host übergeben',
+  'clashTools.host.submitTooltip': 'Diesen Kollisionslauf an die Anwendung übergeben, in die dieser Viewer eingebettet ist',
+  'clashTools.host.submitted': 'Kollisionslauf übergeben',
+  'clashTools.host.noRun': 'Führen Sie zuerst eine Kollisionsprüfung aus: Es gibt keinen aktuellen Lauf',
+  'clashTools.host.failed': 'Der Kollisionslauf konnte nicht übergeben werden',
   'clashTools.export.csvTooltip':
     'Jede Kollision dieses Laufs als CSV-Tabelle herunterladen – eine Zeile pro Kollision mit beiden GlobalIds, Prüfstatus und Geschoss – für Excel / Power BI',
   'clashTools.modelTagNotice.message':

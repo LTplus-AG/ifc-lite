@@ -64,6 +64,13 @@ jobs:
       # Should the publish verifiers run for this commit? See the comment on
       # `version_changed` in the `pre` step, and on `verify-npm-publish`.
       verify: ${{ steps.changesets.outputs.published == 'true' || steps.pre.outputs.version_changed == 'true' }}
+      # What the publish step did, so `verify-npm-publish` can fail at once on a
+      # failed publish instead of polling npm for packages nobody published
+      # (Release runs 46256234582, 46261481714, 46307768159 held the `queue:
+      # max` group ~60 minutes each that way). See scripts/lib/npm-publish-result.mjs.
+      publish_outcome: ${{ steps.changesets.outcome }}
+      npm_result: ${{ steps.npm-result.outputs.result }}
+      crates_result: ${{ steps.npm-result.outputs.crates_result }}
     env:
       # Both `pnpm build` and `pnpm release` (changesets) build the published
       # artifacts: the published @ifc-lite/wasm carries the geometry-core
@@ -117,7 +124,7 @@ jobs:
       # when the step never runs: every step placed above it — pnpm/Node
       # setup, the WASM toolchain, `pnpm install`, the fixtures, `pnpm build`,
       # the crates.io OIDC exchange — would take `verify` down with it, and
-      # both verifiers would skip DESPITE `always()`, on exactly the broken
+      # both verifiers would skip DESPITE `!cancelled()`, on exactly the broken
       # release that needs them. It needs no toolchain to do its job: `node`
       # and `find` only, both present on the runner image before any setup
       # step, and reading earlier only strengthens the
@@ -165,7 +172,7 @@ jobs:
           # So ANY non-zero `node` exit — the script renamed or absent, an
           # import-time throw, OOM, node failing to start — would abort this
           # STEP, leaving `version_changed` unwritten; `verify` would then read
-          # `''` and both verifiers would skip DESPITE `always()`, which is the
+          # `''` and both verifiers would skip DESPITE `!cancelled()`, which is the
           # exact failure the placement above exists to prevent. The `||` keeps
           # the step alive; the second line makes anything that is not
           # literally `false` — including the empty string an exit-0 run that
@@ -325,6 +332,7 @@ jobs:
         uses: ./.github/actions/setup-wasm-build
         with:
           cache-prefix: release
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # Cache + fetch fixtures so cross-package tests that load
       # tests/models/ifc5/*.ifcx (pointcloud, export, ifcx) can run.
@@ -458,6 +466,39 @@ jobs:
           # this whole step (build, test:esm, npm publish) is already done.
           # See the comment on the "Stamp crates.io token mint time" step.
           CRATES_TOKEN_MINTED_AT_MS: ${{ steps.crates-auth-time.outputs.minted_at_ms }}
+          # scripts/release-all.mjs writes the npm half's outcome here: exit
+          # code, published packages, failed packages with npm's reason.
+          NPM_PUBLISH_RESULT_FILE: ${{ runner.temp }}/npm-publish-result.json
+          # And the crates.io half's: exit code, and whether its precondition
+          # (check:rust-semver) or the publish itself produced it.
+          CRATES_PUBLISH_RESULT_FILE: ${{ runner.temp }}/crates-publish-result.json
+
+      # Hand that record to the npm verifier as a job output. Runs after a
+      # FAILED publish too (that is the case it exists for), not after a
+      # cancel. No file means npm publish never reported (the build or
+      # test:esm in `pnpm release` failed first, or this was the version-PR
+      # path); the output is then empty and the verifier decides from
+      # `publish_outcome`.
+      - name: Record the npm and crates.io publish results
+        id: npm-result
+        if: ${{ !cancelled() && steps.changesets.outcome != 'skipped' }}
+        env:
+          RESULT_FILE: ${{ runner.temp }}/npm-publish-result.json
+          CRATES_RESULT_FILE: ${{ runner.temp }}/crates-publish-result.json
+        run: |
+          compact() { node -e 'process.stdout.write(JSON.stringify(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))))' "$1"; }
+          if [ -s "$RESULT_FILE" ]; then
+            cat "$RESULT_FILE"
+            echo "result=$(compact "$RESULT_FILE")" >> "$GITHUB_OUTPUT"
+          else
+            echo "No npm publish result recorded."
+          fi
+          if [ -s "$CRATES_RESULT_FILE" ]; then
+            cat "$CRATES_RESULT_FILE"
+            echo "crates_result=$(compact "$CRATES_RESULT_FILE")" >> "$GITHUB_OUTPUT"
+          else
+            echo "No crates.io publish result recorded."
+          fi
 
       - name: Identify private version bumps in the release PR
         if: steps.changesets.outputs.pr-number != ''
@@ -487,8 +528,19 @@ jobs:
       # label. Not a protected label (label-authority.yml guards only the
       # ready and `unqueued` labels), so the bot may apply it. A failure here
       # must not fail the release run: it only delays queueing.
+      #
+      # THE CADENCE (CI_RELEASE_CADENCE=on, scripts/ci-release-cadence.mjs):
+      # every label is a queue entry, and the `release` queue interrupts the
+      # checks running for everything queued, so labelling on every
+      # regeneration interrupted the queue five times on 2026-11-29. With the
+      # cadence on, a regeneration neither adds nor removes the label:
+      # release-pr-cadence.yml adds it once per 09:00 / 17:00 UTC window, and it
+      # then stays on through every regeneration until that release lands (a
+      # stripped label could never land: main moves faster than the queue).
+      # Unset or any other value: this labelling step, exactly as before.
+      # ROLLBACK: set CI_RELEASE_CADENCE to `off` or delete it.
       - name: Queue the release PR (CI_RELEASE_LANE=on)
-        if: steps.changesets.outputs.pr-number != '' && vars.CI_RELEASE_LANE == 'on'
+        if: steps.changesets.outputs.pr-number != '' && vars.CI_RELEASE_LANE == 'on' && vars.CI_RELEASE_CADENCE != 'on'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -747,12 +799,17 @@ jobs:
   # at the checked-out commit, so they never needed to know whether THIS run
   # is what published them.
   #
-  # `always()` is the other load-bearing half. A failed `needs:` skips the
-  # dependent whatever the condition says, so the job that exists to confirm
+  # `!cancelled()` is the other load-bearing half. (It was `always()`; see the
+  # end of this paragraph for why it no longer is.) Without a status function
+  # a failed `needs:` skips the dependent whatever the condition says, so the
+  # job that exists to confirm
   # packages reached the registry could not run on the case it exists for: a
   # PARTIAL publish. On 2026-08-14 nine packages went out, @ifc-lite/
   # source-dalux 404'd, the release job failed — and this was skipped, so
   # nothing named the missing package. It was found by hand afterwards.
+  # `!cancelled()` keeps that (it is true after a failed `needs:`) but, unlike
+  # `always()`, lets a cancel of this run stop the verifiers: under `always()`
+  # a cancelled Release run kept polling npm and held the `queue: max` group.
   #
   # These stay JOBS IN THIS RUN rather than a separate `workflow_run`
   # workflow. #3181's original report argued for moving them out because
@@ -772,17 +829,17 @@ jobs:
     needs: release
     # Fail closed when a failed/cancelled release leaves the output unset. An
     # ordinary non-release push writes the explicit literal `false`.
-    if: always() && needs.release.outputs.verify != 'false'
+    if: ${{ !cancelled() && needs.release.outputs.verify != 'false' }}
     runs-on: ubuntu-latest
-    # Bounded on purpose. The retry budget below is per PACKAGE and the walk
-    # is sequential: 40-odd packages x 11 waits x 20s is over two hours with
-    # npm down, and without this the job would hold a runner for the 6-hour
-    # default before saying so. The cap has to clear the case this job exists
-    # for, though — a PARTIAL publish, where the missing packages each burn
-    # the full ~3.7-minute budget and the run must survive long enough to name
-    # them — so it is set to allow roughly a dozen missing packages rather
-    # than to the tightest value that fits a healthy run.
-    timeout-minutes: 60
+    # A failed publish no longer waits: the verifier reads the publish step's
+    # record, asks npm about each package ONCE to report what went out, what
+    # failed and what was never attempted, and exits 1. What is left to wait
+    # on is propagation of the packages THIS run published, and that is one
+    # shared deadline (rounds over all pending packages), not ~4 minutes per
+    # package walked in turn. Every `npm view` is capped at 30 s and the whole
+    # verification at `--budget 600000` (10 min), so even a registry that
+    # hangs on every call ends inside this cap with setup to spare.
+    timeout-minutes: 15
     steps:
       - name: Checkout Repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -804,13 +861,21 @@ jobs:
 
       - name: Verify all packages on npm
         # New packages can take longer to appear in npm metadata after publish.
-        # Retry for up to ~4 minutes before failing.
-        run: node scripts/verify-npm-publish.js --retries 12 --delay 20000
+        # Packages published by this run are polled in rounds for up to ~4
+        # minutes in total (16 x 15 s), the same window each package had under
+        # the old per-package budget, since they all went out within seconds
+        # of each other. Everything else is asked once, and a miss joins the
+        # same rounds; a failed publish is asked once per package, never polled.
+        env:
+          PUBLISH_OUTCOME: ${{ needs.release.outputs.publish_outcome }}
+          RELEASE_RESULT: ${{ needs.release.result }}
+          NPM_PUBLISH_RESULT: ${{ needs.release.outputs.npm_result }}
+        run: node scripts/verify-npm-publish.js --retries 16 --delay 15000 --budget 600000
 
   verify-scaffold-cohort:
     name: Verify published scaffold cohorts
     needs: [release, verify-npm-publish]
-    if: always() && needs.release.outputs.verify != 'false' && needs.verify-npm-publish.result == 'success'
+    if: ${{ !cancelled() && needs.release.outputs.verify != 'false' && needs.verify-npm-publish.result == 'success' }}
     uses: ./.github/workflows/test-templates.yml
     permissions:
       contents: read
@@ -824,12 +889,15 @@ jobs:
   verify-crates-publish:
     name: Verify crates.io publish
     needs: release
-    if: always() && needs.release.outputs.verify != 'false'
+    if: ${{ !cancelled() && needs.release.outputs.verify != 'false' }}
     runs-on: ubuntu-latest
-    # Same reasoning as the npm job: 7 crates x 11 waits x 20s is ~26 minutes
-    # of pure waiting during a registry outage, plus an artifact download per
-    # crate. Cap it rather than holding a runner for the 6-hour default.
-    timeout-minutes: 35
+    # Same shape as the npm job (review r4735927928): a failed crates.io half
+    # is asked about once per crate, reported, and exits 1 without polling.
+    # Otherwise the 12 x 20 s rounds are SHARED by all pending crates (it was
+    # 12 x 20 s per crate, in turn: ~26 minutes for seven missing). Every
+    # crates.io GET is capped at 30 s and the whole check at
+    # `--budget 600000`, so a hung registry still ends inside this cap.
+    timeout-minutes: 15
     steps:
       - name: Checkout Repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -851,4 +919,8 @@ jobs:
       - name: Verify all crates on crates.io
         # Crates.io propagation is normally fast, but give it the same
         # ~4-minute retry budget as the npm check for a slow moment.
-        run: node scripts/verify-crates-publish.js --retries 12 --delay 20000
+        env:
+          PUBLISH_OUTCOME: ${{ needs.release.outputs.publish_outcome }}
+          RELEASE_RESULT: ${{ needs.release.result }}
+          CRATES_PUBLISH_RESULT: ${{ needs.release.outputs.crates_result }}
+        run: node scripts/verify-crates-publish.js --retries 12 --delay 20000 --budget 600000

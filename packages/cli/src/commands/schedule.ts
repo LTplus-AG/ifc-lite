@@ -45,8 +45,8 @@
  * without `--group-by` it emits only the grand total.
  */
 
-import { createHeadlessContext } from '../loader.js';
-import { getFlag, fatal, printJson, firstNonBlank, isBlank } from '../output.js';
+import { createReadContext } from '../type-inherited-values.js';
+import { getFlag, fatal, printJson, firstNonBlank, isBlank, positionals } from '../output.js';
 import { normalizeTypeName, parseWhereFilter, applyWhereFilter } from './query.js';
 import { resolveColumnValue } from './export.js';
 import { parseColumnSpec, type ScheduleColumn } from './schedule-columns.js';
@@ -181,8 +181,14 @@ export function buildScheduleRows(entities: any[], columns: ScheduleColumn[], bi
   return entities.map((e: any) => columns.map(col => resolveScheduleValue(e, col.path, cached)));
 }
 
+/** Flags that take a value: the value is never the model path (`--type IfcWall m.ifc`). */
+const SCHEDULE_VALUE_FLAGS = new Set([
+  '--columns', '--format', '--group-by', '--preset', '--save', '--sort',
+  '--spec', '--subtotals', '--type', '--where',
+]);
+
 export async function scheduleCommand(args: string[]): Promise<void> {
-  const filePath = args.find(a => !a.startsWith('-'));
+  const [filePath] = positionals(args, SCHEDULE_VALUE_FLAGS);
   if (!filePath) {
     fatal('Usage: ifc-lite schedule <file.ifc> --type IfcDoor --columns "Name=Name, Mark=Pset_DoorCommon.Reference" [--where PsetName.Prop=Value] [--format csv|json]');
   }
@@ -229,7 +235,7 @@ export async function scheduleCommand(args: string[]): Promise<void> {
   // run has actually succeeded — see below.
   const savePath = getFlag(args, '--save');
 
-  const { bim } = await createHeadlessContext(filePath);
+  const { bim } = await createReadContext(filePath);
 
   let entities = bim.query().byType(...type.split(',')).toArray();
 

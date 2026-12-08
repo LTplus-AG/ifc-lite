@@ -6,11 +6,11 @@ parse_ok: true
 products_attempted: 3349
 products_non_empty: 13
 process_errors: 3335
-total_triangles: 41632
-total_vertices: 25088
-spike_triangles: 623
-total_surface_area: 14829.535
-bbox_min: [7.803, 10.624, -8.345]
-bbox_max: [210.061, 192.402, 2.900]
+total_triangles: 37456
+total_vertices: 23686
+spike_triangles: 642
+total_surface_area: 12366.338
+bbox_min: [7.803, 10.624, -8.300]
+bbox_max: [210.061, 192.225, 2.900]
 types_seen:
   IFCRAMP: 13

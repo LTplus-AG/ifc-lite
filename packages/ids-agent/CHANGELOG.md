@@ -1,5 +1,86 @@
 # @ifc-lite/ids-agent
 
+## 0.3.13
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @ifc-lite/ids@4.0.10
+  - @ifc-lite/ids-authoring@0.3.18
+
+## 0.3.12
+
+### Patch Changes
+
+- Updated dependencies [[`bf4887c`](https://github.com/LTplus-AG/ifc-lite/commit/bf4887ccd151213a9e6d08e24f3a6fb3fde71dc7)]:
+  - @ifc-lite/ids@4.0.9
+  - @ifc-lite/ids-authoring@0.3.17
+
+## 0.3.11
+
+### Patch Changes
+
+- Updated dependencies [[`aec2897`](https://github.com/LTplus-AG/ifc-lite/commit/aec289770a2ffaaac560050f4f52131a64748102)]:
+  - @ifc-lite/ids@4.0.8
+  - @ifc-lite/ids-authoring@0.3.16
+
+## 0.3.10
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @ifc-lite/ids@4.0.7
+  - @ifc-lite/ids-authoring@0.3.15
+
+## 0.3.9
+
+### Patch Changes
+
+- Updated dependencies [[`37b1b19`](https://github.com/LTplus-AG/ifc-lite/commit/37b1b19008d5d8bc7c5d9b960278f685610705f1)]:
+  - @ifc-lite/data@7.2.0
+  - @ifc-lite/ids@4.0.6
+  - @ifc-lite/ids-authoring@0.3.14
+
+## 0.3.8
+
+### Patch Changes
+
+- Updated dependencies [[`de44ef4`](https://github.com/LTplus-AG/ifc-lite/commit/de44ef4ee5e9aaee8452261029452bbd7e5217c8), [`282fc7d`](https://github.com/LTplus-AG/ifc-lite/commit/282fc7da4fd238969c25b5b39791d1495432c242)]:
+  - @ifc-lite/ids@4.0.5
+  - @ifc-lite/ids-authoring@0.3.13
+
+## 0.3.7
+
+### Patch Changes
+
+- Updated dependencies [[`136e57c`](https://github.com/LTplus-AG/ifc-lite/commit/136e57c5344406699a0ae715cf34ecf1b85c4c37), [`475783a`](https://github.com/LTplus-AG/ifc-lite/commit/475783a7941d4cf0b656214c8d702565e5de1b9d)]:
+  - @ifc-lite/ids@4.0.4
+  - @ifc-lite/ids-authoring@0.3.12
+
+## 0.3.6
+
+### Patch Changes
+
+- Updated dependencies [[`8121dc1`](https://github.com/LTplus-AG/ifc-lite/commit/8121dc1f7a72090ac32f03f02cbf1e7643381007)]:
+  - @ifc-lite/ids@4.0.3
+  - @ifc-lite/ids-authoring@0.3.11
+
+## 0.3.5
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @ifc-lite/ids@4.0.2
+  - @ifc-lite/ids-authoring@0.3.10
+
+## 0.3.4
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @ifc-lite/ids@4.0.1
+  - @ifc-lite/ids-authoring@0.3.9
+
 ## 0.3.3
 
 ### Patch Changes

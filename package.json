@@ -1,6 +1,6 @@
 {
   "name": "ifc-lite",
-  "version": "14.0.0",
+  "version": "16.0.0",
   "description": "High-performance browser IFC parser & renderer",
   "private": true,
   "type": "module",
@@ -12,6 +12,8 @@
   "scripts": {
     "ui-drift": "node scripts/check-ui-drift.mjs --report",
     "ui-drift:update": "node scripts/check-ui-drift.mjs --update",
+    "ts-escape-hatches": "node scripts/check-ts-escape-hatches.mjs --report",
+    "ts-escape-hatches:update": "node scripts/check-ts-escape-hatches.mjs --update",
     "dev": "pnpm build && pnpm --filter viewer dev",
     "dev:api": "zsh -lc 'set -a; source \"api/.env.local\"; set +a; PORT=3001 tsx scripts/dev-chat-api.ts'",
     "dev:bcf-test-server": "tsx scripts/dev-bcf-test-server.ts",
@@ -54,10 +56,10 @@
     "check:module-size": "node scripts/check-module-size.mjs",
     "check:i18n-literals": "node scripts/check-i18n-literals.mjs",
     "lint:i18n-literals-baseline": "node scripts/check-i18n-literals.mjs --update",
-    "check:jsx-a11y": "node scripts/check-jsx-a11y.mjs",
+    "check:lint-ratchets": "node scripts/check-lint-ratchets.mjs",
     "check:type-scale": "node scripts/check-type-scale.mjs",
     "lint:type-scale-baseline": "node scripts/check-type-scale.mjs --update",
-    "lint:jsx-a11y-baseline": "node scripts/check-jsx-a11y.mjs --update",
+    "lint:ratchets-baseline": "node scripts/check-lint-ratchets.mjs --update",
     "check:asset-usage": "node scripts/check-asset-usage.mjs",
     "check:rust-major-offset": "node scripts/check-rust-major-offset.mjs",
     "check:ifc2x3-required-slots": "node scripts/generate-ifc2x3-required-slots.mjs --check",
@@ -79,6 +81,7 @@
     "check:csv-escapers": "node scripts/check-csv-escaper-copies.mjs",
     "check:step-escapers": "node scripts/check-step-escaper-copies.mjs",
     "check:rtc-frame-copies": "node scripts/check-rtc-frame-copies.mjs",
+    "check:yield-copies": "node scripts/check-yield-copies.mjs",
     "check:vitest-timeout-audit": "git ls-files -z '*.test.ts' '*.test.tsx' | xargs -0 node scripts/lib/vitest-timeout-audit.mjs --summary-only",
     "check:api-surface": "node scripts/check-api-surface.mjs",
     "check:rust-semver": "node scripts/check-rust-semver.mjs",
@@ -97,8 +100,9 @@
     "typecheck": "turbo typecheck && pnpm run typecheck:tail",
     "typecheck:ci": "turbo typecheck --only && pnpm run typecheck:tail",
     "typecheck:tail": "node scripts/typecheck-tests.mjs --audit && tsc --project scripts/perf/tsconfig.frames.json && tsc --project tests/e2e/projection-depth.tsconfig.json",
+    "typecheck:native": "node scripts/typecheck-native-shadow.mjs",
     "check:test-typecheck": "node scripts/typecheck-tests.mjs --audit",
-    "lint": "node scripts/check-changesets.mjs && node scripts/check-test-glob-coverage.mjs && node scripts/check-main-entry-guards.mjs && node scripts/check-unused-locals.mjs && node scripts/check-i18n-literals.mjs && node scripts/check-jsx-a11y.mjs && node scripts/check-type-scale.mjs && node scripts/check-lint-ran.mjs",
+    "lint": "node scripts/check-changesets.mjs && node scripts/check-test-glob-coverage.mjs && node scripts/check-main-entry-guards.mjs && node scripts/check-unused-locals.mjs && node scripts/check-i18n-literals.mjs && node scripts/check-lint-ratchets.mjs && node scripts/check-type-scale.mjs && node scripts/check-lint-ran.mjs",
     "lint:baseline": "node scripts/check-unused-locals.mjs --update",
     "knip": "knip",
     "docs:serve": "pnpm docs:api && python3 -m mkdocs serve",
@@ -134,15 +138,15 @@
     "viewer:operations:update": "node scripts/check-viewer-operations.mjs --update"
   },
   "devDependencies": {
-    "@axe-core/playwright": "4.14.0",
+    "@axe-core/playwright": "4.14.1",
     "@changesets/changelog-github": "^1.0.1",
     "@changesets/cli": "^3.0.3",
-    "@changesets/parse": "1.0.0",
+    "@changesets/parse": "1.1.0",
     "@mergifyio/playwright": "^2026.11.8",
     "@playwright/test": "^1.65.1",
     "@posthog/cli": "0.20.1",
     "@types/node": "^26.6.6",
-    "@vercel/functions": "3.11.3",
+    "@vercel/functions": "3.12.0",
     "gltf-validator": "2.0.0-dev.3.10",
     "knip": "^6.45.1",
     "oxlint": "^1.93.0",
@@ -150,6 +154,7 @@
     "turbo": "^2.11.11",
     "typedoc": "^0.28.20",
     "typescript": "^6.0.3",
+    "typescript-7": "npm:typescript@7.0.2",
     "yaml": "^2.9.1"
   },
   "engines": {
@@ -207,9 +212,11 @@
       "@radix-ui/react-popover@1.1.23": "patches/@radix-ui__react-popover@1.1.23.patch",
       "typedoc@0.28.20": "patches/typedoc@0.28.20.patch",
       "@luma.gl/splats@9.4.2": "patches/@luma.gl__splats@9.4.2.patch",
+      "@meimu/mutracer@0.4.0": "patches/@meimu__mutracer@0.4.0.patch",
       "@a2ui/web_core@0.16.1": "patches/@a2ui__web_core@0.16.1.patch",
       "@a2ui/agent@0.2.1": "patches/@a2ui__agent@0.2.1.patch",
-      "@a2ui/react@0.16.1": "patches/@a2ui__react@0.16.1.patch"
+      "@a2ui/react@0.16.1": "patches/@a2ui__react@0.16.1.patch",
+      "typescript@7.0.2": "patches/typescript@7.0.2.patch"
     }
   }
 }

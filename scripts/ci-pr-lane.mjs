@@ -22,7 +22,8 @@
  *                   of `rust-tests`. A PR labelled `ci:full` gets the full run.
  * Any other value is a typo and selects `full`. `merge_group` and `push` are
  * `full` in every mode, and so is a Mergify batch PR (`mergify/merge-queue/*`):
- * it arrives as `pull_request` but is the queue's full gate.
+ * it arrives as `pull_request` but is the queue's full gate. A `push` to a
+ * queue-bot `queue/**` ref (run only with QUEUE_REF_CI=on) is `full` and a batch.
  *
  * FAIL CLOSED, BY POLARITY. Every skipped lane in test.yml is gated on
  * `needs.changes.outputs.lane != 'fast'`, never on `== 'full'`, so an absent,
@@ -40,29 +41,46 @@
  *   node scripts/ci-pr-lane.mjs --decide   `changes` job; writes lane/mode outputs
  *   node scripts/ci-pr-lane.mjs --verify   aggregate job; exit 1 on an unjustified `fast`
  *
- * Inputs: GITHUB_EVENT_NAME, CI_PR_LANE, HEAD_REF, PR_LABELS (JSON array of names),
+ * Inputs: GITHUB_EVENT_NAME, GITHUB_REF, CI_PR_LANE, HEAD_REF, PR_LABELS (JSON array of names),
  * and for --verify LANE (the `changes` output) and NEEDS (`toJSON(needs)`).
  */
 
 import { appendFileSync } from 'node:fs';
 
 import { isMainEntry } from './lib/is-main-entry.mjs';
+import { QUEUE_REF_PREFIXES, isQueuePush, isQueueRef } from './lib/queue-ref.mjs';
 
 export const FULL_LABEL = 'ci:full';
 export const MODES = ['full', 'shadow', 'fast'];
-export const BATCH_BRANCH_PREFIX = 'mergify/merge-queue/';
+/** Kept for importers; the prefix list now lives in lib/queue-ref.mjs. */
+export const BATCH_BRANCH_PREFIXES = QUEUE_REF_PREFIXES;
+export const BATCH_BRANCH_PREFIX = QUEUE_REF_PREFIXES[0];
 
-/** A Mergify batch PR is the merge queue's full gate, whatever the switch says. */
-export const isBatchBranch = (headRef) => String(headRef ?? '').startsWith(BATCH_BRANCH_PREFIX);
+/**
+ * A merge-queue batch PR (Mergify or `queue/**`) is the queue's full gate, whatever the switch says.
+ * Wider than Mergify's prefix on purpose, and only used where wider means MORE CI:
+ * the lane choice here and in ci-viewer-select.mjs (full suite), and check-silent-revert.mjs,
+ * which also requires `mergify[bot]` as author and this repo as head. Trust decisions
+ * (ci-push-replay.mjs, lib/native-adapter-reuse.mjs) use Mergify's exact prefix instead.
+ */
+export const isBatchBranch = isQueueRef;
 
 /**
  * Jobs a fast `pull_request` run skips whole. Measured mean job-minutes per
  * green PR run (30 runs, 2026-10-31): viewer-tests 16 x 12.2, viewer-e2e
  * 8 x 5.1, node-tests 4 x 5.7, rust-retained 21.9 (before the matrix split),
- * provenance-tests 3.0.
+ * provenance-tests 3.0; plus scripts-tests (2 x ~6.5) and docs-site (~3.0).
  * viewer-e2e is otherwise PR-only, so in fast mode it moves to `merge_group`.
  */
-export const FAST_SKIPPED_JOBS = ['viewer-tests', 'viewer-e2e', 'node-tests', 'provenance-tests', 'rust-retained'];
+export const FAST_SKIPPED_JOBS = [
+  'viewer-tests',
+  'viewer-e2e',
+  'node-tests',
+  'provenance-tests',
+  'rust-retained',
+  'scripts-tests',
+  'docs-site',
+];
 
 /** Jobs that still run in fast mode with their heavy steps skipped. */
 export const FAST_REDUCED_JOBS = {
@@ -91,7 +109,7 @@ export function decideLane({ event, mode, labels, headRef }) {
     return { lane: 'full', mode: 'full', wouldBeFast: false, reason: `unknown CI_PR_LANE value, full lanes`, warning: `CI_PR_LANE=${JSON.stringify(String(mode))} is not one of ${MODES.join(', ')}; running the full lanes` };
   }
   if (event !== 'pull_request') return { lane: 'full', mode: m, wouldBeFast: false, reason: `${event || 'unknown event'} always runs the full lanes` };
-  if (isBatchBranch(headRef)) return { lane: 'full', mode: m, wouldBeFast: false, reason: 'a Mergify batch PR always runs the full lanes' };
+  if (isBatchBranch(headRef)) return { lane: 'full', mode: m, wouldBeFast: false, reason: 'a merge-queue batch PR always runs the full lanes' };
   if (m === 'full') return { lane: 'full', mode: m, wouldBeFast: false, reason: 'CI_PR_LANE is unset or full' };
   let names;
   try {
@@ -102,6 +120,15 @@ export function decideLane({ event, mode, labels, headRef }) {
   if (names.includes(FULL_LABEL)) return { lane: 'full', mode: m, wouldBeFast: false, reason: `the PR carries \`${FULL_LABEL}\`` };
   if (m === 'shadow') return { lane: 'full', mode: m, wouldBeFast: true, reason: 'shadow mode: full lanes run, fast lane reported' };
   return { lane: 'fast', mode: m, wouldBeFast: true, reason: 'CI_PR_LANE=fast on a pull_request' };
+}
+
+/**
+ * The `batch` output: a queue head ref on a PR, or a `push` to `queue/**`. The
+ * second runs the queue-only lanes (native adapter, feature builds) exactly as
+ * a Mergify batch PR does; the push lanes run on any push already.
+ */
+export function isBatch(event, ref, headRef) {
+  return isBatchBranch(headRef) || isQueuePush(event, ref);
 }
 
 /** How test.yml reads the `lane` output: only the exact string `fast` skips. */
@@ -170,7 +197,7 @@ export function run(argv, env = process.env) {
     console.log(`[ci-pr-lane] lane=${d.lane} mode=${d.mode}: ${d.reason}`);
     const out = env.GITHUB_OUTPUT;
     if (!out) throw new Error('GITHUB_OUTPUT is not set; refusing to decide into nowhere');
-    appendFileSync(out, `lane=${d.lane}\nmode=${d.mode}\nbatch=${isBatchBranch(input.headRef)}\n`);
+    appendFileSync(out, `lane=${d.lane}\nmode=${d.mode}\nbatch=${isBatch(input.event, env.GITHUB_REF, input.headRef)}\n`);
     return 0;
   }
   if (cmd === '--verify') {

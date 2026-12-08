@@ -28,7 +28,7 @@
    159 rust/export/src/gltf.rs push_mesh_quantized
    158 rust/export/src/gltf.rs write_bounded_glb
    260 rust/export/src/merged/mod.rs export_merged_models
-   328 rust/processing/src/data_model/rows/mod.rs stream_rows
+   259 rust/processing/src/data_model/rows/mod.rs stream_rows
    269 rust/export/src/rebar_schedule_build.rs build_rebar_schedule_impl
    230 rust/export/src/step.rs emit
    178 rust/export/src/step_log/write.rs emit
@@ -47,7 +47,7 @@
    161 rust/geometry/src/router/voids/prism_cut/caps.rs build_face_cap
    233 rust/geometry/src/router/voids/prism_cut/cut.rs cut_prism
    185 rust/geometry/src/router/voids/prism_cut/detect.rs detect_prism
-   246 rust/geometry/src/router/voids/prism_cut/driver.rs Execution::try_prism_cut
+   225 rust/geometry/src/router/voids/prism_cut/driver.rs Execution::try_prism_cut
    197 rust/geometry/src/router/voids/synthesis.rs Execution::extend_opening_along_direction
    163 rust/geometry/src/router/voids/synthesis/membrane.rs GeometryRouter::remove_internal_membrane
    269 rust/geometry/src/simplify/cavities.rs drop_enclosed_cavities

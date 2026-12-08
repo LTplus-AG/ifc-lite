@@ -4,7 +4,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
-import { validateProvenance } from './provenance.js';
+import { createProvenanceManifest, validateProvenance } from './provenance.js';
 
 /**
  * Per docs/architecture/layer-prs/03-provenance.md §3.1, `merge` is a
@@ -49,5 +49,20 @@ describe('validateProvenance', () => {
   it('still rejects a malformed non-null merge object', () => {
     const manifest = { ...validManifestMissingMerge(), merge: { candidate: 'x' } };
     assert.ok(validateProvenance(manifest).length > 0);
+  });
+});
+
+describe('blank author principal', () => {
+  // A blank principal names nobody; creation records `unknown` instead of throwing (PR #12203).
+  for (const principal of ['', '   ', '\t\n']) {
+    it(`createProvenanceManifest records principal ${JSON.stringify(principal)} as unknown`, () => {
+      const manifest = createProvenanceManifest({ author: { kind: 'human', principal }, intent: 'x', base: null });
+      assert.equal(manifest.author.principal, 'unknown');
+    });
+  }
+
+  it('validateProvenance still accepts a stored whitespace principal, so existing layers keep loading', () => {
+    const manifest = { ...validManifestMissingMerge(), merge: null, author: { kind: 'human', principal: '   ' } };
+    assert.deepEqual(validateProvenance(manifest), []);
   });
 });

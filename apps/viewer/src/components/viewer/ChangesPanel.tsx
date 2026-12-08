@@ -9,6 +9,7 @@ import { IconButton } from '@/components/ui/icon-button';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { useViewerStore } from '@/store';
 import { isFeatureEnabled } from '@/lib/features';
+import { mutationDenialKey } from '@/store/mutation-permission';
 import { selectChangedEntity } from '@/lib/changes/select-changed-entity';
 import { useModelChangeReceipts } from '@/lib/actions/receipts';
 import { agentChangeLabelFor, useAgentChangeLabels } from '@/lib/changes/agent-change-labels';
@@ -24,15 +25,16 @@ import { totalChangeCount } from '@/lib/export/model-changes';
 
 function refusalKey(reason: RevertRefusal): TranslationKey {
   switch (reason) {
+    case 'workflow-running':
+    case 'layer-publishing':
+    case 'switched-off':
+    case 'properties-loading':
+    case 'properties-failed':
+    case 'id-space-exhausted': return mutationDenialKey(reason);
     case 'stale': return 'changesPanel.revertStale';
-    case 'workflow-running': return 'mutationPermission.workflowRunning';
-    case 'switched-off': return 'mutationPermission.switchedOff';
     case 'edit-mode':
     case 'collab-role':
     case 'model-unavailable': return 'changesPanel.revertPermission';
-    case 'properties-loading': return 'mutationPermission.propertiesLoading';
-    case 'properties-failed': return 'mutationPermission.propertiesFailed';
-    case 'id-space-exhausted': return 'mutationPermission.idSpaceExhausted';
     case 'newer-conflict': return 'changesPanel.revertUnavailable';
     case 'shared-room': return 'changesPanel.revertSharedRoom';
     case 'missing-view':

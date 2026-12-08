@@ -3,7 +3,7 @@
 //!
 //! Georeferenced output needs three things the model has to state, none of
 //! which is guessed: one `IfcMapConversion` from the model's 3D context, a
-//! target `IfcProjectedCRS` whose `Name` is an EPSG code, and length units
+//! target `IfcProjectedCRS` that states one EPSG code (`crs_epsg`), and length units
 //! the conversion can be applied in exactly. The map conversion is resolved
 //! by the same code the LandXML terrain export uses
 //! (`landxml_terrain::georef::ModelFacts::frame`, which applies
@@ -18,7 +18,7 @@ use ifc_lite_core::{keyword_eq, slot, EntityDecoder, EntityScanner};
 use crate::landxml_terrain::georef::{MapFrame, ModelFacts};
 
 /// Where output coordinates come from.
-pub(super) enum OutputFrame {
+pub(crate) enum OutputFrame {
     /// IFC world coordinates in metres, Z up. No CRS is claimed.
     Local,
     /// Map coordinates of a projected CRS.
@@ -31,13 +31,26 @@ pub(super) enum OutputFrame {
         /// metre (written in metres, the unit of metric EPSG CRSs), else 1
         /// (written in the map unit itself).
         out_per_map: f64,
-        epsg: u32,
+        claim: ClaimedCrs,
     },
+}
+
+/// What the export claims about the target CRS. `compound` and `metres`
+/// are read only by the GeoParquet footprints.
+#[derive(Clone, Copy)]
+pub(crate) struct ClaimedCrs {
+    pub epsg: u32,
+    #[cfg_attr(not(feature = "parquet-bos"), allow(dead_code))]
+    /// Stated as a compound `EPSG:<h>+<v>`; `epsg` is its horizontal part.
+    pub compound: bool,
+    /// Coordinates are written in metres, not in a non-metre map unit.
+    #[cfg_attr(not(feature = "parquet-bos"), allow(dead_code))]
+    pub metres: bool,
 }
 
 impl OutputFrame {
     /// An IFC world point (metres, Z up) in output coordinates.
-    pub(super) fn apply(&self, p: [f64; 3]) -> [f64; 3] {
+    pub(crate) fn apply(&self, p: [f64; 3]) -> [f64; 3] {
         match self {
             Self::Local => p,
             Self::Map { frame, project_metres, out_per_map, .. } => {
@@ -58,11 +71,20 @@ impl OutputFrame {
         (d * 1e9).round() / 1e9
     }
 
+    /// The claimed CRS; `None` for local coordinates.
+    #[cfg(feature = "parquet-bos")]
+    pub(crate) fn claim(&self) -> Option<ClaimedCrs> {
+        match self {
+            Self::Local => None,
+            Self::Map { claim, .. } => Some(*claim),
+        }
+    }
+
     /// `metadata.referenceSystem`, when a CRS is claimed.
     pub(super) fn reference_system(&self) -> Option<String> {
         match self {
             Self::Local => None,
-            Self::Map { epsg, .. } => Some(format!("https://www.opengis.net/def/crs/EPSG/0/{epsg}")),
+            Self::Map { claim, .. } => Some(format!("https://www.opengis.net/def/crs/EPSG/0/{}", claim.epsg)),
         }
     }
 }
@@ -81,7 +103,7 @@ pub(super) fn resolve(content: &[u8], warnings: &mut Vec<String>) -> OutputFrame
     }
 }
 
-fn try_resolve(content: &[u8], warnings: &mut Vec<String>) -> Result<OutputFrame, String> {
+pub(crate) fn try_resolve(content: &[u8], warnings: &mut Vec<String>) -> Result<OutputFrame, String> {
     let mut decoder = EntityDecoder::new(content);
     let facts = ModelFacts::scan(content, &mut decoder)?;
     if facts.conversion_sources().next().is_none() {
@@ -89,16 +111,26 @@ fn try_resolve(content: &[u8], warnings: &mut Vec<String>) -> Result<OutputFrame
     }
     let context = model_context(content, &mut decoder)?;
     let frame = facts.frame(context, &mut decoder).map_err(|reason| explain_scale(reason, &facts, context, &mut decoder))?;
-    let epsg = epsg_code(&frame.crs.name).ok_or_else(|| {
-        format!("the target IfcProjectedCRS is named '{}', which is not an EPSG code (EPSG:<code>)", frame.crs.name)
-    })?;
-    if frame.crs.name.contains('+') {
+    let resolved = frame.crs.epsg()?;
+    let epsg = resolved.code;
+    if !resolved.from_name {
+        warnings.push(format!("the target IfcProjectedCRS '{}' is read as EPSG:{epsg} from its {}", frame.crs.name, resolved.source));
+    }
+    if !resolved.overruled.is_empty() {
         warnings.push(format!(
-            "the target CRS '{}' is compound; referenceSystem names its horizontal part EPSG:{epsg}, heights are as authored",
-            frame.crs.name
+            "the target IfcProjectedCRS '{}' spells EPSG:{epsg} in its Name, which is used, but {}",
+            frame.crs.name,
+            resolved.overruled.join(", ")
         ));
     }
-    let out_per_map = if is_metric(frame.map_metres()) {
+    if resolved.compound {
+        warnings.push(format!(
+            "the target CRS '{}' is compound ({}); only its horizontal part EPSG:{epsg} is claimed, heights are as authored",
+            frame.crs.name, resolved.source
+        ));
+    }
+    let metres = is_metric(frame.map_metres());
+    let out_per_map = if metres {
         frame.map_metres()
     } else {
         warnings.push(format!(
@@ -106,7 +138,7 @@ fn try_resolve(content: &[u8], warnings: &mut Vec<String>) -> Result<OutputFrame
         ));
         1.0
     };
-    Ok(OutputFrame::Map { project_metres: facts.project_metres(), out_per_map, epsg, frame: Box::new(frame) })
+    Ok(OutputFrame::Map { project_metres: facts.project_metres(), out_per_map, claim: ClaimedCrs { epsg, compound: resolved.compound, metres }, frame: Box::new(frame) })
 }
 
 /// The resolver's omitted-Scale refusal, with the units named and the value to
@@ -175,33 +207,4 @@ fn model_context(content: &[u8], decoder: &mut EntityDecoder) -> Result<u32, Str
         [] => Err("the model has no 3D IfcGeometricRepresentationContext of type 'Model'".to_string()),
         _ => Err(format!("the model has {} 'Model' representation contexts; the georeferenced one is ambiguous", found.len())),
     }
-}
-
-/// The EPSG code a CRS name spells: `EPSG:2056`, `EPSG: 2056`, an OGC URN
-/// (`urn:ogc:def:crs:EPSG::2056`) or URL (`…/def/crs/EPSG/0/2056`). For a
-/// compound `EPSG:2056+5728` the horizontal code is returned. The URN's
-/// version segment, empty or not, is skipped.
-pub(super) fn epsg_code(name: &str) -> Option<u32> {
-    let s = name.trim();
-    let lower = s.to_ascii_lowercase();
-    let tail = if let Some(rest) = lower.strip_prefix("epsg:") {
-        rest.trim_start()
-    } else if let Some(at) = lower.find("crs:epsg:") {
-        // `urn:ogc:def:crs:EPSG:<version>:<code>`: the version may be empty
-        // (`EPSG::2056`) or given (`EPSG:0:2056`, `EPSG:9.9.1:2056`).
-        let rest = &lower[at + "crs:epsg:".len()..];
-        rest.rsplit_once(':').map_or(rest, |(_, code)| code)
-    } else if let Some(at) = lower.find("/crs/epsg/") {
-        let rest = &lower[at + "/crs/epsg/".len()..];
-        rest.split_once('/').map(|(_, code)| code)?
-    } else {
-        return None;
-    };
-    let tail = tail.trim_start_matches(':');
-    let digits: &str = tail.split(|c: char| !c.is_ascii_digit()).next()?;
-    let rest = &tail[digits.len()..];
-    if digits.is_empty() || !(rest.is_empty() || rest.starts_with('+')) {
-        return None;
-    }
-    digits.parse().ok().filter(|code| *code > 0)
 }

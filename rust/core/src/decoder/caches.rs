@@ -53,6 +53,7 @@ impl EntityDecoder<'_> {
     pub fn drain_cache(&mut self) -> FxHashMap<u32, Arc<DecodedEntity>> {
         self.execution_owner.cache_changed();
         self.execution_owner.changed();
+        self.clear_derived_state();
         std::mem::take(&mut self.cache)
     }
 
@@ -63,6 +64,7 @@ impl EntityDecoder<'_> {
         self.cache.clear();
         self.point_cache.clear();
         self.placement_transform_cache.clear();
+        self.clear_derived_state();
     }
 
     /// Clear only the decoded-entity cache, keeping the placement memo.
@@ -79,6 +81,7 @@ impl EntityDecoder<'_> {
         self.execution_owner.cache_changed();
         self.execution_owner.changed();
         self.cache.clear();
+        self.clear_derived_state();
     }
 
     /// Clear only the point coordinate cache (used after BREP preprocessing).

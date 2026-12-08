@@ -12,7 +12,7 @@ use ifc_lite_core::SchemaFamily;
 /// inside a GUID reported an IFC2X3 model as IFC4).
 ///
 /// The rule is the TS parser's `detectSchemaVersion`
-/// (`packages/parser/src/source-header.ts`), pinned against it by the shared
+/// (`packages/parser/src/schema-family.ts`), pinned against it by the shared
 /// vectors in `rust/core/tests/fixtures/schema_version_vectors.json`:
 /// 1. The first `FILE_SCHEMA` identifier that names a family wins
 ///    ([`SchemaFamily::detect`], over `first_declared_schema`, the selection

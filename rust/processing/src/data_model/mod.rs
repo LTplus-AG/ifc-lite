@@ -7,6 +7,7 @@
 mod classifications;
 mod documents;
 mod jobs;
+mod material_rows;
 mod materials;
 mod material_units;
 mod material_usages;
@@ -28,6 +29,7 @@ mod slots;
 mod spatial;
 mod types;
 
+pub(crate) use material_rows::extract_materials_from_spans;
 pub use rooted::DataModelEntities;
 pub use spatial::extract_elevation_if_storey;
 pub use types::*;
@@ -36,7 +38,7 @@ use classifications::extract_classifications;
 use documents::extract_documents;
 use ifc_lite_core::{build_entity_index, DecodedEntity, EntityDecoder, EntityIndex};
 use jobs::JobBuckets;
-use materials::extract_materials;
+use material_rows::extract_materials;
 use material_units::MaterialUnitContext;
 use metadata::extract_entity_metadata;
 use properties::extract_properties;

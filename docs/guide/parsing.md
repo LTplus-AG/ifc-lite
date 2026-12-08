@@ -70,7 +70,7 @@ try {
 }
 ```
 
-`IfcInputError.code` distinguishes `EMPTY_INPUT`, `INVALID_STEP`, `TRUNCATED_STEP`, `MISSING_DATA`, and `INVALID_ARCHIVE`. The CLI uses the same complete-envelope validation. The existing MCP recovery loader uses `validateStepInput(bytes, label, { envelope: 'signature' })`, which only requires the legacy signature probe and preserves partial-file recovery. A terminator inside a string or comment is not a footer; unterminated lexical input is refused. These checks validate the STEP envelope, not IFC schema conformance. IFCX uses `parseAuto` or `parseIfcx` instead.
+`IfcInputError.code` distinguishes `EMPTY_INPUT`, `INVALID_STEP`, `TRUNCATED_STEP`, `MISSING_DATA`, and `INVALID_ARCHIVE`. `MISSING_DATA` covers both a file with no DATA section and one whose DATA section has content but no record the parser can read; an empty DATA section is an empty model, not an error. `assertParsedEntities(store, bytes, label)` applies that second check to a store from the tolerant parser. The CLI uses the same complete-envelope validation. The existing MCP recovery loader uses `validateStepInput(bytes, label, { envelope: 'signature' })`, which only requires the legacy signature probe and preserves partial-file recovery. A terminator inside a string or comment is not a footer; unterminated lexical input is refused. These checks validate the STEP envelope, not IFC schema conformance. IFCX uses `parseAuto` or `parseIfcx` instead.
 
 `report.completeness` describes record scanning only: `complete` means the scanner reported no refused records, `incomplete` means known records were refused or malformed, and `unknown` means the producer omitted a refusal counter or supplied an invalid count. Unknown is never promoted to complete. `oversizedIdCount` is a count or `null`; `malformedRecordDetected` is a boolean or `null`, because that scanner signal is not an exact malformed-record count. Neither a complete scan nor an empty diagnostic list certifies valid attributes, relationships, or geometry.
 
@@ -98,7 +98,11 @@ that still need the older eager `ParseResult` shape.
 
 For schema detection without building the entity store, pass the STEP bytes and
 their parsed header to `detectSchemaVersion(bytes, parseSourceHeader(bytes))`.
-Both functions are exported by `@ifc-lite/parser`.
+`schemaFromIdentifier(identifier)` maps one `FILE_SCHEMA` identifier to its
+family (`IFC4X3_ADD2` -> `IFC4X3`). IFC 4.4 drafts (`IFC4X4_DEV_*`,
+`IFC4X4_PREVIEW_*`) read as `IFC4X3`, which 4.4 extends, and the parser reports
+a `schema:` line on `onDiagnostic` for them. All three are exported by
+`@ifc-lite/parser`.
 
 ### Columnar Parsing (Recommended)
 
@@ -188,7 +192,8 @@ worker and hydrate spans) and `waitForEntityIndex`. With `waitForEntityIndex`,
 the worker waits for `parser.setEntityIndex(ids, starts, lengths,
 oversizedIdCount?, malformedRecordCount?)` instead of running its own WASM scan;
 pass both counts from the geometry pre-pass so refused records stay reported.
-To use a custom worker script, pass `new WorkerParser({ workerUrl })`.
+To use a custom worker script, pass `new WorkerParser({ workerUrl })`, or
+`workerUrl` in a single call's `WorkerParserOptions` (the per-call value wins).
 `@ifc-lite/parser/browser` also exports `prepareSpareParser`,
 `hasSpareParserWorker`, `isSpareParserWorkerWarming` and
 `releaseSpareParserWorker`. A prepared spare worker is taken by the next
@@ -268,6 +273,12 @@ console.log(`Name: ${attrs.name}`);
 console.log(`GlobalId: ${attrs.globalId}`);
 console.log(`Description: ${attrs.description}`);
 ```
+
+`extractAllEntityAttributes(store, wallId, { includeDisplaySkipped: true })`
+includes populated attributes such as `GlobalId`, `OwnerHistory`,
+`ObjectPlacement`, and `Representation` in the named attribute list. Entity
+references are returned as numeric STEP IDs. Omit the option to use the
+default display list.
 
 ### Type-Inherited Properties
 
@@ -819,8 +830,8 @@ try {
   // IFC4, and malformed records are dropped and reported through onDiagnostic /
   // onScanReport rather than thrown. parseModel() adds an input check first: it
   // throws IfcInputError for empty input, a bad IFCZIP archive, a file with no
-  // STEP header, a truncated file (no END-ISO-10303-21;) or no DATA section. Records inside a valid envelope are still
-  // parsed tolerantly; read the returned scan report to judge coverage.
+  // STEP header, a truncated file (no END-ISO-10303-21;), no DATA section, or a DATA section whose content holds
+  // no readable record. Records inside a valid envelope are still parsed tolerantly; read the returned scan report to judge coverage.
   if (error instanceof Error) {
     console.error(`Parse failed: ${error.message}`);
   } else {

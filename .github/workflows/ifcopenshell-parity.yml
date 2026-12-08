@@ -127,6 +127,8 @@ jobs:
           toolchain: stable
       - if: steps.filter.outputs.geometry == 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - if: steps.filter.outputs.geometry == 'true'
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v5
         with:
@@ -140,7 +142,11 @@ jobs:
       - name: Unit tests (canonical stats + comparator)
         if: steps.filter.outputs.geometry == 'true'
         working-directory: tools/ifcopenshell_reference
-        run: python -m unittest test_harness test_reference_validation -v
+        run: python -m unittest test_harness test_reference_validation test_score_probes -v
+      - name: IFC geometry spec probe ratchet
+        if: steps.filter.outputs.geometry == 'true'
+        working-directory: tools/ifcopenshell_reference
+        run: python score_probes.py
       - name: Differential vs committed reference (in-tree fixtures)
         if: steps.filter.outputs.geometry == 'true'
         working-directory: tools/ifcopenshell_reference
@@ -175,6 +181,8 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v5
         with:
           python-version: "3.12"
@@ -292,13 +300,17 @@ jobs:
         uses: ./.github/actions/setup-wasm-build
         with:
           cache-prefix: cost-parity
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - if: steps.filter.outputs.cost == 'true'
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - if: steps.filter.outputs.cost == 'true'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-          cache: pnpm
+          cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
+      - name: Restore pnpm store
+        if: github.ref != 'refs/heads/main' && steps.filter.outputs.cost == 'true'
+        uses: ./.github/actions/restore-pnpm-store
       - if: steps.filter.outputs.cost == 'true'
         name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -343,11 +355,15 @@ jobs:
       - uses: ./.github/actions/setup-wasm-build
         with:
           cache-prefix: cost-parity-full
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-          cache: pnpm
+          cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
+      - name: Restore pnpm store
+        if: github.ref != 'refs/heads/main'
+        uses: ./.github/actions/restore-pnpm-store
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
       - name: Build WASM

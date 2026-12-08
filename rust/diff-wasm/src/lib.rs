@@ -21,6 +21,17 @@ mod diff_sidecar_lineage;
 mod diff_sidecar_create;
 mod diff_sidecar_public;
 
+/// Reads back a value-returning host shim's result. Under wasm-bindgen's
+/// externref ABI a `catch` import that returns a `JsValue` and throws leaks the
+/// table slot of its discarded return, so those shims return nothing and park
+/// their result for their own snippet's `take` (wasm-bindgen/wasm-bindgen#5493).
+fn taken<T: wasm_bindgen::JsCast>(
+    stored: Result<(), wasm_bindgen::JsValue>,
+    take: fn() -> wasm_bindgen::JsValue,
+) -> Result<T, wasm_bindgen::JsValue> {
+    stored.map(|()| wasm_bindgen::JsCast::unchecked_into(take()))
+}
+
 /// Test-only ownership probe; absent from the default production ABI.
 #[cfg(feature = "decode-leak-test")]
 #[wasm_bindgen::prelude::wasm_bindgen(js_name = diffTestExternrefLiveCount)]

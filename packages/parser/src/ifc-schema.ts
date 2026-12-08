@@ -12,7 +12,7 @@ import { getCanonicalEntityName, type SchemaEntityNameSnapshot } from './schema-
 
 import { getSchemaRegistry, getAllAttributesForEntity, isKnownEntity, getInheritanceChainForEntity, getEntityMetadata } from './generated/schema-registry.js';
 import { getSchemaRegistryForVersion } from './generated/schema-registry-by-version.js';
-import { schemaFromIdentifier } from './source-header.js';
+import { schemaFromIdentifier } from './schema-family.js';
 import { getEntitiesIfc2x3, getEntitiesIfc4Express, getEntitiesIfc4x3, getIfcDataTypes, type IfcEntityInfo } from '@ifc-lite/data';
 
 // Union map across every bundled IFC schema (2X3 + 4 + 4X3). The parser

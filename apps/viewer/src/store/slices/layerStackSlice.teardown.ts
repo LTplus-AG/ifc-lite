@@ -14,22 +14,17 @@
  * FULL PARSED layer document (`LayerStackEntry.file`), and
  * `layerStackPathToId` is the panel's own doc comment's "3D selection
  * bridge": a `path -> expressId` map into that composition. None of it had a
- * teardown entry before this file. `useIfcFederation.ts`'s
- * `loadFederatedIfcxFromBuffers` is the only production caller of
- * `setLayerStack` (it runs `resetViewerState()` then `clearAllModels()` then
- * repopulates the stack synchronously), so a *fresh* federated load always
- * lands correct — the gap is everything else that can leave a *populated*
- * stack behind:
+ * teardown entry before this file. `loadFile`'s composed-IFCX branch is the
+ * only production caller of `setLayerStack` (a primary load: it resets and
+ * clears all models first), so a *fresh* federated load always lands correct
+ * — the gap is everything else that can leave a *populated* stack behind:
  *
  *   - `modelSlice.removeModel`, called directly from `LayersPanel.tsx` /
- *     the Models panel, when the removed model is one of THIS composition's
- *     layers. Each federated layer is registered as its own `FederatedModel`
- *     with `id: layer.id` (`useIfcFederation.ts`'s per-layer `storeAddModel`
- *     loop), and `layerStackEntry()` (`lib/layers/stack.ts`) carries that
- *     same `layer.id` into `LayerStackEntry.id` — so a stale layer is
- *     detected by `LayerStackEntry.id === scope.modelId`, not by
- *     `scope.isStale` (a numeric-expressId predicate; `layerStack` entries
- *     are keyed by model id, not by any single express id).
+ *     the Models panel, when the removed model is THIS composition. The
+ *     composition is one model (#12217) and `setLayerStack` records its id
+ *     as `layerStackModelId`, so a stale stack is detected by
+ *     `layerStackModelId === scope.modelId`, not by `scope.isStale` (a
+ *     numeric-expressId predicate).
  *   - `clearAllModels()` called on its own, outside a federated (re-)load —
  *     `modelSlice.ts` and `selectionSlice.teardown.ts` both document that
  *     `clearAllModels()` has call sites (e.g. `GeoreferencingPanel.tsx`'s
@@ -58,27 +53,24 @@ import type { LayerStackSlice } from './layerStackSlice.js';
 
 const emptyStackPatch: Pick<
   LayerStackSlice,
-  'layerStack' | 'layerStackPathToId' | 'layerStackDiff' | 'layerDiffBusy'
+  'layerStack' | 'layerStackPathToId' | 'layerStackModelId' | 'layerStackDiff' | 'layerDiffBusy'
 > = {
   layerStack: [],
   layerStackPathToId: null,
+  layerStackModelId: null,
   layerStackDiff: null,
   layerDiffBusy: false,
 };
 
 export const layerStackTeardown = defineSliceTeardown(
   'layerStackSlice',
-  ['layerStack', 'layerStackPathToId', 'layerStackDiff', 'layerDiffBusy', 'layersPanelVisible'],
+  ['layerStack', 'layerStackPathToId', 'layerStackModelId', 'layerStackDiff', 'layerDiffBusy', 'layersPanelVisible'],
   {
     'session-reset': () => ({
       ...emptyStackPatch,
       layersPanelVisible: false,
     }),
-    'model-removed': (scope, state) => {
-      const stale = (state.layerStack ?? []).some((entry) => entry.id === scope.modelId);
-      if (!stale) return {};
-      return emptyStackPatch;
-    },
+    'model-removed': (scope, state) => (state.layerStackModelId === scope.modelId ? emptyStackPatch : {}),
     'all-models-cleared': () => emptyStackPatch,
   },
 );

@@ -1,0 +1,167 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/* IFClite controls: buttons and form fields. Part of base.css; tokens only. */
+
+/* ── buttons ──────────────────────────────────────────────────────────── */
+
+.ifl-btn {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ifl-space-2);
+  min-height: 36px;
+  padding: 0 var(--ifl-space-4);
+  border: 1px solid transparent;
+  border-radius: var(--ifl-radius);
+  background: transparent;
+  color: var(--ifl-ink);
+  font-family: var(--ifl-mono);
+  font-size: var(--ifl-text-xs);
+  letter-spacing: var(--ifl-tracking);
+  text-transform: uppercase;
+  text-decoration: none;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.ifl-btn--primary {
+  background: var(--ifl-ink);
+  border-color: var(--ifl-ink);
+  color: var(--ifl-paper);
+}
+
+.ifl-btn--primary:hover {
+  background: var(--ifl-ink-2);
+  border-color: var(--ifl-ink-2);
+}
+
+.ifl-btn--secondary {
+  border-color: var(--ifl-control);
+}
+
+.ifl-btn--secondary:hover {
+  border-color: var(--ifl-ink);
+}
+
+.ifl-btn--text {
+  padding: 0 var(--ifl-space-1);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.ifl-btn--text:hover {
+  text-decoration-thickness: 2px;
+}
+
+.ifl-btn:disabled,
+.ifl-btn[aria-disabled="true"] {
+  background: var(--ifl-paper-2);
+  border-color: var(--ifl-line);
+  color: var(--ifl-ink-3);
+  cursor: not-allowed;
+}
+
+.ifl-btn--text:disabled,
+.ifl-btn--text[aria-disabled="true"] {
+  background: transparent;
+  border-color: transparent;
+}
+
+/* ── fields ───────────────────────────────────────────────────────────── */
+
+.ifl-field {
+  display: grid;
+  align-content: start;
+  gap: var(--ifl-space-1);
+}
+
+.ifl-label {
+  color: var(--ifl-ink);
+  font-family: var(--ifl-sans);
+  font-size: var(--ifl-text-sm);
+  font-weight: 500;
+}
+
+.ifl-hint {
+  color: var(--ifl-ink-3);
+  font-size: var(--ifl-text-sm);
+}
+
+/* An error message: ink, marked by its weight and a leading rule, never red. */
+.ifl-error {
+  color: var(--ifl-ink);
+  font-size: var(--ifl-text-sm);
+  font-weight: 600;
+  border-left: 2px solid var(--ifl-ink);
+  padding-left: var(--ifl-space-2);
+}
+
+.ifl-input,
+.ifl-select,
+.ifl-textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 40px;
+  padding: var(--ifl-space-2) var(--ifl-space-3);
+  border: 1px solid var(--ifl-control);
+  border-radius: var(--ifl-radius);
+  background: var(--ifl-paper);
+  color: var(--ifl-ink);
+  font-family: var(--ifl-sans);
+  font-size: var(--ifl-text-md);
+  line-height: 1.4;
+}
+
+.ifl-input::placeholder,
+.ifl-textarea::placeholder {
+  color: var(--ifl-ink-3);
+  opacity: 1;
+}
+
+.ifl-input:focus-visible,
+.ifl-select:focus-visible,
+.ifl-textarea:focus-visible {
+  outline: var(--ifl-focus-width) solid var(--ifl-focus);
+  outline-offset: -1px;
+}
+
+.ifl-input[aria-invalid="true"],
+.ifl-select[aria-invalid="true"],
+.ifl-textarea[aria-invalid="true"] {
+  border-color: var(--ifl-ink);
+  border-left-width: 4px;
+}
+
+.ifl-input:disabled,
+.ifl-select:disabled,
+.ifl-textarea:disabled {
+  /* background-color, not the shorthand, so the select keeps its chevron */
+  background-color: var(--ifl-paper-2);
+  border-color: var(--ifl-line);
+  color: var(--ifl-ink-3);
+  cursor: not-allowed;
+}
+
+.ifl-textarea {
+  min-height: 96px;
+  resize: vertical;
+}
+
+.ifl-select {
+  appearance: none;
+  padding-right: var(--ifl-space-7);
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--ifl-ink) 50%),
+    linear-gradient(135deg, var(--ifl-ink) 50%, transparent 50%);
+  background-position:
+    calc(100% - 18px) 50%,
+    calc(100% - 13px) 50%;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+}
+

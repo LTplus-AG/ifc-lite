@@ -5,9 +5,10 @@
 /** EXPRESS value (`=`), instance (`:=:`) and ordering comparisons. */
 
 import { EntityInstance } from './instance.js';
+import type { SchemaRuntime } from './schema-runtime.js';
 import type { TypeRef } from './schema-meta.js';
 import { not } from './logic.js';
-import { BinaryValue, EnumValue, isAggregate, markAggregate, aggregateKind, prim, Ref, Typed, UNKNOWN, type Logical, type Value } from './values.js';
+import { BinaryValue, EnumValue, isAggregate, markAggregate, aggregateComparisonKind, aggregateKind, prim, Ref, Typed, UNKNOWN, type Logical, type Value } from './values.js';
 
 type Pair = [Value, Value, EntityInstance?, EntityInstance?];
 type Comparison = Generator<Pair, Logical, Logical>;
@@ -17,16 +18,19 @@ function rank(v: Value): number {
   return v === false ? 0 : v === UNKNOWN ? 1 : 2;
 }
 
-function storedValue(value: Value, type: TypeRef, owner: EntityInstance): Value {
+/** Interpret stored aggregates using the same declarations for equality and uniqueness. */
+export function comparisonValue(value: Value, type?: TypeRef, schema?: SchemaRuntime): Value {
+  if (!type) return value;
   if (value instanceof Typed) {
-    const member = storedValue(value.value, { k: 'named', name: value.type }, owner);
+    if (type.k === 'simple') return prim(value);
+    const member = comparisonValue(value.value, { k: 'named', name: value.type }, schema);
     return member === value.value ? value : new Typed(value.type, member);
   }
   if (!isAggregate(value)) return value;
-  const aggregate = type.k === 'aggregate' ? type : owner.model?.schema.aggregateType(type);
+  const aggregate = type.k === 'aggregate' ? type : schema?.aggregateType(type);
   if (!aggregate) return value;
-  const items = value.map(item => storedValue(item, aggregate.of, owner));
-  return markAggregate(items, aggregate.kind);
+  const items = value.map(item => comparisonValue(item, aggregate.of, schema));
+  return markAggregate(items, aggregateKind(value, aggregate.kind));
 }
 
 /** Find a one-to-one pairing, reassigning an earlier match along an augmenting path. */
@@ -70,6 +74,18 @@ function* unorderedEqual(a: Value[], b: Value[], ownerA?: EntityInstance, ownerB
   return false;
 }
 
+/** Decide common scalar and identity comparisons without allocating a comparison stack. */
+function atomicEqual(a: Value, b: Value, identity: boolean): Logical | undefined {
+  if (a === undefined || b === undefined) return UNKNOWN;
+  if (typeof a !== 'object' && typeof b !== 'object') return a === b;
+  if (a instanceof Ref && b instanceof Ref) {
+    // Distinct unresolved references can still target entities with equal attribute values.
+    return a.id === b.id || (identity ? false : UNKNOWN);
+  }
+  if (a instanceof EntityInstance && b instanceof EntityInstance && (identity || a === b)) return a === b;
+  return undefined;
+}
+
 function* pairResult([a, b, ownerA, ownerB]: Pair, identity: boolean, active: ActivePairs): Comparison {
   if (a instanceof Typed && b instanceof Typed) {
     if (a.type.toUpperCase() !== b.type.toUpperCase()) return false;
@@ -78,22 +94,17 @@ function* pairResult([a, b, ownerA, ownerB]: Pair, identity: boolean, active: Ac
   const rawA = prim(a), rawB = prim(b);
   const x = rawA instanceof Ref && ownerA?.model ? ownerA.model.get(rawA.id) : rawA;
   const y = rawB instanceof Ref && ownerB?.model ? ownerB.model.get(rawB.id) : rawB;
-  if (x === undefined || y === undefined) return UNKNOWN;
-  if (x instanceof Ref && y instanceof Ref) {
-    if (x.id === y.id) return true;
-    // Distinct references can still point to entities with equal attribute values.
-    return identity ? false : UNKNOWN;
-  }
+  const atomic = atomicEqual(x, y, identity);
+  if (atomic !== undefined) return atomic;
   if (x instanceof EntityInstance && y instanceof EntityInstance) {
-    if (x === y) return true;
-    if (identity || x.entity !== y.entity) return false;
+    if (x.entity !== y.entity) return false;
     let peers = active.get(x);
     if (peers?.has(y)) return true;
     if (!peers) active.set(x, peers = new Set());
     peers.add(y);
     let result: Logical = true;
     for (const [i, attr] of x.entity.attributes.entries()) {
-      const member = yield [storedValue(x.attributes[i], attr.type, x), storedValue(y.attributes[i], attr.type, y), x, y];
+      const member = yield [comparisonValue(x.attributes[i], attr.type, x.model?.schema), comparisonValue(y.attributes[i], attr.type, y.model?.schema), x, y];
       if (member === false) { result = false; break; }
       if (member === UNKNOWN) result = UNKNOWN;
     }
@@ -104,9 +115,10 @@ function* pairResult([a, b, ownerA, ownerB]: Pair, identity: boolean, active: Ac
   if (isAggregate(x) && isAggregate(y)) {
     if (x.length !== y.length) return false;
     // An initializer has a generic aggregate type (§12.9) and takes its ordering from its peer.
-    const left = aggregateKind(x) ?? aggregateKind(y);
-    const right = aggregateKind(y) ?? left;
-    if ((left === 'SET' || left === 'BAG') && (right === 'SET' || right === 'BAG')) {
+    const left = aggregateComparisonKind(x);
+    const right = aggregateComparisonKind(y);
+    if (left && right && left !== right) return false;
+    if ((left ?? right) === 'BAG') {
       return yield* unorderedEqual(x, y, ownerA, ownerB);
     }
     let result: Logical = true;
@@ -122,8 +134,31 @@ function* pairResult([a, b, ownerA, ownerB]: Pair, identity: boolean, active: Ac
   return x === y;
 }
 
+/** Length framing keeps adjacent scalar or nested member keys unambiguous. */
+function frame(parts: string[]): string {
+  return parts.map(part => `${part.length}:${part}`).join('');
+}
+
+/** Candidate buckets for instance equality. A bare value can equal a typed peer and an
+ * initializer can take its peer's ordering, so ignore wrappers and order at every level.
+ * Preserve multiplicity. Only the comparator decides whether a bucket collision is a duplicate. */
+function memberBucket(value: Value): string {
+  const member = prim(value);
+  if (isAggregate(member)) return 'a' + frame(member.map(memberBucket).sort());
+  if (member instanceof EntityInstance || member instanceof Ref) return '#' + member.id;
+  if (member instanceof EnumValue) return 'e' + member.name;
+  if (member instanceof BinaryValue) return 'b' + member.hex;
+  return typeof member + ':' + String(member);
+}
+
+export function uniqueTupleBucket(tuple: Value[]): string {
+  return tuple.length === 1 ? memberBucket(tuple[0]) : frame(tuple.map(memberBucket));
+}
+
 /** Evaluate nested comparisons on an explicit stack, including cyclic entity attributes. */
 function compare(a: Value, b: Value, identity: boolean): Logical {
+  const atomic = atomicEqual(a, b, identity);
+  if (atomic !== undefined) return atomic;
   const active: ActivePairs = new Map();
   const pending = [pairResult([a, b], identity, active)];
   let result: Logical = true;

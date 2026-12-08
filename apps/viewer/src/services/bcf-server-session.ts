@@ -20,10 +20,16 @@ export function loadApi() {
   return import('@ifc-lite/bcf-api');
 }
 
-async function currentUserId(baseUrl: string, accessToken: string, signal?: AbortSignal): Promise<string> {
+async function currentUserId(baseUrl: string, version: string, accessToken: string, signal?: AbortSignal): Promise<string> {
   const api = await loadApi();
-  const client = new api.BcfApiClient({ baseUrl, getAccessToken: () => accessToken, fetchFn: bcfFetch(signal) });
+  const client = new api.BcfApiClient({ baseUrl, version, getAccessToken: () => accessToken, fetchFn: bcfFetch(signal) });
   return (await client.getCurrentUser()).id;
+}
+
+/** A resolved BCF service; `version` is negotiated here when the caller has none. */
+export interface BcfSignInService {
+  baseUrl: string;
+  version?: string;
 }
 
 /**
@@ -31,17 +37,23 @@ async function currentUserId(baseUrl: string, accessToken: string, signal?: Abor
  * connection, and hand it back. Shared tail of every sign-in flow.
  */
 export async function completeSignIn(
-  baseUrl: string,
+  service: BcfSignInService,
   token: { access_token: string; refresh_token?: string; expires_in?: number },
   appCredentials?: { clientId: string; clientSecret: string; tokenRelay?: string },
   signal?: AbortSignal,
 ): Promise<BcfServerConfig> {
+  const { baseUrl } = service;
+  const profile = bcfServerProfile(baseUrl);
+  // A blank version names none, so it is negotiated too (`||`, not `??`).
+  const version = profile?.version || service.version?.trim()
+    || (await (await loadApi()).negotiateBcfVersion({ baseUrl, fetchFn: bcfFetch(signal) }));
   // A profiled server without `current-user` (buildagil) names the account in its token.
-  const userId = bcfServerProfile(baseUrl)?.identityFromToken
+  const userId = profile?.identityFromToken
     ? userIdFromAccessToken(token.access_token)
-    : (await currentUserId(baseUrl, token.access_token, signal));
+    : (await currentUserId(baseUrl, version, token.access_token, signal));
   const config: BcfServerConfig = {
     serverUrl: baseUrl,
+    bcfVersion: version,
     userId,
     accessToken: token.access_token,
     refreshToken: token.refresh_token ?? '',

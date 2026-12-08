@@ -54,7 +54,7 @@
 2 rust/geometry/src/processors/tessellated/mod.rs
 14 rust/geometry/src/processors/texture/mod.rs
 10 rust/geometry/src/profiles/curves_2d.rs
-11 rust/geometry/src/profiles/curves_3d.rs
+8 rust/geometry/src/profiles/curves_3d.rs
 4 rust/geometry/src/profiles/directrix.rs
 16 rust/geometry/src/profiles/mod.rs
 1 rust/geometry/src/profiles/placement.rs
@@ -89,7 +89,7 @@
 5 rust/processing/src/appearance/texture_budget.rs
 8 rust/processing/src/data_model/classifications.rs
 14 rust/processing/src/data_model/documents.rs
-10 rust/processing/src/data_model/materials.rs
+9 rust/processing/src/data_model/materials.rs
 1 rust/processing/src/data_model/mod.rs
 19 rust/processing/src/data_model/properties.rs
 3 rust/processing/src/data_model/property_value.rs

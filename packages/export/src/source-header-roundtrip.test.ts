@@ -183,6 +183,23 @@ describe('StepExporter header round-trip (no mutations)', () => {
   });
 });
 
+describe('StepExporter header round-trip of an IFC 4.4 draft', () => {
+  const draft = IFC4_REFERENCE_MODEL.replace("FILE_SCHEMA(('IFC4'))", "FILE_SCHEMA(('IFC4X4_DEV_20250101'))");
+
+  it('reads the draft as IFC4X3 and keeps its FILE_SCHEMA token when not converting', async () => {
+    const store = await parse(draft);
+    expect(store.schemaVersion).toBe('IFC4X3');
+    const out = exportedHeader(new StepExporter(store).export({ schema: 'IFC4X3' }).content);
+    expect(out.schemaIdentifiers).toEqual(['IFC4X4_DEV_20250101']);
+  });
+
+  it('declares the target identifier when converting', async () => {
+    const store = await parse(draft);
+    const out = exportedHeader(new StepExporter(store).export({ schema: 'IFC4' }).content);
+    expect(out.schemaIdentifiers).toEqual(['IFC4']);
+  });
+});
+
 describe('StepExporter header provenance (with mutations)', () => {
   it('appends exactly one provenance item without removing source items', async () => {
     const store = await parse(IFC4X3_ADD2_MODEL);

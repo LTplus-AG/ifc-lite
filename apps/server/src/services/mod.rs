@@ -7,6 +7,7 @@
 pub mod axis;
 pub mod cache;
 pub mod cache_entry;
+pub mod cache_expiry;
 mod cache_remove;
 pub mod data_model;
 pub mod parquet;

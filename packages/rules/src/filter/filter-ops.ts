@@ -13,6 +13,7 @@
  * is what makes them testable without a model.
  */
 
+import { numberUnlessBlank } from '@ifc-lite/encoding';
 import { compileNameMatcher, isNamePattern } from '@ifc-lite/regex-guard';
 import type { NumericOp, SetOp, StringOp, TextKind, ValueComparison, ValueOp } from './filter-rules.js';
 
@@ -258,7 +259,7 @@ export function valueOpMatches(
     case 'gte':
     case 'lt':
     case 'lte': {
-      const parse = opts?.numericMode === 'strict' ? Number : Number.parseFloat;
+      const parse = opts?.numericMode === 'strict' ? numberUnlessBlank : Number.parseFloat;
       const cv = parse(psetVal);
       const rv = parse(ruleVal);
       if (!Number.isFinite(cv) || !Number.isFinite(rv)) return false;

@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 use ifc_lite_core::{keyword_eq, AttributeValue as A, DecodedEntity, EntityDecoder, EntityScanner, IfcType};
-use ifc_lite_geometry::ResolvedTextureMap;
+use ifc_lite_geometry::{representation::Select, ResolvedTextureMap};
 use rustc_hash::FxHashMap;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -183,14 +183,22 @@ impl<'a> Source<'a> {
         {
             return Err("Shared or unsupported product representation".into());
         }
+        // Colour the body the viewer draws: Body, or Body-FallBack when the
+        // mesh path is predicted to use it (`Select::Meshed`).
+        let drawn: BTreeSet<u32> = ifc_lite_geometry::representation::product_shape(&entity, &mut self.decoder)
+            .ok()
+            .flatten()
+            .map(|shape| shape.select(&entity, Select::Meshed).map(|rep| rep.id).collect())
+            .unwrap_or_default();
         let mut items = BTreeSet::new();
         for rep_id in refs(pds.get(2))? {
             let rep = self.entity(rep_id)?;
             if rep.ifc_type != IfcType::IfcShapeRepresentation {
                 return Err("Unsupported representation".into());
             }
-            let identifier = rep.get(1).and_then(A::as_string).unwrap_or("");
-            if !identifier.eq_ignore_ascii_case("Body") {
+            let identifier = rep.get(1).and_then(A::as_string).unwrap_or("").trim();
+            let body = identifier.eq_ignore_ascii_case("Body") || identifier.eq_ignore_ascii_case("Body-FallBack");
+            if !body || !drawn.contains(&rep_id) {
                 continue;
             }
             if !self.single_geometry_owner(rep_id, pds_id) {
@@ -310,3 +318,7 @@ mod texture_index_tests {
         assert!(Arc::ptr_eq(&first, &second));
     }
 }
+
+#[cfg(test)]
+#[path = "source_tests.rs"]
+mod tests;

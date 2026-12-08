@@ -18,9 +18,9 @@
  *    culled and LOD-picked per batch like the legacy loop; a node whose members
  *    agree replays its pre-recorded bundle (LOD0 or LOD1), kept until the batch
  *    set, pipeline mode or bound groups change, and a mixed node draws directly;
- *  - batches that are not plain opaque whole draws (partly hidden, X-Ray,
- *    transparent, evicted, split) stay on the legacy path. Off by default
- *    (`Renderer.setDrawStreamConfig`, `draw-stream-config.ts`).
+ *  - other batches (partly hidden, X-Ray, transparent, evicted, split, u16
+ *    compact pages), and every batch until the set settles, stay on the
+ *    per-batch loop. Arenas and HLOD are opt-in (`draw-stream-config.ts`).
  */
 import type { BatchedMesh } from './types.js';
 import type { RenderPipeline } from './pipeline.js';
@@ -28,7 +28,7 @@ import type { OpaqueDrawMode } from './opaque-draw-variants.js';
 import type { RelativeToEyeFrame } from './relative-to-eye.js';
 import { MESH_UNIFORM_BYTES, MESH_UNIFORM_FLOATS, MESH_UNIFORM_OFFSET } from './mesh-rte-uniforms.js';
 import { emptyBindGroup, sectionExclusions } from './section-exclusions.js';
-import { STREAM_DELTA_FLOATS, STREAM_RECORD_FLOATS } from './shaders/main-stream.wgsl.js';
+import { STREAM_DELTA_FLOATS, STREAM_LOD1_BIT, STREAM_RECORD_FLOATS } from './shaders/main-stream.wgsl.js';
 import { packMeshMaterial } from './mesh-material.js';
 import { HlodTree, type HlodNode } from './draw-stream-hlod.js';
 import { GeometryArena } from './draw-stream-arena.js';
@@ -115,7 +115,7 @@ export class DrawStream {
     for (const b of batches) {
       // An evicted batch the arena holds still draws from its arena copy.
       const st = b.bounds && !b.indexFormat /* a u16 compact page: arenas and stream draws index with u32 */ && (b.gpuResident !== false || this.arena?.slots.has(b)) && !this.outsideEnvelope.has(b) ? eligible(b) : null;
-      if (st) { members.push(b); states.push(st); } else legacy.push(b);
+      if (st && members.length < STREAM_LOD1_BIT /* the index rides in firstInstance below the LOD1 bit */) { members.push(b); states.push(st); } else legacy.push(b);
     }
     this.members = members; this.legacy = legacy;
     this.writeRecords(states);
@@ -196,14 +196,14 @@ export class DrawStream {
         // shared arena: draws differ only in offsets
         if (slot.vertexBuffer !== vb) { enc.setVertexBuffer(0, slot.vertexBuffer); vb = slot.vertexBuffer; }
         if (slot.indexBuffer !== ib) { enc.setIndexBuffer(slot.indexBuffer, 'uint32'); ib = slot.indexBuffer; }
-        if (lod1 && slot.count1 > 0) enc.drawIndexed(slot.count1, 1, slot.first1, slot.baseVertex, i);
+        if (lod1 && slot.count1 > 0) enc.drawIndexed(slot.count1, 1, slot.first1, slot.baseVertex, i | STREAM_LOD1_BIT);
         else enc.drawIndexed(slot.count0, 1, slot.first0, slot.baseVertex, i);
         draws++;
         continue;
       }
       vb = null; ib = null;
       enc.setVertexBuffer(0, b.vertexBuffer);
-      if (lod1 && b.lod1IndexBuffer && b.lod1IndexCount) { enc.setIndexBuffer(b.lod1IndexBuffer, 'uint32'); enc.drawIndexed(b.lod1IndexCount, 1, 0, 0, i); }
+      if (lod1 && b.lod1IndexBuffer && b.lod1IndexCount) { enc.setIndexBuffer(b.lod1IndexBuffer, 'uint32'); enc.drawIndexed(b.lod1IndexCount, 1, 0, 0, i | STREAM_LOD1_BIT); }
       else { enc.setIndexBuffer(b.indexBuffer, 'uint32'); enc.drawIndexed(b.indexCount, 1, 0, 0, i); }
       draws++;
     }
@@ -228,7 +228,7 @@ export class DrawStream {
     if (keyChanged) { this.bundleKey = bundleKey; this.invalidationCount++; for (const n of this.nodes) n.bundles.fill(null); }
     if (hlodChanged) { this.hlodGeneration = h.generation; this.hlodBindGroup = null; }
     if (keyChanged || hlodChanged) { if (h) for (const n of h.nodes()) n.bundle.fill(null); this.warmModes.fill(false); }
-    let items = collectStreamItems(f, this.nodes, h, this.links, this.config.hlodPx, this.members);
+    let items = collectStreamItems(f, this.nodes, h, this.links, f.noProxies ? 0 : this.config.hlodPx, this.members);
     if (this.skipLeaves.size) items = items.filter((it) => !it.leaf || !this.skipLeaves.has(it.leaf));
     this.budget.apply(items, this.config.budgetMs, f.interacting, stats);
     items.sort((a, b) => a.d - b.d);

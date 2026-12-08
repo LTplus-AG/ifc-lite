@@ -53,7 +53,7 @@ pub(super) fn emit_planned_jobs(
     crate::api::set_js_prop(&event, "keys", &(plan.keys as f64).into());
     let planned = plan.job_plan.iter().filter(|&&p| p != KEY_PLAN_NONE).count();
     crate::api::set_js_prop(&event, "plannedJobs", &(planned as f64).into());
-    on_event.call1(&JsValue::NULL, &event.into())?;
+    crate::js_catch::call1(on_event, &JsValue::NULL, &event.into())?;
 
     let first = jobs.len().min(first_wave);
     // The first wave spreads by job id for first paint, as without planning;

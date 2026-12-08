@@ -6,6 +6,9 @@
 //!
 //! This crate extracts the core processing logic so it can be used by both
 //! the HTTP server and the native FFI library.
+//!
+// The example unwraps an .ifcZIP, so it exists where `unwrap_ifczip` does.
+#![cfg_attr(all(feature = "ifczip", not(target_arch = "wasm32")), doc = include_str!("worked_example.md"))]
 
 pub mod appearance;
 pub mod data_model;
@@ -41,6 +44,9 @@ pub use shard_classes::{
 #[cfg(test)]
 #[path = "determinism_tests.rs"]
 mod determinism_tests;
+pub mod door_topology;
+pub mod topology_route;
+pub mod spatial_topology;
 pub mod element;
 pub mod execution;
 pub mod retained_geometry;
@@ -55,6 +61,10 @@ pub use geometry_pool::{
 mod geometry_pool_tests;
 pub mod geometry_export;
 mod georeferencing;
+#[cfg(all(feature = "ifczip", not(target_arch = "wasm32")))]
+mod ifczip;
+#[cfg(all(feature = "ifczip", not(target_arch = "wasm32")))]
+pub use ifczip::{unwrap_ifczip, IfcZipError, IFCZIP_MAX_MODEL_BYTES};
 pub mod pipeline_diagnostics;
 pub mod prepass;
 mod prepass_styled;
@@ -124,7 +134,8 @@ pub use processor::instancing::{
 #[allow(deprecated)] // the deprecated delegates stay exported until the next major
 pub use processor::{
     convert_mesh_to_site_local, detect_schema_version, is_quick_spatial_type_ci, native_to_baked,
-    process, Batching, Features, FrameEvent, OnBatch, ProcessingRequest, ProcessingSink,
+    process, Batching, BuildingStorey, Features, FrameEvent, ModelStructure, OnBatch,
+    ProcessingRequest, ProcessingSink,
     process_geometry,
     process_geometry_filtered,
     process_geometry_filtered_with_quality, process_geometry_filtered_with_quality_and_ids,

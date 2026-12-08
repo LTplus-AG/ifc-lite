@@ -51,6 +51,15 @@ describe('the CLI says when the scan dropped records (#7610)', () => {
     expect(warned).toHaveLength(1);
   });
 
+  it('warns on stderr that an IFC 4.4 draft is read as IFC4X3, without calling the model short', async () => {
+    const err = stderrDuring();
+    const draft = new TextDecoder().decode(file("'w'")).replace("('IFC4')", "('IFC4X4_DEV_20250101')");
+    const store = await parseIfcBytes(new TextEncoder().encode(draft), 'draft.ifc');
+    expect(store.schemaVersion).toBe('IFC4X3');
+    expect(err.lines.filter((l) => l.includes("draft.ifc: schema: FILE_SCHEMA 'IFC4X4_DEV_20250101' is an IFC 4.4 draft"))).toHaveLength(1);
+    expect(err.lines.filter((l) => l.includes('scan:'))).toEqual([]);
+  });
+
   it('says nothing for a file read in full', async () => {
     const err = stderrDuring();
     const store = await parseIfcBytes(file("'it''s'"), 'ok.ifc');

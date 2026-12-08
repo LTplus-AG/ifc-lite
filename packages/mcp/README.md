@@ -21,6 +21,7 @@ npx @ifc-lite/mcp ./model.ifc --read-only
 
 # HTTP / Streamable HTTP for remote agents. Files are not preloaded over HTTP:
 # each session starts empty and the agent loads models with model_load.
+# MCP 2026-07-28 clients have no session: one server per token holds their models.
 npx @ifc-lite/mcp --transport http --port 8765 --token $API_TOKEN --allow ./models
 
 # Auto-open the WebGL viewer at startup. Add --open to also pop the URL in
@@ -66,7 +67,8 @@ minutes). At capacity it admits a new session only if a slot is free or an
 idle session can be reclaimed without unpublished drafts, active requests,
 or open event streams. Otherwise initialization returns `503
 session-capacity`; an unknown session returns `404 unknown-session` and must
-initialize again. See the [embedding guide](https://github.com/LTplus-AG/ifc-lite/blob/main/docs/guide/mcp.md#programmatic-embedding)
+initialize again. A token's 2026-07-28 server counts toward the same limit
+and follows the same reclaim rule. See the [embedding guide](https://github.com/LTplus-AG/ifc-lite/blob/main/docs/guide/mcp.md#programmatic-embedding)
 for the idle-window and response contract.
 
 `loadIfcModel` returns a model whose `bim.store` supports the existing
@@ -353,9 +355,7 @@ tab's `model_audit` is `tab_model_audit`, next to this server's own
 `model_audit`) and removed when it disconnects, each time with
 `notifications/tools/list_changed`. `tab_*` calls go over a WebSocket on
 `127.0.0.1` to the paired tab, which runs them against its model. `viewer_*`
-tools drive this process's local viewer page, with two compatibility exceptions:
-the unlisted aliases `viewer_show_ui` and `viewer_ui_events` target the paired tab
-as `tab_show_ui` and `tab_ui_events` until 0.34. `--transport http` is refused. With the default port, nothing is bound
+tools drive this process's local viewer page. `--transport http` is refused. With the default port, nothing is bound
 until the agent first calls `bridge_status`, so a session that never pairs
 holds none; an explicit `--bridge-port` is bound at start. The bridge
 stops, freeing its port, when stdin ends, closes or errors, and on SIGINT or
@@ -587,15 +587,19 @@ over-limit unpaired connection closes without an error frame (1006).
 
 ## Roadmap
 
-Shipped: stdio + Streamable HTTP transports; query, geometry (bbox, volume,
+Shipped: stdio + Streamable HTTP transports, MCP 2026-07-28 (`server/discover`,
+per-request `_meta`) next to the 2025 revisions; query, geometry (bbox, volume,
 area), clash, IDS validation, mutation, BCF, bSDD, diff, export (IFC, CSV, JSON,
 GLB, OBJ, IFCX), and live viewer control.
 
 Planned: mesh geometry (`geometry_get`) and `raycast` (both need the WASM
 geometry pipeline). These tools are registered but currently return
-`UNSUPPORTED_OPERATION`. Also planned: OAuth 2.1 with PKCE and hosted
-multi-tenant deployment, sampling for natural-language descriptions, and public
-registry listing.
+`UNSUPPORTED_OPERATION`. For 2026-07-28 clients, planned: the
+`subscriptions/listen` protocol method (until then they get no change
+notifications) and log forwarding (the per-request
+`io.modelcontextprotocol/logLevel` is ignored for now). Also planned: OAuth
+2.1 with PKCE and hosted multi-tenant deployment, sampling for
+natural-language descriptions, and public registry listing.
 
 ## Docs
 
@@ -621,8 +625,8 @@ record one complete Undo batch. Model removal and session termination free
 retained native layout handles. Unsupported schema/storey planes return
 `INVALID_INPUT`; unavailable native initialization returns
 `UNSUPPORTED_OPERATION`. Unexpected export, parse, processing or runtime
-import failures return `INTERNAL_ERROR`; cancellation and state conflicts
-retain their distinct retryable codes.
+import failures return `INTERNAL_ERROR`; state conflicts return the retryable
+`STATE_CHANGED`, and a cancelled request gets no response (MCP cancellation).
 
 AI Flow nodes use explicit host environment configuration (`IFC_LITE_AI_MODEL`,
 `IFC_LITE_AI_API_KEY`, optional `IFC_LITE_AI_BASE_URL`). Review-capable runs require

@@ -94,7 +94,11 @@ describe('#7955 M2-C retained scope', () => {
     });
     const activity = createModelLoadActivity('archive.ifczip');
     assert.equal(kernel.refuseSource('ifc', 1024, { modelId: 'm', activity }), false, 'STEP within the cap proceeds');
-    assert.equal(kernel.refuseSource('ifc', RETAINED_MAX_SOURCE_BYTES + 1, { modelId: 'm', activity }), true);
+    const reported: string[] = [];
+    assert.equal(kernel.refuseSource('ifc', RETAINED_MAX_SOURCE_BYTES + 1, { modelId: 'm', activity, onLoadError: (m) => reported.push(m) }), true);
+    // The loader drops the failed row afterwards, so the caller hears the reason here.
+    assert.equal(reported.length, 1);
+    assert.match(reported[0], /cannot hold a source of 2048 MiB or more/);
     const model = useViewerStore.getState().models.get('m');
     assert.equal(model?.loadState, 'error');
     assert.match(model?.loadError ?? '', /cannot hold a source of 2048 MiB or more/);

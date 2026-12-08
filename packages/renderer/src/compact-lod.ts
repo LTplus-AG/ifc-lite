@@ -183,7 +183,7 @@ function* buildPageLods(
         if (!decoded) { readRecords(store, page, scratch, lanes, nodes); decoded = true; }
         const source = sourceIndices(store, meshes);
         const out = simplify(scratch.subarray(0, page.vertexCount * SCRATCH_FLOATS), SCRATCH_FLOATS, source,
-          lodCellSize(group.bounds.min, group.bounds.max), { normalOffset: 4, idLaneOffset: 3, frameOrigin: store.origin!, unconditional: true });
+          lodCellSize(group.bounds.min, group.bounds.max), { normalOffset: 4, idLaneOffset: 3, frameOrigin: page.batch.origin!, unconditional: true });
         if (out) {
           group.kept += out.length;
           ({ indices: lod1, records } = lod1Vertices(out, scratch, lanes, nodes, deps.bucket.octEncode));

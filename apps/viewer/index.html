@@ -8,15 +8,41 @@
        Chrome's auto dark theme invert the DOM but not the WebGPU canvas, which
        left dark chrome and a dark-on-white ViewCube over a light model view. -->
   <meta name="color-scheme" content="light dark">
+  <!-- Browser chrome in the brand paper of the theme showing; the theme
+       script below and lib/theme-preference.ts keep it in step. -->
+  <meta name="theme-color" content="#fcfcfa">
   <title>IFClite Viewer</title>
   <script>
-    // Apply theme before first paint to prevent flash of wrong theme.
-    // Priority: localStorage override > system preference > dark fallback.
+    // Apply the theme before first paint to prevent a flash of the wrong one.
+    // Mirrors lib/theme-preference.ts: the brand key `ifclite-theme`
+    // (system | light | dark), the legacy `ifc-lite-theme` migrated once
+    // (its retired `colorful` lands on light), then the system theme. The
+    // resolved theme goes on the root as the `dark` class and `data-theme`.
     (function() {
-      var saved = localStorage.getItem('ifc-lite-theme');
-      var theme = saved || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-      if (theme === 'dark') document.documentElement.classList.add('dark');
-      if (theme === 'colorful') document.documentElement.classList.add('colorful');
+      var pref = 'system';
+      try {
+        var saved = localStorage.getItem('ifclite-theme');
+        if (saved === 'system' || saved === 'light' || saved === 'dark') {
+          pref = saved;
+        } else {
+          var legacy = localStorage.getItem('ifc-lite-theme');
+          var migrated = legacy === 'dark' ? 'dark' : (legacy === 'light' || legacy === 'colorful') ? 'light' : null;
+          if (migrated) {
+            pref = migrated;
+            localStorage.setItem('ifclite-theme', migrated);
+          }
+        }
+        localStorage.removeItem('ifc-lite-theme');
+      } catch (e) {
+        console.warn('[theme] could not access stored theme preferences', e);
+      }
+      var theme = pref === 'system'
+        ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+        : pref;
+      document.documentElement.classList.toggle('dark', theme === 'dark');
+      document.documentElement.setAttribute('data-theme', theme);
+      var meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) meta.setAttribute('content', theme === 'dark' ? '#0e0e0c' : '#fcfcfa');
     })();
   </script>
 
@@ -171,40 +197,16 @@
     })();
   </script>
 
-  <!-- Legacy ICO favicon (for older browsers) -->
-  <link rel="icon" type="image/x-icon" href="/favicon.ico">
-  <link rel="shortcut icon" type="image/x-icon" href="/favicon.ico">
-  
-  <!-- Modern SVG favicon (for modern browsers) -->
+  <!-- The IFClite mark, served from @ifc-lite/brand by vite-plugins/brand-mark.ts. -->
+  <link rel="icon" href="/favicon.ico" sizes="any">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  
-  <!-- PNG favicons for various sizes and contexts -->
-  <link rel="icon" type="image/png" sizes="512x512" href="/favicon-512x512-cropped.png">
-  <link rel="icon" type="image/png" sizes="192x192" href="/favicon-192x192-cropped.png">
-  <link rel="icon" type="image/png" sizes="96x96" href="/favicon-96x96-cropped.png">
-  <link rel="icon" type="image/png" sizes="64x64" href="/favicon-64x64-cropped.png">
-  <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48x48-cropped.png">
-  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32-cropped.png">
-  <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16-cropped.png">
-  
-  <!-- Apple Touch Icon (iOS) -->
-  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
-  
-  <!-- Android Chrome icons -->
-  <link rel="icon" type="image/png" sizes="192x192" href="/favicon-192x192-cropped.png">
-  <link rel="icon" type="image/png" sizes="512x512" href="/favicon-512x512-cropped.png">
-  
-  <!-- Web App Manifest (PWA support) -->
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="manifest" href="/manifest.json">
-  
+
   <!-- The Material Symbols font for IFC class icons is linked from
        src/lib/features/icon-font.ts at mount: a host can switch hosted
        third-party requests off. -->
 
-  <!-- Theme colors -->
-  <meta name="theme-color" content="#7aa2f7">
-  <meta name="msapplication-TileColor" content="#1a1b26">
-  <meta name="msapplication-TileImage" content="/favicon-192x192-cropped.png">
 </head>
 <body>
   <div id="root"></div>

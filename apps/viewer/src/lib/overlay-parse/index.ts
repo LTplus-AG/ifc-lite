@@ -153,8 +153,8 @@ export async function parseOverlayLines(
  * `symbolic-flat.ts`.
  *
  * `mode` picks the owner-type filter: `'overlay'` (the default) for the
- * annotation overlay, `'all'` for the 2D drawing, which draws the symbolic
- * representation of every product type. See {@link SymbolicFilterMode}.
+ * annotation overlay, `'all'` for the 2D drawing, which draws the plan symbol
+ * of every product type (not a product's Axis). See {@link SymbolicFilterMode}.
  *
  * Never rejects; resolves to an empty stream on every failure path.
  */
@@ -237,13 +237,11 @@ async function dispatch(
       active.postMessage(request);
     });
     if (!response.ok) {
-      // eslint-disable-next-line no-console
       console.warn(`[overlay-parse] ${kind} failed:`, response.error);
       return null;
     }
     return response;
   } catch (error) {
-    // eslint-disable-next-line no-console
     console.warn(`[overlay-parse] ${kind} could not start:`, error);
     return null;
   } finally {

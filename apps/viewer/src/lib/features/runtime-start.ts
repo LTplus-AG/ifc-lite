@@ -30,6 +30,8 @@ export function applyRuntimeConfig(config?: unknown): ViewerRuntimeConfig | unde
   applyFeatureSelection(checked?.features);
   // The store never holds a panel the host switched off, whatever opened it.
   enforcePanelAvailability(useViewerStore);
+  // The host's clash rules (a round's matrix), offered in the clash panel for this page.
+  useViewerStore.getState().setClashHostRules(checked?.clash ?? null);
   startAnalytics();
   return checked;
 }

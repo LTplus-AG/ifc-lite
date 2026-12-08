@@ -56,8 +56,8 @@ export function createSceneBatch(
   },
   bucketKey?: string,
 ): BatchedMesh {
-  // Use ONE shared scene origin for every batch (set from the first batch's
-  // world bbox centre). A per-batch origin would make abutting elements in
+  // Use ONE shared scene origin for every batch (the model's frame, else the
+  // first batch's world bbox centre: `Scene.sharedFrame`). A per-batch origin would make abutting elements in
   // different colour batches diverge by a few f32 ULP at building-scale world
   // coords → seam/end-cap z-fighting. A shared origin makes every coincident
   // world point relativize identically → no seam z-fight, and the model

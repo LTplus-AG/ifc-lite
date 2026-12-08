@@ -103,3 +103,23 @@ fn of_file_schema_is_the_registry_family_plus_ifc5() {
     assert_eq!(SchemaFamily::of_file_schema("IFC4FOO"), None);
     assert_eq!(SchemaFamily::of_file_schema("IFCX"), None);
 }
+
+/// IFC 4.4 drafts (buildingSMART names them `IFC4X4_DEV_YYYYMMDD` and
+/// `IFC4X4_PREVIEW_YYYYMMDD`) extend IFC4X3, so they are that family, not IFC4.
+/// The registry selector still returns `None` (no IFC 4.4 layout is bundled),
+/// so reads by attribute name fail closed; the decoder reads positions with
+/// IFC4X3, its default for an unknown schema.
+#[test]
+fn ifc4x4_drafts_are_the_ifc4x3_family() {
+    for label in ["IFC4X4", "IFC4X4_DEV_20250101", " ifc4x4_preview_20251120 "] {
+        assert_eq!(SchemaFamily::from_label(label), Some(Ifc4x3), "{label}");
+        assert_eq!(SchemaVersion::from_file_schema(label), None, "{label}");
+    }
+    let declared = b"ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4X4_DEV_20250101'));ENDSEC;DATA;ENDSEC;";
+    assert_eq!(SchemaFamily::detect(declared), Some(Ifc4x3));
+    // The last-resort scan reads the same prefixes.
+    assert_eq!(SchemaFamily::detect(b"no declaration, IFC4X4_DEV mentioned"), Some(Ifc4x3));
+    // The historical drafts between IFC4 and IFC4X3 stay IFC4.
+    assert_eq!(SchemaFamily::from_label("IFC4X1"), Some(Ifc4));
+    assert_eq!(SchemaFamily::from_label("IFC4X2"), Some(Ifc4));
+}

@@ -254,7 +254,9 @@ describe('tour and misc panel secondary text clears AA as rendered (#6205, #4792
 });
 
 describe('the measurement catches the pre-#4792 classes on the real sites', () => {
-  /** `host` is the surface the site's mount wraps it in (see the mount helpers). */
+  /** `host` is the surface the site's mount wraps it in (see the mount helpers).
+   *  The `/70` and `/80` tiers pass on the IFClite muted ink (darker than the
+   *  old one), so those controls use `/50`, which still fails in both themes. */
   const controls: ReadonlyArray<{ site: string; oldClass: string; mount: () => string; text: string; host?: string }> = [
     {
       site: 'ClashPanel mode label',
@@ -265,20 +267,20 @@ describe('the measurement catches the pre-#4792 classes on the real sites', () =
     },
     {
       site: 'TourStepCard stuck hint',
-      oldClass: 'text-[11px] text-muted-foreground/80',
+      oldClass: 'text-[11px] text-muted-foreground/50',
       mount: mountTourCard,
       text: resolve('tours.tourStepCard.stuckHint'),
     },
     {
       site: 'ChunkErrorBoundary error detail',
-      oldClass: 'text-[10px] text-muted-foreground/70',
+      oldClass: 'text-[10px] text-muted-foreground/50',
       mount: mountChunkError,
       text: resolve('viewerShell.chunkError.loadFailedDetail'),
       host: VIEWER_SHELL_SURFACE,
     },
     {
       site: 'LearnTab "X min"',
-      oldClass: 'shrink-0 text-[11px] tabular-nums text-muted-foreground/70',
+      oldClass: 'shrink-0 text-[11px] tabular-nums text-muted-foreground/50',
       mount: mountLearnTab,
       text: LEARN_MINUTES[0],
     },

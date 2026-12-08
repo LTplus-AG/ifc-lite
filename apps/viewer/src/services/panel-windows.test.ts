@@ -48,6 +48,7 @@ function fakeWindow() {
       title: '',
       documentElement: {
         className: '',
+        dataset: {} as Record<string, string>,
         style: {
           props: {} as Record<string, string>,
           setProperty(name: string, value: string) { this.props[name] = value; },
@@ -86,6 +87,8 @@ describe('panel-windows', () => {
     closeAllPanelWindows();
     window.open = originalOpen;
     setLocale('en');
+    document.documentElement.className = '';
+    delete document.documentElement.dataset.theme;
   });
 
   it('uses the active registry panel name for a popped-out window (#5858)', async () => {
@@ -174,12 +177,20 @@ describe('panel-windows', () => {
     await openPanelWindow('bcf');
     openedWindows[0].close(); // simulate the child window having been closed out-of-band
 
-    syncPanelWindowsTheme('dark');
+    document.documentElement.className = 'dark';
+    document.documentElement.dataset.theme = 'dark';
+    syncPanelWindowsTheme();
 
     assert.equal(
       (openedWindows[1].document as unknown as { documentElement: { className: string } }).documentElement
         .className,
       'dark',
+    );
+    assert.equal(
+      (openedWindows[1].document as unknown as { documentElement: { dataset: Record<string, string> } }).documentElement
+        .dataset.theme,
+      'dark',
+      'the brand tokens follow data-theme, so it is mirrored with the class',
     );
     // The closed window's class must be left alone (guarded by `!win.closed`).
     assert.notEqual(
@@ -194,7 +205,7 @@ describe('panel-windows', () => {
     document.documentElement.style.setProperty('--overlay-clash-a', '#e0af68');
     document.documentElement.style.setProperty('--unrelated', 'red');
     try {
-      syncPanelWindowsTheme('dark');
+      syncPanelWindowsTheme();
       const props = (openedWindows[0].document as unknown as {
         documentElement: { style: { props: Record<string, string> } };
       }).documentElement.style.props;

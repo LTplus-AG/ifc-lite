@@ -371,7 +371,6 @@ describe('stableHash / buildDataFingerprint — locale independence', () => {
     // A regression cannot hide behind a locale that agrees with code units.
     const original = String.prototype.localeCompare;
     let calls = 0;
-    // eslint-disable-next-line no-extend-native
     String.prototype.localeCompare = function patched(this: string, ...args: unknown[]) {
       calls += 1;
       return original.apply(this, args as Parameters<typeof original>);

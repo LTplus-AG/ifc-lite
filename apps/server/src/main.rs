@@ -315,7 +315,9 @@ async fn main() -> anyhow::Result<()> {
         .expect("Failed to initialize rayon thread pool");
 
     // Initialize cache
-    let cache = Arc::new(DiskCache::new(&config.cache_dir).await);
+    let cache = Arc::new(DiskCache::new(&config.cache_dir).await.with_max_age_days(config.cache_max_age_days));
+    // CACHE_MAX_AGE_DAYS: a startup sweep, then hourly (0 = keep forever).
+    services::cache_expiry::spawn_expiry_sweeper(Arc::clone(&cache));
 
     let admission = Arc::new(admission::Admission::new(admission::AdmissionCfg {
         max_concurrent_parses: config.max_concurrent_parses,

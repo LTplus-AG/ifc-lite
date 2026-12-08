@@ -8,7 +8,6 @@
       "DOM",
       "DOM.Iterable"
     ],
-    "ignoreDeprecations": "6.0",
     "moduleResolution": "bundler",
     "resolveJsonModule": true,
     "allowJs": false,
@@ -23,214 +22,222 @@
     "declaration": true,
     "declarationMap": true,
     "sourceMap": true,
-    "baseUrl": ".",
     "paths": {
       "@ifc-lite/wasm": [
-        "packages/wasm/pkg/ifc-lite.d.ts"
+        "./packages/wasm/pkg/ifc-lite.d.ts"
+      ],
+      "@ifc-lite/wasm/semantic": [
+        "./packages/wasm/pkg-semantic/ifc-lite-semantic.d.ts"
       ],
       "@ifc-lite/wasm/*": [
-        "packages/wasm/pkg/*"
+        "./packages/wasm/pkg/*"
       ],
       "@ifc-lite/wasm-lifecycle": [
-        "packages/wasm-lifecycle/dist/index.d.ts"
+        "./packages/wasm-lifecycle/dist/index.d.ts"
       ],
       "@ifc-lite/wasm-lifecycle/*": [
-        "packages/wasm-lifecycle/dist/*"
+        "./packages/wasm-lifecycle/dist/*"
       ],
       "@ifc-lite/ai": [
-        "packages/ai/dist/index.d.ts"
+        "./packages/ai/dist/index.d.ts"
       ],
       "@ifc-lite/ai/*": [
-        "packages/ai/dist/*"
+        "./packages/ai/dist/*"
       ],
       "@ifc-lite/load-trace": [
-        "packages/load-trace/dist/index.d.ts"
+        "./packages/load-trace/dist/index.d.ts"
       ],
       "@ifc-lite/load-trace/*": [
-        "packages/load-trace/dist/*"
+        "./packages/load-trace/dist/*"
       ],
       "@ifc-lite/geometry": [
-        "packages/geometry/dist/index.d.ts"
+        "./packages/geometry/dist/index.d.ts"
       ],
       "@ifc-lite/geometry/*": [
-        "packages/geometry/dist/*"
+        "./packages/geometry/dist/*"
       ],
       "@ifc-lite/spatial": [
-        "packages/spatial/dist/index.d.ts"
+        "./packages/spatial/dist/index.d.ts"
       ],
       "@ifc-lite/spatial/*": [
-        "packages/spatial/dist/*"
+        "./packages/spatial/dist/*"
       ],
       "@ifc-lite/ifcx": [
-        "packages/ifcx/dist/index.d.ts"
+        "./packages/ifcx/dist/index.d.ts"
       ],
       "@ifc-lite/ifcx/*": [
-        "packages/ifcx/dist/*"
+        "./packages/ifcx/dist/*"
       ],
       "@ifc-lite/data": [
-        "packages/data/dist/index.d.ts"
+        "./packages/data/dist/index.d.ts"
       ],
       "@ifc-lite/data/*": [
-        "packages/data/dist/*"
+        "./packages/data/dist/*"
       ],
       "@ifc-lite/mutations": [
-        "packages/mutations/dist/index.d.ts"
+        "./packages/mutations/dist/index.d.ts"
       ],
       "@ifc-lite/mutations/*": [
-        "packages/mutations/dist/*"
+        "./packages/mutations/dist/*"
       ],
       "@ifc-lite/drawing-2d": [
-        "packages/drawing-2d/dist/index.d.ts"
+        "./packages/drawing-2d/dist/index.d.ts"
       ],
       "@ifc-lite/drawing-2d/*": [
-        "packages/drawing-2d/dist/*"
+        "./packages/drawing-2d/dist/*"
       ],
       "@ifc-lite/encoding": [
-        "packages/encoding/dist/index.d.ts"
+        "./packages/encoding/dist/index.d.ts"
       ],
       "@ifc-lite/encoding/*": [
-        "packages/encoding/dist/*"
+        "./packages/encoding/dist/*"
       ],
       "@ifc-lite/regex-guard": [
-        "packages/regex-guard/dist/index.d.ts"
+        "./packages/regex-guard/dist/index.d.ts"
       ],
       "@ifc-lite/regex-guard/*": [
-        "packages/regex-guard/dist/*"
+        "./packages/regex-guard/dist/*"
       ],
       "@ifc-lite/flow": [
-        "packages/flow/dist/index.d.ts"
+        "./packages/flow/dist/index.d.ts"
       ],
       "@ifc-lite/flow/*": [
-        "packages/flow/dist/*"
+        "./packages/flow/dist/*"
       ],
       "@ifc-lite/flow-nodes": [
-        "packages/flow-nodes/dist/index.d.ts"
+        "./packages/flow-nodes/dist/index.d.ts"
       ],
       "@ifc-lite/flow-nodes/*": [
-        "packages/flow-nodes/dist/*"
+        "./packages/flow-nodes/dist/*"
       ],
       "@ifc-lite/ids": [
-        "packages/ids/dist/index.d.ts"
+        "./packages/ids/dist/index.d.ts"
       ],
       "@ifc-lite/ids/*": [
-        "packages/ids/dist/*"
+        "./packages/ids/dist/*"
       ],
       "@ifc-lite/ids-authoring": [
-        "packages/ids-authoring/dist/index.d.ts"
+        "./packages/ids-authoring/dist/index.d.ts"
       ],
       "@ifc-lite/ids-authoring/*": [
-        "packages/ids-authoring/dist/*"
+        "./packages/ids-authoring/dist/*"
       ],
       "@ifc-lite/ids-agent": [
-        "packages/ids-agent/dist/index.d.ts"
+        "./packages/ids-agent/dist/index.d.ts"
       ],
       "@ifc-lite/ids-agent/anthropic": [
-        "packages/ids-agent/dist/providers/anthropic.d.ts"
+        "./packages/ids-agent/dist/providers/anthropic.d.ts"
       ],
       "@ifc-lite/ids-agent/openai": [
-        "packages/ids-agent/dist/providers/openai.d.ts"
+        "./packages/ids-agent/dist/providers/openai.d.ts"
       ],
       "@ifc-lite/ids-agent/testing": [
-        "packages/ids-agent/dist/testing/index.d.ts"
+        "./packages/ids-agent/dist/testing/index.d.ts"
       ],
       "@ifc-lite/lists": [
-        "packages/lists/dist/index.d.ts"
+        "./packages/lists/dist/index.d.ts"
       ],
       "@ifc-lite/lists/*": [
-        "packages/lists/dist/*"
+        "./packages/lists/dist/*"
       ],
       "@ifc-lite/rules": [
-        "packages/rules/dist/index.d.ts"
+        "./packages/rules/dist/index.d.ts"
       ],
       "@ifc-lite/rules/*": [
-        "packages/rules/dist/*"
+        "./packages/rules/dist/*"
       ],
       "@ifc-lite/sdk": [
-        "packages/sdk/dist/index.d.ts"
+        "./packages/sdk/dist/index.d.ts"
       ],
       "@ifc-lite/sdk/*": [
-        "packages/sdk/dist/*"
+        "./packages/sdk/dist/*"
       ],
       "@ifc-lite/sandbox": [
-        "packages/sandbox/dist/index.d.ts"
+        "./packages/sandbox/dist/index.d.ts"
       ],
       "@ifc-lite/sandbox/*": [
-        "packages/sandbox/dist/*"
+        "./packages/sandbox/dist/*"
       ],
       "@ifc-lite/node-registry": [
-        "packages/node-registry/dist/index.d.ts"
+        "./packages/node-registry/dist/index.d.ts"
       ],
       "@ifc-lite/node-registry/*": [
-        "packages/node-registry/dist/*"
+        "./packages/node-registry/dist/*"
       ],
       "@ifc-lite/viewer": [
-        "packages/viewer/dist/index.d.ts"
+        "./packages/viewer/dist/index.d.ts"
       ],
       "@ifc-lite/viewer/*": [
-        "packages/viewer/dist/*"
+        "./packages/viewer/dist/*"
       ],
       "@ifc-lite/plugin-api": [
-        "packages/plugin-api/dist/index.d.ts"
+        "./packages/plugin-api/dist/index.d.ts"
+      ],
+      "@ifc-lite/host-protocol": [
+        "./packages/host-protocol/dist/index.d.ts"
+      ],
+      "@ifc-lite/host-protocol/*": [
+        "./packages/host-protocol/dist/*"
       ],
       "@ifc-lite/source-dalux": [
-        "packages/source-dalux/dist/index.d.ts"
+        "./packages/source-dalux/dist/index.d.ts"
       ],
       "@ifc-lite/source-dalux/*": [
-        "packages/source-dalux/dist/*"
+        "./packages/source-dalux/dist/*"
       ],
       "@ifc-lite/oauth-pkce": [
-        "packages/oauth-pkce/dist/index.d.ts"
+        "./packages/oauth-pkce/dist/index.d.ts"
       ],
       "@ifc-lite/oauth-pkce/*": [
-        "packages/oauth-pkce/dist/*"
+        "./packages/oauth-pkce/dist/*"
       ],
       "@ifc-lite/flood-check": [
-        "packages/flood-check/dist/index.d.ts"
+        "./packages/flood-check/dist/index.d.ts"
       ],
       "@ifc-lite/flood-check/*": [
-        "packages/flood-check/dist/*"
+        "./packages/flood-check/dist/*"
       ],
       "@ifc-lite/geodata-ch": [
-        "packages/geodata-ch/dist/index.d.ts"
+        "./packages/geodata-ch/dist/index.d.ts"
       ],
       "@ifc-lite/geodata-ch/*": [
-        "packages/geodata-ch/dist/*"
+        "./packages/geodata-ch/dist/*"
       ],
       "@ifc-lite/site-context": [
-        "packages/site-context/dist/index.d.ts"
+        "./packages/site-context/dist/index.d.ts"
       ],
       "@ifc-lite/site-context/*": [
-        "packages/site-context/dist/*"
+        "./packages/site-context/dist/*"
       ],
       "@ifc-lite/oci": [
-        "packages/oci/dist/index.d.ts"
+        "./packages/oci/dist/index.d.ts"
       ],
       "@ifc-lite/oci/*": [
-        "packages/oci/dist/*"
+        "./packages/oci/dist/*"
       ],
       "@ifc-lite/source-dropbox": [
-        "packages/source-dropbox/dist/index.d.ts"
+        "./packages/source-dropbox/dist/index.d.ts"
       ],
       "@ifc-lite/source-dropbox/*": [
-        "packages/source-dropbox/dist/*"
+        "./packages/source-dropbox/dist/*"
       ],
       "@ifc-lite/source-msgraph": [
-        "packages/source-msgraph/dist/index.d.ts"
+        "./packages/source-msgraph/dist/index.d.ts"
       ],
       "@ifc-lite/source-msgraph/*": [
-        "packages/source-msgraph/dist/*"
+        "./packages/source-msgraph/dist/*"
       ],
       "@ifc-lite/plugin-api/*": [
-        "packages/plugin-api/dist/*"
+        "./packages/plugin-api/dist/*"
       ],
       "@ifc-lite/semantic": [
-        "packages/semantic/dist/index.d.ts"
+        "./packages/semantic/dist/index.d.ts"
       ],
       "@ifc-lite/semantic/*": [
-        "packages/semantic/dist/*"
+        "./packages/semantic/dist/*"
       ],
       "@ifc-lite/source-autodesk": [
-        "packages/source-autodesk/dist/index.d.ts"
+        "./packages/source-autodesk/dist/index.d.ts"
       ]
     }
   },

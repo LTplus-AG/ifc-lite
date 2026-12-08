@@ -202,7 +202,6 @@ export function ShareDialog({ open, onOpenChange }: ShareDialogProps) {
           useViewerStore.getState().setCollabLastShareToken(token);
         }
       } catch (err) {
-        // eslint-disable-next-line no-console
         console.error('[collab] share-link minting failed:', err);
         // Never leave an empty Link box: reuse a link we already hold.
         const fallback = fallbackShareLink(roomId);

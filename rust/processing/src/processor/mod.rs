@@ -39,6 +39,8 @@ pub(crate) mod instancing;
 mod job;
 use job::{normalize_optional_string, EntityJob};
 mod jobs;
+mod model_structure;
+pub use model_structure::{BuildingStorey, ModelStructure};
 mod opening_filter;
 mod pass;
 mod pass_finishes;

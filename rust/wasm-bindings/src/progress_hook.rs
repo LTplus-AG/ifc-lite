@@ -39,7 +39,7 @@ fn on_geometry_progress() {
     if let Some(callback) = callback {
         // A heartbeat must never fail the geometry it reports on. A throwing
         // callback is logged and the work continues.
-        if let Err(error) = callback.call0(&JsValue::NULL) {
+        if let Err(error) = crate::js_catch::call0(&callback, &JsValue::NULL) {
             web_sys::console::warn_2(&JsValue::from_str("[ifc-lite] geometry progress callback threw:"), &error);
         }
     }

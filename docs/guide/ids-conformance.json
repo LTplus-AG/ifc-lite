@@ -10,7 +10,7 @@
     {
       "id": "ifc-lite",
       "name": "ifc-lite",
-      "version": "@ifc-lite/ids 3.2.0 (workspace)",
+      "version": "@ifc-lite/ids 3.5.2 (workspace)",
       "licence": "MPL-2.0",
       "source": "packages/ids in this repository",
       "notes": [
@@ -21,7 +21,7 @@
     {
       "id": "ifc-lite-ids11-preview",
       "name": "ifc-lite (IDS 1.1 preview)",
-      "version": "@ifc-lite/ids 3.2.0 (workspace)",
+      "version": "@ifc-lite/ids 3.5.2 (workspace)",
       "licence": "MPL-2.0",
       "source": "packages/ids in this repository",
       "notes": [

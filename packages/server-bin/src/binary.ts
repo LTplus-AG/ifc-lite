@@ -294,10 +294,24 @@ export async function ensureBinary(onProgress?: ProgressCallback): Promise<strin
   return downloadBinary(onProgress);
 }
 
+/** Options for {@link runBinary}. */
+export interface RunBinaryOptions {
+  /**
+   * The server's environment, which is where all of its configuration comes
+   * from (`PORT`, `CACHE_DIR`, ...). Default: `process.env`.
+   */
+  env?: NodeJS.ProcessEnv;
+}
+
 /**
- * Run the binary with the given arguments.
+ * Run the server binary; resolves with its exit code.
+ *
+ * The server reads its configuration from the environment only, so pass
+ * settings through `options.env`. `args` go to the binary verbatim, and the
+ * binary parses no configuration flags (`--panic-strategy-selftest` is the
+ * one flag it reads).
  */
-export async function runBinary(args: string[] = []): Promise<number> {
+export async function runBinary(args: string[] = [], options: RunBinaryOptions = {}): Promise<number> {
   const binaryPath = await ensureBinary((downloaded, total) => {
     const percent = Math.round((downloaded / total) * 100);
     process.stdout.write(`\rDownloading: ${percent}%`);
@@ -307,12 +321,12 @@ export async function runBinary(args: string[] = []): Promise<number> {
   });
 
   return new Promise((resolve, reject) => {
-    const options: SpawnOptions = {
+    const spawnOptions: SpawnOptions = {
       stdio: 'inherit',
-      env: process.env,
+      env: options.env ?? process.env,
     };
 
-    const child = spawn(binaryPath, args, options);
+    const child = spawn(binaryPath, args, spawnOptions);
 
     // Forward signals to child process. Track the handlers so they can be
     // removed once the child exits or fails to start, preventing unbounded

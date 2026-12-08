@@ -19,7 +19,7 @@
 import { writeFile } from 'node:fs/promises';
 import { readGeometryDiagnostics, filterWorstHosts } from '@ifc-lite/export';
 export { filterWorstHosts };
-import { getFlag, hasFlag, fatal } from '../output.js';
+import { getFlag, hasFlag, fatal, positionals } from '../output.js';
 import { logger } from '../logger.js';
 import { loadIfcBytes } from '../loader.js';
 import { readModelInput } from '../model-input.js';
@@ -30,8 +30,11 @@ export function isExpressId(raw: string): boolean {
   return /^\d+$/.test(raw);
 }
 
+/** Flags that take a value: the value is never the model path (`--out x.ifc m.ifc`). */
+const DIAGNOSE_GEOMETRY_VALUE_FLAGS = new Set(['--out', '--product', '--type']);
+
 export async function diagnoseGeometryCommand(args: string[]): Promise<void> {
-  const filePath = args.find((a) => !a.startsWith('-'));
+  const [filePath] = positionals(args, DIAGNOSE_GEOMETRY_VALUE_FLAGS);
   if (!filePath) {
     fatal(
       'Usage: ifc-lite diagnose-geometry <file.ifc> [--json] [--out file.json] ' +
@@ -47,27 +50,30 @@ export async function diagnoseGeometryCommand(args: string[]): Promise<void> {
   const { bytes, label } = await readModelInput(filePath);
 
   let diag = await readGeometryDiagnostics(bytes);
-  if (diag && (productArg !== undefined || typeArg !== undefined)) {
-    let productId: number | undefined;
-    if (productArg !== undefined) {
-      if (isExpressId(productArg)) {
-        productId = parseInt(productArg, 10);
-      } else {
-        // GlobalId: resolve via the columnar parser's entity table (the wasm
-        // diagnostics pass never surfaces GlobalIds, only express IDs). Parse
-        // the bytes ALREADY in memory rather than re-reading the file from disk
-        // — the geometry pass above already loaded them, so this avoids a
-        // redundant disk read (the wasm IfcAPI exposes no GlobalId lookup, so a
-        // columnar parse is still required to map GlobalId → expressId).
-        const store = await loadIfcBytes(bytes, label);
-        const resolved = store.entities.getExpressIdByGlobalId(productArg);
-        if (resolved === -1) {
-          fatal(`--product: no entity found with GlobalId "${productArg}"`);
-          return;
-        }
-        productId = resolved;
+  // Resolve --product whether or not the pass produced diagnostics: a file
+  // with nothing to report (`diag` null) must still refuse a GlobalId that
+  // names no entity, not answer `null` as if the id had been looked up.
+  let productId: number | undefined;
+  if (productArg !== undefined) {
+    if (isExpressId(productArg)) {
+      productId = parseInt(productArg, 10);
+    } else {
+      // GlobalId: resolve via the columnar parser's entity table (the wasm
+      // diagnostics pass never surfaces GlobalIds, only express IDs). Parse
+      // the bytes ALREADY in memory rather than re-reading the file from disk
+      // — the geometry pass above already loaded them, so this avoids a
+      // redundant disk read (the wasm IfcAPI exposes no GlobalId lookup, so a
+      // columnar parse is still required to map GlobalId → expressId).
+      const store = await loadIfcBytes(bytes, label);
+      const resolved = store.entities.getExpressIdByGlobalId(productArg);
+      if (resolved === -1) {
+        fatal(`--product: no entity found with GlobalId "${productArg}"`);
+        return;
       }
+      productId = resolved;
     }
+  }
+  if (diag && (productArg !== undefined || typeArg !== undefined)) {
     diag = { ...diag, worstHosts: filterWorstHosts(diag.worstHosts, { productId, ifcType: typeArg }) };
   }
 

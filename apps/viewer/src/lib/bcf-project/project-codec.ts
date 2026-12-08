@@ -76,7 +76,7 @@ const documentReference = shape<BCFDocumentReference>({
   documentGuid: optionalText, url: optionalText, description: optionalText,
 });
 const topic = shape<SavedTopic>({
-  guid, title: text, description: optionalText, topicType: optionalText, topicStatus: optionalText, priority: optionalText,
+  guid, serverAssignedId: optionalText, title: text, description: optionalText, topicType: optionalText, topicStatus: optionalText, priority: optionalText,
   index: optional(number), creationDate: optionalText, creationAuthor: optionalText, modifiedDate: optionalText,
   modifiedAuthor: optionalText, dueDate: optionalText, assignedTo: optionalText, stage: optionalText, labels: optionalTexts,
   bimSnippet: optional(snippet), documentReferences: optional(list(documentReference)), relatedTopics: optionalTexts,

@@ -11,7 +11,7 @@ import { expandTypes, isQueryableObjectType } from '@ifc-lite/parser';
 import { normalizeBooleanValue } from '@ifc-lite/query';
 import type { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import type { TableAccess } from '@ifc-lite/flow-nodes';
-import { addDoorToStore, addWindowToStore, resolveSpatialAnchor, generateSpaces, listStoreys,
+import { addDoorToStore, addWindowToStore, resolveSpatialAnchor, generateSpaces, listStoreys, removeProductRecorded,
   type DoorInStoreParams, type WindowInStoreParams, type GenerateSpacesAllOptions } from '@ifc-lite/create';
 import { provideCliAlignGeometry } from './headless-align-geometry.js';
 import { createStoreAuthoring } from './headless-backend-store-authoring.js';
@@ -33,7 +33,6 @@ export function normalizePropertyValue(value: unknown): string | number | boolea
   } catch (err) {
     // Cyclic structures or BigInt values that JSON.stringify can't handle —
     // log so the CLI surface is debuggable and fall back to String coercion.
-    // eslint-disable-next-line no-console
     console.warn('[headless-backend] normalizePropertyValue: JSON.stringify failed', err);
     return String(value);
   }
@@ -138,7 +137,7 @@ export class HeadlessBackend implements BimBackend {
       // Share raw-append maintenance with the SDK, including wall endpoints.
       addEntity: (modelId, def) => this.shared.store.addEntity(modelId, def),
       removeEntity(ref: EntityRef): boolean {
-        return get().removeEntity(ref.expressId);
+        return removeProductRecorded(dataStore(), get(), ref.expressId);
       },
       setPositionalAttribute(ref: EntityRef, index: number, value: unknown): void {
         get().setPositionalAttribute(ref.expressId, index, value as Parameters<StoreEditor['setPositionalAttribute']>[2]);

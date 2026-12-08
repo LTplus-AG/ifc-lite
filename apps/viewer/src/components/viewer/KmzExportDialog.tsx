@@ -13,7 +13,7 @@
  */
 
 import type { ExportSurface } from '@/lib/analytics-export-events';
-import { useCallback, useMemo, useEffect, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Globe2, AlertCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -30,12 +30,12 @@ import { useViewerStore } from '@/store';
 import { hasRetainedShapeOnlyModel, RETAINED_SHAPE_ONLY_REASON } from '@/store/retainedGeometry';
 import { trackExportCompleted } from '@/lib/analytics';
 import { toast } from '@/components/ui/toast';
-import { buildKmzForModel, kmzSuggestsAbsoluteAltitude, modelHasGeoreference, type KmzBuildError } from '@/lib/geo/kmz-export';
+import { buildKmzForModel, kmzDocumentName, kmzSuggestsAbsoluteAltitude, modelHasGeoreference, type KmzBuildError } from '@/lib/geo/kmz-export';
 import { instancedModelRangeOf, type InstancedModelRange } from '@/utils/instancedExport';
 import type { GeometryResult } from '@ifc-lite/geometry';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { KmzAltitudeMode } from '@/lib/geo/kmz-exporter';
-import { downloadBlob, modelExportFilename, sanitizeFilename, stripExtension } from '@/lib/export/download';
+import { downloadBlob, modelExportFilename } from '@/lib/export/download';
 import { useTranslation } from '@/i18n';
 import { exportableModels } from '@/lib/export/capture-export';
 import type { TranslationKey } from '@/i18n';
@@ -114,13 +114,10 @@ export function KmzExportDialog({ surface, trigger }: KmzExportDialogProps) {
   // (federated add/remove, model swap), an id that no longer matches any model
   // would otherwise export the fallback (`modelList[0]`) while passing the stale
   // id's mutations — a mismatch. Reset to the first model whenever the current
-  // id is empty or absent from the list.
-  useEffect(() => {
-    if (modelList.length === 0) return;
-    if (!selectedModelId || !modelList.some((m) => m.id === selectedModelId)) {
-      setSelectedModelId(modelList[0].id);
-    }
-  }, [modelList, selectedModelId]);
+  // id is absent from the list (the initial empty id included).
+  if (modelList.length > 0 && !modelList.some((m) => m.id === selectedModelId)) {
+    setSelectedModelId(modelList[0].id);
+  }
 
   const selectedModel = useMemo(
     () => modelList.find((m) => m.id === selectedModelId) ?? modelList[0],
@@ -156,13 +153,12 @@ export function KmzExportDialog({ surface, trigger }: KmzExportDialogProps) {
       return { success: false, message: t('geometryExport.kmz.noGeometryError') };
     }
     try {
-      const baseName = sanitizeFilename(stripExtension(selectedModel.name), { fallback: 'model' });
       const result = await buildKmzForModel({
         geometryResult: selectedModel.geometryResult,
         instancedModelRange: selectedModel.instancedModelRange,
         dataStore: selectedModel.dataStore,
         mutations: georefMutations.get(selectedModel.id),
-        name: baseName,
+        name: kmzDocumentName(selectedModel.name),
         altitudeMode,
       });
 

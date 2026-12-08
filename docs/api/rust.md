@@ -993,6 +993,10 @@ pub use analytic_export::{
 pub use georeferencing::{
     extract_georeferencing, extract_georeferencing_with_index, Georeferencing,
 };
+// Storeys and material associations from the pass (`Features::model_structure`)
+pub use processor::{BuildingStorey, ModelStructure};
+// `.ifcZIP` input (default `ifczip` feature, native only)
+pub use ifczip::{unwrap_ifczip, IfcZipError, IFCZIP_MAX_MODEL_BYTES};
 pub use ifc_lite_geometry::TessellationQuality;
 pub use style::{default_color_for_type, Rgba};
 pub use types::mesh::{InstanceRecord, MeshData, RawInstanceOccurrence};
@@ -1017,7 +1021,8 @@ the emitted meshes, instancing, an id allow-list (`None` is the unfiltered pass,
 A `ProcessingSink` hears the pass while it runs; every event has a no-op default
 and `()` listens to nothing. Order: `on_bootstrap` at most once, then `on_frame`
 exactly once (the frame and the baked basis, before the first batch and also for
-a file with no geometry), then `on_batch` interleaved with `on_color_update`
+a file with no geometry), then `on_model_structure` at most once (with
+`Features::model_structure` on), then `on_batch` interleaved with `on_color_update`
 (deferred styles, replayed after the first batch). Events fire once per chunk.
 With `Features::finishes` on (off by default), `on_finishes` fires immediately
 before every `on_batch` with each mesh's IFC-authored finish (`finishes[i]` is
@@ -1034,11 +1039,109 @@ let request = ProcessingRequest::full_pass().quality(TessellationQuality::High);
 let result = process(&bytes, &request, &mut ());
 ```
 
+### One pass, plus a symbolic walk for grids
+
+A downstream consumer does not need to scan the file again for the model's
+structure. `Features::model_structure` (off by default) makes the pass emit
+`ProcessingSink::on_model_structure(ModelStructure)` once, after `on_frame` and
+before the first batch, built from the pass's own scan and index:
+
+- `storeys`: every `IfcBuildingStorey` in file order, as `BuildingStorey`
+  (`express_id`, `global_id`, `name`, `elevation`, `placement_z`). `elevation`
+  is the authored `Elevation` in metres, `None` when unset; `placement_z` is the
+  Z of the resolved `ObjectPlacement` in metres, in the frame of
+  `ProcessingResult::site_transform`, `None` without a placement.
+- `materials`: the `MaterialAssociation` rows of `data_model::DataModel::materials`
+  (one per element per layer, constituent or profile; thickness in metres).
+  Layer sets are the rows with `kind == "IfcMaterialLayerSet"`. A federated file
+  whose projects declare different length units is read at the pass's one
+  length unit, where the data model resolves one per project.
+- `materials_refused`: set when the rows pass the data model's size budget.
+
+It travels on the sink rather than on `ProcessingResult`, because that struct
+can be built literally downstream and a new field on it would be a Rust major.
+The georeferencing is already on the result (`metadata.georeferencing`). Grids
+and annotations are a separate walk: pass `result.frame` to
+`extract_symbolic_data_with_provenance_in_frame` and the symbols land in the
+meshes' frame.
+
+`unwrap_ifczip(bytes, max_bytes)` accepts `.ifcZIP` input: bytes that do not
+start with the zip signature come back borrowed and unchanged; a zip must hold
+exactly one `.ifc`/`.ifcxml` entry (macOS `._` sidecars ignored, resources
+skipped), the rule of the TypeScript `unwrapIfcZip` and of the server's upload
+path, which calls this function. `max_bytes` bounds the decompressed entry,
+checked on the declared size before inflating and again on the bytes read;
+`IFCZIP_MAX_MODEL_BYTES` is the TypeScript loader's 4 GiB. `process` cannot
+fail, and the calls after it need the same bytes, so the unwrap stays a step
+of its own. The `ifczip` feature is on by default and not built for wasm32.
+
+The worked example below is the crate-level doctest
+(`rust/processing/src/worked_example.md`, included by `src/lib.rs`), compiled
+and run by `cargo test --doc`, and stamped here by `pnpm docs:generate`:
+
+<!-- BEGIN GENERATED: rust-worked-example -->
+```rust
+use ifc_lite_processing::{
+    extract_symbolic_data_with_provenance_in_frame, process, unwrap_ifczip, Features,
+    ModelStructure, ProcessingRequest, ProcessingSink, IFCZIP_MAX_MODEL_BYTES,
+};
+
+/// Keeps the storeys and materials the pass reports.
+#[derive(Default)]
+struct Structure(Option<ModelStructure>);
+
+impl ProcessingSink for Structure {
+    fn on_model_structure(&mut self, structure: ModelStructure) {
+        self.0 = Some(structure);
+    }
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let path = "tests/fixtures/model_structure_mm.ifc"; // or an .ifcZIP
+    let raw = std::fs::read(path)?;
+    // `.ifc` passes through; an `.ifcZIP` yields its one model entry.
+    let bytes = unwrap_ifczip(&raw, IFCZIP_MAX_MODEL_BYTES)?;
+
+    let request = ProcessingRequest::full_pass()
+        .features(Features::default().model_structure(true));
+    let mut sink = Structure::default();
+    let result = process(&bytes, &request, &mut sink);
+    let structure = sink.0.expect("Features::model_structure is on");
+
+    // Metres throughout. `elevation` is the authored attribute, `placement_z`
+    // the resolved placement, in the frame of `result.site_transform`.
+    for storey in &structure.storeys {
+        println!("{:?}: elevation {:?}, placement Z {:?}", storey.name, storey.elevation, storey.placement_z);
+    }
+
+    // One row per element per layer, the rows `data_model::DataModel::materials` holds.
+    for layer in structure.materials.iter().filter(|row| row.kind == "IfcMaterialLayerSet") {
+        println!(
+            "#{} {:?} layer {}: {} {:?} m",
+            layer.element_id, layer.set_name, layer.layer_index, layer.material_name, layer.thickness
+        );
+    }
+
+    if let Some(georef) = &result.metadata.georeferencing {
+        println!("{:?}: E {} N {}", georef.crs_name, georef.eastings, georef.northings);
+    }
+
+    let symbolic = extract_symbolic_data_with_provenance_in_frame(&bytes, result.frame)?;
+    for axis in &symbolic.data().grid_axes {
+        println!("grid {} {:?}", axis.tag, axis.endpoints);
+    }
+    Ok(())
+}
+```
+<!-- END GENERATED: rust-worked-example -->
+
 `ifc_lite_processing::scan::ScanClass::classify(keyword)` is the one table of STEP
 keywords a scan loop reacts to (styled items, relationships, project / site /
 building, mapped items, property records, ...). The native scan, `PrepassSpans::stash`
 and the sharded scan's `classify_type_name` all match on it; `u8::from(class)`
-is the shard wire code.
+is the shard wire code. `IFCBUILDINGSTOREY` is not in the table: with
+`Features::model_structure` on, storeys are found by a sweep over the finished
+entity index, so the scan loop carries no storey test.
 
 `ParseResponse::from_result(cache_key, result)` is the one mapping from a
 `ProcessingResult` to the serialised response. The FFI buffer is exactly that
@@ -1487,8 +1590,10 @@ the file's own frame and not the frame the glTF or OBJ exporters emit.
 
 ```rust
 
-// Behind the `parquet-bos` feature (native only; kept out of the wasm bundle):
-pub use parquet_bos::{export_bos, ParquetBosOptions};
+// Behind the `parquet-bos` feature (native only; kept out of the wasm bundle).
+// `export_bos_with_footprints` also writes GeoParquet 1.1 `Footprint` /
+// `FootprintBbox` columns to Entities.parquet.
+pub use parquet_bos::{export_bos, export_bos_with_footprints, ParquetBosOptions};
 ```
 
 ### Features
@@ -1499,7 +1604,7 @@ gltf-textures = ["dep:png"] # textured glTF/GLB export (TEXCOORD_0 + PNG images)
                       # (default-features = false, as the wasm engine does) requesting
                       # textures returns ExportError::UnsupportedOption
 cityjson = ["dep:i_overlay"] # CityJSON writer; the engine wasm leaves it out, rust/rhino-wasm enables it
-parquet-bos = [...]   # Parquet/.bos export (arrow + parquet + zip; not wasm32-safe)
+parquet-bos = [...]   # Parquet/.bos export (arrow + parquet + zip + cityjson; not wasm32-safe)
 observability = [...] # surface faceted-brep phase timing for profiling examples
 ```
 

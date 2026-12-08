@@ -35,6 +35,7 @@ import type { Vec3 } from './raycaster.js';
 import type { ScreenSnapCamera, ScreenCornerHit } from './snap-corner-grid.js';
 import { gridKey } from './snap-corner-key.js';
 import { CornerBuildPipeline, DEFAULT_MAX_SLICE_MS, DEFAULT_SETTLE_MS, type BuildStats } from './snap-corner-pipeline.js';
+import { cornerOcclusion, type CornerOccluded, type VisibilityProbe } from './snap-corner-occlusion.js';
 
 export { candidatesFromCache } from './snap-corner-candidates.js';
 export { closestPointOnSegmentToRay } from './snap-corner-grid.js';
@@ -67,11 +68,14 @@ export interface ScreenCornerSnapOptions {
   settleMs?: number;
   /**
    * Snap to corners and edges hidden behind other geometry (the later X-ray
-   * mode). Default false: when the ray hit something, candidates farther along
-   * the ray than the hit by more than `occlusionTolerance` are skipped.
+   * mode). Default false: when the ray hit something, candidates that surface
+   * hides are skipped (`snap-corner-occlusion.ts`, #12130).
    */
   ignoreOcclusion?: boolean;
-  /** Depth slack, in world units, for the occlusion rule. Default 0.05 + 1 % of the hit distance. */
+  /**
+   * Depth slack, in world units, for the occlusion rule (`snap-corner-occlusion.ts`). Default 0.05 + 1 % of the hit distance.
+   * Off the plane of the surface under the cursor it only widens a floor of 0.005 + 0.1 % (float error).
+   */
   occlusionTolerance?: number;
   markers?: boolean;
   markerRadiusPx?: number;
@@ -96,13 +100,19 @@ function screenRadius(value: number | undefined, fallback: number): number {
 }
 
 export class ScreenCornerIndex {
-  private live: { grid: CornerGrid; ray: Ray; maxDepth: number } | null = null;
+  private live: { grid: CornerGrid; ray: Ray; occluded: CornerOccluded } | null = null;
   dropLive(): void { this.live = null; }
   candidatesNear(x: number, y: number, radius: number, limit = 12): ScreenCornerCandidate[] {
-    return this.live?.grid.candidatesNear(x, y, radius, limit, this.live.ray, this.live.maxDepth) ?? [];
+    return this.live?.grid.candidatesNear(x, y, radius, limit, this.live.ray, this.live.occluded) ?? [];
   }
 
   private pipeline: CornerBuildPipeline | null = null;
+
+  /** A model was moved, not replaced: keep the candidates of the others (see `CornerBuildPipeline.modelMoved`). */
+  modelMoved(modelIndex: number): boolean {
+    this.dropLive();
+    return this.pipeline?.modelMoved(modelIndex) ?? false;
+  }
 
   /** Drop everything built from geometry (call with the snap detector's cache) and stop the idle work. */
   clear(): void {
@@ -132,6 +142,8 @@ export class ScreenCornerIndex {
     viewport: { width: number; height: number };
     snapOccurrences?: import('./snap-corner-instances.js').SnapOccurrences;
     pieces: readonly MeshData[];
+    /** The scene's pieces as they are now (see `modelMoved`). */
+    refreshPieces?: () => readonly MeshData[];
     geometryFor: (mesh: MeshData) => MeshGeometryCache;
     /** Optional: the same cache built in bounded steps. The idle build prefers it, so one huge piece spans several slices. */
     startGeometry?: (mesh: MeshData) => StepBuild<MeshGeometryCache>;
@@ -140,6 +152,11 @@ export class ScreenCornerIndex {
     clip?: PickClipState | null;
     /** Distance along the ray to the first surface it hit, or null when it hit nothing. */
     hitDistance?: number | null;
+    /** That surface's normal (either side) and element; without a normal only the depth along the ray decides (#12130). */
+    hitNormal?: Vec3 | null;
+    hitExpressId?: number;
+    /** Casts a ray through a candidate's own screen point (#12130); absent, candidates on the hit plane keep the depth rule. */
+    probe?: VisibilityProbe;
     now?: () => number;
     /** Candidate kinds that may be returned (default both). A disabled kind is excluded before the grid search. */
     kinds?: { corners?: boolean; edges?: boolean };
@@ -160,7 +177,7 @@ export class ScreenCornerIndex {
     const liveViewKey = args.liveViewKey;
     const { settleMs, maxSliceMs } = options;
     pipeline.observe({
-      snapOccurrences: args.snapOccurrences, pieces: args.pieces, geometryFor: args.geometryFor, startGeometry: args.startGeometry, camera: args.camera, viewport,
+      snapOccurrences: args.snapOccurrences, pieces: args.pieces, refreshPieces: args.refreshPieces, geometryFor: args.geometryFor, startGeometry: args.startGeometry, camera: args.camera, viewport,
       liveViewKey: liveViewKey ? () => liveViewKey() : () => args.viewKey,
       hiddenIds: args.hiddenIds, isolatedIds: args.isolatedIds, eligible, clip: args.clip, cell,
       settleMs: settleMs !== undefined && Number.isFinite(settleMs) && settleMs >= 0 ? settleMs : DEFAULT_SETTLE_MS,
@@ -169,11 +186,9 @@ export class ScreenCornerIndex {
     }, viewKey);
     const grid = pipeline.gridFor(viewKey);
     if (!grid) return null;
-    const hit = args.hitDistance;
-    const slack = options.occlusionTolerance;
-    const maxDepth = options.ignoreOcclusion || hit == null || !Number.isFinite(hit) ? Infinity
-      : hit + (slack !== undefined && Number.isFinite(slack) && slack >= 0 ? slack : 0.05 + 0.01 * hit);
-    if (args.kinds?.corners !== false) this.live = { grid, ray: args.ray, maxDepth };
-    return grid.search(x, y, args.ray, cornerR, edgeR, maxDepth, args.kinds);
+    const hit = args.hitDistance == null ? null : { distance: args.hitDistance, normal: args.hitNormal, expressId: args.hitExpressId };
+    const occluded = cornerOcclusion(args.ray, hit, options, args.probe);
+    if (args.kinds?.corners !== false) this.live = { grid, ray: args.ray, occluded };
+    return grid.search(x, y, args.ray, cornerR, edgeR, occluded, args.kinds);
   }
 }

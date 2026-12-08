@@ -1,0 +1,548 @@
+{
+ "version": 1,
+ "repo": "example/fixture",
+ "window": {
+  "from": 1795478400000,
+  "to": 1795507200000
+ },
+ "collectedAt": 1795507200000,
+ "mergify": {
+  "batchSize": 1,
+  "parallel": 2,
+  "note": "hand-built fixture"
+ },
+ "prs": [
+  {
+   "number": 101,
+   "headRef": "feat/a",
+   "isFork": false,
+   "createdAt": 1795474800000,
+   "closedAt": 1795482600000,
+   "mergedAt": 1795482600000,
+   "mergedBy": "mergify",
+   "mergeCommit": "m101000000000000000000000000000000000000",
+   "files": [],
+   "labels": [
+    {
+     "t": 1795479000000,
+     "label": "mergify-trial",
+     "add": true
+    }
+   ],
+   "draft": [
+    {
+     "t": 1795474800000,
+     "draft": false
+    }
+   ],
+   "heads": [
+    {
+     "sha": "a100000000000000000000000000000000000000",
+     "t": 1795478400000,
+     "checks": {
+      "CLA": {
+       "startedAt": 1795478460000,
+       "completedAt": 1795478700000,
+       "conclusion": "success"
+      },
+      "PR review signal": {
+       "startedAt": 1795478460000,
+       "completedAt": 1795478700000,
+       "conclusion": "success"
+      },
+      "PR viewer selection": {
+       "startedAt": 1795478460000,
+       "completedAt": 1795478700000,
+       "conclusion": "success"
+      },
+      "Review posted": {
+       "startedAt": 1795478460000,
+       "completedAt": 1795478700000,
+       "conclusion": "success"
+      }
+     }
+    }
+   ],
+   "threads": []
+  },
+  {
+   "number": 102,
+   "headRef": "feat/b",
+   "isFork": false,
+   "createdAt": 1795474800000,
+   "closedAt": 1795485900000,
+   "mergedAt": 1795485900000,
+   "mergedBy": "mergify",
+   "mergeCommit": "m102000000000000000000000000000000000000",
+   "files": [
+    ".changeset/b.md"
+   ],
+   "labels": [
+    {
+     "t": 1795479600000,
+     "label": "mergify-trial",
+     "add": true
+    }
+   ],
+   "draft": [
+    {
+     "t": 1795474800000,
+     "draft": false
+    }
+   ],
+   "heads": [
+    {
+     "sha": "b100000000000000000000000000000000000000",
+     "t": 1795478400000,
+     "checks": {
+      "CLA": {
+       "startedAt": 1795478460000,
+       "completedAt": 1795478700000,
+       "conclusion": "success"
+      },
+      "PR review signal": {
+       "startedAt": 1795478460000,
+       "completedAt": 1795478700000,
+       "conclusion": "success"
+      },
+      "PR viewer selection": {
+       "startedAt": 1795478460000,
+       "completedAt": 1795478700000,
+       "conclusion": "success"
+      },
+      "Review posted": {
+       "startedAt": 1795478460000,
+       "completedAt": 1795478700000,
+       "conclusion": "success"
+      }
+     }
+    }
+   ],
+   "threads": []
+  },
+  {
+   "number": 103,
+   "headRef": "feat/c",
+   "isFork": false,
+   "createdAt": 1795474800000,
+   "closedAt": null,
+   "mergedAt": null,
+   "mergedBy": null,
+   "mergeCommit": null,
+   "files": [],
+   "labels": [
+    {
+     "t": 1795480200000,
+     "label": "mergify-trial",
+     "add": true
+    }
+   ],
+   "draft": [
+    {
+     "t": 1795474800000,
+     "draft": false
+    }
+   ],
+   "heads": [
+    {
+     "sha": "c100000000000000000000000000000000000000",
+     "t": 1795478400000,
+     "checks": {
+      "CLA": {
+       "startedAt": 1795478460000,
+       "completedAt": 1795478700000,
+       "conclusion": "success"
+      },
+      "PR review signal": {
+       "startedAt": 1795478460000,
+       "completedAt": 1795478700000,
+       "conclusion": "success"
+      },
+      "PR viewer selection": {
+       "startedAt": 1795478460000,
+       "completedAt": 1795478700000,
+       "conclusion": "success"
+      },
+      "Review posted": {
+       "startedAt": 1795478460000,
+       "completedAt": 1795478700000,
+       "conclusion": "success"
+      }
+     }
+    },
+    {
+     "sha": "c200000000000000000000000000000000000000",
+     "t": 1795489200000,
+     "checks": {
+      "CLA": {
+       "startedAt": 1795489260000,
+       "completedAt": 1795489500000,
+       "conclusion": "success"
+      },
+      "PR review signal": {
+       "startedAt": 1795489260000,
+       "completedAt": 1795489500000,
+       "conclusion": "success"
+      },
+      "PR viewer selection": {
+       "startedAt": 1795489260000,
+       "completedAt": 1795489500000,
+       "conclusion": "success"
+      },
+      "Review posted": {
+       "startedAt": 1795489260000,
+       "completedAt": 1795489500000,
+       "conclusion": "success"
+      }
+     }
+    }
+   ],
+   "threads": []
+  },
+  {
+   "number": 104,
+   "headRef": "feat/d",
+   "isFork": false,
+   "createdAt": 1795474800000,
+   "closedAt": 1795488900000,
+   "mergedAt": 1795488900000,
+   "mergedBy": "mergify",
+   "mergeCommit": "m104000000000000000000000000000000000000",
+   "files": [],
+   "labels": [
+    {
+     "t": 1795480800000,
+     "label": "mergify-trial",
+     "add": true
+    }
+   ],
+   "draft": [
+    {
+     "t": 1795474800000,
+     "draft": false
+    }
+   ],
+   "heads": [
+    {
+     "sha": "d100000000000000000000000000000000000000",
+     "t": 1795478400000,
+     "checks": {
+      "CLA": {
+       "startedAt": 1795478460000,
+       "completedAt": 1795478700000,
+       "conclusion": "success"
+      },
+      "PR review signal": {
+       "startedAt": 1795478460000,
+       "completedAt": 1795478700000,
+       "conclusion": "success"
+      },
+      "PR viewer selection": {
+       "startedAt": 1795478460000,
+       "completedAt": 1795478700000,
+       "conclusion": "success"
+      },
+      "Review posted": {
+       "startedAt": 1795478460000,
+       "completedAt": 1795478700000,
+       "conclusion": "success"
+      }
+     }
+    }
+   ],
+   "threads": []
+  },
+  {
+   "number": 105,
+   "headRef": "feat/e",
+   "isFork": false,
+   "createdAt": 1795474800000,
+   "closedAt": null,
+   "mergedAt": null,
+   "mergedBy": null,
+   "mergeCommit": null,
+   "files": [],
+   "labels": [
+    {
+     "t": 1795478400000,
+     "label": "mergify-trial",
+     "add": true
+    }
+   ],
+   "draft": [
+    {
+     "t": 1795474800000,
+     "draft": true
+    },
+    {
+     "t": 1795482000000,
+     "draft": false
+    }
+   ],
+   "heads": [
+    {
+     "sha": "e100000000000000000000000000000000000000",
+     "t": 1795478400000,
+     "checks": {
+      "CLA": {
+       "startedAt": 1795478460000,
+       "completedAt": 1795478700000,
+       "conclusion": "success"
+      },
+      "PR review signal": {
+       "startedAt": 1795478460000,
+       "completedAt": 1795478700000,
+       "conclusion": "success"
+      },
+      "PR viewer selection": {
+       "startedAt": 1795478460000,
+       "completedAt": 1795478700000,
+       "conclusion": "success"
+      },
+      "Review posted": {
+       "startedAt": 1795478460000,
+       "completedAt": 1795478700000,
+       "conclusion": "success"
+      }
+     }
+    }
+   ],
+   "threads": [
+    {
+     "openedAt": 1795478700000,
+     "resolvedAt": 1795483800000
+    }
+   ]
+  }
+ ],
+ "queueDrafts": [
+  {
+   "number": 901,
+   "createdAt": 1795479120000,
+   "closedAt": 1795482600000,
+   "prUnderTest": 101,
+   "stackedOn": [],
+   "queue": "default",
+   "runs": [
+    {
+     "runId": 1,
+     "attempt": 1,
+     "headSha": "q1",
+     "startedAt": 1795479180000,
+     "completedAt": 1795481640000,
+     "conclusion": "success",
+     "required": {
+      "Build + WASM + Rust + Node": {
+       "conclusion": "success",
+       "completedAt": 1795481580000
+      },
+      "Viewer tests (shard 0)": {
+       "conclusion": "success",
+       "completedAt": 1795481580000
+      },
+      "Rust tests (feature builds)": {
+       "conclusion": "success",
+       "completedAt": 1795481580000
+      }
+     },
+     "failed": []
+    }
+   ]
+  },
+  {
+   "number": 902,
+   "createdAt": 1795479660000,
+   "closedAt": 1795479840000,
+   "prUnderTest": 102,
+   "stackedOn": [
+    101
+   ],
+   "queue": "default",
+   "runs": [
+    {
+     "runId": 2,
+     "attempt": 1,
+     "headSha": "q2",
+     "startedAt": 1795479720000,
+     "completedAt": 1795479840000,
+     "conclusion": "failure",
+     "required": {
+      "Build + WASM + Rust + Node": {
+       "conclusion": "failure",
+       "completedAt": 1795479840000
+      },
+      "Viewer tests (shard 0)": null,
+      "Rust tests (feature builds)": null
+     },
+     "failed": [
+      {
+       "name": "Detect changes",
+       "conclusion": "failure",
+       "failedStep": "Refuse a release commit that still carries changesets",
+       "completedAt": 1795479780000
+      },
+      {
+       "name": "Build + WASM + Rust + Node",
+       "conclusion": "failure",
+       "failedStep": "Gate on dependencies",
+       "completedAt": 1795479840000
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "number": 903,
+   "createdAt": 1795483200000,
+   "closedAt": 1795485900000,
+   "prUnderTest": 102,
+   "stackedOn": [],
+   "queue": "default",
+   "runs": [
+    {
+     "runId": 3,
+     "attempt": 1,
+     "headSha": "q3",
+     "startedAt": 1795483260000,
+     "completedAt": 1795485720000,
+     "conclusion": "success",
+     "required": {
+      "Build + WASM + Rust + Node": {
+       "conclusion": "success",
+       "completedAt": 1795485660000
+      },
+      "Viewer tests (shard 0)": {
+       "conclusion": "success",
+       "completedAt": 1795485660000
+      },
+      "Rust tests (feature builds)": {
+       "conclusion": "success",
+       "completedAt": 1795485660000
+      }
+     },
+     "failed": []
+    }
+   ]
+  },
+  {
+   "number": 904,
+   "createdAt": 1795480260000,
+   "closedAt": 1795481520000,
+   "prUnderTest": 103,
+   "stackedOn": [
+    102
+   ],
+   "queue": "default",
+   "runs": [
+    {
+     "runId": 4,
+     "attempt": 1,
+     "headSha": "q4",
+     "startedAt": 1795480320000,
+     "completedAt": 1795481400000,
+     "conclusion": "failure",
+     "required": {
+      "Build + WASM + Rust + Node": null,
+      "Viewer tests (shard 0)": {
+       "conclusion": "failure",
+       "completedAt": 1795481400000
+      },
+      "Rust tests (feature builds)": null
+     },
+     "failed": [
+      {
+       "name": "Viewer tests (shard 0)",
+       "conclusion": "failure",
+       "failedStep": "Run viewer tests",
+       "completedAt": 1795481400000
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "number": 905,
+   "createdAt": 1795480860000,
+   "closedAt": 1795481100000,
+   "prUnderTest": 104,
+   "stackedOn": [],
+   "queue": "default",
+   "runs": [
+    {
+     "runId": 5,
+     "attempt": 1,
+     "headSha": "q5",
+     "startedAt": 1795480920000,
+     "completedAt": 1795481040000,
+     "conclusion": "failure",
+     "required": {
+      "Build + WASM + Rust + Node": {
+       "conclusion": "failure",
+       "completedAt": 1795481040000
+      },
+      "Viewer tests (shard 0)": null,
+      "Rust tests (feature builds)": null
+     },
+     "failed": [
+      {
+       "name": "Build + WASM + Rust + Node",
+       "conclusion": "failure",
+       "failedStep": "Set up job",
+       "completedAt": 1795481040000
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "number": 906,
+   "createdAt": 1795486200000,
+   "closedAt": 1795488900000,
+   "prUnderTest": 104,
+   "stackedOn": [],
+   "queue": "default",
+   "runs": [
+    {
+     "runId": 6,
+     "attempt": 1,
+     "headSha": "q6",
+     "startedAt": 1795486260000,
+     "completedAt": 1795488720000,
+     "conclusion": "success",
+     "required": {
+      "Build + WASM + Rust + Node": {
+       "conclusion": "success",
+       "completedAt": 1795488660000
+      },
+      "Viewer tests (shard 0)": {
+       "conclusion": "success",
+       "completedAt": 1795488660000
+      },
+      "Rust tests (feature builds)": {
+       "conclusion": "success",
+       "completedAt": 1795488660000
+      }
+     },
+     "failed": []
+    }
+   ]
+  }
+ ],
+ "mergifyMerges": [
+  {
+   "pr": 101,
+   "t": 1795482600000,
+   "commit": "m101000000000000000000000000000000000000"
+  },
+  {
+   "pr": 102,
+   "t": 1795485900000,
+   "commit": "m102000000000000000000000000000000000000"
+  },
+  {
+   "pr": 104,
+   "t": 1795488900000,
+   "commit": "m104000000000000000000000000000000000000"
+  }
+ ]
+}

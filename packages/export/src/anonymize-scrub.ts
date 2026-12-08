@@ -35,6 +35,7 @@ import type { IfcSourceBytes } from '@ifc-lite/parser';
 import { getAttributeNamesAcrossSchemas, normalizeIfcTypeName } from '@ifc-lite/parser';
 import { decodeStepStringLiteral, generateIfcGuid } from '@ifc-lite/encoding';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { scrubApplicationVersions } from './anonymize-application.js';
 import type { EffectiveEntityIndex } from './effective-index.js';
 import type { AnonymizeOptions } from './anonymize-types.js';
 import { attrIndex, readEntityArgs, stepSourceSchema } from './subset-entity-reader.js';
@@ -205,6 +206,7 @@ export function applyScrub(
   }
 
   if (scrubOwnerHistory || neutralizeCurrency) {
+    const applicationIds: number[] = [];
     for (const [id, ref] of index) {
       const type = index.typeOf(id) ?? ref.type.toUpperCase();
       if (type === 'IFCMONETARYUNIT') {
@@ -241,18 +243,15 @@ export function applyScrub(
           scrubbedCount += 1;
           break;
         }
-        case 'IFCAPPLICATION': {
-          // Keep ApplicationFullName/ApplicationIdentifier (the tool), drop
-          // Version (a vendor build string can carry the licence region).
-          const versionIdx = attrIndex('IFCAPPLICATION', 'Version');
-          if (versionIdx !== -1) view.setPositionalAttribute(id, versionIdx, null);
-          scrubbedCount += 1;
+        case 'IFCAPPLICATION':
+          applicationIds.push(id); // written below, once every id is known
           break;
-        }
         default:
           break;
       }
     }
+
+    scrubbedCount += scrubApplicationVersions(view, applicationIds);
   }
 
   return { guidMap, scrubbedCount, warnings };

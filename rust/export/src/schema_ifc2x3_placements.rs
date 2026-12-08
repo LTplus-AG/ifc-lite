@@ -36,6 +36,10 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 #[path = "schema_ifc2x3_style_assignments.rs"]
 mod style_assignments;
+#[path = "schema_ifc2x3_users.rs"]
+mod users;
+
+pub(crate) use users::{users, Users};
 
 use crate::schema_ifc2x3_records::{
     is_dollar, list, num, ref_id, triple, GridFrame, Records, EPS, GRID_PLACEMENT, INTERSECTION, LOCAL, OBJECT_PLACEMENT, RELATIVE_PLACEMENT, Z,
@@ -45,60 +49,6 @@ use crate::step_record_frame::record_frame;
 use crate::step_slot::slots_of;
 
 pub(crate) use crate::schema_ifc2x3_body::Body;
-
-/// Who names each placement and intersection.
-#[derive(Default)]
-struct Users {
-    children: HashMap<u32, Vec<u32>>,
-    products: HashMap<u32, Vec<u32>>,
-    others: HashSet<u32>,
-    crossings: HashMap<u32, usize>,
-}
-
-fn users(records: &Records) -> Users {
-    let mut found = Users::default();
-    let mut placements = HashSet::new();
-    for rec in records.list.iter().flatten() {
-        if rec.ty == LOCAL || rec.ty == GRID_PLACEMENT {
-            placements.insert(rec.id);
-        } else if rec.ty == INTERSECTION {
-            found.crossings.insert(rec.id, 0);
-        }
-    }
-    if placements.is_empty() {
-        return found;
-    }
-    for rec in records.list.iter().flatten() {
-        let mut hits = Vec::new();
-        for id in crate::step_text::ref_spans(&rec.text.as_bytes()[rec.open..]).filter_map(|span| span.id) {
-            if placements.contains(&id) {
-                hits.push(id);
-            } else if let Some(n) = found.crossings.get_mut(&id) {
-                *n += 1;
-            }
-        }
-        if hits.is_empty() {
-            continue;
-        }
-        let s = Records::slots(Some(rec));
-        let mut seen = HashSet::new();
-        for &id in &hits {
-            if !seen.insert(id) {
-                continue;
-            }
-            let once = hits.iter().filter(|h| **h == id).count() == 1;
-            let slot = |i: usize| ref_id(s.as_ref().and_then(|s| s.get(i).copied()));
-            if once && rec.ty == LOCAL && slot(0) == Some(id) {
-                found.children.entry(id).or_default().push(rec.id);
-            } else if once && rec.ty != LOCAL && rec.ty != GRID_PLACEMENT && slot(OBJECT_PLACEMENT) == Some(id) {
-                found.products.entry(id).or_default().push(rec.id);
-            } else {
-                found.others.insert(id);
-            }
-        }
-    }
-    found
-}
 
 /// A child that only lifts its grid placement: the intersection's attributes
 /// with the lift as its third offset (`None` inside for no lift). `None` when
@@ -195,18 +145,36 @@ pub(crate) struct Placed {
     pub(crate) removed: usize,
 }
 
-/// The IFC2X3 records in `body` (each followed by its separator, anything
-/// between them kept) with every object placement placing one product; `None`
-/// when nothing changes. See the module comment.
+/// The IFC2X3 records in `body`, a DATA section with no HEADER read from its
+/// first byte (each followed by its separator, anything between them kept),
+/// with every object placement placing one product; `None` when nothing
+/// changes. See the module comment.
 #[inline(never)]
 pub(crate) fn place_each_object_once(body: &str) -> Option<Placed> {
+    place_found(body, users(&[body]))
+}
+
+/// [`place_each_object_once`] with who names what in `body` already read.
+/// Read first, holding nothing per record: most files need no change, and
+/// the record table costs several times the text. `found` must be read from
+/// `body` as [`users`] reads it, or products are matched to records they are
+/// not.
+pub(crate) fn place_found(body: &str, found: Users) -> Option<Placed> {
+    if !found.has_work() {
+        return None;
+    }
+    adapt(body, found)
+}
+
+/// The pass itself, whether or not `found` shows work.
+fn adapt(body: &str, found: Users) -> Option<Placed> {
     let records = Records::scan(body);
     // A record adds at most four (a freed child's point, two directions and
     // axes); a file whose ids leave no room for them is left as it was.
     if u64::from(records.max_id) + 4 * records.list.len() as u64 >= u64::from(u32::MAX) {
         return None;
     }
-    let Users { children, products, others, crossings } = users(&records);
+    let Users { children, products, others, crossings, .. } = found;
     let mut rewrites: HashMap<u32, String> = HashMap::new();
     // New records, in id order: written after the last record, where a re-read writes them back.
     let mut added: Vec<String> = Vec::new();
@@ -224,7 +192,7 @@ pub(crate) fn place_each_object_once(body: &str) -> Option<Placed> {
     };
 
     for rec in records.list.iter().flatten() {
-        if rec.ty == "IFCSTYLEDITEM" {
+        if rec.ty == style_assignments::STYLED_ITEM {
             if let Some((styled, assignment)) = style_assignments::wrap_direct_styles(&records, rec, next) {
                 rewrites.insert(rec.id, styled);
                 added.push(assignment);
@@ -336,16 +304,19 @@ pub(crate) fn place_each_object_once(body: &str) -> Option<Placed> {
     Some(Placed { body: out, added: added.len(), removed: drops.len() })
 }
 
-/// `text`, adapted in place by [`place_each_object_once`] when `schema` is
-/// IFC2X3 and left as it is otherwise: the change in record count.
-pub(crate) fn place_text_for_schema(schema: &str, text: &mut String) -> isize {
+/// `text`, a whole file whose records start at `data`, adapted in place by
+/// [`place_each_object_once`] when `schema` is IFC2X3 and left as it is
+/// otherwise: the change in record count. The pass reads a DATA section from
+/// its first byte, so it is handed what follows `data`; the header stays as written.
+pub(crate) fn place_text_for_schema(schema: &str, text: &mut String, data: usize) -> isize {
     if !crate::schema_convert::targets_ifc2x3(schema) {
         return 0;
     }
-    match place_each_object_once(text) {
+    match place_each_object_once(&text[data..]) {
         Some(placed) => {
-            *text = placed.body;
-            placed.added as isize - placed.removed as isize
+            let delta = placed.added as isize - placed.removed as isize;
+            crate::step_text::put_data_section(text, data, placed.body);
+            delta
         }
         None => 0,
     }

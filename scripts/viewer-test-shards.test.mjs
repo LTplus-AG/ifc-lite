@@ -12,7 +12,6 @@ import {
   EMPTY_MANIFEST,
   MANIFEST_PATH,
   assignShards,
-  packManifest,
   parseManifest,
   pathHash,
   selectShard,
@@ -22,7 +21,7 @@ import { attributeFiles, declaredTitles, parseTapLog } from './lib/viewer-test-d
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const VIEWER = join(ROOT, 'apps/viewer');
 const SCRIPT = join(ROOT, 'scripts/viewer-test-shards.mjs');
-const SHARDS = 14;
+const SHARDS = 20;
 
 /** The viewer's test files exactly as its `test` script's `find` sees them. */
 function realTestFiles() {
@@ -38,29 +37,36 @@ function realTestFiles() {
   return out.sort();
 }
 
+// Floor for the real viewer suite, so an empty or truncated walk cannot pass.
+const MIN_VIEWER_FILES = 1000;
+
 const manifest = parseManifest(readFileSync(MANIFEST_PATH, 'utf8'));
 const files = realTestFiles();
 
-test('measured concurrency-2 durations cover the viewer inventory', () => {
+test('live CI has concurrency-2 timings for at least 95% of viewer test files (#10279)', () => {
   const measured = files.filter((file) => Object.hasOwn(manifest.concurrentSeconds ?? {}, file));
   assert.ok(measured.length >= Math.ceil(files.length * 0.95),
-    `${measured.length}/${files.length} current tests have concurrency-2 durations`);
+    `${measured.length}/${files.length} current files have concurrency-2 timings; refresh with ` +
+    'node scripts/refresh-viewer-test-durations.mjs --concurrent-run <id> from a green full run with all timing artifacts');
 });
 
-test('measured durations cover at least 95% of the current viewer suite (#10279)', () => {
-  // Newly added files may use the hash fallback. A refresh must keep that
-  // exception small enough that LPT still schedules almost the entire suite.
-  const measured = files.filter(path => Object.hasOwn(manifest.seconds, path));
-  assert.ok(measured.length >= Math.ceil(files.length * 0.95),
-    `${measured.length}/${files.length} current tests have measured durations; refresh the manifest from green CI`);
+test('serial rollback has positive timings for at least 1,000 current viewer test files (#10279)', () => {
+  // Keep a rollback inventory floor independent of parallel suite growth.
+  // Counting only positive timings for current files excludes stale or zero-filled entries.
+  const measured = files.filter((file) => manifest.seconds[file] > 0);
+  assert.ok(measured.length >= MIN_VIEWER_FILES,
+    `${measured.length}/${files.length} current files have positive serial timings; refresh with ` +
+    'node scripts/refresh-viewer-test-durations.mjs --run <id> from a dedicated full serial run');
 });
+
+// 14 is the previous CI matrix (rollback); 16 a spare layout.
+const layouts = [[SHARDS, '2'], [SHARDS, ''], [14, '2'], [16, '']];
 
 test('the real test files form an exact partition in the current and rollback layouts', () => {
-  // Anti-vacuity: an empty walk or an empty manifest would partition trivially.
-  assert.ok(files.length >= 2000, `expected the real viewer suite, got ${files.length} files`);
-  assert.ok(Object.keys(manifest.seconds).length >= 2000, 'expected the committed manifest to be populated');
+  // Anti-vacuity: an empty walk would partition trivially.
+  assert.ok(files.length >= MIN_VIEWER_FILES, `expected the real viewer suite, got ${files.length} files`);
   assert.equal(manifest.shards, SHARDS, 'the manifest must be packed for the CI matrix size');
-  for (const [count, concurrency] of [[SHARDS, '2'], [SHARDS, ''], [16, '']]) {
+  for (const [count, concurrency] of layouts) {
     const layout = { ...manifest, shards: count };
     const seen = new Map();
     for (let shard = 0; shard < count; shard++) {
@@ -75,18 +81,26 @@ test('the real test files form an exact partition in the current and rollback la
   }
 });
 
-test('the packing balances the measured load to within one file of the mean (LPT bound)', () => {
-  const packed = packManifest(manifest.seconds, SHARDS);
-  const load = new Array(SHARDS).fill(0);
-  for (const [f, s] of packed) load[s] += manifest.seconds[f];
-  const total = load.reduce((a, b) => a + b, 0);
-  const largest = Math.max(...Object.values(manifest.seconds));
-  assert.ok(Math.max(...load) <= total / SHARDS + largest + 1e-9, `max shard ${Math.max(...load)}s, mean ${total / SHARDS}s`);
-  // And it actually beats the hash it replaces on the same measurements.
-  const hashLoad = new Array(SHARDS).fill(0);
-  for (const f of Object.keys(manifest.seconds)) hashLoad[pathHash(f) % SHARDS] += manifest.seconds[f];
-  assert.ok(Math.max(...load) < Math.max(...hashLoad), 'packing must lower the slowest shard');
-});
+for (const [count, concurrency] of layouts) {
+  const mode = concurrency === '2' ? 'concurrency 2' : 'serial';
+  test(`${count} shards at ${mode} satisfy the LPT bound and beat the path hash`, () => {
+    const weights = concurrency === '2' ? manifest.concurrentSeconds : manifest.seconds;
+    assert.ok(weights, `expected timings for ${mode}`);
+    // The LPT bound uses the full table, including entries kept for assignment stability.
+    const packed = assignShards(Object.keys(weights), { ...manifest, shards: count }, count, concurrency);
+    const load = new Array(count).fill(0);
+    const hashLoad = new Array(count).fill(0);
+    for (const [file, shard] of packed) {
+      load[shard] += weights[file];
+      hashLoad[pathHash(file) % count] += weights[file];
+    }
+    const mean = load.reduce((a, b) => a + b, 0) / count;
+    const max = Math.max(...load);
+    const largest = Math.max(...Object.values(weights));
+    assert.ok(max <= mean + largest + 1e-9, `max shard ${max}s, mean ${mean}s`);
+    assert.ok(max < Math.max(...hashLoad), 'packing must lower the slowest shard');
+  });
+}
 
 test('two-way concurrency packs the concurrent weights and serial execution keeps the original assignment', () => {
   const fixture = {

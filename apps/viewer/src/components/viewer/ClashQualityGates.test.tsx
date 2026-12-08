@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { act } from 'react';
 import { createClashEngine, type ClashElement } from '@ifc-lite/clash';
 import { captureAnalysisStamp, stampAnalysisReport } from '@/hooks/useAnalysisStaleness';
-import { cleanup, click, render, settle, type, waitFor } from '@/test/render';
+import { cleanup, click, render, renderCommits, settle, type, waitFor } from '@/test/render';
 import { mountClashPanel, detectCoincidentWalls, saveCurrentResultAs } from '@/test/clash-report-fixture';
 import { useViewerStore } from '@/store';
 import { defaultQualityGateConfig } from '@/lib/clash/quality-gate';
@@ -118,4 +118,13 @@ describe('Quality gate interaction (#9259)', () => {
     assert.match(card.textContent ?? '', /Outdated run/);
     assert.doesNotMatch(card.textContent ?? '', /Passed|100.0%/);
   });
+});
+
+it('#12305 a saved policy shows in the editor on its first commit', () => {
+  const label = (container: HTMLElement) => container.querySelector<HTMLInputElement>('input[maxlength="100"]')?.value;
+  const ui = renderCommits(<ClashQualityGates />, label);
+  const config = defaultQualityGateConfig();
+  config.clash[0].label = 'Saved elsewhere';
+  assert.notEqual(label(ui.container), 'Saved elsewhere');
+  assert.deepEqual(ui.during(() => useQualityGatePreferences.setState({ config })), ['Saved elsewhere']);
 });

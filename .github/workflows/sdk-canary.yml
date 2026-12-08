@@ -26,6 +26,7 @@ name: SDK canary
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'packages/a2ui/**'
       - 'packages/ai/**'
@@ -95,6 +96,10 @@ env:
 jobs:
   canary:
     name: Run canary bundles
+    # DRAFTS SKIP (runner capacity for the merge queue): a draft PR's push
+    # starts nothing here; `ready_for_review` in on.pull_request.types runs it
+    # once the PR leaves draft. Optional lane, in no ruleset or queue gate.
+    if: github.event_name != 'pull_request' || (github.event.pull_request.draft != true && github.event.pull_request.head.ref != 'changeset-release/main')
     runs-on: ${{ (vars.SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft == false && !contains(github.event.pull_request.labels.*.name, 'ci:hosted')))) && fromJSON('["self-hosted","linux","x64","ifclite"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
 
@@ -113,7 +118,10 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-          cache: pnpm
+          cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
+      - name: Restore pnpm store
+        if: github.ref != 'refs/heads/main'
+        uses: ./.github/actions/restore-pnpm-store
 
       # @ifc-lite/cli transitively type-depends on @ifc-lite/wasm (its deps'
       # .d.ts files reference it), and @ifc-lite/wasm's build is wasm-pack —
@@ -122,12 +130,8 @@ jobs:
         uses: ./.github/actions/setup-wasm-build
         with:
           cache-prefix: sdk-canary
-          # This workflow runs on pull requests only, so nothing on main would
-          # ever seed its shared key; let the first PR write it and every later
-          # PR restore it. The write is skipped when the key already exists.
-          # Goes away when this job moves into test.yml on the build artifact
-          # (CI redesign, step 8).
-          save-if: 'true'
+          # This PR-only workflow cannot seed a cache visible to other PRs.
+          save-if: 'false'
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile

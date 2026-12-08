@@ -30,14 +30,32 @@ pub(in crate::csg) fn count_open_boundary_edges_at(mesh: &Mesh, scale: f64) -> u
     }
     let q = |v: f32| (v as f64 * scale).round() as i64;
     let mut vid: FxHashMap<(i64, i64, i64), u32> = FxHashMap::default();
+    // Intern in first-reference order, but reuse that ID for subsequent
+    // references to the same source vertex. Avoid a dense allocation when
+    // the position buffer is larger than the triangle index stream.
+    let vertex_count = mesh.positions.len() / 3;
+    let corner_count = mesh.indices.len() / 3 * 3;
+    let mut vertex_ids = if vertex_count < corner_count {
+        vec![u32::MAX; vertex_count]
+    } else {
+        Vec::new()
+    };
     let mut id_of = |i: usize| -> u32 {
+        let cached = vertex_ids.get_mut(i);
+        if let Some(id) = cached.as_deref().copied().filter(|&id| id != u32::MAX) {
+            return id;
+        }
         let k = (
             q(mesh.positions[i * 3]),
             q(mesh.positions[i * 3 + 1]),
             q(mesh.positions[i * 3 + 2]),
         );
         let next = vid.len() as u32;
-        *vid.entry(k).or_insert(next)
+        let id = *vid.entry(k).or_insert(next);
+        if let Some(cached) = cached {
+            *cached = id;
+        }
+        id
     };
     let mut bal: FxHashMap<(u32, u32), i32> = FxHashMap::default();
     for tri in mesh.indices.chunks_exact(3) {

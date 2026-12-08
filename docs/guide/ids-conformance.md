@@ -98,8 +98,8 @@ Generated from [`ids-conformance.json`](ids-conformance.json) by `node scripts/i
 
 | Engine | Version | Licence | Source |
 |---|---|---|---|
-| ifc-lite | @ifc-lite/ids 3.2.0 (workspace) | MPL-2.0 | packages/ids in this repository |
-| ifc-lite (IDS 1.1 preview) | @ifc-lite/ids 3.2.0 (workspace) | MPL-2.0 | packages/ids in this repository |
+| ifc-lite | @ifc-lite/ids 3.5.2 (workspace) | MPL-2.0 | packages/ids in this repository |
+| ifc-lite (IDS 1.1 preview) | @ifc-lite/ids 3.5.2 (workspace) | MPL-2.0 | packages/ids in this repository |
 
 ### Agreement with the corpus
 

@@ -39,7 +39,8 @@ export function serverScope(opts: CliOptions): AuthScope {
  */
 export function anonymousHttpScope(opts: CliOptions): AuthScope {
   const scope = serverScope(opts);
-  return { ...scope, scopes: scope.scopes.filter((s) => s !== 'admin') };
+  // One named principal on purpose: every anonymous MCP 2026-07-28 client shares a server.
+  return { ...scope, session: 'anonymous', scopes: scope.scopes.filter((s) => s !== 'admin') };
 }
 
 /**

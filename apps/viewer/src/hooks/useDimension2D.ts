@@ -23,6 +23,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import type React from 'react';
 import type { Drawing2D, DrawingSheet } from '@ifc-lite/drawing-2d';
 import { useViewerStore } from '@/store';
@@ -116,14 +117,11 @@ export function useDimension2D(p: UseDimension2DParams) {
   const clip = useMemo(() => (viewport ? sheetViewportScreenRect(viewport, { x: vx, y: vy, scale: vs }) : null), [viewport, vx, vy, vs]);
 
   // Leaving the tool (Esc, another tool) drops the preview and pending references.
-  useEffect(() => {
-    if (toolActive) return;
-    setCursor(null); setSnap(null); setMarkers([]);
-  }, [toolActive]);
+  if (useChanged([toolActive]) && !toolActive) { setCursor(null); setSnap(null); setMarkers([]); }
   useEffect(() => { if (points.length === 0) refs.current = []; }, [points.length]);
   // A new or regenerated drawing: the snapped cursor, snap glyph, key-point markers and hover note (its
   // "Other cut" verdict) belong to the old geometry and cut; hover otherwise updates only on pointer moves.
-  useEffect(() => { setCursor(null); setSnap(null); setMarkers([]); setHover(null); }, [drawing]);
+  if (useChanged([drawing])) { setCursor(null); setSnap(null); setMarkers([]); setHover(null); }
   // Points placed on one cut cannot be completed on another: a cut change drops them.
   const planeKey = JSON.stringify(dimensionPlaneStamp(drawnPlane) ?? null);
   const lastPlaneKey = useRef(planeKey);

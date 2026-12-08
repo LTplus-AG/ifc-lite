@@ -524,6 +524,99 @@ END-ISO-10303-21;
         );
     }
 
+    /// A georeferenced terrain drawn as a `'Body','Surface3D'` surface, with
+    /// its coordinates (~2 600 000, ~1 200 000) in the vertices and the
+    /// placement at the origin. The surface is the drawn tier, so its first
+    /// vertex votes even though a surface rep casts no (0,0,0) vote (#1526).
+    #[test]
+    fn rtc_detected_from_far_surface_vertices() {
+        let terrain = |items: &str| {
+            infra_model_ifc()
+                .replace("'Body','Brep',(#100)", "'Body','Surface3D',(#100)")
+                .replace("#100=IFCFACETEDBREP(#101);", items)
+                .replace("IFCCLOSEDSHELL", "IFCOPENSHELL")
+                .replace("280964.209858276,6214442.15622959", "2600010.,1200020.")
+                .replace("280966.589503645,6214441.40182406", "2600011.,1200020.")
+                .replace("280968.964944952,6214440.62254459", "2600010.,1200021.")
+        };
+        let shell = terrain("#100=IFCSHELLBASEDSURFACEMODEL((#101));");
+        let tin = terrain(
+            "#100=IFCTRIANGULATEDIRREGULARNETWORK(#120,$,.F.,((1,2,3)),$,(1));\n\
+             #120=IFCCARTESIANPOINTLIST3D(((2600010.,1200020.,400.),(2600011.,1200020.,400.),(2600010.,1200021.,400.)),$);",
+        );
+        for (name, content) in [("shell-based surface model", shell), ("triangulated irregular network", tin)] {
+            let entity_index = ifc_lite_core::build_entity_index(&content);
+            let mut decoder = EntityDecoder::with_index(&content, entity_index);
+            let router = GeometryRouter::with_units(&content, &mut decoder);
+            let verdict = router.detect_rtc_offset_for_file(content.as_bytes(), &mut decoder);
+            let Some(ifc_lite_core::RtcVerdict::Large { anchor: offset }) = verdict else {
+                panic!("{name}: a far terrain surface must be re-based, got {verdict:?}");
+            };
+            assert!(
+                (offset.0 - 2600010.0).abs() < 100.0 && (offset.1 - 1200020.0).abs() < 100.0,
+                "{name}: offset should sit at the terrain, got {offset:?}"
+            );
+        }
+    }
+
+    /// Two origin-placed elements whose `'Body','SurfaceOrSolidModel'` rep
+    /// holds only a far rectangular trimmed plane, beside one far brep. The
+    /// probe reads no vertex from the trimmed surfaces, and they used to cast
+    /// the (0,0,0) placement vote and outvote the brep (#11971 review).
+    /// Surfaces the probe cannot read now abstain, as a surface rep does.
+    #[test]
+    fn unread_surface_items_do_not_outvote_far_elements() {
+        let mut content = infra_model_ifc().replace(
+            "(#42),#39);",
+            "(#42,#50,#60),#39);",
+        );
+        let surfaces = "#50=IFCBUILDINGELEMENTPROXY('0B4ZDNpNbAmgBIf2T3D4e1',$,'Plane A',$,$,#13,#51,$,$);\n\
+             #51=IFCPRODUCTDEFINITIONSHAPE($,$,(#52));\n\
+             #52=IFCSHAPEREPRESENTATION(#12,'Body','SurfaceOrSolidModel',(#53));\n\
+             #53=IFCRECTANGULARTRIMMEDSURFACE(#54,0.,0.,1.,1.,.T.,.T.);\n\
+             #54=IFCPLANE(#55);#55=IFCAXIS2PLACEMENT3D(#56,$,$);#56=IFCCARTESIANPOINT((280964.,6214442.,145.));\n\
+             #60=IFCBUILDINGELEMENTPROXY('1B4ZDNpNbAmgBIf2T3D4e2',$,'Plane B',$,$,#13,#61,$,$);\n\
+             #61=IFCPRODUCTDEFINITIONSHAPE($,$,(#62));\n\
+             #62=IFCSHAPEREPRESENTATION(#12,'Body','SurfaceOrSolidModel',(#53));\n\
+             ENDSEC;";
+        content = content.replacen("ENDSEC;\nEND-ISO", &format!("{surfaces}\nEND-ISO"), 1);
+        let entity_index = ifc_lite_core::build_entity_index(&content);
+        let mut decoder = EntityDecoder::with_index(&content, entity_index);
+        let router = GeometryRouter::with_units(&content, &mut decoder);
+        let verdict = router.detect_rtc_offset_for_file(content.as_bytes(), &mut decoder);
+        let Some(ifc_lite_core::RtcVerdict::Large { anchor: offset }) = verdict else {
+            panic!("the far brep must decide the RTC offset, got {verdict:?}");
+        };
+        assert!(
+            (offset.0 - 280964.0).abs() < 100.0 && (offset.1 - 6214442.0).abs() < 100.0,
+            "offset should sit at the brep, got {offset:?}"
+        );
+    }
+
+    /// A building near the origin beside an origin-placed `IfcAnnotation`
+    /// whose items sit at survey coordinates (~2 600 000, ~1 200 000). The
+    /// annotation's `Annotation2D` shape is meshed beside bodies but is not
+    /// body geometry: its point must not vote, or the two-sample median
+    /// re-bases the model onto the annotation.
+    #[test]
+    fn an_annotation_at_survey_coordinates_casts_no_vertex_vote() {
+        let content = infra_model_ifc().replace("'Body','Brep',(#100)", "'Body','SweptSolid',(#200)").replace(
+            "ENDSEC;\nEND-ISO-10303-21;",
+            "#200=IFCEXTRUDEDAREASOLID(#201,#14,#16,3.);\n\
+             #201=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,10.,10.);\n\
+             #50=IFCANNOTATION('0Annotation0AtSurvey001',$,'Marker',$,$,#13,#51);\n\
+             #51=IFCPRODUCTDEFINITIONSHAPE($,$,(#52));\n\
+             #52=IFCSHAPEREPRESENTATION(#12,'Annotation','Annotation2D',(#53));\n\
+             #53=IFCCARTESIANPOINT((2600010.,1200020.,400.));\n\
+             ENDSEC;\nEND-ISO-10303-21;",
+        );
+        let entity_index = ifc_lite_core::build_entity_index(&content);
+        let mut decoder = EntityDecoder::with_index(&content, entity_index);
+        let router = GeometryRouter::with_units(&content, &mut decoder);
+        let verdict = router.detect_rtc_offset_for_file(content.as_bytes(), &mut decoder);
+        assert_eq!(verdict, Some(ifc_lite_core::RtcVerdict::Small), "the building needs no shift");
+    }
+
     /// After RTC is applied, geometry vertices should be small (within a few km
     /// of origin). This prevents f32 precision jitter.
     #[test]

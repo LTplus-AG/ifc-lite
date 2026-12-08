@@ -44,6 +44,7 @@ import assert from 'node:assert/strict';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { useViewerStore } from '@/store';
+import { posthog } from '@/lib/analytics';
 import { useIfcLoader } from './useIfcLoader.js';
 import { click, waitFor } from '@/test/render.js';
 import { loadDialogs } from '@/test/dialog-host.js';
@@ -180,11 +181,11 @@ describe('useIfcLoader - the IFC/STEP path keeps SAB streaming (#600)', () => {
     });
 
     // Reachability: an assertion about how a load read its bytes is worthless
-    // if `loadFile` returned before it got that far.
-    assert.equal(
-      useViewerStore.getState().models.size,
-      1,
-      'loadFile must have registered the model - otherwise it never reached byte acquisition and the counters below are vacuous',
+    // if `loadFile` returned before it got that far. (The load fails later here,
+    // without a wasm engine, so its placeholder row is gone and cannot be the witness.)
+    assert.ok(
+      probe.stream + probe.arrayBuffer > 0,
+      'loadFile must have read the file - otherwise it never reached byte acquisition and the counters below are vacuous',
     );
 
     assert.equal(
@@ -203,6 +204,36 @@ describe('useIfcLoader - the IFC/STEP path keeps SAB streaming (#600)', () => {
       'exactly one SharedArrayBuffer must be allocated at the file size, i.e. the destination the file streamed into',
     );
   });
+});
+
+it('#12577 reports a truncated large-file read as unreadable and asks the user to reopen it', async (t) => {
+  const probe: FileProbe = { arrayBuffer: 0, stream: 0 };
+  const file = probedStepFile(probe);
+  const stream = file.slice(0, STEP_BYTES.byteLength - 1).stream();
+  t.mock.method(file, 'stream', () => {
+    probe.stream++;
+    return stream;
+  });
+  const capture = t.mock.method(posthog, 'captureException', () => undefined);
+  const errors: string[] = [];
+  const sabSizes: number[] = [];
+
+  await withRecordedSharedArrayBuffer(sabSizes, async () => {
+    await act(async () => {
+      await hookApi!.loadFile(file, { kind: 'primary' }, { onLoadError: message => errors.push(message) });
+    });
+  });
+
+  assert.deepEqual(fileSized(sabSizes), [ABOVE_SAB_THRESHOLD]);
+  assert.deepEqual(probe, { arrayBuffer: 0, stream: 1 }, 'the failed stream is not retried');
+  assert.equal(stream.locked, false, 'early EOF releases the reader');
+  const props = capture.mock.calls.map(call => call.arguments[1] as Record<string, unknown>)
+    .find(event => event?.context === 'ifc_model_load');
+  assert.equal(props?.load_stage, 'read-file');
+  assert.equal(props?.error_kind, 'file_unreadable');
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /open it again from its current location/);
+  assert.equal(useViewerStore.getState().loading, false);
 });
 
 // #10264: exercise the real loader, including header detection for renamed IFC

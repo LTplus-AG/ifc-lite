@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { ClashElement } from '../types.js';
+import { yieldToTimer } from '@ifc-lite/data/yield';
 import { candidatePairs } from './broad.js';
 import { testPair } from './narrow.js';
 import { TriMesh } from './tri-mesh.js';
@@ -105,7 +106,8 @@ export class TsKernel implements ClashKernel {
         // condition; at zero they are opposites.
         if (canInterrupt && now() - lastYield >= this.yieldMs) {
           onProgress?.(processed, total);
-          await yieldToEventLoop();
+          // A timer, so an abort armed with a 0 ms timer before this yield fires during it.
+          await yieldToTimer();
           // Rechecked after the await, because the yield IS the window the
           // abort arrives in: a deadline timer or a UI handler runs during this
           // turn of the event loop and nowhere else. Checking only before it
@@ -151,9 +153,4 @@ function abortError(): DOMException {
 
 function now(): number {
   return typeof performance !== 'undefined' ? performance.now() : Date.now();
-}
-
-/** Yield to the event loop so the host can flush React renders / repaint. */
-function yieldToEventLoop(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 0));
 }

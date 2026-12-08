@@ -19,15 +19,14 @@ import {
   candidateLabel,
   editedWithRemovals,
   executeMergeInto,
-  previewMergeInto,
   refStackFiles,
-  requiredCheckStatus,
   type MergeTarget,
   type RequiredCheckStatus,
   type ViewerMergeResult,
 } from '@/lib/layers/merge';
 import { pathTail } from '@/lib/layers/stack';
 import { LayerReviewSection } from './LayerReviewSection';
+import { useMergePreview } from './useMergePreview';
 
 type Choice = 'ours' | 'theirs' | 'edited';
 
@@ -175,7 +174,7 @@ export function LayerMergeSection() {
   const [editedTexts, setEditedTexts] = useState<Map<string, string>>(new Map());
   const [requiredChecks, setRequiredChecks] = useState<RequiredCheckStatus[]>([]);
   const [waiverReasons, setWaiverReasons] = useState<Map<string, string>>(new Map());
-  const [busy, setBusy] = useState(false);
+  const [executing, setExecuting] = useState(false);
   const automationReview = useLayerAutomationReview(state => state.candidate);
   useEffect(() => {
     if (!automationReview || !claimLayerAutomationReview(automationReview, 'merge')) return;
@@ -227,25 +226,14 @@ export function LayerMergeSection() {
     return null;
   }, [targetKey, registryClient]);
 
-  const preview = useCallback(async () => {
-    if (!target || !candidateId) return;
-    setBusy(true);
-    setChoices(new Map());
-    setEditedTexts(new Map());
-    try {
-      const store = await getBrowserLayerStore();
-      setResult(await previewMergeInto(target, store, candidateId));
-      setRequiredChecks(await requiredCheckStatus(target, store, candidateId));
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  }, [target, candidateId]);
+  const clearChoices = useCallback(() => { setChoices(new Map()); setEditedTexts(new Map()); }, []);
+  const { preview, busy: previewing, pairKey, pairRef } = useMergePreview({ candidateId, targetKey, target, onStart: clearChoices, setResult, setRequiredChecks });
+  const busy = previewing || executing;
 
   const execute = useCallback(async () => {
     if (!target || !candidateId || !result) return;
-    setBusy(true);
+    const pair = pairKey;
+    setExecuting(true);
     try {
       const store = await getBrowserLayerStore();
       const resolutions: ResolutionInput[] = result.conflicts.map((conflict) => {
@@ -272,7 +260,8 @@ export function LayerMergeSection() {
         .filter(([, reason]) => reason.trim().length > 0)
         .map(([spec, reason]) => ({ spec, reason: reason.trim() }));
       const outcome = await executeMergeInto(target, store, candidateId, resolutions, resolver, waivers);
-      setResult(outcome);
+      // The request may have moved the ref the user has since switched away from: its toast and refresh still apply, its plan does not.
+      if (pairRef.current === pair) setResult(outcome);
       if (outcome.status === 'merged' || outcome.status === 'fast-forward') {
         toast.success(outcome.status === 'merged'
           ? t('layersPanel.merge.toastMerged', { ref: target.refName, mergeLayerId: outcome.mergeLayerId?.slice(0, 15) ?? '' })
@@ -284,24 +273,24 @@ export function LayerMergeSection() {
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
     } finally {
-      setBusy(false);
+      setExecuting(false);
     }
-  }, [target, candidateId, result, choices, editedTexts, waiverReasons, refresh]);
+  }, [target, candidateId, result, choices, editedTexts, waiverReasons, refresh, pairKey, pairRef]);
 
   const loadMergedRef = useCallback(async () => {
     if (!target || target.kind !== 'local') return;
-    setBusy(true);
+    setExecuting(true);
     try {
       const store = await getBrowserLayerStore();
       const files = refStackFiles(store, target.refName).map(
         (file, i) => new File([JSON.stringify(file)], `${target.refName}-${i}.ifcx`, { type: 'application/json' }),
       );
-      await loadFederatedIfcx(files);
-      toast.success(t('layersPanel.merge.toastLoadedRef', { ref: target.refName, count: files.length }));
+      // A failed or cancelled composition resolves too; a failure's error card says why (#12335).
+      if (await loadFederatedIfcx(files) === 'loaded') toast.success(t('layersPanel.merge.toastLoadedRef', { ref: target.refName, count: files.length }));
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
     } finally {
-      setBusy(false);
+      setExecuting(false);
     }
   }, [target, loadFederatedIfcx]);
 

@@ -34,6 +34,8 @@ import { browserImageSize, generateDocumentPdf, type DocumentPdfInput } from '@/
 import { browserReportSeams } from '@/lib/export/report/generate-report-pdf';
 import { pageBox } from '@/lib/export/report/compose';
 import { DocumentPreview } from './DocumentPreview';
+/** A file of @ifc-lite/brand, resolved through the package's exports. */
+const brandFile = (path: string) => createRequire(import.meta.url).resolve(path);
 
 const original = useViewerStore.getState();
 afterEach(() => { cleanup(); setLocale('en'); useViewerStore.setState(original); });
@@ -122,7 +124,7 @@ it('keeps authored heading ink, backing strips and measured glyph positions in t
   const content = await publicContent();
   // Real committed PNG, decoded by jsPDF; Happy DOM natural-size fallback is
   // the same shared fallback used by the mounted preview and browser seam.
-  const png = `data:image/png;base64,${readFileSync(new URL('../../../../public/favicon-48x48-cropped.png', import.meta.url)).toString('base64')}`;
+  const png = `data:image/png;base64,${readFileSync(brandFile('@ifc-lite/brand/mark/mark-48.png')).toString('base64')}`;
   const authored: DocumentBlock[] = [
     { kind: 'text', id: 'text', style: 'body', text: 'Authored body' },
     { kind: 'image', id: 'image', dataUrl: png, height: 30, align: 'left' },

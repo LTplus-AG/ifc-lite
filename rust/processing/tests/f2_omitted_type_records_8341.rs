@@ -85,7 +85,7 @@ fn f2_native_and_browser_plans_omit_the_same_record_8341() {
     );
     let before: Vec<_> = native.jobs().iter().map(|j| j.0).collect();
     assert_eq!(before.iter().filter(|&&id| id == MALFORMED).count(), 1, "planned before admission");
-    let omitted_native = native.retain_decodable_products(&EntityDecoder::new(FIXTURE));
+    let omitted_native = native.retain_decodable_body_products(&mut EntityDecoder::new(FIXTURE));
 
     let index = build_entity_index(FIXTURE);
     let mut decoder = EntityDecoder::with_index(FIXTURE, index).with_strict_reals();

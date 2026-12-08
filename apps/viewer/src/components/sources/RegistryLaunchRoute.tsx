@@ -10,8 +10,8 @@ import { HANDOFF_CALLBACK, HANDOFF_PATH, normalizeRoutePath } from '@/route-path
 import { useHandoffWorkspace } from '@/lib/registry/handoff-workspace';
 import { RegistryLaunchLoader } from './RegistryLaunchLoader';
 import { registryLaunchLocation, clearRegistryLaunchLocation } from '@/registry-launch-location';
+import { isRegistryAvailable, isRegistryEnabled } from '@/lib/features/registry';
 registerEnglish(registryEn);
-const registryEnabled = import.meta.env?.VITE_REGISTRY_ENABLED === 'true';
 
 /**
  * A handoff is a locator; the application obtains its own OAuth access before loading content.
@@ -22,6 +22,7 @@ export default function RegistryLaunchRoute({ renderViewer }: {
   renderViewer: (loader: ReactNode) => ReactNode;
 }) {
   const { t } = useTranslation(), [href] = useState(registryLaunchLocation);
+  const [registryEnabled] = useState(isRegistryEnabled);
   const callback = normalizeRoutePath(new URL(href).pathname) === HANDOFF_CALLBACK;
   const [ready, setReady] = useState(false), [busy, setBusy] = useState(registryEnabled), [error, setError] = useState('');
   const translate = useRef(t);
@@ -43,11 +44,11 @@ export default function RegistryLaunchRoute({ renderViewer }: {
         .finally(() => { clearTimeout(timer); if (!disposed) setBusy(false); });
     });
     return () => { disposed = true; clearTimeout(timer); controller.abort(); };
-  }, [callback, href]);
+  }, [callback, href, registryEnabled]);
   if (ready) return renderViewer(<RegistryLaunchLoader />);
   return <main className="flex min-h-screen items-center justify-center bg-background p-6"><div className="max-w-md space-y-4 rounded-lg border p-6">
     <h1 className="text-xl font-semibold">{t('registry.launch.title')}</h1>
-    {!registryEnabled && <p className="text-sm">{t('registry.launch.disabled')}</p>}
+    {!registryEnabled && <p className="text-sm">{t(isRegistryAvailable() ? 'registry.launch.enableInSettings' : 'registry.launch.disabled')}</p>}
     {busy && <p className="text-sm">{t('registry.handoff.explain')}</p>}
     {busy && <output>{t('registry.working')}</output>}{error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     <a className="text-sm underline" href="/">{t('registry.launch.viewer')}</a>

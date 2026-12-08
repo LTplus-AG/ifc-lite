@@ -96,7 +96,7 @@ impl RetainedModelSession {
             &Uint32Array::from(candidate_ids.as_slice()),
         )?;
         set(&start, "frame", &frame)?;
-        on_event.call1(&JsValue::UNDEFINED, &start)?;
+        crate::js_catch::call1(on_event, &JsValue::UNDEFINED, &start)?;
         let mut error = None;
         let mut workers_acquired = 0u32;
         // The authored finish is joined once per RUN (one run is one model; the session keeps only the peer), and
@@ -117,7 +117,7 @@ impl RetainedModelSession {
             |outcome, _| {
                 if error.is_none() {
                     error = event(outcome, view, rtc, &mut finishes, &finish_source, &styled_items)
-                        .and_then(|value| on_event.call1(&JsValue::UNDEFINED, &value))
+                        .and_then(|value| crate::js_catch::call1(on_event, &JsValue::UNDEFINED, &value))
                         .err();
                 }
             },
@@ -146,13 +146,13 @@ impl RetainedModelSession {
 }
 
 fn parse_options(options: &RetainedRunOptions) -> Result<(ModelOptions, bool), JsValue> {
-    let detail = Reflect::get(options, &"detail".into())?.as_string();
+    let detail = crate::js_catch::reflect_get(options, &"detail".into())?.as_string();
     let view = match detail.as_deref() {
         Some("view") => true,
         Some("shape") => false,
         _ => return Err(JsValue::from_str("detail must be 'view' or 'shape'")),
     };
-    let ids = Reflect::get(options, &"ids".into())?;
+    let ids = crate::js_catch::reflect_get(options, &"ids".into())?;
     let ids = if ids.is_undefined() {
         None
     } else {
@@ -204,7 +204,7 @@ fn event<'c>(outcome: ProductOutcome, view: bool, rtc: [f64; 3], finishes: &mut 
         }
     }
     let value = to_js(outcome)?;
-    let kind = Reflect::get(&value, &"status".into())?;
+    let kind = crate::js_catch::reflect_get(&value, &"status".into())?;
     Reflect::set(&value, &"kind".into(), &kind)?;
     Ok(value)
 }

@@ -1,0 +1,14 @@
+{
+  "id": "139539739394",
+  "runId": 45709230339,
+  "date": "2026-11-25",
+  "queuePr": 11512,
+  "job": "Build + WASM + Rust + Node",
+  "failedStep": "Replay the verdict this head already has",
+  "conclusion": "failure",
+  "logExcerpt": "##[group]Run node scripts/ci-verdict-replay.mjs --replay --excuse-lane \"Silent revert guard\"\nnode scripts/ci-verdict-replay.mjs --replay --excuse-lane \"Silent revert guard\"\nshell: /usr/bin/bash -e {0}\n[verdict-replay] replaying \"Build + WASM + Rust + Node\" = cancelled from run 45708953879 (2026-11-25T21:59:22Z): https://github.com/LTplus-AG/ifc-lite/actions/runs/45708953879/job/139539205478\n  ✘ the head's recorded verdict is \"cancelled\"; a title/body edit does not clear it. Push a fix or re-run the earlier run.\n##[error]Process completed with exit code 1.",
+  "aggregate": null,
+  "label": "pipeline-false-positive",
+  "reason": "Gate replays a recorded \"cancelled\" verdict of an earlier superseded run onto a PR-title/body event; nothing in the PR failed.",
+  "evidence": "replay of earlier cancelled run"
+}

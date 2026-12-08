@@ -12,8 +12,7 @@
  * surface (`AnalysisPanel`'s `bg-background`, `PropertiesPanel`'s
  * `bg-white dark:bg-black`, the audit summary's `bg-card`); every one is
  * docked by `SidebarPanelHost`, which paints nothing, inside `ViewerLayout`'s
- * root, so the snapshot is wrapped in {@link VIEWER_SHELL_SURFACE} (matters
- * for `.colorful`, whose `bg-background`/`bg-card` are translucent glass).
+ * root, so the snapshot is wrapped in {@link VIEWER_SHELL_SURFACE}.
  */
 
 import '@/test/setup-dom.js';

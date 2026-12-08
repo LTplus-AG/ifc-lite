@@ -1,5 +1,81 @@
 # @ifc-lite/lists
 
+## 3.3.13
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @ifc-lite/rules@0.8.14
+
+## 3.3.12
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @ifc-lite/rules@0.8.13
+
+## 3.3.11
+
+### Patch Changes
+
+- [#12591](https://github.com/LTplus-AG/ifc-lite/pull/12591) [`3872aa8`](https://github.com/LTplus-AG/ifc-lite/commit/3872aa824d54837cc19c20181ccbb5203aa67074) Thanks [@petruconduraru](https://github.com/petruconduraru)! - The Door Schedule and Window Schedule presets now fill Width and Height from the opening's OverallWidth and OverallHeight when the model has no Qto_DoorBaseQuantities or Qto_WindowBaseQuantities, so models from most authoring tools no longer show blank size columns. An authored quantity still wins.
+- Updated dependencies []:
+  - @ifc-lite/rules@0.8.12
+
+## 3.3.10
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @ifc-lite/rules@0.8.11
+
+## 3.3.9
+
+### Patch Changes
+
+- Updated dependencies [[`37b1b19`](https://github.com/LTplus-AG/ifc-lite/commit/37b1b19008d5d8bc7c5d9b960278f685610705f1)]:
+  - @ifc-lite/data@7.2.0
+  - @ifc-lite/rules@0.8.10
+
+## 3.3.8
+
+### Patch Changes
+
+- [#12139](https://github.com/LTplus-AG/ifc-lite/pull/12139) [`40affb8`](https://github.com/LTplus-AG/ifc-lite/commit/40affb80857d2d0ce7562a235c1fc25bb4d22a75) Thanks [@louistrue](https://github.com/louistrue)! - A list condition using `>`, `<`, `>=` or `<=` no longer reads a blank text
+  property (or a blank threshold) as the number 0, which made empty-valued
+  elements match conditions such as `< 5`.
+- Updated dependencies [[`40affb8`](https://github.com/LTplus-AG/ifc-lite/commit/40affb80857d2d0ce7562a235c1fc25bb4d22a75), [`40affb8`](https://github.com/LTplus-AG/ifc-lite/commit/40affb80857d2d0ce7562a235c1fc25bb4d22a75)]:
+  - @ifc-lite/encoding@2.5.0
+  - @ifc-lite/rules@0.8.9
+
+## 3.3.7
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @ifc-lite/rules@0.8.8
+
+## 3.3.6
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @ifc-lite/rules@0.8.7
+
+## 3.3.5
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @ifc-lite/rules@0.8.6
+
+## 3.3.4
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @ifc-lite/rules@0.8.5
+
 ## 3.3.3
 
 ### Patch Changes

@@ -503,3 +503,110 @@ test('isFullyPublished is false while the version is API-visible but absent from
   };
   assert.equal(await isFullyPublished('ifc-lite-core', '6.0.1', fetchImpl, NO_SLEEP), false);
 });
+
+test('every crates.io request carries an abort signal, so a hung registry fails the attempt instead of the job', async () => {
+  const { fetchVersionRecord, REQUEST_TIMEOUT_MS } = await import('./crates-io.mjs');
+  let init;
+  await fetchVersionRecord('ifc-lite-core', '1.0.0', async (_url, i) => {
+    init = i;
+    return new Response('{"errors":[]}', { status: 404 });
+  });
+  assert.ok(init?.signal instanceof AbortSignal, 'fetch got no signal');
+  assert.equal(REQUEST_TIMEOUT_MS, 30_000);
+});
+
+test('a GET that never answers is aborted at timeoutMs and retried as a transport error', async () => {
+  const { fetchVersionRecord } = await import('./crates-io.mjs');
+  let attempts = 0;
+  const hang = (_url, init) =>
+    new Promise((_resolve, reject) => {
+      attempts++;
+      init.signal.addEventListener('abort', () => reject(init.signal.reason));
+    });
+  // AbortSignal.timeout's timer is unref'd: keep the loop alive while it fires.
+  const keepAlive = setInterval(() => {}, 1000);
+  try {
+    await assert.rejects(
+      fetchVersionRecord('ifc-lite-core', '1.0.0', hang, { timeoutMs: 20, retries: 2, retryDelayMs: 0, sleepFn: async () => {} }),
+      /crates\.io request to .* failed/,
+    );
+  } finally {
+    clearInterval(keepAlive);
+  }
+  assert.equal(attempts, 2);
+});
+
+// ── #12078: the caller's --budget reaches every GET ─────────────────────────
+
+test('#12078: a GET past its deadline is refused before any request is made', async () => {
+  const { cratesIoGet, BUDGET_SPENT_MESSAGE } = await import('./crates-io-http.mjs');
+  let fetched = 0;
+  await assert.rejects(
+    cratesIoGet('https://crates.io/api/v1/crates/x', {
+      fetchImpl: async () => {
+        fetched++;
+        return new Response('', { status: 200 });
+      },
+      deadline: 1000,
+      nowFn: () => 1000,
+    }),
+    (err) => err.message === BUDGET_SPENT_MESSAGE,
+  );
+  assert.equal(fetched, 0);
+});
+
+test('#12078: retry waits are capped at the deadline, and no attempt starts past it', async () => {
+  const { cratesIoGet } = await import('./crates-io-http.mjs');
+  let now = 0;
+  const sleeps = [];
+  let attempts = 0;
+  await assert.rejects(
+    cratesIoGet('https://crates.io/api/v1/crates/x', {
+      fetchImpl: async () => {
+        attempts++;
+        now += 500;
+        return new Response('', { status: 503 });
+      },
+      retries: 3,
+      retryDelayMs: 2000,
+      sleepFn: async (ms) => {
+        sleeps.push(ms);
+        now += ms;
+      },
+      deadline: 1500,
+      nowFn: () => now,
+    }),
+    /budget was spent \(last error: crates\.io returned 503/,
+  );
+  assert.equal(attempts, 1, 'the second attempt would start past the deadline');
+  assert.deepEqual(sleeps, [1000], 'the 2 s backoff is cut to the 1 s left');
+});
+
+test('#12078: a hung GET is cut off at the deadline, not at the full 30 s request timeout', async () => {
+  const { cratesIoGet } = await import('./crates-io-http.mjs');
+  const hang = (_url, init) => new Promise((_resolve, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason)));
+  const keepAlive = setInterval(() => {}, 1000);
+  const start = Date.now();
+  try {
+    await assert.rejects(cratesIoGet('https://crates.io/x', { fetchImpl: hang, retries: 3, deadline: start + 100 }), /budget was spent/);
+  } finally {
+    clearInterval(keepAlive);
+  }
+  assert.ok(Date.now() - start < 5000, `took ${Date.now() - start} ms against a 100 ms budget`);
+});
+
+test('#12078: isFullyPublished checks the deadline between its GETs', async () => {
+  let now = 0;
+  const urls = [];
+  const fetchImpl = async (url) => {
+    urls.push(url);
+    now += 10_000; // each GET takes 10 s of fake time
+    if (isIndexUrl(url)) return indexBody();
+    return url.endsWith('/download') ? artifactBody() : versionBody();
+  };
+  await assert.rejects(
+    isFullyPublished('ifc-lite-core', '6.0.0', fetchImpl, { ...NO_SLEEP, deadline: 15_000, nowFn: () => now }),
+    /budget was spent/,
+  );
+  assert.equal(urls.length, 2, `the artifact GET must not start past the deadline: ${urls.join(' ')}`);
+});

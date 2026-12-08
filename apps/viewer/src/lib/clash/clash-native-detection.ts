@@ -23,7 +23,9 @@ import { federationIsCurrent } from '@/lib/federation/federation-identity';
 import { definedModelTagIdsOf, evaluatorModelsFromState } from '@/lib/model-tags/evaluator-models';
 import { captureModelTagInputs, rememberModelTagInputs, type ClashModelTagInputs } from '@/lib/clash/model-tag-inputs';
 import { allElementsRule, rememberRunRequest, type ClashRunRequest } from '@/lib/clash/run-request';
+import { HostClashRuleRefusal, hostClashRulesToEngine, hostRuleMemberships } from '@/lib/clash/host-rules';
 import { posthog } from '@/lib/analytics';
+import { hasRetainedShapeOnlyModel } from '@/store/retainedGeometry';
 import { notifyClashRunComplete, type ClashRunHostContext } from '@/lib/clash/host-run-publish';
 import { errorCaptureProps } from '@/lib/load-errors';
 import { nextFrameOrTimeout } from '@/utils/frameWait';
@@ -32,6 +34,8 @@ import { nextFrameOrTimeout } from '@/utils/frameWait';
 const CLASH_NO_GEOMETRY = 'No model geometry is loaded. Load an IFC model first.';
 const CLASH_ALL_RULES_DISABLED = 'All rules are disabled — enable at least one in Clash settings (⚙).';
 const CLASH_RULE_GONE = 'That rule no longer exists — pick a rule to run, or restore it in Clash settings (⚙).';
+const CLASH_NO_HOST_RULES = 'No project rule is selected — select at least one to run.';
+const CLASH_SHAPE_ONLY = 'A model\'s retained geometry is still loading, incomplete or shape-only. Wait for it, or reload it with the exact kernel.';
 interface RunRefs {
   runEpochRef: { current: number };
   runAbortRef: { current: AbortController | null };
@@ -44,6 +48,17 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
   const elementIdentity = (e: Pick<ClashElement, 'model' | 'key'>) => JSON.stringify([e.model, e.key]);
   const gatherElements = gatherClashElements;
   const PAINT_FRAME_WAIT_MS = 250;
+  /**
+   * Every runner here, and so every re-run, refuses a shape-only model as the panel's disabled run buttons do.
+   * Checked after the frame wait, before gathering: a refused run still supersedes one in flight, and a model
+   * that turned shape-only meanwhile is caught.
+   */
+  const refusedShapeOnly = (): boolean => {
+    const state = useViewerStore.getState();
+    if (!hasRetainedShapeOnlyModel(state.models)) return false;
+    state.setClashError(CLASH_SHAPE_ONLY, 'unavailable');
+    return true;
+  };
   const publishClashResult = (
     federationIdentity: ClashFederationIdentity,
     res: ClashResult,
@@ -69,16 +84,17 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
       const current = useViewerStore.getState();
       // Presets as they were when the run STARTED: an edit during the run must not relabel its findings.
       // The user's exclusion rules as they apply to this result now. Built off this tick (see the module).
-      void notifyClashRunComplete(res, { models: current.models, exclusionRules: current.clashExclusions, ...hostInputs });
+      void notifyClashRunComplete(res, { models: current.models, exclusionRules: current.clashExclusions, reviews: current.clashReviews, ...hostInputs });
     }
     return published;
   };
   const run = async (
-    rules: ClashRule[],
+    /** The rules, or how to build them from the gathered elements (explicit members); a build may throw HostClashRuleRefusal. */
+    rulesOrBuild: ClashRule[] | ((elements: ClashElement[]) => ClashRule[]),
     tagInputs: ClashModelTagInputs | null = null,
     request: ClashRunRequest | null = null,
     prepared?: ReturnType<typeof beginAbortableRun>,
-    presets: readonly ClashPreset[] = [],
+    presets: ClashRunHostContext['presets'] = [],
   ): Promise<void> => {
     const {
       runEpoch: myEpoch,
@@ -95,12 +111,15 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
     try {
       await nextFrameOrTimeout(PAINT_FRAME_WAIT_MS);
       if (!owns()) return;
+      if (refusedShapeOnly()) return;
       const { elements, exclusions, federationIdentity } = gatherElements();
       guard.track(federationIdentity);
       if (elements.length === 0) {
         state.setClashError(CLASH_NO_GEOMETRY, 'unavailable');
         return;
       }
+      // Built before the element cache is replaced, so a refused build leaves the shown result's elements focusable.
+      const rules = typeof rulesOrBuild === 'function' ? rulesOrBuild(elements) : rulesOrBuild;
       elementsByIdentity.current = new Map(elements.map((e) => [elementIdentity(e), e]));
       const engine = createClashEngine({ backend: 'ts' });
       const res = await engine.run(elements, rules, {
@@ -117,10 +136,15 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
       posthog.capture('clash_detection_run', {
         clash_count: res.clashes.length,
         rule_count: rules.length,
-        mode: state.clashMode,
+        // Host rules carry a mode each; the panel's toggle does not apply to them.
+        mode: request?.kind === 'host' ? 'host' : state.clashMode,
       });
     } catch (err) {
       if (!stillWanted(myEpoch)) return;
+      if (err instanceof HostClashRuleRefusal) {
+        state.setClashError(err.message, err.kind);
+        return;
+      }
       console.error('[clash] detection run failed', err);
       state.setClashError(err instanceof Error ? err.message : String(err), 'internal');
       posthog.captureException(err, { context: 'clash_detection', ...errorCaptureProps(err) });
@@ -171,6 +195,16 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
     }
     return runPresets(enabled, { kind: 'matrix' });
   };
+  /** The host's rules (a round's matrix) the user has selected, each with its own tolerance and slots. */
+  const runHostRules = (): Promise<void> => {
+    const selected = useViewerStore.getState().clashHostRules?.rules.filter((rule) => rule.enabled) ?? [];
+    if (selected.length === 0) {
+      useViewerStore.getState().setClashError(CLASH_NO_HOST_RULES, 'unavailable');
+      return Promise.resolve();
+    }
+    // The store replaces rules rather than mutating them, so `selected` stays as the run started.
+    return run((elements) => hostClashRulesToEngine(selected, elements), null, { kind: 'host' }, undefined, hostRuleMemberships(selected));
+  };
   const runAll = (): Promise<void> => {
     const state = useViewerStore.getState();
     return run([allElementsRule(state.clashMode, state.clashClearance, state.clashReportTouch)], null, { kind: 'all' });
@@ -197,6 +231,7 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
     try {
       await nextFrameOrTimeout(PAINT_FRAME_WAIT_MS);
       if (!owns()) return;
+      if (refusedShapeOnly()) return;
       const { elements, exclusions, federationIdentity } = gatherElements();
       if (elements.length === 0) {
         state.setClashError(CLASH_NO_GEOMETRY, 'unavailable');
@@ -227,5 +262,5 @@ export function createClashDetection({ runEpochRef, runAbortRef, discardSolidPre
       }
     }
   };
-  return { run, runAll, runMatrix, runPreset, runDuplicates };
+  return { run, runAll, runMatrix, runHostRules, runPreset, runDuplicates };
 }

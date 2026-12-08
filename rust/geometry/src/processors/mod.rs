@@ -19,6 +19,8 @@
 
 mod advanced;
 mod advanced_face;
+mod bounded_surface;
+pub(crate) use bounded_surface::BoundedSurfaceProcessor;
 pub(crate) mod advanced_plan;
 pub(crate) mod alignment;
 pub(crate) mod diagnostic_capture;
@@ -33,6 +35,7 @@ mod helpers;
 pub(crate) mod sectioned;
 pub(crate) mod structural_edge;
 mod structural_face;
+mod structural_member;
 pub(crate) mod structural_face_plan;
 pub(crate) mod surface;
 pub(crate) mod swept;
@@ -52,6 +55,8 @@ pub use advanced::{AdvancedBrepProcessor, BSplineSurfaceProcessor};
 // Drained by the router once per representation item to report a capped
 // B-spline curve edge (#4901); see `advanced_face::bspline_budget`.
 pub(crate) use advanced_face::{restore_reports, take_curve_capped, take_face_refused};
+#[cfg(test)]
+pub(crate) use advanced_face::take_untrimmed_bspline_faces;
 pub use alignment::IfcAlignmentProcessor;
 pub use boolean::BooleanClippingProcessor;
 pub use brep::{
@@ -64,7 +69,8 @@ pub use extrusion_tapered::ExtrudedAreaSolidTaperedProcessor;
 pub use sectioned::SectionedSolidHorizontalProcessor;
 pub use structural_edge::IfcEdgeProcessor;
 pub use structural_face::IfcFaceSurfaceProcessor;
-pub(crate) use structural_face::{StructuralMemberFaceProcessor, MEMBER_FACE_TYPES};
+pub(crate) use structural_face::MEMBER_FACE_TYPES;
+pub(crate) use structural_member::{StructuralMemberItem, StructuralMemberProcessor};
 pub use surface::SurfaceOfLinearExtrusionProcessor;
 pub use swept::{
     RevolvedAreaSolidProcessor, SurfaceCurveSweptAreaSolidProcessor, SweptDiskSolidProcessor,

@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import '@/test/setup-dom.js';
+import { createRequire } from 'node:module';
 import { afterEach, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -12,13 +13,15 @@ import { DOCUMENT_VERSION, type DocumentSpec } from '@/lib/document/types';
 import { render, cleanup, click, waitFor, advance } from '@/test/render';
 import { act } from 'react';
 import { DocumentPreview } from './DocumentPreview';
+/** A file of @ifc-lite/brand, resolved through the package's exports. */
+const brandFile = (path: string) => createRequire(import.meta.url).resolve(path);
 
 afterEach(cleanup);
 const bindings = { models: [], activeModelId: null, today: new Date('2026-10-02T12:00:00Z') };
 const aggregations = new Map();
 const messages = new Map<string, string>();
 const topics = new Map();
-const replacementImage = `data:image/png;base64,${readFileSync(new URL('../../../../public/favicon-16x16-cropped.png', import.meta.url)).toString('base64')}`;
+const replacementImage = `data:image/png;base64,${readFileSync(brandFile('@ifc-lite/brand/mark/mark-16.png')).toString('base64')}`;
 const document: DocumentSpec = { version: DOCUMENT_VERSION, id: 'lifecycle', name: 'Current inspection',
   page: { size: 'A4', orientation: 'portrait' }, blocks: [{ kind: 'text', id: 'evidence', style: 'body',
     text: Array.from({ length: 100 }, (_, index) => `Inspection evidence ${index + 1}`).join('\n') }] };

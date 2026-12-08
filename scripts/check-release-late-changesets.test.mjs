@@ -159,8 +159,8 @@ test('files @changesets/read ignores are not pending changesets', (t) => {
 });
 
 test('a Version Packages commit and a later changeset in ONE push fail against the push base', (t) => {
-  // The merge queue lands up to five entries in one push and Release runs
-  // once, on the tip. Here the Version Packages entry is clean on its own
+  // A push to main (or a GitHub `merge_group`) can carry several commits and
+  // Release runs once, on the tip. Here the Version Packages commit is clean on its own
   // (HEAD~1), and the entry behind it adds a changeset (HEAD). Against HEAD~1
   // the tip looks ordinary; against the push base it is a release that
   // publishes nothing.
@@ -234,4 +234,124 @@ test('--record appends the status to the given file and exits 0, whatever the ve
 test('--record without a path refuses rather than recording nowhere', (t) => {
   const repo = makeRepo(t, MAIN_WITH_LATE_CHANGESET, {});
   assert.equal(cli(repo, ['--record']).status, 2);
+});
+
+// ONE ENTRY PER PUSH (the queue ref). Mergify's temporary PR stacks the
+// entries ahead of the PR under test: its head is a chain of `Merge of PR <n>`
+// commits on main, the PR under test is the tip, and CI checks out the merge
+// ref (main merged with that head). Each entry still lands as its own push.
+
+/**
+ * A repo checked out at a queue PR's merge ref. `main` is the base tree; each
+ * of `ahead` and then `entry` is a PR branched from main and merged onto the
+ * queue head with `--no-ff`, as Mergify does. Returns the queue head's SHA.
+ */
+function makeQueueRepo(t, { main, ahead = [], entry }) {
+  const repo = makeRepo(t, null, main);
+  const prs = [...ahead, entry];
+  prs.forEach((files, i) => {
+    git(repo, ['checkout', '-q', '-b', `pr-${i}`, 'main']);
+    apply(repo, files);
+    git(repo, ['add', '-A']);
+    git(repo, ['commit', '-qm', `pr ${i}`, '--allow-empty']);
+  });
+  git(repo, ['checkout', '-q', '-b', 'mergify/merge-queue/0123abcd', 'main']);
+  prs.forEach((_, i) => git(repo, ['merge', '-q', '--no-ff', '-m', `Merge of PR ${i}`, `pr-${i}`]));
+  const head = git(repo, ['rev-parse', 'HEAD']).trim();
+  git(repo, ['checkout', '-q', '--detach', 'main']);
+  git(repo, ['merge', '-q', '--no-ff', '-m', 'Merge queue head into main', head]);
+  return { repo, head };
+}
+
+const queueArgs = (head, ref = 'mergify/merge-queue/0123abcd') => ['--queue-ref', ref, '--queue-head', head];
+
+// The Version Packages PR as it was generated: it consumed main's changeset.
+const VERSION_PACKAGES = {
+  'package.json': '8.1.0',
+  'packages/geometry/package.json': '7.5.1',
+  'packages/parser/package.json': '8.0.1',
+  '.changeset/cozy-seals-knock.md': null,
+};
+
+test('queue: an ordinary PR adding its changeset behind the Version Packages PR passes', (t) => {
+  // Real run 46329153034 (anonymised): a queue PR checking an MCP fix that
+  // adds one changeset, stacked on `chore: version packages`. Against main
+  // (HEAD~1) the tree showed the version bumps AND that changeset, and was
+  // kicked. It lands as its own push after the version push has published.
+  const { repo, head } = makeQueueRepo(t, {
+    main: MAIN_WITH_LATE_CHANGESET,
+    ahead: [VERSION_PACKAGES],
+    entry: {
+      'packages/mcp/src/publish.ts': 'export const pinned = true;\n',
+      '.changeset/pin-bundler.md': '---\n"@ifc-lite/mcp": patch\n---\n\npin\n',
+    },
+  });
+  const old = cli(repo, ['--context', 'merge']);
+  assert.equal(old.status, 1, 'against main the version bumps ahead read as this entry\'s (the false positive)');
+
+  const run = cli(repo, ['--context', 'merge', '--base', 'HEAD~1', ...queueArgs(head)]);
+  assert.equal(run.status, 0);
+  assert.equal(run.stdout, `no version bump since ${head}^1 (1 pending changeset(s))\n`);
+});
+
+test('queue: a changeset PR stacked on the Version Packages PR and an ordinary PR passes', (t) => {
+  // Real run 46384390425 (anonymised): stacked on `chore: version packages`
+  // and a CI-only PR without a changeset, checking a PR that adds one.
+  const { repo, head } = makeQueueRepo(t, {
+    main: MAIN_WITH_LATE_CHANGESET,
+    ahead: [VERSION_PACKAGES, { '.github/workflows/release.yml': 'name: Release\n' }],
+    entry: {
+      'packages/server/src/replay.ts': 'export const chunked = true;\n',
+      '.changeset/chunked-replay.md': '---\n"@ifc-lite/server": patch\n---\n\nchunks\n',
+    },
+  });
+  assert.equal(cli(repo).status, 1, 'the false positive against main');
+  const run = cli(repo, queueArgs(head));
+  assert.equal(run.status, 0);
+});
+
+test('queue: a stale Version Packages PR tested on main still fails', (t) => {
+  // Nothing ahead: the head's first parent IS main, which gained a changeset
+  // the version PR never consumed. The 9e5994c7f shape, on a queue ref.
+  const { repo, head } = makeQueueRepo(t, {
+    main: MAIN_WITH_LATE_CHANGESET,
+    entry: { 'packages/geometry/package.json': '7.5.1', 'packages/parser/package.json': '8.2.0' },
+  });
+  const run = cli(repo, ['--context', 'merge', ...queueArgs(head)]);
+  assert.equal(run.status, 1);
+  assert.ok(/2 workspace version\(s\) moved/.test(run.stderr), 'stderr lacks the expected text (not echoed; see the header)');
+  assert.ok(/\.changeset\/cozy-seals-knock\.md/.test(run.stderr), 'stderr lacks the expected text (not echoed; see the header)');
+});
+
+test('queue: a Version Packages PR stacked on a PR that adds a changeset still fails', (t) => {
+  // The PR ahead lands first with its changeset; the version commit then
+  // lands with that changeset unconsumed and publishes nothing.
+  const { repo, head } = makeQueueRepo(t, {
+    main: { ...MAIN_WITH_LATE_CHANGESET, '.changeset/cozy-seals-knock.md': null },
+    ahead: [{ '.changeset/ahead-fix.md': '---\n"@ifc-lite/parser": patch\n---\n\nfix\n' }],
+    entry: { 'packages/geometry/package.json': '7.5.1' },
+  });
+  const run = cli(repo, ['--context', 'merge', ...queueArgs(head, 'queue/main/0123abcd')]);
+  assert.equal(run.status, 1, 'the `queue/` prefix is a queue ref too');
+  assert.ok(/\.changeset\/ahead-fix\.md/.test(run.stderr), 'stderr lacks the expected text (not echoed; see the header)');
+});
+
+test('--queue-ref on a non-queue ref is ignored, and --base applies', (t) => {
+  const { repo, head } = makeQueueRepo(t, {
+    main: MAIN_WITH_LATE_CHANGESET,
+    ahead: [VERSION_PACKAGES],
+    entry: { '.changeset/pin-bundler.md': '---\n"@ifc-lite/mcp": patch\n---\n\npin\n' },
+  });
+  assert.equal(cli(repo, queueArgs(head, 'fix/some-branch')).status, 1);
+  assert.equal(cli(repo, queueArgs(head, 'refs/heads/mergify/merge-queue/0123abcd')).status, 0);
+});
+
+test('a queue ref without a readable head parent, or without --queue-head, refuses (exit 2)', (t) => {
+  const { repo } = makeQueueRepo(t, { main: MAIN_WITH_LATE_CHANGESET, entry: {} });
+  const unreadable = cli(repo, queueArgs('0123456789abcdef0123456789abcdef01234567'));
+  assert.equal(unreadable.status, 2);
+  assert.ok(/is not readable/.test(unreadable.stderr), 'stderr lacks the expected text (not echoed; see the header)');
+  assert.equal(cli(repo, ['--queue-ref', 'mergify/merge-queue/0123abcd']).status, 2, 'never falls back to --base');
+  assert.equal(cli(repo, ['--queue-ref']).status, 2);
+  assert.equal(cli(repo, ['--queue-ref', 'fix/x', '--queue-head']).status, 2);
 });

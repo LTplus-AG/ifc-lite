@@ -5,28 +5,35 @@
 use js_sys::{Array, Function};
 use wasm_bindgen::{closure::ScopedClosure, prelude::*};
 
+// A throwing catch import that returns a JsValue leaks one externref slot
+// (wasm-bindgen 0.2.130), so value-returning shims park their result in `out`
+// and return nothing; `scTake` reads it back. See crate::taken.
 #[wasm_bindgen(inline_js = r#"
 const scApplyIntrinsic = Reflect.apply;
-export function scGet(value, key) { return value[key]; }
+let out;
+export function scTake() { const value = out; out = undefined; return value; }
+export function scGet(value, key) { out = value[key]; }
 export function scObject(value) { return typeof value === 'object' && value !== null; }
 export function scArray(value) { return Array.isArray(value); }
 export function scVisit(value, callback) { for (const item of value) if (!callback(item)) break; }
-export function scCall(value, name, args) { return value[name](...args); }
-export function scContextCall(value, name, context, callback) { return value[name](item => callback(context, item)); }
-export function scApply(callee, receiver, args) { return scApplyIntrinsic(callee, receiver, args); }
-export function scText(value) { return `${value}`; }
+export function scCall(value, name, args) { out = value[name](...args); }
+export function scContextCall(value, name, context, callback) { out = value[name](item => callback(context, item)); }
+export function scApply(callee, receiver, args) { out = scApplyIntrinsic(callee, receiver, args); }
+export function scText(value) { out = `${value}`; }
 export function scLess(a, b) { return a < b; }
 export function scGreater(a, b) { return a > b; }
 export function scGreaterEqual(a, b) { return a >= b; }
-export function scFinite(value) { return Number.isFinite(value); }
+export function scFinite(value) { out = Number.isFinite(value); }
 export function scTruthy(value) { return !!value; }
-export function scDateNaN(value) { return Number.isNaN(Date.parse(value)); }
-export function scError(message) { return new Error(message); }
+export function scDateNaN(value) { out = Number.isNaN(Date.parse(value)); }
+export function scError(message) { out = new Error(message); }
 export function scDefine(value, key, item) { Object.defineProperty(value, key, {value:item, enumerable:true, configurable:true, writable:true}); }
 "#)]
 extern "C" {
+    #[wasm_bindgen(js_name = scTake)]
+    fn take() -> JsValue;
     #[wasm_bindgen(catch, js_name = scGet)]
-    pub fn get_key(value: &JsValue, key: &JsValue) -> Result<JsValue, JsValue>;
+    fn get_key_into(value: &JsValue, key: &JsValue) -> Result<(), JsValue>;
     #[wasm_bindgen(catch, js_name = scObject)]
     pub fn object(value: &JsValue) -> Result<bool, JsValue>;
     #[wasm_bindgen(catch, js_name = scArray)]
@@ -34,13 +41,13 @@ extern "C" {
     #[wasm_bindgen(catch, js_name = scVisit)]
     fn host_visit(value: &JsValue, callback: &Function) -> Result<(), JsValue>;
     #[wasm_bindgen(catch, js_name = scCall)]
-    pub fn call(value: &JsValue, name: &str, args: &Array) -> Result<JsValue, JsValue>;
+    fn call_into(value: &JsValue, name: &str, args: &Array) -> Result<(), JsValue>;
     #[wasm_bindgen(catch, js_name = scContextCall)]
-    fn context_call(value: &JsValue, name: &str, context: &JsValue, callback: &JsValue) -> Result<JsValue, JsValue>;
+    fn context_call_into(value: &JsValue, name: &str, context: &JsValue, callback: &JsValue) -> Result<(), JsValue>;
     #[wasm_bindgen(catch, js_name = scApply)]
-    pub fn apply(callee: &JsValue, receiver: &JsValue, args: &Array) -> Result<JsValue, JsValue>;
+    fn apply_into(callee: &JsValue, receiver: &JsValue, args: &Array) -> Result<(), JsValue>;
     #[wasm_bindgen(catch, js_name = scText)]
-    pub fn text(value: &JsValue) -> Result<JsValue, JsValue>;
+    fn text_into(value: &JsValue) -> Result<(), JsValue>;
     #[wasm_bindgen(catch, js_name = scLess)]
     fn less(a: &JsValue, b: &JsValue) -> Result<bool, JsValue>;
     #[wasm_bindgen(catch, js_name = scGreater)]
@@ -48,17 +55,31 @@ extern "C" {
     #[wasm_bindgen(catch, js_name = scGreaterEqual)]
     pub fn greater_equal(a: &JsValue, b: &JsValue) -> Result<bool, JsValue>;
     #[wasm_bindgen(catch, js_name = scFinite)]
-    pub fn finite(value: &JsValue) -> Result<JsValue, JsValue>;
+    fn finite_into(value: &JsValue) -> Result<(), JsValue>;
     #[wasm_bindgen(js_name = scTruthy)]
     pub fn truthy(value: &JsValue) -> bool;
     #[wasm_bindgen(catch, js_name = scDefine)]
     fn define(value: &JsValue, key: &str, item: &JsValue) -> Result<(), JsValue>;
     #[wasm_bindgen(catch, js_name = scError)]
-    pub fn error(message: &JsValue) -> Result<JsValue, JsValue>;
+    fn error_into(message: &JsValue) -> Result<(), JsValue>;
     #[wasm_bindgen(catch, js_name = scDateNaN)]
-    pub fn date_nan(value: &JsValue) -> Result<JsValue, JsValue>;
+    fn date_nan_into(value: &JsValue) -> Result<(), JsValue>;
 }
 pub type Result<T, E = JsValue> = std::result::Result<T, E>;
+pub fn get_key(value: &JsValue, key: &JsValue) -> Result<JsValue> { crate::taken(get_key_into(value, key), take) }
+pub fn call(value: &JsValue, name: &str, args: &Array) -> Result<JsValue> {
+    crate::taken(call_into(value, name, args), take)
+}
+fn context_call(value: &JsValue, name: &str, context: &JsValue, callback: &JsValue) -> Result<JsValue> {
+    crate::taken(context_call_into(value, name, context, callback), take)
+}
+pub fn apply(callee: &JsValue, receiver: &JsValue, args: &Array) -> Result<JsValue> {
+    crate::taken(apply_into(callee, receiver, args), take)
+}
+pub fn text(value: &JsValue) -> Result<JsValue> { crate::taken(text_into(value), take) }
+pub fn finite(value: &JsValue) -> Result<JsValue> { crate::taken(finite_into(value), take) }
+pub fn error(message: &JsValue) -> Result<JsValue> { crate::taken(error_into(message), take) }
+pub fn date_nan(value: &JsValue) -> Result<JsValue> { crate::taken(date_nan_into(value), take) }
 pub fn get(value: &JsValue, key: &str) -> Result<JsValue> {
     get_key(value, &key.into())
 }

@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import '@/test/setup-dom.js';
+import { createRequire } from 'node:module';
 import { documentPreviewReady } from '@/test/document-preview';
 import '@/test/content-fixture.js';
 import { afterEach, beforeEach, describe, it } from 'node:test';
@@ -26,6 +27,8 @@ import { CHECKLIST_VERSION } from '@/lib/validation/manual/checklist';
 import { loadDocuments, parseDocumentFile } from '@/lib/document/persistence';
 import { DOCUMENT_VERSION, validateDocumentSpec, type DocumentSpec } from '@/lib/document/types';
 import { DocumentPanel } from './DocumentPanel';
+/** A file of @ifc-lite/brand, resolved through the package's exports. */
+const brandFile = (path: string) => createRequire(import.meta.url).resolve(path);
 
 // Committed SketchUp 2024 model, not a hand-invented model result (#6547).
 const sample = new URL('../../../../public/samples/building-architecture.ifc', import.meta.url);
@@ -58,7 +61,7 @@ beforeEach(async () => {
   assert.equal(ids.summary.totalEntitiesChecked, 4);
   assert.equal(rules.summary.totalEntitiesChecked, 4);
   useViewerStore.setState({ idsValidationReport: ids });
-  const image = await readFile(new URL('../../../../public/favicon-16x16-cropped.png', import.meta.url));
+  const image = await readFile(brandFile('@ifc-lite/brand/mark/mark-16.png'));
   spec = { version: DOCUMENT_VERSION, id: 'titles', name: 'Block titles', page: { size: 'A4', orientation: 'portrait' }, blocks: [
     { kind: 'text', id: 'text', text: 'Public SketchUp model notes', style: 'body' },
     { kind: 'image', id: 'image', dataUrl: `data:image/png;base64,${image.toString('base64')}`, height: 40, align: 'left', caption: 'Original image caption' },
@@ -176,7 +179,7 @@ describe('Document content-block title overrides (#6547)', () => {
 
 
   it('retains the complete authored topic heading as a tooltip beside its real snapshot and restores the source heading when cleared (#6547 preview review)', async () => {
-    const png = await readFile(new URL('../../../../public/favicon-16x16-cropped.png', import.meta.url));
+    const png = await readFile(brandFile('@ifc-lite/brand/mark/mark-16.png'));
     const snapshot = `data:image/png;base64,${png.toString('base64')}`;
     const topic = useViewerStore.getState().bcfProject?.topics.get('topic'); assert.ok(topic);
     const block = spec.blocks.find((entry) => entry.kind === 'topic'); assert.ok(block?.kind === 'topic');

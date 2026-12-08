@@ -1,6 +1,8 @@
 # Georeferencing
 
-A georeferenced IFC model says where on Earth it is. In IFC4 and IFC4X3 that is an `IfcMapConversion` (where the project origin lies on the map, how the model is turned and scaled) onto an `IfcProjectedCRS` (which map: an EPSG code and its unit). IFC2X3 has neither entity; the buildingSMART convention puts the same values in two property sets, `ePSet_MapConversion` and `ePSet_ProjectedCRS`. ifc-lite reads those sets on the IfcSite, IfcProject or IfcBuilding and writes new ones on the IfcSite. A model can also carry an approximate site point, IfcSite `RefLatitude` / `RefLongitude` / `RefElevation`; it may be missing, as may the IfcSite itself.
+A georeferenced IFC model says where on Earth it is. In IFC4 and IFC4X3 that is an `IfcMapConversion` (where the project origin lies on the map, how the model is turned and scaled) onto an `IfcProjectedCRS` (which map: an EPSG code and its unit). IFC2X3 has neither entity; the buildingSMART convention puts the same values in two property sets, `ePSet_MapConversion` and `ePSet_ProjectedCRS`. ifc-lite reads those sets on the IfcSite, IfcProject or IfcBuilding and writes new ones on the IfcSite. It also reads the IFC4X3 operations carried the same way in IFC2X3 and IFC4 files, with the entity attribute names as property names: `ePSet_MapConversionScaled` (FactorX/Y/Z, beside or instead of `ePSet_MapConversion`), `ePSet_RigidOperation` (FirstCoordinate, SecondCoordinate, Height; read only when there is no conversion set) and `ePSet_GeographicCRS` (lon/lat, with an `AngleUnit` label; read only for an `ePSet_RigidOperation` and when there is no `ePSet_ProjectedCRS`). Any casing of the set names is accepted. These sets are read, not written: `update` refuses beside the ones the reader uses, and `remove` or `set` with `replace` deletes every copy. A model can also carry an approximate site point, IfcSite `RefLatitude` / `RefLongitude` / `RefElevation`; it may be missing, as may the IfcSite itself.
+
+For custom projected CRSs in IFC2X3, ifc-lite reads the IfcOpenShell convention where `ePSet_ProjectedCRS.Name` is `WKT` and `ePSet_ProjectedCRS.Description` contains the definition. The viewer uses the definition to place the model in World View.
 
 ifc-lite reads, writes, checks and fixes all of these, from the CLI, the MCP server and the SDK.
 
@@ -18,6 +20,8 @@ ifc-lite georef show model.ifc          # CRS, map conversion, rotation, site po
 ifc-lite georef show model.ifc --json   # the bim.georef shape (EXPRESS attribute names)
 ```
 
+On IFC2X3, an omitted ePSet offset reads as zero. A missing or blank `ePSet_ProjectedCRS.Name` falls back to `ePSet_MapConversion.TargetCRS`. If both labels are absent and the offsets are zero, the site location applies when available. `bim.georef.get()` uses the same rules after editing the property sets.
+
 ## Set
 
 ```bash
@@ -26,7 +30,7 @@ ifc-lite georef set model.ifc --out geo.ifc --epsg 2056 --map-unit METRE \
 ifc-lite georef update geo.ifc --out geo2.ifc --height 401
 ```
 
-Writes fail closed: no CRS, map unit, scale or factor is ever guessed, an existing georeferencing is replaced only with `--replace`, and the written bytes are read back before the file is saved. The write API retains its IFC2X3 host behavior: new sets use IfcSite and updates preserve their host. Property-set host migration is outside the doctor. The [CLI guide](cli.md) lists every option.
+Writes fail closed: no CRS, map unit, scale or factor is ever guessed, an existing georeferencing is replaced only with `--replace`, and the written bytes are read back before the file is saved. In IFC2X3, an update can preserve an existing unnamed CRS, and a replacement can preserve it when at least one offset is nonzero. The write API retains its IFC2X3 host behavior: new sets use IfcSite and updates preserve their host. Property-set host migration is outside the doctor. The [CLI guide](cli.md) lists every option.
 
 ## Check
 

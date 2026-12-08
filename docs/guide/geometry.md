@@ -421,6 +421,9 @@ for await (const event of geometry.processAdaptive(new Uint8Array(buffer))) {
 }
 ```
 
+Use `canRunWorkerPool()` from `@ifc-lite/geometry` to check whether the current
+environment can use the adaptive worker pool.
+
 The worker count is chosen by a cores/memory heuristic; geometry output is
 identical regardless of the count (workers process deterministic, disjoint
 slices).
@@ -850,6 +853,29 @@ console.log(`  Total meshes: ${result.meshes.length}`);
 console.log(`  Total triangles: ${result.totalTriangles}`);
 console.log(`  Total vertices: ${result.totalVertices}`);
 ```
+
+## Swept-disk corner limits
+
+At a corner of a piecewise directrix, the mesher projects the circular section
+onto the angle bisector. Interior samples of an `IfcIndexedPolyCurve` arc keep
+the section normal to the arc's tangent, so only real corners are mitred. The
+corner stretch is capped at four times the radius, so turns above about 151°
+taper next to the joint.
+
+When the cuts at the two ends of a leg would cross, the mesher reduces them
+until no generator on that leg runs backwards, and rechecks every leg that
+shares a reduced cut. The section changes size only between planes normal to
+the leg, so a hollow disk's bore stays inside its outer wall, and the full
+section returns a short distance past a limited cut. A near-reversal too short
+even for the capped miter skips its vertex, also where an arc ends. A run with
+arcs whose walls still fold is swept again as the polyline through the same
+samples. Closed paths keep a shared seam, and exact retraces are rendered as
+capped runs.
+
+These guarantees hold within each leg. Where the directrix folds back within
+the tube diameter, the walls of different legs can overlap; the mesh stays
+closed and faces outward. Legs well under a millimetre long, far from the
+directrix origin, can still lose them to f32 rounding of the output positions.
 
 ## Opt-in retained browser geometry
 

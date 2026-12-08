@@ -53,8 +53,20 @@ impl<'a> ProductControl<'a> {
             Action::Cache { item, raw } => {
                 let result = control.take_result()?;
                 let (id, raw) = (item.id, *raw);
+                // While a later body tier remains, a failed item is a recorded
+                // drop, as in the styled walk: the tier keeps its other items,
+                // and an empty tier moves on. A program stop ends the product.
                 self.child = Child::None;
-                Some(self.mesh_done(result, id, raw))
+                Some(match result {
+                    Ok(mesh) => self.mesh_done(Ok(mesh), id, raw),
+                    Err(error) if self.fallback.is_some() => {
+                        match MappingControl::drop_styled_root(item, error, router) {
+                            Ok(()) => self.advance(),
+                            Err(error) => Action::Complete(Err(error)),
+                        }
+                    }
+                    Err(error) => Action::Complete(Err(error)),
+                })
             }
             Action::StyledCache { .. } => {
                 let result = control.take_result()?;
@@ -114,7 +126,7 @@ impl<'a> ProductControl<'a> {
             }
             (Action::Taken, ProductReply::Finished(Ok(()))) => Action::Placement,
             (Action::Placement, ProductReply::Placement(Ok(placement))) => Action::Place(placement),
-            (Action::Taken, ProductReply::Placed(result)) => Action::Complete(result),
+            (Action::Taken, ProductReply::Placed(result)) => self.placed(result),
             (_, ProductReply::Shape(Err(error)) | ProductReply::Items(Err(error)) | ProductReply::Raw(Err(error))
                 | ProductReply::Texture(Err(error)) | ProductReply::Finished(Err(error))
                 | ProductReply::Placement(Err(error))) => Action::Complete(Err(error)),
@@ -124,10 +136,11 @@ impl<'a> ProductControl<'a> {
     }
 
     /// The resolved shape: its first item, or an empty product.
-    pub(super) fn shape_done(&mut self, plan: ProductItems, router: &GeometryRouter) -> Action {
+    pub(super) fn shape_done(&mut self, mut plan: ProductItems, router: &GeometryRouter) -> Action {
         if let Err(error) = router.report_product_admission(&plan, self.element) {
             return Action::Complete(Err(error));
         }
+        self.fallback = plan.fallback.take();
         if plan
             .representations
             .iter()
@@ -136,6 +149,9 @@ impl<'a> ProductControl<'a> {
             if self.retained.is_some() {
                 return Action::Placement;
             }
+            if self.fallback.is_some() {
+                return Action::Shape;
+            }
             return Action::Complete(Ok(match self.styled {
                 None => ProductOutput::Parts(vec![Mesh::new()]),
                 Some(_) => ProductOutput::Styled(StyledParts::new()),
@@ -143,6 +159,31 @@ impl<'a> ProductControl<'a> {
         }
         self.plan = Some(plan.into_admitted());
         self.advance()
+    }
+
+    pub(super) fn placed(&mut self, result: Result<ProductOutput>) -> Action {
+        if self.fallback.is_some() && result.as_ref().is_ok_and(|output| match output {
+            ProductOutput::Parts(parts) => parts.iter().all(|mesh| mesh.indices.is_empty()),
+            ProductOutput::Styled(parts) => parts.parts.iter().all(|part| {
+                let mesh = &part.sub.mesh;
+                // An instance-only placeholder has neither vertices nor
+                // triangles. A materialized mesh can also carry instance
+                // metadata, even if hygiene removed all its triangles.
+                mesh.indices.is_empty()
+                    && (!mesh.positions.is_empty() || mesh.instance_meta.is_none())
+            }),
+            // Retained admission plans no later tier (`retained_structure`).
+            ProductOutput::Retained(..) => false,
+        }) {
+            self.plan = None;
+            self.next_rep = 0;
+            self.body = Body::Sink(match self.styled {
+                None => Sink::Merged(Box::default()),
+                Some(_) => Sink::Styled(StyledParts::new()),
+            });
+            return Action::Shape;
+        }
+        Action::Complete(result)
     }
 
     /// One representation's resolved items.
@@ -198,28 +239,28 @@ impl<'a> ProductControl<'a> {
     pub(super) fn child(&mut self, item: DecodedEntity, offset: Option<(f64, f64, f64)>, router: &GeometryRouter)
         -> Action {
         let mapped = item.ifc_type == IfcType::IfcMappedItem;
-        // A structural member's face takes the member-face rule (#9668).
-        let member_face = router.member_face_selected(&item, self.element);
+        // A structural member's edge or face takes the member rule (#9668).
+        let member = router.structural_member_item(&item, self.element);
         match (offset, self.styled) {
             (Some(_), _) if mapped => {
                 let id = item.id;
-                self.child = Child::Mapping(Box::new(MappingControl::occurrence(Reached::Nested(item))));
+                self.child = Child::Mapping(Box::new(MappingControl::occurrence(Reached::Nested(item)).for_element(self.element)));
                 Action::Mapping { role: Role::Single(id) }
             }
             (Some(offset), _) => {
-                self.child = Child::Cache(CacheControl::new(offset).member_face(member_face));
+                self.child = Child::Cache(CacheControl::new(offset).member(member));
                 Action::Cache { item, raw: true }
             }
             (None, None) if mapped => {
-                self.child = Child::Mapping(Box::new(MappingControl::occurrence(Reached::Nested(item))));
+                self.child = Child::Mapping(Box::new(MappingControl::occurrence(Reached::Nested(item)).for_element(self.element)));
                 Action::Mapping { role: Role::Parts }
             }
             (None, None) => {
-                self.child = Child::Cache(CacheControl::new(router.rtc_offset()).member_face(member_face));
+                self.child = Child::Cache(CacheControl::new(router.rtc_offset()).member(member));
                 Action::Cache { item, raw: false }
             }
             (None, Some(styled)) if !mapped && !styled.textures.is_some_and(|index| index.contains_key(&item.id)) => {
-                self.child = Child::Cache(CacheControl::new(router.rtc_offset()).member_face(member_face));
+                self.child = Child::Cache(CacheControl::new(router.rtc_offset()).member(member));
                 Action::StyledCache { item }
             }
             // Per-item sub-meshes, following MappedItem references through the
@@ -228,7 +269,8 @@ impl<'a> ProductControl<'a> {
             (None, Some(styled)) => match std::mem::replace(&mut self.body, Body::Empty) {
                 Body::Sink(Sink::Styled(meshes)) => {
                     let control = MappingControl::styled(
-                        Reached::Nested(item), meshes, styled.allow_instancing, styled.textures, router.rtc_offset());
+                        Reached::Nested(item), meshes, styled.allow_instancing, styled.textures, router.rtc_offset())
+                        .for_element(self.element);
                     self.child = Child::Mapping(Box::new(control));
                     Action::Mapping { role: Role::Styled }
                 }

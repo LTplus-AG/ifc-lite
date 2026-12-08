@@ -9,7 +9,7 @@
  * which the app reserves for a panel's one next action.
  *
  * The real toolbar is mounted (happy-dom), then its markup is painted in real
- * Chrome with the compiled app stylesheet in light, dark and colorful. Only
+ * Chrome with the compiled app stylesheet in light and dark. Only
  * strings, numbers and booleans leave the page, never an element.
  */
 
@@ -24,7 +24,7 @@ import { cleanup, click, render } from '@/test/render';
 import { CONTRAST_BROWSER_SKIP, closeContrastBrowser, warmContrastBrowser, withThemedPage, type Theme } from '@/test/contrast/render-harness.js';
 import { MobileToolbar } from './MobileToolbar';
 
-const THEMES: readonly Theme[] = ['light', 'dark', 'colorful'];
+const THEMES: readonly Theme[] = ['light', 'dark'];
 const TOOLS = ['tool:select', 'tool:measure', 'tool:section'] as const;
 /** The toolbar: a 44px target row plus its 1px bottom border
  * (`MobileToolbar.targets.test.tsx` checks the 44px targets). The active

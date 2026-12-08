@@ -5937,6 +5937,14 @@ export const operationContracts: readonly OperationContract[] = [
           "type": "string",
           "maxLength": 1000
         },
+        "matchAttribute": {
+          "type": "string",
+          "enum": [
+            "GlobalId",
+            "Name"
+          ],
+          "nullable": true
+        },
         "unit": {
           "type": "string",
           "maxLength": 1000
@@ -11744,7 +11752,8 @@ export const operationContracts: readonly OperationContract[] = [
       "properties": {
         "value": {
           "type": "string",
-          "maxLength": 1000000
+          "maxLength": 1000000,
+          "pattern": "\\S"
         }
       },
       "required": [
@@ -13011,7 +13020,7 @@ export const operationContracts: readonly OperationContract[] = [
     "id": "influx.query",
     "version": 1,
     "owner": "influx",
-    "description": "Query the saved InfluxDB selection with a supplied ephemeral token. Native provider enforces a 60 minute and 10000 sample bound; returns terminal readings and model matches. Token is not persisted.",
+    "description": "Query the saved InfluxDB selection with a supplied ephemeral token. Optional start and end (RFC 3339 with seconds and offset) select an absolute range; without them the last 60 minutes are read. Native provider enforces a 10000 sample bound; returns terminal readings and model matches. Token is not persisted.",
     "needs": "viewer",
     "effects": [
       "read",
@@ -13024,6 +13033,16 @@ export const operationContracts: readonly OperationContract[] = [
         "value": {
           "type": "string",
           "maxLength": 1000000
+        },
+        "start": {
+          "type": "string",
+          "maxLength": 64,
+          "nullable": true
+        },
+        "end": {
+          "type": "string",
+          "maxLength": 64,
+          "nullable": true
         }
       },
       "required": [
@@ -24437,6 +24456,14 @@ export const operationContracts: readonly OperationContract[] = [
         "theme": {
           "type": "string"
         },
+        "themePreference": {
+          "type": "string",
+          "enum": [
+            "system",
+            "light",
+            "dark"
+          ]
+        },
         "navigationPreset": {
           "type": "string"
         },
@@ -24485,6 +24512,7 @@ export const operationContracts: readonly OperationContract[] = [
       },
       "required": [
         "theme",
+        "themePreference",
         "navigationPreset",
         "wheelZoomSensitivity",
         "hoverTooltips",
@@ -24523,9 +24551,9 @@ export const operationContracts: readonly OperationContract[] = [
         "value": {
           "type": "string",
           "enum": [
+            "system",
             "light",
-            "dark",
-            "colorful"
+            "dark"
           ]
         }
       },
@@ -24539,6 +24567,14 @@ export const operationContracts: readonly OperationContract[] = [
       "properties": {
         "theme": {
           "type": "string"
+        },
+        "themePreference": {
+          "type": "string",
+          "enum": [
+            "system",
+            "light",
+            "dark"
+          ]
         },
         "navigationPreset": {
           "type": "string"
@@ -24588,6 +24624,7 @@ export const operationContracts: readonly OperationContract[] = [
       },
       "required": [
         "theme",
+        "themePreference",
         "navigationPreset",
         "wheelZoomSensitivity",
         "hoverTooltips",
@@ -24643,6 +24680,14 @@ export const operationContracts: readonly OperationContract[] = [
         "theme": {
           "type": "string"
         },
+        "themePreference": {
+          "type": "string",
+          "enum": [
+            "system",
+            "light",
+            "dark"
+          ]
+        },
         "navigationPreset": {
           "type": "string"
         },
@@ -24691,6 +24736,7 @@ export const operationContracts: readonly OperationContract[] = [
       },
       "required": [
         "theme",
+        "themePreference",
         "navigationPreset",
         "wheelZoomSensitivity",
         "hoverTooltips",
@@ -24746,6 +24792,14 @@ export const operationContracts: readonly OperationContract[] = [
         "theme": {
           "type": "string"
         },
+        "themePreference": {
+          "type": "string",
+          "enum": [
+            "system",
+            "light",
+            "dark"
+          ]
+        },
         "navigationPreset": {
           "type": "string"
         },
@@ -24794,6 +24848,7 @@ export const operationContracts: readonly OperationContract[] = [
       },
       "required": [
         "theme",
+        "themePreference",
         "navigationPreset",
         "wheelZoomSensitivity",
         "hoverTooltips",
@@ -24848,6 +24903,14 @@ export const operationContracts: readonly OperationContract[] = [
         "theme": {
           "type": "string"
         },
+        "themePreference": {
+          "type": "string",
+          "enum": [
+            "system",
+            "light",
+            "dark"
+          ]
+        },
         "navigationPreset": {
           "type": "string"
         },
@@ -24896,6 +24959,7 @@ export const operationContracts: readonly OperationContract[] = [
       },
       "required": [
         "theme",
+        "themePreference",
         "navigationPreset",
         "wheelZoomSensitivity",
         "hoverTooltips",
@@ -24946,6 +25010,14 @@ export const operationContracts: readonly OperationContract[] = [
         "theme": {
           "type": "string"
         },
+        "themePreference": {
+          "type": "string",
+          "enum": [
+            "system",
+            "light",
+            "dark"
+          ]
+        },
         "navigationPreset": {
           "type": "string"
         },
@@ -24994,6 +25066,7 @@ export const operationContracts: readonly OperationContract[] = [
       },
       "required": [
         "theme",
+        "themePreference",
         "navigationPreset",
         "wheelZoomSensitivity",
         "hoverTooltips",
@@ -25044,6 +25117,14 @@ export const operationContracts: readonly OperationContract[] = [
         "theme": {
           "type": "string"
         },
+        "themePreference": {
+          "type": "string",
+          "enum": [
+            "system",
+            "light",
+            "dark"
+          ]
+        },
         "navigationPreset": {
           "type": "string"
         },
@@ -25092,6 +25173,7 @@ export const operationContracts: readonly OperationContract[] = [
       },
       "required": [
         "theme",
+        "themePreference",
         "navigationPreset",
         "wheelZoomSensitivity",
         "hoverTooltips",
@@ -25142,6 +25224,14 @@ export const operationContracts: readonly OperationContract[] = [
         "theme": {
           "type": "string"
         },
+        "themePreference": {
+          "type": "string",
+          "enum": [
+            "system",
+            "light",
+            "dark"
+          ]
+        },
         "navigationPreset": {
           "type": "string"
         },
@@ -25190,6 +25280,7 @@ export const operationContracts: readonly OperationContract[] = [
       },
       "required": [
         "theme",
+        "themePreference",
         "navigationPreset",
         "wheelZoomSensitivity",
         "hoverTooltips",
@@ -25240,6 +25331,14 @@ export const operationContracts: readonly OperationContract[] = [
         "theme": {
           "type": "string"
         },
+        "themePreference": {
+          "type": "string",
+          "enum": [
+            "system",
+            "light",
+            "dark"
+          ]
+        },
         "navigationPreset": {
           "type": "string"
         },
@@ -25288,6 +25387,7 @@ export const operationContracts: readonly OperationContract[] = [
       },
       "required": [
         "theme",
+        "themePreference",
         "navigationPreset",
         "wheelZoomSensitivity",
         "hoverTooltips",
@@ -25338,6 +25438,14 @@ export const operationContracts: readonly OperationContract[] = [
         "theme": {
           "type": "string"
         },
+        "themePreference": {
+          "type": "string",
+          "enum": [
+            "system",
+            "light",
+            "dark"
+          ]
+        },
         "navigationPreset": {
           "type": "string"
         },
@@ -25386,6 +25494,7 @@ export const operationContracts: readonly OperationContract[] = [
       },
       "required": [
         "theme",
+        "themePreference",
         "navigationPreset",
         "wheelZoomSensitivity",
         "hoverTooltips",
@@ -25436,6 +25545,14 @@ export const operationContracts: readonly OperationContract[] = [
         "theme": {
           "type": "string"
         },
+        "themePreference": {
+          "type": "string",
+          "enum": [
+            "system",
+            "light",
+            "dark"
+          ]
+        },
         "navigationPreset": {
           "type": "string"
         },
@@ -25484,6 +25601,7 @@ export const operationContracts: readonly OperationContract[] = [
       },
       "required": [
         "theme",
+        "themePreference",
         "navigationPreset",
         "wheelZoomSensitivity",
         "hoverTooltips",
@@ -25534,6 +25652,14 @@ export const operationContracts: readonly OperationContract[] = [
         "theme": {
           "type": "string"
         },
+        "themePreference": {
+          "type": "string",
+          "enum": [
+            "system",
+            "light",
+            "dark"
+          ]
+        },
         "navigationPreset": {
           "type": "string"
         },
@@ -25582,6 +25708,7 @@ export const operationContracts: readonly OperationContract[] = [
       },
       "required": [
         "theme",
+        "themePreference",
         "navigationPreset",
         "wheelZoomSensitivity",
         "hoverTooltips",
@@ -25692,6 +25819,14 @@ export const operationContracts: readonly OperationContract[] = [
         "theme": {
           "type": "string"
         },
+        "themePreference": {
+          "type": "string",
+          "enum": [
+            "system",
+            "light",
+            "dark"
+          ]
+        },
         "navigationPreset": {
           "type": "string"
         },
@@ -25740,6 +25875,7 @@ export const operationContracts: readonly OperationContract[] = [
       },
       "required": [
         "theme",
+        "themePreference",
         "navigationPreset",
         "wheelZoomSensitivity",
         "hoverTooltips",
@@ -25784,6 +25920,14 @@ export const operationContracts: readonly OperationContract[] = [
         "theme": {
           "type": "string"
         },
+        "themePreference": {
+          "type": "string",
+          "enum": [
+            "system",
+            "light",
+            "dark"
+          ]
+        },
         "navigationPreset": {
           "type": "string"
         },
@@ -25832,6 +25976,7 @@ export const operationContracts: readonly OperationContract[] = [
       },
       "required": [
         "theme",
+        "themePreference",
         "navigationPreset",
         "wheelZoomSensitivity",
         "hoverTooltips",

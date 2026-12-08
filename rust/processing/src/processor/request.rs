@@ -49,8 +49,8 @@ impl Batching {
     }
 }
 
-/// The optional phases of a pass. All on except the bootstrap and the
-/// finishes, as before.
+/// The optional phases of a pass. All on except the bootstrap, the finishes
+/// and the model structure.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Features {
@@ -70,6 +70,11 @@ pub struct Features {
     /// attached styles before the first chunk, not after it (#10698).
     /// Off by default.
     pub finishes: bool,
+    /// Emit [`ProcessingSink::on_model_structure`](super::ProcessingSink::on_model_structure)
+    /// once, before the first batch: the building storeys and the material
+    /// associations, read from the pass's own scan and index instead of a
+    /// second read of the file. Off by default.
+    pub model_structure: bool,
 }
 
 impl Features {
@@ -92,11 +97,22 @@ impl Features {
         self.finishes = on;
         self
     }
+
+    pub fn model_structure(mut self, on: bool) -> Self {
+        self.model_structure = on;
+        self
+    }
 }
 
 impl Default for Features {
     fn default() -> Self {
-        Self { properties: true, presentation_layers: true, quick_metadata_bootstrap: false, finishes: false }
+        Self {
+            properties: true,
+            presentation_layers: true,
+            quick_metadata_bootstrap: false,
+            finishes: false,
+            model_structure: false,
+        }
     }
 }
 
@@ -123,6 +139,8 @@ pub struct ProcessingRequest {
     pub retain_meshes: bool,
     /// #1623 "don't-bake" instancing; needs `retain_meshes`.
     pub instancing: bool,
+    pub(crate) door_topology: bool,
+    pub(crate) spatial_topology: bool,
     /// Restrict meshing to these express ids. `None` is the unfiltered pass;
     /// `Some(empty)` is an active filter that meshes nothing. The whole file is
     /// still scanned and resolved, so a selected wall keeps the opening cutters
@@ -225,9 +243,12 @@ impl ProcessingRequest {
                 presentation_layers: options.include_presentation_layers,
                 quick_metadata_bootstrap: options.emit_quick_metadata_bootstrap,
                 finishes: false,
+                model_structure: false,
             },
             retain_meshes: options.retain_emitted_meshes,
             instancing: options.enable_instancing,
+            door_topology: false,
+            spatial_topology: false,
             entity_ids: None,
             entity_index: options.entity_index,
             cancel: options.cancel,

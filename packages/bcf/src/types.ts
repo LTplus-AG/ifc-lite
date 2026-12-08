@@ -41,6 +41,12 @@ export interface BCFExtensions {
 export interface BCFTopic {
   /** Unique identifier (22-char GUID) */
   guid: string;
+  /**
+   * BCF 3.0 / BCF API 3.0: human-friendly, project-unique id the server
+   * assigns ("ISSUE-00001"). Read from BCF API 3.0 servers; the archive
+   * reader and writer do not carry it yet.
+   */
+  serverAssignedId?: string;
   /** Topic title (required) */
   title: string;
   /** Detailed description */

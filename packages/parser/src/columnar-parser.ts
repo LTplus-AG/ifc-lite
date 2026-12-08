@@ -24,7 +24,6 @@ import { readOccurrenceQuantities } from './current-occurrence-quantities.js';
 import type { MetadataReadView } from './effective-metadata-record.js';
 import { prepareColumnarEntities, type ColumnarEntityInput } from './columnar-entity-preparation.js';
 import type { DropCensus } from './drop-census.js';
-import { yieldToEventLoop } from './yield-to-event-loop.js';
 import {
     StringTable,
     EntityTableBuilder,
@@ -33,6 +32,7 @@ import {
     RelationshipGraphBuilder,
     RelationshipType,
     createLogger,
+    yieldToEventLoop,
 } from '@ifc-lite/data';
 import type { SpatialHierarchy, QuantityTable, PropertySet, QuantitySet, IfcStoreBase, DerivedEntities } from '@ifc-lite/data';
 import { BufferEntitySource } from './entity-source.js';
@@ -42,7 +42,8 @@ import {
     SECONDARY_REL_TYPE_MAP,
 } from './columnar-parser-indexes.js';
 import { extractRelFast, extractPropertyRelFast } from './columnar-parser-relationships.js';
-import { detectSchemaVersion, parseSourceHeader } from './source-header.js';
+import { parseSourceHeader } from './source-header.js';
+import { detectSchemaVersion, ifc4x4DraftIdentifier } from './schema-family.js';
 
 import type { EntityByIdIndex } from './columnar-parser-indexes.js';
 
@@ -198,6 +199,10 @@ export async function parseColumnarInput(
         // from a substring scan of the raw bytes — exporter product names in
         // FILE_NAME free text carry schema tokens too (issue #3278).
         const schemaVersion = detectSchemaVersion(uint8Buffer, sourceHeader);
+        const draft = ifc4x4DraftIdentifier(sourceHeader);
+        if (draft !== undefined) {
+            emitDiagnostic(`schema: FILE_SCHEMA '${draft}' is an IFC 4.4 draft, read with the IFC4X3 schema; IFC 4.4-only entities and attributes are not modelled`);
+        }
         // Headerless synthetic inputs historically accepted the union of the
         // bundled schemas. Keep that compatibility while real IFC files use
         // their declared schema's relationship layouts.

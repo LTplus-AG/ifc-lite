@@ -1,6 +1,6 @@
 {
   "name": "@ifc-lite/clash",
-  "version": "3.1.0",
+  "version": "3.2.4",
   "description": "Clash detection for IFC-Lite — representation-agnostic core engine + source adapters",
   "type": "module",
   "sideEffects": [
@@ -50,6 +50,7 @@
   },
   "dependencies": {
     "@ifc-lite/bcf": "workspace:^",
+    "@ifc-lite/data": "workspace:^",
     "@ifc-lite/encoding": "workspace:^",
     "@ifc-lite/geometry": "workspace:^",
     "@ifc-lite/ifcx": "workspace:^",
@@ -63,6 +64,7 @@
     "@ifc-lite/export": "workspace:^",
     "@ifc-lite/world-frame-fixtures": "workspace:^",
     "@mergifyio/vitest": "^2026.11.8",
+    "ajv": "^8.17.1",
     "typescript": "^6.0.3",
     "vitest": "^5.1.0"
   },

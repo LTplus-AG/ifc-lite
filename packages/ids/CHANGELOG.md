@@ -1,5 +1,127 @@
 # @ifc-lite/ids
 
+## 4.0.10
+
+### Patch Changes
+
+- Updated dependencies [[`ae898f2`](https://github.com/LTplus-AG/ifc-lite/commit/ae898f2fb996365d5ab48f54f5823382a1b04419)]:
+  - @ifc-lite/parser@11.4.3
+
+## 4.0.9
+
+### Patch Changes
+
+- [#12596](https://github.com/LTplus-AG/ifc-lite/pull/12596) [`bf4887c`](https://github.com/LTplus-AG/ifc-lite/commit/bf4887ccd151213a9e6d08e24f3a6fb3fde71dc7) Thanks [@petruconduraru](https://github.com/petruconduraru)! - A property inside a material property set (`IfcMaterialProperties`, `IfcExtendedMaterialProperties`) that declares its own `Unit` now reports `unit`, `unitSiScale` and `unitSiOffset`, as a property in an ordinary property set does. IDS therefore compares such a value in its own unit instead of the project unit. Properties without an own unit are returned unchanged.
+- Updated dependencies [[`bf4887c`](https://github.com/LTplus-AG/ifc-lite/commit/bf4887ccd151213a9e6d08e24f3a6fb3fde71dc7)]:
+  - @ifc-lite/parser@11.4.2
+
+## 4.0.8
+
+### Patch Changes
+
+- [#12425](https://github.com/LTplus-AG/ifc-lite/pull/12425) [`aec2897`](https://github.com/LTplus-AG/ifc-lite/commit/aec289770a2ffaaac560050f4f52131a64748102) Thanks [@louistrue](https://github.com/louistrue)! - Let viewer extension commands with `model.read` validate IDS XML against the active IFC model. The sandbox returns the validation report with overall counts and failing entity details.
+- Updated dependencies [[`973dd61`](https://github.com/LTplus-AG/ifc-lite/commit/973dd61a7974e28902fe8d3004ac477cc88254ac)]:
+  - @ifc-lite/parser@11.4.1
+
+## 4.0.7
+
+### Patch Changes
+
+- Updated dependencies [[`aa3e7d9`](https://github.com/LTplus-AG/ifc-lite/commit/aa3e7d9aecfd08eff2068f0118c4f1fbcb5a711b)]:
+  - @ifc-lite/parser@11.4.0
+
+## 4.0.6
+
+### Patch Changes
+
+- [#12284](https://github.com/LTplus-AG/ifc-lite/pull/12284) [`37b1b19`](https://github.com/LTplus-AG/ifc-lite/commit/37b1b19008d5d8bc7c5d9b960278f685610705f1) Thanks [@louistrue](https://github.com/louistrue)! - `@ifc-lite/data` now exports the one way to yield to the event loop:
+  `yieldForPaint()` (a `setTimeout(0)` timer while the tab is visible or there
+  is no document, `yieldToTask` while hidden), `yieldToEventLoop()`
+  (`scheduler.yield()` where available, else a MessageChannel task or the
+  fallback passed in), `yieldToTask()` (a MessageChannel task
+  that lets queued React renders run first) and `yieldToTimer()` (a plain
+  `setTimeout(0)`, for steps that must run after a queued timer). The local
+  copies and inline `setTimeout(0)` yields across these packages now call them.
+  
+  Yields that used `setTimeout(0)` and now call `yieldForPaint` behave as before
+  in a visible tab, in Node and in workers, but no longer slow to one yield per
+  second in a hidden tab. The clash kernel and the viewer's model-open check keep
+  a plain timer (`yieldToTimer`) because they depend on timer order, so their
+  hidden-tab pace is unchanged. The native geometry stream and
+  `buildSpatialIndexAsync` keep their exact previous yields (the stream still
+  falls back to a timer where `scheduler.yield` is missing, as in WebKit Tauri
+  shells). The native Tauri bridge no longer leaks a MessagePort per yield.
+  `@ifc-lite/rules`' `yieldToEventLoop` export is now a re-export of the shared
+  helper; in Node it uses a MessageChannel instead of `setImmediate`.
+- Updated dependencies [[`37b1b19`](https://github.com/LTplus-AG/ifc-lite/commit/37b1b19008d5d8bc7c5d9b960278f685610705f1), [`f69ef87`](https://github.com/LTplus-AG/ifc-lite/commit/f69ef87384d482bf19de0e80693491cec7151d44)]:
+  - @ifc-lite/data@7.2.0
+  - @ifc-lite/parser@11.3.0
+
+## 4.0.5
+
+### Patch Changes
+
+- [#12153](https://github.com/LTplus-AG/ifc-lite/pull/12153) [`de44ef4`](https://github.com/LTplus-AG/ifc-lite/commit/de44ef4ee5e9aaee8452261029452bbd7e5217c8) Thanks [@madsik](https://github.com/madsik)! - IDS: a boolean inside a list or enumerated property value now matches the IDS boolean that names it ([#12076](https://github.com/LTplus-AG/ifc-lite/issues/12076)). This follows [#7543](https://github.com/LTplus-AG/ifc-lite/issues/7543), which did the same for a single value.
+  
+  An `IfcPropertyListValue` or `IfcPropertyEnumeratedValue` of IFCBOOLEAN members reached the facets as the STEP tokens `.T.` and `.F.`, so `true`, `false`, `1` and `0` matched none of them. The same boolean in an `IfcPropertySingleValue` matched. IfcTester matches both.
+  
+  What changes, for a list or enumerated value whose members are all IFCBOOLEAN, or all IFCLOGICAL:
+  
+  - `createDataAccessor(...).getPropertySets()` gives each `.T.` member as `true` and each `.F.` member as `false` in `values`, and the display `value` reads `true, false` instead of `.T., .F.`. A server-parsed store, whose data model writes `T` and `F`, gets the same.
+  - A required or optional requirement with `true`, `false`, `1` or `0` now passes an element whose list holds that boolean. It failed every such element.
+  - A prohibited requirement now fails such an element. It passed it.
+  - A property applicability now selects such elements. It selected none of them.
+  - An `xs:enumeration` that lists `true`, `false`, `1` or `0` matches the same way.
+  - An `xs:enumeration` or `xs:pattern` that names the STEP token (`.T.`, `\.T\.`) no longer matches such a member. It never matched a single IFCBOOLEAN; a list member now gets the answer a single value gets for every value shape.
+  - A failure message shows the members as `true, false`.
+  
+  What does not change:
+  
+  - An unknown IFCLOGICAL member (`.U.`) names no boolean and is kept as it is. It matches no boolean literal, and the property still has a value.
+  - A single IFCBOOLEAN or IFCLOGICAL value, read as a boolean already.
+  - Members of any other type, including a label whose text is `.T.` or `T`.
+  - A list whose members do not share one type, which IFC does not allow (WR31), and a table: their members are kept as they are.
+
+- [#12080](https://github.com/LTplus-AG/ifc-lite/pull/12080) [`282fc7d`](https://github.com/LTplus-AG/ifc-lite/commit/282fc7da4fd238969c25b5b39791d1495432c242) Thanks [@louistrue](https://github.com/louistrue)! - Files declaring an IFC 4.4 draft schema (`IFC4X4_DEV_*`, `IFC4X4_PREVIEW_*`)
+  now read as IFC4X3, the family 4.4 extends, instead of IFC4. TS and Rust share
+  the rule and its parity vectors. The parser reports a `schema:` diagnostic for
+  such files (a warning in the CLI), and re-export without conversion keeps the
+  original `FILE_SCHEMA` token. An IDS `ifcVersion` spelled that way maps the
+  same way. `schemaFromIdentifier` is now exported from `@ifc-lite/parser`.
+- Updated dependencies [[`40affb8`](https://github.com/LTplus-AG/ifc-lite/commit/40affb80857d2d0ce7562a235c1fc25bb4d22a75), [`282fc7d`](https://github.com/LTplus-AG/ifc-lite/commit/282fc7da4fd238969c25b5b39791d1495432c242)]:
+  - @ifc-lite/encoding@2.5.0
+  - @ifc-lite/parser@11.2.0
+
+## 4.0.4
+
+### Patch Changes
+
+- [#11230](https://github.com/LTplus-AG/ifc-lite/pull/11230) [`136e57c`](https://github.com/LTplus-AG/ifc-lite/commit/136e57c5344406699a0ae715cf34ecf1b85c4c37) Thanks [@louistrue](https://github.com/louistrue)! - IDS attribute facets can now find `GlobalId` through patterns and enumerations, and check the presence of `OwnerHistory`, `ObjectPlacement`, and `Representation` on parsed and newly created entities. The parser's `extractAllEntityAttributes` accepts `{ includeDisplaySkipped: true }` to include populated attributes that the default display extraction omits. ([#10543](https://github.com/LTplus-AG/ifc-lite/issues/10543))
+
+- [#11231](https://github.com/LTplus-AG/ifc-lite/pull/11231) [`475783a`](https://github.com/LTplus-AG/ifc-lite/commit/475783a7941d4cf0b656214c8d702565e5de1b9d) Thanks [@louistrue](https://github.com/louistrue)! - Accept explicitly authored IDS specification names such as `Specification 3` and titles such as `Untitled IDS`. The audit now distinguishes XML-authored text from labels supplied by the parser for missing values. ([#10542](https://github.com/LTplus-AG/ifc-lite/issues/10542))
+- Updated dependencies [[`136e57c`](https://github.com/LTplus-AG/ifc-lite/commit/136e57c5344406699a0ae715cf34ecf1b85c4c37), [`82ec67a`](https://github.com/LTplus-AG/ifc-lite/commit/82ec67a330192ed20395dedfbf3496a7e4d00fab)]:
+  - @ifc-lite/parser@11.1.1
+
+## 4.0.3
+
+### Patch Changes
+
+- [#11229](https://github.com/LTplus-AG/ifc-lite/pull/11229) [`8121dc1`](https://github.com/LTplus-AG/ifc-lite/commit/8121dc1f7a72090ac32f03f02cbf1e7643381007) Thanks [@louistrue](https://github.com/louistrue)! - Match IDS entity-name patterns and enumerations case-sensitively against uppercase IFC class names. This applies to entity facets, their IFC2X3 occurrence/type aliases, and the entity within a partOf facet. ([#10544](https://github.com/LTplus-AG/ifc-lite/issues/10544))
+
+## 4.0.2
+
+### Patch Changes
+
+- Updated dependencies [[`6a43722`](https://github.com/LTplus-AG/ifc-lite/commit/6a437225a4dfc80e1110e1a6f46e02930b645561)]:
+  - @ifc-lite/codegen@1.21.2
+
+## 4.0.1
+
+### Patch Changes
+
+- Updated dependencies [[`659c6a0`](https://github.com/LTplus-AG/ifc-lite/commit/659c6a04b3f4f39ce749b03b8e3c6bee846aa043)]:
+  - @ifc-lite/codegen@1.21.1
+
 ## 4.0.0
 
 ### Major Changes

@@ -24,19 +24,29 @@ export class PickClipRevision {
    * pick made against its clip is told apart; the next normal frame that shows
    * the clip from before the capture returns to that frame's revision, so a
    * reading taken before the capture survives it. Any other clip is a change.
+   * True when the shown clip changed for good: a capture frame and the return
+   * from it are not changes (#12126 corner markers survive a capture).
    */
-  note(clip: PickClipState, transient = false): void {
-    const key = JSON.stringify([clip.sectionPlane, clip.extraPlanes, clip.clipBox, [...(clip.sectionExcludedIds ?? [])]]);
-    if (transient) this.settled ??= { key: this.key, revision: this.revision };
-    else if (this.settled) {
-      const settled = this.settled;
-      this.settled = null;
-      if (key === settled.key) {
-        this.key = key;
-        this.revision = settled.revision;
-        return;
-      }
+  note(clip: PickClipState, transient = false): boolean {
+    const key = JSON.stringify([clip.sectionPlane, clip.extraPlanes, clip.clipBox, [...(clip.sectionExcludedIds ?? [])].sort((a, b) => a - b)]); // a set's order is not a change
+    if (transient) {
+      this.settled ??= { key: this.key, revision: this.revision };
+      this.bump(key);
+      return false;
     }
+    const settled = this.settled;
+    this.settled = null;
+    if (settled && key === settled.key) {
+      this.key = key;
+      this.revision = settled.revision;
+      return false;
+    }
+    const changed = key !== (settled?.key ?? this.key);
+    this.bump(key);
+    return changed;
+  }
+
+  private bump(key: string): void {
     if (key === this.key) return;
     this.key = key;
     this.revision = ++this.last;

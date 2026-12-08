@@ -84,7 +84,7 @@ export class BimContext {
     this.store = new StoreNamespace(this._backend);
     this.lens = new LensNamespace();
     this.export = new ExportNamespace(this._backend);
-    this.ids = new IDSNamespace();
+    this.ids = new IDSNamespace(this._backend);
     this.bcf = new BCFNamespace(this._backend);
     this.drawing = new DrawingNamespace();
     this.list = new ListNamespace();

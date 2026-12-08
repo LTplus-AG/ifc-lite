@@ -5,6 +5,18 @@
 import type { Catalogue } from '../../registry';
 
 export const toursFr = {
+  "tours.title.welcome": "Premiers pas",
+  "tours.title.ribbon": "Le nouveau ruban",
+  "tours.title.measure-section": "Mesurer et couper le modèle",
+  "tours.title.ids": "Valider le modèle avec IDS",
+  "tours.title.clash": "Détecter les collisions",
+  "tours.title.compare": "Comparer deux révisions",
+  "tours.title.layers": "Calques : versionner le modèle comme du code",
+  "tours.title.lens": "Colorer le modèle avec des règles de visualisation",
+  "tours.title.scripting": "Automatiser avec des scripts",
+  "tours.title.bcf": "Créer des sujets BCF",
+  "tours.learnTab.startNamed": "Commencer la visite « {title} »",
+  "tours.learnTab.replayNamed": "Revoir la visite « {title} »",
   'tours.learnTab.description':
     'Des visites guidées interactives s’exécutent sur votre modèle ou sur le projet de démonstration fourni. Chaque étape peut être ignorée.',
   'tours.learnTab.completedAriaLabel': 'Terminée',

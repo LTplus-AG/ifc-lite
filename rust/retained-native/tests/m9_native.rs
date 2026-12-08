@@ -119,8 +119,22 @@ fn issue_7955_m9_stage_native_browser_reference() {
     let (tessellated, _) = run(TESSELLATED, &[360,456,1215]).unwrap();
     assert_eq!(mixed.len(), 1);
     assert_eq!(tessellated.len(), 3);
+    // #11971: each type's Annotation2D map is not body, so only its face sets are lowered:
+    // #456 publishes, and #360 and #1215 refuse on rows warped past the normal gate.
+    let mut ids: Vec<u32> = tessellated.iter().map(|o| match o {
+        ProductOutcome::Published(s) => s.product_id,
+        ProductOutcome::Refused { product_id, .. } => *product_id,
+    }).collect();
+    ids.sort_unstable();
+    assert_eq!(ids, [360, 456, 1215]);
     for outcome in &tessellated {
-        assert!(matches!(outcome, ProductOutcome::Refused { refusal, .. } if refusal.code() == "operation_unsupported"));
+        match outcome {
+            ProductOutcome::Published(s) => assert_eq!(s.product_id, 456),
+            ProductOutcome::Refused { product_id, refusal, .. } => {
+                assert!(matches!(product_id, 360 | 1215), "#{product_id}");
+                assert_eq!(refusal.code(), "operation_unsupported");
+            }
+        }
     }
     let rows = |outcomes: &[ProductOutcome]| outcomes.iter().map(|o| match o {
         ProductOutcome::Published(s) => serde_json::json!({"id":s.product_id,"code":"published","volume":measure(s).volume}),

@@ -81,7 +81,6 @@ function ensureParseFor(stores: IfcDataStore[]): void {
         notifyCacheChange();
       } catch (error) {
         // Cache empty on failure so we don't retry a doomed parse every tick.
-        // eslint-disable-next-line no-console
         console.warn('[useAlignmentLines3D] parse failed:', error);
         PARSE_CACHE.set(key, EMPTY_F32);
         notifyCacheChange();

@@ -30,6 +30,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { Pencil, Trash2, X, Check } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
@@ -116,10 +117,10 @@ export function AnnotationPopover({
   // Reset editor state when the popover is reused for a different
   // annotation. Without this, switching pins would carry the previous
   // pin's draft into the new popover.
-  useEffect(() => {
+  if (useChanged([annotation.id, annotation.note])) {
     setEditing(annotation.note.length === 0);
     setDraft(annotation.note);
-  }, [annotation.id, annotation.note]);
+  }
 
   // When the user enters edit mode, focus + select the textarea so
   // typing replaces the existing body cleanly.
@@ -169,7 +170,7 @@ export function AnnotationPopover({
         if (!next) onClose();
       }}
     >
-      {/* eslint-disable-next-line jsx-a11y/aria-hidden-on-focusable -- pure 0x0 measurement probe, never focusable */}
+      {/* pure 0x0 measurement probe, never focusable */}
       <div ref={originRef} aria-hidden style={{ position: 'absolute', top: 0, left: 0, width: 0, height: 0 }} />
       <PopoverAnchor virtualRef={virtualAnchorRef} />
       <PopoverContent

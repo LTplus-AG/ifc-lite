@@ -43,13 +43,14 @@ fn issue_7955_m9_curve_only_exact_emits_nothing_and_is_not_a_candidate() {
     let source = SourceBundle::new(text.into_bytes());
     assert!(canonical_element_jobs(&source).is_empty());
     assert!(canonical_type_maps(&source).is_empty());
-    // A Body map sharing the same type keeps the complete map list: unsupported
-    // content is still refused atomically rather than publishing a subset.
+    // A Body map sharing the same type is the type's only body map: the
+    // 'Annotation'/'Annotation2D' map is not body geometry, so it is not part
+    // of the body map list that is retained (or refused) as a whole.
     let mixed = fixtures::insert(&fixtures::curves().replace("(#10),$,$,.NOTDEFINED.",
         "(#10,#41),$,$,.NOTDEFINED."),
         "#40=IFCSHAPEREPRESENTATION(#5,'Body','SweptSolid',(#8));#41=IFCREPRESENTATIONMAP(#2,#40);");
     let source = SourceBundle::new(mixed.into_bytes());
-    assert_eq!(canonical_type_maps(&source)[&20], [(10, 1), (41, 1)]);
+    assert_eq!(canonical_type_maps(&source)[&20], [(41, 1)]);
 }
 
 #[test]

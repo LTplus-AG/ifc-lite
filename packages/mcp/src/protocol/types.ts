@@ -11,18 +11,20 @@
  * tool implementations get strong type-checking out of the box.
  */
 
+/** The revision `initialize` answers when the client asks for one we do not speak. */
 export const PROTOCOL_VERSION = '2025-11-25';
 
 /**
- * Published MCP revisions we negotiate. The server's wire surface
- * (initialize, tools/{list,call}, resources/*, prompts/*, notifications/*,
- * logging) is compatible across them, so we echo the requested version back
- * during initialize. Anything else gets PROTOCOL_VERSION.
+ * Published MCP revisions we serve. The 2025 revisions open with
+ * `initialize`, which echoes the requested one back (anything else gets
+ * PROTOCOL_VERSION). 2026-07-28 has no handshake: each request names its
+ * revision in `_meta`, and `server/discover` lists it.
  */
 export const SUPPORTED_PROTOCOL_VERSIONS: ReadonlySet<string> = new Set([
   '2025-03-26',
   '2025-06-18',
   '2025-11-25',
+  '2026-07-28',
 ]);
 
 export const JSONRPC_VERSION = '2.0' as const;
@@ -71,10 +73,12 @@ export const JsonRpcErrorCode = {
   MethodNotFound: -32601,
   InvalidParams: -32602,
   InternalError: -32603,
-  // MCP-defined extension range starts at -32000.
-  ServerNotInitialized: -32002,
-  /** MCP resources spec: resources/read on a URI that names nothing. Shares -32002 with the code above. */
-  ResourceNotFound: -32002,
+  /**
+   * A request other than initialize/ping before the handshake. Was -32002,
+   * which the resources spec also uses for "not found"; JSON-RPC's own
+   * Invalid Request says it without the clash.
+   */
+  ServerNotInitialized: -32600,
   RequestCancelled: -32800,
 } as const;
 

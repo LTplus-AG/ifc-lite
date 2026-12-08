@@ -37,7 +37,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-          cache: pnpm
+          cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
+      - name: Restore pnpm store
+        if: github.ref != 'refs/heads/main'
+        uses: ./.github/actions/restore-pnpm-store
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Provision real report integration prerequisites
         uses: ./.github/actions/setup-report-integration
@@ -64,7 +67,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-          cache: pnpm
+          cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
+      - name: Restore pnpm store
+        if: github.ref != 'refs/heads/main'
+        uses: ./.github/actions/restore-pnpm-store
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - uses: ./.github/actions/setup-report-integration
       - name: Build scanner and fetch its public authoring-tool fixture
@@ -82,7 +88,15 @@ jobs:
           echo "scanner_signature_update_exit=$updater_exit"
           qualification_exit=0
           pnpm exec tsx apps/report-service/scripts/scan-public-once.ts qualify-signatures || qualification_exit=$?
-          if [ "$updater_exit" -ne 0 ]; then exit "$updater_exit"; fi
+          # Fail here, naming the cause, so a signature problem is not reported
+          # as many scanner test failures (stale DB, container never starting).
+          if [ "$updater_exit" -ne 0 ]; then
+            echo "::error title=ClamAV signature preparation failed::update-signatures exited $updater_exit. The scanner_* line above names the cause (for example scanner_signature_update_failed when FreshClam could not fetch databases). Scanner tests not run."
+            exit "$updater_exit"
+          fi
+          if [ "$qualification_exit" -ne 0 ]; then
+            echo "::error title=ClamAV signatures not fresh::daily.cvd does not match ClamAV's published daily version, or is too old. See the JSON line above. Scanner tests not run."
+          fi
           exit "$qualification_exit"
       - name: Real engine, database and storage qualification
         env:
@@ -111,11 +125,15 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-          cache: pnpm
+          cache: ${{ github.ref == 'refs/heads/main' && 'pnpm' || '' }}
+      - name: Restore pnpm store
+        if: github.ref != 'refs/heads/main'
+        uses: ./.github/actions/restore-pnpm-store
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - uses: ./.github/actions/setup-wasm-build
         with:
           cache-prefix: report-public-ui-wasm
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Root Turbo viewer dependency graph and test-source typecheck
         run: pnpm typecheck
       - name: Provision real report integration prerequisites

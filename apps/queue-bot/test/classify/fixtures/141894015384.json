@@ -1,0 +1,17 @@
+{
+  "id": "141894015384",
+  "runId": 46431952182,
+  "date": "2026-11-30",
+  "queuePr": 12084,
+  "job": "Build packages + WASM",
+  "failedStep": "Build packages",
+  "conclusion": "failure",
+  "logExcerpt": "> @ifc-lite/<email> build <repo>/packages/report-contract\n> tsc\n##[error]tsconfig.json(3,3): error TS5090: Non-relative paths are not allowed when 'baseUrl' is not set. Did you forget a leading './'?\n ELIFECYCLE  Command failed with exit code 2.\n##[group]@ifc-lite/server-bin:build\ncache miss, executing e580c3d91f905370\n##[group]@ifc-lite/wasm-lifecycle:build\ncache miss, executing a3ad79260ff3bf54\n##[group]@ifc-lite/geodata-ch:build\ncache miss, executing 239e5cbc9254b94e\n##[group]@ifc-lite/wasm:build\ncache miss, executing f11a93b2fbd79234\n> @ifc-lite/<email> build <repo>/packages/wasm\n> node ../../scripts/run-build-wasm.mjs\n🦀 Building IFC-Lite WASM...\n📦 Running wasm-pack...\n🟢 Building single-thread bundle → ../../packages/wasm/pkg\n[INFO]: 🎯  Checking for the Wasm target...\n[INFO]: 🌀  Compiling to Wasm...\n…\ncache miss, executing 8b94828284d69261\n> @ifc-lite/<email> build <repo>/packages/oauth-pkce\n> pnpm exec tsc\n##[group]@ifc-lite/host-protocol:build\ncache miss, executing 4d2f051468dfa84e\n> @ifc-lite/<email> build <repo>/packages/host-protocol\n> pnpm exec tsc\n##[group]@ifc-lite/tiles3d:build\ncache miss, executing 3b03e3b47a83edef\n> @ifc-lite/<email> build <repo>/packages/tiles3d\n> pnpm exec tsc && node scripts/copy-draco-wasm.mjs\n##[error]command (<repo>/packages/report-contract) <runner> run build exited (2)\n@ifc-lite/report-contract#build:  ERROR  command (<repo>/packages/report-contract) <runner> run build exited (2)\n ERROR  run failed: command  exited (2)\n Tasks:    0 successful, 23 total\nCached:    0 cached, 23 total\n  Time:    3.303s\nFailed:    @ifc-lite/report-contract#build\n ELIFECYCLE  Command failed with exit code 2.\n##[error]Process completed with exit code 2.",
+  "aggregate": {
+    "job": "Build + WASM + Rust + Node",
+    "failedStep": "Gate on dependencies"
+  },
+  "label": "pr",
+  "reason": "TS5090 in a package tsconfig (compile error); fails builds in 3 s.",
+  "evidence": "deterministic"
+}

@@ -113,7 +113,7 @@ export function buildRevertLayer(init: RevertLayerInit): RevertLayerResult {
       id: '',
       ifcxVersion: init.layer.header.ifcxVersion,
       dataVersion: init.layer.header.dataVersion,
-      author: init.author.principal,
+      author: manifest.author.principal,
       timestamp: manifest.created,
     },
     imports: [],

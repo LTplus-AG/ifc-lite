@@ -16,21 +16,23 @@ export function trackImplicitWallJoins(editor: StoreEditor, index: WallAutojoinI
   let newWallId: number | undefined;
   let captureBeforeRewrite: (() => void) | undefined;
   let rewrites = false;
+  // Typed, not inferred: an inferred type names create's internal WallEndpoints (TS2883 under TS7).
+  const joinIndex: WallAutojoinIndex = {
+    candidates: wall => { newWallId = wall.wallId; return index.candidates(wall); },
+    remember: wall => {
+      // The live editor still sees the pre-commit model. Only a neighbour
+      // exists there; the new wall is confined to the creation draft.
+      if (wall.wallId !== newWallId && editor.hasEntity(wall.wallId)) {
+        captureBeforeRewrite?.();
+        rewrites = true;
+      }
+      changed.add(wall.wallId);
+      index.remember(wall);
+    },
+  };
   return {
     prepareHistory: (capture: () => void) => { captureBeforeRewrite = capture; },
-    index: {
-      candidates: wall => { newWallId = wall.wallId; return index.candidates(wall); },
-      remember: wall => {
-        // The live editor still sees the pre-commit model. Only a neighbour
-        // exists there; the new wall is confined to the creation draft.
-        if (wall.wallId !== newWallId && editor.hasEntity(wall.wallId)) {
-          captureBeforeRewrite?.();
-          rewrites = true;
-        }
-        changed.add(wall.wallId);
-        index.remember(wall);
-      },
-    } satisfies WallAutojoinIndex,
+    index: joinIndex,
     complete(store: StoreApi, modelId: string, dataStore: IfcDataStore, storeyId: number, newId: number, element: AuthoredElement): void {
       const book = (id: number, authored: AuthoredElement) => store.getState().recordAuthoredElement?.(
         modelId, storeyId, id, authored, { historyRecorded: true },

@@ -9,6 +9,7 @@
 import { ensureParquetInit } from './parquet-decoder.js';
 import { nullableFloat64Column } from './parquet-nullable.js';
 import { decodeMaterialAssociations } from './material-association-decoder.js';
+import { readParquetToArrow } from './parquet-row-groups.js';
 
 export interface EntityMetadata {
   entity_id: number;
@@ -370,13 +371,13 @@ export interface DataModel {
  */
 function readLengthPrefixedSection(
   view: DataView,
-  srcBuffer: ArrayBufferLike,
+  srcBuffer: ArrayBuffer,
   srcByteOffset: number,
   totalLength: number,
   offset: number,
   label: string,
   required: boolean
-): { data: Uint8Array | null; offset: number } {
+): { data: Uint8Array<ArrayBuffer> | null; offset: number } {
   if (offset + 4 > totalLength) {
     // An optional section is "absent" only when the buffer ends exactly here —
     // that is the older-payload shape. One to three trailing bytes is not an
@@ -401,14 +402,14 @@ function readLengthPrefixedSection(
  *  helper throws rather than returning null when `required` is true). */
 function readRequiredSection(
   view: DataView,
-  srcBuffer: ArrayBufferLike,
+  srcBuffer: ArrayBuffer,
   srcByteOffset: number,
   totalLength: number,
   offset: number,
   label: string
-): { data: Uint8Array; offset: number } {
+): { data: Uint8Array<ArrayBuffer>; offset: number } {
   const r = readLengthPrefixedSection(view, srcBuffer, srcByteOffset, totalLength, offset, label, true);
-  return { data: r.data as Uint8Array, offset: r.offset };
+  return { data: r.data as Uint8Array<ArrayBuffer>, offset: r.offset };
 }
 
 export async function decodeDataModel(data: ArrayBuffer): Promise<DataModel> {
@@ -416,7 +417,6 @@ export async function decodeDataModel(data: ArrayBuffer): Promise<DataModel> {
   const parquet = await ensureParquetInit();
   // apache-arrow's browser export map hides the `.d.ts` from TS5's
   // strict resolver — fall back to `any` for the dynamic import.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const arrow: any = await import('apache-arrow');
 
   const view = new DataView(data);
@@ -453,7 +453,7 @@ export async function decodeDataModel(data: ArrayBuffer): Promise<DataModel> {
   // parquet_data_model.rs). Once a prefix is present, a zero length or a length
   // that overruns the buffer means the payload is malformed, so we throw rather
   // than silently dropping data as if it were an old payload.
-  const readOptionalSection = (label: string): Uint8Array | null => {
+  const readOptionalSection = (label: string): Uint8Array<ArrayBuffer> | null => {
     const r = readLengthPrefixedSection(view, data, 0, data.byteLength, offset, label, false);
     offset = r.offset;
     return r.data;
@@ -462,15 +462,10 @@ export async function decodeDataModel(data: ArrayBuffer): Promise<DataModel> {
   const materialsData = readOptionalSection('materials');
   const documentsData = readOptionalSection('documents');
 
-  // Parse Parquet tables
-  const entitiesTable = parquet.readParquet(entitiesData);
-  const propertiesTable = parquet.readParquet(propertiesData);
-  const relationshipsTable = parquet.readParquet(relationshipsData);
-
-  // Convert to Arrow tables
-  const entitiesArrow = arrow.tableFromIPC(entitiesTable.intoIPCStream());
-  const propertiesArrow = arrow.tableFromIPC(propertiesTable.intoIPCStream());
-  const relationshipsArrow = arrow.tableFromIPC(relationshipsTable.intoIPCStream());
+  const readTable = (bytes: Uint8Array<ArrayBuffer>) => readParquetToArrow(parquet, arrow, bytes);
+  const entitiesArrow = await readTable(entitiesData);
+  const propertiesArrow = await readTable(propertiesData);
+  const relationshipsArrow = await readTable(relationshipsData);
 
   // OPTIMIZED: Extract ALL columns as arrays upfront
   // This is MUCH faster than calling .get(i) millions of times
@@ -536,8 +531,7 @@ export async function decodeDataModel(data: ArrayBuffer): Promise<DataModel> {
   }
 
   // OPTIMIZED: Parse quantities Parquet table
-  const quantitiesTable = parquet.readParquet(quantitiesData);
-  const quantitiesArrow = arrow.tableFromIPC(quantitiesTable.intoIPCStream());
+  const quantitiesArrow = await readTable(quantitiesData);
 
   // Extract all quantity columns as arrays upfront
   const qsetIds = quantitiesArrow.getChild('qset_id')?.toArray() as Uint32Array;
@@ -626,8 +620,7 @@ export async function decodeDataModel(data: ArrayBuffer): Promise<DataModel> {
   const projectId = spatialView.getUint32(spatialOffset, true);
 
   // OPTIMIZED: Parse nodes Parquet table with bulk array extraction
-  const nodesTable = parquet.readParquet(nodesData);
-  const nodesArrow = arrow.tableFromIPC(nodesTable.intoIPCStream());
+  const nodesArrow = await readTable(nodesData);
 
   // Extract ALL columns as arrays upfront (same optimization as entities)
   const spatialEntityIds = nodesArrow.getChild('entity_id')?.toArray() as Uint32Array;
@@ -677,11 +670,8 @@ export async function decodeDataModel(data: ArrayBuffer): Promise<DataModel> {
     };
   }
 
-  // OPTIMIZED: Parse lookup tables in parallel using Promise.all
-  // Each table is independent, so we can parse them concurrently
-  const parseLookupTable = (tableData: Uint8Array): Map<number, number> => {
-    const table = parquet.readParquet(tableData);
-    const arrowTable = arrow.tableFromIPC(table.intoIPCStream());
+  const parseLookupTable = async (tableData: Uint8Array<ArrayBuffer>): Promise<Map<number, number>> => {
+    const arrowTable = await readTable(tableData);
     const elemIds = arrowTable.getChild('element_id')?.toArray() as Uint32Array;
     const spatIds = arrowTable.getChild('spatial_id')?.toArray() as Uint32Array;
     const map = new Map<number, number>();
@@ -691,18 +681,17 @@ export async function decodeDataModel(data: ArrayBuffer): Promise<DataModel> {
     return map;
   };
 
-  // Parse all 4 lookup tables (these are typically small, but parallelizing still helps)
-  const [elementToStorey, elementToBuilding, elementToSite, elementToSpace] = [
-    parseLookupTable(elementToStoreyData),
-    parseLookupTable(elementToBuildingData),
-    parseLookupTable(elementToSiteData),
-    parseLookupTable(elementToSpaceData),
-  ];
+  // One at a time: each lookup table can hold a row per element, and
+  // interleaved reads would keep several decoded row groups in wasm at once.
+  const elementToStorey = await parseLookupTable(elementToStoreyData);
+  const elementToBuilding = await parseLookupTable(elementToBuildingData);
+  const elementToSite = await parseLookupTable(elementToSiteData);
+  const elementToSpace = await parseLookupTable(elementToSpaceData);
 
   // Classification associations (issue #900). Absent on older caches.
   const classifications: ClassificationAssociation[] = [];
   if (classificationsData) {
-    const t = arrow.tableFromIPC(parquet.readParquet(classificationsData).intoIPCStream());
+    const t = await readTable(classificationsData);
     const elementIds = t.getChild('element_id')?.toArray() as Uint32Array;
     const systemNames = t.getChild('system_name')?.toArray() as (string | null)[];
     const identifications = t.getChild('identification')?.toArray() as (string | null)[];
@@ -720,13 +709,13 @@ export async function decodeDataModel(data: ArrayBuffer): Promise<DataModel> {
   }
 
   const materials = materialsData
-    ? decodeMaterialAssociations(arrow.tableFromIPC(parquet.readParquet(materialsData).intoIPCStream()))
+    ? decodeMaterialAssociations(await readTable(materialsData))
     : [];
 
   // Document associations (issue #900).
   const documents: DocumentAssociation[] = [];
   if (documentsData) {
-    const t = arrow.tableFromIPC(parquet.readParquet(documentsData).intoIPCStream());
+    const t = await readTable(documentsData);
     const elementIds = t.getChild('element_id')?.toArray() as Uint32Array;
     const identifications = t.getChild('identification')?.toArray() as (string | null)[];
     const namesArr = t.getChild('name')?.toArray() as (string | null)[];

@@ -31,6 +31,7 @@ import {
 } from './math.js';
 import { PolygonBuilder } from './polygon-builder.js';
 import { OpenSurfaceIndex } from './open-surface.js';
+import { yieldForPaint } from '@ifc-lite/data/yield';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // SECTION CUTTER CLASS
@@ -379,10 +380,9 @@ export async function cutMeshesStreaming(
     const progress = Math.min(1, (i + batch.length) / meshes.length);
     onSegments?.(batchSegments, progress);
 
-    // Yield to event loop periodically
     const now = performance.now();
     if (now - lastYield > yieldIntervalMs) {
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await yieldForPaint();
       lastYield = performance.now();
     }
   }

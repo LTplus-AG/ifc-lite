@@ -31,7 +31,7 @@ impl Drop for TestDriver {
 pub(super) fn worker() -> Result<Option<BrowserWorker>, RuntimeFault> {
     FACTORY.with_borrow(|slot| {
         let Some(factory) = slot else { return Ok(None) };
-        let driver = factory.call0(&JsValue::UNDEFINED).map_err(driver_error)?;
+        let driver = crate::js_catch::call0(factory, &JsValue::UNDEFINED).map_err(driver_error)?;
         Ok(Some(BrowserWorker {
             owner: Arc::new(Owner {
                 identity: next_identity()?,

@@ -28,7 +28,7 @@ fn compare(content: &[u8], mode: TypeGeometryMode) -> TypeGeometryPlan {
         }
     }
     let mut native = TypeGeometryPlan::from_scan(discovery.types, discovery.mapped_item_plan, mode);
-    let native_omitted = native.retain_decodable_products(&EntityDecoder::new(content));
+    let native_omitted = native.retain_decodable_body_products(&mut EntityDecoder::new(content).with_strict_reals());
     let index = build_entity_index(content);
     let mut decoder = EntityDecoder::with_index(content, index.clone());
     let mut browser = TypeGeometryPlan::from_spans(content, &mapped, &defines, &[], &mut decoder, mode);
@@ -84,4 +84,65 @@ fn issue_7782_type_plan_modes_and_fallback_agree() {
     assert!(browser.products.iter().any(|(id, _, _, _, maps)| *id == 101 && maps == &[(116, 2)]));
     assert!(native.products.iter().any(|(id, _, _, _, maps)| *id == 101 && maps.is_empty()));
     assert!(native.products.iter().any(|(id, _, _, _, maps)| *id == 100 && maps == &[(16, 1)]));
+}
+
+#[test]
+fn type_maps_use_body_before_fallback() {
+    let source = b"
+        #1=IFCCARTESIANPOINT((0.,0.,0.));
+        #2=IFCAXIS2PLACEMENT3D(#1,$,$);
+        #3=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#2,$);
+        #4=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',2,1.E400,#2,$);
+        #6=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#4,$,.MODEL_VIEW.,$);
+        #5=IFCBLOCK(#2,2.,2.,2.);
+        #10=IFCSHAPEREPRESENTATION(#3,'Body','CSG',(#5));
+        #11=IFCSHAPEREPRESENTATION(#3,'Body-FallBack','SweptSolid',(#1));
+        #12=IFCSHAPEREPRESENTATION(#3,'Clearance','SweptSolid',(#1));
+        #13=IFCSHAPEREPRESENTATION(#6,'Body','CSG',(#5));
+        #20=IFCREPRESENTATIONMAP(#2,#10);
+        #21=IFCREPRESENTATIONMAP(#2,#11);
+        #22=IFCREPRESENTATIONMAP(#2,#12);
+        #23=IFCREPRESENTATIONMAP(#2,#13);
+        #30=IFCWALLTYPE('primary',$,$,$,$,$,(#21,#20,#22),$,$,.NOTDEFINED.);
+        #31=IFCWALLTYPE('fallback',$,$,$,$,$,(#23,#21,#22),$,$,.NOTDEFINED.);
+        #32=IFCWALLTYPE('mapped',$,$,$,$,$,(#24,#21,#22),$,$,.NOTDEFINED.);
+        #24=IFCREPRESENTATIONMAP(#2,#10);
+        #40=IFCMAPPEDITEM(#24,$);";
+    for mode in [TypeGeometryMode::EmitTagged, TypeGeometryMode::SuppressInstanced] {
+        let plan = compare(source, mode);
+        let maps = |id| &plan.products.iter().find(|entry| entry.0 == id).unwrap().4;
+        assert_eq!(maps(30), &[(20, 1)]);
+        assert_eq!(maps(31), &[(21, 1)]);
+        assert!(maps(32).is_empty(), "its Body already draws through the occurrence");
+    }
+}
+
+#[test]
+fn orphan_type_uses_meshable_body_or_fallback() {
+    for (content, map_id, triangles) in [
+        (include_bytes!("fixtures/type_body_fallback.ifc").as_slice(), 21, 6),
+        (include_bytes!("fixtures/orphan_type_surface.ifc").as_slice(), 21, 2),
+    ] {
+        for mode in [TypeGeometryMode::EmitTagged, TypeGeometryMode::SuppressInstanced] {
+            let plan = compare(content, mode);
+            assert_eq!(plan.products[0].4, [(map_id, 1)]);
+        }
+        let result = ifc_lite_processing::process_geometry(content);
+        assert_eq!(result.metadata.geometry_entity_count, 1);
+        assert_eq!(result.stats.total_triangles, triangles);
+    }
+}
+
+#[test]
+fn malformed_2d_type_context_stays_out_of_native_jobs_and_export_rows() {
+    let content = include_str!("fixtures/orphan_type_surface.ifc")
+        .replace("'Model',3,1.E-5", "'Model',2,1.E400");
+    let content = content.as_bytes();
+    let plan = compare(content, TypeGeometryMode::SuppressInstanced);
+    assert!(plan.products[0].4.is_empty());
+    let result = ifc_lite_processing::process_geometry(content);
+    assert_eq!(result.metadata.geometry_entity_count, 0);
+    assert_eq!(result.stats.total_triangles, 0);
+    let rows = ifc_lite_processing::data_model::rows::build_export_model(content);
+    assert!(!rows.entities.iter().any(|row| row.express_id == 22));
 }

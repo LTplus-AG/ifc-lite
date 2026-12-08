@@ -1,0 +1,88 @@
+{
+  "name": "@ifc-lite/brand",
+  "version": "0.2.0",
+  "description": "The IFClite visual identity: design tokens (CSS and JSON), self-hosted fonts, the mark and framework-free base component CSS",
+  "type": "module",
+  "sideEffects": [
+    "./tokens.css",
+    "./fonts.css",
+    "./base.css",
+    "./controls.css",
+    "./data.css",
+    "./chrome.css"
+  ],
+  "exports": {
+    "./tokens.css": "./tokens.css",
+    "./tokens.json": "./tokens.json",
+    "./fonts.css": "./fonts.css",
+    "./base.css": "./base.css",
+    "./controls.css": "./controls.css",
+    "./data.css": "./data.css",
+    "./chrome.css": "./chrome.css",
+    "./fonts/archivo-latin.woff2": "./fonts/archivo-latin.woff2",
+    "./fonts/archivo-latin-ext.woff2": "./fonts/archivo-latin-ext.woff2",
+    "./fonts/fragment-mono-latin.woff2": "./fonts/fragment-mono-latin.woff2",
+    "./fonts/fragment-mono-latin-ext.woff2": "./fonts/fragment-mono-latin-ext.woff2",
+    "./fonts/fragment-mono-italic-latin.woff2": "./fonts/fragment-mono-italic-latin.woff2",
+    "./fonts/fragment-mono-italic-latin-ext.woff2": "./fonts/fragment-mono-italic-latin-ext.woff2",
+    "./fonts/OFL-Archivo.txt": "./fonts/OFL-Archivo.txt",
+    "./fonts/OFL-FragmentMono.txt": "./fonts/OFL-FragmentMono.txt",
+    "./mark/mark.svg": "./mark/mark.svg",
+    "./mark/mark-favicon.svg": "./mark/mark-favicon.svg",
+    "./mark/favicon.ico": "./mark/favicon.ico",
+    "./mark/mark-16.png": "./mark/mark-16.png",
+    "./mark/mark-32.png": "./mark/mark-32.png",
+    "./mark/mark-48.png": "./mark/mark-48.png",
+    "./mark/mark-64.png": "./mark/mark-64.png",
+    "./mark/mark-96.png": "./mark/mark-96.png",
+    "./mark/mark-180.png": "./mark/mark-180.png",
+    "./mark/mark-192.png": "./mark/mark-192.png",
+    "./mark/mark-512.png": "./mark/mark-512.png",
+    "./mark/mark-1024.png": "./mark/mark-1024.png",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "generate": "tsx scripts/generate.ts",
+    "typecheck": "pnpm exec tsc -p tsconfig.json && node ../../scripts/typecheck-tests.mjs",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@mergifyio/vitest": "^2026.11.8",
+    "@types/node": "^26.6.6",
+    "tsx": "^4.23.15",
+    "typescript": "^6.0.3",
+    "vitest": "^5.1.0"
+  },
+  "license": "MPL-2.0",
+  "author": "Louis True",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/LTplus-AG/ifc-lite.git",
+    "directory": "packages/brand"
+  },
+  "homepage": "https://ifclite.dev/docs/",
+  "bugs": "https://github.com/LTplus-AG/ifc-lite/issues",
+  "keywords": [
+    "ifc",
+    "bim",
+    "design-tokens",
+    "css",
+    "brand",
+    "fonts"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "tokens.css",
+    "tokens.json",
+    "fonts.css",
+    "base.css",
+    "controls.css",
+    "data.css",
+    "chrome.css",
+    "fonts",
+    "mark",
+    "README.md"
+  ]
+}

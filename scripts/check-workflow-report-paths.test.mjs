@@ -307,3 +307,22 @@ ${steps}
   for (const ok of ['good', 'goodMultiline', 'goodAlways']) assert.deepEqual(named(roots[ok]), [], ok);
   for (const bad of ['inert', 'echoOnly', 'disabled', 'tolerant']) assert.equal(named(roots[bad]).length, 1, bad);
 });
+
+test('release verifiers must run after a failed release job: always() or !cancelled(), never bare', (context) => {
+  const release = (cond) =>
+    'jobs:\n' +
+    ['verify-npm-publish', 'verify-crates-publish']
+      .map((id) => `  ${id}:\n    needs: release\n    if: ${cond}\n    runs-on: ubuntu-latest\n    timeout-minutes: 15\n    steps: []\n`)
+      .join('');
+  for (const [cond, ok] of [
+    [expr("!cancelled() && needs.release.outputs.verify != 'false'"), true],
+    ["always() && needs.release.outputs.verify != 'false'", true],
+    ["needs.release.outputs.verify != 'false'", false],
+    [expr('!cancelled()'), false],
+  ]) {
+    const root = fixture({ 'release.yml': release(cond) });
+    context.after(() => rmSync(root, { recursive: true, force: true }));
+    const findings = auditRoot(root).filter((f) => f.includes('producer output is absent'));
+    assert.equal(findings.length, ok ? 0 : 2, `${cond}: ${findings.join('; ')}`);
+  }
+});

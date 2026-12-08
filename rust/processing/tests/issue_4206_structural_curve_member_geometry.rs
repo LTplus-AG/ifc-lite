@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 //! Regression for #4206 layer 4: `IfcStructuralCurveMember`s must mesh to a
-//! visible ribbon instead of zero triangles.
+//! visible tube instead of zero triangles.
 //!
 //! Before this change, `rep_filter::is_body_representation` had no entry for
 //! `'Edge'` (the `RepresentationType` an `IfcStructuralCurveMember`'s
@@ -65,7 +65,7 @@ fn find_member_id(content: &str, name: &str) -> u32 {
 }
 
 #[test]
-fn structural_curve_members_mesh_to_a_visible_ribbon() {
+fn structural_curve_members_mesh_to_a_visible_tube() {
     let Some(content) = read_fixture() else { return };
 
     let members = expected_members_file_units();
@@ -93,10 +93,10 @@ fn structural_curve_members_mesh_to_a_visible_ribbon() {
             "{name} (#{id}) meshed empty — the 'Edge' representation is still being filtered out"
         );
 
-        // Ribbon layout from IfcEdgeProcessor: 4 vertices, (0,1) straddle the
-        // edge start and (2,3) straddle the edge end, so their midpoints
-        // recover the exact IfcCartesianPoint coordinates regardless of the
-        // ribbon's half-width.
+        // Tube layout from the structural member rule: four sides of two
+        // point pairs, then the start and end caps (four vertices each). The
+        // square section is symmetric, so each cap's centre recovers the exact
+        // IfcCartesianPoint coordinates regardless of the tube's half-width.
         let world = |i: usize| {
             let b = i * 3;
             [
@@ -105,14 +105,20 @@ fn structural_curve_members_mesh_to_a_visible_ribbon() {
                 mesh.positions[b + 2] as f64 + mesh.origin[2],
             ]
         };
-        assert_eq!(mesh.positions.len(), 4 * 3, "{name} (#{id}) expected exactly 4 ribbon vertices");
-        let midpoint = |a: [f64; 3], b: [f64; 3]| [
-            (a[0] + b[0]) / 2.0,
-            (a[1] + b[1]) / 2.0,
-            (a[2] + b[2]) / 2.0,
-        ];
-        let got_start = midpoint(world(0), world(1));
-        let got_end = midpoint(world(2), world(3));
+        assert_eq!(mesh.positions.len(), 24 * 3, "{name} (#{id}) expected 24 tube vertices");
+        let centre = |first: usize| {
+            let mut sum = [0.0; 3];
+            for i in first..first + 4 {
+                (0..3).for_each(|axis| sum[axis] += world(i)[axis] / 4.0);
+            }
+            sum
+        };
+        let got_start = centre(16);
+        let got_end = centre(20);
+        // The tube is 0.1 m wide in world metres, not 0.2 inch.
+        let corner = world(16);
+        let offset: f64 = (0..3).map(|axis| (corner[axis] - got_start[axis]).powi(2)).sum::<f64>().sqrt();
+        assert!((offset - 0.05 * std::f64::consts::SQRT_2).abs() < 1e-4, "{name} (#{id}) corner offset {offset}");
 
         const TOL: f64 = 1e-3;
         for axis in 0..3 {

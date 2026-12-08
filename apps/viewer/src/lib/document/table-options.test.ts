@@ -107,8 +107,8 @@ describe('Document table options (#6489)', () => {
     const black = [0, 0, 0, 0.4];
     assert.deepEqual(legibleAnnotationTextColor(white, 'dark'), white);
     assert.deepEqual(legibleAnnotationTextColor(black, 'light'), black);
-    for (const theme of ['dark', 'light', 'colorful'] as const) {
-      const backdrop = theme === 'colorful' ? [0xdd / 255, 0xe3 / 255, 0xf0 / 255] : getThemeClearColor(theme);
+    for (const theme of ['dark', 'light'] as const) {
+      const backdrop = getThemeClearColor(theme);
       const adjusted = legibleAnnotationTextColor([0.1, 0.2, 0.3, 0.4], theme);
       assert.equal(adjusted[3], 0.4, 'authored alpha survives contrast correction');
       assert.ok(contrastRatio(adjusted, backdrop) >= 3, `${theme} labels remain readable`);

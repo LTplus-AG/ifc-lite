@@ -1,0 +1,17 @@
+{
+  "id": "142446305554",
+  "runId": 46588643949,
+  "date": "2026-12-01",
+  "queuePr": 12184,
+  "job": "Viewer tests (shard 0)",
+  "failedStep": "Retry the failed viewer test files once",
+  "conclusion": "failure",
+  "logExcerpt": "# Subtest: ViewerLayout desktop split (\\#5873)\n    # Subtest: \\#5873 reserves enough default desktop split for hierarchy names beside the grouped rail\n    not ok 1 - \\#5873 reserves enough default desktop split for hierarchy names beside the grouped rail\n      ---\n      duration_ms: 616.07257\n      type: 'test'\n      location: '<repo>/apps/viewer/src/components/viewer/ViewerLayout.mobile-resize.test.tsx:1:1728'\n      failureType: 'testCodeFailure'\n      error: 'hierarchy received only 0.22528%'\n      code: 'ERR_ASSERTION'\n      name: 'AssertionError'\n      expected: true\n      actual: false\n      operator: '=='\n      stack: |-\n        TestContext.<anonymous> (<repo>/apps/viewer/src/components/viewer/ViewerLayout.mobile-resize.test.tsx:84:14)\n        Test.runInAsyncScope (node:async_hooks:214:14)\n        Test.run (node:internal/test_runner/test:1047:25)\n        async Promise.all (index 0)\n…\n1..3\n# tests 8\n# suites 3\n# pass 6\n# fail 2\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 71677.669482\n<repo>/apps/viewer:\n ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL  @ifc-lite/<email> test: `c=1; case \"${VIEWER_TEST_CONCURRENCY:-}\" in 2) c=2;; esac; files=$(find src -type f \\( -name '*.test.ts' -o -name '*.test.tsx' \\) | sort |\nExit status 1\n## Shard retry (`CI_SHARD_RETRY=on`): viewer shard 0\nThe first attempt failed. Retried once: **failed** (src/components/viewer/ViewerLayout.mobile-resize.test.tsx: the retry exited 1).\n| Failed on the first attempt | File |\n| --- | --- |\n| #5873 reserves enough default desktop split for hierarchy names beside the grouped rail | `src/components/viewer/ViewerLayout.mobile-resize.test.tsx` |\n| #9296 reserves the plan and 3D beside Defaults at 1600×900 | `src/components/viewer/ViewerLayout.mobile-resize.test.tsx` |\nThe job fails.\n##[error]Process completed with exit code 1.",
+  "aggregate": {
+    "job": "Build + WASM + Rust + Node",
+    "failedStep": "Gate on dependencies"
+  },
+  "label": "pr",
+  "reason": "Test files failed in the first attempt and again in the retry; deterministic assertion in viewer code.",
+  "evidence": "failed after retry"
+}

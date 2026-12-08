@@ -97,6 +97,14 @@ export function addIsoDurationToEpoch(start: number, iso: string): number | unde
   return date.getTime() + total;
 }
 
+/** Compare fixed-length durations without equating calendar months or years to days. */
+export function sameTaskDuration(previous: string | undefined, next: string | undefined): boolean {
+  if (previous === next) return true;
+  if (!previous || !next || /^[^T]*[YM]/.test(previous) || /^[^T]*[YM]/.test(next)) return false;
+  const previousMs = addIsoDurationToEpoch(0, previous);
+  return Number.isFinite(previousMs) && previousMs === addIsoDurationToEpoch(0, next);
+}
+
 /** Epoch ms → ISO-8601 UTC (no milliseconds), matching the extractor. */
 export function toIsoUtc(ms: number): string {
   const d = new Date(ms);
@@ -117,17 +125,27 @@ export function isoNowAt8(): string {
 /**
  * Reconcile scheduleStart / scheduleFinish / scheduleDuration so any
  * two-of-three the caller supplies produce a consistent third.
- *   • If start + finish supplied → derive duration from their delta.
+ *   • If start + finish supplied → derive duration from their delta, unless
+ *     the edit supplies a duration and leaves the finish to be derived.
  *   • If start + duration → derive finish.
  *   • If finish + duration (no start) → leave as-is; no start to anchor.
  *   • Otherwise return patched merge as-is.
- * Returns null when finish < start (invalid, caller should reject).
+ * Returns null for a reversed window or an invalid finish derived from a duration edit.
  */
 export function reconcileTaskTime(
   merged: { scheduleStart?: string; scheduleFinish?: string; scheduleDuration?: string }
     & Record<string, unknown>,
+  preferDuration = false,
 ): typeof merged | null {
   const start = parseIsoDate(merged.scheduleStart as string | undefined);
+  if (preferDuration && start !== undefined && merged.scheduleDuration !== undefined) {
+    const finishMs = addIsoDurationToEpoch(start, merged.scheduleDuration);
+    if (finishMs === undefined || finishMs < start) return null;
+    const finish = new Date(finishMs);
+    if (!Number.isFinite(finish.getTime())) return null;
+    merged.scheduleFinish = finish.toISOString().replace(/(?:\.000)?Z$/, '');
+    return merged;
+  }
   const finish = parseIsoDate(merged.scheduleFinish as string | undefined);
   if (start !== undefined && finish !== undefined && finish < start) return null;
 
@@ -243,12 +261,32 @@ export function resolveSingleModelId(
   return typeof firstKey === 'string' ? firstKey : null;
 }
 
-export function resolveIdOffset(
-  state: { models?: Map<string, { idOffset?: number }> },
-  sourceModelId: string | null,
-): number {
-  if (!sourceModelId) return 0;
-  return state.models?.get(sourceModelId)?.idOffset ?? 0;
+/**
+ * Resolve renderer ids to the schedule source model's local express ids
+ * (#12219). An IfcTask can only reference entities in its own file, so an id
+ * that model does not own (a product of another federated model) is counted in
+ * `skippedForeign`, never translated with the source model's offset. A
+ * schedule with no source yet (purely parsed) falls back to the only model.
+ * With no models loaded (legacy single-store mode) global === express.
+ */
+export function resolveScheduleProducts(
+  state: {
+    scheduleSourceModelId: string | null;
+    models?: Map<string, unknown>;
+    resolveGlobalIdInModel?: (modelId: string, globalId: number) => { expressId: number } | null;
+  },
+  globalIds: readonly number[],
+): { products: Array<{ local: number; global: string }>; skippedForeign: number } {
+  if (!state.models?.size) {
+    return { products: globalIds.map(g => ({ local: g, global: String(g) })), skippedForeign: 0 };
+  }
+  const sourceModelId = state.scheduleSourceModelId ?? resolveSingleModelId(state);
+  const products: Array<{ local: number; global: string }> = [];
+  for (const g of globalIds) {
+    const ref = sourceModelId ? state.resolveGlobalIdInModel?.(sourceModelId, g) : null;
+    if (ref) products.push({ local: ref.expressId, global: String(g) });
+  }
+  return { products, skippedForeign: globalIds.length - products.length };
 }
 
 /**

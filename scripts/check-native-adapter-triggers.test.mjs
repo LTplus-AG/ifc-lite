@@ -22,7 +22,7 @@ const BISECT = '.github/workflows/native-adapter-bisect.yml';
 function copyTree(context) {
   const root = mkdtempSync(join(tmpdir(), 'native-adapter-triggers-'));
   context.after(() => rmSync(root, { recursive: true, force: true }));
-  const files = ['Cargo.toml', WORKFLOW, TEST_WORKFLOW, 'scripts/check-native-adapter-triggers.mjs', 'scripts/lib/ci-path-coverage.mjs', 'scripts/lib/workflow-job-condition.mjs', 'scripts/lib/is-main-entry.mjs', 'scripts/lib/workflow-permissions.mjs', 'scripts/native-adapter-split.mjs', 'scripts/lib/native-adapter-split.mjs', 'scripts/lib/native-adapter-split-compare.mjs', '.github/workflows/report-scheduled-failure.yml', ...crateClosure(REPO).map((dir) => `${dir}/Cargo.toml`)];
+  const files = ['Cargo.toml', WORKFLOW, TEST_WORKFLOW, 'scripts/check-native-adapter-triggers.mjs', 'scripts/lib/ci-path-coverage.mjs', 'scripts/lib/workflow-job-condition.mjs', 'scripts/lib/is-main-entry.mjs', 'scripts/lib/workflow-permissions.mjs', 'scripts/native-adapter-split.mjs', 'scripts/lib/native-adapter-split.mjs', '.github/workflows/report-scheduled-failure.yml', ...crateClosure(REPO).map((dir) => `${dir}/Cargo.toml`)];
   // The bisect workflow is optional, so a revert of it reads as an audit failure, not a copy error.
   if (existsSync(join(REPO, BISECT))) files.push(BISECT);
   for (const f of files) {
@@ -35,6 +35,13 @@ const mutate = (root, fn, file = WORKFLOW) => {
   const path = join(root, file);
   writeFileSync(path, fn(readFileSync(path, 'utf8')));
 };
+/** Replaces `from` inside the native-adapter verdict job. Lane jobs repeat the same lines. */
+const inVerdict = (root, from, to) => mutate(root, (t) => {
+  const block = jobBlock(t, 'native-adapter');
+  const next = block.replace(from, to);
+  if (next === block) throw new Error('verdict mutation did not apply');
+  return t.replace(`  native-adapter:\n${block}`, `  native-adapter:\n${next}`);
+});
 
 test('the real workflow covers its whole dependency closure and keeps its opt-in and nightly', () => {
   assert.deepEqual(audit(REPO), []);
@@ -100,16 +107,16 @@ test('a missing path-dependency manifest is a named failure, not a smaller closu
 
 test('a lost per-PR group, a cancelling nightly or a workflow-level group are reported', (context) => {
   const noGroup = copyTree(context);
-  mutate(noGroup, (t) => t.replace(/    concurrency:\n(?: {6}.*\n)+/, ''));
+  inVerdict(noGroup, /    concurrency:\n(?: {6}.*\n)+/, '');
   assert.ok(audit(noGroup).some((f) => f.includes('concurrency must be per-PR')));
   const cancelsNightly = copyTree(context);
-  mutate(cancelsNightly, (t) => t.replace(`cancel-in-progress: \${{ github.event_name == 'pull_request' && !inputs.batch }}`, 'cancel-in-progress: true'));
+  inVerdict(cancelsNightly, `cancel-in-progress: \${{ github.event_name == 'pull_request' && !inputs.batch }}`, 'cancel-in-progress: true');
   assert.ok(audit(cancelsNightly).some((f) => f.includes('concurrency must be per-PR')));
   // A batch keyed on its PR number could be cancelled by, or cancel, a labelled run of the batch PR.
   const batchByNumber = copyTree(context);
   // GitHub Actions expressions, replaced as written.
   // eslint-disable-next-line no-template-curly-in-string
-  mutate(batchByNumber, (t) => t.replace('geometry-platform-${{ !inputs.batch && github.event.pull_request.number || github.run_id }}', 'geometry-platform-${{ github.event.pull_request.number || github.run_id }}'));
+  inVerdict(batchByNumber, 'geometry-platform-${{ !inputs.batch && github.event.pull_request.number || github.run_id }}', 'geometry-platform-${{ github.event.pull_request.number || github.run_id }}');
   assert.ok(audit(batchByNumber).some((f) => f.includes('concurrency must be per-PR')));
   const workflowLevel = copyTree(context);
   mutate(workflowLevel, (t) => t.replace('permissions:\n  contents: read\n', 'permissions:\n  contents: read\n\nconcurrency:\n  group: x\n'));
@@ -148,14 +155,24 @@ test('a local action the job calls must be able to trigger it', (context) => {
 
 test('losing the opt-in label gate or the labeled type is reported', (context) => {
   const ungated = copyTree(context);
-  mutate(ungated, (t) => t.replace(/    if: >-\n(?: {6}.*\n)+/, ''));
+  inVerdict(ungated, /    if: >-\n(?: {6}.*\n)+/, '');
   assert.ok(audit(ungated).some((f) => f.includes('must keep its opt-in gate')));
   const looser = copyTree(context);
-  mutate(looser, (t) => t.replace("(github.event.action != 'labeled' || github.event.label.name == 'ci:native-adapter')", 'true'));
+  inVerdict(looser, "(github.event.action != 'labeled' || github.event.label.name == 'ci:native-adapter')", 'true');
   assert.ok(audit(looser).some((f) => f.includes('must keep its opt-in gate')));
   const noLabeled = copyTree(context);
-  mutate(noLabeled, (t) => t.replace('types: [opened, synchronize, reopened, labeled]', 'types: [opened, synchronize, reopened]'));
+  mutate(noLabeled, (t) => t.replace('types: [opened, synchronize, reopened, labeled, ready_for_review]', 'types: [opened, synchronize, reopened, ready_for_review]'));
   assert.ok(audit(noLabeled).some((f) => f.includes('types must include labeled')));
+});
+
+test('dropping the draft skip or the ready_for_review type is reported', (context) => {
+  const draftsRun = copyTree(context);
+  inVerdict(draftsRun, '      github.event.pull_request.draft != true &&\n', '');
+  assert.ok(audit(draftsRun).some((f) => f.includes('must keep its opt-in gate')));
+  const noReady = copyTree(context);
+  mutate(noReady, (t) => t.replace('types: [opened, synchronize, reopened, labeled, ready_for_review]', 'types: [opened, synchronize, reopened, labeled]'));
+  assert.ok(audit(noReady).some((f) => f.includes('types must include ready_for_review')));
+  assert.ok(!audit(noReady).some((f) => f.includes('types must include labeled')));
 });
 
 
@@ -280,7 +297,7 @@ test('a batch call that loses its input, its gate or its corpus exclusion is rep
   mutate(corpus, (t) => t.replace('  workflow_call:\n    inputs:\n', '  workflow_call:\n    inputs:\n      corpus:\n        type: boolean\n'));
   assert.ok(audit(corpus).some((f) => f.includes('must not accept `corpus`')));
   const ungated = copyTree(context);
-  mutate(ungated, (t) => t.replace('      inputs.batch == true ||\n', ''));
+  inVerdict(ungated, '      inputs.batch == true ||\n', '');
   assert.ok(audit(ungated).some((f) => f.includes('must keep its opt-in gate')));
 });
 
@@ -293,9 +310,11 @@ test('test.yml must call, decide and judge the batch run', (context) => {
     [(t) => t.replace("needs.changes.outputs.batch == 'true' && needs.changes.outputs.noop", "needs.changes.outputs.noop"), 'gated on exactly'],
     [(t) => t.replace(/      native_adapter: \$\{\{ steps\.nativeadapter\.outputs\.native_adapter \}\}\n/, ''), 'must publish native_adapter'],
     [(t) => t.replace(/(        id: nativeadapter\n(?: {8}.*\n)*?) {8}continue-on-error: true\n/, '$1'), 'continue-on-error step with id nativeadapter'],
-    [(t) => t.replace(', release-pr, native-adapter]', ', release-pr]'), 'aggregate must need native-adapter'],
+    [(t) => t.replace(', release-pr, native-adapter, ', ', release-pr, '), 'aggregate must need native-adapter'],
     // A crashed lane step once left batch at 'false' and skipped the lane.
-    [(t) => t.replace(" || (startsWith(github.head_ref, 'mergify/merge-queue/') && 'true' || 'false') }}", " || 'false' }}"), 'must fall back on the mergify/merge-queue/ head ref'],
+    [(t) => t.replace(" || (((startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/')) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/'))) && 'true' || 'false') }}", " || 'false' }}"), 'must fall back on the queue head ref'],
+    // A queue/** push carries no head_ref: without the push half a crashed lane step skips the adapter there.
+    [(t) => t.replace(" || (((startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/')) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/'))) && 'true' || 'false') }}", " || ((startsWith(github.head_ref, 'mergify/merge-queue/') || startsWith(github.head_ref, 'queue/')) && 'true' || 'false') }}"), 'and on a queue/** push'],
     // The caller once granted contents+issues only, after the reporter gained `actions: read`.
     [(t) => t.replace('      actions: read\n      contents: read\n      issues: write\n    uses: ./.github/workflows/geometry-platform.yml', '      contents: read\n      issues: write\n    uses: ./.github/workflows/geometry-platform.yml'), 'must grant actions: read'],
   ];
@@ -482,11 +501,11 @@ test('an equivalent nightly-range gate folded into a >- block still audits clean
 
 test('a bisect probe that would run the adapter it was not asked for is reported', (context) => {
   const root = copyTree(context);
-  mutate(root, (t) => t.replace('      (!inputs.bisect_sha || inputs.bisect_adapter) && (\n', '      (\n'));
+  inVerdict(root, '      !cancelled() && (!inputs.bisect_sha || inputs.bisect_adapter) && (\n', '      !cancelled() && (\n');
   assert.ok(audit(root).some((f) => f.includes('a bisect probe only with bisect_adapter')));
 });
 
-// ------------------------------------------------------------ the split lane (shadow phase)
+// ------------------------------------------------------------ the parallel lane
 
 /** Replaces `from` with `to` inside one top-level job only (`to` null drops the job). Each test's own assertion fails if it did not apply. */
 const inJob = (root, id, from, to) => mutate(root, (t) => {
@@ -494,10 +513,10 @@ const inJob = (root, id, from, to) => mutate(root, (t) => {
   return to === null ? t.replace(`  ${id}:\n${block}`, '') : t.replace(`  ${id}:\n${block}`, `  ${id}:\n${block.replace(from, to)}`);
 });
 
-test('a split lane job that loses the opt-in gate or the shadow switch is reported', (context) => {
-  const noShadow = copyTree(context);
-  inJob(noShadow, 'na-wasm', " && vars.NATIVE_ADAPTER_SPLIT == 'shadow'\n", '\n');
-  assert.ok(audit(noShadow).some((f) => f.includes('split job na-wasm must be gated on exactly')));
+test('a split lane job that loses the opt-in gate or grows the old shadow switch is reported', (context) => {
+  const shadowed = copyTree(context);
+  inJob(shadowed, 'na-wasm', "github.event.label.name == 'ci:native-adapter')))\n    concurrency:", "github.event.label.name == 'ci:native-adapter'))) &&\n      inputs.batch != true && !inputs.bisect_sha && vars.NATIVE_ADAPTER_SPLIT == 'shadow'\n    concurrency:");
+  assert.ok(audit(shadowed).some((f) => f.includes('split job na-wasm must be gated on exactly')));
   const noBisect = copyTree(context);
   inJob(noBisect, 'na-viewer', "      !cancelled() && !contains(needs.*.result, 'cancelled') && (!inputs.bisect_sha || inputs.bisect_adapter) && (\n", "      !cancelled() && !contains(needs.*.result, 'cancelled') && (\n");
   assert.ok(audit(noBisect).some((f) => f.includes('split job na-viewer must be gated on exactly')));
@@ -511,17 +530,17 @@ test('a split lane job that loses the opt-in gate or the shadow switch is report
   assert.ok(audit(leftovers).some((f) => f.includes('split job na-cli-parity must be gated on exactly')));
   // The judge must not skip on a cancelled lane: it runs and fails instead.
   const judgeSkips = copyTree(context);
-  inJob(judgeSkips, 'na-split-judge', '      !cancelled() && (', "      !cancelled() && !contains(needs.*.result, 'cancelled') && (");
-  assert.ok(audit(judgeSkips).some((f) => f.includes('split job na-split-judge must be gated on exactly')));
+  inJob(judgeSkips, 'native-adapter', '      !cancelled() && (', "      !cancelled() && !contains(needs.*.result, 'cancelled') && (");
+  assert.ok(audit(judgeSkips).some((f) => f.includes('split job native-adapter must be gated on exactly')));
 });
 
-test('a split lane job sharing the single job\'s concurrency group, or cancelling a nightly, is reported', (context) => {
+test('a split lane job sharing the verdict concurrency group, or cancelling a nightly, is reported', (context) => {
   const shared = copyTree(context);
   inJob(shared, 'na-native', 'group: geometry-platform-na-native-', 'group: geometry-platform-');
   assert.ok(audit(shared).some((f) => f.includes('split job na-native needs its own job-level concurrency group')));
   const cancels = copyTree(context);
-  inJob(cancels, 'na-split-judge', `cancel-in-progress: \${{ github.event_name == 'pull_request' && !inputs.batch }}`, 'cancel-in-progress: true');
-  assert.ok(audit(cancels).some((f) => f.includes('split job na-split-judge needs its own job-level concurrency group')));
+  inJob(cancels, 'native-adapter', `cancel-in-progress: \${{ github.event_name == 'pull_request' && !inputs.batch }}`, 'cancel-in-progress: true');
+  assert.ok(audit(cancels).some((f) => f.includes('split job native-adapter needs its own job-level concurrency group')));
 });
 
 test('a split job that checks out the event commit on a bisect probe is reported', (context) => {
@@ -538,55 +557,63 @@ test('a split job that runs the corpus, or a script that cannot trigger the lane
   inJob(script, 'na-wasm', 'run: node --test packages/wasm/test/retained-browser.test.mjs', 'run: node scripts/zz-untriggered-split-probe.mjs');
   assert.ok(audit(script).some((f) => f.includes('scripts/zz-untriggered-split-probe.mjs is run by')));
   const lib = copyTree(context);
-  mutate(lib, (t) => t.replaceAll("      - 'scripts/lib/native-adapter-split-compare.mjs'\n", ''));
-  assert.ok(audit(lib).some((f) => f.includes('scripts/lib/native-adapter-split-compare.mjs is run by')));
+  mutate(lib, (t) => t.replaceAll("      - 'scripts/lib/native-adapter-split.mjs'\n", ''));
+  assert.ok(audit(lib).some((f) => f.includes('scripts/lib/native-adapter-split.mjs is run by')));
 });
 
 test('a partial split, a judge that misses a lane job or a lane step that is fatal is reported', (context) => {
   const partial = copyTree(context);
-  inJob(partial, 'na-split-compare', '', null);
-  assert.ok(audit(partial).some((f) => f.includes('split is partial; missing job(s) na-split-compare')));
+  inJob(partial, 'na-cli-parity', '', null);
+  assert.ok(audit(partial).some((f) => f.includes('split is partial; missing job(s) na-cli-parity')));
   const judge = copyTree(context);
-  inJob(judge, 'na-split-judge', ', na-cli-parity]', ']');
-  assert.ok(audit(judge).some((f) => f.includes('split job na-split-judge must need exactly')));
+  inJob(judge, 'native-adapter', ', na-cli-parity]', ']');
+  assert.ok(audit(judge).some((f) => f.includes('split job native-adapter must need exactly')));
   const fatal = copyTree(context);
   inJob(fatal, 'na-native', '        id: finish-join\n        continue-on-error: true\n', '        id: finish-join\n');
   assert.ok(audit(fatal).some((f) => f.includes('must run lane step finish-join with continue-on-error')));
+  const masked = copyTree(context);
+  inJob(masked, 'na-native', '    runs-on: ubuntu-24.04\n', '    continue-on-error: true\n    runs-on: ubuntu-24.04\n');
+  assert.ok(audit(masked).some((f) => f.includes('split job na-native must not set job-level continue-on-error')));
   // A scalar needs: on a root job still serialises it; the audit must not read it as no needs.
   const scalar = copyTree(context);
-  inJob(scalar, 'na-native', '\n    continue-on-error: true\n', '\n    needs: na-wasm\n    continue-on-error: true\n');
+  inJob(scalar, 'na-native', '\n    runs-on: ubuntu-24.04\n', '\n    needs: na-wasm\n    runs-on: ubuntu-24.04\n');
   assert.ok(audit(scalar).some((f) => f.includes('split job na-native declares needs: in a form this audit cannot read')));
   const blockList = copyTree(context);
   // Built with join, not a .map callback: the source-text gate's flat taint set would read the callback's parameter as file text.
-  inJob(blockList, 'na-split-judge', `    needs: [${SPLIT_LANE_JOBS.join(', ')}]\n`, `    needs:\n      - ${SPLIT_LANE_JOBS.join('\n      - ')}\n`);
-  assert.ok(audit(blockList).some((f) => f.includes('split job na-split-judge declares needs: in a form this audit cannot read')));
+  inJob(blockList, 'native-adapter', `    needs: [${SPLIT_LANE_JOBS.join(', ')}]\n`, `    needs:\n      - ${SPLIT_LANE_JOBS.join('\n      - ')}\n`);
+  assert.ok(audit(blockList).some((f) => f.includes('split job native-adapter declares needs: in a form this audit cannot read')));
   // A judge that only names its command (an echo, a comment) judges nothing.
   const echoed = copyTree(context);
-  inJob(echoed, 'na-split-judge', '        run: node scripts/native-adapter-split.mjs judge\n', '        run: echo "node scripts/native-adapter-split.mjs judge"\n');
+  inJob(echoed, 'native-adapter', '        run: node scripts/native-adapter-split.mjs judge\n', '        run: echo "node scripts/native-adapter-split.mjs judge"\n');
   assert.ok(audit(echoed).some((f) => f.includes('must run scripts/native-adapter-split.mjs judge')));
   const commented = copyTree(context);
-  inJob(commented, 'na-split-judge', '        run: node scripts/native-adapter-split.mjs judge\n', '        # run: node scripts/native-adapter-split.mjs judge\n        run: true\n');
+  inJob(commented, 'native-adapter', '        run: node scripts/native-adapter-split.mjs judge\n', '        # run: node scripts/native-adapter-split.mjs judge\n        run: true\n');
   assert.ok(audit(commented).some((f) => f.includes('must run scripts/native-adapter-split.mjs judge')));
   const noVerdict = copyTree(context);
   inJob(noVerdict, 'na-emscripten', `      verdict: \${{ steps.verdict.outputs.verdict }}\n`, '');
   assert.ok(audit(noVerdict).some((f) => f.includes('split job na-emscripten must end with an if: always() step id verdict')));
+  const softVerdict = copyTree(context);
+  inJob(softVerdict, 'na-emscripten', '        id: verdict\n        if: always()\n', '        id: verdict\n        if: always()\n        continue-on-error: true\n');
+  assert.ok(audit(softVerdict).some((f) => f.includes('must not be continue-on-error')));
 });
 
-test('split artifacts stay namespaced, and split Rust caches restore the single job\'s, read-only', (context) => {
+test('split artifacts stay namespaced, and only na-native saves the adapter Rust cache', (context) => {
   const artifact = copyTree(context);
   inJob(artifact, 'na-wasm', 'name: na-split-wasm-pkg', 'name: wasm-pkg');
   assert.ok(audit(artifact).some((f) => f.includes("split job na-wasm uploads 'wasm-pkg'")));
-  // The Actions cache is at its limit: the shadow phase restores the single job's cache and writes none.
+  // The Actions cache is at its limit: one prefix, one writer.
   const saves = copyTree(context);
   inJob(saves, 'na-browser', "          save-if: 'false'\n", '');
   assert.ok(audit(saves).some((f) => f.includes("split job na-browser must restore its Rust cache only (setup-wasm-build save-if: 'false')")));
   const ownKey = copyTree(context);
-  inJob(ownKey, 'na-native', "          save-if: 'false'\n", "          save-if: 'false'\n          shared-key: main-na-native\n");
-  assert.ok(audit(ownKey).some((f) => f.includes("split job na-native must restore the single job's Rust cache")));
-  // A change to the single job's cache (#10851's pinned adapter key) must reach the split too.
-  const monoMoved = copyTree(context);
-  inJob(monoMoved, 'native-adapter', '          cache-prefix: geometry-platform-adapter-v1\n', '          cache-prefix: geometry-platform-adapter-v2\n');
-  assert.ok(audit(monoMoved).some((f) => f.includes("split job na-wasm must restore the single job's Rust cache")));
+  inJob(ownKey, 'na-native', '          cache-prefix: geometry-platform-adapter-v1\n', '          cache-prefix: geometry-platform-adapter-v1\n          shared-key: main-na-native\n');
+  assert.ok(audit(ownKey).some((f) => f.includes('split job na-native must use the single adapter Rust cache')));
+  const siblingMoved = copyTree(context);
+  inJob(siblingMoved, 'na-wasm', '          cache-prefix: geometry-platform-adapter-v1\n', '          cache-prefix: geometry-platform-adapter-v2\n');
+  assert.ok(audit(siblingMoved).some((f) => f.includes('split job na-wasm must use the single adapter Rust cache')));
+  const writerSilent = copyTree(context);
+  inJob(writerSilent, 'na-native', `          save-if: \${{ github.ref == 'refs/heads/main' && !inputs.bisect_sha && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}\n`, "          save-if: 'false'\n");
+  assert.ok(audit(writerSilent).some((f) => f.includes('na-native must save the adapter Rust cache')));
 });
 
 test('a WASM handover that names its bundles instead of taking every one is reported', (context) => {
@@ -595,8 +622,43 @@ test('a WASM handover that names its bundles instead of taking every one is repo
   assert.ok(audit(root).some((f) => f.includes('na-wasm must hand over every bundle build-wasm.sh writes')));
 });
 
-test('the split lane map must cover exactly the single job\'s judged lanes', (context) => {
+test('browser-corpus still receives the engine and the CLI dist it downloads', (context) => {
   const root = copyTree(context);
-  inJob(root, 'native-adapter', 'for lane in HALFSPACE_GENERATED ', 'for lane in NEW_LANE HALFSPACE_GENERATED ');
-  assert.ok(audit(root).some((f) => f.includes('LANES in scripts/lib/native-adapter-split.mjs must map exactly')));
+  inJob(root, 'na-viewer', '          name: cli-dist\n', '          name: na-split-cli-dist\n');
+  assert.ok(audit(root).some((f) => f.includes('na-viewer must upload cli-dist')));
+  const downloaded = copyTree(context);
+  inJob(
+    downloaded,
+    'na-viewer',
+    '      - name: Keep the built CLI for the browser corpus\n        if: inputs.corpus == true || github.event_name == \'schedule\'\n        continue-on-error: true\n        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2\n',
+    '      - name: Keep the built CLI for the browser corpus\n        if: inputs.corpus == true || github.event_name == \'schedule\'\n        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2\n',
+  );
+  assert.ok(audit(downloaded).some((f) => f.includes('na-viewer must upload cli-dist')));
+});
+
+test('the judge step must carry NEEDS_JSON, if: always(), and no continue-on-error on that same step', (context) => {
+  const noNeeds = copyTree(context);
+  inJob(noNeeds, 'native-adapter', `          NEEDS_JSON: \${{ toJSON(needs) }}\n`, '');
+  assert.ok(audit(noNeeds).some((f) => f.includes('must run scripts/native-adapter-split.mjs judge')));
+
+  const exprCoe = copyTree(context);
+  inJob(exprCoe, 'native-adapter', '        if: always()\n        env:\n          NEEDS_JSON:', `        if: always()\n        continue-on-error: \${{ true }}\n        env:\n          NEEDS_JSON:`);
+  assert.ok(audit(exprCoe).some((f) => f.includes('must run scripts/native-adapter-split.mjs judge')));
+
+  const splitStep = copyTree(context);
+  inJob(
+    splitStep,
+    'native-adapter',
+    '      - name: Require every lane job and every independent result\n        if: always()\n',
+    '      - name: Decoy status step mentioning native-adapter-split.mjs judge\n        if: always()\n        run: true\n      - name: Require every lane job and every independent result\n',
+  );
+  assert.ok(audit(splitStep).some((f) => f.includes('must run scripts/native-adapter-split.mjs judge')));
+});
+
+test('reintroducing a retired shadow job into geometry-platform.yml is reported', (context) => {
+  for (const retired of ['na-split-judge', 'na-split-compare']) {
+    const root = copyTree(context);
+    mutate(root, (t) => t.replace('\n  native-corpus:\n', `\n  ${retired}:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: true\n\n  native-corpus:\n`));
+    assert.ok(audit(root).some((f) => f.includes(`retired shadow job ${retired}`)));
+  }
 });

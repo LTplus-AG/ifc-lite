@@ -29,8 +29,8 @@ function published(root: HTMLElement = document.documentElement): Record<string,
 }
 
 describe('overlay theme sync (#5483, #5490)', () => {
-  it('publishes the light, dark and colourful palettes in turn, with nothing mounted', () => {
-    for (const theme of ['light', 'dark', 'colorful', 'light'] as ThemeMode[]) {
+  it('publishes the light and dark palettes in turn, with nothing mounted', () => {
+    for (const theme of ['light', 'dark', 'light'] as ThemeMode[]) {
       useViewerStore.getState().setTheme(theme);
       assert.deepEqual(published(), { ...OVERLAY_PALETTES[theme] }, theme);
     }
@@ -65,9 +65,9 @@ describe('overlay theme sync (#5483, #5490)', () => {
     });
     assert.deepEqual(published(), { ...OVERLAY_PALETTES.dark });
     const prev = theme;
-    theme = 'colorful';
+    theme = 'light';
     for (const l of listeners) l({ theme }, { theme: prev });
-    assert.deepEqual(published(), { ...OVERLAY_PALETTES.colorful });
+    assert.deepEqual(published(), { ...OVERLAY_PALETTES.light });
     useViewerStore.getState().setTheme('light');
   });
 

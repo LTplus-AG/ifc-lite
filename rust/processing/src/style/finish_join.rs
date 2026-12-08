@@ -48,7 +48,7 @@
 
 use crate::prepass::{resolve_geometry_finishes, PrepassSpans, Span};
 use crate::style::{GeometryStyleInfo, SpecularMaterial};
-use crate::element::StyleSource;
+use crate::element::{BooleanOperandStyles, StyleSource};
 use crate::types::mesh::MeshData;
 use ifc_lite_core::{EntityDecoder, EntityIndex, EntityScanner, IfcType};
 use rustc_hash::FxHashMap;
@@ -60,10 +60,14 @@ fn finish_of_source(source: StyleSource, finishes: &FxHashMap<u32, SpecularMater
     finishes.get(&source.style()?).copied().filter(|f| f.metallic.is_some() || f.roughness.is_some())
 }
 
-/// Element id → its element-level style-source candidates, in colour order.
-type ElementSources = FxHashMap<u32, Vec<u32>>;
+#[derive(Default)]
+struct StyleSources {
+    /// Element id → its element-level style-source candidates, in colour order.
+    elements: FxHashMap<u32, Vec<u32>>,
+    operands: BooleanOperandStyles,
+}
 
-/// The join itself (see the module doc for the rule). `element_sources`
+/// The join itself (see the module doc for the rule). `sources.elements`
 /// memoises step 2 per element: a type product or a multi-part product has
 /// many meshes and one set of candidates.
 fn join_finish(
@@ -72,7 +76,7 @@ fn join_finish(
     color: [f32; 4],
     style_color: &dyn Fn(u32) -> Option<[f32; 4]>,
     finishes: &FxHashMap<u32, SpecularMaterial>,
-    element_sources: &mut ElementSources,
+    sources: &mut StyleSources,
     decoder: &mut EntityDecoder,
 ) -> Option<SpecularMaterial> {
     if finishes.is_empty() {
@@ -86,11 +90,11 @@ fn join_finish(
             .filter(|f| f.metallic.is_some() || f.roughness.is_some())
     };
     if let Some(item) = geometry_item_id {
-        if let Some(source) = crate::element::find_geometry_item_style_source(item, &has_style, decoder) {
+        if let Some(source) = crate::element::find_geometry_item_style_source(item, &has_style, Some(&sources.operands), decoder) {
             return finish_of(source);
         }
     }
-    let candidates = element_sources
+    let candidates = sources.elements
         .entry(express_id)
         .or_insert_with(|| element_style_sources(express_id, &has_style, decoder));
     candidates
@@ -133,7 +137,7 @@ fn element_style_sources(
 pub struct MeshFinishJoin<'a> {
     finishes: &'a FxHashMap<u32, SpecularMaterial>,
     style_color: Box<dyn Fn(u32) -> Option<[f32; 4]> + 'a>,
-    element_sources: ElementSources,
+    sources: StyleSources,
 }
 
 impl<'a> MeshFinishJoin<'a> {
@@ -143,7 +147,7 @@ impl<'a> MeshFinishJoin<'a> {
         finishes: &'a FxHashMap<u32, SpecularMaterial>,
         style_color: impl Fn(u32) -> Option<[f32; 4]> + 'a,
     ) -> Self {
-        Self { finishes, style_color: Box::new(style_color), element_sources: ElementSources::default() }
+        Self { finishes, style_color: Box::new(style_color), sources: StyleSources::default() }
     }
 
     /// The finish of the mesh (or instanced occurrence) with this element,
@@ -161,7 +165,7 @@ impl<'a> MeshFinishJoin<'a> {
             color,
             &*self.style_color,
             self.finishes,
-            &mut self.element_sources,
+            &mut self.sources,
             decoder,
         )
     }
@@ -188,7 +192,7 @@ pub struct ModelFinishes<'c> {
     decoder: EntityDecoder<'c>,
     geometry_styles: FxHashMap<u32, GeometryStyleInfo>,
     finishes: FxHashMap<u32, SpecularMaterial>,
-    element_sources: ElementSources,
+    sources: StyleSources,
 }
 
 impl<'c> ModelFinishes<'c> {
@@ -231,7 +235,7 @@ impl<'c> ModelFinishes<'c> {
                 &mut Vec::new(),
             );
         }
-        Self { decoder, geometry_styles, finishes, element_sources: ElementSources::default() }
+        Self { decoder, geometry_styles, finishes, sources: StyleSources::default() }
     }
 
     /// Whether the file authors no finish at all (every join is then `None`).
@@ -263,7 +267,7 @@ impl<'c> ModelFinishes<'c> {
             color,
             &|id| styles.get(&id).map(|s| s.color),
             &self.finishes,
-            &mut self.element_sources,
+            &mut self.sources,
             &mut self.decoder,
         )
     }

@@ -270,7 +270,6 @@ export function saveDrawingMarkupToModel(
   // just ahead of the write.
   const problem = findInvalidMarkup(input, validClouds);
   if (problem) {
-    // eslint-disable-next-line no-console
     console.warn(`[saveDrawingMarkupToModel] refusing to save: ${problem}`);
     return { ...EMPTY_COUNTS, refusal: 'invalid-markup' };
   }
@@ -329,7 +328,6 @@ export function saveDrawingMarkupToModel(
       };
     });
   } catch (error) {
-    // eslint-disable-next-line no-console
     console.warn('[saveDrawingMarkupToModel] addDrawingMarkupToStore threw despite pre-validation:', error);
     return { ...EMPTY_COUNTS, refusal: 'invalid-markup' };
   }

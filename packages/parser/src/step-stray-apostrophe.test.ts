@@ -68,7 +68,7 @@ function worker(text: string): { refs: Scanned[]; malformed: number } {
     onmessage: null as ((e: { data: ArrayBuffer }) => void) | null,
     postMessage(data: WorkerResult) { result = data; },
   };
-  // eslint-disable-next-line @typescript-eslint/no-implied-eval -- the template IS the worker script.
+  // the template IS the worker script.
   new Function('self', `${source}\nreturn self;`)(self);
   const bytes = new TextEncoder().encode(text);
   self.onmessage!({ data: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) });

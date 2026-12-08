@@ -54,10 +54,10 @@ void witness(const M& m,bool cylinder) {
     ok(ifclite_smlib_copy_affine(session,source,m.data(),&copy,&cert));
     require(cert.version==1 && cert.representation==1,"rational conversion certificate");
     require(copy.slot!=source.slot || copy.generation!=source.generation,"independent copy identity");
-    // Exact source classes. The pinned SDK builds a cylinder's lateral face as a
-    // cone-class surface: one seam line, two circles, two planes, one cone.
+    // Exact source classes: one seam line, two circles, two planes and (since
+    // usd-brep 1.0.1, GitHub #14) one SmCylinder lateral face.
     const std::array<uint32_t,12> box_classes{0,12,0,0,0,0,0,6,0,0,0,0};
-    const std::array<uint32_t,12> cylinder_classes{0,1,2,0,0,0,0,2,0,1,0,0};
+    const std::array<uint32_t,12> cylinder_classes{0,1,2,0,0,0,0,2,1,0,0,0};
     require(std::equal(cert.source_classes,cert.source_classes+12,
         (cylinder?cylinder_classes:box_classes).begin()),"actual source class conversion witnesses");
     double unchanged=0; ok(ifclite_smlib_volume(session,source,1e-8,&unchanged));

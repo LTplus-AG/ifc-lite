@@ -12,7 +12,8 @@
 
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { detectSchemaVersion, parseSourceHeader } from '../src/source-header.js';
+import { parseSourceHeader } from '../src/source-header.js';
+import { detectSchemaVersion } from '../src/schema-family.js';
 
 interface Vector { name: string; content: string; expected: string; pad?: number }
 

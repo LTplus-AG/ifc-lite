@@ -94,6 +94,7 @@ export function markLocalModelFiles(files: Iterable<File>): void {
 
 /** Called by the canonical load path as a load starts; the returned function settles it (from `finally`). */
 export function beginResumableLoad(file: File): () => void {
+  staleFailures.delete(file); // a new load of the file decides afresh whether it is resumed
   inFlight.add(file);
   return () => { inFlight.delete(file); };
 }
@@ -101,6 +102,11 @@ export function beginResumableLoad(file: File): () => void {
 /** The load of `file` failed because this tab's deployment is gone: resume it after the reload. */
 export function noteStaleDeploymentLoadFailure(file: File): void {
   staleFailures.add(file);
+}
+
+/** Whether `file`'s load failed of the stale deployment, so its model is resumed after the reload. */
+export function isStaleDeploymentLoadFailure(file: File): boolean {
+  return staleFailures.has(file);
 }
 
 /** Wire the source of truth: the viewer's loaded models (set once by the viewer). */
@@ -121,7 +127,7 @@ export function resumableFiles(models: Iterable<OpenModelSnapshot>): ResumeFile[
   for (const model of models) {
     const file = model.sourceFile;
     if (!file) continue;
-    if (model.loadState === 'error' && !staleFailures.has(file)) continue;
+    if (model.loadState === 'error' && !isStaleDeploymentLoadFailure(file)) continue;
     files.add(file);
   }
   // A load in flight duplicates nothing: a re-pick of a file the store (or

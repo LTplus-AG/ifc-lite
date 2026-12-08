@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import '@/test/setup-dom.js';
+import { createRequire } from 'node:module';
 import { afterEach, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -15,6 +16,8 @@ import { TEXT_STYLES, composeDocument, estimateTextWidth } from '@/lib/document/
 import { pageBox } from '@/lib/export/report/compose.js';
 import { DOCUMENT_VERSION, type DocumentSpec } from '@/lib/document/types.js';
 import { dataUrlToBytes } from '@/lib/export/download';
+/** A file of @ifc-lite/brand, resolved through the package's exports. */
+const brandFile = (path: string) => createRequire(import.meta.url).resolve(path);
 
 let root: Root | undefined;
 let container: HTMLDivElement | undefined;
@@ -41,7 +44,7 @@ function assertAspectRatio(frame: HTMLElement, ratio: number, message: string): 
 // Each size-event invariant below still supplies its stated natural dimensions.
 const imageAssets = { first: 16, second: 32, old: 48, replacement: 64, next: 96 } as const;
 const imageDataUrl = (name: keyof typeof imageAssets) => {
-  const icon = readFileSync(new URL(`../../../../public/favicon-${imageAssets[name]}x${imageAssets[name]}-cropped.png`, import.meta.url));
+  const icon = readFileSync(brandFile(`@ifc-lite/brand/mark/mark-${imageAssets[name]}.png`));
   const url = `data:image/png;base64,${icon.toString('base64')}`;
   const bytes = dataUrlToBytes(url);
   assert.ok(bytes, 'the positive fixture is accepted by the actual PDF asset decoder');

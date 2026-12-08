@@ -108,11 +108,44 @@ export function printJson(data: unknown): void {
 }
 
 /**
+ * Parse an `--id` value as a STEP express ID: digits, optionally `#`-prefixed
+ * (`42`, `#42`). Anything else is `undefined`. `parseInt` read the leading
+ * digits of anything ("3WWqaXu9..." -> 3, "42abc" -> 42), so a GlobalId or a
+ * typo silently named a different, real entity.
+ */
+export function parseExpressId(raw: string): number | undefined {
+  const m = /^#?(\d+)$/.exec(raw.trim());
+  return m ? Number(m[1]) : undefined;
+}
+
+/**
  * Print an error to stderr and exit.
  */
 export function fatal(message: string): never {
   process.stderr.write(`Error: ${message}\n`);
   process.exit(1);
+}
+
+/**
+ * `--out=path` as the two tokens `--out path`, so every reader of `--out`
+ * (`getFlag`, the `--out` checks in `main()`) sees it. Without this
+ * `--out=x.csv` was not `--out` at all: the command wrote to stdout, created
+ * nothing and exited 0 (#12143). Only `--out`, which always takes a value: a
+ * general `--name=value` split would turn `--force=false` into `--force`.
+ * A bare `--` ends the flags; what follows it is passed through untouched.
+ */
+export function splitInlineOut(args: readonly string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--') {
+      out.push(...args.slice(i));
+      break;
+    }
+    if (arg.startsWith('--out=')) out.push('--out', arg.slice('--out='.length));
+    else out.push(arg);
+  }
+  return out;
 }
 
 /**
@@ -198,6 +231,25 @@ export function firstNonBlank(...candidates: Array<string | undefined | null>): 
     if (!isBlank(candidate)) return candidate ?? undefined;
   }
   return undefined;
+}
+
+/**
+ * Positionals, skipping the value that follows each flag in `valueFlags`.
+ * Unlike `getPositionalArgs`, a boolean flag never swallows the next token,
+ * so a command that mixes boolean and value flags gets the right positionals
+ * whatever order the user writes them in.
+ */
+export function positionals(args: readonly string[], valueFlags: ReadonlySet<string>): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg.startsWith('-')) {
+      if (valueFlags.has(arg)) i++;
+      continue;
+    }
+    out.push(arg);
+  }
+  return out;
 }
 
 /**

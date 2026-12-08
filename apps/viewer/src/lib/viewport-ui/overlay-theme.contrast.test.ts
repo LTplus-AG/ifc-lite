@@ -5,10 +5,7 @@
 /**
  * Every overlay token is measured against the backdrop it is drawn on (#5483).
  *
- * Backdrops: the WebGPU clear colour for light and dark (`getThemeClearColor`),
- * and for the colourful theme every stop of its canvas gradient from 32% down,
- * the band the model occupies (the 0-20% sky band is slate blue, luminance
- * 0.11-0.27, and no hue can clear both it and the sand at the bottom).
+ * Backdrops: the WebGPU clear colour for light and dark (`getThemeClearColor`).
  *
  * Floors: WCAG 1.4.11 (3:1) for lines, handles and fills; WCAG 1.4.3 (4.5:1)
  * for ink used as label text. Graphics-only tokens are listed by name below;
@@ -22,7 +19,6 @@ import { contrastRatio, type Rgba } from '@/test/contrast/wcag';
 import { getThemeClearColor, VIEWPORT_CANVAS_HEX } from '@/utils/viewportUtils';
 import type { ThemeMode } from '@/store/slices/uiSlice';
 import {
-  COLORFUL_CANVAS_GRADIENT_STOPS,
   OVERLAY_PALETTES,
   OVERLAY_TOKENS,
   tokenToLinearRgba,
@@ -40,11 +36,6 @@ function rgba255(value: string): Rgba {
 
 /** The opaque colours an overlay can land on in `theme`, named for the report. */
 function backdrops(theme: ThemeMode): Array<[name: string, color: Rgba]> {
-  if (theme === 'colorful') {
-    return COLORFUL_CANVAS_GRADIENT_STOPS
-      .filter(([, offset]) => offset >= 32)
-      .map(([color, offset]) => [`gradient ${offset}% ${color}`, rgba255(color)]);
-  }
   const [r, g, b] = getThemeClearColor(theme);
   return [[`clear colour`, { r: r * 255, g: g * 255, b: b * 255, a: 1 }]];
 }
@@ -67,7 +58,7 @@ const GRAPHICS_TOKENS: OverlayToken[] = [
   'clash-a', 'clash-b', 'clash-overlap',
 ];
 
-const THEMES: ThemeMode[] = ['light', 'dark', 'colorful'];
+const THEMES: ThemeMode[] = ['light', 'dark'];
 
 describe('overlay palette contrast against the canvas (#5483)', () => {
   for (const theme of THEMES) {
@@ -78,12 +69,9 @@ describe('overlay palette contrast against the canvas (#5483)', () => {
       });
 
       it('overlay-ink-muted clears the text floor where secondary labels sit', () => {
-        // Light and dark draw secondary labels straight on the canvas. The
-        // colourful canvas is a mid-tone gradient, so its labels always sit on
-        // a halo: muted ink is a line there and text only on the halo.
+        // Light and dark draw secondary labels straight on the canvas.
         const { ratio, against } = minContrast(theme, 'overlay-ink-muted');
-        const floor = theme === 'colorful' ? LINE_FLOOR : TEXT_FLOOR;
-        assert.ok(ratio >= floor, `overlay-ink-muted ${ratio.toFixed(2)}:1 on ${against}`);
+        assert.ok(ratio >= TEXT_FLOOR, `overlay-ink-muted ${ratio.toFixed(2)}:1 on ${against}`);
         const p = OVERLAY_PALETTES[theme];
         const onHalo = contrastRatio(rgba255(p['overlay-ink-muted']), rgba255(p['overlay-halo']));
         assert.ok(onHalo >= TEXT_FLOOR, `overlay-ink-muted ${onHalo.toFixed(2)}:1 on halo`);

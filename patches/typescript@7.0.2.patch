@@ -1,0 +1,14 @@
+diff --git a/package.json b/package.json
+index f4242a69df961fcaf5210ac08ace176ced18c6a4..e590daea693a2287039a08c1ff9558ff01657b9f 100644
+--- a/package.json
++++ b/package.json
+@@ -31,9 +31,6 @@
+         "vendor",
+         "NOTICE.txt"
+     ],
+-    "bin": {
+-        "tsc": "./bin/tsc"
+-    },
+     "exports": {
+         "./package.json": "./package.json",
+         ".": "./lib/version.cjs",

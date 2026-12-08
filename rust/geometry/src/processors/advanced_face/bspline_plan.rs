@@ -3,6 +3,7 @@
 use super::bspline::tessellate_bspline_surface;
 use super::bspline_budget::{MAX_BSPLINE_DEGREE, MAX_BSPLINE_SURFACE_SAMPLE_WORK};
 use super::bspline_parse::{check_weights_match, parse_control_points, parse_knot_vectors};
+use super::bspline_span::SpanSurface;
 use crate::{scale_segments, Error, Point3, Result, TessellationQuality};
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder};
 #[derive(Debug, Clone)]
@@ -56,6 +57,38 @@ impl BSplinePlan {
             &self.u_knots,
             &self.v_knots,
         )
+    }
+
+    /// The parameter domain `(u_min, u_max, v_min, v_max)` the grid spans;
+    /// `None` when [`Self::is_evaluable`] is false.
+    pub(super) fn domain(&self) -> Option<(f64, f64, f64, f64)> {
+        self.is_evaluable().then(|| {
+            let (u, v) = (&self.u_knots, &self.v_knots);
+            (u[self.u_degree], u[u.len() - self.u_degree - 1], v[self.v_degree], v[v.len() - self.v_degree - 1])
+        })
+    }
+
+    /// The grid's `(u_segments, v_segments)`, which the work bound admitted.
+    pub(super) fn segments(&self) -> (usize, usize) {
+        (self.u_segments, self.v_segments)
+    }
+
+    /// The control data for the span evaluator that the trim inverts and
+    /// samples with (`bspline_span.rs`), or `None` when the net does not have
+    /// the shape it indexes by: every row as long as the first, and knots
+    /// covering the net on both axes. [`Self::is_evaluable`] checks the first
+    /// row only, which the untrimmed grid reads by; a ragged net is drawn
+    /// by that grid instead.
+    pub(super) fn net(&self) -> Option<SpanSurface<'_>> {
+        let columns = self.control_points.first().map_or(0, Vec::len);
+        let rectangular = columns > 0 && self.control_points.iter().all(|row| row.len() == columns);
+        (rectangular && self.is_evaluable()).then(|| SpanSurface {
+            degrees: (self.u_degree, self.v_degree),
+            control_points: &self.control_points,
+            columns,
+            knots: (&self.u_knots, &self.v_knots),
+            weights: self.weights.as_deref(),
+        })
     }
 
     /// Whether every point of the admitted control net lies on one plane,

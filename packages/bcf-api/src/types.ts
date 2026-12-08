@@ -5,8 +5,8 @@
 /**
  * Wire types for the buildingSMART BCF API (OpenCDE) REST services.
  * Field names are snake_case exactly as they appear in the JSON payloads of
- * BCF API 2.1 (https://github.com/buildingSMART/BCF-API); BCF API 3.0 uses
- * the same shapes for everything this client touches.
+ * BCF API 2.1 and 3.0 (https://github.com/buildingSMART/BCF-API). The two
+ * share these shapes except where a field is marked 2.1-only or 3.0-only.
  *
  * The version/auth/current-user/token/fetch types are the Foundation API's
  * own (https://github.com/buildingSMART/foundation-API) — every OpenCDE
@@ -46,7 +46,13 @@ export interface BcfExtensionsDto {
   topic_label?: string[] | null;
   snippet_type?: string[] | null;
   priority?: string[] | null;
+  /**
+   * 2.1's name for the assignable users. `BcfApiClient.getExtensions` fills
+   * it from 3.0's `users` too, so callers read one field on either version.
+   */
   user_id_type?: string[] | null;
+  /** 3.0's name for {@link user_id_type}; filled from it on 2.1 servers the same way. */
+  users?: string[] | null;
   stage?: string[] | null;
   project_actions?: string[] | null;
   topic_actions?: string[] | null;
@@ -63,6 +69,11 @@ export interface BcfBimSnippetDto {
 /** Entry of `GET .../projects/{id}/topics`. */
 export interface BcfTopicDto {
   guid: string;
+  /**
+   * 3.0 only: human-friendly, project-unique id the server generates and
+   * controls ("ISSUE-00001"). Clients cannot write it.
+   */
+  server_assigned_id?: string | null;
   topic_type?: string | null;
   topic_status?: string | null;
   reference_links?: string[] | null;
@@ -105,6 +116,7 @@ export interface BcfCommentDto {
   comment?: string | null;
   topic_guid?: string | null;
   viewpoint_guid?: string | null;
+  /** 2.1 only; 3.0 dropped comment replies. */
   reply_to_comment_guid?: string | null;
   modified_date?: string | null;
   modified_author?: string | null;
@@ -114,6 +126,7 @@ export interface BcfCommentDto {
 export interface BcfCommentWriteDto {
   comment: string;
   viewpoint_guid?: string | null;
+  /** 2.1 only; a 3.0 server ignores it (Foundation API §1.8). */
   reply_to_comment_guid?: string | null;
 }
 

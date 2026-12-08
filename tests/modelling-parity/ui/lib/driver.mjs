@@ -104,7 +104,7 @@ export async function openSession(browser, baseUrl, { theme = 'light', shotsDir,
   page.on('pageerror', (e) => pageErrors.push(e.message.slice(0, 300)));
   await page.clock.setSystemTime(new Date('2026-01-15T10:00:00Z'));
   await page.addInitScript(({ theme, css }) => {
-    localStorage.setItem('ifc-lite-theme', theme);
+    localStorage.setItem('ifclite-theme', theme);
     localStorage.setItem('ifclite.extensions.privacy-disclosure.v2', 'modelling-parity');
     localStorage.setItem('ifc-lite:tours:v1', JSON.stringify({ inviteDismissedAt: '2026-01-01T00:00:00.000Z', tours: {} }));
     document.addEventListener('DOMContentLoaded', () => {

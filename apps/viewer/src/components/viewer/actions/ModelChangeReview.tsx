@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button';
 import { IconButton } from '@/components/ui/icon-button';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { useViewerStore } from '@/store';
+import { useMutationDenialReason } from '@/hooks/useMutationDenialReason';
 import { cn } from '@/lib/utils';
 import { selectChangedEntity } from '@/lib/changes/select-changed-entity';
 import type { ChangeScalar, ModelChangeBatch } from '@ifc-lite/ai/artifacts';
@@ -70,7 +71,7 @@ export function ReceiptSummary({ receipt }: { receipt: ModelChangeReceipt }) {
   const live = useModelChangeReceipts((s) => s.entries.find((entry) => entry.id === receipt.id)) ?? receipt;
   const undo = () => {
     const outcome = undoModelChanges(useViewerStore, live);
-    if (!outcome.ok) { setError(t(outcome.reason === 'switched-off' ? mutationDenialKey(outcome.reason) : `modelChanges.undoRefused.${outcome.reason}`)); return; }
+    if (!outcome.ok) { setError(t(outcome.reason === 'switched-off' || outcome.reason === 'layer-publishing' ? mutationDenialKey(outcome.reason) : `modelChanges.undoRefused.${outcome.reason}`)); return; }
     setError(null);
     // The stored copy may carry a later validation rerun; keep it.
     void modelChangeLibrary.put(live.id, { ...live, status: 'undone', undoneAt: new Date().toISOString() });
@@ -91,10 +92,11 @@ export function ModelChangeReview({ batch, origin }: { batch: ModelChangeBatch; 
   const mutationVersion = useViewerStore((s) => s.mutationVersion);
   const editEnabled = useViewerStore((s) => s.editEnabled);
   const models = useViewerStore((s) => s.models);
+  const editDenial = useMutationDenialReason();
   // Recomputed whenever the model or edit gate changes, so statuses are always current.
   const preview = useMemo(() => previewModelChanges(useViewerStore.getState(), batch),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the preview reads the live store; these are its inputs
-    [batch, mutationVersion, editEnabled, models]);
+    [batch, mutationVersion, editDenial, models]);
   const [excluded, setExcluded] = useState<ReadonlySet<number>>(new Set());
   const [receipt, setReceipt] = useState<ModelChangeReceipt | null>(null);
   const [error, setError] = useState<string | null>(null);

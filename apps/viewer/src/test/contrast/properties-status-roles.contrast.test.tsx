@@ -50,7 +50,7 @@ describe('properties status roles (Refs #8802)', () => {
         assert.ok(notice.classList.contains('text-warn'), 'diagnostic uses the warning role');
       }
     });
-    for (const theme of ['light', 'dark', 'colorful'] as Theme[]) {
+    for (const theme of ['light', 'dark'] as Theme[]) {
       it(`${state.name} paints the warning role and clears AA in ${theme}`, { skip: CONTRAST_BROWSER_SKIP }, async () => {
         const ui = state.mount();
         const notice = ui.querySelector(state.selector);

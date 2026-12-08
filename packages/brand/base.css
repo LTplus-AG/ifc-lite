@@ -1,0 +1,53 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/* IFClite base components. Framework-free; every colour is a token from
+   tokens.css, so load that first. Class prefix: ifl-.
+
+   This file pulls in the three component sheets, which can also be loaded
+   on their own (each still needs tokens.css, and this file for the focus ring):
+     controls.css  buttons and form fields
+     data.css      status chips, tables, tabs
+     chrome.css    dialog, toast, title block, mark, wordmark
+
+   Red is emphasis only. It never marks a status, an error or a destructive
+   action: status reads from fill, pattern and label, all in ink. */
+
+@import url("./controls.css");
+@import url("./data.css");
+@import url("./chrome.css");
+
+/* ── page ─────────────────────────────────────────────────────────────── */
+
+.ifl-page {
+  background: var(--ifl-paper);
+  color: var(--ifl-ink);
+  font-family: var(--ifl-sans);
+  font-size: var(--ifl-text-md);
+  line-height: 1.5;
+}
+
+/* ── focus and motion ─────────────────────────────────────────────────── */
+
+/* Each selector is a class plus a pseudo-class (specificity 0,2,0), so a page
+   reset such as `:focus { outline: none }` (0,1,0) or `button:focus` (0,1,1)
+   cannot remove the ring. Fields draw their own ring in controls.css. */
+.ifl-btn:focus-visible,
+.ifl-tab:focus-visible,
+.ifl-chip:focus-visible,
+.ifl-wordmark:focus-visible,
+.ifl-dialog:focus-visible {
+  outline: var(--ifl-focus-width) solid var(--ifl-focus);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :where([class*="ifl-"]),
+  :where([class*="ifl-"])::before,
+  :where([class*="ifl-"])::after {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+}

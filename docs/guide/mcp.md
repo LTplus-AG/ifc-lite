@@ -41,14 +41,27 @@ ifc-lite mcp --transport http --port 8765 --token $API_TOKEN --allow ./models
 ```
 
 !!! note "HTTP sessions start empty"
-    In `--transport http` mode every session gets its own fresh, empty model
-    registry, so sessions never share edits. The agent loads a model with
+    In `--transport http` mode every 2025-era session (`Mcp-Session-Id`) gets
+    its own fresh, empty model registry, so sessions never share edits. MCP
+    2026-07-28 has no sessions: those requests are served by one server per
+    token, so requests with the same token share loaded models, layer drafts,
+    the viewer and review state, and requests with different tokens never see
+    each other's. With no token (loopback, or a public bind with `--insecure`)
+    every 2026-07-28 client shares one server; the CLI warns about the public
+    case. Each 2026-07-28 server counts against the session limit and is
+    reclaimed by the same idle rule; after that its models are gone and must
+    be loaded again. Embedders: the server is keyed on the scope your
+    authenticator returns, compared like a 2025 session's, so give each
+    credential its own `user` or `session` (the CLI does for every token). A
+    scope with neither (a blank or non-string value counts as none) is
+    answered `400` / `-32022` listing only the 2025 revisions, and the client
+    falls back to an `initialize` session. The agent loads a model with
     `model_load`, which needs only `read` scope, so it also works under
     `--read-only` and with a read-only token. `--allow` bounds which files it
     can open. File arguments load nothing over HTTP (the server warns and
-    starts): preloading would cost one parse and one resident copy per session.
-    Without `--allow`, `model_load` reads, and tools that write files write,
-    under the working directory, the system temp directory and the
+    starts): preloading would cost one parse and one resident copy per
+    session. Without `--allow`, `model_load` reads, and tools that write files
+    write, under the working directory, the system temp directory and the
     directories of loaded models.
 
 By default the server binds `127.0.0.1`. Binding a non-loopback host requires either a token (`--token` gets full scope, or the `--read-only` preset under `--read-only`; `--read-only-token` always gets the `--read-only` preset, see the option table) or the `--insecure` flag for development only. The token travels as a plaintext `Authorization` header: the CLI itself serves plain HTTP, so any non-loopback deployment must sit behind a TLS-terminating reverse proxy (nginx, Caddy, a cloud load balancer), or the bearer token is readable by anyone on the network path.
@@ -150,7 +163,11 @@ and deletions. Exporting and reloading an IFC file first is unnecessary.
 
 ### Model health
 
-Use `model_stats` for building quantities, element and storey counts, and
+Use `model_stats` for building quantities (areas in m2 and volumes in m3,
+converted from the file's own units with contributing source units reported in
+`quantities.sourceUnits` and `materials[].sourceUnits` when converted; distinct
+quantity members read by totals whose own unit cannot be read are left out and
+counted in `validation.unresolvedQuantityUnits`), element and storey counts, and
 basic naming and GlobalId checks. `model_diagnose_geometry` runs the STEP
 geometry engine and reports opening and CSG failures. Its product and type
 filters narrow the worst-host list while retaining model totals.
@@ -825,9 +842,12 @@ const initResp = await transport.send({
 });
 ```
 
-The server negotiates MCP protocol version `2025-11-25` and accepts the earlier published revisions `2025-06-18` and `2025-03-26`. Any other requested version gets `2025-11-25`.
+The server speaks MCP `2026-07-28` and the 2025 revisions `2025-11-25`, `2025-06-18` and `2025-03-26`, chosen per message:
 
-Besides tools, resources and prompts, the server answers `resources/templates/list` (the entity URI template) and `logging/setLevel` (server log lines at or above the level arrive as `notifications/message`). A tool's required scope is at `_meta["ifc-lite/scope"]` in `tools/list`. `notifications/resources/list_changed` follows the loaded models: a custom `ModelRegistry` that implements the optional `onChange` gets it for every change, one without it only for changes made by a tool call.
+- A request whose `params._meta` carries `io.modelcontextprotocol/protocolVersion: "2026-07-28"` (with `io.modelcontextprotocol/clientCapabilities`) is served on its own, with no `initialize`. `server/discover` lists `2026-07-28` and the capabilities. `logging/setLevel`, `ping`, `initialize` and `resources/subscribe` answer `-32601` there, and no `list_changed`, `resources/updated` or log notifications are sent (`subscriptions/listen` is not served yet). Over HTTP such a request carries no `Mcp-Session-Id` and must send `MCP-Protocol-Version`, `Mcp-Method` and, for `tools/call`, `prompts/get` and `resources/read`, an `Mcp-Name` equal to the body's name or uri. GET and DELETE with a 2026-07-28 `MCP-Protocol-Version` and no `Mcp-Session-Id` answer `405`. A JSON-RPC error goes out as `400` (bad envelope, header mismatch, `-32022` unknown revision, `-32021` missing client capability), `404` (unknown method), `503` (session limit, shutdown), `500` (a session factory that drops the session id) or `200` (anything else). The response is SSE only for a `tools/call` that asks for progress.
+- Anything else is a 2025 client and opens with `initialize`, which never negotiates `2026-07-28`: an unknown requested version gets `2025-11-25`.
+
+Besides tools, resources and prompts, the server answers `resources/templates/list` (the entity URI template) and, for 2025 clients, `logging/setLevel` (server log lines at or above the level arrive as `notifications/message`). A tool's required scope is at `_meta["ifc-lite/scope"]` in `tools/list`. `notifications/resources/list_changed` follows the loaded models: a custom `ModelRegistry` that implements the optional `onChange` gets it for every change, one without it only for changes made by a tool call.
 
 ## Why agents plus BIM
 
@@ -938,8 +958,9 @@ Write actions remain protected by `room_command`'s mutation scope. Unchanged
 headless storeys reuse prepared geometry; source, overlay or journal changes
 invalidate it, and model removal releases the cache.
 
-Cancelled requests return `CANCELLED`; concurrent changes or preparation ownership
-return `STATE_CHANGED`, both with `details.retryable: true`. An unavailable native
+A cancelled request gets no response (MCP cancellation; over HTTP in JSON
+mode the POST answers JSON-RPC `-32800`). Concurrent changes or preparation
+ownership return `STATE_CHANGED` with `details.retryable: true`. An unavailable native
 runtime returns `UNSUPPORTED_OPERATION` with reason `NATIVE_RUNTIME_UNAVAILABLE`.
 Malformed commands and unsupported input shapes retain `INVALID_INPUT`.
 
@@ -1110,3 +1131,21 @@ axis in metres, with optional `copy`. Hosted openings remain attached and door
 handedness flips. `add_classification` creates or reuses an IFC classification
 system and reference, optionally associating `objects`. `assign_classification`
 associates more objects with an existing classification or reference.
+
+### Door topology
+
+`model_door_topology` returns paged, model-local door and space evidence for
+a loaded STEP model. Pass both `from_space` and `to_space` to request a
+minimum-door route. Use `offset` and `limit` with the returned `next_offset`
+to page through results. Route pages include the space at each end of the
+returned door sequence. A door with a disputed association is excluded
+from routes, and a missing route refers to the known graph. Both `found`
+and `no_known_route` report `work_limit_reached` when door analysis runs
+out of work budget. A shorter route may exist when the flag is true.
+Pages list at most `limit` authored boundaries per door and report the full
+`authored_boundary_count`. Pass `door` alone with an IfcDoor EXPRESS ID to
+read that door with every authored boundary.
+
+Set `spatial: true` to include sampled room occupancy, shared walls, and stair
+and ramp endpoints. With both route endpoints, this mode returns `connectors`
+instead of `doors` so the path can include vertical connections.

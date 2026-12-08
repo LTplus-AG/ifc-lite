@@ -37,7 +37,7 @@ import { cleanup, render } from '@/test/render.js';
 import { CONTRAST_BROWSER_SKIP, closeContrastBrowser, warmContrastBrowser, withThemedPage, type Theme } from './render-harness.js';
 import { contrastRatio } from './wcag.js';
 
-const THEMES: readonly Theme[] = ['light', 'dark', 'colorful'];
+const THEMES: readonly Theme[] = ['light', 'dark'];
 const AA_TEXT = 4.5;
 const AA_NON_TEXT = 3;
 
@@ -49,6 +49,7 @@ after(closeContrastBrowser);
 const REFERENCES = `
   <div id="ref-plain">ref</div>
   <div id="ref-active" class="text-active border-l-2 border-active">ref</div>
+  <div id="ref-muted" class="text-muted-foreground"><div id="ref-active-in-muted" class="text-active">ref</div></div>
   <div id="ref-active-surface" class="bg-active-surface">ref</div>
   <div id="ref-primary" class="bg-primary text-primary-foreground">ref</div>
 `;
@@ -145,7 +146,9 @@ function assertClears(label: string, measured: number, threshold: number, theme:
  *  the active surface is not transparent. Without this an undefined token
  *  makes element and reference both inherit, and "equal" passes vacuously. */
 function assertTokensPaint(painted: Record<string, Painted>, theme: Theme) {
-  assert.notEqual(painted.refActive.color, painted.refPlain.color, `text-active in ${theme} paints its own ink`);
+  // IFClite: the active ink IS the foreground ink; the state reads from its
+  // surface and edge. Non-vacuous: inside muted text it still paints its own.
+  assert.notEqual(painted.refActiveInMuted.color, painted.refMuted.color, `text-active in ${theme} paints its own ink`);
   assert.notEqual(painted.refActiveSurface.background, 'rgba(0, 0, 0, 0)', `bg-active-surface in ${theme} paints a surface`);
 }
 
@@ -157,7 +160,8 @@ function assertActive(name: string, painted: Record<string, Painted>, theme: The
   assert.equal(el.background, painted.refActiveSurface.background, `${name} in ${theme} paints the active surface`);
 }
 
-const SELECT_REFS = { refPlain: '#ref-plain', refActive: '#ref-active', refActiveSurface: '#ref-active-surface', refPrimary: '#ref-primary' };
+const SELECT_REFS = { refPlain: '#ref-plain', refActive: '#ref-active', refActiveSurface: '#ref-active-surface', refPrimary: '#ref-primary',
+  refMuted: '#ref-muted', refActiveInMuted: '#ref-active-in-muted' };
 
 describe('state language: primary, pressed, active and filtered states (Refs 8802, R4)', () => {
   for (const theme of THEMES) {
@@ -168,11 +172,8 @@ describe('state language: primary, pressed, active and filtered states (Refs 880
       assert.equal(p.button.color, p.refPrimary.color, `primary button in ${theme} paints text-primary-foreground`);
       assertClears('primary label on its fill', ratio(p.button.ink, p.button.surface), AA_TEXT, theme);
       // The fill must read as a button, not a disabled tint (the council's
-      // "looks disabled" defect). Colorful keeps its pre-R4 purple accent,
-      // which sits on translucent glass, so the fill check covers light/dark.
-      if (theme !== 'colorful') {
-        assertClears('primary fill against the panel', ratio(p.button.surface, p.button.behind), AA_NON_TEXT, theme);
-      }
+      // "looks disabled" defect).
+      assertClears('primary fill against the panel', ratio(p.button.surface, p.button.behind), AA_NON_TEXT, theme);
     });
 
     it(`a pressed toggle and a checked radio wear the active state on a raised track in ${theme}`, { skip: CONTRAST_BROWSER_SKIP }, async () => {
@@ -244,7 +245,9 @@ describe('state language: primary, pressed, active and filtered states (Refs 880
       assertTokensPaint(p, theme);
       assert.equal(p.label.color, p.refActive.color, `active HUD chip label in ${theme} paints the active ink`);
       assert.notEqual(p.chip.backgroundImage, 'none', `active HUD chip in ${theme} layers the active overlay`);
-      assert.notEqual(p.label.color, p.neutral.color, `active and neutral HUD chips in ${theme} paint different ink`);
+      // IFClite: the active ink is the foreground ink, so the two chips differ
+      // by the active overlay, not by hue.
+      assert.notEqual(p.chip.backgroundImage, p.neutralChip.backgroundImage, `active and neutral HUD chips in ${theme} differ by the active overlay`);
       assertClears('active HUD chip label', ratio(p.label.ink, p.label.surface), AA_TEXT, theme);
     });
 

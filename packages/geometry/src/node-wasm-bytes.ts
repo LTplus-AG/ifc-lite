@@ -14,9 +14,7 @@ export async function readNodeWasmBytes(specifier: string): Promise<BufferSource
   if (!proc?.versions?.node || typeof window !== 'undefined') return undefined;
   const moduleSpecifier = 'node:module';
   const fsSpecifier = 'node:fs/promises';
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const nodeModule: any = await import(/* @vite-ignore */ moduleSpecifier);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const nodeFs: any = await import(/* @vite-ignore */ fsSpecifier);
   const path: string = nodeModule.createRequire(import.meta.url).resolve(specifier);
   return (await nodeFs.readFile(path)) as BufferSource;

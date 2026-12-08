@@ -72,7 +72,7 @@ impl AsyncRetainedExecutor for BrowserWorker {
 }
 
 pub(super) fn field(value: &JsValue, name: &str) -> Result<JsValue, BrowserError> {
-    js_sys::Reflect::get(value, &JsValue::from_str(name)).map_err(driver_error)
+    crate::js_catch::reflect_get(value, &JsValue::from_str(name)).map_err(driver_error)
 }
 fn invalid(message: &'static str) -> RuntimeFault {
     RuntimeFault::transport(message)

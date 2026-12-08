@@ -1,8 +1,8 @@
 {
-  "hash": "0x5672f88a51dc5fea",
-  "mesh_count": 6,
-  "vertex_count": 300,
-  "triangle_count": 232,
+  "hash": "0xf9542dc30cf4221f",
+  "mesh_count": 7,
+  "vertex_count": 513,
+  "triangle_count": 550,
   "voids_hash": "0xe20db54c093020fd",
   "void_host_count": 2,
   "material_colors_hash": "0x2c8ff21c7f9f5da3",
@@ -63,6 +63,15 @@
       "positions_hash": "0xc42face08bbfc5c5",
       "normals_hash": "0xf0285567a570a265",
       "indices_origin_hash": "0x891c764aab66dbb1"
+    },
+    {
+      "express_id": 900,
+      "geometry_class": 0,
+      "vertex_count": 213,
+      "triangle_count": 318,
+      "positions_hash": "0xad9054705283c7f8",
+      "normals_hash": "0x3d90d3bbf5aaad2d",
+      "indices_origin_hash": "0xe61fac6869d2deca"
     }
   ]
 }

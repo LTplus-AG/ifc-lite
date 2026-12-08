@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use super::outline::{approximate_arc_3pt_3d, same_point_3d, trim_polyline};
+use super::outline::trim_polyline;
 use super::ProfileProcessor;
 use crate::tessellation::scale_segments;
 use crate::{Error, Point3, Result, Vector3};
@@ -337,130 +337,5 @@ impl ProfileProcessor {
         }
         // Convert IFC parameter (0..N-1) to trim_polyline's local [0,1] domain
         Ok(trim_polyline(&points, s / max_param, e / max_param))
-    }
-
-    /// Process indexed polycurve in 3D space.
-    ///
-    /// IfcIndexedPolyCurve(Points, Segments, SelfIntersect) where Points is an
-    /// IfcCartesianPointList (2D or 3D). The 2D-only sibling at
-    /// `process_indexed_polycurve` is used for profile-defining curves; this
-    /// version is used as a directrix for IfcSweptDiskSolid and similar 3D
-    /// sweeps (issue #631 — IfcReinforcingBar stirrups).
-    ///
-    /// `IfcCartesianPointList2D` inputs are treated as planar at z=0 so the
-    /// behavior matches the 2D path on existing fixtures.
-    pub(super) fn process_indexed_polycurve_3d(
-        &self,
-        curve: &DecodedEntity,
-        decoder: &mut EntityDecoder,
-    ) -> Result<Vec<Point3<f64>>> {
-        let points_attr = curve
-            .get(0)
-            .ok_or_else(|| Error::geometry("IndexedPolyCurve missing Points".to_string()))?;
-
-        let points_list = decoder
-            .resolve_ref(points_attr)?
-            .ok_or_else(|| Error::geometry("Failed to resolve Points list".to_string()))?;
-
-        let coord_list = points_list
-            .get(0)
-            .and_then(|a| a.as_list())
-            .ok_or_else(|| Error::geometry("CartesianPointList missing CoordList".to_string()))?;
-
-        // Point-list rows are inline tuples, not CartesianPoint entities.
-        // Preserve row identity: a bad row refuses the curve, never shifts indices.
-        let dimension = match points_list.ifc_type.as_str() {
-            "IFCCARTESIANPOINTLIST2D" => 2,
-            "IFCCARTESIANPOINTLIST3D" => 3,
-            _ => {
-                return Err(Error::geometry(
-                    "Expected CartesianPointList2D or CartesianPointList3D",
-                ))
-            }
-        };
-        let all_points: Vec<Point3<f64>> = coord_list
-            .iter()
-            .map(|coord| {
-                let row = coord
-                    .as_list()
-                    .filter(|row| row.len() == dimension)
-                    .ok_or_else(|| Error::geometry("Invalid CartesianPointList row dimensions"))?;
-                crate::curve_source::point_values(row).map(Point3::from)
-            })
-            .collect::<Result<_>>()?;
-        let segments_attr = curve.get(1);
-        if segments_attr.is_none() || segments_attr.map(|a| a.is_null()).unwrap_or(true) {
-            return Ok(all_points);
-        }
-
-        let segments = segments_attr
-            .unwrap()
-            .as_list()
-            .ok_or_else(|| Error::geometry("Expected segments list".to_string()))?;
-
-        let mut result: Vec<Point3<f64>> = Vec::new();
-        for segment in segments {
-            let (is_arc, indices) = super::curves_2d::indexed_segment(segment);
-
-            let Some(indices) = indices else { continue };
-            let idx_values: Vec<usize> = indices
-                .iter()
-                .filter_map(|v| v.as_float())
-                // 1-indexed to 0-indexed; reject non-finite, <1, or fractional
-                // values (e.g. 1.9) instead of truncating them to a wrong vertex.
-                .filter_map(|f| {
-                    if !f.is_finite() || f < 1.0 || f.fract() != 0.0 {
-                        return None;
-                    }
-                    (f as usize).checked_sub(1)
-                })
-                .collect();
-
-            if is_arc && idx_values.len() == 3 {
-                let p1 = all_points.get(idx_values[0]).copied();
-                let p2 = all_points.get(idx_values[1]).copied();
-                let p3 = all_points.get(idx_values[2]).copied();
-                if let (Some(start), Some(mid), Some(end)) = (p1, p2, p3) {
-                    // Adaptive segment count: estimate sweep from chord vs.
-                    // mid-deviation, same heuristic as the 2D path.
-                    let chord = end - start;
-                    let chord_len = chord.norm();
-                    let mid_offset = mid
-                        - Point3::new(
-                            0.5 * (start.x + end.x),
-                            0.5 * (start.y + end.y),
-                            0.5 * (start.z + end.z),
-                        );
-                    let mid_dev = mid_offset.norm();
-                    // Sweep angle phi = 4*atan(2s/c) (s = sagitta, c = chord);
-                    // the old 2*acos(s/c) was inverted. Same fix as the 2D path.
-                    let arc_estimate = if chord_len > 1e-10 {
-                        4.0 * (2.0 * mid_dev / chord_len).atan()
-                    } else {
-                        0.5
-                    };
-                    let arc_base =
-                        (arc_estimate / std::f64::consts::FRAC_PI_2 * 8.0).ceil() as usize;
-                    let num_segments = scale_segments(arc_base, 4, 16, self.quality());
-                    let arc_points = approximate_arc_3pt_3d(start, mid, end, num_segments);
-                    for pt in arc_points {
-                        if !same_point_3d(result.last(), &pt) {
-                            result.push(pt);
-                        }
-                    }
-                }
-            } else {
-                // Line segment — IfcLineIndex permits any number of indices
-                for &idx in &idx_values {
-                    if let Some(&pt) = all_points.get(idx) {
-                        if !same_point_3d(result.last(), &pt) {
-                            result.push(pt);
-                        }
-                    }
-                }
-            }
-        }
-
-        Ok(result)
     }
 }

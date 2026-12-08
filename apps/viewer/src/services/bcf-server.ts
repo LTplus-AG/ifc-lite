@@ -57,14 +57,14 @@ export async function signInToBcfServer(
   signal?: AbortSignal,
 ): Promise<BcfServerConfig> {
   const api = await loadApi();
-  const { baseUrl, authInfo } = await api.discoverBcfService({ baseUrl: serverUrl, fetchFn: bcfFetch(signal) });
+  const service = await api.discoverBcfService({ baseUrl: serverUrl, fetchFn: bcfFetch(signal) });
   const token = await api.requestPasswordToken({
-    tokenUrl: requireSecureTokenUrl(authInfo.oauth2_token_url),
+    tokenUrl: requireSecureTokenUrl(service.authInfo.oauth2_token_url),
     username,
     password,
     fetchFn: bcfFetch(signal),
   });
-  return completeSignIn(baseUrl, token, undefined, signal);
+  return completeSignIn(service, token, undefined, signal);
 }
 
 /**
@@ -83,11 +83,12 @@ export async function signInWithToken(
   // Resolve the base ANONYMOUSLY before the token is used. Probing with the
   // token itself would send the user's secret to a candidate not yet known
   // to be a BCF service — for a Nexus space, its public web UI — so an
-  // ambiguous address costs one unauthenticated `/auth` request and the
-  // token then goes to exactly one address. An address that already names a
-  // path is unambiguous and skips discovery entirely.
-  const baseUrl = await api.resolveBcfServiceBaseUrl({ baseUrl: serverUrl, fetchFn: bcfFetch(signal) });
-  return completeSignIn(baseUrl, token, undefined, signal);
+  // ambiguous address costs one unauthenticated discovery, whose negotiated
+  // version is kept, and the token then goes to exactly one address. An
+  // address that already names a path skips discovery; completeSignIn then
+  // negotiates its version, also anonymously, before the token is sent.
+  const service = await api.resolveBcfService({ baseUrl: serverUrl, fetchFn: bcfFetch(signal) });
+  return completeSignIn(service, token, undefined, signal);
 }
 
 /**
@@ -102,14 +103,14 @@ export async function signInWithClientCredentials(
   signal?: AbortSignal,
 ): Promise<BcfServerConfig> {
   const api = await loadApi();
-  const { baseUrl, authInfo } = await api.discoverBcfService({ baseUrl: serverUrl, fetchFn: bcfFetch(signal) });
+  const service = await api.discoverBcfService({ baseUrl: serverUrl, fetchFn: bcfFetch(signal) });
   const token = await api.requestClientCredentialsToken({
-    tokenUrl: requireSecureTokenUrl(authInfo.oauth2_token_url),
+    tokenUrl: requireSecureTokenUrl(service.authInfo.oauth2_token_url),
     clientId,
     clientSecret,
     fetchFn: bcfFetch(signal),
   });
-  return completeSignIn(baseUrl, token, { clientId, clientSecret }, signal);
+  return completeSignIn(service, token, { clientId, clientSecret }, signal);
 }
 
 /**
@@ -164,7 +165,9 @@ async function refreshStoredToken(config: BcfServerConfig): Promise<string> {
     // The stored URL was already resolved at sign-in, so the candidate it
     // needs is the one tried first and no extra request is made.
     const profile = bcfServerProfile(config.serverUrl);
-    const { authInfo } = profile ? { authInfo: profile.authInfo } : await api.discoverBcfService({ baseUrl: config.serverUrl });
+    const { authInfo } = profile
+      ? { authInfo: profile.authInfo }
+      : await api.discoverBcfService({ baseUrl: config.serverUrl, version: config.bcfVersion });
     const tokenUrl = requireSecureTokenUrl(authInfo.oauth2_token_url);
     const profileFetch = profile ? { fetchFn: relayedFetch(profile) } : {};
     // OAuth-app sessions must present the app credentials on the refresh
@@ -271,7 +274,7 @@ export async function createConnectedClient(signal?: AbortSignal): Promise<BcfAp
   const send = bcfFetch(signal, profile ? relayedFetch(profile) : undefined);
   return new api.BcfApiClient({
     baseUrl: config.serverUrl,
-    ...(profile ? { version: profile.version } : {}),
+    version: profile?.version ?? config.bcfVersion,
     getAccessToken: tokens.getAccessToken,
     fetchFn: async (input, init) => {
       const response = await send(input, init);

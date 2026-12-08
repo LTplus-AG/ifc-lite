@@ -143,14 +143,18 @@ export async function fetchInfluxReadings(selection: InfluxSelection, token: str
   }
 }
 
-/** Matching keeps model-space identity; duplicate GUIDs across models and
- * competing series are both ambiguous, never resolved to a first match. */
-export function matchInfluxSeries<T extends { GlobalId: string }>(latest: Table, targets: readonly T[]) {
+/** Matching keeps model-space identity; duplicate keys across models and
+ * competing series are both ambiguous, never resolved to a first match.
+ * `keyOf` picks the target attribute the series tag is compared with
+ * (GlobalId by default). Targets whose key is empty never match. */
+export function matchInfluxSeries<T extends { GlobalId: string }>(latest: Table, targets: readonly T[], keyOf: (target: T) => string = target => target.GlobalId) {
   const byGuid = new Map<string, T[]>();
   for (const target of targets) {
-    const list = byGuid.get(target.GlobalId) ?? [];
+    const key = keyOf(target);
+    if (!key) continue;
+    const list = byGuid.get(key) ?? [];
     list.push(target);
-    byGuid.set(target.GlobalId, list);
+    byGuid.set(key, list);
   }
   const counts = new Map<string, number>();
   for (const row of latest.rows) {

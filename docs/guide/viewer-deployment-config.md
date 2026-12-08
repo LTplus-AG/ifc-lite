@@ -32,6 +32,9 @@ A host that embeds or deploys the viewer for its users can choose which features
 | `server.url` | The processing server the viewer asks for server-processed models: a path on the viewer's own origin starting with `/` (recommended; put the server behind your proxy there), or an absolute `https:` URL (`http:` is accepted on an HTTP viewer page or for `localhost`, `127.0.0.1`, and `[::1]`), with no query, fragment or credentials. Anything else, including a path whose `..` segments leave the origin, refuses the configuration. When present it overrides the build's `VITE_IFC_SERVER_URL`; without it the build-time URL still applies. In a build with `VITE_USE_SERVER=true` it also receives uploads of IFC files opened from disk. |
 | `open.processedModel` | A model the processing server has already processed, opened as soon as the viewer mounts. `sha256` is the SHA-256 of the source IFC (64 hex characters, either case). `bytes` is its size in bytes, a whole number; `0` when unknown (the model then streams and its size shows as unknown). `name` is the non-empty name to show. It needs a processing server: `server.url`, or the build's `VITE_IFC_SERVER_URL`. The IFC itself never reaches the browser: the viewer asks the processing server for the stored result by hash. With `open` set, a `?processed=` or `?model=` in the page URL is ignored and a collaboration link (`?room=`) does not join its room (each logged once), so none of them replaces the host's model. A host entry can also start a model with the `mountViewer` option `processedModel`. The returned handle has `openProcessedModel(model, options?)` to open one later and `setProcessingServerUrl(url)` to change the default processing server. See [opening processed models](./server.md#opening-a-stored-result-without-the-file). |
 | `open.federation` | Several processed models opened together as one federation. `id` names the federation (non-empty, at most 128 characters). `slots` lists 1 to 64 models; the first is the primary model, the others join it. Each slot has `slot` (the host's stable id for it, unique in the federation, at most 128 characters; the loaded model keeps it as its id), `label` (what the model list shows, at most 120 characters), `sha256`, `bytes` and `name` (as in `open.processedModel`), `visible` (whether it starts shown), and an optional `transform`. When `federation` is present the viewer uses it and ignores `processedModel`; see [Opening a federation](#opening-a-federation). |
+| `open.view` | A saved view to show once the models named beside it (`processedModel` or `federation`) have loaded: the camera, which models are shown, the hidden or isolated elements, and section planes. Unlike the rest it is lenient: a view this viewer cannot read (another shape, a newer version) is set aside, the models still open, and a host listening through window messages gets `start-view` `{ state: "refused", reason: "invalid-view", error }`. See [Saved views](#saved-views). Older viewers ignore it. |
+| `clash` | Clash rules the host defines, such as a coordination round's clash matrix: `{ name, rules }`, at most 500 rules. The clash panel lists them under **Project rules: name**, with those whose `enabled` is true selected, and **Run project rules** runs the selection. Each rule has `id` (unique, at most 128 characters), `name`, `a` and `b` (each `{ slots, selector }`: `slots` are slot ids of `open.federation`, `selector` an IFC type selector: `\|`-separated alternatives, each `*` or an IFC type name with an optional leading `!` (exclude) and trailing `*` (prefix), such as `*`, `IfcBeam\|IfcColumn` or `!IfcSpace`; `b: null` checks side A against itself), `mode` (`hard` or `clearance`), `tolerance` (metres, 0 to 1, used instead of the panel's tolerance), `clearance` (must be `null` in `hard` mode and a finite value greater than 0 and at most 10 metres in `clearance` mode), `reportTouch`, `severity` (`critical`, `major`, `minor`, `info`) and `enabled`. A rule reaches only the slots it names; a side without slots matches nothing. A run of selected rules that name a slot with no loaded geometry is refused, naming the slot, rather than reported as clean. The rules hold for the page only and do not change the user's own presets. A malformed rule refuses the configuration. Older viewers ignore it. |
+| `host.origin` | The exact origin of the page that embeds the viewer (`https://…`, or `http:` for `localhost`, `127.0.0.1`, `[::1]`; no path, no trailing slash). The viewer then talks to that page with window messages: see [Talking to the embedding page](#talking-to-the-embedding-page). `host.clashRuns` is `on-submit` (default) or `every-run`. |
 
 Members this version does not know are ignored, so a configuration written for a newer viewer still loads. Members it does know are checked strictly: a malformed `server` or `open` refuses the whole configuration, like any other invalid member.
 
@@ -68,20 +71,86 @@ A slot that cannot be opened (not stored, no access, server busy, or its propert
 
 Viewers older than this member ignore `federation` but refuse an `open` without `processedModel`. To keep them working, send `processedModel` too (for example the first slot's model): they open that one model, and this viewer opens the federation.
 
-## The feature catalogue
+## Saved views
 
-Every production build contains `features.json` next to `index.html`. The dev server answers the same path. It lists each switchable feature with a stable id, a group, an English label and a description of what the user loses:
+A saved view is plain JSON. The host keeps it; the viewer shows it and hands it back.
 
 ```json
 {
   "version": 1,
-  "groups": [{ "id": "privacy", "label": "Telemetry and privacy" }],
+  "camera": { "projection": "perspective", "position": [41.2, -18.7, 12.5], "direction": [-0.62, 0.71, -0.33], "up": [0, 0, 1], "fieldOfView": 55 },
+  "models": { "visible": ["arch", "struct"] },
+  "hidden": [{ "model": "struct", "globalId": "1hOSvn6df7F8_7GcBWlRGQ" }],
+  "isolated": [{ "model": "arch", "globalId": "0K7w7JN4X3Ae9wq8z_zF2v" }],
+  "section": { "planes": [{ "location": [0, 0, 3.2], "direction": [0, 0, 1] }] }
+}
+```
+
+| Member | Meaning |
+|---|---|
+| `camera` | `projection` is `perspective` or `orthographic`. `position`, `direction` and `up` are in the IFC world frame of the loaded models: project coordinates in metres, Z up, as in a BCF viewpoint; `direction` need not be unit length (the viewer normalises it). `fieldOfView` (degrees, perspective; 60 when omitted) or `viewToWorldScale` (the view height in metres, required for orthographic). |
+| `models` | `visible`: the model ids shown; `hidden`: the model ids hidden. A model id is a federation's slot id, or `processed:<sha256>` for a single processed model, so it is the same every time the model opens. A loaded model in neither list keeps its visibility, so a slot that was not loaded when the view was saved is not hidden on reopen. Without `hidden` (views from before it existed) every loaded model not in `visible` is hidden. Omitted: model visibility stays as the federation's `visible` flags left it. |
+| `hidden` | Elements hidden. `globalId` is the IFC GlobalId; `model` is the id of the model it belongs to, always written because discipline models may share a GlobalId. An element resolves only in the model it names, never in another; when that model is not open (a slot failed or never started) it is skipped. An element without `model` (older views) resolves only when exactly one open model has that GlobalId. Omitted: nothing is hidden. |
+| `isolated` | When present, only these elements are shown. When none of them is loaded (their slot failed), isolation is skipped and reported (`isolationSkipped`) rather than hiding everything. Omitted: nothing is isolated. |
+| `section.planes` | Clipping planes, as BCF clipping planes: the side `direction` points to is cut away. Omitted: no section. |
+
+Up to 200,000 elements or model ids per list and 64 planes. A model id or GlobalId has at most 128 characters, counted in code points as the JSON Schemas count them (an emoji is one, not two). Lists are read by index: a list with a hole (a sparse array) refuses the view. Unknown members are dropped.
+
+Applying a view reports what it did: `applied` (`models` whose visibility it set, how many elements it `hidden` as named and `isolated` once assemblies expand to their parts), `missingModels` (model ids it names that are not open), `missingElements` (how many elements resolved to nothing) and `skippedElements` (the first 100 of them, each with its list and reason: `model-not-loaded`, `not-in-model` or `ambiguous`), plus `isolationSkipped` when no isolated element resolved.
+
+A view in `open.view` is applied once every model of the request has loaded or failed, after the load's own camera fit, so the fit does not replace it. When some slots of a federation failed or never started, the view is applied to the slots that loaded; the others keep their failure row and Retry, and a slot loaded later by Retry does not move the camera again. A host that talks to the viewer through window messages gets the outcome as a `start-view` message (`complete`, `partial` with `missingSlots`, `dropped`, `failed` or `refused`). A file the user opens before then, whether it replaces the models or joins them, or another `openProcessedModel`, drops it.
+
+An entry that mounts the viewer itself has the same calls on the handle `mountViewer` returns:
+
+- `applyView(view)` shows a view, after any load in progress has settled, and resolves with `{ missingModels, missingElements }`. It rejects on a malformed view, before changing anything.
+- `captureView()` resolves with the current view in this shape.
+- `onViewSaved(listener)` registers a listener and returns its unsubscribe. While one is registered, the View tab shows **Save view**; choosing it calls every listener with `{ ok: true, view, unnamedElements }`, or `{ ok: false, error }` when the view could not be read (for example when the code that reads it could not be loaded) or would not apply again (more than 200,000 named hidden or isolated elements; the viewer then names the list in its failure message). Only for `ok: true` does the viewer say the view was handed over for saving, not that it was saved: storing it is the host's, which may still ask the person for a name, or refuse. `captureView()` returns the view as it is, without that limit.
+
+## Clash runs and decisions
+
+`onClashRunComplete(listener, options)` hands the host each clash run as `{ ok: true, document, documentV2? }`, with the viewer's review decisions on their findings. `document` is a version 1 run document (`@ifc-lite/clash`, `CLASH_RUN_DOCUMENT_JSON_SCHEMA`), as it always was; an Ignored decision appears there as plain `accepted`. `documentV2` is the same run as a version 2 document, present only when a decision carries a disposition: an Ignored decision is visible only there (`review.disposition: 'ignored'`, `getClashRunDocumentV2JsonSchema()`). The window-message bridge sends `documentV2` when there is one, else `document`; read both with `validateAnyClashRunDocument`. With `options.delivery: 'on-submit'` a run is delivered only when the user chooses **Submit to host** in the clash panel, which is shown while such a listener is registered; the default `'every-run'` delivers every finished run.
+
+Each clash can be marked open, resolved, accepted or ignored. Ignored is not a status of its own: it is `status: 'accepted'` with `disposition: 'ignored'`, so a reader that knows only the three statuses sees an accepted clash. `onClashDecision(listener, options)` calls the listener on every decision with `{ legacyKey, review, attribution, findings, run }`: `review` is the status, the `disposition` when there is one, the optional comment and the time, and `findings` lists the `id` and slot-qualified `key` of the matching findings in the latest run document delivered with the same `options` object (pass the object you gave `onClashRunComplete`). A decision is never attributed to an earlier run: `attribution` is `run` when the current run's document is the one the host was handed (then `findings` and `run` name it), `run-pending` when a newer run is on screen whose document the host does not have yet (being built, or an `on-submit` run not submitted), and `no-run` when no document is current; in the last two cases `findings` is empty and `run` is null. A decision set back to open with no comment is delivered too, so the host can clear its copy. The viewer keeps one decision per `legacyKey`, so when a GlobalId pair repeats across slots one decision covers every finding listed in `findings`. When the latest run's document could not be built, `findings` is empty and `run` is null rather than naming an older run. To show stored decisions when the viewer opens again, pass them to `applyClashDecisions([{ legacyKey, status, comment, disposition }])`; they are not delivered back to `onClashDecision`.
+
+## Talking to the embedding page
+
+A stock build has no handle a host page can call. With `host.origin` set, the viewer exchanges window messages with the window that embeds it (the parent frame, else the opener), and only with it: messages go to exactly `host.origin`, and a message from another window or origin is ignored.
+
+Messages from the viewer are `{ "source": "ifc-lite-viewer", "version": 1, "type", "payload" }`:
+
+| `type` | `payload` |
+|---|---|
+| `ready` | `{ clashRuns }`, once the viewer has mounted. |
+| `start-view` | How `open.view` went: `{ state: "complete" \| "partial", missingSlots, missingModels, missingElements }`, `{ state: "dropped" }` (another model was opened first), `{ state: "failed", error }`, or `{ state: "refused", reason }` with `reason` `webgpu-unavailable` (the browser cannot render, so no load started; a later Retry does not apply the view) or `invalid-view` (the view is not in a shape this viewer reads; `error` says why, and the models open without it). |
+| `view-saved` | `{ ok: true, view, unnamedElements }` when the user chooses **Save view** (`unnamedElements`: hidden or isolated elements left out for lack of a GlobalId), or `{ ok: false, error }`. |
+| `clash-run` | `{ ok: true, document, missingSlots }`: a run document, slots pinned to the federation's `slot` and `sha256`; `missingSlots` are configured slots the run did not cover (failed or not started). Sent when the user submits the run, or after every run with `clashRuns: "every-run"`. |
+| `clash-decision` | `{ legacyKey, review, attribution, findings, run }`, as `onClashDecision` delivers it. |
+| `reply` | `{ id, ok, result }` or `{ id, ok: false, error }`, answering a request. |
+
+Requests to the viewer are `{ "target": "ifc-lite-viewer", "id", "type", "payload" }`. `id` is a non-empty string or a number and is echoed in the reply. Every request is checked before anything runs: a missing or malformed `id`, an unknown `type` or a payload of the wrong shape gets an error reply, never an empty default. `type` is `apply-view` (payload: a saved view; result: the apply report above), `capture-view` (no payload; result: the current view) or `apply-clash-decisions` (payload: `[{ legacyKey, status, comment?, disposition? }]`; result: `{ written }`). Decisions are all or nothing: if any entry is malformed none is written, and the error names each bad entry.
+
+These are protocol version 1, unchanged and now deprecated: the viewer keeps serving them for at least three months or twelve weekly releases after version 2, and logs a console warning the first time a version 1 request arrives.
+
+### Version 2: a handshake and a private port
+
+New hosts use [`@ifc-lite/host-protocol`](https://github.com/LTplus-AG/ifc-lite/tree/main/packages/host-protocol#readme), the versioned contract: the message types and JSON Schemas above, `connectViewer()`, a `fakeViewer()` for tests, and recorded transcripts. The host posts `{ "target": "ifc-lite-viewer", "type": "hello", "protocol": { "major": 2, "minor": 0 } }` to the viewer window at exactly the viewer's origin, transferring a `MessagePort`. The viewer accepts it only from the embedding window at exactly `host.origin`, and answers on that port with its version and capabilities (`view.apply`, `view.capture`, `view.saved`, `clash.run`, `clash.decisions`), or refuses it there (another major, a malformed hello). A new hello replaces the open connection, whose port gets `bye`, so a host page that reloads can connect again; with `connection.resume` (protocol 2.1) the reloaded page also gets the events its previous page missed, when it names where that page left off (see the package's README). The same requests, replies and events then travel on the port. A host enables a feature by its capability, never by comparing versions; a minor release only adds. Events the host asked for go on the port instead of the window; the rest still go out as window messages.
+
+## The feature catalogue
+
+Every production build contains `features.json` next to `index.html`. The dev server answers the same path. It lists each switchable feature with a stable id, a group, an English label and a description of what the user loses. `translations` holds the same text in other languages by language tag (German, `de`, for every group and feature); fall back to the English text for a language it does not hold. `audience: "deployment"` marks a feature that concerns the deployment (telemetry, third-party services, links to the product) rather than the users' work, so a host can keep it to whoever runs the deployment:
+
+```json
+{
+  "version": 1,
+  "groups": [{ "id": "privacy", "label": "Telemetry and privacy", "translations": { "de": { "label": "Telemetrie und Datenschutz" } } }],
   "features": [
     {
       "id": "privacy.notice",
       "group": "privacy",
+      "audience": "deployment",
       "label": "Privacy notice",
-      "description": "The first-visit notice about the local action log and hosted analytics."
+      "description": "The first-visit notice about the local action log and hosted analytics.",
+      "translations": { "de": { "label": "Datenschutzhinweis", "description": "Der Hinweis beim ersten Besuch zum lokalen Aktionsprotokoll und zur Analyse." } }
     }
   ]
 }
@@ -89,7 +158,7 @@ Every production build contains `features.json` next to `index.html`. The dev se
 
 Read the catalogue from the viewer build you serve and render your switches from it. Do not hardcode ids: the build you serve is the one that knows which features it can hide. An id is never renamed or reused once shipped.
 
-The source of the catalogue is `apps/viewer/src/lib/features/catalogue.ts`.
+The source of the catalogue is `apps/viewer/src/lib/features/catalogue.ts`, its German text `catalogue.de.ts`.
 
 ## Handing the configuration to the viewer
 
@@ -135,6 +204,7 @@ The embed viewer (`apps/viewer-embed`) does not take a configuration yet: it sta
 - `automate.extensions` off does not start installed extensions.
 - `ai.assistant` off hides every AI surface, and Flow runs get no model, so AI nodes are refused.
 - `collab.sessions` also needs a collaboration server configured in the build (`VITE_COLLAB_ENABLED`).
+- Turning off `files.oci-registry` or `files.sources` hides the OCI Registry setting and blocks registry links in the viewer. Where both are available, users can turn on OCI Registry in **Settings → Feature Flags**.
 - `edit.placement` moves whole models and edits their georeferencing. Georeferencing is model data, so its editing also needs `edit.model`; repositioning a model does not.
 - `privacy.third-party` off stops the hosted icon font (the model tree then shows one generic icon per class), map tiles, bSDD (the Properties tab, the semantic profile search and the AI agent's bSDD tools), the 3D world context, the Swiss site context and surface runoff sections of the Georeference panel (they fetch from geo.admin.ch), and the projection and terrain lookups that ask epsg.io, cdn.proj.org and Open-Meteo.
 - `export.files` covers saving the model as a file, including script and extension downloads. Reports and other files that panels save (lists, BCF, IDS reports, drawings) are not covered yet.

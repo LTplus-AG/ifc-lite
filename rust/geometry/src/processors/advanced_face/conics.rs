@@ -88,7 +88,7 @@ pub(super) fn sample_circle_edge_curve(
 
     // ~12° per segment at Medium, clamped to keep simple half-turns affordable;
     // scaled by quality.
-    let n_base = (delta / (TAU / 30.0)).ceil() as usize;
+    let n_base = (delta / tol::EDGE_SEGMENT_ANGLE).ceil() as usize;
     let n_segments = scale_segments(n_base, 2, 32, quality);
 
     let mut points = Vec::with_capacity(n_segments);
@@ -160,7 +160,7 @@ pub(super) fn sample_ellipse_edge_curve(
         (cw_delta, -1.0_f64)
     };
 
-    let n_base = (delta / (TAU / 30.0)).ceil() as usize;
+    let n_base = (delta / tol::EDGE_SEGMENT_ANGLE).ceil() as usize;
     let n_segments = scale_segments(n_base, 2, 32, quality);
 
     let mut points = Vec::with_capacity(n_segments);

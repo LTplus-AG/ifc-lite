@@ -1,0 +1,127 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/* IFClite chrome: dialog, toast, title block, mark and wordmark. Part of base.css; tokens only. */
+
+/* ── dialog ───────────────────────────────────────────────────────────── */
+
+.ifl-dialog {
+  box-sizing: border-box;
+  width: min(560px, calc(100vw - 2 * var(--ifl-space-4)));
+  padding: 0;
+  border: 1px solid var(--ifl-ink);
+  border-radius: var(--ifl-radius);
+  background: var(--ifl-card);
+  color: var(--ifl-ink);
+  box-shadow: none;
+}
+
+/* The scrim darkens in both themes; ink would lighten a dark page. */
+.ifl-dialog::backdrop {
+  background: var(--ifl-scrim);
+}
+
+.ifl-dialog__header,
+.ifl-dialog__body,
+.ifl-dialog__footer {
+  padding: var(--ifl-space-4) var(--ifl-space-5);
+}
+
+.ifl-dialog__header {
+  border-bottom: 1px solid var(--ifl-line);
+  font-size: var(--ifl-text-lg);
+  font-weight: 600;
+}
+
+.ifl-dialog__footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--ifl-space-3);
+  border-top: 1px solid var(--ifl-line);
+}
+
+/* ── toast ────────────────────────────────────────────────────────────── */
+
+.ifl-toast {
+  display: flex;
+  align-items: center;
+  gap: var(--ifl-space-4);
+  padding: var(--ifl-space-3) var(--ifl-space-4);
+  border-radius: var(--ifl-radius);
+  background: var(--ifl-ink);
+  color: var(--ifl-paper);
+  font-family: var(--ifl-mono);
+  font-size: var(--ifl-text-sm);
+}
+
+.ifl-toast .ifl-btn--text {
+  color: var(--ifl-paper);
+}
+
+.ifl-toast .ifl-btn:focus-visible {
+  outline-color: var(--ifl-paper);
+}
+
+/* ── title block ──────────────────────────────────────────────────────── */
+
+/* The rules belong to the cells (right and bottom) and the block (top and
+   left), so an incomplete last row stays open paper instead of a filled box. */
+.ifl-titleblock {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  border-top: 1px solid var(--ifl-ink);
+  border-left: 1px solid var(--ifl-ink);
+}
+
+.ifl-titleblock__cell {
+  display: grid;
+  align-content: start;
+  gap: var(--ifl-space-1);
+  padding: var(--ifl-space-2) var(--ifl-space-3);
+  border-right: 1px solid var(--ifl-ink);
+  border-bottom: 1px solid var(--ifl-ink);
+}
+
+.ifl-titleblock__key {
+  color: var(--ifl-ink-3);
+  font-family: var(--ifl-mono);
+  font-size: var(--ifl-text-xs);
+  letter-spacing: var(--ifl-tracking);
+  text-transform: uppercase;
+}
+
+.ifl-titleblock__value {
+  color: var(--ifl-ink);
+  font-size: var(--ifl-text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── mark and wordmark ────────────────────────────────────────────────── */
+/* Inline the SVG from mark/mark.svg; an <img> cannot inherit these colours. */
+
+.ifl-mark {
+  display: inline-block;
+  height: 1em;
+  width: auto;
+  color: var(--ifl-ink);
+  vertical-align: -0.125em;
+}
+
+.ifl-mark .a {
+  color: var(--ifl-red);
+}
+
+/* The name is always "IFClite": never uppercase, never split. */
+.ifl-wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  color: var(--ifl-ink);
+  font-family: var(--ifl-sans);
+  font-variation-settings: var(--ifl-wide);
+  letter-spacing: -0.01em;
+  line-height: 1;
+  text-transform: none;
+  white-space: nowrap;
+}

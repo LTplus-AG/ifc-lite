@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { Suspense, useEffect, useState } from 'react';
+import { isLocalRegistryConfigured } from '@/lib/features/registry';
 import { lazyChunk } from '@/lib/lazy-chunk';
 
 const RegistrySource = lazyChunk(() => import('./RegistrySource').then(module => ({ default: module.RegistrySource })));
@@ -22,8 +23,8 @@ export function RegistrySources({ expanded, navigationDisabled, onBusyChange, on
     return () => onBusyChange(false);
   }, [busy, onBusyChange]);
   return <Suspense fallback={null}>
-    <RegistrySource expanded={expanded} navigationDisabled={navigationDisabled || publicationBusy}
-      onBusyChange={setBrowserBusy} onToggle={onToggle} />
+    {isLocalRegistryConfigured() && <RegistrySource expanded={expanded} navigationDisabled={navigationDisabled || publicationBusy}
+      onBusyChange={setBrowserBusy} onToggle={onToggle} />}
     <li className="rounded border p-3">
       <OciPushTo disabled={navigationDisabled || browserBusy} onBusyChange={setPublicationBusy} />
     </li>

@@ -6,6 +6,7 @@
 //! per the house pattern (`stream_meta.rs`) rather than inlined, so
 //! `curves.rs` stays under the module-size ratchet.
 
+use super::super::bspline_budget::MAX_BSPLINE_EDGE_SEGMENTS;
 use super::*;
 use ifc_lite_core::EntityDecoder;
 use std::time::{Duration, Instant};
@@ -320,4 +321,168 @@ fn issue_7779_curve_and_vertex_leaf_admission() {
         );
         assert_eq!(decoder.refused_record_ids(), [2]);
     }
+}
+
+/// The outer rim of the buildingSMART Annex E basin
+/// (`basin-advanced-brep.ifc` #540): a closed periodic cubic over 7 control
+/// points (4 distinct), about 305 mm across, in a millimetre file. Control
+/// points are multiplied by `scale`.
+fn basin_rim_content(scale: f64) -> String {
+    let p = |x: f64, y: f64| format!("({:.15E},{:.15E})", x * scale, y * scale);
+    let (a, b, c, d) = (p(457.685108750143, 177.051077752302), p(0.0, 314.739310246865),
+        p(-457.685108750141, 177.051077752299), p(0.0, -318.77998625438));
+    format!(
+        "#1=IFCCARTESIANPOINT({a});\n#2=IFCCARTESIANPOINT({b});\n#3=IFCCARTESIANPOINT({c});\n\
+         #4=IFCCARTESIANPOINT({d});\n\
+         #10=IFCBSPLINECURVEWITHKNOTS(3,(#1,#2,#3,#4,#1,#2,#3),.UNSPECIFIED.,.T.,.T.,\
+         (1,1,1,1,1,1,1,1,1,1,1),(-7.,-6.,-5.,-4.,-3.,-2.,-1.,0.,1.,2.,3.),.UNSPECIFIED.);\n\
+         #20=IFCPROJECT('0001projectaaaaaaaaaaa',$,'P',$,$,$,$,$,#21);\n\
+         #21=IFCUNITASSIGNMENT((#22));\n\
+         #22=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n"
+    )
+}
+
+/// The rim sampled as one closed edge, forward or reversed: the start vertex
+/// plus interior samples, with the start appended to close the loop.
+fn sample_rim(content: &str, forward: bool, quality: TessellationQuality) -> (Vec<Point3<f64>>, BSplineCurve) {
+    let mut decoder = EntityDecoder::new(content);
+    let curve = decoder.decode_by_id(10).unwrap();
+    let parsed = parse_bspline_curve(&curve, &mut decoder).unwrap().unwrap();
+    let start = parsed.at(parsed.domain().0);
+    let mut pts = sample_bspline_edge_curve(&curve, &start, forward, &mut decoder, quality).unwrap();
+    pts.push(start);
+    (pts, parsed)
+}
+
+/// Largest distance from the curve (densely evaluated) to the closed polyline.
+fn worst_chord_deviation(pts: &[Point3<f64>], parsed: &BSplineCurve) -> f64 {
+    let segment = |p: &Point3<f64>, a: &Point3<f64>, b: &Point3<f64>| {
+        let ab = b - a;
+        let s = ((p - a).dot(&ab) / ab.norm_squared()).clamp(0.0, 1.0);
+        (p - (a + ab * s)).norm()
+    };
+    let (t0, t1) = parsed.domain();
+    (0..=20_000)
+        .map(|i| parsed.at(t0 + (t1 - t0) * i as f64 / 20_000.0))
+        .map(|p| pts.windows(2).map(|w| segment(&p, &w[0], &w[1])).fold(f64::INFINITY, f64::min))
+        .fold(0.0, f64::max)
+}
+
+/// Largest shortfall of the closed polyline's x/y extent against the curve's.
+fn extent_shortfall(pts: &[Point3<f64>], parsed: &BSplineCurve) -> f64 {
+    let (t0, t1) = parsed.domain();
+    let dense: Vec<_> = (0..=20_000).map(|i| parsed.at(t0 + (t1 - t0) * i as f64 / 20_000.0)).collect();
+    let extent = |pts: &[Point3<f64>], axis: usize| {
+        let values = pts.iter().map(|p| p[axis]);
+        (values.clone().fold(f64::INFINITY, f64::min), values.fold(f64::NEG_INFINITY, f64::max))
+    };
+    (0..2)
+        .map(|axis| {
+            let ((lo, hi), (c_lo, c_hi)) = (extent(pts, axis), extent(&dense, axis));
+            (lo - c_lo).max(c_hi - hi)
+        })
+        .fold(0.0, f64::max)
+}
+
+/// A B-spline edge took a fixed 4..16 segments whatever its size, so the
+/// basin's 915 mm-wide rim became a 14-gon (8.9 mm worst chord) and every face
+/// trimmed by it shrank by the sagitta: 8.8 mm of bbox against IfcOpenShell.
+/// Chords now split while they miss 0.5 mm and turn more than a circle edge's
+/// 12 degree step: 44 segments, extent within 0.4 mm, worst chord 3.0 mm (a
+/// 12 degree step on the rim's flattest, about 550 mm radius, side).
+#[test]
+fn bspline_rim_edge_follows_the_curve() {
+    let content = basin_rim_content(1.0);
+    let (pts, parsed) = sample_rim(&content, true, TessellationQuality::Medium);
+    let (shortfall, worst) = (extent_shortfall(&pts, &parsed), worst_chord_deviation(&pts, &parsed));
+    let segments = pts.len() - 1;
+    assert!(shortfall < 1.0, "{segments} segments: extent {shortfall} mm short of the curve");
+    assert!(worst < 3.5, "{segments} segments: worst chord deviation {worst} mm");
+    // Finer quality halves the step and quarters the tolerance.
+    let (fine, _) = sample_rim(&content, true, TessellationQuality::High);
+    let fine_worst = worst_chord_deviation(&fine, &parsed);
+    assert!(fine_worst < worst / 3.0, "High: worst chord deviation {fine_worst} mm against Medium {worst} mm");
+}
+
+/// Two faces walk a shared edge in opposite senses; both must see the same
+/// points, or the trimmed faces open a crack along it.
+#[test]
+fn reversed_bspline_edge_has_the_same_points() {
+    let content = basin_rim_content(1.0);
+    let (forward, _) = sample_rim(&content, true, TessellationQuality::Medium);
+    let (mut reversed, _) = sample_rim(&content, false, TessellationQuality::Medium);
+    reversed.reverse();
+    assert_eq!(forward, reversed);
+}
+
+/// A curve that keeps turning (a cubic spiral, eight control points a turn
+/// for eight turns, a kilometre across, so the chord tolerance never stops
+/// it) stops at the deterministic cap, scaled by quality.
+#[test]
+fn bspline_edge_refinement_is_capped() {
+    let mut content = String::new();
+    for i in 0..64 {
+        let (angle, radius) = (i as f64 * std::f64::consts::TAU / 8.0, 1000.0 * (1.0 + i as f64 / 8.0));
+        content.push_str(&format!("#{}=IFCCARTESIANPOINT(({:.6},{:.6},0.));\n", i + 1, radius * angle.cos(), radius * angle.sin()));
+    }
+    let refs: Vec<String> = (1..=64).map(|i| format!("#{i}")).collect();
+    let knots: Vec<String> = (0..61).map(|i| format!("{i}.")).collect();
+    let mults: Vec<&str> = (0..61).map(|i| if i == 0 || i == 60 { "4" } else { "1" }).collect();
+    content.push_str(&format!(
+        "#100=IFCBSPLINECURVEWITHKNOTS(3,({}),.UNSPECIFIED.,.F.,.F.,({}),({}),.UNSPECIFIED.);\n",
+        refs.join(","),
+        mults.join(","),
+        knots.join(",")
+    ));
+    for quality in [TessellationQuality::Medium, TessellationQuality::Highest] {
+        let mut decoder = EntityDecoder::new(&content);
+        let curve = decoder.decode_by_id(100).unwrap();
+        let start = Point3::new(1000.0, 0.0, 0.0);
+        let pts = sample_bspline_edge_curve(&curve, &start, true, &mut decoder, quality).unwrap();
+        let cap = (MAX_BSPLINE_EDGE_SEGMENTS as f64 * quality.density_factor()) as usize;
+        assert_eq!(pts.len(), cap, "{quality:?}: start + {} interior samples, cap {cap}", pts.len() - 1);
+    }
+}
+
+/// A long gentle edge (60 degrees of a 10 m circle in a mm file, a 6-segment
+/// grid of 10 degree chords) keeps its grid although each chord misses 0.5 mm
+/// by far: it already turns less than a circle edge's 12 degree step.
+#[test]
+fn gentle_bspline_edge_keeps_its_grid() {
+    let (r, half) = (10_000.0_f64, std::f64::consts::PI / 6.0);
+    let content = format!(
+        "#1=IFCCARTESIANPOINT(({r:.6},0.,0.));\n#2=IFCCARTESIANPOINT(({r:.6},{:.6},0.));\n\
+         #3=IFCCARTESIANPOINT(({:.6},{:.6},0.));\n\
+         #10=IFCRATIONALBSPLINECURVEWITHKNOTS(2,(#1,#2,#3),.CIRCULARARC.,.F.,.F.,(3,3),(0.,1.),\
+         .UNSPECIFIED.,(1.,{:.17E},1.));\n\
+         #20=IFCPROJECT('0001projectaaaaaaaaaaa',$,'P',$,$,$,$,$,#21);\n\
+         #21=IFCUNITASSIGNMENT((#22));\n\
+         #22=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n",
+        r * half.tan(),
+        r * (2.0 * half).cos(),
+        r * (2.0 * half).sin(),
+        half.cos()
+    );
+    let mut decoder = EntityDecoder::new(&content);
+    let curve = decoder.decode_by_id(10).unwrap();
+    let start = Point3::new(r, 0.0, 0.0);
+    let pts = sample_bspline_edge_curve(&curve, &start, true, &mut decoder, TessellationQuality::Medium).unwrap();
+    assert_eq!(pts.len(), 6, "start + 5 interior samples of the 6-segment grid");
+    // High doubles the grid (5 degree chords) and halves the step to 6.
+    let pts = sample_bspline_edge_curve(&curve, &start, true, &mut decoder, TessellationQuality::High).unwrap();
+    assert_eq!(pts.len(), 12, "High: start + 11 interior samples of the 12-segment grid");
+}
+
+/// A curve whose grid chords already meet the tolerance keeps the grid: a
+/// straight cubic (collinear control points) takes exactly its 4..16 grid.
+#[test]
+fn straight_bspline_edge_keeps_its_grid() {
+    let content = "#1=IFCCARTESIANPOINT((0.,0.,0.));\n#2=IFCCARTESIANPOINT((1.,0.,0.));\n\
+         #3=IFCCARTESIANPOINT((2.,0.,0.));\n#4=IFCCARTESIANPOINT((3.,0.,0.));\n\
+         #10=IFCBSPLINECURVEWITHKNOTS(3,(#1,#2,#3,#4),.UNSPECIFIED.,.F.,.F.,(4,4),(0.,1.),.UNSPECIFIED.);\n";
+    let mut decoder = EntityDecoder::new(content);
+    let curve = decoder.decode_by_id(10).unwrap();
+    let start = Point3::new(0.0, 0.0, 0.0);
+    let pts = sample_bspline_edge_curve(&curve, &start, true, &mut decoder, TessellationQuality::Medium).unwrap();
+    assert_eq!(pts.len(), 8, "start + 7 interior samples of the 8-segment grid");
 }

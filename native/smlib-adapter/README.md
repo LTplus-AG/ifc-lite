@@ -45,13 +45,13 @@ durable face provenance is provided.
 
 Prerequisites: CMake >= 3.20, Ninja, C/C++17 compilers, Python 3 (test runner
 only) and an unmodified checkout of `NVIDIA-Omniverse/usd-brep` at
-`c9c5979f04cea8c38213004d4f04df0dcfb40d05`. The build checks the revision,
+`9701dd0cf4b8f4fe379290b3032e9407deb220df`. The build checks the revision,
 tracked changes and untracked SMLib/SM_API files, and compiles the minimal
 core/API without TBB, OpenUSD or Python. No upstream patches are applied.
 
 ```sh
 git clone https://github.com/NVIDIA-Omniverse/usd-brep.git /path/to/usd-brep
-git -C /path/to/usd-brep checkout c9c5979f04cea8c38213004d4f04df0dcfb40d05
+git -C /path/to/usd-brep checkout 9701dd0cf4b8f4fe379290b3032e9407deb220df
 
 cmake -S native/smlib-adapter -B build/smlib -G Ninja \
   -DCMAKE_BUILD_TYPE=Release -DSMLIB_SOURCE=/path/to/usd-brep

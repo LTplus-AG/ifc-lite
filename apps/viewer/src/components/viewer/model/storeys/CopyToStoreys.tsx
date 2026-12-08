@@ -21,6 +21,7 @@ import { copySourceSummary } from './copy-summary';
 import { loadStoreyToastAction } from './storey-toast';
 import { showCopiedStoreys } from './storey-toast-actions';
 import { formatStoreyElevation } from '../StoreyPicker';
+import { yieldForPaint } from '@ifc-lite/data';
 
 /** #9296: one transform per storey, one atomic copy, one undo step. */
 export function CopyToStoreys({ onDone, onBack }: { onDone?: () => void; onBack?: () => void } = {}) {
@@ -75,7 +76,7 @@ export function CopyToStoreys({ onDone, onBack }: { onDone?: () => void; onBack?
       const sources = copySources(useViewerStore.getState(), selection.modelId, selection.ids);
       if ('refusal' in sources) throw new Error(sources.refusal);
       for (const [index, targetStoreyId] of [...picked].entries()) {
-      await new Promise<void>(resolve => setTimeout(resolve, 0));
+      await yieldForPaint();
       if (generation.current !== token) return;
       const plane = buildStoreyWorkplane(useViewerStore.getState(), selection.modelId, targetStoreyId, 0);
       if (!isWorkplane(plane)) throw new Error(t('storeyManager.copy.stale'));

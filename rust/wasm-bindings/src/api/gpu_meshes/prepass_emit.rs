@@ -61,7 +61,7 @@ pub(super) fn emit_scanned(
             "malformedRecordFound",
             &malformed_record_found.into(),
         ); // #3695
-        on_event.call1(&JsValue::NULL, &index_event.into())?;
+        crate::js_catch::call1(on_event, &JsValue::NULL, &index_event.into())?;
     }
 
     if let Some(facts) = discovery.sparse.take() {
@@ -87,7 +87,7 @@ pub(super) fn emit_scanned(
         let styles_event =
             super::prepass_sharded::styles_payload(&resolved, &geometry_finishes, &mut decoder);
         crate::api::set_js_prop(&styles_event, "type", &"styles".into());
-        on_event.call1(&JsValue::NULL, &styles_event.into())?;
+        crate::js_catch::call1(on_event, &JsValue::NULL, &styles_event.into())?;
     }
 
     let want_types = !skip_type_geometry

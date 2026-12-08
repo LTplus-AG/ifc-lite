@@ -85,6 +85,17 @@ mod tests {
         assert_eq!(schema_line(&step_to("IFC4X3", None)), "FILE_SCHEMA(('IFC4X3'));");
     }
 
+    /// An IFC 4.4 draft is the IFC4X3 family: an IFC4X3 target is not a
+    /// conversion, so the draft's own token is kept; a real conversion
+    /// declares its target.
+    #[test]
+    fn ifc4x4_draft_keeps_its_token_unless_converted() {
+        let draft = "FILE_SCHEMA(('IFC4X4_DEV_20250101'));";
+        assert_eq!(schema_line(&step_to("IFC4X4_DEV_20250101", None)), draft);
+        assert_eq!(schema_line(&step_to("IFC4X4_DEV_20250101", Some("IFC4X3"))), draft);
+        assert_eq!(schema_line(&step_to("IFC4X4_DEV_20250101", Some("IFC4"))), "FILE_SCHEMA(('IFC4'));");
+    }
+
     /// #5351: an explicit IFC4X3 merge target is declared as IFC4X3_ADD2; with
     /// no target the first model's own token is kept.
     #[test]

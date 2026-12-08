@@ -307,7 +307,7 @@ test('the gate passes on the repo and states its counts', () => {
   assert.equal(r.status, 0, output);
   assert.match(
     output,
-    /check-source-text-assertions: OK \(27 allowlisted, \d+ marked, 0 new\)/,
+    /check-source-text-assertions: OK \(23 allowlisted, \d+ marked, 0 new\)/,
     'a pass must state the numbers, not merely exit 0',
   );
 });
@@ -318,9 +318,7 @@ test('the gate passes on the repo and states its counts', () => {
 // this asserts the DETECTOR still sees them, which the allowlist alone cannot.
 test('the narrowing kept every file the flat detector flagged', () => {
   const expected = [
-    'apps/viewer/src/components/viewer/colorful-popover-opacity.test.ts',
     'apps/viewer/src/hooks/modelLoadedGeometryProps.test.ts',
-    'packages/create-ifc-lite/test/config-fixers.test.ts',
     'packages/geometry/src/prepass-class-spans.test.ts',
   ];
   for (const rel of expected) {

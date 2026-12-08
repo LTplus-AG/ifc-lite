@@ -278,6 +278,8 @@ it('NEW-3: blank IFC restore never computes a spatial key or starts a worker', a
     const root = createRoot(host);
     const Restore = () => {
       rendering = true;
+      // Called on every render; the try only clears the probe flag if the hook throws.
+      // eslint-disable-next-line react-hooks/rules-of-hooks
       try { useDrawingMarkupRestoreOnLoad(); } finally { rendering = false; }
       return null;
     };

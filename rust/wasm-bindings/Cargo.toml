@@ -86,7 +86,7 @@ ifc-lite-clash = { workspace = true, optional = true }
 # encoder out of the default engine; native exporters retain the feature.
 ifc-lite-export = { workspace = true, default-features = false, optional = true }
 ifc-lite-landxml = { workspace = true, optional = true }
-js-sys = "=0.3.103"
+js-sys = "=0.3.107"
 # `ifc-lite-geometry` uses rayon `par_iter` (e.g. FacetedBrep
 # preprocessing). On wasm32 there is no thread pool, so it runs
 # serially — but rayon-core still needs `web_spin_lock` to compile and
@@ -98,20 +98,20 @@ rayon-core = { version = "1", features = ["web_spin_lock"] }
 rustc-hash.workspace = true
 serde.workspace = true
 serde-wasm-bindgen = "=0.6.5"
-wasm-bindgen = "=0.2.126"
+wasm-bindgen = "=0.2.130"
 tracing = { workspace = true, optional = true, features = ["std"] }
-web-sys = { version = "=0.3.103", features = ["console", "Performance", "Window"] }
+web-sys = { version = "=0.3.107", features = ["console", "Performance", "Window"] }
 
 # Retained browser executor (feature `retained-browser` only): awaits the
 # private driver's Promises. Same pin as the rest of the workspace.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-wasm-bindgen-futures = { version = "=0.4.76", optional = true }
+wasm-bindgen-futures = { version = "=0.4.80", optional = true }
 
 [dev-dependencies]
 ifc-lite-processing = { workspace = true, features = ["parity-test-support"] }
 # Test-only (publish = false). Path-only: cargo strips it when packaging.
 ifc-lite-testkit = { path = "../testkit" }
-wasm-bindgen-test = "=0.3.76"
+wasm-bindgen-test = "=0.3.80"
 
 [lints]
 workspace = true

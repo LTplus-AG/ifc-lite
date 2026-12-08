@@ -1,0 +1,16 @@
+{
+  "name": "v2-handshake",
+  "description": "Version 2: the host's hello with a port, the viewer's hello on it, requests and replies over the port, and the host's bye.",
+  "version": 2,
+  "steps": [
+    {"via": "window", "from": "host", "message": {"target": "ifc-lite-viewer", "type": "hello", "protocol": {"major": 2, "minor": 0}}, "note": "Transfers a MessagePort."},
+    {"via": "port", "from": "viewer", "message": {"type": "hello", "protocol": {"major": 2, "minor": 1}, "capabilities": ["view.apply", "view.capture", "view.saved", "clash.run", "clash.decisions", "connection.resume"], "clashRuns": "on-submit"}},
+    {"via": "port", "from": "host", "message": {"type": "apply-clash-decisions", "id": 1, "payload": []}},
+    {"via": "port", "from": "viewer", "message": {"type": "reply", "id": 1, "ok": true, "result": {"written": 0}}},
+    {"via": "port", "from": "host", "message": {"type": "capture-view", "id": 2, "payload": {}}, "outsideSchema": true},
+    {"via": "port", "from": "viewer", "message": {"type": "reply", "id": 2, "ok": false, "error": "capture-view: takes no payload"}},
+    {"via": "port", "from": "host", "message": {"type": "select", "id": 3, "payload": []}, "outsideSchema": true},
+    {"via": "port", "from": "viewer", "message": {"type": "reply", "id": 3, "ok": false, "error": "unknown message type \"select\""}, "note": "A type this viewer does not offer (a newer minor's) gets an error reply."},
+    {"via": "port", "from": "host", "message": {"type": "bye"}}
+  ]
+}

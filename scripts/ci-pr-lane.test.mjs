@@ -19,7 +19,9 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 
-import { BATCH_BRANCH_PREFIX, FAST_REDUCED_JOBS, FAST_SKIPPED_JOBS, FULL_LABEL, decideLane, laneFromOutput, verifyLane } from './ci-pr-lane.mjs';
+import { BATCH_REF_EXPRESSION, QUEUE_PUSH_EXPRESSION, QUEUE_REF_PREFIXES } from './lib/queue-ref.mjs';
+import { FAST_REDUCED_JOBS, FAST_SKIPPED_JOBS, FULL_LABEL, decideLane, isBatch, laneFromOutput, verifyLane } from './ci-pr-lane.mjs';
+import { FAST_SKIPPED_JOB_NAMES, ranFullLane } from './ci-full-oneshot.mjs';
 import { matrixSkipAliases, parseWorkflowJobs } from './lib/pr-review-signal.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -249,8 +251,10 @@ test('WIRING: the aggregate verifies the lane before judging, and needs every li
 
 test('WIRING: viewer-e2e moves to the merge queue in fast mode, so it runs somewhere', () => {
   assert.match(jobs['viewer-e2e'].if, /github\.event_name == 'merge_group' && vars\.CI_PR_LANE == 'fast'/); // @source-text-assertion-ok workflow wiring pin: the subject IS the YAML; there is no runtime to drive instead
+  // Uploaded on every run (build-checks reads it too), so every viewer-e2e trigger has it.
   const upload = jobs.build.steps.find((s) => s.name === 'Upload viewer app build');
-  assert.match(upload.if, /github\.event_name == 'merge_group' && vars\.CI_PR_LANE == 'fast'/); // @source-text-assertion-ok workflow wiring pin: the subject IS the YAML; there is no runtime to drive instead
+  assert.ok(upload, 'build uploads the viewer app build');
+  assert.equal(upload.if, undefined);
 });
 
 // ---------------------------------------------------------------- PR review signal
@@ -307,6 +311,8 @@ test('a Mergify batch PR is the full gate: no switch or label can put it on the 
     }
   }
   assert.equal(decideLane({ event: 'pull_request', mode: 'fast', labels: '[]', headRef: 'fix/mergify/merge-queue/x' }).lane, 'fast', 'only the real prefix counts');
+  assert.equal(decideLane({ event: 'pull_request', mode: 'fast', labels: '[]', headRef: 'queue/abc123' }).lane, 'full', 'a queue/ ref is a batch too');
+  assert.equal(decideLane({ event: 'pull_request', mode: 'fast', labels: '[]', headRef: 'fix/queue/x' }).lane, 'fast', 'only the real queue/ prefix counts');
   assert.equal(decideLane({ event: 'pull_request', mode: 'fast', labels: '[]' }).lane, 'fast', 'an ordinary PR keeps the fast lane');
 });
 
@@ -331,13 +337,25 @@ test('test.yml hands the batch signal to the decision and to the queue-only lane
   assert.match(all.if, /steps\.lane\.outputs\.batch == 'true'/, 'a batch declares every area changed'); // @source-text-assertion-ok subject is the parsed config or the decision's returned text
   assert.match(all.if, /steps\.noop\.outputs\.noop != 'true'/, 'a no-op edit replay of a batch runs no lanes'); // @source-text-assertion-ok subject is the parsed config or the decision's returned text
   const filter = wf.jobs.changes.steps.find((s) => s.id === 'filter');
-  assert.match(filter.if, /!\(steps\.lane\.outputs\.batch == 'true' \|\| startsWith\(github\.head_ref, 'mergify\/merge-queue\/'\)\)/, 'a batch does not narrow lanes by path'); // @source-text-assertion-ok subject is the parsed config or the decision's returned text
+  assert.ok(filter.if.includes(`!(steps.lane.outputs.batch == 'true' || ${BATCH_REF_EXPRESSION})`), 'a batch (queue push included) does not narrow lanes by path'); // @source-text-assertion-ok subject is the parsed config or the decision's returned text
   // The lane step is continue-on-error: if it writes nothing, the head ref
   // still marks a batch, everywhere the job reads the signal.
-  const fallback = new RegExp(`startsWith\\(github\\.head_ref, '${BATCH_BRANCH_PREFIX.replaceAll('/', '\\/')}'\\)`);
+  const fallback = new RegExp(QUEUE_REF_PREFIXES.map((p) => `startsWith\\(github\\.head_ref, '${p.replaceAll('/', '\\/')}'\\)`).join(' \\|\\| '));
   for (const [where, expr] of [['output', wf.jobs.changes.outputs.batch], ['all', all.if], ['filter', filter.if], ['nativeadapter', wf.jobs.changes.steps.find((s) => s.id === 'nativeadapter').if]]) {
     assert.match(expr, fallback, where);
+    assert.ok(expr.includes(QUEUE_PUSH_EXPRESSION), `${where}: a queue/** push carries no head ref, so the fallback must name it`);
   }
+});
+
+test('CLI --decide marks a queue/** push as a full-lane batch, and nothing else that is pushed', () => {
+  const push = (ref) => cli(['--decide'], { GITHUB_EVENT_NAME: 'push', GITHUB_REF: ref, CI_PR_LANE: 'fast', PR_LABELS: 'null' }).outputs;
+  assert.deepEqual(push('refs/heads/queue/main/42'), { lane: 'full', mode: 'fast', batch: 'true' });
+  for (const ref of ['refs/heads/main', 'refs/heads/queue-build/main/42', 'refs/heads/fix/queue/x', 'refs/tags/queue/x', '']) {
+    assert.deepEqual(push(ref), { lane: 'full', mode: 'fast', batch: 'false' }, ref);
+  }
+  // A PR whose base ref happens to be a queue ref is not a push: the event decides.
+  assert.equal(isBatch('pull_request', 'refs/heads/queue/main/42', 'fix/x'), false);
+  assert.equal(isBatch('merge_group', 'refs/heads/queue/main/42', ''), false);
 });
 
 test('Mergify cannot merge a batch unless full-lane jobs succeeded, and is label-scoped', () => {
@@ -356,4 +374,41 @@ test('Mergify cannot merge a batch unless full-lane jobs succeeded, and is label
   assert.notEqual(rustFull.name, 'Rust tests (feature builds)', 'a skipped run must not publish the required name');
   assert.ok(names.includes('Build + WASM + Rust + Node'), 'the required job name exists'); // @source-text-assertion-ok subject is the parsed config or the decision's returned text
   assert.ok(names.some((n) => String(n).startsWith('Viewer tests (shard')), 'the required job name exists'); // @source-text-assertion-ok subject is the parsed config or the decision's returned text
+});
+
+test('fast lane defers scripts-tests and docs-site and stays aligned with ci-full-oneshot prefixes', () => {
+  for (const job of ['scripts-tests', 'docs-site']) {
+    assert.ok(FAST_SKIPPED_JOBS.includes(job), `FAST_SKIPPED_JOBS must include ${job}`);
+  }
+  assert.deepEqual(Object.keys(FAST_SKIPPED_JOB_NAMES).sort(), [...FAST_SKIPPED_JOBS].sort());
+  for (const [key, prefix] of Object.entries(FAST_SKIPPED_JOB_NAMES)) {
+    const jobName = String(jobs[key]?.name ?? '');
+    assert.ok(jobName.startsWith(prefix), `test.yml job ${key} name "${jobName}" must start with "${prefix}"`); // @source-text-assertion-ok parsed workflow job metadata
+  }
+  assert.equal(ranFullLane([{ name: 'Docs site build (mkdocs --strict)', conclusion: 'success' }]), true);
+  assert.equal(ranFullLane([{ name: 'Node scripts tests (shard 1/2)', conclusion: 'success' }]), true);
+});
+
+test('typecheck-native stays off routine pull_request runs and preserves queue exclusions', () => {
+  const typecheckIf = String(jobs['typecheck-native']?.if ?? '').replace(/\s+/g, ' ');
+  assert.ok(typecheckIf.includes("needs.changes.outputs.queue_push != 'true'"), typecheckIf); // @source-text-assertion-ok parsed workflow condition
+  assert.ok(typecheckIf.includes("github.event_name != 'merge_group'"), typecheckIf); // @source-text-assertion-ok parsed workflow condition
+  assert.ok(typecheckIf.includes("vars.CI_TS7_SHADOW == 'on'"), typecheckIf); // @source-text-assertion-ok parsed workflow condition
+  assert.ok(typecheckIf.includes("contains(github.event.pull_request.labels.*.name, 'ci:full')"), typecheckIf); // @source-text-assertion-ok parsed workflow condition
+});
+
+test('heavy non-required PR workflows skip the generated release PR changeset-release/main', () => {
+  const checks = [
+    ['server-binaries.yml', ['validate-server-binaries']],
+    ['sdk-canary.yml', ['canary']],
+    ['export-schema-conformance.yml', ['validate', 'terrain-imagery']],
+    ['pr-agent-review.yml', ['openrouter', 'local-run']],
+  ];
+  for (const [file, jobKeys] of checks) {
+    const parsedWf = parse(readFileSync(join(REPO_ROOT, '.github/workflows', file), 'utf8'));
+    for (const key of jobKeys) {
+      const prGuard = String(parsedWf.jobs[key]?.if ?? '').replace(/\s+/g, ' ');
+      assert.ok(prGuard.includes("github.event.pull_request.head.ref != 'changeset-release/main'"), `${file}:${key}: ${prGuard}`); // @source-text-assertion-ok parsed workflow condition
+    }
+  }
 });

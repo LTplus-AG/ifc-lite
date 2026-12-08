@@ -11,6 +11,7 @@
 //! `on_omitted_type_records` fires at most once, before everything else, and
 //! only when the scan omitted a type record. Then
 //! `on_bootstrap` fires at most once, then `on_frame` exactly once, then any
+//! `on_model_structure` at most once (with `Features::model_structure` on), then any
 //! number of `on_batch` interleaved with `on_color_update`. `on_frame` fires
 //! before the first `on_batch`, also for a file with no jobs. A
 //! `on_color_update` replays deferred styles after the first batch, never
@@ -20,6 +21,7 @@
 //! Recovered instances are emitted as a final mesh batch. After all mesh
 //! batches, `on_instance_finishes` reports finishes for retained instances.
 
+use super::model_structure::ModelStructure;
 use crate::mesh_frame::MeshFrame;
 use crate::style::SpecularMaterial;
 use crate::types::mesh::MeshData;
@@ -44,6 +46,9 @@ pub struct FrameEvent {
 
 /// Events of one [`process`](super::process) pass. See the module docs.
 pub trait ProcessingSink {
+    #[doc(hidden)]
+    fn on_door_topology_inputs(&mut self, _inputs: crate::door_topology::DoorTopologyInputs) {}
+
     /// Opt in to per-job refusal receipts without changing the mesh pipeline.
     /// The returned handle belongs to this request; ordinary sinks allocate none.
     fn product_geometry_audit(&self) -> Option<crate::ProductGeometryAudit> { None }
@@ -58,6 +63,10 @@ pub trait ProcessingSink {
     fn on_bootstrap(&mut self, _bootstrap: &QuickMetadataBootstrap) {}
     /// The frame this pass bakes vertices in.
     fn on_frame(&mut self, _frame: &FrameEvent) {}
+    /// The building storeys and material associations, when
+    /// `Features::model_structure` is on. Fires once, after `on_frame` and
+    /// before the first `on_batch`. Passed by value so a sink can keep it.
+    fn on_model_structure(&mut self, _structure: ModelStructure) {}
     /// A chunk of meshes, with the jobs done so far and the job total.
     fn on_batch(&mut self, _meshes: &[MeshData], _processed: usize, _total: usize) {}
     /// Colours resolved after the first batch, when styles were deferred.

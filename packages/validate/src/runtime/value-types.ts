@@ -9,6 +9,7 @@
  */
 
 import { EntityInstance } from './instance.js';
+import { isDetachedModel } from './model.js';
 import type { Model } from './model.js';
 import type { TypeRef } from './schema-meta.js';
 import { LOWER_BOUND, BinaryValue, EnumValue, Ref, StepInteger, StepReal, Typed, UNKNOWN, type Value } from './values.js';
@@ -64,7 +65,9 @@ function conformsToNamed(m: Model, v: Value, name: string, express: boolean): bo
     if (express && v instanceof EntityInstance) return v.entity.isA(entity.upper);
     if (!(v instanceof Ref)) return false;
     const target = m.entityOf(v.id);
-    return !!target && target.isA(entity.upper);
+    // An authoring refinement has no population to resolve its references
+    // against. Its Zod schema already checked that this value is a reference.
+    return target ? target.isA(entity.upper) : isDetachedModel(m);
   }
   const t = schema.type(name);
   if (!t) return false;
@@ -80,7 +83,7 @@ function conformsToNamed(m: Model, v: Value, name: string, express: boolean): bo
       if (express && v instanceof EntityInstance) return members.has(v.entity.upper);
       if (v instanceof Ref) {
         const target = m.entityOf(v.id);
-        return !!target && members.has(target.upper);
+        return target ? members.has(target.upper) : isDetachedModel(m);
       }
       if (!(v instanceof Typed)) return false;
       const upper = v.type.toUpperCase();

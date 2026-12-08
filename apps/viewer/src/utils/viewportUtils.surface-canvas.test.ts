@@ -32,8 +32,4 @@ describe('viewport canvas colour (#8802 R1)', () => {
     assert.ok(getThemeClearColor('light')[0] < 0.95, 'light canvas is visibly darker than the white panel');
     assert.ok(getThemeClearColor('dark')[0] > 0x18 / 255, 'dark canvas is lighter than the panel');
   });
-
-  it('colorful keeps a transparent clear so its CSS backdrop shows through', () => {
-    assert.deepEqual(getThemeClearColor('colorful'), [0, 0, 0, 0]);
-  });
 });

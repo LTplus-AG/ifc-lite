@@ -1,0 +1,242 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * A curve-only IfcAnnotation (Bonsai linework and dimensions) reaches the plan
+ * (#12725). It has no mesh, so the cutter never produces it; the cut-entity
+ * filter used to drop every one of its lines after the view-depth slab had
+ * already kept it. The slab still decides which annotations show.
+ *
+ * Fixture (viewer Y-up, metres): a 2 m wall (id 1) cut by a plan at y = 1, plus
+ * symbolic polylines supplied through the overlay worker seam.
+ */
+
+import '@/test/setup-dom.js';
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { contiguousSourceBytes, type IfcDataStore } from '@ifc-lite/parser';
+import type { Drawing2D } from '@ifc-lite/drawing-2d';
+import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
+import { useViewerStore } from '@/store';
+import { __setOverlayWorkerFactoryForTest } from '@/lib/overlay-parse';
+import { createEmptyFlatSymbolic } from '@/lib/overlay-parse/symbolic-flat';
+import { useDrawingGeneration } from './useDrawingGeneration.js';
+
+type Plane = { axis: 'down' | 'front' | 'side'; position: number; flipped: boolean };
+const SECTION_PLANE: Plane = { axis: 'down', position: 50, flipped: false };
+const DISPLAY_OPTIONS = {
+  showHiddenLines: false,
+  useSymbolicRepresentations: true,
+  show3DOverlay: false,
+  scale: 50,
+  showConstructionProjection: false,
+};
+const TYPE_VISIBILITY = { spaces: true, spatialZones: true, openings: true, virtualElements: true, site: true, ifcAnnotations: true };
+const HIDDEN_IDS = new Set<number>();
+const NOOP = () => {};
+
+const WALL = 1;
+const IN_SLAB = 10; // elevation 0, 1 m below the cut
+const TOO_DEEP = 11; // elevation -5, beyond the view depth
+const ABOVE_CUT = 12; // elevation 2, above the cut
+const NOT_ANNOTATION = 13; // an IfcDoor symbol nothing cuts
+
+function wall(): MeshData {
+  const positions = new Float32Array([0, 0, 0, 2, 0, 0, 2, 2, 0, 0, 2, 0, 0, 0, 2, 2, 0, 2, 2, 2, 2, 0, 2, 2]);
+  return {
+    expressId: WALL, ifcType: 'IfcWall', modelIndex: 0, geometryClass: 0, positions, normals: new Float32Array(positions.length),
+    indices: new Uint32Array([0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1, 3, 2, 6, 3, 6, 7, 0, 3, 7, 0, 7, 4, 1, 5, 6, 1, 6, 2]),
+    color: [0.5, 0.5, 0.5, 1],
+  };
+}
+
+const zero = { x: 0, y: 0, z: 0 };
+const geometry: GeometryResult = {
+  meshes: [wall()], totalVertices: 8, totalTriangles: 12,
+  coordinateInfo: { originShift: zero, originalBounds: { min: zero, max: { x: 2, y: 2, z: 2 } }, shiftedBounds: { min: zero, max: { x: 2, y: 2, z: 2 } }, hasLargeCoordinates: false },
+};
+
+/** One two-point polyline per owner, each a distinct x-range so the test can find it by geometry. */
+function symbolic(owners: Array<{ id: number; type: string; worldY: number; x0: number }>) {
+  const flat = createEmptyFlatSymbolic();
+  flat.typeNames = ['IfcWall', 'IfcAnnotation', 'IfcDoor'];
+  const typeIndex = (t: string) => flat.typeNames.indexOf(t);
+  flat.polyPoints = Float32Array.from(owners.flatMap((o) => [o.x0, -2, o.x0 + 1, -2]));
+  flat.polyStart = Uint32Array.from([0, ...owners.map((_, i) => (i + 1) * 2)]);
+  flat.polyOwner = Uint32Array.from(owners.map((o) => o.id));
+  flat.polyWorldY = Float32Array.from(owners.map((o) => o.worldY));
+  flat.polyFlags = new Uint8Array(owners.length);
+  flat.polyType = Uint16Array.from(owners.map((o) => typeIndex(o.type)));
+  return flat;
+}
+
+const FLAT = symbolic([
+  { id: WALL, type: 'IfcWall', worldY: 1, x0: 0 },
+  { id: IN_SLAB, type: 'IfcAnnotation', worldY: 0, x0: 10 },
+  { id: TOO_DEEP, type: 'IfcAnnotation', worldY: -5, x0: 20 },
+  { id: ABOVE_CUT, type: 'IfcAnnotation', worldY: 2, x0: 30 },
+  { id: NOT_ANNOTATION, type: 'IfcDoor', worldY: 0, x0: 40 },
+]);
+
+interface Scene {
+  meshless?: boolean;
+  zeroBounds?: boolean;
+  flat?: ReturnType<typeof symbolic>;
+  plane?: Plane;
+  hidden?: Set<number>;
+  isolated?: Set<number> | null;
+  visibility?: typeof TYPE_VISIBILITY;
+  displayOptions?: typeof DISPLAY_OPTIONS;
+  panelVisible?: boolean;
+}
+
+interface DrawingOutcome {
+  drawing: Drawing2D | null;
+  status: string;
+  error: string | null;
+}
+
+async function runDrawing(scene: Scene = {}): Promise<DrawingOutcome> {
+  const coordinateInfo = scene.zeroBounds
+    ? { ...geometry.coordinateInfo, originalBounds: { min: zero, max: zero }, shiftedBounds: { min: zero, max: zero } }
+    : geometry.coordinateInfo;
+  const result = scene.meshless ? { ...geometry, meshes: [], totalVertices: 0, totalTriangles: 0, coordinateInfo } : { ...geometry, coordinateInfo };
+  const flatData = scene.flat ?? FLAT;
+  const previous = __setOverlayWorkerFactoryForTest(() => {
+    const worker = {
+      onmessage: null as ((event: { data: unknown }) => void) | null,
+      postMessage(request: { id: number }) {
+        setTimeout(() => worker.onmessage?.({ data: { id: request.id, ok: true, flat: flatData } }), 0);
+      },
+      terminate() {},
+    };
+    return worker as unknown as Worker;
+  });
+  const store = { source: contiguousSourceBytes(new TextEncoder().encode('annotation drawing #12725')) } as unknown as IfcDataStore;
+  useViewerStore.getState().clearDrawing2D();
+  useViewerStore.setState({ models: new Map(), activeModelId: null, ifcDataStore: store, geometryResult: result, loading: false } as never);
+  let resolvePublished: (() => void) | null = null;
+  const published = new Promise<void>((resolve) => { resolvePublished = resolve; });
+  let run: (() => Promise<void>) | null = null;
+  function Probe(): null {
+    const hook = useDrawingGeneration({
+      activeTool: 'select', geometryResult: result, ifcDataStore: store, sectionPlane: scene.plane ?? SECTION_PLANE, displayOptions: scene.displayOptions ?? DISPLAY_OPTIONS,
+      typeVisibility: scene.visibility ?? TYPE_VISIBILITY, combinedHiddenIds: scene.hidden ?? HIDDEN_IDS, combinedIsolatedIds: scene.isolated ?? null, computedIsolatedIds: null,
+      models: new Map(), panelVisible: scene.panelVisible ?? false, drawing: null,
+      setDrawing: (d, plane) => { useViewerStore.getState().setDrawing2D(d, plane); if (d) resolvePublished?.(); },
+      setDrawingStatus: (s) => { useViewerStore.getState().setDrawing2DStatus(s); },
+      setDrawingProgress: NOOP,
+      setDrawingError: (e) => { useViewerStore.getState().setDrawing2DError(e); },
+    });
+    run = hook.generateDrawing;
+    return null;
+  }
+  // Each call owns its root and container, so repeated calls in one test leave nothing mounted.
+  let root: Root | null = null;
+  let container: HTMLElement | null = null;
+  try {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => { root!.render(<Probe />); });
+    if (scene.panelVisible) {
+      await act(async () => {
+        await Promise.race([published, new Promise<void>((resolve) => setTimeout(resolve, 200))]);
+      });
+    } else {
+      await act(async () => { await run!(); });
+    }
+  } finally {
+    if (root) await act(async () => root!.unmount());
+    container?.remove();
+    __setOverlayWorkerFactoryForTest(previous);
+  }
+  const { drawing2D, drawing2DStatus, drawing2DError } = useViewerStore.getState();
+  return { drawing: drawing2D, status: drawing2DStatus, error: drawing2DError };
+}
+
+async function drawingFor(scene: Scene = {}): Promise<Drawing2D> {
+  const { drawing } = await runDrawing(scene);
+  assert.ok(drawing, 'a drawing was published');
+  return drawing;
+}
+
+const entityIds = (d: Drawing2D) => new Set(d.lines.map((l) => l.entityId));
+
+describe('IfcAnnotation linework in the plan (#12725)', () => {
+  it('keeps a curve-only annotation inside the view-depth slab', async () => {
+    const drawing = await drawingFor();
+    const line = drawing.lines.find((l) => l.entityId === IN_SLAB);
+    assert.ok(line, `the annotation line is drawn; entities ${JSON.stringify([...entityIds(drawing)])}`);
+    assert.deepEqual(line.line, { start: { x: 10, y: -2 }, end: { x: 11, y: -2 } });
+  });
+
+  it('still culls annotations outside the slab', async () => {
+    const ids = entityIds(await drawingFor());
+    assert.ok(!ids.has(TOO_DEEP), 'beyond the view depth');
+    assert.ok(!ids.has(ABOVE_CUT), 'above the cut');
+  });
+
+  it('still drops a non-annotation symbol nothing cuts', async () => {
+    assert.ok(!entityIds(await drawingFor()).has(NOT_ANNOTATION));
+  });
+
+  it('drops an annotation hidden by id while the wall stays drawn', async () => {
+    const ids = entityIds(await drawingFor({ hidden: new Set([IN_SLAB]) }));
+    assert.ok(ids.has(WALL), 'the wall is still cut');
+    assert.ok(!ids.has(IN_SLAB), 'the hidden annotation is not drawn');
+  });
+
+  it('drops an annotation isolation leaves out, and one the class toggle hides', async () => {
+    const isolated = entityIds(await drawingFor({ isolated: new Set([WALL]) }));
+    assert.ok(isolated.has(WALL) && !isolated.has(IN_SLAB), `isolated to the wall; got ${JSON.stringify([...isolated])}`);
+    const classOff = entityIds(await drawingFor({ visibility: { ...TYPE_VISIBILITY, ifcAnnotations: false } }));
+    assert.ok(classOff.has(WALL) && !classOff.has(IN_SLAB), `annotations toggled off; got ${JSON.stringify([...classOff])}`);
+  });
+
+  it('keeps a visible in-slab annotation when the only mesh is hidden', async () => {
+    const ids = entityIds(await drawingFor({ hidden: new Set([WALL]) }));
+    assert.ok(ids.has(IN_SLAB), `the annotation survives an empty mesh cut; got ${JSON.stringify([...ids])}`);
+    assert.ok(!ids.has(WALL), 'the hidden wall is not drawn');
+  });
+
+  it('draws a visible in-slab annotation of a model with no mesh at all', async () => {
+    const ids = entityIds(await drawingFor({ meshless: true }));
+    assert.ok(ids.has(IN_SLAB), `a curve-only model still gets its annotation; got ${JSON.stringify([...ids])}`);
+    assert.ok(!ids.has(TOO_DEEP) && !ids.has(NOT_ANNOTATION));
+  });
+
+  it('auto-generates plan annotations when the panel opens on an empty mesh set', async () => {
+    const ids = entityIds(await drawingFor({ meshless: true, panelVisible: true }));
+    assert.ok(ids.has(IN_SLAB), `panel auto-generation must bypass the empty-mesh early return; got ${JSON.stringify([...ids])}`);
+    assert.ok(!ids.has(TOO_DEEP) && !ids.has(NOT_ANNOTATION));
+  });
+
+  it('draws annotations above Y = 0 on an annotation-only model whose shiftedBounds collapsed to zero', async () => {
+    const elevated = symbolic([{ id: IN_SLAB, type: 'IfcAnnotation', worldY: 3, x0: 10 }]);
+    const ids = entityIds(await drawingFor({ meshless: true, zeroBounds: true, flat: elevated, panelVisible: true }));
+    assert.ok(ids.has(IN_SLAB), `elevated annotation must survive zero shiftedBounds; got ${JSON.stringify([...ids])}`);
+  });
+
+  it('clears the drawing and reports No visible geometry on an empty mesh set when no plan annotation qualifies', async () => {
+    const hiddenAll = await runDrawing({ meshless: true, hidden: new Set([IN_SLAB]) });
+    assert.equal(hiddenAll.drawing, null);
+    assert.equal(hiddenAll.status, 'error');
+    assert.equal(hiddenAll.error, 'No visible geometry');
+
+    const symbolicOff = await runDrawing({ meshless: true, displayOptions: { ...DISPLAY_OPTIONS, useSymbolicRepresentations: false } });
+    assert.equal(symbolicOff.drawing, null);
+    assert.equal(symbolicOff.status, 'error');
+    assert.equal(symbolicOff.error, 'No visible geometry');
+  });
+
+  it('keeps annotations out of a vertical section, where their plan-frame points would land in the wrong place', async () => {
+    for (const axis of ['front', 'side'] as const) {
+      const ids = entityIds(await drawingFor({ plane: { axis, position: 1, flipped: false } }));
+      assert.ok(!ids.has(IN_SLAB), `${axis} section drew the annotation: ${JSON.stringify([...ids])}`);
+    }
+  });
+});

@@ -1,5 +1,17 @@
 # @ifc-lite/codegen
 
+## 1.21.2
+
+### Patch Changes
+
+- [#11934](https://github.com/LTplus-AG/ifc-lite/pull/11934) [`6a43722`](https://github.com/LTplus-AG/ifc-lite/commit/6a437225a4dfc80e1110e1a6f46e02930b645561) Thanks [@louistrue](https://github.com/louistrue)! - Copy aggregate and SELECT function parameters on entry, and preserve custom-schema validation identities.
+
+## 1.21.1
+
+### Patch Changes
+
+- [#11898](https://github.com/LTplus-AG/ifc-lite/pull/11898) [`659c6a0`](https://github.com/LTplus-AG/ifc-lite/commit/659c6a04b3f4f39ce749b03b8e3c6bee846aa043) Thanks [@louistrue](https://github.com/louistrue)! - Detect duplicate derived SET and BAG keys regardless of member order, including inside nested aggregates.
+
 ## 1.21.0
 
 ### Minor Changes

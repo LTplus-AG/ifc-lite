@@ -35,6 +35,7 @@ import { completeInstancedShardSupply, enqueueInstancedShards, instancedShardMod
 import { getCached, setCached, deleteCached, type CacheResult } from '../services/cacheService.js';
 import { recordFirstVisible } from '../lib/perf/loadTrace.js';
 import { publishMetadataAtMark } from '../lib/geometry-restore-gate.js';
+import { yieldForPaint } from '@ifc-lite/data';
 
 /**
  * Triangles a cache hit draws as transient streaming fragments for first paint
@@ -215,8 +216,7 @@ export function useIfcCache() {
                   percent: 20 + Math.round((70 * (i + 1)) / open.chunks.length),
                 });
               }
-              // Yield so the animation loop drains the mesh queue between chunks (paint progresses, like a fresh stream).
-              await new Promise<void>((resolve) => setTimeout(resolve, 0));
+              await yieldForPaint(); // the animation loop drains the mesh queue between chunks, like a fresh stream
             }
           } catch (chunkErr) {
             // A corrupt/truncated entry can fail AFTER earlier chunks were

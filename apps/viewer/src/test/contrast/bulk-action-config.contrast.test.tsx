@@ -15,7 +15,7 @@ afterEach(cleanup);
 after(closeContrastBrowser);
 
 describe('BulkActionConfig found-count contrast (#5812)', () => {
-  for (const theme of ['light', 'dark', 'colorful'] as Theme[]) {
+  for (const theme of ['light', 'dark'] as Theme[]) {
     it(`measures both rendered found-count annotations in ${theme}`, { skip: CONTRAST_BROWSER_SKIP }, async () => {
       const container = render(<BulkActionConfig onTargetSourceChange={() => {}}
         actionType="SET_PROPERTY"

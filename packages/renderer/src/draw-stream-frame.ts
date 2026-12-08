@@ -4,8 +4,8 @@
 
 /**
  * Frame-side glue for the draw stream (draw-stream.ts): the renderer's
- * config and stream lifetime, when the stream may take over (the batch set
- * has settled, so a streaming load keeps the legacy path instead of
+ * config and stream lifetime, when the stream takes over (the batch set has
+ * settled, so a streaming load keeps the per-batch loop instead of
  * rebuilding nodes every frame), and which batches qualify.
  */
 import type { BatchedMesh } from './types.js';
@@ -14,7 +14,7 @@ import type { RenderPipeline } from './pipeline.js';
 import type { RelativeToEyeFrame } from './relative-to-eye.js';
 import type { OpaqueDrawMode } from './opaque-draw-variants.js';
 import { DrawStream, type StreamFrameInputs, type StreamFrameStats } from './draw-stream.js';
-import { DEFAULT_DRAW_STREAM_CONFIG, drawStreamUsesHighlightIndex, type DrawStreamConfig } from './draw-stream-config.js';
+import { DEFAULT_DRAW_STREAM_CONFIG, type DrawStreamConfig } from './draw-stream-config.js';
 import { batchEntities } from './batch-entities.js';
 import { batchEntityIdAnchor, batchHasColorOverride, packOverrideParams } from './entity-color-table.js';
 import { shouldRouteBatchTransparent } from './overlay-routing.js';
@@ -107,18 +107,12 @@ export class RendererDrawStream {
   private mode: OpaqueDrawMode | null = null;
   private readonly gate = new DrawStreamGate();
 
-  /** Whether the stream may engage at all (callers skip building its frame inputs otherwise). */
-  get enabled(): boolean { return this.config.stream; }
-
   /** Replace the config; the current stream is dropped and rebuilds on the next settled frame. */
   configure(config: Readonly<DrawStreamConfig>): void {
     this.config = { ...config };
     this.destroy();
     this.gate.reset();
   }
-
-  /** Whether batch highlight resync resolves ids through the entity -> batch index. */
-  get highlightIndex(): boolean { return drawStreamUsesHighlightIndex(this.config); }
 
   /** Whether the stream draws this frame (set by `begin`). */
   get engaged(): boolean { return this.active !== null; }
@@ -131,7 +125,6 @@ export class RendererDrawStream {
   begin(device: GPUDevice, pipeline: RenderPipeline, batches: readonly BatchedMesh[], revision: number, epoch: string, cell: number, inputs: StreamEligibilityInputs,
     mode: OpaqueDrawMode): readonly BatchedMesh[] {
     this.active = null;
-    if (!this.config.stream) return batches;
     // Unsettled (a load, an unload, a model move): free the old arena, proxies and worker now.
     if (!this.gate.settled(batches, this.config, revision, inputs.requestRender)) { this.dropStream(); return batches; }
     const stream = (this.stream ??= new DrawStream(device, pipeline, this.config));

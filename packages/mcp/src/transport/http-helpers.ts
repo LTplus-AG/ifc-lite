@@ -6,6 +6,8 @@
 
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AuthScope } from '../auth/scope.js';
+import { JsonRpcErrorCode, type JsonRpcMessage, type JsonRpcResponse } from '../protocol/index.js';
+import { errorResponse, isJsonRpcRequest } from '../protocol/jsonrpc.js';
 
 /**
  * Strict scope identity check used when reusing an HTTP session — both the
@@ -37,7 +39,7 @@ export function setCors(res: ServerResponse, origin: string | undefined, allowed
   res.setHeader('Access-Control-Allow-Origin', origin);
   res.setHeader('Vary', 'Origin');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Mcp-Session-Id');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Mcp-Session-Id, MCP-Protocol-Version, Mcp-Method, Mcp-Name');
   res.setHeader('Access-Control-Expose-Headers', 'Mcp-Session-Id');
 }
 
@@ -160,6 +162,30 @@ export function writeSse(res: ServerResponse, message: unknown): void {
   res.write(`data: ${JSON.stringify(message)}\n\n`);
 }
 
+/** Answers 200 as an event stream; events follow with `writeSse`. */
+export function startSse(res: ServerResponse): void {
+  res.statusCode = 200;
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+}
+
+export function acceptsSse(req: IncomingMessage): boolean {
+  return (req.headers.accept ?? '').toLowerCase().includes('text/event-stream');
+}
+
+/** A single-valued request header. */
+export function header(req: IncomingMessage, name: string): string | undefined {
+  const value = req.headers[name];
+  return typeof value === 'string' ? value : undefined;
+}
+
+export function sendJson(res: ServerResponse, status: number, body: unknown): void {
+  res.statusCode = status;
+  res.setHeader('Content-Type', 'application/json');
+  res.end(JSON.stringify(body));
+}
+
 /** Reads the request body; `holder` counts as busy while the upload runs and active when it ends, however it ends. */
 export async function readBody(req: IncomingMessage, max: number, holder?: { inFlight: number; lastSeen: number }): Promise<string> {
   if (holder) holder.inFlight++;
@@ -189,4 +215,13 @@ function readBodyChunks(req: IncomingMessage, max: number): Promise<string> {
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
     req.on('error', reject);
   });
+}
+
+/**
+ * What a JSON-mode POST answers. A request the server answered with nothing
+ * was cancelled; the POST still needs a JSON-RPC body, so it says so.
+ */
+export function jsonAnswer(message: JsonRpcMessage, response: JsonRpcResponse | null): JsonRpcResponse | null {
+  if (response || !isJsonRpcRequest(message)) return response;
+  return errorResponse(message.id, JsonRpcErrorCode.RequestCancelled, 'Request cancelled');
 }

@@ -98,6 +98,5 @@ export function useZoneAssignmentSync(): void {
     return () => {
       if (timerRef.current !== null) clearTimeout(timerRef.current);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [models, geometryUpdateTick, zoneSets]);
 }

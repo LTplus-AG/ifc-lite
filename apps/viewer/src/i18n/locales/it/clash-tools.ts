@@ -21,6 +21,11 @@ export const clashToolsIt = {
   'clashTools.export.bcfArchiveTooltip': 'Esporta le interferenze come archivio BCF per un altro strumento BCF',
   'clashTools.export.bcfArchiveMenu': 'Archivio BCF…',
   'clashTools.export.csvMenu': 'Tabella CSV',
+  'clashTools.host.submitButton': 'Invia all’host',
+  'clashTools.host.submitTooltip': 'Passa questa verifica delle interferenze all’applicazione in cui è incorporato questo visualizzatore',
+  'clashTools.host.submitted': 'Verifica delle interferenze inviata',
+  'clashTools.host.noRun': 'Esegui prima una verifica delle interferenze: non c’è alcuna verifica corrente da inviare',
+  'clashTools.host.failed': 'Impossibile inviare la verifica delle interferenze',
   'clashTools.export.csvTooltip':
     'Scarica tutte le interferenze di questa esecuzione come tabella CSV (una riga per interferenza con entrambi i GlobalId, lo stato di revisione e il piano) per Excel / Power BI',
   'clashTools.modelTagNotice.message':

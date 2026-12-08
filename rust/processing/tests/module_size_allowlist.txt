@@ -61,10 +61,6 @@
 # Row DELETED: the COLLADA document WRITER moved verbatim to collada_document.rs
 # so collada.rs could take try_export_collada_from_meshes and come
 # back under the 400-line rule instead of raising this budget to 470.
-# C6-8 (#7783): the export row stream moved here from rust/export/src/model.rs (468 lines,
-# row removed); its pass-1 helpers split into rows/support.rs. The 328-line
-# stream function is the bulk (see function_length_allowlist.txt).
-     431 rust/processing/src/data_model/rows/mod.rs
 # -140 net: text-level STEP primitives (escape/detect_schema/refs_in_line/
 # split_top_level_args/apply_attr_mutations) split out to step_text.rs, making
 # room for the backslash-doubling fix to escape() without raising this
@@ -126,7 +122,6 @@
 # CsgSolid boolean-failure hand-off; 422 -> 348, under the 400 limit. That
 # repays the #2866 loosening this row recorded.
      496 rust/geometry/src/profiles/curves_2d.rs
-     466 rust/geometry/src/profiles/curves_3d.rs
 # +1: `mod steel_shapes;` for the shapes.rs split, which removed the 594-line shapes.rs row (net down).
 # +55: #2866 follow-up — MAX_CURVE_DEPTH = 50 WAS the weakest bound in the tree,
 # exactly as suspected. It caps one PATH's length and says nothing about the
@@ -180,7 +175,10 @@
 # defaults move into router/config.rs (`RouterConfig`), and the `with_*`
 # constructors become `from_config` delegates. Current main: 724 -> 706 lines
 # (including formatting of changed hunks); allowance lowered from 727.
-     700 rust/geometry/src/router/mod.rs
+# +3 (#12540): the reference_openings flag (field, doc, default). It stays
+# off RouterConfig, whose pub fields make any addition a breaking change
+# for external struct literals; the setter lives in router/config.rs.
+     703 rust/geometry/src/router/mod.rs
 # +1: reveal-quads comment expanded to 2 lines (dead-symbol reference fix, no code change).
      619 rust/geometry/src/router/voids/aabb_clip.rs
 # C2-5b (#7781): geom.rs is 240 lines after frame/parity extraction; its row is removed.

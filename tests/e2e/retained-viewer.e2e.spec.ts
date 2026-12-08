@@ -1125,8 +1125,9 @@ test.describe('retained viewer: real authoring-tool exports and federation ident
       expect(workers.some(url => /retained\.worker/.test(url)), 'the retained host runs in a real browser Worker').toBe(true);
       expect(requests.some(url => url.includes('/smlib/'))).toBe(true);
 
-      // Panel: one row per refused product, with its own code.
-      const chip = page.locator('[data-retained-chip="incomplete"]');
+      // Panel: one row per refused product, with its own code. A model whose every
+      // product publishes (hello-wall since #11971) shows a complete chip instead.
+      const chip = page.locator(`[data-retained-chip="${refused.length ? 'incomplete' : 'complete'}"]`);
       await expect(chip).toContainText(`${published.length}/${rows.length}`);
       await chip.click();
       await expect(page.locator('[data-retained-row]')).toHaveCount(refused.length);
@@ -1135,8 +1136,10 @@ test.describe('retained viewer: real authoring-tool exports and federation ident
       // Selection resolves to this model and the product's own express id.
       await selectGlobal(page, published[0], { modelId: model.id, expressId: published[0] });
       await selectGlobal(page, published.at(-1)!, { modelId: model.id, expressId: published.at(-1)! });
-      await page.getByRole('button', { name: `Select #${refused[0].id}`, exact: true }).click();
-      expect(await selection(page)).toMatchObject({ ref: { modelId: model.id, expressId: refused[0].id } });
+      if (refused.length) {
+        await page.getByRole('button', { name: `Select #${refused[0].id}`, exact: true }).click();
+        expect(await selection(page)).toMatchObject({ ref: { modelId: model.id, expressId: refused[0].id } });
+      }
       await record(`real-${tool.toLowerCase()}`, { file, tool, rows: rows.length, published: published.length, refused: refused.length, model: stable(model) });
     });
   }

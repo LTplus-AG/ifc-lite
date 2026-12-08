@@ -92,18 +92,18 @@ describe('LayerStackSlice — teardown registration (#4309)', () => {
     state = { ...modelSlice, ...layerStackSlice };
   });
 
-  function armLayerStack(...modelIds: string[]) {
-    const entries = modelIds.map((id) => makeEntry(id, `${id}.ifcx`));
-    state.setLayerStack(entries, new Map([['wall-1', 42]]));
+  /** A two-layer composition published as the one model `modelId` (#12217). */
+  function armLayerStack(modelId: string) {
+    const entries = ['base-layer', 'overlay-layer'].map((id) => makeEntry(id, `${id}.ifcx`));
+    state.setLayerStack(entries, new Map([['wall-1', 42]]), modelId);
     state.setLayersPanelVisible(true);
     state.setLayerDiffBusy(true);
   }
 
   describe('removeModel', () => {
-    it('clears the layer stack when the removed model is one of its layers (#4309 RED without registration)', () => {
+    it('clears the layer stack when the removed model is its composition (#4309 RED without registration)', () => {
       state.addModel(createMockModel('layer-a', 'Base'));
-      state.addModel(createMockModel('layer-b', 'Overlay'));
-      armLayerStack('layer-a', 'layer-b');
+      armLayerStack('layer-a');
       assert.strictEqual(state.layerStack.length, 2);
       assert.ok(state.layerStackPathToId);
 
@@ -118,14 +118,14 @@ describe('LayerStackSlice — teardown registration (#4309)', () => {
       assert.strictEqual(state.layersPanelVisible, true, 'layersPanelVisible must NOT close on model-removed');
     });
 
-    it('leaves an UNRELATED layer stack alone when the removed model is not one of its layers', () => {
+    it('leaves an UNRELATED layer stack alone when the removed model is not its composition', () => {
       state.addModel(createMockModel('layer-a', 'Base'));
       state.addModel(createMockModel('other-model', 'Unrelated STEP file'));
       armLayerStack('layer-a');
 
       state.removeModel('other-model');
 
-      assert.strictEqual(state.layerStack.length, 1);
+      assert.strictEqual(state.layerStack.length, 2);
       assert.ok(state.layerStackPathToId);
     });
   });

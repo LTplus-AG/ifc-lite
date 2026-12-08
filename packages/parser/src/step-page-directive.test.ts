@@ -44,7 +44,7 @@ function worker(bytes: Uint8Array): WorkerResult {
     onmessage: undefined as undefined | ((e: { data: ArrayBuffer }) => void),
     postMessage(value: WorkerResult) { result = value; },
   };
-  // eslint-disable-next-line @typescript-eslint/no-implied-eval -- execute the actual Blob worker source.
+  // execute the actual Blob worker source.
   new Function('self', WORKER_CODE)(self);
   if (!self.onmessage) throw new Error('worker did not install its message handler');
   self.onmessage({ data: Uint8Array.from(bytes).buffer });

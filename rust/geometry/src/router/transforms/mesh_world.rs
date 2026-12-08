@@ -159,7 +159,7 @@ impl WorldFrame {
     /// The RTC offset still to be subtracted from `mesh`: zero when it is
     /// already RTC-relative (`rtc_applied`) or the model has no offset.
     #[inline]
-    fn pending_rtc_offset(&self, mesh: &Mesh) -> (f64, f64, f64) {
+    pub(crate) fn pending_rtc_offset(&self, mesh: &Mesh) -> (f64, f64, f64) {
         if self.has_rtc_offset() && !mesh.rtc_applied {
             self.rtc_offset
         } else {

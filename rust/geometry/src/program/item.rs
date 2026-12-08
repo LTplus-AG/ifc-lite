@@ -14,7 +14,7 @@ use super::inner::{ProgramError, ProgramStage};
 use super::OwnedConstructor;
 use super::retained::{RetainedSelection, RetainedPlanOperation, LogicalRetainedValue};
 use crate::construction::ConstructionReports;
-use crate::processors::diagnostic_capture;
+use crate::processors::{diagnostic_capture, StructuralMemberItem, StructuralMemberProcessor};
 use crate::router::processing::raw_rebase::RawRebase;
 use crate::{Error, GeometryRouter, Mesh, Result};
 use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcType};
@@ -63,22 +63,32 @@ pub(super) struct ItemResult {
 pub(super) struct ItemControl {
     pub(super) retained: Option<RetainedSelection>,
     offset: (f64, f64, f64),
-    /// `GeometryRouter::member_face_selected` for this item, decided by the
-    /// product walk: the item takes `StructuralMemberFaceProcessor` (#9668).
-    /// Callers must not set it any other way; nothing here re-checks it.
-    member_face: bool,
+    /// The item is a mapped source's: see `GeometryRouter::raw_item_rebase`.
+    own_anchor: bool,
+    /// `GeometryRouter::structural_member_item` for this item, decided by the
+    /// product walk, or by the mapping walk carried through its mapping
+    /// (`StructuralMemberItem::through_mapping`): the item takes
+    /// `StructuralMemberProcessor` (#9668). Callers must not set it any other
+    /// way; nothing here re-checks it.
+    member: Option<StructuralMemberItem>,
     step: Option<ItemStep>,
 }
 
 impl ItemControl {
     pub(super) fn new(offset: (f64, f64, f64)) -> Self {
         let reports = ConstructionReports::default();
-        Self { retained: None, offset, member_face: false, step: Some(ItemStep::Source { phase: ItemPhase::LowerRtc, reports }) }
+        Self { retained: None, offset, own_anchor: false, member: None, step: Some(ItemStep::Source { phase: ItemPhase::LowerRtc, reports }) }
     }
 
-    /// See the `member_face` field.
-    pub(super) fn member_face(mut self, member_face: bool) -> Self {
-        self.member_face = member_face;
+    /// A mapped source's item: see the `own_anchor` field.
+    pub(super) fn in_mapped_source(mut self) -> Self {
+        self.own_anchor = true;
+        self
+    }
+
+    /// See the `member` field.
+    pub(super) fn member(mut self, member: Option<StructuralMemberItem>) -> Self {
+        self.member = member;
         self
     }
 
@@ -105,7 +115,7 @@ impl ItemControl {
             ItemStep::Source { phase, reports } => {
                 if let Some(selection) = &self.retained {
                     selection.execute(item, router, decoder)
-                } else { execute_source(item, self.offset, self.member_face, phase, reports, router, decoder) }
+                } else { execute_source(item, self.offset, self.own_anchor, self.member, phase, reports, router, decoder) }
             }
             ItemStep::Ready(ready) => ItemStep::Complete(ready.execute()),
             ItemStep::Boolean { machine, reports } => execute_boolean(item, machine, reports, router, decoder),
@@ -159,16 +169,17 @@ enum Lowered {
 fn execute_source(
     item: &DecodedEntity,
     offset: (f64, f64, f64),
-    member_face: bool,
+    own_anchor: bool,
+    member: Option<StructuralMemberItem>,
     phase: ItemPhase,
     prior: ConstructionReports,
     router: &GeometryRouter,
     decoder: &mut EntityDecoder,
 ) -> ItemStep {
-    let selected: Option<&dyn crate::router::GeometryProcessor> = if member_face {
-        Some(&crate::processors::StructuralMemberFaceProcessor)
-    } else {
-        router.processor_for(&item.ifc_type).map(|processor| processor.as_ref())
+    let member = member.map(StructuralMemberProcessor);
+    let selected: Option<&dyn crate::router::GeometryProcessor> = match &member {
+        Some(member) => Some(member),
+        None => router.processor_for(&item.ifc_type).map(|processor| processor.as_ref()),
     };
     let Some(processor) = selected else {
         // No processor is registered for this type. Every `GeometryCategory`
@@ -197,7 +208,7 @@ fn execute_source(
             // Raw-coordinate items rebase by `offset` (model RTC in the item's
             // own frame) in f64 before f32 narrowing, only when that reduces
             // their coordinate magnitude (#5684, #5698).
-            ItemPhase::LowerRtc => match router.raw_item_rebase(item, decoder, offset) {
+            ItemPhase::LowerRtc => match router.raw_item_rebase(item, decoder, offset, own_anchor) {
                 Some(rebase) => match processor.lower_owned(item, decoder, quality, Some(rebase.file_units)) {
                     Some(plan) => Lowered::Plan(plan, Some(rebase)),
                     None => Lowered::Next(ItemPhase::RtcExtension(rebase)),

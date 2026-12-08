@@ -20,6 +20,12 @@ import { reprojectToLatLon } from './reproject';
 import { buildKmz, type KmzAltitudeMode, type KmzProcessor } from './kmz-exporter';
 import { suggestAbsoluteAltitudeForKmz } from './kmz-altitude-hint';
 import { totalYupOffset } from './coordinate-frame';
+import { sanitizeFilename, stripExtension } from '@/lib/export/download';
+
+/** The KMZ document's name: the model's file name without its extension. Every KMZ export names it this way (#12221). */
+export function kmzDocumentName(modelName: string | undefined): string {
+  return sanitizeFilename(stripExtension(modelName ?? ''), { fallback: 'model' });
+}
 
 /** The same merged presence check used by export, including unsaved session edits. */
 export function modelHasGeoreference(dataStore: IfcDataStore | null | undefined, mutations?: GeorefMutationData): boolean {

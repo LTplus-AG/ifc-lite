@@ -145,7 +145,7 @@ export interface ClashRunFinding {
   a: ClashRunEndpoint;
   b: ClashRunEndpoint;
   /** The review state at the time the run was stored, when the host recorded one. */
-  review?: ClashReview;
+  review?: Omit<ClashReview, 'disposition'>; // version 1: a disposition needs `buildAnyClashRunDocument` (version 2)
 }
 
 export interface ClashRunDocument {
@@ -197,6 +197,8 @@ export interface BuildClashRunDocumentInput {
   ruleMemberships?: Readonly<Record<string, string>>;
   /** Review state to record, by slot-qualified key. */
   reviews?: Readonly<Record<string, ClashReview>>;
+  /** Review state by `clashReviewKey` (legacy key), for a finding without a slot-qualified key or not in `reviews`. */
+  legacyReviews?: Readonly<Record<string, ClashReview>>;
 }
 
 /** An OWN entry of a host-supplied record: a rule id like `__proto__` must not read the prototype. */
@@ -347,11 +349,12 @@ export function buildClashRunDocument(input: BuildClashRunDocumentInput): ClashR
     const a = endpoint(clash.a);
     const b = endpoint(clash.b);
     const key = a.ambiguous || b.ambiguous ? null : clashSlotReviewKey(clash, { slotOf, ruleRevision });
-    const review = key !== null ? own(input.reviews, key) : undefined;
+    const legacyKey = clashReviewKey(clash);
+    const review = (key !== null ? own(input.reviews, key) : undefined) ?? own(input.legacyReviews, legacyKey);
     return {
       id: clash.id,
       key,
-      legacyKey: clashReviewKey(clash),
+      legacyKey,
       rule: clash.rule,
       ruleRevision,
       status: clash.status,
@@ -363,7 +366,8 @@ export function buildClashRunDocument(input: BuildClashRunDocumentInput): ClashR
       bbox: { min: [...clash.bounds.min], max: [...clash.bounds.max] },
       a,
       b,
-      ...(review ? { review: { ...review } } : {}),
+      // Version 1 has no disposition: the review is copied without one (`buildAnyClashRunDocument` keeps it, in version 2).
+      ...(review ? { review: { status: review.status, ...(review.comment !== undefined ? { comment: review.comment } : {}), ...(review.updatedAt !== undefined ? { updatedAt: review.updatedAt } : {}) } } : {}),
     };
   });
 

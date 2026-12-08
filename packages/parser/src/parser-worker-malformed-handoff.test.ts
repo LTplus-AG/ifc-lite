@@ -89,11 +89,11 @@ const typeOf = (m: unknown): string | undefined => (m as { type?: string }).type
  * pushes to main, `Test` was red 15 times and 12 of those were this assertion.
  *
  * THE BUDGET WAS NEVER 400 TURNS. The parse yields through
- * `yield-to-event-loop.ts`, a MessageChannel round-trip in Node, which no
+ * `yieldToEventLoop` (`@ifc-lite/data`), a MessageChannel round-trip in Node, which no
  * amount of microtask draining satisfies -- so the old helper's real budget was
  * exactly ONE event-loop turn, and this fixture needs exactly one. Zero
  * headroom. One extra crossing of `YIELD_INTERVAL_MS` (columnar-parser.ts) or
- * one hit of entity-scanner's `setTimeout(0)` on a loaded runner makes it two,
+ * one hit of entity-scanner's yield on a loaded runner makes it two,
  * and the old code loses. Reproduced by deferring the worker's delivery a few
  * macrotasks: old 3 failed, new 4 passed.
  *

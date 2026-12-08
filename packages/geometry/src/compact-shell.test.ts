@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { COMPACT_FLAT_NORMAL_BIT, COMPACT_RECORD_BYTES, COMPACT_TABLE_STRIDE, compactBounds, type CompactPayload } from './compact-geometry.js';
 import { adoptCompactMeshes, boundsView, decodeCompactMesh, processBatchBounds } from './compact-shell.js';
 import * as compactMesh from './compact-mesh.js';
-import { compactHydrationStats, copyMeshShell, loadCompactGeometry, materializeCompactMesh, meshTriangleCount, meshVertexCount } from './compact-mesh.js';
+import { compactDecodedArrays, compactHydrationStats, copyMeshShell, loadCompactGeometry, materializeCompactMesh, meshTriangleCount, meshVertexCount } from './compact-mesh.js';
 import { CoordinateHandler } from './coordinate-handler.js';
 import type { MeshData } from './types.js';
 
@@ -146,7 +146,7 @@ describe('decodeCompactMesh', () => {
     for (const v of [tri[1], tri[2]]) view.setUint16(v * COMPACT_RECORD_BYTES + 6, view.getUint16(v * COMPACT_RECORD_BYTES + 6, true) & ~COMPACT_FLAT_NORMAL_BIT, true);
     const decoded = decodeCompactMesh({ payload: { ...payload, normalModes: true }, row: 0 });
     // Under the flat bit all three corners take the leading vertex's normal.
-    for (let k = 0; k < 3; k++) expect(Array.from(decoded.normals.subarray(k * 3, k * 3 + 3), (v) => v + 0)).toEqual([0, 0, -1]);
+    for (let k = 0; k < 3; k++) expect(Array.from(decoded.normals.subarray(decoded.indices[k] * 3, decoded.indices[k] * 3 + 3), (v) => v + 0)).toEqual([0, 0, -1]);
     // A payload without orientation modes (an older encoder) reads the same records as welded sums.
     expect(decodeCompactMesh({ payload, row: 0 }).normals[2]).toBe(1);
   });
@@ -162,9 +162,50 @@ describe('decodeCompactMesh', () => {
     for (const v of tri) view.setUint16(v * COMPACT_RECORD_BYTES + 6, view.getUint16(v * COMPACT_RECORD_BYTES + 6, true) & ~COMPACT_FLAT_NORMAL_BIT, true);
     const decoded = decodeCompactMesh({ payload: { ...payload, normalModes: true }, row: 0 });
     for (let k = 0; k < 3; k++) {
-      const n = decoded.normals.subarray(k * 3, k * 3 + 3);
+      const n = decoded.normals.subarray(decoded.indices[k] * 3, decoded.indices[k] * 3 + 3);
       expect(Math.hypot(n[0], n[1], n[2])).toBeCloseTo(1, 6);
       for (let axis = 0; axis < 3; axis++) expect(n[axis]).toBeCloseTo(own[k][axis], 1); // within the oct code's error
+    }
+  });
+});
+
+describe('decodeCompactMesh with orientation modes', () => {
+  // #11907: a demoted page group decodes to buckets. Unwelded (three vertices per triangle) it took more GPU memory
+  // than its f32 source, so corners that read the same record and the same normal share a vertex.
+  const modesBox = (flat: boolean) => {
+    const box = testCompactBox(1, [0.5, 1, -2], 1);
+    const payload = buildTestCompactPayload([box]);
+    const view = new DataView(payload.records.buffer);
+    for (let v = 0; v < box.vertices.length; v++) {
+      const at = v * COMPACT_RECORD_BYTES + 6, code = view.getUint16(at, true);
+      view.setUint16(at, flat ? code | COMPACT_FLAT_NORMAL_BIT : code & ~COMPACT_FLAT_NORMAL_BIT, true);
+    }
+    return { box, payload: { ...payload, normalModes: true as const } };
+  };
+  const cornerOf = (d: { positions: Float32Array; normals: Float32Array; indices: Uint32Array }, i: number) => ({
+    p: Array.from(d.positions.subarray(d.indices[i] * 3, d.indices[i] * 3 + 3)), n: Array.from(d.normals.subarray(d.indices[i] * 3, d.indices[i] * 3 + 3)),
+  });
+
+  it('shares a vertex between corners of one record and normal: a smooth box decodes to its eight corners', () => {
+    const { box, payload } = modesBox(false);
+    const decoded = decodeCompactMesh({ payload, row: 0 });
+    expect(decoded.indices.length).toBe(36);
+    expect(decoded.positions.length).toBe(8 * 3);
+    expect(decoded.normals.length).toBe(8 * 3);
+    box.triangles.flat().forEach((record, i) => expect(cornerOf(decoded, i).p).toEqual(box.vertices[record]));
+  });
+
+  it('gives every corner of a flat triangle its leading record\'s normal, sharing only within that pairing', () => {
+    const { box, payload } = modesBox(true);
+    const decoded = decodeCompactMesh({ payload, row: 0 });
+    const pairs = new Set(box.triangles.flatMap(([a, b, c]) => [`${a}/${a}`, `${b}/${a}`, `${c}/${a}`]));
+    expect(decoded.positions.length).toBe(pairs.size * 3);
+    for (let t = 0; t < 36; t += 3) {
+      const lead = cornerOf(decoded, t).n;
+      for (let k = 0; k < 3; k++) {
+        expect(cornerOf(decoded, t + k).p).toEqual(box.vertices[box.triangles[t / 3][k]]);
+        expect(cornerOf(decoded, t + k).n).toEqual(lead);
+      }
     }
   });
 });
@@ -228,6 +269,17 @@ describe('compact shells', () => {
     meshes[0].appearanceSource = { kind: 'canonical-item', indices: meshes[0].indices, sourceIndices: meshes[0].indices };
     adoptCompactMeshes(meshes, [payload]);
     expect(meshes[0].appearanceSource).toBeUndefined();
+  });
+
+  it('report the decode a read left on the shell, shared with its copies, without decoding to measure it', async () => {
+    await loadCompactGeometry(); // the accessor answers through the loaded shell module
+    const [mesh] = adopted([testCompactBox(3, [0, 0, 0], 2)]);
+    const copy = copyMeshShell(mesh);
+    const before = compactHydrationStats().meshes;
+    expect(compactDecodedArrays(mesh)).toEqual([]);
+    expect(compactHydrationStats().meshes, 'measuring decoded nothing').toBe(before);
+    const positions = copy.positions; // a consumer's read (e.g. a bucket restore of a copy)
+    expect(compactDecodedArrays(mesh).map((a) => a.buffer)).toEqual([positions.buffer, mesh.normals.buffer, mesh.indices.buffer]);
   });
 
   it('materialize into an ordinary mesh', () => {

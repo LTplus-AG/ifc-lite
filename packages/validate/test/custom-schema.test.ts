@@ -9,6 +9,8 @@ import { expect, it } from 'vitest';
 import * as zod from 'zod';
 import * as runtime from '../src/runtime/index.js';
 import { validateDataStore, validateModel, validateStepText } from '../src/index.js';
+import { keyString, oracleKey, ourKey } from '../parity/normalize.js';
+import { compareFile } from '../parity/compare.js';
 
 function generated(source: string) {
   const { files, coverage } = generateValidators(source);
@@ -421,6 +423,13 @@ ENTITY RA; Target : A; END_ENTITY; ENTITY RB; Target : B; END_ENTITY; END_SCHEMA
   ]);
   expect(report.findings.filter(f => f.category === 'entity_rule').map(f => [f.instance, f.rule])).toEqual([
     [1, 'C.BHas'], [2, 'C.AHas'], [4, 'C.AHas'], [4, 'C.BHas'],
+  ]);
+  expect(report.findings.filter(f => f.rule === 'inverse-cardinality').map(f => f.attribute)).toEqual([
+    'B.Links', 'A.Links', 'A.Links', 'B.Links',
+  ]);
+  expect(report.findings.filter(f => f.rule === 'inverse-cardinality').map(f => ourKey(f).rule)).toEqual([
+    'inverse-cardinality:b.links', 'inverse-cardinality:a.links',
+    'inverse-cardinality:a.links', 'inverse-cardinality:b.links',
   ]);
 });
 
@@ -1164,6 +1173,95 @@ END_ENTITY; END_SCHEMA;`);
   expect(report.findings).toEqual([]);
 });
 
+it('uses the declared order of each level of a derived UNIQUE key (#11886, ISO 10303-11 §9.2.2.1)', async () => {
+  const { schema, coverage } = generated(`SCHEMA S; TYPE Numbers = BAG OF INTEGER; END_TYPE;
+ENTITY Probe; A, B : INTEGER;
+DERIVE Members : SET OF INTEGER := [A,B]; Counts : Numbers := [A,B,A+B];
+Repeated : Numbers := [A,B,A]; Rows : LIST OF Numbers := [[A,B],[A+B]]; Ordered : LIST OF INTEGER := [A,B];
+UNIQUE BySet : Members; ByBag : Counts; ByRepeated : Repeated; ByRows : Rows; ByList : Ordered; END_ENTITY; END_SCHEMA;`);
+  expect(coverage.unsupported).toEqual([]);
+  const report = await validateStepText('DATA;#1=PROBE(1,2);#2=PROBE(2,1);#3=PROBE(1,2);ENDSEC;', { schema, categories: ['unique_rule'] });
+  expect(report.findings.map(f => [f.instance, f.rule])).toEqual([
+    [2, 'Probe.BySet'], [3, 'Probe.BySet'], [2, 'Probe.ByBag'], [3, 'Probe.ByBag'],
+    [3, 'Probe.ByRepeated'], [2, 'Probe.ByRows'], [3, 'Probe.ByRows'], [3, 'Probe.ByList'],
+  ]);
+});
+
+it('rejects duplicate derived SET members after applying their declared BAG ordering (#11886)', async () => {
+  const { schema, coverage } = generated(`SCHEMA S; TYPE Numbers = BAG OF INTEGER; END_TYPE;
+TYPE Rows = SET OF Numbers; END_TYPE;
+FUNCTION CountRows(V : Rows) : INTEGER; RETURN(SIZEOF(V)); END_FUNCTION;
+FUNCTION MakeRows(A,B : INTEGER) : Rows; RETURN([[A,B],[B,A]]); END_FUNCTION;
+ENTITY Probe; A, B : INTEGER; DERIVE Singles : SET OF INTEGER := [A,A]; Groups : Rows := [[A,B],[B,A]];
+WHERE SingleCount : SIZEOF(Singles) = 1; GroupCount : SIZEOF(Groups) = 1;
+ParamCount : CountRows([[A,B],[B,A]]) = 1; ReturnCount : SIZEOF(MakeRows(A,B)) = 1;
+END_ENTITY; END_SCHEMA;`);
+  expect(coverage.unsupported).toEqual([]);
+  const report = await validateStepText('DATA;#1=PROBE(1,2);ENDSEC;', { schema, categories: ['entity_rule'] });
+  expect(report.findings.map(f => [f.rule, f.category])).toEqual(
+    ['SingleCount', 'GroupCount', 'ParamCount', 'ReturnCount'].map(label => ['Probe.' + label, 'evaluation_error']),
+  );
+});
+
+it.each([
+  ['SET OF INTEGER', '1,2', '2,1', true],
+  ['BAG OF INTEGER', '1,2,1', '2,1,1', true],
+  ['BAG OF INTEGER', '1,2,1', '2,1,2', false],
+  ['LIST OF INTEGER', '1,2', '2,1', false],
+  ['ARRAY [1:2] OF INTEGER', '1,2', '2,1', false],
+] as const)('uses the concrete %s kind under generic aggregate declarations (#11886)', async (kind, a, b, equal) => {
+  const { schema, coverage } = generated(`SCHEMA S;
+TYPE Row = ${kind}; END_TYPE;
+TYPE GenericRow = AGGREGATE OF INTEGER; END_TYPE;
+ENTITY Box; Items : AGGREGATE OF INTEGER; END_ENTITY;
+FUNCTION UniquePair(A,B : AGGREGATE OF INTEGER) : BOOLEAN;
+LOCAL U : LIST OF UNIQUE AGGREGATE OF INTEGER; END_LOCAL; U := [A,B]; RETURN(SIZEOF(U) = 2); END_FUNCTION;
+ENTITY Sample; Items : Row; DERIVE Key : GenericRow := GenericRow(Items); UNIQUE U : Key; END_ENTITY;
+ENTITY Pair; A, B : Sample; WHERE EqualBoxes : Box(A.Items) = Box(B.Items); DistinctRows : UniquePair(A.Items,B.Items); END_ENTITY;
+END_SCHEMA;`);
+  expect(coverage.unsupported).toEqual([]);
+  const report = await validateStepText(`DATA;#1=SAMPLE((${a}));#2=SAMPLE((${b}));#3=PAIR(#1,#2);ENDSEC;`,
+    { schema, categories: ['entity_rule', 'unique_rule'] });
+  expect(report.findings.map(f => [f.category, f.rule, f.instance])).toEqual(equal
+    ? [['evaluation_error', 'Pair.DistinctRows', 3], ['unique_rule', 'Sample.U', 2]]
+    : [['entity_rule', 'Pair.EqualBoxes', 3]]);
+  const row = schema.aggregateType({ k: 'named', name: 'Row' })!;
+  const tagged = [a, b].map(input => runtime.aggregateResult(input.split(',').map(Number), [row.kind]));
+  expect(runtime.uniqueItems(tagged, schema, { k: 'named', name: 'GenericRow' })).toBe(!equal);
+});
+
+it('retains runtime SET ordering when resolving references for a generic UNIQUE key (#11898)', () => {
+  const { schema } = generated(`SCHEMA S; ENTITY Node; END_ENTITY;
+ENTITY Box; Items : AGGREGATE OF Node; UNIQUE U : Items; END_ENTITY; END_SCHEMA;`);
+  for (const kind of ['SET', 'LIST'] as const) {
+    const model = runtime.Model.fromStepText('DATA;#1=BOX((#3,#4));#2=BOX((#4,#3));#3=NODE();#4=NODE();ENDSEC;', schema);
+    // The generic declaration leaves the kind to the value supplied by the model.
+    for (const id of [1, 2]) {
+      const values = model.get(id)!.attributes;
+      values[0] = runtime.aggregateResult(values[0], [kind]);
+    }
+    const report = validateModel(model, { categories: ['unique_rule'] });
+    expect(report.findings.map(f => [f.rule, f.instance]), kind).toEqual(kind === 'SET' ? [['Box.U', 2]] : []);
+  }
+});
+
+it('includes concrete aggregate kinds in derived and nested UNIQUE keys (#11898)', async () => {
+  const { schema, coverage } = generated(`SCHEMA S;
+TYPE Ordered = LIST OF INTEGER; END_TYPE; TYPE Members = SET OF INTEGER; END_TYPE;
+ENTITY Sample; Flag : BOOLEAN; Seq : Ordered; Grouped : Members;
+DERIVE K : AGGREGATE OF INTEGER := Pick(Flag,Seq,Grouped); UNIQUE U : K; END_ENTITY;
+FUNCTION Pick(F : BOOLEAN; A : Ordered; B : Members) : AGGREGATE OF INTEGER;
+IF F THEN RETURN(A); END_IF; RETURN(B); END_FUNCTION; END_SCHEMA;`);
+  expect(coverage.unsupported).toEqual([]);
+  const report = await validateStepText('DATA;#1=SAMPLE(.T.,(1,2),());#2=SAMPLE(.F.,(),(2,1));#3=SAMPLE(.F.,(),(1,2));#4=SAMPLE(.T.,(1,2),());ENDSEC;', { schema, categories: ['unique_rule'] });
+  expect(report.findings.map(f => [f.rule, f.instance, f.message])).toEqual([
+    ['Sample.U', 3, 'K must be unique; also used by #2'], ['Sample.U', 4, 'K must be unique; also used by #1'],
+  ]);
+  const list = runtime.aggregateResult([1,2], ['LIST']);
+  const set = runtime.aggregateResult([2,1], ['SET']);
+  expect(runtime.uniqueItems([[list],[set]], schema)).toBe(true);
+});
+
 it('requires mandatory own constructor attributes while accepting partial parent constructors (#11647)', async () => {
   const { schema } = generated(`SCHEMA S;
 ENTITY Box; N : INTEGER; END_ENTITY;
@@ -1183,4 +1281,280 @@ ENTITY Probe; WHERE TooShort : EXISTS(Short()); Present : EXISTS(Fits()) AND (SI
 END_ENTITY; END_SCHEMA;`);
   const report = await validateStepText('DATA;#1=PROBE();ENDSEC;', { schema, categories: ['entity_rule'] });
   expect(report.findings.map(f => [f.rule, f.category])).toEqual([['Probe.TooShort', 'evaluation_error']]);
+});
+
+it.each(['LIST OF INTEGER', 'ARRAY [3:4] OF INTEGER', 'LIST OF ARRAY [3:4] OF INTEGER'])(
+  'matches stored and initialized derived %s keys (#11898)', async kind => {
+    const nested = kind.startsWith('LIST OF ARRAY');
+    const { schema, coverage } = generated(`SCHEMA S; TYPE Row = ${kind}; END_TYPE;
+ENTITY Probe; Items : OPTIONAL Row; A, B : INTEGER;
+DERIVE Key : Row := NVL(Items,${nested ? '[[A,B]]' : '[A,B]'}); UNIQUE U : Key; END_ENTITY; END_SCHEMA;`);
+    expect(coverage.unsupported).toEqual([]);
+    const items = nested ? '((1,2))' : '(1,2)';
+    const report = await validateStepText(`DATA;#1=PROBE(${items},9,9);#2=PROBE($,1,2);#3=PROBE($,2,1);ENDSEC;`,
+      { schema, categories: ['unique_rule'] });
+    expect(report.findings.map(f => [f.instance, f.rule])).toEqual([[2, 'Probe.U']]);
+  },
+);
+
+it('uses the same SET/BAG equality for comparisons, unique items and derived UNIQUE rules (#11886)', async () => {
+  const { schema, coverage } = generated(`SCHEMA S;
+ENTITY Sample; Grouped : SET OF INTEGER; Counted : BAG OF INTEGER; UseBag : BOOLEAN;
+DERIVE Key : AGGREGATE OF INTEGER := Choose(UseBag,Grouped,Counted); UNIQUE U : Key; END_ENTITY;
+FUNCTION Choose(UseBag : BOOLEAN; Members : SET OF INTEGER; Counts : BAG OF INTEGER) : AGGREGATE OF INTEGER;
+IF UseBag THEN RETURN(Counts); END_IF; RETURN(Members); END_FUNCTION; END_SCHEMA;`);
+  expect(coverage.unsupported).toEqual([]);
+  const set = runtime.aggregateResult([1,2], ['SET']);
+  for (const [members, equal] of [[[2,1], true], [[1,1], false], [[2,1,1], false]] as const) {
+    const bag = runtime.aggregateResult([...members], ['BAG']);
+    for (const [left, right] of [[set, bag], [bag, set]] as const) {
+      expect(runtime.eq(left, right)).toBe(equal);
+      expect(runtime.uniqueItems([left, right], schema)).toBe(!equal);
+      expect(runtime.uniqueItems([[left], [right]], schema)).toBe(!equal);
+    }
+  }
+  const report = await validateStepText('DATA;#1=SAMPLE((1,2),(),.F.);#2=SAMPLE((),(2,1),.T.);#3=SAMPLE((),(1,1),.T.);ENDSEC;',
+    { schema, categories: ['unique_rule'] });
+  expect(report.findings.map(f => [f.instance, f.rule, f.message])).toEqual([[2, 'Sample.U', 'Key must be unique; also used by #1']]);
+});
+
+it('compares untagged aggregate initializers with every prior UNIQUE value (#11898)', async () => {
+  const { schema, coverage } = generated(`SCHEMA S;
+ENTITY Probe; F : BOOLEAN; Items : SET OF INTEGER; A,B : INTEGER;
+DERIVE K : AGGREGATE OF INTEGER := Pick(F,Items,A,B); UNIQUE U : K; END_ENTITY;
+FUNCTION Pick(F : BOOLEAN; Items : SET OF INTEGER; A,B : INTEGER) : AGGREGATE OF INTEGER;
+IF F THEN RETURN(Items); END_IF; RETURN([A,B]); END_FUNCTION; END_SCHEMA;`);
+  expect(coverage.unsupported).toEqual([]);
+  const raw = [1,2];
+  const set = runtime.aggregateResult([2,1], ['SET']);
+  expect(runtime.eq(raw, set)).toBe(true);
+  expect(runtime.uniqueItems([raw,set])).toBe(false);
+  expect(() => runtime.aggregateResult([raw,set], ['SET'])).toThrow(/duplicate/i);
+  const report = await validateStepText('DATA;#1=PROBE(.F.,(),1,2);#2=PROBE(.T.,(2,1),0,0);#3=PROBE(.F.,(),2,1);ENDSEC;',
+    { schema, categories: ['unique_rule'] });
+  expect(report.findings.map(f => [f.instance, f.message])).toEqual([
+    [2, 'K must be unique; also used by #1'], [3, 'K must be unique; also used by #2'],
+  ]);
+});
+
+it('agrees on pairwise equality in unique items, SET initialization and union (#11898)', () => {
+  const { schema } = generated('SCHEMA S; TYPE N = INTEGER; END_TYPE; TYPE M = INTEGER; END_TYPE; END_SCHEMA;');
+  const inputs: unknown[] = [undefined, 1, { typed: { type: 'N', value: 1 } }, { typed: { type: 'M', value: 1 } },
+    { ref: 1 }, { ref: 2 }, [{ ref: 2 }, { ref: 1 }]];
+  for (const members of [[1,2], [2,1], [1,1]]) {
+    inputs.push(members);
+    for (const kind of ['SET', 'BAG', 'LIST', 'ARRAY'] as const) {
+      if (kind === 'SET' && members[0] === members[1]) continue;
+      const value = runtime.aggregateResult(members, [kind]);
+      inputs.push(value, [value]);
+    }
+  }
+  const values = inputs.map(input => runtime.fromAuthoring(schema, undefined, input));
+  for (const [i, left] of values.entries()) for (const [j, right] of values.entries()) {
+    const duplicate = runtime.eq(left, right) === true;
+    expect(runtime.uniqueItems([inputs[i], inputs[j]], schema)).toBe(!duplicate);
+    const construct = () => runtime.aggregateResult([left, right], ['SET']);
+    if (duplicate) expect(construct).toThrow(/duplicate/i);
+    else expect(construct()).toHaveLength(2);
+    const union = runtime.add(runtime.markSet([left]), [right]);
+    expect(union).toHaveLength(duplicate ? 1 : 2);
+  }
+});
+
+it('matches an exhaustive comparison for bucketed population UNIQUE tuples (#11898)', () => {
+  const { schema } = generated(`SCHEMA S; ENTITY Node; END_ENTITY;
+ENTITY Probe; A, B : GENERIC; UNIQUE Single : A; Pair : A, B; END_ENTITY; END_SCHEMA;`);
+  const values: runtime.Value[] = [1, new runtime.StepInteger(1), new runtime.StepReal(1), new runtime.StepReal(2.5),
+    '1', 'E', true, runtime.UNKNOWN, new runtime.EnumValue('E'), new runtime.BinaryValue('0F'),
+    new runtime.Ref(1), new runtime.Ref(2), new runtime.Ref(1),
+    new runtime.Typed('A', 7), 7, new runtime.Typed('B', 7), undefined];
+  for (const items of [[1,2], [2,1], [1,1], [new runtime.Ref(1), new runtime.Ref(2)]]) {
+    values.push(items, [items]);
+    for (const kind of ['LIST', 'ARRAY', 'SET', 'BAG'] as const) {
+      if (kind === 'SET' && items[0] === items[1]) continue;
+      const tagged = runtime.aggregateResult(items, [kind]);
+      values.push(tagged, [tagged]);
+    }
+  }
+  const tuples = values.flatMap((value): runtime.Value[][] => [[value, 'a'], [value, 'b'], ['a', value], [value, 'a']]);
+  const text = 'DATA;#1=NODE();#2=NODE();' + tuples.map((_,i) => `#${i+3}=PROBE($,$);`).join('') + 'ENDSEC;';
+  const model = runtime.Model.fromStepText(text, schema);
+  const rows = tuples.map(([a,b], i): runtime.Value[] => {
+    const inst = model.get(i + 3)!;
+    inst.attributes[0] = a; inst.attributes[1] = b;
+    return [runtime.attr(inst, 'A'), runtime.attr(inst, 'B')];
+  });
+  const findings = validateModel(model, { categories: ['unique_rule'] }).findings;
+  for (const [rule, width] of [['Probe.Single', 1], ['Probe.Pair', 2]] as const) {
+    const expected = rows.flatMap((row, i) => {
+      const first = rows.findIndex((prior,j) => j < i && row.slice(0,width).every((v,k) => runtime.same(v, prior[k]) === true));
+      return first < 0 ? [] : [[i+3, `${width === 1 ? 'A' : 'A, B'} must be unique; also used by #${first+3}`]];
+    });
+    expect(findings.filter(f => f.rule === rule).map(f => [f.instance, f.message])).toEqual(expected);
+  }
+});
+
+it('copies aggregate FUNCTION parameters on entry before indexed writes (#11904)', async () => {
+  const { schema, coverage } = generated(`SCHEMA S;
+FUNCTION ReplaceFirst(Values : LIST OF INTEGER) : INTEGER;
+Values[1] := 99; RETURN(Values[1]); END_FUNCTION;
+ENTITY Probe; Values : LIST OF INTEGER;
+WHERE FunctionRan : ReplaceFirst(Values) = 99; CallerUnchanged : Values[1] = 1;
+END_ENTITY; END_SCHEMA;`);
+  expect(coverage.unsupported).toEqual([]);
+  const report = await validateStepText('DATA;#1=PROBE((1,2));ENDSEC;', { schema, categories: ['entity_rule'] });
+  expect(report.findings).toEqual([]);
+});
+
+it('copies a LIST OF SELECT entity alias for detached authoring refinements (#11904)', async () => {
+  const { schema, schemas, coverage } = generated(`SCHEMA S; ENTITY Node; END_ENTITY;
+TYPE NodeChoice = SELECT (Node); END_TYPE; TYPE Nodes = LIST OF NodeChoice;
+WHERE NonEmpty : CountNodes(SELF) > 0; PopulationRule : HasReferrer(SELF); END_TYPE;
+ENTITY Probe; Target : Node; END_ENTITY; ENTITY Holder; Values : Nodes; END_ENTITY;
+FUNCTION CountNodes(Values : Nodes) : INTEGER; RETURN(SIZEOF(Values)); END_FUNCTION;
+FUNCTION HasReferrer(Values : Nodes) : BOOLEAN;
+RETURN(SIZEOF(USEDIN(Values[1], 'S.PROBE.TARGET')) = 0); END_FUNCTION;
+TYPE Positive = INTEGER; WHERE PositiveValue : IsPositive(SELF); END_TYPE;
+FUNCTION IsPositive(Value : INTEGER) : BOOLEAN; RETURN(Value > 0); END_FUNCTION;
+END_SCHEMA;`);
+  expect(coverage.unsupported).toEqual([]);
+  expect(schemas.Nodes.safeParse([{ ref: 7 }]).success).toBe(true);
+  const report = await validateStepText('DATA;#1=NODE();#2=PROBE(#1);#3=HOLDER((#1));ENDSEC;', { schema, categories: ['simpletype_rule'] });
+  expect(report.findings.map(f => [f.instance, f.rule])).toContainEqual([3, 'Nodes.PopulationRule']);
+  expect(schemas.Positive.safeParse(1).success).toBe(true);
+  expect(schemas.Positive.safeParse(-1).success).toBe(false);
+});
+
+it('preserves both typed LIST members when appending a nested SELECT leaf (#11904)', async () => {
+  const { schema, coverage } = generated(`SCHEMA S; TYPE Row = LIST OF INTEGER; END_TYPE;
+TYPE Inner = SELECT (Row); END_TYPE; TYPE Choice = SELECT (Inner); END_TYPE;
+ENTITY Probe; Items : LIST OF Choice;
+WHERE AppendedSize : SIZEOF(Items + Row([7])) = 2;
+AppendedFirst : (Items + Row([7]))[1] = Row([1]);
+AppendedSecond : (Items + Row([7]))[2] = Row([7]);
+END_ENTITY; END_SCHEMA;`);
+  expect(coverage.unsupported).toEqual([]);
+  const report = await validateStepText('DATA;#1=PROBE((ROW((1))));ENDSEC;', { schema, categories: ['entity_rule'] });
+  expect(report.findings).toEqual([]);
+});
+
+it('retains nested LIST metadata through BAG conversion, DERIVE and parameter passing (#11904)', async () => {
+  const { schema, coverage } = generated(`SCHEMA S; TYPE Row = LIST OF INTEGER; END_TYPE;
+TYPE Rows = BAG OF Row; END_TYPE;
+FUNCTION MakeRows(N : INTEGER) : Rows; RETURN([Row([N])]); END_FUNCTION;
+FUNCTION AppendRow(Values : Rows; Value : Row) : Rows; RETURN(Values + Value); END_FUNCTION;
+ENTITY Probe; N : INTEGER; DERIVE Values : Rows := MakeRows(N);
+WHERE AppendsDefinedList : (SIZEOF(QUERY(Appended <* AppendRow(Values, Row([9])) | Appended = Row([1]))) = 1)
+AND (SIZEOF(QUERY(Appended <* AppendRow(Values, Row([9])) | Appended = Row([9]))) = 1);
+END_ENTITY; END_SCHEMA;`);
+  expect(coverage.unsupported).toEqual([]);
+  const report = await validateStepText('DATA;#1=PROBE(1);ENDSEC;', { schema, categories: ['entity_rule'] });
+  expect(report.findings).toEqual([]);
+});
+
+it('compares aggregate kinds and ARRAY lower bounds in generic UNIQUE values (#11904)', () => {
+  const list = runtime.aggregateResult([1, 2], ['LIST']);
+  const arrayAtOne = runtime.assignArray([1, 2], 1, 2);
+  const arrayAtZero = runtime.assignArray([1, 2], 0, 1);
+  expect(runtime.eq(list, arrayAtOne)).toBe(false);
+  expect(runtime.uniqueItems([list, arrayAtOne])).toBe(true);
+  expect(runtime.eq(arrayAtOne, arrayAtZero)).toBe(true);
+  expect(runtime.uniqueItems([arrayAtOne, arrayAtZero])).toBe(false);
+  const { schema } = generated('SCHEMA S; ENTITY Box; Items : AGGREGATE OF INTEGER; UNIQUE U : Items; END_ENTITY; END_SCHEMA;');
+  const model = runtime.Model.fromStepText('DATA;#1=BOX((1,2));#2=BOX((1,2));#3=BOX((1,2));ENDSEC;', schema);
+  model.get(1)!.attributes[0] = list;
+  model.get(2)!.attributes[0] = arrayAtOne;
+  model.get(3)!.attributes[0] = arrayAtZero;
+  const report = validateModel(model, { categories: ['unique_rule'] });
+  expect(report.findings.map(f => [f.rule, f.instance, f.message])).toEqual([['Box.U', 3, 'Items must be unique; also used by #2']]);
+});
+
+it('keeps qualified type-rule value attributes distinct in parity normalization (#11904)', () => {
+  const expected = oracleKey({ type: 'simpletype_rule', instance: 1, attribute: 'Choice.Rule', valueAttribute: 'B.X', message: '' });
+  const actual = ourKey({ category: 'simpletype_rule', instance: 1, rule: 'Choice.Rule', attribute: 'A.X', message: '' });
+  expect(actual.valueAttribute).toBe('a.x');
+  const actualKeys = new Set([keyString(actual)]);
+  const expectedKeys = new Set([keyString(expected)]);
+  expect([...actualKeys].filter(key => !expectedKeys.has(key))).toHaveLength(1);
+  expect([...expectedKeys].filter(key => !actualKeys.has(key))).toHaveLength(1);
+});
+
+it('uses the actual entity as fallback when an oracle finding lacks instanceText (#11904)', () => {
+  const comparison = compareFile('custom.ifc', 'crafted', 'S', [
+    { category: 'simpletype_rule', instance: 1, entity: 'C', rule: 'Choice.Rule', attribute: 'C.X', message: 'failed' },
+  ], [{ type: 'simpletype_rule', instance: 1, attribute: 'Choice.Rule', valueAttribute: 'C.X', message: '' }], 0);
+  expect(comparison.tp).toEqual(['choice.rule|1|x']);
+  expect(comparison.fp).toEqual([]);
+  expect(comparison.fn).toEqual([]);
+});
+
+it('matches a sole inherited type-rule attribute under its declaring entity (#11904)', async () => {
+  const { schema } = generated(`SCHEMA S; TYPE Positive = INTEGER; WHERE AboveZero : SELF > 0; END_TYPE;
+ENTITY A; X : Positive; END_ENTITY; ENTITY C SUBTYPE OF (A); END_ENTITY; END_SCHEMA;`);
+  const report = await validateStepText('DATA;#1=C(-1);ENDSEC;', { schema, categories: ['simpletype_rule'] });
+  expect(report.findings.map(f => [f.entity, f.attribute])).toEqual([['C', 'C.X']]);
+  const comparison = compareFile('custom.ifc', 'crafted', 'S', report.findings, [
+    { type: 'simpletype_rule', instance: 1, attribute: 'Positive.AboveZero', valueAttribute: 'A.X', instanceText: '#1=C(-1)', message: '' },
+  ], 0, undefined, undefined, schema);
+  expect(comparison.tp).toEqual(['positive.abovezero|1|x']);
+  expect(comparison.fp).toEqual([]);
+  expect(comparison.fn).toEqual([]);
+});
+
+it('matches a sole inherited inverse under its declaring entity (#11904)', async () => {
+  const { schema } = generated(`SCHEMA S; ENTITY A; INVERSE Links : SET [2:?] OF Ref FOR Target; END_ENTITY;
+ENTITY C SUBTYPE OF (A); END_ENTITY; ENTITY Ref; Target : A; END_ENTITY; END_SCHEMA;`);
+  const report = await validateStepText('DATA;#1=C();#2=REF(#1);ENDSEC;', { schema, categories: ['schema'] });
+  expect(report.findings.map(f => [f.instance, f.entity, f.attribute])).toContainEqual([1, 'C', 'C.Links']);
+  const comparison = compareFile('custom.ifc', 'crafted', 'S', report.findings, [{
+    type: 'schema', instance: 1, attribute: 'A.Links', instanceText: '#1=C()', message: 'With inverse: Links has too few values',
+  }], 0, undefined, undefined, schema);
+  expect(comparison.tp).toEqual(['inverse-cardinality:links|1']);
+  expect(comparison.fp).toEqual([]);
+  expect(comparison.fn).toEqual([]);
+});
+
+it('matches inherited inverse qualifiers without schema metadata (#11904)', () => {
+  const comparison = compareFile('custom.ifc', 'crafted', 'S', [
+    { category: 'schema', instance: 1, entity: 'C', rule: 'inverse-cardinality', attribute: 'C.Links', message: 'too few values' },
+  ], [{
+    type: 'schema', instance: 1, attribute: 'A.Links', instanceText: '#1=C()', message: 'With inverse: Links has too few values',
+  }], 0);
+  expect(comparison.tp).toEqual(['inverse-cardinality:links|1']);
+  expect(comparison.fp).toEqual([]);
+  expect(comparison.fn).toEqual([]);
+});
+
+it('distinguishes two declaring inverse qualifiers without schema metadata (#11904)', () => {
+  const comparison = compareFile('custom.ifc', 'crafted', 'S', [
+    { category: 'schema', instance: 4, entity: 'C', rule: 'inverse-cardinality', attribute: 'A.Links', message: 'too few values' },
+  ], [{
+    type: 'schema', instance: 4, attribute: 'B.Links', instanceText: '#4=C()', message: 'With inverse: Links has too few values',
+  }], 0);
+  expect(comparison.tp).toEqual([]);
+  expect(comparison.fp).toEqual(['inverse-cardinality:a.links|4']);
+  expect(comparison.fn).toEqual(['inverse-cardinality:b.links|4']);
+});
+
+it('retains both declaring attributes in custom multi-parent type-rule findings (#11904)', async () => {
+  const { schema } = generated(`SCHEMA S; TYPE Positive = INTEGER; WHERE AboveZero : SELF > 0; END_TYPE;
+ENTITY A; X : Positive; END_ENTITY; ENTITY B; X : Positive; END_ENTITY;
+ENTITY C SUBTYPE OF (A,B); END_ENTITY; END_SCHEMA;`);
+  const report = await validateStepText('DATA;#1=C(-1,1);ENDSEC;', { schema, categories: ['simpletype_rule'] });
+  expect(report.findings.map(f => [f.attribute, ourKey(f).valueAttribute])).toEqual([
+    ['A.X', 'a.x'],
+  ]);
+  const oracle = oracleKey({ type: 'simpletype_rule', instance: 1, attribute: 'Positive.AboveZero', valueAttribute: 'B.X', message: '' });
+  const actual = ourKey(report.findings[0]);
+  const ours = [keyString(actual)], references = [keyString(oracle)];
+  expect([
+    ours.filter(key => !references.includes(key)).length,
+    references.filter(key => !ours.includes(key)).length,
+  ]).toEqual([1, 1]);
+  const comparison = compareFile('custom.ifc', 'crafted', 'S', report.findings, [{
+    type: 'simpletype_rule', instance: 1, attribute: 'Positive.AboveZero', valueAttribute: 'B.X', instanceText: '#1=C(-1,1)', message: '',
+  }], 0, undefined, undefined, schema);
+  expect(comparison.tp).toEqual([]);
+  expect(comparison.fp).toEqual(['positive.abovezero|1|a.x']);
+  expect(comparison.fn).toEqual(['positive.abovezero|1|b.x']);
 });

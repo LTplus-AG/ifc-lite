@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import proj4 from 'proj4';
-import { lookupEpsgByCode } from '@ifc-lite/data';
+import { lookupEpsgByCode, yieldForPaint } from '@ifc-lite/data';
 import type { ModelSpatialReference } from '@ifc-lite/geometry';
 import { useViewerStore, type ViewerState } from '@/store';
 import { placementFrameFields, placementFrameKey } from '@/lib/model-placement/persistence';
@@ -116,7 +116,7 @@ export async function addOrthophotoBackground(raster: LoadedGeoRaster): Promise<
     const output = new Uint8ClampedArray(plan.width * plan.height * 4);
     for (let row = 0; row < plan.height; row++) {
       sampleBackgroundRow(plan, row, pixels, texture.imageWidth, texture.imageHeight, raster.placement.width, raster.placement.height, output);
-      if (row % 32 === 0) { await new Promise<void>(resolve => setTimeout(resolve, 0)); current(); }
+      if (row % 32 === 0) { await yieldForPaint(); current(); }
     }
     canvas.width = plan.width; canvas.height = plan.height;
     context.putImageData(new ImageData(output, plan.width, plan.height), 0, 0);

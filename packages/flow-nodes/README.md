@@ -229,8 +229,8 @@ annotated Flux parser or an InfluxDB 3 adapter.
 with a 15-second timeout and 2 MiB response limit. It never stores credentials,
 follows redirects or exposes upstream error bodies. `redactInfluxError` removes
 literal and URL-encoded token occurrences from diagnostics. Callers own secret
-entry and lifetime. `matchInfluxSeries(latest, targets)` matches exact `GlobalId`
-strings and preserves both multiple-series and multiple-entity ambiguity.
+entry and lifetime. `matchInfluxSeries(latest, targets, keyOf?)` matches exact `GlobalId`
+strings (or the string `keyOf` returns, such as a `Name`) and preserves both multiple-series and multiple-entity ambiguity.
 
 The viewer's Experimental panel calls these adapters directly. It does not run
 a secret-bearing Flow graph: `BROWSER_FEATURES.secrets` remains empty.

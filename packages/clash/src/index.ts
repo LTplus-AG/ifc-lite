@@ -70,6 +70,17 @@ export {
 } from './run-document.js';
 export { CLASH_RUN_DOCUMENT_JSON_SCHEMA, validateClashRunDocument, type ClashRunValidation } from './run-document-schema.js';
 export {
+  buildAnyClashRunDocument,
+  validateAnyClashRunDocument,
+  CLASH_RUN_DOCUMENT_DISPOSITION_VERSION,
+  getClashRunDocumentV2JsonSchema,
+  CLASH_RUN_DOCUMENT_V2_SCHEMA_ID,
+  type AnyClashRunDocument,
+  type AnyClashRunValidation,
+  type ClashRunDocumentV2,
+  type ClashRunFindingV2,
+} from './run-document-v2.js';
+export {
   compareClashRunDocuments,
   carryForwardReviews,
   type ClashRunComparison,

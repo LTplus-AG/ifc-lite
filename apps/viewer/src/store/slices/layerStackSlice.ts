@@ -63,6 +63,8 @@ export interface LayerStackSlice {
   layerStack: LayerStackEntry[];
   /** path → expressId for the current composition (3D selection bridge). */
   layerStackPathToId: Map<string, number> | null;
+  /** The composed model the stack belongs to; removing it clears the stack. */
+  layerStackModelId: string | null;
   /** Which layer's contribution diff is shown, or null. */
   layerStackDiff: LayerStackDiffResult | null;
   /** True while a diff is being computed (main thread, yielded). */
@@ -71,7 +73,7 @@ export interface LayerStackSlice {
   layersPanelVisible: boolean;
 
   setLayersPanelVisible: (visible: boolean) => void;
-  setLayerStack: (entries: LayerStackEntry[], pathToId: Map<string, number> | null) => void;
+  setLayerStack: (entries: LayerStackEntry[], pathToId: Map<string, number> | null, modelId: string) => void;
   clearLayerStack: () => void;
   setLayerStackDiff: (result: LayerStackDiffResult | null) => void;
   setLayerDiffBusy: (busy: boolean) => void;
@@ -82,16 +84,24 @@ export const createLayerStackSlice: StateCreator<LayerStackSlice, [], [], LayerS
 ) => ({
   layerStack: [],
   layerStackPathToId: null,
+  layerStackModelId: null,
   layerStackDiff: null,
   layerDiffBusy: false,
   layersPanelVisible: false,
 
   setLayersPanelVisible: (visible) => set({ layersPanelVisible: visible }),
 
-  setLayerStack: (entries, pathToId) =>
-    set({ layerStack: entries, layerStackPathToId: pathToId, layerStackDiff: null }),
+  // Each publication gets a fresh identity so pending Inspect requests lose ownership.
+  setLayerStack: (entries, pathToId, modelId) =>
+    set({
+      layerStack: [...entries],
+      layerStackPathToId: pathToId,
+      layerStackModelId: modelId,
+      layerStackDiff: null,
+      layerDiffBusy: false,
+    }),
   clearLayerStack: () =>
-    set({ layerStack: [], layerStackPathToId: null, layerStackDiff: null, layerDiffBusy: false }),
+    set({ layerStack: [], layerStackPathToId: null, layerStackModelId: null, layerStackDiff: null, layerDiffBusy: false }),
   setLayerStackDiff: (result) => set({ layerStackDiff: result }),
   setLayerDiffBusy: (busy) => set({ layerDiffBusy: busy }),
 });

@@ -10,7 +10,8 @@
 import { writeFile } from 'node:fs/promises';
 import { logger } from '../logger.js';
 import { createHeadlessContext } from '../loader.js';
-import { getFlag, getAllFlags, hasFlag, fatal, printJson } from '../output.js';
+import { getFlag, getAllFlags, hasFlag, fatal, printJson, positionals } from '../output.js';
+import { numericFlag, orFatal, parseNumberText } from './number-flags.js';
 import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { StepExporter } from '@ifc-lite/export';
 import { extractPropertiesOnDemand, extractQuantitiesOnDemand } from '@ifc-lite/parser';
@@ -39,16 +40,22 @@ Options:
   --list-storeys          List storeys (id, name, elevation) and exit
   --json                  Machine-readable output`;
 
+/** Flags that take a value: the value is never the model path (`--out x.ifc m.ifc`). */
+const GENERATE_SPACES_VALUE_FLAGS = new Set([
+  '--boundary', '--divider-type', '--height', '--min-area', '--name-pattern',
+  '--out', '--predefined-type', '--snap', '--storey', '--top-height',
+]);
+
 export async function generateSpacesCommand(args: string[]): Promise<void> {
-  const filePath = args.find((a) => !a.startsWith('-'));
+  const [filePath] = positionals(args, GENERATE_SPACES_VALUE_FLAGS);
   if (!filePath) fatal(USAGE);
 
   const out = getFlag(args, '--out');
   const storeyArg = getFlag(args, '--storey');
-  const snapArg = getFlag(args, '--snap') ?? 'auto';
-  const heightArg = getFlag(args, '--height') ?? 'auto';
-  const minArea = Number(getFlag(args, '--min-area') ?? '0.5');
-  const topHeight = Number(getFlag(args, '--top-height') ?? '3');
+  const snapArg = orFatal(() => numericFlag(args, '--snap')) ?? 'auto';
+  const heightArg = orFatal(() => numericFlag(args, '--height')) ?? 'auto';
+  const minArea = orFatal(() => parseNumberText('--min-area', numericFlag(args, '--min-area') ?? '0.5'));
+  const topHeight = orFatal(() => parseNumberText('--top-height', numericFlag(args, '--top-height') ?? '3'));
   const namePattern = getFlag(args, '--name-pattern');
   const predefinedType = getFlag(args, '--predefined-type');
   const boundaryArg = (getFlag(args, '--boundary') ?? 'inner') as 'center' | 'inner' | 'outer';
@@ -88,12 +95,11 @@ export async function generateSpacesCommand(args: string[]): Promise<void> {
     }
   }
 
-  const snap = snapArg === 'auto' ? 'auto' : Number(snapArg);
-  const height = heightArg === 'auto' ? 'auto' : Number(heightArg);
-  if (snap !== 'auto' && !Number.isFinite(snap)) fatal('--snap must be a number (metres) or "auto"');
-  if (height !== 'auto' && !Number.isFinite(height)) fatal('--height must be a number (metres) or "auto"');
-  if (!Number.isFinite(minArea) || minArea < 0) fatal('--min-area must be a non-negative number');
-  if (!Number.isFinite(topHeight) || topHeight <= 0) fatal('--top-height must be a positive number (metres)');
+  // Exact numbers only: `Number('')` is 0 and a decimal comma is not a number.
+  const snap = snapArg === 'auto' ? 'auto' : orFatal(() => parseNumberText('--snap', snapArg));
+  const height = heightArg === 'auto' ? 'auto' : orFatal(() => parseNumberText('--height', heightArg));
+  if (minArea < 0) fatal('--min-area must be a non-negative number');
+  if (topHeight <= 0) fatal('--top-height must be a positive number (metres)');
 
   // ── mutation overlay + editor ──
   const view = new MutablePropertyView(null, 'default');

@@ -19,6 +19,7 @@ import type {
   ClashProgress,
   ClashReview,
   ClashReviewStatus,
+  ClashReviewDisposition,
   ClashSortBy,
 } from '@ifc-lite/clash';
 import { CLASH_REVIEW_STATUSES, DEFAULT_CLASH_REVIEW_STATUS } from '@ifc-lite/clash';
@@ -67,7 +68,9 @@ import {
 } from '@/lib/clash/persistence';
 import { deriveGroups } from './clash-result-projection';
 import { reportClashSettingsSaveFailure } from '@/lib/clash/settings-save-notice';
+import { notifyClashDecision } from '@/lib/clash/host-decisions';
 
+import type { HostClashRules } from '@/lib/clash/host-rules';
 export type ClashGroupBy = ClashSettingsGroupBy;
 export type { ClashPreset, ClashGlobalSettings, SaveResult };
 export type { ClashExclusionRule };
@@ -143,6 +146,11 @@ export interface ClashSlice {
   clashFocusMode: ClashFocusMode;
   /** Built-in + custom rule presets (persisted). */
   clashPresets: ClashPreset[];
+  /**
+   * Rules the host's configuration defines (`ViewerRuntimeConfig.clash`, e.g. a round's
+   * matrix), with the user's selection in `enabled`. For this page only, never persisted.
+   */
+  clashHostRules: HostClashRules | null;
   /**
    * Per-clash REVIEW state (status + optional comment), keyed by the durable
    * `clashReviewKey` from `@ifc-lite/clash` so it survives reloads, re-runs and
@@ -347,6 +355,10 @@ export interface ClashSlice {
   // blocked entirely) would undo on the next reload. Callers surface the
   // failure via `result.message`.
   createClashPreset: (input: NewClashPreset) => SaveResult;
+  /** Set once at start from the configuration. */
+  setClashHostRules: (rules: HostClashRules | null) => void;
+  /** Select or deselect one host rule for the next "Run project rules". */
+  setClashHostRuleEnabled: (id: string, enabled: boolean) => void;
   updateClashPreset: (id: string, patch: Partial<Omit<ClashPreset, 'id' | 'builtin'>>) => SaveResult;
   /** No-op (and `{ ok: true }`) for a built-in or unknown id: nothing to persist. */
   deleteClashPreset: (id: string) => SaveResult;
@@ -355,7 +367,8 @@ export interface ClashSlice {
   importClashPresets: (presets: ClashPreset[]) => SaveResult;
   /** Merge a patch into a clash's review (status and/or comment) and persist.
    *  Resetting to the default (open, empty comment) drops the entry. (#1468) */
-  setClashReview: (key: string, patch: { status?: ClashReviewStatus; comment?: string }) => SaveResult;
+  /** `disposition` (accepted only): `'ignored'` records an ignored clash; `null` clears it; omitted keeps it unless the status changes. */
+  setClashReview: (key: string, patch: { status?: ClashReviewStatus; comment?: string; disposition?: ClashReviewDisposition | null }) => SaveResult;
   /** Toggle whether a review status is shown in the list. */
   toggleClashStatusFilter: (status: ClashReviewStatus) => void;
   // Exclusion CRUD (persisted). Gated on the write landing, like preset CRUD:
@@ -516,6 +529,7 @@ export const createClashSlice: StateCreator<ClashSlice, [], [], ClashSlice> = (s
     // in #1466. The user can still switch to Highlight / Isolate in the panel.
     clashFocusMode: 'ghost',
     clashPresets: buildInitialPresets(),
+    clashHostRules: null,
     clashReviews: loadReviews(),
     clashReviewsSaveRefused: false,
     clashStatusFilter: new Set(CLASH_REVIEW_STATUSES),
@@ -675,6 +689,12 @@ export const createClashSlice: StateCreator<ClashSlice, [], [], ClashSlice> = (s
         clashSolidRequestSeq: s.clashSolidRequestSeq + 1,
       })),
 
+    setClashHostRules: (clashHostRules) => set({ clashHostRules }),
+    setClashHostRuleEnabled: (id, enabled) =>
+      set((s) => (s.clashHostRules
+        ? { clashHostRules: { ...s.clashHostRules, rules: s.clashHostRules.rules.map((rule) => (rule.id === id ? { ...rule, enabled } : rule)) } }
+        : {})),
+
     createClashPreset: (input) => {
       const name = validatePresetName(input.name);
       const selectorA = validateSelector(input.selectorA);
@@ -741,12 +761,17 @@ export const createClashSlice: StateCreator<ClashSlice, [], [], ClashSlice> = (s
       const prev = map.get(key);
       const status = patch.status ?? prev?.status ?? DEFAULT_CLASH_REVIEW_STATUS;
       const comment = (patch.comment ?? prev?.comment ?? '').trim();
+      // A disposition belongs to an accepted clash. Omitted, it is kept while the status stays the same,
+      // and cleared by a change of status; `null` clears it explicitly.
+      const kept = patch.disposition !== undefined ? patch.disposition : patch.status === undefined || patch.status === prev?.status ? prev?.disposition ?? null : null;
+      const disposition = status === 'accepted' ? kept : null;
       // Default state (open, no comment) carries no information: drop the entry
       // so storage and the filter counts only reflect real decisions. (#1468)
       if (status === DEFAULT_CLASH_REVIEW_STATUS && comment.length === 0) {
         map.delete(key);
       } else {
         const review: ClashReview = { status, updatedAt: Date.now() };
+        if (disposition) review.disposition = disposition;
         if (comment.length > 0) review.comment = comment;
         map.set(key, review);
       }
@@ -754,6 +779,8 @@ export const createClashSlice: StateCreator<ClashSlice, [], [], ClashSlice> = (s
       // Reflect the edit optimistically even if persistence hit quota, so the UI
       // stays responsive; the SaveResult lets the caller surface the failure.
       set({ clashReviews: map, clashReviewsSaveRefused: !result.ok });
+      // A host that files decisions (ViewerHandle.onClashDecision) hears of it; no-op otherwise.
+      notifyClashDecision(key, map.get(key) ?? { status, updatedAt: Date.now() });
       return result;
     },
 

@@ -121,7 +121,7 @@ impl ProductControl<'_> {
                     let Body::Prepared(prepared) = std::mem::replace(&mut self.body, Body::Empty) else {
                         return Err(ProgramError::StaleRequest);
                     };
-                    Action::Complete(prepared.place(&placement, router))
+                    self.placed(prepared.place(&placement, router))
                 }
                 // The rare steps (an alignment axis, an annotation fill, a
                 // textured face set) take the protocol's own path, which

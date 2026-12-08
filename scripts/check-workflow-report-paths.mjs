@@ -266,7 +266,11 @@ export function auditRoot(root) {
     if (name === 'release.yml') {
       for (const id of ['verify-npm-publish', 'verify-crates-publish']) {
         const condition = expression(isRecord(jobs[id]) ? jobs[id].if : undefined);
-        if (!condition.includes('always()') || !condition.includes("needs.release.outputs.verify != 'false'")) {
+        // `always()` or `!cancelled()`: both keep the verifier running after a
+        // FAILED release job (a partial publish); only `!cancelled()` also lets a
+        // cancel of the run stop it, which is why release.yml uses it.
+        const runsAfterFailure = condition.includes('always()') || condition.includes('!cancelled()');
+        if (!runsAfterFailure || !condition.includes("needs.release.outputs.verify != 'false'")) {
           failures.push(`${displayPath(root, path)}: ${id} skips when the producer output is absent`);
         }
       }

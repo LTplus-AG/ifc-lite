@@ -24,27 +24,27 @@
 //! can still adopt the repeat's (#12265).
 
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
 
-use ifc_lite_core::guid::deterministic;
+use ifc_lite_core::guid::hash128;
 use ifc_lite_core::parser::{skip_step_trivia, StepRecord};
 use ifc_lite_core::step_encoding::step_string_literal_end;
 use ifc_lite_core::{slot, IfcType};
 
 use super::content_key::content_key;
-use crate::rooted_type::is_rooted_type;
 
 /// Digests by record id, for one model; `None` when the record's graph could
 /// not be verified.
-pub(super) type Digests = HashMap<u32, Option<String>>;
+pub(super) type Digests = HashMap<u32, Option<u128>>;
 
 /// The placement and representation digests; `None` for an unset slot.
-pub(super) type Slots = [Option<String>; 2];
+pub(super) type Slots = [Option<u128>; 2];
 
 const SLOTS: [usize; 2] = [slot::IfcProduct::OBJECT_PLACEMENT.index(), slot::IfcProduct::REPRESENTATION.index()];
-/// What a reference the walk does not follow becomes.
-const POSITION: &str = "#";
+/// What a reference the walk does not follow becomes (a hash is never this small in practice).
+const POSITION: u128 = 0;
 /// What a reference with no record becomes.
-const MISSING: &str = "#?";
+const MISSING: u128 = 1;
 
 /// `record`'s placement and representation digests (both `None` for anything
 /// but a product), or `None` when a graph could not be verified. `line`
@@ -69,65 +69,68 @@ pub(super) fn slots_agree(a: &Slots, b: &Slots) -> bool {
 }
 
 /// A record being digested: its own key, what it references in order (`None`
-/// for `$`), and the parts read so far.
+/// for `$`), how many of those are read, and what they read as.
 struct Frame {
     id: u32,
     text: String,
     refs: Vec<Option<u32>>,
-    parts: Vec<String>,
+    next: usize,
+    parts: String,
 }
 
-/// The digest of `id`'s record graph, walked depth-first with an explicit stack.
-fn digest<'m>(root: u32, line: &dyn Fn(u32) -> Option<&'m [u8]>, memo: &mut Digests) -> Option<String> {
+/// The digest of `id`'s record graph, walked depth-first with an explicit
+/// stack; `None` as soon as any record in it is unverified.
+fn digest<'m>(root: u32, line: &dyn Fn(u32) -> Option<&'m [u8]>, memo: &mut Digests) -> Option<u128> {
     let mut stack: Vec<Frame> = Vec::new();
     let mut on_path: HashSet<u32> = HashSet::new();
-    let mut last = enter(root, line, memo, &mut stack, &mut on_path);
-    loop {
-        let Some(top) = stack.last_mut() else { return last.flatten() };
-        let mut failed = false;
-        match last.take() {
-            Some(Some(part)) => top.parts.push(part),
-            Some(None) => failed = true,
-            None => {}
+    let mut last = enter(root, line, memo, &mut stack, &mut on_path)?;
+    while let Some(top) = stack.last_mut() {
+        if let Some(part) = last.take() {
+            let _ = write!(top.parts, "{part:x},");
+            top.next += 1;
         }
-        match top.refs.get(top.parts.len()).copied().filter(|_| !failed) {
-            Some(None) => last = Some(Some("$".into())),
-            Some(Some(id)) => last = enter(id, line, memo, &mut stack, &mut on_path),
+        match top.refs.get(top.next).copied() {
+            Some(None) => {
+                top.parts.push_str("$,");
+                top.next += 1;
+            }
+            Some(Some(id)) => last = enter(id, line, memo, &mut stack, &mut on_path)?,
             None => {
-                let Some(frame) = stack.pop() else { unreachable!("the loop reads the top frame first") };
-                on_path.remove(&frame.id);
-                let result = (!failed).then(|| deterministic(&format!("{}|{}", frame.text, frame.parts.join(","))));
-                memo.insert(frame.id, result.clone());
-                last = Some(result);
+                if let Some(frame) = stack.pop() {
+                    on_path.remove(&frame.id);
+                    let value = hash128(&format!("{}|{}", frame.text, frame.parts));
+                    memo.insert(frame.id, Some(value));
+                    last = Some(value);
+                }
             }
         }
     }
+    last
 }
 
-/// `id`'s digest when it is settled without a walk (memoised, missing, a
-/// position, a cycle, unverified); otherwise its frame is pushed and `None`.
-fn enter<'m>(id: u32, line: &dyn Fn(u32) -> Option<&'m [u8]>, memo: &mut Digests, stack: &mut Vec<Frame>, on_path: &mut HashSet<u32>) -> Option<Option<String>> {
-    if let Some(known) = memo.get(&id) {
-        return Some(known.clone());
+/// `None` when `id` is unverified (it, or a record it reaches, or a cycle);
+/// `Some(Some(digest))` when settled without a walk (memoised, missing, a
+/// position); `Some(None)` when its frame was pushed.
+fn enter<'m>(id: u32, line: &dyn Fn(u32) -> Option<&'m [u8]>, memo: &mut Digests, stack: &mut Vec<Frame>, on_path: &mut HashSet<u32>) -> Option<Option<u128>> {
+    if let Some(&known) = memo.get(&id) {
+        return known.map(Some);
     }
     if on_path.contains(&id) {
-        return Some(None); // a cycle
+        return None; // a cycle
     }
     let Some(bytes) = line(id) else {
-        return Some(Some(MISSING.into()));
+        return Some(Some(MISSING));
     };
-    let keyword = StepRecord::parse(bytes).and_then(|r| r.keyword()).unwrap_or("");
-    if is_rooted_type(&keyword.to_ascii_uppercase()) {
-        memo.insert(id, Some(POSITION.into()));
-        return Some(Some(POSITION.into()));
+    if super::is_rooted_entity_type(StepRecord::parse(bytes).and_then(|r| r.keyword()).unwrap_or("")) {
+        return Some(Some(POSITION));
     }
     let Some(text) = content_key(bytes, &|_| None) else {
         memo.insert(id, None);
-        return Some(None);
+        return None;
     };
     on_path.insert(id);
-    stack.push(Frame { id, text, refs: refs_of(bytes), parts: Vec::new() });
-    None
+    stack.push(Frame { id, text, refs: refs_of(bytes), next: 0, parts: String::new() });
+    Some(None)
 }
 
 /// The references and unset values inside a record's attribute list, in

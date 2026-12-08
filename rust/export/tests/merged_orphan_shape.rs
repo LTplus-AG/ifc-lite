@@ -36,11 +36,11 @@ fn wall(shape: &str) -> String {
     format!("#40=IFCWALL('{WALL}',$,'W',$,$,#30,{shape},$,$);")
 }
 
-fn sheet(height: u32, item: Option<&str>) -> Vec<String> {
+fn sheet(item: Option<&str>) -> Vec<String> {
     vec![
         "#50=IFCPRODUCTDEFINITIONSHAPE($,$,(#51));".into(),
         "#51=IFCSHAPEREPRESENTATION(#10,'Body','SweptSolid',(#52));".into(),
-        item.map(str::to_owned).unwrap_or_else(|| format!("#52=IFCEXTRUDEDAREASOLID(#53,#11,#54,{height}.);")),
+        item.unwrap_or("#52=IFCEXTRUDEDAREASOLID(#53,#11,#54,3.);").to_owned(),
     ]
 }
 
@@ -123,7 +123,7 @@ fn merge_pair(first_shape: Vec<String>, second: Vec<String>) -> (String, HashMap
 }
 
 fn merge_with_second(second: Vec<String>) -> (String, HashMap<u32, String>) {
-    merge_pair(sheet(3, None), second)
+    merge_pair(sheet(None), second)
 }
 
 fn all<'a>(records: &'a HashMap<u32, String>, ty: &str) -> Vec<(u32, &'a str)> {
@@ -186,7 +186,7 @@ fn self_merge_with_placed_site_drops_orphaned_placement_chain() {
 fn withholds_dropped_products_own_shape_representations_items_and_placement() {
     let mut second = head();
     second.push(wall("#50"));
-    second.extend(sheet(3, None));
+    second.extend(sheet(None));
     let (out, records) = merge_with_second(second);
     assert_eq!(all(&records, "IFCPRODUCTDEFINITIONSHAPE").len(), 1, "{out}");
     assert_eq!(all(&records, "IFCSHAPEREPRESENTATION").len(), 1, "{out}");
@@ -200,7 +200,7 @@ fn withholds_dropped_products_own_shape_representations_items_and_placement() {
 fn keeps_placement_another_product_hangs_from_and_profile_another_shape_uses() {
     let mut second = head();
     second.push(wall("#50"));
-    second.extend(sheet(3, None));
+    second.extend(sheet(None));
     second.extend(slab_shape());
     let (out, records) = merge_with_second(second);
     let (_, slab) = all(&records, "IFCSLAB").into_iter().find(|(_, b)| b.contains(SLAB)).unwrap();
@@ -217,7 +217,7 @@ fn keeps_placement_another_product_hangs_from_and_profile_another_shape_uses() {
 
 #[test]
 fn keeps_representation_map_a_kept_shape_also_uses() {
-    let mut shape = sheet(3, Some("#52=IFCMAPPEDITEM(#70,#74);"));
+    let mut shape = sheet(Some("#52=IFCMAPPEDITEM(#70,#74);"));
     shape.extend([
         "#70=IFCREPRESENTATIONMAP(#11,#72);".into(),
         "#72=IFCSHAPEREPRESENTATION(#10,'Body','SweptSolid',(#73));".into(),
@@ -248,7 +248,7 @@ fn keeps_representation_map_a_kept_shape_also_uses() {
 fn drops_styled_item_and_narrows_layer_assignment_and_shape_aspect() {
     let mut second = head();
     second.push(wall("#50"));
-    second.extend(sheet(3, None));
+    second.extend(sheet(None));
     second.extend(slab_shape());
     second.extend([
         "#90=IFCSTYLEDITEM(#52,(#91),$);".into(),
@@ -272,13 +272,12 @@ fn drops_styled_item_and_narrows_layer_assignment_and_shape_aspect() {
 
 #[test]
 fn drops_indexed_colour_and_triangle_texture_maps_on_withheld_face_set() {
-    let mut face_set = sheet(3, Some("#52=IFCTRIANGULATEDFACESET(#55,$,$,((1,2,3)),$);"));
+    let mut face_set = sheet(Some("#52=IFCTRIANGULATEDFACESET(#55,$,$,((1,2,3)),$);"));
     face_set.push("#55=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));".into());
     let mut colour = head();
     colour.push(wall("#50"));
-    colour.extend(sheet(3, Some("#52=IFCTRIANGULATEDFACESET(#55,$,$,((1,2,3)),$);")));
+    colour.extend(face_set.clone());
     colour.extend([
-        "#55=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));".into(),
         "#56=IFCCOLOURRGBLIST(((1.,0.,0.)));".into(),
         "#57=IFCINDEXEDCOLOURMAP(#52,$,#56,(1));".into(),
     ]);
@@ -288,9 +287,8 @@ fn drops_indexed_colour_and_triangle_texture_maps_on_withheld_face_set() {
 
     let mut tex = head();
     tex.push(wall("#50"));
-    tex.extend(sheet(3, Some("#52=IFCTRIANGULATEDFACESET(#55,$,$,((1,2,3)),$);")));
+    tex.extend(face_set.clone());
     tex.extend([
-        "#55=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));".into(),
         "#56=IFCIMAGETEXTURE(.F.,.F.,$,$,$,'t.png');".into(),
         "#58=IFCTEXTUREVERTEXLIST(((0.,0.),(1.,0.),(0.,1.)));".into(),
         "#57=IFCINDEXEDTRIANGLETEXTUREMAP((#56),#52,#58,((1,2,3)));".into(),

@@ -25,6 +25,10 @@
  *    not used is counted, and reported once as a merge warning. Equal by
  *    content is not different: shapes are compared by a hash of the record
  *    graph (numbers canonical, ids by content), placements by world frame.
+ *    Between models compared by content, a repeat whose set placement or
+ *    shape differs is not unified at all (`merged-content-shape.ts`, #13040),
+ *    so this counts a shape the kept product lacked and could not adopt, and
+ *    repeats from models not compared by content.
  *
  * Unused shapes are withheld from the output (`withholdOrphanedShapes`, #12290).
  */

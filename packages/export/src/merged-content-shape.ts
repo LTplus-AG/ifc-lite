@@ -28,8 +28,9 @@
  * can still adopt the repeat's (#12265).
  */
 
-import { deterministicGlobalId, getInheritanceChainAcrossSchemas } from '@ifc-lite/parser';
+import { deterministicGlobalId } from '@ifc-lite/parser';
 import { stepStringLiteralEnd } from '@ifc-lite/encoding';
+import { getProductTypes } from './entity-type-sets.js';
 import { stepContentKey } from './merged-content-key.js';
 import { isRootedType } from './merged-guid.js';
 import { BARE_REF_RE } from './reference-collector.js';
@@ -49,13 +50,6 @@ const POSITION = '#';
 /** What a reference with no record becomes. */
 const MISSING = '#?';
 
-const chains = new Map<string, readonly string[]>();
-function inherits(typeUpper: string, parent: string): boolean {
-  let chain = chains.get(typeUpper);
-  if (chain === undefined) chains.set(typeUpper, chain = getInheritanceChainAcrossSchemas(typeUpper));
-  return chain.includes(parent);
-}
-
 const typeOf = (text: string): string => {
   const head = stepRecordHead(text);
   return head === null ? '' : text.slice(head.typeStart, head.typeEnd).toUpperCase();
@@ -68,7 +62,7 @@ const typeOf = (text: string): string => {
  */
 export function shapeSlots(record: string, line: (id: number) => string | undefined, memo: ShapeDigests): ShapeSlots | null {
   const parsed = readStepSlots(record);
-  if (parsed === null || !inherits(parsed.type, 'IfcProduct')) return [undefined, undefined];
+  if (parsed === null || !getProductTypes().has(parsed.type)) return [undefined, undefined];
   const slots: (string | undefined)[] = [];
   for (const index of SLOTS) {
     const ref = parsed.slots[index] === undefined ? null : BARE_REF_RE.exec(parsed.slots[index]);
@@ -84,24 +78,21 @@ export function shapeSlots(record: string, line: (id: number) => string | undefi
 export const slotsAgree = (a: ShapeSlots, b: ShapeSlots): boolean =>
   a.every((x, i) => x === undefined || b[i] === undefined || x === b[i]);
 
-/** A record being digested: its own key, what it references in order (`null` for `$`), and the parts read so far. */
+/** A record being digested: its own key, what it references in order (`null` for `$`), and what those read as. */
 interface Frame { id: number; text: string; refs: (number | null)[]; parts: string[] }
 
-/** The digest of `root`'s record graph, walked depth-first with an explicit stack. */
+/** The digest of `root`'s record graph, walked depth-first with an explicit stack; `null` as soon as any record in it is unverified. */
 function digestOf(root: number, line: (id: number) => string | undefined, memo: ShapeDigests): string | null {
   const stack: Frame[] = [];
   const onPath = new Set<number>();
-  // `undefined`: a frame was pushed and is pending.
+  /** `null` when `id` is unverified (it, a record it reaches, or a cycle); its digest when settled without a walk; `undefined` when its frame was pushed. */
   const enter = (id: number): string | null | undefined => {
     const known = memo.get(id);
     if (known !== undefined) return known;
     if (onPath.has(id)) return null; // a cycle
     const text = line(id);
     if (text === undefined) return MISSING;
-    if (isRootedType(typeOf(text))) {
-      memo.set(id, POSITION);
-      return POSITION;
-    }
+    if (isRootedType(typeOf(text))) return POSITION;
     const key = stepContentKey(text, () => undefined);
     if (key === null) {
       memo.set(id, null);
@@ -112,24 +103,24 @@ function digestOf(root: number, line: (id: number) => string | undefined, memo: 
     return undefined;
   };
   let last = enter(root);
-  for (;;) {
-    const top = stack[stack.length - 1];
-    if (top === undefined) return last ?? null;
-    let failed = false;
-    if (last === null) failed = true;
-    else if (last !== undefined) top.parts.push(last);
-    const next = failed ? undefined : top.refs[top.parts.length];
+  if (last === null) return null;
+  for (let top = stack.at(-1); top !== undefined; top = stack.at(-1)) {
+    if (last !== undefined) top.parts.push(last);
+    const next = top.refs[top.parts.length];
     if (next === null) {
-      last = '$';
+      top.parts.push('$');
+      last = undefined;
     } else if (next !== undefined) {
       last = enter(next);
+      if (last === null) return null;
     } else {
       stack.pop();
       onPath.delete(top.id);
-      last = failed ? null : deterministicGlobalId(`${top.text}|${top.parts.join(',')}`);
+      last = deterministicGlobalId(`${top.text}|${top.parts.join(',')}`);
       memo.set(top.id, last);
     }
   }
+  return last ?? null;
 }
 
 /** The references and unset values inside a record's attribute list, in order: the positions `stepContentKey` writes as placeholders. */

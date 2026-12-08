@@ -25,10 +25,10 @@ const HEAD = [
   `#54=IFCDIRECTION((0.,0.,1.));`, `#53=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.,1.);`,
 ];
 const wall = (shape: string) => `#40=IFCWALL('${WALL}',$,'W',$,$,#30,${shape},$,$);`;
-const sheet = (height: number, item = `#52=IFCEXTRUDEDAREASOLID(#53,#11,#54,${height}.);`) =>
+const sheet = (item = `#52=IFCEXTRUDEDAREASOLID(#53,#11,#54,3.);`) =>
   [`#50=IFCPRODUCTDEFINITIONSHAPE($,$,(#51));`, `#51=IFCSHAPEREPRESENTATION(#10,'Body','SweptSolid',(#52));`, item];
 /** A wall shape that is a face set, in both files. */
-const FACE_SET = [...sheet(3, `#52=IFCTRIANGULATEDFACESET(#55,$,$,((1,2,3)),$);`), `#55=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));`];
+const FACE_SET = [...sheet(`#52=IFCTRIANGULATEDFACESET(#55,$,$,((1,2,3)),$);`), `#55=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));`];
 /** A second product, in the second file only, with a shape of its own that shares the profile. */
 const SLAB_SHAPE = [
   `#60=IFCSLAB('${SLAB}',$,'S',$,$,#61,#100,$,$);`, `#61=IFCLOCALPLACEMENT(#30,#62);`, `#62=IFCAXIS2PLACEMENT3D(#12,$,$);`,
@@ -47,7 +47,7 @@ async function model(id: string, lines: string[]): Promise<MergeModelInput> {
  * Merge a first file whose wall has `firstShape` (height 3 by default) with `second`, through both writers, which must agree.
  * The second wall is unified only when its shape matches (#13040), so each test gives both walls the same shape.
  */
-async function merge(second: string[], firstShape = sheet(3)): Promise<Map<number, string>> {
+async function merge(second: string[], firstShape = sheet()): Promise<Map<number, string>> {
   const build = async () => [await model('a', [...HEAD, wall('#50'), ...firstShape]), await model('b', second)];
   const sync = new MergedExporter(await build()).export({ schema: 'IFC4' });
   const streamed = await new MergedExporter(await build()).exportAsync({ schema: 'IFC4' });
@@ -73,7 +73,7 @@ const arg = (body: string, index: number) => body.slice(body.indexOf('(') + 1, b
 
 describe('records only a merge-dropped product reached are withheld (#12290)', () => {
   it('withholds the dropped product\'s own shape, representations, items and placement', async () => {
-    const records = await merge([...HEAD, wall('#50'), ...sheet(3)]);
+    const records = await merge([...HEAD, wall('#50'), ...sheet()]);
     expect(all(records, 'IFCPRODUCTDEFINITIONSHAPE')).toHaveLength(1); // the first file's
     expect(all(records, 'IFCSHAPEREPRESENTATION')).toHaveLength(1);
     expect(all(records, 'IFCEXTRUDEDAREASOLID').map(([, body]) => arg(body, 3))).toEqual(['3.']);
@@ -82,7 +82,7 @@ describe('records only a merge-dropped product reached are withheld (#12290)', (
   });
 
   it('keeps a placement another product hangs from, and a profile another shape uses', async () => {
-    const records = await merge([...HEAD, wall('#50'), ...sheet(3), ...SLAB_SHAPE]);
+    const records = await merge([...HEAD, wall('#50'), ...sheet(), ...SLAB_SHAPE]);
     const [, slab] = ofProduct(records, 'IFCSLAB', SLAB);
     const placement = records.get(Number(arg(slab, 5).slice(1)))!;
     const parent = records.get(Number(arg(placement, 0).slice(1)));
@@ -94,7 +94,7 @@ describe('records only a merge-dropped product reached are withheld (#12290)', (
 
   it('keeps a representation map a kept shape also uses', async () => {
     const mapped = [
-      ...sheet(3, `#52=IFCMAPPEDITEM(#70,#74);`),
+      ...sheet(`#52=IFCMAPPEDITEM(#70,#74);`),
       `#70=IFCREPRESENTATIONMAP(#11,#72);`, `#72=IFCSHAPEREPRESENTATION(#10,'Body','SweptSolid',(#73));`, `#73=IFCEXTRUDEDAREASOLID(#53,#11,#54,5.);`,
       `#74=IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,#12,$,$);`,
     ];
@@ -112,7 +112,7 @@ describe('records only a merge-dropped product reached are withheld (#12290)', (
 
   it('drops a styled item on a withheld item and takes only that member out of a layer assignment', async () => {
     const records = await merge([
-      ...HEAD, wall('#50'), ...sheet(3), ...SLAB_SHAPE,
+      ...HEAD, wall('#50'), ...sheet(), ...SLAB_SHAPE,
       `#90=IFCSTYLEDITEM(#52,(#91),$);`, `#91=IFCSURFACESTYLE('s',.BOTH.,(#92));`, `#92=IFCSURFACESTYLESHADING(#93,$);`, `#93=IFCCOLOURRGB($,1.,0.,0.);`,
       `#94=IFCSTYLEDITEM(#101,(#91),$);`,
       `#95=IFCPRESENTATIONLAYERASSIGNMENT('L',$,(#52,#101),$);`,

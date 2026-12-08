@@ -493,6 +493,18 @@ describe('EdgeExtractor adjacency by position (issue #8161)', () => {
     expect(typeCounts(new EdgeExtractor().extractEdges(mesh))).toEqual({ boundary: 4 });
   });
 
+  it('ignores a sliver collinear within float32 precision of its own size, however close its plane is to the origin', () => {
+    // The quad at y = 0 plus a triangle on its diagonal 1e-8 m high in y. y's
+    // own values are all near 0, so its axis tolerance is tiny; but the sliver
+    // is collinear at the 2^-22 precision of its own 2.8 m length, and kept as
+    // a face it would draw its diagonal as a crease and its sides as edges.
+    const mesh = rawMesh(
+      [0, 0, 0, 2, 0, 0, 2, 0, 2, 0, 0, 2, 0, 0, 0, 2, 0, 2, 1, 1e-8, 1],
+      [0, 1, 2, 0, 2, 3, 4, 5, 6],
+    );
+    expect(typeCounts(new EdgeExtractor().extractEdges(mesh))).toEqual({ boundary: 4 });
+  });
+
   it('welds a vertex within tolerance of two representatives to the earlier one, across cells', () => {
     // The fourth vertex makes 1 the largest |y|, giving a y tolerance of 2^-22;
     // the first two vertices sit 1.8 tolerances apart in y (separate

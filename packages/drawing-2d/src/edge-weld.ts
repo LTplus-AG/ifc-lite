@@ -133,8 +133,8 @@ export function weldVertices(positions: Float32Array): { rep: Uint32Array; toler
  * weld tolerance along that height (collinear as far as the weld can tell),
  * or exactly zero. The height's direction lies in the triangle's plane, so a
  * thin face stored far out on an axis it does not span keeps the tight
- * tolerance of the axes it does; the tolerance used is never wider than the
- * widest axis tolerance.
+ * tolerance of the axes it does. That tolerance is floored at 2⁻²² of the
+ * longest side, and never wider than the widest axis tolerance.
  */
 export function computeFaceNormal(
   positions: Float32Array,
@@ -161,7 +161,11 @@ export function computeFaceNormal(
   const hy = (nz * lx - nx * lz) / (len * longest);
   const hz = (nx * ly - ny * lx) / (len * longest);
   const [tx, ty, tz] = tolerance;
-  const heightTolerance = Math.min(Math.max(tx, ty, tz), Math.abs(hx) * tx + Math.abs(hy) * ty + Math.abs(hz) * tz);
+  // Floor: a height under 2⁻²² of the triangle's own longest side is collinear
+  // at float32 precision wherever the triangle sits, so a sliver lying in a
+  // plane near an axis origin (tiny axis tolerance) is still dropped.
+  const alongHeight = Math.max(Math.abs(hx) * tx + Math.abs(hy) * ty + Math.abs(hz) * tz, longest * WELD_RELATIVE_TOLERANCE);
+  const heightTolerance = Math.min(Math.max(tx, ty, tz), alongHeight);
   // |n| = 2 · area = longest · height.
   if (len <= longest * heightTolerance) return null;
 

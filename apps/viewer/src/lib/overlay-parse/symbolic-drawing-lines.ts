@@ -43,6 +43,8 @@ export type SymbolicDrawingLine = DrawingLine & {
   worldX?: number;
   worldY?: number;
   worldZ?: number;
+  /** IfcGridAxis.AxisTag, stamped by `tagGridAxisLines` (#12776). */
+  gridTag?: string;
 };
 
 export interface SymbolicDrawingGeometry {

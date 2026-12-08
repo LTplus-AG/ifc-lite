@@ -3,7 +3,6 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { planGridSymbols, sectionGridSymbols, withGridSymbols, type Drawing2D, type GridAxisWorld } from '@ifc-lite/drawing-2d';
-import type { GridAxisLine } from '@/lib/overlay-parse/grid-axes-from-flat';
 import type { SymbolicDrawingLine } from '@/lib/overlay-parse/symbolic-drawing-lines';
 import { useViewerStore } from '@/store';
 
@@ -25,7 +24,7 @@ export function gridAxesFromLines(lines: readonly SymbolicDrawingLine[]): GridAx
     }
     axes.set(line.entityId, {
       entityId: line.entityId,
-      tag: (line as GridAxisLine).gridTag ?? '',
+      tag: line.gridTag ?? '',
       start: { x: start.x, y: elevation, z: start.y },
       end: { x: end.x, y: elevation, z: end.y },
     });
@@ -50,7 +49,7 @@ export function drawingWithGrid(
     flipped: boolean;
     custom: boolean;
     /** The model's vertical extent in the render frame; a section whose cut is flat (or empty) still spans it. */
-    elevation?: { min: number; max: number };
+    elevation: { min: number; max: number };
     keep: (mesh: { expressId: number; ifcType: string; geometryClass: number }) => boolean;
   },
 ): Drawing2D {
@@ -59,10 +58,9 @@ export function drawingWithGrid(
     .filter((axis) => view.keep({ expressId: axis.entityId, ifcType: 'IfcGridAxis', geometryClass: 0 }));
   if (axes.length === 0) return drawing;
   if (view.axis === 'y') return withGridSymbols(drawing, planGridSymbols(axes, view.flipped));
-  const hint = view.elevation && Number.isFinite(view.elevation.min) && Number.isFinite(view.elevation.max) ? view.elevation : undefined;
   const elevation = {
-    min: Math.min(drawing.bounds.min.y, hint?.min ?? Infinity),
-    max: Math.max(drawing.bounds.max.y, hint?.max ?? -Infinity),
+    min: Math.min(drawing.bounds.min.y, view.elevation.min),
+    max: Math.max(drawing.bounds.max.y, view.elevation.max),
   };
   return withGridSymbols(drawing, sectionGridSymbols(axes, { axis: view.axis, position: view.position, flipped: view.flipped }, elevation));
 }

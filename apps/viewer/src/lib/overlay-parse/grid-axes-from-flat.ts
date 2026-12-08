@@ -5,9 +5,6 @@
 import type { SymbolicDrawingLine } from './symbolic-drawing-lines.js';
 import type { FlatSymbolic } from './symbolic-flat.js';
 
-/** A symbolic line of an IfcGridAxis, carrying the axis's AxisTag (#12776). */
-export type GridAxisLine = SymbolicDrawingLine & { gridTag?: string };
-
 /** The bubble outline the symbolic stream writes beside each tag (U+25EF); the tag is the other text. */
 const BUBBLE_GLYPH = '◯';
 
@@ -26,6 +23,6 @@ export function tagGridAxisLines(flat: FlatSymbolic, lines: SymbolicDrawingLine[
   if (tags.size === 0) return;
   for (const line of lines) {
     const tag = line.ifcType === 'IfcGridAxis' && line.entityId !== undefined ? tags.get(line.entityId) : undefined;
-    if (tag !== undefined) (line as GridAxisLine).gridTag = tag;
+    if (tag !== undefined) line.gridTag = tag;
   }
 }

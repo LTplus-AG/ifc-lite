@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { GRID_DASH_PATTERN, type GridSymbol } from '@ifc-lite/drawing-2d';
+import { GRID_DASH_PATTERN, GRID_TAG_FONT_SCALE, type GridSymbol } from '@ifc-lite/drawing-2d';
 
 /**
  * Paints the design grid (#12776) in screen space: chain-dotted axis, a circle per
@@ -25,11 +25,14 @@ export function drawGridSymbols(
   ctx.strokeStyle = ink;
   ctx.fillStyle = ink;
   ctx.lineWidth = lineWidthPx;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const dash = GRID_DASH_PATTERN.map((n) => n * lineWidthPx);
   for (const { line, bubbles, tag, tagHeight } of symbols) {
     const a = toScreen(line.start.x, line.start.y);
     const b = toScreen(line.end.x, line.end.y);
     if (![a.x, a.y, b.x, b.y].every(Number.isFinite)) continue;
-    ctx.setLineDash(GRID_DASH_PATTERN.map((n) => n * lineWidthPx));
+    ctx.setLineDash(dash);
     ctx.beginPath();
     ctx.moveTo(a.x, a.y);
     ctx.lineTo(b.x, b.y);
@@ -41,9 +44,7 @@ export function drawGridSymbols(
       ctx.arc(c.x, c.y, bubble.radius * pxPerMetre, 0, Math.PI * 2);
       ctx.stroke();
       if (!tag) continue;
-      ctx.font = `${Math.max(6, tagHeight * pxPerMetre * 1.4)}px sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
+      ctx.font = `${Math.max(6, tagHeight * pxPerMetre * GRID_TAG_FONT_SCALE)}px sans-serif`;
       ctx.fillText(tag, c.x, c.y);
     }
   }

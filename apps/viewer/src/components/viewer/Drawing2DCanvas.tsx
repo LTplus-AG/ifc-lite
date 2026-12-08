@@ -739,7 +739,7 @@ export function Drawing2DCanvas({
           ctx.setLineDash([]);
         }
 
-        drawGridSymbols(ctx, drawing.gridSymbols, modelToScreen, '#000000', 1); // design grid (#12776); a sheet is always white paper
+        drawGridSymbols(ctx, drawing.gridSymbols, modelToScreen, '#000000'); // design grid (#12776); a sheet is always white paper
 
         // IFC annotation overlay (issue #812)
         drawIfcAnnotationsScreenSpace(
@@ -1096,7 +1096,7 @@ export function Drawing2DCanvas({
       // ctx.scale applied above (which would inverse-scale everything).
       const directScaleX = sectionAxis === 'side' ? -transform.scale : transform.scale;
       const directScaleY = sectionAxis === 'down' ? transform.scale : -transform.scale;
-      drawGridSymbols(ctx, drawing.gridSymbols, (x, y) => ({ x: x * directScaleX + transform.x, y: y * directScaleY + transform.y }), paperTheme.ink, 1); // design grid (#12776)
+      drawGridSymbols(ctx, drawing.gridSymbols, (x, y) => ({ x: x * directScaleX + transform.x, y: y * directScaleY + transform.y }), paperTheme.ink); // design grid (#12776)
       drawIfcAnnotationsScreenSpace(
         ctx,
         ifcAnnotationLines,

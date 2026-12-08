@@ -13,7 +13,8 @@
  * top for every axis the plane crosses, wherever the axis's own centroid is.
  */
 
-import type { Bounds2D, Drawing2D, Line2D, Point2D, Vec3 } from './types.js';
+import type { Drawing2D, Line2D, Point2D, Vec3 } from './types.js';
+import { boundsExtendPoint, projectTo2D } from './math.js';
 import { entityIdAttr, escapeXml, svgNum } from './xml-escape.js';
 
 /** One IfcGridAxis in the render frame (`x`, elevation `y`, `z`), metres. */
@@ -40,15 +41,12 @@ export interface GridSymbol {
   tagHeight: number;
 }
 
-export interface GridSymbolOptions {
-  /** Bubble radius in drawing metres. */
-  bubbleRadius?: number;
-}
-
 /** Bubble radius in metres: 4 mm of paper at 1:100. */
 export const GRID_BUBBLE_RADIUS_M = 0.4;
 /** Chain-dotted pattern as multiples of the line width, long dash, gap, dot, gap. */
 export const GRID_DASH_PATTERN: readonly number[] = [12, 3, 1, 3];
+/** Font size of a bubble tag over its cap height, for the canvas and the SVG. */
+export const GRID_TAG_FONT_SCALE = 1.4;
 /** DXF layer and SVG layer id/label the grid is written on. */
 export const GRID_DXF_LAYER = 'IFC-GRID';
 export const GRID_SVG_LAYER_ID = 'grid';
@@ -57,11 +55,6 @@ const EPS = 1e-9;
 
 const tagHeightFor = (radius: number, tag: string): number =>
   Math.min(radius, (radius * 1.5) / Math.max(1, tag.length * 0.6 + 0.4));
-
-function bubbleRadius(options: GridSymbolOptions | undefined): number {
-  const r = options?.bubbleRadius;
-  return r !== undefined && Number.isFinite(r) && r > 0 ? r : GRID_BUBBLE_RADIUS_M;
-}
 
 const key = (n: number) => Math.round(n * 1000);
 
@@ -82,16 +75,12 @@ function dedupe(symbols: GridSymbol[]): GridSymbol[] {
  * A plan draws every straight axis along its length, with a bubble just past each
  * end. Drawing space is the plan cutter's `(x, z)`; a flipped section mirrors X.
  */
-export function planGridSymbols(
-  axes: readonly GridAxisWorld[],
-  flipped: boolean,
-  options?: GridSymbolOptions,
-): GridSymbol[] {
-  const radius = bubbleRadius(options);
+export function planGridSymbols(axes: readonly GridAxisWorld[], flipped: boolean): GridSymbol[] {
+  const radius = GRID_BUBBLE_RADIUS_M;
   const out: GridSymbol[] = [];
   for (const axis of axes) {
-    const a = { x: flipped ? -axis.start.x : axis.start.x, y: axis.start.z };
-    const b = { x: flipped ? -axis.end.x : axis.end.x, y: axis.end.z };
+    const a = projectTo2D(axis.start, 'y', flipped);
+    const b = projectTo2D(axis.end, 'y', flipped);
     const length = Math.hypot(b.x - a.x, b.y - a.y);
     if (!Number.isFinite(length) || length < EPS) continue;
     const dx = (b.x - a.x) / length;
@@ -127,21 +116,19 @@ export function sectionGridSymbols(
   axes: readonly GridAxisWorld[],
   plane: GridSectionPlane,
   elevation: { min: number; max: number },
-  options?: GridSymbolOptions,
 ): GridSymbol[] {
   if (!Number.isFinite(elevation.min) || !Number.isFinite(elevation.max) || elevation.max <= elevation.min) return [];
-  const radius = bubbleRadius(options);
+  const radius = GRID_BUBBLE_RADIUS_M;
   const out: GridSymbol[] = [];
   for (const axis of axes) {
-    const [depthA, depthB] = plane.axis === 'z' ? [axis.start.z, axis.end.z] : [axis.start.x, axis.end.x];
-    const [acrossA, acrossB] = plane.axis === 'z' ? [axis.start.x, axis.end.x] : [axis.start.z, axis.end.z];
-    const da = depthA - plane.position;
-    const db = depthB - plane.position;
-    if (![da, db, acrossA, acrossB].every(Number.isFinite)) continue;
+    const da = axis.start[plane.axis] - plane.position;
+    const db = axis.end[plane.axis] - plane.position;
+    if (![da, db].every(Number.isFinite)) continue;
     if (Math.abs(da - db) < EPS || Math.min(da, db) > EPS || Math.max(da, db) < -EPS) continue;
-    const t = da / (da - db);
-    const across = acrossA + (acrossB - acrossA) * Math.min(1, Math.max(0, t));
-    const u = plane.flipped ? -across : across;
+    const t = Math.min(1, Math.max(0, da / (da - db)));
+    const lerp = (k: 'x' | 'y' | 'z') => axis.start[k] + (axis.end[k] - axis.start[k]) * t;
+    const u = projectTo2D({ x: lerp('x'), y: lerp('y'), z: lerp('z') }, plane.axis, plane.flipped).x;
+    if (!Number.isFinite(u)) continue;
     out.push({
       entityId: axis.entityId,
       tag: axis.tag,
@@ -156,19 +143,12 @@ export function sectionGridSymbols(
 /** The drawing with its grid symbols attached and its bounds grown to hold their bubbles. */
 export function withGridSymbols(drawing: Drawing2D, symbols: readonly GridSymbol[]): Drawing2D {
   if (symbols.length === 0) return drawing;
-  const bounds: Bounds2D = { min: { ...drawing.bounds.min }, max: { ...drawing.bounds.max } };
-  const grow = (x: number, y: number) => {
-    bounds.min.x = Math.min(bounds.min.x, x);
-    bounds.min.y = Math.min(bounds.min.y, y);
-    bounds.max.x = Math.max(bounds.max.x, x);
-    bounds.max.y = Math.max(bounds.max.y, y);
-  };
+  let bounds = drawing.bounds;
   for (const { line, bubbles } of symbols) {
-    grow(line.start.x, line.start.y);
-    grow(line.end.x, line.end.y);
+    bounds = boundsExtendPoint(boundsExtendPoint(bounds, line.start), line.end);
     for (const { center, radius } of bubbles) {
-      grow(center.x - radius, center.y - radius);
-      grow(center.x + radius, center.y + radius);
+      bounds = boundsExtendPoint(bounds, { x: center.x - radius, y: center.y - radius });
+      bounds = boundsExtendPoint(bounds, { x: center.x + radius, y: center.y + radius });
     }
   }
   return { ...drawing, gridSymbols: [...symbols], bounds };
@@ -197,7 +177,7 @@ export function gridSymbolLayerSvg(
       const c = map(bubble.center);
       svg += `      <circle cx="${svgNum(c.x, 4)}" cy="${svgNum(c.y, 4)}" r="${svgNum(bubble.radius * unitScale, 4)}"/>\n`;
       if (symbol.tag) {
-        svg += `      <text x="${svgNum(c.x, 4)}" y="${svgNum(c.y, 4)}" font-size="${svgNum(symbol.tagHeight * unitScale * 1.4, 4)}" font-family="Arial, Helvetica, sans-serif" text-anchor="middle" dominant-baseline="central" fill="#000000" stroke="none">${escapeXml(symbol.tag)}</text>\n`;
+        svg += `      <text x="${svgNum(c.x, 4)}" y="${svgNum(c.y, 4)}" font-size="${svgNum(symbol.tagHeight * unitScale * GRID_TAG_FONT_SCALE, 4)}" font-family="Arial, Helvetica, sans-serif" text-anchor="middle" dominant-baseline="central" fill="#000000" stroke="none">${escapeXml(symbol.tag)}</text>\n`;
       }
     }
     svg += '    </g>\n';

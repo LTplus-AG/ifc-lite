@@ -6,6 +6,7 @@ import type { Point2D } from './types.js';
 import type { GridSymbol } from './grid-symbols.js';
 import { GRID_DXF_LAYER } from './grid-symbols.js';
 import type { DxfWriter } from './dxf/writer.js';
+import { sampleCircle } from './dxf/geom.js';
 
 /**
  * Writes the grid on its own `IFC-GRID` layer (#12776): the axis LINE on a chain-dotted
@@ -22,12 +23,7 @@ export function writeGridSymbols(
   for (const { line, bubbles, tag, tagHeight } of symbols) {
     writer.addLine(map(line.start), map(line.end), layer);
     for (const { center, radius } of bubbles) {
-      const ring: Point2D[] = [];
-      for (let i = 0; i < 32; i++) {
-        const angle = (i / 32) * Math.PI * 2;
-        ring.push(map({ x: center.x + Math.cos(angle) * radius, y: center.y + Math.sin(angle) * radius }));
-      }
-      writer.addPolyline(ring, layer, true);
+      writer.addPolyline(sampleCircle(center.x, center.y, radius).map(map), layer, true);
       if (!tag) continue;
       // The tag sits in the ring, so it scales with it when `map` scales (a georeferenced export).
       const c = map(center);

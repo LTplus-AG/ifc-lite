@@ -38,7 +38,7 @@ export function* iterateInstancedPieces(
       const tpl = templates[o.templateIndex];
       if (!tpl || tpl.positions.length === 0) continue;
       let dv = views[o.templateIndex];
-      if (!dv) {
+      if (!dv || dv.buffer !== tpl.instanceData) {
         dv = new DataView(tpl.instanceData);
         views[o.templateIndex] = dv;
       }

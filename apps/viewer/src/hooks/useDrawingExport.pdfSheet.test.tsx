@@ -21,21 +21,22 @@
  * uses, then calls the real `handleExportPDF()` and inspects what actually
  * reaches `jsPDF`:
  *
- *  - the PDF page (`doc.addImage` width/height) must be the SHEET's own
+ *  - the PDF page size must be the SHEET's own
  *    paper size, not a fit-to-page size derived from the drawing bounds.
- *  - the rasterized image must be built from the SAME svg the sheet SVG/
+ *  - the vector page must be built from the SAME svg the sheet SVG/
  *    Print exporters emit (frame + scale-bar markers present).
  *  - a known-length line (4m) must land on paper at the distance implied by
  *    the sheet's OWN scale (`1000 / scale.factor` mm per metre) — proving
  *    the export is actually to scale, and that changing the sheet's scale
  *    changes the output (not stuck at one hardcoded value).
  *
- * `HTMLCanvasElement`'s 2D context and `Image` decoding don't exist under
- * happy-dom (probed directly: `canvas.getContext('2d')` returns `null`
- * here), so the rasterization step (SVG -> canvas -> PNG) is stubbed; that
- * step is pure browser plumbing with nothing sheet-specific in it. Every
- * sheet-specific number this test asserts on (paper size, svg content, the
- * to-scale line span) comes out of the REAL production code path.
+ * The sheet PDF is written as vector, so the SVG is read off `DOMParser`,
+ * where it enters svg2pdf, and the page size off the jsPDF document. The
+ * raster fallback and its canvas cap are covered in
+ * `useDrawingExport.pdfSheetRasterCap.test.tsx`; vector operators and text in
+ * `useDrawingExport.pdfSheetVector.test.tsx`. Every sheet-specific number
+ * asserted here (paper size, svg content, the to-scale line span) comes out of
+ * the REAL production code path.
  */
 
 import '@/test/setup-dom.js';
@@ -70,14 +71,6 @@ process.on('unhandledRejection', (reason) => {
   // test-only diagnostic
   console.error('[unhandledRejection]', reason);
 });
-
-// A tiny, VALID 1x1 PNG (red pixel) so jsPDF's own PNG decoder accepts it —
-// only its bytes matter to jsPDF, not its pixel size (the page/image
-// dimensions the test asserts on are the explicit `widthMm`/`heightMm`
-// arguments the production code passes to `addImage`, not anything derived
-// from the fake image itself).
-const TINY_PNG_B64 =
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 
 /** Build a real, renderable `DrawingSheet` the same way
  *  `sheetSlice.createDefaultSheet` does — reusing the package's own preset
@@ -243,61 +236,20 @@ function Harness({ activeSheet, drawing, axis, isPinned, cachedSheetTransformRef
   return null;
 }
 
-/** Stub the browser rasterization plumbing (SVG -> canvas -> PNG) that
- *  happy-dom cannot do (`canvas.getContext('2d')` is `null` here), while
- *  capturing the svg string and the canvas pixel size it was asked to
- *  rasterize at, for inspection. */
-function stubRasterization(): {
+/** Capture the sheet SVG the vector writer parses. The sheet PDF is vector
+ *  now, so there is no rasterization to stub: the SVG reaches svg2pdf through
+ *  `DOMParser`, and that is where it is read off. */
+function spyOnSheetSvg(): {
   capturedSvg: { value: string | null };
   restore: () => void;
 } {
   const capturedSvg: { value: string | null } = { value: null };
-
-  const originalGetContext = HTMLCanvasElement.prototype.getContext;
-  // @ts-expect-error -- test stub, narrower signature than the DOM lib's overloaded getContext
-  HTMLCanvasElement.prototype.getContext = function (type: string) {
-    if (type === '2d') {
-      return { fillStyle: '', fillRect() {}, drawImage() {} };
-    }
-    return (originalGetContext as (contextId: string) => RenderingContext | null).call(this, type);
+  const original = DOMParser.prototype.parseFromString;
+  DOMParser.prototype.parseFromString = function (this: DOMParser, text: string, type: DOMParserSupportedType) {
+    if (type === 'image/svg+xml') capturedSvg.value = text;
+    return original.call(this, text, type);
   };
-
-  const originalToDataURL = HTMLCanvasElement.prototype.toDataURL;
-  HTMLCanvasElement.prototype.toDataURL = function () {
-    return `data:image/png;base64,${TINY_PNG_B64}`;
-  };
-
-  const OriginalImage = globalThis.Image;
-  class FakeImage {
-    onload: (() => void) | null = null;
-    onerror: (() => void) | null = null;
-    set src(_v: string) {
-      queueMicrotask(() => this.onload?.());
-    }
-  }
-  // @ts-expect-error -- test stub replacing the global Image constructor
-  globalThis.Image = FakeImage;
-
-  const OriginalBlob = globalThis.Blob;
-  class SpyBlob extends OriginalBlob {
-    constructor(parts: BlobPart[], options?: BlobPropertyBag) {
-      super(parts, options);
-      if (options?.type?.includes('svg') && typeof parts[0] === 'string') {
-        capturedSvg.value = parts[0];
-      }
-    }
-  }
-  globalThis.Blob = SpyBlob as unknown as typeof Blob;
-
-  return {
-    capturedSvg,
-    restore: () => {
-      HTMLCanvasElement.prototype.getContext = originalGetContext;
-      HTMLCanvasElement.prototype.toDataURL = originalToDataURL;
-      globalThis.Image = OriginalImage;
-      globalThis.Blob = OriginalBlob;
-    },
-  };
+  return { capturedSvg, restore: () => { DOMParser.prototype.parseFromString = original; } };
 }
 
 interface ExportOptions {
@@ -319,38 +271,43 @@ async function exportPdfForSheet(
   options: ExportOptions = {},
   exportDrawing: (exporter: UseDrawingExportResult) => void | Promise<void> = (exporter) => exporter.handleExportPDF(),
 ): Promise<{
-  addImageArgs: unknown[];
+  /** The page the PDF was written on, in mm. */
+  page: { widthMm: number; heightMm: number };
   svg: string;
   /** The cache entry AFTER the export — export must never write to it. */
   cacheAfter: CachedSheetTransform | null;
 }> {
   const { axis = 'down', isPinned = false, cached = null } = options;
   const cachedSheetTransformRef: CacheRef = { current: cached };
-  const rasterStub = stubRasterization();
+  const rasterStub = spyOnSheetSvg();
   const container = document.createElement('div');
   document.body.appendChild(container);
   let root: Root | null = null;
   let exporter: UseDrawingExportResult | null = null;
 
-  // jsPDF's plugin methods (addImage included) are copied onto each
-  // instance as an OWN property at construction time from `jsPDF.API`
-  // (verified directly: `jsPDF.prototype.addImage` doesn't exist —
-  // `Object.prototype.hasOwnProperty.call(jsPDF.prototype, 'addImage')` is
-  // `false` — but `jsPDF.API.addImage` does, and patching THAT is what a
-  // freshly-constructed instance picks up). Patching `jsPDF.prototype`
-  // silently patches nothing a real instance ever calls.
-  const { jsPDF } = await import('jspdf');
-  // jsPDF's static API type omits plugins copied onto instances at runtime.
-  const jsPDFApi = jsPDF.API as unknown as { addImage: (...args: unknown[]) => InstanceType<typeof jsPDF> };
-  const originalAddImage = jsPDFApi.addImage;
-  let resolveAddImage!: (args: unknown[]) => void;
-  const addImageCalled = new Promise<unknown[]>((resolve) => {
-    resolveAddImage = resolve;
+  // The export is finished when jsPDF serialises the document into a PDF Blob;
+  // the page size is read off that file's MediaBox, in mm (1 pt = 25.4 / 72 mm).
+  const jspdfModule = await import('jspdf');
+  let resolveOutput!: (page: { widthMm: number; heightMm: number }) => void;
+  const outputCalled = new Promise<{ widthMm: number; heightMm: number }>((resolve) => {
+    resolveOutput = resolve;
   });
-  jsPDFApi.addImage = function (...args: unknown[]) {
-    resolveAddImage(args);
-    return originalAddImage.apply(this, args);
-  };
+  const OriginalBlob = globalThis.Blob;
+  class PdfSpyBlob extends OriginalBlob {
+    constructor(parts: BlobPart[], options?: BlobPropertyBag) {
+      super(parts, options);
+      if (options?.type === 'application/pdf') {
+        const text = parts.map((part) => (typeof part === 'string' ? part : Buffer.from(part as ArrayBuffer).toString('latin1'))).join('');
+        const box = text.match(/\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]/);
+        if (box) resolveOutput({ widthMm: (Number(box[1]) * 25.4) / 72, heightMm: (Number(box[2]) * 25.4) / 72 });
+      }
+    }
+  }
+  globalThis.Blob = PdfSpyBlob as unknown as typeof Blob;
+  // svg2pdf's Node entry looks for its jsPDF dependency on the DOM window.
+  const pdfWindow = window as Window & { jspdf?: typeof jspdfModule };
+  const priorJspdf = pdfWindow.jspdf;
+  pdfWindow.jspdf = jspdfModule;
 
   try {
     await act(async () => {
@@ -374,16 +331,17 @@ async function exportPdfForSheet(
 
     await act(async () => {
       await exportDrawing(exporter!);
-      await addImageCalled;
+      await outputCalled;
     });
 
-    const addImageArgs = await addImageCalled;
+    const page = await outputCalled;
     if (rasterStub.capturedSvg.value === null) {
-      throw new Error('expected the sheet SVG to have been rasterized (Blob spy never fired)');
+      throw new Error('expected the sheet SVG to have been parsed by the vector writer (DOMParser spy never fired)');
     }
-    return { addImageArgs, svg: rasterStub.capturedSvg.value, cacheAfter: cachedSheetTransformRef.current };
+    return { page, svg: rasterStub.capturedSvg.value, cacheAfter: cachedSheetTransformRef.current };
   } finally {
-    jsPDFApi.addImage = originalAddImage;
+    globalThis.Blob = OriginalBlob;
+    pdfWindow.jspdf = priorJspdf;
     rasterStub.restore();
     if (root) await act(async () => { (root as Root).unmount(); });
     container.remove();
@@ -449,14 +407,12 @@ function parseLineEndpoints(svg: string): { x1: number; y1: number; x2: number; 
 describe('handleExportPDF — Drawing Sheet mode (#2941/#2942)', () => {
   it('sizes the PDF page to the SHEET paper, not a fit-to-page layout', async () => {
     const sheet = buildSheet('A3_LANDSCAPE', 50, '1:50');
-    const { addImageArgs } = await exportPdfForSheet(sheet);
-    // doc.addImage(pngDataUrl, 'PNG', 0, 0, widthMm, heightMm)
-    const [, , , , widthMm, heightMm] = addImageArgs as [unknown, unknown, unknown, unknown, number, number];
-    assert.equal(widthMm, sheet.paper.widthMm, 'PDF image width must equal the sheet paper width');
-    assert.equal(heightMm, sheet.paper.heightMm, 'PDF image height must equal the sheet paper height');
+    const { page } = await exportPdfForSheet(sheet);
+    assert.ok(Math.abs(page.widthMm - sheet.paper.widthMm) < 0.01, 'PDF page width must equal the sheet paper width');
+    assert.ok(Math.abs(page.heightMm - sheet.paper.heightMm) < 0.01, 'PDF page height must equal the sheet paper height');
   });
 
-  it('rasterizes the sheet SVG — frame and scale-bar markers present (#2941)', async () => {
+  it('writes the sheet SVG as vector — frame and scale-bar markers present (#2941)', async () => {
     const sheet = buildSheet('A3_LANDSCAPE', 50, '1:50');
     const { svg } = await exportPdfForSheet(sheet);
     assert.match(svg, /id="drawing-frame"/, 'exported PDF must be built from the sheet svg (frame missing = #2941)');
@@ -836,5 +792,51 @@ describe('sheet CAD reference lineweights (#6615)', () => {
     const line = xml.querySelector('#dxf-underlays polyline');
     assert.ok(line, 'the real sheet exporter includes the CAD reference');
     assert.equal(Number(line.getAttribute('stroke-width')), 0.35, 'sheet SVG coordinates and lineweight are both paper millimetres');
+  });
+});
+
+describe('Drawing Sheet line weights are print millimetres (#12696)', () => {
+  type Cat = 'projection' | 'hidden' | 'annotation';
+  const NOMINAL_MM: Record<Cat, number> = { projection: 0.25, hidden: 0.18, annotation: 0.13 };
+
+  function drawingWithEveryCategory(): Drawing2D {
+    const drawing = buildDrawing();
+    const cats: Cat[] = ['projection', 'hidden', 'annotation'];
+    drawing.lines = cats.map((category, i) => ({
+      line: { start: { x: 0, y: i * 0.1 }, end: { x: 4, y: i * 0.1 } },
+      category,
+      visibility: 'visible' as const,
+      entityId: 10 + i,
+      ifcType: 'IfcSpace',
+      modelIndex: 0,
+      depth: 0,
+    }));
+    drawing.bounds = { min: { x: 0, y: 0 }, max: { x: 4, y: 0.3 } };
+    return drawing;
+  }
+
+  /** `stroke-width` of the line group's i-th <line>, in document order. */
+  function lineWidths(svg: string): number[] {
+    const group = svg.match(/<g id="drawing-lines">([\s\S]*?)<\/g>/)?.[1] ?? '';
+    return [...group.matchAll(/<line [^>]*stroke-width="([\d.]+)"/g)].map((m) => Number(m[1]));
+  }
+
+  for (const factor of [50, 100]) {
+    it(`prints each category at its ISO 128 pen width at 1:${factor}`, async () => {
+      const { svg } = await exportPdfForSheet(buildSheet('A3_LANDSCAPE', factor, `1:${factor}`), drawingWithEveryCategory());
+      assert.deepEqual(lineWidths(svg), [NOMINAL_MM.projection, NOMINAL_MM.hidden, NOMINAL_MM.annotation]);
+    });
+  }
+
+  it('draws a cut polygon outline at no less than the thinnest ISO pen', async () => {
+    const drawing = drawingWithEveryCategory();
+    drawing.cutPolygons = [{
+      polygon: { outer: [{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 0.3 }, { x: 0, y: 0.3 }], holes: [] },
+      ifcType: 'IfcWall', entityId: 1, modelIndex: 0, isCut: true,
+    }];
+    const { svg } = await exportPdfForSheet(buildSheet('A3_LANDSCAPE', 100, '1:100'), drawing);
+    const outline = svg.match(/<g id="polygon-outlines">[\s\S]*?stroke-width="([\d.]+)"/)?.[1];
+    assert.ok(outline, 'outline present');
+    assert.ok(Number(outline) >= 0.25, `outline stroke-width ${outline} mm is below the projection pen`);
   });
 });

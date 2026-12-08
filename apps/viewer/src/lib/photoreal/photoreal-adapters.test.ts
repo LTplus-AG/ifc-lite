@@ -262,8 +262,9 @@ describe('collectPhotorealScene', () => {
     const tplPositions = new Float32Array([0, 0, 0, 2, 0, 0, 0, 2, 0]);
     const tplNormals = new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]);
     const tplIndices = new Uint32Array([0, 1, 2]);
-    // 90° rotation about Z: (x, y, z) -> (-y, x, z), translated to (10, 20, 30)
-    const linear = [0, 1, 0, -1, 0, 0, 0, 0, 1] as const;
+    // 90° rotation about X: (x, y, z) -> (x, -z, y), translated to (10, 20, 30)
+    // Rotates [0, 0, 1] normals to [0, -1, 0] so an untransformed normal copy fails.
+    const linear = [1, 0, 0, 0, 0, 1, 0, -1, 0] as const;
     const origin = [10, 20, 30] as const;
     let currentOrigin: readonly [number, number, number] = origin;
 
@@ -292,8 +293,8 @@ describe('collectPhotorealScene', () => {
     };
 
     const materializedInst = triangle(2, [0, 0, 0], red, {
-      positions: new Float32Array([0, 0, 0, 0, 2, 0, -2, 0, 0]),
-      normals: tplNormals,
+      positions: new Float32Array([0, 0, 0, 2, 0, 0, 0, 0, 2]),
+      normals: new Float32Array([0, -1, 0, 0, -1, 0, 0, -1, 0]),
       indices: tplIndices,
       origin: [...origin],
     });

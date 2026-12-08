@@ -13,6 +13,9 @@
 
 import type { MeshData } from '@ifc-lite/geometry';
 import type { SceneInstancedPiece } from '@ifc-lite/renderer';
+import { PHOTOREAL_PRESETS, type PhotorealPresetId } from './photoreal-material-presets.js';
+
+const PRESET_CODES = Object.keys(PHOTOREAL_PRESETS);
 
 const WORDS_PER_STEP = 65_536;
 const floatScratch = new Float32Array(1);
@@ -71,12 +74,14 @@ export class PhotorealSignature {
     }
   }
 
-  private begin(md: MeshData): number {
+  private begin(md: MeshData, preset?: PhotorealPresetId): number {
     this.pieces++;
     this.vertices += md.positions.length;
     this.indices += md.indices.length;
     const scene = this.hash;
     this.hash = 0;
+    // A renamed material changes the trace without touching the mesh (#12436).
+    this.mix(preset ? PRESET_CODES.indexOf(preset) : -1);
     this.mix(md.expressId);
     this.mix(md.modelIndex ?? 0);
     this.mix(md.positions.length);
@@ -99,9 +104,9 @@ export class PhotorealSignature {
    * or undefined without folding anything when the piece is too large for one
    * step: then use {@link add}. Most IFC pieces fit, and this path allocates nothing.
    */
-  tryAdd(md: MeshData): number | undefined {
+  tryAdd(md: MeshData, preset?: PhotorealPresetId): number | undefined {
     if (Math.max(md.positions.length, md.normals.length, md.indices.length) > WORDS_PER_STEP) return undefined;
-    const scene = this.begin(md);
+    const scene = this.begin(md, preset);
     this.mixWords(md.positions, 0, md.positions.length);
     this.mixWords(md.normals, 0, md.normals.length);
     this.mixWords(md.indices, 0, md.indices.length);
@@ -109,8 +114,8 @@ export class PhotorealSignature {
   }
 
   /** Fold any piece in slices; returns the piece's own hash. Equals {@link tryAdd} for small pieces. */
-  *add(md: MeshData): Generator<void, number> {
-    const scene = this.begin(md);
+  *add(md: MeshData, preset?: PhotorealPresetId): Generator<void, number> {
+    const scene = this.begin(md, preset);
     yield* this.mixLarge(md.positions);
     yield* this.mixLarge(md.normals);
     yield* this.mixLarge(md.indices);
@@ -143,13 +148,14 @@ export class PhotorealSignature {
     this.hash = mixWord(this.hash, cached);
   }
 
-  *addInstanced(piece: SceneInstancedPiece): Generator<void, number> {
+  *addInstanced(piece: SceneInstancedPiece, preset?: PhotorealPresetId): Generator<void, number> {
     this.pieces++;
     this.vertices += piece.positions.length;
     this.indices += piece.indices.length;
     const scene = this.hash;
     this.hash = 0;
     this.mix(1);
+    this.mix(preset ? PRESET_CODES.indexOf(preset) : -1);
     this.mix(piece.expressId);
     this.mix(piece.modelIndex);
     this.mix(piece.positions.length);

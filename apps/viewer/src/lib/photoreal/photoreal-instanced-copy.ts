@@ -47,3 +47,14 @@ export function* copyInstancedPiece(
     if (end < src.length) yield;
   }
 }
+
+/** World-space sample of an instanced piece's first vertex for anchor calculation. */
+export function instancedAnchorSample(piece: SceneInstancedPiece): [number, number, number] {
+  const [m0, m1, m2, m4, m5, m6, m8, m9, m10] = piece.linear;
+  const x0 = piece.positions[0], y0 = piece.positions[1], z0 = piece.positions[2];
+  return [
+    piece.origin[0] + m0 * x0 + m4 * y0 + m8 * z0,
+    piece.origin[1] + m1 * x0 + m5 * y0 + m9 * z0,
+    piece.origin[2] + m2 * x0 + m6 * y0 + m10 * z0,
+  ];
+}

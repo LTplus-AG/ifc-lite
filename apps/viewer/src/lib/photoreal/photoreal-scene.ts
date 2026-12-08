@@ -19,7 +19,8 @@ import type { SceneInstancedPiece } from '@ifc-lite/renderer';
 import { yieldForPaint } from '@ifc-lite/data';
 import { mixNumber, mixWord, PhotorealSignature } from './photoreal-signature.js';
 import { photorealMaterialKey, type PhotorealMaterialInput } from './photoreal-materials.js';
-import { copyInstancedPiece } from './photoreal-instanced-copy.js';
+import { copyInstancedPiece, instancedAnchorSample } from './photoreal-instanced-copy.js';
+import type { PhotorealPresetId } from './photoreal-material-presets.js';
 
 /** Split merged groups above this many triangles so BVH builds parallelise across workers. */
 export const PHOTOREAL_MAX_TRIANGLES_PER_GROUP = 1_000_000;
@@ -69,6 +70,11 @@ export interface PhotorealVisibility {
   hiddenIds?: ReadonlySet<number>;
   isolatedIds?: ReadonlySet<number> | null;
   ownerType?: (id: number) => string | undefined;
+  /**
+   * The name-based preset for one piece (#12436). Never asked about a
+   * colour-merged batch: it has many owners and no single material.
+   */
+  materialPreset?: (md: Pick<MeshData, 'expressId' | 'materialId'>) => PhotorealPresetId | undefined;
 }
 
 type CollectedPiece = MeshData | SceneInstancedPiece;
@@ -96,6 +102,7 @@ interface MaterialEntry {
   r: number; g: number; b: number; a: number;
   metallic: number | undefined;
   roughness: number | undefined;
+  preset: PhotorealPresetId | undefined;
   material: PhotorealMaterialInput;
   key: string;
 }
@@ -109,7 +116,7 @@ interface MaterialEntry {
 class MaterialTable {
   private readonly entries = new Map<number, MaterialEntry[]>();
 
-  get(md: CollectedPiece): MaterialEntry {
+  get(md: CollectedPiece, preset?: PhotorealPresetId): MaterialEntry {
     const color = md.color;
     const r = color[0], g = color[1], b = color[2], a = color[3];
     const metallic = 'linear' in md ? undefined : md.material?.metallic;
@@ -117,10 +124,10 @@ class MaterialTable {
     const hash = mixNumber(mixNumber(mixNumber(mixNumber(mixNumber(mixNumber(0, r), g), b), a), metallic ?? -1), roughness ?? -1);
     let bucket = this.entries.get(hash);
     if (bucket) for (const e of bucket) {
-      if (e.r === r && e.g === g && e.b === b && e.a === a && e.metallic === metallic && e.roughness === roughness) return e;
+      if (e.r === r && e.g === g && e.b === b && e.a === a && e.metallic === metallic && e.roughness === roughness && e.preset === preset) return e;
     }
-    const material: PhotorealMaterialInput = { color, metallic, roughness };
-    const entry = { r, g, b, a, metallic, roughness, material, key: photorealMaterialKey(material) };
+    const material: PhotorealMaterialInput = { color, metallic, roughness, preset };
+    const entry = { r, g, b, a, metallic, roughness, preset, material, key: photorealMaterialKey(material) };
     if (!bucket) { bucket = []; this.entries.set(hash, bucket); }
     bucket.push(entry);
     return entry;
@@ -137,12 +144,8 @@ function isPhotorealVisible(md: MeshData, visibility: PhotorealVisibility): bool
   return true;
 }
 
-function isInstancedPieceVisible(piece: SceneInstancedPiece, visibility: PhotorealVisibility): boolean {
-  if (isPhotorealExcludedType(visibility.ownerType?.(piece.expressId))) return false;
-  if (visibility.hiddenIds?.has(piece.expressId)) return false;
-  if (visibility.isolatedIds && !visibility.isolatedIds.has(piece.expressId)) return false;
-  return true;
-}
+const isInstancedPieceVisible = (piece: SceneInstancedPiece, v: PhotorealVisibility): boolean =>
+  !isPhotorealExcludedType(v.ownerType?.(piece.expressId)) && !v.hiddenIds?.has(piece.expressId) && (!v.isolatedIds || v.isolatedIds.has(piece.expressId));
 
 function hasUsableGeometry(md: Pick<MeshData, 'positions' | 'normals' | 'indices'>): boolean {
   const vertexCount = md.positions.length / 3;
@@ -230,6 +233,7 @@ function* collectSteps(
   reuse: PhotorealSceneData | undefined,
 ): Generator<string | void, PhotorealSceneData> {
   const pieces: CollectedPiece[] = [];
+  const piecePresets: Array<PhotorealPresetId | undefined> = [];
   const pieceHashes: number[] = [];
   let skippedPieces = 0;
   let minX = Infinity, minY = Infinity, minZ = Infinity;
@@ -246,8 +250,10 @@ function* collectSteps(
     if (!hasUsableGeometry(piece)) { skippedPieces++; continue; }
     const md = piece.entityIds?.length ? yield* visibleMergedMesh(piece, visibility) : piece;
     if (!md) continue;
+    const preset = piece.entityIds?.length ? undefined : visibility.materialPreset?.(piece);
     pieces.push(md);
-    pieceHashes.push(fingerprint.tryAdd(md) ?? (yield* fingerprint.add(md)));
+    piecePresets.push(preset);
+    pieceHashes.push(fingerprint.tryAdd(md, preset) ?? (yield* fingerprint.add(md, preset)));
     const ox = md.origin?.[0] ?? 0, oy = md.origin?.[1] ?? 0, oz = md.origin?.[2] ?? 0;
     // One vertex per piece is enough for the anchor: it only has to sit near the model.
     minX = Math.min(minX, ox + md.positions[0]); maxX = Math.max(maxX, ox + md.positions[0]);
@@ -260,16 +266,12 @@ function* collectSteps(
       yield;
       if (!isInstancedPieceVisible(piece, visibility)) continue;
       if (!hasUsableGeometry(piece)) { skippedPieces++; continue; }
+      const preset = visibility.materialPreset?.(piece);
       pieces.push(piece);
-      pieceHashes.push(yield* fingerprint.addInstanced(piece));
-      const [m0, m1, m2, m4, m5, m6, m8, m9, m10] = piece.linear;
-      const x0 = piece.positions[0], y0 = piece.positions[1], z0 = piece.positions[2];
-      const wx = piece.origin[0] + m0 * x0 + m4 * y0 + m8 * z0;
-      const wy = piece.origin[1] + m1 * x0 + m5 * y0 + m9 * z0;
-      const wz = piece.origin[2] + m2 * x0 + m6 * y0 + m10 * z0;
-      minX = Math.min(minX, wx); maxX = Math.max(maxX, wx);
-      minY = Math.min(minY, wy); maxY = Math.max(maxY, wy);
-      minZ = Math.min(minZ, wz); maxZ = Math.max(maxZ, wz);
+      piecePresets.push(preset);
+      pieceHashes.push(yield* fingerprint.addInstanced(piece, preset));
+      const [wx, wy, wz] = instancedAnchorSample(piece);
+      minX = Math.min(minX, wx); maxX = Math.max(maxX, wx); minY = Math.min(minY, wy); maxY = Math.max(maxY, wy); minZ = Math.min(minZ, wz); maxZ = Math.max(maxZ, wz);
     }
   }
 
@@ -283,7 +285,7 @@ function* collectSteps(
     const md = pieces[p];
     work += PIECE_WORK;
     if (work >= WORK_PER_STEP) { work = 0; yield; }
-    const { material, key } = materials.get(md);
+    const { material, key } = materials.get(md, piecePresets[p]);
     let chunks = pending.get(key);
     if (!chunks) { chunks = []; pending.set(key, chunks); }
     let chunk = chunks[chunks.length - 1];

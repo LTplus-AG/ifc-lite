@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Reveal an obsolete worker image if it finishes after the viewer requests a new view.",
-  "key": "apps/viewer/src/lib/photoreal/photoreal-session.ts",
-  "mutation": "tests/evidence/photoreal-worker-revision/behaviour.oracle.patch",
-  "test": "apps/viewer/src/lib/photoreal/photoreal-worker.test.ts"
-}

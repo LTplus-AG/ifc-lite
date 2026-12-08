@@ -20,10 +20,12 @@
  * rewrite the other PDF writers use, so the width svg2pdf lays out is the
  * width of the text it prints.
  *
- * BASELINES (#13076). svg2pdf 2.9 reads only `alignment-baseline`, and the
- * sheet writers centre text with `dominant-baseline`, so `carryDominantBaseline`
- * copies one onto the other and `textWithBaselineInUserUnits` corrects the size
- * of the shift jsPDF 4.2 then applies.
+ * BASELINES (#13076). svg2pdf 2.9 takes a text baseline from `vertical-align`
+ * or `alignment-baseline`, never `dominant-baseline`, which the sheet writers
+ * centre text with. `carryDominantBaseline` copies one onto the other and
+ * `textWithBaselineInUserUnits` corrects the size of the shift jsPDF 4.2 then
+ * applies. The shifts are jsPDF's (`middle` puts a capital's centre on the
+ * anchor), within about 0.1 em of a browser's.
  */
 import { toStandardFontText } from '@/lib/document/standard-font-text';
 
@@ -32,25 +34,35 @@ type SvgPdfTarget = Parameters<typeof import('svg2pdf.js').svg2pdf>[1];
 
 /**
  * `dominant-baseline` keyword to the `alignment-baseline` keyword svg2pdf maps
- * onto the same jsPDF baseline. Absent keywords (`auto`, `alphabetic`) keep the
- * alphabetic baseline svg2pdf already uses.
+ * onto the nearest jsPDF baseline. `auto` and `alphabetic` are carried too:
+ * svg2pdf inherits `alignment-baseline`, so a child resetting its baseline
+ * must say so.
  */
 const ALIGNMENT_FOR_DOMINANT: Readonly<Record<string, string>> = {
+  auto: 'baseline',
+  alphabetic: 'baseline',
   middle: 'middle',
   central: 'central',
   mathematical: 'mathematical',
   hanging: 'hanging',
-  ideographic: 'ideographic',
+  ideographic: 'text-bottom',
   'text-before-edge': 'text-top',
   'text-top': 'text-top',
   'text-after-edge': 'text-bottom',
   'text-bottom': 'text-bottom',
 };
 
-/** Give every element that sets `dominant-baseline` the `alignment-baseline` svg2pdf reads. */
+const STYLE_DOMINANT_BASELINE = /(?:^|;)\s*dominant-baseline\s*:\s*([\w-]+)/i;
+
+/**
+ * Give every element that sets `dominant-baseline`, as an attribute or in its
+ * `style`, the `alignment-baseline` svg2pdf reads. (A `<style>` sheet rule is
+ * not read.)
+ */
 function carryDominantBaseline(root: Element): void {
-  for (const el of [root, ...Array.from(root.querySelectorAll('[dominant-baseline]'))]) {
-    const alignment = ALIGNMENT_FOR_DOMINANT[el.getAttribute('dominant-baseline')?.trim() ?? ''];
+  for (const el of [root, ...Array.from(root.querySelectorAll('[dominant-baseline], [style*="dominant-baseline"]'))]) {
+    const keyword = STYLE_DOMINANT_BASELINE.exec(el.getAttribute('style') ?? '')?.[1] ?? el.getAttribute('dominant-baseline');
+    const alignment = ALIGNMENT_FOR_DOMINANT[keyword?.trim().toLowerCase() ?? ''];
     if (alignment && !el.hasAttribute('alignment-baseline')) el.setAttribute('alignment-baseline', alignment);
   }
 }

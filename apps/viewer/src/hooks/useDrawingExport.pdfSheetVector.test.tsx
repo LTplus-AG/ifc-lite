@@ -259,6 +259,8 @@ describe('Drawing Sheet PDF is vector, not a raster', () => {
     }
   });
 
+  // Pins jsPDF 4.2's own baseline shifts (0.35 / 0.85 / -0.15 em) on purpose: the
+  // zone-label test above holds the visual invariant, this one the plumbing.
   it('moves the baseline along the text\'s own axis for rotated dimension text and DXF edge alignments (#13076)', async () => {
     assert.ok(vectorSheetWriter, 'drawSheetSvgAsVector must be available');
     const text = (attrs: string, label: string) =>
@@ -268,6 +270,8 @@ describe('Drawing Sheet PDF is vector, not a raster', () => {
       text('dominant-baseline="text-before-edge"', 'T') +
       text('dominant-baseline="text-after-edge"', 'B') +
       text('', 'N') +
+      text('style="font-weight: bold; dominant-baseline: central"', 'S') +
+      `<g dominant-baseline="middle">${text('dominant-baseline="alphabetic"', 'Z')}</g>` +
       `</svg>`;
     const pdfWindow = window as Window & { jspdf?: typeof jspdf };
     const prior = pdfWindow.jspdf;
@@ -282,6 +286,8 @@ describe('Drawing Sheet PDF is vector, not a raster', () => {
       assert.deepEqual(at.T, [50, 58.5], 'text-before-edge: the baseline 0.85 em below the anchor');
       assert.deepEqual(at.B, [50, 48.5], 'text-after-edge: the baseline 0.15 em above the anchor');
       assert.deepEqual(at.N, [50, 50], 'no dominant-baseline: the alphabetic baseline on the anchor');
+      assert.deepEqual(at.S, [50, 53.5], 'dominant-baseline set in a style attribute');
+      assert.deepEqual(at.Z, [50, 50], 'a child resetting to alphabetic inside a centred group');
     } finally {
       pdfWindow.jspdf = prior;
     }

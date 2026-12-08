@@ -214,6 +214,45 @@ describe('readWorld', () => {
     expect(moved.heads).toEqual({ '5': { sha: pr.headRefOid, at: NOW } });
   });
 
+  it.each([
+    { name: 'unchanged workflows', files: [{ filename: 'src/index.ts', status: 'modified' }], ready: true },
+    { name: 'changed workflow', files: [{ filename: '.github/workflows/test.yml', status: 'modified' }], ready: false },
+    { name: 'workflow renamed away', files: [{ filename: 'test.yml', previous_filename: '.github/workflows/test.yml', status: 'renamed' }], ready: false },
+    { name: 'failed compare', status: 404, ready: false },
+    { name: 'missing file list', ready: false },
+    { name: 'truncated diff', files: Array.from({ length: 300 }, (_, i) => ({ filename: `src/${i}.ts`, status: 'added' })), ready: false },
+    { name: 'diverged history', files: [], mergeBase: 'different', ready: false },
+  ])('checks workflow approval on push with $name', async ({ files, status = 200, mergeBase, ready }) => {
+    const { gh, client } = harness();
+    const approved = rawPr(5, {
+      comments: { nodes: [comment(3, '/queue approve-workflows', 'louistrue')] },
+      files: { pageInfo: { hasNextPage: false }, nodes: [{ path: '.github/workflows/test.yml' }] },
+    });
+    const pushed = rawPr(6, { number: 5, comments: approved.comments, files: approved.files });
+    const prs = [approved];
+    scriptRepo(gh, { prs });
+    const compare = `${API}/compare/${approved.headRefOid}...${pushed.headRefOid}`;
+    gh.on('GET', compare, { status, body: { files, merge_base_commit: { sha: mergeBase ?? approved.headRefOid } } });
+    const input = { client, repo: REPO, memory: emptyMemory(), now: NOW };
+    const cursor = { ...CURSOR, seen: [3], heads: { '5': { sha: approved.headRefOid, at: CURSOR.since } } };
+
+    const beforePush = await readWorld({ ...input, cursor });
+    expect(readiness(beforePush.world.prs[0], POLICY)).toEqual({ ready: true });
+    expect(gh.calls('GET', compare)).toHaveLength(0);
+
+    prs[0] = pushed;
+    const afterPush = await readWorld({ ...input, cursor: { ...cursor, heads: beforePush.heads } });
+    const expected = ready ? { ready: true } : { ready: false, rule: 'workflow-change' };
+    expect(readiness(afterPush.world.prs[0], POLICY)).toMatchObject(expected);
+    expect(gh.calls('GET', compare)).toHaveLength(1);
+
+    if (ready) {
+      const sameHead = await readWorld({ ...input, cursor: { ...cursor, heads: afterPush.heads } });
+      expect(readiness(sameHead.world.prs[0], POLICY)).toEqual({ ready: true });
+      expect(gh.calls('GET', compare)).toHaveLength(1);
+    }
+  });
+
   it('reads control-issue commands when the policy names one', async () => {
     const { gh, client } = harness();
     const policy = (await import('../helpers.js')).POLICY_TEXT.replace('control_issue: 0', 'control_issue: 77');

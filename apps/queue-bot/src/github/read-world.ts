@@ -52,6 +52,7 @@ import {
   type RawWorldPage,
 } from './read-world-query.js';
 import { readRuns } from './read-runs.js';
+import { carryWorkflowApproval, type WorkflowApprovalAnchor } from './workflow-approval.js';
 
 export const POLICY_PATH = '.github/queue-bot.yml';
 
@@ -66,7 +67,7 @@ export interface CommandCursor {
    * comment binds to a head only when written after this (`headAtComment`).
    * Rebuilt each read from the PRs read; optional for older stored cursors.
    */
-  heads?: Record<string, { sha: string; at: Millis }>;
+  heads?: Record<string, { sha: string; at: Millis; workflowApproval?: WorkflowApprovalAnchor }>;
 }
 
 export interface PrMeta {
@@ -94,7 +95,7 @@ export interface ReadWorldResult {
   /** Requests this read sent (304s included). */
   requests: number;
   /** `CommandCursor.heads` for the next read (test doubles may omit it). */
-  heads?: Record<string, { sha: string; at: Millis }>;
+  heads?: CommandCursor['heads'];
 }
 
 export class PolicyUnavailableError extends Error {
@@ -122,7 +123,7 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   const heads: ReadWorldResult['heads'] = {};
   for (const raw of raws.prs) {
     const prior = opts.cursor.heads?.[String(raw.number)];
-    heads[String(raw.number)] = prior?.sha === raw.headRefOid ? prior : { sha: raw.headRefOid, at: now };
+    heads[String(raw.number)] = { sha: raw.headRefOid, at: prior?.sha === raw.headRefOid ? prior.at : now };
   }
   const seenAt = (pr: RawPr): Millis => heads[String(pr.number)]?.at ?? Number.POSITIVE_INFINITY;
   const meta = new Map<number, PrMeta>();
@@ -141,6 +142,9 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
     const state = toPrState(raw, seenAt(raw));
     if (raw.files.pageInfo.hasNextPage) state.changesFiles = await listFiles(client, api, raw.number);
     if (state.headRepoIsFork) state.forkWorkflowsApproved = await forkRunsApproved(client, api, state.headSha);
+    const key = String(raw.number);
+    const approval = await carryWorkflowApproval(client, api, state, policy, opts.cursor.heads?.[key]?.workflowApproval);
+    if (approval) heads[key].workflowApproval = approval;
     prs.push(state);
     meta.set(raw.number, { title: raw.title, body: raw.body, author: raw.author?.login ?? null });
     for (const c of state.grokCommits ?? []) commits.push({ pr: raw.number, sha: c.sha, run: c.grokRun });

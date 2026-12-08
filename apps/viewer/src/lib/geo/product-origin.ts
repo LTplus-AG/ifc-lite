@@ -13,7 +13,12 @@ interface Point3 {
 }
 
 function entityRef(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string') {
+    const match = /^#(\d+)$/.exec(value.trim());
+    if (match) return Number(match[1]);
+  }
+  return null;
 }
 
 function triple(value: unknown): Point3 | null {

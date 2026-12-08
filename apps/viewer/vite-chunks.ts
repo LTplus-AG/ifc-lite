@@ -148,7 +148,7 @@ export const stepExportChunkGroup = {
 };
 
 /**
- * Claim DXF drawing-export writers (and annotation DXF helpers) before the
+ * Claim DXF drawing-export writers before the
  * recursive `drawing-2d` group, which is eager because startup slices read
  * presets and section helpers from `@ifc-lite/drawing-2d`. Only the lazy
  * Drawing panel export path calls `exportToDXF`.
@@ -157,7 +157,20 @@ export const dxfExportChunkGroup = {
   name: 'dxf-export',
   priority: 50,
   includeDependenciesRecursively: false,
-  test: /\/packages\/drawing-2d\/src\/(?:dxf-exporter|dxf-annotations)\.(?:ts|js)$/,
+  test: /\/packages\/drawing-2d\/(?:src|dist)\/(?:dxf-exporter|dxf-annotations|dxf-level-markers)\.(?:ts|js)$/,
+};
+
+/**
+ * Claim lazy 2D section/elevation generators, level markers, and SVG
+ * exporters before the recursive `drawing-2d` group (shared by eager startup
+ * DXF underlay, XML escaping and paper/scale helpers), keeping them off the
+ * startup eager path.
+ */
+export const drawing2dLevelMarkersChunkGroup = {
+  name: 'drawing-2d-export',
+  priority: 50,
+  includeDependenciesRecursively: false,
+  test: /\/packages\/drawing-2d\/(?:src|dist)\/(?:level-markers|svg-level-markers|svg-exporter|drawing-generator|drawing-session)\.(?:ts|js)$/,
 };
 
 /** A non-recursive group that claims exactly these `apps/viewer/src` modules (`.ts`, no query). */

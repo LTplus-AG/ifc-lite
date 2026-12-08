@@ -12,6 +12,7 @@
 import { styleCategoryOf, type Drawing2D, type DrawingLine, type DrawingPolygon, type LineCategory, type Point2D } from './types.js';
 import { getLineStyle, getHatchPattern } from './styles.js';
 import { dxfSheetFlips } from './svg-transform.js';
+import { writeLevelMarkers } from './dxf-level-markers.js';
 export { dxfPaperAxes } from './dxf/paper-axes.js';
 import { applyDxfPlacement } from './dxf/convert.js';
 import { dxfTextLineOffset } from './dxf/text-layout.js';
@@ -202,7 +203,7 @@ export class DXFExporter {
     }
 
     writeAnnotationTexts(writer, drawing.annotationTexts, map, writeText);
-
+    writeLevelMarkers(writer, drawing.levelMarkers, map, (text, layer) => writeText(writer, text, layer, map));
     for (const extra of polylineLayers) {
       const layer = writer.layer(extra.name, extra.color, extra.dashed ? 'DASHED' : 'CONTINUOUS');
       extra.polylines.forEach((polyline, i) => writer.addPolyline(polyline.map(map), layer, extra.closed ?? true, extra.colors?.[i]));

@@ -155,8 +155,9 @@ test('dxfExportChunkGroup claims DXF drawing writers ahead of recursive drawing-
   assert.ok(group, 'DXF drawing export needs its own chunk group');
   assert.ok(group.priority > 0, 'must outrank the recursive legacy group');
   assert.equal(group.includeDependenciesRecursively, false);
-  for (const file of ['dxf-exporter.ts', 'dxf-annotations.ts']) {
-    assert.ok(group.test.test(`/repo/packages/drawing-2d/src/${file}`), file);
+  for (const file of ['dxf-exporter', 'dxf-annotations', 'dxf-level-markers']) {
+    assert.ok(group.test.test(`/repo/packages/drawing-2d/src/${file}.ts`), file);
+    assert.ok(group.test.test(`/repo/packages/drawing-2d/dist/${file}.js`), file);
   }
   for (const file of ['index.ts', 'styles.ts', 'svg-exporter.ts']) {
     assert.equal(group.test.test(`/repo/packages/drawing-2d/src/${file}`), false, file);

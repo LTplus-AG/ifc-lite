@@ -27,8 +27,10 @@ import {
 import {
   computeTransform, scaleLabel, sheetFlipsX, sheetFlipsY, transformPoint, type Transform2D,
 } from './svg-transform.js';
-import { createPlanSymbolLayer, createAnnotationFillLayer } from './svg-plan-symbols.js';
+import { createPlanSymbolLayer } from './svg-plan-symbols.js';
 import { createAnnotationTextLayer } from './svg-annotation-text.js';
+import { createAnnotationFillLayer } from './svg-annotation-fill.js';
+import { computeTransformForLevelMarkers, createLevelMarkerLayer } from './svg-level-markers.js';
 import { applyDxfPlacement } from './dxf/convert.js';
 import { dxfTextLineOffset } from './dxf/text-layout.js';
 import { DEFAULT_DXF_PLACEMENT, type DxfPlacement, type DxfUnderlay } from './dxf/types.js';
@@ -114,7 +116,16 @@ export class SVGExporter {
       underlays = [],
     } = options;
 
-    const transform = computeTransform(drawing.bounds, paperSize, scale, padding, sheetFlipsY(drawing.config.plane), sheetFlipsX(drawing.config.plane));
+    const transform = computeTransformForLevelMarkers(
+      drawing.geometryBounds ?? drawing.bounds,
+      drawing.levelMarkers,
+      paperSize,
+      scale,
+      padding,
+      sheetFlipsY(drawing.config.plane),
+      sheetFlipsX(drawing.config.plane),
+      showTitleBlock ? 65 : 0,
+    );
 
     // Build SVG
     let svg = this.createHeader(paperSize, backgroundColor);
@@ -164,6 +175,7 @@ export class SVGExporter {
     }
     svg += createPlanSymbolLayer(drawing.planSymbols ?? [], transform);
     svg += createAnnotationTextLayer(drawing.annotationTexts ?? [], (p) => transformPoint(p, transform));
+    svg += createLevelMarkerLayer(drawing.levelMarkers ?? [], transform);
 
     // Title block
     if (showTitleBlock) {

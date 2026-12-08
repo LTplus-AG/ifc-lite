@@ -15,7 +15,6 @@
   "apps/viewer/src/components/viewer/appearance/AppearanceCapturePanel.tsx": 3,
   "apps/viewer/src/components/viewer/appearance/AppearanceMembershipChanges.tsx": 1,
   "apps/viewer/src/components/viewer/appearance/AppearanceMeshPreview.tsx": 1,
-  "apps/viewer/src/components/viewer/appearance/ScanTransferFields.ownership.test.tsx": 1,
   "apps/viewer/src/components/viewer/appearance/useAppearanceAssignments.ts": 3,
   "apps/viewer/src/components/viewer/appearance/useAppearancePanel.ts": 5,
   "apps/viewer/src/components/viewer/appearance/usePdfAppearanceSource.ts": 1,

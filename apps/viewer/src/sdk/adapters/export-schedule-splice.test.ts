@@ -104,6 +104,10 @@ test('null sourceModelId + in-memory schedule still splices (single-model fallba
     scheduleSourceModelId: null,
   });
   assert.match(out.content as string, /=IFCTASK\(/);
+  const multi = spliceScheduleIntoExport(result, 'modelB', STUB_STORE, {
+    scheduleData: genSchedule(), scheduleIsEdited: false, scheduleSourceModelId: null, loadedModelCount: 2,
+  });
+  assert.strictEqual(multi.content, SAMPLE_STEP);
 });
 
 test('sourceModelId mismatch skips the splice (federation safety)', () => {
@@ -124,4 +128,28 @@ test('no schedule + no edit flag is a no-op', () => {
     scheduleSourceModelId: null,
   });
   assert.strictEqual(out.content, SAMPLE_STEP);
+});
+
+
+test('an attributed but untouched schedule preserves the original STEP bytes', () => {
+  const bytes = new TextEncoder().encode(`\uFEFF${SAMPLE_STEP}`);
+  const schedule = genSchedule();
+  schedule.tasks[0].expressId = 42;
+  const out = spliceScheduleIntoExport({ content: bytes }, 'modelA', STUB_STORE, {
+    scheduleData: schedule, scheduleIsEdited: false, scheduleSourceModelId: 'modelA',
+  });
+  assert.deepEqual(out.content, bytes);
+});
+
+test('unattributed edited empty schedule strips only in single-model sessions', () => {
+  const withTask = SAMPLE_STEP.replace('#11=IFCWALL', "#12=IFCTASK('t1',#10,'Old',$,$,$,$,$,$,.F.,$,$,$);\n#11=IFCWALL");
+  const empty = { hasSchedule: true, workCalendars: [], workSchedules: [], tasks: [], sequences: [] };
+  for (const loadedModelCount of [0, 1]) {
+    const out = spliceScheduleIntoExport({ content: withTask }, 'modelA', STUB_STORE, { scheduleData: empty, scheduleIsEdited: true, scheduleSourceModelId: null, loadedModelCount });
+    assert.doesNotMatch(out.content as string, /=IFCTASK\(/);
+  }
+  for (const loadedModelCount of [2, undefined]) {
+    const out = spliceScheduleIntoExport({ content: withTask }, 'modelB', STUB_STORE, { scheduleData: empty, scheduleIsEdited: true, scheduleSourceModelId: null, loadedModelCount });
+    assert.strictEqual(out.content, withTask);
+  }
 });

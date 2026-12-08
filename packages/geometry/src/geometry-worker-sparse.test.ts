@@ -50,16 +50,16 @@ function argsFor(id: number): BatchCallArgs {
 type FakeOutput = { kind: string; run: number; freed: boolean };
 
 describe('WorkerSparseSession', () => {
-  it('starts the wasm session with the preamble, the inverse edges and one reservation above the budget', () => {
+  it('starts the wasm session with the preamble and the inverse edges, reserving no arena upfront', () => {
     const { api, calls } = fakeApi();
     new WorkerSparseSession(setup(8)).applyTo(api);
-    expect(calls).toEqual(['begin 3 10', 'edges 5>6']);
+    expect(calls).toEqual(['begin 3 0', 'edges 5>6']);
   });
 
-  it('never reserves more than the file and the preamble can fill', () => {
+  it('reserves nothing upfront whatever the budget: the arena grows to its working set', () => {
     const { api, calls } = fakeApi();
     new WorkerSparseSession(setup(192 * MIB)).applyTo(api);
-    expect(calls[0]).toBe(`begin 3 ${3 + 21}`); // the fixture source is 21 bytes
+    expect(calls[0]).toBe('begin 3 0');
   });
 
   it('starts the session from a copy of the preamble when the runtime refuses the shared one', () => {

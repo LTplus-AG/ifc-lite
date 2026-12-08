@@ -15,6 +15,7 @@ import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSy
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parse } from 'yaml';
 import {
   normalizeMode,
   planDecision,
@@ -41,7 +42,7 @@ test('only the exact strings `shadow` and `on` leave the cache off', () => {
   }
 });
 
-test('plan: only an `on` ordinary PR run may skip the build; only main saves', () => {
+test('plan: only an `on` ordinary PR run or queue bot run may skip the build; only main saves', () => {
   const main = 'refs/heads/main';
   const pr = 'refs/pull/7/merge';
   const queue = 'refs/heads/gh-readonly-queue/main/pr-7-abc';
@@ -55,6 +56,14 @@ test('plan: only an `on` ordinary PR run may skip the build; only main saves', (
     ['on', 'pull_request', 'true', pr, true, true, false],
     ['on', 'push', 'false', main, true, true, true],
     ['on', 'merge_group', 'false', queue, true, true, false],
+    // The queue bot's batch refs reuse main's verified entries; nothing else under queue/ does.
+    ['on', 'push', 'true', 'refs/heads/queue/main/b-0042', true, false, false],
+    ['on', 'push', 'false', 'refs/heads/queue/main/b-0042', true, false, false],
+    ['shadow', 'push', 'true', 'refs/heads/queue/main/b-0042', true, true, false],
+    ['off', 'push', 'true', 'refs/heads/queue/main/b-0042', false, false, false],
+    ['on', 'push', 'false', 'refs/heads/queue/canary/exact-tree', true, true, false],
+    ['on', 'push', 'false', 'refs/heads/queue-build/main/x', true, true, false],
+    ['on', 'push', 'false', 'refs/heads/topic', true, true, false],
     ['on', 'workflow_dispatch', 'false', 'refs/heads/topic', true, true, false],
     ['on', 'workflow_dispatch', 'false', main, true, true, true],
     ['on', undefined, undefined, undefined, true, true, false],
@@ -546,4 +555,28 @@ test('with the shipped list, editing any known build input moves the key', () =>
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('wasm-build-cache workflow coalesces main pushes, filters to build inputs, and schedules daily verification', () => {
+  const repoRoot = join(HERE, '..');
+  const wf = parse(readFileSync(join(repoRoot, '.github/workflows/wasm-build-cache.yml'), 'utf8'));
+  assert.match(String(wf.concurrency?.group ?? ''), /github\.ref/); // @source-text-assertion-ok parsed workflow configuration
+  assert.doesNotMatch(String(wf.concurrency?.group ?? ''), /github\.sha/);
+  assert.equal(wf.concurrency?.['cancel-in-progress'], true);
+
+  assert.deepEqual(wf.on?.push?.branches, ['main']);
+  const pushPaths = wf.on?.push?.paths;
+  assert.ok(Array.isArray(pushPaths) && pushPaths.length > 0, 'on.push.paths must list WASM build inputs');
+  for (const entry of readInputList(repoRoot)) {
+    const kind = execFileSync('git', ['cat-file', '-t', `HEAD:${entry}`], { cwd: repoRoot, encoding: 'utf-8' }).trim();
+    const expected = kind === 'tree' ? `${entry}/**` : entry;
+    assert.ok(pushPaths.includes(expected), `on.push.paths must include ${expected}`); // @source-text-assertion-ok parsed workflow on.push.paths list
+  }
+  assert.ok(pushPaths.includes('.github/workflows/wasm-build-cache.yml')); // @source-text-assertion-ok parsed workflow on.push.paths list
+
+  assert.ok(Array.isArray(wf.on?.schedule) && wf.on.schedule.length > 0, 'on.schedule must keep daily drift checks');
+  assert.deepEqual(
+    planDecision({ mode: 'on', event: 'schedule', batch: 'false', ref: 'refs/heads/main' }),
+    { active: true, verify: true, store: true },
+  );
 });

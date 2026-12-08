@@ -245,7 +245,7 @@ export const DEFAULT_OBJECT_STYLES: ObjectStylesConfig = {
 
   /**
    * IfcOpeningElement — hidden by default in 2D per the project requirement.
-   * The drawing generator will also filter these out from the mesh pipeline.
+   * The drawing session drops them before cutting, so a headless plan omits them too.
    */
   IfcOpeningElement: {
     label: 'Opening Elements',

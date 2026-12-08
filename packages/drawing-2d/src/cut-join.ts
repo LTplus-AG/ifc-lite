@@ -88,8 +88,12 @@ function clusters<T>(members: readonly T[], box: (m: T) => Box): T[][] {
 
 const entityKey = (l: { modelIndex: number; entityId: number }): string => `${l.modelIndex}:${l.entityId}`;
 
-/** `line` without its spans that run along `interior` segments. */
-function withoutSpans(line: DrawingLine, near: (q: Seg) => Seg[]): DrawingLine[] {
+/**
+ * `line` without its spans that run along `interior` segments, except where a `stroked` segment (an edge its
+ * element still draws) runs along it about as closely or closer: a seam within the contact tolerance of an
+ * outline edge does not take that edge's line with it.
+ */
+function withoutSpans(line: DrawingLine, interior: (q: Seg) => Seg[], stroked: (q: Seg) => Seg[]): DrawingLine[] {
   const { start: a, end: b } = line.line;
   const dx = b.x - a.x;
   const dy = b.y - a.y;
@@ -98,12 +102,26 @@ function withoutSpans(line: DrawingLine, near: (q: Seg) => Seg[]): DrawingLine[]
   const len = Math.sqrt(len2);
   const off = (p: Point2D) => Math.abs((p.x - a.x) * dy - (p.y - a.y) * dx) / len;
   const along = (p: Point2D) => ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2;
-  const spans: [number, number][] = [];
-  for (const s of near({ a, b })) {
-    if (off(s.a) > JOIN_CONTACT || off(s.b) > JOIN_CONTACT) continue;
+  /** The spans of `line` that `segs` run along, each with how far its segment strays from the line. */
+  const spansOf = (segs: Seg[]): [number, number, number][] => segs.flatMap((s): [number, number, number][] => {
+    const fit = Math.max(off(s.a), off(s.b));
+    if (fit > JOIN_CONTACT) return [];
     const t0 = Math.max(0, Math.min(along(s.a), along(s.b)));
     const t1 = Math.min(1, Math.max(along(s.a), along(s.b)));
-    if (t1 - t0 > 1e-9) spans.push([t0, t1]);
+    return t1 - t0 > 1e-9 ? [[t0, t1, fit]] : [];
+  });
+  const cut = spansOf(interior({ a, b }));
+  if (cut.length === 0) return [line];
+  const keep = spansOf(stroked({ a, b }));
+  const spans: [number, number][] = [];
+  for (const [t0, t1, fit] of cut) {
+    let parts: [number, number][] = [[t0, t1]];
+    for (const [k0, k1, kFit] of keep) {
+      if (kFit > fit + JOIN_TOL) continue;
+      parts = parts.flatMap(([p0, p1]): [number, number][] =>
+        ([[p0, Math.min(p1, k0)], [Math.max(p0, k1), p1]] as [number, number][]).filter(([u, v]) => v > u));
+    }
+    spans.push(...parts);
   }
   if (spans.length === 0) return [line];
   spans.sort((p, q) => p[0] - q[0]);
@@ -179,21 +197,32 @@ export function joinLikeCuts(
   // its lines do not say which layer they bound.
   const ofEntity = new Map<string, number[]>();
   polygons.forEach((p, i) => { const k = entityKey(p); const l = ofEntity.get(k); if (l) l.push(i); else ofEntity.set(k, [i]); });
+  /** What polygon `i` still strokes: its kept pieces when joined, else its rings. */
+  const strokedBy = (i: number): Seg[] => keptOf.get(i) ?? ringSegments(polygons[i]);
   const interior = new Map<string, Seg[]>();
   for (const [index, segs] of interiorOf) {
     const k = entityKey(polygons[index]);
-    const others = ofEntity.get(k)!.filter((o) => o !== index).flatMap((o) => keptOf.get(o) ?? ringSegments(polygons[o]));
+    const others = ofEntity.get(k)!.filter((o) => o !== index).flatMap(strokedBy);
     const removable = segs.filter((s) => {
       const m = { x: (s.a.x + s.b.x) / 2, y: (s.a.y + s.b.y) / 2 };
       return !others.some((o) => onSegment(m, o.a, o.b));
     });
-    interior.set(k, [...(interior.get(k) ?? []), ...removable]);
+    if (removable.length > 0) interior.set(k, [...(interior.get(k) ?? []), ...removable]);
+  }
+  // Every segment belongs to one element: its interior pieces, and what the element still strokes.
+  const ownerOf = new Map<Seg, string>();
+  const stroked: Seg[] = [];
+  for (const [k, segs] of interior) {
+    for (const s of segs) ownerOf.set(s, k);
+    for (const s of ofEntity.get(k)!.flatMap(strokedBy)) { ownerOf.set(s, k); stroked.push(s); }
   }
   const near = segmentGrid([...interior.values()].flat());
-  const own = new Map([...interior].map(([k, segs]) => [k, new Set(segs)]));
+  const nearStroked = segmentGrid(stroked);
   const trim = (lines: DrawingLine[]): DrawingLine[] => lines.flatMap((l) => {
-    const mine = l.category !== 'cut' || l.openSurfaceCut ? undefined : own.get(entityKey(l));
-    return mine ? withoutSpans(l, (q) => near(q).filter((s) => mine.has(s))) : [l];
+    const k = entityKey(l);
+    if (l.category !== 'cut' || l.openSurfaceCut || !interior.has(k)) return [l];
+    const mine = (segs: Seg[]) => segs.filter((s) => ownerOf.get(s) === k);
+    return withoutSpans(l, (q) => mine(near(q)), (q) => mine(nearStroked(q)));
   });
   return {
     polygons: polygons.map((p, i) => (outlines.has(i) ? { ...p, outline: outlines.get(i) } : p)),

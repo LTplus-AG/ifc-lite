@@ -282,6 +282,24 @@ describe('like cut faces drawn as one region: review findings', () => {
     }
   });
 
+  it('keeps an outline edge\'s cut line that only lies near a seam, and trims the seam (#13067)', () => {
+    // A and B share the shallow diagonal (0,0)–(1,0.0003), which comes within 0.3 mm of A's bottom edge.
+    const A: Polygon2D = { outer: [{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 0.0003 }, { x: 1, y: 0.0003 }], holes: [] };
+    const B: Polygon2D = { outer: [{ x: 0, y: 0 }, { x: 1, y: 0.0003 }, { x: 1, y: 4 }, { x: 0, y: 4 }], holes: [] };
+    const face = (entityId: number, polygon: Polygon2D): DrawingPolygon => ({ polygon, entityId, ifcType: 'IfcWall', modelIndex: 0, isCut: true });
+    const cut = (entityId: number, start: Point2D, end: Point2D): DrawingLine =>
+      ({ line: { start, end }, category: 'cut', visibility: 'visible', entityId, ifcType: 'IfcWall', modelIndex: 0, depth: 0 });
+    const bottom = cut(1, { x: 0, y: 0 }, { x: 4, y: 0 });
+    const seam = cut(1, { x: 0, y: 0 }, { x: 1, y: 0.0003 });
+    const segs = (lines: DrawingLine[]) => lines.map((l): [Point2D, Point2D] => [l.line.start, l.line.end]);
+    const onBottom = (l: DrawingLine) => l.line.start.y === 0 && l.line.end.y === 0;
+    // Joined, only the bottom's line is left, whole.
+    const joined = joinLikeCuts([face(1, A), face(2, B)], [bottom, seam], () => 'like');
+    expect(joined.polygons.every((p) => p.outline)).toBe(true);
+    expect(joined.cutLines.every(onBottom)).toBe(true);
+    expect(length(segs(joined.cutLines))).toBeCloseTo(4, 6);
+  });
+
   it('gives each trimmed piece of a sloped line the depth at its own ends (#13067)', () => {
     const face = (entityId: number, x0: number, x1: number): DrawingPolygon => ({
       polygon: { outer: [{ x: x0, y: 0 }, { x: x1, y: 0 }, { x: x1, y: 1 }, { x: x0, y: 1 }], holes: [] },

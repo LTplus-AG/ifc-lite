@@ -150,6 +150,15 @@ describe('canStreamFileOutOfCore', () => {
     assert.equal(canStreamFileOutOfCore({ ...base(), serverFirst: false, readFeatureFlag: ramp }), true);
   });
 
+  it('reads no ramp for a load the local checks rule out (a cache reopen, a one-worker pool), as main does', () => {
+    stubBrowserEnv({ cores: 8, memory: 8, hasWorker: true });
+    const reads: string[] = [];
+    const ramp = (key: string) => { reads.push(key); return oocOnRamp(key); };
+    assert.equal(canStreamFileOutOfCore({ ...base(), kernel: makeKernel('exact', true), readFeatureFlag: ramp }), false);
+    assert.equal(canStreamFileOutOfCore({ ...base(), workerCountOverride: 1, readFeatureFlag: ramp }), false);
+    assert.deepEqual(reads, []);
+  });
+
   it('rejects when PostHog globalInstancing ramp is on or when the worker pool would run a single worker', () => {
     stubBrowserEnv({ cores: 8, memory: 8, hasWorker: true });
     assert.equal(

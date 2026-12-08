@@ -1489,7 +1489,7 @@ export function useIfcLoader() {
       let seenMeshCount = 0, seenVertexCount = 0, seenTriangleCount = 0;
       let hasTexturedMeshes = false;
       const compactRecords = compactRecordsSeen(); // the records the workers returned: the cache write's key and `compact_records`
-      const allInstancedShards: ArrayBuffer[] = []; // Raw IFNS shard bytes, retained for federated finalize or cache write
+      const allInstancedShards: ArrayBuffer[] = []; // Raw IFNS shard bytes, retained (except on a streamed load) for finalize and the cache write
       let totalInstancedShardCount = 0;
       // #924 compare parity: geometry-diff hashes for instanced-ONLY entities
       // (their meshes never enter `allMeshes`). Folded onto the GeometryResult so

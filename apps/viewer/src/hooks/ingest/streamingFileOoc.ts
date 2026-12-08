@@ -55,11 +55,7 @@ export function canStreamFileOutOfCore(input: StreamingFileOocCheck): boolean {
   if (detectFormat(input.headBuf) !== 'ifc') return false;
   if (input.fileSize < STREAMING_FILE_OOC_MIN_BYTES) return false;
   if (!canRunWorkerPool() || !parserWorkerAvailable()) return false;
-  if (input.kernel.kind !== 'exact' || input.mergeLayers || isGlobalInstancingEnabled(input.readFeatureFlag)) return false;
-  // Only a primary load out-of-core ingest is armed for (global, `?perf.ooc`, or the `perf-ooc` ramp on a first
-  // attempt) streams; everything else reads the whole file as before.
-  const armed = resolveOutOfCoreSetting({ primary: true, retry: input.retry ?? false }, input.readFeatureFlag);
-  if (armed !== true) return false;
+  if (input.kernel.kind !== 'exact' || input.mergeLayers) return false;
   const fileSizeMB = input.fileSize / (1024 * 1024);
   const plannedWorkers = planLoadWorkerCount(
     fileSizeMB,
@@ -75,7 +71,12 @@ export function canStreamFileOutOfCore(input: StreamingFileOocCheck): boolean {
     maxSourceSize: CACHE_MAX_SOURCE_SIZE,
     maxMeshOnlySize: CACHE_MESH_ONLY_MAX_SIZE,
   }));
-  return !cache.shouldCache;
+  if (cache.shouldCache) return false;
+  // PostHog ramps last, so a load these local checks rule out (a cache reopen, a small pool) reads none, as on main.
+  // Only a primary load out-of-core ingest is armed for (global, `?perf.ooc`, or the `perf-ooc` ramp on a first
+  // attempt) streams; everything else reads the whole file as before.
+  const armed = resolveOutOfCoreSetting({ primary: true, retry: input.retry ?? false }, input.readFeatureFlag);
+  return armed === true && !isGlobalInstancingEnabled(input.readFeatureFlag);
 }
 
 interface DeferredPlacementIdentity {

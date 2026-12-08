@@ -19,11 +19,63 @@
  * `toStandardFontText` BEFORE svg2pdf measures and prints it, the same
  * rewrite the other PDF writers use, so the width svg2pdf lays out is the
  * width of the text it prints.
+ *
+ * BASELINES (#13076). svg2pdf 2.9 reads only `alignment-baseline`; the sheet
+ * writers centre text with `dominant-baseline`, which it ignores, so that text
+ * printed on its alphabetic baseline. `carryDominantBaseline` copies each one
+ * onto the attribute svg2pdf reads, and `drawSheetSvgAsVector` corrects the
+ * size of the shift jsPDF then applies (see `textWithBaselineInUserUnits`).
  */
 import { toStandardFontText } from '@/lib/document/standard-font-text';
 
 /** The part of jsPDF that svg2pdf draws on; the real `jsPDF` instance satisfies it. */
 type SvgPdfTarget = Parameters<typeof import('svg2pdf.js').svg2pdf>[1];
+
+/**
+ * `dominant-baseline` keyword to the `alignment-baseline` keyword svg2pdf maps
+ * onto the same jsPDF baseline. Absent keywords (`auto`, `alphabetic`) keep the
+ * alphabetic baseline svg2pdf already uses.
+ */
+const ALIGNMENT_FOR_DOMINANT: Readonly<Record<string, string>> = {
+  middle: 'middle',
+  central: 'central',
+  mathematical: 'mathematical',
+  hanging: 'hanging',
+  ideographic: 'ideographic',
+  'text-before-edge': 'text-top',
+  'text-top': 'text-top',
+  'text-after-edge': 'text-bottom',
+  'text-bottom': 'text-bottom',
+};
+
+/** Give every element that sets `dominant-baseline` the `alignment-baseline` svg2pdf reads. */
+function carryDominantBaseline(root: Element): void {
+  for (const el of [root, ...Array.from(root.querySelectorAll('[dominant-baseline]'))]) {
+    const alignment = ALIGNMENT_FOR_DOMINANT[el.getAttribute('dominant-baseline')?.trim() ?? ''];
+    if (alignment && !el.hasAttribute('alignment-baseline')) el.setAttribute('alignment-baseline', alignment);
+  }
+}
+
+/**
+ * jsPDF's `text()` shifts y for a non-alphabetic baseline by a fraction of its
+ * internal font size divided by the scale factor. svg2pdf drives jsPDF's
+ * advanced API, where that internal size is already the font size in SVG user
+ * units, so on a millimetre page the shift came out 2.83x too small. This moves
+ * y by jsPDF's own fractions of the user-unit font size and prints on the
+ * alphabetic baseline. (The advanced API's `getFontSize()` is that size times
+ * the scale factor.)
+ */
+function textWithBaselineInUserUnits(doc: SvgPdfTarget, text: SvgPdfTarget['text']): SvgPdfTarget['text'] {
+  return function (...args: Parameters<SvgPdfTarget['text']>) {
+    const [content, x, y, options] = args;
+    const size = doc.getFontSize() / doc.internal.scaleFactor;
+    const descent = size * ((options?.lineHeightFactor ?? doc.getLineHeightFactor()) - 1);
+    const shifts: Partial<Record<string, number>> = { bottom: -descent, top: size - descent, hanging: size - 2 * descent, middle: size / 2 - descent };
+    const shift = shifts[options?.baseline ?? ''];
+    if (shift === undefined || typeof y !== 'number') return text.apply(doc, args);
+    return text.call(doc, content, x, y + shift, { ...options, baseline: 'alphabetic' });
+  } as SvgPdfTarget['text'];
+}
 
 /** Rewrite every text node under a `<text>`/`<tspan>` into WinAnsi-printable text. */
 function makeTextPrintable(root: Element): void {
@@ -130,6 +182,7 @@ function prepareEmbeddedSvgsAndCollectImages(
         const inner = new DOMParser().parseFromString(markup, 'image/svg+xml');
         if (inner.querySelector('parsererror')) continue;
         makeTextPrintable(inner.documentElement);
+        carryDominantBaseline(inner.documentElement);
         if (depth < MAX_EMBEDDED_SVG_DEPTH) {
           prepareEmbeddedSvgsAndCollectImages(
             inner.documentElement,
@@ -176,6 +229,7 @@ export async function drawSheetSvgAsVector(doc: SvgPdfTarget, svg: string, width
   const el = document.adoptNode(parsed.documentElement);
   if (!isSvgRoot(el)) throw new Error('Sheet SVG has no <svg> root');
   makeTextPrintable(el);
+  carryDominantBaseline(el);
   const tracker = createRasterImageTracker();
   prepareEmbeddedSvgsAndCollectImages(el, tracker);
   // svg2pdf measures text and resolves styles through the live DOM, so the
@@ -198,10 +252,13 @@ export async function drawSheetSvgAsVector(doc: SvgPdfTarget, svg: string, width
     }
     return result;
   } as SvgPdfTarget['addImage'];
+  const text = doc.text;
+  doc.text = textWithBaselineInUserUnits(doc, text);
   try {
     await svg2pdf(el, doc, { x: 0, y: 0, width: widthMm, height: heightMm });
   } finally {
     doc.addImage = addImage;
+    doc.text = text;
     host.remove();
   }
   let missing = tracker.remainingExternal;

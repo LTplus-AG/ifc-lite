@@ -16,7 +16,7 @@ import type { Journal, LedgerEntry, StatusSnapshot } from '../../src/runtime/sta
 import { runTick, type TickDeps, type TickReport } from '../../src/runtime/tick.js';
 import { API, REPO, harness, sha, type FakeGitHub } from '../github/fake-github.js';
 import { failFastPolicy } from '../fixtures/fail-fast-jobs.js';
-import { MAIN, REQUIRED, T0, admitted, batch, greenRun, job, memory, pr, run, world } from '../helpers.js';
+import { MAIN, REQUIRED, T0, admitted, batch, greenRun, job, memory, policy, pr, run, world } from '../helpers.js';
 import { MemoryStorage } from './doubles.js';
 import { MAIN_SHA, rawPr, scriptRepo } from './github-fixture.js';
 
@@ -431,5 +431,54 @@ describe('runTick', () => {
     expect(commits[1]).toMatchObject({ tree: sha('tree-b2-43'), parents: [anchorSha] });
     const after = storage.data.get('memory') as DoMemory;
     expect(after.batches.find((b) => b.id === 'b-0003')).toMatchObject({ baseSha: bottomTip, refSha: squashSha, status: 'testing' });
+  });
+});
+
+describe('restack builds in the tick journal', () => {
+  it.each([false, true])('publishes dependent CI only after the replacement has a tip (conflict=%s)', async (conflict) => {
+    const storage = new MemoryStorage();
+    const next = pr(43);
+    const later = pr(44);
+    const discarded = batch('b-0001', P);
+    const second = batch('b-0002', next, { baseSha: discarded.refSha! });
+    const third = batch('b-0003', later, { baseSha: second.refSha! });
+    seed(storage, memory((m) => {
+      for (const p of [P, next, later]) admitted(m, p);
+      m.batches = [discarded, second, third];
+      m.counters.batchSeq = 3;
+    }));
+    const h = harness();
+    const replacementTip = sha('replacement-tip');
+    scriptMerge(h.gh);
+    h.gh.on('GET', `${API}/actions/runs`, { status: 200, body: { workflow_runs: [] } });
+    h.gh.on('GET', `${API}/git/commits/${MAIN}`, { status: 200, body: { tree: { sha: 'main-tree' } } });
+    h.gh.on('GET', `${API}/git/commits/${replacementTip}`, { status: 200, body: { tree: { sha: 'replacement-tree' } } });
+    h.gh.on('POST', `${API}/git/refs`, { status: 201, body: {} });
+    h.gh.on('POST', `${API}/merges`, conflict
+      ? { status: 409, body: { message: 'Merge conflict' } }
+      : { status: 201, body: { sha: sha('trial'), commit: { tree: { sha: 'replacement-tree' } } } });
+    h.gh.on('POST', `${API}/git/commits`, { status: 201, body: { sha: replacementTip } });
+    h.gh.on('PATCH', /\/git\/refs\/heads\//, { status: 200, body: {} });
+
+    const queuePolicy = policy((p) => {
+      p.batching.parallel = 3;
+      p.batching.maxSize = 1;
+    });
+    const { report } = await runTick(deps(storage, h, stubRead(() => ({ policy: queuePolicy, prs: [next, later] }))));
+    expect(report.ok).toBe(true);
+    const refWrites = h.gh.calls('POST', `${API}/git/refs`).map((r) => r.body);
+    const batches = (storage.data.get('memory') as DoMemory).batches;
+    if (conflict) {
+      expect(refWrites).toEqual([{ ref: 'refs/heads/queue-build/main/b-0004', sha: MAIN }]);
+      expect(batches).toMatchObject([{ id: 'b-0004', conflict: { pr: next.number } }]);
+    } else {
+      expect(refWrites).toEqual([
+        { ref: 'refs/heads/queue-build/main/b-0004', sha: MAIN },
+        { ref: 'refs/heads/queue/main/b-0004', sha: replacementTip },
+        { ref: 'refs/heads/queue-build/main/b-0005', sha: replacementTip },
+        { ref: 'refs/heads/queue/main/b-0005', sha: replacementTip },
+      ]);
+      expect(batches).toMatchObject([{ id: 'b-0004', baseSha: MAIN }, { id: 'b-0005', baseSha: replacementTip }]);
+    }
   });
 });

@@ -62,7 +62,9 @@ export function step(world: World): StepResult {
 
   // Report-only mode never builds, so batches only exist if the queue was
   // switched off mid-flight: keep them untouched, merge nothing.
+  const previousDepth = mem.batches.length;
   const active = ctx.enabled ? evaluateBatches(ctx) : mem.batches;
+  const removed = previousDepth - active.length;
   mem.batches = active;
   if (ctx.enabled) sweepStrayRefs(ctx, active);
 
@@ -84,7 +86,7 @@ export function step(world: World): StepResult {
   }
 
   queued.sort((a, b) => compareQueued(a, b, ctx.policy, mem));
-  build(ctx, queued, active);
+  build(ctx, queued, active, removed);
   const waitingInLine: PrState[] = [];
   for (const pr of queued) {
     const slot = active.findIndex((b) => b.entries.some((e) => e.pr === pr.number));
@@ -261,12 +263,14 @@ function admission(ctx: PlanContext, pr: PrState, e: EntryMemory): Verdict | nul
  * entries ahead of it (`<head>^1`), which hold the version bump, so a changeset
  * an ordinary PR adds there is not late.
  */
-function build(ctx: PlanContext, queued: readonly PrState[], active: BatchMemory[]): void {
+function build(ctx: PlanContext, queued: readonly PrState[], active: BatchMemory[], removed: number): void {
   const { mem, policy, world } = ctx;
   if (activePause(mem)) return;
   const size = batchSize(mem, policy);
   const alone = (p: PrState) => isSingleton(p, policy) || isReleaseTrain(p);
   const shadow: BatchMemory[] = [];
+  const previousDepth = active.length;
+  const restackDepth = previousDepth + removed;
   for (let i = 0; i < queued.length; ) {
     const pr = queued[i];
     const stack = ctx.enabled ? active : shadow;
@@ -277,7 +281,11 @@ function build(ctx: PlanContext, queued: readonly PrState[], active: BatchMemory
     if (isReleaseTrain(pr) && stack.length > 0) break;
     const top = stack[stack.length - 1];
     const base = top ? top.refSha : mem.baseSha;
-    if (ctx.enabled && base === null) break; // predecessor still building
+    // Only chain builds behind a predecessor planned by this tick, and only
+    // to refill discarded slots. The journal resolves the real SHA before the build.
+    const afterBatchId = ctx.enabled && base === null && stack.length > previousDepth &&
+      stack.length < restackDepth ? top.id : undefined;
+    if (ctx.enabled && base === null && afterBatchId === undefined) break;
     // C-8: up to `size` consecutive PRs of one priority and bisect group; singletons and trains alone.
     const members = fillBatch(queued, i, size, mem, policy, alone);
     i += members.length;
@@ -301,7 +309,10 @@ function build(ctx: PlanContext, queued: readonly PrState[], active: BatchMemory
       conflict: null,
     };
     stack.push(batch);
-    ctx.mutate({ kind: 'buildBatch', batchId: id, ref: batch.ref, base: batch.baseSha, prs: members.map((m) => m.number) });
+    ctx.mutate({
+      kind: 'buildBatch', batchId: id, ref: batch.ref, base: batch.baseSha,
+      prs: members.map((m) => m.number), ...(afterBatchId ? { afterBatchId } : {}),
+    });
     if (single) break;
   }
 }

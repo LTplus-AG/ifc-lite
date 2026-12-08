@@ -222,6 +222,27 @@ async function finishJournal(state: RuntimeState, journal: Journal, deps: TickDe
     }
 
     const resuming = item.state === 'started';
+    if (!resuming && p.action.kind === 'buildBatch' && p.action.afterBatchId) {
+      const { batchId, afterBatchId } = p.action;
+      const batch = journal.memory.batches.find((b) => b.id === batchId);
+      const predecessor = journal.memory.batches.find((b) => b.id === afterBatchId);
+      if (!batch || !predecessor?.refSha || predecessor.status !== 'testing' || predecessor.conflict) {
+        journal.memory = applyEffect(journal.memory, { kind: 'abandonBatch', batchId }, deps.now());
+        item.state = 'skipped';
+        item.detail = 'replacement predecessor has no test ref';
+        record(report, p, item.state, item.detail);
+        await deps.storage.put({ journal });
+        continue;
+      }
+      // Persist the resolved commit with the started item so recovery builds
+      // from the same base. A merge earlier in this journal may have moved main.
+      batch.baseSha = predecessor.refSha;
+      p.action.base = predecessor.refSha;
+      const main = journal.memory.baseSha;
+      if ('entries' in p && main && journal.memory.batches[0]?.baseSha !== main && predecessor.refSha !== main) {
+        p.anchorBaseSha = main;
+      }
+    }
     item.state = 'started';
     if (p.key) state.ledger[p.key] = { status: 'started', at: deps.now() };
     await deps.storage.put({ journal, ledger: state.ledger });

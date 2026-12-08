@@ -162,8 +162,8 @@ export interface GrokEvent {
 export type QueueCheckStatus = 'waiting' | 'queued' | 'testing' | 'held';
 
 export type Action =
-  /** Create `ref` on `base` (a commit sha) and squash-apply each PR head in order. */
-  | { kind: 'buildBatch'; batchId: string; ref: string; base: string; prs: number[] }
+  /** Squash-apply each PR on `base`. With `afterBatchId`, resolve that batch's tip before building. */
+  | { kind: 'buildBatch'; batchId: string; ref: string; base: string; prs: number[]; afterBatchId?: string }
   /** Squash-merge `pr` at `headSha`; the resulting `main` tree must equal `expectTree`. */
   | { kind: 'mergeEntry'; batchId: string; pr: number; headSha: string; expectTree: string }
   | { kind: 'rerunFailed'; runId: number }

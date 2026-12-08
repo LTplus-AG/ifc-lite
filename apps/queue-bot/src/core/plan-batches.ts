@@ -6,8 +6,8 @@
  * Active-batch evaluation for `plan`: validity (head, label, readiness, base,
  * conflict), then test results, then timeout. A batch whose required checks
  * have already passed is not discarded for age, unless a pending PR-side
- * signal holds the merge past a short grace. Batches are a stack, so once
- * one is discarded every batch above it is rebuilt.
+ * signal holds the merge past a short grace. A batch survives a discard only
+ * when its recorded base still matches the surviving stack.
  */
 
 import { isQueueLabelled } from './order.js';
@@ -230,18 +230,10 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
   const kept: BatchMemory[] = [];
   /** Batches whose required checks passed AND every batch below them passed this tick. */
   const passed = new Set<string>();
-  let broken = false;
-
   for (const b of mem.batches) {
     const prev = kept[kept.length - 1];
-    if (broken) {
-      discard(ctx, b);
-      continue;
-    }
-
     if (!onValidBase(ctx, b, prev)) {
       discard(ctx, b);
-      broken = true;
       continue;
     }
 
@@ -287,12 +279,10 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
       const culprit = conflictIdx >= 0 ? b.entries[conflictIdx] : undefined;
       eject(ctx, b.conflict.pr, culprit?.headSha ?? '', 'conflict', b.conflict.detail);
       discard(ctx, b);
-      broken = true;
       continue;
     }
     if (invalid) {
       discard(ctx, b);
-      broken = true;
       continue;
     }
 
@@ -319,7 +309,6 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
         text: `${b.ref} passed but remained waiting on a pending PR check past ${policy.queueRef.batchTimeoutMin} min + ${Math.round(PASSED_WAIT_GRACE_MS / 60_000)} min grace; rebuilding (PRs keep their place)`,
       });
       discard(ctx, b);
-      broken = true;
       continue;
     }
     if (!landing && result?.state !== 'passed' && age > timeoutMs) {
@@ -329,7 +318,6 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
         text: `${b.ref} ${b.status === 'building' ? 'never finished building' : 'timed out'} after ${policy.queueRef.batchTimeoutMin} min; rebuilding (PRs keep their place)`,
       });
       discard(ctx, b);
-      broken = true;
       continue;
     }
     if (landing && !mem.pause.safety) {
@@ -341,7 +329,6 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
           text: `${b.ref} timed out while landing remaining entries after ${Math.round(LANDING_TIMEOUT_MS / 60_000)} min; dropping and requeuing`,
         });
         discard(ctx, b);
-        broken = true;
         continue;
       }
     }
@@ -351,7 +338,7 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
       if (result.state === 'failed' && prev && !passed.has(prev.id)) {
         // A stacked batch carries every PR below it, so a failure here may be
         // theirs: judge it only once the batch below has passed. If that one
-        // fails, `broken` drops this one unjudged; batch_timeout_min bounds the wait.
+        // leaves, the base check drops dependents unjudged; batch_timeout_min bounds the wait.
         for (const e of b.entries) ctx.notes.set(e.pr, `Failed on ${b.ref}; waiting for ${prev.ref} below before judging it`);
         kept.push(b);
         continue;
@@ -361,7 +348,6 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
         // ask about `unknown`, eject a real failure (plan-failure.ts).
         if (handleFailure(ctx, b, result) === 'discard') {
           discard(ctx, b);
-          broken = true;
           continue;
         }
         kept.push(b);
@@ -371,13 +357,11 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
       // (plan-fail-fast.ts). Bottom batch only (and not once landing has started).
       if (result.state === 'pending' && !prev && !landing && handleEarlyFailure(ctx, b) === 'discard') {
         discard(ctx, b);
-        broken = true;
         continue;
       }
       // Only a safety pause stops a merge; a manual pause lets green batches land in order.
       if (result.state === 'passed' && !prev && !mem.pause.safety && mergeNext(ctx, b, notYet) === 'discard') {
         discard(ctx, b);
-        broken = true;
         continue;
       }
     }

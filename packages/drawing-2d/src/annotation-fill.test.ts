@@ -126,6 +126,7 @@ describe('annotation fill channel', () => {
   });
 
   it('layer: hatch pitch and line width scale across the lines, not along them', () => {
+    // #12771 review: pitch and width followed the stretch along the lines.
     const diagonal: AnnotationFill = { ...hatched, style: { kind: 'hatch', color: '#aa0000', angle: 45, spacing: 1, lineWidth: 0.1 } };
     const hatchOf = (map: (p: { x: number; y: number }) => { x: number; y: number }) => {
       const body = createAnnotationFillLayer([diagonal], map, 0.1);

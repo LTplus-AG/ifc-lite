@@ -11,7 +11,7 @@ import type { Point2D } from './types.js';
  * along it and across it. `across` is mapped area over mapped base length, so
  * a non-uniform scale on a diagonal sizes text heights and hatch pitches by
  * the distance between mapped lines, not by how far one is stretched. A
- * zero direction gives `across = 0`.
+ * direction that is zero or that `map` collapses gives `across = 0`.
  */
 export function mappedFrame(at: Point2D, dir: Point2D, map: (p: Point2D) => Point2D): { from: Point2D; angleDeg: number; along: number; across: number } {
   const len = Math.hypot(dir.x, dir.y);
@@ -25,6 +25,6 @@ export function mappedFrame(at: Point2D, dir: Point2D, map: (p: Point2D) => Poin
     from,
     along,
     angleDeg: along > 1e-12 ? (Math.atan2(base.y, base.x) * 180) / Math.PI : 0,
-    across: along > 1e-12 ? Math.abs(point2DCross(base, side)) / along : point2DLength(side),
+    across: along > 1e-12 ? Math.abs(point2DCross(base, side)) / along : 0,
   };
 }

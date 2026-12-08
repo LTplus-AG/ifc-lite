@@ -73,6 +73,7 @@ describe('annotation text channel', () => {
   });
 
   it('layer: the glyph height scales across the baseline, not along it', () => {
+    // #12771 review: the height followed the stretch along the baseline.
     const stretch = (p: { x: number; y: number }) => ({ x: 3 * p.x, y: p.y });
     const sizeOf = (direction: { x: number; y: number }, map = stretch) =>
       Number(createAnnotationTextLayer([{ ...label, height: 1, direction }], map).match(/font-size="([\d.]+)"/)![1]);
@@ -83,6 +84,8 @@ describe('annotation text channel', () => {
     expect(sizeOf({ x: 1, y: 1 })).toBeCloseTo(3 / Math.sqrt(5), 3);
     // A mirror keeps the size.
     expect(sizeOf({ x: 1, y: 0 }, (p) => ({ x: p.x, y: -p.y }))).toBe(1);
+    // A map that collapses the baseline leaves no line to write on.
+    expect(createAnnotationTextLayer([label], (p) => ({ x: 0, y: p.y }))).toBe('');
   });
 
   it('layer: rotation follows the mapped baseline, escapes markup, preserves authored whitespace, skips blanks', () => {

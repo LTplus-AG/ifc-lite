@@ -184,6 +184,12 @@ test.describe('Viewer Performance Benchmarks', () => {
         await benchmarkPage.settleLoadCounters();
         return metrics;
       });
+      const fastPathClaimed = benchmarkPage.getConsoleLogs().some((line) => line.includes('[fast-path] run claimed'));
+      const metadataFailureMarker = metrics.metadataFailedMs !== null
+        ? `${metrics.metadataFailedMs.toFixed(0)} ms`
+        : metrics.metadataCompleteMs !== null
+          ? 'not observed (metadata completed)'
+          : 'not observed (completion unconfirmed)';
 
       // Get baseline for this file
       const countCohort = benchmarkPage.getUploadMode() === 'count';
@@ -219,9 +225,7 @@ test.describe('Viewer Performance Benchmarks', () => {
       console.log(`  Metadata Start: ${metrics.metadataStartMs?.toFixed(0) || 'N/A'} ms`);
       console.log(`  Spatial Ready: ${metrics.spatialReadyMs?.toFixed(0) || 'N/A'} ms`);
       console.log(`  Metadata Complete: ${metrics.metadataCompleteMs?.toFixed(0) || 'N/A'} ms`);
-      console.log(`  Metadata Failure Marker: ${metrics.metadataFailedMs === null
-        ? 'not observed (metadata completed)'
-        : `${metrics.metadataFailedMs.toFixed(0)} ms`}`);
+      console.log(`  Metadata Failure Marker: ${metadataFailureMarker}`);
       console.log(`  Entity Scan: ${metrics.entityScanMs?.toFixed(0) || 'N/A'} ms`);
       console.log(`  Entity Count: ${metrics.entityCount?.toLocaleString() || 'N/A'}`);
       console.log(`  Data Model Parse: ${metrics.dataModelParseMs?.toFixed(0) || 'N/A'} ms`);
@@ -346,7 +350,6 @@ test.describe('Viewer Performance Benchmarks', () => {
         // fast-path claim. Stream completion and mesh assertions above verify
         // that the selected route actually produced geometry.
         const geometryPoolMessages = counters?.structural['msg.geometry.out.count'] ?? 0;
-        const fastPathClaimed = benchmarkPage.getConsoleLogs().some((line) => line.includes('[fast-path] run claimed'));
         expect(
           geometryPoolMessages > 0 || fastPathClaimed,
           'geometry used neither the worker pool nor the small-file fast path',

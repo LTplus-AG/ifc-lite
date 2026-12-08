@@ -109,7 +109,10 @@ BENCHMARK_BASELINE=/tmp/my-baseline.json pnpm benchmark:check
 
 Primary metrics captured in the current benchmark log format:
 
-- **firstBatchWaitMs**: Time until first geometry appears (user-perceived speed)
+- **firstBatchWaitMs**: Time to the first batch received by the load. Normal
+  loads count from `geometry.pool` start; a fast-path load counts from the
+  fast-path claim (the spare worker may already have done work since the file
+  pick). `firstVisibleGeometryMs` remains the separate user-visible milestone.
 - **totalWallClockMs**: End-to-end load time for the model
 - **totalMeshes**: Total mesh count (geometry correctness check)
 - **fileSizeMB**: Model size used for comparisons

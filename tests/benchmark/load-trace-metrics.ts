@@ -127,10 +127,16 @@ export function metricsFromLoadTrace(snapshot: LoadTraceSnapshotJson | null): Sp
   }
   const metadata = first(snapshot, metadataCompletionSpan(typeof snapshot.attrs?.loadPath === 'string' ? snapshot.attrs.loadPath : undefined));
   if (metadata) out.metadataCompleteMs = Math.round(metadata.end! - snapshot.start);
-  // `[stream] worker[i] first batch @ Xms` counts from the pool start, not the load start.
+  // The normal pool's wait starts at geometry.pool. The fast-path worker pool
+  // is not traced, so its loader-side first batch is measured from the claim.
   const pool = snapshot.spans.find((s) => s.name === 'geometry.pool'); // start is all we need; may still be open
   const firstBatch = first(snapshot, 'geometry.firstBatch');
+  const fastPathClaim = first(snapshot, 'geometry.fastPathClaim');
+  const fastPathFirstBatch = first(snapshot, 'geometry.fastPathFirstBatch');
   if (pool && firstBatch) out.firstBatchWaitMs = Math.round(firstBatch.end! - pool.start);
+  else if (fastPathClaim && fastPathFirstBatch) {
+    out.firstBatchWaitMs = Math.round(fastPathFirstBatch.end! - fastPathClaim.end!);
+  }
   if (out.streamCompleteMs !== undefined) out.geometryStreamingMs = out.streamCompleteMs;
   if (Object.values(out).some(value => !Number.isFinite(value) || value < 0)) throw new Error('Invalid benchmark span clock relationship');
   return out;

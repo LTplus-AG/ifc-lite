@@ -16,8 +16,6 @@ use nalgebra::Matrix4;
 use super::disk::directrix_is_sweepable;
 use crate::placement::Axis2Placement;
 use crate::router::GeometryProcessor;
-#[path = "surface_params.rs"]
-mod params;
 #[path = "surface_plan.rs"]
 mod plan;
 pub(crate) use plan::SurfaceCurveSweepPlan;
@@ -100,9 +98,9 @@ impl SurfaceCurveSweptAreaSolidProcessor {
             .ok_or_else(|| Error::geometry("Failed to resolve Directrix".to_string()))?;
 
         // Bounds are an IFC4x3 IfcCurveMeasureSelect (parameter or length),
-        // sampled like IfcSweptDiskSolid's. A trimmed conic (the duct-elbow
-        // case) carries its own Trim1/Trim2: a no-op there.
-        let (start, end) = params::sweep_range(entity, &directrix);
+        // read through the exporter rules in `sweep_range`. A trimmed conic (the
+        // duct-elbow case) carries its own Trim1/Trim2: a no-op there.
+        let (start, end) = crate::sweep_range::surface_curve_range(entity, &directrix);
         let samples =
             self.profile_processor.get_directrix_samples(&directrix, decoder, start, end, quality)?;
 

@@ -10,8 +10,9 @@
 //! bent outline; IfcOpenShell ignores both slots on these solids. Read in the
 //! polyline's own parametrisation it was the first segment only.
 //!
-//! Every other range, and `IfcSweptDiskSolid`, keep the polyline
-//! parametrisation (one unit per segment, #606 / #5566).
+//! Every other range keeps the polyline parametrisation (one unit per
+//! segment, #606 / #5566), and so does `IfcSweptDiskSolid` outside the Allplan
+//! rule of #7983.
 
 use ifc_lite_core::EntityDecoder;
 use ifc_lite_geometry::{GeometryRouter, Mesh};
@@ -109,7 +110,8 @@ fn other_ranges_keep_the_polyline_parametrisation() {
 
 #[test]
 fn swept_disk_unit_range_stays_the_first_segment() {
-    // IfcSweptDiskSolid writers (Revit, Tekla) use the curve's own parameter.
+    // IfcSweptDiskSolid writers (Revit, Tekla) use the curve's own parameter;
+    // only an Allplan file reads 0..1 as the whole polyline (#7983).
     let (min, max) = bbox(&swept_proxy("#21=IFCSWEPTDISKSOLID(#20,0.1,$,0.,1.);").positions);
     assert_close("max x", max[0], 10.0);
     assert_close("min y", min[1], -HALF);

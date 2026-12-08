@@ -59,6 +59,7 @@ export interface SparseSourceApi {
 }
 
 export const SPARSE_FULL_CLOSURE = 0xffff_ffff;
+const CLOSURE_BUDGET_CHUNK = 1024; // ids installed between `maxBytes` checks in a budgeted `ensureSparseClosure`
 
 /** Row of `id` in the ascending `ids` column, or -1. */
 export function findIndexRow(ids: Uint32Array, id: number): number {
@@ -319,7 +320,8 @@ export function installSparseIds(
 
 /**
  * Install the reference closure of `roots` into the wasm sparse arena. Returns
- * once nothing reachable is missing.
+ * once nothing reachable is missing, or, with `maxBytes`, once that many bytes
+ * were read (checked per `CLOSURE_BUDGET_CHUNK` ids; the rest stays uninstalled).
  */
 export function ensureSparseClosure(
   api: SparseSourceApi,
@@ -329,11 +331,14 @@ export function ensureSparseClosure(
   stats: SparseFetchStats,
   plan: ReadPlanOptions = DEFAULT_READ_PLAN,
   scratch?: SparseInstallScratch,
+  maxBytes = Infinity,
 ): void {
   const useCustomPlan = plan !== DEFAULT_READ_PLAN;
+  const startBytes = stats.bytesRead;
   let walk = roots;
   // Bounded by the file: every round installs or retires each id it was given.
   for (;;) {
+    if (stats.bytesRead - startBytes >= maxBytes) return;
     const missing = api.sparseExpand(walk, SPARSE_FULL_CLOSURE);
     if (missing.length === 0) return;
     stats.rounds++;
@@ -354,7 +359,8 @@ export function ensureSparseClosure(
       }
       if (absent.length > 0) api.sparseMarkAbsent(absent);
     } else {
-      installSparseIds(api, source, index, missing, stats, scratch);
+      const step = maxBytes === Infinity ? missing.length : CLOSURE_BUDGET_CHUNK;
+      for (let i = 0; i < missing.length && stats.bytesRead - startBytes < maxBytes; i += step) installSparseIds(api, source, index, missing.subarray(i, i + step), stats, scratch);
     }
     walk = missing;
   }

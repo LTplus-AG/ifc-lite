@@ -2,7 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { EntityExtractor } from './entity-extractor.js';
 import { BlockStore } from './block-store.js';
 import { extractPropertiesOnDemand } from './columnar-parser.js';
 import { IfcParser } from './ifc-parser.js';
@@ -301,7 +302,11 @@ describe('ColumnarParser on blocked LZ4 IfcSourceBytes', () => {
     const blockedGeo = extractGeoreferencingOnDemand(blockedStore);
     expect(blockedGeo?.mapConversion?.eastings).toBe(2600000);
     expect(blockedGeo).toEqual(contigGeo);
+    // A compacted store keeps main's loop: no byte filter, so every property set is decoded (70 here).
+    const decoded = vi.spyOn(EntityExtractor.prototype, 'extractEntity');
     expect(extractGeoreferencingOnDemand(compactedStore)).toEqual(contigGeo);
+    expect(decoded.mock.calls.filter(([ref]) => ref.type.toUpperCase() === 'IFCPROPERTYSET').length).toBeGreaterThanOrEqual(70);
+    decoded.mockRestore();
   });
 
   it('preserves worker-computed sourceContentKey on contiguous and blocked IfcSourceTransfer in WorkerParser', async () => {

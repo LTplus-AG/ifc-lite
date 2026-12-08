@@ -1434,16 +1434,14 @@ export function useIfcLoader() {
 
         const workerAttempt = (): Promise<IfcDataStore> => {
           const parserSource = oocSession.getBlockedSource() ?? sharedSource;
-          if (!useParserWorker || !parserSource || !parserBrowser) {
-            return Promise.reject(new Error('parser worker disabled (no SAB / native file)'));
-          }
+          if (!useParserWorker || !parserSource || !parserBrowser) return Promise.reject(new Error('parser worker disabled (no SAB / native file)'));
           // Keep the existing non-deferred atom policy while qualifying source ownership.
           const worker = new parserBrowser.WorkerParser();
           workerParserInstance = worker;
           return worker.parseColumnar(parserSource, {
             signal: metadataAbort.signal,
             trace,
-            sourceFingerprint,
+            sourceFingerprint, lazyIndexes: geometryProcessor.outOfCore === true, // lazy parser indexes only where out-of-core is armed
             onSpatialReady: onPartialDataStore, onDiagnostic: scanOutcome.onDiagnostic,
             waitForEntityIndex: geometryWillEmitEntityIndex,
             onMemorySnapshot: (snapshot) => {

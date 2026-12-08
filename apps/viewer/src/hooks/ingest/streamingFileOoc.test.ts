@@ -4,10 +4,10 @@
 
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
-import { AUTO_OUT_OF_CORE_MIN_BYTES, type BlockedSourceTransfer } from '@ifc-lite/geometry';
+import type { BlockedSourceTransfer } from '@ifc-lite/geometry';
 import { GEOM_WORKERS_STORAGE_KEY } from '../../store/constants.js';
 import type { GeometryKernelLoad } from './geometryEventSource.js';
-import { canStreamFileOutOfCore, createStreamingFileOocSession } from './streamingFileOoc.js';
+import { canStreamFileOutOfCore, createStreamingFileOocSession, STREAMING_FILE_OOC_MIN_BYTES } from './streamingFileOoc.js';
 
 const IFC_HEAD = new TextEncoder().encode('ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\n').buffer;
 const ZIP_HEAD = Uint8Array.from([0x50, 0x4b, 0x03, 0x04, 0, 0, 0, 0]).buffer;
@@ -69,18 +69,27 @@ afterEach(() => {
 });
 
 describe('canStreamFileOutOfCore', () => {
+  const oocOnRamp = (key: string) => (key === 'perf-ooc' ? true : undefined);
+  // A primary first attempt with the `perf-ooc` ramp on: the one way the ramp arms out-of-core ingest.
   const base = () => ({
     fileSize: 500 * 1024 * 1024,
     headBuf: IFC_HEAD,
     pointCloudFormat: null,
     mergeLayers: false,
     kernel: makeKernel('exact', false),
-    readFeatureFlag: () => undefined,
+    readFeatureFlag: oocOnRamp,
   });
 
-  it('returns true for >= 200 MiB uncached plain IFC when >= 2 OOC workers are planned and global instancing is off', () => {
+  it('returns true for >= 200 MiB uncached plain IFC when out-of-core is armed, >= 2 workers are planned and global instancing is off', () => {
     stubBrowserEnv({ cores: 8, memory: 8, hasWorker: true });
     assert.equal(canStreamFileOutOfCore(base()), true);
+  });
+
+  it('never streams while out-of-core ingest is not armed, at any size', () => {
+    stubBrowserEnv({ cores: 8, memory: 8, hasWorker: true });
+    for (const fileSize of [STREAMING_FILE_OOC_MIN_BYTES, 500 * 1024 * 1024, 2 * 1024 * 1024 * 1024]) {
+      assert.equal(canStreamFileOutOfCore({ ...base(), fileSize, readFeatureFlag: () => undefined }), false);
+    }
   });
 
   it('rejects point clouds, ZIP archives, non-IFC formats, small files, non-exact kernels, mergeLayers, cacheable files, and explicit OOC off', () => {
@@ -88,7 +97,7 @@ describe('canStreamFileOutOfCore', () => {
     assert.equal(canStreamFileOutOfCore({ ...base(), pointCloudFormat: 'las' }), false);
     assert.equal(canStreamFileOutOfCore({ ...base(), headBuf: ZIP_HEAD }), false);
     assert.equal(canStreamFileOutOfCore({ ...base(), headBuf: JSON_HEAD }), false);
-    assert.equal(canStreamFileOutOfCore({ ...base(), fileSize: AUTO_OUT_OF_CORE_MIN_BYTES - 1 }), false);
+    assert.equal(canStreamFileOutOfCore({ ...base(), fileSize: STREAMING_FILE_OOC_MIN_BYTES - 1 }), false);
     assert.equal(canStreamFileOutOfCore({ ...base(), kernel: makeKernel('fast', false) }), false);
     assert.equal(canStreamFileOutOfCore({ ...base(), mergeLayers: true }), false);
     assert.equal(canStreamFileOutOfCore({ ...base(), kernel: makeKernel('exact', true) }), false);
@@ -109,11 +118,10 @@ describe('canStreamFileOutOfCore', () => {
       false,
       'federated add must honor PostHog perf-ooc=false rollback to match configureOutOfCore',
     );
-    const oocOnRamp = (key: string) => (key === 'perf-ooc' ? true : undefined);
     assert.equal(
       canStreamFileOutOfCore({ ...base(), primary: false, retry: false, readFeatureFlag: oocOnRamp }),
-      true,
-      'federated add ignores opt-in ramp and still keeps >= 200 MiB automatic default',
+      false,
+      'federated add ignores the perf-ooc ramp, as configureOutOfCore does',
     );
     assert.equal(
       canStreamFileOutOfCore({ ...base(), primary: true, retry: true }),

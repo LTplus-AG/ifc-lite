@@ -4,18 +4,15 @@
 
 /**
  * Eligibility check and deferred placement-identity bridge for the zero-whole-file-SAB
- * out-of-core streaming path (`>= 200 MiB` uncached plain IFC files).
+ * out-of-core streaming path (`>= 200 MiB` uncached plain IFC files, out-of-core ingest armed).
  */
 
 import {
-  AUTO_OUT_OF_CORE_MIN_BYTES,
   canRunWorkerPool,
   planLoadWorkerCount,
   readOutOfCoreBudgetBytes,
-  readOutOfCoreFlagForSize,
   type BlockedSourceTransfer,
 } from '@ifc-lite/geometry';
-import { WorkerParser } from '@ifc-lite/parser/browser';
 import { detectFormat, sourceBytesFromTransferable, type IfcSourceBytes } from '@ifc-lite/parser';
 import { headIsZip } from './sourceBuffers.js';
 import { planCacheWrite } from '../cacheTier.js';
@@ -24,6 +21,13 @@ import { isGlobalInstancingEnabled } from '../../utils/gpuInstancingConfig.js';
 import { resolveOutOfCoreSetting } from '../../utils/outOfCoreConfig.js';
 import { CACHE_MAX_SOURCE_SIZE, CACHE_MESH_ONLY_MAX_SIZE, CACHE_SIZE_THRESHOLD } from '../../utils/ifcConfig.js';
 import type { GeometryKernelLoad } from './geometryEventSource.js';
+
+/** Smallest file that streams from `File` instead of reading one whole-file buffer. */
+export const STREAMING_FILE_OOC_MIN_BYTES = 200 * 1024 * 1024;
+
+/** `WorkerParser.isSupported()` without importing the lazily loaded `@ifc-lite/parser/browser` chunk. */
+const parserWorkerAvailable = (): boolean =>
+  (globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated !== false;
 
 export interface StreamingFileOocCheck {
   fileSize: number;
@@ -45,15 +49,16 @@ export interface StreamingFileOocCheck {
 export function canStreamFileOutOfCore(input: StreamingFileOocCheck): boolean {
   if (input.pointCloudFormat || headIsZip(input.headBuf)) return false;
   if (detectFormat(input.headBuf) !== 'ifc') return false;
-  if (input.fileSize < AUTO_OUT_OF_CORE_MIN_BYTES) return false;
-  if (!canRunWorkerPool() || !WorkerParser.isSupported()) return false;
+  if (input.fileSize < STREAMING_FILE_OOC_MIN_BYTES) return false;
+  if (!canRunWorkerPool() || !parserWorkerAvailable()) return false;
   if (input.kernel.kind !== 'exact' || input.mergeLayers || isGlobalInstancingEnabled(input.readFeatureFlag)) return false;
-  const configured = resolveOutOfCoreSetting(
+  // Only a load out-of-core ingest is armed for (global, `?perf.ooc`, or the `perf-ooc` ramp on a primary first
+  // attempt) streams; everything else reads the whole file as before.
+  const armed = resolveOutOfCoreSetting(
     { primary: input.primary ?? true, retry: input.retry ?? false },
     input.readFeatureFlag,
   );
-  if (configured === false) return false;
-  if (configured !== true && !readOutOfCoreFlagForSize(input.fileSize)) return false;
+  if (armed !== true) return false;
   const fileSizeMB = input.fileSize / (1024 * 1024);
   const plannedWorkers = planLoadWorkerCount(
     fileSizeMB,

@@ -85,11 +85,19 @@ describe('sparse pre-pass WASM APIs', { skip: !existsSync(wasmPath) }, () => {
     return new mod.IfcAPI();
   }
 
-  it('scanEntityIndexShard emits interned typeIndices and typeStrings matching record keywords', async () => {
+  it('scanEntityIndexShard interns typeIndices and typeStrings only when asked', async () => {
     const api = await loadApi();
     try {
       const bytes = new TextEncoder().encode(SAMPLE_IFC);
-      const shard = api.scanEntityIndexShard(bytes, 0, bytes.byteLength);
+      const plain = api.scanEntityIndexShard(bytes, 0, bytes.byteLength);
+      assert.equal(plain.typeIndices, undefined, 'the whole-file sharded load does not pay for type columns');
+      assert.equal(plain.typeStrings, undefined);
+      assert.ok(plain.malformedStarts instanceof Uint32Array, 'malformedStarts must be Uint32Array');
+      assert.equal(plain.malformedStarts.length, 0);
+      const shard = api.scanEntityIndexShard(bytes, 0, bytes.byteLength, true);
+      assert.deepEqual(Array.from(shard.ids), Array.from(plain.ids), 'interning leaves the record columns unchanged');
+      assert.deepEqual(Array.from(shard.starts), Array.from(plain.starts));
+      assert.deepEqual(Array.from(shard.classes), Array.from(plain.classes));
       assert.ok(shard.typeIndices instanceof Uint16Array, 'typeIndices must be Uint16Array');
       assert.ok(Array.isArray(shard.typeStrings), 'typeStrings must be Array');
       assert.equal(shard.typeIndices.length, shard.ids.length);
@@ -108,11 +116,26 @@ describe('sparse pre-pass WASM APIs', { skip: !existsSync(wasmPath) }, () => {
     }
   });
 
+  it('scanEntityIndexShard reports the record a window cut, whose string text then scans as records', async () => {
+    const api = await loadApi();
+    try {
+      // A window that ends after the string but before the record's `)`: the
+      // scanner drops #2 and re-hunts inside it, finding #3 in the string.
+      const text = "#1=IFCWALL($);\n#2=IFCLABELLIST('a #3=IFCWALL($); b',(";
+      const bytes = new TextEncoder().encode(text);
+      const shard = api.scanEntityIndexShard(bytes, 0, bytes.byteLength);
+      assert.deepEqual(Array.from(shard.malformedStarts), [text.indexOf('#2=')]);
+      assert.ok(Array.from(shard.ids).includes(3), 'the string text scans as a record; the host must refuse this window');
+    } finally {
+      api.free();
+    }
+  });
+
   it('sparsePrepass executes stages 0-3 with miss tracking, absent suppression, and placement-bounds refusal', async () => {
     const api = await loadApi();
     try {
       const bytes = new TextEncoder().encode(SAMPLE_IFC);
-      const shard = api.scanEntityIndexShard(bytes, 0, bytes.byteLength);
+      const shard = api.scanEntityIndexShard(bytes, 0, bytes.byteLength, true);
       const spans = new Map();
       for (let i = 0; i < shard.ids.length; i++) {
         spans.set(shard.ids[i], [shard.starts[i], shard.lengths[i]]);

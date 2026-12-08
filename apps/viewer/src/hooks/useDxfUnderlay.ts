@@ -5,7 +5,7 @@
 /** DXF references projected through their registered engineering frame. */
 
 import { dxfPlaneDrawingMapper, dxfReferenceRenderBasis, dxfReferencePointToRender } from './dxfReferencePlane';
-import { anchorWorldLineVertices } from '@/lib/renderer/line-overlay-rte';
+import { anchorWorldLineVertices, coalesceAnchoredLinePartitions } from '@/lib/renderer/line-overlay-rte';
 import { useMemo } from 'react';
 import type { Point2D, SectionPlaneConfig } from '@ifc-lite/drawing-2d';
 import type { GeometryResult } from '@ifc-lite/geometry';
@@ -163,7 +163,6 @@ export function useDxfUnderlays3DLines(
     const partitions = payloads.flatMap((payload) => payload instanceof Float32Array
       ? []
       : 'localVertices' in payload ? [payload] : payload);
-    if (partitions.length === 0) return EMPTY_LINES_3D;
-    return partitions.length === 1 ? partitions[0] : partitions;
+    return coalesceAnchoredLinePartitions(partitions);
   }, [dxfUnderlays, coordinateInfo, mapToWorld, georeferenceAvailable, models, placement]);
 }

@@ -1418,14 +1418,18 @@ export class IfcAPI {
      * (`rust/processing/tests/issue_2053_shard_scan_parity.rs`), not by
      * delegation — edit one without the other and that test catches the drift.
      *
-     * Byte offsets returned are GLOBAL (relative to file start), so shards
-     * concatenate without rewriting. Returns a plain object:
+     * Byte offsets returned are GLOBAL (relative to file start), so the
+     * `ids`/`starts`/`lengths`/`classes` columns concatenate without
+     * rewriting; `typeIndices` index a per-shard `typeStrings` table, so a
+     * stitch remaps them. Returns a plain object:
      *   `{ ids: Uint32Array, starts: Uint32Array, lengths: Uint32Array,
      *      classes: Uint8Array, handoff: number,
-     *      oversizedIdStarts: Uint32Array, malformedStart?: number,
+     *      oversizedIdStarts: Uint32Array, malformedStarts: Uint32Array,
      *      typeIndices?: Uint16Array, typeStrings?: string[] }`
      * where `typeIndices` / `typeStrings` carry scan-time interned STEP type
-     * names (omitted if a shard exceeds 65,536 distinct keywords), `classes`
+     * names, present only when `with_types` is `true` (the out-of-core sparse
+     * pre-pass needs them; the whole-file sharded load does not pay for them)
+     * and omitted if a shard exceeds 65,536 distinct keywords, `classes`
      * is the parallel per-record prepass class byte
      * (`PREPASS_CLASS_*`: named code in the low bits plus the geometry-job /
      * type-candidate flags) the host filters on to rebuild pre-pass span
@@ -1443,7 +1447,7 @@ export class IfcAPI {
      * what makes the number attributable to a record the stitch retained
      * (#3430).
      */
-    scanEntityIndexShard(data: Uint8Array | number[], range_start: number, range_end: number): any;
+    scanEntityIndexShard(data: Uint8Array | number[], range_start: number, range_end: number, with_types?: boolean | null): any;
     /**
      * Fast geometry-only entity scanning
      * Scans only entities that have geometry, skipping 99% of non-geometry entities
@@ -3168,7 +3172,7 @@ export interface InitOutput {
     readonly ifcapi_retainedSources: (a: number, b: number, c: number, d: number, e: number) => number;
     readonly ifcapi_scanEntitiesFast: (a: number, b: number, c: number) => any;
     readonly ifcapi_scanEntitiesFastBytes: (a: number, b: number, c: number) => any;
-    readonly ifcapi_scanEntityIndexShard: (a: number, b: number, c: number, d: number, e: number) => any;
+    readonly ifcapi_scanEntityIndexShard: (a: number, b: number, c: number, d: number, e: number, f: number) => any;
     readonly ifcapi_scanEntityIndexShardFromSource: (a: number, b: number, c: number) => any;
     readonly ifcapi_scanGeometryEntitiesFast: (a: number, b: number, c: number) => any;
     readonly ifcapi_segmentScanPoints: (a: number, b: number, c: number, d: number, e: number, f: number) => void;

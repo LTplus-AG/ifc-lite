@@ -96,7 +96,7 @@ export function CesiumIonExportDialog({ trigger, upload = uploadToCesiumIon }: C
         },
         scheduleState: {
           scheduleData: state.scheduleData, scheduleIsEdited: state.scheduleIsEdited,
-          scheduleSourceModelId: state.scheduleSourceModelId,
+          scheduleSourceModelId: state.scheduleSourceModelId, loadedModelCount: state.models.size,
         },
       });
       abort.signal.throwIfAborted();

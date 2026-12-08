@@ -231,7 +231,7 @@ impl<'a> Index<'a> {
         (sets, refused)
     }
 
-    pub(crate) fn representations(&self, sets: &[Set]) -> HashMap<u32, Option<&'static str>> {
+    pub(crate) fn representations(&self, sets: &[Set], refused: &[Refusal]) -> HashMap<u32, Option<&'static str>> {
         let by_id: HashMap<u32, usize> = sets.iter().enumerate().map(|(i, s)| (s.id, i)).collect();
         let mut reps: HashMap<u32, Option<&'static str>> = HashMap::new();
         for (&id, ty) in &self.kinds {
@@ -253,7 +253,10 @@ impl<'a> Index<'a> {
                 .into_iter()
                 .filter(|r| self.type_of(*r) != Some(STYLED))
                 .collect();
-            if !items.iter().any(|item| by_id.contains_key(item)) {
+            // A representation over a refused set is left to that set's refusal, the reason the export gives.
+            if !items.iter().any(|item| by_id.contains_key(item))
+                || items.iter().any(|item| refused.iter().any(|r| r.id == *item))
+            {
                 continue;
             }
             let kinds: Vec<_> = items.iter().map(|item| {

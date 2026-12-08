@@ -144,12 +144,11 @@ pub(crate) fn shell(faces: &[Face], points: &[Point]) -> Shell {
         };
         fans.union(corner as u32, twin);
     }
-    let mut fan = vec![u32::MAX; points.len() + 1];
+    // Keyed by the points the set uses: many small sets may share one large point list.
+    let mut fan: HashMap<usize, u32> = HashMap::new();
     for (corner, &p) in at.iter().enumerate() {
         let root = fans.find(corner as u32);
-        if fan[p] == u32::MAX {
-            fan[p] = root;
-        } else if fan[p] != root {
+        if *fan.entry(p).or_insert(root) != root {
             return Shell::Touching;
         }
     }

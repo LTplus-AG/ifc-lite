@@ -644,6 +644,10 @@ ${shape(12, '#11')}`;
     const report = analyzeConversionLoss(await parse(model('IFC4', touching('.T.'))), 'IFC4', 'IFC2X3');
     expect(report.entries.find((e) => e.sourceType === 'IFCTRIANGULATEDFACESET')).toMatchObject({ kind: 'blocked', expressIds: [11] });
     expect(report.hasBlocking).toBe(true);
+    // A representation written first over it and a set that converts is left to the set's refusal, which names the cause.
+    const shared = touching('.T.').replace('#10=', "#9=IFCSHAPEREPRESENTATION(#2,'Body','Tessellation',(#11,#13));\n#10=")
+      .replace(shape(12, '#11'), `#13=IFCTRIANGULATEDFACESET(#10,$,.T.,${CUBE_TRIANGLES},$);`);
+    await expect(convert(shared)).rejects.toThrow('Cannot convert #11 (IFCTRIANGULATEDFACESET) to IFC2X3: its closed faces touch');
     const { step } = await convert(touching('.F.'));
     expect(record(step, 11)).toMatch(/^#11=IFCFACEBASEDSURFACEMODEL\(\(#\d+\)\);$/);
   });

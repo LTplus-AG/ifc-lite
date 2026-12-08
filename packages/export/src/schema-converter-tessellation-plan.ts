@@ -111,10 +111,11 @@ export function shell(faces: readonly Face[], points: readonly Point[]): 'sealed
     if (twin === undefined) return 'open';
     parent[find(corner)] = find(twin);
   }
-  const fan = new Int32Array(n).fill(-1);
+  // Keyed by the points the set uses: many small sets may share one large point list.
+  const fan = new Map<number, number>();
   for (let corner = 0; corner < at.length; corner++) {
-    const root = find(corner);
-    if (fan[at[corner]] < 0) fan[at[corner]] = root; else if (fan[at[corner]] !== root) return 'touching';
+    const root = find(corner), seen = fan.get(at[corner]);
+    if (seen === undefined) fan.set(at[corner], root); else if (seen !== root) return 'touching';
   }
   return 'sealed';
 }

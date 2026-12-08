@@ -781,6 +781,12 @@ fn touching(closed: &str) -> String {
 fn a_closed_set_whose_two_solids_touch_at_one_point_is_refused() {
     let error = convert("IFC4", &touching(".T.")).unwrap_err();
     assert_eq!(error, "Cannot convert #11 (IFCTRIANGULATEDFACESET) to IFC2X3: its closed faces touch at a point without sharing an edge there, and an IfcClosedShell must be a 2-manifold");
+    // A representation written first over it and a set that converts is left to the set's refusal, which names the cause.
+    let shared = touching(".T.")
+        .replace("#10=", "#9=IFCSHAPEREPRESENTATION(#2,'Body','Tessellation',(#11,#13));\n#10=")
+        .replace(&shape("#11"), &format!("#13=IFCTRIANGULATEDFACESET(#10,$,.T.,{CUBE_TRIANGLES},$);"));
+    let error = convert("IFC4", &shared).unwrap_err();
+    assert!(error.starts_with("Cannot convert #11 (IFCTRIANGULATEDFACESET) to IFC2X3: its closed faces touch"), "{error}");
     let (out, _) = convert("IFC4", &touching(".F.")).unwrap();
     let model = record(&out, 11);
     assert!(model.starts_with("#11=IFCFACEBASEDSURFACEMODEL((") && refs(&model).len() == 1, "{out}");

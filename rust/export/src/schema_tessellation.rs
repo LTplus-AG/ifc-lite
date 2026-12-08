@@ -115,7 +115,7 @@ impl Tessellation {
             return Self::default();
         }
         let mut out = Self {
-            retyped: index.representations(&sets),
+            retyped: index.representations(&sets, &refused),
             refused: refused.iter().map(|r| (r.id, (r.entity_type, TOUCHING))).collect(),
             ..Self::default()
         };

@@ -183,7 +183,8 @@ export class TessellationConversion {
       const refs = listItems(slots?.[3])?.map(slotRef);
       if (!refs || refs.some((r) => r === null)) continue;
       const items = (refs as number[]).filter((r) => source.type(r) !== 'IFCSTYLEDITEM');
-      if (!items.some((item) => this.sets.has(item))) continue;
+      // A representation over a refused set is left to that set's refusal, the reason the export gives.
+      if (!items.some((item) => this.sets.has(item)) || items.some((item) => this.refused.has(item))) continue;
       const kinds = items.map((item) => {
         const set = this.sets.get(item);
         if (set) return set.kind;

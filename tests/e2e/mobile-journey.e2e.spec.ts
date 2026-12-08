@@ -163,12 +163,16 @@ test('the Panels sheet opens every available registry panel on a phone (#5865)',
   // GPU process for 20 s or more, so the next test's adapter request timed out
   // (#13081). Another spec that shows Render on CI needs the same stub. An
   // empty worker never reports ready, so the start waits until the panel
-  // closes, well inside the client's 30 s ready timeout. The worker keeps the
-  // served COEP header, which a cross-origin-isolated page requires, but not
-  // the encoding and length of the body it no longer has.
+  // closes, well inside the client's 30 s ready timeout. The stub keeps the
+  // served COEP header, without which a cross-origin-isolated page refuses
+  // the worker.
   await page.context().route('**/photoreal-render.worker*', async (route) => {
-    const { 'content-encoding': _encoding, 'content-length': _length, ...headers } = (await route.fetch()).headers();
-    await route.fulfill({ status: 200, headers, body: '' });
+    const coep = (await route.fetch()).headers()['cross-origin-embedder-policy'];
+    await route.fulfill({
+      contentType: 'text/javascript',
+      headers: coep ? { 'cross-origin-embedder-policy': coep } : {},
+      body: '',
+    });
   });
   await loadAuthoredModel(page);
   const available = await page.evaluate(() => {

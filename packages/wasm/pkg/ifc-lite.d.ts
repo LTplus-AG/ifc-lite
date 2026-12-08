@@ -1332,7 +1332,7 @@ export class IfcAPI {
      * stitch remaps them. Returns a plain object:
      *   `{ ids: Uint32Array, starts: Uint32Array, lengths: Uint32Array,
      *      classes: Uint8Array, handoff: number,
-     *      oversizedIdStarts: Uint32Array, malformedStart?: number,
+     *      oversizedIdStarts: Uint32Array, malformedStarts: Uint32Array,
      *      typeIndices?: Uint16Array, typeStrings?: string[] }`
      * where `typeIndices` / `typeStrings` carry scan-time interned STEP type
      * names, present only when `with_types` is `true` (the out-of-core sparse

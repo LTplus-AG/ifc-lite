@@ -99,7 +99,7 @@ impl IfcAPI {
     /// stitch remaps them. Returns a plain object:
     ///   `{ ids: Uint32Array, starts: Uint32Array, lengths: Uint32Array,
     ///      classes: Uint8Array, handoff: number,
-    ///      oversizedIdStarts: Uint32Array, malformedStart?: number,
+    ///      oversizedIdStarts: Uint32Array, malformedStarts: Uint32Array,
     ///      typeIndices?: Uint16Array, typeStrings?: string[] }`
     /// where `typeIndices` / `typeStrings` carry scan-time interned STEP type
     /// names, present only when `with_types` is `true` (the out-of-core sparse
@@ -185,6 +185,12 @@ impl IfcAPI {
             refusals.set_index(i as u32, offset as u32);
         }
         crate::api::set_js_prop(&result, "oversizedIdStarts", &refusals);
+        // Start bytes of records the scanner dropped as malformed. A window
+        // scan (out of core) that cuts a record re-hunts from inside it and
+        // can mint records from string text, so the host refuses a non-EOF
+        // window holding one. The whole-file path never reads this column.
+        let malformed: Vec<u32> = scan.malformed_starts.iter().map(|&o| o as u32).collect();
+        crate::api::set_js_prop(&result, "malformedStarts", &js_sys::Uint32Array::from(malformed.as_slice()));
         super::prepass_sparse::attach_shard_type_columns(&result, scan.type_indices, scan.type_strings);
         result.into()
     }

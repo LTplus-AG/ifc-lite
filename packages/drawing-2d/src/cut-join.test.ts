@@ -13,6 +13,7 @@ import type { MeshData } from '@ifc-lite/geometry';
 import { Drawing2DGenerator } from './drawing-generator.js';
 import { SVGExporter } from './svg-exporter.js';
 import { DXFExporter } from './dxf-exporter.js';
+import { validateXML } from 'xmllint-wasm';
 import { joinLikeCuts } from './index.js';
 import type { Drawing2D, DrawingLine, DrawingPolygon, Point2D, Polygon2D, SectionConfig } from './types.js';
 
@@ -339,6 +340,20 @@ describe('exporters stroke a joined cut by its outline', () => {
     expect(outlinePaths(joined)).toHaveLength(2);
     // Each wall's fill is still its own element's path, unstroked.
     expect([...joined.matchAll(/stroke="none"\s+data-entity-id="(\d+)"/g)].map((m) => m[1]).sort()).toEqual(['1', '2']);
+  });
+
+  it('SVG separates every attribute of a joined polygon\'s fill and outline paths, with or without an entity id (#13067)', async () => {
+    const drawing = await draw([prism(1, L_A, 7), prism(2, L_B, 7)]);
+    // Without a finite entity id the paths drop data-entity-id; the attribute before data-ifc-type keeps its space.
+    const noId = { ...drawing, cutPolygons: drawing.cutPolygons.map((p, i) => (i === 0 ? { ...p, entityId: Number.NaN } : p)) };
+    for (const [d, first] of [[drawing, 'data-entity-id'], [noId, 'data-ifc-type']] as const) {
+      const svg = new SVGExporter().export(d, { showHatching: true });
+      expect(svg).toContain(`stroke="none" ${first}=`);
+      expect(svg).toMatch(new RegExp(`stroke-linecap="round" ${first}=[^>]*data-ifc-outline="joined"`));
+      const { valid, errors } = await validateXML({ xml: [{ fileName: 'joined.svg', contents: svg }], normalization: 'format' });
+      expect(errors.map((e) => e.message)).toEqual([]);
+      expect(valid).toBe(true);
+    }
   });
 
   it('DXF writes no fill boundary across the joint', async () => {

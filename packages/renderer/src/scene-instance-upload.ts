@@ -36,6 +36,11 @@ export interface InstanceUploadHost {
   boundingBoxes: Map<number, BoundingBox>;
   modelTranslations: ModelTranslations;
   instancePool: SceneInstancePool;
+  instancedEntityRevision?: number;
+  meshDataMap?: ReadonlyMap<number, unknown>;
+  refreshLiveInstancedTemplates?(): void;
+  bumpPickGeometryRevision?(): void;
+  recomputeInstancedWorldAabb?(eid: number, occurrences: readonly InstancedOccurrence[]): void;
 }
 
 /** Ids whose selection or colour override predates occurrences an upload added. */
@@ -97,7 +102,7 @@ export function uploadInstancedTemplate(
   host.modelTranslations.placeInstances(t.instanceBuffer, modelIndex, INSTANCE_STRIDE_BYTES, t.canonicalAnchors, t.canonicalMatrixTranslations);
   // GPU pool: it holds the records and every pass draws from it, so no per-template records or delta stream (stand-ins keep the shape).
   const pooled = host.instancePool.enabled;
-  const commit = (vertexBuffer: GPUBuffer, indexBuffer: GPUBuffer, instanceBuffer: GPUBuffer, rteDeltas: InstancedRteDeltaStream): void => {
+  const commit = (vertexBuffer: GPUBuffer, indexBuffer: GPUBuffer, instanceBuffer: GPUBuffer, rteDeltas: InstancedRteDeltaStream): { templateIndex: number; template: InstancedTemplateGPU } => {
     let pool: ReturnType<typeof host.instancePool.ensure>, poolBase = -1, poolRadii: Float32Array | null = null;
     try {
       pool = host.instancePool.ensure(device);
@@ -126,9 +131,10 @@ export function uploadInstancedTemplate(
     if (pool && poolRadii) {
       template.poolGroup = pool.addTemplate(templateIndex, poolBase, { vertexBuffer, indexBuffer, indexCount: t.indices.length, positions: t.positions, normals: t.normals, indices: t.indices }, t.instanceBuffer, t.canonicalAnchors, poolRadii);
     }
+    return { templateIndex, template };
   };
   const codec = getGpuCodecFor(device);
-  if (codec) return codec.tpl(device, t, pooled ? poolStandInBuffer : undefined, batch, createStaticGpuBuffer, createInstancedRteDeltaStream, commit);
+  if (codec) return codec.tpl(device, host, t, pooled ? poolStandInBuffer : undefined, batch, createStaticGpuBuffer, createInstancedRteDeltaStream, commit);
   const vertexBuffer = createStaticGpuBuffer(device, interleaveTemplateVertices(t.positions, t.normals), GPUBufferUsage.VERTEX);
   let indexBuffer: GPUBuffer | undefined, instanceBuffer: GPUBuffer | undefined, rteDeltas: InstancedRteDeltaStream;
   try {

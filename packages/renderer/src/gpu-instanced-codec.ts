@@ -11,11 +11,11 @@
  *  - Template vertices upload at 16B/vertex (f32x3 pos + 16×2-bit oct normal)
  *    and expand on the GPU to 28B (with entityId = 0).
  *  - Template indices expand via the shared device u16 topology dictionary.
- *  - Occurrence records upload at 32B/occurrence (axis-aligned signed
- *    permutation code + translation + entityId + unorm16x4 RGBA + flags) when
+ *  - Occurrence records upload at 40B/occurrence (axis-aligned signed
+ *    permutation code + translation + entityId + f32x4 RGBA + flags) when
  *    every upper 3×3 column is an exact `{0, ±1}` basis vector, or
- *    64B/occurrence (3×4 affine) otherwise, preserving every matrix float
- *    bit-for-bit.
+ *    72B/occurrence (3×4 affine + entityId + f32x4 RGBA + flags) otherwise,
+ *    preserving all 88 record bytes bit-for-bit.
  *  - An `InstancedUploadBatch` batches an entire shard's expansions into a
  *    single `GPUCommandEncoder` / `queue.submit()`.
  */
@@ -275,17 +275,11 @@ function tryMat3ToAxisPerm(
   return c0 | (c1 << 3) | (c2 << 6);
 }
 
-function packUnorm16Pair(a: number, b: number): number {
-  const ua = Math.round(a * 65535) & 0xffff;
-  const ub = Math.round(b * 65535) & 0xffff;
-  return (ua | (ub << 16)) >>> 0;
-}
-
 /**
  * Expand `count` 88-byte instance records from `srcRecords` into `dstBuffer` at
- * `dstInstanceOffset` via 32B axis-aligned or 64B affine compact upload
- * (both reproduce every matrix float bit-for-bit). Returns false if any record
- * cannot be represented or GPU compute is unavailable.
+ * `dstInstanceOffset` via 40B axis-aligned or 72B affine compact upload
+ * (both reproduce all 88 record bytes bit-for-bit, including exact f32 RGBA).
+ * Returns false if any record cannot be represented or GPU compute is unavailable.
  */
 export function encodeExpandInstanceRecords(
   device: GPUDevice,
@@ -297,21 +291,17 @@ export function encodeExpandInstanceRecords(
 ): boolean {
   if (!hasGpuCompute(device) || count <= 0) return false;
   const maxStorage = device.limits?.maxStorageBufferBindingSize ?? 128 * 1024 * 1024;
-  if (dstBuffer.size > maxStorage || count * 64 > maxStorage) return false;
+  if (dstBuffer.size > maxStorage || count * 72 > maxStorage) return false;
 
   const sf = new Float32Array(srcRecords, 0, count * 22);
   const su = new Uint32Array(srcRecords, 0, count * 22);
 
-  // Verify affine row-3 `[0,0,0,1]` and `[0,1]` RGBA across all occurrences; also test exact axis permutation.
+  // Verify affine row-3 `[+0,+0,+0,1]` across all occurrences; also test exact axis permutation.
   let allPerm = true;
   const perms = new Uint32Array(count);
   for (let i = 0; i < count; i++) {
     const o = i * 22;
     if (!Object.is(sf[o + 3], 0) || !Object.is(sf[o + 7], 0) || !Object.is(sf[o + 11], 0) || sf[o + 15] !== 1) return false;
-    const r = sf[o + 17], g = sf[o + 18], b = sf[o + 19], a = sf[o + 20];
-    if (!(r >= 0 && r <= 1 && g >= 0 && g <= 1 && b >= 0 && b <= 1 && a >= 0 && a <= 1)) return false;
-    const ua = Math.round(a * 65535);
-    if ((a > 0 && ua === 0) || (a < 1 && ua === 65535)) return false;
     if (allPerm) {
       const p = tryMat3ToAxisPerm(sf[o], sf[o + 1], sf[o + 2], sf[o + 4], sf[o + 5], sf[o + 6], sf[o + 8], sf[o + 9], sf[o + 10]);
       if (p >= 0) perms[i] = p;
@@ -319,29 +309,27 @@ export function encodeExpandInstanceRecords(
     }
   }
 
-  const compact = new ArrayBuffer(count * (allPerm ? 32 : 64));
-  const cf = new Float32Array(compact), cu = new Uint32Array(compact);
+  const compact = new ArrayBuffer(count * (allPerm ? 40 : 72));
+  const cu = new Uint32Array(compact);
   if (allPerm) {
     for (let i = 0; i < count; i++) {
-      const o = i * 22, c = i * 8;
-      cu[c] = perms[i];
-      cf[c + 1] = sf[o + 12]; cf[c + 2] = sf[o + 13]; cf[c + 3] = sf[o + 14];
-      cu[c + 4] = su[o + 16];
-      cu[c + 5] = packUnorm16Pair(sf[o + 17], sf[o + 18]);
-      cu[c + 6] = packUnorm16Pair(sf[o + 19], sf[o + 20]);
-      cu[c + 7] = su[o + 21];
+      const o = i * 22, c = i * 10;
+      cu[c] = perms[i]!;
+      cu[c + 1] = su[o + 12]!; cu[c + 2] = su[o + 13]!; cu[c + 3] = su[o + 14]!;
+      cu[c + 4] = su[o + 16]!;
+      cu[c + 5] = su[o + 17]!; cu[c + 6] = su[o + 18]!; cu[c + 7] = su[o + 19]!; cu[c + 8] = su[o + 20]!;
+      cu[c + 9] = su[o + 21]!;
     }
   } else {
     for (let i = 0; i < count; i++) {
-      const o = i * 22, c = i * 16;
-      cf[c] = sf[o]; cf[c + 1] = sf[o + 1]; cf[c + 2] = sf[o + 2];
-      cf[c + 3] = sf[o + 4]; cf[c + 4] = sf[o + 5]; cf[c + 5] = sf[o + 6];
-      cf[c + 6] = sf[o + 8]; cf[c + 7] = sf[o + 9]; cf[c + 8] = sf[o + 10];
-      cf[c + 9] = sf[o + 12]; cf[c + 10] = sf[o + 13]; cf[c + 11] = sf[o + 14];
-      cu[c + 12] = su[o + 16];
-      cu[c + 13] = packUnorm16Pair(sf[o + 17], sf[o + 18]);
-      cu[c + 14] = packUnorm16Pair(sf[o + 19], sf[o + 20]);
-      cu[c + 15] = su[o + 21];
+      const o = i * 22, c = i * 18;
+      cu[c] = su[o]!; cu[c + 1] = su[o + 1]!; cu[c + 2] = su[o + 2]!;
+      cu[c + 3] = su[o + 4]!; cu[c + 4] = su[o + 5]!; cu[c + 5] = su[o + 6]!;
+      cu[c + 6] = su[o + 8]!; cu[c + 7] = su[o + 9]!; cu[c + 8] = su[o + 10]!;
+      cu[c + 9] = su[o + 12]!; cu[c + 10] = su[o + 13]!; cu[c + 11] = su[o + 14]!;
+      cu[c + 12] = su[o + 16]!;
+      cu[c + 13] = su[o + 17]!; cu[c + 14] = su[o + 18]!; cu[c + 15] = su[o + 19]!; cu[c + 16] = su[o + 20]!;
+      cu[c + 17] = su[o + 21]!;
     }
   }
 
@@ -355,7 +343,7 @@ export function encodeExpandInstanceRecords(
     dispatchSimple(
       device, active.getEncoder(),
       pipe, pipes.layout,
-      compact, allPerm ? 'inst-rec-32b' : 'inst-rec-64b',
+      compact, allPerm ? 'inst-rec-40b' : 'inst-rec-72b',
       dstBuffer, count, dstInstanceOffset, active.transient,
     );
     if (ownBatch) active.finish();

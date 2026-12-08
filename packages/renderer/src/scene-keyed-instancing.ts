@@ -181,7 +181,7 @@ export class KeyedInstancing {
     const cpu = host.instancedTemplateCpu[slot.templateIndex];
     if (!template || !cpu) return;
     const count = template.instanceCount;
-    if (count + n > slot.capacity) this.grow(device, slot, template, cpu, capacity, batch);
+    if (count + n > slot.capacity) this.grow(host, device, slot, template, cpu, capacity, batch);
     const bytes = new Uint8Array(chunk.instanceBuffer, 0, n * INSTANCE_STRIDE_BYTES);
     new Uint8Array(cpu.instanceData).set(bytes, count * INSTANCE_STRIDE_BYTES);
     slot.anchors.set(chunk.canonicalAnchors, count * 3);
@@ -232,9 +232,9 @@ export class KeyedInstancing {
     return slot;
   }
 
-  private grow(device: GPUDevice, slot: KeyedSlot, template: InstancedTemplateGPU, cpu: { instanceData: ArrayBuffer; canonicalAnchors: Float64Array; canonicalMatrixTranslations: Float32Array }, capacity: number, batch?: InstancedUploadBatch): void {
+  private grow(host: InstanceUploadHost, device: GPUDevice, slot: KeyedSlot, template: InstancedTemplateGPU, cpu: { instanceData: ArrayBuffer; canonicalAnchors: Float64Array; canonicalMatrixTranslations: Float32Array }, capacity: number, batch?: InstancedUploadBatch): void {
     const codec = getGpuCodecFor(device);
-    if (codec) return codec.grow(device, slot, template, cpu, capacity, batch, allocBacking);
+    if (codec) return codec.grow(device, host, slot, template, cpu, capacity, batch, allocBacking);
     const count = template.instanceCount;
     const data = new ArrayBuffer(capacity * INSTANCE_STRIDE_BYTES);
     new Uint8Array(data).set(new Uint8Array(cpu.instanceData, 0, count * INSTANCE_STRIDE_BYTES));

@@ -260,13 +260,6 @@ fn expand_tpl_verts(@builtin(global_invocation_id) gid: vec3<u32>) {
   dst[o + 6u] = 0u;
 }
 
-fn writeRgba16(o: u32, rg: u32, ba: u32) {
-  dst[o] = bitcast<u32>(f32(rg & 65535u) / 65535.0);
-  dst[o + 1u] = bitcast<u32>(f32(rg >> 16u) / 65535.0);
-  dst[o + 2u] = bitcast<u32>(f32(ba & 65535u) / 65535.0);
-  dst[o + 3u] = bitcast<u32>(f32(ba >> 16u) / 65535.0);
-}
-
 fn writeAxisCol(o: u32, code: u32) {
   let row = code & 3u;
   let val = select(0x3f800000u, 0xbf800000u, (code & 4u) != 0u);
@@ -280,7 +273,7 @@ fn writeAxisCol(o: u32, code: u32) {
 fn expand_inst_perm(@builtin(global_invocation_id) gid: vec3<u32>) {
   let i = gid.y * params.strideX + gid.x;
   if (i >= params.count) { return; }
-  let s = i * 8u;
+  let s = i * 10u;
   let o = (params.dstOffset + i) * 22u;
   let perm = src[s];
   writeAxisCol(o, perm & 7u);
@@ -288,23 +281,23 @@ fn expand_inst_perm(@builtin(global_invocation_id) gid: vec3<u32>) {
   writeAxisCol(o + 8u, (perm >> 6u) & 7u);
   dst[o + 12u] = src[s + 1u]; dst[o + 13u] = src[s + 2u]; dst[o + 14u] = src[s + 3u]; dst[o + 15u] = 0x3f800000u;
   dst[o + 16u] = src[s + 4u];
-  writeRgba16(o + 17u, src[s + 5u], src[s + 6u]);
-  dst[o + 21u] = src[s + 7u];
+  dst[o + 17u] = src[s + 5u]; dst[o + 18u] = src[s + 6u]; dst[o + 19u] = src[s + 7u]; dst[o + 20u] = src[s + 8u];
+  dst[o + 21u] = src[s + 9u];
 }
 
 @compute @workgroup_size(64)
 fn expand_inst_affine(@builtin(global_invocation_id) gid: vec3<u32>) {
   let i = gid.y * params.strideX + gid.x;
   if (i >= params.count) { return; }
-  let s = i * 16u;
+  let s = i * 18u;
   let o = (params.dstOffset + i) * 22u;
   dst[o] = src[s]; dst[o + 1u] = src[s + 1u]; dst[o + 2u] = src[s + 2u]; dst[o + 3u] = 0u;
   dst[o + 4u] = src[s + 3u]; dst[o + 5u] = src[s + 4u]; dst[o + 6u] = src[s + 5u]; dst[o + 7u] = 0u;
   dst[o + 8u] = src[s + 6u]; dst[o + 9u] = src[s + 7u]; dst[o + 10u] = src[s + 8u]; dst[o + 11u] = 0u;
   dst[o + 12u] = src[s + 9u]; dst[o + 13u] = src[s + 10u]; dst[o + 14u] = src[s + 11u]; dst[o + 15u] = 0x3f800000u;
   dst[o + 16u] = src[s + 12u];
-  writeRgba16(o + 17u, src[s + 13u], src[s + 14u]);
-  dst[o + 21u] = src[s + 15u];
+  dst[o + 17u] = src[s + 13u]; dst[o + 18u] = src[s + 14u]; dst[o + 19u] = src[s + 15u]; dst[o + 20u] = src[s + 16u];
+  dst[o + 21u] = src[s + 17u];
 }
 `;
 

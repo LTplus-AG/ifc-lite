@@ -51,12 +51,13 @@ export interface GpuCodecRuntime {
   inst(device: GPUDevice): InstancedUploadBatch;
   tpl(
     device: GPUDevice,
+    host: InstanceUploadHost,
     t: InstancedRenderTemplate,
     makeStandIn: ((device: GPUDevice) => GPUBuffer) | undefined,
     batch: InstancedUploadBatch | undefined,
     createStatic: StaticGpuBufFn,
     createRte: (device: GPUDevice, count: number) => InstancedRteDeltaStream,
-    commit: (vb: GPUBuffer, ib: GPUBuffer, inst: GPUBuffer, rte: InstancedRteDeltaStream) => void,
+    commit: (vb: GPUBuffer, ib: GPUBuffer, inst: GPUBuffer, rte: InstancedRteDeltaStream) => { templateIndex: number; template: InstancedTemplateGPU },
   ): void;
   open(
     device: GPUDevice,
@@ -85,6 +86,7 @@ export interface GpuCodecRuntime {
   ): void;
   grow(
     device: GPUDevice,
+    host: InstanceUploadHost,
     slot: KeyedSlotState,
     template: InstancedTemplateGPU,
     cpu: KeyedCpuState,

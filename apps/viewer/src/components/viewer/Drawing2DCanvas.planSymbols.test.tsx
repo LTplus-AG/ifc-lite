@@ -197,6 +197,7 @@ describe('Drawing2DCanvas plan symbol graphic overrides (#12672)', () => {
     const sheet = strokedCalls({ sheetEnabled: true, overrideEngine: thickDoors }).slice(-2);
     assert.equal(sheet[0].color, '#cc0000');
     assert.equal(sheet[1].color, '#000000');
-    assert.ok(sheet[0].lineWidth > sheet[1].lineWidth * 2, `sheet door lineWidth (${sheet[0].lineWidth}) must honor lineWeight: 2 over default 0.25 (${sheet[1].lineWidth})`);
+    assert.equal(sheet[0].lineWidth, 20, '2 mm override at 10 px/mm');
+    assert.equal(sheet[1].lineWidth, 2.5, '0.25 mm default at 10 px/mm');
   });
 });

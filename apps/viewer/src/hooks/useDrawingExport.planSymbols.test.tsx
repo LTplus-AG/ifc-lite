@@ -108,6 +108,7 @@ it('the SVG export draws the door swing in place of its body (#12672)', async ()
 
 it('the sheet SVG draws the door swing in place of its body (#12672)', async () => {
   const svg = await svgOf(drawing(true), true);
+  assert.match(svg, /id="plan-symbols"[^>]*stroke-width="0\.2500"/);
   assert.equal((svg.match(/data-symbol="door"/g) ?? []).length, symbol.lines.length);
   assert.equal(bodyMarks(svg, DOOR), 0);
 });
@@ -129,7 +130,7 @@ it('applies graphic override stroke colour and lineWeight to plan symbols in SVG
   const direct = await svgOf(drawing(true), false, { enabled: true, engine });
   const onSheet = await svgOf(drawing(true), true, { enabled: true, engine });
   assert.match(direct, /data-symbol="door" stroke="#cc0000" stroke-width="0\.1000"/, 'direct SVG scales 2 mm override at 1:50 to 0.1 m');
-  assert.match(onSheet, /data-symbol="door" stroke="#cc0000" stroke-width="0\.6000"/, 'sheet SVG scales 2 mm override by 0.3 to 0.6');
+  assert.match(onSheet, /data-symbol="door" stroke="#cc0000" stroke-width="2\.0000"/, 'sheet SVG preserves the 2 mm override in paper units');
   const pdf = new TextDecoder('latin1').decode(
     await (await (await exporter(drawing(true), false, { enabled: true, engine })).createPdfArtifact(50)).blob.arrayBuffer(),
   );

@@ -537,7 +537,7 @@ export function createDrawingExport({
       svg += `      <line x1="${svgNum(paperStart.x, 4)}" y1="${svgNum(paperStart.y, 4)}" x2="${svgNum(paperEnd.x, 4)}" y2="${svgNum(paperEnd.y, 4)}" stroke="${pen.color}" stroke-width="${svgNum(pen.widthMm, 4)}"${dashAttr}/>\n`;
     }
     svg += '    </g>\n';
-    svg += planSymbolsSvg(drawing, modelToPaper, 0.25 * 0.3, planSymbolStyleFor(styleContext)); // as projection lines
+    svg += planSymbolsSvg(drawing, modelToPaper, 0.25, planSymbolStyleFor(styleContext)); // as projection lines
     // POINT-CLOUD SCAN OVERLAY (issue #1805) — on top, inside the clipped
     // drawing-content group like everything else. `modelToPaper` already
     // applies the same flip + scale/translate the rest of the sheet uses.

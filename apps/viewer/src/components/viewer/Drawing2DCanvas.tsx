@@ -753,7 +753,10 @@ export function Drawing2DCanvas({
           ctx.stroke();
           ctx.setLineDash([]);
         }
-        drawPlanSymbols2D(ctx, drawing.planSymbols, modelToScreen, Math.max(0.5, mmToScreen(0.25) * 0.3), planSymbolStyle(resolveDrawingPaperTheme('light', true).ink, (w) => Math.max(0.5, mmToScreen(w) * 0.3)));
+        drawPlanSymbols2D(
+          ctx, drawing.planSymbols, modelToScreen, Math.max(0.5, mmToScreen(0.25)),
+          planSymbolStyle(resolveDrawingPaperTheme('light', true).ink, (w) => Math.max(0.5, mmToScreen(w))),
+        );
         // IFC annotation overlay (issue #812)
         drawIfcAnnotationsScreenSpace(
           ctx,

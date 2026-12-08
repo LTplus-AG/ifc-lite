@@ -1711,10 +1711,20 @@ fn re_stamps_a_relationship_and_a_wall_repeating_a_global_id_in_source_order() {
     let wall = |id: u32| format!("#{id}=IFCWALL('{w}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);");
     let material = "#10=IFCMATERIAL('M',$,$);".to_string();
     let head: Vec<String> = building("b", &Building::default())[..5].to_vec();
-    // Source order rel, wall, material: once with ascending ids, once with the rel's id above the wall's.
-    for tail in [[rel(6, 9), wall(9), material.clone()], [rel(9, 6), wall(6), material.clone()]] {
+    // An aggregation carrying the same GlobalId that names only an empty, dropped site: withheld, so it takes no mint.
+    let withheld = [
+        format!("#11=IFCSITE('{}',$,'Site B',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);", guid("siteb_rel")),
+        format!("#12=IFCRELAGGREGATES('{w}',$,$,$,#1,(#11));"),
+    ];
+    // Source order rel, wall, material: with ascending ids, with the rel's id above the wall's, and behind a withheld rel.
+    for (tail, drop_empty_containers) in [
+        (vec![rel(6, 9), wall(9), material.clone()], false),
+        (vec![rel(9, 6), wall(6), material.clone()], false),
+        (withheld.iter().cloned().chain([rel(6, 9), wall(9), material.clone()]).collect(), true),
+    ] {
         let b: Vec<String> = head.iter().cloned().chain(tail).collect();
-        let (out, _) = merge(&pair(building("a", &Building::default()), b), &ifc4());
+        let opts = MergedOptions { drop_empty_containers, merge_sites: ContainerMergeStrategy::ByName, ..ifc4() };
+        let (out, _) = merge(&pair(building("a", &Building::default()), b), &opts);
         let guid_of = |l: &&str| ifc_lite_export::leading_rooted_global_id(l.as_bytes()).unwrap();
         assert_eq!(lines_of(&out, "IFCRELASSOCIATESMATERIAL").iter().map(guid_of).collect::<Vec<_>>(), [j.as_str()], "{out}");
         let edited: Vec<String> = lines_of(&out, "IFCWALL").iter().filter(|l| l.contains("'Wall (edited)'")).map(guid_of).collect();

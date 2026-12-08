@@ -1524,21 +1524,28 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     const j = deterministicGlobalId(`${WALL}#b`), k = deterministicGlobalId(`${WALL}#b#0`);
     const rel = (id: number, wall: number) => `#${id}=IFCRELASSOCIATESMATERIAL('${WALL}',$,$,$,(#${wall}),#10);`;
     const wall = (id: number) => `#${id}=IFCWALL('${WALL}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);`;
-    const head = building('b').slice(0, 5);
-    // Source order rel, wall, material: once with ascending ids, once with the rel's id above the wall's.
-    for (const b of [[...head, rel(6, 9), wall(9), "#10=IFCMATERIAL('M',$,$);"], [...head, rel(9, 6), wall(6), "#10=IFCMATERIAL('M',$,$);"]]) {
-      const inputs = [await model('a', building('a')), await model('b', b)];
+    const head = building('b').slice(0, 5), material = "#10=IFCMATERIAL('M',$,$);";
+    // An aggregation carrying the same GlobalId that names only an empty, dropped site: withheld, so it takes no mint.
+    const withheld = [`#11=IFCSITE('${guid('siteb_rel')}',$,'Site B',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);`, `#12=IFCRELAGGREGATES('${WALL}',$,$,$,#1,(#11));`];
+    // Source order rel, wall, material: with ascending ids, with the rel's id above the wall's, and behind a withheld rel.
+    for (const [b, dropEmptyContainers] of [
+      [[...head, rel(6, 9), wall(9), material], false], [[...head, rel(9, 6), wall(6), material], false],
+      [[...head, ...withheld, rel(6, 9), wall(9), material], true],
+    ] as const) {
+      const inputs = [await model('a', building('a')), await model('b', [...b])];
+      const options = { schema: 'IFC4' as const, dropEmptyContainers, mergeSites: 'by-name' as const };
       vi.useFakeTimers({ toFake: ['Date'] }); // FILE_NAME carries `new Date()`
       let content: string, asyncContent: string;
       try {
-        ({ content } = await merge(inputs));
-        asyncContent = new TextDecoder().decode((await new MergedExporter(inputs).exportAsync({ schema: 'IFC4' })).content);
+        ({ content } = await merge(inputs, options));
+        asyncContent = new TextDecoder().decode((await new MergedExporter(inputs).exportAsync(options)).content);
       } finally {
         vi.useRealTimers();
       }
       expect(asyncContent).toBe(content);
       expect(linesOf(content, 'IFCRELASSOCIATESMATERIAL').map(guidOf)).toEqual([j]);
       expect(linesOf(content, 'IFCWALL').filter(line => line.includes("'Wall (edited)'")).map(guidOf)).toEqual([k]);
+      expect(content).not.toContain(guid('siteb_rel'));
       expect(dangling(content)).toEqual([]);
     }
   });

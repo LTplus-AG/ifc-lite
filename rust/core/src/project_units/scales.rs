@@ -53,10 +53,12 @@ impl UnitScales {
         // `length_unit_refused` is set cleanly without mutating strict-real
         // refusal counters, while still routing every lookup through `decoder`
         // (preserving `SparseIndex` miss tracking on sparse-arena decoders).
+        // The plane angle keeps the decoder's own strictness, as
+        // `EntityDecoder::plane_angle_to_radians` does.
         let prev_strict = decoder.replace_strict_reals(false);
         let unit = resolve_length_unit(decoder, project_id).ok();
-        let plane_angle_to_radians = extract_plane_angle_to_radians(decoder, project_id).unwrap_or(1.0);
         decoder.replace_strict_reals(prev_strict);
+        let plane_angle_to_radians = extract_plane_angle_to_radians(decoder, project_id).unwrap_or(1.0);
         Self {
             length_unit_scale: unit.map_or(1.0, |unit| unit.scale),
             length_unit_refused: unit.and_then(|unit| unit.unusable_factor),

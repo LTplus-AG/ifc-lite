@@ -286,7 +286,7 @@ impl IfcAPI {
 
         let mut decoder =
             EntityDecoder::with_sparse_index(bytes.as_slice(), Arc::clone(&index)).with_strict_reals();
-        decoder.seed_unit_scales(1.0, plane_angle_to_radians);
+        decoder.seed_unit_scales(1.0, plane_angle_to_radians); // stage 2 reads no lengths: layer thickness stays raw (caller scales)
 
         let resolved = ifc_lite_processing::prepass::resolve_prepass(
             &spans,

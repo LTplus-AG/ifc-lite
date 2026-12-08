@@ -394,7 +394,7 @@ fn type_count(step: &str, needle: &str) -> usize {
 }
 
 /// Assert every `#ref` in the DATA section resolves to a written id.
-fn assert_no_dangling(step: &str) {
+pub(super) fn assert_no_dangling(step: &str) {
     let ids: std::collections::HashSet<u32> = scan_ids(step).into_iter().collect();
     for line in step.lines().filter(|l| l.starts_with('#')) {
         let after_eq = line.find('=').map(|e| &line[e..]).unwrap_or(line);

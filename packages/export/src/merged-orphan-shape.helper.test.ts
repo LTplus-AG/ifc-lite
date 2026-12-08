@@ -22,13 +22,23 @@ describe('withholding reads STEP comments and merged ids as the grammar does (#1
   it('keeps the surviving member of a layer whose list has a comment before it', () => {
     const lines = [...wallShape, ...slabShape, slab('#100'), layer('/* note */(#52,#101)')];
     expect(withholdOrphanedShapes(lines, new Set([50]))).toBe(3);
-    expect(lines).toContain(layer('(#101)'));
+    expect(lines).toContain(layer('/* note */(#101)'));
   });
 
   it('keeps the surviving member of a layer whose list has a comment after it', () => {
     const lines = [...wallShape, ...slabShape, slab('#100'), layer('(#52,#101)/* note */')];
     expect(withholdOrphanedShapes(lines, new Set([50]))).toBe(3);
-    expect(lines).toContain(layer('(#101)'));
+    expect(lines).toContain(layer('(#101)/* note */'));
+  });
+
+  it('preserves surrounding and surviving item comments when rewriting a comment-wrapped layer list (#12740)', () => {
+    const lines = [...wallShape, ...slabShape, slab('#100'), layer("/* c */(/* a */#52,/* b */#101)/* d */")];
+    expect(withholdOrphanedShapes(lines, new Set([50]))).toBe(3);
+    expect(lines).toContain(layer('/* c */(/* b */#101)/* d */'));
+
+    const apostrophe = [...wallShape, ...slabShape, slab('#100'), layer("/* don't #52 */(#52,#101)/* end */")];
+    expect(withholdOrphanedShapes(apostrophe, new Set([50]))).toBe(3);
+    expect(apostrophe).toContain(layer("/* don't #52 */(#101)/* end */"));
   });
 
   it('keeps a shape a kept record names after a comment with an apostrophe', () => {

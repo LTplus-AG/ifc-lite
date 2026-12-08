@@ -613,7 +613,7 @@ fn candidate_classification_ignores_keyword_case() {
         ("ifcsiteless", None),
     ] {
         assert_eq!(
-            georeferencing_candidate_type(name),
+            GeoRefExtractor::candidate_type(name),
             expected,
             "candidate classification of {name}"
         );
@@ -621,14 +621,14 @@ fn candidate_classification_ignores_keyword_case() {
 }
 
 /// DRIFT GUARD. The native geometry scan evaluates
-/// `georeferencing_candidate_type` and `is_quick_spatial_type_ci` on the same
+/// `GeoRefExtractor::candidate_type` and `is_quick_spatial_type_ci` on the same
 /// scanner slice in the same loop, so the two must agree on `IFCSITE` for every
 /// spelling of it -- otherwise one feature sees the site and the other does not.
 #[test]
 fn site_candidacy_agrees_with_the_quick_spatial_gate_on_every_spelling() {
     for name in ["IFCSITE", "ifcsite", "IfcSite", "iFcSiTe"] {
         assert_eq!(
-            georeferencing_candidate_type(name),
+            GeoRefExtractor::candidate_type(name),
             Some(IfcType::IfcSite),
             "{name} must be a georeferencing candidate"
         );

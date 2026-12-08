@@ -12,13 +12,13 @@ const deadline = 180_000;
 /** How long a cold-page probe waits for its click's pick (a GPU readback) before trying the next point. */
 const PROBE_PICK_MS = 5_000;
 type E2EModel = { id: string; geometryRestorePending?: boolean; geometryResult: { meshes: Array<{ expressId: number }> } };
-type E2EState = { loading: boolean; geometryStreamingActive: boolean; models: Map<string, E2EModel>; selectedEntityId: number | null; selectedEntityIds: Set<number>; activeModelId: string | null; setSelectedEntityId(id: number | null): void; toGlobalId(modelId: string, expressId: number): number };
+type E2EState = { loading: boolean; geometryStreamingActive: boolean; models: Map<string, E2EModel>; selectedEntityId: number | null; selectedEntityIds: Set<number>; activeModelId: string | null; setSelectedEntityId(id: number | null): void; toGlobalId(modelId: string, expressId: number): number; readSymbolicParseOutcomes?: () => { status: 'complete' | 'refused' } };
 type E2EWindow = typeof globalThis & {
   __ifc_lite_geometry_restore_test__?: { releaseDelayMs?: number; geometryRestoreBackstopFires?: () => number };
   __ifc_lite_viewer_store__?: { getState(): E2EState };
   __IFC_LITE_LOAD_TRACE__?: { latest(): { end: number | null; spans?: Array<{ name: string; end: number | null; attrs?: { outcome?: string; reason?: string } }> } | undefined };
   __ifc_lite_render_frame__?: () => { timestamp: number } | undefined;
-  __ifc_lite_scene_owner__?: (id: number) => { screen: { x: number; y: number } | null };
+  __ifc_lite_scene_owner__?: (id: number) => { flat: unknown[] | null; instance: boolean; screen: { x: number; y: number } | null };
   __ifc_lite_compact_stats__?: () => { pages: number } | null;
 };
 /** Compact pages the renderer draws (0 for f32 meshes, or a compact load that fell back to f32). */
@@ -62,27 +62,44 @@ test('#10218 reopen ignores a viewport click until restored geometry can be pick
   expect(snapshot, 'the cold load must write the scene that the reopen will adopt').toMatchObject({ outcome: 'written' });
   await waitForLoadedFrame(cold);
   expect(await compactPages(cold), 'the cold load draws compact pages, with no flag').toBeGreaterThan(0);
-  // A point of the canvas that selects an element of the fixture, and that element's express id (offsets differ per page).
+  // Wait for symbolic overlays to finish uploading on the cold page so the probe below picks a
+  // 3D compact mesh point that no 2D IfcAnnotation overlay sits in front of (symbolic overlays
+  // parse asynchronously after reopen, independent of the compact geometry restore under test).
+  await cold.waitForFunction(() => (globalThis as E2EWindow).__ifc_lite_viewer_store__?.getState().readSymbolicParseOutcomes?.().status === 'complete',
+    null, { timeout: deadline, polling: 100 });
+  await cold.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  // A point of the canvas that selects a 3D mesh element of the fixture, and that element's express id (offsets differ per page).
   const selectedExpressId = (page: Page) => page.evaluate(() => {
     const s = (globalThis as E2EWindow).__ifc_lite_viewer_store__!.getState() as unknown as { selectedEntityId: number | null; activeModelId: string | null; models: Map<string, { idOffset: number }> };
     const offset = s.activeModelId ? s.models.get(s.activeModelId)?.idOffset ?? 0 : 0;
     return s.selectedEntityId === null ? null : s.selectedEntityId - offset;
+  });
+  const selectedOwnsSceneGeometry = (page: Page) => page.evaluate(() => {
+    const g = globalThis as E2EWindow;
+    const id = g.__ifc_lite_viewer_store__!.getState().selectedEntityId;
+    if (id === null) return false;
+    const owner = g.__ifc_lite_scene_owner__?.(id);
+    return Boolean(owner && ((owner.flat?.length ?? 0) > 0 || owner.instance));
   });
   const coldCanvas = cold.locator('canvas').first();
   const box = await coldCanvas.boundingBox();
   if (!box) throw new Error('no render canvas');
   let point: { x: number; y: number } | null = null;
   let expected: number | null = null;
-  for (const [fx, fy] of [[0.5, 0.55], [0.5, 0.4], [0.45, 0.6], [0.6, 0.5], [0.4, 0.45]] as const) {
+  for (const [fx, fy] of [[0.6, 0.5], [0.5, 0.55], [0.5, 0.4], [0.45, 0.6], [0.4, 0.45]] as const) {
     // A pick resolves after a GPU readback: ~0.3 s from the click here, later under CI's software WebGPU, so a fixed
     // 300 ms read missed every probe there and the result landed after it. Wait for this click's own pick (cleared first,
     // so a late one is never credited to the next point); one that selects nothing leaves it null.
     await cold.evaluate(() => (globalThis as E2EWindow).__ifc_lite_viewer_store__!.getState().setSelectedEntityId(null));
     await coldCanvas.click({ position: { x: box.width * fx, y: box.height * fy } });
-    expected = await expect.poll(() => selectedExpressId(cold), { timeout: PROBE_PICK_MS }).not.toBeNull().then(() => selectedExpressId(cold), () => null);
-    if (expected !== null) { point = { x: box.x + box.width * fx, y: box.y + box.height * fy }; break; }
+    const picked = await expect.poll(() => selectedExpressId(cold), { timeout: PROBE_PICK_MS }).not.toBeNull().then(() => selectedExpressId(cold), () => null);
+    if (picked !== null && await selectedOwnsSceneGeometry(cold)) {
+      expected = picked;
+      point = { x: box.x + box.width * fx, y: box.y + box.height * fy };
+      break;
+    }
   }
-  if (!point || expected === null) throw new Error('no probe point selects an element of the cold-loaded model');
+  if (!point || expected === null) throw new Error('no probe point selects a 3D mesh element of the cold-loaded model');
   await cold.close();
 
   // Reopen in a fresh page (a primary cache hit that adopts the stored scene), with the restore release held long enough to click.
@@ -132,6 +149,10 @@ test('#10218 reopen ignores a viewport click until restored geometry can be pick
   await page.evaluate(() => (globalThis as E2EWindow).__ifc_lite_viewer_store__!.getState().setSelectedEntityId(null));
   expect(await selectedExpressId(page)).toBeNull();
   await page.mouse.click(point.x, point.y);
-  await expect.poll(() => selectedExpressId(page), { timeout: 10_000, message: 'a post-release click selects the element at the probe point' }).toBe(expected);
+  await expect.poll(() => selectedExpressId(page), {
+    timeout: 20_000,
+    intervals: [100, 250, 500],
+    message: 'a post-release click selects the element at the probe point',
+  }).toBe(expected);
   expect(await page.evaluate(() => (globalThis as E2EWindow).__ifc_lite_geometry_restore_test__?.geometryRestoreBackstopFires?.())).toBe(0);
 });

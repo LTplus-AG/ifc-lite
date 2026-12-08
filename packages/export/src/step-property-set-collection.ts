@@ -150,7 +150,7 @@ export function collectPropertyAndQuantitySetMutations(
         sourceUnits.set(psetName, editedSourceMemberUnits(ctx, mutationView, entityId, psetName, psetId));
         const text = sourceSetText(ctx, psetId, false);
         if (text) sourceText.set(psetName, text);
-      } else if (replaces.get(psetName) === null) {
+      } else if (noted === 'conflict') {
         sourceMembers.set(psetName, new Map());
         sourceUnits.set(psetName, new Map());
         if (!sameSourceText(sourceText.get(psetName), sourceSetText(ctx, psetId, false))) sourceText.delete(psetName);
@@ -309,7 +309,6 @@ export function collectPropertyAndQuantitySetMutations(
     if (typeCopy) relevantQsets = typeCopy.qsets;
     // The Description and MethodOfMeasurement a regenerated set keeps from its source set, one source set per name.
     const sourceText = new Map<string, SourceSetText>();
-    const sourceQsetByName = new Map<string, number>();
 
     // The names this export is actually WRITING a replacement for. The
     // affected-name set is not the same thing: it comes from the session's
@@ -338,17 +337,15 @@ export function collectPropertyAndQuantitySetMutations(
           && mutationView.isQuantitySetDeleted?.(entityId, qsetName) === true;
         const regenerated = qsetName !== null && qsetName.length > 0 && regeneratedQsetNames.has(qsetName);
         if (regenerated) {
-          const seen = sourceQsetByName.get(qsetName);
-          if (seen === undefined) {
-            sourceQsetByName.set(qsetName, relatedPsetId);
+          const noted = noteSourceSet(replaces, qsetName, relatedPsetId, relId);
+          if (noted === 'first') {
             const text = sourceSetText(ctx, relatedPsetId, true);
             if (text) sourceText.set(qsetName, text);
-          } else if (seen !== relatedPsetId && !sameSourceText(sourceText.get(qsetName), sourceSetText(ctx, relatedPsetId, true))) sourceText.delete(qsetName);
+          } else if (noted === 'conflict' && !sameSourceText(sourceText.get(qsetName), sourceSetText(ctx, relatedPsetId, true))) sourceText.delete(qsetName);
         }
-        if (qsetName !== null && qsetName.length > 0 && (regenerated || deleted)) {
+        if (regenerated || deleted) {
           // Same copy on write as the property branch above (#5794).
           detachments.detach(relId, relatedPsetId, entityId);
-          if (regenerated) noteSourceSet(replaces, qsetName, relatedPsetId, relId);
           // The withheld half, exactly as the rel-defined property branch
           // above. This loop has just decided that #`relatedPsetId`, its
           // quantity atoms and the relationship that attached them do NOT

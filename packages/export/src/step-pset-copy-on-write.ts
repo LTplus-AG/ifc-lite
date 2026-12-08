@@ -49,8 +49,8 @@ interface SourceSet { setId: number; relIds: number[] }
 
 /**
  * Notes that the element reached source set `setId`, named `name`, through
- * `relId`. Says whether it is the first set seen under the name, the second
- * distinct one, which leaves the name with no source set, or the same set again.
+ * `relId`. Says whether it is the first set seen under the name, the same set
+ * again, or a conflict: two distinct sets share the name, so it has no source set.
  */
 export function noteSourceSet(sets: SourceSetMap, name: string, setId: number, relId?: number): 'first' | 'conflict' | 'again' {
   const seen = sets.get(name);
@@ -58,7 +58,7 @@ export function noteSourceSet(sets: SourceSetMap, name: string, setId: number, r
     sets.set(name, { setId, relIds: relId === undefined ? [] : [relId] });
     return 'first';
   }
-  if (seen === null) return 'again';
+  if (seen === null) return 'conflict';
   if (seen.setId !== setId) {
     sets.set(name, null);
     return 'conflict';
@@ -216,11 +216,11 @@ export function unmodifiedSourceMembers(
 export function keptSourceGlobalIds(
   pass: ExportPass,
   ctx: PropertySetContext,
-  sourceSets: SourceSetIds | undefined,
+  sourceSets: SourceSetIds,
   claimed: Set<number>,
 ): (setName: string, part: 'set' | 'rel') => string | undefined {
   return (setName, part) => {
-    const source = sourceSets?.get(setName);
+    const source = sourceSets.get(setName);
     const withheld = part === 'set' ? pass.skipPropertySetIds : pass.skipRelationshipIds;
     const candidates = part === 'set' ? (source ? [source.setId] : []) : source?.relIds ?? [];
     for (const id of candidates) {

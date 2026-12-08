@@ -88,7 +88,7 @@ export function generatePropertyAndQuantitySetEntities(
   // Source sets and relations whose GlobalId a copy has already kept (#12616).
   const claimedGlobalIds = new Set<number>();
   const freshGlobalId = freshSetGlobalIds(pass, ctx, options);
-  const keptGlobalIds = (replaces: SourceSetIds | undefined) =>
+  const keptGlobalIds = (replaces: SourceSetIds) =>
     options.freshEditedSetGlobalIds ? undefined : keptSourceGlobalIds(pass, ctx, replaces, claimedGlobalIds);
   for (const { entityId, psets, sourceMembers, sourceUnits, replaces, sourceText } of pass.newPropertySets) {
     // Nothing may be emitted FOR an entity that gets no defining line —

@@ -11,7 +11,7 @@
  * or `merged-context` into the eager startup bundle.
  */
 
-import type { IfcSourceBytes } from '@ifc-lite/parser';
+import { normalizeIfcTypeName, type IfcSourceBytes } from '@ifc-lite/parser';
 import { stepContentKey } from './merged-content-key.js';
 import { buildModelOrigins, normalizeRecordForContentKey, type ContentUnitFactors } from './merged-content-normalize.js';
 import { keptApartWarnings } from './merged-duplicate-sets.js';
@@ -65,6 +65,11 @@ function contentKeyOf({ origin, span }: RecordOrigin): string | null {
   });
 }
 
+/** `r`'s content key, read once: a self-merge, or N models repeating one record, reads the earlier once. */
+function cachedKey(r: RecordOrigin): string | null {
+  return r.key !== undefined ? r.key : (r.key = contentKeyOf(r));
+}
+
 /**
  * Whether a later record that repeats the GlobalId `earlier` was written
  * under, and meets every other condition for unifying onto it, is unified
@@ -77,12 +82,19 @@ function contentKeyOf({ origin, span }: RecordOrigin): string | null {
  */
 export function unifiesByContent(typeUpper: string, earlier: RecordOrigin, later: RecordOrigin): boolean {
   if (isSharedContainerType(typeUpper)) return true;
-  // Both keys are kept: a self-merge, or N models repeating one record, reads the earlier once, and a
-  // later record compared with several copies (`matchCopy`) is read once too. `null` means the compound
-  // expansion budget was exceeded or normalisation failed, so unverified records stay separate.
-  const earlierKey = earlier.key !== undefined ? earlier.key : (earlier.key = contentKeyOf(earlier));
-  const laterKey = later.key !== undefined ? later.key : (later.key = contentKeyOf(later));
+  // `null` means the compound expansion budget was exceeded or normalisation failed, so unverified records stay separate.
+  const earlierKey = cachedKey(earlier), laterKey = cachedKey(later);
   return earlierKey !== null && laterKey !== null && earlierKey === laterKey;
+}
+
+/**
+ * Whether two records' own content, normalised like {@link unifiesByContent}'s,
+ * is known to differ (#12661). An unverified key (`null`) is no evidence of a
+ * difference, so it reports none. The Rust twin is `guid::content_differs`.
+ */
+export function contentDiffers(earlier: RecordOrigin, later: RecordOrigin): boolean {
+  const earlierKey = cachedKey(earlier), laterKey = cachedKey(later);
+  return earlierKey !== null && laterKey !== null && earlierKey !== laterKey;
 }
 
 /**
@@ -102,6 +114,18 @@ export function matchCopy<R extends RecordOrigin>(copies: Iterable<R>, typeUpper
     apart = true;
   }
   return apart ? 'apart' : undefined;
+}
+
+/** Compare two strings by Unicode scalar value (matching Rust `str::cmp` / `BTreeSet<String>`). */
+function compareCodePoints(a: string, b: string): number {
+  let i = 0, j = 0;
+  while (i < a.length && j < b.length) {
+    const ca = a.codePointAt(i)!, cb = b.codePointAt(j)!;
+    if (ca !== cb) return ca - cb;
+    i += ca > 0xffff ? 2 : 1;
+    j += cb > 0xffff ? 2 : 1;
+  }
+  return a.length - b.length;
 }
 
 /** What an emitted GlobalId resolves to: the record that wrote it, its unit scale, and whether a later repeat may unify onto it. */
@@ -124,6 +148,9 @@ export class MergedGuids extends Map<string, GuidRecord> {
   /** Final id → repeated GlobalId for each kept-apart copy; single source of truth for warnings and releaseOmitted. */
   private readonly keptApartById = new Map<number, string>();
   private readonly copies = new Map<string, Array<{ finalId: number; minted: string }>>();
+  /** Per occurrence: two models can share a label, so the named set may be smaller. */
+  private containerDiffsCount = 0;
+  private readonly containerDiffs = new Set<string>();
 
   /** A record repeating `guid` was kept apart by content and re-stamped as `minted`, written as `finalId`. */
   noteKeptApart(guid: string, minted: string, finalId: number): void {
@@ -140,6 +167,28 @@ export class MergedGuids extends Map<string, GuidRecord> {
       const kept = list.filter(entry => !omitted.has(entry.finalId));
       if (kept.length === 0) this.copies.delete(guid);
       else if (kept.length !== list.length) this.copies.set(guid, kept);
+    }
+  }
+
+  /** Record each included shared container that unified onto an earlier model's record carrying its GlobalId with differing own attributes (#12661). */
+  noteUnifiedContainerDiffs(
+    localGuids: ReadonlyMap<number, string>,
+    completeIndex: { get(localId: number): RecordSpan | undefined },
+    sharedRemap: ReadonlyMap<number, number>,
+    origin: ModelOrigin,
+    modelId: string,
+    included?: ReadonlySet<number> | null,
+  ): void {
+    // Only unified records can lose their attributes; the diffs are sorted when the warning is built.
+    for (const [id, finalId] of sharedRemap) {
+      if (included && !included.has(id)) continue;
+      const guid = localGuids.get(id);
+      const prior = guid === undefined ? undefined : this.get(guid);
+      if (guid === undefined || prior === undefined || prior.finalId !== finalId) continue;
+      const type = (completeIndex.get(id)?.type ?? '').toUpperCase();
+      if (!isSharedContainerType(type) || !contentDiffers(prior, recordOrigin(origin, id))) continue;
+      this.containerDiffsCount++;
+      this.containerDiffs.add(`${normalizeIfcTypeName(type)} ${guid} from model ${modelId}`);
     }
   }
 
@@ -170,7 +219,16 @@ export class MergedGuids extends Map<string, GuidRecord> {
     modelOffsets: ReadonlyMap<string, number>,
     untyped: readonly (readonly [number, number, number])[],
   ): string[] {
-    if (this.keptApartById.size === 0) return [];
-    return keptApartWarnings(lines, this.keptApartById, untyped, modelOffsets, readLeadingGuid);
+    const out: string[] = [];
+    if (this.keptApartById.size > 0) {
+      out.push(...keptApartWarnings(lines, this.keptApartById, untyped, modelOffsets, readLeadingGuid));
+    }
+    if (this.containerDiffsCount > 0) {
+      const named = [...this.containerDiffs].sort(compareCodePoints).join('; ');
+      out.push(
+        `${this.containerDiffsCount} spatial container(s) unified by GlobalId with differing attributes; the earlier model's attributes were kept (#12661): ${named}`,
+      );
+    }
+    return out;
   }
 }

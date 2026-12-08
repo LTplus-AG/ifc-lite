@@ -170,6 +170,13 @@ pub(super) fn unifies_by_content(type_upper: &str, earlier: &SourceRecord, later
         || earlier.key().zip(later.key()).is_some_and(|(a, b)| a == b)
 }
 
+/// Whether two records' own content, normalised like [`unifies_by_content`]'s,
+/// is known to differ (#12661). An unverified key (`None`) is no evidence of a
+/// difference, so it reports none. The TypeScript twin is `contentDiffers`.
+pub(super) fn content_differs(earlier: &SourceRecord, later: &SourceRecord) -> bool {
+    earlier.key().zip(later.key()).is_some_and(|(a, b)| a != b)
+}
+
 /// What a later record repeating a GlobalId unifies onto (#12648).
 pub(super) enum Match<T> {
     /// The first copy whose content matches.
@@ -220,60 +227,12 @@ pub(super) fn reconcile_global_ids<'a>(index: &ModelIndex<'a>, compatible: bool,
             _ => {}
         }
     }
-}
-
-/// The later records written with a new GlobalId because their content differs
-/// from the earlier record's (#12648), reported once as a merge warning. The
-/// warning names the lowest GlobalIds rather than the first written, as the
-/// TypeScript twin (`MergedGuids.noteKeptApart` / `warnings`) writes records
-/// in another order. Each such copy is remembered under the GlobalId it
-/// repeats, so a later model carrying the same edit unifies onto it rather
-/// than being re-stamped again.
-#[derive(Default)]
-pub(super) struct KeptApart {
-    /// Final id → repeated GlobalId; single source of truth for warnings and `release_omitted`.
-    by_id: HashMap<u32, String>,
-    copies: HashMap<String, Vec<(u32, String)>>,
-    models: Vec<(u32, String)>,
-}
-
-impl KeptApart {
-    /// The next model, in merge order, starts past `offset`.
-    pub(super) fn begin_model(&mut self, offset: u32, label: &str) {
-        self.models.push((offset, label.to_owned()));
-    }
-
-    /// A record repeating `guid` was kept apart by content and re-stamped as `minted`, written as `final_id`.
-    pub(super) fn note(&mut self, guid: &str, minted: &str, final_id: u32) {
-        self.by_id.insert(final_id, guid.to_owned());
-        self.copies.entry(guid.to_owned()).or_default().push((final_id, minted.to_owned()));
-    }
-
-    /// Drop kept-apart state for records omitted by a later pass (e.g. schema-upgrade pruning).
-    pub(super) fn release_omitted(&mut self, omitted: &HashSet<u32>) {
-        self.by_id.retain(|id, _| !omitted.contains(id));
-        self.copies.retain(|_, list| {
-            list.retain(|(id, _)| !omitted.contains(id));
-            !list.is_empty()
-        });
-    }
-
-    /// The record written under `guid`, then every copy re-stamped from it.
-    pub(super) fn copies_of<'m, 'a>(&'m self, guid: &'m str, records: &'m HashMap<String, GuidRecord<'a>>) -> impl Iterator<Item = &'m GuidRecord<'a>> {
-        let copies = self.copies.get(guid).into_iter().flatten().map(|(_, g)| g.as_str());
-        std::iter::once(guid).chain(copies).filter_map(move |g| records.get(g))
-    }
-
-    /// The kept-apart warning, then [`duplicate_sets`]' two over the written `out` (deriving headline
-    /// count and named GlobalIds from surviving records only). `untyped` holds each occurrence a later
-    /// typing rel lost to an earlier one, with that rel's type and the rel itself.
-    pub(super) fn warnings(&self, out: &str, untyped: &[(u32, u32, u32)]) -> Vec<String> {
-        if self.by_id.is_empty() {
-            return Vec::new();
-        }
-        duplicate_sets::kept_apart_warnings(out, &self.by_id, untyped, &self.models)
+    if compatible {
+        duplicate_sets::collect_container_diffs(index, plan, ctx);
     }
 }
+
+pub(super) use duplicate_sets::KeptApart;
 
 /// True when `type_upper` is a **rooted** entity (an `IfcRoot` subtype). Delegates
 /// to the crate's shared, schema-driven [`crate::rooted_type::is_rooted_type`],

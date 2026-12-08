@@ -87,7 +87,7 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     expect(keptApart(warnings)).toEqual([]);
   });
 
-  it('unifies a storey whose Name differs: containers are shared by GlobalId on purpose', async () => {
+  it('unifies a storey whose Name differs and reports the container diff (#12661)', async () => {
     const { content, warnings } = await merge(
       [await model('a', building('a')), await model('b', building('b', '$', { storeyName: 'L1 (structure)' }))],
       { mergeStoreys: 'by-name' },
@@ -95,6 +95,9 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     expect(linesOf(content, 'IFCBUILDINGSTOREY')).toHaveLength(1);
     expect(linesOf(content, 'IFCWALL')).toHaveLength(1);
     expect(keptApart(warnings)).toEqual([]);
+    expect(warnings.filter(w => w.includes('(#12661)'))).toEqual([
+      `1 spatial container(s) unified by GlobalId with differing attributes; the earlier model's attributes were kept (#12661): IfcBuildingStorey ${guid('storey')} from model b`,
+    ]);
   });
 
   it('names the three lowest GlobalIds and counts every record kept apart', async () => {
@@ -1540,5 +1543,37 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
       const pair = await merge([await model('a', ifc4('2024-02-29T10:30:15')), await model('b', ifc4(date))], { schema: 'IFC2X3' });
       expect(linesOf(pair.content, 'IFCWORKSCHEDULE'), date).toHaveLength(schedules);
     }
+  });
+
+  it('does not emit a container-diff warning for an excluded or dropped empty container (#12661)', async () => {
+    const withSpace = (tag: string, spaceName: string) => [
+      ...building(tag),
+      `#14=IFCSPACE('${guid('space1')}',$,'${spaceName}',$,$,$,$,'Office',.ELEMENT.,.INTERNAL.,$);`,
+      `#15=IFCRELAGGREGATES('${guid(`ra2${tag}`)}',$,$,$,#4,(#14));`,
+    ];
+    // Hiding #14 (IfcSpace) in B excludes it from visibility, so #14 emits no #12661 warning.
+    const hidden = await merge(
+      [await model('a', withSpace('a', 'Room A')), await model('b', withSpace('b', 'Room B'))],
+      { visibleOnly: true, hiddenEntityIdsByModel: new Map([['b', new Set([14])]]) },
+    );
+    expect(hidden.warnings.filter(w => w.includes('(#12661)'))).toEqual([]);
+
+    // Kept, the shared empty storey reports its Name diff; dropped by dropEmptyContainers, it is never
+    // written, so no later storey unifies onto an emitted record and none is reported.
+    const emptyStorey = (tag: string, name: string) => [
+      `#1=IFCPROJECT('${guid(`pe${tag}`)}',$,'P',$,$,$,$,$,#3);`,
+      '#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      '#3=IFCUNITASSIGNMENT((#2));',
+      `#4=IFCBUILDINGSTOREY('${guid('emptystorey')}',$,'${name}',$,$,$,$,$,.ELEMENT.,0.);`,
+      `#5=IFCRELAGGREGATES('${guid(`rae${tag}`)}',$,$,$,#1,(#4));`,
+    ];
+    const emptyModels = async () => [await model('a', emptyStorey('a', 'Empty A')), await model('b', emptyStorey('b', 'Empty B'))];
+    const kept = await merge(await emptyModels(), {});
+    expect(kept.warnings.filter(w => w.includes('(#12661)'))).toEqual([
+      `1 spatial container(s) unified by GlobalId with differing attributes; the earlier model's attributes were kept (#12661): IfcBuildingStorey ${guid('emptystorey')} from model b`,
+    ]);
+    const dropped = await merge(await emptyModels(), { dropEmptyContainers: true });
+    expect(linesOf(dropped.content, 'IFCBUILDINGSTOREY')).toHaveLength(0);
+    expect(dropped.warnings.filter(w => w.includes('(#12661)'))).toEqual([]);
   });
 });

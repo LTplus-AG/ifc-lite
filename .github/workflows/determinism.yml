@@ -25,6 +25,11 @@
 # x86_64 workspace run asserts it on Rust PRs outside the fast lane. The
 # arm64 job does not run it.
 #
+# The ifcx-param kernel pins (rust/ifcx-kernel/tests/slice/mod.rs: each baked
+# child's outputDigest and node path, and the bake writer's bytes) run in
+# both jobs: rust/ifcx-kernel/tests/kernel.rs natively on arm64 and in Node
+# on wasm32.
+#
 # Cost: deliberately NOT a per-PR job. `ubuntu-24.04-arm` GitHub-hosted
 # runners are free for public repos, so a weekly schedule costs wall-clock
 # only. `workflow_dispatch` lets us run it on demand before merging

@@ -227,6 +227,20 @@ describe('like cut faces drawn as one region: review findings', () => {
     expect(runs[0].points.map((p) => [p.x, p.y])).toEqual([[1, 0.0003], [0, 0.0003], [0, 0], [1, 0]]);
   });
 
+  it('keeps the ends of a thin face that lies flush on a like face (#13067)', () => {
+    // A 0.4 mm strip under a block: the block's edge grazes the strip's short ends, which still bound it.
+    const rect = (entityId: number, y0: number, y1: number): DrawingPolygon => ({
+      polygon: { outer: [{ x: 0, y: y0 }, { x: 1, y: y0 }, { x: 1, y: y1 }, { x: 0, y: y1 }], holes: [] },
+      entityId, ifcType: 'IfcCovering', modelIndex: 0, isCut: true,
+    });
+    const { polygons } = joinLikeCuts([rect(1, 0, 0.0004), rect(2, 0.0004, 1)], [], () => 'like');
+    const strokes = cutOutlineRuns(polygons[0]).flatMap(({ points, closed }) =>
+      (closed ? [...points, points[0]] : points).slice(1).map((b, i): [Point2D, Point2D] => [points[i], b]));
+    for (const x of [0, 1]) {
+      expect(strokes.some(([p, q]) => Math.abs(p.x - x) < 1e-9 && Math.abs(q.x - x) < 1e-9 && Math.abs(p.y - q.y) > 0.0003)).toBe(true);
+    }
+  });
+
   it('gives each trimmed piece of a sloped line the depth at its own ends (#13067)', () => {
     const face = (entityId: number, x0: number, x1: number): DrawingPolygon => ({
       polygon: { outer: [{ x: x0, y: 0 }, { x: x1, y: 0 }, { x: x1, y: 1 }, { x: x0, y: 1 }], holes: [] },

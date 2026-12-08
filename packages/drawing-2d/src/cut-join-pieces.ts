@@ -236,7 +236,9 @@ export function joinPieces(faces: readonly Polygon2D[]): JoinPieces | null {
       const len = Math.hypot(b.x - a.x, b.y - a.y);
       if (len < TOL) continue;
       const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-      const inSide = { x: m.x - ((b.y - a.y) / len) * SIDE, y: m.y + ((b.x - a.x) / len) * SIDE };
+      const nx = -((b.y - a.y) / len) * SIDE, ny = ((b.x - a.x) / len) * SIDE;
+      const inSide = { x: m.x + nx, y: m.y + ny };
+      const outSide = { x: m.x - nx, y: m.y - ny };
       let verdict: 'kept' | 'interior' | 'twin' = 'kept';
       for (let f = 0; f < faces.length; f++) {
         if (f === e.face) continue;
@@ -245,7 +247,9 @@ export function joinPieces(faces: readonly Polygon2D[]): JoinPieces | null {
         if (onEdges(m, byFace[f])) {
           // Shared: abutting faces (the other's inside on our outside) are joined there; overlapping ones keep the edge once.
           const along = sameDirection(e, m, byFace[f]);
-          if (along === false || (along === undefined && !insideFace(inSide, faces[f]))) { verdict = 'interior'; break; }
+          // With no edge along ours, they abut only where the other face lies on our outside: a face's end grazing
+          // another's side (a thin strip on a block) is not shared.
+          if (along === false || (along === undefined && insideFace(outSide, faces[f]) && !insideFace(inSide, faces[f]))) { verdict = 'interior'; break; }
           if (f < e.face) verdict = 'twin';
         } else if (insideFace(m, faces[f])) {
           verdict = 'interior';

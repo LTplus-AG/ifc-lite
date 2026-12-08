@@ -106,10 +106,11 @@ function withoutSpans(line: DrawingLine, near: (q: Seg) => Seg[]): DrawingLine[]
   const at = (t: number): Point2D => ({ x: a.x + dx * t, y: a.y + dy * t });
   const d0 = line.depth;
   const d1 = line.depthEnd ?? line.depth;
+  const depthAt = (t: number): number => (t === 0 ? d0 : t === 1 ? d1 : d0 + (d1 - d0) * t);
   /** The part of `line` from `t0` to `t1`, with its depth taken at its own ends. */
   const piece = (t0: number, t1: number): DrawingLine => {
-    const out: DrawingLine = { ...line, line: { start: at(t0), end: at(t1) }, depth: d0 + (d1 - d0) * t0 };
-    const depthEnd = d0 + (d1 - d0) * t1;
+    const out: DrawingLine = { ...line, line: { start: at(t0), end: at(t1) }, depth: depthAt(t0) };
+    const depthEnd = depthAt(t1);
     if (depthEnd !== out.depth) out.depthEnd = depthEnd;
     else delete out.depthEnd;
     return out;

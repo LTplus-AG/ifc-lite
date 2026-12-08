@@ -5,7 +5,7 @@
 import { withoutComments } from './step-comment-skip.js';
 import { SI_PREFIX_MULTIPLIERS } from '@ifc-lite/parser';
 import { ifc4Registry } from './ifc4-registry.js';
-import { readStepSlots, splitTopLevelListItems, type StepRecordSlots } from './step-argument-parser.js';
+import { readStepSlots, splitStepListBody, unwrapStepListSlot, type StepRecordSlots } from './step-argument-parser.js';
 import { attrIndex, stepSourceSchema } from './subset-entity-reader.js';
 import { resolveExpressBase, toStepReal } from './step-serialization.js';
 import type { ExportPass } from './step-export-types.js';
@@ -13,9 +13,17 @@ import { normalizeVerticalDatumToEgm2008, recordGeoreferencingEdit } from './ste
 import type { StepCoordinateNormalizationOptions } from './step-coordinate-options.js';
 
 interface RecordEntry { id: number; index: number; record: StepRecordSlots }
-const ref = (token: string | undefined): number | undefined => token?.match(/^#([0-9]+)$/) ? Number(token.slice(1)) : undefined;
+const ref = (token: string | undefined): number | undefined => {
+  const bare = token === undefined ? '' : withoutComments(token);
+  return /^#([0-9]+)$/.test(bare) ? Number(bare.slice(1)) : undefined;
+};
 // Slots keep authored whitespace: `IFCSIUNIT(*, .LENGTHUNIT., $, .METRE.)` is valid STEP.
-const enumeration = (token: string | undefined): string => token?.trim().replaceAll('.', '').toUpperCase() ?? '';
+const enumeration = (token: string | undefined): string =>
+  token === undefined ? '' : withoutComments(token).replaceAll('.', '').toUpperCase();
+const listItems = (token: string | undefined): string[] => {
+  const list = token === undefined ? null : unwrapStepListSlot(token);
+  return list ? splitStepListBody(list.body) : [];
+};
 const real = (token: string | undefined): number => token !== undefined && /^[+-]?[0-9]+\.[0-9]*(?:E[+-]?[0-9]+)?$/i.test(token) ? Number(token) : NaN;
 // Built on first use: loading this module must not decode the IFC4 registry.
 let definedTypes: Map<string, string> | undefined;
@@ -158,13 +166,13 @@ function projectUnitForContexts(consumers: RecordEntry[], records: Map<number, R
   for (const consumer of consumers) {
     const context = ref(consumer.record.slots[0]?.trim());
     const owners = [...records.values()].filter(({ record }) => record.type === 'IFCPROJECT'
-      && splitTopLevelListItems(record.slots[attrIndex('IFCPROJECT', 'RepresentationContexts', schema)]?.trim().slice(1, -1) ?? '')
-        .some(token => ref(token.trim()) === context));
+      && listItems(record.slots[attrIndex('IFCPROJECT', 'RepresentationContexts', schema)])
+        .some(token => ref(token) === context));
     if (context === undefined || owners.length !== 1) return undefined;
     const assignment = records.get(ref(owners[0].record.slots[attrIndex('IFCPROJECT', 'UnitsInContext', schema)]?.trim()) ?? -1)?.record;
     if (assignment?.type !== 'IFCUNITASSIGNMENT') return undefined;
-    const units = splitTopLevelListItems(assignment.slots[0]?.trim().slice(1, -1) ?? '')
-      .map(token => ref(token.trim())).filter((id): id is number => id !== undefined
+    const units = listItems(assignment.slots[0])
+      .map(token => ref(token)).filter((id): id is number => id !== undefined
         && enumeration(records.get(id)?.record.slots[1]) === 'LENGTHUNIT');
     if (units.length !== 1) return undefined;
     if (chosen !== undefined && lengthUnitFactor(chosen, records) !== lengthUnitFactor(units[0], records)) return undefined;

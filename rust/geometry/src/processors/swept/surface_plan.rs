@@ -2,8 +2,8 @@
 //! Owned profile/placed-directrix inputs for the sweep. The section roll
 //! follows the solid's reference (ISO 10303-42) when it is one we can
 //! evaluate, and the rotation-minimising frame otherwise.
-use super::super::disk::{build_tube_rmf, curve_frames, rmf_along, tube_tangents, MAX_MITRE_STRETCH};
-use crate::math::tol::{ANGLE_EPS, CURVE_JUNCTION_EPS, DIRECTION_MIN_LEN};
+use super::super::disk::{curve_frames, rmf_along, tube_tangents};
+use crate::math::tol::ANGLE_EPS;
 use crate::{profile::Profile2D, Mesh, Point3, Result, Vector3};
 
 /// What fixes the roll of the section about the directrix tangent, already in
@@ -38,7 +38,7 @@ pub(crate) struct SurfaceCurveSweepPlan {
     /// Position applied to it), the vertical that `tangents`' frames keep.
     pub(super) up: Vector3<f64>,
     /// Every sample is a vertex between straight legs (an `IfcPolyline`
-    /// directrix), so each corner is mitred (see [`corner_mitres`]). A
+    /// directrix), so each corner is mitred (see `corner_mitres`). A
     /// curve's samples lie on the curve itself and keep their square section.
     pub(super) mitre_corners: bool,
     pub(super) entity_id: u32,
@@ -51,70 +51,6 @@ pub(crate) struct SurfaceCurveSweepPlan {
 /// Below this length a vector gives no usable direction (a zero-length curve
 /// segment, or a reference parallel to the tangent).
 const ROLL_DEGENERATE_EPS: f64 = 1e-9;
-
-/// The mitre at one polyline vertex.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct Mitre {
-    /// The bisector of the two legs, the normal of the mitre plane.
-    tangent: Vector3<f64>,
-    /// The unit direction in the mitre plane, within the plane of the turn,
-    /// that the section stretches along.
-    across: Vector3<f64>,
-    /// 1 / cos(half the turn): how far the section stretches along `across`.
-    stretch: f64,
-}
-
-impl Mitre {
-    /// `axis` of a section frame in the mitre plane, stretched along `across`.
-    fn stretched(&self, axis: Vector3<f64>) -> Vector3<f64> {
-        axis + self.across * (self.across.dot(&axis) * (self.stretch - 1.0))
-    }
-}
-
-/// The mitre at each vertex of a polyline directrix, as IfcOpenShell builds
-/// these solids. Each leg sweeps the section square to itself; at a corner
-/// both legs end on the plane that bisects the turn, where the section is
-/// turned onto that plane and stretched by 1 / cos(half the turn) across it.
-/// Without the stretch every corner narrows the solid, and a leg sampled only
-/// at its two corners is narrowed along its whole length (#13107).
-///
-/// `None` at an open end and at a vertex with no turn. Also `None`, keeping
-/// the unmitred section, where the mitre would fold back: a turn sharper than
-/// about 151° (a stretch past [`MAX_MITRE_STRETCH`]), or a section `reach`
-/// (its furthest point from the directrix) whose mitre runs past half of
-/// either leg, where it could cross the mitre at the leg's other end, as
-/// `IfcSweptDiskSolid` skips its own short reversals. A closed outline
-/// (last point on the first) mitres its closing vertex at both ends.
-pub(super) fn corner_mitres(points: &[Point3<f64>], reach: f64) -> Vec<Option<Mitre>> {
-    let n = points.len();
-    let closed = n > 3 && (points[n - 1] - points[0]).iter().all(|d| d.abs() < CURVE_JUNCTION_EPS);
-    let leg = |j: usize| {
-        let chord = points[j + 1] - points[j];
-        chord.try_normalize(DIRECTION_MIN_LEN).map(|direction| (direction, chord.norm()))
-    };
-    let mitre = |i: usize| {
-        let (incoming, before) = match i {
-            0 if closed => leg(n - 2),
-            0 => None,
-            _ => leg(i - 1),
-        }?;
-        let (outgoing, after) = match i + 1 {
-            end if end == n && closed => leg(0),
-            end if end == n => None,
-            _ => leg(i),
-        }?;
-        let bisector = incoming + outgoing;
-        let cos_half = bisector.norm() * 0.5;
-        let sin_half = (outgoing - incoming).norm() * 0.5;
-        // The mitre reaches reach * tan(half the turn) along each leg.
-        if cos_half * MAX_MITRE_STRETCH <= 1.0 || reach * sin_half >= 0.5 * before.min(after) * cos_half {
-            return None;
-        }
-        let across = (outgoing - incoming).try_normalize(DIRECTION_MIN_LEN)?;
-        Some(Mitre { tangent: bisector / (2.0 * cos_half), across, stretch: cos_half.recip() })
-    };
-    (0..n).map(mitre).collect()
-}
 
 /// The normal of an `IfcSurfaceOfLinearExtrusion` S(u, v) = C(u) + v·D at each
 /// directrix sample: dS/du x dS/dv = C'(u) x D. The sign follows the
@@ -161,15 +97,28 @@ pub(super) fn extrusion_normals(
     Some(normals)
 }
 
+/// Axis1 at sample `i` for tangent `t`: the reference with its component
+/// along `t` removed. `None` where the reference runs along `t`.
+fn reference_axis1(roll: &SectionRoll, i: usize, t: &Vector3<f64>) -> Option<Vector3<f64>> {
+    let reference = match roll {
+        SectionRoll::Normals(normals) => *normals.get(i)?,
+        SectionRoll::Projected(r) => *r,
+    };
+    (reference - t * t.dot(&reference)).try_normalize(ROLL_DEGENERATE_EPS)
+}
+
 /// Per-sample (Axis1, Axis2) for the reference roll, with the same handedness
 /// as the RMF (perp2 = t x perp1), so `sweep_profile_along_frames` winds the
 /// same way. `None` when the reference is unusable at any sample (parallel to
 /// the tangent there, or a normal count that does not match the samples): the
 /// whole sweep then keeps the RMF, so the frame never switches convention
-/// mid-sweep and twists the section.
-pub(super) fn reference_frames(
+/// mid-sweep and twists the section. A mitred corner takes the Axis1 its two
+/// legs share on the mitre plane ([`Mitre::legs_axis1`]); `mitres` is empty,
+/// or one per sample.
+fn reference_frames(
     roll: &SectionRoll,
     tangents: &[Vector3<f64>],
+    mitres: &[Option<Mitre>],
 ) -> Option<(Vec<Vector3<f64>>, Vec<Vector3<f64>>)> {
     if let SectionRoll::Normals(normals) = roll {
         if normals.len() != tangents.len() {
@@ -179,11 +128,10 @@ pub(super) fn reference_frames(
     let mut perp1s = Vec::with_capacity(tangents.len());
     let mut perp2s = Vec::with_capacity(tangents.len());
     for (i, t) in tangents.iter().enumerate() {
-        let reference = match roll {
-            SectionRoll::Normals(normals) => normals[i],
-            SectionRoll::Projected(r) => *r,
-        };
-        let axis1 = (reference - t * t.dot(&reference)).try_normalize(ROLL_DEGENERATE_EPS)?;
+        let axis1 = match mitres.get(i).copied().flatten() {
+            Some(mitre) => mitre.legs_axis1(|leg| reference_axis1(roll, i, leg)),
+            None => reference_axis1(roll, i, t),
+        }?;
         perp1s.push(axis1);
         perp2s.push(t.cross(&axis1).normalize());
     }
@@ -198,51 +146,66 @@ impl SurfaceCurveSweepPlan {
         // then fixed by the station alone: two sweeps that meet at a sample
         // place the same section there (see `curve_frames`).
         let evaluated = self.tangents.as_ref().filter(|t| t.len() == self.points.len());
+        let polyline = evaluated.is_none() && self.mitre_corners;
         let mitres = match evaluated {
-            None if self.mitre_corners => {
+            None if polyline => {
                 let reach = self.regions.iter().flat_map(|region| &region.outer);
                 corner_mitres(&self.points, reach.map(|p| p.coords.norm()).fold(0.0, f64::max))
             }
             _ => Vec::new(),
         };
-        let (tangents, rmf1, rmf2) = match evaluated {
-            Some(tangents) => {
-                let (rmf1, rmf2) = curve_frames(tangents, &self.up);
-                (tangents.clone(), rmf1, rmf2)
-            }
-            None if self.mitre_corners => {
-                // A corner section sits square to the bisector, so the
-                // frames follow the mitre tangents.
+        let tangents_for = |mitres: &[Option<Mitre>]| match evaluated {
+            Some(tangents) => tangents.clone(),
+            None => {
+                // A mitred corner's section sits square to the bisector.
                 let mut tangents = tube_tangents(&self.points);
-                for (tangent, mitre) in tangents.iter_mut().zip(&mitres) {
+                for (tangent, mitre) in tangents.iter_mut().zip(mitres) {
                     if let Some(mitre) = mitre {
                         *tangent = mitre.tangent;
                     }
                 }
-                let (rmf1, rmf2) = rmf_along(&tangents);
-                (tangents, rmf1, rmf2)
+                tangents
             }
-            None => build_tube_rmf(&self.points),
         };
-        let (mut perp1s, mut perp2s) = self
-            .roll
-            .as_ref()
-            .and_then(|roll| reference_frames(roll, &tangents))
-            .unwrap_or((rmf1, rmf2));
+        // Under a reference, a corner mitres only where its two legs' sections
+        // meet on the mitre plane. Elsewhere (a reference in the plane of the
+        // turn, or along a leg) they cannot share one section, and the corner
+        // stays square to its chord as before.
+        let referenced = self.roll.as_ref().and_then(|roll| {
+            let mut mitres = mitres.clone();
+            for (i, slot) in mitres.iter_mut().enumerate() {
+                if slot.is_some_and(|mitre| mitre.legs_axis1(|leg| reference_axis1(roll, i, leg)).is_none()) {
+                    *slot = None;
+                }
+            }
+            let frames = reference_frames(roll, &tangents_for(&mitres), &mitres)?;
+            Some((mitres, frames))
+        });
+        let (mitres, (mut perp1s, mut perp2s)) = referenced.unwrap_or_else(|| {
+            let tangents = tangents_for(&mitres);
+            let frames = match evaluated {
+                Some(tangents) => curve_frames(tangents, &self.up),
+                None => rmf_along(&tangents),
+            };
+            (mitres, frames)
+        });
         for (i, mitre) in mitres.iter().enumerate() {
             if let Some(mitre) = mitre {
                 perp1s[i] = mitre.stretched(perp1s[i]);
                 perp2s[i] = mitre.stretched(perp2s[i]);
             }
         }
-        // Mitred at both ends, an outline closes on its first section: the
-        // repeated last sample is dropped and the sweep wraps, without caps.
+        // A polyline outline that closes with the same section at both ends
+        // (mitred at a corner, or square on a straight seam) wraps onto its
+        // first section: the repeated last sample is dropped, with no caps.
         // Not when the frame came back rolled (the RMF around a non-planar
-        // loop): the last leg would twist, so it keeps its two caps.
+        // loop) or the closing corner kept square sections on its two legs:
+        // the last leg would twist, so it keeps its two caps.
         let n = self.points.len();
         // Unit axes this close are within about ANGLE_EPS radians.
         let same_frame = |a: Vector3<f64>, b: Vector3<f64>| (a - b).norm() < ANGLE_EPS;
-        let closed = matches!((mitres.first(), mitres.last()), (Some(Some(_)), Some(Some(_))))
+        let closed = polyline
+            && closes(&self.points)
             && same_frame(perp1s[0], perp1s[n - 1])
             && same_frame(perp2s[0], perp2s[n - 1]);
         let stations = n - usize::from(closed);
@@ -356,6 +319,10 @@ fn sweep_profile_along_frames(
     crate::calculate_normals(&mut mesh);
     Ok(mesh)
 }
+
+#[path = "surface_mitre.rs"]
+mod mitre;
+use mitre::{closes, corner_mitres, Mitre};
 
 #[cfg(test)]
 #[path = "surface_plan_tests.rs"]

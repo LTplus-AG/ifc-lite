@@ -379,6 +379,13 @@ pub(super) fn model_salt(model: &MergedModel, index: usize) -> String {
     }
 }
 
+/// The GlobalIds `(type, GlobalId)` a model writes that no earlier model did: a re-stamp
+/// never mints onto one before its own record is written (#12719). A relationship is left
+/// out, as the emit loop may still withhold it. TypeScript: `reservedGuids`.
+pub(super) fn reserved_guids<'g>(written: impl Iterator<Item = (&'g str, &'g str)>, emitted: &HashSet<String>) -> HashSet<String> {
+    written.filter(|&(ty, g)| !super::guid::is_relationship_type(ty) && !emitted.contains(g)).map(|(_, g)| g.to_owned()).collect()
+}
+
 #[cfg(test)]
 #[path = "plan_tests.rs"]
 mod plan_tests;

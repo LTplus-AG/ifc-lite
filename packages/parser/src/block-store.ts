@@ -313,7 +313,9 @@ export class BlockStore {
 
   /** Copy `[start, end)` into `dst` at `dstOffset` without allocating a temporary buffer. */
   readInto(start: number, end: number, dst: Uint8Array, dstOffset: number): number {
-    if (Number.isNaN(start) || Number.isNaN(end)) return 0;
+    if (Number.isNaN(start) || Number.isNaN(end)) {
+      throw new RangeError(`BlockStore readInto invalid range: start=${start}, end=${end}`);
+    }
     const s = Math.max(0, Math.min(this.totalLength, Math.trunc(start)));
     const e = Math.max(s, Math.min(this.totalLength, Math.trunc(end)));
     if (e <= s) return 0;

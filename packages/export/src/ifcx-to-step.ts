@@ -225,7 +225,9 @@ export function exportIfcxToStep(
 
     for (const key of ['bsi::ifc::prop::Name', 'bsi::ifc::prop::Description']) {
       if (!(key in attrs)) continue;
-      if (headerByPath.size) laterAttributeEdits.add(node.path);
+      // Native projection nodes carry a class. A property-only layer is
+      // an override even when its author placed it before the STEP header.
+      if (headerByPath.size || !('bsi::ifc::class' in attrs)) laterAttributeEdits.add(node.path);
       let nulls = explicitNullAttrs.get(node.path);
       if (attrs[key] === null) {
         if (!nulls) explicitNullAttrs.set(node.path, nulls = new Set());

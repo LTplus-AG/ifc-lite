@@ -199,7 +199,11 @@ describe('IFC4 -> IFCX -> IFC4 lossless round-trip', () => {
       .toThrow(/Latin-1 source/);
 
     const renamed = JSON.parse(ifcx.content) as IfcxFile;
-    renamed.data.push({ path: '3DqaUydM99ehywE4_2hm1u', attributes: { 'bsi::ifc::prop::Name': 'Ambiguous' } });
+    const renameLayer = { path: '3DqaUydM99ehywE4_2hm1u', attributes: { 'bsi::ifc::prop::Name': 'Ambiguous' } };
+    renamed.data.push(renameLayer);
+    expect(() => exportApi.exportIfcxToStep(renamed)).toThrow(/attribute edits for chunked STEP entity/);
+    renamed.data.pop();
+    renamed.data.splice(renamed.data.findIndex((node) => node.attributes?.[IFCX_STEP_HEADER]), 0, renameLayer);
     expect(() => exportApi.exportIfcxToStep(renamed)).toThrow(/attribute edits for chunked STEP entity/);
     const chunk = renamed.data.find((node) => node.attributes?.[IFCX_STEP_RECORDS]);
     if (!chunk) throw new Error('Expected a STEP provenance chunk');

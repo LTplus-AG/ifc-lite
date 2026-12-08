@@ -27,11 +27,13 @@
 mod application;
 mod empty;
 mod entry_points;
+mod first_model;
 pub use entry_points::{export_merged, export_merged_with_stats, try_export_merged};
 mod guid;
 mod header;
 mod line_edit;
 pub(crate) use line_edit::arg_refs;
+mod orphan_shape;
 mod plan;
 mod single_parents;
 mod spatial;
@@ -152,11 +154,6 @@ pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (St
         return (out, stats);
     }
 
-    // First-model facts every later model unifies against. Restrict them to the
-    // first model's VISIBLE set: a redirect target that visibility excludes from
-    // emission would leave later models dangling a `#ref` to a line never written
-    // (Greptile P1 / CR). An excluded canonical simply isn't a target — later
-    // models then keep their own project/infra/containers (less dedup, still valid).
     // Total `#<digits>` references above `u32::MAX` refused (issue #3421)
     // while resolving every model's reachable set below. Surfaced in
     // `stats.warnings` once the loop finishes — see `resolve_included`'s doc
@@ -175,26 +172,9 @@ pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (St
     // a regression, not an improvement. Counted here and kept as the prior
     // (pass-through-unchanged) behavior instead; see the fallback below.
     let mut unrepresented_types_kept: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    // `None`: the emit loop below re-resolves model 0 at i == 0 and is the
-    // scan that gets reported (CodeRabbit, PR #3766).
-    let first = ModelIndex::build(models[0].content);
-    let first_included = plan::resolve_included(&first, &models[0].included, None);
-    let canonical_project = first.projects.iter().copied().find(|id| first_included.contains(id));
-    let first_infra: HashMap<&'static str, u32> = first
-        .first_infra
-        .iter()
-        .filter(|(_, id)| first_included.contains(id))
-        .map(|(&ty, &id)| (ty, id))
-        .collect();
-    let first_order: Vec<u32> =
-        first.order.iter().copied().filter(|id| first_included.contains(id)).collect();
-    let spatial_lookup = spatial::SpatialLookup::build(
-        &first_order,
-        &|id| first.line_str(id),
-        &|id| first.type_of.get(&id).cloned(),
-    );
+    let first_model::FirstModelFacts { canonical_project, first_infra, spatial_lookup } =
+        first_model::FirstModelFacts::build(&models[0]);
     let primary_scale = units::primary_scale(models);
-    drop(first);
 
     // Unit verdicts for every model, resolved once: the empty-container pre-pass
     // has to know which models unify before anything is written, and the emit
@@ -209,6 +189,7 @@ pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (St
     let mut minter = GuidMinter::new();
     let mut kept_apart = KeptApart::default(); // #12648
     let mut applications = application::WrittenApplications::new(); // UR1/UR2: one per identifier, name, version
+    let mut dropped_shapes: HashSet<u32> = HashSet::new(); // #12738
     let mut offset: u32 = 0;
     let mut slot_fill = Ifc2x3SlotFill::new(None);
     let mut checks = ConversionChecks::new(crate::schema_material_referent::MaterialReferents::for_target(crate::schema_convert::canon(&schema)));
@@ -268,6 +249,7 @@ pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (St
         application::unify_applications(&index, &included, offset, &mut plan, &mut applications);
 
         parents.separate_ids.extend(plan.kept_apart.iter().map(|id| id.saturating_add(offset)));
+        if !is_first { orphan_shape::collect_dropped_roots(&index, &plan, &included, offset, &mut dropped_shapes); }
         kept_apart.note_container_diffs(&plan.container_diffs, &salt);
 
         // IFC2X3 `$` OwnerHistory: this model's first written one, else an earlier model's (#4686).
@@ -388,7 +370,7 @@ pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (St
         offset = next;
     }
     warnings::push_merge_warnings(&mut stats, refused_refs_total, unrepresented_types_kept, &schema);
-    let untyped = match warnings::finish_merged_output(&mut out, &mut stats, &schema, &slot_fill, &mut checks, parents, &mut kept_apart, &upgrade, offset, data) {
+    let untyped = match warnings::finish_merged_output(&mut out, &mut stats, &schema, &slot_fill, &mut checks, parents, &mut kept_apart, &upgrade, &dropped_shapes, offset, data) {
         Ok(untyped) => untyped,
         Err(error) => return stats.refused(error),
     };

@@ -8,6 +8,16 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Indexed curves in IFC2X3 export (#12611)
+
+The WASM engine fits the bundle limit with one shared STEP scanner body.
+The indexed-curve converter caches the generated point ID beside its source
+coordinates and writes references directly into the polyline. Closed curves
+and curves sharing a point list retain the same generated IDs. The before
+and after engines emitted identical STEP bytes for the Archicad house and
+the indexed-curve and attribute-edit cases. Size-optimizing the entire
+export crate more aggressively also fit, but slowed the house export.
+
 ## IFC2X3 custom CRS from a property set (#12296)
 
 The native worker-pool probe on FZK-Haus produced identical ordered mesh
@@ -948,6 +958,52 @@ boot lanes keep `interactiveMs`. A/A runs record `frameMs` floors
 beside the settled ones. An A/A reference without them gives "no A/A floor" for the
 frame-mark row, so re-render an older A/A with this report before using it as a
 reference. Its samples already carry frame times since #9857.
+
+## IFCX load probe (`viewer-load-probe-ifcx.mjs`, `load-scoreboard-ifcx.mjs`)
+
+Verdict: a measuring tool, no product change. IFCX loads now have an end-to-end browser number, so the
+parametric-objects PRs that touch ingest get a before and after.
+
+- **Why the IFC rule cannot be used.** `interactiveProbe` waits for `geometry.streamComplete` and `parser.complete`.
+  The IFCX branch of `loadFile` (`useIfcLoader.ts`, `format === 'ifcx'`) emits neither, never calls `trace.finish`,
+  and returns before the cache lookup and the WASM stream. A real IFCX open records `file.read`, `source.fingerprint`,
+  `finalize.identityWait`, `camera.fit`, `finalize.publish`, then some after-load spans.
+- **Readiness rule.** The mark is the latest of `finalize.publish` end (the model and its data store are committed),
+  `camera.fit` end (same effect pass as the non-streaming `appendToBatches` upload; a failed upload still fits, so it
+  witnesses the upload pass, not its success) and the paint after the store settled, under the viewer's settled gate. A load that publishes and settles but records
+  no `camera.fit` fails the sample after 5 s with that reason; it never takes the publish time as its mark.
+  `viewer-load-probe.mjs` picks this rule when every picked file is `.ifcx`.
+- **Lanes.** Only `browser-cold` and `browser-cold-settled`. `native-cold` runs Rust `perf_probe`, which cannot load
+  IFCX. The warm lanes read a cache the IFCX branch never writes (it returns before `cache.lookup`), so a reopen
+  would time another cold load. Run it with `load-scoreboard-ifcx.mjs` and `ifcx-load-plan.json`, which refuses other
+  lanes and non-IFCX fixtures. Fixtures: `Tekla_House_TeklaHouse.ifcx` (the largest `ifc5/*.ifcx` in the manifest)
+  and `IFC_Hero_Model_IFC_Hero_Model.ifcx`.
+- **Not covered.** Output identity is UNVERIFIABLE for IFCX rows: its meshes carry no element geometry hash.
+  The cost measured is `loadFile` end to end: main-thread parse and composition (and, once the evaluator lands, its
+  worker time). `probe.sh` does not see it, because IFCX bypasses the worker pool.
+- **Noise floor.** The scoreboard needs Linux (`/proc` in `hostQuiet`), a private Xvfb and Playwright, so its A/A has
+  to run on the benchmark host: `node scripts/perf/load-scoreboard-ifcx.mjs run --aa --base-dist D --branch-dist D
+  --out DIR`, five rounds, then pass its `report.json` as `--aa-reference` for later comparisons. Until that report
+  exists, the IFCX wrapper refuses a comparison.
+
+## IFCX commit cost (`ifcx-commit-cost.mjs`)
+
+Lesson: one commit through `addIfcxOverlays` is a full reload today (it re-parses and recomposes the whole stack
+through `loadFile`; ifcx-param ADR 0021, until incremental recompose), so commit cost tracks cold open. A measuring
+tool, no product change, for the ifcx-param M0 "commit cost recorded" item (LTplus-AG/ifcx-param#3, W1.20).
+
+- **Run.** Build the viewer (`pnpm turbo build --filter=@ifc-lite/viewer...`), fetch fixtures (`pnpm fixtures`), then
+  `node scripts/perf/ifcx-commit-cost.mjs`. It needs an installed Chrome, headed, with WebGPU.
+- **What it measures.** Each round is a fresh Chrome profile per fixture of `ifcx-load-plan.json`: one cold open, then
+  commits in that page, 5 rounds of 5 by default. Both use the IFCX readiness rule above, from the input's change
+  event. A commit picks a one-layer overlay through `#file-input-add`, the product route into `addIfcxOverlays`, so
+  the stack grows by one layer each time. The cold open is the first load of a tab and also pays one-time setup.
+- **The edit it times.** One string attribute (`bsi::ifc::prop::FireRating`) on the first `IfcWall`. Neither fixture
+  authors a property value, so the first commit adds it and later ones change it. It moves no geometry, and no
+  parametric evaluator runs. Each commit is checked for the value, the layer count and the mesh count. In a fresh
+  profile the first commit also opens the Layers panel, and later commits run with it open.
+- **Outstanding (M0.5).** A Linux bench-host run with an A/A (two runs over one build). The script launches Chrome
+  with no GPU flags, so the host's Xvfb launch (`load-scoreboard-browser.mjs`) has to be added first.
 
 ## Presentation layer attribute reads (#9928)
 
@@ -8294,8 +8350,8 @@ crate increased the full engine size.
 
 The #9209 pass held an IFC2X3 output's whole DATA section in `Body`, built a record table of all of it before knowing whether any placement or styled item needed adapting, then copied the held bytes into the writer. For an output the pass does not change, that roughly doubled peak memory.
 
-`schema_ifc2x3_users` now reads who names each placement, and which styles each styled item names, from the held chunks at finish, a chunk at a time. The record table is built only when there is work. For an IFC2X3 output, `Body` holds the section in 64 MiB chunks. Each chunk is cut right after the last record the scanner read before any malformed one, and the first not before the scanner's header window. When nothing is deferred or pruned and the pass has no work, the chunks are written out one at a time. A deferred pass, a held rewrite, or a prune joins the chunks and runs as before. A section with a malformed record, a record longer than a chunk, or a run the scanner reads no record in is held whole from there on, and one with a `DATA` marker the scanner skips to in its header window is held whole. The conversion checks report whether any deferred pass may rewrite the section, each through the guard its own finish uses.
+`schema_ifc2x3_users` now reads who names each placement, and which styles each styled item names, from the held chunks at finish, a chunk at a time. The record table is built only when there is work. For an IFC2X3 output, `Body` holds the section in 64 MiB chunks. Each chunk is cut right after the last record the scanner read before any malformed one. When nothing is deferred or pruned and the pass has no work, the chunks are written out one at a time. A deferred pass, a held rewrite, or a prune joins the chunks and runs as before. A section with a malformed record, a record longer than a chunk, or a run the scanner reads no record in is held whole from there on. Nothing written to `Body` carries a HEADER, so every chunk, the first included, is read from byte 0. The conversion checks report whether any deferred pass may rewrite the section, each through the guard its own finish uses.
 
 Peak memory dropped on every IFC2X3 output measured, each one the pass leaves alone, with byte-identical output (figures in the PR). A section with placement work is scanned twice more by `users` before the table is built.
 
-**Lesson:** a pass that may change nothing should find that out in a streaming read before it builds a whole-file index. A buffer that is held and then copied counts twice: hold it in pieces you can let go of. Chunk scans equal the whole-file scan only if each chunk starts where the whole scan stands: `EntityScanner::new` skips a header window and re-hunts after a truncated record, so a later chunk needs `new_at(.., 0)` and a cut must come before the first malformed record. A rewrite added to the pass later (styled items, #10879) must be added to its work check too.
+**Lesson:** a pass that may change nothing should find that out in a streaming read before it builds a whole-file index. A buffer that is held and then copied counts twice: hold it in pieces you can let go of. Chunk scans equal the whole-file scan only if each chunk starts where the whole scan stands: `EntityScanner::new` skips to past a `DATA` marker in its header window and re-hunts after a truncated record, so text with no HEADER needs `new_at(.., 0)` and a cut must come before the first malformed record. A `DATA(...)` record in a header-less section once hid every record before it from the pass. A rewrite added to the pass later (styled items, #10879) must be added to its work check too.

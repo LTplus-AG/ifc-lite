@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { drawDxfUnderlaysScreenSpace } from './drawing-underlays';
+import { drawAnnotationTexts, drawDxfUnderlaysScreenSpace } from './drawing-underlays';
 import { drawReferenceImages } from './drawing-reference-images';
 import { useReferenceImagesForDrawing } from '@/hooks/useReferenceImagesForDrawing';
 import { titleBlockWithEffectiveScale } from '@/hooks/titleBlockScaleField';
@@ -12,11 +12,12 @@ import {
   type Drawing2D,
   type ElementData,
   isPolygonCutLine,
+  resolveDrawingPen,
 } from '@ifc-lite/drawing-2d';
 import type { DrawingLine2D } from '@ifc-lite/renderer';
 import { formatDistance } from './tools/formatDistance';
 import { formatArea, computePolygonCentroid } from './tools/computePolygonArea';
-import { drawCloudOnCanvas } from './tools/cloudPathGenerator';
+import { cloudArcRadius, drawCloudOnCanvas } from './tools/cloudPathGenerator';
 import type { PolygonArea2DResult, TextAnnotation2D, CloudAnnotation2D, Annotation2DTool, Point2D, SelectedAnnotation2D } from '@/store/slices/drawing2DSlice';
 import type { DxfUnderlayRenderData } from '@/hooks/useDxfUnderlay';
 import type { AnnotationFill2D, AnnotationText2D } from '@/hooks/useSymbolicAnnotations';
@@ -40,23 +41,6 @@ function rgbaToCss(c: readonly [number, number, number, number]): string {
   const g = Math.round(Math.max(0, Math.min(1, c[1])) * 255);
   const b = Math.round(Math.max(0, Math.min(1, c[2])) * 255);
   return `rgba(${r}, ${g}, ${b}, ${Math.max(0, Math.min(1, c[3]))})`;
-}
-
-/**
- * Map IFC `BoxAlignment` to canvas2d `textAlign` + `textBaseline`. Mirrors
- * the renderer's `parseBoxAlignment` semantics so the 2D overlay anchors
- * text the same way the 3D pipeline does. Unknown / empty strings default
- * to bottom-left (IFC4 IfcTextLiteralWithExtent default).
- */
-function alignmentToCanvas(s: string): { align: CanvasTextAlign; baseline: CanvasTextBaseline } {
-  const norm = (s ?? '').toLowerCase().trim();
-  let align: CanvasTextAlign = 'left';
-  let baseline: CanvasTextBaseline = 'alphabetic';
-  if (norm.includes('right')) align = 'right';
-  else if (norm.includes('center')) align = 'center';
-  if (norm.includes('top')) baseline = 'top';
-  else if (norm.includes('middle') || (norm.includes('center') && !norm.includes('center-'))) baseline = 'middle';
-  return { align, baseline };
 }
 
 /**
@@ -136,36 +120,7 @@ function drawIfcAnnotationsScreenSpace(
     ctx.stroke();
   }
 
-  if (texts && texts.length > 0) {
-    for (const t of texts) {
-      if (!t.content) continue;
-      const anchor = modelToScreen(t.x, t.y);
-      // Recover baseline direction in SCREEN space. modelToScreen may flip
-      // axes (e.g. direct-mode flips Y), so atan2(dirY, dirX) on raw model
-      // dirs would draw the text mirrored on those axes.
-      const baselineEnd = modelToScreen(t.x + t.dirX, t.y + t.dirY);
-      const sx = baselineEnd.x - anchor.x;
-      const sy = baselineEnd.y - anchor.y;
-      const angle = Math.abs(sx) + Math.abs(sy) > 1e-6 ? Math.atan2(sy, sx) : 0;
-
-      const fontPx = t.targetPx && t.targetPx > 0 ? t.targetPx : worldHeightToScreenPx(t.height);
-      const { align, baseline } = alignmentToCanvas(t.alignment);
-      // Multi-line literals stack downward in world Y in 3D. In 2D screen
-      // space the equivalent is `+ fontPx` per line below the anchor along
-      // the baseline-perpendicular (handled by the canvas rotate below).
-      const lineOffsetPx = (t.lineYOffset ?? 0) * (fontPx / Math.max(1e-6, t.height));
-
-      ctx.save();
-      ctx.fillStyle = t.color ? rgbaToCss(t.color) : '#000000';
-      ctx.font = `${fontPx}px system-ui, sans-serif`;
-      ctx.textAlign = align;
-      ctx.textBaseline = baseline;
-      ctx.translate(anchor.x, anchor.y);
-      ctx.rotate(angle);
-      ctx.fillText(t.content, 0, lineOffsetPx);
-      ctx.restore();
-    }
-  }
+  drawAnnotationTexts(ctx, texts, modelToScreen, worldHeightToScreenPx);
 }
 
 const CANVAS_STYLE = { imageRendering: 'crisp-edges' as const };
@@ -651,7 +606,7 @@ export function Drawing2DCanvas({
             const sheetY = y * drawingTransform.scaleFactor + drawingTransform.translateY;
             return { x: mmToScreenX(sheetX), y: mmToScreenY(sheetY) };
           },
-          (mm) => Math.max(0.5, mmToScreen(mm) * 0.3),
+          (mm) => Math.max(0.5, mmToScreen(mm)),
           (worldHeight) => worldHeight * drawingTransform.scaleFactor * transform.scale,
         );
 
@@ -711,23 +666,24 @@ export function Drawing2DCanvas({
           ctx.globalAlpha = 1;
         }
 
-        // Stroke polygon outlines
+        // Stroke polygon outlines using the shared cut pen (#12697)
         for (const polygon of drawing.cutPolygons) {
-          let strokeColor = '#000000';
-          let lineWeight = 0.5;
+          const pen = resolveDrawingPen('cut', 'visible', polygon.ifcType);
+          let strokeColor = pen.color;
+          let lineWeight = pen.widthMm;
 
           if (overridesEnabled) {
             const elementData: ElementData = {
               expressId: polygon.entityId,
               ifcType: polygon.ifcType, properties: getElementProperties(polygon.entityId),
             };
-            const result = overrideEngine.applyOverrides(elementData);
+            const result = overrideEngine.applyOverrides(elementData, { strokeColor, lineWeight });
             strokeColor = result.style.strokeColor;
-            lineWeight = result.style.lineWeight;
+            lineWeight = Number.isFinite(result.style.lineWeight) ? Math.max(0, result.style.lineWeight) : pen.widthMm;
           }
 
           ctx.strokeStyle = strokeColor;
-          ctx.lineWidth = Math.max(0.5, mmToScreen(lineWeight) * 0.3);
+          ctx.lineWidth = Math.max(0.5, mmToScreen(lineWeight));
           ctx.beginPath();
 
           if (polygon.polygon.outer.length > 0) {
@@ -765,29 +721,12 @@ export function Drawing2DCanvas({
           if (!isFinite(start.x) || !isFinite(start.y) || !isFinite(end.x) || !isFinite(end.y)) continue;
           if (!lineInCullBox(lineBox, start, end)) continue;
 
-          let strokeColor = '#000000';
-          let lineWidth = 0.25;
-          let dashPattern: number[] = [];
-
-          switch (line.category) {
-            case 'cut': lineWidth = 0.5; break;
-            case 'projection': lineWidth = 0.25; break;
-            case 'hidden': lineWidth = 0.18; strokeColor = '#666666'; dashPattern = [4, 2]; break;
-            case 'silhouette': lineWidth = 0.35; break;
-            case 'crease': lineWidth = 0.18; break;
-            case 'boundary': lineWidth = 0.25; break;
-            case 'annotation': lineWidth = 0.13; break;
-          }
-
-          if (line.visibility === 'hidden') {
-            strokeColor = '#888888';
-            dashPattern = [4, 2];
-            lineWidth *= 0.7;
-          }
-
-          ctx.strokeStyle = strokeColor;
-          ctx.lineWidth = Math.max(0.5, mmToScreen(lineWidth) * 0.3);
-          ctx.setLineDash(dashPattern);
+          // Pen from the shared drawing-2d table (#12697); the dash is print mm,
+          // converted to screen px so it scales with the sheet like the export.
+          const pen = resolveDrawingPen(line.category, line.visibility, line.ifcType);
+          ctx.strokeStyle = pen.color;
+          ctx.lineWidth = Math.max(0.5, mmToScreen(pen.widthMm));
+          ctx.setLineDash(pen.dashMm.map((d) => mmToScreen(d)));
 
           const screenStart = modelToScreen(start.x, start.y);
           const screenEnd = modelToScreen(end.x, end.y);
@@ -806,7 +745,7 @@ export function Drawing2DCanvas({
           ifcAnnotationTexts,
           ifcAnnotationFills,
           modelToScreen,
-          (mm) => Math.max(0.5, mmToScreen(mm) * 0.3),
+          (mm) => Math.max(0.5, mmToScreen(mm)),
           (worldHeight) => Math.max(8, worldHeight * drawingTransform.scaleFactor * transform.scale),
         );
 
@@ -1074,17 +1013,18 @@ export function Drawing2DCanvas({
       // 2. STROKE CUT POLYGON OUTLINES (with color from override engine)
       // ═══════════════════════════════════════════════════════════════════════
       for (const polygon of drawing.cutPolygons) {
+        const pen = resolveDrawingPen('cut', 'visible', polygon.ifcType);
         let strokeColor = paperTheme.ink;
-        let lineWeight = 0.5;
+        let lineWeight = pen.widthMm;
 
         if (overridesEnabled) {
           const elementData: ElementData = {
             expressId: polygon.entityId,
             ifcType: polygon.ifcType, properties: getElementProperties(polygon.entityId),
           };
-          const result = overrideEngine.applyOverrides(elementData);
+          const result = overrideEngine.applyOverrides(elementData, { strokeColor, lineWeight });
           strokeColor = result.style.strokeColor;
-          lineWeight = result.style.lineWeight;
+          lineWeight = Number.isFinite(result.style.lineWeight) ? Math.max(0, result.style.lineWeight) : pen.widthMm;
         }
 
         ctx.strokeStyle = strokeColor;
@@ -1133,49 +1073,10 @@ export function Drawing2DCanvas({
 
         // Set line style based on category. Ink follows the paper (#5496):
         // direct mode only, sheet mode above stays black-on-white.
-        let strokeColor = paperTheme.ink;
-        let lineWidth = 0.25;
-        let dashPattern: number[] = [];
-
-        switch (line.category) {
-          case 'cut': lineWidth = 0.5; break;
-          case 'projection':
-            lineWidth = 0.25;
-            strokeColor = paperTheme.ink;
-            break;
-          case 'hidden':
-            lineWidth = 0.18;
-            strokeColor = '#666666';
-            dashPattern = [2, 1];
-            break;
-          case 'silhouette':
-            lineWidth = 0.35;
-            strokeColor = paperTheme.ink;
-            break;
-          case 'crease':
-            lineWidth = 0.18;
-            strokeColor = paperTheme.ink;
-            break;
-          case 'boundary':
-            lineWidth = 0.25;
-            strokeColor = paperTheme.ink;
-            break;
-          case 'annotation':
-            lineWidth = 0.13;
-            strokeColor = paperTheme.ink;
-            break;
-        }
-
-        // Hidden visibility overrides
-        if (line.visibility === 'hidden') {
-          strokeColor = '#888888';
-          dashPattern = [2, 1];
-          lineWidth *= 0.7;
-        }
-
-        ctx.strokeStyle = strokeColor;
-        ctx.lineWidth = lineWidth / transform.scale;
-        ctx.setLineDash(dashPattern.map((d) => d / transform.scale));
+        const pen = resolveDrawingPen(line.category, line.visibility, line.ifcType);
+        ctx.strokeStyle = line.category === 'hidden' || line.visibility === 'hidden' ? pen.color : paperTheme.ink;
+        ctx.lineWidth = pen.widthMm / transform.scale;
+        ctx.setLineDash(pen.dashMm.map((d) => d / transform.scale));
 
         ctx.beginPath();
         ctx.moveTo(line.line.start.x, line.line.start.y);
@@ -1407,10 +1308,7 @@ export function Drawing2DCanvas({
       const p1 = cloud.points[0];
       const p2 = cloud.points[1];
 
-      // Determine arc radius based on rectangle size (in drawing coords)
-      const rectW = Math.abs(p2.x - p1.x);
-      const rectH = Math.abs(p2.y - p1.y);
-      const arcRadius = Math.min(rectW, rectH) * 0.15 || 0.2;
+      const arcRadius = cloudArcRadius(p1, p2);
 
       // Draw cloud fill
       ctx.globalAlpha = 0.05;

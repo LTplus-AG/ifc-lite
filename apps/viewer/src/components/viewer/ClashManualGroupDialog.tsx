@@ -2,7 +2,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useTranslation } from '@/i18n';
@@ -26,9 +27,7 @@ export function ClashManualGroupDialog({
 }: ClashManualGroupDialogProps) {
   const { t } = useTranslation();
   const [name, setName] = useState(initialName);
-  useEffect(() => {
-    if (open) setName(initialName);
-  }, [open, initialName]);
+  if (useChanged([open, initialName]) && open) setName(initialName);
 
   const submit = (): void => {
     const trimmed = name.trim();

@@ -116,7 +116,9 @@ fn collect_door_topology(
         &mut scanned.decoder,
         spatial,
     );
+    inputs.collect_curtain_panels(&scanned.spans.aggregate_rels, &mut scanned.decoder);
     inputs.collect_boundaries(content, &mut scanned.decoder);
+    inputs.collect_finish_walls(content, &mut scanned.decoder);
     scanned.jobs.retain(|job| inputs.needs_mesh(job.id));
     sink.on_door_topology_inputs(inputs);
 }

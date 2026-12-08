@@ -250,6 +250,7 @@ nav:
   - Architecture:
     - Overview: architecture/overview.md
     - Viewer Automation (Proposed): architecture/viewer-automation-plan.md
+    - Parametric Objects (moved): architecture/parametric-objects/README.md
     - A2UI Result Surfaces: architecture/a2ui.md
     - Data Flow: architecture/data-flow.md
     - Parsing Pipeline: architecture/parsing-pipeline.md
@@ -337,7 +338,9 @@ nav:
     - Development Setup: contributing/setup.md
     - Testing: contributing/testing.md
     - CI Cache Measurements: contributing/ci-cache-measurements.md
+    - Queue Cutover and Rollback: contributing/queue-cutover-rollback-rehearsal.md
     - Collaboration Testing: contributing/collaboration-testing.md
     - Release Process: contributing/release.md
     - Queue Shadow Comparison: contributing/queue-shadow-comparison.md
     - Contributor License Agreement: contributing/cla.md
+    - Native Merge Queue Fallback Drill: contributing/queue-native-fallback-drill.md

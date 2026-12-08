@@ -109,7 +109,7 @@ function prepareColdResidency(): Promise<void> {
     });
 }
 const coldResidencyDeps = {
-  selectEvictions, hashGeometry, copyMeshShell, repartitionHydratedRecoveryBucket,
+  selectEvictions, hashGeometry, copyMeshShell: (mesh: MeshData) => materializeCompactMeshes([copyMeshShell(mesh)])[0], repartitionHydratedRecoveryBucket, // a cache v29 compact member is f32 again
   latticeSuffix: LATTICE_KEY_SUFFIX, vertexBytes: BATCH_CONSTANTS.BYTES_PER_VERTEX,
 };
 
@@ -320,6 +320,7 @@ export class Scene {
   private readonly snapshots = new SceneSnapshotLifecycle(this as unknown as SceneSnapshotHost);
   /** Meshes drawn from compact pages instead of buckets, and the way back (scene-compact.ts); null until `loadCompactPages` resolved and a mesh was queued. */
   private compact: SceneCompact | null = null;
+  private compactPages(): SceneCompact | null { return (this.compact ??= createCompactPages(this as unknown as SceneCompactHost)); } // also scene-snapshot-lifecycle.ts's host
   private nextSplitId: number = 0; // Monotonic counter for sub-bucket keys
   private nextBatchId: number = 0; // Monotonic counter for unique batch identifiers
   // Per-model shared origins keep all colours and highlights bit-coincident
@@ -1824,7 +1825,7 @@ export class Scene {
    */
   queueMeshes(meshes: MeshData[]): void {
     this.triangleCounts.noteSources(meshes, true); this.geometryChanges.changed();
-    meshes = (this.compact ??= createCompactPages(this as unknown as SceneCompactHost))?.take(meshes) ?? materializeCompactMeshes(meshes);
+    meshes = this.compactPages()?.take(meshes) ?? materializeCompactMeshes(meshes);
     for (let i = 0; i < meshes.length; i++) {
       const fragments = this.splitMeshForStreaming(meshes[i]);
       for (let j = 0; j < fragments.length; j++) {
@@ -2066,7 +2067,8 @@ export class Scene {
       return Promise.resolve();
     }
     this.compact?.settle(device, pipeline);
-    if (!this.hasStreamingFragments()) { trace?.end(span); return Promise.resolve(); }
+    // A compact load with no stream (all on pages, queued, or moved to buckets by the settle): no rebuild, but its armed capture ends here (`not-exact`).
+    if (!this.hasStreamingFragments()) { if (this.compact?.took) this.snapshots.completeCapture(this.snapshots.beginFinalize(0), trace, span); trace?.end(span); return Promise.resolve(); }
     // Mark the rebuild as in-flight: the preamble empties streamingFragments
     // synchronously, so settle-sensitive consumers need this flag until the
     // time-sliced rebuild swaps the new batch array in.

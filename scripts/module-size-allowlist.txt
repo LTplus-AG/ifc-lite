@@ -102,11 +102,11 @@
    525 apps/viewer/src/hooks/ingest/pointCloudIngest.ts
    461 apps/viewer/src/hooks/useAnnotation2D.ts
   1067 apps/viewer/src/hooks/useDrawingExport.ts
-   998 apps/viewer/src/hooks/useDrawingGeneration.ts
+   989 apps/viewer/src/hooks/useDrawingGeneration.ts
    525 apps/viewer/src/hooks/useIfcFederation.ts
   2168 apps/viewer/src/hooks/useIfcLoader.ts
    456 apps/viewer/src/hooks/useSymbolicAnnotations.ts
-   633 apps/viewer/src/lib/analytics-scrub.ts
+   431 apps/viewer/src/lib/analytics-scrub.ts
    431 apps/viewer/src/lib/compare/worldPlacement.ts
    501 apps/viewer/src/lib/geo/cesium-bridge.ts
    461 apps/viewer/src/lib/geo/custom-basemap.ts
@@ -167,7 +167,7 @@
    508 packages/data/src/types.ts
    502 packages/drawing-2d/src/dxf/convert.ts
    706 packages/drawing-2d/src/dxf/parser.ts
-   413 packages/drawing-2d/src/dxf/writer.ts
+   411 packages/drawing-2d/src/dxf/writer.ts
    421 packages/drawing-2d/src/edge-extractor.ts
    565 packages/drawing-2d/src/gpu-section-cutter.ts
    470 packages/drawing-2d/src/graphic-overrides/presets.ts
@@ -181,7 +181,6 @@
    599 packages/drawing-2d/src/sheet/title-block-renderer.ts
    489 packages/drawing-2d/src/styles.ts
    489 packages/drawing-2d/src/svg-exporter.ts
-   530 packages/drawing-2d/src/symbols/door-symbol.ts
    805 packages/drawing-2d/src/types.ts
    592 packages/export/src/effective-index.ts
    680 packages/export/src/ifc5-exporter.ts
@@ -204,7 +203,6 @@
    636 packages/ids/src/types.ts
    755 packages/ids/src/validation/validator.ts
    425 packages/ifcx/src/federated-composition.ts
-   693 packages/ifcx/src/index.ts
    749 packages/lists/src/engine.ts
    408 packages/mcp/src/server.ts
    470 packages/mcp/src/tools/layer-review.ts
@@ -238,7 +236,7 @@
    951 packages/renderer/src/pipeline.ts
    465 packages/renderer/src/pointcloud/point-cloud-renderer.ts
    758 packages/renderer/src/pointcloud/point-cloud-spatial-index.ts
-  3591 packages/renderer/src/renderer.ts
+  3589 packages/renderer/src/renderer.ts
    462 packages/renderer/src/scene-raycaster.ts
   3980 packages/renderer/src/scene.ts
    589 packages/renderer/src/section-2d-overlay.ts
@@ -249,7 +247,6 @@
    572 packages/rules/src/filter/filter-evaluate.ts
    587 packages/sandbox/src/bridge-create.ts
    421 packages/sandbox/src/bridge-query.ts
-   484 packages/sandbox/src/bridge-schema.ts
    649 packages/sandbox/src/sandbox.ts
    458 packages/sdk/src/namespaces/bsdd.ts
    732 packages/sdk/src/types.ts

@@ -10,13 +10,13 @@ import { decodeSceneSnapshot, encodeSceneSnapshot, encodeSceneSnapshotInSlices, 
 
 function snapshot(): SceneSnapshot {
   return {
-    policy: 'p', pieceCount: 2, nextSplitId: 3,
+    policy: 'p', pieceCount: 2, paged: new Uint32Array([11, 8, 36, 12, 8, 36]), nextSplitId: 3,
     sharedFrameOrigins: [[0, [1, 2, 3]]],
     activeBuckets: [['base', 'base#2']],
     batches: [{
       key: 'base#2', color: [1, 0, 0, 1], finish: { metallic: 0.5 }, origin: [1, 2, 3],
       bounds: { min: [0, 0, 0], max: [1, 1, 1] }, quantized: { min: [0, 0, 0], step: 0.5 }, modelIndex: 0, vertexBytes: 84,
-      expressIds: new Uint32Array([7, 8]), ordinals: new Uint32Array([1, 0]),
+      expressIds: new Uint32Array([7, 8]), ordinals: new Uint32Array([1, 0]), pieceIndexCounts: new Uint32Array([3, 0]),
       vertexData: new Uint8Array([1, 2, 3, 4, 5]), indices: new Uint32Array([0, 1, 2]), lod1Indices: new Uint32Array([0, 1, 2]),
     }],
     hostData: { any: 'json' },
@@ -66,8 +66,8 @@ describe('scene snapshot format', () => {
   // If this fails you changed what a batch's bytes mean: bump
   // SCENE_SNAPSHOT_REVISION as well as these values, or stale snapshots draw garbage.
   it('pins the layout constants behind the revision', () => {
-    assert.deepStrictEqual([SCENE_SNAPSHOT_REVISION, BATCH_CONSTANTS.BYTES_PER_VERTEX, LOD_MIN_TRIANGLES], [3, 28, 500]);
-    assert.strictEqual(sceneSnapshotPolicy(true, false, null), '3|28|q|nolod|nochunk');
-    assert.strictEqual(sceneSnapshotPolicy(false, true, { cellSize: 40 }), `3|28|f|lod${LOD_MIN_TRIANGLES}|40`);
+    assert.deepStrictEqual([SCENE_SNAPSHOT_REVISION, BATCH_CONSTANTS.BYTES_PER_VERTEX, LOD_MIN_TRIANGLES], [5, 28, 500]);
+    assert.strictEqual(sceneSnapshotPolicy(true, false, null), '5|28|q|nolod|nochunk');
+    assert.strictEqual(sceneSnapshotPolicy(false, true, { cellSize: 40 }), `5|28|f|lod${LOD_MIN_TRIANGLES}|40`);
   });
 });

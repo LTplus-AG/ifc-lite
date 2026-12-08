@@ -343,13 +343,15 @@ export function buildExportPass(input: PassBuildInput): ExportPass {
     styleFlatten: StyleFlatten.fromStore(dataStore, sourceSchema, schema),
   };
   pass.enums.forms.durations.upgradeScale = () => editedTimeScale(dataStore, pass.overlayActive ? mutationView : null, effective);
-  // Structural and document-link prepasses read source types and references, so only an unedited full export arms them.
+  // The source pre-passes below read source types and references, so only an unedited full export arms them.
+  const uneditedFull = () => (!mutationView || !applyMutations) && !options.visibleOnly && !options.deltaOnly && !options.subsetEntityIds && !excludeGeometry;
+  if (schema === 'IFC2X3' && uneditedFull()) pass.enums.curves.fromSource(new SourceRecords(dataStore), sourceSchema, schema); // #12611
   // The schema pair is tested first (the document pairs include the structural ones): no other export reads the options here.
-  if (documentLinksApply(sourceSchema, schema) && (!mutationView || !applyMutations) && !options.visibleOnly && !options.deltaOnly
-    && !options.subsetEntityIds && !excludeGeometry && options.includeRelationships !== false) {
+  if (documentLinksApply(sourceSchema, schema) && uneditedFull() && options.includeRelationships !== false) {
     const source = new SourceRecords(dataStore);
     const pair = (sourceSchema === 'IFC2X3' && schema === 'IFC4') || (sourceSchema === 'IFC4' && schema === 'IFC2X3');
     if (pair) pass.enums.structural.fromStore(dataStore, sourceSchema, schema, source);
+    else pass.enums.structural.nesting.fromStore(source, sourceSchema, schema);
     pass.enums.documents.fromSource(source, sourceSchema, schema); // #10846
   } else if (sourceSchema === 'IFC2X3' && schema === 'IFC4') {
     pass.enums.structural.deferredVarying = { includeRelationships: options.includeRelationships !== false };

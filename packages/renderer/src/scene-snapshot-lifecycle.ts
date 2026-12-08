@@ -6,6 +6,12 @@
  * Scene's side of a finished-scene snapshot. Capture keeps one finalize's
  * merged arrays and reports them; adoption draws a snapshot's batches at once,
  * with buckets that stay pieceless until hydration attaches the source meshes.
+ *
+ * Compact pages (scene-compact.ts) are not in it. They need no finalize merge:
+ * a page is its meshes' records as stored, so a hydrating reopen queues its
+ * compact meshes for pages again (`compactPages().restore`) and the snapshot
+ * holds only the bucket batches, whose pieces are the load's f32 meshes and
+ * the compact ones its settle decoded into buckets (noted as queued pieces).
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
@@ -14,7 +20,7 @@ import type { RenderPipeline } from './pipeline.js';
 import type { BatchedMesh, Mesh } from './types.js';
 import type { SpatialChunkingConfig } from './chunk-grid.js';
 import type { ModelTranslations } from './model-translation.js';
-import { assignSnapshotPieces, FinishedBatchCapture, stageSnapshotBatches, type MergedBatchBytes } from './scene-snapshot-batches.js';
+import { assignSnapshotPieces, FinishedBatchCapture, stageSnapshotBatches, type MergedBatchBytes, pagedIdentities, samePagedIdentities } from './scene-snapshot-batches.js';
 import { sceneSnapshotPolicy, type SceneCaptureCallback, type SceneCaptureDrop, type SceneSnapshot } from './scene-snapshot.js';
 
 interface SnapshotBucket {
@@ -27,7 +33,7 @@ interface SnapshotBucket {
 
 /** The Scene state this module reads and publishes. */
 export interface SceneSnapshotHost {
-  compact: { readonly meshCount: number } | null;
+  compact: { readonly paged: Iterable<MeshData>; readonly settled: boolean } | null;
   quantizedBatchesEnabled: boolean;
   lodBuildsEnabled: boolean;
   spatialChunking: SpatialChunkingConfig | null;
@@ -51,6 +57,8 @@ export interface SceneSnapshotHost {
   removeInstancedTemplatesForModel(modelIndex: number): void;
   addMeshData(meshData: MeshData): void;
   splitMeshForStreaming(meshData: MeshData): MeshData[];
+  /** Scene's compact pages, created on first use; null when the compact module is not loaded. */
+  compactPages(): { restore(meshes: readonly MeshData[]): boolean } | null;
 }
 
 export class SceneSnapshotLifecycle {
@@ -124,7 +132,8 @@ export class SceneSnapshotLifecycle {
         nextSplitId: scene.nextSplitId,
         sourceOf: (piece) => scene.modelTranslations.sourceMesh(piece),
         pristine: scene.dirtyBuckets.size === 0 && scene.coldBuckets.size === 0 && scene.texturedMeshes.length === 0
-          && scene.meshes.length === 0 && x === 0 && y === 0 && z === 0 && (scene.compact?.meshCount ?? 0) === 0, // pages are not in buckets
+          && scene.meshes.length === 0 && x === 0 && y === 0 && z === 0 && scene.compact?.settled !== false, // no page work left that could move a mesh into a bucket
+        paged: scene.compact?.paged ?? [],
         sharedFrameOrigins: scene.sharedFrameOrigins,
         activeBuckets: scene.activeBucketKey,
         buckets: scene.buckets.values(),
@@ -147,7 +156,10 @@ export class SceneSnapshotLifecycle {
   private sceneUnchangedSince(snapshot: SceneSnapshot): () => boolean {
     const scene = this.scene;
     const batchIds = snapshot.batches.map((b) => [b.key, scene.buckets.get(b.key)?.batchedMesh?.id] as const);
-    return () => scene.dirtyBuckets.size === 0 && batchIds.every(([key, id]) => scene.buckets.get(key)?.batchedMesh?.id === id);
+    // The same meshes on pages, by identity: one that left is in a bucket the snapshot lacks, one that arrived is in no record.
+    const paged = new Set(scene.compact?.paged ?? []);
+    const samePaged = (): boolean => { let n = 0; for (const mesh of scene.compact?.paged ?? []) if (++n > paged.size || !paged.has(mesh)) return false; return n === paged.size; };
+    return () => scene.dirtyBuckets.size === 0 && samePaged() && batchIds.every(([key, id]) => scene.buckets.get(key)?.batchedMesh?.id === id);
   }
 
   /**
@@ -195,9 +207,13 @@ export class SceneSnapshotLifecycle {
   hydrate(adoption: object, meshes: readonly MeshData[]): boolean {
     const scene = this.scene;
     if (this.hydration !== adoption || !this.hydration) return false;
-    const assigned = assignSnapshotPieces(this.hydration.snapshot, meshes.flatMap((mesh) => scene.splitMeshForStreaming(mesh)));
+    // Compact meshes are not the snapshot's pieces: they go back to pages, after every check passed.
+    const flat = meshes.filter((mesh) => !mesh.compact), paged = meshes.filter((mesh) => mesh.compact);
+    const { snapshot } = this.hydration;
+    const assigned = assignSnapshotPieces(snapshot, flat.flatMap((mesh) => scene.splitMeshForStreaming(mesh)));
     this.hydration = null;
-    if (!assigned) {
+    // All or nothing, like the pieces: the reopen's compact meshes must have the paged set's structural identity (none missing, none extra).
+    if (!assigned || !samePagedIdentities(pagedIdentities(paged), snapshot.paged) || (paged.length > 0 && !(scene.compactPages()?.restore(paged) ?? false))) {
       scene.clearFlatGeometry();
       return false;
     }

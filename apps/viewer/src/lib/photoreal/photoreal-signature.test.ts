@@ -46,6 +46,18 @@ describe('Render scene signature (#12386)', () => {
     }
   });
 
+  it('sees an in-place edit of the same piece across walks (#12593)', () => {
+    const piece = wall(1, 3);
+    const before = sig([piece]);
+    piece.positions[4] += 1;
+    assert.notEqual(sig([piece]), before, 'cached word views alias the edited buffer');
+    const grey = wall(2, 3);
+    const red: MeshData = { ...wall(3, 3, 30), color: [0.9, 0.1, 0.1, 1] };
+    assert.equal(collectPhotorealScene(source([grey, red])).groups.length, 2);
+    grey.color[0] = 0.9; grey.color[1] = 0.1; grey.color[2] = 0.1;
+    assert.equal(collectPhotorealScene(source([grey, red])).groups.length, 1, 'the material key follows an in-place colour edit');
+  });
+
   it('differs when only the material changes', () => {
     const rough = wall(1, 3);
     rough.material = { metallic: 0, roughness: 0.9 } as MeshData['material'];
@@ -95,23 +107,27 @@ describe('Render scene signature (#12386)', () => {
     assert.equal((await scan)?.signature, expected);
   });
 
-  it('can cancel during the copy of one large mesh', async (t) => {
+  it('can cancel during the copy of one large mesh, leaving later chunks uncopied (#12609)', async (t) => {
     const abort = new AbortController();
-    let copying = false;
+    const piece = wall(1, 3, 0, 30_000);
+    const chunks = Math.ceil(piece.normals.length / 65_535);
+    assert.ok(chunks >= 3, `the mesh spans ${chunks} copy chunks`);
+    let copiedChunks = 0;
+    const subarray = piece.normals.subarray.bind(piece.normals);
+    t.mock.method(piece.normals, 'subarray', (begin?: number, end?: number) => {
+      // Abort after the first chunk is copied, before the collector yields.
+      if (++copiedChunks === 1) queueMicrotask(() => abort.abort());
+      return subarray(begin, end);
+    });
+    // The clock runs only once copying starts, so the first chunk ends a slice.
     let now = 0;
     t.mock.method(performance, 'now', () => {
-      const time = now;
-      if (copying) now += 6;
-      return time;
+      if (copiedChunks > 0) now += 6;
+      return now;
     });
 
-    await assert.rejects(collectPhotorealSceneAsync(source([wall(1, 3, 0, 30_000)]), {}, {
-      signal: abort.signal,
-      onChanged: () => {
-        copying = true;
-        queueMicrotask(() => abort.abort());
-      },
-    }), { name: 'AbortError' });
+    await assert.rejects(collectPhotorealSceneAsync(source([piece]), {}, { signal: abort.signal }), { name: 'AbortError' });
+    assert.equal(copiedChunks, 1, `copied ${copiedChunks} of ${chunks} chunks after the abort`);
   });
 
   it('stops after the walk when unchanged, and says so before copying when not', async () => {

@@ -11,8 +11,8 @@ import { panelTitleKey } from './registry';
 import type { DeferredPanelLoader, PanelModule } from './deferred-panel-modules';
 export type { DeferredPanelLoader } from './deferred-panel-modules';
 
-type DeferredPanelId = 'bcf' | 'validation' | 'lens' | 'gantt' | 'lists' | 'extensions';
-const labels = { bcf: 'BCF panel', validation: 'Validation panel', lens: 'Lens panel', gantt: 'Gantt panel', lists: 'Lists panel', extensions: 'Extensions panel' } as const;
+type DeferredPanelId = 'bcf' | 'validation' | 'lens' | 'gantt' | 'lists' | 'extensions' | 'render';
+const labels = { bcf: 'BCF panel', validation: 'Validation panel', lens: 'Lens panel', gantt: 'Gantt panel', lists: 'Lists panel', extensions: 'Extensions panel', render: 'Render panel' } as const;
 
 // Lives beside PanelHeader, which reads it; re-exported for existing callers.
 export { PanelHostHeaderContext } from '@/components/ui/panel-host-header';

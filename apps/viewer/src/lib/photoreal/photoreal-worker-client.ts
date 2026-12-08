@@ -2,7 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { PhotorealSceneData } from './photoreal-scene.js';
+import type { PhotorealSettings } from './photoreal-settings.js';
+import type { PhotorealHdri } from './photoreal-settings-store.js';
+import { isFreshGroup, type PhotorealSceneData } from './photoreal-scene.js';
 import type {
   PhotorealWorkerCommand, PhotorealWorkerEvent, PhotorealWorkerUpdate, PhotorealWorkerView,
 } from './photoreal-worker-protocol.js';
@@ -18,7 +20,6 @@ export class PhotorealWorkerClient {
 
   constructor(
     overlay: HTMLCanvasElement,
-    maxSamples: number,
     onUpdate: (update: PhotorealWorkerUpdate) => void,
     onError: (error: Error) => void,
   ) {
@@ -56,7 +57,7 @@ export class PhotorealWorkerClient {
       this.worker.onmessageerror = () => fail(new Error('Render worker message could not be read.'));
       this.readyTimer = setTimeout(() => fail(new Error('Render worker initialization timed out.')), READY_TIMEOUT_MS);
       try {
-        this.post({ type: 'init', canvas, maxSamples }, [canvas]);
+        this.post({ type: 'init', canvas }, [canvas]);
       } catch (error) {
         this.worker.terminate();
         fail(error instanceof Error ? error : new Error(String(error)));
@@ -67,8 +68,9 @@ export class PhotorealWorkerClient {
   setScene(scene: PhotorealSceneData): void {
     // The collector owns these fresh arrays. The raster renderer's source
     // buffers and the scene metadata remain available on the main thread.
+    // Retained groups carry no arrays: the worker holds their meshes.
     const transfer = new Set<ArrayBuffer>();
-    for (const { positions, normals, indices } of scene.groups) {
+    for (const { positions, normals, indices } of scene.groups.filter(isFreshGroup)) {
       for (const { buffer } of [positions, normals, indices]) {
         if (buffer instanceof ArrayBuffer) transfer.add(buffer);
       }
@@ -76,6 +78,8 @@ export class PhotorealWorkerClient {
     this.post({ type: 'scene', scene }, [...transfer]);
   }
 
+  setHdri(hdri: PhotorealHdri | null): void { this.post({ type: 'hdri', hdri }); }
+  setDisplay(settings: PhotorealSettings): void { this.post({ type: 'display', settings }); }
   run(view: PhotorealWorkerView): void { this.post({ type: 'run', view }); }
   pause(): void { this.post({ type: 'pause' }); }
 

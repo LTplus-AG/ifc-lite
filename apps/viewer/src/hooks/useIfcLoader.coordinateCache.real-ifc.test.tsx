@@ -14,6 +14,7 @@ import { getCached, deleteCached } from '@/services/cacheService.js';
 import { useViewerStore } from '@/store';
 import { resolveLoadTessellationTier } from '@/store/constants.js';
 import { buildGeometryCacheKey } from './geometryCacheKey.js';
+import { compactGeometryExpected } from '../utils/compactGeometryLoad.js';
 import * as harness from '@/test/blank-ifc-loader-harness.js';
 import { installRealCacheCompressionTransport } from '@/test/cache-compression-transport.js';
 
@@ -40,7 +41,7 @@ it('#7239 real C20 canonical fresh load and automatic cache reload retain comple
     const state = useViewerStore.getState();
     const key = buildGeometryCacheKey(bytes.length, computeSourceFingerprint(bytes).hex,
       state.mergeLayers, undefined, state.geometryMode === 'fast',
-      resolveLoadTessellationTier(bytes.length / (1024 * 1024), state.geometryMode));
+      resolveLoadTessellationTier(bytes.length / (1024 * 1024), state.geometryMode), compactGeometryExpected('primary', bytes.length));
     const transport = installRealCacheCompressionTransport();
     try {
       await deleteCached(key);

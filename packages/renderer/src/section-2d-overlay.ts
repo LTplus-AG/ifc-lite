@@ -298,13 +298,10 @@ export class Section2DOverlayRenderer {
    * every line draw bails on the same condition it always did.
    */
   private lineResources(pipeline: GPURenderPipeline | null = this.linePipeline): SectionLinePipelineResources | null {
-    if (!pipeline || !this.uniformBuffer || !this.bindGroup) return null;
+    if (!pipeline || !this.uniformBuffer || !this.bindGroup || !this.bindGroupLayout) return null;
     return {
-      device: this.device,
-      pipeline,
-      bindGroup: this.bindGroup,
-      uniformBuffer: this.uniformBuffer,
-      uniformStride: this.uniformStride,
+      device: this.device, pipeline, bindGroupLayout: this.bindGroupLayout,
+      bindGroup: this.bindGroup, uniformBuffer: this.uniformBuffer, uniformStride: this.uniformStride,
     };
   }
 

@@ -21,6 +21,8 @@ export const ribbonToolbarFr = {
   'ribbon.commandsShortcut': 'Ctrl+K',
   'ribbon.infoTooltip': 'Informations (?)',
   'ribbon.expand': 'Développer le ruban',
+  'ribbon.scrollStart': 'Faire défiler le ruban vers le début',
+  'ribbon.scrollEnd': 'Afficher plus de commandes',
   'ribbon.collapse': 'Réduire le ruban',
   'ribbon.notice.message': 'Le ruban conserve les mêmes commandes, regroupées par tâche.',
   'ribbon.notice.showTour': 'Montrez-moi ce qui a changé de place',

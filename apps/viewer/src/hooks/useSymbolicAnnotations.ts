@@ -10,7 +10,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { meshedFillItems } from './symbolic-meshed-fills.js';
 import type { DrawingLine2D } from '@ifc-lite/renderer';
 import { useViewerStore } from '@/store';
-import { useShallow } from 'zustand/react/shallow';
+import { effectiveIsolatedIds } from '@/lib/effective-isolation';
+import { useVisibilityState } from './useViewerSelectors.js';
+import { useVisibilityIsolation } from './useVisibilityIsolation.js';
+import { makeHiddenOwnerPredicate, NO_HIDES, useHiddenOwnerSets, type SymbolicVisibility } from './symbolic-owner-visibility.js';
 import {
   useSymbolicActiveStores,
   type SymbolicActiveStore,
@@ -95,44 +98,6 @@ function useAnnotationParseTrigger(enabled: boolean, stores: SymbolicActiveStore
   }, [enabled, stores]);
 
   return version;
-}
-
-/** Visibility follows meshes, including isolation (#8767). The old #1480
- * exception assumed annotations were absent from the spatial hierarchy.
- * The parser includes every contained element in byStorey, so storey solo
- * keeps its annotations; uncontained annotations drop just like meshes.
- * Grid references honour hides and lenses, but bypass isolation. */
-type SymbolicVisibility = { hidden?: ReadonlySet<number> | null; isolated?: ReadonlySet<number> | null };
-const EMPTY_OWNER_IDS: ReadonlySet<number> = new Set();
-const NO_HIDES = { global: EMPTY_OWNER_IDS, lens: EMPTY_OWNER_IDS };
-
-interface HiddenOwnerSets {
-  global: ReadonlySet<number>;
-  lens: ReadonlySet<number>;
-}
-
-function useHiddenOwnerSets(visibility?: SymbolicVisibility): HiddenOwnerSets {
-  return useViewerStore(
-    useShallow((s) => ({
-      global: visibility?.hidden === undefined ? s.hiddenEntities : visibility.hidden ?? EMPTY_OWNER_IDS,
-      lens: s.lensHiddenIds,
-    })),
-  );
-}
-
-/** Build a per-store predicate: is this annotation owner (LOCAL express id)
- *  currently hidden or outside isolation? Undefined when neither applies. */
-function makeHiddenOwnerPredicate(
-  entry: SymbolicActiveStore,
-  sets: HiddenOwnerSets,
-  isolated?: ReadonlySet<number> | null,
-): ((ownerId: number) => boolean) | undefined {
-  if (sets.global.size === 0 && sets.lens.size === 0 && isolated == null) return undefined;
-  const offset = entry.idOffset;
-  return (ownerId: number): boolean => {
-    const globalId = ownerId + offset;
-    return sets.global.has(globalId) || sets.lens.has(globalId) || (isolated != null && !isolated.has(globalId));
-  };
 }
 
 /** Resolve the world-space Y for a storey bucket.
@@ -294,6 +259,9 @@ export function useSymbolicAnnotationsForDrawing(params: {
 }): DrawingAnnotationData {
   const { enabled, axis, sectionPosWorld, viewDepth, flipped, fallbackY = 0 } = params;
   const stores = useSymbolicActiveStores();
+  const { hiddenEntities, isolatedEntities } = useVisibilityState();
+  const isolated = effectiveIsolatedIds(useVisibilityIsolation(), isolatedEntities);
+  const hiddenSets = useHiddenOwnerSets({ hidden: hiddenEntities });
   const version = useAnnotationParseTrigger(enabled, stores);
 
   return useMemo(() => {
@@ -342,11 +310,11 @@ export function useSymbolicAnnotationsForDrawing(params: {
     // output drawn underneath. Y stays put (the cutter only flips U).
     const pushLine = flipped
       ? (ln: DrawingLine2D) => lines.push({
+          ...ln,
           line: {
             start: { x: -ln.line.start.x, y: ln.line.start.y },
             end:   { x: -ln.line.end.x,   y: ln.line.end.y   },
           },
-          category: ln.category,
         })
       : (ln: DrawingLine2D) => lines.push(ln);
     const pushText = flipped
@@ -368,39 +336,35 @@ export function useSymbolicAnnotationsForDrawing(params: {
       const cached = placedSymbols(getDisplayParseFor({ store: entry.store, mutationView: entry.mutationView }), entry.translation, fallbackY);
       if (!cached) continue;
 
-      // Drawing-2D pulls BOTH annotation and grid buckets (issue #862
-      // split them at parse time so the 3D viewport can clip them
-      // separately — the 2D Section panel still wants the combined
-      // overlay).
-      const collectBucket = (bucket: AnnotationsForStorey) => {
-        const bucketY = resolveBucketY(bucket.storeyElevation, fallbackY);
-        if (bucketY < rangeMin || bucketY > rangeMax) return;
-        for (const ln of bucket.lines) pushLine(ln);
-        for (const t of bucket.texts) pushText(t);
-        for (const f of bucket.fills) pushFill(f);
+      const annotationHidden = makeHiddenOwnerPredicate(entry, hiddenSets, isolated);
+      const gridHidden = makeHiddenOwnerPredicate(entry, hiddenSets);
+      const collect = (
+        bucket: Pick<AnnotationsForStorey, 'lines' | 'texts' | 'fills'>,
+        isHidden: ((ownerId: number) => boolean) | undefined,
+        y: number,
+      ) => {
+        if (y < rangeMin || y > rangeMax) return;
+        for (const ln of bucket.lines) if (ln.ownerId === undefined || !isHidden?.(ln.ownerId)) pushLine(ln);
+        for (const t of bucket.texts) if (!isHidden?.(t.ownerId)) pushText(t);
+        for (const f of bucket.fills) if (!isHidden?.(f.ownerId)) pushFill(f);
       };
-      for (const bucket of cached.byStorey.values()) collectBucket(bucket);
-      for (const bucket of cached.gridByStorey.values()) collectBucket(bucket);
-
-      // Loose annotations have no resolvable storey — include them if the
-      // fallback Y lands in the view range. That keeps malformed exports
-      // (e.g. 3DEXPERIENCE files with orphaned storeys) usable when the
-      // user is looking at the storey the fallback resolves to.
-      if (fallbackY >= rangeMin && fallbackY <= rangeMax) {
-        for (const ln of cached.loose) pushLine(ln);
-        for (const t of cached.looseTexts) pushText(t);
-        for (const f of cached.looseFills) pushFill(f);
-        for (const ln of cached.gridLoose) pushLine(ln);
-        for (const t of cached.gridLooseTexts) pushText(t);
-        for (const f of cached.gridLooseFills) pushFill(f);
+      for (const bucket of cached.byStorey.values()) {
+        collect(bucket, annotationHidden, resolveBucketY(bucket.storeyElevation, fallbackY));
       }
+      for (const bucket of cached.gridByStorey.values()) {
+        collect(bucket, gridHidden, resolveBucketY(bucket.storeyElevation, fallbackY));
+      }
+
+      // Loose primitives have no resolvable storey, so use the fallback elevation.
+      collect({ lines: cached.loose, texts: cached.looseTexts, fills: cached.looseFills }, annotationHidden, fallbackY);
+      collect({ lines: cached.gridLoose, texts: cached.gridLooseTexts, fills: cached.gridLooseFills }, gridHidden, fallbackY);
     }
 
     if (lines.length === 0 && texts.length === 0 && fills.length === 0) {
       return EMPTY_DRAWING_ANNOTATIONS;
     }
     return { lines, texts, fills };
-  }, [enabled, axis, sectionPosWorld, viewDepth, flipped, fallbackY, stores, version]);
+  }, [enabled, axis, sectionPosWorld, viewDepth, flipped, fallbackY, stores, version, hiddenSets, isolated]);
 }
 
 /**

@@ -55,7 +55,7 @@ import { scanOutlineDxfLayers, type ScanOutlineLayer } from '@/lib/scan-outline/
 import { boundsWithDimensions, dimensionsToSvg, drawDimensionsPdf } from '@/lib/export/dimension-export';
 import { boundsWithLevelMarkers, drawLevelMarkersPdf, levelMarkersToSvg, preparePdfLevelMarkers, sheetLevelMarkersSvg } from '@/lib/export/level-marker-export';
 import { noticeOtherCutDimensionsLeftOut, useExportDimensionGraphics, withIfcDimensionLabels, type ExportDimensionGraphics } from '@/hooks/useExportDimensions';
-import { dimensionLabelStore } from '@/lib/drawing/ifc-dimension-labels';
+import { dimensionLabelMutationView, dimensionLabelStore } from '@/lib/drawing/ifc-dimension-labels';
 
 type DrawingSvg = { svg: string; warnings: string[] };
 
@@ -180,10 +180,11 @@ export function createDrawingExport({
   // ANCHOR model's, not necessarily the legacy store's. Read the same store
   // fields ViewportContainer's Cesium georef memo reads so
   // `resolveDxfExportGeoreference` sees the identical inputs.
-  const { models: storeModels, anchorModelIdOverride, georefMutations } = useViewerStore.getState();
+  const state = useViewerStore.getState();
+  const { models: storeModels, anchorModelIdOverride, georefMutations } = state;
   // The writers also label the drawing's IfcAnnotation DIMENSION lines (#13078); the export menu counts only placed dimensions.
   const writerDimensionGraphicsAt = withIfcDimensionLabels(services.dimensionGraphicsAt,
-    dimensionLabelStore(storeModels.size, ifcDataStore), drawing?.lines ?? [], displayOptions.showHiddenLines);
+    dimensionLabelStore(storeModels.size, ifcDataStore), drawing?.lines ?? [], displayOptions.showHiddenLines, dimensionLabelMutationView(state));
 
   // One properties cache per export, shared by every cut polygon it styles.
   const cutPolygonStyleContext = (): CutPolygonStyleContext => {

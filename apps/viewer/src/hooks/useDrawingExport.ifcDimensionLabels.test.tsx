@@ -7,6 +7,7 @@
 import '@/test/setup-dom.js';
 import { it } from 'node:test';
 import assert from 'node:assert/strict';
+import { MutablePropertyView } from '@ifc-lite/mutations';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { GraphicOverrideEngine, parseDxf, DEFAULT_SECTION_CONFIG, type Drawing2D, type DrawingLine } from '@ifc-lite/drawing-2d';
 import { useViewerStore } from '@/store';
@@ -126,4 +127,21 @@ it('a server-parsed store is read from its ObjectType column, with no source byt
   const parsed = await parse('.MILLI.');
   const server = { ...parsed, source: new Uint8Array(0), entities: { ...parsed.entities, getObjectType: (id: number) => (id === 10 ? 'DIMENSION' : '') } } as unknown as IfcDataStore;
   assert.deepEqual((await svgTexts(server, dimensionAndLeader)).map((t) => t.value), ['4262']);
+});
+
+it('exports dimension labels using the current ObjectType edit in both directions (PR #13115)', async () => {
+  const store = await parse('.MILLI.');
+  const view = new MutablePropertyView(null, 'legacy');
+  const { mutationViews } = useViewerStore.getState();
+  useViewerStore.setState({ mutationViews: new Map([['legacy', view]]) });
+  try {
+    assert.deepEqual((await svgTexts(store, dimensionAndLeader)).map((t) => t.value), ['4262']);
+    view.setAttribute(11, 'ObjectType', 'DIMENSION');
+    assert.deepEqual((await svgTexts(store, dimensionAndLeader)).map((t) => t.value), ['4262', '1000']);
+    view.setAttribute(11, 'ObjectType', 'LEADER');
+    view.setAttribute(10, 'ObjectType', 'LEADER');
+    assert.deepEqual(await svgTexts(store, dimensionAndLeader), []);
+  } finally {
+    useViewerStore.setState({ mutationViews });
+  }
 });

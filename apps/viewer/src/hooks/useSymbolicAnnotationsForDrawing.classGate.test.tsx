@@ -125,6 +125,11 @@ DATA;
 #204=IFCSHAPEREPRESENTATION(#2,'Annotation','Annotation2D',(#203));
 #205=IFCPRODUCTDEFINITIONSHAPE($,$,(#204));
 #206=IFCANNOTATION('AnnoText00000000000001',$,'Label',$,$,#40,#205);
+#207=IFCCARTESIANPOINT((4.,1.,0.));
+#208=IFCPOLYLINE((#200,#207));
+#209=IFCSHAPEREPRESENTATION(#2,'Annotation','Annotation2D',(#208));
+#210=IFCPRODUCTDEFINITIONSHAPE($,$,(#209));
+#211=IFCANNOTATION('AnnoLine00000000000001',$,'Dimension',$,'DIMENSION',#40,#210);
 ENDSEC;
 END-ISO-10303-21;
 `;
@@ -224,4 +229,25 @@ describe('useSymbolicAnnotationsForDrawing driven by symbolicAnnotationsOverlayE
       await cleanup();
     }
   });
+});
+
+it('filters a DIMENSION overlay line by owner hides and isolation (#13078, PR #13115)', async () => {
+  useViewerStore.setState({ ifcDataStore: await parseAnnotationStore() });
+  const { waitFor, cleanup } = await runHarness(true);
+  const hasDimensionLine = (data: DrawingAnnotationData) => data.lines.some((line) => line.ownerId === 211);
+  const { hiddenEntities, isolatedEntities } = useViewerStore.getState();
+  try {
+    assert.ok(hasDimensionLine(await waitFor(hasDimensionLine)), 'the parsed dimension must be visible first');
+    await act(async () => { useViewerStore.setState({ hiddenEntities: new Set([211]) }); });
+    assert.equal(hasDimensionLine(await waitFor(() => true)), false, 'a hidden owner loses its line');
+    await act(async () => { useViewerStore.setState({ hiddenEntities: new Set(), isolatedEntities: new Set([206]) }); });
+    const isolated = await waitFor(() => true);
+    assert.equal(hasDimensionLine(isolated), false, 'an owner outside isolation loses its line');
+    assert.ok(isolated.texts.some((text) => text.ownerId === 206), 'the isolated owner stays visible');
+    await act(async () => { useViewerStore.setState({ isolatedEntities: null }); });
+    assert.ok(hasDimensionLine(await waitFor(hasDimensionLine)), 'clearing isolation restores the dimension');
+  } finally {
+    await cleanup();
+    useViewerStore.setState({ hiddenEntities, isolatedEntities });
+  }
 });

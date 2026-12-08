@@ -13,7 +13,7 @@ import { toast } from '@/components/ui/toast';
 import { useIfc } from '@/hooks/useIfc';
 import { useTranslation } from '@/i18n';
 import { drawingAnnotationFrame } from '@/lib/model-placement/drawing-annotation-frame';
-import { dimensionLabelStore, drawingAnnotationSegments, ifcDimensionLabels as labelIfcDimensions } from '@/lib/drawing/ifc-dimension-labels';
+import { dimensionLabelMutationView, dimensionLabelStore, drawingAnnotationSegments, ifcDimensionLabels as labelIfcDimensions } from '@/lib/drawing/ifc-dimension-labels';
 import { useSymbolicAnnotationsForDrawing, symbolicAnnotationsOverlayEnabled } from '@/hooks/useSymbolicAnnotations';
 import { useDxfMapToWorldTransform } from '@/hooks/useDxfUnderlay';
 import { centerDxfPlacement } from '@/lib/drawing/center-dxf';
@@ -49,16 +49,14 @@ export function useDrawingLayers(vm: DrawingViewModel) {
     fallbackY: ifcAnnotationsForDrawing.fallbackY,
   });
 
-  // Length labels for IfcAnnotation DIMENSION lines (#13078), from the drawing's own lines (symbolic
-  // plans, also exported), else the overlay's: one source per annotation, so a label is never doubled.
+  // Overlay-only linework stays a canvas reference. Dimension labels follow the drawing's exported lines.
+  const dimensionMutations = useViewerStore(dimensionLabelMutationView);
+  const mutationVersion = useViewerStore((s) => s.mutationVersion);
   const ifcDimensionLabels = useMemo(() => {
-    const lines = drawing?.lines ?? [];
-    const owners = new Set(drawingAnnotationSegments(lines, true).map((s) => s.owner)); // a hidden line still owns its annotation
-    const drawn = drawingAnnotationSegments(lines, displayOptions.showHiddenLines);
-    const overlay = ifcAnnotationData.lines.filter((l) => !owners.has(l.ownerId))
-      .map((l) => ({ owner: l.ownerId, start: l.line.start, end: l.line.end }));
-    return labelIfcDimensions(dimensionLabelStore(models.size, ifcDataStore), [...drawn, ...overlay]);
-  }, [models.size, ifcDataStore, drawing, displayOptions.showHiddenLines, ifcAnnotationData.lines]);
+    void mutationVersion; // The mutation view is edited in place.
+    return labelIfcDimensions(dimensionLabelStore(models.size, ifcDataStore),
+      drawingAnnotationSegments(drawing?.lines ?? [], displayOptions.showHiddenLines), dimensionMutations);
+  }, [models.size, ifcDataStore, drawing, displayOptions.showHiddenLines, dimensionMutations, mutationVersion]);
 
   const dxfUnderlayData = vm.dxfUnderlayData;
 

@@ -14,6 +14,7 @@ import { axisFlipForSection, type SectionAxis } from '@/hooks/pdfSectionLayout';
 import { toast } from '@/components/ui/toast';
 import type { UseTranslationResult } from '@/i18n';
 import type { IfcDataStore } from '@ifc-lite/parser';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { DrawingLine } from '@ifc-lite/drawing-2d';
 import { drawingAnnotationSegments, ifcDimensionLabels } from '@/lib/drawing/ifc-dimension-labels';
 import type { Dimension2D } from '@/store/slices/drawing2DDimensions';
@@ -54,10 +55,11 @@ export function withIfcDimensionLabels(
   store: IfcDataStore | null | undefined,
   lines: readonly DrawingLine[],
   showHiddenLines: boolean,
+  mutationView?: MutablePropertyView,
 ): ExportDimensionGraphics {
   let labels: Dimension2D[] | undefined;
   return (paperScale, flip) => {
-    labels ??= ifcDimensionLabels(store, drawingAnnotationSegments(lines, showHiddenLines));
+    labels ??= ifcDimensionLabels(store, drawingAnnotationSegments(lines, showHiddenLines), mutationView);
     const placed = dimensionGraphicsList(labels, {
       paperScale,
       format: () => '',

@@ -13,6 +13,8 @@
  */
 
 import { extractEntityAttributesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
+import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { getLegacyMutationView } from '@/sdk/adapters/model-compat';
 import { getIfcLengthUnitScale } from '@/lib/geo/effective-georef';
 import type { Dimension2D } from '@/store/slices/drawing2DDimensions';
 
@@ -61,13 +63,24 @@ function segmentKey(owner: number, a: Pt, b: Pt): string {
 }
 
 /** One label per distinct segment of a DIMENSION annotation, in drawing metres. */
-export function ifcDimensionLabels(store: IfcDataStore | null | undefined, segments: readonly OwnedSegment[]): Dimension2D[] {
+export function ifcDimensionLabels(store: IfcDataStore | null | undefined, segments: readonly OwnedSegment[], view?: MutablePropertyView): Dimension2D[] {
   if (!store) return [];
   const unitScale = getIfcLengthUnitScale(store);
   const seen = new Set<string>();
+  const effectiveVerdicts = new Map<number, boolean>();
   const labels: Dimension2D[] = [];
   for (const { owner, start: a, end: b } of segments) {
-    if (owner === undefined || !isDimensionAnnotation(store, owner)) continue;
+    if (owner === undefined) continue;
+    let dimension = effectiveVerdicts.get(owner);
+    if (dimension === undefined) {
+      const objectType = view?.getAttributeMutationsForEntity(owner)
+        .find(({ name }) => name === 'ObjectType')?.value;
+      dimension = objectType === undefined
+        ? isDimensionAnnotation(store, owner)
+        : store.entities.getTypeName(owner) === 'IfcAnnotation' && objectType.trim().toUpperCase() === 'DIMENSION';
+      effectiveVerdicts.set(owner, dimension);
+    }
+    if (!dimension) continue;
     const length = Math.hypot(b.x - a.x, b.y - a.y);
     if (!Number.isFinite(length) || length <= 0) continue;
     const key = segmentKey(owner, a, b);
@@ -88,6 +101,15 @@ export function ifcDimensionLabels(store: IfcDataStore | null | undefined, segme
  */
 export function dimensionLabelStore(modelCount: number, store: IfcDataStore | null | undefined): IfcDataStore | null {
   return modelCount > 1 ? null : store ?? null;
+}
+
+/** Edits belong to the same single source as the line ids. */
+export function dimensionLabelMutationView(state: {
+  models: ReadonlyMap<string, unknown>;
+  mutationViews: ReadonlyMap<string, MutablePropertyView>;
+}): MutablePropertyView | undefined {
+  const modelId = state.models.keys().next().value;
+  return modelId === undefined ? getLegacyMutationView(state.mutationViews) : state.mutationViews.get(modelId);
 }
 
 /** The segments of the drawing's own IfcAnnotation lines (symbolic plan mode) that are drawn. */

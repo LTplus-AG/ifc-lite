@@ -24,7 +24,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::guid::extract_global_id_fast;
+use super::guid::{extract_global_id_fast, Origin};
 use super::line_edit::{arg_refs, classify_refs, RefSlot};
 use super::plan::{next_offset, resolve_included, unify_spatial, ModelIndex};
 use super::spatial::{nth_attr, ContainerMergeStrategy, SpatialLookup, StoreyMergeStrategy};
@@ -74,6 +74,8 @@ struct DropCtx<'a> {
     /// Per model: its unit verdict (same one the emit loop uses, from
     /// `units::resolve_model_modes`).
     modes: &'a [ModelUnitMode],
+    /// Per model: its source, for the content comparison (#12648).
+    origins: &'a [Origin<'a>],
     /// The unit every compatible model is recorded in.
     primary_scale: f64,
     /// The output schema, to tell which models are exported across schemas.
@@ -115,6 +117,7 @@ pub(super) fn plan_drops(
     opts: &MergedOptions,
     spatial_lookup: &SpatialLookup,
     modes: &[ModelUnitMode],
+    origins: &[Origin],
 ) -> Option<DropPlan> {
     if !opts.drop_empty_containers {
         return None;
@@ -128,6 +131,7 @@ pub(super) fn plan_drops(
         merge_buildings: opts.merge_buildings,
         merge_storeys: opts.merge_storeys,
         modes,
+        origins,
         primary_scale,
         schema: &schema,
     }))
@@ -147,6 +151,7 @@ fn plan_container_drops(models: &[MergedModel], ctx: &DropCtx) -> DropPlan {
 
     for (i, model) in models.iter().enumerate() {
         let index = ModelIndex::build(model.content);
+        ctx.origins[i].share(&index); // content keys read members through it (#12648)
         // `None`: this pre-pass recomputes the SAME reachable set the emit
         // loop in `mod.rs` computes for real (same rule, one home, per the
         // comment below) and that loop's own `resolve_included` call already
@@ -181,7 +186,8 @@ fn plan_container_drops(models: &[MergedModel], ctx: &DropCtx) -> DropPlan {
         // GlobalId unification the emit loop is sure to repeat (#5937).
         let schemas = (crate::schema_convert::canon(&detect_schema(model.content)), crate::schema_convert::canon(ctx.schema));
         let scale = mode.map_or(1.0, |m| m.scale);
-        let guid_model = GuidModel { index: &index, included: &included, remap: &remap, first: i == 0, compatible, base, scale, schemas };
+        let salt = super::plan::model_salt(model, i);
+        let guid_model = GuidModel { index: &index, included: &included, remap: &remap, first: i == 0, compatible, base, scale, origin: &ctx.origins[i], salt: &salt, schemas };
         let mut resolved = guids.plan(&guid_model);
         resolved.extend(remap.iter().map(|(&k, &v)| (k, v)));
         let withheld = claims.withheld(&index, &included, &resolved, base, i > 0 && compatible);

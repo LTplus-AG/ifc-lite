@@ -64,6 +64,9 @@ export interface WorkerCountResult {
  * and host capability. Pure function — the only side effect is the chosen
  * number. All inputs validated, result clamped to `[minWorkers, maxWorkers]`.
  */
+/** Shard-scan window an out-of-core worker's wasm heap keeps: a sub-window of at most 32 MiB plus its 1 MiB margin. */
+const OOC_SCAN_WINDOW_MB = 33;
+
 export function computeWorkerCount(inputs: WorkerCountInputs): WorkerCountResult {
   const fileSizeMB = Math.max(0, inputs.fileSizeMB);
   const cores = Math.max(1, Math.floor(inputs.cores));
@@ -154,8 +157,10 @@ export function computeWorkerCount(inputs: WorkerCountInputs): WorkerCountResult
     && inputs.oocArenaBudgetMB > 0
     ? inputs.oocArenaBudgetMB
     : defaultOocArenaMB;
+  // An out-of-core worker's wasm heap holds its arena and, from the shard scan, a window of at most 32 MiB plus its
+  // first margin; a wasm heap never shrinks, so both count.
   const perWorkerMB = inputs.outOfCore
-    ? Math.max(96, oocArenaMB * 1.4)
+    ? Math.max(96, oocArenaMB * 1.4) + OOC_SCAN_WINDOW_MB
     : Math.max(64, fileSizeMB * 1.5);
   const remaining = totalRAMmb - reservedHeadroomMB - mainBudgetMB;
   const memoryCap = remaining > 0

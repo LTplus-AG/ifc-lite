@@ -1,0 +1,5 @@
+---
+"@ifc-lite/viewer": patch
+---
+
+Generate Schedule no longer crashes with "RangeError: Invalid time value" when the start date has a 5-digit year or the days per group and lag push the finish past year 9999. Any start or finish outside years 0000-9999 now gives an empty preview: the dialog says the dates can't be scheduled and keeps Generate disabled, and the `schedule.generatePreview` and `schedule.generate` agent operations refuse the input instead of returning or committing `NaN` or `+010000` task dates. The start field also keeps showing a 5-digit year instead of going blank.

@@ -107,8 +107,13 @@ export interface GeneratePreview {
   productCount: number;
   /** ISO datetime of the overall schedule finish (after lag, last group end). */
   finishDate: string;
-  /** When true, spatialHierarchy was missing/empty — preview is empty. */
+  /**
+   * When true, the preview has no tasks: spatialHierarchy was missing/empty,
+   * no group matched, or `datesOutOfRange` is set.
+   */
   empty: boolean;
+  /** Set (with `empty`) when the start or finish falls outside years 0000-9999. */
+  datesOutOfRange?: true;
 }
 
 export const DEFAULT_OPTIONS: GenerateScheduleOptions = {
@@ -155,7 +160,7 @@ export function defaultStartDate(): string {
 export function toLocalIso(d: Date): string {
   const pad = (n: number) => n.toString().padStart(2, '0');
   return (
-    `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T` +
+    `${d.getFullYear().toString().padStart(4, '0')}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T` +
     `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
   );
 }
@@ -163,12 +168,20 @@ export function toLocalIso(d: Date): string {
 const MS_PER_DAY = 86_400_000;
 const MS_PER_HOUR = 3_600_000;
 
-function addMs(iso: string, ms: number): string {
-  const d = new Date(iso);
+/**
+ * `iso` moved by `ms`, in the same form, or null when the result is not a
+ * date in years 0000-9999 (an unparseable `iso`, or a year a 4-digit
+ * IfcDateTime can't hold, where `toISOString()` throws or writes `+010000`
+ * and `toLocalIso` writes `NaN`).
+ */
+function addMs(iso: string, ms: number): string | null {
+  const zoned = /^\d{4}-\d{2}-\d{2}$/.test(iso) || /(?:Z|[+-]\d{2}:?\d{2})$/i.test(iso);
   // Millisecond arithmetic preserves fractional days — `setDate()` with a
   // fractional argument silently truncates.
-  d.setTime(d.getTime() + ms);
-  return /^\d{4}-\d{2}-\d{2}$/.test(iso) || /(?:Z|[+-]\d{2}:?\d{2})$/i.test(iso) ? d.toISOString() : toLocalIso(d);
+  const d = new Date(new Date(iso).getTime() + ms);
+  const year = zoned ? d.getUTCFullYear() : d.getFullYear();
+  if (!(year >= 0 && year <= 9999)) return null;
+  return zoned ? d.toISOString() : toLocalIso(d);
 }
 
 /**
@@ -295,6 +308,14 @@ export function generateScheduleFromSpatialHierarchy(
   const durationIso = msToIso8601Duration(durationMs);
   const lagIso = lagMs > 0 ? msToIso8601Duration(lagMs) : undefined;
 
+  // Every task date lies between the start and the finish, so once both are
+  // representable every `addMs` below is too. The start is also copied as
+  // written into the work schedule, so an expanded `+00YYYY` year is refused.
+  const scheduleFinish = addMs(options.startDate, Math.max(0, containers.length - 1) * strideMs + durationMs);
+  if (scheduleFinish === null || addMs(options.startDate, 0) === null || !/^\d{4}-/.test(options.startDate)) {
+    return { ...emptyPreview(options), datesOutOfRange: true };
+  }
+
   const tasks: ScheduleTaskInfo[] = [];
   const sequences: ScheduleSequenceInfo[] = [];
   let productCount = 0;
@@ -302,8 +323,8 @@ export function generateScheduleFromSpatialHierarchy(
   let prevTaskGlobalId: string | null = null;
 
   containers.forEach((group, index) => {
-    const groupStart = addMs(options.startDate, index * strideMs);
-    const groupFinish = addMs(groupStart, durationMs);
+    const groupStart = addMs(options.startDate, index * strideMs)!;
+    const groupFinish = addMs(groupStart, durationMs)!;
     const taskGlobalId = taskGlobalIdFor(group);
 
     tasks.push({
@@ -344,10 +365,6 @@ export function generateScheduleFromSpatialHierarchy(
   });
 
   const scheduleGlobalId = scheduleGlobalIdFor(containers);
-  const scheduleFinish = addMs(
-    options.startDate,
-    Math.max(0, containers.length - 1) * strideMs + durationMs,
-  );
   const taskGlobalIds = tasks.map(t => t.globalId);
   for (const task of tasks) task.controllingScheduleGlobalIds = [scheduleGlobalId];
 

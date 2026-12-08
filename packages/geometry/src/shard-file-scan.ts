@@ -184,7 +184,7 @@ export async function scanFileShard(
       let confirmed: ShardScanColumns | null = null;
       if (scanFrom >= readFrom) {
         const win = raw.subarray(scanFrom - readFrom, readTo - readFrom);
-        const shard = api.scanEntityIndexShard(win, scanCursor - scanFrom, blockEnd - scanFrom);
+        const shard = api.scanEntityIndexShard(win, scanCursor - scanFrom, blockEnd - scanFrom, true);
         if (readTo === fileSize || isWindowScanComplete(win, shard, scanCursor - scanFrom)) {
           confirmed = rebaseShardColumns(shard, scanFrom);
         }
@@ -197,7 +197,7 @@ export async function scanFileShard(
         ) {
           const retryTo = Math.min(fileSize, blockEnd + margin);
           const win = await readRange(scanFrom, retryTo);
-          const shard = api.scanEntityIndexShard(win, scanCursor - scanFrom, blockEnd - scanFrom);
+          const shard = api.scanEntityIndexShard(win, scanCursor - scanFrom, blockEnd - scanFrom, true);
           if (retryTo === fileSize || isWindowScanComplete(win, shard, scanCursor - scanFrom)) {
             confirmed = rebaseShardColumns(shard, scanFrom);
             break;

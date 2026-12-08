@@ -28,7 +28,7 @@
  */
 
 import { compactBounds, compactRow, compactStep, COMPACT_FLAT_NORMAL_BIT, COMPACT_RECORD_BYTES, type CompactPayload, type CompactRef, type CompactWireRef } from './compact-geometry.js';
-import { materializeCompactMesh, noteCompactHydration } from './compact-mesh.js';
+import { GEOMETRY_KEYS, materializeCompactMesh, noteCompactHydration } from './compact-mesh.js';
 import type { MeshData } from './types.js';
 
 interface DecodedGeometry {
@@ -37,7 +37,12 @@ interface DecodedGeometry {
   indices: Uint32Array;
 }
 
-const ZERO_ORIGIN: readonly [number, number, number] = Object.freeze([0, 0, 0]);
+/** What every copy of one shell shares: the row, the frame its positions are relative to, and the decode. */
+interface ShellCell {
+  ref: CompactRef;
+  origin: readonly [number, number, number];
+  decoded?: DecodedGeometry;
+}
 
 /** The renderer's `octDecode` (quantize.ts): two bytes to a unit normal. */
 function octDecode(bx: number, by: number, out: Float64Array, at = 0): void {
@@ -132,59 +137,45 @@ function faceNormal(corner: Float64Array, n: Float64Array): void {
   for (let k = 0; k < 3; k++) { n[k * 3] = nx / length; n[k * 3 + 1] = ny / length; n[k * 3 + 2] = nz / length; }
 }
 
-/** Decoded f32 arrays per compact ref, populated lazily on first geometry read only. */
-const decodedByRef = new WeakMap<CompactRef, DecodedGeometry>();
+/** Each shell's cell by its row ref (copies share both), so its retained decode can be measured without a read. */
+const cells = new WeakMap<CompactRef, ShellCell>();
 
 /** The f32 arrays a shell decoded and keeps: none before its first geometry read. Never decodes. */
 export function retainedDecode(ref: CompactRef): Array<Float32Array | Uint32Array> {
-  const decoded = decodedByRef.get(ref);
+  const decoded = cells.get(ref)?.decoded;
   return decoded ? [decoded.positions, decoded.normals, decoded.indices] : [];
 }
 
-function hydrateRef(ref: CompactRef): DecodedGeometry {
-  let decoded = decodedByRef.get(ref);
-  if (!decoded) {
-    decoded = decodeCompactMesh(ref, ref.origin ?? ZERO_ORIGIN);
-    decodedByRef.set(ref, decoded);
-    noteCompactHydration(decoded.indices.length / 3);
+function hydrate(cell: ShellCell): DecodedGeometry {
+  if (!cell.decoded) {
+    cell.decoded = decodeCompactMesh(cell.ref, cell.origin);
+    noteCompactHydration(cell.decoded.indices.length / 3);
   }
-  return decoded;
+  return cell.decoded;
 }
-
-function getPositions(this: MeshData): Float32Array { return hydrateRef(this.compact!).positions; }
-function getNormals(this: MeshData): Float32Array { return hydrateRef(this.compact!).normals; }
-function getIndices(this: MeshData): Uint32Array { return hydrateRef(this.compact!).indices; }
-
-function replaceCompactKey(mesh: MeshData, key: 'positions' | 'normals' | 'indices', value: Float32Array | Uint32Array): void {
-  // A write replaces the geometry: the object stops being a compact mesh, so its row no longer
-  // speaks for it (counts, bounds, pages). The other two arrays keep their decoded values.
-  materializeCompactMesh(mesh);
-  Object.defineProperty(mesh, key, { value, enumerable: true, configurable: true, writable: true });
-}
-function setPositions(this: MeshData, value: Float32Array): void { replaceCompactKey(this, 'positions', value); }
-function setNormals(this: MeshData, value: Float32Array): void { replaceCompactKey(this, 'normals', value); }
-function setIndices(this: MeshData, value: Uint32Array): void { replaceCompactKey(this, 'indices', value); }
-
-/** Shared singleton descriptors keep every adopted shell on one fast-mode V8 hidden class with zero per-mesh closures. */
-const SHELL_DESCRIPTORS: PropertyDescriptorMap = {
-  positions: { enumerable: true, configurable: true, get: getPositions, set: setPositions },
-  normals: { enumerable: true, configurable: true, get: getNormals, set: setNormals },
-  indices: { enumerable: true, configurable: true, get: getIndices, set: setIndices },
-};
 
 function installShell(mesh: MeshData, ref: CompactRef): void {
   const o = mesh.origin;
-  ref.origin = o ? [o[0], o[1], o[2]] : ZERO_ORIGIN;
+  const cell: ShellCell = { ref, origin: o ? [o[0], o[1], o[2]] : [0, 0, 0] };
+  ref.origin = cell.origin;
+  cells.set(ref, cell);
+  for (const key of GEOMETRY_KEYS) {
+    Object.defineProperty(mesh, key, {
+      enumerable: true,
+      configurable: true,
+      get: () => hydrate(cell)[key],
+      // A write replaces the geometry: the object stops being a compact mesh, so its row no longer
+      // speaks for it (counts, bounds, pages). The other two arrays keep their decoded values.
+      set(this: MeshData, value: Float32Array | Uint32Array) {
+        materializeCompactMesh(this);
+        Object.defineProperty(this, key, { value, enumerable: true, configurable: true, writable: true });
+      },
+    });
+  }
   Object.defineProperty(mesh, 'compact', { value: ref, enumerable: false, configurable: true, writable: true });
-  Object.defineProperties(mesh, SHELL_DESCRIPTORS);
-  // Only delete if present: an unnecessary `delete` deoptimises the mesh into V8 dictionary mode.
-  if (mesh.appearanceSource !== undefined) delete mesh.appearanceSource;
-}
-
-function ensureEmptyGeometryArrays(mesh: MeshData): void {
-  if (mesh.positions === undefined) mesh.positions = new Float32Array(0);
-  if (mesh.normals === undefined) mesh.normals = new Float32Array(0);
-  if (mesh.indices === undefined) mesh.indices = new Uint32Array(0);
+  // The worker stamped the source-corner provenance over the arrays the encoder emptied. A decode is
+  // re-welded and cannot be mapped back to source corners, so the mesh carries none.
+  delete mesh.appearanceSource;
 }
 
 /**
@@ -192,16 +183,13 @@ function ensureEmptyGeometryArrays(mesh: MeshData): void {
  * shell over its payload (in place). Meshes without a tag are left alone.
  */
 export function adoptCompactMeshes(meshes: readonly MeshData[], payloads: readonly CompactPayload[] | undefined): void {
+  if (!payloads || payloads.length === 0) return;
   for (const mesh of meshes) {
     const wire = (mesh as { compact?: unknown }).compact as CompactWireRef | undefined;
     if (!wire || typeof wire.batch !== 'number') continue;
-    const payload = payloads?.[wire.batch];
-    if (payload) {
-      installShell(mesh, { payload, row: wire.row });
-    } else {
-      delete mesh.compact;
-      ensureEmptyGeometryArrays(mesh);
-    }
+    delete mesh.compact;
+    const payload = payloads[wire.batch];
+    if (payload) installShell(mesh, { payload, row: wire.row });
   }
 }
 

@@ -178,3 +178,29 @@ describe.skipIf(!existsSync(WASM))('scanShardWindowed over the real wasm scanner
     }
   });
 });
+
+describe('isWindowScanComplete', () => {
+  it('refuses a window whose scan dropped a cut record, even when string text it re-hunted passes the gap check', () => {
+    const text = "#1=A();\n#2=B('#3=C();\n#5=E();',(";
+    const window = enc.encode(text);
+    const s3 = text.indexOf('#3='), s5 = text.indexOf('#5=');
+    const shard: ShardScanColumns = {
+      ids: Uint32Array.of(1, 3), starts: Uint32Array.of(0, s3), lengths: Uint32Array.of(7, 7),
+      classes: new Uint8Array(2), handoff: s5,
+    };
+    expect(shardWindow.isWindowScanComplete(window, shard, 0), 'the gap check alone is fooled').toBe(true);
+    shard.malformedStarts = Uint32Array.of(text.indexOf('#2='));
+    expect(shardWindow.isWindowScanComplete(window, shard, 0)).toBe(false);
+  });
+
+  it('carries malformed starts through rebasing and sub-window merging', () => {
+    const part = (id: number, start: number, malformed: number[]): ShardScanColumns => ({
+      ids: Uint32Array.of(id), starts: Uint32Array.of(start), lengths: Uint32Array.of(4), classes: new Uint8Array(1),
+      handoff: start + 4, malformedStarts: Uint32Array.from(malformed),
+    });
+    const rebased = shardWindow.rebaseShardColumns(part(1, 0, [2]), 100);
+    expect([...rebased.malformedStarts!]).toEqual([102]);
+    const merged = shardWindow.mergeSubWindowShards([part(1, 0, [1]), part(2, 4, []), part(3, 8, [9, 10])], 12);
+    expect([...merged.malformedStarts!]).toEqual([1, 9, 10]);
+  });
+});

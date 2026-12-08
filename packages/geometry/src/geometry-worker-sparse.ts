@@ -9,16 +9,14 @@
  */
 
 import type { IfcAPI } from '@ifc-lite/wasm';
-import {
-  byteSourceFromBacking,
-  type SharedSourceBacking,
-} from './blocked-source.js';
+import { sharedSourceByteLength, type SharedSourceBacking } from './blocked-source-types.js';
 import {
   batchRoots,
   buildVoidLookup,
   createSparseInstallScratch,
   ensureSparseClosure,
   findIndexRow,
+  sabByteSource,
   type OutOfCoreByteSource,
   type OutOfCoreIndex,
   type SparseFetchStats,
@@ -76,6 +74,18 @@ export type SparseBatchApi = Pick<IfcAPI,
  */
 export const MAX_MISS_RETRIES = 4;
 
+/** The largest arena reservation a wasm32 `Vec` can make. */
+const MAX_RESERVE_BYTES = 0x7fff_0000;
+
+/**
+ * One arena reservation: the budget plus headroom for the batch that crosses it, never more than the arena can hold
+ * (the preamble and every record of the source). Reserved once, the arena never reallocates; growing by doubling
+ * instead held the old and new block at once, a measured 2-5x wasm heap high-water (`rust/core/src/sparse_source.rs`).
+ */
+export function sparseArenaReserveBytes(budgetBytes: number, preambleBytes: number, sourceBytes: number): number {
+  return Math.min(MAX_RESERVE_BYTES, Math.ceil(budgetBytes * 1.25), preambleBytes + sourceBytes);
+}
+
 export class WorkerSparseSession {
   private readonly source: OutOfCoreByteSource;
   private readonly index: OutOfCoreIndex;
@@ -87,23 +97,28 @@ export class WorkerSparseSession {
     batches: 0, retries: 0, resets: 0, peakArenaBytes: 0, fetchMs: 0,
   };
 
-  constructor(private readonly setup: GeometryWorkerSetSparseSourceMessage) {
-    this.source = byteSourceFromBacking(setup.sharedBuffer);
+  /**
+   * `source` reads the backing. A block-compressed backing needs one from `byteSourceFromBacking`
+   * (`blocked-source.ts`, which the worker loads only for such a load); a plain SAB defaults to reading it directly.
+   */
+  constructor(private readonly setup: GeometryWorkerSetSparseSourceMessage, source?: OutOfCoreByteSource) {
+    const backing = setup.sharedBuffer;
+    if (!source && !(backing instanceof SharedArrayBuffer)) throw new Error('a block-compressed sparse source needs its byte source');
+    this.source = source ?? sabByteSource(backing as SharedArrayBuffer);
     this.index = { ids: setup.indexIds, starts: setup.indexStarts, lengths: setup.indexLengths };
   }
 
   /** Start (or, after a recovery re-init, restart) the wasm session. */
   applyTo(api: SparseBatchApi): void {
-    // Pass reserve=0 so the wasm arena grows on demand up to its working set
-    // instead of committing `budgetBytes * 1.25` of OS private memory upfront
-    // across every worker before a single batch runs.
-    const { preamble } = this.setup;
+    // Reserve the arena once (see `sparseArenaReserveBytes`).
+    const { preamble, sharedBuffer, budgetBytes } = this.setup;
+    const reserve = sparseArenaReserveBytes(budgetBytes, preamble.byteLength, sharedSourceByteLength(sharedBuffer));
     try {
-      api.sparseBegin(preamble, 0);
+      api.sparseBegin(preamble, reserve);
     } catch (error) {
       // The pool shares one preamble among its workers: a runtime that refuses that view gets a copy.
       if (isWasmRuntimeTrap(error) || typeof SharedArrayBuffer === 'undefined' || !(preamble.buffer instanceof SharedArrayBuffer)) throw error;
-      api.sparseBegin(preamble.slice(), 0);
+      api.sparseBegin(preamble.slice(), reserve);
     }
     api.sparseSetInverseEdges(this.setup.inverseTargets, this.setup.inverseReferrers);
   }

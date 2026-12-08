@@ -162,8 +162,8 @@ function checkSparsePrepassParity(IfcAPI, bytes, refEvents) {
   assert.ok(SPARSE_PREPASS_BUILT, 'worker-sparse-prepass dist must exist');
   const api = new IfcAPI();
   try {
-    const shard = api.scanEntityIndexShard(bytes, 0, bytes.byteLength);
-    assert.ok(shard.typeIndices && shard.typeStrings, 'scanEntityIndexShard must emit typeIndices and typeStrings');
+    const shard = api.scanEntityIndexShard(bytes, 0, bytes.byteLength, true);
+    assert.ok(shard.typeIndices && shard.typeStrings, 'scanEntityIndexShard(..., true) must emit typeIndices and typeStrings');
     const sorted = buildSortedSabIndex(shard.ids, shard.starts, shard.lengths, shard.typeIndices);
     const sab = new SharedArrayBuffer(bytes.byteLength);
     new Uint8Array(sab).set(bytes);

@@ -12,6 +12,7 @@
  *     index + optional assembled compressed-block source + early index handoff).
  */
 
+import { countCopy } from '@ifc-lite/load-trace';
 import { alignFileShardRanges } from './shard-file-ranges.js';
 import type { ShardColumns } from './shard-stitch.js';
 import type { SharedSourceBacking } from './blocked-source-types.js';
@@ -281,7 +282,10 @@ export function unpackShardResultMessage(msg: Record<string, unknown>): {
     lengths: msg.lengths as Uint32Array,
     classes: msg.classes as Uint8Array,
     handoff: msg.handoff as number,
+    // Absent on an older wasm build: "does not report", which is not the
+    // same claim as zero, but zero is all a host with no offsets can say.
     oversizedIdStarts: (msg.oversizedIdStarts as Uint32Array | undefined) ?? new Uint32Array(0),
+    // Absent = "no stop reported". TODO(#3699): no wasm build sets it yet.
     malformedStart: msg.malformedStart as number | undefined,
     typeIndices: msg.typeIndices as Uint16Array | undefined,
     typeStrings: msg.typeStrings as string[] | undefined,
@@ -329,13 +333,19 @@ export function dispatchWorkerShardScans(
 }
 
 /** Materialise a `File` into a `SharedArrayBuffer` on rare fallback paths. */
+const MATERIALIZE_CHUNK_BYTES = 64 << 20;
+
 async function materializeFileToSab(file: File): Promise<SharedArrayBuffer> {
   if (typeof SharedArrayBuffer === 'undefined') {
     throw new Error('SharedArrayBuffer is required for parallel geometry fallback');
   }
-  const ab = await file.arrayBuffer();
-  const sab = new SharedArrayBuffer(ab.byteLength);
-  new Uint8Array(sab).set(new Uint8Array(ab));
+  // Fill the SAB from bounded slices: never the file twice (a whole-file ArrayBuffer and its copy) at once.
+  const sab = new SharedArrayBuffer(file.size);
+  const out = new Uint8Array(sab);
+  for (let offset = 0; offset < file.size; offset += MATERIALIZE_CHUNK_BYTES) {
+    const end = Math.min(file.size, offset + MATERIALIZE_CHUNK_BYTES);
+    out.set(countCopy('source.oocFallbackSab', new Uint8Array(await file.slice(offset, end).arrayBuffer())), offset);
+  }
   return sab;
 }
 

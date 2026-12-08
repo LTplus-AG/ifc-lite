@@ -62,8 +62,9 @@ export interface GeometryWorkerInitMessage {
 }
 
 import { scanShardWindowedOn, type GeometryWorkerShardRefusedMessage, type ShardScanApi, type ShardScanColumns } from './shard-window-scan.js';
-import { scanFileShard, type FileShardScanResult, type GeometryWorkerScanFileShardMessage } from './shard-file-scan.js';
-import { runSparsePrepass, type GeometryWorkerPrePassSparseMessage } from './worker-sparse-prepass.js';
+import type { FileShardScanResult, GeometryWorkerScanFileShardMessage } from './shard-file-scan.js'; // out-of-core-only modules load lazily
+import type { GeometryWorkerPrePassSparseMessage } from './worker-sparse-prepass.js';
+import { isBlockedSourceTransfer } from './blocked-source-types.js';
 import { WorkerSparseSession, type BatchCallArgs, type GeometryWorkerSetSparseSourceMessage, type GeometryWorkerSparseStatsMessage } from './geometry-worker-sparse.js';
 export interface GeometryWorkerStreamStartMessage {
   type: 'stream-start';
@@ -994,14 +995,10 @@ function collectMeshes(
       const mesh = collection.takeMesh(i);
       if (!mesh) continue;
       try {
-        const isCompact = compactRows?.has(i) === true;
         // #3989: Getters already own JS arrays; retain through free() and transfer.
-        // Compact-encoded meshes carry their geometry in the shared CompactPayload, so skip
-        // allocating empty typed arrays or stamping data keys that would force V8 dictionary mode
-        // when the main thread installs lazy compact accessors.
-        const positions = isCompact ? undefined : mesh.positions;
-        const normals = isCompact ? undefined : mesh.normals;
-        const indices = isCompact ? undefined : mesh.indices;
+        const positions = mesh.positions;
+        const normals = mesh.normals;
+        const indices = mesh.indices;
         // Read the WASM copy-to-JS color getter once; indexing it directly
         // would copy a fresh Float32Array out of WASM per access.
         const color = mesh.color;
@@ -1034,11 +1031,11 @@ function collectMeshes(
         const localToWorld =
           localToWorldArr && localToWorldArr.length === 16 ? Array.from(localToWorldArr) : undefined;
         const specularMaterial = readSpecularMaterial(mesh); // #5582
-        const meshData = {
+        const meshData: MeshData = {
           expressId: mesh.expressId,
           ifcType: mesh.ifcType,
-          ...(isCompact ? {} : { positions, normals, indices }),
-          color: [color[0], color[1], color[2], color[3]] as [number, number, number, number],
+          positions, normals, indices,
+          color: [color[0], color[1], color[2], color[3]],
           ...(shadingColor ? { shadingColor } : {}),
           ...(origin ? { origin } : {}),
           ...(localBounds ? { localBounds } : {}),
@@ -1047,11 +1044,9 @@ function collectMeshes(
           ...(mesh.geometryItemId !== undefined ? { geometryItemId: mesh.geometryItemId } : {}), // #3199: two DISJOINT ids, TWO
           ...(mesh.materialId !== undefined ? { materialId: mesh.materialId } : {}), // spreads as in convertMeshCollectionToBatch
           ...(specularMaterial ? { material: specularMaterial } : {}), // #5582
-        } as MeshData;
-        if (!isCompact && positions && normals && indices) {
-          session.pendingTransfers.push(ownedWasmBuffer(positions), ownedWasmBuffer(normals), ownedWasmBuffer(indices));
-          session.cumulativeMeshBytes += positions.byteLength + normals.byteLength + indices.byteLength;
-        }
+        };
+        session.pendingTransfers.push(ownedWasmBuffer(positions), ownedWasmBuffer(normals), ownedWasmBuffer(indices));
+        session.cumulativeMeshBytes += positions.byteLength + normals.byteLength + indices.byteLength;
         session.cumulativeMeshBytes += attachMeshTexture(mesh, meshData, session.pendingTransfers);
         attachCanonicalMeshMetadata(meshData, fingerprint);
         tagCompactMesh(meshData, compactRows, i);
@@ -1519,6 +1514,7 @@ async function handleMessage(e: MessageEvent<GeometryWorkerRequest>): Promise<vo
     if (e.data.type === 'prepass-streaming-sparse') {
       const ifcApi = await ensureInit();
       postWorkerMessage({ type: 'prepass-progress', phase: 'parsing' });
+      const { runSparsePrepass } = await import('./worker-sparse-prepass.js');
       runSparsePrepass(ifcApi, e.data, (event) => {
         annotatePrepassComplete(ifcApi, event);
         postPrepassEvent(event);
@@ -1529,6 +1525,7 @@ async function handleMessage(e: MessageEvent<GeometryWorkerRequest>): Promise<vo
     if (e.data.type === 'scan-file-shard') {
       const ifcApi = await ensureInit();
       sourcePreparedForStream = false;
+      const { scanFileShard } = await import('./shard-file-scan.js');
       const res = await scanFileShard(ifcApi, e.data.file, e.data.rangeStart, e.data.rangeEnd);
       postShardResult(e.data.shardIndex, res);
       return;
@@ -1681,7 +1678,8 @@ async function handleMessage(e: MessageEvent<GeometryWorkerRequest>): Promise<vo
 
     if (e.data.type === 'set-sparse-source') {
       const ifcApi = await ensureInit();
-      sparseSession = new WorkerSparseSession(e.data);
+      const backing = e.data.sharedBuffer;
+      sparseSession = new WorkerSparseSession(e.data, isBlockedSourceTransfer(backing) ? (await import('./blocked-source.js')).byteSourceFromBacking(backing) : undefined);
       sparseSession.applyTo(ifcApi);
       // The session is a content install: nothing from an earlier load survives it.
       cachedEntityIndex = cachedPrepassColumns = null;

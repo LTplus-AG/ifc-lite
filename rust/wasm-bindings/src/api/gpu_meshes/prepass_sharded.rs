@@ -76,6 +76,16 @@ pub(super) fn set_stream_meta_props(
     };
 }
 
+/// Byte offsets as a `Uint32Array` (shard offsets fit the u32 column ceiling).
+fn offsets_u32(offsets: &[usize]) -> js_sys::Uint32Array {
+    let out = js_sys::Uint32Array::new_with_length(offsets.len() as u32);
+    for (i, &offset) in offsets.iter().enumerate() {
+        debug_assert!(offset <= u32::MAX as usize, "shard offset exceeds the u32 column ceiling");
+        out.set_index(i as u32, offset as u32);
+    }
+    out
+}
+
 #[wasm_bindgen]
 impl IfcAPI {
     /// SPIKE (sharded pre-pass): scan the entity index over a single byte range.
@@ -93,14 +103,18 @@ impl IfcAPI {
     /// (`rust/processing/tests/issue_2053_shard_scan_parity.rs`), not by
     /// delegation — edit one without the other and that test catches the drift.
     ///
-    /// Byte offsets returned are GLOBAL (relative to file start), so shards
-    /// concatenate without rewriting. Returns a plain object:
+    /// Byte offsets returned are GLOBAL (relative to file start), so the
+    /// `ids`/`starts`/`lengths`/`classes` columns concatenate without
+    /// rewriting; `typeIndices` index a per-shard `typeStrings` table, so a
+    /// stitch remaps them. Returns a plain object:
     ///   `{ ids: Uint32Array, starts: Uint32Array, lengths: Uint32Array,
     ///      classes: Uint8Array, handoff: number,
-    ///      oversizedIdStarts: Uint32Array, malformedStart?: number,
+    ///      oversizedIdStarts: Uint32Array, malformedStarts: Uint32Array,
     ///      typeIndices?: Uint16Array, typeStrings?: string[] }`
     /// where `typeIndices` / `typeStrings` carry scan-time interned STEP type
-    /// names (omitted if a shard exceeds 65,536 distinct keywords), `classes`
+    /// names, present only when `with_types` is `true` (the out-of-core sparse
+    /// pre-pass needs them; the whole-file sharded load does not pay for them)
+    /// and omitted if a shard exceeds 65,536 distinct keywords, `classes`
     /// is the parallel per-record prepass class byte
     /// (`PREPASS_CLASS_*`: named code in the low bits plus the geometry-job /
     /// type-candidate flags) the host filters on to rebuild pre-pass span
@@ -118,11 +132,22 @@ impl IfcAPI {
     /// what makes the number attributable to a record the stitch retained
     /// (#3430).
     #[wasm_bindgen(js_name = scanEntityIndexShard)]
-    pub fn scan_entity_index_shard(&self, data: &[u8], range_start: u32, range_end: u32) -> JsValue {
+    pub fn scan_entity_index_shard(
+        &self,
+        data: &[u8],
+        range_start: u32,
+        range_end: u32,
+        with_types: Option<bool>,
+    ) -> JsValue {
         let total = data.len();
         let start = (range_start as usize).min(total);
         let end = (range_end as usize).min(total);
-        let scan = ifc_lite_processing::scan_shard_with_types(data, start, end);
+        let scan = if with_types == Some(true) {
+            ifc_lite_processing::scan_shard_with_types(data, start, end)
+        } else {
+            // Shared named-result scanner; preserve the established JS wire.
+            ifc_lite_processing::scan_shard_result(data, start, end, true)
+        };
         let records = scan.records;
         let classes = scan.classes.expect("classified scan");
         let handoff = scan.handoff;
@@ -161,15 +186,12 @@ impl IfcAPI {
         // report ONCE on the canonical viewer path, instead of returning an
         // apparently clean, incomplete model. No console line from here: a
         // per-shard report is exactly the false alarm #3430 retracted.
-        let refusals = js_sys::Uint32Array::new_with_length(oversized_id_starts.len() as u32);
-        for (i, &offset) in oversized_id_starts.iter().enumerate() {
-            debug_assert!(
-                offset <= u32::MAX as usize,
-                "refusal offset exceeds the u32 column ceiling"
-            );
-            refusals.set_index(i as u32, offset as u32);
-        }
-        crate::api::set_js_prop(&result, "oversizedIdStarts", &refusals);
+        crate::api::set_js_prop(&result, "oversizedIdStarts", &offsets_u32(&oversized_id_starts));
+        // Start bytes of records the scanner dropped as malformed. A window
+        // scan (out of core) that cuts a record re-hunts from inside it and
+        // can mint records from string text, so the host refuses a non-EOF
+        // window holding one. The whole-file path never reads this column.
+        crate::api::set_js_prop(&result, "malformedStarts", &offsets_u32(&scan.malformed_starts));
         super::prepass_sparse::attach_shard_type_columns(&result, scan.type_indices, scan.type_strings);
         result.into()
     }

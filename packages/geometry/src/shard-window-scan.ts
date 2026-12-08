@@ -17,7 +17,12 @@
  * have: the shard found its handoff, and nothing but STEP whitespace and closed
  * comments lies between its last record and that handoff (a record the window
  * cut, or one the scanner skipped there, would leave its own bytes in that gap),
- * or the window reached the end of the file. Otherwise the window grows, by at
+ * and the scan dropped no record as malformed, or the window reached the end of
+ * the file. A record the window cuts outside a string is dropped as malformed
+ * and the scanner re-hunts from inside it, so `#n=X(...);` text in its strings
+ * would scan as records and could pass the gap check on its own; a genuinely
+ * malformed record therefore sends its shard to the serial pre-pass, which is
+ * correct, only slower. Otherwise the window grows, by at
  * most {@link SHARD_WINDOW_MAX_MARGIN_BYTES}: a shard that cannot be confirmed
  * within that (one inside a single huge record, a refused record at its end)
  * returns null, and the load takes the serial pre-pass, which copies nothing
@@ -37,7 +42,8 @@ export interface GeometryWorkerShardRefusedMessage { type: 'shard-result'; shard
 
 /** The wasm call a shard scan makes (`IfcAPI.scanEntityIndexShard`). */
 export interface ShardScanApi {
-  scanEntityIndexShard(data: Uint8Array, rangeStart: number, rangeEnd: number): ShardScanColumns;
+  /** `withTypes` asks for the interned type columns the out-of-core sparse pre-pass needs. */
+  scanEntityIndexShard(data: Uint8Array, rangeStart: number, rangeEnd: number, withTypes?: boolean | null): ShardScanColumns;
 }
 
 /** First margin past `rangeEnd`; it grows 8x per retry. Records past 1 MiB are rare. */
@@ -50,7 +56,7 @@ const isStepSpace = (b: number): boolean => b === 0x20 || b === 0x0a || b === 0x
 /** Did this window scan end the way the whole-file scan does? */
 export function isWindowScanComplete(window: Uint8Array, shard: ShardScanColumns, rangeStartInWindow = 0): boolean {
   const n = shard.ids.length;
-  if (shard.handoff < 0) return false;
+  if (shard.handoff < 0 || (shard.malformedStarts?.length ?? 0) > 0) return false;
   const checkFrom = n > 0 ? shard.starts[n - 1] + shard.lengths[n - 1] : rangeStartInWindow;
   if (n === 0 && shard.handoff < checkFrom) return false;
   for (let i = checkFrom; i < shard.handoff; i++) {
@@ -69,6 +75,7 @@ export function rebaseShardColumns(shard: ShardScanColumns, base: number): Shard
   if (base === 0) return shard;
   for (let i = 0; i < shard.starts.length; i++) shard.starts[i] += base;
   if (shard.oversizedIdStarts) for (let i = 0; i < shard.oversizedIdStarts.length; i++) shard.oversizedIdStarts[i] += base;
+  if (shard.malformedStarts) for (let i = 0; i < shard.malformedStarts.length; i++) shard.malformedStarts[i] += base;
   if (shard.handoff >= 0) shard.handoff += base;
   if (shard.malformedStart !== undefined) shard.malformedStart += base;
   return shard;
@@ -77,6 +84,8 @@ export function rebaseShardColumns(shard: ShardScanColumns, base: number): Shard
 /** Sub-window cap for huge SAB shards so WASM linear memory stays <= ~32 MiB. */
 const SAB_SUB_WINDOW_BYTES = 16 << 20;
 const SAB_SUB_WINDOW_THRESHOLD_BYTES = 32 << 20;
+/** The largest window one shard scan copies into a worker's wasm heap (its range, or sub-window, plus the largest margin). */
+export const SHARD_WINDOW_MAX_BYTES = SAB_SUB_WINDOW_THRESHOLD_BYTES + SHARD_WINDOW_MAX_MARGIN_BYTES;
 
 function scanSingleWindow(
   bytes: Uint8Array,
@@ -146,11 +155,13 @@ export function mergeSubWindowShards(parts: ShardScanColumns[], handoff: number)
   }
   let total = 0;
   let refusals = 0;
+  let malformedCount = 0;
   let malformedStart: number | undefined;
   let hasTypes = true;
   for (const p of parts) {
     total += p.ids.length;
     refusals += p.oversizedIdStarts?.length ?? 0;
+    malformedCount += p.malformedStarts?.length ?? 0;
     if (malformedStart === undefined && p.malformedStart !== undefined) malformedStart = p.malformedStart;
     if (!p.typeIndices || !p.typeStrings || p.typeIndices.length !== p.ids.length) hasTypes = false;
   }
@@ -159,6 +170,7 @@ export function mergeSubWindowShards(parts: ShardScanColumns[], handoff: number)
   const lengths = new Uint32Array(total);
   const classes = new Uint8Array(total);
   const oversizedIdStarts = new Uint32Array(refusals);
+  const malformedStarts = new Uint32Array(malformedCount);
   let typeIndices: Uint16Array | undefined;
   let typeStrings: string[] | undefined;
   if (hasTypes) {
@@ -195,6 +207,7 @@ export function mergeSubWindowShards(parts: ShardScanColumns[], handoff: number)
   }
   let o = 0;
   let ro = 0;
+  let mo = 0;
   for (const p of parts) {
     ids.set(p.ids, o);
     starts.set(p.starts, o);
@@ -202,9 +215,10 @@ export function mergeSubWindowShards(parts: ShardScanColumns[], handoff: number)
     classes.set(p.classes, o);
     o += p.ids.length;
     if (p.oversizedIdStarts?.length) { oversizedIdStarts.set(p.oversizedIdStarts, ro); ro += p.oversizedIdStarts.length; }
+    if (p.malformedStarts?.length) { malformedStarts.set(p.malformedStarts, mo); mo += p.malformedStarts.length; }
   }
   return {
-    ids, starts, lengths, classes, handoff, oversizedIdStarts, malformedStart,
+    ids, starts, lengths, classes, handoff, oversizedIdStarts, malformedStart, malformedStarts,
     ...(typeIndices && typeStrings ? { typeIndices, typeStrings } : {}),
   };
 }
@@ -222,10 +236,10 @@ export function scanShardWindowedOn(
 ): ShardScanColumns | null {
   return scanShardWindowed(bytes, rangeStart, rangeEnd, (window, start, end) => {
     try {
-      return api.scanEntityIndexShard(window, start, end);
+      return api.scanEntityIndexShard(window, start, end, true);
     } catch (error) {
       onViewRefused(error);
-      return api.scanEntityIndexShard(window.slice(), start, end);
+      return api.scanEntityIndexShard(window.slice(), start, end, true);
     }
   });
 }

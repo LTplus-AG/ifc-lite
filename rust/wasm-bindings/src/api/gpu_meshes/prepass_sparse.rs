@@ -241,7 +241,7 @@ impl IfcAPI {
         crate::api::set_js_prop(&out, "meta", &meta_obj);
         crate::api::set_js_prop(&out, "sparseFacts", &facts_obj);
         crate::api::set_js_prop(&out, "rtcSampleCount", &(rtc_sample_count as u32).into());
-        crate::api::set_js_prop(&out, "rtcResolved", &(rtc_sample_count >= 50).into());
+        crate::api::set_js_prop(&out, "rtcResolved", &(misses.is_empty() && rtc_sample_count >= 50).into());
         set_u32_prop(&out, "misses", &misses);
         Ok(out.into())
     }
@@ -286,7 +286,7 @@ impl IfcAPI {
 
         let mut decoder =
             EntityDecoder::with_sparse_index(bytes.as_slice(), Arc::clone(&index)).with_strict_reals();
-        decoder.seed_unit_scales(1.0, plane_angle_to_radians);
+        decoder.seed_unit_scales(1.0, plane_angle_to_radians); // stage 2 reads no lengths: layer thickness stays raw (caller scales)
 
         let resolved = ifc_lite_processing::prepass::resolve_prepass(
             &spans,

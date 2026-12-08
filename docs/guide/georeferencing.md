@@ -20,6 +20,8 @@ ifc-lite georef show model.ifc          # CRS, map conversion, rotation, site po
 ifc-lite georef show model.ifc --json   # the bim.georef shape (EXPRESS attribute names)
 ```
 
+On IFC2X3, an omitted ePSet offset reads as zero. A missing or blank `ePSet_ProjectedCRS.Name` falls back to `ePSet_MapConversion.TargetCRS`. If both labels are absent and the offsets are zero, the site location applies when available. `bim.georef.get()` uses the same rules after editing the property sets.
+
 ## Set
 
 ```bash
@@ -28,7 +30,7 @@ ifc-lite georef set model.ifc --out geo.ifc --epsg 2056 --map-unit METRE \
 ifc-lite georef update geo.ifc --out geo2.ifc --height 401
 ```
 
-Writes fail closed: no CRS, map unit, scale or factor is ever guessed, an existing georeferencing is replaced only with `--replace`, and the written bytes are read back before the file is saved. The write API retains its IFC2X3 host behavior: new sets use IfcSite and updates preserve their host. Property-set host migration is outside the doctor. The [CLI guide](cli.md) lists every option.
+Writes fail closed: no CRS, map unit, scale or factor is ever guessed, an existing georeferencing is replaced only with `--replace`, and the written bytes are read back before the file is saved. In IFC2X3, an update can preserve an existing unnamed CRS, and a replacement can preserve it when at least one offset is nonzero. The write API retains its IFC2X3 host behavior: new sets use IfcSite and updates preserve their host. Property-set host migration is outside the doctor. The [CLI guide](cli.md) lists every option.
 
 ## Check
 

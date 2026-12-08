@@ -9,7 +9,7 @@
  */
 
 import { createStaticGpuBuffer } from './gpu-static-upload.js';
-import { occurrenceSphereRadius, poolStandInBuffer } from './gpu-instance-pool.js';
+import { destroyTemplateBuffer, occurrenceSphereRadius, poolStandInBuffer, poolStandInDeltas } from './gpu-instance-pool.js';
 import type { SceneInstancePool } from './scene-gpu-instancing.js';
 import { createInstancedRteDeltaStream, type InstancedRteDeltaStream } from './instanced-rte.js';
 import {
@@ -100,10 +100,10 @@ export function uploadInstancedTemplate(
   const instanceBuffer = pooled ? poolStandInBuffer(device) : createStaticGpuBuffer(device, new Uint8Array(t.instanceBuffer, 0, t.instanceCount * INSTANCE_STRIDE_BYTES), GPUBufferUsage.VERTEX);
   let rteDeltas: InstancedRteDeltaStream;
   try {
-    rteDeltas = createInstancedRteDeltaStream(device, pooled ? 0 : t.instanceCount);
+    rteDeltas = pooled ? poolStandInDeltas(device) : createInstancedRteDeltaStream(device, t.instanceCount);
   } catch (error) {
     // Nothing references this template's buffers yet; free them rather than leak them.
-    vertexBuffer.destroy(); indexBuffer.destroy(); instanceBuffer.destroy();
+    vertexBuffer.destroy(); indexBuffer.destroy(); destroyTemplateBuffer(instanceBuffer);
     throw error;
   }
   const templateIndex = host.instancedTemplates.length;

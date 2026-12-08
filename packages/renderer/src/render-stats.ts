@@ -135,10 +135,9 @@ export function sumResidentGpuBytes(input: {
   }
 
   let instanced = 0;
-  const baseMeshes = new Set<object>(); // GPU-driven instancing: a draw group's templates share one base mesh, counted once
+  const counted = new Set<object>(); // GPU-driven instancing: a draw group's base mesh and the pool's stand-in are shared, counted once
   for (const t of input.instanced) {
-    instanced += t.instanceBuffer.size + (t.rteDeltas?.buffer.size ?? 0);
-    for (const b of [t.vertexBuffer, t.indexBuffer]) if (!baseMeshes.has(b)) { baseMeshes.add(b); instanced += b.size; }
+    for (const b of [t.vertexBuffer, t.indexBuffer, t.instanceBuffer, t.rteDeltas?.buffer]) if (b && !counted.has(b)) { counted.add(b); instanced += b.size; }
   }
 
   return { batches, meshes, textured, instanced, total: batches + meshes + textured + instanced };

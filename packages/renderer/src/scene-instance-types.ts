@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { InstancedRteDeltaStream } from './instanced-rte.js';
+import { destroyTemplateBuffer } from './gpu-instance-groups.js';
 
 export interface InstancedTemplateGPU {
   /** Owning model (federation index). Templates are identified by
@@ -78,6 +79,6 @@ export interface InstancedTemplateCpu {
 /** Free every GPU buffer one instanced template owns; `geometry: false` keeps a base mesh other pool group members still draw. */
 export function destroyInstancedTemplateGpu(template: InstancedTemplateGPU, geometry = true): void {
   if (geometry) { template.vertexBuffer.destroy(); template.indexBuffer.destroy(); }
-  template.instanceBuffer.destroy();
-  template.rteDeltas.buffer.destroy();
+  destroyTemplateBuffer(template.instanceBuffer);
+  destroyTemplateBuffer(template.rteDeltas.buffer);
 }

@@ -16,11 +16,10 @@
  * per-template path) buy no frame time a user can see, so an ordinary model
  * allocates nothing.
  */
-import { GpuInstancePool, occurrenceSphereRadius, poolStandInBuffer } from './gpu-instance-pool.js';
+import { destroyTemplateBuffer, GpuInstancePool, occurrenceSphereRadius, poolStandInBuffer, poolStandInDeltas } from './gpu-instance-pool.js';
 import { sameArray } from './gpu-instance-groups.js';
 import { POOL_STATE_HOVER, POOL_STATE_ISOLATED, POOL_STATE_USER_HIDDEN } from './gpu-instance-cull.js';
 import { INSTANCE_COLOR_OFFSET, INSTANCE_FLAGS_OFFSET, INSTANCE_STRIDE_BYTES } from './instanced-render.js';
-import { createInstancedRteDeltaStream } from './instanced-rte.js';
 import type { InstancedOccurrence, InstancedTemplateCpu, InstancedTemplateGPU } from './scene-instance-types.js';
 import { restoreInstancedAppearance, type SceneRecoveryHost } from './scene-device-recovery.js';
 import type { InstanceUploadHost } from './scene-instance-upload.js';
@@ -142,8 +141,8 @@ export class SceneInstancePool {
     this.rebuild(device, templates, cpu, occurrences, radiiBySlot);
     for (const t of templates) {
       if (!t || t.poolGroup === undefined) continue; // past the device limits: keeps its own records
-      t.instanceBuffer.destroy(); t.instanceBuffer = poolStandInBuffer(device);
-      t.rteDeltas.buffer.destroy(); t.rteDeltas = createInstancedRteDeltaStream(device, 0);
+      destroyTemplateBuffer(t.instanceBuffer); t.instanceBuffer = poolStandInBuffer(device);
+      destroyTemplateBuffer(t.rteDeltas.buffer); t.rteDeltas = poolStandInDeltas(device);
     }
   }
 

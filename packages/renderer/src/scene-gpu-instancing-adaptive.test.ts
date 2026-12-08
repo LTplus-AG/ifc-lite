@@ -93,8 +93,8 @@ describe('adaptive GPU instance pool', () => {
     assert.equal(state[1]! & POOL_STATE_SELECTED, POOL_STATE_SELECTED, 'selection recorded before engagement carries over');
     assert.equal(state[0]! & POOL_STATE_SELECTED, 0);
     const gpu = scene.getResidentGpuBytes();
-    const perTemplate = [first, second].reduce((n, t) => n + t.instanceBuffer.size + t.rteDeltas.buffer.size, 0);
-    assert.equal(gpu.instanced, pool.gpuBytes() + perTemplate + first.vertexBuffer.size + first.indexBuffer.size, 'the shared base mesh is counted once');
+    assert.equal(second.instanceBuffer, first.instanceBuffer, 'one shared stand-in');
+    assert.equal(gpu.instanced, pool.gpuBytes() + first.instanceBuffer.size + first.vertexBuffer.size + first.indexBuffer.size, 'the shared base mesh and stand-in are counted once');
   });
 
   it('a scene clear waits for the next load\'s threshold again; a release blocks engagement', () => {
@@ -123,6 +123,21 @@ describe('adaptive GPU instance pool', () => {
     assert.equal(b!.vertexBuffer.destroyed, false);
     scene.removeInstancedTemplatesForModel(1);
     assert.equal(b!.vertexBuffer.destroyed, true, 'the last member frees it');
+  });
+
+  it('pooled templates share one stand-in buffer, which no template removal frees', () => {
+    const scene = new Scene();
+    const { device: d, buffers } = device();
+    scene.setGpuInstancing(true, 6);
+    scene.addInstancedShard(d, shard(4, 100), 0);
+    scene.addInstancedShard(d, shard(4, 200), 1); // engages: the first template migrates
+    scene.addInstancedShard(d, shard(4, 300), 1); // uploads straight to the pool
+    const [a, b, c] = (scene as unknown as Internals).instancedTemplates;
+    const standIn = a!.instanceBuffer;
+    for (const t of [a, b, c]) assert.ok(t!.instanceBuffer === standIn && t!.rteDeltas.buffer === standIn, 'one shared stand-in, not two buffers per template');
+    assert.equal(buffers.filter((x) => x.label === 'instanced-pool-standin').length, 1);
+    scene.removeInstancedTemplatesForModel(1);
+    assert.equal(standIn.destroyed, false, 'the survivor still holds it');
   });
 
   it('an override applied before engagement and cleared after it restores the record colour', () => {

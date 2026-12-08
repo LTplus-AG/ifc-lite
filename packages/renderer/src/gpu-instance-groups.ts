@@ -13,6 +13,7 @@
  */
 import { hashGeometry } from './mesh-geometry-hash.js';
 import { POOL_PALETTE_MAX } from './gpu-instance-cull.js';
+import type { InstancedRteDeltaStream } from './instanced-rte.js';
 
 export interface PoolGeometry {
   vertexBuffer: GPUBuffer;
@@ -37,12 +38,34 @@ export interface PoolGroup {
   capacity: number;
 }
 
+const standIns = new WeakMap<GPUDevice, GPUBuffer>();
+const standInBuffers = new WeakSet<GPUBuffer>();
+
 /**
- * A pooled template's 16 B stand-in for its per-template instance records: the
- * pool holds the records and every pass draws from its compacted streams.
+ * The stand-in every pooled template on `device` holds for its per-template
+ * instance records and delta stream: the pool holds the records and every pass
+ * draws from its compacted streams. ONE per device, never one per template:
+ * D3D12 places every buffer at 64 KiB, so two tiny buffers per template cost
+ * 128 KiB of VRAM each (4141 templates: +0.5 GiB, gpu-instancing-phase2.md).
+ * It lives as long as its device; `destroyTemplateBuffer` never frees it.
  */
 export function poolStandInBuffer(device: GPUDevice): GPUBuffer {
-  return device.createBuffer({ label: 'instanced-pool-standin', size: 16, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+  let buffer = standIns.get(device);
+  if (!buffer) {
+    buffer = device.createBuffer({ label: 'instanced-pool-standin', size: 16, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+    standIns.set(device, buffer); standInBuffers.add(buffer);
+  }
+  return buffer;
+}
+
+/** A pooled template's empty delta stream on the shared stand-in (`poolStandInBuffer`). */
+export function poolStandInDeltas(device: GPUDevice): InstancedRteDeltaStream {
+  return { buffer: poolStandInBuffer(device), scratch: new Float32Array(0), camera: null, runs: [] };
+}
+
+/** Free a template's per-template buffer; the shared pool stand-in stays (other templates hold it). */
+export function destroyTemplateBuffer(buffer: GPUBuffer): void {
+  if (!standInBuffers.has(buffer)) buffer.destroy();
 }
 
 /** Pool tables grow and trim in steps of this many occurrences (244 B each: about 1 MiB a step). */

@@ -81,11 +81,10 @@ queue_ref:
 # and pass batch_timeout_min, check the plan and PR CI load before lowering this.
 # max_size: PRs per run (apps/queue-bot/src/core/batching.ts). A run takes up to
 # max_size consecutive PRs while fewer than adaptive_below_failure_rate of the
-# last 20 PRs tested failed for real (and at least 5 were tested); otherwise up to
-# min_size (optional, defaults to 1).
+# last 20 PRs tested failed for real (and at least 5 were tested); otherwise one.
 # Each PR still lands as its own squash commit; only the last one's tree is the
 # tested tree. A real failure of a multi-PR run bisects it instead of ejecting.
-batching: { max_size: 5, min_size: 3, adaptive_below_failure_rate: 0.30, parallel: 4 }
+batching: { max_size: 5, adaptive_below_failure_rate: 0.30, parallel: 4 }
 # Perf-ratchet ceiling changes batch normally. The bot isolates changes to this policy file.
 singletons: { paths: [] }
 # Signatures are regexes tested (case-insensitively) against "<job>:<failed step>" and

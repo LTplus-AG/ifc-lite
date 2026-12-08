@@ -126,7 +126,7 @@ export { computeFlushChunkEnd } from './scene-flush.js';
 
 export class Scene {
   private meshes: Mesh[] = [];
-  private batchedMeshes: BatchedMesh[] = [];                        // flat render array (rebuilt from buckets)
+  private batchedMeshes: BatchedMesh[] = []; private gpuBatches: BatchedMesh[] = []; // flat render array + opt-in GPU-tessellated batches
   private buckets: Map<string, PrecisionBucket> = new Map();            // bucketKey -> consolidated bucket state
   private meshDataBucket: Map<MeshData, PrecisionBucket> = new Map();   // reverse lookup: MeshData -> owning bucket
   private derivedMeshProvenance = new DerivedMeshProvenance();
@@ -418,10 +418,10 @@ export class Scene {
     return this.compact && { paged: this.compact.meshCount, decodes: { ...this.compact.decodes }, pages: { ...this.compact.stats } };
   }
 
-  /** Every batch the frame draws: the buckets' and streaming fragments', then the compact pages. */
-  getBatchedMeshes(): BatchedMesh[] {
-    return this.compact?.withPages(this.batchedMeshes) ?? this.batchedMeshes;
-  }
+  /** Every batch the frame draws: buckets/streaming fragments, compact pages, and opt-in GPU-tessellated batches. */
+  getBatchedMeshes(): BatchedMesh[] { const base = this.compact?.withPages(this.batchedMeshes) ?? this.batchedMeshes; return this.gpuBatches.length ? [...base, ...this.gpuBatches] : base; }
+  addGpuTessellatedBatch(batch: BatchedMesh, entityBounds?: ReadonlyMap<number, BoundingBox>): void { this.gpuBatches.push(batch); if (entityBounds) for (const [id, b] of entityBounds) { const p = this.boundingBoxes.get(id); this.boundingBoxes.set(id, p ? { min: { x: Math.min(p.min.x, b.min.x), y: Math.min(p.min.y, b.min.y), z: Math.min(p.min.z, b.min.z) }, max: { x: Math.max(p.max.x, b.max.x), y: Math.max(p.max.y, b.max.y), z: Math.max(p.max.z, b.max.z) } } : b); } this.bumpPickGeometryRevision(); }
+  hasGpuTessellatedBatches(): boolean { return this.gpuBatches.length > 0; }
 
   /** The shared local-frame origin all batches relativize against (null until
    *  the first batch is built, unless `meshData` lies within the model frame's
@@ -3637,7 +3637,7 @@ export class Scene {
     this.triangleCounts.clear(); this.compact?.clear();
     this.streamWork.clear();
     for (const mesh of this.meshes) destroyGpuResources(mesh);
-    for (const batch of this.batchedMeshes) destroyGpuResources(batch);
+    for (const batch of this.batchedMeshes) destroyGpuResources(batch); for (const batch of this.gpuBatches) destroyGpuResources(batch); this.gpuBatches = [];
     for (const tm of this.texturedMeshes) {
       tm.vertexBuffer.destroy();
       tm.indexBuffer.destroy();
@@ -3692,7 +3692,7 @@ export class Scene {
    */
   getBounds(): { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } } | null {
     // A released scene keeps only its cached per-entity boxes.
-    return this.geometryReleased ? unionOfBoxes(this.boundingBoxes.values()) : worldAabbOfPieceLists(this.meshDataMap.values());
+    const base = this.geometryReleased ? unionOfBoxes(this.boundingBoxes.values()) : worldAabbOfPieceLists(this.meshDataMap.values()); return !this.gpuBatches.length || this.geometryReleased ? base : unionOfBoxes([...(base ? [base] : []), ...this.gpuBatches.flatMap((b) => (b.bounds ? [{ min: { x: b.bounds.min[0], y: b.bounds.min[1], z: b.bounds.min[2] }, max: { x: b.bounds.max[0], y: b.bounds.max[1], z: b.bounds.max[2] } }] : []))]);
   }
 
   /**

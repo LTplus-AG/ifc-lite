@@ -37,7 +37,7 @@ pub(crate) struct SurfaceCurveSweepPlan {
     /// The directrix's local +Z in the frame of `points` (the solid's
     /// Position applied to it), the vertical that `tangents`' frames keep.
     pub(super) up: Vector3<f64>,
-    pub(super) entity_id: u32,
+    pub(crate) entity_id: u32,
     /// `None`: no reference we can evaluate (absent, a surface type not
     /// handled yet, or one that fails to read); the rotation-minimising frame
     /// is used, as before.
@@ -162,6 +162,27 @@ impl SurfaceCurveSweepPlan {
             )?);
         }
         Ok(mesh)
+    }
+
+    #[cfg(feature = "gpu_parametric_capture")]
+    pub(crate) fn capture_fields(&self) -> (&[Profile2D], Vec<f32>, Option<Vec<f32>>, String, Option<[f32; 3]>, Option<Vec<f32>>) {
+        let mut pts = Vec::with_capacity(self.points.len() * 3);
+        for p in &self.points { pts.extend([p.x as f32, p.y as f32, p.z as f32]); }
+        let tangents = self.tangents.as_ref().map(|ts| {
+            let mut v = Vec::with_capacity(ts.len() * 3);
+            for t in ts { v.extend([t.x as f32, t.y as f32, t.z as f32]); }
+            v
+        });
+        let (roll_mode, roll_vec, roll_norms) = match &self.roll {
+            None => ("rmf".to_string(), None, None),
+            Some(SectionRoll::Projected(r)) => ("projected".to_string(), Some([r.x as f32, r.y as f32, r.z as f32]), None),
+            Some(SectionRoll::Normals(ns)) => {
+                let mut v = Vec::with_capacity(ns.len() * 3);
+                for n in ns { v.extend([n.x as f32, n.y as f32, n.z as f32]); }
+                ("normals".to_string(), None, Some(v))
+            }
+        };
+        (&self.regions, pts, tangents, roll_mode, roll_vec, roll_norms)
     }
 }
 

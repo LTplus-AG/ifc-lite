@@ -26,6 +26,10 @@ debug_geometry = []
 # global buffer so a bench can replay the real CSG corpus under varying thread
 # counts. Zero cost when absent. See src/csg_capture.rs.
 csg_capture = []
+# Measurement-only: per-geometry-class CPU timing and count attribution. Zero cost when absent.
+class_timings = []
+# Measurement-only: capture compact GPU parametric descriptors + CPU reference metrics.
+gpu_parametric_capture = []
 # Keep authored-source capture (`analytic::with_source_capture`) on wasm32.
 # Off by default: the default browser engine compiles capture out so its
 # source traversal costs no bundle bytes. Only ifc-lite-wasm's opt-in

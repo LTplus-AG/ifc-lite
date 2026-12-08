@@ -99,7 +99,12 @@ impl ProductControl<'_> {
                     let Body::Sink(sink) = std::mem::replace(&mut self.body, Body::Empty) else {
                         return Err(ProgramError::StaleRequest);
                     };
-                    match merged::finish(sink, self.hygiene.for_router(router)) {
+                    #[cfg(feature = "class_timings")]
+                    let t_h = std::time::Instant::now();
+                    let finished = merged::finish(sink, self.hygiene.for_router(router));
+                    #[cfg(feature = "class_timings")]
+                    crate::class_timings::record_hygiene(t_h.elapsed().as_nanos() as u64);
+                    match finished {
                         Ok(prepared) => {
                             self.body = Body::Prepared(Box::new(prepared));
                             Action::Placement
@@ -121,7 +126,12 @@ impl ProductControl<'_> {
                     let Body::Prepared(prepared) = std::mem::replace(&mut self.body, Body::Empty) else {
                         return Err(ProgramError::StaleRequest);
                     };
-                    self.placed(prepared.place(&placement, router))
+                    #[cfg(feature = "class_timings")]
+                    let t_p = std::time::Instant::now();
+                    let placed = prepared.place(&placement, router);
+                    #[cfg(feature = "class_timings")]
+                    crate::class_timings::record_place(t_p.elapsed().as_nanos() as u64);
+                    self.placed(placed)
                 }
                 // The rare steps (an alignment axis, an annotation fill, a
                 // textured face set) take the protocol's own path, which

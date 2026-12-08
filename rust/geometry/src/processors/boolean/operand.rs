@@ -210,7 +210,15 @@ impl BooleanClippingProcessor {
             }
             other => match builtin_processor(other.clone(), &self.schema) {
                 Some(processor) => {
+                    #[cfg(feature = "class_timings")]
+                    let t_op = std::time::Instant::now();
                     let outer = processor.process(operand, decoder, &self.schema, quality)?;
+                    #[cfg(feature = "class_timings")]
+                    crate::class_timings::record_bool_operand(
+                        crate::class_timings::GeomClass::from_ifc_type(other),
+                        t_op.elapsed().as_nanos() as u64,
+                        (outer.indices.len() / 3) as u64,
+                    );
                     // A cutter is the solid IFC defines, not its Outer shell
                     // alone (#7786). The BASE operand (`BoolOp::Unknown`) keeps
                     // the shell: the same item meshes that way outside a boolean.

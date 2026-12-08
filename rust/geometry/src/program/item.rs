@@ -196,6 +196,8 @@ fn execute_source(
         let _ = crate::processors::take_face_refused();
     }
     let quality = router.tessellation_quality();
+    #[cfg(feature = "class_timings")]
+    let t_start = std::time::Instant::now();
     let ((lowered, mut reports), reached) = diagnostic_capture::capture(|| {
         let mut prior = UnwindReports(Some(prior));
         let lower_plain = |decoder: &mut EntityDecoder| {
@@ -238,14 +240,24 @@ fn execute_source(
             ItemStep::Boolean { machine: Box::new(BooleanMachine::new(item, quality)), reports }
         }
         Lowered::Next(phase) => ItemStep::Source { phase, reports },
-        Lowered::Plan(Ok(plan), rebase) => ItemStep::Ready(ReadyItem {
-            plan,
-            scale: router.unit_scale(),
-            rebase,
-            reports,
-        }),
+        Lowered::Plan(Ok(plan), rebase) => {
+            #[cfg(feature = "class_timings")]
+            crate::class_timings::record_lower(plan.geom_class(), t_start.elapsed().as_nanos() as u64);
+            ItemStep::Ready(ReadyItem {
+                plan,
+                scale: router.unit_scale(),
+                rebase,
+                reports,
+            })
+        }
         Lowered::Plan(Err(error), _) => ItemStep::Complete(ItemResult { result: Err(error), reports }),
         Lowered::Mesh(result, rebase) => {
+            #[cfg(feature = "class_timings")]
+            {
+                let cls = crate::class_timings::GeomClass::from_ifc_type(&item.ifc_type);
+                let (v, t) = result.as_ref().map_or((0, 0), |m| ((m.positions.len() / 3) as u64, (m.indices.len() / 3) as u64));
+                crate::class_timings::record_eval(cls, t_start.elapsed().as_nanos() as u64, v, t);
+            }
             let result = result.map(|mut mesh| {
                 crate::router::processing::finish_item_mesh(&mut mesh, router.unit_scale(), rebase);
                 mesh
@@ -276,6 +288,8 @@ fn execute_boolean(
         return ItemStep::Complete(ItemResult { result: Err(stop.into()), reports: prior });
     }
     let numerical = machine.stage() == Some(ProgramStage::Numerical);
+    #[cfg(feature = "class_timings")]
+    let t_bool = std::time::Instant::now();
     let ((result, mut reports), reached) = diagnostic_capture::capture(|| {
         let mut prior = UnwindReports(Some(prior));
         let stepped = if numerical { machine.numerical(recorder) } else { machine.source(recorder, decoder) };
@@ -285,6 +299,8 @@ fn execute_boolean(
         });
         (result, prior.take())
     });
+    #[cfg(feature = "class_timings")]
+    crate::class_timings::record_bool_step(numerical, t_bool.elapsed().as_nanos() as u64);
     reports.merge(reached);
     let result = match result {
         Ok(None) => return ItemStep::Boolean { machine, reports },
@@ -303,6 +319,10 @@ fn execute_boolean(
 impl ReadyItem {
     fn execute(self) -> ItemResult {
         let Self { plan, scale, rebase, reports } = self;
+        #[cfg(feature = "class_timings")]
+        let (cls, t_eval) = (plan.geom_class(), std::time::Instant::now());
+        #[cfg(feature = "gpu_parametric_capture")]
+        let (capture_plan, t_cap) = (plan.clone(), std::time::Instant::now());
         let ((result, mut reports), numerical) = diagnostic_capture::capture(|| {
             let mut reports = UnwindReports(Some(reports));
             let result = plan.evaluate().map(|mut mesh| {
@@ -311,6 +331,15 @@ impl ReadyItem {
             });
             (result, reports.take())
         });
+        #[cfg(feature = "gpu_parametric_capture")]
+        if let Ok(mesh) = &result {
+            capture_plan.record_gpu_capture(scale, mesh, t_cap.elapsed().as_nanos() as u64);
+        }
+        #[cfg(feature = "class_timings")]
+        {
+            let (v, t) = result.as_ref().map_or((0, 0), |m| ((m.positions.len() / 3) as u64, (m.indices.len() / 3) as u64));
+            crate::class_timings::record_eval(cls, t_eval.elapsed().as_nanos() as u64, v, t);
+        }
         reports.merge(numerical);
         ItemResult { result, reports }
     }

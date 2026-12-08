@@ -47,6 +47,23 @@ impl OwnedConstructor {
     pub fn evaluate(self) -> crate::Result<crate::Mesh> {
         execute::construct(self)
     }
+
+    #[cfg(feature = "class_timings")]
+    pub(crate) fn geom_class(&self) -> crate::class_timings::GeomClass {
+        self.0.geom_class()
+    }
+
+    #[cfg(feature = "gpu_parametric_capture")]
+    pub(crate) fn record_gpu_capture(&self, scale: f64, mesh: &crate::Mesh, eval_ns: u64) {
+        use constructor::Constructor;
+        match &self.0 {
+            Constructor::Extrusion(p) => crate::gpu_parametric::record_extrusion(p, scale, mesh, eval_ns),
+            Constructor::SweptDisk(p) => crate::gpu_parametric::record_swept_disk(p, scale, mesh, eval_ns),
+            Constructor::Revolved(p) => crate::gpu_parametric::record_revolved(p, scale, mesh, eval_ns),
+            Constructor::SweptArea(p) => crate::gpu_parametric::record_surface_sweep(p, scale, mesh, eval_ns),
+            _ => {}
+        }
+    }
 }
 
 #[cfg(test)]

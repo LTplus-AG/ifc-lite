@@ -36,6 +36,12 @@ pub(crate) enum ExtrusionPlan {
         direction: Vector3<f64>,
         depth: f64,
         position: Option<Matrix4<f64>>,
+        #[cfg(feature = "class_timings")]
+        profile_kind: crate::class_timings::ProfileKind,
+        #[cfg(feature = "gpu_parametric_capture")]
+        parametric_spec: Option<crate::gpu_parametric::ParametricProfileSpec>,
+        #[cfg(feature = "gpu_parametric_capture")]
+        profile_type_name: String,
     },
 }
 
@@ -53,7 +59,11 @@ pub(super) fn lower(
         .ok_or_else(|| Error::geometry("Failed to resolve SweptArea".to_string()))?;
     // Preserve the original admission order and one per-solid profile budget.
     profile_processor.arm_solid_budget();
+    #[cfg(feature = "class_timings")]
+    let t_prof = std::time::Instant::now();
     let mut regions = profile_processor.process_regions(&profile, decoder, quality)?;
+    #[cfg(feature = "class_timings")]
+    let prof_ns = t_prof.elapsed().as_nanos() as u64;
     regions.retain(|region| !region.outer.is_empty());
     if regions.is_empty() {
         return Ok(ExtrusionPlan::Empty {
@@ -61,6 +71,8 @@ pub(super) fn lower(
             profile_id: profile.id,
         });
     }
+    #[cfg(feature = "class_timings")]
+    let t_params = std::time::Instant::now();
     let super::super::extrusion_params::ExtrusionParams {
         direction,
         depth,
@@ -70,6 +82,16 @@ pub(super) fn lower(
         decoder,
         "ExtrudedAreaSolid",
     )?;
+    #[cfg(feature = "class_timings")]
+    let profile_kind = {
+        let pk = crate::class_timings::ProfileKind::from_ifc_type(&profile.ifc_type);
+        crate::class_timings::record_profile_lower(pk, prof_ns, t_params.elapsed().as_nanos() as u64);
+        pk
+    };
+    #[cfg(feature = "gpu_parametric_capture")]
+    let parametric_spec = crate::gpu_parametric::extract_parametric_spec(&profile, decoder, quality);
+    #[cfg(feature = "gpu_parametric_capture")]
+    let profile_type_name = profile.ifc_type.as_str().to_string();
     Ok(ExtrusionPlan::Regions {
         source_id: entity.id,
         profile_id: profile.id,
@@ -77,6 +99,12 @@ pub(super) fn lower(
         direction,
         depth,
         position,
+        #[cfg(feature = "class_timings")]
+        profile_kind,
+        #[cfg(feature = "gpu_parametric_capture")]
+        parametric_spec,
+        #[cfg(feature = "gpu_parametric_capture")]
+        profile_type_name,
     })
 }
 
@@ -91,13 +119,24 @@ impl ExtrusionPlan {
                 direction,
                 depth,
                 position,
+                #[cfg(feature = "class_timings")]
+                profile_kind,
                 ..
             } => {
+                #[cfg(feature = "class_timings")]
+                let t_eval = std::time::Instant::now();
                 let transform = super::extrusion_local_transform(direction, *depth);
                 let mut mesh = extrude_regions(regions, *depth, transform)?;
                 if let Some(position) = position {
                     apply_transform(&mut mesh, position);
                 }
+                #[cfg(feature = "class_timings")]
+                crate::class_timings::record_profile_eval(
+                    *profile_kind,
+                    t_eval.elapsed().as_nanos() as u64,
+                    (mesh.positions.len() / 3) as u64,
+                    (mesh.indices.len() / 3) as u64,
+                );
                 Ok(mesh)
             }
         }

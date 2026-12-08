@@ -14,6 +14,8 @@ pub(crate) fn clean_opening_item(mut mesh: Mesh, hygiene: super::SourceHygiene) 
 }
 
 pub(crate) fn clean_void_output(mesh: &mut Mesh) {
+    #[cfg(feature = "class_timings")]
+    let t_cl = std::time::Instant::now();
     if !mesh.needs_degenerate_cleanup() {
         return;
     }
@@ -25,6 +27,8 @@ pub(crate) fn clean_void_output(mesh: &mut Mesh) {
         return;
     }
     mesh.clean_degenerate_watertight();
+    #[cfg(feature = "class_timings")]
+    crate::class_timings::record_void_clean(t_cl.elapsed().as_nanos() as u64);
 }
 
 #[cfg(test)]

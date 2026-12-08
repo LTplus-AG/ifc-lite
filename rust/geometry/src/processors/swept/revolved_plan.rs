@@ -190,6 +190,12 @@ impl RevolvedPlan {
 
         Ok(mesh)
     }
+
+    #[cfg(feature = "gpu_parametric_capture")]
+    pub(crate) fn capture_fields(&self) -> Option<(&[Profile2D], Matrix4<f64>, Point3<f64>, Vector3<f64>, f64, bool, usize)> {
+        let Self::Regions { regions, position_transform, sweep } = self else { return None };
+        Some((regions, *position_transform, sweep.axis_location, sweep.axis_direction, sweep.angle, sweep.full_circle, sweep.segments))
+    }
 }
 
 #[cfg(test)]

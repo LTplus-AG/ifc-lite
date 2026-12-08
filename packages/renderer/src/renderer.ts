@@ -542,22 +542,21 @@ export class Renderer {
     private _activePickExtraPlanes: ExtraClipPlane[] | null = null;
     private readonly _pickClipRevision = new PickClipRevision(); // see getPickClipRevision()
     private readonly pickSources = new PickSourceRevision(); // point clouds and source curves in getPickGeometryRevision() (#9029, #9030)
-    private _sectionFrameInput: SectionFrameInput | null = null; // what the last frame resolved the section planes from
-
-    constructor(canvas: HTMLCanvasElement, { rasterHdr = false }: { rasterHdr?: boolean } = {}) {
-        this.rasterHdr = rasterHdr;
+    private _sectionFrameInput: SectionFrameInput | null = null; private gpuTessellationEnabled = false; private gpuTessellator: import('./gpu-tessellation/gpu-tessellator.js').GpuTessellator | null = null;
+    constructor(canvas: HTMLCanvasElement, { rasterHdr = false, gpuTessellation = false }: { rasterHdr?: boolean; gpuTessellation?: boolean } = {}) {
+        this.rasterHdr = rasterHdr; this.gpuTessellationEnabled = gpuTessellation;
         this.canvas = canvas; this.canvasCssSize = new CanvasCssSize(canvas);
-        this.device = new WebGPUDevice();
-        this.camera = new Camera();
-        this.scene = new Scene();
-
-        // Create composition managers
+        this.device = new WebGPUDevice(); this.camera = new Camera(); this.scene = new Scene();
         this.pickingManager = new PickingManager(this.camera, this.scene, null, this.canvas, (meshData: MeshData) => this.createMeshFromData(meshData));
         this.pickingManager.setAnnotationPickProvider((x, y, width, height, options, clip) =>
             this.overlays.annotationPicker.pick(this.camera, x, y, width, height, options, clip));
         this.raycastEngine = new RaycastEngine(this.camera, this.scene, this.canvas);
         this.raycastEngine.viewStampExtra = () => String(this._pickClipRevision.revision); // a section change exposes other surfaces
     }
+    /** Opt-in WebGPU compute tessellation flag (default `false`; CPU kernel stays the fallback). */
+    isGpuTessellationEnabled(): boolean { return this.gpuTessellationEnabled; }
+    setGpuTessellationEnabled(enabled: boolean): void { this.gpuTessellationEnabled = enabled; if (!enabled) this.gpuTessellator = null; }
+    async getGpuTessellator(): Promise<import('./gpu-tessellation/gpu-tessellator.js').GpuTessellator | null> { if (!this.gpuTessellationEnabled || !this.device.isInitialized()) return null; if (!this.gpuTessellator) { const { GpuTessellator } = await import('./gpu-tessellation/gpu-tessellator.js'); this.gpuTessellator = new GpuTessellator(this.device.getDevice()); } return this.gpuTessellator; }
 
     /**
      * Initialize renderer.

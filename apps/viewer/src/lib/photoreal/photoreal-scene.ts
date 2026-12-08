@@ -18,6 +18,7 @@ import type { MeshData } from '@ifc-lite/geometry';
 import { yieldForPaint } from '@ifc-lite/data';
 import { mixNumber, mixWord, PhotorealSignature } from './photoreal-signature.js';
 import { photorealMaterialKey, type PhotorealMaterialInput } from './photoreal-materials.js';
+import type { PhotorealPresetId } from './photoreal-material-presets.js';
 
 /** Split merged groups above this many triangles so BVH builds parallelise across workers. */
 export const PHOTOREAL_MAX_TRIANGLES_PER_GROUP = 1_000_000;
@@ -65,6 +66,11 @@ export interface PhotorealVisibility {
   hiddenIds?: ReadonlySet<number>;
   isolatedIds?: ReadonlySet<number> | null;
   ownerType?: (id: number) => string | undefined;
+  /**
+   * The name-based preset for one piece (#12436). Never asked about a
+   * colour-merged batch: it has many owners and no single material.
+   */
+  materialPreset?: (md: MeshData) => PhotorealPresetId | undefined;
 }
 
 interface PendingGroup {
@@ -90,6 +96,7 @@ interface MaterialEntry {
   r: number; g: number; b: number; a: number;
   metallic: number | undefined;
   roughness: number | undefined;
+  preset: PhotorealPresetId | undefined;
   material: PhotorealMaterialInput;
   key: string;
 }
@@ -103,17 +110,17 @@ interface MaterialEntry {
 class MaterialTable {
   private readonly entries = new Map<number, MaterialEntry[]>();
 
-  get(md: MeshData): MaterialEntry {
+  get(md: MeshData, preset?: PhotorealPresetId): MaterialEntry {
     const color = md.color;
     const r = color[0], g = color[1], b = color[2], a = color[3];
     const metallic = md.material?.metallic, roughness = md.material?.roughness;
     const hash = mixNumber(mixNumber(mixNumber(mixNumber(mixNumber(mixNumber(0, r), g), b), a), metallic ?? -1), roughness ?? -1);
     let bucket = this.entries.get(hash);
     if (bucket) for (const e of bucket) {
-      if (e.r === r && e.g === g && e.b === b && e.a === a && e.metallic === metallic && e.roughness === roughness) return e;
+      if (e.r === r && e.g === g && e.b === b && e.a === a && e.metallic === metallic && e.roughness === roughness && e.preset === preset) return e;
     }
-    const material: PhotorealMaterialInput = { color, metallic, roughness };
-    const entry = { r, g, b, a, metallic, roughness, material, key: photorealMaterialKey(material) };
+    const material: PhotorealMaterialInput = { color, metallic, roughness, preset };
+    const entry = { r, g, b, a, metallic, roughness, preset, material, key: photorealMaterialKey(material) };
     if (!bucket) { bucket = []; this.entries.set(hash, bucket); }
     bucket.push(entry);
     return entry;
@@ -216,6 +223,7 @@ function* collectSteps(
   reuse: PhotorealSceneData | undefined,
 ): Generator<string | void, PhotorealSceneData> {
   const pieces: MeshData[] = [];
+  const piecePresets: Array<PhotorealPresetId | undefined> = [];
   const pieceHashes: number[] = [];
   let skippedPieces = 0;
   let minX = Infinity, minY = Infinity, minZ = Infinity;
@@ -230,8 +238,10 @@ function* collectSteps(
     if (!hasUsableGeometry(piece)) { skippedPieces++; continue; }
     const md = piece.entityIds?.length ? yield* visibleMergedMesh(piece, visibility) : piece;
     if (!md) continue;
+    const preset = piece.entityIds?.length ? undefined : visibility.materialPreset?.(piece);
     pieces.push(md);
-    pieceHashes.push(fingerprint.tryAdd(md) ?? (yield* fingerprint.add(md)));
+    piecePresets.push(preset);
+    pieceHashes.push(fingerprint.tryAdd(md, preset) ?? (yield* fingerprint.add(md, preset)));
     const ox = md.origin?.[0] ?? 0, oy = md.origin?.[1] ?? 0, oz = md.origin?.[2] ?? 0;
     // One vertex per piece is enough for the anchor: it only has to sit near the model.
     minX = Math.min(minX, ox + md.positions[0]); maxX = Math.max(maxX, ox + md.positions[0]);
@@ -249,7 +259,7 @@ function* collectSteps(
     const md = pieces[p];
     work += PIECE_WORK;
     if (work >= WORK_PER_STEP) { work = 0; yield; }
-    const { material, key } = materials.get(md);
+    const { material, key } = materials.get(md, piecePresets[p]);
     let chunks = pending.get(key);
     if (!chunks) { chunks = []; pending.set(key, chunks); }
     let chunk = chunks[chunks.length - 1];

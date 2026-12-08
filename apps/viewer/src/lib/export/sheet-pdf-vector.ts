@@ -20,11 +20,10 @@
  * rewrite the other PDF writers use, so the width svg2pdf lays out is the
  * width of the text it prints.
  *
- * BASELINES (#13076). svg2pdf 2.9 reads only `alignment-baseline`; the sheet
- * writers centre text with `dominant-baseline`, which it ignores, so that text
- * printed on its alphabetic baseline. `carryDominantBaseline` copies each one
- * onto the attribute svg2pdf reads, and `drawSheetSvgAsVector` corrects the
- * size of the shift jsPDF then applies (see `textWithBaselineInUserUnits`).
+ * BASELINES (#13076). svg2pdf 2.9 reads only `alignment-baseline`, and the
+ * sheet writers centre text with `dominant-baseline`, so `carryDominantBaseline`
+ * copies one onto the other and `textWithBaselineInUserUnits` corrects the size
+ * of the shift jsPDF 4.2 then applies.
  */
 import { toStandardFontText } from '@/lib/document/standard-font-text';
 
@@ -56,23 +55,32 @@ function carryDominantBaseline(root: Element): void {
   }
 }
 
+/** jsPDF 4.2 `text()`'s y shift for `baseline`, in the units of `size`; null when it shifts nothing. */
+function jsPdfBaselineShift(baseline: string | undefined, size: number, lineHeightFactor: number): number | null {
+  const descent = size * (lineHeightFactor - 1);
+  switch (baseline) {
+    case 'bottom': return -descent;
+    case 'top': return size - descent;
+    case 'hanging': return size - 2 * descent;
+    case 'middle': return size / 2 - descent;
+    default: return null;
+  }
+}
+
 /**
- * jsPDF's `text()` shifts y for a non-alphabetic baseline by a fraction of its
- * internal font size divided by the scale factor. svg2pdf drives jsPDF's
- * advanced API, where that internal size is already the font size in SVG user
- * units, so on a millimetre page the shift came out 2.83x too small. This moves
- * y by jsPDF's own fractions of the user-unit font size and prints on the
- * alphabetic baseline. (The advanced API's `getFontSize()` is that size times
- * the scale factor.)
+ * jsPDF computes that shift from its internal font size divided by the scale
+ * factor. Under svg2pdf (jsPDF's advanced API) the internal size is already in
+ * SVG user units, so on a millimetre page the shift came out 2.83x too small.
+ * This applies the same shift in user units and prints on the alphabetic
+ * baseline. The advanced API's `getFontSize()` is the internal size times the
+ * scale factor.
  */
 function textWithBaselineInUserUnits(doc: SvgPdfTarget, text: SvgPdfTarget['text']): SvgPdfTarget['text'] {
   return function (...args: Parameters<SvgPdfTarget['text']>) {
     const [content, x, y, options] = args;
     const size = doc.getFontSize() / doc.internal.scaleFactor;
-    const descent = size * ((options?.lineHeightFactor ?? doc.getLineHeightFactor()) - 1);
-    const shifts: Partial<Record<string, number>> = { bottom: -descent, top: size - descent, hanging: size - 2 * descent, middle: size / 2 - descent };
-    const shift = shifts[options?.baseline ?? ''];
-    if (shift === undefined || typeof y !== 'number') return text.apply(doc, args);
+    const shift = jsPdfBaselineShift(options?.baseline, size, options?.lineHeightFactor ?? doc.getLineHeightFactor());
+    if (shift === null || typeof y !== 'number') return text.apply(doc, args);
     return text.call(doc, content, x, y + shift, { ...options, baseline: 'alphabetic' });
   } as SvgPdfTarget['text'];
 }

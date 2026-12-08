@@ -34,6 +34,7 @@ import {
   type DrawingSheet,
 } from '@ifc-lite/drawing-2d';
 import { pdfPlainText } from '@/test/pdf-plain-text';
+import { PDF_HELVETICA_CAP_HEIGHT_EM } from '@/lib/export/pdf-text-placement';
 import useDrawingExport, { type UseDrawingExportResult } from './useDrawingExport.js';
 
 // A production-only revert removes newly added modules; keep the test file loadable in that state.
@@ -154,10 +155,10 @@ function effectiveStrokes(raw: string): Array<{ widthMm: number; lengthMm: numbe
     const op = line.trim();
     if (op === 'q') stack.push({ ...state });
     else if (op === 'Q') state = stack.pop() ?? state;
-    else if (/ cm$/.test(op)) state = { ...state, scale: state.scale * Math.hypot(...op.split(' ').slice(0, 2).map(Number)) };
-    else if (/ w$/.test(op)) state = { ...state, width: Number(op.split(' ')[0]) };
-    else if (/ m$/.test(op)) { const [x, y] = op.split(' ').map(Number); from = [x, y]; to = null; segments = 0; }
-    else if (/ l$/.test(op)) { const [x, y] = op.split(' ').map(Number); to = [x, y]; segments++; }
+    else if (op.endsWith(' cm')) state = { ...state, scale: state.scale * Math.hypot(...op.split(' ').slice(0, 2).map(Number)) };
+    else if (op.endsWith(' w')) state = { ...state, width: Number(op.split(' ')[0]) };
+    else if (op.endsWith(' m')) { const [x, y] = op.split(' ').map(Number); from = [x, y]; to = null; segments = 0; }
+    else if (op.endsWith(' l')) { const [x, y] = op.split(' ').map(Number); to = [x, y]; segments++; }
     else if (op === 'h') segments = 99;
     else if (op === 'S' && from && to && segments === 1) {
       out.push({ widthMm: state.width * state.scale * ptToMm, lengthMm: Math.hypot(to[0] - from[0], to[1] - from[1]) * state.scale * ptToMm });
@@ -183,9 +184,9 @@ function filledPolygons(raw: string): Array<{ op: string; widthMm: number; heigh
     const op = line.trim();
     if (op === 'q') stack.push(scale);
     else if (op === 'Q') scale = stack.pop() ?? scale;
-    else if (/ cm$/.test(op)) scale *= Math.hypot(...op.split(' ').slice(0, 2).map(Number));
-    else if (/ m$/.test(op)) { const [x, y] = op.split(' ').map(Number); points = [[x, y]]; closed = false; }
-    else if (/ l$/.test(op)) { const [x, y] = op.split(' ').map(Number); points.push([x, y]); }
+    else if (op.endsWith(' cm')) scale *= Math.hypot(...op.split(' ').slice(0, 2).map(Number));
+    else if (op.endsWith(' m')) { const [x, y] = op.split(' ').map(Number); points = [[x, y]]; closed = false; }
+    else if (op.endsWith(' l')) { const [x, y] = op.split(' ').map(Number); points.push([x, y]); }
     else if (op === 'h') closed = true;
     else if (/^(f|f\*|F|B|B\*|b|b\*)$/.test(op)) {
       if (closed && points.length >= 3) {
@@ -236,9 +237,8 @@ function textOrigins(raw: string, pageHeightMm: number): Array<{ text: string; x
 
 describe('Drawing Sheet PDF is vector, not a raster', () => {
   // svg2pdf reads only `alignment-baseline`, so text the sheet SVG centres with
-  // `dominant-baseline="middle"` printed on its alphabetic baseline, a cap
-  // height's half too low (#13076). Helvetica capitals and digits stand about
-  // 0.72 em, so a centred label has its baseline that half below the anchor.
+  // `dominant-baseline="middle"` printed on its alphabetic baseline, half a cap
+  // height too low (#13076). Centred, a capital or digit has its middle on the anchor.
   it('centres the frame grid letters and numbers on their zone, as the SVG does (#13076)', async () => {
     const sheet = buildSheet();
     const capture = { svg: '' };
@@ -253,7 +253,7 @@ describe('Drawing Sheet PDF is vector, not a raster', () => {
         .filter((o) => o.text === label.text && Math.abs(o.xMm - label.x) < label.size)
         .sort((a, b) => Math.abs(a.yMm - label.y) - Math.abs(b.yMm - label.y))[0];
       assert.ok(printed, `zone label ${label.text} at (${label.x}, ${label.y}) is printed`);
-      const capCentreMm = printed.yMm - 0.36 * label.size;
+      const capCentreMm = printed.yMm - (PDF_HELVETICA_CAP_HEIGHT_EM / 2) * label.size;
       assert.ok(Math.abs(capCentreMm - label.y) < 0.1,
         `zone label ${label.text}: glyph centre ${capCentreMm.toFixed(3)} mm, zone centre ${label.y} mm (baseline ${printed.yMm.toFixed(3)} mm)`);
     }
@@ -370,7 +370,7 @@ describe('Drawing Sheet PDF is vector, not a raster', () => {
     try {
       const doc = new jspdf.jsPDF({ compress: true, unit: 'mm', format: [100, 100] });
       const notices = await vectorSheetWriter.drawSheetSvgAsVector(doc, sheetSvg, 100, 100);
-      assert.ok(notices.some((w) => /^An image on the sheet/.test(w)), `expected 1 missing image notice, got ${JSON.stringify(notices)}`);
+      assert.ok(notices.some((w) => w.startsWith('An image on the sheet')), `expected 1 missing image notice, got ${JSON.stringify(notices)}`);
       const raw = pdfPlainText(new Uint8Array(doc.output('arraybuffer')));
       assert.equal((raw.match(/\/Subtype\s*\/Image/g) ?? []).length, 1, 'the nested PNG still embedded');
     } finally {
@@ -395,7 +395,7 @@ describe('Drawing Sheet PDF is vector, not a raster', () => {
     try {
       const doc = new jspdf.jsPDF({ compress: true, unit: 'mm', format: [100, 100] });
       const notices = await vectorSheetWriter.drawSheetSvgAsVector(doc, sheetSvg, 100, 100);
-      assert.ok(notices.some((w) => /^An image on the sheet/.test(w)), `expected 1 missing image notice, got ${JSON.stringify(notices)}`);
+      assert.ok(notices.some((w) => w.startsWith('An image on the sheet')), `expected 1 missing image notice, got ${JSON.stringify(notices)}`);
     } finally {
       pdfWindow.jspdf = prior;
     }
@@ -413,7 +413,7 @@ describe('Drawing Sheet PDF is vector, not a raster', () => {
       `</svg>`;
     const mixedCapture = { svg: '', warnings: [] as string[] };
     await exportSheetPdf(buildSheet(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(mixedLogo)}`), mixedCapture);
-    assert.ok(mixedCapture.warnings?.some((w) => /^An image on the sheet/.test(w)), `expected missing notice for nested AVIF, got ${JSON.stringify(mixedCapture.warnings)}`);
+    assert.ok(mixedCapture.warnings?.some((w) => w.startsWith('An image on the sheet')), `expected missing notice for nested AVIF, got ${JSON.stringify(mixedCapture.warnings)}`);
   });
 
   it('keeps the page the sheet\'s own paper size', async () => {

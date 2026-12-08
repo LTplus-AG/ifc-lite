@@ -28,7 +28,7 @@ import { basename, resolve } from 'node:path';
 import { finished } from 'node:stream/promises';
 import { parseArgs } from 'node:util';
 import { isMainEntry } from '../lib/is-main-entry.mjs';
-import { getIfcRootTypes, GuidTable } from './tile-real-ifc-schema.mjs';
+import { getIfcRootTypes, GuidTable, MAX_GUID_SLOTS, sizeGuidTable } from './tile-real-ifc-schema.mjs';
 import {
   attachRootPlacementParent, expandProjectAggregate, extractFileSchemas, extractFirstArgGuid,
   forEachDataRecord, injectSyntheticDescription, parseEntityHeader, parseRef, parseRefList,
@@ -134,9 +134,9 @@ function resolveProjectUnitsPerMetre({
  * root placement count, reserved source `IfcRoot` GlobalIds, and (only when
  * `--spacing` is omitted) project length units.
  */
-async function inspectSource(sourcePath, explicitSpacing, rootEntityTypes, tiles, maxGuidSlots = 1 << 22) {
+async function inspectSource(sourcePath, explicitSpacing, rootEntityTypes, tiles, maxGuidSlots) {
   const needUnits = explicitSpacing === null;
-  let maxId = 0, projectId = null, unitsInContextId = null, rootPlacementCount = 0;
+  let maxId = 0, projectId = null, unitsInContextId = null, rootPlacementCount = 0, guidRecords = 0;
   let sawAggregateBeforeProject = false;
   const projectAggIds = new Set();
   const guidTable = tiles > 1 ? new GuidTable(Math.min(1024, maxGuidSlots), maxGuidSlots) : null;
@@ -150,7 +150,7 @@ async function inspectSource(sourcePath, explicitSpacing, rootEntityTypes, tiles
     if (hdr.id > maxId) maxId = hdr.id;
     if (guidTable && rootEntityTypes.has(hdr.type)) {
       const guid = extractFirstArgGuid(record, hdr.openIdx);
-      if (guid !== null) guidTable.add(guid);
+      if (guid !== null) { guidTable.add(guid); guidRecords++; }
     }
     switch (hdr.type) {
       case 'IFCPROJECT':
@@ -224,7 +224,7 @@ async function inspectSource(sourcePath, explicitSpacing, rootEntityTypes, tiles
     })
     : 1;
   const stride = Math.ceil((maxId + 1000) / 1_000_000) * 1_000_000;
-  return { maxId, stride, projectId, projectAggIds, guidTable, rootPlacementCount, lengthUnitsPerMetre };
+  return { maxId, stride, projectId, projectAggIds, guidTable, guidRecords, rootPlacementCount, lengthUnitsPerMetre };
 }
 
 function createSafeWriter(stream) {
@@ -263,10 +263,10 @@ function createSafeWriter(stream) {
   };
 }
 
-export async function tileRealIfc({ input, output, tiles, spacing = null, gridCols = 2, maxGuidSlots = 1 << 22 }) {
+export async function tileRealIfc({ input, output, tiles, spacing = null, gridCols = 2, maxGuidSlots = null }) {
   if (!Number.isInteger(tiles) || tiles < 1) throw new Error(`tiles must be a positive integer, got ${tiles}`);
   if (!Number.isInteger(gridCols) || gridCols < 1) throw new Error(`gridCols must be a positive integer, got ${gridCols}`);
-  if (!Number.isInteger(maxGuidSlots) || maxGuidSlots < 1 || maxGuidSlots > (1 << 30) || (maxGuidSlots & (maxGuidSlots - 1)) !== 0) {
+  if (maxGuidSlots !== null && (!Number.isInteger(maxGuidSlots) || maxGuidSlots < 1 || maxGuidSlots > MAX_GUID_SLOTS || (maxGuidSlots & (maxGuidSlots - 1)) !== 0)) {
     throw new Error(`maxGuidSlots must be a positive power of 2 <= 2^30, got ${maxGuidSlots}`);
   }
   if (spacing !== null && (!Number.isFinite(spacing) || spacing <= 0)) {
@@ -278,7 +278,8 @@ export async function tileRealIfc({ input, output, tiles, spacing = null, gridCo
 
   const headerRaw = await readHeaderSection(input);
   const rootEntityTypes = getIfcRootTypes(extractFileSchemas(headerRaw));
-  const info = await inspectSource(input, spacing, rootEntityTypes, tiles, maxGuidSlots);
+  const info = await inspectSource(input, spacing, rootEntityTypes, tiles, maxGuidSlots ?? MAX_GUID_SLOTS);
+  if (info.guidTable) sizeGuidTable(info.guidTable, info.guidRecords, tiles, maxGuidSlots);
   if (info.projectId === null || info.projectAggIds.size === 0) {
     throw new Error(`Could not locate IFCPROJECT and project IFCRELAGGREGATES in ${input}`);
   }
@@ -359,7 +360,7 @@ export async function tileRealIfc({ input, output, tiles, spacing = null, gridCo
   }
 
   const bytes = statSync(output).size;
-  const { guidTable: _guidTable, ...publicInfo } = info;
+  const { guidTable: _guidTable, guidRecords: _guidRecords, ...publicInfo } = info;
   return {
     output, tiles, spacing: tileSpacing, bytes, totalLines, stride: info.stride,
     info: { ...publicInfo, projectAggIds: [...info.projectAggIds] },
@@ -370,18 +371,19 @@ function cli() {
   const { values: v } = parseArgs({
     options: {
       input: { type: 'string' }, output: { type: 'string' }, tiles: { type: 'string' },
-      spacing: { type: 'string' }, cols: { type: 'string' },
+      spacing: { type: 'string' }, cols: { type: 'string' }, 'max-guid-slots': { type: 'string' },
     },
   });
   if (!v.input || !v.output || !v.tiles) {
-    console.error('Usage: node scripts/perf/tile-real-ifc.mjs --input IN.ifc --output OUT.ifc --tiles N [--spacing UNITS] [--cols 2]');
+    console.error('Usage: node scripts/perf/tile-real-ifc.mjs --input IN.ifc --output OUT.ifc --tiles N [--spacing UNITS] [--cols 2] [--max-guid-slots POW2]');
     process.exit(2);
   }
   const tiles = parseStrictNum(v.tiles);
   const spacing = v.spacing !== undefined ? parseStrictNum(v.spacing) : null;
   const gridCols = v.cols !== undefined ? parseStrictNum(v.cols) : 2;
+  const maxGuidSlots = v['max-guid-slots'] !== undefined ? parseStrictNum(v['max-guid-slots']) : null;
   const t0 = Date.now();
-  tileRealIfc({ input: resolve(v.input), output: resolve(v.output), tiles, spacing, gridCols }).then((res) => {
+  tileRealIfc({ input: resolve(v.input), output: resolve(v.output), tiles, spacing, gridCols, maxGuidSlots }).then((res) => {
     const secs = ((Date.now() - t0) / 1000).toFixed(1);
     console.log(JSON.stringify({ ...res, mib: +(res.bytes / 1048576).toFixed(1), seconds: +secs }, null, 2));
   }, (err) => {

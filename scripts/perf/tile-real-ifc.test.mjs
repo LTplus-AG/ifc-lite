@@ -323,16 +323,20 @@ describe('tile-real-ifc CLI', () => {
       assert.match(failRun.stderr, /Truncated STEP record at EOF/);
       assert.equal(readFileSync(existingOut, 'latin1'), sentinel, 'existing output fixture must be preserved on pass-1 error');
 
-      // 5. Atomic write during the per-tile write loop: pass 1 fits 3 IfcRoot GUIDs inside 8 slots,
-      //    then tile 3 overflows `GuidTable` AFTER `tmpOutput` has opened and written header + tiles 0..2.
-      //    Existing `--output` must remain untouched and the sibling `.tmp.` file must be cleaned up.
+      // 5. A GlobalId cap that cannot hold every tile is refused after pass 1, before any output is opened:
+      //    3 source IfcRoot GUIDs x 4 tiles need more than 8 slots at 70% load.
       const { tileRealIfc } = await import('./tile-real-ifc.mjs');
       await assert.rejects(
         () => tileRealIfc({ input: yardIn, output: existingOut, tiles: 4, maxGuidSlots: 8 }),
-        /GlobalId table exceeded bounded capacity/,
+        /GlobalId table needs \d+ slots for \d+ root records x 4 tiles \(cap 8\); raise --max-guid-slots/,
       );
-      assert.equal(readFileSync(existingOut, 'latin1'), sentinel, 'existing output fixture must be preserved on mid-write error');
-      assert.equal(readdirSync(dir).some((name) => name.includes('.tmp.')), false, 'temp sibling must be removed on mid-write error');
+      assert.equal(readFileSync(existingOut, 'latin1'), sentinel, 'existing output fixture must be preserved when the GlobalId cap is refused');
+      assert.equal(readdirSync(dir).some((name) => name.includes('.tmp.')), false, 'no temp sibling is created before the cap check');
+      // Without a cap, the table is sized to the run.
+      const autoOut = join(dir, 'auto-guid.ifc');
+      const auto = await tileRealIfc({ input: yardIn, output: autoOut, tiles: 4 });
+      assert.equal(auto.tiles, 4, 'an uncapped run writes every tile');
+      assert.ok(auto.totalLines > 0);
 
       // 6. Atomic rename failure: writing to an existing non-empty directory finishes writing `tmpOutput`
       //    and fails on `renameSync`, preserving the directory contents and removing the sibling `.tmp.` file.

@@ -157,6 +157,28 @@ function hashGuidWords(w0, w1, w2, w3) {
   return (h ^ (h >>> 15)) >>> 0;
 }
 
+/** The GlobalId table's hard ceiling (16 B/slot, so 16 GiB): only ever grown as far as a run needs. */
+export const MAX_GUID_SLOTS = 1 << 30;
+
+/**
+ * Size the GlobalId table for the whole run before writing anything. Tile 0 keeps the source GlobalIds pass 1
+ * reserved; every other tile adds one GlobalId per root record carrying one (a GlobalId the source repeats takes a
+ * slot per record). The table grows at 70% load, so a run that cannot fit fails here rather than gigabytes into the
+ * output. An explicit cap must hold the run; otherwise the cap is what the run needs.
+ */
+export function sizeGuidTable(guidTable, guidRecords, tiles, explicitMaxSlots) {
+  const needed = guidTable.count + guidRecords * (tiles - 1);
+  let slots = 1024;
+  while ((needed + 1) * 10 >= slots * 7) slots *= 2;
+  if (slots > MAX_GUID_SLOTS || (explicitMaxSlots !== null && slots > explicitMaxSlots)) {
+    throw new Error(
+      `IfcRoot GlobalId table needs ${slots} slots for ${guidRecords} root records x ${tiles} tiles`
+        + (explicitMaxSlots !== null ? ` (cap ${explicitMaxSlots}); raise --max-guid-slots` : ''),
+    );
+  }
+  guidTable.maxSlots = slots;
+}
+
 /**
  * Compact open-addressed 128-bit GlobalId reservation table backed by a flat
  * `Uint32Array` (16 bytes/slot, zero JS string retention), capped at `maxSlots`

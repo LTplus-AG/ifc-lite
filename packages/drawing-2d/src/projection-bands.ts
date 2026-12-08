@@ -41,9 +41,11 @@
  * cutter and `MeshData.positions` use (WASM applies `unit_scale` upstream).
  */
 
+import type { MeshData } from '@ifc-lite/geometry';
 import type { SectionPlaneConfig, Vec3, DrawingLine, MeshOutline2D } from './types.js';
 import { projectTo2D, projectTo2DBasis } from './math.js';
 import type { Point2D } from './types.js';
+import { OutlineDepthIndex } from './outline-depth.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // TYPES
@@ -243,6 +245,12 @@ export function outlineToProjectionLines(
    * rounding, so it is clamped to that side before classifying (#12652).
    */
   side?: 'visible' | 'overhead',
+  /**
+   * Source mesh used to sample per-segment nearest surface depth along each
+   * contour edge (#12702). When omitted, every edge falls back to the
+   * element's scalar nearest in-band depth.
+   */
+  mesh?: MeshData,
 ): DrawingLine[] {
   // The outline provider itself is cardinal-only: `axisMin`/`axisMax` are
   // coordinates along the cardinal cut axis, and the contours are in cardinal
@@ -259,12 +267,20 @@ export function outlineToProjectionLines(
   const visibility = bandVisibility(classifyDepthRange(dMin, dMax, depths));
   if (visibility === null) return [];
 
-  // Contours are 2D-only, so a scalar depth is all the geometry supports:
-  // use the element's nearest in-band extent as VIEW depth (issue #2639).
-  // Nearest is the conservative choice, biased toward visible - it prevents
-  // an element's own raster from hiding its own footprint outline. Accepted
-  // trade-off: base edges of tall elements are slightly under-hidden.
-  const depth = Math.max(0, -Math.max(dMin, dMax));
+  // Fallback view depth (issue #2639): the element's nearest in-band extent,
+  // used when no source mesh is supplied or for an uncovered interval. When
+  // `mesh` is provided for a visible-band outline, each contour edge samples
+  // the element's own nearest kept-half surface along the edge (#12702) so a
+  // sloped member (e.g. a roof rafter) carries its true depth instead of its
+  // single nearest end.
+  const fallbackDepth = Math.max(0, -Math.max(dMin, dMax));
+  const quantizeF32 = outline.contours.some((ring) => ring instanceof Float32Array);
+  const depthIndex = visibility === 'visible' && mesh
+    ? OutlineDepthIndex.build(mesh, {
+      project: (x, y, z) => projectPointForPlane({ x, y, z }, plane),
+      viewDepth: (x, y, z) => -signedDepth({ x, y, z }, plane),
+    }, quantizeF32)
+    : null;
 
   const lines: DrawingLine[] = [];
   for (const ring of outline.contours) {
@@ -277,16 +293,43 @@ export function outlineToProjectionLines(
       const ex = ring[j * 2];
       const ey = ring[j * 2 + 1];
       if (Math.abs(sx - ex) < 1e-7 && Math.abs(sy - ey) < 1e-7) continue;
-      lines.push({
-        line: { start: { x: sx, y: sy }, end: { x: ex, y: ey } },
-        category: 'projection',
-        visibility,
-        entityId: meta.entityId,
-        ifcType: meta.ifcType,
-        modelIndex: meta.modelIndex,
-        depth,
-        nearestExtent: true,
-      });
+
+      if (!depthIndex) {
+        lines.push({
+          line: { start: { x: sx, y: sy }, end: { x: ex, y: ey } },
+          category: 'projection',
+          visibility,
+          entityId: meta.entityId,
+          ifcType: meta.ifcType,
+          modelIndex: meta.modelIndex,
+          depth: fallbackDepth,
+          nearestExtent: true,
+        });
+        continue;
+      }
+
+      const spans = depthIndex.sampleSegment(sx, sy, ex, ey, fallbackDepth);
+      for (const span of spans) {
+        const p0x = span.t0 === 0 ? sx : sx + (ex - sx) * span.t0;
+        const p0y = span.t0 === 0 ? sy : sy + (ey - sy) * span.t0;
+        const p1x = span.t1 === 1 ? ex : sx + (ex - sx) * span.t1;
+        const p1y = span.t1 === 1 ? ey : sy + (ey - sy) * span.t1;
+        if (Math.abs(p0x - p1x) < 1e-7 && Math.abs(p0y - p1y) < 1e-7) continue;
+        const line: DrawingLine = {
+          line: { start: { x: p0x, y: p0y }, end: { x: p1x, y: p1y } },
+          category: 'projection',
+          visibility,
+          entityId: meta.entityId,
+          ifcType: meta.ifcType,
+          modelIndex: meta.modelIndex,
+          depth: span.d0,
+          nearestExtent: true,
+        };
+        if (Math.abs(span.d1 - span.d0) > 1e-7) {
+          line.depthEnd = span.d1;
+        }
+        lines.push(line);
+      }
     }
   }
   return lines;

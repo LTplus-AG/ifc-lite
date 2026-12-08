@@ -246,4 +246,16 @@ describe('opt-in emitted map-unit normalization (#6587)', () => {
     }
     expect(result.stats.warnings).toEqual([]);
   });
+
+  it('reads comment-prefixed IFCPROJECT contexts and IFCUNITASSIGNMENT unit lists when MapUnit is omitted (#12740)', async () => {
+    const commented = body
+      .replace('(#10),#5);', '/* c */(/* ctx */#10)/* d */,#5);')
+      .replace('IFCUNITASSIGNMENT((#2));', 'IFCUNITASSIGNMENT(/* c */(/* u */#2)/* d */);')
+      .replace("$,$,$,#2);", '$,$,$,$);');
+    const input = await parse(file(commented));
+    const { result, store } = await exported(input);
+    expect(result.stats.warnings).toEqual([]);
+    expect(attrs(store, 38)[7]).toBe(0.001);
+    expectPhysicalMapEqual(attrs(input, 38), attrs(store, 38), 0.001);
+  });
 });

@@ -17,9 +17,40 @@ export function invalidateViewportPick(canvas: HTMLCanvasElement, channel: PickC
 }
 
 function sceneStamp(state: ViewerState): readonly unknown[] {
-  return [state.models, state.geometryResult, state.geometryUpdateTick, state.mutationVersion,
+  return [state.geometryResult, state.geometryUpdateTick, state.mutationVersion,
     state.referenceRevision, state.modelPlacement, state.sectionPlane, state.hiddenEntities,
     state.isolatedEntities, state.ghostExceptEntities, state.activeTool];
+}
+
+/**
+ * Compare only pick-relevant model fields so non-visual metadata updates
+ * (such as attaching a background spatial index or source content hash via
+ * `updateModel`) do not discard an in-flight viewport pick (#12878).
+ */
+function sameModelsForPick(before: ViewerState['models'], after: ViewerState['models']): boolean {
+  if (before === after) return true;
+  if (before.size !== after.size) return false;
+  for (const [id, prev] of before) {
+    const next = after.get(id);
+    if (!next) return false;
+    if (
+      prev.geometryResult !== next.geometryResult
+      || prev.ifcDataStore !== next.ifcDataStore
+      || prev.visible !== next.visible
+      || prev.idOffset !== next.idOffset
+      || prev.maxExpressId !== next.maxExpressId
+      || prev.loadState !== next.loadState
+      || prev.geometryLoadState !== next.geometryLoadState
+      || Boolean(prev.geometryRestorePending) !== Boolean(next.geometryRestorePending)
+      || prev.pointCloudHandleId !== next.pointCloudHandleId
+      || prev.gaussianSplat !== next.gaussianSplat
+      || prev.landXmlDocument !== next.landXmlDocument
+      || prev.federationAlignmentStatus !== next.federationAlignmentStatus
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** Capture the selection contract once for asynchronous viewport consumers (#6881). */
@@ -38,10 +69,12 @@ export function captureViewportPick(options: {
   const pickOptions = options.getPickOptions(), rect = canvas.getBoundingClientRect();
   const current = () => {
     const next = options.getPickOptions(), bounds = canvas.getBoundingClientRect();
+    const state = useViewerStore.getState();
     return (request === null || requests.get(canvas)?.[channel] === request) && options.getTool() === tool
       && (options.isOwnerCurrent?.() ?? true)
       && matrix.every((value, index) => value === camera.getViewProjMatrix().m[index])
-      && sceneStamp(useViewerStore.getState()).every((value, index) => Object.is(value, stamp[index]))
+      && sameModelsForPick(before.models, state.models)
+      && sceneStamp(state).every((value, index) => Object.is(value, stamp[index]))
       && next.isStreaming === pickOptions.isStreaming && next.hiddenIds === pickOptions.hiddenIds && next.isolatedIds === pickOptions.isolatedIds
       && bounds.left === rect.left && bounds.top === rect.top && bounds.width === rect.width && bounds.height === rect.height;
   };

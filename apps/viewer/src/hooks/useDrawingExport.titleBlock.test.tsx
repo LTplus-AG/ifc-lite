@@ -208,8 +208,23 @@ describe('the sheet title block states the project, the date and the drawing (#1
 
   it('a sheet saved before the flag, holding typed text, keeps it', async () => {
     await seed(withStoreys('no-georef'));
-    const sheet = buildSheet((fields) => { Object.assign(fields.find((f) => f.id === 'project-name')!, { value: 'Legacy typed' }); });
+    const sheet = buildSheet((fields) => {
+      const project = fields.find((f) => f.id === 'project-name')!;
+      project.value = 'Legacy typed';
+      delete project.manual;
+    });
     assert.equal(printed(await exportedSvg('down', 30, sheet), 'Project'), 'Legacy typed');
+  });
+
+  it('keeps a legacy blank project on restore while new sheets still auto-fill', async () => {
+    await seed(withStoreys('no-georef'));
+    const saved = buildSheet((fields) => { delete fields.find((f) => f.id === 'project-name')!.manual; });
+    const restored = restoreSheet(JSON.parse(JSON.stringify(saved)))!;
+    assert.equal(field(restored, 'project-name').manual, true);
+    assert.equal(printed(await exportedSvg('down', 30, restored), 'Project'), '');
+
+    const fresh = restoreSheet(JSON.parse(JSON.stringify(buildSheet())))!;
+    assert.equal(printed(await exportedSvg('down', 30, fresh), 'Project'), 'no-georef');
   });
 
   it('a sheet saved with the old default Drawing Title names the storey of a plan once restored', async () => {
@@ -237,12 +252,16 @@ describe('the sheet title block states the project, the date and the drawing (#1
     const visible = await parseIfcBytes(new TextEncoder().encode(withStoreys('no-georef')));
     const hiddenText = withStoreys('no-georef').replaceAll('Erdgeschoss', 'HiddenLow').replaceAll('Obergeschoss', 'HiddenHigh').replaceAll('3000', '4000');
     const hidden = await parseIfcBytes(new TextEncoder().encode(hiddenText));
-    const frame = { geometryResult: { coordinateInfo: { shiftedBounds: BOUNDS } } };
+    const visibleFrame = { geometryResult: { coordinateInfo: { shiftedBounds: BOUNDS } } };
+    const hiddenBounds = { ...BOUNDS, max: { ...BOUNDS.max, y: 60 } };
+    const hiddenFrame = { geometryResult: { coordinateInfo: { shiftedBounds: hiddenBounds } } };
     useViewerStore.setState({
-      ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: visible, ...frame } as never, { ...fixtureModel('h'), ifcDataStore: hidden, visible: false, ...frame } as never),
+      ...fixtureModels({ ...fixtureModel('m'), ifcDataStore: visible, ...visibleFrame } as never, { ...fixtureModel('h'), ifcDataStore: hidden, visible: false, ...hiddenFrame } as never),
       anchorModelIdOverride: null,
     });
     // 85% of 0..6 m is 5.1 m: the hidden model's 4 m floor is nearest, the visible 3 m floor is the one on screen.
     assert.equal(printed(await exportedSvg('down', 85, buildSheet()), 'Drawing Title'), 'Obergeschoss');
+    // 30% is 1.8 m in the visible model and would be 18 m if the hidden bounds entered the range.
+    assert.equal(printed(await exportedSvg('down', 30, buildSheet()), 'Drawing Title'), 'Erdgeschoss');
   });
 });

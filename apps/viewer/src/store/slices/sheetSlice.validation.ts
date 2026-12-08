@@ -36,11 +36,14 @@ function field(value: unknown): TitleBlockField | null {
   const f = record(value);
   if (typeof f.id !== 'string' || !f.id || typeof f.value !== 'string') return null;
   if (isOldDefaultDrawingTitle(f)) return field({ ...f, autoPopulate: true, autoPopulateSource: 'drawing.title', manual: false });
+  // Saved blanks without an ownership flag may have been deliberately cleared.
+  // New auto-filled fields persist manual: false, so they keep following the model.
+  const preserveBlank = f.manual === undefined && f.value === '' && f.autoPopulate === true && f.editable !== false;
   return {
     id: f.id, value: f.value, label: text(f.label, ''),
     editable: bool(f.editable, true), autoPopulate: bool(f.autoPopulate, false),
     fontSize: num(f.fontSize, 3, 0.01), fontWeight: choice(f.fontWeight, ['normal', 'bold'], 'normal'),
-    ...(typeof f.manual === 'boolean' ? { manual: f.manual } : {}),
+    ...(typeof f.manual === 'boolean' ? { manual: f.manual } : preserveBlank ? { manual: true } : {}),
     ...(typeof f.autoPopulateSource === 'string' ? { autoPopulateSource: f.autoPopulateSource } : {}),
     ...(typeof f.maxWidth === 'number' ? { maxWidth: num(f.maxWidth, 1, 0.01) } : {}),
     ...(typeof f.row === 'number' ? { row: integer(f.row, 0) } : {}),

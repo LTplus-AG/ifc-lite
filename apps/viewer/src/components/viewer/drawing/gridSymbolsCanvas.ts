@@ -51,11 +51,15 @@ export function drawGridSymbols(
       ctx.beginPath();
       ctx.arc(c.x, c.y, bubble.radius * pxPerMetre, 0, Math.PI * 2);
       ctx.stroke();
-      // The tag stays inside its bubble; too small to read, it is left out rather than spilling over.
+      // The tag stays inside its bubble: too short to read, it is left out; too wide (a long
+      // tag, wide glyphs), canvas condenses it to the ring's inner chord at the text's top and bottom.
       const fontPx = tagHeight * pxPerMetre * GRID_TAG_FONT_SCALE;
       if (!tag || fontPx < MIN_TAG_PX) continue;
+      const inner = Math.max(0, bubble.radius * pxPerMetre - lineWidthPx / 2);
+      const chord = 2 * Math.sqrt(Math.max(0, inner * inner - (fontPx / 2) ** 2));
+      if (chord < MIN_TAG_PX) continue;
       ctx.font = `${fontPx}px sans-serif`;
-      ctx.fillText(tag, c.x, c.y);
+      ctx.fillText(tag, c.x, c.y, chord);
     }
   }
   ctx.restore();

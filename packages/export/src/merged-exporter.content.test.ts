@@ -34,6 +34,19 @@ async function merge(models: MergeModelInput[], options: Partial<MergeExportOpti
   return { content: new TextDecoder().decode(result.content), warnings: result.stats.warnings };
 }
 
+/** The sync writer's output, after checking the async writer writes the same bytes. */
+async function mergeBothWriters(models: MergeModelInput[], options: Partial<MergeExportOptions>): Promise<string> {
+  // FILE_NAME carries `new Date()`: freeze only Date so both writers stamp the same second.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    const { content } = await merge(models, options);
+    expect(new TextDecoder().decode((await new MergedExporter(models).exportAsync({ schema: 'IFC4', ...options })).content)).toBe(content);
+    return content;
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
 /** The records of `type`, however the head is spelled (`#6=IFCWALL(`, `#6 = ifcwall (`). */
 const linesOf = (content: string, type: string) => content.split('\n').filter(line => {
   const head = stepRecordHead(line);
@@ -1379,16 +1392,7 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     const inputs = [await model('a', a), await model('b', b)];
     for (const dropEmptyContainers of [false, true]) {
       const options = { schema: 'IFC4' as const, dropEmptyContainers, mergeSites: 'by-name' as const };
-      // FILE_NAME carries `new Date()`: freeze only Date so both writers stamp the same second.
-      vi.useFakeTimers({ toFake: ['Date'] });
-      let content: string, asyncContent: string;
-      try {
-        ({ content } = await merge(inputs, options));
-        asyncContent = new TextDecoder().decode((await new MergedExporter(inputs).exportAsync(options)).content);
-      } finally {
-        vi.useRealTimers();
-      }
-      expect(asyncContent).toBe(content); // both writers
+      const content = await mergeBothWriters(inputs, options);
       // The source-first copy (#9 'Wall 1') keeps dupGuid, as in Rust, so B's 'Wall 1' unifies onto it.
       const walls = linesOf(content, 'IFCWALL');
       expect(walls).toHaveLength(2);
@@ -1499,15 +1503,7 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
       const inputs = [await model('a', building('a')), await model('b', b), await model('c', site('c', [wall(6, repeated, name)]))];
       for (const dropEmptyContainers of [false, true]) {
         const options = { schema: 'IFC4' as const, dropEmptyContainers, mergeSites: 'by-name' as const };
-        vi.useFakeTimers({ toFake: ['Date'] }); // FILE_NAME carries `new Date()`
-        let content: string, asyncContent: string;
-        try {
-          ({ content } = await merge(inputs, options));
-          asyncContent = new TextDecoder().decode((await new MergedExporter(inputs).exportAsync(options)).content);
-        } finally {
-          vi.useRealTimers();
-        }
-        expect(asyncContent).toBe(content);
+        const content = await mergeBothWriters(inputs, options);
         const walls = linesOf(content, 'IFCWALL');
         const guidNamed = (n: string) => walls.filter(line => line.includes(`'${n}'`)).map(guidOf);
         expect(guidNamed('Wall X')).toEqual([j]);
@@ -1534,15 +1530,7 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     ] as const) {
       const inputs = [await model('a', building('a')), await model('b', [...b])];
       const options = { schema: 'IFC4' as const, dropEmptyContainers, mergeSites: 'by-name' as const };
-      vi.useFakeTimers({ toFake: ['Date'] }); // FILE_NAME carries `new Date()`
-      let content: string, asyncContent: string;
-      try {
-        ({ content } = await merge(inputs, options));
-        asyncContent = new TextDecoder().decode((await new MergedExporter(inputs).exportAsync(options)).content);
-      } finally {
-        vi.useRealTimers();
-      }
-      expect(asyncContent).toBe(content);
+      const content = await mergeBothWriters(inputs, options);
       expect(linesOf(content, 'IFCRELASSOCIATESMATERIAL').map(guidOf)).toEqual([j]);
       expect(linesOf(content, 'IFCWALL').filter(line => line.includes("'Wall (edited)'")).map(guidOf)).toEqual([k]);
       expect(content).not.toContain(guid('siteb_rel'));

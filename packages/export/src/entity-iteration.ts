@@ -74,6 +74,21 @@ export function getCompleteEntityIndex(dataStore: Pick<IfcDataStore, 'entityInde
   };
 }
 
+/**
+ * `index` in source byte order, Rust's `ModelIndex::order`. `CompactEntityIndex`
+ * iterates by ascending express id, which differs when a model's DATA section
+ * is not in ascending id order; the merged writers emit, and mint re-stamped
+ * GlobalIds, in source order (#12719).
+ */
+export function inSourceOrder(index: CompleteEntityIndex): Iterable<[number, ExportEntityRef]> {
+  let prev = -1;
+  for (const [, ref] of index) {
+    if (ref.byteOffset < prev) return [...index].sort((a, b) => a[1].byteOffset - b[1].byteOffset);
+    prev = ref.byteOffset;
+  }
+  return index;
+}
+
 /** Largest EXPRESS id across a (complete) entity index. */
 export function getMaxExpressId(index: CompleteEntityIndex): number {
   let max = 0;

@@ -47,7 +47,7 @@
 import { deterministicGlobalId } from '@ifc-lite/parser';
 import { isTypeObject } from './merged-content-key.js';
 import { matchCopy, recordOrigin, textOf, type ModelOrigin, type RecordOrigin } from './merged-content-guids.js';
-import { canUnifyByGlobalId, sourceFirstOwners } from './merged-guid.js';
+import { canUnifyByGlobalId, reservedGuids } from './merged-guid.js';
 import { typeSetIds } from './merged-type-sets.js';
 
 /** Where the emit pass will have recorded a GlobalId, or `null` when that is not knowable up front. */
@@ -130,15 +130,14 @@ export class PlannerGuids {
       }
     }
     const mintedRecords: [string, KnownRecord][] = [];
-    // Replay deterministic GlobalId minting in source order, as both emit loops run
-    // (`inSourceOrder`). A GlobalId this model repeats stays with its source-first copy (#12719).
+    // Replay deterministic GlobalId minting in source order, as both emit loops run (`inSourceOrder`, #12719).
     const writes = (id: number) => !model.unifiedEarlier(id) && model.isIncluded(id) && !unified.has(id);
-    const { owners, written: introduced } = sourceFirstOwners(model.guids, writes, model.typeOf, this.emitted);
+    const introduced = reservedGuids(model.guids, writes, model.typeOf, this.emitted);
     for (const [id, guid] of model.guids) {
       if (!writes(id)) continue;
       const type = model.typeOf(id);
       const uncertainEntity = !canUnifyByGlobalId(type) || typeSets.has(id) || this.isContainer(type);
-      if (!this.emitted.has(guid) && (owners.get(guid) ?? id) === id) {
+      if (!this.emitted.has(guid)) {
         this.emitted.set(guid, true);
         if (uncertainEntity) this.uncertainEmitted.add(guid);
         continue;

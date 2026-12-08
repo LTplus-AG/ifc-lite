@@ -11,7 +11,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { IfcParser, asSourceBytes, deterministicGlobalId } from '@ifc-lite/parser';
-import { getCompleteEntityIndex } from './entity-iteration.js';
+import { getCompleteEntityIndex, inSourceOrder } from './entity-iteration.js';
 import { isSharedContainerType, readLocalGuids } from './merged-guid.js';
 import { PlannerGuids, type PlannerGuidModel } from './merged-planner-guids.js';
 
@@ -27,7 +27,7 @@ async function plannerModel(lines: string[], position: number): Promise<PlannerG
   const index = getCompleteEntityIndex(dataStore);
   const bytes = asSourceBytes(dataStore.source!);
   return {
-    guids: readLocalGuids(index, bytes), typeOf: id => index.get(id)!.type.toUpperCase(),
+    guids: readLocalGuids(inSourceOrder(index), bytes), typeOf: id => index.get(id)!.type.toUpperCase(),
     origin: { schema: 'IFC4', scale: 1, bytes, index }, modelId: String(position), isFirst: position === 0, compatible: true,
     offset: position * 100, effectiveScale: 1, keepsGuids: true, canUnify: () => true,
     unifiedEarlier: () => false, isIncluded: () => true,

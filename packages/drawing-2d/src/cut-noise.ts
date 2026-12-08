@@ -24,20 +24,8 @@ function dot(positions: Float32Array, a: number, b: number, dir: Vec3): number {
 }
 
 /**
- * The coordinate magnitude whose `2⁻²²` bounds the noise of triangle (i0, i1, i2)'s signed distances to the plane:
- * `dot(p, normal)` reads only the components along `normal`. Sized off the largest coordinate, a 5 cm slab stored at
- * x = 500000 got a 0.12 m plane epsilon on a y or z section through its thickness, every vertex counted as on the
- * plane and the slab drew nothing. Never more than `localMaxCoord`.
- */
-export function planeNoiseCoord(
-  positions: Float32Array, i0: number, i1: number, i2: number, normal: Vec3, localMaxCoord: number,
-): number {
-  return Math.min(localMaxCoord, Math.max(along(positions, i0, normal), along(positions, i1, normal), along(positions, i2, normal)));
-}
-
-/**
  * The coordinate magnitude whose `2⁻²²` bounds the noise of the 2D points where triangle (i0, i1, i2) crosses the
- * plane; `d0..d2` are its vertices' signed distances. A 2D point reads the two in-plane directions of the vertices it
+ * plane. A 2D point reads the two in-plane directions of the vertices it
  * lies between, plus the distance along the normal through where on the edge it falls: that part is the normal's noise
  * scaled by how far the edge moves in the plane per unit of distance. A coordinate the drawing does not read adds
  * nothing: sized off the largest coordinate, a 5 cm slab stored at x = 500000 got a 0.12 m weld tolerance on a
@@ -48,8 +36,8 @@ export function planeNoiseCoord(
  */
 export function cutPointNoiseCoord(
   positions: Float32Array, i0: number, i1: number, i2: number,
-  d0: number, d1: number, d2: number,
   config: SectionPlaneConfig, localMaxCoord: number,
+  intersection: { interpolatedEdges: number },
 ): number {
   let normal: Vec3;
   let u: Vec3;
@@ -64,14 +52,15 @@ export function cutPointNoiseCoord(
   }
   const inPlane = (i: number): number => Math.max(along(positions, i, u), along(positions, i, v));
   let m = Math.max(inPlane(i0), inPlane(i1), inPlane(i2));
-  const edge = (a: number, b: number, da: number, db: number): void => {
-    if (!(da * db < 0)) return;
-    const slope = Math.max(Math.abs(dot(positions, a, b, u)), Math.abs(dot(positions, a, b, v))) / Math.abs(da - db);
+  // Only interpolated endpoints inherit normal-direction noise. Snapping to a
+  // vertex within its plane tolerance reads just that vertex's projection.
+  const edge = (a: number, b: number): void => {
+    const slope = Math.max(Math.abs(dot(positions, a, b, u)), Math.abs(dot(positions, a, b, v))) / Math.abs(dot(positions, a, b, normal));
     const alongNormal = Math.max(along(positions, a, normal), along(positions, b, normal));
     m = Math.max(m, Math.max(inPlane(a), inPlane(b)) + slope * alongNormal);
   };
-  edge(i0, i1, d0, d1);
-  edge(i1, i2, d1, d2);
-  edge(i2, i0, d2, d0);
+  if (intersection.interpolatedEdges & 1) edge(i0, i1);
+  if (intersection.interpolatedEdges & 2) edge(i1, i2);
+  if (intersection.interpolatedEdges & 4) edge(i2, i0);
   return Math.min(m, localMaxCoord);
 }

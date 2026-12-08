@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { SectionPlaneConfig } from './types.js';
 import { EdgeExtractor } from './edge-extractor.js';
+import { generateFloorPlan } from './drawing-generator.js';
 import { weldVertices } from './edge-weld.js';
 import { SectionCutter } from './section-cutter.js';
 import { getViewDirectionForPlane, projectPointForPlane } from './projection-bands.js';
@@ -231,6 +232,31 @@ describe('EdgeExtractor winding robustness (issue #2682)', () => {
     expect(outward.length).toBe(4);
     expect(inward.length).toBe(4);
     expect(inward.map(lineKey).sort()).toEqual(outward.map(lineKey).sort());
+  });
+
+  it('keeps the top-rim silhouette for an inward-wound IfcWall box with omitted bottom faces', async () => {
+    // Open mesh (bottom 2 triangles omitted): Y in [-5, 0.5], cut Y = 1, bands 3/3, no outline provider.
+    // The open bottom boundary sits at Y = -5 (outside the 3 m band), so the top rim at Y = 0.5
+    // must still be selected via windingSign rather than dropped by an open-shell guard.
+    const closed = tallInward();
+    const openBottomWall: MeshData = {
+      ...closed,
+      ifcType: 'IfcWall',
+      indices: closed.indices.slice(6),
+    };
+    const outward = silhouetteLinesFor(tallOutward());
+    const openDirect = silhouetteLinesFor(openBottomWall);
+    expect(openDirect.length).toBe(4);
+    expect(openDirect.map(lineKey).sort()).toEqual(outward.map(lineKey).sort());
+
+    const plan = await generateFloorPlan([openBottomWall], 1, {
+      useGPU: false,
+      mergeLines: false,
+      includeHiddenLines: true,
+    });
+    const projected = plan.lines.filter((l) => l.category === 'projection' && l.visibility === 'visible');
+    expect(projected.length).toBe(4);
+    expect(projected.map(lineKey).sort()).toEqual(outward.map(lineKey).sort());
   });
 
   // CONTROL, not a guard: an open sheet has no enclosed volume, so the

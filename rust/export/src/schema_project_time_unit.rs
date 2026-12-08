@@ -176,5 +176,5 @@ fn a_section_time_unit_is_read_before_a_data_record() {
     let section = format!("{records}#9999=DATA('x');\n");
     assert_eq!(section_time_scale(records), Some(60.0));
     assert_eq!(section_time_scale(&section), Some(60.0));
-    assert_eq!(project_time_scale(section.as_bytes()), None, "a header-window scan skips past the record");
+    assert_eq!(project_time_scale(section.as_bytes()), Some(60.0), "a record named DATA is not the marker");
 }

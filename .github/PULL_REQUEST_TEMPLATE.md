@@ -40,7 +40,8 @@ generation.
 - [ ] Public API or CLI flag changed: updated the matching guide in this PR (edit
       the source and run `pnpm docs:generate` for generated doc regions)
 - [ ] Geometry-output change: re-pinned **both** `mesh_determinism.json` and
-      `mesh_determinism.wasm32.json` (or: no geometry output changed)
+      `mesh_determinism.wasm32.json`, and `wasm32_op_parity.expected` if it moved
+      (or: no geometry output changed)
 - [ ] House rules: no `as any` / `@ts-ignore`, no silent `catch {}`, no module
       pushed past ~400 non-generated lines, no repo-wide `cargo fmt`
 - [ ] No client or project identifiers in code, tests, commit messages, or this PR

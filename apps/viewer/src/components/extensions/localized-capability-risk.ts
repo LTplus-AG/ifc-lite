@@ -18,6 +18,7 @@ const DESCRIPTION_KEY_BY_CAPABILITY_ID: Readonly<Record<string, TranslationKey>>
   'export.create': 'extensionsPanels.capabilityReview.capability.exportCreate',
   'storage.local': 'extensionsPanels.capabilityReview.capability.storageLocal',
   'network.fetch': 'extensionsPanels.capabilityReview.capability.networkFetch',
+  'semantic.evaluate': 'extensionsPanels.capabilityReview.capability.semanticEvaluate',
   'command.invoke': 'extensionsPanels.capabilityReview.capability.commandInvoke',
   'ui.dock': 'extensionsPanels.capabilityReview.capability.uiDock',
   'ui.toolbar': 'extensionsPanels.capabilityReview.capability.uiToolbar',

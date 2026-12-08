@@ -22,7 +22,6 @@ import type {
 import { makeEntityKey } from './types.js';
 import {
   vec3,
-  vec3Lerp,
   EPSILON,
   getAxisNormal,
   signedDistanceToPlane,
@@ -31,7 +30,8 @@ import {
 } from './math.js';
 import { PolygonBuilder } from './polygon-builder.js';
 import { OpenSurfaceIndex } from './open-surface.js';
-import { cutPointNoiseCoord, planeNoiseCoord } from './cut-noise.js';
+import { cutPointNoiseCoord } from './cut-noise.js';
+import { intersectTrianglePlane, vertexPlaneEpsilon, viewedSide } from './plane-side.js';
 import { yieldForPaint } from '@ifc-lite/data/yield';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -43,12 +43,15 @@ export class SectionCutter {
   private planeDistance: number;
   private axis: 'x' | 'y' | 'z';
   private flipped: boolean;
+  /** The sign of the signed distance of what the drawing looks at; a vertex on the plane counts on the other side. */
+  private viewed: 1 | -1;
   /** Set when `config.customPlane` is supplied — disables cardinal projection. */
   private customPlane: SectionPlaneConfig['customPlane'];
 
   constructor(private config: SectionPlaneConfig) {
     this.axis = config.axis;
     this.flipped = config.flipped;
+    this.viewed = viewedSide(config);
     this.customPlane = config.customPlane;
 
     if (this.customPlane) {
@@ -140,30 +143,17 @@ export class SectionCutter {
       const d1 = signedDistanceToPlane(v1, this.planeNormal, this.planeDistance);
       const d2 = signedDistanceToPlane(v2, this.planeNormal, this.planeDistance);
 
-      // Plane-side classification epsilon. `dot(v, n)` sums three
-      // float32-quantized components, so even a vertex whose TRUE distance
-      // is 0 carries rounding noise proportional to its own coordinate
-      // magnitude (~coord · 2⁻²²), not just the fixed EPSILON. Without this
-      // floor, a face lying exactly on a non-axis-aligned cut plane gets its
-      // near-zero d0/d1 misclassified as a genuine crossing, and the
-      // resulting lerp — dividing one noise term by another — produces a
-      // wild extrapolated point instead of being skipped as coplanar.
-      //
-      // Crucially, this must be measured on the LOCAL (pre-origin) vertex
-      // coordinates, not `v0`/`v1`/`v2` (world = origin + local). The
-      // quantization noise is a property of the `Float32Array` values as
-      // authored, not of where the element's per-mesh RTC origin happens to
-      // place it in the model. Using the world-lifted magnitude here scales
-      // the tolerance to the element's DISTANCE FROM THE MODEL ORIGIN
-      // instead of its own extent — a small element far from the model
-      // origin would get a tolerance orders of magnitude too loose, which
-      // misclassifies genuine close crossings as coplanar (#2622).
-      const localMaxCoord = this.localMaxCoord(positions, i0, i1, i2);
-      // Only the components along the normal enter `dot(v, n)`; see `planeNoiseCoord`.
-      const planeEps = Math.max(EPSILON, planeNoiseCoord(positions, i0, i1, i2, this.planeNormal, localMaxCoord) * 2 ** -22);
-
-      // Intersect triangle with plane
-      const intersection = this.intersectTrianglePlane(v0, v1, v2, d0, d1, d2, planeEps);
+      // Each vertex's plane tolerance is the float32 noise of its signed
+      // distance, read off its LOCAL (pre-origin) coordinates along the plane
+      // normal, never the world-lifted ones: a small element far from the
+      // model origin keeps a tight tolerance (#2622). See `vertexPlaneEpsilon`.
+      const n = this.planeNormal;
+      const e0 = vertexPlaneEpsilon(positions, i0, n);
+      const e1 = vertexPlaneEpsilon(positions, i1, n);
+      const e2 = vertexPlaneEpsilon(positions, i2, n);
+      const intersection = intersectTrianglePlane(
+        v0, v1, v2, d0, d1, d2, e0, e1, e2, this.viewed,
+      );
 
       if (intersection) {
         intersectedCount++;
@@ -198,7 +188,9 @@ export class SectionCutter {
           ...(materialId !== undefined ? { materialId } : {}),
           // LOCAL (pre-origin) magnitude behind the noise of `p0_2d`/`p1_2d`,
           // for the polygon builder's weld tolerance; see the field in types.ts.
-          localMaxCoord: cutPointNoiseCoord(positions, i0, i1, i2, d0, d1, d2, this.config, localMaxCoord),
+          localMaxCoord: cutPointNoiseCoord(
+            positions, i0, i1, i2, this.config, this.localMaxCoord(positions, i0, i1, i2), intersection,
+          ),
         });
       }
     }
@@ -247,85 +239,6 @@ export class SectionCutter {
       if (az > m) m = az;
     }
     return m;
-  }
-
-  /**
-   * Intersect a triangle with the section plane
-   * Returns the two intersection points, or null if no intersection
-   */
-  private intersectTrianglePlane(
-    v0: Vec3,
-    v1: Vec3,
-    v2: Vec3,
-    d0: number,
-    d1: number,
-    d2: number,
-    eps: number = EPSILON
-  ): { p0: Vec3; p1: Vec3 } | null {
-    // Count vertices on each side of the plane
-    const pos =
-      (d0 > eps ? 1 : 0) + (d1 > eps ? 1 : 0) + (d2 > eps ? 1 : 0);
-    const neg =
-      (d0 < -eps ? 1 : 0) + (d1 < -eps ? 1 : 0) + (d2 < -eps ? 1 : 0);
-
-    // No intersection if all vertices on same side
-    if (pos === 3 || neg === 3) return null;
-
-    // All vertices on the plane - skip (degenerate case)
-    if (pos === 0 && neg === 0) return null;
-
-    // Find intersection points on edges
-    const points: Vec3[] = [];
-
-    // Check edge v0-v1
-    const p01 = this.edgePlaneIntersection(v0, v1, d0, d1, eps);
-    if (p01) points.push(p01);
-
-    // Check edge v1-v2
-    const p12 = this.edgePlaneIntersection(v1, v2, d1, d2, eps);
-    if (p12) points.push(p12);
-
-    // Check edge v2-v0
-    if (points.length < 2) {
-      const p20 = this.edgePlaneIntersection(v2, v0, d2, d0, eps);
-      if (p20) points.push(p20);
-    }
-
-    // Need exactly 2 intersection points
-    if (points.length >= 2) {
-      return { p0: points[0], p1: points[1] };
-    }
-
-    return null;
-  }
-
-  /**
-   * Find intersection point of an edge with the plane
-   */
-  private edgePlaneIntersection(
-    v0: Vec3,
-    v1: Vec3,
-    d0: number,
-    d1: number,
-    eps: number = EPSILON
-  ): Vec3 | null {
-    // Both vertices on the plane - edge lies on plane
-    if (Math.abs(d0) < eps && Math.abs(d1) < eps) {
-      return null; // Handled separately as face-on-plane
-    }
-
-    // One vertex on plane - return that vertex
-    if (Math.abs(d0) < eps) return v0;
-    if (Math.abs(d1) < eps) return v1;
-
-    // Both vertices on same side - no intersection
-    if ((d0 > 0) === (d1 > 0)) return null;
-
-    // Compute interpolation parameter
-    const t = d0 / (d0 - d1);
-
-    // Interpolate to find intersection point
-    return vec3Lerp(v0, v1, t);
   }
 }
 

@@ -424,7 +424,7 @@ clearPrePassCache(): void;
 
 The global instance plan is opt-in; nothing changes until it is installed.
 
-- `setGlobalKeyPlanning(true)` makes the streaming pre-pass plan repeated content. Before the first dispatch it emits a `global-key-plan` event (`keys`, `plannedJobs`). From then on every `jobs` event carries a `planIndex` column, one entry per job, with `0xffffffff` for an unplanned job.
+- `setGlobalKeyPlanning(true)` makes the streaming pre-pass plan repeated content, in doubling stages: the first wave is planned from its own keys and dispatched before the rest is hashed, and a key keeps the index of the stage at which it reached the gate. Every `jobs` event then carries a `planIndex` column, one entry per job, with `0xffffffff` for an unplanned job. A `global-key-plan` event (`keys`, `plannedJobs`, `firstWaveMs`, `planMs`) closes the plan after the last `jobs` event; read the plan from `planIndex`, not from that event.
 - The `prepass-columns` event always carries `mappedInstanceCounts`, the model-wide `IfcMappedItem` count per `mappedInstancePlan` entry.
 - To install the plan, a worker passes both columns to `setGlobalInstancePlan`, then calls `addGlobalKeyPlan` with each chunk's planned job ids and indices.
 - With the plan installed, `processGeometryBatchPartitioned*` meshes exactly as without it, so flat meshes and geometry fingerprints are unchanged. It instances the planned geometry whatever the batch holds.

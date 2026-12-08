@@ -15,7 +15,7 @@ import { cleanup, render, advance } from '@/test/render.js';
 import { useGeometryStreaming } from './useGeometryStreaming.js';
 import { enqueueInstancedShards, instancedShardGeneration } from '@/store/instancedShardQueue';
 
-interface Input { geometry: MeshData[] | null; source?: MeshData[]; shard?: ArrayBuffer; streaming: boolean }
+interface Input { geometry: MeshData[] | null; source?: MeshData[]; shard?: ArrayBuffer; streaming: boolean; version?: number }
 let update: (input: Input) => void;
 const flat: MeshData = { expressId: 91, positions: Float32Array.of(20,0,0,21,0,0,20,1,0), normals: new Float32Array(9), indices: Uint32Array.of(0,1,2), color: [0.6,0.6,0.6,1] };
 const box = { min: { x: 20, y: 0, z: 0 }, max: { x: 21, y: 1, z: 0 } };
@@ -25,7 +25,7 @@ function View({ renderer, geometryKernel }: { renderer: Renderer; geometryKernel
   update = (next) => { set(next); if (next.shard) enqueueInstancedShards('m', [next.shard], instancedShardGeneration()); };
   const rendererRef = useRef<Renderer | null>(renderer), geometryBoundsRef = useRef(box);
   const clearColorRef = useRef<[number, number, number, number]>([0,0,0,1]);
-  useGeometryStreaming({ rendererRef, geometryKernel, geometry: input.geometry, appearanceSourceGeometry: input.source ?? input.geometry ?? [],
+  useGeometryStreaming({ rendererRef, geometryKernel, geometry: input.geometry, geometryVersion: input.version, appearanceSourceGeometry: input.source ?? input.geometry ?? [],
     coordinateInfo, isInitialized: true, isStreaming: input.streaming, geometryBoundsRef, clearColorRef,
     pendingMeshColorUpdates: null, pendingColorUpdates: null, pendingMeshRemovals: null,
     pendingMeshTranslations: null, pendingMeshRotations: null,
@@ -123,11 +123,12 @@ function planHarness() {
   return h;
 }
 
-it('#11390 exact plan shard-only arrival fits while streaming; flat keeps that camera; completion frames both', async () => {
-  const h = planHarness();
-  await step({ geometry: [], shard: buildShardBytes(31), streaming: true });
+for (const inPlace of [false, true]) it(`#11390 exact plan shard-only arrival fits while streaming; flat ${inPlace ? 'appended in place ' : ''}keeps that camera; completion frames both`, async () => {
+  const h = planHarness(), geometry: MeshData[] = [];
+  await step({ geometry, shard: buildShardBytes(31), streaming: true });
   assert.deepEqual(h.calls, ['shard', 'fit'], 'partial instance-only fit while streaming');
-  await step({ geometry: [flat], streaming: true });
+  if (inPlace) geometry.push(flat); // useFilteredGeometry appends a streaming batch to the same array, bumping its version
+  await step({ geometry: inPlace ? geometry : [flat], streaming: true, version: 1 });
   assert.deepEqual(h.calls, ['shard', 'fit', 'queue'], 'the first flat batch neither resets nor refits the camera');
   assert.ok(Math.abs(h.camera.getTarget().x - 0.5) < 0.01);
   assert.equal(h.camera.getSceneBounds()?.max.x, 21, 'clipping and sections already cover the flat geometry');

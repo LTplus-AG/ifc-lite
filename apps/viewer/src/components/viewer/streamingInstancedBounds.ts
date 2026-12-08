@@ -6,7 +6,8 @@ import type { MutableRefObject } from 'react';
 import type { Renderer } from '@ifc-lite/renderer';
 import { activeLoadTrace, tracePhaseOnce } from '@/lib/perf/activeLoadTrace';
 import { robustFitBoundsFull } from './robustFitBoundsAccumulator.js';
-import { userMovedCamera, type Bounds } from './streamingBounds.js';
+import type { MeshData } from '@ifc-lite/geometry';
+import { computeBounds, unionBounds, userMovedCamera, type Bounds } from './streamingBounds.js';
 
 interface FitParams {
   renderer: Renderer;
@@ -24,9 +25,33 @@ interface FitParams {
 /** Whether a COMPLETED load may hold instanced geometry only: the retained kernel (#7955), or a load the global instance
  * plan applied to (its keyed records joined the scene's templates; the flag alone does not say so, small files keep the
  * per-batch decision). An exact load under the plan takes the partial instance-only fit while it streams too, and keeps that
- * camera when its first flat batch arrives (`useGeometryStreaming`); its completion refit frames both. */
+ * camera when its first flat batch arrives ({@link keepShardPartialFit}); its completion refit frames both. */
 export function instanceOnlyLoadPossible(geometryKernel: string | undefined, scene: { hasKeyedTemplates?(): boolean }): boolean {
   return geometryKernel === 'retained' || scene.hasKeyedTemplates?.() === true;
+}
+
+/** Viewports (by their fitted flag) whose camera a streaming, partial instance-only fit framed last. */
+const partialShardFits = new WeakSet<MutableRefObject<boolean>>();
+
+/** #11390: on the first flat batch of an exact load under the global instance plan that a shard-only arrival already
+ * framed while streaming, keep that camera and the user's moves since: a reset jumped the view mid-load. Scene bounds,
+ * the orbit anchor and the fit bounds widen to the flat geometry at once; the completion refit frames flat and
+ * instanced geometry together unless the user moved the camera. Consumes the partial-fit mark; true when kept. */
+export function keepShardPartialFit(p: Pick<FitParams, 'renderer' | 'cameraFittedRef' | 'finalBoundsRefittedRef' | 'geometryBoundsRef'> & {
+  geometryKernel: string | undefined; isStreaming: boolean | undefined; geometry: MeshData[]; shiftedBounds: Bounds | undefined;
+}): boolean {
+  if (!partialShardFits.delete(p.cameraFittedRef) || p.geometryKernel === 'retained' || !p.isStreaming || !p.cameraFittedRef.current
+    || p.finalBoundsRefittedRef.current || p.renderer.getScene().hasKeyedTemplates?.() !== true) return false;
+  const sb = p.shiftedBounds; // always set, but empty until real bounds exist
+  const size = sb ? Math.max(sb.max.x - sb.min.x, sb.max.y - sb.min.y, sb.max.z - sb.min.z) : 0;
+  const flat = sb && size > 0 && Number.isFinite(size) ? sb : computeBounds(p.geometry);
+  if (flat) {
+    const camera = p.renderer.getCamera(), anchor = camera.getOrbitAnchorBounds();
+    camera.setSceneBounds(unionBounds(camera.getSceneBounds(), flat));
+    if (anchor) camera.setOrbitAnchorBounds(unionBounds(anchor, flat));
+    p.geometryBoundsRef.current = unionBounds(p.geometryBoundsRef.current, flat);
+  }
+  return true;
 }
 
 /** #7955: called only after a shard-only arrival (or its empty-flat completion).
@@ -56,6 +81,7 @@ export function fitInstanceOnlyBounds(p: FitParams): void {
   p.geometryBoundsRef.current = fit;
   p.cameraFittedRef.current = true;
   if (p.complete) p.finalBoundsRefittedRef.current = true;
+  if (p.complete) partialShardFits.delete(p.cameraFittedRef); else partialShardFits.add(p.cameraFittedRef);
   const phase = p.complete ? 'camera.refit' : 'camera.fit';
   tracePhaseOnce(activeLoadTrace(), phase).record(phase, started, performance.now(), { instancedOnly: true });
 }

@@ -6065,6 +6065,7 @@
     "propertyCriterion: function",
     "renderFrame: function",
     "renderTitleBlock: function",
+    "resolveDrawingPen: function",
     "resolveObjectStyle: function",
     "reversePolygon: function",
     "signedAxisDepth: function",

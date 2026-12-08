@@ -57,7 +57,7 @@ fn skips_a_connected_port_and_other_target_schemas() {
 fn connects_only_port_in_the_filtered_nesting_12587() {
     let source = format!("DATA;\n{IFC4}\nENDSEC;");
     let mut ids = 100..;
-    let ports = super::PortLinks::scan(source.as_bytes(), &|_, _| true, &HashSet::new(), &mut || ids.next());
+    let ports = super::PortLinks::scan(source.as_bytes(), &|_, _| true, HashSet::new(), &mut || ids.next());
     // Native export scans bytes directly. Exercise the rewrite boundary with the equivalent narrowed record.
     let mut diagnostics = crate::schema_structural_diagnostics::StructuralDiagnostics::default();
     diagnostics.ports = ports;
@@ -85,7 +85,7 @@ fn rewrite_nestings(links: &mut super::PortLinks, source: &str) {
 fn planned_lines(data: &str, withheld: &HashSet<u32>) -> Vec<String> {
     let source = format!("ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;\n{data}\nENDSEC;END-ISO-10303-21;");
     let mut next = 100;
-    let mut links = super::PortLinks::scan(source.as_bytes(), &|_, _| true, withheld, &mut || {
+    let mut links = super::PortLinks::scan(source.as_bytes(), &|_, _| true, withheld.clone(), &mut || {
         next += 1;
         Some(next)
     });
@@ -138,7 +138,7 @@ fn skips_a_host_that_becomes_a_proxy() {
 fn an_exhausted_id_space_leaves_no_nesting_half_linked() {
     let source = format!("ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4'));ENDSEC;DATA;\n{IFC4}\nENDSEC;END-ISO-10303-21;");
     let mut spent = 0u32;
-    let mut links = super::PortLinks::scan(source.as_bytes(), &|_, _| true, &HashSet::new(), &mut || {
+    let mut links = super::PortLinks::scan(source.as_bytes(), &|_, _| true, HashSet::new(), &mut || {
         spent += 1;
         (spent <= 1).then_some(100 + spent)
     });

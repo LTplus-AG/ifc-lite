@@ -50,6 +50,50 @@ fn split_related_list(token: &str) -> Option<(&str, Vec<String>, &str)> {
     ))
 }
 
+fn is_port_relationship(ty: &str) -> bool {
+    ty.eq_ignore_ascii_case("IFCRELNESTS")
+        || ty.eq_ignore_ascii_case("IFCRELCONNECTSPORTTOELEMENT")
+}
+
+/// The IFC4-only resource families the TS exporter can withhold (#4206, #5115).
+/// Rust can omit one here when every referrer is a port relationship we can
+/// proxy. Other referrers keep their existing conversion and refusal rules.
+pub(crate) fn withheld_ref_ids(content: &[u8], kept: &dyn Fn(u32, usize) -> bool) -> HashSet<u32> {
+    const TYPES: [&str; 6] = [
+        "IFCSTRUCTURALLOADCONFIGURATION",
+        "IFCMATERIALPROFILE",
+        "IFCMATERIALPROFILESET",
+        "IFCMATERIALPROFILESETUSAGE",
+        "IFCMATERIALPROFILESETUSAGETAPERING",
+        "IFCMATERIALPROFILEWITHOFFSETS",
+    ];
+    let mut candidates = HashSet::new();
+    let mut scanner = ifc_lite_core::EntityScanner::new(content);
+    while let Some((id, ty, start, _)) = scanner.next_entity() {
+        if TYPES.iter().any(|kind| ty.eq_ignore_ascii_case(kind)) && kept(id, start) {
+            candidates.insert(id);
+        }
+    }
+    let mut referenced_by_ports = HashSet::new();
+    if !candidates.is_empty() {
+        let mut scanner = ifc_lite_core::EntityScanner::new(content);
+        while let Some((id, ty, start, end)) = scanner.next_entity() {
+            if !kept(id, start) { continue; }
+            let can_proxy = is_port_relationship(ty) && record(content, start, end).is_some_and(|args| args.len() == 6);
+            for referenced in crate::step_text::ref_spans(&content[start..end]).filter_map(|span| span.id) {
+                if referenced == id { continue; }
+                if can_proxy {
+                    if candidates.contains(&referenced) { referenced_by_ports.insert(referenced); }
+                } else {
+                    candidates.remove(&referenced);
+                }
+            }
+        }
+    }
+    referenced_by_ports.retain(|id| candidates.contains(id));
+    referenced_by_ports
+}
+
 /// Whether any slot in `args` references an id in `withheld`.
 fn has_withheld(withheld: &HashSet<u32>, args: &[String]) -> bool {
     !withheld.is_empty()
@@ -71,6 +115,7 @@ struct NestPlan {
 
 #[derive(Default)]
 pub(crate) struct PortLinks {
+    withheld: HashSet<u32>,
     plans: HashMap<u32, NestPlan>,
     pending: BTreeMap<u32, String>,
 }
@@ -81,7 +126,7 @@ impl PortLinks {
     pub(crate) fn scan(
         content: &[u8],
         kept: &dyn Fn(u32, usize) -> bool,
-        withheld: &HashSet<u32>,
+        withheld: HashSet<u32>,
         allocate: &mut dyn FnMut() -> Option<u32>,
     ) -> Self {
         let mut nests: Vec<(u32, Vec<String>)> = Vec::new();
@@ -89,7 +134,7 @@ impl PortLinks {
         let mut scanner = ifc_lite_core::EntityScanner::new(content);
         while let Some((id, ty, start, end)) = scanner.next_entity() {
             let nesting = ty.eq_ignore_ascii_case("IFCRELNESTS");
-            if !(nesting || ty.eq_ignore_ascii_case("IFCRELCONNECTSPORTTOELEMENT"))
+            if !is_port_relationship(ty)
                 || !kept(id, start)
             {
                 continue;
@@ -97,7 +142,7 @@ impl PortLinks {
             let Some(args) = record(content, start, end) else {
                 continue;
             };
-            if args.len() != 6 || has_withheld(withheld, &args) {
+            if args.len() != 6 || has_withheld(&withheld, &args) {
                 continue;
             }
             if nesting {
@@ -106,7 +151,7 @@ impl PortLinks {
                 connections.push(args);
             }
         }
-        let mut result = Self::default();
+        let mut result = Self { withheld, ..Self::default() };
         if nests.is_empty() {
             return result;
         }
@@ -179,6 +224,12 @@ impl PortLinks {
             result.plans.insert(*id, NestPlan { element, ports, links });
         }
         result
+    }
+
+    pub(crate) fn drops(&self, id: u32) -> bool { self.withheld.contains(&id) }
+
+    pub(crate) fn proxies(&self, entity: &str, args: &[String]) -> bool {
+        !self.withheld.is_empty() && is_port_relationship(entity) && has_withheld(&self.withheld, args)
     }
 
     /// Queue the connections of nesting `id`, returning its pruned body (or empty string to omit).

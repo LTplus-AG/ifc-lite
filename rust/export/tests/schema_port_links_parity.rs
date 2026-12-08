@@ -144,15 +144,48 @@ fn refuses_property_mutations_targeting_omitted_port_nesting_12559() {
 }
 
 #[test]
-fn refuses_a_load_configuration_still_referenced_by_a_port_connection_12587() {
+fn a_proxied_connection_does_not_reserve_its_port_12587() {
     let data = format!("{IFC4}\n\
         #9=IFCRELCONNECTSPORTTOELEMENT('6ZvctVUKr0kugbFTf53O9L',#20,$,$,#3,#2);\n\
         #20=IFCSTRUCTURALLOADCONFIGURATION($,(),$);");
     let src = source(&data);
     let opts = StepOptions { schema: Some("IFC2X3".into()), ..Default::default() };
-    let direct = export_step_with_diagnostics(src.as_bytes(), &opts).unwrap_err();
-    let logged = export_step_with_log(src.as_bytes(), &opts, &Default::default()).unwrap_err();
-    for err in [direct.to_string(), logged.to_string()] {
-        assert!(err.contains("IFCSTRUCTURALLOADCONFIGURATION"), "{err}");
+    let direct = export_step_with_diagnostics(src.as_bytes(), &opts).unwrap().0;
+    let logged = export_step_with_log(src.as_bytes(), &opts, &Default::default()).unwrap().0;
+    for out in [&direct, &logged] {
+        assert!(out.lines().any(|line| line.starts_with("#9=IFCPROXY(")), "{out}");
+        assert!(!out.lines().any(|line| line.starts_with("#20=")), "{out}");
+        let links = records(out, "IFCRELCONNECTSPORTTOELEMENT");
+        assert_eq!(links.len(), 2, "{out}");
+        assert_eq!(links.iter().filter(|line| line.ends_with(",#3,#2);")).count(), 1, "{out}");
+        assert_eq!(links.iter().filter(|line| line.ends_with(",#4,#2);")).count(), 1, "{out}");
     }
+}
+
+#[test]
+fn a_proxied_nesting_leaves_its_port_for_a_later_nesting_12587() {
+    let malformed = IFC4.replace("(#3,#4));", "(#3,#4,#20));");
+    let data = format!("{malformed}\n\
+        #9=IFCRELNESTS('7ZvctVUKr0kugbFTf53O9L',$,'Eligible',$,#2,(#3));\n\
+        #20=IFCSTRUCTURALLOADCONFIGURATION($,(),$);");
+    let opts = StepOptions { schema: Some("IFC2X3".into()), ..Default::default() };
+    let out = export_step_with_diagnostics(source(&data).as_bytes(), &opts).unwrap().0;
+    assert!(out.lines().any(|line| line.starts_with("#5=IFCPROXY(")), "{out}");
+    assert!(!out.lines().any(|line| line.starts_with("#20=")), "{out}");
+    let links = records(&out, "IFCRELCONNECTSPORTTOELEMENT");
+    assert_eq!(links.len(), 1, "{out}");
+    assert!(links[0].ends_with(",'Eligible',$,#3,#2);"), "{out}");
+}
+
+#[test]
+fn a_non_port_referrer_prevents_omitting_a_configuration_12587() {
+    let data = format!("{IFC4}\n\
+        #9=IFCRELCONNECTSPORTTOELEMENT('6ZvctVUKr0kugbFTf53O9L',#20,$,$,#3,#2);\n\
+        #10=IFCBUILDINGELEMENTPROXY('8ZvctVUKr0kugbFTf53O9L',$,$,$,$,#20,$,$,$);\n\
+        #20=IFCSTRUCTURALLOADCONFIGURATION($,(),$);");
+    let opts = StepOptions { schema: Some("IFC2X3".into()), ..Default::default() };
+    let Err(err) = export_step_with_diagnostics(source(&data).as_bytes(), &opts) else {
+        panic!("the configuration still has a non-port referrer");
+    };
+    assert!(err.to_string().contains("IFCSTRUCTURALLOADCONFIGURATION"), "{err}");
 }

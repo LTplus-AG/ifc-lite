@@ -256,8 +256,6 @@ impl StructuralVarying {
     /// Whether the record is a configuration every referrer of which became a varying action.
     pub(crate) fn drops(&self, id: u32) -> bool { self.consumed.contains(&id) }
 
-    pub(crate) fn consumed_configurations(&self) -> &HashSet<u32> { &self.consumed }
-
     /// The configurations written so far, in id order (the TypeScript twin's), to append after the source records.
     pub(crate) fn added(&mut self) -> Vec<String> { std::mem::take(&mut self.pending).into_values().collect() }
 }

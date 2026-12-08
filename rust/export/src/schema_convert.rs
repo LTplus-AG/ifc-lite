@@ -312,6 +312,7 @@ fn convert_record(
     }
     let merged = checks.as_ref().is_some_and(|c| c.merged);
     let plan = match checks.as_deref_mut() {
+        Some(c) if c.structural.ports.proxies(&entity_type, &args) => Plan::Unrepresented,
         Some(c) => c.plans.get(&entity_type, cfrom, cto),
         None => plan_for(&entity_type, cfrom, cto),
     };
@@ -327,7 +328,6 @@ fn convert_record(
             } else { placeholder_guid(express_id) };
             product_proxy(prefix, &guid, &entity_type, &args)
         }
-        // #5116, see `resolve_unrepresented_entity`'s doc.
         Plan::Unrepresented => {
             let proxy = resolve_unrepresented_entity(prefix, &entity_type, &args, cto, express_id)?;
             lost = crate::schema_unrepresented::proxy_values_dropped(&args);

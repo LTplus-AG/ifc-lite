@@ -48,7 +48,7 @@
 import { decodeStepStringLiteral } from '@ifc-lite/encoding';
 import { listItems } from './schema-converter-structural-axes.js';
 import { slotRef, slotUnset, stepString, type SourceRecords } from './schema-converter-structural-source.js';
-import { replaceStepArgument } from './step-argument-parser.js';
+import { readStepSlots, replaceStepArgument } from './step-argument-parser.js';
 import { withoutComments } from './step-comment-skip.js';
 import { skipStepTrivia } from './step-slot-grammar.js';
 import { indexList, planFaces, readPoints, type Face } from './schema-converter-tessellation-plan.js';
@@ -85,12 +85,12 @@ const SLOTS = { [TRIANGULATED]: { points: 0, normals: 1, closed: 2 }, [POLYGONAL
 const BOOLEAN_RESULTS = ['IFCBOOLEANRESULT', 'IFCBOOLEANCLIPPINGRESULT'];
 const OPERAND = "a Boolean result names it as an operand, and IFC2X3's IfcBooleanOperand accepts no surface model (#12742)";
 
-/** The records a Boolean result names as an operand. Rust: `Index::operands`. */
+/** The records a Boolean result names as an operand, read without caching the results' slots. Rust: `Index::operands`. */
 function booleanOperands(source: SourceRecords): Set<number> {
   const operands = new Set<number>();
   for (const type of BOOLEAN_RESULTS) {
     for (const id of source.ids(type)) {
-      const slots = source.slots(id);
+      const slots = readStepSlots(source.text(id) ?? '')?.slots;
       for (const at of [1, 2]) {
         const operand = slotRef(slots?.[at]);
         if (operand !== null) operands.add(operand);
@@ -153,7 +153,8 @@ export class TessellationConversion {
     if (!tessellationApplies(from, to)) return;
     this.source = source;
     const lists = new Map<number, number>();
-    const operands = booleanOperands(source);
+    // Read only once a set would be a surface model: most models have none.
+    let operands: Set<number> | undefined;
     for (const type of [TRIANGULATED, POLYGONAL] as const) {
       for (const id of source.ids(type)) {
         const slots = source.slots(id);
@@ -171,7 +172,7 @@ export class TessellationConversion {
         const opened = closed === '.T.' && (why.opened || ((why.left > 0 || why.innerLeft > 0) && !sealed(why.faces, (this.points(points) as readonly string[]).length)));
         const split = closed === '.T.' && !opened && patches(why.faces).length > 1;
         const kind = closed === '.T.' && !opened && !split ? 'brep' : 'surface';
-        if (kind === 'surface' && operands.has(id)) { this.refused.set(id, OPERAND); continue; }
+        if (kind === 'surface' && (operands ??= booleanOperands(source)).has(id)) { this.refused.set(id, OPERAND); continue; }
         this.sets.set(id, { kind, unset: closed === '$', opened, split, lossy: why.left > 0 || why.innerLeft > 0 });
         if (where.normals >= 0 && !slotUnset(slots[where.normals])) this.normals++;
       }

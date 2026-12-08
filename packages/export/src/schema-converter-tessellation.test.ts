@@ -591,21 +591,20 @@ describe('a face set a Boolean result names as an operand (#12742)', () => {
 #21=IFCHALFSPACESOLID(#22,.F.);
 #22=IFCPLANE(#3);
 ${shape(23, '#20', 'CSG')}`;
-  /** Two cubes that share no point, in one set marked closed: written as a surface model. */
-  const twoCubes = () => {
-    const apart = CUBE_POINTS.slice(1, -1).split('),(').map((p) => p.replace(/[()]/g, '').split(',').map((n) => parseFloat(n)));
-    const points = `(${[...apart, ...apart.map(([x, y, z]) => [x + 5, y, z])].map(([x, y, z]) => `(${x}.,${y}.,${z}.)`).join(',')})`;
-    const triangles = (n: number) => CUBE_TRIANGLES.slice(1, -1).replace(/\d+/g, (i) => String(Number(i) + n));
-    return `${CONTEXT}\n#10=IFCCARTESIANPOINTLIST3D(${points});\n#11=IFCTRIANGULATEDFACESET(#10,$,.T.,(${triangles(0)},${triangles(8)}),$);\n${shape(12, '#11')}`;
-  };
+  /** Two tetrahedra that share no point, in one set marked closed: written as a surface model. */
+  const split = `${CONTEXT}
+#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(0.,1.,0.),(0.,0.,1.),(5.,0.,0.),(6.,0.,0.),(5.,1.,0.),(5.,0.,1.)));
+#11=IFCTRIANGULATEDFACESET(#10,$,.T.,((1,3,2),(1,2,4),(2,3,4),(3,1,4),(5,7,6),(5,6,8),(6,7,8),(7,5,8)),$);
+${shape(12, '#11')}`;
   const preview = async (data: string) => analyzeConversionLoss(await parse(model('IFC4', data)), 'IFC4', 'IFC2X3').entries;
   const blocked = async (data: string) => (await preview(data)).find((e) => e.sourceType === 'IFCTRIANGULATEDFACESET');
 
   it('refuses a closed set split into separate solids rather than write a surface model as the operand', async () => {
+    expect(record((await convert(split)).step, 11)).toMatch(/^#11=IFCFACEBASEDSURFACEMODEL\(/);
     for (const first of [true, false]) {
-      await expect(convert(operand(twoCubes(), first))).rejects.toThrow(/#11 \(IFCTRIANGULATEDFACESET\).*operand/);
+      await expect(convert(operand(split, first))).rejects.toThrow(/#11 \(IFCTRIANGULATEDFACESET\).*operand/);
     }
-    expect(await blocked(operand(twoCubes()))).toMatchObject({ kind: 'blocked' });
+    expect(await blocked(operand(split))).toMatchObject({ kind: 'blocked' });
   });
 
   it('refuses a closed set that lost a face rather than write a surface model as the operand', async () => {

@@ -4,7 +4,7 @@
 //! representations over them and their IFC2X3 labels.
 //! Part of `schema_tessellation.rs`.
 
-use ifc_lite_core::slot::IfcIndexedPolygonalFaceWithVoids;
+use ifc_lite_core::slot::{IfcBooleanResult, IfcIndexedPolygonalFaceWithVoids};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -23,7 +23,7 @@ pub(crate) const FACE_WITH_VOIDS: &str = "IFCINDEXEDPOLYGONALFACEWITHVOIDS";
 pub(crate) const SHAPE: &str = "IFCSHAPEREPRESENTATION";
 pub(crate) const STYLED: &str = "IFCSTYLEDITEM";
 pub(crate) const REPRESENTATION_TYPE: usize = 2;
-/// IFC4's `IfcBooleanResult` and its subtype, whose operands are slots 1 and 2.
+/// IFC4's `IfcBooleanResult` and its subtype, which keeps its operand slots.
 const BOOLEAN_RESULTS: [&str; 2] = ["IFCBOOLEANRESULT", "IFCBOOLEANCLIPPINGRESULT"];
 
 pub(crate) struct Span {
@@ -66,8 +66,8 @@ pub(crate) struct Index<'a> {
     pub(crate) kinds: HashMap<u32, String>,
     pub(crate) spans: HashMap<u32, Span>,
     pub(crate) order: Vec<u32>,
-    /// What a Boolean result names as an operand (#12742). The TypeScript twin is `booleanOperands`.
-    operands: HashSet<u32>,
+    /// The Boolean results, read for their operands only once a set would be a surface model (#12742).
+    booleans: Vec<Span>,
 }
 
 impl<'a> Index<'a> {
@@ -77,7 +77,7 @@ impl<'a> Index<'a> {
             kinds: HashMap::new(),
             spans: HashMap::new(),
             order: Vec::new(),
-            operands: HashSet::new(),
+            booleans: Vec::new(),
         };
         let mut scanner = ifc_lite_core::EntityScanner::new(content);
         while let Some((id, ty, start, end)) = scanner.next_entity() {
@@ -86,9 +86,7 @@ impl<'a> Index<'a> {
             }
             let ty = ty.to_ascii_uppercase();
             if BOOLEAN_RESULTS.contains(&ty.as_str()) {
-                let slots = crate::step_log::read_slots(&text(content, &Span { start, end }));
-                let operands = slots.iter().flat_map(|(_, s)| s.get(1..3)).flatten();
-                index.operands.extend(operands.filter_map(|slot| slot_ref(slot)));
+                index.booleans.push(Span { start, end });
                 continue;
             }
             let related = matches!(
@@ -115,6 +113,18 @@ impl<'a> Index<'a> {
             }
         }
         index
+    }
+
+    /// What a Boolean result names as an operand. The TypeScript twin is `booleanOperands`.
+    fn operands(&self) -> HashSet<u32> {
+        let at = IfcBooleanResult::FIRST_OPERAND.index()..=IfcBooleanResult::SECOND_OPERAND.index();
+        let mut operands = HashSet::new();
+        for span in &self.booleans {
+            if let Some((_, slots)) = crate::step_log::read_slots(&text(self.content, span)) {
+                operands.extend(slots.get(at.clone()).into_iter().flatten().filter_map(|slot| slot_ref(slot)));
+            }
+        }
+        operands
     }
 
     fn read_record(&self, id: u32) -> Option<(String, Vec<String>)> {
@@ -170,6 +180,8 @@ impl<'a> Index<'a> {
     pub(crate) fn sets(&self) -> Vec<Set> {
         let mut lists: HashMap<u32, Option<Rc<Vec<String>>>> = HashMap::new();
         let mut sets: Vec<Set> = Vec::new();
+        // Read only once a set would be a surface model: most models have none.
+        let mut operands: Option<HashSet<u32>> = None;
         for &id in &self.order {
             let Some((ty, slots)) = self.read_record(id) else {
                 continue;
@@ -217,7 +229,7 @@ impl<'a> Index<'a> {
                 && crate::schema_tessellation::patches(&plan.faces).len() > 1;
             let solid = closed == ".T." && !opened && !split;
             // IFC2X3's `IfcBooleanOperand` has no surface model: left out, so the export refuses it (#12742).
-            if !solid && self.operands.contains(&id) {
+            if !solid && operands.get_or_insert_with(|| self.operands()).contains(&id) {
                 continue;
             }
             sets.push(Set {

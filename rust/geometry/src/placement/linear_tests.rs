@@ -9,6 +9,55 @@ use super::*;
 use crate::{GeometryRouter, Point3, Vector3};
 use super::linear::sample_polyline_at_distance;
 
+// #12991: two placements using the same parameter-trimmed linear basis.
+const SHARED_ARC: &str = "ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4X3'));ENDSEC;DATA;
+    #1=IFCCARTESIANPOINT((0.,0.));
+    #2=IFCAXIS2PLACEMENT2D(#1,$);
+    #3=IFCCIRCLE(#2,10.);
+    #4=IFCTRIMMEDCURVE(#3,(IFCPARAMETERVALUE(45.)),(IFCPARAMETERVALUE(90.)),.T.,.PARAMETER.);
+    #5=IFCPOINTBYDISTANCEEXPRESSION(IFCLENGTHMEASURE(0.),$,$,$,#4);
+    #6=IFCAXIS2PLACEMENTLINEAR(#5,$,$);
+    #7=IFCLINEARPLACEMENT($,#6,$);
+    #8=IFCLINEARPLACEMENT($,#6,$);
+    ENDSEC;END-ISO-10303-21;";
+
+#[test]
+fn linear_basis_reseed_updates_warm_and_new_placements_12991() {
+    let mut decoder = ifc_lite_core::EntityDecoder::new(SHARED_ARC);
+    let first = decoder.decode_by_id(7).unwrap();
+    let second = decoder.decode_by_id(8).unwrap();
+    decoder.seed_unit_scales(1., 1_f64.to_radians());
+    let before = resolve_chain(&first, &mut decoder).unwrap();
+    assert!((before[(0, 3)] - 10. / 2_f64.sqrt()).abs() < 1e-9);
+
+    decoder.seed_unit_scales(1., 2_f64.to_radians());
+    for placement in [&second, &first] {
+        let after = resolve_chain(placement, &mut decoder).unwrap();
+        assert!(after[(0, 3)].abs() < 1e-9, "{after:?}");
+        assert!((after[(1, 3)] - 10.).abs() < 1e-9, "{after:?}");
+    }
+}
+
+#[test]
+fn linear_basis_cache_hit_honors_cancellation_12991() {
+    use crate::resource::{ExecutionAccount, ExecutionPolicy, ResourceLimits};
+    let mut decoder = ifc_lite_core::EntityDecoder::new(SHARED_ARC);
+    let first = decoder.decode_by_id(7).unwrap();
+    let second = decoder.decode_by_id(8).unwrap();
+    decoder.seed_unit_scales(1., 1_f64.to_radians());
+    let expected = resolve_chain(&first, &mut decoder).unwrap();
+
+    let account = ExecutionAccount::new(ExecutionPolicy::Bounded(ResourceLimits::default()));
+    account.cancel();
+    let result = account.scope(|| resolve_chain(&second, &mut decoder));
+    assert!(matches!(result, Err(PlacementError::ProgramStopped(_))), "{result:?}");
+    assert!(decoder.get_placement_transform_cached(second.id).is_none());
+    assert_eq!(decoder.refused_records(), 0);
+
+    let active = ExecutionAccount::new(ExecutionPolicy::Bounded(ResourceLimits::default()));
+    assert_eq!(active.scope(|| resolve_chain(&second, &mut decoder)).unwrap(), expected);
+}
+
 mod cartesian_position_tests {
     use super::*;
     use ifc_lite_core::EntityDecoder;

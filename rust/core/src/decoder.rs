@@ -455,6 +455,11 @@ impl<'a> EntityDecoder<'a> {
     pub fn seed_unit_scales(&mut self, length_unit_scale: f64, plane_angle_to_radians: f64) {
         self.revoke_cache_authority();
         self.execution_owner.changed();
+        if self.plane_angle_to_radians_cache != Some(plane_angle_to_radians) {
+            self.linear_basis_cache.clear();
+            // World transforms can include a sampled linear placement.
+            self.placement_transform_cache.clear();
+        }
         self.length_unit_scale_cache = Some(length_unit_scale);
         self.plane_angle_to_radians_cache = Some(plane_angle_to_radians);
     }

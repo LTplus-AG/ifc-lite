@@ -4,7 +4,7 @@
 
 //! IfcLinearPlacement resolution (#859): sample the basis curve at the authored distance.
 
-use super::{missing, sampled, unsupported, Axis2Placement, PlacementResult};
+use super::{missing, sampled, unsupported, Axis2Placement, PlacementError, PlacementResult};
 use crate::alignment::AlignmentCurve;
 use crate::alignment_arc_length::ArcLengthMap;
 use crate::axis_projection::linear_placement_axes;
@@ -269,6 +269,7 @@ fn sample_basis(
         .get_linear_basis_cached(basis_curve.id)
         .and_then(|any| any.downcast::<CachedLinearBasis>().ok())
     {
+        crate::resource::check_current().map_err(PlacementError::ProgramStopped)?;
         return Ok(cached.sample(distance_along));
     }
     let built = if basis_curve.ifc_type == IfcType::IfcGradientCurve {

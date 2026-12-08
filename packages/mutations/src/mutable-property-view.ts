@@ -228,12 +228,8 @@ export class MutablePropertyView extends MutableOverlayState {
       ? baseProvider(this.resolveBaseEntityId(entityId))
       : this.getBasePropertiesForEntity(entityId);
 
-    // Two base psets can share a name (type pset + occurrence pset); a
-    // mutation key has no per-instance identity, so figure out up front
-    // which instance an edit -- or a brand-new property -- is claimed by:
-    // decides both an EXISTING property's SET/DELETE and where a brand-new
-    // property lands. Same mechanism `getQuantitiesForEntity` below uses,
-    // via `same-name-set-claims.ts`.
+    // Same-named type and occurrence sets share mutation keys. Resolve which
+    // instance claims each existing or new member before applying edits.
     // A predefined set takes no edit (it refuses them), so it never claims a
     // member: an ordinary same-named set keeps the edits recorded against it.
     const claims = computeSetClaims(basePsets, pset => pset.properties, pset => !pset.predefined);
@@ -336,11 +332,18 @@ export class MutablePropertyView extends MutableOverlayState {
 
   /** Throws when the edit would land in a predefined set; see `predefinedSetRefusal`. */
   private refusePredefinedSet(entityId: number, psetName: string, action: string, propName?: string, preferOrdinary = false): void {
+    const baseSets = this.getBasePropertiesForEntity(entityId);
+    const predefinedNames = this.predefinedSetNames?.(this.resolveBaseEntityId(entityId), entityId, this);
+    // Only resolve effective ownership when a predefined set shares this name.
+    if (!baseSets.some(set => set.predefined && set.name === psetName)
+      && !predefinedNames?.includes(psetName)
+      && !this.newPsets.get(entityId)?.get(psetName)?.predefined) return;
+
     const refusal = predefinedSetRefusal(
-      this.getForEntity(entityId), psetName, action, propName,
-      this.getBasePropertiesForEntity(entityId),
+      this.getForEntity(entityId, () => baseSets), psetName, action, propName,
+      baseSets,
       name => this.deletedPsets.has(`${entityId}:${name}`),
-      this.predefinedSetNames?.(this.resolveBaseEntityId(entityId), entityId, this), preferOrdinary,
+      predefinedNames, preferOrdinary,
     );
     if (refusal) throw new Error(refusal);
   }

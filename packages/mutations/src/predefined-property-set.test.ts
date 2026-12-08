@@ -8,7 +8,7 @@
  * the same name beside the untouched record. The view refuses it.
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { PropertyValueType } from '@ifc-lite/data';
 import { MutablePropertyView } from './mutable-property-view.js';
 
@@ -53,6 +53,19 @@ describe('predefined property sets are read-only on the mutable view (#12375)', 
     view.createPropertySet(60, 'Another', [{ name: 'B', value: 2 }]);
     view.deletePropertySet(60, 'Another');
     expect(view.getMutations().length).toBeGreaterThan(0);
+  });
+
+  it('adds members to an ordinary set without building the effective property list (#12518)', () => {
+    const view = viewWithSets();
+    view.setPredefinedSetNames(() => ['Door Lining', 'Empty Lining']);
+    const effectiveRead = vi.spyOn(view, 'getForEntity');
+
+    view.setProperty(60, 'Pset_DoorCommon', 'First', 'A');
+    view.setProperty(60, 'Pset_DoorCommon', 'Second', 'B');
+
+    expect(effectiveRead).not.toHaveBeenCalled();
+    expect(view.getForEntity(60).find(set => set.name === 'Pset_DoorCommon')?.properties.map(prop => prop.name))
+      .toEqual(['Reference', 'First', 'Second']);
   });
 
   it('an ordinary set sharing the predefined set\'s name keeps its own properties editable', () => {

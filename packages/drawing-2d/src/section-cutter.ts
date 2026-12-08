@@ -31,7 +31,7 @@ import {
 } from './math.js';
 import { PolygonBuilder } from './polygon-builder.js';
 import { OpenSurfaceIndex } from './open-surface.js';
-import { cutPointNoiseCoord } from './cut-noise.js';
+import { cutPointNoiseCoord, planeNoiseCoord } from './cut-noise.js';
 import { yieldForPaint } from '@ifc-lite/data/yield';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -159,7 +159,8 @@ export class SectionCutter {
       // origin would get a tolerance orders of magnitude too loose, which
       // misclassifies genuine close crossings as coplanar (#2622).
       const localMaxCoord = this.localMaxCoord(positions, i0, i1, i2);
-      const planeEps = Math.max(EPSILON, localMaxCoord * 2 ** -22);
+      // Only the components along the normal enter `dot(v, n)`; see `planeNoiseCoord`.
+      const planeEps = Math.max(EPSILON, planeNoiseCoord(positions, i0, i1, i2, this.planeNormal, localMaxCoord) * 2 ** -22);
 
       // Intersect triangle with plane
       const intersection = this.intersectTrianglePlane(v0, v1, v2, d0, d1, d2, planeEps);

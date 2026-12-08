@@ -40,6 +40,7 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Vec3 } from './types.js';
 import { vec3Length } from './math.js';
+import { along } from './cut-noise.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // TYPES
@@ -132,7 +133,7 @@ export function clipMeshToHalfSpace(
   const localOffset = worldOffset - (ox * nx + oy * ny + oz * nz);
 
   const vertexCount = Math.floor(positions.length / 3);
-  const planeEps = planeEpsilonFor(positions, vertexCount);
+  const planeEps = planeEpsilonFor(positions, vertexCount, { x: nx, y: ny, z: nz });
 
   const outPositions: number[] = [];
   const outNormals: number[] = [];
@@ -281,16 +282,25 @@ export function clipMeshesToHalfSpace(
  * Measuring it on local (not world) coordinates matters for the same reason
  * `CutSegment.localMaxCoord` does (#2622): f32 quantisation happens in the
  * local frame, so a small element at a large `origin` must not inherit a
- * tolerance scaled to its distance from the model origin.
+ * tolerance scaled to its distance from the model origin. Only the
+ * components along the normal enter `dot(p, n)`, so only those size it: a
+ * 5 cm slab stored at x = 500000 clipped through its thickness by a y plane
+ * would otherwise get 0.12 m, count every vertex as kept, and not be cut.
+ * Never more than the largest coordinate's `2⁻²²`, the value used before.
  */
-function planeEpsilonFor(positions: Float32Array, vertexCount: number): number {
+function planeEpsilonFor(positions: Float32Array, vertexCount: number, normal: Vec3): number {
+  // `>` rather than `Math.max`: a NaN vertex must not poison the whole mesh's epsilon.
   let maxAbs = 0;
-  const limit = vertexCount * 3;
-  for (let i = 0; i < limit; i++) {
-    const a = Math.abs(positions[i]);
-    if (a > maxAbs) maxAbs = a;
+  let alongNormal = 0;
+  for (let i = 0; i < vertexCount; i++) {
+    for (let k = i * 3; k < i * 3 + 3; k++) {
+      const a = Math.abs(positions[k]);
+      if (a > maxAbs) maxAbs = a;
+    }
+    const a = along(positions, i, normal);
+    if (a > alongNormal) alongNormal = a;
   }
-  return Math.max(1e-9, maxAbs * 2 ** -22);
+  return Math.max(1e-9, Math.min(maxAbs, alongNormal) * 2 ** -22);
 }
 
 function lerpVertex(a: ClipVertex, b: ClipVertex, s: number): ClipVertex {

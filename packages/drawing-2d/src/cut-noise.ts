@@ -11,7 +11,7 @@ import type { SectionPlaneConfig, Vec3 } from './types.js';
 import { getAxisNormal, getProjectionAxes } from './math.js';
 
 /** `sum |dir_i * p_i|` over vertex `index`'s stored (LOCAL) coordinates: the magnitude behind `dot(p, dir)`'s noise. */
-function along(positions: Float32Array, index: number, dir: Vec3): number {
+export function along(positions: Float32Array, index: number, dir: Vec3): number {
   const b = index * 3;
   return Math.abs(dir.x * positions[b]) + Math.abs(dir.y * positions[b + 1]) + Math.abs(dir.z * positions[b + 2]);
 }
@@ -21,6 +21,18 @@ function dot(positions: Float32Array, a: number, b: number, dir: Vec3): number {
   const pb = b * 3;
   return (positions[pb] - positions[pa]) * dir.x + (positions[pb + 1] - positions[pa + 1]) * dir.y
     + (positions[pb + 2] - positions[pa + 2]) * dir.z;
+}
+
+/**
+ * The coordinate magnitude whose `2⁻²²` bounds the noise of triangle (i0, i1, i2)'s signed distances to the plane:
+ * `dot(p, normal)` reads only the components along `normal`. Sized off the largest coordinate, a 5 cm slab stored at
+ * x = 500000 got a 0.12 m plane epsilon on a y or z section through its thickness, every vertex counted as on the
+ * plane and the slab drew nothing. Never more than `localMaxCoord`.
+ */
+export function planeNoiseCoord(
+  positions: Float32Array, i0: number, i1: number, i2: number, normal: Vec3, localMaxCoord: number,
+): number {
+  return Math.min(localMaxCoord, Math.max(along(positions, i0, normal), along(positions, i1, normal), along(positions, i2, normal)));
 }
 
 /**

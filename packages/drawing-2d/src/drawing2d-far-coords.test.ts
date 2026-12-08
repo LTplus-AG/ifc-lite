@@ -7,13 +7,15 @@
  * along x (no `origin`, as legacy, native and cached meshes are) took a tolerance from its largest coordinate:
  * 500004 · 2⁻²² ≈ 0.12 m. A 5 cm slab then lost half its section on a section along x, whose 2D points read only
  * y and z, and its two faces welded into one, so the edge extractor dropped most of its edges. Each case runs the
- * same geometry near the origin, where both were always right.
+ * same geometry near the origin, where both were always right (#13088). The plane epsilons of the section cutter
+ * and the half-space clip had the same flaw: a plane through the slab's thickness saw every vertex as on it (#13095).
  */
 
 import { describe, expect, it } from 'vitest';
 import type { MeshData } from '@ifc-lite/geometry';
 import { SectionCutter } from './section-cutter.js';
 import { EdgeExtractor } from './edge-extractor.js';
+import { clipMeshToHalfSpace } from './half-space-clip.js';
 import { polygonSignedArea } from './math.js';
 import type { SectionPlaneConfig } from './types.js';
 
@@ -42,6 +44,21 @@ describe.each(SITES)('a 5 cm slab %s', (_site, X) => {
     const { count, area } = cut(slab, { axis: 'x', position: X + 2, flipped: false });
     expect(count).toBe(1);
     expect(area).toBeCloseTo(0.05, 5);
+  });
+
+  it('a section along y through its thickness draws its full 4 m x 1 m face', () => {
+    const { count, area } = cut(slab, { axis: 'y', position: 0.025, flipped: false });
+    expect(count).toBe(1);
+    expect(area).toBeCloseTo(4, 3);
+  });
+
+  it('a half-space clip along y through its thickness cuts it there', () => {
+    const { mesh, rimSegments } = clipMeshToHalfSpace(slab, { x: 0, y: 1, z: 0 }, 0.025);
+    const axis = (k: number) => Array.from(mesh?.positions ?? []).filter((_, i) => i % 3 === k);
+    const [xs, ys, zs] = [axis(0), axis(1), axis(2)];
+    expect([Math.min(...ys), Math.max(...ys)]).toEqual([0, expect.closeTo(0.025, 6)]);
+    expect([Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)]).toEqual([X, X + 4, 0, 1]);
+    expect(rimSegments.length).toBeGreaterThan(0);
   });
 
   it('a face-picked plane along x draws its full section', () => {

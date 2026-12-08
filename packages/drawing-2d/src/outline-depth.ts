@@ -253,19 +253,19 @@ export class OutlineDepthIndex {
     if (grid) {
       grid.stamp++;
       if (grid.stamp === 0xffffffff) { grid.seen.fill(0); grid.stamp = 1; }
-      const dim = grid.dim;
-      const cx0 = Math.max(0, Math.min(dim - 1, Math.floor((segMinX - grid.minX) * grid.invX)));
-      const cy0 = Math.max(0, Math.min(dim - 1, Math.floor((segMinY - grid.minY) * grid.invY)));
-      const cx1 = Math.max(0, Math.min(dim - 1, Math.floor((segMaxX - grid.minX) * grid.invX)));
-      const cy1 = Math.max(0, Math.min(dim - 1, Math.floor((segMaxY - grid.minY) * grid.invY)));
+      const { dim, minX, minY, invX, invY, cells, seen, stamp } = grid;
+      const cx0 = Math.max(0, Math.min(dim - 1, Math.floor((segMinX - minX) * invX)));
+      const cy0 = Math.max(0, Math.min(dim - 1, Math.floor((segMinY - minY) * invY)));
+      const cx1 = Math.max(0, Math.min(dim - 1, Math.floor((segMaxX - minX) * invX)));
+      const cy1 = Math.max(0, Math.min(dim - 1, Math.floor((segMaxY - minY) * invY)));
       for (let cy = cy0; cy <= cy1; cy++) {
         const row = cy * dim;
         for (let cx = cx0; cx <= cx1; cx++) {
-          const bucket = grid.cells[row + cx];
+          const bucket = cells[row + cx];
           for (let k = 0; k < bucket.length; k++) {
             const tri = bucket[k];
-            if (grid.seen[tri] !== grid.stamp) {
-              grid.seen[tri] = grid.stamp;
+            if (seen[tri] !== stamp) {
+              seen[tri] = stamp;
               visit(tri);
             }
           }

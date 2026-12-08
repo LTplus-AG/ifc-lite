@@ -13,8 +13,6 @@
 
 import type { IfcAPI } from '@ifc-lite/wasm';
 import { byteSourceFromBacking, type SharedSourceBacking } from './blocked-source.js';
-import { sharedSourceByteLength } from './blocked-source-types.js';
-import { sparseArenaReserveBytes } from './geometry-worker-sparse.js';
 import {
   createSparseInstallScratch, ensureSparseClosure, findIndexRow, installSparseIds,
   type OutOfCoreIndex, type SparseFetchStats,
@@ -189,8 +187,8 @@ export function runSparsePrepass(
     type: 'sparse-facts', unsupported: reason,
     preamble: new Uint8Array(0), inverseTargets: new Uint32Array(0), inverseReferrers: new Uint32Array(0),
   });
-  // One reservation, as a meshing worker makes; without a budget the arena grows on demand.
-  api.sparseBegin(headerBytes, msg.budgetBytes ? sparseArenaReserveBytes(msg.budgetBytes, headerBytes.byteLength, sharedSourceByteLength(msg.source)) : 0);
+  // Reserve=0 lets the pre-pass arena grow on demand to only the records Stages 1-3 install.
+  api.sparseBegin(headerBytes, 0);
 
   try {
     if (unsupportedReason !== undefined) { emitRefusal(unsupportedReason); return; }
@@ -199,14 +197,14 @@ export function runSparsePrepass(
     // disabledTypes, matching whole-file `file_geometry_spans`), expanding lazily until
     // Rust reports `rtcSampleCount >= 50` (`rtcResolved`) or the file's jobs are exhausted.
     const rtcCandidates: number[] = [];
+    const isRtcCandidate = (c: number) => (c & CLASS_FLAG_GEOMETRY_JOB) !== 0 || (c & CLASS_CODE_MASK) === CLASS_SITE;
     let rtcScanRow = 0;
+    // `batchSize` 0 only peeks: true when another candidate remains (the cap check), nothing installed.
     const expandRtcCandidates = (batchSize: number): boolean => {
+      if (batchSize === 0) { for (; rtcScanRow < n; rtcScanRow++) if (isRtcCandidate(fileClasses[rtcScanRow])) return true; return false; }
       const startLen = rtcCandidates.length;
       while (rtcScanRow < n && rtcCandidates.length - startLen < batchSize) {
-        const c = fileClasses[rtcScanRow];
-        if ((c & CLASS_FLAG_GEOMETRY_JOB) !== 0 || (c & CLASS_CODE_MASK) === CLASS_SITE) {
-          rtcCandidates.push(fileIds[rtcScanRow]);
-        }
+        if (isRtcCandidate(fileClasses[rtcScanRow])) rtcCandidates.push(fileIds[rtcScanRow]);
         rtcScanRow++;
       }
       if (rtcCandidates.length === startLen) return false;
@@ -274,7 +272,7 @@ export function runSparsePrepass(
       if (typeof metaResult.sparseFacts.unsupported === 'string') { emitRefusal(metaResult.sparseFacts.unsupported); return; }
       if (handleMisses(metaResult.misses, missAttempts < MAX_STAGE_RETRIES)) { missAttempts++; continue; }
       if (metaResult.misses.length > 0) { emitRefusal('sparse pre-pass Stage 1 exceeded retry budget'); return; }
-      if (!metaResult.rtcResolved && rtcCandidates.length >= MAX_RTC_CANDIDATES && rtcScanRow < n) { emitRefusal('sparse pre-pass RTC sample budget exhausted'); return; }
+      if (!metaResult.rtcResolved && rtcCandidates.length >= MAX_RTC_CANDIDATES && expandRtcCandidates(0)) { emitRefusal('sparse pre-pass RTC sample budget exhausted'); return; }
       if (!metaResult.rtcResolved && expandRtcCandidates(RTC_BATCH_STEP)) {
         rtcCandidatesArr = u32From(rtcCandidates); missAttempts = 0; continue;
       }

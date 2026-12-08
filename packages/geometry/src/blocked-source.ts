@@ -14,8 +14,8 @@
 import { inflateSync } from 'fflate';
 import { decompressLz4Block } from './lz4-block.js';
 import { sabByteSource, type OutOfCoreByteSource } from './out-of-core.js';
+import { DEFAULT_WORKER_BLOCK_CACHE_BYTES } from './ooc-limits.js';
 import {
-  DEFAULT_WORKER_BLOCK_CACHE_BYTES,
   isBlockedSourceTransfer,
   sharedSourceByteLength,
   type BlockedSourceTransfer,

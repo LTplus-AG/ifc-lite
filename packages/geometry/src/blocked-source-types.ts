@@ -33,9 +33,6 @@ export function isBlockedSourceTransfer(value: unknown): value is BlockedSourceT
     && typeof candidate.contentKey === 'string';
 }
 
-/** Decompressed-block cache each meshing worker keeps over a block-compressed source. */
-export const DEFAULT_WORKER_BLOCK_CACHE_BYTES = 48 * 1024 * 1024;
-
 export function sharedSourceByteLength(source: SharedSourceBacking): number {
   return isBlockedSourceTransfer(source) ? source.totalLength : source.byteLength;
 }

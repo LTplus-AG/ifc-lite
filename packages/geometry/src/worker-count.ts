@@ -16,8 +16,7 @@
  * headroom and the main-thread budget.
  */
 
-import { DEFAULT_WORKER_BLOCK_CACHE_BYTES } from './blocked-source-types.js';
-import { SHARD_WINDOW_MAX_BYTES } from './shard-window-scan.js';
+import { DEFAULT_WORKER_BLOCK_CACHE_BYTES, SHARD_WINDOW_MAX_BYTES } from './ooc-limits.js';
 
 /** What an out-of-core worker holds beyond its arena: the largest shard-scan window and its block cache, in MiB. */
 const OOC_WORKER_EXTRA_MB = (SHARD_WINDOW_MAX_BYTES + DEFAULT_WORKER_BLOCK_CACHE_BYTES) / (1024 * 1024);

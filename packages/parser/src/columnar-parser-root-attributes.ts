@@ -95,13 +95,9 @@ export function extractAllEntityAttributes(
     // resolution still works for those types.
     const tableName = store.entities.getTypeName(entityId);
     const typeName = tableName && tableName !== 'Unknown' ? tableName : ref.type;
-    // Named in the model's own schema, so an IFC4X3 `IfcAnnotation` reports
-    // the `PredefinedType` IFC4 lacks (#13101) and an IFC2X3 `IfcTask` reads
-    // `Status` from its own slot 6, not IFC4's `LongDescription` (#13114). A
-    // class that schema does not carry, and an IFC5 store, fall back to the
-    // bundled union so a by-name read (the model-diff adapters'
-    // `PredefinedType`) never meets an empty list it cannot tell apart from an
-    // unset slot.
+    // Named in the model's own schema (#13101, #13114). A class that schema
+    // lacks, and an IFC5 store, fall back to the bundled union so a by-name
+    // read never meets an empty list it cannot tell apart from an unset slot.
     const attrNames = attributeNamesFor(typeName, store.schemaVersion);
 
     const result: Array<{ name: string; value: string | number | boolean }> = [];

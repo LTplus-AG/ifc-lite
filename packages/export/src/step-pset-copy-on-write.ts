@@ -188,7 +188,7 @@ const attributeEdited = (view: MutablePropertyView, id: number, slot: number, na
 const STRING_ENUM_MEMBER = new Set(['IFCLABEL', 'IFCTEXT', 'IFCIDENTIFIER', 'IFCDESCRIPTIVEMEASURE', 'IFCDATE', 'IFCDATETIME', 'IFCTIME', 'IFCDURATION']);
 
 /**
- * The enumeration of each source member that is an `IfcPropertyEnumeratedValue`
+ * The enumeration of each live member whose record is an `IfcPropertyEnumeratedValue`
  * the session EDITED, by property name. An edit changes the chosen value, not
  * the class: the regenerated member is written back as an enumerated value
  * naming the same `IfcPropertyEnumeration` when the new value is one of that
@@ -214,21 +214,17 @@ export function editedSourceEnumerations(
   const seen = new Set<string>();
   // getTypeMutations() copies the whole retype map, so take one snapshot per call and only once a member needs it.
   let retypes: ReturnType<MutablePropertyView['getTypeMutations']> | undefined;
-  for (const { id: memberId, name, cleared } of members) {
+  for (const { id: memberId, name, record } of members) {
     // One name-based edit reaches every member of that name, so no one of them can say whose enumeration it keeps.
     if (seen.has(name)) { found.delete(name); continue; }
     seen.add(name);
     const mutation = view.getPropertyMutation(entityId, setName, name);
-    if (mutation === undefined) continue;
-    // @raw-entity-enumeration-ok point lookup for a source member's EnumerationReference
-    const ref = ctx.dataStore.entityIndex.byId.get(memberId);
-    const entity = ref && ctx.isReadableSourceRef(ref) ? extractor.extractEntity(ref) : null;
-    if (entity?.type.toUpperCase() !== 'IFCPROPERTYENUMERATEDVALUE') continue;
-    const enumRef = entity.attributes[3];
+    if (mutation === undefined || record.type.toUpperCase() !== 'IFCPROPERTYENUMERATEDVALUE') continue;
+    const enumRef = record.attributes[ENUMERATION_REFERENCE_SLOT];
     if (typeof enumRef !== 'number') continue;
-    // A member whose Name the session cleared is not the property edited under that name; one whose own EnumerationReference it edited names another enumeration than the source's.
-    if (cleared || attributeEdited(view, memberId, ENUMERATION_REFERENCE_SLOT, 'EnumerationReference')) continue;
-    // A member the session retyped is no longer an enumerated value, whatever its source type says: an explicit retype stays a single value.
+    // A member whose own EnumerationReference the session edited is not reused against an enumeration it was pointed at.
+    if (attributeEdited(view, memberId, ENUMERATION_REFERENCE_SLOT, 'EnumerationReference')) continue;
+    // A member the session retyped stays a single value, even one retyped into an enumerated value.
     if ((retypes ??= view.getTypeMutations()).has(memberId)) continue;
     // An enumeration whose values the same session edited, retyped or deleted is not the one in the source: its allowed values are not these.
     if (view.isDeleted(enumRef) || (retypes ??= view.getTypeMutations()).has(enumRef)
@@ -258,8 +254,8 @@ export function editedSourceEnumerations(
 }
 
 /**
- * The `Unit` reference of each source member the session EDITED without
- * naming a unit of its own, by property name. An edit changes the value, not
+ * The `Unit` reference of each live member the session EDITED without
+ * naming a unit of its own, by property name, as its record carries it. An edit changes the value, not
  * the unit it is measured in, and the regenerated member can only name a
  * length unit from the symbol the overlay carries, so a mass, angle or
  * derived unit would otherwise come back as `$`. Members the session did not
@@ -269,27 +265,21 @@ export function editedSourceEnumerations(
  * occurrence carries no unit to keep, as the rows list them.
  */
 export function editedSourceMemberUnits(
-  ctx: PropertySetContext,
   view: MutablePropertyView,
   entityId: number,
   setName: string,
   members: readonly LiveMember[],
 ): Map<string, Array<number | null>> {
   const units = new Map<string, Array<number | null>>();
-  const extractor = ctx.entityExtractor;
-  if (!extractor || typeof view.getPropertyMutation !== 'function') return units;
-  for (const { id: memberId, name, cleared } of members) {
+  if (typeof view.getPropertyMutation !== 'function') return units;
+  for (const { name, record } of members) {
     const mutation = view.getPropertyMutation(entityId, setName, name);
     if (mutation === undefined || mutation.unit !== undefined) continue;
-    // @raw-entity-enumeration-ok point lookup for a source member's Unit
-    const ref = ctx.dataStore.entityIndex.byId.get(memberId);
-    const entity = ref && ctx.isReadableSourceRef(ref) ? extractor.extractEntity(ref) : null;
-    const type = entity?.type.toUpperCase();
+    const type = record.type.toUpperCase();
     const slot = type === 'IFCPROPERTYBOUNDEDVALUE' ? 4
       : type === 'IFCPROPERTYSINGLEVALUE' || type === 'IFCPROPERTYLISTVALUE' ? 3 : -1;
-    const unitRef = slot >= 0 ? entity?.attributes[slot] : undefined;
-    // A member whose Name the session cleared is not the property edited under that name.
-    const unit = typeof unitRef === 'number' && !cleared ? unitRef : null;
+    const unitRef = slot >= 0 ? record.attributes[slot] : undefined;
+    const unit = typeof unitRef === 'number' ? unitRef : null;
     const list = units.get(name);
     if (list) list.push(unit);
     else units.set(name, [unit]);

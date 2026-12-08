@@ -211,7 +211,7 @@ export function collectPropertyAndQuantitySetMutations(
       const members = live.get(psetName) ?? [];
       sourceMembers.set(psetName, unmodifiedSourceMembers(mutationView, entityId, psetName, members));
       sourceEnums.set(psetName, editedSourceEnumerations(ctx, mutationView, entityId, psetName, members));
-      sourceUnits.set(psetName, editedSourceMemberUnits(ctx, mutationView, entityId, psetName, members));
+      sourceUnits.set(psetName, editedSourceMemberUnits(mutationView, entityId, psetName, members));
       const text = sourceSetText(ctx, psetId, false);
       if (text) sourceText.set(psetName, text);
     }

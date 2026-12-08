@@ -420,4 +420,25 @@ describe('which source member an edited name reuses the enumeration of (#12585 r
     expect(out).toMatch(/^#25=IFCPROPERTYSINGLEVALUE\('Note',\$,IFCLABEL\('kept'\),\$\);/m);
     expect(out).not.toMatch(/^#22=/m);
   });
+
+  // A rebuilt set reads each member and its membership as the export writes them, as the viewer's own base does.
+  const measured = FIXTURE.replace("#22=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('hello'),$);",
+    "#22=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('hello'),$);\n#25=IFCPROPERTYSINGLEVALUE('Width',$,IFCLENGTHMEASURE(1.),$);\n#26=IFCPROPERTYSINGLEVALUE('Loose',$,IFCLABEL('attached'),$);")
+    .replace('(#21,#22)', '(#21,#22,#25)');
+
+  it.each([false, true])('keeps a member\'s edited data type once a sibling rename rebuilds the set (view-aware base: %s)', async (viewAware) => {
+    const { store, view } = await setup(measured, viewAware);
+    view.setPositionalAttribute(25, 2, { typed: { type: 'IFCAREAMEASURE', value: 1 } });
+    view.setAttribute(22, 'Name', 'Remark');
+    view.setProperty(8, 'Pset_WallCommon', 'Width', 2, PropertyValueType.Real);
+    expect(exportOf(store, view)).toMatch(/IFCPROPERTYSINGLEVALUE\('Width',\$,IFCAREAMEASURE\(2\.\),\$\);/);
+  });
+
+  it.each([false, true])('keeps a member the session attached to the set once a sibling rename rebuilds it (view-aware base: %s)', async (viewAware) => {
+    const { store, view } = await setup(measured, viewAware);
+    view.setPositionalAttribute(23, 4, ['#21', '#22', '#25', '#26']);
+    view.setAttribute(22, 'Name', 'Remark');
+    view.setProperty(8, 'Pset_WallCommon', 'Width', 2, PropertyValueType.Real);
+    expect(exportOf(store, view)).toMatch(/IFCPROPERTYSET\('[^']+',\$,'Pset_WallCommon',\$,\(#21,#22,#\d+,#26\)\);/);
+  });
 });

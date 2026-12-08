@@ -266,7 +266,16 @@ impl<'s, 'a> Pass<'s, 'a> {
     /// `applySourceLineMutationsReported` does. `Err` is a positional value no
     /// STEP spelling exists for, which fails the TypeScript export too.
     pub(crate) fn mutate_line(&mut self, id: u32, text: &str) -> Result<(String, Delivery), super::values::Unwritable> {
-        let record_type = self.src.type_of(id).unwrap_or_default();
+        let mut warnings = Vec::new();
+        let mutated = self.mutated_line(id, text, &mut warnings);
+        self.warnings.append(&mut warnings);
+        mutated
+    }
+
+    /// [`Self::mutate_line`] without the pass: its warnings go to `warnings`.
+    /// A created record's edits apply against its authored class (`nativeSetLine`).
+    pub(crate) fn mutated_line(&self, id: u32, text: &str, warnings: &mut Vec<String>) -> Result<(String, Delivery), super::values::Unwritable> {
+        let record_type = self.src.type_of(id).or_else(|| self.overlay.created(id).map(|e| e.entity_type.to_uppercase())).unwrap_or_default();
         let retype = self.overlay.retypes.get(&id).cloned();
         let edits = self.attribute_edits(id).map(<[_]>::to_vec);
         let positionals = self.overlay.positionals(id).to_vec();
@@ -282,7 +291,7 @@ impl<'s, 'a> Pass<'s, 'a> {
         if let Some(edits) = edits.as_ref().filter(|e| !e.is_empty()) {
             let (named, rejected) = super::attrs::apply_named(&out, &working, edits, self.schema, &|name| self.text_edits.contains(&(id, name.to_string())));
             for (attr, value) in rejected {
-                self.warnings.push(format!(
+                warnings.push(format!(
                     "entity #{id}: attribute {attr} not written - {} is not a number and the slot is REAL-typed",
                     serde_json::Value::String(value)
                 ));
@@ -302,7 +311,7 @@ impl<'s, 'a> Pass<'s, 'a> {
             && !delivery.positional
             && !super::attrs::argument_list_scans(text)
         {
-            self.warnings.push(unreadable_warning(id, &record_type));
+            warnings.push(unreadable_warning(id, &record_type));
         }
         Ok((out, delivery))
     }

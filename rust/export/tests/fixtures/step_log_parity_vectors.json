@@ -776,6 +776,40 @@
    "#23=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#5,$,$,(#18),#22);",
    "ENDSEC;",
    "END-ISO-10303-21;"
+  ],
+  "edited-members": [
+   "ISO-10303-21;",
+   "HEADER;",
+   "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');",
+   "FILE_NAME('src.ifc','2024-05-01T10:00:00',('Author'),('Org'),'Tool 1.0','Tool','');",
+   "FILE_SCHEMA(('IFC4'));",
+   "ENDSEC;",
+   "DATA;",
+   "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+   "#2=IFCORGANIZATION($,'Org',$,$,$);",
+   "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+   "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+   "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+   "#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+   "#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+   "#8=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);",
+   "#9=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.0254),#6);",
+   "#10=IFCCONVERSIONBASEDUNIT(#8,.LENGTHUNIT.,'SPAN',#9);",
+   "#11=IFCUNITASSIGNMENT((#6,#7,#10));",
+   "#12=IFCCARTESIANPOINT((0.,0.,0.));",
+   "#13=IFCAXIS2PLACEMENT3D(#12,$,$);",
+   "#14=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#13,$);",
+   "#15=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#14),#11);",
+   "#16=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+   "#17=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#5,$,$,#15,(#16));",
+   "#18=IFCDOOR('1hA2b3C4d5E6f7G8h9I0jK',$,'Door',$,$,$,$,'D1',2100.,900.,.DOOR.,.SINGLE_SWING_LEFT.,$);",
+   "#19=IFCPROPERTYSINGLEVALUE('Width',$,IFCLENGTHMEASURE(1.),$);",
+   "#20=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('n'),$);",
+   "#21=IFCPROPERTYSINGLEVALUE('Loose',$,IFCLABEL('attached'),$);",
+   "#22=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2P',#5,'Pset_DoorCommon',$,(#19,#20));",
+   "#23=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVb',#5,$,$,(#18),#22);",
+   "ENDSEC;",
+   "END-ISO-10303-21;"
   ]
  },
  "cases": [
@@ -8226,7 +8260,7 @@
   },
   {
    "name": "property-edited-under-a-cleared-member-name-is-single",
-   "why": "UPDATE_POSITIONAL_ATTRIBUTE @0 clears an IfcPropertyEnumeratedValue member name to $, then UPDATE_PROPERTY edits the property under its source name (#12585): a cleared name gives the member no other name, so the edit replaces it as before and, its Name edited, is written as a single value.",
+   "why": "UPDATE_POSITIONAL_ATTRIBUTE @0 clears an IfcPropertyEnumeratedValue member name to $, then UPDATE_PROPERTY edits the property under its source name (#12585): a member with no Name is no property, so the set leaves it out and the edit adds the property as a single value.",
    "source": "enumerated",
    "log": {
     "modelId": "model",
@@ -8287,7 +8321,7 @@
     "#22=IFCPROPERTYENUMERATEDVALUE('Stage',$,(IFCLABEL('NEW')),#19);",
     "#23=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('n'),$);",
     "#26=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('EXISTING'),$);",
-    "#27=IFCPROPERTYSET('<GUID>',#5,'Pset_DoorCommon',$,(#26,#21,#22,#23));",
+    "#27=IFCPROPERTYSET('<GUID>',#5,'Pset_DoorCommon',$,(#21,#22,#23,#26));",
     "#28=IFCRELDEFINESBYPROPERTIES('<GUID>',#5,$,$,(#18),#27);",
     "ENDSEC;",
     "END-ISO-10303-21;"
@@ -8632,6 +8666,268 @@
     "#24=IFCPROPERTYSINGLEVALUE('Width',$,IFCPOSITIVELENGTHMEASURE(950.),#6);",
     "#25=IFCPROPERTYSET('<GUID>',#5,'Pset_DoorCommon',$,(#24,#20));",
     "#26=IFCRELDEFINESBYPROPERTIES('<GUID>',#5,$,$,(#18),#25);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "rebuilt-row-keeps-a-member-s-edited-data-type",
+   "why": "UPDATE_POSITIONAL_ATTRIBUTE retypes member #19's NominalValue to IFCAREAMEASURE, UPDATE_ATTRIBUTE renames sibling #20 so the set's rows are rebuilt by member id, then UPDATE_PROPERTY edits Width as a Real with no data type (#12585 review): the rebuilt row reads #19 as the export writes it, so the edited value keeps IFCAREAMEASURE rather than the source's IFCLENGTHMEASURE.",
+   "source": "edited-members",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 19,
+      "attributeName": "@2",
+      "oldValue": null,
+      "newValue": {
+       "typed": {
+        "type": "IFCAREAMEASURE",
+        "value": 1
+       }
+      }
+     },
+     {
+      "id": "m2",
+      "type": "UPDATE_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 20,
+      "attributeName": "Name",
+      "newValue": "Remark",
+      "oldValue": null
+     },
+     {
+      "id": "m3",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 18,
+      "psetName": "Pset_DoorCommon",
+      "propName": "Width",
+      "oldValue": 1,
+      "newValue": 2,
+      "valueType": 1
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 5 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#2=IFCORGANIZATION($,'Org',$,$,$);",
+    "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+    "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+    "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);",
+    "#9=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.0254),#6);",
+    "#10=IFCCONVERSIONBASEDUNIT(#8,.LENGTHUNIT.,'SPAN',#9);",
+    "#11=IFCUNITASSIGNMENT((#6,#7,#10));",
+    "#12=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#13=IFCAXIS2PLACEMENT3D(#12,$,$);",
+    "#14=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#13,$);",
+    "#15=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#14),#11);",
+    "#16=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+    "#17=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#5,$,$,#15,(#16));",
+    "#18=IFCDOOR('1hA2b3C4d5E6f7G8h9I0jK',$,'Door',$,$,$,$,'D1',2100.,900.,.DOOR.,.SINGLE_SWING_LEFT.,$);",
+    "#20=IFCPROPERTYSINGLEVALUE('Remark',$,IFCLABEL('n'),$);",
+    "#21=IFCPROPERTYSINGLEVALUE('Loose',$,IFCLABEL('attached'),$);",
+    "#24=IFCPROPERTYSINGLEVALUE('Width',$,IFCAREAMEASURE(2.),$);",
+    "#25=IFCPROPERTYSET('<GUID>',#5,'Pset_DoorCommon',$,(#24,#20));",
+    "#26=IFCRELDEFINESBYPROPERTIES('<GUID>',#5,$,$,(#18),#25);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "rebuilt-set-keeps-a-member-its-edited-membership-attached",
+   "why": "UPDATE_POSITIONAL_ATTRIBUTE sets the set's HasProperties to (#19,#20,#21), attaching existing property #21, UPDATE_ATTRIBUTE renames #20, then UPDATE_PROPERTY edits Width (#12585 review): the rebuilt rows follow the set's membership as the export writes it, so #21 stays in the regenerated set.",
+   "source": "edited-members",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 22,
+      "attributeName": "@4",
+      "oldValue": null,
+      "newValue": [
+       "#19",
+       "#20",
+       "#21"
+      ]
+     },
+     {
+      "id": "m2",
+      "type": "UPDATE_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 20,
+      "attributeName": "Name",
+      "newValue": "Remark",
+      "oldValue": null
+     },
+     {
+      "id": "m3",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 18,
+      "psetName": "Pset_DoorCommon",
+      "propName": "Width",
+      "oldValue": 1,
+      "newValue": 2,
+      "valueType": 1
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 5 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#2=IFCORGANIZATION($,'Org',$,$,$);",
+    "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+    "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+    "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);",
+    "#9=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.0254),#6);",
+    "#10=IFCCONVERSIONBASEDUNIT(#8,.LENGTHUNIT.,'SPAN',#9);",
+    "#11=IFCUNITASSIGNMENT((#6,#7,#10));",
+    "#12=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#13=IFCAXIS2PLACEMENT3D(#12,$,$);",
+    "#14=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#13,$);",
+    "#15=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#14),#11);",
+    "#16=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+    "#17=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#5,$,$,#15,(#16));",
+    "#18=IFCDOOR('1hA2b3C4d5E6f7G8h9I0jK',$,'Door',$,$,$,$,'D1',2100.,900.,.DOOR.,.SINGLE_SWING_LEFT.,$);",
+    "#20=IFCPROPERTYSINGLEVALUE('Remark',$,IFCLABEL('n'),$);",
+    "#21=IFCPROPERTYSINGLEVALUE('Loose',$,IFCLABEL('attached'),$);",
+    "#24=IFCPROPERTYSINGLEVALUE('Width',$,IFCLENGTHMEASURE(2.),$);",
+    "#25=IFCPROPERTYSET('<GUID>',#5,'Pset_DoorCommon',$,(#24,#20,#21));",
+    "#26=IFCRELDEFINESBYPROPERTIES('<GUID>',#5,$,$,(#18),#25);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "rebuilt-set-keeps-a-created-member-its-edited-membership-attached",
+   "why": "A created IfcPropertySingleValue #30 is attached by UPDATE_POSITIONAL_ATTRIBUTE setting the set's HasProperties to (#19,#20,#30), UPDATE_ATTRIBUTE renames #20, then UPDATE_PROPERTY edits Width (#12585 review): the rebuilt rows read a created member as the export writes it too, so #30 stays in the regenerated set.",
+   "source": "edited-members",
+   "log": {
+    "modelId": "model",
+    "newEntities": [
+     {
+      "expressId": 30,
+      "type": "IfcPropertySingleValue",
+      "attributes": [
+       "Made",
+       null,
+       {
+        "typed": {
+         "type": "IfcLabel",
+         "value": "new"
+        }
+       },
+       null
+      ]
+     }
+    ],
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 22,
+      "attributeName": "@4",
+      "oldValue": null,
+      "newValue": [
+       "#19",
+       "#20",
+       "#30"
+      ]
+     },
+     {
+      "id": "m2",
+      "type": "UPDATE_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 20,
+      "attributeName": "Name",
+      "newValue": "Remark",
+      "oldValue": null
+     },
+     {
+      "id": "m3",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 18,
+      "psetName": "Pset_DoorCommon",
+      "propName": "Width",
+      "oldValue": 1,
+      "newValue": 2,
+      "valueType": 1
+     }
+    ],
+    "exportedAt": 0
+   },
+   "expected": [
+    "ISO-10303-21;",
+    "HEADER;",
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]','Re-exported by ifc-lite, 6 modifications'),'2;1');",
+    "FILE_NAME('export.ifc','2020-01-01T00:00:00',('Author'),('Org'),'ifc-lite','Tool','');",
+    "FILE_SCHEMA(('IFC4'));",
+    "ENDSEC;",
+    "DATA;",
+    "#1=IFCPERSON($,'Doe','Jane',$,$,$,$,$);",
+    "#2=IFCORGANIZATION($,'Org',$,$,$);",
+    "#3=IFCPERSONANDORGANIZATION(#1,#2,$);",
+    "#4=IFCAPPLICATION(#2,'1.0','Tool','Tool');",
+    "#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1714557600);",
+    "#6=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);",
+    "#8=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);",
+    "#9=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.0254),#6);",
+    "#10=IFCCONVERSIONBASEDUNIT(#8,.LENGTHUNIT.,'SPAN',#9);",
+    "#11=IFCUNITASSIGNMENT((#6,#7,#10));",
+    "#12=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#13=IFCAXIS2PLACEMENT3D(#12,$,$);",
+    "#14=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#13,$);",
+    "#15=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',#5,'Project',$,$,$,$,(#14),#11);",
+    "#16=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1c',#5,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+    "#17=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2G',#5,$,$,#15,(#16));",
+    "#18=IFCDOOR('1hA2b3C4d5E6f7G8h9I0jK',$,'Door',$,$,$,$,'D1',2100.,900.,.DOOR.,.SINGLE_SWING_LEFT.,$);",
+    "#20=IFCPROPERTYSINGLEVALUE('Remark',$,IFCLABEL('n'),$);",
+    "#21=IFCPROPERTYSINGLEVALUE('Loose',$,IFCLABEL('attached'),$);",
+    "#31=IFCPROPERTYSINGLEVALUE('Width',$,IFCLENGTHMEASURE(2.),$);",
+    "#32=IFCPROPERTYSET('<GUID>',#5,'Pset_DoorCommon',$,(#31,#20,#30));",
+    "#33=IFCRELDEFINESBYPROPERTIES('<GUID>',#5,$,$,(#18),#32);",
+    "#30=IFCPROPERTYSINGLEVALUE('Made',$,IFCLABEL('new'),$);",
     "ENDSEC;",
     "END-ISO-10303-21;"
    ]

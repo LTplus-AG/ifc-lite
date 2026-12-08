@@ -26,7 +26,7 @@ use super::property_value::parse_property_value;
 use super::source::Source;
 
 /// `IfcPropertySet.HasProperties`.
-const HAS_PROPERTIES_SLOT: usize = 4;
+pub(crate) const HAS_PROPERTIES_SLOT: usize = 4;
 
 /// `PropertyValueType`.
 pub(crate) mod pvt {
@@ -234,19 +234,20 @@ impl<'s, 'a> BaseSets<'s, 'a> {
         out
     }
 
-    /// The rows of `members`, in member order, each read from where set `set`
-    /// lists it and named as the member is (#12585, `extractPsetMemberRows`).
+    /// `extractPsetMemberRows`: each live member's row, from its record as the
+    /// export writes it and under its Name. A complex member's parts come from
+    /// set `set`'s source listing where the source set lists it, else the
+    /// budget marker.
     pub(crate) fn member_rows(&self, set: u32, members: &[LiveMember]) -> Vec<Prop> {
-        let Some((_, attrs)) = self.src.entity(set).filter(|(ty, _)| ty == "IFCPROPERTYSET") else { return Vec::new() };
-        let Some(JsVal::Arr(items)) = attrs.get(HAS_PROPERTIES_SLOT) else { return Vec::new() };
-        let mut rows = Vec::new();
-        for member in members {
-            let index = items.iter().position(|item| matches!(item, JsVal::Num(n) if *n as u32 == member.id));
-            if let (Some(index), Some((pty, pattrs))) = (index, self.src.entity(member.id)) {
-                rows.push(self.row(set, index, &pty, &pattrs, &member.name));
-            }
-        }
-        rows
+        let source = self.src.entity(set).filter(|(ty, _)| ty == "IFCPROPERTYSET");
+        let items = source.as_ref().and_then(|(_, attrs)| attrs.get(HAS_PROPERTIES_SLOT)?.as_arr()).unwrap_or(&[]);
+        members
+            .iter()
+            .map(|m| {
+                let index = items.iter().position(|item| matches!(item, JsVal::Num(n) if *n as u32 == m.id)).unwrap_or(usize::MAX);
+                self.row(set, index, &m.ty, &m.attrs, &m.name)
+            })
+            .collect()
     }
 
     /// One property row of set `set`, its member at `index` read under `name`.

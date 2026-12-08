@@ -212,8 +212,7 @@ pub(crate) fn edited_source_enumerations(pass: &Pass<'_, '_>, entity: u32, set_n
         let Some(edit) = pass.overlay.props.get(&(entity, set_name.to_string(), name.to_string())) else {
             continue;
         };
-        let Some((ty, attrs)) = pass.src.entity(member) else { continue };
-        if !ty.eq_ignore_ascii_case("IFCPROPERTYENUMERATEDVALUE") {
+        if m.ty != "IFCPROPERTYENUMERATEDVALUE" {
             continue;
         }
         let declared_data_type = Some(
@@ -223,12 +222,12 @@ pub(crate) fn edited_source_enumerations(pass: &Pass<'_, '_>, entity: u32, set_n
                 .filter(|s| !s.is_empty())
                 .map(str::to_ascii_uppercase),
         );
-        let Some(reference) = attrs.get(ENUMERATION_REFERENCE_SLOT).and_then(JsVal::as_num).map(|n| n as u32) else { continue };
-        // A member whose Name the session cleared is not the property edited under that name; one whose own EnumerationReference it edited names another enumeration than the source's.
-        if m.cleared || attribute_edited(pass, member, ENUMERATION_REFERENCE_SLOT, "EnumerationReference") {
+        let Some(reference) = m.attrs.get(ENUMERATION_REFERENCE_SLOT).and_then(JsVal::as_num).map(|n| n as u32) else { continue };
+        // A member whose own EnumerationReference the session edited is not reused against an enumeration it was pointed at.
+        if attribute_edited(pass, member, ENUMERATION_REFERENCE_SLOT, "EnumerationReference") {
             continue;
         }
-        // A member the session retyped is no longer an enumerated value, whatever its source type says: an explicit retype stays a single value.
+        // A member the session retyped stays a single value, even one retyped into an enumerated value.
         if pass.overlay.retypes.contains_key(&member) {
             continue;
         }
@@ -273,8 +272,8 @@ pub(crate) fn edited_source_enumerations(pass: &Pass<'_, '_>, entity: u32, set_n
     found
 }
 
-/// `editedSourceMemberUnits`: property name -> the source member's `Unit`
-/// reference, for every member the session EDITED without naming a unit of its
+/// `editedSourceMemberUnits`: property name -> the live member's `Unit`
+/// reference as its record carries it, for every member the session EDITED without naming a unit of its
 /// own. An edit changes the value, not the unit it is measured in, and a
 /// regenerated member can only name a length unit from the symbol it carries.
 /// A repeated name lists every live occurrence in set order, `None` where that
@@ -286,15 +285,12 @@ pub(crate) fn edited_source_member_units(pass: &Pass<'_, '_>, entity: u32, set_n
         if edit.unit.is_some() {
             continue;
         }
-        let source = pass.src.entity(m.id);
-        let (ty, attrs) = source.as_ref().map_or(("", &[][..]), |(ty, attrs)| (ty.as_str(), attrs.as_slice()));
-        let slot = match ty.to_uppercase().as_str() {
+        let slot = match m.ty.to_uppercase().as_str() {
             "IFCPROPERTYBOUNDEDVALUE" => Some(4),
             "IFCPROPERTYSINGLEVALUE" | "IFCPROPERTYLISTVALUE" => Some(3),
             _ => None,
         };
-        // A member whose Name the session cleared is not the property edited under that name.
-        let unit = slot.and_then(|s| attrs.get(s)?.as_num()).map(|n| n as u32).filter(|_| !m.cleared);
+        let unit = slot.and_then(|s| m.attrs.get(s)?.as_num()).map(|n| n as u32);
         units.entry(m.name.clone()).or_default().push(unit);
     }
     units.retain(|_, list| list.iter().any(Option::is_some));

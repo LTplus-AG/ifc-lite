@@ -112,27 +112,24 @@ function propertyRow(
 }
 
 /**
- * The source rows of `members` (a member's express id and the name to list it
- * under), in member order, each read from where set `psetId` lists it: a member
- * the set does not list, or whose record is unreadable, has no row. Each row is
- * the one `extractPsetsFromIds` reads for that member.
+ * The rows of a property set's members from records the caller already holds
+ * (#12585): each record is one member as the caller reads it, edits included,
+ * and its row is the one `extractPsetsFromIds` reads for such a record, listed
+ * under its Name. A complex member's parts come from set `psetId`'s source
+ * listing where the source set lists it there, else the budget marker.
  */
 export function extractPsetMemberRows(
     store: IfcDataStore,
     extractor: EntityExtractor,
     psetId: number,
-    members: ReadonlyArray<{ readonly id: number; readonly name: string }>,
+    records: readonly IfcEntity[],
 ): ExtractedProperty[] {
     const pset = propertyRecord(store, psetId, undefined, extractor);
-    const items = pset?.type.toUpperCase() === 'IFCPROPERTYSET' ? pset.attributes?.[4] : undefined;
-    const rows: ExtractedProperty[] = [];
-    if (!Array.isArray(items)) return rows;
-    for (const { id, name } of members) {
-        const index = items.findIndex((item) => propertyReference(item) === id);
-        const propEntity = index < 0 ? null : propertyRecord(store, id, undefined, extractor);
-        if (propEntity) rows.push(propertyRow(store, extractor, psetId, index, propEntity, name));
-    }
-    return rows;
+    const items = pset?.type.toUpperCase() === 'IFCPROPERTYSET' && Array.isArray(pset.attributes?.[4]) ? pset.attributes[4] : [];
+    return records.map((record) => {
+        const index = items.findIndex((item) => propertyReference(item) === record.expressId);
+        return propertyRow(store, extractor, psetId, index, record, String(record.attributes?.[0] ?? ''));
+    });
 }
 
 /** Extract property sets from IDs, shared by instance- and type-level extraction. */

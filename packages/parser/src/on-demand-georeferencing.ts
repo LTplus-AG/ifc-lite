@@ -240,14 +240,17 @@ function loadGeorefPropertySets(store: IfcDataStore, loaded: LoadedGeorefEntitie
     for (let step = 0; step < psetIds.length; step++) {
         const origIdx = scanOrder ? scanOrder[step] : step;
         const id = psetIds[origIdx];
-        const range = compactById ? compactById.getByteRange(id) : byId.get(id);
+        // Every other load does main's one lookup; out of core, only the byte range comes first (most psets fail the filter).
+        const ref = outOfCore ? undefined : byId.get(id);
+        const range = ref ?? (outOfCore && compactById ? compactById.getByteRange(id) : byId.get(id));
         if (!range) continue;
         // On non-matching psets (99.99%+ of models) the pre-filter skips decodeUtf8 and
         // full STEP parsing; out of core, matching psets hit BlockStore's hot block.
-        if ((source.isResident || outOfCore) && !mayContainGeorefName(source.slice(range.byteOffset, range.byteOffset + range.byteLength))) continue;
-        const ref = byId.get(id);
-        if (!ref) continue;
-        const entity = extractor.extractEntity(ref);
+        const byteFilter = source.isResident || outOfCore;
+        if (byteFilter && !mayContainGeorefName(source.slice(range.byteOffset, range.byteOffset + range.byteLength))) continue;
+        const entityRef = ref ?? byId.get(id);
+        if (!entityRef) continue;
+        const entity = extractor.extractEntity(entityRef);
         if (!entity?.attributes) continue;
         // IfcPropertySet: Name (2), HasProperties (4)
         const key = georefPsetKey(getString(entity.attributes[2]));

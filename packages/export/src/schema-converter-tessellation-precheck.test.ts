@@ -23,12 +23,13 @@ const CONTEXT = `#1=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',$,'P',$,$,$,$,(#2),#5);
 #4=IFCCARTESIANPOINT((0.,0.,0.));
 #5=IFCUNITASSIGNMENT((#6));
 #6=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);`;
+// The face set precedes its point list, so a refusal naming the face set is its own, not the point list's.
 const CUBE = `${CONTEXT}
-#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(1.,1.,0.),(0.,1.,0.),(0.,0.,1.),(1.,0.,1.),(1.,1.,1.),(0.,1.,1.)));
-#11=IFCTRIANGULATEDFACESET(#10,(((0.,0.,1.))),.T.,((1,3,2),(1,4,3),(5,6,7),(5,7,8),(1,2,6),(1,6,5),(2,3,7),(2,7,6),(3,4,8),(3,8,7),(4,1,5),(4,5,8)),$);
-#12=IFCSHAPEREPRESENTATION(#2,'Body','Tessellation',(#11));`;
+#10=IFCTRIANGULATEDFACESET(#11,(((0.,0.,1.))),.T.,((1,3,2),(1,4,3),(5,6,7),(5,7,8),(1,2,6),(1,6,5),(2,3,7),(2,7,6),(3,4,8),(3,8,7),(4,1,5),(4,5,8)),$);
+#11=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(1.,1.,0.),(0.,1.,0.),(0.,0.,1.),(1.,0.,1.),(1.,1.,1.),(0.,1.,1.)));
+#12=IFCSHAPEREPRESENTATION(#2,'Body','Tessellation',(#10));`;
 const OTHER = CONTEXT.replace("'0YvctVUKr0kugbFTf53O9L',$,'P'", "'1YvctVUKr0kugbFTf53O9L',$,'Q'");
-const REFUSED = /IFCCARTESIANPOINTLIST3D|IFCTRIANGULATEDFACESET/;
+const REFUSED = /IFCTRIANGULATEDFACESET/;
 
 const faceSet = (store: IfcDataStore, sourcePrePasses?: boolean) => {
   const report = analyzeConversionLoss(store, 'IFC4', 'IFC2X3', { sourcePrePasses });
@@ -55,7 +56,7 @@ describe('the IFC2X3 pre-check of an IFC4 face set agrees with the export (#1269
     const store = await parse(model('IFC4', CUBE));
     const { report, entry } = faceSet(store, false);
     expect(report.hasBlocking).toBe(true);
-    expect(entry).toMatchObject({ kind: 'blocked', expressIds: [11] });
+    expect(entry).toMatchObject({ kind: 'blocked', expressIds: [10] });
     expect(report.describe().join('\n')).toContain('IFCTRIANGULATEDFACESET');
     expect(await exporter(store)).toThrow(REFUSED);
   });
@@ -65,7 +66,7 @@ describe('the IFC2X3 pre-check of an IFC4 face set agrees with the export (#1269
     const store = await parse(model('IFC4', CUBE));
     for (const preview of [faceSet(store), faceSet(store, true)]) {
       expect(preview.report.hasBlocking).toBe(false);
-      expect(preview.entry).toMatchObject({ kind: 'lossy', targetType: 'IFCFACETEDBREP', droppedAttributes: ['Normals'], expressIds: [11] });
+      expect(preview.entry).toMatchObject({ kind: 'lossy', targetType: 'IFCFACETEDBREP', droppedAttributes: ['Normals'], expressIds: [10] });
     }
   });
 });

@@ -180,4 +180,12 @@ fn declared_profile_units_match_typescript_content_keys_12720() {
         let expected = keyed_record(record.expected.as_bytes(), &target).expect("verifiable target");
         assert_eq!(keyed_record(record.source.as_bytes(), &src).as_deref(), Some(expected.as_str()), "{}", record.source);
     }
+
+    // The fixture declares an area unit of 0.0002 m². Only AreaValue changes.
+    let area = keyed_record(b"#19=IFCQUANTITYAREA('Area',$,$,15000.);", &src)
+        .expect("verifiable area");
+    let edited_area = keyed_record(b"#19=IFCQUANTITYAREA('Area',$,$,20000.);", &src)
+        .expect("verifiable edited area");
+    assert_ne!(area, edited_area, "distinct AreaValue values must produce distinct keys");
+    assert_eq!(area, "#=IFCQUANTITYAREA('Area',$,$,3);");
 }

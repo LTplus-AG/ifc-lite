@@ -27,23 +27,31 @@ fn plan_counts_unvoided_members_and_orders_by_first_member() {
     assert_eq!(build_key_plan(&ids, &keys, &voided, 3).keys, 0, "two unvoided members miss a gate of three");
 }
 
-/// The staged plan: the first wave plans from its own keys and keeps those
-/// entries; the full count adds keys after the first wave's indices, and a
-/// first-wave member of a key only the full count plans stays flat.
+/// Stages double the planned prefix after the first wave and end at the job count.
 #[test]
-fn staged_plan_keeps_the_first_waves_entries_and_indices() {
-    let ids = [10, 11, 12, 13, 14, 15, 16, 17, 18];
-    let k = |v: u128| Some(v);
-    // First wave (4 jobs): key 7 twice (planned there), key 8 once (planned only by the full count).
-    let keys = [k(8), k(7), k(7), None, k(8), k(9), k(7), k(8), k(9)];
+fn plan_stages_double_after_the_first_wave() {
+    assert_eq!(key_plan_stages(10_000, 1024), vec![1024, 2048, 4096, 8192, 10_000]);
+    assert_eq!(key_plan_stages(500, 1024), vec![500]);
+    assert_eq!(key_plan_stages(0, 1024), vec![0]);
+}
+
+/// A key is planned from the stage at which its count so far reaches the
+/// gate and keeps its index; earlier members stay flat. New keys of a stage
+/// follow the earlier ones by smallest member id.
+#[test]
+fn staged_plan_keeps_indices_and_plans_from_the_crossing_stage() {
     let none = FxHashSet::default();
-    let (early, full) = build_staged_key_plan(&ids, &keys, &none, 2, 4);
-    assert_eq!(early.keys, 1);
-    assert_eq!(early.job_plan, vec![KEY_PLAN_NONE, 0, 0, KEY_PLAN_NONE]);
-    assert_eq!(full.keys, 3);
-    assert_eq!(full.job_plan, vec![KEY_PLAN_NONE, 0, 0, KEY_PLAN_NONE, 1, 2, 0, 1, 2], "key 8 (first member 10) then key 9 (15)");
-    assert_eq!(build_staged_key_plan(&ids, &keys, &none, 2, 0).1, build_key_plan(&ids, &keys, &none, 2), "no first wave: the one-stage plan");
-    assert_eq!(build_staged_key_plan(&ids, &keys, &none, 2, 99).0, build_staged_key_plan(&ids, &keys, &none, 2, 99).1, "all first wave");
+    let k = |v: u128| Some(v);
+    let mut planner = StagedKeyPlanner::new(2);
+    // Stage one: key 7 twice (planned), key 8 once (not yet).
+    assert_eq!(planner.stage(&[10, 11, 12, 13], &[k(8), k(7), k(7), None], &none), vec![KEY_PLAN_NONE, 0, 0, KEY_PLAN_NONE]);
+    // Stage two: key 9 (first member 14) and key 8 (first member 10) cross; key 8 sorts first.
+    assert_eq!(planner.stage(&[14, 15, 16, 17, 18], &[k(9), k(9), k(7), k(8), k(9)], &none), vec![2, 2, 0, 1, 2]);
+    assert_eq!(planner.keys(), 3);
+    // One stage over the same jobs: every member of a planned key, indexed by smallest member id over the model.
+    let ids = [10, 11, 12, 13, 14, 15, 16, 17, 18];
+    let keys = [k(8), k(7), k(7), None, k(9), k(9), k(7), k(8), k(9)];
+    assert_eq!(build_key_plan(&ids, &keys, &none, 2).job_plan, vec![0, 1, 1, KEY_PLAN_NONE, 2, 2, 1, 0, 2]);
 }
 
 /// Two meshes of one plan entry with different topology (a winding flipped

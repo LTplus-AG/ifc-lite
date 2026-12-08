@@ -19,7 +19,7 @@
 
 use super::batch_wire::{BatchSource, BatchWire};
 use super::global_instancing::KEY_TRAILER_MAGIC;
-use super::global_key_plan::{build_staged_key_plan, voided_hosts};
+use super::global_key_plan::{key_plan_stages, voided_hosts, StagedKeyPlanner};
 use super::global_plan::GLOBAL_INSTANCE_GATE;
 use super::prepass_once::PrepassOnceData;
 use crate::api::IfcAPI;
@@ -91,15 +91,22 @@ fn prepare(content: &[u8]) -> Prepared {
         }
     }
     let ids: Vec<u32> = jobs.iter().map(|j| j[0]).collect();
-    // As the pre-pass plans: the first wave from its own keys, the rest from all (`prepass_key_plan.rs`).
-    let (_, plan) = build_staged_key_plan(&ids, &keys, &voided_hosts(content, &void_rels), GLOBAL_INSTANCE_GATE, super::prepass_emit::FIRST_WAVE_JOBS);
+    // As the pre-pass plans: in its doubling stages (`prepass_key_plan.rs`).
+    let voided = voided_hosts(content, &void_rels);
+    let mut planner = StagedKeyPlanner::new(GLOBAL_INSTANCE_GATE);
+    let mut job_plan = Vec::with_capacity(ids.len());
+    let mut start = 0;
+    for end in key_plan_stages(ids.len(), super::prepass_emit::FIRST_WAVE_JOBS) {
+        job_plan.extend(planner.stage(&ids[start..end], &keys[start..end], &voided));
+        start = end;
+    }
     let mut decoder = ifc_lite_core::EntityDecoder::with_arc_columnar_index(content, index);
     let types = ifc_lite_processing::discovery::TypeGeometryPlan::from_file(
         content,
         &mut decoder,
         ifc_lite_processing::element::TypeGeometryMode::EmitTagged,
     );
-    Prepared { sources: types.browser_instance_sources(), counts: types.browser_instance_counts(), pre, jobs, job_plan: plan.job_plan }
+    Prepared { sources: types.browser_instance_sources(), counts: types.browser_instance_counts(), pre, jobs, job_plan }
 }
 
 fn wire<'a>(jobs_flat: &'a [u32], pre: &'a PrepassOnceData) -> BatchWire<'a> {

@@ -4,16 +4,17 @@
 
 //! Job emission when the pre-pass plans content keys (`setGlobalKeyPlanning`).
 //!
-//! The first wave is hashed and planned from its own keys and dispatched at
-//! once, so first paint never waits on hashing the whole model. Then every
-//! other job's geometry-item key is computed, the repeated keys are planned
-//! for the model (`global_key_plan.rs`, [`build_staged_key_plan`]), a
-//! `global-key-plan` event reports the plan, and each later `jobs` chunk
-//! carries its jobs' `planIndex` beside the affinity. The same keys route
-//! equal geometry to the same worker. Without key planning the pre-pass emits
-//! exactly as before (`prepass_emit.rs`).
+//! Jobs are hashed and planned in doubling stages (`global_key_plan.rs`,
+//! [`key_plan_stages`], [`StagedKeyPlanner`]): the first wave is hashed,
+//! planned from its own keys and dispatched at once, so first paint waits on
+//! hashing 1024 jobs, not the model; each later stage is hashed while the
+//! workers mesh the one before. Every `jobs` chunk carries its jobs'
+//! `planIndex` beside the affinity, and a closing `global-key-plan` event
+//! reports the plan. The same keys route equal geometry to the same worker
+//! (the first wave spreads by id for first paint). Without key planning the
+//! pre-pass emits exactly as before (`prepass_emit.rs`).
 
-use super::global_key_plan::{build_staged_key_plan, voided_hosts, KEY_PLAN_NONE};
+use super::global_key_plan::{key_plan_stages, voided_hosts, StagedKeyPlanner, KEY_PLAN_NONE};
 use super::prepass_affinity::fold_u128_to_u32;
 use super::prepass_events::emit_planned_jobs_chunk;
 use ifc_lite_core::{ColumnarEntityIndex, EntityDecoder, IfcType};
@@ -48,35 +49,37 @@ pub(super) fn emit_planned_jobs(
     };
     let ids: Vec<u32> = jobs.iter().map(|&(id, ..)| id).collect();
     let voided = voided_hosts(content, void_rels);
-    let gate = super::global_plan::GLOBAL_INSTANCE_GATE;
-    let first = jobs.len().min(first_wave);
-
-    // First wave: its own keys plan it (stage one), spread by job id as without planning.
-    let mut keys: Vec<Option<u128>> = Vec::with_capacity(jobs.len());
-    keys.extend(jobs[..first].iter().map(&mut key_of));
-    let (early, _) = build_staged_key_plan(&ids[..first], &keys, &voided, gate, first);
-    emit_planned_jobs_chunk(on_event, &jobs[..first], &ids[..first], Some(&early.job_plan))?;
-    let first_wave_ms = js_sys::Date::now() - started;
-
-    // The rest: every key counts (stage two); content keys route it.
-    keys.extend(jobs[first..].iter().map(&mut key_of));
-    let keyed = js_sys::Date::now();
-    let (_, plan) = build_staged_key_plan(&ids, &keys, &voided, gate, first);
+    let mut planner = StagedKeyPlanner::new(super::global_plan::GLOBAL_INSTANCE_GATE);
+    let (mut planned, mut first_wave_ms, mut start) = (0usize, 0.0, 0usize);
+    for end in key_plan_stages(jobs.len(), first_wave) {
+        if end == start {
+            continue; // no jobs
+        }
+        let keys: Vec<Option<u128>> = jobs[start..end].iter().map(&mut key_of).collect();
+        let job_plan = planner.stage(&ids[start..end], &keys, &voided);
+        planned += job_plan.iter().filter(|&&p| p != KEY_PLAN_NONE).count();
+        let affinity: Vec<u32> = if start == 0 {
+            ids[..end].to_vec()
+        } else {
+            keys.iter().zip(&ids[start..end]).map(|(k, &id)| k.map(fold_u128_to_u32).unwrap_or(id)).collect()
+        };
+        let step = if start == 0 { end } else { chunk_size.max(1) };
+        for at in (0..end - start).step_by(step) {
+            let to = (at + step).min(end - start);
+            emit_planned_jobs_chunk(on_event, &jobs[start + at..start + to], &affinity[at..to], Some(&job_plan[at..to]))?;
+        }
+        if start == 0 {
+            first_wave_ms = js_sys::Date::now() - started;
+        }
+        start = end;
+    }
     let event = js_sys::Object::new();
     crate::api::set_js_prop(&event, "type", &"global-key-plan".into());
-    crate::api::set_js_prop(&event, "keys", &(plan.keys as f64).into());
-    let planned = plan.job_plan.iter().filter(|&&p| p != KEY_PLAN_NONE).count();
+    crate::api::set_js_prop(&event, "keys", &(planner.keys() as f64).into());
     crate::api::set_js_prop(&event, "plannedJobs", &(planned as f64).into());
-    // Profile: the first wave's hash + plan + emit, the rest's hashing and the plan, in ms (this pre-pass worker's wall clock).
+    // Profile (this pre-pass worker's wall clock): hash + plan + emit of the first wave, and of every stage.
     crate::api::set_js_prop(&event, "firstWaveMs", &first_wave_ms.into());
-    crate::api::set_js_prop(&event, "keyMs", &(keyed - started - first_wave_ms).into());
-    crate::api::set_js_prop(&event, "planMs", &(js_sys::Date::now() - keyed).into());
+    crate::api::set_js_prop(&event, "planMs", &(js_sys::Date::now() - started).into());
     crate::js_catch::call1(on_event, &JsValue::NULL, &event.into())?;
-
-    let affinity: Vec<u32> = keys.iter().zip(&ids).map(|(k, &id)| k.map(fold_u128_to_u32).unwrap_or(id)).collect();
-    for start in (first..jobs.len()).step_by(chunk_size.max(1)) {
-        let end = (start + chunk_size.max(1)).min(jobs.len());
-        emit_planned_jobs_chunk(on_event, &jobs[start..end], &affinity[start..end], Some(&plan.job_plan[start..end]))?;
-    }
     Ok(())
 }

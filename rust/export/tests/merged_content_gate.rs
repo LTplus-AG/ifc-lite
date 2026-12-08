@@ -1746,14 +1746,14 @@ fn reserves_no_global_id_for_a_dropped_container() {
         format!("#5=IFCRELAGGREGATES('{}',$,$,$,#1,(#4));", guid("rab_drop")),
         format!("#9=IFCWALL('{w}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);"),
     ]);
-    for drop_empty_containers in [false, true] {
+    let guid_of = |l: &&str| ifc_lite_export::leading_rooted_global_id(l.as_bytes()).unwrap();
+    for (drop_empty_containers, wall_guid, site_guids) in [(false, &next, vec![s.as_str()]), (true, &s, vec![])] {
         let opts = MergedOptions { drop_empty_containers, merge_sites: ContainerMergeStrategy::ByName, ..ifc4() };
         let (out, _) = merge(&pair(building("a", &Building::default()), b.clone()), &opts);
-        let guid_of = |l: &&str| ifc_lite_export::leading_rooted_global_id(l.as_bytes()).unwrap();
         let edited: Vec<String> = lines_of(&out, "IFCWALL").iter().filter(|l| l.contains("'Wall (edited)'")).map(guid_of).collect();
-        assert_eq!(edited, [if drop_empty_containers { s.as_str() } else { next.as_str() }], "{out}");
+        assert_eq!(edited, [wall_guid.as_str()], "{out}");
         let sites: Vec<String> = lines_of(&out, "IFCSITE").iter().map(guid_of).collect();
-        assert_eq!(sites, if drop_empty_containers { vec![] } else { vec![s.clone()] }, "{out}");
+        assert_eq!(sites, site_guids, "{out}");
         assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
     }
 }

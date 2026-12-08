@@ -1549,10 +1549,10 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
       `#9=IFCWALL('${WALL}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);`,
     ];
     const inputs = [await model('a', building('a')), await model('b', b)];
-    for (const dropEmptyContainers of [false, true]) {
+    for (const [dropEmptyContainers, wallGuid, siteGuids] of [[false, next, [s]], [true, s, []]] as const) {
       const content = await mergeBothWriters(inputs, { schema: 'IFC4', dropEmptyContainers, mergeSites: 'by-name' });
-      expect(linesOf(content, 'IFCWALL').filter(line => line.includes("'Wall (edited)'")).map(guidOf)).toEqual([dropEmptyContainers ? s : next]);
-      expect(linesOf(content, 'IFCSITE').map(guidOf)).toEqual(dropEmptyContainers ? [] : [s]);
+      expect(linesOf(content, 'IFCWALL').filter(line => line.includes("'Wall (edited)'")).map(guidOf)).toEqual([wallGuid]);
+      expect(linesOf(content, 'IFCSITE').map(guidOf)).toEqual(siteGuids);
       expect(dangling(content)).toEqual([]);
     }
   });

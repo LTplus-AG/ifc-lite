@@ -54,6 +54,9 @@ const ENTRIES: CapabilityCatalogueEntry[] = [
   { scope: 'network', action: 'fetch', requiresTarget: true, description: 'Fetch from URLs matching the listed host pattern.', baseRisk: 'red' },
   { scope: 'network', action: 'ai', requiresTarget: false, description: 'Send graph data to the AI model provider the host is configured with.', baseRisk: 'red' },
 
+  // ----- semantic
+  { scope: 'semantic', action: 'evaluate', requiresTarget: false, description: 'Run bounded host-side SPARQL and SHACL rule evaluation on extension-supplied RDF datasets.', baseRisk: 'yellow' },
+
   // ----- secret
   { scope: 'secret', action: 'read', requiresTarget: true, description: 'Read the named secret from the host environment (CLI/MCP only — never available in the viewer).', baseRisk: 'red' },
 

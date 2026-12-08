@@ -19,6 +19,12 @@
 # the paired wasm32 manifest (identical except the documented libm-trig
 # gap) via wasm-bindgen-test in Node.
 #
+# The geometry op parity pin (rust/geometry/tests/wasm32_op_parity.expected,
+# rust/geometry/tests/wasm32_op_parity/REPORT.md) was generated on aarch64 macOS and
+# is ONE file for native and wasm32: the wasm32 job asserts it, and CI's
+# x86_64 workspace run asserts it on Rust PRs outside the fast lane. The
+# arm64 job does not run it.
+#
 # Cost: deliberately NOT a per-PR job. `ubuntu-24.04-arm` GitHub-hosted
 # runners are free for public repos, so a weekly schedule costs wall-clock
 # only. `workflow_dispatch` lets us run it on demand before merging
@@ -121,7 +127,7 @@ jobs:
         run: cargo test -p ifc-lite-export --test export_golden
 
   wasm32-mesh-determinism:
-    name: wasm32 mesh-output manifest vs pinned native manifest pair
+    name: wasm32 mesh-output manifest and geometry op parity vs native pins
     # Free GitHub-hosted runner - same weekly + on-demand cost profile as the
     # arm64 job. Compiles the wasm-bindings test crate for wasm32 and runs the
     # mesh-output determinism battery in Node via wasm-bindgen-test.
@@ -154,6 +160,14 @@ jobs:
       # wasm32 file. See docs/architecture/mesh-determinism.md.
       - name: Mesh-output determinism manifest (wasm32 in Node)
         run: wasm-pack test --node rust/wasm-bindings --test mesh_determinism
+
+      # Geometry op parity for the IFCX parametric evaluator (ifcx-param M0):
+      # the shipping wasm32 target against the native pin in
+      # rust/geometry/tests/wasm32_op_parity.expected.
+      # See rust/geometry/tests/wasm32_op_parity/REPORT.md.
+      - name: Geometry op parity (wasm32 in Node)
+        if: ${{ !cancelled() }}
+        run: wasm-pack test --node rust/wasm-bindings --test wasm32_op_parity
 
   report-scheduled-failure:
     needs: [arm64-determinism, wasm32-mesh-determinism]

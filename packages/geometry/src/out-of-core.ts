@@ -25,10 +25,20 @@ export interface OutOfCoreByteSource {
   readonly size: number;
   /** Bytes `[offset, offset + length)`. The view is only read before the next call. */
   read(offset: number, length: number): Uint8Array;
+  /** Optional zero-alloc copy of `[offset, offset + length)` into `dst` at `dstOffset`. */
+  readInto?(offset: number, length: number, dst: Uint8Array, dstOffset: number): number;
 }
 
 export function sabByteSource(buffer: SharedArrayBuffer): OutOfCoreByteSource {
-  return { size: buffer.byteLength, read: (offset, length) => new Uint8Array(buffer, offset, length) };
+  const view = new Uint8Array(buffer);
+  return {
+    size: buffer.byteLength,
+    read: (offset, length) => new Uint8Array(buffer, offset, length),
+    readInto: (offset, length, dst, dstOffset) => {
+      dst.set(view.subarray(offset, offset + length), dstOffset);
+      return length;
+    },
+  };
 }
 
 /** The pre-pass entity index, ascending by id, shared by every worker. */
@@ -52,6 +62,30 @@ export const SPARSE_FULL_CLOSURE = 0xffff_ffff;
 export function findIndexRow(ids: Uint32Array, id: number): number {
   let lo = 0;
   let hi = ids.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    const v = ids[mid];
+    if (v === id) return mid;
+    if (v < id) lo = mid + 1;
+    else hi = mid - 1;
+  }
+  return -1;
+}
+
+/** Galloping/finger search from `hint` when `id` is expected >= `ids[hint]` (ascending `wanted` runs). */
+function findIndexRowFrom(ids: Uint32Array, id: number, hint: number): number {
+  const n = ids.length;
+  if (hint < 0 || hint >= n) return findIndexRow(ids, id);
+  const startVal = ids[hint];
+  if (id === startVal) return hint;
+  if (id < startVal) return findIndexRow(ids, id);
+  let lo = hint + 1;
+  let step = 1;
+  while (lo + step < n && ids[lo + step] < id) {
+    lo += step;
+    step <<= 1;
+  }
+  let hi = Math.min(n - 1, lo + step);
   while (lo <= hi) {
     const mid = (lo + hi) >>> 1;
     const v = ids[mid];
@@ -150,6 +184,119 @@ export function installChunk(api: SparseSourceApi, spans: Uint32Array, chunk: Ui
   }
 }
 
+/** Reusable scratch buffers for packed `sparseInstall` flushes (avoids 1M+ tiny FFI calls). */
+export interface SparseInstallScratch {
+  chunk: Uint8Array;
+  spans: Uint32Array;
+}
+
+const DEFAULT_PACK_CHUNK_BYTES = 4 * 1024 * 1024;
+const DEFAULT_PACK_MAX_SPANS = 65_536;
+
+export function createSparseInstallScratch(
+  chunkBytes = DEFAULT_PACK_CHUNK_BYTES,
+  maxSpans = DEFAULT_PACK_MAX_SPANS,
+): SparseInstallScratch {
+  return {
+    chunk: new Uint8Array(chunkBytes),
+    spans: new Uint32Array(maxSpans * 3),
+  };
+}
+
+/**
+ * Resolve `wanted` against `index`, sort valid records by file offset for
+ * sequential cache locality, pack their raw bytes (without inter-record gaps)
+ * into `scratch.chunk`, and flush in ~4 MiB `sparseInstall` FFI batches.
+ */
+export function installSparseIds(
+  api: SparseSourceApi,
+  source: OutOfCoreByteSource,
+  index: OutOfCoreIndex,
+  wanted: Uint32Array,
+  stats: SparseFetchStats,
+  scratch?: SparseInstallScratch,
+): void {
+  if (wanted.length === 0) return;
+  const rows: number[] = [];
+  const absent: number[] = [];
+  let prevRow = -1;
+  let prevId = -1;
+  for (let i = 0; i < wanted.length; i++) {
+    const id = wanted[i];
+    const row = prevRow >= 0 && id > prevId
+      ? findIndexRowFrom(index.ids, id, prevRow)
+      : findIndexRow(index.ids, id);
+    if (row >= 0) {
+      prevRow = row;
+      prevId = id;
+    }
+    if (row < 0 || index.lengths[row] === 0) absent.push(id);
+    else rows.push(row);
+  }
+  if (rows.length > 0) {
+    const { starts, lengths, ids } = index;
+    let sortedByStart = true;
+    for (let i = 1; i < rows.length; i++) {
+      if (starts[rows[i]] < starts[rows[i - 1]]) { sortedByStart = false; break; }
+    }
+    if (!sortedByStart) rows.sort((a, b) => starts[a] - starts[b]);
+    const buf = scratch ?? createSparseInstallScratch(
+      Math.min(DEFAULT_PACK_CHUNK_BYTES, Math.max(64 * 1024, rows.length * 128)),
+      Math.min(DEFAULT_PACK_MAX_SPANS, Math.max(256, rows.length)),
+    );
+    const maxChunk = buf.chunk.byteLength;
+    const maxSpans = Math.floor(buf.spans.length / 3);
+    let chunkPos = 0;
+    let spanCount = 0;
+    let flushMs = 0;
+    const flush = () => {
+      if (spanCount === 0) return;
+      const ft0 = performance.now();
+      installChunk(api, buf.spans.subarray(0, spanCount * 3), buf.chunk.subarray(0, chunkPos));
+      flushMs += performance.now() - ft0;
+      stats.reads++;
+      stats.bytesRead += chunkPos;
+      stats.records += spanCount;
+      chunkPos = 0;
+      spanCount = 0;
+    };
+    const readInto = source.readInto;
+    const loopT0 = performance.now();
+    for (let k = 0; k < rows.length; k++) {
+      const row = rows[k];
+      const id = ids[row];
+      const start = starts[row];
+      const len = lengths[row];
+      if (len > maxChunk) {
+        flush();
+        const big = source.read(start, len);
+        const ft0 = performance.now();
+        installChunk(api, Uint32Array.of(id, 0, len), big);
+        flushMs += performance.now() - ft0;
+        stats.reads++;
+        stats.bytesRead += len;
+        stats.records++;
+        continue;
+      }
+      if (chunkPos + len > maxChunk || spanCount >= maxSpans) flush();
+      if (readInto) {
+        readInto(start, len, buf.chunk, chunkPos);
+      } else {
+        buf.chunk.set(source.read(start, len), chunkPos);
+      }
+      const o = spanCount * 3;
+      buf.spans[o] = id;
+      buf.spans[o + 1] = chunkPos;
+      buf.spans[o + 2] = len;
+      chunkPos += len;
+      spanCount++;
+    }
+    flush();
+    stats.readMs += Math.max(0, performance.now() - loopT0 - flushMs);
+  }
+  if (absent.length > 0) api.sparseMarkAbsent(Uint32Array.from(absent));
+}
+
 /**
  * Install the reference closure of `roots` into the wasm sparse arena. Returns
  * once nothing reachable is missing.
@@ -160,7 +307,8 @@ export function ensureSparseClosure(
   index: OutOfCoreIndex,
   roots: Uint32Array,
   stats: SparseFetchStats,
-  plan: ReadPlanOptions = DEFAULT_READ_PLAN,
+  _plan: ReadPlanOptions = DEFAULT_READ_PLAN,
+  scratch?: SparseInstallScratch,
 ): void {
   let walk = roots;
   // Bounded by the file: every round installs or retires each id it was given.
@@ -168,17 +316,7 @@ export function ensureSparseClosure(
     const missing = api.sparseExpand(walk, SPARSE_FULL_CLOSURE);
     if (missing.length === 0) return;
     stats.rounds++;
-    const { reads, absent } = planReads(index, missing, plan);
-    for (const read of reads) {
-      const t0 = performance.now();
-      const chunk = source.read(read.offset, read.length);
-      stats.readMs += performance.now() - t0;
-      installChunk(api, read.spans, chunk);
-      stats.reads++;
-      stats.bytesRead += read.length;
-      stats.records += read.spans.length / 3;
-    }
-    if (absent.length > 0) api.sparseMarkAbsent(absent);
+    installSparseIds(api, source, index, missing, stats, scratch);
     walk = missing;
   }
 }

@@ -136,6 +136,49 @@ pub fn resolve_stream_meta(
     }
 }
 
+/// [`resolve_stream_meta`] for a sparse-arena pre-pass: runs the identical
+/// unit-scale, RTC-anchor and site-rotation resolvers, returning whether the
+/// canonical anchor sampler found at least one usable placement (`bool`).
+/// Only runs `scan_placement_bounds` when `allow_placement_fallback` is true
+/// (after the caller has exhausted its candidate geometry batches).
+pub fn resolve_stream_meta_sparse(
+    content: &[u8],
+    project_id: Option<u32>,
+    site_position: Option<(u32, usize, usize)>,
+    decoder: &mut EntityDecoder,
+    allow_placement_fallback: bool,
+) -> (StreamMeta, bool) {
+    let unit_scales = crate::prepass::resolve_unit_scales(content, project_id, decoder);
+    let length_unit_scale = unit_scales.geometry_length_scale();
+    decoder.seed_unit_scales(length_unit_scale, unit_scales.plane_angle_to_radians);
+
+    let mut router = GeometryRouter::with_scale(length_unit_scale);
+    if unit_scales.length_unit_refused.is_some() {
+        router.refuse_length_unit();
+    }
+
+    let anchor = router.detect_rtc_anchor_for_file(content, decoder);
+    let detected = anchor.map(ifc_lite_core::RtcVerdict::of_anchor).or_else(|| {
+        allow_placement_fallback
+            .then(|| ifc_lite_core::scan_placement_bounds(content, length_unit_scale).rtc_offset(length_unit_scale))
+            .flatten()
+    });
+    let frame = MeshFrame::select(None, detected);
+    let building_rotation =
+        site_position.and_then(|pos| resolve_building_rotation(pos, &router, decoder));
+
+    (
+        StreamMeta {
+            length_unit_scale,
+            plane_angle_to_radians: unit_scales.plane_angle_to_radians,
+            frame,
+            building_rotation,
+            length_unit_refused: unit_scales.length_unit_refused,
+        },
+        anchor.is_some(),
+    )
+}
+
 /// The streaming early-meta 3-stage RTC ladder against a PARTIAL index.
 ///
 /// 1. Detect over the canonical window restricted to the scanned head, which is

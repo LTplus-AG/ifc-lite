@@ -31,6 +31,7 @@ import { newMutationBatchId } from '@/store/slices/mutation-batch-tags';
 import { posthog } from '@/lib/analytics';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { diagnoseModelGeoreference, editedSiteLocation, type DiagnosisItem, type GeorefDiagnosis } from '@/lib/geo/georef-diagnosis';
+import { afterSceneSettled, isSceneSettled } from '@/lib/scene-settled';
 import { writeSiteLocation } from '@/lib/geo/site-location-write';
 import { findingDetail } from './georef-finding-detail';
 import { areaOfUseText } from './epsg-area-of-use';
@@ -129,17 +130,28 @@ export default function GeorefDiagnosisSection({ modelId, editable, mapUnitScale
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
-    if (!store) return;
+    // Defer the whole-model STEP scan until streaming/finalization settles
+    // (#9623: `loading` clears before async scene finalize completes) so georef
+    // diagnostics never stall `scene.finalize` or run on a partial store.
+    if (!store || store.relationshipsPending) return;
     let live = true;
+    const run = () => {
+      if (!live) return;
+      diagnoseModelGeoreference(store, edits, mapUnitScale, useViewerStore.getState().mutationViews.get(modelId) ?? null).then(
+        (diagnosis) => { if (live) setState({ status: 'done', diagnosis }); },
+        (error) => {
+          console.warn('[georef check] diagnosis failed', error);
+          if (live) setState({ status: 'failed' });
+        },
+      );
+    };
     setState((prev) => ({ status: 'running', previous: prev.status === 'done' ? prev.diagnosis : prev.status === 'running' ? prev.previous : undefined }));
-    diagnoseModelGeoreference(store, edits, mapUnitScale, useViewerStore.getState().mutationViews.get(modelId) ?? null).then(
-      (diagnosis) => { if (live) setState({ status: 'done', diagnosis }); },
-      (error) => {
-        console.warn('[georef check] diagnosis failed', error);
-        if (live) setState({ status: 'failed' });
-      },
-    );
-    return () => { live = false; };
+    if (isSceneSettled()) {
+      run();
+      return () => { live = false; };
+    }
+    const cancel = afterSceneSettled((settled) => { if (settled) run(); }, () => live);
+    return () => { live = false; cancel(); };
   }, [store, edits, mapUnitScale, modelId, siteKey]);
 
   const apply = useCallback((item: DiagnosisItem) => {

@@ -10,6 +10,7 @@
  */
 
 import { EntityExtractor } from './entity-extractor.js';
+import { CompactEntityIndex } from './compact-entity-index.js';
 import type { IfcDataStore } from './columnar-parser.js';
 import {
     extractIfc4Georeferencing,
@@ -207,13 +208,42 @@ function loadGeorefPropertySets(store: IfcDataStore, loaded: LoadedGeorefEntitie
     const { extractor, entities: entityMap, typeMap } = loaded;
     const psetIds = byType.get('IFCPROPERTYSET');
     if (!psetIds?.length) return;
-    const georefPsetIds: number[] = [];
+    const matchedGeoref: Array<{ order: number; id: number }> = [];
     const names = new Set<GeorefPsetKey>();
     const childIds = new Set<number>();
-    for (const id of psetIds) {
+    const compactById = byId instanceof CompactEntityIndex ? byId : null;
+    // Order non-resident (block-compressed) scans by byte offset when expressIds
+    // are out of file order so BlockStore walks each 64 KiB block once; retain
+    // original psetIds index so last-wins precedence stays identical.
+    const scanOrder = (() => {
+        if (source.isResident || psetIds.length <= 64) return null;
+        let monotonic = true;
+        let prev = -1;
+        const offsets = new Uint32Array(psetIds.length);
+        for (let i = 0; i < psetIds.length; i++) {
+            const range = compactById ? compactById.getByteRange(psetIds[i]) : byId.get(psetIds[i]);
+            const off = range ? range.byteOffset : 0;
+            offsets[i] = off;
+            if (off < prev) monotonic = false;
+            prev = off;
+        }
+        if (monotonic) return null;
+        const order = new Int32Array(psetIds.length);
+        for (let i = 0; i < psetIds.length; i++) order[i] = i;
+        order.sort((a, b) => offsets[a] - offsets[b]);
+        return order;
+    })();
+    for (let step = 0; step < psetIds.length; step++) {
+        const origIdx = scanOrder ? scanOrder[step] : step;
+        const id = psetIds[origIdx];
+        const range = compactById ? compactById.getByteRange(id) : byId.get(id);
+        if (!range) continue;
+        // Raw byte pre-filter runs on BOTH resident and block-compressed sources:
+        // on non-matching psets (99.99%+ of models) it skips decodeUtf8 and full
+        // STEP parsing, while matching psets hit BlockStore's hot 1-block register.
+        if (!mayContainGeorefName(source.slice(range.byteOffset, range.byteOffset + range.byteLength))) continue;
         const ref = byId.get(id);
         if (!ref) continue;
-        if (source.isResident && !mayContainGeorefName(source.slice(ref.byteOffset, ref.byteOffset + ref.byteLength))) continue;
         const entity = extractor.extractEntity(ref);
         if (!entity?.attributes) continue;
         // IfcPropertySet: Name (2), HasProperties (4)
@@ -221,7 +251,7 @@ function loadGeorefPropertySets(store: IfcDataStore, loaded: LoadedGeorefEntitie
         if (key === undefined) continue;
         names.add(key);
         entityMap.set(id, entity);
-        georefPsetIds.push(id);
+        matchedGeoref.push({ order: origIdx, id });
         const props = entity.attributes[4];
         if (Array.isArray(props)) {
             for (const propRef of props) {
@@ -239,8 +269,9 @@ function loadGeorefPropertySets(store: IfcDataStore, loaded: LoadedGeorefEntitie
             }
         }
     }
-    if (georefPsetIds.length) {
-        typeMap.set('IfcPropertySet', georefPsetIds);
+    if (matchedGeoref.length) {
+        if (scanOrder && matchedGeoref.length > 1) matchedGeoref.sort((a, b) => a.order - b.order);
+        typeMap.set('IfcPropertySet', matchedGeoref.map((entry) => entry.id));
     }
     // A plane-angle ePSet_RigidOperation may be in the project's unit.
     if (names.has('rigidOperation') && names.has('geographicCRS')) {

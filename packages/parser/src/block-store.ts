@@ -30,6 +30,7 @@
 
 import { safeUtf8Decode } from '@ifc-lite/data';
 import { inflateSync } from 'fflate';
+import { decompressLz4Block } from './lz4-block.js';
 
 /**
  * Reject a payload that cannot describe a real source.
@@ -141,6 +142,8 @@ export class BlockStore {
   readonly #cache = new Map<number, Uint8Array>();
   readonly #pool: Uint8Array[] = [];
   readonly #maxCachedBlocks: number;
+  #lastIdx = -1;
+  #lastBlock: Uint8Array | null = null;
 
   readonly counters: BlockStoreCounters = {
     inflates: 0, hits: 0, misses: 0, boundaryStitches: 0,
@@ -178,11 +181,16 @@ export class BlockStore {
    * handing it to a caller.
    */
   #block(i: number): Uint8Array {
+    if (i === this.#lastIdx && this.#lastBlock !== null) return this.#lastBlock;
     const cached = this.#cache.get(i);
     if (cached !== undefined) {
       // Refresh recency: delete + re-set moves it to the end of the Map order.
-      this.#cache.delete(i);
-      this.#cache.set(i, cached);
+      if (this.#cache.size >= this.#maxCachedBlocks) {
+        this.#cache.delete(i);
+        this.#cache.set(i, cached);
+      }
+      this.#lastIdx = i;
+      this.#lastBlock = cached;
       return cached;
     }
 
@@ -192,13 +200,19 @@ export class BlockStore {
     const length = this.#blockLength(i);
 
     let out: Uint8Array;
-    if (this.#storedMask[i] === 1) {
+    const mode = this.#storedMask[i];
+    if (mode === 1) {
       // Stored verbatim: still copied, because the caller-visible bytes must
       // not alias the compressed backing store. NOT counted as an inflate --
       // conflating the two would make the dev counter overstate decompression
       // work on exactly the models with incompressible content.
       out = this.#take(length);
       out.set(compressed.subarray(0, length));
+    } else if (mode === 2) {
+      out = this.#take(length);
+      decompressLz4Block(compressed, out);
+      this.counters.inflates++;
+      this.counters.bytesInflated += out.byteLength;
     } else {
       const reused = this.#takeExact(length);
       out = reused !== null
@@ -209,6 +223,8 @@ export class BlockStore {
     }
     this.#cache.set(i, out);
     this.#evictIfNeeded();
+    this.#lastIdx = i;
+    this.#lastBlock = out;
     return out;
   }
 
@@ -234,6 +250,7 @@ export class BlockStore {
       const oldest = this.#cache.keys().next().value as number;
       const buf = this.#cache.get(oldest);
       this.#cache.delete(oldest);
+      if (oldest === this.#lastIdx) { this.#lastIdx = -1; this.#lastBlock = null; }
       this.counters.evictions++;
       if (buf !== undefined && this.#pool.length < MAX_POOLED_BUFFERS) this.#pool.push(buf);
     }
@@ -287,6 +304,28 @@ export class BlockStore {
   }
 
   /**
+   * Copy `[start, end)` into `dst` starting at `dstOffset` without allocating
+   * a temporary buffer. Returns the number of bytes written.
+   */
+  readInto(start: number, end: number, dst: Uint8Array, dstOffset: number): number {
+    if (end <= start) return 0;
+    const first = Math.floor(start / this.blockSize);
+    const last = Math.floor((end - 1) / this.blockSize);
+    let written = 0;
+    for (let i = first; i <= last; i++) {
+      const block = this.#block(i);
+      const blockStart = i * this.blockSize;
+      const from = Math.max(start, blockStart) - blockStart;
+      const to = Math.min(end, blockStart + this.#blockLength(i)) - blockStart;
+      if (to > from) {
+        dst.set(block.subarray(from, to), dstOffset + written);
+        written += to - from;
+      }
+    }
+    return written;
+  }
+
+  /**
    * UTF-8 decode of `[start, end)`.
    *
    * Goes through the same {@link read}, so a multi-byte sequence straddling a
@@ -330,6 +369,8 @@ export class BlockStore {
   clearCache(): void {
     this.#cache.clear();
     this.#pool.length = 0;
+    this.#lastIdx = -1;
+    this.#lastBlock = null;
   }
 
   /** The payload, for handing this store to a worker without inflating. */

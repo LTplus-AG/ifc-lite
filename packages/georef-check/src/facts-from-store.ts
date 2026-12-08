@@ -12,7 +12,9 @@
  */
 
 import {
+  CompactEntityIndex,
   EntityExtractor,
+  LazyByTypeMap,
   extractGeoreferenceCandidatesOnDemand,
   type GeoreferenceInfo,
   type IfcDataStore,
@@ -99,7 +101,16 @@ export function storeEntityReader(store: IfcDataStore): EntityReader | null {
   const extractor = new EntityExtractor(source);
   const cache = new Map<number, { type: string; attributes: unknown[] } | null>();
   // @raw-entity-enumeration-ok diagnoses the file as authored; a caller with georeference edits patches the facts instead
-  const refOf = (id: number) => index.byId.get(id) ?? store.deferredEntityIndex?.get(id);
+  const byId = index.byId;
+  const compactById = byId instanceof CompactEntityIndex ? byId : null;
+  const deferredCompact = store.deferredEntityIndex instanceof CompactEntityIndex ? store.deferredEntityIndex : null;
+  const refOf = (id: number) => byId.get(id) ?? store.deferredEntityIndex?.get(id);
+  const rangeOf = (id: number) =>
+    (compactById ? compactById.getByteRange(id) : byId.get(id))
+    ?? (deferredCompact ? deferredCompact.getByteRange(id) : store.deferredEntityIndex?.get(id));
+  // @raw-entity-enumeration-ok reads the authored STEP records the georeference lives in, not the live (edited) table
+  const byType = index.byType;
+  const lazyByType = byType instanceof LazyByTypeMap ? byType : null;
   return {
     get(id) {
       let entity = cache.get(id);
@@ -110,17 +121,20 @@ export function storeEntityReader(store: IfcDataStore): EntityReader | null {
       }
       return entity ?? undefined;
     },
-    // @raw-entity-enumeration-ok reads the authored STEP records the georeference lives in, not the live (edited) table
-    idsOfType: (type) => index.byType.get(type) ?? [],
+    idsOfType: (type) => byType.get(type) ?? [],
+    ...(lazyByType ? {
+      forEachIdOfType: (type: string, fn: (id: number) => void) => lazyByType.forEachId(type, fn),
+      sampleIdsOfType: (type: string, max: number, exclude?: ReadonlyMap<number, unknown>) => lazyByType.sampleIds(type, max, exclude),
+    } : {}),
     firstReference(id) {
-      const ref = refOf(id);
-      if (!ref) return undefined;
-      return firstReferenceIn(source.slice(ref.byteOffset, ref.byteOffset + Math.min(ref.byteLength, FIRST_REFERENCE_SCAN_BYTES)));
+      const range = rangeOf(id);
+      if (!range) return undefined;
+      return firstReferenceIn(source.slice(range.byteOffset, range.byteOffset + Math.min(range.byteLength, FIRST_REFERENCE_SCAN_BYTES)));
     },
     recordPrefix(id, maxBytes) {
-      const ref = refOf(id);
-      if (!ref) return undefined;
-      return source.decodeUtf8(ref.byteOffset, ref.byteOffset + Math.min(ref.byteLength, maxBytes));
+      const range = rangeOf(id);
+      if (!range) return undefined;
+      return source.decodeUtf8(range.byteOffset, range.byteOffset + Math.min(range.byteLength, maxBytes));
     },
   };
 }

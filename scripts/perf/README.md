@@ -8,6 +8,40 @@ Citations to `evidence/`, `tests/evidence/` and `docs/architecture/evidence/` pa
 at commit [`f98785c722`](https://github.com/LTplus-AG/ifc-lite/tree/f98785c722); the retained
 bundles left the tree in #9054.
 
+## Out-of-core streaming for 1 GB+ browser loads
+
+Streaming large uncached STEP files straight from `File` slices across the
+parallel shard workers into one shared LZ4 block-compressed `SharedArrayBuffer`
+eliminates the main-thread contiguous file allocation while keeping every
+worker inside a bounded sparse arena. Real-WASM contract checks and live RTX
+GPU probes confirmed identical entity, row, product, and streamed mesh counts
+against the contiguous whole-file baseline on `O-S1-BWK.ifc`,
+`O-S1-BWK-3x-synthetic.ifc`, and `AC20-FZK-Haus.ifc`.
+
+Lessons from profiling the 1 GB+ pipeline end-to-end:
+
+- **Static modulo-N worker chunking causes multi-second straggler skew** when
+  tiled or clustered B-rep/CSG jobs align with the chunk stride. A demand-driven
+  contiguous-slice locality queue (small interleaved first wave/tail, contiguous
+  512-job slices with at most two in flight per worker) preserves 64 KiB block
+  locality while eliminating straggler tails.
+- **Lazy `byType` and CSR `onDemand*` maps only stay lazy when every reader
+  avoids `.entries()` / `for..of`**. A single `for (const [type, ids] of byType)`
+  in `structuralSourceIds` or `reader.idsOfType('IFCCARTESIANPOINT')` in
+  `georef-check` materialized all multi-million-entry geometry-atom arrays on
+  the main thread and stalled load completion. Iterate `.keys()` and use
+  non-materializing column scans (`forEachId` / `sampleIds`) for large atom
+  types.
+- **Main-thread whole-model diagnostics must wait for `afterSceneSettled`**.
+  Running `GeorefDiagnosisSection` as soon as `loading` cleared competed with
+  `scene.finalizeStreamingAsync` and stole seconds from interactive readiness;
+  deferring behind `isSceneSettled()` / `afterSceneSettled()` keeps finalization
+  uncontested.
+- **Raw-byte pre-filtering (`mayContainGeorefName`) wins on compressed sources
+  too**: skipping it on non-resident `BlockStore` reads forced full UTF-8 decode
+  and STEP attribute parsing across every `IfcPropertySet`, whereas matching
+  records hit the hot single-block register immediately after the byte filter.
+
 ## Indexed curves in IFC2X3 export (#12611)
 
 The WASM engine fits the bundle limit with one shared STEP scanner body.

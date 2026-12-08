@@ -39,6 +39,7 @@ export interface PackedFlatVertices {
 
 /** Whether a mesh's arrays can move into the packed streams without breaking a reference. */
 function packable(mesh: MeshData): boolean {
+  if (mesh.compact) return false;
   if (mesh.entityIds) return false;
   const a = mesh.appearanceSource;
   if (!a) return true;
@@ -71,7 +72,12 @@ export function packFlatBatch(
   const moved = new Set<ArrayBufferLike>();
   // Buffers still used by a mesh that travels whole stay on the transfer list.
   const kept = new Set<ArrayBufferLike>();
-  for (let k = 0; k < n; k++) if (!packed[k]) { const m = meshes[k]; kept.add(m.positions.buffer); kept.add(m.normals.buffer); kept.add(m.indices.buffer); }
+  for (let k = 0; k < n; k++) if (!packed[k]) {
+    const m = meshes[k];
+    if (m.positions) kept.add(m.positions.buffer);
+    if (m.normals) kept.add(m.normals.buffer);
+    if (m.indices) kept.add(m.indices.buffer);
+  }
   p = 0; q = 0; r = 0;
   for (let k = 0; k < n; k++) {
     const m = meshes[k];

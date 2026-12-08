@@ -77,6 +77,52 @@ export function readSourceGeoreferencing(store: IfcDataStore, modelId: string, i
  * records, for the extractor to read. Built only when something was deleted;
  * the extractor memoizes per store object, so a fresh view reads afresh.
  */
+function overlayByTypeMap(
+  base: Map<string, number[]>,
+  overrides: ReadonlyMap<string, number[] | null>,
+): Map<string, number[]> {
+  // Lightweight Map view that intercepts only overridden/deleted keys so
+  // `LazyByTypeMap` never materializes millions of unrelated entity buckets.
+  return new Proxy(base, {
+    get(target, prop, receiver) {
+      if (prop === 'get') {
+        return (key: string) => {
+          if (overrides.has(key)) return overrides.get(key) ?? undefined;
+          return target.get(key);
+        };
+      }
+      if (prop === 'has') {
+        return (key: string) => (overrides.has(key) ? overrides.get(key) !== null : target.has(key));
+      }
+      if (prop === 'keys') {
+        return function* () {
+          for (const key of target.keys()) {
+            if (!overrides.has(key) || overrides.get(key) !== null) yield key;
+          }
+          for (const [key, val] of overrides) {
+            if (val !== null && !target.has(key)) yield key;
+          }
+        };
+      }
+      if (prop === 'entries' || prop === Symbol.iterator) {
+        return function* () {
+          for (const key of target.keys()) {
+            if (overrides.has(key)) {
+              const val = overrides.get(key);
+              if (val !== null && val !== undefined) yield [key, val] as [string, number[]];
+            } else {
+              const val = target.get(key);
+              if (val !== undefined) yield [key, val] as [string, number[]];
+            }
+          }
+        };
+      }
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+}
+
 function withoutDeletedGeorefRecords(store: IfcDataStore, isDeleted: (expressId: number) => boolean): IfcDataStore {
   if (!store.entityIndex) return store;
   // @raw-entity-enumeration-ok source ids of the georeferencing classes, filtered by the session's tombstones
@@ -85,8 +131,9 @@ function withoutDeletedGeorefRecords(store: IfcDataStore, isDeleted: (expressId:
   // fallback reads IfcSite records: `bim.store.removeEntity` can delete all of them.
   const touched = [...GEOREF_RECORD_TYPES, 'IFCPROPERTYSET', 'IFCSITE'].filter((t) => (byType.get(t) ?? []).some(isDeleted));
   if (touched.length === 0) return store;
-  const filtered = new Map(byType);
-  for (const t of touched) filtered.set(t, (byType.get(t) ?? []).filter((id) => !isDeleted(id)));
+  const overrides = new Map<string, number[] | null>();
+  for (const t of touched) overrides.set(t, (byType.get(t) ?? []).filter((id) => !isDeleted(id)));
+  const filtered = overlayByTypeMap(byType, overrides);
   const view = Object.create(store) as IfcDataStore;
   Object.defineProperty(view, 'georeferencing', { value: undefined, enumerable: true });
   Object.defineProperty(view, 'entityIndex', { value: { ...store.entityIndex, byType: filtered }, enumerable: true });
@@ -103,9 +150,10 @@ export function readWithoutGeoreferencing(store: IfcDataStore, modelId: string, 
   if (!store.entityIndex) return emptyGeoreferencingState(modelId, schema);
   // The IfcSite fallback is what is left to read, so a site the session deleted must not count.
   const live = isDeleted ? withoutDeletedGeorefRecords(store, isDeleted) : store;
+  const deleted = new Map<string, number[] | null>();
+  for (const t of withPropertySets ? [...GEOREF_RECORD_TYPES, 'IFCPROPERTYSET'] : GEOREF_RECORD_TYPES) deleted.set(t, null);
   // @raw-entity-enumeration-ok `live` already omits deleted IfcSites; the georeferencing classes (and convention sets) are dropped wholesale below
-  const byType = new Map(live.entityIndex.byType);
-  for (const t of withPropertySets ? [...GEOREF_RECORD_TYPES, 'IFCPROPERTYSET'] : GEOREF_RECORD_TYPES) byType.delete(t);
+  const byType = overlayByTypeMap(live.entityIndex.byType, deleted);
   const view = Object.create(store) as IfcDataStore;
   Object.defineProperty(view, 'georeferencing', { value: undefined, enumerable: true });
   Object.defineProperty(view, 'entityIndex', { value: { ...store.entityIndex, byType }, enumerable: true });

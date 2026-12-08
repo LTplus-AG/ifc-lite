@@ -31,6 +31,7 @@ import { createModelLoadCompletion } from './ingest/modelLoadCompletion.js';
 import { pendingPrimarySession, waitForPrimaryInitialization } from './ingest/pendingPrimarySession.js';
 import { beginGeometryKernel, runPickStart, claimFastGeometry, ADAPTIVE_SYNC_THRESHOLD_BYTES } from './ingest/geometryEventSource.js';
 import { createGeometryStreamScope } from './ingest/geometryStreamScope.js';
+import { canStreamFileOutOfCore, createStreamingFileOocSession } from './ingest/streamingFileOoc.js';
 import { memoryAccounting } from '../lib/perf/memoryAccounting.js';
 import { loadTracer, nextPaintOrTimeout } from '../lib/perf/loadTrace.js';
 import { countCopy } from '@ifc-lite/load-trace'; // #6957 full source-copy counters
@@ -754,43 +755,56 @@ export function useIfcLoader() {
         format = 'ifc';
         if (!await localAdmission.admit(file.size)) return;
       }
+      const oocSession = createStreamingFileOocSession(canStreamFileOutOfCore({
+        fileSize: file.size, headBuf, pointCloudFormat, mergeLayers: useViewerStore.getState().mergeLayers, kernel: geometryKernel,
+      }));
+      const streamingFileOoc = oocSession.active;
       const fileReadStart = performance.now();
       const acquired: AcquiredBuffer = pointCloudFormat
         ? { buffer: headBuf, view: new Uint8Array(headBuf), isShared: false }
-        : await acquireFileBuffer(file, detectFormat(headBuf) !== 'ifcx'); // IFCX is JSON: never a SAB (#647)
-      // The one source buffer; ArrayBuffer-only APIs copy at their call site (ingest/sourceBuffers.ts).
+        : streamingFileOoc
+          ? { buffer: new ArrayBuffer(0), view: new Uint8Array(0), isShared: false }
+          : await acquireFileBuffer(file, detectFormat(headBuf) !== 'ifcx'); // IFCX is JSON: never a SAB (#647)
       let buffer: ArrayBuffer | SharedArrayBuffer = acquired.buffer;
       const fileReadMs = performance.now() - fileReadStart;
       trace.record('file.read', fileReadStart, fileReadStart + fileReadMs);
-      // Raw pre-unwrap bytes, no Blob re-read (#6431); not awaited here (#7022).
-      if (!pointCloudFormat) placementIdentity = startLoadSourceIdentity(modelId, file, () => isStale(), acquired.view)
-        .finally(() => trace.milestone('placement.identityReady'));
+      const oocIdentity = oocSession.bindPlacementIdentity((identity) => {
+        if (useViewerStore.getState().models.get(modelId)?.sourceFile === file) updateModel(modelId, { sourceContentHash: identity });
+      }, isStale);
+      if (oocIdentity) {
+        placementIdentity = oocIdentity.finally(() => trace.milestone('placement.identityReady'));
+      } else if (!pointCloudFormat) {
+        placementIdentity = startLoadSourceIdentity(modelId, file, () => isStale(), acquired.view)
+          .finally(() => trace.milestone('placement.identityReady'));
+      }
       console.log(
         `[useIfc] File: ${file.name}, size: ${fileSizeMB.toFixed(2)}MB` +
           (pointCloudFormat
             ? ` — point cloud, streaming from Blob (no whole-file read)`
-            : `, read in ${fileReadMs.toFixed(0)}ms${acquired.isShared ? ' (streamed→SAB)' : ''}`),
+            : streamingFileOoc
+              ? ` — streaming out-of-core from File (no contiguous SAB)`
+              : `, read in ${fileReadMs.toFixed(0)}ms${acquired.isShared ? ' (streamed→SAB)' : ''}`),
       );
 
       let textureBitmaps: TextureBitmapStore | null = null;
-      if (!pointCloudFormat) {
+      if (!pointCloudFormat && !streamingFileOoc) {
         // Only an archive pays the ArrayBuffer copy; the magic check reads `headBuf`.
         const zipContents = headIsZip(headBuf) ? await trace.span('source.unwrap', () => unwrapIfcZipWithResources(sourceArrayBuffer(buffer, 'source.zipInput'), localAdmission.archiveModelLimit())) : null;
         if (zipContents) buffer = zipContents.model;
-        // Retain original archive paths/encoded bytes alongside shared bitmaps.
         appearanceLoad = modelAppearanceAssets.begin(modelId);
         textureBitmaps = await appearanceLoad.decode(zipContents ?? NO_ARCHIVE_IMAGES);
       }
 
-      loadedBufferByteLength = buffer.byteLength;
-      const sourceKeyFingerprint = trace.span('source.fingerprint', () => computeSourceFingerprint(new Uint8Array(buffer)));
+      loadedBufferByteLength = streamingFileOoc ? file.size : buffer.byteLength;
+      const sourceKeyFingerprint = streamingFileOoc
+        ? await trace.span('source.fingerprint', () => computeSourceFingerprintFromBlob(file))
+        : trace.span('source.fingerprint', () => computeSourceFingerprint(new Uint8Array(buffer)));
       modelSourceIdentity = `${file.name}:${sourceKeyFingerprint.hex}`;
-      if (target.kind === 'primary' && !options?.ifcxOverlays) updateModel(modelId, { sourceFingerprint: modelSourceIdentity }); // the base alone is not a composition's identity (#12217)
-      // A SAB here is the un-unwrapped file, so `headBuf` is its head.
-      format = pointCloudFormat ?? detectFormat(buffer instanceof ArrayBuffer ? buffer : headBuf);
+      if (target.kind === 'primary' && !options?.ifcxOverlays) updateModel(modelId, { sourceFingerprint: modelSourceIdentity });
+      format = pointCloudFormat ?? (streamingFileOoc ? 'ifc' : detectFormat(buffer instanceof ArrayBuffer ? buffer : headBuf));
 
-      if (!serverUploadsEnabled() && format === 'ifc' && !await localAdmission.admit(buffer.byteLength)) return;
-      if (geometryKernel.refuseSource(format, buffer.byteLength, { modelId, activity, onLoadError: options?.onLoadError })) { settleLoadUi(); return; }
+      if (!serverUploadsEnabled() && format === 'ifc' && !await localAdmission.admit(loadedBufferByteLength)) return;
+      if (geometryKernel.refuseSource(format, loadedBufferByteLength, { modelId, activity, onLoadError: options?.onLoadError })) { settleLoadUi(); return; }
 
       // LAS / LAZ point clouds: stream chunks straight to the renderer.
       // No on-disk cache, no server upload — the data goes worker → GPU.
@@ -1105,19 +1119,13 @@ export function useIfcLoader() {
       // Compact rows (cache v29) live under their own key (`-cg`): an f32 load (small-file tier, federated) never reads them.
       // The lookup serves the first of `servableCacheEntries` (compact if it exists and its code loads, else f32 if it exists, else a miss);
       // the write keys by the records the parse returned, as its telemetry does: a load that made none files under the f32 key.
-      const cacheKeyFor = (compactRecords: boolean) => buildGeometryCacheKey(buffer.byteLength, sourceKeyFingerprint.hex, mergeLayersAtLoad, undefined, skipSmallCutsAtLoad, loadTessellationTier, compactRecords);
+      const cacheKeyFor = (compactRecords: boolean) => buildGeometryCacheKey(loadedBufferByteLength, sourceKeyFingerprint.hex, mergeLayersAtLoad, undefined, skipSmallCutsAtLoad, loadTessellationTier, compactRecords);
       const compactKey = compactGeometryExpected(target.kind, loadedBufferByteLength);
       const cacheKey = cacheKeyFor(compactKey);
-      const compactSizeForLoad = compactCellSizeOnce(target.kind, loadedBufferByteLength); // shared by the lookup and the parse it falls back to: one stall, one wait
+      const compactSizeForLoad = compactCellSizeOnce(target.kind, loadedBufferByteLength);
       console.log(`[useIfc] loadFile "${file.name}" session=${currentSession} mergeLayers=${mergeLayersAtLoad} geomMode=${geometryModeAtLoad} tier=${loadTessellationTier ?? 'medium'} cacheKey=${cacheKey}`);
 
-      // Decide the cache tier ONCE (single source of truth for read + write, see
-      // cacheTier.ts): the source tier (<=150MB) always caches; the mesh-only
-      // tier (150-400MB) caches only while enabled (kill switch `?meshCache=0`);
-      // nothing else caches. Gating the READ on `shouldCache` too makes the kill
-      // switch complete — with it off, a previously written mesh-only entry is
-      // NOT served (and files outside any band skip a pointless lookup).
-      const cachePlan = geometryKernel.cachePlan(planCacheWrite(buffer.byteLength, {
+      const cachePlan = geometryKernel.cachePlan(planCacheWrite(loadedBufferByteLength, {
         meshOnlyEnabled: isMeshOnlyCacheEnabled(),
         minSize: CACHE_SIZE_THRESHOLD,
         maxSourceSize: CACHE_MAX_SOURCE_SIZE,
@@ -1248,12 +1256,10 @@ export function useIfcLoader() {
         trace.milestone('cache.miss'); // Looked up, not served. Gap to geometry.pool includes server, init and source copy.
       }
 
-      // Native server eligibility excludes local-only fidelity modes and textured archives.
       if (target.kind === 'primary' && format === 'ifc' && !mergeLayersAtLoad && !textureBitmaps && serverUploadsEnabled() && geometryKernel.serverEnabled) {
-        if (!serverAttempted && await tryServer(buffer)) return;
-        // Server not available - continue with local WASM (no error logging needed)
+        if (!serverAttempted && await tryServer({ byteLength: loadedBufferByteLength })) return;
       }
-      if (format === 'ifc' && !await localAdmission.admit(buffer.byteLength)) return; // server fallback must pass local admission too (#10264)
+      if (format === 'ifc' && !await localAdmission.admit(loadedBufferByteLength)) return;
       setProgress({ phase: 'Starting geometry streaming', percent: 10 });
       // Global streaming flag is a PRIMARY (active-model) concern; a federated
       // add must not toggle it (the former federated path never did).
@@ -1310,26 +1316,20 @@ export function useIfcLoader() {
       // the O(verts) quantized hash, negligible next to tessellation.
       geometryProcessor.enableGeometryHashes();
 
-      // Allocate (or reuse) a SharedArrayBuffer so the parser worker and
-      // the geometry workers read the same memory zero-copy. When
-      // `acquireFileBuffer` already streamed the file directly into a SAB
-      // (large-file entry path, issue #600), reuse it — no second copy.
-      // `WorkerParser.isSupported()` checks COI, SAB and Worker availability.
-      // The parser's UTF-8 reader handles SAB-backed views in Firefox too.
       const useParserWorker = WorkerParser.isSupported();
       let sharedSource: SharedArrayBuffer | null = null;
       if (useParserWorker) {
-        if (buffer instanceof SharedArrayBuffer) {
-          // Streamed into a SAB: reuse it (`buffer`, not `acquired.buffer`, which is the zip after an unwrap).
+        if (streamingFileOoc) {
+          memoryAccounting.setSourceBytes(loadedBufferByteLength);
+        } else if (buffer instanceof SharedArrayBuffer) {
           sharedSource = buffer;
+          memoryAccounting.setSourceBytes(buffer.byteLength);
         } else {
-          // Smaller files (or non-COI) took the `await file.arrayBuffer()`
-          // branch — make a SAB copy so the parser worker can read it.
           sharedSource = new SharedArrayBuffer(buffer.byteLength);
           new Uint8Array(sharedSource).set(countCopy('source.sharedSource', new Uint8Array(buffer)));
-          buffer = sharedSource; // the SAB is now the source; closures below must not pin the ArrayBuffer
+          buffer = sharedSource;
+          memoryAccounting.setSourceBytes(buffer.byteLength);
         }
-        memoryAccounting.setSourceBytes(buffer.byteLength);
       }
 
       // #2183: after a completed load (an after-load job, dropped with the model), compact the store's source and drop this scope's raw-buffer
@@ -1387,59 +1387,47 @@ export function useIfcLoader() {
         // the geometry processor's WASM instance with the parser without
         // risking corruption.
         const parserWasmApi = geometryProcessor.getApi();
-        return trace.span('parser.mainThread', () => new IfcParser().parseColumnar(buffer, {
+        const source = streamingFileOoc ? await oocSession.resolveMainThreadSource(buffer, file) : buffer;
+        return trace.span('parser.mainThread', () => new IfcParser().parseColumnar(source, {
           wasmApi: parserWasmApi ?? undefined,
           onSpatialReady: onPartialDataStore, onDiagnostic: scanOutcome.onDiagnostic,
         }));
       };
 
-      // Hoisted so the geometry pre-pass's `onEntityIndex` callback can
-      // hand the SAB triple to the same worker the parser is running in.
-      // Receiving the index lets the parser worker skip its own ~10 s
-      // `scanEntitiesFastBytes` call — the streaming pre-pass already
-      // walked the file and built the same index.
-      // `& EntityIndexSink` so a setEntityIndex that stops taking the pre-pass's counts (#3395/#3790) breaks the build HERE.
       let workerParserInstance: (WorkerParser & EntityIndexSink) | null = null;
-      // Scale the geometry head start with metadata work; bound the wait on
-      // geometry-heavy files, and keep small files immediate.
       const parserWaitBudgetMs = Math.min(10_000, Math.max(1_000, fileSizeMB * 8));
-      const parserEntityIndexHandoff = forwardEntityIndexTo(() => workerParserInstance, useParserWorker && fileSizeMB >= 32, parserWaitBudgetMs);
-      // The geometry pre-pass only emits `entity-index` on the parallel
-      // streaming path inside `processAdaptive`. Files smaller than the
-      // sync threshold (2 MB) and the desktop-stable path don't fire it
-      // — gate `waitForEntityIndex` so the parser doesn't hang. Nor does a fast-path run (ingest/fastPath.ts).
+      const parserEntityIndexHandoff = forwardEntityIndexTo(
+        () => workerParserInstance,
+        useParserWorker && fileSizeMB >= 32 && !streamingFileOoc,
+        parserWaitBudgetMs,
+      );
       const ADAPTIVE_SYNC_THRESHOLD_MB = ADAPTIVE_SYNC_THRESHOLD_BYTES / (1024 * 1024);
       const sourceFingerprint = createSourceFingerprintCell(sharedSource, useParserWorker);
-      const fastRun = geometryKernel.kind === 'exact' ? claimFastGeometry(file, geometryProcessor.meshingSettings(), { target: target.kind, sourceIsFile: loadedBufferByteLength === file.size, compactRecords: isCompactCellSize(geometryProcessor.compactCellSize) }) : null;
+      const fastRun = geometryKernel.kind === 'exact' && !streamingFileOoc ? claimFastGeometry(file, geometryProcessor.meshingSettings(), { target: target.kind, sourceIsFile: loadedBufferByteLength === file.size, compactRecords: isCompactCellSize(geometryProcessor.compactCellSize) }) : null;
       const geometryWillEmitEntityIndex =
         !fastRun && useParserWorker && canRunWorkerPool()
         && fileSizeMB >= ADAPTIVE_SYNC_THRESHOLD_MB && geometryKernel.kind === 'exact';
 
       const startDataModelParsing = () => {
-        if (metadataAbort.signal.aborted || isStale()) {
-          geometryHandle?.parseSettled();
-          return;
-        }
+        oocSession.markParserStarted();
+        if (metadataAbort.signal.aborted || isStale()) { geometryHandle?.parseSettled(); return; }
         metadataStartMs = trace.milestone('parser.start');
         console.log(`[useIfc] Data model parsing start for ${file.name}: ${metadataStartMs.toFixed(0)}ms (${useParserWorker ? 'worker' : 'main-thread'})`);
         memoryAccounting.beginPhase('parser-worker');
         memoryAccounting.recordPhase({ phase: 'parser-start' });
 
         const workerAttempt = (): Promise<IfcDataStore> => {
-          if (!useParserWorker || !sharedSource) {
+          const parserSource = oocSession.getBlockedSource() ?? sharedSource;
+          if (!useParserWorker || !parserSource) {
             return Promise.reject(new Error('parser worker disabled (no SAB / native file)'));
           }
-          // Keep the existing non-deferred atom policy while qualifying source ownership.
           const worker = new WorkerParser();
           workerParserInstance = worker;
-          return worker.parseColumnar(sharedSource, {
+          return worker.parseColumnar(parserSource, {
             signal: metadataAbort.signal,
-            trace, // #6979: parser-worker phase spans
+            trace,
             sourceFingerprint,
             onSpatialReady: onPartialDataStore, onDiagnostic: scanOutcome.onDiagnostic,
-            // Hold the parser's WASM scan until the pre-pass hands over
-            // the entity index — but only when we know the geometry
-            // path will actually emit one (parallel-streaming branch).
             waitForEntityIndex: geometryWillEmitEntityIndex,
             onMemorySnapshot: (snapshot) => {
               if (snapshot.jsHeapBytes !== undefined) {
@@ -1468,27 +1456,26 @@ export function useIfcLoader() {
             memoryAccounting.recordPhase({ phase: 'parser-failed' });
             modelCompletion?.failMetadata(err);
           })
-          // The parser is done with the raw handle here on EVERY ending —
-          // A cancelled main-thread parse can still hold its raw WASM API;
-          // release that handle only after this actual consumer settles.
-          .finally(() => {
-            geometryHandle?.parseSettled();
-          });
+          .finally(() => { geometryHandle?.parseSettled(); });
       };
 
-      // Start data model parsing IMMEDIATELY — runs in parallel with geometry.
-      // Declared pending before the timer is armed: the chain can hand the raw
-      // WASM handle to IfcParser.parseColumnar (main-thread fallback), so the
-      // handle must outlive it.
+      const handleBlockedSource = (blocked: Parameters<typeof oocSession.onBlockedSource>[0], identity: string | undefined) => {
+        oocSession.onBlockedSource(blocked, identity, () => startLoadSourceIdentity(modelId, file, () => isStale()), startDataModelParsing);
+      };
+
       geometryHandle.parseScheduled();
-      setTimeout(startDataModelParsing, 0);
+      if (!streamingFileOoc) setTimeout(startDataModelParsing, 0);
 
       // Use adaptive processing: sync for small files, streaming for large files
       let estimatedTotal = 0;
       let totalMeshes = 0;
-      const allMeshes: MeshData[] = []; // Collect all meshes for BVH building
+      const retainForFinalizeOrCache = target.kind === 'federated' || cachePlan.shouldCache;
+      const allMeshes: MeshData[] = []; // Collect all meshes for federated finalize or cache write
+      let seenMeshCount = 0;
+      let hasTexturedMeshes = false;
       const compactRecords = compactRecordsSeen(); // the records the workers returned: the cache write's key and `compact_records`
-      const allInstancedShards: ArrayBuffer[] = []; // Raw IFNS shard bytes, retained for the cache write
+      const allInstancedShards: ArrayBuffer[] = []; // Raw IFNS shard bytes, retained for federated finalize or cache write
+      let totalInstancedShardCount = 0;
       // #924 compare parity: geometry-diff hashes for instanced-ONLY entities
       // (their meshes never enter `allMeshes`). Folded onto the GeometryResult so
       // buildEntityFingerprints can still diff repeated opaque geometry.
@@ -1563,18 +1550,20 @@ export function useIfcLoader() {
       try {
         loadStage = 'geometry-stream';
         memoryAccounting.beginPhase('geometry');
-        // When the parser worker is in use, hand the geometry workers the
-        // same SAB so we don't pay the file-bytes copy twice.
-        const geometryView = sharedSource ? new Uint8Array(sharedSource) : new Uint8Array(buffer);
-        const stream = createGeometryStreamScope(geometryKernel, () => parserEntityIndexHandoff.release());
+        const geometryView = streamingFileOoc ? new Uint8Array(0) : (sharedSource ? new Uint8Array(sharedSource) : new Uint8Array(buffer));
+        const stream = createGeometryStreamScope(geometryKernel, () => {
+          parserEntityIndexHandoff.release();
+          oocSession.cleanup(() => geometryHandle?.parseSettled());
+        });
         abortGeometry = stream.abort;
         closeGeometryIterator = stream.close;
-        const admission = stream.admit(geometryView.byteLength, isStale);
+        const admission = stream.admit(loadedBufferByteLength, isStale);
         if (admission) await admission; // Queue time is outside the geometry stall watchdog.
         const geometryIterator = stream.open({
           processor: geometryProcessor, view: geometryView, fileSizeMB, stallPhaseHandle,
           existingSab: sharedSource ?? undefined, sharedRtcOffset: target.kind === 'federated' ? target.sharedRtcOffset : undefined,
           onEntityIndex: parserEntityIndexHandoff, sourceFingerprint, trace, modelId, activity, fastRun,
+          ...(streamingFileOoc ? { file, onBlockedSource: handleBlockedSource } : {}),
         });
 
         while (true) {
@@ -1661,8 +1650,16 @@ export function useIfcLoader() {
               // same objects.
               attachTextureBitmaps(event.meshes, textureBitmaps);
 
-              // Collect meshes for cache persistence (use loop to avoid stack overflow with large batches)
-              for (let i = 0; i < event.meshes.length; i++) allMeshes.push(event.meshes[i]);
+              // Collect meshes for federated finalize or cache persistence (skip on non-cacheable primary loads).
+              seenMeshCount += event.meshes.length;
+              if (retainForFinalizeOrCache) {
+                for (let i = 0; i < event.meshes.length; i++) allMeshes.push(event.meshes[i]);
+              }
+              if (!hasTexturedMeshes) {
+                for (let i = 0; i < event.meshes.length; i++) {
+                  if (event.meshes[i].texture || event.meshes[i].textureRef) { hasTexturedMeshes = true; break; }
+                }
+              }
               compactRecords.add(event.meshes);
               // #924: fold instanced-only entity geometry hashes (no flat mesh
               // carries them) into the model map so compare can diff them.
@@ -1696,8 +1693,11 @@ export function useIfcLoader() {
               // branch of `finalizeModel` below). Empty for non-instanced
               // models / older wasm.
               if (event.instancedShards && event.instancedShards.length > 0) {
-                for (let i = 0; i < event.instancedShards.length; i++) {
-                  allInstancedShards.push(event.instancedShards[i]);
+                totalInstancedShardCount += event.instancedShards.length;
+                if (retainForFinalizeOrCache) {
+                  for (let i = 0; i < event.instancedShards.length; i++) {
+                    allInstancedShards.push(event.instancedShards[i]);
+                  }
                 }
               }
 
@@ -1861,10 +1861,9 @@ export function useIfcLoader() {
                 // every texture. A recovered load is missing elements (#4884), and
                 // omitted type records (#8341) and dropped scan records keep no count:
                 // a hit would serve them silently, without the notice, so re-process instead.
-                const hasTexturedMeshes = allMeshes.some((m) => m.texture || m.textureRef);
                 if (hasTexturedMeshes) console.log('[useIfc] Skipping cache write: model carries surface textures the cache format does not persist yet (#1781)');
                 const cacheCoordinateInfo = finalCoordinateInfo;
-                const cacheable = cachePlan.shouldCache && !hasTexturedMeshes && !(target.kind === 'primary' && useViewerStore.getState().boundedGeometryMode) && !skippedHungElements && !omittedTypeRecords && !scanOutcome.droppedRecords() && allMeshes.length > 0 && !!cacheCoordinateInfo;
+                const cacheable = cachePlan.shouldCache && !hasTexturedMeshes && !(target.kind === 'primary' && useViewerStore.getState().boundedGeometryMode) && !skippedHungElements && !omittedTypeRecords && !scanOutcome.droppedRecords() && seenMeshCount > 0 && !!cacheCoordinateInfo;
                 const writeCache = (meshes: MeshData[]) => cacheCoordinateInfo && trace.span('cache.write', () => saveToCache(cacheKeyFor(compactRecords.produced()), dataStore, {
                   meshes, coordinateInfo: cacheCoordinateInfo,
                   // A compact mesh is stored as its records (cache v29): counted from its row, never decoded.
@@ -1914,7 +1913,7 @@ export function useIfcLoader() {
                   return;
                 }
 
-                completeInstancedShardSupply(modelId, allInstancedShards.length, shardGeneration); // every streamed shard is queued
+                completeInstancedShardSupply(modelId, totalInstancedShardCount, shardGeneration); // every streamed shard is queued
                 await trace.span('load.finalize', () => finalizeModel(dataStore, useViewerStore.getState().geometryResult, getViewerSchemaVersion(dataStore), {
                   loadState: 'complete',
                   cacheState: cacheable ? 'writing' : 'none', loadPath: 'wasm', tessellationTier: loadTessellationTier, skipSmallCuts: skipSmallCutsAtLoad,
@@ -1967,7 +1966,7 @@ export function useIfcLoader() {
         }
         await closeGeometryIterator?.();
       } catch (err) {
-        // Close the geometry iterator to release WASM resources on failure.
+        oocSession.cleanup(() => geometryHandle?.parseSettled());
         if (closeGeometryIterator) {
           await closeGeometryIterator();
         }

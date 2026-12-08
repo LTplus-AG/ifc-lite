@@ -161,6 +161,8 @@ test('drawing-2d core and light helpers stay self-contained so the generator sta
   assert.ok(core && light && rest && coreMembers && lightMembers, 'vite-chunks must export the drawing-2d groups');
   // The lazy group must not pull @ifc-lite/geometry modules that startup code shares.
   for (const group of [core, light, rest]) assert.equal(group.includeDependenciesRecursively, false, group.name);
+  // A module in both lists goes to core (higher priority), silently making it eager.
+  assert.deepEqual(lightMembers.filter((member) => coreMembers.includes(member)), []);
   assert.ok(core.priority > light.priority && light.priority > rest.priority && rest.priority > 0, 'core, then light, claim their members first');
   for (const file of ['drawing-generator.ts', 'drawing-session.ts', 'dxf/parser.ts', 'dxf/convert.ts', 'index.ts']) {
     assert.equal(core.test.test(`/repo/packages/drawing-2d/src/${file}`), false, file);

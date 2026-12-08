@@ -7,7 +7,7 @@ import { countStepEntities, type SectionExportOptions, type StepExportOptions } 
 import type { IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import { prepareAppearanceSerialization } from '../appearance/serialization.js';
-import { spliceScheduleIntoExport, type ExportScheduleState } from '@/sdk/adapters/export-schedule-splice';
+import { hasScheduleChangesForModel, spliceScheduleIntoExport, type ExportScheduleState } from '@/sdk/adapters/export-schedule-splice';
 
 import { stepExportSource } from './step-records.js';
 
@@ -29,13 +29,20 @@ export async function exportModelStep(input: {
 }) {
   const { StepExporter } = await import('@/lib/export/step-export-runtime');
   const { modelId, options } = input;
+  const schedule = options.applyMutations === false ? null : input.scheduleState;
+  const spliceSchedule = schedule !== null && hasScheduleChangesForModel(modelId, schedule);
   const portable = stepExportSource(input.dataStore, input.mutationView, modelId);
   const dataStore = portable?.dataStore ?? input.dataStore;
   const view = portable ? portable.mutationView : input.mutationView;
   const serialized = prepareAppearanceSerialization(modelId, dataStore, options.applyMutations !== false ? view : undefined);
   const toSourceId = (id: number) => portable ? portable.toSourceIds(new Set([id]))?.values().next().value : id;
-  const result = await new StepExporter(dataStore, options.applyMutations === false ? serialized.view : viewerDrawingAnnotations(modelId, dataStore, serialized.view, toSourceId)).exportAsync({
+  const effectiveView = options.applyMutations === false
+    ? serialized.view
+    : viewerDrawingAnnotations(modelId, dataStore, serialized.view, toSourceId);
+  const preserveSource = options.preserveSource && !spliceSchedule && !input.section ? options.preserveSource : false;
+  const result = await new StepExporter(dataStore, effectiveView).exportAsync({
     ...options,
+    preserveSource,
     hiddenEntityIds: portable ? portable.toSourceIds(options.hiddenEntityIds) ?? undefined : options.hiddenEntityIds,
     isolatedEntityIds: portable ? portable.toSourceIds(options.isolatedEntityIds) : options.isolatedEntityIds,
   });
@@ -47,8 +54,8 @@ export async function exportModelStep(input: {
     const { exportSectionedStep } = await import('@ifc-lite/export');
     exported = await exportSectionedStep(bytes, input.section);
   }
-  const spliced = input.scheduleState
-    ? spliceScheduleIntoExport(exported, modelId, dataStore, input.scheduleState)
+  const spliced = spliceSchedule
+    ? spliceScheduleIntoExport(exported, modelId, dataStore, schedule)
     : exported;
   return {
     content: spliced.content,

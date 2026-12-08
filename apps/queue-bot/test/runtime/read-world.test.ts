@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 
 import { emptyMemory } from '../../src/core/world.js';
 import { readiness } from '../../src/core/readiness.js';
-import { GitHubApiError } from '../../src/github/errors.js';
+import { GitHubApiError, RateLimitError } from '../../src/github/errors.js';
 import { MAX_JOB_PAGES } from '../../src/github/read-runs.js';
 import { MAX_CONTEXT_PAGES, PolicyUnavailableError, readWorld } from '../../src/github/read-world.js';
 import type { RawContexts, RawPr } from '../../src/github/read-world-query.js';
@@ -278,6 +278,69 @@ describe('readWorld', () => {
     const r = await readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: CURSOR });
     expect(r.world.prs[0].forkWorkflowsApproved).toBe(false);
     expect(r.world.prs[0].changesFiles).toEqual(['a', 'tests/perf-ratchets/x.json']);
+  });
+
+  describe('fork workflow approval is judged per workflow (#12995)', () => {
+    async function forkApproval(runs: Array<{ workflow_id: number; conclusion: string | null }>, total = runs.length): Promise<boolean> {
+      const { gh, client } = harness();
+      scriptRepo(gh, { prs: [rawPr(8, { isCrossRepository: true })] });
+      gh.on('GET', `${API}/actions/runs`, { status: 200, body: { total_count: total, workflow_runs: runs } });
+      const r = await readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: CURSOR });
+      return r.world.prs[0].forkWorkflowsApproved;
+    }
+
+    it('does not hold on queue-label runs awaiting approval when the same workflows already ran approved', async () => {
+      // #12957 at 49521621fa: adding the queue label spawned Issue queue and Benchmark runs in action_required.
+      const approved = await forkApproval([
+        { workflow_id: 346509151, conclusion: 'action_required' },
+        { workflow_id: 305579405, conclusion: 'action_required' },
+        { workflow_id: 346509151, conclusion: 'success' },
+        { workflow_id: 305579405, conclusion: 'skipped' },
+        { workflow_id: 272092502, conclusion: 'success' },
+      ]);
+      expect(approved).toBe(true);
+    });
+
+    it('holds while a workflow has no approved run at the head', async () => {
+      const approved = await forkApproval([
+        { workflow_id: 346509151, conclusion: 'success' },
+        { workflow_id: 272092502, conclusion: 'action_required' },
+      ]);
+      expect(approved).toBe(false);
+    });
+
+    it('reads past the first page of runs for an approved run of the same workflow', async () => {
+      const { gh, client } = harness();
+      scriptRepo(gh, { prs: [rawPr(8, { isCrossRepository: true })] });
+      gh.on(
+        'GET',
+        `${API}/actions/runs`,
+        {
+          status: 200,
+          headers: { link: `<https://api.github.com${API}/actions/runs?page=2>; rel="next"` },
+          body: { workflow_runs: [{ workflow_id: 346509151, conclusion: 'action_required' }] },
+        },
+        { status: 200, body: { workflow_runs: [{ workflow_id: 346509151, conclusion: 'success' }] } },
+      );
+      const r = await readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: CURSOR });
+      expect(r.world.prs[0].forkWorkflowsApproved).toBe(true);
+      expect(gh.calls('GET', `${API}/actions/runs`).map((c) => new URL(c.url).searchParams.get('per_page'))).toEqual(['100', null]);
+    });
+
+    it('holds when the head has more runs than the pages read', async () => {
+      expect(await forkApproval([{ workflow_id: 346509151, conclusion: 'success' }], 301)).toBe(false);
+    });
+
+    it('lets a rate limit through instead of reporting it as awaiting approval', async () => {
+      const { gh, client } = harness();
+      scriptRepo(gh, { prs: [rawPr(8, { isCrossRepository: true })] });
+      gh.on('GET', `${API}/actions/runs`, { status: 429, headers: { 'retry-after': '3600' }, body: { message: 'slow down' } });
+      await expect(readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: CURSOR })).rejects.toBeInstanceOf(RateLimitError);
+    });
+
+    it('holds when Actions has not run at the head', async () => {
+      expect(await forkApproval([])).toBe(false);
+    });
   });
 
   it('reports commits that carry a Grok-Bot-Run trailer', async () => {

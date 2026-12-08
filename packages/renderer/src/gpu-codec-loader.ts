@@ -48,7 +48,11 @@ export interface GpuCodecRuntime {
     track: (buffer: GPUBuffer) => GPUBuffer,
   ): [indexBuffer: GPUBuffer, disposeTransient: () => void] | null;
   free(device?: GPUDevice | null): void;
-  inst(device: GPUDevice): InstancedUploadBatch;
+  inst(
+    device: GPUDevice,
+    createStatic: StaticGpuBufFn,
+    createRte: (device: GPUDevice, count: number) => InstancedRteDeltaStream,
+  ): InstancedUploadBatch | undefined;
   tpl(
     device: GPUDevice,
     host: InstanceUploadHost,

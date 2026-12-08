@@ -192,7 +192,7 @@ export class KeyedInstancing {
       extendInstancedRteDeltas(device, template.rteDeltas, nextAnchorsView, count, n);
       registerInstancedOccurrences(host, slot.templateIndex, template, chunk, count, cpu.localMin, cpu.localMax, late);
     };
-    const codec = getGpuCodecFor(device);
+    const codec = batch && getGpuCodecFor(device);
     if (codec) return codec.add(device, host, slot.templateIndex, template, cpu, chunk, count, nextAnchorsView, nextMatTransView, batch, commitAppend);
     device.queue.writeBuffer(template.instanceBuffer, count * INSTANCE_STRIDE_BYTES, bytes);
     template.instanceCount = count + n;
@@ -204,7 +204,7 @@ export class KeyedInstancing {
   private open(host: InstanceUploadHost, device: GPUDevice, slotKey: string, def: InstancedRenderTemplate, modelIndex: number, capacity: number, batch?: InstancedUploadBatch): KeyedSlot {
     const box = templateLocalBox(def.positions);
     const templateIndex = host.instancedTemplates.length;
-    const codec = getGpuCodecFor(device);
+    const codec = batch && getGpuCodecFor(device);
     let vertexBuffer: GPUBuffer, indexBuffer: GPUBuffer | undefined, backing: KeyedSlotBacking;
     if (codec) {
       [vertexBuffer, indexBuffer, backing] = codec.open(device, def, capacity, batch, createStaticGpuBuffer, allocBacking, this.slots, slotKey, host, templateIndex);
@@ -233,7 +233,7 @@ export class KeyedInstancing {
   }
 
   private grow(host: InstanceUploadHost, device: GPUDevice, slot: KeyedSlot, template: InstancedTemplateGPU, cpu: { instanceData: ArrayBuffer; canonicalAnchors: Float64Array; canonicalMatrixTranslations: Float32Array }, capacity: number, batch?: InstancedUploadBatch): void {
-    const codec = getGpuCodecFor(device);
+    const codec = batch && getGpuCodecFor(device);
     if (codec) return codec.grow(device, host, slot, template, cpu, capacity, batch, allocBacking);
     const count = template.instanceCount;
     const data = new ArrayBuffer(capacity * INSTANCE_STRIDE_BYTES);

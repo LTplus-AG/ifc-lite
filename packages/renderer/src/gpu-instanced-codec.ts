@@ -55,6 +55,7 @@ function getPipelines(device: GPUDevice): InstancedCodecPipelines {
 
 /** Shared command encoder for batching all expansions within one `addInstancedShard`. */
 export class InstancedUploadBatch {
+  recoverTemplate?: (host: import('./scene-instance-upload.js').InstanceUploadHost, index: number, template: import('./scene-instance-types.js').InstancedTemplateGPU) => void;
   private encoder: GPUCommandEncoder | null = null;
   readonly transient: GPUBuffer[] = [];
   readonly retired: GPUBuffer[] = [];
@@ -158,8 +159,9 @@ function dispatchSimple(
 ): void {
   const { wx, wy, strideX } = computeDispatch2D(count);
   const paramBuf = device.createBuffer({ label: 'inst-expand-params', size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  transient.push(paramBuf);
   const srcBuf = device.createBuffer({ label: srcLabel, size: Math.max(16, srcData.byteLength), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-  transient.push(paramBuf, srcBuf);
+  transient.push(srcBuf);
   device.queue.writeBuffer(paramBuf, 0, new Uint32Array([count, dstOffset, strideX, 0]));
   device.queue.writeBuffer(srcBuf, 0, srcData);
 

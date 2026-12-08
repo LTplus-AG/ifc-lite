@@ -303,7 +303,7 @@ describe('GPU write reduction pipeline', () => {
     assert.equal(params[2], 24, 'second fragment adds baseVertex 24');
   });
 
-  it('compresses instanced templates and axis-aligned vs affine occurrence records in one shard submit', () => {
+  it('compresses instanced templates and axis-aligned vs affine occurrence records in one shard submit', async () => {
     const mock = createComputeMockDevice();
     const scene = new Scene();
     const shard = makeInstancedShard(5, 20, false);
@@ -338,6 +338,8 @@ describe('GPU write reduction pipeline', () => {
     nf.set([1, -0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
     nu[16] = 777;
     nf.set([0.5, 0.6, 0.7, 1], 17);
+    const { createStaticGpuBuffer } = await import('./gpu-static-upload.js');
+    const batch = (await import('./gpu-codec-loader.js')).getGpuCodecFor(mock.device)?.inst(mock.device, createStaticGpuBuffer, createInstancedRteDeltaStream);
     uploadInstancedTemplate(
       scene as unknown as InstanceUploadHost,
       mock.device,
@@ -355,7 +357,9 @@ describe('GPU write reduction pipeline', () => {
       },
       0,
       { selected: new Set(), overridden: new Set() },
+      batch,
     );
+    batch?.finish();
     assert.ok(mock.writes.some((w) => w.label === 'inst-rec-72b'), 'off-axis -0 falls back to bit-exact 72B affine');
     assert.ok(!mock.writes.some((w) => w.label === 'inst-rec-40b'), 'does not collapse -0 to +0 in 40B axis code');
   });
@@ -906,7 +910,7 @@ describe('GPU write reduction pipeline', () => {
     mock.device.queue.writeBuffer = origWrite;
   });
 
-  it('defers destroying replaced keyed backing until GPU error scopes confirm and restores on OOM rejection', async () => {
+  it('defers destroying replaced keyed backing until GPU error scopes confirm and rebuilds from CPU on OOM rejection', async () => {
     const mock = createComputeMockDevice();
     const pendingScopes: Array<(err: { message: string } | null) => void> = [];
     const pushedFilters: string[] = [];
@@ -919,7 +923,7 @@ describe('GPU write reduction pipeline', () => {
       const popVal = pendingScopes.shift()!;
       const popOom = pendingScopes.shift()!;
       popVal(valErr); popOom(oomErr);
-      await Promise.resolve(); await Promise.resolve();
+      await new Promise<void>((resolve) => setImmediate(resolve));
     };
 
     const scene = new Scene();
@@ -955,27 +959,22 @@ describe('GPU write reduction pipeline', () => {
     const plainInst = plainTpl.instanceBuffer as unknown as MockBuffer;
     const plainRte = plainTpl.rteDeltas.buffer as unknown as MockBuffer;
 
-    // Async OOM rejection restores old backing, count, removes rejected keyed + plain entities, and unpublishes plain template.
     await flushScopes(null, { message: 'out-of-memory allocating plain template IB' });
-    assert.equal(origBuf.destroyed, false, 'old keyed backing survives GPU submission rejection');
-    assert.equal(tpl.instanceBuffer as unknown, origBuf, 'template restores original live backing');
-    assert.equal(tpl.instanceCount, 16, 'template restores pre-grow occurrence count');
-    assert.equal(replacementBuf.destroyed, true, 'rejected replacement backing is destroyed');
-    assert.equal(scene.isInstancedEntity(80000), false, 'rejected appended occurrences are removed from entity map');
-    assert.equal(scene.isInstancedEntity(85000), false, 'rejected plain template occurrences are removed from entity map');
-    assert.equal(scene.isInstancedEntity(85001), false, 'all rejected plain template occurrences are removed');
-    assert.deepEqual(scene.getInstancedTemplates(), [tpl], 'rejected plain template is removed from live draw list');
-    assert.equal(plainVb.destroyed && plainIb.destroyed && plainInst.destroyed && plainRte.destroyed, true, 'rejected plain template destroys all its GPU buffers');
-
-    // A subsequent valid grow confirms via error scopes and then destroys the replaced backing.
+    assert.equal(origBuf.destroyed && origRteBuf.destroyed, true, 'retires the superseded backing after scopes settle');
+    assert.equal(replacementBuf.destroyed, true, 'discards the rejected replacement backing');
+    assert.equal(plainVb.destroyed && plainIb.destroyed && plainInst.destroyed && plainRte.destroyed, true);
+    assert.deepEqual(scene.getInstancedTemplates(), [tpl, plainTpl]);
+    assert.equal(tpl.instanceCount, 18);
+    for (const id of [80000, 80001, 85000, 85001]) {
+      assert.equal(scene.isInstancedEntity(id), true);
+    }
+    const upload = mock.writes.find((w) => w.buffer === tpl.instanceBuffer as unknown as MockBuffer && w.offset === 0);
+    assert.ok(upload && upload.bytes >= 18 * 88, 'uploads the complete CPU prefix');
     mock.resetCounters();
     scene.addInstancedShard(mock.device, makeInstancedShard(1, 2, false, 'oom-key'), 0);
-    assert.equal(mock.getSubmits(), 1, 'valid grow uses one submit');
-    assert.equal(origBuf.destroyed, false, 'old backing remains alive before confirmation scopes settle');
-    await flushScopes(null, null);
-    assert.equal(origBuf.destroyed, true, 'old backing is destroyed once GPU error scopes confirm success');
-    assert.equal(origRteBuf.destroyed, true, 'old RTE buffer is destroyed once GPU error scopes confirm success');
-    assert.equal(tpl.instanceCount, 18);
+    assert.equal(mock.getSubmits(), 0, 'later shards use the static path on this device');
+    assert.equal(tpl.instanceCount, 20);
+    while (pendingScopes.length > 0) await flushScopes(null, null);
     assert.ok(pushedFilters.includes('out-of-memory') && pushedFilters.includes('validation'), 'pushes both OOM and validation error scopes');
   });
 
@@ -1002,7 +1001,7 @@ describe('GPU write reduction pipeline', () => {
     // First submission settles late with a validation error — must not destroy or demote the replacement cache.
     scopeResolvers.shift()!({ message: 'late validation error from first cache' });
     scopeResolvers.shift()!(null);
-    await Promise.resolve(); await Promise.resolve();
+    await new Promise<void>((resolve) => setImmediate(resolve));
     assert.equal(stream.gpu, replacementCache, 'late error does not clear replacement cache');
     assert.equal((replacementCache.anchorBuffer as unknown as MockBuffer).destroyed, false, 'late error does not destroy replacement anchor buffer');
 
@@ -1035,7 +1034,7 @@ describe('GPU write reduction pipeline', () => {
     mock.device.queue.writeBuffer = origWrite;
   });
 
-  it('releases replacement backing on getEncoder throw, avoids leaking pooled stand-in, and guards CPU keyed open', () => {
+  it('releases replacement backing on getEncoder throw and guards CPU keyed open', () => {
     const mock = createComputeMockDevice();
     const scene = new Scene();
     scene.addInstancedShard(mock.device, makeInstancedShard(1, 16, false, 'enc-key'), 0);
@@ -1057,29 +1056,6 @@ describe('GPU write reduction pipeline', () => {
     mock.device.createBuffer = origCreate;
     mock.device.createCommandEncoder = origEnc;
 
-    // Pooled stand-in must not be created/leaked if vertex setup throws before stand-in allocation.
-    const pooledCreated: MockBuffer[] = [];
-    mock.device.createBuffer = (desc: GPUBufferDescriptor) => {
-      if (desc.label === 'inst-tpl-vb') throw new Error('boom-pooled-vb');
-      const b = origCreate(desc);
-      pooledCreated.push(b as unknown as MockBuffer);
-      return b;
-    };
-    const pooledHost = {
-      instancedTemplates: [], instancedTemplateCpu: [], instancedEntityMap: new Map(),
-      instancedSelected: new Set(), instancedOverrideColors: null, boundingBoxes: new Map(),
-      modelTranslations: { placeInstances() {} },
-      instancePool: { enabled: true, ensure() { return null; } },
-    } as unknown as InstanceUploadHost;
-    const box = makeBox(1, 0, 0, 0);
-    assert.throws(() => uploadInstancedTemplate(pooledHost, mock.device, {
-      templateIndex: 0, origin: [0, 0, 0], positions: box.positions, normals: box.normals, indices: box.indices,
-      instanceBuffer: new ArrayBuffer(88), instanceCount: 1, entityIds: new Uint32Array([1]),
-      canonicalAnchors: new Float64Array([0, 0, 0]), canonicalMatrixTranslations: new Float32Array([0, 0, 0]),
-    }, 0, { selected: new Set(), overridden: new Set() }), /boom-pooled-vb/);
-    assert.equal(pooledCreated.length, 0, 'does not allocate pooled stand-in before vertex expansion succeeds');
-    mock.device.createBuffer = origCreate;
-
     // Non-compute CPU keyed open destroys vertex buffer if index upload throws.
     const cpuCreated: MockBuffer[] = [];
     let cpuCreates = 0;
@@ -1100,7 +1076,7 @@ describe('GPU write reduction pipeline', () => {
     assert.equal(cpuCreated[0]!.destroyed, true, 'CPU keyed open destroys vertex buffer when index upload throws');
   });
 
-  it('unpublishes rejected keyed opens, guards stale append rollbacks across clear/reload, and keeps chained grows prefix-safe', async () => {
+  it('rebuilds rejected keyed opens and chained growth, and ignores stale rejection after reload (#12953)', async () => {
     const mock = createComputeMockDevice();
     const pendingScopes: Array<(err: { message: string } | null) => void> = [];
     (mock.device as unknown as { pushErrorScope: (f: string) => void; popErrorScope: () => Promise<{ message: string } | null> }).pushErrorScope = () => {};
@@ -1110,18 +1086,8 @@ describe('GPU write reduction pipeline', () => {
       const popVal = pendingScopes.shift()!;
       const popOom = pendingScopes.shift()!;
       popVal(valErr); popOom(oomErr);
-      await Promise.resolve(); await Promise.resolve();
+      await new Promise<void>((resolve) => setImmediate(resolve));
     };
-
-    // 1. Rejected keyed open must disappear from liveInstancedTemplates (getInstancedTemplates).
-    const scene1 = new Scene();
-    scene1.addInstancedShard(mock.device, makeInstancedShard(1, 4, false, 'open-oom'), 0);
-    assert.equal(scene1.getInstancedTemplates().length, 1, 'keyed slot is live before rejection settles');
-    const openTpl = scene1.getInstancedTemplates()[0]!;
-    await flushNext(null, { message: 'oom-open' });
-    assert.equal(scene1.getInstancedTemplates().length, 0, 'rejected keyed open is removed from live draw list');
-    assert.equal((openTpl.vertexBuffer as unknown as MockBuffer).destroyed, true);
-    assert.equal(scene1.isInstancedEntity(1000), false, 'rejected keyed open prunes entity map');
 
     // 2. Clearing scene while an append is pending + reloading same entityId at same templateIndex must not lose the reloaded mapping.
     const scene2 = new Scene();
@@ -1160,43 +1126,39 @@ describe('GPU write reduction pipeline', () => {
     shardB.instances.forEach((inst, i) => { inst.entityId = 92000 + i; });
     scene3.addInstancedShard(mock.device, shardB, 0);
     const b2 = tpl3.instanceBuffer as unknown as MockBuffer;
-    assert.equal(mock.copies.some((c) => c.src === b1 && c.dst === b2), false, 'chained grow must not GPU-copy from unconfirmed B1');
-    const cpuPrefixWrite = mock.writes.find((w) => w.buffer === b2 && w.offset === 0 && w.bytes === 18 * 88);
-    assert.ok(cpuPrefixWrite, 'chained grow uploads authoritative 18-record prefix from CPU into B2');
-
-    // A rejects while B is pending: B0 stays alive until B settles.
     await flushNext(null, { message: 'shard-a-oom' });
-    assert.equal(b0.destroyed, false, 'B0 stays alive while chained grow B is still pending');
-    // B confirms: B0 & B1 are freed and B2 (which received full CPU prefix) stays live with all 38 records.
-    await flushNext(null, null);
-    assert.equal(b0.destroyed && b1.destroyed, true, 'confirming B retires both superseded B0 and B1');
-    assert.equal(b2.destroyed, false);
-    assert.equal(tpl3.instanceBuffer as unknown, b2);
+    const rebuilt = tpl3.instanceBuffer as unknown as MockBuffer;
+    assert.notEqual(rebuilt, b2);
+    const recoveryWrite = mock.writes.find((w) => w.buffer === rebuilt && w.offset === 0 && w.bytes >= 38 * 88);
+    assert.ok(recoveryWrite);
+    const records = new DataView(recoveryWrite.data.buffer, recoveryWrite.data.byteOffset, recoveryWrite.data.byteLength);
+    for (let i = 0; i < 38; i++) {
+      const id = i < 16 ? 1000 + i : i < 18 ? 91000 + i - 16 : 92000 + i - 18;
+      const shift = i < 16 ? i : i < 18 ? i - 16 : i - 18;
+      assert.equal(records.getUint32(i * 88 + 64, true), id);
+      assert.equal(records.getFloat32(i * 88 + 48, true), shift * 2);
+    }
+    await flushNext(null, { message: 'shard-b-oom' });
+    await flushNext(null, null); // the static rebuild's scopes
+    assert.equal(b0.destroyed && b1.destroyed && b2.destroyed, true);
+    assert.equal(rebuilt.destroyed, false);
+    assert.equal(tpl3.instanceBuffer as unknown, rebuilt);
     assert.equal(tpl3.instanceCount, 38);
+    assert.equal(scene3.isInstancedEntity(91000) && scene3.isInstancedEntity(92000), true);
+  });
 
-    // 3b. Chained grows where BOTH A and B reject (A first, then B): B0 must survive and be restored intact!
-    const scene4 = new Scene();
-    scene4.addInstancedShard(mock.device, makeInstancedShard(1, 16, false, 'both-fail'), 0);
-    await flushNext(null, null);
-    const tpl4 = scene4.getInstancedTemplates()[0]!;
-    const baseBuf = tpl4.instanceBuffer as unknown as MockBuffer;
-    const gA = makeInstancedShard(1, 2, false, 'both-fail');
-    gA.instances.forEach((inst, i) => { inst.entityId = 93000 + i; });
-    scene4.addInstancedShard(mock.device, gA, 0);
-    const bufA = tpl4.instanceBuffer as unknown as MockBuffer;
-    const gB = makeInstancedShard(1, 20, false, 'both-fail');
-    gB.instances.forEach((inst, i) => { inst.entityId = 94000 + i; });
-    scene4.addInstancedShard(mock.device, gB, 0);
-    const bufB = tpl4.instanceBuffer as unknown as MockBuffer;
-
-    await flushNext(null, { message: 'grow-a-oom' });
-    assert.equal(baseBuf.destroyed, false, 'base confirmed buffer survives A rejection while B is pending');
-    await flushNext(null, { message: 'grow-b-oom' });
-    assert.equal(baseBuf.destroyed, false, 'base confirmed buffer survives double rejection');
-    assert.equal(bufA.destroyed && bufB.destroyed, true, 'both rejected buffers are destroyed');
-    assert.equal(tpl4.instanceBuffer as unknown, baseBuf, 'template unwinds all the way back to confirmed baseBuf');
-    assert.equal(tpl4.instanceCount, 16, 'instanceCount restores to pre-A confirmed count');
-    assert.equal(scene4.isInstancedEntity(93000), false, 'A occurrences pruned on double unwind');
-    assert.equal(scene4.isInstancedEntity(94000), false, 'B occurrences pruned on double unwind');
+  it('rebuilds a rejected keyed open without removing its occurrences (#12953)', async () => {
+    const mock = createComputeMockDevice();
+    mock.device.pushErrorScope = () => {};
+    let scopes = 0;
+    mock.device.popErrorScope = async () => scopes++ === 0 ? { message: 'oom-open' } : null;
+    const scene1 = new Scene();
+    scene1.addInstancedShard(mock.device, makeInstancedShard(1, 4, false, 'open-oom'), 0);
+    const openTpl = scene1.getInstancedTemplates()[0]!;
+    const oldVb = openTpl.vertexBuffer as unknown as MockBuffer;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(oldVb.destroyed, true);
+    assert.equal(scene1.getInstancedTemplates()[0], openTpl);
+    assert.equal(scene1.isInstancedEntity(1000), true);
   });
 });

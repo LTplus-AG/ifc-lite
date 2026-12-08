@@ -11,7 +11,8 @@ import type { ReleasedMembershipHooks } from './released-template-membership.js'
 import { GeometryChangeSignal } from './geometry-change-signal.js';
 import { SceneTriangleCounts } from './triangle-counts.js';
 import { destroyInstancedTemplateGpu, type InstancedTemplateGPU, type InstancedOccurrence, type InstancedTemplateCpu } from './scene-instance-types.js';
-import { invalidateInstancedRteDeltas } from './instanced-rte.js';
+import { createStaticGpuBuffer } from './gpu-static-upload.js';
+import { createInstancedRteDeltaStream, invalidateInstancedRteDeltas } from './instanced-rte.js';
 import { materializeInstances } from './scene-instance-materialization.js';
 import { InstanceSuppression } from './scene-instance-suppression.js';
 import { createSceneBatch } from './scene-batch-upload.js'; import { getGpuCodecFor, gpuCodec } from './gpu-codec-loader.js';
@@ -3040,7 +3041,7 @@ export class Scene {
     const keyedEligible = !!shard.templateKeys && !this.instancePool.enabled && this.modelTranslations.get(modelIndex).every((v) => v === 0) && !this.modelTranslations.getYaw(modelIndex);
     const routed = this.keyedInstancing.route(shard, prepared, modelIndex, keyedEligible);
     const previousSize = this.instancedEntityMap.size;
-    sceneCodecDevices.set(this, device); const batch = getGpuCodecFor(device)?.inst(device);
+    sceneCodecDevices.set(this, device); const batch = this.instancePool.enabled ? undefined : getGpuCodecFor(device)?.inst(device, createStaticGpuBuffer, createInstancedRteDeltaStream);
     try {
       for (const keyed of routed.keyed) this.keyedInstancing.append(host, device, keyed, modelIndex, late, batch);
       for (const t of routed.plain) uploadInstancedTemplate(host, device, t, modelIndex, late, batch);

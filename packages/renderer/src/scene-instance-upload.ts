@@ -36,11 +36,7 @@ export interface InstanceUploadHost {
   boundingBoxes: Map<number, BoundingBox>;
   modelTranslations: ModelTranslations;
   instancePool: SceneInstancePool;
-  instancedEntityRevision?: number;
-  meshDataMap?: ReadonlyMap<number, unknown>;
-  refreshLiveInstancedTemplates?(): void;
   bumpPickGeometryRevision?(): void;
-  recomputeInstancedWorldAabb?(eid: number, occurrences: readonly InstancedOccurrence[]): void;
 }
 
 /** Ids whose selection or colour override predates occurrences an upload added. */
@@ -133,7 +129,7 @@ export function uploadInstancedTemplate(
     }
     return { templateIndex, template };
   };
-  const codec = getGpuCodecFor(device);
+  const codec = batch && getGpuCodecFor(device);
   if (codec) return codec.tpl(device, host, t, pooled ? poolStandInBuffer : undefined, batch, createStaticGpuBuffer, createInstancedRteDeltaStream, commit);
   const vertexBuffer = createStaticGpuBuffer(device, interleaveTemplateVertices(t.positions, t.normals), GPUBufferUsage.VERTEX);
   let indexBuffer: GPUBuffer | undefined, instanceBuffer: GPUBuffer | undefined, rteDeltas: InstancedRteDeltaStream;

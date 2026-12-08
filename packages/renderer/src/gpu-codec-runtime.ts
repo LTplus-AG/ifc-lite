@@ -12,10 +12,10 @@ import { assembleStreamIndicesGpu, stageSceneBatchBuffersGpu } from './gpu-codec
 import {
   appendKeyedInstanceGpu,
   growKeyedTemplateGpu,
+  beginInstancedCodecBatch,
   openKeyedTemplateBuffersGpu,
   uploadInstancedTemplateGpu,
 } from './gpu-instanced-adapters.js';
-import { InstancedUploadBatch } from './gpu-instanced-codec.js';
 import {
   destroyGpuRteStreamCache,
   extendInstancedRteDeltasGpu,
@@ -30,7 +30,7 @@ const rt: GpuCodecRuntime = {
   batch: stageSceneBatchBuffersGpu,
   asm: assembleStreamIndicesGpu,
   free: (device) => { releaseTopologyDict(device); releaseVertexDict(device); },
-  inst: (device) => new InstancedUploadBatch(device),
+  inst: beginInstancedCodecBatch,
   tpl: uploadInstancedTemplateGpu,
   open: openKeyedTemplateBuffersGpu,
   add: appendKeyedInstanceGpu,

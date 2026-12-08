@@ -12,20 +12,9 @@ import {
   createExpandedTemplateIndexBuffer,
   createExpandedTemplateVertexBuffer,
   encodeExpandInstanceRecords,
-  type InstancedUploadBatch,
+  InstancedUploadBatch,
 } from './gpu-instanced-codec.js';
-import {
-  adjustPendingAppends,
-  cloneBounds,
-  destroyRteLocal,
-  drainPendingGrows,
-  hasPendingBacking,
-  hasPendingGrowInBatch,
-  pruneTemplateOccurrences,
-  recomputeSelectedCount,
-  registerPendingGrow,
-  removeTemplateSlot,
-} from './gpu-instanced-rollback.js';
+import { destroyGpuRteStreamCache } from './gpu-instanced-rte.js';
 import type { StaticGpuBufFn } from './gpu-codec-adapters.js';
 import type { InstancedRenderTemplate } from './instanced-render.js';
 import type { InstancedRteDeltaStream } from './instanced-rte.js';
@@ -66,6 +55,71 @@ export interface KeyedCpuState {
   instanceData: ArrayBuffer;
   canonicalAnchors: Float64Array;
   canonicalMatrixTranslations: Float32Array;
+}
+
+const disabledDevices = new WeakSet<GPUDevice>();
+const rebuiltTemplates = new WeakSet<InstancedTemplateGPU>();
+
+export function beginInstancedCodecBatch(
+  device: GPUDevice,
+  createStatic: StaticGpuBufFn,
+  createRte: (device: GPUDevice, count: number) => InstancedRteDeltaStream,
+): InstancedUploadBatch | undefined {
+  if (disabledDevices.has(device)) return undefined;
+  const batch = new InstancedUploadBatch(device);
+  batch.recoverTemplate = (host, index, template) => recoverTemplate(device, host, index, template, createStatic, createRte);
+  return batch;
+}
+
+function destroyRteLocal(stream: InstancedRteDeltaStream): void {
+  destroyGpuRteStreamCache(stream.gpu);
+  stream.buffer.destroy();
+}
+
+/** Re-upload the current CPU template, including edits and any later appends. */
+function recoverTemplate(
+  device: GPUDevice,
+  host: InstanceUploadHost,
+  index: number,
+  template: InstancedTemplateGPU,
+  createStatic: StaticGpuBufFn,
+  createRte: (device: GPUDevice, count: number) => InstancedRteDeltaStream,
+): void {
+  if (host.instancedTemplates[index] !== template || rebuiltTemplates.has(template)) return;
+  rebuiltTemplates.add(template);
+  disabledDevices.add(device);
+  const cpu = host.instancedTemplateCpu[index];
+  if (!cpu) {
+    device.destroy();
+    return;
+  }
+  const staged: GPUBuffer[] = [];
+  let recovery: InstancedUploadBatch | undefined;
+  try {
+    recovery = new InstancedUploadBatch(device);
+    const vertexBuffer = createStatic(device, interleaveLocal(cpu.positions, cpu.normals), GPUBufferUsage.VERTEX);
+    staged.push(vertexBuffer);
+    const indexBuffer = createStatic(device, cpu.indices, GPUBufferUsage.INDEX);
+    staged.push(indexBuffer);
+    const instanceBuffer = createStatic(device, cpu.instanceData, GPUBufferUsage.VERTEX);
+    staged.push(instanceBuffer);
+    const rteDeltas = createRte(device, cpu.instanceData.byteLength / INSTANCE_STRIDE_BYTES);
+    template.vertexBuffer.destroy();
+    template.indexBuffer.destroy();
+    template.instanceBuffer.destroy();
+    destroyRteLocal(template.rteDeltas);
+    Object.assign(template, { vertexBuffer, indexBuffer, instanceBuffer, rteDeltas });
+    host.bumpPickGeometryRevision?.();
+    recovery.onGpuRejected.push(() => {
+      if (host.instancedTemplates[index] === template) device.destroy();
+    });
+    recovery.finish();
+  } catch (error) {
+    recovery?.abort();
+    for (const buffer of staged) buffer.destroy();
+    console.warn('[Renderer] Static instance recovery failed:', error);
+    device.destroy();
+  }
 }
 
 /** Stage an instanced template's GPU buffers via compute expansion and defer registration on `batch`. */
@@ -131,15 +185,7 @@ export function uploadInstancedTemplateGpu(
       vertexBuffer.destroy(); finalIndex.destroy(); finalInst.destroy(); destroyRteLocal(rteDeltas);
     });
     batch.onGpuRejected.push(() => {
-      if (!published) return;
-      const { templateIndex, template } = published;
-      if (host.instancedTemplates[templateIndex] !== template) return;
-      host.instancePool.pool?.removeTemplate(templateIndex);
-      removeTemplateSlot(host, templateIndex);
-      pruneTemplateOccurrences(host, templateIndex, 0, t.entityIds);
-      vertexBuffer.destroy(); finalIndex.destroy(); finalInst.destroy(); destroyRteLocal(rteDeltas);
-      host.refreshLiveInstancedTemplates?.();
-      host.bumpPickGeometryRevision?.();
+      if (published) batch.recoverTemplate?.(host, published.templateIndex, published.template);
     });
   } else {
     commit(vertexBuffer, finalIndex, finalInst, rteDeltas);
@@ -178,21 +224,22 @@ export function openKeyedTemplateBuffersGpu(
   }
   const finalIndex = indexBuffer!;
   if (batch) {
-    const rollbackOpen = (): void => {
+    batch.onSubmitFailed.push(() => {
       const current = host.instancedTemplates[templateIndex];
-      if (!current || current.vertexBuffer !== vertexBuffer) return;
-      const existingSlot = slots.get(slotKey) as KeyedSlotState | undefined;
-      if (existingSlot?.templateIndex === templateIndex) slots.delete(slotKey);
-      removeTemplateSlot(host, templateIndex);
-      pruneTemplateOccurrences(host, templateIndex, 0);
-      drainPendingGrows(current);
-      vertexBuffer.destroy(); finalIndex.destroy();
-      current.instanceBuffer.destroy(); destroyRteLocal(current.rteDeltas);
-      host.refreshLiveInstancedTemplates?.();
-      host.bumpPickGeometryRevision?.();
-    };
-    batch.onSubmitFailed.push(rollbackOpen);
-    batch.onGpuRejected.push(rollbackOpen);
+      if (current?.vertexBuffer === vertexBuffer) {
+        slots.delete(slotKey);
+        host.instancedTemplates[templateIndex] = undefined;
+        host.instancedTemplateCpu[templateIndex] = undefined;
+      }
+      vertexBuffer.destroy();
+      finalIndex.destroy();
+      backing.instanceBuffer.destroy();
+      destroyRteLocal(backing.rteDeltas);
+    });
+    batch.onGpuRejected.push(() => {
+      const current = host.instancedTemplates[templateIndex];
+      if (current?.vertexBuffer === vertexBuffer) batch.recoverTemplate?.(host, templateIndex, current);
+    });
   }
   return [vertexBuffer, finalIndex, backing];
 }
@@ -217,40 +264,17 @@ export function appendKeyedInstanceGpu(
     device.queue.writeBuffer(targetBuf, count * INSTANCE_STRIDE_BYTES, new Uint8Array(chunk.instanceBuffer, 0, n * INSTANCE_STRIDE_BYTES));
   }
   const prevAnchorsView = template.canonicalAnchors, prevMatTransView = cpu.canonicalMatrixTranslations;
-  const prevBounds = cloneBounds(template.bounds), prevMaxOccRadius = template.maxOccRadius;
   template.instanceCount = count + n;
   template.canonicalAnchors = cpu.canonicalAnchors = nextAnchorsView;
   cpu.canonicalMatrixTranslations = nextMatTransView;
   if (batch) {
-    adjustPendingAppends(targetBuf, 1);
-    let settled = false;
-    const releasePending = (): void => { if (!settled) { settled = true; adjustPendingAppends(targetBuf, -1); } };
-    const rollbackAppend = (clearMap: boolean): void => {
-      releasePending();
-      if (host.instancedTemplates[templateIndex] !== template) return;
-      if (template.canonicalAnchors === nextAnchorsView) {
-        template.instanceCount = count;
-        template.canonicalAnchors = cpu.canonicalAnchors = prevAnchorsView;
-        cpu.canonicalMatrixTranslations = prevMatTransView;
-        template.bounds = prevBounds; template.maxOccRadius = prevMaxOccRadius;
-        if (clearMap) {
-          pruneTemplateOccurrences(host, templateIndex, count * INSTANCE_STRIDE_BYTES, chunk.entityIds);
-          recomputeSelectedCount(host, templateIndex, template);
-          host.bumpPickGeometryRevision?.();
-        }
-        return;
-      }
-      // A later non-grow batch advanced past us on the same confirmed buffer: repair this slice from CPU `instanceData`.
-      if (clearMap && !hasPendingGrowInBatch(template, batch) && template.instanceBuffer === targetBuf && template.instanceCount >= count + n) {
-        try {
-          device.queue.writeBuffer(targetBuf, count * INSTANCE_STRIDE_BYTES, new Uint8Array(cpu.instanceData, count * INSTANCE_STRIDE_BYTES, n * INSTANCE_STRIDE_BYTES));
-        } catch { /* swallow-ok: device lost or invalid during rejection repair */ }
-      }
-    };
     batch.onCommitted.push(commitAppend);
-    batch.onGpuConfirmed.push(releasePending);
-    batch.onSubmitFailed.push(() => rollbackAppend(false));
-    batch.onGpuRejected.push(() => rollbackAppend(true));
+    batch.onSubmitFailed.push(() => {
+      template.instanceCount = count;
+      template.canonicalAnchors = cpu.canonicalAnchors = prevAnchorsView;
+      cpu.canonicalMatrixTranslations = prevMatTransView;
+    });
+    batch.onGpuRejected.push(() => batch.recoverTemplate?.(host, templateIndex, template));
   } else {
     commitAppend();
   }
@@ -271,51 +295,43 @@ export function growKeyedTemplateGpu(
   const oldBuf = template.instanceBuffer, oldRte = template.rteDeltas, oldData = cpu.instanceData;
   const oldCap = slot.capacity, oldAnchors = slot.anchors, oldMatTrans = slot.matrixTranslations;
   const oldAnchorsView = template.canonicalAnchors, oldMatTransView = cpu.canonicalMatrixTranslations;
-  const oldBounds = cloneBounds(template.bounds), oldMaxOccRadius = template.maxOccRadius;
   const data = new ArrayBuffer(capacity * INSTANCE_STRIDE_BYTES);
   new Uint8Array(data).set(new Uint8Array(oldData, 0, count * INSTANCE_STRIDE_BYTES));
   const next = allocBacking(device, capacity);
   next.anchors.set(oldAnchors.subarray(0, count * 3));
   next.matrixTranslations.set(oldMatTrans.subarray(0, count * 3));
-  const oldBufPending = hasPendingBacking(template, oldBuf);
-  let deferredCommit = false;
-  const registerGpuLifetime = (): void => {
-    deferredCommit = true;
-    registerPendingGrow(host, slot, template, cpu, {
-      batch: batch!, oldBuf, oldRte, oldData, oldCount: count, oldCap, oldAnchors, oldMatTrans,
-      oldAnchorsView, oldMatTransView, oldBounds, oldMaxOccRadius,
-    }, next);
-  };
-  if (count > 0) {
-    // Never GPU-copy prefix from an unconfirmed backing; upload authoritative CPU `data` instead.
-    const canCopy = !oldBufPending && typeof device.createCommandEncoder === 'function'
-      && typeof oldBuf.usage === 'number' && (oldBuf.usage & GPUBufferUsage.COPY_SRC) !== 0;
-    if (canCopy) {
-      if (batch) {
-        let enc: GPUCommandEncoder;
-        try { enc = batch.getEncoder(); } catch (err) { next.instanceBuffer.destroy(); destroyRteLocal(next.rteDeltas); throw err; }
-        try { enc.copyBufferToBuffer(oldBuf, 0, next.instanceBuffer, 0, count * INSTANCE_STRIDE_BYTES); }
-        catch (err) { batch.retired.push(next.instanceBuffer); destroyRteLocal(next.rteDeltas); throw err; }
-        registerGpuLifetime();
+  const retireOld = (): void => { oldBuf.destroy(); destroyRteLocal(oldRte); };
+  const discardNext = (): void => { next.instanceBuffer.destroy(); destroyRteLocal(next.rteDeltas); };
+  try {
+    if (count > 0) {
+      if (batch && typeof oldBuf.usage === 'number' && (oldBuf.usage & GPUBufferUsage.COPY_SRC) !== 0) {
+        batch.getEncoder().copyBufferToBuffer(oldBuf, 0, next.instanceBuffer, 0, count * INSTANCE_STRIDE_BYTES);
       } else {
-        try {
-          const enc = device.createCommandEncoder({ label: 'keyed-inst-grow' });
-          enc.copyBufferToBuffer(oldBuf, 0, next.instanceBuffer, 0, count * INSTANCE_STRIDE_BYTES);
-          device.queue.submit([enc.finish()]);
-        } catch (err) { next.instanceBuffer.destroy(); destroyRteLocal(next.rteDeltas); throw err; }
-        oldBuf.destroy();
+        device.queue.writeBuffer(next.instanceBuffer, 0, data, 0, count * INSTANCE_STRIDE_BYTES);
       }
-    } else {
-      try { device.queue.writeBuffer(next.instanceBuffer, 0, data, 0, count * INSTANCE_STRIDE_BYTES); }
-      catch (err) { next.instanceBuffer.destroy(); destroyRteLocal(next.rteDeltas); throw err; }
-      if (batch) registerGpuLifetime(); else oldBuf.destroy();
     }
-  } else if (batch) {
-    registerGpuLifetime();
-  } else {
-    oldBuf.destroy();
+  } catch (error) {
+    discardNext();
+    throw error;
   }
-  if (!deferredCommit) destroyRteLocal(oldRte);
+  if (batch) {
+    batch.onGpuConfirmed.push(retireOld);
+    batch.onGpuRejected.push(() => {
+      retireOld();
+      batch.recoverTemplate?.(host, slot.templateIndex, template);
+    });
+    batch.onSubmitFailed.push(() => {
+      discardNext();
+      template.instanceBuffer = oldBuf;
+      template.rteDeltas = oldRte;
+      cpu.instanceData = oldData;
+      template.canonicalAnchors = cpu.canonicalAnchors = oldAnchorsView;
+      cpu.canonicalMatrixTranslations = oldMatTransView;
+      Object.assign(slot, { capacity: oldCap, anchors: oldAnchors, matrixTranslations: oldMatTrans });
+    });
+  } else {
+    retireOld();
+  }
   template.instanceBuffer = next.instanceBuffer;
   template.rteDeltas = next.rteDeltas;
   cpu.instanceData = data;

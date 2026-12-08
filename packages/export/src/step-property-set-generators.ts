@@ -141,7 +141,7 @@ export function generatePropertySetEntities(
   random?: RandomSource,
   sourceMembers?: ReadonlyMap<string, ReadonlyMap<string, readonly number[]>>,
   canReferenceSourceMember: (id: number) => boolean = willBeEmitted,
-  sourceUnits?: ReadonlyMap<string, ReadonlyMap<string, number>>,
+  sourceUnits?: ReadonlyMap<string, ReadonlyMap<string, readonly (number | null)[]>>,
   sourceText?: ReadonlyMap<string, SourceSetText>,
   sourceEnums?: ReadonlyMap<string, ReadonlyMap<string, SourceEnumeration>>,
 ): { lines: string[]; count: number; generatedTypeOwnedPsetIds: Map<string, number> } {
@@ -227,7 +227,12 @@ export function generatePropertySetEntities(
       // derived unit would be re-emitted as `$` (the property would then read in
       // the project unit). `sourceUnits` only holds members whose edit named no
       // unit, so reuse does not depend on the overlay carrying a unit symbol.
-      const sourceUnitId = sourceUnits?.get(pset.name)?.get(prop.name);
+      // Each occurrence of a repeated name keeps its own unit, in set order. An edited name has no reusable
+      // members, so it shares `occurrences` with them.
+      const units = sourceUnits?.get(pset.name)?.get(prop.name);
+      const unitOccurrence = occurrences.get(prop.name) ?? 0;
+      if (units) occurrences.set(prop.name, unitOccurrence + 1);
+      const sourceUnitId = units?.[unitOccurrence] ?? undefined;
       const unitId = sourceUnitId !== undefined && canReferenceSourceMember(sourceUnitId)
         ? sourceUnitId
         : prop.unit ? findUnitId(ctx, prop.unit, effective) : null;

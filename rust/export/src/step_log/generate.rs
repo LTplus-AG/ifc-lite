@@ -16,7 +16,7 @@ use crate::step_text::quoted;
 
 use super::base::{pvt, qty, PSet, Prop, QSet};
 use super::collect::Collected;
-use super::cow::{next_source_member, SourceEnums, SourceEnumeration, SourceMembers, SourceUnits};
+use super::cow::{next_occurrence, SourceEnums, SourceEnumeration, SourceMembers, SourceUnits};
 use super::jsval::{to_step_real, JsVal};
 use super::ledger::Kind;
 use super::nominal::serialize_nominal_value_with_override;
@@ -190,7 +190,7 @@ fn pset_lines(
         for prop in &pset.properties {
             // An unedited property keeps its source atom, and with it its IFC
             // class, when that atom is written (#5794).
-            let reused = next_source_member(members, &mut occurrences, &prop.name);
+            let reused = next_occurrence(members, &mut occurrences, &prop.name);
             if let Some(atom) = reused.filter(|&a| pass.will_be_emitted(a) && !pass.skip.contains(&a)) {
                 refs.push(format!("#{atom}"));
                 continue;
@@ -212,10 +212,9 @@ fn pset_lines(
             // A unit the edit did not name stays the source member's own
             // `Unit` reference; `unit_token` resolves length units only. The
             // collector only records such members, whatever symbol the overlay carries.
-            let source_unit = source_units
-                .get(&pset.name)
-                .and_then(|m| m.get(&prop.name))
-                .copied()
+            // An edited name has no reusable members, so it shares `occurrences` with them.
+            let source_unit = next_occurrence(source_units.get(&pset.name), &mut occurrences, &prop.name)
+                .flatten()
                 .filter(|&u| pass.will_be_emitted(u) && !pass.skip.contains(&u));
             let unit = match source_unit {
                 Some(u) => format!("#{u}"),

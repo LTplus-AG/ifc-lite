@@ -249,7 +249,7 @@ describe('the limits of an enumerated edit (#12552 review)', () => {
         { name: 'Status', value: 'EXISTING', type: PropertyValueType.String },
       ],
     }];
-    const sourceUnits = new Map([['Pset_WallCommon', new Map([['Mass', 99]])]]);
+    const sourceUnits = new Map([['Pset_WallCommon', new Map([['Mass', [99]]])]]);
     const sourceText = new Map([['Pset_WallCommon', { description: "'Wall desc'" }]]);
     const sourceEnums = new Map([['Pset_WallCommon', new Map([['Status', { ref: 20, tokens: new Map([['EXISTING', "IFCLABEL('EXISTING')"]]) }]])]]);
     const canRef = (id: number) => id === 99 || id === 20;

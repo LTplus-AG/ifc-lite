@@ -24,8 +24,8 @@ use super::refilter::detach_related_objects;
 
 /// Property name -> source member atom ids in set order, per regenerated set name.
 pub(crate) type SourceMembers = HashMap<String, HashMap<String, Vec<u32>>>;
-/// Edited property name -> its source member's `Unit` reference, per regenerated set name.
-pub(crate) type SourceUnits = HashMap<String, HashMap<String, u32>>;
+/// Edited property name -> each occurrence's source `Unit` reference in set order, per regenerated set name.
+pub(crate) type SourceUnits = HashMap<String, HashMap<String, Vec<Option<u32>>>>;
 
 /// `IfcProperty.Name`: a positional edit of this slot renames the member.
 pub(crate) const PROPERTY_NAME_SLOT: usize = 0;
@@ -200,12 +200,12 @@ pub(crate) fn unmodified_source_members(pass: &Pass<'_, '_>, entity: u32, set_na
     members
 }
 
-/// `liveSourceIds(name)[occurrence]`: the source atom of `name`'s next occurrence in one regenerated set.
-pub(crate) fn next_source_member<'n>(members: Option<&HashMap<String, Vec<u32>>>, seen: &mut HashMap<&'n str, usize>, name: &'n str) -> Option<u32> {
-    let ids = members?.get(name)?;
+/// What `name`'s next occurrence in one regenerated set reuses from `lists` (`liveSourceIds(name)[occurrence]`).
+pub(crate) fn next_occurrence<'n, T: Copy>(lists: Option<&HashMap<String, Vec<T>>>, seen: &mut HashMap<&'n str, usize>, name: &'n str) -> Option<T> {
+    let items = lists?.get(name)?;
     let occurrence = seen.entry(name).or_insert(0);
     *occurrence += 1;
-    ids.get(*occurrence - 1).copied()
+    items.get(*occurrence - 1).copied()
 }
 
 /// `editedSourceEnumerations`: property name -> the enumeration of each member
@@ -299,33 +299,33 @@ pub(crate) fn edited_source_enumerations(
 /// reference, for every member the session EDITED without naming a unit of its
 /// own. An edit changes the value, not the unit it is measured in, and a
 /// regenerated member can only name a length unit from the symbol it carries.
-pub(crate) fn edited_source_member_units(pass: &Pass<'_, '_>, entity: u32, set_name: &str, set: u32, renamed: Option<&HashMap<u32, String>>) -> HashMap<String, u32> {
-    let mut units = HashMap::new();
+/// A repeated name lists every live occurrence in set order, `None` where that
+/// occurrence carries no unit to keep, as the base lists the rows.
+pub(crate) fn edited_source_member_units(pass: &Pass<'_, '_>, entity: u32, set_name: &str, set: u32, renamed: Option<&HashMap<u32, String>>) -> HashMap<String, Vec<Option<u32>>> {
+    let mut units: HashMap<String, Vec<Option<u32>>> = HashMap::new();
     let Some(line) = pass.src.line(set) else { return units };
-    let mut seen: HashSet<String> = HashSet::new();
     for member in readers::property_ids_in_set(&line) {
         if pass.overlay.tombstones.contains(&member) {
             continue;
         }
         let Some((ty, attrs)) = pass.src.entity(member) else { continue };
         let Some(name) = member_name(renamed, member, &attrs) else { continue };
-        if !seen.insert(name.to_string()) {
-            continue;
-        }
         let Some(edit) = pass.overlay.props.get(&(entity, set_name.to_string(), name.to_string())) else { continue };
-        // A member renamed where the base kept its source name is not the property edited under that name.
-        if edit.unit.is_some() || (!renamed.is_some_and(|r| r.contains_key(&member)) && attribute_edited(pass, member, PROPERTY_NAME_SLOT, "Name")) {
+        if edit.unit.is_some() {
             continue;
         }
         let slot = match ty.to_uppercase().as_str() {
-            "IFCPROPERTYBOUNDEDVALUE" => 4,
-            "IFCPROPERTYSINGLEVALUE" | "IFCPROPERTYLISTVALUE" => 3,
-            _ => continue,
+            "IFCPROPERTYBOUNDEDVALUE" => Some(4),
+            "IFCPROPERTYSINGLEVALUE" | "IFCPROPERTYLISTVALUE" => Some(3),
+            _ => None,
         };
-        if let Some(JsVal::Num(n)) = attrs.get(slot) {
-            units.insert(name.to_string(), *n as u32);
-        }
+        // A member renamed where the base kept its source name is not the property edited under that name.
+        let unit = slot.and_then(|s| attrs.get(s)).and_then(JsVal::as_num).map(|n| n as u32).filter(|_| {
+            renamed.is_some_and(|r| r.contains_key(&member)) || !attribute_edited(pass, member, PROPERTY_NAME_SLOT, "Name")
+        });
+        units.entry(name.to_string()).or_default().push(unit);
     }
+    units.retain(|_, list| list.iter().any(Option::is_some));
     units
 }
 

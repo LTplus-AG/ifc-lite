@@ -281,7 +281,9 @@ export function editedSourceEnumerations(
  * length unit from the symbol the overlay carries, so a mass, angle or
  * derived unit would otherwise come back as `$`. Members the session did not
  * touch are referenced whole (see {@link unmodifiedSourceMembers}) and need
- * no entry. `IfcPropertyBoundedValue` keeps its `Unit` one slot later.
+ * no entry. `IfcPropertyBoundedValue` keeps its `Unit` one slot later. A
+ * repeated name lists every live occurrence in set order, `null` where that
+ * occurrence carries no unit to keep, as the base lists the rows.
  */
 export function editedSourceMemberUnits(
   ctx: PropertySetContext,
@@ -290,11 +292,10 @@ export function editedSourceMemberUnits(
   setName: string,
   setId: number,
   renamed?: ReadonlyMap<number, string>,
-): Map<string, number> {
-  const units = new Map<string, number>();
+): Map<string, Array<number | null>> {
+  const units = new Map<string, Array<number | null>>();
   const extractor = ctx.entityExtractor;
   if (!extractor || typeof view.getPropertyMutation !== 'function') return units;
-  const seen = new Set<string>();
   for (const memberId of getPropertyIdsInSet(ctx, setId)) {
     if (typeof view.isDeleted === 'function' && view.isDeleted(memberId)) continue;
     // @raw-entity-enumeration-ok point lookup for a source member's Name and Unit
@@ -302,18 +303,20 @@ export function editedSourceMemberUnits(
     if (!ref || !ctx.isReadableSourceRef(ref)) continue;
     const entity = extractor.extractEntity(ref);
     const name = renamed?.get(memberId) ?? entity?.attributes[0];
-    if (!entity || typeof name !== 'string' || seen.has(name)) continue;
-    seen.add(name);
+    if (!entity || typeof name !== 'string') continue;
     const mutation = view.getPropertyMutation(entityId, setName, name);
     if (mutation === undefined || mutation.unit !== undefined) continue;
-    // A member renamed where the base kept its source name is not the property edited under that name.
-    if (!renamed?.has(memberId) && attributeEdited(view, memberId, PROPERTY_NAME_SLOT, 'Name')) continue;
     const type = entity.type.toUpperCase();
     const slot = type === 'IFCPROPERTYBOUNDEDVALUE' ? 4
       : type === 'IFCPROPERTYSINGLEVALUE' || type === 'IFCPROPERTYLISTVALUE' ? 3 : -1;
     const unitRef = slot >= 0 ? entity.attributes[slot] : undefined;
-    if (typeof unitRef === 'number') units.set(name, unitRef);
+    // A member renamed where the base kept its source name is not the property edited under that name.
+    const unit = typeof unitRef === 'number' && (renamed?.has(memberId) || !attributeEdited(view, memberId, PROPERTY_NAME_SLOT, 'Name')) ? unitRef : null;
+    const list = units.get(name);
+    if (list) list.push(unit);
+    else units.set(name, [unit]);
   }
+  for (const [name, list] of units) if (list.every((unit) => unit === null)) units.delete(name);
   return units;
 }
 

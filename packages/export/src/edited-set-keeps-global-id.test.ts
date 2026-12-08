@@ -208,10 +208,10 @@ describe('an edited property set keeps its GlobalId (#12616)', () => {
   const addPset = (v: MutablePropertyView) => v.setProperty(WALL, 'Pset_New_B', 'Z', 'z', PropertyValueType.Label);
   const addQset = (v: MutablePropertyView) => v.setQuantity(WALL, 'Qto_New_B', 'Length', 2, QuantityType.Length);
   it.each([
-    ['a new set on the same element', WALL, addPset],
-    ['a new set on an element written first', OTHER_WALL, addPset],
-    ['a new quantity set', WALL, addQset],
-  ] as const)('a seeded export keeps an edited set\'s GlobalId and draws no copy of it for %s', async (_, host, add) => {
+    ['a new set on the same element', WALL, addPset, 'IFCPROPERTYSET'],
+    ['a new set on an element written first', OTHER_WALL, addPset, 'IFCPROPERTYSET'],
+    ['a new quantity set', WALL, addQset, 'IFCELEMENTQUANTITY'],
+  ] as const)('a seeded export keeps an edited set\'s GlobalId and draws no copy of it for %s', async (_, host, add, addedType) => {
     const saved = await exportEdited(SOURCE, (v) => v.setProperty(host, 'Pset_New_A', 'X', 'x', PropertyValueType.Label), seededRandom(8453));
     const text = await exportEdited(saved, (v) => {
       v.setProperty(host, 'Pset_New_A', 'X', 'y', PropertyValueType.Label);
@@ -220,7 +220,7 @@ describe('an edited property set keeps its GlobalId (#12616)', () => {
     expect(text).toContain("IFCLABEL('y')");
     expect(globalIdOf(recordsOf(text, 'IFCPROPERTYSET', 'Pset_New_A')[0]))
       .toBe(globalIdOf(recordsOf(saved, 'IFCPROPERTYSET', 'Pset_New_A')[0]));
-    expect(text).toMatch(/'(Pset|Qto)_New_B'/);
+    expect(recordsOf(text, addedType).filter((l) => /'(Pset|Qto)_New_B'/.test(l))).toHaveLength(1);
     expectNoGlobalIdTwice(text);
   });
 

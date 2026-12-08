@@ -157,7 +157,7 @@ impl Scan<'_, '_> {
     #[inline(always)]
     fn visit(&mut self, id: u32, type_name: &str, start: usize, end: usize) {
         self.out.total_entities += 1;
-        if let Some(ifc_type) = crate::georeferencing::georeferencing_candidate_type(type_name) {
+        if let Some(ifc_type) = ifc_lite_core::GeoRefExtractor::candidate_type(type_name) {
             self.out.georeferencing_candidates.push((id, ifc_type));
         }
         if let Some(index) = &mut self.inline_index {

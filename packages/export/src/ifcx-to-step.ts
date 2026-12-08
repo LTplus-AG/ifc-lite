@@ -239,9 +239,7 @@ export function exportIfcxToStep(
   const applyEdits = options.applyIfcxEdits !== false;
   let header: IfcxStepHeader | null = null;
   for (const [path, candidate] of headerByPath) {
-    if (applyEdits && deletedFlagByPath.get(path) === true) {
-      throw new Error(`Cannot tombstone STEP provenance carrier "${path}".`);
-    }
+    if (applyEdits && deletedFlagByPath.get(path) === true) continue;
     header = candidate;
   }
   if (!header) {

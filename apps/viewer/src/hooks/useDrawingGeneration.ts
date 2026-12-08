@@ -31,6 +31,7 @@ import { getWholeSourceForWorker, parseProfilesFlat } from '@/lib/overlay-parse/
 import { placedConstructionProfiles } from '@/lib/model-placement/construction-profiles';
 import { buildProfileEntries, warnAboutSkippedProfiles } from '@/lib/overlay-parse/profile-entries.js';
 import { type SymbolicDrawingLine } from '@/lib/overlay-parse/symbolic-drawing-lines.js';
+import { orientSymbolicDrawingLines } from './orientSymbolicDrawingLines.js';
 import type { SpatialHierarchy } from '@ifc-lite/data';
 import * as IfcWasm from '@ifc-lite/wasm';
 import { customPlaneCenter, toGlobalIdFromModels, useViewerStore } from '@/store';
@@ -603,30 +604,9 @@ export function useDrawingGeneration({
           }
         }
 
-        // When the user toggles `sectionPlane.flipped` on a cardinal axis,
-        // the cutter negates the 2D U axis (see `projectTo2D` in
-        // @ifc-lite/drawing-2d/math.ts and `data[6] = flipU` in the GPU
-        // cutter). Symbolic primitives come out of WASM in the cutter's
-        // UNFLIPPED basis — for the plan ('y') case `(line.x = worldX − rtc,
-        // line.y = −worldY + rtc)` — so on a flipped section the cut
-        // polygons land at −X while the symbolic lines stay at +X. The
-        // result the user reported: annotations sitting NEXT TO the model
-        // as if they were mirrored across the model's centre, instead of
-        // staying with the cut. Mirror symbolic X here to match the cutter
-        // for cardinal flipped sections. Custom face-pick planes use
-        // `projectTo2DBasis` (no U flip), so leave them untouched —
-        // symbolic alignment on an arbitrary basis is a separate problem
-        // and out of scope for this fix.
-        const mirrorSymbolicX = sectionPlane.flipped && !sectionPlane.custom;
-        const orientedSymbolicLines: SymbolicDrawingLine[] = mirrorSymbolicX
-          ? symbolicLines.map((line) => ({
-              ...line,
-              line: {
-                start: { x: -line.line.start.x, y: line.line.start.y },
-                end:   { x: -line.line.end.x,   y: line.line.end.y   },
-              },
-            }))
-          : symbolicLines;
+        const orientedSymbolicLines = orientSymbolicDrawingLines(
+          symbolicLines, sectionPlane.flipped && !sectionPlane.custom,
+        );
 
         // Cull annotations to a thin view-depth slab IN FRONT of the cut.
         //

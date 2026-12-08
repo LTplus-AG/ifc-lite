@@ -11,6 +11,7 @@
 
 import { EntityExtractor } from './entity-extractor.js';
 import { CompactEntityIndex } from './compact-entity-index.js';
+import { LazyByTypeMap } from './lazy-by-type-map.js';
 import type { IfcDataStore } from './columnar-parser.js';
 import {
     extractIfc4Georeferencing,
@@ -28,7 +29,7 @@ import { getString } from './attribute-helpers.js';
  *
  * Memoized per store. When IfcMapConversion/IfcProjectedCRS claim no georeference
  * (e.g. IFC2x3 files that carry CRS in ePSet_MapConversion) the underlying
- * scan considers every IfcPropertySet to match by name. A conservative
+ * scan considers every IfcPropertySet to match by name. A conservative resident
  * byte filter skips ordinary names without decoding their property lists.
  * The viewer calls this on the load/render path (ViewportContainer's Cesium-availability check), which
  * re-runs on every streamed geometry batch, so without caching the cost is
@@ -212,11 +213,14 @@ function loadGeorefPropertySets(store: IfcDataStore, loaded: LoadedGeorefEntitie
     const names = new Set<GeorefPsetKey>();
     const childIds = new Set<number>();
     const compactById = byId instanceof CompactEntityIndex ? byId : null;
-    // Order non-resident (block-compressed) scans by byte offset when expressIds
-    // are out of file order so BlockStore walks each 64 KiB block once; retain
-    // original psetIds index so first-wins precedence stays identical.
+    // An out-of-core load (lazy type index over a block-compressed source) byte-filters
+    // every pset too; every other load, compacted sources included, scans as before.
+    const outOfCore = !source.isResident && byType instanceof LazyByTypeMap;
+    // Order out-of-core scans by byte offset when expressIds are out of file order
+    // so BlockStore walks each 64 KiB block once; retain original psetIds index so
+    // first-wins precedence stays identical.
     const scanOrder = (() => {
-        if (source.isResident || psetIds.length <= 64) return null;
+        if (!outOfCore || psetIds.length <= 64) return null;
         let monotonic = true;
         let prev = -1;
         const offsets = new Uint32Array(psetIds.length);
@@ -238,10 +242,9 @@ function loadGeorefPropertySets(store: IfcDataStore, loaded: LoadedGeorefEntitie
         const id = psetIds[origIdx];
         const range = compactById ? compactById.getByteRange(id) : byId.get(id);
         if (!range) continue;
-        // Raw byte pre-filter runs on BOTH resident and block-compressed sources:
-        // on non-matching psets (99.99%+ of models) it skips decodeUtf8 and full
-        // STEP parsing, while matching psets hit BlockStore's hot 1-block register.
-        if (!mayContainGeorefName(source.slice(range.byteOffset, range.byteOffset + range.byteLength))) continue;
+        // On non-matching psets (99.99%+ of models) the pre-filter skips decodeUtf8 and
+        // full STEP parsing; out of core, matching psets hit BlockStore's hot block.
+        if ((source.isResident || outOfCore) && !mayContainGeorefName(source.slice(range.byteOffset, range.byteOffset + range.byteLength))) continue;
         const ref = byId.get(id);
         if (!ref) continue;
         const entity = extractor.extractEntity(ref);
@@ -284,8 +287,8 @@ function loadGeorefPropertySets(store: IfcDataStore, loaded: LoadedGeorefEntitie
  * escape may encode part of that prefix, so a backslash always keeps the full
  * decoder. Matches anywhere (including comments/other attributes) also keep it;
  * only the canonical decoder decides whether Name actually identifies an ePSet.
- * Runs on both resident and block-compressed sources so non-matching property
- * sets skip UTF-8 decoding and full STEP parsing.
+ * Runs on resident sources and out-of-core block-compressed ones, so non-matching
+ * property sets skip UTF-8 decoding and full STEP parsing.
  */
 function mayContainGeorefName(bytes: Uint8Array): boolean {
     for (let i = 0; i < bytes.length; i++) {

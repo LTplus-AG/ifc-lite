@@ -10014,6 +10014,7 @@
     "isKnownType: function",
     "isQueryableObjectType: function",
     "isSourceBytes: function",
+    "isUnrepresentableNumericValue: function",
     "materialAssignmentsAvailable: function",
     "measureUnit: function",
     "mergeInheritedPropertySets: function",
@@ -10034,6 +10035,7 @@
     "quantitySiScale: function",
     "readCurrentProjectUnits: function",
     "readCurrentTypeQuantities: function",
+    "readEPSetMapConversion: function",
     "ref: function",
     "resolveAllMaterialDefIds: function",
     "resolveEffectiveEntityRecord: function",
@@ -11006,6 +11008,8 @@
     "NetworkRequestInit: interface",
     "NetworkResponse: interface",
     "SANDBOX_CONSOLE_LEVELS: const",
+    "SEMANTIC_RULE_CEILINGS: const",
+    "SEMANTIC_RULE_DEFAULTS: const",
     "Sandbox: class",
     "SandboxAbortError: class",
     "SandboxConfig: interface",
@@ -11014,13 +11018,29 @@
     "SandboxPermissions: interface",
     "ScriptError: class",
     "ScriptResult: interface",
+    "SemanticDeniedError: class",
+    "SemanticQueryResult: interface",
+    "SemanticRdfFormat: type",
+    "SemanticRdfInput: interface",
+    "SemanticRuleLimits: interface",
+    "SemanticRuleMetrics: interface",
+    "SemanticRuleOperation: interface",
+    "SemanticRuleRequest: interface",
+    "SemanticRuleResult: interface",
+    "SemanticRuleRunner: type",
+    "SemanticRuleStepResult: interface",
+    "SemanticSelectQuery: interface",
+    "SemanticShaclFinding: interface",
+    "SemanticTerm: interface",
     "buildBridge: function",
     "coreNetworkRequest: function",
     "createSandbox: function",
+    "hasSemanticEvaluateGrant: function",
     "isHostGranted: function",
     "isSandboxRuntimeAborted: function",
     "marshalValue: function",
-    "transpileTypeScript: function"
+    "transpileTypeScript: function",
+    "validateSemanticRuleRequest: function"
   ],
   "@ifc-lite/sandbox/network": [
     "FetchTransport: type",
@@ -11632,6 +11652,14 @@
     "validateJson: function",
     "validateLinks: function",
     "vocabularyTurtle: function"
+  ],
+  "@ifc-lite/semantic/rules": [
+    "CompiledShaclCheck: interface",
+    "CompiledShaclProgram: interface",
+    "SemanticRuleEvalOptions: interface",
+    "compileShaclShapes: function",
+    "evaluateSemanticRules: function",
+    "setCompiledSemanticWasmModule: function"
   ],
   "@ifc-lite/semantic/server": [
     "RelayOptions: interface",
@@ -15856,6 +15884,14 @@
     "default: function",
     "exportCityJson: function",
     "exportRhinoScene: function",
+    "initSync: function"
+  ],
+  "@ifc-lite/wasm/semantic": [
+    "InitInput: type",
+    "InitOutput: interface",
+    "SemanticGraph: class",
+    "SyncInitInput: type",
+    "default: function",
     "initSync: function"
   ],
   "create-ifc-lite": []

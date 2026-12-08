@@ -206,6 +206,7 @@ pub(crate) mod tessellation;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 pub mod space_dcel;
+pub mod space_index;
 pub mod space_portal;
 pub mod space_volume;
 pub(crate) mod triangulation;
@@ -311,7 +312,7 @@ pub use void_index::{
     build_aggregate_children_index, compute_parts_to_skip, propagate_voids_to_parts,
     propagate_voids_via_aggregates, VoidIndex,
 };
-pub use void_rels::{compute_parts_to_skip_with_index, resolve_void_index, void_index_from_content};
+pub use void_rels::{compute_parts_to_skip_with_index, fold_aggregate_rels, resolve_void_index, void_index_from_content};
 
 mod exact_topology;
 

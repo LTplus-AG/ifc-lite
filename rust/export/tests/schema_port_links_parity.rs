@@ -142,3 +142,17 @@ fn refuses_property_mutations_targeting_omitted_port_nesting_12559() {
     assert!(defs[0].contains("(#2),"), "{}", defs[0]);
     assert!(!defs[0].contains("(#5),"), "{}", defs[0]);
 }
+
+#[test]
+fn refuses_a_load_configuration_still_referenced_by_a_port_connection_12587() {
+    let data = format!("{IFC4}\n\
+        #9=IFCRELCONNECTSPORTTOELEMENT('6ZvctVUKr0kugbFTf53O9L',#20,$,$,#3,#2);\n\
+        #20=IFCSTRUCTURALLOADCONFIGURATION($,(),$);");
+    let src = source(&data);
+    let opts = StepOptions { schema: Some("IFC2X3".into()), ..Default::default() };
+    let direct = export_step_with_diagnostics(src.as_bytes(), &opts).unwrap_err();
+    let logged = export_step_with_log(src.as_bytes(), &opts, &Default::default()).unwrap_err();
+    for err in [direct.to_string(), logged.to_string()] {
+        assert!(err.contains("IFCSTRUCTURALLOADCONFIGURATION"), "{err}");
+    }
+}

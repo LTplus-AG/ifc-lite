@@ -41,6 +41,7 @@ import { type TypeVisibilityGate } from '@/store/typeVisibilityFilter';
 import { useRetypedClasses } from './useViewerSelectors.js';
 import { roomDrawingSymbolic } from '@/lib/collab/room-drawing-symbolic';
 import { drawingRenderShift } from './drawingRenderShift.js';
+import { AXIS_MAP, AXIS_MAP_REVERSE } from './drawingSectionAxis.js';
 import { useDrawingRtcContext } from './useDrawingRtcContext.js';
 import { FIRST_SECTION_PLANE_NAME } from '@/lib/section/section-plane-set';
 import { restoredCutPosition } from '@/lib/section/section-distance';
@@ -57,21 +58,7 @@ import { getGlobalRenderer } from './useBCF.js';
 // function can be called without a GeometryProcessor instance.
 const meshOutline2dFn = (IfcWasm as unknown as { meshOutline2d?: MeshOutline2dFn }).meshOutline2d;
 
-// Axis conversion from semantic (down/front/side) to geometric (x/y/z)
-export const AXIS_MAP: Record<'down' | 'front' | 'side', 'x' | 'y' | 'z'> = {
-  down: 'y',
-  front: 'z',
-  side: 'x',
-};
-
-/** Inverse of {@link AXIS_MAP} — restoring a persisted `SectionConfig`
- * (world-space `x`/`y`/`z`) back into the store's semantic `sectionPlane`
- * (issue #4153 gap) needs the reverse lookup. */
-const AXIS_MAP_REVERSE: Record<'x' | 'y' | 'z', 'down' | 'front' | 'side'> = {
-  y: 'down',
-  z: 'front',
-  x: 'side',
-};
+export { AXIS_MAP } from './drawingSectionAxis.js';
 
 // Depth of the slab IN FRONT of the section plane (in shifted-world
 // metres) within which IFC annotation/grid primitives are kept. Beyond

@@ -154,7 +154,8 @@ describe('a surface seen at a glancing angle in the rasters (#13059 review)', ()
   const classify = (meshes: MeshData[], line: Pick<DrawingLine, 'entityId' | 'depth' | 'nearestExtent'>) => {
     const hlr = new HiddenLineClassifier({ resolution: 100 });
     hlr.buildDepthBuffer(meshes, { axis: 'z', position: 0, flipped: false }, 20, { min: { x: 0, y: 0 }, max: { x: 10, y: 10 } });
-    return hlr.applyVisibility([{ line: { start: { x, y: 2 }, end: { x, y: 8 } }, category: 'projection', visibility: 'visible', ifcType: 'IfcWall', modelIndex: 0, ...line }])[0].visibility;
+    // The whole line: 'partial' fails either expectation.
+    return hlr.classifyLines([{ line: { start: { x, y: 2 }, end: { x, y: 8 } }, category: 'projection', visibility: 'visible', ifcType: 'IfcWall', modelIndex: 0, ...line }])[0].overallVisibility;
   };
 
   it('does not carry a glancing face past a nearer surface of another element in the same pixel', () => {

@@ -14,7 +14,8 @@ import { destroyInstancedTemplateGpu, type InstancedTemplateGPU, type InstancedO
 import { invalidateInstancedRteDeltas } from './instanced-rte.js';
 import { materializeInstances } from './scene-instance-materialization.js';
 import { InstanceSuppression } from './scene-instance-suppression.js';
-import { createSceneBatch } from './scene-batch-upload.js'; import { beginInstancedUploadBatch, noteSceneCodecDevice, releaseGpuGeometryDictionaries } from './gpu-codec-loader.js';
+import { createSceneBatch } from './scene-batch-upload.js';
+import { getGpuCodecFor, gpuCodec } from './gpu-codec-loader.js';
 import { SceneSnapshotLifecycle, type SceneSnapshotHost } from './scene-snapshot-lifecycle.js';
 import type { CompactSceneStats, SceneCompact, SceneCompactHost } from './scene-compact.js';
 import { createCompactPages } from './compact-page-deps.js';
@@ -123,6 +124,9 @@ export type { InstancedTemplateGPU } from './scene-instance-types.js';
 const EMPTY_INSTANCED_TEMPLATES: readonly InstancedTemplateGPU[] = [];
 
 export { computeFlushChunkEnd } from './scene-flush.js';
+
+const sceneCodecDevices = new WeakMap<Scene, GPUDevice>();
+const freeSceneCodec = (scene: Scene, dev = sceneCodecDevices.get(scene)): void => { gpuCodec?.free(dev); };
 
 export class Scene {
   private meshes: Mesh[] = [];
@@ -311,7 +315,7 @@ export class Scene {
   // 12-byte quantized batch vertices (issue #1682 phase 6): off unless the
   // renderer probed its quantized pipelines and enabled it.
   private quantizedBatchesEnabled = false;
-  private quantizedProbes = 0; private probeQ: MeshData[] = [];
+  private quantizedProbes = 0;
   // True while a (possibly time-sliced) finalize rebuild is running. The
   // preamble clears streamingFragments synchronously, so hasStreamingFragments
   // alone under-reports "still settling" — settle-sensitive consumers
@@ -393,7 +397,7 @@ export class Scene {
     if (this.releasedMembership?.awaitsRebuild(this)) return { ok: false, reason: 'cpu-geometry-released' };
     return prepareSceneDeviceRecovery(this as unknown as SceneRecoveryHost);
   }
-  discardGpuResourcesForRecovery(): void { this.probeQ.length = 0; this.keyedInstancing.seal(this as unknown as InstanceUploadHost); discardSceneGpuResourcesForRecovery(this as unknown as SceneRecoveryHost); this.bumpPickGeometryRevision(); this.fragmentPieces.retainOnly(this.streamingFragments); this.streamWork.clear(); releaseGpuGeometryDictionaries(this); /* its fragments are gone */ }
+  discardGpuResourcesForRecovery(): void { this.keyedInstancing.seal(this as unknown as InstanceUploadHost); discardSceneGpuResourcesForRecovery(this as unknown as SceneRecoveryHost); this.bumpPickGeometryRevision(); this.fragmentPieces.retainOnly(this.streamingFragments); this.streamWork.clear(); freeSceneCodec(this); /* its fragments are gone */ }
   restoreGpuResourcesAfterRecovery(device: GPUDevice, pipeline: RenderPipeline): void { this.keyedInstancing.seal(this as unknown as InstanceUploadHost); restoreSceneGpuResourcesAfterRecovery(this as unknown as SceneRecoveryHost, device, pipeline); this.bumpPickGeometryRevision(); }
 
   /**
@@ -591,17 +595,12 @@ export class Scene {
   }
 
   get quantizedBatchesPending(): boolean { return this.quantizedProbes > 0; }
-  private endBudget(): void { this.probeQ.length = 0; this.streamingFragmentIndexBudget = Number.POSITIVE_INFINITY; }
-  beginQuantizedProbe(): () => void { this.quantizedProbes++; let settled = false; return () => { if (!settled) { settled = true; this.quantizedProbes--; } }; }
-  flushProbeFragments(device: GPUDevice, pipeline: RenderPipeline): boolean {
-    const q = this.probeQ; if (this.quantizedProbes || !q.length || this.finalizeInProgress) return false;
-    this.probeQ = []; let b = this.streamingFragmentIndexBudget; if (b <= 0 || this.ephemeralStreamingMode) return false;
-    const live: MeshData[] = [], seen = new Set<MeshData>(); for (const m of q) {
-      if (b <= 0) break; const bk = this.meshDataBucket.get(m), bm = bk?.batchedMesh; if (!bk) continue;
-      if (bm) { const rec = this.fragmentPieces.forBatch(bm); if (!rec) continue; seen.clear(); rec.collect(m, seen); if (seen.has(m)) continue; }
-      live.push(m); b -= m.indices.length;
-    }
-    if (!live.length) return false; this.createStreamingFragments(live, device, pipeline); this.streamingFragmentIndexBudget = b; return true;
+
+  /** Hold queued compact meshes until this probe settles. Releasing a hold twice is safe. */
+  beginQuantizedProbe(): () => void {
+    this.quantizedProbes++;
+    let settled = false;
+    return () => { if (!settled) { settled = true; this.quantizedProbes--; } };
   }
 
   /** The draw origin of the textured drawable rendering `meshData`, or null
@@ -1190,11 +1189,16 @@ export class Scene {
     }
 
     if (isStreaming) {
-      // STREAMING: Create lightweight fragment batches (O(N) vs O(N²)); finalizeStreaming merges buckets.
-      if (!retainStreamingGeometry || (this.streamingFragmentIndexBudget > 0 && !this.quantizedProbes)) {
+      // STREAMING: Create small fragment batches from ONLY the new meshes.
+      // Avoids the O(N²) cost of re-merging all accumulated data every batch.
+      // finalizeStreaming() destroys fragments and merges the streamed buckets.
+      // `renderable` excludes textured meshes (drawn via the textured pipeline).
+      // Past the fragment budget a retained mesh only joins its bucket and is
+      // first drawn by finalize; ephemeral mode keeps no bucket, so it always draws.
+      if (!retainStreamingGeometry || this.streamingFragmentIndexBudget > 0) {
         this.createStreamingFragments(renderable, device, pipeline);
         for (const mesh of renderable) this.streamingFragmentIndexBudget -= mesh.indices.length;
-      } else if (this.streamingFragmentIndexBudget > 0 && this.quantizedProbes) for (const mesh of renderable) this.probeQ.push(mesh);
+      }
       if (!retainStreamingGeometry) { unionEntityWorldBounds(this.boundingBoxes, meshDataArray); this.modelTranslations.unionReleasedEntityBounds(meshDataArray); } // after its fragments: a throw leaves no bounds
       if (!sourceCounted) { this.triangleCounts.noteSources(meshDataArray); this.geometryChanges.changed(); }
       return;
@@ -1954,14 +1958,14 @@ export class Scene {
    */
   finalizeStreaming(device: GPUDevice, pipeline: RenderPipeline): void {
     this.compact?.settle(device, pipeline);
-    if (!this.hasStreamingFragments()) { this.endBudget(); releaseGpuGeometryDictionaries(device); return; }
+    if (!this.hasStreamingFragments()) { freeSceneCodec(this, device); return; }
     this.finalizeInProgress = true;
     try {
       this.finalizeStreamingInner(device, pipeline);
     } finally {
       this.finalizeInProgress = false;
-      this.endBudget();
-      this.streamWork.endFinalize(); releaseGpuGeometryDictionaries(device);
+      this.streamingFragmentIndexBudget = Number.POSITIVE_INFINITY;
+      this.streamWork.endFinalize(); freeSceneCodec(this, device);
     }
   }
 
@@ -2068,7 +2072,7 @@ export class Scene {
     }
     this.compact?.settle(device, pipeline);
     // A compact load with no stream (all on pages, queued, or moved to buckets by the settle): no rebuild, but its armed capture ends here (`not-exact`).
-    if (!this.hasStreamingFragments()) { this.endBudget(); releaseGpuGeometryDictionaries(device); if (this.compact?.took) this.snapshots.completeCapture(this.snapshots.beginFinalize(0), trace, span); trace?.end(span); return Promise.resolve(); }
+    if (!this.hasStreamingFragments()) { freeSceneCodec(this, device); if (this.compact?.took) this.snapshots.completeCapture(this.snapshots.beginFinalize(0), trace, span); trace?.end(span); return Promise.resolve(); }
     // Mark the rebuild as in-flight: the preamble empties streamingFragments
     // synchronously, so settle-sensitive consumers need this flag until the
     // time-sliced rebuild swaps the new batch array in.
@@ -2180,8 +2184,8 @@ export class Scene {
           scene.fragmentPieces.retainOnly(scene.batchedMeshes); // a batch built here may already have a record
           perfCount('render.finalize.batches', createdOwned.length);
           scene.finalizeInProgress = false;
-          scene.endBudget();
-          scene.streamWork.endFinalize(assembling); releaseGpuGeometryDictionaries(device);
+          scene.streamingFragmentIndexBudget = Number.POSITIVE_INFINITY;
+          scene.streamWork.endFinalize(assembling); freeSceneCodec(scene, device);
           scene.snapshots.completeCapture(claimed, trace, span);
           trace?.end(span, { batches: createdOwned.length, chunks });
           resolve();
@@ -2216,8 +2220,8 @@ export class Scene {
   finishEphemeralStreaming(): void {
     this.compact?.demote(); // pages cannot follow this: draw from buckets first
     this.snapshots.dropCapture();
-    this.streamWork.clear(); releaseGpuGeometryDictionaries(this);
-    this.endBudget(); this.modelTranslations.forgetPlacements(); // before the early return: a rolled-back pass placed meshes too
+    this.streamWork.clear(); freeSceneCodec(this);
+    this.streamingFragmentIndexBudget = Number.POSITIVE_INFINITY; this.modelTranslations.forgetPlacements(); // before the early return: a rolled-back pass placed meshes too
     if (this.streamingFragments.length === 0) {
       this.ephemeralStreamingMode = false;
       return;
@@ -2492,7 +2496,7 @@ export class Scene {
     if (!origin) throw new Error('Unable to resolve a topology-safe GPU frame for mesh geometry.');
     const onMerged = this.snapshots.mergedSink(bucketKey, this.nextBatchId);
     const fragmentOf = bucketKey === undefined && !this.ephemeralStreamingMode ? ownerKey : undefined;
-    let kept: ArrayBuffer | Float32Array | undefined; noteSceneCodecDevice(this, device); // a fragment's bytes, for a capture's assembled batch
+    let kept: ArrayBuffer | Float32Array | undefined; sceneCodecDevices.set(this, device); // a fragment's bytes, for a capture's assembled batch
     const result = (bucketKey !== undefined && this.streamWork.assemble(meshes, color, device, pipeline,
       { id: this.nextBatchId, colorKey: bucketKey, origin, quantized: quantization, lod: this.lodBuildsEnabled, onMerged, arenaCopySource: this.arenaCopySource }))
       || createSceneBatch(meshes, color, device, pipeline, {
@@ -3041,7 +3045,7 @@ export class Scene {
     const keyedEligible = !!shard.templateKeys && !this.instancePool.enabled && this.modelTranslations.get(modelIndex).every((v) => v === 0) && !this.modelTranslations.getYaw(modelIndex);
     const routed = this.keyedInstancing.route(shard, prepared, modelIndex, keyedEligible);
     const previousSize = this.instancedEntityMap.size;
-    noteSceneCodecDevice(this, device); const batch = beginInstancedUploadBatch(device);
+    sceneCodecDevices.set(this, device); const batch = getGpuCodecFor(device)?.inst(device);
     try {
       for (const keyed of routed.keyed) this.keyedInstancing.append(host, device, keyed, modelIndex, late, batch);
       for (const t of routed.plain) uploadInstancedTemplate(host, device, t, modelIndex, late, batch);
@@ -3598,7 +3602,7 @@ export class Scene {
   clear(): void {
     this.clearEpoch++; this.modelTranslations.clear(); this.releasedMembership?.forget(this); // new content; clearFlatGeometry() moves replayEpoch
     this.destroyAllInstancedTemplates(); // templates own their buffers; freed slots are already-destroyed holes (no double-destroy)
-    this.clearFlatGeometry(); releaseGpuGeometryDictionaries(this);
+    this.clearFlatGeometry(); freeSceneCodec(this);
   }
 
   /**
@@ -3635,7 +3639,7 @@ export class Scene {
 
   private clearFlatBuffers(): void {
     this.triangleCounts.clear(); this.compact?.clear();
-    this.streamWork.clear(); releaseGpuGeometryDictionaries(this);
+    this.streamWork.clear(); freeSceneCodec(this);
     for (const mesh of this.meshes) destroyGpuResources(mesh);
     for (const batch of this.batchedMeshes) destroyGpuResources(batch);
     for (const tm of this.texturedMeshes) {
@@ -3680,7 +3684,7 @@ export class Scene {
     this.cachedMaxBufferSize = 0;
     this.pendingBatchKeys.clear();
     this.streamedBucketKeys.clear();
-    this.endBudget();
+    this.streamingFragmentIndexBudget = Number.POSITIVE_INFINITY;
     this.meshQueue = [];
     this.meshQueueReadIndex = 0;
     this.geometryReleased = false;

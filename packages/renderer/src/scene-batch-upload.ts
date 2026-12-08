@@ -102,7 +102,6 @@ export function createSceneBatch(
     let lod1IndexBuffer: GPUBuffer | undefined;
     let lod1IndexCount: number | undefined;
     const fPV = BATCH_CONSTANTS.BYTES_PER_VERTEX / 4;
-    const vertexCount = (merged.vertexData.length / fPV) | 0;
     // `auto` also stays f32 when the ~1 mm lattice would collapse or crumple an
     // entity's shape (#9068, #11444); `required` keeps its source batch's decision (#4832).
     const wantsQuant = options.quantized === 'required' || (options.quantized === 'auto'
@@ -116,17 +115,11 @@ export function createSceneBatch(
     let quantizedData: ReturnType<typeof quantizeInterleaved> = null;
     if (codec) {
       [vertexBuffer, indexBuffer, quantized, quantizedData, lod1IndexBuffer, lod1IndexCount] = codec.batch(
-        device, meshDataArray, merged, vertexCount, wantsQuant, lodIndices, options,
-        quantizeInterleaved, createStaticGpuBuffer, track, () => { allocated.pop(); },
+        device, meshDataArray, merged, wantsQuant, lodIndices, options,
+        quantizeInterleaved, createStaticGpuBuffer, allocated,
       );
     } else {
       quantizedData = wantsQuant ? quantizeInterleaved(merged.vertexData, fPV, options.lattice) : null;
-      if (!quantizedData && options.quantized === 'required') {
-        console.warn(
-          `[Scene] derived batch ${options.colorKey} could not inherit its source batch's quantization; ` +
-          'its partial-batch depth will not match the base geometry (#4832).',
-        );
-      }
       const arenaUsage = options.arenaCopySource ? GPUBufferUsage.COPY_SRC : 0;
       const vertexUsage = GPUBufferUsage.VERTEX | (options.copySource ? GPUBufferUsage.COPY_SRC : 0) | arenaUsage;
       if (quantizedData) {
@@ -135,12 +128,17 @@ export function createSceneBatch(
       } else {
         vertexBuffer = track(createStaticGpuBuffer(device, merged.vertexData, vertexUsage));
       }
-      const indexUsage = GPUBufferUsage.INDEX | (options.copySource ? GPUBufferUsage.COPY_SRC | GPUBufferUsage.STORAGE : 0) | arenaUsage;
-      indexBuffer = track(createStaticGpuBuffer(device, merged.indices, indexUsage));
+      indexBuffer = track(createStaticGpuBuffer(device, merged.indices, GPUBufferUsage.INDEX | arenaUsage));
       if (lodIndices) {
         lod1IndexBuffer = track(createStaticGpuBuffer(device, lodIndices, GPUBufferUsage.INDEX | arenaUsage));
         lod1IndexCount = lodIndices.length;
       }
+    }
+    if (!quantized && options.quantized === 'required') {
+      console.warn(
+        `[Scene] derived batch ${options.colorKey} could not inherit its source batch's quantization; ` +
+        'its partial-batch depth will not match the base geometry (#4832).',
+      );
     }
     const uniform = createBatchUniform(device, pipeline);
     uniformSlot = uniform.uniformSlot;

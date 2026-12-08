@@ -200,7 +200,7 @@ describe('GPU write reduction pipeline', () => {
     renderer.destroy();
   });
 
-  it('defers retained streaming fragments during quantized probe, flushes on settle, and finalizes all entities', () => {
+  it('streams fragments immediately during quantized probe and finalizes all entities', () => {
     const scene = new Scene();
     scene['cachedMaxBufferSize'] = 256 * 1024 * 1024;
     const built: Array<{ isFragment: boolean; ids: number[] }> = [];
@@ -213,56 +213,14 @@ describe('GPU write reduction pipeline', () => {
     const { device } = createComputeMockDevice();
     const settle = scene.beginQuantizedProbe();
     scene.appendToBatches([makeBox(1, 0)], device, fakePipeline, true);
-    assert.equal(built.length, 0, 'must not build throwaway f32 fragment while quantized probe is pending');
-    assert.equal(scene.hasStreamingFragments(), true, 'bucketed mesh still awaits finalize');
-    assert.equal(scene.flushProbeFragments(device, fakePipeline), false, 'does not flush while probe is still pending');
+    assert.deepEqual(built, [{ isFragment: true, ids: [1] }], 'streams first fragment immediately without stalling on quantized probe');
     settle();
-    assert.equal(scene.flushProbeFragments(device, fakePipeline), true, 'flushes deferred mesh once quantized probe settles');
-    assert.deepEqual(built, [{ isFragment: true, ids: [1] }], 'publishes deferred mesh 1 as streaming fragment');
     scene.appendToBatches([makeBox(2, 5)], device, fakePipeline, true);
     assert.deepEqual(built, [{ isFragment: true, ids: [1] }, { isFragment: true, ids: [2] }], 'streams later chunks normally');
     scene.finalizeStreaming(device, fakePipeline);
     assert.equal(built[built.length - 1]!.isFragment, false, 'finalize builds consolidated bucket batch');
     const finalIds = scene.getBatchedMeshes().flatMap((b) => b.expressIds ?? []).sort((a, b) => a - b);
     assert.deepEqual(finalIds, [1, 2], 'finalized draw list includes both entity 1 and entity 2 exactly once');
-
-    // When fragment budget is already exhausted (0) before probe settles, flushProbeFragments is a no-op.
-    const capped = new Scene();
-    capped['cachedMaxBufferSize'] = 256 * 1024 * 1024;
-    let cappedFragments = 0;
-    capped['createBatchedMesh'] = (meshes: MeshData[], color: [number, number, number, number], _d: GPUDevice, _p: RenderPipeline, key?: string) => {
-      if (key === undefined) cappedFragments++;
-      const buf = { destroy() {} };
-      return { id: 1, colorKey: key ?? 'frag', color, indexCount: meshes.length * 36, vertexBuffer: buf, indexBuffer: buf, expressIds: meshes.map((m) => m.expressId) } as unknown as BatchedMesh;
-    };
-    const settleCapped = capped.beginQuantizedProbe();
-    capped.appendToBatches([makeBox(10, 0)], device, fakePipeline, true);
-    capped.limitStreamingFragments(0);
-    settleCapped();
-    assert.equal(capped.flushProbeFragments(device, fakePipeline), false, 'skips deferred fragment flush when fragment budget is 0');
-    assert.equal(cappedFragments, 0, 'creates no throwaway fragments when budget is 0');
-
-    // Recoloring a queued mesh while probe is pending publishes it via its new bucket batch;
-    // flushProbeFragments must skip the already-published mesh while still flushing unbuilt meshes.
-    const recolored = new Scene();
-    recolored['cachedMaxBufferSize'] = 256 * 1024 * 1024;
-    const recBuilt: Array<{ isFragment: boolean; ids: number[] }> = [];
-    recolored['createBatchedMesh'] = (meshes: MeshData[], color: [number, number, number, number], _d: GPUDevice, _p: RenderPipeline, key?: string) => {
-      const ids = meshes.map((m) => m.expressId);
-      recBuilt.push({ isFragment: key === undefined, ids });
-      const buf = { destroy() {} };
-      return { id: recBuilt.length, colorKey: key ?? 'frag', color, indexCount: meshes.length * 36, vertexBuffer: buf, indexBuffer: buf, expressIds: ids } as unknown as BatchedMesh;
-    };
-    const settleRec = recolored.beginQuantizedProbe();
-    const unbuiltBlue = { ...makeBox(22, 4), color: [0, 0, 1, 1] as [number, number, number, number] };
-    recolored.appendToBatches([makeBox(21, 0), makeBox(23, 8), unbuiltBlue], device, fakePipeline, true);
-    recolored.updateMeshColors(new Map([[21, [1, 0, 0, 1] as [number, number, number, number]]]), device, fakePipeline);
-    settleRec();
-    assert.equal(recolored.flushProbeFragments(device, fakePipeline), true, 'flushes still-unbuilt queued mesh 22');
-    const fragIds = recBuilt.filter((b) => b.isFragment).flatMap((b) => b.ids);
-    assert.deepEqual(fragIds, [22], 'skips already-published meshes 21 and 23 while flushing unbuilt mesh 22');
-    const liveIds = recolored.getBatchedMeshes().flatMap((b) => b.expressIds ?? []).sort((a, b) => a - b);
-    assert.deepEqual(liveIds, [21, 22, 23], 'each mesh appears once across published bucket batches and streaming fragment');
   });
 
   it('compresses repeated flat batches far below raw vertex + index upload size', () => {
@@ -874,7 +832,7 @@ describe('GPU write reduction pipeline', () => {
     const anchors = new Float64Array(capacity * 3);
     for (let i = 0; i < 10; i++) anchors[i * 3] = 5_000_000 + i;
     const stream = createInstancedRteDeltaStream(mock.device, capacity);
-    assert.equal(stream.scratch.length, 0, 'GPU-capable stream starts with zero-length CPU scratch');
+    assert.equal(stream.scratch.length, capacity * 8, 'stream allocates CPU fallback scratch at backing capacity');
     const tpl = { instanceCount: 4, canonicalAnchors: anchors.subarray(0, 12), rteDeltas: stream };
 
     uploadInstancedRteDeltas(mock.device, [tpl], [5_000_000, 0, 0]);

@@ -101,7 +101,7 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
     clearPendingMeshTranslations,
     clearPendingMeshRotations,
     releaseGeometryAfterFinalize = false,
-    onGeometryReleased, quantizedReadyRef,
+    onGeometryReleased,
   } = params;
 
   const [finalizeWake, wakeAfterFailure] = useFinalizationRecoveryWake(gpuRecoveryEpoch);
@@ -556,8 +556,9 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
       pendingFinalizeRef.current = pending;
       if (pending.running) return;
       const scene = renderer.getScene();
-      if (!releaseGeometryAfterFinalize) scene.limitStreamingFragments?.(0);
-      traceGeometrySync(`stream transition complete geometryLength=${geometry?.length ?? 0} queued=${scene.hasQueuedMeshes()} batches=${scene.getBatchedMeshes().length}`);
+      traceGeometrySync(
+        `stream transition complete geometryLength=${geometry?.length ?? 0} queued=${scene.hasQueuedMeshes()} batches=${scene.getBatchedMeshes().length}`
+      );
       renderer.requestRender();
 
       const capturedGeometry = pending.geometry;
@@ -573,7 +574,9 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
 
           tracePhaseOnce(trace, 'stream.queueDrain').record('stream.queueDrain', drainStart, performance.now());
           console.log('[GeomStream] Streaming ended — starting finalize');
-          traceGeometrySync(`finalize start geometryLength=${capturedGeometry?.length ?? 0} releaseAfterFinalize=${releaseGeometryAfterFinalize}`);
+          traceGeometrySync(
+            `finalize start geometryLength=${capturedGeometry?.length ?? 0} releaseAfterFinalize=${releaseGeometryAfterFinalize}`
+          );
 
           if (instanceOnlyLoadPossible(geometryKernel, r.getScene()) && capturedGeometry?.length === 0 && lastGeometryRef.current?.length === 0
             && !appearanceSourceGeometry?.length) fitInstanceOnlyBounds({ renderer: r,
@@ -603,37 +606,34 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
             return;
           }
 
-          const runFinalize = () => {
-            const cur = rendererRef.current;
-            if (!cur || pending.renderer !== cur || pendingFinalizeRef.current !== pending || cur.getScene() !== pending.scene) return;
-            const dev = cur.getGPUDevice(), pipe = cur.getPipeline();
-            if (!dev || !pipe) return;
+          const dev = r.getGPUDevice();
+          const pipe = r.getPipeline();
+          if (dev && pipe) {
             const t0 = performance.now();
             pending.running = true;
             // Preserve failure; later attempts record their own outcome.
             const attemptTrace = pending.attempts++ === 0 ? tracePhaseOnce(trace, 'scene.finalize') : trace;
             const completion = runGpuUpload('finalizeStreamingAsync:stream-end', () =>
-              cur.getScene().finalizeStreamingAsync(dev, pipe, undefined, attemptTrace));
+              r.getScene().finalizeStreamingAsync(dev, pipe, undefined, attemptTrace));
             if (!completion) { pending.running = false; return; }
             void completion.then(() => {
-              if (pendingFinalizeRef.current !== pending || rendererRef.current !== cur || cur.getScene() !== pending.scene) return;
+              if (pendingFinalizeRef.current !== pending || rendererRef.current !== r || r.getScene() !== pending.scene) return;
               pendingFinalizeRef.current = null;
-              const batchCount = cur.getScene().getBatchedMeshes().length;
+              const batchCount = r.getScene().getBatchedMeshes().length;
               let totalIdx = 0;
-              for (const b of cur.getScene().getBatchedMeshes()) totalIdx += b.indexCount;
+              for (const b of r.getScene().getBatchedMeshes()) totalIdx += b.indexCount;
               console.log(`[GeomStream] finalizeStreamingAsync complete: ${(performance.now() - t0).toFixed(0)}ms → ${batchCount} consolidated batches, ${(totalIdx / 3 / 1e6).toFixed(1)}M triangles`);
-              traceGeometrySync(`finalize complete elapsed=${(performance.now() - t0).toFixed(0)}ms batches=${batchCount} queued=${cur.getScene().hasQueuedMeshes()}`);
-              cur.clearCaches();
-              cur.requestRender();
+              traceGeometrySync(
+                `finalize complete elapsed=${(performance.now() - t0).toFixed(0)}ms batches=${batchCount} queued=${r.getScene().hasQueuedMeshes()}`
+              );
+              r.clearCaches();
+              r.requestRender();
             }, (error: unknown) => {
               pending.running = false;
-              if (pendingFinalizeRef.current === pending && rendererRef.current === cur && cur.getScene() === pending.scene) wakeAfterFailure(gpuRecoveryEpoch);
+              if (pendingFinalizeRef.current === pending && rendererRef.current === r && r.getScene() === pending.scene) wakeAfterFailure(gpuRecoveryEpoch);
               console.warn('[GeomStream] Finalization failed; retaining same-load retry:', error);
             });
-          };
-          const probe = quantizedReadyRef?.current;
-          if (probe) { pending.running = true; const afterProbe = () => { pending.running = false; runFinalize(); }; void probe.then(afterProbe, afterProbe); }
-          else runFinalize();
+          }
         }, 0);
       };
 

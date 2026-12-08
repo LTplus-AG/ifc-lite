@@ -359,7 +359,7 @@ export function uploadInstancedRteDeltasGpu(
         destroyGpuRteStreamCache(cache);
         const cap = Math.max(template.instanceCount, Math.floor(stream.buffer.size / INSTANCED_RTE_STRIDE));
         cache = createGpuRteStreamCache(device, template.canonicalAnchors, template.instanceCount, stream.buffer,
-          stream.srcBuf, stream.srcExact, cap) ?? undefined;
+          stream.srcBuf, Boolean(stream.srcBuf), cap) ?? undefined;
         stream.gpu = cache;
       }
       if (cache) { dispatches.push(cache); commits.push({ stream, runs }); return runs; }
@@ -387,10 +387,11 @@ export function uploadInstancedRteDeltasGpu(
 /** Extend a GPU-cached RTE delta stream in O(appended), or invalidate when full/ineligible. */
 export function extendInstancedRteDeltasGpu(
   device: GPUDevice, stream: InstancedRteDeltaStream, anchors: Float64Array, first: number, count: number,
-  invalidate: (s: InstancedRteDeltaStream) => void,
 ): boolean {
   if (failedRteStreams.has(stream) || (!stream.gpu && !canComputeRteDeltasOnGpu(device, stream.buffer))) return false;
   if (stream.gpu && extendGpuRteStreamCache(device, stream.gpu, anchors, first, count)) { stream.camera = null; return true; }
-  invalidate(stream);
+  destroyGpuRteStreamCache(stream.gpu);
+  stream.gpu = stream.srcBuf = undefined;
+  stream.camera = null;
   return true;
 }

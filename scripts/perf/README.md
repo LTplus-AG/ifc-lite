@@ -23,9 +23,6 @@ is left untouched in this PR so `perf-ratchet-lower.yml` lowers it on `main`
 post-merge without conflicting with #13049.
 
 What drove the gain:
-- **Gating streaming fragments while quantized pipelines validate** and awaiting
-  the probe before finalize eliminated early f32 fragment builds, full-scene
-  requantization rebuilds, and frame-to-frame streaming-load variance.
 - **GPU-side finalize index rebasing** (`StreamAssembly`) removed CPU index
   re-uploads for assembled buckets; **device-scoped u16 topology and
   bit-exact vertex dictionaries** (combining bias-coded IEEE-754 ULP deltas and

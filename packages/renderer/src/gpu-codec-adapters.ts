@@ -50,15 +50,16 @@ export function stageSceneBatchBuffersGpu(
   device: GPUDevice,
   meshDataArray: MeshData[],
   merged: { vertexData: Float32Array; indices: Uint32Array; origin: [number, number, number] },
-  vertexCount: number,
   wantsQuant: boolean,
   lodIndices: Uint32Array | null | undefined,
   options: BatchGpuStageOptions,
   quantize: (data: Float32Array, stride: number, lattice?: LatticeFrame) => QuantizedVertexData | null,
   createStatic: StaticGpuBufFn,
-  track: (buffer: GPUBuffer) => GPUBuffer,
-  untrackLast: () => void,
+  allocated: GPUBuffer[],
 ): StagedBatchTuple {
+  const vertexCount = (merged.vertexData.length / (BYTES_PER_VERTEX / 4)) | 0;
+  const track = (b: GPUBuffer): GPUBuffer => { allocated.push(b); return b; };
+  const untrackLast = (): void => { allocated.pop(); };
   const transient: GPUBuffer[] = [];
   const retired: GPUBuffer[] = [];
   let encoder: GPUCommandEncoder | null = null;
@@ -73,12 +74,6 @@ export function stageSceneBatchBuffersGpu(
     const quantFrame = quantizedData
       ? { quantMin: quantizedData.quantMin, step: quantizedData.step }
       : (wantsQuant ? computeQuantizedFrame(merged.vertexData, BYTES_PER_VERTEX / 4, options.lattice) : null);
-    if (!quantFrame && options.quantized === 'required') {
-      console.warn(
-        `[Scene] derived batch ${options.colorKey} could not inherit its source batch's quantization; ` +
-        'its partial-batch depth will not match the base geometry (#4832).',
-      );
-    }
     const arenaUsage = options.arenaCopySource ? GPUBufferUsage.COPY_SRC : 0;
     const vertexUsage = GPUBufferUsage.VERTEX | (options.copySource ? GPUBufferUsage.COPY_SRC : 0) | arenaUsage;
     let vertexExpanded = false;

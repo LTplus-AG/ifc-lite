@@ -14,12 +14,35 @@ import {
   encodeExpandInstanceRecords,
   type InstancedUploadBatch,
 } from './gpu-instanced-codec.js';
+import { destroyGpuRteStreamCache } from './gpu-instanced-rte.js';
 import type { StaticGpuBufFn } from './gpu-codec-adapters.js';
 import type { InstancedRenderTemplate } from './instanced-render.js';
 import type { InstancedRteDeltaStream } from './instanced-rte.js';
 import type { InstancedTemplateGPU } from './scene-instance-types.js';
+import type { InstanceUploadHost } from './scene-instance-upload.js';
 
 const INSTANCE_STRIDE_BYTES = 88;
+
+function interleaveLocal(positions: Float32Array, normals: Float32Array): ArrayBuffer {
+  const n = Math.floor(positions.length / 3);
+  const vtx = new ArrayBuffer(n * 28);
+  const vf = new Float32Array(vtx);
+  for (let i = 0; i < n; i++) {
+    const o = i * 7, p = i * 3;
+    vf[o] = positions[p]!; vf[o + 1] = positions[p + 1]!; vf[o + 2] = positions[p + 2]!;
+    vf[o + 3] = p < normals.length ? normals[p]! : 0;
+    vf[o + 4] = p + 1 < normals.length ? normals[p + 1]! : 0;
+    vf[o + 5] = p + 2 < normals.length ? normals[p + 2]! : 0;
+  }
+  return vtx;
+}
+
+function destroyRteLocal(stream: InstancedRteDeltaStream): void {
+  destroyGpuRteStreamCache(stream.gpu);
+  stream.gpu = stream.srcBuf = undefined;
+  stream.camera = null;
+  stream.buffer.destroy();
+}
 
 export interface KeyedSlotBacking {
   instanceBuffer: GPUBuffer;
@@ -48,13 +71,11 @@ export function uploadInstancedTemplateGpu(
   standIn: GPUBuffer | undefined,
   batch: InstancedUploadBatch | undefined,
   createStatic: StaticGpuBufFn,
-  interleave: (positions: Float32Array, normals: Float32Array) => ArrayBuffer,
-  createRte: (device: GPUDevice, count: number, sourceBuf?: GPUBuffer, matches?: boolean) => InstancedRteDeltaStream,
-  destroyRte: (stream: InstancedRteDeltaStream) => void,
+  createRte: (device: GPUDevice, count: number) => InstancedRteDeltaStream,
   commit: (vb: GPUBuffer, ib: GPUBuffer, inst: GPUBuffer, rte: InstancedRteDeltaStream) => void,
 ): void {
   const vertexBuffer = createExpandedTemplateVertexBuffer(device, t.positions, t.normals, batch)
-    ?? createStatic(device, interleave(t.positions, t.normals), GPUBufferUsage.VERTEX);
+    ?? createStatic(device, interleaveLocal(t.positions, t.normals), GPUBufferUsage.VERTEX);
   let indexBuffer: GPUBuffer | undefined;
   let instanceBuffer: GPUBuffer | undefined;
   let rteDeltas: InstancedRteDeltaStream;
@@ -85,7 +106,8 @@ export function uploadInstancedTemplateGpu(
     }
     const matchesCol3 = !standIn && instanceBufferHasStorage
       && canonicalAnchorsMatchInstanceCol3(t.instanceBuffer, t.canonicalAnchors, t.instanceCount);
-    rteDeltas = createRte(device, standIn ? 0 : t.instanceCount, matchesCol3 ? instanceBuffer : undefined, matchesCol3);
+    rteDeltas = createRte(device, standIn ? 0 : t.instanceCount);
+    if (matchesCol3) rteDeltas.srcBuf = instanceBuffer;
   } catch (error) {
     if (batch) {
       batch.retired.push(vertexBuffer);
@@ -100,7 +122,7 @@ export function uploadInstancedTemplateGpu(
   if (batch) {
     batch.onCommitted.push(() => commit(vertexBuffer, finalIndex, finalInst, rteDeltas));
     batch.onSubmitFailed.push(() => {
-      vertexBuffer.destroy(); finalIndex.destroy(); finalInst.destroy(); destroyRte(rteDeltas);
+      vertexBuffer.destroy(); finalIndex.destroy(); finalInst.destroy(); destroyRteLocal(rteDeltas);
     });
   } else {
     commit(vertexBuffer, finalIndex, finalInst, rteDeltas);
@@ -115,16 +137,13 @@ export function openKeyedTemplateBuffersGpu(
   batch: InstancedUploadBatch | undefined,
   createStatic: StaticGpuBufFn,
   allocBacking: (device: GPUDevice, capacity: number) => KeyedSlotBacking,
-  interleave: (positions: Float32Array, normals: Float32Array) => ArrayBuffer,
-  destroyRte: (stream: InstancedRteDeltaStream) => void,
   slots: Map<string, unknown>,
   slotKey: string,
-  templates: Array<unknown>,
-  templateCpu: Array<unknown>,
+  host: InstanceUploadHost,
   templateIndex: number,
 ): [vertexBuffer: GPUBuffer, indexBuffer: GPUBuffer, backing: KeyedSlotBacking] {
   const vertexBuffer = createExpandedTemplateVertexBuffer(device, def.positions, def.normals, batch)
-    ?? createStatic(device, interleave(def.positions, def.normals), GPUBufferUsage.VERTEX);
+    ?? createStatic(device, interleaveLocal(def.positions, def.normals), GPUBufferUsage.VERTEX);
   let indexBuffer: GPUBuffer | undefined;
   let backing: KeyedSlotBacking;
   try {
@@ -144,9 +163,9 @@ export function openKeyedTemplateBuffersGpu(
   if (batch) {
     batch.onSubmitFailed.push(() => {
       slots.delete(slotKey);
-      if (templates.length === templateIndex + 1) { templates.pop(); templateCpu.pop(); }
-      else { templates[templateIndex] = undefined; templateCpu[templateIndex] = undefined; }
-      vertexBuffer.destroy(); finalIndex.destroy(); backing.instanceBuffer.destroy(); destroyRte(backing.rteDeltas);
+      if (host.instancedTemplates.length === templateIndex + 1) { host.instancedTemplates.pop(); host.instancedTemplateCpu.pop(); }
+      else { host.instancedTemplates[templateIndex] = undefined; host.instancedTemplateCpu[templateIndex] = undefined; }
+      vertexBuffer.destroy(); finalIndex.destroy(); backing.instanceBuffer.destroy(); destroyRteLocal(backing.rteDeltas);
     });
   }
   return [vertexBuffer, finalIndex, backing];
@@ -194,7 +213,6 @@ export function growKeyedTemplateGpu(
   capacity: number,
   batch: InstancedUploadBatch | undefined,
   allocBacking: (device: GPUDevice, capacity: number) => KeyedSlotBacking,
-  destroyRte: (stream: InstancedRteDeltaStream) => void,
 ): void {
   const count = template.instanceCount;
   const oldBuf = template.instanceBuffer, oldRte = template.rteDeltas, oldData = cpu.instanceData;
@@ -213,13 +231,13 @@ export function growKeyedTemplateGpu(
       if (batch) {
         batch.getEncoder().copyBufferToBuffer(oldBuf, 0, next.instanceBuffer, 0, count * INSTANCE_STRIDE_BYTES);
         deferredCommit = true;
-        batch.onCommitted.push(() => { oldBuf.destroy(); destroyRte(oldRte); });
+        batch.onCommitted.push(() => { oldBuf.destroy(); destroyRteLocal(oldRte); });
         batch.onSubmitFailed.push(() => {
           template.instanceBuffer = oldBuf; template.rteDeltas = oldRte; template.instanceCount = count;
           template.canonicalAnchors = cpu.canonicalAnchors = oldAnchorsView;
           cpu.canonicalMatrixTranslations = oldMatTransView; cpu.instanceData = oldData;
           Object.assign(slot, { capacity: oldCap, anchors: oldAnchors, matrixTranslations: oldMatTrans });
-          next.instanceBuffer.destroy(); destroyRte(next.rteDeltas);
+          next.instanceBuffer.destroy(); destroyRteLocal(next.rteDeltas);
         });
       } else {
         const enc = device.createCommandEncoder({ label: 'keyed-inst-grow' });
@@ -236,7 +254,7 @@ export function growKeyedTemplateGpu(
   } else {
     oldBuf.destroy();
   }
-  if (!deferredCommit) destroyRte(oldRte);
+  if (!deferredCommit) destroyRteLocal(oldRte);
   template.instanceBuffer = next.instanceBuffer;
   template.rteDeltas = next.rteDeltas;
   cpu.instanceData = data;

@@ -12,7 +12,7 @@ import { createStaticGpuBuffer } from './gpu-static-upload.js';
 import { getGpuCodecFor, type InstancedUploadBatch } from './gpu-codec-loader.js';
 import { occurrenceSphereRadius, poolStandInBuffer } from './gpu-instance-pool.js';
 import type { SceneInstancePool } from './scene-gpu-instancing.js';
-import { createInstancedRteDeltaStream, destroyInstancedRteDeltaStream, type InstancedRteDeltaStream } from './instanced-rte.js';
+import { createInstancedRteDeltaStream, invalidateInstancedRteDeltas, type InstancedRteDeltaStream } from './instanced-rte.js';
 import {
   foldOccurrenceWorldBox,
   INSTANCE_COLOR_OFFSET,
@@ -97,15 +97,15 @@ export function uploadInstancedTemplate(
   host.modelTranslations.placeInstances(t.instanceBuffer, modelIndex, INSTANCE_STRIDE_BYTES, t.canonicalAnchors, t.canonicalMatrixTranslations);
   // GPU pool: it holds the records and every pass draws from it, so no per-template records or delta stream (stand-ins keep the shape).
   const pooled = host.instancePool.enabled;
-  const drop = (v: GPUBuffer, i?: GPUBuffer, n?: GPUBuffer, r?: InstancedRteDeltaStream): void => {
-    v.destroy(); i?.destroy(); n?.destroy(); if (r) destroyInstancedRteDeltaStream(r);
-  };
   const commit = (vertexBuffer: GPUBuffer, indexBuffer: GPUBuffer, instanceBuffer: GPUBuffer, rteDeltas: InstancedRteDeltaStream): void => {
     let pool: ReturnType<typeof host.instancePool.ensure>, poolBase = -1, poolRadii: Float32Array | null = null;
     try {
       pool = host.instancePool.ensure(device);
       if (pool && (poolBase = pool.allocate(t.instanceCount)) >= 0) poolRadii = new Float32Array(t.instanceCount).fill(Infinity);
-    } catch (err) { drop(vertexBuffer, indexBuffer, instanceBuffer, rteDeltas); throw err; }
+    } catch (err) {
+      vertexBuffer.destroy(); indexBuffer.destroy(); instanceBuffer.destroy(); invalidateInstancedRteDeltas(rteDeltas, true);
+      throw err;
+    }
     const templateIndex = host.instancedTemplates.length;
     const template: InstancedTemplateGPU = {
       modelIndex, vertexBuffer, indexBuffer, indexCount: t.indices.length, instanceBuffer, instanceCount: t.instanceCount,
@@ -128,24 +128,14 @@ export function uploadInstancedTemplate(
     }
   };
   const codec = getGpuCodecFor(device);
-  if (codec) {
-    codec.tpl(
-      device, t, pooled ? poolStandInBuffer(device) : undefined, batch,
-      createStaticGpuBuffer, interleaveTemplateVertices, createInstancedRteDeltaStream, destroyInstancedRteDeltaStream, commit,
-    );
-    return;
-  }
+  if (codec) return codec.tpl(device, t, pooled ? poolStandInBuffer(device) : undefined, batch, createStaticGpuBuffer, createInstancedRteDeltaStream, commit);
   const vertexBuffer = createStaticGpuBuffer(device, interleaveTemplateVertices(t.positions, t.normals), GPUBufferUsage.VERTEX);
-  let indexBuffer: GPUBuffer | undefined;
-  let instanceBuffer: GPUBuffer | undefined;
-  let rteDeltas: InstancedRteDeltaStream;
+  let indexBuffer: GPUBuffer | undefined, instanceBuffer: GPUBuffer | undefined, rteDeltas: InstancedRteDeltaStream;
   try {
     indexBuffer = createStaticGpuBuffer(device, t.indices, GPUBufferUsage.INDEX);
-    instanceBuffer = pooled
-      ? poolStandInBuffer(device)
-      : createStaticGpuBuffer(device, new Uint8Array(t.instanceBuffer, 0, t.instanceCount * INSTANCE_STRIDE_BYTES), GPUBufferUsage.VERTEX);
+    instanceBuffer = pooled ? poolStandInBuffer(device) : createStaticGpuBuffer(device, new Uint8Array(t.instanceBuffer, 0, t.instanceCount * INSTANCE_STRIDE_BYTES), GPUBufferUsage.VERTEX);
     rteDeltas = createInstancedRteDeltaStream(device, pooled ? 0 : t.instanceCount);
-  } catch (error) { drop(vertexBuffer, indexBuffer, instanceBuffer); throw error; }
+  } catch (error) { vertexBuffer.destroy(); indexBuffer?.destroy(); instanceBuffer?.destroy(); throw error; }
   commit(vertexBuffer, indexBuffer, instanceBuffer, rteDeltas);
 }
 

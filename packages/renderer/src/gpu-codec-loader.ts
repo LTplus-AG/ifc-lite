@@ -23,6 +23,7 @@ import type { InstanceRun, InstancedRteDeltaStream, InstancedRteTemplate } from 
 import type { LatticeFrame, QuantizedVertexData } from './quantize.js';
 import type { WorldPoint } from './relative-to-eye.js';
 import type { InstancedTemplateGPU } from './scene-instance-types.js';
+import type { InstanceUploadHost } from './scene-instance-upload.js';
 
 export type { InstancedUploadBatch, GpuRteStreamCache };
 
@@ -31,14 +32,12 @@ export interface GpuCodecRuntime {
     device: GPUDevice,
     meshDataArray: MeshData[],
     merged: { vertexData: Float32Array; indices: Uint32Array; origin: [number, number, number] },
-    vertexCount: number,
     wantsQuant: boolean,
     lodIndices: Uint32Array | null | undefined,
     options: BatchGpuStageOptions,
     quantize: (data: Float32Array, stride: number, lattice?: LatticeFrame) => QuantizedVertexData | null,
     createStatic: StaticGpuBufFn,
-    track: (buffer: GPUBuffer) => GPUBuffer,
-    untrackLast: () => void,
+    allocated: GPUBuffer[],
   ): StagedBatchTuple;
   asm(
     device: GPUDevice,
@@ -56,9 +55,7 @@ export interface GpuCodecRuntime {
     standIn: GPUBuffer | undefined,
     batch: InstancedUploadBatch | undefined,
     createStatic: StaticGpuBufFn,
-    interleave: (positions: Float32Array, normals: Float32Array) => ArrayBuffer,
-    createRte: (device: GPUDevice, count: number, sourceBuf?: GPUBuffer, matches?: boolean) => InstancedRteDeltaStream,
-    destroyRte: (stream: InstancedRteDeltaStream) => void,
+    createRte: (device: GPUDevice, count: number) => InstancedRteDeltaStream,
     commit: (vb: GPUBuffer, ib: GPUBuffer, inst: GPUBuffer, rte: InstancedRteDeltaStream) => void,
   ): void;
   open(
@@ -68,12 +65,9 @@ export interface GpuCodecRuntime {
     batch: InstancedUploadBatch | undefined,
     createStatic: StaticGpuBufFn,
     allocBacking: (device: GPUDevice, capacity: number) => KeyedSlotBacking,
-    interleave: (positions: Float32Array, normals: Float32Array) => ArrayBuffer,
-    destroyRte: (stream: InstancedRteDeltaStream) => void,
     slots: Map<string, unknown>,
     slotKey: string,
-    templates: Array<unknown>,
-    templateCpu: Array<unknown>,
+    host: InstanceUploadHost,
     templateIndex: number,
   ): [vertexBuffer: GPUBuffer, indexBuffer: GPUBuffer, backing: KeyedSlotBacking];
   add(
@@ -95,7 +89,6 @@ export interface GpuCodecRuntime {
     capacity: number,
     batch: InstancedUploadBatch | undefined,
     allocBacking: (device: GPUDevice, capacity: number) => KeyedSlotBacking,
-    destroyRte: (stream: InstancedRteDeltaStream) => void,
   ): void;
   drop(cache: GpuRteStreamCache | undefined): void;
   rte(
@@ -111,50 +104,19 @@ export interface GpuCodecRuntime {
     anchors: Float64Array,
     first: number,
     count: number,
-    invalidate: (s: InstancedRteDeltaStream) => void,
   ): boolean;
 }
 
-/** True when `device` exposes WebGPU compute pipeline APIs. */
-export function canUseGpuCompute(d: GPUDevice): boolean {
-  const f = (v: unknown): boolean => typeof v === 'function';
-  return f(d.createComputePipeline) && f(d.createShaderModule) && f(d.createCommandEncoder)
-    && f(d.createBindGroup) && f(d.createBindGroupLayout) && f(d.createPipelineLayout);
-}
+export let gpuCodec: GpuCodecRuntime | null = null;
+let loading: Promise<GpuCodecRuntime | null> | null = null;
 
-let cachedRuntime: GpuCodecRuntime | null = null;
-let loadingPromise: Promise<GpuCodecRuntime | null> | null = null;
-const sceneCodecDevices = new WeakMap<object, GPUDevice>();
+/** True when `d` exposes WebGPU compute APIs (lazy codec verifies full binding APIs). */
+export const canUseGpuCompute = (d: GPUDevice): boolean =>
+  typeof d.createComputePipeline === 'function' && typeof d.createCommandEncoder === 'function';
 
-/** Record the GPUDevice last used by `scene` so scene-scoped clears release only its dictionaries. */
-export function noteSceneCodecDevice(scene: object, device: GPUDevice): void { sceneCodecDevices.set(scene, device); }
-
-/** Release temporary GPU geometry dictionaries for a `GPUDevice` or a tracked `Scene`. */
-export function releaseGpuGeometryDictionaries(target: GPUDevice | object | null | undefined): void {
-  if (!target) return;
-  const isDev = 'createBuffer' in target;
-  const dev = isDev ? (target as GPUDevice) : sceneCodecDevices.get(target);
-  if (!isDev) sceneCodecDevices.delete(target);
-  if (dev) cachedRuntime?.free(dev);
-}
-
-/** Return the loaded GPU codec runtime if preloaded, else null (CPU fallback). */
-export function getGpuCodecRuntime(): GpuCodecRuntime | null { return cachedRuntime; }
-
-/** Return the loaded GPU codec runtime when `device` also supports compute, else null. */
-export function getGpuCodecFor(device: GPUDevice): GpuCodecRuntime | null {
-  return cachedRuntime && canUseGpuCompute(device) ? cachedRuntime : null;
-}
-
-/** Create a per-shard GPU expansion batch when compute is available on `device`. */
-export function beginInstancedUploadBatch(device: GPUDevice): InstancedUploadBatch | undefined {
-  return getGpuCodecFor(device)?.inst(device);
-}
-
-/** Preload the GPU codec chunk once; safe to call concurrently and idempotent. */
-export function preloadGpuCodecRuntime(): Promise<GpuCodecRuntime | null> {
-  if (cachedRuntime) return Promise.resolve(cachedRuntime);
-  return (loadingPromise ??= import('./gpu-codec-runtime.js')
-    .then((m) => (cachedRuntime = m.rt))
-    .catch((err) => { loadingPromise = null; console.warn('[Renderer] GPU codec:', err); return null; }));
-}
+export const getGpuCodecFor = (d: GPUDevice): GpuCodecRuntime | null => (gpuCodec && canUseGpuCompute(d) ? gpuCodec : null);
+export const preloadGpuCodecRuntime = (): Promise<GpuCodecRuntime | null> =>
+  gpuCodec ? Promise.resolve(gpuCodec) : (loading ??= import('./gpu-codec-runtime.js').then(
+    (m) => (gpuCodec = m.rt),
+    () => { /* swallow-ok: CPU upload fallback handles absent GPU codec chunk */ loading = null; return null; },
+  ));

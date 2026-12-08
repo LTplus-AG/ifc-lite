@@ -205,10 +205,12 @@ describe('an edited property set keeps its GlobalId (#12616)', () => {
   });
 
   // The file was written by an export with the same seed, so its own draws are the kept set's GlobalIds.
+  const addPset = (v: MutablePropertyView) => v.setProperty(WALL, 'Pset_New_B', 'Z', 'z', PropertyValueType.Label);
+  const addQset = (v: MutablePropertyView) => v.setQuantity(WALL, 'Qto_New_B', 'Length', 2, QuantityType.Length);
   it.each([
-    ['a new set on the same element', WALL, (v: MutablePropertyView) => v.setProperty(WALL, 'Pset_New_B', 'Z', 'z', PropertyValueType.Label)],
-    ['a new set on an element written first', OTHER_WALL, (v: MutablePropertyView) => v.setProperty(WALL, 'Pset_New_B', 'Z', 'z', PropertyValueType.Label)],
-    ['a new quantity set', WALL, (v: MutablePropertyView) => v.setQuantity(WALL, 'Qto_New_B', 'Length', 2, QuantityType.Length)],
+    ['a new set on the same element', WALL, addPset],
+    ['a new set on an element written first', OTHER_WALL, addPset],
+    ['a new quantity set', WALL, addQset],
   ] as const)('a seeded export keeps an edited set\'s GlobalId and draws no copy of it for %s', async (_, host, add) => {
     const saved = await exportEdited(SOURCE, (v) => v.setProperty(host, 'Pset_New_A', 'X', 'x', PropertyValueType.Label), seededRandom(8453));
     const text = await exportEdited(saved, (v) => {

@@ -203,8 +203,7 @@ export function keptSourceGlobalIds(
     const candidates = part === 'set' ? (source ? [source.setId] : []) : source?.relIds ?? [];
     for (const id of candidates) {
       if (!withheld.has(id) || claimed.has(id)) continue;
-      const text = entityLineText(ctx, id);
-      const guid = text === null ? null : readLeadingGuid(text);
+      const guid = sourceGlobalIdOf(ctx, id);
       if (guid === null) continue; // a malformed one gives way to the next
       claimed.add(id);
       return guid;
@@ -239,6 +238,11 @@ export function freshSetGlobalIds(
   };
 }
 
+function sourceGlobalIdOf(ctx: PropertySetContext, id: number): string | null {
+  const text = entityLineText(ctx, id);
+  return text === null ? null : readLeadingGuid(text);
+}
+
 function withheldSourceGlobalIds(pass: ExportPass, ctx: PropertySetContext): Set<string> {
   const guids = new Set<string>();
   for (const { sourceSets } of pass.newPropertySets) {
@@ -246,8 +250,7 @@ function withheldSourceGlobalIds(pass: ExportPass, ctx: PropertySetContext): Set
       if (!source) continue;
       for (const id of [source.setId, ...source.relIds]) {
         if (!pass.skipPropertySetIds.has(id) && !pass.skipRelationshipIds.has(id)) continue;
-        const text = entityLineText(ctx, id);
-        const guid = text === null ? null : readLeadingGuid(text);
+        const guid = sourceGlobalIdOf(ctx, id);
         if (guid !== null) guids.add(guid);
       }
     }

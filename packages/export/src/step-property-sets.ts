@@ -121,7 +121,7 @@ export function generatePropertyAndQuantitySetEntities(
     qsets.forEach((qset, index) => {
       const source = sourceSets?.[index];
       const generated = source
-        ? generateTypeQuantityCopy(pass, options, ctx, entityId, qset, source)
+        ? generateTypeQuantityCopy(pass, freshGlobalId, ctx, entityId, qset, source)
         : generateQuantitySetEntities(ctx, entityId, [qset], pass.willBeEmitted, pass.effective, freshGlobalId, typeOwned, sourceText);
       // Generated quantity records are written in the source schema's layout.
       // One conversion site serves occurrence, new Type and copied Type sets (#7378).

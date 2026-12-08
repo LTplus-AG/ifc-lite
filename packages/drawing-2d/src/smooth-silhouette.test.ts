@@ -165,18 +165,31 @@ describe('outline of a curved surface', () => {
     }
   });
 
+  it('hides a column’s outline behind its own plate when the outline runs along a seam of the plate (#13068 review)', async () => {
+    // One element: a round column whose outline at x = 0.25 lies exactly on the seam between the plate's two halves.
+    const column = tube(1, 32, 0.25, 3);
+    const b = column.positions.length / 3, z = 0.5;
+    const both = mesh(1, [...column.positions, -1, 0, z, 0.25, 0, z, 0.25, 3, z, -1, 3, z, 1, 0, z, 1, 3, z],
+      [...column.indices, b, b + 1, b + 2, b, b + 2, b + 3, b + 1, b + 4, b + 5, b + 1, b + 5, b + 2]);
+    const lines = verticals(await draw([both]), 1).filter((l) => Math.abs(Math.abs(l.x) - 0.25) < 1e-4);
+    expect(lines.map((l) => Math.sign(l.x))).toEqual([-1, 1]);
+    expect(lines.map((l) => l.visibility)).toEqual(['hidden', 'hidden']);
+  });
+
   it('hides a round column’s outline behind a wall in front of it', async () => {
     const lines = verticals(await draw([tube(1, 32, 0.3, 3), box(2, [-2, -0.5, 1], [2, 3.5, 1.2])]), 1);
     expect(lines.length).toBe(2);
     expect(lines.every((l) => l.visibility === 'hidden')).toBe(true);
   });
 
-  it('draws no line through a surface that runs on past a strip seen edge-on', async () => {
+  for (const rows of [1, 150]) it(`draws no line through a surface that runs on past a strip seen edge-on${rows > 1 ? ` of ${2 * rows} triangles` : ''}`, async () => {
     // Steps seen from the front, rising away from the viewer: slope, level strip, slope. Nothing folds over.
-    const zs = [3, 2, 1, 0], ys = [0, 0.2, 0.2, 0.4];
+    // 150 rows put the far slope past the edge-on walk's cap: a cut-short walk must not read as a fold (#13068 review).
+    const zs = [3, ...Array.from({ length: rows + 1 }, (_, k) => 2 - k / rows), 0];
+    const ys = [0, ...zs.slice(1, -1).map(() => 0.2), 0.4];
     const pos: number[] = [], idx: number[] = [];
-    for (let k = 0; k < 4; k++) pos.push(-1, ys[k], zs[k], 1, ys[k], zs[k]);
-    for (let k = 0; k < 3; k++) idx.push(2 * k, 2 * k + 1, 2 * k + 3, 2 * k, 2 * k + 3, 2 * k + 2);
+    for (let k = 0; k < zs.length; k++) pos.push(-1, ys[k], zs[k], 1, ys[k], zs[k]);
+    for (let k = 0; k + 1 < zs.length; k++) idx.push(2 * k, 2 * k + 1, 2 * k + 3, 2 * k, 2 * k + 3, 2 * k + 2);
     const drawing = await draw([mesh(1, pos, idx, 'IfcSlab')]);
     const across = drawing.lines.filter((l) => l.category === 'projection' && Math.abs(l.line.start.y - 0.2) < 1e-6 && Math.abs(l.line.end.y - 0.2) < 1e-6);
     expect(across).toEqual([]);

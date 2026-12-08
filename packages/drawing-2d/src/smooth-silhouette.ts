@@ -42,7 +42,10 @@ import { getVertex } from './raster-core.js';
  */
 export const SMOOTH_SILHOUETTE_MIN_ANGLE = (1.5 * Math.PI) / 180;
 
-/** Edge-on faces walked at most from one edge: a whole level strip of a tube or a terrain. */
+/**
+ * Edge-on faces walked at most from one edge: a whole level strip of a tube or a terrain. Past it the edge is drawn
+ * as no outline, as before curved outlines were drawn, rather than risk a line through the surface.
+ */
 const MAX_WALK = 256;
 
 /** A mesh's welded faces and edges, as `EdgeExtractor.extractEdges` builds them, and the view. */
@@ -97,7 +100,8 @@ function smoothOutlineFace(mesh: SmoothFoldMesh, a: number, b: number, f0: numbe
 
 /**
  * Whether no face beyond the edge-on faces reached from `edgeOn` lies on the other side of the edge than `near`, the
- * side of the face `front`: the surface folds back rather than running on through the edge.
+ * side of the face `front`: the surface folds back rather than running on through the edge. A walk cut short by
+ * `MAX_WALK` has not seen the rest of the strip, so it is no fold.
  */
 function foldsBeyond(mesh: SmoothFoldMesh, front: number, edgeOn: number, near: number, side: (p: number) => number): boolean {
   const { view, epsilon } = mesh;
@@ -116,7 +120,7 @@ function foldsBeyond(mesh: SmoothFoldMesh, front: number, edgeOn: number, near: 
       }
     }
   }
-  return true;
+  return queue.length <= MAX_WALK;
 }
 
 /** The side of the edge `a`-`b` a welded vertex lies on seen along `view`: the sign of `view · ((b - a) × (p - a))`. */
@@ -176,16 +180,17 @@ function hidesPart(tris: ArrayLike<number>, k: number, line: DrawingLine): boole
   const ax = tris[k], ay = tris[k + 1], bx = tris[k + 3], by = tris[k + 4], cx = tris[k + 6], cy = tris[k + 7];
   const sign = Math.sign((bx - ax) * (cy - ay) - (by - ay) * (cx - ax));
   let lo = 0, hi = 1;
-  /** Keep the part of [lo, hi] where `g0 + g1 * t > 0`. */
-  const keep = (g0: number, g1: number): void => {
-    if (g1 === 0) { if (!(g0 > 0)) hi = -1; return; }
+  /** Keep the part of [lo, hi] where `g0 + g1 * t > 0`, or `>= 0` when `inclusive`. */
+  const keep = (g0: number, g1: number, inclusive = false): void => {
+    if (g1 === 0) { if (!(inclusive ? g0 >= 0 : g0 > 0)) hi = -1; return; }
     const root = -g0 / g1;
     if (g1 > 0) lo = Math.max(lo, root); else hi = Math.min(hi, root);
   };
   const side = (ux: number, uy: number, vx: number, vy: number): void => {
     const at = (px: number, py: number) => sign * ((vx - ux) * (py - uy) - (vy - uy) * (px - ux));
     const g0 = at(s.x, s.y);
-    keep(g0, at(e.x, e.y) - g0);
+    // Inclusive: a line along a triangle's side (a seam of a plate in front) is inside it, as `ownSurfaceHides` reads it.
+    keep(g0, at(e.x, e.y) - g0, true);
   };
   side(ax, ay, bx, by);
   side(bx, by, cx, cy);

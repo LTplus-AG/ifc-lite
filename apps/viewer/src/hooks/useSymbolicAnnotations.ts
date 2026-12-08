@@ -285,6 +285,8 @@ export function useSymbolicAnnotationsForDrawing(params: {
 }): DrawingAnnotationData {
   const { enabled, axis, sectionPosWorld, viewDepth, flipped, fallbackY = 0 } = params;
   const stores = useSymbolicActiveStores();
+  const hiddenSets = useHiddenOwnerSets();
+  const isolated = useViewerStore((s) => s.isolatedEntities);
   const version = useAnnotationParseTrigger(enabled, stores);
 
   return useMemo(() => {
@@ -326,6 +328,16 @@ export function useSymbolicAnnotationsForDrawing(params: {
       const cached = placedSymbols(getDisplayParseFor({ store: entry.store, mutationView: entry.mutationView }), entry.translation, fallbackY);
       if (!cached) continue;
 
+      const isHidden = makeHiddenOwnerPredicate(entry, hiddenSets);
+      const isIsolatedOut = makeHiddenOwnerPredicate(entry, NO_HIDES, isolated);
+      const collect = (lines: DrawingLine2D[], texts: AnnotationText2D[], fills: AnnotationFill2D[], fromGrid: boolean) => {
+        const isVisible = (ownerId: number | undefined) => ownerId === undefined ||
+          (!isHidden?.(ownerId) && (fromGrid || !isIsolatedOut?.(ownerId)));
+        for (const line of lines) if (isVisible(line.ownerId)) pushLine(line);
+        for (const text of texts) if (isVisible(text.ownerId)) pushText(text, fromGrid);
+        for (const fill of fills) if (isVisible(fill.ownerId)) pushFill(fill, fromGrid);
+      };
+
       // Drawing-2D pulls BOTH annotation and grid buckets (issue #862
       // split them at parse time so the 3D viewport can clip them
       // separately — the 2D Section panel still wants the combined
@@ -333,9 +345,7 @@ export function useSymbolicAnnotationsForDrawing(params: {
       const collectBucket = (bucket: AnnotationsForStorey, fromGrid: boolean) => {
         const bucketY = resolveBucketY(bucket.storeyElevation, fallbackY);
         if (bucketY < rangeMin || bucketY > rangeMax) return;
-        for (const ln of bucket.lines) pushLine(ln);
-        for (const t of bucket.texts) pushText(t, fromGrid);
-        for (const f of bucket.fills) pushFill(f, fromGrid);
+        collect(bucket.lines, bucket.texts, bucket.fills, fromGrid);
       };
       for (const bucket of cached.byStorey.values()) collectBucket(bucket, false);
       for (const bucket of cached.gridByStorey.values()) collectBucket(bucket, true);
@@ -345,17 +355,13 @@ export function useSymbolicAnnotationsForDrawing(params: {
       // (e.g. 3DEXPERIENCE files with orphaned storeys) usable when the
       // user is looking at the storey the fallback resolves to.
       if (fallbackY >= rangeMin && fallbackY <= rangeMax) {
-        for (const ln of cached.loose) pushLine(ln);
-        for (const t of cached.looseTexts) pushText(t, false);
-        for (const f of cached.looseFills) pushFill(f, false);
-        for (const ln of cached.gridLoose) pushLine(ln);
-        for (const t of cached.gridLooseTexts) pushText(t, true);
-        for (const f of cached.gridLooseFills) pushFill(f, true);
+        collect(cached.loose, cached.looseTexts, cached.looseFills, false);
+        collect(cached.gridLoose, cached.gridLooseTexts, cached.gridLooseFills, true);
       }
     }
 
     return result();
-  }, [enabled, axis, sectionPosWorld, viewDepth, flipped, fallbackY, stores, version]);
+  }, [enabled, axis, sectionPosWorld, viewDepth, flipped, fallbackY, stores, hiddenSets, isolated, version]);
 }
 
 /**

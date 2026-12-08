@@ -95,7 +95,7 @@ function installWorker(): () => void {
 let root: Root | null = null;
 let container: HTMLElement | null = null;
 
-async function drawingData(flipped: boolean): Promise<DrawingAnnotationData> {
+async function drawingData(flipped: boolean): Promise<() => DrawingAnnotationData> {
   let latest: DrawingAnnotationData | null = null;
   function Probe(): null {
     latest = useSymbolicAnnotationsForDrawing({
@@ -108,8 +108,10 @@ async function drawingData(flipped: boolean): Promise<DrawingAnnotationData> {
   root = createRoot(container);
   await act(async () => { root!.render(<Probe />); });
   await act(async () => { await new Promise((r) => setTimeout(r, 5)); });
-  assert.ok(latest, 'the probe never rendered');
-  return latest;
+  return () => {
+    assert.ok(latest, 'the probe never rendered');
+    return latest;
+  };
 }
 
 describe('useSymbolicAnnotationsForDrawing: mirrored plan and the export set (#12726)', () => {
@@ -118,7 +120,7 @@ describe('useSymbolicAnnotationsForDrawing: mirrored plan and the export set (#1
     __resetSymbolicAnnotationsCacheForTests();
     restoreWorker = installWorker();
     useViewerStore.setState({
-      ifcDataStore: store(), models: new Map(), hiddenEntities: new Set<number>(), lensHiddenIds: new Set<number>(),
+      ifcDataStore: store(), models: new Map(), hiddenEntities: new Set<number>(), isolatedEntities: null, lensHiddenIds: new Set<number>(),
     } as never);
   });
   afterEach(() => {
@@ -131,7 +133,7 @@ describe('useSymbolicAnnotationsForDrawing: mirrored plan and the export set (#1
   const cross = (a: [number, number], b: [number, number]) => a[0] * b[1] - a[1] * b[0];
 
   it('control: an unflipped plan keeps the ring and the hatch angle as parsed', async () => {
-    const { fills } = await drawingData(false);
+    const { fills } = (await drawingData(false))();
     assert.equal(fills.length, 1, 'the fixture must arrive, or the mirrored case below is vacuous');
     const h = fills[0].hatching!;
     assert.ok(Math.abs(h.angle - HATCH_RAD) < 1e-6);
@@ -140,7 +142,7 @@ describe('useSymbolicAnnotationsForDrawing: mirrored plan and the export set (#1
   });
 
   it('a flipped plan mirrors the hatch lines with the ring they fill', async () => {
-    const { fills } = await drawingData(true);
+    const { fills } = (await drawingData(true))();
     assert.equal(fills.length, 1);
     const f = fills[0];
     const p = f.points;
@@ -153,9 +155,30 @@ describe('useSymbolicAnnotationsForDrawing: mirrored plan and the export set (#1
     assert.ok(Math.abs(cross(edge, [Math.cos(HATCH_RAD), Math.sin(HATCH_RAD)])) > 1);
   });
 
+  it('refreshes the exported text and fills when the annotation owner is hidden or isolated out', async () => {
+    const read = await drawingData(false);
+    assert.deepEqual(read().exportTexts.map((text) => text.content), ['DIM']);
+    assert.equal(read().exportFills.length, 1);
+
+    await act(async () => useViewerStore.setState({ hiddenEntities: new Set([2]) }));
+    assert.deepEqual(read().exportTexts, []);
+    assert.deepEqual(read().exportFills, []);
+    assert.deepEqual(read().texts.map((text) => text.content), ['A']);
+
+    await act(async () => useViewerStore.setState({
+      hiddenEntities: new Set(), isolatedEntities: new Set([99]),
+    }));
+    assert.deepEqual(read().exportTexts, []);
+    assert.deepEqual(read().exportFills, []);
+
+    await act(async () => useViewerStore.setState({ isolatedEntities: new Set([2]) }));
+    assert.deepEqual(read().exportTexts.map((text) => text.content), ['DIM']);
+    assert.equal(read().exportFills.length, 1);
+  });
+
   it('keeps grid tags out of the export set while the canvas still has them', async () => {
     for (const flipped of [false, true]) {
-      const data = await drawingData(flipped);
+      const data = (await drawingData(flipped))();
       assert.deepEqual(data.texts.map((t) => t.content).sort(), ['A', 'DIM'], 'the canvas paints both');
       assert.deepEqual(data.exportTexts.map((t) => t.content), ['DIM'], 'the file takes the annotation only');
       assert.equal(data.exportFills.length, 1);

@@ -24,6 +24,8 @@
  * - a model exported across schemas: conversion may replace an entity with an
  *   IFCPROXY that carries a fresh GlobalId, so the source one is not recorded;
  * - a relationship: the claim pass itself may withhold it;
+ * - a GlobalId first introduced by a model that repeats it on multiple
+ *   included records (matching Rust's `empty_guids.rs`, #12719);
  * - an entity whose own GlobalId was already UNKNOWN.
  * The first copy a model writes keeps its GlobalId. Later copies are re-stamped.
  * A repeat unifies onto the first recorded copy whose content matches; one
@@ -45,7 +47,7 @@
 import { deterministicGlobalId } from '@ifc-lite/parser';
 import { isTypeObject } from './merged-content-key.js';
 import { matchCopy, recordOrigin, textOf, type ModelOrigin, type RecordOrigin } from './merged-content-guids.js';
-import { canUnifyByGlobalId } from './merged-guid.js';
+import { canUnifyByGlobalId, reservedGuids } from './merged-guid.js';
 import { typeSetIds } from './merged-type-sets.js';
 
 /** Where the emit pass will have recorded a GlobalId, or `null` when that is not knowable up front. */
@@ -54,7 +56,7 @@ type KnownRecord = Exclude<GuidRecord, null>;
 
 /** One model as {@link PlannerGuids.plan} sees it, in merge order. */
 export interface PlannerGuidModel {
-  /** Rooted entities in emit order: local id → GlobalId (`planModel`'s `localGuids`, `readLocalGuids`). */
+  /** Rooted entities in source order: local id → GlobalId (`planModel`'s `localGuids`, `readLocalGuids`). */
   guids: ReadonlyMap<number, string>;
   /** Uppercase STEP type of a local id. */
   typeOf: (localId: number) => string;
@@ -128,8 +130,11 @@ export class PlannerGuids {
       }
     }
     const mintedRecords: [string, KnownRecord][] = [];
+    // Replay deterministic GlobalId minting in source order, as both emit loops run (`inSourceOrder`, #12719).
+    const writes = (id: number) => !model.unifiedEarlier(id) && model.isIncluded(id) && !unified.has(id);
+    const introduced = reservedGuids(model.guids, writes, model.typeOf, this.emitted);
     for (const [id, guid] of model.guids) {
-      if (model.unifiedEarlier(id) || !model.isIncluded(id) || unified.has(id)) continue;
+      if (!writes(id)) continue;
       const type = model.typeOf(id);
       const uncertainEntity = !canUnifyByGlobalId(type) || typeSets.has(id) || this.isContainer(type);
       if (!this.emitted.has(guid)) {
@@ -140,8 +145,9 @@ export class PlannerGuids {
       let emittedGuid = deterministicGlobalId(`${guid}#${model.modelId}`);
       let n = 0;
       let skippedUncertain = false;
-      while (this.emitted.has(emittedGuid)) {
-        if (this.uncertainEmitted.has(emittedGuid) || uncertainGuids.has(emittedGuid)) skippedUncertain = true;
+      while (this.emitted.has(emittedGuid) || introduced.has(emittedGuid)) {
+        // `writes` cannot see every record the emit pass withholds, so a skip only a GlobalId not yet written causes is uncertain.
+        if (this.uncertainEmitted.has(emittedGuid) || uncertainGuids.has(emittedGuid) || (introduced.has(emittedGuid) && !this.emitted.has(emittedGuid))) skippedUncertain = true;
         emittedGuid = deterministicGlobalId(`${guid}#${model.modelId}#${n++}`);
       }
       const mintUncertain = uncertainEntity || this.uncertainEmitted.has(guid) || uncertainGuids.has(guid) || skippedUncertain;
@@ -156,7 +162,13 @@ export class PlannerGuids {
     for (const [guid, copy] of copies) this.copies.set(guid, [...this.copies.get(guid) ?? [], copy]);
     const written = new Map<string, GuidRecord>();
     for (const [id, guid] of model.guids) {
-      if (written.has(guid) || settled.has(id) || model.unifiedEarlier(id) || !model.isIncluded(id)) continue;
+      if (settled.has(id) || model.unifiedEarlier(id) || !model.isIncluded(id)) continue;
+      if (written.has(guid)) {
+        // First introduced by a model that repeats it: mark UNKNOWN, as Rust's planner does, since
+        // the emit pass may still withhold the source-first copy (#12719).
+        written.set(guid, null);
+        continue;
+      }
       const type = model.typeOf(id);
       const known = model.keepsGuids && canUnifyByGlobalId(type) && !typeSets.has(id);
       written.set(guid, known ? { finalId: id + model.offset, scale: model.effectiveScale, container: this.isContainer(type), ...recordOrigin(model.origin, id) } : null);

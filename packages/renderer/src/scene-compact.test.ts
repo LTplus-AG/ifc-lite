@@ -385,6 +385,21 @@ describe('compact meshes in the scene', () => {
     assert.deepEqual(scene.getBounds(), { min: { x: 10, y: 0, z: 0 }, max: { x: 11, y: 1, z: 1 } });
   });
 
+  it('draw the vertices a heading bake wrote after the upload, once uploaded again (#13079)', async () => {
+    const gpu = fakeGpu(), scene = await newScene();
+    const meshes = compactBatch([{ expressId: 31, at: [0, 0, 0], size: 1, color: GREY }]);
+    upload(scene, gpu, meshes);
+    scene.finalizeStreaming(gpu.device, gpu.pipeline);
+    // The viewer's heading bake assigns new vertex arrays, which turns the shell into an f32 mesh.
+    const moved = new Float32Array(meshes[0].positions);
+    for (let i = 0; i < moved.length; i += 3) moved[i] += 10;
+    meshes[0].positions = moved;
+    scene.clearFlatGeometryForRebuild(meshes, new Set());
+    upload(scene, gpu, meshes);
+    scene.finalizeStreaming(gpu.device, gpu.pipeline);
+    assert.deepEqual(scene.getBounds(), { min: { x: 10, y: 0, z: 0 }, max: { x: 11, y: 1, z: 1 } });
+  });
+
   it('judge a page again when one mesh leaves it and another joins it in the same flush', async () => {
     const gpu = fakeGpu(), scene = await newScene();
     upload(scene, gpu, compactBatch([

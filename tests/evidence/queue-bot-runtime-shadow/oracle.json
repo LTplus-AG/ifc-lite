@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Execute the action a shadow (report-only) entry wraps.",
-  "key": "apps/queue-bot/src/github/apply.ts",
-  "mutation": "tests/evidence/queue-bot-runtime-shadow/behaviour.oracle.patch",
-  "test": "apps/queue-bot/test/runtime/apply.test.ts"
-}

@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Stop closing the MessageChannel ports in yieldToTask: the MessagePort leak test (CLI exit hang) must go red for both variants.",
-  "key": "packages/data/src/yield-to-event-loop.ts",
-  "mutation": "tests/evidence/yield-to-task-ports/behaviour.oracle.patch",
-  "test": "packages/data/src/yield-to-event-loop.test.ts"
-}

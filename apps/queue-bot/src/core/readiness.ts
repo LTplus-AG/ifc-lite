@@ -23,6 +23,7 @@ export type ReadinessRule =
   | 'fork-workflows'
   | 'workflow-change'
   | 'hold'
+  | 'changes-requested'
   | 'required-check'
   | 'review-posted'
   | 'unresolved-threads'
@@ -55,6 +56,10 @@ export function readiness(pr: PrState, policy: QueuePolicy): Readiness {
   if (needsWorkflowApproval(pr, policy)) return blocked('workflow-change', WORKFLOW_HOLD_REASON);
 
   if (pr.labels.includes(policy.labels.hold)) return blocked('hold', `on hold (${policy.labels.hold})`);
+
+  if (pr.changesRequested) {
+    return blocked('changes-requested', 'changes requested by a reviewer with write access');
+  }
 
   // A green check on a page read may have a red duplicate on a page not read.
   if (pr.checksIncomplete) return blocked('required-check', 'check results could not be read in full', true);

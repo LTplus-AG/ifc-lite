@@ -37,9 +37,8 @@ export function bulkDraftKey(source: BulkTargetSource, modelId: string, groups: 
 export function useBulkCompletedDraft(key: string) {
   const [completed, setCompleted] = useState<{ key: string; targets: Targets } | null>(null);
   const participantsCurrent = completed?.targets.isCurrent() ?? true;
-  useEffect(() => {
-    if (!participantsCurrent) setCompleted(previous => previous && !previous.targets.isCurrent() ? null : previous); // Release retired data/views, not just their clean flag.
-  }, [participantsCurrent]);
+  // Release references to retired data and mutation views.
+  if (!participantsCurrent) setCompleted(null);
   const completeDraft = useCallback((key: string, targets: Targets) => setCompleted({ key, targets }), []);
   const resetDraft = useCallback(() => setCompleted(null), []);
   return { executeDirty: !completed || !participantsCurrent || completed.key !== key, completeDraft, resetDraft };

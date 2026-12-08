@@ -106,8 +106,11 @@ pub(crate) fn analyze_topology(
             unavailable_spaces.push(id);
         }
     }
-    let obstacles = inputs.separators.iter().filter_map(|&id| Some((id, meshes.get(&id)?.as_slice())));
-    let rooms = SpaceIndex::with_obstacles(rooms, obstacles);
+    let walls = inputs.separators.iter().filter_map(|&id| Some((id, meshes.get(&id)?.as_slice())));
+    let landing_finishes = (spatial && !inputs.finish_walls.is_empty()).then(|| {
+        SpaceIndex::with_obstacles(Vec::new(), walls.clone().filter(|(id, _)| inputs.finish_walls.contains(id)))
+    });
+    let rooms = SpaceIndex::with_obstacles(rooms, walls.filter(|(id, _)| !inputs.finish_walls.contains(id)));
     let doors = inputs
         .doors
         .into_iter()
@@ -161,6 +164,7 @@ pub(crate) fn analyze_topology(
         inputs.products,
         &meshes,
         &rooms,
+        landing_finishes.as_ref(),
         unavailable.as_deref(),
         &mut triangle_budget,
     );

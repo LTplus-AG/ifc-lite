@@ -158,6 +158,9 @@ interface HarnessOptions {
   geometryResult: GeometryResult;
   typeVisibility: TypeVisibilityGate;
   flipped?: boolean;
+  axis?: 'down' | 'front' | 'side';
+  /** Section position, percent of the model extent along the cut axis. */
+  position?: number;
   ifcDataStore: { source: IfcSourceBytes; spatialHierarchy?: SpatialHierarchy } | null;
 }
 
@@ -178,7 +181,7 @@ async function generateSequence(sequence: HarnessOptions[]): Promise<Array<Drawi
       activeTool: 'select',
       geometryResult: options.geometryResult,
       ifcDataStore: options.ifcDataStore,
-      sectionPlane: { axis: 'down', position: 50, flipped: options.flipped ?? false },
+      sectionPlane: { axis: options.axis ?? 'down', position: options.position ?? 50, flipped: options.flipped ?? false },
       displayOptions: {
         showHiddenLines: false,
         useSymbolicRepresentations: false,
@@ -609,5 +612,50 @@ describe('manual construction depth through generation (#6615)', () => {
     assert.ok(ids[2].has(66151) && !ids[2].has(66152), '3m includes the near wall only');
     assert.ok(ids[3].has(66151) && ids[3].has(66152), '7m includes both walls');
     assert.equal(drawings[2]?.config.projectionBelowDepth, 3);
+  });
+});
+
+// #12699: a vertical section looks from the cut to the FAR SIDE of the model, so
+// an elevation (a cut at the model edge) must reach the whole building.
+describe('vertical section view depth reaches the far side of the model (#12699)', () => {
+  const NEAR = 66161; // z 8 to 8.5, beside a cut at z = 10
+  const FAR = 66162;  // z -9 to -8.5, 18 m behind it: past half the 20 m extent
+  const scene = () => geometry([
+    box(NEAR, 'IfcWall', 0, [-1, -1, 8], [1, 1, 8.5]),
+    box(FAR, 'IfcWall', 0, [-1, -1, -9], [1, 1, -8.5]),
+  ], [-10, -10, -10], [10, 10, 10]);
+
+  for (const axis of ['front', 'side'] as const) it(`${axis}: an elevation cut at the model edge projects the far wall, in both directions`, async () => {
+    const mirror = (ms: MeshData[]): MeshData[] => axis === 'front' ? ms : ms.map((m) => {
+      const p = new Float32Array(m.positions); // swap x and z so the same scene runs along x
+      for (let i = 0; i < p.length; i += 3) { const x = p[i]; p[i] = p[i + 2]; p[i + 2] = x; }
+      return { ...m, positions: p };
+    });
+    const g = scene(); const geometryResult = { ...g, meshes: mirror(g.meshes) };
+    const [south, north, middle] = await generateSequence([
+      { geometryResult, typeVisibility: ALL_VISIBLE, ifcDataStore: null, axis, position: 100, flipped: false },
+      { geometryResult, typeVisibility: ALL_VISIBLE, ifcDataStore: null, axis, position: 0, flipped: true },
+      { geometryResult, typeVisibility: ALL_VISIBLE, ifcDataStore: null, axis, position: 50, flipped: false },
+    ]);
+    assert.ok(south && north && middle);
+    assert.ok(projectedIds(south).has(FAR), `unflipped cut at 100% must see the wall 18 m behind it; got ${[...projectedIds(south)]}`);
+    assert.equal(south.config.projectionBelowDepth, 20, 'depth is the full distance to the far side');
+    // Mirrored scene for the opposite direction: the far wall is now at the other end.
+    assert.equal(north.config.projectionBelowDepth, 20, 'flipped cut at 0% looks the other way over the full extent');
+    assert.ok(projectedIds(north).has(NEAR), `flipped cut at 0% must see the wall 18 m behind it; got ${[...projectedIds(north)]}`);
+    assert.equal(middle.config.projectionBelowDepth, 10, 'a cut at the middle still reaches exactly the far side');
+  });
+
+  it('keeps manual depth override winning on a vertical elevation and floors zero-remaining depth at 1 mm', async () => {
+    const geometryResult = scene();
+    const [manualBounded, zeroRemaining] = await generateSequence([
+      { geometryResult, typeVisibility: ALL_VISIBLE, ifcDataStore: null, axis: 'front', position: 100, flipped: false, depth: 5 },
+      { geometryResult, typeVisibility: ALL_VISIBLE, ifcDataStore: null, axis: 'front', position: 0, flipped: false },
+    ]);
+    assert.ok(manualBounded && zeroRemaining);
+    assert.equal(manualBounded.config.projectionBelowDepth, 5, 'manual depth overrides the automatic far-side reach');
+    assert.ok(projectedIds(manualBounded).has(NEAR), 'near wall within 5 m stays visible');
+    assert.ok(!projectedIds(manualBounded).has(FAR), 'far wall at 18 m is excluded by the 5 m manual depth');
+    assert.equal(zeroRemaining.config.projectionBelowDepth, 1e-3, 'zero remaining distance on the kept side floors at 1 mm');
   });
 });

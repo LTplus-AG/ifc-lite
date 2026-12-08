@@ -14,7 +14,7 @@ import '@/test/setup-dom.js';
 import { installLayout } from '@/test/dom-layout.js';
 import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { act } from 'react';
+import { act, type ComponentProps } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import {
   GraphicOverrideEngine,
@@ -38,6 +38,7 @@ interface Text { value: string; x: number; y: number; align: string; baseline: s
 function installCanvasStub() {
   const segs: Seg[] = [];
   const texts: Text[] = [];
+  const paints: string[] = [];
   const store = new Map<string | symbol, unknown>();
   let pen = { x: 0, y: 0 };
   const ctx = new Proxy({}, {
@@ -46,7 +47,10 @@ function installCanvasStub() {
       if (prop === 'measureText') return (text: string) => ({ width: String(text).length * 7 });
       if (prop === 'moveTo') return (x: number, y: number) => { pen = { x, y }; };
       if (prop === 'lineTo') return (x: number, y: number) => { segs.push({ x1: pen.x, y1: pen.y, x2: x, y2: y }); pen = { x, y }; };
+      if (prop === 'fillRect') return () => { paints.push(`rect ${String(store.get('fillStyle'))}`); };
+      if (prop === 'stroke') return () => { paints.push('stroke'); };
       if (prop === 'fillText') return (value: string, x: number, y: number) => {
+        paints.push(`text ${value}`);
         texts.push({ value, x, y, align: String(store.get('textAlign')), baseline: String(store.get('textBaseline')), font: String(store.get('font')), fill: String(store.get('fillStyle')) });
       };
       if (store.has(prop)) return store.get(prop);
@@ -56,7 +60,7 @@ function installCanvasStub() {
   }) as unknown as CanvasRenderingContext2D;
   const original = HTMLCanvasElement.prototype.getContext;
   HTMLCanvasElement.prototype.getContext = ((kind: string) => (kind === '2d' ? ctx : null)) as unknown as typeof HTMLCanvasElement.prototype.getContext;
-  return { segs, texts, restore: () => { HTMLCanvasElement.prototype.getContext = original; } };
+  return { segs, texts, paints, restore: () => { HTMLCanvasElement.prototype.getContext = original; } };
 }
 
 const MARKER: LevelMarker = {
@@ -76,7 +80,9 @@ const drawing = (levelMarkers?: LevelMarker[]): Drawing2D => ({
 
 const mounted: Array<{ root: Root; container: HTMLElement }> = [];
 
-function render(d: Drawing2D, sectionAxis: 'front' | 'side', theme: 'light' | 'dark' = 'light'): ReturnType<typeof installCanvasStub> {
+type ExtraProps = Partial<ComponentProps<typeof Drawing2DCanvas>>;
+
+function render(d: Drawing2D, sectionAxis: 'front' | 'side', theme: 'light' | 'dark' = 'light', extra: ExtraProps = {}): ReturnType<typeof installCanvasStub> {
   const stub = installCanvasStub();
   const container = document.createElement('div');
   document.body.appendChild(container);
@@ -95,6 +101,7 @@ function render(d: Drawing2D, sectionAxis: 'front' | 'side', theme: 'light' | 'd
         sheetEnabled={false}
         activeSheet={null}
         paperTheme={resolveDrawingPaperTheme(theme, false)}
+        {...extra}
       />,
     );
   });
@@ -148,6 +155,7 @@ function renderSheet(
   sheet: DrawingSheet,
   sectionAxis: 'front' | 'side',
   zoomScale = 4,
+  extra: ExtraProps = {},
 ): ReturnType<typeof installCanvasStub> {
   const stub = installCanvasStub();
   const container = document.createElement('div');
@@ -167,6 +175,7 @@ function renderSheet(
         sheetEnabled
         activeSheet={sheet}
         paperTheme={resolveDrawingPaperTheme('light', true)}
+        {...extra}
       />,
     );
   });
@@ -236,6 +245,26 @@ describe('Drawing2DCanvas level markers (#12707)', () => {
       assert.equal(none.texts.filter((t) => t.value.includes('Level')).length, 0);
       assert.equal(none.segs.filter((s) => s.y1 === -80).length, 0);
     } finally { none.restore(); }
+  });
+
+  it('paints markers over the scan overlay, in the order the SVG export writes them', () => {
+    // A red scan dot right on the datum line: the SVG export writes the scan layer first, so the marker stays on top.
+    const scanPoints = [{ point: { x: 6, y: 8 }, color: [1, 0, 0] as const }];
+    const modes = [
+      ['direct', () => render(drawing([MARKER]), 'front', 'light', { scanPoints })],
+      ['sheet', () => renderSheet(drawing([PAPER_MARKER]), sheetAt(200), 'front', 4, { scanPoints })],
+    ] as const;
+    for (const [mode, paint] of modes) {
+      const stub = paint();
+      try {
+        const lastScanDot = stub.paints.lastIndexOf('rect rgb(255, 0, 0)');
+        const label = stub.paints.indexOf('text Level 1 +3.00');
+        assert.ok(lastScanDot >= 0 && label >= 0, `${mode}: expected a scan dot and the label; got ${JSON.stringify(stub.paints)}`);
+        // The marker strokes its datum line and symbol, then writes its label.
+        assert.equal(stub.paints[label - 1], 'stroke', `${mode}: expected the marker stroke right before its label`);
+        assert.ok(label - 1 > lastScanDot, `${mode}: the level marker must paint after the scan overlay (${JSON.stringify(stub.paints)})`);
+      } finally { stub.restore(); }
+    }
   });
 
   it('sizes paperMm markers in sheet paper mm when sheet scale differs from drawing scale', () => {

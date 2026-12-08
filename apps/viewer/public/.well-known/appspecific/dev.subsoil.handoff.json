@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "apps": [
+    {
+      "id": "ifc-lite",
+      "name": "IFC Lite",
+      "protocol": "oci-handoff/1",
+      "launch_path": "/open-artifact",
+      "callback_paths": ["/open-artifact/callback", "/oauth/registry/callback"],
+      "handles": [
+        {
+          "artifact_type": "application/vnd.ifc-lite.ifc.v1",
+          "intents": ["view", "edit"]
+        }
+      ]
+    }
+  ]
+}

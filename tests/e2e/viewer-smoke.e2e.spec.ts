@@ -95,6 +95,24 @@ async function waitForMeshCount(viewer: ViewerBenchmarkPage, page: Page, timeout
   throw new Error(`geometry stream did not complete within ${timeoutMs}ms`);
 }
 
+test('serves the Subsoil package handoff discovery document directly', async ({ request }) => {
+  const response = await request.get('/.well-known/appspecific/dev.subsoil.handoff.json', { maxRedirects: 0 });
+
+  expect(response.status()).toBe(200);
+  expect(response.headers()['content-type']).toMatch(/^application\/json\b/);
+  expect(await response.json()).toEqual({
+    version: 1,
+    apps: [{
+      id: 'ifc-lite',
+      name: 'IFC Lite',
+      protocol: 'oci-handoff/1',
+      launch_path: '/open-artifact',
+      callback_paths: ['/open-artifact/callback', '/oauth/registry/callback'],
+      handles: [{ artifact_type: 'application/vnd.ifc-lite.ifc.v1', intents: ['view', 'edit'] }],
+    }],
+  });
+});
+
 test.describe('Viewer functional smoke (AC20-FZK-Haus)', () => {
   test.skip(!existsSync(join(process.cwd(), FIXTURE)), `${FIXTURE} missing — run \`pnpm fixtures\``);
 

@@ -284,25 +284,14 @@ with independent ORAS integrity verification.
 
 ### Subsoil setup
 
-1. Sign in to [Subsoil](https://cde.subsoil.dev/) and open **My workspace → Workspace apps**. Register IFC Lite with the launch URL `http://localhost:5173/open-artifact` and these callback URLs.
-
-   ```text
-   http://localhost:5173/open-artifact/callback
-   http://localhost:5173/oauth/registry/callback
-   ```
-
-   Add `application/vnd.ifc-lite.ifc.v1` to both **View package types** and **Edit package types**. Copy the client ID and repository from the app configuration.
-
-2. Open the viewer at the origin you registered and turn on **OCI Registry** in **Settings → Feature Flags**. For the local example, start the viewer from a checkout with dependencies and workspace packages built.
-
-   ```sh
-   pnpm --filter @ifc-lite/viewer dev --host localhost --port 5173 --strictPort
-   ```
-
+1. Sign in to [Subsoil](https://cde.subsoil.dev/) and open **My workspace → Workspace apps**. Enter `www.ifclite.com`, select **Find apps**, and enable **IFC Lite**. Copy the client ID and repository from **App configuration**.
+2. Open [IFC Lite](https://www.ifclite.com/) and turn on **OCI Registry** in **Settings → Feature Flags**. For a self-hosted viewer, discover and enable the app using its public HTTPS domain, then configure IFC Lite at that same origin.
 3. In IFC Lite, open **File → Cloud storage → Add file store**. Enter the registry address `https://registry.subsoil.dev`, authorization issuer `https://auth.subsoil.dev/realms/subsoil`, and client ID from Subsoil. Choose **Save file store**. You can add and edit connections in this browser at runtime.
 4. Load an IFC, enter the repository from Subsoil in **Folder**, and **Push to…** a new tag such as `model-v1`. Sign in when prompted.
 5. In Subsoil, open that version with **Open with… → Edit with IFC Lite**. Edit the model, then **Push to…** the same repository with a fresh tag such as `model-v2`.
 6. **Open saved version** reopens the exact published digest. In the same folder, **Browse versions** lists tagged IFC packages so you can open either version. Subsoil also lists both versions in **My workspace**.
+
+Subsoil reads the viewer's discovery document at `/.well-known/appspecific/dev.subsoil.handoff.json`. IFC Lite advertises **View** and **Edit** for whole `application/vnd.ifc-lite.ifc.v1` packages. [Subsoil domain discovery](https://github.com/zahmadsaleem/subsoil/blob/main/docs/DEVELOPMENT.md#connect-your-own-app)
 
 If the registry does not acknowledge a manifest publish, select **Retry confirmation** in **Cloud storage**. IFC Lite checks whether the version tag points to the exact manifest from the previous upload. The check sends no model data. A matching digest reveals **Open saved version**. Later edits need a new save under a fresh tag.
 

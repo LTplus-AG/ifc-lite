@@ -26,6 +26,17 @@ import {
 } from './step-property-set-readers.js';
 
 /**
+ * A kept GlobalId still takes its draw from a seeded `random`, so the fresh
+ * GlobalIds after it are the ones an export without the kept one would draw.
+ * Otherwise a later new set draws what an earlier seeded export gave the
+ * kept set, and the file holds that GlobalId twice.
+ */
+function keptOrFresh(kept: string | undefined, random?: RandomSource): string {
+  const fresh = generateGlobalId(random);
+  return kept ?? fresh;
+}
+
+/**
  * Generate STEP entities for property sets
  */
 export function generatePropertySetEntities(
@@ -132,7 +143,7 @@ export function generatePropertySetEntities(
     const propRefs = propertyIds.map(id => `#${id}`).join(',');
     const stable = internalPropertySetIds(ctx, entityId, pset.name);
     // A set that wholly replaces one from the file keeps its GlobalId (#12616).
-    const globalId = stable?.set ?? keptGlobalId?.(pset.name, 'set') ?? generateGlobalId(random);
+    const globalId = stable?.set ?? keptOrFresh(keptGlobalId?.(pset.name, 'set'), random);
 
     // #ID=IFCPROPERTYSET('GlobalId',#ownerHistory,'Name','Description',(#props));
     const psetLine = `#${psetId}=IFCPROPERTYSET('${globalId}',${ownerHistoryRef},'${escapeStepString(pset.name)}',${sourceText?.get(pset.name)?.description ?? '$'},(${propRefs}));`;
@@ -145,7 +156,7 @@ export function generatePropertySetEntities(
       const relId = ctx.allocateExpressId();
       count++;
 
-      const relGlobalId = stable?.rel ?? keptGlobalId?.(pset.name, 'rel') ?? generateGlobalId(random);
+      const relGlobalId = stable?.rel ?? keptOrFresh(keptGlobalId?.(pset.name, 'rel'), random);
       // #ID=IFCRELDEFINESBYPROPERTIES('GlobalId',#ownerHistory,$,$,(#entity),#pset);
       const relLine = `#${relId}=IFCRELDEFINESBYPROPERTIES('${relGlobalId}',${ownerHistoryRef},$,$,(#${entityId}),#${psetId});`;
       lines.push(relLine);

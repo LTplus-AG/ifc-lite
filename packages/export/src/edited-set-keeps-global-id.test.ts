@@ -17,6 +17,7 @@ import { describe, expect, it } from 'vitest';
 import { PropertyValueType } from '@ifc-lite/data';
 import { IfcParser, extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import { MutablePropertyView } from '@ifc-lite/mutations';
+import type { RandomSource } from '@ifc-lite/encoding';
 import { StepExporter } from './step-exporter.js';
 import { MergedExporter } from './merged-exporter.js';
 
@@ -192,6 +193,27 @@ describe('an edited property set keeps its GlobalId (#12616)', () => {
       .filter((set) => set.name === 'Pset_Own')
       .flatMap((set) => set.properties.filter((prop) => prop.name === 'A').map((prop) => prop.value));
     expect(values).toContain('changed');
+  });
+
+  it('a seeded export draws no GlobalId it keeps from an earlier export with the same seed', async () => {
+    const seeded = (): RandomSource => {
+      let state = 8453;
+      return () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 0x1_0000_0000;
+    };
+    const exportSeeded = (store: IfcDataStore, view: MutablePropertyView): string => new TextDecoder().decode(
+      new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true, guidRandom: seeded() }).content);
+    const first = await parse(SOURCE);
+    const saved = exportSeeded(first, editedView(first, (v) => v.setProperty(WALL, 'Pset_New_A', 'X', 'x', PropertyValueType.Label)));
+    const second = await parse(saved);
+    const text = exportSeeded(second, editedView(second, (v) => {
+      v.setProperty(WALL, 'Pset_New_A', 'X', 'y', PropertyValueType.Label);
+      v.setProperty(WALL, 'Pset_New_B', 'Z', 'z', PropertyValueType.Label);
+    }));
+    expect(text).toContain("IFCLABEL('y')");
+    expect(globalIdOf(recordsOf(text, 'IFCPROPERTYSET', 'Pset_New_A')[0]))
+      .toBe(globalIdOf(recordsOf(saved, 'IFCPROPERTYSET', 'Pset_New_A')[0]));
+    expect(recordsOf(text, 'IFCPROPERTYSET', 'Pset_New_B')).toHaveLength(1);
+    expectNoGlobalIdTwice(text);
   });
 
   it('a merge of the edited model alone keeps the GlobalId, as nothing can unify with it', async () => {

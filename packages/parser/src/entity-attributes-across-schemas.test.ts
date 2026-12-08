@@ -14,16 +14,15 @@
  * `PredefinedType` facet and the viewer's PredefinedType display, all of which
  * silently answered "no PredefinedType" for every IFC4.3 infrastructure element.
  *
- * Both halves are asserted, because the fix is only safe if the second holds:
- * the union must ADD classes without moving the answer for a class the pin
- * already knew — a diff fingerprint is derived from these names, so a changed
- * answer on an IFC4 class would move every hash in every stored identity map.
+ * The union must ADD classes without moving the answer on an IFC4 or IFC2X3
+ * file: a diff fingerprint is derived from these names, so a changed answer
+ * there would move every hash in every stored identity map.
  *
- * A class IFC4 and IFC4X3 both carry is named in the file's own schema
- * (#13101): IFC4X3 appended `PredefinedType` to `IfcAnnotation`, and naming it
- * through the IFC4 pin dropped that slot on every IFC4X3 file. IFC2X3 keeps the
- * IFC4 names, whose `PredefinedType` is what its ShapeType / CompositionType
- * slots carry.
+ * IFC4X3 answers do move, on purpose (#13101): a class IFC4 and IFC4X3 both
+ * carry is named in the file's own schema, because IFC4X3 appended
+ * `PredefinedType` to `IfcAnnotation` and naming it through the IFC4 pin
+ * dropped that slot on every IFC4X3 file. IFC2X3 keeps the IFC4 names, whose
+ * `PredefinedType` is what its ShapeType / CompositionType slots carry.
  */
 
 import { describe, expect, it } from 'vitest';

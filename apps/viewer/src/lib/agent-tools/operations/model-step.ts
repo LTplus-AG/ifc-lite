@@ -49,7 +49,7 @@ export const stepExportOperations = [
         isolatedEntityIds: i.visible_only ? visibility.isolatedLocalIds : undefined,
         georefMutations: i.apply_mutations ? state.georefMutations.get(id) : undefined,
         application: 'ifc-lite', description: 'Exported through native viewer operations', onProgress: () => current() },
-      scheduleState: { scheduleData: state.scheduleData, scheduleIsEdited: state.scheduleIsEdited, scheduleSourceModelId: state.scheduleSourceModelId },
+      scheduleState: { scheduleData: state.scheduleData, scheduleIsEdited: state.scheduleIsEdited, scheduleSourceModelId: state.scheduleSourceModelId, loadedModelCount: state.models.size },
     });
     current();
     const file = await packagePortableIfcAsync(id, result.content, result.resources);

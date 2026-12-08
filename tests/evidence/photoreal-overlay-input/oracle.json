@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Hide the raster canvas with visibility:hidden under a finished render, which stops every mouse and touch event reaching the viewport.",
-  "key": "apps/viewer/src/lib/photoreal/photoreal-overlay.ts",
-  "mutation": "tests/evidence/photoreal-overlay-input/behaviour.oracle.patch",
-  "test": "apps/viewer/src/lib/photoreal/photoreal-overlay.test.ts"
-}

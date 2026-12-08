@@ -243,7 +243,7 @@ impl<'a, 'd> Scan<'a, 'd> {
     /// serial and parallel scans so `ScanClass::classify`, `is_geometry_job`,
     /// and `type_product_ifc_type` retain a single call site in the native pass.
     fn visit_non_boring(&mut self, id: u32, type_name: &str, start: usize, end: usize) {
-        if let Some(ifc_type) = crate::georeferencing::georeferencing_candidate_type(type_name) {
+        if let Some(ifc_type) = ifc_lite_core::GeoRefExtractor::candidate_type(type_name) {
             self.out.georeferencing_candidates.push((id, ifc_type));
         }
         if let Some(quick) = self.out.quick.as_mut() {

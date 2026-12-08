@@ -163,6 +163,7 @@ export async function parseColumnarInput(
             onDiagnostic?: (message: string) => void;
             yieldIntervalMs?: number;
             deferPropertyAtomIndex?: boolean;
+            lazyIndexes?: boolean;
             onSpatialReady?: (partialStore: IfcDataStore) => void;
         } = {}
     ): Promise<IfcDataStore> {
@@ -235,7 +236,7 @@ export async function parseColumnarInput(
 
         emitDiagnostic(`parseLite start: totalEntities=${totalEntities} yieldInterval=${YIELD_INTERVAL_MS}ms`);
 
-        const prepared = await prepareColumnarEntities(input, options.deferPropertyAtomIndex === true, yieldIfNeeded);
+        const prepared = await prepareColumnarEntities(input, options.deferPropertyAtomIndex === true, yieldIfNeeded, options.lazyIndexes === true);
         const { getTypeUpper, spatialRefs, geometryRefs, relationshipRefs, propertyRelRefs,
             propertySetIds, quantitySetIds, associationRelRefs, typeObjectRefs, otherRelevantRefs, groupRefs } = prepared;
         logPhase(`categorize ${totalEntities} → spatial:${spatialRefs.length} geom:${geometryRefs.length} rel:${relationshipRefs.length} propRel:${propertyRelRefs.length} propContainers:${propertySetIds.size + quantitySetIds.size} propAtoms:${prepared.propertyAtomCount} assocRel:${associationRelRefs.length} type:${typeObjectRefs.length} group:${groupRefs.length} other:${otherRelevantRefs.length}`);

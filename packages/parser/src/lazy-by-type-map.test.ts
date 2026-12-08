@@ -216,4 +216,50 @@ describe('LazyByTypeMap', () => {
     ]);
     expect(forEachSpy).toHaveBeenCalledTimes(1);
   });
+
+  it('answers keys() + get(type) over every type in O(N) row reads, not types x N', () => {
+    // Callers walk `keys()` and `get(type)` (validation, compare, physical
+    // objects, structural ids): one full row scan per cold get would be
+    // types x entities. Count every typeIndices row read through a Proxy.
+    const typeCount = 40;
+    const rows = 4_000;
+    const typeStrings = Array.from({ length: typeCount }, (_, i) => `IFCTYPE${i}`);
+    const rawTypes = Uint16Array.from({ length: rows }, (_, i) => (i * 7) % typeCount);
+    const expressIds = Uint32Array.from({ length: rows }, (_, i) => i + 1);
+    let rowReads = 0;
+    const typeIndices = new Proxy(rawTypes, {
+      get(target, prop) {
+        if (typeof prop === 'string' && /^\d+$/.test(prop)) rowReads++;
+        const value: unknown = Reflect.get(target, prop);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    const map = createLazyByTypeMap({ expressIds, typeIndices, typeStrings });
+
+    const expected = new Map<string, number[]>();
+    for (let i = 0; i < rows; i++) {
+      const key = typeStrings[rawTypes[i]];
+      const list = expected.get(key) ?? [];
+      list.push(expressIds[i]);
+      expected.set(key, list);
+    }
+    for (const key of map.keys()) expect(map.get(key)).toEqual(expected.get(key));
+    // First cold get: one scan. Second: count pass + grouping fill pass. Then O(bucket).
+    expect(rowReads).toBeLessThanOrEqual(3 * rows);
+    expect(rowReads).toBeLessThan(typeCount * rows);
+
+    // A single lookup stays a single scan, with no grouped copy built.
+    rowReads = 0;
+    const single = createLazyByTypeMap({ expressIds, typeIndices, typeStrings });
+    expect(single.get('IFCTYPE3')).toEqual(expected.get('IFCTYPE3'));
+    expect(rowReads).toBe(rows);
+  });
+
+  it('keeps grouped cold reads equal to per-key scans across mixed-case groups and mutations', () => {
+    const map = createLazyByTypeMap(makeColumns(), ['IFCCARTESIANPOINT', 'IFCWALL']);
+    expect(map.get('IFCCARTESIANPOINT')).toEqual([20, 50]); // direct scan
+    map.set('IFCSLAB', [7]);
+    expect(map.get('IFCWALL')).toEqual([10, 30, 40]); // grouped: IFCWALL + IfcWall in row order
+    expect([...map]).toEqual([['IFCCARTESIANPOINT', [20, 50]], ['IFCWALL', [10, 30, 40]], ['IFCSLAB', [7]]]);
+  });
 });

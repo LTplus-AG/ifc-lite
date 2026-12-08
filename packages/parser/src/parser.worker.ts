@@ -304,6 +304,8 @@ self.onmessage = async (event: MessageEvent<ParserInbound>) => {
       wasmApi,
       yieldIntervalMs,
       deferPropertyAtomIndex,
+      // The host opts in to lazy indexes by requesting the transport that carries them.
+      lazyIndexes: data.indexTransport === 'columns-by-type-v1',
       preScannedEntityIndex: preScanned ?? undefined,
       onProgress: (progress) => {
         trace.step(columnarPhaseSpan(progress.phase));

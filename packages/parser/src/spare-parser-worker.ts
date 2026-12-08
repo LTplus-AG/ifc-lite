@@ -93,7 +93,7 @@ export function prepareSpareParserWorker(options: SpareParserWorkerOptions = {})
     };
     worker.onerror = () => finish(false);
     try {
-      worker.postMessage({ type: 'parse', id: WARM_PARSE_ID, source: options.warmSource, indexTransport: 'columns-by-type-v1' });
+      worker.postMessage({ type: 'parse', id: WARM_PARSE_ID, source: options.warmSource, indexTransport: 'packed-index-v1' });
     } catch {
       finish(false);
     }

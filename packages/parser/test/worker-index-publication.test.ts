@@ -152,6 +152,7 @@ describe('immutable worker index publication (#3985)', () => {
     }
     const colStore = await new IfcParser().parseColumnar(input, {
       disableWorkerScan: true,
+      lazyIndexes: true,
       preScannedEntityIndex: {
         ids: Uint32Array.from(ids),
         starts: Uint32Array.from(starts),
@@ -206,6 +207,7 @@ describe('immutable worker index publication (#3985)', () => {
     let partial: IfcDataStore | undefined;
     const parsed = await new IfcParser().parseColumnar(input, {
       disableWorkerScan: true,
+      lazyIndexes: true,
       deferPropertyAtomIndex: true,
       preScannedEntityIndex: {
         ids: Uint32Array.from(ids),
@@ -324,6 +326,7 @@ describe('immutable worker index publication (#3985)', () => {
     }
     const colStore = await new IfcParser().parseColumnar(input, {
       disableWorkerScan: true,
+      lazyIndexes: true,
       preScannedEntityIndex: {
         ids: Uint32Array.from(ids),
         starts: Uint32Array.from(starts),

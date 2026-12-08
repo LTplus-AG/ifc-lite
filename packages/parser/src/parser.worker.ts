@@ -132,10 +132,11 @@ function takeEntityIndex(): NonNullable<typeof pendingEntityIndex> | null {
  * Wait for an entity-index handoff with a watchdog timeout. If the host
  * promised one via `waitForEntityIndex` but never delivers (path mismatch,
  * pre-pass aborted, etc.), we fall through to the regular WASM scan after
- * the timeout instead of hanging the parse forever.
+ * the timeout instead of hanging the parse forever. `timeoutMs` null waits until
+ * the host delivers or terminates this worker (an aborted request does).
  */
 function awaitEntityIndex(
-  timeoutMs: number,
+  timeoutMs: number | null,
   signal?: AbortSignal,
 ): Promise<NonNullable<typeof pendingEntityIndex> | null> {
   const taken = takeEntityIndex();
@@ -150,7 +151,7 @@ function awaitEntityIndex(
       entityIndexWaiter = null;
       resolve(null);
     };
-    const timer = setTimeout(() => {
+    const timer = timeoutMs === null ? undefined : setTimeout(() => {
       if (settled) return;
       settled = true;
       signal?.removeEventListener('abort', onAbort);
@@ -265,7 +266,10 @@ self.onmessage = async (event: MessageEvent<ParserInbound>) => {
       // flag to paths that actually emit, so timeouts shouldn't fire
       // in practice.
       const waitSpan = trace.begin('parser.entityIndexWait');
-      preScanned = await awaitEntityIndex(60_000, waitAbort.signal);
+      // A block-compressed (out-of-core) source has no fallback scan short of inflating the whole file, so it
+      // waits for the index its geometry pool always sends, or for the host to terminate this worker.
+      const blockedInput = 'isResident' in sourceInput && !sourceInput.isResident;
+      preScanned = await awaitEntityIndex(blockedInput ? null : 60_000, waitAbort.signal);
       trace.end(waitSpan, { handedOver: preScanned !== null });
       if (waitAbort.signal.aborted) {
         const failed = await publisherModPromise;

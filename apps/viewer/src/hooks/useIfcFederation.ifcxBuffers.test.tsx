@@ -30,6 +30,7 @@
  */
 
 import '@/test/setup-dom.js';
+import { withFileSizedSharedArrayBuffer } from '@/test/file-sized-shared-array-buffer.js';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
@@ -93,38 +94,6 @@ function probedFile(path: string, name: string, probe: FileProbe): File {
   return file;
 }
 
-/**
- * Counts `new SharedArrayBuffer(n)` without allocating: a caller that reaches
- * this stub has already lost the contract, and a truthful 256 MiB allocation
- * would just make the failing run expensive. The stub hands back a real
- * zero-length SAB so the caller's `new Uint8Array(sab)` still works and the
- * failure surfaces as this counter rather than a TypeError from the harness.
- */
-function withCountedSharedArrayBuffer<T>(sizes: number[], body: () => Promise<T>): Promise<T> {
-  // Only FILE-SIZED allocations are the defect. The IFCX pipeline legitimately
-  // takes an 8-byte SAB for an Atomics handshake on its first run; asserting
-  // "zero SABs" would fail on that and tempt the next maintainer to loosen the
-  // assertion rather than read it.
-  const holder = globalThis as { SharedArrayBuffer?: unknown };
-  const real = holder.SharedArrayBuffer as SharedArrayBufferConstructor;
-  holder.SharedArrayBuffer = function CountingSharedArrayBuffer(byteLength: number): SharedArrayBuffer {
-    sizes.push(byteLength);
-    return new real(0);
-  } as unknown as SharedArrayBufferConstructor;
-  return body().finally(() => {
-    holder.SharedArrayBuffer = real;
-  });
-}
-
-/**
- * The SAB-streaming regression allocates `new SharedArrayBuffer(file.size)`.
- * Anything at or beyond a mebibyte is that allocation and nothing else; the
- * pipeline's own bookkeeping SABs are a handful of bytes.
- */
-function fileSized(sizes: number[]): number[] {
-  return sizes.filter((n) => n >= 1024 * 1024);
-}
-
 let hookApi: ReturnType<typeof useIfcFederation> | null = null;
 let loadFileCalls: Array<{ file: File; target: unknown }> = [];
 /** False records the call without loading, for the addModel delegation case. */
@@ -172,7 +141,7 @@ describe(
       const probe: FileProbe = { arrayBuffer: 0, stream: 0 };
       const sabSizes: number[] = [];
 
-      await withCountedSharedArrayBuffer(sabSizes, async () => {
+      await withFileSizedSharedArrayBuffer(sabSizes, 0, async () => {
         await act(async () => {
           await hookApi!.loadFederatedIfcx([probedFile(BASE_PATH, 'base.ifcx', probe)]);
         });
@@ -191,7 +160,7 @@ describe(
         'file.stream() is how bytes are pulled into a SharedArrayBuffer; the IFCX path must never do that',
       );
       assert.deepEqual(
-        fileSized(sabSizes),
+        sabSizes,
         [],
         'no file-sized SharedArrayBuffer may be allocated for an IFCX load - SAB forces a full-file scratch copy in safeUtf8Decode on top of the JSON string (#647)',
       );
@@ -206,7 +175,7 @@ describe(
 
       const overlayProbe: FileProbe = { arrayBuffer: 0, stream: 0 };
       const sabSizes: number[] = [];
-      await withCountedSharedArrayBuffer(sabSizes, async () => {
+      await withFileSizedSharedArrayBuffer(sabSizes, 0, async () => {
         await act(async () => {
           await hookApi!.addIfcxOverlays([probedFile(OVERLAY_PATH, 'fire-rating.ifcx', overlayProbe)]);
         });
@@ -217,7 +186,7 @@ describe(
       assert.equal(overlayProbe.arrayBuffer, 1, 'the overlay must be read via file.arrayBuffer()');
       assert.equal(overlayProbe.stream, 0, 'the overlay must not be pulled through a SAB stream');
       assert.deepEqual(
-        fileSized(sabSizes),
+        sabSizes,
         [],
         'no file-sized SharedArrayBuffer may be allocated when adding an IFCX overlay',
       );

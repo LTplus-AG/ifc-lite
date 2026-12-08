@@ -26,9 +26,9 @@ test('Archicad door evidence and minimum-door route cross the real WASM boundary
     assert.deepEqual(new Set(door.authored_boundaries.map(({ space }) => space)), new Set([20909, 34191]));
     assert.equal(door.routing_eligible, true);
     const spatial = JSON.parse(api.doorTopology(bytes, undefined, undefined, true));
-    assert.deepEqual(spatial.shared_walls.find(({ wall }) => wall === 18465), {
+    assert.deepEqual(spatial.shared_walls.filter(({ wall }) => wall === 18465), [{
       wall: 18465, spaces: [21283, 21640],
-    });
+    }]);
     assert.deepEqual(JSON.parse(api.doorTopology(bytes, 20909, 21283)), {
       status: 'found', spaces: [20909, 34191, 21283], doors: [17468, 19199], work_limit_reached: false,
     });
@@ -136,6 +136,23 @@ END-ISO-10303-21;
     assert.deepEqual(JSON.parse(api.doorTopology(bytes, 40, 41, true)), {
       status: 'found', spaces: [40, 41], connectors: [42], work_limit_reached: false,
     });
+  } finally {
+    api.free();
+  }
+});
+
+test('door topology rejects invalid JavaScript space IDs before narrowing (#12540)', {
+  skip: !existsSync(wasm) ? 'run pnpm build:wasm' : false,
+}, async () => {
+  const { IfcAPI, initSync } = await import('../pkg/ifc-lite.js');
+  initSync({ module: readFileSync(wasm) });
+  const api = new IfcAPI();
+  try {
+    const bytes = new Uint8Array();
+    for (const [from, to] of [[1], [undefined, 1], [1.5, 2], [1, 2.5], [0, 2],
+      [-1, 2], [Infinity, 2], [NaN, 2], [2 ** 32 + 1, 2]]) {
+      assert.throws(() => api.doorTopology(bytes, from, to), /Provide two positive space EXPRESS IDs/);
+    }
   } finally {
     api.free();
   }

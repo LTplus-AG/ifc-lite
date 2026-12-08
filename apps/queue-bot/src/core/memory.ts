@@ -10,6 +10,7 @@
  * tick plans from the result. Each reducer returns a new object.
  */
 
+import { pushOutcome } from './batching.js';
 import type { DoMemory, ManualPauseSource, Millis, Priority, SafetyCause, Verdict } from './world.js';
 
 export function cloneMemory(m: DoMemory): DoMemory {
@@ -17,7 +18,8 @@ export function cloneMemory(m: DoMemory): DoMemory {
 }
 
 export type BuildResult =
-  | { ok: true; refSha: string; trees: string[] }
+  /** `tipTree`: the tree of `refSha`, which the last entry's tree must equal. Optional for older journals. */
+  | { ok: true; refSha: string; trees: string[]; tipTree?: string }
   | { ok: false; conflictPr: number; detail: string };
 
 /** Tree builder finished `batchId`: either the tip and per-entry trees, or the entry that conflicted. */
@@ -36,6 +38,7 @@ export function recordBuild(memory: DoMemory, batchId: string, result: BuildResu
     e.tree = result.trees[i];
   });
   b.refSha = result.refSha;
+  if (result.tipTree !== undefined) b.tipTree = result.tipTree;
   b.status = 'testing';
   b.testingSince = now;
   return m;
@@ -75,14 +78,29 @@ export function recordRerunRefused(memory: DoMemory, runId: number, wait: boolea
   return m;
 }
 
-export function recordMerge(memory: DoMemory, batchId: string, pr: number, newBaseSha: string): DoMemory {
+/**
+ * GitHub cleanly refused to merge `pr` from `batchId` (it did not act): a 405
+ * "Base branch was modified", a 409 or 422, or the PR changed since testing.
+ * The planner retries after a backoff and drops the batch after
+ * `MAX_MERGE_REFUSALS` (plan-batches.ts), instead of waiting for the timeout.
+ */
+export function recordMergeRefused(memory: DoMemory, batchId: string, pr: number, detail: string, now: Millis): DoMemory {
+  const m = cloneMemory(memory);
+  const entry = m.batches.find((x) => x.id === batchId)?.entries.find((e) => e.pr === pr && !e.merged);
+  if (entry) entry.mergeRefused = { count: (entry.mergeRefused?.count ?? 0) + 1, at: now, detail: detail.slice(0, 200) };
+  return m;
+}
+
+export function recordMerge(memory: DoMemory, batchId: string, pr: number, newBaseSha: string, now?: Millis): DoMemory {
   const m = cloneMemory(memory);
   const idx = m.batches.findIndex((x) => x.id === batchId);
   if (idx < 0) return m;
   const b = m.batches[idx];
   const entry = b.entries.find((e) => e.pr === pr);
   if (!entry) return m;
+  if (!entry.merged) pushOutcome(m, 'merged');
   entry.merged = true;
+  entry.mergeSha = newBaseSha;
   m.baseSha = newBaseSha;
   m.counters.consecutiveInfra = 0;
   delete m.entries[String(pr)];
@@ -92,8 +110,10 @@ export function recordMerge(memory: DoMemory, batchId: string, pr: number, newBa
     m.baseEquivalent = b.refSha;
     m.batches.splice(idx, 1);
   } else {
-    // Partly merged batch: main equals this entry's tree, not the tip's.
+    // Partly merged batch: main equals this entry's tree, not the tip's. The
+    // batch stays valid while main is still `entry.mergeSha` (plan-batches.ts).
     m.baseEquivalent = null;
+    if (now !== undefined) b.lastMergedAt = now;
   }
   return m;
 }
@@ -129,7 +149,7 @@ export function pauseQueue(memory: DoMemory, request: PauseRequest, now: Millis)
  */
 export type ResumeRequest = { scope: 'manual' } | { scope: 'safety'; baseSha: string };
 
-export function resumeQueue(memory: DoMemory, request: ResumeRequest): DoMemory {
+export function resumeQueue(memory: DoMemory, request: ResumeRequest, now?: Millis): DoMemory {
   const m = cloneMemory(memory);
   if (request.scope === 'manual') {
     m.pause.manual = null;
@@ -139,6 +159,11 @@ export function resumeQueue(memory: DoMemory, request: ResumeRequest): DoMemory 
   if (m.baseSha !== request.baseSha) {
     m.baseSha = request.baseSha;
     m.baseEquivalent = null;
+  }
+  if (now !== undefined) {
+    for (const b of m.batches) {
+      if (b.entries.some((e) => e.merged)) b.lastMergedAt = now;
+    }
   }
   return m;
 }

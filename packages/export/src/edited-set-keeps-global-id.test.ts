@@ -18,6 +18,7 @@ import { describe, expect, it } from 'vitest';
 import { PropertyValueType, QuantityType } from '@ifc-lite/data';
 import { IfcParser, extractPropertiesOnDemand, extractQuantitiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import { MutablePropertyView } from '@ifc-lite/mutations';
+import type { RandomSource } from '@ifc-lite/encoding';
 import { StepExporter } from './step-exporter.js';
 import { MergedExporter } from './merged-exporter.js';
 
@@ -67,10 +68,19 @@ function editedView(store: IfcDataStore, edit: (view: MutablePropertyView) => vo
   return view;
 }
 
-async function exportEdited(source: string, edit: (view: MutablePropertyView) => void): Promise<string> {
+async function exportEdited(source: string, edit: (view: MutablePropertyView) => void, guidRandom?: RandomSource): Promise<string> {
   const store = await parse(source);
-  const { content } = new StepExporter(store, editedView(store, edit)).export({ schema: 'IFC4', applyMutations: true });
+  const { content } = new StepExporter(store, editedView(store, edit)).export({ schema: 'IFC4', applyMutations: true, guidRandom });
   return new TextDecoder().decode(content);
+}
+
+/** Small deterministic PRNG, as in `anonymize-export.test.ts`. */
+function seededRandom(seed: number): RandomSource {
+  let state = seed >>> 0;
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 0x1_0000_0000;
+  };
 }
 
 const recordsOf = (text: string, type: string, name?: string): string[] =>
@@ -166,13 +176,25 @@ describe('an edited property set keeps its GlobalId (#12616)', () => {
     expectNoGlobalIdTwice(text);
   });
 
-  it('merging the file with an edited copy of it keeps the edit', async () => {
+  it.each(['pending', 'saved and reparsed'] as const)('merging a %s edit after the original keeps the edit', async (mode) => {
     const original = await parse(SOURCE);
     const edited = await parse(SOURCE);
     const view = editedView(edited, (v) => v.setProperty(WALL, 'Pset_Own', 'A', 'changed', PropertyValueType.Label));
+    let dataStore = edited;
+    let mutationView: MutablePropertyView | undefined = view;
+    if (mode === 'saved and reparsed') {
+      const saved = new TextDecoder().decode(new StepExporter(edited, view).export({
+        schema: 'IFC4', applyMutations: true,
+      }).content);
+      const [set] = recordsOf(saved, 'IFCPROPERTYSET', 'Pset_Own');
+      expect(globalIdOf(set)).toBe('1ownSetGlobalId0000001');
+      expect(globalIdOf(relationOf(saved, set, WALL))).toBe('1ownRelGlobalId0000001');
+      dataStore = await parse(saved);
+      mutationView = undefined;
+    }
     const { content } = await new MergedExporter([
       { id: 'a', name: 'A', dataStore: original },
-      { id: 'b', name: 'B', dataStore: edited, mutationView: view },
+      { id: 'b', name: 'B', dataStore, mutationView },
     ]).exportAsync({ schema: 'IFC4' });
     const merged = await parse(new TextDecoder().decode(content));
     const walls = (merged.entityIndex.byType.get('IFCWALL') ?? [])
@@ -182,6 +204,26 @@ describe('an edited property set keeps its GlobalId (#12616)', () => {
       .filter((set) => set.name === 'Pset_Own')
       .flatMap((set) => set.properties.filter((prop) => prop.name === 'A').map((prop) => prop.value));
     expect(values).toContain('changed');
+  });
+
+  // The file was written by an export with the same seed, so its own draws are the kept set's GlobalIds.
+  const addPset = (v: MutablePropertyView) => v.setProperty(WALL, 'Pset_New_B', 'Z', 'z', PropertyValueType.Label);
+  const addQset = (v: MutablePropertyView) => v.setQuantity(WALL, 'Qto_New_B', 'Length', 2, QuantityType.Length);
+  it.each([
+    ['a new set on the same element', WALL, addPset, 'IFCPROPERTYSET'],
+    ['a new set on an element written first', OTHER_WALL, addPset, 'IFCPROPERTYSET'],
+    ['a new quantity set', WALL, addQset, 'IFCELEMENTQUANTITY'],
+  ] as const)('a seeded export keeps an edited set\'s GlobalId and draws no copy of it for %s', async (_, host, add, addedType) => {
+    const saved = await exportEdited(SOURCE, (v) => v.setProperty(host, 'Pset_New_A', 'X', 'x', PropertyValueType.Label), seededRandom(8453));
+    const text = await exportEdited(saved, (v) => {
+      v.setProperty(host, 'Pset_New_A', 'X', 'y', PropertyValueType.Label);
+      add(v);
+    }, seededRandom(8453));
+    expect(text).toContain("IFCLABEL('y')");
+    expect(globalIdOf(recordsOf(text, 'IFCPROPERTYSET', 'Pset_New_A')[0]))
+      .toBe(globalIdOf(recordsOf(saved, 'IFCPROPERTYSET', 'Pset_New_A')[0]));
+    expect(recordsOf(text, addedType).filter((l) => /'(Pset|Qto)_New_B'/.test(l))).toHaveLength(1);
+    expectNoGlobalIdTwice(text);
   });
 
   it('a merge of the edited model alone keeps the GlobalId, as nothing can unify with it', async () => {

@@ -12,6 +12,7 @@ import {
   type Drawing2D,
   type ElementData,
   isPolygonCutLine,
+  resolveDrawingPen,
 } from '@ifc-lite/drawing-2d';
 import type { DrawingLine2D } from '@ifc-lite/renderer';
 import { formatDistance } from './tools/formatDistance';
@@ -23,10 +24,11 @@ import type { AnnotationFill2D, AnnotationText2D } from '@/hooks/useSymbolicAnno
 import type { ScanBandPoint } from '@/hooks/scanSectionMath';
 import { drawScanSectionScreenSpace } from './drawing/scanSectionCanvas';
 import { drawMeasurements2D } from './drawing/drawMeasure2D';
+import { drawLevelMarkers2D } from './drawing/drawLevelMarkers2D';
 import { drawDimensions2D, sheetViewportScreenRect, type DimensionScene, type ScreenClipRect } from './drawing/drawDimensions2D';
 import { lineCullBox, lineInCullBox } from '@/lib/drawing2d-markup/drawing-line-cull';
 import { type CachedSheetTransform } from '@/lib/drawing/sheet-geometry-key';
-import { resolveSheetTransform } from '@/lib/drawing/sheet-transform';
+import { resolveSheetTransform, sheetBoundsForDrawing } from '@/lib/drawing/sheet-transform';
 import { useDrawingElementPropertiesLookup } from '@/hooks/useDrawingElementPropertiesLookup';
 import { markActiveDrawingCanvasRendered, registerActiveDrawingCanvas } from '@/lib/drawing/active-canvas-snapshot';
 import { getFillColorForType } from './drawing/ifc-fill-colors';
@@ -290,12 +292,7 @@ export function Drawing2DCanvas({
       const viewport = activeSheet.viewportBounds;
       const scaleBar = activeSheet.scaleBar;
       const northArrow = activeSheet.northArrow;
-      const drawingBounds = {
-        minX: drawing.bounds.min.x,
-        minY: drawing.bounds.min.y,
-        maxX: drawing.bounds.max.x,
-        maxY: drawing.bounds.max.y,
-      };
+      const drawingBounds = sheetBoundsForDrawing(drawing);
 
       // Flips, cache read and the axis-corrected transform all come from the
       // ONE resolver the print/export path also calls (`resolveSheetTransform`)
@@ -315,6 +312,7 @@ export function Drawing2DCanvas({
         axis: sectionAxis,
         isPinned: Boolean(isPinned),
         cached: cachedSheetTransformRef?.current,
+        levelMarkers: drawing.levelMarkers,
       });
       const { flipX, flipY } = resolved;
       const drawingTransform = resolved.transform;
@@ -605,7 +603,7 @@ export function Drawing2DCanvas({
             const sheetY = y * drawingTransform.scaleFactor + drawingTransform.translateY;
             return { x: mmToScreenX(sheetX), y: mmToScreenY(sheetY) };
           },
-          (mm) => Math.max(0.5, mmToScreen(mm) * 0.3),
+          (mm) => Math.max(0.5, mmToScreen(mm)),
           (worldHeight) => worldHeight * drawingTransform.scaleFactor * transform.scale,
         );
 
@@ -665,23 +663,24 @@ export function Drawing2DCanvas({
           ctx.globalAlpha = 1;
         }
 
-        // Stroke polygon outlines
+        // Stroke polygon outlines using the shared cut pen (#12697)
         for (const polygon of drawing.cutPolygons) {
-          let strokeColor = '#000000';
-          let lineWeight = 0.5;
+          const pen = resolveDrawingPen('cut', 'visible', polygon.ifcType);
+          let strokeColor = pen.color;
+          let lineWeight = pen.widthMm;
 
           if (overridesEnabled) {
             const elementData: ElementData = {
               expressId: polygon.entityId,
               ifcType: polygon.ifcType, properties: getElementProperties(polygon.entityId),
             };
-            const result = overrideEngine.applyOverrides(elementData);
+            const result = overrideEngine.applyOverrides(elementData, { strokeColor, lineWeight });
             strokeColor = result.style.strokeColor;
-            lineWeight = result.style.lineWeight;
+            lineWeight = Number.isFinite(result.style.lineWeight) ? Math.max(0, result.style.lineWeight) : pen.widthMm;
           }
 
           ctx.strokeStyle = strokeColor;
-          ctx.lineWidth = Math.max(0.5, mmToScreen(lineWeight) * 0.3);
+          ctx.lineWidth = Math.max(0.5, mmToScreen(lineWeight));
           ctx.beginPath();
 
           if (polygon.polygon.outer.length > 0) {
@@ -719,29 +718,12 @@ export function Drawing2DCanvas({
           if (!isFinite(start.x) || !isFinite(start.y) || !isFinite(end.x) || !isFinite(end.y)) continue;
           if (!lineInCullBox(lineBox, start, end)) continue;
 
-          let strokeColor = '#000000';
-          let lineWidth = 0.25;
-          let dashPattern: number[] = [];
-
-          switch (line.category) {
-            case 'cut': lineWidth = 0.5; break;
-            case 'projection': lineWidth = 0.25; break;
-            case 'hidden': lineWidth = 0.18; strokeColor = '#666666'; dashPattern = [4, 2]; break;
-            case 'silhouette': lineWidth = 0.35; break;
-            case 'crease': lineWidth = 0.18; break;
-            case 'boundary': lineWidth = 0.25; break;
-            case 'annotation': lineWidth = 0.13; break;
-          }
-
-          if (line.visibility === 'hidden') {
-            strokeColor = '#888888';
-            dashPattern = [4, 2];
-            lineWidth *= 0.7;
-          }
-
-          ctx.strokeStyle = strokeColor;
-          ctx.lineWidth = Math.max(0.5, mmToScreen(lineWidth) * 0.3);
-          ctx.setLineDash(dashPattern);
+          // Pen from the shared drawing-2d table (#12697); the dash is print mm,
+          // converted to screen px so it scales with the sheet like the export.
+          const pen = resolveDrawingPen(line.category, line.visibility, line.ifcType);
+          ctx.strokeStyle = pen.color;
+          ctx.lineWidth = Math.max(0.5, mmToScreen(pen.widthMm));
+          ctx.setLineDash(pen.dashMm.map((d) => mmToScreen(d)));
 
           const screenStart = modelToScreen(start.x, start.y);
           const screenEnd = modelToScreen(end.x, end.y);
@@ -760,14 +742,15 @@ export function Drawing2DCanvas({
           ifcAnnotationTexts,
           ifcAnnotationFills,
           modelToScreen,
-          (mm) => Math.max(0.5, mmToScreen(mm) * 0.3),
+          (mm) => Math.max(0.5, mmToScreen(mm)),
           (worldHeight) => Math.max(8, worldHeight * drawingTransform.scaleFactor * transform.scale),
         );
-
-        // Point-cloud scan overlay (issue #1805) — drawn last, on top of the
+        // Point-cloud scan overlay (issue #1805) — on top of the
         // cut geometry. `scanPoints` are already in the same drawing space
         // as `cutPolygons`/`lines`, so the same `modelToScreen` applies.
         drawScanSectionScreenSpace(ctx, scanPoints, modelToScreen, scanOpacity, scanOutline);
+        // Level markers over the scan, as the sheet SVG layers them.
+        drawLevelMarkers2D(ctx, drawing.levelMarkers, modelToScreen, (mm) => Math.max(0.5, mmToScreen(mm)), undefined, mmToScreen); // default black ink: sheets stay on white paper
       };
 
       drawModelContent();
@@ -1028,17 +1011,18 @@ export function Drawing2DCanvas({
       // 2. STROKE CUT POLYGON OUTLINES (with color from override engine)
       // ═══════════════════════════════════════════════════════════════════════
       for (const polygon of drawing.cutPolygons) {
+        const pen = resolveDrawingPen('cut', 'visible', polygon.ifcType);
         let strokeColor = paperTheme.ink;
-        let lineWeight = 0.5;
+        let lineWeight = pen.widthMm;
 
         if (overridesEnabled) {
           const elementData: ElementData = {
             expressId: polygon.entityId,
             ifcType: polygon.ifcType, properties: getElementProperties(polygon.entityId),
           };
-          const result = overrideEngine.applyOverrides(elementData);
+          const result = overrideEngine.applyOverrides(elementData, { strokeColor, lineWeight });
           strokeColor = result.style.strokeColor;
-          lineWeight = result.style.lineWeight;
+          lineWeight = Number.isFinite(result.style.lineWeight) ? Math.max(0, result.style.lineWeight) : pen.widthMm;
         }
 
         ctx.strokeStyle = strokeColor;
@@ -1087,49 +1071,10 @@ export function Drawing2DCanvas({
 
         // Set line style based on category. Ink follows the paper (#5496):
         // direct mode only, sheet mode above stays black-on-white.
-        let strokeColor = paperTheme.ink;
-        let lineWidth = 0.25;
-        let dashPattern: number[] = [];
-
-        switch (line.category) {
-          case 'cut': lineWidth = 0.5; break;
-          case 'projection':
-            lineWidth = 0.25;
-            strokeColor = paperTheme.ink;
-            break;
-          case 'hidden':
-            lineWidth = 0.18;
-            strokeColor = '#666666';
-            dashPattern = [2, 1];
-            break;
-          case 'silhouette':
-            lineWidth = 0.35;
-            strokeColor = paperTheme.ink;
-            break;
-          case 'crease':
-            lineWidth = 0.18;
-            strokeColor = paperTheme.ink;
-            break;
-          case 'boundary':
-            lineWidth = 0.25;
-            strokeColor = paperTheme.ink;
-            break;
-          case 'annotation':
-            lineWidth = 0.13;
-            strokeColor = paperTheme.ink;
-            break;
-        }
-
-        // Hidden visibility overrides
-        if (line.visibility === 'hidden') {
-          strokeColor = '#888888';
-          dashPattern = [2, 1];
-          lineWidth *= 0.7;
-        }
-
-        ctx.strokeStyle = strokeColor;
-        ctx.lineWidth = lineWidth / transform.scale;
-        ctx.setLineDash(dashPattern.map((d) => d / transform.scale));
+        const pen = resolveDrawingPen(line.category, line.visibility, line.ifcType);
+        ctx.strokeStyle = line.category === 'hidden' || line.visibility === 'hidden' ? pen.color : paperTheme.ink;
+        ctx.lineWidth = pen.widthMm / transform.scale;
+        ctx.setLineDash(pen.dashMm.map((d) => d / transform.scale));
 
         ctx.beginPath();
         ctx.moveTo(line.line.start.x, line.line.start.y);
@@ -1161,7 +1106,6 @@ export function Drawing2DCanvas({
         // 8 px floor so labels stay legible when zoomed way out.
         (worldHeight) => Math.max(8, worldHeight * transform.scale),
       );
-
       // Point-cloud scan overlay (issue #1805) — same drawing-space content
       // as `cutPolygons`/`lines`, so it uses the identical direct scale/
       // translate the main content used before `ctx.restore()`.
@@ -1172,6 +1116,8 @@ export function Drawing2DCanvas({
         scanOpacity,
         scanOutline,
       );
+      // Level markers over the scan, as the SVG export layers them.
+      drawLevelMarkers2D(ctx, drawing.levelMarkers, (x, y) => ({ x: x * directScaleX + transform.x, y: y * directScaleY + transform.y }), (mm) => Math.max(0.5, mm * transform.scale * 0.3), paperTheme.ink);
     }
 
     // ═══════════════════════════════════════════════════════════════════════

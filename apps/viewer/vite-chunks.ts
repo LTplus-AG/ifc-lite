@@ -62,6 +62,30 @@ export const quickjsRuntimeChunkGroup = {
 };
 
 /**
+ * Request validation and defaults for `bim.semantic.evaluate`, loaded only when
+ * an extension invokes the capability. Claimed before the recursive `sandbox`
+ * group so it stays off the eager startup bundle.
+ */
+export const semanticRulesChunkGroup = {
+  name: 'sandbox-semantic-rules',
+  priority: 50,
+  includeDependenciesRecursively: false,
+  test: /\/packages\/sandbox\/(?:src|dist)\/semantic-rules\.(?:ts|js)$/,
+};
+
+/**
+ * QuickJS bridge runtime and TypeScript transpiler for the sandbox, loaded
+ * only when a sandbox initializes or evaluates a script. Claimed before the
+ * recursive `sandbox` group so they stay off the eager startup bundle.
+ */
+export const sandboxRuntimeChunkGroup = {
+  name: 'sandbox-runtime',
+  priority: 50,
+  includeDependenciesRecursively: false,
+  test: /\/packages\/sandbox\/(?:src|dist)\/(?:transpile|bridge|bridge-runtime|bridge-async|bridge-marshal|bridge-unmarshal|script-surfaces)\.(?:ts|js)$/,
+};
+
+/**
  * Vite's dynamic-import preload helper, claimed so it does not land in
  * whichever vendor chunk reaches it first. It did: the hosted entry
  * (`main-hosted.tsx`), whose only dynamic import is the viewer itself, pulled
@@ -116,11 +140,24 @@ export const stepExportChunkGroup = {
     'schema-conver[^/]*|schema-style-flatten|generated/ifc(?:2x3|4)-required-slots',
     '|schema-calendar-date(?:s|-values)|schema-value-form-policy|schema-ifc2x3-(?:placements|style-assignments)',
     '|step-(?:collection|exporter|header|internal-pset-ids|native-set-record|overlay-entities|pass-builder',
-    '|property-set[^/]*|pset-copy-on-write|retype-type-link|shared-atom-retention|source-iteration|type-owned-quantities)',
+    '|property-set[^/]*|pset-copy-on-write|retype-type-link|shared-atom-retention|source-(?:iteration|property|save)|type-owned-quantities)',
     '|anonymize-export|ifc5-exporter|merged-bake|schema-untranslatable|section-export',
     '|schema-structural-varying-effective|schema-project-time-unit|schema-work-control-durations',
     ')\\.(?:ts|js)$',
   ].join('')),
+};
+
+/**
+ * Claim lazy 2D section/elevation generators, level markers, and SVG/DXF
+ * exporters before the recursive `drawing-2d` group (shared by eager startup
+ * DXF underlay, XML escaping and paper/scale helpers), keeping them off the
+ * startup eager path.
+ */
+export const drawing2dLevelMarkersChunkGroup = {
+  name: 'drawing-2d-export',
+  priority: 50,
+  includeDependenciesRecursively: false,
+  test: /\/packages\/drawing-2d\/(?:src|dist)\/(?:level-markers|svg-level-markers|dxf-level-markers|svg-exporter|dxf-exporter|drawing-generator|drawing-session)\.(?:ts|js)$/,
 };
 
 /** A non-recursive group that claims exactly these `apps/viewer/src` modules (`.ts`, no query). */

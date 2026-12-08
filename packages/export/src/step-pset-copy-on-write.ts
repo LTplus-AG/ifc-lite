@@ -25,6 +25,7 @@
  */
 
 import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { generateIfcGuid, type RandomSource } from '@ifc-lite/encoding';
 import type { ExportPass } from './step-export-types.js';
 import { filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
 import {
@@ -175,9 +176,8 @@ export class SharedSetDetachments {
 }
 
 /**
- * Property name → source member atom id, for every member of `setId` whose
- * property the session left unedited on `entityId`. The first member wins a
- * duplicated name, matching what the base property read shows.
+ * Source member ids by property name, in the same order as the base property
+ * rows. Keep every untouched occurrence when a file repeats a name.
  */
 export function unmodifiedSourceMembers(
   ctx: PropertySetContext,
@@ -185,18 +185,20 @@ export function unmodifiedSourceMembers(
   entityId: number,
   setName: string,
   setId: number,
-): Map<string, number> {
-  const members = new Map<string, number>();
+): Map<string, number[]> {
+  const members = new Map<string, number[]>();
   const extractor = ctx.entityExtractor;
   if (!extractor || typeof view.getPropertyMutation !== 'function') return members;
   for (const memberId of getPropertyIdsInSet(ctx, setId)) {
+    if (typeof view.isDeleted === 'function' && view.isDeleted(memberId)) continue;
     // @raw-entity-enumeration-ok point lookup for a source member's decoded Name
     const ref = ctx.dataStore.entityIndex.byId.get(memberId);
     if (!ref || !ctx.isReadableSourceRef(ref)) continue;
     const name = extractor.extractEntity(ref)?.attributes[0];
-    if (typeof name !== 'string' || members.has(name)) continue;
-    if (view.getPropertyMutation(entityId, setName, name) !== undefined) continue;
-    members.set(name, memberId);
+    if (typeof name !== 'string' || view.getPropertyMutation(entityId, setName, name) !== undefined) continue;
+    const ids = members.get(name);
+    if (ids) ids.push(memberId);
+    else members.set(name, [memberId]);
   }
   return members;
 }
@@ -223,14 +225,59 @@ export function keptSourceGlobalIds(
     const candidates = part === 'set' ? (source ? [source.setId] : []) : source?.relIds ?? [];
     for (const id of candidates) {
       if (!withheld.has(id) || claimed.has(id)) continue;
-      const text = entityLineText(ctx, id);
-      const guid = text === null ? null : readLeadingGuid(text);
+      const guid = sourceGlobalIdOf(ctx, id);
       if (guid === null) continue; // a malformed one gives way to the next
       claimed.add(id);
       return guid;
     }
     return undefined;
   };
+}
+
+/**
+ * New GlobalIds for the export's regenerated sets and relations. With a
+ * seeded `guidRandom` and kept GlobalIds (#12616), a draw that equals the
+ * GlobalId of a withheld source set or relation is drawn again: the file may
+ * come from an export with the same seed, whose draws are those GlobalIds,
+ * and a copy may keep one. Every draw is a function of the seed, so the
+ * output stays reproducible.
+ */
+export function freshSetGlobalIds(
+  pass: ExportPass,
+  ctx: PropertySetContext,
+  options: KeptSetGlobalIdOptions & { guidRandom?: RandomSource },
+): () => string {
+  const random = options.guidRandom;
+  if (random === undefined || options.freshEditedSetGlobalIds) return () => generateIfcGuid(random);
+  let reserved: Set<string> | undefined;
+  return () => {
+    reserved ??= withheldSourceGlobalIds(pass, ctx);
+    for (let draw = 0; draw <= reserved.size; draw++) {
+      const guid = generateIfcGuid(random);
+      if (!reserved.has(guid)) return guid;
+    }
+    return generateIfcGuid(); // a source that only draws reserved GlobalIds
+  };
+}
+
+function sourceGlobalIdOf(ctx: PropertySetContext, id: number): string | null {
+  const text = entityLineText(ctx, id);
+  return text === null ? null : readLeadingGuid(text);
+}
+
+function withheldSourceGlobalIds(pass: ExportPass, ctx: PropertySetContext): Set<string> {
+  const guids = new Set<string>();
+  for (const { replaces } of pass.newPropertySets) {
+    for (const source of replaces.values()) {
+      if (!source) continue;
+      for (const id of [source.setId, ...source.relIds]) {
+        if (!pass.skipPropertySetIds.has(id) && !pass.skipRelationshipIds.has(id)) continue;
+        const guid = sourceGlobalIdOf(ctx, id);
+        if (guid !== null) guids.add(guid);
+      }
+    }
+  }
+  return guids;
 }
 
 /**
@@ -254,6 +301,7 @@ export function editedSourceMemberUnits(
   if (!extractor || typeof view.getPropertyMutation !== 'function') return units;
   const seen = new Set<string>();
   for (const memberId of getPropertyIdsInSet(ctx, setId)) {
+    if (typeof view.isDeleted === 'function' && view.isDeleted(memberId)) continue;
     // @raw-entity-enumeration-ok point lookup for a source member's Name and Unit
     const ref = ctx.dataStore.entityIndex.byId.get(memberId);
     if (!ref || !ctx.isReadableSourceRef(ref)) continue;
@@ -280,7 +328,9 @@ export function editedSourceMemberUnits(
 export function retainReusedSourceMembers(pass: ExportPass): void {
   for (const { sourceMembers } of pass.newPropertySets) {
     for (const members of sourceMembers?.values() ?? []) {
-      for (const memberId of members.values()) pass.skipPropertySetIds.delete(memberId);
+      for (const ids of members.values()) {
+        for (const memberId of ids) pass.skipPropertySetIds.delete(memberId);
+      }
     }
   }
 }

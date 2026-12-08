@@ -2,16 +2,19 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { describe, it, mock } from 'node:test';
+import { act, createElement } from 'react';
 import { IfcParser } from '@ifc-lite/parser';
 import { PropertyValueType } from '@ifc-lite/data';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { emptyFilterGroup, type FilterGroup } from '@ifc-lite/rules';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture.js';
+import { cleanup, renderCommits } from '@/test/render.js';
 import { useViewerStore } from '@/store';
 import { configureMutationView } from '@/utils/configureMutationView';
-import { resolveBulkQueryIds } from './useBulkQueryTargets.js';
+import { resolveBulkQueryIds, useBulkQueryTargets } from './useBulkQueryTargets.js';
 
 const IFC = `ISO-10303-21;
 HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('classes.ifc','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;
@@ -82,6 +85,46 @@ describe('#5898 Bulk Rule targets over parsed IFC', () => {
     view.setProperty(1, 'Pset_Test', 'Rating', 'Low', PropertyValueType.String);
     assert.deepEqual(await resolveBulkQueryIds(useViewerStore.getState(), 'a', groups), []);
   });
+});
+
+it('keeps superseded bulk queries from publishing into the displayed snapshot (#12305)', async () => {
+  const store = await new IfcParser().parseColumnar(new TextEncoder().encode(IFC).buffer);
+  useViewerStore.setState({
+    ...fixtureModels({ ...fixtureModel('a'), ifcDataStore: store }),
+    mutationViews: new Map(),
+  });
+  const wall = group('IfcWall');
+  const stair = group('IfcStair');
+  const curtainWall = group('IfcCurtainWall');
+  function Targets({ groups, suspended }: { groups: FilterGroup[]; suspended: boolean }) {
+    const { ids, computing } = useBulkQueryTargets(true, suspended, 'a', groups);
+    return createElement('output', null, computing ? 'Computing' : ids.join(','));
+  }
+  const ui = renderCommits(createElement(Targets, { groups: wall, suspended: false }), node => node.textContent);
+  try {
+    await act(async () => {});
+    assert.equal(ui.container.textContent, '1');
+    ui.rerender(createElement(Targets, { groups: stair, suspended: true }));
+    assert.equal(ui.container.textContent, '1', 'a bulk write keeps the last displayed targets');
+
+    // Keep the old signal live to exercise the gap before passive cleanup aborts it.
+    const deferredAbort = mock.method(AbortController.prototype, 'abort', () => {});
+    try {
+      const [first] = ui.rerender(createElement(Targets, { groups: stair, suspended: false }));
+      assert.equal(first, 'Computing', 'resuming clears the old targets before commit');
+      ui.rerender(createElement(Targets, { groups: curtainWall, suspended: true }));
+    } finally {
+      deferredAbort.mock.restore();
+    }
+    await act(async () => {});
+    assert.equal(ui.container.textContent, 'Computing', 'the superseded stair query cannot publish its target');
+
+    ui.rerender(createElement(Targets, { groups: curtainWall, suspended: false }));
+    await act(async () => {});
+    assert.equal(ui.container.textContent, '3');
+  } finally {
+    cleanup();
+  }
 });
 
 it('read-only Bulk targets and modelReader never configure an allocator (#10139)', async () => {

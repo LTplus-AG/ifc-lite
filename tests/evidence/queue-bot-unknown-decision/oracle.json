@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Eject an unclassified failure at once instead of asking the classify_unknown decision.",
-  "key": "apps/queue-bot/src/core/plan-failure.ts",
-  "mutation": "tests/evidence/queue-bot-unknown-decision/behaviour.oracle.patch",
-  "test": "apps/queue-bot/test/plan-failure.test.ts"
-}

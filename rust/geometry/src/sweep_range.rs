@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 //! Exporter compatibility rules for a swept solid's `StartParam 0., EndParam
 //! 1.` on an `IfcPolyline` directrix. IFC parametrises a polyline by one unit
-//! per edge, so that range is its first edge; the exporters named below mean
-//! the whole polyline. Every other range keeps the standard reading.
+//! per edge, so that range is its first edge, but some exporters mean the whole
+//! polyline. Each rule below says when it applies; every other range keeps
+//! the standard reading.
 use crate::profiles::directrix::CurveMeasure;
 use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcType};
 
@@ -32,7 +33,8 @@ pub(crate) fn effective_range(
 /// or `IfcFixedReferenceSweptAreaSolid`, `None` for a directrix end. BlenderBIM
 /// (IfcOpenShell 0.7) and the NIST CIS/2 translator write 0..1 for a whole
 /// polyline of several edges; IfcOpenShell ignores both slots on these solids.
-/// A one-edge polyline already spans [0, 1].
+/// No exporter found writes it for the first edge, so unlike the Allplan rule
+/// this one needs no provenance. A one-edge polyline already spans [0, 1].
 pub(crate) fn surface_curve_range(
     entity: &DecodedEntity,
     directrix: &DecodedEntity,

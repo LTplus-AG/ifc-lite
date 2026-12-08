@@ -170,7 +170,7 @@ export function startEarlyGeometryScout(
       const isCurrent = attached?.isCurrent() ?? false;
       superseded = true; pendingResult = null; provisionalActive = false; uploadedToGpu = false;
       const clearedSlots = clearScoutSlotsForOwner(owner);
-      if (wasProvisional && (isCurrent || clearedSlots)) setAuthoritativeScoutReplacement(true);
+      if (wasProvisional && (isCurrent || clearedSlots)) setAuthoritativeScoutReplacement(true, owner);
       // Clear mirrored store meshes only while this load is still current so a stale load
       // resuming from an awaited cache lookup cannot wipe its replacement's geometry.
       if (mirroredToStore && setGeometryResult && isCurrent) {
@@ -185,7 +185,7 @@ export function startEarlyGeometryScout(
     replaceWithAuthoritativeBatch(meshes, coordinateInfo, setGeometryResult) {
       superseded = true; pendingResult = null; provisionalActive = false; uploadedToGpu = false; mirroredToStore = false; authoritativeHandedOff = true;
       clearScoutSlotsForOwner(owner);
-      setAuthoritativeScoutReplacement(true);
+      setAuthoritativeScoutReplacement(true, owner);
       handle.cancel();
       let totalVertices = 0, totalTriangles = 0;
       for (let i = 0; i < meshes.length; i++) {

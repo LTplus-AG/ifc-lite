@@ -54,9 +54,9 @@ let gpuUploadEpoch = 0;
 let lastGpuUploadTime = 0;
 let primaryLoadEpoch = 0;
 let provisionalSlot: { owner: object; meshes: readonly MeshData[] } | null = null;
-let authoritativeReplacementPending = false;
-let directUploadedScout: { owner: object; meshes: readonly MeshData[]; fit: ScoutFit } | null = null;
-let gpuScoutOwner: object | null = null;
+let authoritativeReplacement: { fit: ScoutFit | null } | null = null;
+let directUploadedScout: { owner: object; meshes: readonly MeshData[] } | null = null;
+let gpuScout: { owner: object; fit: ScoutFit } | null = null;
 let registeredStarter: EarlyScoutStarter | null = null;
 let gpuClearer: (() => void) | null = null;
 
@@ -64,18 +64,18 @@ export function notifyGeometryUploadedToGpu(): void { gpuUploadEpoch += 1; lastG
 export function getGpuUploadState(): { epoch: number; lastTime: number } { return { epoch: gpuUploadEpoch, lastTime: lastGpuUploadTime }; }
 
 export function notifyPrimaryLoadReset(): void {
-  const hadGpuScout = directUploadedScout !== null || gpuScoutOwner !== null;
+  const hadGpuScout = directUploadedScout !== null || gpuScout !== null;
   primaryLoadEpoch += 1;
   directUploadedScout = null;
   provisionalSlot = null;
-  gpuScoutOwner = null;
-  authoritativeReplacementPending = false;
+  gpuScout = null;
+  authoritativeReplacement = null;
   if (hadGpuScout) gpuClearer?.();
 }
 
 /** Called on primary load Cancel so direct-uploaded provisional meshes never linger on an empty scene. */
 export function clearDirectScoutOnCancel(): void {
-  const hadDirect = directUploadedScout !== null || gpuScoutOwner !== null;
+  const hadDirect = directUploadedScout !== null || gpuScout !== null;
   const hadProvisional = provisionalSlot !== null;
   notifyPrimaryLoadReset();
   if (!hadDirect && hadProvisional) gpuClearer?.();
@@ -91,28 +91,31 @@ function sameMeshList(a: readonly MeshData[], b: readonly MeshData[] | null): bo
 
 export function setProvisionalMeshesRef(owner: object, meshes: readonly MeshData[]): void { provisionalSlot = { owner, meshes }; }
 export function isProvisionalScoutGeometry(geometry: readonly MeshData[]): boolean { return sameMeshList(geometry, provisionalSlot?.meshes ?? null); }
-export function setAuthoritativeScoutReplacement(pending: boolean): void { authoritativeReplacementPending = pending; }
+/** Keep the fit available even if the deferred provisional store mirror never runs. */
+export function setAuthoritativeScoutReplacement(pending: boolean, owner?: object): void {
+  const fit = gpuScout && gpuScout.owner === owner ? gpuScout.fit : null;
+  authoritativeReplacement = pending ? { fit } : null;
+}
 
-export function takeAuthoritativeScoutReplacement(): boolean {
-  if (!authoritativeReplacementPending) return false;
-  authoritativeReplacementPending = false;
-  return true;
+export function takeAuthoritativeScoutReplacement(): typeof authoritativeReplacement {
+  const replacement = authoritativeReplacement;
+  authoritativeReplacement = null;
+  return replacement;
 }
 
 export function setDirectUploadedScout(owner: object, meshes: readonly MeshData[], fit: ScoutFit): void {
-  directUploadedScout = { owner, meshes, fit };
-  gpuScoutOwner = owner;
+  directUploadedScout = { owner, meshes };
+  gpuScout = { owner, fit };
 }
 
 export function hasDirectUploadedScout(): boolean { return directUploadedScout !== null; }
-export function hasGpuScoutOwner(): boolean { return gpuScoutOwner !== null; }
+export function hasGpuScoutOwner(): boolean { return gpuScout !== null; }
 
 /** Release GPU-resident scout ownership once authoritative geometry or cleanup replaces the GPU scene. */
 export function clearGpuScoutOwnership(owner?: object): boolean {
-  if (gpuScoutOwner === null) return false;
-  if (owner !== undefined && gpuScoutOwner !== owner) return false;
+  if (gpuScout === null || (owner !== undefined && gpuScout.owner !== owner)) return false;
   if (owner === undefined) directUploadedScout = null;
-  gpuScoutOwner = null;
+  gpuScout = null;
   return true;
 }
 
@@ -125,10 +128,10 @@ export function clearScoutSlotsForOwner(owner: object): boolean {
 }
 
 export function takeScoutDirectUpload(geometry: readonly MeshData[]): ScoutFit | null {
-  const cur = directUploadedScout;
-  if (!cur || !sameMeshList(geometry, cur.meshes)) return null;
+  const cur = directUploadedScout, scout = gpuScout;
+  if (!cur || !scout || scout.owner !== cur.owner || !sameMeshList(geometry, cur.meshes)) return null;
   directUploadedScout = null;
-  return cur.fit;
+  return scout.fit;
 }
 
 export function registerEarlyScoutStarter(starter: EarlyScoutStarter, clearGpu?: () => void): () => void {

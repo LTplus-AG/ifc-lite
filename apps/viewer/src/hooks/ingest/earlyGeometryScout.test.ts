@@ -99,8 +99,8 @@ describe('beginEarlyGeometryScout', () => {
     assert.equal(result.meshes[0].expressId, 42);
     assert.equal(result.totalVertices, 3);
     assert.equal(result.totalTriangles, 1);
-    assert.equal(takeAuthoritativeScoutReplacement(), true, 'signals authoritative replacement once for W2 snapshot capture and refit');
-    assert.equal(takeAuthoritativeScoutReplacement(), false, 'replacement flag is one-shot');
+    assert.deepEqual(takeAuthoritativeScoutReplacement(), { fit: null }, 'signals authoritative replacement once for W2 snapshot capture and refit');
+    assert.equal(takeAuthoritativeScoutReplacement(), null, 'replacement flag is one-shot');
     scout.cancel();
   });
 
@@ -109,7 +109,7 @@ describe('beginEarlyGeometryScout', () => {
     setAuthoritativeScoutReplacement(true);
     notifyPrimaryLoadReset();
     assert.equal(getPrimaryLoadEpoch(), before + 1);
-    assert.equal(takeAuthoritativeScoutReplacement(), false);
+    assert.equal(takeAuthoritativeScoutReplacement(), null);
   });
 
   it('retains GPU scout ownership across clearScoutSlotsForOwner so Cancel still clears GPU', () => {
@@ -174,7 +174,7 @@ describe('beginEarlyGeometryScout', () => {
       const calls1: Array<GeometryResult | null> = [];
       scout1.supersede((r) => { calls1.push(r); });
       assert.deepEqual(calls1, [null], 'cache hit supersede clears mirrored provisional store meshes');
-      assert.equal(takeAuthoritativeScoutReplacement(), true);
+      assert.deepEqual(takeAuthoritativeScoutReplacement(), { fit: null });
 
       // 2. Instanced-only complete path: preserveInstanced clears store to empty-meshes GeometryResult (not null).
       const scout2 = beginEarlyGeometryScout(ifcFile, 'primary', 'exact', false)!;
@@ -247,10 +247,10 @@ describe('beginEarlyGeometryScout', () => {
         const clearsBefore = flatClears;
         // Cache hit supersedes once: arms one-shot replacement, keeps GPU scout owner until replaced.
         scout3.supersede(() => {});
-        assert.equal(takeAuthoritativeScoutReplacement(), true, 'first supersede arms one-shot replacement');
+        assert.deepEqual(takeAuthoritativeScoutReplacement(), { fit: SCOUT_FIT }, 'first supersede arms one-shot replacement with the scout fit');
         // Corrupt cache falls back to WASM: subsequent batch supersede() calls must NOT re-arm replacement.
         scout3.supersede();
-        assert.equal(takeAuthoritativeScoutReplacement(), false, 'subsequent supersede() must not re-arm replacement');
+        assert.equal(takeAuthoritativeScoutReplacement(), null, 'subsequent supersede() must not re-arm replacement');
         // Authoritative Batch #1 takes over GPU and clears GPU scout ownership.
         assert.equal(clearGpuScoutOwnership(), true);
         // At stream complete, clearProvisionalIfActive must NOT wipe the completed model flat geometry.
@@ -281,7 +281,7 @@ describe('beginEarlyGeometryScout', () => {
         scout5.clearProvisionalIfActive(() => {}, true);
         assert.equal(flatClears, clearsBefore5, 'must not blank flat GPU geometry before authoritative upload runs');
         assert.equal(hasGpuScoutOwner(), true, 'GPU scout ownership remains until authoritative upload replaces it');
-        assert.equal(takeAuthoritativeScoutReplacement(), true, 'authoritative replacement flag remains armed for React effect');
+        assert.deepEqual(takeAuthoritativeScoutReplacement(), { fit: SCOUT_FIT }, 'the scout fit survives replacement before the React mirror consumes it');
         // If the load aborts before React uploads (preserveInstanced=false), GPU scout ownership is cleaned up.
         scout5.clearProvisionalIfActive(() => {}, false);
         assert.equal(hasGpuScoutOwner(), false, 'abort cleanup releases un-replaced GPU scout ownership');

@@ -278,7 +278,7 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
 
     // Adopted snapshot batches own the scene until their meshes arrive.
     if (isCleared && adoptedSceneOutlivesEmptyGeometry(scene)) return;
-    const authoritativeScoutReplace = currentLength > 0 && takeAuthoritativeScoutReplacement();
+    const authoritativeScoutReplace = currentLength > 0 ? takeAuthoritativeScoutReplacement() : null;
     const isProvisionalScout = currentLength > 0 && isProvisionalScoutGeometry(geometry);
     if ((isNewFile || authoritativeScoutReplace) && !isProvisionalScout && takeSceneSnapshotGeometry(geometry, modelCount, renderer, { lastGeometryLengthRef, lastGeometryRef, cameraFittedRef, finalBoundsRefittedRef, geometryBoundsRef, cameraSnapshotRef }, isStreaming)) {
       clearGpuScoutOwnership();
@@ -302,15 +302,18 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
     }
 
     if (isNewFile) {
+      const fit = authoritativeScoutReplace?.fit;
+      const keepScoutFit = fit && userMovedCamera(renderer, fit.cameraSnapshot) ? fit : null;
       clearGpuScoutOwnership();
       traceGeometrySync(`new file currentLength=${currentLength} lastLength=${lastLength} releaseAfterFinalize=${releaseGeometryAfterFinalize}`);
       reshapeSceneKeepingPresentInstanced(scene, presentInstancedModelIndices, geometry, appearanceSourceGeometry);
       invalidateLandXmlGpuOwnershipAfterSceneClear();
       scene.setEphemeralStreamingMode(releaseGeometryAfterFinalize);
       processedMeshIdsRef.current.clear();
-      cameraFittedRef.current = false; finalBoundsRefittedRef.current = false; cameraSnapshotRef.current = null;
+      cameraFittedRef.current = keepScoutFit !== null; finalBoundsRefittedRef.current = false; cameraSnapshotRef.current = keepScoutFit?.cameraSnapshot ?? null;
       robustFitAccRef.current.reset(); lastGeometryLengthRef.current = 0; lastGeometryRef.current = geometry;
-      renderer.getCamera().reset(); geometryBoundsRef.current = { ...DEFAULT_BOUNDS };
+      if (!keepScoutFit) renderer.getCamera().reset();
+      geometryBoundsRef.current = keepScoutFit?.bounds ?? { ...DEFAULT_BOUNDS };
     } else if (isReplacement || currentLength < lastLength || authoritativeScoutReplace) {
       clearGpuScoutOwnership();
       traceGeometrySync(`geometry rebuilt after replacement/shrink currentLength=${currentLength} lastLength=${lastLength}`);

@@ -339,7 +339,10 @@ export interface ColdSceneCapture {
   entryWritten(entry: SnapshotEntry | null): void;
 }
 
-export { coldCaptureEligible } from './cacheTier.js';
+/** Which loads keep their finished scene (W2): primary loads the cache plan writes, without textures the format cannot hold. */
+export function coldCaptureEligible(load: { primary: boolean; shouldCache: boolean; textured: boolean }): boolean {
+  return load.primary && load.shouldCache && !load.textured;
+}
 
 /**
  * Capture the scene a primary cold load is about to stream, so the first reopen

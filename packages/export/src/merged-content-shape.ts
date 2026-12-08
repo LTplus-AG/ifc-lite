@@ -69,10 +69,16 @@ const typeOf = (text: string): string => {
   return head === null ? '' : text.slice(head.typeStart, head.typeEnd).toUpperCase();
 };
 
-/** One model's records, as a digest reads them: `line` resolves an id, `owned` holds the placements a product owns ({@link ownedPlacements}). */
-export interface ShapeModel { line: (id: number) => string | undefined; owned: ReadonlySet<number> }
+/** One model's records, as a digest reads them: `line` resolves an id, `owned` holds the placements a product owns ({@link ownedPlacements}), `memo` the digests so far. */
+export interface ShapeModel { line: (id: number) => string | undefined; owned: ReadonlySet<number>; memo: ShapeDigests }
 
-const isProduct = (type: string): boolean => getProductTypes().has(resolveEntityNameAlias(type).toUpperCase());
+const products = new Map<string, boolean>();
+/** Whether a record of `type` (as written, any case or alias) is a product. Rust: `is_product`. */
+function isProduct(type: string): boolean {
+  let product = products.get(type);
+  if (product === undefined) products.set(type, product = getProductTypes().has(resolveEntityNameAlias(type).toUpperCase()));
+  return product;
+}
 
 /** The placements some product of a model names as its `ObjectPlacement`, from every record's type and text. */
 export function ownedPlacements<S extends { type: string }>(records: Iterable<readonly [number, S]>, text: (span: S) => string): Set<number> {
@@ -89,14 +95,13 @@ export function ownedPlacements<S extends { type: string }>(records: Iterable<re
 /**
  * `record`'s placement and representation digests (a type product's
  * representation maps in the second slot; both unset for anything else), or
- * `null` when a graph could not be verified. `model` is the record's, and
- * `memo` that model's.
+ * `null` when a graph could not be verified. `model` is the record's.
  */
-export function shapeSlots(record: string, model: ShapeModel, memo: ShapeDigests): ShapeSlots | null {
+export function shapeSlots(record: string, model: ShapeModel): ShapeSlots | null {
   // The type first, from the head alone: most repeats are not products, and some are long relationships.
-  const type = resolveEntityNameAlias(typeOf(record)).toUpperCase();
-  const product = getProductTypes().has(type);
-  const typeProduct = !product && inherits(type, 'IfcTypeProduct');
+  const type = typeOf(record);
+  const product = isProduct(type);
+  const typeProduct = !product && inherits(resolveEntityNameAlias(type).toUpperCase(), 'IfcTypeProduct');
   const parsed = product || typeProduct ? readStepSlots(record) : null;
   if (parsed === null) return [undefined, undefined];
   if (typeProduct) {
@@ -106,7 +111,7 @@ export function shapeSlots(record: string, model: ShapeModel, memo: ShapeDigests
     if (list === null || refs.some(ref => ref === null)) return [undefined, undefined];
     const parts: string[] = [];
     for (const ref of refs) {
-      const digest = digestOf(Number(ref![1]), model, memo);
+      const digest = digestOf(Number(ref![1]), model);
       if (digest === null) return null;
       parts.push(digest);
     }
@@ -116,7 +121,7 @@ export function shapeSlots(record: string, model: ShapeModel, memo: ShapeDigests
   for (const index of SLOTS) {
     const ref = parsed.slots[index] === undefined ? null : BARE_REF_RE.exec(parsed.slots[index]);
     if (ref === null) { slots.push(undefined); continue; }
-    const digest = digestOf(Number(ref[1]), model, memo);
+    const digest = digestOf(Number(ref[1]), model);
     if (digest === null) return null;
     slots.push(digest);
   }
@@ -131,7 +136,8 @@ export const slotsAgree = (a: ShapeSlots, b: ShapeSlots): boolean =>
 interface Frame { id: number; text: string; refs: (number | null)[]; parts: string[] }
 
 /** The digest of `root`'s record graph, walked depth-first with an explicit stack; `null` as soon as any record in it is unverified. */
-function digestOf(root: number, model: ShapeModel, memo: ShapeDigests): string | null {
+function digestOf(root: number, model: ShapeModel): string | null {
+  const { memo } = model;
   const stack: Frame[] = [];
   const onPath = new Set<number>();
   /** `null` when `id` is unverified (it, a record it reaches, or a cycle); its digest when settled without a walk; `undefined` when its frame was pushed. */

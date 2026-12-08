@@ -57,6 +57,8 @@ pub(super) struct Model<'a, 'm> {
     pub(super) line: &'a dyn Fn(u32) -> Option<&'m [u8]>,
     /// The placements a product owns ([`owned_placements`]).
     pub(super) owned: &'a HashSet<u32>,
+    /// The model's digests so far.
+    pub(super) memo: &'a mut Digests,
 }
 
 fn is_product(keyword: &str) -> bool {
@@ -65,29 +67,30 @@ fn is_product(keyword: &str) -> bool {
 }
 
 /// The placements some product of `content` names as its `ObjectPlacement`.
+/// A repeated id is its last record, as in the model's index.
 pub(super) fn owned_placements(content: &[u8]) -> HashSet<u32> {
     let mut scanner = EntityScanner::new(content);
-    let mut owned = HashSet::new();
-    while let Some((_, keyword, start, end)) = scanner.next_entity() {
-        if is_product(keyword) {
-            owned.extend(StepRecord::parse(&content[start..end]).and_then(|r| r.ref_at(SLOTS[0])));
-        }
+    let mut by_product = HashMap::new();
+    while let Some((id, keyword, start, end)) = scanner.next_entity() {
+        match is_product(keyword).then(|| StepRecord::parse(&content[start..end]).and_then(|r| r.ref_at(SLOTS[0]))).flatten() {
+            Some(placement) => by_product.insert(id, placement),
+            None => by_product.remove(&id),
+        };
     }
-    owned
+    by_product.into_values().collect()
 }
 
 /// `record`'s placement and representation digests (a type product's
 /// representation maps in the second slot; both `None` for anything else), or
-/// `None` when a graph could not be verified. `model` is the record's, and
-/// `memo` that model's.
-pub(super) fn shape_slots(record: &[u8], model: &Model, memo: &mut Digests) -> Option<Slots> {
+/// `None` when a graph could not be verified. `model` is the record's.
+pub(super) fn shape_slots(record: &[u8], model: &mut Model) -> Option<Slots> {
     let mut slots: Slots = [None, None];
     let Some(parsed) = StepRecord::parse(record) else { return Some(slots) };
     let keyword = parsed.keyword().unwrap_or("");
     if is_product(keyword) {
         for (out, index) in slots.iter_mut().zip(SLOTS) {
             if let Some(id) = parsed.ref_at(index) {
-                *out = Some(digest(id, model, memo)?);
+                *out = Some(digest(id, model)?);
             }
         }
     } else if IfcType::from_str(keyword).is_subtype_of(IfcType::IfcTypeProduct) {
@@ -95,7 +98,7 @@ pub(super) fn shape_slots(record: &[u8], model: &Model, memo: &mut Digests) -> O
         if parsed.ref_list_at(slot::IfcTypeProduct::REPRESENTATION_MAPS.index(), &mut maps).is_some() {
             let mut parts = String::new();
             for id in maps {
-                let _ = write!(parts, "{:x},", digest(id, model, memo)?);
+                let _ = write!(parts, "{:x},", digest(id, model)?);
             }
             slots[1] = Some(hash128(&parts));
         }
@@ -120,10 +123,10 @@ struct Frame {
 
 /// The digest of `id`'s record graph, walked depth-first with an explicit
 /// stack; `None` as soon as any record in it is unverified.
-fn digest(root: u32, model: &Model, memo: &mut Digests) -> Option<u128> {
+fn digest(root: u32, model: &mut Model) -> Option<u128> {
     let mut stack: Vec<Frame> = Vec::new();
     let mut on_path: HashSet<u32> = HashSet::new();
-    let mut last = enter(root, model, memo, &mut stack, &mut on_path)?;
+    let mut last = enter(root, model, &mut stack, &mut on_path)?;
     while let Some(top) = stack.last_mut() {
         if let Some(part) = last.take() {
             let _ = write!(top.parts, "{part:x},");
@@ -134,11 +137,11 @@ fn digest(root: u32, model: &Model, memo: &mut Digests) -> Option<u128> {
                 top.parts.push_str("$,");
                 top.next += 1;
             }
-            Some(Some(id)) => match enter(id, model, memo, &mut stack, &mut on_path) {
+            Some(Some(id)) => match enter(id, model, &mut stack, &mut on_path) {
                 Some(part) => last = part,
                 None => {
                     // Every record on the path reaches the unverified one.
-                    memo.extend(stack.iter().map(|frame| (frame.id, None)));
+                    model.memo.extend(stack.iter().map(|frame| (frame.id, None)));
                     return None;
                 }
             },
@@ -146,7 +149,7 @@ fn digest(root: u32, model: &Model, memo: &mut Digests) -> Option<u128> {
                 if let Some(frame) = stack.pop() {
                     on_path.remove(&frame.id);
                     let value = hash128(&format!("{}|{}", frame.text, frame.parts));
-                    memo.insert(frame.id, Some(value));
+                    model.memo.insert(frame.id, Some(value));
                     last = Some(value);
                 }
             }
@@ -158,8 +161,8 @@ fn digest(root: u32, model: &Model, memo: &mut Digests) -> Option<u128> {
 /// `None` when `id` is unverified (it, or a record it reaches, or a cycle);
 /// `Some(Some(digest))` when settled without a walk (memoised, missing, a
 /// position); `Some(None)` when its frame was pushed.
-fn enter(id: u32, model: &Model, memo: &mut Digests, stack: &mut Vec<Frame>, on_path: &mut HashSet<u32>) -> Option<Option<u128>> {
-    if let Some(&known) = memo.get(&id) {
+fn enter(id: u32, model: &mut Model, stack: &mut Vec<Frame>, on_path: &mut HashSet<u32>) -> Option<Option<u128>> {
+    if let Some(&known) = model.memo.get(&id) {
         return known.map(Some);
     }
     if on_path.contains(&id) {
@@ -174,14 +177,14 @@ fn enter(id: u32, model: &Model, memo: &mut Digests, stack: &mut Vec<Frame>, on_
         return Some(Some(POSITION));
     }
     let Some(text) = record_key(bytes) else {
-        memo.insert(id, None);
+        model.memo.insert(id, None);
         return None;
     };
     let refs = refs_of(bytes);
     let mut frame = Frame { id, text, refs, next: 0, parts: String::new() };
     // `PlacementRelTo`, a placement's first attribute, when a product owns it.
     // An IFC2X3 or IFC4 grid placement's first is its location, which no product owns.
-    if ty.is_subtype_of(IfcType::IfcObjectPlacement) && frame.refs.first().is_some_and(|r| r.is_some_and(|p| model.owned.contains(&p))) {
+    if ty.is_subtype_of(IfcType::IfcObjectPlacement) && matches!(frame.refs.first(), Some(Some(p)) if model.owned.contains(p)) {
         frame.parts.push_str("#,");
         frame.next = 1;
     }

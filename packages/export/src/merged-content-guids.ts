@@ -13,7 +13,7 @@
 
 import { normalizeIfcTypeName, type IfcSourceBytes } from '@ifc-lite/parser';
 import { stepContentKey } from './merged-content-key.js';
-import { ownedPlacements, shapeSlots, slotsAgree, type ShapeDigests, type ShapeSlots } from './merged-content-shape.js';
+import { ownedPlacements, shapeSlots, slotsAgree, type ShapeModel, type ShapeSlots } from './merged-content-shape.js';
 import { keptApartWarnings } from './merged-duplicate-sets.js';
 import { unitScalesEqual } from './merged-context.js';
 import { isSharedContainerType, readLeadingGuid } from './merged-guid.js';
@@ -56,16 +56,18 @@ function contentKeyOf({ origin, span }: RecordOrigin): string | null {
   return stepContentKey(textOf(origin.bytes, span), id => lineOf(origin, id));
 }
 
-/** Placement and representation digests by model, each record read once, and the placements its products own (#13040). */
-const shapeDigests = new WeakMap<ModelOrigin, { memo: ShapeDigests; owned: ReadonlySet<number> }>();
+/** Each model as its shapes are read: its digests, each record read once, and the placements its products own (#13040). */
+const shapeModels = new WeakMap<ModelOrigin, ShapeModel>();
 
 /** `r`'s placement and representation digests, read once. */
 function cachedShape(r: RecordOrigin): ShapeSlots | null {
   if (r.shape !== undefined) return r.shape;
   const { origin } = r;
-  let model = shapeDigests.get(origin);
-  if (model === undefined) shapeDigests.set(origin, model = { memo: new Map(), owned: ownedPlacements(origin.index, span => textOf(origin.bytes, span)) });
-  return (r.shape = shapeSlots(textOf(origin.bytes, r.span), { line: id => lineOf(origin, id), owned: model.owned }, model.memo));
+  let model = shapeModels.get(origin);
+  if (model === undefined) {
+    shapeModels.set(origin, model = { line: id => lineOf(origin, id), owned: ownedPlacements(origin.index, span => textOf(origin.bytes, span)), memo: new Map() });
+  }
+  return (r.shape = shapeSlots(textOf(origin.bytes, r.span), model));
 }
 
 /** Whether two records can be compared by source content (same schema and length unit). */

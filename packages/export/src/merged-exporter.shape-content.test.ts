@@ -89,7 +89,7 @@ async function merge(a: Promise<MergeModelInput>, b: Promise<MergeModelInput>, t
 
 /** The record reached from `line` through the first reference in each slot of `path`. */
 type Follow = (line: string, ...path: number[]) => string;
-const args = (line: string): string[] => readStepSlots(line)!.slots;
+const args = (line: string): readonly string[] => readStepSlots(line)!.slots;
 
 const keptApart = (warnings: string[], guid = WALL) =>
   warnings.some(w => w.startsWith("1 record(s) repeat an earlier model's GlobalId") && w.endsWith(guid));

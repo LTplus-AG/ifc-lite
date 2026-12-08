@@ -152,7 +152,7 @@ impl SourceRecord<'_> {
     fn shape(&self) -> Option<&Slots> {
         self.shape.get_or_init(|| {
             let owned = self.origin.owned.get_or_init(|| owned_placements(self.origin.content));
-            shape_slots(self.line, &Model { line: &|id| self.origin.line(id), owned }, &mut self.origin.digests.borrow_mut())
+            shape_slots(self.line, &mut Model { line: &|id| self.origin.line(id), owned, memo: &mut self.origin.digests.borrow_mut() })
         }).as_ref()
     }
 

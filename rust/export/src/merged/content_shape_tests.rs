@@ -8,7 +8,7 @@ fn model(lines: &[&str]) -> HashMap<u32, Vec<u8>> {
 fn slots_in(lines: &[&str], id: u32, memo: &mut Digests) -> Option<Slots> {
     let records = model(lines);
     let owned = owned_placements(lines.join("\n").as_bytes());
-    shape_slots(&records[&id], &Model { line: &|n| records.get(&n).map(Vec::as_slice), owned: &owned }, memo)
+    shape_slots(&records[&id], &mut Model { line: &|n| records.get(&n).map(Vec::as_slice), owned: &owned, memo })
 }
 
 fn slots_of(lines: &[&str], id: u32) -> Option<Slots> {

@@ -18,6 +18,8 @@
 export const BUILD_SCRIPT = 'scripts/ci-wasm-build.sh';
 export const BUILD_RUN = `bash ${BUILD_SCRIPT}`;
 const ALLOWED_KEYS = new Set(['name', 'id', 'if', 'run']);
+// A line opening a block scalar (`run: |`, `key: >-`, `key: !!str |`).
+const BLOCK_SCALAR = /:\s*(?:[!&]\S*\s+)*[|>][-+0-9]*\s*(#.*)?$/;
 
 const indentOf = (line) => line.length - line.trimStart().length;
 const isCode = (line) => line.trim() !== '' && !line.trimStart().startsWith('#');
@@ -41,7 +43,7 @@ function enclosingLines(lines, index) {
  * the search starts at the outermost block scalar's own line.
  */
 function stepStart(lines, chain) {
-  const block = chain.findLastIndex((i) => /:\s*[|>][-+0-9]*\s*(#.*)?$/.test(lines[i]));
+  const block = chain.findLastIndex((i) => BLOCK_SCALAR.test(lines[i]));
   for (let n = Math.max(block, 0); n + 1 < chain.length; n += 1) {
     const isItem = /^\s*- /.test(lines[chain[n]]);
     if (isItem && /^steps:\s*(#.*)?$/.test(lines[chain[n + 1]].trim())) return chain[n];

@@ -25,6 +25,7 @@ import {
   type Drawing2D,
   type PdfScaleLayout,
   type DrawingSheet,
+  type RasterFit,
   type TitleBlockExtras,
 } from '@ifc-lite/drawing-2d';
 import { computePdfSectionLayout, makeSectionMapPoint } from '@/hooks/pdfSectionLayout';
@@ -41,6 +42,7 @@ import { useViewerStore } from '@/store';
 import { buildDxfExportTransform, resolveDxfExportGeoreference } from '@/hooks/dxfExportGeoref';
 import { createDxfDownload } from '@/hooks/dxfDownload';
 import { rasterizeSvgToPngDataUrl, SHEET_PDF_DPI } from './drawing-svg-raster';
+import { drawSheetSvgAsVector } from '@/lib/export/sheet-pdf-vector';
 export { rasterizeSvgToPngDataUrl, SHEET_PDF_DPI, MAX_SHEET_RASTER_PIXELS, MAX_SHEET_RASTER_DIMENSION_PX } from './drawing-svg-raster';
 import { DEFAULT_SCAN_SVG_CAP, type ScanBandPoint } from '@/hooks/scanSectionMath';
 import { assertValidSvgDrawingBounds, computeSvgExportViewport, svgExportMmToWorld, svgExportScale } from '@/hooks/svgExportViewport';
@@ -745,42 +747,32 @@ export function createDrawingExport({
     // geometry onto a page sized by `computePdfSectionLayout` (fit-to-page)
     // at `displayOptions.scale` (the on-screen "as displayed" scale), never
     // the sheet's own paper size (activeSheet.paper, see
-    // generateSheetSVG at line ~567) or its own scale
-    // (activeSheet.scale.factor, generateSheetSVG line ~576). SVG/DXF/Print
+    // generateSheetSVG) or its own scale (activeSheet.scale.factor). SVG/DXF/Print
     // all branch on `sheetEnabled && activeSheet` (e.g. handleExportSVG
-    // above); PDF alone didn't. Reuse the already-correct sheet SVG instead
-    // of re-deriving a second sheet layout for jsPDF's vector primitives.
+    // above); PDF alone didn't. The sheet layout only exists inside
+    // `generateSheetSVG`, so this branch reuses that SVG rather than
+    // re-deriving a second sheet layout for jsPDF's vector primitives.
     //
-    // THE TRADE-OFF THIS BRANCH MAKES, stated so the next reader does not
-    // have to rediscover it by zooming into an exported sheet:
+    // HOW THE SVG BECOMES THE PDF. `drawSheetSvgAsVector` draws the sheet SVG
+    // through svg2pdf onto a page of the sheet's own size. The SVG's user unit
+    // is the paper millimetre and the page is a millimetre page, so every
+    // stroke width is a print-millimetre width and the output is
+    // resolution-independent, with real selectable text (made WinAnsi-safe
+    // first, #11449). The only raster in the sheet is an embedded
+    // registered-reference or logo image, which svg2pdf places as an image.
     //
-    //   A sheet-mode PDF is a RASTER, not vector. It carries one PNG per
-    //   page ({@link SHEET_PDF_DPI}, capped by MAX_SHEET_RASTER_PIXELS),
-    //   so its text and lines are resolution-dependent and will pixelate
-    //   under zoom or on a plotter finer than the effective dpi.
-    //
-    // Before this branch existed, sheet mode fell through to the v1 path
-    // below and produced true-vector output — but of the wrong drawing:
-    // no frame, no title block, no scale bar (#2941) and at
-    // `displayOptions.scale` rather than the sheet's own (#2942). So the
-    // choice was not "vector vs raster", it was "a resolution-independent
-    // PDF that is not the sheet and is not to scale" vs "the correct sheet
-    // at the correct scale, rasterized". Correctness won.
-    //
-    // This shared producer preserves the established native raster sheet.
-    // Converting its complete layout to vector is a separate output change
-    // that needs its own sheet/scale oracle, rather than part of exposing
-    // the existing exporter to another caller.
-    //
-    // The route for a user who needs vector today is the SVG export, which
-    // is not an approximation of this: `handleExportSVG` above emits the
-    // SAME `generateSheetSVG()` string, with no raster step at all. The
-    // over-cap toast below already points there; this note records that
-    // the recommendation applies to EVERY sheet PDF, not only capped ones.
+    // FALLBACK. If the vector writer throws (a malformed SVG, an svg2pdf
+    // failure), the sheet is rasterized into one PNG per page
+    // ({@link SHEET_PDF_DPI}, capped by MAX_SHEET_RASTER_PIXELS) on a fresh
+    // document and the user is told it is a raster. A half-drawn vector page is
+    // never delivered. Before this branch existed, sheet mode fell through
+    // to the v1 path below and produced vector output of the wrong drawing (no
+    // frame, no title block, not the sheet's scale); the raster that replaced it
+    // (#3080 records that trade-off) is now only this fallback.
     //
     // The non-sheet path below is untouched by any of this and stays true
     // vector — see `useDrawingExport.pdfVectorPaths.test.tsx`, which pins
-    // both halves of that split.
+    // both modes as vector.
     if (sheetEnabled && activeSheet) {
       const sheet = generateSheetSVG();
       if (!sheet) throw new Error('No completed native sheet is available.');
@@ -788,19 +780,43 @@ export function createDrawingExport({
       return recordActivity({ kind: 'export', title: 'activityTray.job.export', panel: 'drawing',
         subject: `${activeSheet.name} · PDF` }, async () => {
           const { jsPDF } = await import('jspdf');
-          const { dataUrl, fit } = await rasterizeSvgToPngDataUrl(sheet.svg, widthMm, heightMm);
-          const doc = new jsPDF({
+          // Compressed: a vector sheet of a large section is one path per line,
+          // and the content stream is plain text that deflates many times over.
+          const newSheetDoc = () => new jsPDF({
+            compress: true,
             unit: 'mm',
             format: [widthMm, heightMm],
             orientation: widthMm >= heightMm ? 'landscape' : 'portrait',
           });
-          // Full paper rectangle, deliberately NOT `fit.widthPx / dpi`: the
-          // image must span the sheet whatever the raster cost, or a capped
-          // export would print a smaller sheet at the same nominal scale.
-          doc.addImage(dataUrl, 'PNG', 0, 0, widthMm, heightMm);
+          let doc = newSheetDoc();
+          // Vector first: every line, polygon and label of the sheet SVG is
+          // drawn as PDF operators and real text, at print-mm widths.
+          // `fit` stays null unless the raster fallback below ran.
+          let fit: RasterFit | null = null;
+          // Images the vector writer had to leave out (an unreadable logo format); the raster
+          // fallback renders them through the browser, so it needs no such notice.
+          let vectorNotices: string[] = [];
+          try {
+            vectorNotices = await drawSheetSvgAsVector(doc, sheet.svg, widthMm, heightMm);
+          } catch (error) {
+            // A half-drawn page must never ship, so the fallback starts on a
+            // fresh document. The user is told the sheet is a raster only once
+            // the raster is in, so a failed fallback reports just its failure.
+            const rasterNotice = `The sheet could not be written as vector (${error instanceof Error ? error.message : String(error)}); ` +
+              `it was rasterized instead. Use the SVG export for a vector sheet.`;
+            doc = newSheetDoc();
+            const raster = await rasterizeSvgToPngDataUrl(sheet.svg, widthMm, heightMm);
+            fit = raster.fit;
+            // Full paper rectangle, deliberately NOT `fit.widthPx / dpi`: the
+            // image must span the sheet whatever the raster cost, or a capped
+            // export would print a smaller sheet at the same nominal scale.
+            doc.addImage(raster.dataUrl, 'PNG', 0, 0, widthMm, heightMm);
+            warn(rasterNotice);
+          }
+          for (const message of vectorNotices) warn(message);
           for (const message of sheet.warnings) warn(message);
 
-          if (fit.capped) {
+          if (fit?.capped) {
             // FLOOR, not round: 299.53 dpi renders as "reduced from 300 to
             // 300" under rounding, which reads as a no-op notice, and
             // overstating the resolution delivered is the direction that
@@ -823,8 +839,9 @@ export function createDrawingExport({
             sheet_enabled: true,
             // What the SHEET got, not what was asked for — the same
             // distinction `PdfViewExportDialog` records as `shading_dpi`.
-            raster_dpi: Math.floor(fit.effectiveDpi),
-            raster_capped: fit.capped,
+            sheet_vector: fit === null,
+            raster_dpi: fit ? Math.floor(fit.effectiveDpi) : null,
+            raster_capped: fit ? fit.capped : false,
           });
           deliver?.(artifact);
           return artifact;

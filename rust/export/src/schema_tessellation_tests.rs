@@ -719,15 +719,18 @@ fn a_closed_set_split_into_separate_solids_is_refused_as_a_boolean_operand() {
     let (out, _) = convert("IFC4", &split).unwrap();
     assert!(record(&out, 11).starts_with("#11=IFCFACEBASEDSURFACEMODEL("));
     for first in [true, false] {
-        assert!(convert("IFC4", &operand(&split, first)).is_err(), "first operand: {first}");
+        let error = convert("IFC4", &operand(&split, first)).unwrap_err();
+        assert!(error.contains("#10 (IFCCARTESIANPOINTLIST3D)"), "first operand {first}: {error}");
     }
 }
 
 #[test]
-fn a_closed_set_that_lost_a_face_is_refused_as_a_boolean_operand() {
-    let open = cube(".T.", "$").replace("((1,3,2),", "((1,3,1),");
-    assert!(convert("IFC4", &open).is_ok());
-    assert!(convert("IFC4", &operand(&open, true)).is_err());
+fn a_set_that_lost_a_face_or_is_open_is_refused_as_a_boolean_operand() {
+    for open in [cube(".T.", "$").replace("((1,3,2),", "((1,3,1),"), cube(".F.", "$"), cube("$", "$")] {
+        assert!(convert("IFC4", &open).is_ok());
+        let error = convert("IFC4", &operand(&open, true)).unwrap_err();
+        assert!(error.contains("#10 (IFCCARTESIANPOINTLIST3D)"), "{error}");
+    }
 }
 
 #[test]

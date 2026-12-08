@@ -607,10 +607,11 @@ ${shape(12, '#11')}`;
     expect(await blocked(operand(split))).toMatchObject({ kind: 'blocked' });
   });
 
-  it('refuses a closed set that lost a face rather than write a surface model as the operand', async () => {
-    const open = operand(cube('.T.').replace('((1,3,2),', '((1,3,1),'));
-    await expect(convert(open)).rejects.toThrow(/#11 \(IFCTRIANGULATEDFACESET\).*operand/);
-    expect(await blocked(open)).toMatchObject({ kind: 'blocked' });
+  it('refuses a set that lost a face, or is open, rather than write a surface model as the operand', async () => {
+    for (const data of [cube('.T.').replace('((1,3,2),', '((1,3,1),'), cube('.F.'), cube('$')]) {
+      await expect(convert(operand(data))).rejects.toThrow(/#11 \(IFCTRIANGULATEDFACESET\).*operand/);
+      expect(await blocked(operand(data))).toMatchObject({ kind: 'blocked' });
+    }
   });
 
   it('still writes a closed operand as a faceted brep, also when it shares a representation with an open set', async () => {

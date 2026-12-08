@@ -48,7 +48,8 @@
 import { decodeStepStringLiteral } from '@ifc-lite/encoding';
 import { listItems } from './schema-converter-structural-axes.js';
 import { slotRef, slotUnset, stepString, type SourceRecords } from './schema-converter-structural-source.js';
-import { readStepSlots, replaceStepArgument } from './step-argument-parser.js';
+import { replaceStepArgument } from './step-argument-parser.js';
+import { booleanOperands, OPERAND } from './schema-converter-tessellation-operands.js';
 import { withoutComments } from './step-comment-skip.js';
 import { skipStepTrivia } from './step-slot-grammar.js';
 import { indexList, planFaces, readPoints, type Face } from './schema-converter-tessellation-plan.js';
@@ -80,25 +81,6 @@ interface FaceSet {
 
 /** The IFC4 slots of the sets that matter here. */
 const SLOTS = { [TRIANGULATED]: { points: 0, normals: 1, closed: 2 }, [POLYGONAL]: { points: 0, normals: -1, closed: 1 } } as const;
-
-/** IFC4's `IfcBooleanResult` and its subtype, whose operands are slots 1 and 2. */
-const BOOLEAN_RESULTS = ['IFCBOOLEANRESULT', 'IFCBOOLEANCLIPPINGRESULT'];
-const OPERAND = "a Boolean result names it as an operand, and IFC2X3's IfcBooleanOperand accepts no surface model (#12742)";
-
-/** The records a Boolean result names as an operand, read without caching the results' slots. Rust: `Index::operands`. */
-function booleanOperands(source: SourceRecords): Set<number> {
-  const operands = new Set<number>();
-  for (const type of BOOLEAN_RESULTS) {
-    for (const id of source.ids(type)) {
-      const slots = readStepSlots(source.text(id) ?? '')?.slots;
-      for (const at of [1, 2]) {
-        const operand = slotRef(slots?.[at]);
-        if (operand !== null) operands.add(operand);
-      }
-    }
-  }
-  return operands;
-}
 
 export class TessellationConversion {
   private readonly sets = new Map<number, FaceSet>();

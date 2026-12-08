@@ -36,8 +36,8 @@
 //! index outside its list, a point list that is not 3D), or that would be a
 //! surface model while a Boolean result names it as an operand (IFC2X3's
 //! `IfcBooleanOperand` has no surface model, #12742), is left alone, so the
-//! export refuses it as before (the TypeScript twin refuses it at the record
-//! with the reason). That is decided before representations are settled, so
+//! export refuses it, or the point list only it consumed (the TypeScript twin
+//! refuses it at the record with the reason). That is decided before representations are settled, so
 //! the unreadable never shapes the readable. Only an unedited full export arms
 //! it, with every record converted here at scan time and its ids taken from
 //! the writer's allocator in file order.

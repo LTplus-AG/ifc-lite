@@ -2,6 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+/** Cold `get`s answered by a plain row scan before the map builds its grouped copy. */
+const COLD_SCANS_BEFORE_GROUPING = 8;
+
 /**
  * Lazy `Map<string, number[]>` view over `CompactEntityIndex` numeric columns.
  *
@@ -12,6 +15,23 @@
  * the parser worker and the main thread. This `Map` subclass preserves full
  * `Map<string, number[]>` compatibility while materializing each class's ID
  * array only on first read.
+ *
+ * Built only when a caller opts in (`ParseOptions.lazyIndexes`); ordinary
+ * parses keep a plain `Map`.
+ *
+ * Cost of cold reads: each of the first {@link COLD_SCANS_BEFORE_GROUPING}
+ * cold `get`s scans the N rows once, keeping nothing extra (a reader of a few
+ * types, such as georeferencing, pins no copy). The next cold `get` builds a
+ * typed, key-grouped copy of the still-cold ids (about 4 bytes per entity) in
+ * two O(N) passes, after which every cold `get` is O(bucket) and the copy is
+ * dropped once no key is cold. So a caller that walks `keys()` and calls `get`
+ * per type costs O(N), never types x N.
+ *
+ * NOT structured-cloneable: `structuredClone` / `postMessage` serialize the
+ * internal Map slot and ignore these overrides, so the clone silently holds
+ * only the buckets already materialized. No hook exists to guard the clone
+ * itself; send the store through `toTransport` / the worker index publisher
+ * (which read through the overrides), never the map directly.
  */
 
 import type { CompactEntityIndexColumns } from './compact-entity-index-columns.js';
@@ -31,6 +51,13 @@ export class LazyByTypeMap extends Map<string, number[]> {
   /** Cached per-key counts over `columns` (computed lazily without allocating ID arrays). */
   private columnCounts: Map<string, number> | null = null;
   private mutated = false;
+  /** Cold `get` calls answered by a direct row scan (at most one, see the class doc). */
+  private coldScans = 0;
+  private dropGroupedIfDone(): void {
+    if (this.unmaterialized.size === 0) this.grouped = null;
+  }
+  /** Still-cold ids grouped by key in row order; dropped once every key is materialized. */
+  private grouped: { slots: Map<string, number>; offsets: Uint32Array; ids: Uint32Array } | null = null;
 
   /**
    * When `orderedTypeKeys` is omitted, keys are discovered from
@@ -118,6 +145,7 @@ export class LazyByTypeMap extends Map<string, number[]> {
       super.set(key, arr);
     }
     this.unmaterialized.clear();
+    this.grouped = null;
     for (let i = 0; i < expressIds.length; i++) {
       const slot = writeSlots[typeIndices[i]];
       if (slot) slot.arr[slot.pos++] = expressIds[i];
@@ -200,6 +228,24 @@ export class LazyByTypeMap extends Map<string, number[]> {
       return undefined;
     }
 
+    let ids: number[];
+    if (this.grouped === null && this.coldScans < COLD_SCANS_BEFORE_GROUPING) {
+      this.coldScans++;
+      ids = this.scanRows(group);
+    } else {
+      const grouped = this.grouped ?? (this.grouped = this.buildGroupedIndex());
+      const slot = grouped.slots.get(key);
+      ids = slot === undefined
+        ? this.scanRows(group)
+        : Array.from(grouped.ids.subarray(grouped.offsets[slot], grouped.offsets[slot + 1]));
+    }
+    this.unmaterialized.delete(key);
+    this.dropGroupedIfDone();
+    super.set(key, ids);
+    return ids;
+  }
+
+  private scanRows(group: readonly number[]): number[] {
     const ids: number[] = [];
     const { expressIds, typeIndices } = this.columns;
     const n = expressIds.length;
@@ -214,13 +260,38 @@ export class LazyByTypeMap extends Map<string, number[]> {
         if (targets.has(typeIndices[i])) ids.push(expressIds[i]);
       }
     }
-    this.unmaterialized.delete(key);
-    super.set(key, ids);
     return ids;
+  }
+
+  /** One count pass (cached) plus one fill pass: every still-cold key's ids, grouped by key in row order. */
+  private buildGroupedIndex(): { slots: Map<string, number>; offsets: Uint32Array; ids: Uint32Array } {
+    const counts = this.ensureColumnCounts();
+    const { expressIds, typeIndices, typeStrings } = this.columns;
+    const slotOfType = new Int32Array(typeStrings.length).fill(-1);
+    const slots = new Map<string, number>();
+    const offsets = new Uint32Array(this.unmaterialized.size + 1);
+    let total = 0;
+    for (const key of this.unmaterialized) {
+      const slot = slots.size;
+      slots.set(key, slot);
+      offsets[slot] = total;
+      total += counts.get(key) ?? 0;
+      for (const typeIndex of this.groups.get(key) ?? []) slotOfType[typeIndex] = slot;
+    }
+    offsets[slots.size] = total;
+    const cursor = offsets.slice(0, slots.size);
+    const ids = new Uint32Array(total);
+    for (let i = 0; i < typeIndices.length; i++) {
+      const typeIndex = typeIndices[i];
+      const slot = typeIndex < slotOfType.length ? slotOfType[typeIndex] : -1;
+      if (slot >= 0) ids[cursor[slot]++] = expressIds[i];
+    }
+    return { slots, offsets, ids };
   }
 
   override set(key: string, value: number[]): this {
     this.unmaterialized.delete(key);
+    this.dropGroupedIfDone();
     this.mutated = true;
     super.set(key, value);
     this.keyOrder.add(key);
@@ -229,6 +300,7 @@ export class LazyByTypeMap extends Map<string, number[]> {
 
   override delete(key: string): boolean {
     const hadLazy = this.unmaterialized.delete(key);
+    this.dropGroupedIfDone();
     const hadSuper = super.delete(key);
     if (!hadLazy && !hadSuper) return false;
     this.mutated = true;
@@ -239,6 +311,7 @@ export class LazyByTypeMap extends Map<string, number[]> {
 
   override clear(): void {
     this.unmaterialized.clear();
+    this.grouped = null;
     this.groups.clear();
     this.keyOrder.clear();
     this.mutated = true;

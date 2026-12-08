@@ -134,4 +134,53 @@ describe('georef read overlay over LazyByTypeMap', () => {
     expect(withoutGeoref.source).toBeNull();
     expect(pointGets).toBe(0);
   });
+
+  // The overlay replaced `new Map(byType)` + set/delete for EVERY caller, not
+  // only lazy ones. Proof that a plain-Map store reads identically: the view's
+  // only consumer is `extractGeoreferencingOnDemand` (it calls `byType.get`),
+  // and the view is never retained, mutated or cloned.
+  it('reads exactly like the Map copy it replaced when the base is a plain Map', async () => {
+    const base = new Map<string, number[]>([['IFCSITE', [7, 8]], ['IFCMAPCONVERSION', [6]], ['IFCWALL', [9]]]);
+    const overrides = new Map<string, number[] | null>([
+      ['IFCSITE', [7]], ['IFCMAPCONVERSION', null], ['IFCPROJECTEDCRS', null], ['IFCRIGIDOPERATION', [99]],
+    ]);
+    const copy = new Map(base);
+    for (const [key, value] of overrides) {
+      if (value === null) copy.delete(key); else copy.set(key, value);
+    }
+    const view = readGeoref.overlayByTypeMap(base, overrides);
+    expect(view.size).toBe(copy.size);
+    expect([...view]).toEqual([...copy]);
+    expect([...view.keys()]).toEqual([...copy.keys()]);
+    expect([...view.values()]).toEqual([...copy.values()]);
+    for (const key of [...base.keys(), ...overrides.keys(), 'IFCSLAB']) {
+      expect(view.has(key)).toBe(copy.has(key));
+      expect(view.get(key)).toEqual(copy.get(key));
+    }
+
+    const GEOREF_TYPES = ['IFCMAPCONVERSION', 'IFCMAPCONVERSIONSCALED', 'IFCRIGIDOPERATION', 'IFCPROJECTEDCRS', 'IFCGEOGRAPHICCRS', 'IFCWELLKNOWNTEXT'];
+    const store = await new parser.IfcParser().parseColumnar(new TextEncoder().encode(GEOREF_IFC).buffer, { disableWorkerScan: true });
+    expect(store.entityIndex.byType.constructor).toBe(Map);
+    const readCopy = (edit: (byType: Map<string, number[]>) => void) => {
+      const byType = new Map(store.entityIndex.byType);
+      edit(byType);
+      const view = Object.create(store) as typeof store;
+      Object.defineProperty(view, 'georeferencing', { value: undefined, enumerable: true });
+      Object.defineProperty(view, 'entityIndex', { value: { ...store.entityIndex, byType }, enumerable: true });
+      const info = parser.extractGeoreferencingOnDemand(view);
+      const state = readGeoref.emptyGeoreferencingState('m', String(store.schemaVersion ?? ''));
+      return info ? readGeoref.fromGeoreferenceInfo(state, info, store) : state;
+    };
+    const deleted = (id: number) => id === 5 || id === 6;
+    expect(readGeoref.readSourceGeoreferencing(store, 'm', deleted)).toEqual(readCopy((byType) => {
+      for (const t of ['IFCPROJECTEDCRS', 'IFCMAPCONVERSION']) byType.set(t, (byType.get(t) ?? []).filter((id) => !deleted(id)));
+    }));
+    expect(readGeoref.readWithoutGeoreferencing(store, 'm', false)).toEqual(readCopy((byType) => {
+      for (const t of GEOREF_TYPES) byType.delete(t);
+    }));
+    expect(readGeoref.readWithoutGeoreferencing(store, 'm', true, (id) => id === 7)).toEqual(readCopy((byType) => {
+      byType.set('IFCSITE', []);
+      for (const t of [...GEOREF_TYPES, 'IFCPROPERTYSET']) byType.delete(t);
+    }));
+  });
 });

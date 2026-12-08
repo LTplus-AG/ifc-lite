@@ -13,6 +13,16 @@
  * This `Map` subclass preserves full `Map<number, number[]>` semantics while
  * keeping untouched entries in three flat `Uint32Array`s with O(log N) binary
  * search lookup and on-demand per-entity array materialization.
+ *
+ * Produced only by the `columns-by-type-v1` worker transport, which
+ * `WorkerParser` requests only under `lazyIndexes`; ordinary loads keep
+ * plain `Map`s.
+ *
+ * NOT structured-cloneable: `structuredClone` / `postMessage` serialize the
+ * internal Map slot and ignore these overrides, so the clone silently holds
+ * only the entries already materialized by `get`. No hook exists to guard the
+ * clone itself; re-send through `toTransport` / the worker index publisher
+ * (which read through the overrides), never the map directly.
  */
 
 import { PACKED_ID_LIST_BRAND } from './worker-index-types.js';

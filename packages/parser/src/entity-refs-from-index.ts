@@ -194,12 +194,14 @@ export interface PreScannedTypeColumns {
 }
 
 /** #3985: retain columns instead of allocating a helper object for every record.
- * For plain ArrayBuffer inputs, output columns are owned copies so callers may
- * mutate/release their pre-pass columns after scan. When input columns are
- * already sorted and whole-buffer SharedArrayBuffer views, those backing
- * buffers are borrowed as immutable shared ownership zero-copy so the worker
- * and main thread do not duplicate 200+ MiB of entity offsets on 1 GB+ models
- * (callers must not mutate shared pre-pass buffers after handoff).
+ * By default output columns are owned copies so callers may mutate/release
+ * their pre-pass columns after scan. Only with `shareColumns`
+ * (`ParseOptions.lazyIndexes`): when input columns are already sorted and
+ * whole-buffer SharedArrayBuffer views, those backing buffers are borrowed as
+ * immutable shared ownership zero-copy so the worker and main thread do not
+ * duplicate 200+ MiB of entity offsets on 1 GB+ models (callers must not
+ * mutate shared pre-pass buffers after handoff), and SAB-sourced columns of
+ * 100k+ rows are allocated shared.
  * When `preScannedTypes` is supplied by the Rust shard scan, skip lexing type
  * keywords from `source` altogether (saving 5–10 s and avoiding inflating 95%
  * of a compressed source).
@@ -210,6 +212,7 @@ export function buildEntityColumnsFromIndex(
   starts: Uint32Array,
   lengths: Uint32Array,
   preScannedTypes?: PreScannedTypeColumns,
+  shareColumns = false,
 ): ScannedEntityColumns {
   const n = ids.length;
   if (starts.length !== n || lengths.length !== n) {
@@ -225,11 +228,11 @@ export function buildEntityColumnsFromIndex(
     }
   }
   const sourceLen = source.byteLength;
-  const sourceIsSab = typeof SharedArrayBuffer !== 'undefined'
+  const sourceIsSab = shareColumns && typeof SharedArrayBuffer !== 'undefined'
     && ((source instanceof Uint8Array && source.buffer instanceof SharedArrayBuffer)
       || isWholeSabView(ids));
   const useShared = sourceIsSab && n >= SAB_COLUMN_MIN_ENTITIES;
-  const reuseInputs = alreadySorted && isWholeSabView(ids) && isWholeSabView(starts) && isWholeSabView(lengths);
+  const reuseInputs = shareColumns && alreadySorted && isWholeSabView(ids) && isWholeSabView(starts) && isWholeSabView(lengths);
 
   if (preScannedTypes) {
     if (preScannedTypes.typeIndices.length !== n) {
@@ -268,7 +271,7 @@ export function buildEntityColumnsFromIndex(
       canonicalTypes[i] = asciiUpper(preScannedTypes.typeStrings[i]);
     }
     if (alreadySorted) {
-      const reuseTypes = isWholeSabU16View(preScannedTypes.typeIndices);
+      const reuseTypes = shareColumns && isWholeSabU16View(preScannedTypes.typeIndices);
       const expressIds = reuseInputs ? ids : allocU32(n, useShared);
       const byteOffsets = reuseInputs ? starts : allocU32(n, useShared);
       const byteLengths = reuseInputs ? lengths : allocU32(n, useShared);

@@ -118,6 +118,7 @@ const size3 = policy((p) => {
   p.batching.adaptiveBelowFailureRate = 0.15;
   p.batching.parallel = 3;
 });
+const parallel2 = policy((p) => (p.batching.parallel = 2));
 const singletonP1 = pr(1, { changesFiles: ['tests/perf-ratchets/ceilings.json'] });
 const singletonP2 = pr(2, { changesFiles: ['tests/perf-ratchets/ceilings.json'] });
 const trainP1 = pr(1, { headRef: 'changeset-release/main' });
@@ -344,14 +345,14 @@ export const PLAN_FIXTURES: PlanFixture[] = [
   // --- parallel stacking -------------------------------------------------
   {
     name: 'parallel 2: the second batch waits until the first tip exists',
-    world: () => world({ prs: [p1, p2], memory: queuedTwo() }),
+    world: () => world({ prs: [p1, p2], policy: parallel2, memory: queuedTwo() }),
     includes: [{ kind: 'buildBatch', prs: [1] }, { kind: 'queueCheck', pr: 2, status: 'queued' }],
     memory: (m) => expect(m.batches.map((b) => b.id)).toEqual(['b-0001']),
   },
   {
     name: 'parallel 2: the second batch stacks on the first tip',
     world: () =>
-      world({ prs: [p1, p2], runs: [], memory: testing((m) => admitted(m, p2)) }),
+      world({ prs: [p1, p2], runs: [], policy: parallel2, memory: testing((m) => admitted(m, p2)) }),
     includes: [
       { kind: 'buildBatch', batchId: 'b-0002', base: b1.refSha, prs: [2] },
       { kind: 'queueCheck', pr: 2, title: 'Building queue/main/b-0002 (1 ahead)' },
@@ -362,7 +363,7 @@ export const PLAN_FIXTURES: PlanFixture[] = [
     world: () =>
       world({
         prs: [p1, p2, p3],
-        policy: policy((p) => (p.batching.parallel = 2)),
+        policy: parallel2,
         memory: testing((m) => {
           admitted(m, p2);
           admitted(m, p3);

@@ -5,7 +5,7 @@
 /**
  * The read half of `bim.georef`: `@ifc-lite/parser`'s extractor result
  * (`GeoreferenceInfo`, frozen camelCase) restated in the SDK shape. No second
- * reader — every value comes from `extractGeoreferencingOnDemand`.
+ * reader — values come from the parser’s source or live ePSet reading.
  */
 
 import { extractGeoreferencingOnDemand, type GeoreferenceInfo, type IfcDataStore } from '@ifc-lite/parser';
@@ -72,11 +72,6 @@ export function readSourceGeoreferencing(store: IfcDataStore, modelId: string, i
   return fromGeoreferenceInfo(state, info, store);
 }
 
-/**
- * `store`, or a view of it whose type index omits deleted georeferencing
- * records, for the extractor to read. Built only when something was deleted;
- * the extractor memoizes per store object, so a fresh view reads afresh.
- */
 /**
  * Read-only `Map<string, number[]>` view that applies per-type overrides or
  * deletions without copying or materializing unrelated buckets on `LazyByTypeMap`.
@@ -172,6 +167,11 @@ export function overlayByTypeMap(
   return new OverlayByTypeMap(base, overrides);
 }
 
+/**
+ * `store`, or a view of it whose type index omits deleted georeferencing
+ * records, for the extractor to read. Built only when something was deleted;
+ * the extractor memoizes per store object, so a fresh view reads afresh.
+ */
 function withoutDeletedGeorefRecords(store: IfcDataStore, isDeleted: (expressId: number) => boolean): IfcDataStore {
   if (!store.entityIndex) return store;
   // @raw-entity-enumeration-ok source ids of the georeferencing classes, filtered by the session's tombstones
@@ -226,7 +226,12 @@ function sourceOf(info: GeoreferenceInfo, store: IfcDataStore): GeorefSource | n
   }
 }
 
-function fromGeoreferenceInfo(state: GeoreferencingState, info: GeoreferenceInfo, store: IfcDataStore): GeoreferencingState {
+export function fromGeoreferenceInfo(
+  state: GeoreferencingState,
+  info: GeoreferenceInfo,
+  store: IfcDataStore,
+  livePropertySets = false,
+): GeoreferencingState {
   const source = sourceOf(info, store);
   const mc = info.mapConversion;
   const crs = info.projectedCRS;
@@ -244,7 +249,7 @@ function fromGeoreferenceInfo(state: GeoreferencingState, info: GeoreferenceInfo
     // A CRS a convention set carries is typed as a set, so its id is never taken for an entity's: by the reading's
     // source, else (a CRS set beside a refused operation) by its record.
     // @raw-entity-enumeration-ok point read of the one source record the reading names
-    const fromSet = source === 'ePSet_MapConversion' || String(store.entityIndex.byId.get(crs.id)?.type ?? '').toUpperCase() === 'IFCPROPERTYSET';
+    const fromSet = livePropertySets || source === 'ePSet_MapConversion' || String(store.entityIndex.byId.get(crs.id)?.type ?? '').toUpperCase() === 'IFCPROPERTYSET';
     // A geographic CRS's DEGREE (IfcGeographicCRS or ePset_GeographicCRS) is an angle unit, never a length map unit
     // a write may carry.
     const angular = crs.kind === 'geographic';
@@ -253,7 +258,7 @@ function fromGeoreferenceInfo(state: GeoreferencingState, info: GeoreferenceInfo
       : crs.kind === 'geographic' ? 'IfcGeographicCRS' : 'IfcProjectedCRS';
     state.ProjectedCRS = compact({
       type,
-      expressId: crs.id,
+      expressId: livePropertySets ? undefined : crs.id,
       Name: crs.name,
       Description: crs.description,
       GeodeticDatum: crs.geodeticDatum,
@@ -279,7 +284,7 @@ function fromGeoreferenceInfo(state: GeoreferencingState, info: GeoreferenceInfo
     const type = source as GeorefMapConversionState['type'];
     state.MapConversion = compact({
       type,
-      expressId: mc.id,
+      expressId: livePropertySets ? undefined : mc.id,
       Eastings: mc.eastings,
       Northings: mc.northings,
       OrthogonalHeight: mc.orthogonalHeight,

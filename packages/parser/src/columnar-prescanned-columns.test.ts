@@ -205,7 +205,7 @@ describe('issue #3985 pre-scanned column preparation', () => {
       typeStrings,
     })).toThrow(/out-of-bounds type index/);
 
-    // Sorted whole-buffer SAB inputs are borrowed zero-copy
+    // Sorted whole-buffer SAB inputs are borrowed zero-copy only under the lazyIndexes opt-in
     const sorted = columns(true);
     const n = sorted.ids.length;
     const sabIds = new Uint32Array(new SharedArrayBuffer(n * 4));
@@ -215,10 +215,18 @@ describe('issue #3985 pre-scanned column preparation', () => {
     sabIds.set(sorted.ids);
     sabStarts.set(sorted.starts);
     sabLengths.set(sorted.lengths);
-    const sabOut = buildEntityColumnsFromIndex(bytes, sabIds, sabStarts, sabLengths, {
+    const ownedOut = buildEntityColumnsFromIndex(bytes, sabIds, sabStarts, sabLengths, {
       typeIndices: sabTypeIndices,
       typeStrings: ['IfcWall'],
     });
+    for (const column of [ownedOut.expressIds, ownedOut.byteOffsets, ownedOut.byteLengths, ownedOut.typeIndices]) {
+      expect(column.buffer).toBeInstanceOf(ArrayBuffer);
+    }
+    expect(Array.from(ownedOut.expressIds)).toEqual(Array.from(sabIds));
+    const sabOut = buildEntityColumnsFromIndex(bytes, sabIds, sabStarts, sabLengths, {
+      typeIndices: sabTypeIndices,
+      typeStrings: ['IfcWall'],
+    }, true);
     expect(sabOut.expressIds.buffer).toBe(sabIds.buffer);
     expect(sabOut.byteOffsets.buffer).toBe(sabStarts.buffer);
     expect(sabOut.byteLengths.buffer).toBe(sabLengths.buffer);

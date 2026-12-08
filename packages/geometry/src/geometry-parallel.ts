@@ -1212,6 +1212,10 @@ export async function* processParallel(
             (evt.oversizedIdCount as number | undefined) ?? 0,
             evt.malformedRecordCount as number | undefined);
         }
+      } else if (evt.type === 'global-key-plan') {
+        // Global instance plan: the pre-pass planned content keys before its first jobs chunk (profile only).
+        trace.milestone('prepass.keyPlan');
+        console.log(`[stream] global-key-plan @ ${elapsed()}ms (${evt.keys} keys, ${evt.plannedJobs} planned jobs, hash ${Math.round(Number(evt.keyMs))} ms, plan ${Math.round(Number(evt.planMs))} ms)`);
       } else if (evt.type === 'sparse-facts') {
         sparse?.offerFacts(evt);
       } else if (evt.type === 'prepass-columns') {

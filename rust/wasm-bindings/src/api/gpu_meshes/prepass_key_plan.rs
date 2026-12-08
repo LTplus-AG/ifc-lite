@@ -33,6 +33,7 @@ pub(super) fn emit_planned_jobs(
     chunk_size: usize,
     first_wave: usize,
 ) -> Result<(), JsValue> {
+    let started = js_sys::Date::now();
     let mut decoder = EntityDecoder::with_arc_columnar_index(content, index.clone());
     let router = GeometryRouter::new(); // not drained: meshes nothing (issue_3821_auxiliary_routers_mesh_nothing.rs)
     // A class the viewer toggles as a class never instances, so it neither
@@ -46,6 +47,7 @@ pub(super) fn emit_planned_jobs(
             decoder.decode_by_id(*id).ok().and_then(|e| router.geometry_item_key(&e, &mut decoder))
         })
         .collect();
+    let keyed = js_sys::Date::now();
     let ids: Vec<u32> = jobs.iter().map(|&(id, ..)| id).collect();
     let plan = build_key_plan(&ids, &keys, &voided_hosts(content, void_rels), super::global_plan::GLOBAL_INSTANCE_GATE);
     let event = js_sys::Object::new();
@@ -53,6 +55,9 @@ pub(super) fn emit_planned_jobs(
     crate::api::set_js_prop(&event, "keys", &(plan.keys as f64).into());
     let planned = plan.job_plan.iter().filter(|&&p| p != KEY_PLAN_NONE).count();
     crate::api::set_js_prop(&event, "plannedJobs", &(planned as f64).into());
+    // Profile: key hashing and plan building, in ms (wall clock of this pre-pass worker).
+    crate::api::set_js_prop(&event, "keyMs", &(keyed - started).into());
+    crate::api::set_js_prop(&event, "planMs", &(js_sys::Date::now() - keyed).into());
     crate::js_catch::call1(on_event, &JsValue::NULL, &event.into())?;
 
     let first = jobs.len().min(first_wave);

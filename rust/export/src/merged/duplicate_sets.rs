@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: MPL-2.0
+//! An element that now carries two property sets of one name, and an
+//! occurrence a later model's re-stamped type no longer types (#12648).
+//!
+//! A property set kept apart by content is written beside the earlier set it
+//! repeats, and the later model's relation attaches it to the element both
+//! models share. Both sets are kept, as neither is the one to drop; this
+//! reports each such element with the models the sets came from. Read from the
+//! written records, record by record as a record may span lines, once the
+//! output is final, and only when a copy was re-stamped. The TypeScript twin
+//! is `packages/export/src/merged-duplicate-sets.ts`.
+//!
+//! An occurrence typed in two models keeps the first model's type, as
+//! IsTypedBy is SET [0:1] (#5471). When the later type was re-stamped as an
+//! edited copy, that occurrence is not typed by it, and
+//! [`kept_apart_warnings`] says so.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+use ifc_lite_core::parser::StepRecord;
+use ifc_lite_core::step_encoding::decode_step_literal;
+use ifc_lite_core::{slot, EntityScanner, IfcType};
+
+use super::read_leading_guid;
+use crate::step_text::ref_spans;
+
+/// How many elements the warning names.
+const NAMED_ELEMENTS: usize = 3;
+
+/// The label of the model whose id range holds `final_id`: the last one starting below it, or `?`.
+fn model_label(models: &[(u32, String)], final_id: u32) -> &str {
+    models.iter().rfind(|&&(offset, _)| offset < final_id).map_or("?", |(_, label)| label.as_str())
+}
+
+/// One warning: `count`, `head` and the first entries in sort order, or none without entries.
+fn summary(count: usize, head: &str, entries: &BTreeSet<String>) -> Option<String> {
+    let named: Vec<&str> = entries.iter().take(NAMED_ELEMENTS).map(String::as_str).collect();
+    (!entries.is_empty()).then(|| format!("{count} {head} (#12648): {}", named.join("; ")))
+}
+
+/// The warnings over the written `out` when a copy was re-stamped (`kept_apart`, by final id): every
+/// element carrying property sets of one name from different models where one is such a copy, and every
+/// occurrence that keeps the first model's type while a later model's typing rel to such a copy was
+/// dropped by the one-parent claim. `untyped` holds each occurrence a typing rel lost with that rel's
+/// type and the rel, by final id; the model named is the rel's, as a third model's rel can name the
+/// second's copy. `models` is each model's id offset and label, in merge order.
+pub(super) fn kept_apart_warnings(
+    out: &str,
+    kept_apart_by_id: &HashMap<u32, String>,
+    untyped: &[(u32, u32, u32)],
+    models: &[(u32, String)],
+) -> Vec<String> {
+    if kept_apart_by_id.is_empty() {
+        return Vec::new();
+    }
+    let (mut names, mut sets_of, mut line_of) = (HashMap::new(), HashMap::<u32, Vec<u32>>::new(), HashMap::new());
+    let (mut objects, mut sets) = (Vec::new(), Vec::new());
+    let mut scanner = EntityScanner::new(out);
+    while let Some((id, keyword, start, end)) = scanner.next_entity() {
+        let line = &out[start..end];
+        let Some(record) = StepRecord::parse(line.as_bytes()) else { continue };
+        line_of.insert(id, (keyword, line));
+        if IfcType::from_str(keyword).is_subtype_of(IfcType::IfcPropertySetDefinition) {
+            if let Some(name) = record.attr(slot::IfcRoot::NAME.index()).and_then(decode_step_literal) {
+                names.insert(id, name.into_owned());
+            }
+        } else if keyword.eq_ignore_ascii_case("IFCRELDEFINESBYPROPERTIES") {
+            // `#30`, or an IFC4 `IFCPROPERTYSETDEFINITIONSET((#30,#32))`: every set it assigns.
+            sets.clear();
+            sets.extend(record.attr(slot::IfcRelDefinesByProperties::RELATING_PROPERTY_DEFINITION.index()).into_iter().flat_map(ref_spans).filter_map(|s| s.id));
+            if !sets.is_empty() && record.ref_list_at(slot::IfcRelDefinesByProperties::RELATED_OBJECTS.index(), &mut objects).is_some() {
+                for &object in &objects {
+                    sets_of.entry(object).or_default().extend(&sets);
+                }
+            }
+        }
+    }
+    let mut kept_apart = HashSet::new();
+    let mut kept_guids: BTreeSet<&str> = BTreeSet::new();
+    for (&id, orig_guid) in kept_apart_by_id {
+        if line_of.contains_key(&id) {
+            kept_apart.insert(id);
+            kept_guids.insert(orig_guid.as_str());
+        }
+    }
+    if kept_apart.is_empty() {
+        return Vec::new();
+    }
+    let named_guids: Vec<&str> = kept_guids.iter().take(NAMED_ELEMENTS).copied().collect();
+    let headline = format!(
+        "{} record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): {}",
+        kept_apart.len(),
+        named_guids.join(", "),
+    );
+    let guid = |id: u32| {
+        line_of.get(&id).and_then(|(_, line)| read_leading_guid(line)).unwrap_or_else(|| format!("#{id}"))
+    };
+    let (mut entries, mut elements) = (BTreeSet::new(), HashSet::new());
+    for (&object, sets) in &sets_of {
+        for name in sets.iter().filter(|set| kept_apart.contains(set)).filter_map(|set| names.get(set)) {
+            let same: BTreeSet<u32> = sets.iter().copied().filter(|set| names.get(set) == Some(name)).collect();
+            // Ids rise with merge order, so the labels come out in it.
+            let mut from: Vec<&str> = same.iter().map(|&set| model_label(models, set)).collect();
+            from.dedup();
+            if from.len() < 2 {
+                continue;
+            }
+            let from: Vec<String> = from.iter().map(|label| format!("model {label}")).collect();
+            let count = if same.len() == 2 { "two".to_owned() } else { same.len().to_string() };
+            let listed = format!("{} and {}", from[..from.len() - 1].join(", "), from[from.len() - 1]);
+            elements.insert(object);
+            entries.insert(format!("{} now carries {count} {name}: from {listed}", guid(object)));
+        }
+    }
+    let (mut occurrences, mut typed) = (HashSet::new(), BTreeSet::new());
+    for &(occurrence, ty, rel) in untyped.iter().filter(|&&(occ, ty, _)| kept_apart.contains(&ty) && line_of.contains_key(&occ)) {
+        let kind = line_of.get(&occurrence).map_or("occurrence".to_owned(), |(keyword, _)| {
+            let lower = keyword.to_ascii_lowercase();
+            lower.strip_prefix("ifc").unwrap_or(&lower).to_owned()
+        });
+        occurrences.insert(occurrence);
+        let (occurrence_guid, type_guid, label) = (guid(occurrence), guid(ty), model_label(models, rel));
+        typed.insert(format!("{kind} {occurrence_guid} not typed by {type_guid} from model {label}"));
+    }
+    let same_name = "element(s) now carry property sets of the same name from different models, all kept";
+    let kept_type = "occurrence(s) keep the first model's type over a later model's edited type";
+    let warnings = [Some(headline), summary(elements.len(), same_name, &entries), summary(occurrences.len(), kept_type, &typed)];
+    warnings.into_iter().flatten().collect()
+}

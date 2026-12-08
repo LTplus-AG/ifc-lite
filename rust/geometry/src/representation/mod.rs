@@ -177,6 +177,29 @@ impl ProductShape {
     }
 }
 
+/// All representations the mesh program may attempt, including later body
+/// tiers. The caller already admitted the product's representation list.
+#[inline(never)]
+pub(crate) fn topology_mesh_representations<'a>(
+    element: &DecodedEntity,
+    representations: &'a [DecodedEntity],
+    decoder: &mut EntityDecoder<'_>,
+) -> Vec<&'a DecodedEntity> {
+    if product_budget::is_reference_only_opening(element, decoder) {
+        return representations
+            .iter()
+            .filter(|rep| effective_element_rep_type(element, rep) == Some("Reference"))
+            .collect();
+    }
+    let roles = select::body_roles(representations, decoder);
+    let tiers = tiers::Tiers::new(element, representations, &roles);
+    representations
+        .iter()
+        .zip(tiers.slots.iter())
+        .filter_map(|(rep, slot)| slot.is_some().then_some(rep))
+        .collect()
+}
+
 /// `Items` (attribute 3) of an `IfcShapeRepresentation`, an
 /// `IfcTopologyRepresentation` or a mapped representation, decoded.
 pub fn rep_items(

@@ -116,8 +116,8 @@ export interface LocalGuidOwners {
  * The GlobalIds one model introduces, each mapped to the written record that
  * comes first in source byte order. That record keeps the GlobalId and any
  * other copy is re-stamped, as in Rust, which emits in `ModelIndex::order`;
- * the TS emit loop runs in express-id order (#12719). A re-stamp written
- * early in that order must not mint onto one of these before its record does.
+ * the TS emit loop runs in express-id order, so {@link sourceOrderGuids}
+ * mints re-stamps up front in source order, avoiding these (#12719).
  * `localGuids` must be in source order (`readLocalGuids`). A GlobalId already
  * in `emitted` is left out: an earlier model owns it. So are relationships:
  * the emit pass can still withhold one after planning (all subjects hidden, a

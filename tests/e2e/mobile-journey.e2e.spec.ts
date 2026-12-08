@@ -158,6 +158,16 @@ test('mobile empty and authored-model screens stay within their axe baselines (#
 });
 
 test('the Panels sheet opens every available registry panel on a phone (#5865)', async ({ page }) => {
+  // Showing the Render panel starts the path tracer (#12386), and its worker
+  // opens a WebGPU device and compiles MuTracer's pipelines at once (#12919).
+  // On CI's SwiftShader that work cannot be cancelled and holds the browser's
+  // shared GPU process for 20 s or more after this test, so the next test's
+  // adapter request timed out (#13081). This test covers the sheet, not
+  // tracing, so it serves an empty worker: the start waits for a device that
+  // never comes, closing the panel stops it, and nothing reaches the GPU.
+  // The served headers stay, so the cross-origin-isolated page still loads it.
+  await page.context().route('**/photoreal-render.worker*', async (route) =>
+    route.fulfill({ response: await route.fetch(), body: '' }));
   await loadAuthoredModel(page);
   const available = await page.evaluate(() => {
     const { sidebarOrder, sidebarHiddenIds } = globalThis.__ifc_lite_viewer_store__.getState();

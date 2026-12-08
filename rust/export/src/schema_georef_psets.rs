@@ -18,13 +18,13 @@
 //! ConversionFactor states. Types come from the source, so only an unedited
 //! full export arms it. Twin of `schema-converter-georef-psets.ts`.
 use crate::schema_georef_records::{
-    has_readable_project_length_unit, unit_label, unquoted, Index, Records,
+    has_georef_set, has_readable_project_length_unit, unit_label, unquoted, Index, Records,
 };
 use crate::schema_structural_axes::list_items;
 use crate::schema_structural_links::{slot_ref, slot_unset};
 use crate::schema_structural_values::{bare_measure, step_string};
 use ifc_lite_core::parser::{read_step_number, skip_step_trivia, StepNumber};
-use ifc_lite_core::step_encoding::decode_step_literal;
+use ifc_lite_core::slot::{IfcGeometricRepresentationContext, IfcProject};
 use std::collections::HashSet;
 
 const CRS: &str = "IFCPROJECTEDCRS";
@@ -87,7 +87,10 @@ fn is_three(token: &str) -> bool {
 /// The IFC2X3 property set georeferences the whole project, which is that context's
 /// georeference only when no other 3D context stands beside it.
 fn sole_model_context(rec: &Records, host: u32, context: Option<u32>) -> bool {
-    let Some(contexts) = rec.slots(host).and_then(|s| list_items(s.get(7)?)) else {
+    let Some(contexts) = rec
+        .slots(host)
+        .and_then(|s| list_items(s.get(IfcProject::REPRESENTATION_CONTEXTS.index())?))
+    else {
         return false;
     };
     // RepresentationContexts is a SET: a context listed twice is still one.
@@ -97,9 +100,10 @@ fn sole_model_context(rec: &Records, host: u32, context: Option<u32>) -> bool {
         .filter(|&id| {
             rec.type_of(id)
                 .is_some_and(|ty| ty.eq_ignore_ascii_case("IFCGEOMETRICREPRESENTATIONCONTEXT"))
-                && rec
-                    .slots(id)
-                    .is_some_and(|s| s.get(2).is_some_and(|d| is_three(d)))
+                && rec.slots(id).is_some_and(|s| {
+                    s.get(IfcGeometricRepresentationContext::COORDINATE_SPACE_DIMENSION.index())
+                        .is_some_and(|d| is_three(d))
+                })
         })
         .collect();
     models.len() == 1 && context.is_some_and(|id| models.contains(&id))
@@ -144,35 +148,6 @@ fn conversion_draft(
             "ePSet_MapConversionScaled"
         },
         properties,
-    })
-}
-
-/// The georeferencing property set names the reader reads (`georef_pset.rs` in core).
-const GEOREF_SETS: [&str; 5] = [
-    "ePSet_MapConversion",
-    "ePSet_MapConversionScaled",
-    "ePSet_RigidOperation",
-    "ePSet_ProjectedCRS",
-    "ePSet_GeographicCRS",
-];
-
-/// Whether the source already has a georeferencing property set, of any name the reader reads, on
-/// any object or on none: the reader keeps the first set of each name anywhere in the file, by its
-/// decoded name, and pairs the sets it finds, so one more would leave it the older or a pair the
-/// source never stated.
-fn has_georef_set(rec: &Records) -> bool {
-    rec.ids("IFCPROPERTYSET").into_iter().any(|set| {
-        rec.slots(set).is_some_and(|slots| {
-            slots
-                .get(2)
-                .and_then(|name| step_string(name))
-                .and_then(|name| decode_step_literal(name.as_bytes()))
-                .is_some_and(|name| {
-                    GEOREF_SETS
-                        .iter()
-                        .any(|known| known.eq_ignore_ascii_case(&name))
-                })
-        })
     })
 }
 
@@ -346,7 +321,10 @@ impl GeorefPsets {
         if has_georef_set(&rec) || !named_only_by_each_other(content, index, *crs, &conversions) {
             return;
         }
-        let owner = match host_slots.as_ref().and_then(|s| s.get(1)) {
+        let owner = match host_slots
+            .as_ref()
+            .and_then(|s| s.get(IfcProject::OWNER_HISTORY.index()))
+        {
             Some(owner) if slot_unset(owner) => "$".to_string(),
             Some(owner) => match slot_ref(owner) {
                 Some(id) => format!("#{id}"),

@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 //! The source records and length units `schema_georef_psets.rs` reads (#12564):
-//! lookups by id and type, and the `MapUnit` label of a length unit record.
+//! lookups by id and type, the `MapUnit` label of a length unit record, and
+//! whether the source already has a georeferencing property set.
 
 use crate::schema_structural_axes::list_items;
 use crate::schema_structural_links::{slot_ref, slot_unset};
 use crate::schema_structural_values::{bare_measure, step_string};
+use ifc_lite_core::slot::{IfcMeasureWithUnit, IfcNamedUnit, IfcProject, IfcPropertySet};
 use std::collections::{BTreeMap, HashSet};
 
 pub(crate) type Index<'a> = BTreeMap<u32, (&'a str, usize, usize)>;
@@ -54,7 +56,8 @@ pub(crate) fn unquoted(token: &str) -> Option<&str> {
 /// The metres one unit of the `IfcMeasureWithUnit` a conversion based unit gives as its ConversionFactor makes, or `None` when it is not a length in a (prefixed) SI metre.
 fn conversion_scale(rec: &Records, token: &str) -> Option<f64> {
     let measure = rec.slots(slot_ref(token)?)?;
-    let unit_id = slot_ref(measure.get(1)?).filter(|_| measure.len() == 2)?;
+    let unit_id = slot_ref(measure.get(IfcMeasureWithUnit::UNIT_COMPONENT.index())?)
+        .filter(|_| measure.len() == 2)?;
     let unit = rec.slots(unit_id)?;
     if unit.len() != 4
         || !rec.type_of(unit_id)?.eq_ignore_ascii_case("IFCSIUNIT")
@@ -133,9 +136,12 @@ fn readable_length_unit(rec: &Records, unit: u32) -> bool {
     conversion_scale(rec, &slots[3]).is_some()
 }
 
-/// Whether `IfcProject` `host` declares one readable project length unit in `UnitsInContext` (attr 8).
+/// Whether `IfcProject` `host` declares one readable project length unit in `UnitsInContext`.
 pub(crate) fn has_readable_project_length_unit(rec: &Records, host: u32) -> bool {
-    let Some(assign_id) = rec.slots(host).and_then(|s| slot_ref(s.get(8)?)) else {
+    let Some(assign_id) = rec
+        .slots(host)
+        .and_then(|s| slot_ref(s.get(IfcProject::UNITS_IN_CONTEXT.index())?))
+    else {
         return false;
     };
     if !rec
@@ -154,7 +160,12 @@ pub(crate) fn has_readable_project_length_unit(rec: &Records, host: u32) -> bool
     for item in items {
         let Some(id) = slot_ref(&item) else { continue };
         let Some(slots) = rec.slots(id) else { continue };
-        if slots.get(1).and_then(|t| enum_name(t)).as_deref() != Some("LENGTHUNIT") {
+        if slots
+            .get(IfcNamedUnit::UNIT_TYPE.index())
+            .and_then(|t| enum_name(t))
+            .as_deref()
+            != Some("LENGTHUNIT")
+        {
             continue;
         }
         if !readable_length_unit(rec, id) {
@@ -163,4 +174,33 @@ pub(crate) fn has_readable_project_length_unit(rec: &Records, host: u32) -> bool
         length_units.insert(id);
     }
     length_units.len() == 1
+}
+
+/// The georeferencing property set names the reader reads (`georef_pset.rs` in core).
+const GEOREF_SETS: [&str; 5] = [
+    "ePSet_MapConversion",
+    "ePSet_MapConversionScaled",
+    "ePSet_RigidOperation",
+    "ePSet_ProjectedCRS",
+    "ePSet_GeographicCRS",
+];
+
+/// Whether the source already has a georeferencing property set, of any name the reader reads, on
+/// any object or on none: the reader keeps the first set of each name anywhere in the file, by its
+/// decoded name, and pairs the sets it finds, so one more would leave it the older or a pair the
+/// source never stated.
+pub(crate) fn has_georef_set(rec: &Records) -> bool {
+    rec.ids("IFCPROPERTYSET").into_iter().any(|set| {
+        rec.slots(set).is_some_and(|slots| {
+            slots
+                .get(IfcPropertySet::NAME.index())
+                .and_then(|name| step_string(name))
+                .and_then(|name| ifc_lite_core::step_encoding::decode_step_literal(name.as_bytes()))
+                .is_some_and(|name| {
+                    GEOREF_SETS
+                        .iter()
+                        .any(|known| known.eq_ignore_ascii_case(&name))
+                })
+        })
+    })
 }

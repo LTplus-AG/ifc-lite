@@ -10,11 +10,14 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { DecodedInstancedShard } from '@ifc-lite/geometry';
 import { Scene } from './scene.js';
-import { GpuInstancePool, POOL_CAPACITY_STEP } from './gpu-instance-pool.js';
+import { GpuInstancePool } from './gpu-instance-pool.js';
 import { DrawGroups } from './gpu-instance-groups.js';
 import { SceneInstancePool } from './scene-gpu-instancing.js';
 import { POOL_STATE_HIDDEN, POOL_STATE_SELECTED, POOL_STATE_USER_HIDDEN } from './gpu-instance-cull.js';
 import type { InstancedOccurrence } from './scene-instance-types.js';
+
+/** Pool capacity step (`POOL_CAPACITY_STEP` in gpu-instance-groups.ts); a literal so the test loads against main for the revert oracle. */
+const POOL_CAPACITY_STEP = 4096;
 
 const host = globalThis as Record<string, unknown>;
 host.GPUBufferUsage ??= { MAP_READ: 1, MAP_WRITE: 2, COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128, INDIRECT: 256, QUERY_RESOLVE: 512 };

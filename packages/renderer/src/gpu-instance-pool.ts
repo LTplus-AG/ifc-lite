@@ -42,7 +42,7 @@ import {
 import { ColourPalette, DrawGroups, FreeRanges, roundCapacity, type PoolGeometry } from './gpu-instance-groups.js';
 
 export { occurrenceSphereRadius, POOL_VIEW_COLOUR, POOL_VIEW_PICK, POOL_VIEW_SHADOW, type PoolCullView } from './gpu-instance-cull.js';
-export { POOL_CAPACITY_STEP, poolStandInBuffer } from './gpu-instance-groups.js';
+export { poolStandInBuffer } from './gpu-instance-groups.js';
 
 /** `radii`: bounding-sphere radius per occurrence about its anchor (rigid moves keep it). */
 interface PoolTemplate { base: number; count: number; group: number; radii: Float32Array }

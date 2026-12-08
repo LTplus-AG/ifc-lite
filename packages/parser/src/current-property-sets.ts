@@ -90,7 +90,7 @@ export function readPropertySets(store: IfcDataStore, id: number, view?: Metadat
     : extractPsetsFromIds(store, extractor, [...related], view);
   if (defs.type) appendSetsFromSecondSource(result, ownIds, new Set(result.map(setIdentityKey)), [...related],
     ids => extractPsetsFromIds(store, extractor, ids, view));
-  if (!store.source.length) {
+  if (store.sourceKind === 'tabular' || !store.source.length) {
     // A table-backed model has no source record to resolve. Preserve its
     // saved definitions alongside raw authored sets; a current raw definition
     // with that saved identity takes precedence.

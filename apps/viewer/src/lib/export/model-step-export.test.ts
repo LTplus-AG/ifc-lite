@@ -4,7 +4,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { IfcParser } from '@ifc-lite/parser';
+import { IfcParser, type ScheduleExtraction } from '@ifc-lite/parser';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { configureMutationView } from '@/utils/configureMutationView';
 import { parseFixtureModel, FIXTURE_WALL_A, FIXTURE_WALL_B } from '@/components/viewer/anonymized-export/anonymized-export-fixture.test-support';
@@ -117,4 +117,55 @@ test('real SketchUp IFC4 map-unit conversion survives cloud serialization (#6587
   assert.equal(geo?.mapConversion?.northings, 9063960607.644705);
   assert.equal(geo?.mapConversion?.orthogonalHeight, 0);
   assert.deepEqual(result.stats.warnings, []);
+});
+
+const decodeStep = (content: string | Uint8Array) =>
+  typeof content === 'string' ? content : new TextDecoder().decode(content);
+
+test('exportModelStep skips schedule splicing when applyMutations is false', async () => {
+  const dataStore = await parseFixtureModel();
+  const scheduleData: ScheduleExtraction = {
+    hasSchedule: true, workCalendars: [], sequences: [],
+    workSchedules: [{ expressId: 0, globalId: '0Ws0000000000000000001', kind: 'WorkSchedule', name: 'Generated schedule', startTime: '2026-01-01T08:00:00', taskGlobalIds: ['0Task00000000000000001'] }],
+    tasks: [{
+      expressId: 0, globalId: '0Task00000000000000001', name: 'Install wall', isMilestone: false, predefinedType: 'INSTALLATION',
+      childGlobalIds: [], productExpressIds: [FIXTURE_WALL_A], productGlobalIds: [dataStore.entities.getGlobalId(FIXTURE_WALL_A)],
+      controllingScheduleGlobalIds: ['0Ws0000000000000000001'], taskTime: { scheduleStart: '2026-01-01T08:00:00', scheduleFinish: '2026-01-02T17:00:00' },
+    }],
+  };
+  const scheduleState = { scheduleData, scheduleIsEdited: true, scheduleSourceModelId: 'unapplied' };
+  const applied = await exportModelStep({ modelId: 'unapplied', dataStore, options: { schema: 'IFC4', includeGeometry: true, applyMutations: true, preserveSource: true }, scheduleState });
+  assert.match(decodeStep(applied.content), /IFCTASK\(/i);
+  const unapplied = await exportModelStep({ modelId: 'unapplied', dataStore, options: { schema: 'IFC4', includeGeometry: true, applyMutations: false, preserveSource: true }, scheduleState });
+  assert.doesNotMatch(decodeStep(unapplied.content), /IFCTASK\(/i);
+});
+
+test('exportModelStep prefers source bytes when unchanged and keeps explicit fallback description on rewrites', async () => {
+  const dataStore = await parseFixtureModel();
+  const base = { schema: 'IFC4' as const, includeGeometry: true, applyMutations: true, preserveSource: 'prefer' as const, application: 'ifc-lite' };
+  const unchanged = await exportModelStep({ modelId: 'unchanged-prefer', dataStore, options: { ...base, description: 'Exported from ifc-lite with 0 modifications' }, scheduleState: null });
+  assert.equal(decodeStep(unchanged.content), dataStore.source.decodeUtf8(0, dataStore.source.byteLength));
+
+  const newPropView = new MutablePropertyView(dataStore.properties ?? null, 'new-prop');
+  configureMutationView(newPropView, dataStore);
+  newPropView.setProperty(FIXTURE_WALL_A, 'Pset_New', 'PropA', '1');
+  const newProp = await exportModelStep({ modelId: 'new-prop', dataStore, mutationView: newPropView, options: { ...base, description: 'Exported from ifc-lite with 1 modifications' }, scheduleState: null });
+  assert.match(decodeStep(newProp.content), /Exported from ifc-lite with 1 modifications/);
+
+  const multiView = new MutablePropertyView(dataStore.properties ?? null, 'multi');
+  configureMutationView(multiView, dataStore);
+  multiView.setProperty(FIXTURE_WALL_A, 'Pset_Multi', 'PropA', '1');
+  multiView.setProperty(FIXTURE_WALL_A, 'Pset_Multi', 'PropB', '2');
+  const multi = await exportModelStep({ modelId: 'multi', dataStore, mutationView: multiView, options: { ...base, description: 'Exported from ifc-lite with 2 modifications' }, scheduleState: null });
+  assert.match(decodeStep(multi.content), /Exported from ifc-lite with 2 modifications/);
+
+  const georefFixture = await parse("ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n#1=IFCPROJECT('0Proj00000000000000001',$,'Project',$,$,$,$,(#20),#30);\n#20=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#21,$);\n#21=IFCAXIS2PLACEMENT3D(#22,#23,#24);\n#22=IFCCARTESIANPOINT((0.,0.,0.));\n#23=IFCDIRECTION((0.,0.,1.));\n#24=IFCDIRECTION((1.,0.,0.));\n#30=IFCUNITASSIGNMENT(());\nENDSEC;\nEND-ISO-10303-21;");
+  const georef = await exportModelStep({
+    modelId: 'georef-desc', dataStore: georefFixture, scheduleState: null,
+    options: {
+      ...base, description: 'Model release published from IFClite',
+      georefMutations: { projectedCRS: { name: 'EPSG:2056', mapUnit: 'METRE' }, mapConversion: { eastings: 2600000, northings: 1200000, orthogonalHeight: 500, xAxisAbscissa: 0, xAxisOrdinate: 1, scale: 1 } },
+    },
+  });
+  assert.match(decodeStep(georef.content), /Model release published from IFClite/);
 });

@@ -6,7 +6,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { IfcParser } from '@ifc-lite/parser';
-import { applyRelMemberStrip, inverseRules } from './merged-inverse-claims.js';
+import { applyRelMemberStrip, InverseClaims, inverseRules } from './merged-inverse-claims.js';
 import { MergedExporter } from './merged-exporter.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 
@@ -257,5 +257,35 @@ describe('the inverse rule table fixture shared with Rust (#5923)', () => {
     if (process.env.UPDATE_INVERSE_RULES) writeFileSync(fixturePath, text);
     // NOT guarded by existsSync: a missing fixture means the Rust pin is not enforced.
     expect(readFileSync(fixturePath, 'utf8')).toBe(text);
+  });
+});
+
+describe('InverseClaims.releaseOmitted', () => {
+  it('clears separateIds, typeOfRel, and untyped when an omitted rel pushed untyped or won typeOfRel', () => {
+    // 1) Omitting the later rel that pushed onto untyped removes its entry while preserving unrelated entries.
+    const claims = new InverseClaims('IFC4');
+    claims.membersOf('IsTypedBy').set(6, 41);
+    claims.membersOf('IsTypedBy').set(7, 42);
+    claims.typeOfRel.set(41, 40);
+    claims.typeOfRel.set(42, 43);
+    claims.separateIds.add(140);
+    claims.separateIds.add(143);
+    claims.untyped.push([6, 140, 141], [7, 143, 142]);
+    claims.releaseOmitted(new Set([141]));
+    expect(claims.untyped).toEqual([[7, 143, 142]]);
+    expect(claims.typeOfRel.has(41)).toBe(true);
+    expect(claims.separateIds.has(140)).toBe(true);
+
+    // 2) Omitting the winning rel in typeOfRel clears typeOfRel, members, and any untyped entry blocked by it.
+    claims.releaseOmitted(new Set([42]));
+    expect(claims.typeOfRel.has(42)).toBe(false);
+    expect(claims.membersOf('IsTypedBy').has(7)).toBe(false);
+    expect(claims.untyped).toEqual([]);
+
+    // 3) Omitting a kept-apart type clears separateIds and any untyped entry naming that type.
+    claims.untyped.push([6, 140, 241]);
+    claims.releaseOmitted(new Set([140]));
+    expect(claims.separateIds.has(140)).toBe(false);
+    expect(claims.untyped).toEqual([]);
   });
 });

@@ -181,7 +181,7 @@ describe('runTick', () => {
     expect(second.gh.calls('DELETE', /b-0008$/)).toHaveLength(1);
   });
 
-  it('never repeats a finished mergeEntry key on a later tick (refused merge stays refused)', async () => {
+  it('a refused merge is handed to the planner, which waits out its backoff instead of replaying the key', async () => {
     const storage = new MemoryStorage();
     seed(storage, greenBatchMemory());
     const h = harness();
@@ -189,11 +189,16 @@ describe('runTick', () => {
     const read = stubRead(() => ({ prs: [P], runs: [greenRun(batch('b-0001', P).refSha ?? '')] }));
     const reports: TickReport[] = [];
     await runTick(deps(storage, h, read, reports));
+    expect(reports[0].actions.find((a) => a.kind === 'mergeEntry')).toMatchObject({ status: 'failed' });
+    // Not left finished in the ledger (it would block every later tick until the batch timeout) ...
+    expect((storage.data.get('ledger') as Record<string, LedgerEntry>)[`b-0001|42|${P.headSha}|mergeEntry`]).toBeUndefined();
+    // ... but recorded on the entry, so the planner spaces the retry.
+    expect((storage.data.get('memory') as DoMemory).batches[0].entries[0].mergeRefused).toMatchObject({ count: 1, at: T0 });
     await runTick(deps(storage, h, read, reports));
     expect(merges(h.gh)).toBe(1);
-    expect(reports[1].actions.find((a) => a.kind === 'mergeEntry')).toMatchObject({ status: 'skipped' });
-    // The refusal raised an info alert on the first tick.
-    expect(reports[0].actions.filter((a) => a.kind === 'alert')).toHaveLength(1);
+    expect(reports[1].actions.filter((a) => a.kind === 'mergeEntry')).toEqual([]);
+    // One refusal pages nobody; the planner alerts when it gives up (test/runtime/batch-merge.test.ts).
+    expect(reports.flatMap((r) => r.actions).filter((a) => a.kind === 'alert')).toEqual([]);
   });
 
   it('a rate-limited merge is asked again on the next tick, not left finished in the ledger', async () => {
@@ -385,5 +390,46 @@ describe('runTick', () => {
     const m = storage.data.get('memory') as DoMemory;
     expect(m.batches.some((b) => b.entries.some((e) => e.pr === 43))).toBe(false);
     expect(m.entries['43']).toMatchObject({ admitted: true });
+  });
+
+  it('anchors a stacked batch onto real main when the bottom batch survived via baseEquivalent', async () => {
+    const storage = new MemoryStorage();
+    const p2 = pr(43);
+    const prevTip = sha('tip-b-0001');
+    const bottomTip = sha('tip-b-0002');
+    const anchorSha = sha('anchor-commit');
+    const squashSha = sha('squash-43');
+    const initial = memory((x) => {
+      x.baseSha = MAIN;
+      x.baseEquivalent = prevTip;
+      x.counters.batchSeq = 2;
+      x.batches.push(batch('b-0002', P, { baseSha: prevTip, refSha: bottomTip }));
+      admitted(x, p2);
+    });
+    seed(storage, initial);
+
+    const h = harness();
+    let commitN = 0;
+    h.gh.on('GET', `${API}/git/commits/${bottomTip}`, { status: 200, body: { sha: bottomTip, tree: { sha: sha('tree-b2') } } });
+    h.gh.on('POST', `${API}/git/refs`, { status: 201, body: {} });
+    h.gh.on('POST', `${API}/merges`, { status: 201, body: { sha: sha('merge43'), commit: { tree: { sha: sha('tree-b2-43') } } } });
+    h.gh.on('POST', `${API}/git/commits`, (req) => {
+      const { tree } = req.body as { tree: string };
+      commitN += 1;
+      return { status: 201, body: { sha: commitN === 1 ? anchorSha : squashSha, tree: { sha: tree } } };
+    });
+    h.gh.on('PATCH', /\/git\/refs\/heads\//, { status: 200, body: {} });
+    h.gh.on('DELETE', /\/git\/refs\/heads\//, { status: 204 });
+    h.gh.on('POST', `${API}/check-runs`, { status: 201, body: {} });
+
+    const { report } = await runTick(deps(storage, h, stubRead(() => ({ prs: [P, p2] }))));
+
+    expect(report.ok).toBe(true);
+    const commits = h.gh.calls('POST', `${API}/git/commits`).map((c) => c.body as { tree: string; parents: string[] });
+    expect(commits).toHaveLength(2);
+    expect(commits[0]).toMatchObject({ tree: sha('tree-b2'), parents: [MAIN] });
+    expect(commits[1]).toMatchObject({ tree: sha('tree-b2-43'), parents: [anchorSha] });
+    const after = storage.data.get('memory') as DoMemory;
+    expect(after.batches.find((b) => b.id === 'b-0003')).toMatchObject({ baseSha: bottomTip, refSha: squashSha, status: 'testing' });
   });
 });

@@ -164,13 +164,25 @@ describe('an edited property set keeps its GlobalId (#12616)', () => {
     expectNoGlobalIdTwice(text);
   });
 
-  it('merging the file with an edited copy of it keeps the edit', async () => {
+  it.each(['pending', 'saved and reparsed'] as const)('merging a %s edit after the original keeps the edit', async (mode) => {
     const original = await parse(SOURCE);
     const edited = await parse(SOURCE);
     const view = editedView(edited, (v) => v.setProperty(WALL, 'Pset_Own', 'A', 'changed', PropertyValueType.Label));
+    let dataStore = edited;
+    let mutationView: MutablePropertyView | undefined = view;
+    if (mode === 'saved and reparsed') {
+      const saved = new TextDecoder().decode(new StepExporter(edited, view).export({
+        schema: 'IFC4', applyMutations: true,
+      }).content);
+      const [set] = recordsOf(saved, 'IFCPROPERTYSET', 'Pset_Own');
+      expect(globalIdOf(set)).toBe('1ownSetGlobalId0000001');
+      expect(globalIdOf(relationOf(saved, set, WALL))).toBe('1ownRelGlobalId0000001');
+      dataStore = await parse(saved);
+      mutationView = undefined;
+    }
     const { content } = await new MergedExporter([
       { id: 'a', name: 'A', dataStore: original },
-      { id: 'b', name: 'B', dataStore: edited, mutationView: view },
+      { id: 'b', name: 'B', dataStore, mutationView },
     ]).exportAsync({ schema: 'IFC4' });
     const merged = await parse(new TextDecoder().decode(content));
     const walls = (merged.entityIndex.byType.get('IFCWALL') ?? [])

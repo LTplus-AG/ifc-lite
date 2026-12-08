@@ -24,6 +24,19 @@ import { PLACEMENT_IDENTITY_PREFIX } from '@/lib/model-placement/source-identity
  */
 export type CacheTier = 'none' | 'source' | 'mesh-only';
 
+/** Only primary cacheable loads with compatible geometry arm finished-scene capture. */
+export function coldCaptureEligible(load: { primary: boolean; shouldCache: boolean; textured: boolean }): boolean {
+  return load.primary && load.shouldCache && !load.textured;
+}
+
+/** Snapshot adoption and capture are optional; a missing chunk still allows ordinary loads. */
+export function loadSceneSnapshots() {
+  return import('./sceneSnapshotLoad.js').catch((error: unknown) => {
+    console.warn('[useIfcCache] Scene snapshot support did not load:', error);
+    return null;
+  });
+}
+
 export interface CacheTierOptions {
   /** Is the mesh-only tier enabled? Default on; the kill switch is `?meshCache=0`. */
   meshOnlyEnabled: boolean;

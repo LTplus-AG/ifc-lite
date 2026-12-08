@@ -19,7 +19,7 @@ import { createModelLoadActivity, handOffToRetry, installModelLoadCanceller, LOA
 import type { ModelLoadOptions } from './modelLoadOptions.js';
 import { assertWorkflowOwner } from '@/lib/flow/run-session';
 import { buildModelLoadedGeometryProps, reportOmittedTypeRecords, reportRefusedLengthUnit, reportSkippedHungElements, warnGeometryDiagnostics } from './modelLoadedGeometryProps.js';
-import { planCacheWrite, decideCacheHit, decideCacheLoadOutcome } from './cacheTier.js';
+import { coldCaptureEligible, planCacheWrite, decideCacheHit, decideCacheLoadOutcome, loadSceneSnapshots } from './cacheTier.js';
 import { createStreamWatchdogState, geometryFailureCaptureProps, pullWithStallWatchdog } from './ingest/geometryStreamWatchdog.js';
 import { buildModelLoadReportPatch, type ModelLoadReportFields } from '../lib/loadReport';
 import { identifyLoadedPlacementSource, startLoadSourceIdentity } from '@/lib/model-placement/loaded-source-identity';
@@ -57,7 +57,6 @@ import { notifyResourceRetry, resolveResourceRetryTier } from '../lib/resource-r
 import { publishLoadTrace } from '../lib/perf/activeLoadTrace.js';
 import { acquireFileBuffer, type AcquiredBuffer } from '../utils/acquireFileBuffer.js';
 import { buildGeometryCacheKey } from './geometryCacheKey.js';
-import { armColdSceneCapture, coldCaptureEligible } from './sceneSnapshotLoad.js';
 import { forwardEntityIndexTo, createSourceFingerprintCell, type EntityIndexSink } from './entityIndexHandoff.js';
 import { computeSourceFingerprint, computeSourceFingerprintFromBlob } from '@ifc-lite/cache';
 import type { FiledProcessedModelRequest } from '../lib/processed-model.js';
@@ -1123,6 +1122,7 @@ export function useIfcLoader() {
         maxSourceSize: CACHE_MAX_SOURCE_SIZE,
         maxMeshOnlySize: CACHE_MESH_ONLY_MAX_SIZE,
       }));
+      const snapshotLoad = coldCaptureEligible({ primary: target.kind === 'primary', shouldCache: cachePlan.shouldCache, textured: !!textureBitmaps }) ? loadSceneSnapshots() : null;
 
       // Server is PRIMARY-ONLY; the cache serves both roles (a federated hit
       // registers through finalizeModel like a fresh federated parse).
@@ -1258,7 +1258,9 @@ export function useIfcLoader() {
       // Global streaming flag is a PRIMARY (active-model) concern; a federated
       // add must not toggle it (the former federated path never did).
       // W2: keep this stream's finished scene for its cache entry, so the first reopen draws it (sceneSnapshotLoad.ts).
-      const coldSceneCapture = coldCaptureEligible({ primary: target.kind === 'primary', shouldCache: cachePlan.shouldCache, textured: !!textureBitmaps }) ? armColdSceneCapture(isStale, trace, modelId) : null;
+      const snapshots = snapshotLoad && await snapshotLoad;
+      if (isStale()) return;
+      const coldSceneCapture = snapshots?.armColdSceneCapture(isStale, trace, modelId);
       if (target.kind === 'primary') setGeometryStreamingActive(true);
 
       // From here the WASM tessellation path runs, so a resource-limit failure

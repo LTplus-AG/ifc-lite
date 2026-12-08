@@ -22,7 +22,8 @@ import {
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { createCacheChunkInflater } from './cacheChunkInflater.js';
 import { decodeCachedMetadata, loadFederatedCacheHit, readCachedInstancedShards, type CacheLoadResult } from './ifcCacheDecode.js';
-import { adoptCachedSceneSnapshot, captureSceneSnapshotOfHit, publishAdoptedSceneMeshes, abandonAdoptedSceneSnapshot, type AdoptedSceneSnapshot } from './sceneSnapshotLoad.js';
+import type { AdoptedSceneSnapshot } from './sceneSnapshotLoad.js';
+import { loadSceneSnapshots } from './cacheTier.js';
 import type { SnapshotEntry } from './sceneSnapshotWrite.js';
 import { makeColdGeometryProvider } from '../utils/coldGeometryProvider.js';
 import { getGlobalRenderer } from './useBCF.js';
@@ -129,8 +130,8 @@ export function useIfcCache() {
     // Before any await: a reset during the IndexedDB reads supersedes this hit's shards.
     const shardGeneration = instancedShardSupplyToken(modelId);
     const supplyMoved = (): CacheLoadResult | null => (instancedShardModelEpoch(modelId) === shardGeneration.epoch ? null : { success: false, meshCount: 0, totalVertices: 0, totalTriangles: 0, superseded: true }); // this model discarded (maybe re-added) since: superseded, isStale or not (r4655084060); a full clear keeps the hit live (#9628), refusing only its shards
+    const snapshots = await loadSceneSnapshots();
     let adopted: AdoptedSceneSnapshot | null = null;
-    // Compressed geometry chunks inflate on workers, which boot while the metadata decodes (only when there are any).
     const inflater = createCacheChunkInflater();
     try {
       const cacheLoadStart = performance.now();
@@ -138,15 +139,14 @@ export function useIfcCache() {
       // Re-check before the first write (`setProgress` below writes the shared, active-model progress): `getCached`
       // was awaited by the caller, so a newer load can own the active slot by now, and a superseded load posting
       // "Loading from cache" over its progress is visible to the user even though no geometry moved.
-      if (isStale?.()) {
-        return { success: false, meshCount: 0, totalVertices: 0, totalTriangles: 0 };
-      }
+      if (isStale?.()) return { success: false, meshCount: 0, totalVertices: 0, totalTriangles: 0 };
+      const beforeAdoption = supplyMoved(); if (beforeAdoption) return beforeAdoption;
 
       setProgress({ phase: 'Loading from cache', percent: 10 });
 
       // Reset geometry first so Viewport detects this as a new file
       setGeometryResult(null);
-      adopted = await adoptCachedSceneSnapshot(cacheResult, modelId, isStale, trace);
+      adopted = snapshots ? await snapshots.adoptCachedSceneSnapshot(cacheResult, modelId, isStale, trace) : null;
       const afterAdoption = supplyMoved(); if (afterAdoption) return afterAdoption; // a null adoption may be this, not a miss
 
       const { dataStore, cacheBuffer, cacheBlob, headerInfo, geometrySection } =
@@ -185,12 +185,12 @@ export function useIfcCache() {
         let allMeshes: MeshData[] = [];
         let superseded = false;
         let firstVisible: Promise<void> | undefined;
-        if (adopted) {
+        if (adopted && snapshots) {
           firstVisible = adopted.firstVisible;
-          const published = await publishAdoptedSceneMeshes(adopted, open, modelId, cacheResult, cacheKey, isStale, trace, appendGeometryBatch);
+          const published = await snapshots.publishAdoptedSceneMeshes(adopted, open, modelId, cacheResult, cacheKey, isStale, trace, appendGeometryBatch);
           if (published === null) superseded = true; else allMeshes = published; // superseded: `finally` abandons the adoption
         } else {
-          if (await captureSceneSnapshotOfHit(cacheResult, cacheKey, { headerInfo }, isStale, trace, modelId)) {
+          if (snapshots && await snapshots.captureSceneSnapshotOfHit(cacheResult, cacheKey, { headerInfo }, isStale, trace, modelId)) {
             return { success: false, meshCount: 0, totalVertices: 0, totalTriangles: 0 };
           }
           const afterCapture = supplyMoved(); if (afterCapture) return afterCapture; // before the streaming flag is raised (r4655425345)
@@ -317,7 +317,7 @@ export function useIfcCache() {
       };
     } finally {
       inflater.close();
-      abandonAdoptedSceneSnapshot(adopted);
+      snapshots?.abandonAdoptedSceneSnapshot(adopted);
     }
   }, [setProgress, setIfcDataStore, setGeometryResult]);
 

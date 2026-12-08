@@ -305,7 +305,7 @@ export interface Drawing2D {
   projectionPolygons: DrawingPolygon[];
   /** Door and window symbols standing in for their bodies, and stair arrows; set by `generateFloorPlan`. */
   planSymbols?: PlanSymbol[];
-  /** Design-grid axes with their bubbles and tags (#12776); set by `withGridSymbols`. */
+  /** Design-grid axes with their bubbles and tags (#12776). Set, even empty, when the drawing owns the grid. */
   gridSymbols?: GridSymbol[];
 
   /** Bounding box in 2D drawing space */

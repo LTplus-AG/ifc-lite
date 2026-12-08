@@ -46,7 +46,7 @@ export function useDrawingLayers(vm: DrawingViewModel) {
     viewDepth: ifcAnnotationsForDrawing.viewDepth,
     flipped: drawnPlane.flipped,
     fallbackY: ifcAnnotationsForDrawing.fallbackY,
-    includeGrid: !drawing?.gridSymbols?.length,
+    includeGrid: drawing?.gridSymbols === undefined,
   });
 
   const dxfUnderlayData = vm.dxfUnderlayData;

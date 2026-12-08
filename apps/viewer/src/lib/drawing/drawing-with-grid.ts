@@ -38,7 +38,9 @@ export function gridAxesFromLines(lines: readonly SymbolicDrawingLine[]): GridAx
  * A plan draws every visible axis; a cardinal vertical section draws a vertical line and
  * bubble where the plane crosses each one, not limited by the annotation depth slab. A
  * face-pick custom plane draws none. `keep` is the drawing's mesh filter (hiding, isolation),
- * and the Grid class toggle applies too.
+ * and the Grid class toggle applies too. Once the symbolic stream is parsed the drawing owns
+ * the grid: `gridSymbols` is set even when empty, so the annotation overlay does not add back
+ * the axes hidden here.
  */
 export function drawingWithGrid(
   drawing: Drawing2D,
@@ -53,14 +55,16 @@ export function drawingWithGrid(
     keep: (mesh: { expressId: number; ifcType: string; geometryClass: number }) => boolean;
   },
 ): Drawing2D {
-  if (view.custom || useViewerStore.getState().typeVisibility?.ifcGrid === false) return drawing;
+  if (view.custom || symbolicLines.length === 0) return drawing;
+  const owned: Drawing2D = { ...drawing, gridSymbols: [] };
+  if (useViewerStore.getState().typeVisibility?.ifcGrid === false) return owned;
   const axes = gridAxesFromLines(symbolicLines)
     .filter((axis) => view.keep({ expressId: axis.entityId, ifcType: 'IfcGridAxis', geometryClass: 0 }));
-  if (axes.length === 0) return drawing;
-  if (view.axis === 'y') return withGridSymbols(drawing, planGridSymbols(axes, view.flipped));
+  if (axes.length === 0) return owned;
+  if (view.axis === 'y') return withGridSymbols(owned, planGridSymbols(axes, view.flipped));
   const elevation = {
-    min: Math.min(drawing.bounds.min.y, view.elevation.min),
-    max: Math.max(drawing.bounds.max.y, view.elevation.max),
+    min: Math.min(drawing.bounds.min.y, Number.isFinite(view.elevation.min) ? view.elevation.min : Infinity),
+    max: Math.max(drawing.bounds.max.y, Number.isFinite(view.elevation.max) ? view.elevation.max : -Infinity),
   };
-  return withGridSymbols(drawing, sectionGridSymbols(axes, { axis: view.axis, position: view.position, flipped: view.flipped }, elevation));
+  return withGridSymbols(owned, sectionGridSymbols(axes, { axis: view.axis, position: view.position, flipped: view.flipped }, elevation));
 }

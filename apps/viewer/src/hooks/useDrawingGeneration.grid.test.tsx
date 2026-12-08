@@ -190,10 +190,11 @@ describe('IfcGridAxis in the plan (#12776)', () => {
 
   it('drops an axis hidden by id or isolated away, keeping the wall', async () => {
     const hidden = await drawingFor({ flat: symbolic([WALL_LINE, PLAN_AXIS]), hidden: new Set([AXIS]) });
-    assert.equal(hidden.gridSymbols, undefined);
+    // Empty, not absent: the drawing still owns the grid, so the annotation overlay does not add the axis back.
+    assert.deepEqual(hidden.gridSymbols, []);
     assert.ok(hidden.lines.some((l) => l.entityId === WALL));
     const isolated = await drawingFor({ flat: symbolic([WALL_LINE, PLAN_AXIS]), isolated: new Set([WALL]) });
-    assert.equal(isolated.gridSymbols, undefined);
+    assert.deepEqual(isolated.gridSymbols, []);
   });
 
   it('draws one symbol for the same tag at the same place', async () => {
@@ -202,7 +203,12 @@ describe('IfcGridAxis in the plan (#12776)', () => {
   });
 
   it('draws no grid when the model has none', async () => {
-    assert.equal((await drawingFor()).gridSymbols, undefined);
+    assert.deepEqual((await drawingFor()).gridSymbols, []);
+  });
+
+  it('leaves the grid to the annotation overlay when symbolic representations are off', async () => {
+    const drawing = await drawingFor({ flat: symbolic([WALL_LINE, PLAN_AXIS]), displayOptions: { ...DISPLAY_OPTIONS, useSymbolicRepresentations: false } });
+    assert.equal(drawing.gridSymbols, undefined);
   });
 });
 

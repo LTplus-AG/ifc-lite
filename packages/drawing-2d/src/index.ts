@@ -132,22 +132,16 @@ export type { VisibilitySegment, VisibilityResult, HiddenLineOptions } from './h
 // ═══════════════════════════════════════════════════════════════════════════
 
 export {
-  // Hatch patterns
   HATCH_PATTERNS,
   getHatchPattern,
-
-  // Line styles
   LINE_STYLES,
   TYPE_LINE_WEIGHTS,
   getLineStyle,
-
-  // Scales
   COMMON_SCALES,
   getRecommendedScale,
-
-  // Paper sizes
   PAPER_SIZES,
 } from './styles.js';
+export { resolveDrawingPen } from './drawing-pen.js';
 
 export type {
   HatchPatternType,

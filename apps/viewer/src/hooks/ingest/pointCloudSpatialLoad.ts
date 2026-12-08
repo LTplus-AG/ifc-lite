@@ -9,6 +9,8 @@ import {
   type PointSourceSpatialMetadata,
 } from '@ifc-lite/pointcloud';
 import { toast } from '@/components/ui/toast';
+import { classifyLoadError } from '@/lib/load-errors';
+import { formatLoadError } from '@/lib/load-error-message';
 import {
   computePointCloudAlignment,
   type PointCloudAlignmentTransform,
@@ -79,4 +81,49 @@ export async function preparePointCloudSpatialLoad(
     toast.info(`${format.toUpperCase()} CRS is missing or differs from the federation anchor; automatic placement was refused.`);
   }
   return { sourceSpatialReference, alignment };
+}
+
+export interface PointCloudLoadFailureOptions {
+  format: PointCloudFormat;
+  fileName?: string;
+  modelId: string;
+  stage: 'preflight' | 'ingest';
+  isStale: () => boolean;
+  onStale?: () => void;
+  onSettled?: () => void;
+  onCancelled: () => void;
+  updateModelError: (loadError: string) => void;
+  showLoadError: (message: string, code: string) => void;
+  settleLoadUi: (progress: { phase: string; percent: number } | null) => void;
+  handleId?: number;
+}
+
+/** Settle a point-cloud preflight or ingest error locally without escaping to the outer IFC catch. */
+export function settlePointCloudLoadFailure(err: unknown, opts: PointCloudLoadFailureOptions): void {
+  if (opts.isStale()) {
+    const suffix = opts.handleId !== undefined ? ` (handle=${opts.handleId})` : '';
+    console.warn(`[useIfc] pointcloud ${opts.stage} rejected on stale session${suffix}:`, err);
+    opts.onStale?.();
+    return;
+  }
+  const message = err instanceof Error ? err.message : String(err);
+  const isAbort = err instanceof DOMException && err.name === 'AbortError';
+  if (isAbort) {
+    const suffix = opts.handleId !== undefined ? `, handle=${opts.handleId}` : '';
+    opts.onCancelled();
+    console.log(`[useIfc] pointcloud ${opts.stage} cancelled (model=${opts.modelId}${suffix})`);
+    opts.updateModelError('cancelled');
+  } else {
+    console.error(`[useIfc] pointcloud ${opts.stage} failed (format=${opts.format}, model=${opts.modelId}):`, err);
+    opts.updateModelError(message);
+    const kind = classifyLoadError(err, 'ifc_model_load');
+    opts.showLoadError(
+      kind === 'invalid_input' || kind === 'file_unreadable'
+        ? formatLoadError(err, opts.fileName, 'ifc_model_load')
+        : `${opts.format.toUpperCase()} parsing failed: ${message}`,
+      kind === 'file_unreadable' ? 'file_unreadable' : `${opts.format}_parse_failed`,
+    );
+  }
+  opts.onSettled?.();
+  opts.settleLoadUi(isAbort ? { phase: 'Cancelled', percent: 0 } : null);
 }

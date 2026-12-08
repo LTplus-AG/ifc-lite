@@ -96,6 +96,17 @@ fn a_wall_whose_only_edit_is_a_moved_placement_point_is_kept_apart() {
 }
 
 #[test]
+fn a_wall_whose_only_edit_moved_a_parent_placement_no_product_owns_is_kept_apart() {
+    let between = |z: &str| placed().replace(
+        "#19=IFCLOCALPLACEMENT(#14,#18);",
+        &format!("#19=IFCLOCALPLACEMENT(#42,#18);\n#42=IFCLOCALPLACEMENT(#14,#43);\n#43=IFCAXIS2PLACEMENT3D(#44,$,$);\n#44=IFCCARTESIANPOINT((0.,0.,{z}));"),
+    );
+    let (walls, warnings) = merge(&between("0."), &between("3."));
+    assert_eq!(walls.len(), 2, "{walls:?}");
+    assert!(kept_apart(&warnings), "{warnings:?}");
+}
+
+#[test]
 fn a_wall_whose_only_edit_is_a_deeper_extrusion_is_kept_apart() {
     let (walls, warnings) = merge(&placed(), &model("1.,0.,0.", "4.", "#19,#24"));
     assert_eq!(walls.len(), 2, "{walls:?}");

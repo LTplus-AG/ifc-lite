@@ -12,6 +12,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { IfcParser } from '@ifc-lite/parser';
 import { MergedExporter, type MergeModelInput } from './merged-exporter.js';
+import { readStepSlots } from './step-argument-parser.js';
 import { stepRecordHead } from './step-record-frame.js';
 
 const WALL = '3nZ2y9nY9FExK3Wg9nLvXP';
@@ -63,8 +64,8 @@ const model = (id: string, point: string, depth: string, slots: string, mapDepth
 
 const placed = (id: string) => model(id, '1.,0.,0.', '3.', '#19,#24');
 
-/** The written records of `type` and the #12648 warnings, after checking the async writer writes the same bytes. */
-async function merge(a: Promise<MergeModelInput>, b: Promise<MergeModelInput>, type = 'IFCWALL'): Promise<{ walls: string[]; warnings: string[] }> {
+/** The written records of `type`, a reader that follows a written record's references, and the #12648 warnings, after checking the async writer writes the same bytes. */
+async function merge(a: Promise<MergeModelInput>, b: Promise<MergeModelInput>, type = 'IFCWALL'): Promise<{ walls: string[]; follow: Follow; warnings: string[] }> {
   const models = [await a, await b];
   vi.useFakeTimers({ toFake: ['Date'] });
   try {
@@ -75,26 +76,48 @@ async function merge(a: Promise<MergeModelInput>, b: Promise<MergeModelInput>, t
       const head = stepRecordHead(line);
       return head !== null && line.slice(head.typeStart, head.typeEnd).toUpperCase() === type;
     });
-    return { walls, warnings: result.stats.warnings.filter(w => w.includes('(#12648)')) };
+    const records = new Map(content.split('\n').flatMap(line => {
+      const id = /^#(\d+)=/.exec(line)?.[1];
+      return id === undefined ? [] : [[Number(id), line] as const];
+    }));
+    const follow: Follow = (line, ...path) => path.reduce((at, slot) => records.get(Number(/#(\d+)/.exec(args(at)[slot])![1]))!, line);
+    return { walls, follow, warnings: result.stats.warnings.filter(w => w.includes('(#12648)')) };
   } finally {
     vi.useRealTimers();
   }
 }
+
+/** The record reached from `line` through the first reference in each slot of `path`. */
+type Follow = (line: string, ...path: number[]) => string;
+const args = (line: string): string[] => readStepSlots(line)!.slots;
 
 const keptApart = (warnings: string[], guid = WALL) =>
   warnings.some(w => w.startsWith("1 record(s) repeat an earlier model's GlobalId") && w.endsWith(guid));
 
 describe('merged export compares a repeated product\'s placement and shape (#13040)', () => {
   it('keeps apart a wall whose only edit is a moved placement point', async () => {
-    const { walls, warnings } = await merge(placed('a'), model('b', '2.,0.,0.', '3.', '#19,#24'));
+    const { walls, follow, warnings } = await merge(placed('a'), model('b', '2.,0.,0.', '3.', '#19,#24'));
     expect(walls).toHaveLength(2);
     expect(keptApart(warnings)).toBe(true);
+    expect(args(walls[0])[0]).not.toBe(args(walls[1])[0]);
+    expect(walls.map(w => args(follow(w, 5, 1, 0))[0])).toEqual(['(1.,0.,0.)', '(2.,0.,0.)']);
+  });
+
+  it('keeps apart a wall whose only edit moved a parent placement no product owns', async () => {
+    const between = (z: string) => file(z, lines('1.,0.,0.', '3.', '#19,#24').flatMap(l => (l === '#19=IFCLOCALPLACEMENT(#14,#18);'
+      ? ['#19=IFCLOCALPLACEMENT(#42,#18);', '#42=IFCLOCALPLACEMENT(#14,#43);', '#43=IFCAXIS2PLACEMENT3D(#44,$,$);', `#44=IFCCARTESIANPOINT((0.,0.,${z}));`]
+      : [l])));
+    const { walls, follow, warnings } = await merge(between('0.'), between('3.'));
+    expect(walls).toHaveLength(2);
+    expect(keptApart(warnings)).toBe(true);
+    expect(walls.map(w => args(follow(w, 5, 0, 1, 0))[0])).toEqual(['(0.,0.,0.)', '(0.,0.,3.)']);
   });
 
   it('keeps apart a wall whose only edit is a deeper extrusion', async () => {
-    const { walls, warnings } = await merge(placed('a'), model('b', '1.,0.,0.', '4.', '#19,#24'));
+    const { walls, follow, warnings } = await merge(placed('a'), model('b', '1.,0.,0.', '4.', '#19,#24'));
     expect(walls).toHaveLength(2);
     expect(keptApart(warnings)).toBe(true);
+    expect(walls.map(w => args(follow(w, 6, 2, 3))[3])).toEqual(['3.', '4.']);
   });
 
   it('still unifies an unedited wall written another way', async () => {
@@ -115,9 +138,10 @@ describe('merged export compares a repeated product\'s placement and shape (#130
   });
 
   it('keeps apart a wall type whose only edit is its representation map', async () => {
-    const { walls: types, warnings } = await merge(placed('a'), model('b', '1.,0.,0.', '3.', '#19,#24', '5.'), 'IFCWALLTYPE');
+    const { walls: types, follow, warnings } = await merge(placed('a'), model('b', '1.,0.,0.', '3.', '#19,#24', '5.'), 'IFCWALLTYPE');
     expect(types).toHaveLength(2);
     expect(keptApart(warnings, WALL_TYPE)).toBe(true);
+    expect(types.map(t => args(follow(t, 6, 1, 3))[3])).toEqual(['2.', '5.']);
   });
 
   it('still unifies a wall whose mesh is past the content-key size budget', async () => {

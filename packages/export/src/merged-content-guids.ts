@@ -13,7 +13,7 @@
 
 import { normalizeIfcTypeName, type IfcSourceBytes } from '@ifc-lite/parser';
 import { stepContentKey } from './merged-content-key.js';
-import { shapeSlots, slotsAgree, type ShapeDigests, type ShapeSlots } from './merged-content-shape.js';
+import { ownedPlacements, shapeSlots, slotsAgree, type ShapeDigests, type ShapeSlots } from './merged-content-shape.js';
 import { keptApartWarnings } from './merged-duplicate-sets.js';
 import { unitScalesEqual } from './merged-context.js';
 import { isSharedContainerType, readLeadingGuid } from './merged-guid.js';
@@ -28,8 +28,8 @@ export interface ModelOrigin {
   schema: string;
   scale: number;
   bytes: IfcSourceBytes;
-  /** Every record of the model by local id: a property set's members are read through it. */
-  index: { get(localId: number): RecordSpan | undefined };
+  /** Every record of the model by local id: a property set's members are read through it, and products' placements from it. */
+  index: { get(localId: number): RecordSpan | undefined; [Symbol.iterator](): Iterator<[number, RecordSpan]> };
 }
 
 /** A record's source: its model, and its span there. `key` and `shape` cache its content key and shape slots once read (`null` = unverified). */
@@ -56,15 +56,16 @@ function contentKeyOf({ origin, span }: RecordOrigin): string | null {
   return stepContentKey(textOf(origin.bytes, span), id => lineOf(origin, id));
 }
 
-/** Placement and representation digests by model, each record read once (#13040). */
-const shapeDigests = new WeakMap<ModelOrigin, ShapeDigests>();
+/** Placement and representation digests by model, each record read once, and the placements its products own (#13040). */
+const shapeDigests = new WeakMap<ModelOrigin, { memo: ShapeDigests; owned: ReadonlySet<number> }>();
 
 /** `r`'s placement and representation digests, read once. */
 function cachedShape(r: RecordOrigin): ShapeSlots | null {
   if (r.shape !== undefined) return r.shape;
-  let memo = shapeDigests.get(r.origin);
-  if (memo === undefined) shapeDigests.set(r.origin, memo = new Map());
-  return (r.shape = shapeSlots(textOf(r.origin.bytes, r.span), id => lineOf(r.origin, id), memo));
+  const { origin } = r;
+  let model = shapeDigests.get(origin);
+  if (model === undefined) shapeDigests.set(origin, model = { memo: new Map(), owned: ownedPlacements(origin.index, span => textOf(origin.bytes, span)) });
+  return (r.shape = shapeSlots(textOf(origin.bytes, r.span), { line: id => lineOf(origin, id), owned: model.owned }, model.memo));
 }
 
 /** Whether two records can be compared by source content (same schema and length unit). */

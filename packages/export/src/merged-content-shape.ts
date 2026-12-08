@@ -18,9 +18,10 @@
  *   referenced record, or `$`;
  * - a reference to a rooted entity is a position, as in `stepContentKey`. So
  *   is one to a representation context, which the merge reconciles on its own
- *   terms, and a placement's `PlacementRelTo` (`$` still differs from a
- *   reference): the parent is another product's placement, compared with that
- *   product, and a container's (a moved storey) must not split its children;
+ *   terms, and a placement's `PlacementRelTo` when a product of the model
+ *   owns that parent (`$` still differs from a reference): the parent is
+ *   compared with its product, and a container's (a moved storey) must not
+ *   split its children. A parent no product owns is walked like any record;
  * - a digest depends only on the record, so it is memoised per model: a
  *   model's geometry is read at most once however many products share it.
  *   The walk is iterative, so a long chain needs no depth cap. A cycle, or a
@@ -68,13 +69,30 @@ const typeOf = (text: string): string => {
   return head === null ? '' : text.slice(head.typeStart, head.typeEnd).toUpperCase();
 };
 
+/** One model's records, as a digest reads them: `line` resolves an id, `owned` holds the placements a product owns ({@link ownedPlacements}). */
+export interface ShapeModel { line: (id: number) => string | undefined; owned: ReadonlySet<number> }
+
+const isProduct = (type: string): boolean => getProductTypes().has(resolveEntityNameAlias(type).toUpperCase());
+
+/** The placements some product of a model names as its `ObjectPlacement`, from every record's type and text. */
+export function ownedPlacements<S extends { type: string }>(records: Iterable<readonly [number, S]>, text: (span: S) => string): Set<number> {
+  const owned = new Set<number>();
+  for (const [, span] of records) {
+    if (!isProduct(span.type)) continue;
+    const slot = readStepSlots(text(span))?.slots[SLOTS[0]];
+    const ref = slot === undefined ? null : BARE_REF_RE.exec(slot);
+    if (ref !== null) owned.add(Number(ref[1]));
+  }
+  return owned;
+}
+
 /**
  * `record`'s placement and representation digests (a type product's
  * representation maps in the second slot; both unset for anything else), or
- * `null` when a graph could not be verified. `line` resolves an id to its
- * record in the same model; `memo` is that model's.
+ * `null` when a graph could not be verified. `model` is the record's, and
+ * `memo` that model's.
  */
-export function shapeSlots(record: string, line: (id: number) => string | undefined, memo: ShapeDigests): ShapeSlots | null {
+export function shapeSlots(record: string, model: ShapeModel, memo: ShapeDigests): ShapeSlots | null {
   // The type first, from the head alone: most repeats are not products, and some are long relationships.
   const type = resolveEntityNameAlias(typeOf(record)).toUpperCase();
   const product = getProductTypes().has(type);
@@ -88,7 +106,7 @@ export function shapeSlots(record: string, line: (id: number) => string | undefi
     if (list === null || refs.some(ref => ref === null)) return [undefined, undefined];
     const parts: string[] = [];
     for (const ref of refs) {
-      const digest = digestOf(Number(ref![1]), line, memo);
+      const digest = digestOf(Number(ref![1]), model, memo);
       if (digest === null) return null;
       parts.push(digest);
     }
@@ -98,7 +116,7 @@ export function shapeSlots(record: string, line: (id: number) => string | undefi
   for (const index of SLOTS) {
     const ref = parsed.slots[index] === undefined ? null : BARE_REF_RE.exec(parsed.slots[index]);
     if (ref === null) { slots.push(undefined); continue; }
-    const digest = digestOf(Number(ref[1]), line, memo);
+    const digest = digestOf(Number(ref[1]), model, memo);
     if (digest === null) return null;
     slots.push(digest);
   }
@@ -113,7 +131,7 @@ export const slotsAgree = (a: ShapeSlots, b: ShapeSlots): boolean =>
 interface Frame { id: number; text: string; refs: (number | null)[]; parts: string[] }
 
 /** The digest of `root`'s record graph, walked depth-first with an explicit stack; `null` as soon as any record in it is unverified. */
-function digestOf(root: number, line: (id: number) => string | undefined, memo: ShapeDigests): string | null {
+function digestOf(root: number, model: ShapeModel, memo: ShapeDigests): string | null {
   const stack: Frame[] = [];
   const onPath = new Set<number>();
   /** `null` when `id` is unverified (it, a record it reaches, or a cycle); its digest when settled without a walk; `undefined` when its frame was pushed. */
@@ -121,7 +139,7 @@ function digestOf(root: number, line: (id: number) => string | undefined, memo: 
     const known = memo.get(id);
     if (known !== undefined) return known;
     if (onPath.has(id)) return null; // a cycle
-    const text = line(id);
+    const text = model.line(id);
     if (text === undefined) return MISSING;
     const type = typeOf(text);
     if (isRootedType(type) || inherits(type, 'IfcRepresentationContext')) return POSITION;
@@ -132,8 +150,10 @@ function digestOf(root: number, line: (id: number) => string | undefined, memo: 
     }
     const refs = refsOf(text);
     onPath.add(id);
-    // `PlacementRelTo`, every placement's first attribute.
-    stack.push({ id, text: key, refs, parts: inherits(type, 'IfcObjectPlacement') && typeof refs[0] === 'number' ? [POSITION] : [] });
+    // `PlacementRelTo`, a placement's first attribute, when a product owns it.
+    // An IFC2X3 or IFC4 grid placement's first is its location, which no product owns.
+    const parent = refs[0];
+    stack.push({ id, text: key, refs, parts: inherits(type, 'IfcObjectPlacement') && typeof parent === 'number' && model.owned.has(parent) ? [POSITION] : [] });
     return undefined;
   };
   // Every record still on the path reaches the unverified one.

@@ -5,9 +5,14 @@ fn model(lines: &[&str]) -> HashMap<u32, Vec<u8>> {
     lines.iter().map(|l| (StepRecord::parse(l.as_bytes()).and_then(|r| r.id()).unwrap(), l.as_bytes().to_vec())).collect()
 }
 
-fn slots_of(lines: &[&str], id: u32) -> Option<Slots> {
+fn slots_in(lines: &[&str], id: u32, memo: &mut Digests) -> Option<Slots> {
     let records = model(lines);
-    shape_slots(&records[&id], &|n| records.get(&n).map(Vec::as_slice), &mut Digests::new())
+    let owned = owned_placements(lines.join("\n").as_bytes());
+    shape_slots(&records[&id], &Model { line: &|n| records.get(&n).map(Vec::as_slice), owned: &owned }, memo)
+}
+
+fn slots_of(lines: &[&str], id: u32) -> Option<Slots> {
+    slots_in(lines, id, &mut Digests::new())
 }
 
 const WALL: &[&str] = &[
@@ -24,6 +29,7 @@ const WALL: &[&str] = &[
     "#11=IFCSHAPEREPRESENTATION(#3,'Body','SweptSolid',(#10));",
     "#12=IFCPRODUCTDEFINITIONSHAPE($,$,(#11));",
     "#13=IFCWALL('3nZ2y9nY9FExK3Wg9nLvXP',$,'Wall',$,$,#7,#12,'W-1',.STANDARD.);",
+    "#16=IFCBUILDINGSTOREY('0kTvXnbbzCWw8lcMd1dR4o',$,'S',$,$,#4,$,$,.ELEMENT.,0.);",
 ];
 
 fn edited(index: usize, line: &'static str) -> Vec<&'static str> {
@@ -87,6 +93,26 @@ fn a_parent_placement_is_a_position_but_an_absolute_one_still_differs() {
     assert_ne!(slots_of(WALL, 13).unwrap()[0], slots_of(&absolute, 13).unwrap()[0]);
 }
 
+#[test]
+fn a_parent_placement_no_product_owns_is_compared() {
+    let unowned = &WALL[..13];
+    let mut moved = unowned.to_vec();
+    moved[3] = "#4=IFCLOCALPLACEMENT($,#14);";
+    moved.extend(["#14=IFCAXIS2PLACEMENT3D(#15,$,$);", "#15=IFCCARTESIANPOINT((0.,0.,3.));"]);
+    assert_ne!(slots_of(unowned, 13).unwrap()[0], slots_of(&moved, 13).unwrap()[0]);
+}
+
+#[test]
+fn an_ifc4_grid_placements_location_is_compared() {
+    let grid = |offset: &'static str| {
+        let mut lines = edited(6, "#7=IFCGRIDPLACEMENT(#20,$);");
+        lines.extend(["#21=IFCPOLYLINE((#1,#5));", "#22=IFCGRIDAXIS('A',#21,.T.);", "#23=IFCGRIDAXIS('1',#21,.T.);", offset]);
+        lines
+    };
+    let (a, b) = (grid("#20=IFCVIRTUALGRIDINTERSECTION((#22,#23),(0.,0.,0.));"), grid("#20=IFCVIRTUALGRIDINTERSECTION((#22,#23),(1.,0.,0.));"));
+    assert_ne!(slots_of(&a, 13).unwrap()[0], slots_of(&b, 13).unwrap()[0]);
+}
+
 /// [`WALL`] whose body is a Boolean result naming itself through a second one.
 fn cyclic() -> Vec<&'static str> {
     let mut lines = edited(9, "#10=IFCBOOLEANRESULT(.UNION.,#14,#8);");
@@ -109,9 +135,8 @@ fn a_shared_record_is_digested_once_and_a_long_chain_needs_no_depth_cap() {
     lines.push("#20001=IFCPRODUCTDEFINITIONSHAPE($,$,(#20000));".into());
     lines.push("#20002=IFCWALL('3nZ2y9nY9FExK3Wg9nLvXP',$,'Wall',$,$,$,#20001,'W-1',.STANDARD.);".into());
     let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
-    let records = model(&lines);
     let mut memo = Digests::new();
-    let slots = shape_slots(&records[&20002], &|n| records.get(&n).map(Vec::as_slice), &mut memo).unwrap();
+    let slots = slots_in(&lines, 20002, &mut memo).unwrap();
     assert!(slots[1].is_some());
     assert_eq!(memo.len(), 20_001, "every record once, the shared half space and point included");
 }
@@ -151,7 +176,7 @@ fn a_type_products_representation_maps_are_its_second_slot() {
     assert!(a[0].is_none() && a[1].is_some());
     assert_ne!(a[1], b[1]);
     let mut unset = lines.clone();
-    unset[14] = "#21=IFCWALLTYPE('2nZ2y9nY9FExK3Wg9nLvXP',$,'T',$,$,$,$,$,$,.STANDARD.);";
+    unset[15] = "#21=IFCWALLTYPE('2nZ2y9nY9FExK3Wg9nLvXP',$,'T',$,$,$,$,$,$,.STANDARD.);";
     assert_eq!(slots_of(&unset, 21), Some([None, None]));
 }
 
@@ -163,9 +188,8 @@ fn an_exporter_stratum_alias_is_a_product() {
 
 #[test]
 fn every_record_on_the_path_to_a_cycle_is_memoised_unverified() {
-    let records = model(&cyclic());
     let mut memo = Digests::new();
-    assert_eq!(shape_slots(&records[&13], &|n| records.get(&n).map(Vec::as_slice), &mut memo), None);
+    assert_eq!(slots_in(&cyclic(), 13, &mut memo), None);
     for id in [12, 11, 10, 14] {
         assert_eq!(memo.get(&id), Some(&None), "#{id}");
     }

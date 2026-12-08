@@ -15,7 +15,7 @@ use ifc_lite_core::{guid, parser::{keyword_starts_with, StepRecord}, IfcType};
 use crate::step_index::RecordIndex;
 
 use content_key::content_key;
-use content_shape::{shape_slots, slots_agree, Digests, Slots};
+use content_shape::{owned_placements, shape_slots, slots_agree, Digests, Model, Slots};
 use super::plan::{ModelIndex, ModelPlan, PlanCtx};
 use super::units::{units_compatible, ModelUnitMode};
 use super::MergedModel;
@@ -90,6 +90,8 @@ pub(super) struct Origin<'a> {
     own: OnceCell<Rc<Spans>>,
     /// Placement and representation digests, read once per record (#13040).
     digests: RefCell<Digests>,
+    /// The placements a product owns, scanned once, when a shape is first read.
+    owned: OnceCell<HashSet<u32>>,
 }
 
 /// id → `(start, end)` of the record's text in its model.
@@ -105,6 +107,7 @@ impl<'a> Origin<'a> {
             live: RefCell::new(Weak::new()),
             own: OnceCell::new(),
             digests: RefCell::default(),
+            owned: OnceCell::new(),
         }).collect()
     }
 
@@ -147,7 +150,10 @@ impl SourceRecord<'_> {
 
     /// A product's placement and representation as digests (#13040).
     fn shape(&self) -> Option<&Slots> {
-        self.shape.get_or_init(|| shape_slots(self.line, &|id| self.origin.line(id), &mut self.origin.digests.borrow_mut())).as_ref()
+        self.shape.get_or_init(|| {
+            let owned = self.origin.owned.get_or_init(|| owned_placements(self.origin.content));
+            shape_slots(self.line, &Model { line: &|id| self.origin.line(id), owned }, &mut self.origin.digests.borrow_mut())
+        }).as_ref()
     }
 
     /// Whether the content matches `other`'s: the record itself, then what

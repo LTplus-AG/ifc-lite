@@ -14,9 +14,10 @@
 //!   referenced record, or `$`;
 //! - a reference to a rooted entity is a position, as in `content_key`. So is
 //!   one to a representation context, which the merge reconciles on its own
-//!   terms, and a placement's `PlacementRelTo` (`$` still differs from a
-//!   reference): the parent is another product's placement, compared with that
-//!   product, and a container's (a moved storey) must not split its children;
+//!   terms, and a placement's `PlacementRelTo` when a product of the model
+//!   owns that parent (`$` still differs from a reference): the parent is
+//!   compared with its product, and a container's (a moved storey) must not
+//!   split its children. A parent no product owns is walked like any record;
 //! - a digest depends only on the record, so it is memoised per model: a
 //!   model's geometry is read at most once however many products share it.
 //!   The walk is iterative, so a long chain needs no depth cap. A cycle, or a
@@ -26,13 +27,14 @@
 //! An unset slot (`$`) matches any digest, so a kept product without a shape
 //! can still adopt the repeat's (#12265).
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
 use ifc_lite_core::guid::hash128;
 use ifc_lite_core::parser::{skip_step_trivia, StepRecord};
 use ifc_lite_core::step_encoding::step_string_literal_end;
-use ifc_lite_core::{is_exporter_stratum_alias, slot, IfcType};
+use ifc_lite_core::{is_exporter_stratum_alias, slot, EntityScanner, IfcType};
 
 use super::content_key::record_key;
 
@@ -49,27 +51,51 @@ const POSITION: u128 = 0;
 /// What a reference with no record becomes.
 const MISSING: u128 = 1;
 
+/// One model's records, as a digest reads them.
+pub(super) struct Model<'a, 'm> {
+    /// Resolves an id to its record.
+    pub(super) line: &'a dyn Fn(u32) -> Option<&'m [u8]>,
+    /// The placements a product owns ([`owned_placements`]).
+    pub(super) owned: &'a HashSet<u32>,
+}
+
+fn is_product(keyword: &str) -> bool {
+    let upper = if keyword.bytes().any(|b| b.is_ascii_lowercase()) { Cow::Owned(keyword.to_ascii_uppercase()) } else { Cow::Borrowed(keyword) };
+    IfcType::from_str(&upper).is_subtype_of(IfcType::IfcProduct) || is_exporter_stratum_alias(&upper)
+}
+
+/// The placements some product of `content` names as its `ObjectPlacement`.
+pub(super) fn owned_placements(content: &[u8]) -> HashSet<u32> {
+    let mut scanner = EntityScanner::new(content);
+    let mut owned = HashSet::new();
+    while let Some((_, keyword, start, end)) = scanner.next_entity() {
+        if is_product(keyword) {
+            owned.extend(StepRecord::parse(&content[start..end]).and_then(|r| r.ref_at(SLOTS[0])));
+        }
+    }
+    owned
+}
+
 /// `record`'s placement and representation digests (a type product's
 /// representation maps in the second slot; both `None` for anything else), or
-/// `None` when a graph could not be verified. `line` resolves an id to its
-/// record in the same model; `memo` is that model's.
-pub(super) fn shape_slots<'m>(record: &[u8], line: &dyn Fn(u32) -> Option<&'m [u8]>, memo: &mut Digests) -> Option<Slots> {
+/// `None` when a graph could not be verified. `model` is the record's, and
+/// `memo` that model's.
+pub(super) fn shape_slots(record: &[u8], model: &Model, memo: &mut Digests) -> Option<Slots> {
     let mut slots: Slots = [None, None];
     let Some(parsed) = StepRecord::parse(record) else { return Some(slots) };
-    let keyword = parsed.keyword().unwrap_or("").to_ascii_uppercase();
-    let ty = IfcType::from_str(&keyword);
-    if ty.is_subtype_of(IfcType::IfcProduct) || is_exporter_stratum_alias(&keyword) {
+    let keyword = parsed.keyword().unwrap_or("");
+    if is_product(keyword) {
         for (out, index) in slots.iter_mut().zip(SLOTS) {
             if let Some(id) = parsed.ref_at(index) {
-                *out = Some(digest(id, line, memo)?);
+                *out = Some(digest(id, model, memo)?);
             }
         }
-    } else if ty.is_subtype_of(IfcType::IfcTypeProduct) {
+    } else if IfcType::from_str(keyword).is_subtype_of(IfcType::IfcTypeProduct) {
         let mut maps = Vec::new();
         if parsed.ref_list_at(slot::IfcTypeProduct::REPRESENTATION_MAPS.index(), &mut maps).is_some() {
             let mut parts = String::new();
             for id in maps {
-                let _ = write!(parts, "{:x},", digest(id, line, memo)?);
+                let _ = write!(parts, "{:x},", digest(id, model, memo)?);
             }
             slots[1] = Some(hash128(&parts));
         }
@@ -94,10 +120,10 @@ struct Frame {
 
 /// The digest of `id`'s record graph, walked depth-first with an explicit
 /// stack; `None` as soon as any record in it is unverified.
-fn digest<'m>(root: u32, line: &dyn Fn(u32) -> Option<&'m [u8]>, memo: &mut Digests) -> Option<u128> {
+fn digest(root: u32, model: &Model, memo: &mut Digests) -> Option<u128> {
     let mut stack: Vec<Frame> = Vec::new();
     let mut on_path: HashSet<u32> = HashSet::new();
-    let mut last = enter(root, line, memo, &mut stack, &mut on_path)?;
+    let mut last = enter(root, model, memo, &mut stack, &mut on_path)?;
     while let Some(top) = stack.last_mut() {
         if let Some(part) = last.take() {
             let _ = write!(top.parts, "{part:x},");
@@ -108,7 +134,7 @@ fn digest<'m>(root: u32, line: &dyn Fn(u32) -> Option<&'m [u8]>, memo: &mut Dige
                 top.parts.push_str("$,");
                 top.next += 1;
             }
-            Some(Some(id)) => match enter(id, line, memo, &mut stack, &mut on_path) {
+            Some(Some(id)) => match enter(id, model, memo, &mut stack, &mut on_path) {
                 Some(part) => last = part,
                 None => {
                     // Every record on the path reaches the unverified one.
@@ -132,14 +158,14 @@ fn digest<'m>(root: u32, line: &dyn Fn(u32) -> Option<&'m [u8]>, memo: &mut Dige
 /// `None` when `id` is unverified (it, or a record it reaches, or a cycle);
 /// `Some(Some(digest))` when settled without a walk (memoised, missing, a
 /// position); `Some(None)` when its frame was pushed.
-fn enter<'m>(id: u32, line: &dyn Fn(u32) -> Option<&'m [u8]>, memo: &mut Digests, stack: &mut Vec<Frame>, on_path: &mut HashSet<u32>) -> Option<Option<u128>> {
+fn enter(id: u32, model: &Model, memo: &mut Digests, stack: &mut Vec<Frame>, on_path: &mut HashSet<u32>) -> Option<Option<u128>> {
     if let Some(&known) = memo.get(&id) {
         return known.map(Some);
     }
     if on_path.contains(&id) {
         return None; // a cycle
     }
-    let Some(bytes) = line(id) else {
+    let Some(bytes) = (model.line)(id) else {
         return Some(Some(MISSING));
     };
     let keyword = StepRecord::parse(bytes).and_then(|r| r.keyword()).unwrap_or("");
@@ -153,8 +179,9 @@ fn enter<'m>(id: u32, line: &dyn Fn(u32) -> Option<&'m [u8]>, memo: &mut Digests
     };
     let refs = refs_of(bytes);
     let mut frame = Frame { id, text, refs, next: 0, parts: String::new() };
-    // `PlacementRelTo`, every placement's first attribute.
-    if ty.is_subtype_of(IfcType::IfcObjectPlacement) && frame.refs.first().is_some_and(Option::is_some) {
+    // `PlacementRelTo`, a placement's first attribute, when a product owns it.
+    // An IFC2X3 or IFC4 grid placement's first is its location, which no product owns.
+    if ty.is_subtype_of(IfcType::IfcObjectPlacement) && frame.refs.first().is_some_and(|r| r.is_some_and(|p| model.owned.contains(&p))) {
         frame.parts.push_str("#,");
         frame.next = 1;
     }

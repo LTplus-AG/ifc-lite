@@ -32,15 +32,12 @@ import type { Bounds2D, SectionPlaneConfig } from './types.js';
 import { EPSILON } from './math.js';
 import { signedDepth, projectPointForPlane } from './projection-bands.js';
 import type { RasterVertex } from './raster-core.js';
-import { getVertex, barycentricCoords, computeProjectedBounds } from './raster-core.js';
+import { getVertex, barycentricCoords, computeProjectedBounds, MIN_PIXEL_AREA, pixelArea2 } from './raster-core.js';
 
 /** Identity of an element across federated models, as one exact double. */
 export function ownerKey(modelIndex: number | undefined, expressId: number): number {
   return (modelIndex ?? 0) * 4294967296 + expressId;
 }
-
-/** Twice the area (pixels squared) under which a projected triangle is edge-on and rasterizes nothing. */
-const MIN_PIXEL_AREA = 1e-6;
 
 export interface DepthRaster {
   /** Per-pixel minimum view depth; Infinity where nothing rasterized. */
@@ -60,6 +57,9 @@ export interface DepthRaster {
    */
   gradX: Float32Array;
   gradY: Float32Array;
+  /** The same gradients for the surface in `other`. */
+  otherGradX: Float32Array;
+  otherGradY: Float32Array;
   width: number;
   height: number;
   bounds: Bounds2D;
@@ -133,7 +133,8 @@ export function createDepthRaster(b: Bounds2D, resolution: number): DepthRaster 
   buffer.fill(Infinity);
   const owner = new Float64Array(width * height).fill(-1);
   const other = new Float32Array(width * height).fill(Infinity);
-  return { buffer, owner, other, gradX: new Float32Array(width * height), gradY: new Float32Array(width * height), width, height, bounds: b };
+  const grad = () => new Float32Array(width * height);
+  return { buffer, owner, other, gradX: grad(), gradY: grad(), otherGradX: grad(), otherGradY: grad(), width, height, bounds: b };
 }
 
 /** Rasterize one batch of occluders into `raster`. */
@@ -197,7 +198,7 @@ function rasterizeTriangle(
   depthBias: number,
   key: number,
 ): void {
-  const { buffer, owner, other, gradX, gradY, width, height, bounds } = raster;
+  const { buffer, owner, other, gradX, gradY, otherGradX, otherGradY, width, height, bounds } = raster;
 
   const toPixelX = (x: number) => ((x - bounds.min.x) / (bounds.max.x - bounds.min.x)) * (width - 1);
   const toPixelY = (y: number) =>
@@ -210,7 +211,7 @@ function rasterizeTriangle(
   // A face seen edge-on has no area in the drawing and covers no pixel. The barycentric test of a zero-area triangle
   // is rounding noise at pixel coordinates in the hundreds, and wrote the depth of one of its corners into pixels along
   // it: the sill and head of a window opening hid the wall's own edge along them.
-  const cross = (px1.x - px0.x) * (px2.y - px0.y) - (px2.x - px0.x) * (px1.y - px0.y);
+  const cross = pixelArea2(px0, px1, px2);
   if (!(Math.abs(cross) > MIN_PIXEL_AREA)) return;
   // The face's depth gradient over the pixel grid: depth = gx * x + gy * y + c.
   const e1 = px1.depth - px0.depth, e2 = px2.depth - px0.depth;
@@ -239,13 +240,19 @@ function rasterizeTriangle(
         if (depth < buffer[idx]) {
           // A new nearest from a different element demotes the old nearest to
           // the runner-up; from the same element the runner-up is unchanged.
-          if (owner[idx] !== key) other[idx] = buffer[idx];
+          if (owner[idx] !== key) {
+            other[idx] = buffer[idx];
+            otherGradX[idx] = gradX[idx];
+            otherGradY[idx] = gradY[idx];
+          }
           buffer[idx] = depth;
           owner[idx] = key;
           gradX[idx] = gx;
           gradY[idx] = gy;
         } else if (owner[idx] !== key && depth < other[idx]) {
           other[idx] = depth;
+          otherGradX[idx] = gx;
+          otherGradY[idx] = gy;
         }
       }
     }

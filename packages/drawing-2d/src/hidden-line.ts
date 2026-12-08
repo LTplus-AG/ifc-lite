@@ -368,14 +368,25 @@ export class HiddenLineClassifier {
     const iy = Math.max(0, Math.min(height - 1, Math.floor(py)));
 
     const idx = iy * width + ix;
-    // An element's own nearest surface does not hide its nearest-extent lines.
-    if (owner !== undefined && raster.owner[idx] === owner) return lineDepth <= raster.other[idx] + depthBias;
-    // The surface's depth is read at the sample, not only at the pixel's centre: a line lying on a surface seen at a
+    // A surface's depth is read at the sample, not only at the pixel's centre: a line lying on a surface seen at a
     // glancing angle is not behind it, though the centre of its pixel is nearer. Only ever to show more: the
     // surface carried toward the viewer would hide what the centre does not.
-    const bufferDepth = Math.max(buffer[idx], buffer[idx] + raster.gradX[idx] * (px - (ix + 0.5)) + raster.gradY[idx] * (py - (iy + 0.5)));
+    const ox = px - (ix + 0.5), oy = py - (iy + 0.5);
+    const runnerUp = depthAtSample(raster.other[idx], raster.otherGradX[idx], raster.otherGradY[idx], ox, oy);
+    // An element's own nearest surface does not hide its nearest-extent lines.
+    if (owner !== undefined && raster.owner[idx] === owner) return lineDepth <= runnerUp + depthBias;
+    // The nearest surface carried to the sample, never past the runner-up of another element there, which may still
+    // cover the sample where the nearest has moved away. Not for a nearest-extent line: the runner-up may be its own
+    // element, which never hides it.
+    const nearest = depthAtSample(buffer[idx], raster.gradX[idx], raster.gradY[idx], ox, oy);
+    const bufferDepth = owner !== undefined ? nearest : Math.min(runnerUp, nearest);
 
     // Line is visible if it's at or in front of the depth buffer
     return lineDepth <= bufferDepth + depthBias;
   }
+}
+
+/** A pixel's surface depth `d` (gradients `gx`, `gy` per pixel) carried to an offset `ox`, `oy` from its centre, never nearer. */
+function depthAtSample(d: number, gx: number, gy: number, ox: number, oy: number): number {
+  return Math.max(d, d + gx * ox + gy * oy);
 }

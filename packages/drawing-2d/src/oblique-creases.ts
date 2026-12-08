@@ -30,6 +30,11 @@ const FACING_EPSILON = 1e-4;
 const SQUARE_EPSILON = 1e-3;
 /** How near a crease piece must lie to an outline line to be that line (metres across it). */
 const ON_OUTLINE = 1e-4;
+/**
+ * How much farther (metres of view depth) an outline line along a crease may lie and still be that crease: well over
+ * float32 noise far from the origin, well under any wall thickness behind it.
+ */
+const SAME_DEPTH = 0.01;
 /** A piece left over shorter than this (metres) is the outline's own end, not a line of its own. */
 const MIN_PIECE = 1e-3;
 
@@ -80,14 +85,19 @@ function anyFaceAtAngle(mesh: MeshData, look: Vec3): boolean {
   return false;
 }
 
-/** The pieces of `line` that no line of `outline` already draws: the parts of it off every outline line along it. */
+/**
+ * The pieces of `line` that no line of `outline` already draws: the parts of it off every outline line along it at its
+ * depth or nearer. A farther one (a silhouette of the same mesh behind the crease) does not draw it.
+ */
 function offOutline(line: DrawingLine, outline: readonly DrawingLine[]): DrawingLine[] {
   const { start, end } = line.line;
   const dx = end.x - start.x, dy = end.y - start.y;
   const length = Math.hypot(dx, dy);
   if (!(length > 0)) return [];
   const ux = dx / length, uy = dy / length;
-  // The t intervals of `line` that outline lines along it cover.
+  const depthEnd = line.depthEnd ?? line.depth;
+  const depthAt = (t: number) => line.depth + (depthEnd - line.depth) * t;
+  // The t intervals of `line` that outline lines along it, at its depth or nearer, cover.
   const covered: Array<[number, number]> = [];
   for (const o of outline) {
     const a = o.line.start, b = o.line.end;
@@ -95,17 +105,26 @@ function offOutline(line: DrawingLine, outline: readonly DrawingLine[]): Drawing
     if (across(a) > ON_OUTLINE || across(b) > ON_OUTLINE) continue;
     const ta = ((a.x - start.x) * ux + (a.y - start.y) * uy) / length;
     const tb = ((b.x - start.x) * ux + (b.y - start.y) * uy) / length;
-    const lo = Math.max(0, Math.min(ta, tb)), hi = Math.min(1, Math.max(ta, tb));
+    let lo = Math.max(0, Math.min(ta, tb)), hi = Math.min(1, Math.max(ta, tb));
+    if (!(lo < hi)) continue;
+    // How much farther `o` lies than `line` at t, linear in t: keep the part where it is not farther.
+    const od = o.depthEnd ?? o.depth;
+    const farther = (t: number) => o.depth + (od - o.depth) * (t - ta) / (tb - ta) - depthAt(t) - SAME_DEPTH;
+    const fLo = farther(lo), fHi = farther(hi);
+    if (fLo > 0 && fHi > 0) continue;
+    if (fLo > 0 || fHi > 0) {
+      const root = lo + (hi - lo) * fLo / (fLo - fHi);
+      if (fLo > 0) lo = root; else hi = root;
+    }
     if (lo < hi) covered.push([lo, hi]);
   }
   if (covered.length === 0) return [line];
   covered.sort((p, q) => p[0] - q[0]);
-  const depthEnd = line.depthEnd ?? line.depth;
   const piece = (t0: number, t1: number): DrawingLine => ({
     ...line,
     line: { start: { x: start.x + dx * t0, y: start.y + dy * t0 }, end: { x: start.x + dx * t1, y: start.y + dy * t1 } },
-    depth: line.depth + (depthEnd - line.depth) * t0,
-    depthEnd: line.depth + (depthEnd - line.depth) * t1,
+    depth: depthAt(t0),
+    depthEnd: depthAt(t1),
   });
   const out: DrawingLine[] = [];
   let from = 0;

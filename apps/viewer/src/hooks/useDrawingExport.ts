@@ -174,7 +174,7 @@ export function createDrawingExport({
 }: UseDrawingExportParams, services: { t: UseTranslationResult['t']; dimensionGraphicsAt: ExportDimensionGraphics; warn?: (message: string) => void }): UseDrawingExportResult {
   const { t } = services;
   // The writers also label the drawing's IfcAnnotation DIMENSION lines (#13078); the export menu counts only placed dimensions.
-  const dimensionGraphicsAt = withIfcDimensionLabels(services.dimensionGraphicsAt, ifcDataStore, drawing?.lines ?? []);
+  const writerDimensionGraphicsAt = withIfcDimensionLabels(services.dimensionGraphicsAt, ifcDataStore, drawing?.lines ?? []);
   // Georef inputs for the DXF export (PR #1871 review, P1): placement edits
   // applied in CesiumPlacementEditor live in `georefMutations` (per model
   // id), not in `ifcDataStore`, and in a federation the georef frame is the
@@ -216,7 +216,7 @@ export function createDrawingExport({
     // this transform doesn't map points at all — the SVG's own
     // width/height-vs-viewBox ratio does the scaling).
     // Same scale as the viewport below, so a negative or NaN scale cannot size the dimensions differently.
-    const dims = dimensionGraphicsAt(svgExportScale(displayOptions.scale), sectionPlane.axis); // the viewBox must hold them too
+    const dims = writerDimensionGraphicsAt(svgExportScale(displayOptions.scale), sectionPlane.axis); // the viewBox must hold them too
     const viewport = computeSvgExportViewport(boundsWithDimensions(bounds, dims), displayOptions.scale, sectionPlane.axis);
     const { widthMm: svgWidthMm, heightMm: svgHeightMm, viewBoxMinX, viewBoxMinY, viewBoxWidth: viewWidth, viewBoxHeight: viewHeight, flipX, flipY, effectiveScale } = viewport;
 
@@ -549,7 +549,7 @@ export function createDrawingExport({
     }
 
     svg += elementTagsSvg(resolvedElementTags(drawing), modelToPaper, 3.5);
-    svg += dimensionsToSvg(dimensionGraphicsAt(1000 / scaleFactor, { flipX, flipY }), modelToPaper, (mm) => mm);
+    svg += dimensionsToSvg(writerDimensionGraphicsAt(1000 / scaleFactor, { flipX, flipY }), modelToPaper, (mm) => mm);
     svg += '  </g>\n\n';
     // Render frame (on top of drawing content)
     const frameResult = renderFrame(activeSheet.paper, activeSheet.frame);
@@ -646,7 +646,7 @@ export function createDrawingExport({
       // georeference transform as the cut.
       polylineLayers: [...(displayOptions.showScanSection ? scanOutlineDxfLayers(scanSection.outline) : []), ...markups.polylineLayers],
       textLayers: markups.textLayers, // text boxes, area labels, revision clouds (#12678)
-      dimensions: dimensionGraphicsAt(displayOptions.scale, sectionPlane.axis),
+      dimensions: writerDimensionGraphicsAt(displayOptions.scale, sectionPlane.axis),
     });
     const stem = `section-${sectionPlane.axis}-${sectionPlane.position}`;
     const artifact = createDxfDownload(dxf, `${stem}.dxf`);
@@ -808,7 +808,7 @@ export function createDrawingExport({
     // about zero, which is not the case for a model at ordinary world
     // coordinates (showstopper found on PR #2119).
     const currentAxis = sectionPlane.axis;
-    const dimensionSnapshot = dimensionGraphicsAt(effectiveScale, currentAxis);
+    const dimensionSnapshot = writerDimensionGraphicsAt(effectiveScale, currentAxis);
     let layout: PdfScaleLayout;
     try { layout = computePdfSectionLayout(boundsWithDimensions(drawing.bounds, dimensionSnapshot), currentAxis, effectiveScale, 10); }
     catch (err) { throw new InvalidPdfScaleError(err instanceof Error ? err.message : String(err)); }

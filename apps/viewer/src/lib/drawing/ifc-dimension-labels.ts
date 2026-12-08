@@ -12,7 +12,7 @@
  * The writers draw only the text: the line is the annotation's own.
  */
 
-import { extractAllEntityAttributes, type IfcDataStore } from '@ifc-lite/parser';
+import { extractEntityAttributesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
 import { getIfcLengthUnitScale } from '@/lib/geo/effective-georef';
 import type { Dimension2D } from '@/store/slices/drawing2DDimensions';
 
@@ -25,26 +25,28 @@ export interface OwnedSegment {
   end: Pt;
 }
 
+/** Per store, whether an express id is a DIMENSION annotation: each annotation's record is read once. */
+const dimensionVerdicts = new WeakMap<IfcDataStore, Map<number, boolean>>();
+
 /**
  * Bonsai on IFC4 names the kind in `ObjectType` (IFC4 `IfcAnnotation` has no
- * `PredefinedType`). It is not a column of the client store, so each annotation
- * is read once. IFC4X3's `PredefinedType` is not named by the reader yet (#13101).
+ * `PredefinedType`), which is not a column of the client store. IFC4X3's
+ * `PredefinedType` is not named by the attribute reader yet (#13101).
  */
-function dimensionAnnotationTest(store: IfcDataStore): (id: number) => boolean {
-  const memo = new Map<number, boolean>();
-  return (id) => {
-    let hit = memo.get(id);
-    if (hit === undefined) {
-      hit = store.entities.getTypeName(id) === 'IfcAnnotation' && extractAllEntityAttributes(store, id)
-        .some(({ name, value }) => name === 'ObjectType' && String(value).trim().toUpperCase() === 'DIMENSION');
-      memo.set(id, hit);
-    }
-    return hit;
-  };
+function isDimensionAnnotation(store: IfcDataStore, id: number): boolean {
+  let verdicts = dimensionVerdicts.get(store);
+  if (!verdicts) dimensionVerdicts.set(store, verdicts = new Map());
+  let hit = verdicts.get(id);
+  if (hit === undefined) {
+    hit = store.entities.getTypeName(id) === 'IfcAnnotation'
+      && extractEntityAttributesOnDemand(store, id).objectType.trim().toUpperCase() === 'DIMENSION';
+    verdicts.set(id, hit);
+  }
+  return hit;
 }
 
 /** A length in metres in the project length unit, to the nearest millimetre: `4262` for mm, `4.262` for m. */
-export function formatProjectLength(metres: number, lengthUnitScale: number): string {
+function formatProjectLength(metres: number, lengthUnitScale: number): string {
   const scale = Number.isFinite(lengthUnitScale) && lengthUnitScale > 0 ? lengthUnitScale : 1;
   const decimals = Math.min(6, Math.max(0, Math.ceil(Math.log10(scale / 0.001) - 1e-9)));
   return (metres / scale).toFixed(decimals);
@@ -58,14 +60,13 @@ function segmentKey(a: Pt, b: Pt): string {
 }
 
 /** One label per distinct segment of a DIMENSION annotation, in drawing metres. */
-export function ifcDimensionLabels(store: IfcDataStore | null | undefined, segments: Iterable<OwnedSegment>): Dimension2D[] {
+export function ifcDimensionLabels(store: IfcDataStore | null | undefined, segments: readonly OwnedSegment[]): Dimension2D[] {
   if (!store) return [];
-  const isDimension = dimensionAnnotationTest(store);
   const unitScale = getIfcLengthUnitScale(store);
   const seen = new Set<string>();
   const labels: Dimension2D[] = [];
   for (const { owner, start: a, end: b } of segments) {
-    if (owner === undefined || !isDimension(owner)) continue;
+    if (owner === undefined || !isDimensionAnnotation(store, owner)) continue;
     const length = Math.hypot(b.x - a.x, b.y - a.y);
     if (!Number.isFinite(length) || length <= 0) continue;
     const key = segmentKey(a, b);
@@ -81,8 +82,6 @@ export function ifcDimensionLabels(store: IfcDataStore | null | undefined, segme
 }
 
 /** The segments of the drawing's own IfcAnnotation lines (symbolic plan mode). */
-export function* drawingAnnotationSegments(lines: Iterable<{ line: { start: Pt; end: Pt }; entityId?: number; ifcType?: string }>): Iterable<OwnedSegment> {
-  for (const { line, entityId, ifcType } of lines) {
-    if (ifcType === 'IfcAnnotation') yield { owner: entityId, start: line.start, end: line.end };
-  }
+export function drawingAnnotationSegments(lines: readonly { line: { start: Pt; end: Pt }; entityId?: number; ifcType?: string }[]): OwnedSegment[] {
+  return lines.filter((l) => l.ifcType === 'IfcAnnotation').map((l) => ({ owner: l.entityId, start: l.line.start, end: l.line.end }));
 }

@@ -21,6 +21,8 @@ import type { Dimension2D } from '@/store/slices/drawing2DDimensions';
 /** Paper scale denominator (100 for 1:100) and the section flip (or the axis to derive it from) an export draws with. */
 export type ExportDimensionGraphics = (paperScale: number, flip: SectionAxis | { flipX: boolean; flipY: boolean }) => DimensionGraphics[];
 
+const resolveFlip = (flip: Parameters<ExportDimensionGraphics>[1]) => (typeof flip === 'string' ? axisFlipForSection(flip) : flip);
+
 /**
  * The graphics of the dimensions the drawing exports carry: those on the cut
  * now drawn (`exportableDimensions`), formatted with the viewer's length unit.
@@ -39,7 +41,7 @@ export function createExportDimensionGraphics(measurements: readonly {
     ], {
       paperScale,
       format,
-      flip: typeof flip === 'string' ? axisFlipForSection(flip) : flip,
+      flip: resolveFlip(flip),
     });
 }
 
@@ -58,7 +60,7 @@ export function withIfcDimensionLabels(
     const placed = dimensionGraphicsList(labels, {
       paperScale,
       format: () => '',
-      flip: typeof flip === 'string' ? axisFlipForSection(flip) : flip,
+      flip: resolveFlip(flip),
     });
     return [...graphicsAt(paperScale, flip), ...placed.map((g) => ({ ...g, labelOnly: true }))];
   };

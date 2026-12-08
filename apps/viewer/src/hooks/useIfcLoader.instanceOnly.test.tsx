@@ -78,3 +78,48 @@ for (const flat of [false, true]) {
     assert.equal(useViewerStore.getState().models.get(id)?.loadState, 'complete');
   });
 }
+
+it('exact shard-only first batch under the global instance plan publishes a first frame, once', { skip }, async () => {
+  assert.ok(hook);
+  let release!: () => void, delivered = false;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const milestones: string[] = [], startLoad = loadTracer.startLoad.bind(loadTracer);
+  mock.method(loadTracer, 'startLoad', (...args: Parameters<typeof startLoad>) => {
+    const trace = startLoad(...args), milestone = trace.milestone.bind(trace);
+    mock.method(trace, 'milestone', (...mark: Parameters<typeof milestone>) => {
+      if (mark[0] === 'geometry.firstAppend' || mark[0] === 'geometry.firstVisible') milestones.push(mark[0]);
+      return milestone(...mark);
+    });
+    return trace;
+  });
+  mock.method(GeometryProcessor.prototype, 'processAdaptive', async function* (this: GeometryProcessor): AsyncGenerator<StreamingGeometryEvent> {
+    yield { type: 'start', totalEstimate: 1 };
+    this.onGlobalInstancingDecision?.(true); // the pool armed the plan (prepass columns)
+    yield { type: 'batch', meshes: [], instancedShards: [buildShardBytes(31)], coordinateInfo, totalSoFar: 1 };
+    yield { type: 'batch', meshes: [], instancedShards: [buildShardBytes(32)], coordinateInfo, totalSoFar: 2 };
+    delivered = true; await held;
+    yield { type: 'batch', meshes: [mesh], coordinateInfo, totalSoFar: 3 };
+    yield { type: 'complete', coordinateInfo, totalMeshes: 3 };
+  });
+  const state = useViewerStore.getState(), calls: string[] = [];
+  const append = state.appendGeometryBatch;
+  const offShards = subscribeInstancedShards(event => { if (event.kind === 'enqueued') calls.push('shards'); });
+  await act(async () => useViewerStore.setState({
+    appendGeometryBatch: (...args: Parameters<typeof append>) => { calls.push(`append:${args[1].length}`); return append(...args); },
+  }));
+  await settle();
+  const id = crypto.randomUUID(), pending = hook.loadFile(blankFile('METRE'), { kind: 'primary', modelId: id });
+  try {
+    await waitFor(() => delivered, 'loader consumed the shard-only batches');
+    await waitFor(() => milestones.includes('geometry.firstVisible'), 'first frame from the first shard-only batch');
+    assert.deepEqual(calls, ['shards', 'append:0', 'shards'], 'only the first shard-only batch publishes; later ones keep the flat throttle');
+    assert.deepEqual(milestones, ['geometry.firstAppend', 'geometry.firstVisible']);
+    assert.deepEqual(useViewerStore.getState().models.get(id)?.geometryResult?.coordinateInfo.shiftedBounds, bounds);
+  } finally {
+    release(); await act(async () => pending);
+    offShards();
+    await act(async () => useViewerStore.setState({ appendGeometryBatch: append }));
+  }
+  assert.ok(calls.includes('append:1'), 'the flat mesh still appends');
+  assert.equal(useViewerStore.getState().models.get(id)?.loadState, 'complete');
+});

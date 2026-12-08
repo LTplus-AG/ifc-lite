@@ -137,12 +137,26 @@ fn an_unedited_copy_still_unifies_however_it_is_spelled() {
 
 #[test]
 fn a_storey_whose_name_differs_unifies_containers_are_shared_on_purpose() {
-    let renamed = Building { storey_name: "L1 (structure)", ..Default::default() };
+    let a = file("IFC4", &building("a", &Building::default()));
+    let b = file("IFC4", &building("b", &Building { storey_name: "L1 (structure)", ..Default::default() }));
     let opts = MergedOptions { merge_storeys: StoreyMergeStrategy::ByName, ..ifc4() };
-    let (out, warnings) = merge(&pair(building("a", &Building::default()), building("b", &renamed)), &opts);
+    let (out, stats) = export_merged_models(
+        &[
+            MergedModel { content: a.as_bytes(), id: "a".into(), included: None },
+            MergedModel { content: b.as_bytes(), id: "b".into(), included: None },
+        ],
+        &opts,
+    );
     assert_eq!(lines_of(&out, "IFCBUILDINGSTOREY").len(), 1, "{out}");
     assert_eq!(lines_of(&out, "IFCWALL").len(), 1);
-    assert!(warnings.is_empty(), "{warnings:?}");
+    assert!(stats.warnings.iter().all(|w| !w.contains("(#12648)")), "{:?}", stats.warnings);
+    assert_eq!(
+        stats.warnings.iter().filter(|w| w.contains("(#12661)")).cloned().collect::<Vec<_>>(),
+        vec![format!(
+            "1 spatial container(s) unified by GlobalId with differing attributes; the earlier model's attributes were kept (#12661): IfcBuildingStorey {} from model b",
+            guid("storey"),
+        )],
+    );
 }
 
 #[test]
@@ -1757,4 +1771,53 @@ fn reserves_no_global_id_for_a_dropped_container() {
         assert_eq!(sites, site_guids, "{out}");
         assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
     }
+}
+
+#[test]
+fn does_not_emit_container_diff_warning_for_excluded_or_dropped_empty_container() {
+    let with_space = |tag: &str, space_name: &str| {
+        let mut lines = building(tag, &Building::default());
+        lines.extend([
+            format!("#14=IFCSPACE('{}',$,'{space_name}',$,$,$,$,'Office',.ELEMENT.,.INTERNAL.,$);", guid("space1")),
+            format!("#15=IFCRELAGGREGATES('{}',$,$,$,#4,(#14));", guid(&format!("ra2{tag}"))),
+        ]);
+        file("IFC4", &lines)
+    };
+    let a = with_space("a", "Room A");
+    let b = with_space("b", "Room B");
+    let (_, hidden_stats) = export_merged_models(
+        &[
+            MergedModel { content: a.as_bytes(), id: "a".into(), included: None },
+            MergedModel { content: b.as_bytes(), id: "b".into(), included: Some(vec![1, 4, 5, 6, 7, 8]) },
+        ],
+        &ifc4(),
+    );
+    assert!(hidden_stats.warnings.iter().all(|w| !w.contains("(#12661)")), "{:?}", hidden_stats.warnings);
+
+    let empty_storey = |tag: &str, name: &str| vec![
+        format!("#1=IFCPROJECT('{}',$,'P',$,$,$,$,$,#3);", guid(&format!("pe{tag}"))),
+        "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);".into(),
+        "#3=IFCUNITASSIGNMENT((#2));".into(),
+        format!("#4=IFCBUILDINGSTOREY('{}',$,'{name}',$,$,$,$,$,.ELEMENT.,0.);", guid("emptystorey")),
+        format!("#5=IFCRELAGGREGATES('{}',$,$,$,#1,(#4));", guid(&format!("rae{tag}"))),
+    ];
+    let ea = file("IFC4", &empty_storey("a", "Empty A"));
+    let eb = file("IFC4", &empty_storey("b", "Empty B"));
+    let empty_models = [
+        MergedModel { content: ea.as_bytes(), id: "a".into(), included: None },
+        MergedModel { content: eb.as_bytes(), id: "b".into(), included: None },
+    ];
+    // Kept, the shared empty storey reports its Name diff; dropped, it is never written, so none is reported.
+    let (_, kept_stats) = export_merged_models(&empty_models, &ifc4());
+    assert_eq!(
+        kept_stats.warnings.iter().filter(|w| w.contains("(#12661)")).cloned().collect::<Vec<_>>(),
+        vec![format!(
+            "1 spatial container(s) unified by GlobalId with differing attributes; the earlier model's attributes were kept (#12661): IfcBuildingStorey {} from model b",
+            guid("emptystorey"),
+        )],
+    );
+    let opts = MergedOptions { drop_empty_containers: true, ..ifc4() };
+    let (dropped_out, dropped_stats) = export_merged_models(&empty_models, &opts);
+    assert!(lines_of(&dropped_out, "IFCBUILDINGSTOREY").is_empty(), "{dropped_out}");
+    assert!(dropped_stats.warnings.iter().all(|w| !w.contains("(#12661)")), "{:?}", dropped_stats.warnings);
 }

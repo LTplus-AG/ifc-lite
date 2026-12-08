@@ -30,8 +30,7 @@
 import type { IfcDataStore, IfcSourceBytes } from '@ifc-lite/parser';
 import { asSourceBytes, STEP_TRIVIA } from '@ifc-lite/parser';
 import type { EffectiveEntityIndex } from './effective-index.js';
-import { readStepSlots, splitTopLevelListItems } from './step-argument-parser.js';
-import { unwrapStepListSlot, withoutComments } from './step-comment-skip.js';
+import { readStepSlots, splitStepListBody, unwrapStepListSlot } from './step-argument-parser.js';
 import { opensStepRecord } from './step-record-frame.js';
 import { stepBytesLiteralEnd } from './step-ref-scan.js';
 import { readRelationshipSlotLowerBound } from './relationship-slot-bounds.js';
@@ -573,12 +572,9 @@ export function filterHiddenRefsFromRelationshipLine(
   const nextAttrs: string[] = [];
   for (let index = 0; index < attrs.length; index++) {
     const rawAttr = attrs[index];
-    const attr = rawAttr.trim();
-    const leading = rawAttr.slice(0, rawAttr.indexOf(attr));
-    const trailing = rawAttr.slice(rawAttr.indexOf(attr) + attr.length);
     const list = unwrapStepListSlot(rawAttr);
     if (list !== null) {
-      const items = withoutComments(list.inner) === '' ? [] : splitTopLevelListItems(list.inner);
+      const items = splitStepListBody(list.body);
       const survivors = items.filter((item) => {
         const refMatch = item.match(BARE_REF_RE);
         return !(refMatch && isExcluded(Number(refMatch[1])));
@@ -606,9 +602,12 @@ export function filterHiddenRefsFromRelationshipLine(
       continue;
     }
 
+    const attr = rawAttr.trim();
     const refMatch = attr.match(BARE_REF_RE);
     if (refMatch && isExcluded(Number(refMatch[1]))) {
       if (isOptionalTrailingRef(entityType, attrs.length, index)) {
+        const leading = rawAttr.slice(0, rawAttr.indexOf(attr));
+        const trailing = rawAttr.slice(rawAttr.indexOf(attr) + attr.length);
         changed = true;
         nextAttrs.push(`${leading}$${trailing}`);
         continue;
@@ -743,17 +742,16 @@ export function relationshipRefsSurviveExclusion(
 export function refGroupFromArg(attr: string): number | number[] | undefined {
   const list = unwrapStepListSlot(attr);
   if (list !== null) {
-    const items = withoutComments(list.inner) === '' ? [] : splitTopLevelListItems(list.inner);
     const ids: number[] = [];
     let hasNonRefItem = false;
-    for (const item of items) {
+    for (const item of splitStepListBody(list.body)) {
       const refMatch = item.match(BARE_REF_RE);
       if (refMatch) ids.push(Number(refMatch[1]));
       else hasNonRefItem = true;
     }
     return hasNonRefItem ? undefined : ids;
   }
-  const refMatch = attr.match(BARE_REF_RE);
+  const refMatch = attr.trim().match(BARE_REF_RE);
   return refMatch ? Number(refMatch[1]) : undefined;
 }
 

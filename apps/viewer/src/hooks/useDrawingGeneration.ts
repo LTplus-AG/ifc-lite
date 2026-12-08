@@ -199,8 +199,8 @@ export function useDrawingGeneration({
     elementToStorey: ReadonlyMap<number, number>;
   }>());
 
-  // Symbolic data is parsed for a single (legacy) model only, so only there can a meshless model
-  // still have annotation linework to draw (#12725).
+  // Only a single (legacy) model may draw a meshless, annotation-only plan (#12725); a federated
+  // meshless model still clears the drawing.
   const symbolicPlanPossible = displayOptions.useSymbolicRepresentations && !!ifcDataStore?.source && models.size === 0;
 
   const computeDrawing = useCallback(async (isRegenerate = false, isCurrent: () => boolean = () => true) => { if (isGeometryHeld(useViewerStore.getState())) return;
@@ -518,11 +518,15 @@ export function useDrawingGeneration({
 
       // The view-depth slab for IfcAnnotation / IfcGridAxis symbolic lines (see the cull below).
       const inAnnotationSlab = annotationSlab(sectionPlane, axis, position, ANNOTATION_VIEW_DEPTH);
+      // Symbolic lines carry the symbolic store's local ids; meshes and `keep` use global ids.
+      const liveModels = useViewerStore.getState().models;
+      const symbolicModelId = [...liveModels].find(([, m]) => m.ifcDataStore === symbolicStore)?.[0];
+      const toGlobal = (id: number) => symbolicModelId ? toGlobalIdFromModels(liveModels, symbolicModelId, id) : id;
       // A plan's curve-only IfcAnnotation is never cut: the slab plus the meshes' hiding, isolation
       // and class visibility scope it (#12725). Other sections keep dropping it, its symbolic points
       // being in the plan's frame only.
       const annotationInPlan = (line: SymbolicDrawingLine) => line.ifcType === 'IfcAnnotation' && axis === 'y' && !sectionPlane.custom
-        && line.entityId !== undefined && keep({ expressId: line.entityId, ifcType: line.ifcType, geometryClass: 0 });
+        && line.entityId !== undefined && keep({ expressId: toGlobal(line.entityId), ifcType: line.ifcType, geometryClass: 0 });
 
       // If visibility filtered every mesh out, clear the drawing, unless a visible in-slab plan
       // annotation remains to be drawn (it has no mesh to cut).
@@ -664,20 +668,16 @@ export function useDrawingGeneration({
         // floors not intersected by the section plane drop out. A plan's curve-only IfcAnnotation is
         // never cut: the view-depth slab plus the meshes' hiding, isolation and class visibility scope
         // it (#12725). Local symbolic ids become global ids for federated models.
-        const liveModels = useViewerStore.getState().models;
-        const symbolicModelId = [...liveModels].find(([, m]) => m.ifcDataStore === symbolicStore)?.[0];
-        const toGlobal = (id: number) => symbolicModelId ? toGlobalIdFromModels(liveModels, symbolicModelId, id) : id;
         const authoredLocalIds = new Set<number>();
         const relevantSymbolicLines: SymbolicDrawingLine[] = [];
         const entitiesWithRelevantSymbols = new Set<number>();
         for (const line of annotationCulled) {
           if (line.entityId === undefined) continue;
           const globalId = toGlobal(line.entityId);
-          const globalLine = globalId === line.entityId ? line : { ...line, entityId: globalId };
-          if (!annotationInPlan(globalLine) && !cutEntityIds.has(globalId)) continue;
+          if (!annotationInPlan(line) && !cutEntityIds.has(globalId)) continue;
           authoredLocalIds.add(line.entityId);
           entitiesWithRelevantSymbols.add(globalId);
-          relevantSymbolicLines.push(globalLine);
+          relevantSymbolicLines.push(globalId === line.entityId ? line : { ...line, entityId: globalId });
         }
 
         // Align symbolic geometry with section cut geometry using bounding box matching

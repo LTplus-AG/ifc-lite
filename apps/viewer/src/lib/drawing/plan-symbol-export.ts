@@ -13,6 +13,7 @@ import type { jsPDF } from 'jspdf';
 import { pdfColor, type PdfColor } from '@/lib/export/pdf-color';
 import { pdfLineStyleFor } from '@/lib/export/pdf-line-style';
 import { isPagePoint } from '@/lib/export/section-pdf-cut-polygons';
+import type { CutPolygonStyleContext } from '@/components/viewer/drawing/cut-polygon-style';
 
 type MapPoint = (x: number, y: number) => { x: number; y: number };
 
@@ -27,6 +28,18 @@ const DEFAULT_STROKE = '#000000';
 const DEFAULT_LINE_WEIGHT = 0.25;
 const finite = (p: { x: number; y: number }) => Number.isFinite(p.x) && Number.isFinite(p.y);
 const roundOpacity = (value: number) => Math.round(Math.min(1, value) * 100) / 100;
+
+/** Per-symbol stroke from the graphic overrides, or undefined (default stroke) when they are off. */
+export const planSymbolStyleFor = (styleContext: CutPolygonStyleContext) =>
+  styleContext.overridesEnabled
+    ? (symbol: { entityId: number; ifcType: string }): PlanSymbolExportStyle => {
+        const { style } = styleContext.overrideEngine.applyOverrides(
+          { expressId: symbol.entityId, ifcType: symbol.ifcType, properties: styleContext.getElementProperties(symbol.entityId) },
+          { strokeColor: DEFAULT_STROKE, lineWeight: DEFAULT_LINE_WEIGHT },
+        );
+        return { strokeColor: style.strokeColor, lineWeight: style.lineWeight };
+      }
+    : undefined;
 
 function resolveExportStyle(resolved: string | PlanSymbolExportStyle | undefined, defaultWeight: number): PlanSymbolExportStyle {
   if (typeof resolved === 'object' && resolved !== null) {

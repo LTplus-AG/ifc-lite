@@ -15,7 +15,7 @@ import { toast } from '@/components/ui/toast';
 import { useTranslation, type UseTranslationResult } from '@/i18n';
 import { recordActivity } from '@/lib/activity/activity-journal';
 import { pdfLineStyleFor } from '@/lib/export/pdf-line-style';
-import { drawPlanSymbolsPdf, planSymbolsSvg, snapshotPlanSymbolStyles } from '@/lib/drawing/plan-symbol-export';
+import { drawPlanSymbolsPdf, planSymbolStyleFor, planSymbolsSvg, snapshotPlanSymbolStyles } from '@/lib/drawing/plan-symbol-export';
 import {
   GraphicOverrideEngine,
   renderFrame,
@@ -192,17 +192,6 @@ export function createDrawingExport({
       getElementProperties: makePropertiesGetter(models, ifcDataStore, mutationViews),
     };
   };
-
-  const planSymbolStyleFor = (styleContext: CutPolygonStyleContext) =>
-    styleContext.overridesEnabled
-      ? (symbol: { entityId: number; ifcType: string }) => {
-          const { style } = styleContext.overrideEngine.applyOverrides(
-            { expressId: symbol.entityId, ifcType: symbol.ifcType, properties: styleContext.getElementProperties(symbol.entityId) },
-            { strokeColor: '#000000', lineWeight: 0.25 },
-          );
-          return { strokeColor: style.strokeColor, lineWeight: style.lineWeight };
-        }
-      : undefined;
 
   // A nonempty outer ring produces no path when a mapped vertex is non-finite.
   const cutPolygonWarnings = (styled: ReadonlyArray<{ polygon: { polygon: { outer: readonly unknown[] } }; geometry: string }>): string[] => {

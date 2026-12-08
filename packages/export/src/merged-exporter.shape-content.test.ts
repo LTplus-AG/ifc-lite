@@ -15,12 +15,24 @@ import { MergedExporter, type MergeModelInput } from './merged-exporter.js';
 import { stepRecordHead } from './step-record-frame.js';
 
 const WALL = '3nZ2y9nY9FExK3Wg9nLvXP';
+const WALL_TYPE = '2nZ2y9nY9FExK3Wg9nLvXP';
 
-/** A project with a placed, shaped wall; `point` is the wall's placement origin, `depth` its extrusion depth, `slots` its placement and shape. */
-async function model(id: string, point: string, depth: string, slots: string): Promise<MergeModelInput> {
+async function file(id: string, lines: string[]): Promise<MergeModelInput> {
   const text = [
     'ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION((''),'2;1');",
     "FILE_NAME('m.ifc','2026-01-01T00:00:00',(''),(''),'t','t','');", "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;',
+    ...lines, 'ENDSEC;', 'END-ISO-10303-21;',
+  ].join('\n');
+  const dataStore = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer as ArrayBuffer);
+  return { id, name: id, dataStore };
+}
+
+/**
+ * A project with a placed, shaped wall; `point` is the wall's placement origin, `depth` its extrusion depth, `slots` its placement and shape,
+ * and a wall type whose representation map extrudes `mapDepth`.
+ */
+function model(id: string, point: string, depth: string, slots: string, mapDepth = '2.'): Promise<MergeModelInput> {
+  return file(id, [
     '#1=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
     '#2=IFCUNITASSIGNMENT((#1));',
     '#10=IFCCARTESIANPOINT((0.,0.,0.));',
@@ -40,16 +52,17 @@ async function model(id: string, point: string, depth: string, slots: string): P
     '#24=IFCPRODUCTDEFINITIONSHAPE($,$,(#23));',
     `#25=IFCWALL('${WALL}',$,'Wall',$,$,${slots},'W-1',.STANDARD.);`,
     "#26=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1P',$,$,$,(#25),#15);",
-    'ENDSEC;', 'END-ISO-10303-21;',
-  ].join('\n');
-  const dataStore = await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer as ArrayBuffer);
-  return { id, name: id, dataStore };
+    `#30=IFCEXTRUDEDAREASOLID(#20,#11,#21,${mapDepth});`,
+    "#31=IFCSHAPEREPRESENTATION(#12,'Body','SweptSolid',(#30));",
+    '#32=IFCREPRESENTATIONMAP(#11,#31);',
+    `#33=IFCWALLTYPE('${WALL_TYPE}',$,'T',$,$,$,(#32),$,$,.STANDARD.);`,
+  ]);
 }
 
 const placed = (id: string) => model(id, '1.,0.,0.', '3.', '#19,#24');
 
-/** The written walls and the #12648 warnings, after checking the async writer writes the same bytes. */
-async function merge(a: Promise<MergeModelInput>, b: Promise<MergeModelInput>): Promise<{ walls: string[]; warnings: string[] }> {
+/** The written records of `type` and the #12648 warnings, after checking the async writer writes the same bytes. */
+async function merge(a: Promise<MergeModelInput>, b: Promise<MergeModelInput>, type = 'IFCWALL'): Promise<{ walls: string[]; warnings: string[] }> {
   const models = [await a, await b];
   vi.useFakeTimers({ toFake: ['Date'] });
   try {
@@ -58,7 +71,7 @@ async function merge(a: Promise<MergeModelInput>, b: Promise<MergeModelInput>): 
     expect(new TextDecoder().decode((await new MergedExporter(models).exportAsync({ schema: 'IFC4' })).content)).toBe(content);
     const walls = content.split('\n').filter(line => {
       const head = stepRecordHead(line);
-      return head !== null && line.slice(head.typeStart, head.typeEnd).toUpperCase() === 'IFCWALL';
+      return head !== null && line.slice(head.typeStart, head.typeEnd).toUpperCase() === type;
     });
     return { walls, warnings: result.stats.warnings.filter(w => w.includes('(#12648)')) };
   } finally {
@@ -66,8 +79,8 @@ async function merge(a: Promise<MergeModelInput>, b: Promise<MergeModelInput>): 
   }
 }
 
-const keptApart = (warnings: string[]) =>
-  warnings.some(w => w.startsWith("1 record(s) repeat an earlier model's GlobalId") && w.endsWith(WALL));
+const keptApart = (warnings: string[], guid = WALL) =>
+  warnings.some(w => w.startsWith("1 record(s) repeat an earlier model's GlobalId") && w.endsWith(guid));
 
 describe('merged export compares a repeated product\'s placement and shape (#13040)', () => {
   it('keeps apart a wall whose only edit is a moved placement point', async () => {
@@ -97,5 +110,27 @@ describe('merged export compares a repeated product\'s placement and shape (#130
       expect(walls).toHaveLength(1);
       expect(warnings).toEqual([]);
     }
+  });
+
+  it('keeps apart a wall type whose only edit is its representation map', async () => {
+    const { walls: types, warnings } = await merge(placed('a'), model('b', '1.,0.,0.', '3.', '#19,#24', '5.'), 'IFCWALLTYPE');
+    expect(types).toHaveLength(2);
+    expect(keptApart(warnings, WALL_TYPE)).toBe(true);
+  });
+
+  it('still unifies a wall whose mesh is past the content-key size budget', async () => {
+    const points = Array.from({ length: 100_000 }, (_, n) => `(${n}.,1.,2.)`).join(',');
+    const meshed = (id: string) => file(id, [
+      '#1=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);', '#2=IFCUNITASSIGNMENT((#1));',
+      '#10=IFCCARTESIANPOINT((0.,0.,0.));', '#11=IFCAXIS2PLACEMENT3D(#10,$,$);',
+      "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+      "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9P',$,'Project',$,$,$,$,(#12),#2);",
+      `#20=IFCCARTESIANPOINTLIST3D((${points}));`, '#21=IFCTRIANGULATEDFACESET(#20,$,.T.,((1,2,3)),$);',
+      "#22=IFCSHAPEREPRESENTATION(#12,'Body','Tessellation',(#21));", '#23=IFCPRODUCTDEFINITIONSHAPE($,$,(#22));',
+      `#25=IFCWALL('${WALL}',$,'Wall',$,$,$,#23,'W-1',.STANDARD.);`,
+    ]);
+    const { walls, warnings } = await merge(meshed('a'), meshed('b'));
+    expect(walls).toHaveLength(1);
+    expect(warnings).toEqual([]);
   });
 });

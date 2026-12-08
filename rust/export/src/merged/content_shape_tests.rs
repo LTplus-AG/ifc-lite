@@ -103,3 +103,52 @@ fn a_shared_record_is_digested_once_and_a_long_chain_needs_no_depth_cap() {
 fn anything_but_a_product_has_no_slots() {
     assert_eq!(slots_of(WALL, 11), Some([None, None]));
 }
+
+#[test]
+fn a_mesh_past_the_key_budget_is_still_digested() {
+    let points: Vec<String> = (0..100_000).map(|n| format!("({n}.,1.,2.)")).collect();
+    let list = format!("#1=IFCCARTESIANPOINTLIST3D(({}));", points.join(","));
+    assert!(list.len() > 1024 * 1024);
+    let lines = [
+        list.as_str(),
+        "#2=IFCTRIANGULATEDFACESET(#1,$,.T.,((1,2,3)),$);",
+        "#3=IFCSHAPEREPRESENTATION($,'Body','Tessellation',(#2));",
+        "#4=IFCPRODUCTDEFINITIONSHAPE($,$,(#3));",
+        "#5=IFCWALL('3nZ2y9nY9FExK3Wg9nLvXP',$,'Wall',$,$,$,#4,'W-1',.STANDARD.);",
+    ];
+    let slots = slots_of(&lines, 5).expect("size alone does not leave a product unverified");
+    assert!(slots[1].is_some());
+}
+
+#[test]
+fn a_type_products_representation_maps_are_its_second_slot() {
+    let mut lines = WALL.to_vec();
+    lines.push("#20=IFCREPRESENTATIONMAP(#2,#11);");
+    lines.push("#21=IFCWALLTYPE('2nZ2y9nY9FExK3Wg9nLvXP',$,'T',$,$,$,(#20),$,$,.STANDARD.);");
+    let deeper = {
+        let mut l = lines.clone();
+        l[9] = "#10=IFCEXTRUDEDAREASOLID(#8,#2,#9,4.);";
+        l
+    };
+    let (a, b) = (slots_of(&lines, 21).unwrap(), slots_of(&deeper, 21).unwrap());
+    assert!(a[0].is_none() && a[1].is_some());
+    assert_ne!(a[1], b[1]);
+    let mut unset = lines.clone();
+    unset[14] = "#21=IFCWALLTYPE('2nZ2y9nY9FExK3Wg9nLvXP',$,'T',$,$,$,$,$,$,.STANDARD.);";
+    assert_eq!(slots_of(&unset, 21), Some([None, None]));
+}
+
+#[test]
+fn an_exporter_stratum_alias_is_a_product() {
+    let lines = edited(12, "#13=IFCSOLIDSTRATUM('3nZ2y9nY9FExK3Wg9nLvXP',$,'S',$,$,#7,#12,$);");
+    assert!(slots_of(&lines, 13).unwrap().iter().all(Option::is_some));
+}
+
+#[test]
+fn every_record_on_the_path_to_a_cycle_is_memoised_unverified() {
+    let records = model(&edited(3, "#4=IFCLOCALPLACEMENT(#7,#2);"));
+    let mut memo = Digests::new();
+    assert_eq!(shape_slots(&records[&13], &|n| records.get(&n).map(Vec::as_slice), &mut memo), None);
+    assert_eq!(memo.get(&7), Some(&None));
+    assert_eq!(memo.get(&4), Some(&None));
+}

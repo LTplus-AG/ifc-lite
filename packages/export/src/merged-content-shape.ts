@@ -3,38 +3,39 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * A repeated product's `ObjectPlacement` and `Representation`, compared by the
- * content of the records they reach (#13040). Twin of
- * `rust/export/src/merged/content_shape.rs`.
+ * A repeated product's `ObjectPlacement` and `Representation`, and a type
+ * product's `RepresentationMaps`, compared by the content of the records they
+ * reach (#13040). Twin of `rust/export/src/merged/content_shape.rs`.
  *
- * `stepContentKey` reads both slots as positions, so a later copy whose only
+ * `stepContentKey` reads these slots as positions, so a later copy whose only
  * edit was a moved placement point or a deeper extrusion keyed equal and was
  * unified onto the earlier record: the edit was lost. Each slot is now a
  * digest of the record graph it names:
  *
- * - each record in the graph is normalised by `stepContentKey`, then joined
- *   with what its references are, in order: the digest of a referenced
- *   record, or `$`;
- * - a reference to a rooted entity is a position: it is matched by its own
- *   GlobalId. Representation contexts are followed, as a shape in a context
- *   the merge keeps apart sits in another frame;
+ * - each record in the graph is normalised by `stepRecordKey` (the record's
+ *   own key, with no size budget: a mesh's point list alone can pass it),
+ *   then joined with what its references are, in order: the digest of a
+ *   referenced record, or `$`;
+ * - a reference to a rooted entity is a position, as in `stepContentKey`.
+ *   Representation contexts are followed, as a shape in a context the merge
+ *   keeps apart sits in another frame;
  * - a digest depends only on the record, so it is memoised per model: a
  *   model's geometry is read at most once however many products share it.
  *   The walk is iterative, so a long chain needs no depth cap. A cycle, or a
- *   number `stepContentKey` cannot verify, leaves the product unverified, and
- *   an unverified product is kept apart.
+ *   number `stepRecordKey` cannot verify, leaves the product unverified (also
+ *   memoised), and an unverified product is kept apart, as in `stepContentKey`.
  *
  * An unset slot (`$`) matches any digest, so a kept product without a shape
  * can still adopt the repeat's (#12265).
  */
 
-import { deterministicGlobalId } from '@ifc-lite/parser';
+import { deterministicGlobalId, getInheritanceChainAcrossSchemas, resolveEntityNameAlias } from '@ifc-lite/parser';
 import { stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { getProductTypes } from './entity-type-sets.js';
-import { stepContentKey } from './merged-content-key.js';
+import { stepRecordKey } from './merged-content-key.js';
 import { isRootedType } from './merged-guid.js';
 import { BARE_REF_RE } from './reference-collector.js';
-import { readStepSlots } from './step-argument-parser.js';
+import { readStepSlots, splitStepListBody, unwrapStepListSlot } from './step-argument-parser.js';
 import { skipStepTrivia } from './step-slot-grammar.js';
 import { stepRecordHead } from './step-record-frame.js';
 
@@ -45,6 +46,8 @@ export type ShapeSlots = readonly (string | undefined)[];
 
 /** `IfcProduct.ObjectPlacement` and `.Representation`, the same slots in IFC2X3, IFC4 and IFC4X3. */
 const SLOTS = [5, 6];
+/** `IfcTypeProduct.RepresentationMaps`, the same slot in IFC2X3, IFC4 and IFC4X3. */
+const REPRESENTATION_MAPS = 6;
 /** What a reference the walk does not follow becomes. */
 const POSITION = '#';
 /** What a reference with no record becomes. */
@@ -56,13 +59,31 @@ const typeOf = (text: string): string => {
 };
 
 /**
- * `record`'s placement and representation digests (both unset for anything
- * but a product), or `null` when a graph could not be verified. `line`
- * resolves an id to its record in the same model; `memo` is that model's.
+ * `record`'s placement and representation digests (a type product's
+ * representation maps in the second slot; both unset for anything else), or
+ * `null` when a graph could not be verified. `line` resolves an id to its
+ * record in the same model; `memo` is that model's.
  */
 export function shapeSlots(record: string, line: (id: number) => string | undefined, memo: ShapeDigests): ShapeSlots | null {
-  const parsed = readStepSlots(record);
-  if (parsed === null || !getProductTypes().has(parsed.type)) return [undefined, undefined];
+  // The type first, from the head alone: most repeats are not products, and some are long relationships.
+  const type = resolveEntityNameAlias(typeOf(record)).toUpperCase();
+  const product = getProductTypes().has(type);
+  const typeProduct = !product && getInheritanceChainAcrossSchemas(type).includes('IfcTypeProduct');
+  const parsed = product || typeProduct ? readStepSlots(record) : null;
+  if (parsed === null) return [undefined, undefined];
+  if (typeProduct) {
+    const list = parsed.slots[REPRESENTATION_MAPS] === undefined ? null : unwrapStepListSlot(parsed.slots[REPRESENTATION_MAPS]);
+    const refs = list === null ? [] : splitStepListBody(list.body).map(item => BARE_REF_RE.exec(item));
+    // As Rust's `ref_list_at`: every item one reference, or no slot.
+    if (list === null || refs.some(ref => ref === null)) return [undefined, undefined];
+    const parts: string[] = [];
+    for (const ref of refs) {
+      const digest = digestOf(Number(ref![1]), line, memo);
+      if (digest === null) return null;
+      parts.push(digest);
+    }
+    return [undefined, deterministicGlobalId(parts.join(','))];
+  }
   const slots: (string | undefined)[] = [];
   for (const index of SLOTS) {
     const ref = parsed.slots[index] === undefined ? null : BARE_REF_RE.exec(parsed.slots[index]);
@@ -93,7 +114,7 @@ function digestOf(root: number, line: (id: number) => string | undefined, memo: 
     const text = line(id);
     if (text === undefined) return MISSING;
     if (isRootedType(typeOf(text))) return POSITION;
-    const key = stepContentKey(text, () => undefined);
+    const key = stepRecordKey(text);
     if (key === null) {
       memo.set(id, null);
       return null;
@@ -102,8 +123,13 @@ function digestOf(root: number, line: (id: number) => string | undefined, memo: 
     stack.push({ id, text: key, refs: refsOf(text), parts: [] });
     return undefined;
   };
+  // Every record still on the path reaches the unverified one.
+  const fail = (): null => {
+    for (const frame of stack) memo.set(frame.id, null);
+    return null;
+  };
   let last = enter(root);
-  if (last === null) return null;
+  if (last === null) return fail();
   for (let top = stack.at(-1); top !== undefined; top = stack.at(-1)) {
     if (last !== undefined) top.parts.push(last);
     const next = top.refs[top.parts.length];
@@ -112,7 +138,7 @@ function digestOf(root: number, line: (id: number) => string | undefined, memo: 
       last = undefined;
     } else if (next !== undefined) {
       last = enter(next);
-      if (last === null) return null;
+      if (last === null) return fail();
     } else {
       stack.pop();
       onPath.delete(top.id);

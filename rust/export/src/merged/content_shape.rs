@@ -1,24 +1,25 @@
 // SPDX-License-Identifier: MPL-2.0
-//! A repeated product's `ObjectPlacement` and `Representation`, compared by
-//! the content of the records they reach (#13040). The twin of
-//! `packages/export/src/merged-content-shape.ts`.
+//! A repeated product's `ObjectPlacement` and `Representation`, and a type
+//! product's `RepresentationMaps`, compared by the content of the records they
+//! reach (#13040). The twin of `packages/export/src/merged-content-shape.ts`.
 //!
-//! [`content_key`] reads both slots as positions, so a later copy whose only
+//! [`content_key`](super::content_key::content_key) reads these slots as positions, so a later copy whose only
 //! edit was a moved placement point or a deeper extrusion keyed equal and was
 //! unified onto the earlier record: the edit was lost. Each slot is now a
 //! digest of the record graph it names:
 //!
-//! - each record in the graph is normalised by [`content_key`], then joined
-//!   with what its references are, in order: the digest of a referenced
-//!   record, or `$`;
-//! - a reference to a rooted entity is a position: it is matched by its own
-//!   GlobalId. Representation contexts are followed, as a shape in a context
-//!   the merge keeps apart sits in another frame;
+//! - each record in the graph is normalised by [`record_key`] (the record's
+//!   own key, with no size budget: a mesh's point list alone can pass it),
+//!   then joined with what its references are, in order: the digest of a
+//!   referenced record, or `$`;
+//! - a reference to a rooted entity is a position, as in `content_key`.
+//!   Representation contexts are followed, as a shape in a context the merge
+//!   keeps apart sits in another frame;
 //! - a digest depends only on the record, so it is memoised per model: a
 //!   model's geometry is read at most once however many products share it.
 //!   The walk is iterative, so a long chain needs no depth cap. A cycle, or a
-//!   number [`content_key`] cannot verify, leaves the product unverified, and
-//!   an unverified product is kept apart.
+//!   number [`record_key`] cannot verify, leaves the product unverified (also
+//!   memoised), and an unverified product is kept apart, as in `content_key`.
 //!
 //! An unset slot (`$`) matches any digest, so a kept product without a shape
 //! can still adopt the repeat's (#12265).
@@ -29,9 +30,9 @@ use std::fmt::Write as _;
 use ifc_lite_core::guid::hash128;
 use ifc_lite_core::parser::{skip_step_trivia, StepRecord};
 use ifc_lite_core::step_encoding::step_string_literal_end;
-use ifc_lite_core::{slot, IfcType};
+use ifc_lite_core::{is_exporter_stratum_alias, slot, IfcType};
 
-use super::content_key::content_key;
+use super::content_key::record_key;
 
 /// Digests by record id, for one model; `None` when the record's graph could
 /// not be verified.
@@ -46,18 +47,29 @@ const POSITION: u128 = 0;
 /// What a reference with no record becomes.
 const MISSING: u128 = 1;
 
-/// `record`'s placement and representation digests (both `None` for anything
-/// but a product), or `None` when a graph could not be verified. `line`
-/// resolves an id to its record in the same model; `memo` is that model's.
+/// `record`'s placement and representation digests (a type product's
+/// representation maps in the second slot; both `None` for anything else), or
+/// `None` when a graph could not be verified. `line` resolves an id to its
+/// record in the same model; `memo` is that model's.
 pub(super) fn shape_slots<'m>(record: &[u8], line: &dyn Fn(u32) -> Option<&'m [u8]>, memo: &mut Digests) -> Option<Slots> {
     let mut slots: Slots = [None, None];
     let Some(parsed) = StepRecord::parse(record) else { return Some(slots) };
-    if !parsed.keyword().is_some_and(|kw| IfcType::from_str(kw).is_subtype_of(IfcType::IfcProduct)) {
-        return Some(slots);
-    }
-    for (out, index) in slots.iter_mut().zip(SLOTS) {
-        if let Some(id) = parsed.ref_at(index) {
-            *out = Some(digest(id, line, memo)?);
+    let keyword = parsed.keyword().unwrap_or("").to_ascii_uppercase();
+    let ty = IfcType::from_str(&keyword);
+    if ty.is_subtype_of(IfcType::IfcProduct) || is_exporter_stratum_alias(&keyword) {
+        for (out, index) in slots.iter_mut().zip(SLOTS) {
+            if let Some(id) = parsed.ref_at(index) {
+                *out = Some(digest(id, line, memo)?);
+            }
+        }
+    } else if ty.is_subtype_of(IfcType::IfcTypeProduct) {
+        let mut maps = Vec::new();
+        if parsed.ref_list_at(slot::IfcTypeProduct::REPRESENTATION_MAPS.index(), &mut maps).is_some() {
+            let mut parts = String::new();
+            for id in maps {
+                let _ = write!(parts, "{:x},", digest(id, line, memo)?);
+            }
+            slots[1] = Some(hash128(&parts));
         }
     }
     Some(slots)
@@ -94,7 +106,14 @@ fn digest<'m>(root: u32, line: &dyn Fn(u32) -> Option<&'m [u8]>, memo: &mut Dige
                 top.parts.push_str("$,");
                 top.next += 1;
             }
-            Some(Some(id)) => last = enter(id, line, memo, &mut stack, &mut on_path)?,
+            Some(Some(id)) => match enter(id, line, memo, &mut stack, &mut on_path) {
+                Some(part) => last = part,
+                None => {
+                    // Every record on the path reaches the unverified one.
+                    memo.extend(stack.iter().map(|frame| (frame.id, None)));
+                    return None;
+                }
+            },
             None => {
                 if let Some(frame) = stack.pop() {
                     on_path.remove(&frame.id);
@@ -124,7 +143,7 @@ fn enter<'m>(id: u32, line: &dyn Fn(u32) -> Option<&'m [u8]>, memo: &mut Digests
     if super::is_rooted_entity_type(StepRecord::parse(bytes).and_then(|r| r.keyword()).unwrap_or("")) {
         return Some(Some(POSITION));
     }
-    let Some(text) = content_key(bytes, &|_| None) else {
+    let Some(text) = record_key(bytes) else {
         memo.insert(id, None);
         return None;
     };
@@ -134,7 +153,7 @@ fn enter<'m>(id: u32, line: &dyn Fn(u32) -> Option<&'m [u8]>, memo: &mut Digests
 }
 
 /// The references and unset values inside a record's attribute list, in
-/// order: the positions [`content_key`] writes as placeholders.
+/// order: the positions [`record_key`] writes as placeholders.
 fn refs_of(record: &[u8]) -> Vec<Option<u32>> {
     let (mut refs, mut depth, mut i) = (Vec::new(), 0usize, 0usize);
     while i < record.len() {

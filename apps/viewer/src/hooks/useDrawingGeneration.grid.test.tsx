@@ -57,7 +57,7 @@ const geometry: GeometryResult = {
 const AXIS = 20;
 const TOP = 'IfcGridAxis';
 
-/** Stream pairs are (x, -z). Each axis gets its two bubble texts, the glyph then the tag, as the stream writes them. */
+/** Stream pairs are render (x, z), the plan cutter's frame. Each axis gets its two bubble texts, the glyph then the tag, as the stream writes them. */
 function symbolic(owners: Array<{ id: number; type: string; worldY: number; from: [number, number]; to: [number, number]; tag?: string }>) {
   const flat = createEmptyFlatSymbolic();
   flat.typeNames = ['IfcWall', TOP];
@@ -80,14 +80,16 @@ function symbolic(owners: Array<{ id: number; type: string; worldY: number; from
 }
 
 const WALL_LINE = { id: WALL, type: 'IfcWall', worldY: 1, from: [0, -1] as [number, number], to: [2, -1] as [number, number] };
-/** Along X at render z = -30 (stream y = 30), 5 m below the plan's cut: far outside any depth slab. */
+/** Along X at render z = 30, 5 m below the plan's cut: far outside any depth slab. */
 const PLAN_AXIS = { id: AXIS, type: TOP, worldY: -5, from: [-3, 30] as [number, number], to: [12, 30] as [number, number], tag: 'A' };
 /** Along render z, -40..40 at x = 1: it crosses the front section at z = 1 although its centroid is z = 0, outside no slab, and its elevation is -5. */
 const CROSSING_AXIS = { id: AXIS, type: TOP, worldY: -5, from: [1, 40] as [number, number], to: [1, -40] as [number, number], tag: '1' };
-/** Along X at render z = -30: parallel to the front section, never crossed. */
+/** Along X at render z = 30: parallel to the front section, never crossed. */
 const PARALLEL_AXIS = { id: AXIS, type: TOP, worldY: 0, from: [-3, 30] as [number, number], to: [12, 30] as [number, number], tag: 'B' };
 
 const FRONT: Plane = { axis: 'front', position: 50, flipped: false };
+/** The side section cuts at render x = 1 and draws render z across. */
+const SIDE: Plane = { axis: 'side', position: 50, flipped: false };
 
 interface Scene {
   meshless?: boolean;
@@ -227,5 +229,21 @@ describe('IfcGridAxis in a vertical section (#12776)', () => {
   it('draws nothing for an axis that does not cross the plane', async () => {
     assert.deepEqual(await grid(PARALLEL_AXIS, { plane: FRONT }), []);
     assert.deepEqual(await grid({ ...CROSSING_AXIS, from: [1, 90], to: [1, 50] }, { plane: FRONT }), []);
+  });
+
+  // The stream's second coordinate is render z itself, not its negation: an axis over z = 0.5..5
+  // crosses the front section at z = 1, and its mirror over z = -5..-0.5 does not.
+  it('tests the crossing at the render z the stream carries', async () => {
+    assert.equal((await grid({ ...CROSSING_AXIS, from: [1, 0.5], to: [1, 5] }, { plane: FRONT })).length, 1);
+    assert.deepEqual(await grid({ ...CROSSING_AXIS, from: [1, -5], to: [1, -0.5] }, { plane: FRONT }), []);
+  });
+
+  it('places the crossing on a side section at the axis render z, in the frame of the wall cut', async () => {
+    const drawing = await drawingFor({ flat: symbolic([WALL_LINE, { ...PARALLEL_AXIS, from: [-3, 0.5], to: [12, 0.5] }]), plane: SIDE });
+    const [symbol] = drawing.gridSymbols ?? [];
+    assert.ok(symbol, 'the crossing axis is drawn');
+    assert.equal(symbol.line.start.x, 0.5);
+    const cutXs = drawing.lines.filter((l) => l.entityId === WALL).flatMap((l) => [l.line.start.x, l.line.end.x]);
+    assert.ok(cutXs.length > 0 && cutXs.every((x) => x >= -1e-6 && x <= 2 + 1e-6), 'the wall spans render z 0..2 in the same frame');
   });
 });

@@ -340,7 +340,7 @@ export class DxfWriter {
       '0\nLTYPE\n2\nDASHED\n70\n0\n3\nDashed line\n72\n65\n73\n2\n40\n0.3\n' +
       '49\n0.2\n49\n-0.1\n';
     // Chain-dotted (long dash, dot) for design-grid axes (#12776).
-    if (usesCenter) s += '0\nLTYPE\n2\nCENTER\n70\n0\n3\nCenter line\n72\n65\n73\n4\n40\n1.0\n49\n0.6\n49\n-0.1\n49\n0.05\n49\n-0.1\n';
+    if (usesCenter) s += '0\nLTYPE\n2\nCENTER\n70\n0\n3\nCenter line\n72\n65\n73\n4\n40\n0.85\n49\n0.6\n49\n-0.1\n49\n0.05\n49\n-0.1\n';
     s += '0\nENDTAB\n';
     return s;
   }

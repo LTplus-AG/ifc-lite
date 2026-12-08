@@ -9,7 +9,7 @@ import { useViewerStore } from '@/store';
 
 /**
  * The IfcGridAxis lines of the symbolic stream as axes in the render frame. The stream
- * pairs are `(x, -z)` at the axis's elevation. An axis is two points, so its line is
+ * pairs are render `(x, z)` at the axis's elevation, the plan cutter's own frame. An axis is two points, so its line is
  * one segment.
  */
 export function gridAxesFromLines(lines: readonly SymbolicDrawingLine[]): GridAxisWorld[] {
@@ -20,14 +20,14 @@ export function gridAxesFromLines(lines: readonly SymbolicDrawingLine[]): GridAx
     const elevation = line.worldY ?? 0;
     const known = axes.get(line.entityId);
     if (known) {
-      known.end = { x: end.x, y: elevation, z: -end.y };
+      known.end = { x: end.x, y: elevation, z: end.y };
       continue;
     }
     axes.set(line.entityId, {
       entityId: line.entityId,
       tag: (line as GridAxisLine).gridTag ?? '',
-      start: { x: start.x, y: elevation, z: -start.y },
-      end: { x: end.x, y: elevation, z: -end.y },
+      start: { x: start.x, y: elevation, z: start.y },
+      end: { x: end.x, y: elevation, z: end.y },
     });
   }
   return [...axes.values()];

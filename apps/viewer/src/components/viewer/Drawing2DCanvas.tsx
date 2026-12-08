@@ -739,7 +739,7 @@ export function Drawing2DCanvas({
           ctx.setLineDash([]);
         }
 
-        drawGridSymbols(ctx, drawing.gridSymbols, modelToScreen, paperTheme.ink, 1); // design grid (#12776)
+        drawGridSymbols(ctx, drawing.gridSymbols, modelToScreen, '#000000', 1); // design grid (#12776); a sheet is always white paper
 
         // IFC annotation overlay (issue #812)
         drawIfcAnnotationsScreenSpace(

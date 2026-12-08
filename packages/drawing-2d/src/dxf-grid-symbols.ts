@@ -9,7 +9,7 @@ import type { DxfWriter } from './dxf/writer.js';
 
 /**
  * Writes the grid on its own `IFC-GRID` layer (#12776): the axis LINE on a chain-dotted
- * linetype, a CIRCLE-approximating closed POLYLINE per bubble, and the tag as centred TEXT.
+ * linetype, a CIRCLE-approximating closed POLYLINE per bubble, and the tag (when it has one) as centred TEXT.
  */
 export function writeGridSymbols(
   writer: DxfWriter,
@@ -28,7 +28,11 @@ export function writeGridSymbols(
         ring.push(map({ x: center.x + Math.cos(angle) * radius, y: center.y + Math.sin(angle) * radius }));
       }
       writer.addPolyline(ring, layer, true);
-      writer.addText(map(center), tag, tagHeight, layer, { hAlign: 'center', vAlign: 'middle' });
+      if (!tag) continue;
+      // The tag sits in the ring, so it scales with it when `map` scales (a georeferenced export).
+      const c = map(center);
+      const unit = map({ x: center.x + 1, y: center.y });
+      writer.addText(c, tag, tagHeight * Math.hypot(unit.x - c.x, unit.y - c.y), layer, { hAlign: 'center', vAlign: 'middle' });
     }
   }
 }

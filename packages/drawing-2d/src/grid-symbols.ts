@@ -80,7 +80,7 @@ function dedupe(symbols: GridSymbol[]): GridSymbol[] {
 
 /**
  * A plan draws every straight axis along its length, with a bubble just past each
- * end. Drawing space is the plan cutter's `(x, -z)`; a flipped section mirrors X.
+ * end. Drawing space is the plan cutter's `(x, z)`; a flipped section mirrors X.
  */
 export function planGridSymbols(
   axes: readonly GridAxisWorld[],
@@ -90,8 +90,8 @@ export function planGridSymbols(
   const radius = bubbleRadius(options);
   const out: GridSymbol[] = [];
   for (const axis of axes) {
-    const a = { x: flipped ? -axis.start.x : axis.start.x, y: -axis.start.z };
-    const b = { x: flipped ? -axis.end.x : axis.end.x, y: -axis.end.z };
+    const a = { x: flipped ? -axis.start.x : axis.start.x, y: axis.start.z };
+    const b = { x: flipped ? -axis.end.x : axis.end.x, y: axis.end.z };
     const length = Math.hypot(b.x - a.x, b.y - a.y);
     if (!Number.isFinite(length) || length < EPS) continue;
     const dx = (b.x - a.x) / length;

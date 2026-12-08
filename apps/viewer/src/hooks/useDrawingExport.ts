@@ -235,6 +235,7 @@ export function createDrawingExport({
     // Start building SVG
     let svg = `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg"
+     xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
      width="${svgNum(svgWidthMm, 2)}mm"
      height="${svgNum(svgHeightMm, 2)}mm"
      viewBox="${svgNum(viewBoxMinX, 4)} ${svgNum(viewBoxMinY, 4)} ${svgNum(viewWidth, 4)} ${svgNum(viewHeight, 4)}">
@@ -450,6 +451,7 @@ export function createDrawingExport({
     // Start building SVG (paper coordinates in mm)
     let svg = `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg"
+     xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
      width="${paperWidth}mm"
      height="${paperHeight}mm"
      viewBox="0 0 ${paperWidth} ${paperHeight}">

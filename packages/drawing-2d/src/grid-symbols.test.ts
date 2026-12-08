@@ -58,6 +58,27 @@ describe('grid symbols in the exports (#12776)', () => {
     expect(dxf).toContain('0\nLTYPE\n2\nCENTER\n');
   });
 
+  it('DXF writes no TEXT for an axis without a tag, like the SVG and the canvas', () => {
+    const untagged = { ...planWithGrid(), gridSymbols: [{ ...symbolA, tag: '' }] };
+    const onGrid = parseDxf(exportToDXF(untagged)).entities.filter((e) => e.layer === 'IFC-GRID');
+    expect(onGrid.filter((e) => e.kind === 'polyline')).toHaveLength(2);
+    expect(onGrid.some((e) => e.kind === 'text')).toBe(false);
+  });
+
+  it('DXF scales the tag with its bubble when the coordinate transform scales', () => {
+    const dxf = exportToDXF(planWithGrid(), { coordinateTransform: (p) => ({ x: p.x * 0.1, y: p.y * 0.1 }) });
+    const heights = [...dxf.matchAll(/0\nTEXT\n8\nIFC-GRID\n[\s\S]*?\n40\n([\d.]+)\n/g)].map((m) => Number(m[1]));
+    expect(heights).toHaveLength(2);
+    for (const h of heights) expect(h).toBeCloseTo(R * 0.1, 6);
+  });
+
+  it('the CENTER linetype states its pattern length as the sum of its elements', () => {
+    const ltype = exportToDXF(planWithGrid()).match(/0\nLTYPE\n2\nCENTER\n[\s\S]*?(?=\n0\nENDTAB)/)![0];
+    const total = Number(ltype.match(/\n40\n([\d.]+)/)![1]);
+    const elements = [...ltype.matchAll(/\n49\n(-?[\d.]+)/g)].map((m) => Math.abs(Number(m[1])));
+    expect(total).toBeCloseTo(elements.reduce((a, b) => a + b, 0), 9);
+  });
+
   it('a drawing without a grid writes no grid layer and no CENTER linetype', () => {
     expect(exportToDXF(withoutGrid())).not.toMatch(/IFC-GRID|CENTER/);
     expect(exportToSVG(withoutGrid())).not.toContain('id="grid"');

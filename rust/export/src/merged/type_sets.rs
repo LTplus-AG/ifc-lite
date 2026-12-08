@@ -14,7 +14,10 @@
 //!   `IfcRoot` header) of any skipped property/quantity set definition (#12718);
 //! - the candidates are the roots and what they name, through records that are
 //!   neither skipped, rooted, nor explicitly selected: an object a property
-//!   names is kept as is;
+//!   names is kept as is. A skipped product's `ObjectPlacement` and
+//!   `Representation` are not candidates: the TypeScript writer may adopt them
+//!   onto the kept product (`SharedProductShapes`, #12265), so both writers
+//!   leave them out of the walk and write the same records;
 //! - a candidate is withheld unless a record naming it is neither skipped,
 //!   outside the included closure, nor withheld. A set another written record
 //!   names is still written, and so is what it names; a cycle among candidates
@@ -37,6 +40,9 @@ use crate::step_text::ref_spans;
 /// property-set members (`HasProperties`, `Quantities`, ...) start at slot 4.
 const PSET_MEMBER_START: usize = 4;
 
+/// `IfcProduct`'s `ObjectPlacement` and `Representation` slots.
+const PRODUCT_SHAPE_SLOTS: [usize; 2] = [5, 6];
+
 /// What a type object's source record names in `HasPropertySets`.
 pub(super) fn type_set_ids(record: &[u8]) -> Vec<u32> {
     StepRecord::parse(record)
@@ -53,6 +59,20 @@ fn pset_member_ids(record: &[u8]) -> Vec<u32> {
             r.attrs()
                 .skip(PSET_MEMBER_START)
                 .flat_map(ref_spans)
+                .filter_map(|span| span.id)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// What a product's source record names as its placement or shape.
+fn product_shape_ids(record: &[u8]) -> Vec<u32> {
+    StepRecord::parse(record)
+        .map(|r| {
+            r.attrs()
+                .enumerate()
+                .filter(|(slot, _)| PRODUCT_SHAPE_SLOTS.contains(slot))
+                .flat_map(|(_, attr)| ref_spans(attr))
                 .filter_map(|span| span.id)
                 .collect()
         })
@@ -92,13 +112,20 @@ pub(super) fn withheld_type_sets(
         }
     }
     if candidates.is_empty() { return Vec::new(); }
+    // What a skipped product in the closure names as its placement or shape (the TypeScript twin's `adoptable`).
+    let adoptable: HashSet<u32> = index.order.iter()
+        .filter(|&&id| skipped.contains(&id) && rooted.contains_key(&id) && included.contains(&id) && is(id, IfcType::IfcProduct))
+        .flat_map(|&id| product_shape_ids(line(id)))
+        .collect();
+    candidates.retain(|id| !adoptable.contains(id));
+    seen.retain(|id| !adoptable.contains(id));
     let mut refs = Vec::new();
     let mut walked = 0; // a breadth-first walk
     while let Some(&id) = candidates.get(walked) {
         refs.clear();
         arg_refs(line(id), &mut refs);
         for &next in &refs {
-            if open(next) && seen.insert(next) {
+            if open(next) && !adoptable.contains(&next) && seen.insert(next) {
                 candidates.push(next);
             }
         }

@@ -1630,3 +1630,44 @@ fn does_not_emit_container_diff_warning_for_excluded_or_dropped_empty_container(
     assert!(lines_of(&dropped_out, "IFCBUILDINGSTOREY").is_empty(), "{dropped_out}");
     assert!(dropped_stats.warnings.iter().all(|w| !w.contains("(#12661)")), "{:?}", dropped_stats.warnings);
 }
+
+#[test]
+fn a_unified_property_set_does_not_withhold_a_skipped_products_shape_12718() {
+    // A shape aspect in a unified IfcDoorLiningProperties names the later wall's own shape; the wall
+    // unifies, so its placement and shape are the TypeScript writer's to adopt (#12265), not the walk's.
+    let wall = |height: &str, extra: &[String]| {
+        let mut lines: Vec<String> = vec![
+            format!("#1=IFCPROJECT('{}',$,'P',$,$,$,$,(#10),#20);", guid("proj")),
+            "#10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);".into(),
+            "#11=IFCAXIS2PLACEMENT3D(#12,$,$);".into(),
+            "#12=IFCCARTESIANPOINT((0.,0.,0.));".into(),
+            "#20=IFCUNITASSIGNMENT((#21));".into(),
+            "#21=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);".into(),
+            "#30=IFCLOCALPLACEMENT($,#31);".into(),
+            "#31=IFCAXIS2PLACEMENT3D(#12,$,$);".into(),
+            format!("#40=IFCWALL('{}',$,'W',$,$,#30,#50,$,$);", guid("wall")),
+            "#50=IFCPRODUCTDEFINITIONSHAPE($,$,(#51));".into(),
+            "#51=IFCSHAPEREPRESENTATION(#10,'Body','SweptSolid',(#52));".into(),
+            format!("#52=IFCEXTRUDEDAREASOLID(#53,#11,#54,{height});"),
+            "#53=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.,1.);".into(),
+            "#54=IFCDIRECTION((0.,0.,1.));".into(),
+        ];
+        lines.extend(extra.iter().cloned());
+        lines
+    };
+    let lining = |aspect: &str, rel: &str| vec![
+        format!("#70=IFCDOORLININGPROPERTIES('{}',$,'Lining',$,0.1,$,$,$,$,$,$,$,$,$,{aspect},$,$);", guid("lining")),
+        format!("#80=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#40),#70);", guid(rel)),
+    ];
+    let mut with_aspect = lining("#71", "rl2");
+    with_aspect.push("#71=IFCSHAPEASPECT((#51),'Lining',$,.T.,#50);".into());
+    let first = wall("5.", &lining("$", "rl1"));
+    let (out, _) = merge(&pair(first.clone(), wall("3.", &with_aspect)), &ifc4());
+    let (baseline, _) = merge(&pair(first, wall("3.", &lining("$", "rl2"))), &ifc4());
+    // The aspect and the later lining are withheld; the later wall's shape is written as without the aspect.
+    assert_eq!(lines_of(&out, "IFCDOORLININGPROPERTIES").len(), 1, "{out}");
+    assert!(lines_of(&out, "IFCSHAPEASPECT").is_empty(), "{out}");
+    assert_eq!(lines_of(&out, "IFCPRODUCTDEFINITIONSHAPE").len(), 2, "{out}");
+    assert_eq!(out, baseline);
+    assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
+}

@@ -152,6 +152,7 @@ export class Scene {
   private releasedMembership?: ReleasedMembershipHooks; private clearEpoch = 0; private replayEpoch = 0; // hooks: a released-scene recovery installs them; clear() moves clearEpoch (new content); every flat clear (reshape, recovery reset) moves replayEpoch (#10264)
   private triangleCounts = new SceneTriangleCounts();
   private geometryChanges = new GeometryChangeSignal();
+  constructor(private readonly requestRenderAfterInstanceRecovery?: () => void) {}
   private bumpPickGeometryRevision(): void { this.pickGeometryRevision++; this.geometryChanges.changed(); }
   onGeometryChange(listener: () => void): () => void { return this.geometryChanges.subscribe(listener); }
   private triangleCountHost() { return { instances: this.instancedEntityMap, templates: this.instancedTemplates }; }

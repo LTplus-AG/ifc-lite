@@ -194,11 +194,10 @@ export function createExpandedTemplateVertexBuffer(
 
   const compact = new ArrayBuffer(vcount * 16);
   const cf = new Float32Array(compact), cu = new Uint32Array(compact);
-  const hasN = normals.length >= vcount * 3;
   for (let i = 0; i < vcount; i++) {
     const s = i * 3, o = i * 4;
     cf[o] = positions[s]; cf[o + 1] = positions[s + 1]; cf[o + 2] = positions[s + 2];
-    cu[o + 3] = hasN ? packOct16x2(normals[s], normals[s + 1], normals[s + 2]) : 0xffffffff;
+    cu[o + 3] = packOct16x2(normals[s] ?? 0, normals[s + 1] ?? 0, normals[s + 2] ?? 0);
   }
 
   const dst = device.createBuffer({
@@ -221,7 +220,7 @@ export function createExpandedTemplateVertexBuffer(
   }
 }
 
-/** Expand a template's indices into a u32 GPU `INDEX` buffer via the shared u16 topology dictionary. */
+/** Expand a template's indices into a u32 GPU `INDEX` buffer from a batch-local u16 input. */
 export function createExpandedTemplateIndexBuffer(
   device: GPUDevice,
   indices: Uint32Array,
@@ -239,7 +238,7 @@ export function createExpandedTemplateIndexBuffer(
   const ownBatch = !batch;
   const active = batch ?? new InstancedUploadBatch(device);
   try {
-    const ok = encodeExpandSingleIndexArray(device, active.getEncoder(), indices, dst, active.transient, active.retired, true);
+    const ok = encodeExpandSingleIndexArray(device, active.getEncoder(), indices, dst, active.transient);
     if (!ok) {
       dst.destroy();
       if (ownBatch) active.abort();

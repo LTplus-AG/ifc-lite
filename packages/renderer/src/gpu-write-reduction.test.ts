@@ -371,6 +371,12 @@ describe('GPU write reduction pipeline', () => {
     const sceneB = new Scene();
     sceneA.addInstancedShard(devA.device, makeInstancedShard(1, 4, false), 0);
     sceneB.addInstancedShard(devB.device, makeInstancedShard(1, 4, false), 0);
+    const flat = Array.from({ length: 8 }, (_, i) => makeBox(i + 1, i, 0, 0));
+    for (const dev of [devA, devB]) {
+      createSceneBatch(flat, GREY, dev.device, fakePipeline, {
+        id: 1, colorKey: 'k', origin: [0, 0, 0], quantized: 'auto', lod: false,
+      }, 'k');
+    }
     const topoA = devA.buffers.find((b) => b.label === 'topo-dict-u16');
     const topoB = devB.buffers.find((b) => b.label === 'topo-dict-u16');
     assert.ok(topoA && topoB, 'both devices allocate topology dictionaries');
@@ -968,6 +974,11 @@ describe('GPU write reduction pipeline', () => {
     for (const id of [80000, 80001, 85000, 85001]) {
       assert.equal(scene.isInstancedEntity(id), true);
     }
+    const plainWrite = mock.writes.find((w) => w.buffer === plainTpl.instanceBuffer as unknown as MockBuffer);
+    assert.ok(plainWrite && plainWrite.offset === 0 && plainWrite.bytes === 2 * 88);
+    const plainRecords = new DataView(plainWrite.data.buffer, plainWrite.data.byteOffset, plainWrite.data.byteLength);
+    assert.deepEqual([plainRecords.getUint32(64, true), plainRecords.getUint32(152, true)], [85000, 85001]);
+    assert.deepEqual([plainRecords.getFloat32(48, true), plainRecords.getFloat32(136, true)], [0, 2]);
     const upload = mock.writes.find((w) => w.buffer === tpl.instanceBuffer as unknown as MockBuffer && w.offset === 0);
     assert.ok(upload && upload.bytes >= 18 * 88, 'uploads the complete CPU prefix');
     mock.resetCounters();
@@ -1152,13 +1163,75 @@ describe('GPU write reduction pipeline', () => {
     mock.device.pushErrorScope = () => {};
     let scopes = 0;
     mock.device.popErrorScope = async () => scopes++ === 0 ? { message: 'oom-open' } : null;
-    const scene1 = new Scene();
+    let frames = 0;
+    const scene1 = new Scene(() => { frames++; });
     scene1.addInstancedShard(mock.device, makeInstancedShard(1, 4, false, 'open-oom'), 0);
     const openTpl = scene1.getInstancedTemplates()[0]!;
     const oldVb = openTpl.vertexBuffer as unknown as MockBuffer;
     await new Promise<void>((resolve) => setImmediate(resolve));
     assert.equal(oldVb.destroyed, true);
+    const live = openTpl.vertexBuffer as unknown as MockBuffer;
+    assert.notEqual(live, oldVb);
+    assert.equal(live.destroyed, false);
+    const upload = mock.writes.find((write) => write.buffer === live && write.offset === 0);
+    assert.ok(upload);
+    const source = makeBox(1, 0, 0, 0);
+    assert.equal(upload.bytes, source.positions.length / 3 * 28);
+    const vertex = new Float32Array(upload.data.buffer, upload.data.byteOffset, upload.bytes / 4);
+    for (let i = 0; i < source.positions.length / 3; i++) {
+      assert.deepEqual(vertex.slice(i * 7, i * 7 + 3), source.positions.slice(i * 3, i * 3 + 3));
+    }
+    assert.equal(frames, 1);
     assert.equal(scene1.getInstancedTemplates()[0], openTpl);
     assert.equal(scene1.isInstancedEntity(1000), true);
+  });
+
+  it('takes the released-scene recovery path if a pending shard fails after CPU release (#12953)', async () => {
+    const mock = createComputeMockDevice();
+    mock.device.pushErrorScope = () => {};
+    mock.device.popErrorScope = async () => ({ message: 'oom after release' });
+    let deviceLosses = 0;
+    mock.device.destroy = () => { deviceLosses++; };
+    const scene = new Scene();
+    scene.addInstancedShard(mock.device, makeInstancedShard(1, 4), 0);
+    const template = scene.getInstancedTemplates()[0]!;
+    const vertex = template.vertexBuffer;
+    scene.releaseInstancedCpuGeometry();
+    mock.resetCounters();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(deviceLosses, 1);
+    assert.equal(template.vertexBuffer, vertex);
+    assert.equal(mock.writes.length, 0, 'released source never produces empty replacement buffers');
+    assert.deepEqual(scene.prepareDeviceRecovery(), { ok: false, reason: 'cpu-geometry-released' });
+  });
+
+  it('isolates topology inputs across independently submitted instanced shards (#12953)', () => {
+    const mock = createComputeMockDevice();
+    mock.device.pushErrorScope = () => {};
+    mock.device.popErrorScope = async () => null;
+    const scene = new Scene();
+    scene.addInstancedShard(mock.device, makeInstancedShard(1, 1), 0);
+    scene.addInstancedShard(mock.device, makeInstancedShard(1, 1), 0);
+    const inputs = mock.writes.filter((write) => write.label === 'topo-transient-u16');
+    assert.equal(inputs.length, 2);
+    assert.notEqual(inputs[0]!.buffer, inputs[1]!.buffer);
+    assert.deepEqual(inputs[0]!.data, inputs[1]!.data);
+    assert.equal(mock.buffers.some((buffer) => buffer.label === 'topo-dict-u16'), false);
+  });
+
+  it('packs supplied template normals when trailing vertices have no normals (#12953)', () => {
+    const mock = createComputeMockDevice();
+    const scene = new Scene();
+    const shard = makeInstancedShard(1, 1);
+    const template = shard.templates[0]!;
+    const vertexCount = template.positions.length / 3;
+    const normals = new Float32Array((vertexCount - 1) * 3);
+    for (let i = 2; i < normals.length; i += 3) normals[i] = 1;
+    scene.addInstancedShard(mock.device, { ...shard, templates: [{ ...template, normals }] }, 0);
+    const input = mock.writes.find((write) => write.label === 'inst-tpl-16b');
+    assert.ok(input);
+    const words = new Uint32Array(input.data.buffer, input.data.byteOffset, input.bytes / 4);
+    for (let i = 0; i < vertexCount - 1; i++) assert.equal(words[i * 4 + 3], 0x80008000);
+    assert.equal(words[vertexCount * 4 - 1], 0xffffffff);
   });
 });

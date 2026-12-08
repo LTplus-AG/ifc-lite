@@ -131,7 +131,7 @@ export function stageSceneBatchBuffersGpu(
           size: Math.max(4, lodIndices.length * 4),
           usage: GPUBufferUsage.INDEX | GPUBufferUsage.STORAGE | arenaUsage,
         }));
-        if (encodeExpandSingleIndexArray(device, getEncoder(), lodIndices, dstLod, transient, retired, false)) {
+        if (encodeExpandSingleIndexArray(device, getEncoder(), lodIndices, dstLod, transient)) {
           lod1IndexBuffer = dstLod;
           encodedAny = true;
         } else {

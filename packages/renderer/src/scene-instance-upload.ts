@@ -37,6 +37,7 @@ export interface InstanceUploadHost {
   modelTranslations: ModelTranslations;
   instancePool: SceneInstancePool;
   bumpPickGeometryRevision?(): void;
+  requestRenderAfterInstanceRecovery?(): void;
 }
 
 /** Ids whose selection or colour override predates occurrences an upload added. */

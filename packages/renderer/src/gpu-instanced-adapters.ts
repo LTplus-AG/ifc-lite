@@ -89,7 +89,7 @@ function recoverTemplate(
   rebuiltTemplates.add(template);
   disabledDevices.add(device);
   const cpu = host.instancedTemplateCpu[index];
-  if (!cpu) {
+  if (!cpu?.positions.length || cpu.indices.length !== template.indexCount) {
     device.destroy();
     return;
   }
@@ -110,6 +110,9 @@ function recoverTemplate(
     destroyRteLocal(template.rteDeltas);
     Object.assign(template, { vertexBuffer, indexBuffer, instanceBuffer, rteDeltas });
     host.bumpPickGeometryRevision?.();
+    recovery.onGpuConfirmed.push(() => {
+      if (host.instancedTemplates[index] === template) host.requestRenderAfterInstanceRecovery?.();
+    });
     recovery.onGpuRejected.push(() => {
       if (host.instancedTemplates[index] === template) device.destroy();
     });

@@ -297,59 +297,23 @@ export function encodeExpandSingleIndexArray(
   indices: Uint32Array,
   dstBuffer: GPUBuffer,
   transientBuffers: GPUBuffer[],
-  retiredBuffers: GPUBuffer[],
-  intern: boolean,
 ): boolean {
   const n = indices.length;
   if (!hasGpuCompute(device) || n === 0) return false;
   const maxStorage = device.limits?.maxStorageBufferBindingSize ?? 128 * 1024 * 1024;
   if (n * 4 > maxStorage || !maxIndexWithinU16(indices)) return false;
 
-  let poolBuffer: GPUBuffer | null = null;
-  let srcWordOff = 0;
-
-  if (intern) {
-    const MAX_BUCKET_SCAN = 16;
-    const dict = getTopoDict(device);
-    const key = topologyKey(indices);
-    let bucket = dict.map.get(key);
-    if (bucket) {
-      for (let i = 0; i < bucket.length && i < MAX_BUCKET_SCAN; i++) {
-        if (indicesEqual(bucket[i].indices, indices) && dict.pool) {
-          poolBuffer = dict.pool;
-          srcWordOff = bucket[i].wordOffset;
-          break;
-        }
-      }
-    }
-    if (!poolBuffer && (bucket?.length ?? 0) < MAX_BUCKET_SCAN) {
-      const words = (n + 1) >> 1;
-      const wordOff = dict.poolUsedWords;
-      if (ensurePoolCapacity(device, encoder, dict, wordOff + words, retiredBuffers)) {
-        const packed = new Uint32Array(words);
-        packU16Words(indices, packed, 0);
-        device.queue.writeBuffer(dict.pool!, wordOff * 4, packed);
-        dict.poolUsedWords = wordOff + words;
-        if (!bucket) { bucket = []; dict.map.set(key, bucket); }
-        bucket.push({ indices: new Uint32Array(indices), wordOffset: wordOff });
-        poolBuffer = dict.pool!;
-        srcWordOff = wordOff;
-      }
-    }
-  }
-
-  if (!poolBuffer) {
-    const packed = new Uint32Array((n + 1) >> 1);
-    packU16Words(indices, packed, 0);
-    poolBuffer = device.createBuffer({
-      label: 'topo-transient-u16',
-      size: Math.max(4, packed.byteLength),
-      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
-    });
-    transientBuffers.push(poolBuffer);
-    device.queue.writeBuffer(poolBuffer, 0, packed);
-  }
-
-  dispatchTopoExpand(device, encoder, new Uint32Array([srcWordOff, n, 0, 0]), 1, n, poolBuffer, dstBuffer, transientBuffers);
+  // An independently submitted shard must never depend on a prefix copy
+  // recorded in another shard's encoder.
+  const packed = new Uint32Array((n + 1) >> 1);
+  packU16Words(indices, packed, 0);
+  const input = device.createBuffer({
+    label: 'topo-transient-u16',
+    size: Math.max(4, packed.byteLength),
+    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+  });
+  transientBuffers.push(input);
+  device.queue.writeBuffer(input, 0, packed);
+  dispatchTopoExpand(device, encoder, new Uint32Array([0, n, 0, 0]), 1, n, input, dstBuffer, transientBuffers);
   return true;
 }

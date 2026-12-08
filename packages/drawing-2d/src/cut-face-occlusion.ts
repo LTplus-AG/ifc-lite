@@ -22,6 +22,8 @@ import { isFeatureElementType } from './feature-elements.js';
 export const CUT_FACE_EDGE_TOLERANCE = 1e-4;
 
 interface Face {
+  entityId: number;
+  modelIndex: number;
   rings: Point2D[][];
   min: Point2D;
   max: Point2D;
@@ -39,7 +41,7 @@ function occludingFaces(polygons: readonly DrawingPolygon[]): Face[] {
       min.x = Math.min(min.x, q.x); min.y = Math.min(min.y, q.y);
       max.x = Math.max(max.x, q.x); max.y = Math.max(max.y, q.y);
     }
-    faces.push({ rings, min, max });
+    faces.push({ entityId: p.entityId, modelIndex: p.modelIndex, rings, min, max });
   }
   return faces;
 }
@@ -130,13 +132,18 @@ function strictlyInside(face: Face, p: Point2D, tolerance: number): boolean {
   return inside;
 }
 
-/** Whether the line `s`-`e` at `p` runs on a seam between cut faces: solid just off it on both sides. */
-function onSeam(faces: readonly Face[], p: Point2D, s: Point2D, e: Point2D, tolerance: number): boolean {
+/**
+ * Whether the line `s`-`e` at `p` runs on a seam between cut faces: solid just off it on both sides. An `own` face solid on
+ * both sides is one the line runs through, not a seam, and does not count.
+ */
+function onSeam(faces: readonly Face[], p: Point2D, s: Point2D, e: Point2D, tolerance: number, own: (f: Face) => boolean): boolean {
   const len = Math.hypot(e.x - s.x, e.y - s.y);
   if (len === 0) return false;
   const nx = (-(e.y - s.y) / len) * 2 * tolerance, ny = ((e.x - s.x) / len) * 2 * tolerance;
-  const solid = (q: Point2D) => faces.some((f) => strictlyInside(f, q, tolerance / 2));
-  return solid({ x: p.x + nx, y: p.y + ny }) && solid({ x: p.x - nx, y: p.y - ny });
+  const a = { x: p.x + nx, y: p.y + ny }, b = { x: p.x - nx, y: p.y - ny };
+  const solid = (q: Point2D, other: Point2D) =>
+    faces.some((f) => strictlyInside(f, q, tolerance / 2) && !(own(f) && strictlyInside(f, other, tolerance / 2)));
+  return solid(a, b) && solid(b, a);
 }
 
 /**
@@ -175,7 +182,8 @@ function crossings(face: Face, s: Point2D, e: Point2D, tolerance: number, out: n
 /**
  * `lines` without the pieces that lie inside a cut face. Only lines beyond the plane are cut back this way (`category` other
  * than `cut`, `depth` above 0, or a hidden line, since an overhead line's depth is clamped to 0 at the plane and reads as on it),
- * visible and hidden alike; every other line is returned as it was. A piece that is kept carries
+ * visible and hidden alike; every other line is returned as it was. An overhead line is not hidden by its own element's cut face
+ * it runs through, only by another element's or by a seam between faces. A piece that is kept carries
  * its own depth, interpolated along the parent the way the hidden-line classifier splits (`hidden-line.ts`), and the parent's
  * visibility.
  */
@@ -188,7 +196,10 @@ export function dropInsideCutFaces(lines: readonly DrawingLine[], polygons: read
     const { start: s, end: e } = line.line;
     const depthEnd = line.depthEnd ?? line.depth;
     // A visible line at depth 0 is on the plane. A hidden one there is overhead (the band clamps its depth), beyond the cut face.
-    if (line.category === 'cut' || (Math.max(line.depth, depthEnd) <= 0 && line.visibility !== 'hidden')) { out.push(line); continue; }
+    const onPlane = Math.max(line.depth, depthEnd) <= 0;
+    if (line.category === 'cut' || (onPlane && line.visibility !== 'hidden')) { out.push(line); continue; }
+    // An overhead line shows what is above the cut, so its own element's cut face does not hide it (a roof's ridge, #12924).
+    const own = (f: Face) => onPlane && f.entityId === line.entityId && f.modelIndex === line.modelIndex;
     const lo = { x: Math.min(s.x, e.x), y: Math.min(s.y, e.y) }, hi = { x: Math.max(s.x, e.x), y: Math.max(s.y, e.y) };
     // Faces within the tolerance of the line, so the face on the far side of a seam the line runs on is one of them.
     const near = grid.near(lo, hi).filter((f) => f.max.x >= lo.x - tolerance && f.min.x <= hi.x + tolerance && f.max.y >= lo.y - tolerance && f.min.y <= hi.y + tolerance);
@@ -203,7 +214,7 @@ export function dropInsideCutFaces(lines: readonly DrawingLine[], polygons: read
       const t0 = ts[k], t1 = ts[k + 1];
       if (t1 - t0 <= 1e-12) continue;
       const mid = at((t0 + t1) / 2);
-      const inside = near.some((f) => strictlyInside(f, mid, tolerance)) || onSeam(near, mid, s, e, tolerance);
+      const inside = near.some((f) => !own(f) && strictlyInside(f, mid, tolerance)) || onSeam(near, mid, s, e, tolerance, own);
       const last = runs[runs.length - 1];
       if (last && last.inside === inside) last.t1 = t1;
       else runs.push({ t0, t1, inside });

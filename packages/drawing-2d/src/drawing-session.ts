@@ -252,16 +252,18 @@ export class DrawingSession {
     // ─────────────────────────────────────────────────────────────────────────
     // Line merging
     // ─────────────────────────────────────────────────────────────────────────
-    if (opts.mergeLines) {
-      this.report('merging', 0);
-      allLines = mergeDrawingLines(allLines);
-      this.report('merging', 1);
-    }
-
     // A cut face hides what lies behind it, though the depth raster has no face on the plane: the parts of a projected, hidden or
     // overhead line strictly inside a cut face are left out instead of drawn over the cut fill, with or without hidden-line removal.
-    // After merging, so a merged run cannot bridge a cut face narrower than the merge gap.
+    // Before merging, while each line carries its own depths: a merged line keeps only its outer endpoint depths, so a run that
+    // touches the plane at both ends would read as on the plane and be skipped.
     allLines = dropInsideCutFaces(allLines, cutPolygons);
+
+    if (opts.mergeLines) {
+      this.report('merging', 0);
+      // And again after merging, so a merged run cannot bridge a cut face narrower than the merge gap.
+      allLines = dropInsideCutFaces(mergeDrawingLines(allLines), cutPolygons);
+      this.report('merging', 1);
+    }
 
     // ─────────────────────────────────────────────────────────────────────────
     // FINALIZE

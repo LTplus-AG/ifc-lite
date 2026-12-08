@@ -60,6 +60,15 @@ describe('dropInsideCutFaces', () => {
     expect(out).toEqual([outline, { ...beyond, depth: expect.closeTo(0.15, 9) }]);
   });
 
+  it("keeps an overhead line through its own element's cut face, but not on a seam between its own layers", () => {
+    // Overhead: hidden at depth 0. Entity 1 owns both layers; the line is entity 1's too.
+    const overhead = (x0: number, y0: number, x1: number, y1: number) => line(x0, y0, x1, y1, { visibility: 'hidden', depth: 0, entityId: 1, ifcType: 'IfcWall' });
+    const through = overhead(0.05, 0.5, 0.05, 2.5);
+    expect(dropInsideCutFaces([through], [layer(0, 0.1), layer(0.1, 0.3)])).toEqual([through]);
+    expect(dropInsideCutFaces([overhead(0.1, 0.5, 0.1, 2.5)], [layer(0, 0.1), layer(0.1, 0.3)])).toEqual([]);
+    expect(dropInsideCutFaces([{ ...through, entityId: 2 }], [layer(0, 0.1), layer(0.1, 0.3)])).toEqual([]);
+  });
+
   it('finds the face on the far side of a seam that starts a rounding error past the line', () => {
     expect(dropInsideCutFaces([line(0.1, 0.5, 0.1, 2.5, { visibility: 'hidden' })], [layer(0, 0.1), layer(0.1000001, 0.3)])).toEqual([]);
   });

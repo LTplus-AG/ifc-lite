@@ -69,4 +69,19 @@ describe('generate() with a cut face', () => {
     expect(projected(3).length).toBeGreaterThan(0);
     expect(projected(2)).toEqual([]);
   });
+
+  it.each([false, true])('leaves no line of a fold touching the plane across a cut face (mergeLines: %s)', async (mergeLines) => {
+    // A sheet (id 2) folded down from the plane at x -1 and 11 to 1 m below it at x 5: its long edges run 0 -> 1 -> 0 m deep in
+    // two collinear pieces. Merged, those pieces keep only their outer depths (0 and 0) and read as a line on the plane.
+    const positions = new Float32Array([-1, 4, 0, 5, 4, -1, 5, 6, -1, -1, 6, 0, 11, 4, 0, 11, 6, 0]);
+    const indices = new Uint32Array([0, 1, 2, 0, 2, 3, 1, 4, 5, 1, 5, 2]);
+    const fold: MeshData = { expressId: 2, ifcType: 'IfcPlate', modelIndex: 0, positions, normals: new Float32Array(positions.length), indices, color: [1, 1, 1, 1] };
+    const generator = new Drawing2DGenerator();
+    await generator.initialize();
+    const drawing = await generator.generate([boxMesh(1, [0, 0, -1], [10, 10, 1]), fold], config, { useGPU: false, mergeLines, includeProjection: true, includeEdges: true, includeHiddenLines: false });
+    expect(drawing.cutPolygons.map((p) => p.entityId)).toEqual([1]);
+    expect(covering(drawing.lines, 2, -0.5, 4).length).toBeGreaterThan(0);
+    expect(covering(drawing.lines, 2, 3, 4)).toEqual([]);
+    expect(covering(drawing.lines, 2, 7, 4)).toEqual([]);
+  });
 });

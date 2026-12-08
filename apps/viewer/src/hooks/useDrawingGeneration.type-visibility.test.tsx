@@ -16,6 +16,10 @@
  * and 14 IfcOpeningElement entities into the drawing with both toggles at
  * their shipped default of `false`.
  *
+ * Since #12561 drawing-2d drops every feature element (openings included)
+ * from the cut itself, so the Openings toggle no longer changes the drawing:
+ * an opening stays out of it whether the toggle is on or off.
+ *
  * These render the real hook (no mocked generator): one box per class
  * straddling a plan cut, asserted on the entity ids that come back. Cut
  * polygons are asserted SEPARATELY from lines — the polygons are what the 3D
@@ -225,17 +229,22 @@ describe('useDrawingGeneration class visibility (#2060)', () => {
     }
   });
 
-  it('keeps those same classes in the section when their toggles are ON', async () => {
+  it('keeps the gated classes in the section when their toggles are ON', async () => {
     // This is a visibility filter, not a blanket exclusion: a user who turns
-    // Spaces on expects room fills in the plan.
+    // Spaces on expects room fills in the plan. Openings are the exception.
     const drawing = await generate(ALL_VISIBLE);
     const polys = polygonIds(drawing);
     const lines = lineIds(drawing);
 
     for (const [name, id] of Object.entries(IDS)) {
+      if (id === IDS.opening) continue;
       assert.ok(polys.has(id), `${name} must be cut when its class is visible; got ${[...polys]}`);
       assert.ok(lines.has(id), `${name} must be outlined when its class is visible; got ${[...lines]}`);
     }
+    // drawing-2d never cuts or projects a feature element (an opening is a
+    // boolean operand, not building structure), whatever the toggle says (#12561).
+    assert.ok(!polys.has(IDS.opening), `an opening is never cut; got ${[...polys]}`);
+    assert.ok(!lines.has(IDS.opening), `an opening is never outlined; got ${[...lines]}`);
   });
 
   it('regenerates the open section when a class toggle flips', async () => {

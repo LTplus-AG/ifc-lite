@@ -14,14 +14,15 @@ import { IdsDraftReview } from './IdsDraftReview';
 
 afterEach(cleanup);
 
-test('#12954 a superseded audit cannot enable export when the current audit fails', async () => {
+test('#12954 a superseded audit cannot enable export when the current audit fails', async ({ mock }) => {
   const initial = parseIdsProposal(json(SAMPLE_IDS_PROPOSAL));
   let deliverEarlierResult: (() => void) | undefined;
   const earlier = new Promise<IDSAuditIssue[]>(() => {});
-  earlier.then = (onSuccess) => {
+  const interceptCompletion: typeof earlier.then = (onSuccess) => {
     deliverEarlierResult = () => { onSuccess?.([]); };
     return new Promise(() => {});
   };
+  mock.method(earlier, 'then', interceptCompletion);
   const firstAudit = () => earlier;
   const failingAudit = async () => { throw new Error('audit service unavailable'); };
 

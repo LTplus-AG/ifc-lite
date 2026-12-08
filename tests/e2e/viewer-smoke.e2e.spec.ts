@@ -106,6 +106,7 @@ test('serves the Subsoil package handoff discovery document directly', async ({ 
       id: 'ifc-lite',
       name: 'IFC Lite',
       description: 'Open and inspect IFC models in your browser.',
+      icon_path: '/favicon.svg',
       protocol: 'oci-handoff/1',
       launch_path: '/open-artifact',
       callback_paths: ['/open-artifact/callback', '/oauth/registry/callback'],
@@ -116,6 +117,10 @@ test('serves the Subsoil package handoff discovery document directly', async ({ 
       ],
     }],
   });
+
+  const icon = await request.get('/favicon.svg', { maxRedirects: 0 });
+  expect(icon.status()).toBe(200);
+  expect(icon.headers()['content-type']).toMatch(/^image\/svg\+xml\b/);
 });
 
 test.describe('Viewer functional smoke (AC20-FZK-Haus)', () => {

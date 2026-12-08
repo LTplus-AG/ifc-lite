@@ -1213,9 +1213,9 @@ export async function* processParallel(
             evt.malformedRecordCount as number | undefined);
         }
       } else if (evt.type === 'global-key-plan') {
-        // Global instance plan: the pre-pass planned content keys before its first jobs chunk (profile only).
+        // Global instance plan: the pre-pass finished planning content keys, stage by stage (profile only).
         trace.milestone('prepass.keyPlan');
-        console.log(`[stream] global-key-plan @ ${elapsed()}ms (${evt.keys} keys, ${evt.plannedJobs} planned jobs, hash ${Math.round(Number(evt.keyMs))} ms, plan ${Math.round(Number(evt.planMs))} ms)`);
+        console.log(`[stream] global-key-plan @ ${elapsed()}ms (${evt.keys} keys, ${evt.plannedJobs} planned jobs, first wave ${Math.round(Number(evt.firstWaveMs))} ms, all stages ${Math.round(Number(evt.planMs))} ms)`);
       } else if (evt.type === 'sparse-facts') {
         sparse?.offerFacts(evt);
       } else if (evt.type === 'prepass-columns') {

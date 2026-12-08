@@ -188,6 +188,8 @@ describe('tile-real-ifc CLI', () => {
 
       const s = res.stride;
       const maxId = res.info.maxId;
+      // Stride is maxId plus 1000 headroom, rounded up to whole millions: 5002 + 1000 -> 1,000,000.
+      assert.equal(s, 1_000_000, 'stride must round (maxId + 1000) up to the next million');
       // BOTH project-level IFCRELAGGREGATES rows (#6 and #16) expand all RelatedObjects.
       // @source-text-assertion-ok the read file is the CLI's generated IFC output in tmpdir, not a source file
       assert.equal(byId.get(6)?.args.endsWith(`#1,(#5,#${5 + s},#${5 + 2 * s},#99,#${99 + s},#${99 + 2 * s})`), true);
@@ -391,6 +393,13 @@ describe('tile-real-ifc CLI', () => {
       const microRun = spawnSync(process.execPath, [CLI_PATH, '--input', microIn, '--output', microOut, '--tiles', '2'], { encoding: 'utf8' });
       assert.equal(microRun.status, 0, microRun.stderr);
       assert.equal(JSON.parse(microRun.stdout).spacing, 200_000_000);
+
+      // Stride headroom: maxId 999,500 + 1000 crosses a million, so the stride is 2,000,000 (no headroom would give 1,000,000).
+      const nearMillionIn = join(dir, 'near-million.ifc');
+      writeFileSync(nearMillionIn, SCIENTIFIC_UNIT_IFC.replace('#10=IFCUNITASSIGNMENT((#4));', '#10=IFCUNITASSIGNMENT((#4));\n#999500=IFCCARTESIANPOINT((0.,0.,0.));'), 'latin1');
+      const nearMillionRun = spawnSync(process.execPath, [CLI_PATH, '--input', nearMillionIn, '--output', join(dir, 'near-million-2x.ifc'), '--tiles', '2'], { encoding: 'utf8' });
+      assert.equal(nearMillionRun.status, 0, nearMillionRun.stderr);
+      assert.deepEqual([JSON.parse(nearMillionRun.stdout).info.maxId, JSON.parse(nearMillionRun.stdout).stride], [999_500, 2_000_000]);
 
       const unknownPrefixIn = join(dir, 'unknown-prefix.ifc');
       writeFileSync(unknownPrefixIn, SCIENTIFIC_UNIT_IFC.replace('#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);', '#2=IFCSIUNIT(*,.LENGTHUNIT.,.BOGUS.,.METRE.);').replace('#10=IFCUNITASSIGNMENT((#4));', '#10=IFCUNITASSIGNMENT((#2));'), 'latin1');

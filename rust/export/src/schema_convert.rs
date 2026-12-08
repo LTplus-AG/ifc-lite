@@ -223,7 +223,7 @@ pub fn convert_step_line(
     let line = match &tessellated {
         Some(crate::schema_tessellation::Applied::Done(done)) => return Ok(done.clone()),
         Some(crate::schema_tessellation::Applied::Retyped(text)) => text.as_str(),
-        Some(crate::schema_tessellation::Applied::Refused(entity_type, reason)) => {
+        Some(crate::schema_tessellation::Applied::Refused { entity_type, reason }) => {
             return Err(UnrepresentedEntityError {
                 express_id,
                 entity_type: (*entity_type).into(),

@@ -57,17 +57,17 @@ pub(crate) enum Applied {
     /// The record with its RepresentationType changed; it converts on from there.
     Retyped(String),
     /// Refused, with the source type and why.
-    Refused(&'static str, &'static str),
+    Refused { entity_type: &'static str, reason: &'static str },
 }
 
 /// Why a closed set whose parts touch at a point is refused.
-const PINCHED: &str = "its closed faces touch at a point without sharing an edge there, and an IfcClosedShell must be a 2-manifold";
+const TOUCHING: &str = "its closed faces touch at a point without sharing an edge there, and an IfcClosedShell must be a 2-manifold";
 
 #[derive(Default)]
 pub(crate) struct Tessellation {
     written: HashMap<u32, String>,
-    /// Sets refused at their own record, by source type.
-    refused: HashMap<u32, &'static str>,
+    /// Sets refused at their own record: source type and why.
+    refused: HashMap<u32, (&'static str, &'static str)>,
     omitted: HashSet<u32>,
     retyped: HashMap<u32, Option<&'static str>>,
     added: Vec<String>,
@@ -109,24 +109,26 @@ impl Tessellation {
             return Self::default();
         }
         let index = Index::read(content, kept);
-        // 1. The sets the pre-pass can read and write, their faces planned.
-        let sets = index.sets();
-        if sets.is_empty() {
+        // 1. The sets the pre-pass can read and write, their faces planned, and those it refuses.
+        let (sets, refused) = index.sets();
+        if sets.is_empty() && refused.is_empty() {
             return Self::default();
         }
-        let mut out = Self { retyped: index.representations(&sets), ..Self::default() };
+        let mut out = Self {
+            retyped: index.representations(&sets),
+            refused: refused.iter().map(|r| (r.id, (r.entity_type, TOUCHING))).collect(),
+            ..Self::default()
+        };
         // 3. Write every set, ids from the allocator in file order.
         if out.write_sets(&sets, allocate).is_none() {
             return Self::default();
         }
-        // 4. The records only the converted sets name.
+        // 4. The records only the converted sets name; a refused set stops what it names, so its own refusal is the one raised.
         let converted: Vec<Converted> = sets
             .iter()
-            .map(|s| Converted {
-                id: s.id,
-                points: s.points,
-                faces: &s.face_records,
-            })
+            .map(|s| (s.id, s.points, &s.face_records))
+            .chain(refused.iter().map(|r| (r.id, r.points, &r.face_records)))
+            .map(|(id, points, faces)| Converted { id, points, faces })
             .collect();
         let omitted = omit_resources(content, &index.kinds, &index.spans, &converted, kept, extra_list_claims);
         out.omitted = omitted.ids;
@@ -143,10 +145,6 @@ impl Tessellation {
     ) -> Option<()> {
         let mut point_ids: HashMap<(u32, usize), u32> = HashMap::new();
         for set in sets {
-            if let Some(ty) = set.pinched {
-                self.refused.insert(set.id, ty);
-                continue;
-            }
             let mut lines: Vec<String> = Vec::new();
             let mut face_ids: Vec<u32> = Vec::new();
             for (outer, voids) in &set.plan.faces {
@@ -234,11 +232,14 @@ impl Tessellation {
         if let Some(text) = self.written.get(&id) {
             return Some(Applied::Done(text.clone()));
         }
-        if let Some(&ty) = self.refused.get(&id) {
-            return Some(Applied::Refused(ty, PINCHED));
+        if let Some(&(entity_type, reason)) = self.refused.get(&id) {
+            return Some(Applied::Refused { entity_type, reason });
         }
         let Some(retyped) = self.retyped.get(&id)? else {
-            return Some(Applied::Refused("IfcShapeRepresentation", "no IFC2X3 representation type accepts all converted items"));
+            return Some(Applied::Refused {
+                entity_type: "IfcShapeRepresentation",
+                reason: "no IFC2X3 representation type accepts all converted items",
+            });
         };
         crate::step_log::replace_argument(line, REPRESENTATION_TYPE, &format!("'{retyped}'"))
             .map(Applied::Retyped)

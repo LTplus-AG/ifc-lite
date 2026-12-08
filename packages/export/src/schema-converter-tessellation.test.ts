@@ -636,11 +636,9 @@ ${shape(12, '#11')}`;
 
   it('refuses a closed set whose two solids touch at one point, and writes the same faces unclosed as a surface model', async () => {
     // A second cube shifted by (1,1,1) whose first corner is the first cube's point 7.
-    const shifted = CUBE_POINTS.slice(2, -2).split('),(').slice(1).map((p) => `(${p.split(',').map((n) => `${parseFloat(n) + 1}.`).join(',')})`);
-    const second = CUBE_TRIANGLES.slice(1, -1).replace(/\d+/g, (i) => String(i === '1' ? 7 : Number(i) + 7));
     const touching = (closed: string) => `${CONTEXT}
-#10=IFCCARTESIANPOINTLIST3D((${CUBE_POINTS.slice(1, -1)},${shifted.join(',')}));
-#11=IFCTRIANGULATEDFACESET(#10,$,${closed},(${CUBE_TRIANGLES.slice(1, -1)},${second}),$);
+#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(1.,1.,0.),(0.,1.,0.),(0.,0.,1.),(1.,0.,1.),(1.,1.,1.),(0.,1.,1.),(2.,1.,1.),(2.,2.,1.),(1.,2.,1.),(1.,1.,2.),(2.,1.,2.),(2.,2.,2.),(1.,2.,2.)));
+#11=IFCTRIANGULATEDFACESET(#10,$,${closed},(${CUBE_TRIANGLES.slice(1, -1)},(7,10,9),(7,11,10),(12,13,14),(12,14,15),(7,9,13),(7,13,12),(9,10,14),(9,14,13),(10,11,15),(10,15,14),(11,7,12),(11,12,15)),$);
 ${shape(12, '#11')}`;
     await expect(convert(touching('.T.'))).rejects.toThrow('Cannot convert #11 (IFCTRIANGULATEDFACESET) to IFC2X3: its closed faces touch at a point without sharing an edge there, and an IfcClosedShell must be a 2-manifold.');
     const report = analyzeConversionLoss(await parse(model('IFC4', touching('.T.'))), 'IFC4', 'IFC2X3');

@@ -101,59 +101,59 @@ pub(crate) fn same_winding(outer: &[usize], hole: &[usize], points: &[Point]) ->
     normal[0] * area[0] + normal[1] * area[1] + normal[2] * area[2] > 0.0
 }
 
-/// Whether every edge of `faces`, each loop in the direction it is written, is met once each way, as the faces of an `IfcClosedShell` meet.
-pub(crate) fn sealed(faces: &[Face], points: &[Point]) -> bool {
-    let mut uses: HashMap<(usize, usize), usize> = HashMap::new();
-    for (outer, voids) in faces {
-        let written = voids.iter().map(|hole| {
-            let mut hole = hole.clone();
-            if same_winding(outer, &hole, points) {
-                hole.reverse();
-            }
-            hole
-        });
-        for lp in std::iter::once(outer.clone()).chain(written) {
-            for i in 0..lp.len() {
-                *uses.entry((lp[i], lp[(i + 1) % lp.len()])).or_default() += 1;
-            }
-        }
-    }
-    uses.iter().all(|(&(p, q), &n)| n == 1 && uses.get(&(q, p)) == Some(&1))
+/// How the faces of a closed set close; see [`shell`].
+#[derive(PartialEq, Eq)]
+pub(crate) enum Shell {
+    Sealed,
+    Open,
+    Touching,
 }
 
-/// Whether a point of sealed `faces` is reached by fans of faces that share no edge there, as closed parts touching at one
-/// point are: an `IfcClosedShell` must be a 2-manifold, and such a set is refused rather than split into solids.
-pub(crate) fn pinched(faces: &[Face]) -> bool {
-    fn find(parent: &mut [usize], mut c: usize) -> usize {
-        while parent[c] != c {
-            parent[c] = parent[parent[c]];
-            c = parent[c];
-        }
-        c
-    }
-    let (mut parent, mut point_of) = (Vec::new(), Vec::new());
-    // Each corner of a loop meets the corner across each of its two edges at the same point.
-    let mut across: HashMap<(usize, usize), usize> = HashMap::new();
-    for lp in faces.iter().flat_map(|(outer, voids)| std::iter::once(outer).chain(voids)) {
-        for i in 0..lp.len() {
-            let corner = parent.len();
-            parent.push(corner);
-            point_of.push(lp[i]);
-            for q in [lp[(i + lp.len() - 1) % lp.len()], lp[(i + 1) % lp.len()]] {
-                if let Some(&other) = across.get(&(lp[i], q)) {
-                    let (a, b) = (find(&mut parent, corner), find(&mut parent, other));
-                    parent[a] = b;
+/// How the faces of a closed set close, each loop in the direction it is written (a hole winding with its outer loop is
+/// reversed): `Open` unless every edge is met once each way, as the faces of an `IfcClosedShell` meet; `Touching` when a
+/// point is reached by fans of faces that share no edge there, as closed parts touching at a point are, which no
+/// 2-manifold `IfcClosedShell` allows.
+pub(crate) fn shell(faces: &[Face], points: &[Point]) -> Shell {
+    // Each directed edge, and the corner it ends at; each corner's point and the point its edge runs to.
+    let mut ends: HashMap<(usize, usize), u32> = HashMap::new();
+    let (mut at, mut to) = (Vec::new(), Vec::new());
+    for (outer, voids) in faces {
+        let loops = std::iter::once((outer, false))
+            .chain(voids.iter().map(|hole| (hole, same_winding(outer, hole, points))));
+        for (lp, reversed) in loops {
+            let (first, len) = (at.len(), lp.len());
+            for i in 0..len {
+                let (p, q) = if reversed {
+                    (lp[len - 1 - i], lp[(2 * len - 2 - i) % len])
                 } else {
-                    across.insert((lp[i], q), corner);
+                    (lp[i], lp[(i + 1) % len])
+                };
+                if ends.insert((p, q), (first + (i + 1) % len) as u32).is_some() {
+                    return Shell::Open;
                 }
+                at.push(p);
+                to.push(q);
             }
         }
     }
-    let mut fan: HashMap<usize, usize> = HashMap::new();
-    (0..parent.len()).any(|corner| {
-        let root = find(&mut parent, corner);
-        *fan.entry(point_of[corner]).or_insert(root) != root
-    })
+    // A corner and the corner across its edge, at the same point, are one fan.
+    let mut fans = ifc_lite_geometry::UnionFind::new(at.len());
+    for corner in 0..at.len() {
+        let Some(&twin) = ends.get(&(to[corner], at[corner])) else {
+            return Shell::Open;
+        };
+        fans.union(corner as u32, twin);
+    }
+    let mut fan = vec![u32::MAX; points.len() + 1];
+    for (corner, &p) in at.iter().enumerate() {
+        let root = fans.find(corner as u32);
+        if fan[p] == u32::MAX {
+            fan[p] = root;
+        } else if fan[p] != root {
+            return Shell::Touching;
+        }
+    }
+    Shell::Sealed
 }
 
 /// `at` without a point repeated back to back (the ring's end meeting its start included), or `None` when fewer than three distinct points, or any repeat, remain.

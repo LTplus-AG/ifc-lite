@@ -79,47 +79,44 @@ export function sameWinding(outer: readonly number[], hole: readonly number[], p
   return normal[0] * area[0] + normal[1] * area[1] + normal[2] * area[2] > 0;
 }
 
-/** Whether every edge of `faces`, each loop in the direction it is written, is met once each way, as the faces of an IfcClosedShell meet. */
-export function sealed(faces: readonly Face[], points: readonly Point[]): boolean {
-  // Exact while there are under about 9.4e7 points: (n)^2 fits a double's integers.
+/**
+ * How the faces of a closed set close, each loop in the direction it is written (a hole winding with its outer loop is
+ * reversed): `open` unless every edge is met once each way, as the faces of an IfcClosedShell meet; `touching` when a
+ * point is reached by fans of faces that share no edge there, as closed parts touching at a point are, which no
+ * 2-manifold IfcClosedShell allows.
+ */
+export function shell(faces: readonly Face[], points: readonly Point[]): 'sealed' | 'open' | 'touching' {
+  // Exact while there are under about 9.4e7 points: n^2 fits a double's integers.
   const n = points.length + 1;
-  const uses = new Map<number, number>();
+  // Each directed edge, and the corner it ends at; each corner's point and the point its edge runs to.
+  const ends = new Map<number, number>();
+  const at: number[] = [], to: number[] = [];
   for (const { outer, inner } of faces) {
     for (const loop of [outer, ...inner.map((hole) => sameWinding(outer, hole, points) ? [...hole].reverse() : hole)]) {
-      loop.forEach((p, i) => { const edge = p * n + loop[(i + 1) % loop.length]; uses.set(edge, (uses.get(edge) ?? 0) + 1); });
+      const first = at.length;
+      for (let i = 0; i < loop.length; i++) {
+        const p = loop[i], q = loop[(i + 1) % loop.length];
+        if (ends.has(p * n + q)) return 'open';
+        ends.set(p * n + q, first + (i + 1) % loop.length);
+        at.push(p);
+        to.push(q);
+      }
     }
   }
-  for (const [edge, count] of uses) if (count !== 1 || uses.get((edge % n) * n + Math.floor(edge / n)) !== 1) return false;
-  return true;
-}
-
-/**
- * Whether a point of sealed `faces` is reached by fans of faces that share no edge there, as closed parts touching at one
- * point are: an IfcClosedShell must be a 2-manifold, and such a set is refused rather than split into solids.
- */
-export function pinched(faces: readonly Face[], count: number): boolean {
-  const n = count + 1;
-  const parent: number[] = [];
-  const pointOf: number[] = [];
+  // A corner and the corner across its edge, at the same point, are one fan.
+  const parent = at.map((_, corner) => corner);
   const find = (c: number): number => { while (parent[c] !== c) c = parent[c] = parent[parent[c]]; return c; };
-  // Each corner of a loop meets the corner across each of its two edges at the same point.
-  const across = new Map<number, number>();
-  for (const loop of faces.flatMap(({ outer, inner }) => [outer, ...inner])) {
-    loop.forEach((p, i) => {
-      const corner = parent.push(parent.length) - 1;
-      pointOf.push(p);
-      for (const q of [loop[(i + loop.length - 1) % loop.length], loop[(i + 1) % loop.length]]) {
-        const other = across.get(p * n + q);
-        if (other === undefined) across.set(p * n + q, corner); else parent[find(corner)] = find(other);
-      }
-    });
+  for (let corner = 0; corner < at.length; corner++) {
+    const twin = ends.get(to[corner] * n + at[corner]);
+    if (twin === undefined) return 'open';
+    parent[find(corner)] = find(twin);
   }
-  const fan = new Map<number, number>();
-  for (let corner = 0; corner < parent.length; corner++) {
-    const root = find(corner), seen = fan.get(pointOf[corner]);
-    if (seen === undefined) fan.set(pointOf[corner], root); else if (seen !== root) return true;
+  const fan = new Int32Array(n).fill(-1);
+  for (let corner = 0; corner < at.length; corner++) {
+    const root = find(corner);
+    if (fan[at[corner]] < 0) fan[at[corner]] = root; else if (fan[at[corner]] !== root) return 'touching';
   }
-  return false;
+  return 'sealed';
 }
 
 /** `at` without a point repeated back to back (the ring's end meeting its start included), or null when fewer than three distinct points, or any repeat, remain. */

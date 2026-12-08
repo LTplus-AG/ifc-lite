@@ -13,7 +13,7 @@ use crate::schema_structural_links::{slot_ref, slot_unset};
 use crate::schema_tessellation_omit::{
     COLOUR_MAP, POLYGONAL_TEXTURE_MAP, TEXTURE_INDICES, TEXTURE_INDICES_WITH_VOIDS, TEXTURE_MAP,
 };
-use crate::schema_tessellation_plan::{index_list, plan_faces, read_points, Face, Plan, Point};
+use crate::schema_tessellation_plan::{index_list, plan_faces, read_points, shell, Face, Plan, Point, Shell};
 
 pub(crate) const TRIANGULATED: &str = "IFCTRIANGULATEDFACESET";
 pub(crate) const POLYGONAL: &str = "IFCPOLYGONALFACESET";
@@ -29,6 +29,14 @@ pub(crate) struct Span {
     pub(crate) end: usize,
 }
 
+/// A closed set whose parts touch at a point without sharing an edge there: refused at its record, with what it names.
+pub(crate) struct Refusal {
+    pub(crate) id: u32,
+    pub(crate) entity_type: &'static str,
+    pub(crate) points: u32,
+    pub(crate) face_records: Vec<u32>,
+}
+
 pub(crate) struct Set {
     pub(crate) id: u32,
     pub(crate) closed: bool,
@@ -37,8 +45,6 @@ pub(crate) struct Set {
     pub(crate) unset: bool,
     /// Marked closed, but the faces fall into patches that share no point: an `IfcClosedShell` is one connected shell, so each patch is a face set of a surface model.
     pub(crate) split: bool,
-    /// Marked closed, but its parts touch at a point without sharing an edge there: refused at its record, named by this type.
-    pub(crate) pinched: Option<&'static str>,
     pub(crate) normals: bool,
     pub(crate) points: u32,
     /// The polygonal face records it names; empty for a triangulated set.
@@ -157,10 +163,10 @@ impl<'a> Index<'a> {
             .collect()
     }
 
-    /// The sets the pre-pass can read and write, in file order: what they name, whether Closed is stated, and their planned faces.
-    pub(crate) fn sets(&self) -> Vec<Set> {
+    /// The sets the pre-pass can read and write, in file order: what they name, whether Closed is stated, and their planned faces; and the closed sets it reads but refuses.
+    pub(crate) fn sets(&self) -> (Vec<Set>, Vec<Refusal>) {
         let mut lists: HashMap<u32, Option<Rc<Vec<Point>>>> = HashMap::new();
-        let mut sets: Vec<Set> = Vec::new();
+        let (mut sets, mut refused): (Vec<Set>, Vec<Refusal>) = (Vec::new(), Vec::new());
         for &id in &self.order {
             let Some((ty, slots)) = self.read_record(id) else {
                 continue;
@@ -199,19 +205,21 @@ impl<'a> Index<'a> {
                 .and_then(|raw| plan_faces(&list, &slots[pn_at], &raw));
             let Some(plan) = plan else { continue };
             // A declared closed set must still meet each edge once each way, and be one 2-manifold shell.
-            let opened = closed == ".T."
-                && (plan.opened || !crate::schema_tessellation_plan::sealed(&plan.faces, &list));
+            let closes = if closed == ".T." && !plan.opened { shell(&plan.faces, &list) } else { Shell::Open };
+            let opened = closed == ".T." && closes == Shell::Open;
             let split = closed == ".T."
                 && !opened
                 && crate::schema_tessellation::patches(&plan.faces).len() > 1;
             let solid = closed == ".T." && !opened && !split;
-            let pinched = solid && crate::schema_tessellation_plan::pinched(&plan.faces);
+            if solid && closes == Shell::Touching {
+                refused.push(Refusal { id, entity_type: if triangles { TRIANGULATED } else { POLYGONAL }, points, face_records });
+                continue;
+            }
             sets.push(Set {
                 id,
-                closed: solid && !pinched,
+                closed: solid,
                 opened,
                 split,
-                pinched: pinched.then_some(if triangles { TRIANGULATED } else { POLYGONAL }),
                 unset: closed == "$",
                 normals: triangles && !slot_unset(&slots[1]),
                 points,
@@ -220,12 +228,11 @@ impl<'a> Index<'a> {
                 plan,
             });
         }
-        sets
+        (sets, refused)
     }
 
     pub(crate) fn representations(&self, sets: &[Set]) -> HashMap<u32, Option<&'static str>> {
-        // A refused set converts to nothing, so it shapes no representation, as in the TypeScript twin.
-        let by_id: HashMap<u32, usize> = sets.iter().enumerate().filter(|(_, s)| s.pinched.is_none()).map(|(i, s)| (s.id, i)).collect();
+        let by_id: HashMap<u32, usize> = sets.iter().enumerate().map(|(i, s)| (s.id, i)).collect();
         let mut reps: HashMap<u32, Option<&'static str>> = HashMap::new();
         for (&id, ty) in &self.kinds {
             if ty != SHAPE {

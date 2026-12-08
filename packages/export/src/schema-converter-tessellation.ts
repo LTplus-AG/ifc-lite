@@ -52,7 +52,7 @@ import { slotRef, slotUnset, stepString, type SourceRecords } from './schema-con
 import { replaceStepArgument } from './step-argument-parser.js';
 import { withoutComments } from './step-comment-skip.js';
 import { skipStepTrivia } from './step-slot-grammar.js';
-import { indexList, pinched, planFaces, readPoints, sameWinding, sealed, type Face, type Point } from './schema-converter-tessellation-plan.js';
+import { indexList, planFaces, readPoints, sameWinding, shell, type Face, type Point } from './schema-converter-tessellation-plan.js';
 import { MAP_LABEL, MAP_TYPES, omitResources, type MapType } from './schema-converter-tessellation-omit.js';
 
 export const TRIANGULATED = 'IFCTRIANGULATEDFACESET';
@@ -64,7 +64,7 @@ export const SHAPE = 'IFCSHAPEREPRESENTATION';
 const REPRESENTATION_TYPE = 2;
 const RETYPED_LABELS = ['tessellation', 'surfaceorsolidmodel'];
 const BOTH_TARGETS = 'IFCFACETEDBREP or IFCFACEBASEDSURFACEMODEL';
-const PINCHED = 'its closed faces touch at a point without sharing an edge there, and an IfcClosedShell must be a 2-manifold';
+const TOUCHING = 'its closed faces touch at a point without sharing an edge there, and an IfcClosedShell must be a 2-manifold';
 
 type Kind = 'brep' | 'surface';
 /** How the pre-pass writes one face set. */
@@ -150,11 +150,12 @@ export class TessellationConversion {
         lists.set(points, (lists.get(points) ?? 0) + 1);
         if (typeof why === 'string') { this.refused.set(id, why); continue; }
         // A declared closed set must still meet each edge once each way, and be one 2-manifold shell.
-        const list = this.points(points) as readonly Point[];
-        const opened = closed === '.T.' && (why.opened || !sealed(why.faces, list));
+        const closes = closed === '.T.' && !why.opened ? shell(why.faces, this.points(points) as readonly Point[]) : 'open';
+        const opened = closed === '.T.' && closes === 'open';
         const split = closed === '.T.' && !opened && patches(why.faces).length > 1;
-        if (closed === '.T.' && !opened && !split && pinched(why.faces, list.length)) { this.refused.set(id, PINCHED); continue; }
-        this.sets.set(id, { kind: closed === '.T.' && !opened && !split ? 'brep' : 'surface', unset: closed === '$', opened, split, lossy: why.left > 0 || why.innerLeft > 0 });
+        const solid = closed === '.T.' && !opened && !split;
+        if (solid && closes === 'touching') { this.refused.set(id, TOUCHING); continue; }
+        this.sets.set(id, { kind: solid ? 'brep' : 'surface', unset: closed === '$', opened, split, lossy: why.left > 0 || why.innerLeft > 0 });
         if (where.normals >= 0 && !slotUnset(slots[where.normals])) this.normals++;
       }
     }

@@ -541,7 +541,7 @@ export class MergedExporter {
     setup.minted.appendTo(allEntityLines);
     enums.typedProperties.finish(allEntityLines, ifc4Slots, setup.nextAvailableId, enums.structural, Number.MAX_SAFE_INTEGER);
     for (const warning of finishMergedConversion(allEntityLines, slotFill, ifc4Slots, enums, setup.parentClaims)) normalizeWarnings.add(warning);
-    const pruned = upgradePruning.finish(allEntityLines, setup.parentClaims, guidToFinalId), retyped = applyRetypes(allEntityLines, setup.parentClaims.retyped); // #12741: after pruning, as Rust
+    const pruned = upgradePruning.finish(allEntityLines, setup.parentClaims, guidToFinalId), retyped = applyRetypes(allEntityLines, setup.parentClaims.retyped); // #12741: after upgrade pruning
     for (const warning of [...pruned, ...sharedShapes.finish(allEntityLines), ...guidToFinalId.warnings(allEntityLines, setup.modelOffsets, retyped)]) normalizeWarnings.add(warning);
     if (onProgress) onProgress({ phase: 'assembling', percent: 0.9, entitiesProcessed: allEntityLines.length, entitiesTotal: allEntityLines.length });
     const content = assembleStepBytes(header, placeObjectsForSchema(schema, allEntityLines)); // #9209
@@ -712,7 +712,7 @@ export class MergedExporter {
     setup.minted.appendTo(allEntityLines);
     enums.typedProperties.finish(allEntityLines, ifc4Slots, setup.nextAvailableId, enums.structural, Number.MAX_SAFE_INTEGER);
     for (const warning of finishMergedConversion(allEntityLines, slotFill, ifc4Slots, enums, setup.parentClaims)) normalizeWarnings.add(warning);
-    const pruned = upgradePruning.finish(allEntityLines, setup.parentClaims, guidToFinalId), retyped = applyRetypes(allEntityLines, setup.parentClaims.retyped); // #12741: after pruning, as Rust
+    const pruned = upgradePruning.finish(allEntityLines, setup.parentClaims, guidToFinalId), retyped = applyRetypes(allEntityLines, setup.parentClaims.retyped); // #12741: after upgrade pruning
     for (const warning of [...pruned, ...sharedShapes.finish(allEntityLines), ...guidToFinalId.warnings(allEntityLines, setup.modelOffsets, retyped)]) normalizeWarnings.add(warning);
 
     onProgress?.({ phase: 'assembling', percent: 0.9, entitiesProcessed: totalEntities, entitiesTotal: totalEntities });

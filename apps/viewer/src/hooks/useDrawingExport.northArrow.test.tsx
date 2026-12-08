@@ -30,6 +30,7 @@ import {
   type DrawingSheet,
 } from '@ifc-lite/drawing-2d';
 import { useViewerStore } from '@/store';
+import { emptyPlacementState } from '@/lib/model-placement/state';
 import { parseIfcBytes } from '@/test/georef-check-fixture.js';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import useDrawingExport from './useDrawingExport.js';
@@ -121,7 +122,9 @@ async function exportedRotation(axis: Axis, sheet: DrawingSheet, custom = false)
 }
 
 describe('the sheet north arrow follows the model TrueNorth (#12571)', () => {
-  afterEach(() => { useViewerStore.setState({ models: new Map() }); });
+  afterEach(() => {
+    useViewerStore.setState({ models: new Map(), anchorModelIdOverride: null, modelPlacement: emptyPlacementState() });
+  });
 
   it('exported plan SVG: TrueNorth (0.766044, 0.642788) prints rotate(50) clockwise', async () => {
     await seed(fixtureText('clean-lv95-rotated').replace(NORTH_LINE, FZK_NORTH));
@@ -131,6 +134,23 @@ describe('the sheet north arrow follows the model TrueNorth (#12571)', () => {
   it('exported plan SVG: a model without TrueNorth prints rotate(0)', async () => {
     await seed(fixtureText('no-georef'));
     assert.equal(await exportedRotation('down', buildSheet()), '0');
+  });
+
+  it('exported plan SVG: the anchor model heading rotates automatic north', async () => {
+    await seed(fixtureText('clean-lv95-rotated').replace(NORTH_LINE, FZK_NORTH));
+    const anchor = useViewerStore.getState().models.get('m')!;
+    useViewerStore.setState({
+      ...fixtureModels(fixtureModel('other'), anchor),
+      anchorModelIdOverride: 'm',
+      modelPlacement: {
+        ...emptyPlacementState(),
+        placements: new Map([['m', {
+          translation: [10, 20, 30], rotation: { angle: Math.PI / 2, pivot: [4, 5, 6] }, locked: false,
+        }]]),
+      },
+    });
+    assert.equal(Number(await exportedRotation('down', buildSheet())).toFixed(1), '-40.0');
+    assert.equal(await exportedRotation('down', buildSheet({ ...DEFAULT_NORTH_ARROW, rotationManual: true })), '0');
   });
 
   it('exported plan SVG: the context WorldCoordinateSystem does not turn it again', async () => {

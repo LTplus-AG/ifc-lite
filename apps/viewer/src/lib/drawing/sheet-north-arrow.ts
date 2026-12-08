@@ -16,6 +16,8 @@ import { resolveNorthArrow, type NorthArrowConfig } from '@ifc-lite/drawing-2d';
 import { readModelTrueNorth } from '@ifc-lite/georef-check';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { drawnSectionPlane, isPlanCut } from '@/lib/drawing/drawn-section-plane';
+import { rotateWorkspacePoint, ZERO_ROTATION } from '@/lib/model-placement/rotation';
+import { placementFor } from '@/lib/model-placement/state';
 import { useViewerStore } from '@/store';
 import type { SectionPlaneAxis } from '@/store/types';
 
@@ -38,17 +40,31 @@ export interface SheetNorthState {
   models: ReadonlyMap<string, { ifcDataStore: IfcDataStore | null }>;
   anchorModelIdOverride: string | null;
   ifcDataStore: IfcDataStore | null;
+  modelPlacement: ReturnType<typeof useViewerStore.getState>['modelPlacement'];
   /** The cut the drawing on screen was generated at, and the live one (see `drawnSectionPlane`). */
   drawing2DPlane: ReturnType<typeof useViewerStore.getState>['drawing2DPlane'];
   sectionPlane: ReturnType<typeof useViewerStore.getState>['sectionPlane'];
 }
 
-/** The federation's anchor model (the override, else the first model), else the single loaded store. */
-function anchorStore(state: SheetNorthState): IfcDataStore | null {
-  const anchored = state.anchorModelIdOverride ? state.models.get(state.anchorModelIdOverride)?.ifcDataStore : undefined;
-  if (anchored) return anchored;
-  for (const model of state.models.values()) if (model.ifcDataStore) return model.ifcDataStore;
-  return state.ifcDataStore;
+function placedTrueNorth(state: SheetNorthState, modelId: string, store: IfcDataStore): Vec2 | null {
+  const north = trueNorthOf(store);
+  if (!north) return null;
+  const { angle } = placementFor(state.modelPlacement, modelId).rotation;
+  // TrueNorth is a direction in IFC XY. Rotate about zero so the placement
+  // pivot and translation cannot affect it.
+  const [x, y] = rotateWorkspacePoint([north.x, north.y, 0], { ...ZERO_ROTATION, angle });
+  return { x, y };
+}
+
+/** Use the TrueNorth and heading of the same model. */
+function anchorTrueNorth(state: SheetNorthState): Vec2 | null {
+  const override = state.anchorModelIdOverride;
+  const anchored = override ? state.models.get(override)?.ifcDataStore : undefined;
+  if (override && anchored) return placedTrueNorth(state, override, anchored);
+  for (const [modelId, model] of state.models) {
+    if (model.ifcDataStore) return placedTrueNorth(state, modelId, model.ifcDataStore);
+  }
+  return trueNorthOf(state.ifcDataStore);
 }
 
 /**
@@ -61,5 +77,5 @@ export function sheetNorthArrow(
   state: SheetNorthState = useViewerStore.getState(),
 ): NorthArrowConfig {
   const isPlan = isPlanCut({ ...drawnSectionPlane(state), ...plane });
-  return resolveNorthArrow(arrow, { isPlan, trueNorth: isPlan ? trueNorthOf(anchorStore(state)) : null });
+  return resolveNorthArrow(arrow, { isPlan, trueNorth: isPlan ? anchorTrueNorth(state) : null });
 }

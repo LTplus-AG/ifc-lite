@@ -52,7 +52,7 @@ function formatProjectLength(metres: number, lengthUnitScale: number): string {
   return (metres / scale).toFixed(decimals);
 }
 
-/** Order-independent key at 0.1 mm, so a segment carried by both the drawing and the overlay is labelled once. */
+/** Order-independent key at 0.1 mm, so a segment repeated within a curve is labelled once. */
 function segmentKey(a: Pt, b: Pt): string {
   const p = `${Math.round(a.x * 1e4)},${Math.round(a.y * 1e4)}`;
   const q = `${Math.round(b.x * 1e4)},${Math.round(b.y * 1e4)}`;

@@ -430,12 +430,36 @@ test('plan turns the cache off when the build step adds env, an inline assignmen
       assert.match(res.stdout, /::warning title=WASM build cache off for this run::the WASM build step is not keyable/);
       assert.ok(res.stdout.includes(problem), `${problem} not named in: ${res.stdout}`);
     }
+    // #13055: the script named in a trigger's `paths:` filter, or on a `- ` line
+    // of a `run: |` script, is not a step.
+    commit(root, '.github/workflows/test.yml', `on:\n  push:\n    paths:\n      - 'scripts/ci-wasm-build.sh'\n${KEYABLE_WORKFLOW}`);
+    const filtered = cli(root, ['plan'], env);
+    assert.equal(outputsOf(filtered.stdout).active, 'true', filtered.stdout);
+    commit(root, '.github/workflows/test.yml', KEYABLE_WORKFLOW.replace('run: bash', 'run: |\n          - bash'));
+    assert.match(cli(root, ['plan'], env).stdout, /step at line 4 runs `\|`/);
+    // A step shape the reader does not know (a sequence not indented under
+    // `steps:`) is still a problem, not skipped.
+    commit(root, '.github/workflows/test.yml', KEYABLE_WORKFLOW.replace(/^ {6}/gm, '    '));
+    assert.match(cli(root, ['plan'], env).stdout, /line 6 names scripts\/ci-wasm-build\.sh outside any step/);
     // A branch name may contain `@`; the workflow path is cut at the first one.
     commit(root, '.github/workflows/test.yml', KEYABLE_WORKFLOW);
     const atBranch = cli(root, ['plan'], { ...env, GITHUB_WORKFLOW_REF: 'o/r/.github/workflows/test.yml@refs/heads/fix@cache' });
     assert.equal(outputsOf(atBranch.stdout).active, 'true', atBranch.stdout);
     const missing = cli(root, ['plan'], { ...env, GITHUB_WORKFLOW_REF: '' });
     assert.equal(outputsOf(missing.stdout).active, 'false', 'no workflow ref: cannot check, so off');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('plan finds a keyable build step in both real workflows', () => {
+  const root = makeScriptRepo({ workflows: true });
+  const env = { ...BASE_ENV, CI_WASM_CACHE: 'on', GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/main' };
+  try {
+    for (const file of ['test.yml', 'wasm-build-cache.yml']) {
+      const res = cli(root, ['plan'], { ...env, GITHUB_WORKFLOW_REF: `o/r/.github/workflows/${file}@refs/heads/main` });
+      assert.equal(outputsOf(res.stdout).active, 'true', `${file}: ${res.stdout}`);
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

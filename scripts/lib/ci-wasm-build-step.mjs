@@ -21,6 +21,15 @@ const ALLOWED_KEYS = new Set(['name', 'id', 'if', 'run']);
 const indentOf = (line) => line.length - line.trimStart().length;
 const isCode = (line) => line.trim() !== '' && !line.trimStart().startsWith('#');
 
+/** Line `index` and the lines that enclose it by indentation, innermost first. */
+function enclosingLines(lines, index) {
+  const chain = [index];
+  for (let i = index - 1; i >= 0; i -= 1) {
+    if (isCode(lines[i]) && indentOf(lines[i]) < indentOf(lines[chain.at(-1)])) chain.push(i);
+  }
+  return chain;
+}
+
 /** Problems with the steps of `workflowText` that run the build script. */
 export function buildStepProblems(workflowText) {
   const lines = workflowText.split('\n');
@@ -28,10 +37,13 @@ export function buildStepProblems(workflowText) {
   const starts = new Set();
   lines.forEach((line, index) => {
     if (!isCode(line) || !line.includes(BUILD_SCRIPT)) return;
-    let start = index;
-    while (start >= 0 && !/^\s*- /.test(lines[start])) start -= 1;
-    if (start < 0) problems.push(`line ${index + 1} names ${BUILD_SCRIPT} outside any step`);
-    else starts.add(start);
+    const chain = enclosingLines(lines, index);
+    // A step is a `- ` item whose parent is a `steps:` key. Walking up by
+    // indentation skips `- ` lines inside a `run: |` script.
+    const at = chain.findIndex((i, n) => /^\s*- /.test(lines[i]) && /^steps:\s*(#.*)?$/.test(lines[chain[n + 1]]?.trim()));
+    if (at >= 0) starts.add(chain[at]);
+    // Trigger filters (#13055 added the script to `on.push.paths`) run nothing.
+    else if (!/^["']?on["']?:/.test(lines[chain.at(-1)])) problems.push(`line ${index + 1} names ${BUILD_SCRIPT} outside any step`);
   });
   if (starts.size === 0) problems.push(`no step runs ${BUILD_RUN}`);
   for (const start of starts) {

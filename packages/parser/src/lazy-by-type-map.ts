@@ -2,6 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+/** Cold `get`s answered by a plain row scan before the map builds its grouped copy. */
+const COLD_SCANS_BEFORE_GROUPING = 8;
+
 /**
  * Lazy `Map<string, number[]>` view over `CompactEntityIndex` numeric columns.
  *
@@ -16,10 +19,13 @@
  * Built only when a caller opts in (`ParseOptions.lazyIndexes`); ordinary
  * parses keep a plain `Map`.
  *
- * Cost of cold reads: the first cold `get` scans the N rows once. A second
- * cold `get` builds a typed, key-grouped copy of the still-cold ids in two
- * O(N) passes, after which every cold `get` is O(bucket). So a caller that
- * walks `keys()` and calls `get` per type costs O(N), never types x N.
+ * Cost of cold reads: each of the first {@link COLD_SCANS_BEFORE_GROUPING}
+ * cold `get`s scans the N rows once, keeping nothing extra (a reader of a few
+ * types, such as georeferencing, pins no copy). The next cold `get` builds a
+ * typed, key-grouped copy of the still-cold ids (about 4 bytes per entity) in
+ * two O(N) passes, after which every cold `get` is O(bucket) and the copy is
+ * dropped once no key is cold. So a caller that walks `keys()` and calls `get`
+ * per type costs O(N), never types x N.
  *
  * NOT structured-cloneable: `structuredClone` / `postMessage` serialize the
  * internal Map slot and ignore these overrides, so the clone silently holds
@@ -47,6 +53,9 @@ export class LazyByTypeMap extends Map<string, number[]> {
   private mutated = false;
   /** Cold `get` calls answered by a direct row scan (at most one, see the class doc). */
   private coldScans = 0;
+  private dropGroupedIfDone(): void {
+    if (this.unmaterialized.size === 0) this.grouped = null;
+  }
   /** Still-cold ids grouped by key in row order; dropped once every key is materialized. */
   private grouped: { slots: Map<string, number>; offsets: Uint32Array; ids: Uint32Array } | null = null;
 
@@ -220,7 +229,7 @@ export class LazyByTypeMap extends Map<string, number[]> {
     }
 
     let ids: number[];
-    if (this.grouped === null && this.coldScans === 0) {
+    if (this.grouped === null && this.coldScans < COLD_SCANS_BEFORE_GROUPING) {
       this.coldScans++;
       ids = this.scanRows(group);
     } else {
@@ -231,7 +240,7 @@ export class LazyByTypeMap extends Map<string, number[]> {
         : Array.from(grouped.ids.subarray(grouped.offsets[slot], grouped.offsets[slot + 1]));
     }
     this.unmaterialized.delete(key);
-    if (this.unmaterialized.size === 0) this.grouped = null;
+    this.dropGroupedIfDone();
     super.set(key, ids);
     return ids;
   }
@@ -282,6 +291,7 @@ export class LazyByTypeMap extends Map<string, number[]> {
 
   override set(key: string, value: number[]): this {
     this.unmaterialized.delete(key);
+    this.dropGroupedIfDone();
     this.mutated = true;
     super.set(key, value);
     this.keyOrder.add(key);
@@ -290,6 +300,7 @@ export class LazyByTypeMap extends Map<string, number[]> {
 
   override delete(key: string): boolean {
     const hadLazy = this.unmaterialized.delete(key);
+    this.dropGroupedIfDone();
     const hadSuper = super.delete(key);
     if (!hadLazy && !hadSuper) return false;
     this.mutated = true;
@@ -300,6 +311,7 @@ export class LazyByTypeMap extends Map<string, number[]> {
 
   override clear(): void {
     this.unmaterialized.clear();
+    this.grouped = null;
     this.groups.clear();
     this.keyOrder.clear();
     this.mutated = true;

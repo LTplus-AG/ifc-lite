@@ -244,8 +244,8 @@ describe('LazyByTypeMap', () => {
       expected.set(key, list);
     }
     for (const key of map.keys()) expect(map.get(key)).toEqual(expected.get(key));
-    // First cold get: one scan. Second: count pass + grouping fill pass. Then O(bucket).
-    expect(rowReads).toBeLessThanOrEqual(3 * rows);
+    // The first cold gets scan once each, then a count pass + grouping fill pass, then O(bucket).
+    expect(rowReads).toBeLessThanOrEqual(10 * rows); // 8 plain scans (COLD_SCANS_BEFORE_GROUPING) + 2
     expect(rowReads).toBeLessThan(typeCount * rows);
 
     // A single lookup stays a single scan, with no grouped copy built.
@@ -259,7 +259,7 @@ describe('LazyByTypeMap', () => {
     const map = createLazyByTypeMap(makeColumns(), ['IFCCARTESIANPOINT', 'IFCWALL']);
     expect(map.get('IFCCARTESIANPOINT')).toEqual([20, 50]); // direct scan
     map.set('IFCSLAB', [7]);
-    expect(map.get('IFCWALL')).toEqual([10, 30, 40]); // grouped: IFCWALL + IfcWall in row order
+    expect(map.get('IFCWALL')).toEqual([10, 30, 40]); // IFCWALL + IfcWall in row order
     expect([...map]).toEqual([['IFCCARTESIANPOINT', [20, 50]], ['IFCWALL', [10, 30, 40]], ['IFCSLAB', [7]]]);
   });
 });

@@ -73,11 +73,6 @@ export function readSourceGeoreferencing(store: IfcDataStore, modelId: string, i
 }
 
 /**
- * `store`, or a view of it whose type index omits deleted georeferencing
- * records, for the extractor to read. Built only when something was deleted;
- * the extractor memoizes per store object, so a fresh view reads afresh.
- */
-/**
  * Read-only `Map<string, number[]>` view that applies per-type overrides or
  * deletions without copying or materializing unrelated buckets on `LazyByTypeMap`.
  */
@@ -172,6 +167,11 @@ export function overlayByTypeMap(
   return new OverlayByTypeMap(base, overrides);
 }
 
+/**
+ * `store`, or a view of it whose type index omits deleted georeferencing
+ * records, for the extractor to read. Built only when something was deleted;
+ * the extractor memoizes per store object, so a fresh view reads afresh.
+ */
 function withoutDeletedGeorefRecords(store: IfcDataStore, isDeleted: (expressId: number) => boolean): IfcDataStore {
   if (!store.entityIndex) return store;
   // @raw-entity-enumeration-ok source ids of the georeferencing classes, filtered by the session's tombstones

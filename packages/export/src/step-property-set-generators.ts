@@ -26,12 +26,12 @@ import {
 } from './step-property-set-readers.js';
 
 /**
- * A kept GlobalId still takes its draw from a seeded `random`, so the fresh
- * GlobalIds after it are the ones an export without the kept one would draw.
- * Otherwise a later new set draws what an earlier seeded export gave the
- * kept set, and the file holds that GlobalId twice.
+ * A kept GlobalId still takes its draw from a seeded `random`, so the draw
+ * sequence is the one a regenerated set had before #12616. A later new set
+ * then cannot draw what an earlier export with the same seed gave this one.
  */
 function keptOrFresh(kept: string | undefined, random?: RandomSource): string {
+  if (kept !== undefined && random === undefined) return kept;
   const fresh = generateGlobalId(random);
   return kept ?? fresh;
 }

@@ -66,10 +66,19 @@ function editedView(store: IfcDataStore, edit: (view: MutablePropertyView) => vo
   return view;
 }
 
-async function exportEdited(source: string, edit: (view: MutablePropertyView) => void): Promise<string> {
+async function exportEdited(source: string, edit: (view: MutablePropertyView) => void, guidRandom?: RandomSource): Promise<string> {
   const store = await parse(source);
-  const { content } = new StepExporter(store, editedView(store, edit)).export({ schema: 'IFC4', applyMutations: true });
+  const { content } = new StepExporter(store, editedView(store, edit)).export({ schema: 'IFC4', applyMutations: true, guidRandom });
   return new TextDecoder().decode(content);
+}
+
+/** Small deterministic PRNG, as in `anonymize-export.test.ts`. */
+function seededRandom(seed: number): RandomSource {
+  let state = seed >>> 0;
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 0x1_0000_0000;
+  };
 }
 
 const recordsOf = (text: string, type: string, name?: string): string[] =>
@@ -196,19 +205,11 @@ describe('an edited property set keeps its GlobalId (#12616)', () => {
   });
 
   it('a seeded export draws no GlobalId it keeps from an earlier export with the same seed', async () => {
-    const seeded = (): RandomSource => {
-      let state = 8453;
-      return () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 0x1_0000_0000;
-    };
-    const exportSeeded = (store: IfcDataStore, view: MutablePropertyView): string => new TextDecoder().decode(
-      new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true, guidRandom: seeded() }).content);
-    const first = await parse(SOURCE);
-    const saved = exportSeeded(first, editedView(first, (v) => v.setProperty(WALL, 'Pset_New_A', 'X', 'x', PropertyValueType.Label)));
-    const second = await parse(saved);
-    const text = exportSeeded(second, editedView(second, (v) => {
+    const saved = await exportEdited(SOURCE, (v) => v.setProperty(WALL, 'Pset_New_A', 'X', 'x', PropertyValueType.Label), seededRandom(8453));
+    const text = await exportEdited(saved, (v) => {
       v.setProperty(WALL, 'Pset_New_A', 'X', 'y', PropertyValueType.Label);
       v.setProperty(WALL, 'Pset_New_B', 'Z', 'z', PropertyValueType.Label);
-    }));
+    }, seededRandom(8453));
     expect(text).toContain("IFCLABEL('y')");
     expect(globalIdOf(recordsOf(text, 'IFCPROPERTYSET', 'Pset_New_A')[0]))
       .toBe(globalIdOf(recordsOf(saved, 'IFCPROPERTYSET', 'Pset_New_A')[0]));

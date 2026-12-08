@@ -11,6 +11,8 @@
 
 #[path = "split_wall_recess/fixtures/host.rs"]
 mod host;
+// This target uses only `wall_with_finish` and `Recess` from the shared fixture.
+#[allow(dead_code)]
 #[path = "voids_common/split_wall.rs"]
 mod split_wall;
 mod voids_common;

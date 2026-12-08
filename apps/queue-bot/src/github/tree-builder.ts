@@ -55,6 +55,14 @@ export interface BuildBatchInput {
    * write-protected as it.
    */
   stagingPrefix?: string;
+  /**
+   * Real `main` sha to anchor `stagingRef` on when `baseSha` is a stacked tip
+   * whose bottom batch survived via `baseEquivalent`: creates one anchor commit
+   * (`tree` of `baseSha`, `parent` `anchorBaseSha`) so 3-way merges see `main`.
+   */
+  anchorBaseSha?: string;
+  /** Abort on the first conflict and delete the staging ref without publishing `record.ref`. */
+  stopOnConflict?: boolean;
 }
 
 export type EntryResult =
@@ -160,8 +168,21 @@ export async function buildBatch(client: GitHubClient, input: BuildBatchInput): 
   };
   const refsCreated: string[] = [];
 
+  if (input.anchorBaseSha && input.anchorBaseSha !== input.baseSha) {
+    try {
+      const anchor = await client.post<GitCommit>(`${base}/git/commits`, {
+        message: `queue-bot: anchor ${input.batchId} on ${input.anchorBaseSha.slice(0, 7)} (tree of ${input.baseSha.slice(0, 7)})`,
+        tree: baseCommit.data.tree.sha,
+        parents: [input.anchorBaseSha],
+      });
+      record.tipSha = anchor.data.sha;
+    } catch (error) {
+      throw new TreeBuildError(`could not anchor ${stagingRef} on ${input.anchorBaseSha.slice(0, 7)}`, record, refsCreated, error);
+    }
+  }
+
   try {
-    await client.post(`${base}/git/refs`, { ref: `refs/heads/${stagingRef}`, sha: input.baseSha });
+    await client.post(`${base}/git/refs`, { ref: `refs/heads/${stagingRef}`, sha: record.tipSha });
     refsCreated.push(stagingRef);
   } catch (error) {
     throw new TreeBuildError(`could not create ${stagingRef}`, record, refsCreated, error);
@@ -169,13 +190,15 @@ export async function buildBatch(client: GitHubClient, input: BuildBatchInput): 
 
   for (const entry of input.entries) {
     try {
-      record.entries.push(await applyEntry(client, base, stagingRef, record, entry));
+      const applied = await applyEntry(client, base, stagingRef, record, entry);
+      record.entries.push(applied);
+      if (input.stopOnConflict && applied.status === 'conflict') break;
     } catch (error) {
       throw new TreeBuildError(`could not apply #${entry.pr} to ${stagingRef}`, record, refsCreated, error);
     }
   }
 
-  if (!record.entries.some((e) => e.status === 'applied')) {
+  if ((input.stopOnConflict && record.entries.some((e) => e.status === 'conflict')) || !record.entries.some((e) => e.status === 'applied')) {
     const stagingLeft = (await tryDelete(client, input.repo, stagingRef)) ? undefined : stagingRef;
     return stagingLeft === undefined ? { kind: 'nothingApplied', record } : { kind: 'nothingApplied', record, stagingLeft };
   }

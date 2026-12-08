@@ -11,7 +11,7 @@
  * datum or unit — those go through `set` with `replace`.
  */
 
-import { GEOREF_PSET_NAMES } from '@ifc-lite/parser';
+import { GEOREF_PSET_NAMES, isCountedValue } from '@ifc-lite/parser';
 import { EPSET_MAP_CONVERSION, EPSET_PROJECTED_CRS, governedByEntity, isWrittenSet, operationSetsOf, relevantSetsOf } from './model-facts.js';
 import { describeSet } from './epset-locator.js';
 import {
@@ -20,6 +20,7 @@ import {
   ePSetValues,
   requireAnchor,
   requireStorage,
+  restatesUnnamedEPSet,
   siteNotes,
   stateAfter,
   toExporterMutations,
@@ -58,7 +59,8 @@ export function planUpdate(input: GeoreferencingUpdateInput, ctx: PlanContext): 
   rejectUnknownKeys(input, UPDATE_KEYS, '');
   rejectUnknownKeys(input.ProjectedCRS, CRS_FIELDS, 'ProjectedCRS');
   rejectUnknownKeys(input.MapConversion, MC_FIELDS, 'MapConversion');
-  const crsIn = (input.ProjectedCRS ?? {}) as Attrs;
+  const crsIn = { ...input.ProjectedCRS } as Attrs;
+  if (restatesUnnamedEPSet(cur, crsIn.Name)) delete crsIn.Name;
   const mcIn = (input.MapConversion ?? {}) as Attrs;
   if (given(crsIn).length + given(mcIn).length === 0 && input.rotationDegrees === undefined) {
     throw new GeoreferencingError('MISSING_INPUT', 'update was given nothing to change: pass ProjectedCRS and/or MapConversion attributes, or rotationDegrees.');
@@ -156,10 +158,18 @@ export function planUpdate(input: GeoreferencingUpdateInput, ctx: PlanContext): 
     requireAnchor(ctx.facts, storage);
   }
   const mergedMc = curMc || creatingMc ? { ...curMc, ...mcChanges } as unknown as GeorefMapConversionAttributes : null;
-  // An existing conversion whose coordinate is unset (an edit of the file) reads back as 0: update does not keep that, it asks.
+  // Keep the reader’s defaults for omitted ePSet offsets. An absent entity offset still needs an explicit value.
   if (mergedMc && !creatingMc) {
     const absent = ['Eastings', 'Northings', 'OrthogonalHeight'].filter((f) => typeof (mergedMc as unknown as Attrs)[f] !== 'number');
     if (absent.length > 0) throw new GeoreferencingError('MISSING_INPUT', `The IfcMapConversion has no ${absent.join(', ')} (unset in the file); update would keep a value it does not know. Pass ${absent.map((f) => `MapConversion.${f}`).join(', ')}.`, absent.map((f) => `MapConversion.${f}`));
+  }
+  if (
+    storage === 'propertySets'
+    && mergedMc
+    && mergedMc.Eastings === 0 && mergedMc.Northings === 0 && mergedMc.OrthogonalHeight === 0
+    && !String(mergedCrs?.Name ?? '').trim()
+  ) {
+    throw new GeoreferencingError('INVALID_INPUT', 'ProjectedCRS.Name is required when all three ePSet offsets are zero.', ['ProjectedCRS.Name']);
   }
 
   // ---- MapUnit: explicit or kept, never assumed ----
@@ -196,7 +206,7 @@ export function planUpdate(input: GeoreferencingUpdateInput, ctx: PlanContext): 
     // reader falls back to it). A rename must carry it along, or the file
     // would name two CRSs.
     const mcSet = ctx.facts.ePSetMapConversion;
-    if (crsChanges.Name !== undefined && mcSet && mcSet.values.TargetCRS !== undefined) {
+    if (crsChanges.Name !== undefined && mcSet?.nominals.some(([name, value]) => name === 'TargetCRS' && isCountedValue(value))) {
       ops.push({ op: 'set', hostId: mcSet.hostId, pset: mcSet.name, prop: 'TargetCRS', value: String(crsChanges.Name), dataType: 'IfcLabel' });
     }
     return { ...base, georefMutations: null, propertySetOps: ops };

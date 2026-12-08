@@ -128,9 +128,13 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   const meta = new Map<number, PrMeta>();
   const prs: PrState[] = [];
   const commits: ReadWorldResult['grokCommits'] = [];
-  // Readiness returns on draft and hold before it reads checks. Batch members stay included: an active batch still needs the head's checks.
+  // Readiness returns on non-base, draft and hold before it reads checks. Batch members stay included: an active batch still needs the head's checks.
   const eligiblePrs = raws.prs.filter(
-    (raw) => batchPrs.has(raw.number) || (!raw.isDraft && !raw.labels.nodes.some((l) => l.name === policy.labels.hold)),
+    (raw) =>
+      batchPrs.has(raw.number) ||
+      ((raw.baseRefName === undefined || raw.baseRefName === policy.base) &&
+        !raw.isDraft &&
+        !raw.labels.nodes.some((l) => l.name === policy.labels.hold)),
   );
   await completeAllContexts(client, repo, eligiblePrs);
   for (const raw of raws.prs) {

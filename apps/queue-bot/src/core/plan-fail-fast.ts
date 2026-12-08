@@ -171,16 +171,15 @@ function judgeJobs(
   const rule = cls.class === 'pr' ? `${cls.rule}, no signature (gated by the required aggregate)` : cls.rule;
 
   const hp = ctx.policy.hooks.classifyUnknown;
-  const culprit = b.entries.find((e) => !e.merged);
   const failedJobs = [...new Set(jobs.map((j) => j.name))].sort();
   // Kill switch on: nobody can answer, the default applies now.
-  if (!ctx.grokAvailable || hp.deadlineS === 0 || !culprit) {
+  if (!ctx.grokAvailable || hp.deadlineS === 0 || b.entries.every((e) => e.merged)) {
     if (verdictClass(hp.default) !== 'pr') {
       markEarlyChecked(b, early, jobs.map((j) => j.name));
       return 'keep';
     }
     return ejectCulprit(ctx, b, { failed: [...jobs] }, key, { class: 'pr', rule: `${rule}; classify_unknown default ${hp.default}` }, note);
   }
-  openUnknownDecision(ctx, b, key, rule, culprit, failedJobs);
+  openUnknownDecision(ctx, b, key, rule, failedJobs);
   return 'keep';
 }

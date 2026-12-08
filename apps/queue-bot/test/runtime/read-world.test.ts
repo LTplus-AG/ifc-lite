@@ -423,6 +423,17 @@ describe('readWorld', () => {
     expect(contextCursors(gh)).toEqual(['batch-held']);
   });
 
+  it('skips context paging for a non-base PR outside active batches', async () => {
+    const { gh, client } = harness();
+    const wrongBase = rawPr(6, { baseRefName: 'feature/other' });
+    armNextPage(wrongBase, 'wrong-base');
+    scriptRepo(gh, { prs: [rawPr(5), wrongBase] });
+    const r = await readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: CURSOR });
+    const mapped = r.world.prs.find((p) => p.number === 6);
+    expect(mapped).toMatchObject({ baseRef: 'feature/other', checksIncomplete: true });
+    expect(contextCursors(gh)).toEqual([]);
+  });
+
   it('keeps one head fail-closed when its row in a context batch is missing', async () => {
     const { gh, client } = harness();
     const first = rawPr(1);

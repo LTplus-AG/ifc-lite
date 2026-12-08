@@ -8,11 +8,28 @@ import type { SourceSnapCurve } from './source-curve-snap.js';
 import type { PointCloudAsset } from '@ifc-lite/geometry';
 
 /** Same points, same pick identity: the viewer re-stamps `modelIndex` into a fresh object on every merge. */
-type EmbeddedKey = readonly [PointCloudAsset['chunk'], number, number, number, number, number];
+type EmbeddedKey = readonly [
+  PointCloudAsset['chunk'],
+  Float32Array,
+  number,
+  number, number, number,
+  number, number, number,
+  number, number,
+  number, number, number,
+];
 /** `setAssets` skips zero-point descriptors (streamed scans' identities), so they are not part of the list either.
- * Origin components are snapshotted so value changes, including in-place edits, count. */
+ * Origin components, `chunk.positions` reference, `pointCount`, and `chunk.bbox` values are snapshotted so
+ * in-place edits on a retained chunk object still refresh bounds and pick revisions (#12878). */
 const embeddedKeys = (assets: readonly PointCloudAsset[]): EmbeddedKey[] =>
-  assets.filter(isRenderablePointCloud).map((a) => [a.chunk, a.expressId, a.modelIndex ?? 0, a.origin?.[0] ?? 0, a.origin?.[1] ?? 0, a.origin?.[2] ?? 0]);
+  assets.filter(isRenderablePointCloud).map((a) => [
+    a.chunk,
+    a.chunk.positions,
+    a.chunk.pointCount,
+    a.chunk.bbox.min[0], a.chunk.bbox.min[1], a.chunk.bbox.min[2],
+    a.chunk.bbox.max[0], a.chunk.bbox.max[1], a.chunk.bbox.max[2],
+    a.expressId, a.modelIndex ?? 0,
+    a.origin?.[0] ?? 0, a.origin?.[1] ?? 0, a.origin?.[2] ?? 0,
+  ]);
 
 /** What identifies a curve's snap points: its authored identity and where it evaluates. */
 function curveSetKey(curves: readonly SourceSnapCurve[]): string {
@@ -54,9 +71,10 @@ export class PickSourceRevision {
 
   /**
    * The viewer re-pushes the IFCx list on every model-list change, often the
-   * same assets or none at all; only a different list changes what a snap can hit.
+   * same assets or none at all; only a different list changes what a snap can hit
+   * or requires refreshing scene bounds (#12878). Returns true when the list changed.
    */
-  setEmbeddedClouds(points: PointCloudRenderer, assets: readonly PointCloudAsset[]): void {
+  setEmbeddedClouds(points: PointCloudRenderer, assets: readonly PointCloudAsset[]): boolean {
     const last = this.embedded;
     try {
       points.setAssets(assets);
@@ -65,15 +83,18 @@ export class PickSourceRevision {
       throw error;
     }
     const now = embeddedKeys(assets);
-    if (last && last.length === now.length && now.every((key, i) => key.every((part, j) => part === last[i][j]))) return;
+    if (last && last.length === now.length && now.every((key, i) => key.every((part, j) => part === last[i][j]))) return false;
     this.noteEmbeddedChanged(assets);
+    return true;
   }
 
-  /** Runs `place`; counts only when the matrices the ray query reads moved (the placement sync re-pushes unchanged ones). */
-  placePointCloud(points: PointCloudRenderer, handle: PointCloudAssetHandle, place: () => void): void {
+  /** Runs `place`; counts and returns true only when the matrices the ray query reads moved (the placement sync re-pushes unchanged ones). */
+  placePointCloud(points: PointCloudRenderer, handle: PointCloudAssetHandle, place: () => void): boolean {
     const before = placementKey(points, handle);
     place();
-    if (placementKey(points, handle) !== before) this.pointClouds++;
+    if (placementKey(points, handle) === before) return false;
+    this.pointClouds++;
+    return true;
   }
 
   /** Applies `opts`; only a changed class mask filters what a snap can hit. */

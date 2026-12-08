@@ -59,8 +59,9 @@ export function liveSetMembers(
     for (const id of getPropertyIdsInSet(ctx, setId)) {
       // @raw-entity-enumeration-ok point lookup for a source member's decoded Name
       const ref = ctx.dataStore.entityIndex.byId.get(id);
-      if (!ref || !ctx.isReadableSourceRef(ref)) continue;
-      const source = extractor.extractEntity(ref)?.attributes[0];
+      const record = ref && ctx.isReadableSourceRef(ref) ? extractor.extractEntity(ref) : null;
+      if (!record) continue;
+      const source = record.attributes[0];
       const edit = attributeEdit(view, id, PROPERTY_NAME_SLOT, 'Name');
       const cleared = edit !== undefined && (typeof edit !== 'string' || edit === '');
       const name = edit === undefined || cleared ? source : edit;

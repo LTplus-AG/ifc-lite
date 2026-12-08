@@ -237,7 +237,7 @@ impl<'s, 'a> BaseSets<'s, 'a> {
     /// The rows of `members`, in member order, each read from where set `set`
     /// lists it and named as the member is (#12585, `extractPsetMemberRows`).
     pub(crate) fn member_rows(&self, set: u32, members: &[LiveMember]) -> Vec<Prop> {
-        let Some((_, attrs)) = self.src.entity(set) else { return Vec::new() };
+        let Some((_, attrs)) = self.src.entity(set).filter(|(ty, _)| ty == "IFCPROPERTYSET") else { return Vec::new() };
         let Some(JsVal::Arr(items)) = attrs.get(HAS_PROPERTIES_SLOT) else { return Vec::new() };
         let mut rows = Vec::new();
         for member in members {

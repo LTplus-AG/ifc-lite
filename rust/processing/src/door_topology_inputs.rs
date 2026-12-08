@@ -9,7 +9,10 @@ use ifc_lite_core::{
     AttributeValue, EntityDecoder, IfcType, SchemaVersion,
 };
 
+use ifc_lite_geometry::math::{aabb::Aabb3, tol::SPATIAL_PROBE_FACE_OFFSET_M};
+
 use super::AuthoredBoundary;
+use crate::mesh_frame::MeshFrame;
 use crate::spatial_topology::ProductKind;
 use crate::ProcessingSink;
 
@@ -220,6 +223,50 @@ impl DoorTopologyInputs {
         }
     }
 
+    /// A probe lies within the fitted opening's diagonal plus its reach
+    /// beyond the host. Keep unknown bodies rather than guessing their extent.
+    #[inline(never)]
+    pub(crate) fn keep_nearby_separators(
+        &mut self,
+        router: &ifc_lite_geometry::GeometryRouter,
+        frame: &MeshFrame,
+        decoder: &mut EntityDecoder<'_>,
+    ) {
+        if self.spaces.is_empty() {
+            self.separators.clear();
+            return;
+        }
+        let mut openings = Vec::new();
+        for &id in &self.openings {
+            if self.hosts.get(&id).and_then(unique_id).is_none() || self.recesses.contains(&id) {
+                continue;
+            }
+            let Some(mut bounds) = product_probe_bounds(router, frame, id, decoder) else {
+                return;
+            };
+            extend_door_reach(&mut bounds);
+            openings.push(bounds);
+        }
+        if openings.is_empty() {
+            self.separators.clear();
+            return;
+        }
+        const MAX_BOUNDS_COMPARISONS: usize = 4_000_000;
+        if openings.len().saturating_mul(self.separators.len()) > MAX_BOUNDS_COMPARISONS {
+            return;
+        }
+        let mut kept = BTreeSet::new();
+        for &id in &self.separators {
+            if self.host_mesh_ids.contains(&id)
+                || product_probe_bounds(router, frame, id, decoder)
+                    .is_none_or(|wall| openings.iter().any(|opening| opening.overlaps(&wall)))
+            {
+                kept.insert(id);
+            }
+        }
+        self.separators = kept;
+    }
+
     pub(crate) fn needs_mesh(&self, id: u32) -> bool {
         self.spaces.contains(&id) || self.openings.contains(&id) || self.host_mesh_ids.contains(&id)
             || self.products.contains_key(&id)
@@ -227,6 +274,75 @@ impl DoorTopologyInputs {
             // them only for a probe from a door into a room.
             || (!self.doors.is_empty() && !self.spaces.is_empty() && self.separators.contains(&id)
                 && !self.finish_walls.contains(&id))
+    }
+}
+
+#[inline(never)]
+fn product_probe_bounds(
+    router: &ifc_lite_geometry::GeometryRouter,
+    frame: &MeshFrame,
+    id: u32,
+    decoder: &mut EntityDecoder<'_>,
+) -> Option<Aabb3> {
+    let product = decoder.decode_by_id(id).ok()?;
+    let world = router.topology_extrusion_bounds(&product, decoder)?;
+    bounds_in_probe_frame(world, frame)
+}
+
+/// Enclose the world bounds in the frame where the published meshes are
+/// probed. The RTC subtraction can increase the values cast to f32. Site
+/// rotation can add a second cast, including for vertices with mesh origins.
+#[inline(never)]
+fn bounds_in_probe_frame(world: Aabb3, frame: &MeshFrame) -> Option<Aabb3> {
+    if *frame == MeshFrame::RawIfc {
+        return Some(world);
+    }
+    let (ax, ay, az) = frame.rtc_offset();
+    let lo = [world.min[0] - ax, world.min[1] - ay, world.min[2] - az];
+    let hi = [world.max[0] - ax, world.max[1] - ay, world.max[2] - az];
+    let mut bounds = Aabb3 { min: lo, max: hi };
+    let mut magnitude = 1.0_f64;
+    for axis in 0..3 {
+        magnitude = magnitude.max(lo[axis].abs()).max(hi[axis].abs());
+    }
+    if let Some(p) = frame.site_placement() {
+        for r in 0..3 {
+            let (mut bmin, mut bmax) = (0.0, 0.0);
+            for c in 0..3 {
+                let m = p[r * 4 + c];
+                let (a, b) = (m * lo[c], m * hi[c]);
+                if !a.is_finite() || !b.is_finite() {
+                    return None;
+                }
+                bmin += a.min(b);
+                bmax += a.max(b);
+            }
+            bounds.min[r] = bmin;
+            bounds.max[r] = bmax;
+        }
+    }
+    for axis in 0..3 {
+        if !bounds.min[axis].is_finite() || !bounds.max[axis].is_finite() {
+            return None;
+        }
+        magnitude = magnitude.max(bounds.min[axis].abs()).max(bounds.max[axis].abs());
+    }
+    // Also covers the f32 cast of a vertex expressed relative to the mesh
+    // origin, which may span the full width of the object.
+    let pad = 8.0 * f64::from(f32::EPSILON) * magnitude;
+    for axis in 0..3 {
+        bounds.min[axis] -= pad;
+        bounds.max[axis] += pad;
+    }
+    bounds.is_well_formed().then_some(bounds)
+}
+
+fn extend_door_reach(bounds: &mut Aabb3) {
+    let pad = (bounds.max[0] - bounds.min[0]).hypot(bounds.max[1] - bounds.min[1])
+        + SPATIAL_PROBE_FACE_OFFSET_M;
+    for axis in 0..2 {
+        bounds.min[axis] -= pad;
+        bounds.max[axis] += pad;
     }
 }
 
@@ -243,6 +359,10 @@ pub(super) fn unique_id(ids: &BTreeSet<u32>) -> Option<u32> {
         None
     }
 }
+
+#[cfg(test)]
+#[path = "door_topology_inputs_tests.rs"]
+mod tests;
 
 /// A separate wall can be explicitly classified as an applied finish.
 /// Unclassified walls and walls designated as partitions still obstruct probes.

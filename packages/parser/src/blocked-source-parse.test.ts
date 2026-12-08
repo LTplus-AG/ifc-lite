@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { BlockStore } from './block-store.js';
 import { extractPropertiesOnDemand } from './columnar-parser.js';
 import { IfcParser } from './ifc-parser.js';
+import { LazyByTypeMap } from './lazy-by-type-map.js';
 import { extractGeoreferencingOnDemand } from './on-demand-georeferencing.js';
 import { contiguousSourceBytes, sourceBytesFromTransferable } from './source-bytes.js';
 import { WorkerIndexPublisher } from './worker-index-publication.js';
@@ -291,11 +292,16 @@ describe('ColumnarParser on blocked LZ4 IfcSourceBytes', () => {
 
     const parser = new IfcParser();
     const contigStore = await parser.parseColumnar(raw.buffer.slice(0), { disableWorkerScan: true, preScannedEntityIndex });
-    const blockedStore = await parser.parseColumnar(blockedSource, { disableWorkerScan: true, preScannedEntityIndex });
+    // Out of core (lazy type index) the scan filters and reorders; a compacted source without it scans as before.
+    const blockedStore = await parser.parseColumnar(blockedSource, { disableWorkerScan: true, preScannedEntityIndex, lazyIndexes: true });
+    const compactedStore = await parser.parseColumnar(blockedSource, { disableWorkerScan: true, preScannedEntityIndex });
+    expect(blockedStore.entityIndex.byType).toBeInstanceOf(LazyByTypeMap);
+    expect(compactedStore.entityIndex.byType).not.toBeInstanceOf(LazyByTypeMap);
     const contigGeo = extractGeoreferencingOnDemand(contigStore);
     const blockedGeo = extractGeoreferencingOnDemand(blockedStore);
     expect(blockedGeo?.mapConversion?.eastings).toBe(2600000);
     expect(blockedGeo).toEqual(contigGeo);
+    expect(extractGeoreferencingOnDemand(compactedStore)).toEqual(contigGeo);
   });
 
   it('preserves worker-computed sourceContentKey on contiguous and blocked IfcSourceTransfer in WorkerParser', async () => {

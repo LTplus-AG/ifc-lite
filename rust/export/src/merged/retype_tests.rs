@@ -75,3 +75,26 @@ fn releasing_the_last_retype_leaves_the_earlier_one() {
     assert_eq!(apply(&parents, &mut out), (vec![(6, 50, 51)], 2));
     assert_eq!(out, format!("#10=IFCRELDEFINESBYTYPE('a',$,$,$,(#7),#9);\n{B}\n"));
 }
+
+/// A later rel folded into the edited type's owning rel: the owner types the
+/// occurrence, so it is the retype's rel.
+#[test]
+fn a_folded_retype_names_the_owning_rel() {
+    let b = "#51=IFCRELDEFINESBYTYPE('b',$,$,$,(#8),#50);";
+    let (mut parents, mut out) = claimed(&[A, b]);
+    assert_eq!(parents.claim("IFCRELDEFINESBYTYPE", "#61=IFCRELDEFINESBYTYPE('c',$,$,$,(#7),#50);".into(), true), None);
+    assert_eq!(apply(&parents, &mut out), (vec![(7, 50, 51)], 2));
+    assert_eq!(out, format!("#10=IFCRELDEFINESBYTYPE('a',$,$,$,(#6),#9);\n{b}\n"));
+}
+
+/// A later rel that is not written and folds nothing (its type's owner
+/// already names the occurrence) takes nothing from the earlier rel.
+#[test]
+fn a_skipped_rel_takes_nothing() {
+    let (mut parents, out) = claimed(&["#10=IFCRELDEFINESBYTYPE('a',$,$,$,(#6),#9);", B]);
+    parents.release_omitted(&HashSet::from([51]));
+    let mut out = out.replace(&format!("{B}\n"), "");
+    assert_eq!(parents.claim("IFCRELDEFINESBYTYPE", C.replace("#60", "#50"), true), None);
+    assert_eq!(apply(&parents, &mut out), (Vec::new(), 1));
+    assert_eq!(out, "#10=IFCRELDEFINESBYTYPE('a',$,$,$,(#6),#9);\n");
+}

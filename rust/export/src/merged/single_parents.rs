@@ -176,7 +176,7 @@ pub(super) struct ParentClaims {
     pub(super) separate_ids: HashSet<u32>,
     /// Occurrences a later typing rel to an edited type took from an earlier one (#12741).
     retyped: Vec<Retype>,
-    /// Winning `IFCRELDEFINESBYTYPE` final id → its type final id (avoids false type-loss warnings on same-type duplicates).
+    /// Winning `IFCRELDEFINESBYTYPE` final id → its type final id: whether a later rel to an edited type retypes an occurrence or repeats its typing (#12741).
     type_of_rel: HashMap<u32, u32>,
 }
 
@@ -216,6 +216,7 @@ impl ParentClaims {
         let mut strip: HashSet<u32> = HashSet::new();
         let mut new_owners: Vec<(&'static str, u32, usize, bool)> = Vec::new();
         let track_type = rel_type == "IFCRELDEFINESBYTYPE" && !self.separate_ids.is_empty();
+        let first_retype = self.retyped.len();
         for rule in rules {
             match read_side(&line, rule.claimed) {
                 Some(Side::List(members)) => {
@@ -261,7 +262,8 @@ impl ParentClaims {
                             fresh.push(id);
                         }
                     }
-                    if !fresh.is_empty() && foldable && owner.rel_type == rel_type {
+                    let (owner_rel, folded) = (owner.rel, !fresh.is_empty() && foldable && owner.rel_type == rel_type);
+                    if folded {
                         owner.partners.extend(fresh.iter().copied());
                         let fold = self.folds.entry(owner.rel).or_insert_with(|| (owner.partner, Vec::new()));
                         fold.1.extend(fresh);
@@ -280,6 +282,7 @@ impl ParentClaims {
                     } else if !fresh.is_empty() {
                         self.unfolded.push((rel, fresh.len()));
                     }
+                    self.settle_retypes(first_retype, folded.then_some(owner_rel));
                     return None;
                 }
                 None => {}

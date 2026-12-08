@@ -41,6 +41,16 @@ impl Retype {
 }
 
 impl ParentClaims {
+    /// Settle the retypes recorded since `first` by a rel its single side does
+    /// not write: folded into `owner`, that rel types them; otherwise nothing
+    /// does, and they are dropped.
+    pub(super) fn settle_retypes(&mut self, first: usize, owner: Option<u32>) {
+        match owner {
+            Some(owner) => self.retyped[first..].iter_mut().for_each(|r| r.rel = owner),
+            None => self.retyped.truncate(first),
+        }
+    }
+
     /// Cancel each retype whose later relation, type or occurrence is not
     /// written; the occurrence goes back to the relation it was taken from.
     pub(super) fn release_retypes(&mut self, omitted: &HashSet<u32>, dropped: &dyn Fn(&u32) -> bool) {

@@ -14,7 +14,7 @@
  */
 
 import type { IfcDataStore } from '@ifc-lite/parser';
-import { releaseRetypes, type Retype } from './merged-retype.js';
+import { releaseRetypes, settleRetypes, type Retype } from './merged-retype.js';
 export { applyRetypes } from './merged-retype.js';
 import { BARE_REF_RE, filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
 import { readStepSlots, replaceStepArgument, splitStepListBody, unwrapStepListSlot } from './step-argument-parser.js';
@@ -251,7 +251,7 @@ export function claimInverses(
       const live = (index: number) => (sides.get(index)?.refs ?? []).filter(ref => !strip.has(ref));
       let skip = false;
       let fold: { owner: Owner; ids: number[] } | undefined;
-      const newOwners: Array<[Map<number, Owner>, number, InverseRule]> = [];
+      const newOwners: Array<[Map<number, Owner>, number, InverseRule]> = [], firstRetype = claims.retyped.length;
       // List sides first: what they strip is no longer a partner a single side can fold.
       for (const rule of [...rules].sort((a, b) => Number(!sides.get(a.claimed)?.list) - Number(!sides.get(b.claimed)?.list))) {
         const claimed = sides.get(rule.claimed);
@@ -286,6 +286,7 @@ export function claimInverses(
         if (skip) break;
       }
       if (fold !== undefined) claims.fold(fold.owner, fold.ids);
+      if (skip) settleRetypes(claims.retyped, firstRetype, fold?.owner.rel);
       if (skip && fold === undefined) { skipEntityIds.add(relId); continue; }
       // Kept, or folded into its owner: either way its surviving members are now written.
       for (const rule of rules) {

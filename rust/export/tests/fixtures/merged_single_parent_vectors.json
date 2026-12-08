@@ -329,6 +329,49 @@
    "absent": [
     "rta0000000000000000000"
    ]
+  },
+  {
+   "name": "a_later_rel_folds_into_the_edited_types_rel_12741",
+   "why": "A types both walls. B types the first by its edited copy; C repeats B's edit (its type unifies onto B's copy) and types the second. IFC4 Types is SET [0:1], so C's relation folds into B's, and both walls take the edited type from A's relation, which is left with none.",
+   "rels": [
+    "IFCRELDEFINESBYTYPE"
+   ],
+   "models": [
+    [
+     "#1=IFCPROJECT('pa00000000000000000000',$,'A',$,$,$,$,$,$);",
+     "#2=IFCWALL('wa00000000000000000000',$,'Wall',$,$,$,$,$,.STANDARD.);",
+     "#3=IFCWALL('wb00000000000000000000',$,'Wall',$,$,$,$,$,.STANDARD.);",
+     "#4=IFCWALLTYPE('wt00000000000000000000',$,'WT',$,$,$,$,$,$,.STANDARD.);",
+     "#5=IFCRELDEFINESBYTYPE('rta0000000000000000000',$,$,$,(#2,#3),#4);"
+    ],
+    [
+     "#1=IFCPROJECT('pb00000000000000000000',$,'B',$,$,$,$,$,$);",
+     "#2=IFCWALL('wa00000000000000000000',$,'Wall',$,$,$,$,$,.STANDARD.);",
+     "#3=IFCWALL('wb00000000000000000000',$,'Wall',$,$,$,$,$,.STANDARD.);",
+     "#4=IFCWALLTYPE('wt00000000000000000000',$,'WT edited',$,$,$,$,$,$,.STANDARD.);",
+     "#5=IFCRELDEFINESBYTYPE('rtb0000000000000000000',$,$,$,(#2),#4);"
+    ],
+    [
+     "#1=IFCPROJECT('pc00000000000000000000',$,'C',$,$,$,$,$,$);",
+     "#2=IFCWALL('wa00000000000000000000',$,'Wall',$,$,$,$,$,.STANDARD.);",
+     "#3=IFCWALL('wb00000000000000000000',$,'Wall',$,$,$,$,$,.STANDARD.);",
+     "#4=IFCWALLTYPE('wt00000000000000000000',$,'WT edited',$,$,$,$,$,$,.STANDARD.);",
+     "#5=IFCRELDEFINESBYTYPE('rtc0000000000000000000',$,$,$,(#3),#4);"
+    ]
+   ],
+   "parents": {},
+   "parentNames": {
+    "wa00000000000000000000": [
+     "WT edited"
+    ],
+    "wb00000000000000000000": [
+     "WT edited"
+    ]
+   },
+   "absent": [
+    "rta0000000000000000000",
+    "rtc0000000000000000000"
+   ]
   }
  ]
 }

@@ -33,6 +33,16 @@ export interface Retype {
 }
 
 /**
+ * Settle the retypes recorded since `first` by a relation that is not written:
+ * folded into `owner`, that relation types them; otherwise nothing does, and
+ * they are dropped.
+ */
+export function settleRetypes(retyped: Retype[], first: number, owner: number | undefined): void {
+  if (owner === undefined) retyped.length = first;
+  else for (const retype of retyped.slice(first)) retype.rel = owner;
+}
+
+/**
  * Cancel each retype whose later relation, type or occurrence is not written;
  * the occurrence goes back to the relation it was taken from in `typed`, the
  * typing inverse's claims.

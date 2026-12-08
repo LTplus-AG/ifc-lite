@@ -80,16 +80,20 @@ function isProduct(type: string): boolean {
   return product;
 }
 
-/** The placements some product of a model names as its `ObjectPlacement`, from every record's type and text. */
+/**
+ * The placements some product of a model names as its `ObjectPlacement`, from
+ * every record's type and text in source order. A repeated id is its last
+ * record, as `CompactEntityIndex.get` reads it. Rust: `owned_placements`.
+ */
 export function ownedPlacements<S extends { type: string }>(records: Iterable<readonly [number, S]>, text: (span: S) => string): Set<number> {
-  const owned = new Set<number>();
-  for (const [, span] of records) {
-    if (!isProduct(span.type)) continue;
-    const slot = readStepSlots(text(span))?.slots[SLOTS[0]];
+  const byProduct = new Map<number, number>();
+  for (const [id, span] of records) {
+    const slot = isProduct(span.type) ? readStepSlots(text(span))?.slots[SLOTS[0]] : undefined;
     const ref = slot === undefined ? null : BARE_REF_RE.exec(slot);
-    if (ref !== null) owned.add(Number(ref[1]));
+    if (ref === null) byProduct.delete(id);
+    else byProduct.set(id, Number(ref[1]));
   }
-  return owned;
+  return new Set(byProduct.values());
 }
 
 /**

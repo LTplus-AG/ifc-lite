@@ -194,3 +194,14 @@ fn every_record_on_the_path_to_a_cycle_is_memoised_unverified() {
         assert_eq!(memo.get(&id), Some(&None), "#{id}");
     }
 }
+
+#[test]
+fn a_repeated_id_is_its_last_record_when_placements_owned_are_found() {
+    let content = [
+        "#50=IFCWALL('3nZ2y9nY9FExK3Wg9nLvXP',$,'W',$,$,#7,$,$,$);",
+        "#50=IFCPROPERTYSET('1nZ2y9nY9FExK3Wg9nLvXP',$,'P',$,());",
+        "#60=IFCPROPERTYSET('2nZ2y9nY9FExK3Wg9nLvXP',$,'P',$,());",
+        "#60=IFCSLAB('0nZ2y9nY9FExK3Wg9nLvXP',$,'S',$,$,#8,$,$,$);",
+    ].join("\n");
+    assert_eq!(owned_placements(content.as_bytes()), HashSet::from([8]));
+}

@@ -1670,4 +1670,9 @@ fn a_unified_property_set_does_not_withhold_a_skipped_products_shape_12718() {
     assert_eq!(lines_of(&out, "IFCPRODUCTDEFINITIONSHAPE").len(), 2, "{out}");
     assert_eq!(out, baseline);
     assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
+    // A member naming the wall's shape or placement itself (loosely typed, to reach the roots and slot 5) withholds neither.
+    for member in ["#50", "#30"] {
+        let (direct, _) = merge(&pair(wall("5.", &lining("$", "rl1")), wall("3.", &lining(member, "rl2"))), &ifc4());
+        assert_eq!(direct, baseline, "{member}");
+    }
 }

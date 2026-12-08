@@ -16,8 +16,9 @@
 //!   neither skipped, rooted, nor explicitly selected: an object a property
 //!   names is kept as is. A skipped product's `ObjectPlacement` and
 //!   `Representation` are not candidates: the TypeScript writer may adopt them
-//!   onto the kept product (`SharedProductShapes`, #12265), so both writers
-//!   leave them out of the walk and write the same records;
+//!   onto the kept product (`SharedProductShapes`, #12265), so both walks
+//!   leave them out. What happens to them afterwards still differs: TS adopts
+//!   or withholds them (#12290), Rust writes them as they are;
 //! - a candidate is withheld unless a record naming it is neither skipped,
 //!   outside the included closure, nor withheld. A set another written record
 //!   names is still written, and so is what it names; a cycle among candidates

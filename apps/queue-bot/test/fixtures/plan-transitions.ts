@@ -344,14 +344,14 @@ export const PLAN_FIXTURES: PlanFixture[] = [
   // --- parallel stacking -------------------------------------------------
   {
     name: 'parallel 2: the second batch waits until the first tip exists',
-    world: () => world({ prs: [p1, p2], memory: queuedTwo() }),
+    world: () => world({ prs: [p1, p2], policy: policy((p) => (p.batching.parallel = 2)), memory: queuedTwo() }),
     includes: [{ kind: 'buildBatch', prs: [1] }, { kind: 'queueCheck', pr: 2, status: 'queued' }],
     memory: (m) => expect(m.batches.map((b) => b.id)).toEqual(['b-0001']),
   },
   {
     name: 'parallel 2: the second batch stacks on the first tip',
     world: () =>
-      world({ prs: [p1, p2], runs: [], memory: testing((m) => admitted(m, p2)) }),
+      world({ prs: [p1, p2], runs: [], policy: policy((p) => (p.batching.parallel = 2)), memory: testing((m) => admitted(m, p2)) }),
     includes: [
       { kind: 'buildBatch', batchId: 'b-0002', base: b1.refSha, prs: [2] },
       { kind: 'queueCheck', pr: 2, title: 'Building queue/main/b-0002 (1 ahead)' },

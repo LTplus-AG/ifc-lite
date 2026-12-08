@@ -82,9 +82,17 @@ function emptyDrawing(): Drawing2D {
   };
 }
 
-function installStrokeRecorder(): { strokedLineWidths: number[]; restore: () => void } {
+interface RecordedStroke {
+  width: number;
+  dash: number[];
+  color: string;
+}
+
+function installStrokeRecorder(): { strokes: RecordedStroke[]; strokedLineWidths: number[]; restore: () => void } {
+  const strokes: RecordedStroke[] = [];
   const strokedLineWidths: number[] = [];
-  const store = new Map<string | symbol, unknown>([['lineWidth', 1]]);
+  let currentDash: number[] = [];
+  const store = new Map<string | symbol, unknown>([['lineWidth', 1], ['strokeStyle', '#000000']]);
 
   const ctx = new Proxy(
     {},
@@ -92,9 +100,16 @@ function installStrokeRecorder(): { strokedLineWidths: number[]; restore: () => 
       get(_target, prop) {
         if (prop === 'canvas') return { width: 800, height: 600 };
         if (prop === 'measureText') return (text: string) => ({ width: String(text).length * 7 });
+        if (prop === 'setLineDash') {
+          return (segments: number[]) => {
+            currentDash = [...segments];
+          };
+        }
         if (prop === 'stroke') {
           return () => {
-            strokedLineWidths.push(Number(store.get('lineWidth')));
+            const width = Number(store.get('lineWidth'));
+            strokedLineWidths.push(width);
+            strokes.push({ width, dash: [...currentDash], color: String(store.get('strokeStyle')) });
           };
         }
         if (store.has(prop)) return store.get(prop);
@@ -112,6 +127,7 @@ function installStrokeRecorder(): { strokedLineWidths: number[]; restore: () => 
     kind === '2d' ? ctx : null) as unknown as typeof HTMLCanvasElement.prototype.getContext;
 
   return {
+    strokes,
     strokedLineWidths,
     restore: () => {
       HTMLCanvasElement.prototype.getContext = original;
@@ -121,11 +137,14 @@ function installStrokeRecorder(): { strokedLineWidths: number[]; restore: () => 
 
 const mounted: Array<{ root: Root; container: HTMLElement }> = [];
 
-function renderSheetStrokes(options: {
+function renderCanvasStrokes(options: {
   drawing: Drawing2D;
+  sheetEnabled: boolean;
+  scale?: number;
+  overridesEnabled?: boolean;
   dxfUnderlays?: readonly DxfUnderlayRenderData[];
   ifcAnnotationLines?: readonly DrawingLine2D[];
-}): number[] {
+}): RecordedStroke[] {
   const recorder = installStrokeRecorder();
   const container = document.createElement('div');
   document.body.appendChild(container);
@@ -136,24 +155,32 @@ function renderSheetStrokes(options: {
       root.render(
         <Drawing2DCanvas
           drawing={options.drawing}
-          transform={{ x: 0, y: 0, scale: PX_PER_MM }}
+          transform={{ x: 0, y: 0, scale: options.scale ?? PX_PER_MM }}
           showHiddenLines={true}
           overrideEngine={new GraphicOverrideEngine()}
-          overridesEnabled={false}
+          overridesEnabled={options.overridesEnabled ?? false}
           entityColorMap={new Map()}
           useIfcMaterials={false}
           sectionAxis="down"
-          sheetEnabled={true}
-          activeSheet={sheetFixture()}
+          sheetEnabled={options.sheetEnabled}
+          activeSheet={options.sheetEnabled ? sheetFixture() : null}
           dxfUnderlays={options.dxfUnderlays}
           ifcAnnotationLines={options.ifcAnnotationLines}
         />,
       );
     });
-    return recorder.strokedLineWidths;
+    return recorder.strokes;
   } finally {
     recorder.restore();
   }
+}
+
+function renderSheetStrokes(options: {
+  drawing: Drawing2D;
+  dxfUnderlays?: readonly DxfUnderlayRenderData[];
+  ifcAnnotationLines?: readonly DrawingLine2D[];
+}): number[] {
+  return renderCanvasStrokes({ ...options, sheetEnabled: true }).map((s) => s.width);
 }
 
 function assertCloseArray(actual: readonly number[], expected: readonly number[], label: string): void {
@@ -198,9 +225,75 @@ describe('Drawing2DCanvas sheet preview line weights (#12696)', () => {
     const withContent = renderSheetStrokes({ drawing });
     const drawingStrokes = withContent.slice(baseline.length);
 
-    // At 10 px/mm: cut outline 0.5 mm -> 5.0 px, projection 0.25 -> 2.5 px,
-    // silhouette 0.35 -> 3.5 px, annotation 0.13 -> 1.3 px.
-    assertCloseArray(drawingStrokes, [5.0, 2.5, 3.5, 1.3], 'sheet drawing strokes');
+    // At 10 px/mm: IfcWall cut outline 0.7 mm -> 7.0 px, IfcWall projection 0.35 mm -> 3.5 px
+    // (TYPE_LINE_WEIGHTS, #12697), silhouette 0.35 -> 3.5 px, annotation 0.13 -> 1.3 px.
+    assertCloseArray(drawingStrokes, [7.0, 3.5, 3.5, 1.3], 'sheet drawing strokes');
+  });
+
+  it('strokes IfcWall vs IfcSlab cut polygons at per-type cut pens (0.7 vs 0.5 mm) in sheet and direct modes (#12697)', () => {
+    const drawing = emptyDrawing();
+    drawing.cutPolygons = [
+      {
+        polygon: { outer: [{ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 2, y: 0.3 }, { x: 0, y: 0.3 }], holes: [] },
+        ifcType: 'IfcWall',
+        entityId: 1,
+        modelIndex: 0,
+        isCut: true,
+      },
+      {
+        polygon: { outer: [{ x: 2.5, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 0.3 }, { x: 2.5, y: 0.3 }], holes: [] },
+        ifcType: 'IfcSlab',
+        entityId: 2,
+        modelIndex: 0,
+        isCut: true,
+      },
+    ];
+
+    const baselineSheet = renderCanvasStrokes({ drawing: emptyDrawing(), sheetEnabled: true });
+    for (const overridesEnabled of [false, true]) {
+      const sheetStrokes = renderCanvasStrokes({ drawing, sheetEnabled: true, overridesEnabled }).slice(baselineSheet.length);
+      assertCloseArray(
+        sheetStrokes.map((s) => s.width),
+        [7.0, 5.0],
+        `sheet cut-polygon outlines (overridesEnabled=${overridesEnabled})`,
+      );
+
+      const directScale = 20;
+      const directStrokes = renderCanvasStrokes({ drawing, sheetEnabled: false, scale: directScale, overridesEnabled });
+      assertCloseArray(
+        directStrokes.map((s) => s.width * directScale),
+        [0.7, 0.5],
+        `direct cut-polygon outlines (overridesEnabled=${overridesEnabled})`,
+      );
+    }
+  });
+
+  it('applies shared per-type pens and [2, 1] mm hidden dash in both sheet and direct modes (#12697)', () => {
+    const drawing = emptyDrawing();
+    drawing.lines = [
+      { line: { start: { x: 0, y: 0 }, end: { x: 4, y: 0 } }, category: 'cut', openSurfaceCut: true, visibility: 'visible', entityId: 1, ifcType: 'IfcWall', modelIndex: 0, depth: 0 },
+      { line: { start: { x: 0, y: 0.1 }, end: { x: 4, y: 0.1 } }, category: 'cut', openSurfaceCut: true, visibility: 'visible', entityId: 2, ifcType: 'IfcSlab', modelIndex: 0, depth: 0 },
+      { line: { start: { x: 0, y: 0.2 }, end: { x: 4, y: 0.2 } }, category: 'hidden', visibility: 'visible', entityId: 3, ifcType: 'IfcWall', modelIndex: 0, depth: 0 },
+      { line: { start: { x: 0, y: 0.3 }, end: { x: 4, y: 0.3 } }, category: 'cut', openSurfaceCut: true, visibility: 'hidden', entityId: 4, ifcType: 'IfcWall', modelIndex: 0, depth: 0 },
+    ];
+
+    const baselineSheet = renderCanvasStrokes({ drawing: emptyDrawing(), sheetEnabled: true });
+    const sheetStrokes = renderCanvasStrokes({ drawing, sheetEnabled: true }).slice(baselineSheet.length);
+    assertCloseArray(sheetStrokes.map((s) => s.width), [7.0, 5.0, 1.8, 4.9], 'sheet pen widths (px at 10 px/mm)');
+    assertCloseArray(sheetStrokes[0].dash, [], 'sheet cut dash');
+    assertCloseArray(sheetStrokes[2].dash, [20, 10], 'sheet hidden dash ([2, 1] mm * 10 px/mm)');
+    assertCloseArray(sheetStrokes[3].dash, [20, 10], 'sheet occluded dash ([2, 1] mm * 10 px/mm)');
+    assert.equal(sheetStrokes[2].color, '#666666');
+    assert.equal(sheetStrokes[3].color, '#888888');
+
+    const directScale = 20;
+    const directStrokes = renderCanvasStrokes({ drawing, sheetEnabled: false, scale: directScale });
+    assertCloseArray(directStrokes.map((s) => s.width * directScale), [0.7, 0.5, 0.18, 0.49], 'direct pen widths (scaled back to mm)');
+    assertCloseArray(directStrokes[0].dash, [], 'direct cut dash');
+    assertCloseArray(directStrokes[2].dash.map((d) => d * directScale), [2, 1], 'direct hidden dash');
+    assertCloseArray(directStrokes[3].dash.map((d) => d * directScale), [2, 1], 'direct occluded dash');
+    assert.equal(directStrokes[2].color, '#666666');
+    assert.equal(directStrokes[3].color, '#888888');
   });
 
   it('strokes DXF underlays and IFC annotation lines at nominal print mm * scale', () => {

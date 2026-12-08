@@ -101,6 +101,7 @@ export const sharedCommandsIt = {
   "classVisibility.spatialZones.description": "Volumi della superficie lorda (IfcSpatialZone)",
   "classVisibility.openings.label": "Aperture",
   "classVisibility.openings.description": "Vani di porte e finestre",
+  "classVisibility.openings.note": "Nessun effetto su piante e sezioni 2D, che non disegnano mai gli elementi di apertura.",
   "classVisibility.virtualElements.label": "Elementi virtuali",
   "classVisibility.virtualElements.description": "Limiti non fisici e volumi di rispetto",
   "classVisibility.site.label": "Sito",

@@ -241,7 +241,7 @@ impl IfcAPI {
         crate::api::set_js_prop(&out, "meta", &meta_obj);
         crate::api::set_js_prop(&out, "sparseFacts", &facts_obj);
         crate::api::set_js_prop(&out, "rtcSampleCount", &(rtc_sample_count as u32).into());
-        crate::api::set_js_prop(&out, "rtcResolved", &(rtc_sample_count >= 50).into());
+        crate::api::set_js_prop(&out, "rtcResolved", &(misses.is_empty() && rtc_sample_count >= 50).into());
         set_u32_prop(&out, "misses", &misses);
         Ok(out.into())
     }

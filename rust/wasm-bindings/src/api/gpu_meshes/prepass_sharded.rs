@@ -93,14 +93,18 @@ impl IfcAPI {
     /// (`rust/processing/tests/issue_2053_shard_scan_parity.rs`), not by
     /// delegation — edit one without the other and that test catches the drift.
     ///
-    /// Byte offsets returned are GLOBAL (relative to file start), so shards
-    /// concatenate without rewriting. Returns a plain object:
+    /// Byte offsets returned are GLOBAL (relative to file start), so the
+    /// `ids`/`starts`/`lengths`/`classes` columns concatenate without
+    /// rewriting; `typeIndices` index a per-shard `typeStrings` table, so a
+    /// stitch remaps them. Returns a plain object:
     ///   `{ ids: Uint32Array, starts: Uint32Array, lengths: Uint32Array,
     ///      classes: Uint8Array, handoff: number,
     ///      oversizedIdStarts: Uint32Array, malformedStart?: number,
     ///      typeIndices?: Uint16Array, typeStrings?: string[] }`
     /// where `typeIndices` / `typeStrings` carry scan-time interned STEP type
-    /// names (omitted if a shard exceeds 65,536 distinct keywords), `classes`
+    /// names, present only when `with_types` is `true` (the out-of-core sparse
+    /// pre-pass needs them; the whole-file sharded load does not pay for them)
+    /// and omitted if a shard exceeds 65,536 distinct keywords, `classes`
     /// is the parallel per-record prepass class byte
     /// (`PREPASS_CLASS_*`: named code in the low bits plus the geometry-job /
     /// type-candidate flags) the host filters on to rebuild pre-pass span
@@ -118,11 +122,22 @@ impl IfcAPI {
     /// what makes the number attributable to a record the stitch retained
     /// (#3430).
     #[wasm_bindgen(js_name = scanEntityIndexShard)]
-    pub fn scan_entity_index_shard(&self, data: &[u8], range_start: u32, range_end: u32) -> JsValue {
+    pub fn scan_entity_index_shard(
+        &self,
+        data: &[u8],
+        range_start: u32,
+        range_end: u32,
+        with_types: Option<bool>,
+    ) -> JsValue {
         let total = data.len();
         let start = (range_start as usize).min(total);
         let end = (range_end as usize).min(total);
-        let scan = ifc_lite_processing::scan_shard_with_types(data, start, end);
+        let scan = if with_types == Some(true) {
+            ifc_lite_processing::scan_shard_with_types(data, start, end)
+        } else {
+            // Shared named-result scanner; preserve the established JS wire.
+            ifc_lite_processing::scan_shard_result(data, start, end, true)
+        };
         let records = scan.records;
         let classes = scan.classes.expect("classified scan");
         let handoff = scan.handoff;

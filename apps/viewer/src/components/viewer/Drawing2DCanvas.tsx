@@ -13,6 +13,7 @@ import {
   type ElementData,
   type PlanSymbol,
   isPolygonCutLine,
+  resolveDrawingPen,
 } from '@ifc-lite/drawing-2d';
 import type { DrawingLine2D } from '@ifc-lite/renderer';
 import { formatDistance } from './tools/formatDistance';
@@ -681,19 +682,20 @@ export function Drawing2DCanvas({
           ctx.globalAlpha = 1;
         }
 
-        // Stroke polygon outlines
+        // Stroke polygon outlines using the shared cut pen (#12697)
         for (const polygon of drawing.cutPolygons) {
-          let strokeColor = '#000000';
-          let lineWeight = 0.5;
+          const pen = resolveDrawingPen('cut', 'visible', polygon.ifcType);
+          let strokeColor = pen.color;
+          let lineWeight = pen.widthMm;
 
           if (overridesEnabled) {
             const elementData: ElementData = {
               expressId: polygon.entityId,
               ifcType: polygon.ifcType, properties: getElementProperties(polygon.entityId),
             };
-            const result = overrideEngine.applyOverrides(elementData);
+            const result = overrideEngine.applyOverrides(elementData, { strokeColor, lineWeight });
             strokeColor = result.style.strokeColor;
-            lineWeight = result.style.lineWeight;
+            lineWeight = Number.isFinite(result.style.lineWeight) ? Math.max(0, result.style.lineWeight) : pen.widthMm;
           }
 
           ctx.strokeStyle = strokeColor;
@@ -735,29 +737,12 @@ export function Drawing2DCanvas({
           if (!isFinite(start.x) || !isFinite(start.y) || !isFinite(end.x) || !isFinite(end.y)) continue;
           if (!lineInCullBox(lineBox, start, end)) continue;
 
-          let strokeColor = '#000000';
-          let lineWidth = 0.25;
-          let dashPattern: number[] = [];
-
-          switch (line.category) {
-            case 'cut': lineWidth = 0.5; break;
-            case 'projection': lineWidth = 0.25; break;
-            case 'hidden': lineWidth = 0.18; strokeColor = '#666666'; dashPattern = [4, 2]; break;
-            case 'silhouette': lineWidth = 0.35; break;
-            case 'crease': lineWidth = 0.18; break;
-            case 'boundary': lineWidth = 0.25; break;
-            case 'annotation': lineWidth = 0.13; break;
-          }
-
-          if (line.visibility === 'hidden') {
-            strokeColor = '#888888';
-            dashPattern = [4, 2];
-            lineWidth *= 0.7;
-          }
-
-          ctx.strokeStyle = strokeColor;
-          ctx.lineWidth = Math.max(0.5, mmToScreen(lineWidth));
-          ctx.setLineDash(dashPattern);
+          // Pen from the shared drawing-2d table (#12697); the dash is print mm,
+          // converted to screen px so it scales with the sheet like the export.
+          const pen = resolveDrawingPen(line.category, line.visibility, line.ifcType);
+          ctx.strokeStyle = pen.color;
+          ctx.lineWidth = Math.max(0.5, mmToScreen(pen.widthMm));
+          ctx.setLineDash(pen.dashMm.map((d) => mmToScreen(d)));
 
           const screenStart = modelToScreen(start.x, start.y);
           const screenEnd = modelToScreen(end.x, end.y);
@@ -1044,17 +1029,18 @@ export function Drawing2DCanvas({
       // 2. STROKE CUT POLYGON OUTLINES (with color from override engine)
       // ═══════════════════════════════════════════════════════════════════════
       for (const polygon of drawing.cutPolygons) {
+        const pen = resolveDrawingPen('cut', 'visible', polygon.ifcType);
         let strokeColor = paperTheme.ink;
-        let lineWeight = 0.5;
+        let lineWeight = pen.widthMm;
 
         if (overridesEnabled) {
           const elementData: ElementData = {
             expressId: polygon.entityId,
             ifcType: polygon.ifcType, properties: getElementProperties(polygon.entityId),
           };
-          const result = overrideEngine.applyOverrides(elementData);
+          const result = overrideEngine.applyOverrides(elementData, { strokeColor, lineWeight });
           strokeColor = result.style.strokeColor;
-          lineWeight = result.style.lineWeight;
+          lineWeight = Number.isFinite(result.style.lineWeight) ? Math.max(0, result.style.lineWeight) : pen.widthMm;
         }
 
         ctx.strokeStyle = strokeColor;
@@ -1103,49 +1089,11 @@ export function Drawing2DCanvas({
 
         // Set line style based on category. Ink follows the paper (#5496):
         // direct mode only, sheet mode above stays black-on-white.
-        let strokeColor = paperTheme.ink;
-        let lineWidth = 0.25;
-        let dashPattern: number[] = [];
+        const pen = resolveDrawingPen(line.category, line.visibility, line.ifcType);
+        ctx.strokeStyle = line.category === 'hidden' || line.visibility === 'hidden' ? pen.color : paperTheme.ink;
+        ctx.lineWidth = pen.widthMm / transform.scale;
+        ctx.setLineDash(pen.dashMm.map((d) => d / transform.scale));
 
-        switch (line.category) {
-          case 'cut': lineWidth = 0.5; break;
-          case 'projection':
-            lineWidth = 0.25;
-            strokeColor = paperTheme.ink;
-            break;
-          case 'hidden':
-            lineWidth = 0.18;
-            strokeColor = '#666666';
-            dashPattern = [2, 1];
-            break;
-          case 'silhouette':
-            lineWidth = 0.35;
-            strokeColor = paperTheme.ink;
-            break;
-          case 'crease':
-            lineWidth = 0.18;
-            strokeColor = paperTheme.ink;
-            break;
-          case 'boundary':
-            lineWidth = 0.25;
-            strokeColor = paperTheme.ink;
-            break;
-          case 'annotation':
-            lineWidth = 0.13;
-            strokeColor = paperTheme.ink;
-            break;
-        }
-
-        // Hidden visibility overrides
-        if (line.visibility === 'hidden') {
-          strokeColor = '#888888';
-          dashPattern = [2, 1];
-          lineWidth *= 0.7;
-        }
-
-        ctx.strokeStyle = strokeColor;
-        ctx.lineWidth = lineWidth / transform.scale;
-        ctx.setLineDash(dashPattern.map((d) => d / transform.scale));
         ctx.beginPath();
         ctx.moveTo(line.line.start.x, line.line.start.y);
         ctx.lineTo(line.line.end.x, line.line.end.y);

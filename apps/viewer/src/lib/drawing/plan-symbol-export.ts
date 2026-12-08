@@ -12,6 +12,7 @@ import { entityIdAttr, escapeXml, svgNum, type Drawing2D, type PlanSymbol } from
 import type { jsPDF } from 'jspdf';
 import { pdfColor, type PdfColor } from '@/lib/export/pdf-color';
 import { pdfLineStyleFor } from '@/lib/export/pdf-line-style';
+import { svgStrokeWidth } from '@/hooks/svgExportViewport';
 import { isPagePoint } from '@/lib/export/section-pdf-cut-polygons';
 import type { CutPolygonStyleContext } from '@/components/viewer/drawing/cut-polygon-style';
 
@@ -68,13 +69,13 @@ export function planSymbolsSvg(
   styleFor?: PlanSymbolStyleResolver,
 ): string {
   if (!drawing.planSymbols?.length) return '';
-  let svg = `  <g id="plan-symbols" fill="none" stroke="${DEFAULT_STROKE}" stroke-width="${svgNum(strokeWidth, 4)}" stroke-linecap="round">\n`;
+  let svg = `  <g id="plan-symbols" fill="none" stroke="${DEFAULT_STROKE}" stroke-width="${svgStrokeWidth(strokeWidth)}" stroke-linecap="round">\n`;
   for (const symbol of drawing.planSymbols) {
     const { strokeColor, lineWeight } = resolveExportStyle(styleFor?.(symbol), DEFAULT_LINE_WEIGHT);
     if (!(lineWeight > 0)) continue;
     const strokeAttr = strokeColor !== DEFAULT_STROKE ? ` stroke="${escapeXml(strokeColor)}"` : '';
     const widthAttr = lineWeight !== DEFAULT_LINE_WEIGHT
-      ? ` stroke-width="${svgNum(strokeWidth * (lineWeight / DEFAULT_LINE_WEIGHT), 4)}"`
+      ? ` stroke-width="${svgStrokeWidth(strokeWidth * (lineWeight / DEFAULT_LINE_WEIGHT))}"`
       : '';
     for (const { start, end } of symbol.lines) {
       const a = map(start.x, start.y);

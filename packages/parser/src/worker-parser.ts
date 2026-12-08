@@ -49,7 +49,10 @@ export interface WorkerParserOptions extends ParseOptions {
   /**
    * Tell the worker to wait for `setEntityIndex` before running its WASM
    * scan. Enable when the streaming geometry pre-pass will hand over the
-   * entity index — saves a duplicate 6–10 s scan on huge files.
+   * entity index — saves a duplicate 6–10 s scan on huge files. A resident
+   * source falls back to its own scan after 60 s; a block-compressed source
+   * waits until `setEntityIndex`, an abort or `terminate()` (its own scan
+   * would inflate the whole file).
    */
   waitForEntityIndex?: boolean;
   /**

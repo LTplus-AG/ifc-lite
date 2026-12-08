@@ -298,8 +298,10 @@ describe('parser.worker.ts entity-index wait on an out-of-core source', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     post({ type: 'parse', id: 'req-1', source, waitForEntityIndex: true });
-    // Give the worker time to reach its wait: a resident source arms the timer at once; a blocked one never should.
-    await vi.waitFor(() => { if (vi.getTimerCount() === 0) throw new Error('no wait timer armed'); }, { timeout: 500 }).catch(() => {});
+    // The same fixed flush for both sources: the resident control asserts it reaches the wait (its timer is armed),
+    // so the blocked source has reached the same point when the clock jumps.
+    for (let i = 0; i < 3; i++) await new Promise((resolve) => setImmediate(resolve));
+    if (source instanceof SharedArrayBuffer) expect(vi.getTimerCount()).toBe(1);
     vi.advanceTimersByTime(61_000);
     vi.useRealTimers();
     return warn.mock.calls.some(([m]) => String(m).includes('entity-index timeout'));

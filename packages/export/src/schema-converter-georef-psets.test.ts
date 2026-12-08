@@ -248,6 +248,12 @@ describe('IfcProjectedCRS + IfcMapConversion to IFC2X3 (#12564)', () => {
       expect(extractGeoreferencingOnDemand(await parse(out))?.projectedCRS?.mapUnitScale).toBe(0.3048);
     });
 
+    it.each(['\\X\\46OOT', '\\X2\\0046\\X0\\OOT'])('carries escaped MapUnit name %s with the decoded scale (#12564)', async (name) => {
+      const out = text(down(await parse(model('IFC4', withUnit(name, '0.3048')))));
+      expect(property(out, 'MapUnit')).toContain(`IFCLABEL('${name}')`);
+      expect(extractGeoreferencingOnDemand(await parse(out))?.projectedCRS?.mapUnitScale).toBe(0.3048);
+    });
+
     it('is refused when the name is one the readers do not know, so the model is not placed at the wrong scale', async () => {
       await expect(Promise.resolve().then(async () => down(await parse(model('IFC4', withUnit('SITE_FOOT', '0.3048')))))).rejects.toThrow(/Cannot convert #12=IFCPROJECTEDCRS/);
     });

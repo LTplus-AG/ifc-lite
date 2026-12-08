@@ -103,7 +103,8 @@ pub(crate) fn unit_label(rec: &Records, unit: u32) -> Option<String> {
         return None;
     }
     let name = step_string(&slots[2])?;
-    let label = ifc_lite_core::infer_map_unit_scale(unquoted(name)?)?;
+    let decoded = ifc_lite_core::step_encoding::decode_step_literal(name.as_bytes())?;
+    let label = ifc_lite_core::infer_map_unit_scale(&decoded)?;
     let factor = conversion_scale(rec, &slots[3])?;
     ((label - factor).abs() <= 1e-9 * label.abs()).then(|| name.to_string())
 }

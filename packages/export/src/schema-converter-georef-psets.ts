@@ -70,7 +70,7 @@ function unitLabel(source: SourceRecords, ref: number): string | null {
     return enumName(slots[3]) === 'METRE' ? literal(`${prefix}METRE`) : null;
   }
   const name = type === 'IFCCONVERSIONBASEDUNIT' ? stepString(slots[2]) : null;
-  const label = name ? inferMapUnitScaleFromLabel(name) : undefined;
+  const label = name ? inferMapUnitScaleFromLabel(decodeStepStringLiteral(name)) : undefined;
   const factor = label === undefined ? null : conversionScale(source, slots[3]);
   return name && label !== undefined && factor !== null && Math.abs(label - factor) <= 1e-9 * Math.abs(label) ? literal(name) : null;
 }

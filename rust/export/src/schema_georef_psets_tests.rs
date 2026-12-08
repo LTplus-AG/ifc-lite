@@ -336,6 +336,16 @@ fn a_conversion_based_map_unit_is_carried_when_the_readers_scale_matches_its_fac
 }
 
 #[test]
+fn a_conversion_based_map_unit_with_an_escaped_name_is_read_back_at_its_scale_12564() {
+    for name in [r"\X\46OOT", r"\X2\0046\X0\OOT"] {
+        let (out, _) = down(&model("IFC4", &with_unit(name, "0.3048"))).unwrap();
+        let label = format!("IFCLABEL('{name}')");
+        assert!(property(&out, "MapUnit").is_some_and(|line| line.contains(&label)));
+        assert_eq!(read(&out).unwrap().map_unit_scale, Some(0.3048));
+    }
+}
+
+#[test]
 fn a_conversion_based_map_unit_the_readers_would_scale_differently_is_refused_12564() {
     for source in [with_unit("SITE_FOOT", "0.3048"), with_unit("FOOT", "1.0")] {
         let error = down(&model("IFC4", &source)).unwrap_err();

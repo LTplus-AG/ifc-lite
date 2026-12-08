@@ -13,13 +13,13 @@ import { toast } from '@/components/ui/toast';
 import { useIfc } from '@/hooks/useIfc';
 import { useTranslation } from '@/i18n';
 import { drawingAnnotationFrame } from '@/lib/model-placement/drawing-annotation-frame';
+import { dimensionLabelStore, drawingAnnotationSegments, ifcDimensionLabels as labelIfcDimensions } from '@/lib/drawing/ifc-dimension-labels';
 import { useSymbolicAnnotationsForDrawing, symbolicAnnotationsOverlayEnabled } from '@/hooks/useSymbolicAnnotations';
 import { useDxfMapToWorldTransform } from '@/hooks/useDxfUnderlay';
 import { centerDxfPlacement } from '@/lib/drawing/center-dxf';
 import { useScanSectionLayer } from '@/hooks/useScanSectionLayer';
 import { publishDrawingExportFrame } from '@/lib/drawing/export-view-frame';
 import { useDrawingExport } from '@/hooks/useDrawingExport';
-import { dimensionLabelStore, drawingAnnotationSegments, ifcDimensionLabels as labelIfcDimensions } from '@/lib/drawing/ifc-dimension-labels';
 import type { DrawingViewModel } from './useDrawingViewModel';
 
 export function useDrawingLayers(vm: DrawingViewModel) {

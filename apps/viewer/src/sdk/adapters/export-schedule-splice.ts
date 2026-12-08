@@ -31,7 +31,7 @@ export interface ExportScheduleState {
    * generate dialog didn't explicitly attribute one).
    */
   scheduleSourceModelId: string | null;
-  /** Loaded model count when known; unattributed empty edits apply only when <= 1. */
+  /** Loaded model count when known; unattributed schedules apply only when <= 1. */
   loadedModelCount?: number;
 }
 
@@ -42,9 +42,7 @@ export interface ExportResultLike {
 export function hasScheduleChangesForModel(modelId: string, state: ExportScheduleState): boolean {
   if (state.scheduleSourceModelId !== modelId) {
     if (state.scheduleSourceModelId !== null) return false;
-    if (!(state.scheduleData?.tasks.length) && (state.loadedModelCount === undefined || state.loadedModelCount > 1)) {
-      return false;
-    }
+    if (state.loadedModelCount !== undefined ? state.loadedModelCount > 1 : !(state.scheduleData?.tasks.length)) return false;
   }
   return hasScheduleChanges(state.scheduleData, state.scheduleIsEdited);
 }
@@ -63,8 +61,8 @@ export function hasScheduleChangesForModel(modelId: string, state: ExportSchedul
  *
  * Gate logic:
  *   • match if `scheduleSourceModelId === modelId` (federated session)
- *   • match if `scheduleSourceModelId === null` AND there are pending tasks,
- *     or an edited empty schedule in a single-model session (`loadedModelCount <= 1`)
+ *   • match if `scheduleSourceModelId === null` AND single-model (`loadedModelCount <= 1`),
+ *     or omitted `loadedModelCount` with pending tasks (legacy fallback)
  */
 export function spliceScheduleIntoExport(
   result: ExportResultLike,

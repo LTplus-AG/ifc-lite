@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { getOrCreateMutationView } from '@/sdk/adapters/mutation-view';
+import { hasScheduleChangesForModel } from '@/sdk/adapters/export-schedule-splice';
 import type { ExportFormat, ExportSurface } from '@/lib/analytics-export-events';
 import { modelDisplayLabels } from '@/lib/model-labels.js';
 import { stepExportProgress } from '@/lib/export/step-progress.js';
@@ -211,15 +212,9 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
       // The single-model STEP export also applies the selected model's
       // georeferencing edits, so count them (+1) when present.
       if (hasGeorefEdits(georefMutations.get(selectedModelId))) count += 1;
-      // ...and it splices the schedule when the selected model owns it (or it's
-      // unattributed with pending tasks) — the same gate spliceScheduleIntoExport
-      // uses — so count those tasks too, matching what actually gets written.
-      const ownsSchedule = scheduleSourceModelId === selectedModelId
-        || (scheduleSourceModelId === null && models.size <= 1 && ((scheduleData?.tasks.length ?? 0) > 0 || scheduleIsEdited));
-      if (ownsSchedule) {
+      if (hasScheduleChangesForModel(selectedModelId, { scheduleData: scheduleData ?? null, scheduleIsEdited: scheduleIsEdited === true, scheduleSourceModelId: scheduleSourceModelId ?? null, loadedModelCount: models.size })) {
         const generated = countGeneratedTasks(scheduleData);
-        if (generated > 0) count += generated;
-        else if (scheduleIsEdited) count += 1;
+        count += generated > 0 ? generated : 1;
       }
       return count;
     }
@@ -470,11 +465,7 @@ export function ExportDialog({ surface, trigger, initialChangesOnly = false }: E
             application: 'ifc-lite',
             onProgress: p => setExportProgress(stepExportProgress(p)),
           },
-          scheduleState: state.models.size <= 1 || state.scheduleSourceModelId === selectedModelId ? {
-            scheduleData: state.scheduleData ?? null,
-            scheduleIsEdited: state.scheduleIsEdited === true,
-            scheduleSourceModelId: state.scheduleSourceModelId ?? (state.models.size <= 1 ? selectedModelId : null),
-          } : null,
+          scheduleState: { scheduleData: state.scheduleData ?? null, scheduleIsEdited: state.scheduleIsEdited === true, scheduleSourceModelId: state.scheduleSourceModelId ?? null, loadedModelCount: state.models.size },
         });
         setExportProgress(null);
 

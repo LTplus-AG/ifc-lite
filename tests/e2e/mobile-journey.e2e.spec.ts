@@ -161,11 +161,15 @@ test('the Panels sheet opens every available registry panel on a phone (#5865)',
   // Showing Render starts the path tracer, whose worker compiles MuTracer at
   // once. On CI's SwiftShader that cannot be cancelled and holds the shared
   // GPU process for 20 s or more, so the next test's adapter request timed out
-  // (#13081). Any spec that shows Render on CI hits this. An empty worker
-  // never reports ready, so the start just waits until the panel closes.
-  // The served headers stay, so the cross-origin-isolated page still loads it.
-  await page.context().route('**/photoreal-render.worker*', async (route) =>
-    route.fulfill({ response: await route.fetch(), body: '' }));
+  // (#13081). Another spec that shows Render on CI needs the same stub. An
+  // empty worker never reports ready, so the start waits until the panel
+  // closes, well inside the client's 30 s ready timeout. The worker keeps the
+  // served COEP header, which a cross-origin-isolated page requires, but not
+  // the encoding and length of the body it no longer has.
+  await page.context().route('**/photoreal-render.worker*', async (route) => {
+    const { 'content-encoding': _encoding, 'content-length': _length, ...headers } = (await route.fetch()).headers();
+    await route.fulfill({ status: 200, headers, body: '' });
+  });
   await loadAuthoredModel(page);
   const available = await page.evaluate(() => {
     const { sidebarOrder, sidebarHiddenIds } = globalThis.__ifc_lite_viewer_store__.getState();

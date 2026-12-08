@@ -174,7 +174,8 @@ function crossings(face: Face, s: Point2D, e: Point2D, tolerance: number, out: n
 
 /**
  * `lines` without the pieces that lie inside a cut face. Only lines beyond the plane are cut back this way (`category` other
- * than `cut`, `depth` above 0), visible and hidden alike; every other line is returned as it was. A piece that is kept carries
+ * than `cut`, `depth` above 0, or a hidden line, since an overhead line's depth is clamped to 0 at the plane and reads as on it),
+ * visible and hidden alike; every other line is returned as it was. A piece that is kept carries
  * its own depth, interpolated along the parent the way the hidden-line classifier splits (`hidden-line.ts`), and the parent's
  * visibility.
  */
@@ -186,7 +187,8 @@ export function dropInsideCutFaces(lines: readonly DrawingLine[], polygons: read
   for (const line of lines) {
     const { start: s, end: e } = line.line;
     const depthEnd = line.depthEnd ?? line.depth;
-    if (line.category === 'cut' || Math.max(line.depth, depthEnd) <= 0) { out.push(line); continue; }
+    // A visible line at depth 0 is on the plane. A hidden one there is overhead (the band clamps its depth), beyond the cut face.
+    if (line.category === 'cut' || (Math.max(line.depth, depthEnd) <= 0 && line.visibility !== 'hidden')) { out.push(line); continue; }
     const lo = { x: Math.min(s.x, e.x), y: Math.min(s.y, e.y) }, hi = { x: Math.max(s.x, e.x), y: Math.max(s.y, e.y) };
     // Faces within the tolerance of the line, so the face on the far side of a seam the line runs on is one of them.
     const near = grid.near(lo, hi).filter((f) => f.max.x >= lo.x - tolerance && f.min.x <= hi.x + tolerance && f.max.y >= lo.y - tolerance && f.min.y <= hi.y + tolerance);

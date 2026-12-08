@@ -216,8 +216,7 @@ test('the Panels sheet opens every available registry panel on a phone (#5865)',
   }
 });
 
-// Quarantined: stalls in loadAuthoredModel until the shard's 13 min cap interrupts it (#13081).
-test.fixme('one finger orbits, two fingers pinch, taps select and measure, and hold opens the entity menu (#5865)', async ({ page }, info) => {
+test('one finger orbits, two fingers pinch, taps select and measure, and hold opens the entity menu (#5865)', async ({ page }, info) => {
   const gpu = await watchGpuDeviceLoss(page);
   const requireRenderer = gpu.requireLiveGpu;
   await loadAuthoredModel(page);

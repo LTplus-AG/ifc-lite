@@ -38,7 +38,9 @@
  *
  * A set whose lists the pre-pass cannot read is left alone (the export then
  * refuses it as before); one it can read but whose faces it cannot write (an
- * index outside its list, a point list that is not 3D) is refused at the
+ * index outside its list, a point list that is not 3D), or that would be a
+ * surface model while a Boolean result names it as an operand (IFC2X3's
+ * `IfcBooleanOperand` has no surface model, #12742), is refused at the
  * record, and the loss preview reports it blocked: both are decided when the
  * source is read, before any record is written. Armed only for an unedited
  * full export, like the structural pre-passes.
@@ -78,6 +80,25 @@ interface FaceSet {
 
 /** The IFC4 slots of the sets that matter here. */
 const SLOTS = { [TRIANGULATED]: { points: 0, normals: 1, closed: 2 }, [POLYGONAL]: { points: 0, normals: -1, closed: 1 } } as const;
+
+/** IFC4's `IfcBooleanResult` and its subtype, whose operands are slots 1 and 2. */
+const BOOLEAN_RESULTS = ['IFCBOOLEANRESULT', 'IFCBOOLEANCLIPPINGRESULT'];
+const OPERAND = "a Boolean result names it as an operand, and IFC2X3's IfcBooleanOperand accepts no surface model (#12742)";
+
+/** The records a Boolean result names as an operand. Rust: `Index::operands`. */
+function booleanOperands(source: SourceRecords): Set<number> {
+  const operands = new Set<number>();
+  for (const type of BOOLEAN_RESULTS) {
+    for (const id of source.ids(type)) {
+      const slots = source.slots(id);
+      for (const at of [1, 2]) {
+        const operand = slotRef(slots?.[at]);
+        if (operand !== null) operands.add(operand);
+      }
+    }
+  }
+  return operands;
+}
 
 export class TessellationConversion {
   private readonly sets = new Map<number, FaceSet>();
@@ -132,6 +153,7 @@ export class TessellationConversion {
     if (!tessellationApplies(from, to)) return;
     this.source = source;
     const lists = new Map<number, number>();
+    const operands = booleanOperands(source);
     for (const type of [TRIANGULATED, POLYGONAL] as const) {
       for (const id of source.ids(type)) {
         const slots = source.slots(id);
@@ -148,7 +170,9 @@ export class TessellationConversion {
         // A loop without area can stand in for a face that is missing: once one is left out, the kept loops must close by themselves.
         const opened = closed === '.T.' && (why.opened || ((why.left > 0 || why.innerLeft > 0) && !sealed(why.faces, (this.points(points) as readonly string[]).length)));
         const split = closed === '.T.' && !opened && patches(why.faces).length > 1;
-        this.sets.set(id, { kind: closed === '.T.' && !opened && !split ? 'brep' : 'surface', unset: closed === '$', opened, split, lossy: why.left > 0 || why.innerLeft > 0 });
+        const kind = closed === '.T.' && !opened && !split ? 'brep' : 'surface';
+        if (kind === 'surface' && operands.has(id)) { this.refused.set(id, OPERAND); continue; }
+        this.sets.set(id, { kind, unset: closed === '$', opened, split, lossy: why.left > 0 || why.innerLeft > 0 });
         if (where.normals >= 0 && !slotUnset(slots[where.normals])) this.normals++;
       }
     }

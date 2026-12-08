@@ -33,7 +33,9 @@
 //!   IFC2X3 slot: dropped and reported.
 //!
 //! A set whose lists cannot be read, or whose faces cannot be written (an
-//! index outside its list, a point list that is not 3D), is left alone, so the
+//! index outside its list, a point list that is not 3D), or that would be a
+//! surface model while a Boolean result names it as an operand (IFC2X3's
+//! `IfcBooleanOperand` has no surface model, #12742), is left alone, so the
 //! export refuses it as before (the TypeScript twin refuses it at the record
 //! with the reason). That is decided before representations are settled, so
 //! the unreadable never shapes the readable. Only an unedited full export arms

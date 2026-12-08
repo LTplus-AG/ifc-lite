@@ -5,7 +5,7 @@
 //! Part of `schema_tessellation.rs`.
 
 use ifc_lite_core::slot::IfcIndexedPolygonalFaceWithVoids;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::schema_structural_axes::list_items;
@@ -23,6 +23,8 @@ pub(crate) const FACE_WITH_VOIDS: &str = "IFCINDEXEDPOLYGONALFACEWITHVOIDS";
 pub(crate) const SHAPE: &str = "IFCSHAPEREPRESENTATION";
 pub(crate) const STYLED: &str = "IFCSTYLEDITEM";
 pub(crate) const REPRESENTATION_TYPE: usize = 2;
+/// IFC4's `IfcBooleanResult` and its subtype, whose operands are slots 1 and 2.
+const BOOLEAN_RESULTS: [&str; 2] = ["IFCBOOLEANRESULT", "IFCBOOLEANCLIPPINGRESULT"];
 
 pub(crate) struct Span {
     pub(crate) start: usize,
@@ -64,6 +66,8 @@ pub(crate) struct Index<'a> {
     pub(crate) kinds: HashMap<u32, String>,
     pub(crate) spans: HashMap<u32, Span>,
     pub(crate) order: Vec<u32>,
+    /// What a Boolean result names as an operand (#12742). The TypeScript twin is `booleanOperands`.
+    operands: HashSet<u32>,
 }
 
 impl<'a> Index<'a> {
@@ -73,6 +77,7 @@ impl<'a> Index<'a> {
             kinds: HashMap::new(),
             spans: HashMap::new(),
             order: Vec::new(),
+            operands: HashSet::new(),
         };
         let mut scanner = ifc_lite_core::EntityScanner::new(content);
         while let Some((id, ty, start, end)) = scanner.next_entity() {
@@ -80,6 +85,12 @@ impl<'a> Index<'a> {
                 continue;
             }
             let ty = ty.to_ascii_uppercase();
+            if BOOLEAN_RESULTS.contains(&ty.as_str()) {
+                let slots = crate::step_log::read_slots(&text(content, &Span { start, end }));
+                let operands = slots.iter().flat_map(|(_, s)| s.get(1..3)).flatten();
+                index.operands.extend(operands.filter_map(|slot| slot_ref(slot)));
+                continue;
+            }
             let related = matches!(
                 ty.as_str(),
                 TRIANGULATED
@@ -204,9 +215,14 @@ impl<'a> Index<'a> {
             let split = closed == ".T."
                 && !opened
                 && crate::schema_tessellation::patches(&plan.faces).len() > 1;
+            let solid = closed == ".T." && !opened && !split;
+            // IFC2X3's `IfcBooleanOperand` has no surface model: left out, so the export refuses it (#12742).
+            if !solid && self.operands.contains(&id) {
+                continue;
+            }
             sets.push(Set {
                 id,
-                closed: closed == ".T." && !opened && !split,
+                closed: solid,
                 opened,
                 split,
                 unset: closed == "$",

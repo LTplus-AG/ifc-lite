@@ -583,3 +583,42 @@ function CUBE_POINTS_DATA(): string {
 #10=IFCCARTESIANPOINTLIST3D(${CUBE_POINTS});
 #11=IFCTRIANGULATEDFACESET(#10,$,.T.,${CUBE_TRIANGLES},$);`;
 }
+
+describe('a face set a Boolean result names as an operand (#12742)', () => {
+  /** `data` with a Boolean result over set #11, as `first` or second operand, in a CSG representation. */
+  const operand = (data: string, first = true) => `${data}
+#20=IFCBOOLEANRESULT(.DIFFERENCE.,${first ? '#11,#21' : '#21,#11'});
+#21=IFCHALFSPACESOLID(#22,.F.);
+#22=IFCPLANE(#3);
+${shape(23, '#20', 'CSG')}`;
+  /** Two cubes that share no point, in one set marked closed: written as a surface model. */
+  const twoCubes = () => {
+    const apart = CUBE_POINTS.slice(1, -1).split('),(').map((p) => p.replace(/[()]/g, '').split(',').map((n) => parseFloat(n)));
+    const points = `(${[...apart, ...apart.map(([x, y, z]) => [x + 5, y, z])].map(([x, y, z]) => `(${x}.,${y}.,${z}.)`).join(',')})`;
+    const triangles = (n: number) => CUBE_TRIANGLES.slice(1, -1).replace(/\d+/g, (i) => String(Number(i) + n));
+    return `${CONTEXT}\n#10=IFCCARTESIANPOINTLIST3D(${points});\n#11=IFCTRIANGULATEDFACESET(#10,$,.T.,(${triangles(0)},${triangles(8)}),$);\n${shape(12, '#11')}`;
+  };
+  const preview = async (data: string) => analyzeConversionLoss(await parse(model('IFC4', data)), 'IFC4', 'IFC2X3').entries;
+  const blocked = async (data: string) => (await preview(data)).find((e) => e.sourceType === 'IFCTRIANGULATEDFACESET');
+
+  it('refuses a closed set split into separate solids rather than write a surface model as the operand', async () => {
+    for (const first of [true, false]) {
+      await expect(convert(operand(twoCubes(), first))).rejects.toThrow(/#11 \(IFCTRIANGULATEDFACESET\).*operand/);
+    }
+    expect(await blocked(operand(twoCubes()))).toMatchObject({ kind: 'blocked' });
+  });
+
+  it('refuses a closed set that lost a face rather than write a surface model as the operand', async () => {
+    const open = operand(cube('.T.').replace('((1,3,2),', '((1,3,1),'));
+    await expect(convert(open)).rejects.toThrow(/#11 \(IFCTRIANGULATEDFACESET\).*operand/);
+    expect(await blocked(open)).toMatchObject({ kind: 'blocked' });
+  });
+
+  it('still writes a closed operand as a faceted brep, also when it shares a representation with an open set', async () => {
+    const mixed = cube('.T.').replace(shape(12, '#11'), `#13=IFCTRIANGULATEDFACESET(#14,$,.F.,((1,2,3)),$);\n#14=IFCCARTESIANPOINTLIST3D(((2.,0.,0.),(3.,0.,0.),(2.,1.,0.)));\n${shape(12, '#11,#13')}`);
+    const { step } = await convert(operand(mixed));
+    expect(record(step, 11)).toMatch(/^#11=IFCFACETEDBREP\(/);
+    expect(record(step, 20)).toBe('#20=IFCBOOLEANRESULT(.DIFFERENCE.,#11,#21);');
+    expect((await preview(operand(mixed))).filter((e) => e.kind === 'blocked')).toEqual([]);
+  });
+});

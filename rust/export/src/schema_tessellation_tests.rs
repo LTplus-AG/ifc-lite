@@ -703,3 +703,37 @@ fn shared_point_list_between_face_set_and_indexed_polycurve_is_omitted_until_a_t
     let extra = format!("{shared}\n#22=IFCINDEXEDPOLYCURVE(#10,(IFCARCINDEX((1,2,3))),$);");
     assert!(convert("IFC4", &extra).is_err());
 }
+
+/// `data` with a Boolean result over set #11, as the first or second operand, in a CSG representation (#12742).
+fn operand(data: &str, first: bool) -> String {
+    let operands = if first { "#11,#21" } else { "#21,#11" };
+    format!("{data}\n#20=IFCBOOLEANRESULT(.DIFFERENCE.,{operands});\n#21=IFCHALFSPACESOLID(#22,.F.);\n#22=IFCPLANE(#3);\n#23=IFCSHAPEREPRESENTATION(#2,'Body','CSG',(#20));")
+}
+
+#[test]
+fn a_closed_set_split_into_separate_solids_is_refused_as_a_boolean_operand() {
+    // Two tetrahedra that share no point, in one set marked closed: a surface model.
+    let points = "((0.,0.,0.),(1.,0.,0.),(0.,1.,0.),(0.,0.,1.),(5.,0.,0.),(6.,0.,0.),(5.,1.,0.),(5.,0.,1.))";
+    let faces = "((1,3,2),(1,2,4),(2,3,4),(3,1,4),(5,7,6),(5,6,8),(6,7,8),(7,5,8))";
+    let split = format!("{CONTEXT}\n#10=IFCCARTESIANPOINTLIST3D({points});\n#11=IFCTRIANGULATEDFACESET(#10,$,.T.,{faces},$);\n{}", shape("#11"));
+    let (out, _) = convert("IFC4", &split).unwrap();
+    assert!(record(&out, 11).starts_with("#11=IFCFACEBASEDSURFACEMODEL("));
+    for first in [true, false] {
+        assert!(convert("IFC4", &operand(&split, first)).is_err(), "first operand: {first}");
+    }
+}
+
+#[test]
+fn a_closed_set_that_lost_a_face_is_refused_as_a_boolean_operand() {
+    let open = cube(".T.", "$").replace("((1,3,2),", "((1,3,1),");
+    assert!(convert("IFC4", &open).is_ok());
+    assert!(convert("IFC4", &operand(&open, true)).is_err());
+}
+
+#[test]
+fn a_closed_boolean_operand_sharing_a_representation_with_an_open_set_stays_a_faceted_brep() {
+    let mixed = cube(".T.", "$").replace(&shape("#11"), &format!("#13=IFCTRIANGULATEDFACESET(#14,$,.F.,((1,2,3)),$);\n#14=IFCCARTESIANPOINTLIST3D(((2.,0.,0.),(3.,0.,0.),(2.,1.,0.)));\n{}", shape("#11,#13")));
+    let (out, _) = convert("IFC4", &operand(&mixed, true)).unwrap();
+    assert!(record(&out, 11).starts_with("#11=IFCFACETEDBREP("), "{}", record(&out, 11));
+    assert_eq!(record(&out, 20), "#20=IFCBOOLEANRESULT(.DIFFERENCE.,#11,#21);");
+}

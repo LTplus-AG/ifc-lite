@@ -345,8 +345,8 @@ export function useSymbolicAnnotationsForDrawing(params: {
       ) => {
         if (y < rangeMin || y > rangeMax) return;
         for (const ln of bucket.lines) if (ln.ownerId === undefined || !isHidden?.(ln.ownerId)) pushLine(ln);
-        for (const t of bucket.texts) if (!isHidden?.(t.ownerId)) pushText(t);
-        for (const f of bucket.fills) if (!isHidden?.(f.ownerId)) pushFill(f);
+        for (const t of bucket.texts) if (t.ownerId === undefined || !isHidden?.(t.ownerId)) pushText(t);
+        for (const f of bucket.fills) if (f.ownerId === undefined || !isHidden?.(f.ownerId)) pushFill(f);
       };
       for (const bucket of cached.byStorey.values()) {
         collect(bucket, annotationHidden, resolveBucketY(bucket.storeyElevation, fallbackY));

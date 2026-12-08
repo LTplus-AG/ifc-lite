@@ -32,6 +32,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
+import { getParseFor } from './symbolic-parse-cache.js';
 import { installInProcessOverlayWorker } from '@/test/overlay-worker-shim.js';
 import {
   useSymbolicAnnotationsForDrawing,
@@ -130,6 +131,15 @@ DATA;
 #209=IFCSHAPEREPRESENTATION(#2,'Annotation','Annotation2D',(#208));
 #210=IFCPRODUCTDEFINITIONSHAPE($,$,(#209));
 #211=IFCANNOTATION('AnnoLine00000000000001',$,'Dimension',$,'DIMENSION',#40,#210);
+#300=IFCCARTESIANPOINT((0.,0.));
+#301=IFCCARTESIANPOINT((4.,0.));
+#302=IFCCARTESIANPOINT((4.,4.));
+#303=IFCCARTESIANPOINT((0.,4.));
+#305=IFCPOLYLINE((#300,#301,#302,#303,#300));
+#306=IFCANNOTATIONFILLAREA(#305,$);
+#307=IFCSHAPEREPRESENTATION(#2,'Annotation','GeometricCurveSet',(#306));
+#308=IFCPRODUCTDEFINITIONSHAPE($,$,(#307));
+#309=IFCANNOTATION('AnnoFill00000000000001',$,'Fill',$,$,#40,#308);
 ENDSEC;
 END-ISO-10303-21;
 `;
@@ -152,7 +162,7 @@ async function parseAnnotationStore(): Promise<IfcDataStore> {
  *  typeVisibility.ifcAnnotations)`. `status='ready'` and `showIfcAnnotations
  *  = true` are held fixed (both already covered elsewhere); the variable
  *  under test is the class-visibility toggle. */
-async function runHarness(ifcAnnotationsClassVisible: boolean): Promise<{
+async function runHarness(ifcAnnotationsClassVisible: boolean, flipped = false): Promise<{
   waitFor: (predicate: (data: DrawingAnnotationData) => boolean, timeoutMs?: number) => Promise<DrawingAnnotationData>;
   cleanup: () => Promise<void>;
 }> {
@@ -164,7 +174,7 @@ async function runHarness(ifcAnnotationsClassVisible: boolean): Promise<{
       axis: 'down',
       sectionPosWorld: 0,
       viewDepth: 1.2,
-      flipped: false,
+      flipped,
       fallbackY: 0,
     });
     latest = data;
@@ -249,5 +259,36 @@ it('filters a DIMENSION overlay line by owner hides and isolation (#13078, PR #1
   } finally {
     await cleanup();
     useViewerStore.setState({ hiddenEntities, isolatedEntities });
+  }
+});
+
+
+it('keeps ownerless text and fill visible under isolation and preserves the flipped line owner (PR #13115)', async () => {
+  const store = await parseAnnotationStore();
+  const { ifcDataStore, isolatedEntities } = useViewerStore.getState();
+  useViewerStore.setState({ ifcDataStore: store, isolatedEntities: null });
+  const { waitFor, cleanup } = await runHarness(true, true);
+  try {
+    const drawing = await waitFor((data) => data.texts.length > 0 && data.fills.length > 0);
+    const parsed = getParseFor(store);
+    const line = parsed?.loose.find((item) => item.ownerId === 211);
+    const text = parsed?.looseTexts.find((item) => item.ownerId === 206);
+    const fill = parsed?.looseFills.find((item) => item.ownerId === 309);
+    assert.ok(line && text && fill, 'the IFC fixture must parse all three primitives');
+    const flippedLine = drawing.lines.find((item) => item.ownerId === 211);
+    assert.equal(flippedLine?.line.start.x, -line.line.start.x);
+    assert.equal(flippedLine?.line.end.x, -line.line.end.x);
+
+    // The parser always assigns owners. Simulate missing provenance after parsing
+    // to exercise the drawing hook's defensive visibility contract.
+    Reflect.deleteProperty(text, 'ownerId');
+    Reflect.deleteProperty(fill, 'ownerId');
+    await act(async () => { useViewerStore.setState({ isolatedEntities: new Set([211]) }); });
+    const isolated = await waitFor(() => true);
+    assert.ok(isolated.texts.some((item) => item.content === ANNOTATION_TEXT && item.ownerId === undefined));
+    assert.ok(isolated.fills.some((item) => item.ownerId === undefined));
+  } finally {
+    await cleanup();
+    useViewerStore.setState({ ifcDataStore, isolatedEntities });
   }
 });

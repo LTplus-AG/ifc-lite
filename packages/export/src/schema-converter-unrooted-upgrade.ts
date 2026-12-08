@@ -237,7 +237,12 @@ export class MergedUpgradePruning {
    * later model's fold can still keep one omitted here, so its GlobalId stays reserved: at worst a later relationship
    * with the same GlobalId is re-stamped.
    */
-  forgetOmittedGuids<T extends { finalId: number; canUnify: boolean }>(lines: string[], start: number, guids: Map<string, T>, claims: InverseClaims): void {
+  forgetOmittedGuids<T extends { finalId: number; canUnify: boolean }>(
+    lines: string[],
+    start: number,
+    guids: Map<string, T> & { releaseOmitted?(omitted: ReadonlySet<number>): void },
+    claims: InverseClaims,
+  ): void {
     if (!this.seeds.size || (this.target !== 'IFC4' && this.target !== 'IFC4X3')) return;
     const previousCount = this.omitted.size;
     for (const id of this.seeds) this.omitted.add(id);
@@ -246,12 +251,18 @@ export class MergedUpgradePruning {
     this.omitted = cascadeOmissions(lines.slice(start).map(record), this.omitted, this.target);
     if (this.omitted.size > previousCount) {
       claims.releaseOmitted(this.omitted);
+      guids.releaseOmitted?.(this.omitted);
       for (const [guid, prior] of guids) if (prior.canUnify && this.omitted.has(prior.finalId)) guids.delete(guid);
     }
   }
 
-  finish(lines: string[]): string[] {
-    const warnings = this.target === 'IFC5' ? [] : pruneUpgrade(lines, this.seeds, this.target);
+  finish(lines: string[], claims?: InverseClaims, guids?: { releaseOmitted?(omitted: ReadonlySet<number>): void }): string[] {
+    const pruned = new Set<number>();
+    const warnings = this.target === 'IFC5' ? [] : pruneUpgrade(lines, this.seeds, this.target, id => pruned.add(id));
+    if (pruned.size > 0) {
+      claims?.releaseOmitted(pruned);
+      guids?.releaseOmitted?.(pruned);
+    }
     if (this.varying.size) finishEffectiveVarying(lines, true, warning => warnings.push(warning), this.varying);
     return warnings;
   }

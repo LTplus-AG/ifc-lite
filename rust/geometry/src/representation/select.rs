@@ -344,6 +344,15 @@ pub(crate) fn is_drawing_camera_annotation(element: &DecodedEntity) -> bool {
             .is_some_and(|t| t.trim().eq_ignore_ascii_case("DRAWING"))
 }
 
+/// Whether `rep` is admitted by `Select::Meshed` only on a non-body path
+/// (annotation fills/panels or structural reference topology), delegating
+/// directly to [`effective_element_rep_type`] and [`Select::admits_non_body`].
+pub fn is_non_body_meshed_representation(element: &DecodedEntity, rep: &DecodedEntity) -> bool {
+    rep.ifc_type != IfcType::IfcShapeRepresentation
+        || effective_element_rep_type(element, rep)
+            .is_some_and(|rep_type| Select::Meshed.admits_non_body(element, rep, rep_type))
+}
+
 /// Select product representations by their attributes when only the decoded
 /// representations are available. File-backed callers also resolve contexts
 /// through [`meshed_representations_with_context`] or `ProductShape::select`.

@@ -6,9 +6,9 @@ import { analyzeDoorTopology, findDoorTopologyRoute, analyzeSpatialTopology, fin
 import { ToolErrorCode, ToolExecutionError } from '../errors.js';
 import { withIfcBytes } from './export-source.js';
 import type { Tool } from './types.js';
-import { okResult, resolveModel } from './util.js';
+import { fmtCount, okResult, resolveModel } from './util.js';
 
-const spaceId = { type: 'integer', minimum: 1, maximum: 0xffff_ffff };
+const expressId = { type: 'integer', minimum: 1, maximum: 0xffff_ffff };
 
 export const doorTopologyTool: Tool = {
   name: 'model_door_topology',
@@ -21,8 +21,9 @@ export const doorTopologyTool: Tool = {
     properties: {
       spatial: { type: 'boolean', description: 'Include spatial evidence and vertical connectors.' },
       model_id: { type: 'string', description: 'Loaded model ID. Optional when only one model is loaded.' },
-      from_space: { ...spaceId, description: 'Source IfcSpace EXPRESS ID.' },
-      to_space: { ...spaceId, description: 'Destination IfcSpace EXPRESS ID.' },
+      from_space: { ...expressId, description: 'Source IfcSpace EXPRESS ID.' },
+      to_space: { ...expressId, description: 'Destination IfcSpace EXPRESS ID.' },
+      door: { ...expressId, description: 'IfcDoor EXPRESS ID, passed alone. Returns that door with every authored boundary.' },
       offset: { type: 'integer', minimum: 0, maximum: 0xffff_ffff, description: 'Zero-based page offset.' },
       limit: { type: 'integer', minimum: 1, maximum: 100, description: 'Maximum items per returned list. Defaults to 25.' },
     },
@@ -35,6 +36,20 @@ export const doorTopologyTool: Tool = {
     const to = input.to_space as number | undefined;
     if ((from === undefined) !== (to === undefined)) {
       throw new ToolExecutionError({ code: ToolErrorCode.INVALID_INPUT, message: 'Provide both from_space and to_space for routing.' });
+    }
+    const doorId = input.door as number | undefined;
+    if (doorId !== undefined) {
+      if (from !== undefined || input.spatial !== undefined || input.offset !== undefined || input.limit !== undefined) {
+        throw new ToolExecutionError({ code: ToolErrorCode.INVALID_INPUT, message: 'Pass door alone: it returns that door with every authored boundary.' });
+      }
+      const graph = await withIfcBytes(model, analyzeDoorTopology);
+      const door = graph.doors.find((row) => row.door === doorId);
+      if (!door) {
+        throw new ToolExecutionError({ code: ToolErrorCode.ENTITY_NOT_FOUND, message: `#${doorId} has no door evidence in ${model.name}.` });
+      }
+      return okResult(`Door #${doorId} with ${fmtCount(door.authored_boundaries.length, 'authored boundary', 'authored boundaries')}.`, {
+        door: { ...door, authored_boundary_count: door.authored_boundaries.length },
+      });
     }
     const offset = (input.offset as number | undefined) ?? 0;
     const limit = (input.limit as number | undefined) ?? 25;

@@ -11,11 +11,7 @@ import { readStepSlots } from './step-argument-parser.js';
 import { skipStepComment, withoutComments } from './step-comment-skip.js';
 import { skipStepTrivia } from './step-slot-grammar.js';
 
-interface PropertyPatch {
-  offset: number;
-  length: number;
-  bytes: Uint8Array;
-}
+interface PropertyPatch { offset: number; length: number; bytes: Uint8Array; }
 
 function literalValue(slot: string): string | undefined {
   const text = withoutComments(slot);
@@ -34,14 +30,10 @@ function references(slot: string): number[] | undefined {
  * makes a missed relationship, earlier duplicate assignment, or an
  * unfamiliar reference-bearing class a reason to use copy-on-write. */
 function privateSourceRecords(bytes: Uint8Array, setId: number, propertyId: number): boolean {
-  let setOccurrences = 0;
-  let propertyOccurrences = 0;
+  let setOccurrences = 0, propertyOccurrences = 0;
   for (let offset = bytes.indexOf(0x23); offset !== -1; offset = bytes.indexOf(0x23, offset + 1)) {
-    let value = 0;
-    let next = offset + 1;
-    for (let digit = bytes[next] - 0x30; digit >= 0 && digit <= 9; digit = bytes[++next] - 0x30) {
-      value = value * 10 + digit;
-    }
+    let value = 0, next = offset + 1;
+    for (let digit = bytes[next] - 0x30; digit >= 0 && digit <= 9; digit = bytes[++next] - 0x30) value = value * 10 + digit;
     if (next === offset + 1) continue;
     if (value === setId && ++setOccurrences > 2) return false;
     if (value === propertyId && ++propertyOccurrences > 2) return false;
@@ -49,15 +41,10 @@ function privateSourceRecords(bytes: Uint8Array, setId: number, propertyId: numb
   return setOccurrences === 2 && propertyOccurrences === 2;
 }
 
-/** A single live SET of an existing private IfcPropertySingleValue can keep
- * its property, set and relationship identities, updating only FILE_NAME's
- * timestamp and the property's NominalValue. Other edits use the common
- * exporter, including copy-on-write for any shared set or member. */
+/** A single live SET of an existing private IfcPropertySingleValue keeps its
+ * identities, updating only FILE_NAME's timestamp and NominalValue. */
 export function patchSourceProperty(
-  store: IfcDataStore,
-  source: IfcSourceBytes,
-  view: MutablePropertyView,
-  timeStamp?: string,
+  store: IfcDataStore, source: IfcSourceBytes, view: MutablePropertyView, timeStamp?: string,
 ): Uint8Array | undefined {
   // The display-oriented effective diff can hide a second mutation whose
   // value string stayed the same while its IFC type changed. Check the
@@ -120,20 +107,14 @@ export function patchSourceProperty(
     if (!privateSourceRecords(original, edge.target, id)) return undefined;
     const tsPatch = headerTimestampPatch(original, timeStamp);
     if (!tsPatch || tsPatch.offset + tsPatch.length > patch.offset) return undefined;
-    const content = new Uint8Array(
-      original.length - tsPatch.length + tsPatch.bytes.length - patch.length + patch.bytes.length,
-    );
+    const parts = [
+      original.subarray(0, tsPatch.offset), tsPatch.bytes,
+      original.subarray(tsPatch.offset + tsPatch.length, patch.offset), patch.bytes,
+      original.subarray(patch.offset + patch.length),
+    ];
+    const content = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
     let dst = 0;
-    content.set(original.subarray(0, tsPatch.offset), dst);
-    dst += tsPatch.offset;
-    content.set(tsPatch.bytes, dst);
-    dst += tsPatch.bytes.length;
-    const middle = original.subarray(tsPatch.offset + tsPatch.length, patch.offset);
-    content.set(middle, dst);
-    dst += middle.length;
-    content.set(patch.bytes, dst);
-    dst += patch.bytes.length;
-    content.set(original.subarray(patch.offset + patch.length), dst);
+    for (const part of parts) { content.set(part, dst); dst += part.length; }
     return content;
   });
 }
@@ -144,17 +125,9 @@ function headerTimestampPatch(original: Uint8Array, timeStamp?: string): Propert
   const statements: Array<[number, number]> = [];
   let cursor = 0;
   while (cursor < text.length) {
-    while (cursor < text.length) {
-      if (/\s/.test(text[cursor])) { cursor++; continue; }
-      if (text[cursor] === '/' && text[cursor + 1] === '*') {
-        const next = skipStepComment(text, cursor);
-        if (next <= cursor) return undefined;
-        cursor = next;
-        continue;
-      }
-      break;
-    }
-    const stmtStart = cursor;
+    const start = skipStepTrivia(text, cursor);
+    if (start < 0) return undefined;
+    cursor = start;
     let stmtEnd = -1;
     while (cursor < text.length) {
       const ch = text[cursor];
@@ -166,22 +139,16 @@ function headerTimestampPatch(original: Uint8Array, timeStamp?: string): Propert
         const next = stepStringLiteralEnd(text, cursor);
         if (next < 0) return undefined;
         cursor = next;
-      } else if (ch === ';') {
-        stmtEnd = ++cursor;
-        break;
-      } else {
-        cursor++;
-      }
+      } else if (ch === ';') { stmtEnd = ++cursor; break; }
+      else cursor++;
     }
     if (stmtEnd < 0) return undefined;
-    statements.push([stmtStart, stmtEnd]);
-    if (statements.length >= 3 && withoutComments(text.slice(stmtStart, stmtEnd)).toUpperCase() === 'ENDSEC;') break;
+    statements.push([start, stmtEnd]);
+    if (statements.length >= 3 && withoutComments(text.slice(start, stmtEnd)).toUpperCase() === 'ENDSEC;') break;
   }
-  if (statements.length < 4) return undefined;
-  if (withoutComments(text.slice(statements[0][0], statements[0][1])).toUpperCase() !== 'ISO-10303-21;') return undefined;
-  if (withoutComments(text.slice(statements[1][0], statements[1][1])).toUpperCase() !== 'HEADER;') return undefined;
-  const last = statements[statements.length - 1];
-  if (withoutComments(text.slice(last[0], last[1])).toUpperCase() !== 'ENDSEC;') return undefined;
+  const upper = ([s, e]: [number, number]) => withoutComments(text.slice(s, e)).toUpperCase();
+  if (statements.length < 4 || upper(statements[0]) !== 'ISO-10303-21;' || upper(statements[1]) !== 'HEADER;'
+    || upper(statements[statements.length - 1]) !== 'ENDSEC;') return undefined;
 
   let fileName: { start: number; record: NonNullable<ReturnType<typeof readStepSlots>> } | undefined;
   for (const [stmtStart, stmtEnd] of statements.slice(2, -1)) {
@@ -209,11 +176,7 @@ function headerTimestampPatch(original: Uint8Array, timeStamp?: string): Propert
   for (let i = 0; i < oldTsBytes.length; i++) if (original[tsOffset + i] !== oldTsBytes[i]) return undefined;
 
   const stamp = timeStamp ?? new Date().toISOString().replace(/\.\d{3}Z$/, '');
-  return {
-    offset: tsOffset,
-    length: oldTsBytes.length,
-    bytes: encoder.encode(`'${escapeStepString(stamp)}'`),
-  };
+  return { offset: tsOffset, length: oldTsBytes.length, bytes: encoder.encode(`'${escapeStepString(stamp)}'`) };
 }
 
 function propertyPatch(
@@ -254,9 +217,5 @@ function propertyPatch(
   } else if (oldSlot[0] === '$' && skipStepTrivia(oldSlot, 1) === oldSlot.length) {
     oldSlot = '$';
   }
-  return {
-    offset: ref.byteOffset + encoder.encode(prefix).length,
-    length: encoder.encode(oldSlot).length,
-    bytes: encoder.encode(newSlot),
-  };
+  return { offset: ref.byteOffset + encoder.encode(prefix).length, length: encoder.encode(oldSlot).length, bytes: encoder.encode(newSlot) };
 }

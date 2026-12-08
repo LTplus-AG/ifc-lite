@@ -33,6 +33,7 @@ const VALID_SCOPES: ReadonlySet<CapabilityScope> = new Set([
   'export',
   'storage',
   'network',
+  'semantic',
   'secret',
   'command',
   'ui',

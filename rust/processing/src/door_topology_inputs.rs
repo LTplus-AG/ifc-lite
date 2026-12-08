@@ -6,12 +6,18 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ifc_lite_core::{
     slot::{IfcOpeningElement, IfcRelFillsElement, IfcRelSpaceBoundary, IfcRelVoidsElement},
-    AttributeValue, EntityDecoder, IfcType,
+    AttributeValue, EntityDecoder, IfcType, SchemaVersion,
 };
 
 use super::AuthoredBoundary;
 use crate::spatial_topology::ProductKind;
 use crate::ProcessingSink;
+
+/// Wall bodies can obstruct a probe. Curtain-wall assemblies can also
+/// contribute their panel triangles, collected from decomposition below.
+fn is_separator(kind: &IfcType) -> bool {
+    kind.is_subtype_of(IfcType::IfcWall) || kind.is_subtype_of(IfcType::IfcCurtainWall)
+}
 
 fn is_space_boundary(keyword: &str) -> bool {
     [
@@ -32,6 +38,9 @@ pub struct DoorTopologyInputs {
     pub(super) hosts: BTreeMap<u32, BTreeSet<u32>>,
     host_mesh_ids: BTreeSet<u32>,
     pub(super) recesses: BTreeSet<u32>,
+    /// Elements that can separate a face from a room, checked along probes.
+    pub(super) separators: BTreeSet<u32>,
+    pub(super) finish_walls: BTreeSet<u32>,
     pub(super) authored: BTreeMap<u32, Vec<AuthoredBoundary>>,
     pub(super) products: BTreeMap<u32, ProductKind>,
 }
@@ -53,9 +62,14 @@ impl DoorTopologyInputs {
                 self.doors.entry(id).or_default();
             } else if kind.is_subtype_of(IfcType::IfcOpeningElement) {
                 opening_jobs.insert(id);
-            } else if spatial {
-                if let Some(product) = ProductKind::from_ifc_type(kind) {
-                    self.products.insert(id, product);
+            } else {
+                if is_separator(kind) {
+                    self.separators.insert(id);
+                }
+                if spatial {
+                    if let Some(product) = ProductKind::from_ifc_type(kind) {
+                        self.products.insert(id, product);
+                    }
                 }
             }
         }
@@ -112,6 +126,60 @@ impl DoorTopologyInputs {
         self.host_mesh_ids.extend(self.hosts.values().filter_map(unique_id));
     }
 
+    pub(crate) fn collect_finish_walls(&mut self, content: &[u8], decoder: &mut EntityDecoder<'_>) {
+        let schema = ifc_lite_core::parser::header::first_declared_schema(content, SchemaVersion::from_file_schema);
+        let ifc2x3 = schema == Some(SchemaVersion::Ifc2x3);
+        self.finish_walls.extend(self.separators.iter().copied().filter(|&id| {
+            declares_wall_finish(id, decoder, ifc2x3)
+        }));
+        if self.finish_walls.is_empty() {
+            return;
+        }
+        let mut scanner = ifc_lite_core::EntityScanner::new(content);
+        use ifc_lite_core::slot::IfcRelDefinesByType;
+        while let Some((id, keyword, start, end)) = scanner.next_entity() {
+            if !keyword.eq_ignore_ascii_case("IFCRELDEFINESBYTYPE") {
+                continue;
+            }
+            let Ok(relation) = decoder.decode_at_with_id(id, start, end) else { continue };
+            let Some(objects) = relation.ref_list_at(IfcRelDefinesByType::RELATED_OBJECTS) else { continue };
+            if objects.iter().any(|id| self.finish_walls.contains(id))
+                && !relation.ref_at(IfcRelDefinesByType::RELATING_TYPE)
+                    .is_some_and(|id| permits_wall_finish(id, decoder))
+            {
+                for id in objects {
+                    self.finish_walls.remove(&id);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn collect_curtain_panels(
+        &mut self,
+        aggregate_spans: &[(u32, usize, usize)],
+        decoder: &mut EntityDecoder<'_>,
+    ) {
+        if self.spaces.is_empty() {
+            return;
+        }
+        let children = ifc_lite_geometry::fold_aggregate_rels(aggregate_spans, decoder);
+        let mut pending: Vec<_> = children.keys().copied().filter(|&id| {
+            decoder.decode_by_id(id).is_ok_and(|parent| parent.ifc_type.is_subtype_of(IfcType::IfcCurtainWall))
+        }).collect();
+        let mut visited = BTreeSet::new();
+        while let Some(id) = pending.pop() {
+            if !visited.insert(id) {
+                continue;
+            }
+            if decoder.decode_by_id(id).is_ok_and(|child| child.ifc_type.is_subtype_of(IfcType::IfcPlate)) {
+                self.separators.insert(id);
+            }
+            if let Some(parts) = children.get(&id) {
+                pending.extend(parts);
+            }
+        }
+    }
+
     /// Scans for space boundaries in a separate pass, run only for topology
     /// requests so the shared entity scan does no topology work.
     pub(crate) fn collect_boundaries(&mut self, content: &[u8], decoder: &mut EntityDecoder<'_>) {
@@ -155,6 +223,10 @@ impl DoorTopologyInputs {
     pub(crate) fn needs_mesh(&self, id: u32) -> bool {
         self.spaces.contains(&id) || self.openings.contains(&id) || self.host_mesh_ids.contains(&id)
             || self.products.contains_key(&id)
+            // Spatial runs mesh every separator as a product. Door runs need
+            // them only for a probe from a door into a room.
+            || (!self.doors.is_empty() && !self.spaces.is_empty() && self.separators.contains(&id)
+                && !self.finish_walls.contains(&id))
     }
 }
 
@@ -170,4 +242,37 @@ pub(super) fn unique_id(ids: &BTreeSet<u32>) -> Option<u32> {
     } else {
         None
     }
+}
+
+/// A separate wall can be explicitly classified as an applied finish.
+/// Unclassified walls and walls designated as partitions still obstruct probes.
+fn declares_wall_finish(id: u32, decoder: &mut EntityDecoder<'_>, ifc2x3: bool) -> bool {
+    let Ok(wall) = decoder.decode_by_id(id) else { return false };
+    wall.ifc_type.is_subtype_of(IfcType::IfcWall)
+        && wall.string_at(ifc_lite_core::slot::IfcObject::OBJECT_TYPE).is_some_and(is_finish_label)
+        && (ifc2x3 || decoder.attribute_index(wall.ifc_type.as_str(), "PredefinedType").is_some_and(|index| {
+            wall.get(index).and_then(AttributeValue::as_enum)
+                .is_some_and(|kind| kind.eq_ignore_ascii_case("USERDEFINED"))
+        }))
+}
+
+fn permits_wall_finish(id: u32, decoder: &mut EntityDecoder<'_>) -> bool {
+    let Ok(wall_type) = decoder.decode_by_id(id) else { return false };
+    if !wall_type.ifc_type.is_subtype_of(IfcType::IfcWallType) {
+        return false;
+    }
+    let kind = wall_type.enum_at(ifc_lite_core::slot::IfcWallType::PREDEFINED_TYPE);
+    match kind {
+        Some("NOTDEFINED") => true,
+        Some("USERDEFINED") => wall_type
+            .string_at(ifc_lite_core::slot::IfcElementType::ELEMENT_TYPE)
+            .is_some_and(is_finish_label),
+        _ => false,
+    }
+}
+
+fn is_finish_label(value: &str) -> bool {
+    ["finish", "lining", "cladding"]
+        .iter()
+        .any(|kind| value.trim().eq_ignore_ascii_case(kind))
 }

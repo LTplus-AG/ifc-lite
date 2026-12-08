@@ -7,7 +7,8 @@
  * spacing make an IfcGrid with tagged axes, ONE undo step; the ghost is the
  * real axes; the tag scheme swaps numbers and letters; and once placed, the
  * grid's axes and crossings are what the command pointer snaps to, on the
- * storey (walls, columns and curtain walls land on them).
+ * storey and every other storey of the building (#12775; walls, columns and
+ * curtain walls land on them).
  */
 
 import '@/test/setup-dom.js';
@@ -189,7 +190,7 @@ describe('the placed grid is a snap target (#6232 D3)', () => {
     MODELING_SNAP_PROFILE,
   );
 
-  it('a cursor near a grid crossing lands on it with the grid glyph; off the storey it is not offered', () => {
+  it('a cursor near a grid crossing lands on it with the grid glyph, on every storey of the building', () => {
     click(2, 3);
     click(14, 11);
     // Grid origin (2, 3): the crossing of U 2 (x = 8) and V B (y = 9) is (8, 9).
@@ -206,7 +207,9 @@ describe('the placed grid is a snap target (#6232 D3)', () => {
     assert.equal(onAxis.local[0], 8);
 
     act(() => { useViewerStore.getState().setSessionStorey(UPPER_STOREY); });
-    assert.equal(solve([8.05, 9.04]).winner, null, "the ground storey's grid is not on the upper storey");
+    const upper = solve([8.05, 9.04]);
+    assert.equal(upper.winner?.kind, 'gridIntersection', "the ground storey's grid is offered on the upper storey");
+    assert.deepEqual(upper.local, [8, 9]);
     act(() => { useViewerStore.getState().setSessionStorey(STOREY); });
     assert.equal(solve([8.05, 9.04]).winner?.kind, 'gridIntersection');
   });

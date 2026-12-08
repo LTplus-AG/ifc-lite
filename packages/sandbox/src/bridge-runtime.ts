@@ -28,7 +28,7 @@ import {
   type BridgeCallContext,
   type MethodSchema,
   type NamespaceSchema,
-} from './bridge-schema.js';
+} from './bridge-namespaces.js';
 
 /**
  * Build all schema-defined namespaces on the `bim` handle.

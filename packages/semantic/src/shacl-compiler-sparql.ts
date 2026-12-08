@@ -80,7 +80,7 @@ function rewriteSparqlVars(source: string, pathIri?: string): string {
       }
       out += ch;
       i += 1;
-    } else if (ch === '"' || ch === "'") {
+    } else if (ch === '"' || (ch === "'" && source[i - 1] !== '\\')) {
       const triple = source.slice(i, i + 3) === ch.repeat(3);
       const quote = triple ? ch.repeat(3) : ch;
       let j = i + quote.length;
@@ -122,7 +122,7 @@ function findExecutableWhereBrace(source: string): number {
         continue;
       }
       i += 1;
-    } else if (ch === '"' || ch === "'") {
+    } else if (ch === '"' || (ch === "'" && source[i - 1] !== '\\')) {
       const triple = source.slice(i, i + 3) === ch.repeat(3);
       const quote = triple ? ch.repeat(3) : ch;
       let j = i + quote.length;
@@ -187,6 +187,105 @@ function hasAnyLimitOrOffset(node: unknown): boolean {
   return Object.values(node).some(hasAnyLimitOrOffset);
 }
 
+function isThisVar(node: unknown): boolean {
+  return isObject(node) && node.type === 'term' && node.subType === 'variable' && node.value === 'this';
+}
+
+function mentionsThis(node: unknown): boolean {
+  if (Array.isArray(node)) return node.some(mentionsThis);
+  if (!isObject(node)) return false;
+  if (isThisVar(node)) return true;
+  return Object.values(node).some(mentionsThis);
+}
+
+/** True iff a direct BGP pattern contains a triple pattern (not a property path) that binds `?this`. */
+function isDirectBgpBindingThis(pattern: unknown): boolean {
+  if (!isObject(pattern) || pattern.type !== 'pattern' || pattern.subType !== 'bgp') return false;
+  const triples = Array.isArray(pattern.triples) ? pattern.triples : [];
+  return triples.some((triple) => (
+    isObject(triple)
+    && triple.type === 'triple'
+    && isObject(triple.predicate)
+    && triple.predicate.type === 'term'
+    && (isThisVar(triple.subject) || isThisVar(triple.predicate) || isThisVar(triple.object))
+  ));
+}
+
+function checkExistsPatterns(expr: unknown): void {
+  if (Array.isArray(expr)) {
+    for (const item of expr) checkExistsPatterns(item);
+    return;
+  }
+  if (!isObject(expr)) return;
+  if (expr.type === 'expression' && expr.subType === 'patternOperation') {
+    checkNestedThisScopes(expr.args, true);
+    return;
+  }
+  for (const value of Object.values(expr)) checkExistsPatterns(value);
+}
+
+/**
+ * Reject nested SPARQL scopes (`{ ... }`, `UNION`, `OPTIONAL`, `MINUS`, `GRAPH`,
+ * `SERVICE`, subqueries) that reference `$this` without binding `?this` through a
+ * direct triple pattern in that scope. Under SPARQL 1.1 bottom-up evaluation, an
+ * outer `{ SELECT DISTINCT ?this WHERE { target } }` join cannot pre-bind `?this`
+ * inside nested filters/NOT EXISTS/BIND/subqueries.
+ */
+function checkNestedThisScopes(node: unknown, isTopLevel: boolean): void {
+  if (!isObject(node)) return;
+  if (node.type === 'query') {
+    if (mentionsThis(node)) {
+      throw new Error('SHACL sh:select subqueries referencing $this are unsupported in batched compilation');
+    }
+    return;
+  }
+  if (node.type !== 'pattern') return;
+  const patterns = Array.isArray(node.patterns) ? node.patterns : [];
+  if (node.subType === 'union') {
+    for (const branch of patterns) checkNestedThisScopes(branch, false);
+    return;
+  }
+  const scopeBindsThis = isTopLevel || (node.subType === 'graph' && isThisVar(node.name));
+  const hasDirectBgpThis = scopeBindsThis || patterns.some(isDirectBgpBindingThis);
+  let bgpBoundBefore = scopeBindsThis;
+  for (const child of patterns) {
+    if (!isObject(child)) continue;
+    if (child.type === 'query') {
+      if (mentionsThis(child)) {
+        throw new Error('SHACL sh:select subqueries referencing $this are unsupported in batched compilation');
+      }
+      continue;
+    }
+    if (child.type !== 'pattern') continue;
+    switch (child.subType) {
+      case 'bgp':
+        if (isDirectBgpBindingThis(child)) bgpBoundBefore = true;
+        break;
+      case 'filter':
+        if (!hasDirectBgpThis && mentionsThis(child)) {
+          throw new Error('SHACL sh:select nested scope references $this without binding it in a direct triple pattern');
+        }
+        checkExistsPatterns(child.expression);
+        break;
+      case 'bind':
+        if (!bgpBoundBefore && mentionsThis(child)) {
+          throw new Error('SHACL sh:select nested scope references $this without binding it in a direct triple pattern');
+        }
+        break;
+      case 'group':
+      case 'optional':
+      case 'minus':
+      case 'graph':
+      case 'service':
+      case 'union':
+        checkNestedThisScopes(child, false);
+        break;
+      default:
+        break;
+    }
+  }
+}
+
 function validateSelectAst(ast: Record<string, unknown>, pathIri?: string): boolean {
   if (ast.type !== 'query' || ast.subType !== 'select') {
     throw new Error('SHACL sh:select must be a read-only SELECT query');
@@ -195,8 +294,7 @@ function validateSelectAst(ast: Record<string, unknown>, pathIri?: string): bool
   const projectsThis = projected.some((item) => {
     if (!isObject(item)) return false;
     if (item.type === 'wildcard') return true;
-    const term = item.type === 'term' ? item : isObject(item.variable) ? item.variable : undefined;
-    return term !== undefined && term.value === 'this';
+    return item.type === 'term' && item.value === 'this';
   });
   if (!projectsThis) {
     throw new Error('SHACL sh:select must project $this (or *) to report focus nodes');
@@ -220,6 +318,8 @@ function validateSelectAst(ast: Record<string, unknown>, pathIri?: string): bool
   } else if (isObject(modifiers.having)) {
     throw new Error('SHACL sh:select HAVING requires GROUP BY $this');
   }
+
+  checkNestedThisScopes(ast.where, true);
 
   const pathUsage = inspectPathVarUsage(ast);
   if (pathUsage.usesPath) {

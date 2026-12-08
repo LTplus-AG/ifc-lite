@@ -422,4 +422,42 @@ describe.skipIf(!hasWasm)('evaluateSemanticRules (metered Oxigraph Wasm)', () =>
       limits: { maxOutputBytes: 512 * 1024 },
     })).rejects.toThrow(/cumulative SELECT output byte limit/);
   });
+
+  it('evaluates $PATH substitution after escaped apostrophe in prefixed name and nested bound-$this scopes against real triples', async () => {
+    const data = `
+      <urn:a> <urn:flag'x> "1" ; <urn:q> "1" .
+      <urn:b> <urn:flag'x> "1" ; <urn:p> "2" .
+      <urn:c> <urn:tag> "1" .
+      <urn:d> <urn:tag> "1" ; <urn:hasRoof> "yes" .
+    `;
+    const shapes = `
+      @prefix sh: <http://www.w3.org/ns/shacl#> .
+      @prefix p: <urn:> .
+      <urn:PathAfterEscapedQuote> a sh:PropertyShape ;
+        sh:targetNode <urn:a>, <urn:b> ;
+        sh:path <urn:p> ;
+        sh:sparql [
+          sh:select """PREFIX p: <urn:>
+SELECT $this WHERE { $this p:flag\\\\'x ?n . $this $PATH ?v }""" ;
+          sh:message "forbidden p predicate" ;
+        ] .
+      <urn:NestedBoundThis> a sh:NodeShape ;
+        sh:targetNode <urn:c>, <urn:d> ;
+        sh:sparql [
+          sh:select "SELECT $this WHERE { { $this <urn:tag> ?t . FILTER NOT EXISTS { $this <urn:hasRoof> ?r } } }" ;
+          sh:message "missing roof" ;
+        ] .
+    `;
+    const res = await evaluateSemanticRules({
+      inputs: [{ content: data, format: 'turtle' }],
+      shapes,
+    });
+    // <urn:a> only has <urn:q>, not <urn:p>, so it must NOT be reported (proves $PATH was substituted, not left unbound).
+    // <urn:b> has <urn:flag'x> and <urn:p>, so it MUST be reported.
+    // <urn:c> has <urn:tag> and no <urn:hasRoof>, so it MUST be reported even though <urn:d> has <urn:hasRoof>.
+    expect(res.findings.map((f) => `${f.sourceShape}:${f.focusNode}`).sort()).toEqual([
+      'urn:NestedBoundThis:urn:c',
+      'urn:PathAfterEscapedQuote:urn:b',
+    ]);
+  });
 });

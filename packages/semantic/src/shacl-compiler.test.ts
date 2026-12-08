@@ -83,7 +83,7 @@ describe('compileShaclShapes — supported bounded subset', () => {
     expect(program.checks.some((c) => c.severity === 'Warning' && !c.hasValueBinding)).toBe(true);
     const sparqlCheck = program.checks.find((c) => c.isSparqlConstraint);
     expect(sparqlCheck?.query).toContain('PREFIX ex: <https://example.invalid/code#>');
-    expect(sparqlCheck?.query).toContain('?this');
+    expect(sparqlCheck?.query).toContain('FILTER NOT EXISTS { ?this ex:hasElement ?e . ?e a ex:Roof . }');
     expect(sparqlCheck?.query).not.toContain('$this');
   });
 
@@ -265,18 +265,50 @@ SELECT $this WHERE { $this <urn:p> ?v }""" ] .
     expect(adjacentVarsSparql.checks[0].query).toContain('?this<https://example.invalid/code#height>');
     expect(adjacentVarsSparql.checks[0].query).not.toContain('$PATH');
 
-    // Escaped `#` in a prefixed name must not start a comment; bare CR (\r) must end a comment;
+    // Escaped `#` and `'` in prefixed names must not start a comment or string; bare CR (\r) must end a comment;
     // Unicode VARNAME continuation (`?PATHé`) must not be truncated.
     const lexicalEdgeSparql = compileShaclShapes(`${PREFIXES}
       ex:LexEdge a sh:PropertyShape ;
         sh:targetNode ex:w1 ;
         sh:path ex:height ;
         sh:sparql [ sh:select """PREFIX p: <urn:>
-SELECT $this WHERE { # cr-comment\r$this p:flag\\\\#x ?n . $this $PATH ?PATHé . FILTER(?PATHé > 1) }""" ] .
+SELECT $this WHERE { # cr-comment\r$this p:flag\\\\#x ?n . $this p:flag\\\\'x ?m . $this $PATH ?PATHé . FILTER(?PATHé > 1) }""" ] .
     `);
-    expect(lexicalEdgeSparql.checks[0].query).toContain('<https://example.invalid/code#height> ?PATHé');
+    expect(lexicalEdgeSparql.checks[0].query).toContain("?this p:flag\\'x ?m");
+    expect(lexicalEdgeSparql.checks[0].query).toContain('?this <https://example.invalid/code#height> ?PATHé');
     expect(lexicalEdgeSparql.checks[0].query).toContain('FILTER(?PATHé > 1)');
     expect(lexicalEdgeSparql.checks[0].query).not.toContain('$PATH');
+
+    // Aliased aggregate `(SAMPLE(?x) AS ?this)` must not pass as bare `$this` projection.
+    expect(() => compileShaclShapes(`${PREFIXES}
+      ex:AliasThis a sh:NodeShape ;
+        sh:targetNode ex:w1 ;
+        sh:sparql [ sh:select "SELECT (SAMPLE(?x) AS ?this) WHERE { ?y <urn:p> ?x }" ] .
+    `)).toThrow(/project \$this/);
+
+    // Nested scopes that reference `$this` without binding it in a direct triple pattern must be rejected
+    // (otherwise bottom-up SPARQL evaluation leaves `?this` unbound and can drop SHACL violations).
+    for (const badNested of [
+      'SELECT $this WHERE { { FILTER NOT EXISTS { $this <urn:p> ?v } } }',
+      'SELECT $this WHERE { { $this <urn:a> ?x } UNION { FILTER NOT EXISTS { $this <urn:p> ?v } } }',
+      'SELECT $this WHERE { OPTIONAL { FILTER NOT EXISTS { $this <urn:p> ?v } } }',
+      'SELECT $this WHERE { { BIND(STR($this) AS ?s) } }',
+      'SELECT $this WHERE { { SELECT ?x WHERE { $this <urn:p> ?x } } }',
+    ]) {
+      expect(() => compileShaclShapes(`${PREFIXES}
+        ex:BadNested a sh:NodeShape ;
+          sh:targetNode ex:w1 ;
+          sh:sparql [ sh:select "${badNested}" ] .
+      `)).toThrow(/nested scope|subqueries/);
+    }
+
+    // Nested group that binds `$this` via a direct triple pattern before FILTER NOT EXISTS is accepted.
+    const boundNested = compileShaclShapes(`${PREFIXES}
+      ex:BoundNested a sh:NodeShape ;
+        sh:targetNode ex:w1 ;
+        sh:sparql [ sh:select "SELECT $this WHERE { { $this <urn:a> ?x . FILTER NOT EXISTS { $this <urn:p> ?v } } }" ] .
+    `);
+    expect(boundNested.checks[0].query).toContain('{ ?this <urn:a> ?x . FILTER NOT EXISTS { ?this <urn:p> ?v } }');
 
     // Nested subquery LIMIT/OFFSET must be rejected before batching focus nodes.
     expect(() => compileShaclShapes(`${PREFIXES}

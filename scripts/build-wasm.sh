@@ -380,6 +380,10 @@ if ! grep -q 'if (wasm !== undefined) return wasm;' "$SEMANTIC_JS"; then
   exit 1
 fi
 sed -i.bak 's/if (wasm !== undefined) return wasm;//g' "$SEMANTIC_JS"
+if ! grep -qF '__wbg_init_promise.catch(() => { __wbg_init_promise = undefined; });' "$SEMANTIC_JS"; then
+  echo "❌ Expected wasm-bindgen init promise cleanup in $SEMANTIC_JS"
+  exit 1
+fi
 sed -i.bak 's/__wbg_init_promise.catch(() => { __wbg_init_promise = undefined; });/__wbg_init_promise.then(() => { __wbg_init_promise = undefined; }, () => { __wbg_init_promise = undefined; });/g' "$SEMANTIC_JS"
 rm -f "$SEMANTIC_JS.bak"
 echo "Metering semantic WebAssembly binary (fuel + bulk ops + 32 MiB linear memory cap)"

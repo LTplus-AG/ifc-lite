@@ -12,10 +12,8 @@
 import { useCallback } from 'react';
 import {
   BinaryCacheReader,
-  BinaryCacheWriter,
   openGeometryChunksV13,
   SectionType,
-  toCacheDataStore,
   type CacheDataStore,
   type GeometryData,
 } from '@ifc-lite/cache';
@@ -348,6 +346,7 @@ export function useIfcCache() {
     const { lastModified } = options;
     try {
       console.log(`[useIfcCache] Starting cache write for: ${fileName}`);
+      const { BinaryCacheWriter, toCacheDataStore } = await import('./ifcCacheWriter.js');
       const writer = new BinaryCacheWriter();
 
       // Adapt dataStore to cache format. `toCacheDataStore` is the package's

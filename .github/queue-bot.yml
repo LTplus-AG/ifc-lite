@@ -84,7 +84,7 @@ queue_ref:
 # last 20 PRs tested failed for real (and at least 5 were tested); otherwise one.
 # Each PR still lands as its own squash commit; only the last one's tree is the
 # tested tree. A real failure of a multi-PR run bisects it instead of ejecting.
-batching: { max_size: 5, adaptive_below_failure_rate: 0.30, parallel: 4 }
+batching: { max_size: 5, adaptive_below_failure_rate: 0.95, parallel: 4 }
 # Perf-ratchet ceiling changes batch normally. The bot isolates changes to this policy file.
 singletons: { paths: [] }
 # Signatures are regexes tested (case-insensitively) against "<job>:<failed step>" and

@@ -77,7 +77,7 @@ fn overlay_prop_mut_data_type_routes_through_collect_and_generate() {
         let mut overlay = Overlay::default();
         overlay.set_property(&mut base, 8, "Pset_WallCommon", prop(ty, "EXISTING", data_type));
         let mut pass = Pass::new(&src, "IFC4", overlay);
-        let collected = collect(&mut pass, &mut base);
+        let collected = collect(&mut pass, &mut base).expect("collect");
         generate(&mut pass, collected).expect("generate");
         pass.generated.into_iter().map(|(_, line)| line).collect::<Vec<_>>().join("\n")
     };

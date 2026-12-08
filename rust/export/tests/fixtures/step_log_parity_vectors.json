@@ -9582,6 +9582,55 @@
     }
    },
    "error": "Georeferencing was not exported: Cannot create IfcMapConversion: no IfcProjectedCRS was requested and none exists in the file to reference as TargetCRS. Nothing was written."
+  },
+  {
+   "name": "renamed-member-with-an-unwritable-edit-left-out-of-its-set",
+   "why": "UPDATE_ATTRIBUTE renames enumerated member #20 from Status to Phase, UPDATE_POSITIONAL_ATTRIBUTE gives it a typed value with no STEP spelling, then UPDATE_PROPERTY edits Status, so the regenerated set replaces nothing and #20 is read as a live member (#12585 review): reading the member as the export writes it fails as writing it would, rather than reading it under its source name, letting the Status edit replace it and leaving the rename and the refused edit out of the file unreported.",
+   "source": "enumerated",
+   "log": {
+    "modelId": "model",
+    "mutations": [
+     {
+      "id": "m1",
+      "type": "UPDATE_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 20,
+      "attributeName": "Name",
+      "newValue": "Phase",
+      "oldValue": null
+     },
+     {
+      "id": "m2",
+      "type": "UPDATE_POSITIONAL_ATTRIBUTE",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 20,
+      "attributeName": "@2",
+      "oldValue": null,
+      "newValue": {
+       "typed": {
+        "type": "IFC;BAD",
+        "value": 1
+       }
+      }
+     },
+     {
+      "id": "m3",
+      "type": "UPDATE_PROPERTY",
+      "timestamp": 0,
+      "modelId": "model",
+      "entityId": 18,
+      "psetName": "Pset_DoorCommon",
+      "propName": "Status",
+      "oldValue": "NEW",
+      "newValue": "EXISTING",
+      "valueType": 0
+     }
+    ],
+    "exportedAt": 0
+   },
+   "error": "Cannot write \"IFC;BAD\" as a STEP type name"
   }
  ]
 }

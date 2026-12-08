@@ -6,8 +6,9 @@
  * The live members of each source property set an export regenerates
  * (#12585): every member the set lists once the session's edits apply
  * (`getPropertyIdsInSet`), less the ones it deleted, each read from the record
- * the export writes for it (`nativeSetLine`, a created member's included), so its name, class, value, data type and unit are
- * the edited ones. A member with no Name is not a property and is left out.
+ * the export writes for it (`nativeSetLine`, a created member's included), so
+ * its name, class, value, data type and unit are the edited ones. A member
+ * with no Name is not a property and is left out.
  * Base rows carry no member ids, and a host's base may read the source rather
  * than the edits, so the rows of a set whose membership or members the session
  * edited are rebuilt from these records by id. The reused atoms, enumerations
@@ -23,6 +24,9 @@ import { decodeNativeSetLine, nativeSetLine } from './step-native-set-record.js'
 import type { IfcSchemaVersion } from './schema-converter.js';
 import { attributeEdit } from './step-pset-copy-on-write.js';
 
+/** `IfcProperty.Name`: the slot a rename edits. */
+const PROPERTY_NAME_SLOT = 0;
+
 /** `IfcPropertySet.HasProperties`: an edit of this slot changes the set's membership. */
 const HAS_PROPERTIES_SLOT = 4;
 
@@ -33,21 +37,31 @@ export interface LiveMember { readonly id: number; readonly name: string; readon
 export type LiveMembers = ReadonlyMap<string, readonly LiveMember[]>;
 
 /**
- * Member `id` as the export writes it, as `currentSetLine` reads a set; `null`
- * when it is unreadable. A source member whose edits cannot be written reads as
- * its source record, so it stays referenced and the writer reports the edit.
+ * Member `id` as the export writes it (`nativeSetLine`); `null` when it has no
+ * readable record. A source member with an edit the writer cannot spell reads
+ * as its source record under the Name the session gives it, so it stays the
+ * property it is and the writer refuses that edit wherever it writes it.
  */
 function memberRecord(ctx: PropertySetContext, extractor: EntityExtractor, view: MutablePropertyView, id: number, edited: boolean): IfcEntity | null {
   // @raw-entity-enumeration-ok point lookup: an unedited source member is its own source record
   const ref = ctx.dataStore.entityIndex.byId.get(id);
   const source = () => (ref && ctx.isReadableSourceRef(ref) ? extractor.extractEntity(ref) : null);
   if (!edited) return source();
+  let line: string;
   try {
     const named = new Map((view.getAttributeMutationsForEntity?.(id) ?? []).map((m) => [m.name, m.value]));
-    return decodeNativeSetLine(nativeSetLine(ctx, id, ctx.dataStore.schemaVersion as IfcSchemaVersion, named), id);
+    line = nativeSetLine(ctx, id, ctx.dataStore.schemaVersion as IfcSchemaVersion, named);
   } catch {
-    // swallow-ok: an edit with no STEP spelling fails the export where the member is written, not here
-    return source();
+    // swallow-ok: the writer refuses this edit where it writes the member; here the member only keeps its identity
+    const record = source();
+    const name = attributeEdit(view, id, PROPERTY_NAME_SLOT, 'Name');
+    return record && name !== undefined ? { ...record, attributes: [typeof name === 'string' ? name : '', ...record.attributes.slice(1)] } : record;
+  }
+  try {
+    return decodeNativeSetLine(line, id);
+  } catch {
+    // swallow-ok: a written line that does not scan is no readable member, as the Rust writer's extractor reads it
+    return null;
   }
 }
 
@@ -81,10 +95,10 @@ export function liveSetMembers(
     const members: LiveMember[] = [];
     let touched = attributeEdit(view, setId, HAS_PROPERTIES_SLOT, 'HasProperties') !== undefined;
     for (const id of getPropertyIdsInSet(ctx, setId)) {
-      const gone = deleted(id);
-      const changed = !gone && edited(id);
-      touched ||= gone || changed;
-      const record = gone ? null : memberRecord(ctx, extractor, view, id, changed);
+      if (deleted(id)) { touched = true; continue; }
+      const changed = edited(id);
+      touched ||= changed;
+      const record = memberRecord(ctx, extractor, view, id, changed);
       const name = record?.attributes[0];
       if (record && typeof name === 'string' && name !== '') members.push({ id, name, record });
     }

@@ -81,7 +81,9 @@ fn rel_index(pass: &Pass<'_, '_>) -> (RelsByEntity, Vec<(u32, Vec<u32>)>) {
     (by_entity, related_by_rel)
 }
 
-pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> Collected {
+/// An edit of a regenerated set that the writer cannot spell is an error, as
+/// `getPropertyIdsInSet` throws on it.
+pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> Result<Collected, super::values::Unwritable> {
     let mut out = Collected::default();
     let attributes: Vec<(u32, Vec<(String, String)>)> =
         pass.overlay.attribute_order.iter().map(|e| (*e, pass.overlay.attributes[e].clone())).collect();
@@ -150,7 +152,7 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> C
         }
         // Each regenerated row and what it reuses come from one live source member, by id (#12585).
         let sets = base.psets(entity);
-        let (base_sets, live) = live_set_members(pass, base, sets, &offers);
+        let (base_sets, live) = live_set_members(pass, base, sets, &offers)?;
         let relevant: Vec<PSet> =
             psets_for(&pass.overlay, base_sets, entity).into_iter().filter(|s| names.contains(&s.name)).collect();
         let regenerated: HashSet<String> = relevant.iter().map(|s| s.name.clone()).collect();
@@ -195,7 +197,7 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> C
         }
         pass.nominees.attribute.insert(*entity);
     }
-    out
+    Ok(out)
 }
 
 /// `getTypeOwnedHasPropertySetIds`: the numeric members of slot 5, or a

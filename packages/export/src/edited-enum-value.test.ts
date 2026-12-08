@@ -434,11 +434,61 @@ describe('which source member an edited name reuses the enumeration of (#12585 r
     expect(exportOf(store, view)).toMatch(/IFCPROPERTYSINGLEVALUE\('Width',\$,IFCAREAMEASURE\(2\.\),\$\);/);
   });
 
-  it.each([false, true])('keeps a member the session attached to the set once a sibling rename rebuilds it (view-aware base: %s)', async (viewAware) => {
+  it.each([false, true])('keeps a member the session attached to the set: the attachment alone rebuilds it (view-aware base: %s)', async (viewAware) => {
+    const { store, view } = await setup(measured, viewAware);
+    view.setPositionalAttribute(23, 4, ['#21', '#22', '#25', '#26']);
+    // An edit is what regenerates the set; it leaves every member's record alone, so only the HasProperties edit rebuilds the rows.
+    view.setProperty(8, 'Pset_WallCommon', 'Note', 'changed', PropertyValueType.String);
+    expect(exportOf(store, view)).toMatch(/IFCPROPERTYSET\('[^']+',\$,'Pset_WallCommon',\$,\(#21,#\d+,#25,#26\)\);/);
+  });
+
+  it.each([false, true])('keeps a member the session attached to the set alongside a sibling rename (view-aware base: %s)', async (viewAware) => {
     const { store, view } = await setup(measured, viewAware);
     view.setPositionalAttribute(23, 4, ['#21', '#22', '#25', '#26']);
     view.setAttribute(22, 'Name', 'Remark');
     view.setProperty(8, 'Pset_WallCommon', 'Width', 2, PropertyValueType.Real);
     expect(exportOf(store, view)).toMatch(/IFCPROPERTYSET\('[^']+',\$,'Pset_WallCommon',\$,\(#21,#22,#\d+,#26\)\);/);
+  });
+
+  it.each([false, true])('exports a hidden host whose renamed member carries an unwritable edit, writing none of it (view-aware base: %s)', async (viewAware) => {
+    const { store, view } = await setup(FIXTURE, viewAware);
+    view.setAttribute(21, 'Name', 'Phase');
+    view.setPositionalAttribute(21, 2, { typed: { type: 'IFC;BAD', value: 1 } });
+    view.setProperty(8, 'Pset_WallCommon', 'Status', 'EXISTING', PropertyValueType.String);
+    const out = decode(new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true, visibleOnly: true, hiddenEntityIds: new Set([8]) }).content);
+    expect(out).not.toMatch(/Pset_WallCommon|^#21=/m);
+  });
+
+  const unwritable = (view: MutablePropertyView, rename = true) => {
+    if (rename) view.setAttribute(21, 'Name', 'Phase');
+    view.setPositionalAttribute(21, 2, { typed: { type: 'IFC;BAD', value: 1 } });
+  };
+
+  it.each([false, true])('writes a properties-only export of a set whose renamed member carries an unwritable edit (view-aware base: %s)', async (viewAware) => {
+    const { store, view } = await setup(FIXTURE, viewAware);
+    unwritable(view);
+    view.setProperty(8, 'Pset_WallCommon', 'Status', 'EXISTING', PropertyValueType.String);
+    // The member is not written here, so its edit has nowhere to fail; the set keeps it under its new name.
+    const out = decode(new StepExporter(store, view).exportPropertiesOnly({ schema: 'IFC4', applyMutations: true }).content);
+    expect(out).toMatch(/IFCPROPERTYSET\('[^']+',\$,'Pset_WallCommon',\$,\(#21,#22,#\d+\)\);/);
+  });
+
+  it.each([false, true])('deletes a set, or a member, that carries an unwritable edit (view-aware base: %s)', async (viewAware) => {
+    const { store, view } = await setup(FIXTURE, viewAware);
+    unwritable(view, false);
+    view.deletePropertySet(8, 'Pset_WallCommon');
+    expect(() => exportOf(store, view)).not.toThrow();
+    const again = await setup(FIXTURE, viewAware);
+    unwritable(again.view, false);
+    again.view.deleteProperty(8, 'Pset_WallCommon', 'Status');
+    expect(exportOf(again.store, again.view)).not.toMatch(/IFCPROPERTYENUMERATEDVALUE/);
+  });
+
+  it.each([false, true])('fails on a renamed member\'s unwritable edit rather than leaving the member out (view-aware base: %s)', async (viewAware) => {
+    const { store, view } = await setup(FIXTURE, viewAware);
+    view.setAttribute(21, 'Name', 'Phase');
+    view.setPositionalAttribute(21, 2, { typed: { type: 'IFC;BAD', value: 1 } });
+    view.setProperty(8, 'Pset_WallCommon', 'Status', 'EXISTING', PropertyValueType.String);
+    expect(() => exportOf(store, view)).toThrow('Cannot write "IFC;BAD" as a STEP type name');
   });
 });

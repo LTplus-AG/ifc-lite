@@ -28,7 +28,7 @@
  */
 
 import { stepStringLiteralEnd } from '@ifc-lite/encoding';
-import { readStepSlots, replaceStepArgument, splitTopLevelListItems } from './step-argument-parser.js';
+import { readStepSlots, replaceStepArgument, splitStepListBody, unwrapStepListSlot } from './step-argument-parser.js';
 import { withoutComments } from './step-comment-skip.js';
 
 const REFERENCE = /#(\d+)/g;
@@ -75,13 +75,14 @@ function withoutTargets(line: string, gone: ReadonlySet<number>): string | null 
   if (record === null) return null; // unreadable and naming a withheld record: not written
   let out = line;
   for (let index = 0; index < record.slots.length; index++) {
-    const slot = withoutComments(record.slots[index]); // an aggregate may sit between comments
-    if (!referencesOf(`#0=X(${slot})`).some(id => gone.has(id))) continue;
-    if (!slot.startsWith('(') || !slot.endsWith(')')) return null; // a single reference
-    const items = splitTopLevelListItems(slot.slice(1, -1));
+    const rawSlot = record.slots[index];
+    if (!referencesOf(`#0=X(${rawSlot})`).some(id => gone.has(id))) continue;
+    const list = unwrapStepListSlot(rawSlot);
+    if (list === null) return null; // a single reference
+    const items = splitStepListBody(list.body);
     const kept = items.filter(item => !referencesOf(`#0=X(${item})`).some(id => gone.has(id)));
     if (kept.length === 0) return null;
-    const next = replaceStepArgument(out, index, `(${kept.join(',')})`, MAX_MERGED_ID);
+    const next = replaceStepArgument(out, index, `${list.leading}(${kept.join(',')})${list.trailing}`, MAX_MERGED_ID);
     if (next === null) return null;
     out = next;
   }

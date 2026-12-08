@@ -16,6 +16,12 @@
  * headroom and the main-thread budget.
  */
 
+import { DEFAULT_WORKER_BLOCK_CACHE_BYTES } from './blocked-source-types.js';
+import { SHARD_WINDOW_MAX_BYTES } from './shard-window-scan.js';
+
+/** What an out-of-core worker holds beyond its arena: the largest shard-scan window and its block cache, in MiB. */
+const OOC_WORKER_EXTRA_MB = (SHARD_WINDOW_MAX_BYTES + DEFAULT_WORKER_BLOCK_CACHE_BYTES) / (1024 * 1024);
+
 export interface WorkerCountInputs {
   /** File size in megabytes. */
   fileSizeMB: number;
@@ -64,9 +70,6 @@ export interface WorkerCountResult {
  * and host capability. Pure function — the only side effect is the chosen
  * number. All inputs validated, result clamped to `[minWorkers, maxWorkers]`.
  */
-/** Shard-scan window an out-of-core worker's wasm heap keeps: a sub-window of at most 32 MiB plus its 1 MiB margin. */
-const OOC_SCAN_WINDOW_MB = 33;
-
 export function computeWorkerCount(inputs: WorkerCountInputs): WorkerCountResult {
   const fileSizeMB = Math.max(0, inputs.fileSizeMB);
   const cores = Math.max(1, Math.floor(inputs.cores));
@@ -157,10 +160,10 @@ export function computeWorkerCount(inputs: WorkerCountInputs): WorkerCountResult
     && inputs.oocArenaBudgetMB > 0
     ? inputs.oocArenaBudgetMB
     : defaultOocArenaMB;
-  // An out-of-core worker's wasm heap holds its arena and, from the shard scan, a window of at most 32 MiB plus its
-  // first margin; a wasm heap never shrinks, so both count.
+  // An out-of-core worker holds its arena, the largest shard-scan window its wasm heap took (a wasm heap never
+  // shrinks), and its block cache over a block-compressed source.
   const perWorkerMB = inputs.outOfCore
-    ? Math.max(96, oocArenaMB * 1.4) + OOC_SCAN_WINDOW_MB
+    ? Math.max(96, oocArenaMB * 1.4) + OOC_WORKER_EXTRA_MB
     : Math.max(64, fileSizeMB * 1.5);
   const remaining = totalRAMmb - reservedHeadroomMB - mainBudgetMB;
   const memoryCap = remaining > 0

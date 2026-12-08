@@ -524,7 +524,7 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
     expect(readJobRangeFromSource(null, 0, 10).byteLength).toBe(0);
   });
 
-  it('suppresses late shard-result replies after mid-shard-scan abort and surfaces error when a file shard omits blockPiece', async () => {
+  it('suppresses late shard-result replies after mid-shard-scan abort and restarts whole-file when a file shard omits blockPiece', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.spyOn(console, 'warn').mockImplementation(() => {});
 
@@ -599,13 +599,17 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
     expect(onBlockedSource).not.toHaveBeenCalled();
     expect(abortCreated.some((w) => w.received.some((m) => m.type === 'prepass-streaming-sparse'))).toBe(false);
 
-    // Case 2: shard 1 omits compressed blockPiece (`blockPiece: null`) -> pool rejects cleanly instead of crashing on sparse hole.
+    // Case 2: shard 1 omits compressed blockPiece (`blockPiece: null`) -> the sparse pool refuses and the load restarts
+    // on the whole-file pre-pass instead of crashing on the sparse hole or failing the load.
+    const missingCreated: Array<{ received: Msg[] }> = [];
     vi.stubGlobal('Worker', vi.fn().mockImplementation(function () {
       const worker = {
         onmessage: null as ((e: { data: unknown }) => void) | null,
         onerror: null as ((e: unknown) => void) | null,
         terminate: vi.fn(),
+        received: [] as Msg[],
         postMessage(message: Msg) {
+          worker.received.push(message);
           if (message.type === 'scan-file-shard') {
             const first = message.shardIndex === 0;
             const rangeStart = message.rangeStart as number;
@@ -633,19 +637,27 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
           }
         },
       };
+      missingCreated.push(worker);
       return worker;
     }));
 
-    const drainMissingPiece = async () => {
+    const missingController = new AbortController();
+    const drained = (async () => {
       for await (const _ev of processParallel(new Uint8Array(0), new CoordinateHandler(), undefined, undefined, {
         file,
         workerCountOverride: 2,
         globalInstancing: false,
+        signal: missingController.signal,
       })) {
-        // expected to throw
+        // drained until aborted below
       }
-    };
-    await expect(drainMissingPiece()).rejects.toThrow(/SharedArrayBuffer or assembled file shard blocks/);
+    })();
+    const restarted = () => missingCreated.some((w) => w.received.some((m) => m.type === 'prepass-streaming'));
+    for (let i = 0; i < 200 && !restarted(); i++) await new Promise((r) => setTimeout(r, 5));
+    expect(restarted()).toBe(true);
+    expect(missingCreated.some((w) => w.received.some((m) => m.type === 'prepass-streaming-sparse'))).toBe(false);
+    missingController.abort();
+    await drained.catch(() => {});
   });
 
   it('does not restart prepass-streaming when whole-file prepass itself emits sparse-facts.unsupported', async () => {

@@ -84,6 +84,8 @@ export function rebaseShardColumns(shard: ShardScanColumns, base: number): Shard
 /** Sub-window cap for huge SAB shards so WASM linear memory stays <= ~32 MiB. */
 const SAB_SUB_WINDOW_BYTES = 16 << 20;
 const SAB_SUB_WINDOW_THRESHOLD_BYTES = 32 << 20;
+/** The largest window one shard scan copies into a worker's wasm heap (its range, or sub-window, plus the largest margin). */
+export const SHARD_WINDOW_MAX_BYTES = SAB_SUB_WINDOW_THRESHOLD_BYTES + SHARD_WINDOW_MAX_MARGIN_BYTES;
 
 function scanSingleWindow(
   bytes: Uint8Array,

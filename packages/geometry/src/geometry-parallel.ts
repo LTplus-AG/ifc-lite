@@ -243,6 +243,14 @@ export async function* processParallel(
   const shardScanEnabled = readShardScanFlag();
   let entityIndexDeliveredEarly = false;
   let sparsePrepassActive = false;
+  /** Hand the sparse pool its facts; a refusal while the sparse pre-pass ran restarts the whole-file pre-pass. */
+  function onSparseFacts(evt: Record<string, unknown>): void {
+    const restartWholeFile = sparsePrepassActive && typeof evt.unsupported === 'string';
+    sparsePrepassActive = false;
+    const finish = () => { sparse?.offerFacts(evt); if (restartWholeFile) startPrepass(false); };
+    if (typeof evt.unsupported === 'string' && !sharedBuffer && fileSource) ensureSharedBuffer(finish, false);
+    else finish();
+  }
   const shardResults: (ShardColumns | null)[] = [];
   const fileBlockPieces: (FileShardBlockPiece | null)[] = [];
   let pendingPrepassColumnsBroadcast: (() => void) | null = null;
@@ -891,7 +899,9 @@ export async function* processParallel(
         visibilityFilter, options, prepassWorker, isAborted: () => aborted,
         onSourceReady: (source) => { hungReadSource = source; },
         onIndexReady: () => { entityIndexReceived = true; gateTracker.markEntityIndexReceived(); drainQueuedChunksIfReady(); },
-      }).catch((err) => { if (!aborted) { prepassError = err instanceof Error ? err : new Error(String(err)); prepassDone = true; wake(); } });
+      }).catch((err) => { // a main-thread failure (lazy chunk, block assembly, index) refuses the pool: whole-file restart
+        if (!aborted) onSparseFacts({ type: 'sparse-facts', unsupported: `sparse pre-pass failed: ${err instanceof Error ? err.message : String(err)}` });
+      });
       return;
     }
     deliverEntityIndex(ids, starts, lengths, 'sharded', oversizedIdCount, malformedRecordCount, stitched.typeIndices, stitched.typeStrings);
@@ -1214,11 +1224,7 @@ export async function* processParallel(
             evt.malformedRecordCount as number | undefined);
         }
       } else if (evt.type === 'sparse-facts') {
-        const restartWholeFile = sparsePrepassActive && typeof evt.unsupported === 'string';
-        sparsePrepassActive = false;
-        const finish = () => { sparse?.offerFacts(evt); if (restartWholeFile) startPrepass(false); };
-        if (typeof evt.unsupported === 'string' && !sharedBuffer && fileSource) ensureSharedBuffer(finish, false);
-        else finish();
+        onSparseFacts(evt);
       } else if (evt.type === 'prepass-columns') {
         // Pre-pass computed the referenced-repmaps + instantiated-type-id sets
         // and the material-layer index ONCE (issue #957 / #563). Forward to

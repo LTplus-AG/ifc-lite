@@ -13,6 +13,8 @@
 
 import type { IfcAPI } from '@ifc-lite/wasm';
 import { byteSourceFromBacking, type SharedSourceBacking } from './blocked-source.js';
+import { sharedSourceByteLength } from './blocked-source-types.js';
+import { sparseArenaReserveBytes } from './geometry-worker-sparse.js';
 import {
   createSparseInstallScratch, ensureSparseClosure, findIndexRow, installSparseIds,
   type OutOfCoreIndex, type SparseFetchStats,
@@ -24,7 +26,8 @@ const CLASS_MATERIAL_DEF_REPR = 6, CLASS_REL_ASSOCIATES_MATERIAL = 7, CLASS_REL_
 const CLASS_REL_FILLS = 9, CLASS_REL_AGGREGATES = 10, CLASS_MAPPED_ITEM = 11;
 const CLASS_REL_DEFINES_BY_TYPE = 12, CLASS_MATERIAL_LAYER_SET = 13;
 const CLASS_FLAG_TYPE_CANDIDATE = 0x40, CLASS_FLAG_GEOMETRY_JOB = 0x80;
-const FIRST_WAVE_JOBS = 1024, INITIAL_RTC_SAMPLE_COUNT = 64, RTC_BATCH_STEP = 128, MAX_STAGE_RETRIES = 16;
+// Stage 1 grows RTC candidates to at most MAX_RTC_CANDIDATES, then refuses (each pass re-decodes the whole list).
+const FIRST_WAVE_JOBS = 1024, INITIAL_RTC_SAMPLE_COUNT = 64, RTC_BATCH_STEP = 128, MAX_STAGE_RETRIES = 16, MAX_RTC_CANDIDATES = 8192;
 const MAX_SPARSE_HEADER_BYTES = 2 * 1024 * 1024;
 
 export interface GeometryWorkerPrePassSparseMessage {
@@ -186,8 +189,8 @@ export function runSparsePrepass(
     type: 'sparse-facts', unsupported: reason,
     preamble: new Uint8Array(0), inverseTargets: new Uint32Array(0), inverseReferrers: new Uint32Array(0),
   });
-  // Reserve=0 lets the pre-pass arena grow on demand to only the records Stages 1-3 install.
-  api.sparseBegin(headerBytes, 0);
+  // One reservation, as a meshing worker makes; without a budget the arena grows on demand.
+  api.sparseBegin(headerBytes, msg.budgetBytes ? sparseArenaReserveBytes(msg.budgetBytes, headerBytes.byteLength, sharedSourceByteLength(msg.source)) : 0);
 
   try {
     if (unsupportedReason !== undefined) { emitRefusal(unsupportedReason); return; }
@@ -271,6 +274,7 @@ export function runSparsePrepass(
       if (typeof metaResult.sparseFacts.unsupported === 'string') { emitRefusal(metaResult.sparseFacts.unsupported); return; }
       if (handleMisses(metaResult.misses, missAttempts < MAX_STAGE_RETRIES)) { missAttempts++; continue; }
       if (metaResult.misses.length > 0) { emitRefusal('sparse pre-pass Stage 1 exceeded retry budget'); return; }
+      if (!metaResult.rtcResolved && rtcCandidates.length >= MAX_RTC_CANDIDATES && rtcScanRow < n) { emitRefusal('sparse pre-pass RTC sample budget exhausted'); return; }
       if (!metaResult.rtcResolved && expandRtcCandidates(RTC_BATCH_STEP)) {
         rtcCandidatesArr = u32From(rtcCandidates); missAttempts = 0; continue;
       }

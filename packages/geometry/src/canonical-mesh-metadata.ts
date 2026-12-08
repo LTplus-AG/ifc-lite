@@ -10,7 +10,7 @@ export function attachCanonicalMeshMetadata(
   mesh: MeshData,
   fingerprint?: EntityGeometryFingerprint,
 ): void {
-  if (mesh.geometryItemId !== undefined && mesh.indices !== undefined) {
+  if (mesh.geometryItemId !== undefined) {
     mesh.appearanceSource = {
       kind: 'canonical-item',
       indices: mesh.indices,

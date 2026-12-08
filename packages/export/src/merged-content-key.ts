@@ -12,7 +12,8 @@
  * - numbers compare by value; non-finite or underflowing non-zero REALs mark
  *   the key unverified (`null`);
  * - product/generic refs and `$` become `#` (positions only, preserving #12265
- *   shape adoption); inside leaf properties/quantities (`IfcSimpleProperty`,
+ *   shape adoption; a product's placement and representation are compared
+ *   beside the key, `merged-content-shape.ts`, #13040); inside leaf properties/quantities (`IfcSimpleProperty`,
  *   `IfcPhysicalSimpleQuantity`), `$` stays distinct from `#` and unit/enum
  *   refs expand by content (cycle/missing/non-unit — including non-`$`
  *   `IfcPropertyReferenceValue` targets — marks unverified);

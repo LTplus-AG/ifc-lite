@@ -13,6 +13,7 @@
 
 import { normalizeIfcTypeName, type IfcSourceBytes } from '@ifc-lite/parser';
 import { stepContentKey } from './merged-content-key.js';
+import { shapeSlots, slotsAgree, type ShapeDigests, type ShapeSlots } from './merged-content-shape.js';
 import { keptApartWarnings } from './merged-duplicate-sets.js';
 import { unitScalesEqual } from './merged-context.js';
 import { isSharedContainerType, readLeadingGuid } from './merged-guid.js';
@@ -31,11 +32,12 @@ export interface ModelOrigin {
   index: { get(localId: number): RecordSpan | undefined };
 }
 
-/** A record's source: its model, and its span there. `key` caches its content key once read (`null` = unverified). */
+/** A record's source: its model, and its span there. `key` and `shape` cache its content key and shape slots once read (`null` = unverified). */
 export interface RecordOrigin {
   origin: ModelOrigin;
   span: RecordSpan;
   key?: string | null;
+  shape?: ShapeSlots | null;
 }
 
 /** Local id `localId` of the model `origin` describes, as {@link unifiesByContent} reads it. */
@@ -44,11 +46,25 @@ export const recordOrigin = (origin: ModelOrigin, localId: number): RecordOrigin
 /** A record's source text. */
 export const textOf = (bytes: IfcSourceBytes, span: RecordSpan): string => bytes.decodeUtf8(span.byteOffset, span.byteOffset + span.byteLength);
 
+/** Local id `id`'s source text in `origin`. */
+function lineOf(origin: ModelOrigin, id: number): string | undefined {
+  const member = origin.index.get(id);
+  return member === undefined ? undefined : textOf(origin.bytes, member);
+}
+
 function contentKeyOf({ origin, span }: RecordOrigin): string | null {
-  return stepContentKey(textOf(origin.bytes, span), id => {
-    const member = origin.index.get(id);
-    return member === undefined ? undefined : textOf(origin.bytes, member);
-  });
+  return stepContentKey(textOf(origin.bytes, span), id => lineOf(origin, id));
+}
+
+/** Placement and representation digests by model, each record read once (#13040). */
+const shapeDigests = new WeakMap<ModelOrigin, ShapeDigests>();
+
+/** `r`'s placement and representation digests, read once. */
+function cachedShape(r: RecordOrigin): ShapeSlots | null {
+  if (r.shape !== undefined) return r.shape;
+  let memo = shapeDigests.get(r.origin);
+  if (memo === undefined) shapeDigests.set(r.origin, memo = new Map());
+  return (r.shape = shapeSlots(textOf(r.origin.bytes, r.span), id => lineOf(r.origin, id), memo));
 }
 
 /** Whether two records can be compared by source content (same schema and length unit). */
@@ -66,7 +82,8 @@ function cachedKey(r: RecordOrigin): string | null {
  * under, and meets every other condition for unifying onto it, is unified
  * (#12648). A container always is ({@link isSharedContainerType}). Anything
  * else is only when its content matches the earlier record's
- * (`merged-content-key.ts`); otherwise the caller keeps it, re-stamped, and
+ * (`merged-content-key.ts`, and for a product what its placement and
+ * representation reach, `merged-content-shape.ts`); otherwise the caller keeps it, re-stamped, and
  * reports it. The emit pass (`planModel`) and the drop planner
  * (`PlannerGuids`) both decide through this, so their verdicts agree. The Rust
  * twin is `guid::unifies_by_content`.
@@ -84,7 +101,10 @@ export function unifiesByContent(typeUpper: string, earlier: RecordOrigin, later
   if (!isContentComparable(earlier, later.origin)) return true;
   // `null` means the compound expansion budget was exceeded, so unverified records stay separate rather than unifying.
   const earlierKey = cachedKey(earlier), laterKey = cachedKey(later);
-  return earlierKey !== null && laterKey !== null && earlierKey === laterKey;
+  if (earlierKey === null || laterKey === null || earlierKey !== laterKey) return false;
+  // A product's placement and representation, by what they reach (#13040).
+  const earlierShape = cachedShape(earlier), laterShape = cachedShape(later);
+  return earlierShape !== null && laterShape !== null && slotsAgree(earlierShape, laterShape);
 }
 
 /**

@@ -15,6 +15,7 @@ use ifc_lite_core::{guid, parser::{keyword_starts_with, StepRecord}, IfcType};
 use crate::step_index::RecordIndex;
 
 use content_key::content_key;
+use content_shape::{shape_slots, slots_agree, Digests, Slots};
 use super::plan::{ModelIndex, ModelPlan, PlanCtx};
 use super::units::{units_compatible, ModelUnitMode};
 use super::MergedModel;
@@ -87,6 +88,8 @@ pub(super) struct Origin<'a> {
     /// Indexed once, only when a key needs a member after the model's index
     /// is gone: an earlier model's index is dropped once it is written.
     own: OnceCell<Rc<Spans>>,
+    /// Placement and representation digests, read once per record (#13040).
+    digests: RefCell<Digests>,
 }
 
 /// id → `(start, end)` of the record's text in its model.
@@ -101,6 +104,7 @@ impl<'a> Origin<'a> {
             content: model.content,
             live: RefCell::new(Weak::new()),
             own: OnceCell::new(),
+            digests: RefCell::default(),
         }).collect()
     }
 
@@ -117,7 +121,7 @@ impl<'a> Origin<'a> {
     /// The source record of `id` in this model, read lazily: nothing is keyed
     /// until a repeat reaches the content comparison.
     pub(super) fn record(&'a self, line: Option<&'a [u8]>) -> SourceRecord<'a> {
-        SourceRecord { origin: self, line: line.unwrap_or_default(), key: OnceCell::new() }
+        SourceRecord { origin: self, line: line.unwrap_or_default(), key: OnceCell::new(), shape: OnceCell::new() }
     }
 
     fn line(&self, id: u32) -> Option<&'a [u8]> {
@@ -133,11 +137,25 @@ pub(super) struct SourceRecord<'a> {
     origin: &'a Origin<'a>,
     line: &'a [u8],
     key: OnceCell<Option<String>>,
+    shape: OnceCell<Option<Slots>>,
 }
 
 impl SourceRecord<'_> {
     fn key(&self) -> Option<&str> {
         self.key.get_or_init(|| content_key(self.line, &|id| self.origin.line(id))).as_deref()
+    }
+
+    /// A product's placement and representation as digests (#13040).
+    fn shape(&self) -> Option<&Slots> {
+        self.shape.get_or_init(|| shape_slots(self.line, &|id| self.origin.line(id), &mut self.origin.digests.borrow_mut())).as_ref()
+    }
+
+    /// Whether the content matches `other`'s: the record itself, then what
+    /// its placement and representation reach. `None` on either side is
+    /// unverified, so no match.
+    fn matches(&self, other: &SourceRecord) -> bool {
+        self.key().zip(other.key()).is_some_and(|(a, b)| a == b)
+            && self.shape().zip(other.shape()).is_some_and(|(a, b)| slots_agree(a, b))
     }
 }
 
@@ -154,7 +172,8 @@ pub(super) struct GuidRecord<'a> {
 /// under, and meets every other condition for unifying onto it, is unified
 /// (#12648). A container always is ([`is_shared_container_type`]). Anything
 /// else is only when its content matches the earlier record's
-/// ([`content_key`]); otherwise the caller keeps it, re-stamped, and
+/// ([`content_key`], and for a product what its placement and representation
+/// reach, [`content_shape`]); otherwise the caller keeps it, re-stamped, and
 /// reports it. The emit loop ([`reconcile_global_ids`]) and the drop
 /// planner (`PlannerGuids`) both decide through this, so their verdicts agree.
 /// The TypeScript twin is `unifiesByContent`.
@@ -169,7 +188,7 @@ pub(super) struct GuidRecord<'a> {
 pub(super) fn unifies_by_content(type_upper: &str, earlier: &SourceRecord, later: &SourceRecord) -> bool {
     is_shared_container_type(type_upper)
         || !earlier.origin.comparable(later.origin)
-        || earlier.key().zip(later.key()).is_some_and(|(a, b)| a == b)
+        || earlier.matches(later)
 }
 
 /// Whether two comparable records' own content is known to differ (#12661). An
@@ -349,6 +368,8 @@ impl GuidMinter {
 
 #[path = "content_key.rs"]
 pub(super) mod content_key;
+#[path = "content_shape.rs"]
+mod content_shape;
 #[path = "duplicate_sets.rs"]
 mod duplicate_sets;
 

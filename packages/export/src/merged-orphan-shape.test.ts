@@ -27,6 +27,8 @@ const HEAD = [
 const wall = (shape: string) => `#40=IFCWALL('${WALL}',$,'W',$,$,#30,${shape},$,$);`;
 const sheet = (height: number, item = `#52=IFCEXTRUDEDAREASOLID(#53,#11,#54,${height}.);`) =>
   [`#50=IFCPRODUCTDEFINITIONSHAPE($,$,(#51));`, `#51=IFCSHAPEREPRESENTATION(#10,'Body','SweptSolid',(#52));`, item];
+/** A wall shape that is a face set, in both files. */
+const FACE_SET = [...sheet(3, `#52=IFCTRIANGULATEDFACESET(#55,$,$,((1,2,3)),$);`), `#55=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));`];
 /** A second product, in the second file only, with a shape of its own that shares the profile. */
 const SLAB_SHAPE = [
   `#60=IFCSLAB('${SLAB}',$,'S',$,$,#61,#100,$,$);`, `#61=IFCLOCALPLACEMENT(#30,#62);`, `#62=IFCAXIS2PLACEMENT3D(#12,$,$);`,
@@ -41,9 +43,12 @@ async function model(id: string, lines: string[]): Promise<MergeModelInput> {
   return { id, name: id, dataStore };
 }
 
-/** Merge a first file with a wall of height 3 and `second`, through both writers, which must agree. */
-async function merge(second: string[]): Promise<Map<number, string>> {
-  const build = async () => [await model('a', [...HEAD, wall('#50'), ...sheet(3)]), await model('b', second)];
+/**
+ * Merge a first file whose wall has `firstShape` (height 3 by default) with `second`, through both writers, which must agree.
+ * The second wall is unified only when its shape matches (#13040), so each test gives both walls the same shape.
+ */
+async function merge(second: string[], firstShape = sheet(3)): Promise<Map<number, string>> {
+  const build = async () => [await model('a', [...HEAD, wall('#50'), ...firstShape]), await model('b', second)];
   const sync = new MergedExporter(await build()).export({ schema: 'IFC4' });
   const streamed = await new MergedExporter(await build()).exportAsync({ schema: 'IFC4' });
   const undated = (bytes: Uint8Array) => new TextDecoder().decode(bytes).replace(/(FILE_NAME\('[^']*',)'[^']*'/, "$1''");
@@ -68,7 +73,7 @@ const arg = (body: string, index: number) => body.slice(body.indexOf('(') + 1, b
 
 describe('records only a merge-dropped product reached are withheld (#12290)', () => {
   it('withholds the dropped product\'s own shape, representations, items and placement', async () => {
-    const records = await merge([...HEAD, wall('#50'), ...sheet(7)]);
+    const records = await merge([...HEAD, wall('#50'), ...sheet(3)]);
     expect(all(records, 'IFCPRODUCTDEFINITIONSHAPE')).toHaveLength(1); // the first file's
     expect(all(records, 'IFCSHAPEREPRESENTATION')).toHaveLength(1);
     expect(all(records, 'IFCEXTRUDEDAREASOLID').map(([, body]) => arg(body, 3))).toEqual(['3.']);
@@ -77,35 +82,37 @@ describe('records only a merge-dropped product reached are withheld (#12290)', (
   });
 
   it('keeps a placement another product hangs from, and a profile another shape uses', async () => {
-    const records = await merge([...HEAD, wall('#50'), ...sheet(7), ...SLAB_SHAPE]);
+    const records = await merge([...HEAD, wall('#50'), ...sheet(3), ...SLAB_SHAPE]);
     const [, slab] = ofProduct(records, 'IFCSLAB', SLAB);
     const placement = records.get(Number(arg(slab, 5).slice(1)))!;
     const parent = records.get(Number(arg(placement, 0).slice(1)));
     expect(parent?.startsWith('IFCLOCALPLACEMENT(')).toBe(true); // the dropped wall's placement, still the slab's PlacementRelTo
     expect(all(records, 'IFCRECTANGLEPROFILEDEF')).toHaveLength(2); // one per file; the second file's is the slab's too
-    expect(all(records, 'IFCEXTRUDEDAREASOLID').map(([, body]) => arg(body, 3)).sort()).toEqual(['2.', '3.']); // the dropped 7. is gone
+    expect(all(records, 'IFCEXTRUDEDAREASOLID').map(([, body]) => arg(body, 3)).sort()).toEqual(['2.', '3.']); // the dropped wall's 3. is gone
     expect(all(records, 'IFCPRODUCTDEFINITIONSHAPE')).toHaveLength(2); // first wall, slab
   });
 
   it('keeps a representation map a kept shape also uses', async () => {
-    const records = await merge([
-      ...HEAD, wall('#50'),
-      ...sheet(7, `#52=IFCMAPPEDITEM(#70,#74);`),
+    const mapped = [
+      ...sheet(3, `#52=IFCMAPPEDITEM(#70,#74);`),
       `#70=IFCREPRESENTATIONMAP(#11,#72);`, `#72=IFCSHAPEREPRESENTATION(#10,'Body','SweptSolid',(#73));`, `#73=IFCEXTRUDEDAREASOLID(#53,#11,#54,5.);`,
       `#74=IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,#12,$,$);`,
+    ];
+    const records = await merge([
+      ...HEAD, wall('#50'), ...mapped,
       `#60=IFCSLAB('${SLAB}',$,'S',$,$,$,#100,$,$);`,
       `#100=IFCPRODUCTDEFINITIONSHAPE($,$,(#102));`, `#102=IFCSHAPEREPRESENTATION(#10,'Body','MappedRepresentation',(#101));`,
       `#101=IFCMAPPEDITEM(#70,#75);`, `#75=IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,#12,$,$);`,
-    ]);
-    expect(all(records, 'IFCREPRESENTATIONMAP')).toHaveLength(1);
-    expect(all(records, 'IFCEXTRUDEDAREASOLID').map(([, body]) => arg(body, 3)).sort()).toEqual(['3.', '5.']);
-    expect(all(records, 'IFCMAPPEDITEM')).toHaveLength(1); // the slab's; the dropped wall's is gone
-    expect(all(records, 'IFCCARTESIANTRANSFORMATIONOPERATOR3D')).toHaveLength(1);
+    ], mapped);
+    expect(all(records, 'IFCREPRESENTATIONMAP')).toHaveLength(2); // the first file's, and the second's the slab still uses
+    expect(all(records, 'IFCEXTRUDEDAREASOLID').map(([, body]) => arg(body, 3))).toEqual(['5.', '5.']);
+    expect(all(records, 'IFCMAPPEDITEM')).toHaveLength(2); // the first wall's and the slab's; the dropped wall's is gone
+    expect(all(records, 'IFCCARTESIANTRANSFORMATIONOPERATOR3D')).toHaveLength(2);
   });
 
   it('drops a styled item on a withheld item and takes only that member out of a layer assignment', async () => {
     const records = await merge([
-      ...HEAD, wall('#50'), ...sheet(7), ...SLAB_SHAPE,
+      ...HEAD, wall('#50'), ...sheet(3), ...SLAB_SHAPE,
       `#90=IFCSTYLEDITEM(#52,(#91),$);`, `#91=IFCSURFACESTYLE('s',.BOTH.,(#92));`, `#92=IFCSURFACESTYLESHADING(#93,$);`, `#93=IFCCOLOURRGB($,1.,0.,0.);`,
       `#94=IFCSTYLEDITEM(#101,(#91),$);`,
       `#95=IFCPRESENTATIONLAYERASSIGNMENT('L',$,(#52,#101),$);`,
@@ -126,22 +133,20 @@ describe('records only a merge-dropped product reached are withheld (#12290)', (
 
   it('drops an indexed colour map on a withheld face set, as it does a styled item', async () => {
     const records = await merge([
-      ...HEAD, wall('#50'), ...sheet(7, `#52=IFCTRIANGULATEDFACESET(#55,$,$,((1,2,3)),$);`),
-      `#55=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));`,
+      ...HEAD, wall('#50'), ...FACE_SET,
       `#56=IFCCOLOURRGBLIST(((1.,0.,0.)));`, `#57=IFCINDEXEDCOLOURMAP(#52,$,#56,(1));`,
-    ]);
-    expect(all(records, 'IFCTRIANGULATEDFACESET')).toHaveLength(0);
+    ], FACE_SET);
+    expect(all(records, 'IFCTRIANGULATEDFACESET')).toHaveLength(1); // the first wall's
     expect(all(records, 'IFCINDEXEDCOLOURMAP')).toHaveLength(0);
   });
 
   it('drops an indexed triangle texture map on a withheld face set', async () => {
     const records = await merge([
-      ...HEAD, wall('#50'), ...sheet(7, `#52=IFCTRIANGULATEDFACESET(#55,$,$,((1,2,3)),$);`),
-      `#55=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));`,
+      ...HEAD, wall('#50'), ...FACE_SET,
       `#56=IFCIMAGETEXTURE(.F.,.F.,$,$,$,'t.png');`, `#58=IFCTEXTUREVERTEXLIST(((0.,0.),(1.,0.),(0.,1.)));`,
       `#57=IFCINDEXEDTRIANGLETEXTUREMAP((#56),#52,#58,((1,2,3)));`,
-    ]);
-    expect(all(records, 'IFCTRIANGULATEDFACESET')).toHaveLength(0);
+    ], FACE_SET);
+    expect(all(records, 'IFCTRIANGULATEDFACESET')).toHaveLength(1); // the first wall's
     expect(all(records, 'IFCINDEXEDTRIANGLETEXTUREMAP')).toHaveLength(0);
   });
 });

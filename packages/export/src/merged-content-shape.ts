@@ -1,0 +1,163 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * A repeated product's `ObjectPlacement` and `Representation`, compared by the
+ * content of the records they reach (#13040). Twin of
+ * `rust/export/src/merged/content_shape.rs`.
+ *
+ * `stepContentKey` reads both slots as positions, so a later copy whose only
+ * edit was a moved placement point or a deeper extrusion keyed equal and was
+ * unified onto the earlier record: the edit was lost. Each slot is now a
+ * digest of the record graph it names:
+ *
+ * - each record in the graph is normalised by `stepContentKey`, then joined
+ *   with what its references are, in order: the digest of a referenced
+ *   record, or `$`;
+ * - a reference to a rooted entity is a position: it is matched by its own
+ *   GlobalId. Representation contexts are followed, as a shape in a context
+ *   the merge keeps apart sits in another frame;
+ * - a digest depends only on the record, so it is memoised per model: a
+ *   model's geometry is read at most once however many products share it.
+ *   The walk is iterative, so a long chain needs no depth cap. A cycle, or a
+ *   number `stepContentKey` cannot verify, leaves the product unverified, and
+ *   an unverified product is kept apart.
+ *
+ * An unset slot (`$`) matches any digest, so a kept product without a shape
+ * can still adopt the repeat's (#12265).
+ */
+
+import { deterministicGlobalId, getInheritanceChainAcrossSchemas } from '@ifc-lite/parser';
+import { stepStringLiteralEnd } from '@ifc-lite/encoding';
+import { stepContentKey } from './merged-content-key.js';
+import { isRootedType } from './merged-guid.js';
+import { BARE_REF_RE } from './reference-collector.js';
+import { readStepSlots } from './step-argument-parser.js';
+import { skipStepTrivia } from './step-slot-grammar.js';
+import { stepRecordHead } from './step-record-frame.js';
+
+/** Digests by record id, for one model; `null` when the record's graph could not be verified. */
+export type ShapeDigests = Map<number, string | null>;
+/** The placement and representation digests; `undefined` for an unset slot. */
+export type ShapeSlots = readonly (string | undefined)[];
+
+/** `IfcProduct.ObjectPlacement` and `.Representation`, the same slots in IFC2X3, IFC4 and IFC4X3. */
+const SLOTS = [5, 6];
+/** What a reference the walk does not follow becomes. */
+const POSITION = '#';
+/** What a reference with no record becomes. */
+const MISSING = '#?';
+
+const chains = new Map<string, readonly string[]>();
+function inherits(typeUpper: string, parent: string): boolean {
+  let chain = chains.get(typeUpper);
+  if (chain === undefined) chains.set(typeUpper, chain = getInheritanceChainAcrossSchemas(typeUpper));
+  return chain.includes(parent);
+}
+
+const typeOf = (text: string): string => {
+  const head = stepRecordHead(text);
+  return head === null ? '' : text.slice(head.typeStart, head.typeEnd).toUpperCase();
+};
+
+/**
+ * `record`'s placement and representation digests (both unset for anything
+ * but a product), or `null` when a graph could not be verified. `line`
+ * resolves an id to its record in the same model; `memo` is that model's.
+ */
+export function shapeSlots(record: string, line: (id: number) => string | undefined, memo: ShapeDigests): ShapeSlots | null {
+  const parsed = readStepSlots(record);
+  if (parsed === null || !inherits(parsed.type, 'IfcProduct')) return [undefined, undefined];
+  const slots: (string | undefined)[] = [];
+  for (const index of SLOTS) {
+    const ref = parsed.slots[index] === undefined ? null : BARE_REF_RE.exec(parsed.slots[index]);
+    if (ref === null) { slots.push(undefined); continue; }
+    const digest = digestOf(Number(ref[1]), line, memo);
+    if (digest === null) return null;
+    slots.push(digest);
+  }
+  return slots;
+}
+
+/** Whether every slot set on both sides has the same digest. */
+export const slotsAgree = (a: ShapeSlots, b: ShapeSlots): boolean =>
+  a.every((x, i) => x === undefined || b[i] === undefined || x === b[i]);
+
+/** A record being digested: its own key, what it references in order (`null` for `$`), and the parts read so far. */
+interface Frame { id: number; text: string; refs: (number | null)[]; parts: string[] }
+
+/** The digest of `root`'s record graph, walked depth-first with an explicit stack. */
+function digestOf(root: number, line: (id: number) => string | undefined, memo: ShapeDigests): string | null {
+  const stack: Frame[] = [];
+  const onPath = new Set<number>();
+  // `undefined`: a frame was pushed and is pending.
+  const enter = (id: number): string | null | undefined => {
+    const known = memo.get(id);
+    if (known !== undefined) return known;
+    if (onPath.has(id)) return null; // a cycle
+    const text = line(id);
+    if (text === undefined) return MISSING;
+    if (isRootedType(typeOf(text))) {
+      memo.set(id, POSITION);
+      return POSITION;
+    }
+    const key = stepContentKey(text, () => undefined);
+    if (key === null) {
+      memo.set(id, null);
+      return null;
+    }
+    onPath.add(id);
+    stack.push({ id, text: key, refs: refsOf(text), parts: [] });
+    return undefined;
+  };
+  let last = enter(root);
+  for (;;) {
+    const top = stack[stack.length - 1];
+    if (top === undefined) return last ?? null;
+    let failed = false;
+    if (last === null) failed = true;
+    else if (last !== undefined) top.parts.push(last);
+    const next = failed ? undefined : top.refs[top.parts.length];
+    if (next === null) {
+      last = '$';
+    } else if (next !== undefined) {
+      last = enter(next);
+    } else {
+      stack.pop();
+      onPath.delete(top.id);
+      last = failed ? null : deterministicGlobalId(`${top.text}|${top.parts.join(',')}`);
+      memo.set(top.id, last);
+    }
+  }
+}
+
+/** The references and unset values inside a record's attribute list, in order: the positions `stepContentKey` writes as placeholders. */
+function refsOf(record: string): (number | null)[] {
+  const refs: (number | null)[] = [];
+  let depth = 0;
+  for (let i = 0; i < record.length;) {
+    const past = skipStepTrivia(record, i);
+    if (past !== i) { i = past === -1 ? record.length : past; continue; }
+    const c = record[i];
+    if (c === "'") {
+      const end = stepStringLiteralEnd(record, i);
+      i = end === -1 ? record.length : end;
+      continue;
+    }
+    if (c === '(') depth++;
+    else if (c === ')') depth = Math.max(0, depth - 1);
+    else if (c === '$' && depth > 0) refs.push(null);
+    else if (c === '#' && depth > 0) {
+      let end = i + 1;
+      while (end < record.length && record[end] >= '0' && record[end] <= '9') end++;
+      if (end > i + 1) {
+        const id = Number(record.slice(i + 1, end));
+        refs.push(id <= 0xffffffff ? id : 0xffffffff); // an id past u32 names no record, as in Rust
+        i = end - 1;
+      }
+    }
+    i++;
+  }
+  return refs;
+}

@@ -44,9 +44,10 @@
 //!   list but a property set definition is a position, so a type naming itself
 //!   there cannot recurse.
 //!
-//! Known limitation: beyond those levels, references are positions only, so
-//! an edit inside any other referenced record (a placement's point, a
-//! representation's items) does not change the referencing record's key.
+//! Beyond those levels, references are positions only, so an edit inside any
+//! other referenced record does not change the referencing record's key. A
+//! product's placement and representation are compared beside the key
+//! (`content_shape`, #13040).
 //!
 //! The key is read from SOURCE bytes on both sides. The earlier record's
 //! written text has been remapped, rescaled or converted, so it is never

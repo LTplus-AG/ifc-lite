@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: MPL-2.0
+use super::*;
+
+fn model(lines: &[&str]) -> HashMap<u32, Vec<u8>> {
+    lines.iter().map(|l| (StepRecord::parse(l.as_bytes()).and_then(|r| r.id()).unwrap(), l.as_bytes().to_vec())).collect()
+}
+
+fn slots_of(lines: &[&str], id: u32) -> Option<Slots> {
+    let records = model(lines);
+    shape_slots(&records[&id], &|n| records.get(&n).map(Vec::as_slice), &mut Digests::new())
+}
+
+const WALL: &[&str] = &[
+    "#1=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#2=IFCAXIS2PLACEMENT3D(#1,$,$);",
+    "#3=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#2,$);",
+    "#4=IFCLOCALPLACEMENT($,#2);",
+    "#5=IFCCARTESIANPOINT((1.,0.,0.));",
+    "#6=IFCAXIS2PLACEMENT3D(#5,$,$);",
+    "#7=IFCLOCALPLACEMENT(#4,#6);",
+    "#8=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.,1.);",
+    "#9=IFCDIRECTION((0.,0.,1.));",
+    "#10=IFCEXTRUDEDAREASOLID(#8,#2,#9,3.);",
+    "#11=IFCSHAPEREPRESENTATION(#3,'Body','SweptSolid',(#10));",
+    "#12=IFCPRODUCTDEFINITIONSHAPE($,$,(#11));",
+    "#13=IFCWALL('3nZ2y9nY9FExK3Wg9nLvXP',$,'Wall',$,$,#7,#12,'W-1',.STANDARD.);",
+];
+
+fn edited(index: usize, line: &'static str) -> Vec<&'static str> {
+    let mut lines = WALL.to_vec();
+    lines[index] = line;
+    lines
+}
+
+#[test]
+fn an_unedited_copy_respelled_and_renumbered_agrees() {
+    let respelled: Vec<String> = WALL.iter().map(|l| {
+        l.replace("1.,0.,0.", "1.0E0 , 0., /* x */ 0.").replace('#', "#10")
+    }).collect();
+    let respelled: Vec<&str> = respelled.iter().map(String::as_str).collect();
+    let (a, b) = (slots_of(WALL, 13).unwrap(), slots_of(&respelled, 1013).unwrap());
+    assert!(a.iter().all(Option::is_some));
+    assert_eq!(a, b);
+}
+
+#[test]
+fn a_moved_placement_point_changes_only_the_placement_digest() {
+    let (a, b) = (slots_of(WALL, 13).unwrap(), slots_of(&edited(4, "#5=IFCCARTESIANPOINT((2.,0.,0.));"), 13).unwrap());
+    assert_ne!(a[0], b[0]);
+    assert_eq!(a[1], b[1]);
+    assert!(!slots_agree(&a, &b));
+}
+
+#[test]
+fn a_deeper_extrusion_changes_only_the_representation_digest() {
+    let (a, b) = (slots_of(WALL, 13).unwrap(), slots_of(&edited(9, "#10=IFCEXTRUDEDAREASOLID(#8,#2,#9,4.);"), 13).unwrap());
+    assert_eq!(a[0], b[0]);
+    assert_ne!(a[1], b[1]);
+}
+
+#[test]
+fn an_unset_slot_agrees_with_any_so_shape_adoption_still_runs() {
+    let bare = slots_of(&edited(12, "#13=IFCWALL('3nZ2y9nY9FExK3Wg9nLvXP',$,'Wall',$,$,$,$,'W-1',.STANDARD.);"), 13).unwrap();
+    assert_eq!(bare, [None, None]);
+    assert!(slots_agree(&bare, &slots_of(WALL, 13).unwrap()));
+}
+
+#[test]
+fn a_reference_and_an_unset_value_in_the_graph_are_told_apart() {
+    let (a, b) = (slots_of(WALL, 13).unwrap(), slots_of(&edited(5, "#6=IFCAXIS2PLACEMENT3D(#5,#9,$);"), 13).unwrap());
+    assert_ne!(a[0], b[0]);
+}
+
+#[test]
+fn a_context_is_followed_so_an_edited_context_changes_only_the_representation_digest() {
+    let other = edited(2, "#3=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-06,#2,$);");
+    let (a, b) = (slots_of(WALL, 13).unwrap(), slots_of(&other, 13).unwrap());
+    assert_eq!(a[0], b[0]);
+    assert_ne!(a[1], b[1]);
+}
+
+#[test]
+fn a_cyclic_placement_leaves_the_product_unverified() {
+    assert_eq!(slots_of(&edited(3, "#4=IFCLOCALPLACEMENT(#7,#2);"), 13), None);
+}
+
+#[test]
+fn a_shared_record_is_digested_once_and_a_long_chain_needs_no_depth_cap() {
+    let mut lines: Vec<String> = vec!["#1=IFCCARTESIANPOINT((0.,0.,0.));".into(), "#2=IFCAXIS2PLACEMENT3D(#1,$,$);".into(), "#3=IFCLOCALPLACEMENT($,#2);".into()];
+    for n in 4..20_000 {
+        lines.push(format!("#{n}=IFCLOCALPLACEMENT(#{},#2);", n - 1));
+    }
+    lines.push("#20000=IFCWALL('3nZ2y9nY9FExK3Wg9nLvXP',$,'Wall',$,$,#19999,$,'W-1',.STANDARD.);".into());
+    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let records = model(&lines);
+    let mut memo = Digests::new();
+    let slots = shape_slots(&records[&20000], &|n| records.get(&n).map(Vec::as_slice), &mut memo).unwrap();
+    assert!(slots[0].is_some());
+    assert_eq!(memo.len(), 19_999, "each placement, the axis and the point once");
+}
+
+#[test]
+fn anything_but_a_product_has_no_slots() {
+    assert_eq!(slots_of(WALL, 11), Some([None, None]));
+}

@@ -48,7 +48,7 @@ describe('parsePolicy: the committed .github/queue-bot.yml', () => {
     expect(p.maintainers).toEqual(['louistrue']);
     expect(p.queueRef.prefix).toBe('queue/main/');
     expect(p.queueRef.requiredChecks).toHaveLength(3);
-    expect(p.batching).toEqual({ maxSize: 5, minSize: 1, adaptiveBelowFailureRate: 0.3, parallel: 4 });
+    expect(p.batching).toEqual({ maxSize: 5, minSize: 3, adaptiveBelowFailureRate: 0.95, parallel: 4 });
     expect(p.singletons.paths).toEqual([]);
     expect(p.failure.infraBreakerConsecutive).toBe(2);
     expect(p.failure.rerunFlakeOnce).toBe(true);

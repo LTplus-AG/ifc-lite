@@ -48,7 +48,7 @@ export interface InstancedShardDrainParams {
   finalBoundsRefittedRef: MutableRefObject<boolean>;
   lastFitPolicyKindRef: MutableRefObject<'compact' | 'linear' | null>;
   lastGeometryRef: MutableRefObject<MeshData[] | null>;
-  /** Whether the load is still streaming: a shard-only exact load fits once it is not. */
+  /** Whether the load is still streaming: an exact load's shard-only fit is partial while it is, its completion fit once not. */
   isStreaming?: boolean;
 }
 
@@ -125,7 +125,7 @@ function subscribeDrain(latest: MutableRefObject<InstancedShardDrainParams>, sch
           && scene.getInstancedModelIndices().length > 0) {
           // A shard-only arrival owns the load and fits now, as the first flat batch would. An exact
           // load under the global instance plan may still stream flat geometry: its first flat batch
-          // takes the camera over, and completion refits the whole scene (finalize, or here when its
+          // keeps this camera, and completion refits the whole scene (finalize, or here when its
           // shards drain after the stream already ended).
           const completed = p.geometryKernel !== 'retained' && !p.isStreaming;
           fitInstanceOnlyBounds({ renderer, cameraFittedRef: p.cameraFittedRef, cameraSnapshotRef: p.cameraSnapshotRef,

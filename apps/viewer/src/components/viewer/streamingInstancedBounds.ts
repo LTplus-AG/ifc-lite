@@ -17,13 +17,14 @@ interface FitParams {
   lastFitPolicyKindRef: MutableRefObject<'compact' | 'linear' | null>;
   complete: boolean;
   /** At completion, fit even without an earlier partial fit: an exact load under the global
-   *  instance plan never takes the partial instance-only fit, so its completion is its first. */
+   *  instance plan whose shards drain only after its stream ended has had no partial fit. */
   initialAtCompletion?: boolean;
 }
 
 /** Whether a COMPLETED load may hold instanced geometry only: the retained kernel (#7955), or a load the global instance
  * plan applied to (its keyed records joined the scene's templates; the flag alone does not say so, small files keep the
- * per-batch decision). The plan also streams flat geometry, so it never takes the partial instance-only fit, only the completion one. */
+ * per-batch decision). An exact load under the plan takes the partial instance-only fit while it streams too, and keeps that
+ * camera when its first flat batch arrives (`useGeometryStreaming`); its completion refit frames both. */
 export function instanceOnlyLoadPossible(geometryKernel: string | undefined, scene: { hasKeyedTemplates?(): boolean }): boolean {
   return geometryKernel === 'retained' || scene.hasKeyedTemplates?.() === true;
 }

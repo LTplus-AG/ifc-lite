@@ -114,6 +114,49 @@ it('#7955 exact shard-only then flat arrival preserves main camera sequence', as
   assert.ok(Math.abs(h.camera.getTarget().x - 20.5) < 0.01);
 });
 
+// #11390: an exact load under the global instance plan (keyed templates) whose first arrivals are shards only
+// framed nothing until its stream ended. It now takes the partial fit while streaming, keeps that camera when
+// flat geometry follows, and its completion refit frames both.
+function planHarness() {
+  const h = harness('exact');
+  mock.method(h.scene, 'hasKeyedTemplates', () => true);
+  return h;
+}
+
+it('#11390 exact plan shard-only arrival fits while streaming; flat keeps that camera; completion frames both', async () => {
+  const h = planHarness();
+  await step({ geometry: [], shard: buildShardBytes(31), streaming: true });
+  assert.deepEqual(h.calls, ['shard', 'fit'], 'partial instance-only fit while streaming');
+  await step({ geometry: [flat], streaming: true });
+  assert.deepEqual(h.calls, ['shard', 'fit', 'queue'], 'the first flat batch neither resets nor refits the camera');
+  assert.ok(Math.abs(h.camera.getTarget().x - 0.5) < 0.01);
+  flushPlacementGeometry(h.scene, h.device, h.pipeline, false);
+  await step({ geometry: [flat], streaming: false });await advance(50);
+  assert.equal(h.calls.filter(call => call === 'fit').length, 2, 'completion refits once');
+  const x = h.camera.getTarget().x;
+  assert.ok(x > 1 && x < 20, `completion frames the instance and the flat mesh together (target x ${x})`);
+});
+
+it('#11390 exact plan keeps a user-moved camera through the first flat batch and completion', async () => {
+  const h = planHarness();
+  await step({ geometry: [], shard: buildShardBytes(31), streaming: true });
+  h.camera.setTarget(99, 88, 77);
+  const before = { ...h.camera.getTarget() };
+  await step({ geometry: [flat], streaming: true });
+  assert.deepEqual({ ...h.camera.getTarget() }, before);
+  flushPlacementGeometry(h.scene, h.device, h.pipeline, false);
+  await step({ geometry: [flat], streaming: false });await advance(50);
+  assert.deepEqual({ ...h.camera.getTarget() }, before);
+  assert.equal(h.calls.filter(call => call === 'fit').length, 1);
+});
+
+it('#11390 exact plan shards that drain after the stream ended take the completion fit', async () => {
+  const h = planHarness();
+  await step({ geometry: [], shard: buildShardBytes(31), streaming: false });await advance(50);
+  assert.deepEqual(h.calls, ['shard', 'fit']);
+  assert.ok(Math.abs(h.camera.getTarget().x - 0.5) < 0.01);
+});
+
 for (const kernel of ['retained', 'exact'] as const) {
   it(`#7955 ${kernel} completion with near flat walls and far instanced columns`, async () => {
     const h = harness(kernel), shard = buildShardBytes(31);

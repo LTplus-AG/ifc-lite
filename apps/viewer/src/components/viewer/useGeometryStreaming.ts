@@ -299,14 +299,21 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
       invalidateLandXmlGpuOwnershipAfterSceneClear();
       scene.setEphemeralStreamingMode(releaseGeometryAfterFinalize);
       processedMeshIdsRef.current.clear();
-      cameraFittedRef.current = false;
-      finalBoundsRefittedRef.current = false;
-      cameraSnapshotRef.current = null;
+      // An exact load under the global instance plan that a shard-only arrival framed while streaming keeps that
+      // camera, and the user's moves since: resetting it here jumped the view mid-load. Its completion refit
+      // frames the flat and instanced geometry together, unless the user moved the camera.
+      const keepShardFit = geometryKernel !== 'retained' && cameraFittedRef.current && !finalBoundsRefittedRef.current
+        && lastGeometryRef.current?.length === 0 && scene.hasKeyedTemplates?.() === true;
+      if (!keepShardFit) {
+        cameraFittedRef.current = false;
+        finalBoundsRefittedRef.current = false;
+        cameraSnapshotRef.current = null;
+        renderer.getCamera().reset();
+        geometryBoundsRef.current = { ...DEFAULT_BOUNDS };
+      }
       robustFitAccRef.current.reset();
       lastGeometryLengthRef.current = 0;
       lastGeometryRef.current = geometry;
-      renderer.getCamera().reset();
-      geometryBoundsRef.current = { ...DEFAULT_BOUNDS };
     } else if (isReplacement || currentLength < lastLength) {
       traceGeometrySync(`geometry rebuilt after replacement/shrink currentLength=${currentLength} lastLength=${lastLength}`);
       // An existing model changed, or visibility removed meshes. Keep the

@@ -25,8 +25,9 @@ use wasm_bindgen::prelude::*;
 
 type Job = (u32, usize, usize, IfcType);
 
-/// Plan, then emit `jobs` as a first wave of `first_wave` jobs followed by
-/// chunks of `chunk_size`, each with its affinity and plan indices.
+/// Plan and emit `jobs` stage by stage: the first wave (`first_wave` jobs) as
+/// one chunk, every later stage in chunks of `chunk_size` (restarting at each
+/// stage), each chunk with its affinity and plan indices.
 pub(super) fn emit_planned_jobs(
     on_event: &Function,
     content: &[u8],
@@ -50,28 +51,23 @@ pub(super) fn emit_planned_jobs(
     let ids: Vec<u32> = jobs.iter().map(|&(id, ..)| id).collect();
     let voided = voided_hosts(content, void_rels);
     let mut planner = StagedKeyPlanner::new(super::global_plan::GLOBAL_INSTANCE_GATE);
-    let (mut planned, mut first_wave_ms, mut start) = (0usize, 0.0, 0usize);
-    for end in key_plan_stages(jobs.len(), first_wave) {
-        if end == start {
-            continue; // no jobs
-        }
-        let keys: Vec<Option<u128>> = jobs[start..end].iter().map(&mut key_of).collect();
-        let job_plan = planner.stage(&ids[start..end], &keys, &voided);
+    let (mut planned, mut first_wave_ms) = (0usize, 0.0);
+    for r in key_plan_stages(jobs.len(), first_wave) {
+        let (first, stage_ids) = (r.start == 0, &ids[r.clone()]);
+        let keys: Vec<Option<u128>> = jobs[r.clone()].iter().map(&mut key_of).collect();
+        let job_plan = planner.stage(stage_ids, &keys, &voided);
         planned += job_plan.iter().filter(|&&p| p != KEY_PLAN_NONE).count();
-        let affinity: Vec<u32> = if start == 0 {
-            ids[..end].to_vec()
+        let (affinity, step): (Vec<u32>, usize) = if first {
+            (stage_ids.to_vec(), stage_ids.len()) // the first wave spreads by id for first paint, in one chunk
         } else {
-            keys.iter().zip(&ids[start..end]).map(|(k, &id)| k.map(fold_u128_to_u32).unwrap_or(id)).collect()
+            (keys.iter().zip(stage_ids).map(|(k, &id)| k.map(fold_u128_to_u32).unwrap_or(id)).collect(), chunk_size.max(1))
         };
-        let step = if start == 0 { end } else { chunk_size.max(1) };
-        for at in (0..end - start).step_by(step) {
-            let to = (at + step).min(end - start);
-            emit_planned_jobs_chunk(on_event, &jobs[start + at..start + to], &affinity[at..to], Some(&job_plan[at..to]))?;
+        for ((chunk, a), p) in jobs[r].chunks(step).zip(affinity.chunks(step)).zip(job_plan.chunks(step)) {
+            emit_planned_jobs_chunk(on_event, chunk, a, Some(p))?;
         }
-        if start == 0 {
+        if first {
             first_wave_ms = js_sys::Date::now() - started;
         }
-        start = end;
     }
     let event = js_sys::Object::new();
     crate::api::set_js_prop(&event, "type", &"global-key-plan".into());

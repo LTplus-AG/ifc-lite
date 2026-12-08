@@ -16,23 +16,23 @@ fn plan_counts_unvoided_members_and_orders_by_first_member() {
     let k = |v: u128| Some(v);
     let keys = [k(1), k(1), k(2), k(1), None, k(2)];
     let voided: FxHashSet<u32> = [4].into_iter().collect();
-    let plan = build_key_plan(&ids, &keys, &voided, 2);
+    let plan = build_key_plan(&ids, &keys, &voided, 2, usize::MAX);
     assert_eq!(plan.keys, 2);
     assert_eq!(plan.job_plan, vec![0, 0, 1, KEY_PLAN_NONE, KEY_PLAN_NONE, 1]);
 
     let reversed: Vec<u32> = ids.iter().rev().copied().collect();
     let rkeys: Vec<Option<u128>> = keys.iter().rev().copied().collect();
-    let rplan = build_key_plan(&reversed, &rkeys, &voided, 2);
+    let rplan = build_key_plan(&reversed, &rkeys, &voided, 2, usize::MAX);
     assert_eq!(rplan.job_plan, plan.job_plan.iter().rev().copied().collect::<Vec<_>>());
-    assert_eq!(build_key_plan(&ids, &keys, &voided, 3).keys, 0, "two unvoided members miss a gate of three");
+    assert_eq!(build_key_plan(&ids, &keys, &voided, 3, usize::MAX).keys, 0, "two unvoided members miss a gate of three");
 }
 
 /// Stages double the planned prefix after the first wave and end at the job count.
 #[test]
 fn plan_stages_double_after_the_first_wave() {
-    assert_eq!(key_plan_stages(10_000, 1024), vec![1024, 2048, 4096, 8192, 10_000]);
-    assert_eq!(key_plan_stages(500, 1024), vec![500]);
-    assert_eq!(key_plan_stages(0, 1024), vec![0]);
+    assert_eq!(key_plan_stages(10_000, 1024), vec![0..1024, 1024..2048, 2048..4096, 4096..8192, 8192..10_000]);
+    assert_eq!(key_plan_stages(500, 1024), vec![0..500]);
+    assert!(key_plan_stages(0, 1024).is_empty());
 }
 
 /// A key is planned from the stage at which its count so far reaches the
@@ -51,7 +51,7 @@ fn staged_plan_keeps_indices_and_plans_from_the_crossing_stage() {
     // One stage over the same jobs: every member of a planned key, indexed by smallest member id over the model.
     let ids = [10, 11, 12, 13, 14, 15, 16, 17, 18];
     let keys = [k(8), k(7), k(7), None, k(9), k(9), k(7), k(8), k(9)];
-    assert_eq!(build_key_plan(&ids, &keys, &none, 2).job_plan, vec![0, 1, 1, KEY_PLAN_NONE, 2, 2, 1, 0, 2]);
+    assert_eq!(build_key_plan(&ids, &keys, &none, 2, usize::MAX).job_plan, vec![0, 1, 1, KEY_PLAN_NONE, 2, 2, 1, 0, 2]);
 }
 
 /// Two meshes of one plan entry with different topology (a winding flipped

@@ -9,10 +9,11 @@
 //! key planning is on, the streaming pre-pass hashes every job's geometry
 //! items ([`ifc_lite_geometry::GeometryRouter::geometry_item_key`]), counts
 //! each key over the jobs that host no opening, and plans every key at or
-//! above the gate. Plan indices are dense and ordered by each key's smallest
-//! member id, so the plan depends on the file only, never on batch size or
-//! worker count. The pre-pass plans in doubling stages ([`key_plan_stages`],
+//! above the gate. The pre-pass plans in doubling stages ([`key_plan_stages`],
 //! [`StagedKeyPlanner`]) so the first wave never waits on hashing the model.
+//! Plan indices are dense, ordered by the stage at which a key reached the
+//! gate, then by its smallest member id, so the plan depends on the file only,
+//! never on batch size or worker count.
 //!
 //! A template key is a u64 (`hi`, `lo`):
 //! - mapped source: `hi` = the `IfcRepresentationMap` id (top bit clear),
@@ -24,6 +25,7 @@
 //! share a key share their local topology, so one template serves both.
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::ops::Range;
 
 /// No plan for this job.
 pub(super) const KEY_PLAN_NONE: u32 = u32::MAX;
@@ -35,6 +37,7 @@ pub(super) const KEY_PLAN_MAX_SUBMESHES: usize = 16;
 const KEY_PLAN_MAX_KEYS: usize = KEY_PLAN_TAG as usize;
 
 /// The content-key plan for a job list.
+#[cfg(test)]
 #[derive(Default, Debug, PartialEq, Eq)]
 pub(super) struct KeyPlan {
     /// Number of planned keys.
@@ -48,29 +51,32 @@ pub(super) fn is_mapped_key_id(id: u32) -> bool {
     id != 0 && id & KEY_PLAN_TAG == 0
 }
 
-/// Count `keys` (parallel to `job_ids`) over jobs not in `voided`; plan every
-/// key with at least `gate` members, indexed by ascending smallest member id.
-/// The one-stage plan: [`StagedKeyPlanner`] with a single stage.
+/// The plan the pre-pass builds over `keys` (parallel to `job_ids`, jobs in
+/// `voided` never count): [`StagedKeyPlanner`] over [`key_plan_stages`] with
+/// a first wave of `first` jobs. `first` = `usize::MAX` plans in one stage:
+/// every key with at least `gate` members, indexed by smallest member id.
 #[cfg(test)]
-pub(super) fn build_key_plan(job_ids: &[u32], keys: &[Option<u128>], voided: &FxHashSet<u32>, gate: u32) -> KeyPlan {
+pub(super) fn build_key_plan(job_ids: &[u32], keys: &[Option<u128>], voided: &FxHashSet<u32>, gate: u32, first: usize) -> KeyPlan {
     let mut planner = StagedKeyPlanner::new(gate);
-    let job_plan = planner.stage(job_ids, keys, voided);
+    let job_plan = key_plan_stages(job_ids.len(), first)
+        .into_iter()
+        .flat_map(|r| planner.stage(&job_ids[r.clone()], &keys[r], voided))
+        .collect();
     KeyPlan { keys: planner.keys(), job_plan }
 }
 
-/// Ends of the pre-pass's planning stages over `jobs` jobs: the first wave
-/// (`first` jobs), then stages that double the planned prefix. Each stage is
-/// hashed while the workers mesh the one before, so no stage waits on hashing
-/// the whole model. Depends on the job count only.
-pub(super) fn key_plan_stages(jobs: usize, first: usize) -> Vec<usize> {
-    let mut ends = Vec::new();
-    let mut end = first.max(1).min(jobs);
-    while end < jobs {
-        ends.push(end);
-        end = end.saturating_mul(2).min(jobs);
+/// The pre-pass's planning stages over `jobs` jobs: the first wave (`first`
+/// jobs), then stages that double the planned prefix; none without jobs. Each
+/// stage is hashed while the workers mesh the one before, so no stage waits on
+/// hashing the whole model. Depends on the job count only.
+pub(super) fn key_plan_stages(jobs: usize, first: usize) -> Vec<Range<usize>> {
+    let mut stages = Vec::new();
+    let (mut start, mut end) = (0, first.max(1).min(jobs));
+    while start < jobs {
+        stages.push(start..end);
+        (start, end) = (end, end.saturating_mul(2).min(jobs));
     }
-    ends.push(jobs);
-    ends
+    stages
 }
 
 /// The content-key plan built stage by stage over a job list in order: a key
@@ -81,6 +87,7 @@ pub(super) fn key_plan_stages(jobs: usize, first: usize) -> Vec<usize> {
 /// gate stay flat (fewer than `gate` of them per key). The plan depends on the
 /// file and the stage ends only, never on batch size or worker count.
 pub(super) struct StagedKeyPlanner {
+    /// At least one.
     gate: u32,
     /// Members so far and smallest member id, per key.
     groups: FxHashMap<u128, (u32, u32)>,
@@ -89,7 +96,7 @@ pub(super) struct StagedKeyPlanner {
 
 impl StagedKeyPlanner {
     pub(super) fn new(gate: u32) -> Self {
-        Self { gate, groups: FxHashMap::default(), index: FxHashMap::default() }
+        Self { gate: gate.max(1), groups: FxHashMap::default(), index: FxHashMap::default() }
     }
 
     /// Planned keys so far.
@@ -107,7 +114,8 @@ impl StagedKeyPlanner {
                 let group = self.groups.entry(*k).or_insert((0, u32::MAX));
                 group.0 += 1;
                 group.1 = group.1.min(id);
-                if group.0 == self.gate.max(1) && !self.index.contains_key(k) {
+                // Counts rise by one, so a key meets the gate once.
+                if group.0 == self.gate {
                     touched.push(*k);
                 }
             }

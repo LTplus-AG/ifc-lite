@@ -18,8 +18,8 @@
 //! `IfcRelConnectsPortToElement`, or nests under more than one eligible
 //! element, keeps its first connection (the first eligible nesting, by record
 //! id, wins) and is still pruned from element-hosted `IfcRelNests`. Source
-//! connections and nestings that name an id the export withholds (a `WITHHELD`
-//! type below) do not reserve ports, so the first eligible surviving nesting
+//! connections and nestings that name an id the export withholds do not
+//! reserve ports, so the first eligible surviving nesting
 //! can still create the connection. The element must be an `IfcElement` in
 //! IFC4 and keep an `IfcElement` type in IFC2X3, the type `RelatedElement`
 //! takes there: a port nested under a type object (no eligible `IfcElement`
@@ -28,6 +28,7 @@
 //! so only an unedited full export arms it.
 use crate::schema_structural_links::{becomes, slot_ref};
 use crate::schema_structural_varying::record;
+use ifc_lite_core::slot::{IfcRelConnectsPortToElement, IfcRelNests};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 const ENVELOPE: &str = "#0=IFCDIRECTION";
@@ -61,16 +62,6 @@ fn has_withheld(withheld: &HashSet<u32>, args: &[String]) -> bool {
 /// A nest record reduced to its id, relating slot and related-object slots.
 type NamedNest = (u32, Option<u32>, Option<Vec<Option<u32>>>);
 
-/// The unrooted IFC4 types an IFC2X3 export leaves out, as `WITHHOLDABLE_UNROOTED_TYPES` in `schema-untranslatable.ts`.
-const WITHHELD: [&str; 6] = [
-    "IFCSTRUCTURALLOADCONFIGURATION",
-    "IFCMATERIALPROFILE",
-    "IFCMATERIALPROFILESET",
-    "IFCMATERIALPROFILESETUSAGE",
-    "IFCMATERIALPROFILESETUSAGETAPERING",
-    "IFCMATERIALPROFILEWITHOFFSETS",
-];
-
 struct NestPlan {
     element: u32,
     ports: HashSet<u32>,
@@ -90,6 +81,7 @@ impl PortLinks {
     pub(crate) fn scan(
         content: &[u8],
         kept: &dyn Fn(u32, usize) -> bool,
+        withheld: &HashSet<u32>,
         allocate: &mut dyn FnMut() -> Option<u32>,
     ) -> Self {
         let mut nests: Vec<(u32, Vec<String>)> = Vec::new();
@@ -105,7 +97,7 @@ impl PortLinks {
             let Some(args) = record(content, start, end) else {
                 continue;
             };
-            if args.len() != 6 {
+            if args.len() != 6 || has_withheld(withheld, &args) {
                 continue;
             }
             if nesting {
@@ -122,9 +114,9 @@ impl PortLinks {
         let named: Vec<NamedNest> = nests
             .iter()
             .map(|(id, args)| {
-                let items = split_related_list(&args[5])
+                let items = split_related_list(&args[IfcRelNests::RELATED_OBJECTS.index()])
                     .map(|(_, items, _)| items.iter().map(|i| slot_ref(i)).collect());
-                (*id, slot_ref(&args[4]), items)
+                (*id, slot_ref(&args[IfcRelNests::RELATING_OBJECT.index()]), items)
             })
             .collect();
         let wanted: HashSet<u32> = named
@@ -137,26 +129,16 @@ impl PortLinks {
             })
             .collect();
         let mut types: HashMap<u32, String> = HashMap::new();
-        let mut withheld: HashSet<u32> = HashSet::new();
         let mut scanner = ifc_lite_core::EntityScanner::new(content);
         while let Some((id, ty, start, _)) = scanner.next_entity() {
-            // A discarded record (a duplicate id the writer overwrites) neither is withheld nor types its id.
-            if !kept(id, start) {
-                continue;
-            }
-            if WITHHELD.iter().any(|w| ty.eq_ignore_ascii_case(w)) {
-                withheld.insert(id);
-            }
-            if wanted.contains(&id) {
+            if wanted.contains(&id) && kept(id, start) {
                 types.insert(id, ty.to_ascii_uppercase());
             }
         }
         let mut taken: HashSet<u32> = HashSet::new();
         for args in &connections {
-            if !has_withheld(&withheld, args) {
-                if let Some(port) = slot_ref(&args[4]) {
-                    taken.insert(port);
-                }
+            if let Some(port) = slot_ref(&args[IfcRelConnectsPortToElement::RELATING_PORT.index()]) {
+                taken.insert(port);
             }
         }
         let is = |id: u32, parent: &str| {
@@ -166,10 +148,7 @@ impl PortLinks {
         };
         // The IFC2X3 type the host is written as must still be an `IfcElement`.
         let element_in_target = |id: u32| types.get(&id).is_some_and(|t| becomes(t, "IfcElement"));
-        for ((id, args), (_, element, members)) in nests.iter().zip(&named) {
-            if has_withheld(&withheld, args) {
-                continue;
-            }
+        for (id, element, members) in &named {
             let Some(element) = element.filter(|e| is(*e, "IfcElement") && element_in_target(*e))
             else {
                 continue;

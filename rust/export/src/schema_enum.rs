@@ -262,7 +262,8 @@ impl ConversionChecks {
     /// Source-derived orientations, link types and varying actions are safe only
     /// for an unedited full export. `allocate` is the writer's express-id allocator.
     #[inline(never)]
-    pub(crate) fn for_source(content: &[u8], from: &str, to: &str, opts: &crate::step_api::StepOptions, unchanged: bool, kept: &dyn Fn(u32, usize) -> bool, allocate: &mut dyn FnMut() -> Option<u32>) -> Self {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn for_source(content: &[u8], from: &str, to: &str, opts: &crate::step_api::StepOptions, unchanged: bool, kept: &dyn Fn(u32, usize) -> bool, withheld: &std::collections::HashSet<u32>, allocate: &mut dyn FnMut() -> Option<u32>) -> Self {
         let (from, to) = (crate::schema_convert::canon(from), crate::schema_convert::canon(to));
         // Read from the source's types alone, so it runs for every export (#10763).
         let mut checks = Self::new(crate::schema_material_referent::MaterialReferents::scan(content, from, to, !unchanged, kept));
@@ -285,7 +286,7 @@ impl ConversionChecks {
                 checks.structural.links = crate::schema_structural_links::StructuralLinks::scan(content, kept);
                 checks.structural.varying = crate::schema_structural_varying::StructuralVarying::scan_ifc4(content, kept);
                 checks.structural.carriers = crate::schema_structural_carriers::StructuralCarriers::scan_ifc4(content, kept);
-                checks.structural.ports = crate::schema_port_links::PortLinks::scan(content, kept, allocate);
+                checks.structural.ports = crate::schema_port_links::PortLinks::scan(content, kept, withheld, allocate);
                 checks.structural.axes = crate::schema_structural_axes::StructuralAxes::scan(content, kept, true, allocate);
                 checks.structural.values = crate::schema_structural_values::StructuralValues::scan(content, kept, true, allocate);
             }

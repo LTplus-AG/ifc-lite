@@ -216,9 +216,11 @@ fn emit<W: std::io::Write>(
     let mut slot_fill = crate::schema_ifc2x3_slots::Ifc2x3SlotFill::new(
         owner_histories.into_iter().find(|id| included.contains(id)),
     );
+    let (muts_by_id, mut attribute_edits_refused) = prepared_attribute_edits(opts);
+    let mut boundaries_left_out = if converting { crate::schema_space_boundary::plain_left_out(opts, content, &index, &included, &muts_by_id, &source_schema, &schema) } else { HashSet::new() };
     // IFC4-required `$` slots (#5307) and enum members the target lacks (#5365).
     let mut ids = crate::step_ids::IdAllocator::after(max_id);
-    let mut checks = crate::schema_enum::ConversionChecks::for_source(content, &source_schema, &schema, opts, true, &|id, start| index.is_kept(id, start), &mut || ids.allocate());
+    let mut checks = crate::schema_enum::ConversionChecks::for_source(content, &source_schema, &schema, opts, true, &|id, start| index.is_kept(id, start), &boundaries_left_out, &mut || ids.allocate());
     checks.typed_properties.enabled = crate::schema_typed_properties::applies_to_source(content, &source_schema, &schema);
     // The synthesized property sets below are filled whenever the OUTPUT is
     // IFC2X3, not only when a conversion runs: an IFC2X3 source needs no
@@ -226,8 +228,6 @@ fn emit<W: std::io::Write>(
     // valid IFC2X3.
     let targets_ifc2x3 = crate::schema_convert::targets_ifc2x3(&schema);
 
-    let (muts_by_id, mut attribute_edits_refused) = prepared_attribute_edits(opts);
-    let mut boundaries_left_out = if converting { crate::schema_space_boundary::plain_left_out(opts, content, &index, &included, &muts_by_id, &source_schema, &schema) } else { HashSet::new() };
     let mut withheld_warnings: Vec<String> = Vec::new();
 
     // Emit copies and repointed referrers together. Share the allocator with property sets (#7682).

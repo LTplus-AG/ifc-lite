@@ -42,12 +42,15 @@ export function isWallType(ifcType: string | undefined | null): boolean {
 
 /**
  * The projection lines of the creases of wall `mesh` that face the viewer along `view` at an angle and are not on
- * `drawn` (the lines its outline or silhouette already drew). None for a mesh that is not a wall.
+ * `drawn` (the lines its outline or silhouette already drew). None for a mesh that is not a wall, or in a plan.
  */
 export function obliqueCreaseLines(
   extractor: EdgeExtractor, mesh: MeshData, plane: SectionPlaneConfig, bands: ProjectionBandDepths, view: Vec3, drawn: readonly DrawingLine[],
 ): DrawingLine[] {
   if (!isWallType(mesh.ifcType)) return [];
+  // Elevations and sections only: a plan looks down on a wall's top, where a crease is the shape of its top (a gable,
+  // a sloped parapet), not a reveal hidden inside its outline; the roof plan owns ridges seen from above.
+  if (plane.axis === 'y' && !plane.customPlane) return [];
   const look = vec3Normalize(view);
   if (!anyFaceAtAngle(mesh, look)) return []; // a wall seen square on: every crease is on its outline
   const seen = extractor.extractEdges(mesh).filter((e) => {

@@ -409,6 +409,10 @@ const windowResult = generateWindowSymbol(opening, bounds2D, wallDirection, 0.3)
 
 ```
 
+## Design grid
+
+`IfcGridAxis` has no body, so the cutter never draws it. `planGridSymbols(axes, flipped)` and `sectionGridSymbols(axes, plane, elevation)` turn straight axes in the render frame (`GridAxisWorld`) into `GridSymbol`s: a plan draws each axis along its length with a tag bubble past each end; a vertical section draws a vertical line with a bubble at the top wherever the plane crosses an axis. `withGridSymbols(drawing, symbols)` sets `drawing.gridSymbols` and grows the bounds to hold the bubbles. `exportToSVG` writes them on a `grid` layer and `exportToDXF` on an `IFC-GRID` layer with a `CENTER` linetype; `gridSymbolLayerSvg` writes the same layer into any other SVG frame. In the viewer the grid comes from the symbolic representations, so "Use symbolic representations" must be on.
+
 ## GPU Acceleration
 
 For large models, section cutting can be GPU-accelerated:

@@ -4,6 +4,9 @@
 
 import { GRID_DASH_PATTERN, GRID_TAG_FONT_SCALE, type GridSymbol } from '@ifc-lite/drawing-2d';
 
+/** Smallest tag font worth painting, in CSS pixels. */
+const MIN_TAG_PX = 4;
+
 /**
  * Paints the design grid (#12776) in screen space: chain-dotted axis, a circle per
  * bubble and the tag centred in it. `toScreen` maps drawing space to canvas pixels;
@@ -43,8 +46,10 @@ export function drawGridSymbols(
       ctx.beginPath();
       ctx.arc(c.x, c.y, bubble.radius * pxPerMetre, 0, Math.PI * 2);
       ctx.stroke();
-      if (!tag) continue;
-      ctx.font = `${Math.max(6, tagHeight * pxPerMetre * GRID_TAG_FONT_SCALE)}px sans-serif`;
+      // The tag stays inside its bubble; too small to read, it is left out rather than spilling over.
+      const fontPx = tagHeight * pxPerMetre * GRID_TAG_FONT_SCALE;
+      if (!tag || fontPx < MIN_TAG_PX) continue;
+      ctx.font = `${fontPx}px sans-serif`;
       ctx.fillText(tag, c.x, c.y);
     }
   }

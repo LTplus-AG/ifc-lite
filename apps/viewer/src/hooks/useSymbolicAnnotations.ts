@@ -291,8 +291,9 @@ export function useSymbolicAnnotationsForDrawing(params: {
   flipped: boolean;
   /** Fallback world Y for annotations with no resolvable storey. */
   fallbackY?: number;
+  /** False when the drawing draws the grid itself (`Drawing2D.gridSymbols`, #12776). */ includeGrid?: boolean;
 }): DrawingAnnotationData {
-  const { enabled, axis, sectionPosWorld, viewDepth, flipped, fallbackY = 0 } = params;
+  const { enabled, axis, sectionPosWorld, viewDepth, flipped, fallbackY = 0, includeGrid = true } = params;
   const stores = useSymbolicActiveStores();
   const version = useAnnotationParseTrigger(enabled, stores);
 
@@ -368,10 +369,9 @@ export function useSymbolicAnnotationsForDrawing(params: {
       const cached = placedSymbols(getDisplayParseFor({ store: entry.store, mutationView: entry.mutationView }), entry.translation, fallbackY);
       if (!cached) continue;
 
-      // Drawing-2D pulls BOTH annotation and grid buckets (issue #862
-      // split them at parse time so the 3D viewport can clip them
-      // separately — the 2D Section panel still wants the combined
-      // overlay).
+      // Drawing-2D pulls BOTH annotation and grid buckets (issue #862 split them at parse
+      // time so the 3D viewport can clip them separately), the grid only while the
+      // drawing does not draw it itself (#12776).
       const collectBucket = (bucket: AnnotationsForStorey) => {
         const bucketY = resolveBucketY(bucket.storeyElevation, fallbackY);
         if (bucketY < rangeMin || bucketY > rangeMax) return;
@@ -380,7 +380,7 @@ export function useSymbolicAnnotationsForDrawing(params: {
         for (const f of bucket.fills) pushFill(f);
       };
       for (const bucket of cached.byStorey.values()) collectBucket(bucket);
-      for (const bucket of cached.gridByStorey.values()) collectBucket(bucket);
+      for (const bucket of includeGrid ? cached.gridByStorey.values() : []) collectBucket(bucket);
 
       // Loose annotations have no resolvable storey — include them if the
       // fallback Y lands in the view range. That keeps malformed exports
@@ -390,9 +390,9 @@ export function useSymbolicAnnotationsForDrawing(params: {
         for (const ln of cached.loose) pushLine(ln);
         for (const t of cached.looseTexts) pushText(t);
         for (const f of cached.looseFills) pushFill(f);
-        for (const ln of cached.gridLoose) pushLine(ln);
-        for (const t of cached.gridLooseTexts) pushText(t);
-        for (const f of cached.gridLooseFills) pushFill(f);
+        if (includeGrid) for (const ln of cached.gridLoose) pushLine(ln);
+        if (includeGrid) for (const t of cached.gridLooseTexts) pushText(t);
+        if (includeGrid) for (const f of cached.gridLooseFills) pushFill(f);
       }
     }
 
@@ -400,7 +400,7 @@ export function useSymbolicAnnotationsForDrawing(params: {
       return EMPTY_DRAWING_ANNOTATIONS;
     }
     return { lines, texts, fills };
-  }, [enabled, axis, sectionPosWorld, viewDepth, flipped, fallbackY, stores, version]);
+  }, [enabled, axis, sectionPosWorld, viewDepth, flipped, fallbackY, includeGrid, stores, version]);
 }
 
 /**

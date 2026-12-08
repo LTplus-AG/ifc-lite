@@ -23,13 +23,13 @@ const CONTEXT = `#1=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',$,'P',$,$,$,$,(#2),#5);
 #4=IFCCARTESIANPOINT((0.,0.,0.));
 #5=IFCUNITASSIGNMENT((#6));
 #6=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);`;
-// The face set precedes its point list, so a refusal naming the face set is its own, not the point list's.
+// The face set precedes its point list, so the export's first refusal names the face set, not the point list.
 const CUBE = `${CONTEXT}
 #10=IFCTRIANGULATEDFACESET(#11,(((0.,0.,1.))),.T.,((1,3,2),(1,4,3),(5,6,7),(5,7,8),(1,2,6),(1,6,5),(2,3,7),(2,7,6),(3,4,8),(3,8,7),(4,1,5),(4,5,8)),$);
 #11=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(1.,1.,0.),(0.,1.,0.),(0.,0.,1.),(1.,0.,1.),(1.,1.,1.),(0.,1.,1.)));
 #12=IFCSHAPEREPRESENTATION(#2,'Body','Tessellation',(#10));`;
 const OTHER = CONTEXT.replace("'0YvctVUKr0kugbFTf53O9L',$,'P'", "'1YvctVUKr0kugbFTf53O9L',$,'Q'");
-const REFUSED = /IFCTRIANGULATEDFACESET/;
+const REFUSED = /=IFCTRIANGULATEDFACESET\(/;
 
 const faceSet = (store: IfcDataStore, sourcePrePasses?: boolean) => {
   const report = analyzeConversionLoss(store, 'IFC4', 'IFC2X3', { sourcePrePasses });

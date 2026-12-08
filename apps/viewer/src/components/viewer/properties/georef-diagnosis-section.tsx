@@ -31,7 +31,7 @@ import { newMutationBatchId } from '@/store/slices/mutation-batch-tags';
 import { posthog } from '@/lib/analytics';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { diagnoseModelGeoreference, editedSiteLocation, type DiagnosisItem, type GeorefDiagnosis } from '@/lib/geo/georef-diagnosis';
-import type { IfcDataStore } from '@ifc-lite/parser';
+import { LazyByTypeMap, type IfcDataStore } from '@ifc-lite/parser';
 import { afterSceneSettled, isSceneSettled } from '@/lib/scene-settled';
 import { writeSiteLocation } from '@/lib/geo/site-location-write';
 import { findingDetail } from './georef-finding-detail';
@@ -133,10 +133,12 @@ export default function GeorefDiagnosisSection({ modelId, editable, mapUnitScale
   const [state, setState] = useState<CheckState>({ status: 'running', modelId, store });
   const [open, setOpen] = useState(false);
 
-  const relationshipsPending = store?.relationshipsPending ?? false;
+  // Only an out-of-core store (lazy type index) waits for the scene to settle; every other load checks at once, as before.
+  const deferToSettle = store?.entityIndex?.byType instanceof LazyByTypeMap;
+  const relationshipsPending = deferToSettle && (store?.relationshipsPending ?? false);
 
   useEffect(() => {
-    // Defer the whole-model STEP scan until streaming/finalization settles
+    // Out of core, defer the whole-model STEP scan until streaming/finalization settles
     // (#9623: `loading` clears before async scene finalize completes) so georef
     // diagnostics never stall `scene.finalize` or run on a partial store.
     if (!store || relationshipsPending) return;
@@ -158,14 +160,14 @@ export default function GeorefDiagnosisSection({ modelId, editable, mapUnitScale
         : undefined;
       return { status: 'running', modelId, store, previous };
     });
-    if (isSceneSettled()) {
+    if (!deferToSettle || isSceneSettled()) {
       run();
       return () => { live = false; };
     }
     // Run on settle OR after the settle timeout so the section never wedges on "Checking…".
     const cancel = afterSceneSettled(() => { if (live) run(); }, () => live);
     return () => { live = false; cancel(); };
-  }, [store, relationshipsPending, edits, mapUnitScale, modelId, siteKey]);
+  }, [store, deferToSettle, relationshipsPending, edits, mapUnitScale, modelId, siteKey]);
 
   const apply = useCallback((item: DiagnosisItem) => {
     if (!item.fix) return;

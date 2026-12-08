@@ -29,8 +29,8 @@ What drove the gain:
   8-byte scalar exactness patches) plus compact 8B/16B raw uploads expanded
   flat batches on the GPU in one command encoder per batch.
 - **Instanced GPU expansion and GPU RTE deltas** expanded 16B template
-  vertices, shared u16 template indices, and 32B bit-exact axis-permutation /
-  64B affine instance records in one submit per shard, and replaced
+  vertices, shared u16 template indices, and 40B bit-exact axis-permutation /
+  72B affine instance records in one submit per shard, and replaced
   per-camera-move CPU RTE delta uploads with a cached per-template compute
   dispatch writing a single camera uniform per move (reusing `instanceBuffer`
   column 3 directly when exact, and split hi+lo anchors for georeferenced

@@ -144,8 +144,8 @@ function rasterizeMesh(
   occluderDepth: number,
   depthBias: number,
 ): void {
-  // A translucent mesh (a glazing pane, alpha < 1) does not hide what lies
-  // behind it: its own edges are still drawn, but it writes no depth.
+  // A translucent mesh (a glazing pane) does not hide what lies behind it:
+  // its own edges are still drawn, but it writes no depth.
   if (mesh.color[3] < OPAQUE_ALPHA) return;
   const { positions, indices, origin } = mesh;
   const key = ownerKey(mesh.modelIndex, mesh.expressId);

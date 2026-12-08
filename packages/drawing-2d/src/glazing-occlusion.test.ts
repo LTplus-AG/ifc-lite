@@ -9,8 +9,8 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import type { MeshData } from '@ifc-lite/geometry';
 import { Drawing2DGenerator } from './drawing-generator.js';
+import { box } from './drawing-stream.fixtures.test.js';
 import type { DrawingLine, SectionConfig } from './types.js';
 
 const GEN_OPTIONS = {
@@ -20,35 +20,6 @@ const GEN_OPTIONS = {
   includeEdges: true,
   includeHiddenLines: true,
 } as const;
-
-/** Axis-aligned box in world coordinates, wound outward. */
-function box(
-  expressId: number,
-  ifcType: string,
-  min: [number, number, number],
-  max: [number, number, number],
-  alpha: number,
-): MeshData {
-  const [x0, y0, z0] = min;
-  const [x1, y1, z1] = max;
-  const positions = new Float32Array([
-    x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0,
-    x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1,
-  ]);
-  const indices = new Uint32Array([
-    0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4,
-    3, 7, 6, 3, 6, 2, 0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5,
-  ]);
-  return {
-    expressId,
-    ifcType,
-    modelIndex: 0,
-    positions,
-    normals: new Float32Array(positions.length),
-    indices,
-    color: [0.6, 0.8, 0.9, alpha],
-  };
-}
 
 const CONFIG: SectionConfig = {
   // Elevation: looking down -z from the cut at z = 0.
@@ -73,8 +44,8 @@ async function lines(paneAlpha: number): Promise<DrawingLine[]> {
   await generator.initialize();
   const drawing = await generator.generate(
     [
-      box(PANE, 'IfcWindow', [0, 0, -3.01], [10, 10, -3], paneAlpha),
-      box(MULLION, 'IfcWindow', [4.5, 1, -3.55], [5.5, 9, -3.05], 1),
+      box(PANE, [0, 0, -3.01], [10, 10, -3], { ifcType: 'IfcWindow', color: [0.6, 0.8, 0.9, paneAlpha] }),
+      box(MULLION, [4.5, 1, -3.55], [5.5, 9, -3.05], { ifcType: 'IfcWindow', color: [0.6, 0.8, 0.9, 1] }),
     ],
     CONFIG,
     GEN_OPTIONS,
@@ -86,26 +57,18 @@ const of = (all: DrawingLine[], id: number) =>
   all.filter((l) => l.category === 'projection' && l.entityId === id);
 
 describe('hidden-line stage and translucent panes', () => {
-  it('draws a mullion behind a transparent pane visible, and the pane itself too', async () => {
-    const all = await lines(0.3);
+  // Below OPAQUE_ALPHA (0.999) the pane is glass and the mullion shows through;
+  // at or above it the pane occludes as before.
+  it.each([
+    [0.3, 'visible'],
+    [0.998, 'visible'],
+    [0.999, 'hidden'],
+    [1, 'hidden'],
+  ] as const)('pane alpha %s draws the mullion behind it %s', async (alpha, visibility) => {
+    const all = await lines(alpha);
     const mullion = of(all, MULLION);
-    expect(mullion.length).toBeGreaterThan(0);
     expect(of(all, PANE).length).toBeGreaterThan(0);
-    expect(mullion.every((l) => l.visibility === 'visible')).toBe(true);
-  });
-
-  it('still hides a mullion behind an opaque pane (no over-correction)', async () => {
-    const all = await lines(1);
-    const mullion = of(all, MULLION);
     expect(mullion.length).toBeGreaterThan(0);
-    expect(mullion.every((l) => l.visibility === 'hidden')).toBe(true);
-  });
-
-  it('treats alpha just under the opaque threshold as glass and 0.999 as opaque', async () => {
-    const nearlyOpaque = of(await lines(0.998), MULLION);
-    expect(nearlyOpaque.length).toBeGreaterThan(0);
-    expect(nearlyOpaque.every((l) => l.visibility === 'visible')).toBe(true);
-    const opaque = of(await lines(0.999), MULLION);
-    expect(opaque.every((l) => l.visibility === 'hidden')).toBe(true);
+    expect(mullion.every((l) => l.visibility === visibility)).toBe(true);
   });
 });

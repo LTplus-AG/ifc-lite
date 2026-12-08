@@ -227,8 +227,7 @@ fn a_later_model_s_new_object_joins_the_shared_type_s_first_rel() {
 }
 
 /// The fold finds its owner in the DATA section, never in the header, even
-/// one past the 256 KiB the scanner looks in for the `DATA` marker (#12748
-/// follow-up).
+/// one longer than 256 KiB (#12748 follow-up).
 #[test]
 fn ifc2x3_folds_into_the_owner_record_not_one_named_in_a_long_header() {
     let models = [

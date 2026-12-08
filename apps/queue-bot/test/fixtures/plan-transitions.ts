@@ -119,8 +119,15 @@ const size3 = policy((p) => {
   p.batching.parallel = 3;
 });
 const parallel2 = policy((p) => (p.batching.parallel = 2));
-const singletonP1 = pr(1, { changesFiles: ['tests/perf-ratchets/ceilings.json'] });
-const singletonP2 = pr(2, { changesFiles: ['tests/perf-ratchets/ceilings.json'] });
+const singletonPattern = 'isolated/**';
+const isolatedPaths = policy((p) => (p.singletons.paths = [singletonPattern]));
+const size3WithIsolatedPaths = policy((p) => {
+  p.batching = size3.batching;
+  p.singletons.paths = [singletonPattern];
+});
+const singletonP1 = pr(1, { changesFiles: ['isolated/nested/file.json'] });
+const singletonP2 = pr(2, { changesFiles: ['isolated/file.json'] });
+const ceilingP2 = pr(2, { changesFiles: ['tests/perf-ratchets/ceilings.json'] });
 const trainP1 = pr(1, { headRef: 'changeset-release/main' });
 const trainP2 = pr(2, { headRef: 'changeset-release/main' });
 const hotfixP3 = pr(3, { labels: ['queue', 'queue:hotfix'] });
@@ -392,13 +399,14 @@ export const PLAN_FIXTURES: PlanFixture[] = [
       { kind: 'queueCheck', pr: 3, title: 'Building queue/main/b-0003 (2 ahead)' },
     ],
   },
-  // --- singletons (ceilings) ---------------------------------------------
+  // --- singletons ---------------------------------------------
   {
     name: 'a singleton at the head waits for the running batch to finish',
     world: () =>
       world({
-        prs: [p1, pr(2, { changesFiles: ['tests/perf-ratchets/ceilings.json'] })],
-        memory: testing((m) => admitted(m, pr(2))),
+        prs: [p1, singletonP2],
+        policy: isolatedPaths,
+        memory: testing((m) => admitted(m, singletonP2)),
       }),
     excludes: ['buildBatch'],
   },
@@ -406,7 +414,8 @@ export const PLAN_FIXTURES: PlanFixture[] = [
     name: 'a singleton runs alone: nothing stacks beside it in the same tick',
     world: () =>
       world({
-        prs: [pr(1, { changesFiles: ['tests/perf-ratchets/x/ceilings.json'] }), p2],
+        prs: [singletonP1, p2],
+        policy: isolatedPaths,
         memory: queuedTwo(),
       }),
     includes: [{ kind: 'buildBatch', prs: [1] }],
@@ -1337,14 +1346,20 @@ export const PLAN_FIXTURES: PlanFixture[] = [
     memory: (m) => expect(m.batches[0].entries).toHaveLength(1),
   },
   {
+    name: 'batching: a perf-ratchet ceiling PR batches with ordinary PRs',
+    world: () => world({ prs: [p1, ceilingP2, p3], policy: size3, memory: queuedFour((m) => (m.recentOutcomes = outcomes(20))) }),
+    includes: [{ kind: 'buildBatch', prs: [1, 2, 3] }],
+    memory: (m) => expect(m.batches[0].singleton).toBe(false),
+  },
+  {
     name: 'batching: a singleton is never batched; the batch closes before it and it waits',
-    world: () => world({ prs: [p1, singletonP2, p3], policy: size3, memory: queuedFour((m) => (m.recentOutcomes = outcomes(20))) }),
+    world: () => world({ prs: [p1, singletonP2, p3], policy: size3WithIsolatedPaths, memory: queuedFour((m) => (m.recentOutcomes = outcomes(20))) }),
     includes: [{ kind: 'buildBatch', prs: [1] }, { kind: 'queueCheck', pr: 2, status: 'queued' }],
     memory: (m) => expect(m.batches.map((b) => b.entries.map((e) => e.pr))).toEqual([[1]]),
   },
   {
     name: 'batching: a singleton at the head runs alone',
-    world: () => world({ prs: [singletonP1, p2, p3], policy: size3, memory: queuedFour((m) => (m.recentOutcomes = outcomes(20))) }),
+    world: () => world({ prs: [singletonP1, p2, p3], policy: size3WithIsolatedPaths, memory: queuedFour((m) => (m.recentOutcomes = outcomes(20))) }),
     includes: [{ kind: 'buildBatch', prs: [1] }],
     memory: (m) => expect(m.batches.map((b) => b.entries.map((e) => e.pr))).toEqual([[1]]),
   },

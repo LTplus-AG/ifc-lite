@@ -1712,18 +1712,16 @@ export class MutablePropertyView extends MutableOverlayState {
    * drop edits.
    */
   hasPendingChanges(): boolean {
+    return this.getPendingWriteGroupCount() > 0;
+  }
+
+  /** Count stored overlay rows or groups, including type-only and unit-only writes. */
+  getPendingWriteGroupCount(): number {
     return (
-      this.propertyMutations.size > 0 ||
-      this.quantityMutations.size > 0 ||
-      this.attributeMutations.size > 0 ||
-      this.positionalAttrMutations.size > 0 ||
-      this.typeMutations.size > 0 ||
-      this.newPsets.size > 0 ||
-      this.newQsets.size > 0 ||
-      this.deletedPsets.size > 0 ||
-      this.deletedQsets.size > 0 ||
-      this.newEntities.size > 0 ||
-      this.tombstones.size > 0
+      this.propertyMutations.size + this.quantityMutations.size + this.attributeMutations.size
+      + this.positionalAttrMutations.size + this.typeMutations.size
+      + this.newPsets.size + this.newQsets.size + this.deletedPsets.size + this.deletedQsets.size
+      + this.newEntities.size + this.tombstones.size
     );
   }
 

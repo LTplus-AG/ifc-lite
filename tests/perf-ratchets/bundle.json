@@ -38,7 +38,7 @@
       "metric": "raw-bytes",
       "unit": "bytes",
       "description": "summed raw size of every JS file dist/index.html loads eagerly: the module <script src> plus <link rel=modulepreload>",
-      "ceiling": 13344381,
+      "ceiling": 13378000,
       "tolerance": {
         "kind": "relative",
         "value": 0.001

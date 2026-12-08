@@ -424,6 +424,11 @@ test('plan turns the cache off when the build step adds env, an inline assignmen
       // YAML folds a deeper line into the plain `run:` value: two commands.
       'continues a value on line 7': `${KEYABLE_WORKFLOW}          - unused && DEBUG_GEOMETRY=1 bash scripts/ci-wasm-build.sh\n`,
       'continues a value on line 6': KEYABLE_WORKFLOW.replace('        run: bash', '          always()\n        run: bash'),
+      // A `steps:` list inside a `run: |` script is text: the real step is checked.
+      'step at line 4 sets `env:`': KEYABLE_WORKFLOW.replace(
+        'run: bash scripts/ci-wasm-build.sh',
+        "env: {RUSTFLAGS: -Cx}\n        run: |\n          cat > s.yml <<'EOF'\n          steps:\n            - run: bash scripts/ci-wasm-build.sh\n          EOF",
+      ),
       'sets `"env": {RUSTFLAGS': KEYABLE_WORKFLOW.replace('        run: bash', '        "env": {RUSTFLAGS: "-C opt-level=1"}\n        run: bash'),
     };
     for (const [problem, workflow] of Object.entries(variants)) {
@@ -438,6 +443,10 @@ test('plan turns the cache off when the build step adds env, an inline assignmen
     commit(root, '.github/workflows/test.yml', `on:\n  push:\n    paths:\n      - 'scripts/ci-wasm-build.sh'\n${KEYABLE_WORKFLOW}`);
     const filtered = cli(root, ['plan'], env);
     assert.equal(outputsOf(filtered.stdout).active, 'true', filtered.stdout);
+    // Keys line up with the first one, however far past the dash it sits.
+    commit(root, '.github/workflows/test.yml', KEYABLE_WORKFLOW.replace(/^( {6}-) /m, '$1   ').replace(/^ {8}/gm, '          '));
+    const wideDash = cli(root, ['plan'], env);
+    assert.equal(outputsOf(wideDash.stdout).active, 'true', wideDash.stdout);
     commit(root, '.github/workflows/test.yml', KEYABLE_WORKFLOW.replace('run: bash', 'run: |\n          - bash'));
     assert.match(cli(root, ['plan'], env).stdout, /step at line 4 runs `\|`/);
     // A step shape the reader does not know (a sequence not indented under

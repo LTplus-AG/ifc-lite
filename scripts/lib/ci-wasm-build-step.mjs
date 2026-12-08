@@ -36,11 +36,13 @@ function enclosingLines(lines, index) {
 }
 
 /**
- * The step in `chain`: a `- ` item whose parent is a `steps:` key. Walking up
- * by indentation passes over `- ` lines inside a `run: |` script.
+ * The step in `chain`: a `- ` item whose parent is a `steps:` key. Everything
+ * under a block scalar (`run: |`, `key: >-`) is text, even a `steps:` line, so
+ * the search starts at the outermost block scalar's own line.
  */
 function stepStart(lines, chain) {
-  for (let n = 0; n + 1 < chain.length; n += 1) {
+  const block = chain.findLastIndex((i) => /:\s*[|>][-+0-9]*\s*(#.*)?$/.test(lines[i]));
+  for (let n = Math.max(block, 0); n + 1 < chain.length; n += 1) {
     const isItem = /^\s*- /.test(lines[chain[n]]);
     if (isItem && /^steps:\s*(#.*)?$/.test(lines[chain[n + 1]].trim())) return chain[n];
   }
@@ -67,13 +69,15 @@ export function buildStepProblems(workflowText) {
   if (starts.size === 0) problems.push(`no step runs ${BUILD_RUN}`);
   for (const start of starts) {
     const dash = indentOf(lines[start]);
-    const keyIndent = dash + 2;
+    // The step's keys line up with the first one, however far past the dash.
+    const firstKey = lines[start].replace(/^\s*-\s+/, '');
+    const keyIndent = lines[start].length - firstKey.length;
     const where = `step at line ${start + 1}`;
     const keys = [];
     let run = null;
     let continued = null;
     for (let i = start; i < lines.length; i += 1) {
-      const line = i === start ? `${' '.repeat(keyIndent)}${lines[i].trimStart().slice(2)}` : lines[i];
+      const line = i === start ? `${' '.repeat(keyIndent)}${firstKey}` : lines[i];
       if (!isCode(line)) continue;
       if (i > start && indentOf(line) <= dash) break;
       if (indentOf(line) !== keyIndent) {

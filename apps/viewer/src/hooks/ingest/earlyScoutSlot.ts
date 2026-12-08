@@ -49,7 +49,7 @@ let lastGpuUploadTime = 0;
 let primaryLoadEpoch = 0;
 let provisionalSlot: { owner: object; meshes: readonly MeshData[] } | null = null;
 let authoritativeReplacementPending = false;
-let directUploadedScout: { owner: object; meshes: readonly MeshData[]; bounds: ScoutBounds | null } | null = null;
+let directUploadedScout: { owner: object; meshes: readonly MeshData[]; bounds: ScoutBounds } | null = null;
 let gpuScoutOwner: object | null = null;
 let registeredStarter: EarlyScoutStarter | null = null;
 let gpuClearer: (() => void) | null = null;
@@ -93,7 +93,7 @@ export function takeAuthoritativeScoutReplacement(): boolean {
   return true;
 }
 
-export function setDirectUploadedScout(owner: object, meshes: readonly MeshData[], bounds: ScoutBounds | null): void {
+export function setDirectUploadedScout(owner: object, meshes: readonly MeshData[], bounds: ScoutBounds): void {
   directUploadedScout = { owner, meshes, bounds };
   gpuScoutOwner = owner;
 }
@@ -118,7 +118,7 @@ export function clearScoutSlotsForOwner(owner: object): boolean {
   return cleared;
 }
 
-export function takeScoutDirectUpload(geometry: readonly MeshData[]): { bounds: ScoutBounds | null } | null {
+export function takeScoutDirectUpload(geometry: readonly MeshData[]): { bounds: ScoutBounds } | null {
   const cur = directUploadedScout;
   if (!cur || !sameMeshList(geometry, cur.meshes)) return null;
   directUploadedScout = null;

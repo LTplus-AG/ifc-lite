@@ -31,12 +31,18 @@ import {
   setProvisionalMeshesRef,
   type EarlyGeometryScout,
   type EarlyScoutAttach,
-  type ScoutBounds,
 } from './earlyScoutSlot.js';
 
 const EMPTY_SCOUT_BOUNDS = { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } };
 
 function tryDirectUploadScout(owner: object, meshes: MeshData[], coordinateInfo: CoordinateInfo | undefined, trace: LoadTrace): boolean {
+  // A direct upload bypasses the viewport's normal new-model camera reset.
+  // Use the store path when the scout cannot supply a fit for the new model.
+  const bounds = coordinateInfo?.shiftedBounds;
+  if (!bounds) return false;
+  const maxSize = Math.max(bounds.max.x - bounds.min.x, bounds.max.y - bounds.min.y, bounds.max.z - bounds.min.z);
+  if (!Number.isFinite(maxSize) || maxSize <= 0) return false;
+
   const renderer = getGlobalRenderer();
   if (!renderer?.isReady()) return false;
   const device = renderer.getGPUDevice(), pipeline = renderer.getPipeline();
@@ -51,19 +57,13 @@ function tryDirectUploadScout(owner: object, meshes: MeshData[], coordinateInfo:
     return true;
   }) ?? false;
   if (!uploaded) return false;
-  const sb = coordinateInfo?.shiftedBounds;
-  let fittedBounds: ScoutBounds | null = null;
-  if (sb) {
-    const maxSize = Math.max(sb.max.x - sb.min.x, sb.max.y - sb.min.y, sb.max.z - sb.min.z);
-    if (maxSize > 0 && Number.isFinite(maxSize)) {
-      const canvas = renderer.getCanvas();
-      const canvasShort = Math.min(canvas?.clientHeight ?? 0, canvas?.clientWidth ?? 0);
-      renderer.getCamera().reset();
-      renderer.getCamera().fitBoundsAdaptive({ min: sb.min, max: sb.max }, { viewportShortPx: canvasShort > 0 ? canvasShort : undefined });
-      fittedBounds = { min: { ...sb.min }, max: { ...sb.max } };
-      renderer.getCamera().setSceneBounds(fittedBounds);
-    }
-  }
+  const canvas = renderer.getCanvas();
+  const canvasShort = Math.min(canvas?.clientHeight ?? 0, canvas?.clientWidth ?? 0);
+  const camera = renderer.getCamera();
+  const fittedBounds = { min: { ...bounds.min }, max: { ...bounds.max } };
+  camera.reset();
+  camera.fitBoundsAdaptive(fittedBounds, { viewportShortPx: canvasShort > 0 ? canvasShort : undefined });
+  camera.setSceneBounds(fittedBounds);
   setDirectUploadedScout(owner, meshes, fittedBounds);
   renderer.clearCaches();
   notifyGeometryUploadedToGpu();

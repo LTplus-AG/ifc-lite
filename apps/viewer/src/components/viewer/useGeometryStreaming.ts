@@ -235,11 +235,9 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
       lastGeometryLengthRef.current = currentLength; lastGeometryRef.current = geometry; lastReplacementVersionRef.current = geometryReplacementVersion;
       prevModelCountRef.current = modelCount; lastContentVersionRef.current = geometryContentVersion ?? 0;
       finalBoundsRefittedRef.current = false; robustFitAccRef.current.reset();
-      if (scoutDirect.bounds) {
-        cameraFittedRef.current = true; geometryBoundsRef.current = scoutDirect.bounds;
-        const pos = renderer.getCamera().getPosition(), tgt = renderer.getCamera().getTarget();
-        cameraSnapshotRef.current = { px: pos.x, py: pos.y, pz: pos.z, tx: tgt.x, ty: tgt.y, tz: tgt.z };
-      }
+      cameraFittedRef.current = true; geometryBoundsRef.current = scoutDirect.bounds;
+      const pos = renderer.getCamera().getPosition(), tgt = renderer.getCamera().getTarget();
+      cameraSnapshotRef.current = { px: pos.x, py: pos.y, pz: pos.z, tx: tgt.x, ty: tgt.y, tz: tgt.z };
       return;
     }
 

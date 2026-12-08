@@ -4,7 +4,7 @@
 
 import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
+import type { CoordinateInfo, GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { NOOP_LOAD_TRACE } from '@ifc-lite/load-trace';
 import type { Renderer } from '@ifc-lite/renderer';
 import { setGlobalRendererRef } from '../useBCF.js';
@@ -22,6 +22,8 @@ import {
   takeAuthoritativeScoutReplacement,
 } from './earlyScoutSlot.js';
 import { installEarlyGeometryScout, startEarlyGeometryScout } from './earlyGeometryScout.js';
+
+const SCOUT_BOUNDS = { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 0 } };
 
 function makeMesh(expressId: number): MeshData {
   return {
@@ -113,7 +115,7 @@ describe('beginEarlyGeometryScout', () => {
     const unregister = registerEarlyScoutStarter(() => null, () => { cleared += 1; });
     try {
       const owner = {};
-      setDirectUploadedScout(owner, [makeMesh(7)], null);
+      setDirectUploadedScout(owner, [makeMesh(7)], SCOUT_BOUNDS);
       assert.equal(hasGpuScoutOwner(), true);
       // Simulates supersede(): drops direct/provisional slot refs while leaving GPU preview alive.
       assert.equal(clearScoutSlotsForOwner(owner), true);
@@ -122,7 +124,7 @@ describe('beginEarlyGeometryScout', () => {
       assert.equal(cleared, 1, 'Cancel after supersede() still clears GPU scout');
       assert.equal(hasGpuScoutOwner(), false);
       // Once authoritative geometry releases GPU ownership, Cancel does not double-clear.
-      setDirectUploadedScout(owner, [makeMesh(8)], null);
+      setDirectUploadedScout(owner, [makeMesh(8)], SCOUT_BOUNDS);
       assert.equal(clearGpuScoutOwnership(), true);
       clearDirectScoutOnCancel();
       assert.equal(cleared, 1);
@@ -133,6 +135,7 @@ describe('beginEarlyGeometryScout', () => {
   });
 
   it('clears mirrored store geometry on supersede(setGeometryResult) and instanced-only clearProvisionalIfActive', async () => {
+    let coordinateInfo: CoordinateInfo | undefined;
     class MockScoutWorker {
       onmessage: ((ev: MessageEvent) => void) | null = null;
       onerror: ((ev: ErrorEvent) => void) | null = null;
@@ -144,6 +147,7 @@ describe('beginEarlyGeometryScout', () => {
                 type: 'scout-result',
                 meshes: [makeMesh(99)],
                 meta: { unitScale: 1, prefixBytes: 1024, scannedEntities: 10 },
+                coordinateInfo,
                 elapsedMs: 5,
               },
             } as MessageEvent);
@@ -184,12 +188,13 @@ describe('beginEarlyGeometryScout', () => {
       // 3. Corrupt-cache fallback after direct GPU upload (directOk=true): supersede() clears
       // uploadedToGpu so later WASM batches never re-arm replacement and complete never wipes flat geometry.
       let flatClears = 0;
+      let directUploads = 0;
       const fakeScene = {
         clear: () => {},
         clearFlatGeometry: () => { flatClears += 1; },
         getInstancedModelIndices: () => [] as number[],
         removeInstancedTemplatesForModel: () => {},
-        appendToBatches: () => {},
+        appendToBatches: () => { directUploads += 1; },
         getBatchedMeshes: () => [],
         getMeshes: () => [],
       };
@@ -199,12 +204,30 @@ describe('beginEarlyGeometryScout', () => {
         getPipeline: () => ({}),
         getScene: () => fakeScene,
         getCanvas: () => null,
+        getCamera: () => ({ reset() {}, fitBoundsAdaptive() {}, setSceneBounds() {} }),
         clearCaches: () => {},
         requestRender: () => {},
         getFrameStats: () => null,
       } as unknown as Renderer;
       setGlobalRendererRef({ current: fakeRenderer });
       try {
+        const origin = SCOUT_BOUNDS.min;
+        const degenerateBounds = { min: origin, max: origin };
+        const degenerateCoordinates = { originShift: origin, originalBounds: degenerateBounds, shiftedBounds: degenerateBounds, hasLargeCoordinates: false };
+        for (const coordinates of [undefined, degenerateCoordinates]) {
+          coordinateInfo = coordinates;
+          const unfitted = beginEarlyGeometryScout(ifcFile, 'primary', 'exact', false)!;
+          try {
+            unfitted.attach({ modelId: 'm3', fileName: 'unfitted.ifc', trace: NOOP_LOAD_TRACE, isCurrent: () => true, onFirstAppend: () => {}, onFirstVisible: () => {} });
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            assert.ok(unfitted.isProvisionalActive());
+            assert.equal(directUploads, 0, 'a scout without usable bounds must use the viewport camera-fit path (#12962)');
+          } finally {
+            unfitted.cancel();
+          }
+        }
+
+        coordinateInfo = { ...degenerateCoordinates, originalBounds: SCOUT_BOUNDS, shiftedBounds: SCOUT_BOUNDS };
         const scout3 = beginEarlyGeometryScout(ifcFile, 'primary', 'exact', false)!;
         assert.ok(scout3);
         scout3.attach({ modelId: 'm3', fileName: 'corrupt-cache.ifc', trace: NOOP_LOAD_TRACE, isCurrent: () => true, onFirstAppend: () => {}, onFirstVisible: () => {} });

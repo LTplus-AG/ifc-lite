@@ -46,36 +46,28 @@ beforeEach(async () => { useViewerStore.getState().resetViewerState(); await set
 afterEach(cleanup);
 
 describe('useRenderUpdates deferred post-pass settle render', () => {
-  it('requests a render when geometryStreamingActive clears after loading already ended', () => {
-    const r = makeRenderer();
-    act(() => useViewerStore.setState({ loading: false, geometryStreamingActive: true }));
-    render(<Probe renderer={r.renderer} />);
-    const before = r.count();
+  for (const lastFlag of ['loading', 'geometryStreamingActive'] as const) {
+    it(`requests another render when finalize completes after ${lastFlag} clears (#12962)`, async () => {
+      let pending = true;
+      const unregister = registerFinalizePending(() => pending);
+      try {
+        const r = makeRenderer();
+        act(() => useViewerStore.setState({ loading: false, geometryStreamingActive: false, [lastFlag]: true }));
+        render(<Probe renderer={r.renderer} />);
 
-    act(() => useViewerStore.setState({ geometryStreamingActive: false }));
-    assert.ok(r.count() > before, 'clearing geometryStreamingActive must trigger a post-pass render');
-  });
+        act(() => useViewerStore.setState({ [lastFlag]: false }));
+        const afterStoreRender = r.count();
 
-  it('requests a render once finalizePending clears after loading already flipped false', async () => {
-    let pending = true;
-    const unregister = registerFinalizePending(() => pending);
-    try {
-      const r = makeRenderer();
-      act(() => useViewerStore.setState({ loading: true, geometryStreamingActive: false }));
-      render(<Probe renderer={r.renderer} />);
-
-      act(() => useViewerStore.setState({ loading: false }));
-      const afterLoadEnd = r.count();
-
-      // Finalize finishes later with no further store transition.
-      pending = false;
-      const deadline = Date.now() + 1_500;
-      while (r.count() === afterLoadEnd && Date.now() < deadline) {
-        await new Promise((resolve) => setTimeout(resolve, 25));
+        // Finalize finishes later with no further store transition.
+        pending = false;
+        const deadline = Date.now() + 1_500;
+        while (r.count() === afterStoreRender && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+        assert.ok(r.count() > afterStoreRender, 'finalization must trigger a render after the store-triggered render');
+      } finally {
+        unregister();
       }
-      assert.ok(r.count() > afterLoadEnd, 'clearing finalizePending must trigger a settled post-pass render');
-    } finally {
-      unregister();
-    }
-  });
+    });
+  }
 });

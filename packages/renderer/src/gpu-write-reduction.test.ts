@@ -214,6 +214,11 @@ describe('GPU write reduction pipeline', () => {
     const settle = scene.beginQuantizedProbe();
     scene.appendToBatches([makeBox(1, 0)], device, fakePipeline, true);
     assert.deepEqual(built, [{ isFragment: true, ids: [1] }], 'streams first fragment immediately without stalling on quantized probe');
+    assert.deepEqual(
+      scene.getBatchedMeshes().flatMap((b) => b.expressIds ?? []),
+      [1],
+      'first fragment is drawable in batchedMeshes before quantized probe settles',
+    );
     settle();
     scene.appendToBatches([makeBox(2, 5)], device, fakePipeline, true);
     assert.deepEqual(built, [{ isFragment: true, ids: [1] }, { isFragment: true, ids: [2] }], 'streams later chunks normally');
@@ -268,6 +273,16 @@ describe('GPU write reduction pipeline', () => {
     assert.ok(assembled, 'fragments assemble cleanly');
     const rawIndexBytes = 2 * 36 * 4;
     assert.ok(mock.copies.length >= 3, 'copies both vertex runs and zero-base index run on GPU');
+    const vtxCopies = mock.copies.filter((c) => c.dst === (assembled.vertexBuffer as unknown));
+    assert.equal(vtxCopies.length, 2, 'copies both fragment vertex buffers into assembled vertexBuffer');
+    assert.equal(vtxCopies[0]!.src, frag1.vertexBuffer as unknown, 'first vertex copy reads from frag1.vertexBuffer');
+    assert.equal(vtxCopies[0]!.srcOffset, 0, 'first vertex copy starts at srcOffset 0');
+    assert.equal(vtxCopies[0]!.dstOffset, 0, 'first vertex copy writes at dstOffset 0');
+    assert.equal(vtxCopies[0]!.size, 24 * 12, 'first vertex copy transfers exact 288 bytes of frag1 vertices');
+    assert.equal(vtxCopies[1]!.src, frag2.vertexBuffer as unknown, 'second vertex copy reads from frag2.vertexBuffer');
+    assert.equal(vtxCopies[1]!.srcOffset, 0, 'second vertex copy starts at srcOffset 0');
+    assert.equal(vtxCopies[1]!.dstOffset, 24 * 12, 'second vertex copy writes consecutively after frag1');
+    assert.equal(vtxCopies[1]!.size, 24 * 12, 'second vertex copy transfers exact 288 bytes of frag2 vertices');
     const directIdxCopy = mock.copies.find((c) => c.src === (frag1.indexBuffer as unknown) && c.dst === (assembled.indexBuffer as unknown));
     assert.ok(directIdxCopy, 'copies frag1 zero-base indices directly into assembled indexBuffer');
     assert.equal(directIdxCopy.srcOffset, 0, 'direct index copy starts at srcOffset 0');
@@ -669,8 +684,10 @@ describe('GPU write reduction pipeline', () => {
     const boundBeforeSubmit: MockBuffer[] = [];
     const origSubmit = mock.device.queue.submit.bind(mock.device.queue);
     let destroyedAtSubmit = false;
+    let origDestroyedAtSubmit = false;
     mock.device.queue.submit = (cbs) => {
       for (const b of boundBeforeSubmit) if (b.destroyed) destroyedAtSubmit = true;
+      if (origBuf.destroyed) origDestroyedAtSubmit = true;
       return origSubmit(cbs);
     };
     mock.device.createBuffer = (desc: GPUBufferDescriptor) => {
@@ -688,6 +705,7 @@ describe('GPU write reduction pipeline', () => {
     } as unknown as DecodedInstancedShard;
     assert.throws(() => scene.addInstancedShard(mock.device, combined, 0), /boom-plain-ib/);
     assert.equal(destroyedAtSubmit, false, 'must not destroy a buffer already bound in the shared batch encoder before submit');
+    assert.equal(origDestroyedAtSubmit, false, 'must keep old keyed prefix buffer alive until abort submit completes');
     assert.equal(boundBeforeSubmit[0]?.destroyed, true, 'retired failed vertex buffer is destroyed after submit');
     assert.equal(origBuf.destroyed, true, 'committed grow destroys old backing after copy submit');
 
@@ -805,6 +823,13 @@ describe('GPU write reduction pipeline', () => {
     const assembled = assembly.assemble([t1, t2], GREY, mock.device, fakePipeline, { id: 4, colorKey: 'tiny-asm', origin: [0, 0, 0], quantized: 'auto', lod: false });
     assert.ok(assembled, 'tiny fragments still assemble');
     assert.ok(!mock.dispatches.some((d) => d.pass === 'index-rebase-pass'), 'skips index-rebase compute pass when uniform padding exceeds dstBytes');
+    const idxWrite = mock.writes.find((w) => w.buffer === (assembled.indexBuffer as unknown));
+    assert.ok(idxWrite, 'tiny assembly uploads rebased indices directly from CPU');
+    assert.deepEqual(
+      Array.from(new Uint32Array(idxWrite.data.buffer, idxWrite.data.byteOffset, 6)),
+      [0, 1, 2, 3, 4, 5],
+      'CPU fallback uploads rebased u32 indices for both fragments',
+    );
   });
 
   it('preserves +0 bit pattern when mesh.origin is omitted at zero batch origin', () => {
@@ -869,5 +894,189 @@ describe('GPU write reduction pipeline', () => {
     assert.equal(cpu.canonicalAnchors.length, 12, 'failed keyed append does not advance cpu.canonicalAnchors');
     assert.equal(cpu.canonicalMatrixTranslations.length, 12, 'failed keyed append does not advance cpu.canonicalMatrixTranslations');
     mock.device.queue.writeBuffer = origWrite;
+  });
+
+  it('defers destroying replaced keyed backing until GPU error scopes confirm and restores on OOM rejection', async () => {
+    const mock = createComputeMockDevice();
+    const pendingScopes: Array<(err: { message: string } | null) => void> = [];
+    const pushedFilters: string[] = [];
+    (mock.device as unknown as { pushErrorScope: (f: string) => void; popErrorScope: () => Promise<{ message: string } | null> }).pushErrorScope = (f) => {
+      pushedFilters.push(f);
+    };
+    (mock.device as unknown as { popErrorScope: () => Promise<{ message: string } | null> }).popErrorScope = () =>
+      new Promise<{ message: string } | null>((resolve) => { pendingScopes.push(resolve); });
+    const flushScopes = async (valErr: { message: string } | null, oomErr: { message: string } | null) => {
+      const popVal = pendingScopes.shift()!;
+      const popOom = pendingScopes.shift()!;
+      popVal(valErr); popOom(oomErr);
+      await Promise.resolve(); await Promise.resolve();
+    };
+
+    const scene = new Scene();
+    scene.addInstancedShard(mock.device, makeInstancedShard(1, 16, false, 'oom-key'), 0);
+    await flushScopes(null, null);
+    const tpl = scene['instancedTemplates'][0]!;
+    const origBuf = tpl.instanceBuffer as unknown as MockBuffer;
+    const origRteBuf = tpl.rteDeltas.buffer as unknown as MockBuffer;
+    assert.equal(tpl.instanceCount, 16);
+
+    // Mixed shard grows 'oom-key' and includes a plain template; device reports OOM asynchronously via error scope.
+    mock.resetCounters();
+    const mixedKeyed = makeInstancedShard(1, 2, false, 'oom-key');
+    const mixedPlain = makeInstancedShard(1, 2, false);
+    const rejectedShard = {
+      templates: [...mixedKeyed.templates, ...mixedPlain.templates],
+      instances: [
+        ...mixedKeyed.instances.map((inst, i) => ({ ...inst, entityId: 80000 + i })),
+        ...mixedPlain.instances.map((inst, i) => ({ ...inst, templateIndex: 1, entityId: 85000 + i })),
+      ],
+      templateKeys: ['oom-key', ''],
+    } as unknown as DecodedInstancedShard;
+    scene.addInstancedShard(mock.device, rejectedShard, 0);
+    assert.equal(mock.getSubmits(), 1, 'mixed shard uses one shared queue.submit');
+    assert.equal(origBuf.destroyed, false, 'old keyed backing stays alive while GPU error scopes are pending');
+    assert.equal(origRteBuf.destroyed, false, 'old keyed RTE buffer stays alive while GPU error scopes are pending');
+    const replacementBuf = tpl.instanceBuffer as unknown as MockBuffer;
+    assert.notEqual(replacementBuf, origBuf);
+
+    // Async OOM rejection restores old backing, count, and removes rejected entityMap entries.
+    await flushScopes(null, { message: 'out-of-memory allocating plain template IB' });
+    assert.equal(origBuf.destroyed, false, 'old keyed backing survives GPU submission rejection');
+    assert.equal(tpl.instanceBuffer as unknown, origBuf, 'template restores original live backing');
+    assert.equal(tpl.instanceCount, 16, 'template restores pre-grow occurrence count');
+    assert.equal(replacementBuf.destroyed, true, 'rejected replacement backing is destroyed');
+    assert.equal(scene['instancedEntityMap'].has(80000), false, 'rejected appended occurrences are removed from entity map');
+
+    // A subsequent valid grow confirms via error scopes and then destroys the replaced backing.
+    mock.resetCounters();
+    scene.addInstancedShard(mock.device, makeInstancedShard(1, 2, false, 'oom-key'), 0);
+    assert.equal(mock.getSubmits(), 1, 'valid grow uses one submit');
+    assert.equal(origBuf.destroyed, false, 'old backing remains alive before confirmation scopes settle');
+    await flushScopes(null, null);
+    assert.equal(origBuf.destroyed, true, 'old backing is destroyed once GPU error scopes confirm success');
+    assert.equal(origRteBuf.destroyed, true, 'old RTE buffer is destroyed once GPU error scopes confirm success');
+    assert.equal(tpl.instanceCount, 18);
+    assert.ok(pushedFilters.includes('out-of-memory') && pushedFilters.includes('validation'), 'pushes both OOM and validation error scopes');
+  });
+
+  it('protects replacement RTE caches from late validation errors and cleans up anchor buffer on initial write throw', async () => {
+    const mock = createComputeMockDevice();
+    const scopeResolvers: Array<(err: { message: string } | null) => void> = [];
+    (mock.device as unknown as { pushErrorScope: (f: string) => void; popErrorScope: () => Promise<{ message: string } | null> }).pushErrorScope = () => {};
+    (mock.device as unknown as { popErrorScope: () => Promise<{ message: string } | null> }).popErrorScope = () =>
+      new Promise<{ message: string } | null>((resolve) => { scopeResolvers.push(resolve); });
+
+    const anchors = new Float64Array([5_000_000, 0, 0, 5_000_001, 0, 0]);
+    const stream = createInstancedRteDeltaStream(mock.device, 2);
+    const tpl = { instanceCount: 2, canonicalAnchors: anchors, rteDeltas: stream };
+    uploadInstancedRteDeltas(mock.device, [tpl], [5_000_000, 0, 0]);
+    const firstCache = stream.gpu;
+    assert.ok(firstCache, 'first upload installs GPU RTE cache');
+
+    // Invalidate and install a replacement cache BEFORE the first submission's error scope settles.
+    invalidateInstancedRteDeltas(stream);
+    uploadInstancedRteDeltas(mock.device, [tpl], [5_000_000, 0, 0]);
+    const replacementCache = stream.gpu;
+    assert.ok(replacementCache && replacementCache !== firstCache, 'second upload installs replacement cache');
+
+    // First submission settles late with a validation error — must not destroy or demote the replacement cache.
+    scopeResolvers.shift()!({ message: 'late validation error from first cache' });
+    scopeResolvers.shift()!(null);
+    await Promise.resolve(); await Promise.resolve();
+    assert.equal(stream.gpu, replacementCache, 'late error does not clear replacement cache');
+    assert.equal((replacementCache.anchorBuffer as unknown as MockBuffer).destroyed, false, 'late error does not destroy replacement anchor buffer');
+
+    // Subsequent camera move still uses GPU compute on the replacement cache.
+    mock.resetCounters();
+    uploadInstancedRteDeltas(mock.device, [tpl], [5_000_002, 0, 0]);
+    assert.equal(mock.dispatches.some((d) => d.pass === 'inst-rte-deltas-pass'), true, 'replacement cache remains GPU-eligible');
+    scopeResolvers.shift()!(null);
+    await Promise.resolve();
+
+    // Initial anchorBuffer writeBuffer throw must destroy the newly allocated anchorBuffer.
+    const stream2 = createInstancedRteDeltaStream(mock.device, 2);
+    const tpl2 = { instanceCount: 2, canonicalAnchors: anchors, rteDeltas: stream2 };
+    const origCreate = mock.device.createBuffer.bind(mock.device);
+    const origWrite = mock.device.queue.writeBuffer.bind(mock.device.queue);
+    const createdAnchors: MockBuffer[] = [];
+    mock.device.createBuffer = (desc: GPUBufferDescriptor) => {
+      const b = origCreate(desc);
+      if (desc.label?.startsWith('inst-rte-anchors')) createdAnchors.push(b as unknown as MockBuffer);
+      return b;
+    };
+    mock.device.queue.writeBuffer = ((buf: GPUBuffer, off: number, data: BufferSource) => {
+      if (createdAnchors.some((a) => (a as unknown) === buf)) throw new Error('boom-anchor-write');
+      origWrite(buf, off, data);
+    }) as GPUQueue['writeBuffer'];
+    assert.throws(() => uploadInstancedRteDeltas(mock.device, [tpl2], [5_000_000, 0, 0]), /boom-anchor-write/);
+    assert.equal(createdAnchors.length, 1);
+    assert.equal(createdAnchors[0]!.destroyed, true, 'destroys anchorBuffer when its initial writeBuffer throws');
+    mock.device.createBuffer = origCreate;
+    mock.device.queue.writeBuffer = origWrite;
+  });
+
+  it('releases replacement backing on getEncoder throw, avoids leaking pooled stand-in, and guards CPU keyed open', () => {
+    const mock = createComputeMockDevice();
+    const scene = new Scene();
+    scene.addInstancedShard(mock.device, makeInstancedShard(1, 16, false, 'enc-key'), 0);
+    const tpl = scene['instancedTemplates'][0]!;
+    const origBuf = tpl.instanceBuffer as unknown as MockBuffer;
+    const origCreate = mock.device.createBuffer.bind(mock.device);
+    const origEnc = mock.device.createCommandEncoder.bind(mock.device);
+    const createdDuringGrow: MockBuffer[] = [];
+    mock.device.createBuffer = (desc: GPUBufferDescriptor) => {
+      const b = origCreate(desc);
+      createdDuringGrow.push(b as unknown as MockBuffer);
+      return b;
+    };
+    mock.device.createCommandEncoder = () => { throw new Error('boom-get-encoder'); };
+    assert.throws(() => scene.addInstancedShard(mock.device, makeInstancedShard(1, 2, false, 'enc-key'), 0), /boom-get-encoder/);
+    assert.equal(origBuf.destroyed, false, 'old keyed backing stays alive if getEncoder throws during grow');
+    assert.equal(tpl.instanceBuffer as unknown, origBuf, 'old slot remains intact after getEncoder throw');
+    assert.ok(createdDuringGrow.length >= 2 && createdDuringGrow.every((b) => b.destroyed), 'destroys replacement instance and RTE buffers when getEncoder throws');
+    mock.device.createBuffer = origCreate;
+    mock.device.createCommandEncoder = origEnc;
+
+    // Pooled stand-in must not be created/leaked if vertex setup throws before stand-in allocation.
+    const pooledCreated: MockBuffer[] = [];
+    mock.device.createBuffer = (desc: GPUBufferDescriptor) => {
+      if (desc.label === 'inst-tpl-vb') throw new Error('boom-pooled-vb');
+      const b = origCreate(desc);
+      pooledCreated.push(b as unknown as MockBuffer);
+      return b;
+    };
+    const pooledHost = {
+      instancedTemplates: [], instancedTemplateCpu: [], instancedEntityMap: new Map(),
+      instancedSelected: new Set(), instancedOverrideColors: null, boundingBoxes: new Map(),
+      modelTranslations: { placeInstances() {} },
+      instancePool: { enabled: true, ensure() { return null; } },
+    } as unknown as InstanceUploadHost;
+    const box = makeBox(1, 0, 0, 0);
+    assert.throws(() => uploadInstancedTemplate(pooledHost, mock.device, {
+      templateIndex: 0, origin: [0, 0, 0], positions: box.positions, normals: box.normals, indices: box.indices,
+      instanceBuffer: new ArrayBuffer(88), instanceCount: 1, entityIds: new Uint32Array([1]),
+      canonicalAnchors: new Float64Array([0, 0, 0]), canonicalMatrixTranslations: new Float32Array([0, 0, 0]),
+    }, 0, { selected: new Set(), overridden: new Set() }), /boom-pooled-vb/);
+    assert.equal(pooledCreated.length, 0, 'does not allocate pooled stand-in before vertex expansion succeeds');
+    mock.device.createBuffer = origCreate;
+
+    // Non-compute CPU keyed open destroys vertex buffer if index upload throws.
+    const cpuCreated: MockBuffer[] = [];
+    let cpuCreates = 0;
+    const cpuDevice = {
+      limits: { maxBufferSize: 256 * 1024 * 1024 },
+      createBuffer(desc: GPUBufferDescriptor) {
+        cpuCreates++;
+        if (cpuCreates === 2) throw new Error('boom-cpu-ib');
+        const b: MockBuffer = { label: desc.label ?? '', size: desc.size, usage: desc.usage, destroyed: false, destroy() { this.destroyed = true; } };
+        cpuCreated.push(b);
+        return b as unknown as GPUBuffer;
+      },
+      queue: { writeBuffer() {} },
+    } as unknown as GPUDevice;
+    const cpuScene = new Scene();
+    assert.throws(() => cpuScene.addInstancedShard(cpuDevice, makeInstancedShard(1, 2, false, 'cpu-key'), 0), /boom-cpu-ib/);
+    assert.equal(cpuCreated.length, 1);
+    assert.equal(cpuCreated[0]!.destroyed, true, 'CPU keyed open destroys vertex buffer when index upload throws');
   });
 });

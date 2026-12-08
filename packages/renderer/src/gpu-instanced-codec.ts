@@ -20,8 +20,7 @@
  *    single `GPUCommandEncoder` / `queue.submit()`.
  */
 
-import { canUseGpuCompute } from './gpu-geometry-codec-shaders.js';
-import { computeDispatch2D, INSTANCED_EXPAND_WGSL, packOct16x2 } from './gpu-geometry-codec-shaders.js';
+import { computeDispatch2D, hasGpuCompute, INSTANCED_EXPAND_WGSL, packOct16x2 } from './gpu-geometry-codec-shaders.js';
 import { encodeExpandSingleIndexArray, releaseTopologyDict } from './gpu-topology-dict.js';
 
 const INSTANCE_STRIDE_BYTES = 88;
@@ -61,64 +60,85 @@ export class InstancedUploadBatch {
   readonly retired: GPUBuffer[] = [];
   readonly onCommitted: Array<() => void> = [];
   readonly onSubmitFailed: Array<() => void> = [];
+  readonly onGpuConfirmed: Array<() => void> = [];
+  readonly onGpuRejected: Array<() => void> = [];
   private encoded = false;
+  private scopesOpen = false;
 
-  constructor(readonly device: GPUDevice) {}
+  constructor(readonly device: GPUDevice) {
+    if (typeof device.pushErrorScope === 'function' && typeof device.popErrorScope === 'function') {
+      device.pushErrorScope('out-of-memory');
+      try { device.pushErrorScope('validation'); this.scopesOpen = true; }
+      catch (err) { void device.popErrorScope().catch(() => { /* swallow-ok: balance OOM scope */ }); throw err; }
+    }
+  }
+
+  private popScopes(): Promise<GPUError | null> | null {
+    if (!this.scopesOpen) return null;
+    this.scopesOpen = false;
+    const val = this.device.popErrorScope(), oom = this.device.popErrorScope();
+    return Promise.all([val, oom]).then(([v, o]) => v ?? o);
+  }
 
   getEncoder(): GPUCommandEncoder {
     this.encoded = true;
     return (this.encoder ??= this.device.createCommandEncoder({ label: 'instanced-shard-expand' }));
   }
 
-  /** Submit all recorded expansions in one queue submit and destroy transient staging buffers. */
+  /** Submit all recorded expansions in one queue submit and verify GPU error scopes before freeing replaced backings. */
   finish(): void {
     try {
-      if (this.encoder && this.encoded) {
-        this.device.queue.submit([this.encoder.finish()]);
-      }
+      if (this.encoder && this.encoded) this.device.queue.submit([this.encoder.finish()]);
     } catch (err) {
+      void this.popScopes()?.catch(() => { /* swallow-ok: sync throw already rolled back */ });
       releaseTopologyDict(this.device);
-      this.disposeStaging(false);
+      this.disposeStaging(false, true, null);
       throw err;
     }
-    this.disposeStaging(true);
+    this.disposeStaging(true, true, this.popScopes());
   }
 
   /** Flush already-encoded templates/prefix copies before disposing staging on shard error. */
   abort(): void {
     let submitted = true;
     try {
-      if (this.encoder && this.encoded) {
-        this.device.queue.submit([this.encoder.finish()]);
-      }
+      if (this.encoder && this.encoded) this.device.queue.submit([this.encoder.finish()]);
     } catch {
       // swallow-ok: original upload error is rethrown by caller; reset dict & restore live slots
       submitted = false;
       releaseTopologyDict(this.device);
     } finally {
-      this.disposeStaging(submitted, false);
+      const scopes = this.popScopes();
+      if (!submitted) void scopes?.catch(() => { /* swallow-ok: sync submit failure rolled back */ });
+      this.disposeStaging(submitted, false, submitted ? scopes : null);
     }
   }
 
-  private disposeStaging(submitted: boolean, rethrow = true): void {
-    const transient = this.transient.splice(0);
-    const retired = this.retired.splice(0);
-    const committed = this.onCommitted.splice(0);
-    const failed = this.onSubmitFailed.splice(0);
+  private disposeStaging(submitted: boolean, rethrow: boolean, scopes: Promise<GPUError | null> | null): void {
+    const transient = this.transient.splice(0), retired = this.retired.splice(0);
+    const committed = this.onCommitted.splice(0), failed = this.onSubmitFailed.splice(0);
+    const confirmed = this.onGpuConfirmed.splice(0), rejected = this.onGpuRejected.splice(0);
     this.encoder = null;
     this.encoded = false;
     for (const b of transient) b.destroy();
     for (const b of retired) b.destroy();
     let firstErr: unknown;
     let hasErr = false;
+    const runAll = (fns: Array<() => void>, reverse = false): void => {
+      for (let i = reverse ? fns.length - 1 : 0; reverse ? i >= 0 : i < fns.length; i += reverse ? -1 : 1) {
+        try { fns[i]!(); } catch (err) { if (!hasErr) { firstErr = err; hasErr = true; } }
+      }
+    };
     if (submitted) {
-      for (const fn of committed) {
-        try { fn(); } catch (err) { if (!hasErr) { firstErr = err; hasErr = true; } }
+      runAll(committed);
+      if (scopes) {
+        const rejectGpu = (): void => { releaseTopologyDict(this.device); runAll(rejected, true); };
+        void scopes.then((gpuErr) => { if (gpuErr) rejectGpu(); else runAll(confirmed); }, rejectGpu);
+      } else {
+        runAll(confirmed);
       }
     } else {
-      for (let i = failed.length - 1; i >= 0; i--) {
-        try { failed[i]!(); } catch (err) { if (!hasErr) { firstErr = err; hasErr = true; } }
-      }
+      runAll(failed, true);
     }
     if (hasErr && rethrow) throw firstErr;
   }
@@ -166,7 +186,7 @@ export function createExpandedTemplateVertexBuffer(
   batch?: InstancedUploadBatch,
 ): GPUBuffer | null {
   const vcount = Math.floor(positions.length / 3);
-  if (!canUseGpuCompute(device) || vcount === 0) return null;
+  if (!hasGpuCompute(device) || vcount === 0) return null;
   const maxStorage = device.limits?.maxStorageBufferBindingSize ?? 128 * 1024 * 1024;
   if (vcount * 28 > maxStorage) return null;
 
@@ -205,7 +225,7 @@ export function createExpandedTemplateIndexBuffer(
   indices: Uint32Array,
   batch?: InstancedUploadBatch,
 ): GPUBuffer | null {
-  if (!canUseGpuCompute(device) || indices.length === 0) return null;
+  if (!hasGpuCompute(device) || indices.length === 0) return null;
   const maxStorage = device.limits?.maxStorageBufferBindingSize ?? 128 * 1024 * 1024;
   if (indices.length * 4 > maxStorage) return null;
   for (let i = 0; i < indices.length; i++) if (indices[i] > 65535) return null;
@@ -275,7 +295,7 @@ export function encodeExpandInstanceRecords(
   dstInstanceOffset: number,
   batch?: InstancedUploadBatch,
 ): boolean {
-  if (!canUseGpuCompute(device) || count <= 0) return false;
+  if (!hasGpuCompute(device) || count <= 0) return false;
   const maxStorage = device.limits?.maxStorageBufferBindingSize ?? 128 * 1024 * 1024;
   if (dstBuffer.size > maxStorage || count * 64 > maxStorage) return false;
 

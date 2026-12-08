@@ -128,7 +128,7 @@ export function uploadInstancedTemplate(
     }
   };
   const codec = getGpuCodecFor(device);
-  if (codec) return codec.tpl(device, t, pooled ? poolStandInBuffer(device) : undefined, batch, createStaticGpuBuffer, createInstancedRteDeltaStream, commit);
+  if (codec) return codec.tpl(device, t, pooled ? poolStandInBuffer : undefined, batch, createStaticGpuBuffer, createInstancedRteDeltaStream, commit);
   const vertexBuffer = createStaticGpuBuffer(device, interleaveTemplateVertices(t.positions, t.normals), GPUBufferUsage.VERTEX);
   let indexBuffer: GPUBuffer | undefined, instanceBuffer: GPUBuffer | undefined, rteDeltas: InstancedRteDeltaStream;
   try {

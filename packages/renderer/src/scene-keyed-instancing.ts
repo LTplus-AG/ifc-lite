@@ -30,6 +30,7 @@
 import type { DecodedInstancedShard } from '@ifc-lite/geometry';
 import { createStaticGpuBuffer } from './gpu-static-upload.js';
 import { canUseGpuCompute, getGpuCodecFor, type InstancedUploadBatch } from './gpu-codec-loader.js';
+import type { KeyedSlotBacking } from './gpu-instanced-adapters.js';
 import { createInstancedRteDeltaStream, extendInstancedRteDeltas, invalidateInstancedRteDeltas } from './instanced-rte.js';
 import { INSTANCE_STRIDE_BYTES, type InstancedRenderTemplate } from './instanced-render.js';
 import {
@@ -192,7 +193,7 @@ export class KeyedInstancing {
       registerInstancedOccurrences(host, slot.templateIndex, template, chunk, count, cpu.localMin, cpu.localMax, late);
     };
     const codec = getGpuCodecFor(device);
-    if (codec) return codec.add(device, template, cpu, chunk, count, nextAnchorsView, nextMatTransView, batch, commitAppend);
+    if (codec) return codec.add(device, host, slot.templateIndex, template, cpu, chunk, count, nextAnchorsView, nextMatTransView, batch, commitAppend);
     device.queue.writeBuffer(template.instanceBuffer, count * INSTANCE_STRIDE_BYTES, bytes);
     template.instanceCount = count + n;
     template.canonicalAnchors = cpu.canonicalAnchors = nextAnchorsView;
@@ -204,13 +205,16 @@ export class KeyedInstancing {
     const box = templateLocalBox(def.positions);
     const templateIndex = host.instancedTemplates.length;
     const codec = getGpuCodecFor(device);
-    const [vertexBuffer, indexBuffer, backing] = codec
-      ? codec.open(device, def, capacity, batch, createStaticGpuBuffer, allocBacking, this.slots, slotKey, host, templateIndex)
-      : [
-          createStaticGpuBuffer(device, interleaveTemplateVertices(def.positions, def.normals), GPUBufferUsage.VERTEX),
-          createStaticGpuBuffer(device, def.indices, GPUBufferUsage.INDEX),
-          allocBacking(device, capacity),
-        ];
+    let vertexBuffer: GPUBuffer, indexBuffer: GPUBuffer | undefined, backing: KeyedSlotBacking;
+    if (codec) {
+      [vertexBuffer, indexBuffer, backing] = codec.open(device, def, capacity, batch, createStaticGpuBuffer, allocBacking, this.slots, slotKey, host, templateIndex);
+    } else {
+      vertexBuffer = createStaticGpuBuffer(device, interleaveTemplateVertices(def.positions, def.normals), GPUBufferUsage.VERTEX);
+      try {
+        indexBuffer = createStaticGpuBuffer(device, def.indices, GPUBufferUsage.INDEX);
+        backing = allocBacking(device, capacity);
+      } catch (error) { vertexBuffer.destroy(); indexBuffer?.destroy(); throw error; }
+    }
     const { instanceBuffer, rteDeltas, anchors, matrixTranslations } = backing;
     host.instancedTemplates[templateIndex] = {
       modelIndex, vertexBuffer, indexBuffer, indexCount: def.indices.length, instanceBuffer, instanceCount: 0,

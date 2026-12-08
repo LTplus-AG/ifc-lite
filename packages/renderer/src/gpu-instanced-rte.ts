@@ -15,8 +15,7 @@
  * `gpu-instance-cull.ts`) so 5,000 km georeferenced models stay sub-millimetre.
  */
 
-import { canUseGpuCompute } from './gpu-geometry-codec-shaders.js';
-import { computeDispatch2D } from './gpu-geometry-codec-shaders.js';
+import { computeDispatch2D, hasGpuCompute } from './gpu-geometry-codec-shaders.js';
 import type { WorldPoint } from './relative-to-eye.js';
 import type { InstanceRun, InstancedRteDeltaStream, InstancedRteTemplate } from './instanced-rte.js';
 
@@ -134,7 +133,7 @@ function getRteComputeState(device: GPUDevice): RteComputeState {
 
 /** True when `device` and `dstBuffer` support GPU-side RTE delta computation. */
 export function canComputeRteDeltasOnGpu(device: GPUDevice, dstBuffer: GPUBuffer): boolean {
-  if (!canUseGpuCompute(device)) return false;
+  if (!hasGpuCompute(device)) return false;
   const usage = dstBuffer.usage;
   if (typeof usage !== 'number' || (usage & GPUBufferUsage.STORAGE) === 0) return false;
   const maxStorage = device.limits?.maxStorageBufferBindingSize ?? 128 * 1024 * 1024;
@@ -203,9 +202,7 @@ export function createGpuRteStreamCache(
     if (hasLo) {
       for (let i = 0; i < count; i++) {
         const a = i * 3, o = i * 6;
-        const hx = Math.fround(canonicalAnchors[a]);
-        const hy = Math.fround(canonicalAnchors[a + 1]);
-        const hz = Math.fround(canonicalAnchors[a + 2]);
+        const hx = Math.fround(canonicalAnchors[a]), hy = Math.fround(canonicalAnchors[a + 1]), hz = Math.fround(canonicalAnchors[a + 2]);
         data[o] = hx; data[o + 1] = hy; data[o + 2] = hz;
         data[o + 3] = Math.fround(canonicalAnchors[a] - hx);
         data[o + 4] = Math.fround(canonicalAnchors[a + 1] - hy);
@@ -219,18 +216,14 @@ export function createGpuRteStreamCache(
       size: Math.max(16, allocBytes),
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
-    device.queue.writeBuffer(anchorBuffer, 0, data);
     ownsAnchorBuffer = true;
+    try { device.queue.writeBuffer(anchorBuffer, 0, data); } catch (err) { anchorBuffer.destroy(); throw err; }
   }
 
   const { wx, wy, strideX } = computeDispatch2D(count);
   let paramBuffer: GPUBuffer | null = null;
   try {
-    paramBuffer = device.createBuffer({
-      label: 'inst-rte-tpl-param',
-      size: 16,
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-    });
+    paramBuffer = device.createBuffer({ label: 'inst-rte-tpl-param', size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     device.queue.writeBuffer(paramBuffer, 0, new Uint32Array([count, strideWords, offsetWords, strideX]));
     const bindGroup = device.createBindGroup({
       layout: state.layout,
@@ -344,7 +337,7 @@ export function uploadInstancedRteDeltasGpu(
   cpuFallback: (template: InstancedRteTemplate) => readonly InstanceRun[],
 ): (readonly InstanceRun[])[] {
   const dispatches: GpuRteStreamCache[] = [];
-  const commits: Array<{ stream: InstancedRteDeltaStream; runs: readonly InstanceRun[] }> = [];
+  const commits: Array<{ stream: InstancedRteDeltaStream; runs: readonly InstanceRun[]; cache: GpuRteStreamCache }> = [];
   const results = templates.map((template) => {
     if (template.canonicalAnchors.length !== template.instanceCount * 3) {
       throw new RangeError('Instanced RTE anchors do not match the instance-buffer record count.');
@@ -362,7 +355,7 @@ export function uploadInstancedRteDeltasGpu(
           stream.srcBuf, Boolean(stream.srcBuf), cap) ?? undefined;
         stream.gpu = cache;
       }
-      if (cache) { dispatches.push(cache); commits.push({ stream, runs }); return runs; }
+      if (cache) { dispatches.push(cache); commits.push({ stream, runs, cache }); return runs; }
     }
     return cpuFallback(template);
   });
@@ -375,7 +368,12 @@ export function uploadInstancedRteDeltasGpu(
       submitted = true;
     } finally {
       if (scoped) {
-        const fail = () => { for (const { stream } of commits) { destroyGpuRteStreamCache(stream.gpu); stream.gpu = undefined; stream.camera = null; failedRteStreams.add(stream); } };
+        const fail = () => {
+          // Only invalidate/demote when the dispatched cache is still current; a replaced cache owns a newer layout.
+          for (const { stream, cache } of commits) {
+            if (stream.gpu === cache) { destroyGpuRteStreamCache(cache); stream.gpu = undefined; stream.camera = null; failedRteStreams.add(stream); }
+          }
+        };
         void device.popErrorScope().then((err) => { if (err) fail(); }, fail);
       }
     }

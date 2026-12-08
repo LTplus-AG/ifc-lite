@@ -52,7 +52,7 @@ export interface GpuCodecRuntime {
   tpl(
     device: GPUDevice,
     t: InstancedRenderTemplate,
-    standIn: GPUBuffer | undefined,
+    makeStandIn: ((device: GPUDevice) => GPUBuffer) | undefined,
     batch: InstancedUploadBatch | undefined,
     createStatic: StaticGpuBufFn,
     createRte: (device: GPUDevice, count: number) => InstancedRteDeltaStream,
@@ -72,6 +72,8 @@ export interface GpuCodecRuntime {
   ): [vertexBuffer: GPUBuffer, indexBuffer: GPUBuffer, backing: KeyedSlotBacking];
   add(
     device: GPUDevice,
+    host: InstanceUploadHost,
+    templateIndex: number,
     template: InstancedTemplateGPU,
     cpu: KeyedCpuState,
     chunk: InstancedRenderTemplate,
@@ -110,13 +112,16 @@ export interface GpuCodecRuntime {
 export let gpuCodec: GpuCodecRuntime | null = null;
 let loading: Promise<GpuCodecRuntime | null> | null = null;
 
-/** True when `d` exposes WebGPU compute APIs (lazy codec verifies full binding APIs). */
+const isFn = (v: unknown): boolean => typeof v === 'function';
+
+/** True when `d` exposes the WebGPU compute pipeline, shader, encoder, and binding APIs. */
 export const canUseGpuCompute = (d: GPUDevice): boolean =>
-  typeof d.createComputePipeline === 'function' && typeof d.createCommandEncoder === 'function';
+  isFn(d.createComputePipeline) && isFn(d.createShaderModule) && isFn(d.createCommandEncoder)
+  && isFn(d.createBindGroup) && isFn(d.createBindGroupLayout) && isFn(d.createPipelineLayout);
 
 export const getGpuCodecFor = (d: GPUDevice): GpuCodecRuntime | null => (gpuCodec && canUseGpuCompute(d) ? gpuCodec : null);
 export const preloadGpuCodecRuntime = (): Promise<GpuCodecRuntime | null> =>
   gpuCodec ? Promise.resolve(gpuCodec) : (loading ??= import('./gpu-codec-runtime.js').then(
-    (m) => (gpuCodec = m.rt),
+    (m) => (gpuCodec = m.init(canUseGpuCompute)),
     () => { /* swallow-ok: CPU upload fallback handles absent GPU codec chunk */ loading = null; return null; },
   ));

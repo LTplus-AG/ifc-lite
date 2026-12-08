@@ -2128,7 +2128,7 @@ export class Scene {
         scene.streamingFragments = [...oldFragments, ...scene.streamingFragments]; // + any streamed in meanwhile
         scene.batchedMeshes = oldBatches;
         scene.finalizeInProgress = false;
-        scene.streamWork.endFinalize(assembling);
+        scene.streamWork.endFinalize(assembling); freeSceneCodec(scene, device);
       }
 
       function processChunk(): void {

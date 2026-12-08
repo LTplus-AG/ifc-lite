@@ -21,11 +21,12 @@ import {
   extendInstancedRteDeltasGpu,
   uploadInstancedRteDeltasGpu,
 } from './gpu-instanced-rte.js';
+import { setGpuComputeCheck } from './gpu-geometry-codec-shaders.js';
 import { releaseTopologyDict } from './gpu-topology-dict.js';
 import { releaseVertexDict } from './gpu-vertex-expander.js';
 import type { GpuCodecRuntime } from './gpu-codec-loader.js';
 
-export const rt: GpuCodecRuntime = {
+const rt: GpuCodecRuntime = {
   batch: stageSceneBatchBuffersGpu,
   asm: assembleStreamIndicesGpu,
   free: (device) => { releaseTopologyDict(device); releaseVertexDict(device); },
@@ -38,3 +39,9 @@ export const rt: GpuCodecRuntime = {
   rte: uploadInstancedRteDeltasGpu,
   ext: extendInstancedRteDeltasGpu,
 };
+
+/** Bind the single canonical `canUseGpuCompute` predicate from the loader and return the codec runtime. */
+export function init(checkCompute: (device: GPUDevice) => boolean): GpuCodecRuntime {
+  setGpuComputeCheck(checkCompute);
+  return rt;
+}

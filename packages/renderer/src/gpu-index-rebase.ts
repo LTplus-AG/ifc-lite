@@ -10,7 +10,7 @@
  * streaming fragment indices during finalize.
  */
 
-import { canUseGpuCompute } from './gpu-geometry-codec-shaders.js';
+import { hasGpuCompute } from './gpu-geometry-codec-shaders.js';
 
 const WORKGROUP_SIZE = 64;
 const MAX_WORKGROUPS_X = 65535;
@@ -95,7 +95,7 @@ export function canAssembleIndicesOnGpu(
     }
   }
   if (rebaseRuns > 0) {
-    if (!canUseGpuCompute(device) || dstBytes > maxStorage) return false;
+    if (!hasGpuCompute(device) || dstBytes > maxStorage) return false;
     const align = Math.max(16, device.limits?.minUniformBufferOffsetAlignment ?? 256);
     if (rebaseRuns * align >= dstBytes) return false;
   }

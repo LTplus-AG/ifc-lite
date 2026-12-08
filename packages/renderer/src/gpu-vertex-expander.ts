@@ -18,8 +18,7 @@
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
-import { canUseGpuCompute } from './gpu-geometry-codec-shaders.js';
-import { computeDispatch2D, packOct16x2, VERTEX_EXPAND_WGSL } from './gpu-geometry-codec-shaders.js';
+import { computeDispatch2D, hasGpuCompute, packOct16x2, VERTEX_EXPAND_WGSL } from './gpu-geometry-codec-shaders.js';
 import {
   chooseExactDictPlan,
   meshFrameShift,
@@ -136,7 +135,7 @@ export function encodeExpandFlatVertices(
   transientBuffers: GPUBuffer[],
   retiredBuffers: GPUBuffer[],
 ): boolean {
-  if (!canUseGpuCompute(device) || totalVerts < 16) return false;
+  if (!hasGpuCompute(device) || totalVerts < 16) return false;
   const isQuant = options.quantMin !== undefined;
   const maxStorage = device.limits?.maxStorageBufferBindingSize ?? 128 * 1024 * 1024;
   if (totalVerts * (isQuant ? 12 : 28) > maxStorage) return false;

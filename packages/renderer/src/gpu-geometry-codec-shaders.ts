@@ -308,9 +308,8 @@ fn expand_inst_affine(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 `;
 
-/** True when `device` exposes WebGPU compute pipeline APIs (lazy-chunk copy so codec chunk has zero eager imports). */
-export function canUseGpuCompute(d: GPUDevice): boolean {
-  const f = (v: unknown): boolean => typeof v === 'function';
-  return f(d.createComputePipeline) && f(d.createShaderModule) && f(d.createCommandEncoder)
-    && f(d.createBindGroup) && f(d.createBindGroupLayout) && f(d.createPipelineLayout);
-}
+let computeCheck: ((d: GPUDevice) => boolean) | null = null;
+/** Inject the canonical `canUseGpuCompute` predicate from `gpu-codec-loader.ts` so the lazy chunk keeps zero eager imports. */
+export function setGpuComputeCheck(fn: (d: GPUDevice) => boolean): void { computeCheck = fn; }
+/** Delegate to the canonical compute capability predicate bound by `gpu-codec-loader.ts`. */
+export const hasGpuCompute = (d: GPUDevice): boolean => computeCheck?.(d) === true;

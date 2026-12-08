@@ -12,8 +12,7 @@
  */
 
 import type { MeshData } from '@ifc-lite/geometry';
-import { canUseGpuCompute } from './gpu-geometry-codec-shaders.js';
-import { computeDispatch2D, TOPO_EXPAND_WGSL } from './gpu-geometry-codec-shaders.js';
+import { computeDispatch2D, hasGpuCompute, TOPO_EXPAND_WGSL } from './gpu-geometry-codec-shaders.js';
 
 const INITIAL_POOL_WORDS = 65536; // 256 KiB = 131,072 u16 indices
 const MAX_POOL_WORDS = 1024 * 1024; // 4 MiB hard cap per device
@@ -205,7 +204,7 @@ export function encodeExpandFlatIndices(
   transientBuffers: GPUBuffer[],
   retiredBuffers: GPUBuffer[],
 ): boolean {
-  if (!canUseGpuCompute(device) || totalIndices < 24) return false;
+  if (!hasGpuCompute(device) || totalIndices < 24) return false;
   const maxStorage = device.limits?.maxStorageBufferBindingSize ?? 128 * 1024 * 1024;
   if (totalIndices * 4 > maxStorage) return false;
 
@@ -302,7 +301,7 @@ export function encodeExpandSingleIndexArray(
   intern: boolean,
 ): boolean {
   const n = indices.length;
-  if (!canUseGpuCompute(device) || n === 0) return false;
+  if (!hasGpuCompute(device) || n === 0) return false;
   const maxStorage = device.limits?.maxStorageBufferBindingSize ?? 128 * 1024 * 1024;
   if (n * 4 > maxStorage || !maxIndexWithinU16(indices)) return false;
 

@@ -865,7 +865,7 @@ export async function* processParallel(
         broadcastSetup((w) => w.postMessage({ type: 'set-source-buffer' as const, sharedBuffer: sab }));
       }
       onReady(sab);
-    }, (err) => { if (!aborted) { prepassError = err; prepassDone = true; wake(); } });
+    }, (err) => { if (!aborted) { prepassError = err; prepassDone = true; wake(); } }, (sab) => { if (!aborted) options?.onBlockedSource?.(sab, undefined); });
   };
   const onAllShardsReceived = () => {
     // A late straggler shard result may land after the #4902 bound already fell back.

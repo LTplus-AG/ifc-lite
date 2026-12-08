@@ -360,12 +360,16 @@ export function sparseLaunchRestarts(err: unknown, hasSharedBuffer: boolean): bo
   return hasSharedBuffer || /assembled file shard blocks|dynamically imported module|module script failed/i.test(message);
 }
 
-/** Invoke `onSab` immediately when `existingSab` is ready, or materialise `file` once first. */
+/**
+ * Invoke `onSab` immediately when `existingSab` is ready, or materialise `file` once first and hand the new SAB to
+ * `onMaterialized` (the host's parser reads it rather than the file a second time).
+ */
 export function runWithMaterializedSab(
   file: File | undefined,
   existingSab: SharedArrayBuffer | null,
   onSab: (sab: SharedArrayBuffer) => void,
   onError: (err: Error) => void,
+  onMaterialized?: (sab: SharedArrayBuffer) => void,
 ): void {
   if (existingSab) {
     onSab(existingSab);
@@ -376,7 +380,10 @@ export function runWithMaterializedSab(
     return;
   }
   void materializeFileToSab(file).then(
-    onSab,
+    (sab) => {
+      try { onMaterialized?.(sab); } catch (err) { console.warn('[stream][ooc] materialised-source callback failed:', err); }
+      onSab(sab);
+    },
     (err) => { onError(err instanceof Error ? err : new Error(String(err))); },
   );
 }

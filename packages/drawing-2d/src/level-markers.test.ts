@@ -113,14 +113,25 @@ describe('level markers', () => {
 
   it('writes a storey name with line breaks as a one-line label in the marker, SVG and DXF', async () => {
     // #12760: jsPDF splits text on line feeds, and the label bounds hold one line of text.
-    const name = '\nA\nB\r\nC\rD\u2028E\u2029F\vG\fH \n\n I\tJ\u0001K\u0085L\n';
+    const name = '\nA\nB\r\nC\rD\u2028E\u2029F\vG\fH \n\n I\tJ\u0001K\u0085L\u0001 \u0085M\n';
     const drawing = await marked('z', {}, [{ name, elevation: 0, y: 100 }]);
     const marker = drawing.levelMarkers?.[0];
-    expect(marker?.label).toBe('A B C D E F G H I J K L ±0.00');
+    expect(marker?.label).toBe('A B C D E F G H I J K L M ±0.00');
     expect(marker?.text.value).toBe(marker?.label);
-    expect(svgOf(drawing)).toContain('>A B C D E F G H I J K L ±0.00</text>');
+    expect(svgOf(drawing)).toContain('>A B C D E F G H I J K L M ±0.00</text>');
     const texts = parseDxf(exportToDXF(drawing)).entities.filter((e): e is DxfTextEntity => e.kind === 'text' && e.layer === 'IFC-LEVELS');
-    expect(texts.map((t) => t.text)).toEqual(['A B C D E F G H I J K L ±0.00']);
+    expect(texts.map((t) => t.text)).toEqual(['A B C D E F G H I J K L M ±0.00']);
+  });
+
+  it('folds a long run of spaces in a storey name in linear time', async () => {
+    // #12760: a `\s*` on each side of the break class backtracked quadratically
+    // over a run of spaces with no break in it (about 20 s for this name).
+    const spaces = ' '.repeat(200_000);
+    const started = performance.now();
+    const drawing = await marked('z', {}, [{ name: `A${spaces}B\nC`, elevation: 0, y: 100 }]);
+    const elapsed = performance.now() - started;
+    expect(drawing.levelMarkers?.[0].label).toBe(`A${spaces}B C ±0.00`);
+    expect(elapsed).toBeLessThan(2000);
   });
 
   it('writes the markers to SVG at paper-true spacing, with the label text', async () => {

@@ -75,15 +75,15 @@ export function formatLevel(elevation: number, unitScale = 1): string {
 }
 
 /**
- * A storey name as one line of label text: every run of control characters
- * (line breaks, tabs, the rest of C0 and C1) or U+2028/U+2029, with the spaces
- * around it, becomes one space, and the ends are trimmed. Every output writes
- * the label as a single line and sizes its bounds for one; jsPDF would otherwise
- * split the text at each line feed, and DXF and PDF would carry raw controls.
+ * A storey name as one line of label text: every run of whitespace that holds a
+ * control character (line breaks, tabs, the rest of C0 and C1) or U+2028/U+2029
+ * becomes one space, and the ends are trimmed. Every output writes the label as
+ * a single line and sizes its bounds for one; jsPDF would otherwise split the
+ * text at each line feed, and DXF and PDF would carry raw controls. One greedy
+ * class per run keeps this linear in the name's length.
  */
 function oneLineName(name: string): string {
-  // eslint-disable-next-line no-control-regex -- folding control characters is the point
-  return name.replace(/\s*[\0-\x1f\x7f-\x9f\u2028\u2029]+\s*/g, ' ').trim();
+  return name.replace(/[\s\p{Cc}]+/gu, (run) => (/[\p{Cc}\u2028\u2029]/u.test(run) ? ' ' : run)).trim();
 }
 
 /**

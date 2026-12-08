@@ -18,7 +18,6 @@ import { createRoot, type Root } from 'react-dom/client';
 import {
   DEFAULT_SECTION_CONFIG,
   GraphicOverrideEngine,
-  withLevelMarkers,
   type Drawing2D,
   type LevelMarker,
 } from '@ifc-lite/drawing-2d';
@@ -310,6 +309,8 @@ describe('useDrawingExport non-sheet level markers (#12707)', () => {
 
   it('writes a storey name with line breaks as one PDF text line', async () => {
     // #12760: jsPDF splits text at each line feed, so a raw multi-line name would print as stacked lines the page was not sized for.
+    // Loaded here, not at the top, so the file still loads on main, which lacks it (revert oracle).
+    const { withLevelMarkers } = await import('@ifc-lite/drawing-2d');
     const d = withLevelMarkers(buildMarkedDrawing('front'), [{ name: 'Upper\nGround\r\nFloor', elevation: 0, y: 0 }]);
     const artifact = await mountHandlers(d, 'front', 100).createPdfArtifact(100);
     const pdf = new TextDecoder('latin1').decode(await artifact.blob.arrayBuffer());

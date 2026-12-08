@@ -40,7 +40,7 @@ let linearFitHintShown = false;
 
 export { applyFederationOffsetToShard } from './instancedFederationOffset.js';
 
-import { refitCompletedStreamBounds } from './streamingCompletionBounds.js';
+import { refitCompletedStreamBounds, unionBounds } from './streamingCompletionBounds.js';
 import { fitInstanceOnlyBounds, instanceOnlyLoadPossible } from './streamingInstancedBounds.js';
 import { usePlacementMutationDrain } from './usePlacementMutationDrain.js';
 import { useInstancedShardDrain } from './useInstancedShardDrain.js';
@@ -302,8 +302,18 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
       // An exact load under the global instance plan that a shard-only arrival framed while streaming keeps that
       // camera, and the user's moves since: resetting it here jumped the view mid-load. Its completion refit
       // frames the flat and instanced geometry together, unless the user moved the camera.
-      const keepShardFit = geometryKernel !== 'retained' && cameraFittedRef.current && !finalBoundsRefittedRef.current
+      const keepShardFit = geometryKernel !== 'retained' && isStreaming && cameraFittedRef.current && !finalBoundsRefittedRef.current
         && lastGeometryRef.current?.length === 0 && scene.hasKeyedTemplates?.() === true;
+      const sb = coordinateInfo?.shiftedBounds; // always set, but empty until real bounds exist (see the fit below)
+      const sbSize = sb ? Math.max(sb.max.x - sb.min.x, sb.max.y - sb.min.y, sb.max.z - sb.min.z) : 0;
+      const flatBounds = !keepShardFit ? null : sb && sbSize > 0 && Number.isFinite(sbSize) ? sb : computeBounds(geometry);
+      if (flatBounds) {
+        // The pose stays; clipping, section ranges and the orbit pivot widen to the flat geometry now, not at completion.
+        const camera = renderer.getCamera(), anchor = camera.getOrbitAnchorBounds();
+        camera.setSceneBounds(unionBounds(camera.getSceneBounds(), flatBounds));
+        if (anchor) camera.setOrbitAnchorBounds(unionBounds(anchor, flatBounds));
+        geometryBoundsRef.current = unionBounds(geometryBoundsRef.current, flatBounds);
+      }
       if (!keepShardFit) {
         cameraFittedRef.current = false;
         finalBoundsRefittedRef.current = false;

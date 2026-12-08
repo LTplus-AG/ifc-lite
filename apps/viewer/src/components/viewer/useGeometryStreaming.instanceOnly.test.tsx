@@ -130,6 +130,7 @@ it('#11390 exact plan shard-only arrival fits while streaming; flat keeps that c
   await step({ geometry: [flat], streaming: true });
   assert.deepEqual(h.calls, ['shard', 'fit', 'queue'], 'the first flat batch neither resets nor refits the camera');
   assert.ok(Math.abs(h.camera.getTarget().x - 0.5) < 0.01);
+  assert.equal(h.camera.getSceneBounds()?.max.x, 21, 'clipping and sections already cover the flat geometry');
   flushPlacementGeometry(h.scene, h.device, h.pipeline, false);
   await step({ geometry: [flat], streaming: false });await advance(50);
   assert.equal(h.calls.filter(call => call === 'fit').length, 2, 'completion refits once');

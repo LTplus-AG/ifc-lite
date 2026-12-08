@@ -19,7 +19,7 @@ import type {
   OverlayParseRequest,
   OverlayParseResponse,
 } from './overlay-parse.worker.js';
-import type { IfcDataStore, IfcSourceBytes, IfcSourceTransfer } from '@ifc-lite/parser';
+import { LazyByTypeMap, type IfcDataStore, type IfcSourceBytes, type IfcSourceTransfer } from '@ifc-lite/parser';
 import type { RtcFrame } from '@ifc-lite/geometry';
 import { getWholeSourceForWorker } from './source-handoff.js';
 import type { OverlaySubgraphOptions } from './extract-overlay-subgraph.js';
@@ -274,9 +274,11 @@ async function extractOverlaySubgraphOrWhole(
 
 /**
  * Hand a worker either a tiny sparse STEP subgraph (when an explicit RTC `frame`
- * is present and the source is large) or the full source envelope.
+ * is present, the source is large and the store has lazy type indexes, i.e. an
+ * out-of-core load) or the full source envelope, as every other load does.
  *
- * Returns synchronously on the fast path (no explicit frame or `< 4 MiB`) so
+ * Returns synchronously on the fast path (no explicit frame, `< 4 MiB` or an
+ * eagerly indexed store) so
  * overlay worker dispatch incurs zero extra microtask hop, and dynamically
  * imports `./extract-overlay-subgraph.js` only when extraction triggers.
  */
@@ -287,7 +289,7 @@ export function getOverlaySourceForWorker(
   options: OverlaySubgraphOptions,
 ): IfcSourceTransfer | Promise<IfcSourceTransfer> {
   const minBytes = options.minBytes ?? OVERLAY_SUBGRAPH_MIN_BYTES;
-  if (hasExplicitFrame && source.byteLength > 0 && source.byteLength >= minBytes) {
+  if (hasExplicitFrame && source.byteLength > 0 && source.byteLength >= minBytes && store.entityIndex?.byType instanceof LazyByTypeMap) {
     return extractOverlaySubgraphOrWhole(store, source, options);
   }
   return getWholeSourceForWorker({ source });

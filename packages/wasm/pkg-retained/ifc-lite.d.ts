@@ -1517,11 +1517,12 @@ export class IfcAPI {
      */
     setGlobalInstancePlan(source_ids: Uint32Array | number[], counts: Uint32Array | number[]): void;
     /**
-     * Plan content keys in the streaming pre-pass of THIS instance: hash the
-     * jobs' geometry items in doubling stages (the first wave dispatches before
-     * the rest is hashed), ship each job's `planIndex` with its chunk and close
-     * with a `global-key-plan` event. Off by default; off leaves the pre-pass
-     * events unchanged.
+     * Plan content keys in the streaming pre-pass of THIS instance: emit a
+     * `global-key-plan` event before the first dispatch (the first wave's
+     * counts), each job's `planIndex` with its chunk, and a closing
+     * `global-key-plan-complete` event with the final counts. The jobs are hashed
+     * in doubling stages, so the first wave dispatches before the rest is
+     * hashed. Off by default; off leaves the pre-pass events unchanged.
      */
     setGlobalKeyPlanning(on: boolean): void;
     /**

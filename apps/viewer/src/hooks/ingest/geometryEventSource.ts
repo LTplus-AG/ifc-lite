@@ -114,24 +114,26 @@ export function openGeometryEvents(kernel: GeometryKernelLoad, request: Geometry
 }
 
 function adaptiveEvents(request: GeometryEventRequest): AsyncIterable<StreamingGeometryEvent> {
-  return request.processor.processAdaptive(request.view, adaptiveGeometryOptions({
-    fileSizeMB: request.fileSizeMB,
-    signal: request.signal,
-    stallPhaseHandle: request.stallPhaseHandle,
-    existingSab: request.existingSab,
-    // Federated adds share the anchor's RTC origin so all models sit in
-    // one coordinate space (pixel-perfect alignment, no post-shift).
-    sharedRtcOffset: request.sharedRtcOffset,
-    // Let a geometry worker finish before materializing large parser
-    // reference arrays. Small loads still receive immediately.
-    // Refusal counts and malformed-stop diagnostics remain attached.
-    onEntityIndex: request.onEntityIndex,
-    sourceFingerprint: request.sourceFingerprint,
-    // `?geomWorkers=N` A/B knob — overrides the cores/memory worker-
-    // count heuristic so the host's thermal sweet spot can be measured.
-    // Still clamped to the memory budget by the engine. Geometry output
-    // is unaffected by the count (disjoint deterministic element slices).
-    workerCountOverride: getGeomWorkerOverride(),
-    trace: request.trace,
-  }));
+  return request.processor.processAdaptive(request.view, {
+    ...adaptiveGeometryOptions({
+      fileSizeMB: request.fileSizeMB,
+      signal: request.signal,
+      stallPhaseHandle: request.stallPhaseHandle,
+      existingSab: request.existingSab,
+      // Federated adds share the anchor's RTC origin so all models sit in
+      // one coordinate space (pixel-perfect alignment, no post-shift).
+      sharedRtcOffset: request.sharedRtcOffset,
+      // Let a geometry worker finish before materializing large parser
+      // reference arrays. Small loads still receive immediately.
+      // Refusal counts and malformed-stop diagnostics remain attached.
+      onEntityIndex: request.onEntityIndex,
+      sourceFingerprint: request.sourceFingerprint,
+      // `?geomWorkers=N` A/B knob — overrides the cores/memory worker-
+      // count heuristic so the host's thermal sweet spot can be measured.
+      // Still clamped to the memory budget by the engine. Geometry output
+      // is unaffected by the count (disjoint deterministic element slices).
+      workerCountOverride: getGeomWorkerOverride(),
+      trace: request.trace,
+    }),
+  });
 }

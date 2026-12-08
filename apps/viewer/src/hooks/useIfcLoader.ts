@@ -1415,10 +1415,9 @@ export function useIfcLoader() {
       // on this load's clock so the benchmark can measure the fast-path wait.
       if (fastRun) trace.milestone('geometry.fastPathClaim');
       let fastPathUsed = fastRun !== null;
-      const geometryPoolExpected = canRunWorkerPool()
+      const geometryWillEmitEntityIndex =
+        !fastRun && useParserWorker && canRunWorkerPool()
         && fileSizeMB >= ADAPTIVE_SYNC_THRESHOLD_MB && geometryKernel.kind === 'exact';
-      if (!fastRun && !geometryPoolExpected) trace.milestone('geometry.noWorkerPool');
-      const geometryWillEmitEntityIndex = !fastRun && useParserWorker && geometryPoolExpected;
 
       const startDataModelParsing = () => {
         if (metadataAbort.signal.aborted || isStale()) {
@@ -1582,7 +1581,6 @@ export function useIfcLoader() {
           onEntityIndex: parserEntityIndexHandoff, sourceFingerprint, trace, modelId, activity, fastRun,
           onFastPathFallback: () => {
             fastPathUsed = false;
-            if (!geometryPoolExpected) trace.milestone('geometry.noWorkerPool');
           },
         });
 

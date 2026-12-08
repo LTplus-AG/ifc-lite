@@ -9,6 +9,7 @@ import { ViewerBenchmarkPage, ViewerBenchmarkMetrics } from './viewer-benchmark-
 import { readGpuHealth, type GpuHealth } from './gpu-health';
 import { withBenchmarkFailureDiagnostics } from './benchmark-failure-diagnostics';
 import { measureInteractionCommits, type InteractionCommits } from './interaction-commits';
+import { firstBatchComparable, firstBatchSource } from '../../scripts/lib/benchmark-first-batch.js';
 
 interface ViewerBenchmarkResult {
   file: string;
@@ -106,7 +107,7 @@ function checkThresholds(
   for (const metricName of kpiMetrics) {
     if (metricName === 'firstBatchWaitMs' && (
       firstBatchWaitSource === 'not-applicable' ||
-      (firstBatchWaitSource !== null && firstBatchWaitSource !== baselineFirstBatchWaitSource)
+      !firstBatchComparable(firstBatchWaitSource, baselineFirstBatchWaitSource ?? null)
     )) continue;
     const currentValue = metrics[metricName];
     const baselineValue = baseline[metricName];
@@ -214,12 +215,16 @@ test.describe('Viewer Performance Benchmarks', () => {
       const countCohort = benchmarkPage.getUploadMode() === 'count';
       const baselineEntry = baseline[fileName];
       const baselineMetrics = countCohort ? null : baselineEntry?.metrics || null;
-      const baselineFirstBatchWaitSource = baselineEntry && Object.prototype.hasOwnProperty.call(baselineEntry, 'firstBatchWaitSource')
-        ? baselineEntry.firstBatchWaitSource
-        : 'geometry-pool';
+      const baselineFirstBatchWaitSource = firstBatchSource(baselineEntry);
 
       // Check thresholds
-      const thresholdResult = checkThresholds(metrics, baselineMetrics, thresholds, firstBatchWaitSource, baselineFirstBatchWaitSource);
+      const thresholdResult = checkThresholds(
+        metrics,
+        baselineMetrics,
+        thresholds,
+        firstBatchWaitSource,
+        baselineFirstBatchWaitSource,
+      );
 
       // Log results
       console.log(`\n${'='.repeat(80)}`);
@@ -234,6 +239,7 @@ test.describe('Viewer Performance Benchmarks', () => {
       console.log(`\n--- Geometry Streaming ---`);
       console.log(`  Model Open: ${metrics.modelOpenMs?.toFixed(0) || 'N/A'} ms`);
       console.log(`  First Batch Wait: ${metrics.firstBatchWaitMs?.toFixed(0) || 'N/A'} ms`);
+      console.log(`  First Batch Wait Source: ${firstBatchWaitSource ?? 'unknown'}`);
       console.log(`  First Append Batch: ${metrics.firstAppendGeometryBatchMs?.toFixed(0) || 'N/A'} ms`);
       console.log(`  First Visible Geometry: ${metrics.firstVisibleGeometryMs?.toFixed(0) || 'N/A'} ms`);
       console.log(`  Stream Complete: ${metrics.streamCompleteMs?.toFixed(0) || 'N/A'} ms`);
@@ -275,8 +281,11 @@ test.describe('Viewer Performance Benchmarks', () => {
         for (const metricName of comparisonMetrics) {
           if (metricName === 'firstBatchWaitMs' && (
             firstBatchWaitSource === 'not-applicable' ||
-            (firstBatchWaitSource !== null && firstBatchWaitSource !== baselineFirstBatchWaitSource)
-          )) continue;
+            !firstBatchComparable(firstBatchWaitSource, baselineFirstBatchWaitSource ?? null)
+          )) {
+            console.log(`  ${metricName}: NOT COMPARED (${firstBatchWaitSource ?? 'unknown'} vs ${baselineFirstBatchWaitSource ?? 'unknown'})`);
+            continue;
+          }
           const currentValue = metrics[metricName];
           const baselineValue = baselineMetrics[metricName];
           if (currentValue !== null && baselineValue !== null && baselineValue > 0) {

@@ -29,6 +29,7 @@ import {
   validateStepEntityBody,
   validateStepHeaderStatement,
 } from './ifc5-step-scan.js';
+import { checkAmbiguousPathEdits, validAmbiguousPaths } from './ifc5-step-ambiguous.js';
 import { pruneDeletedStepRecords } from './ifc5-step-prune.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 
@@ -100,7 +101,8 @@ function isStepHeader(value: unknown): value is IfcxStepHeader {
   return typeof obj.schemaVersion === 'string'
     && Array.isArray(obj.statements)
     && obj.statements.every((s) => typeof s === 'string')
-    && (obj.encoding === undefined || obj.encoding === 'utf8' || obj.encoding === 'latin1');
+    && (obj.encoding === undefined || obj.encoding === 'utf8' || obj.encoding === 'latin1')
+    && validAmbiguousPaths(obj.ambiguousPaths);
 }
 
 function isStepInstance(value: unknown): value is IfcxStepInstance {
@@ -255,7 +257,7 @@ export function exportIfcxToStep(
     );
   }
 
-  const composed = applyEdits && instanceByPath.size > 0
+  const composed = applyEdits && (instanceByPath.size > 0 || header.ambiguousPaths?.length)
     ? composeIfcx({
       ...file,
       // Pure STEP record chunks never participate in IFCX inheritance/hierarchy.
@@ -263,6 +265,7 @@ export function exportIfcxToStep(
     })
     : null;
 
+  if (composed) checkAmbiguousPathEdits(header, composed);
   const rootedTypes = composed ? getIfcRootTypes() : null;
   let reconciledEditCount = 0;
   const deletedIds = new Set<number>();
@@ -330,6 +333,7 @@ export function exportIfcxToStep(
     records.push({ id: instance.id, order: order++, line });
   }
 
+  const markedPaths = new Set(header.ambiguousPaths?.map(({ path }) => path));
   const tombstonedPaths = new Set(applyEdits
     ? [...deletedFlagByPath].filter(([, deleted]) => deleted).map(([path]) => path)
     : []);
@@ -349,7 +353,7 @@ export function exportIfcxToStep(
         if (globalId && tombstonedPaths.has(globalId)) {
           throw new Error(`Cannot reconcile IFCX tombstone "${globalId}" for chunked STEP entity #${id}.`);
         }
-        if (globalId && laterAttributeEdits.has(globalId)) {
+        if (globalId && !markedPaths.has(globalId) && laterAttributeEdits.has(globalId)) {
           throw new Error(`Cannot reconcile IFCX attribute edits for chunked STEP entity #${id} at "${globalId}".`);
         }
       }

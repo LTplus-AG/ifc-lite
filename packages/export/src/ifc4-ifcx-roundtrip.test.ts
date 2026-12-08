@@ -205,6 +205,10 @@ describe('IFC4 -> IFCX -> IFC4 lossless round-trip', () => {
     renamed.data.pop();
     renamed.data.splice(renamed.data.findIndex((node) => node.attributes?.[IFCX_STEP_HEADER]), 0, renameLayer);
     expect(() => exportApi.exportIfcxToStep(renamed)).toThrow(/attribute edits for chunked STEP entity/);
+    renamed.data.splice(renamed.data.indexOf(renameLayer), 1, {
+      ...renameLayer, attributes: { ...renameLayer.attributes, 'bsi::ifc::class': { code: 'IfcWall' } },
+    });
+    expect(() => exportApi.exportIfcxToStep(renamed)).toThrow(/attribute edits for chunked STEP entity/);
     const chunk = renamed.data.find((node) => node.attributes?.[IFCX_STEP_RECORDS]);
     if (!chunk) throw new Error('Expected a STEP provenance chunk');
     renamed.data.push({ path: chunk.path, attributes: { [IFCLITE_ATTR.DELETED]: true } });

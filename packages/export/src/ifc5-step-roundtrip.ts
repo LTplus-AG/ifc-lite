@@ -16,7 +16,7 @@
 
 import { asSourceBytes, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import type { IfcxNode, IfcxSchema } from '@ifc-lite/ifcx';
+import { composeIfcx, type IfcxNode, type IfcxSchema } from '@ifc-lite/ifcx';
 import { readStepSlots, replaceStepArgument } from './step-argument-parser.js';
 import { getIfcRootTypes } from './subset-roots.js';
 import { StepExporter } from './step-exporter.js';
@@ -34,6 +34,7 @@ export interface IfcxStepHeader {
   schemaVersion: string;
   encoding?: 'utf8' | 'latin1';
   statements: string[];
+  ambiguousPaths?: Array<{ path: string; name?: string; description?: string }>;
 }
 
 export interface IfcxStepInstance {
@@ -53,6 +54,13 @@ const IFCX_STEP_SCHEMAS: Record<string, IfcxSchema> = {
           schemaVersion: { dataType: 'String' },
           encoding: { optional: true, dataType: 'Enum', enumRestrictions: { options: ['utf8', 'latin1'] } },
           statements: { dataType: 'Array', arrayRestrictions: { value: { dataType: 'String' } } },
+          ambiguousPaths: { optional: true, dataType: 'Array', arrayRestrictions: { value: {
+            dataType: 'Object', objectRestrictions: { values: {
+              path: { dataType: 'String' },
+              name: { optional: true, dataType: 'String' },
+              description: { optional: true, dataType: 'String' },
+            } },
+          } } },
         },
       },
     },
@@ -173,6 +181,7 @@ export function attachStepRoundtrip(
 
   const rootedTypes = getIfcRootTypes();
   const remaining: string[] = [];
+  const ambiguousPaths = new Set<string>();
   for (const { id, body } of scanned.records) {
     const targetNode = emittedNodeByExpressId.get(id);
     if (targetNode && pathCounts.get(targetNode.path) === 1) {
@@ -196,6 +205,7 @@ export function attachStepRoundtrip(
       }
       attrs[IFCX_STEP_INSTANCE] = instance;
     } else {
+      if (targetNode) ambiguousPaths.add(targetNode.path);
       remaining.push(`#${id}=${body}`);
     }
   }
@@ -211,6 +221,16 @@ export function attachStepRoundtrip(
       return readStepSlots(line)?.type === 'FILE_NAME' ? replaceStepArgument(line, 1, bakedStamp)?.slice(3) ?? stmt : stmt;
     }),
   };
+  if (ambiguousPaths.size) {
+    const composed = composeIfcx({ header: { id: '', ifcxVersion: 'ifcx_alpha', dataVersion: '', author: '', timestamp: '' }, imports: [], schemas: {}, data: nodes });
+    headerValue.ambiguousPaths = [...ambiguousPaths].map((path) => {
+      const attrs = composed.get(path)?.attributes;
+      const name = attrs?.get('bsi::ifc::prop::Name');
+      const description = attrs?.get('bsi::ifc::prop::Description');
+      return { path, name: typeof name === 'string' ? name : undefined,
+        description: typeof description === 'string' ? description : undefined };
+    });
+  }
   nodes.push({
     path: uniquePath(occupied, 'ifclite-step-header'),
     attributes: { [IFCX_STEP_HEADER]: headerValue },

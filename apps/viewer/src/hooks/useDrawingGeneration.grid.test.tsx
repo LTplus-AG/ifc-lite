@@ -105,7 +105,8 @@ interface Scene {
   displayOptions?: typeof DISPLAY_OPTIONS;
   panelVisible?: boolean;
   /** The parsed store as a federated model with this id offset and displayed IFC translation. */
-  owner?: { idOffset?: number; translation?: [number, number, number] };
+  owner?: { idOffset?: number; translation?: [number, number, number]; visible?: boolean };
+  lensHidden?: Set<number>;
 }
 
 interface DrawingOutcome {
@@ -135,10 +136,10 @@ async function runDrawing(scene: Scene = {}): Promise<DrawingOutcome> {
   const models = new Map();
   const placements = new Map();
   if (scene.owner) {
-    models.set('m', { ...fixtureModel('m', { idOffset: scene.owner.idOffset }), ifcDataStore: store });
+    models.set('m', { ...fixtureModel('m', { idOffset: scene.owner.idOffset }), ifcDataStore: store, visible: scene.owner.visible ?? true });
     placements.set('m', { translation: scene.owner.translation ?? [0, 0, 0], rotation: ZERO_ROTATION, locked: false });
   }
-  useViewerStore.setState({ models, activeModelId: null, ifcDataStore: store, geometryResult: result, loading: false, modelPlacement: { ...emptyPlacementState(), placements } } as never);
+  useViewerStore.setState({ models, activeModelId: null, ifcDataStore: store, geometryResult: result, loading: false, modelPlacement: { ...emptyPlacementState(), placements }, lensHiddenIds: scene.lensHidden ?? new Set() } as never);
   let resolvePublished: (() => void) | null = null;
   const published = new Promise<void>((resolve) => { resolvePublished = resolve; });
   let run: (() => Promise<void>) | null = null;
@@ -216,6 +217,11 @@ describe('IfcGridAxis in the plan (#12776)', () => {
     const owner = { idOffset: 1000 };
     assert.deepEqual(await grid(PLAN_AXIS, { owner, hidden: new Set([AXIS + 1000]) }), []);
     assert.equal((await grid(PLAN_AXIS, { owner, hidden: new Set([AXIS]) })).length, 1);
+  });
+
+  it('drops the grid of a hidden model and an axis a lens hides', async () => {
+    assert.deepEqual(await grid(PLAN_AXIS, { owner: { visible: false } }), []);
+    assert.deepEqual(await grid(PLAN_AXIS, { owner: { idOffset: 1000 }, lensHidden: new Set([AXIS + 1000]) }), []);
   });
 
   it('moves the grid with its model\'s displayed placement, like the cut meshes', async () => {

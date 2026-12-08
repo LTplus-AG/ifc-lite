@@ -17,11 +17,11 @@ import { toRenderTranslation } from '@/lib/model-placement/translation';
 function gridOwner(
   { models, modelPlacement }: ReturnType<typeof useViewerStore.getState>,
   store: object | null,
-): { modelId: string; offset: [number, number, number] } {
+): { modelId: string; visible: boolean; offset: [number, number, number] } {
   for (const [modelId, model] of models) {
-    if (model.ifcDataStore === store) return { modelId, offset: toRenderTranslation(displayedTranslation(modelPlacement, modelId)) };
+    if (model.ifcDataStore === store) return { modelId, visible: model.visible !== false, offset: toRenderTranslation(displayedTranslation(modelPlacement, modelId)) };
   }
-  return { modelId: 'legacy', offset: [0, 0, 0] };
+  return { modelId: 'legacy', visible: true, offset: [0, 0, 0] };
 }
 
 /**
@@ -56,7 +56,7 @@ export function gridAxesFromLines(lines: readonly SymbolicDrawingLine[]): GridAx
  * A plan draws every visible axis; a cardinal vertical section draws a vertical line and
  * bubble where the plane crosses each one, not limited by the annotation depth slab. A
  * face-pick custom plane draws none. The grid is a reference layer (apps/viewer/AGENTS.md, #8767):
- * hiding an axis and the Grid class toggle apply, isolation does not. Once the symbolic stream is parsed the drawing owns
+ * hiding an axis (lens hides too), hiding its model and the Grid class toggle apply, isolation does not. Once the symbolic stream is parsed the drawing owns
  * the grid of `store`: `gridSymbols` is set even when empty, so the annotation overlay does not
  * add back the axes hidden here.
  */
@@ -80,10 +80,13 @@ export function drawingWithGrid(
   const owned: Drawing2D = { ...drawing, gridSymbols: [] };
   const state = useViewerStore.getState();
   if (state.typeVisibility?.ifcGrid === false) return owned;
-  const { modelId, offset: [dx, dy, dz] } = gridOwner(state, view.store);
+  const { modelId, visible, offset: [dx, dy, dz] } = gridOwner(state, view.store);
+  if (!visible) return owned;
+  // Hides and lens hides apply, as on the 3D grid overlay.
+  const hidden = (id: number) => view.hiddenIds.has(id) || state.lensHiddenIds.has(id);
   const shift = (p: GridAxisWorld['start']) => ({ x: p.x + dx, y: p.y + dy, z: p.z + dz });
   const axes = gridAxesFromLines(symbolicLines)
-    .filter((axis) => !view.hiddenIds.has(toGlobalIdFromModels(state.models, modelId, axis.entityId)))
+    .filter((axis) => !hidden(toGlobalIdFromModels(state.models, modelId, axis.entityId)))
     .map((axis) => ({ ...axis, start: shift(axis.start), end: shift(axis.end) }));
   if (axes.length === 0) return owned;
   if (view.axis === 'y') return withGridSymbols(owned, planGridSymbols(axes, view.flipped));

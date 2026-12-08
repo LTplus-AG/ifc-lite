@@ -172,7 +172,20 @@ async function exportFile(
   overridesEnabled = false,
 ): Promise<string> {
   useViewerStore.setState({ models: new Map() });
-  const wantType = mode === 'pdf' ? 'application/pdf' : 'image/svg+xml';
+  const wantType = mode === 'pdf' || mode === 'sheet-pdf' ? 'application/pdf' : 'image/svg+xml';
+  // The sheet PDF is written as vector (#12763): read the sheet SVG where svg2pdf parses it.
+  const sheetSvg: { value: string | null } = { value: null };
+  const originalParse = DOMParser.prototype.parseFromString;
+  const pdfWindow = window as Window & { jspdf?: unknown };
+  const priorJspdf = pdfWindow.jspdf;
+  if (mode === 'sheet-pdf') {
+    DOMParser.prototype.parseFromString = function (this: DOMParser, text: string, type: DOMParserSupportedType) {
+      if (type === 'image/svg+xml') sheetSvg.value = text;
+      return originalParse.call(this, text, type);
+    };
+    // svg2pdf's Node entry looks for its jsPDF dependency on the DOM window.
+    pdfWindow.jspdf = await import('jspdf');
+  }
   const container = document.createElement('div');
   document.body.appendChild(container);
   let root: Root | null = null;
@@ -203,12 +216,18 @@ async function exportFile(
       blob = await saved;
     });
     assert.ok(blob, `expected ${mode} export to emit a Blob`);
+    if (mode === 'sheet-pdf') {
+      assert.ok(sheetSvg.value, 'expected the vector sheet writer to parse the sheet SVG');
+      return sheetSvg.value;
+    }
     const bytes = new Uint8Array(await (blob as Blob).arrayBuffer());
     let text = '';
     for (let i = 0; i < bytes.length; i++) text += String.fromCharCode(bytes[i]);
     return text;
   } finally {
     URL.createObjectURL = originalCreate;
+    DOMParser.prototype.parseFromString = originalParse;
+    pdfWindow.jspdf = priorJspdf;
     if (root) await act(async () => { (root as Root).unmount(); });
     container.remove();
   }

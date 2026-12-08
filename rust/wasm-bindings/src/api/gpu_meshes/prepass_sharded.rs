@@ -76,6 +76,16 @@ pub(super) fn set_stream_meta_props(
     };
 }
 
+/// Byte offsets as a `Uint32Array` (shard offsets fit the u32 column ceiling).
+fn offsets_u32(offsets: &[usize]) -> js_sys::Uint32Array {
+    let out = js_sys::Uint32Array::new_with_length(offsets.len() as u32);
+    for (i, &offset) in offsets.iter().enumerate() {
+        debug_assert!(offset <= u32::MAX as usize, "shard offset exceeds the u32 column ceiling");
+        out.set_index(i as u32, offset as u32);
+    }
+    out
+}
+
 #[wasm_bindgen]
 impl IfcAPI {
     /// SPIKE (sharded pre-pass): scan the entity index over a single byte range.
@@ -176,21 +186,12 @@ impl IfcAPI {
         // report ONCE on the canonical viewer path, instead of returning an
         // apparently clean, incomplete model. No console line from here: a
         // per-shard report is exactly the false alarm #3430 retracted.
-        let refusals = js_sys::Uint32Array::new_with_length(oversized_id_starts.len() as u32);
-        for (i, &offset) in oversized_id_starts.iter().enumerate() {
-            debug_assert!(
-                offset <= u32::MAX as usize,
-                "refusal offset exceeds the u32 column ceiling"
-            );
-            refusals.set_index(i as u32, offset as u32);
-        }
-        crate::api::set_js_prop(&result, "oversizedIdStarts", &refusals);
+        crate::api::set_js_prop(&result, "oversizedIdStarts", &offsets_u32(&oversized_id_starts));
         // Start bytes of records the scanner dropped as malformed. A window
         // scan (out of core) that cuts a record re-hunts from inside it and
         // can mint records from string text, so the host refuses a non-EOF
         // window holding one. The whole-file path never reads this column.
-        let malformed: Vec<u32> = scan.malformed_starts.iter().map(|&o| o as u32).collect();
-        crate::api::set_js_prop(&result, "malformedStarts", &js_sys::Uint32Array::from(malformed.as_slice()));
+        crate::api::set_js_prop(&result, "malformedStarts", &offsets_u32(&scan.malformed_starts));
         super::prepass_sparse::attach_shard_type_columns(&result, scan.type_indices, scan.type_strings);
         result.into()
     }

@@ -781,6 +781,18 @@ fn touching(closed: &str) -> String {
 fn a_closed_set_whose_two_solids_touch_at_one_point_is_refused_12565() {
     let error = convert("IFC4", &touching(".T.")).unwrap_err();
     assert_eq!(error, "Cannot convert #11 (IFCTRIANGULATEDFACESET) to IFC2X3: its closed faces touch at a point without sharing an edge there, and an IfcClosedShell must be a 2-manifold");
+    // A third cube apart from both splits the set into patches; the touching pair is still refused.
+    let shifted: Vec<String> = CUBE_TRIANGLES[1..CUBE_TRIANGLES.len() - 1]
+        .split(',')
+        .map(|t| {
+            let n: String = t.chars().filter(char::is_ascii_digit).collect();
+            t.replace(&n, &(n.parse::<u32>().unwrap() + 15).to_string())
+        })
+        .collect();
+    let third = touching(".T.")
+        .replace("(1.,2.,2.)))", "(1.,2.,2.),(5.,0.,0.),(6.,0.,0.),(6.,1.,0.),(5.,1.,0.),(5.,0.,1.),(6.,0.,1.),(6.,1.,1.),(5.,1.,1.)))")
+        .replace("(11,12,15))", &format!("(11,12,15),{})", shifted.join(",")));
+    assert_eq!(convert("IFC4", &third).unwrap_err(), error);
     // A representation written first over it and a set that converts is left to the set's refusal, which names the cause.
     let shared = touching(".T.")
         .replace("#10=", "#9=IFCSHAPEREPRESENTATION(#2,'Body','Tessellation',(#11,#13));\n#10=")

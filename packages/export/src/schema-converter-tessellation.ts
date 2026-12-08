@@ -151,11 +151,11 @@ export class TessellationConversion {
         if (typeof why === 'string') { this.refused.set(id, why); continue; }
         // A declared closed set must still meet each edge once each way, and be one 2-manifold shell.
         const closes = closed === '.T.' && !why.opened ? shell(why.faces, this.points(points) as readonly Point[]) : 'open';
+        // Parts touching at a point are refused even beside a separate part: the policy is the contact's, not the patch count's.
+        if (closes === 'touching') { this.refused.set(id, TOUCHING); continue; }
         const opened = closed === '.T.' && closes === 'open';
         const split = closed === '.T.' && !opened && patches(why.faces).length > 1;
-        const solid = closed === '.T.' && !opened && !split;
-        if (solid && closes === 'touching') { this.refused.set(id, TOUCHING); continue; }
-        this.sets.set(id, { kind: solid ? 'brep' : 'surface', unset: closed === '$', opened, split, lossy: why.left > 0 || why.innerLeft > 0 });
+        this.sets.set(id, { kind: closed === '.T.' && !opened && !split ? 'brep' : 'surface', unset: closed === '$', opened, split, lossy: why.left > 0 || why.innerLeft > 0 });
         if (where.normals >= 0 && !slotUnset(slots[where.normals])) this.normals++;
       }
     }

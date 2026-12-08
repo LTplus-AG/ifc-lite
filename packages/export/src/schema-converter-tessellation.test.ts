@@ -641,6 +641,10 @@ ${shape(12, '#11')}`;
 #11=IFCTRIANGULATEDFACESET(#10,$,${closed},(${CUBE_TRIANGLES.slice(1, -1)},(7,10,9),(7,11,10),(12,13,14),(12,14,15),(7,9,13),(7,13,12),(9,10,14),(9,14,13),(10,11,15),(10,15,14),(11,7,12),(11,12,15)),$);
 ${shape(12, '#11')}`;
     await expect(convert(touching('.T.'))).rejects.toThrow('Cannot convert #11 (IFCTRIANGULATEDFACESET) to IFC2X3: its closed faces touch at a point without sharing an edge there, and an IfcClosedShell must be a 2-manifold.');
+    // A third cube apart from both splits the set into patches; the touching pair is still refused.
+    const third = touching('.T.').replace('(1.,2.,2.)))', '(1.,2.,2.),(5.,0.,0.),(6.,0.,0.),(6.,1.,0.),(5.,1.,0.),(5.,0.,1.),(6.,0.,1.),(6.,1.,1.),(5.,1.,1.)))')
+      .replace('(11,12,15))', `(11,12,15),${CUBE_TRIANGLES.slice(1, -1).replace(/\d+/g, (i) => String(Number(i) + 15))})`);
+    await expect(convert(third)).rejects.toThrow('Cannot convert #11 (IFCTRIANGULATEDFACESET) to IFC2X3: its closed faces touch');
     const report = analyzeConversionLoss(await parse(model('IFC4', touching('.T.'))), 'IFC4', 'IFC2X3');
     expect(report.entries.find((e) => e.sourceType === 'IFCTRIANGULATEDFACESET')).toMatchObject({ kind: 'blocked', expressIds: [11] });
     expect(report.hasBlocking).toBe(true);

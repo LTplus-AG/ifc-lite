@@ -206,18 +206,18 @@ impl<'a> Index<'a> {
             let Some(plan) = plan else { continue };
             // A declared closed set must still meet each edge once each way, and be one 2-manifold shell.
             let closes = if closed == ".T." && !plan.opened { shell(&plan.faces, &list) } else { Shell::Open };
+            // Parts touching at a point are refused even beside a separate part: the policy is the contact's, not the patch count's.
+            if closes == Shell::Touching {
+                refused.push(Refusal { id, entity_type: if triangles { TRIANGULATED } else { POLYGONAL }, points, face_records });
+                continue;
+            }
             let opened = closed == ".T." && closes == Shell::Open;
             let split = closed == ".T."
                 && !opened
                 && crate::schema_tessellation::patches(&plan.faces).len() > 1;
-            let solid = closed == ".T." && !opened && !split;
-            if solid && closes == Shell::Touching {
-                refused.push(Refusal { id, entity_type: if triangles { TRIANGULATED } else { POLYGONAL }, points, face_records });
-                continue;
-            }
             sets.push(Set {
                 id,
-                closed: solid,
+                closed: closed == ".T." && !opened && !split,
                 opened,
                 split,
                 unset: closed == "$",

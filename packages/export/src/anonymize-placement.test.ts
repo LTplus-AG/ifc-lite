@@ -386,4 +386,33 @@ describe('applyPlacementAnonymization (anonymized isolated export, #2934)', () =
     expect(result.zeroedPlacements).toHaveLength(0);
     expect(result.warnings.join('\n')).toContain('PlacementRelTo cycle');
   });
+
+  it('zeroes a root placement whose coordinate list carries surrounding STEP comments (#12740)', async () => {
+    const commented = chainModel(1, false).replace(
+      'IFCCARTESIANPOINT((1000.,2000.,30.))',
+      'IFCCARTESIANPOINT(/* c */(/* a */1000.,/* b */2000.,30.)/* d */)',
+    );
+    const store = await parse(commented);
+    const view = new MutablePropertyView(null, 'anonymize');
+    const editor = new StoreEditor(store, view);
+    const index = getEffectiveEntityIndex(store, view, true);
+    const includedIds = new Set([1, 2]);
+    const result = applyPlacementAnonymization(store, index, includedIds, editor, view);
+    expect(result.warnings).toEqual([]);
+    expect(result.zeroedPlacements).toEqual([{ expressId: 20, translation: [1000, 2000, 30] }]);
+
+    const content = decode(new StepExporter(store, view).export({
+      schema: store.schemaVersion,
+      subsetEntityIds: includedIds,
+      applyMutations: true,
+    }).content);
+    const rootLine = content.match(/^#20=IFCLOCALPLACEMENT\(([^)]*)\);$/m);
+    expect(rootLine).not.toBeNull();
+    const newAxisId = +rootLine![1].split(',')[1].replace('#', '');
+    const newAxisLine = content.match(new RegExp(`^#${newAxisId}=IFCAXIS2PLACEMENT3D\\(([^)]*)\\);$`, 'm'));
+    expect(newAxisLine).not.toBeNull();
+    const newPointId = +newAxisLine![1].split(',')[0].replace('#', '');
+    expect(content).toContain(`#${newPointId}=IFCCARTESIANPOINT((0.,0.,0.));`);
+    expect(findDanglingRefs(content)).toEqual([]);
+  });
 });

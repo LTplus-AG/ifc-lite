@@ -14,8 +14,7 @@ import { destroyInstancedTemplateGpu, type InstancedTemplateGPU, type InstancedO
 import { invalidateInstancedRteDeltas } from './instanced-rte.js';
 import { materializeInstances } from './scene-instance-materialization.js';
 import { InstanceSuppression } from './scene-instance-suppression.js';
-import { createSceneBatch } from './scene-batch-upload.js';
-import { getGpuCodecFor, gpuCodec } from './gpu-codec-loader.js';
+import { createSceneBatch } from './scene-batch-upload.js'; import { getGpuCodecFor, gpuCodec } from './gpu-codec-loader.js';
 import { SceneSnapshotLifecycle, type SceneSnapshotHost } from './scene-snapshot-lifecycle.js';
 import type { CompactSceneStats, SceneCompact, SceneCompactHost } from './scene-compact.js';
 import { createCompactPages } from './compact-page-deps.js';
@@ -122,12 +121,8 @@ const coldResidencyDeps = {
  */
 export type { InstancedTemplateGPU } from './scene-instance-types.js';
 const EMPTY_INSTANCED_TEMPLATES: readonly InstancedTemplateGPU[] = [];
-
 export { computeFlushChunkEnd } from './scene-flush.js';
-
-const sceneCodecDevices = new WeakMap<Scene, GPUDevice>();
-const freeSceneCodec = (scene: Scene, dev = sceneCodecDevices.get(scene)): void => { gpuCodec?.free(dev); };
-
+const sceneCodecDevices = new WeakMap<Scene, GPUDevice>(), freeSceneCodec = (s: Scene, d = sceneCodecDevices.get(s)): void => { gpuCodec?.free(d); };
 export class Scene {
   private meshes: Mesh[] = [];
   private batchedMeshes: BatchedMesh[] = [];                        // flat render array (rebuilt from buckets)

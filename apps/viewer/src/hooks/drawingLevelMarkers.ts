@@ -37,8 +37,13 @@ export function drawingWithLevelMarkers(
   // Labels print in the project's length unit (metres per unit, `1` when undeclared).
   // Markers sit beside what Fit frames, so a detached far-off object on
   // either side neither stretches the datum lines nor drags Fit out to them.
-  return withLevelMarkers(drawing, storeys, {
-    labelUnitScale: getIfcLengthUnitScale(store),
-    anchorBounds: drawingFitBounds(drawing),
-  });
+  // The design grid (#12776) widens that frame, so markers sit clear of an axis outside the
+  // building and the datum lines reach every axis.
+  const { min, max } = drawingFitBounds(drawing);
+  const anchorBounds = { min: { ...min }, max: { ...max } };
+  for (const { bubbles } of drawing.gridSymbols ?? []) for (const { center, radius } of bubbles) {
+    anchorBounds.min.x = Math.min(anchorBounds.min.x, center.x - radius);
+    anchorBounds.max.x = Math.max(anchorBounds.max.x, center.x + radius);
+  }
+  return withLevelMarkers(drawing, storeys, { labelUnitScale: getIfcLengthUnitScale(store), anchorBounds });
 }

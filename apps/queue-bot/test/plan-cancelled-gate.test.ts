@@ -51,9 +51,29 @@ describe('dependency gate with cancelled jobs', () => {
     expect(result.memory.batches[0].failures?.['47829800411#1']).toMatchObject({ class: 'infra', action: 'rerun' });
   });
 
-  it.each(['failure', 'timed_out', null] as const)('preserves the unknown decision with a dependency conclusion of %s', (conclusion) => {
+  it.each(['failure', 'timed_out'] as const)('preserves the unknown decision with a dependency conclusion of %s', (conclusion) => {
     const failed = cancelledGateRun();
     failed.jobs.push(job('Node tests (shard 2/4)', conclusion));
+    expect(tick([failed]).memory.batches[0].failures?.['47829800411#1']).toMatchObject({ class: 'unknown', action: 'decide' });
+  });
+
+  it('keeps the gate unknown when its log download fails', () => {
+    const failed = cancelledGateRun();
+    delete failed.jobs[0].logExcerpt;
+    failed.jobs[0].logError = { stage: 'blob-fetch', status: 503 };
+    expect(tick([failed]).memory.batches[0].failures?.['47829800411#1']).toMatchObject({ class: 'unknown', action: 'decide' });
+  });
+
+  it('counts a sibling missing its conclusion in a completed run as cancelled', () => {
+    const failed = cancelledGateRun();
+    failed.jobs.push(job('Node tests (shard 2/4)', null));
+    expect(tick([failed]).actions).toContainEqual({ kind: 'rerunFailed', runId: failed.runId });
+  });
+
+  it('keeps the gate unknown while a sibling has no conclusion in an unfinished run', () => {
+    const failed = cancelledGateRun();
+    failed.status = 'in_progress';
+    failed.jobs.push(job('Node tests (shard 2/4)', null));
     expect(tick([failed]).memory.batches[0].failures?.['47829800411#1']).toMatchObject({ class: 'unknown', action: 'decide' });
   });
 

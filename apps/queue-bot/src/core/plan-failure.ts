@@ -99,7 +99,10 @@ export function handleFailure(ctx: PlanContext, b: BatchMemory, failed: FailedRe
 
 function classifyRequiredFailures(ctx: PlanContext, b: BatchMemory, result: FailedResult): Classification {
   const jobs = latestJobs(b.refSha ?? '', ctx.world.runs);
-  return classifyBatch(result.failed, ctx.policy, (job) => jobs.get(job.name)?.run.jobs ?? []);
+  return classifyBatch(result.failed, ctx.policy, (job) => {
+    const run = jobs.get(job.name)?.run;
+    return run?.jobs.map((sibling) => settledJob(sibling, run) ?? sibling) ?? [];
+  });
 }
 
 /**

@@ -125,7 +125,7 @@ Each signature is a case-insensitive regex. It is tested against `"<job>:<failed
 | `pr` | A named step failed, its log excerpt was read, and nothing points at the runner (a `flake-suspect` instead when `failure.rerun_unclassified_once` is on) |
 | `unknown` | Everything else, for example `timed_out`, a failure with no step information, or a failed job whose log excerpt could not be read and whose job/step name matched no signature |
 
-When `Build + WASM + Rust + Node` fails at `Gate on dependencies`, the classifier checks jobs from that run attempt against `queue_ref.fail_fast_jobs`. If the only blocking conclusions are cancellations, the gate is infra. The gate accepts skipped dependencies and can also reject an invalid native-adapter reuse verdict.
+When `Build + WASM + Rust + Node` fails at `Gate on dependencies`, the classifier checks jobs from that run attempt against `queue_ref.fail_fast_jobs`. The gate is infra if its log excerpt is available, the only blocking conclusions are cancellations, and there is no native-adapter reuse rejection in the log. The gate accepts skipped dependencies and can also reject an invalid native-adapter reuse verdict.
 
 **A missing excerpt is never evidence.** When a failed job's log could not be downloaded (or was not read because the tick's allowance of 3 excerpts ran out), only the `"<job>:<failed step>"` haystack is matched. If no signature matches there, the job is `unknown` (rule `no log excerpt (<stage> <status>)…`) and goes to the `classify_unknown` decision. It is never `pr` by the catch-all, nor a flake suspect through `rerun_unclassified_once`: on the live sandbox (run 46701751253) an exit-137 OOM kill was ejected as `pr` because its excerpt had silently failed to download.
 

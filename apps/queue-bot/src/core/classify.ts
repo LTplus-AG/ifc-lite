@@ -57,7 +57,7 @@ export function classifyJob(job: JobState, policy: QueuePolicy, siblings: readon
   if (job.conclusion === 'skipped') return { class: 'unknown', rule: 'required job skipped: its lane did not run' };
   const step = job.failedStep ?? '';
   if (isAggregate(job)) {
-    if (job.conclusion === 'failure' && job.name === 'Build + WASM + Rust + Node') {
+    if (job.conclusion === 'failure' && job.name === 'Build + WASM + Rust + Node' && job.logExcerpt) {
       const blockers = siblings.filter((sibling) =>
         jobNameMatches(sibling.name, policy.queueRef.failFastJobs) &&
         sibling.conclusion !== 'success' && sibling.conclusion !== 'skipped',
@@ -65,7 +65,7 @@ export function classifyJob(job: JobState, policy: QueuePolicy, siblings: readon
       // The gate can also reject a missing native-adapter reuse verdict.
       const reuseRejected = /^\s*(?:##\[error\]|::error[^\n]*::).*the native adapter was skipped/im;
       if (blockers.length > 0 && blockers.every((sibling) => sibling.conclusion === 'cancelled') &&
-          !reuseRejected.test(job.logMarker ?? '') && !reuseRejected.test(job.logExcerpt ?? '')) {
+          !reuseRejected.test(job.logMarker ?? '') && !reuseRejected.test(job.logExcerpt)) {
         return { class: 'infra', rule: 'dependency gate failed only on cancelled jobs' };
       }
     }

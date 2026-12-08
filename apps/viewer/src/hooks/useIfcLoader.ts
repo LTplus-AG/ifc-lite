@@ -27,7 +27,7 @@ import { placementSourceIdentity } from '@/lib/model-placement/source-identity';
 import { IfcParser, detectFormat, unwrapIfcZipWithResources, type IfcDataStore } from '@ifc-lite/parser';
 import { attachTextureBitmaps, type TextureBitmapStore } from '../utils/textureResources.js';
 import { modelAppearanceAssets } from '../lib/appearance/model-assets.js';
-import { WorkerParser } from '@ifc-lite/parser/browser';
+import type { WorkerParser } from '@ifc-lite/parser/browser';
 import { createModelLoadCompletion } from './ingest/modelLoadCompletion.js';
 import { pendingPrimarySession, waitForPrimaryInitialization } from './ingest/pendingPrimarySession.js';
 import { beginGeometryKernel, runPickStart, claimFastGeometry, ADAPTIVE_SYNC_THRESHOLD_BYTES } from './ingest/geometryEventSource.js';
@@ -97,7 +97,7 @@ import { inspectGaussianAdmission } from './ingest/gaussianAdmission.js';
 import { loadGaussianCapture } from './ingest/gaussianLoad.js';
 import { detectPointCloudFormat } from './ingest/pointCloudFormat.js';
 import { bindPointCloudIdentity } from './ingest/pointCloudIdentity.js';
-import { pointCloudSpatialReferenceFromMetadata, preparePointCloudSpatialLoad } from './ingest/pointCloudSpatialLoad.js';
+import { pointCloudSpatialReferenceFromMetadata, preparePointCloudSpatialLoad, settlePointCloudLoadFailure } from './ingest/pointCloudSpatialLoad.js';
 import { removePointCloudScanCache } from './ingest/pointCloudScanCache.js';
 import { stopCopcLodStream } from './ingest/copc/copcLodStream.js';
 import { getGlobalRenderer } from './useBCF.js';
@@ -873,9 +873,24 @@ export function useIfcLoader() {
         // metres by spec (ASTM E2807) and PCD/PLY/PTS/XYZ have no format
         // convention so metres is the documented assumption here too.
         const sourceUnit: PointCloudSourceUnit = format === 'las' || format === 'laz' ? 'mapUnit' : 'metre';
-        let { sourceSpatialReference, alignment } = await preparePointCloudSpatialLoad(
-          file, format, sourceUnit, () => isCurrent(),
-        );
+        const onPointCloudCancelled = () => {
+          activity.cancelled = true;
+          useViewerStore.getState().noteLoadCancelled();
+          setError(null);
+        };
+        const updatePointCloudError = (loadError: string) => updateModel(modelId, { loadState: 'error', loadError });
+        let spatialLoad: Awaited<ReturnType<typeof preparePointCloudSpatialLoad>>;
+        try {
+          spatialLoad = await preparePointCloudSpatialLoad(file, format, sourceUnit, () => isCurrent());
+        } catch (err) {
+          settlePointCloudLoadFailure(err, {
+            format, fileName: file.name, modelId, stage: 'preflight', isStale,
+            onCancelled: onPointCloudCancelled, updateModelError: updatePointCloudError, showLoadError, settleLoadUi,
+          });
+          return;
+        }
+        let { sourceSpatialReference } = spatialLoad;
+        const { alignment } = spatialLoad;
         // Publish alignment metadata only while this load owns the session.
         if (isStale()) return;
         const setAlignmentAvailable = useViewerStore.getState().setPointCloudAlignmentAvailable;
@@ -930,48 +945,19 @@ export function useIfcLoader() {
         try {
           await ingest.done;
         } catch (err) {
-          // Bail without touching store/UI state if a newer load
-          // session has already started — the more recent flow owns
-          // the spinner / model record now. Free the renderer handle
-          // so we don't leak the half-streamed asset.
-          if (isStale()) {
-            console.warn(
-              `[useIfc] pointcloud ingest rejected on stale session (handle=${ingest.rendererHandle.id}):`,
-              err,
-            );
-            renderer.removePointCloudAsset(ingest.rendererHandle);
-            // The stale asset never registers as a model, so the
-            // lifecycle hook can't drop its classification histogram —
-            // clear it here or the classes panel shows phantom counts.
-            setClassCounts(ingest.rendererHandle.id, null);
-            unregisterPointCloudAlignment(ingest.rendererHandle.id);
-            setAlignmentAvailable(hasRegisteredPointCloudAlignment());
-            removePointCloudScanCache(ingest.rendererHandle.id); stopCopcLodStream(ingest.rendererHandle.id);
-            clearOwnedCanceller();
-            return;
-          }
-          const message = err instanceof Error ? err.message : String(err);
-          // Distinguish a user-initiated abort from a real failure so
-          // the status bar shows "Cancelled" instead of a scary error.
-          const isAbort = err instanceof DOMException && err.name === 'AbortError';
-          if (isAbort) {
-            activity.cancelled = true;
-            useViewerStore.getState().noteLoadCancelled();
-            console.log(
-              `[useIfc] pointcloud ingest cancelled (model=${modelId}, handle=${ingest.rendererHandle.id})`,
-            );
-            updateModel(modelId, { loadState: 'error', loadError: 'cancelled' });
-            setError(null);
-          } else {
-            console.error(
-              `[useIfc] pointcloud ingest failed (format=${format}, model=${modelId}):`,
-              err,
-            );
-            updateModel(modelId, { loadState: 'error', loadError: message });
-            showLoadError(classifyLoadError(err) === 'invalid_input' ? formatLoadError(err) : `${format.toUpperCase()} parsing failed: ${message}`, `${format}_parse_failed`);
-          }
-          clearOwnedCanceller();
-          settleLoadUi(isAbort ? { phase: 'Cancelled', percent: 0 } : null);
+          settlePointCloudLoadFailure(err, {
+            format, fileName: file.name, modelId, stage: 'ingest', handleId: ingest.rendererHandle.id, isStale,
+            onStale: () => {
+              renderer.removePointCloudAsset(ingest.rendererHandle);
+              setClassCounts(ingest.rendererHandle.id, null);
+              unregisterPointCloudAlignment(ingest.rendererHandle.id);
+              setAlignmentAvailable(hasRegisteredPointCloudAlignment());
+              removePointCloudScanCache(ingest.rendererHandle.id); stopCopcLodStream(ingest.rendererHandle.id);
+              clearOwnedCanceller();
+            },
+            onCancelled: onPointCloudCancelled, updateModelError: updatePointCloudError,
+            showLoadError, onSettled: clearOwnedCanceller, settleLoadUi,
+          });
           return;
         }
         clearOwnedCanceller();
@@ -1322,7 +1308,17 @@ export function useIfcLoader() {
       // `ifc-lite_bg.wasm` from `import.meta.url`), so this is the one stage a
       // first-visit user can fail in before a single IFC byte is touched.
       loadStage = 'engine-init';
-      await trace.span('engine.init', () => Promise.all([geometryProcessor.init(), compactSizeForLoad().then((size) => { geometryProcessor.compactCellSize = size; })])); if (isStale()) return; // the compact code is fetched beside the engine (never for a small-file-tier source or a federated add); a load superseded during the wait stops here
+      // Fetch load-only parser code beside the engine. A failed chunk load
+      // still leaves the main-thread parser available for this request.
+      const [, , parserBrowser] = await trace.span('engine.init', () => Promise.all([
+        geometryProcessor.init(),
+        compactSizeForLoad().then((size) => { geometryProcessor.compactCellSize = size; }),
+        import('@ifc-lite/parser/browser').catch((error: unknown) => {
+          console.warn('[useIfc] Parser worker code unavailable:', error);
+          return null;
+        }),
+      ]));
+      if (isStale()) return;
       loadStage = 'parse';
       // Issue #924: enable RTC-invariant per-entity geometry fingerprints so
       // the model-compare feature can detect geometry changes. The hash rides
@@ -1330,7 +1326,13 @@ export function useIfcLoader() {
       // the O(verts) quantized hash, negligible next to tessellation.
       geometryProcessor.enableGeometryHashes();
 
-      const useParserWorker = WorkerParser.isSupported();
+      // Allocate (or reuse) a SharedArrayBuffer so the parser worker and
+      // the geometry workers read the same memory zero-copy. When
+      // `acquireFileBuffer` already streamed the file directly into a SAB
+      // (large-file entry path, issue #600), reuse it — no second copy.
+      // `WorkerParser.isSupported()` checks COI, SAB and Worker availability.
+      // The parser's UTF-8 reader handles SAB-backed views in Firefox too.
+      const useParserWorker = parserBrowser?.WorkerParser.isSupported() ?? false;
       let sharedSource: SharedArrayBuffer | null = null;
       if (useParserWorker) {
         if (streamingFileOoc) {
@@ -1432,10 +1434,11 @@ export function useIfcLoader() {
 
         const workerAttempt = (): Promise<IfcDataStore> => {
           const parserSource = oocSession.getBlockedSource() ?? sharedSource;
-          if (!useParserWorker || !parserSource) {
+          if (!useParserWorker || !parserSource || !parserBrowser) {
             return Promise.reject(new Error('parser worker disabled (no SAB / native file)'));
           }
-          const worker = new WorkerParser();
+          // Keep the existing non-deferred atom policy while qualifying source ownership.
+          const worker = new parserBrowser.WorkerParser();
           workerParserInstance = worker;
           return worker.parseColumnar(parserSource, {
             signal: metadataAbort.signal,

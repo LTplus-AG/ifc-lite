@@ -15,6 +15,7 @@ import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSy
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parse } from 'yaml';
 import {
   normalizeMode,
   planDecision,
@@ -420,6 +421,14 @@ test('plan turns the cache off when the build step adds env, an inline assignmen
       'runs `|`': KEYABLE_WORKFLOW.replace('run: bash scripts/ci-wasm-build.sh', 'run: |\n          export RUSTFLAGS=-Cx\n          bash scripts/ci-wasm-build.sh'),
       'runs `bash scripts/ci-wasm-build.sh && bash scripts/build-wasm.sh`': KEYABLE_WORKFLOW.replace('ci-wasm-build.sh', 'ci-wasm-build.sh && bash scripts/build-wasm.sh'),
       'no step runs': KEYABLE_WORKFLOW.replace('scripts/ci-wasm-build.sh', 'scripts/build-wasm.sh'),
+      // YAML folds a deeper line into the plain `run:` value: two commands.
+      'continues a value on line 7': `${KEYABLE_WORKFLOW}          - unused && DEBUG_GEOMETRY=1 bash scripts/ci-wasm-build.sh\n`,
+      'continues a value on line 6': KEYABLE_WORKFLOW.replace('        run: bash', '          always()\n        run: bash'),
+      // A `steps:` list inside a `run: |` script is text: the real step is checked.
+      'step at line 4 sets `env:`': KEYABLE_WORKFLOW.replace(
+        'run: bash scripts/ci-wasm-build.sh',
+        "env: {RUSTFLAGS: -Cx}\n        run: |\n          cat > s.yml <<'EOF'\n          steps:\n            - run: bash scripts/ci-wasm-build.sh\n          EOF",
+      ),
       'sets `"env": {RUSTFLAGS': KEYABLE_WORKFLOW.replace('        run: bash', '        "env": {RUSTFLAGS: "-C opt-level=1"}\n        run: bash'),
     };
     for (const [problem, workflow] of Object.entries(variants)) {
@@ -429,12 +438,40 @@ test('plan turns the cache off when the build step adds env, an inline assignmen
       assert.match(res.stdout, /::warning title=WASM build cache off for this run::the WASM build step is not keyable/);
       assert.ok(res.stdout.includes(problem), `${problem} not named in: ${res.stdout}`);
     }
+    // #13055: the script named in a trigger's `paths:` filter, or on a `- ` line
+    // of a `run: |` script, is not a step.
+    commit(root, '.github/workflows/test.yml', `on:\n  push:\n    paths:\n      - 'scripts/ci-wasm-build.sh'\n${KEYABLE_WORKFLOW}`);
+    const filtered = cli(root, ['plan'], env);
+    assert.equal(outputsOf(filtered.stdout).active, 'true', filtered.stdout);
+    // Keys line up with the first one, however far past the dash it sits.
+    commit(root, '.github/workflows/test.yml', KEYABLE_WORKFLOW.replace(/^( {6}-) /m, '$1   ').replace(/^ {8}/gm, '          '));
+    const wideDash = cli(root, ['plan'], env);
+    assert.equal(outputsOf(wideDash.stdout).active, 'true', wideDash.stdout);
+    commit(root, '.github/workflows/test.yml', KEYABLE_WORKFLOW.replace('run: bash', 'run: |\n          - bash'));
+    assert.match(cli(root, ['plan'], env).stdout, /step at line 4 runs `\|`/);
+    // A step shape the reader does not know (a sequence not indented under
+    // `steps:`) is still a problem, not skipped.
+    commit(root, '.github/workflows/test.yml', KEYABLE_WORKFLOW.replace(/^ {6}/gm, '    '));
+    assert.match(cli(root, ['plan'], env).stdout, /line 6 names scripts\/ci-wasm-build\.sh outside any step/);
     // A branch name may contain `@`; the workflow path is cut at the first one.
     commit(root, '.github/workflows/test.yml', KEYABLE_WORKFLOW);
     const atBranch = cli(root, ['plan'], { ...env, GITHUB_WORKFLOW_REF: 'o/r/.github/workflows/test.yml@refs/heads/fix@cache' });
     assert.equal(outputsOf(atBranch.stdout).active, 'true', atBranch.stdout);
     const missing = cli(root, ['plan'], { ...env, GITHUB_WORKFLOW_REF: '' });
     assert.equal(outputsOf(missing.stdout).active, 'false', 'no workflow ref: cannot check, so off');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('plan finds a keyable build step in both real workflows', () => {
+  const root = makeScriptRepo({ workflows: true });
+  const env = { ...BASE_ENV, CI_WASM_CACHE: 'on', GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/main' };
+  try {
+    for (const file of ['test.yml', 'wasm-build-cache.yml']) {
+      const res = cli(root, ['plan'], { ...env, GITHUB_WORKFLOW_REF: `o/r/.github/workflows/${file}@refs/heads/main` });
+      assert.equal(outputsOf(res.stdout).active, 'true', `${file}: ${res.stdout}`);
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -554,4 +591,28 @@ test('with the shipped list, editing any known build input moves the key', () =>
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('wasm-build-cache workflow coalesces main pushes, filters to build inputs, and schedules daily verification', () => {
+  const repoRoot = join(HERE, '..');
+  const wf = parse(readFileSync(join(repoRoot, '.github/workflows/wasm-build-cache.yml'), 'utf8'));
+  assert.match(String(wf.concurrency?.group ?? ''), /github\.ref/); // @source-text-assertion-ok parsed workflow configuration
+  assert.doesNotMatch(String(wf.concurrency?.group ?? ''), /github\.sha/);
+  assert.equal(wf.concurrency?.['cancel-in-progress'], true);
+
+  assert.deepEqual(wf.on?.push?.branches, ['main']);
+  const pushPaths = wf.on?.push?.paths;
+  assert.ok(Array.isArray(pushPaths) && pushPaths.length > 0, 'on.push.paths must list WASM build inputs');
+  for (const entry of readInputList(repoRoot)) {
+    const kind = execFileSync('git', ['cat-file', '-t', `HEAD:${entry}`], { cwd: repoRoot, encoding: 'utf-8' }).trim();
+    const expected = kind === 'tree' ? `${entry}/**` : entry;
+    assert.ok(pushPaths.includes(expected), `on.push.paths must include ${expected}`); // @source-text-assertion-ok parsed workflow on.push.paths list
+  }
+  assert.ok(pushPaths.includes('.github/workflows/wasm-build-cache.yml')); // @source-text-assertion-ok parsed workflow on.push.paths list
+
+  assert.ok(Array.isArray(wf.on?.schedule) && wf.on.schedule.length > 0, 'on.schedule must keep daily drift checks');
+  assert.deepEqual(
+    planDecision({ mode: 'on', event: 'schedule', batch: 'false', ref: 'refs/heads/main' }),
+    { active: true, verify: true, store: true },
+  );
 });

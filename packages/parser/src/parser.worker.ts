@@ -243,7 +243,9 @@ self.onmessage = async (event: MessageEvent<ParserInbound>) => {
     // `await publisherModPromise` (or an earlier `wasmInit` throw) never raises
     // an unhandledrejection.
     const waitAbort = new AbortController();
-    const publisherModPromise = import('./worker-index-publisher.js').then(
+    // One retry, as for the wasm glue: a transient chunk fetch failure must not fail the parse.
+    const loadPublisher = () => import('./worker-index-publisher.js');
+    const publisherModPromise = loadPublisher().catch(loadPublisher).then(
       (mod) => ({ ok: true as const, mod }),
       (err: unknown) => {
         waitAbort.abort();
@@ -289,7 +291,9 @@ self.onmessage = async (event: MessageEvent<ParserInbound>) => {
     const publisherMod = await publisherModPromise;
     if (!publisherMod.ok) throw publisherMod.err;
     const { WorkerIndexPublisher } = publisherMod.mod;
-    const indexPublisher = new WorkerIndexPublisher(data.indexTransport ?? false);
+    // An unknown transport falls back to the legacy envelope, as main did for anything but packed-index-v1.
+    const transport = data.indexTransport === 'packed-index-v1' || data.indexTransport === 'columns-by-type-v1' ? data.indexTransport : false;
+    const indexPublisher = new WorkerIndexPublisher(transport);
     let publishedContentKey: string | null | undefined;
     let fingerprintChosen = false;
     const chooseContentKey = (store: IfcDataStore): string | null => {
@@ -309,6 +313,8 @@ self.onmessage = async (event: MessageEvent<ParserInbound>) => {
       wasmApi,
       yieldIntervalMs,
       deferPropertyAtomIndex,
+      // The host opts in to lazy indexes by requesting the transport that carries them.
+      lazyIndexes: transport === 'columns-by-type-v1',
       preScannedEntityIndex: preScanned ?? undefined,
       onProgress: (progress) => {
         trace.step(columnarPhaseSpan(progress.phase));

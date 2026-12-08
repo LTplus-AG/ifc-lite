@@ -52,6 +52,8 @@ export async function prepareColumnarEntities(
   input: ColumnarEntityInput,
   deferPropertyAtomIndex: boolean,
   yieldIfNeeded: () => Promise<void>,
+  /** `ParseOptions.lazyIndexes`: back `byType` with a `LazyByTypeMap` over the primary columns. */
+  lazyIndexes = false,
 ) {
   assertRootDerivationIsLive();
 
@@ -165,7 +167,7 @@ export async function prepareColumnarEntities(
 
   const refs = Array.isArray(input) ? input : undefined;
   const columns = Array.isArray(input) ? undefined : input;
-  const useLazyByType = columns !== undefined
+  const useLazyByType = lazyIndexes && columns !== undefined
     && columns.typeIndices instanceof Uint16Array
     && columns.typeStrings.length <= 0x10000;
   const primaryTypeOrder: string[] = [];

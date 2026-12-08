@@ -208,11 +208,12 @@ function withRuntimeQueryShape(schemas: any[]): any[] {
       methods: prototypeMethods(QueryBuilder.prototype).map(describe('query')),
     },
     // `network` exists only inside a sandboxed flow Script node, gated by its
-    // graph's `network.fetch:<host>` grants, and `ui` only in the viewer's
-    // sandbox, which renders the surfaces. A `run`/`eval` script's
-    // `BimContext` has neither, so documenting them here would hand agents a
-    // call that throws.
-    ...schemas.filter((ns) => !['query', 'network', 'ui'].includes(ns?.name)),
+    // graph's `network.fetch:<host>` grants, `ui` only in the viewer's
+    // sandbox, which renders the surfaces, and `semantic` only in a sandbox
+    // configured with a `semantic.evaluate` runner and grant. A `run`/`eval`
+    // script's `BimContext` has none of these, so documenting them here would
+    // hand agents a call that throws.
+    ...schemas.filter((ns) => !['query', 'network', 'ui', 'semantic'].includes(ns?.name)),
   ];
 }
 

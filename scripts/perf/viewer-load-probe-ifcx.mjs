@@ -48,21 +48,26 @@ export function interactiveProbeIfcx(count) {
   const st = (globalThis.__benchSettle ??= {});
   const t0 = globalThis.__benchT0;
   const t = st.change ?? t0;
+  // A refused overlay commit (`st.replaces`) may start no load at all: its store error is the only reason there is.
+  if (st.replaces && s.error && s.error !== st.errorAtArm) return { error: `IFCX overlay commit failed: ${s.error}` };
   const loads = trace.loads().filter((l) => l.start >= t0 - 50);
   if (loads.length < count) return null;
   const end = (l, name) => l.spans.find((sp) => sp.name === name && sp.end !== null)?.end ?? null;
   const published = loads.map((l) => end(l, 'finalize.publish'));
   // Only this load's models (trace loadId = model id): an earlier open's failed model may still be in the store.
   const mine = loads.map((l) => s.models?.get?.(l.loadId));
-  // armLoadClock (shared with the IFC rule) judges settle over every model, so a model left by an earlier open would
-  // keep its settle paint unset and the mark would fall back to the poll time. The scoreboard opens each sample in a
-  // fresh context; anything else is a failed sample, not a quietly worse mark.
   // Models present when the clock was armed (st.before) are stale even if their trace falls in the window.
   const stale = [...(s.models?.keys?.() ?? [])].filter((id) => (st.before ?? []).includes(id) || !loads.some((l) => l.loadId === id));
-  if (stale.length) return { error: `IFCX probe needs a fresh page: the store still holds ${stale.length} model(s) from an earlier open` };
   // A failed parse or composition marks this load's model `error` (useIfcLoader.ts, IFCX catch): fail now, not at the timeout.
   const failed = mine.find((m) => m?.loadState === 'error');
   if (failed) return { error: `IFCX load failed: ${failed.loadError ?? 'no reason recorded'}` };
+  // Outside a commit, armLoadClock (shared with the IFC rule) judges settle over every model, so a model left by an
+  // earlier open would keep its settle paint unset and the mark would fall back to the poll time. The scoreboard opens
+  // each sample in a fresh context; anything else is a failed sample, not a quietly worse mark.
+  // An overlay commit's load starts with the old model still open, until the loader's reset (useIfcLoader.ts,
+  // `initializeModel`): wait for that, but not past the publish.
+  const replacing = st.replaces && published.includes(null);
+  if (stale.length) return replacing ? null : { error: `IFCX probe needs a fresh page: the store still holds ${stale.length} model(s) from an earlier open` };
   const settled = !s.loading && mine.every((m) => m && (m.loadState === 'complete' || m.loadState === undefined));
   if (published.some((v) => v === null) || !settled) return null;
   const now = performance.now();

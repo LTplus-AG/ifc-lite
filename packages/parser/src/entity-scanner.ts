@@ -62,6 +62,8 @@ export interface EntityScanOptions {
   wasmApi?: WasmScanApi;
   disableWorkerScan?: boolean;
   preScannedEntityIndex?: PreScannedEntityIndex;
+  /** `ParseOptions.lazyIndexes`: borrow SharedArrayBuffer pre-pass columns instead of copying them. */
+  lazyIndexes?: boolean;
 }
 
 export interface EntityScanResult {
@@ -152,7 +154,7 @@ async function scanEntities(
     const { ids, starts, lengths, typeIndices, typeStrings } = options.preScannedEntityIndex;
     const scanSource: Uint8Array | IfcSourceBytes = uint8Buffer ?? (buffer as IfcSourceBytes);
     const preTypes = typeIndices && typeStrings ? { typeIndices, typeStrings } : undefined;
-    if (keepColumns) entityColumns = buildEntityColumnsFromIndex(scanSource, ids, starts, lengths, preTypes);
+    if (keepColumns) entityColumns = buildEntityColumnsFromIndex(scanSource, ids, starts, lengths, preTypes, options.lazyIndexes === true);
     else entityRefs = buildEntityRefsFromIndex(scanSource, ids, starts, lengths);
     processed = ids.length;
     scanPath = 'pre-scanned';

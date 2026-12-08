@@ -225,9 +225,8 @@ pub(super) fn reconcile_global_ids<'a>(index: &ModelIndex<'a>, compatible: bool,
 /// from the earlier record's (#12648), reported once as a merge warning. The
 /// warning names the lowest GlobalIds rather than the first written, as the
 /// TypeScript twin (`MergedGuids.noteKeptApart` / `warnings`) does. Each such
-/// copy is remembered under the GlobalId it
-/// repeats, so a later model carrying the same edit unifies onto it rather
-/// than being re-stamped again.
+/// copy is remembered under the GlobalId it repeats, so a later model carrying
+/// the same edit unifies onto it rather than being re-stamped again.
 #[derive(Default)]
 pub(super) struct KeptApart {
     /// Final id → repeated GlobalId; single source of truth for warnings and `release_omitted`.

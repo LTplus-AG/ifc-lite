@@ -9,7 +9,6 @@ import { join } from 'node:path';
 import { extractTypeEntityOwnProperties, extractTypeEntityOwnQuantities } from '@ifc-lite/parser';
 import { loadIfcBytes } from '../loader.js';
 import { mutateCommand } from './mutate.js';
-import { createSourceMutationView } from './mutation-base.js';
 
 import { schemas, source, directlyOwnedSetNames } from './test-fixtures/type-mutation.js';
 
@@ -46,7 +45,7 @@ describe('CLI mutate preserves type-owned siblings and quantities (#8056)', () =
     });
   }
 
-  it('createSourceMutationView refuses edits on a named, all-unset door lining record (#12375)', async () => {
+  it('refuses edits on a named, all-unset door lining record without exporting a file (#12375)', async () => {
     const emptyLining = `ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION((''),'2;1');
@@ -60,8 +59,17 @@ DATA;
 ENDSEC;
 END-ISO-10303-21;
 `;
-    const store = await loadIfcBytes(new TextEncoder().encode(emptyLining), 'empty-lining.ifc');
-    const view = createSourceMutationView(store);
-    expect(() => view.setProperty(90, 'Empty Lining', 'LiningDepth', 0.2)).toThrow(/predefined property set/);
+    const dir = await mkdtemp(join(tmpdir(), 'ifc-empty-lining-mutate-'));
+    try {
+      const input = join(dir, 'input.ifc');
+      const output = join(dir, 'output.ifc');
+      await writeFile(input, emptyLining);
+      await expect(mutateCommand([
+        input, '--id', '90', '--set', 'Empty Lining.LiningDepth=0.2', '--out', output,
+      ])).rejects.toThrow(/predefined property set/);
+      await expect(readFile(output)).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

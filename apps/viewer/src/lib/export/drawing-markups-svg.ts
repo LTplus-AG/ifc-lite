@@ -9,6 +9,7 @@
  */
 
 import { escapeXml, svgNum } from '@ifc-lite/drawing-2d';
+import { svgStrokeWidth } from '@/hooks/svgExportViewport';
 import { computePolygonCentroid, formatArea } from '@/components/viewer/tools/computePolygonArea';
 import { cloudArcRadius, generateCloudSVGPath } from '@/components/viewer/tools/cloudPathGenerator';
 import type { DrawingMarkups } from './drawing-markups-dxf';
@@ -34,7 +35,7 @@ export function markupsSvg(
       const measureColor = '#2196F3';
       const lineWidth = mmToModel(0.3);
 
-      svg += `    <polygon points="${pointsStr}" fill="rgba(33,150,243,0.1)" stroke="${measureColor}" stroke-width="${svgNum(lineWidth, 4)}" stroke-dasharray="${svgNum(mmToModel(1), 4)} ${svgNum(mmToModel(0.5), 4)}"/>\n`;
+      svg += `    <polygon points="${pointsStr}" fill="rgba(33,150,243,0.1)" stroke="${measureColor}" stroke-width="${svgStrokeWidth(lineWidth)}" stroke-dasharray="${svgNum(mmToModel(1), 4)} ${svgNum(mmToModel(0.5), 4)}"/>\n`;
 
       // Label at centroid
       const centroid = computePolygonCentroid(result.points);
@@ -60,7 +61,7 @@ export function markupsSvg(
       const approxWidth = Math.max(...lines.map(l => l.length * fontSize * 0.6)) + padding * 2;
       const height = lines.length * lineHeight + padding * 2;
 
-      svg += `    <rect x="${svgNum(pt.x, 4)}" y="${svgNum(pt.y, 4)}" width="${svgNum(approxWidth, 4)}" height="${svgNum(height, 4)}" fill="${escapeXml(annotation.backgroundColor)}" stroke="${escapeXml(annotation.borderColor)}" stroke-width="${svgNum(mmToModel(0.15), 4)}"/>\n`;
+      svg += `    <rect x="${svgNum(pt.x, 4)}" y="${svgNum(pt.y, 4)}" width="${svgNum(approxWidth, 4)}" height="${svgNum(height, 4)}" fill="${escapeXml(annotation.backgroundColor)}" stroke="${escapeXml(annotation.borderColor)}" stroke-width="${svgStrokeWidth(mmToModel(0.15))}"/>\n`;
       for (let i = 0; i < lines.length; i++) {
         svg += `    <text x="${svgNum((pt.x + padding), 4)}" y="${svgNum((pt.y + padding + fontSize * 0.8 + i * lineHeight), 4)}" font-family="Arial, sans-serif" font-size="${svgNum(fontSize, 4)}" fill="${escapeXml(annotation.color)}">${escapeXml(lines[i])}</text>\n`;
       }
@@ -80,7 +81,7 @@ export function markupsSvg(
       const pathData = generateCloudSVGPath(cloud.points[0], cloud.points[1], arcRadius, transformX, transformY);
       const lineWidth = mmToModel(0.4);
 
-      svg += `    <path d="${pathData}" fill="rgba(229,57,53,0.05)" stroke="${escapeXml(cloud.color)}" stroke-width="${svgNum(lineWidth, 4)}"/>\n`;
+      svg += `    <path d="${pathData}" fill="rgba(229,57,53,0.05)" stroke="${escapeXml(cloud.color)}" stroke-width="${svgStrokeWidth(lineWidth)}"/>\n`;
 
       if (cloud.label) {
         const cx = transformX((cloud.points[0].x + cloud.points[1].x) / 2);

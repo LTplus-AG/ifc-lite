@@ -59,6 +59,7 @@ afterEach(() => {
   if (savedWorker !== undefined) g.Worker = savedWorker;
   else delete g.Worker;
   if (savedNavigator) Object.defineProperty(globalThis, 'navigator', savedNavigator);
+  else delete g.navigator;
   if (savedLocalStorage !== undefined) g.localStorage = savedLocalStorage;
   else delete g.localStorage;
   if (savedWindow !== undefined) g.window = savedWindow;

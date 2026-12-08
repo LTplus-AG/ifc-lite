@@ -71,11 +71,8 @@ export type {
   NetworkResponse,
 } from './network-request.js';
 export {
-  hasSemanticEvaluateGrant,
   validateSemanticRuleRequest,
-  SemanticDeniedError,
   SEMANTIC_RULE_DEFAULTS,
-  SEMANTIC_RULE_CEILINGS,
 } from './semantic-rules.js';
 export type {
   SemanticRdfFormat,

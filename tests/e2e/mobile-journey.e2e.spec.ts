@@ -158,6 +158,22 @@ test('mobile empty and authored-model screens stay within their axe baselines (#
 });
 
 test('the Panels sheet opens every available registry panel on a phone (#5865)', async ({ page }) => {
+  // Showing Render starts the path tracer, whose worker compiles MuTracer at
+  // once. On CI's SwiftShader that cannot be cancelled and holds the shared
+  // GPU process for 20 s or more, so the next test's adapter request timed out
+  // (#13081). No other CI spec shows Render; any spec that later does needs
+  // the same stub. An empty worker never reports ready, so the start waits
+  // until the panel closes, well inside the client's 30 s ready timeout. The
+  // stub keeps the served COEP header, without which a cross-origin-isolated
+  // page refuses the worker.
+  await page.context().route('**/photoreal-render.worker*', async (route) => {
+    const coep = (await route.fetch()).headers()['cross-origin-embedder-policy'];
+    await route.fulfill({
+      contentType: 'text/javascript',
+      headers: coep ? { 'cross-origin-embedder-policy': coep } : {},
+      body: '',
+    });
+  });
   await loadAuthoredModel(page);
   const available = await page.evaluate(() => {
     const { sidebarOrder, sidebarHiddenIds } = globalThis.__ifc_lite_viewer_store__.getState();
@@ -200,8 +216,7 @@ test('the Panels sheet opens every available registry panel on a phone (#5865)',
   }
 });
 
-// Quarantined: stalls in loadAuthoredModel until the shard's 13 min cap interrupts it (#13081).
-test.fixme('one finger orbits, two fingers pinch, taps select and measure, and hold opens the entity menu (#5865)', async ({ page }, info) => {
+test('one finger orbits, two fingers pinch, taps select and measure, and hold opens the entity menu (#5865)', async ({ page }, info) => {
   const gpu = await watchGpuDeviceLoss(page);
   const requireRenderer = gpu.requireLiveGpu;
   await loadAuthoredModel(page);

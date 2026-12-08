@@ -225,10 +225,11 @@ export class DrawingSession {
       modelIndex: seg.modelIndex,
       depth: 0,
     }));
-    // Like cut faces drawn as one region where they meet: no mitre at an L, no line across a T.
-    const { polygons: cutPolygons, cutLines } = opts.likeCuts === false
-      ? { polygons: builtPolygons, cutLines: segmentLines }
-      : joinLikeCuts(builtPolygons, segmentLines, opts.likeCuts);
+    // Like cut faces drawn as one region where they meet: no mitre at an L, no line across a T. The cut
+    // lines are trimmed last, after merging, which would otherwise bridge a trimmed gap up to its tolerance.
+    const joined = opts.likeCuts === false ? null : joinLikeCuts(builtPolygons, [], opts.likeCuts);
+    const cutPolygons = joined?.polygons ?? builtPolygons;
+    const cutLines = segmentLines;
 
     // ─────────────────────────────────────────────────────────────────────────
     // Hidden line removal
@@ -262,6 +263,8 @@ export class DrawingSession {
       allLines = mergeDrawingLines(allLines);
       this.report('merging', 1);
     }
+
+    if (joined) allLines = joined.trim(allLines);
 
     // ─────────────────────────────────────────────────────────────────────────
     // FINALIZE

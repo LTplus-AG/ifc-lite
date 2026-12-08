@@ -21,6 +21,7 @@ import {
   Drawing2DGenerator,
   createSectionConfig,
   currentFloorBands,
+  sameMaterialCutKey,
   StoreyFloorLevels,
   type Drawing2D, type DrawingLine, type SectionConfig, type ProfileEntry,
 } from '@ifc-lite/drawing-2d';
@@ -578,6 +579,8 @@ export function useDrawingGeneration({
           includeProjection: projectionOn,
           includeEdges: projectionOn,
           mergeLines: true,
+          // An element drawn from its symbol loses its cut below, so it must not join a neighbour that would then miss the shared edge.
+          likeCuts: (polygon) => (entitiesWithSymbols.has(polygon.entityId) ? null : sameMaterialCutKey(polygon)),
           outlineProvider,
           onProgress: progressCallback,
         },

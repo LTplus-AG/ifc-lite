@@ -26,7 +26,7 @@ import type { Point2D, Polygon2D } from './types.js';
  */
 export const JOIN_TOL = 5e-5;
 const TOL = JOIN_TOL;
-/** How far beside an edge its inside is looked for. */
+/** How far beside an edge its inside is looked for, when no edge of the other face runs along it to say. */
 const SIDE = 1e-3;
 
 export interface Seg {
@@ -92,6 +92,28 @@ function insideRing(p: Point2D, ring: readonly Point2D[]): boolean {
     if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
   }
   return inside;
+}
+
+/**
+ * Whether `o` runs the same way as `e` where the piece midpoint `m` lies on it
+ * (both inside-left, so the two faces lie on one side of it: they overlap
+ * there), `false` when it runs the opposite way (they abut), `undefined` when
+ * `o` is not along `e` at `m`. A local test: no sample point to cross a thin face.
+ */
+function sameDirection(e: Seg, m: Point2D, edges: readonly Seg[]): boolean | undefined {
+  const ex = e.b.x - e.a.x, ey = e.b.y - e.a.y;
+  const elen = Math.hypot(ex, ey);
+  let best: boolean | undefined;
+  let bestSin = 0.1;
+  for (const o of edges) {
+    if (!onSegment(m, o.a, o.b)) continue;
+    const ox = o.b.x - o.a.x, oy = o.b.y - o.a.y;
+    const olen = Math.hypot(ox, oy);
+    if (olen === 0) continue;
+    const sin = Math.abs(ex * oy - ey * ox) / (elen * olen);
+    if (sin < bestSin) { bestSin = sin; best = ex * ox + ey * oy > 0; }
+  }
+  return best;
 }
 
 const insideFace = (p: Point2D, f: Polygon2D): boolean => insideRing(p, f.outer) && !f.holes.some((h) => insideRing(p, h));
@@ -181,6 +203,13 @@ function closes(pieces: readonly Seg[]): boolean {
 export function joinPieces(faces: readonly Polygon2D[]): JoinPieces | null {
   const edges = faces.flatMap((f, i) => edgesOf(f, i));
   const near = segmentGrid(edges);
+  // A face can contain a piece without any edge of it in the piece's grid cells (a big face round small ones),
+  // so containment is asked of every face whose box holds the piece, not only those the grid hands back.
+  const boxes = faces.map((f) => {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const p of f.outer) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }
+    return { x0: x0 - TOL * 10, y0: y0 - TOL * 10, x1: x1 + TOL * 10, y1: y1 + TOL * 10 };
+  });
   const byFace: Edge[][] = faces.map(() => []);
   for (const e of edges) byFace[e.face].push(e);
   const kept: Seg[][][] = faces.map((f) => [f.outer, ...f.holes].map(() => []));
@@ -191,7 +220,7 @@ export function joinPieces(faces: readonly Polygon2D[]): JoinPieces | null {
     const ts = [0, 1];
     for (const o of others) ts.push(...splits(e.a, e.b, o.a, o.b));
     const sorted = [...new Set(ts.map((t) => Math.min(1, Math.max(0, t))))].sort((p, q) => p - q);
-    const otherFaces = [...new Set(others.map((o) => o.face))];
+    const touching = new Set(others.map((o) => o.face));
     for (let i = 0; i + 1 < sorted.length; i++) {
       const t0 = sorted[i], t1 = sorted[i + 1];
       const a = { x: e.a.x + (e.b.x - e.a.x) * t0, y: e.a.y + (e.b.y - e.a.y) * t0 };
@@ -201,10 +230,14 @@ export function joinPieces(faces: readonly Polygon2D[]): JoinPieces | null {
       const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
       const inSide = { x: m.x - ((b.y - a.y) / len) * SIDE, y: m.y + ((b.x - a.x) / len) * SIDE };
       let verdict: 'kept' | 'interior' | 'twin' = 'kept';
-      for (const f of otherFaces) {
+      for (let f = 0; f < faces.length; f++) {
+        if (f === e.face) continue;
+        const box = boxes[f];
+        if (!touching.has(f) && !(m.x >= box.x0 && m.x <= box.x1 && m.y >= box.y0 && m.y <= box.y1)) continue;
         if (onEdges(m, byFace[f])) {
           // Shared: abutting faces (the other's inside on our outside) are joined there; overlapping ones keep the edge once.
-          if (!insideFace(inSide, faces[f])) { verdict = 'interior'; break; }
+          const along = sameDirection(e, m, byFace[f]);
+          if (along === false || (along === undefined && !insideFace(inSide, faces[f]))) { verdict = 'interior'; break; }
           if (f < e.face) verdict = 'twin';
         } else if (insideFace(m, faces[f])) {
           verdict = 'interior';

@@ -17,7 +17,7 @@
  */
 
 import type { DrawingLine, DrawingPolygon, OutlineRun, Point2D } from './types.js';
-import { JOIN_TOL, joinPieces, runsOf, segmentGrid, type Seg } from './cut-join-pieces.js';
+import { JOIN_TOL, joinPieces, onSegment, runsOf, segmentGrid, type Seg } from './cut-join-pieces.js';
 
 export type { OutlineRun };
 
@@ -115,16 +115,24 @@ function withoutSpans(line: DrawingLine, near: (q: Seg) => Seg[]): DrawingLine[]
   return out;
 }
 
+/** The segments of `polygon`'s rings, one per ring edge. */
+function ringSegments(polygon: DrawingPolygon): Seg[] {
+  return [polygon.polygon.outer, ...polygon.polygon.holes].flatMap((ring) =>
+    ring.map((a, i) => ({ a, b: ring[(i + 1) % ring.length] })));
+}
+
 /**
  * `polygons` with the like ones joined where they meet (see the module docs),
  * and `cutLines` without the joined elements' lines inside the joined regions.
- * The same arrays when nothing joins.
+ * The same arrays when nothing joins. `trim` takes the same parts out of other
+ * lines of the drawing, for a caller that changes the lines after joining
+ * (merging them would bridge a gap the trimming made).
  */
 export function joinLikeCuts(
   polygons: DrawingPolygon[],
   cutLines: DrawingLine[],
   keyOf: LikeCutKey = sameMaterialCutKey,
-): { polygons: DrawingPolygon[]; cutLines: DrawingLine[] } {
+): { polygons: DrawingPolygon[]; cutLines: DrawingLine[]; trim: (lines: DrawingLine[]) => DrawingLine[] } {
   const groups = new Map<string, number[]>();
   polygons.forEach((p, i) => {
     const k = keyOf(p);
@@ -133,7 +141,9 @@ export function joinLikeCuts(
     if (g) g.push(i); else groups.set(k, [i]);
   });
   const outlines = new Map<number, OutlineRun[]>();
-  const interior = new Map<string, Seg[]>();
+  /** Per changed polygon, its pieces inside the joined region; per polygon of a joined cluster, the pieces still stroked. */
+  const interiorOf = new Map<number, Seg[]>();
+  const keptOf = new Map<number, Seg[]>();
   for (const members of groups.values()) {
     if (members.length < 2) continue;
     for (const cluster of clusters(members, (i) => boxOf(polygons[i].polygon.outer, JOIN_TOL * 10))) {
@@ -141,21 +151,38 @@ export function joinLikeCuts(
       const pieces = joinPieces(cluster.map((i) => polygons[i].polygon));
       if (!pieces) continue;
       cluster.forEach((index, f) => {
+        keptOf.set(index, pieces.kept[f].flat());
         if (!pieces.changed[f]) return;
         outlines.set(index, pieces.kept[f].flatMap(runsOf));
-        const k = entityKey(polygons[index]);
-        interior.set(k, [...(interior.get(k) ?? []), ...pieces.interior[f]]);
+        interiorOf.set(index, pieces.interior[f]);
       });
     }
   }
-  if (outlines.size === 0) return { polygons, cutLines };
+  if (outlines.size === 0) return { polygons, cutLines, trim: (lines) => lines };
+
+  // An element's line is trimmed only where no other polygon of the element (another layer) still strokes it:
+  // its lines do not say which layer they bound.
+  const ofEntity = new Map<string, number[]>();
+  polygons.forEach((p, i) => { const k = entityKey(p); const l = ofEntity.get(k); if (l) l.push(i); else ofEntity.set(k, [i]); });
+  const interior = new Map<string, Seg[]>();
+  for (const [index, segs] of interiorOf) {
+    const k = entityKey(polygons[index]);
+    const others = ofEntity.get(k)!.filter((o) => o !== index).flatMap((o) => keptOf.get(o) ?? ringSegments(polygons[o]));
+    const removable = segs.filter((s) => {
+      const m = { x: (s.a.x + s.b.x) / 2, y: (s.a.y + s.b.y) / 2 };
+      return !others.some((o) => onSegment(m, o.a, o.b));
+    });
+    interior.set(k, [...(interior.get(k) ?? []), ...removable]);
+  }
   const near = segmentGrid([...interior.values()].flat());
   const own = new Map([...interior].map(([k, segs]) => [k, new Set(segs)]));
+  const trim = (lines: DrawingLine[]): DrawingLine[] => lines.flatMap((l) => {
+    const mine = l.category !== 'cut' || l.openSurfaceCut ? undefined : own.get(entityKey(l));
+    return mine ? withoutSpans(l, (q) => near(q).filter((s) => mine.has(s))) : [l];
+  });
   return {
     polygons: polygons.map((p, i) => (outlines.has(i) ? { ...p, outline: outlines.get(i) } : p)),
-    cutLines: cutLines.flatMap((l) => {
-      const mine = l.openSurfaceCut ? undefined : own.get(entityKey(l));
-      return mine ? withoutSpans(l, (q) => near(q).filter((s) => mine.has(s))) : [l];
-    }),
+    cutLines: trim(cutLines),
+    trim,
   };
 }

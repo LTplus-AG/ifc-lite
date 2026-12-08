@@ -172,6 +172,50 @@ describe('like cut faces drawn as one region', () => {
   });
 });
 
+describe('like cut faces drawn as one region: review findings', () => {
+  const sq = (x0: number, z0: number, x1: number, z1: number): XZ[] => [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
+  /** Whether any of `segs` covers the point `p` (a horizontal run at p.y). */
+  const covers = (segs: [Point2D, Point2D][], p: Point2D): boolean =>
+    segs.some(([a, b]) => Math.abs(a.y - p.y) < E && Math.abs(b.y - p.y) < E && Math.min(a.x, b.x) - E <= p.x && p.x <= Math.max(a.x, b.x) + E);
+
+  it('treats a face inside a big one as interior even when the big face has no edge in its grid cells', async () => {
+    // The 20 edges make a three-cell grid; the four small squares sit in its centre cell, the big square's edges do not.
+    const drawing = await draw([
+      prism(1, sq(0, 0, 100, 100), 7),
+      prism(2, sq(40, 40, 41, 41), 7), prism(3, sq(44, 44, 45, 45), 7),
+      prism(4, sq(48, 48, 49, 49), 7), prism(5, sq(52, 52, 53, 53), 7),
+    ]);
+    expect(length(outlineSegments(drawing))).toBeCloseTo(400, 6);
+    expect(length(cutLineSegments(drawing))).toBeCloseTo(400, 6);
+  });
+
+  it('keeps one outline of two identical thin faces, each narrower than the side sample', async () => {
+    // A diamond 0.6 mm across: a 1 mm side sample from a midpoint on its edge crosses it.
+    const diamond: XZ[] = [[0, 0], [2, -0.0003], [4, 0], [2, 0.0003]];
+    const drawing = await draw([prism(1, diamond, 7), prism(2, diamond, 7)]);
+    expect(length(outlineSegments(drawing))).toBeGreaterThan(7.9);
+    expect(length(cutLineSegments(drawing))).toBeGreaterThan(7.9);
+  });
+
+  it('keeps the line between layers when a like neighbour overlaps the other layer', async () => {
+    // Wall 1: material 11 below z = 0.1, material 12 above. Wall 2 (material 11) sits on the line between them, over the 12 layer.
+    const drawing = await draw([
+      prism(1, sq(0, 0, 4, 0.1), 11), prism(1, sq(0, 0.1, 4, 0.3), 12), prism(2, sq(1, 0.1, 3, 0.2), 11),
+    ]);
+    const wall1 = drawing.lines.filter((l) => l.category === 'cut' && l.entityId === 1).map((l): [Point2D, Point2D] => [l.line.start, l.line.end]);
+    expect(covers(wall1, { x: 2, y: 0.1 })).toBe(true);
+  });
+
+  it('does not let the line merger bridge a trimmed T contact narrower than its gap', async () => {
+    const generator = new Drawing2DGenerator();
+    await generator.initialize();
+    const drawing = await generator.generate([
+      prism(1, sq(0, 0, 4, 0.2), 7), prism(2, sq(1.9975, 0.2, 2.0025, 3), 7),
+    ], PLAN, { useGPU: false, includeProjection: false, includeEdges: false, includeHiddenLines: false });
+    expect(covers(cutLineSegments(drawing), { x: 2, y: 0.2 })).toBe(false);
+  });
+});
+
 describe('exporters stroke a joined cut by its outline', () => {
   it('SVG strokes a joined polygon\'s outline runs, not its ring, and keeps its fill per element', async () => {
     const joined = new SVGExporter().export(await draw([prism(1, L_A, 7), prism(2, L_B, 7)]), { showHatching: true });

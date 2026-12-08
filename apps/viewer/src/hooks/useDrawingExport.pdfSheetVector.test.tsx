@@ -272,6 +272,8 @@ describe('Drawing Sheet PDF is vector, not a raster', () => {
       text('', 'N') +
       text('style="font-weight: bold; dominant-baseline: central"', 'S') +
       `<g dominant-baseline="middle">${text('dominant-baseline="alphabetic"', 'Z')}</g>` +
+      text('style="dominant-baseline: middle; dominant-baseline: alphabetic"', 'L') +
+      text('style="dominant-baseline: middle !important; dominant-baseline: alphabetic"', 'I') +
       `</svg>`;
     const pdfWindow = window as Window & { jspdf?: typeof jspdf };
     const prior = pdfWindow.jspdf;
@@ -288,6 +290,8 @@ describe('Drawing Sheet PDF is vector, not a raster', () => {
       assert.deepEqual(at.N, [50, 50], 'no dominant-baseline: the alphabetic baseline on the anchor');
       assert.deepEqual(at.S, [50, 53.5], 'dominant-baseline set in a style attribute');
       assert.deepEqual(at.Z, [50, 50], 'a child resetting to alphabetic inside a centred group');
+      assert.deepEqual(at.L, [50, 50], 'the last inline declaration wins: alphabetic');
+      assert.deepEqual(at.I, [50, 53.5], 'an !important inline declaration beats a later one');
     } finally {
       pdfWindow.jspdf = prior;
     }

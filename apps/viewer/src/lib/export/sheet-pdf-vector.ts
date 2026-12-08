@@ -52,16 +52,17 @@ const ALIGNMENT_FOR_DOMINANT: Readonly<Record<string, string>> = {
   'text-bottom': 'text-bottom',
 };
 
-const STYLE_DOMINANT_BASELINE = /(?:^|;)\s*dominant-baseline\s*:\s*([\w-]+)/i;
-
 /**
  * Give every element that sets `dominant-baseline`, as an attribute or in its
- * `style`, the `alignment-baseline` svg2pdf reads. (A `<style>` sheet rule is
- * not read.)
+ * `style`, the `alignment-baseline` svg2pdf reads. The inline style is read as
+ * the DOM resolves it (the last declaration wins, `!important` holds, an
+ * unsupported value is dropped) and beats the attribute, as in CSS. (A
+ * `<style>` sheet rule is not read.)
  */
 function carryDominantBaseline(root: Element): void {
   for (const el of [root, ...Array.from(root.querySelectorAll('[dominant-baseline], [style*="dominant-baseline"]'))]) {
-    const keyword = STYLE_DOMINANT_BASELINE.exec(el.getAttribute('style') ?? '')?.[1] ?? el.getAttribute('dominant-baseline');
+    const inline = 'style' in el && el.style instanceof CSSStyleDeclaration ? el.style.getPropertyValue('dominant-baseline') : '';
+    const keyword = inline || el.getAttribute('dominant-baseline');
     const alignment = ALIGNMENT_FOR_DOMINANT[keyword?.trim().toLowerCase() ?? ''];
     if (alignment && !el.hasAttribute('alignment-baseline')) el.setAttribute('alignment-baseline', alignment);
   }

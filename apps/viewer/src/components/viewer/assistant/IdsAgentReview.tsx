@@ -12,7 +12,7 @@
  */
 
 import { useState } from 'react';
-import { ClipboardCheck, RotateCcw, Sparkles, Square } from 'lucide-react';
+import { ClipboardCheck, RotateCcw, Square, Play } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
 import { useViewerStore } from '@/store';
@@ -72,7 +72,7 @@ export function IdsAgentReview() {
   return <ReviewCard label={t('idsAgent.title')} icon={<ClipboardCheck className="h-3.5 w-3.5 text-primary" aria-hidden="true" />}>
     {state.phase === 'idle' && <>
       <p className="text-muted-foreground">{t('idsAgent.intro')}</p>
-      <Button size="sm" className="h-7" disabled={!prompt.trim()} onClick={start}><Sparkles className="h-3 w-3 mr-1" />{t('idsAgent.start')}</Button>
+      <Button size="sm" className="h-7" disabled={!prompt.trim()} onClick={start}><Play className="h-3 w-3 mr-1" />{t('idsAgent.start')}</Button>
       {!prompt.trim() && <p className="text-2xs text-muted-foreground">{t('idsAgent.needsPrompt')}</p>}
     </>}
     {state.error && <Notice tone="error">{ROUTE_ERRORS.has(state.error)

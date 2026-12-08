@@ -244,7 +244,7 @@ function admission(ctx: PlanContext, pr: PrState, e: EntryMemory): Verdict | nul
  * Starts batches for the head of the queue, up to `parallel`, honouring
  * singletons. Any pause, manual or safety, stops new batches. Each batch takes
  * up to `batchSize` consecutive PRs (batching.ts: `max_size` while the recent
- * failure rate is below `adaptive_below_failure_rate`, else 1); singletons and
+ * failure rate is below `adaptive_below_failure_rate`, else up to `min_size`); singletons and
  * release trains always run alone, and a batch never mixes priorities or
  * bisect groups.
  *

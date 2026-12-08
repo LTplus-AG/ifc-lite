@@ -74,6 +74,53 @@ export function getCompleteEntityIndex(dataStore: Pick<IfcDataStore, 'entityInde
   };
 }
 
+/**
+ * `index` in source byte order, Rust's `ModelIndex::order`. `CompactEntityIndex`
+ * iterates by ascending express id, which differs when a model's DATA section
+ * is not in ascending id order; the merged writers emit, and mint re-stamped
+ * GlobalIds, in source order (#12719). An index already in order is returned
+ * as is. One already sorted for a single drop in offsets (the primary index,
+ * then deferred atoms) is merged as two runs without a copy.
+ */
+export function inSourceOrder(index: CompleteEntityIndex): Iterable<[number, ExportEntityRef]> {
+  let prev = -1, descents = 0, split = 0, position = 0;
+  for (const [, ref] of index) {
+    if (ref.byteOffset < prev && descents++ === 0) split = position;
+    prev = ref.byteOffset;
+    position++;
+  }
+  if (descents === 0) return index;
+  return descents === 1 ? mergedRuns(index, split) : sortedBySource(index);
+}
+
+/** The ascending runs `[0, split)` and `[split, size)` of `index`, merged by byte offset. */
+function mergedRuns(index: CompleteEntityIndex, split: number): Iterable<[number, ExportEntityRef]> {
+  return {
+    *[Symbol.iterator]() {
+      const first = index[Symbol.iterator](), second = index[Symbol.iterator]();
+      for (let skip = 0; skip < split; skip++) second.next();
+      let a = first.next(), b = second.next(), left = split;
+      while (left > 0 || !b.done) {
+        if (left > 0 && (b.done || a.value[1].byteOffset < b.value[1].byteOffset)) { yield a.value; a = first.next(); left--; }
+        else { yield b.value; b = second.next(); }
+      }
+    },
+  };
+}
+
+/** `index` sorted by byte offset, held as columns rather than one ref object per record. */
+function sortedBySource(index: CompleteEntityIndex): Iterable<[number, ExportEntityRef]> {
+  const n = index.size, ids = new Uint32Array(n), offsets = new Float64Array(n), lengths = new Float64Array(n), types = new Array<string>(n);
+  let i = 0;
+  for (const [id, ref] of index) { ids[i] = id; offsets[i] = ref.byteOffset; lengths[i] = ref.byteLength; types[i++] = ref.type; }
+  const order = new Uint32Array(n).map((_, k) => k).sort((x, y) => offsets[x] - offsets[y]);
+  return {
+    *[Symbol.iterator]() {
+      for (const k of order) yield [ids[k], { type: types[k], byteOffset: offsets[k], byteLength: lengths[k] }];
+    },
+  };
+}
+
 /** Largest EXPRESS id across a (complete) entity index. */
 export function getMaxExpressId(index: CompleteEntityIndex): number {
   let max = 0;

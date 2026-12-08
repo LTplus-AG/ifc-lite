@@ -18,6 +18,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { AlertCircle, Download } from 'lucide-react';
 import type { ExportSurface } from '@/lib/analytics-export-events';
 import { trackExportCompleted } from '@/lib/analytics';
@@ -94,13 +95,13 @@ export function LandXmlTerrainExportDialog({
     [selectionKey, models, legacyStore],
   );
 
+  if (useChanged([isOpen, selection, getMutationView, createProcessor])) {
+    setPreflight(isOpen && selection.kind === 'ready' ? { status: 'checking' } : null);
+  }
+
   useEffect(() => {
-    if (!isOpen || selection.kind !== 'ready') {
-      setPreflight(null);
-      return;
-    }
+    if (!isOpen || selection.kind !== 'ready') return;
     let cancelled = false;
-    setPreflight({ status: 'checking' });
     void (async () => {
       let outcome: TerrainPreflight;
       try {
@@ -111,7 +112,12 @@ export function LandXmlTerrainExportDialog({
         console.error('LandXML terrain preflight failed:', error);
         outcome = { status: 'failed', message: error instanceof Error ? error.message : String(error) };
       }
-      if (!cancelled) setPreflight(outcome);
+      if (cancelled) return;
+      // Commit the result with the name fields it seeds.
+      if (outcome.status === 'ready') {
+        setSurfaceNames(Object.fromEntries(outcome.result.surfaces.map(entry => [entry.productId, entry.name])));
+      }
+      setPreflight(outcome);
     })();
     return () => {
       cancelled = true;
@@ -122,12 +128,6 @@ export function LandXmlTerrainExportDialog({
     () => (selection.kind === 'ready' && preflight?.status === 'ready' ? { selection, preflight } : null),
     [selection, preflight],
   );
-
-  // Each new preflight seeds the name fields with the names it would write.
-  useEffect(() => {
-    if (preflight?.status !== 'ready') return;
-    setSurfaceNames(Object.fromEntries(preflight.result.surfaces.map((entry) => [entry.productId, entry.name])));
-  }, [preflight]);
 
   const handleExport = useCallback(async (): Promise<ExportDialogShellResult> => {
     if (!ready) {

@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Sort object keys by code point instead of UTF-16 code units, which puts U+FFFF before an astral key and breaks RFC 8785 member order.",
-  "key": "packages/ifcx/src/param/jcs.ts",
-  "mutation": "tests/evidence/jcs-utf16-key-order/behaviour.oracle.patch",
-  "test": "packages/ifcx/src/param/jcs.test.ts"
-}

@@ -224,8 +224,8 @@ pub(super) fn reconcile_global_ids<'a>(index: &ModelIndex<'a>, compatible: bool,
 /// The later records written with a new GlobalId because their content differs
 /// from the earlier record's (#12648), reported once as a merge warning. The
 /// warning names the lowest GlobalIds rather than the first written, as the
-/// TypeScript twin (`MergedGuids.noteKeptApart` / `warnings`) writes records
-/// in another order. Each such copy is remembered under the GlobalId it
+/// TypeScript twin (`MergedGuids.noteKeptApart` / `warnings`) does. Each such
+/// copy is remembered under the GlobalId it
 /// repeats, so a later model carrying the same edit unifies onto it rather
 /// than being re-stamped again.
 #[derive(Default)]

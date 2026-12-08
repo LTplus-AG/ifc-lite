@@ -116,7 +116,7 @@ export interface GuidRecord extends GuidShapeSource, RecordOrigin {
  * records written with a new GlobalId because their content differs from that
  * record's (#12648), reported once as a merge warning. The warning names the
  * lowest GlobalIds rather than the first written, as the Rust twin
- * (`guid::KeptApart`) writes records in another order. Each such copy is
+ * (`guid::KeptApart`) does. Each such copy is
  * remembered under the GlobalId it repeats, so a later model carrying the same
  * edit unifies onto it rather than being re-stamped again.
  */

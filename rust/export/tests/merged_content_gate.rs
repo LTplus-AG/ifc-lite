@@ -1729,6 +1729,7 @@ fn re_stamps_a_relationship_and_a_wall_repeating_a_global_id_in_source_order() {
         assert_eq!(lines_of(&out, "IFCRELASSOCIATESMATERIAL").iter().map(guid_of).collect::<Vec<_>>(), [j.as_str()], "{out}");
         let edited: Vec<String> = lines_of(&out, "IFCWALL").iter().filter(|l| l.contains("'Wall (edited)'")).map(guid_of).collect();
         assert_eq!(edited, [k.as_str()], "{out}");
+        assert!(!out.contains(&guid("siteb_rel")), "{out}");
         assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
     }
 }

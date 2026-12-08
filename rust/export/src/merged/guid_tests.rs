@@ -171,3 +171,28 @@ fn head_and_attribute_reads_are_trivia_aware() {
     assert_eq!(entity_name("#1=IFCX('g',$,$,$);"), None);
     assert_eq!(entity_name("#1=IFCX('g',$,'$',$);").as_deref(), Some("$"));
 }
+
+/// #12648: a content key reads members through the model's live index, and
+/// indexes the model again only once that index is gone.
+#[test]
+fn origin_reads_members_through_the_live_index() {
+    let content: &[u8] = b"DATA;\n#20=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('a'),$);\n#30=IFCPROPERTYSET('g',$,'P',$,(#20));\nENDSEC;\n";
+    let models = [super::super::MergedModel::new(content)];
+    let modes = super::super::units::resolve_model_modes(&models, Default::default(), 1.0);
+    let origins = Origin::all(&models, &modes);
+    let index = ModelIndex::build(content);
+    origins[0].share(&index);
+    let member: &[u8] = b"#20=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('a'),$);";
+    assert_eq!(origins[0].line(20), Some(member));
+    assert!(origins[0].own.get().is_none(), "the live index was indexed again");
+    drop(index);
+    assert_eq!(origins[0].line(20), Some(member));
+    assert!(origins[0].own.get().is_some());
+}
+
+#[test]
+fn project_library_is_not_a_shared_container() {
+    assert!(is_shared_container_type("IFCPROJECT"));
+    assert!(is_shared_container_type("IFCBUILDINGSTOREY"));
+    assert!(!is_shared_container_type("IFCPROJECTLIBRARY"));
+}

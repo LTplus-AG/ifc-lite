@@ -212,4 +212,17 @@ describe('storey members off the placement chain', () => {
     ]);
     expect(sorted(selectSubsetSeeds(parseStep(text), { storeys: ['L01'] }))).toEqual([41, 70, 71]);
   });
+
+  it('preserves surrounding trivia when rewriting comment-prefixed relation lists (#12740)', () => {
+    const text = file([
+      ...BASE,
+      "#70=IFCWALL('0000000000000000000WA1',$,'W',$,$,#50,$,$,$);",
+      "#71=IFCWALL('0000000000000000000WA2',$,'W2',$,$,#50,$,$,$);",
+      "#80=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000RC1',$,$,$,/* c */(/* wall */#70,/* other */#71)/* d */,/* level */#41);",
+    ]);
+    const parsed = parseStep(text);
+    const out = serializeSubset(buildSubset(new Set([70]), parsed), parsed);
+    expect(out).toContain("/* c */(#70)/* d */,/* level */#41);");
+    expect(out).not.toContain("'W2'");
+  });
 });

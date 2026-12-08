@@ -12,6 +12,12 @@
  * backingStorageSize) paired by timestamp with renderer GPU stats
  * (`__ifc_lite_render_stats__`), then verifies orbit, pick, property lookup
  * for sampled GUIDs, entity count and screenshot.
+ *
+ * Gate a peak-memory budget on `peakOsPss` (the Chrome process tree's PSS, which
+ * counts shared memory the renderer and GPU process map). The CDP sums are
+ * diagnostics, not a gate: a busy thread answers late, so samples at the spike
+ * can be stale; shared memory is counted once per isolate; and `gpu` is the
+ * viewer's own buffer accounting.
  */
 
 import { execFileSync } from 'node:child_process';
@@ -364,7 +370,7 @@ function cli() {
       `geom=${result.timings?.geometryMs ?? '-'}ms`, `props=${result.timings?.propsMs ?? '-'}ms`,
       `peakTargets=${m?.targetsUsedPlusBackingMiB ?? '-'}MiB(used=${m?.targetsUsedMiB ?? '-'},backing=${m?.targetsBackingMiB ?? '-'})`,
       `peakGpu=${m?.gpuMiB ?? '-'}MiB`, `peakCombined=${m?.combinedUsedBackingPlusGpuMiB ?? '-'}MiB`,
-      ...(m?.osPrivateMiB != null ? [`peakOsPriv=${m.osPrivateMiB}MiB`, `peakOsWS=${m.osWorkingSetMiB}MiB`] : []),
+      ...(m?.osPrivateMiB != null ? [`peakOsPss=${m.osPssMiB ?? '-'}MiB`, `peakOsPriv=${m.osPrivateMiB}MiB`, `peakOsWS=${m.osWorkingSetMiB}MiB`] : []),
       `workers=${m?.maxConcurrentWorkers ?? '-'}`, `dialog=${result.memoryDialogShown}`,
       ...(result.failure ? [`failure=${result.failure.kind}:${result.failure.detail.slice(0, 120)}`] : []),
       ...(result.telemetryFailures ? [`telemetryFailures=${result.telemetryFailures.join(';')}`] : []),

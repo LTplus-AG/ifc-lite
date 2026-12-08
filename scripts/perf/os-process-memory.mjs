@@ -178,7 +178,8 @@ export function startOsMemoryMonitor({ profileDir = null, cdpHttpUrl = null, int
       // Use Linux /proc whenever profileDir was passed, on native Linux (no PowerShell), or if a local Linux Chrome matches cdpPort.
       if (profileDir || !psExe || initial !== null) {
         let latest = initial;
-        const timer = setInterval(() => { latest = readLinuxChromeMemory(linuxTarget) ?? latest; }, safeIntervalMs);
+        // A Chrome that exited reads null, never its last sample: a crash must not look like a plateau.
+        const timer = setInterval(() => { latest = readLinuxChromeMemory(linuxTarget); }, safeIntervalMs);
         return {
           latest: () => latest,
           // Background timer already tracks /proc on `safeIntervalMs`; avoid double-scanning on every CDP tick.

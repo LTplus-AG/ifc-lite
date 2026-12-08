@@ -21,6 +21,7 @@ import {
   matchesTargetOrigin,
   RawCdpClient,
   resolveBrowserWsUrl,
+  WORKER_TYPES,
 } from './raw-cdp-client.mjs';
 
 export { classifyTargetRole, matchesTargetOrigin, RawCdpClient, resolveBrowserWsUrl };
@@ -102,14 +103,13 @@ export async function startCdpTargetSampler({
       });
     }
     sessionToTarget.set(sessionId, tid);
-    if (targetInfo.type === 'page' && matchesTargetOrigin(targetInfo, expectedOrigin)) {
-      pageSessionId = sessionId;
+    const isPage = targetInfo.type === 'page' && matchesTargetOrigin(targetInfo, expectedOrigin);
+    if (isPage || WORKER_TYPES.has(targetInfo.type)) { // workers auto-attach too, so workers they spawn are sampled
+      if (isPage) pageSessionId = sessionId;
       try {
-        await cdp.send('Target.setAutoAttach', {
-          autoAttach: true, waitForDebuggerOnStart: false, flatten: true,
-        }, { sessionId, timeoutMs: 2000 });
+        await cdp.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, { sessionId, timeoutMs: 2000 });
       } catch (err) {
-        if (!stopped) console.warn(`[cdp-sampler] page Target.setAutoAttach failed: ${err?.message ?? err}`);
+        if (!stopped) console.warn(`[cdp-sampler] ${targetInfo.type} Target.setAutoAttach failed: ${err?.message ?? err}`);
       }
     }
   };
@@ -302,7 +302,7 @@ export async function startCdpTargetSampler({
     });
     cdp.on('Target.attachedToTarget', ({ sessionId, targetInfo }, parentSessionId) => {
       if (stopped || disconnectedError || !targetInfo) return;
-      const isChild = Boolean(parentSessionId && parentSessionId === pageSessionId);
+      const isChild = Boolean(parentSessionId && (parentSessionId === pageSessionId || sessionToTarget.has(parentSessionId))); // nested workers too
       if (!matchesTargetOrigin(targetInfo, expectedOrigin, isChild)) return;
       void registerAttached(sessionId, targetInfo, isChild);
     });

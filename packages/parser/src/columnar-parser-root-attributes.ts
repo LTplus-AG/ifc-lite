@@ -168,8 +168,9 @@ export function extractAllEntityAttributes(
 }
 
 /**
- * IFC2X3 slots that hold what IFC4 renamed to `PredefinedType`; their values
- * are the IFC4 tokens or a subset of them. Lens filters, IDS and lists read the
+ * IFC2X3 slots that hold what IFC4 renamed to `PredefinedType` (mostly the
+ * same tokens; IFC2X3 `DistributionPointFunction` has a few IFC4 lacks, such
+ * as `ALARMPANEL`). Lens filters, IDS and lists read the
  * predefined type by that name, so these records also report it as
  * `PredefinedType` (#13114). Only slots the toolkit already treats as the
  * predefined type are listed: the schema converter's renames, the authoring

@@ -198,12 +198,14 @@ test.describe('Viewer Performance Benchmarks', () => {
       const geometryPoolObserved = loadTrace?.spans.some((span) => span.name === 'geometry.pool') ?? false;
       const fastPathFirstBatchObserved = loadTrace?.spans.some((span) => span.name === 'geometry.fastPathFirstBatch') ?? false;
       const noWorkerPoolObserved = loadTrace?.spans.some((span) => span.name === 'geometry.noWorkerPool') ?? false;
+      // The trace milestone is the structural claim signal; the log line is a fallback for untraced loads.
+      const fastPathClaimObserved = (loadTrace?.spans.some((span) => span.name === 'geometry.fastPathClaim') ?? false) || fastPathClaimed;
       const firstBatchWaitSource: ViewerBenchmarkResult['firstBatchWaitSource'] = geometryPoolObserved
         ? metrics.firstBatchWaitMs === null ? null : 'geometry-pool'
         : fastPathFirstBatchObserved
           ? 'fast-path-claim'
           // A claimed fast path that fell back lost its first batch: keep it comparable (null), not N/A.
-          : noWorkerPoolObserved && !fastPathClaimed
+          : noWorkerPoolObserved && !fastPathClaimObserved
             ? 'not-applicable'
             : null;
       const metadataFailureMarker = metrics.metadataFailedMs !== null

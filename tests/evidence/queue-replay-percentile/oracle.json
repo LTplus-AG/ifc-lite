@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Percentiles round the rank down instead of nearest-rank, so p50/p90 report a lower queue time.",
-  "key": "scripts/queue/lib/queue-metrics.mjs",
-  "mutation": "tests/evidence/queue-replay-percentile/behaviour.oracle.patch",
-  "test": "scripts/queue/queue-metrics.test.mjs"
-}

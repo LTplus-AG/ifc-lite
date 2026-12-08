@@ -40,6 +40,7 @@ export class CameraAnimator {
   // Inertia system
   private velocity = { orbit: { x: 0, y: 0 }, pan: { x: 0, y: 0 }, zoom: 0 };
   private damping = 0.92; // Inertia factor (0-1), higher = more damping
+  private now: () => number = () => Date.now(); // the clock timed tweens read; offline samplers substitute their own (#12438)
   private minVelocity = 0.001; // Minimum velocity threshold
 
   // Animation system
@@ -90,30 +91,30 @@ export class CameraAnimator {
     this.velocity.zoom += normalizedDelta * 0.1;
   }
 
-  /**
-   * Reset preset view tracking (called when user orbits)
-   */
+  /** Reset preset view tracking (called when user orbits) */
   resetPresetTracking(): void {
     this.lastPresetView = null;
     this.presetViewRotation = 0;
   }
 
-  /** A timed pose tween has started and no update() has applied its final pose yet; needs no frame (inertia excluded). */
-  isTweening(): boolean {
-    return this.animationStartTime > 0 && this.animationDuration > 0;
+  /** Read tween time from `now`; a caller then drives `update()`. A running tween keeps its elapsed time (0 is the "no tween" start). */
+  setClock(now: () => number): void {
+    if (this.isTweening()) this.animationStartTime = (now() - (this.now() - this.animationStartTime)) || Number.MIN_VALUE;
+    this.now = now;
   }
 
-  /**
-   * Update camera animation and inertia
-   * Returns true if camera is still animating
-   */
+  /** A timed pose tween has started and no update() has applied its final pose yet; needs no frame (inertia excluded). */
+  isTweening(): boolean {
+    return this.animationStartTime !== 0 && this.animationDuration > 0;
+  }
+
+  /** Update camera animation and inertia; returns true while the camera is still animating. */
   update(deltaTime: number): boolean {
     const step = inertiaStep(deltaTime, this.damping);
     let isAnimating = false;
 
-    // Handle animation
-    if (this.animationStartTime > 0 && this.animationDuration > 0) {
-      const elapsed = Date.now() - this.animationStartTime;
+    if (this.isTweening()) {
+      const elapsed = Math.max(0, this.now() - this.animationStartTime); // never extrapolates before its start
       const progress = Math.min(elapsed / this.animationDuration, 1);
 
       if (progress < 1 && this.animationStartPos && this.animationEndPos &&
@@ -142,7 +143,6 @@ export class CameraAnimator {
           const upX = this.animationStartUp.x + (this.animationEndUp.x - this.animationStartUp.x) * t;
           const upY = this.animationStartUp.y + (this.animationEndUp.y - this.animationStartUp.y) * t;
           const upZ = this.animationStartUp.z + (this.animationEndUp.z - this.animationStartUp.z) * t;
-          // Normalize
           const len = Math.sqrt(upX * upX + upY * upY + upZ * upZ);
           if (len > 0.0001) {
             this.state.camera.up.x = upX / len;
@@ -314,7 +314,7 @@ export class CameraAnimator {
       this.animationEndOrthoSize = null;
     }
     this.animationDuration = duration;
-    this.animationStartTime = Date.now();
+    this.animationStartTime = this.now() || Number.MIN_VALUE; // 0 means no tween
     this.animationEasing = this.easeOutCubic;
 
     // Wait for animation to complete
@@ -349,7 +349,7 @@ export class CameraAnimator {
     this.animationStartOrthoSize = endOrthoSize !== undefined ? this.state.orthoSize : null;
     this.animationEndOrthoSize = endOrthoSize ?? null;
     this.animationDuration = duration;
-    this.animationStartTime = Date.now();
+    this.animationStartTime = this.now() || Number.MIN_VALUE; // 0 means no tween
     this.animationEasing = this.easeOutCubic;
 
     // Wait for animation to complete

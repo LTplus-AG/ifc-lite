@@ -29,9 +29,7 @@ import { QuantityType, formatStepReal, escapeStepString, isCompleteStepNumericLi
  * Re-exported so every existing `import { escapeStepString } from
  * './step-serialization.js'` call site keeps working. The implementation
  * lives once, in `@ifc-lite/data` (#3300) — this package used to keep its
- * own byte-identical copy, which is exactly the duplication
- * `packages/codegen/test/serialization-generator.test.ts` already forbids
- * for the schema-agnostic serializer bundles.
+ * own byte-identical copy.
  */
 export { escapeStepString };
 

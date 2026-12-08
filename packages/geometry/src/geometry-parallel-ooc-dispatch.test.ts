@@ -177,15 +177,18 @@ describe('unpackShardResultMessage and runWithMaterializedSab', () => {
   it('runWithMaterializedSab uses an existing SAB synchronously and materialises a File asynchronously', async () => {
     const existing = new SharedArrayBuffer(4);
     let gotSync: SharedArrayBuffer | null = null;
-    runWithMaterializedSab(undefined, existing, (sab) => { gotSync = sab; }, (e) => { throw e; });
+    const materialized: SharedArrayBuffer[] = [];
+    runWithMaterializedSab(undefined, existing, (sab) => { gotSync = sab; }, (e) => { throw e; }, (sab) => materialized.push(sab));
     expect(gotSync).toBe(existing);
+    expect(materialized).toEqual([]); // an existing SAB is not a new source for the host
 
     const payload = new Uint8Array([10, 20, 30, 40]);
     const file = new File([payload], 'model.ifc');
     const gotAsync = await new Promise<SharedArrayBuffer>((resolve, reject) => {
-      runWithMaterializedSab(file, null, resolve, reject);
+      runWithMaterializedSab(file, null, resolve, reject, (sab) => materialized.push(sab));
     });
     expect(new Uint8Array(gotAsync)).toEqual(payload);
+    expect(materialized).toEqual([gotAsync]); // the host gets the SAB it can parse instead of reading the file again
   });
 
   it('dispatchWorkerShardScans returns actual shard count when fileRanges has fewer shards than workers', () => {
@@ -328,6 +331,7 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
       const file = mode === 'file' ? new File([bytes], 'unsupported.ifc') : undefined;
       const decisions: boolean[] = [];
       const onEntityIndex = vi.fn();
+      const onBlockedSource = vi.fn();
       const offerSortedIndexSpy = vi.spyOn(SparsePool.prototype, 'offerSortedIndex');
 
       vi.stubGlobal('Worker', vi.fn().mockImplementation(function () {
@@ -406,11 +410,13 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
         outOfCore: true,
         workerCountOverride: 2,
         globalInstancing: false,
-        onEntityIndex,
+        onEntityIndex, onBlockedSource,
         onOutOfCoreDecision: (ran) => { decisions.push(ran); },
       })) {
         events.push({ type: ev.type });
       }
+      // A File load hands the host its compressed blocks, then the whole-file SAB the restart read; a SAB load hands nothing.
+      expect(onBlockedSource.mock.calls.map(([source]) => source instanceof SharedArrayBuffer)).toEqual(mode === 'file' ? [false, true] : []);
 
       expect(decisions).toEqual([false]);
       expect(events.at(-1)?.type).toBe('complete');

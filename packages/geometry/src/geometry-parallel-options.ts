@@ -4,7 +4,7 @@
 
 import type { TessellationQuality } from './types.js';
 import type { BatchSizingConfig } from './batch-sizing.js';
-import type { BlockedSourceTransfer } from './blocked-source-types.js';
+import type { SharedSourceBacking } from './blocked-source-types.js';
 import type { StallPhaseHandle } from './stall-phase.js';
 import type { LoadTrace } from '@ifc-lite/load-trace';
 
@@ -33,8 +33,12 @@ export interface ProcessParallelOptions {
    * compressed SAB, and fire `onBlockedSource` before sparse pre-pass begins.
    */
   file?: File;
-  /** Fires once file-backed shard scans finish assembling the shared compressed source. */
-  onBlockedSource?: (source: BlockedSourceTransfer, placementIdentity: string | undefined) => void;
+  /**
+   * Fires with the file's shared source: the compressed blocks file-backed shard scans assembled, and/or the
+   * whole-file SAB a fallback (stitch miss, scan timeout, refused sparse pre-pass) read from `file`. A host's
+   * parser reads the first it gets, never the file again.
+   */
+  onBlockedSource?: (source: SharedSourceBacking, placementIdentity: string | undefined) => void;
   /**
    * Issue #540 — "Merge Multilayer Walls" load-time toggle. When
    * `true`, the geometry workers' IfcAPI receive

@@ -703,3 +703,28 @@ fn shared_point_list_between_face_set_and_indexed_polycurve_is_omitted_until_a_t
     let extra = format!("{shared}\n#22=IFCINDEXEDPOLYCURVE(#10,(IFCARCINDEX((1,2,3))),$);");
     assert!(convert("IFC4", &extra).is_err());
 }
+
+#[test]
+fn inner_bound_reverses_only_when_it_matches_outer_winding_12610() {
+    for (inner, suffix) in [("(5,6,7)", ",.F.);"), ("(5,7,6)", ",.T.);")] {
+        let (out, _) = convert("IFC4", &voided(inner, ".F.")).unwrap();
+        assert!(of_type(&out, "IFCFACEBOUND")[0].ends_with(suffix), "{out}");
+    }
+}
+
+#[test]
+fn a_lone_triangle_marked_closed_is_a_surface_model_12610() {
+    let data = cube(".T.", "$").replace(CUBE_TRIANGLES, "((1,3,2))");
+    let (out, _) = convert("IFC4", &data).unwrap();
+    assert!(record(&out, 11).starts_with("#11=IFCFACEBASEDSURFACEMODEL("));
+    assert!(of_type(&out, "IFCCLOSEDSHELL").is_empty());
+}
+
+#[test]
+fn a_polygon_closing_vertex_with_equal_coordinates_is_dropped_12610() {
+    let data = voided("(5,7,6)", ".F.")
+        .replace("(2.,2.,0.)))", "(2.,2.,0.),(-0.,0E0,0)))")
+        .replace("(1,2,3,4)", "(1,2,3,4,8)");
+    let (out, _) = convert("IFC4", &data).unwrap();
+    assert_eq!(refs(&of_type(&out, "IFCPOLYLOOP")[0]).len(), 4, "{out}");
+}

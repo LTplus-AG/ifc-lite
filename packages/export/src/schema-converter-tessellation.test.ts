@@ -583,3 +583,26 @@ function CUBE_POINTS_DATA(): string {
 #10=IFCCARTESIANPOINTLIST3D(${CUBE_POINTS});
 #11=IFCTRIANGULATEDFACESET(#10,$,.T.,${CUBE_TRIANGLES},$);`;
 }
+
+describe('tessellation follow-ups (#12610)', () => {
+  it('reverses only an inner bound with the same winding as its outer bound', async () => {
+    for (const [inner, flag] of [['(5,6,7)', 'F'], ['(5,7,6)', 'T']]) {
+      const { step } = await convert(voided(inner, '.F.'));
+      expect(ofType(step, 'IFCFACEBOUND')[0]).toMatch(new RegExp(`,\\.${flag}\\.\\);$`));
+    }
+  });
+
+  it('writes a lone triangle marked Closed as a surface model', async () => {
+    const { step } = await convert(cube('.T.').replace(CUBE_TRIANGLES, '((1,3,2))'));
+    expect(record(step, 11)).toMatch(/^#11=IFCFACEBASEDSURFACEMODEL\(/);
+    expect(ofType(step, 'IFCCLOSEDSHELL')).toHaveLength(0);
+  });
+
+  it('drops a polygon closing vertex with equal coordinates at another index', async () => {
+    const data = voided('(5,7,6)', '.F.')
+      .replace('(2.,2.,0.)))', '(2.,2.,0.),(-0.,0E0,0)))')
+      .replace('(1,2,3,4)', '(1,2,3,4,8)');
+    const { step } = await convert(data);
+    expect(ofType(step, 'IFCPOLYLOOP')[0].match(/#\d+/g)).toHaveLength(5); // Record id and four vertices.
+  });
+});

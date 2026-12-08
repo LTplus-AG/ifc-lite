@@ -31,7 +31,7 @@ import { newMutationBatchId } from '@/store/slices/mutation-batch-tags';
 import { posthog } from '@/lib/analytics';
 import { useTranslation, type TranslationKey } from '@/i18n';
 import { diagnoseModelGeoreference, editedSiteLocation, type DiagnosisItem, type GeorefDiagnosis } from '@/lib/geo/georef-diagnosis';
-import { LazyByTypeMap, type IfcDataStore } from '@ifc-lite/parser';
+import { LazyByTypeMap } from '@ifc-lite/parser';
 import { afterSceneSettled, isSceneSettled } from '@/lib/scene-settled';
 import { writeSiteLocation } from '@/lib/geo/site-location-write';
 import { findingDetail } from './georef-finding-detail';
@@ -80,11 +80,8 @@ const SEVERITY_STYLE: Record<Severity, { icon: typeof Info; className: string; l
   info: { icon: Info, className: 'text-muted-foreground', label: 'properties.georef.check.severity.info' },
 };
 
-/** `previous` keeps the last result on screen while an edit on the SAME `(modelId, store)` is re-checked. */
-type CheckState =
-  | { status: 'running'; modelId: string; store: IfcDataStore | null; previous?: GeorefDiagnosis | null }
-  | { status: 'failed'; modelId: string; store: IfcDataStore | null }
-  | { status: 'done'; modelId: string; store: IfcDataStore | null; diagnosis: GeorefDiagnosis | null };
+/** `previous` keeps the last result on screen while an edit is re-checked, so the warning and the open list do not blink. */
+type CheckState = { status: 'running'; previous?: GeorefDiagnosis | null } | { status: 'failed' } | { status: 'done'; diagnosis: GeorefDiagnosis | null };
 
 /** Which panel notice already explains a finding, if any. */
 function panelNotice(code: GeorefFindingCode, shown: GeorefDiagnosisSectionProps['shownInPanel']): TranslationKey | undefined {
@@ -130,7 +127,7 @@ export default function GeorefDiagnosisSection({ modelId, editable, mapUnitScale
     return site === undefined ? 'unedited' : JSON.stringify(site);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [store, view, mutationVersion]);
-  const [state, setState] = useState<CheckState>({ status: 'running', modelId, store });
+  const [state, setState] = useState<CheckState>({ status: 'running' });
   const [open, setOpen] = useState(false);
 
   // Only an out-of-core store (lazy type index) waits for the scene to settle; every other load checks at once, as before.
@@ -146,20 +143,14 @@ export default function GeorefDiagnosisSection({ modelId, editable, mapUnitScale
     const run = () => {
       if (!live) return;
       diagnoseModelGeoreference(store, edits, mapUnitScale, useViewerStore.getState().mutationViews.get(modelId) ?? null).then(
-        (diagnosis) => { if (live) setState({ status: 'done', modelId, store, diagnosis }); },
+        (diagnosis) => { if (live) setState({ status: 'done', diagnosis }); },
         (error) => {
           console.warn('[georef check] diagnosis failed', error);
-          if (live) setState({ status: 'failed', modelId, store });
+          if (live) setState({ status: 'failed' });
         },
       );
     };
-    setState((prev) => {
-      const sameOwner = prev.modelId === modelId && prev.store === store;
-      const previous = sameOwner
-        ? (prev.status === 'done' ? prev.diagnosis : prev.status === 'running' ? prev.previous : undefined)
-        : undefined;
-      return { status: 'running', modelId, store, previous };
-    });
+    setState((prev) => ({ status: 'running', previous: prev.status === 'done' ? prev.diagnosis : prev.status === 'running' ? prev.previous : undefined }));
     if (!deferToSettle || isSceneSettled()) {
       run();
       return () => { live = false; };
@@ -183,17 +174,14 @@ export default function GeorefDiagnosisSection({ modelId, editable, mapUnitScale
     toast.success(t('properties.georef.check.applied'));
   }, [modelId, setGeorefFields, t]);
 
-  const currentState: CheckState = state.modelId === modelId && state.store === store
-    ? state
-    : { status: 'running', modelId, store };
-  if (!store || (currentState.status === 'done' && !currentState.diagnosis)) return null;
-  const diagnosis = currentState.status === 'done' ? currentState.diagnosis : currentState.status === 'running' ? currentState.previous ?? null : null;
+  if (!store || (state.status === 'done' && !state.diagnosis)) return null;
+  const diagnosis = state.status === 'done' ? state.diagnosis : state.status === 'running' ? state.previous ?? null : null;
   const outside = diagnosis?.items.find((item) => item.finding.code === 'OUTSIDE_CRS_AREA');
   const listed = diagnosis?.items.filter((item) => item !== outside) ?? [];
   const counts: Record<Severity, number> = { error: 0, warning: 0, info: 0 };
   for (const item of diagnosis?.items ?? []) counts[item.finding.severity]++;
-  const summary = currentState.status === 'running' ? t('properties.georef.check.running')
-    : currentState.status === 'failed' ? t('properties.georef.check.failed')
+  const summary = state.status === 'running' ? t('properties.georef.check.running')
+    : state.status === 'failed' ? t('properties.georef.check.failed')
     : diagnosis?.items.length === 0 ? t('properties.georef.check.clean')
     : [
         counts.error && t('properties.georef.check.errors', { count: counts.error }),

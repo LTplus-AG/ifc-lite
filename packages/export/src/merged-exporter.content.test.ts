@@ -1541,12 +1541,13 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
   it('reserves no GlobalId for a container dropEmptyContainers drops, as Rust does (#12719)', async () => {
     // Twin of the Rust gate's `reserves_no_global_id_for_a_dropped_container`.
     const s = deterministicGlobalId(`${WALL}#b`), next = deterministicGlobalId(`${WALL}#b#0`);
-    // B's empty site carries S, the first mint candidate for the wall B re-stamps.
+    // B's empty site carries S, the first mint candidate for the wall B re-stamps. It comes after the wall, so a
+    // kept site is still unwritten when the wall is re-stamped and only the reservation keeps S off the wall.
     const b = [
       ...building('b').slice(0, 3),
-      `#4=IFCSITE('${s}',$,'Site B',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);`,
-      `#5=IFCRELAGGREGATES('${guid('rab_drop')}',$,$,$,#1,(#4));`,
       `#9=IFCWALL('${WALL}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);`,
+      `#10=IFCSITE('${s}',$,'Site B',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);`,
+      `#11=IFCRELAGGREGATES('${guid('rab_drop')}',$,$,$,#1,(#10));`,
     ];
     const inputs = [await model('a', building('a')), await model('b', b)];
     for (const [dropEmptyContainers, wallGuid, siteGuids] of [[false, next, [s]], [true, s, []]] as const) {

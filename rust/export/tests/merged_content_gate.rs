@@ -1739,12 +1739,13 @@ fn reserves_no_global_id_for_a_dropped_container() {
     // Twin of the TypeScript test `reserves no GlobalId for a container dropEmptyContainers drops` (#12719).
     let w = guid("wall");
     let (s, next) = (ifc_lite_core::guid::deterministic(&format!("{w}#b")), ifc_lite_core::guid::deterministic(&format!("{w}#b#0")));
-    // B's empty site carries S, the first mint candidate for the wall B re-stamps.
+    // B's empty site carries S, the first mint candidate for the wall B re-stamps. It comes after the wall, so a
+    // kept site is still unwritten when the wall is re-stamped and only the reservation keeps S off the wall.
     let mut b: Vec<String> = building("b", &Building::default())[..3].to_vec();
     b.extend([
-        format!("#4=IFCSITE('{s}',$,'Site B',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);"),
-        format!("#5=IFCRELAGGREGATES('{}',$,$,$,#1,(#4));", guid("rab_drop")),
         format!("#9=IFCWALL('{w}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);"),
+        format!("#10=IFCSITE('{s}',$,'Site B',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);"),
+        format!("#11=IFCRELAGGREGATES('{}',$,$,$,#1,(#10));", guid("rab_drop")),
     ]);
     let guid_of = |l: &&str| ifc_lite_export::leading_rooted_global_id(l.as_bytes()).unwrap();
     for (drop_empty_containers, wall_guid, site_guids) in [(false, &next, vec![s.as_str()]), (true, &s, vec![])] {

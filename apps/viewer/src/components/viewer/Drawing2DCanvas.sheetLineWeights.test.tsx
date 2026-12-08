@@ -328,4 +328,21 @@ describe('Drawing2DCanvas sheet preview line weights (#12696)', () => {
     // At 10 px/mm: DXF underlay 0.35 mm -> 3.5 px, IFC annotation 0.2 mm -> 2.0 px.
     assertCloseArray(overlayStrokes, [3.5, 2.0], 'sheet overlay strokes');
   });
+
+  it('strokes level markers at the nominal projection pen width', () => {
+    const baseline = renderSheetStrokes({ drawing: emptyDrawing() });
+
+    const drawing = emptyDrawing();
+    drawing.levelMarkers = [{
+      name: 'Level 1', elevation: 3, y: 0.2, label: 'Level 1 +3.00',
+      line: { start: { x: 0, y: 0.2 }, end: { x: 4, y: 0.2 } },
+      symbol: [{ start: { x: -0.2, y: 0.25 }, end: { x: 0, y: 0.25 } }],
+      text: { at: { x: -0.1, y: 0.2 }, heightM: 0.25, value: 'Level 1 +3.00' },
+    }];
+    const withMarker = renderSheetStrokes({ drawing });
+    const markerStrokes = withMarker.slice(baseline.length);
+
+    // At 10 px/mm: projection 0.25 mm -> 2.5 px.
+    assertCloseArray(markerStrokes, [2.5], 'sheet level-marker strokes');
+  });
 });

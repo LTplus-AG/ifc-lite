@@ -33,6 +33,7 @@ import {
 } from './svg-transform.js';
 import { createPlanSymbolLayer } from './svg-plan-symbols.js';
 import { gridSymbolLayerSvg } from './grid-symbols.js';
+import { computeTransformForLevelMarkers, createLevelMarkerLayer } from './svg-level-markers.js';
 import { applyDxfPlacement } from './dxf/convert.js';
 import { dxfTextLineOffset } from './dxf/text-layout.js';
 import { DEFAULT_DXF_PLACEMENT, type DxfPlacement, type DxfUnderlay } from './dxf/types.js';
@@ -118,7 +119,16 @@ export class SVGExporter {
       underlays = [],
     } = options;
 
-    const transform = computeTransform(drawing.bounds, paperSize, scale, padding, sheetFlipsY(drawing.config.plane), sheetFlipsX(drawing.config.plane));
+    const transform = computeTransformForLevelMarkers(
+      drawing.geometryBounds ?? drawing.bounds,
+      drawing.levelMarkers,
+      paperSize,
+      scale,
+      padding,
+      sheetFlipsY(drawing.config.plane),
+      sheetFlipsX(drawing.config.plane),
+      showTitleBlock ? 65 : 0,
+    );
 
     // Build SVG
     let svg = this.createHeader(paperSize, backgroundColor);
@@ -165,7 +175,7 @@ export class SVGExporter {
     if (cutLines.length > 0) {
       svg += this.createLineLayer('cut-lines', cutLines, transform, 'Cut Lines');
     }
-    svg += createPlanSymbolLayer(drawing.planSymbols ?? [], transform);
+    svg += createPlanSymbolLayer(drawing.planSymbols ?? [], transform) + createLevelMarkerLayer(drawing.levelMarkers ?? [], transform);
     svg += gridSymbolLayerSvg(drawing.gridSymbols ?? [], (p) => transformPoint(p, transform), transform.scale, getLineStyle('projection').weight);
 
     // Title block

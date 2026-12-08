@@ -24,7 +24,7 @@ import type { DrawingLine, EntityKey, MeshOutline2D, ProfileEntry, SectionAxis, 
 import { makeEntityKey } from './types.js';
 import type { EdgeExtractor } from './edge-extractor.js';
 import { projectProfiles } from './profile-projector.js';
-import { type CutSide, type ProjectionBandDepths, getViewDirectionForPlane, outlineToProjectionLines } from './projection-bands.js';
+import { type CutSide, type ProjectionBandDepths, bandsWithEdgeTolerance, getViewDirectionForPlane, outlineToProjectionLines } from './projection-bands.js';
 import { isFeatureElementType } from './feature-elements.js';
 import { type BandedMesh, meshSpansPlanCut, projectionBandMeshes, splitMeshAtCut } from './projection-clip.js';
 import { removeCoveredOverhead } from './projection-overlap.js';
@@ -49,10 +49,7 @@ export class ProjectionCollector {
     private readonly edgeExtractor: EdgeExtractor,
     profiles: readonly ProfileEntry[] | undefined,
   ) {
-    this.bands = {
-      below: config.projectionBelowDepth ?? config.projectionDepth,
-      above: config.projectionAboveDepth ?? config.projectionDepth,
-    };
+    this.bands = bandsWithEdgeTolerance(config); // geometry on a band edge stays in the band
     // Feature elements (IfcOpeningElement & the void/feature family) are
     // boolean operands, not building structure — they must never project
     // (issue #979 follow-up). Filter them from BOTH the profile path and the

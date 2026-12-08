@@ -288,7 +288,7 @@ fn ifc4x3_with_conversion(map_conversion_line: &str) -> String {
 
 fn extract_map_conversion(map_conversion_line: &str) -> Option<GeoReference> {
     // Both the plain and the Scaled spelling are classified as
-    // `IfcMapConversion` by the processing-crate candidate scan; the decoder
+    // `IfcMapConversion` by `GeoRefExtractor::candidate_type`; the decoder
     // reads the record's own attribute count either way.
     extract_map_conversion_as(map_conversion_line, IfcType::IfcMapConversion)
 }
@@ -726,4 +726,60 @@ fn map_unit_conversion_based_unit_with_offset_reads_its_factor() {
     let offset = read("5.");
     assert_eq!(offset.map_unit.as_deref(), Some("METRE"));
     assert_eq!(offset.map_unit_scale, Some(1.0));
+}
+
+const SITE_AND_EPSET: &str = "DATA;\n#1=IFCSITE('1abc',$,'Site',$,$,$,$,$,.ELEMENT.,(51,30,0),(14,28,0),0.,$,$);\n\
+#10=IFCPROPERTYSET('g',$,'ePSet_MapConversion',$,(#11,#12));\n\
+#11=IFCPROPERTYSINGLEVALUE('Eastings',$,IFCLENGTHMEASURE(1000.),$);\n\
+#12=IFCPROPERTYSINGLEVALUE('Northings',$,IFCLENGTHMEASURE(2000.),$);\n\
+#13=IFCWALL('w',$,$,$,$,$,$,$,$);\nENDSEC;\n";
+
+fn extract_both(content: &str) -> [Option<GeoReference>; 2] {
+    let types = GeoRefExtractor::scan_candidates(content.as_bytes());
+    let mut decoder = EntityDecoder::new(content);
+    let default = GeoRefExtractor::extract_with_details(&mut decoder, &types).unwrap();
+    let mut decoder = EntityDecoder::new(content);
+    let skipping = GeoRefExtractor::extract_with_details_skipping_property_sets(&mut decoder, &types).unwrap();
+    [default.map(|(g, _)| g), skipping.map(|(g, _)| g)]
+}
+
+#[test]
+fn scan_candidates_lists_what_the_extractor_reads_in_file_order() {
+    let content = format!("{SITE_AND_EPSET}#20=ifcmapconversionscaled($,$,0.,0.,0.,$,$,$,1.,1.,1.);\n");
+    assert_eq!(
+        GeoRefExtractor::scan_candidates(content.as_bytes()),
+        [(1, IfcType::IfcSite), (10, IfcType::IfcPropertySet), (20, IfcType::IfcMapConversion)]
+    );
+}
+
+#[test]
+fn skipping_property_sets_answers_with_the_site() {
+    let [default, skipping] = extract_both(SITE_AND_EPSET);
+    let default = default.expect("default answer");
+    assert_eq!(default.source, Some(GeoRefSource::EPSetMapConversion));
+    assert_eq!((default.eastings, default.northings), (1000.0, 2000.0));
+    let skipping = skipping.expect("site answer");
+    assert_eq!(skipping.source, Some(GeoRefSource::SiteLocation));
+    assert_eq!(skipping.northings, 51.5);
+}
+
+#[test]
+fn skipping_property_sets_leaves_nothing_when_only_sets_answer() {
+    let content = SITE_AND_EPSET.replace(".ELEMENT.,(51,30,0),(14,28,0),0.", ".ELEMENT.,$,$,$");
+    let [default, skipping] = extract_both(&content);
+    assert_eq!(default.and_then(|g| g.source), Some(GeoRefSource::EPSetMapConversion));
+    assert!(skipping.is_none());
+}
+
+#[test]
+fn skipping_property_sets_keeps_an_entity_map_conversion() {
+    let content = SITE_AND_EPSET.replace(
+        "#13=",
+        "#14=IFCPROJECTEDCRS('EPSG:32632',$,$,$,$,$,$);\n#15=IFCMAPCONVERSION($,#14,5.,6.,7.,$,$,$);\n#13=",
+    );
+    let [default, skipping] = extract_both(&content);
+    let default = default.expect("entity answer");
+    assert_eq!(default.source, Some(GeoRefSource::MapConversion));
+    assert_eq!((default.eastings, default.crs_name.as_deref()), (5.0, Some("EPSG:32632")));
+    assert_eq!(format!("{skipping:?}"), format!("{:?}", Some(default)));
 }

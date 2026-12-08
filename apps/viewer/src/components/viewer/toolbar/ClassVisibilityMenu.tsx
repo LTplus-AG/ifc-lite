@@ -49,6 +49,8 @@ interface ClassVisibilityRowProps {
   label: string;
   /** One-line plain-language hint about what the IFC class covers. */
   description: string;
+  /** What the toggle does not reach, on its own line so it is never cut off. */
+  note?: string;
   checked: boolean;
   onChange: (next: boolean) => void;
 }
@@ -61,17 +63,22 @@ interface ClassVisibilityRowProps {
  * cluster dims when off so on/off reads from saturation as well as the
  * switch position.
  */
-function ClassVisibilityRow({ icon, label, description, checked, onChange }: ClassVisibilityRowProps) {
+function ClassVisibilityRow({ icon, label, description, note, checked, onChange }: ClassVisibilityRowProps) {
+  const noteId = React.useId();
   return (
     <label className="group flex items-center justify-between gap-3 rounded-md px-2 py-1.5 cursor-pointer hover:bg-muted/50 transition-colors">
-      <span className={cn('flex items-center gap-2.5 min-w-0 transition-opacity', !checked && 'opacity-50')}>
-        {icon}
-        <span className="grid gap-0.5 min-w-0">
-          <span className="text-sm leading-tight truncate">{label}</span>
-          <span className="text-2xs leading-tight text-muted-foreground truncate">{description}</span>
+      <span className="grid gap-0.5 min-w-0">
+        <span className={cn('flex items-center gap-2.5 min-w-0 transition-opacity', !checked && 'opacity-50')}>
+          {icon}
+          <span className="grid gap-0.5 min-w-0">
+            <span className="text-sm leading-tight truncate">{label}</span>
+            <span className="text-2xs leading-tight text-muted-foreground truncate">{description}</span>
+          </span>
         </span>
+        {/* Not dimmed with the row, and read as the switch's description rather than part of its name. */}
+        {note && <span id={noteId} aria-hidden className="pl-6.5 text-2xs leading-snug text-muted-foreground">{note}</span>}
       </span>
-      <Switch checked={checked} onCheckedChange={onChange} />
+      <Switch checked={checked} onCheckedChange={onChange} aria-describedby={note ? noteId : undefined} />
     </label>
   );
 }
@@ -210,6 +217,7 @@ export function ClassVisibilityControls({ inMenu = false, onNavigate }: { inMenu
         icon={<SquareX className="h-4 w-4 shrink-0" style={{ color: '#ff6b4a' }} />}
         label={t('classVisibility.openings.label')}
         description={t('classVisibility.openings.description')}
+        note={t('classVisibility.openings.note')}
         checked={typeVisibility.openings}
         onChange={() => toggleTypeVisibility('openings')}
       />

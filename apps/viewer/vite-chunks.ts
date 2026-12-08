@@ -14,7 +14,6 @@ export function legacyManualChunk(id: string): string | undefined {
   if (id.includes('/packages/bcf/')) return 'bcf';
   if (id.includes('/packages/ids/')) return 'ids';
   if (id.includes('/packages/lens/')) return 'lens';
-  if (id.includes('/packages/drawing-2d/')) return 'drawing-2d';
   if (id.includes('/node_modules/jszip/')) return 'zip';
   if (id.includes('/node_modules/apache-arrow/')) return 'arrow';
   if (id.includes('/node_modules/parquet-wasm/')) return 'parquet';
@@ -147,10 +146,39 @@ export const stepExportChunkGroup = {
   ].join('')),
 };
 
-/** A non-recursive group that claims exactly these `apps/viewer/src` modules (`.ts`, no query). */
-function allowlistGroup(name: string, modules: readonly string[]) {
+/**
+ * Eager: the light half of `@ifc-lite/drawing-2d` that startup code imports
+ * (section config, plane math, sheet presets, PDF scale, raster sizing, DXF
+ * placement). Claimed before the `drawing-2d` group below, which keeps the
+ * generator, exporters and DXF reader in a lazy chunk that viewer code reaches
+ * only through `loadDrawing2DHeavy()`. A member that statically imports
+ * another drawing-2d module turns that whole chunk eager again;
+ * `audit-viewer-eager.mjs --expect-lazy` fails the build if it does.
+ */
+export const drawing2dCoreModules = [
+  'types', 'section-config', 'math', 'projection-depth', 'view-plane', 'styles', 'storey-bands', 'xml-escape', 'pdf-scale',
+  'color-raster', 'raster-core', 'dxf/types', 'sheet/sheet-types', 'sheet/paper-sizes', 'sheet/frame-types',
+  'sheet/title-block-types', 'sheet/scale-bar-types', 'sheet/scale-stamp',
+  'graphic-overrides/presets', 'graphic-overrides/rule-engine', 'graphic-overrides/ifc-type-hierarchy',
+] as const;
+export const drawing2dCoreChunkGroup = allowlistGroup('drawing-2d-core', drawing2dCoreModules, '/packages/drawing-2d/src/', 50);
+
+/**
+ * Lazy: the rest of `@ifc-lite/drawing-2d`. Not recursive: the generator
+ * imports `@ifc-lite/geometry` modules that startup code shares, and a
+ * recursive group would pull them in and make this chunk eager.
+ */
+export const drawing2dChunkGroup = {
+  name: 'drawing-2d',
+  priority: 45,
+  includeDependenciesRecursively: false,
+  test: /\/packages\/drawing-2d\//,
+};
+
+/** A non-recursive group that claims exactly these modules under `root` (`.ts`, no query). */
+function allowlistGroup(name: string, modules: readonly string[], root = '/apps/viewer/src/', priority = 40) {
   const escaped = modules.map((module) => module.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'));
-  return { name, priority: 40, includeDependenciesRecursively: false, test: new RegExp(`/apps/viewer/src/(?:${escaped.join('|')})\\.ts$`) };
+  return { name, priority, includeDependenciesRecursively: false, test: new RegExp(`${root}(?:${escaped.join('|')})\\.ts$`) };
 }
 
 /**

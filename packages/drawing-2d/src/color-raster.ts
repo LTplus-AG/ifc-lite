@@ -48,7 +48,7 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Bounds2D, SectionPlaneConfig, Vec3 } from './types.js';
 import { EPSILON } from './math.js';
-import { signedDepth, projectPointForPlane, getViewDirectionForPlane } from './projection-bands.js';
+import { signedDepth, projectPointForPlane, getViewDirectionForPlane } from './projection-depth.js';
 import { getVertex, barycentricCoords, computeProjectedBounds } from './raster-core.js';
 
 /** Alpha at or above which a mesh is rasterized in the opaque pass. */

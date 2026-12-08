@@ -53,6 +53,10 @@ import {
 } from '@/store/slices/drawing2DSlice.persistence.js';
 import { placementSourceIdentity } from '@/lib/model-placement/source-identity';
 import { waitFor } from '@/test/render.js';
+import { loadDrawing2DHeavy } from '@/lib/drawing/load-drawing-2d-heavy';
+
+// The generator loads on first use. Warm it so the fixed waits below time the cut, not the module load.
+await loadDrawing2DHeavy();
 
 // ─── Fixture ─────────────────────────────────────────────────────────────
 

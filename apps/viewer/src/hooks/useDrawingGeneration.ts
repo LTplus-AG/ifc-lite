@@ -18,13 +18,13 @@ import type { IfcSourceBytes } from '@ifc-lite/parser';
 
 import { useCallback, useEffect, useRef } from 'react';
 import {
-  Drawing2DGenerator,
   createSectionConfig,
   currentFloorBands,
   StoreyFloorLevels,
-  type Drawing2D, type DrawingLine, type SectionConfig, type ProfileEntry,
+  type Drawing2D, type DrawingLine, type SectionConfig, type ProfileEntry, type Drawing2DGenerator,
 } from '@ifc-lite/drawing-2d';
 import { annotationSlab, symbolicAxisRange } from './annotationSlab.js';
+import { loadDrawing2DHeavy } from '@/lib/drawing/load-drawing-2d-heavy';
 import { useDrawingRequests } from './useDrawingRequests.js';
 import { createMeshOutlineProvider, type MeshOutline2dFn } from './meshOutlineProvider.js';
 import { type GeometryResult } from '@ifc-lite/geometry';
@@ -367,7 +367,7 @@ export function useDrawingGeneration({
 
     let generator: Drawing2DGenerator | null = null;
     try {
-      generator = new Drawing2DGenerator();
+      generator = new (await loadDrawing2DHeavy()).Drawing2DGenerator();
       await generator.initialize();
       if (!isCurrent()) return;
       // Resident meshes as they are, released ones read back chunk by chunk (#10264); the source loads on first drawing.

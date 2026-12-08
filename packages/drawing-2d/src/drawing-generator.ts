@@ -23,7 +23,7 @@ import type {
   ProfileEntry,
   MeshOutline2D,
 } from './types.js';
-import { DEFAULT_SECTION_CONFIG } from './types.js';
+import { createSectionConfig } from './section-config.js';
 import { HatchGenerator } from './hatch-generator.js';
 import { SVGExporter } from './svg-exporter.js';
 import type { SVGExportOptions } from './svg-exporter.js';
@@ -219,25 +219,6 @@ export class Drawing2DGenerator {
 // ═══════════════════════════════════════════════════════════════════════════
 // CONVENIENCE FUNCTIONS
 // ═══════════════════════════════════════════════════════════════════════════
-
-/**
- * Create a section configuration from simple parameters
- */
-export function createSectionConfig(
-  axis: 'x' | 'y' | 'z',
-  position: number,
-  options: Partial<Omit<SectionConfig, 'plane'>> = {}
-): SectionConfig {
-  return {
-    plane: {
-      axis,
-      position,
-      flipped: false,
-    },
-    ...DEFAULT_SECTION_CONFIG,
-    ...options,
-  };
-}
 
 /**
  * Quick helper to generate a floor plan. `elevation` is the render-frame Y of

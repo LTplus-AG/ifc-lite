@@ -15,7 +15,7 @@
  * cannot leave the other behind.
  *
  * Projection and depth themselves are NOT re-derived here: callers use
- * `projectPointForPlane` / `signedDepth` from `projection-bands.ts`, the same
+ * `projectPointForPlane` / `signedDepth` from `projection-depth.ts`, the same
  * helpers every line producer uses, which is what makes the raster and the
  * strokes share a frame by construction.
  *
@@ -25,7 +25,7 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Vec3, Bounds2D, SectionPlaneConfig } from './types.js';
 import { vec3, boundsEmpty, boundsExtendPoint } from './math.js';
-import { signedDepth, projectPointForPlane } from './projection-bands.js';
+import { signedDepth, projectPointForPlane } from './projection-depth.js';
 
 /** A projected vertex in drawing 2D space, carrying its view depth. */
 export interface RasterVertex {

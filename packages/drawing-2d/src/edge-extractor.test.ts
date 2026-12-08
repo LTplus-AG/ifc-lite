@@ -9,7 +9,7 @@ import { EdgeExtractor } from './edge-extractor.js';
 import { generateFloorPlan } from './drawing-generator.js';
 import { weldVertices } from './edge-weld.js';
 import { SectionCutter } from './section-cutter.js';
-import { getViewDirectionForPlane, projectPointForPlane } from './projection-bands.js';
+import { getViewDirectionForPlane, projectPointForPlane } from './projection-depth.js';
 
 // Plan section at world-Y = 1, matching the pattern used in projection-bands.test.ts.
 const planPlane: SectionPlaneConfig = { axis: 'y', position: 1, flipped: false };

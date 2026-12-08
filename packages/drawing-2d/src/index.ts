@@ -104,13 +104,10 @@ export { projectProfiles } from './profile-projector.js';
 export {
   classifyDepthRange,
   classifySegmentBand,
-  signedDepth,
-  signedAxisDepth,
   bandVisibility,
-  projectPointForPlane,
-  getViewDirectionForPlane,
   outlineToProjectionLines,
 } from './projection-bands.js';
+export { signedDepth, signedAxisDepth, projectPointForPlane, getViewDirectionForPlane } from './projection-depth.js';
 export type { ProjectionBand, ProjectionBandDepths } from './projection-bands.js';
 
 // Current-floor scoping + feature-element exclusion (issue #979 follow-up)
@@ -233,7 +230,8 @@ export { GPUSectionCutter, isGPUComputeAvailable } from './gpu-section-cutter.js
 // HIGH-LEVEL GENERATOR
 // ═══════════════════════════════════════════════════════════════════════════
 
-export { Drawing2DGenerator, createSectionConfig, generateFloorPlan, generateSection } from './drawing-generator.js';
+export { Drawing2DGenerator, generateFloorPlan, generateSection } from './drawing-generator.js';
+export { createSectionConfig } from './section-config.js';
 export type { GeneratorOptions, GeneratorProgress } from './drawing-generator.js';
 export type { DrawingMeshSource, DrawingPass } from './drawing-mesh-source.js';
 export { DrawingSession } from './drawing-session.js';

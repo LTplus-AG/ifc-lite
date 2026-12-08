@@ -23,6 +23,10 @@ import { useViewerStore } from '@/store';
 import { settle } from '@/test/render.js';
 import { getDefaultDrawing2DState } from '@/store/slices/drawing2DSlice';
 import { useDrawingGeneration } from './useDrawingGeneration.js';
+import { loadDrawing2DHeavy } from '@/lib/drawing/load-drawing-2d-heavy';
+
+// The generator loads on first use. Warm it so the fixed waits below time the cut, not the module load.
+await loadDrawing2DHeavy();
 
 function box(expressId: number, ifcType: string, min: [number, number, number], max: [number, number, number]): MeshData {
   const [x0, y0, z0] = min;

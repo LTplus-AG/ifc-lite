@@ -39,13 +39,8 @@ function clipSegmentDepth(d0: number, d1: number, lo: number, hi: number): [numb
   const t1 = Math.min(1, Math.max(ta, tb));
   return t0 <= t1 ? [t0, t1] : null;
 }
-import {
-  type ProjectionBandDepths,
-  classifySegmentBand,
-  bandVisibility,
-  projectPointForPlane,
-  signedDepth,
-} from './projection-bands.js';
+import { type ProjectionBandDepths, classifySegmentBand, bandVisibility } from './projection-bands.js';
+import { projectPointForPlane, signedDepth } from './projection-depth.js';
 
 /**
  * Dot-product deadband for the silhouette test (issue #979).

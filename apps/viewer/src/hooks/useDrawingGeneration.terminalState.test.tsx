@@ -31,6 +31,10 @@ import {
   registerActiveDrawingCanvas,
 } from '../lib/drawing/active-canvas-snapshot.js';
 import { useDrawingGeneration } from './useDrawingGeneration.js';
+import { loadDrawing2DHeavy } from '@/lib/drawing/load-drawing-2d-heavy';
+
+// The generator loads on first use. Warm it so the fixed waits below time the cut, not the module load.
+await loadDrawing2DHeavy();
 
 function box(expressId: number, x0: number): MeshData {
   const [x1, y0, y1, z0, z1] = [x0 + 2, 0, 3, 0, 0.2];

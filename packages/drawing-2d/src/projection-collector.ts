@@ -24,7 +24,8 @@ import type { DrawingLine, EntityKey, MeshOutline2D, ProfileEntry, SectionAxis, 
 import { makeEntityKey } from './types.js';
 import type { EdgeExtractor } from './edge-extractor.js';
 import { projectProfiles } from './profile-projector.js';
-import { type CutSide, type ProjectionBandDepths, bandsWithEdgeTolerance, getViewDirectionForPlane, outlineToProjectionLines } from './projection-bands.js';
+import { type CutSide, type ProjectionBandDepths, bandsWithEdgeTolerance, outlineToProjectionLines } from './projection-bands.js';
+import { getViewDirectionForPlane } from './projection-depth.js';
 import { isFeatureElementType } from './feature-elements.js';
 import { type BandedMesh, meshSpansPlanCut, projectionBandMeshes, splitMeshAtCut } from './projection-clip.js';
 import { removeCoveredOverhead } from './projection-overlap.js';

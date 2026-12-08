@@ -23,6 +23,10 @@ import { discardInstancedShards, drainInstancedShards, enqueueInstancedShards, i
 import { setGlobalRendererRef } from './useBCF.js';
 import { useDrawingGeneration } from './useDrawingGeneration.js';
 import { instancedStall } from '../lib/drawing/drawing-instanced-presence.js';
+import { loadDrawing2DHeavy } from '@/lib/drawing/load-drawing-2d-heavy';
+
+// The generator loads on first use. Warm it so the fixed waits below time the cut, not the module load.
+await loadDrawing2DHeavy();
 
 const POST = 700;
 

@@ -13,7 +13,7 @@ import { styleCategoryOf, type Drawing2D, type DrawingLine, type DrawingPolygon,
 import { getLineStyle, getHatchPattern } from './styles.js';
 import { dxfSheetFlips } from './svg-transform.js';
 export { dxfPaperAxes } from './dxf/paper-axes.js';
-import { applyDxfPlacement } from './dxf/convert.js';
+import { applyDxfPlacement } from './dxf/types.js';
 import { dxfTextLineOffset } from './dxf/text-layout.js';
 import { DEFAULT_DXF_PLACEMENT, type DxfPlacement, type DxfUnderlay } from './dxf/types.js';
 import { DxfWriter, type DxfLinetype } from './dxf/writer.js';

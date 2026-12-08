@@ -33,6 +33,11 @@ import { Drawing2DCanvas } from '../components/viewer/Drawing2DCanvas.js';
 import { TooltipProvider } from '../components/ui/tooltip.js';
 import { useViewerStore } from '../store/index.js';
 import { useDrawingGeneration } from './useDrawingGeneration.js';
+import { loadDrawing2DHeavy } from '../lib/drawing/load-drawing-2d-heavy.js';
+
+// The hook loads the generator on first use. These harnesses expect a cut to
+// settle inside one act(), so load it now, as an earlier drawing would have.
+await loadDrawing2DHeavy();
 
 // ─── Fixture ─────────────────────────────────────────────────────────────
 

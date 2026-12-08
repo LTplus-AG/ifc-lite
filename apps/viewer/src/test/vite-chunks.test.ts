@@ -10,6 +10,7 @@ import { dirname, join, resolve } from 'node:path';
 // Namespace import: a missing export reads as undefined and fails an assertion
 // below, instead of failing the module load.
 import * as chunks from '../../vite-chunks';
+import ts from 'typescript';
 
 type Group = { name: string; priority: number; includeDependenciesRecursively?: boolean; test: RegExp };
 
@@ -148,4 +149,35 @@ test('#11247 claims STEP writers and conversion tables ahead of recursive export
     'step-coordinate-options.ts',
     'declared-property-type.ts',
   ]) assert.equal(group.test.test(`/repo/packages/export/src/${file}`), false, file);
+});
+
+test('drawing-2d core stays self-contained so the rest of drawing-2d stays lazy', () => {
+  const groups = chunks as Record<string, unknown>;
+  const core = groups.drawing2dCoreChunkGroup as Group | undefined;
+  const rest = groups.drawing2dChunkGroup as Group | undefined;
+  const members = groups.drawing2dCoreModules as readonly string[] | undefined;
+  assert.ok(core && rest && members, 'vite-chunks must export the drawing-2d groups');
+  // The lazy group must not pull @ifc-lite/geometry modules that startup code shares.
+  assert.equal(rest.includeDependenciesRecursively, false);
+  assert.equal(core.includeDependenciesRecursively, false);
+  assert.ok(core.priority > rest.priority && rest.priority > 0, 'core claims its members first');
+  for (const file of ['drawing-generator.ts', 'drawing-session.ts', 'dxf/parser.ts', 'dxf/convert.ts', 'index.ts']) {
+    assert.equal(core.test.test(`/repo/packages/drawing-2d/src/${file}`), false, file);
+    assert.ok(rest.test.test(`/repo/packages/drawing-2d/src/${file}`), file);
+  }
+  const src = resolve(dirname(new URL(import.meta.url).pathname), '../../../../packages/drawing-2d/src');
+  const memberSet = new Set(members);
+  for (const member of members) {
+    const file = join(src, `${member}.ts`);
+    assert.ok(existsSync(file), `${member}.ts exists`);
+    assert.ok(core.test.test(`/repo/packages/drawing-2d/src/${member}.ts`), `core claims ${member}`);
+    // A runtime import of a non-core module would make the lazy chunk eager again.
+    // Transpiling erases type-only imports, as the build does.
+    const emitted = ts.transpileModule(readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext } }).outputText;
+    for (const node of ts.createSourceFile(`${member}.js`, emitted, ts.ScriptTarget.Latest).statements) {
+      if (!(ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) || !node.moduleSpecifier || !ts.isStringLiteral(node.moduleSpecifier)) continue;
+      const target = join(dirname(member), node.moduleSpecifier.text).replace(/\.js$/, '');
+      assert.ok(memberSet.has(target), `${member} imports non-core ${target}`);
+    }
+  }
 });

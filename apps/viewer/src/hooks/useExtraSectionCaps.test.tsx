@@ -18,6 +18,10 @@ import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
 import { useExtraSectionCaps } from './useExtraSectionCaps.js';
 import { releaseCpuMeshBuffers } from '@/lib/geometry-cpu-release';
+import { loadDrawing2DHeavy } from '@/lib/drawing/load-drawing-2d-heavy';
+
+// The generator loads on first use. Warm it so the fixed waits below time the cut, not the module load.
+await loadDrawing2DHeavy();
 
 const state = () => useViewerStore.getState();
 

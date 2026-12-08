@@ -91,6 +91,7 @@ mod schema_ifc2x3_body;
 mod schema_ifc2x3_placements;
 mod schema_ifc2x3_records;
 mod schema_ifc2x3_slots;
+mod schema_conversion_checks;
 mod schema_enum;
 mod schema_ifc4_slots;
 mod schema_ifc4x3_upgrade;

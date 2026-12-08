@@ -4,6 +4,7 @@
 //! representations over them, and the demotion that gives each one kind.
 //! Part of `schema_tessellation.rs`.
 
+use ifc_lite_core::slot::IfcIndexedPolygonalFaceWithVoids;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -144,7 +145,7 @@ impl<'a> Index<'a> {
                 let (fty, fs) = self.read_record(f)?;
                 let outer = fs.first().and_then(|t| index_list(t))?;
                 let voids: Vec<Vec<usize>> = if fty == FACE_WITH_VOIDS {
-                    fs.get(1)
+                    fs.get(IfcIndexedPolygonalFaceWithVoids::INNER_COORD_INDICES.index())
                         .and_then(|t| list_items(t))
                         .and_then(|m| m.iter().map(|v| index_list(v)).collect())?
                 } else {

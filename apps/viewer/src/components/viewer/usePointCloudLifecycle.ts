@@ -21,7 +21,7 @@ import type { Renderer } from '@ifc-lite/renderer';
 import { useViewerStore } from '@/store';
 import { unregisterPointCloudAlignment, hasRegisteredPointCloudAlignment } from '@/hooks/ingest/pointCloudAlignment';
 import { removePointCloudScanCache } from '@/hooks/ingest/pointCloudScanCache';
-import { stopCopcLodStream } from '@/hooks/ingest/copc/copcLodStream';
+import { stopCopcLodStream } from '@/hooks/ingest/copc/copcLodLifecycle';
 
 export interface UsePointCloudLifecycleParams {
   rendererRef: MutableRefObject<Renderer | null>;

@@ -33,6 +33,7 @@ import {
 } from '@ifc-lite/pointcloud';
 import type { CopcLodController } from './copcLodController.js';
 import { lodCameraInDecodedFrame, overviewCamera } from './copcLodCamera.js';
+import { registerCopcLodStream } from './copcLodLifecycle.js';
 import { createCopcLodSink } from './copcLodSink.js';
 import { createStreamController, loadOverview } from './copcLodWiring.js';
 
@@ -46,21 +47,6 @@ export interface CopcIngestContext {
   pointBudget?: number;
   /** Running class histogram estimate (counts scaled by each node's stride). */
   onClassCounts?: (counts: Record<number, number> | null) => void;
-}
-
-const running = new Map<number, () => void>();
-const diagnostics = new Map<number, () => unknown>();
-
-/**
- * Read-only e2e/console diagnostic, the `__ifc_lite_*` convention: resident
- * nodes per COPC asset, the camera the last selection used, hierarchy state.
- */
-(globalThis as Record<string, unknown>).__ifc_lite_copc_lod__ = () =>
-  Object.fromEntries([...diagnostics].map(([id, read]) => [id, read()]));
-
-/** Stop the LOD stream feeding `handleId` (model removed). Safe to call for any id. */
-export function stopCopcLodStream(handleId: number): void {
-  running.get(handleId)?.();
 }
 
 /** COPC blobs take the LOD path; every other blob streams as before. */
@@ -112,10 +98,9 @@ function startCopcLod(options: StreamPointCloudOptions, ctx: CopcIngestContext, 
     cancelAnimationFrame(frame);
     controller?.dispose();
     reader?.close();
-    running.delete(ctx.handle.id);
-    diagnostics.delete(ctx.handle.id);
+    lifecycle.unregister();
   };
-  running.set(ctx.handle.id, stop);
+  const lifecycle = registerCopcLodStream(ctx.handle.id, stop);
 
   const done = (async () => {
     reader = await openCopcWorkerReader({ source: { kind: 'blob', blob: options.blob }, originOffset, signal });
@@ -149,7 +134,7 @@ function startCopcLod(options: StreamPointCloudOptions, ctx: CopcIngestContext, 
       isLoaded: () => loaded,
     });
     let lastCamera: unknown = null;
-    diagnostics.set(ctx.handle.id, () => ({
+    lifecycle.setDiagnostics(() => ({
       residentPoints: controller?.points, residentNodes: controller?.nodeCount, selection: controller?.lastSelection,
       strides: (controller?.residentNodes() ?? []).reduce<Record<number, number>>((acc, n) => ({ ...acc, [n.stride]: (acc[n.stride] ?? 0) + 1 }), {}),
       deepest: Math.max(0, ...(controller?.residentNodes() ?? []).map((n) => Number(n.id.split('-')[0]))),

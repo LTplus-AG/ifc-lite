@@ -1414,9 +1414,11 @@ export function useIfcLoader() {
       // The spare worker owns its pool trace; mark the handoff and first batch
       // on this load's clock so the benchmark can measure the fast-path wait.
       if (fastRun) trace.milestone('geometry.fastPathClaim');
-      const geometryWillEmitEntityIndex =
-        !fastRun && useParserWorker && canRunWorkerPool()
+      let fastPathUsed = fastRun !== null;
+      const geometryPoolExpected = canRunWorkerPool()
         && fileSizeMB >= ADAPTIVE_SYNC_THRESHOLD_MB && geometryKernel.kind === 'exact';
+      if (!fastRun && !geometryPoolExpected) trace.milestone('geometry.noWorkerPool');
+      const geometryWillEmitEntityIndex = !fastRun && useParserWorker && geometryPoolExpected;
 
       const startDataModelParsing = () => {
         if (metadataAbort.signal.aborted || isStale()) {
@@ -1578,6 +1580,10 @@ export function useIfcLoader() {
           processor: geometryProcessor, view: geometryView, fileSizeMB, stallPhaseHandle,
           existingSab: sharedSource ?? undefined, sharedRtcOffset: target.kind === 'federated' ? target.sharedRtcOffset : undefined,
           onEntityIndex: parserEntityIndexHandoff, sourceFingerprint, trace, modelId, activity, fastRun,
+          onFastPathFallback: () => {
+            fastPathUsed = false;
+            if (!geometryPoolExpected) trace.milestone('geometry.noWorkerPool');
+          },
         });
 
         while (true) {
@@ -1657,7 +1663,7 @@ export function useIfcLoader() {
             }
             case 'batch': {
               batchCount++;
-              if (fastRun && batchCount === 1) trace.milestone('geometry.fastPathFirstBatch');
+              if (fastPathUsed && batchCount === 1) trace.milestone('geometry.fastPathFirstBatch');
 
               // #1781: resolve external texture references against the decoded
               // .ifcZIP sibling images BEFORE the meshes fan out to the

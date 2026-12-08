@@ -84,10 +84,24 @@ function main() {
     }
     // Keep the entry's provenance note unless a new one is explicitly given.
     const keptEnvironment = environment ?? baseline[payload.file]?.environment ?? null;
+    const previous = baseline[payload.file];
+    const metrics = { ...payload.metrics };
+    const firstBatchWaitSource = payload.firstBatchWaitSource ?? null;
+    const previousFirstBatchWaitSource = previous && Object.prototype.hasOwnProperty.call(previous, 'firstBatchWaitSource')
+      ? previous.firstBatchWaitSource
+      : typeof previous?.metrics?.firstBatchWaitMs === 'number' ? 'geometry-pool' : null;
+    // A route with no worker pool cannot replace a previously measured pool
+    // timing with null. Keep both the value and its provenance together.
+    if (firstBatchWaitSource === 'not-applicable' && typeof previous?.metrics?.firstBatchWaitMs === 'number') {
+      metrics.firstBatchWaitMs = previous.metrics.firstBatchWaitMs;
+    }
     baseline[payload.file] = {
       timestamp: payload.timestamp,
       ...(keptEnvironment ? { environment: keptEnvironment } : {}),
-      metrics: payload.metrics,
+      firstBatchWaitSource: firstBatchWaitSource === 'not-applicable' && typeof previous?.metrics?.firstBatchWaitMs === 'number'
+        ? previousFirstBatchWaitSource
+        : firstBatchWaitSource,
+      metrics,
     };
     updated.push(payload.file);
   }

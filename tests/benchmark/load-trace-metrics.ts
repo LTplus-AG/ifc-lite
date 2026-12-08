@@ -8,8 +8,8 @@ import { metadataCompletionSpan } from './metadata-render-readiness.js';
  * Benchmark metrics read from the viewer's load-trace span tree (#6956)
  * without console timing fallbacks. The span names are the ones
  * `apps/viewer/src/hooks/useIfcLoader.ts` and
- * `packages/geometry/src/geometry-parallel.ts` record; each metric keeps the
- * meaning and epoch established by the migration.
+ * `packages/geometry/src/geometry-parallel.ts` record; each metric carries its
+ * route-specific origin in the benchmark result.
  *
  * Kept structural (no import of @ifc-lite/load-trace): the snapshot crosses
  * `page.evaluate` as plain JSON.
@@ -127,14 +127,16 @@ export function metricsFromLoadTrace(snapshot: LoadTraceSnapshotJson | null): Sp
   }
   const metadata = first(snapshot, metadataCompletionSpan(typeof snapshot.attrs?.loadPath === 'string' ? snapshot.attrs.loadPath : undefined));
   if (metadata) out.metadataCompleteMs = Math.round(metadata.end! - snapshot.start);
-  // The normal pool's wait starts at geometry.pool. The fast-path worker pool
-  // is not traced, so its loader-side first batch is measured from the claim.
+  // The normal pool's wait starts at geometry.pool. The fast-path spare also
+  // runs a worker pool, but its pool spans are not attached to this load trace;
+  // measure the loader-side interval from claim to first received batch.
   const pool = snapshot.spans.find((s) => s.name === 'geometry.pool'); // start is all we need; may still be open
   const firstBatch = first(snapshot, 'geometry.firstBatch');
   const fastPathClaim = first(snapshot, 'geometry.fastPathClaim');
   const fastPathFirstBatch = first(snapshot, 'geometry.fastPathFirstBatch');
-  if (pool && firstBatch) out.firstBatchWaitMs = Math.round(firstBatch.end! - pool.start);
-  else if (fastPathClaim && fastPathFirstBatch) {
+  if (pool) {
+    if (firstBatch) out.firstBatchWaitMs = Math.round(firstBatch.end! - pool.start);
+  } else if (fastPathClaim && fastPathFirstBatch) {
     out.firstBatchWaitMs = Math.round(fastPathFirstBatch.end! - fastPathClaim.end!);
   }
   if (out.streamCompleteMs !== undefined) out.geometryStreamingMs = out.streamCompleteMs;

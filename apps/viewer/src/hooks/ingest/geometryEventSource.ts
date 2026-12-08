@@ -46,6 +46,8 @@ export interface GeometryEventRequest {
   activity: { interrupt?: () => void; fail(message: string): string };
   /** A small-file fast-path run started at the pick (fastPath.ts); its events replace the pool's. */
   fastRun?: FastGeometryRun | null;
+  /** Called when a claimed spare fails before its first event and the normal pipeline takes over. */
+  onFastPathFallback?: () => void;
 }
 
 /** The kernel one load runs on, decided before any work. */
@@ -102,7 +104,12 @@ export function beginGeometryKernel(
 
 export function openGeometryEvents(kernel: GeometryKernelLoad, request: GeometryEventRequest): AsyncIterable<StreamingGeometryEvent> {
   if (kernel.events) return kernel.events(request);
-  if (request.fastRun) return fastGeometryEvents(request.fastRun, () => adaptiveEvents(request), request.signal);
+  if (request.fastRun) return fastGeometryEvents(
+    request.fastRun,
+    () => adaptiveEvents(request),
+    request.signal,
+    request.onFastPathFallback,
+  );
   return adaptiveEvents(request);
 }
 

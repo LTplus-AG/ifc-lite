@@ -21,6 +21,7 @@ interface ViewerBenchmarkResult {
     uploadMode: 'timed' | 'count';
   };
   metrics: ViewerBenchmarkMetrics;
+  firstBatchWaitSource: 'geometry-pool' | 'fast-path-claim' | 'not-applicable' | null;
   /** #7005: whether each metric had a canonical load span. */
   loadTrace: {
     sources: Partial<Record<string, string>>;
@@ -44,6 +45,7 @@ interface Baseline {
   [fileName: string]: {
     metrics: ViewerBenchmarkMetrics;
     timestamp: string;
+    firstBatchWaitSource?: 'geometry-pool' | 'fast-path-claim' | 'not-applicable' | null;
   };
 }
 
@@ -81,7 +83,9 @@ function loadBaseline(): Baseline {
 function checkThresholds(
   metrics: ViewerBenchmarkMetrics,
   baseline: ViewerBenchmarkMetrics | null,
-  thresholds: ThresholdConfig
+  thresholds: ThresholdConfig,
+  firstBatchWaitSource: ViewerBenchmarkResult['firstBatchWaitSource'],
+  baselineFirstBatchWaitSource: NonNullable<Baseline[string]>['firstBatchWaitSource'],
 ): { passed: boolean; violations: string[] } {
   const violations: string[] = [];
 
@@ -100,9 +104,13 @@ function checkThresholds(
   ];
 
   for (const metricName of kpiMetrics) {
+    if (metricName === 'firstBatchWaitMs' && (
+      firstBatchWaitSource === 'not-applicable' ||
+      (firstBatchWaitSource !== null && firstBatchWaitSource !== baselineFirstBatchWaitSource)
+    )) continue;
     const currentValue = metrics[metricName];
     const baselineValue = baseline[metricName];
-    if (currentValue === null || baselineValue === null || baselineValue <= 0) {
+    if (currentValue === null || typeof baselineValue !== 'number' || baselineValue <= 0) {
       continue;
     }
     const increase = ((currentValue - baselineValue) / baselineValue) * 100;
@@ -184,7 +192,18 @@ test.describe('Viewer Performance Benchmarks', () => {
         await benchmarkPage.settleLoadCounters();
         return metrics;
       });
+      const loadTrace = benchmarkPage.getLoadTrace();
       const fastPathClaimed = benchmarkPage.getConsoleLogs().some((line) => line.includes('[fast-path] run claimed'));
+      const geometryPoolObserved = loadTrace?.spans.some((span) => span.name === 'geometry.pool') ?? false;
+      const fastPathFirstBatchObserved = loadTrace?.spans.some((span) => span.name === 'geometry.fastPathFirstBatch') ?? false;
+      const noWorkerPoolObserved = loadTrace?.spans.some((span) => span.name === 'geometry.noWorkerPool') ?? false;
+      const firstBatchWaitSource: ViewerBenchmarkResult['firstBatchWaitSource'] = geometryPoolObserved
+        ? metrics.firstBatchWaitMs === null ? null : 'geometry-pool'
+        : fastPathFirstBatchObserved
+          ? 'fast-path-claim'
+          : noWorkerPoolObserved
+            ? 'not-applicable'
+            : null;
       const metadataFailureMarker = metrics.metadataFailedMs !== null
         ? `${metrics.metadataFailedMs.toFixed(0)} ms`
         : metrics.metadataCompleteMs !== null
@@ -193,10 +212,14 @@ test.describe('Viewer Performance Benchmarks', () => {
 
       // Get baseline for this file
       const countCohort = benchmarkPage.getUploadMode() === 'count';
-      const baselineMetrics = countCohort ? null : baseline[fileName]?.metrics || null;
+      const baselineEntry = baseline[fileName];
+      const baselineMetrics = countCohort ? null : baselineEntry?.metrics || null;
+      const baselineFirstBatchWaitSource = baselineEntry && Object.prototype.hasOwnProperty.call(baselineEntry, 'firstBatchWaitSource')
+        ? baselineEntry.firstBatchWaitSource
+        : 'geometry-pool';
 
       // Check thresholds
-      const thresholdResult = checkThresholds(metrics, baselineMetrics, thresholds);
+      const thresholdResult = checkThresholds(metrics, baselineMetrics, thresholds, firstBatchWaitSource, baselineFirstBatchWaitSource);
 
       // Log results
       console.log(`\n${'='.repeat(80)}`);
@@ -250,6 +273,10 @@ test.describe('Viewer Performance Benchmarks', () => {
           'totalWallClockMs',
         ];
         for (const metricName of comparisonMetrics) {
+          if (metricName === 'firstBatchWaitMs' && (
+            firstBatchWaitSource === 'not-applicable' ||
+            (firstBatchWaitSource !== null && firstBatchWaitSource !== baselineFirstBatchWaitSource)
+          )) continue;
           const currentValue = metrics[metricName];
           const baselineValue = baselineMetrics[metricName];
           if (currentValue !== null && baselineValue !== null && baselineValue > 0) {
@@ -311,6 +338,7 @@ test.describe('Viewer Performance Benchmarks', () => {
           uploadMode: benchmarkPage.getUploadMode(),
         },
         metrics,
+        firstBatchWaitSource,
         loadTrace: {
           sources: benchmarkPage.getMetricSources(),
         },

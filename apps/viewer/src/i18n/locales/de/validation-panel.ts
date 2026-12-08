@@ -9,7 +9,7 @@ export const validationPanelDe = {
   "validationPanel.entry.idsTitle": "IDS-Validierung",
   "validationPanel.entry.idsDescription": "Modell gegen eine buildingSMART IDS-Anforderungsdatei prüfen.",
   "validationPanel.entry.rulesTitle": "Informationsvalidierung",
-  "validationPanel.entry.rulesDescription": "Erstellen Sie Prüfungen für Eindeutigkeit, Summen und Vergleiche, die das Modell erfüllen muss.",
+  "validationPanel.entry.rulesDescription": "Prüfungen schreiben, die das Modell bestehen muss: eindeutige Werte, Summen und Vergleiche.",
   "validationPanel.entry.newRuleSet": "Neuer Regelsatz",
   "validationPanel.entry.openRuleSet": "Regelsatz öffnen",
   "validationPanel.entry.recent": "Aktuelle Regelsätze",

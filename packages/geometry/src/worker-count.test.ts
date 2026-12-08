@@ -301,4 +301,55 @@ describe('computeWorkerCount', () => {
     expect(r.count).toBeGreaterThanOrEqual(1);
     expect(r.count).toBeLessThanOrEqual(8);
   });
+
+  it('out-of-core 8-core 8 GB laptop on 1 GB file uses cores-2 (6) bounded-arena workers', () => {
+    const r = computeWorkerCount({
+      fileSizeMB: 1000, cores: 8, deviceMemoryGB: 8, totalJobs: 50_000,
+      outOfCore: true, oocArenaBudgetMB: 96,
+    });
+    expect(r.count).toBe(6);
+    expect(r.reason).toBe('cores');
+  });
+
+  it('out-of-core low-end 4-core 4 GB laptop on 1 GB file stays bounded at 2 workers', () => {
+    const r = computeWorkerCount({
+      fileSizeMB: 1000, cores: 4, deviceMemoryGB: 4, totalJobs: 50_000,
+      outOfCore: true, oocArenaBudgetMB: 96,
+    });
+    expect(r.count).toBe(2);
+    expect(r.reason).toBe('cores');
+  });
+
+  it('out-of-core worker count is monotonic across 8/9/10/12 cores and guards NaN arena budget', () => {
+    const counts = [8, 9, 10, 12].map((cores) => computeWorkerCount({
+      fileSizeMB: 1000, cores, deviceMemoryGB: 8, totalJobs: 50_000,
+      outOfCore: true, oocArenaBudgetMB: 96,
+    }).count);
+    expect(counts).toEqual([6, 6, 6, 6]);
+
+    // NaN or 0 oocArenaBudgetMB must fall back to default budget (192 MiB < 512 MiB, 96 MiB >= 512 MiB)
+    const nanBudget = computeWorkerCount({
+      fileSizeMB: 8500, cores: 8, deviceMemoryGB: 8, totalJobs: 50_000,
+      outOfCore: true, oocArenaBudgetMB: Number.NaN,
+    });
+    expect(nanBudget.count).toBe(4);
+    expect(nanBudget.reason).toBe('memory');
+
+    // On a 4 GB / 300 MiB OOC load, remaining = 4096 - 1024 - 256 = 2816 MiB.
+    // Default budget 192 MiB => perWorkerMB = 268.8 => memoryCap = 10; if 0 were used directly
+    // perWorkerMB would be 96 => memoryCap = 29. Verify 0 matches undefined on a tighter 2 GB host:
+    // remaining = 2048 - 1024 - 256 = 768 MiB => default 192 MiB gives floor(768 / 268.8) = 2 workers
+    // whereas 0 * 1.4 clamped to 96 would wrongly allow floor(768 / 96) = 8 workers.
+    const zeroBudget = computeWorkerCount({
+      fileSizeMB: 300, cores: 8, deviceMemoryGB: 2, totalJobs: 50_000,
+      workerCountOverride: 6, outOfCore: true, oocArenaBudgetMB: 0,
+    });
+    const defaultBudget = computeWorkerCount({
+      fileSizeMB: 300, cores: 8, deviceMemoryGB: 2, totalJobs: 50_000,
+      workerCountOverride: 6, outOfCore: true,
+    });
+    expect(zeroBudget).toEqual(defaultBudget);
+    expect(zeroBudget.count).toBe(2);
+    expect(zeroBudget.reason).toBe('memory');
+  });
 });

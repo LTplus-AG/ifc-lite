@@ -67,7 +67,8 @@
     "@ifc-lite/data": "workspace:^",
     "@ifc-lite/load-trace": "workspace:^",
     "@ifc-lite/wasm": "workspace:^",
-    "@ifc-lite/wasm-lifecycle": "workspace:^"
+    "@ifc-lite/wasm-lifecycle": "workspace:^",
+    "fflate": "^0.8.3"
   },
   "optionalDependencies": {
     "@tauri-apps/api": "^2.12.4"

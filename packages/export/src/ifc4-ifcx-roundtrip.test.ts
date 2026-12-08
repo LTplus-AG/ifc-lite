@@ -209,11 +209,12 @@ describe('IFC4 -> IFCX -> IFC4 lossless round-trip', () => {
       ...renameLayer, attributes: { ...renameLayer.attributes, 'bsi::ifc::class': { code: 'IfcWall' } },
     });
     expect(() => exportApi.exportIfcxToStep(renamed)).toThrow(/attribute edits for chunked STEP entity/);
-    const chunk = renamed.data.find((node) => node.attributes?.[IFCX_STEP_RECORDS]);
+    const chunkDeleted = JSON.parse(ifcx.content) as IfcxFile;
+    const chunk = chunkDeleted.data.find((node) => node.attributes?.[IFCX_STEP_RECORDS]);
     if (!chunk) throw new Error('Expected a STEP provenance chunk');
-    renamed.data.push({ path: chunk.path, attributes: { [IFCLITE_ATTR.DELETED]: true } });
-    expect(() => exportApi.exportIfcxToStep(renamed, { applyIfcxEdits: false })).not.toThrow();
-    expect(() => exportApi.exportIfcxToStep(renamed)).toThrow(/Cannot tombstone STEP provenance carrier/);
+    chunkDeleted.data.push({ path: chunk.path, attributes: { [IFCLITE_ATTR.DELETED]: true } });
+    expect(() => exportApi.exportIfcxToStep(chunkDeleted, { applyIfcxEdits: false })).not.toThrow();
+    expect(() => exportApi.exportIfcxToStep(chunkDeleted)).toThrow(/Cannot tombstone STEP provenance carrier/);
 
     const badLatin1 = JSON.parse(ifcx.content) as IfcxFile;
     badLatin1.data.push({ path: 'bad-euro', attributes: { [IFCX_STEP_RECORDS]: ["#99=IFCLABEL('€');"] } });

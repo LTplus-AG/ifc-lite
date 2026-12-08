@@ -24,12 +24,12 @@ const ramp = (value: unknown) => (key: string) => (key === 'perf-ooc' ? value : 
 const primary = { primary: true, retry: false, isCurrent: () => true };
 
 describe('out-of-core config', () => {
-  it('leaves the processor unset when unconfigured, and propagates an explicit false ramp so >= 200 MiB auto-arm can be rolled back', () => {
+  it('leaves the processor unset with nothing on, so the pool reads the explicit flag itself', () => {
     const processor: Processor = {};
     configureOutOfCore(processor, primary, () => undefined);
     assert.equal(processor.outOfCore, undefined);
     configureOutOfCore(processor, primary, ramp(false));
-    assert.equal(processor.outOfCore, false, 'an explicit false perf-ooc ramp disables >= 200 MiB auto-arm for control/rollback');
+    assert.equal(processor.outOfCore, undefined, 'a ramp that is off is not an explicit off');
   });
 
   it('hands a primary first attempt the perf-ooc ramp, under the explicit global and URL param', () => {
@@ -38,31 +38,23 @@ describe('out-of-core config', () => {
     assert.equal(processor.outOfCore, true, 'the ramp alone reaches the processor');
     setSearch('?perf.ooc=0');
     configureOutOfCore(processor, primary, ramp(true));
-    assert.equal(processor.outOfCore, false, 'the URL kill switch beats the ramp and disables >= 200 MiB auto-arm');
+    assert.equal(processor.outOfCore, undefined, 'the URL kill switch beats the ramp (the pool then reads it)');
     Reflect.deleteProperty(globalThis, 'location');
     g.__IFC_LITE_OOC = 1;
     configureOutOfCore(processor, primary, ramp(false));
     assert.equal(processor.outOfCore, true, 'the global beats a ramp that is off');
   });
 
-  it('disables automatic OOC on a resource retry while keeping explicit overrides and federated defaults', () => {
-    const retryProcessor: Processor = {};
-    configureOutOfCore(retryProcessor, { ...primary, retry: true }, ramp(true));
-    assert.equal(retryProcessor.outOfCore, false, 'retry with no explicit flag must force whole-file ingest even past 200 MiB');
-    setSearch('?perf.ooc=1');
-    configureOutOfCore(retryProcessor, { ...primary, retry: true }, ramp(true));
-    assert.equal(retryProcessor.outOfCore, true, 'explicit ?perf.ooc=1 still applies on retry');
-    Reflect.deleteProperty(globalThis, 'location');
-
-    const federatedProcessor: Processor = {};
-    configureOutOfCore(federatedProcessor, { ...primary, primary: false }, ramp(true));
-    assert.equal(federatedProcessor.outOfCore, undefined, 'federated add ignores opt-in ramp and defers to pool');
-    configureOutOfCore(federatedProcessor, { ...primary, primary: false }, ramp(false));
-    assert.equal(federatedProcessor.outOfCore, false, 'federated add honors PostHog perf-ooc=false rollback so >= 200 MiB auto-arm can be killed globally');
-    setSearch('?perf.ooc=1');
-    configureOutOfCore(federatedProcessor, { ...primary, primary: false }, ramp(false));
-    assert.equal(federatedProcessor.outOfCore, true, 'explicit ?perf.ooc=1 beats perf-ooc=false rollback on federated add');
-    Reflect.deleteProperty(globalThis, 'location');
+  it('keeps the ramp off a resource retry and a federated add; the explicit flag still applies to both', () => {
+    for (const options of [{ ...primary, retry: true }, { ...primary, primary: false }]) {
+      const processor: Processor = {};
+      configureOutOfCore(processor, options, ramp(true));
+      assert.equal(processor.outOfCore, undefined, JSON.stringify(options));
+      setSearch('?perf.ooc=1');
+      configureOutOfCore(processor, options, ramp(true));
+      assert.equal(processor.outOfCore, true, JSON.stringify(options));
+      Reflect.deleteProperty(globalThis, 'location');
+    }
   });
 
   it("reports the arm the primary load's pool ran, not the ramp value", () => {

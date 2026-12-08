@@ -23,7 +23,7 @@ import {
   sharedSourceByteLength,
   type SharedSourceBacking,
 } from './blocked-source-types.js';
-import { globalInstancingApplies, inSmallFileTier, readOutOfCoreBudgetBytes, readOutOfCoreFlagForSize } from './perf-flags.js';
+import { globalInstancingApplies, inSmallFileTier, readOutOfCoreBudgetBytes, readOutOfCoreFlag } from './perf-flags.js';
 import type { ProcessParallelOptions } from './geometry-parallel-options.js';
 
 interface SparseFacts { preamble: Uint8Array; inverseTargets: Uint32Array; inverseReferrers: Uint32Array }
@@ -193,7 +193,7 @@ export function sparsePoolFor(
     ? sharedBufferOrSize
     : sharedSourceByteLength(sharedBufferOrSize);
   const initialSource = typeof sharedBufferOrSize === 'number' ? null : sharedBufferOrSize;
-  if (!(options?.outOfCore ?? readOutOfCoreFlagForSize(byteLength)) || inSmallFileTier(byteLength)) return null;
+  if (!(options?.outOfCore ?? readOutOfCoreFlag()) || inSmallFileTier(byteLength)) return null;
   const blocker = options?.mergeLayers === true ? 'merged material layers' : (options?.globalInstancing ?? globalInstancingApplies(byteLength)) ? 'the global instance plan' : null;
   if (blocker !== null) {
     console.warn(`[stream][ooc] whole-file path: out-of-core ingest does not support ${blocker}`);

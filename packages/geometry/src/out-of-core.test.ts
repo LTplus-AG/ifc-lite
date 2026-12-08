@@ -265,7 +265,7 @@ describe('installSparseIds packing, class readInto binding, fallback, and EOF cl
   });
 });
 
-describe('size-aware out-of-core perf flags', () => {
+describe('out-of-core perf flags', () => {
   const g = globalThis as Record<string, unknown>;
   afterEach(() => {
     delete g.__IFC_LITE_OOC;
@@ -277,16 +277,11 @@ describe('size-aware out-of-core perf flags', () => {
     expect(perfFlags.readOutOfCoreBudgetBytes(511 * 1024 * 1024)).toBe(192 * 1024 * 1024);
   });
 
-  it('readOutOfCoreFlagForSize auto-arms at >= 200 MiB while honoring explicit 0/false/1 overrides', () => {
-    expect(perfFlags.readOutOfCoreFlagForSize).toBeDefined();
-    expect(perfFlags.AUTO_OUT_OF_CORE_MIN_BYTES).toBe(200 * 1024 * 1024);
-    expect(perfFlags.readOutOfCoreFlagForSize(199 * 1024 * 1024)).toBe(false);
-    expect(perfFlags.readOutOfCoreFlagForSize(200 * 1024 * 1024)).toBe(true);
+  it('readOutOfCoreFlag stays off unless explicitly armed, whatever the file size', () => {
+    expect(perfFlags.readOutOfCoreFlag()).toBe(false);
     g.__IFC_LITE_OOC = 0;
-    expect(perfFlags.readOutOfCoreFlagForSize(1024 * 1024 * 1024)).toBe(false);
-    g.__IFC_LITE_OOC = 'false';
-    expect(perfFlags.readOutOfCoreFlagForSize(1024 * 1024 * 1024)).toBe(false);
+    expect(perfFlags.readOutOfCoreFlag()).toBe(false);
     g.__IFC_LITE_OOC = 1;
-    expect(perfFlags.readOutOfCoreFlagForSize(1024)).toBe(true);
+    expect(perfFlags.readOutOfCoreFlag()).toBe(true);
   });
 });

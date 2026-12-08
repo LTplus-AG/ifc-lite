@@ -79,6 +79,7 @@ export async function recoverReleasedScene(
   for (const omission of host.overlays.recoveryOmissions()) host.recovery.omissions.add(omission);
   if (host.recovery.lostReferenceImages) host.recovery.omissions.add('reference-images');
   if (host.pointCloudRenderer?.hasAssets()) host.recovery.omissions.add('point-clouds');
+  if (host.scene.hasGpuTessellatedBatches()) host.recovery.omissions.add('gpu-tessellated-batches');
   // A newer init/destroy owns the lifecycle: hand it an empty scene, as the ordinary recovery does.
   const superseded = () => generation !== host.initGeneration || host.destroyed;
   const invalidated = (): DeviceRecoveryResult => {

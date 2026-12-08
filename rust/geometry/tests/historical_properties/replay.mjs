@@ -237,17 +237,17 @@ function score(sample, destination) {
 
 const witnessDirectory = 'rust/geometry/tests/historical_properties';
 const historicalClasses = new Map([
-  ['STEP string encoding', 'strings'],
-  ['STEP token boundaries', 'tokens'],
-  ['Attribute value decoding', 'attributes'],
+  ['STEP string encoding', ['strings', 'cache_and_units']],
+  ['STEP token boundaries', ['tokens', 'strings']],
+  ['Attribute value decoding', ['attributes', 'cache_and_units']],
   ['Schema dispatch and attribute layout', 'schema'],
-  ['Project units', 'units'],
-  ['Placement composition and coordinate frames', ['mapped', 'placement', 'crs']],
-  ['Profile and surface tessellation', 'solid'],
-  ['Mesh normals and winding', 'solid'],
+  ['Project units', ['units', 'cache_and_units']],
+  ['Placement composition and coordinate frames', ['mapped', 'placement', 'crs', 'surfaces']],
+  ['Profile and surface tessellation', ['solid', 'surfaces']],
+  ['Mesh normals and winding', ['solid', 'surfaces', 'cache_and_units']],
   ['Mesh indexing and upload', 'solid'],
   ['Representation traversal', 'mapped'],
-  ['Boolean topology and openings', 'solid'],
+  ['Boolean topology and openings', ['solid', 'voids', 'clipping']],
 ]);
 
 export function readCommittedWitness(repoRoot, commit, gitPath) {
@@ -285,10 +285,36 @@ export function witnessesFor(record) {
   return [historicalClasses.get(record.class ?? record.classification)].flat().filter(Boolean);
 }
 
+function isValidLibtestRun(run) {
+  if (!run || !Array.isArray(run.testNames) || run.testNames.length === 0) return false;
+  const names = new Set();
+  for (const name of run.testNames) {
+    if (typeof name !== 'string' || !name.length || names.has(name)) return false;
+    names.add(name);
+  }
+  if (run.verdict === 'passed') {
+    return run.failedTests === undefined
+      || (Array.isArray(run.failedTests) && run.failedTests.length === 0);
+  }
+  if (run.verdict === 'caught') {
+    return Array.isArray(run.failedTests)
+      && run.failedTests.length > 0
+      && new Set(run.failedTests).size === run.failedTests.length
+      && run.failedTests.every((name) => typeof name === 'string' && names.has(name));
+  }
+  return false;
+}
+
 export function pairVerdict(fixed, before) {
-  if (fixed.verdict !== 'passed' || !fixed.testNames?.length
-    || JSON.stringify(before?.testNames) !== JSON.stringify(fixed.testNames)) return 'inconclusive';
-  return before.verdict;
+  if (!isValidLibtestRun(fixed) || !isValidLibtestRun(before)
+    || JSON.stringify(before.testNames) !== JSON.stringify(fixed.testNames)) {
+    return 'inconclusive';
+  }
+  const fixedFailed = new Set(fixed.failedTests ?? []);
+  const fixedPassed = fixed.testNames.filter((name) => !fixedFailed.has(name));
+  if (!fixedPassed.length) return 'inconclusive';
+  const beforeFailed = new Set(before.failedTests ?? []);
+  return fixedPassed.some((name) => beforeFailed.has(name)) ? 'caught' : 'passed';
 }
 
 function scorePairs(input, destination) {
@@ -317,8 +343,16 @@ function scorePairs(input, destination) {
           git(checkout, 'merge-base', '--is-ancestor', landed, control);
           for (const witness of witnesses) {
             const fixed = runHistoricalWitness(checkout, commit, landed, witness);
-            const before = fixed.verdict === 'passed' ? runHistoricalWitness(checkout, commit, parent, witness) : undefined;
-            row.witnesses[witness] = { fixed, before, verdict: pairVerdict(fixed, before) };
+            const hasFixedPass = isValidLibtestRun(fixed)
+              && fixed.testNames.length > (fixed.failedTests?.length ?? 0);
+            const before = hasFixedPass ? runHistoricalWitness(checkout, commit, parent, witness) : undefined;
+            const verdict = pairVerdict(fixed, before);
+            const fixedFailed = new Set(fixed.failedTests ?? []);
+            const beforeFailed = new Set(before?.failedTests ?? []);
+            const caughtTests = verdict === 'caught'
+              ? fixed.testNames.filter((name) => !fixedFailed.has(name) && beforeFailed.has(name))
+              : [];
+            row.witnesses[witness] = { fixed, before, verdict, caughtTests };
           }
           const verdicts = Object.values(row.witnesses).map((entry) => entry.verdict);
           if (verdicts.includes('caught')) row.verdict = 'caught';

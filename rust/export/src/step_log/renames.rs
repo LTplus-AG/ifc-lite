@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
-//! Source property members the session RENAMED (#12585,
+//! Source property members the session RENAMED or DELETED (#12585,
 //! `step-pset-member-renames.ts`). A Name edit on an `IfcProperty` record
 //! (named `Name`, or positional slot 0) changes which property the member is:
 //! the regenerated set lists it under its new name, an edit under its old name
-//! is a different property, and an edit under its new name is this one.
+//! is a different property, and an edit under its new name is this one. A
+//! deleted member is not listed at all, so the set's rows follow the live
+//! members its reused atoms and units are collected from.
 
 use std::collections::HashMap;
 
@@ -21,11 +23,11 @@ fn renamed_to(pass: &Pass<'_, '_>, id: u32) -> Option<String> {
 }
 
 /// `renameBaseMembers`: `base` with the renamed members of each edited set
-/// listed under their new names, and the renames that applied. Only a set name
-/// one source set carries among `offers` is renamed, and only when the base
-/// lists that set's readable, named members in set order, each under its source
-/// name or its new one; any other set keeps its members' names as the base
-/// lists them.
+/// listed under their new names and the deleted ones left out, and the renames
+/// that applied. Only a set name one source set carries among `offers` is
+/// changed, and only when the base lists that set's readable, named members in
+/// set order, each under its source name or its new one; any other set keeps
+/// its rows as the base lists them.
 pub(crate) fn rename_base_members(pass: &Pass<'_, '_>, mut base: Vec<PSet>, offers: &[(String, u32)]) -> (Vec<PSet>, MemberRenames) {
     let mut renames = MemberRenames::new();
     let mut sets: Vec<(&str, Option<u32>)> = Vec::new();
@@ -39,7 +41,7 @@ pub(crate) fn rename_base_members(pass: &Pass<'_, '_>, mut base: Vec<PSet>, offe
         let Some(line) = set.and_then(|set| pass.src.line(set)) else { continue };
         let ids = readers::property_ids_in_set(&line);
         let new_names: Vec<Option<String>> = ids.iter().map(|&id| renamed_to(pass, id)).collect();
-        if new_names.iter().all(Option::is_none) {
+        if ids.iter().zip(&new_names).all(|(&id, name)| name.is_none() && !pass.is_deleted(id)) {
             continue;
         }
         let mut members: Vec<(u32, String, Option<String>)> = Vec::new();
@@ -56,11 +58,18 @@ pub(crate) fn rename_base_members(pass: &Pass<'_, '_>, mut base: Vec<PSet>, offe
         {
             continue;
         }
-        for (p, (_, source, name)) in base[at].properties.iter_mut().zip(&members) {
-            p.name.clone_from(name.as_ref().unwrap_or(source));
+        let rows = std::mem::take(&mut base[at].properties).into_iter().zip(&members);
+        base[at].properties = rows
+            .filter(|(_, (id, ..))| !pass.is_deleted(*id))
+            .map(|(mut p, (_, source, name))| {
+                p.name.clone_from(name.as_ref().unwrap_or(source));
+                p
+            })
+            .collect();
+        let renamed: HashMap<u32, String> = members.into_iter().filter(|(id, ..)| !pass.is_deleted(*id)).filter_map(|(id, _, name)| Some((id, name?))).collect();
+        if !renamed.is_empty() {
+            renames.insert(set_name.to_string(), renamed);
         }
-        let renamed: HashMap<u32, String> = members.into_iter().filter_map(|(id, _, name)| Some((id, name?))).collect();
-        renames.insert(set_name.to_string(), renamed);
     }
     (base, renames)
 }

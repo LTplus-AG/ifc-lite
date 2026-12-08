@@ -400,3 +400,18 @@ fn a_renamed_member_edited_under_its_new_name_stays_enumerated() {
         assert_eq!(wall_common_members(&out), Some(format!("#{phase},#22").as_str()), "{rename}: {out}");
     }
 }
+
+#[test]
+fn an_update_carrying_its_prior_data_type_exports_as_without_it() {
+    // #12585: `oldDataType` is for the viewer's undo; the log replays forward, so it changes nothing here.
+    let run = |extra: &str| {
+        let log = MutationLog::from_json(&format!(
+            r#"{{"mutations":[{{"type":"UPDATE_PROPERTY","entityId":8,"psetName":"Pset_WallCommon","propName":"Note","oldValue":"hello","newValue":"bye","valueType":0,"dataType":"IfcText"{extra}}}]}}"#
+        ))
+        .expect("log");
+        export_step_with_log(source("IFCLABEL('NEW')").as_bytes(), &StepOptions::default(), &log).expect("export").0
+    };
+    let out = run(r#","oldDataType":"IfcLabel""#);
+    assert!(out.contains("IFCPROPERTYSINGLEVALUE('Note',$,IFCTEXT('bye'),$);"), "{out}");
+    assert_eq!(out, run(""));
+}

@@ -365,6 +365,8 @@ export class MutablePropertyView extends MutableOverlayState {
 
     // Get old value for undo
     const oldValue = this.getPropertyValue(entityId, psetName, propName);
+    const prior = this.propertyMutations.get(key);
+    const oldDataType = prior?.dataType;
 
     // Check if this pset exists in base
     const basePsets = this.getBasePropertiesForEntity(entityId);
@@ -396,7 +398,7 @@ export class MutablePropertyView extends MutableOverlayState {
     // the user had deleted.
     const maskedInSession =
       this.deletedPsets.has(`${entityId}:${psetName}`) ||
-      this.propertyMutations.get(key)?.operation === 'DELETE';
+      prior?.operation === 'DELETE';
 
     const propExistedBefore =
       oldValue !== null ||
@@ -468,6 +470,7 @@ export class MutablePropertyView extends MutableOverlayState {
       newValue: value,
       valueType,
       ...(dataType !== undefined ? { dataType } : {}),
+      ...(oldDataType !== undefined ? { oldDataType } : {}),
     };
 
     if (!skipHistory) {

@@ -282,7 +282,7 @@ export async function runArm({ dist, model, arm, dir, timeoutMs }) {
     await cdp.send('Performance.enable').catch(() => null);
     const heap = await cdp.send('Performance.getMetrics').then((m) => m.metrics.find((x) => x.name === 'JSHeapUsedSize')?.value ?? null).catch(() => null);
     const stats = await page.evaluate(() => globalThis.__ifc_lite_render_stats__?.() ?? null);
-    record.memory = { jsHeapMiB: heap === null ? null : heap / 2 ** 20, gpuBytes: stats?.gpu?.total ?? null, cpuBytes: stats?.cpuBytes?.total ?? stats?.cpuBytes ?? null,
+    record.memory = { jsHeapMiB: heap === null ? null : heap / 2 ** 20, gpuBytes: stats?.gpu?.total ?? null, renderTargetBytes: stats?.gpu?.renderTargets?.total ?? null, cpuBytes: stats?.cpuBytes?.total ?? stats?.cpuBytes ?? null,
       drawCalls: stats?.frame?.drawCalls ?? null, batchesAtLod1: stats?.frame?.batchesAtLod1 ?? null };
     for (const step of STEPS) {
       const out = { ok: false, area: step.area, facts: null, frame: null, error: null };

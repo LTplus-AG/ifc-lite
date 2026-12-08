@@ -49,7 +49,7 @@ import { getLodScreenPx } from '../../utils/lodConfig.js';
 import { isQuantizedEnabled } from '../../utils/quantizedConfig.js';
 import { configureDrawStream } from '../../utils/drawStreamConfig.js';
 import { configureGpuInstancing, configureKeyedInstancing } from '../../utils/gpuInstancingConfig.js';
-import { forgetAppliedRenderPaths } from '../../utils/hugeGeometryConfig.js';
+import { forgetAppliedRenderPaths, viewportRendererOptions } from '../../utils/hugeGeometryConfig.js';
 import { unionEntityBounds, getThemeClearColor, hasPendingMeasurementState, type BoundingBox3D } from '../../utils/viewportUtils.js';
 import { registerAgentViewportHost } from '@/lib/agent-bridge/viewport-host';
 import { setGlobalCanvasRef, setGlobalRendererRef, clearGlobalRefs } from '../../hooks/useBCF.js';
@@ -606,7 +606,7 @@ export function Viewport({
 
     // The renderer owns the drawing-buffer size: `init()` and every frame size
     // it to the element's device pixels (#5383), so nothing here sizes it.
-    const renderer = new Renderer(canvas);
+    const renderer = new Renderer(canvas, viewportRendererOptions());
     rendererRef.current = renderer;
 
     // Register refs for BCF hook access (snapshot capture, camera control)

@@ -46,4 +46,17 @@ export function readRampFlag(id: PerfFlagId, umbrellaOn: boolean, readFeatureFla
  */
 export function forgetAppliedRenderPaths(): void {
   recordAppliedPerfFlag('gpuInstancing', undefined);
+  recordAppliedPerfFlag('rasterHdr', undefined);
+}
+
+/**
+ * Renderer construction options for the viewport. `?perf.rasterHdr=1` routes
+ * scene colour through the renderer's `rgba16float` target and resolve pass
+ * (#12435), so `scripts/perf/flag-qualify.mjs --flags rasterHdr` can qualify
+ * it on real models. OFF by default; read once, when the renderer is built.
+ */
+export function viewportRendererOptions(): { rasterHdr: boolean } {
+  const rasterHdr = isPerfFlagOn(readPerfFlag('rasterHdr'));
+  recordAppliedPerfFlag('rasterHdr', rasterHdr);
+  return { rasterHdr };
 }

@@ -9,12 +9,22 @@ import { indexTypeRelationship, type SelectionRelationshipIndex } from './select
 /** Index definitions once, while source is resident in the parser worker.
  * This same pass used to run after spatial-ready. Early type lookups need its
  * graph edges; retaining the pass here avoids any source sweep on selection. */
-export async function indexPropertyRelationships(bytes: Uint8Array, refs: EntityRef[], containers: EntityRef[],
+export async function indexPropertyRelationships(bytes: Uint8Array, refs: EntityRef[],
+  containers: EntityRef[] | { propertySetIds: ReadonlySet<number>; quantitySetIds: ReadonlySet<number> },
   graph: RelationshipGraphBuilder, typeIds: ReadonlySet<number>, index: SelectionRelationshipIndex, yieldIfNeeded: () => Promise<void>) {
-  const propertySetIds = new Set<number>(), quantitySetIds = new Set<number>();
-  for (const ref of containers) {
-    if (ref.type.toUpperCase() === 'IFCPROPERTYSET') propertySetIds.add(ref.expressId);
-    else if (ref.type.toUpperCase() === 'IFCELEMENTQUANTITY') quantitySetIds.add(ref.expressId);
+  let propertySetIds: ReadonlySet<number>;
+  let quantitySetIds: ReadonlySet<number>;
+  if (Array.isArray(containers)) {
+    const psets = new Set<number>(), qsets = new Set<number>();
+    for (const ref of containers) {
+      if (ref.type.toUpperCase() === 'IFCPROPERTYSET') psets.add(ref.expressId);
+      else if (ref.type.toUpperCase() === 'IFCELEMENTQUANTITY') qsets.add(ref.expressId);
+    }
+    propertySetIds = psets;
+    quantitySetIds = qsets;
+  } else {
+    propertySetIds = containers.propertySetIds;
+    quantitySetIds = containers.quantitySetIds;
   }
   const onDemandPropertyMap = new Map<number, number[]>(), onDemandQuantityMap = new Map<number, number[]>();
   for (let i = 0; i < refs.length; i++) {

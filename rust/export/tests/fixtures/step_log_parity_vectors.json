@@ -668,6 +668,40 @@
    "#82=IFCRELDEFINESBYPROPERTIES('5typeSetRelGlobalId001',#5,$,$,(#8),#81);",
    "ENDSEC;",
    "END-ISO-10303-21;"
+  ],
+  "placed": [
+   "ISO-10303-21;",
+   "HEADER;",
+   "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');",
+   "FILE_NAME('placed.ifc','2024-05-01T10:00:00',('Author'),('Org'),'Tool 1.0','Tool','');",
+   "FILE_SCHEMA(('IFC4'));",
+   "ENDSEC;",
+   "DATA;",
+   "#1=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+   "#2=IFCUNITASSIGNMENT((#1));",
+   "#10=IFCCARTESIANPOINT((0.,0.,0.));",
+   "#11=IFCAXIS2PLACEMENT3D(#10,$,$);",
+   "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+   "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9P',$,'Project',$,$,$,$,(#12),#2);",
+   "#14=IFCLOCALPLACEMENT($,#11);",
+   "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhP',$,'Site',$,$,#14,$,$,.ELEMENT.,$,$,$,$,$);",
+   "#16=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2P',$,$,$,#13,(#15));",
+   "#17=IFCCARTESIANPOINT((1.,0.,0.));",
+   "#18=IFCAXIS2PLACEMENT3D(#17,$,$);",
+   "#19=IFCLOCALPLACEMENT(#14,#18);",
+   "#20=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.,1.);",
+   "#21=IFCDIRECTION((0.,0.,1.));",
+   "#22=IFCEXTRUDEDAREASOLID(#20,#11,#21,3.);",
+   "#23=IFCSHAPEREPRESENTATION(#12,'Body','SweptSolid',(#22));",
+   "#24=IFCPRODUCTDEFINITIONSHAPE($,$,(#23));",
+   "#25=IFCWALL('3nZ2y9nY9FExK3Wg9nLvXP',$,'Wall',$,$,#19,#24,'W-1',.STANDARD.);",
+   "#26=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1P',$,$,$,(#25),#15);",
+   "#27=IFCCOLOURRGB($,1.,0.,0.);",
+   "#28=IFCSURFACESTYLESHADING(#27,$);",
+   "#29=IFCSURFACESTYLE('s',.BOTH.,(#28));",
+   "#30=IFCSTYLEDITEM(#22,(#29),$);",
+   "ENDSEC;",
+   "END-ISO-10303-21;"
   ]
  },
  "cases": [
@@ -2063,7 +2097,7 @@
       "psetName": "Pset_WallCommon",
       "propName": "FireRating",
       "oldValue": "2HR",
-      "newValue": 1e-07,
+      "newValue": 1e-7,
       "valueType": 1
      },
      {
@@ -5237,7 +5271,7 @@
        null,
        "Detail",
        3,
-       1e-05,
+       0.00001,
        "#11",
        null
       ]
@@ -5449,7 +5483,7 @@
        null,
        "Plan",
        3,
-       1e-05,
+       0.00001,
        "#11",
        null
       ]
@@ -7757,6 +7791,60 @@
     "#99=IFCELEMENTQUANTITY('<GUID>',#52,'Qto_Door',$,$,(#95,#96,#97,#98));",
     "#100=IFCRELDEFINESBYPROPERTIES('<GUID>',#52,$,$,(#65),#99);",
     "#102=IFCWALL('<GUID>',#52,'Merged new');",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "merged-placed-unified-product",
+   "why": "#12738: self-merge of a placed site and placed, shaped, styled wall drops the unified products' orphaned placement, shape and styled-item records in both writers.",
+   "models": [
+    {
+     "source": "placed",
+     "log": {
+      "modelId": "model",
+      "mutations": [],
+      "exportedAt": 0
+     }
+    },
+    {
+     "source": "placed",
+     "log": {
+      "modelId": "model",
+      "mutations": [],
+      "exportedAt": 0
+     }
+    }
+   ],
+   "expected": [
+    "DATA;",
+    "#1=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#2=IFCUNITASSIGNMENT((#1));",
+    "#10=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#11=IFCAXIS2PLACEMENT3D(#10,$,$);",
+    "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+    "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9P',$,'Project',$,$,$,$,(#12),#2);",
+    "#14=IFCLOCALPLACEMENT($,#11);",
+    "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhP',$,'Site',$,$,#14,$,$,.ELEMENT.,$,$,$,$,$);",
+    "#16=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2P',$,$,$,#13,(#15));",
+    "#17=IFCCARTESIANPOINT((1.,0.,0.));",
+    "#18=IFCAXIS2PLACEMENT3D(#17,$,$);",
+    "#19=IFCLOCALPLACEMENT(#14,#18);",
+    "#20=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.,1.);",
+    "#21=IFCDIRECTION((0.,0.,1.));",
+    "#22=IFCEXTRUDEDAREASOLID(#20,#11,#21,3.);",
+    "#23=IFCSHAPEREPRESENTATION(#12,'Body','SweptSolid',(#22));",
+    "#24=IFCPRODUCTDEFINITIONSHAPE($,$,(#23));",
+    "#25=IFCWALL('3nZ2y9nY9FExK3Wg9nLvXP',$,'Wall',$,$,#19,#24,'W-1',.STANDARD.);",
+    "#26=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1P',$,$,$,(#25),#15);",
+    "#27=IFCCOLOURRGB($,1.,0.,0.);",
+    "#28=IFCSURFACESTYLESHADING(#27,$);",
+    "#29=IFCSURFACESTYLE('s',.BOTH.,(#28));",
+    "#30=IFCSTYLEDITEM(#22,(#29),$);",
+    "#31=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#57=IFCCOLOURRGB($,1.,0.,0.);",
+    "#58=IFCSURFACESTYLESHADING(#57,$);",
+    "#59=IFCSURFACESTYLE('s',.BOTH.,(#58));",
     "ENDSEC;",
     "END-ISO-10303-21;"
    ]

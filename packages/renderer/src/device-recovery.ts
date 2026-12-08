@@ -17,7 +17,8 @@ export type DeviceRecoveryOmission =
   | 'reference-images'
   | 'line-overlays'
   | 'symbolic-overlays'
-  | 'section-2d-overlay';
+  | 'section-2d-overlay'
+  | 'gpu-tessellated-batches';
 
 /** Stable failure categories returned by {@link Renderer.recoverDevice}. */
 export type DeviceRecoveryFailureReason =
@@ -204,6 +205,7 @@ async function recoverRendererDeviceOnce(
   for (const omission of host.overlays.recoveryOmissions()) host.recovery.omissions.add(omission);
   if (host.recovery.lostReferenceImages) host.recovery.omissions.add('reference-images');
   if (host.pointCloudRenderer?.hasAssets()) host.recovery.omissions.add('point-clouds');
+  if (host.scene.hasGpuTessellatedBatches()) host.recovery.omissions.add('gpu-tessellated-batches');
   // Assets are GPU-only and intentionally omitted, but their presentation is
   // durable UI state. The replacement renderer must receive the old options
   // before the viewer re-uploads its CPU-backed IFCx point clouds; its sync

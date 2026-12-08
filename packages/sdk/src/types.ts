@@ -121,9 +121,8 @@ export interface QuantitySetData {
 }
 
 export interface QuantityData {
-  name: string;
-  type: number;
-  value: number;
+  name: string; type: number; value: number; // value as written, in its own Unit or else the project's
+  explicitUnit?: string; explicitUnitSiScale?: number; explicitUnitUnresolved?: true; // own `Unit`: symbol and SI factor, or present but unreadable
 }
 
 export interface EntityAttributeData {

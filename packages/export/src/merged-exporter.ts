@@ -11,7 +11,7 @@
  */
 
 import type { IfcDataStore, IfcSourceBytes, ProjectUnits } from '@ifc-lite/parser';
-import { asSourceBytes } from '@ifc-lite/parser';
+import { asSourceBytes, SI_PREFIX_MULTIPLIERS } from '@ifc-lite/parser';
 import { decodeIfcString, stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { buildMergedHeader, finishMergedConversion, mergedEnums } from './merged-header.js';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
@@ -38,14 +38,15 @@ import { planInfrastructureUnify, resolvePrimaryContextState, unitScalesEqual, t
 import { MintedRecords, georefNormalizeCaveat, normalizeGeorefRecord, planGeorefNormalize, type GeorefNormalizePlan } from './merged-georef-normalize.js';
 import { listKeptContexts } from './merged-project-contexts.js';
 import { remapEntityText } from './merged-remap.js';
+import { planApplicationUnify, type WrittenApplications } from './merged-application.js';
 import { armMergedModel } from './schema-converter-material-referent.js';
 import { PlannerGuids } from './merged-planner-guids.js';
-import { SharedProductShapes, type GuidShapeSource } from './merged-shared-shape.js';
+import { SharedProductShapes } from './merged-shared-shape.js';
+import { withheldTypeSets, type TypeSetVisibility } from './merged-type-sets.js';
+import { isContentComparable, MergedGuids, recordOrigin, type ModelOrigin } from './merged-content-guids.js';
 import {
-  canUnifyByGlobalId, canUnifyEmittedRecord,
-  isRootedType, isRelationshipType,
-  mintUniqueGuid,
-  readLeadingGuid, replaceGlobalId, readLocalGuids,
+  canUnifyByGlobalId, canUnifyEmittedRecord, isRootedType, isRelationshipType,
+  mintUniqueGuid, readLeadingGuid, replaceGlobalId, readLocalGuids,
 } from './merged-guid.js';
 import {
   planEmptyContainerDrops,
@@ -80,13 +81,6 @@ function canUnifyConvertedType(type: string, from: IfcSchemaVersion, to: IfcSche
   return kind !== 'blocked' && kind !== 'proxied' && canUnifyByGlobalId(type, targetType);
 }
 
-/** SI prefix multipliers, for resolving prefixed area/volume units (rarely used). */
-const SI_PREFIX_MULTIPLIERS: Record<string, number> = {
-  ATTO: 1e-18, FEMTO: 1e-15, PICO: 1e-12, NANO: 1e-9, MICRO: 1e-6, MILLI: 1e-3,
-  CENTI: 1e-2, DECI: 1e-1, DECA: 1e1, HECTO: 1e2, KILO: 1e3, MEGA: 1e6,
-  GIGA: 1e9, TERA: 1e12, PETA: 1e15, EXA: 1e18,
-};
-
 /** Source schemas the IFC4 length registry does not fully cover (see #1475 review). */
 const NORMALIZE_UNCOVERED_SCHEMAS = new Set(['IFC4X3', 'IFC5']);
 
@@ -111,6 +105,8 @@ interface MergeSetup {
   firstModelInfraMap: Map<string, number[]>;
   /** Primary model's subcontexts-by-key and context WCS frame — see `merged-context.ts`. */
   firstModelContext: PrimaryContextState;
+  /** Output ids of the IfcApplications written so far, so a repeat of one is written once (UR1/UR2). */
+  applications: WrittenApplications;
   /** Kept top-level contexts that a folded model's own IfcProject listed, as output ids (#10798). */
   keptContexts: number[];
   /** Records a normalized model's georeference names, written once past every model's ids (#10886, #10915). */
@@ -119,6 +115,8 @@ interface MergeSetup {
   firstProjectIds: number[];
   /** Spatial lookup built from the primary model. */
   spatialLookup: SpatialLookup;
+  /** Each model's source as the GlobalId content check reads it (#12648), by model id. */
+  origins: Map<string, ModelOrigin>;
   /** Final ids that already fill a single-valued inverse of the output schema: primary's, grown per later model (#5471, #5726, #5774). */
   parentClaims: InverseClaims;
   /** Length unit scale of the primary model — the unit other models merge into. */
@@ -191,13 +189,8 @@ interface ModelMergePlan {
    * that single-valued inverse in the output (#5471, #5726, see `claimInverses`).
    */
   relMemberStrip: Map<number, Set<number>>;
-}
-
-/** Final id and unit scale used to decide whether a later model can reuse a GlobalId. */
-interface GuidRecord extends GuidShapeSource {
-  finalId: number;
-  scale: number;
-  canUnify: boolean;
+  /** The model's source, recorded with each GlobalId it emits; and its records kept apart from an earlier one by content (#12648). */
+  origin: ModelOrigin; keptApart: Set<number>;
 }
 
 /**
@@ -500,14 +493,14 @@ export class MergedExporter {
     // Tracks every GlobalId already emitted → its final express id + unit scale,
     // so later models can unify against (shared unit) or stay unique from
     // (federated / different unit) it.
-    const guidToFinalId = new Map<string, GuidRecord>(), sharedShapes = new SharedProductShapes(models);
+    const guidToFinalId = new MergedGuids(), sharedShapes = new SharedProductShapes(models);
     let isFirstModel = true;
     let federatedModelCount = 0;
     let normalizedModelCount = 0;
     const normalizeWarnings = new Set<string>();
     const [slotFill, ifc4Slots, enums] = [new Ifc2x3SlotFill(), new Ifc4SlotCheck(), mergedEnums(schema)]; // #4714, #5202, #5365
 
-    for (const model of models) {
+    for (const [modelIndex, model] of models.entries()) {
       const offset = setup.modelOffsets.get(model.id)!;
       const modelStart = allEntityLines.length;
       const source = model.dataStore.source;
@@ -519,7 +512,7 @@ export class MergedExporter {
       const mode = this.resolveModelMode(model, isFirstModel, setup, visibility?.included);
       if (!isFirstModel && !mode.compatible) federatedModelCount++;
       if (mode.normalized) { normalizedModelCount++; this.collectNormalizeCaveats(model, normalizeWarnings, mode.georef); }
-      const plan = this.planModel(model, completeIndex, isFirstModel, mode.compatible, mode.lengthFactor, setup, guidToFinalId, schema);
+      const plan = this.planModel(model, completeIndex, isFirstModel, mode.compatible, mode.lengthFactor, setup, guidToFinalId, schema, visibility, modelIndex);
       this.applyContainerDrops(plan, containerDrops?.byModel.get(model.id));
       this.claimParents(model, plan, visibility, completeIndex, !isFirstModel && mode.compatible, setup);
       sharedShapes.reconcile({ model, plan, mode, included: visibility?.included ?? null, guidToFinalId, lines: allEntityLines, offset });
@@ -548,7 +541,7 @@ export class MergedExporter {
     setup.minted.appendTo(allEntityLines);
     enums.typedProperties.finish(allEntityLines, ifc4Slots, setup.nextAvailableId, enums.structural, Number.MAX_SAFE_INTEGER);
     for (const warning of finishMergedConversion(allEntityLines, slotFill, ifc4Slots, enums, setup.parentClaims)) normalizeWarnings.add(warning);
-    for (const warning of [...upgradePruning.finish(allEntityLines), ...sharedShapes.finish(allEntityLines)]) normalizeWarnings.add(warning);
+    for (const warning of [...upgradePruning.finish(allEntityLines, setup.parentClaims, guidToFinalId), ...sharedShapes.finish(allEntityLines), ...guidToFinalId.warnings(allEntityLines, setup.modelOffsets, setup.parentClaims.untyped)]) normalizeWarnings.add(warning);
     if (onProgress) onProgress({ phase: 'assembling', percent: 0.9, entitiesProcessed: allEntityLines.length, entitiesTotal: allEntityLines.length });
     const content = assembleStepBytes(header, placeObjectsForSchema(schema, allEntityLines)); // #9209
 
@@ -630,7 +623,7 @@ export class MergedExporter {
     const containerDrops = this.planContainerDrops(options, models, setup);
 
     const allEntityLines: string[] = [], upgradePruning = new MergedUpgradePruning(schema);
-    const guidToFinalId = new Map<string, GuidRecord>(), sharedShapes = new SharedProductShapes(models);
+    const guidToFinalId = new MergedGuids(), sharedShapes = new SharedProductShapes(models);
 
     let totalEntities = 0;
     for (const model of models) {
@@ -647,7 +640,7 @@ export class MergedExporter {
 
     if (onProgress) onProgress({ phase: 'preparing', percent: 0, entitiesProcessed: 0, entitiesTotal: totalEntities });
 
-    for (const model of models) {
+    for (const [modelIndex, model] of models.entries()) {
       const offset = setup.modelOffsets.get(model.id)!;
       const modelStart = allEntityLines.length;
       const source = model.dataStore.source;
@@ -669,7 +662,7 @@ export class MergedExporter {
       const mode = this.resolveModelMode(model, isFirstModel, setup, visibility?.included);
       if (!isFirstModel && !mode.compatible) federatedModelCount++;
       if (mode.normalized) { normalizedModelCount++; this.collectNormalizeCaveats(model, normalizeWarnings, mode.georef); }
-      const plan = this.planModel(model, completeIndex, isFirstModel, mode.compatible, mode.lengthFactor, setup, guidToFinalId, schema);
+      const plan = this.planModel(model, completeIndex, isFirstModel, mode.compatible, mode.lengthFactor, setup, guidToFinalId, schema, visibility, modelIndex);
       this.applyContainerDrops(plan, containerDrops?.byModel.get(model.id));
       this.claimParents(model, plan, visibility, completeIndex, !isFirstModel && mode.compatible, setup);
       sharedShapes.reconcile({ model, plan, mode, included: visibility?.included ?? null, guidToFinalId, lines: allEntityLines, offset });
@@ -718,7 +711,7 @@ export class MergedExporter {
     setup.minted.appendTo(allEntityLines);
     enums.typedProperties.finish(allEntityLines, ifc4Slots, setup.nextAvailableId, enums.structural, Number.MAX_SAFE_INTEGER);
     for (const warning of finishMergedConversion(allEntityLines, slotFill, ifc4Slots, enums, setup.parentClaims)) normalizeWarnings.add(warning);
-    for (const warning of [...upgradePruning.finish(allEntityLines), ...sharedShapes.finish(allEntityLines)]) normalizeWarnings.add(warning);
+    for (const warning of [...upgradePruning.finish(allEntityLines, setup.parentClaims, guidToFinalId), ...sharedShapes.finish(allEntityLines), ...guidToFinalId.warnings(allEntityLines, setup.modelOffsets, setup.parentClaims.untyped)]) normalizeWarnings.add(warning);
 
     onProgress?.({ phase: 'assembling', percent: 0.9, entitiesProcessed: totalEntities, entitiesTotal: totalEntities });
     await yieldForPaint();
@@ -780,7 +773,7 @@ export class MergedExporter {
       const claimParents = () => {
         const typeOf = (id: number) => entities.get(id)!.type.toUpperCase(); // GlobalId unification the emit pass is sure to repeat (#5937)
         const from = (model.dataStore.schemaVersion as IfcSchemaVersion) || 'IFC4', to = options.schema || 'IFC4';
-        const unified = guids.plan({ guids: readLocalGuids(entities, source), typeOf, isFirst: index === 0, compatible: mode.compatible, offset: setup.modelOffsets.get(model.id)!,
+        const unified = guids.plan({ guids: readLocalGuids(entities, source), typeOf, origin: setup.origins.get(model.id)!, modelId: model.id, isFirst: index === 0, compatible: mode.compatible, offset: setup.modelOffsets.get(model.id)!,
           effectiveScale: mode.effectiveScale, isIncluded: id => visibility === null || visibility.included.has(id), keepsGuids: !needsConversion(from, to), canUnify: type => canUnifyConvertedType(type, from, to),
           unifiedEarlier: id => sharedRemap.has(id) || (index > 0 && mode.compatible && setup.firstProjectIds.length > 0 && typeOf(id) === 'IFCPROJECT') });
         const withheld = { sharedRemap: new Map([...sharedRemap, ...unified]), skipEntityIds: new Set<number>(), relMemberStrip: new Map<number, Set<number>>() };
@@ -859,6 +852,7 @@ export class MergedExporter {
       firstModelInfraMap,
       firstModelContext: resolvePrimaryContextState(firstModel.dataStore, firstModelInfraMap.get('IFCGEOMETRICREPRESENTATIONSUBCONTEXT') ?? [], primaryScale, firstModelOffset),
       keptContexts: [],
+      applications: new Map(),
       minted: new MintedRecords(nextAvailableId),
       firstProjectIds: this.findEntitiesByType(firstModel.dataStore, 'IFCPROJECT'),
       spatialLookup: this.buildSpatialLookup(firstModel.dataStore),
@@ -872,6 +866,7 @@ export class MergedExporter {
       mergeSites: options.mergeSites,
       mergeBuildings: options.mergeBuildings,
       mergeStoreys: options.mergeStoreys,
+      origins: new Map<string, ModelOrigin>(models.filter(m => m.dataStore.source).map(m => [m.id, { schema: m.dataStore.schemaVersion || 'IFC4', scale: this.resolveUnitScale(m), bytes: asSourceBytes(m.dataStore.source!), index: getCompleteEntityIndex(m.dataStore) }])),
     };
   }
 
@@ -1017,7 +1012,7 @@ export class MergedExporter {
     options: MergeExportOptions,
     completeIndex: CompleteEntityIndex,
     source: IfcSourceBytes,
-  ): { included: Set<number>; hiddenProductIds: ReadonlySet<number> } | null {
+  ): { included: Set<number>; hiddenProductIds: ReadonlySet<number>; selectedIds: ReadonlySet<number> | null } | null {
     if (!options.visibleOnly) return null;
     const hiddenIds = options.hiddenEntityIdsByModel?.get(model.id) ?? new Set<number>();
     const isolatedIds = options.isolatedEntityIdsByModel?.get(model.id) ?? null;
@@ -1034,7 +1029,7 @@ export class MergedExporter {
       { byId: completeIndex, byType: model.dataStore.entityIndex.byType },
       hiddenProductIds,
     );
-    return { included, hiddenProductIds };
+    return { included, hiddenProductIds, selectedIds: isolatedIds };
   }
 
   /**
@@ -1059,13 +1054,14 @@ export class MergedExporter {
     compatible: boolean,
     lengthFactor: number,
     setup: MergeSetup,
-    guidToFinalId: Map<string, GuidRecord>, targetSchema: IfcSchemaVersion,
+    guidToFinalId: MergedGuids, targetSchema: IfcSchemaVersion, visibility?: TypeSetVisibility | null, modelIndex = 0,
   ): ModelMergePlan {
     const source = model.dataStore.source!;
     const sharedRemap = new Map<number, number>();
     const skipEntityIds = new Set<number>();
     const sourceSchema = (model.dataStore.schemaVersion as IfcSchemaVersion) || 'IFC4';
-    const relMemberStrip = new Map<number, Set<number>>();
+    const relMemberStrip = new Map<number, Set<number>>(), keptApart = new Set<number>(), verifiedTypes = new Set<number>();
+    const origin = setup.origins.get(model.id)!;
 
     // One cheap pass to read each rooted entity's GlobalId (first attribute).
     const localGuids = readLocalGuids(completeIndex, source);
@@ -1086,32 +1082,34 @@ export class MergedExporter {
       const kept = planInfrastructureUnify(model.dataStore, this.findInfrastructureEntities(model.dataStore), setup.firstModelInfraMap, setup.firstModelContext, setup.firstModelOffset, setup.assumeShared ? setup.primaryScale : this.resolveUnitScale(model), sharedRemap, skipEntityIds, offset);
       if (folded) setup.keptContexts.push(...kept.map(id => id + offset)); // its project folded above
 
-      // Unify spatial hierarchy: match Site, Building, Storey to first model.
-      // Under normalize, this model's raw elevations are in its own unit, so the
-      // elevation match is done in the primary unit (rawElevation * lengthFactor).
+      // Unify spatial hierarchy (Site, Building, Storey); under normalize, elevations scale into the primary unit.
       this.unifySpatialEntities(model.dataStore, setup.spatialLookup, setup.firstModelOffset, lengthFactor, sharedRemap, skipEntityIds, setup);
     }
 
     if (!isFirstModel) {
-      // GlobalId reconciliation against everything emitted by earlier models.
+      // GlobalId reconciliation against earlier models; only the first local copy of a GlobalId unifies (matches Rust).
+      const seenLocal = new Set<string>();
       for (const [id, guid] of localGuids) {
-        if (skipEntityIds.has(id)) continue; // already unified/deduped above
-        const prior = guidToFinalId.get(guid);
-        if (prior === undefined) continue; // first occurrence — kept as-is
-
-        // Both roots must share the primary unit. Keep and re-stamp collisions
-        // with relationships or generic proxies, which cannot replace a root.
+        if (skipEntityIds.has(id) || (visibility && !visibility.included.has(id))) continue; // already unified/deduped or hidden
+        const firstLocal = !seenLocal.has(guid);
+        seenLocal.add(guid);
+        if (!guidToFinalId.has(guid)) continue; // first occurrence — kept as-is
         const type = (completeIndex.get(id)?.type ?? '').toUpperCase();
-        const emitterIsPrimaryUnit = unitScalesEqual(prior.scale, setup.primaryScale);
-        const canUnify = compatible && emitterIsPrimaryUnit && prior.canUnify && canUnifyConvertedType(type, sourceSchema, targetSchema);
-        if (canUnify) {
-          sharedRemap.set(id, prior.finalId);
-          skipEntityIds.add(id);
-        }
+        if (!compatible || !canUnifyConvertedType(type, sourceSchema, targetSchema)) continue;
+        // Onto the first matching copy; non-matching or later local duplicates are re-stamped by renderEntity (#12648).
+        const prior = guidToFinalId.match(guid, type, recordOrigin(origin, id), copy => copy.canUnify && unitScalesEqual(copy.scale, setup.primaryScale));
+        if (prior === 'apart') keptApart.add(id);
+        if (prior === undefined || prior === 'apart' || !firstLocal) continue;
+        sharedRemap.set(id, prior.finalId); skipEntityIds.add(id);
+        if (isContentComparable(prior, origin)) verifiedTypes.add(id);
       }
+      for (const id of withheldTypeSets(completeIndex, origin.bytes, skipEntityIds, localGuids, visibility, verifiedTypes)) skipEntityIds.add(id); // sets only a content-verified unified type named (#12648)
+      if (compatible) guidToFinalId.noteUnifiedContainerDiffs(localGuids, completeIndex, sharedRemap, origin, model.id || String(modelIndex), visibility?.included); // #12661
     }
 
-    return { sharedRemap, skipEntityIds, modelId: model.id, localGuids, relMemberStrip };
+    // Last: an application a GUID or infrastructure rule already withheld is not written, so it is no first occurrence.
+    planApplicationUnify(model.dataStore, setup.applications, setup.modelOffsets.get(model.id)!, sharedRemap, skipEntityIds);
+    return { sharedRemap, skipEntityIds, modelId: model.id, localGuids, relMemberStrip, origin, keptApart };
   }
 
   /**
@@ -1129,7 +1127,7 @@ export class MergedExporter {
     offset: number,
     plan: ModelMergePlan,
     sourceSchema: IfcSchemaVersion, targetSchema: IfcSchemaVersion,
-    guidToFinalId: Map<string, GuidRecord>,
+    guidToFinalId: MergedGuids,
     mode: ModelMode,
     hiddenProductIds: ReadonlySet<number> | null,
     completeIndex: CompleteEntityIndex,
@@ -1225,12 +1223,14 @@ export class MergedExporter {
       let emittedGuid = readLeadingGuid(finalText);
       if (emittedGuid !== null) {
         if (guidToFinalId.has(emittedGuid)) {
+          const repeated = emittedGuid;
           emittedGuid = mintUniqueGuid(emittedGuid, plan.modelId, guidToFinalId, new Set());
+          if (plan.keptApart.has(localId)) guidToFinalId.noteKeptApart(repeated, emittedGuid, localId + offset);
           finalText = replaceGlobalId(finalText, emittedGuid);
         }
         guidToFinalId.set(emittedGuid, {
           finalId: localId + offset, scale: mode.effectiveScale, modelId: plan.modelId, localId, metres: mode.lengthFactor * mode.effectiveScale,
-          canUnify: canUnifyEmittedRecord((entityRef.type ?? '').toUpperCase(), converting ? finalText : undefined),
+          canUnify: canUnifyEmittedRecord((entityRef.type ?? '').toUpperCase(), converting ? finalText : undefined), origin: plan.origin, span: entityRef,
         });
       }
     }

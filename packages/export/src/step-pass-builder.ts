@@ -32,15 +32,14 @@ import { buildStepHeader } from './step-header.js';
 import { Ifc2x3SlotFill } from './schema-converter-ifc2x3-slots.js';
 import { Ifc4SlotCheck } from './schema-converter-ifc4-slots.js';
 import { EnumReconciliation } from './schema-converter-enums.js';
-import { documentLinksApply } from './schema-converter-document-links.js';
 import { editedTimeScale } from './schema-project-time-unit.js';
 import { SourceRecords } from './schema-converter-structural-source.js';
-import { tessellationApplies } from './schema-converter-tessellation.js';
 import { downgradesMaterial } from './schema-converter-material-referent.js';
 import { effectiveCreatedRecord } from './effective-source-record.js';
 import { readStepSlots } from './step-argument-parser.js';
 import { applySourceLineMutations } from './step-attribute-mutations.js';
 import { computeWithheldRefIds } from './schema-untranslatable.js';
+import { armSchemaPrepasses } from './step-schema-prepasses.js';
 import { StyleFlatten } from './schema-style-flatten.js';
 
 import { createRetypedAssignmentFilter } from './step-retype-type-link.js';
@@ -344,18 +343,7 @@ export function buildExportPass(input: PassBuildInput): ExportPass {
     styleFlatten: StyleFlatten.fromStore(dataStore, sourceSchema, schema),
   };
   pass.enums.forms.durations.upgradeScale = () => editedTimeScale(dataStore, pass.overlayActive ? mutationView : null, effective);
-  // Source-reading prepasses arm only on an unedited full export (they read source types and references), each gate testing its schema pair before the options.
-  const uneditedFull = () => (!mutationView || !applyMutations) && !options.visibleOnly && !options.deltaOnly && !options.subsetEntityIds && !excludeGeometry;
-  if (schema === 'IFC2X3' && uneditedFull()) pass.enums.curves.fromSource(new SourceRecords(dataStore), sourceSchema, schema); // #12611
-  if (documentLinksApply(sourceSchema, schema) && uneditedFull() && options.includeRelationships !== false) {
-    const source = new SourceRecords(dataStore);
-    const pair = (sourceSchema === 'IFC2X3' && schema === 'IFC4') || (sourceSchema === 'IFC4' && schema === 'IFC2X3');
-    if (pair) pass.enums.structural.fromStore(dataStore, sourceSchema, schema, source);
-    pass.enums.documents.fromSource(source, sourceSchema, schema); // #10846
-  } else if (sourceSchema === 'IFC2X3' && schema === 'IFC4') {
-    pass.enums.structural.deferredVarying = { includeRelationships: options.includeRelationships !== false };
-  }
-  if (tessellationApplies(sourceSchema, schema) && uneditedFull()) pass.enums.tessellation.fromSource(new SourceRecords(dataStore), sourceSchema, schema, pass.enums.curves.listClaims()); // #12565: face sets written as faceted breps or surface models
+  armSchemaPrepasses(pass, dataStore, options, excludeGeometry);
   // #10763: what a downgraded IfcMaterialProperties.Material names, from the records this export
   // writes: the effective types (retypes, deletions, overlay-created records), each record's slots as
   // written (a source one with its edits, a created one as authored), read at conversion, after the

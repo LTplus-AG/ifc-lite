@@ -90,7 +90,7 @@
  * unchanged, matching the sibling function.
  */
 import { getSchemaRegistryForVersion, type SchemaVersionWithRegistry } from '@ifc-lite/parser';
-import { readStepSlots, splitTopLevelListItems } from './step-argument-parser.js';
+import { readStepSlots, splitStepListBody, unwrapStepListSlot } from './step-argument-parser.js';
 import { BARE_REF_RE } from './reference-collector.js';
 import { getNonRelRefListRegistryNames } from './nonrel-ref-list-types.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
@@ -151,12 +151,9 @@ export function narrowNonRelPositionalRefLists(
   const nextAttrs: string[] = [];
   for (let index = 0; index < attrs.length; index++) {
     const rawAttr = attrs[index];
-    const attr = rawAttr.trim();
-    const leading = rawAttr.slice(0, rawAttr.indexOf(attr));
-    const trailing = rawAttr.slice(rawAttr.indexOf(attr) + attr.length);
-    if (attr.length >= 2 && attr.charCodeAt(0) === 0x28 /* '(' */ && attr.charCodeAt(attr.length - 1) === 0x29 /* ')' */) {
-      const inner = attr.trim() === '()' ? '' : attr.slice(1, -1);
-      const items = inner.trim() === '' ? [] : splitTopLevelListItems(inner);
+    const list = unwrapStepListSlot(rawAttr);
+    if (list !== null) {
+      const items = splitStepListBody(list.body);
       const survivors = items.filter((item) => {
         const refMatch = item.match(BARE_REF_RE);
         return !(refMatch && isExcluded(Number(refMatch[1])));
@@ -176,7 +173,7 @@ export function narrowNonRelPositionalRefLists(
       if (survivors.length > 0 && survivors.length >= slot.lowerBound) {
         // Still at or above this slot's own declared lower bound.
         changed = true;
-        nextAttrs.push(`${leading}(${survivors.join(',')})${trailing}`);
+        nextAttrs.push(`${list.leading}(${survivors.join(',')})${list.trailing}`);
         continue;
       }
       // Narrowing would break the slot's lower bound (every member excluded
@@ -188,7 +185,7 @@ export function narrowNonRelPositionalRefLists(
       // list that still has survivors would drop live references too.
       if (survivors.length === 0 && slot.optional) {
         changed = true;
-        nextAttrs.push(`${leading}$${trailing}`);
+        nextAttrs.push(`${list.leading}$${list.trailing}`);
         continue;
       }
       nextAttrs.push(rawAttr);

@@ -220,7 +220,19 @@ pub fn convert_step_line(
         return Ok(line.to_string());
     }
     let tessellated = checks.as_deref().and_then(|c| c.tessellation.apply(express_id, line)); // #12565: a face set, a resource it consumed, or the representation naming it
-    let line = match &tessellated { Some(crate::schema_tessellation::Applied::Done(done)) => return Ok(done.clone()), Some(crate::schema_tessellation::Applied::Retyped(text)) => text.as_str(), None => line };
+    let line = match &tessellated {
+        Some(crate::schema_tessellation::Applied::Done(done)) => return Ok(done.clone()),
+        Some(crate::schema_tessellation::Applied::Retyped(text)) => text.as_str(),
+        Some(crate::schema_tessellation::Applied::Refused) => {
+            return Err(UnrepresentedEntityError {
+                express_id,
+                entity_type: "IfcShapeRepresentation".into(),
+                to_schema: to.to_string(),
+                reason: Some("no IFC2X3 representation type accepts all converted items"),
+            });
+        }
+        None => line,
+    };
     if !(match checks.as_deref_mut() { Some(c) => c.boundaries.apply(express_id, line, cfrom, cto, &mut c.attribute_values_dropped), None => crate::schema_space_boundary::SpaceBoundaryElements::default().apply(express_id, line, cfrom, cto, &mut 0) }) { return Ok(String::new()); }
     // #12611: an indexed poly curve written as a polyline, or its point list omitted.
     match checks.as_deref().and_then(|c| c.indexed_curves.apply(express_id)) {

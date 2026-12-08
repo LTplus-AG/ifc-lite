@@ -11,7 +11,7 @@ import { MutablePropertyView } from '@ifc-lite/mutations';
 import { useViewerStore } from '@/store/index.js';
 import type { FederatedModel } from '@/store/types.js';
 import { fixtureModel } from '@/test/store-fixture.js';
-import { render, cleanup, settle } from '@/test/render.js';
+import { render, renderCommits, waitFor, cleanup, settle } from '@/test/render.js';
 import { useElementFieldCatalog, type ElementFieldCatalogState } from './useElementFieldCatalog.js';
 
 const model = (nominal: string) => `ISO-10303-21;
@@ -79,6 +79,20 @@ describe('IFC field catalog across a federation (#4833)', () => {
     // Merged observations have one answer: a field seen as text anywhere is not summable anywhere.
     assert.equal(await discoveredKind([numeric, text]), 'category');
     assert.equal(await discoveredKind([text, numeric]), 'category');
+  });
+
+  it('#12305 clears fields on the first commit when the catalog is disabled', async () => {
+    const source = await parsed('catalog', 0, '1.');
+    useViewerStore.setState({ models: new Map([[source.id, source]]), mutationViews: new Map() });
+    function FieldNames({ enabled }: { enabled: boolean }) {
+      const { catalog, loading } = useElementFieldCatalog(enabled);
+      return <output>{loading ? 'Loading' : [...catalog.properties.keys()].join(',')}</output>;
+    }
+
+    const fieldNames = (el: HTMLElement) => el.querySelector('output')?.textContent;
+    const ui = renderCommits(<FieldNames enabled />, fieldNames);
+    await waitFor(() => fieldNames(ui.container) === 'Probe', 'the parsed IFC property is available');
+    assert.deepEqual(ui.rerender(<FieldNames enabled={false} />), ['']);
   });
 
   it('discovers fields from effective represented elements after a deletion and creation (#5249)', async () => {

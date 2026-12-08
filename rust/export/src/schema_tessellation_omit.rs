@@ -6,6 +6,7 @@
 //! omitted only when no record outside the conversion still names it, whatever
 //! else the file says about it.
 
+use ifc_lite_core::slot::{IfcTextureCoordinateIndices, IfcTextureCoordinateIndicesWithVoids};
 use std::collections::{HashMap, HashSet};
 
 use crate::schema_structural_axes::list_items;
@@ -158,14 +159,16 @@ pub(crate) fn omit_resources(
     }
     // A texture coordinate record names a face of its own, and holds it only while it stays.
     for &id in claims.keys() {
-        let indices = matches!(
-            kinds.get(&id).map(String::as_str),
-            Some(TEXTURE_INDICES | TEXTURE_INDICES_WITH_VOIDS)
-        );
-        if !indices || !out.ids.contains(&id) {
+        if !out.ids.contains(&id) {
             continue;
         }
-        let face = slots_of(content, &spans[&id]).and_then(|s| s.get(1).and_then(|f| slot_ref(f)));
+        let slot = match kinds.get(&id).map(String::as_str) {
+            Some(TEXTURE_INDICES) => IfcTextureCoordinateIndices::TEX_COORDS_OF,
+            Some(TEXTURE_INDICES_WITH_VOIDS) => IfcTextureCoordinateIndicesWithVoids::TEX_COORDS_OF,
+            _ => continue,
+        };
+        let face = slots_of(content, &spans[&id])
+            .and_then(|slots| slots.get(slot.index()).and_then(|value| slot_ref(value)));
         if let Some(count) = face.and_then(|f| faces.get_mut(&f)) {
             *count += 1;
         }

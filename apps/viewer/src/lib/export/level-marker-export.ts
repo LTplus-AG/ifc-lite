@@ -3,8 +3,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Shared storey level-marker export helpers for the viewer's non-sheet SVG
- * (`generateExportSVG`) and non-sheet vector PDF (`createPdfArtifact`) writers.
+ * Shared storey level-marker export helpers for the viewer's SVG
+ * (`generateExportSVG`, `generateSheetSVG`) and non-sheet vector PDF
+ * (`createPdfArtifact`) writers.
  * Every consumer derives apex offset, symbol triangle, datum line and label
  * placement from `@ifc-lite/drawing-2d`'s `placeLevelMarkerOnSheet` so paper-mm
  * sizing stays identical across canvas sheet preview, sheet SVG, direct SVG and
@@ -12,6 +13,7 @@
  */
 
 import {
+  createLevelMarkerLayer,
   escapeXml,
   estimateLevelLabelWidth,
   getLineStyle,
@@ -26,22 +28,27 @@ import { pdfLineStyleFor } from './pdf-line-style';
 
 const PT_PER_MM = 72 / 25.4;
 
-export interface PreparedPdfLevelMarkers {
-  /** Markers whose label text is converted to printable standard-font PDF text before layout. */
-  markers: readonly LevelMarker[];
-  /** Export warnings emitted when any storey label was transliterated or replaced by `?`. */
-  warnings: string[];
+/**
+ * The sheet SVG's `level-markers` layer, placed through the sheet's
+ * drawing-to-paper transform (paper mm).
+ */
+export function sheetLevelMarkersSvg(
+  markers: readonly LevelMarker[] | undefined,
+  sheet: { scale: number; offsetX: number; offsetY: number; flipX: boolean; flipY: boolean },
+): string {
+  return createLevelMarkerLayer(markers ?? [], { ...sheet, clamped: false }, { inkscape: false });
 }
 
 /**
  * Convert level-marker labels to printable standard-font PDF text ahead of
- * page sizing so layout and painting measure the exact same string, and
- * collect any character substitutions for the export warning path.
+ * page sizing so layout and painting measure the exact same string. Any
+ * character substitution goes to `warn`, the export's warning path.
  */
 export function preparePdfLevelMarkers(
   markers: readonly LevelMarker[] | undefined,
-): PreparedPdfLevelMarkers {
-  if (!markers || markers.length === 0) return { markers: [], warnings: [] };
+  warn: (message: string) => void,
+): readonly LevelMarker[] {
+  if (!markers || markers.length === 0) return [];
   const ledger = new StandardFontLedger();
   const prepared = markers.map((marker) => {
     const printable = ledger.print(marker.text.value);
@@ -50,14 +57,8 @@ export function preparePdfLevelMarkers(
       : { ...marker, label: printable, text: { ...marker.text, value: printable } };
   });
   const notice = ledger.notice();
-  const warnings = notice
-    ? [
-        ledger.replaced.size > 0
-          ? `${notice} Use SVG export to preserve original storey names.`
-          : notice,
-      ]
-    : [];
-  return { markers: prepared, warnings };
+  if (notice) warn(ledger.replaced.size > 0 ? `${notice} Use SVG export to preserve original storey names.` : notice);
+  return prepared;
 }
 
 function isFinitePoint(p: Point2D): boolean {

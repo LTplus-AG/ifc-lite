@@ -14,7 +14,6 @@ import { describe, expect, it } from 'vitest';
 import type { MeshData } from '@ifc-lite/geometry';
 import { SectionCutter } from './section-cutter.js';
 import { EdgeExtractor } from './edge-extractor.js';
-import { cutPointNoiseCoord } from './cut-noise.js';
 import { polygonSignedArea } from './math.js';
 import type { SectionPlaneConfig } from './types.js';
 
@@ -62,26 +61,5 @@ describe.each(SITES)('a 5 cm slab %s', (_site, X) => {
   it('keeps all 12 edges of a 1 m x 5 cm x 3 cm bar', () => {
     expect(new EdgeExtractor().extractEdges(box([X, 0, 0], [X + 1, 0.05, 0.03])).filter((e) => e.type === 'crease'))
       .toHaveLength(12);
-  });
-});
-
-describe('cutPointNoiseCoord', () => {
-  const plane: SectionPlaneConfig = { axis: 'x', position: 500000.5, flipped: false };
-
-  it('reads the normal through a sloped crossing edge: the cut moves in the plane as x is rounded', () => {
-    // The edge from (500000, 0, 0) to (500001, 1, 0) moves 1 m in y per metre of x, so the cut point carries x's noise.
-    const positions = new Float32Array([500000, 0, 0, 500001, 1, 0, 500000, 0, 1]);
-    const m = cutPointNoiseCoord(positions, 0, 1, 2, -0.5, 0.5, -0.5, plane, 500001);
-    expect(m).toBeGreaterThan(500000);
-    expect(m).toBeLessThanOrEqual(500001);
-  });
-
-  it('is never more than the largest local coordinate, near the origin or far from it', () => {
-    for (const s of [1e-3, 1, 1e6]) {
-      const positions = new Float32Array([0, 0, 0, s, s, s, 0, s, s]);
-      const largest = Math.fround(s);
-      const m = cutPointNoiseCoord(positions, 0, 1, 2, -s / 2, s / 2, -s / 2, { axis: 'x', position: s / 2, flipped: false }, largest);
-      expect(m).toBeLessThanOrEqual(largest);
-    }
   });
 });

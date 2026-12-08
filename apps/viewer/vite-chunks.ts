@@ -155,6 +155,19 @@ export const stepExportChunkGroup = {
   ].join('')),
 };
 
+/**
+ * Claim lazy 2D section/elevation generators, level markers, and SVG/DXF
+ * exporters before the recursive `drawing-2d` group (shared by eager startup
+ * DXF underlay, XML escaping and paper/scale helpers), keeping them off the
+ * startup eager path.
+ */
+export const drawing2dLevelMarkersChunkGroup = {
+  name: 'drawing-2d-export',
+  priority: 50,
+  includeDependenciesRecursively: false,
+  test: /\/packages\/drawing-2d\/(?:src|dist)\/(?:level-markers|svg-level-markers|dxf-level-markers|svg-exporter|dxf-exporter|drawing-generator|drawing-session)\.(?:ts|js)$/,
+};
+
 /** A non-recursive group that claims exactly these `apps/viewer/src` modules (`.ts`, no query). */
 function allowlistGroup(name: string, modules: readonly string[]) {
   const escaped = modules.map((module) => module.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'));

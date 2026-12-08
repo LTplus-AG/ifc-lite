@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, expect, it } from 'vitest';
+import { validateXML } from 'xmllint-wasm';
 import { exportToDXF } from './dxf-exporter.js';
 import { parseDxf } from './dxf/parser.js';
 import { exportToSVG } from './svg-exporter.js';
@@ -44,6 +45,15 @@ describe('grid symbols in the exports (#12776)', () => {
     expect(layer![0].match(/<circle /g)).toHaveLength(2);
     expect(layer![0].match(/>A<\/text>/g)).toHaveLength(2);
     expect(svg.replace(layer![0], '')).not.toContain('>A</text>');
+  });
+
+  it('SVG with a grid layer is well-formed, namespaced XML (libxml2)', async () => {
+    const svg = exportToSVG(planWithGrid(), { showTitleBlock: true, title: 'Grid' });
+    expect(svg).toContain('<g id="grid" inkscape:label="Grid"');
+    const r = await validateXML({ xml: [{ fileName: 'grid.svg', contents: svg }], normalization: 'format' });
+    expect(r.valid, r.errors.map((e) => e.message).join('\n')).toBe(true);
+    // An undeclared prefix is only a libxml2 warning, so `valid` stays true; read its diagnostics.
+    expect(r.rawOutput).not.toMatch(/namespace error/i);
   });
 
   it('DXF writes the line, bubbles and tag on one IFC-GRID layer with a chain-dotted linetype', () => {

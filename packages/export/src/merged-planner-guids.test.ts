@@ -119,4 +119,18 @@ describe('PlannerGuids (#12648)', () => {
     expect(planner2.plan(bWroteK)).toEqual(new Map());
     expect(planner2.plan(cRepeat)).toEqual(new Map([[6, 106]]));
   });
+  it('re-stamps repeated copies in source order, as Rust does, so a later repeat binds to the same copy (#12719)', async () => {
+    // Twin of the Rust `re_stamps_repeated_copies_in_source_order_so_a_later_repeat_binds_to_the_same_copy`.
+    const g = guid('wall'), j = deterministicGlobalId(`${g}#1`), k = deterministicGlobalId(`${g}#1#0`);
+    const line = (id: number, gid: string, name: string) => `#${id}=IFCWALL('${gid}',$,'${name}',$,$,$,$,'W-1',.STANDARD.);`;
+    const a = await plannerModel([line(6, g, 'Wall')], 0);
+    // B lists #9 (X) before #6 (Y): X is re-stamped J and Y is re-stamped K.
+    const b = await plannerModel([line(9, g, 'Wall X'), line(6, g, 'Wall Y'), line(10, guid('h'), 'Other')], 1);
+    for (const [repeat, onto] of [[line(7, k, 'Wall Y'), 106], [line(7, j, 'Wall X'), 109]] as const) {
+      const planner = new PlannerGuids(scale => scale === 1, isSharedContainerType);
+      planner.plan(a);
+      expect(planner.plan(b)).toEqual(new Map());
+      expect(planner.plan(await plannerModel([repeat], 2))).toEqual(new Map([[7, onto]]));
+    }
+  });
 });

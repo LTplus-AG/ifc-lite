@@ -1480,36 +1480,43 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     expect(dangling(content)).toEqual([]);
   });
 
-  it('replays deterministic minting in emit order so C carrying a minted GlobalId never drops Site C when B repeats WALL out of expressId order (#12719)', async () => {
-    const a = await model('a', building('a'));
-    // In B, #9 ('Wall (edited 1)') precedes #6 ('Wall (edited 2)') in source bytes,
-    // while MergedExporter emits ascending expressIds (#6 gets WALL#b, #9 gets WALL#b#0).
-    const b = [
-      `#1=IFCPROJECT('${guid('pb_mint')}',$,'P',$,$,$,$,$,#3);`,
+  it('re-stamps repeated copies in source order, as Rust does, so a later repeat binds to the same copy (#12719)', async () => {
+    // Twin of the Rust gate's `re_stamps_repeated_copies_in_source_order_so_a_later_repeat_binds_to_the_same_copy`.
+    const j = deterministicGlobalId(`${WALL}#b`), k = deterministicGlobalId(`${WALL}#b#0`);
+    const site = (tag: string, walls: string[]) => [
+      `#1=IFCPROJECT('${guid(`p${tag}_ord`)}',$,'P',$,$,$,$,$,#3);`,
       '#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
       '#3=IFCUNITASSIGNMENT((#2));',
-      `#4=IFCSITE('${guid('siteb_mint')}',$,'Site B',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);`,
-      `#5=IFCRELAGGREGATES('${guid('rab_mint')}',$,$,$,#1,(#4));`,
-      `#9=IFCWALL('${WALL}',$,'Wall (edited 1)',$,$,$,$,'W-1',.STANDARD.);`,
-      `#6=IFCWALL('${WALL}',$,'Wall (edited 2)',$,$,$,$,'W-1',.STANDARD.);`,
-      `#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('rcb_mint')}',$,$,$,(#9,#6),#4);`,
+      `#4=IFCSITE('${guid(`site${tag}_ord`)}',$,'Site ${tag}',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);`,
+      `#5=IFCRELAGGREGATES('${guid(`ra${tag}_ord`)}',$,$,$,#1,(#4));`,
+      ...walls,
+      `#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid(`rc${tag}_ord`)}',$,$,$,(${walls.map(w => w.slice(0, w.indexOf('='))).join(',')}),#4);`,
     ];
-    // Model C carries B's first-minted GlobalId (deterministicGlobalId(`${WALL}#b`), which emit gives to #6 'Wall (edited 2)')
-    // with #9's content ('Wall (edited 1)'). Emit keeps C's wall apart, so dropEmptyContainers must keep Site C.
-    const firstMinted = deterministicGlobalId(`${WALL}#b`);
-    const c = [
-      `#1=IFCPROJECT('${guid('pc_mint')}',$,'P',$,$,$,$,$,#3);`,
-      '#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
-      '#3=IFCUNITASSIGNMENT((#2));',
-      `#4=IFCSITE('${guid('sitec_mint')}',$,'Site C',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);`,
-      `#5=IFCRELAGGREGATES('${guid('rac_mint')}',$,$,$,#1,(#4));`,
-      `#6=IFCWALL('${firstMinted}',$,'Wall (edited 1)',$,$,$,$,'W-1',.STANDARD.);`,
-      `#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid('rcc_mint')}',$,$,$,(#6),#4);`,
-    ];
-    const { content } = await merge([a, await model('b', b), await model('c', c)], { dropEmptyContainers: true, mergeSites: 'by-name' });
-    expect(content).toContain(guid('sitec_mint'));
-    expect(linesOf(content, 'IFCWALL')).toHaveLength(4);
-    expect(dangling(content)).toEqual([]);
+    const wall = (id: number, gid: string, name: string) => `#${id}=IFCWALL('${gid}',$,'${name}',$,$,$,$,'W-1',.STANDARD.);`;
+    // B lists #9 (X) before #6 (Y), both repeating A's WALL: X is re-stamped J and Y is re-stamped K.
+    const b = site('b', [wall(9, WALL, 'Wall X'), wall(6, WALL, 'Wall Y'), wall(10, guid('h_ord'), 'Other')]);
+    for (const [repeated, name] of [[k, 'Wall Y'], [j, 'Wall X']]) {
+      const inputs = [await model('a', building('a')), await model('b', b), await model('c', site('c', [wall(6, repeated, name)]))];
+      for (const dropEmptyContainers of [false, true]) {
+        const options = { schema: 'IFC4' as const, dropEmptyContainers, mergeSites: 'by-name' as const };
+        vi.useFakeTimers({ toFake: ['Date'] }); // FILE_NAME carries `new Date()`
+        let content: string, asyncContent: string;
+        try {
+          ({ content } = await merge(inputs, options));
+          asyncContent = new TextDecoder().decode((await new MergedExporter(inputs).exportAsync(options)).content);
+        } finally {
+          vi.useRealTimers();
+        }
+        expect(asyncContent).toBe(content);
+        const walls = linesOf(content, 'IFCWALL');
+        const guidNamed = (n: string) => walls.filter(line => line.includes(`'${n}'`)).map(guidOf);
+        expect(guidNamed('Wall X')).toEqual([j]);
+        expect(guidNamed('Wall Y')).toEqual([k]);
+        expect(walls).toHaveLength(4); // C's wall unifies onto B's copy carrying its GlobalId
+        expect(content.includes(guid('sitec_ord'))).toBe(!dropEmptyContainers);
+        expect(dangling(content)).toEqual([]);
+      }
+    }
   });
 
   it('orders intra-model kept-apart copies by source byte offset so emit and planner unify C onto the same contained copy (#12719)', async () => {

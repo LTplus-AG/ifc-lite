@@ -1659,3 +1659,45 @@ fn reserves_a_global_id_a_later_record_of_the_model_writes_so_a_later_model_unif
         assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
     }
 }
+
+#[test]
+fn re_stamps_repeated_copies_in_source_order_so_a_later_repeat_binds_to_the_same_copy() {
+    // Twin of the TypeScript test of the same name (#12719).
+    let w = guid("wall");
+    let (j, k) = (ifc_lite_core::guid::deterministic(&format!("{w}#b")), ifc_lite_core::guid::deterministic(&format!("{w}#b#0")));
+    let site = |tag: &str, walls: &[String]| -> Vec<String> {
+        let ids: Vec<&str> = walls.iter().map(|l| &l[..l.find('=').unwrap()]).collect();
+        let mut lines = vec![
+            format!("#1=IFCPROJECT('{}',$,'P',$,$,$,$,$,#3);", guid(&format!("p{tag}_ord"))),
+            "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);".into(),
+            "#3=IFCUNITASSIGNMENT((#2));".into(),
+            format!("#4=IFCSITE('{}',$,'Site {tag}',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);", guid(&format!("site{tag}_ord"))),
+            format!("#5=IFCRELAGGREGATES('{}',$,$,$,#1,(#4));", guid(&format!("ra{tag}_ord"))),
+        ];
+        lines.extend(walls.iter().cloned());
+        lines.push(format!("#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('{}',$,$,$,({}),#4);", guid(&format!("rc{tag}_ord")), ids.join(",")));
+        lines
+    };
+    let wall = |id: u32, gid: &str, name: &str| format!("#{id}=IFCWALL('{gid}',$,'{name}',$,$,$,$,'W-1',.STANDARD.);");
+    // B lists #9 (X) before #6 (Y), both repeating A's wall: X is re-stamped J and Y is re-stamped K.
+    let b = site("b", &[wall(9, &w, "Wall X"), wall(6, &w, "Wall Y"), wall(10, &guid("h_ord"), "Other")]);
+    for (repeated, name) in [(&k, "Wall Y"), (&j, "Wall X")] {
+        let files: Vec<(String, String)> = [("a", building("a", &Building::default())), ("b", b.clone()), ("c", site("c", &[wall(6, repeated, name)]))]
+            .into_iter()
+            .map(|(id, lines)| (id.to_string(), file("IFC4", &lines)))
+            .collect();
+        for drop_empty_containers in [false, true] {
+            let opts = MergedOptions { drop_empty_containers, merge_sites: ContainerMergeStrategy::ByName, ..ifc4() };
+            let (out, _) = merge(&files, &opts);
+            let walls = lines_of(&out, "IFCWALL");
+            let guid_named = |n: &str| -> Vec<String> {
+                walls.iter().filter(|l| l.contains(&format!("'{n}'"))).map(|l| ifc_lite_export::leading_rooted_global_id(l.as_bytes()).unwrap()).collect()
+            };
+            assert_eq!(guid_named("Wall X"), [j.as_str()], "{out}");
+            assert_eq!(guid_named("Wall Y"), [k.as_str()], "{out}");
+            assert_eq!(walls.len(), 4, "{out}"); // C's wall unifies onto B's copy carrying its GlobalId
+            assert_eq!(out.contains(&guid("sitec_ord")), !drop_empty_containers, "{out}");
+            assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
+        }
+    }
+}

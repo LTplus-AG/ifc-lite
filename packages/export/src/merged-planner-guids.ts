@@ -56,7 +56,7 @@ type KnownRecord = Exclude<GuidRecord, null>;
 
 /** One model as {@link PlannerGuids.plan} sees it, in merge order. */
 export interface PlannerGuidModel {
-  /** Rooted entities in emit order: local id → GlobalId (`planModel`'s `localGuids`, `readLocalGuids`). */
+  /** Rooted entities in source order: local id → GlobalId (`planModel`'s `localGuids`, `readLocalGuids`). */
   guids: ReadonlyMap<number, string>;
   /** Uppercase STEP type of a local id. */
   typeOf: (localId: number) => string;
@@ -130,12 +130,11 @@ export class PlannerGuids {
       }
     }
     const mintedRecords: [string, KnownRecord][] = [];
-    // Replay deterministic GlobalId minting in emit order (ascending express id,
-    // matching `CompactEntityIndex` in `MergedExporter`) rather than source byte order.
-    // A GlobalId this model repeats stays with its source-first copy, as at emit (#12719).
+    // Replay deterministic GlobalId minting in source order, as the emit pass mints
+    // (`sourceOrderGuids`). A GlobalId this model repeats stays with its source-first copy (#12719).
     const writes = (id: number) => !model.unifiedEarlier(id) && model.isIncluded(id) && !unified.has(id);
     const { owners, written: introduced } = sourceFirstOwners(model.guids, writes, model.typeOf, this.emitted);
-    for (const [id, guid] of inEmitOrder(model.guids)) {
+    for (const [id, guid] of model.guids) {
       if (!writes(id)) continue;
       const type = model.typeOf(id);
       const uncertainEntity = !canUnifyByGlobalId(type) || typeSets.has(id) || this.isContainer(type);
@@ -196,13 +195,4 @@ export class PlannerGuids {
     }
     return sets;
   }
-}
-
-function inEmitOrder(guids: ReadonlyMap<number, string>): Iterable<[number, string]> {
-  let prev = -1;
-  for (const [id] of guids) {
-    if (id < prev) return [...guids].sort((a, b) => a[0] - b[0]);
-    prev = id;
-  }
-  return guids;
 }

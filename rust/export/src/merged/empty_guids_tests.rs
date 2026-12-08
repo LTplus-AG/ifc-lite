@@ -156,3 +156,16 @@ fn a_re_stamp_skips_a_global_id_its_model_still_writes_so_a_later_repeat_unifies
     let plans = plan_models(&[a, file(1, &[line(5, &k, "Other"), line(6, &wall, "Wall (edited)")]), file(2, &[line(6, &restamped, "Wall (edited)")])]);
     assert_eq!(plans[1..], [HashMap::new(), HashMap::from([(6, 106)])]);
 }
+
+#[test]
+fn re_stamps_repeated_copies_in_source_order_so_a_later_repeat_binds_to_the_same_copy() {
+    // B lists #9 (X) before #6 (Y): X is re-stamped J and Y is re-stamped K, as in the emit loop (#12719).
+    let g = guid("wall");
+    let (j, k) = (deterministic(&format!("{g}#1")), deterministic(&format!("{g}#1#0")));
+    let line = |id: u32, gid: &str, name: &str| format!("#{id}=IFCWALL('{gid}',$,'{name}',$,$,$,$,'W-1',.STANDARD.);");
+    let b = file(1, &[line(9, &g, "Wall X"), line(6, &g, "Wall Y"), line(10, &guid("h"), "Other")]);
+    for (repeat, onto) in [(line(7, &k, "Wall Y"), 106), (line(7, &j, "Wall X"), 109)] {
+        let plans = plan_models(&[file(0, &[line(6, &g, "Wall")]), b.clone(), file(2, &[repeat])]);
+        assert_eq!(plans[1..], [HashMap::new(), HashMap::from([(7, onto)])]);
+    }
+}

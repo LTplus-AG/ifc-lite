@@ -344,13 +344,10 @@ impl GeorefPsets {
         let targets: HashSet<u32> = std::iter::once(*crs)
             .chain(conversions.iter().copied())
             .collect();
-        let mut msg = format!(
+        let msg = format!(
             "{} IfcProjectedCRS/IfcMapConversion record(s) are written as the {names} propert{} of IfcProject #{host}: IFC2X3 has neither entity (#12564).",
             targets.len(), if drafts.len() == 1 { "y set" } else { "y sets" }
         );
-        if drafts.len() == 1 && drafts[0].name == "ePSet_ProjectedCRS" {
-            msg.push_str(" The CRS remains in the file as ePSet_ProjectedCRS, but is not returned on readback when none of ePSet_MapConversion, ePSet_MapConversionScaled, or ePSet_RigidOperation exists (#12665).");
-        }
         self.warning = Some(msg);
         self.added = added;
         self.omitted = targets;

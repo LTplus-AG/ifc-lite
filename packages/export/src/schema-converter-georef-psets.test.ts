@@ -96,7 +96,7 @@ describe('IfcProjectedCRS + IfcMapConversion to IFC2X3 (#12564)', () => {
     expect(extractGeoreferencingOnDemand(await parse(out))?.mapConversion?.eastings).toBe(2600000.5);
   });
 
-  it('writes a CRS alone, leaves unset values out, and warns about the CRS-only readback limitation (#12665)', async () => {
+  it('round-trips a CRS alone and leaves unset values out (#12564)', async () => {
     const bare = IFC4.replace(MAP, '').replace("'EPSG:2056','Swiss LV95','CH1903+','LN02','Transverse Mercator','Zone 1',#7", "'EPSG:2056',$,$,$,$,$,$");
     const result = down(await parse(model('IFC4', bare)));
     const out = text(result);
@@ -105,11 +105,10 @@ describe('IfcProjectedCRS + IfcMapConversion to IFC2X3 (#12564)', () => {
     expect(property(out, 'MapUnit')).toBeUndefined();
     const warning = result.stats.warnings.join('\n');
     expect(warning).toContain('ePSet_ProjectedCRS');
-    expect(warning).toContain('not returned on readback');
-    expect(warning).toContain('ePSet_MapConversion');
-    expect(warning).toContain('ePSet_MapConversionScaled');
-    expect(warning).toContain('ePSet_RigidOperation');
-    expect(warning).toContain('#12665');
+    expect(warning).not.toContain('not returned on readback');
+    const readback = extractGeoreferencingOnDemand(await parse(out));
+    expect(readback?.projectedCRS?.name).toBe('EPSG:2056');
+    expect(readback?.mapConversion).toBeUndefined();
   });
 
   it('rejects unknown SI prefixes on MapUnit while accepting unprefixed METRE and known prefixes', async () => {

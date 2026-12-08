@@ -253,9 +253,6 @@ export class GeorefPsets {
     if (this.sets.length === 0) return [];
     const names = this.sets.map((set) => set.name).join(' and ');
     const base = `${this.omitted.size} IfcProjectedCRS/IfcMapConversion record(s) are written as the ${names} propert${this.sets.length === 1 ? 'y set' : 'y sets'} of IfcProject #${this.host}: IFC2X3 has neither entity (#12564).`;
-    if (this.sets.length === 1 && this.sets[0].name === 'ePSet_ProjectedCRS') {
-      return [`${base} The CRS remains in the file as ePSet_ProjectedCRS, but is not returned on readback when none of ePSet_MapConversion, ePSet_MapConversionScaled, or ePSet_RigidOperation exists (#12665).`];
-    }
     return [base];
   }
 }

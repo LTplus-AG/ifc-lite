@@ -178,7 +178,7 @@ fn a_scaled_conversion_keeps_its_factors_12564() {
 }
 
 #[test]
-fn a_crs_alone_is_written_and_warns_about_readback_limitation_12564() {
+fn a_crs_alone_round_trips_and_leaves_unset_values_out_12564() {
     let bare = ifc4().replace(MAP, "").replace(
         "'EPSG:2056','Swiss LV95','CH1903+','LN02','Transverse Mercator','Zone 1',#7",
         "'EPSG:2056',$,$,$,$,$,$",
@@ -187,16 +187,11 @@ fn a_crs_alone_is_written_and_warns_about_readback_limitation_12564() {
     assert_eq!(records(&out, "IFCPROPERTYSET").len(), 1);
     assert!(property(&out, "Description").is_none() && property(&out, "MapUnit").is_none());
     let joined = warnings.join("\n");
-    for needle in [
-        "ePSet_ProjectedCRS",
-        "not returned on readback",
-        "ePSet_MapConversion",
-        "ePSet_MapConversionScaled",
-        "ePSet_RigidOperation",
-        "#12665",
-    ] {
-        assert!(joined.contains(needle), "missing {needle:?} in {joined}");
-    }
+    assert!(joined.contains("ePSet_ProjectedCRS"));
+    assert!(!joined.contains("not returned on readback"));
+    let georef = read(&out).unwrap();
+    assert_eq!(georef.crs_name.as_deref(), Some("EPSG:2056"));
+    assert_eq!(georef.source, None);
 }
 
 #[test]

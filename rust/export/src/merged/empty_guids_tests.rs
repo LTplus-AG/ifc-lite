@@ -74,7 +74,7 @@ fn uses_source_order_for_first_local_and_marks_repeated_new_global_id_unknown() 
             .map(|(i, text)| MergedModel { content: text.as_bytes(), id: i.to_string(), included: None })
             .collect();
         let modes = resolve_model_modes(&models, UnitReconciliation::default(), 1.0);
-        let origins = Origin::all(&models, &modes);
+        let origins = Origin::all(&models, &modes, "IFC4", false);
         let indexes: Vec<ModelIndex> = models.iter().map(|m| ModelIndex::build(m.content)).collect();
         let included: Vec<HashSet<u32>> = indexes.iter().map(|index| index.order.iter().copied().collect()).collect();
         let remap = HashMap::new();
@@ -128,7 +128,7 @@ fn plan_models(texts: &[String]) -> Vec<HashMap<u32, u32>> {
         .map(|(i, text)| MergedModel { content: text.as_bytes(), id: i.to_string(), included: None })
         .collect();
     let modes = resolve_model_modes(&models, UnitReconciliation::default(), 1.0);
-    let origins = Origin::all(&models, &modes);
+    let origins = Origin::all(&models, &modes, "IFC4", false);
     let indexes: Vec<ModelIndex> = models.iter().map(|m| ModelIndex::build(m.content)).collect();
     let included: Vec<HashSet<u32>> = indexes.iter().map(|index| index.order.iter().copied().collect()).collect();
     let remap = HashMap::new();

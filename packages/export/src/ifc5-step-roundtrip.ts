@@ -20,8 +20,9 @@ import type { IfcxNode, IfcxSchema } from '@ifc-lite/ifcx';
 import { readStepSlots } from './step-argument-parser.js';
 import { getIfcRootTypes } from './subset-roots.js';
 import { StepExporter } from './step-exporter.js';
+import { trySourceSave } from './step-source-save.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
-import { decodeStepStringSlot, scanStepForIfcx } from './ifc5-step-scan.js';
+import { decodeStepStringSlot, readPreservedStepSchema, scanStepForIfcx } from './ifc5-step-scan.js';
 
 export const IFCX_STEP_HEADER = 'ifclite::step::header';
 export const IFCX_STEP_INSTANCE = 'ifclite::step::instance';
@@ -147,10 +148,18 @@ export function attachStepRoundtrip(
   }
 
   const hasPendingEdits = applyMutations && mutationView !== null && mutationView.hasPendingChanges?.() !== false;
-  const { text, encoding } = hasPendingEdits
-    ? decodeStepBytes(new StepExporter(dataStore, mutationView).export({ schema: sourceSchema, preserveSource: true }).content)
-    : source.withMaterialized((raw) => decodeStepBytes(raw));
+  let decoded = source.withMaterialized(decodeStepBytes);
+  if (hasPendingEdits) {
+    const options = { schema: sourceSchema, preserveSource: true };
+    const baked = decoded.encoding === 'latin1'
+      ? trySourceSave(dataStore, mutationView, options)
+      : new StepExporter(dataStore, mutationView).export(options);
+    if (!baked) throw new Error('Cannot preserve STEP edits: the regular writer would re-encode the Latin-1 source.');
+    decoded = decodeStepBytes(baked.content);
+  }
+  const { text, encoding } = decoded;
   const scanned = scanStepForIfcx(text);
+  readPreservedStepSchema(sourceSchema, scanned.headerStatements);
 
   // Track occupied and duplicate paths so we never collide or overwrite a shared path.
   const pathCounts = new Map<string, number>();
@@ -163,7 +172,7 @@ export function attachStepRoundtrip(
   const rootedTypes = getIfcRootTypes();
   const remaining: string[] = [];
   for (const { id, body } of scanned.records) {
-    const targetNode = !scanned.duplicateIds.has(id) ? emittedNodeByExpressId.get(id) : undefined;
+    const targetNode = emittedNodeByExpressId.get(id);
     if (targetNode && pathCounts.get(targetNode.path) === 1) {
       const attrs = (targetNode.attributes ??= {});
       const instance: IfcxStepInstance = { id, record: body };

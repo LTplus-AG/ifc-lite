@@ -8,17 +8,17 @@
  */
 
 import { decodeIfcString, stepStringLiteralEnd } from '@ifc-lite/encoding';
-import { filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
-import { readStepSlots } from './step-argument-parser.js';
+import { BARE_REF_RE, filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
+import { readStepSlots, replaceStepArgument, splitStepListBody, unwrapStepListSlot } from './step-argument-parser.js';
 import { withoutComments } from './step-comment-skip.js';
 import { skipStepTrivia } from './step-slot-grammar.js';
 import { refsOutsideStrings } from './step-subset-relations.js';
+import type { StepTargetSchema } from './ifcx-to-step.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 
 export interface ScannedStepSource {
   headerStatements: string[];
   records: Array<{ id: number; body: string }>;
-  duplicateIds: Set<number>;
 }
 
 /** Decode a single STEP string literal slot, or return undefined for non-strings / `$`. */
@@ -211,7 +211,6 @@ export function scanStepForIfcx(rawText: string): ScannedStepSource {
 
   const records: Array<{ id: number; body: string }> = [];
   const seenIds = new Set<number>();
-  const duplicateIds = new Set<number>();
   let foundData = false;
   let foundEndIso = false;
 
@@ -266,8 +265,8 @@ export function scanStepForIfcx(rawText: string): ScannedStepSource {
       const semi = scanStatementEnd(text, bodyStart);
       if (semi < 0) throw new Error(`Malformed STEP source: unterminated record #${id}.`);
       const body = text.slice(bodyStart, semi + 1);
-      if (seenIds.has(id)) duplicateIds.add(id);
-      else seenIds.add(id);
+      if (seenIds.has(id)) throw new Error(`Duplicate STEP entity id #${id} in source.`);
+      seenIds.add(id);
       records.push({ id, body });
       cursor = semi + 1;
     }
@@ -281,7 +280,42 @@ export function scanStepForIfcx(rawText: string): ScannedStepSource {
   if (trailing !== n) {
     throw new Error('Malformed STEP source: unexpected content after END-ISO-10303-21;.');
   }
-  return { headerStatements, records, duplicateIds };
+  return { headerStatements, records };
+}
+
+function normalizeStepSchema(schema: string): StepTargetSchema {
+  const upper = schema.trim().toUpperCase();
+  if (upper === 'IFC2X3' || upper.startsWith('IFC2X3_')) return 'IFC2X3';
+  if (upper === 'IFC4X3' || upper.startsWith('IFC4X3_') || upper === 'IFC4.3' || upper.startsWith('IFC4.3_')) return 'IFC4X3';
+  if (upper === 'IFC4' || upper.startsWith('IFC4_')) return 'IFC4';
+  throw new Error(`Unsupported preserved STEP schema version "${schema}".`);
+}
+
+export function readPreservedStepSchema(schema: string, statements: string[]): StepTargetSchema {
+  const expected = normalizeStepSchema(schema);
+  const required = new Map([['FILE_DESCRIPTION', 2], ['FILE_NAME', 7], ['FILE_SCHEMA', 1]]);
+  for (const statement of statements) {
+    const parsed = readStepSlots(`#1=${statement}`);
+    if (!parsed) throw new Error('Invalid preserved STEP header statement.');
+    const count = required.get(parsed.type);
+    if (count === undefined) {
+      if (['FILE_DESCRIPTION', 'FILE_NAME', 'FILE_SCHEMA'].includes(parsed.type)) {
+        throw new Error(`Duplicate STEP header statement ${parsed.type}.`);
+      }
+      continue;
+    }
+    if (parsed.slots.length !== count) throw new Error(`Invalid STEP header statement ${parsed.type}.`);
+    required.delete(parsed.type);
+    if (parsed.type !== 'FILE_SCHEMA') continue;
+    const list = unwrapStepListSlot(parsed.slots[0]);
+    const identifiers = list ? splitStepListBody(list.body) : [];
+    if (identifiers.length === 0 || identifiers.some((slot) => {
+      const identifier = decodeStepStringSlot(slot);
+      return !identifier || normalizeStepSchema(identifier) !== expected;
+    })) throw new Error(`STEP FILE_SCHEMA does not match ${schema} provenance.`);
+  }
+  if (required.size) throw new Error(`Missing STEP header: ${[...required.keys()].join(', ')}.`);
+  return expected;
 }
 
 function stepBodySlice(line: string): string {
@@ -301,23 +335,60 @@ export function pruneDeletedStepRecords<T extends { id: number; line: string }>(
   warnings: string[],
 ): T[] {
   if (deletedIds.size === 0) return records;
-  const isDeleted = (id: number): boolean => deletedIds.has(id);
+  const excluded = new Set(deletedIds);
+  const isDeleted = (id: number): boolean => excluded.has(id);
+  const dependents = new Map<number, Set<T>>();
+  const relationships = new Map<T, string>();
+  for (const rec of records) {
+    if (!readStepSlots(rec.line)?.type.startsWith('IFCREL')) continue;
+    relationships.set(rec, rec.line);
+    for (const ref of refsOutsideStrings(stepBodySlice(rec.line))) {
+      let group = dependents.get(ref);
+      if (!group) dependents.set(ref, group = new Set());
+      group.add(rec);
+    }
+  }
+
+  // Resolve withheld relationships before emitting records, including forward references and cycles.
+  let removed = [...excluded];
+  while (removed.length > 0) {
+    const affected = new Set<T>();
+    for (const id of removed) {
+      for (const rec of dependents.get(id) ?? []) affected.add(rec);
+      dependents.delete(id);
+    }
+    removed = [];
+    for (const rec of affected) {
+      if (isDeleted(rec.id)) continue;
+      const parsed = readStepSlots(rec.line);
+      let line = rec.line;
+      const parent = parsed?.type === 'IFCRELSPACEBOUNDARY1STLEVEL' || parsed?.type === 'IFCRELSPACEBOUNDARY2NDLEVEL'
+        ? parsed.slots[9]?.match(BARE_REF_RE)
+        : null;
+      if (parent && schema !== 'IFC2X3' && isDeleted(Number(parent[1]))) {
+        line = replaceStepArgument(line, 9, '$') ?? line;
+      }
+      const pruned = filterHiddenRefsFromRelationshipLine(line, isDeleted, schema);
+      if (pruned === null) {
+        excluded.add(rec.id);
+        removed.push(rec.id);
+      } else {
+        relationships.set(rec, pruned);
+      }
+    }
+  }
+
   const kept: T[] = [];
   for (const rec of records) {
-    const parsed = readStepSlots(rec.line);
-    if (parsed && parsed.type.startsWith('IFCREL')) {
-      const pruned = filterHiddenRefsFromRelationshipLine(rec.line, isDeleted, schema);
-      if (pruned === null) continue;
-      kept.push(pruned === rec.line ? rec : { ...rec, line: pruned });
-      continue;
-    }
-    for (const ref of refsOutsideStrings(stepBodySlice(rec.line))) {
-      if (deletedIds.has(ref)) {
+    if (isDeleted(rec.id)) continue;
+    const line = relationships.get(rec) ?? rec.line;
+    for (const ref of refsOutsideStrings(stepBodySlice(line))) {
+      if (isDeleted(ref)) {
         warnings.push(`STEP record #${rec.id} still references deleted entity #${ref}.`);
         break;
       }
     }
-    kept.push(rec);
+    kept.push(line === rec.line ? rec : { ...rec, line });
   }
   return kept;
 }

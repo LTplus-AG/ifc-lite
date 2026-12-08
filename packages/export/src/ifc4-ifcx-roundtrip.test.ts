@@ -106,7 +106,7 @@ describe('IFC4 -> IFCX -> IFC4 lossless round-trip', () => {
 
   it('reconciles IFCX Name/Description edits, null removals, and tombstones without dangling STEP references', async () => {
     expect(typeof exportApi.exportIfcxToStep).toBe('function');
-    const store = await parseStepText(SAMPLE_IFC4);
+    const store = await parseStepText(SAMPLE_IFC4.replace('(#15,#25));', '(#15,#25) /* storeys */);'));
     const doc = JSON.parse(new Ifc5Exporter(store).export({ preserveStep: true, includeGeometry: false }).content) as IfcxFile;
 
     doc.data.push(
@@ -123,7 +123,7 @@ describe('IFC4 -> IFCX -> IFC4 lossless round-trip', () => {
     expect(out).toContain("FILE_NAME('sample.ifc','2026-12-06T18:30:00',");
     expect(out).toContain("#17=IFCWALL('3DqaUydM99ehywE4_2hm1u',#6,'Renamed Wall \\X2\\00D6\\X0\\','Updated via IFCX',$,#16,$,'W1',.STANDARD.);");
     expect(out).toContain("#11=IFCPROJECT('3k3rYVmQDDW90hT9pdtv9K',#6,'Main Project',$,$,$,$,(#10),#8);");
-    expect(out).toContain("#24=IFCRELAGGREGATES('3QnmEzPqwebvbfIT3RQXck',#6,$,$,#13,(#15));");
+    expect(out).toContain("#24=IFCRELAGGREGATES('3QnmEzPqwebvbfIT3RQXck',#6,$,$,#13,(#15) /* storeys */);");
     expect(out).not.toContain('#25=IFCBUILDINGSTOREY');
     assertNoDanglingRefs(out);
 
@@ -137,6 +137,24 @@ describe('IFC4 -> IFCX -> IFC4 lossless round-trip', () => {
     expect(cascadedText).not.toContain('#22=IFCRELCONTAINEDINSPATIALSTRUCTURE');
     expect(cascadedText).not.toContain('#24=IFCRELAGGREGATES');
     assertNoDanglingRefs(cascadedText);
+  });
+
+  it('clears optional ParentBoundary references after pruning a relationship (#12989)', async () => {
+    const parent = "#29=IFCRELSPACEBOUNDARY1STLEVEL('2mQcscH4zO43fkth_BMjq5',#6,$,$,#28,#17,$,.PHYSICAL.,.INTERNAL.,$);";
+    const child = "#30=IFCRELSPACEBOUNDARY1STLEVEL('2mQcscH4zO43fkth_BMjq6',#6,$,$,#28,#27,$,.PHYSICAL.,.INTERNAL.,#29);";
+    const fixture = SAMPLE_IFC4.replace('ENDSEC;\nEND-ISO', [
+      "#27=IFCWALL('3DqaUydM99ehywE4_2hm1v',#6,'Other wall',$,$,#16,$,$,.STANDARD.);",
+      "#28=IFCSPACE('3DqaUydM99ehywE4_2hm1w',#6,'Space',$,$,$,$,$,.ELEMENT.,$,$);",
+      child, parent, 'ENDSEC;\nEND-ISO',
+    ].join('\n'));
+    const doc = JSON.parse(new Ifc5Exporter(await parseStepText(fixture)).export({ preserveStep: true }).content) as IfcxFile;
+    const decode = (result: { content: Uint8Array }) => new TextDecoder().decode(result.content);
+    expect(decode(exportApi.exportIfcxToStep(doc))).toContain(child);
+    doc.data.push({ path: '3DqaUydM99ehywE4_2hm1u', attributes: { [IFCLITE_ATTR.DELETED]: true } });
+    const result = decode(exportApi.exportIfcxToStep(doc));
+    expect(result).not.toContain(parent);
+    expect(result).toContain(child.replace('#29);', '$);'));
+    assertNoDanglingRefs(result);
   });
 
   it('preserves complex records, duplicate GlobalIds, spaces/comments before semicolons, and BOM + Latin-1 bytes', async () => {
@@ -167,6 +185,17 @@ describe('IFC4 -> IFCX -> IFC4 lossless round-trip', () => {
     const back = exportApi.exportIfcxToStep(`\uFEFF${ifcx.content}`);
     expect(back.stats.entityCount).toBe(27);
     expect(Buffer.from(back.content).includes(Buffer.from([0xc4, 0xdf]))).toBe(true);
+
+    const deleted = JSON.parse(ifcx.content) as IfcxFile;
+    deleted.data.push({ path: '3DqaUydM99ehywE4_2hm1u', attributes: { [IFCLITE_ATTR.DELETED]: true } });
+    expect(() => exportApi.exportIfcxToStep(deleted)).toThrow(/chunked STEP entity/);
+
+    const view = new MutablePropertyView(null, 'test');
+    view.setOnDemandExtractor((id) => extractPropertiesOnDemand(store, id));
+    view.setProperty(17, 'Pset_WallCommon', 'IsExternal', false, PropertyValueType.Boolean);
+    view.setProperty(17, 'Pset_WallCommon', 'FireRating', 'REI90', PropertyValueType.String);
+    expect(() => new Ifc5Exporter(store, null, view).export({ preserveStep: true, applyMutations: true }))
+      .toThrow(/Latin-1 source/);
 
     const badLatin1 = JSON.parse(ifcx.content) as IfcxFile;
     badLatin1.data.push({ path: 'bad-euro', attributes: { [IFCX_STEP_RECORDS]: ["#99=IFCLABEL('€');"] } });
@@ -228,6 +257,15 @@ describe('IFC4 -> IFCX -> IFC4 lossless round-trip', () => {
     const injectHeader = JSON.parse(preserved.content) as IfcxFile;
     injectHeader.data.push({ path: 'h2', attributes: { [IFCX_STEP_HEADER]: { schemaVersion: 'IFC4', statements: ['ENDSEC;'] } } });
     expect(() => exportApi.exportIfcxToStep(injectHeader)).toThrow(/Invalid preserved STEP header statement/);
+
+    const repeated = await parseStepText(SAMPLE_IFC4.replace('#25=IFCBUILDINGSTOREY', '#15=IFCBUILDINGSTOREY'));
+    expect(() => new Ifc5Exporter(repeated).export({ preserveStep: true })).toThrow(/Duplicate STEP entity id #15/);
+
+    const mismatch = JSON.parse(preserved.content) as IfcxFile;
+    mismatch.data.push({ path: 'mismatch', attributes: {
+      [IFCX_STEP_HEADER]: { schemaVersion: 'IFC2X3', statements: SAMPLE_IFC4.split('HEADER;\n')[1].split('ENDSEC;')[0].trim().split('\n') },
+    } });
+    expect(() => exportApi.exportIfcxToStep(mismatch)).toThrow(/FILE_SCHEMA does not match/);
 
     const dupId = JSON.parse(preserved.content) as IfcxFile;
     dupId.data.push({ path: 'dup', attributes: { [IFCX_STEP_RECORDS]: ["#17=IFCWALL('a',#6,'X',$,$,#16,$,'W',.STANDARD.);"] } });

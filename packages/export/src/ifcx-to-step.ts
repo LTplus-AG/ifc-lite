@@ -26,6 +26,7 @@ import {
   decodeStepStringSlot,
   parseStepChunkLine,
   pruneDeletedStepRecords,
+  readPreservedStepSchema,
   validateStepEntityBody,
   validateStepHeaderStatement,
 } from './ifc5-step-scan.js';
@@ -130,14 +131,6 @@ function isPureRecordChunkNode(node: IfcxNode): boolean {
   if (!attrs) return false;
   const keys = Object.keys(attrs);
   return keys.length === 1 && keys[0] === IFCX_STEP_RECORDS;
-}
-
-function normalizeStepSchema(schema: string): StepTargetSchema {
-  const upper = schema.trim().toUpperCase();
-  if (upper === 'IFC2X3' || upper.startsWith('IFC2X3_')) return 'IFC2X3';
-  if (upper === 'IFC4X3' || upper.startsWith('IFC4X3_') || upper === 'IFC4.3' || upper.startsWith('IFC4.3_')) return 'IFC4X3';
-  if (upper === 'IFC4' || upper.startsWith('IFC4_')) return 'IFC4';
-  throw new Error(`Unsupported preserved STEP schema version "${schema}".`);
 }
 
 function encodeChunks(chunks: string[], encoding: 'utf8' | 'latin1'): Uint8Array {
@@ -249,7 +242,7 @@ export function exportIfcxToStep(
     throw new Error('IFCX file does not contain STEP provenance (ifclite::step::header); native IFCX-to-IFC4 conversion is not yet enabled.');
   }
 
-  const preservedSchema = normalizeStepSchema(header.schemaVersion);
+  const preservedSchema = readPreservedStepSchema(header.schemaVersion, header.statements);
   if (options.schema && options.schema !== preservedSchema) {
     throw new Error(
       `IFCX carries ${preservedSchema} STEP provenance; reconstruct ${preservedSchema} first before converting to ${options.schema}.`,
@@ -332,6 +325,9 @@ export function exportIfcxToStep(
     records.push({ id: instance.id, order: order++, line });
   }
 
+  const tombstonedPaths = new Set(applyEdits
+    ? [...deletedFlagByPath].filter(([, deleted]) => deleted).map(([path]) => path)
+    : []);
   for (const [path, lines] of chunkRecordsByPath) {
     if (deletedFlagByPath.get(path) === true) continue;
     for (const rawLine of lines) {
@@ -340,6 +336,13 @@ export function exportIfcxToStep(
         throw new Error(`Duplicate STEP entity id #${id} across preserved STEP records.`);
       }
       seenIds.add(id);
+      if (tombstonedPaths.size > 0) {
+        const parsed = readStepSlots(line);
+        const globalId = parsed && getIfcRootTypes().has(parsed.type) && decodeStepStringSlot(parsed.slots[0]);
+        if (globalId && tombstonedPaths.has(globalId)) {
+          throw new Error(`Cannot reconcile IFCX tombstone "${globalId}" for chunked STEP entity #${id}.`);
+        }
+      }
       records.push({ id, order: order++, line });
     }
   }

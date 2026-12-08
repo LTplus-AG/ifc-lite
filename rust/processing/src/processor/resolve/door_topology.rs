@@ -25,6 +25,7 @@ pub(super) fn collect_door_topology(
     );
     inputs.collect_curtain_panels(&scanned.spans.aggregate_rels, &mut scanned.decoder);
     inputs.collect_boundaries(content, &mut scanned.decoder);
+    inputs.collect_finish_walls(content, &mut scanned.decoder);
     if let Some((router, frame)) = probe_frame {
         inputs.keep_nearby_separators(router, frame, &mut scanned.decoder);
     }

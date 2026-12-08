@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { IfcParser } from '@ifc-lite/parser';
 import { applyRelMemberStrip, InverseClaims, inverseRules } from './merged-inverse-claims.js';
 import { MergedExporter } from './merged-exporter.js';
+import { readStepSlots } from './step-argument-parser.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 
 describe('applyRelMemberStrip', () => {
@@ -221,6 +222,43 @@ describe('every inverse rule keeps one relationship per GlobalId-unified entity 
       }
     }
   }
+
+  it('folds an IFC2X3 property-set relationship into an earlier owner whose record head carries a comment (#12740)', async () => {
+    const parse = async (tag: string, lines: string[]) => {
+      const text = ['ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION((''),'2;1');", "FILE_NAME('m.ifc','',(''),(''),'','','');",
+        `FILE_SCHEMA(('IFC2X3'));`, 'ENDSEC;', 'DATA;', ...lines, 'ENDSEC;', 'END-ISO-10303-21;'].join('\n');
+      return { id: tag, name: tag, dataStore: await new IfcParser().parseColumnar(new TextEncoder().encode(text).buffer as ArrayBuffer) };
+    };
+    const a = await parse('a', [
+      `#1=IFCPROJECT('${guid('pa')}',$,'a',$,$,$,$,$,$);`,
+      `#3=IFCPROPERTYSET('${guid('ps')}',$,'Pset_Common',$,(#5));`,
+      `#5=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('x'),$);`,
+      `#10=IFCWALL('${guid('wa')}',$,'WallA',$,$,$,$,$);`,
+      `#4/*c*/=IFCRELDEFINESBYPROPERTIES('${guid('ra')}',$,$,$,(#10),/*p*/#3);`,
+    ]);
+    const b = await parse('b', [
+      `#1=IFCPROJECT('${guid('pb')}',$,'b',$,$,$,$,$,$);`,
+      `#3=IFCPROPERTYSET('${guid('ps')}',$,'Pset_Common',$,(#5));`,
+      `#5=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('x'),$);`,
+      `#10=IFCDOOR('${guid('db')}',$,'DoorB',$,$,$,$,$,$,$);`,
+      `#4=IFCRELDEFINESBYPROPERTIES('${guid('rb')}',$,$,$,(#10),#3);`,
+    ]);
+    const res = new MergedExporter([a, b]).export({ schema: 'IFC2X3' });
+    const out = new TextDecoder().decode(res.content);
+    const wallId = Number(new RegExp(`^#(\\d+)=IFCWALL\\('${guid('wa')}'`, 'm').exec(out)![1]);
+    const doorId = Number(new RegExp(`^#(\\d+)=IFCDOOR\\('${guid('db')}'`, 'm').exec(out)![1]);
+    const relLines = out.split('\n').filter(l => l.includes('IFCRELDEFINESBYPROPERTIES('));
+    expect(relLines, out).toHaveLength(1);
+    const relatedSlot = readStepSlots(relLines[0])?.slots[4]?.trim();
+    expect(relatedSlot).toMatch(/^\(.*\)$/);
+    const relatedIds = relatedSlot!.slice(1, -1).split(',').map((token) => {
+      const m = /^#(\d+)$/.exec(token.trim());
+      expect(m, token).not.toBeNull();
+      return Number(m![1]);
+    });
+    expect(relatedIds.sort((x, y) => x - y)).toEqual([wallId, doorId].sort((x, y) => x - y));
+    expect(res.stats.warnings.filter(w => w.includes('lost that relationship'))).toEqual([]);
+  });
 });
 
 /**

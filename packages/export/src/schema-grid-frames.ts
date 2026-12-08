@@ -20,7 +20,8 @@
  * `rust/export/tests/fixtures/schema_grid_placement_vectors.json`.
  */
 
-import { splitTopLevelStepArguments } from './step-argument-parser.js';
+import { splitStepListBody, splitTopLevelStepArguments, unwrapStepListSlot } from './step-argument-parser.js';
+import { withoutComments } from './step-comment-skip.js';
 
 /** The grid records a placement's frame is read from, in both source layouts. */
 export const GRID_FRAME_TYPES = ['IFCGRID', 'IFCVIRTUALGRIDINTERSECTION'] as const;
@@ -32,14 +33,13 @@ const AXIS_SLOTS = [7, 8, 9];
 const SOURCE_ARITY = 2;
 
 function refId(token: string | undefined): number | null {
-  const m = /^#\s*(\d+)$/.exec((token ?? '').trim());
+  const m = /^#\s*(\d+)$/.exec(withoutComments(token ?? ''));
   return m ? Number(m[1]) : null;
 }
 
 function refIds(value: string | undefined): number[] {
-  const t = (value ?? '').trim();
-  if (!t.startsWith('(') || !t.endsWith(')')) return [];
-  return (splitTopLevelStepArguments(t.slice(1, -1)) ?? []).map(refId).filter((id): id is number => id !== null);
+  const list = value === undefined ? null : unwrapStepListSlot(value);
+  return list ? splitStepListBody(list.body).map(refId).filter((id): id is number => id !== null) : [];
 }
 
 export class GridFrames {

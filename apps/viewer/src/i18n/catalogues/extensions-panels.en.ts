@@ -137,6 +137,8 @@ export const extensionsPanelsEn = {
     'Read and write per-extension local storage.',
   'extensionsPanels.capabilityReview.capability.networkFetch':
     'Fetch from URLs matching the listed host pattern.',
+  'extensionsPanels.capabilityReview.capability.semanticEvaluate':
+    'Run bounded host-side SPARQL and SHACL rule evaluation on extension-supplied RDF datasets.',
   'extensionsPanels.capabilityReview.capability.commandInvoke':
     "Invoke other extensions' commands matching the listed id pattern.",
   'extensionsPanels.capabilityReview.capability.uiDock': 'Contribute panels to the dock slots.',

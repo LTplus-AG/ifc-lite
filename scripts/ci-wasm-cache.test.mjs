@@ -15,6 +15,7 @@ import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSy
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parse } from 'yaml';
 import {
   normalizeMode,
   planDecision,
@@ -554,4 +555,28 @@ test('with the shipped list, editing any known build input moves the key', () =>
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('wasm-build-cache workflow coalesces main pushes, filters to build inputs, and schedules daily verification', () => {
+  const repoRoot = join(HERE, '..');
+  const wf = parse(readFileSync(join(repoRoot, '.github/workflows/wasm-build-cache.yml'), 'utf8'));
+  assert.match(String(wf.concurrency?.group ?? ''), /github\.ref/); // @source-text-assertion-ok parsed workflow configuration
+  assert.doesNotMatch(String(wf.concurrency?.group ?? ''), /github\.sha/);
+  assert.equal(wf.concurrency?.['cancel-in-progress'], true);
+
+  assert.deepEqual(wf.on?.push?.branches, ['main']);
+  const pushPaths = wf.on?.push?.paths;
+  assert.ok(Array.isArray(pushPaths) && pushPaths.length > 0, 'on.push.paths must list WASM build inputs');
+  for (const entry of readInputList(repoRoot)) {
+    const kind = execFileSync('git', ['cat-file', '-t', `HEAD:${entry}`], { cwd: repoRoot, encoding: 'utf-8' }).trim();
+    const expected = kind === 'tree' ? `${entry}/**` : entry;
+    assert.ok(pushPaths.includes(expected), `on.push.paths must include ${expected}`); // @source-text-assertion-ok parsed workflow on.push.paths list
+  }
+  assert.ok(pushPaths.includes('.github/workflows/wasm-build-cache.yml')); // @source-text-assertion-ok parsed workflow on.push.paths list
+
+  assert.ok(Array.isArray(wf.on?.schedule) && wf.on.schedule.length > 0, 'on.schedule must keep daily drift checks');
+  assert.deepEqual(
+    planDecision({ mode: 'on', event: 'schedule', batch: 'false', ref: 'refs/heads/main' }),
+    { active: true, verify: true, store: true },
+  );
 });

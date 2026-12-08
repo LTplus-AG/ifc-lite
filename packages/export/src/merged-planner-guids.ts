@@ -130,8 +130,8 @@ export class PlannerGuids {
       }
     }
     const mintedRecords: [string, KnownRecord][] = [];
-    // Replay deterministic GlobalId minting in source order, as the emit pass mints
-    // (`sourceOrderGuids`). A GlobalId this model repeats stays with its source-first copy (#12719).
+    // Replay deterministic GlobalId minting in source order, as both emit loops run
+    // (`inSourceOrder`). A GlobalId this model repeats stays with its source-first copy (#12719).
     const writes = (id: number) => !model.unifiedEarlier(id) && model.isIncluded(id) && !unified.has(id);
     const { owners, written: introduced } = sourceFirstOwners(model.guids, writes, model.typeOf, this.emitted);
     for (const [id, guid] of model.guids) {
@@ -165,8 +165,8 @@ export class PlannerGuids {
     for (const [id, guid] of model.guids) {
       if (settled.has(id) || model.unifiedEarlier(id) || !model.isIncluded(id)) continue;
       if (written.has(guid)) {
-        // First introduced by a model that repeats it: mark UNKNOWN so the planner
-        // never unifies onto the wrong copy if emit order differs from source order (#12719).
+        // First introduced by a model that repeats it: mark UNKNOWN, as Rust's planner does, since
+        // the emit pass may still withhold the source-first copy (#12719).
         written.set(guid, null);
         continue;
       }

@@ -1519,6 +1519,30 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     }
   });
 
+  it('re-stamps a relationship and a wall repeating A\'s GlobalId in source order, as Rust does (#12719)', async () => {
+    // Twin of the Rust gate's `re_stamps_a_relationship_and_a_wall_repeating_a_global_id_in_source_order`.
+    const j = deterministicGlobalId(`${WALL}#b`), k = deterministicGlobalId(`${WALL}#b#0`);
+    const rel = (id: number, wall: number) => `#${id}=IFCRELASSOCIATESMATERIAL('${WALL}',$,$,$,(#${wall}),#10);`;
+    const wall = (id: number) => `#${id}=IFCWALL('${WALL}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);`;
+    const head = building('b').slice(0, 5);
+    // Source order rel, wall, material: once with ascending ids, once with the rel's id above the wall's.
+    for (const b of [[...head, rel(6, 9), wall(9), "#10=IFCMATERIAL('M',$,$);"], [...head, rel(9, 6), wall(6), "#10=IFCMATERIAL('M',$,$);"]]) {
+      const inputs = [await model('a', building('a')), await model('b', b)];
+      vi.useFakeTimers({ toFake: ['Date'] }); // FILE_NAME carries `new Date()`
+      let content: string, asyncContent: string;
+      try {
+        ({ content } = await merge(inputs));
+        asyncContent = new TextDecoder().decode((await new MergedExporter(inputs).exportAsync({ schema: 'IFC4' })).content);
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(asyncContent).toBe(content);
+      expect(linesOf(content, 'IFCRELASSOCIATESMATERIAL').map(guidOf)).toEqual([j]);
+      expect(linesOf(content, 'IFCWALL').filter(line => line.includes("'Wall (edited)'")).map(guidOf)).toEqual([k]);
+      expect(dangling(content)).toEqual([]);
+    }
+  });
+
   it('orders intra-model kept-apart copies by source byte offset so emit and planner unify C onto the same contained copy (#12719)', async () => {
     const a = await model('a', building('a'));
     // Model B repeats WALL twice with identical edited content, out of expressId order:

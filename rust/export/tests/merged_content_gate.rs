@@ -1701,3 +1701,24 @@ fn re_stamps_repeated_copies_in_source_order_so_a_later_repeat_binds_to_the_same
         }
     }
 }
+
+#[test]
+fn re_stamps_a_relationship_and_a_wall_repeating_a_global_id_in_source_order() {
+    // Twin of the TypeScript test of the same name (#12719).
+    let w = guid("wall");
+    let (j, k) = (ifc_lite_core::guid::deterministic(&format!("{w}#b")), ifc_lite_core::guid::deterministic(&format!("{w}#b#0")));
+    let rel = |id: u32, wall: u32| format!("#{id}=IFCRELASSOCIATESMATERIAL('{w}',$,$,$,(#{wall}),#10);");
+    let wall = |id: u32| format!("#{id}=IFCWALL('{w}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);");
+    let material = "#10=IFCMATERIAL('M',$,$);".to_string();
+    let head: Vec<String> = building("b", &Building::default())[..5].to_vec();
+    // Source order rel, wall, material: once with ascending ids, once with the rel's id above the wall's.
+    for tail in [[rel(6, 9), wall(9), material.clone()], [rel(9, 6), wall(6), material.clone()]] {
+        let b: Vec<String> = head.iter().cloned().chain(tail).collect();
+        let (out, _) = merge(&pair(building("a", &Building::default()), b), &ifc4());
+        let guid_of = |l: &&str| ifc_lite_export::leading_rooted_global_id(l.as_bytes()).unwrap();
+        assert_eq!(lines_of(&out, "IFCRELASSOCIATESMATERIAL").iter().map(guid_of).collect::<Vec<_>>(), [j.as_str()], "{out}");
+        let edited: Vec<String> = lines_of(&out, "IFCWALL").iter().filter(|l| l.contains("'Wall (edited)'")).map(guid_of).collect();
+        assert_eq!(edited, [k.as_str()], "{out}");
+        assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
+    }
+}

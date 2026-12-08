@@ -14,7 +14,7 @@
 import { deterministicGlobalId, getInheritanceChainAcrossSchemas } from '@ifc-lite/parser';
 import type { IfcSourceBytes } from '@ifc-lite/parser';
 import { asSourceBytes } from '@ifc-lite/parser';
-import type { ExportEntityRef } from './entity-iteration.js';
+import type { CompleteEntityIndex, ExportEntityRef } from './entity-iteration.js';
 import { stepRecordHead } from './step-record-frame.js';
 import { skipStepTrivia } from './step-slot-grammar.js';
 
@@ -114,12 +114,12 @@ export interface LocalGuidOwners {
 
 /**
  * The GlobalIds one model introduces, each mapped to the written record that
- * comes first in source byte order. That record keeps the GlobalId and any
- * other copy is re-stamped, as in Rust, which emits in `ModelIndex::order`;
- * the TS emit loop runs in express-id order, so {@link sourceOrderGuids}
- * mints re-stamps up front in source order, avoiding these (#12719).
+ * comes first in source byte order: it keeps the GlobalId and any other copy
+ * is re-stamped. Both emit loops run in source order ({@link inSourceOrder},
+ * Rust's `ModelIndex::order`), so a re-stamp minted before a later record of
+ * the model writes its GlobalId avoids these (#12719).
  * `localGuids` must be in source order (`readLocalGuids`). A GlobalId already
- * in `emitted` is left out: an earlier model owns it. So are relationships:
+ * in `emitted` is left out: an earlier record owns it. So are relationships:
  * the emit pass can still withhold one after planning (all subjects hidden, a
  * stripped member), and no later model unifies onto one, so the first copy
  * written keeps the GlobalId as before.
@@ -138,38 +138,6 @@ export function sourceFirstOwners(
     else result.owners.set(guid, owner);
   }
   return result;
-}
-
-/** {@link LocalGuidOwners} with every re-stamp minted up front: {@link sourceOrderGuids}. */
-export interface SourceOrderGuids extends LocalGuidOwners {
-  /** A re-stamped local id → the GlobalId it is written with. */
-  mints: Map<number, string>;
-  /** Every GlobalId minted for the model; a later mint avoids these. */
-  minted: Set<string>;
-}
-
-/**
- * {@link sourceFirstOwners}, then the GlobalId of each record it re-stamps (an
- * earlier model or an earlier copy holds its GlobalId) minted in source order,
- * as Rust's emit loop and both drop planners do. Minting as the
- * express-id emit loop reaches each record would hand the copies of one
- * repeated GlobalId their mints in another order, so a later model repeating
- * one would unify onto a different copy than in Rust (#12719).
- */
-export function sourceOrderGuids(
-  localGuids: ReadonlyMap<number, string>,
-  written: (localId: number) => boolean,
-  typeOf: (localId: number) => string,
-  emitted: ReadonlyMap<string, unknown>,
-  modelId: string,
-): SourceOrderGuids {
-  const owners = sourceFirstOwners(localGuids, written, typeOf, emitted);
-  const minted = new Set<string>(), mints = new Map<number, string>();
-  for (const [id, guid] of localGuids) {
-    if (owners.written.get(guid) === id || !written(id) || isRelationshipType(typeOf(id).toUpperCase())) continue;
-    mints.set(id, mintUniqueGuid(guid, modelId, emitted, minted, owners.written));
-  }
-  return { ...owners, mints, minted };
 }
 
 /**
@@ -218,29 +186,27 @@ export function extractGlobalIdFast(
 }
 
 /**
- * Every rooted entity's GlobalId, by local id in source byte order (matching
- * Rust's `ModelIndex::order`): what GlobalId reconciliation works from (#12719).
- * `CompactEntityIndex` iterates by ascending express id, which diverges from
- * source order when a model's records are not strictly ascending in the DATA
- * section.
+ * `index` in source byte order, matching Rust's `ModelIndex::order`.
+ * `CompactEntityIndex` iterates by ascending express id, which differs when a
+ * model's DATA section is not in ascending id order; GlobalId ownership and
+ * re-stamp minting follow source order in both writers (#12719).
  */
-export function readLocalGuids(
-  index: Iterable<[number, ExportEntityRef]>,
-  source: Uint8Array | IfcSourceBytes,
-): Map<number, string> {
-  const entries: Array<[number, number, string]> = [];
-  let ordered = true;
-  let prevOffset = -1;
-  for (const [id, ref] of index) {
-    const guid = extractGlobalIdFast(ref, source);
-    if (guid === null) continue;
-    if (ref.byteOffset < prevOffset) ordered = false;
-    prevOffset = ref.byteOffset;
-    entries.push([id, ref.byteOffset, guid]);
+export function inSourceOrder(index: CompleteEntityIndex): Iterable<[number, ExportEntityRef]> {
+  let prev = -1;
+  for (const [, ref] of index) {
+    if (ref.byteOffset < prev) return [...index].sort((a, b) => a[1].byteOffset - b[1].byteOffset || a[0] - b[0]);
+    prev = ref.byteOffset;
   }
-  if (!ordered) entries.sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+  return index;
+}
+
+/** Every rooted entity's GlobalId, by local id in source byte order ({@link inSourceOrder}): what GlobalId reconciliation works from. */
+export function readLocalGuids(index: CompleteEntityIndex, source: Uint8Array | IfcSourceBytes): Map<number, string> {
   const guids = new Map<number, string>();
-  for (const [id, , guid] of entries) guids.set(id, guid);
+  for (const [id, ref] of inSourceOrder(index)) {
+    const guid = extractGlobalIdFast(ref, source);
+    if (guid !== null) guids.set(id, guid);
+  }
   return guids;
 }
 

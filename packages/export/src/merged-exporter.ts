@@ -46,7 +46,7 @@ import { withheldTypeSets, type TypeSetVisibility } from './merged-type-sets.js'
 import { isContentComparable, MergedGuids, recordOrigin, type ModelOrigin } from './merged-content-guids.js';
 import {
   canUnifyByGlobalId, canUnifyEmittedRecord, isRootedType, isRelationshipType,
-  mintUniqueGuid, readLeadingGuid, replaceGlobalId, readLocalGuids, sourceOrderGuids, type SourceOrderGuids,
+  mintUniqueGuid, readLeadingGuid, replaceGlobalId, readLocalGuids, inSourceOrder, sourceFirstOwners, type LocalGuidOwners,
 } from './merged-guid.js';
 import {
   planEmptyContainerDrops,
@@ -189,8 +189,8 @@ interface ModelMergePlan {
    * that single-valued inverse in the output (#5471, #5726, see `claimInverses`).
    */
   relMemberStrip: Map<number, Set<number>>;
-  /** The model's source, recorded with each GlobalId it emits; its records kept apart from an earlier one by content (#12648); `sourceOrderGuids`, read on first render: skipEntityIds is final and the model has recorded no GlobalId yet (#12719). */
-  origin: ModelOrigin; keptApart: Set<number>; guidOwners?: SourceOrderGuids;
+  /** The model's source, recorded with each GlobalId it emits; its records kept apart from an earlier one by content (#12648); `sourceFirstOwners`, read at its first re-stamp, as Rust reads `reserved_guids` (#12719). */
+  origin: ModelOrigin; keptApart: Set<number>; guidOwners?: LocalGuidOwners;
 }
 
 /**
@@ -524,7 +524,7 @@ export class MergedExporter {
       }
       const sourceSchema = (model.dataStore.schemaVersion as IfcSchemaVersion) || 'IFC4';
       const styleFlatten = StyleFlatten.fromStore(model.dataStore, sourceSchema, schema); styleFlatten?.retainGrids(written);
-      for (const [expressId, entityRef] of completeIndex) {
+      for (const [expressId, entityRef] of inSourceOrder(completeIndex)) { // source order, as Rust (#12719)
         if (!written(expressId)) continue;
         const line = this.renderEntity(
           expressId, entityRef, source, offset, plan, sourceSchema, schema, guidToFinalId, mode,
@@ -676,7 +676,7 @@ export class MergedExporter {
       const styleFlatten = StyleFlatten.fromStore(model.dataStore, sourceSchema, schema); styleFlatten?.retainGrids(written);
 
       let entityCount = 0;
-      for (const [expressId, entityRef] of completeIndex) {
+      for (const [expressId, entityRef] of inSourceOrder(completeIndex)) { // source order, as Rust (#12719)
         if (!written(expressId)) continue;
 
         const line = this.renderEntity(
@@ -1223,11 +1223,10 @@ export class MergedExporter {
     if (plan.localGuids.has(localId) || (converting && isRootedType(entityRef.type))) {
       let emittedGuid = readLeadingGuid(finalText);
       if (emittedGuid !== null) {
-        const guids = plan.guidOwners ??= sourceOrderGuids(plan.localGuids, id => (includedIds?.has(id) ?? true) && !plan.skipEntityIds.has(id), id => completeIndex.get(id)!.type, guidToFinalId, plan.modelId);
-        const owner = guids.owners.get(emittedGuid);
-        if (guidToFinalId.has(emittedGuid) || (owner ?? localId) !== localId) { // minted up front in source order, as Rust (#12719)
-          const early = guids.mints.get(localId), minted = early !== undefined && emittedGuid === plan.localGuids.get(localId) && !guidToFinalId.has(early) ? early : mintUniqueGuid(emittedGuid, plan.modelId, guidToFinalId, guids.minted, guids.written);
-          if (plan.keptApart.has(localId)) guidToFinalId.noteKeptApart(emittedGuid, minted, localId + offset, plan.origin, entityRef.byteOffset);
+        if (guidToFinalId.has(emittedGuid)) {
+          plan.guidOwners ??= sourceFirstOwners(plan.localGuids, id => (includedIds?.has(id) ?? true) && !plan.skipEntityIds.has(id), id => completeIndex.get(id)!.type, guidToFinalId);
+          const minted = mintUniqueGuid(emittedGuid, plan.modelId, guidToFinalId, new Set(), plan.guidOwners.written);
+          if (plan.keptApart.has(localId)) guidToFinalId.noteKeptApart(emittedGuid, minted, localId + offset);
           finalText = replaceGlobalId(finalText, emittedGuid = minted);
         }
         guidToFinalId.set(emittedGuid, {

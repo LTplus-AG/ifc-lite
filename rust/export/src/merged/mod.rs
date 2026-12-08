@@ -284,9 +284,11 @@ pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (St
         let preserve_latin1 = crate::schema_typed_properties::applies_to_source(model.content, &source_schema, &schema);
         let model_start = out.len();
         let mut flatten = crate::schema_style_flatten::StyleFlatten::for_export(model.content, &source_schema, &schema); // D57
-        flatten.retain_grids(|id| included.contains(&id) && !plan.skip.contains(&id));
+        let writes = |id: &u32| included.contains(id) && !plan.skip.contains(id);
+        flatten.retain_grids(|id| writes(&id));
+        let mut reserved = None; // `plan::reserved_guids`, read at the first re-stamp (#12719)
         for &id in &index.order {
-            if !included.contains(&id) || plan.skip.contains(&id) {
+            if !writes(&id) {
                 continue;
             }
             let Some(bytes) = index.line_bytes(id) else { continue };
@@ -363,7 +365,10 @@ pub fn export_merged_models(models: &[MergedModel], opts: &MergedOptions) -> (St
                 // re-stamp it here so the merged file keeps no duplicate GlobalIds
                 // (Greptile P1 #2952).
                 if emitted_guids.contains(&emitted) {
-                    let minted = minter.mint(&emitted, &salt, &emitted_guids, &HashSet::new());
+                    let reserved = reserved.get_or_insert_with(|| plan::reserved_guids(plan.local_guids.iter()
+                        .filter(|(id, _)| writes(id) && !dropped_containers.is_some_and(|d| d.contains(id)))
+                        .map(|(id, g)| (index.type_of.get(id).map_or("", String::as_str), g.as_str())), &emitted_guids));
+                    let minted = minter.mint(&emitted, &salt, &emitted_guids, reserved);
                     if plan.kept_apart.contains(&id) { kept_apart.note(&emitted, &minted, id.saturating_add(offset)); }
                     final_text = replace_global_id(&final_text, &minted);
                     emitted = minted;

@@ -28,48 +28,31 @@ import { describe, expect, it } from 'vitest';
 import { extractAllEntityAttributes } from './columnar-parser.js';
 import { IfcParser } from './index.js';
 
-const IFC4X3_MODEL = `ISO-10303-21;
-HEADER;
-FILE_DESCRIPTION((''),'2;1');
-FILE_NAME('m','2026',(''),(''),'','','');
-FILE_SCHEMA(('IFC4X3'));
-ENDSEC;
-DATA;
-#1= IFCPROJECT('0PROJ00000000000000000',$,'Proj',$,$,$,$,$,$);
-#50= IFCCOURSE('0COUR00000000000000000',$,'Base course',$,$,$,$,'c1',.PAVING.);
-#51= IFCSIGNAL('0SIGN00000000000000000',$,'Signal',$,$,$,$,'s1',.VISUAL.);
-#52= IFCBUILDINGELEMENTPROXY('0PROX00000000000000000',$,'Marker',$,$,$,$,'x1',.ELEMENT.);
-#53= IFCANNOTATION('0Dim00000000000000002',$,'D2',$,$,$,$,.DIMENSION.);
-#54= IFCPROPERTYSINGLEVALUE('Width','spec',IFCLENGTHMEASURE(0.5),$);
-ENDSEC;
-END-ISO-10303-21;
-`;
+function stepModel(schema: string, records: string[]): string {
+  return [
+    'ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION((''),'2;1');", "FILE_NAME('m','2026',(''),(''),'','','');",
+    `FILE_SCHEMA(('${schema}'));`, 'ENDSEC;', 'DATA;', ...records, 'ENDSEC;', 'END-ISO-10303-21;', '',
+  ].join('\n');
+}
 
-const IFC4_MODEL = `ISO-10303-21;
-HEADER;
-FILE_DESCRIPTION((''),'2;1');
-FILE_NAME('m','2026',(''),(''),'','','');
-FILE_SCHEMA(('IFC4'));
-ENDSEC;
-DATA;
-#1= IFCPROJECT('0PROJ00000000000000000',$,'Proj',$,$,$,$,$,$);
-#53= IFCANNOTATION('0Dim00000000000000002',$,'D2',$,'dim',$,$);
-#54= IFCPROPERTYSINGLEVALUE('Width','desc',IFCLENGTHMEASURE(0.5),$);
-ENDSEC;
-END-ISO-10303-21;
-`;
+const IFC4X3_MODEL = stepModel('IFC4X3', [
+  `#1= IFCPROJECT('0PROJ00000000000000000',$,'Proj',$,$,$,$,$,$);`,
+  `#50= IFCCOURSE('0COUR00000000000000000',$,'Base course',$,$,$,$,'c1',.PAVING.);`,
+  `#51= IFCSIGNAL('0SIGN00000000000000000',$,'Signal',$,$,$,$,'s1',.VISUAL.);`,
+  `#52= IFCBUILDINGELEMENTPROXY('0PROX00000000000000000',$,'Marker',$,$,$,$,'x1',.ELEMENT.);`,
+  `#53= IFCANNOTATION('0Dim00000000000000002',$,'D2',$,$,$,$,.DIMENSION.);`,
+  `#54= IFCPROPERTYSINGLEVALUE('Width','spec',IFCLENGTHMEASURE(0.5),$);`,
+]);
 
-const IFC2X3_MODEL = `ISO-10303-21;
-HEADER;
-FILE_DESCRIPTION((''),'2;1');
-FILE_NAME('m','2026',(''),(''),'','','');
-FILE_SCHEMA(('IFC2X3'));
-ENDSEC;
-DATA;
-#52= IFCBUILDINGELEMENTPROXY('0PROX00000000000000000',$,'Marker',$,$,$,$,'x1',.ELEMENT.);
-ENDSEC;
-END-ISO-10303-21;
-`;
+const IFC4_MODEL = stepModel('IFC4', [
+  `#1= IFCPROJECT('0PROJ00000000000000000',$,'Proj',$,$,$,$,$,$);`,
+  `#53= IFCANNOTATION('0Dim00000000000000002',$,'D2',$,'dim',$,$);`,
+  `#54= IFCPROPERTYSINGLEVALUE('Width','desc',IFCLENGTHMEASURE(0.5),$);`,
+]);
+
+const IFC2X3_MODEL = stepModel('IFC2X3', [
+  `#52= IFCBUILDINGELEMENTPROXY('0PROX00000000000000000',$,'Marker',$,$,$,$,'x1',.ELEMENT.);`,
+]);
 
 async function attributesById(model = IFC4X3_MODEL, ids = [50, 51, 52, 53, 54]): Promise<Map<number, Map<string, unknown>>> {
   const bytes = new TextEncoder().encode(model);

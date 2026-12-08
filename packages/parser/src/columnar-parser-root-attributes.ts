@@ -13,7 +13,8 @@
  */
 
 import { EntityExtractor } from './entity-extractor.js';
-import { getAttributeNames, getAttributeNamesAcrossSchemas, getAttributeNamesForSchema } from './ifc-schema.js';
+import { getAttributeNames, getAttributeNamesAcrossSchemas } from './ifc-schema.js';
+import { attrIndex, attributeNamesFor } from './structural-step-values.js';
 import { getSchemaRegistryForVersion, type SchemaRegistry, type SchemaVersionWithRegistry } from './generated/schema-registry-by-version.js';
 import { SKIP_DISPLAY_ATTRS } from './columnar-parser-indexes.js';
 import type { EntityRef } from './types.js';
@@ -47,22 +48,9 @@ export function extractEntityAttributesOnDemand(
     const entity = extractor.extractEntity(ref);
     if (!entity) return empty;
 
-    const longNameIdx = attributeNamesFor(entity.type, store.schemaVersion).indexOf('LongName');
+    const longNameIdx = attrIndex(entity.type, 'LongName', store.schemaVersion);
     const rawLongName = longNameIdx >= 0 ? (entity.attributes || [])[longNameIdx] : undefined;
     return { ...extractRootAttributesFromEntity(entity), longName: typeof rawLongName === 'string' ? rawLongName : '' };
-}
-
-// `getAttributeNamesForSchema` scans the registry per call (tens of µs);
-// memoise per (schema, STEP type) since list columns and IDS read every row (#7385).
-const attributeNamesCache = new Map<string, readonly string[]>();
-function attributeNamesFor(type: string, schemaVersion: string | undefined): readonly string[] {
-    const key = `${schemaVersion ?? ''}|${type}`;
-    let names = attributeNamesCache.get(key);
-    if (names === undefined) {
-        names = getAttributeNamesForSchema(type, schemaVersion);
-        attributeNamesCache.set(key, names);
-    }
-    return names;
 }
 
 /**

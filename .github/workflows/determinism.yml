@@ -133,10 +133,10 @@ jobs:
         run: cargo test -p ifc-lite-ifcx-kernel --test kernel
 
   wasm32-mesh-determinism:
-    name: wasm32 mesh-output manifest and geometry op parity vs native pins
+    name: wasm32 mesh-output manifest, geometry op parity and ifcx-param kernel pins vs native pins
     # Free GitHub-hosted runner - same weekly + on-demand cost profile as the
-    # arm64 job. Compiles the wasm-bindings test crate for wasm32 and runs the
-    # mesh-output determinism battery in Node via wasm-bindgen-test.
+    # arm64 job. Compiles the wasm-bindings and ifcx-kernel test crates for
+    # wasm32 and runs their batteries in Node via wasm-bindgen-test.
     runs-on: ${{ (vars.SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft == false && !contains(github.event.pull_request.labels.*.name, 'ci:hosted')))) && fromJSON('["self-hosted","linux","x64","ifclite"]') || 'ubuntu-latest' }}
     timeout-minutes: 45
     steps:

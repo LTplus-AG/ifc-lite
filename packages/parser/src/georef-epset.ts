@@ -108,13 +108,13 @@ export function isCountedValue(raw: unknown): raw is string | number {
  * and string (TargetCRS, EPSG Name) properties survive.
  */
 function scalarValues(
-  nominals: Iterable<readonly [string, IfcEntity['attributes'][number]]>,
+  nominals: Iterable<readonly [string, unknown]>,
 ): Record<string, string | number> {
   const values: Record<string, string | number> = {};
   for (const [name, nominal] of nominals) {
     const raw = unwrapNominalValue(nominal);
     // Keep a string verbatim. Coordinate fields are coerced on read via
-    // `asNumber` (some writers store Eastings/Scale as strings), while CRS
+    // `getNumber` (some writers store Eastings/Scale as strings), while CRS
     // metadata that merely looks numeric — `Name: "7415"`, `MapZone: "31N"`
     // — must stay a string so `asString` doesn't discard it.
     if (isCountedValue(raw)) values[name] = raw;
@@ -122,17 +122,13 @@ function scalarValues(
   return values;
 }
 
-function readPsetSingleValues(entities: Map<number, IfcEntity>, pset: IfcEntity): Record<string, string | number> {
-  return scalarValues(readPsetNominalValues(entities, pset));
-}
-
 export type GeorefPsetKey = keyof typeof GEOREF_PSET_NAMES;
 
 /**
  * Which of the present georeferencing property sets the reader takes: the
  * operation sets (`mapConversionScaled` then `mapConversion`, else
- * `rigidOperation`), and the CRS set (`projectedCRS`, else `geographicCRS` for
- * a rigid operation) when there is an operation to place by. The one statement of that rule.
+ * `rigidOperation`), and the CRS set: `projectedCRS`, with or without an
+ * operation (#12665), else `geographicCRS` for a rigid operation. The one statement of that rule.
  */
 export function georefPsetsInUse(present: Partial<Record<GeorefPsetKey, unknown>>): {
   operation: GeorefPsetKey[];
@@ -143,9 +139,8 @@ export function georefPsetsInUse(present: Partial<Record<GeorefPsetKey, unknown>
     ? (['mapConversionScaled', 'mapConversion'] as const).filter(has)
     : has('rigidOperation') ? ['rigidOperation'] : [];
   // A geographic CRS set is lon/lat: it places only a rigid operation (in plane angles), never a conversion set.
-  const crs = operation.length === 0 ? undefined
-    : has('projectedCRS') ? 'projectedCRS'
-      : has('geographicCRS') && operation[0] === 'rigidOperation' ? 'geographicCRS' : undefined;
+  const crs = has('projectedCRS') ? 'projectedCRS'
+    : has('geographicCRS') && operation[0] === 'rigidOperation' ? 'geographicCRS' : undefined;
   return { operation, crs };
 }
 
@@ -185,21 +180,8 @@ function asString(value: string | number | undefined): string | undefined {
   return undefined;
 }
 
-/**
- * Delegates outright rather than short-circuiting an already-`number` value.
- *
- * It used to read `typeof value === 'number' ? value : getNumber(value)`,
- * which is the same hole `getNumber` itself was just closed for: `Infinity`
- * and `NaN` are `typeof 'number'`, so the short circuit handed them straight
- * back and this helper's contract read "finite, unless the pset already held
- * a number". `getNumber`'s number branch now returns the value when finite and
- * `undefined` otherwise, which is what the short circuit was approximating —
- * so there is nothing left for it to save, and one guard is easier to keep
- * true than two.
- */
-function asNumber(value: string | number | undefined): number | undefined {
-  return getNumber(value);
-}
+/** {@link asString}, with a blank name as no name, as in Rust (#12665). */
+const nonBlank = (value: string | number | undefined): string | undefined => asString(value)?.trim() ? asString(value) : undefined;
 
 /**
  * The ePSet placement components: the property-set spelling of the
@@ -208,7 +190,7 @@ function asNumber(value: string | number | undefined): number | undefined {
 const EPSET_TRANSFORM_PROPERTIES: readonly string[] = TRANSFORM_NUMERIC_SLOTS.map(([, name]) => name);
 
 interface CrsPset {
-  pset: IfcEntity;
+  id: number;
   values: Record<string, string | number>;
   geographic: boolean;
 }
@@ -221,7 +203,7 @@ function crsFromPset(crs: CrsPset | null, crsName: string | undefined, fallbackI
   if (!crsName && !crs) return undefined;
   const values = crs?.values ?? {};
   const common = {
-    id: crs?.pset.expressId ?? fallbackId,
+    id: crs?.id ?? fallbackId,
     name: crsName ?? '',
     description: asString(values['Description']),
     geodeticDatum: asString(values['GeodeticDatum']),
@@ -262,63 +244,87 @@ export function extractEPSetMapConversion(
   // the FactorX/Y/Z beside an ePSet_MapConversion. It is read first, so
   // ePSet_MapConversion wins where both name a property.
   const used = georefPsetsInUse(found);
-  const operationPsets = used.operation.flatMap((key) => found[key] ?? []);
-  const rigidPset = used.operation[0] === 'rigidOperation' ? found.rigidOperation : undefined;
-  const pset = operationPsets[operationPsets.length - 1];
-  if (!pset) return null;
-  const copies = operationPsets.flatMap((p) => readPsetNominalValues(entities, p).map(([name, nominal]) => ({ p, name, nominal })));
-  const values = scalarValues(copies.map(({ name, nominal }) => [name, nominal] as const));
-
-  // Resolve the CRS name from the CRS set's Name, falling back to the
-  // operation's TargetCRS (the ifc-georeferencer tool writes both as the
-  // same EPSG label). Without this the EPSG code in the file was never
-  // surfaced on the property-set path.
+  const input = (pset: IfcEntity): EPSetGeorefInput => ({
+    id: pset.expressId,
+    name: getString(pset.attributes[2]) ?? '',
+    nominals: readPsetNominalValues(entities, pset),
+  });
+  const operationPsets = used.operation.flatMap((key) => {
+    const pset = found[key];
+    return pset ? [input(pset)] : [];
+  });
   const crsPset = used.crs && found[used.crs];
-  const crs: CrsPset | null = crsPset
-    ? { pset: crsPset, values: readPsetSingleValues(entities, crsPset), geographic: used.crs === 'geographicCRS' }
-    : null;
-  const crsName = asString(crs?.values['Name']) ?? asString(values['TargetCRS']);
-  const projectedCRS = crsFromPset(crs, crsName, pset.expressId);
+  const crs = crsPset ? input(crsPset) : undefined;
+  const rigid = used.operation[0] === 'rigidOperation' ? found.rigidOperation : undefined;
+  return readEPSetGeoreference(operationPsets, crs, used.crs === 'geographicCRS',
+    rigid ? (crs) => readRigidOperation(entities, entitiesByType, rigid, crs) : undefined);
+}
+
+interface EPSetGeorefInput {
+  id: number;
+  name: string;
+  /** Nominal values in property order, including repeated names. */
+  nominals: ReadonlyArray<readonly [string, unknown]>;
+}
+
+/** Read map-conversion ePSets whose property values already include the session edits. */
+export function readEPSetMapConversion(
+  operation: EPSetGeorefInput | undefined,
+  crs?: EPSetGeorefInput,
+): GeoreferenceInfo | null {
+  return readEPSetGeoreference(operation ? [operation] : [], crs, false);
+}
+
+function readEPSetGeoreference(
+  operations: readonly EPSetGeorefInput[],
+  crsPset: EPSetGeorefInput | undefined,
+  geographic: boolean,
+  readRigid?: (crs: CrsPset | null) => MapConversion | null,
+): GeoreferenceInfo | null {
+  const pset = operations.at(-1);
+  // With no operation set, an ePSet_ProjectedCRS still declares its CRS,
+  // placing nothing, as an IfcProjectedCRS without an IfcMapConversion does (#12665).
+  const idOwner = pset ?? crsPset;
+  if (!idOwner) return null;
+  const values = scalarValues(operations.flatMap((set) => set.nominals));
+  const crs = crsPset ? { id: crsPset.id, values: scalarValues(crsPset.nominals), geographic } : null;
+  const crsName = nonBlank(crs?.values['Name']) ?? nonBlank(values['TargetCRS']);
+  const projectedCRS = crsFromPset(crs, crsName, idOwner.id);
 
   // The twin of the refusal in `georef-map-conversion.ts`: a placement
   // component the double range cannot hold refuses the placement instead of
   // substituting a plausible number for it. Every copy counts, so a set
   // naming a member twice, or a scaled set beside an ePSet_MapConversion, is
   // refused when either copy overflows (the Rust twin's rule).
-  let refused: { p: IfcEntity; name: string; value: unknown } | undefined;
-  for (const { p, name, nominal } of copies) {
+  const refused = operations.find((set) => set.nominals.some(([name, nominal]) => {
     const value = unwrapNominalValue(nominal);
-    if (EPSET_TRANSFORM_PROPERTIES.includes(name) && isUnrepresentableNumericValue(value)) {
-      refused = { p, name, value };
-      break;
-    }
-  }
-  if (refused) {
+    if (!EPSET_TRANSFORM_PROPERTIES.includes(name) || !isUnrepresentableNumericValue(value)) return false;
     console.warn(
-      `[georef-extractor] ${getString(refused.p.attributes[2])} #${refused.p.expressId} ${refused.name} is ` +
-      `outside the IEEE-754 double range (${String(refused.value)}); refusing the ` +
+      `[georef-extractor] ${set.name} #${set.id} ${name} is ` +
+      `outside the IEEE-754 double range (${String(value)}); refusing the ` +
       `map conversion rather than placing the model at a substituted origin.`,
     );
-  }
+    return true;
+  }));
 
-  const mapConversion: MapConversion | null = refused
+  const mapConversion: MapConversion | null = refused || !pset
     ? null
-    : rigidPset
-      ? readRigidOperation(entities, entitiesByType, rigidPset, crs)
+    : readRigid
+      ? readRigid(crs)
       : {
-        id: pset.expressId,
+        id: pset.id,
         sourceCRS: 0,
         targetCRS: 0,
         // Some writers store the offsets as strings, so coerce on read.
-        eastings: asNumber(values['Eastings']) ?? 0,
-        northings: asNumber(values['Northings']) ?? 0,
-        orthogonalHeight: asNumber(values['OrthogonalHeight']) ?? 0,
-        xAxisAbscissa: asNumber(values['XAxisAbscissa']),
-        xAxisOrdinate: asNumber(values['XAxisOrdinate']),
-        scale: asNumber(values['Scale']),
-        factorX: asNumber(values['FactorX']) || undefined,
-        factorY: asNumber(values['FactorY']) || undefined,
-        factorZ: asNumber(values['FactorZ']) || undefined,
+        eastings: getNumber(values['Eastings']) ?? 0,
+        northings: getNumber(values['Northings']) ?? 0,
+        orthogonalHeight: getNumber(values['OrthogonalHeight']) ?? 0,
+        xAxisAbscissa: getNumber(values['XAxisAbscissa']),
+        xAxisOrdinate: getNumber(values['XAxisOrdinate']),
+        scale: getNumber(values['Scale']),
+        factorX: getNumber(values['FactorX']) || undefined,
+        factorY: getNumber(values['FactorY']) || undefined,
+        factorZ: getNumber(values['FactorZ']) || undefined,
       };
 
   // Reject only when there is nothing to georeference by: no CRS name AND no
@@ -337,7 +343,7 @@ export function extractEPSetMapConversion(
   }
 
   if (!mapConversion) {
-    // Parity with the native path, where a refused conversion leaves
+    // A CRS-only file (#12665), or parity with the native path, where a refused conversion leaves
     // `mapConversion` and `transformMatrix` absent while an `IfcProjectedCRS`
     // still claims `hasGeoreference` — the file does declare a CRS, it just
     // carries no usable placement. `source` stays absent for the same reason

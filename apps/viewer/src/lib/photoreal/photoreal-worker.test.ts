@@ -12,6 +12,10 @@ import {
 } from './photoreal-host.js';
 import type { PhotorealWorkerCommand, PhotorealWorkerEvent } from './photoreal-worker-protocol.js';
 import { resetPhotorealSettings, setPhotorealHdri, updatePhotorealSettings } from './photoreal-settings-store.js';
+import type { PhotorealGroup, PhotorealSceneGroup } from './photoreal-scene.js';
+
+// Not the new `isFreshGroup` export: a named import of it stops the revert oracle loading this file.
+const isFreshGroup = (group: PhotorealSceneGroup): group is PhotorealGroup => 'positions' in group;
 
 it('Render follows the camera live, keeps its image through light edits and never shows stale geometry (#12386)', async (t) => {
   const testStartedAt = performance.now();
@@ -23,17 +27,19 @@ it('Render follows the camera live, keeps its image through light edits and neve
   t.mock.method(HTMLCanvasElement.prototype, 'transferControlToOffscreen', () => ({}));
   const commands: PhotorealWorkerCommand[] = [];
   let terminated = false;
+  let workersCreated = 0;
   let resolveWorker!: (worker: TestWorker) => void;
   const workerCreated = new Promise<TestWorker>((resolve) => { resolveWorker = resolve; });
   class TestWorker {
     onmessage: ((event: MessageEvent<PhotorealWorkerEvent>) => void) | null = null;
-    constructor() { resolveWorker(this); }
+    constructor() { workersCreated++; resolveWorker(this); }
     postMessage(command: PhotorealWorkerCommand, transfer: Transferable[]): void {
       if (command.type === 'init') return;
       commands.push(structuredClone(command, { transfer }));
       if (command.type === 'scene') {
-        assert.equal(transfer.length, command.scene.groups.length);
-        for (const group of command.scene.groups) {
+        const fresh = command.scene.groups.filter(isFreshGroup);
+        assert.equal(transfer.length, fresh.length);
+        for (const group of fresh) {
           assert.equal(group.positions.byteLength, 0);
           assert.equal(group.normals.byteLength, 0);
           assert.equal(group.indices.byteLength, 0);
@@ -96,9 +102,10 @@ it('Render follows the camera live, keeps its image through light edits and neve
   await started;
   const scene = commands.find(({ type }) => type === 'scene');
   assert.equal(scene?.type, 'scene');
-  assert.deepEqual(scene.scene.groups[0].positions, mesh.positions);
-  assert.deepEqual(scene.scene.groups[0].normals, mesh.normals);
-  assert.deepEqual(scene.scene.groups[0].indices, new Uint32Array([0, 1, 2]));
+  const [firstGroup] = scene.scene.groups.filter(isFreshGroup);
+  assert.deepEqual(firstGroup.positions, mesh.positions);
+  assert.deepEqual(firstGroup.normals, mesh.normals);
+  assert.deepEqual(firstGroup.indices, new Uint32Array([0, 1, 2]));
   assert.deepEqual(mesh.indices, new Uint32Array([0, 1, 2]));
   const overlay = document.querySelector<HTMLCanvasElement>('canvas[data-photoreal]');
   assert.ok(overlay);
@@ -208,20 +215,102 @@ it('Render follows the camera live, keeps its image through light edits and neve
   const replacementScene = commands.filter(command => command.type === 'scene').at(-1);
   assert.equal(replacementScene?.type, 'scene');
   assert.notEqual(replacementScene, scene);
+  const replacement = replacementScene.scene.groups.filter(isFreshGroup);
   assert.equal(replacementScene.scene.groups.length, 1);
-  assert.deepEqual(replacementScene.scene.groups[0].positions, wall2.positions);
-  assert.deepEqual(replacementScene.scene.groups[0].indices, wall2.indices);
+  assert.equal(replacement.length, 1);
+  assert.deepEqual(replacement[0].positions, wall2.positions);
+  assert.deepEqual(replacement[0].indices, wall2.indices);
   worker.reply({ type: 'status', revision: replacementRun.view.revision, status: 'finished' });
   assert.equal(overlay.style.opacity, '1');
-  pieces.pop();
+  const wall3 = { ...mesh, expressId: 3, positions: Float32Array.of(0, 0, 0, 2, 0, 0, 0, 4, 0) };
+  pieces.splice(1, 1, wall3);
   geometryChanged?.();
   animation?.(1052);
   assert.equal(overlay.style.opacity, '0', 'removed geometry must not stay visible during a rebuild');
   assert.equal(raster.style.opacity, '');
 
+  // Stop keeps the session warm: the worker, its device and the scene stay.
   stopPhotoreal();
-  resetPhotorealSettings();
-  assert.equal(terminated, true);
-  assert.equal(overlay.isConnected, false);
+  assert.equal(terminated, false, 'a stopped session is parked, not disposed');
+  assert.equal(overlay.style.opacity, '0');
   assert.equal(raster.style.opacity, '');
+  assert.equal(commands.at(-1)?.type, 'pause');
+  const scenesBefore = commands.filter(({ type }) => type === 'scene').length;
+  // The rebuild pending at the stop still delivers the scene as it is now.
+  t.mock.timers.tick(200);
+  await Promise.resolve();
+  await Promise.resolve();
+  const scenesAfter = commands.filter(({ type }) => type === 'scene');
+  assert.ok(scenesAfter.length > scenesBefore, 'the change made before the stop is traced');
+  const resumedScene = scenesAfter.at(-1);
+  assert.equal(resumedScene?.type, 'scene');
+  assert.equal(resumedScene.scene.groups.length, 1);
+  const group = resumedScene.scene.groups[0];
+  if (!group || !('positions' in group)) throw new Error('expected a fresh group with positions');
+  assert.deepEqual(group.positions, wall3.positions);
+
+  // Render again resumes it at once: no new worker.
+  await startPhotoreal();
+  assert.equal(workersCreated, 1, 'the parked worker is reused');
+  animation?.(1100);
+  const resumedRun = commands.at(-1);
+  assert.equal(resumedRun?.type, 'run', 'a resumed session traces again');
+  worker.reply({ type: 'status', revision: resumedRun.view.revision, status: 'finished' });
+  assert.equal(overlay.style.opacity, '1');
+
+  // Everything hidden while parked: Render starts fresh and rejects the
+  // empty scene before it turns on, as a first start does.
+  stopPhotoreal();
+  frame = { ...frame, hiddenIds: new Set([1, 3]) };
+  await assert.rejects(startPhotoreal(), (error: Error & { blocker?: string }) => error.name === 'PhotorealBlockedError' && error.blocker === 'empty');
+  assert.equal(workersCreated, 2, 'a changed scene is not resumed');
+  resetPhotorealSettings();
+});
+
+it('a parked session is disposed when its renderer unregisters (#12386)', async (t) => {
+  t.mock.method(globalThis, 'requestAnimationFrame', () => 1);
+  t.mock.method(HTMLCanvasElement.prototype, 'transferControlToOffscreen', () => ({}));
+  let terminated = 0;
+  let resolveWorker!: (worker: { reply(data: PhotorealWorkerEvent): void }) => void;
+  const workerCreated = new Promise<{ reply(data: PhotorealWorkerEvent): void }>((resolve) => { resolveWorker = resolve; });
+  class TestWorker {
+    onmessage: ((event: MessageEvent<PhotorealWorkerEvent>) => void) | null = null;
+    constructor() { resolveWorker(this); }
+    postMessage(): void {}
+    reply(data: PhotorealWorkerEvent): void { this.onmessage?.(new MessageEvent('message', { data })); }
+    terminate(): void { terminated++; }
+  }
+  const originalWorker = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
+  Object.defineProperty(globalThis, 'Worker', { value: TestWorker, configurable: true });
+  t.after(() => {
+    if (originalWorker) Object.defineProperty(globalThis, 'Worker', originalWorker);
+    else Reflect.deleteProperty(globalThis, 'Worker');
+  });
+  const raster = document.createElement('canvas');
+  document.body.append(raster);
+  t.after(() => raster.remove());
+  const mesh: MeshData = {
+    expressId: 1, ifcType: 'IfcWall', color: [0.5, 0.5, 0.5, 1],
+    positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+    normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
+    indices: new Uint32Array([0, 1, 2]),
+  };
+  const renderer = Object.assign(Object.create(null) as Renderer, {
+    getCanvas: () => raster,
+    getScene: () => ({ iterateMeshData: () => [mesh], hasMeshData: () => true, isInstancedEntity: () => false }),
+    getPickGeometryRevision: () => 0,
+    getCamera: () => ({
+      getActiveLensShift: () => ({ x: 0, y: 0 }), getPosition: () => ({ x: 0, y: 0, z: 2 }), getTarget: () => ({ x: 0, y: 0, z: 0 }),
+      getUp: () => ({ x: 0, y: 1, z: 0 }), getFOV: () => Math.PI / 4, getProjectionMode: () => 'perspective', getOrthoSize: () => 2, getAspect: () => 1,
+    }),
+  });
+  const unregister = registerPhotorealHost(renderer, () => ({}) as RenderOptions);
+  const started = startPhotoreal();
+  (await workerCreated).reply({ type: 'ready' });
+  await started;
+  stopPhotoreal();
+  assert.equal(terminated, 0, 'parked');
+  unregister();
+  assert.equal(terminated, 1, 'unregistering disposes the parked session');
+  assert.equal(document.querySelector('canvas[data-photoreal]'), null);
 });

@@ -47,6 +47,7 @@ name: Export schema conformance
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "apps/viewer/src/lib/export/drawing-annotation*"
       - "apps/viewer/src/lib/drawing2d-markup/drawing-markup-embedded-sweep.ts"
@@ -122,6 +123,10 @@ permissions:
 jobs:
   validate:
     name: StepExporter output vs ifcopenshell.validate(express_rules=True)
+    # DRAFTS SKIP (runner capacity for the merge queue): a draft PR's push
+    # starts nothing here; `ready_for_review` in on.pull_request.types runs it
+    # once the PR leaves draft. Optional lane, in no ruleset or queue gate.
+    if: github.event_name != 'pull_request' || (github.event.pull_request.draft != true && github.event.pull_request.head.ref != 'changeset-release/main')
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     steps:
@@ -221,6 +226,10 @@ jobs:
     # one builds the wasm from source: a prebuilt bundle would grade the
     # planner of the last release, not of this change.
     name: LandXML terrain imagery .ifcZIP vs IfcOpenShell
+    # DRAFTS SKIP (runner capacity for the merge queue): a draft PR's push
+    # starts nothing here; `ready_for_review` in on.pull_request.types runs it
+    # once the PR leaves draft. Optional lane, in no ruleset or queue gate.
+    if: github.event_name != 'pull_request' || (github.event.pull_request.draft != true && github.event.pull_request.head.ref != 'changeset-release/main')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:

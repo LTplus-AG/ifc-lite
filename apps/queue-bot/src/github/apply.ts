@@ -59,7 +59,10 @@ export function prepareActions(actions: readonly Action[], world: World, meta: R
           body: meta.get(pr)?.body ?? null,
         }));
         const key = keyOf(action.batchId, action.prs.join('+'), entries.map((e) => e.headSha).join('+'), 'buildBatch');
-        return { key, action, entries };
+        const mainSha = stepped.baseSha ?? world.base.sha;
+        const bottom = stepped.batches[0];
+        const anchorBaseSha = action.base !== mainSha && bottom && bottom.baseSha !== mainSha ? mainSha : undefined;
+        return { key, action, entries, ...(anchorBaseSha ? { anchorBaseSha } : {}) };
       }
       case 'mergeEntry': {
         const ref = stepped.batches.find((b) => b.id === action.batchId)?.ref ?? action.batchId;
@@ -74,6 +77,8 @@ export function prepareActions(actions: readonly Action[], world: World, meta: R
         return { key: keyOf(null, null, action.name, 'deleteRef'), action };
       case 'rerunFailed':
         return { key: keyOf(null, null, String(action.runId), 'rerunFailed'), action };
+      case 'cancelRuns':
+        return { key: keyOf(action.batchId, null, action.sha, 'cancelRuns'), action };
       case 'requestDecision':
         return { key: keyOf(action.decisionId, String(action.subject), null, 'requestDecision'), action };
       case 'comment':
@@ -92,7 +97,7 @@ export async function executeAction(p: PreparedAction, ctx: ExecuteContext): Pro
     case 'shadow':
       return { status: 'skipped', detail: `shadow: would ${describe(a.would)}` };
     case 'buildBatch':
-      return 'entries' in p ? build(ctx, a, p.entries) : bug(a.kind);
+      return 'entries' in p ? build(ctx, a, p.entries, p.anchorBaseSha) : bug(a.kind);
     case 'mergeEntry':
       return 'expectedBaseSha' in p ? merge(ctx, a, p.expectedBaseSha, p.ref) : bug(a.kind);
     case 'eject': {
@@ -108,6 +113,8 @@ export async function executeAction(p: PreparedAction, ctx: ExecuteContext): Pro
     }
     case 'rerunFailed':
       return rerunFailed(ctx, api, a.runId);
+    case 'cancelRuns':
+      return cancelRuns(ctx, api, a);
     case 'queueCheck':
       await postQueueCheck(ctx, a.headSha, a.title, a.summary);
       return { status: 'done', detail: `#${a.pr}: ${a.title}` };
@@ -171,6 +178,8 @@ export function describe(a: Action): string {
       return `delete ${a.name}`;
     case 'rerunFailed':
       return `rerun failed jobs of run ${a.runId}`;
+    case 'cancelRuns':
+      return `cancel the CI of ${a.ref} at ${a.sha.slice(0, 7)}`;
     case 'pause':
     case 'resume':
       return `${a.kind} ${a.scope} (${a.reason})`;
@@ -195,7 +204,12 @@ async function postQueueCheck(ctx: ExecuteContext, headSha: string, title: strin
 
 type BuildAction = Extract<Action, { kind: 'buildBatch' }>;
 
-async function build(ctx: ExecuteContext, a: BuildAction, entries: Extract<PreparedAction, { entries: unknown }>['entries']): Promise<ApplyOutcome> {
+async function build(
+  ctx: ExecuteContext,
+  a: BuildAction,
+  entries: Extract<PreparedAction, { entries: unknown }>['entries'],
+  anchorBaseSha?: string,
+): Promise<ApplyOutcome> {
   const missing = entries.find((e) => e.headSha === '');
   if (missing) return { status: 'failed', detail: `#${missing.pr} has no head`, effects: [{ kind: 'abandonBatch', batchId: a.batchId }] };
   const prefix = a.ref.slice(0, a.ref.length - a.batchId.length);
@@ -205,9 +219,11 @@ async function build(ctx: ExecuteContext, a: BuildAction, entries: Extract<Prepa
       repo: ctx.repo,
       batchId: a.batchId,
       baseSha: a.base,
+      ...(anchorBaseSha ? { anchorBaseSha } : {}),
       entries: entries.map((e) => ({ pr: e.pr, headSha: e.headSha, title: e.title, body: e.body })),
       refPrefix: prefix,
       ...(ctx.stagingPrefix ? { stagingPrefix: ctx.stagingPrefix } : {}),
+      stopOnConflict: true,
     });
     if (result.kind === 'publishFailed') result = await publishBatch(ctx.client, ctx.repo, result.record);
   } catch (error) {
@@ -232,7 +248,7 @@ async function build(ctx: ExecuteContext, a: BuildAction, entries: Extract<Prepa
   return {
     status: 'done',
     detail: `${a.ref} published at ${result.record.tipSha.slice(0, 7)}`,
-    effects: [{ kind: 'build', batchId: a.batchId, result: { ok: true, refSha: result.record.tipSha, trees } }],
+    effects: [{ kind: 'build', batchId: a.batchId, result: { ok: true, refSha: result.record.tipSha, trees, tipTree: result.record.tipTree } }],
   };
 }
 
@@ -265,16 +281,25 @@ async function merge(ctx: ExecuteContext, a: MergeAction, expectedBaseSha: strin
       const reason = `merge outcome of #${a.pr} unknown: ${r.message}`;
       return pauseOutcome('merge-unknown', reason, [fact('unknown', reason, r.mergeSha ?? null)]);
     }
-    case 'prChanged':
-      return { status: 'failed', detail: `#${a.pr} changed since testing (${r.reason}: ${r.detail}); not merged`, facts: [fact('prChanged', r.detail, null)] };
-    case 'rejected':
-      // A rate limit is a clean "not now" (GitHub did not act): the ledger forgets the key so the next tick asks again.
+    // Clean refusals: nothing landed and merge.ts re-checks main and the head before any resend, so the ledger
+    // forgets the key (retryable). Each one but a rate limit is handed to the planner (`mergeRefused`), which
+    // retries after a backoff and drops the batch after MAX_MERGE_REFUSALS: a refused later entry of a batch
+    // (405 "Base branch was modified" right after the entry before it) must not wait for batch_timeout_min.
+    case 'prChanged': {
+      const detail = `#${a.pr} changed since testing (${r.reason}: ${r.detail}); not merged`;
+      return { status: 'failed', detail, retryable: true, effects: [{ kind: 'mergeRefused', batchId: a.batchId, pr: a.pr, detail }], facts: [fact('prChanged', r.detail, null)] };
+    }
+    case 'rejected': {
+      const detail = `GitHub refused to merge #${a.pr} (${r.status}): ${r.message}`;
       return {
         status: 'failed',
-        detail: `GitHub refused to merge #${a.pr} (${r.status}): ${r.message}`,
+        detail,
         facts: [fact('rejected', r.message, null)],
-        ...(r.status === 429 ? { retryable: true } : {}),
+        retryable: true,
+        // A rate limit is our own "not now", not a refusal of this merge: it does not count.
+        ...(r.status === 429 ? {} : { effects: [{ kind: 'mergeRefused', batchId: a.batchId, pr: a.pr, detail }] }),
       };
+    }
   }
 }
 
@@ -305,4 +330,61 @@ async function rerunFailed(ctx: ExecuteContext, api: string, runId: number): Pro
     const detail = `rerun of run ${runId} ${verdict}: ${message}`.slice(0, 300);
     return { status: 'failed', detail, retryable: true, effects: [{ kind: 'rerunRefused', runId, wait, detail }] };
   }
+}
+
+interface RawRunForCancel {
+  id: number;
+  head_sha: string;
+  head_branch: string | null;
+  status: string | null;
+}
+
+/**
+ * Cancels the runs a discarded batch left going: every run whose head is the
+ * batch tip AND whose branch is the batch's own ref (the planner only names
+ * refs under the queue prefix), so a run on `main` or a PR branch is never
+ * touched. Needs the App's `actions: write`, which `rerun-failed-jobs` needs
+ * too. Best-effort: never throws, never retried across ticks (the batch is
+ * already gone from memory); a refusal is logged and reported as `failed`.
+ */
+async function cancelRuns(ctx: ExecuteContext, api: string, a: Extract<Action, { kind: 'cancelRuns' }>): Promise<ApplyOutcome> {
+  const fail = (detail: string): ApplyOutcome => {
+    console.warn(`queue-bot: ${detail}`);
+    return { status: 'failed', detail: detail.slice(0, 300) };
+  };
+  let runs: RawRunForCancel[];
+  try {
+    const pages = await ctx.client.paginatePages<{ workflow_runs: RawRunForCancel[] }>(
+      `${api}/actions/runs`,
+      { query: { head_sha: a.sha, per_page: 50 }, cache: false },
+      10,
+    );
+    runs = pages.flatMap((p) => p.workflow_runs);
+  } catch (error) {
+    return fail(`cancel of ${a.ref} CI not done: listing its runs failed: ${errorText(error)}`);
+  }
+  // GitHub can report `head_branch: null` for a run once its ref is deleted (discard deletes the
+  // ref first; readRuns handles the same case). The tip sha is a commit only the batch ref
+  // ever carried, so a null branch with that sha is still this batch's run.
+  const live = runs.filter((r) => (r.head_branch === a.ref || r.head_branch === null) && r.head_sha === a.sha && r.status !== 'completed');
+  const done: number[] = [];
+  const refused: string[] = [];
+  for (const r of live) {
+    try {
+      await ctx.client.post(`${api}/actions/runs/${r.id}/cancel`, {});
+      done.push(r.id);
+    } catch (error) {
+      // 409: the run finished meanwhile; nothing left to cancel.
+      if (error instanceof GitHubApiError && error.status === 409) continue;
+      const hint = error instanceof GitHubApiError && error.status === 403 ? ' (does the App have actions: write?)' : '';
+      refused.push(`run ${r.id}: ${errorText(error)}${hint}`);
+    }
+  }
+  const summary = `${a.ref}: cancelled ${done.length} of ${live.length} unfinished run(s)${done.length ? ` (${done.join(', ')})` : ''}`;
+  if (refused.length > 0) return fail(`${summary}; refused ${refused.join('; ')}`);
+  return { status: 'done', detail: summary };
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

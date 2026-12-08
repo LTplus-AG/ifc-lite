@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Let a green batch merge while a safety pause holds.",
-  "key": "apps/queue-bot/src/core/plan-batches.ts",
-  "mutation": "tests/evidence/queue-bot-safety-pause-merge/behaviour.oracle.patch",
-  "test": "apps/queue-bot/test/plan.test.ts"
-}

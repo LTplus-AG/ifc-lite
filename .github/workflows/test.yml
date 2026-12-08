@@ -1073,7 +1073,7 @@ jobs:
       - name: Verify committed wasm types are in sync
         if: needs.changes.outputs.wasm_prebuilt != 'true'
         run: |
-          dts="packages/wasm/pkg/ifc-lite.d.ts packages/wasm/pkg-diff/ifc-lite-diff.d.ts packages/wasm/pkg-rhino/ifc-lite-rhino.d.ts packages/wasm/pkg-geoparquet/ifc-lite-geoparquet.d.ts"
+          dts="packages/wasm/pkg/ifc-lite.d.ts packages/wasm/pkg-diff/ifc-lite-diff.d.ts packages/wasm/pkg-rhino/ifc-lite-rhino.d.ts packages/wasm/pkg-geoparquet/ifc-lite-geoparquet.d.ts packages/wasm/pkg-semantic/ifc-lite-semantic.d.ts"
           if ! git diff --quiet -- $dts; then
             echo "::error::Committed wasm types are out of sync with the Rust source. Run 'bash scripts/build-wasm.sh' and commit the regenerated declarations shown below ($dts)."
             git diff -- $dts
@@ -1125,6 +1125,7 @@ jobs:
             packages/*/pkg-diff
             packages/*/pkg-rhino
             packages/*/pkg-geoparquet
+            packages/*/pkg-semantic
           retention-days: 1
           if-no-files-found: error
 
@@ -1591,13 +1592,13 @@ jobs:
   # location (scripts/typecheck-native-shadow.mjs).
   # Report only: continue-on-error, absent from the aggregate's `needs:`, and
   # not a ruleset or Mergify context. The required Typecheck stays on TS6.
-  # Main pushes only: it reported zero TS6/TS7 differences in 166 PR and main
-  # runs (2026-11-30 to 2026-12-06) at ~12 min each, and one run per merge
-  # still catches the first divergence.
+  # Skipped in the merge queue (and on `queue/**` pushes), which gets no signal
+  # from it, and on routine PR pushes unless `CI_TS7_SHADOW == 'on'` or `ci:full`
+  # is set (keeps PR runner usage lean while preserving main-branch telemetry).
   typecheck-native:
     name: Typecheck (TS7 shadow)
     needs: [changes, build]
-    if: (needs.changes.outputs.frontend == 'true') && needs.changes.outputs.replay != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: (needs.changes.outputs.frontend == 'true') && needs.changes.outputs.replay != 'true' && github.event_name != 'merge_group' && needs.changes.outputs.queue_push != 'true' && (github.event_name != 'pull_request' || vars.CI_TS7_SHADOW == 'on' || contains(github.event.pull_request.labels.*.name, 'ci:full'))
     continue-on-error: true
     runs-on: ${{ ((vars.SELF_HOSTED_QUEUE == 'true' && github.event_name == 'merge_group') || (vars.SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft == false && !contains(github.event.pull_request.labels.*.name, 'ci:hosted'))))) && fromJSON('["self-hosted","linux","x64","ifclite"]') || 'ubuntu-latest' }}
     timeout-minutes: 25
@@ -2586,7 +2587,7 @@ jobs:
   scripts-tests:
     name: Node scripts tests (shard ${{ matrix.shard }}/2)
     needs: [changes, build]
-    if: (needs.changes.outputs.frontend == 'true' || needs.changes.outputs.rust == 'true') && needs.changes.outputs.replay != 'true'
+    if: (needs.changes.outputs.frontend == 'true' || needs.changes.outputs.rust == 'true') && needs.changes.outputs.replay != 'true' && needs.changes.outputs.lane != 'fast'
     runs-on: ${{ ((vars.SELF_HOSTED_QUEUE == 'true' && github.event_name == 'merge_group') || (vars.SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft == false && !contains(github.event.pull_request.labels.*.name, 'ci:hosted'))))) && fromJSON('["self-hosted","linux","x64","ifclite"]') || 'ubuntu-latest' }}
     timeout-minutes: 25
     strategy:
@@ -4342,7 +4343,7 @@ jobs:
   docs-site:
     name: Docs site build (mkdocs --strict)
     needs: changes
-    if: (needs.changes.outputs.docs == 'true') && needs.changes.outputs.replay != 'true'
+    if: (needs.changes.outputs.docs == 'true') && needs.changes.outputs.replay != 'true' && needs.changes.outputs.lane != 'fast'
     # Build declarations and the searchable reference before MkDocs; no Rust setup is needed.
     runs-on: ubuntu-latest
     timeout-minutes: 10

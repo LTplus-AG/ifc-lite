@@ -996,6 +996,10 @@ describe('invalid input content refusals', () => {
     'E57: pageSize too small', 'E57: invalid pageSize 0',
     'E57: file contains no Data3D scans',
     'E57: XML root is not <e57Root> (saw <other>)',
+    'E57: logical range read expects 3312 bytes at logical offset 8938265640, got 0 — file truncated?',
+    'E57: invalid logical range (offset NaN, length 4)',
+    'E57: XML metadata length 1073741824 exceeds 16777216 byte safety limit',
+    'E57: XML metadata range exceeds declared logical file size',
     'LAS: header truncated', 'LAS: bad magic — expected "LASF"',
     'LAS: invalid point count', 'LAS: invalid X scale (NaN)', 'LAS: invalid Z offset (Infinity)',
     'LAS: header point-record length (1) smaller than format 0 baseline (20)',
@@ -1061,6 +1065,7 @@ describe('invalid input content refusals', () => {
     for (const message of [
       'Invalid packed parser index offsets', 'Cannot read properties of undefined',
       'HTTP Range: body length 4 does not match the requested 64 bytes',
+      'E57: logical range I/O short read expects 3312 bytes at logical offset 8938265640, got 0 (source size 9000000000)',
       'E57: truncated DataPacket header', 'LAS: unsupported point data format 11',
       'PLY: unsupported format "future"', 'XML: missing root element',
       'Failed: LAS: header truncated', 'LAS: header truncated Internal bug',

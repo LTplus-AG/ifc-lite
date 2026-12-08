@@ -11,7 +11,8 @@
  *
  * A line-based reader, not a YAML parser, and deliberately strict: anything
  * it does not recognise as the one allowed shape is a problem, which costs a
- * source build and nothing else.
+ * source build and nothing else. A step is a `- ` item indented under
+ * `steps:`; the same item at the indent of `steps:` is not recognised.
  */
 
 export const BUILD_SCRIPT = 'scripts/ci-wasm-build.sh';
@@ -61,7 +62,7 @@ export function buildStepProblems(workflowText) {
     }
     // Trigger filters (#13055 added the script to `on.push.paths`) run nothing.
     if (/^(on|"on"|'on'):/.test(lines[chain.at(-1)])) return;
-    problems.push(`line ${index + 1} names ${BUILD_SCRIPT} outside any step`);
+    problems.push(`line ${index + 1} names ${BUILD_SCRIPT} outside any step (a \`- \` item indented under \`steps:\`)`);
   });
   if (starts.size === 0) problems.push(`no step runs ${BUILD_RUN}`);
   for (const start of starts) {

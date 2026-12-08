@@ -4,6 +4,13 @@
 
 import type { Point2D, Polygon2D } from './types.js';
 
+export interface DrawingAnnotations {
+  /** Authored `IfcAnnotation` text (SVG layer `annotation-text`, DXF layer `IFC-ANNOTATION-TEXT`). */
+  annotationTexts?: AnnotationText[];
+  /** Authored `IfcAnnotationFillArea` regions (SVG layer `annotation-fill`, DXF layer `IFC-ANNOTATION-FILL`). */
+  annotationFills?: AnnotationFill[];
+}
+
 /** How an authored `IfcAnnotationFillArea` is painted. */
 export type AnnotationFillStyle =
   /** A flat colour (`IfcFillAreaStyle` with an `IfcColourRgb`). `color` is `#rrggbb`. */

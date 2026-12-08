@@ -8,7 +8,7 @@
 import type { LineCategory, VisibilityState } from './line-classification.js';
 import type { PlanSymbol } from './symbols/opening-symbols.js';
 import type { DoorOperationType, WindowPartitioningType } from './openings/operation-types.js';
-import type { AnnotationFill, AnnotationText } from './annotation-types.js';
+import type { DrawingAnnotations } from './annotation-types.js';
 
 export type { AnnotationFill, AnnotationFillStyle, AnnotationText } from './annotation-types.js';
 
@@ -302,7 +302,7 @@ export interface LevelMarker {
 /**
  * Complete 2D drawing result
  */
-export interface Drawing2D {
+export interface Drawing2D extends DrawingAnnotations {
   /** Section configuration used */
   config: SectionConfig;
   /** All classified lines */
@@ -319,10 +319,6 @@ export interface Drawing2D {
   projectionPolygons: DrawingPolygon[];
   /** Door and window symbols standing in for their bodies, and stair arrows; set by `generateFloorPlan`. */
   planSymbols?: PlanSymbol[];
-  /** Authored `IfcAnnotation` text (SVG layer `annotation-text`, DXF layer `IFC-ANNOTATION-TEXT`). */
-  annotationTexts?: AnnotationText[];
-  /** Authored `IfcAnnotationFillArea` regions (SVG layer `annotation-fill`, DXF layer `IFC-ANNOTATION-FILL`). */
-  annotationFills?: AnnotationFill[];
   /** Storey level markers of a vertical section or elevation; set by `withLevelMarkers`. */
   levelMarkers?: LevelMarker[];
   /** Bounding box in 2D drawing space (includes generation-scale level markers when present) */

@@ -49,6 +49,8 @@ export function drawingWithGrid(
     position: number;
     flipped: boolean;
     custom: boolean;
+    /** The model's vertical extent in the render frame; a section whose cut is flat (or empty) still spans it. */
+    elevation?: { min: number; max: number };
     keep: (mesh: { expressId: number; ifcType: string; geometryClass: number }) => boolean;
   },
 ): Drawing2D {
@@ -57,6 +59,10 @@ export function drawingWithGrid(
     .filter((axis) => view.keep({ expressId: axis.entityId, ifcType: 'IfcGridAxis', geometryClass: 0 }));
   if (axes.length === 0) return drawing;
   if (view.axis === 'y') return withGridSymbols(drawing, planGridSymbols(axes, view.flipped));
-  const elevation = { min: drawing.bounds.min.y, max: drawing.bounds.max.y };
+  const hint = view.elevation && Number.isFinite(view.elevation.min) && Number.isFinite(view.elevation.max) ? view.elevation : undefined;
+  const elevation = {
+    min: Math.min(drawing.bounds.min.y, hint?.min ?? Infinity),
+    max: Math.max(drawing.bounds.max.y, hint?.max ?? -Infinity),
+  };
   return withGridSymbols(drawing, sectionGridSymbols(axes, { axis: view.axis, position: view.position, flipped: view.flipped }, elevation));
 }

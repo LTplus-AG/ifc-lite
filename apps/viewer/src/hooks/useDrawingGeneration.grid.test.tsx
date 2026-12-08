@@ -194,6 +194,11 @@ describe('IfcGridAxis in the plan (#12776)', () => {
     assert.equal(isolated.gridSymbols, undefined);
   });
 
+  it('draws one symbol for the same tag at the same place', async () => {
+    const twin = { ...PLAN_AXIS, id: AXIS + 1 };
+    assert.equal((await drawingFor({ flat: symbolic([WALL_LINE, PLAN_AXIS, twin]) })).gridSymbols?.length, 1);
+  });
+
   it('draws no grid when the model has none', async () => {
     assert.equal((await drawingFor()).gridSymbols, undefined);
   });
@@ -211,6 +216,12 @@ describe('IfcGridAxis in a vertical section (#12776)', () => {
     assert.equal(symbol.bubbles[0].center.x, 1);
     assert.ok(symbol.bubbles[0].center.y > symbol.line.end.y, 'the bubble sits above the line top');
     assert.ok(symbol.line.end.y >= 2, 'the line reaches the top of the cut');
+  });
+
+  it('mirrors the crossing on a flipped section', async () => {
+    const [symbol] = await grid(CROSSING_AXIS, { plane: { ...FRONT, flipped: true } });
+    assert.ok(symbol, 'the crossing axis is drawn');
+    assert.equal(symbol.line.start.x, -1);
   });
 
   it('draws nothing for an axis that does not cross the plane', async () => {

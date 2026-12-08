@@ -821,7 +821,7 @@ export function useDrawingGeneration({
 
         completedDrawing = hybridDrawing;
       }
-      completedDrawing = drawingWithGrid(completedDrawing, symbolicLines, { axis, position, flipped: sectionPlane.flipped, custom: !!sectionPlane.custom, keep }); // #12776
+      completedDrawing = drawingWithGrid(completedDrawing, symbolicLines, { axis, position, flipped: sectionPlane.flipped, custom: !!sectionPlane.custom, elevation: { min: geometryResult.coordinateInfo.shiftedBounds.min.y, max: geometryResult.coordinateInfo.shiftedBounds.max.y }, keep }); // #12776
       setDrawing(completedDrawing, sectionPlane); markActiveDrawingGenerationCompleted(completedDrawing);
 
       // Remember the SectionConfig that produced this view so the markup

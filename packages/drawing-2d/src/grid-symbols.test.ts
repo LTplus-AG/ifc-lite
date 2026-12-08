@@ -6,98 +6,35 @@ import { describe, expect, it } from 'vitest';
 import { exportToDXF } from './dxf-exporter.js';
 import { parseDxf } from './dxf/parser.js';
 import { exportToSVG } from './svg-exporter.js';
-import {
-  GRID_BUBBLE_RADIUS_M,
-  planGridSymbols,
-  sectionGridSymbols,
-  withGridSymbols,
-  type GridAxisWorld,
-} from './grid-symbols.js';
 import { DEFAULT_SECTION_CONFIG, type Drawing2D } from './types.js';
 
-/** Render frame: x, elevation y, z. Axis "A" runs along X at render z = -3 (IFC y = 3), 0..10 m. */
-const axisA: GridAxisWorld = { entityId: 7, tag: 'A', start: { x: 0, y: 0, z: -3 }, end: { x: 10, y: 0, z: -3 } };
-/** Axis "1" runs along render z, 0 elevation, far from any section at z = -3. */
-const axis1: GridAxisWorld = { entityId: 8, tag: '1', start: { x: 4, y: 0, z: -3 }, end: { x: 4, y: 0, z: 40 } };
+// These tests enter through the SVG and DXF exporters with a hand-built `gridSymbols` field,
+// so they load against any revision of the package. The placement rules (plan, section,
+// crossing, dedupe) are covered end to end by the viewer's useDrawingGeneration.grid test.
 
-const emptyDrawing = (axis: 'x' | 'y' | 'z'): Drawing2D => ({
-  config: { ...DEFAULT_SECTION_CONFIG, plane: { axis, position: 0, flipped: false }, scale: 100 },
+const R = 0.4;
+/** Axis "A" along X at y = 3, 0..10 m, with a bubble just past each end. */
+const symbolA = {
+  entityId: 7,
+  tag: 'A',
+  line: { start: { x: 0, y: 3 }, end: { x: 10, y: 3 } },
+  bubbles: [{ center: { x: -R, y: 3 }, radius: R }, { center: { x: 10 + R, y: 3 }, radius: R }],
+  tagHeight: R,
+};
+
+const planWithGrid = (): Drawing2D => ({
+  config: { ...DEFAULT_SECTION_CONFIG, plane: { axis: 'y', position: 0, flipped: false }, scale: 100 },
   lines: [{ line: { start: { x: 0, y: 0 }, end: { x: 5, y: 0 } }, category: 'cut', visibility: 'visible', entityId: 1, ifcType: 'IfcWall', modelIndex: 0, depth: 0 }],
   cutPolygons: [],
   projectionPolygons: [],
-  bounds: { min: { x: 0, y: 0 }, max: { x: 5, y: 3 } },
+  bounds: { min: { x: -2 * R, y: 0 }, max: { x: 10 + 2 * R, y: 3 + R } },
   stats: { cutLineCount: 1, projectionLineCount: 0, hiddenLineCount: 0, silhouetteLineCount: 0, polygonCount: 0, totalTriangles: 0, processingTimeMs: 0 },
+  gridSymbols: [symbolA],
 });
 
-describe('plan grid symbols (#12776)', () => {
-  it('draws the axis in the plan frame with a bubble just past each end', () => {
-    const [symbol] = planGridSymbols([axisA], false);
-    expect(symbol.line).toEqual({ start: { x: 0, y: 3 }, end: { x: 10, y: 3 } });
-    expect(symbol.bubbles.map((b) => b.center.x)).toEqual([-GRID_BUBBLE_RADIUS_M, 10 + GRID_BUBBLE_RADIUS_M]);
-    expect(symbol.bubbles.every((b) => b.center.y === 3 && b.radius === GRID_BUBBLE_RADIUS_M)).toBe(true);
-    expect(symbol.tag).toBe('A');
-  });
-
-  it('mirrors X on a flipped cut and skips a zero-length axis', () => {
-    const [symbol] = planGridSymbols([axisA], true);
-    expect(symbol.line.start.x).toBe(-0);
-    expect(symbol.line.end.x).toBe(-10);
-    const point: GridAxisWorld = { entityId: 9, tag: 'P', start: { x: 1, y: 0, z: 1 }, end: { x: 1, y: 0, z: 1 } };
-    expect(planGridSymbols([point], false)).toEqual([]);
-  });
-
-  it('draws one symbol for the same tag at the same place', () => {
-    expect(planGridSymbols([axisA, { ...axisA, entityId: 99 }], false)).toHaveLength(1);
-  });
-});
-
-describe('vertical section grid symbols (#12776)', () => {
-  const elevation = { min: 0, max: 9 };
-
-  it('puts a vertical line and a top bubble at the crossing, however far the axis centroid is from the plane', () => {
-    // Section plane z = 20: axis 1 spans z -3..40, so its centroid (z 18.5) is near, but axis A at z -3 is not crossed.
-    const found = sectionGridSymbols([axis1, axisA], { axis: 'z', position: 20, flipped: false }, elevation);
-    expect(found.map((s) => s.tag)).toEqual(['1']);
-    expect(found[0].line).toEqual({ start: { x: 4, y: 0 }, end: { x: 4, y: 9 } });
-    expect(found[0].bubbles).toEqual([{ center: { x: 4, y: 9 + GRID_BUBBLE_RADIUS_M }, radius: GRID_BUBBLE_RADIUS_M }]);
-  });
-
-  it('finds the crossing when the centroid lies far outside any depth slab', () => {
-    const remote: GridAxisWorld = { entityId: 3, tag: 'R', start: { x: 6, y: 0, z: -500 }, end: { x: 6, y: 0, z: 500 } };
-    const [symbol] = sectionGridSymbols([remote], { axis: 'z', position: 100, flipped: false }, elevation);
-    expect(symbol.line.start.x).toBe(6);
-  });
-
-  it('interpolates the crossing of a diagonal axis, and mirrors it when flipped', () => {
-    const diagonal: GridAxisWorld = { entityId: 4, tag: 'D', start: { x: 0, y: 0, z: 0 }, end: { x: 10, y: 0, z: 10 } };
-    expect(sectionGridSymbols([diagonal], { axis: 'z', position: 2.5, flipped: false }, elevation)[0].line.start.x).toBeCloseTo(2.5);
-    expect(sectionGridSymbols([diagonal], { axis: 'z', position: 2.5, flipped: true }, elevation)[0].line.start.x).toBeCloseTo(-2.5);
-  });
-
-  it('uses render z as the across axis for an x section', () => {
-    const [symbol] = sectionGridSymbols([axisA], { axis: 'x', position: 5, flipped: false }, elevation);
-    expect(symbol.line.start.x).toBe(-3);
-  });
-
-  it('produces nothing for an axis the plane does not cross, or that runs along it', () => {
-    expect(sectionGridSymbols([axisA], { axis: 'z', position: 5, flipped: false }, elevation)).toEqual([]);
-    expect(sectionGridSymbols([axisA], { axis: 'z', position: -3, flipped: false }, elevation)).toEqual([]);
-    expect(sectionGridSymbols([axis1], { axis: 'z', position: 41, flipped: false }, elevation)).toEqual([]);
-    expect(sectionGridSymbols([axis1], { axis: 'z', position: 5, flipped: false }, { min: 0, max: 0 })).toEqual([]);
-  });
-});
+const withoutGrid = (): Drawing2D => ({ ...planWithGrid(), gridSymbols: undefined });
 
 describe('grid symbols in the exports (#12776)', () => {
-  const planWithGrid = () => withGridSymbols(emptyDrawing('y'), planGridSymbols([axisA], false));
-
-  it('grows the bounds to hold the bubbles and leaves the drawing alone without a grid', () => {
-    const drawing = emptyDrawing('y');
-    expect(withGridSymbols(drawing, [])).toBe(drawing);
-    const grown = planWithGrid();
-    expect(grown.bounds.min.x).toBeCloseTo(-2 * GRID_BUBBLE_RADIUS_M);
-    expect(grown.bounds.max.x).toBeCloseTo(10 + 2 * GRID_BUBBLE_RADIUS_M);
-  });
-
   it('SVG carries the axis chain-dotted, its bubbles and its tag in a grid layer', () => {
     const svg = exportToSVG(planWithGrid());
     const layer = svg.match(/<g id="grid"[\s\S]*?\n {2}<\/g>/);
@@ -122,7 +59,7 @@ describe('grid symbols in the exports (#12776)', () => {
   });
 
   it('a drawing without a grid writes no grid layer and no CENTER linetype', () => {
-    expect(exportToDXF(emptyDrawing('y'))).not.toMatch(/IFC-GRID|CENTER/);
-    expect(exportToSVG(emptyDrawing('y'))).not.toContain('id="grid"');
+    expect(exportToDXF(withoutGrid())).not.toMatch(/IFC-GRID|CENTER/);
+    expect(exportToSVG(withoutGrid())).not.toContain('id="grid"');
   });
 });

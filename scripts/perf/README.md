@@ -49,6 +49,18 @@ Dead ends and lessons:
   chunks; centralizing lazy imports and keeping the eager scout slot free of dynamic
   imports kept `viewer-eager-js-bytes` below the bundle ceiling.
 
+## Parse, entity indexing, parallel scan/styles, and WASM prepass speedups
+
+**Shipped, output-identical.** Native and WASM parse/prepass throughput improved on real models with bit-identical outputs and `mesh_determinism` hashes:
+- **Core indexing & STEP scanning (`rust/core`, `content_hash.rs`):** O(1) contiguous `ColumnarEntityIndex::lookup`, O(N) dense bucket scatter + packed u64 sort fallback in `from_unsorted`, `DenseEntityIndex::try_from_sorted_rows`, SIMD `memchr2` (`find_ref_or_quote`), and zero-allocation `geometry_routing_key_from_bytes`.
+- **Native scan, styles, and teardown (`rust/processing`):** `is_boring_leaf` fast-skip (disjoint from `IfcPropertySet` / georef / quick-spatial / `ScanClass`), `>= 8 MiB` parallel shard scan with validated byte-offset handoff, parallel `IfcStyledItem` resolution with `refuse_record` replay, untextured scan skip, and scoped rayon teardown (`finalize_dispose.rs`).
+- **WASM prepass & cold-crate size-opt (`rust/wasm-bindings`, `scripts/build-wasm.sh`):** single-pass `buildPrePassOnce`, cached void/material maps, `TypedArray::from` transfers, and `opt-level="s"/"z"` on cold crates while keeping IFC hot crates at `-O3`.
+
+Lessons:
+- Keep `Scan::visit_non_boring` as the single native call site for `ScanClass::classify`, `is_geometry_job`, and `type_product_ifc_type` (and avoid duplicate `FxHashMap::insert` call sites in `scan_parallel.rs`) so LLVM LTO preserves single-use inlining on small-file serial scans.
+- Never include `IFCPROPERTYSET` in `is_boring_leaf`: IFC2x3 `ePSet_MapConversion` / `ePSet_ProjectedCRS` georeferencing depends on scanning `IfcPropertySet` candidates.
+- Keep WASM sharding gated above IPC break-even and preserve `SerialIndex`'s `Arc<EntityIndex>` ownership.
+
 ## Indexed curves in IFC2X3 export (#12611)
 
 The WASM engine fits the bundle limit with one shared STEP scanner body.

@@ -26,7 +26,7 @@ import { identifyLoadedPlacementSource, startLoadSourceIdentity } from '@/lib/mo
 import { IfcParser, detectFormat, unwrapIfcZipWithResources, type IfcDataStore } from '@ifc-lite/parser';
 import { attachTextureBitmaps, type TextureBitmapStore } from '../utils/textureResources.js';
 import { modelAppearanceAssets } from '../lib/appearance/model-assets.js';
-import { WorkerParser } from '@ifc-lite/parser/browser';
+import type { WorkerParser } from '@ifc-lite/parser/browser';
 import { createModelLoadCompletion } from './ingest/modelLoadCompletion.js';
 import { pendingPrimarySession, waitForPrimaryInitialization } from './ingest/pendingPrimarySession.js';
 import { beginGeometryKernel, runPickStart, claimFastGeometry, ADAPTIVE_SYNC_THRESHOLD_BYTES } from './ingest/geometryEventSource.js';
@@ -1312,10 +1312,17 @@ export function useIfcLoader() {
       geometryHandle = createGeometryProcessorDisposer(() => geometryProcessor.dispose()); configureOutOfCore(geometryProcessor, { primary: target.kind === 'primary', retry: isResourceRetryLoad || options?.tierOverride !== undefined, isCurrent }); // out-of-core incl. its PostHog ramp, for this load's pool only
       loadStage = 'engine-init';
       const willUseWorkerPool = canRunWorkerPool() && fileSizeMB >= ADAPTIVE_SYNC_THRESHOLD_BYTES / (1024 * 1024) && geometryKernel.kind === 'exact';
-      await trace.span('engine.init', () => Promise.all([
+      // Fetch load-only parser code beside the engine. A failed chunk load
+      // still leaves the main-thread parser available for this request.
+      const [, , parserBrowser] = await trace.span('engine.init', () => Promise.all([
         willUseWorkerPool ? (void prewarmSharedWasmModule(), Promise.resolve()) : geometryProcessor.init(),
         compactSizeForLoad().then((size) => { geometryProcessor.compactCellSize = size; }),
-      ])); if (isStale()) return;
+        import('@ifc-lite/parser/browser').catch((error: unknown) => {
+          console.warn('[useIfc] Parser worker code unavailable:', error);
+          return null;
+        }),
+      ]));
+      if (isStale()) return;
       loadStage = 'parse';
       // #924: RTC-invariant per-entity geometry fingerprints for model-compare.
       geometryProcessor.enableGeometryHashes();
@@ -1326,7 +1333,7 @@ export function useIfcLoader() {
       // (large-file entry path, issue #600), reuse it — no second copy.
       // `WorkerParser.isSupported()` checks COI, SAB and Worker availability.
       // The parser's UTF-8 reader handles SAB-backed views in Firefox too.
-      const useParserWorker = WorkerParser.isSupported();
+      const useParserWorker = parserBrowser?.WorkerParser.isSupported() ?? false;
       let sharedSource: SharedArrayBuffer | null = null;
       if (useParserWorker) {
         if (buffer instanceof SharedArrayBuffer) {
@@ -1434,11 +1441,11 @@ export function useIfcLoader() {
         memoryAccounting.recordPhase({ phase: 'parser-start' });
 
         const workerAttempt = (): Promise<IfcDataStore> => {
-          if (!useParserWorker || !sharedSource) {
+          if (!useParserWorker || !sharedSource || !parserBrowser) {
             return Promise.reject(new Error('parser worker disabled (no SAB / native file)'));
           }
           // Keep the existing non-deferred atom policy while qualifying source ownership.
-          const worker = new WorkerParser();
+          const worker = new parserBrowser.WorkerParser();
           workerParserInstance = worker;
           return worker.parseColumnar(sharedSource, {
             signal: metadataAbort.signal,

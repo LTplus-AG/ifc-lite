@@ -21,8 +21,12 @@ use serde_json::Value;
 
 use super::extract::is_unrepresentable_numeric;
 use super::jsval::JsVal;
+use super::live_members::LiveMember;
 use super::property_value::parse_property_value;
 use super::source::Source;
+
+/// `IfcPropertySet.HasProperties`.
+const HAS_PROPERTIES_SLOT: usize = 4;
 
 /// `PropertyValueType`.
 pub(crate) mod pvt {
@@ -213,21 +217,14 @@ impl<'s, 'a> BaseSets<'s, 'a> {
             let global_id = attrs.first().and_then(JsVal::as_str).unwrap_or("").to_string();
             let name = attrs.get(2).and_then(JsVal::as_str).unwrap_or("").to_string();
             let mut properties = Vec::new();
-            if let Some(JsVal::Arr(items)) = attrs.get(4) {
+            if let Some(JsVal::Arr(items)) = attrs.get(HAS_PROPERTIES_SLOT) {
                 for (index, item) in items.iter().enumerate() {
                     let JsVal::Num(n) = item else { continue };
                     let Some((pty, pattrs)) = self.src.entity(*n as u32) else { continue };
                     let pname = pattrs.first().and_then(JsVal::as_str).unwrap_or("");
-                    if pname.is_empty() {
-                        continue;
+                    if !pname.is_empty() {
+                        properties.push(self.row(pid, index, &pty, &pattrs, pname));
                     }
-                    let (ty, value, data_type) = if pty == "IFCCOMPLEXPROPERTY" {
-                        self.complex_values().get(&(pid, index)).cloned().unwrap_or_else(complex::budget_spent)
-                    } else {
-                        self.property_value(&pty, &pattrs)
-                    };
-                    let unit = explicit_unit(self.src, &pty, &pattrs);
-                    properties.push(Prop { name: pname.to_string(), ty, value, unit, data_type });
                 }
             }
             if !properties.is_empty() {
@@ -235,6 +232,32 @@ impl<'s, 'a> BaseSets<'s, 'a> {
             }
         }
         out
+    }
+
+    /// The rows of `members`, in member order, each read from where set `set`
+    /// lists it and named as the member is (#12585, `extractPsetMemberRows`).
+    pub(crate) fn member_rows(&self, set: u32, members: &[LiveMember]) -> Vec<Prop> {
+        let Some((_, attrs)) = self.src.entity(set) else { return Vec::new() };
+        let Some(JsVal::Arr(items)) = attrs.get(HAS_PROPERTIES_SLOT) else { return Vec::new() };
+        let mut rows = Vec::new();
+        for member in members {
+            let index = items.iter().position(|item| matches!(item, JsVal::Num(n) if *n as u32 == member.id));
+            if let (Some(index), Some((pty, pattrs))) = (index, self.src.entity(member.id)) {
+                rows.push(self.row(set, index, &pty, &pattrs, &member.name));
+            }
+        }
+        rows
+    }
+
+    /// One property row of set `set`, its member at `index` read under `name`.
+    fn row(&self, set: u32, index: usize, pty: &str, pattrs: &[JsVal], name: &str) -> Prop {
+        let (ty, value, data_type) = if pty == "IFCCOMPLEXPROPERTY" {
+            self.complex_values().get(&(set, index)).cloned().unwrap_or_else(complex::budget_spent)
+        } else {
+            self.property_value(pty, pattrs)
+        };
+        let unit = explicit_unit(self.src, pty, pattrs);
+        Prop { name: name.to_string(), ty, value, unit, data_type }
     }
 
     /// `parsePropertyValueWithComplex` for a non-complex property: an

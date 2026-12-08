@@ -792,6 +792,7 @@ export {
     extractGeoreferencingOnDemand,
     parsePropertyValue,
     extractPsetsFromIds,
+    extractPsetMemberRows,
     extractQsetsFromIds,
 } from './on-demand-extractors.js';
 

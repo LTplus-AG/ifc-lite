@@ -21,7 +21,7 @@ import { type PropertySetContext, getPropertySetName, getTypeOwnedHasPropertySet
 import { SharedSetDetachments, retainReusedSourceMembers, unmodifiedSourceMembers, editedSourceEnumerations, type SourceEnumeration, editedSourceMemberUnits } from './step-pset-copy-on-write.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
 import { overlayPropertyBase } from './step-overlay-property-base.js';
-import { renameBaseMembers } from './step-pset-member-renames.js';
+import { liveSetMembers } from './step-pset-live-members.js';
 import { collectTypeQuantitySources, projectTypeQuantityEdits } from './step-type-owned-quantities.js';
 
 /** The mutation groupings `export()` builds before the collection phase runs. */
@@ -178,8 +178,8 @@ export function collectPropertyAndQuantitySetMutations(
     const overlayBase = pass.isOverlayCreated(entityId)
       ? overlayPropertyBase(ctx, entityId, relDefinesByEntity.get(entityId)) : undefined;
     const sourceBase = overlayBase?.properties.length ? overlayBase.properties : undefined;
-    // A member the session renamed is listed under its new name, so an edit under its old one cannot reach it (#12585).
-    const { base, renames } = renameBaseMembers(ctx, mutationView, entityId, sourceSetOffers, sourceBase);
+    // Each regenerated row and what it reuses come from one live source member, by id (#12585).
+    const { base, live } = liveSetMembers(ctx, mutationView, entityId, sourceSetOffers, sourceBase);
     // Get the FULL mutated property sets for this entity (merged base + mutations)
     const allPsets = mutationView.getForEntity(entityId, base ? () => base : undefined);
     const relevantPsets = allPsets.filter((pset: PropertySet) => psetNames.has(pset.name));
@@ -208,10 +208,10 @@ export function collectPropertyAndQuantitySetMutations(
         continue;
       }
       sourceSetByName.set(psetName, psetId);
-      const renamed = renames.get(psetName);
-      sourceMembers.set(psetName, unmodifiedSourceMembers(ctx, mutationView, entityId, psetName, psetId, renamed));
-      sourceEnums.set(psetName, editedSourceEnumerations(ctx, mutationView, entityId, psetName, psetId, renamed));
-      sourceUnits.set(psetName, editedSourceMemberUnits(ctx, mutationView, entityId, psetName, psetId, renamed));
+      const members = live.get(psetName) ?? [];
+      sourceMembers.set(psetName, unmodifiedSourceMembers(mutationView, entityId, psetName, members));
+      sourceEnums.set(psetName, editedSourceEnumerations(ctx, mutationView, entityId, psetName, members));
+      sourceUnits.set(psetName, editedSourceMemberUnits(ctx, mutationView, entityId, psetName, members));
       const text = sourceSetText(ctx, psetId, false);
       if (text) sourceText.set(psetName, text);
     }

@@ -13,7 +13,7 @@
 import { readPropertySets, readTypeProperties } from './current-property-sets.js';
 import { propertyRecord, propertyReference } from './current-property-record.js';
 import type { MetadataReadView } from './effective-metadata-record.js';
-import { EntityExtractor } from './entity-extractor.js';
+import { EntityExtractor, type IfcEntity } from './entity-extractor.js';
 import { RelationshipType, resolvedTypeName } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
 import type { CollectedQuantity } from './quantity-collect.js';
@@ -87,6 +87,54 @@ import { complexPropertyListingValue } from './complex-property-store.js';
 // Property Set Extraction Helpers
 // ============================================================================
 
+/** The row of set `psetId`'s member at `index` (record `propEntity`), listed under `name`. */
+function propertyRow(
+    store: IfcDataStore,
+    extractor: EntityExtractor,
+    psetId: number,
+    index: number,
+    propEntity: IfcEntity,
+    name: string,
+    view?: MetadataReadView,
+): ExtractedProperty {
+    // A complex property is resolved once per store, against the
+    // model's budget, and shared by every entity listing its set (#7675).
+    const parsed = !view && propEntity.type.toUpperCase() === 'IFCCOMPLEXPROPERTY'
+        ? complexPropertyListingValue(store, extractor, psetId, index)
+        : parsePropertyValueWithComplex(store, extractor, propEntity, undefined, view);
+    const entry: ExtractedProperty = { name, type: parsed.type, value: parsed.value };
+    copyParsedExtras(entry, parsed);
+    const unit = resolvePropertyUnit(store, extractor, propEntity.type, propEntity.attributes || [], parsed.dataType, view);
+    if (unit) entry.unit = unit.symbol;
+    if (unit?.siScale !== undefined) entry.unitSiScale = unit.siScale;
+    if (unit?.siOffset !== undefined) entry.unitSiOffset = unit.siOffset;
+    return entry;
+}
+
+/**
+ * The source rows of `members` (a member's express id and the name to list it
+ * under), in member order, each read from where set `psetId` lists it: a member
+ * the set does not list, or whose record is unreadable, has no row. Each row is
+ * the one `extractPsetsFromIds` reads for that member.
+ */
+export function extractPsetMemberRows(
+    store: IfcDataStore,
+    extractor: EntityExtractor,
+    psetId: number,
+    members: ReadonlyArray<{ readonly id: number; readonly name: string }>,
+): ExtractedProperty[] {
+    const pset = propertyRecord(store, psetId, undefined, extractor);
+    const items = pset?.type.toUpperCase() === 'IFCPROPERTYSET' ? pset.attributes?.[4] : undefined;
+    const rows: ExtractedProperty[] = [];
+    if (!Array.isArray(items)) return rows;
+    for (const { id, name } of members) {
+        const index = items.findIndex((item) => propertyReference(item) === id);
+        const propEntity = index < 0 ? null : propertyRecord(store, id, undefined, extractor);
+        if (propEntity) rows.push(propertyRow(store, extractor, psetId, index, propEntity, name));
+    }
+    return rows;
+}
+
 /** Extract property sets from IDs, shared by instance- and type-level extraction. */
 export function extractPsetsFromIds(
     store: IfcDataStore,
@@ -111,26 +159,8 @@ export function extractPsetsFromIds(
                 if (propRef === null) continue;
                 const propEntity = propertyRecord(store, propRef, view, extractor);
                 if (!propEntity) continue;
-                const propAttrs = propEntity.attributes || [];
-                const propName = typeof propAttrs[0] === 'string' ? propAttrs[0] : '';
-                if (!propName) continue;
-
-                // A complex property is resolved once per store, against the
-                // model's budget, and shared by every entity listing its set (#7675).
-                const parsed = !view && propEntity.type.toUpperCase() === 'IFCCOMPLEXPROPERTY'
-                    ? complexPropertyListingValue(store, extractor, psetId, index)
-                    : parsePropertyValueWithComplex(store, extractor, propEntity, undefined, view);
-                const entry: ExtractedProperty = {
-                    name: propName,
-                    type: parsed.type,
-                    value: parsed.value,
-                };
-                copyParsedExtras(entry, parsed);
-                const unit = resolvePropertyUnit(store, extractor, propEntity.type, propAttrs, parsed.dataType, view);
-                if (unit) entry.unit = unit.symbol;
-                if (unit?.siScale !== undefined) entry.unitSiScale = unit.siScale;
-                if (unit?.siOffset !== undefined) entry.unitSiOffset = unit.siOffset;
-                properties.push(entry);
+                const propName = typeof propEntity.attributes?.[0] === 'string' ? propEntity.attributes[0] : '';
+                if (propName) properties.push(propertyRow(store, extractor, psetId, index, propEntity, propName, view));
             }
         }
 

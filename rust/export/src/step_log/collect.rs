@@ -18,7 +18,7 @@ use super::pass::Pass;
 use super::readers;
 use super::record::effective_record;
 use super::refs::{authored_refs, record_refs, Slot};
-use super::renames::rename_base_members;
+use super::live_members::live_set_members;
 
 /// What the generation phase consumes.
 #[derive(Default)]
@@ -148,14 +148,15 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> C
                 pass.rewritten.insert(entity);
             }
         }
-        // A member the session renamed is listed under its new name, so an edit under its old one cannot reach it (#12585).
-        let (base_sets, renames) = rename_base_members(pass, base.psets(entity), &offers);
+        // Each regenerated row and what it reuses come from one live source member, by id (#12585).
+        let sets = base.psets(entity);
+        let (base_sets, live) = live_set_members(pass, base, sets, &offers);
         let relevant: Vec<PSet> =
             psets_for(&pass.overlay, base_sets, entity).into_iter().filter(|s| names.contains(&s.name)).collect();
         let regenerated: HashSet<String> = relevant.iter().map(|s| s.name.clone()).collect();
         let mut reuse = ReuseByName::default();
         for (name, set) in &offers {
-            reuse.offer(pass, &regenerated, entity, name, *set, renames.get(name));
+            reuse.offer(pass, &regenerated, entity, name, *set, live.get(name).map_or(&[], Vec::as_slice));
         }
         if !relevant.is_empty() {
             out.new_psets.push((entity, relevant, reuse.members, reuse.enums, reuse.units));

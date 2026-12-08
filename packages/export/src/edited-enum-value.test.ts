@@ -406,4 +406,18 @@ describe('which source member an edited name reuses the enumeration of (#12585 r
     expect(out).toMatch(/IFCPROPERTYENUMERATEDVALUE\('Phase',\$,\(IFCLABEL\('EXISTING'\)\),#20\);/);
     expect(out).not.toMatch(/IFCPROPERTYSINGLEVALUE\('Phase'/);
   });
+
+  it.each([false, true])('keeps an unnamed member renamed onto a deleted sibling\'s name (view-aware base: %s)', async (viewAware) => {
+    const unnamed = FIXTURE.replace("#22=IFCPROPERTYSINGLEVALUE('Note'", "#25=IFCPROPERTYSINGLEVALUE('',$,IFCLABEL('kept'),$);\n#22=IFCPROPERTYSINGLEVALUE('Note'")
+      .replace('(#21,#22)', '(#21,#25,#22)');
+    const { store, view } = await setup(unnamed, viewAware);
+    view.setAttribute(25, 'Name', 'Note');
+    view.deleteEntity(22);
+    view.setProperty(8, 'Pset_WallCommon', 'Status', 'EXISTING', PropertyValueType.String);
+    const out = exportOf(store, view);
+    // The rows follow the members by id: #25 stays, under its new name, and only the deleted #22 leaves.
+    expect(out).toMatch(/IFCPROPERTYSET\('[^']+',\$,'Pset_WallCommon',\$,\(#\d+,#25\)\);/);
+    expect(out).toMatch(/^#25=IFCPROPERTYSINGLEVALUE\('Note',\$,IFCLABEL\('kept'\),\$\);/m);
+    expect(out).not.toMatch(/^#22=/m);
+  });
 });

@@ -36,6 +36,7 @@ import {
 import { AMBIGUOUS_ENUM_MEMBER } from './step-property-set-generators.js';
 import { isTypeClass } from './type-owned-psets.js';
 import { isOmittedFromPassOutput } from './step-omission-predicates.js';
+import type { LiveMember } from './step-pset-live-members.js';
 
 /** What `settle` reads to tell whether anything else still names a set. */
 export interface RelationIndex {
@@ -134,33 +135,25 @@ export class SharedSetDetachments {
 }
 
 /**
- * Source member ids by property name, in the same order as the base property
- * rows, a renamed member under its `renamed` name. Keep every untouched
- * occurrence when a file repeats a name.
+ * Source member ids by property name, for every live member whose property
+ * the session left unedited, in set order, so a repeated name keeps every
+ * occurrence.
  */
 export function unmodifiedSourceMembers(
-  ctx: PropertySetContext,
   view: MutablePropertyView,
   entityId: number,
   setName: string,
-  setId: number,
-  renamed?: ReadonlyMap<number, string>,
+  members: readonly LiveMember[],
 ): Map<string, number[]> {
-  const members = new Map<string, number[]>();
-  const extractor = ctx.entityExtractor;
-  if (!extractor || typeof view.getPropertyMutation !== 'function') return members;
-  for (const memberId of getPropertyIdsInSet(ctx, setId)) {
-    if (typeof view.isDeleted === 'function' && view.isDeleted(memberId)) continue;
-    // @raw-entity-enumeration-ok point lookup for a source member's decoded Name
-    const ref = ctx.dataStore.entityIndex.byId.get(memberId);
-    if (!ref || !ctx.isReadableSourceRef(ref)) continue;
-    const name = renamed?.get(memberId) ?? extractor.extractEntity(ref)?.attributes[0];
-    if (typeof name !== 'string' || view.getPropertyMutation(entityId, setName, name) !== undefined) continue;
-    const ids = members.get(name);
-    if (ids) ids.push(memberId);
-    else members.set(name, [memberId]);
+  const found = new Map<string, number[]>();
+  if (typeof view.getPropertyMutation !== 'function') return found;
+  for (const { id, name } of members) {
+    if (view.getPropertyMutation(entityId, setName, name) !== undefined) continue;
+    const ids = found.get(name);
+    if (ids) ids.push(id);
+    else found.set(name, [id]);
   }
-  return members;
+  return found;
 }
 
 /** An edited `IfcPropertyEnumeratedValue`'s enumeration: its reference, member tokens, optional unedited Unit ref, and any edit-declared dataType. */
@@ -173,8 +166,6 @@ export interface SourceEnumeration {
   readonly declaredDataType?: string | null;
 }
 
-/** `IfcProperty.Name`: a positional edit of this slot renames the member. */
-export const PROPERTY_NAME_SLOT = 0;
 /** `IfcPropertyEnumeration.EnumerationValues`: a positional edit of this slot changes what the enumeration allows. */
 const ENUMERATION_VALUES_SLOT = 1;
 /** `IfcPropertyEnumeration.Unit`: a positional edit of this slot changes the enumeration's unit. */
@@ -203,19 +194,15 @@ const STRING_ENUM_MEMBER = new Set(['IFCLABEL', 'IFCTEXT', 'IFCIDENTIFIER', 'IFC
  * naming the same `IfcPropertyEnumeration` when the new value is one of that
  * enumeration's values (`IfcPropertyEnumeratedValue` WR1). Only enumerations
  * of string members are carried; any other member kind, a missing
- * enumeration, a name several source members share (one name-based edit
- * reaches all of them) or a renamed member the base still lists under its
- * source name (a property edited under that name is not it) leaves the
- * property to the single-value path. `renamed` keys a member by the Name the
- * session gave it, as `renameBaseMembers` listed it (#12585).
+ * enumeration, or a name several live members share (one name-based edit
+ * reaches all of them) leaves the property to the single-value path.
  */
 export function editedSourceEnumerations(
   ctx: PropertySetContext,
   view: MutablePropertyView,
   entityId: number,
   setName: string,
-  setId: number,
-  renamed?: ReadonlyMap<number, string>,
+  members: readonly LiveMember[],
 ): Map<string, SourceEnumeration> {
   const found = new Map<string, SourceEnumeration>();
   const extractor = ctx.entityExtractor;
@@ -227,26 +214,22 @@ export function editedSourceEnumerations(
   const seen = new Set<string>();
   // getTypeMutations() copies the whole retype map, so take one snapshot per call and only once a member needs it.
   let retypes: ReturnType<MutablePropertyView['getTypeMutations']> | undefined;
-  for (const memberId of getPropertyIdsInSet(ctx, setId)) {
-    // @raw-entity-enumeration-ok point lookup for a source member's Name and EnumerationReference
-    const ref = ctx.dataStore.entityIndex.byId.get(memberId);
-    if (!ref || !ctx.isReadableSourceRef(ref)) continue;
-    const entity = extractor.extractEntity(ref);
-    const name = renamed?.get(memberId) ?? entity?.attributes[0];
-    if (!entity || typeof name !== 'string') continue;
+  for (const { id: memberId, name, cleared } of members) {
     // One name-based edit reaches every member of that name, so no one of them can say whose enumeration it keeps.
     if (seen.has(name)) { found.delete(name); continue; }
     seen.add(name);
-    if (entity.type.toUpperCase() !== 'IFCPROPERTYENUMERATEDVALUE') continue;
     const mutation = view.getPropertyMutation(entityId, setName, name);
     if (mutation === undefined) continue;
+    // @raw-entity-enumeration-ok point lookup for a source member's EnumerationReference
+    const ref = ctx.dataStore.entityIndex.byId.get(memberId);
+    const entity = ref && ctx.isReadableSourceRef(ref) ? extractor.extractEntity(ref) : null;
+    if (entity?.type.toUpperCase() !== 'IFCPROPERTYENUMERATEDVALUE') continue;
     const enumRef = entity.attributes[3];
     if (typeof enumRef !== 'number') continue;
-    // A member renamed where the base kept its source name is not the property edited under that name; one whose own EnumerationReference it edited names another enumeration than the source's.
-    if ((!renamed?.has(memberId) && attributeEdited(view, memberId, PROPERTY_NAME_SLOT, 'Name'))
-      || attributeEdited(view, memberId, ENUMERATION_REFERENCE_SLOT, 'EnumerationReference')) continue;
-    // A member the session retyped or deleted is no longer an enumerated value, whatever its source type says: an explicit retype stays a single value.
-    if (view.isDeleted(memberId) || (retypes ??= view.getTypeMutations()).has(memberId)) continue;
+    // A member whose Name the session cleared is not the property edited under that name; one whose own EnumerationReference it edited names another enumeration than the source's.
+    if (cleared || attributeEdited(view, memberId, ENUMERATION_REFERENCE_SLOT, 'EnumerationReference')) continue;
+    // A member the session retyped is no longer an enumerated value, whatever its source type says: an explicit retype stays a single value.
+    if ((retypes ??= view.getTypeMutations()).has(memberId)) continue;
     // An enumeration whose values the same session edited, retyped or deleted is not the one in the source: its allowed values are not these.
     if (view.isDeleted(enumRef) || (retypes ??= view.getTypeMutations()).has(enumRef)
       || attributeEdited(view, enumRef, ENUMERATION_VALUES_SLOT, 'EnumerationValues')) continue;
@@ -283,35 +266,30 @@ export function editedSourceEnumerations(
  * touch are referenced whole (see {@link unmodifiedSourceMembers}) and need
  * no entry. `IfcPropertyBoundedValue` keeps its `Unit` one slot later. A
  * repeated name lists every live occurrence in set order, `null` where that
- * occurrence carries no unit to keep, as the base lists the rows.
+ * occurrence carries no unit to keep, as the rows list them.
  */
 export function editedSourceMemberUnits(
   ctx: PropertySetContext,
   view: MutablePropertyView,
   entityId: number,
   setName: string,
-  setId: number,
-  renamed?: ReadonlyMap<number, string>,
+  members: readonly LiveMember[],
 ): Map<string, Array<number | null>> {
   const units = new Map<string, Array<number | null>>();
   const extractor = ctx.entityExtractor;
   if (!extractor || typeof view.getPropertyMutation !== 'function') return units;
-  for (const memberId of getPropertyIdsInSet(ctx, setId)) {
-    if (typeof view.isDeleted === 'function' && view.isDeleted(memberId)) continue;
-    // @raw-entity-enumeration-ok point lookup for a source member's Name and Unit
-    const ref = ctx.dataStore.entityIndex.byId.get(memberId);
-    if (!ref || !ctx.isReadableSourceRef(ref)) continue;
-    const entity = extractor.extractEntity(ref);
-    const name = renamed?.get(memberId) ?? entity?.attributes[0];
-    if (!entity || typeof name !== 'string') continue;
+  for (const { id: memberId, name, cleared } of members) {
     const mutation = view.getPropertyMutation(entityId, setName, name);
     if (mutation === undefined || mutation.unit !== undefined) continue;
-    const type = entity.type.toUpperCase();
+    // @raw-entity-enumeration-ok point lookup for a source member's Unit
+    const ref = ctx.dataStore.entityIndex.byId.get(memberId);
+    const entity = ref && ctx.isReadableSourceRef(ref) ? extractor.extractEntity(ref) : null;
+    const type = entity?.type.toUpperCase();
     const slot = type === 'IFCPROPERTYBOUNDEDVALUE' ? 4
       : type === 'IFCPROPERTYSINGLEVALUE' || type === 'IFCPROPERTYLISTVALUE' ? 3 : -1;
-    const unitRef = slot >= 0 ? entity.attributes[slot] : undefined;
-    // A member renamed where the base kept its source name is not the property edited under that name.
-    const unit = typeof unitRef === 'number' && (renamed?.has(memberId) || !attributeEdited(view, memberId, PROPERTY_NAME_SLOT, 'Name')) ? unitRef : null;
+    const unitRef = slot >= 0 ? entity?.attributes[slot] : undefined;
+    // A member whose Name the session cleared is not the property edited under that name.
+    const unit = typeof unitRef === 'number' && !cleared ? unitRef : null;
     const list = units.get(name);
     if (list) list.push(unit);
     else units.set(name, [unit]);

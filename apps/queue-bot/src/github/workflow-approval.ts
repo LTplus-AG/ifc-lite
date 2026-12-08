@@ -10,13 +10,27 @@ import type { GitHubClient } from './client.js';
 export interface WorkflowApprovalAnchor {
   commentId: number;
   atHeadSha: string;
-  verifiedHeadSha?: string;
+  comparison?: { headSha: string; unchanged: boolean };
+}
+
+type CompareWorkflows = (approved: string, head: string) => Promise<boolean | undefined>;
+
+const MAX_WORKFLOW_COMPARES_PER_TICK = 8;
+const QUEUE_ACTION_REQUEST_RESERVE = 10;
+
+/** Called after required reads so optional comparisons leave room for queue actions. */
+export function workflowComparisonBudget(client: GitHubClient, api: string): CompareWorkflows {
+  let remaining = MAX_WORKFLOW_COMPARES_PER_TICK;
+  return async (approved, head) => {
+    if (remaining === 0 || client.remainingBudget <= QUEUE_ACTION_REQUEST_RESERVE) return undefined;
+    remaining--;
+    return workflowsUnchanged(client, api, approved, head);
+  };
 }
 
 /** Keep the original approved SHA while the same maintainer comment is visible. */
 export async function carryWorkflowApproval(
-  client: GitHubClient,
-  api: string,
+  compare: CompareWorkflows,
   pr: PrState,
   policy: QueuePolicy,
   prior: WorkflowApprovalAnchor | undefined,
@@ -30,12 +44,18 @@ export async function carryWorkflowApproval(
   if (prior?.commentId !== approval.commentId) return undefined;
   if (policy.readiness.workflowChanges === 'allow' || !pr.changesFiles.some(isWorkflowPath)) return prior;
 
-  if (prior.atHeadSha === pr.headSha || prior.verifiedHeadSha === pr.headSha ||
-      await workflowsUnchanged(client, api, prior.atHeadSha, pr.headSha)) {
-    pr.workflowApproval = { ...approval, atHeadSha: prior.atHeadSha, verifiedHeadSha: pr.headSha };
-    return { ...prior, verifiedHeadSha: pr.headSha };
+  if (prior.atHeadSha === pr.headSha) {
+    pr.workflowApproval = { ...approval, atHeadSha: prior.atHeadSha };
+    return prior;
   }
-  return prior;
+  const unchanged = prior.comparison?.headSha === pr.headSha
+    ? prior.comparison.unchanged
+    : await compare(prior.atHeadSha, pr.headSha);
+  if (unchanged === undefined) return prior;
+  if (unchanged) {
+    pr.workflowApproval = { ...approval, atHeadSha: prior.atHeadSha, verifiedHeadSha: pr.headSha };
+  }
+  return { ...prior, comparison: { headSha: pr.headSha, unchanged } };
 }
 
 function isWorkflowPath(path: string): boolean {

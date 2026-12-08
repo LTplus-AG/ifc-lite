@@ -246,11 +246,74 @@ describe('readWorld', () => {
     expect(readiness(afterPush.world.prs[0], POLICY)).toMatchObject(expected);
     expect(gh.calls('GET', compare)).toHaveLength(1);
 
-    if (ready) {
-      const sameHead = await readWorld({ ...input, cursor: { ...cursor, heads: afterPush.heads } });
-      expect(readiness(sameHead.world.prs[0], POLICY)).toEqual({ ready: true });
-      expect(gh.calls('GET', compare)).toHaveLength(1);
+    const sameHead = await readWorld({ ...input, cursor: { ...cursor, heads: afterPush.heads } });
+    expect(readiness(sameHead.world.prs[0], POLICY)).toMatchObject(expected);
+    expect(gh.calls('GET', compare)).toHaveLength(1);
+  });
+
+  it('defers comparisons past the per-tick cap and checks them on the next tick (#13116)', async () => {
+    const { gh, client } = harness();
+    const approved = Array.from({ length: 9 }, (_, i) => rawPr(i + 1, {
+      comments: { nodes: [comment(i + 1, '/queue approve-workflows', 'louistrue')] },
+      files: { pageInfo: { hasNextPage: false }, nodes: [{ path: '.github/workflows/test.yml' }] },
+    }));
+    const prs = [...approved];
+    scriptRepo(gh, { prs });
+    const input = { client, repo: REPO, memory: emptyMemory(), now: NOW };
+    const cursor = {
+      ...CURSOR,
+      seen: approved.map((pr) => pr.number),
+      heads: Object.fromEntries(approved.map((pr) => [pr.number, { sha: pr.headRefOid, at: CURSOR.since }])),
+    };
+    const beforePush = await readWorld({ ...input, cursor });
+    for (const [i, old] of approved.entries()) {
+      const next = rawPr(i + 101, { number: old.number, comments: old.comments, files: old.files });
+      prs[i] = next;
+      gh.on('GET', `${API}/compare/${old.headRefOid}...${next.headRefOid}`, {
+        status: 200,
+        body: { files: [], merge_base_commit: { sha: old.headRefOid } },
+      });
     }
+
+    // Leave only one optional request above the ten requests reserved for actions.
+    client.beginTick(beforePush.requests + 11);
+    const limited = await readWorld({ ...input, cursor: { ...cursor, heads: beforePush.heads } });
+    expect(client.remainingBudget).toBe(10);
+    expect(limited.world.prs.map((pr) => readiness(pr, POLICY).ready)).toEqual([true, ...Array(8).fill(false)]);
+
+    client.beginTick(150);
+    const capped = await readWorld({ ...input, cursor: { ...cursor, heads: beforePush.heads } });
+    expect(capped.world.prs.map((pr) => readiness(pr, POLICY).ready)).toEqual([...Array(8).fill(true), false]);
+    expect(gh.calls('GET', /\/compare\//)).toHaveLength(9); // one limited tick, eight in this tick
+
+    client.beginTick();
+    const drained = await readWorld({ ...input, cursor: { ...cursor, heads: capped.heads } });
+    expect(drained.world.prs.every((pr) => readiness(pr, POLICY).ready)).toBe(true);
+    expect(gh.calls('GET', /\/compare\//)).toHaveLength(10);
+  });
+
+  it('holds a pushed PR when 30 newer comments hide the approval (#13116)', async () => {
+    const { gh, client } = harness();
+    const approved = rawPr(5, {
+      comments: { nodes: [comment(3, '/queue approve-workflows', 'louistrue')] },
+      files: { pageInfo: { hasNextPage: false }, nodes: [{ path: '.github/workflows/test.yml' }] },
+    });
+    const prs = [approved];
+    scriptRepo(gh, { prs });
+    const input = { client, repo: REPO, memory: emptyMemory(), now: NOW };
+    const cursor = { ...CURSOR, seen: [3], heads: { '5': { sha: approved.headRefOid, at: CURSOR.since } } };
+    const beforePush = await readWorld({ ...input, cursor });
+    expect(readiness(beforePush.world.prs[0], POLICY)).toEqual({ ready: true });
+
+    prs[0] = rawPr(6, {
+      number: 5,
+      files: approved.files,
+      comments: { nodes: Array.from({ length: 30 }, (_, i) => comment(i + 4, 'Review follow-up', 'dev', '2026-12-01T11:45:00Z')) },
+    });
+    const afterPush = await readWorld({ ...input, cursor: { ...cursor, heads: beforePush.heads } });
+    expect(readiness(afterPush.world.prs[0], POLICY)).toMatchObject({ ready: false, rule: 'workflow-change' });
+    expect(afterPush.heads?.['5'].workflowApproval).toBeUndefined();
+    expect(gh.calls('GET', /\/compare\//)).toHaveLength(0);
   });
 
   it('reads control-issue commands when the policy names one', async () => {

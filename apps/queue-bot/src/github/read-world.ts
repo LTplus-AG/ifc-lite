@@ -52,7 +52,7 @@ import {
   type RawWorldPage,
 } from './read-world-query.js';
 import { readRuns } from './read-runs.js';
-import { carryWorkflowApproval, type WorkflowApprovalAnchor } from './workflow-approval.js';
+import { carryWorkflowApproval, workflowComparisonBudget, type WorkflowApprovalAnchor } from './workflow-approval.js';
 
 export const POLICY_PATH = '.github/queue-bot.yml';
 
@@ -142,9 +142,6 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
     const state = toPrState(raw, seenAt(raw));
     if (raw.files.pageInfo.hasNextPage) state.changesFiles = await listFiles(client, api, raw.number);
     if (state.headRepoIsFork) state.forkWorkflowsApproved = await forkRunsApproved(client, api, state.headSha);
-    const key = String(raw.number);
-    const approval = await carryWorkflowApproval(client, api, state, policy, opts.cursor.heads?.[key]?.workflowApproval);
-    if (approval) heads[key].workflowApproval = approval;
     prs.push(state);
     meta.set(raw.number, { title: raw.title, body: raw.body, author: raw.author?.login ?? null });
     for (const c of state.grokCommits ?? []) commits.push({ pr: raw.number, sha: c.sha, run: c.grokRun });
@@ -158,6 +155,13 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   ];
   const runs = await readRuns(client, api, memory, policy.queueRef.requiredChecks, policy.queueRef.failFastJobs);
   const switches = await readSwitches(client, api, policy);
+
+  const compare = workflowComparisonBudget(client, api);
+  for (const pr of prs) {
+    const key = String(pr.number);
+    const approval = await carryWorkflowApproval(compare, pr, policy, opts.cursor.heads?.[key]?.workflowApproval);
+    if (approval) heads[key].workflowApproval = approval;
+  }
 
   const world: World = { now, base: { ref: 'main', ...base }, policy, switches, prs, queueRefs, runs, commands, memory };
   return { world, meta, grokCommits: commits, requests: client.stats.sent - before, heads };

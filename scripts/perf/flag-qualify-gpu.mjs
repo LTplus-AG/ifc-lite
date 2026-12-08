@@ -277,7 +277,9 @@ export async function runArm({ dist, model, arm, dir, timeoutMs }) {
     if (!load.ok) return record;
     const { page, context } = session;
     record.forced = await page.evaluate(() => globalThis.__IFC_LITE_QUALIFY_FLAGS__ ?? null);
-    await page.waitForFunction(() => globalThis.__ifc_lite_scene_settled__?.() === true, null, { timeout: 300000 });
+    // A completed frame too: the renderer sizes its screen targets (the HDR scene target among them) when it renders.
+    await page.waitForFunction(() => globalThis.__ifc_lite_scene_settled__?.() === true && globalThis.__ifc_lite_render_frame__?.() != null,
+      null, { timeout: 300000 });
     const cdp = await context.newCDPSession(page);
     await cdp.send('Performance.enable').catch(() => null);
     const heap = await cdp.send('Performance.getMetrics').then((m) => m.metrics.find((x) => x.name === 'JSHeapUsedSize')?.value ?? null).catch(() => null);

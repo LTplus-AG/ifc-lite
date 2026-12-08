@@ -52,8 +52,8 @@ export function forgetAppliedRenderPaths(): void {
 /**
  * Renderer construction options for the viewport. `?perf.rasterHdr=1` routes
  * scene colour through the renderer's `rgba16float` target and resolve pass
- * (#12435), so `scripts/perf/flag-qualify.mjs --flags rasterHdr` can qualify
- * it on real models. OFF by default; read once, when the renderer is built.
+ * (#12435), so the flag-qualify harness (`scripts/perf/flag-qualify.md`) can
+ * qualify it on real models. OFF by default; read once, when the renderer is built.
  */
 export function viewportRendererOptions(): { rasterHdr: boolean } {
   return { rasterHdr: isPerfFlagOn(readPerfFlag('rasterHdr')) };

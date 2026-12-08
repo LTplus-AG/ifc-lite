@@ -226,6 +226,18 @@ describe('an edited property set keeps its GlobalId (#12616)', () => {
     expectNoGlobalIdTwice(text);
   });
 
+  it('a seeded export keeps an edited quantity set\'s GlobalId and draws no copy of it for a new set', async () => {
+    const saved = await exportEdited(SOURCE, (v) => v.setQuantity(OTHER_WALL, 'Qto_New_A', 'Length', 1, QuantityType.Length), seededRandom(8453));
+    const text = await exportEdited(saved, (v) => {
+      v.setQuantity(OTHER_WALL, 'Qto_New_A', 'Length', 3, QuantityType.Length);
+      addPset(v);
+    }, seededRandom(8453));
+    expect(globalIdOf(recordsOf(text, 'IFCELEMENTQUANTITY', 'Qto_New_A')[0]))
+      .toBe(globalIdOf(recordsOf(saved, 'IFCELEMENTQUANTITY', 'Qto_New_A')[0]));
+    expect(recordsOf(text, 'IFCPROPERTYSET', 'Pset_New_B')).toHaveLength(1);
+    expectNoGlobalIdTwice(text);
+  });
+
   it('a merge of the edited model alone keeps the GlobalId, as nothing can unify with it', async () => {
     const store = await parse(SOURCE);
     const view = editedView(store, (v) => v.setProperty(WALL, 'Pset_Own', 'A', 'changed', PropertyValueType.Label));

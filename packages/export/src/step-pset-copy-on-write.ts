@@ -267,7 +267,7 @@ function sourceGlobalIdOf(ctx: PropertySetContext, id: number): string | null {
 
 function withheldSourceGlobalIds(pass: ExportPass, ctx: PropertySetContext): Set<string> {
   const guids = new Set<string>();
-  for (const { replaces } of pass.newPropertySets) {
+  for (const { replaces } of [...pass.newPropertySets, ...pass.newQuantitySets]) {
     for (const source of replaces.values()) {
       if (!source) continue;
       for (const id of [source.setId, ...source.relIds]) {

@@ -30,7 +30,7 @@ END-ISO-10303-21;`;
 
 const annotationLine = (entityId: number, x1: number, y1: number, x2: number, y2: number): DrawingLine => ({
   line: { start: { x: x1, y: y1 }, end: { x: x2, y: y2 } },
-  category: 'silhouette', visibility: 'visible', entityId, ifcType: 'IfcAnnotation', depth: 0,
+  category: 'silhouette', visibility: 'visible', entityId, ifcType: 'IfcAnnotation', modelIndex: 0, depth: 0,
 });
 
 function drawing(lines: DrawingLine[]): Drawing2D {

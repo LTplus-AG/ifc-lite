@@ -18,6 +18,10 @@
  * the union must ADD classes without moving the answer for a class the pin
  * already knew — a diff fingerprint is derived from these names, so a changed
  * answer on an IFC4 class would move every hash in every stored identity map.
+ *
+ * A class both schemas carry is named in the file's own schema (#13101): IFC4X3
+ * appended `PredefinedType` to `IfcAnnotation`, and naming it through the IFC4
+ * pin dropped that slot on every IFC4X3 file.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -35,15 +39,43 @@ DATA;
 #50= IFCCOURSE('0COUR00000000000000000',$,'Base course',$,$,$,$,'c1',.PAVING.);
 #51= IFCSIGNAL('0SIGN00000000000000000',$,'Signal',$,$,$,$,'s1',.VISUAL.);
 #52= IFCBUILDINGELEMENTPROXY('0PROX00000000000000000',$,'Marker',$,$,$,$,'x1',.ELEMENT.);
+#53= IFCANNOTATION('0Dim00000000000000002',$,'D2',$,$,$,$,.DIMENSION.);
+#54= IFCPROPERTYSINGLEVALUE('Width','spec',IFCLENGTHMEASURE(0.5),$);
 ENDSEC;
 END-ISO-10303-21;
 `;
 
-async function attributesById(): Promise<Map<number, Map<string, unknown>>> {
-  const bytes = new TextEncoder().encode(IFC4X3_MODEL);
+const IFC4_MODEL = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('m','2026',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1= IFCPROJECT('0PROJ00000000000000000',$,'Proj',$,$,$,$,$,$);
+#53= IFCANNOTATION('0Dim00000000000000002',$,'D2',$,'dim',$,$);
+#54= IFCPROPERTYSINGLEVALUE('Width','desc',IFCLENGTHMEASURE(0.5),$);
+ENDSEC;
+END-ISO-10303-21;
+`;
+
+const IFC2X3_MODEL = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('m','2026',(''),(''),'','','');
+FILE_SCHEMA(('IFC2X3'));
+ENDSEC;
+DATA;
+#52= IFCBUILDINGELEMENTPROXY('0PROX00000000000000000',$,'Marker',$,$,$,$,'x1',.ELEMENT.);
+ENDSEC;
+END-ISO-10303-21;
+`;
+
+async function attributesById(model = IFC4X3_MODEL, ids = [50, 51, 52, 53, 54]): Promise<Map<number, Map<string, unknown>>> {
+  const bytes = new TextEncoder().encode(model);
   const store = await new IfcParser().parseColumnar(bytes.buffer as ArrayBuffer);
   const byId = new Map<number, Map<string, unknown>>();
-  for (const id of [50, 51, 52]) {
+  for (const id of ids) {
     byId.set(
       id,
       new Map(extractAllEntityAttributes(store, id).map((a) => [a.name, a.value])),
@@ -78,5 +110,32 @@ describe('extractAllEntityAttributes across the bundled schema union', () => {
     expect(byId.get(52)?.get('PredefinedType')).toBe('ELEMENT');
     expect(byId.get(52)?.get('Name')).toBe('Marker');
     expect(byId.get(52)?.get('Tag')).toBe('x1');
+  });
+
+  it('names IFC4X3 slots on a class IFC4 also has, from the file schema (#13101)', async () => {
+    const byId = await attributesById();
+
+    // IFC4 `IfcAnnotation` has 7 attributes; IFC4X3 appends PredefinedType.
+    expect(byId.get(53)?.get('PredefinedType')).toBe('DIMENSION');
+    expect(byId.get(53)?.get('Name')).toBe('D2');
+    // IFC4X3 renamed IfcProperty.Description to Specification.
+    expect(byId.get(54)?.get('Specification')).toBe('spec');
+    expect(byId.get(54)?.has('Description')).toBe(false);
+  });
+
+  it('leaves an IFC4 file named exactly as the IFC4 schema says (#13101)', async () => {
+    const byId = await attributesById(IFC4_MODEL, [53, 54]);
+
+    expect([...(byId.get(53)?.entries() ?? [])]).toEqual([['Name', 'D2'], ['ObjectType', 'dim']]);
+    expect(byId.get(54)?.get('Description')).toBe('desc');
+    expect(byId.get(54)?.has('Specification')).toBe(false);
+  });
+
+  it('names an IFC2X3 record in the IFC2X3 layout, not the IFC4 one (#13101)', async () => {
+    const byId = await attributesById(IFC2X3_MODEL, [52]);
+
+    // IFC2X3 proxies carry CompositionType where IFC4 has PredefinedType.
+    expect(byId.get(52)?.get('CompositionType')).toBe('ELEMENT');
+    expect(byId.get(52)?.has('PredefinedType')).toBe(false);
   });
 });

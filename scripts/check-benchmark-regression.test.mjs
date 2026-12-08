@@ -105,3 +105,12 @@ test('PR #13126: a missing comparable pool timing remains a hard lost-metric fau
   // @source-text-assertion-ok the checker's stdout and the report it writes are the artefact under test, not source text.
   assert.match(result.output, /sample\.ifc :: firstBatchWaitMs/);
 });
+
+test('PR #13126: a baseline that never recorded the first-batch timing is not a route mismatch', () => {
+  const { firstBatchWaitMs: _dropped, ...partialMetrics } = metrics();
+  const result = invokeChecker({
+    current: current(125, 'fast-path-claim'),
+    baseline: { ...baseline(), metrics: partialMetrics },
+  });
+  assert.doesNotMatch(result.output, /had a different route/);
+});

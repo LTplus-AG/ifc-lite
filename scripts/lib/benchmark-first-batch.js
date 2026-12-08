@@ -19,7 +19,11 @@ export function firstBatchSource(result) {
   return legacySource(result?.metrics);
 }
 
-/** Missing current provenance stays comparable so a lost baseline metric remains a fault. */
+/**
+ * Missing current provenance stays comparable so a lost baseline metric remains a fault.
+ * A baseline that never recorded the metric has no route; the row falls through to the
+ * ordinary missing-baseline handling instead of reading as a route mismatch.
+ */
 export function firstBatchComparable(currentSource, baselineSource) {
-  return currentSource === null || currentSource === baselineSource;
+  return currentSource === null || baselineSource === null || currentSource === baselineSource;
 }

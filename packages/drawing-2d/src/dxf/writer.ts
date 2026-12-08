@@ -53,7 +53,7 @@ import { dxfSegmentKey, fmt } from './coincident.js';
 import type { Point2D } from '../types.js';
 
 /** Line style resolved to a DXF linetype. `dashed` maps to the `DASHED` LTYPE. */
-export type DxfLinetype = 'CONTINUOUS' | 'DASHED';
+export type DxfLinetype = 'CONTINUOUS' | 'DASHED' | 'CENTER';
 
 /** Horizontal text justification (subset of DXF group 72). */
 export type DxfTextHAlign = 'left' | 'center' | 'right';
@@ -329,7 +329,8 @@ export class DxfWriter {
   }
 
   private buildLtypeTable(): string {
-    let s = '0\nTABLE\n2\nLTYPE\n70\n2\n';
+    const usesCenter = [...this.layers.values()].some((l) => l.linetype === 'CENTER');
+    let s = '0\nTABLE\n2\nLTYPE\n70\n' + (usesCenter ? 3 : 2) + '\n';
     s += '0\nLTYPE\n2\nCONTINUOUS\n70\n0\n3\nSolid line\n72\n65\n73\n0\n40\n0.0\n';
     // Dash 0.2, gap 0.1 (metres) — a reasonable default at typical drawing
     // scale. R12 pattern elements are plain `49` lengths; group 74
@@ -338,6 +339,8 @@ export class DxfWriter {
     s +=
       '0\nLTYPE\n2\nDASHED\n70\n0\n3\nDashed line\n72\n65\n73\n2\n40\n0.3\n' +
       '49\n0.2\n49\n-0.1\n';
+    // Chain-dotted (long dash, dot) for design-grid axes (#12776).
+    if (usesCenter) s += '0\nLTYPE\n2\nCENTER\n70\n0\n3\nCenter line\n72\n65\n73\n4\n40\n1.0\n49\n0.6\n49\n-0.1\n49\n0.05\n49\n-0.1\n';
     s += '0\nENDTAB\n';
     return s;
   }

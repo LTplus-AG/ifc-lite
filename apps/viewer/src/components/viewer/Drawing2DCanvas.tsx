@@ -22,6 +22,7 @@ import type { DxfUnderlayRenderData } from '@/hooks/useDxfUnderlay';
 import type { AnnotationFill2D, AnnotationText2D } from '@/hooks/useSymbolicAnnotations';
 import type { ScanBandPoint } from '@/hooks/scanSectionMath';
 import { drawScanSectionScreenSpace } from './drawing/scanSectionCanvas';
+import { drawGridSymbols } from './drawing/gridSymbolsCanvas';
 import { drawMeasurements2D } from './drawing/drawMeasure2D';
 import { drawDimensions2D, sheetViewportScreenRect, type DimensionScene, type ScreenClipRect } from './drawing/drawDimensions2D';
 import { lineCullBox, lineInCullBox } from '@/lib/drawing2d-markup/drawing-line-cull';
@@ -753,6 +754,8 @@ export function Drawing2DCanvas({
           ctx.setLineDash([]);
         }
 
+        drawGridSymbols(ctx, drawing.gridSymbols, modelToScreen, '#000000', 1); // design grid (#12776)
+
         // IFC annotation overlay (issue #812)
         drawIfcAnnotationsScreenSpace(
           ctx,
@@ -1146,6 +1149,7 @@ export function Drawing2DCanvas({
       // ctx.scale applied above (which would inverse-scale everything).
       const directScaleX = sectionAxis === 'side' ? -transform.scale : transform.scale;
       const directScaleY = sectionAxis === 'down' ? transform.scale : -transform.scale;
+      drawGridSymbols(ctx, drawing.gridSymbols, (x, y) => ({ x: x * directScaleX + transform.x, y: y * directScaleY + transform.y }), paperTheme.ink, 1); // design grid (#12776)
       drawIfcAnnotationsScreenSpace(
         ctx,
         ifcAnnotationLines,

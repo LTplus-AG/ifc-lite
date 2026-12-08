@@ -20,6 +20,7 @@ import {
   renderFrame,
   renderTitleBlock,
   exportToDXF,
+  gridSymbolLayerSvg,
   formatScaleFactorLabel,
   makeEntityKey, isPolygonCutLine, entityIdAttr, escapeXml, svgNum,
   type Drawing2D,
@@ -431,6 +432,7 @@ export function createDrawingExport({
     }
 
     svg += elementTagsSvg(resolvedElementTags(drawing), (x, y) => ({ x: flipX ? -x : x, y: flipY ? -y : y }), mmToModel(3.5));
+    svg += gridSymbolLayerSvg(drawing.gridSymbols ?? [], (p) => ({ x: flipX ? -p.x : p.x, y: flipY ? -p.y : p.y }), 1, mmToModel(0.25)); // design grid (#12776)
     svg += dimensionsToSvg(dims, (x, y) => ({ x: flipX ? -x : x, y: flipY ? -y : y }), mmToModel);
     svg += '</svg>';
     return { svg, warnings: cutPolygonWarnings(styledPolygons) };
@@ -598,6 +600,7 @@ export function createDrawingExport({
       );
     }
 
+    svg += gridSymbolLayerSvg(drawing.gridSymbols ?? [], (p) => modelToPaper(p.x, p.y), scaleFactor, 0.25); // design grid (#12776)
     svg += elementTagsSvg(resolvedElementTags(drawing), modelToPaper, 3.5);
     svg += dimensionsToSvg(dimensionGraphicsAt(1000 / scaleFactor, { flipX, flipY }), modelToPaper, (mm) => mm);
     svg += '  </g>\n\n';

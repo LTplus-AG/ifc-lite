@@ -1,0 +1,51 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import { GRID_DASH_PATTERN, type GridSymbol } from '@ifc-lite/drawing-2d';
+
+/**
+ * Paints the design grid (#12776) in screen space: chain-dotted axis, a circle per
+ * bubble and the tag centred in it. `toScreen` maps drawing space to canvas pixels;
+ * a bubble's radius follows from the distance it maps one drawing metre to.
+ */
+export function drawGridSymbols(
+  ctx: CanvasRenderingContext2D,
+  symbols: readonly GridSymbol[] | undefined,
+  toScreen: (x: number, y: number) => { x: number; y: number },
+  ink: string,
+  lineWidthPx = 1,
+): void {
+  if (!symbols?.length) return;
+  const origin = toScreen(0, 0);
+  const unit = toScreen(1, 0);
+  const pxPerMetre = Math.hypot(unit.x - origin.x, unit.y - origin.y);
+  if (!(pxPerMetre > 0)) return;
+  ctx.save();
+  ctx.strokeStyle = ink;
+  ctx.fillStyle = ink;
+  ctx.lineWidth = lineWidthPx;
+  for (const { line, bubbles, tag, tagHeight } of symbols) {
+    const a = toScreen(line.start.x, line.start.y);
+    const b = toScreen(line.end.x, line.end.y);
+    if (![a.x, a.y, b.x, b.y].every(Number.isFinite)) continue;
+    ctx.setLineDash(GRID_DASH_PATTERN.map((n) => n * lineWidthPx));
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    for (const bubble of bubbles) {
+      const c = toScreen(bubble.center.x, bubble.center.y);
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, bubble.radius * pxPerMetre, 0, Math.PI * 2);
+      ctx.stroke();
+      if (!tag) continue;
+      ctx.font = `${Math.max(6, tagHeight * pxPerMetre * 1.4)}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(tag, c.x, c.y);
+    }
+  }
+  ctx.restore();
+}

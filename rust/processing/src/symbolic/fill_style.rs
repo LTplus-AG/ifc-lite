@@ -126,13 +126,12 @@ fn read_hatching(
             IfcType::IfcOneDirectionRepeatFactor | IfcType::IfcTwoDirectionRepeatFactor => {
                 decoder
                     .decode_by_id(factor.ref_at(slot::IfcOneDirectionRepeatFactor::REPEAT_FACTOR)?)
-                    .ok()?
+                    .ok()
+                    // A repeat factor wrapping anything else is malformed.
+                    .filter(|v| v.ifc_type == IfcType::IfcVector)?
             }
             _ => return None,
         };
-        if vector.ifc_type != IfcType::IfcVector {
-            return None; // a repeat factor wrapping anything else is malformed
-        }
         // The canonical direction read: 2 or 3 finite ratios, no defaulted component.
         let [rx, ry, rz] = decoder
             .direction3(vector.ref_at(slot::IfcVector::ORIENTATION)?)

@@ -74,15 +74,15 @@ describe('annotation text channel', () => {
 
   it('layer: the glyph height scales across the baseline, not along it', () => {
     const stretch = (p: { x: number; y: number }) => ({ x: 3 * p.x, y: p.y });
-    const sizes = (svg: string) => [...svg.matchAll(/font-size="([\d.]+)"/g)].map((m) => Number(m[1]));
+    const sizeOf = (direction: { x: number; y: number }, map = stretch) =>
+      Number(createAnnotationTextLayer([{ ...label, height: 1, direction }], map).match(/font-size="([\d.]+)"/)![1]);
     // Along the baseline the stretch only widens the line; across it, it scales the height.
-    expect(sizes(createAnnotationTextLayer([{ ...label, height: 1 }], stretch))).toEqual([1]);
-    expect(sizes(createAnnotationTextLayer([{ ...label, height: 1, direction: { x: 0, y: 1 } }], stretch))).toEqual([3]);
+    expect(sizeOf({ x: 1, y: 0 })).toBe(1);
+    expect(sizeOf({ x: 0, y: 1 })).toBe(3);
     // A diagonal baseline: mapped area over mapped baseline length, as the DXF writer does.
-    const [diag] = sizes(createAnnotationTextLayer([{ ...label, height: 1, direction: { x: 1, y: 1 } }], stretch));
-    expect(diag).toBeCloseTo(3 / Math.sqrt(5), 3);
+    expect(sizeOf({ x: 1, y: 1 })).toBeCloseTo(3 / Math.sqrt(5), 3);
     // A mirror keeps the size.
-    expect(sizes(createAnnotationTextLayer([{ ...label, height: 1 }], (p) => ({ x: p.x, y: -p.y })))).toEqual([1]);
+    expect(sizeOf({ x: 1, y: 0 }, (p) => ({ x: p.x, y: -p.y }))).toBe(1);
   });
 
   it('layer: rotation follows the mapped baseline, escapes markup, preserves authored whitespace, skips blanks', () => {

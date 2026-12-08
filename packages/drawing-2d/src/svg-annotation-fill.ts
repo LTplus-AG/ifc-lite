@@ -80,10 +80,9 @@ export function createAnnotationFillLayer(
     } else {
       const a = (style.angle * Math.PI) / 180;
       // Pitch and line width are across the lines, so they scale by the output length across them.
-      const { from: o, tip, along, across } = mappedFrame(fill.polygon.outer[0], Math.cos(a), Math.sin(a), map);
+      const { from: o, angleDeg: turn, along, across } = mappedFrame(fill.polygon.outer[0], { x: Math.cos(a), y: Math.sin(a) }, map);
       const pitch = Math.abs(style.spacing) * across;
       if (!(pitch > 1e-9) || !Number.isFinite(pitch) || !(along > 0)) continue;
-      const turn = (Math.atan2(tip.y - o.y, tip.x - o.x) * 180) / Math.PI;
       const width = style.lineWidth && style.lineWidth > 0 ? style.lineWidth * across : pitch * DEFAULT_HATCH_WIDTH;
       // The lines run through the region's first boundary point, as on the
       // canvas, so the screen and the file put them in the same places.

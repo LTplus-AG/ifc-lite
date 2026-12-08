@@ -37,8 +37,7 @@ export function writeAnnotationTexts(
   for (const t of texts) {
     if (!t.value.trim()) continue;
     // `DXFText.height` is perpendicular to the mapped baseline.
-    const len = Math.hypot(t.direction.x, t.direction.y) || 1;
-    const scale = mappedFrame(t.at, t.direction.x / len, t.direction.y / len, map).across;
+    const scale = mappedFrame(t.at, t.direction, map).across;
     const height = Number.isFinite(scale) && scale > 0 ? t.height * scale : t.height;
     writeText(writer, {
       position: t.at, text: t.value, height, direction: t.direction, hAlign: t.hAlign, vAlign: t.vAlign,

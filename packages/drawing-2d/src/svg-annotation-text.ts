@@ -30,16 +30,13 @@ export function createAnnotationTextLayer(texts: readonly AnnotationText[], map:
   let body = '';
   for (const t of texts) {
     if (!t.value.trim()) continue;
-    const dirLen = Math.hypot(t.direction.x, t.direction.y);
-    if (!(dirLen > 0)) continue;
     // The glyph height is across the baseline, so it scales by the output length across it.
-    const { from: at, tip, along, across } = mappedFrame(t.at, t.direction.x / dirLen, t.direction.y / dirLen, map);
+    const { from: at, angleDeg: angle, across } = mappedFrame(t.at, t.direction, map);
     const size = t.height * across;
     if (!(size > 0) || !Number.isFinite(size) || !Number.isFinite(at.x) || !Number.isFinite(at.y)) continue;
     const digits = sizeDigits(size);
     const x = svgNum(at.x, digits);
     const y = svgNum(at.y, digits);
-    const angle = along > 1e-12 ? (Math.atan2(tip.y - at.y, tip.x - at.x) * 180) / Math.PI : 0;
     const turn = Math.abs(angle) > 1e-9 ? ` transform="rotate(${svgNum(angle)} ${x} ${y})"` : '';
     const fill = t.color ? ` fill="${escapeXml(t.color)}"` : '';
     body += `    <text x="${x}" y="${y}" font-size="${svgNum(size, digits)}" text-anchor="${ANCHOR[t.hAlign]}" dominant-baseline="${BASELINE[t.vAlign]}"${fill}${turn}>${escapeXml(t.value)}</text>\n`;

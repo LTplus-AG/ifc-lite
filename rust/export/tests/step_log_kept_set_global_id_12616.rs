@@ -167,3 +167,22 @@ fn a_quantity_set_still_shared_keeps_its_global_ids_and_the_copy_gets_new_ones()
     let copy = copy_of(&output, "Qto_Shared", 41);
     assert!(rel_of(&output, copy).contains(",(#8),"), "{output}");
 }
+
+/// A type object's quantity set reached through a relation keeps no GlobalId.
+/// The TypeScript writer refuses this edit (`step-type-owned-quantities.ts`),
+/// so the Rust writer keeps main's output for it: new GlobalIds.
+#[test]
+fn a_type_objects_related_quantity_set_gets_new_global_ids() {
+    let source = "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+#8=IFCWALLTYPE('0OSuGGYUFyIf0LtE29OSuT',$,'Type',$,$,$,$,$,$,.STANDARD.);\n\
+#30=IFCQUANTITYLENGTH('Length',$,$,5.,$);\n\
+#32=IFCELEMENTQUANTITY('1typeQsetGlobalId00001',$,'Qto_Type',$,$,(#30));\n\
+#33=IFCRELDEFINESBYPROPERTIES('1typeQrelGlobalId00001',$,$,$,(#8),#32);\n\
+ENDSEC;\nEND-ISO-10303-21;\n";
+    let output = export(
+        source,
+        r#"{"type":"UPDATE_QUANTITY","entityId":8,"psetName":"Qto_Type","propName":"Length","newValue":7,"quantityType":0}"#,
+    );
+    assert!(output.contains("7."), "{output}");
+    assert!(!output.contains("1typeQsetGlobalId00001") && !output.contains("1typeQrelGlobalId00001"), "{output}");
+}

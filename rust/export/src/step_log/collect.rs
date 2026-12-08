@@ -167,13 +167,16 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> C
             qsets_for(&pass.overlay, base, entity).into_iter().filter(|s| names.contains(&s.name)).collect();
         let regenerated: HashSet<String> = relevant.iter().map(|s| s.name.clone()).collect();
         let mut replaces = SourceSets::<()>::default();
+        // TypeScript refuses an edit to a type object's related quantity set,
+        // so no GlobalId is kept for one here either.
+        let keeps_global_ids = !pass.type_of(entity).is_some_and(|t| is_type_class(&t));
         for &(rel, set) in rels.get(&entity).map(Vec::as_slice).unwrap_or(&[]) {
             let Some(name) = pass.src.line(set).and_then(|l| readers::element_quantity_name(&l)) else { continue };
             let deleted = pass.overlay.deleted_qsets.contains(&(entity, name.clone()));
             let replaced = regenerated.contains(&name);
             if !name.is_empty() && (replaced || deleted) {
                 detachments.detach(rel, set, entity);
-                if replaced {
+                if replaced && keeps_global_ids {
                     let _ = replaces.note(&name, set, Some(rel));
                 }
                 pass.ledger.record_withheld(entity, Kind::QuantitySet);

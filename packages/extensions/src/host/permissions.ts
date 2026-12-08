@@ -50,6 +50,7 @@ export interface SandboxPermissionsLike {
   export?: boolean;
   files?: boolean;
   network?: boolean;
+  semantic?: boolean;
 }
 
 /**
@@ -72,6 +73,7 @@ export function capabilitiesToPermissions(
     export: false,
     files: false,
     network: false,
+    semantic: false,
   };
 
   for (const cap of grants) {
@@ -105,6 +107,9 @@ export function capabilitiesToPermissions(
         break;
       case 'network':
         if (cap.action === 'fetch') perms.network = true;
+        break;
+      case 'semantic':
+        if (cap.action === 'evaluate') perms.semantic = true;
         break;
       // storage, command, ui — outside the sandbox flag surface.
     }

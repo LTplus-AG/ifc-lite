@@ -1538,6 +1538,25 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     }
   });
 
+  it('reserves no GlobalId for a container dropEmptyContainers drops, as Rust does (#12719)', async () => {
+    // Twin of the Rust gate's `reserves_no_global_id_for_a_dropped_container`.
+    const s = deterministicGlobalId(`${WALL}#b`), next = deterministicGlobalId(`${WALL}#b#0`);
+    // B's empty site carries S, the first mint candidate for the wall B re-stamps.
+    const b = [
+      ...building('b').slice(0, 3),
+      `#4=IFCSITE('${s}',$,'Site B',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);`,
+      `#5=IFCRELAGGREGATES('${guid('rab_drop')}',$,$,$,#1,(#4));`,
+      `#9=IFCWALL('${WALL}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);`,
+    ];
+    const inputs = [await model('a', building('a')), await model('b', b)];
+    for (const dropEmptyContainers of [false, true]) {
+      const content = await mergeBothWriters(inputs, { schema: 'IFC4', dropEmptyContainers, mergeSites: 'by-name' });
+      expect(linesOf(content, 'IFCWALL').filter(line => line.includes("'Wall (edited)'")).map(guidOf)).toEqual([dropEmptyContainers ? s : next]);
+      expect(linesOf(content, 'IFCSITE').map(guidOf)).toEqual(dropEmptyContainers ? [] : [s]);
+      expect(dangling(content)).toEqual([]);
+    }
+  });
+
   it('orders intra-model kept-apart copies by source byte offset so emit and planner unify C onto the same contained copy (#12719)', async () => {
     const a = await model('a', building('a'));
     // Model B repeats WALL twice with identical edited content, out of expressId order:

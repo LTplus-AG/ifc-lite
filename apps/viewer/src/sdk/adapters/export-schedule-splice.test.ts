@@ -104,6 +104,10 @@ test('null sourceModelId + in-memory schedule still splices (single-model fallba
     scheduleSourceModelId: null,
   });
   assert.match(out.content as string, /=IFCTASK\(/);
+  const multi = spliceScheduleIntoExport(result, 'modelB', STUB_STORE, {
+    scheduleData: genSchedule(), scheduleIsEdited: false, scheduleSourceModelId: null, loadedModelCount: 2,
+  });
+  assert.strictEqual(multi.content, SAMPLE_STEP);
 });
 
 test('sourceModelId mismatch skips the splice (federation safety)', () => {
@@ -137,11 +141,15 @@ test('an attributed but untouched schedule preserves the original STEP bytes', (
   assert.deepEqual(out.content, bytes);
 });
 
-test('unattributed edited empty schedule strips deleted tasks from exported STEP', () => {
+test('unattributed edited empty schedule strips only in single-model sessions', () => {
   const withTask = SAMPLE_STEP.replace('#11=IFCWALL', "#12=IFCTASK('t1',#10,'Old',$,$,$,$,$,$,.F.,$,$,$);\n#11=IFCWALL");
-  const out = spliceScheduleIntoExport({ content: withTask }, 'modelA', STUB_STORE, {
-    scheduleData: { hasSchedule: true, workCalendars: [], workSchedules: [], tasks: [], sequences: [] },
-    scheduleIsEdited: true, scheduleSourceModelId: null,
-  });
-  assert.doesNotMatch(out.content as string, /=IFCTASK\(/);
+  const empty = { hasSchedule: true, workCalendars: [], workSchedules: [], tasks: [], sequences: [] };
+  for (const loadedModelCount of [0, 1]) {
+    const out = spliceScheduleIntoExport({ content: withTask }, 'modelA', STUB_STORE, { scheduleData: empty, scheduleIsEdited: true, scheduleSourceModelId: null, loadedModelCount });
+    assert.doesNotMatch(out.content as string, /=IFCTASK\(/);
+  }
+  for (const loadedModelCount of [2, undefined]) {
+    const out = spliceScheduleIntoExport({ content: withTask }, 'modelB', STUB_STORE, { scheduleData: empty, scheduleIsEdited: true, scheduleSourceModelId: null, loadedModelCount });
+    assert.strictEqual(out.content, withTask);
+  }
 });

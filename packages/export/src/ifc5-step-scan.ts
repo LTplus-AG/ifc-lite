@@ -8,17 +8,14 @@
  */
 
 import { decodeIfcString, stepStringLiteralEnd } from '@ifc-lite/encoding';
-import { filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
-import { readStepSlots } from './step-argument-parser.js';
+import { readStepSlots, splitStepListBody, unwrapStepListSlot } from './step-argument-parser.js';
 import { withoutComments } from './step-comment-skip.js';
 import { skipStepTrivia } from './step-slot-grammar.js';
-import { refsOutsideStrings } from './step-subset-relations.js';
-import type { IfcSchemaVersion } from './schema-converter.js';
+import type { StepTargetSchema } from './ifcx-to-step.js';
 
 export interface ScannedStepSource {
   headerStatements: string[];
   records: Array<{ id: number; body: string }>;
-  duplicateIds: Set<number>;
 }
 
 /** Decode a single STEP string literal slot, or return undefined for non-strings / `$`. */
@@ -143,6 +140,9 @@ export function validateStepEntityBody(body: string): void {
       throw new Error(`Invalid preserved STEP entity body: "${body.slice(0, 40)}".`);
     }
   }
+  if (first !== 0x28 && !readStepSlots(`#1=${body.slice(start, semi + 1)}`)) {
+    throw new Error(`Invalid preserved STEP entity body: invalid arguments in "${body.slice(0, 40)}".`);
+  }
   const close = matchingCloseParen(body, open, semi);
   if (close < 0 || skipStepTrivia(body, close + 1) !== semi) {
     throw new Error(`Invalid preserved STEP entity body: trailing tokens before ';' in "${body.slice(0, 40)}".`);
@@ -211,7 +211,6 @@ export function scanStepForIfcx(rawText: string): ScannedStepSource {
 
   const records: Array<{ id: number; body: string }> = [];
   const seenIds = new Set<number>();
-  const duplicateIds = new Set<number>();
   let foundData = false;
   let foundEndIso = false;
 
@@ -266,8 +265,8 @@ export function scanStepForIfcx(rawText: string): ScannedStepSource {
       const semi = scanStatementEnd(text, bodyStart);
       if (semi < 0) throw new Error(`Malformed STEP source: unterminated record #${id}.`);
       const body = text.slice(bodyStart, semi + 1);
-      if (seenIds.has(id)) duplicateIds.add(id);
-      else seenIds.add(id);
+      if (seenIds.has(id)) throw new Error(`Duplicate STEP entity id #${id} in source.`);
+      seenIds.add(id);
       records.push({ id, body });
       cursor = semi + 1;
     }
@@ -281,43 +280,71 @@ export function scanStepForIfcx(rawText: string): ScannedStepSource {
   if (trailing !== n) {
     throw new Error('Malformed STEP source: unexpected content after END-ISO-10303-21;.');
   }
-  return { headerStatements, records, duplicateIds };
+  return { headerStatements, records };
 }
 
-function stepBodySlice(line: string): string {
-  let i = skipStepTrivia(line, 0);
-  if (i < 0 || line.charCodeAt(i) !== 0x23) return line;
-  i++;
-  while (i < line.length && line.charCodeAt(i) >= 0x30 && line.charCodeAt(i) <= 0x39) i++;
-  const eq = skipStepTrivia(line, i);
-  return eq >= 0 && line.charCodeAt(eq) === 0x3d ? line.slice(eq + 1) : line;
+function normalizeStepSchema(schema: string): StepTargetSchema {
+  const upper = schema.trim().toUpperCase();
+  if (upper === 'IFC2X3' || upper.startsWith('IFC2X3_')) return 'IFC2X3';
+  if (upper === 'IFC4X3' || upper.startsWith('IFC4X3_') || upper === 'IFC4.3' || upper.startsWith('IFC4.3_')) return 'IFC4X3';
+  if (upper === 'IFC4' || upper.startsWith('IFC4_')) return 'IFC4';
+  throw new Error(`Unsupported preserved STEP schema version "${schema}".`);
 }
 
-/** Prune references to deleted IFCX entities from IFCREL* lines and warn on non-relationship dangling refs. */
-export function pruneDeletedStepRecords<T extends { id: number; line: string }>(
-  records: T[],
-  deletedIds: Set<number>,
-  schema: IfcSchemaVersion,
-  warnings: string[],
-): T[] {
-  if (deletedIds.size === 0) return records;
-  const isDeleted = (id: number): boolean => deletedIds.has(id);
-  const kept: T[] = [];
-  for (const rec of records) {
-    const parsed = readStepSlots(rec.line);
-    if (parsed && parsed.type.startsWith('IFCREL')) {
-      const pruned = filterHiddenRefsFromRelationshipLine(rec.line, isDeleted, schema);
-      if (pruned === null) continue;
-      kept.push(pruned === rec.line ? rec : { ...rec, line: pruned });
+export function readPreservedStepSchema(schema: string, statements: string[]): StepTargetSchema {
+  const expected = normalizeStepSchema(schema);
+  const required = new Map([['FILE_DESCRIPTION', 2], ['FILE_NAME', 7], ['FILE_SCHEMA', 1]]);
+  for (const statement of statements) {
+    const parsed = readStepSlots(`#1=${statement}`);
+    if (!parsed) throw new Error('Invalid preserved STEP header statement.');
+    const count = required.get(parsed.type);
+    if (count === undefined) {
+      if (['FILE_DESCRIPTION', 'FILE_NAME', 'FILE_SCHEMA'].includes(parsed.type)) {
+        throw new Error(`Duplicate STEP header statement ${parsed.type}.`);
+      }
       continue;
     }
-    for (const ref of refsOutsideStrings(stepBodySlice(rec.line))) {
-      if (deletedIds.has(ref)) {
-        warnings.push(`STEP record #${rec.id} still references deleted entity #${ref}.`);
-        break;
+    if (parsed.slots.length !== count) throw new Error(`Invalid STEP header statement ${parsed.type}.`);
+    required.delete(parsed.type);
+    if (parsed.type !== 'FILE_SCHEMA') continue;
+    const list = unwrapStepListSlot(parsed.slots[0]);
+    const identifiers = list ? splitStepListBody(list.body) : [];
+    if (identifiers.length === 0 || identifiers.some((slot) => {
+      const identifier = decodeStepStringSlot(slot);
+      return !identifier || normalizeStepSchema(identifier) !== expected;
+    })) throw new Error(`STEP FILE_SCHEMA does not match ${schema} provenance.`);
+  }
+  if (required.size) throw new Error(`Missing STEP header: ${[...required.keys()].join(', ')}.`);
+  return expected;
+}
+
+export function encodeChunks(chunks: string[], encoding: 'utf8' | 'latin1'): Uint8Array {
+  if (encoding === 'latin1') {
+    let total = 0;
+    for (const chunk of chunks) {
+      total += chunk.length;
+      for (let i = 0; i < chunk.length; i++) {
+        if (chunk.charCodeAt(i) > 0xff) {
+          throw new Error(`Cannot encode code point U+${chunk.charCodeAt(i).toString(16).toUpperCase()} in a latin1 STEP payload.`);
+        }
       }
     }
-    kept.push(rec);
+    const out = new Uint8Array(total);
+    let pos = 0;
+    for (const chunk of chunks) {
+      for (let i = 0; i < chunk.length; i++) out[pos++] = chunk.charCodeAt(i);
+    }
+    return out;
   }
-  return kept;
+  const encoder = new TextEncoder();
+  const encoded = chunks.map((chunk) => encoder.encode(chunk));
+  let total = 0;
+  for (const part of encoded) total += part.byteLength;
+  const out = new Uint8Array(total);
+  let pos = 0;
+  for (const part of encoded) {
+    out.set(part, pos);
+    pos += part.byteLength;
+  }
+  return out;
 }

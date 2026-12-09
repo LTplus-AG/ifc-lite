@@ -47,6 +47,13 @@ function ref(token) {
   return token?.startsWith('#') ? Number(token.slice(1)) : undefined;
 }
 
+const RECORD_HEAD = /(?:[ \t\r\n\f\v]+|\/\*[^]*?\*\/)*([A-Za-z_][A-Za-z_0-9]*)/y;
+function recordType(model, span) {
+  RECORD_HEAD.lastIndex = span.body;
+  const match = RECORD_HEAD.exec(model.text);
+  return match && RECORD_HEAD.lastIndex <= span.end ? match[1].toUpperCase() : '';
+}
+
 // Exercise a real occurrence property, with one relation owner. A single
 // string or boolean value keeps the edit type fixed and gives an unambiguous
 // expected record; IfcLabel is preferred, then the order of EDITS.
@@ -56,9 +63,8 @@ function ref(token) {
 export function chooseProperties(model, decodeString) {
   const refCounts = new Map();
   for (const [id, span] of model.records) {
-    if (/^\s*IFCPROPERTY(?:SET|SINGLEVALUE)\b/i.test(model.text.slice(span.body, span.body + 48))) {
-      refCounts.set(id, 0);
-    }
+    const type = recordType(model, span);
+    if (type === 'IFCPROPERTYSET' || type === 'IFCPROPERTYSINGLEVALUE') refCounts.set(id, 0);
   }
   if (refCounts.size === 0) return [];
   // Match step-source-property.ts's conservative raw #N occurrence scan so
@@ -71,7 +77,7 @@ export function chooseProperties(model, decodeString) {
   const candidates = new Map();
   const perSet = new Map();
   for (const [id, span] of model.records) {
-    if (!/^\s*IFCRELDEFINESBYPROPERTIES\b/i.test(model.text.slice(span.body, span.body + 80))) continue;
+    if (recordType(model, span) !== 'IFCRELDEFINESBYPROPERTIES') continue;
     const [, , , , related, definition] = slots(recordTokens(model, span));
     const hostId = related?.length === 3 ? ref(related[1]) : undefined;
     const setId = ref(definition?.[0]);
@@ -123,47 +129,37 @@ function prefixWithoutTimestamp(model, end) {
 }
 
 export function comparePropertyEdit(before, output, target, expectedTimeStamp) {
-  let after;
-  try {
-    after = indexStep(byteView(output));
-  } catch (error) {
+  let after, tokens;
+  try { after = indexStep(byteView(output)); } catch (error) {
     if (!(error instanceof StepReadError)) throw error;
     return { status: 'inconclusive', cause: 'edited STEP cannot be framed', detail: error.message };
   }
   const source = before.records.get(target.propId);
   const edited = after.records.get(target.propId);
-  if (!edited || before.records.size !== after.records.size) {
-    return { status: 'fail', cause: 'property edit removed or added records' };
+  if (!edited || before.records.size !== after.records.size) return { status: 'fail', cause: 'property edit removed or added records' };
+  try { tokens = recordTokens(after, edited); } catch (error) {
+    if (!(error instanceof StepReadError)) throw error;
+    return { status: 'fail', cause: 'edited STEP record is malformed', detail: error.message };
   }
-  const tokens = recordTokens(after, edited);
   const [nameSlot, descSlot] = slots(target.tokens);
   const valueIndex = 2 + nameSlot.length + 1 + descSlot.length + 1 + 2;
   const expectedValue = target.edit.token;
   const expected = target.tokens.with(valueIndex, expectedValue);
-  if (tokens.length !== expected.length || tokens.some((token, i) => token !== expected[i])) {
-    return { status: 'fail', cause: 'property value or neighboring attribute incorrect' };
-  }
+  if (tokens.length !== expected.length || tokens.some((token, i) => token !== expected[i])) return { status: 'fail', cause: 'property value or neighboring attribute incorrect' };
   const spans = [];
   recordTokens(before, source, spans);
   const [start, end] = spans[valueIndex];
-  const expectedRecord = before.text.slice(source.start, source.body + start)
-    + expectedValue + before.text.slice(source.body + end, source.end);
-  if (after.text.slice(edited.start, edited.end) !== expectedRecord) {
-    return { status: 'fail', cause: 'bytes beside the edited value changed within its record' };
-  }
+  const expectedRecord = before.text.slice(source.start, source.body + start) + expectedValue + before.text.slice(source.body + end, source.end);
+  if (after.text.slice(edited.start, edited.end) !== expectedRecord) return { status: 'fail', cause: 'bytes beside the edited value changed within its record' };
   const beforeTs = before.timestamp ? before.text.slice(before.timestamp[0], before.timestamp[1]) : undefined;
   const afterTs = after.timestamp ? after.text.slice(after.timestamp[0], after.timestamp[1]) : undefined;
   if (expectedTimeStamp !== undefined) {
-    if (!after.timestampIso || afterTs !== `'${expectedTimeStamp}'`) {
-      return { status: 'fail', cause: 'FILE_NAME timestamp was not updated to expected value' };
-    }
+    if (!after.timestampIso || afterTs !== `'${expectedTimeStamp}'`) return { status: 'fail', cause: 'FILE_NAME timestamp was not updated to expected value' };
   } else if (!after.timestampIso || (beforeTs && afterTs === beforeTs)) {
     return { status: 'fail', cause: 'FILE_NAME timestamp was not updated to an ISO timestamp' };
   }
-  if (
-    prefixWithoutTimestamp(before, source.start) !== prefixWithoutTimestamp(after, edited.start)
-    || before.text.slice(source.end) !== after.text.slice(edited.end)
-  ) {
+  if (prefixWithoutTimestamp(before, source.start) !== prefixWithoutTimestamp(after, edited.start)
+    || before.text.slice(source.end) !== after.text.slice(edited.end)) {
     return { status: 'fail', cause: 'bytes outside the edited property changed' };
   }
   return { status: 'pass', id: target.propId };

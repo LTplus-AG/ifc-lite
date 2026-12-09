@@ -41,30 +41,37 @@ export function useReferenceImagesForDrawing(plane: SectionPlaneConfig): readonl
   const references = useViewerStore(state => state.appearanceReferences);
   const revision = useViewerStore(state => state.referenceRevision);
   const projected = useProjectedReferences(plane);
-  const [decoded, setDecoded] = useState<ReadonlyMap<string, ImageBitmap>>(new Map());
+  const request = useMemo(() => ({ references, revision }), [references, revision]);
+  const [decoded, setDecoded] = useState<{ request: typeof request; images: ReadonlyMap<string, ImageBitmap> }>();
+  if (decoded && decoded.request !== request) setDecoded(undefined);
   useEffect(() => {
     const controller = new AbortController();
     const owner = { kind: 'draft' as const, id: `reference-canvas:${crypto.randomUUID()}` };
-    setDecoded(new Map());
     void (async () => {
-      for (const record of references.values()) {
+      for (const record of request.references.values()) {
         if (controller.signal.aborted) return;
         if (!record.visible || record.opacity <= 0 || !appearanceAssets.get(record.assetId)) continue;
         try {
           appearanceAssets.retain(record.assetId, owner);
           const image = await appearanceAssets.decode(record.assetId, owner, controller.signal);
-          if (!controller.signal.aborted) setDecoded(previous => new Map(previous).set(record.assetId, image));
+          if (!controller.signal.aborted) {
+            setDecoded(previous => ({
+              request,
+              images: new Map(previous?.request === request ? previous.images : undefined).set(record.assetId, image),
+            }));
+          }
         } catch (error) {
           if (!controller.signal.aborted) console.warn('[Drawing references] Could not decode image:', error);
         }
       }
     })();
     return () => { controller.abort(); appearanceAssets.releaseOwner(owner); };
-  }, [references, revision]);
+  }, [request]);
+  const images = decoded?.request === request ? decoded.images : undefined;
   return useMemo(() => {
     return projected.flatMap(({record,corners}) => {
-      const image = decoded.get(record.assetId);
+      const image = images?.get(record.assetId);
       return image ? [{ id: record.id, image, corners, opacity: record.opacity }] : [];
     });
-  }, [decoded, projected]);
+  }, [images, projected]);
 }

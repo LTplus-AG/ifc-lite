@@ -354,7 +354,7 @@ export function exportNativeIfcxToStep(file: IfcxFile, options: { timeStamp?: st
 
   const content = encodeStepDocument(lines, stamp, author);
   return {
-    content, sourceSchema: 'IFC5', targetSchema: 'IFC4',
+    content, sourceSchema: 'IFC5', targetSchema: 'IFC4', encoding: 'utf8',
     stats: { entityCount: lines.length, reconciledEditCount: 0, deletedEntityCount: 0, fileSize: content.byteLength, warnings: [] },
   };
 }

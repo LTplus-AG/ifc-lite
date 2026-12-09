@@ -45,19 +45,19 @@ describe('huge-geometry umbrella', () => {
   });
 });
 
-describe('PostHog ramp for GPU instancing under the umbrella', () => {
+describe('kill switch for GPU instancing under the umbrella', () => {
   const posthog = (values: Record<string, unknown>) => (key: string) => values[key];
 
-  it('turns the path on from its ramp when nothing else is set', () => {
-    assert.equal(isGpuInstancingEnabled(posthog({ 'perf-gpu-instancing': true })), true);
+  it('keeps the path off by default even when the retained PostHog binding has a value', () => {
+    assert.equal(isGpuInstancingEnabled(posthog({ 'perf-gpu-instancing': true })), false);
   });
 
-  it('keeps the path off when its ramp says false or has no value', () => {
+  it('keeps the path off when the retained PostHog binding is false or unset', () => {
     assert.equal(isGpuInstancingEnabled(posthog({ 'perf-gpu-instancing': false })), false);
     assert.equal(isGpuInstancingEnabled(posthog({})), false);
   });
 
-  it('lets the umbrella beat a ramp that is off for this user', () => {
+  it('lets the umbrella turn on the path', () => {
     setSearch('?perf.huge=1');
     assert.equal(isGpuInstancingEnabled(posthog({ 'perf-gpu-instancing': false })), true);
   });

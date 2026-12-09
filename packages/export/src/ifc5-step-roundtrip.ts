@@ -16,12 +16,13 @@
 
 import { asSourceBytes, type IfcDataStore } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import type { IfcxNode, IfcxSchema } from '@ifc-lite/ifcx';
-import { readStepSlots } from './step-argument-parser.js';
+import { composeIfcx, type IfcxNode, type IfcxSchema } from '@ifc-lite/ifcx';
+import { readStepSlots, replaceStepArgument } from './step-argument-parser.js';
 import { getIfcRootTypes } from './subset-roots.js';
 import { StepExporter } from './step-exporter.js';
+import { trySourceSave } from './step-source-save.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
-import { decodeStepStringSlot, scanStepForIfcx } from './ifc5-step-scan.js';
+import { decodeStepStringSlot, readPreservedStepSchema, scanStepForIfcx } from './ifc5-step-scan.js';
 
 export const IFCX_STEP_HEADER = 'ifclite::step::header';
 export const IFCX_STEP_INSTANCE = 'ifclite::step::instance';
@@ -33,6 +34,7 @@ export interface IfcxStepHeader {
   schemaVersion: string;
   encoding?: 'utf8' | 'latin1';
   statements: string[];
+  ambiguousPaths?: Array<{ path: string; name?: string; description?: string }>;
 }
 
 export interface IfcxStepInstance {
@@ -52,6 +54,13 @@ const IFCX_STEP_SCHEMAS: Record<string, IfcxSchema> = {
           schemaVersion: { dataType: 'String' },
           encoding: { optional: true, dataType: 'Enum', enumRestrictions: { options: ['utf8', 'latin1'] } },
           statements: { dataType: 'Array', arrayRestrictions: { value: { dataType: 'String' } } },
+          ambiguousPaths: { optional: true, dataType: 'Array', arrayRestrictions: { value: {
+            dataType: 'Object', objectRestrictions: { values: {
+              path: { dataType: 'String' },
+              name: { optional: true, dataType: 'String' },
+              description: { optional: true, dataType: 'String' },
+            } },
+          } } },
         },
       },
     },
@@ -147,10 +156,20 @@ export function attachStepRoundtrip(
   }
 
   const hasPendingEdits = applyMutations && mutationView !== null && mutationView.hasPendingChanges?.() !== false;
-  const { text, encoding } = hasPendingEdits
-    ? decodeStepBytes(new StepExporter(dataStore, mutationView).export({ schema: sourceSchema, preserveSource: true }).content)
-    : source.withMaterialized((raw) => decodeStepBytes(raw));
-  const scanned = scanStepForIfcx(text);
+  let decoded = source.withMaterialized(decodeStepBytes);
+  const original = scanStepForIfcx(decoded.text);
+  let scanned = original;
+  if (hasPendingEdits) {
+    const options = { schema: sourceSchema, preserveSource: true };
+    const baked = decoded.encoding === 'latin1'
+      ? trySourceSave(dataStore, mutationView, options)
+      : new StepExporter(dataStore, mutationView).export(options);
+    if (!baked) throw new Error('Cannot preserve STEP edits: the regular writer would re-encode the Latin-1 source.');
+    decoded = decodeStepBytes(baked.content);
+    scanned = scanStepForIfcx(decoded.text);
+  }
+  const { encoding } = decoded;
+  readPreservedStepSchema(sourceSchema, original.headerStatements);
 
   // Track occupied and duplicate paths so we never collide or overwrite a shared path.
   const pathCounts = new Map<string, number>();
@@ -162,8 +181,9 @@ export function attachStepRoundtrip(
 
   const rootedTypes = getIfcRootTypes();
   const remaining: string[] = [];
+  const ambiguousPaths = new Set<string>();
   for (const { id, body } of scanned.records) {
-    const targetNode = !scanned.duplicateIds.has(id) ? emittedNodeByExpressId.get(id) : undefined;
+    const targetNode = emittedNodeByExpressId.get(id);
     if (targetNode && pathCounts.get(targetNode.path) === 1) {
       const attrs = (targetNode.attributes ??= {});
       const instance: IfcxStepInstance = { id, record: body };
@@ -185,15 +205,32 @@ export function attachStepRoundtrip(
       }
       attrs[IFCX_STEP_INSTANCE] = instance;
     } else {
+      if (targetNode) ambiguousPaths.add(targetNode.path);
       remaining.push(`#${id}=${body}`);
     }
   }
 
+  const bakedStamp = hasPendingEdits ? scanned.headerStatements
+    .map((stmt) => readStepSlots(`#1=${stmt}`))
+    .find((stmt) => stmt?.type === 'FILE_NAME')?.slots[1] : undefined;
   const headerValue: IfcxStepHeader = {
     schemaVersion: sourceSchema,
     ...(encoding === 'latin1' ? { encoding } : {}),
-    statements: scanned.headerStatements,
+    statements: bakedStamp === undefined ? original.headerStatements : original.headerStatements.map((stmt) => {
+      const line = `#1=${stmt}`;
+      return readStepSlots(line)?.type === 'FILE_NAME' ? replaceStepArgument(line, 1, bakedStamp)?.slice(3) ?? stmt : stmt;
+    }),
   };
+  if (ambiguousPaths.size) {
+    const composed = composeIfcx({ header: { id: '', ifcxVersion: 'ifcx_alpha', dataVersion: '', author: '', timestamp: '' }, imports: [], schemas: {}, data: nodes });
+    headerValue.ambiguousPaths = [...ambiguousPaths].map((path) => {
+      const attrs = composed.get(path)?.attributes;
+      const name = attrs?.get('bsi::ifc::prop::Name');
+      const description = attrs?.get('bsi::ifc::prop::Description');
+      return { path, name: typeof name === 'string' ? name : undefined,
+        description: typeof description === 'string' ? description : undefined };
+    });
+  }
   nodes.push({
     path: uniquePath(occupied, 'ifclite-step-header'),
     attributes: { [IFCX_STEP_HEADER]: headerValue },

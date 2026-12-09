@@ -21,7 +21,6 @@
  */
 
 import { useEffect, useRef } from 'react';
-import { Drawing2DGenerator } from '@ifc-lite/drawing-2d';
 import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { withCutGeometry } from '@/lib/geometry-backing/cut-readback';
 import { useViewerStore } from '@/store';
@@ -80,6 +79,8 @@ export function useExtraSectionCaps(
     if (wanted.length === 0 || !geometryResult || stale.length === 0) return cancel;
 
     void queue.request(async (isCurrent) => {
+      const { Drawing2DGenerator } = await import('@ifc-lite/drawing-2d');
+      if (!isCurrent()) return;
       const generator = new Drawing2DGenerator();
       await generator.initialize();
       if (!isCurrent()) return;

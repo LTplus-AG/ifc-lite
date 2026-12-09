@@ -41,6 +41,25 @@ export function canUnifyByGlobalId(sourceType: string, writtenType = sourceType)
     && (writtenType !== 'IFCPROXY' || sourceType === writtenType);
 }
 
+/**
+ * IfcProject and every spatial element (site, building, storey, space, the
+ * IFC4X3 facilities and their parts, spatial zones). Discipline models share
+ * these by GlobalId and often differ in Name or Elevation, so a repeat of one
+ * unifies without a content check (#12648). Schema-derived, like
+ * {@link isRootedType}; the Rust twin is `guid::is_shared_container_type`.
+ */
+export function isSharedContainerType(typeUpper: string): boolean {
+  let known = sharedContainers.get(typeUpper);
+  if (known === undefined) {
+    const chain = getInheritanceChainAcrossSchemas(typeUpper);
+    known = chain.includes('IfcProject')
+      || chain.includes('IfcSpatialElement') || chain.includes('IfcSpatialStructureElement');
+    sharedContainers.set(typeUpper, known);
+  }
+  return known;
+}
+const sharedContainers = new Map<string, boolean>();
+
 export function canUnifyEmittedRecord(sourceType: string, converted?: string): boolean {
   if (converted === undefined) return canUnifyByGlobalId(sourceType);
   const head = stepRecordHead(converted);
@@ -86,24 +105,42 @@ export function readLeadingGuid(entityText: string): string | null {
 }
 
 /**
+ * The GlobalIds a model's written, non-relationship records introduce (none
+ * already in `emitted`): a re-stamp never mints onto one, even before its
+ * record is written (#12719). A relationship is left out, as the emit pass may
+ * still withhold one. Rust: `plan::reserved_guids`.
+ */
+export function reservedGuids(
+  localGuids: ReadonlyMap<number, string>,
+  written: (localId: number) => boolean,
+  typeOf: (localId: number) => string,
+  emitted: ReadonlyMap<string, unknown>,
+): Set<string> {
+  const reserved = new Set<string>();
+  for (const [id, guid] of localGuids) {
+    if (written(id) && !emitted.has(guid) && !reserved.has(guid) && !isRelationshipType(typeOf(id).toUpperCase())) reserved.add(guid);
+  }
+  return reserved;
+}
+
+/**
  * Mint a fresh, deterministic, collision-free GlobalId for an entity whose id
  * collides. Seeded from the original GlobalId and the model's stable id so the
  * output is reproducible and does not churn when an unrelated earlier model
- * changes size; checked against both already-emitted ids and the ids minted
- * so far for this model.
+ * changes size; checked against already-emitted ids and `reserved`
+ * ({@link reservedGuids}).
  */
 export function mintUniqueGuid(
   original: string,
   modelId: string,
   emitted: ReadonlyMap<string, unknown>,
-  pendingMinted: Set<string>,
+  reserved: ReadonlySet<string>,
 ): string {
   let candidate = deterministicGlobalId(`${original}#${modelId}`);
   let n = 0;
-  while (emitted.has(candidate) || pendingMinted.has(candidate)) {
+  while (emitted.has(candidate) || reserved.has(candidate)) {
     candidate = deterministicGlobalId(`${original}#${modelId}#${n++}`);
   }
-  pendingMinted.add(candidate);
   return candidate;
 }
 
@@ -128,13 +165,10 @@ export function extractGlobalIdFast(
   return guid ?? (headEnd < recordEnd ? readLeadingGuid(bytes.decodeUtf8(ref.byteOffset, recordEnd)) : null);
 }
 
-/** Every rooted entity's GlobalId, by local id in index order: what GlobalId reconciliation works from. */
-export function readLocalGuids(
-  index: Iterable<[number, ExportEntityRef]>,
-  source: Uint8Array | IfcSourceBytes,
-): Map<number, string> {
+/** Every rooted entity's GlobalId, by local id in the order of `entities` (`inSourceOrder`): what GlobalId reconciliation works from. */
+export function readLocalGuids(entities: Iterable<[number, ExportEntityRef]>, source: Uint8Array | IfcSourceBytes): Map<number, string> {
   const guids = new Map<number, string>();
-  for (const [id, ref] of index) {
+  for (const [id, ref] of entities) {
     const guid = extractGlobalIdFast(ref, source);
     if (guid !== null) guids.set(id, guid);
   }

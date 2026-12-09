@@ -51,7 +51,9 @@ test('opaque extra sections, malformed framing and duplicate IDs cannot disappea
   for (const bad of [
     step('#1=A($);#1=A($);'), step('#1=A($)'), step('#1=A(@);'), step('#1=;'), step('#1=A;'), step('#1=();'),
     step('#1=(1);'), step('#1=A(();'), step('#1=A());'), step('#1=A()B();'), step('#1=(A() 1);'),
-    step('#1=(A() B);'), step('#1=(A(), B());'), step('#1=(A()());'), Buffer.from('not STEP'),
+    step('#1=(A() B);'), step('#1=(A(), B());'), step('#1=(A()());'), step('#1=A($ $);'), step('#1=A((1 2));'),
+    step('#1=A(1,);'), step('#1=A(,1);'), step('#1=(A($ $) B());'), step("#1=A(IFCLABEL('a' 'b'));"), step('#1=A(IFCLABEL());'),
+    Buffer.from('not STEP'),
     Buffer.from(valid.toString().replace('HEADER;', 'HEADER;;')),
     Buffer.from(valid.toString().replace('HEADER;', 'HEADER;(A());')),
     Buffer.from(valid.toString().replace('DATA;', 'DATA/*a*/ EXTRA /*b*/;')),
@@ -63,7 +65,7 @@ test('opaque extra sections, malformed framing and duplicate IDs cannot disappea
   }
   assert.equal(compareStep(step('#1=A(@);'), Buffer.from(step('#1=A(@);').toString().replace("'audit.ifc'", "'b.ifc'"))).status, 'inconclusive');
   assert.equal(compareStep(valid, Buffer.from(valid.toString().replace('DATA;', 'DATA/*a*/ /*b*/;'))).status, 'pass');
-  const complex = step('#1=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.));');
+  const complex = step('#1=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.));\n#2=A();\n#3=A($,$);');
   assert.equal(compareStep(complex, Buffer.from(complex)).status, 'pass');
 });
 
@@ -108,6 +110,17 @@ test('only the expected property and header timestamp may change', () => {
   // Raw #N mentions inside strings/comments match patchSourceProperty's conservative privacy scan.
   const stringMention = indexStep(byteView(Buffer.from(before.toString().replace("'before'", "'see #3'"))));
   assert.equal(chooseProperty(stringMention), undefined);
+  // Trivia comments after '=' must not hide property/set/relationship records, and malformed output tokens fail as output errors.
+  const commented = indexStep(byteView(Buffer.from(before.toString()
+    .replace('#2=IFCPROPERTYSET', '#2=/* set */IFCPROPERTYSET')
+    .replace('#3=IFCPROPERTYSINGLEVALUE', '#3=/* keep */IFCPROPERTYSINGLEVALUE')
+    .replace('#4=IFCRELDEFINESBYPROPERTIES', '#4=/* rel */IFCRELDEFINESBYPROPERTIES'))));
+  assert.equal(chooseProperty(commented)?.propId, 3);
+  assert.equal(comparePropertyEdit(source, Buffer.from(edited.replace(`'${EDIT_VALUE}'`, '@')), target, '2027-01-01T00:00:00').cause, 'edited STEP record is malformed');
+  // Invalid calendar timestamps are not masked as equal headers, while retaining their raw span for property-edit locality.
+  const badTs = indexStep(byteView(Buffer.from(before.toString().replace('2026-01-01T00:00:00', '2026-13-01T00:00:00'))));
+  assert.equal(comparePropertyEdit(badTs, Buffer.from(edited), chooseProperty(badTs), '2027-01-01T00:00:00').status, 'pass');
+  assert.equal(comparePropertyEdit(source, Buffer.from(edited.replace('2027-01-01T00:00:00', '2026-02-29T00:00:00')), target).status, 'fail');
 });
 
 test('semantic DATA equivalence reports header metadata and byte changes independently', () => {
@@ -115,6 +128,11 @@ test('semantic DATA equivalence reports header metadata and byte changes indepen
   const changed = Buffer.from(input.toString().replace("'audit.ifc'", "'different.ifc'").replace('"0FF"', '"0ff"'));
   assert.deepEqual(compareStep(input, changed), { status: 'pass', correspondence: 'stable IDs', bytesIdentical: false, headerEqual: false });
   assert.notEqual(compareStep(input, Buffer.from(changed.toString().replace(" 5'", " 6'"))).status, 'pass');
+  const ts = (stamp) => Buffer.from(input.toString().replace('2026-01-01T00:00:00', stamp));
+  assert.equal(compareStep(ts('2026-13-01T00:00:00'), ts('2026-14-01T00:00:00')).headerEqual, false);
+  assert.equal(compareStep(ts('2026-02-29T00:00:00'), ts('2026-01-01T24:00:00')).headerEqual, false);
+  assert.equal(compareStep(ts('2026-01-01T00:00:00+25:00'), ts('2026-01-01T00:00:00+02:60')).headerEqual, false);
+  assert.equal(compareStep(ts('2024-02-29T23:59:59+02:00'), ts('2026-01-01T00:00:00Z')).headerEqual, true);
 });
 
 test('compareIfcx enforces layer order, null tombstones, schemas and ignores header id/timestamp', () => {

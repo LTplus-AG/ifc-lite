@@ -1,25 +1,50 @@
 // SPDX-License-Identifier: MPL-2.0
 
-const ISO_TIMESTAMP = /^'\d{4}-?\d{2}-?\d{2}T\d{2}:?\d{2}:?\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?'$/;
+const ISO_TIMESTAMP = /^'(\d{4})(-?)(\d{2})\2(\d{2})T(\d{2})(:?)(\d{2})\6(\d{2})(?:\.\d+)?(?:Z|[+-](\d{2}):?(\d{2}))?'$/;
 const IDENT = /^!?[A-Z_][A-Z_0-9]*$/;
+function isIsoTimestamp(token) {
+  const m = ISO_TIMESTAMP.exec(token);
+  if (!m) return false;
+  const [, y, , mo, d, h, , mi, s, oh, om] = m.map((v) => (v === undefined ? undefined : Number(v)));
+  if (mo < 1 || mo > 12 || h > 23 || mi > 59 || s > 59 || (oh !== undefined && (oh > 23 || om > 59))) return false;
+  const maxDay = mo === 2 ? ((y % 4 === 0 && y % 100 !== 0) || y % 400 === 0 ? 29 : 28)
+    : (mo === 4 || mo === 6 || mo === 9 || mo === 11 ? 30 : 31);
+  return d >= 1 && d <= maxDay;
+}
+function isAtom(t) {
+  return t !== undefined && (t === '$' || t === '*' || t[0] === "'" || t[0] === '"'
+    || t[0] === '#' || t[0] === '.' || t.startsWith('I:') || t.startsWith('R:'));
+}
 function assertRecordShape(tokens, at, allowComplex) {
-  const last = tokens.length - 1;
-  const complex = allowComplex && tokens[0] === '(';
-  if (last < 3 || tokens[last] !== ';' || tokens[last - 1] !== ')'
-    || (complex ? (!IDENT.test(tokens[1] ?? '') || tokens[2] !== '(') : (!IDENT.test(tokens[0]) || tokens[1] !== '('))) {
-    throw new StepReadError(`Malformed STEP record at byte ${at}`);
+  const fail = () => { throw new StepReadError(`Malformed STEP record at byte ${at}`); };
+  let i = 0, depth = 0;
+  function parseParam() {
+    if (++depth > 256) fail();
+    const t = tokens[i];
+    if (isAtom(t)) i++;
+    else if (t === '(') parseList();
+    else if (t !== undefined && IDENT.test(t) && tokens[i + 1] === '(') {
+      i += 2; parseParam(); if (tokens[i++] !== ')') fail();
+    } else fail();
+    depth--;
   }
-  for (let i = complex ? 0 : 1, depth = 0; i < last; i++) {
-    if (tokens[i] === '(') depth++;
-    else if (tokens[i] === ')') depth--;
-    if (depth < 0 || (depth === 0 && i !== last - 1) || (i === last - 1 && depth !== 0)) {
-      throw new StepReadError(`Unbalanced parentheses at byte ${at}`);
-    }
-    if (complex && depth === 1 && tokens[i] === ')' && i < last - 2
-      && (!IDENT.test(tokens[i + 1] ?? '') || tokens[i + 2] !== '(')) {
-      throw new StepReadError(`Malformed complex record at byte ${at}`);
+  function parseList() {
+    if (tokens[i++] !== '(') fail();
+    if (tokens[i] === ')') { i++; return; }
+    for (;;) {
+      parseParam();
+      if (tokens[i] === ',') i++;
+      else if (tokens[i] === ')') { i++; return; }
+      else fail();
     }
   }
+  function parseSimple() { if (!IDENT.test(tokens[i] ?? '')) fail(); i++; parseList(); }
+  if (allowComplex && tokens[0] === '(') {
+    if (tokens[(i = 1)] === ')') fail();
+    while (tokens[i] !== ')' && i < tokens.length) parseSimple();
+    if (tokens[i++] !== ')') fail();
+  } else parseSimple();
+  if (tokens[i] !== ';' || i !== tokens.length - 1) fail();
   return tokens;
 }
 
@@ -69,10 +94,7 @@ export function indexStep(text) {
     if (tokens[0] === 'FILE_NAME' && tokens[1] === '(' && (tokens[2]?.startsWith("'") || tokens[2] === '$')
       && tokens[3] === ',' && tokens[4]?.startsWith("'")) {
       timestamp = spans[4].map((position) => start + position);
-      if (ISO_TIMESTAMP.test(tokens[4])) {
-        timestampIso = true;
-        tokens[4] = "'<timestamp>'";
-      }
+      if (isIsoTimestamp(tokens[4])) { timestampIso = true; tokens[4] = "'<timestamp>'"; }
     }
     headers.push(JSON.stringify(tokens));
   }

@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "A missing or skipped required job counts as a pass, so an incomplete queue run reads green.",
-  "key": "scripts/queue/lib/history-normalize.mjs",
-  "mutation": "tests/evidence/queue-replay-required-verdict/behaviour.oracle.patch",
-  "test": "scripts/queue/history-normalize.test.mjs"
-}

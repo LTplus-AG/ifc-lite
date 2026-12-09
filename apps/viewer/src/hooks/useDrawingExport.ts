@@ -6,6 +6,7 @@ import { useMemo } from 'react';
 import { resolvedElementTags, elementTagsSvg } from '@/lib/drawing/element-tags';
 import { elementTagsDxf, drawElementTagsPdf } from '@/lib/drawing/element-tag-export';
 import { markupsDxf } from '@/lib/export/drawing-markups-dxf';
+import { markupsSvg } from '@/lib/export/drawing-markups-svg';
 import { buildDxfUnderlaySvg, drawDxfUnderlaysPdf, mappedDxfUnderlayOptions } from '@/lib/export/drawing-vector-underlays';
 import { drawingReferenceSvg, snapshotDrawingReferences, rasterizeReferenceLayer } from '@/lib/export/drawing-raster-references';
 import type React from 'react';
@@ -20,19 +21,20 @@ import {
   renderFrame,
   renderTitleBlock,
   exportToDXF,
+  resolveDrawingPen,
   formatScaleFactorLabel,
   makeEntityKey, isPolygonCutLine, entityIdAttr, escapeXml, svgNum,
   type Drawing2D,
   type PdfScaleLayout,
   type DrawingSheet,
+  type RasterFit,
   type TitleBlockExtras,
 } from '@ifc-lite/drawing-2d';
 import { computePdfSectionLayout, makeSectionMapPoint } from '@/hooks/pdfSectionLayout';
-import { resolveSheetTransform } from '@/lib/drawing/sheet-transform';
+import { resolveSheetTransform, sheetBoundsForDrawing } from '@/lib/drawing/sheet-transform';
+import { sheetNorthArrow } from '@/lib/drawing/sheet-north-arrow';
 import type { CachedSheetTransform } from '@/lib/drawing/sheet-geometry-key';
 import { formatDistance } from '@/components/viewer/tools/formatDistance';
-import { formatArea, computePolygonCentroid } from '@/components/viewer/tools/computePolygonArea';
-import { cloudArcRadius, generateCloudSVGPath } from '@/components/viewer/tools/cloudPathGenerator';
 import type { PolygonArea2DResult, TextAnnotation2D, CloudAnnotation2D } from '@/store/slices/drawing2DSlice';
 import type { DxfUnderlayRenderData } from '@/hooks/useDxfUnderlay';
 import type { GeometryResult } from '@ifc-lite/geometry';
@@ -41,16 +43,18 @@ import { useViewerStore } from '@/store';
 import { buildDxfExportTransform, resolveDxfExportGeoreference } from '@/hooks/dxfExportGeoref';
 import { createDxfDownload } from '@/hooks/dxfDownload';
 import { rasterizeSvgToPngDataUrl, SHEET_PDF_DPI } from './drawing-svg-raster';
+import { drawSheetSvgAsVector } from '@/lib/export/sheet-pdf-vector';
 export { rasterizeSvgToPngDataUrl, SHEET_PDF_DPI, MAX_SHEET_RASTER_PIXELS, MAX_SHEET_RASTER_DIMENSION_PX } from './drawing-svg-raster';
 import { DEFAULT_SCAN_SVG_CAP, type ScanBandPoint } from '@/hooks/scanSectionMath';
-import { assertValidSvgDrawingBounds, computeSvgExportViewport, svgExportMmToWorld, svgExportScale } from '@/hooks/svgExportViewport';
+import { assertValidSvgDrawingBounds, computeSvgExportViewport, svgExportMmToWorld, svgExportScale, svgStrokeWidth } from '@/hooks/svgExportViewport';
 import { polygonPathData } from '@/hooks/svgPolygonPath';
 import { makePropertiesGetter } from '@/hooks/drawingElementProperties';
 import { styleCutPolygons, type CutPolygonStyleContext } from '@/components/viewer/drawing/cut-polygon-style';
 import { drawCutPolygonsPdf, isPagePoint, prepareCutPolygonsPdf, type PdfCutPolygon } from '@/lib/export/section-pdf-cut-polygons';
-import { titleBlockWithEffectiveScale } from '@/hooks/titleBlockScaleField';
+import { printedTitleBlock } from '@/lib/drawing/sheet-title-block';
 import { scanOutlineDxfLayers, type ScanOutlineLayer } from '@/lib/scan-outline/scan-outline';
 import { boundsWithDimensions, dimensionsToSvg, drawDimensionsPdf } from '@/lib/export/dimension-export';
+import { boundsWithLevelMarkers, drawLevelMarkersPdf, levelMarkersToSvg, preparePdfLevelMarkers, sheetLevelMarkersSvg } from '@/lib/export/level-marker-export';
 import { noticeOtherCutDimensionsLeftOut, useExportDimensionGraphics, type ExportDimensionGraphics } from '@/hooks/useExportDimensions';
 
 type DrawingSvg = { svg: string; warnings: string[] };
@@ -91,6 +95,8 @@ function buildScanSectionSvg(
 
 export interface UseDrawingExportParams {
   drawing: Drawing2D | null;
+  /** Original cut before export bounds are expanded for underlays and references. */
+  sourceDrawing?: Drawing2D | null;
   displayOptions: {
     showHiddenLines: boolean;
     scale: number;
@@ -151,6 +157,7 @@ export interface UseDrawingExportResult {
 
 export function createDrawingExport({
   drawing,
+  sourceDrawing = drawing,
   displayOptions,
   sectionPlane,
   activePresetId,
@@ -211,8 +218,10 @@ export function createDrawingExport({
     // this transform doesn't map points at all — the SVG's own
     // width/height-vs-viewBox ratio does the scaling).
     // Same scale as the viewport below, so a negative or NaN scale cannot size the dimensions differently.
-    const dims = dimensionGraphicsAt(svgExportScale(displayOptions.scale), sectionPlane.axis); // the viewBox must hold them too
-    const viewport = computeSvgExportViewport(boundsWithDimensions(bounds, dims), displayOptions.scale, sectionPlane.axis);
+    const exportScale = svgExportScale(displayOptions.scale);
+    const dims = dimensionGraphicsAt(exportScale, sectionPlane.axis); // the viewBox must hold them too
+    const viewportBounds = boundsWithLevelMarkers(boundsWithDimensions(drawing.geometryBounds ?? bounds, dims), drawing.levelMarkers, exportScale);
+    const viewport = computeSvgExportViewport(viewportBounds, displayOptions.scale, sectionPlane.axis);
     const { widthMm: svgWidthMm, heightMm: svgHeightMm, viewBoxMinX, viewBoxMinY, viewBoxWidth: viewWidth, viewBoxHeight: viewHeight, flipX, flipY, effectiveScale } = viewport;
 
     // Convert mm on paper to model units (meters)
@@ -263,7 +272,7 @@ export function createDrawingExport({
       // Convert line weight (mm on paper) to model units
       const svgLineWeight = mmToModel(lineWeight);
       if (!pathData) continue;
-      svg += `    <path d="${pathData}" fill="none" stroke="${escapeXml(strokeColor)}" stroke-width="${svgNum(svgLineWeight, 4)}" ${entityIdAttr(polygon.entityId)}/>\n`;
+      svg += `    <path d="${pathData}" fill="none" stroke="${escapeXml(strokeColor)}" stroke-width="${svgStrokeWidth(svgLineWeight)}" ${entityIdAttr(polygon.entityId)}/>\n`;
     }
     svg += '  </g>\n';
 
@@ -293,128 +302,23 @@ export function createDrawingExport({
         continue;
       }
 
-      // Set line style based on category
-      let strokeColor = '#000000';
-      let lineWidth = 0.25;
-      let dashArray = '';
+      // Pen (width + dash + colour, mm on paper) from the shared drawing-2d table (#12697)
+      const pen = resolveDrawingPen(line.category, line.visibility, line.ifcType);
 
-      switch (line.category) {
-        case 'cut': lineWidth = 0.5; break;
-        case 'projection':
-          lineWidth = 0.25;
-          strokeColor = '#000000';
-          break;
-        case 'hidden':
-          lineWidth = 0.18;
-          strokeColor = '#666666';
-          dashArray = '2 1';
-          break;
-        case 'silhouette':
-          lineWidth = 0.35;
-          strokeColor = '#000000';
-          break;
-        case 'crease':
-          lineWidth = 0.18;
-          strokeColor = '#000000';
-          break;
-        case 'boundary':
-          lineWidth = 0.25;
-          strokeColor = '#000000';
-          break;
-        case 'annotation':
-          lineWidth = 0.13;
-          strokeColor = '#000000';
-          break;
-      }
-
-      // Hidden visibility overrides
-      if (line.visibility === 'hidden') {
-        strokeColor = '#888888';
-        dashArray = '2 1';
-        lineWidth *= 0.7;
-      }
-
-      // Convert line width from mm on paper to model units
-      const svgLineWidth = mmToModel(lineWidth);
-      const dashAttr = dashArray ? ` stroke-dasharray="${dashArray.split(' ').map(d => svgNum(mmToModel(parseFloat(d)), 4)).join(' ')}"` : '';
+      // Convert line width and dash from mm on paper to model units
+      const svgLineWidth = mmToModel(pen.widthMm);
+      const dashAttr = pen.dashMm.length > 0
+        ? ` stroke-dasharray="${pen.dashMm.map(d => svgNum(mmToModel(d), 4)).join(' ')}"`
+        : '';
 
       // Transform line endpoints with axis-specific flipping
       const startT = { x: flipX ? -start.x : start.x, y: flipY ? -start.y : start.y };
       const endT = { x: flipX ? -end.x : end.x, y: flipY ? -end.y : end.y };
-      svg += `    <line x1="${svgNum(startT.x, 4)}" y1="${svgNum(startT.y, 4)}" x2="${svgNum(endT.x, 4)}" y2="${svgNum(endT.y, 4)}" stroke="${strokeColor}" stroke-width="${svgNum(svgLineWidth, 4)}"${dashAttr}/>\n`;
+      svg += `    <line x1="${svgNum(startT.x, 4)}" y1="${svgNum(startT.y, 4)}" x2="${svgNum(endT.x, 4)}" y2="${svgNum(endT.y, 4)}" stroke="${pen.color}" stroke-width="${svgStrokeWidth(svgLineWidth)}"${dashAttr}/>\n`;
     }
     svg += '  </g>\n';
 
-    // 5. DRAW POLYGON AREA MEASUREMENTS
-    if (polygonArea2DResults.length > 0) {
-      svg += '  <g id="polygon-area-measurements">\n';
-      for (const result of polygonArea2DResults) {
-        if (result.points.length < 3) continue;
-        const pointsStr = result.points.map(p => {
-          const pt = { x: flipX ? -p.x : p.x, y: flipY ? -p.y : p.y };
-          return `${svgNum(pt.x, 4)},${svgNum(pt.y, 4)}`;
-        }).join(' ');
-
-        const measureColor = '#2196F3';
-        const lineWidth = mmToModel(0.3);
-
-        svg += `    <polygon points="${pointsStr}" fill="rgba(33,150,243,0.1)" stroke="${measureColor}" stroke-width="${svgNum(lineWidth, 4)}" stroke-dasharray="${svgNum(mmToModel(1), 4)} ${svgNum(mmToModel(0.5), 4)}"/>\n`;
-
-        // Label at centroid
-        const centroid = computePolygonCentroid(result.points);
-        const ct = { x: flipX ? -centroid.x : centroid.x, y: flipY ? -centroid.y : centroid.y };
-        const areaText = formatArea(result.area);
-        const fontSize = mmToModel(3);
-
-        svg += `    <text x="${svgNum(ct.x, 4)}" y="${svgNum(ct.y, 4)}" font-family="Arial, sans-serif" font-size="${svgNum(fontSize, 4)}" fill="#000000" text-anchor="middle" dominant-baseline="middle" font-weight="bold">${escapeXml(areaText)}</text>\n`;
-      }
-      svg += '  </g>\n';
-    }
-
-    // 6. DRAW TEXT ANNOTATIONS
-    if (textAnnotations2D.length > 0) {
-      svg += '  <g id="text-annotations">\n';
-      for (const annotation of textAnnotations2D) {
-        if (!annotation.text.trim()) continue;
-        const pt = { x: flipX ? -annotation.position.x : annotation.position.x, y: flipY ? -annotation.position.y : annotation.position.y };
-        const fontSize = mmToModel(2.5);
-        const padding = mmToModel(1);
-        const lines = annotation.text.split('\n');
-        const lineHeight = fontSize * 1.3;
-        const approxWidth = Math.max(...lines.map(l => l.length * fontSize * 0.6)) + padding * 2;
-        const height = lines.length * lineHeight + padding * 2;
-
-        svg += `    <rect x="${svgNum(pt.x, 4)}" y="${svgNum(pt.y, 4)}" width="${svgNum(approxWidth, 4)}" height="${svgNum(height, 4)}" fill="${escapeXml(annotation.backgroundColor)}" stroke="${escapeXml(annotation.borderColor)}" stroke-width="${svgNum(mmToModel(0.15), 4)}"/>\n`;
-        for (let i = 0; i < lines.length; i++) {
-          svg += `    <text x="${svgNum((pt.x + padding), 4)}" y="${svgNum((pt.y + padding + fontSize * 0.8 + i * lineHeight), 4)}" font-family="Arial, sans-serif" font-size="${svgNum(fontSize, 4)}" fill="${escapeXml(annotation.color)}">${escapeXml(lines[i])}</text>\n`;
-        }
-      }
-      svg += '  </g>\n';
-    }
-
-    // 7. DRAW CLOUD ANNOTATIONS
-    if (cloudAnnotations2D.length > 0) {
-      svg += '  <g id="cloud-annotations">\n';
-      for (const cloud of cloudAnnotations2D) {
-        if (cloud.points.length < 2) continue;
-        const arcRadius = cloudArcRadius(cloud.points[0], cloud.points[1]);
-
-        const transformX = (x: number) => flipX ? -x : x;
-        const transformY = (y: number) => flipY ? -y : y;
-        const pathData = generateCloudSVGPath(cloud.points[0], cloud.points[1], arcRadius, transformX, transformY);
-        const lineWidth = mmToModel(0.4);
-
-        svg += `    <path d="${pathData}" fill="rgba(229,57,53,0.05)" stroke="${escapeXml(cloud.color)}" stroke-width="${svgNum(lineWidth, 4)}"/>\n`;
-
-        if (cloud.label) {
-          const cx = transformX((cloud.points[0].x + cloud.points[1].x) / 2);
-          const cy = transformY((cloud.points[0].y + cloud.points[1].y) / 2);
-          const fontSize = mmToModel(3);
-          svg += `    <text x="${svgNum(cx, 4)}" y="${svgNum(cy, 4)}" font-family="Arial, sans-serif" font-size="${svgNum(fontSize, 4)}" fill="${escapeXml(cloud.color)}" text-anchor="middle" dominant-baseline="middle" font-weight="bold">${escapeXml(cloud.label)}</text>\n`;
-        }
-      }
-      svg += '  </g>\n';
-    }
+    svg += markupsSvg({ areas: polygonArea2DResults, texts: textAnnotations2D, clouds: cloudAnnotations2D }, flipX, flipY, mmToModel);
 
     // POINT-CLOUD SCAN OVERLAY (issue #1805) — on top, same drawing-space
     // content as cutPolygons/lines, so it needs the same flipX/flipY the
@@ -428,6 +332,7 @@ export function createDrawingExport({
       );
     }
 
+    svg += levelMarkersToSvg(drawing.levelMarkers, flipX, flipY, mmToModel);
     svg += elementTagsSvg(resolvedElementTags(drawing), (x, y) => ({ x: flipX ? -x : x, y: flipY ? -y : y }), mmToModel(3.5));
     svg += dimensionsToSvg(dims, (x, y) => ({ x: flipX ? -x : x, y: flipY ? -y : y }), mmToModel);
     svg += '</svg>';
@@ -439,7 +344,6 @@ export function createDrawingExport({
   const generateSheetSVG = (): DrawingSvg | null => {
     if (!drawing || !activeSheet) return null;
 
-    const { bounds } = drawing;
     const styleContext = cutPolygonStyleContext();
 
     // Sheet dimensions in mm
@@ -460,10 +364,11 @@ export function createDrawingExport({
     // what is on screen.
     const resolved = resolveSheetTransform({
       sheet: activeSheet,
-      drawingBounds: { minX: bounds.min.x, minY: bounds.min.y, maxX: bounds.max.x, maxY: bounds.max.y },
+      drawingBounds: sheetBoundsForDrawing(drawing),
       axis: sectionPlane.axis,
       isPinned,
       cached: cachedSheetTransformRef?.current,
+      levelMarkers: drawing.levelMarkers,
     });
     const { flipX, flipY } = resolved;
     const { translateX, translateY, scaleFactor } = resolved.transform;
@@ -530,7 +435,7 @@ export function createDrawingExport({
     for (const { polygon, style: { strokeColor, lineWeight }, geometry: pathData } of styledPolygons) {
       if (pathData) {
         // lineWeight is in mm on paper
-        const svgLineWeight = lineWeight * 0.3; // Scale down for better appearance
+        const svgLineWeight = lineWeight;
         svg += `      <path d="${pathData}" fill="none" stroke="${escapeXml(strokeColor)}" stroke-width="${svgNum(svgLineWeight, 4)}" ${entityIdAttr(polygon.entityId)}/>\n`;
       }
     }
@@ -554,33 +459,16 @@ export function createDrawingExport({
       if (start.x < lineMinX || start.x > lineMaxX || start.y < lineMinY || start.y > lineMaxY ||
         end.x < lineMinX || end.x > lineMaxX || end.y < lineMinY || end.y > lineMaxY) continue;
 
-      let strokeColor = '#000000';
-      let lineWidth = 0.25;
-      let dashArray = '';
-
-      switch (line.category) {
-        case 'cut': lineWidth = 0.5; break;
-        case 'projection': lineWidth = 0.25; break;
-        case 'hidden': lineWidth = 0.18; strokeColor = '#666666'; dashArray = '1 0.5'; break;
-        case 'silhouette': lineWidth = 0.35; break;
-        case 'crease': lineWidth = 0.18; break;
-        case 'boundary': lineWidth = 0.25; break;
-        case 'annotation': lineWidth = 0.13; break;
-      }
-
-      if (line.visibility === 'hidden') {
-        strokeColor = '#888888';
-        dashArray = '1 0.5';
-        lineWidth *= 0.7;
-      }
+      // Pen from the shared drawing-2d table (#12697); width and dash are mm on paper
+      const pen = resolveDrawingPen(line.category, line.visibility, line.ifcType);
 
       const paperStart = modelToPaper(start.x, start.y);
       const paperEnd = modelToPaper(end.x, end.y);
 
-      // lineWidth is in mm on paper
-      const svgLineWidth = lineWidth * 0.3;
-      const dashAttr = dashArray ? ` stroke-dasharray="${dashArray}"` : '';
-      svg += `      <line x1="${svgNum(paperStart.x, 4)}" y1="${svgNum(paperStart.y, 4)}" x2="${svgNum(paperEnd.x, 4)}" y2="${svgNum(paperEnd.y, 4)}" stroke="${strokeColor}" stroke-width="${svgNum(svgLineWidth, 4)}"${dashAttr}/>\n`;
+      const dashAttr = pen.dashMm.length > 0
+        ? ` stroke-dasharray="${pen.dashMm.map(d => svgNum(d, 4)).join(' ')}"`
+        : '';
+      svg += `      <line x1="${svgNum(paperStart.x, 4)}" y1="${svgNum(paperStart.y, 4)}" x2="${svgNum(paperEnd.x, 4)}" y2="${svgNum(paperEnd.y, 4)}" stroke="${pen.color}" stroke-width="${svgNum(pen.widthMm, 4)}"${dashAttr}/>\n`;
     }
     svg += '    </g>\n';
 
@@ -596,6 +484,7 @@ export function createDrawingExport({
       );
     }
 
+    svg += sheetLevelMarkersSvg(drawing.levelMarkers, { scale: scaleFactor, offsetX: translateX, offsetY: translateY, flipX, flipY });
     svg += elementTagsSvg(resolvedElementTags(drawing), modelToPaper, 3.5);
     svg += dimensionsToSvg(dimensionGraphicsAt(1000 / scaleFactor, { flipX, flipY }), modelToPaper, (mm) => mm);
     svg += '  </g>\n\n';
@@ -609,14 +498,14 @@ export function createDrawingExport({
     // This ensures scale bar shows correct values when dynamically scaled
     const titleBlockExtras: TitleBlockExtras = {
       scaleBar: activeSheet.scaleBar,
-      northArrow: activeSheet.northArrow,
+      northArrow: sheetNorthArrow(sourceDrawing ?? drawing, activeSheet.northArrow, sectionPlane),
       scale: activeSheet.scale,
       effectiveScaleFactor: scaleFactor,
     };
     // Correct the "Scale" field for a viewport-fit-clamped sheet (#2131's
     // defect class; see titleBlockScaleField.ts).
     const titleBlockResult = renderTitleBlock(
-      titleBlockWithEffectiveScale(activeSheet.titleBlock, activeSheet.scale.factor, scaleFactor),
+      printedTitleBlock(activeSheet.titleBlock, activeSheet.scale.factor, scaleFactor, sectionPlane),
       frameResult.innerBounds,
       activeSheet.revisions,
       titleBlockExtras
@@ -685,6 +574,7 @@ export function createDrawingExport({
       : undefined;
     const markups = markupsDxf({ areas: polygonArea2DResults, texts: textAnnotations2D, clouds: cloudAnnotations2D }, drawing, svgExportScale(displayOptions.scale), coordinateTransform);
     const dxf = exportToDXF(drawing, {
+      plotPenColors: true,
       showHiddenLines: displayOptions.showHiddenLines,
       coordinateTransform,
       metadataComment,
@@ -744,42 +634,32 @@ export function createDrawingExport({
     // geometry onto a page sized by `computePdfSectionLayout` (fit-to-page)
     // at `displayOptions.scale` (the on-screen "as displayed" scale), never
     // the sheet's own paper size (activeSheet.paper, see
-    // generateSheetSVG at line ~567) or its own scale
-    // (activeSheet.scale.factor, generateSheetSVG line ~576). SVG/DXF/Print
+    // generateSheetSVG) or its own scale (activeSheet.scale.factor). SVG/DXF/Print
     // all branch on `sheetEnabled && activeSheet` (e.g. handleExportSVG
-    // above); PDF alone didn't. Reuse the already-correct sheet SVG instead
-    // of re-deriving a second sheet layout for jsPDF's vector primitives.
+    // above); PDF alone didn't. The sheet layout only exists inside
+    // `generateSheetSVG`, so this branch reuses that SVG rather than
+    // re-deriving a second sheet layout for jsPDF's vector primitives.
     //
-    // THE TRADE-OFF THIS BRANCH MAKES, stated so the next reader does not
-    // have to rediscover it by zooming into an exported sheet:
+    // HOW THE SVG BECOMES THE PDF. `drawSheetSvgAsVector` draws the sheet SVG
+    // through svg2pdf onto a page of the sheet's own size. The SVG's user unit
+    // is the paper millimetre and the page is a millimetre page, so every
+    // stroke width is a print-millimetre width and the output is
+    // resolution-independent, with real selectable text (made WinAnsi-safe
+    // first, #11449). The only raster in the sheet is an embedded
+    // registered-reference or logo image, which svg2pdf places as an image.
     //
-    //   A sheet-mode PDF is a RASTER, not vector. It carries one PNG per
-    //   page ({@link SHEET_PDF_DPI}, capped by MAX_SHEET_RASTER_PIXELS),
-    //   so its text and lines are resolution-dependent and will pixelate
-    //   under zoom or on a plotter finer than the effective dpi.
-    //
-    // Before this branch existed, sheet mode fell through to the v1 path
-    // below and produced true-vector output — but of the wrong drawing:
-    // no frame, no title block, no scale bar (#2941) and at
-    // `displayOptions.scale` rather than the sheet's own (#2942). So the
-    // choice was not "vector vs raster", it was "a resolution-independent
-    // PDF that is not the sheet and is not to scale" vs "the correct sheet
-    // at the correct scale, rasterized". Correctness won.
-    //
-    // This shared producer preserves the established native raster sheet.
-    // Converting its complete layout to vector is a separate output change
-    // that needs its own sheet/scale oracle, rather than part of exposing
-    // the existing exporter to another caller.
-    //
-    // The route for a user who needs vector today is the SVG export, which
-    // is not an approximation of this: `handleExportSVG` above emits the
-    // SAME `generateSheetSVG()` string, with no raster step at all. The
-    // over-cap toast below already points there; this note records that
-    // the recommendation applies to EVERY sheet PDF, not only capped ones.
+    // FALLBACK. If the vector writer throws (a malformed SVG, an svg2pdf
+    // failure), the sheet is rasterized into one PNG per page
+    // ({@link SHEET_PDF_DPI}, capped by MAX_SHEET_RASTER_PIXELS) on a fresh
+    // document and the user is told it is a raster. A half-drawn vector page is
+    // never delivered. Before this branch existed, sheet mode fell through
+    // to the v1 path below and produced vector output of the wrong drawing (no
+    // frame, no title block, not the sheet's scale); the raster that replaced it
+    // (#3080 records that trade-off) is now only this fallback.
     //
     // The non-sheet path below is untouched by any of this and stays true
     // vector — see `useDrawingExport.pdfVectorPaths.test.tsx`, which pins
-    // both halves of that split.
+    // both modes as vector.
     if (sheetEnabled && activeSheet) {
       const sheet = generateSheetSVG();
       if (!sheet) throw new Error('No completed native sheet is available.');
@@ -787,19 +667,43 @@ export function createDrawingExport({
       return recordActivity({ kind: 'export', title: 'activityTray.job.export', panel: 'drawing',
         subject: `${activeSheet.name} · PDF` }, async () => {
           const { jsPDF } = await import('jspdf');
-          const { dataUrl, fit } = await rasterizeSvgToPngDataUrl(sheet.svg, widthMm, heightMm);
-          const doc = new jsPDF({
+          // Compressed: a vector sheet of a large section is one path per line,
+          // and the content stream is plain text that deflates many times over.
+          const newSheetDoc = () => new jsPDF({
+            compress: true,
             unit: 'mm',
             format: [widthMm, heightMm],
             orientation: widthMm >= heightMm ? 'landscape' : 'portrait',
           });
-          // Full paper rectangle, deliberately NOT `fit.widthPx / dpi`: the
-          // image must span the sheet whatever the raster cost, or a capped
-          // export would print a smaller sheet at the same nominal scale.
-          doc.addImage(dataUrl, 'PNG', 0, 0, widthMm, heightMm);
+          let doc = newSheetDoc();
+          // Vector first: every line, polygon and label of the sheet SVG is
+          // drawn as PDF operators and real text, at print-mm widths.
+          // `fit` stays null unless the raster fallback below ran.
+          let fit: RasterFit | null = null;
+          // Images the vector writer had to leave out (an unreadable logo format); the raster
+          // fallback renders them through the browser, so it needs no such notice.
+          let vectorNotices: string[] = [];
+          try {
+            vectorNotices = await drawSheetSvgAsVector(doc, sheet.svg, widthMm, heightMm);
+          } catch (error) {
+            // A half-drawn page must never ship, so the fallback starts on a
+            // fresh document. The user is told the sheet is a raster only once
+            // the raster is in, so a failed fallback reports just its failure.
+            const rasterNotice = `The sheet could not be written as vector (${error instanceof Error ? error.message : String(error)}); ` +
+              `it was rasterized instead. Use the SVG export for a vector sheet.`;
+            doc = newSheetDoc();
+            const raster = await rasterizeSvgToPngDataUrl(sheet.svg, widthMm, heightMm);
+            fit = raster.fit;
+            // Full paper rectangle, deliberately NOT `fit.widthPx / dpi`: the
+            // image must span the sheet whatever the raster cost, or a capped
+            // export would print a smaller sheet at the same nominal scale.
+            doc.addImage(raster.dataUrl, 'PNG', 0, 0, widthMm, heightMm);
+            warn(rasterNotice);
+          }
+          for (const message of vectorNotices) warn(message);
           for (const message of sheet.warnings) warn(message);
 
-          if (fit.capped) {
+          if (fit?.capped) {
             // FLOOR, not round: 299.53 dpi renders as "reduced from 300 to
             // 300" under rounding, which reads as a no-op notice, and
             // overstating the resolution delivered is the direction that
@@ -822,8 +726,9 @@ export function createDrawingExport({
             sheet_enabled: true,
             // What the SHEET got, not what was asked for — the same
             // distinction `PdfViewExportDialog` records as `shading_dpi`.
-            raster_dpi: Math.floor(fit.effectiveDpi),
-            raster_capped: fit.capped,
+            sheet_vector: fit === null,
+            raster_dpi: fit ? Math.floor(fit.effectiveDpi) : null,
+            raster_capped: fit ? fit.capped : false,
           });
           deliver?.(artifact);
           return artifact;
@@ -841,8 +746,10 @@ export function createDrawingExport({
     // coordinates (showstopper found on PR #2119).
     const currentAxis = sectionPlane.axis;
     const dimensionSnapshot = dimensionGraphicsAt(effectiveScale, currentAxis);
+    const pdfLevelMarkers = preparePdfLevelMarkers(drawing.levelMarkers, warn);
     let layout: PdfScaleLayout;
-    try { layout = computePdfSectionLayout(boundsWithDimensions(drawing.bounds, dimensionSnapshot), currentAxis, effectiveScale, 10); }
+    const pdfBounds = boundsWithLevelMarkers(boundsWithDimensions(drawing.geometryBounds ?? drawing.bounds, dimensionSnapshot), pdfLevelMarkers, effectiveScale);
+    try { layout = computePdfSectionLayout(pdfBounds, currentAxis, effectiveScale, 10); }
     catch (err) { throw new InvalidPdfScaleError(err instanceof Error ? err.message : String(err)); }
     const mapPoint = makeSectionMapPoint(currentAxis, layout);
 
@@ -872,7 +779,6 @@ export function createDrawingExport({
         doc.setLineCap('round');
 
         drawCutPolygonsPdf(doc, cutPolygons);
-        doc.setDrawColor(0, 0, 0);
 
         // Entities whose cut polygons are all `fillable` (see its doc). Loop
         // reconstruction (`PolygonBuilder.buildLoops`) can fail for short,
@@ -907,12 +813,15 @@ export function createDrawingExport({
 
           // Shared with the to-scale 3D-view PDF (#2042) so the two writers
           // cannot drift into two different line hierarchies.
-          const { lineWidthMm, dash } = pdfLineStyleFor(line.category, line.visibility);
+          const { lineWidthMm, dash, rgb } = pdfLineStyleFor(line.category, line.visibility, line.ifcType);
+          doc.setDrawColor(...rgb);
           doc.setLineWidth(lineWidthMm);
           doc.setLineDashPattern(dash, 0);
           doc.line(p0.x, p0.y, p1.x, p1.y);
         }
+        doc.setDrawColor(0, 0, 0);
         doc.setLineDashPattern([], 0);
+        drawLevelMarkersPdf(doc, pdfLevelMarkers, mapPoint);
         drawElementTagsPdf(doc, tagSnapshot, mapPoint);
         drawDimensionsPdf(doc, dimensionSnapshot, mapPoint);
         // v1 has no title block, so this filename is the SOLE record of the
@@ -1031,7 +940,7 @@ function useDrawingExport(params: UseDrawingExportParams): UseDrawingExportResul
   const georef = useViewerStore(s => s.georefMutations); const revision = useViewerStore(s => s.mutationVersion);
   const dimensionGraphicsAt = useExportDimensionGraphics(params.measure2DResults);
   return useMemo(() => createDrawingExport(params, { t, dimensionGraphicsAt, warn: message => toast.info(message) }), [
-    t, dimensionGraphicsAt, models, anchor, georef, revision, params.drawing, params.displayOptions, params.sectionPlane,
+    t, dimensionGraphicsAt, models, anchor, georef, revision, params.drawing, params.sourceDrawing, params.displayOptions, params.sectionPlane,
     params.activePresetId, params.entityColorMap, params.overridesEnabled, params.overrideEngine, params.measure2DResults,
     params.polygonArea2DResults, params.textAnnotations2D, params.cloudAnnotations2D, params.sheetEnabled, params.activeSheet,
     params.dxfUnderlays, params.ifcDataStore, params.coordinateInfo, params.scanSection, params.isPinned, params.cachedSheetTransformRef,

@@ -691,9 +691,9 @@ Prefer `StepExporter` and its `Uint8Array` output for very large files).
 
 #### Save with source bytes preserved
 
-Set `preserveSource: true` on `StepExporter.export()` or `exportAsync()` for a whole-file save to the loaded schema. A save with no edits and no header overrides (including `timeStamp`) copies the original STEP file verbatim, including the header timestamp; header overrides on an unchanged save use the regular STEP writer. A single edit to a privately owned `IfcPropertySingleValue` can replace only the `FILE_NAME` timestamp (using `timeStamp` when supplied) and `NominalValue` in the original record. Editing a shared set for one occurrence still uses copy-on-write so other occurrences retain their values.
+Set `preserveSource: true` on `StepExporter.export()` or `exportAsync()` for a whole-file save to the loaded schema. When the loaded STEP file passes the Part 21 terminator tail check (`ENDSEC; END-ISO-10303-21;`), a save with no edits and no header overrides (including `timeStamp`) copies the original STEP file verbatim, including the header timestamp; missing terminators or header overrides on an unchanged save use the regular STEP writer. A single edit to a privately owned `IfcPropertySingleValue` can replace only the `FILE_NAME` timestamp (using `timeStamp` when supplied) and `NominalValue` in the original record. Editing a shared set for one occurrence still uses copy-on-write so other occurrences retain their values.
 
-The viewer uses `preserveSource: 'prefer'` for a whole-model STEP export to the loaded schema when geometry is included, keeping original source bytes when eligible and applying its fallback `description`/`application` header whenever export falls back to the regular STEP writer. Explicit header overrides, filters, normalization and schema conversion use the regular STEP writer.
+The viewer uses `preserveSource: 'prefer'` for a whole-model STEP export to the loaded schema when geometry is included: explicit `description` and `application` values do not force a rewrite (they are ignored when the source save is eligible and applied only if export falls back to the regular STEP writer). Other explicit header overrides (`author`, `organization`, `authorization`, `originatingSystem`, `filename`, and `timeStamp` on an unchanged save), missing terminators, filters, normalization and schema conversion use the regular STEP writer.
 
 #### Map units for interoperability
 
@@ -1036,7 +1036,7 @@ const result = exporter.export({
   includeGeometry: true,     // USD meshes (default true)
   includeProperties: true,   // default true
   prettyPrint: true,         // default true
-  preserveStep: true,        // optional: carry inline-schema STEP provenance for lossless IFCX -> STEP
+  preserveStep: true,        // requires original STEP source bytes for lossless IFCX -> STEP
 });
 await saveFile('model.ifcx', result.content);  // string; result.stats has counts
 

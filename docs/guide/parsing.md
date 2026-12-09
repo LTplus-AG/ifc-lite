@@ -549,6 +549,11 @@ interface ParseOptions {
   // Keep property-set containers indexed but defer individual property/quantity atoms
   deferPropertyAtomIndex?: boolean;
 
+  // Opt in to lazy index shapes for out-of-core loads: with pre-pass columns,
+  // byType becomes a LazyByTypeMap (and, through WorkerParser, the on-demand
+  // relationship maps LazyPackedIdListMaps). Default false: plain Maps.
+  lazyIndexes?: boolean;
+
   // Skip worker-based entity scanning and stay in-process
   disableWorkerScan?: boolean;
 

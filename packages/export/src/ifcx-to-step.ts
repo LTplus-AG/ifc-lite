@@ -24,11 +24,14 @@ import {
 } from './ifc5-step-roundtrip.js';
 import {
   decodeStepStringSlot,
+  encodeChunks,
   parseStepChunkLine,
-  pruneDeletedStepRecords,
+  readPreservedStepSchema,
   validateStepEntityBody,
   validateStepHeaderStatement,
 } from './ifc5-step-scan.js';
+import { checkAmbiguousPathEdits, validAmbiguousPaths } from './ifc5-step-ambiguous.js';
+import { pruneDeletedStepRecords } from './ifc5-step-prune.js';
 import { exportNativeIfcxToStep } from './ifcx-step-native.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 
@@ -47,6 +50,7 @@ export interface IfcxToStepResult {
   content: Uint8Array;
   sourceSchema: IfcSchemaVersion;
   targetSchema: StepTargetSchema;
+  encoding: 'utf8' | 'latin1';
   stats: {
     entityCount: number;
     reconciledEditCount: number;
@@ -99,7 +103,8 @@ function isStepHeader(value: unknown): value is IfcxStepHeader {
   return typeof obj.schemaVersion === 'string'
     && Array.isArray(obj.statements)
     && obj.statements.every((s) => typeof s === 'string')
-    && (obj.encoding === undefined || obj.encoding === 'utf8' || obj.encoding === 'latin1');
+    && (obj.encoding === undefined || obj.encoding === 'utf8' || obj.encoding === 'latin1')
+    && validAmbiguousPaths(obj.ambiguousPaths);
 }
 
 function isStepInstance(value: unknown): value is IfcxStepInstance {
@@ -133,45 +138,6 @@ function isPureRecordChunkNode(node: IfcxNode): boolean {
   return keys.length === 1 && keys[0] === IFCX_STEP_RECORDS;
 }
 
-function normalizeStepSchema(schema: string): StepTargetSchema {
-  const upper = schema.trim().toUpperCase();
-  if (upper === 'IFC2X3' || upper.startsWith('IFC2X3_')) return 'IFC2X3';
-  if (upper === 'IFC4X3' || upper.startsWith('IFC4X3_') || upper === 'IFC4.3' || upper.startsWith('IFC4.3_')) return 'IFC4X3';
-  if (upper === 'IFC4' || upper.startsWith('IFC4_')) return 'IFC4';
-  throw new Error(`Unsupported preserved STEP schema version "${schema}".`);
-}
-
-function encodeChunks(chunks: string[], encoding: 'utf8' | 'latin1'): Uint8Array {
-  if (encoding === 'latin1') {
-    let total = 0;
-    for (const chunk of chunks) {
-      total += chunk.length;
-      for (let i = 0; i < chunk.length; i++) {
-        if (chunk.charCodeAt(i) > 0xff) {
-          throw new Error(`Cannot encode code point U+${chunk.charCodeAt(i).toString(16).toUpperCase()} in a latin1 STEP payload.`);
-        }
-      }
-    }
-    const out = new Uint8Array(total);
-    let pos = 0;
-    for (const chunk of chunks) {
-      for (let i = 0; i < chunk.length; i++) out[pos++] = chunk.charCodeAt(i);
-    }
-    return out;
-  }
-  const encoder = new TextEncoder();
-  const encoded = chunks.map((chunk) => encoder.encode(chunk));
-  let total = 0;
-  for (const part of encoded) total += part.byteLength;
-  const out = new Uint8Array(total);
-  let pos = 0;
-  for (const part of encoded) {
-    out.set(part, pos);
-    pos += part.byteLength;
-  }
-  return out;
-}
-
 /**
  * Reconstruct a STEP (ISO-10303-21) model from an IFCX file.
  */
@@ -188,6 +154,7 @@ export function exportIfcxToStep(
   const explicitNullAttrs = new Map<string, Set<string>>();
   const deletedFlagByPath = new Map<string, boolean>();
 
+  const laterAttributeEdits = new Set<string>();
   for (const node of file.data) {
     const attrs = node.attributes;
     if (!attrs) continue;
@@ -231,6 +198,9 @@ export function exportIfcxToStep(
 
     for (const key of ['bsi::ifc::prop::Name', 'bsi::ifc::prop::Description']) {
       if (!(key in attrs)) continue;
+      // Native projection nodes carry a class. A property-only layer is
+      // an override even when its author placed it before the STEP header.
+      if (headerByPath.size || !('bsi::ifc::class' in attrs)) laterAttributeEdits.add(node.path);
       let nulls = explicitNullAttrs.get(node.path);
       if (attrs[key] === null) {
         if (!nulls) explicitNullAttrs.set(node.path, nulls = new Set());
@@ -241,15 +211,14 @@ export function exportIfcxToStep(
     }
   }
 
+  const applyEdits = options.applyIfcxEdits !== false;
   let header: IfcxStepHeader | null = null;
   for (const [path, candidate] of headerByPath) {
-    if (deletedFlagByPath.get(path) === true) continue;
+    if (applyEdits && deletedFlagByPath.get(path) === true) continue;
     header = candidate;
   }
   if (!header) {
-    const hasActiveStepData = [...instanceByPath.keys()].some((p) => deletedFlagByPath.get(p) !== true)
-      || [...chunkRecordsByPath.keys()].some((p) => deletedFlagByPath.get(p) !== true);
-    if (hasActiveStepData) {
+    if (headerByPath.size || instanceByPath.size || chunkRecordsByPath.size) {
       throw new Error(`IFCX document carries STEP provenance records without an active ${IFCX_STEP_HEADER}.`);
     }
     if (options.schema && options.schema !== 'IFC4') {
@@ -260,15 +229,14 @@ export function exportIfcxToStep(
     return exportNativeIfcxToStep(file, { timeStamp: options.timeStamp });
   }
 
-  const preservedSchema = normalizeStepSchema(header.schemaVersion);
+  const preservedSchema = readPreservedStepSchema(header.schemaVersion, header.statements);
   if (options.schema && options.schema !== preservedSchema) {
     throw new Error(
       `IFCX carries ${preservedSchema} STEP provenance; reconstruct ${preservedSchema} first before converting to ${options.schema}.`,
     );
   }
 
-  const applyEdits = options.applyIfcxEdits !== false;
-  const composed = applyEdits && instanceByPath.size > 0
+  const composed = applyEdits && (instanceByPath.size > 0 || header.ambiguousPaths?.length)
     ? composeIfcx({
       ...file,
       // Pure STEP record chunks never participate in IFCX inheritance/hierarchy.
@@ -276,6 +244,7 @@ export function exportIfcxToStep(
     })
     : null;
 
+  if (composed) checkAmbiguousPathEdits(header, composed);
   const rootedTypes = composed ? getIfcRootTypes() : null;
   let reconciledEditCount = 0;
   const deletedIds = new Set<number>();
@@ -343,14 +312,30 @@ export function exportIfcxToStep(
     records.push({ id: instance.id, order: order++, line });
   }
 
+  const markedPaths = new Set(header.ambiguousPaths?.map(({ path }) => path));
+  const tombstonedPaths = new Set(applyEdits
+    ? [...deletedFlagByPath].filter(([, deleted]) => deleted).map(([path]) => path)
+    : []);
   for (const [path, lines] of chunkRecordsByPath) {
-    if (deletedFlagByPath.get(path) === true) continue;
+    if (applyEdits && deletedFlagByPath.get(path) === true) {
+      throw new Error(`Cannot tombstone STEP provenance carrier "${path}".`);
+    }
     for (const rawLine of lines) {
       const { id, line } = parseStepChunkLine(rawLine);
       if (seenIds.has(id)) {
         throw new Error(`Duplicate STEP entity id #${id} across preserved STEP records.`);
       }
       seenIds.add(id);
+      if (applyEdits && (tombstonedPaths.size > 0 || laterAttributeEdits.size > 0)) {
+        const parsed = readStepSlots(line);
+        const globalId = parsed && getIfcRootTypes().has(parsed.type) && decodeStepStringSlot(parsed.slots[0]);
+        if (globalId && tombstonedPaths.has(globalId)) {
+          throw new Error(`Cannot reconcile IFCX tombstone "${globalId}" for chunked STEP entity #${id}.`);
+        }
+        if (globalId && !markedPaths.has(globalId) && laterAttributeEdits.has(globalId)) {
+          throw new Error(`Cannot reconcile IFCX attribute edits for chunked STEP entity #${id} at "${globalId}".`);
+        }
+      }
       records.push({ id, order: order++, line });
     }
   }
@@ -381,6 +366,7 @@ export function exportIfcxToStep(
     content,
     sourceSchema: 'IFC5',
     targetSchema: preservedSchema,
+    encoding: header.encoding ?? 'utf8',
     stats: {
       entityCount: finalRecords.length,
       reconciledEditCount,

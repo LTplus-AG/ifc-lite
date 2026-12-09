@@ -4,7 +4,47 @@
 
 //! Rayon task granularity for the element loop in `process`.
 
+use super::{job::EntityJob, jobs::run_job, pass::PassContext};
+use crate::types::mesh::MeshData;
 use rayon::prelude::*;
+
+/// One chunk's jobs, in job order, split for the sink: the meshes, and the
+/// source of each one's colour (#10698), the same length and order. The sink
+/// takes plain meshes, so the pairs are split here, once, and the pass emits
+/// the two lists chunk for chunk.
+pub(super) fn run_chunk(jobs: &mut [EntityJob], ctx: &PassContext<'_>) -> (Vec<MeshData>, Vec<crate::element::StyleSource>) {
+    let short_chunk = jobs.len() <= 1
+        || rayon::current_num_threads() <= 1
+        || (jobs.len() <= 8 && ctx.content.len() < 48 * 1024);
+    // The serial shortcut keeps the current worker's resource scope. An
+    // outside caller must use the scheduler to observe worker-local stops.
+    #[cfg(not(target_arch = "wasm32"))]
+    let use_inline = ctx.cut_cache.is_none() || ifc_lite_geometry::resource::ambient_scope_active();
+    #[cfg(target_arch = "wasm32")]
+    let use_inline = true;
+    if short_chunk && use_inline && rayon::current_thread_index().is_some() {
+        return jobs
+            .iter()
+            .flat_map(|job| run_job(job, ctx))
+            .map(|produced| (produced.mesh, produced.style))
+            .unzip();
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(cache) = &ctx.cut_cache {
+        return cut_group_tasks(jobs, cache, |job| run_job(job, ctx))
+            .into_iter()
+            .flatten()
+            .map(|produced| (produced.mesh, produced.style))
+            .unzip();
+    }
+    element_tasks(jobs)
+        .map(|job| run_job(job, ctx))
+        .flatten_iter()
+        .collect::<Vec<_>>()
+        .into_iter()
+        .map(|produced| (produced.mesh, produced.style))
+        .unzip()
+}
 
 /// One element per rayon task: rayon otherwise runs each thread's range of elements
 /// in sequence, so a range holding a few void-heavy elements strands one core.

@@ -178,10 +178,8 @@ impl<'c> PassContext<'c> {
             .flatten();
         let geometry_style_index = Arc::new(geometry_style_index);
         #[cfg(not(target_arch = "wasm32"))]
-        let layers = facts.material_layers.as_deref();
-        #[cfg(not(target_arch = "wasm32"))]
         let cut_cache = ifc_lite_geometry::CutCache::build(&void_index, || entity_index.decoder(content),
-            |id| layers.is_some_and(|layers| layers.is_sliceable(id)));
+            |id| facts.material_layers.as_deref().is_some_and(|layers| layers.is_sliceable(id)));
         let run = RunSnapshot::new(crate::element::OwnedMeshProductionData {
             void_index: Arc::new(void_index),
             geometry_style_index: Arc::clone(&geometry_style_index),
@@ -340,7 +338,7 @@ pub(super) fn run<'c>(
         let chunk_end = (chunk_start + current_chunk_size).min(total_jobs);
         let jobs_chunk = &mut entity_jobs[chunk_start..chunk_end];
         populate_metadata(jobs_chunk, &ctx, &mut appearance, &mut decoder);
-        let (chunk_meshes, chunk_styles) = super::jobs::run_chunk(jobs_chunk, &ctx);
+        let (chunk_meshes, chunk_styles) = super::scheduling::run_chunk(jobs_chunk, &ctx);
 
         processed_jobs += jobs_chunk.len();
         total_vertices += chunk_meshes.iter().map(|m| m.vertex_count()).sum::<usize>();

@@ -411,3 +411,28 @@ fn overlapping_volume_rejection_is_not_shared_but_a_disjoint_cutter_is() {
         }
     }
 }
+
+// #12313: grouped dispatch must not move a short chunk out of a terminal scope.
+#[test]
+fn a_short_cut_cache_chunk_stays_in_the_stopped_terminal_scope() {
+    use ifc_lite_geometry::resource::{self, ProgramStop};
+
+    let _guard = SWITCH.lock().unwrap_or_else(|error| error.into_inner());
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(4).build().unwrap();
+    let input = model();
+    assert!(input.len() < 48 * 1024);
+    let live = pool.install(|| meshes(input.as_bytes(), true));
+    assert!(PLATES.iter().all(|id| live.contains_key(id)));
+    for _ in 0..32 {
+        pool.install(|| {
+            let scope = resource::with_terminal_scope(|| {
+                resource::stop(ProgramStop::Cancelled);
+                let stopped = meshes(input.as_bytes(), true);
+                assert!(stopped.is_empty(), "a job escaped the stopped worker: {:?}", stopped.keys());
+                Ok(())
+            });
+            assert!(matches!(scope, Err(ProgramStop::Cancelled)));
+        });
+    }
+    cut_cache_set_enabled_override(None);
+}

@@ -17,7 +17,7 @@
  */
 
 const ARCH = '/samples/building-architecture.ifc';
-const DESKTOP = { width: 1600, height: 1000 };
+export const DESKTOP = { width: 1600, height: 1000 };
 
 /** First express id of an IFC type in the first loaded model. */
 async function firstOfType(page, ...types) {
@@ -274,6 +274,12 @@ export const SCENES = [
         }, cancel);
       },
     }))),
+  {
+    id: 'desktop-settings',
+    title: 'Desktop, Settings open: every section in the side list',
+    model: ARCH,
+    async run({ page }) { await openSettingsDialog(page); },
+  },
   {
     id: 'mobile-settings',
     title: 'Phone, Settings open',

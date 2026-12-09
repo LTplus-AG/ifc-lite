@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { compareStep } from './compare.mjs';
+import { compareIfcx } from './ifcx-compare.mjs';
 import { byteView, indexStep, StepReadError } from './records.mjs';
 import { chooseProperties, comparePropertyEdit } from './property.mjs';
 
@@ -76,10 +77,28 @@ async function probe() {
   if (store.schemaVersion === 'IFC4') {
     try {
       const { Ifc5Exporter } = await load('export', 'ifc5-exporter');
-      const { content } = new Ifc5Exporter(store).export({ onlyTreeEntities: false, onlyKnownProperties: false });
-      ifc4ViaIfcx = await reverseAttempt(parser, new TextEncoder().encode(content));
+      const { exportIfcxToStep } = await load('export', 'ifcx-to-step');
+      const { parseIfcx } = await load('ifcx');
+      const start = performance.now();
+      const { content } = new Ifc5Exporter(store).export({
+        preserveStep: true,
+        includeGeometry: false,
+        prettyPrint: false,
+      });
+      const ifcxBytes = new TextEncoder().encode(content);
+      const parsedIfcx = await parseIfcx(ifcxBytes.buffer);
+      const reconstructed = exportIfcxToStep(ifcxBytes);
+      const roundtripMs = performance.now() - start;
+      const compared = compareStep(source, reconstructed.content, { allowRenumbering: false });
+      ifc4ViaIfcx = {
+        ...compared,
+        ...(compared.status === 'pass' && !compared.headerEqual ? fail('STEP header changed') : {}),
+        ifcxEntityCount: parsedIfcx.entityCount,
+        ifcxBytes: ifcxBytes.byteLength,
+        roundtripMs,
+      };
     } catch (error) {
-      ifc4ViaIfcx = fail('IFCX writer threw', error);
+      ifc4ViaIfcx = fail('IFC4->IFCX->IFC4 roundtrip threw', error);
     }
   }
   return { schema: store.schemaVersion, save, property, ifc4ViaIfcx };
@@ -87,10 +106,28 @@ async function probe() {
 
 async function reverseAttempt(parser, bytes) {
   try {
-    await parser.validateStepInput(bytes, 'IFCX intermediate');
-    return blocked('IFCX input requires a STEP reconstruction route');
+    const { exportIfcxToStep } = await load('export', 'ifcx-to-step');
+    const { Ifc5Exporter } = await load('export', 'ifc5-exporter');
+    const { composeIfcx } = await load('ifcx');
+    const start = performance.now();
+    const step = exportIfcxToStep(bytes);
+    const validStep = await parser.validateStepInput(step.content, 'IFCX->IFC4 intermediate');
+    const buf = validStep.buffer.slice(validStep.byteOffset, validStep.byteOffset + validStep.byteLength);
+    const store = await new parser.IfcParser().parseColumnar(buf);
+    parser.assertParsedEntities(store, validStep, 'IFCX->IFC4 intermediate');
+    const restored = new Ifc5Exporter(store).export({
+      preserveStep: true,
+      prettyPrint: false,
+    });
+    const roundtripMs = performance.now() - start;
+    return {
+      ...compareIfcx(bytes, restored.content, { composeIfcx }),
+      ifc4EntityCount: store.entityCount,
+      ifc4Bytes: step.content.byteLength,
+      roundtripMs,
+    };
   } catch (error) {
-    return { ...blocked('CLI convert loader only accepts STEP'), detail: error.message };
+    return fail('IFCX->IFC4->IFCX roundtrip threw', error);
   }
 }
 

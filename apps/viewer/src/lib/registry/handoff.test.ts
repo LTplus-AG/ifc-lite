@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { startServer, closeAll, send } from '../../../../../packages/oci/test/fake-registry.js';
 import { pushRegistry } from '../../../../../packages/oci/test/push-registry.js';
-import { handoffContext, readHandoff, registryConnections, HANDOFF_PROTOCOL } from './handoff-contract';
+import { handoffContext, handoffLink, readHandoff, registryConnections, HANDOFF_PROTOCOL } from './handoff-contract';
 import { exchangeRegistryToken, resourceAllows, resourceSession } from './handoff-auth';
 import { browseRepositoryVersions, pullHandoff, pushHandoff } from './handoff-client';
 
@@ -34,6 +34,20 @@ test('a trailing-slash view handoff requires only its source store to be configu
     assert.deepEqual(readHandoff('https://viewer.example.test/open-artifact/#handoff=' + encoded, [connection]), value);
   }
   assert.throws(() => handoffContext({ ...view, destination: { ...destination, registry: 'https://unsaved.example.test/folder' } }, [connection]), /without a folder/);
+});
+
+test('only a single zero-based query selector opens a file in View (#13099)', () => {
+  const source = { registry: connection.registry, repository: 'project/model', digest: 'sha256:' + 'a'.repeat(64) };
+  const view = { protocol: HANDOFF_PROTOCOL, source, intent: 'view' };
+  function launch(value: unknown, search = '') {
+    return readHandoff('https://viewer.example.test/open-artifact' + search + '#handoff=' + Buffer.from(JSON.stringify(value)).toString('base64url'), [connection]);
+  }
+  assert.deepEqual(launch(view, '?layer=0'), { ...view, source: { ...source, layer: 0 } });
+  assert.deepEqual(launch({ ...view, source: { ...source, layer: 2 } }), view);
+  for (const query of ['?layer=', '?layer=-1', '?layer=1.5', '?layer=1&layer=2', '?layer=9007199254740992', '?other=1', '?layer=1&other=2']) {
+    assert.throws(() => launch(view, query), /choose Open with again|Choose a file to view/);
+  }
+  assert.throws(() => launch({ ...view, intent: 'edit' }, '?layer=1'), /Choose a file to view/);
 });
 
 test('a single-label intranet registry host can be browsed (#9638 review)', async t => {
@@ -73,9 +87,12 @@ test('push and pull use OCI and isolate source/destination tokens at the actual 
   const session=resourceSession({access_token:'destination',token_type:'Bearer',expires_in:300,scope},{...connection,registry:server.origin},scope);
   const bytes=new TextEncoder().encode('ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;');
   const saved=await pushHandoff(server.origin,'project/model','edited',bytes,'edited.ifc',session);
-  const received=await pullHandoff(saved,session);
-  assert.deepEqual(received.bytes,bytes);
-  assert.equal(received.filename,'edited.ifc');
+  for (const intent of ['view', 'edit'] as const) {
+    const handoff = readHandoff('https://viewer.example.test' + handoffLink(saved, intent), [{ ...connection, registry: server.origin }]);
+    assert.equal(handoff.intent, intent);
+    const received = await pullHandoff(handoff.source, session);
+    assert.deepEqual(received, { bytes, filename: 'edited.ifc' });
+  }
   assert(server.requests.filter(r => r.authorization).every(r => r.authorization==='Bearer destination'));
   const before=server.requests.length;
   await assert.rejects(pushHandoff(server.origin,'project/model','edited',bytes,'edited.ifc',session),/already exists/);

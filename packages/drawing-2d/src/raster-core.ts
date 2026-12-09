@@ -27,6 +27,20 @@ import type { Vec3, Bounds2D, SectionPlaneConfig } from './types.js';
 import { vec3, boundsEmpty, boundsExtendPoint } from './math.js';
 import { signedDepth, projectPointForPlane } from './projection-bands.js';
 
+/** Alpha at or above which a mesh counts as opaque, in both the colour and hidden-line rasters. */
+export const OPAQUE_ALPHA = 0.999;
+
+/**
+ * Twice the area (pixels squared) under which a projected triangle is edge-on and rasterizes nothing. The barycentric
+ * test of a zero-area triangle is rounding noise at pixel coordinates in the hundreds and would paint pixels along it.
+ */
+export const MIN_PIXEL_AREA = 1e-6;
+
+/** Twice the signed area of triangle (p0, p1, p2) in pixel coordinates; edge-on when its magnitude is not over `MIN_PIXEL_AREA`. */
+export function pixelArea2(p0: { x: number; y: number }, p1: { x: number; y: number }, p2: { x: number; y: number }): number {
+  return (p1.x - p0.x) * (p2.y - p0.y) - (p2.x - p0.x) * (p1.y - p0.y);
+}
+
 /** A projected vertex in drawing 2D space, carrying its view depth. */
 export interface RasterVertex {
   x: number;

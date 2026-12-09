@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import type React from 'react';
 import type { Drawing2D, DrawingSheet } from '@ifc-lite/drawing-2d';
-import { resolveSheetTransform } from '@/lib/drawing/sheet-transform';
+import { resolveSheetTransform, sheetBoundsForDrawing } from '@/lib/drawing/sheet-transform';
 import type { CachedSheetTransform } from '@/lib/drawing/sheet-geometry-key';
 import { useViewerStore } from '@/store';
 import { hitTestAnnotations } from '@/hooks/annotation2DHitTest';
@@ -33,7 +33,8 @@ export function useElementTags(drawing: Drawing2D | null, transform: { x: number
   const dragging = useRef<{ id: string; start: Point2D; offset: Point2D } | null>(null);
   const paper = useMemo(() => drawing && sheet ? resolveSheetTransform({
     sheet: sheet.sheet, axis, isPinned: sheet.isPinned, cached: sheet.cached,
-    drawingBounds: { minX: drawing.bounds.min.x, minY: drawing.bounds.min.y, maxX: drawing.bounds.max.x, maxY: drawing.bounds.max.y },
+    drawingBounds: sheetBoundsForDrawing(drawing),
+    levelMarkers: drawing.levelMarkers,
   }) : null, [drawing, axis, sheet?.sheet, sheet?.isPinned, sheet?.cached]);
   // Canvas text uses the annotation plane; a sheet first maps world metres to paper mm.
   const texts = useMemo(() => drawing ? resolvedElementTags(drawing).map(text => {

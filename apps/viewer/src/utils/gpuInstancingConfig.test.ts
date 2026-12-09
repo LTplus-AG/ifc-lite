@@ -62,36 +62,34 @@ describe('keyed instancing config (#11390 follow-up)', () => {
   });
 });
 
-describe('global instance plan ramp', () => {
-  const posthog = (value: unknown) => (key: string) => (key === 'perf-global-instancing' ? value : undefined);
+describe('global instance plan kill switch', () => {
   const processor = () => ({} as { globalInstancing?: boolean; onGlobalInstancingDecision?: (applies: boolean) => void });
 
-  it('resolves the processor\'s flag from the perf-global-instancing ramp', () => {
-    for (const [value, on] of [[true, true], [false, false], [undefined, false], ['control', false]] as const) {
-      const p = processor();
-      configureGlobalInstancing(p, { recordArm: true }, posthog(value));
-      assert.equal(p.globalInstancing, on, String(value));
-    }
+  it('stays off even when the retained PostHog binding has a value', () => {
+    const p = processor();
+    configureGlobalInstancing(p, { recordArm: true }, () => { throw new Error('kill switch consulted PostHog'); });
+    assert.equal(p.globalInstancing, false);
   });
 
-  it('lets an explicit param or global beat the ramp', () => {
+  it('respects an explicit URL param or global override', () => {
     const p = processor();
     setSearch('?perf.globalInstancing=0');
-    configureGlobalInstancing(p, { recordArm: true }, posthog(true));
+    configureGlobalInstancing(p, { recordArm: true }, () => { throw new Error('kill switch consulted PostHog'); });
     assert.equal(p.globalInstancing, false);
     Reflect.deleteProperty(globalThis, 'location');
     g.__IFC_LITE_GLOBAL_INSTANCING = 1;
-    configureGlobalInstancing(p, { recordArm: true }, posthog(false));
+    configureGlobalInstancing(p, { recordArm: true }, () => { throw new Error('kill switch consulted PostHog'); });
     assert.equal(p.globalInstancing, true);
   });
 
-  it('reports the default arm before any load, whatever the ramp says', () => {
+  it('reports the default arm before any load', () => {
     assert.equal(activePerfFlags().globalInstancing, undefined);
   });
 
   it('reports what the pool decided as the telemetry arm, from the default at each primary load', () => {
     const p = processor();
-    configureGlobalInstancing(p, { recordArm: true }, posthog(true));
+    setSearch('?perf.globalInstancing=1');
+    configureGlobalInstancing(p, { recordArm: true });
     resetGlobalInstancingArm();
     assert.equal(activePerfFlags().globalInstancing, undefined, 'before a pool decision the load runs the default');
     p.onGlobalInstancingDecision?.(false);
@@ -104,12 +102,13 @@ describe('global instance plan ramp', () => {
 
   it('leaves the arm to the primary: a federated add plans but does not record', () => {
     const p = processor();
-    configureGlobalInstancing(p, { recordArm: false }, posthog(true));
+    setSearch('?perf.globalInstancing=1');
+    configureGlobalInstancing(p, { recordArm: false });
     assert.equal(p.globalInstancing, true);
     assert.equal(p.onGlobalInstancingDecision, undefined);
   });
 
-  it('never kills the keyed join from the ramp: a user outside it still joins cached plan records', () => {
+  it('never kills the keyed join from the switch: default users still join cached plan records', () => {
     const scene = { keyedInstancing: { enabled: false } };
     assert.equal(configureKeyedInstancing(scene), true);
   });

@@ -3,6 +3,7 @@
   "version": "2.2.1",
   "description": "Rule-based 3D filtering and colorization for IFC models",
   "type": "module",
+  "sideEffects": false,
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {

@@ -25,6 +25,10 @@
  *    not used is counted, and reported once as a merge warning. Equal by
  *    content is not different: shapes are compared by a hash of the record
  *    graph (numbers canonical, ids by content), placements by world frame.
+ *    Between models compared by content, a repeat whose set placement or
+ *    shape differs is not unified at all (`merged-content-shape.ts`, #13040),
+ *    so this counts a shape the kept product lacked and could not adopt, and
+ *    repeats from models not compared by content.
  *
  * Unused shapes are withheld from the output (`withholdOrphanedShapes`, #12290).
  */
@@ -41,8 +45,8 @@ import { withoutComments } from './step-comment-skip.js';
 import { isStepSpaceCode } from './step-slot-grammar.js';
 
 /** `IfcProduct.ObjectPlacement` and `.Representation`, the same slots in IFC2X3, IFC4 and IFC4X3. */
-const PLACEMENT_SLOT = 5;
-const REPRESENTATION_SLOT = 6;
+export const PLACEMENT_SLOT = 5;
+export const REPRESENTATION_SLOT = 6;
 /** Deepest reference chain followed (placements, nested records). */
 const MAX_DEPTH = 64;
 /** How many GlobalIds the warning names. */

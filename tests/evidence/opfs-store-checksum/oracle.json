@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Skip payload checksum validation in unpackFramedSection so single-bit payload corruption goes undetected.",
+  "key": "apps/viewer/src/services/opfs-cache/opfs-format.ts",
+  "mutation": "tests/evidence/opfs-store-checksum/behaviour.oracle.patch",
+  "test": "apps/viewer/src/services/opfs-cache/opfs-store.test.ts"
+}

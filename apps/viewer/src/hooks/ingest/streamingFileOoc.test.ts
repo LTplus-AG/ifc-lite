@@ -83,11 +83,14 @@ describe('canStreamFileOutOfCore', () => {
   });
 
   it('never streams without the explicit opt-in, so an armed out-of-core load reads one whole-file buffer', () => {
+    stubBrowserEnv({ cores: 8, memory: 8, hasWorker: true }); // an environment that streams once opted in
     let rampReads = 0;
     const ramp = (key: string) => { rampReads++; return oocOnRamp(key); };
     assert.equal(canStreamFileOutOfCore({ ...base(), allowStreaming: undefined, readFeatureFlag: ramp }), false);
     assert.equal(canStreamFileOutOfCore({ ...base(), allowStreaming: false, readFeatureFlag: ramp }), false);
     assert.equal(rampReads, 0, 'the opt-in is checked before the ramp is read');
+    assert.equal(canStreamFileOutOfCore({ ...base(), readFeatureFlag: ramp }), true, 'the same load streams with the opt-in');
+    assert.ok(rampReads > 0);
   });
 
   it('returns true for >= 200 MiB uncached plain IFC when out-of-core is armed, >= 2 workers are planned and global instancing is off', () => {

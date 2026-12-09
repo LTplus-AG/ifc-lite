@@ -179,7 +179,9 @@ impl ColumnarEntityIndex {
             rows.push((id, start, len));
         }
         // `map` dropped with the loop; sort is in-place on `rows` alone.
-        rows.sort_unstable_by_key(|r| r.0);
+        if !rows.is_sorted_by_key(|r| r.0) {
+            rows.sort_unstable_by_key(|r| r.0);
+        }
         let mut ids = Vec::with_capacity(rows.len());
         let mut starts = Vec::with_capacity(rows.len());
         let mut lengths = Vec::with_capacity(rows.len());

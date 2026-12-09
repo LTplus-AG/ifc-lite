@@ -12,8 +12,8 @@
 //! stack-allocated bnum integers — no heap, no GCD. Every op is CHECKED: an
 //! overflow (the chosen width is too narrow) OR an off-grid coord returns `None`.
 //!
-//! TIERED WIDTH: the same predicate is generated (by the `fixed_impl!` macro) at
-//! I256 / I512 / I1024. The public dispatch tries the NARROWEST first — most LPI
+//! TIERED WIDTH: the same generic predicate is used at I256 / I512 / I1024.
+//! The public dispatch tries the NARROWEST first — most LPI
 //! predicates on building-scale coords fit I256 (4× faster than I1024) — and
 //! escalates on overflow. So the result is always a sign identical to
 //! BigRational, or a deferral up the cascade and finally to BigRational.
@@ -32,231 +32,8 @@
 
 use super::{DropAxis, ImplicitPoint, Sign};
 
-/// Generate the full predicate set over a fixed-width signed integer type at a
-/// fixed coordinate scale (the grid the inputs must lie on, e.g. 2^16 or 2^36).
-macro_rules! fixed_impl {
-    ($T:ty, $scale:expr) => {
-        use super::super::{assemble_sign, DropAxis, ImplicitPoint, Lpi, Sign, Tpi};
-        use num_traits::{CheckedAdd, CheckedMul, CheckedSub, FromPrimitive, One, Signed};
-
-        type I = $T;
-        type V3 = [I; 3];
-
-        #[inline]
-        fn gi(x: f64) -> Option<I> {
-            let scaled = x * $scale;
-            if !scaled.is_finite() || scaled.fract() != 0.0 || scaled.abs() >= 9.0e18 {
-                return None;
-            }
-            I::from_i64(scaled as i64)
-        }
-        #[inline]
-        fn vec(p: [f64; 3]) -> Option<V3> {
-            Some([gi(p[0])?, gi(p[1])?, gi(p[2])?])
-        }
-        #[inline]
-        fn mul(a: I, b: I) -> Option<I> {
-            CheckedMul::checked_mul(&a, &b)
-        }
-        #[inline]
-        fn sub(a: I, b: I) -> Option<I> {
-            CheckedSub::checked_sub(&a, &b)
-        }
-        #[inline]
-        fn add(a: I, b: I) -> Option<I> {
-            CheckedAdd::checked_add(&a, &b)
-        }
-        fn sub3(a: &V3, b: &V3) -> Option<V3> {
-            Some([sub(a[0], b[0])?, sub(a[1], b[1])?, sub(a[2], b[2])?])
-        }
-        #[cfg_attr(target_arch = "wasm32", inline(never))]
-        fn cross(u: &V3, v: &V3) -> Option<V3> {
-            Some([
-                sub(mul(u[1], v[2])?, mul(u[2], v[1])?)?,
-                sub(mul(u[2], v[0])?, mul(u[0], v[2])?)?,
-                sub(mul(u[0], v[1])?, mul(u[1], v[0])?)?,
-            ])
-        }
-        #[cfg_attr(target_arch = "wasm32", inline(never))]
-        fn det3(u: &V3, v: &V3, w: &V3) -> Option<I> {
-            dot(u, &cross(v, w)?)
-        }
-        #[cfg_attr(target_arch = "wasm32", inline(never))]
-        fn dot(u: &V3, v: &V3) -> Option<I> {
-            add(add(mul(u[0], v[0])?, mul(u[1], v[1])?)?, mul(u[2], v[2])?)
-        }
-        #[inline]
-        fn sign_of(x: &I) -> Sign {
-            // Avoid `I::cmp` (vectorised to a v16i8 setcc wasm-SIMD128 can't select).
-            if x.is_negative() {
-                Sign::Negative
-            } else if x.is_zero() {
-                Sign::Zero
-            } else {
-                Sign::Positive
-            }
-        }
-        #[inline]
-        fn axis_idx(axis: DropAxis) -> (usize, usize) {
-            match axis {
-                DropAxis::X => (1, 2),
-                DropAxis::Y => (0, 2),
-                DropAxis::Z => (0, 1),
-            }
-        }
-        #[cfg_attr(target_arch = "wasm32", inline(never))]
-        fn lpi_lambda(l: &Lpi) -> Option<(V3, I)> {
-            let p = vec(l.p)?;
-            let q = vec(l.q)?;
-            let rr = vec(l.r)?;
-            let s = vec(l.s)?;
-            let t = vec(l.t)?;
-            let qp = sub3(&q, &p)?;
-            let sr = sub3(&s, &rr)?;
-            let tr = sub3(&t, &rr)?;
-            let pr = sub3(&p, &rr)?;
-            // Both determinants use the same three exact minors. Reuse them
-            // while preserving the checked products and their summation order.
-            let normal = cross(&sr, &tr)?;
-            let d = dot(&qp, &normal)?;
-            let n = dot(&pr, &normal)?;
-            let lx = sub(mul(d, p[0])?, mul(n, qp[0])?)?;
-            let ly = sub(mul(d, p[1])?, mul(n, qp[1])?)?;
-            let lz = sub(mul(d, p[2])?, mul(n, qp[2])?)?;
-            Some(([lx, ly, lz], d))
-        }
-        #[cfg_attr(target_arch = "wasm32", inline(never))]
-        fn tpi_lambda(t: &Tpi) -> Option<(V3, I)> {
-            let plane = |pl: &[[f64; 3]; 3]| -> Option<(V3, I)> {
-                let a = vec(pl[0])?;
-                let ba = sub3(&vec(pl[1])?, &a)?;
-                let ca = sub3(&vec(pl[2])?, &a)?;
-                let n = cross(&ba, &ca)?;
-                let off = dot(&n, &a)?;
-                Some((n, off))
-            };
-            let (n1, c1) = plane(&t.planes[0])?;
-            let (n2, c2) = plane(&t.planes[1])?;
-            let (n3, c3) = plane(&t.planes[2])?;
-            let d = det3(&n1, &n2, &n3)?;
-            let ns = [n1, n2, n3];
-            let cs = [c1, c2, c3];
-            let cramer = |k: usize| -> Option<I> {
-                let mut rows = [ns[0], ns[1], ns[2]];
-                for (row, &ci) in rows.iter_mut().zip(cs.iter()) {
-                    row[k] = ci;
-                }
-                det3(&rows[0], &rows[1], &rows[2])
-            };
-            Some(([cramer(0)?, cramer(1)?, cramer(2)?], d))
-        }
-        pub fn lambda_of(p: &ImplicitPoint) -> Option<(V3, I)> {
-            match p {
-                ImplicitPoint::Lpi(l) => lpi_lambda(l),
-                ImplicitPoint::Tpi(t) => tpi_lambda(t),
-                ImplicitPoint::Explicit(e) => Some((vec(*e)?, I::one())),
-            }
-        }
-        pub fn orient2d_2i(a: &ImplicitPoint, b: &ImplicitPoint, c: [f64; 3], axis: DropAxis) -> Option<Sign> {
-            let (i, j) = axis_idx(axis);
-            let (lam1, d1) = lambda_of(a)?;
-            let (lam2, d2) = lambda_of(b)?;
-            let cr = vec(c)?;
-            let a_i = sub(lam1[i], mul(d1, cr[i])?)?;
-            let a_j = sub(lam1[j], mul(d1, cr[j])?)?;
-            let b_i = sub(lam2[i], mul(d2, cr[i])?)?;
-            let b_j = sub(lam2[j], mul(d2, cr[j])?)?;
-            let det = sub(mul(a_i, b_j)?, mul(a_j, b_i)?)?;
-            Some(assemble_sign(sign_of(&det), &[sign_of(&d1), sign_of(&d2)]))
-        }
-        pub fn orient2d_3i(a: &ImplicitPoint, b: &ImplicitPoint, c: &ImplicitPoint, axis: DropAxis) -> Option<Sign> {
-            let (i, j) = axis_idx(axis);
-            let (lam1, d1) = lambda_of(a)?;
-            let (lam2, d2) = lambda_of(b)?;
-            let (lam3, d3) = lambda_of(c)?;
-            let u_i = sub(mul(d1, lam2[i])?, mul(d2, lam1[i])?)?;
-            let u_j = sub(mul(d1, lam2[j])?, mul(d2, lam1[j])?)?;
-            let v_i = sub(mul(d1, lam3[i])?, mul(d3, lam1[i])?)?;
-            let v_j = sub(mul(d1, lam3[j])?, mul(d3, lam1[j])?)?;
-            let det = sub(mul(u_i, v_j)?, mul(u_j, v_i)?)?;
-            Some(assemble_sign(sign_of(&det), &[sign_of(&d2), sign_of(&d3)]))
-        }
-        pub fn indirect_orient2d(p: &ImplicitPoint, b: [f64; 3], c: [f64; 3], axis: DropAxis) -> Option<Sign> {
-            let (i, j) = axis_idx(axis);
-            let (lambda, d) = lambda_of(p)?;
-            let br = vec(b)?;
-            let cr = vec(c)?;
-            let li = sub(lambda[i], mul(d, cr[i])?)?;
-            let lj = sub(lambda[j], mul(d, cr[j])?)?;
-            let det = sub(mul(li, sub(br[j], cr[j])?)?, mul(lj, sub(br[i], cr[i])?)?)?;
-            Some(assemble_sign(sign_of(&det), &[sign_of(&d)]))
-        }
-        fn cmp_axis(a: &ImplicitPoint, b: &ImplicitPoint, k: usize) -> Option<Sign> {
-            use ImplicitPoint::Explicit;
-            match (a, b) {
-                (Explicit(ae), Explicit(be)) => Some(sign_of(&sub(gi(ae[k])?, gi(be[k])?)?)),
-                (_, Explicit(be)) => {
-                    let (lam, d) = lambda_of(a)?;
-                    let bk = gi(be[k])?;
-                    Some(assemble_sign(sign_of(&sub(lam[k], mul(d, bk)?)?), &[sign_of(&d)]))
-                }
-                (Explicit(ae), _) => {
-                    let (lam, d) = lambda_of(b)?;
-                    let ak = gi(ae[k])?;
-                    Some(assemble_sign(sign_of(&sub(mul(ak, d)?, lam[k])?), &[sign_of(&d)]))
-                }
-                (_, _) => {
-                    let (la, da) = lambda_of(a)?;
-                    let (lb, db) = lambda_of(b)?;
-                    Some(assemble_sign(
-                        sign_of(&sub(mul(la[k], db)?, mul(lb[k], da)?)?),
-                        &[sign_of(&da), sign_of(&db)],
-                    ))
-                }
-            }
-        }
-        pub fn cmp_lex(a: &ImplicitPoint, b: &ImplicitPoint) -> Option<Sign> {
-            for k in 0..3 {
-                let s = cmp_axis(a, b, k)?;
-                if s != Sign::Zero {
-                    return Some(s);
-                }
-            }
-            Some(Sign::Zero)
-        }
-        pub fn cmp_along(a: &ImplicitPoint, b: &ImplicitPoint, u: [f64; 3]) -> Option<Sign> {
-            let (la, da) = lambda_of(a)?;
-            let (lb, db) = lambda_of(b)?;
-            let ur = vec(u)?;
-            let dot_a = add(add(mul(la[0], ur[0])?, mul(la[1], ur[1])?)?, mul(la[2], ur[2])?)?;
-            let dot_b = add(add(mul(lb[0], ur[0])?, mul(lb[1], ur[1])?)?, mul(lb[2], ur[2])?)?;
-            let num = sub(mul(dot_a, db)?, mul(dot_b, da)?)?;
-            Some(assemble_sign(sign_of(&num), &[sign_of(&da), sign_of(&db)]))
-        }
-        #[cfg_attr(target_arch = "wasm32", inline(never))]
-        pub(super) fn indirect_orient3d_with_lam(
-            lambda: &V3,
-            d: I,
-            p2: [f64; 3],
-            p3: [f64; 3],
-            p4: [f64; 3],
-        ) -> Option<Sign> {
-            let p4r = vec(p4)?;
-            let row1 = [
-                sub(lambda[0], mul(d, p4r[0])?)?,
-                sub(lambda[1], mul(d, p4r[1])?)?,
-                sub(lambda[2], mul(d, p4r[2])?)?,
-            ];
-            let row2 = sub3(&vec(p2)?, &p4r)?;
-            let row3 = sub3(&vec(p3)?, &p4r)?;
-            Some(assemble_sign(sign_of(&det3(&row1, &row2, &row3)?), &[sign_of(&d)]))
-        }
-        pub fn indirect_orient3d(p: &ImplicitPoint, p2: [f64; 3], p3: [f64; 3], p4: [f64; 3]) -> Option<Sign> {
-            let (lambda, d) = lambda_of(p)?;
-            indirect_orient3d_with_lam(&lambda, d, p2, p3, p4)
-        }
-    };
-}
+#[path = "fixed_ops.rs"]
+pub(super) mod ops;
 
 /// The operand snap-grid scale (2^16) — the common case.
 const COARSE: f64 = 65_536.0;
@@ -266,28 +43,6 @@ const FINE: f64 = 68_719_476_736.0;
 /// denominator absorbs to stay in the global coarse (λ, d·2^16) convention.
 const FINE_OVER_COARSE: i64 = 1 << 20;
 
-mod w256 {
-    fixed_impl!(crate::kernel::fixed_int::FixedInt<4>, super::COARSE);
-}
-mod w512 {
-    fixed_impl!(crate::kernel::fixed_int::FixedInt<8>, super::COARSE);
-}
-mod w1024 {
-    fixed_impl!(crate::kernel::fixed_int::FixedInt<16>, super::COARSE);
-}
-mod f256 {
-    fixed_impl!(crate::kernel::fixed_int::FixedInt<4>, super::FINE);
-}
-mod f512 {
-    fixed_impl!(crate::kernel::fixed_int::FixedInt<8>, super::FINE);
-}
-mod f1024 {
-    fixed_impl!(crate::kernel::fixed_int::FixedInt<16>, super::FINE);
-}
-mod f2048 {
-    fixed_impl!(crate::kernel::fixed_int::FixedInt<32>, super::FINE);
-}
-
 // Tiered dispatch: narrowest width first, escalate on overflow; the coarse-scale
 // family first, then the fine-scale family (welded-seam coords — a coarse-grid
 // coordinate is also on the fine grid, so escalation stays sound; an input off
@@ -296,13 +51,13 @@ mod f2048 {
 macro_rules! cascade {
     ($name:ident ( $($arg:ident : $ty:ty),* )) => {
         pub fn $name($($arg : $ty),*) -> Option<Sign> {
-            w256::$name($($arg),*)
-                .or_else(|| w512::$name($($arg),*))
-                .or_else(|| w1024::$name($($arg),*))
-                .or_else(|| f256::$name($($arg),*))
-                .or_else(|| f512::$name($($arg),*))
-                .or_else(|| f1024::$name($($arg),*))
-                .or_else(|| f2048::$name($($arg),*))
+            ops::$name::<4>($($arg),*, COARSE)
+                .or_else(|| ops::$name::<8>($($arg),*, COARSE))
+                .or_else(|| ops::$name::<16>($($arg),*, COARSE))
+                .or_else(|| ops::$name::<4>($($arg),*, FINE))
+                .or_else(|| ops::$name::<8>($($arg),*, FINE))
+                .or_else(|| ops::$name::<16>($($arg),*, FINE))
+                .or_else(|| ops::$name::<32>($($arg),*, FINE))
         }
     };
 }
@@ -361,8 +116,8 @@ fn bsign(x: &Big) -> Sign {
 /// directly comparable in the Vid predicates below.
 pub fn cached_lambda(p: &ImplicitPoint) -> Option<Lam> {
     use num_traits::{CheckedMul, FromPrimitive, One};
-    let (mut lam, mut d) = w512::lambda_of(p).or_else(|| {
-        let (lam, d) = f512::lambda_of(p)?;
+    let (mut lam, mut d) = ops::lambda_of::<8>(p, COARSE).or_else(|| {
+        let (lam, d) = ops::lambda_of::<8>(p, FINE)?;
         let ratio = Big::from_i64(FINE_OVER_COARSE)?;
         Some((lam, CheckedMul::checked_mul(&d, &ratio)?))
     })?;
@@ -495,7 +250,7 @@ pub fn indirect_orient3d_from_lam(
     p3: [f64; 3],
     p4: [f64; 3],
 ) -> Option<Sign> {
-    w512::indirect_orient3d_with_lam(lam, *d, p2, p3, p4)
+    ops::indirect_orient3d_with_lam(lam, *d, p2, p3, p4, COARSE)
 }
 
 // Materialisation (implicit point → f64), correctly rounded.

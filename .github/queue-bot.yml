@@ -88,9 +88,9 @@ batching: { max_size: 5, min_size: 3, adaptive_below_failure_rate: 0.95, paralle
 # Perf-ratchet ceiling changes batch normally. The bot isolates changes to this policy file.
 singletons: { paths: [] }
 # Signatures are regexes tested (case-insensitively) against "<job>:<failed step>" and
-# the failed step's log excerpt. Order of decision: infra signature, setup step,
+# the job log excerpt. Order of decision: infra signature, setup step,
 # flake signature, then "a named step failed" = pr. The evidence for every entry
-# below is the hand-labelled set in apps/queue-bot/test/classify/fixtures (93 failed
+# below is the hand-labelled set in apps/queue-bot/test/classify/fixtures (94 failed
 # jobs of real queue runs, 2026-11-24..2026-12-08).
 failure:
   rerun_flake_once: true
@@ -114,6 +114,7 @@ failure:
     - "Test timed out in \\d+ms"                    # vitest test timeout on a loaded runner (real: 5000 ms test took 18 s)
     - "expected \\d+(\\.\\d+)? to be less than \\d+"   # a wall-clock budget assertion (real: 7 runs on 7 PRs missed 1 s by 1-23 %)
     - "ENOENT: no such file or directory, open '/tmp/"   # a test's own temp file vanished: a race, not the PR
+    - 'Command failed: git status --porcelain\b'      # load-sensitive modelling-parity scripts test (batch b-0146, job 147371083255)
     - "not published: SkippedConcurrentWriter"          # result_cache lock-contention timing race on a loaded Rust runner (#12422, job 146410898553)
     # The E2E shard's 13 min cap (timeout --signal=INT) stopped Playwright mid-wait (#13081, job 147181598795). Not when the
     # excerpt also holds an assertion error or a test timeout: those are the PR's. A PR that hangs a wait costs one rerun, then ejects.

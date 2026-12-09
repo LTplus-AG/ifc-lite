@@ -13,6 +13,7 @@ export type RaycastScene = SceneContents & {
   snapOccurrences?: import('./snap-corner-instances.js').SnapOccurrences;
   getTexturedMeshes?(): readonly Pick<MeshData, 'expressId' | 'modelIndex'>[];
   getPickGeometryRevision?(): number;
+  getVisibleInstancedMeshDataPieces?(expressId: number): MeshData[] | undefined;
   /** CPU geometry discarded by host eviction or explicit release. */
   onHostEviction?(listener: () => void): (() => void) | void;
 };

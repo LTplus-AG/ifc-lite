@@ -424,4 +424,27 @@ describe('one pen table across the drawing writers (#12697)', () => {
       }
     }
   });
+
+  it("strokes cut polygon outlines with round caps in plain and sheet SVG, so a joined outline's open runs meet without a notch", async () => {
+    const joined: Drawing2D = {
+      ...buildDrawing(),
+      lines: [],
+      cutPolygons: [{
+        polygon: { outer: [{ x: 0, y: 0 }, { x: 2, y: 0 }, { x: 2, y: 0.3 }, { x: 0, y: 0.3 }], holes: [] },
+        outline: [{ points: [{ x: 2, y: 0 }, { x: 0, y: 0 }, { x: 0, y: 0.3 }, { x: 2, y: 0.3 }], closed: false }],
+        entityId: 10,
+        ifcType: 'IfcWall',
+        modelIndex: 0,
+        isCut: true,
+      }],
+      bounds: { min: { x: 0, y: 0 }, max: { x: 2, y: 0.3 } },
+    };
+    for (const mode of ['svg', 'sheet-svg'] as const) {
+      const svg = await exportFile(mode, 100, joined, false);
+      const group = svg.slice(svg.indexOf('<g id="polygon-outlines">'));
+      const paths = group.slice(0, group.indexOf('</g>')).match(/<path [^>]*>/g) ?? [];
+      assert.equal(paths.length, 1, `${mode}: ${JSON.stringify(paths)}`);
+      assert.match(paths[0], /stroke-linecap="round"/, mode);
+    }
+  });
 });

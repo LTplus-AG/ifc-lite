@@ -317,3 +317,34 @@ export function readPreservedStepSchema(schema: string, statements: string[]): S
   if (required.size) throw new Error(`Missing STEP header: ${[...required.keys()].join(', ')}.`);
   return expected;
 }
+
+export function encodeChunks(chunks: string[], encoding: 'utf8' | 'latin1'): Uint8Array {
+  if (encoding === 'latin1') {
+    let total = 0;
+    for (const chunk of chunks) {
+      total += chunk.length;
+      for (let i = 0; i < chunk.length; i++) {
+        if (chunk.charCodeAt(i) > 0xff) {
+          throw new Error(`Cannot encode code point U+${chunk.charCodeAt(i).toString(16).toUpperCase()} in a latin1 STEP payload.`);
+        }
+      }
+    }
+    const out = new Uint8Array(total);
+    let pos = 0;
+    for (const chunk of chunks) {
+      for (let i = 0; i < chunk.length; i++) out[pos++] = chunk.charCodeAt(i);
+    }
+    return out;
+  }
+  const encoder = new TextEncoder();
+  const encoded = chunks.map((chunk) => encoder.encode(chunk));
+  let total = 0;
+  for (const part of encoded) total += part.byteLength;
+  const out = new Uint8Array(total);
+  let pos = 0;
+  for (const part of encoded) {
+    out.set(part, pos);
+    pos += part.byteLength;
+  }
+  return out;
+}

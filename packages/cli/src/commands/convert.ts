@@ -117,7 +117,6 @@ export async function convertCommand(args: string[]): Promise<void> {
       result = new Ifc5Exporter(store).export({
         preserveStep: true,
         onlyKnownProperties: false,
-        includeGeometry: false,
         prettyPrint: stepBytes.byteLength < 4_000_000,
       });
     } catch (err) {

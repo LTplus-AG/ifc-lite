@@ -70,7 +70,7 @@ const typeOf = (text: string): string => {
 };
 
 /** One model's records, as a digest reads them: `line` resolves an id, `owned` holds the placements a product owns ({@link ownedPlacements}), `memo` the digests so far. */
-export interface ShapeModel { line: (id: number) => string | undefined; owned: ReadonlySet<number>; memo: ShapeDigests }
+export interface ShapeModel { line: (id: number) => string | undefined; normalize?: (id: number) => string | null; owned: ReadonlySet<number>; memo: ShapeDigests }
 
 const products = new Map<string, boolean>();
 /** Whether a record of `type` (as written, any case or alias) is a product. Rust: `is_product`. */
@@ -153,12 +153,13 @@ function digestOf(root: number, model: ShapeModel): string | null {
     if (text === undefined) return MISSING;
     const type = typeOf(text);
     if (isRootedType(type) || inherits(type, 'IfcRepresentationContext')) return POSITION;
-    const key = stepRecordKey(text);
-    if (key === null) {
+    const normalized = model.normalize === undefined ? text : model.normalize(id);
+    const key = normalized === null ? null : stepRecordKey(normalized);
+    if (normalized === null || key === null) {
       memo.set(id, null);
       return null;
     }
-    const refs = refsOf(text);
+    const refs = refsOf(normalized);
     onPath.add(id);
     // `PlacementRelTo`, a placement's first attribute, when a product owns it.
     // An IFC2X3 or IFC4 grid placement's first is its location, which no product owns.

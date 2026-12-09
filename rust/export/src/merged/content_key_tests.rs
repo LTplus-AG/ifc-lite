@@ -3,6 +3,13 @@
 
 use super::*;
 
+fn content_key<'a>(record: &[u8], members: &dyn Fn(u32) -> Option<&'a [u8]>) -> Option<String> {
+    content_key_normalized(record, &|id| match members(id) {
+        Some(bytes) => MemberLookup::Found(Cow::Borrowed(bytes)),
+        None => MemberLookup::Missing,
+    })
+}
+
 fn key(record: &str) -> String {
     content_key(record.as_bytes(), &|_| None).unwrap()
 }

@@ -3,7 +3,7 @@
 //! product's `RepresentationMaps`, compared by the content of the records they
 //! reach (#13040). The twin of `packages/export/src/merged-content-shape.ts`.
 //!
-//! [`content_key`](super::content_key::content_key) reads these slots as positions, so a later copy whose only
+//! [`content_key`](super::content_key::content_key_normalized) reads these slots as positions, so a later copy whose only
 //! edit was a moved placement point or a deeper extrusion keyed equal and was
 //! unified onto the earlier record: the edit was lost. Each slot is now a
 //! digest of the record graph it names:
@@ -55,6 +55,7 @@ const MISSING: u128 = 1;
 pub(super) struct Model<'a, 'm> {
     /// Resolves an id to its record.
     pub(super) line: &'a dyn Fn(u32) -> Option<&'m [u8]>,
+    pub(super) normalize: &'a dyn Fn(&'m [u8]) -> Option<Cow<'m, [u8]>>,
     /// The placements a product owns ([`owned_placements`]).
     pub(super) owned: &'a HashSet<u32>,
     /// The model's digests so far.
@@ -176,11 +177,14 @@ fn enter(id: u32, model: &mut Model, stack: &mut Vec<Frame>, on_path: &mut HashS
     if super::is_rooted_entity_type(keyword) || ty.is_subtype_of(IfcType::IfcRepresentationContext) {
         return Some(Some(POSITION));
     }
-    let Some(text) = record_key(bytes) else {
+    let Some((normalized, text)) = (model.normalize)(bytes).and_then(|normalized| {
+        let key = record_key(&normalized)?;
+        Some((normalized, key))
+    }) else {
         model.memo.insert(id, None);
         return None;
     };
-    let refs = refs_of(bytes);
+    let refs = refs_of(&normalized);
     let mut frame = Frame { id, text, refs, next: 0, parts: String::new() };
     // `PlacementRelTo`, a placement's first attribute, when a product owns it.
     // An IFC2X3 or IFC4 grid placement's first is its location, which no product owns.

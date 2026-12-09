@@ -112,6 +112,13 @@ export function numberEnd(text: string, from: number): number {
   return i;
 }
 
+/** Whether the numeric token spells zero independently of the exponent. */
+export function hasZeroMantissa(token: string): boolean {
+  const exp = token.search(/[Ee]/);
+  const mantissa = exp === -1 ? token : token.slice(0, exp);
+  return !/[1-9]/.test(mantissa);
+}
+
 /** Read one STEP number with the shared numeric grammar and surrounding trivia. */
 export function parseStepNumber(token: string): number {
   const start = skipStepTrivia(token, 0), end = start < 0 ? -1 : numberEnd(token, start);

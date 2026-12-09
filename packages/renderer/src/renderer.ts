@@ -222,13 +222,8 @@ import { uploadIndividualMesh, type IndividualMeshFrame } from './individual-mes
 import type { PointCloudRenderer, PointCloudAssetHandle, PointCloudRenderOptions } from './pointcloud/point-cloud-renderer.js';
 import type { RasterResolve } from './raster-resolve.js';
 import { createLazyDeviationComputer, createLazyPointCloudRenderer, mergePendingPointCloudOptions, pointCloudSupport, pointCloudsUnavailableError } from './point-cloud-support.js';
-import {
-    appendPointCloudChunk as appendPointCloudChunkImpl,
-    beginPointCloudStream as beginPointCloudStreamImpl,
-    endPointCloudStream as endPointCloudStreamImpl,
-    removePointCloudAsset as removePointCloudAssetImpl, removePointCloudChunk as removePointCloudChunkImpl,
-    type PointCloudStreamHost,
-} from './pointcloud/point-cloud-stream-lifecycle.js';
+import { preloadGpuCodecRuntime } from './gpu-codec-loader.js';
+import { appendPointCloudChunk as appendPointCloudChunkImpl, beginPointCloudStream as beginPointCloudStreamImpl, endPointCloudStream as endPointCloudStreamImpl, removePointCloudAsset as removePointCloudAssetImpl, removePointCloudChunk as removePointCloudChunkImpl, type PointCloudStreamHost } from './pointcloud/point-cloud-stream-lifecycle.js';
 import type { PointCloudAsset } from '@ifc-lite/geometry';
 import type { DeviationComputer, DeviationComputeContext, DeviationComputeOptions, DeviationComputeResult } from './deviation/deviation-computer.js';
 export type { DeviationAssetStats } from './deviation/deviation-readback.js';
@@ -548,7 +543,7 @@ export class Renderer {
     constructor(canvas: HTMLCanvasElement, { rasterHdr = false, gpuTessellation = false }: { rasterHdr?: boolean; gpuTessellation?: boolean } = {}) {
         this.rasterHdr = rasterHdr; this.gpuTessellation = new RendererGpuTessellation(gpuTessellation);
         this.canvas = canvas; this.canvasCssSize = new CanvasCssSize(canvas);
-        this.device = new WebGPUDevice(); this.camera = new Camera(); this.scene = new Scene();
+        this.device = new WebGPUDevice(); this.camera = new Camera(); this.scene = new Scene(() => this.requestRender());
         this.pickingManager = new PickingManager(this.camera, this.scene, null, this.canvas, (meshData: MeshData) => this.createMeshFromData(meshData));
         this.pickingManager.setAnnotationPickProvider((x, y, width, height, options, clip) => this.overlays.annotationPicker.pick(this.camera, x, y, width, height, options, clip));
         this.raycastEngine = new RaycastEngine(this.camera, this.scene, this.canvas);
@@ -629,7 +624,9 @@ export class Renderer {
         });
         const resolveModule = this.rasterHdr ? await import('./raster-resolve.js') : null;
         if (resolveModule && generation !== this.initGeneration) return;
+        const codecPreload = preloadGpuCodecRuntime();
         await initializingDevice.init(this.canvas);
+        await codecPreload;
 
         // A `destroy()` (or a newer `init()`) landed while we were parked on the
         // device. Everything below allocates a full GPU stack — two pipelines,

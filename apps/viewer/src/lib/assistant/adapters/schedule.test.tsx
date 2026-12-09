@@ -148,3 +148,17 @@ test('#6833 schedule: more tasks than the row budget keep the exact native count
   useViewerStore.setState({ mutationVersion: useViewerStore.getState().mutationVersion + 1 });
   assert.equal(evidenceIsCurrent(snapshot), false);
 });
+
+for (const [label, duration] of [['past the Date range', 'P999999999D'], ['in year 12000', 'P3650000D']]) {
+  test(`#13128 schedule: a date range ${label} is not reported instead of throwing`, async () => {
+    const { store, extraction } = await storeySchedule();
+    const [first, ...rest] = extraction.tasks;
+    const endless = { ...first, taskTime: { scheduleStart: '2026-03-02T08:00:00Z', scheduleDuration: duration } };
+    useViewerStore.setState({ models: new Map([['A', sampleModel('A', store, 0)]]), activeModelId: 'A' });
+    useViewerStore.getState().commitGeneratedSchedule({ ...extraction, tasks: [endless, ...rest] }, 'A');
+
+    const summary = summaryOf(captureEvidence('schedule').payload);
+    assert.equal(summary.dateRange, null);
+    assert.match(summary.dateRangeNote, /outside years 0000-9999/);
+  });
+}

@@ -39,8 +39,6 @@ END-ISO-10303-21;
 `;
 
 describe('convertCommand', () => {
-  let stderrSpy: ReturnType<typeof vi.spyOn>;
-  let stdoutSpy: ReturnType<typeof vi.spyOn>;
   let stdoutBuf: string;
   let stderrBuf: string;
   const tempDirs: string[] = [];
@@ -52,7 +50,7 @@ describe('convertCommand', () => {
 
   function captureStdout() {
     stdoutBuf = '';
-    stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(((chunk: string) => {
+    vi.spyOn(process.stdout, 'write').mockImplementation(((chunk: string) => {
       stdoutBuf += chunk;
       return true;
     }) as typeof process.stdout.write);
@@ -60,7 +58,7 @@ describe('convertCommand', () => {
 
   function captureStderr() {
     stderrBuf = '';
-    stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation(((chunk: string) => {
+    vi.spyOn(process.stderr, 'write').mockImplementation(((chunk: string) => {
       stderrBuf += chunk;
       return true;
     }) as typeof process.stderr.write);
@@ -302,6 +300,66 @@ END-ISO-10303-21;`);
     it('reports an empty warnings list in --json when there is nothing to warn about', async () => {
       await run(MODEL, 'IFC4', ['--json']);
       expect(JSON.parse(stdoutBuf).warnings).toEqual([]);
+    });
+  });
+
+  describe('IFC4 <-> IFC5 (IFCX) conversion', () => {
+    it('converts IFC4 -> IFC5 (IFCX) -> IFC4 losslessly and supports IFC5 -> IFC2X3 downgrade', async () => {
+      const { dir } = await makeInput();
+      const ifc4Src = join(dir, 'in-ifc4.ifc');
+      const ifc4Content = MODEL.replace("FILE_SCHEMA(('IFC2X3'));", "FILE_SCHEMA(('IFC4'));").replace(
+        'ENDSEC;\nEND-ISO-10303-21;',
+        "#50=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.T.),$);\n#51=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.F.),$);\n#52=IFCPROPERTYSINGLEVALUE('CustomTag',$,IFCLABEL('TAG1'),$);\n#53=IFCPROPERTYSET('012345678901234567890A',#45,'Pset_A',$,(#50,#52));\n#54=IFCPROPERTYSET('012345678901234567890B',#45,'Pset_B',$,(#51));\n#55=IFCRELDEFINESBYPROPERTIES('012345678901234567890C',#45,$,$,(#1),#53);\n#56=IFCRELDEFINESBYPROPERTIES('012345678901234567890D',#45,$,$,(#1),#54);\nENDSEC;\nEND-ISO-10303-21;",
+      );
+      await writeFile(ifc4Src, ifc4Content);
+
+      const ifcxOut = join(dir, 'model.ifcx');
+      captureStdout(); captureStderr();
+      await convertCommand([ifc4Src, '--schema', 'IFC5', '--out', ifcxOut, '--json']);
+      const toIfcxReport = JSON.parse(stdoutBuf);
+      expect(toIfcxReport).toMatchObject({ file: ifcxOut, sourceSchema: 'IFC4', targetSchema: 'IFC5' });
+      expect(toIfcxReport.warnings.some((w: string) => w.includes('IsExternal'))).toBe(true);
+      const ifcxText = await readFile(ifcxOut, 'utf-8');
+      expect(ifcxText).toContain('bsi::ifc::v5a::Pset_A::CustomTag');
+      expect(toIfcxReport.fileSize).toBe(Buffer.byteLength(ifcxText, 'utf-8'));
+      expect(ifcxText.trimStart().startsWith('{')).toBe(true);
+      const ifcxDoc = JSON.parse(ifcxText) as { header: { ifcxVersion: string }; data: unknown[] };
+      expect(ifcxDoc.header.ifcxVersion).toContain('ifcx');
+
+      const backIfc4 = join(dir, 'back-ifc4.ifc');
+      captureStdout(); captureStderr();
+      await convertCommand([ifcxOut, '--schema', 'IFC4', '--out', backIfc4, '--json']);
+      expect(JSON.parse(stdoutBuf)).toMatchObject({ file: backIfc4, sourceSchema: 'IFC5', targetSchema: 'IFC4' });
+      expect(await readFile(backIfc4, 'utf-8')).toBe(ifc4Content.replace(/^(#\d+)=\s+/gm, '$1='));
+
+      const downgraded = join(dir, 'downgraded-ifc2x3.ifc');
+      captureStdout(); captureStderr();
+      await convertCommand([ifcxOut, '--schema', 'IFC2X3', '--out', downgraded, '--json']);
+      expect(JSON.parse(stdoutBuf)).toMatchObject({ file: downgraded, sourceSchema: 'IFC5', targetSchema: 'IFC2X3' });
+      expect(await readFile(downgraded, 'utf-8')).toContain("FILE_SCHEMA(('IFC2X3'))");
+
+      const bomIfcx = join(dir, 'bom.ifcx');
+      await writeFile(bomIfcx, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(' '.repeat(128) + ifcxText, 'utf-8')]));
+      const sameIfcx = join(dir, 'same.ifcx');
+      captureStdout(); captureStderr();
+      await convertCommand([bomIfcx, '--schema', 'IFC5', '--out', sameIfcx, '--json']);
+      expect(Buffer.compare(await readFile(sameIfcx), await readFile(bomIfcx))).toBe(0);
+
+      const badVersion = join(dir, 'bad-ver.ifcx');
+      await writeFile(badVersion, '{"header":{"ifcxVersion":123},"data":[]}');
+      captureStderr();
+      await expect(convertCommand([badVersion, '--schema', 'IFC5', '--out', join(dir, 'nope.ifcx')])).rejects.toThrow();
+      expect(stderrBuf).toContain('Invalid IFCX file');
+
+      const badAttributes = join(dir, 'bad-attrs.ifcx');
+      await writeFile(badAttributes, '{"header":{"ifcxVersion":"ifcx_alpha"},"data":[{"path":"a","attributes":[]}]}');
+      await expect(convertCommand([badAttributes, '--schema', 'IFC5', '--out', join(dir, 'nope3.ifcx')])).rejects.toThrow();
+
+      const badUtf8 = join(dir, 'bad-utf8.ifcx');
+      await writeFile(badUtf8, Buffer.from([0x7b, 0xff, 0xfe, 0x7d]));
+      captureStderr();
+      await expect(convertCommand([badUtf8, '--schema', 'IFC5', '--out', join(dir, 'nope2.ifcx')])).rejects.toThrow();
+      expect(stderrBuf).toContain('Invalid IFCX file');
     });
   });
 });

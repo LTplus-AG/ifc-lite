@@ -50,15 +50,19 @@ export function configureKeyedInstancing(scene: Pick<SceneContents, 'keyedInstan
  * off), so the opt-in reaches only the viewer's own loads, never exports or other processors. A primary load
  * (`recordArm`) records whether the plan ran as the telemetry arm; a federated add
  * plans too but leaves the arm to its primary. {@link resetGlobalInstancingArm} starts every primary load from the
- * default, so a small file, a cache reopen or a server load reports it.
+ * default, so a small file, a cache reopen or a server load reports it. `onDecision` hears the pool's decision too
+ * (the loader's own view of whether the plan runs).
  */
 export function configureGlobalInstancing(
   processor: Pick<GeometryProcessor, 'globalInstancing' | 'onGlobalInstancingDecision'>,
-  { recordArm }: { recordArm: boolean },
+  { recordArm, onDecision }: { recordArm: boolean; onDecision?: (ran: boolean) => void },
   readFeatureFlag?: (key: string) => unknown,
 ): void {
   processor.globalInstancing = isPerfFlagOn(resolvePerfFlag(getPerfFlagDefinition('globalInstancing'), readFeatureFlag));
-  processor.onGlobalInstancingDecision = recordArm ? (ran) => recordAppliedPerfFlag('globalInstancing', ran) : undefined;
+  processor.onGlobalInstancingDecision = recordArm || onDecision ? (ran) => {
+    if (recordArm) recordAppliedPerfFlag('globalInstancing', ran);
+    onDecision?.(ran);
+  } : undefined;
 }
 
 /** A primary load starts from the default arm until its pool reports. */

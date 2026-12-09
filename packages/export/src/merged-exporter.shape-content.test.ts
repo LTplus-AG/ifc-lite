@@ -11,7 +11,7 @@
 
 import { describe, expect, it, vi } from 'vitest';
 import { IfcParser } from '@ifc-lite/parser';
-import { MergedExporter, type MergeModelInput } from './merged-exporter.js';
+import { MergedExporter, type MergeExportOptions, type MergeModelInput } from './merged-exporter.js';
 import { readStepSlots } from './step-argument-parser.js';
 import { stepRecordHead } from './step-record-frame.js';
 
@@ -65,13 +65,21 @@ const model = (id: string, point: string, depth: string, slots: string, mapDepth
 const placed = (id: string) => model(id, '1.,0.,0.', '3.', '#19,#24');
 
 /** The written records of `type`, a reader that follows a written record's references, and the #12648 warnings, after checking the async writer writes the same bytes. */
-async function merge(a: Promise<MergeModelInput>, b: Promise<MergeModelInput>, type = 'IFCWALL'): Promise<{ walls: string[]; follow: Follow; warnings: string[] }> {
-  const models = [await a, await b];
+async function mergeAll(
+  inputs: ReadonlyArray<Promise<MergeModelInput>>,
+  options: Partial<MergeExportOptions> = {},
+  type = 'IFCWALL',
+): Promise<{ walls: string[]; follow: Follow; content: string; warnings: string[]; allWarnings: string[]; droppedContainerCount: number }> {
+  const models = await Promise.all(inputs);
   vi.useFakeTimers({ toFake: ['Date'] });
   try {
-    const result = new MergedExporter(models).export({ schema: 'IFC4' });
+    const opts: MergeExportOptions = { schema: 'IFC4', ...options };
+    const result = new MergedExporter(models).export(opts);
     const content = new TextDecoder().decode(result.content);
-    expect(new TextDecoder().decode((await new MergedExporter(models).exportAsync({ schema: 'IFC4' })).content)).toBe(content);
+    const streamed = await new MergedExporter(models).exportAsync(opts);
+    expect(new TextDecoder().decode(streamed.content)).toBe(content);
+    expect(streamed.stats.warnings).toEqual(result.stats.warnings);
+    expect(streamed.stats.droppedContainerCount).toBe(result.stats.droppedContainerCount);
     const walls = content.split('\n').filter(line => {
       const head = stepRecordHead(line);
       return head !== null && line.slice(head.typeStart, head.typeEnd).toUpperCase() === type;
@@ -81,10 +89,22 @@ async function merge(a: Promise<MergeModelInput>, b: Promise<MergeModelInput>, t
       return id === undefined ? [] : [[Number(id), line] as const];
     }));
     const follow: Follow = (line, ...path) => path.reduce((at, slot) => records.get(Number(/#(\d+)/.exec(args(at)[slot])![1]))!, line);
-    return { walls, follow, warnings: result.stats.warnings.filter(w => w.includes('(#12648)')) };
+    return {
+      walls,
+      follow,
+      content,
+      warnings: result.stats.warnings.filter(w => w.includes('(#12648)')),
+      allWarnings: result.stats.warnings,
+      droppedContainerCount: result.stats.droppedContainerCount ?? 0,
+    };
   } finally {
     vi.useRealTimers();
   }
+}
+
+async function merge(a: Promise<MergeModelInput>, b: Promise<MergeModelInput>, type = 'IFCWALL'): Promise<{ walls: string[]; follow: Follow; warnings: string[] }> {
+  const { walls, follow, warnings } = await mergeAll([a, b], {}, type);
+  return { walls, follow, warnings };
 }
 
 /** The record reached from `line` through the first reference in each slot of `path`. */
@@ -172,5 +192,111 @@ describe('merged export compares a repeated product\'s placement and shape (#130
       expect(walls).toHaveLength(1);
       expect(warnings).toEqual([]);
     }
+  });
+});
+
+describe('later copies compare against a shape adopted onto an unset slot (#13132)', () => {
+  const storeyModel = (id: string, storeyGuid: string, storeyName: string, elevation: string, point: string, depth: string | null, contextOrigin = '0.,0.,0.') => {
+    const slots = depth === null ? '#19,$' : '#19,#24';
+    const base = lines(point, depth ?? '3.', slots).map(line => {
+      if (line.startsWith('#12=')) return `#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#9,$);`;
+      if (line.startsWith('#26=')) return `#26=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1P',$,$,$,(#25),#36);`;
+      return line;
+    });
+    return file(id, [
+      `#8=IFCCARTESIANPOINT((${contextOrigin}));`,
+      '#9=IFCAXIS2PLACEMENT3D(#8,$,$);',
+      ...base,
+      '#35=IFCLOCALPLACEMENT(#14,#11);',
+      `#36=IFCBUILDINGSTOREY('${storeyGuid}',$,'${storeyName}',$,$,#35,$,$,.ELEMENT.,${elevation});`,
+      `#37=IFCRELAGGREGATES('${storeyGuid.slice(0, 21)}R',$,$,$,#15,(#36));`,
+    ]);
+  };
+
+  it('keeps apart a third copy whose shape differs from the depth-3 shape adopted onto an unset first model', async () => {
+    const { walls, follow, warnings, allWarnings } = await mergeAll([
+      model('a', '1.,0.,0.', '3.', '#19,$'),
+      model('b', '1.,0.,0.', '3.', '#19,#24'),
+      model('c', '1.,0.,0.', '5.', '#19,#24'),
+    ]);
+    expect(walls).toHaveLength(2);
+    expect(args(walls[0])[0]).not.toBe(args(walls[1])[0]);
+    expect(walls.map(w => args(follow(w, 6, 2, 3))[3])).toEqual(['3.', '5.']);
+    expect(keptApart(warnings)).toBe(true);
+    expect(allWarnings.filter(w => w.includes('shared by GlobalId'))).toEqual([]);
+  });
+
+  it('still unifies a third copy whose shape matches the adopted depth-3 shape', async () => {
+    const { walls, follow, warnings, allWarnings } = await mergeAll([
+      model('a', '1.,0.,0.', '3.', '#19,$'),
+      model('b', '1.,0.,0.', '3.', '#19,#24'),
+      model('c', '1.,0.,0.', '3.', '#19,#24'),
+    ]);
+    expect(walls).toHaveLength(1);
+    expect(args(follow(walls[0], 6, 2, 3))[3]).toBe('3.');
+    expect(warnings).toEqual([]);
+    expect(allWarnings.filter(w => w.includes('shared by GlobalId'))).toEqual([]);
+  });
+
+  it('compares against a placement adopted along with the shape', async () => {
+    const moved = await mergeAll([
+      model('a', '1.,0.,0.', '3.', '$,$'),
+      model('b', '1.,0.,0.', '3.', '#19,#24'),
+      model('c', '2.,0.,0.', '3.', '#19,#24'),
+    ]);
+    expect(moved.walls).toHaveLength(2);
+    expect(moved.walls.map(w => args(moved.follow(w, 5, 1, 0))[0])).toEqual(['(1.,0.,0.)', '(2.,0.,0.)']);
+    expect(keptApart(moved.warnings)).toBe(true);
+
+    const same = await mergeAll([
+      model('a', '1.,0.,0.', '3.', '$,$'),
+      model('b', '1.,0.,0.', '3.', '#19,#24'),
+      model('c', '1.,0.,0.', '3.', '#19,#24'),
+    ]);
+    expect(same.walls).toHaveLength(1);
+    expect(args(same.follow(same.walls[0], 5, 1, 0))[0]).toBe('(1.,0.,0.)');
+    expect(same.warnings).toEqual([]);
+  });
+
+  it('keeps drop planner and emit pass aligned under dropEmptyContainers', async () => {
+    const storeyA = '1VQ9wAx1j4Bh3OB5NYQuh1';
+    const storeyC = '1VQ9wAx1j4Bh3OB5NYQuh3';
+
+    const kept = await mergeAll([
+      storeyModel('a', storeyA, 'Level 1', '0.', '1.,0.,0.', null),
+      storeyModel('b', storeyA, 'Level 1', '0.', '1.,0.,0.', '3.'),
+      storeyModel('c', storeyC, 'Level 3', '10.', '1.,0.,0.', '5.'),
+    ], { dropEmptyContainers: true });
+    expect(kept.droppedContainerCount).toBe(0);
+    expect(kept.walls).toHaveLength(2);
+    expect(kept.content.match(/=IFCBUILDINGSTOREY\(/g)).toHaveLength(2);
+    expect(keptApart(kept.warnings)).toBe(true);
+
+    const dropped = await mergeAll([
+      storeyModel('a', storeyA, 'Level 1', '0.', '1.,0.,0.', null),
+      storeyModel('b', storeyA, 'Level 1', '0.', '1.,0.,0.', '3.'),
+      storeyModel('c', storeyC, 'Level 3', '10.', '1.,0.,0.', '3.'),
+    ], { dropEmptyContainers: true });
+    expect(dropped.droppedContainerCount).toBe(1);
+    expect(dropped.walls).toHaveLength(1);
+    expect(dropped.content.match(/=IFCBUILDINGSTOREY\(/g)).toHaveLength(1);
+    expect(dropped.warnings).toEqual([]);
+  });
+
+  it('skips a refused adoption before comparing later copies under dropEmptyContainers', async () => {
+    const storeyA = '1VQ9wAx1j4Bh3OB5NYQuh1';
+    const storeyD = '1VQ9wAx1j4Bh3OB5NYQuh4';
+    const res = await mergeAll([
+      storeyModel('a', storeyA, 'Level 1', '0.', '1.,0.,0.', null),
+      storeyModel('b', storeyA, 'Level 1', '0.', '1.,0.,0.', '3.', '5.,0.,0.'),
+      storeyModel('c', storeyA, 'Level 1', '0.', '1.,0.,0.', '5.'),
+      storeyModel('d', storeyD, 'Level 4', '20.', '1.,0.,0.', '3.'),
+    ], { dropEmptyContainers: true });
+    expect(res.droppedContainerCount).toBe(0);
+    expect(res.walls).toHaveLength(2);
+    expect(res.walls.map(w => args(res.follow(w, 6, 2, 3))[3])).toEqual(['5.', '3.']);
+    expect(res.content.match(/=IFCBUILDINGSTOREY\(/g)).toHaveLength(2);
+    expect(keptApart(res.warnings)).toBe(true);
+    expect(res.allWarnings.some(w => w.includes('shared by GlobalId'))).toBe(true);
   });
 });

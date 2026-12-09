@@ -251,6 +251,21 @@ export class SharedProductShapes {
     return this.warnings();
   }
 
+  /** Whether a unified repeat's shape can be adopted onto `prior` without mutating state (for `planModel`, #13132). */
+  wouldAdopt(model: { id: string; dataStore: IfcDataStore }, localId: number, sharedRemap: ReadonlyMap<number, number>, metres: number, prior: EmittedRecord): { placement: boolean } | null {
+    return this.resolveAdoption(model, localId, sharedRemap, metres, prior)?.adoption ?? null;
+  }
+
+  /** Record an adoption for the drop planner where `reconcile` does not run (#13132). */
+  noteAdoption(model: { id: string; dataStore: IfcDataStore }, localId: number, sharedRemap: ReadonlyMap<number, number>, metres: number, prior: EmittedRecord): { placement: boolean } | null {
+    const resolved = this.resolveAdoption(model, localId, sharedRemap, metres, prior);
+    if (resolved === null) return null;
+    const { kept, rep, placement, adoption } = resolved;
+    kept.repSet = true; kept.rep = rep;
+    if (adoption.placement) { kept.placementSet = true; kept.placement = placement; }
+    return adoption;
+  }
+
   reconcile(input: ShapeReconcileInput): void {
     const { model, plan, mode, guidToFinalId } = input;
     const metres = mode.lengthFactor * mode.effectiveScale;
@@ -269,7 +284,7 @@ export class SharedProductShapes {
       if (repOwned !== null) this.dropped.add(repOwned.id + input.offset);
       if (placementOwned !== null) this.dropped.add(placementOwned.id + input.offset);
       if (repOwned !== null && !kept.repSet) {
-        const adoption = this.canAdopt(input, kept, repOwned, placementOwned, latePlacement);
+        const adoption = this.canAdopt(model.dataStore, plan.sharedRemap, kept, repOwned, placementOwned, latePlacement);
         if (adoption !== null) {
           adopted.push({ finalId: prior.finalId, rep: repOwned.id, placement: adoption.placement ? placementOwned!.id : null });
           kept.repSet = true; kept.rep = repOwned;
@@ -281,6 +296,26 @@ export class SharedProductShapes {
       if (latePlacement !== '$' && !this.samePlacement(kept, placementOwned)) this.differing.add(guid);
     }
     if (adopted.length > 0) this.patch(adopted, input);
+  }
+
+  private resolveAdoption(
+    model: { id: string; dataStore: IfcDataStore },
+    localId: number,
+    sharedRemap: ReadonlyMap<number, number>,
+    metres: number,
+    prior: EmittedRecord,
+  ): { kept: Kept; rep: Owned; placement: Owned | null; adoption: { placement: boolean } } | null {
+    if (prior.modelId === undefined || prior.localId === undefined || prior.metres === undefined) return null;
+    const later = recordOf(model.dataStore, localId);
+    if (later === null || !getProductTypes().has(later.type) || later.slots.length <= REPRESENTATION_SLOT) return null;
+    const kept = this.keptOf(prior as Required<EmittedRecord>);
+    if (kept === null || kept.repSet) return null;
+    const rep = this.owned(model.dataStore, later.slots[REPRESENTATION_SLOT], metres);
+    if (rep === null) return null;
+    const rawPlacement = later.slots[PLACEMENT_SLOT];
+    const placement = this.owned(model.dataStore, rawPlacement, metres);
+    const adoption = this.canAdopt(model.dataStore, sharedRemap, kept, rep, placement, rawPlacement);
+    return adoption === null ? null : { kept, rep, placement, adoption };
   }
 
   /** The kept product's slots, from the model that wrote it; memoized so the first adopter's shape stands for later candidates. */
@@ -314,18 +349,17 @@ export class SharedProductShapes {
    * Adopting by reference keeps the repeat's own placement records as written (nothing unifies a placement),
    * so a placement adopted along with the shape keeps its world frame.
    */
-  private canAdopt(input: ShapeReconcileInput, kept: Kept, rep: Owned, placement: Owned | null, rawPlacement: string): { placement: boolean } | null {
-    const { model, plan } = input;
+  private canAdopt(dataStore: IfcDataStore, sharedRemap: ReadonlyMap<number, number>, kept: Kept, rep: Owned, placement: Owned | null, rawPlacement: string): { placement: boolean } | null {
     // Only the unified contexts: a shape in a context the merge kept apart would sit in another frame.
     // Every item must be a reference and there must be one: an unread or empty list checks no context, so it is refused.
-    const rawList = recordOf(model.dataStore, rep.id)?.slots[2];
+    const rawList = recordOf(dataStore, rep.id)?.slots[2];
     const list = rawList === undefined ? null : unwrapStepListSlot(rawList);
     const items = list === null ? [] : splitStepListBody(list.body);
     if (items.length === 0) return null;
     for (const item of items) {
       const n = refOf(item);
-      const context = n === null ? null : refOf(recordOf(model.dataStore, n)?.slots[0]);
-      if (context === null || !plan.sharedRemap.has(context)) return null;
+      const context = n === null ? null : refOf(recordOf(dataStore, n)?.slots[0]);
+      if (context === null || !sharedRemap.has(context)) return null;
     }
     if (!kept.placementSet) return { placement: rawPlacement !== '$' };
     // The kept placement stays, so the shape keeps its place only where both resolve to one frame.

@@ -133,4 +133,59 @@ describe('PlannerGuids (#12648)', () => {
       expect(planner.plan(await plannerModel([repeat], 2))).toEqual(new Map([[7, onto]]));
     }
   });
+
+  it('updates a kept product shape on adoption so later copies compare against it (#13132)', async () => {
+    const wall = guid('wall');
+    const wallModel = async (position: number, name: string, depth: string | null) => {
+      const shape = depth === null ? [] : [
+        '#20=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.,1.);',
+        '#21=IFCDIRECTION((0.,0.,1.));',
+        `#22=IFCEXTRUDEDAREASOLID(#20,#11,#21,${depth});`,
+        "#23=IFCSHAPEREPRESENTATION(#12,'Body','SweptSolid',(#22));",
+        '#24=IFCPRODUCTDEFINITIONSHAPE($,$,(#23));',
+      ];
+      return plannerModel([
+        '#10=IFCCARTESIANPOINT((0.,0.,0.));',
+        '#11=IFCAXIS2PLACEMENT3D(#10,$,$);',
+        "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+        ...shape,
+        `#25=IFCWALL('${wall}',$,'${name}',$,$,$,${depth === null ? '$' : '#24'},'W-1',.STANDARD.);`,
+      ], position);
+    };
+
+    const p1 = new PlannerGuids(scale => scale === 1, isSharedContainerType);
+    p1.plan(await wallModel(0, 'Wall', null));
+    expect(p1.plan(await wallModel(1, 'Wall', '3.'))).toEqual(new Map([[25, 25]]));
+    expect(p1.plan(await wallModel(2, 'Wall', '5.'))).toEqual(new Map());
+
+    const p2 = new PlannerGuids(scale => scale === 1, isSharedContainerType);
+    p2.plan(await wallModel(0, 'Wall', null));
+    expect(p2.plan(await wallModel(1, 'Wall', '3.'))).toEqual(new Map([[25, 25]]));
+    expect(p2.plan(await wallModel(2, 'Wall', '3.'))).toEqual(new Map([[25, 25]]));
+
+    // Kept-apart copy whose Representation was `$`, adopting from C, rejects D's differing shape (both via original and minted GUID).
+    const minted = deterministicGlobalId(`${wall}#1`);
+    const mintedWall = async (position: number, depth: string) => plannerModel([
+      '#10=IFCCARTESIANPOINT((0.,0.,0.));',
+      '#11=IFCAXIS2PLACEMENT3D(#10,$,$);',
+      "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+      '#20=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.,1.);',
+      '#21=IFCDIRECTION((0.,0.,1.));',
+      `#22=IFCEXTRUDEDAREASOLID(#20,#11,#21,${depth});`,
+      "#23=IFCSHAPEREPRESENTATION(#12,'Body','SweptSolid',(#22));",
+      '#24=IFCPRODUCTDEFINITIONSHAPE($,$,(#23));',
+      `#25=IFCWALL('${minted}',$,'Wall (edited)',$,$,$,#24,'W-1',.STANDARD.);`,
+    ], position);
+
+    for (const [dMatches, dSource] of [[false, '5.'], [true, '3.']] as const) {
+      for (const useMinted of [false, true]) {
+        const p3 = new PlannerGuids(scale => scale === 1, isSharedContainerType);
+        p3.plan(await wallModel(0, 'Wall', '1.'));
+        expect(p3.plan(await wallModel(1, 'Wall (edited)', null))).toEqual(new Map());
+        expect(p3.plan(await wallModel(2, 'Wall (edited)', '3.'))).toEqual(new Map([[25, 125]]));
+        const d = useMinted ? await mintedWall(3, dSource) : await wallModel(3, 'Wall (edited)', dSource);
+        expect(p3.plan(d)).toEqual(dMatches ? new Map([[25, 125]]) : new Map());
+      }
+    }
+  });
 });

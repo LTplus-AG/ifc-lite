@@ -62,7 +62,7 @@ pub(super) struct Model<'a, 'm> {
     pub(super) memo: &'a mut Digests,
 }
 
-fn is_product(keyword: &str) -> bool {
+pub(super) fn is_product(keyword: &str) -> bool {
     let upper = if keyword.bytes().any(|b| b.is_ascii_lowercase()) { Cow::Owned(keyword.to_ascii_uppercase()) } else { Cow::Borrowed(keyword) };
     IfcType::from_str(&upper).is_subtype_of(IfcType::IfcProduct) || is_exporter_stratum_alias(&upper)
 }
@@ -110,6 +110,13 @@ pub(super) fn shape_slots(record: &[u8], model: &mut Model) -> Option<Slots> {
 /// Whether every slot set on both sides has the same digest.
 pub(super) fn slots_agree(a: &Slots, b: &Slots) -> bool {
     a.iter().zip(b).all(|(x, y)| x.is_none() || y.is_none() || x == y)
+}
+
+/// Fill unset placement / representation slots of `earlier` from an adopted
+/// `later` product (#13132). Twin of `adoptShapeSlots` in `merged-content-shape.ts`.
+pub(super) fn adopt_shape_slots(earlier: Slots, later: Slots, adopt_placement: bool) -> Slots {
+    if earlier[1].is_some() || later[1].is_none() { return earlier; }
+    [if adopt_placement && earlier[0].is_none() { later[0] } else { earlier[0] }, later[1]]
 }
 
 /// A record being digested: its own key, what it references in order (`None`

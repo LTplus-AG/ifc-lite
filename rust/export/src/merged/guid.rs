@@ -5,7 +5,7 @@
 //! schema-derived rooted-entity check, and the read/replace helpers used to
 //! unify or re-stamp a duplicated GlobalId across federated models.
 
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
 
@@ -15,7 +15,7 @@ use ifc_lite_core::{guid, parser::{keyword_starts_with, StepRecord}, IfcType};
 use crate::step_index::RecordIndex;
 
 use content_norm::{factors_for_models, keyed_record, normalize_record, KeySource, UnitFactors};
-use content_shape::{owned_placements, shape_slots, slots_agree, Digests, Model, Slots};
+use content_shape::{adopt_shape_slots, is_product, owned_placements, shape_slots, slots_agree, Digests, Model, Slots};
 use super::plan::{ModelIndex, ModelPlan, PlanCtx};
 use super::units::{units_compatible, ModelUnitMode};
 use super::MergedModel;
@@ -107,15 +107,9 @@ impl<'a> Origin<'a> {
     pub(super) fn all(models: &[MergedModel<'a>], modes: &[ModelUnitMode], target_schema: &'static str, rescale_units: bool) -> Vec<Self> {
         let factors = factors_for_models(models, modes, rescale_units);
         models.iter().zip(factors).map(|(model, factors)| Origin {
-            schema: crate::schema_convert::canon(&crate::schema_detect::detect_schema(model.content)),
-            target_schema,
-            factors,
-            content: model.content,
-            time_scale: OnceCell::new(),
-            live: RefCell::new(Weak::new()),
-            own: OnceCell::new(),
-            digests: RefCell::default(),
-            owned: OnceCell::new(),
+            schema: crate::schema_convert::canon(&crate::schema_detect::detect_schema(model.content)), target_schema, factors,
+            content: model.content, time_scale: OnceCell::new(), live: RefCell::new(Weak::new()),
+            own: OnceCell::new(), digests: RefCell::default(), owned: OnceCell::new(),
         }).collect()
     }
 
@@ -127,7 +121,7 @@ impl<'a> Origin<'a> {
     /// The source record of `id` in this model, read lazily: nothing is keyed
     /// until a repeat reaches the content comparison.
     pub(super) fn record(&'a self, line: Option<&'a [u8]>) -> SourceRecord<'a> {
-        SourceRecord { origin: self, line: line.unwrap_or_default(), key: OnceCell::new(), source_key: OnceCell::new(), shape: OnceCell::new() }
+        SourceRecord { origin: self, line: line.unwrap_or_default(), key: OnceCell::new(), source_key: OnceCell::new(), shape: OnceCell::new(), adopted: Cell::new([None, None]) }
     }
 
     fn line(&self, id: u32) -> Option<&'a [u8]> {
@@ -145,6 +139,7 @@ pub(super) struct SourceRecord<'a> {
     key: OnceCell<Option<String>>,
     source_key: OnceCell<Option<String>>,
     shape: OnceCell<Option<Slots>>,
+    adopted: Cell<Slots>,
 }
 
 impl SourceRecord<'_> {
@@ -156,17 +151,12 @@ impl SourceRecord<'_> {
         })
     }
 
-    fn key(&self) -> Option<&str> {
-        self.key.get_or_init(|| self.key_for(self.origin.target_schema)).as_deref()
-    }
+    fn key(&self) -> Option<&str> { self.key.get_or_init(|| self.key_for(self.origin.target_schema)).as_deref() }
+    fn source_key(&self) -> Option<&str> { self.source_key.get_or_init(|| self.key_for(self.origin.schema)).as_deref() }
 
-    fn source_key(&self) -> Option<&str> {
-        self.source_key.get_or_init(|| self.key_for(self.origin.schema)).as_deref()
-    }
-
-    /// A product's placement and representation as digests (#13040).
-    fn shape(&self) -> Option<&Slots> {
-        self.shape.get_or_init(|| {
+    /// A product's placement and representation as digests (#13040), plus any adopted shape (#13132).
+    fn shape(&self) -> Option<Slots> {
+        let base = (*self.shape.get_or_init(|| {
             let origin = self.origin;
             let owned = origin.owned.get_or_init(|| owned_placements(origin.content));
             let line = |id| origin.line(id);
@@ -175,7 +165,17 @@ impl SourceRecord<'_> {
                 time_scale: &|| *origin.time_scale.get_or_init(|| crate::schema_project_time_unit::project_time_scale(origin.content)),
             };
             shape_slots(self.line, &mut Model { line: &line, normalize: &|bytes| normalize_record(bytes, &src), owned, memo: &mut origin.digests.borrow_mut() })
-        }).as_ref()
+        }))?;
+        Some(adopt_shape_slots(base, self.adopted.get(), true))
+    }
+
+    /// Record an adopted repeat's representation (and placement when unset) so
+    /// later copies compare against what the kept product now carries (#13132).
+    pub(super) fn adopt_shape(&self, type_upper: &str, other: &SourceRecord) {
+        if !is_product(type_upper) || is_shared_container_type(type_upper) { return; }
+        if let (Some(earlier), Some(later)) = (self.shape(), other.shape()) {
+            if earlier[1].is_none() && later[1].is_some() { self.adopted.set(adopt_shape_slots(earlier, later, true)); }
+        }
     }
 
     /// Whether the content matches `other`'s: the record itself, then what
@@ -187,7 +187,7 @@ impl SourceRecord<'_> {
             && other.origin.schema == schema && other.origin.target_schema == target;
         self.key().zip(other.key()).is_some_and(|(a, b)| a == b)
             && (!same_schema_downgrade || self.source_key().zip(other.source_key()).is_some_and(|(a, b)| a == b))
-            && self.shape().zip(other.shape()).is_some_and(|(a, b)| slots_agree(a, b))
+            && self.shape().zip(other.shape()).is_some_and(|(a, b)| slots_agree(&a, &b))
     }
 }
 
@@ -235,9 +235,7 @@ pub(super) enum Match<T> {
 pub(super) fn match_copy<'s, T>(copies: impl IntoIterator<Item = (T, &'s SourceRecord<'s>)>, type_upper: &str, later: &SourceRecord) -> Match<T> {
     let mut apart = false;
     for (copy, source) in copies {
-        if unifies_by_content(type_upper, source, later) {
-            return Match::Onto(copy);
-        }
+        if unifies_by_content(type_upper, source, later) { return Match::Onto(copy); }
         apart = true;
     }
     if apart { Match::Apart } else { Match::None }
@@ -259,11 +257,13 @@ pub(super) fn reconcile_global_ids<'a>(index: &ModelIndex<'a>, compatible: bool,
         // is compared, so the count matches the TypeScript writer's.
         let copies = ctx.kept_apart.copies_of(guid, ctx.guid_to_final)
             .filter(|r| r.can_unify && units_compatible(r.scale, ctx.primary_scale))
-            .map(|r| (r.final_id, &r.source));
-        match match_copy(copies, ty, &ctx.origin.record(index.line_bytes(id))) {
+            .map(|r| (r, &r.source));
+        let later = ctx.origin.record(index.line_bytes(id));
+        match match_copy(copies, ty, &later) {
             Match::Apart => { plan.kept_apart.insert(id); }
-            Match::Onto(final_id) if first_local => {
-                plan.shared_remap.insert(id, final_id); plan.skip.insert(id); plan.verified_types.insert(id);
+            Match::Onto(prior) if first_local => {
+                prior.source.adopt_shape(ty, &later);
+                plan.shared_remap.insert(id, prior.final_id); plan.skip.insert(id); plan.verified_types.insert(id);
             }
             _ => {}
         }

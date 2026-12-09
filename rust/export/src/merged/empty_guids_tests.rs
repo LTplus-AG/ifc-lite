@@ -169,3 +169,59 @@ fn re_stamps_repeated_copies_in_source_order_so_a_later_repeat_binds_to_the_same
         assert_eq!(plans[1..], [HashMap::new(), HashMap::from([(7, onto)])]);
     }
 }
+
+#[test]
+fn updates_a_kept_product_shape_on_adoption_so_later_copies_compare_against_it_13132() {
+    let wall = guid("wall");
+    let wall_model = |position: usize, name: &str, depth: Option<&str>| {
+        let mut lines = vec![
+            "#10=IFCCARTESIANPOINT((0.,0.,0.));".to_string(),
+            "#11=IFCAXIS2PLACEMENT3D(#10,$,$);".into(),
+            "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);".into(),
+        ];
+        if let Some(d) = depth {
+            lines.extend([
+                "#20=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.,1.);".into(),
+                "#21=IFCDIRECTION((0.,0.,1.));".into(),
+                format!("#22=IFCEXTRUDEDAREASOLID(#20,#11,#21,{d});"),
+                "#23=IFCSHAPEREPRESENTATION(#12,'Body','SweptSolid',(#22));".into(),
+                "#24=IFCPRODUCTDEFINITIONSHAPE($,$,(#23));".into(),
+            ]);
+        }
+        lines.push(format!("#25=IFCWALL('{wall}',$,'{name}',$,$,$,{},'W-1',.STANDARD.);", if depth.is_some() { "#24" } else { "$" }));
+        file(position, &lines)
+    };
+
+    let plans_diff = plan_models(&[wall_model(0, "Wall", None), wall_model(1, "Wall", Some("3.")), wall_model(2, "Wall", Some("5."))]);
+    assert_eq!(plans_diff[1..], [HashMap::from([(25, 25)]), HashMap::new()]);
+
+    let plans_same = plan_models(&[wall_model(0, "Wall", None), wall_model(1, "Wall", Some("3.")), wall_model(2, "Wall", Some("3."))]);
+    assert_eq!(plans_same[1..], [HashMap::from([(25, 25)]), HashMap::from([(25, 25)])]);
+
+    let minted = deterministic(&format!("{wall}#1"));
+    let minted_wall = |position: usize, d: &str| file(position, &[
+        "#10=IFCCARTESIANPOINT((0.,0.,0.));".into(),
+        "#11=IFCAXIS2PLACEMENT3D(#10,$,$);".into(),
+        "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);".into(),
+        "#20=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.,1.);".into(),
+        "#21=IFCDIRECTION((0.,0.,1.));".into(),
+        format!("#22=IFCEXTRUDEDAREASOLID(#20,#11,#21,{d});"),
+        "#23=IFCSHAPEREPRESENTATION(#12,'Body','SweptSolid',(#22));".into(),
+        "#24=IFCPRODUCTDEFINITIONSHAPE($,$,(#23));".into(),
+        format!("#25=IFCWALL('{minted}',$,'Wall (edited)',$,$,$,#24,'W-1',.STANDARD.);"),
+    ]);
+
+    for (matches, d_depth) in [(false, "5."), (true, "3.")] {
+        for use_minted in [false, true] {
+            let d = if use_minted { minted_wall(3, d_depth) } else { wall_model(3, "Wall (edited)", Some(d_depth)) };
+            let plans = plan_models(&[
+                wall_model(0, "Wall", Some("1.")),
+                wall_model(1, "Wall (edited)", None),
+                wall_model(2, "Wall (edited)", Some("3.")),
+                d,
+            ]);
+            let expected = if matches { HashMap::from([(25, 125)]) } else { HashMap::new() };
+            assert_eq!(plans[1..], [HashMap::new(), HashMap::from([(25, 125)]), expected]);
+        }
+    }
+}

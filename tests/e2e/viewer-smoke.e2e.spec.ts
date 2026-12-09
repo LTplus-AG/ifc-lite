@@ -95,6 +95,34 @@ async function waitForMeshCount(viewer: ViewerBenchmarkPage, page: Page, timeout
   throw new Error(`geometry stream did not complete within ${timeoutMs}ms`);
 }
 
+test('serves the Subsoil package handoff discovery document directly', async ({ request }) => {
+  const response = await request.get('/.well-known/appspecific/dev.subsoil.handoff.json', { maxRedirects: 0 });
+
+  expect(response.status()).toBe(200);
+  expect(response.headers()['content-type']).toMatch(/^application\/json\b/);
+  expect(await response.json()).toEqual({
+    version: 1,
+    apps: [{
+      id: 'ifc-lite',
+      name: 'IFC Lite',
+      description: 'Open and inspect IFC models in your browser.',
+      icon_path: '/favicon.svg',
+      protocol: 'oci-handoff/1',
+      launch_path: '/open-artifact',
+      callback_paths: ['/open-artifact/callback', '/oauth/registry/callback'],
+      handles: [{ artifact_type: 'application/vnd.ifc-lite.ifc.v1', intents: ['view', 'edit'] }],
+      file_handles: [
+        { media_type: 'application/x-step', intents: ['view'] },
+        { media_type: 'model/step', intents: ['view'] },
+      ],
+    }],
+  });
+
+  const icon = await request.get('/favicon.svg', { maxRedirects: 0 });
+  expect(icon.status()).toBe(200);
+  expect(icon.headers()['content-type']).toMatch(/^image\/svg\+xml\b/);
+});
+
 test.describe('Viewer functional smoke (AC20-FZK-Haus)', () => {
   test.skip(!existsSync(join(process.cwd(), FIXTURE)), `${FIXTURE} missing — run \`pnpm fixtures\``);
 

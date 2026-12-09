@@ -2,30 +2,32 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-/** The viewer's original `manualChunks` function. */
-export function legacyManualChunk(id: string): string | undefined {
-  // Assistant text edits need ChangeSet, not the lazy CodeMirror editor UI.
-  // Keep state separate so sharing it cannot pull the whole editor into startup.
-  if (id.includes('/node_modules/@codemirror/state/')) return 'codemirror-state';
-  if (id.includes('/packages/sandbox/')) return 'sandbox';
-  if (id.includes('/packages/export/')) return 'exporters';
-  if (id.includes('/packages/server-client/')) return 'server-client';
-  if (id.includes('/packages/bcf-api/')) return 'bcf-api';
-  if (id.includes('/packages/bcf/')) return 'bcf';
-  if (id.includes('/packages/ids/')) return 'ids';
-  if (id.includes('/packages/lens/')) return 'lens';
+/** Group large third-party payloads without claiming their shared dependencies. */
+export function vendorChunk(id: string): string | undefined {
+  // Keep React's DOM runtime in its own cacheable vendor chunk off main-*.js.
+  if (id.includes('/node_modules/react-dom/') || id.includes('/node_modules/scheduler/')) return 'react-dom';
   if (id.includes('/node_modules/jszip/')) return 'zip';
   if (id.includes('/node_modules/apache-arrow/')) return 'arrow';
   if (id.includes('/node_modules/parquet-wasm/')) return 'parquet';
   if (id.includes('/node_modules/cesium/')) return 'cesium';
-  // ECharts (+ zrender) and the dashboard grid: reached only through the lazy Charts panel (#3944).
+  // ECharts (+ zrender) is reached through lazy chart features (#3944).
   if (id.includes('/node_modules/echarts/') || id.includes('/node_modules/zrender/')) return 'echarts';
-  if (id.includes('/node_modules/react-grid-layout/')) return 'grid-layout';
   // three.js + addons — only the /mcp landing imports them, keep
   // the main viewer / pages off the hook.
   if (id.includes('/node_modules/three/') || id.includes('/node_modules/.pnpm/three@')) return 'three';
   return undefined;
 }
+
+/**
+ * Assistant text edits share CodeMirror state. Keep its grapheme helper in the
+ * same chunk so an editor import cannot make state and view depend on each other.
+ */
+export const codemirrorStateChunkGroup = {
+  name: 'codemirror-state',
+  priority: 50,
+  includeDependenciesRecursively: false,
+  test: /\/node_modules\/(?:@codemirror\/state|@marijn\/find-cluster-break)\//,
+};
 
 /** Keep cache codecs lazy when eager code reaches the package via source fingerprints. */
 export const cacheIoChunkGroup = {
@@ -37,12 +39,11 @@ export const cacheIoChunkGroup = {
 
 /**
  * tslib's helpers are shared by eager code (Radix's scroll lock) and by lazy
- * vendors (cesium via @swc/helpers, apache-arrow). Left unclaimed, the
- * recursive `legacyManualChunk` group puts tslib in whichever vendor chunk
- * reaches it first, and that whole chunk becomes eager: a react bump that
- * re-resolved Radix onto cesium's tslib copy put all of cesium (~4.9 MB) on the
- * eager path. A higher-priority, non-recursive group claims tslib first, so no
- * vendor rides along with it.
+ * vendors (cesium via @swc/helpers, apache-arrow). Left unclaimed, a vendor
+ * group puts tslib in whichever vendor chunk reaches it first, and that whole
+ * chunk becomes eager: a react bump that re-resolved Radix onto cesium's tslib
+ * copy put all of cesium (~4.9 MB) on the eager path. A higher-priority,
+ * non-recursive group claims tslib first, so no vendor rides along with it.
  */
 export const tslibChunkGroup = {
   name: 'tslib',
@@ -210,21 +211,20 @@ function allowlistGroup(name: string, modules: readonly string[], root = '/apps/
  * A group claims a module however it is imported, so every member must contain
  * no `import()`, `?worker`/`?url` import or `new URL(...)`: otherwise the group
  * would merge a deferred boundary into every chunk that shares it.
- * src/test/vite-chunks.test.ts checks that each member still exists.
+ * src/test/vite-chunk-allowlists.test.ts checks that each member still exists.
  */
 export const drawingSharedModules = [
-  // Eager: the Drawing panel's host and DXF/point-cloud ingest.
-  'hooks/useDxfUnderlay', 'hooks/dxfUnderlayWorldLines', 'hooks/dxfUnderlayMath', 'hooks/dxfExportGeoref', 'hooks/pdfSectionLayout',
-  'hooks/ingest/dxfIngest', 'hooks/ingest/pointCloudScanCache', 'lib/drawing/element-tags', 'lib/drawing/drawing-runtime',
-  'lib/drawing2d-markup/dimension-graphics', 'components/viewer/tools/computePolygonArea', 'components/viewer/tools/formatDistance',
-  'services/coordination-loader', 'lib/renderer/line-overlay-rte', 'lib/geo/use-projection-kind', 'lib/geo/useAnchorGeoreference',
+  // Eager: tiny runtime helpers shared between boot and lazy drawing/operation chunks.
+  'components/viewer/tools/computePolygonArea', 'components/viewer/tools/formatDistance',
+  'services/coordination-loader', 'lib/renderer/line-overlay-rte',
 ] as const;
 export const drawingSharedChunkGroup = allowlistGroup('drawing-shared', drawingSharedModules);
 
-/** Lazy: small drawing and appearance modules the Drawing panel and operations share. */
+/** Lazy: small drawing, DXF, georef and appearance modules the Drawing panel and operations share. */
 export const drawingLeavesModules = [
-  'lib/drawing/center-dxf', 'lib/drawing/dxf-text-layout', 'hooks/dxfDrawingBounds',
-  'lib/appearance/references/drawing', 'lib/appearance/face-masks', 'lib/appearance/settings',
+  'hooks/useDxfUnderlay', 'hooks/dxfUnderlayWorldLines', 'hooks/dxfUnderlayMath', 'hooks/dxfExportGeoref', 'hooks/pdfSectionLayout',
+  'hooks/ingest/dxfIngest', 'lib/drawing/element-tags', 'lib/drawing/drawing-runtime',
+  'lib/drawing2d-markup/dimension-graphics', 'lib/geo/use-projection-kind', 'lib/geo/useAnchorGeoreference',
 ] as const;
 export const drawingLeavesChunkGroup = allowlistGroup('drawing-leaves', drawingLeavesModules);
 
@@ -234,6 +234,7 @@ export const drawingLeavesChunkGroup = allowlistGroup('drawing-leaves', drawingL
  * panel's reference library imports it, and this group would then ride along.
  */
 export const appearanceWorkflowsModules = [
+  'lib/appearance/face-masks', 'lib/appearance/settings',
   'lib/appearance/appearance-native-preview', 'lib/appearance/appearance-native-scan', 'lib/appearance/appearance-native-scan-sources',
   'lib/appearance/appearance-native-capture', 'lib/appearance/appearance-native-transfer', 'lib/appearance/raster-payload',
   'lib/appearance/baked-images', 'lib/appearance/create-captured-mesh', 'lib/appearance/snapshot', 'lib/appearance/prepare-native-preview',
@@ -242,3 +243,30 @@ export const appearanceWorkflowsModules = [
   'lib/appearance/scan/transfer-frame', 'lib/appearance/scan/prepare-transfer', 'components/viewer/appearance/scan-validation-message',
 ] as const;
 export const appearanceWorkflowsChunkGroup = allowlistGroup('appearance-workflows', appearanceWorkflowsModules);
+
+/**
+ * Pure tiny boot leaves shared between store slices and lazy feature packages.
+ * Claimed non-recursively so Rolldown never coalesces them with heavy lazy
+ * modules in the same workspace package (`proj4`, the
+ * `@ifc-lite/rules` evaluator, and the `@ifc-lite/parser` STEP parser).
+ */
+export const bootPackageLeavesChunkGroups = [
+  {
+    name: 'geo-crs-aliases',
+    priority: 50,
+    includeDependenciesRecursively: false,
+    test: /\/packages\/geo\/(?:src|dist)\/well-known-crs\.(?:ts|js)$/,
+  },
+  {
+    name: 'rules-boot-leaves',
+    priority: 50,
+    includeDependenciesRecursively: false,
+    test: /\/packages\/rules\/(?:src|dist)\/filter\/(?:empty-filter-group|model-tag)\.(?:ts|js)$/,
+  },
+  {
+    name: 'parser-schedule-leaves',
+    priority: 50,
+    includeDependenciesRecursively: false,
+    test: /\/packages\/parser\/(?:src|dist)\/(?:deterministic-global-id|schedule-task-products|schedule-types)\.(?:ts|js)$/,
+  },
+];

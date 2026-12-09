@@ -8,6 +8,7 @@ import { safeUtf8Decode, yieldForPaint } from '@ifc-lite/data';
 import { buildEntityRefsFromIndex, buildEntityColumnsFromIndex, type ScannedEntityColumns } from './entity-refs-from-index.js';
 import { buildScanReport, isScanCount, reportScanDiagnostics, type EntityScanReport } from './scan-report.js';
 import { scanEntitiesInWorker } from './scan-worker-inline.js';
+import { isSourceBytes, type IfcSourceBytes } from './source-bytes.js';
 import { StepTokenizer } from './tokenizer.js';
 import type { EntityRef } from './types.js';
 
@@ -114,7 +115,7 @@ const HUGE_STRING_SCAN_BYTES = 256 * 1024 * 1024;
 
 /** Internal columnar consumer; public scanIfcEntities still returns EntityRef[]. */
 export function scanColumnarEntities(
-  buffer: ArrayBuffer | SharedArrayBuffer,
+  buffer: ArrayBuffer | SharedArrayBuffer | IfcSourceBytes,
   options: EntityScanOptions = {},
 ): Promise<EntityScanResult & { entityColumns?: ScannedEntityColumns }> {
   return scanEntities(buffer, options, true);
@@ -128,11 +129,12 @@ export async function scanIfcEntities(
 }
 
 async function scanEntities(
-  buffer: ArrayBuffer | SharedArrayBuffer,
+  buffer: ArrayBuffer | SharedArrayBuffer | IfcSourceBytes,
   options: EntityScanOptions,
   keepColumns: boolean,
 ): Promise<EntityScanResult & { entityColumns?: ScannedEntityColumns }> {
-  const uint8Buffer = new Uint8Array(buffer);
+  const sourceIsBlocked = isSourceBytes(buffer);
+  let uint8Buffer: Uint8Array | null = sourceIsBlocked ? null : new Uint8Array(buffer);
   const fileSizeMB = buffer.byteLength / (1024 * 1024);
 
   options.onProgress?.({ phase: 'scanning', percent: 0 });
@@ -150,9 +152,10 @@ async function scanEntities(
 
   if (options.preScannedEntityIndex) {
     const { ids, starts, lengths, typeIndices, typeStrings } = options.preScannedEntityIndex;
+    const scanSource: Uint8Array | IfcSourceBytes = uint8Buffer ?? (buffer as IfcSourceBytes);
     const preTypes = typeIndices && typeStrings ? { typeIndices, typeStrings } : undefined;
-    if (keepColumns) entityColumns = buildEntityColumnsFromIndex(uint8Buffer, ids, starts, lengths, preTypes, options.lazyIndexes === true);
-    else entityRefs = buildEntityRefsFromIndex(uint8Buffer, ids, starts, lengths);
+    if (keepColumns) entityColumns = buildEntityColumnsFromIndex(scanSource, ids, starts, lengths, preTypes, options.lazyIndexes === true);
+    else entityRefs = buildEntityRefsFromIndex(scanSource, ids, starts, lengths);
     processed = ids.length;
     scanPath = 'pre-scanned';
     // `undefined` means this producer does not report, which the field's own
@@ -171,11 +174,14 @@ async function scanEntities(
     malformedReported = options.preScannedEntityIndex.malformedRecordCount !== undefined;
   }
 
-  if (processed === 0) entityColumns = undefined;
+  // A blocked (out-of-core) source's pre-scan is authoritative even when it is empty (e.g. every id refused as
+  // oversized): scanning again would materialize and inflate the whole file, which out of core exists to avoid.
+  const blockedPreScanDone = sourceIsBlocked && options.preScannedEntityIndex !== undefined;
+  if (processed === 0 && !blockedPreScanDone) entityColumns = undefined;
 
-  if (processed === 0 && !options.disableWorkerScan && typeof Worker !== 'undefined') {
+  if (processed === 0 && !sourceIsBlocked && !options.disableWorkerScan && typeof Worker !== 'undefined') {
     try {
-      const scan = await scanEntitiesInWorker(buffer);
+      const scan = await scanEntitiesInWorker(buffer as ArrayBuffer | SharedArrayBuffer);
       entityRefs = scan.refs;
       oversizedIdCount = scan.oversizedIdCount;
       malformedRecordCount = scan.malformedRecordCount;
@@ -191,7 +197,11 @@ async function scanEntities(
     }
   }
 
-  const wasmScanFn = selectWasmScanFunction(options.wasmApi, uint8Buffer);
+  if (processed === 0 && uint8Buffer === null && !blockedPreScanDone) {
+    uint8Buffer = (buffer as IfcSourceBytes).materialize();
+  }
+
+  const wasmScanFn = processed === 0 && uint8Buffer ? selectWasmScanFunction(options.wasmApi, uint8Buffer) : null;
   if (processed === 0 && wasmScanFn) {
     try {
       const raw = wasmScanFn();
@@ -215,10 +225,10 @@ async function scanEntities(
     }
   }
 
-  if (processed === 0) {
+  if (processed === 0 && !blockedPreScanDone) {
     oversizedReported = malformedReported = true;
     scanPath = 'tokenizer'; // an empty worker/wasm result fell through: this scan's counts, not Rust's console (#7393)
-    const tokenizer = new StepTokenizer(uint8Buffer);
+    const tokenizer = new StepTokenizer(uint8Buffer!);
     const yieldInterval = 5000;
     const estimatedTotalEntities = Math.max(fileSizeMB * 13500, 10000);
 

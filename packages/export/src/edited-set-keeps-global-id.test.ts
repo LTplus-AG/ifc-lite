@@ -1,0 +1,276 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * #12616: editing one value of a property set from the file regenerates the
+ * set, and the copy keeps the GlobalId of the set it wholly replaces, and of
+ * the relation when no element is left on it. A set or relation still written
+ * for another element keeps its own GlobalId, and no GlobalId appears twice.
+ * When two elements copy one set, the first copy keeps it. A merge bake keeps
+ * none, so the edited set cannot unify onto another model's copy.
+ */
+
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { PropertyValueType, QuantityType } from '@ifc-lite/data';
+import { IfcParser, extractPropertiesOnDemand, type IfcDataStore } from '@ifc-lite/parser';
+import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
+import type { RandomSource } from '@ifc-lite/encoding';
+import { StepExporter } from './step-exporter.js';
+import { MergedExporter } from './merged-exporter.js';
+
+const WALL = 8;
+const OTHER_WALL = 9;
+
+const SOURCE = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('f.ifc','',(''),(''),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0OSuGGYUFyIf0LtE29OSuG',$,'P',$,$,$,$,$,$);
+#8=IFCWALL('0OSuGGYUFyIf0LtE29OSuH',$,'Wall A',$,$,$,$,$,$);
+#9=IFCWALL('0OSuGGYUFyIf0LtE29OSuI',$,'Wall B',$,$,$,$,$,$);
+#30=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('a'),$);
+#31=IFCPROPERTYSINGLEVALUE('B',$,IFCLABEL('b'),$);
+#32=IFCPROPERTYSET('1ownSetGlobalId0000001',$,'Pset_Own',$,(#30,#31));
+#33=IFCRELDEFINESBYPROPERTIES('1ownRelGlobalId0000001',$,$,$,(#8),#32);
+#40=IFCPROPERTYSINGLEVALUE('S',$,IFCLABEL('s'),$);
+#41=IFCPROPERTYSET('2sharedSetGlobalId0001',$,'Pset_Shared',$,(#40));
+#42=IFCRELDEFINESBYPROPERTIES('2sharedRelGlobalId0001',$,$,$,(#8,#9),#41);
+#50=IFCPROPERTYSINGLEVALUE('T',$,IFCLABEL('t'),$);
+#51=IFCPROPERTYSET('3twoRelSetGlobalId0001',$,'Pset_TwoRels',$,(#50));
+#52=IFCRELDEFINESBYPROPERTIES('3twoRelRelAGlobalId001',$,$,$,(#8),#51);
+#53=IFCRELDEFINESBYPROPERTIES('3twoRelRelBGlobalId001',$,$,$,(#9),#51);
+#60=IFCPROPERTYSINGLEVALUE('D',$,IFCLABEL('d'),$);
+#61=IFCPROPERTYSET('4dupSetGlobalId0000001',$,'Pset_Dup',$,(#60));
+#62=IFCRELDEFINESBYPROPERTIES('4dupRelSharedGlobalId1',$,$,$,(#8,#9),#61);
+#63=IFCRELDEFINESBYPROPERTIES('4dupRelOwnGlobalId0001',$,$,$,(#8),#61);
+#70=IFCPROPERTYSINGLEVALUE('M',$,IFCLABEL('m'),$);
+#71=IFCPROPERTYSET('6badRelSetGlobalId0001',$,'Pset_BadRel',$,(#70));
+#72=IFCRELDEFINESBYPROPERTIES('not-a-global-id',$,$,$,(#8),#71);
+#73=IFCRELDEFINESBYPROPERTIES('6badRelRelGoodGlobalId',$,$,$,(#8),#71);
+ENDSEC;
+END-ISO-10303-21;`;
+
+const parse = (source: string): Promise<IfcDataStore> => new IfcParser().parseColumnar(
+  new TextEncoder().encode(source).buffer as ArrayBuffer, { disableWorkerScan: true });
+
+function editedView(store: IfcDataStore, edit: (view: MutablePropertyView) => void): MutablePropertyView {
+  const view = new MutablePropertyView(null, 'm');
+  view.setOnDemandExtractor((id: number) => extractPropertiesOnDemand(store, id));
+  edit(view);
+  return view;
+}
+
+async function exportEdited(source: string, edit: (view: MutablePropertyView) => void, guidRandom?: RandomSource): Promise<string> {
+  const store = await parse(source);
+  const { content } = new StepExporter(store, editedView(store, edit)).export({ schema: 'IFC4', applyMutations: true, guidRandom });
+  return new TextDecoder().decode(content);
+}
+
+/** Small deterministic PRNG, as in `anonymize-export.test.ts`. */
+function seededRandom(seed: number): RandomSource {
+  let state = seed >>> 0;
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 0x1_0000_0000;
+  };
+}
+
+const recordsOf = (text: string, type: string, name?: string): string[] =>
+  text.split('\n').filter((l) => l.includes(`=${type}(`) && (name === undefined || l.includes(`'${name}'`)));
+const globalIdOf = (line: string | undefined): string | undefined => /^#\d+=IFC\w+\('([^']*)'/.exec(line ?? '')?.[1];
+/** The relation that relates a set to `entity` alone. */
+const relationOf = (text: string, setLine: string, entity: number): string | undefined => {
+  const setId = /^#(\d+)=/.exec(setLine)![1];
+  return recordsOf(text, 'IFCRELDEFINESBYPROPERTIES').find((l) => l.includes(`,(#${entity}),#${setId});`));
+};
+const expectNoGlobalIdTwice = (text: string): void => {
+  const ids = text.split('\n').map((l) => /^#\d+=IFC\w+\('([0-9A-Za-z_$]{22})'/.exec(l)?.[1]).filter((g) => g !== undefined);
+  expect(ids.length).toBeGreaterThan(0);
+  expect(new Set(ids).size).toBe(ids.length);
+};
+
+describe('an edited property set keeps its GlobalId (#12616)', () => {
+  it('a set and relation of this element alone keep theirs when one value is edited', async () => {
+    const text = await exportEdited(SOURCE, (v) => v.setProperty(WALL, 'Pset_Own', 'A', 'changed', PropertyValueType.Label));
+    expect(text).toContain("IFCLABEL('changed')");
+    const [set] = recordsOf(text, 'IFCPROPERTYSET', 'Pset_Own');
+    expect(globalIdOf(set)).toBe('1ownSetGlobalId0000001');
+    expect(globalIdOf(relationOf(text, set, WALL))).toBe('1ownRelGlobalId0000001');
+    expect(text).not.toContain('#32=IFCPROPERTYSET');
+    expectNoGlobalIdTwice(text);
+  });
+
+  it.each([
+    ['the original deleted', true],
+    ['the original kept and edited too', false],
+  ])('a copy created this session gets new GlobalIds for the set it replaces, %s (#9296)', async (_, deleteOriginal) => {
+    const store = await parse(SOURCE);
+    const view = editedView(store, () => {});
+    new StoreEditor(store, view); // sets the created-id watermark above the source ids
+    const copy = view.createEntity('IfcWall', ['0copyWallGlobalId00001', null, 'Copy', null, null, null, null, null, null]).expressId;
+    view.createEntity('IfcRelDefinesByProperties', ['0copyRelGlobalId000001', null, null, null, [`#${copy}`], '#32']);
+    if (deleteOriginal) view.deleteEntity(WALL);
+    else view.setProperty(WALL, 'Pset_Own', 'A', 'mine', PropertyValueType.Label);
+    view.setProperty(copy, 'Pset_Own', 'A', 'x', PropertyValueType.Label);
+    const text = new TextDecoder().decode(new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true }).content);
+    const sets = recordsOf(text, 'IFCPROPERTYSET', 'Pset_Own');
+    // The copy's set is the one its relation names.
+    const copySet = sets.find((set) => relationOf(text, set, copy) !== undefined);
+    expect(copySet).toBeDefined();
+    expect(globalIdOf(copySet)).not.toBe('1ownSetGlobalId0000001');
+    expect(globalIdOf(relationOf(text, copySet!, copy))).not.toBe('1ownRelGlobalId0000001');
+    if (deleteOriginal) {
+      expect(sets).toHaveLength(1);
+      expect(text).not.toContain('1ownSetGlobalId0000001');
+    } else {
+      // The original is the same object: its edited set and relation keep their GlobalIds.
+      const own = sets.find((set) => relationOf(text, set, WALL) !== undefined);
+      expect(globalIdOf(own)).toBe('1ownSetGlobalId0000001');
+      expect(globalIdOf(relationOf(text, own!, WALL))).toBe('1ownRelGlobalId0000001');
+    }
+    expectNoGlobalIdTwice(text);
+  });
+
+  it('deleting one property keeps them too', async () => {
+    const source = await parse(SOURCE);
+    const text = await exportEdited(SOURCE, (v) => v.deleteProperty(WALL, 'Pset_Own', 'B'));
+    const [set] = recordsOf(text, 'IFCPROPERTYSET', 'Pset_Own');
+    expect(globalIdOf(set)).toBe('1ownSetGlobalId0000001');
+    expect(globalIdOf(relationOf(text, set, WALL))).toBe('1ownRelGlobalId0000001');
+    const reparsed = await parse(text);
+    const walls = (reparsed.entityIndex.byType.get('IFCWALL') ?? [])
+      .filter((id) => reparsed.entities.getGlobalId(id) === source.entities.getGlobalId(WALL));
+    expect(walls).toHaveLength(1);
+    const names = extractPropertiesOnDemand(reparsed, walls[0])
+      .filter((pset) => pset.name === 'Pset_Own')
+      .flatMap((pset) => pset.properties.map((prop) => prop.name));
+    expect(names).toContain('A');
+    expect(names).not.toContain('B');
+  });
+
+  it('a set still shared with another element stays as it was, and the copy gets new GlobalIds', async () => {
+    const text = await exportEdited(SOURCE, (v) => v.setProperty(WALL, 'Pset_Shared', 'S', 'mine', PropertyValueType.Label));
+    expect(text).toContain("#41=IFCPROPERTYSET('2sharedSetGlobalId0001'");
+    expect(text).toContain("#42=IFCRELDEFINESBYPROPERTIES('2sharedRelGlobalId0001',$,$,$,(#9),#41);");
+    const copy = recordsOf(text, 'IFCPROPERTYSET', 'Pset_Shared').find((l) => !l.startsWith('#41='))!;
+    expect(globalIdOf(copy)).not.toBe('2sharedSetGlobalId0001');
+    const copyRel = relationOf(text, copy, WALL);
+    expect(copyRel).toBeDefined();
+    expect(globalIdOf(copyRel)).not.toBe('2sharedRelGlobalId0001');
+    expectNoGlobalIdTwice(text);
+  });
+
+  it('two elements editing one shared set: one copy keeps the GlobalIds, the other gets new ones', async () => {
+    const text = await exportEdited(SOURCE, (v) => {
+      v.setProperty(WALL, 'Pset_Shared', 'S', 'a', PropertyValueType.Label);
+      v.setProperty(OTHER_WALL, 'Pset_Shared', 'S', 'b', PropertyValueType.Label);
+    });
+    const sets = recordsOf(text, 'IFCPROPERTYSET', 'Pset_Shared');
+    expect(sets).toHaveLength(2);
+    expect(sets.map(globalIdOf).filter((g) => g === '2sharedSetGlobalId0001')).toHaveLength(1);
+    expect(text).not.toContain('#41=');
+    expectNoGlobalIdTwice(text);
+  });
+
+  it('a set another relation still names keeps its GlobalId there, while this element\'s own relation keeps its', async () => {
+    const text = await exportEdited(SOURCE, (v) => v.setProperty(WALL, 'Pset_TwoRels', 'T', 'x', PropertyValueType.Label));
+    expect(text).toContain("#51=IFCPROPERTYSET('3twoRelSetGlobalId0001'");
+    const copy = recordsOf(text, 'IFCPROPERTYSET', 'Pset_TwoRels').find((l) => !l.startsWith('#51='))!;
+    expect(globalIdOf(copy)).not.toBe('3twoRelSetGlobalId0001');
+    expect(globalIdOf(relationOf(text, copy, WALL))).toBe('3twoRelRelAGlobalId001');
+    expectNoGlobalIdTwice(text);
+  });
+
+  it('of two relations naming the set, the one this element alone was on gives its GlobalId', async () => {
+    const text = await exportEdited(SOURCE, (v) => v.setProperty(WALL, 'Pset_Dup', 'D', 'x', PropertyValueType.Label));
+    expect(text).toContain("#61=IFCPROPERTYSET('4dupSetGlobalId0000001'");
+    const copy = recordsOf(text, 'IFCPROPERTYSET', 'Pset_Dup').find((l) => !l.startsWith('#61='))!;
+    expect(globalIdOf(relationOf(text, copy, WALL))).toBe('4dupRelOwnGlobalId0001');
+    expectNoGlobalIdTwice(text);
+  });
+
+  it('a withheld relation with a malformed GlobalId gives way to the next one', async () => {
+    const text = await exportEdited(SOURCE, (v) => v.setProperty(WALL, 'Pset_BadRel', 'M', 'x', PropertyValueType.Label));
+    const [set] = recordsOf(text, 'IFCPROPERTYSET', 'Pset_BadRel');
+    expect(set.startsWith('#71=')).toBe(false); // the regenerated copy
+    expect(text).toContain("IFCLABEL('x')");
+    expect(globalIdOf(set)).toBe('6badRelSetGlobalId0001');
+    expect(globalIdOf(relationOf(text, set, WALL))).toBe('6badRelRelGoodGlobalId');
+    expectNoGlobalIdTwice(text);
+  });
+
+  it.each(['pending', 'saved and reparsed'] as const)('merging a %s edit after the original keeps the edit', async (mode) => {
+    const original = await parse(SOURCE);
+    const edited = await parse(SOURCE);
+    const view = editedView(edited, (v) => v.setProperty(WALL, 'Pset_Own', 'A', 'changed', PropertyValueType.Label));
+    let dataStore = edited;
+    let mutationView: MutablePropertyView | undefined = view;
+    if (mode === 'saved and reparsed') {
+      const saved = new TextDecoder().decode(new StepExporter(edited, view).export({
+        schema: 'IFC4', applyMutations: true,
+      }).content);
+      const [set] = recordsOf(saved, 'IFCPROPERTYSET', 'Pset_Own');
+      expect(globalIdOf(set)).toBe('1ownSetGlobalId0000001');
+      expect(globalIdOf(relationOf(saved, set, WALL))).toBe('1ownRelGlobalId0000001');
+      dataStore = await parse(saved);
+      mutationView = undefined;
+    }
+    const { content } = await new MergedExporter([
+      { id: 'a', name: 'A', dataStore: original },
+      { id: 'b', name: 'B', dataStore, mutationView },
+    ]).exportAsync({ schema: 'IFC4' });
+    const merged = await parse(new TextDecoder().decode(content));
+    const walls = (merged.entityIndex.byType.get('IFCWALL') ?? [])
+      .filter((id) => merged.entities.getGlobalId(id) === original.entities.getGlobalId(WALL));
+    expect(walls).toHaveLength(1);
+    const values = extractPropertiesOnDemand(merged, walls[0])
+      .filter((set) => set.name === 'Pset_Own')
+      .flatMap((set) => set.properties.filter((prop) => prop.name === 'A').map((prop) => prop.value));
+    expect(values).toContain('changed');
+  });
+
+  // The file was written by an export with the same seed, so its own draws are the kept set's GlobalIds.
+  const addPset = (v: MutablePropertyView) => v.setProperty(WALL, 'Pset_New_B', 'Z', 'z', PropertyValueType.Label);
+  const addQset = (v: MutablePropertyView) => v.setQuantity(WALL, 'Qto_New_B', 'Length', 2, QuantityType.Length);
+  it.each([
+    ['a new set on the same element', WALL, addPset, 'IFCPROPERTYSET'],
+    ['a new set on an element written first', OTHER_WALL, addPset, 'IFCPROPERTYSET'],
+    ['a new quantity set', WALL, addQset, 'IFCELEMENTQUANTITY'],
+  ] as const)('a seeded export keeps an edited set\'s GlobalId and draws no copy of it for %s', async (_, host, add, addedType) => {
+    const saved = await exportEdited(SOURCE, (v) => v.setProperty(host, 'Pset_New_A', 'X', 'x', PropertyValueType.Label), seededRandom(8453));
+    const text = await exportEdited(saved, (v) => {
+      v.setProperty(host, 'Pset_New_A', 'X', 'y', PropertyValueType.Label);
+      add(v);
+    }, seededRandom(8453));
+    expect(text).toContain("IFCLABEL('y')");
+    expect(globalIdOf(recordsOf(text, 'IFCPROPERTYSET', 'Pset_New_A')[0]))
+      .toBe(globalIdOf(recordsOf(saved, 'IFCPROPERTYSET', 'Pset_New_A')[0]));
+    expect(recordsOf(text, addedType).filter((l) => /'(Pset|Qto)_New_B'/.test(l))).toHaveLength(1);
+    expectNoGlobalIdTwice(text);
+  });
+
+  it('a merge of the edited model alone keeps the GlobalId, as nothing can unify with it', async () => {
+    const store = await parse(SOURCE);
+    const view = editedView(store, (v) => v.setProperty(WALL, 'Pset_Own', 'A', 'changed', PropertyValueType.Label));
+    const { content } = await new MergedExporter([{ id: 'b', name: 'B', dataStore: store, mutationView: view }]).exportAsync({ schema: 'IFC4' });
+    const [set] = recordsOf(new TextDecoder().decode(content), 'IFCPROPERTYSET', 'Pset_Own');
+    expect(globalIdOf(set)).toBe('1ownSetGlobalId0000001');
+  });
+
+  // The model the issue was reported on; fixtures are not committed (AGENTS.md).
+  const FZK_HAUS = resolve(new URL('.', import.meta.url).pathname, '../../../tests/models/ara3d/AC20-FZK-Haus.ifc');
+  it.skipIf(!existsSync(FZK_HAUS))('AC20-FZK-Haus (skipped without `pnpm fixtures`): wall #15042 keeps Pset_WallCommon\'s GlobalId when ThermalTransmittance is edited', async () => {
+    const text = await exportEdited(readFileSync(FZK_HAUS, 'latin1'), (v) =>
+      v.setProperty(15042, 'Pset_WallCommon', 'ThermalTransmittance', 8.5, PropertyValueType.Real));
+    const set = recordsOf(text, 'IFCPROPERTYSET', 'Pset_WallCommon').find((l) => globalIdOf(l) === '0ujPvzz6NA66fLYKcu0IHg');
+    expect(set).toBeDefined();
+    expect(set).not.toMatch(/^#15079=/);
+    expectNoGlobalIdTwice(text);
+  });
+});

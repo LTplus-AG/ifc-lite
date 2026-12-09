@@ -44,9 +44,10 @@
 //!   list but a property set definition is a position, so a type naming itself
 //!   there cannot recurse.
 //!
-//! Known limitation: beyond those levels, references are positions only, so
-//! an edit inside any other referenced record (a placement's point, a
-//! representation's items) does not change the referencing record's key.
+//! Beyond those levels, references are positions only, so an edit inside any
+//! other referenced record does not change the referencing record's key. A
+//! product's placement and representation are compared beside the key
+//! (`content_shape`, #13040).
 //!
 //! The key is read from SOURCE bytes on both sides. The earlier record's
 //! written text has been remapped, rescaled or converted, so it is never
@@ -79,11 +80,15 @@ struct CompoundWalk {
     visits: usize,
     bytes: usize,
     unverified: bool,
+    unbounded: bool, // no MAX_KEY_BYTES: a geometry record's own key (#13040)
 }
 
 fn charge_bytes(walk: &mut CompoundWalk, added: usize) -> bool {
     walk.bytes = walk.bytes.saturating_add(added);
-    if walk.bytes > MAX_KEY_BYTES { walk.unverified = true; return false; }
+    if walk.bytes > MAX_KEY_BYTES && !walk.unbounded {
+        walk.unverified = true;
+        return false;
+    }
     true
 }
 
@@ -187,6 +192,14 @@ pub(super) fn content_key_normalized(record: &[u8], members: NormalizedMembers<'
         }
     }
     let (key, _, _) = normalise_with(record, members, keyed, without_global_id, &mut walk);
+    (!walk.unverified).then_some(key)
+}
+
+/// [`content_key`] of a shape-graph record (#13040): no members, no size budget (a mesh's point list can pass it).
+pub(super) fn record_key(record: &[u8]) -> Option<String> {
+    let mut walk = CompoundWalk { unbounded: true, ..CompoundWalk::default() };
+    let keyed = StepRecord::parse(record).and_then(|r| r.keyword()).map_or(Keyed::None, keyed_kind);
+    let (key, _, _) = normalise_with(record, &|_| MemberLookup::Missing, keyed, false, &mut walk);
     (!walk.unverified).then_some(key)
 }
 

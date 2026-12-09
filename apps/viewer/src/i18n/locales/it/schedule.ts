@@ -160,6 +160,7 @@ export const scheduleIt = {
   "schedule.generateDialog.taskRangeSingle": "Prima attività: {first}",
   "schedule.generateDialog.taskRangeMultiple": "Prima attività: {first} · ultima: {last}",
   "schedule.generateDialog.noGroupsMatch": "Nessun gruppo corrisponde alle opzioni attuali: modifica la strategia o disattiva \"Salta gruppi vuoti\".",
+  "schedule.generateDialog.datesOutOfRange": "Queste date non possono essere pianificate. Controlla l'anno di inizio, oppure riduci i giorni per gruppo o il ritardo.",
   "schedule.generateDialog.cancel": "Annulla",
   "schedule.generateDialog.notAvailableForModel": "Non disponibile per questo modello",
   "schedule.emptyState.loadModelTitle": "Carica un modello con IfcTask",

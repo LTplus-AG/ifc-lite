@@ -4,7 +4,7 @@
 
 /**
  * An element that now carries two property sets of one name, and an
- * occurrence a later model's re-stamped type no longer types (#12648).
+ * occurrence a later model's re-stamped type now types (#12648, #12741).
  *
  * A property set kept apart by content is written beside the earlier set it
  * repeats, and the later model's relation attaches it to the element both
@@ -13,10 +13,10 @@
  * written records, and only when a copy was re-stamped. The Rust twin is
  * `merged/duplicate_sets.rs`.
  *
- * An occurrence typed in two models keeps the first model's type, as
- * IsTypedBy is SET [0:1] (#5471). When the later type was re-stamped as an
- * edited copy, that occurrence is not typed by it, and
- * {@link keptApartWarnings} says so.
+ * An occurrence typed in two models keeps one type, as IsTypedBy is
+ * SET [0:1] (#5471): the first model's, unless a later model's type was
+ * re-stamped as an edited copy. Then the edited copy types it (#12741, see
+ * `merged-retype.ts`), and {@link keptApartWarnings} says so.
  */
 
 import { decodeStepStringLiteral, splitStepTopLevel } from '@ifc-lite/encoding';
@@ -48,17 +48,16 @@ function summary(count: number, head: string, entries: ReadonlySet<string>): str
 /**
  * The warnings over the written `lines` when a copy was re-stamped (`keptApart`,
  * by final id): every element carrying property sets of one name from different
- * models where one is such a copy, and every occurrence that keeps the first
- * model's type while a later model's typing relation to such a copy was dropped
- * by the one-parent claim. `untyped` holds each occurrence a typing relation
- * lost with that relation's type and the relation, by final id; the model is
- * the relation's, as a third model's relation can name the second's copy.
+ * models where one is such a copy, and every occurrence such a copy now types
+ * in place of an earlier model's type. `retyped` holds each such occurrence
+ * with the copy and the relation that types it, by final id; the model is the
+ * relation's, as a third model's relation can name the second's copy.
  * `modelOffsets` is each model's id offset by label; `guidOf` reads a written record's GlobalId.
  */
 export function keptApartWarnings(
   lines: readonly string[],
   keptApartById: ReadonlyMap<number, string>,
-  untyped: readonly (readonly [number, number, number])[],
+  retyped: readonly (readonly [number, number, number])[],
   modelOffsets: ReadonlyMap<string, number>,
   guidOf: (line: string) => string | null,
 ): string[] {
@@ -113,16 +112,16 @@ export function keptApartWarnings(
     }
   }
   const occurrences = new Set<number>(), typeEntries = new Set<string>();
-  for (const [occurrence, type, rel] of untyped) {
+  for (const [occurrence, type, rel] of retyped) {
     if (!keptApart.has(type) || !lineOf.has(occurrence)) continue;
     const line = lineOf.get(occurrence) ?? '';
     const frame = stepRecordFrame(line);
     const keyword = frame === null ? 'occurrence' : line.slice(frame.head.typeStart, frame.head.typeEnd).toLowerCase();
     occurrences.add(occurrence);
     const kind = keyword.replace(/^ifc/, '');
-    typeEntries.add(`${kind} ${guid(occurrence)} not typed by ${guid(type)} from model ${label(rel)}`);
+    typeEntries.add(`${kind} ${guid(occurrence)} typed by ${guid(type)} from model ${label(rel)}`);
   }
   const sameName = 'element(s) now carry property sets of the same name from different models, all kept';
-  const keptType = "occurrence(s) keep the first model's type over a later model's edited type";
-  return [headline, ...summary(elements.size, sameName, entries), ...summary(occurrences.size, keptType, typeEntries)];
+  const tookType = "occurrence(s) take a later model's edited type over an earlier model's type";
+  return [headline, ...summary(elements.size, sameName, entries), ...summary(occurrences.size, tookType, typeEntries)];
 }

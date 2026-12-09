@@ -14,7 +14,8 @@ use ifc_lite_core::{guid, parser::{keyword_starts_with, StepRecord}, IfcType};
 
 use crate::step_index::RecordIndex;
 
-use content_norm::{factors_for_models, keyed_record, KeySource, UnitFactors};
+use content_norm::{factors_for_models, keyed_record, normalize_record, KeySource, UnitFactors};
+use content_shape::{owned_placements, shape_slots, slots_agree, Digests, Model, Slots};
 use super::plan::{ModelIndex, ModelPlan, PlanCtx};
 use super::units::{units_compatible, ModelUnitMode};
 use super::MergedModel;
@@ -91,6 +92,10 @@ pub(super) struct Origin<'a> {
     /// Indexed once, only when a key needs a member after the model's index
     /// is gone: an earlier model's index is dropped once it is written.
     own: OnceCell<Rc<Spans>>,
+    /// Placement and representation digests, read once per record (#13040).
+    digests: RefCell<Digests>,
+    /// The placements a product owns, scanned once, when a shape is first read.
+    owned: OnceCell<HashSet<u32>>,
 }
 
 /// id → `(start, end)` of the record's text in its model.
@@ -109,6 +114,8 @@ impl<'a> Origin<'a> {
             time_scale: OnceCell::new(),
             live: RefCell::new(Weak::new()),
             own: OnceCell::new(),
+            digests: RefCell::default(),
+            owned: OnceCell::new(),
         }).collect()
     }
 
@@ -120,7 +127,7 @@ impl<'a> Origin<'a> {
     /// The source record of `id` in this model, read lazily: nothing is keyed
     /// until a repeat reaches the content comparison.
     pub(super) fn record(&'a self, line: Option<&'a [u8]>) -> SourceRecord<'a> {
-        SourceRecord { origin: self, line: line.unwrap_or_default(), key: OnceCell::new() }
+        SourceRecord { origin: self, line: line.unwrap_or_default(), key: OnceCell::new(), shape: OnceCell::new() }
     }
 
     fn line(&self, id: u32) -> Option<&'a [u8]> {
@@ -136,6 +143,7 @@ pub(super) struct SourceRecord<'a> {
     origin: &'a Origin<'a>,
     line: &'a [u8],
     key: OnceCell<Option<String>>,
+    shape: OnceCell<Option<Slots>>,
 }
 
 impl SourceRecord<'_> {
@@ -145,6 +153,28 @@ impl SourceRecord<'_> {
             schema: o.schema, target_schema: o.target_schema, factors: o.factors, record: &|id| o.line(id),
             time_scale: &|| *o.time_scale.get_or_init(|| crate::schema_project_time_unit::project_time_scale(o.content)),
         })).as_deref()
+    }
+
+    /// A product's placement and representation as digests (#13040).
+    fn shape(&self) -> Option<&Slots> {
+        self.shape.get_or_init(|| {
+            let origin = self.origin;
+            let owned = origin.owned.get_or_init(|| owned_placements(origin.content));
+            let line = |id| origin.line(id);
+            let src = KeySource {
+                schema: origin.schema, target_schema: origin.target_schema, factors: origin.factors, record: &line,
+                time_scale: &|| *origin.time_scale.get_or_init(|| crate::schema_project_time_unit::project_time_scale(origin.content)),
+            };
+            shape_slots(self.line, &mut Model { line: &line, normalize: &|bytes| normalize_record(bytes, &src), owned, memo: &mut origin.digests.borrow_mut() })
+        }).as_ref()
+    }
+
+    /// Whether the content matches `other`'s: the record itself, then what
+    /// its placement and representation reach. `None` on either side is
+    /// unverified, so no match.
+    fn matches(&self, other: &SourceRecord) -> bool {
+        self.key().zip(other.key()).is_some_and(|(a, b)| a == b)
+            && self.shape().zip(other.shape()).is_some_and(|(a, b)| slots_agree(a, b))
     }
 }
 
@@ -159,15 +189,13 @@ pub(super) struct GuidRecord<'a> {
 
 /// Whether a later record that repeats the GlobalId `earlier` was written
 /// under, and meets every other condition for unifying onto it, is unified
-/// (#12648, #12720). A container always is ([`is_shared_container_type`]).
-/// Anything else is compared by its content key after unit scaling and schema
-/// conversion into the merge's target schema and primary units; non-matching
-/// or unverified records are kept apart, re-stamped, and reported. Both the
-/// emit loop ([`reconcile_global_ids`]) and drop planner (`PlannerGuids`)
-/// decide through this. TypeScript twin: `unifiesByContent`.
+/// (#12648, #12720). Containers always unify ([`is_shared_container_type`]).
+/// Other repeats compare their normalized content and the placement and
+/// representation graphs they reach (#13040). An unverified or different
+/// record stays separate and is re-stamped. The emit loop and drop planner
+/// share this verdict. TypeScript twin: `unifiesByContent`.
 pub(super) fn unifies_by_content(type_upper: &str, earlier: &SourceRecord, later: &SourceRecord) -> bool {
-    is_shared_container_type(type_upper)
-        || earlier.key().zip(later.key()).is_some_and(|(a, b)| a == b)
+    is_shared_container_type(type_upper) || earlier.matches(later)
 }
 
 /// Whether two records' own content, normalised like [`unifies_by_content`]'s,
@@ -348,6 +376,8 @@ impl GuidMinter {
 pub(super) mod content_key;
 #[path = "content_norm.rs"]
 mod content_norm;
+#[path = "content_shape.rs"]
+mod content_shape;
 #[path = "duplicate_sets.rs"]
 mod duplicate_sets;
 

@@ -186,6 +186,7 @@ pub(super) fn finish_merged_output(
         stats.written -= losses.len();
         stats.warnings.extend(losses);
     }
+    let retyped = parents.apply_retypes(out, data, &mut stats.written); // #12741, once pruning settled the later rels
     if !upgrade.varying.is_empty() {
         if let Some((converted, added)) = checks.structural.finish_varying(&out[data..], &mut checks.attribute_values_dropped, Some(&upgrade.varying))? {
             crate::step_text::put_data_section(out, data, converted);
@@ -195,5 +196,5 @@ pub(super) fn finish_merged_output(
     stats.written = stats.written.saturating_sub(super::orphan_shape::withhold_orphaned_shapes(out, data, dropped_shapes));
     stats.warnings.extend(checks.warnings());
     out.push_str("ENDSEC;\nEND-ISO-10303-21;\n");
-    Ok(parents.untyped)
+    Ok(retyped)
 }

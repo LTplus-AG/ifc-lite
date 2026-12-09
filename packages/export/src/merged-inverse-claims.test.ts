@@ -299,31 +299,29 @@ describe('the inverse rule table fixture shared with Rust (#5923)', () => {
 });
 
 describe('InverseClaims.releaseOmitted', () => {
-  it('clears separateIds, typeOfRel, and untyped when an omitted rel pushed untyped or won typeOfRel', () => {
-    // 1) Omitting the later rel that pushed onto untyped removes its entry while preserving unrelated entries.
+  it('cancels a retype whose later rel or edited type is omitted, and gives the occurrence back (#12741)', () => {
     const claims = new InverseClaims('IFC4');
-    claims.membersOf('IsTypedBy').set(6, 41);
-    claims.membersOf('IsTypedBy').set(7, 42);
+    const typed = claims.membersOf('IsTypedBy');
+    typed.set(6, 141);
+    typed.set(7, 142);
     claims.typeOfRel.set(41, 40);
-    claims.typeOfRel.set(42, 43);
+    claims.typeOfRel.set(141, 140);
+    claims.typeOfRel.set(142, 143);
     claims.separateIds.add(140);
     claims.separateIds.add(143);
-    claims.untyped.push([6, 140, 141], [7, 143, 142]);
+    claims.retyped.push({ occurrence: 6, type: 140, rel: 141, from: 41, live: true }, { occurrence: 7, type: 143, rel: 142, from: 42, live: true });
+
+    // 1) Omitting the later rel cancels its retype: the occurrence goes back to the rel it was taken from.
     claims.releaseOmitted(new Set([141]));
-    expect(claims.untyped).toEqual([[7, 143, 142]]);
-    expect(claims.typeOfRel.has(41)).toBe(true);
+    expect(claims.retyped.map(r => r.live)).toEqual([false, true]);
+    expect(typed.get(6)).toBe(41);
+    expect(claims.typeOfRel.has(141)).toBe(false);
     expect(claims.separateIds.has(140)).toBe(true);
 
-    // 2) Omitting the winning rel in typeOfRel clears typeOfRel, members, and any untyped entry blocked by it.
-    claims.releaseOmitted(new Set([42]));
-    expect(claims.typeOfRel.has(42)).toBe(false);
-    expect(claims.membersOf('IsTypedBy').has(7)).toBe(false);
-    expect(claims.untyped).toEqual([]);
-
-    // 3) Omitting a kept-apart type clears separateIds and any untyped entry naming that type.
-    claims.untyped.push([6, 140, 241]);
-    claims.releaseOmitted(new Set([140]));
-    expect(claims.separateIds.has(140)).toBe(false);
-    expect(claims.untyped).toEqual([]);
+    // 2) Omitting the edited type cancels the retype naming it; an omitted earlier rel gets nothing back.
+    claims.releaseOmitted(new Set([142, 143, 42]));
+    expect(claims.retyped.map(r => r.live)).toEqual([false, false]);
+    expect(claims.separateIds.has(143)).toBe(false);
+    expect(typed.has(7)).toBe(false);
   });
 });

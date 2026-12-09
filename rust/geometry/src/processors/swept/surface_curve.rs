@@ -7,7 +7,7 @@
 
 use crate::math::tol;
 use crate::{
-    profile::Profile2D, profiles::ProfileProcessor, Error, Mesh, Point3, Result,
+    profiles::ProfileProcessor, Error, Mesh, Point3, Result,
     TessellationQuality, Vector3,
 };
 use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcSchema, IfcType};
@@ -180,7 +180,8 @@ impl SurfaceCurveSweptAreaSolidProcessor {
         };
 
         let up = position.transform_vector(&Vector3::z());
-        Ok(Some(SurfaceCurveSweepPlan { regions, points, tangents, up, entity_id: entity.id, roll }))
+        let mitre_corners = directrix.ifc_type == IfcType::IfcPolyline;
+        Ok(Some(SurfaceCurveSweepPlan { regions, points, tangents, up, mitre_corners, entity_id: entity.id, roll }))
     }
 }
 
@@ -307,91 +308,4 @@ fn surface_position(surface: &DecodedEntity, slot: usize, decoder: &mut EntityDe
         Some(placement) => Axis2Placement::read_3d(&placement, decoder)?.matrix(),
         None => Matrix4::identity(),
     })
-}
-
-/// Sweep a 2D `profile` (outer boundary + holes) along the directrix samples
-/// `points`, placing the section into each per-sample frame `(perp1, perp2)`.
-/// Emits side walls for every loop plus triangulated end caps, then computes
-/// smooth per-vertex normals in the directrix-local frame (small coordinates,
-/// precise) exactly like `IfcSweptDiskSolid`.
-///
-/// Vertex layout is one contiguous "ring" per directrix sample, each ring
-/// ordered as `outer` points then every hole's points — the same order
-/// `Profile2D::triangulate` emits, so the cap triangle indices address ring
-/// slots directly.
-fn sweep_profile_along_frames(
-    profile: &Profile2D,
-    points: &[Point3<f64>],
-    perp1s: &[Vector3<f64>],
-    perp2s: &[Vector3<f64>],
-) -> Result<Mesh> {
-    let n = points.len();
-    if n < 2 || perp1s.len() != n || perp2s.len() != n {
-        return Ok(Mesh::new());
-    }
-
-    // Loop slices in triangulation order: outer first, then each hole.
-    let loops: Vec<&[nalgebra::Point2<f64>]> = std::iter::once(profile.outer.as_slice())
-        .chain(profile.holes.iter().map(|h| h.as_slice()))
-        .collect();
-    let ring_len: usize = loops.iter().map(|l| l.len()).sum();
-    if ring_len < 3 {
-        return Ok(Mesh::new());
-    }
-
-    let mut mesh = Mesh::with_capacity(n * ring_len, 0);
-
-    // Ring vertices, sample by sample. Placeholder normals are overwritten by
-    // calculate_normals below.
-    let placeholder = Vector3::new(0.0, 0.0, 1.0);
-    for i in 0..n {
-        let p = points[i];
-        let u = perp1s[i];
-        let v = perp2s[i];
-        for loop_pts in &loops {
-            for pt in loop_pts.iter() {
-                mesh.add_vertex(p + u * pt.x + v * pt.y, placeholder);
-            }
-        }
-    }
-
-    // Side walls: connect ring i to ring i+1 for each loop, wrapping the loop.
-    // `calculate_normals` uses (v1-v0)x(v2-v0); with a CCW outer loop the winding
-    // below yields +perp1 (radially outward) face normals. A CW hole loop flips
-    // the sign so its wall normal faces into the void.
-    for i in 0..n - 1 {
-        let base_i = (i * ring_len) as u32;
-        let base_next = ((i + 1) * ring_len) as u32;
-        let mut loop_start = 0u32;
-        for loop_pts in &loops {
-            let m = loop_pts.len() as u32;
-            if m >= 2 {
-                for j in 0..m {
-                    let jn = (j + 1) % m;
-                    let a = base_i + loop_start + j;
-                    let b = base_i + loop_start + jn;
-                    let c = base_next + loop_start + j;
-                    let d = base_next + loop_start + jn;
-                    mesh.add_triangle(a, d, c);
-                    mesh.add_triangle(a, b, d);
-                }
-            }
-            loop_start += m;
-        }
-    }
-
-    // End caps from the profile triangulation (handles holes). The start cap
-    // faces -tangent (reversed winding), the end cap faces +tangent.
-    if let Ok(tri) = profile.triangulate() {
-        let base_first = 0u32;
-        let base_last = ((n - 1) * ring_len) as u32;
-        for t in tri.indices.chunks_exact(3) {
-            let (i0, i1, i2) = (t[0] as u32, t[1] as u32, t[2] as u32);
-            mesh.add_triangle(base_first + i0, base_first + i2, base_first + i1);
-            mesh.add_triangle(base_last + i0, base_last + i1, base_last + i2);
-        }
-    }
-
-    crate::calculate_normals(&mut mesh);
-    Ok(mesh)
 }

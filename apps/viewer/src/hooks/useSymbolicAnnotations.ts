@@ -275,6 +275,7 @@ export function symbolicAnnotationsOverlayEnabled(
 export function useSymbolicAnnotationsForDrawing(params: {
   enabled: boolean;
   axis: 'down' | 'front' | 'side';
+  isCustomPlane?: boolean;
   /** Section plane world-coord position along the cut axis. */
   sectionPosWorld: number;
   /** View depth in world units (typically half the model extent on the cut axis). */
@@ -283,19 +284,16 @@ export function useSymbolicAnnotationsForDrawing(params: {
   /** Fallback world Y for annotations with no resolvable storey. */
   fallbackY?: number;
 }): DrawingAnnotationData {
-  const { enabled, axis, sectionPosWorld, viewDepth, flipped, fallbackY = 0 } = params;
+  const { enabled, axis, isCustomPlane, sectionPosWorld, viewDepth, flipped, fallbackY = 0 } = params;
+  // A face-picked plane can have the 'down' preset label but uses its own basis.
+  const showPlanAnnotations = enabled && axis === 'down' && !isCustomPlane;
   const stores = useSymbolicActiveStores();
   const hiddenSets = useHiddenOwnerSets();
   const isolated = useViewerStore((s) => s.isolatedEntities);
-  const version = useAnnotationParseTrigger(enabled, stores);
+  const version = useAnnotationParseTrigger(showPlanAnnotations, stores);
 
   return useMemo(() => {
-    if (!enabled) return EMPTY_DRAWING_ANNOTATIONS;
-    // Only floor plans (axis='down') are supported on this pass. Annotations
-    // for elevations/sections need a coord-reorientation pass that is not
-    // worth building until there's a real authored elevation symbol to test
-    // against. Returning empty quietly keeps the toggle a no-op there.
-    if (axis !== 'down') return EMPTY_DRAWING_ANNOTATIONS;
+    if (!showPlanAnnotations) return EMPTY_DRAWING_ANNOTATIONS;
     void version;
 
     // Section view range in world Y.
@@ -361,7 +359,7 @@ export function useSymbolicAnnotationsForDrawing(params: {
     }
 
     return result();
-  }, [enabled, axis, sectionPosWorld, viewDepth, flipped, fallbackY, stores, hiddenSets, isolated, version]);
+  }, [showPlanAnnotations, sectionPosWorld, viewDepth, flipped, fallbackY, stores, hiddenSets, isolated, version]);
 }
 
 /**

@@ -30,6 +30,7 @@ import {
 import { createPlanSymbolLayer } from './svg-plan-symbols.js';
 import { createAnnotationTextLayer } from './svg-annotation-text.js';
 import { createAnnotationFillLayer } from './svg-annotation-fill.js';
+import { annotationFitBounds } from './annotation-fit-bounds.js';
 import { computeTransformForLevelMarkers, createLevelMarkerLayer } from './svg-level-markers.js';
 import { applyDxfPlacement } from './dxf/convert.js';
 import { dxfTextLineOffset } from './dxf/text-layout.js';
@@ -117,7 +118,7 @@ export class SVGExporter {
     } = options;
 
     const transform = computeTransformForLevelMarkers(
-      drawing.geometryBounds ?? drawing.bounds,
+      annotationFitBounds(drawing),
       drawing.levelMarkers,
       paperSize,
       scale,

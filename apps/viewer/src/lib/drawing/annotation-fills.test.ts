@@ -78,6 +78,20 @@ describe('withAnnotationFills', () => {
     assert.equal(withAnnotationFills(drawing, []), drawing);
     assert.equal(withAnnotationFills(null, [fill()]), null);
   });
+  it('expands the pre-marker fit even inside the marker-padded bounds (#12771)', () => {
+    const geometryBounds = { min: { x: 0, y: 0 }, max: { x: 10, y: 10 } };
+    const bounds = { ...geometryBounds, max: { x: 30, y: 10 } };
+    const markedCut: Drawing2D = {
+      ...drawing, geometryBounds, bounds,
+      lines: [{
+        line: { start: geometryBounds.min, end: geometryBounds.max },
+        category: 'cut', visibility: 'visible', entityId: 1, ifcType: 'IfcWall', modelIndex: 0, depth: 0,
+      }],
+    };
+    const out = withAnnotationFills(markedCut, [fill({ points: new Float32Array(ring(14, 2, 4)) })]);
+    assert.deepEqual(out?.geometryBounds, { ...geometryBounds, max: { x: 18, y: 10 } });
+    assert.deepEqual(out?.bounds, bounds);
+  });
   it('carries the fills on a copy', () => {
     const out = withAnnotationFills(drawing, [fill()]);
     assert.equal(out?.annotationFills?.length, 1);

@@ -95,11 +95,11 @@ function installWorker(): () => void {
 let root: Root | null = null;
 let container: HTMLElement | null = null;
 
-async function drawingData(flipped: boolean): Promise<() => DrawingAnnotationData> {
+async function drawingData(flipped: boolean, isCustomPlane = false): Promise<() => DrawingAnnotationData> {
   let latest: DrawingAnnotationData | null = null;
   function Probe(): null {
     latest = useSymbolicAnnotationsForDrawing({
-      enabled: true, axis: 'down', sectionPosWorld: 0, viewDepth: 1, flipped, fallbackY: 0,
+      enabled: true, axis: 'down', isCustomPlane, sectionPosWorld: 0, viewDepth: 1, flipped, fallbackY: 0,
     });
     return null;
   }
@@ -131,6 +131,12 @@ describe('useSymbolicAnnotationsForDrawing: mirrored plan and the export set (#1
 
   /** |a x b| of two directions: 0 when they are parallel (hatch lines have no sense). */
   const cross = (a: [number, number], b: [number, number]) => a[0] * b[1] - a[1] * b[0];
+
+  it('omits export texts and fills for a face-picked plane labelled down (#12771)', async () => {
+    const getData = await drawingData(false, true);
+    assert.deepEqual(getData().exportTexts, []);
+    assert.deepEqual(getData().exportFills, []);
+  });
 
   it('control: an unflipped plan keeps the ring and the hatch angle as parsed', async () => {
     const { fills } = (await drawingData(false))();

@@ -44,6 +44,7 @@ export function useDrawingLayers(vm: DrawingViewModel) {
   const ifcAnnotationData = useSymbolicAnnotationsForDrawing({
     enabled: symbolicAnnotationsOverlayEnabled(displayOptions.showIfcAnnotations, status, typeVisibility.ifcAnnotations),
     axis: drawnPlane.axis,
+    isCustomPlane: drawnPlane.custom !== undefined,
     sectionPosWorld: ifcAnnotationsForDrawing.sectionPosWorld,
     viewDepth: ifcAnnotationsForDrawing.viewDepth,
     flipped: drawnPlane.flipped,

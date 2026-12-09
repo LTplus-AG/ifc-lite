@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { Drawing2D, Point2D } from '@ifc-lite/drawing-2d';
+import type { Bounds2D, Drawing2D, Point2D } from '@ifc-lite/drawing-2d';
 
 /**
  * `drawing` with `bounds` grown to cover `points`. The direct SVG and PDF
@@ -26,15 +26,25 @@ export function drawingCoveringPoints(drawing: Drawing2D, points: Iterable<Point
     && Number.isFinite(drawing.bounds.min.y)
     && Number.isFinite(drawing.bounds.max.x)
     && Number.isFinite(drawing.bounds.max.y);
-  const min = hasValidBounds ? { ...drawing.bounds.min } : { x: Infinity, y: Infinity };
-  const max = hasValidBounds ? { ...drawing.bounds.max } : { x: -Infinity, y: -Infinity };
-  let changed = !hasValidBounds;
-  for (const p of points) {
-    if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
+  const bounds = hasValidBounds
+    ? { min: { ...drawing.bounds.min }, max: { ...drawing.bounds.max } }
+    : { min: { x: Infinity, y: Infinity }, max: { x: -Infinity, y: -Infinity } };
+  const geometryBounds = drawing.geometryBounds && {
+    min: { ...drawing.geometryBounds.min },
+    max: { ...drawing.geometryBounds.max },
+  };
+  let changed = false;
+  const include = ({ min, max }: Bounds2D, p: Point2D) => {
     if (p.x < min.x) { min.x = p.x; changed = true; }
     if (p.y < min.y) { min.y = p.y; changed = true; }
     if (p.x > max.x) { max.x = p.x; changed = true; }
     if (p.y > max.y) { max.y = p.y; changed = true; }
+  };
+  for (const p of points) {
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
+    include(bounds, p);
+    // SVG and PDF add level marker padding after fitting the drawing.
+    if (geometryBounds) include(geometryBounds, p);
   }
-  return changed && Number.isFinite(min.x) ? { ...drawing, bounds: { min, max } } : drawing;
+  return changed ? { ...drawing, bounds, ...(geometryBounds && { geometryBounds }) } : drawing;
 }

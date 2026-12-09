@@ -88,6 +88,25 @@ describe('annotation text channel', () => {
     expect(createAnnotationTextLayer([label], (p) => ({ x: 0, y: p.y }))).toBe('');
   });
 
+  it('SVG fits distant annotation text and fill to the page when geometryBounds is set (#12771)', () => {
+    const marked = drawing([{ ...label, at: { x: 100, y: 5 } }]);
+    const svg = exportToSVG({
+      ...marked,
+      geometryBounds: marked.bounds,
+      bounds: { min: { x: -110, y: 0 }, max: { x: 110, y: 10 } },
+      annotationFills: [{
+        polygon: { outer: [{ x: -100, y: 3 }, { x: -100, y: 6 }, { x: -97, y: 3 }], holes: [] },
+        style: { kind: 'solid', color: '#000000' },
+      }],
+    });
+    const textX = Number(svg.match(/<g id="annotation-text"[^>]*>\s*<text x="([\d.-]+)"/)?.[1]);
+    const fillX = Number(svg.match(/<g id="annotation-fill"[^>]*>\s*<path d="M ([\d.-]+)/)?.[1]);
+    expect(textX).toBeGreaterThan(20);
+    expect(textX).toBeLessThan(400);
+    expect(fillX).toBeGreaterThanOrEqual(20);
+    expect(fillX).toBeLessThan(textX);
+  });
+
   it('layer: rotation follows the mapped baseline, escapes markup, preserves authored whitespace, skips blanks', () => {
     const svg = createAnnotationTextLayer([
       { ...label, value: 'A<B & "C"', direction: { x: 0, y: 1 } },

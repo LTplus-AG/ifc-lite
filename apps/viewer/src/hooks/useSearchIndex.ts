@@ -26,6 +26,7 @@ function indexSourceOf(store: object): object {
 
 /** An out-of-core store (lazy type index) builds Tier-1 search when search opens: an eager build would materialise every type bucket. Tier-0 answers immediately. */
 function defersTier1(store: { entityIndex?: { byType?: unknown } }): boolean {
+  // @raw-entity-enumeration-ok reads only the index's kind (lazy out-of-core or eager), never its members
   return store.entityIndex?.byType instanceof LazyByTypeMap;
 }
 

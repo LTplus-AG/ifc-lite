@@ -289,6 +289,7 @@ export function getOverlaySourceForWorker(
   options: OverlaySubgraphOptions,
 ): IfcSourceTransfer | Promise<IfcSourceTransfer> {
   const minBytes = options.minBytes ?? OVERLAY_SUBGRAPH_MIN_BYTES;
+  // @raw-entity-enumeration-ok reads only the index's kind (lazy out-of-core or eager), never its members
   if (hasExplicitFrame && source.byteLength > 0 && source.byteLength >= minBytes && store.entityIndex?.byType instanceof LazyByTypeMap) {
     return extractOverlaySubgraphOrWhole(store, source, options);
   }

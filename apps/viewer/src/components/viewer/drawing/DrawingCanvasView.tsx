@@ -10,6 +10,7 @@ import { Spinner } from '@/components/ui/spinner';
 
 
 import { useMemo } from 'react';
+import { withoutSymbolizedBodies } from '@ifc-lite/drawing-2d';
 import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
 import { Drawing2DCanvas } from '../Drawing2DCanvas';
@@ -26,10 +27,12 @@ export function DrawingCanvasView({ vm, layers }: { vm: DrawingViewModel; layers
   const { scene: toolScene, layout: dimensionLayout } = vm.dimensionTool;
   const dimensionScene = useMemo(() => withDimensionLabels(toolScene, layers.ifcDimensionLabels, dimensionLayout), [toolScene, layers.ifcDimensionLabels, dimensionLayout]);
   const hasDimensions = !!dimensionScene && (dimensionScene.dimensions.length > 0 || (dimensionScene.placedPoints?.length ?? 0) > 0);
-  const hasContent = !!drawing && (drawing.cutPolygons.length > 0 || drawing.lines?.length > 0 || layers.dxfUnderlayData.length > 0 || vm.hasReferences || hasDimensions);
+  const hasContent = !!drawing && (drawing.cutPolygons.length > 0 || drawing.lines?.length > 0 || (drawing.planSymbols?.length ?? 0) > 0 || layers.dxfUnderlayData.length > 0 || vm.hasReferences || hasDimensions);
   const editingAnnotation = vm.textAnnotation2DEditing
     ? vm.textAnnotations2D.find((a) => a.id === vm.textAnnotation2DEditing) ?? null
     : null;
+  // A door with a plan symbol is drawn as its swing; the store keeps its body for tags, snapping and caps (#12672).
+  const shown = useMemo(() => drawing && withoutSymbolizedBodies(drawing), [drawing]);
 
   return (
     <div
@@ -61,9 +64,9 @@ export function DrawingCanvasView({ vm, layers }: { vm: DrawingViewModel; layers
         </div>
       )}
 
-      {status === 'ready' && drawing && hasContent && (
+      {status === 'ready' && drawing && shown && hasContent && (
         <Drawing2DCanvas
-          drawing={drawing}
+          drawing={shown}
           snapshotSourceDrawing={vm.sourceDrawing ?? drawing}
           transform={viewTransform}
           showHiddenLines={displayOptions.showHiddenLines}

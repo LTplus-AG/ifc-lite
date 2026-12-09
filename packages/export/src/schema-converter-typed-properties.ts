@@ -18,10 +18,6 @@ function rowFor(type: string) {
   return (rows ??= new Map(IFC2X3_TYPED_PROPERTIES.map((row) => [row[0], row]))).get(type);
 }
 
-export function isTypedPropertyUpgrade(type: string, from: IfcSchemaVersion, to: IfcSchemaVersion): boolean {
-  return from === 'IFC2X3' && (to === 'IFC4' || to === 'IFC4X3') && rowFor(type) !== undefined;
-}
-
 // Recognize complete UTF-8 scalars so invalid bytes can retain their Latin-1
 // meaning without changing adjacent valid UTF-8.
 const UTF8_MULTIBYTE = /[\xc2-\xdf][\x80-\xbf]|\xe0[\xa0-\xbf][\x80-\xbf]|[\xe1-\xec\xee-\xef][\x80-\xbf]{2}|\xed[\x80-\x9f][\x80-\xbf]|\xf0[\x90-\xbf][\x80-\xbf]{2}|[\xf1-\xf3][\x80-\xbf]{3}|\xf4[\x80-\x8f][\x80-\xbf]{2}/g;

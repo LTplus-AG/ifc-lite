@@ -36,6 +36,7 @@ import { clipMeshToProjectionWindow } from './projection-clip.js';
 import { dropInsideCutFaces } from './cut-face-occlusion.js';
 import { ProjectionCollector, type ProjectionCollectorOptions } from './projection-collector.js';
 import { boundsEmpty, boundsExtendLine } from './math.js';
+import { joinLikeCuts, type LikeCutKey } from './cut-join.js';
 import { withLevelMarkers, type LevelMarkerOptions, type LevelStorey } from './level-markers.js';
 import { isFeatureElementType } from './feature-elements.js';
 
@@ -45,6 +46,7 @@ export interface DrawingSessionOptions extends ProjectionCollectorOptions {
   includeProjection: boolean;
   mergeLines: boolean;
   extraLines?: DrawingLine[];
+  likeCuts?: LikeCutKey | false;
   /** Optional opt-in bound on hidden-line depth-buffer pixel size in model units (`0`/omitted keeps 1024 px). */
   maxPixelSize?: number;
   /** Optional cap on total hidden-line depth-buffer pixels added by `maxPixelSize` (`0` disables the cap). */
@@ -221,14 +223,14 @@ export class DrawingSession {
     // ─────────────────────────────────────────────────────────────────────────
     this.report('polygons', 0);
     const openSurfaces = this.freeEdges!.index(), openSurfaceSegments = new Set<CutSegment>();
-    const cutPolygons = this.polygonBuilder.buildPolygons(cutSegments, openSurfaces, openSurfaceSegments);
+    const builtPolygons = this.polygonBuilder.buildPolygons(cutSegments, openSurfaces, openSurfaceSegments);
     // Opaque base cross-section per multi-material entity, for the 3D overlay to
     // draw behind the per-layer fills (never see-through). Kept out of
     // `cutPolygons` so the flat 2D drawing / export / measure paths are untouched.
     const layerBaseCutPolygons = this.polygonBuilder.buildBasePolygons(cutSegments, openSurfaces);
     this.report('polygons', 1);
 
-    const cutLines: DrawingLine[] = cutSegments.map((seg) => ({
+    const segmentLines: DrawingLine[] = cutSegments.map((seg) => ({
       line: { start: seg.p0_2d, end: seg.p1_2d },
       category: 'cut' as LineCategory,
       ...(openSurfaceSegments.has(seg) ? { openSurfaceCut: true as const } : {}),
@@ -238,6 +240,11 @@ export class DrawingSession {
       modelIndex: seg.modelIndex,
       depth: 0,
     }));
+    // Like cut faces drawn as one region where they meet: no mitre at an L, no line across a T. The cut
+    // lines are trimmed last, after merging, which would otherwise bridge a trimmed gap up to its tolerance.
+    const joined = opts.likeCuts === false ? null : joinLikeCuts(builtPolygons, [], opts.likeCuts);
+    const cutPolygons = joined?.polygons ?? builtPolygons;
+    const cutLines = segmentLines;
 
     // ─────────────────────────────────────────────────────────────────────────
     // Hidden line removal
@@ -278,6 +285,8 @@ export class DrawingSession {
       allLines = dropInsideCutFaces(mergeDrawingLines(allLines), cutPolygons);
       this.report('merging', 1);
     }
+
+    if (joined) allLines = joined.trim(allLines);
 
     // ─────────────────────────────────────────────────────────────────────────
     // FINALIZE

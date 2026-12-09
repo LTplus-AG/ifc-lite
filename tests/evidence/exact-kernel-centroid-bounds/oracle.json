@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Negate centroid_outside_bounds so classify_surface_tests boundary-retention witness fails.",
+  "key": "rust/geometry/src/kernel/arrangement/classify_centroid.rs",
+  "mutation": "tests/evidence/exact-kernel-centroid-bounds/behaviour.oracle.patch",
+  "test": "rust/geometry/src/kernel/arrangement/classify_surface_tests.rs"
+}

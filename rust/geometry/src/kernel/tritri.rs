@@ -116,8 +116,15 @@ fn plane_interval(tri: &[[f64; 3]; 3], plane: &[[f64; 3]; 3]) -> PlaneInterval {
         orient3d_explicit(plane[0], plane[1], plane[2], tri[1]),
         orient3d_explicit(plane[0], plane[1], plane[2], tri[2]),
     ];
-    let zeros: Vec<usize> = (0..3).filter(|&i| s[i] == Sign::Zero).collect();
-    match zeros.len() {
+    let mut zeros = [0usize; 3];
+    let mut zlen = 0usize;
+    for (i, &si) in s.iter().enumerate() {
+        if si == Sign::Zero {
+            zeros[zlen] = i;
+            zlen += 1;
+        }
+    }
+    match zlen {
         3 => PlaneInterval::Coplanar,
         2 => PlaneInterval::Chord([e(tri[zeros[0]]), e(tri[zeros[1]])]), // an on-plane edge
         1 => {
@@ -307,7 +314,20 @@ fn tri_tri_intersection_scoped(t1: &[[f64; 3]; 3], t2: &[[f64; 3]; 3], paired_ba
             && near_coplanar(t1, t2, band) && exactly_parallel_planes(t1, t2)) {
         return TriTri::Coplanar;
     }
-    let (i1, i2) = (plane_interval(t1, t2), plane_interval(t2, t1));
+    let i1 = plane_interval(t1, t2);
+    if matches!(i1, PI::Coplanar) {
+        return TriTri::Coplanar;
+    }
+    if matches!(i1, PI::None) {
+        // Only a degenerate t1 can still classify i2 as Coplanar; check one vertex.
+        if orient3d_explicit(t1[0], t1[1], t1[2], t2[0]) != Sign::Zero {
+            return TriTri::None;
+        }
+    }
+    let i2 = plane_interval(t2, t1);
+    if matches!(i2, PI::Coplanar) {
+        return TriTri::Coplanar;
+    }
     let ends = |pi: &PI| -> Option<[ImplicitPoint; 2]> {
         match pi {
             PI::Point(p) => Some([p.clone(), p.clone()]),
@@ -315,9 +335,6 @@ fn tri_tri_intersection_scoped(t1: &[[f64; 3]; 3], t2: &[[f64; 3]; 3], paired_ba
             _ => None,
         }
     };
-    if matches!(i1, PI::Coplanar) || matches!(i2, PI::Coplanar) {
-        return TriTri::Coplanar;
-    }
     let ([a1, b1], [a2, b2]) = match (ends(&i1), ends(&i2)) {
         (Some(s1), Some(s2)) => (s1, s2),
         _ => return TriTri::None,

@@ -73,7 +73,7 @@ export class PortNesting {
     // Connections dropped because their port was already claimed, with the element they named.
     const dropped: Array<{ element: number; args: readonly string[] }> = [];
     for (const id of [...source.ids(CONNECTS)].sort((a, b) => a - b)) {
-      const args = source.slots(id);
+      const args = source.relationshipSlots(id);
       if (args?.length !== 6) continue;
       const port = slotRef(args[4]);
       const element = slotRef(args[5]);

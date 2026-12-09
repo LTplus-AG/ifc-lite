@@ -23,7 +23,7 @@ import {
   ExtensionHostContext,
   HAS_CUSTOM_FLAVOR_KEY,
   HAS_INSTALLED_EXTENSIONS_KEY,
-  ViewerRuntimePresentContext,
+  ViewerRuntimeActivationContext,
   registerViewerRuntimeActivator,
 } from './extension-host-context.js';
 import type { BroadcastRequestReplay } from './useBimHost.js';
@@ -142,16 +142,17 @@ export function DeferredRuntimeProviders({
   // children that called `ensureViewerRuntime()` during initial render drain
   // immediately instead of no-oping. Defer unmount drain by one microtask so
   // React 19 StrictMode's synchronous unmount+remount never resolves waiters early.
+  const activate = useCallback(() => {
+    if (readyRef.current) return Promise.resolve();
+    return new Promise<void>((resolve, reject) => {
+      waitersRef.current.push({ resolve, reject });
+      startLoad();
+    });
+  }, [startLoad]);
+
   useLayoutEffect(() => {
     mountedRef.current = true;
     const waiters = waitersRef.current;
-    const activate = () => {
-      if (readyRef.current) return Promise.resolve();
-      return new Promise<void>((resolve, reject) => {
-        waiters.push({ resolve, reject });
-        startLoad();
-      });
-    };
     registerViewerRuntimeActivator(activate);
     return () => {
       mountedRef.current = false;
@@ -162,7 +163,7 @@ export function DeferredRuntimeProviders({
         }
       });
     };
-  }, [startLoad]);
+  }, [activate]);
 
   // Keep a passive BroadcastChannel probe open until ViewerBimHost attaches
   // its own listener (`handleBroadcastReady`), buffering every message that
@@ -217,7 +218,7 @@ export function DeferredRuntimeProviders({
   }, [startLoad]);
 
   return (
-    <ViewerRuntimePresentContext.Provider value={true}>
+    <ViewerRuntimeActivationContext.Provider value={activate}>
       <BimReactContext.Provider value={handles?.bim ?? null}>
         <ExtensionHostContext.Provider value={handles?.extensions ?? null}>
           {BootComponent && (
@@ -226,6 +227,6 @@ export function DeferredRuntimeProviders({
           {children}
         </ExtensionHostContext.Provider>
       </BimReactContext.Provider>
-    </ViewerRuntimePresentContext.Provider>
+    </ViewerRuntimeActivationContext.Provider>
   );
 }

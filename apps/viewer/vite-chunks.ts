@@ -192,7 +192,7 @@ export const drawingLeavesModules = [
   'hooks/ingest/dxfIngest', 'lib/drawing/element-tags', 'lib/drawing/drawing-runtime',
   'lib/drawing2d-markup/dimension-graphics', 'lib/geo/use-projection-kind', 'lib/geo/useAnchorGeoreference',
   'lib/drawing/center-dxf', 'lib/drawing/dxf-text-layout', 'hooks/dxfDrawingBounds',
-  'lib/appearance/references/drawing', 'lib/appearance/face-masks', 'lib/appearance/settings',
+  'lib/appearance/references/drawing',
 ] as const;
 export const drawingLeavesChunkGroup = allowlistGroup('drawing-leaves', drawingLeavesModules);
 
@@ -202,6 +202,7 @@ export const drawingLeavesChunkGroup = allowlistGroup('drawing-leaves', drawingL
  * panel's reference library imports it, and this group would then ride along.
  */
 export const appearanceWorkflowsModules = [
+  'lib/appearance/face-masks', 'lib/appearance/settings',
   'lib/appearance/appearance-native-preview', 'lib/appearance/appearance-native-scan', 'lib/appearance/appearance-native-scan-sources',
   'lib/appearance/appearance-native-capture', 'lib/appearance/appearance-native-transfer', 'lib/appearance/raster-payload',
   'lib/appearance/baked-images', 'lib/appearance/create-captured-mesh', 'lib/appearance/snapshot', 'lib/appearance/prepare-native-preview',

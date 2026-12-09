@@ -4,7 +4,6 @@
 
 import type { WorkspacePanelId } from './registry';
 import type { ComponentType } from 'react';
-import { ensureViewerRuntime } from '@/sdk/extension-host-context';
 
 export type PanelModule = { default: ComponentType<{ onClose: () => void }> };
 export type DeferredPanelLoader = (() => Promise<PanelModule>) & { peek?: () => PanelModule | undefined };
@@ -24,10 +23,9 @@ export const loadValidationPanel = cachedPanel(() => import('@/components/viewer
 export const loadLensPanel = cachedPanel(() => import('@/components/viewer/LensPanel').then(module => ({ default: module.LensPanel })));
 export const loadGanttPanel = cachedPanel(() => import('@/components/viewer/schedule/GanttPanel').then(module => ({ default: module.GanttPanel })));
 export const loadListPanel = cachedPanel(() => import('@/components/viewer/lists/ListPanel').then(module => ({ default: module.ListPanel })));
-export const loadExtensionsPanel = cachedPanel(() => Promise.all([
-  import('@/components/extensions/ExtensionsPanel'),
-  ensureViewerRuntime(),
-]).then(([module]) => ({ default: module.ExtensionsPanel })));
+export const loadExtensionsPanel = cachedPanel(() =>
+  import('@/components/extensions/ExtensionsPanel').then((module) => ({ default: module.ExtensionsPanel })),
+);
 
 export const loadRenderPanel = cachedPanel(() => import('@/components/viewer/RenderPanel').then(module => ({ default: module.RenderPanel })));
 

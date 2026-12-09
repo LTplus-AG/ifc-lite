@@ -21,8 +21,7 @@
  *   • ⌘⇧F / Ctrl+⇧F — toggle modal closed (symmetric with open)
  */
 
-import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { lazyChunk } from '@/lib/lazy-chunk';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Search, SlidersHorizontal } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
@@ -31,16 +30,15 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { registerKeyboardCommand } from '@/lib/commands/dispatcher';
-import { ensureViewerRuntime } from '@/sdk/extension-host-context';
+import { lazyViewerRuntimeChunk } from '@/sdk/lazy-viewer-runtime';
 import type { SearchResult } from '@/lib/search/tier0-scan';
 import { collectSearchResults } from '@/lib/search/collect-results';
 import { pushRecentSearch } from '@/lib/search/recent-searches';
 import { SearchModalText } from './SearchModal.text';
 import { SearchModalFilter } from './SearchModal.filter';
-const NativeLibrarySearch = lazyChunk(() => Promise.all([
-  import('./libraries/NativeLibrarySearch'),
-  ensureViewerRuntime(),
-]).then(([module]) => ({ default: module.NativeLibrarySearch })));
+const NativeLibrarySearch = lazyViewerRuntimeChunk(() =>
+  import('./libraries/NativeLibrarySearch').then((module) => ({ default: module.NativeLibrarySearch })),
+);
 
 const DEBOUNCE_MS = 80;
 
@@ -193,9 +191,8 @@ export function SearchModal() {
             <SearchModalFilter />
           </TabsContent>
           <TabsContent value="libraries" className="flex-1 min-h-0 mt-0 flex">
-            <Suspense fallback={<output className="block">{t('searchModal.library.phase.loading', { count: 0 })}</output>}>
-              <NativeLibrarySearch onOpened={close} />
-            </Suspense>
+            <NativeLibrarySearch onOpened={close}
+              runtimeFallback={<output className="block">{t('searchModal.library.phase.loading', { count: 0 })}</output>} />
           </TabsContent>
         </Tabs>
       </DialogContent>

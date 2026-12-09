@@ -7,6 +7,7 @@ import { visible } from './AgentBridgeStatusSlot';
 import { useContext } from 'react';
 import { BimReactContext } from '@/sdk/bim-context';
 import { ensureViewerRuntime } from '@/sdk/extension-host-context';
+import { lazyViewerRuntimeChunk } from '@/sdk/lazy-viewer-runtime';
 import { savedTicket, saveTicket } from '@/lib/agent-bridge/resume';
 import { isFramed } from '@/lib/agent-bridge/pairing-fragment';
 import { listenForModelTabLinks } from '@/lib/agent-bridge/model-tabs';
@@ -18,10 +19,8 @@ import { closeAgentBridgeDialog, getAgentBridgeState, requestAgentBridgeDialog, 
 import { useViewerStore } from '@/store';
 import { agentSurfaces } from '@/lib/agent-bridge/agent-surfaces';
 
-const AgentBridgeDialog = lazyChunk(() =>
-  Promise.all([import('./AgentBridgeDialog'), ensureViewerRuntime()]).then(([m]) => ({
-    default: m.AgentBridgeDialog,
-  })),
+const AgentBridgeDialog = lazyViewerRuntimeChunk(() =>
+  import('./AgentBridgeDialog').then((m) => ({ default: m.AgentBridgeDialog })),
 );
 /** A fresh dialog per request, so a second link re-seeds the code and port. */
 const requestKeys = new WeakMap<object, number>();
@@ -132,7 +131,7 @@ export function AgentBridgeHost({ load = loadSession }: { load?: typeof loadSess
     <>
       {isMobile && visible(status) && <Suspense fallback={null}><AgentBridgeMobileIndicator /></Suspense>}
       {hasSurfaces && <Suspense fallback={null}><AgentSurfacesDock /></Suspense>}
-      {dialog && <Suspense fallback={null}><AgentBridgeDialog key={requestKey(dialog)} request={dialog} onClose={closeAgentBridgeDialog} /></Suspense>}
+      {dialog && <AgentBridgeDialog key={requestKey(dialog)} request={dialog} onClose={closeAgentBridgeDialog} />}
     </>
   );
 }

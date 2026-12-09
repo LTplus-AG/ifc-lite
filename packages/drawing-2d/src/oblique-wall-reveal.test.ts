@@ -182,6 +182,18 @@ describe('a surface seen at a glancing angle in the rasters (#13059 review)', ()
     expect(classify([flat(2, 3), steep(1, 2.9, 25)], { entityId: 3, depth: 3.5 })).toBe('hidden');
   });
 
+  it('keeps a second face of the same element as an occluder', () => {
+    expect(classify([flat(1, 3), steep(1, 2.9, 25)], { entityId: 3, depth: 3.5 })).toBe('hidden');
+  });
+
+  it('keeps a third element that becomes nearest away from the pixel centre', () => {
+    expect(classify([steep(1, 2.9, 25), steep(2, 3, 25), flat(3, 3.1)], { entityId: 4, depth: 3.5 })).toBe('hidden');
+  });
+
+  it('tests a nearest-extent line against the runner-up of another element', () => {
+    expect(classify([flat(2, 3), steep(1, 2.9, 25)], { entityId: 3, depth: 3.5, nearestExtent: true })).toBe('hidden');
+  });
+
   it('keeps a line on its own glancing face visible where another element is nearest at the pixel centre', () => {
     // Line of element 2, on its own steep face (3 at the centre, 3.5 at the sample); element 1 is nearer at the centre.
     expect(classify([steep(2, 3, 12.5), steep(1, 2.9, 25)], { entityId: 2, depth: 3.5 })).toBe('visible');

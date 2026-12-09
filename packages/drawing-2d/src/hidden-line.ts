@@ -19,7 +19,7 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Point2D, DrawingLine, Bounds2D, VisibilityState, SectionPlaneConfig } from './types.js';
 import { point2DLerp, point2DDistance, EPSILON } from './math.js';
-import { buildDepthRaster, createDepthRaster, ownerKey, rasterizeOccluders, type DepthRaster } from './hidden-line-raster.js';
+import { buildDepthRaster, createDepthRaster, isDepthSampleVisible, ownerKey, rasterizeOccluders, type DepthRaster } from './hidden-line-raster.js';
 
 export interface VisibilitySegment {
   start: Point2D;
@@ -326,7 +326,7 @@ export class HiddenLineClassifier {
     // NaN here and classified everything hidden).
     if (!raster) return true;
 
-    const { bounds, width, height, buffer } = raster;
+    const { bounds, width, height } = raster;
 
     // A sample outside the raster bounds has no occluder information: the
     // raster only covers where occluders rasterized (plus margin), so had it
@@ -353,26 +353,6 @@ export class HiddenLineClassifier {
     const ix = Math.max(0, Math.min(width - 1, Math.floor(px)));
     const iy = Math.max(0, Math.min(height - 1, Math.floor(py)));
 
-    const idx = iy * width + ix;
-    // A surface's depth is read at the sample, not only at the pixel's centre: a line lying on a surface seen at a
-    // glancing angle is not behind it, though the centre of its pixel is nearer. Only ever to show more: the
-    // surface carried toward the viewer would hide what the centre does not.
-    const ox = px - (ix + 0.5), oy = py - (iy + 0.5);
-    const runnerUp = depthAtSample(raster.other[idx], raster.otherGradX[idx], raster.otherGradY[idx], ox, oy);
-    // An element's own nearest surface does not hide its nearest-extent lines.
-    if (owner !== undefined && raster.owner[idx] === owner) return lineDepth <= runnerUp + depthBias;
-    // The nearest surface carried to the sample, never past the runner-up of another element there, which may still
-    // cover the sample where the nearest has moved away. Not for a nearest-extent line: the runner-up may be its own
-    // element, which never hides it.
-    const nearest = depthAtSample(buffer[idx], raster.gradX[idx], raster.gradY[idx], ox, oy);
-    const bufferDepth = owner !== undefined ? nearest : Math.min(runnerUp, nearest);
-
-    // Line is visible if it's at or in front of the depth buffer
-    return lineDepth <= bufferDepth + depthBias;
+    return isDepthSampleVisible(raster, iy * width + ix, px - (ix + 0.5), py - (iy + 0.5), lineDepth, depthBias, owner);
   }
-}
-
-/** A pixel's surface depth `d` (gradients `gx`, `gy` per pixel) carried to an offset `ox`, `oy` from its centre, never nearer. */
-function depthAtSample(d: number, gx: number, gy: number, ox: number, oy: number): number {
-  return Math.max(d, d + gx * ox + gy * oy);
 }

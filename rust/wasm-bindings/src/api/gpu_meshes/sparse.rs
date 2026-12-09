@@ -28,10 +28,10 @@ use super::partitioned_batch::PartitionedBatch;
 
 /// The arena plus what the batch path caches against it.
 pub(in crate::api) struct SparseSession {
-    pub(super) source: SparseSource,
+    pub(crate) source: SparseSource,
     /// `SparseStats::referrer_generation` the per-content colour/texture
     /// indexes were last built at.
-    indexed_at_generation: Option<u32>,
+    pub(crate) indexed_at_generation: Option<u32>,
     /// Index handed to the decoder of the batch that is running.
     pub(crate) active_index: Option<Arc<SparseIndex>>,
 }

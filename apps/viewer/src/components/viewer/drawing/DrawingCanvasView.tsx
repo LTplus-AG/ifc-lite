@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button';
 import { useTranslation } from '@/i18n';
 import { Drawing2DCanvas } from '../Drawing2DCanvas';
 import { TextAnnotationEditor } from '../TextAnnotationEditor';
+import { withDimensionLabels } from './drawDimensions2D';
 import type { DrawingViewModel } from './useDrawingViewModel';
 import type { DrawingLayers } from './useDrawingLayers';
 
@@ -23,7 +24,8 @@ export function DrawingCanvasView({ vm, layers }: { vm: DrawingViewModel; layers
   const { drawing, status, drawnPlane, viewTransform, displayOptions } = vm;
   // Dimensions count as content: on an empty cut, saved ones from another cut
   // still show dimmed, and one being placed shows its points and preview.
-  const dimensionScene = vm.dimensionTool.scene;
+  const { scene: toolScene, layout: dimensionLayout } = vm.dimensionTool;
+  const dimensionScene = useMemo(() => withDimensionLabels(toolScene, layers.ifcDimensionLabels, dimensionLayout), [toolScene, layers.ifcDimensionLabels, dimensionLayout]);
   const hasDimensions = !!dimensionScene && (dimensionScene.dimensions.length > 0 || (dimensionScene.placedPoints?.length ?? 0) > 0);
   const hasContent = !!drawing && (drawing.cutPolygons.length > 0 || drawing.lines?.length > 0 || (drawing.planSymbols?.length ?? 0) > 0 || layers.dxfUnderlayData.length > 0 || vm.hasReferences || hasDimensions);
   const editingAnnotation = vm.textAnnotation2DEditing
@@ -91,7 +93,7 @@ export function DrawingCanvasView({ vm, layers }: { vm: DrawingViewModel; layers
           cloudAnnotationPoints={vm.cloudAnnotation2DPoints}
           cloudAnnotations={vm.cloudAnnotations2D}
           selectedAnnotation={vm.selectedAnnotation2D?.type === 'tag' ? { type: 'text', id: vm.selectedAnnotation2D.id } : vm.selectedAnnotation2D}
-          dimensionScene={vm.dimensionTool.scene}
+          dimensionScene={dimensionScene}
           ifcAnnotationLines={layers.ifcAnnotationData.lines}
           ifcAnnotationTexts={layers.ifcAnnotationData.texts}
           ifcAnnotationFills={layers.ifcAnnotationData.fills}

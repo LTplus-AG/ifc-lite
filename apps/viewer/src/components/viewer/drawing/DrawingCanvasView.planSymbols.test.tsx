@@ -8,6 +8,7 @@ import { afterEach, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRef } from 'react';
 import { GraphicOverrideEngine, type Drawing2D, type PlanSymbol } from '@ifc-lite/drawing-2d';
+import { drawingViewMapping } from '@/lib/drawing2d-markup/drawing-view-mapping';
 import { render, cleanup } from '@/test/render';
 import { DrawingCanvasView } from './DrawingCanvasView';
 import type { DrawingViewModel } from './useDrawingViewModel';
@@ -26,8 +27,9 @@ const plane = { axis: 'down' as const, position: 1, flipped: false };
 function view(drawing: Drawing2D): HTMLElement {
   const ctx = new Proxy({}, { get: (_t, key) => (key === 'measureText' ? () => ({ width: 0 }) : key === 'canvas' ? { width: 800, height: 600 } : () => undefined), set: () => true });
   mock.method(HTMLCanvasElement.prototype, 'getContext', () => ctx);
+  const viewTransform = { x: 0, y: 0, scale: 100 };
   const vm = {
-    drawing, status: 'ready', drawnPlane: plane, viewTransform: { x: 0, y: 0, scale: 100 },
+    drawing, status: 'ready', drawnPlane: plane, viewTransform,
     displayOptions: { showHiddenLines: false, showScanSection: false, scanSectionOpacity: 1 },
     containerRef: createRef<HTMLDivElement>(), cursorClass: '', canvasMouseHandlers: {}, hasReferences: false,
     textAnnotation2DEditing: null, textAnnotations2D: [], tagTexts: [], cloudAnnotation2DPoints: [], cloudAnnotations2D: [],
@@ -35,9 +37,13 @@ function view(drawing: Drawing2D): HTMLElement {
     overrideEngine: new GraphicOverrideEngine(), overridesEnabled: false, entityColorMap: new Map(),
     annotation2DActiveTool: 'dimension', cachedSheetTransformRef: { current: null }, sheetEnabled: false, isPinned: false,
     unitDisplayOverrides: {}, selectedAnnotation2D: null,
-    dimensionTool: { scene: null, hover: null },
+    dimensionTool: {
+      scene: null,
+      hover: null,
+      layout: { mapping: drawingViewMapping(viewTransform, plane.axis), paperScale: 100, format: String },
+    },
   } as unknown as DrawingViewModel;
-  const layers = { dxfUnderlayData: [], ifcAnnotationData: { lines: [], texts: [], fills: [] }, scanSectionLayer: { points: [], outline: null } } as unknown as DrawingLayers;
+  const layers = { dxfUnderlayData: [], ifcDimensionLabels: [], ifcAnnotationData: { lines: [], texts: [], fills: [] }, scanSectionLayer: { points: [], outline: null } } as unknown as DrawingLayers;
   return render(<DrawingCanvasView vm={vm} layers={layers} />);
 }
 

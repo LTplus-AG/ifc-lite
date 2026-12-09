@@ -199,12 +199,15 @@ export function startEarlyGeometryScout(
         coordinateInfo: coordinateInfo ?? createCoordinateInfo(calculateMeshBounds(meshes).bounds),
       });
     },
-    clearProvisionalIfActive(setGeometryResult, preserveInstanced = false) {
+    clearProvisionalIfActive(setGeometryResult, mode) {
+      const preserveInstanced = mode !== undefined;
       if (authoritativeHandedOff && preserveInstanced) return;
       const clearedSlots = clearScoutSlotsForOwner(owner);
+      const isCurrent = attached?.isCurrent() ?? false;
+      // A shard-only batch removes the scout meshes before the first flat batch can take over its camera fit.
+      if (mode === 'shard-batch' && isCurrent && provisionalActive) setAuthoritativeScoutReplacement('shard-batch', owner);
       const clearedGpu = clearGpuScoutOwnership(owner);
       const owned = clearedSlots || clearedGpu;
-      const isCurrent = attached?.isCurrent() ?? false;
       if (!isCurrent && !owned) {
         superseded = true; provisionalActive = false; uploadedToGpu = false; mirroredToStore = false; handle.cancel();
         return;
@@ -212,7 +215,7 @@ export function startEarlyGeometryScout(
       if (!provisionalActive && !uploadedToGpu && !mirroredToStore && !owned) return;
       const hadStore = mirroredToStore;
       superseded = true; provisionalActive = false; uploadedToGpu = false; mirroredToStore = false; handle.cancel();
-      setAuthoritativeScoutReplacement(false);
+      if (mode !== 'shard-batch') setAuthoritativeScoutReplacement(false);
       if (preserveInstanced) {
         if (hadStore) {
           setGeometryResult({

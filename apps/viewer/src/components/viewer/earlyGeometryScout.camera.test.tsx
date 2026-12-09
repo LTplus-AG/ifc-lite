@@ -6,15 +6,19 @@ import '@/test/setup-dom.js';
 import assert from 'node:assert/strict';
 import { afterEach, it } from 'node:test';
 import { useRef } from 'react';
-import type { MeshData } from '@ifc-lite/geometry';
+import type { GeometryResult, MeshData } from '@ifc-lite/geometry';
 import { encodeSceneSnapshot, type Renderer } from '@ifc-lite/renderer';
 import { NOOP_LOAD_TRACE } from '@ifc-lite/load-trace';
 import { adoptCachedSceneSnapshot, abandonAdoptedSceneSnapshot } from '@/hooks/sceneSnapshotLoad';
 import { setGlobalRendererRef } from '@/hooks/useBCF';
 import { Camera } from '../../../../../packages/renderer/src/camera.js';
+import { startEarlyGeometryScout } from '@/hooks/ingest/earlyGeometryScout';
 import { clearScoutSlotsForOwner, notifyPrimaryLoadReset, setAuthoritativeScoutReplacement, setDirectUploadedScout } from '@/hooks/ingest/earlyScoutSlot';
+import { useViewerStore } from '@/store';
+import { enqueueInstancedShards, instancedShardGeneration } from '@/store/instancedShardQueue';
 import { appearanceInstanceScene } from '@/test/appearance-instance-scene.js';
-import { cleanup, renderCommits } from '@/test/render.js';
+import { buildShardBytes } from '@/test/instanced-shard-fixture.js';
+import { cleanup, renderCommits, waitFor } from '@/test/render.js';
 import { createCoordinateInfo } from '@/utils/localParsingUtils';
 import { sceneSnapshotKey } from './sceneSnapshotOwnership.js';
 import { acknowledgeSnapshotTypeIndex, snapshotTypeIndex, subscribeSnapshotTypeIndex } from './snapshot-type-index.js';
@@ -37,7 +41,7 @@ function mesh(expressId: number, start: number, size: number): MeshData {
 
 function Viewport({ renderer, geometry }: { renderer: Renderer; geometry: MeshData[] | null }) {
   useGeometryStreaming({
-    rendererRef: useRef(renderer), geometry, coordinateInfo, isInitialized: true, isStreaming: true,
+    rendererRef: useRef(renderer), geometryKernel: 'exact', geometry, coordinateInfo, isInitialized: true, isStreaming: true,
     geometryBoundsRef: useRef(scoutBounds), clearColorRef: useRef<[number, number, number, number]>([0, 0, 0, 1]),
     pendingMeshColorUpdates: null, pendingColorUpdates: null, pendingMeshRemovals: null,
     pendingMeshTranslations: null, pendingMeshRotations: null,
@@ -90,6 +94,74 @@ for (const [navigation, outcome] of [
 
     if (navigation !== 'none') assert.deepEqual(captureCameraFit(camera), beforeBatch);
     else assert.ok(camera.getTarget().x > 100, 'the untouched camera frames the authoritative bounds');
+  });
+}
+
+for (const mirrored of [true, false]) for (const panned of [true, false]) {
+  it(`#12962 shard-only Batch #1 ${mirrored ? 'after' : 'before'} the scout mirror ${panned ? 'keeps a pan through the first flat batch' : 'still fits authoritative geometry'}`, async (t) => {
+    const { scene, device, pipeline } = appearanceInstanceScene([]);
+    const camera = new Camera();
+    t.mock.method(scene, 'hasKeyedTemplates', () => true);
+    const renderer = {
+      isReady: () => true, getFrameStats: () => ({ timestamp: performance.now(), drawCalls: 1 }),
+      getScene: () => scene, getGPUDevice: () => device, getPipeline: () => pipeline,
+      getCamera: () => camera, getCanvas: () => ({ clientWidth: 800, clientHeight: 600 }),
+      clearCaches: noop, requestRender: noop,
+    } as unknown as Renderer;
+    setGlobalRendererRef({ current: renderer });
+    const preview = [mesh(1, 0, 1)];
+    const priorWorker = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
+    class ScoutWorker {
+      onmessage: ((event: { data: unknown }) => void) | null = null;
+      postMessage(message: { type: string }) {
+        if (message.type === 'prefix-scout') queueMicrotask(() => this.onmessage?.({
+          data: { type: 'scout-result', meshes: preview, coordinateInfo: createCoordinateInfo(scoutBounds),
+            meta: { unitScale: 1, prefixBytes: 1024, scannedEntities: 10 }, elapsedMs: 1 },
+        }));
+      }
+      terminate() {}
+    }
+    Object.defineProperty(globalThis, 'Worker', { configurable: true, value: ScoutWorker });
+    let presentFrame: FrameRequestCallback | undefined;
+    t.mock.method(globalThis, 'requestAnimationFrame', (callback: FrameRequestCallback) => { presentFrame = callback; return 1; });
+    let previewInStore: MeshData[] | null = null;
+    t.mock.method(useViewerStore.getState(), 'appendGeometryBatch', (_modelId: string, meshes: MeshData[]) => { previewInStore = meshes; });
+    const viewport = renderCommits(<Viewport renderer={renderer} geometry={null} />, () => null);
+    const file = new File(['ISO-10303-21;'], 'scout.ifc');
+    const scout = startEarlyGeometryScout(file, 'primary', 'exact', false);
+    t.after(() => {
+      scout?.cancel();
+      setGlobalRendererRef(null);
+      if (priorWorker) Object.defineProperty(globalThis, 'Worker', priorWorker);
+      else Reflect.deleteProperty(globalThis, 'Worker');
+    });
+    assert.ok(scout);
+    scout.attach({ modelId: 'scout', fileName: file.name, isCurrent: () => true, trace: NOOP_LOAD_TRACE, onFirstAppend: noop, onFirstVisible: noop });
+    await waitFor(() => scout.isProvisionalActive(), 'scout uploads its preview');
+    if (mirrored) {
+      assert.ok(presentFrame);
+      presentFrame(performance.now());
+      await waitFor(() => previewInStore !== null, 'the viewport receives the scout mirror');
+      viewport.rerender(<Viewport renderer={renderer} geometry={previewInStore} />);
+    }
+    if (panned) {
+      const p = camera.getPosition(), target = camera.getTarget();
+      camera.setPosition(p.x + 5, p.y, p.z);
+      camera.setTarget(target.x + 5, target.y, target.z);
+    }
+    const scoutPose = captureCameraFit(camera);
+    const cleared: Array<GeometryResult | null> = [];
+    scout.clearProvisionalIfActive(result => cleared.push(result), 'shard-batch');
+    viewport.rerender(<Viewport renderer={renderer} geometry={cleared[0]?.meshes ?? []} />);
+    const shard = buildShardBytes(31);
+    new DataView(shard).setFloat32(116, 40, true);
+    enqueueInstancedShards('scout', [shard], instancedShardGeneration());
+    await waitFor(() => scene.getInstancedEntityBounds(31) !== null && scene.getInstancedEntityBounds(31) !== undefined, 'the shard-only batch reaches the scene');
+    viewport.rerender(<Viewport renderer={renderer} geometry={[mesh(2, 100, 10)]} />);
+
+    if (panned) assert.deepEqual(captureCameraFit(camera), scoutPose);
+    else if (mirrored) assert.equal(camera.getTarget().x, 105, 'the first flat batch refits the untouched scout camera');
+    else assert.equal(camera.getTarget().x, 40.5, 'the first flat batch keeps the authoritative shard fit');
   });
 }
 

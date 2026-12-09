@@ -183,7 +183,7 @@ describe('beginEarlyGeometryScout', () => {
       await new Promise((r) => setTimeout(r, 10));
       assert.equal(scout2.isProvisionalActive(), true);
       const calls2: Array<GeometryResult | null> = [];
-      scout2.clearProvisionalIfActive((r) => { calls2.push(r); }, true);
+      scout2.clearProvisionalIfActive((r) => { calls2.push(r); }, 'instanced-only');
       assert.equal(calls2.length, 1);
       assert.ok(calls2[0] !== null && calls2[0].meshes.length === 0, 'instanced-only completion replaces provisional store with empty-meshes result');
 
@@ -254,7 +254,7 @@ describe('beginEarlyGeometryScout', () => {
         // Authoritative Batch #1 takes over GPU and clears GPU scout ownership.
         assert.equal(clearGpuScoutOwnership(), true);
         // At stream complete, clearProvisionalIfActive must NOT wipe the completed model flat geometry.
-        scout3.clearProvisionalIfActive(() => {}, true);
+        scout3.clearProvisionalIfActive(() => {}, 'instanced-only');
         assert.equal(flatClears, clearsBefore, 'completed authoritative model flat geometry is preserved');
 
         // 4. Direct GPU upload cleared directly via clearProvisionalIfActive (before supersede) must also drop GPU ownership.
@@ -263,10 +263,10 @@ describe('beginEarlyGeometryScout', () => {
         scout4.attach({ modelId: 'm4', fileName: 'instanced-only.ifc', trace: NOOP_LOAD_TRACE, isCurrent: () => true, onFirstAppend: () => {}, onFirstVisible: () => {} });
         await new Promise((r) => setTimeout(r, 10));
         assert.equal(hasGpuScoutOwner(), true, 'direct GPU upload owns GPU scout before clearProvisionalIfActive');
-        scout4.clearProvisionalIfActive(() => {}, true);
+        scout4.clearProvisionalIfActive(() => {}, 'instanced-only');
         assert.equal(hasGpuScoutOwner(), false, 'clearProvisionalIfActive clears both slot refs and GPU scout ownership');
 
-        // 5. Fast complete before React uploads the authoritative batch: clearProvisionalIfActive(preserveInstanced=true)
+        // 5. Fast complete before React uploads the authoritative batch: clearProvisionalIfActive('instanced-only')
         // must keep the direct GPU scout visible and preserve authoritativeScoutReplacement until React uploads it.
         const scout5 = beginEarlyGeometryScout(ifcFile, 'primary', 'exact', false)!;
         assert.ok(scout5);
@@ -278,12 +278,12 @@ describe('beginEarlyGeometryScout', () => {
         scout5.replaceWithAuthoritativeBatch([makeMesh(501)], undefined, (r) => { replacedResults.push(r); });
         assert.equal(replacedResults.length, 1);
         // Worker emits complete before React streaming effect runs: must NOT clear flat GPU geometry or drop ownership/replacement.
-        scout5.clearProvisionalIfActive(() => {}, true);
+        scout5.clearProvisionalIfActive(() => {}, 'instanced-only');
         assert.equal(flatClears, clearsBefore5, 'must not blank flat GPU geometry before authoritative upload runs');
         assert.equal(hasGpuScoutOwner(), true, 'GPU scout ownership remains until authoritative upload replaces it');
         assert.deepEqual(takeAuthoritativeScoutReplacement(), { fit: SCOUT_FIT }, 'the scout fit survives replacement before the React mirror consumes it');
         // If the load aborts before React uploads (preserveInstanced=false), GPU scout ownership is cleaned up.
-        scout5.clearProvisionalIfActive(() => {}, false);
+        scout5.clearProvisionalIfActive(() => {});
         assert.equal(hasGpuScoutOwner(), false, 'abort cleanup releases un-replaced GPU scout ownership');
       } finally {
         setGlobalRendererRef(null);

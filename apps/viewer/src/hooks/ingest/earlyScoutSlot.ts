@@ -39,7 +39,7 @@ export interface EarlyGeometryScout {
     coordinateInfo: CoordinateInfo | undefined,
     setGeometryResult: (result: GeometryResult | null) => void,
   ): void;
-  clearProvisionalIfActive(setGeometryResult: (result: GeometryResult | null) => void, preserveInstanced?: boolean): void;
+  clearProvisionalIfActive(setGeometryResult: (result: GeometryResult | null) => void, mode?: 'instanced-only' | 'shard-batch'): void;
   cancel(): void;
 }
 
@@ -54,7 +54,7 @@ let gpuUploadEpoch = 0;
 let lastGpuUploadTime = 0;
 let primaryLoadEpoch = 0;
 let provisionalSlot: { owner: object; meshes: readonly MeshData[] } | null = null;
-let authoritativeReplacement: { fit: ScoutFit | null } | null = null;
+let authoritativeReplacement: { fit: ScoutFit | null; shardHandoff?: true } | null = null;
 let directUploadedScout: { owner: object; meshes: readonly MeshData[] } | null = null;
 let gpuScout: { owner: object; fit: ScoutFit } | null = null;
 let registeredStarter: EarlyScoutStarter | null = null;
@@ -92,12 +92,16 @@ function sameMeshList(a: readonly MeshData[], b: readonly MeshData[] | null): bo
 export function setProvisionalMeshesRef(owner: object, meshes: readonly MeshData[]): void { provisionalSlot = { owner, meshes }; }
 export function isProvisionalScoutGeometry(geometry: readonly MeshData[]): boolean { return sameMeshList(geometry, provisionalSlot?.meshes ?? null); }
 /** Keep the fit available even if the deferred provisional store mirror never runs. */
-export function setAuthoritativeScoutReplacement(pending: boolean, owner?: object): void {
+export function setAuthoritativeScoutReplacement(pending: boolean | 'shard-batch', owner?: object): void {
   const fit = gpuScout && gpuScout.owner === owner ? gpuScout.fit : null;
-  authoritativeReplacement = pending ? { fit } : null;
+  authoritativeReplacement = pending === 'shard-batch' ? (fit ? { fit, shardHandoff: true } : null) : pending ? { fit } : null;
 }
 
 export function peekAuthoritativeScoutFit(): ScoutFit | null { return authoritativeReplacement?.fit ?? null; }
+
+export function peekShardHandoffScoutFit(): ScoutFit | null {
+  return authoritativeReplacement?.shardHandoff ? authoritativeReplacement.fit : null;
+}
 
 export function takeAuthoritativeScoutReplacement(): typeof authoritativeReplacement {
   const replacement = authoritativeReplacement;

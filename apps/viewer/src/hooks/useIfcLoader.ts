@@ -1203,7 +1203,7 @@ export function useIfcLoader() {
               }
               if (cacheOutcome === 'serve') {
                 const state = useViewerStore.getState();
-                if (target.kind === 'primary' && cacheLoadResult.meshCount === 0 && !state.geometryResult?.meshes.length) earlyScout?.clearProvisionalIfActive(setGeometryResult, true);
+                if (target.kind === 'primary' && cacheLoadResult.meshCount === 0 && !state.geometryResult?.meshes.length) earlyScout?.clearProvisionalIfActive(setGeometryResult, 'instanced-only');
                 if (target.kind === 'primary') await trace.span('load.finalize', () => finalizeModel(state.ifcDataStore, state.geometryResult, getViewerSchemaVersion(state.ifcDataStore), {
                   loadState: 'complete', cacheState: 'hit',
                   loadPath: 'cache', tessellationTier: loadTessellationTier, skipSmallCuts: skipSmallCutsAtLoad,
@@ -1714,7 +1714,7 @@ export function useIfcLoader() {
                 // AS THEY STREAM IN. Primary-only: its id-offset
                 // is always 0 (the federation registry is cleared before every
                 // primary load), so there is nothing to wait on.
-                if (event.instancedShards && event.instancedShards.length > 0) { if (earlyScout?.isProvisionalActive() && event.meshes.length === 0 && pendingMeshes.length === 0) earlyScout.clearProvisionalIfActive(setGeometryResult, true); else if (!earlyScout?.isProvisionalActive()) earlyScout?.supersede(); enqueueInstancedShards(modelId, event.instancedShards, shardGeneration); }
+                if (event.instancedShards && event.instancedShards.length > 0) { if (earlyScout?.isProvisionalActive() && event.meshes.length === 0 && pendingMeshes.length === 0) earlyScout.clearProvisionalIfActive(setGeometryResult, 'shard-batch'); else if (!earlyScout?.isProvisionalActive()) earlyScout?.supersede(); enqueueInstancedShards(modelId, event.instancedShards, shardGeneration); }
                 // Accumulate meshes for batched rendering
                 for (let i = 0; i < event.meshes.length; i++) pendingMeshes.push(event.meshes[i]);
 
@@ -1800,7 +1800,7 @@ export function useIfcLoader() {
               omittedTypeRecords = event.omittedTypeRecords;
               reportOmittedTypeRecords(file.name, omittedTypeRecords, toast.info);
 
-                if (target.kind === 'primary') { if (allMeshes.length === 0) earlyScout?.clearProvisionalIfActive(setGeometryResult, true);
+                if (target.kind === 'primary') { if (allMeshes.length === 0) earlyScout?.clearProvisionalIfActive(setGeometryResult, 'instanced-only');
                 // Finalize the primary slot; federated geometry is published by addModel.
                 if (cumulativeColorUpdates.size > 0) {
                   updateMeshColors(cumulativeColorUpdates);

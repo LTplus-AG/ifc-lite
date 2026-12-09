@@ -236,6 +236,8 @@ Unsupported entity types are counted in `underlay.skipped` rather than failing t
 
 `exportToDXF(drawing, options?)` writes a `Drawing2D` as an ASCII DXF string (the `DXFExporter` class underneath), for handing a generated plan or section to CAD. A cardinal `x` section is written as seen from +X, the same orientation `exportToSVG` draws, and a plan is written north-up (Y up); `coordinateTransform` receives the points after those flips. Underlays (world plan coordinates, +Y north, as for `exportToSVG`) go through the same flips, so they stay on the drawing.
 
+By default, DXF uses the drawing's appearance colours. Set `plotPenColors: true` to assign a distinct AutoCAD Color Index to each plot pen. The drawing guide lists the weights for a colour-dependent plot style table (CTB).
+
 ## GPU section cutting
 
 `isGPUComputeAvailable()` reports whether WebGPU compute shaders are available; `GPUSectionCutter` runs the section cut on the GPU there. `SectionCutter` is the CPU path.

@@ -1,5 +1,13 @@
 # @ifc-lite/server-bin
 
+## 4.2.2
+
+### Patch Changes
+
+- [#12669](https://github.com/LTplus-AG/ifc-lite/pull/12669) [`9d21199`](https://github.com/LTplus-AG/ifc-lite/commit/9d21199c1841fa72ccd2bd5ba7e0532045e8f8bd) Thanks [@louistrue](https://github.com/louistrue)! - The linux-x64 and linux-arm64 server binaries run on glibc 2.35 again, so
+  Ubuntu 22.04 and Debian 12 (including `node:*-bookworm-slim` images) work. 4.2.0 needed
+  glibc 2.38 and exited at startup on those systems ([#12658](https://github.com/LTplus-AG/ifc-lite/issues/12658)).
+
 ## 4.2.1
 
 ### Patch Changes

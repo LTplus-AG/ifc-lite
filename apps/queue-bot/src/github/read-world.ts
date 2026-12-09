@@ -34,7 +34,7 @@ import { parsePolicy } from '../core/policy.js';
 import type { Command, DoMemory, Millis, PrState, QueuePolicy, World } from '../core/world.js';
 import type { GitHubClient } from './client.js';
 import type { RepoRef } from './commit-message.js';
-import { GitHubApiError } from './errors.js';
+import { BudgetExceededError, GitHubApiError, RateLimitError } from './errors.js';
 import {
   CONTEXTS_PAGE_QUERY,
   buildContextsBatchQuery,
@@ -52,6 +52,7 @@ import {
   type RawWorldPage,
 } from './read-world-query.js';
 import { readRuns } from './read-runs.js';
+import { carryWorkflowApproval, workflowComparisonBudget, type WorkflowApprovalAnchor } from './workflow-approval.js';
 
 export const POLICY_PATH = '.github/queue-bot.yml';
 
@@ -66,7 +67,7 @@ export interface CommandCursor {
    * comment binds to a head only when written after this (`headAtComment`).
    * Rebuilt each read from the PRs read; optional for older stored cursors.
    */
-  heads?: Record<string, { sha: string; at: Millis }>;
+  heads?: Record<string, { sha: string; at: Millis; workflowApproval?: WorkflowApprovalAnchor }>;
 }
 
 export interface PrMeta {
@@ -94,7 +95,7 @@ export interface ReadWorldResult {
   /** Requests this read sent (304s included). */
   requests: number;
   /** `CommandCursor.heads` for the next read (test doubles may omit it). */
-  heads?: Record<string, { sha: string; at: Millis }>;
+  heads?: CommandCursor['heads'];
 }
 
 export class PolicyUnavailableError extends Error {
@@ -122,15 +123,19 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   const heads: ReadWorldResult['heads'] = {};
   for (const raw of raws.prs) {
     const prior = opts.cursor.heads?.[String(raw.number)];
-    heads[String(raw.number)] = prior?.sha === raw.headRefOid ? prior : { sha: raw.headRefOid, at: now };
+    heads[String(raw.number)] = { sha: raw.headRefOid, at: prior?.sha === raw.headRefOid ? prior.at : now };
   }
   const seenAt = (pr: RawPr): Millis => heads[String(pr.number)]?.at ?? Number.POSITIVE_INFINITY;
   const meta = new Map<number, PrMeta>();
   const prs: PrState[] = [];
   const commits: ReadWorldResult['grokCommits'] = [];
-  // Readiness returns on draft and hold before it reads checks. Batch members stay included: an active batch still needs the head's checks.
+  // Readiness returns on non-base, draft and hold before it reads checks. Batch members stay included: an active batch still needs the head's checks.
   const eligiblePrs = raws.prs.filter(
-    (raw) => batchPrs.has(raw.number) || (!raw.isDraft && !raw.labels.nodes.some((l) => l.name === policy.labels.hold)),
+    (raw) =>
+      batchPrs.has(raw.number) ||
+      ((raw.baseRefName === undefined || raw.baseRefName === policy.base) &&
+        !raw.isDraft &&
+        !raw.labels.nodes.some((l) => l.name === policy.labels.hold)),
   );
   await completeAllContexts(client, repo, eligiblePrs);
   for (const raw of raws.prs) {
@@ -148,8 +153,15 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
     ...(await listQueueRefs(client, api, policy.queueRef.prefix)),
     ...(staging ? await listQueueRefs(client, api, staging) : []),
   ];
-  const runs = await readRuns(client, api, memory, policy.queueRef.requiredChecks);
+  const runs = await readRuns(client, api, memory, policy.queueRef.requiredChecks, policy.queueRef.failFastJobs);
   const switches = await readSwitches(client, api, policy);
+
+  const compare = workflowComparisonBudget(client, api);
+  for (const pr of prs) {
+    const key = String(pr.number);
+    const approval = await carryWorkflowApproval(compare, pr, policy, opts.cursor.heads?.[key]?.workflowApproval);
+    if (approval) heads[key].workflowApproval = approval;
+  }
 
   const world: World = { now, base: { ref: 'main', ...base }, policy, switches, prs, queueRefs, runs, commands, memory };
   return { world, meta, grokCommits: commits, requests: client.stats.sent - before, heads };
@@ -288,15 +300,27 @@ async function listFiles(client: GitHubClient, api: string, pr: number): Promise
   return files.map((f) => f.filename);
 }
 
-/** Fork PRs: approved when Actions ran at the head and no run awaits approval. Unreadable is not approved. */
+/** Label toggles and edits add runs at one head. A head with more runs than this holds: an unread run may await approval. */
+const FORK_RUN_PAGES = 3;
+
+/**
+ * Fork PRs: approved when Actions ran at the head and each workflow has a run past approval. Per workflow, because
+ * a queue label spawns `labeled` runs that await approval again on an already approved head (#12995). Unreadable is not approved.
+ */
 async function forkRunsApproved(client: GitHubClient, api: string, headSha: string): Promise<boolean> {
   try {
-    const res = await client.get<{ workflow_runs: Array<{ conclusion: string | null }> }>(`${api}/actions/runs`, {
-      query: { head_sha: headSha, event: 'pull_request', per_page: 30 },
-    });
-    const runs = res.data.workflow_runs;
-    return runs.length > 0 && runs.every((r) => r.conclusion !== 'action_required');
-  } catch {
+    const pages = await client.paginatePages<{ total_count?: number; workflow_runs: Array<{ workflow_id: number; conclusion: string | null }> }>(
+      `${api}/actions/runs`,
+      { query: { head_sha: headSha, event: 'pull_request', exclude_pull_requests: true } },
+      FORK_RUN_PAGES,
+    );
+    const runs = pages.flatMap((p) => p.workflow_runs);
+    if (runs.length < (pages[0]?.total_count ?? 0)) return false;
+    const approved = new Set(runs.filter((r) => r.conclusion !== 'action_required').map((r) => r.workflow_id));
+    return runs.length > 0 && runs.every((r) => approved.has(r.workflow_id));
+  } catch (error) {
+    if (error instanceof RateLimitError || error instanceof BudgetExceededError) throw error;
+    /* swallow-ok: an unreadable run list holds the fork PR, which is the safe answer */
     return false;
   }
 }

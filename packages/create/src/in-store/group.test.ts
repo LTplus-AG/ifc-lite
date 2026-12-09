@@ -436,3 +436,30 @@ it('refuses create-only facts over the graph entity budget that review could nev
   expect(readGroupCreateEvidenceInStore(s, [s.member.expressId], live)?.scope).toBe('no-group-context');
   expect(() => readGroupCreateEvidenceInStore(s, [s.member.expressId], live - 1)).toThrow(/entity budget/);
 });
+
+it('bounds entity budgets via getTypeCounts() without materializing lazy byType buckets', async () => {
+  const s = await session();
+  const realByType = s.store.entityIndex.byType;
+  let valuesCalls = 0;
+  let countsCalls = 0;
+  const counts = new Map<string, number>();
+  for (const [type, ids] of realByType.entries()) counts.set(type, ids.length);
+  const countingByType = Object.assign(new Map<string, number[]>(realByType), {
+    getTypeCounts: () => {
+      countsCalls++;
+      return counts;
+    },
+    values: () => {
+      valuesCalls++;
+      return Map.prototype.values.call(countingByType);
+    },
+  });
+  const lazyStore: IfcDataStore = {
+    ...s.store,
+    entityIndex: { ...s.store.entityIndex, byType: countingByType },
+  };
+  const live = [...iterateEffectiveEntityIds(s.store, s.mutationView)].length;
+  expect(readGroupCreateEvidenceInStore({ ...s, store: lazyStore }, [s.member.expressId], live)?.scope).toBe('no-group-context');
+  expect(countsCalls).toBe(1);
+  expect(valuesCalls).toBe(0);
+});

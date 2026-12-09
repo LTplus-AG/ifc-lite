@@ -23,6 +23,7 @@
  * behaviour change — see `svgExportViewport.test.ts`'s equivalence note).
  */
 
+import { svgNum } from '@ifc-lite/drawing-2d';
 import { axisFlipForSection } from '@/hooks/pdfSectionLayout';
 
 export interface SvgExportBounds {
@@ -126,4 +127,18 @@ export function svgExportScale(scale: number): number {
 
 export function svgExportMmToWorld(mm: number, effectiveScale: number): number {
   return (mm * effectiveScale) / 1000;
+}
+
+/** Two significant digits in plain decimal notation, never an exponent. */
+const TINY_STROKE_WIDTH = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 2, useGrouping: false });
+
+/**
+ * A stroke width in world units as SVG text. Four decimals as usual, but a
+ * positive width below 0.0001 keeps its first two significant digits: at 2:1 a
+ * 0.09 mm pen is 0.000045 world units, which `toFixed(4)` writes as `0.0000`,
+ * and a zero-width stroke is not drawn.
+ */
+export function svgStrokeWidth(width: number): string {
+  if (!(width > 0) || width >= 1e-4) return svgNum(width, 4);
+  return TINY_STROKE_WIDTH.format(width);
 }

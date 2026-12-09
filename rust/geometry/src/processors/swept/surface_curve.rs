@@ -10,12 +10,11 @@ use crate::{
     profile::Profile2D, profiles::ProfileProcessor, Error, Mesh, Point3, Result,
     TessellationQuality, Vector3,
 };
-use ifc_lite_core::{slot, DecodedEntity, EntityDecoder, IfcSchema, IfcType};
+use ifc_lite_core::{DecodedEntity, EntityDecoder, IfcSchema, IfcType};
 use nalgebra::Matrix4;
 
 use super::disk::directrix_is_sweepable;
 use crate::placement::Axis2Placement;
-use crate::profiles::directrix::CurveMeasure;
 use crate::router::GeometryProcessor;
 #[path = "surface_plan.rs"]
 mod plan;
@@ -98,11 +97,10 @@ impl SurfaceCurveSweptAreaSolidProcessor {
             .resolve_ref(directrix_attr)?
             .ok_or_else(|| Error::geometry("Failed to resolve Directrix".to_string()))?;
 
-        // Bounds are an IFC4x3 IfcCurveMeasureSelect (parameter or length).
-        // Same parametrisation as IfcSweptDiskSolid (one home). A trimmed conic
-        // (the duct-elbow case) carries its own Trim1/Trim2: a no-op there.
-        let start = CurveMeasure::read(entity, slot::IfcDirectrixCurveSweptAreaSolid::START_PARAM);
-        let end = CurveMeasure::read(entity, slot::IfcDirectrixCurveSweptAreaSolid::END_PARAM);
+        // Bounds are an IFC4x3 IfcCurveMeasureSelect (parameter or length),
+        // read through the exporter rules in `sweep_range`. A trimmed conic (the
+        // duct-elbow case) carries its own Trim1/Trim2: a no-op there.
+        let (start, end) = crate::sweep_range::surface_curve_range(entity, &directrix);
         let samples =
             self.profile_processor.get_directrix_samples(&directrix, decoder, start, end, quality)?;
 

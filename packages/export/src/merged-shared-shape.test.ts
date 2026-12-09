@@ -111,13 +111,14 @@ function wall(content: string, guid = WALL, type = 'IFCWALL'): { height: number 
     if (m) records.set(Number(m[1]), m[2]);
   }
   const arg = (id: number, index: number) => split(records.get(id)!)[index];
-  const ref = (raw: string): number => Number(raw.replace(/[#()]/g, ''));
+  const stripComments = (raw: string): string => raw.replace(/\/\*[\s\S]*?\*\//g, '');
+  const ref = (raw: string): number => Number(stripComments(raw).replace(/[#()]/g, '').trim());
   const found = [...records].filter(([, body]) => body.startsWith(`${type}('${guid}'`));
   expect(found).toHaveLength(1);
   const id = found[0][0];
   const rep = arg(id, 6), placement = arg(id, 5);
-  const height = rep === '$' ? null : Number(arg(ref(arg(ref(arg(ref(rep), 2)), 3)), 3));
-  const at = placement === '$' ? null : arg(ref(arg(ref(arg(ref(placement), 1)), 0)), 0).replace(/[()]/g, '').split(',').map(Number);
+  const height = rep === '$' ? null : Number(stripComments(arg(ref(arg(ref(arg(ref(rep), 2)), 3)), 3)).trim());
+  const at = placement === '$' ? null : stripComments(arg(ref(arg(ref(arg(ref(placement), 1)), 0)), 0)).replace(/[()]/g, '').split(',').map(Number);
   return { height, at };
 }
 
@@ -289,6 +290,26 @@ describe('a shared record that cannot take a shape is left alone (#12265)', () =
     expect(wall(content).height).toBeNull();
     expect(warnings).toEqual([]);
   });
+  it('keeps an adopted shape that a unified property set\'s shape aspect also names, and withholds one it does not adopt (#12718)', async () => {
+    // `ShapeAspectStyle` keys as a position, so `$` and `#71` unify, and the later set's members are withheld.
+    const lining = (aspect: string, rel: string) => [
+      `#70=IFCDOORLININGPROPERTIES('0000000000000000000LIN',$,'Lining',$,0.1,$,$,$,$,$,$,$,$,$,${aspect},$,$);`,
+      `#80=IFCRELDEFINESBYPROPERTIES('${rel}',$,$,$,(#40),#70);`,
+    ];
+    const later = file({ height: 3, extra: [...lining('#71', '0000000000000000000RL2'), `#71=IFCSHAPEASPECT((#51),'Lining',$,.T.,#50);`] });
+    const dangling = (content: string) => {
+      const defined = new Set([...content.matchAll(/^#(\d+)=/gm)].map(m => m[1]));
+      return [...content.replace(/'(?:[^']|'')*'/g, '').matchAll(/=.*$/gm)].flatMap(m => [...m[0].matchAll(/#(\d+)/g)].map(r => r[1])).filter(id => !defined.has(id));
+    };
+    for (const [first, height] of [[null, 3], [5, 5]] as const) {
+      const { content } = await merge([file({ height: first, extra: lining('$', '0000000000000000000RL1') }), later]);
+      expect(wall(content).height).toBe(height);
+      expect(content.match(/=IFCPRODUCTDEFINITIONSHAPE\(/g)).toHaveLength(1);
+      expect(content.match(/=IFCDOORLININGPROPERTIES\(/g)).toHaveLength(1);
+      expect(content).not.toContain('=IFCSHAPEASPECT(');
+      expect(dangling(content)).toEqual([]);
+    }
+  });
 });
 
 describe('a repeat that differs and goes unused is reported once (#12265)', () => {
@@ -372,5 +393,19 @@ describe('a repeat that differs and goes unused is reported once (#12265)', () =
   it('does not warn for a relationship repeating a GlobalId', async () => {
     const rel = [`#80=IFCRELDEFINESBYPROPERTIES('0000000000000000000RL1',$,$,$,(#40),#81);`, `#81=IFCPROPERTYSET('0000000000000000000PS1',$,'Pset',$,(#82));`, `#82=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('x'),$);`];
     expect((await merge([file({ extra: rel }), file({ height: 3, extra: rel })])).warnings).toEqual([]);
+  });
+
+  it('adopts a shape and matches placements when representation and coordinate lists carry surrounding comments (#12740)', async () => {
+    const commented = edit(
+      edit(file({ at: [1, 2, 3], height: 3 }), '50', '(#51)', '/* c */(/* a */#51)/* d */'),
+      '32',
+      '(1.,2.,3.)',
+      '/* c */(/* a */1.,/* b */2.,3.)/* d */',
+    );
+    const { content, warnings } = await merge([{ at: [1, 2, 3], height: null }, commented]);
+    expect(warnings).toEqual([]);
+    expect(content.match(/=IFCPRODUCTDEFINITIONSHAPE\(/g)).toHaveLength(1);
+    expect(content).toMatch(new RegExp(`=IFCWALL\\('${WALL}',\\$,'W',\\$,\\$,#\\d+,#\\d+,`));
+    expect(wall(content)).toEqual({ at: [1, 2, 3], height: 3 });
   });
 });

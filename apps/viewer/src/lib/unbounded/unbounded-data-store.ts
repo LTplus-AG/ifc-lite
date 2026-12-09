@@ -19,6 +19,7 @@ import {
   QuantityTableBuilder,
   RelationshipGraphBuilder,
   StringTable,
+  type IfcEntity,
   type PropertySet,
   type QuantitySet,
 } from '@ifc-lite/data';
@@ -47,6 +48,7 @@ export interface UnboundedEntitySummary {
   description: string | null;
   objectType: string | null;
   tag: string | null;
+  byteOffset: number;
 }
 
 export interface UnboundedOpfsLookup {
@@ -144,20 +146,44 @@ export class UnboundedDataStore implements IfcDataStore {
   isIndexReady(): boolean { return this.indexReady; }
   whenIndexReady(): Promise<void> { return this.indexReadyPromise; }
 
+  getEntity(expressId: number): IfcEntity | null {
+    const h = this.hydrated.get(expressId >>> 0);
+    if (!h) return null;
+    return {
+      expressId: h.entity.expressId,
+      type: h.entity.type,
+      attributes: [h.entity.globalId || null, null, h.entity.name || null, h.entity.description || null, h.entity.objectType || null],
+    };
+  }
+
+  getEntitiesByType(typeName: string): IfcEntity[] {
+    const upper = typeName.toUpperCase();
+    const out: IfcEntity[] = [];
+    for (const h of this.hydrated.values()) {
+      if (h.entity.type.toUpperCase() === upper) {
+        out.push({ expressId: h.entity.expressId, type: h.entity.type, attributes: [h.entity.globalId || null, null, h.entity.name || null] });
+      }
+    }
+    return out;
+  }
+
+  getProperties(expressId: number): PropertySet[] { return this.properties.getForEntity(expressId); }
+  getQuantities(expressId: number): QuantitySet[] { return this.quantities.getForEntity(expressId); }
+
   onHydrationChange(listener: () => void): () => void {
     this.hydrationListeners.add(listener);
     return () => { this.hydrationListeners.delete(listener); };
   }
 
   /** Fetch one raw STEP record by 32-bit `expressId` at any 64-bit byte offset. */
-  async fetchStepRecord(expressId: number): Promise<DecodedStepRecord | null> {
+  async fetchStepRecord(expressId: number): Promise<(DecodedStepRecord & { byteOffset: number }) | null> {
     const uid = expressId >>> 0;
     const spans = this.blocks.findSpansForId(uid);
     for (const sp of spans) {
       if (sp.byteLength <= 0 || sp.byteLength > MAX_BLOCK_READ_BYTES) continue;
       const buf = await this.file.slice(sp.start, sp.start + sp.byteLength).arrayBuffer();
       const rec = findStepRecordInBlock(new Uint8Array(buf), uid);
-      if (rec) return rec;
+      if (rec) return { ...rec, byteOffset: sp.start + rec.localOffset };
     }
     return null;
   }
@@ -190,7 +216,7 @@ export class UnboundedDataStore implements IfcDataStore {
     return this.decodeEntitySummary(rec);
   }
 
-  private decodeEntitySummary(rec: DecodedStepRecord): UnboundedEntitySummary {
+  private decodeEntitySummary(rec: DecodedStepRecord & { byteOffset: number }): UnboundedEntitySummary {
     const args = splitStepArgs(rec.body);
     const clean = (s: string | undefined): string | null =>
       s && s !== '$' && s !== '*' ? unescapeStepString(s) : null;
@@ -203,6 +229,7 @@ export class UnboundedDataStore implements IfcDataStore {
       description: clean(args[3]),
       objectType: clean(args[4]),
       tag: clean(args[7]),
+      byteOffset: rec.byteOffset,
     };
   }
 

@@ -16,12 +16,12 @@ struct TileFrameUniforms {
   rteViewProj: mat4x4<f32>,
   deltaHigh: vec4<f32>,
   deltaLow: vec4<f32>,
-  meta: vec4<u32>, // x = tileSlot, y = selectedExpressId, z = flags, w = unused
+  tileMeta: vec4<u32>, // x = tileSlot, y = selectedExpressId, z = flags, w = unused
 };
 
 fn decodeOctNormal(packed: u32) -> vec3<f32> {
-  let sx = f32(i32(packed << 16u) >> 16) / 32767.0;
-  let sy = f32(i32(packed) >> 16) / 32767.0;
+  let sx = f32(i32(packed << 16u) >> 16u) / 32767.0;
+  let sy = f32(i32(packed) >> 16u) / 32767.0;
   var n = vec3<f32>(sx, sy, 1.0 - abs(sx) - abs(sy));
   if (n.z < 0.0) {
     let ox = (1.0 - abs(n.y)) * select(-1.0, 1.0, n.x >= 0.0);
@@ -89,7 +89,7 @@ fn vs_main(v: VsIn) -> VsOut {
   out.clipPos = u.rteViewProj * vec4<f32>(eyePos, 1.0);
   out.normal = decodeOctNormal(v.octNorm);
   out.color = unpackRgba8(p.rgba8);
-  out.selected = select(0u, 1u, u.meta.y != 0u && p.expressId == u.meta.y);
+  out.selected = select(0u, 1u, u.tileMeta.y != 0u && p.expressId == u.tileMeta.y);
   return out;
 }
 
@@ -140,7 +140,7 @@ fn vs_main(v: VsIn) -> VsOut {
   out.clipPos = u.rteViewProj * vec4<f32>(eyePos, 1.0);
   out.normal = worldNorm;
   out.color = unpackRgba8(v.rgba8);
-  out.selected = select(0u, 1u, u.meta.y != 0u && v.expressId == u.meta.y);
+  out.selected = select(0u, 1u, u.tileMeta.y != 0u && v.expressId == u.tileMeta.y);
   return out;
 }
 
@@ -193,7 +193,7 @@ struct TileFrameUniforms {
   rteViewProj: mat4x4<f32>,
   deltaHigh: vec4<f32>,
   deltaLow: vec4<f32>,
-  meta: vec4<u32>,
+  tileMeta: vec4<u32>,
 };
 
 struct ProductEntry {
@@ -235,7 +235,7 @@ struct TileFrameUniforms {
   rteViewProj: mat4x4<f32>,
   deltaHigh: vec4<f32>,
   deltaLow: vec4<f32>,
-  meta: vec4<u32>,
+  tileMeta: vec4<u32>,
 };
 
 @group(0) @binding(0) var<uniform> u: TileFrameUniforms;
@@ -265,6 +265,44 @@ fn vs_main(v: VsIn) -> VsOut {
   out.clipPos = u.rteViewProj * vec4<f32>(eyePos, 1.0);
   // Dedicated instanced pick pass writes raw untagged 32-bit IFC expressId (1..0xFFFFFFFF).
   out.rawExpressId = v.expressId;
+  return out;
+}
+
+@fragment
+fn fs_main(f: VsOut) -> @location(0) u32 {
+  return f.rawExpressId;
+}
+`;
+
+export const UNBOUNDED_PICK_HLOD_WGSL = /* wgsl */ `
+struct TileFrameUniforms {
+  rteViewProj: mat4x4<f32>,
+  deltaHigh: vec4<f32>,
+  deltaLow: vec4<f32>,
+  tileMeta: vec4<u32>,
+};
+
+@group(0) @binding(0) var<uniform> u: TileFrameUniforms;
+
+struct VsIn {
+  @location(0) unitPos: vec3<f32>,
+  @location(2) boxMin: vec3<f32>,
+  @location(3) boxMax: vec3<f32>,
+  @location(5) sampleProductId: u32,
+};
+
+struct VsOut {
+  @builtin(position) clipPos: vec4<f32>,
+  @location(0) @interpolate(flat) rawExpressId: u32,
+};
+
+@vertex
+fn vs_main(v: VsIn) -> VsOut {
+  let worldPos = mix(v.boxMin, v.boxMax, v.unitPos);
+  let eyePos = (worldPos + u.deltaHigh.xyz) + u.deltaLow.xyz;
+  var out: VsOut;
+  out.clipPos = u.rteViewProj * vec4<f32>(eyePos, 1.0);
+  out.rawExpressId = v.sampleProductId;
   return out;
 }
 

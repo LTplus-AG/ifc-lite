@@ -125,13 +125,13 @@ async function openTables(dir: FileSystemDirectoryHandle, withRunFiles: boolean)
   const open = async (name: string) => { const h = await openSync(dir, name); handles.push(h); return h; };
   const makePair = async (name: string, bufMb: number) =>
     new SortedU32PairTable(withRunFiles ? await open(`${name}.run`) : null, await open(`${name}.sst`), bufMb * 1024 * 1024);
-  const props = await makePair('props', 2);
-  const types = await makePair('types', 1);
+  const props = await makePair('props', 8);
+  const types = await makePair('types', 2);
   const voids = await makePair('voids', 1);
-  const styles = await makePair('styles', 2);
+  const styles = await makePair('styles', 4);
   const materials = await makePair('materials', 1);
-  const tileProducts = await makePair('tile_products', 2);
-  const guid = new SortedGuidTable(withRunFiles ? await open('guid.run') : null, await open('guid.sst'), 3 * 1024 * 1024);
+  const tileProducts = await makePair('tile_products', 4);
+  const guid = new SortedGuidTable(withRunFiles ? await open('guid.run') : null, await open('guid.sst'), 12 * 1024 * 1024);
   const ringHandles: SyncAccessHandleLike[] = [];
   for (let i = 0; i < RING_SEGMENT_COUNT; i++) ringHandles.push(await open(`tiles_cache_${i}.bin`));
   const tileRing = new SegmentedTileCacheRing(ringHandles);
@@ -288,7 +288,7 @@ self.onmessage = async (ev: MessageEvent) => {
       postWorkerMessage({ id, ok: true });
     } else if (kind === 'finalizeCold') {
       const res = await handleFinalizeCold(payload as Parameters<typeof handleFinalizeCold>[0]);
-      postWorkerMessage({ id, ok: true, ...res });
+      postWorkerMessage({ id, ...res });
     } else if (kind === 'lookupGuid') {
       const ids = session ? session.guid.lookupCandidates(payload.hashHi as number, payload.hashLo as number) : [];
       postWorkerMessage({ id, ok: true, ids });

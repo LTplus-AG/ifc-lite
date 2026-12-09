@@ -39,6 +39,7 @@ const MAX_VISIBLE_DEMAND_QUEUE = 12;
 export interface UnboundedStartCallbacks {
   onFirstFrame: (info: {
     warmHit: boolean;
+    fileKey: string;
     boundsMinYup: [number, number, number];
     boundsMaxYup: [number, number, number];
     dataStore: UnboundedDataStore;
@@ -59,28 +60,17 @@ export class UnboundedSessionCoordinator {
   private wasmModule: WebAssembly.Module | null = null;
   private blocks: EntityBlockIndex = new EntityBlockIndex(64);
   private serializedBlocks: SerializedEntityBlocks | null = null;
-  private preambleBytes = new Uint8Array(0);
-  private knownRepMapIds = new Uint32Array(0);
-  private lengthScale = 1.0;
-  private planeAngleToRadians = Math.PI / 180;
-  private rtcZup: [number, number, number] = [0, 0, 0];
-  private needsShift = false;
-  private tilesMeta: UnboundedTileMeta[] = [];
-  private readonly inFlightTiles = new Set<number>();
-  private readonly builtRepMaps = new Set<number>();
-  private window0CachedBlob: ArrayBuffer | null = null;
+  private preambleBytes: Uint8Array = new Uint8Array(0);
+  private knownRepMapIds: Uint32Array = new Uint32Array(0);
+  private lengthScale = 1.0; private planeAngleToRadians = Math.PI / 180;
+  private rtcZup: [number, number, number] = [0, 0, 0]; private needsShift = false;
+  private tilesMeta: UnboundedTileMeta[] = []; private readonly inFlightTiles = new Set<number>();
+  private readonly builtRepMaps = new Set<number>(); private window0CachedBlob: ArrayBuffer | null = null;
   private dataStore!: UnboundedDataStore;
-
   private lastDemandEye: [number, number, number] = [NaN, NaN, NaN];
-  private lastDemandMs = 0;
-  private disposed = false;
-  private scanDone = false;
-  private warmHit = false;
-  private cachedTileHits = 0;
-  private meshedTilesCount = 0;
-  private tStart = performance.now();
-  private firstPaintMs = 0;
-  private fullScanMs = 0;
+  private lastDemandMs = 0; private lastVpH = 900; private disposed = false; private scanDone = false;
+  private warmHit = false; private cachedTileHits = 0; private meshedTilesCount = 0;
+  private tStart = performance.now(); private firstPaintMs = 0; private fullScanMs = 0;
   private readonly onPageHide = (): void => { this.dispose(); };
 
   constructor(file: File, renderer: Renderer) {
@@ -99,12 +89,13 @@ export class UnboundedSessionCoordinator {
     if (this.disposed) throw new Error('Cancelled');
 
     // Phase 0: Check OPFS warm pyramid (< 1.0 s reopen without reading raw IFC body).
-    const warm = await this.opfs.call('checkWarm', {
+    const warm: Record<string, unknown> = await this.opfs.call('checkWarm', {
       key: fingerprint, fileSize: this.file.size, lastModified: this.file.lastModified,
     }).catch(() => ({ hit: false }));
 
     if (warm.hit && warm.manifest && warm.blocksBuf && warm.tilesMetaBuf) {
       await this.hydrateFromWarm(
+        fingerprint,
         warm.manifest as UnboundedManifest,
         warm.blocksBuf as ArrayBuffer,
         warm.tilesMetaBuf as ArrayBuffer,
@@ -142,6 +133,8 @@ export class UnboundedSessionCoordinator {
       rtcZup: this.rtcZup, needsShift: this.needsShift,
     });
 
+    let frameMin: [number, number, number] = scout.window0BoundsMin;
+    let frameMax: [number, number, number] = scout.window0BoundsMax;
     if (scout.firstProductIds.length > 0 && !this.disposed) {
       const ox = (scout.window0BoundsMin[0] + scout.window0BoundsMax[0]) * 0.5;
       const oy = (scout.window0BoundsMin[1] + scout.window0BoundsMax[1]) * 0.5;
@@ -156,6 +149,12 @@ export class UnboundedSessionCoordinator {
         this.meshedTilesCount++;
         this.uploadPayload(firstPayload);
         this.window0CachedBlob = encodeTilePayload(firstPayload);
+        const b0 = firstPayload.boundsMin, b1 = firstPayload.boundsMax;
+        if (Number.isFinite(b0[0]) && Number.isFinite(b1[0]) && b1[0] >= b0[0]) {
+          frameMin = [b0[0], b0[1], b0[2]];
+          frameMax = [b1[0], b1[1], b1[2]];
+        }
+        console.log(`[unbounded] tile0: prods=${scout.firstProductIds.length} flatTris=${firstPayload.flatTriangles} inst=${firstPayload.instanceCount} scale=${this.lengthScale} bMin=[${frameMin.map((v) => v.toFixed(1))}] bMax=[${frameMax.map((v) => v.toFixed(1))}]`);
         this.renderer.requestRender();
       }
     }
@@ -163,7 +162,7 @@ export class UnboundedSessionCoordinator {
     this.firstPaintMs = performance.now() - this.tStart;
     this.installDebugHandle();
     cb.onFirstFrame({
-      warmHit: false, boundsMinYup: scout.window0BoundsMin, boundsMaxYup: scout.window0BoundsMax, dataStore: this.dataStore,
+      warmHit: false, fileKey: fingerprint, boundsMinYup: frameMin, boundsMaxYup: frameMax, dataStore: this.dataStore,
     });
     void this.runPhase2Background(fingerprint, scout.schema, cb);
     return this.dataStore;
@@ -186,15 +185,21 @@ export class UnboundedSessionCoordinator {
       this.serializedBlocks = completed.blocks;
       this.blocks = EntityBlockIndex.fromSerialized(completed.blocks);
       this.knownRepMapIds = completed.knownRepMapIds;
+      if (completed.tiles.length > 0 && this.layer.hasTile(0)) this.layer.evictTile(0);
       this.setTilesMeta(completed.tiles, completed.boundsMinYup, completed.boundsMaxYup);
+      this.renderer.getCamera().fitToBounds(
+        { x: completed.boundsMinYup[0], y: completed.boundsMinYup[1], z: completed.boundsMinYup[2] },
+        { x: completed.boundsMaxYup[0], y: completed.boundsMaxYup[1], z: completed.boundsMaxYup[2] },
+      );
 
       await this.meshers.updateBlocks(completed.blocks, completed.knownRepMapIds);
+      if (completed.tiles.length > 0) await this.ensureTileLoaded(completed.tiles[0]!, true);
       this.scanDone = true;
       const scanMs = performance.now() - scanStart;
       this.fullScanMs = scanMs;
       this.dataStore.updateIndex(this.blocks, completed.totalEntities, scanMs);
-      this.renderer.requestRender();
       this.armDemandScheduler();
+      this.renderer.requestRender();
       cb.onIndexComplete({
         totalEntities: completed.totalEntities, totalProducts: completed.totalProducts,
         tileCount: completed.tiles.length, scanMs,
@@ -208,6 +213,7 @@ export class UnboundedSessionCoordinator {
   }
 
   private async hydrateFromWarm(
+    fileKey: string,
     manifest: UnboundedManifest,
     blocksBuf: ArrayBuffer,
     tilesMetaBuf: ArrayBuffer,
@@ -246,7 +252,7 @@ export class UnboundedSessionCoordinator {
     this.fullScanMs = this.firstPaintMs;
     this.installDebugHandle();
     cb.onFirstFrame({
-      warmHit: true, boundsMinYup: manifest.boundsMinYup, boundsMaxYup: manifest.boundsMaxYup, dataStore: this.dataStore,
+      warmHit: true, fileKey, boundsMinYup: manifest.boundsMinYup, boundsMaxYup: manifest.boundsMaxYup, dataStore: this.dataStore,
     });
     cb.onIndexComplete({
       totalEntities: manifest.totalEntities, totalProducts: manifest.totalProducts,
@@ -257,7 +263,7 @@ export class UnboundedSessionCoordinator {
 
   private setTilesMeta(tiles: UnboundedTileMeta[], bMin: [number, number, number], bMax: [number, number, number]): void {
     this.tilesMeta = tiles;
-    const hlod = tiles.map((t) => ({ tileId: t.tileId, min: t.min, max: t.max, rgba8: t.rgba8 }));
+    const hlod = tiles.map((t) => ({ tileId: t.tileId, min: t.min, max: t.max, rgba8: t.rgba8, sampleProductId: t.sampleProductId }));
     const origin: [number, number, number] = [
       (bMin[0] + bMax[0]) * 0.5, (bMin[1] + bMax[1]) * 0.5, (bMin[2] + bMax[2]) * 0.5,
     ];
@@ -270,14 +276,13 @@ export class UnboundedSessionCoordinator {
       const now = performance.now();
       const moved = Math.hypot(eye[0] - this.lastDemandEye[0], eye[1] - this.lastDemandEye[1], eye[2] - this.lastDemandEye[2]);
       if (Number.isFinite(moved) && moved < 1.0 && now - this.lastDemandMs < 250) return;
-      this.lastDemandEye = [eye[0], eye[1], eye[2]];
-      this.lastDemandMs = now;
+      this.lastDemandEye = [eye[0], eye[1], eye[2]]; this.lastDemandMs = now; this.lastVpH = vpH;
       this.pumpDemandTiles(eye, vpH);
     });
   }
 
   private pumpDemandTiles(eye: readonly [number, number, number], vpH: number): void {
-    if (this.inFlightTiles.size >= MAX_CONCURRENT_DEMAND_TILES) return;
+    if (this.inFlightTiles.size >= MAX_CONCURRENT_DEMAND_TILES || this.layer.getStats().residentTiles >= 96) return;
     const candidates: Array<{ tile: UnboundedTileMeta; sse: number }> = [];
     for (let i = 0; i < this.tilesMeta.length; i++) {
       const t = this.tilesMeta[i]!;
@@ -286,7 +291,7 @@ export class UnboundedSessionCoordinator {
       const radius = Math.max(2, Math.hypot(t.max[0] - cx, t.max[1] - cy, t.max[2] - cz));
       const dist = Math.max(1, Math.hypot(cx - eye[0], cy - eye[1], cz - eye[2]));
       const sse = (radius / dist) * vpH;
-      if (sse >= 28) candidates.push({ tile: t, sse });
+      if (sse >= 18) candidates.push({ tile: t, sse });
     }
     candidates.sort((a, b) => b.sse - a.sse);
     const take = Math.min(MAX_CONCURRENT_DEMAND_TILES - this.inFlightTiles.size, MAX_VISIBLE_DEMAND_QUEUE, candidates.length);
@@ -329,12 +334,14 @@ export class UnboundedSessionCoordinator {
       this.uploadPayload(payload);
       this.renderer.requestRender();
       const encoded = encodeTilePayload(payload);
-      void this.opfs.call('writeCachedTile', { tileId: tile.tileId, buffer: encoded, flushManifest }, [encoded]).catch(() => {
-        /* swallow-ok: cache write best-effort */
-      });
+      void this.opfs.call('writeCachedTile', { tileId: tile.tileId, buffer: encoded, flushManifest }, [encoded]).catch(() => { /* swallow-ok: cache write best-effort */ });
       return true;
+    } catch (err) {
+      if (this.disposed) return false;
+      throw err;
     } finally {
       this.inFlightTiles.delete(tile.tileId);
+      if (!this.disposed && this.scanDone && Number.isFinite(this.lastDemandEye[0])) this.pumpDemandTiles(this.lastDemandEye, this.lastVpH);
     }
   }
 
@@ -347,20 +354,15 @@ export class UnboundedSessionCoordinator {
     await this.dataStore.whenIndexReady();
     if (this.tilesMeta.length === 0) return null;
     const uid = expressId >>> 0;
-    let targetTile = this.tilesMeta[0]!;
-    let bestDiff = Math.abs(targetTile.sampleProductId - uid);
+    let targetTile = this.tilesMeta[0]!, bestDiff = Math.abs(targetTile.sampleProductId - uid);
     for (const t of this.tilesMeta) {
       const d = Math.abs(t.sampleProductId - uid);
       if (d < bestDiff) { targetTile = t; bestDiff = d; }
     }
     await this.ensureTileLoaded(targetTile, true);
-    const cx = (targetTile.min[0] + targetTile.max[0]) * 0.5;
-    const cy = (targetTile.min[1] + targetTile.max[1]) * 0.5;
-    const cz = (targetTile.min[2] + targetTile.max[2]) * 0.5;
-    const r = Math.max(5, Math.hypot(targetTile.max[0] - cx, targetTile.max[1] - cy, targetTile.max[2] - cz));
-    const cam = this.renderer.getCamera();
-    cam.setPosition(cx + r * 1.1, cy + r * 0.7, cz + r * 1.1);
-    cam.setTarget(cx, cy, cz);
+    const liveBounds = this.layer.getTileBounds(targetTile.tileId);
+    const bMin = liveBounds?.min ?? targetTile.min, bMax = liveBounds?.max ?? targetTile.max;
+    this.renderer.getCamera().fitToBounds({ x: bMin[0], y: bMin[1], z: bMin[2] }, { x: bMax[0], y: bMax[1], z: bMax[2] });
     this.renderer.requestRender();
     await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
     const rect = document.querySelector('canvas')?.getBoundingClientRect();
@@ -369,17 +371,12 @@ export class UnboundedSessionCoordinator {
 
   private installDebugHandle(): void {
     (globalThis as Record<string, unknown>).__ifc_lite_unbounded__ = {
-      isWarmHit: () => this.warmHit, isIndexReady: () => this.scanDone,
-      whenIndexReady: () => this.dataStore.whenIndexReady(),
-      flushManifest: () => this.opfs.call('flushManifest'),
-      focusEntityForPick: (id: number) => this.focusEntityForPick(id),
-      dispose: () => this.dispose(),
+      isWarmHit: () => this.warmHit, isIndexReady: () => this.scanDone, whenIndexReady: () => this.dataStore.whenIndexReady(),
+      flushManifest: () => this.opfs.call('flushManifest'), focusEntityForPick: (id: number) => this.focusEntityForPick(id), dispose: () => this.dispose(),
       getStats: () => ({
-        warmHit: this.warmHit, scanDone: this.scanDone,
-        firstPaintMs: Math.round(this.firstPaintMs), fullScanMs: Math.round(this.fullScanMs),
-        totalEntities: this.dataStore.entityCount, tileCount: this.tilesMeta.length,
-        meshedTiles: this.meshedTilesCount, cachedTileHits: this.cachedTileHits,
-        workerRecycles: this.meshers.recycles, renderer: this.layer.getStats(),
+        warmHit: this.warmHit, scanDone: this.scanDone, firstPaintMs: Math.round(this.firstPaintMs), fullScanMs: Math.round(this.fullScanMs),
+        totalEntities: this.dataStore.entityCount, tileCount: this.tilesMeta.length, meshedTiles: this.meshedTilesCount,
+        cachedTileHits: this.cachedTileHits, workerRecycles: this.meshers.recycles, renderer: this.layer.getStats(),
       }),
     };
   }
@@ -388,12 +385,9 @@ export class UnboundedSessionCoordinator {
     if (this.disposed) return;
     this.disposed = true;
     globalThis.removeEventListener?.('pagehide', this.onPageHide);
-    this.layer.setOnCameraFrame(null);
-    this.renderer.setExternalTileLayer(null);
-    this.scannerWorker?.terminate();
-    this.scannerWorker = null;
-    this.meshers.dispose();
-    this.opfs.dispose();
+    this.layer.setOnCameraFrame(null); this.renderer.setExternalTileLayer(null);
+    this.scannerWorker?.terminate(); this.scannerWorker = null;
+    this.meshers.dispose(); this.opfs.dispose();
     delete (globalThis as Record<string, unknown>).__ifc_lite_unbounded__;
   }
 }

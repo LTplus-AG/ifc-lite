@@ -17,7 +17,7 @@
  *     to the free-list so an in-flight render pass never reads overwritten memory.
  */
 
-export const GPU_PAGE_BYTES = 1024 * 1024; // 1 MiB
+export const GPU_PAGE_BYTES = 64 * 1024; // 64 KiB pages (1,024 pages per 64 MiB slab — 16× less internal waste)
 const ARENA_SLAB_BYTES = 64 * 1024 * 1024; // 64 MiB per GPUBuffer slab
 const MAX_WRITE_CHUNK_BYTES = 4 * 1024 * 1024; // 4 MiB per writeBuffer call
 const MAX_INFLIGHT_UPLOAD_BYTES = 32 * 1024 * 1024; // 32 MiB queue credit cap

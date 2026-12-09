@@ -9,7 +9,7 @@
 
 import { SST_PAGE_BYTES, type SyncAccessHandleLike } from './sorted-run-table.js';
 
-const MAX_MERGE_FANIN = 48;
+const MAX_MERGE_FANIN = 64;
 
 interface RunSpan {
   offset: number;
@@ -93,8 +93,8 @@ export class SortedGuidTable {
   private bufCount = 0;
   private runWritePos = 0;
   private totalRecords = 0;
-  private fenceHi = new Uint32Array(0);
-  private fenceLo = new Uint32Array(0);
+  private fenceHi: Uint32Array = new Uint32Array(0);
+  private fenceLo: Uint32Array = new Uint32Array(0);
   private readonly pageScratch = new Uint32Array(SortedGuidTable.RECORDS_PER_PAGE * 3);
   private readonly pageScratchBytes = new Uint8Array(this.pageScratch.buffer);
 

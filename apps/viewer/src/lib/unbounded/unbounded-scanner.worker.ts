@@ -19,12 +19,11 @@ import { detectUnitsFromHeadTail } from './step-record-decode.js';
 import type { UnboundedTileMeta } from './tile-codec.js';
 import { postWorkerMessage } from './worker-post.js';
 
-const READ_CHUNK_BYTES = 4 * 1024 * 1024; // 4 MiB bounded read window (Opus Trap #2)
+const READ_CHUNK_BYTES = 8 * 1024 * 1024; // 8 MiB bounded read window
 const SCOUT_HEAD_BYTES = 16 * 1024 * 1024;
 const SCOUT_TAIL_BYTES = 4 * 1024 * 1024;
 const STRIPE_HASH_BYTES = 64 * 1024 * 1024;
-const TILE_CELL_METRES = 64;
-const MAX_PRODUCTS_PER_TILE = 1024; // Hard leaf cap (Opus B8)
+const MAX_ACTIVE_CELLS = 40_000;
 const MAX_SCOUT_FIRST_PAINT_PRODUCTS = 1024;
 const TWO32 = 4294967296;
 
@@ -120,7 +119,7 @@ async function handleScout(file: File, wasmModule: WebAssembly.Module | null): P
   // Quick scan of Window 0 to pick RTC origin, first-paint products, blocks, styles, voids, and repMaps.
   const scanner = new UnboundedStreamScanner(false);
   const blocks = new EntityBlockIndex(256);
-  const firstProductIds: number[] = [];
+  const allHeadProductIds: number[] = [];
   const repMapIds = new Set<number>();
   const voidKeys: number[] = [], voidVals: number[] = [];
   const styleKeys: number[] = [], styleVals: number[] = [];
@@ -136,7 +135,7 @@ async function handleScout(file: File, wasmModule: WebAssembly.Module | null): P
       for (let i = 0; i < out.voidKeys.length; i++) { voidKeys.push(out.voidKeys[i]!); voidVals.push(out.voidVals[i]!); }
       for (let i = 0; i < out.styleKeys.length; i++) { styleKeys.push(out.styleKeys[i]!); styleVals.push(out.styleVals[i]!); }
       for (let i = 0; i < out.prodIds.length; i++) {
-        if (firstProductIds.length < MAX_SCOUT_FIRST_PAINT_PRODUCTS) firstProductIds.push(out.prodIds[i]!);
+        allHeadProductIds.push(out.prodIds[i]!);
         const px = out.prodWorldXyz[i * 3]! * units.lengthScale;
         const py = out.prodWorldXyz[i * 3 + 1]! * units.lengthScale;
         const pz = out.prodWorldXyz[i * 3 + 2]! * units.lengthScale;
@@ -158,6 +157,11 @@ async function handleScout(file: File, wasmModule: WebAssembly.Module | null): P
   const needsShift = Math.hypot(rtcZup[0], rtcZup[1], rtcZup[2]) > 10_000;
   const effRtc: [number, number, number] = needsShift ? rtcZup : [0, 0, 0];
   const serializedBlocks = blocks.finalize();
+  const firstProductIds: number[] = [];
+  const stride = Math.max(1, Math.floor(allHeadProductIds.length / MAX_SCOUT_FIRST_PAINT_PRODUCTS));
+  for (let i = 0; i < allHeadProductIds.length && firstProductIds.length < MAX_SCOUT_FIRST_PAINT_PRODUCTS; i += stride) {
+    firstProductIds.push(allHeadProductIds[i]!);
+  }
   const prodArr = Uint32Array.from(firstProductIds);
   const repArr = Uint32Array.from(repMapIds);
   const vkArr = Uint32Array.from(voidKeys), vvArr = Uint32Array.from(voidVals);
@@ -218,6 +222,8 @@ async function handleScanFull(msg: {
   const activeCellToTile = new Map<string, UnboundedTileMeta>();
   const repMapIds = new Set<number>();
   const stripeHashes: string[] = [];
+  let tileCellMetres = file.size > 40e9 ? 128 : (file.size > 16e9 ? 64 : (file.size > 4e9 ? 32 : 16));
+  const maxProductsPerTile = file.size > 25e9 ? 2048 : 1024;
 
   let totalEntities = 0;
   let oversizedIdCount = 0;
@@ -260,13 +266,21 @@ async function handleScanFull(msg: {
         const unres = out.prodUnresolvedParent[i]! >>> 0;
         const cellKey = unres !== 0
           ? `u:${unres}`
-          : `${Math.floor(yx / TILE_CELL_METRES)},${Math.floor(yy / TILE_CELL_METRES)},${Math.floor(yz / TILE_CELL_METRES)}`;
-        let tile = activeCellToTile.get(cellKey);
-        if (!tile || tile.productCount >= MAX_PRODUCTS_PER_TILE) {
+          : `${Math.floor(yx / tileCellMetres)},${Math.floor(yy / tileCellMetres)},${Math.floor(yz / tileCellMetres)}`;
+        const prevTile = activeCellToTile.get(cellKey);
+        let tile = prevTile;
+        if (!tile || tile.productCount >= maxProductsPerTile) {
+          if (activeCellToTile.size >= MAX_ACTIVE_CELLS) {
+            activeCellToTile.clear();
+            tileCellMetres = Math.min(512, tileCellMetres * 2);
+          }
+          const isOverflowSibling = prevTile !== undefined;
           tile = {
             tileId: tiles.length + 1,
-            min: [yx - 2, yy - 2, yz - 2],
-            max: [yx + 2, yy + 2, yz + 2],
+            // Only the primary tile in a spatial voxel carries an HLOD box so
+            // overflow siblings never paint solid cubes over meshed geometry.
+            min: isOverflowSibling ? [yx, yy, yz] : [yx - 1.5, yy - 1.5, yz - 1.5],
+            max: isOverflowSibling ? [yx, yy, yz] : [yx + 1.5, yy + 1.5, yz + 1.5],
             productCount: 0,
             rgba8,
             sampleProductId: pid,
@@ -275,14 +289,16 @@ async function handleScanFull(msg: {
           activeCellToTile.set(cellKey, tile);
         }
         tile.productCount++;
-        if (yx - 2 < tile.min[0]) tile.min[0] = yx - 2;
-        if (yy - 2 < tile.min[1]) tile.min[1] = yy - 2;
-        if (yz - 2 < tile.min[2]) tile.min[2] = yz - 2;
-        if (yx + 2 > tile.max[0]) tile.max[0] = yx + 2;
-        if (yy + 2 > tile.max[1]) tile.max[1] = yy + 2;
-        if (yz + 2 > tile.max[2]) tile.max[2] = yz + 2;
-        if (tile.min[0] < gMinX) gMinX = tile.min[0]; if (tile.min[1] < gMinY) gMinY = tile.min[1]; if (tile.min[2] < gMinZ) gMinZ = tile.min[2];
-        if (tile.max[0] > gMaxX) gMaxX = tile.max[0]; if (tile.max[1] > gMaxY) gMaxY = tile.max[1]; if (tile.max[2] > gMaxZ) gMaxZ = tile.max[2];
+        if (tile.max[0] > tile.min[0]) {
+          if (yx - 1.5 < tile.min[0]) tile.min[0] = yx - 1.5;
+          if (yy - 1.5 < tile.min[1]) tile.min[1] = yy - 1.5;
+          if (yz - 1.5 < tile.min[2]) tile.min[2] = yz - 1.5;
+          if (yx + 1.5 > tile.max[0]) tile.max[0] = yx + 1.5;
+          if (yy + 1.5 > tile.max[1]) tile.max[1] = yy + 1.5;
+          if (yz + 1.5 > tile.max[2]) tile.max[2] = yz + 1.5;
+        }
+        if (yx - 1.5 < gMinX) gMinX = yx - 1.5; if (yy - 1.5 < gMinY) gMinY = yy - 1.5; if (yz - 1.5 < gMinZ) gMinZ = yz - 1.5;
+        if (yx + 1.5 > gMaxX) gMaxX = yx + 1.5; if (yy + 1.5 > gMaxY) gMaxY = yy + 1.5; if (yz + 1.5 > gMaxZ) gMaxZ = yz + 1.5;
         tileKeys[i] = tile.tileId;
         tileProdIds[i] = pid;
       }

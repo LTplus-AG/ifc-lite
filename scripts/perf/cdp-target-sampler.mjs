@@ -252,7 +252,7 @@ export async function startCdpTargetSampler({
       gpuSceneMiB: toMiB(gpuSceneBytes), gpuRenderTargetMiB: toMiB(gpuRenderTargetBytes),
       gpuMiB: toMiB(gpuBytes), rendererCpuMiB: toMiB(rendererCpuBytes), combinedMiB: toMiB(combined),
     osPrivateMiB: osMem ? toMiB(osMem.privateBytes) : null, osPssMiB: osMem?.pssBytes != null ? toMiB(osMem.pssBytes) : null,
-      osWorkingSetMiB: osMem ? toMiB(osMem.workingSetBytes) : null, hwVramUsedMiB: osMem?.hwVramUsedBytes != null ? toMiB(osMem.hwVramUsedBytes) : null,
+      osWorkingSetMiB: osMem ? toMiB(osMem.workingSetBytes) : null, osByRoleMiB: osMem?.byRole ?? null, hwVramUsedMiB: osMem?.hwVramUsedBytes != null ? toMiB(osMem.hwVramUsedBytes) : null,
       hwVramDeltaMiB: osMem?.hwVramDeltaBytes != null ? toMiB(osMem.hwVramDeltaBytes) : null, targets: targetSnapshots, gpuBreakdown: gpuRes?.gpu ?? null,
     };
     if (stopped || disconnectedError || !cdp.isOpen()) return;

@@ -2122,7 +2122,7 @@ export class Renderer {
             const splatFrame = this.gaussianLayer.frameReady(); // #8564: the Gaussian pass after this one loads colour and resolves MSAA
             const glass = splatFrame ? this.gaussianLayer.glassRecorder(this.pipeline.visibility) : null; // holds transparent IFC for the nearest-glass split
             if (instancePool && colourCull && (!orthoPre || shadowsThisFrame)) instancePool.cull(encoder, colourCull, renderPassTimestampWrites(encoder, 'instance-cull')); // (again, after the shadow view)
-            const resolvesScene = useMSAA && !splatFrame;
+            const resolvesScene = useMSAA && !splatFrame && !this.externalTileLayer;
             const colorAttachments: GPURenderPassColorAttachment[] = [
                 { view: useMSAA ? msaaView : sceneColorView, resolveTarget: resolvesScene ? sceneColorView : undefined, loadOp: 'clear', clearValue: clearColor, storeOp: resolvesScene ? 'discard' : 'store' },
                 { view: objectIdView, loadOp: 'clear', clearValue: { r: 0, g: 0, b: 0, a: 0 }, storeOp: needsObjectIdPass ? 'store' : 'discard' },

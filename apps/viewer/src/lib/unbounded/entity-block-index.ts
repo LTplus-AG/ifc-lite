@@ -40,7 +40,7 @@ export class EntityBlockIndex {
   private startLo: Uint32Array;
   private startHi: Uint32Array;
   private byteLens: Uint32Array;
-  private prefixMaxIds = new Uint32Array(0);
+  private prefixMaxIds: Uint32Array = new Uint32Array(0);
   private disjoint = true;
 
   constructor(initialCap = 4096) {

@@ -38,7 +38,7 @@ export interface LoadUnboundedIfcArgs {
   setGeometryResult: (g: GeometryResult | null) => void;
   updateCoordinateInfo: (c: CoordinateInfo) => void;
   updateModel: (modelId: string, patch: Record<string, unknown>) => void;
-  showLoadError: (message: string, kind?: string) => void;
+  showLoadError: (message: string, code: string) => void;
   settleLoadUi: () => void;
 }
 
@@ -75,7 +75,7 @@ export async function loadUnboundedIfc(args: LoadUnboundedIfcArgs): Promise<void
 
   try {
     await coord.start({
-      onFirstFrame: ({ warmHit, boundsMinYup, boundsMaxYup, dataStore }) => {
+      onFirstFrame: ({ warmHit, fileKey, boundsMinYup, boundsMaxYup, dataStore }) => {
         if (!isCurrent()) { coord.dispose(); return; }
         const coordInfo: CoordinateInfo = {
           originShift: { x: 0, y: 0, z: 0 },
@@ -90,11 +90,10 @@ export async function loadUnboundedIfc(args: LoadUnboundedIfcArgs): Promise<void
           hasLargeCoordinates: false,
         };
         const min = boundsMinYup, max = boundsMaxYup;
-        const cx = (min[0] + max[0]) * 0.5, cy = (min[1] + max[1]) * 0.5, cz = (min[2] + max[2]) * 0.5;
-        const radius = Math.max(10, Math.hypot(max[0] - cx, max[1] - cy, max[2] - cz));
-        const cam = renderer.getCamera();
-        cam.setPosition(cx + radius * 1.4, cy + radius * 0.9, cz + radius * 1.4);
-        cam.setTarget(cx, cy, cz);
+        renderer.getCamera().fitToBounds(
+          { x: min[0], y: min[1], z: min[2] },
+          { x: max[0], y: max[1], z: max[2] },
+        );
         renderer.requestRender();
 
         const geomResult: GeometryResult = {
@@ -111,6 +110,11 @@ export async function loadUnboundedIfc(args: LoadUnboundedIfcArgs): Promise<void
           loadState: 'complete',
           ifcDataStore: dataStore,
           geometryResult: geomResult,
+          idOffset: 0,
+          maxExpressId: 0xffffffff,
+          // Pre-populate sourceContentHash so background 2D-drawing persistence
+          // never launches source-identity.worker to SHA-256 a 100 GB file.
+          sourceContentHash: `unbounded-v1:${fileKey}`,
         });
         useViewerStore.getState().setGeometryStreamingActive(false);
         setProgress(warmHit ? null : { phase: 'Streaming background index...', percent: 20 });

@@ -18,7 +18,7 @@ export function useUnboundedEntityHydration(
   useEffect(() => {
     if (!expressId || !isUnboundedDataStore(dataStore)) return;
     let cancelled = false;
-    void dataStore.hydrateEntity(expressId).then(
+    void dataStore.hydrateEntityAsync(expressId).then(
       () => { if (!cancelled) setRev((r) => r + 1); },
       () => { /* swallow-ok: failed hydration leaves selected entity unhydrated */ },
     );

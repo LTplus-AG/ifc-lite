@@ -25,7 +25,7 @@ export async function pickExternalTileLayer(
   const rect = canvas.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0) return null;
   const snapshot = capturePointRteSnapshot(camera);
-  if (!snapshot) return null;
+  if (!snapshot) { console.warn('[unbounded] pickExternalTileLayer: RTE snapshot unavailable'); return null; }
   return layer.pick({ device, x, y, width: rect.width, height: rect.height, snapshot });
 }
 

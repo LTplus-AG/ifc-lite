@@ -135,7 +135,7 @@ export function createUnboundedPipelines(
           ],
         },
         {
-          arrayStride: 28,
+          arrayStride: 32,
           stepMode: 'instance',
           attributes: [
             { shaderLocation: 2, offset: 0, format: 'float32x3' },
@@ -146,7 +146,7 @@ export function createUnboundedPipelines(
       ],
     },
     fragment: { module: hlodMod, entryPoint: 'fs_main', targets: [{ format: colorFormat }] },
-    primitive: { topology: 'triangle-list', cullMode: 'back' },
+    primitive: { topology: 'triangle-list', cullMode: 'none' },
     depthStencil: { format: depthFormat, depthWriteEnabled: true, depthCompare: 'greater' },
     multisample: { count: sampleCount },
   });

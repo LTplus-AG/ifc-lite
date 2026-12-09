@@ -72,10 +72,17 @@ export class UnboundedTileLayer implements ExternalTileLayer {
     this.protoPool = new UnboundedGpuPagePool(device, opts?.protoPoolBytes ?? DEFAULT_PROTO_POOL_BYTES, poolUsage, 'unbounded-protos');
     this.hlodBoxes = new UnboundedHlodBoxes(device);
     this.picker = new UnboundedTilePicker(device);
+    device.addEventListener?.('uncapturederror', (ev) => {
+      console.error('[unbounded][WebGPU]', (ev as GPUUncapturedErrorEvent).error?.message ?? String(ev));
+    });
   }
 
   setOnCameraFrame(cb: ((eye: readonly [number, number, number], fovY: number, vpH: number) => void) | null): void { this.onCameraFrame = cb; }
   hasTile(tileId: number): boolean { return this.tiles.has(tileId); }
+  getTileBounds(tileId: number): { min: readonly [number, number, number]; max: readonly [number, number, number] } | null {
+    const t = this.tiles.get(tileId);
+    return t ? { min: t.boundsMin, max: t.boundsMax } : null;
+  }
   hasRepMapPrototype(repMapId: number): boolean { return this.repMapToProtoKey.has(repMapId); }
   canAcceptUpload(byteLength: number): boolean { return this.tilePool.canAcceptUpload(byteLength); }
   setHlodBoxes(boxes: UnboundedHlodBoxRecord[], originYup: readonly [number, number, number]): void { if (!this.destroyed) this.hlodBoxes.setBoxes(boxes, originYup); }
@@ -351,10 +358,12 @@ export class UnboundedTileLayer implements ExternalTileLayer {
   }
 
   async pick(input: ExternalTilePickInput): Promise<PickResult | null> {
-    if (this.destroyed || this.tiles.size === 0) return null;
+    if (this.destroyed) return null;
+    this.hlodBoxes.sync(this.residentTileIdSet);
+    if (this.tiles.size === 0 && this.hlodBoxes.drawnBoxes === 0) return null;
     return this.picker.pick(
       input.x, input.y, input.width, input.height, input.snapshot,
-      [...this.tiles.values()], this.prototypes, () => this.tileEpoch,
+      [...this.tiles.values()], this.prototypes, this.hlodBoxes, () => this.tileEpoch,
     );
   }
 

@@ -17,6 +17,7 @@ export interface DecodedStepRecord {
   expressId: number;
   upperType: string;
   body: string;
+  localOffset: number;
 }
 
 export interface DecodedProperty {
@@ -82,7 +83,7 @@ export function findStepRecordInBlock(blockBytes: Uint8Array, targetId: number):
         if (openParen !== -1) {
           const endSemi = findRecordTerminator(text, openParen);
           if (endSemi !== -1) {
-            return { expressId: targetId >>> 0, upperType, body: text.slice(openParen, endSemi) };
+            return { expressId: targetId >>> 0, upperType, body: text.slice(openParen, endSemi), localOffset: idx };
           }
         }
       }
@@ -241,22 +242,36 @@ export function detectUnitsFromHeadTail(headBytes: Uint8Array, tailBytes: Uint8A
   const checkUnits = (text: string): { lengthScale: number | null; angleScale: number | null } => {
     let lengthScale: number | null = null;
     let angleScale: number | null = null;
-    const siRe = /IFCSIUNIT\s*\(\s*\*\s*,\s*\.([A-Z]+)\.\s*,\s*(?:\.([A-Z]+)\.|\$)\s*,\s*\.([A-Z]+)\.\s*\)/gi;
+    const assignedIds = new Set<number>();
+    const assignMatch = /IFCUNITASSIGNMENT\s*\(\s*\(([^)]+)\)\s*\)/i.exec(text);
+    if (assignMatch?.[1]) {
+      for (const id of parseRefList(`(${assignMatch[1]})`)) assignedIds.add(id);
+    }
+    const isAssigned = (id: number) => assignedIds.size === 0 || assignedIds.has(id);
+    const siRe = /#(\d+)\s*=\s*IFCSIUNIT\s*\(\s*\*\s*,\s*\.([A-Z]+)\.\s*,\s*(?:\.([A-Z]+)\.|\$)\s*,\s*\.([A-Z]+)\.\s*\)/gi;
     let m: RegExpExecArray | null;
     while ((m = siRe.exec(text)) !== null) {
-      const kind = m[1]!.toUpperCase(), prefix = m[2]?.toUpperCase() ?? '', unit = m[3]!.toUpperCase();
-      if (kind === 'LENGTHUNIT' && unit === 'METRE') {
+      const uid = Number.parseInt(m[1]!, 10);
+      if (!isAssigned(uid)) continue;
+      const kind = m[2]!.toUpperCase(), prefix = m[3]?.toUpperCase() ?? '', unit = m[4]!.toUpperCase();
+      if (kind === 'LENGTHUNIT' && unit === 'METRE' && lengthScale === null) {
         const pMap: Record<string, number> = {
           '': 1, MILLI: 0.001, CENTI: 0.01, DECI: 0.1, MICRO: 1e-6, KILO: 1000,
         };
         if (prefix in pMap) lengthScale = pMap[prefix]!;
-      } else if (kind === 'PLANEANGLEUNIT' && unit === 'RADIAN') {
+      } else if (kind === 'PLANEANGLEUNIT' && unit === 'RADIAN' && angleScale === null) {
         angleScale = 1.0;
       }
     }
-    if (/IFCCONVERSIONBASEDUNIT\s*\([^;]*'FOOT'/i.test(text)) lengthScale = 0.3048;
-    else if (/IFCCONVERSIONBASEDUNIT\s*\([^;]*'INCH'/i.test(text)) lengthScale = 0.0254;
-    if (/IFCCONVERSIONBASEDUNIT\s*\([^;]*'DEGREE'/i.test(text)) angleScale = Math.PI / 180;
+    const convRe = /#(\d+)\s*=\s*IFCCONVERSIONBASEDUNIT\s*\([^;]*'(FOOT|INCH|DEGREE)'/gi;
+    while ((m = convRe.exec(text)) !== null) {
+      const uid = Number.parseInt(m[1]!, 10);
+      if (!isAssigned(uid)) continue;
+      const name = m[2]!.toUpperCase();
+      if (name === 'FOOT') lengthScale = 0.3048;
+      else if (name === 'INCH') lengthScale = 0.0254;
+      else if (name === 'DEGREE') angleScale = Math.PI / 180;
+    }
     return { lengthScale, angleScale };
   };
 

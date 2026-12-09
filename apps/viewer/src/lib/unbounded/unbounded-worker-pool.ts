@@ -88,7 +88,7 @@ export class OpfsStorageClient {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
-      this.worker.postMessage({ id, kind, ...payload }, transfers);
+      this.worker.postMessage({ ...payload, id, kind }, transfers);
     });
   }
 

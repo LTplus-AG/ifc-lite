@@ -240,10 +240,11 @@ for ($i = 0; $i -lt 20 -and $rootPid -eq 0; $i++) {
 }
 if ($rootPid -eq 0) { exit 0 }
 $pids = @($rootPid)
+$roles = @{ $rootPid = 'browser' }
 $tick = 0
 while ($true) {
   if (($tick % 4) -eq 0) {
-    $all = Get-CimInstance Win32_Process -Filter $procFilter | Select-Object ProcessId, ParentProcessId
+    $all = Get-CimInstance Win32_Process -Filter $procFilter | Select-Object ProcessId, ParentProcessId, CommandLine
     $set = New-Object 'System.Collections.Generic.HashSet[int]'
     [void]$set.Add($rootPid)
     $grew = $true
@@ -256,13 +257,37 @@ while ($true) {
       }
     }
     $pids = @($set)
+    $roles = @{}
+    foreach ($row in $all) {
+      $pidInt = [int]$row.ProcessId
+      if (-not $set.Contains($pidInt)) { continue }
+      $cmd = [string]$row.CommandLine
+      $role = 'browser'
+      if ($cmd -match '--type=([a-z-]+)') {
+        $role = $Matches[1]
+        if ($role -eq 'utility' -and $cmd -match '--utility-sub-type=([A-Za-z0-9_.]+)') {
+          $sub = $Matches[1]
+          if ($sub -match 'Storage') { $role = 'storage' }
+          elseif ($sub -match 'Network') { $role = 'network' }
+          else { $role = 'utility' }
+        }
+      }
+      $roles[$pidInt] = $role
+    }
   }
   $priv = [int64]0; $ws = [int64]0; $wsPriv = [int64]0; $alive = 0
   $pidSet = New-Object 'System.Collections.Generic.HashSet[int]'
   foreach ($id in $pids) { [void]$pidSet.Add([int]$id) }
+  $roleWsPriv = @{}
   $perfRows = Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter "Name LIKE 'chrome%'" | Select-Object IDProcess, WorkingSetPrivate
   foreach ($pr in $perfRows) {
-    if ($pidSet.Contains([int]$pr.IDProcess)) { $wsPriv += [int64]$pr.WorkingSetPrivate }
+    $pidInt = [int]$pr.IDProcess
+    if ($pidSet.Contains($pidInt)) {
+      $v = [int64]$pr.WorkingSetPrivate
+      $wsPriv += $v
+      $rName = if ($roles.ContainsKey($pidInt)) { $roles[$pidInt] } else { 'other' }
+      $roleWsPriv[$rName] = ([int64]$roleWsPriv[$rName]) + $v
+    }
   }
   foreach ($id in $pids) {
     $proc = $null
@@ -278,7 +303,10 @@ while ($true) {
     }
   }
   if ($alive -eq 0) { break }
-  Write-Output ("$priv $ws $alive $wsPriv")
+  $roleParts = @()
+  foreach ($k in $roleWsPriv.Keys) { $roleParts += ($k + '=' + [math]::Round($roleWsPriv[$k] / 1048576, 1)) }
+  $roleStr = if ($roleParts.Count -gt 0) { $roleParts -join ',' } else { '-' }
+  Write-Output ("$priv $ws $alive $wsPriv $roleStr")
   [Console]::Out.Flush()
   $tick++
   Start-Sleep -Milliseconds ${safeIntervalMs}
@@ -302,6 +330,14 @@ while ($true) {
     const ws = Number(parts[1]);
     const procCount = Number(parts[2]);
     const wsPriv = parts.length >= 4 ? Number(parts[3]) : 0;
+    const byRole = {};
+    if (parts.length >= 5 && parts[4] !== '-') {
+      for (const kv of parts[4].split(',')) {
+        const [k, v] = kv.split('=');
+        const num = Number(v);
+        if (k && Number.isFinite(num)) byRole[k] = num;
+      }
+    }
     const vram = hwVram.latest();
     if (Number.isFinite(priv) && Number.isFinite(ws)) {
       latest = {
@@ -310,6 +346,7 @@ while ($true) {
         pssBytes: Number.isFinite(wsPriv) && wsPriv > 0 ? wsPriv : null,
         workingSetBytes: ws,
         procCount,
+        byRole: Object.keys(byRole).length > 0 ? byRole : null,
         hwVramUsedBytes: vram?.usedBytes ?? null,
         hwVramDeltaBytes: vram?.deltaBytes ?? null,
       };

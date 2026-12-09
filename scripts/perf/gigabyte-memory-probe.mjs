@@ -116,8 +116,10 @@ export async function runGigabyteProbe(opts) {
       });
       browser = await chromium.connectOverCDP(opts.cdpUrl);
       cleanups.push({ name: 'cdp-browser', fn: () => withTimeout(browser.close(), 5_000, () => { throw new Error('browser.close timed out'); }) });
-      context = await browser.newContext({ viewport: { width: 1600, height: 900 } });
-      cleanups.push({ name: 'browser-context', fn: () => withTimeout(context.close(), 10_000, () => { throw new Error('context.close timed out'); }) });
+      // Reuse persistent on-disk default context so OPFS writes hit disk rather than Incognito RAM.
+      const existingCtx = browser.contexts()[0];
+      context = existingCtx ?? await browser.newContext({ viewport: { width: 1600, height: 900 } });
+      if (!existingCtx) cleanups.push({ name: 'browser-context', fn: () => withTimeout(context.close(), 10_000, () => { throw new Error('context.close timed out'); }) });
     } else {
       const cdpPort = await findFreePort();
       cdpHttpUrl = `http://127.0.0.1:${cdpPort}`;
@@ -141,6 +143,7 @@ export async function runGigabyteProbe(opts) {
 
     const url = cleanQuery ? `${baseUrl}/?${cleanQuery}` : `${baseUrl}/`;
     const page = await openViewerPage(context, url);
+    await page.setViewportSize({ width: 1600, height: 900 }).catch(() => { /* swallow-ok: viewport already set */ });
     page.on('console', (m) => {
       const entry = `[${m.type()}] ${m.text().slice(0, 500)}`;
       events.deviceLost ??= deviceLossLine([entry]);
@@ -273,7 +276,7 @@ export async function runGigabyteProbe(opts) {
         result.cpuProfileTop = summarizeCpuProfile(profile);
       }
       result.loaded = true;
-      result.memoryLogs = events.console.filter((l) => /\[Memory\]|\[stream\]|\[useIfc\]|\[GeomStream\]|\[GpuOnly\]|\[source-compaction\]/.test(l)).slice(-60);
+      result.memoryLogs = events.console.filter((l) => /\[Memory\]|\[stream\]|\[useIfc\]|\[GeomStream\]|\[GpuOnly\]|\[source-compaction\]|\[unbounded\]|WebGPU|validation/i.test(l)).slice(-80);
       const t = outcome.timings;
       result.timings = {
         firstFrameMs: t.firstFrameMs !== null ? Math.round(t.firstFrameMs) : null,
@@ -287,6 +290,11 @@ export async function runGigabyteProbe(opts) {
         console.warn(`[gigabyte-probe] SCENE_STATS evaluation failed: ${err?.message ?? err}`);
         return null;
       });
+      result.unboundedIndex = await waitForUnboundedIndexReady(page, Math.max(opts.timeoutSec, 600) * 1000);
+      if (result.unboundedIndex) {
+        await new Promise((r) => setTimeout(r, 800));
+        await sampler.sampleNow();
+      }
       if (opts.screenshot) {
         try {
           const shotPath = resolve(opts.screenshot);
@@ -299,8 +307,6 @@ export async function runGigabyteProbe(opts) {
         try { result.multiAngle = await captureMultiAngleScreenshots(page, opts.screenshotsDir); }
         catch (error) { result.multiAngle = { ok: false, error: error.message }; }
       }
-      result.unboundedIndex = await waitForUnboundedIndexReady(page, Math.max(opts.timeoutSec, 600) * 1000);
-      if (result.unboundedIndex) await sampler.sampleNow();
       result.checks = await runInteractivityChecks(page, {
         orbitFrames: opts.orbitFrames, zoomFrames: opts.zoomFrames ?? 0,
         guids: effectiveGuids, sampleIds: effectiveSampleIds,
@@ -308,6 +314,8 @@ export async function runGigabyteProbe(opts) {
       });
       const latePick = await runLateOffsetPickCheck(page, effectiveSampleIds);
       if (latePick) result.checks.lateOffsetPick = latePick;
+      result.memoryLogs = events.console.filter((l) => /\[Memory\]|\[stream\]|\[useIfc\]|\[GeomStream\]|\[GpuOnly\]|\[source-compaction\]|\[unbounded\]|WebGPU|validation/i.test(l)).slice(-80);
+      const coldClosed = events.closed;
       if (opts.warmReopen) {
         try {
           result.warmReopen = await runWarmReopenCheck({
@@ -320,7 +328,7 @@ export async function runGigabyteProbe(opts) {
       }
       const lost = events.deviceLost ?? deviceLossLine(events.console);
       if (lost) result.deviceLost = lost;
-      result.ok = !events.crashed && !events.closed && !lost && !result.screenshotError
+      result.ok = !events.crashed && !coldClosed && !lost && !result.screenshotError
         && (!result.screenshotStats || result.screenshotStats.ok)
         && (!result.multiAngle || result.multiAngle.ok)
         && (!result.warmReopen || result.warmReopen.ok)

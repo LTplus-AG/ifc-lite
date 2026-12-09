@@ -107,7 +107,8 @@ export async function driveFullBackgroundScan(args: {
           d.voidKeys.buffer, d.voidVals.buffer, d.styleKeys.buffer, d.styleVals.buffer,
           d.matKeys.buffer, d.matVals.buffer, d.tileKeys.buffer, d.tileProductIds.buffer,
         ];
-        void opfs.call('appendScan', d, transfers).then(
+        const { kind: _ignoredKind, ...batchPayload } = d;
+        void opfs.call('appendScan', batchPayload, transfers).then(
           () => { if (!isDisposed()) worker.postMessage({ kind: 'credit', count: 1 }); },
           (err) => reject(err),
         );

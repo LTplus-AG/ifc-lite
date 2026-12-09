@@ -48,6 +48,7 @@ export interface UnboundedHlodBoxRecord {
   min: readonly [number, number, number];
   max: readonly [number, number, number];
   rgba8: number;
+  sampleProductId?: number;
 }
 
 export interface ResidentFlatPageGpu {

@@ -26,7 +26,7 @@ export interface SyncAccessHandleLike {
 }
 
 export const SST_PAGE_BYTES = 64 * 1024;
-const MAX_MERGE_FANIN = 48;
+const MAX_MERGE_FANIN = 64;
 
 interface RunSpan {
   offset: number;
@@ -93,7 +93,7 @@ export class SortedU32PairTable {
   private bufCount = 0;
   private runWritePos = 0;
   private totalRecords = 0;
-  private fences = new Uint32Array(0);
+  private fences: Uint32Array = new Uint32Array(0);
   private readonly pageScratch = new Uint32Array(SortedU32PairTable.RECORDS_PER_PAGE * 2);
   private readonly pageScratchBytes = new Uint8Array(this.pageScratch.buffer);
 

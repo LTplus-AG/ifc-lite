@@ -13,7 +13,7 @@
 
 import type { UnboundedHlodBoxRecord } from './unbounded-tile-types.js';
 
-const BOX_STRIDE_BYTES = 28; // min f32x3 (12) + max f32x3 (12) + rgba8 u32 (4)
+const BOX_STRIDE_BYTES = 32; // min f32x3 (12) + max f32x3 (12) + rgba8 u32 (4) + sampleProductId u32 (4)
 const MAX_HLOD_BOXES = 131_072;
 
 // 24 vertices (6 faces × 4 corners) with outward unit normals; 36 u16 indices.
@@ -106,8 +106,8 @@ export class UnboundedHlodBoxes {
     let n = 0;
     for (let i = 0; i < total; i++) {
       const b = this.boxes[i]!;
-      if (residentTileIds.has(b.tileId)) continue;
-      const base = n * 7;
+      if (residentTileIds.has(b.tileId) || b.max[0] <= b.min[0]) continue;
+      const base = n * 8;
       f32[base] = b.min[0] - ox;
       f32[base + 1] = b.min[1] - oy;
       f32[base + 2] = b.min[2] - oz;
@@ -115,6 +115,7 @@ export class UnboundedHlodBoxes {
       f32[base + 4] = b.max[1] - oy;
       f32[base + 5] = b.max[2] - oz;
       u32[base + 6] = b.rgba8 >>> 0;
+      u32[base + 7] = (b.sampleProductId ?? 0) >>> 0;
       n++;
     }
     this.drawCount = n;

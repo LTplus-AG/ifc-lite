@@ -163,8 +163,11 @@ export function analyzePngNonBlank(pngPath) {
       else if (filter === 4) rec = (v + paeth(a, b, c)) & 0xff;
       cur[x] = rec;
     }
-    if ((y & 3) === 0) {
-      for (let px = 0; px < width; px += 4) {
+    const inCenterY = y >= Math.floor(height * 0.2) && y < Math.floor(height * 0.8);
+    if (inCenterY && (y & 3) === 0) {
+      const xStart = Math.floor(width * 0.2);
+      const xEnd = Math.floor(width * 0.8);
+      for (let px = xStart; px < xEnd; px += 4) {
         const i = px * bpp;
         // Quantize RGB to 4-bit buckets so slight sky gradients group together while geometry stands out.
         const key = ((cur[i] >> 4) << 8) | ((cur[i + 1] >> 4) << 4) | (cur[i + 2] >> 4);
@@ -250,6 +253,7 @@ export async function runWarmReopenCheck({
   }
   const url = cleanQuery ? `${baseUrl}/?${cleanQuery}` : `${baseUrl}/`;
   const warmPage = await openViewerPage(context, url);
+  await warmPage.setViewportSize({ width: 1600, height: 900 }).catch(() => { /* swallow-ok: viewport already set */ });
   if (placeholder !== warmPage && !placeholder.isClosed()) {
     await placeholder.close().catch(() => { /* swallow-ok: placeholder cleanup */ });
   }

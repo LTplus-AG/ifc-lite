@@ -9,7 +9,6 @@ export interface TransferableWorkerScope {
 }
 
 export function postWorkerMessage(message: unknown, transfer?: Transferable[]): void {
-  const scope: TransferableWorkerScope = self;
-  if (transfer && transfer.length > 0) scope.postMessage(message, transfer);
-  else scope.postMessage(message);
+  if (transfer && transfer.length > 0) self.postMessage(message, { transfer });
+  else self.postMessage(message);
 }

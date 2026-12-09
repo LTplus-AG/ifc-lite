@@ -27,8 +27,8 @@ import type {
 import { EntityBlockIndex, type SerializedEntityBlocks } from './entity-block-index.js';
 import { postWorkerMessage } from './worker-post.js';
 
-const SUB_BATCH_PRODUCTS = 256;
-const MAX_CLOSURE_BYTES = 12 * 1024 * 1024; // Hard pre-read byte cap per sub-batch
+const SUB_BATCH_PRODUCTS = 64;
+const MAX_CLOSURE_BYTES = 32 * 1024 * 1024; // Hard pre-read byte cap per sub-batch (installed arena stays < 4 MiB)
 const SPARSE_ARENA_RESERVE = 24 * 1024 * 1024;
 const MAX_EXPAND_HOPS = 12;
 
@@ -54,7 +54,7 @@ let api: IfcAPI | null = null;
 let blockIndex: EntityBlockIndex | null = null;
 let fileHandle: File | null = null;
 let preambleBytes: Uint8Array | null = null;
-let knownRepMaps = new Uint32Array(0);
+let knownRepMaps: Uint32Array = new Uint32Array(0);
 let lengthScale = 1.0;
 let planeAngleToRadians = Math.PI / 180;
 let rtcZup: [number, number, number] = [0, 0, 0];
@@ -91,6 +91,35 @@ async function handleInit(msg: {
 function updateBlocks(blocks: SerializedEntityBlocks, repMaps: Uint32Array): void {
   blockIndex = EntityBlockIndex.fromSerialized(blocks);
   knownRepMaps = repMaps;
+}
+
+function packFlatPages(pages: UnboundedTilePagePayload[]): UnboundedTilePagePayload[] {
+  if (pages.length <= 1) return pages;
+  const out: UnboundedTilePagePayload[] = [];
+  const MAX_VERTS = 65535;
+  let i = 0;
+  while (i < pages.length) {
+    let verts = 0, idxs = 0, j = i;
+    while (j < pages.length && verts + pages[j]!.vertexCount <= MAX_VERTS) {
+      verts += pages[j]!.vertexCount;
+      idxs += pages[j]!.indices.length;
+      j++;
+    }
+    if (j === i + 1) { out.push(pages[i]!); i = j; continue; }
+    const vBuf = new Uint8Array(verts * 20);
+    const iBuf = new Uint16Array(idxs);
+    let vBase = 0, iBase = 0;
+    for (let k = i; k < j; k++) {
+      const p = pages[k]!;
+      vBuf.set(p.vertices, vBase * 20);
+      for (let m = 0; m < p.indices.length; m++) iBuf[iBase + m] = (p.indices[m]! + vBase) & 0xffff;
+      vBase += p.vertexCount;
+      iBase += p.indices.length;
+    }
+    out.push({ vertices: vBuf, indices: iBuf, vertexCount: verts });
+    i = j;
+  }
+  return out;
 }
 
 function packVoidArgs(
@@ -276,8 +305,8 @@ async function handleMeshTile(msg: {
     originYup: msg.originYup,
     boundsMin: Number.isFinite(minX) ? [minX, minY, minZ] : msg.originYup,
     boundsMax: Number.isFinite(maxX) ? [maxX, maxY, maxZ] : msg.originYup,
-    opaquePages,
-    transparentPages,
+    opaquePages: packFlatPages(opaquePages),
+    transparentPages: packFlatPages(transparentPages),
     productIds,
     productColors,
     prototypes: allProtos,
@@ -287,8 +316,8 @@ async function handleMeshTile(msg: {
   };
 
   const transfers: Transferable[] = [productIds.buffer, productColors.buffer];
-  for (const pg of opaquePages) transfers.push(pg.vertices.buffer, pg.indices.buffer);
-  for (const pg of transparentPages) transfers.push(pg.vertices.buffer, pg.indices.buffer);
+  for (const pg of payload.opaquePages) transfers.push(pg.vertices.buffer, pg.indices.buffer);
+  for (const pg of payload.transparentPages) transfers.push(pg.vertices.buffer, pg.indices.buffer);
   for (const pr of allProtos) transfers.push(pr.vertices.buffer, pr.indices.buffer, pr.localBounds.buffer);
   for (const ig of instancedGroups) transfers.push(ig.instances.buffer);
 

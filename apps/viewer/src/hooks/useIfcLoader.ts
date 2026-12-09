@@ -1269,6 +1269,7 @@ export function useIfcLoader() {
       // Initialize geometry processor first (WASM init is fast if already loaded)
       // Reuses the merge-layers snapshot taken above for the cache key so the
       // key and the WASM tessellation always agree (issues #540, #1107).
+      let globalPlanArmed = false; // the pool armed the global instance plan for this load (exact kernel)
       const geometryProcessor = new GeometryProcessor({
         // Auto-low vertex density for heavy models (or `?geomTier=` override);
         // `undefined` keeps the engine default (medium, full-density curves).
@@ -1293,7 +1294,7 @@ export function useIfcLoader() {
         // express-id offset, so the shards this produces have somewhere to
         // go.
         enableInstancing: true,
-      }); configureGlobalInstancing(geometryProcessor, { recordArm: target.kind === 'primary' }); // the plan's flag incl. its PostHog ramp, for this load's pool only
+      }); configureGlobalInstancing(geometryProcessor, { recordArm: target.kind === 'primary', onDecision: (ran) => { globalPlanArmed = ran; } }); // the plan's flag incl. its PostHog ramp, for this load's pool only
       // Armed BEFORE init() so an engine-init failure still frees whatever the
       // partially-initialised bridge allocated (dispose() is a no-op when it
       // allocated nothing).
@@ -1746,9 +1747,11 @@ export function useIfcLoader() {
                     percent: progressPercent
                   });
                 }
-                // #7955: only retained shard-only batches publish bounds and a first
-                // frame here. Exact keeps its original flat-batch throttle.
-                if (geometryKernel.kind === 'retained' && event.meshes.length === 0 && (event.instancedShards?.length ?? 0) > 0) {
+                // #7955: retained shard-only batches publish bounds and a first frame here. Under the
+                // global instance plan an exact load publishes its first one, before any flat mesh: an
+                // all-instanced scene has no flat batch to do it. Exact keeps its flat-batch throttle after.
+                if (event.meshes.length === 0 && (event.instancedShards?.length ?? 0) > 0 && (geometryKernel.kind === 'retained'
+                  || (globalPlanArmed && firstAppendGeometryBatchMs === null && pendingMeshes.length === 0))) {
                   if (firstAppendGeometryBatchMs === null) {
                     firstAppendGeometryBatchMs = trace.milestone('geometry.firstAppend');
                   }

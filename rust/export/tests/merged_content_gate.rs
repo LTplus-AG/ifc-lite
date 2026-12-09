@@ -1969,7 +1969,8 @@ fn a_unified_property_set_respects_product_shape_retention_12718() {
             if shared {
                 extra.push(format!("#41=IFCWALL('{}',$,'Shared',$,$,#30,#50,$,$);", guid("shared")));
             }
-            wall("3.", &extra)
+            // The same shape, so the wall unifies: a differing one would keep it apart (#13040).
+            wall("5.", &extra)
         };
         let (baseline, _) = merge(&pair(first.clone(), later_wall("$")), &ifc4());
         assert_eq!(lines_of(&baseline, "IFCPRODUCTDEFINITIONSHAPE").len(), 1 + usize::from(shared), "{baseline}");
@@ -1982,4 +1983,13 @@ fn a_unified_property_set_respects_product_shape_retention_12718() {
             assert_eq!(out, baseline, "shared={shared}, member={member}");
         }
     }
+    // A later wall whose shape differs is kept apart with that shape (#13040): the lining still unifies, its aspect is withheld.
+    let mut extra = lining("#71", "rl2");
+    extra.push("#71=IFCSHAPEASPECT((#51),'Lining',$,.T.,#50);".into());
+    let (apart, _) = merge(&pair(first, wall("3.", &extra)), &ifc4());
+    assert_eq!(lines_of(&apart, "IFCWALL").len(), 2, "{apart}");
+    assert_eq!(lines_of(&apart, "IFCPRODUCTDEFINITIONSHAPE").len(), 2, "{apart}");
+    assert_eq!(lines_of(&apart, "IFCDOORLININGPROPERTIES").len(), 1, "{apart}");
+    assert!(lines_of(&apart, "IFCSHAPEASPECT").is_empty(), "{apart}");
+    assert!(dangling(&apart).is_empty(), "{:?}\n{apart}", dangling(&apart));
 }

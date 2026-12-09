@@ -39,6 +39,12 @@ export function computeBounds(meshes: MeshData[]): Bounds | null {
 }
 
 /** `meshes` without the given entities' meshes; `meshes` itself when none are given (#10264). */
+export function unionBounds(a: Bounds | null, b: Bounds): Bounds {
+  if (!a) return b;
+  return { min: { x: Math.min(a.min.x, b.min.x), y: Math.min(a.min.y, b.min.y), z: Math.min(a.min.z, b.min.z) },
+    max: { x: Math.max(a.max.x, b.max.x), y: Math.max(a.max.y, b.max.y), z: Math.max(a.max.z, b.max.z) } };
+}
+
 export function withoutIds(meshes: MeshData[], ids: ReadonlySet<number> | null | undefined): MeshData[] {
   return ids && ids.size > 0 ? meshes.filter((mesh) => !ids.has(mesh.expressId)) : meshes;
 }

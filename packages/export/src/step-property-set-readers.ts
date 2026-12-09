@@ -19,7 +19,7 @@
 
 import type { IfcDataStore, IfcAttributeValue, EntityExtractor } from '@ifc-lite/parser';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
-import { decodeIfcString, generateIfcGuid, stepStringLiteralEnd, type RandomSource } from '@ifc-lite/encoding';
+import { decodeIfcString, stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { createSourceRefReader, decodeRange } from './source-ref-bounds.js';
 import { findLengthUnitReference, normalizeMapUnitName } from './step-map-unit.js';
 import { authoredEntityRefs, type EffectiveEntityIndex } from './effective-index.js';
@@ -380,15 +380,6 @@ export function resolveFallbackOwnerHistoryRef(ctx: PropertySetContext, willBeEm
     ctx.ownerHistory.fallbackRef = firstWrittenOwnerHistoryRef(ctx.dataStore.entityIndex.byType.get('IFCOWNERHISTORY'), (id) => isWrittenOwnerHistory(id, willBeEmitted, effective), 0);
   }
   return ctx.ownerHistory.fallbackRef;
-}
-
-/**
- * Generate a new IFC GlobalId (22 character base64). `random` is the
- * export's optional seeded source (`StepExportOptions.guidRandom`);
- * undefined keeps the default random path.
- */
-export function generateGlobalId(random?: RandomSource): string {
-  return generateIfcGuid(random);
 }
 
 /**

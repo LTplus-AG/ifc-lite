@@ -162,6 +162,7 @@ export const scheduleRu = {
   "schedule.generateDialog.taskRangeSingle": "Первая задача: {first}",
   "schedule.generateDialog.taskRangeMultiple": "Первая задача: {first} · последняя: {last}",
   "schedule.generateDialog.noGroupsMatch": "Нет групп, соответствующих текущим параметрам — измените стратегию или отключите параметр \"Пропустить пустые группы\".",
+  "schedule.generateDialog.datesOutOfRange": "Эти даты нельзя запланировать. Проверьте год начала или уменьшите число дней на группу или задержку.",
   "schedule.generateDialog.cancel": "Отменить",
   "schedule.generateDialog.notAvailableForModel": "Для данной модели недоступно",
   "schedule.emptyState.loadModelTitle": "Загрузить модель с IfcTasks",

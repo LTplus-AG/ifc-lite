@@ -106,7 +106,14 @@ export async function runOne({ baseUrl, manifest, timeoutMs, frames, skipGc = fa
     // A crash between load and the end of the interactions must not leave this interval keeping the process alive.
     if (after) await after.stop().catch(() => null);
     result.pageErrors = session.events.pageErrors.slice(0, 20);
-    await session.close();
+    const cleanup = await session.close();
+    result.chromeLeak = cleanup.contextLeaked || cleanup.leakedPids.length
+      ? { profileDir: cleanup.profileDir, contextLeaked: cleanup.contextLeaked, pids: cleanup.leakedPids } : null;
+    if (result.chromeLeak) {
+      result.status = 'error';
+      result.failure = { kind: 'harness-chrome-leak', detail: cleanup.contextLeaked
+        ? 'owned CDP browser context survived close' : `owned Chrome processes survived cleanup: ${cleanup.leakedPids.join(',')}` };
+    }
   }
 }
 

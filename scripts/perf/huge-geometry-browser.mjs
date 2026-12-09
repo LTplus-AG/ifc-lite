@@ -71,6 +71,22 @@ export function gpuArgs() {
     '--no-first-run', '--hide-scrollbars', '--enable-precise-memory-info'];
 }
 
+/** Race an operation against a Node-side deadline, closing only its owning context on expiry. */
+async function withLoadDeadline(operation, { timeoutMs, context, onTimeout = () => {} }) {
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new Error('load timeout must be a positive finite number');
+  let timer;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => {
+      const result = { ok: false, timedOut: `hard per-load timeout after ${Math.round(timeoutMs / 1000)} s`, harnessTimeout: true };
+      onTimeout();
+      void Promise.resolve().then(() => context.close()).catch(() => {});
+      resolve(result);
+    }, timeoutMs);
+  });
+  try { return await Promise.race([Promise.resolve().then(operation), timeout]); }
+  finally { clearTimeout(timer); }
+}
+
 /**
  * `HUGE_GEOMETRY_GLOBALS="__IFC_LITE_X=1,__IFC_LITE_Y=0"` sets viewer perf
  * globals before boot, so one build can A/B a runtime flag (spike lanes).
@@ -105,9 +121,21 @@ export async function launchGpu({ viewport = VIEWPORT, extraInit = [] } = {}) {
     async close() {
       try { await bounded(context.close(), 30000, 'browser close'); }
       catch (err) { console.warn(`huge-geometry: browser close: ${err.message}`); }
+      const contextLeaked = browser ? browser.contexts().includes(context) : false;
       // A CDP-attached browser stays up for the next run: close() only disconnects it, which lets node exit.
       if (browser) { try { await browser.close(); } catch (err) { console.warn(`huge-geometry: CDP disconnect: ${err.message}`); } }
+      const deadline = Date.now() + 5000;
+      let leakedPids = browser ? [] : chromePids(profileDir);
+      while (leakedPids.length && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        leakedPids = chromePids(profileDir);
+      }
+      if (contextLeaked || leakedPids.length) {
+        console.error(`huge-geometry: Chrome leak for owned profile ${profileDir}: ${contextLeaked ? 'CDP context survived close' : leakedPids.join(',')}`);
+        return { contextLeaked, leakedPids, profileDir };
+      }
       rmSync(profileDir, { recursive: true, force: true });
+      return { contextLeaked: false, leakedPids, profileDir };
     } };
 }
 
@@ -213,7 +241,7 @@ export async function loadModel(session, baseUrl, files, { timeoutMs, url = null
   });
   if (isSoftwareAdapter(adapter)) throw Object.assign(new Error(`software or missing WebGPU adapter: ${JSON.stringify(adapter)}`), { fatal: true });
   const started = Date.now();
-  let settled = false, continued = 0;
+  let settled = false, deadlineExpired = false, continued = 0;
   // Windows Chrome (PC, CDP) reads uploads by Windows path, and Playwright stats paths on the Node
   // side, so set the converted paths on the input straight through CDP.
   let target = page;
@@ -229,7 +257,7 @@ export async function loadModel(session, baseUrl, files, { timeoutMs, url = null
   const loading = openAndWaitInteractive(target, files, { timeoutMs }).then((v) => { settled = true; return { ok: true, value: v }; },
     (err) => { settled = true; return { ok: false, error: err }; });
   const watchdog = (async () => {
-    while (!settled) {
+    while (!settled && !deadlineExpired) {
       await new Promise((r) => setTimeout(r, 1000));
       if (settled) return null;
       if (events.crashed || events.closed) return { ok: false, crashed: true };
@@ -251,9 +279,14 @@ export async function loadModel(session, baseUrl, files, { timeoutMs, url = null
     }
     return null;
   })();
-  const first = await Promise.race([loading, watchdog.then((w) => w ?? loading)]);
+  const first = await withLoadDeadline(
+    () => Promise.race([loading, watchdog.then((w) => w ?? loading)]),
+    { timeoutMs, context, onTimeout: () => { deadlineExpired = true; } },
+  );
   const out = { adapter, memoryDialogContinued: continued, wallMs: Date.now() - started };
   if (first.ok) return { ...out, ok: true, timings: first.value };
+  if (first.harnessTimeout || first.timedOut) return { ...out, ok: false,
+    failure: { kind: 'harness-load-timeout', detail: first.timedOut }, notices: [], lastSnap: session.lastSnap ?? null };
   // Bounded: after a timeout the page's main thread may still be blocked.
   const notices = await withTimeout(page.evaluate(NOTICES).catch(() => []), 10000, () => []);
   // A rejected load is a timeout only when it says so (a destroyed context or an upload failure is not).

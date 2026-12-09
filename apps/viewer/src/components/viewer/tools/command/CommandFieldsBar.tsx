@@ -84,6 +84,7 @@ export function CommandFieldsBar({ measuring = false }: { measuring?: boolean } 
               <HudValueField
                 ref={measuring ? undefined : (handle) => { handles.current[index] = handle; }}
                 value={current ?? 0}
+                accepts={field.accepts ? (next) => field.accepts!(next, gesture, ctx) : undefined}
                 onChange={(next) => { if (current !== null || next !== 0) writeCommandField(index, next); }}
                 onSubmit={() => { commitCommand(); }}
                 onTab={(shift) => { requestFieldEdit(shift ? previousShown(fields, gesture, ctx, index) : (index + 1) % fields.length); }}

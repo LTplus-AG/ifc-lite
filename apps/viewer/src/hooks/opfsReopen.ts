@@ -51,7 +51,7 @@ import { compactGeometryExpected } from '../utils/compactGeometryLoad.js';
 import { resolveLoadTessellationTier } from '../store/constants.js';
 import { decideCacheHit } from './cacheTier.js';
 import { defineLazyOnDemandMaps, lazyOnDemandMapsBuilder } from './ifcCacheDecodeStore.js';
-import { attestAdoptedShards, uploadSnapshotShards, waitRendererReady } from './sceneSnapshotLoad.js';
+import { attestAdoptedShards, commitOpfsSceneSnapshot, waitRendererReady } from './sceneSnapshotLoad.js';
 import { computeHeadHash, type OpfsManifestEntry } from '../services/opfs-cache/opfs-format.js';
 import {
   deleteOpfsSnapshotEntry,
@@ -106,18 +106,14 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
   if (file.size < OPFS_MIN_BYTES || file.size > OPFS_MAX_BYTES) return 'miss';
   if (isDefiniteOpfsMissSync(file)) return 'miss';
 
-  let adoption: object | null = null;
-  let committedDirect = false;
+  let committedAdoption: object | null = null;
   let beginLoadThrew = false;
   let typeToken: object | null = null;
   let matchedEntryKey: string | null = null;
 
   const cleanupOnMiss = async (purge: boolean) => {
-    if (committedDirect) clearDirectSnapshotOwner({ modelId });
-    else {
-      if (typeToken) clearSnapshotTypeIndex(typeToken);
-      if (adoption) getGlobalRenderer()?.getScene().abandonSceneSnapshot(adoption);
-    }
+    if (committedAdoption) clearDirectSnapshotOwner({ modelId, adoption: committedAdoption });
+    if (typeToken) clearSnapshotTypeIndex(typeToken);
     if (purge && matchedEntryKey) await deleteOpfsSnapshotEntry(matchedEntryKey);
   };
 
@@ -240,11 +236,15 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
       return 'miss';
     }
 
+    if (!await renderer.prepareDirectSnapshotPicking(decodedGpu.instancedShards.length > 0)) return isStale() ? 'stale' : 'miss';
+    if (isStale()) return 'stale';
+
     // Validate & install snapshot type index BEFORE `beginLoad(true)` so an unusable
     // type index or unmounted viewport returns `'miss'` without wiping the open primary model.
     typeToken = {};
     const typeOk = await installSnapshotTypeIndex(typeToken, host.typeIndex);
-    if (!typeOk || isStale()) {
+    if (!typeOk || isStale() || getGlobalRenderer() !== renderer
+      || renderer.getGPUDevice() !== device || renderer.getPipeline() !== pipeline) {
       await cleanupOnMiss(false);
       return isStale() ? 'stale' : 'miss';
     }
@@ -256,24 +256,16 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     const supplyMoved = () => instancedShardModelEpoch(modelId) !== supply.epoch;
 
     setProgress({ phase: 'Loading from cache', percent: 15 });
-    updateModel(modelId, { sourceFingerprint: `${file.name}:${entry.sampledFingerprint}` });
-
     setGeometryResult(null);
-    adoption = trace.span(
-      'scene.snapshotAdopt',
-      () => scene.adoptSceneSnapshot(decodedGpu.snapshot, device, pipeline),
-      { batches: decodedGpu.snapshot.batches.length, compactPages: decodedGpu.snapshot.compactPages?.length ?? 0 },
-    );
-    if (!adoption) {
+    committedAdoption = commitOpfsSceneSnapshot(renderer, device, pipeline, decodedGpu, modelId, trace);
+    if (!committedAdoption) {
       await cleanupOnMiss(false);
       return 'miss';
     }
-    scene.commitDirectSnapshot?.(adoption, 0);
-    committedDirect = true;
-    registerDirectSnapshotOwner({ modelId, adoption, fit: host, typeToken });
+    registerDirectSnapshotOwner({ modelId, adoption: committedAdoption, fit: host, typeToken });
+    updateModel(modelId, { sourceFingerprint: `${file.name}:${entry.sampledFingerprint}` });
     trace.milestone('scene.snapshotAdopted');
 
-    const shardsUploaded = uploadSnapshotShards(scene, device, modelId, decodedGpu.instancedShards);
     const camera = renderer.getCamera();
     camera.reset();
     fitCameraToSnapshot(renderer, host);
@@ -298,7 +290,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     }
 
     setGeometryResult(geometryResult);
-    attestAdoptedShards(modelId, { shards: decodedGpu.instancedShards, shardsUploaded }, supply);
+    attestAdoptedShards(modelId, { shards: decodedGpu.instancedShards, shardsUploaded: true }, supply);
     publishMetadataAtMark(modelId, dataStore, firstVisible, trace, isStale);
 
     await trace.span('load.finalize', () => finalizeModel(

@@ -60,7 +60,7 @@ export type OpfsFastReopenHandler = (params: OpfsFastReopenHookParams) => Promis
 
 let handler: OpfsFastReopenHandler | null = null;
 
-export function registerOpfsFastReopen(fn: OpfsFastReopenHandler): void {
+export function registerOpfsFastReopen(fn: OpfsFastReopenHandler | null): void {
   handler = fn;
 }
 

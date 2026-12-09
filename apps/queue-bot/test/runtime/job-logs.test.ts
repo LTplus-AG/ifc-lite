@@ -5,6 +5,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { EXCERPT_LINES, HEAD_BYTES, MAX_READ_BYTES, TAIL_BYTES, TAIL_LINES, excerptAroundFirstFailure, readJobLog, scrub } from '../../src/github/job-logs.js';
+import { classifyJob } from '../../src/core/classify.js';
+import { POLICY, job } from '../helpers.js';
 import { API, harness, TOKEN } from '../github/fake-github.js';
 
 const ts = (i: number) => `2026-12-01T10:00:${String(i % 60).padStart(2, '0')}.1234567Z`;
@@ -115,6 +117,25 @@ const BLOB = 'https://results.blob.example.test/logs/job-5.txt?sv=1&sig=SIGNED';
 const LOG_137 = log(['Run .sandbox/job.sh', 'simulated oom', '##[error]Process completed with exit code 137.', 'Cleaning up orphan processes']);
 
 describe('readJobLog', () => {
+  it.each([
+    ['Viewer E2E smoke (1/8)', '##[error]Process completed with exit code 137.', 'infra'],
+    ['Node scripts tests (shard 2/2)', "  error: 'Command failed: git status --porcelain'", 'flake-suspect'],
+  ])('classifies %s using a diagnostic between the excerpt window and the tail', async (name, diagnostic, expectedClass) => {
+    const { gh, client } = harness();
+    const lines = [
+      'Error: first marker',
+      ...Array<string>(EXCERPT_LINES + TAIL_LINES).fill('test output'),
+      diagnostic,
+      '##[error]Process completed with exit code 1.',
+      ...Array<string>(TAIL_LINES).fill('retry and cleanup output'),
+    ];
+    gh.on('GET', `${API}/actions/jobs/5/logs`, { status: 200, body: log(lines) });
+    const result = await readJobLog(client, API, 5);
+    if (!result.ok) throw new Error(result.detail);
+    expect(result.excerpt.split('\n')).toContain(diagnostic);
+    expect(classifyJob(job(name, 'failure', { failedStep: 'Run tests', logExcerpt: result.excerpt }), POLICY).class).toBe(expectedClass);
+  });
+
   it('takes the 302 by hand and fetches the signed blob without credentials or GitHub headers', async () => {
     const { gh, client } = harness();
     gh.on('GET', `${API}/actions/jobs/5/logs`, { status: 302, headers: { location: BLOB } });

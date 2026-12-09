@@ -176,7 +176,8 @@ export function unpackSortedRelationshipGraph(
   return relationshipGraphFromEdges(forward, inverse);
 }
 
-const utf8Decoder = new TextDecoder();
+// Each snapshot string stores literal text, including a leading U+FEFF.
+const utf8Decoder = new TextDecoder('utf-8', { ignoreBOM: true });
 
 function decodeUtf8Fast(data: Uint8Array, start: number, end: number): string {
   const len = end - start;

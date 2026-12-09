@@ -51,6 +51,12 @@ fn on_plane(p: &ImplicitPoint, t: &Tri) -> bool {
     orient3d(p, &ImplicitPoint::Explicit(t[0]), &ImplicitPoint::Explicit(t[1]),
         &ImplicitPoint::Explicit(t[2])) == Sign::Zero
 }
+fn on_plane_cached(p: &ImplicitPoint, lam: &interval::IvLam, t: &Tri) -> bool {
+    if let Some(s) = interval::indirect_orient3d(&lam.0, lam.1, t[0], t[1], t[2]) {
+        return s == Sign::Zero;
+    }
+    on_plane(p, t)
+}
 fn validate_one(t: &Tri, s: &Supported) -> Option<Validated> {
     if !charge() { return None; }
     let c = &s.constraint;
@@ -86,14 +92,64 @@ pub(super) fn order(p: &ImplicitPoint, q: &ImplicitPoint) -> Ordering {
         Sign::Negative => Ordering::Less, Sign::Positive => Ordering::Greater, Sign::Zero => Ordering::Equal,
     }
 }
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn cmp_cached_pair(
+    p: &ImplicitPoint, piv: &interval::IvLam, pfix: &std::cell::OnceCell<Option<crate::kernel::fixed::Lam>>,
+    q: &ImplicitPoint, qiv: &interval::IvLam, qfix: &std::cell::OnceCell<Option<crate::kernel::fixed::Lam>>,
+) -> Ordering {
+    let s = interval::cmp_lex_from_lam_iv(piv, qiv)
+        .or_else(|| {
+            budget::note_escalation();
+            let lp = pfix.get_or_init(|| crate::kernel::fixed::cached_lambda(p));
+            let lq = qfix.get_or_init(|| crate::kernel::fixed::cached_lambda(q));
+            match (lp.as_ref(), lq.as_ref()) {
+                (Some(a), Some(b)) => crate::kernel::fixed::cmp_lex_from_lam(a, b)
+                    .or_else(|| crate::kernel::fixed::cmp_lex(p, q)),
+                _ => crate::kernel::fixed::cmp_lex(p, q),
+            }
+        })
+        .unwrap_or_else(|| crate::kernel::rational::cmp_lex(p, q));
+    match s {
+        Sign::Negative => Ordering::Less, Sign::Positive => Ordering::Greater, Sign::Zero => Ordering::Equal,
+    }
+}
+fn cmp_lam_iv_or_order(p: &ImplicitPoint, piv: &interval::IvLam, q: &ImplicitPoint, qiv: &interval::IvLam) -> Ordering {
+    if let Some(s) = interval::cmp_lex_from_lam_iv(piv, qiv) {
+        return match s {
+            Sign::Negative => Ordering::Less, Sign::Positive => Ordering::Greater, Sign::Zero => Ordering::Equal,
+        };
+    }
+    order(p, q)
+}
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn canonical_cached(points: &mut Vec<ImplicitPoint>) -> Option<Vec<interval::IvLam>> {
+    if !charge() { return None; }
+    let n = points.len();
+    if n <= 1 {
+        return Some(points.iter().map(interval::ilambda_cached).collect());
+    }
+    let lams: Vec<interval::IvLam> = points.iter().map(interval::ilambda_cached).collect();
+    let fixed: Vec<std::cell::OnceCell<Option<crate::kernel::fixed::Lam>>> =
+        (0..n).map(|_| std::cell::OnceCell::new()).collect();
+    let mut idx: Vec<usize> = (0..n).collect();
+    // Stable index sort using cached interval/fixed lambdas preserves the exact
+    // total order and escalation discipline without recomputing TPI lambdas O(n log n) times.
+    idx.sort_by(|&a, &b| cmp_cached_pair(&points[a], &lams[a], &fixed[a], &points[b], &lams[b], &fixed[b]));
+    if budget::tripped() { return None; }
+    idx.dedup_by(|&mut a, &mut b| {
+        cmp_cached_pair(&points[a], &lams[a], &fixed[a], &points[b], &lams[b], &fixed[b]) == Ordering::Equal
+    });
+    if budget::tripped() { return None; }
+    let mut old_pts: Vec<Option<ImplicitPoint>> = points.drain(..).map(Some).collect();
+    let mut out_lams = Vec::with_capacity(idx.len());
+    for i in idx {
+        points.push(old_pts[i].take().expect("unique index"));
+        out_lams.push(lams[i]);
+    }
+    Some(out_lams)
+}
 fn canonical(points: &mut Vec<ImplicitPoint>) -> bool {
-    if !charge() { return false; }
-    // The comparator remains a total exact order even if its predicates trip
-    // the budget. Check immediately after this finite noninterruptible sort.
-    points.sort_by(order);
-    if budget::tripped() { return false; }
-    points.dedup_by(|a,b| cmp_lex(a,b) == Sign::Zero);
-    !budget::tripped()
+    canonical_cached(points).is_some()
 }
 
 /// Validate each spatially candidate support at most once, before crossing
@@ -165,15 +221,43 @@ pub(super) fn build(tris: &[Tri], raw: &[Vec<RawSeg>], cop: &[Vec<SupportedClip>
     out
 }
 
+/// Canonicalized generated crossing set shared across every operand in an
+/// arrangement so N-ary unions sort and build its broadphase once, not N times.
+pub(super) struct PreparedGenerated {
+    points: Vec<ImplicitPoint>,
+    lambdas: Vec<interval::IvLam>,
+    boxes: Vec<Option<crate::kernel::broadphase::Aabb>>,
+    candidates: broadphase::Candidates,
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(super) fn prepare_generated(generated: &[ImplicitPoint]) -> Option<PreparedGenerated> {
+    if generated.is_empty() || budget::tripped() { return None; }
+    let mut points = generated.to_vec();
+    let lambdas = canonical_cached(&mut points)?;
+    let boxes: Vec<Option<crate::kernel::broadphase::Aabb>> = points
+        .iter()
+        .zip(&lambdas)
+        .map(|(p, l)| broadphase::Candidates::point_box(p, l))
+        .collect();
+    let candidates = broadphase::Candidates::from_point_boxes(boxes.clone());
+    Some(PreparedGenerated { points, lambdas, boxes, candidates })
+}
+
 /// A crossing generated on B may lie on A's existing seam too. Explicitly pass
 /// that exact point to every supported constraint that contains it, BEFORE any
 /// carrier is retriangulated. A shared interner alone does not split A's seam.
+#[cfg(test)]
 pub(super) fn propagate(tris: &[Tri], built: &mut Built, generated: &[ImplicitPoint],
     points: &mut [Vec<ImplicitPoint>]) {
-    if generated.is_empty() || budget::tripped() { return; }
-    let mut generated = generated.to_vec();
-    if !canonical(&mut generated) { return; }
-    let generated_candidates = broadphase::Candidates::points(&generated);
+    let Some(prepared) = prepare_generated(generated) else { return; };
+    propagate_prepared(tris, built, &prepared, points);
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(super) fn propagate_prepared(tris: &[Tri], built: &mut Built, prepared: &PreparedGenerated,
+    points: &mut [Vec<ImplicitPoint>]) {
+    if prepared.points.is_empty() || budget::tripped() { return; }
     for (i,t) in tris.iter().enumerate().take(built.segments.len()) {
         if budget::tripped() { break; }
         if built.segments[i].is_empty() { continue; }
@@ -181,19 +265,19 @@ pub(super) fn propagate(tris: &[Tri], built: &mut Built, generated: &[ImplicitPo
         // cannot cull these points: finite cop clips can extend beyond them.
         // Unknown endpoint intervals keep all candidates and exact validation.
         let candidates = broadphase::Candidates::unvalidated(&built.segments[i]);
-        let point_indices = generated_candidates.overlapping(candidates.bounds());
+        let point_indices = prepared.candidates.overlapping(candidates.bounds());
         if point_indices.is_empty() { continue; }
         let Some((axis,_)) = projection_axis(t) else { continue; };
         let valid = built.validated[i].get_or_insert_with(||
             (0..built.segments[i].len()).map(|_| None).collect());
         let before = points[i].len();
         for j in point_indices {
-            let p = &generated[j];
-            let lam = interval::ilambda_cached(p);
-            let segment_indices = candidates.at(&lam);
+            let p = &prepared.points[j];
+            let lam = &prepared.lambdas[j];
+            let segment_indices = candidates.overlapping(prepared.boxes[j]);
             if segment_indices.is_empty() { continue; }
             if !charge() { break; }
-            if !on_plane(p,t) { continue; }
+            if !on_plane_cached(p, lam, t) { continue; }
             for k in segment_indices {
                 if valid[k].is_none() {
                     valid[k] = validate_one(t, &built.segments[i][k]);
@@ -202,9 +286,15 @@ pub(super) fn propagate(tris: &[Tri], built: &mut Built, generated: &[ImplicitPo
                 let Some(s) = valid[k].as_ref().filter(|s| s.valid) else { continue; };
                 if !charge() { break; }
                 let c = &built.segments[i][k].constraint;
-                if orient2d_end((&s.lambda.0,&c.a),(&s.lambda.1,&c.b),(&lam,p),axis) == Sign::Zero {
-                    let (a,b) = if order(&c.a,&c.b) == Ordering::Greater { (&c.b,&c.a) } else { (&c.a,&c.b) };
-                    if order(a,p) != Ordering::Greater && order(p,b) != Ordering::Greater {
+                if orient2d_end((&s.lambda.0,&c.a),(&s.lambda.1,&c.b),(lam,p),axis) == Sign::Zero {
+                    let ((a, al), (b, bl)) = if cmp_lam_iv_or_order(&c.a, &s.lambda.0, &c.b, &s.lambda.1) == Ordering::Greater {
+                        ((&c.b, &s.lambda.1), (&c.a, &s.lambda.0))
+                    } else {
+                        ((&c.a, &s.lambda.0), (&c.b, &s.lambda.1))
+                    };
+                    if cmp_lam_iv_or_order(a, al, p, lam) != Ordering::Greater
+                        && cmp_lam_iv_or_order(p, lam, b, bl) != Ordering::Greater
+                    {
                         points[i].push(p.clone()); break;
                     }
                 }

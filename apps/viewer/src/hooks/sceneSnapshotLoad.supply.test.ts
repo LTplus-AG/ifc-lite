@@ -16,12 +16,13 @@ import { discardInstancedShards, hasPendingInstancedShards, instancedShardSupply
 import { adoptedSceneOutlivesEmptyGeometry } from '@/components/viewer/sceneSnapshotOwnership';
 import { BufferWriter } from '@ifc-lite/cache';
 import { writeInstancedShards } from '../../../../packages/cache/src/sections/instanced-shards.js';
-import { encodeSceneSnapshot } from '@ifc-lite/renderer';
+import { encodeSceneSnapshot, type SceneSnapshot } from '@ifc-lite/renderer';
 import { sceneSnapshotKey } from '@/components/viewer/sceneSnapshotOwnership';
 import { setGlobalRendererRef } from './useBCF';
+import { appearanceInstanceScene } from '@/test/appearance-instance-scene.js';
 import { TypeHiddenIndex } from '@/components/viewer/type-hidden-index';
 import { acknowledgeSnapshotTypeIndex, snapshotTypeIndex, subscribeSnapshotTypeIndex } from '@/components/viewer/snapshot-type-index';
-import { abandonAdoptedSceneSnapshot, adoptCachedSceneSnapshot, publishAdoptedSceneMeshes, type AdoptedSceneSnapshot } from './sceneSnapshotLoad';
+import { abandonAdoptedSceneSnapshot, adoptCachedSceneSnapshot, commitOpfsSceneSnapshot, publishAdoptedSceneMeshes, type AdoptedSceneSnapshot } from './sceneSnapshotLoad';
 
 it('#10888 a discard during a deferred adoption: its shards are never stamped with the newer supply; nothing is registered', async () => {
   const modelId = 'snap-supply';
@@ -130,5 +131,41 @@ for (const discard of [false, true]) {
       assert.ok(adopted);
       assert.equal(uploaded, 1, 'the current supply uploads directly, as before');
     }
+  });
+}
+
+
+for (const invalidShard of [false, true]) {
+  it(`#12980 rolls back an OPFS scene when ${invalidShard ? 'a later shard fails to upload' : 'the renderer refuses the direct commit'}`, t => {
+    const { scene, device, pipeline } = appearanceInstanceScene([]);
+    const commit = scene.commitDirectSnapshot.bind(scene);
+    let stagedAtCommit: { batches: number; instances: number } | undefined;
+    t.mock.method(scene, 'commitDirectSnapshot', (adoption: object, modelIndex?: number) => {
+      stagedAtCommit = { batches: scene.getBatchedMeshes().length, instances: scene.getInstancedEntityCount() };
+      return commit(adoption, modelIndex); // this fixture has no GPU picking pipelines
+    });
+    const policy = scene.sceneSnapshotPolicy();
+    const snapshot: SceneSnapshot = {
+      policy, pieceCount: 1, paged: new Uint32Array(), nextSplitId: 0, sharedFrameOrigins: [], activeBuckets: [],
+      batches: [{
+        key: 'flat', color: [1, 1, 1, 1], modelIndex: 0, vertexBytes: 84, expressIds: Uint32Array.of(7),
+        ordinals: Uint32Array.of(0), pieceIndexCounts: Uint32Array.of(3), vertexData: new Uint8Array(84),
+        indices: Uint32Array.of(0, 1, 2),
+      }],
+    };
+    const instancedShards = [shardBytes(42)];
+    if (invalidShard) instancedShards.push(new ArrayBuffer(4));
+    const renderer = { getScene: () => scene, clearCaches() {}, requestRender() {} };
+
+    const result = commitOpfsSceneSnapshot(renderer, device, pipeline, { snapshot, sceneSnapshotKey: policy, instancedShards },
+      'opfs-refused-' + Number(invalidShard), NOOP_LOAD_TRACE);
+
+    assert.equal(result, null, 'a normal load can take over');
+    assert.deepEqual(stagedAtCommit, invalidShard ? undefined : { batches: 1, instances: 1 },
+      'the pick plan sees every staged draw, or commit is skipped if a shard failed');
+    assert.equal(scene.hasDirectSnapshot(), false);
+    assert.equal(scene.isSceneSnapshotHydrating(), false);
+    assert.deepEqual(scene.getBatchedMeshes(), []);
+    assert.deepEqual(scene.getInstancedModelIndices(), []);
   });
 }

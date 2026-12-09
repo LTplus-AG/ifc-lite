@@ -55,6 +55,7 @@ export class PickingManager {
     private camera: Camera;
     private scene: Scene;
     private picker: Picker | null;
+    private pickerFactory: (() => Picker | null) | null = null;
     private pickerEpoch = 0;
     private canvas: HTMLCanvasElement;
     private createMeshFromDataFn: (meshData: MeshData) => GpuUploadOutcome<void>;
@@ -106,17 +107,22 @@ export class PickingManager {
         this.pointPickProvider = provider;
     }
 
-    /**
-     * Update the picker reference (e.g., after init)
-     */
+    /** Update the picker reference (e.g., after init) */
     setPicker(picker: Picker | null): void {
         if (this.picker !== picker) this.pickerEpoch++;
         this.picker = picker;
+        if (picker === null) this.pickerFactory = null;
     }
 
+    /** Register a lazy picker builder so Picker pipelines compile on first pick. */
+    setPickerFactory(factory: (() => Picker | null) | null): void {
+        if (this.picker !== null) this.pickerEpoch++;
+        this.picker = null; this.pickerFactory = factory;
+    }
+    private ensurePicker(): Picker | null { return this.picker ?? (this.picker = this.pickerFactory?.() ?? null); }
+
     /**
-     * Choose the route for a pick, shared by `pick()` and `pickRect()`, and
-     * hydrate the individual pick meshes when that is the route.
+     * Choose the route and hydrate individual pick meshes when needed.
      *
      * Both pick paths MUST route through this. `pickRect` used to read
      * `scene.getMeshes()` directly, which on a batched model is empty or
@@ -126,8 +132,7 @@ export class PickingManager {
     private pickRoute(options?: PickOptions): PickRoute {
         // Textured draws also keep separate GPU buffers and need pick-mesh hydration.
         if (this.scene.getBatchedMeshes().length === 0 && this.scene.getTexturedMeshes().length === 0) return 'gpu';
-        // No CPU pieces to hydrate from (released or GPU-resident adopted snapshot): draw batches via lanes.
-        if (this.scene.isGeometryDataReleased() || this.scene.isSceneSnapshotHydrating?.() || this.scene.hasDirectSnapshot?.()) return 'lanes';
+        if (this.requiresLanePick()) return 'lanes';
         const plan = planPickMeshHydration(this.scene, options);
         if (plan.overBudget) return 'lanes';
         return hydratePickMeshes(this.scene, plan, this.createMeshFromDataFn) ? 'gpu' : 'cpu';
@@ -164,43 +169,58 @@ export class PickingManager {
         };
     }
 
-    /**
-     * Pick object at screen coordinates
-     * Respects visibility filtering so users can only select visible elements
-     * Returns PickResult with expressId and modelIndex for multi-model support
-     *
-     * Note: x, y are CSS pixel coordinates relative to the canvas element.
-     * These are scaled internally to match the actual canvas pixel dimensions.
-     */
-    async pick(x: number, y: number, options?: PickOptions, clip?: PickClipState | null): Promise<PickResult | null> {
-        if (!this.picker || !isPointRteFrameAvailable(this.camera) || options?.isStreaming) {
-            return null;
-        }
-        const picker = this.picker, pickerEpoch = this.pickerEpoch;
-        let route = this.pickRoute(options);
-        if (route === 'lanes' && typeof picker.waitLanesReady === 'function') {
-            const withInstanced = (this.scene.getInstancedTemplates?.()?.length ?? 0) > 0;
-            if (!picker.canPickLanes?.(withInstanced)) {
-                await picker.waitLanesReady(withInstanced);
-                if (this.picker !== picker || this.pickerEpoch !== pickerEpoch || !isPointRteFrameAvailable(this.camera)) return null;
-                route = this.pickRoute(options);
-            }
-        }
+    /** Released geometry, GPU-resident snapshots, and GPU-tessellated batches use the lane pass. */
+    private requiresLanePick(): boolean {
+        return this.scene.isGeometryDataReleased?.() === true || this.scene.isSceneSnapshotHydrating?.() === true
+            || this.scene.hasDirectSnapshot?.() === true || this.scene.hasGpuTessellatedBatches?.() === true;
+    }
 
+    private pickerReady(picker: Picker, route: PickRoute): Promise<void> | null {
+        return route === 'cpu' ? null : (picker.waitForReady?.(route === 'lanes', (this.scene.getInstancedTemplates?.()?.length ?? 0) > 0) ?? null);
+    }
+
+    private async awaitReadyRoute(
+        picker: Picker, ready: Promise<void>, viewport: PickViewport, pickerEpoch: number, invalidationEpoch: number | undefined,
+        snapshot: RelativeToEyeSnapshot | undefined, options: PickOptions | undefined, route: PickRoute,
+    ): Promise<PickRoute | null> {
+        for (let next: Promise<void> | null = ready; next;) {
+            const rev = this.scene.getPickGeometryRevision?.(), neededLanes = this.requiresLanePick(), hadInst = (this.scene.getInstancedTemplates?.()?.length ?? 0) > 0;
+            const meshes = route === 'gpu' ? this.scene.getMeshes() : null;
+            const meshCount = meshes?.length;
+            await next;
+            if (!this.isPickRequestCurrent(viewport, pickerEpoch, invalidationEpoch) || (snapshot && !isPointRteSnapshotCurrent(this.camera, snapshot))) return null;
+            const sceneChanged = this.scene.getPickGeometryRevision?.() !== rev || this.requiresLanePick() !== neededLanes;
+            const currentMeshes = meshes ? this.scene.getMeshes() : null;
+            const previousRoute = route;
+            // Selection can retire hydrated meshes without advancing the geometry revision.
+            if (sceneChanged || currentMeshes !== meshes || currentMeshes?.length !== meshCount) route = this.pickRoute(options);
+            next = sceneChanged || route !== previousRoute || (!hadInst && (this.scene.getInstancedTemplates?.()?.length ?? 0) > 0) ? this.pickerReady(picker, route) : null;
+        }
+        return route;
+    }
+
+    /** Pick object at CSS coordinates (scaled internally to canvas texels); respects visibility filters. */
+    async pick(x: number, y: number, options?: PickOptions, clip?: PickClipState | null): Promise<PickResult | null> {
+        if (options?.isStreaming || !isPointRteFrameAvailable(this.camera)) return null;
+        const picker = this.ensurePicker();
+        if (!picker) return null;
+        const pickerEpoch = this.pickerEpoch;
         const invalidationEpoch = pointRteInvalidationEpoch(this.camera);
         // Scale CSS pixel coordinates to pick-texture texels (see pickViewport).
         const viewport = this.pickViewport();
-        if (!viewport) {
-            return null;
-        }
+        if (!viewport) return null;
         const scaledX = x * viewport.scaleX;
         const scaledY = y * viewport.scaleY;
 
-        const annotations = this.annotationPickProvider?.(x, y, viewport.width / viewport.scaleX, viewport.height / viewport.scaleY, options, clip) ?? null;
         // The point and batch passes project in this immutable RTE frame. Never
         // decode a delayed readback with a later camera placement: that turns a
         // valid click into an absolute-coordinate jump after navigation.
         const pointRteSnapshot = capturePointRteSnapshot(this.camera);
+        let route: PickRoute | null = this.pickRoute(options);
+        const ready = this.pickerReady(picker, route);
+        if (ready) route = await this.awaitReadyRoute(picker, ready, viewport, pickerEpoch, invalidationEpoch, pointRteSnapshot, options, route);
+        if (!route) return null;
+        const annotations = this.annotationPickProvider?.(x, y, viewport.width / viewport.scaleX, viewport.height / viewport.scaleY, options, clip) ?? null;
         // The batch route culls to, and refines along, the ray through the
         // centre of the texel the picker reads (it clamps the same way).
         const texelX = Math.max(0, Math.min(viewport.width - 1, Math.floor(scaledX))) + 0.5;
@@ -229,24 +249,12 @@ export class PickingManager {
         // A refined batch hit reads the scene after the readback: an edit in between voids it.
         const geometryRevision = plan.lanes ? this.scene.getPickGeometryRevision() : 0;
         const result = await picker.pick(
-            scaledX,
-            scaledY,
-            viewport.width,
-            viewport.height,
-            plan.meshes,
-            viewProj,
-            pointSnap?.nodes ?? undefined,
-            pointSnap?.sizing ?? undefined,
-            this.scene.getInstancedTemplates(),
-            clip,
-            pointRteSnapshot,
-            plan.lanes,
+            scaledX, scaledY, viewport.width, viewport.height, plan.meshes, viewProj,
+            pointSnap?.nodes ?? undefined, pointSnap?.sizing ?? undefined,
+            this.scene.getInstancedTemplates(), clip, pointRteSnapshot, plan.lanes,
         );
         if (!this.isPickRequestCurrent(viewport, pickerEpoch, invalidationEpoch)) return null;
-        if (pointRteSnapshot
-            && !isPointRteSnapshotCurrent(this.camera, pointRteSnapshot)) {
-            return null;
-        }
+        if (pointRteSnapshot && !isPointRteSnapshotCurrent(this.camera, pointRteSnapshot)) return null;
         if (plan.lanes && this.scene.getPickGeometryRevision() !== geometryRevision) return null;
         return resolveAnnotationPick(annotations, result);
     }
@@ -290,23 +298,21 @@ export class PickingManager {
         options?: PickOptions,
         clip?: PickClipState | null,
     ): Promise<Set<number>> {
-        if (!this.picker || !isPointRteFrameAvailable(this.camera) || options?.isStreaming) return new Set();
-        const picker = this.picker, pickerEpoch = this.pickerEpoch;
-        let route = this.pickRoute(options);
-        if (route === 'lanes' && typeof picker.waitLanesReady === 'function') {
-            const withInstanced = (this.scene.getInstancedTemplates?.()?.length ?? 0) > 0;
-            if (!picker.canPickLanes?.(withInstanced)) {
-                await picker.waitLanesReady(withInstanced);
-                if (this.picker !== picker || this.pickerEpoch !== pickerEpoch || !isPointRteFrameAvailable(this.camera)) return new Set();
-                route = this.pickRoute(options);
-            }
-        }
+        if (options?.isStreaming || !isPointRteFrameAvailable(this.camera)) return new Set();
+        const picker = this.ensurePicker();
+        if (!picker) return new Set();
+        const pickerEpoch = this.pickerEpoch;
         const invalidationEpoch = pointRteInvalidationEpoch(this.camera);
         const viewport = this.pickViewport();
         if (!viewport) return new Set();
         const sx0 = x0 * viewport.scaleX, sy0 = y0 * viewport.scaleY;
         const sx1 = x1 * viewport.scaleX, sy1 = y1 * viewport.scaleY;
+
         const pointRteSnapshot = capturePointRteSnapshot(this.camera);
+        let route: PickRoute | null = this.pickRoute(options);
+        const ready = this.pickerReady(picker, route);
+        if (ready) route = await this.awaitReadyRoute(picker, ready, viewport, pickerEpoch, invalidationEpoch, pointRteSnapshot, options, route);
+        if (!route) return new Set();
         const plan = this.gpuPickPlan(route, options, pointRteSnapshot, null, clip);
         if (!plan) {
             const boxHits = this.scene.selectRect(

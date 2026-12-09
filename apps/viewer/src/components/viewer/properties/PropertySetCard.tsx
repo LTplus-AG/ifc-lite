@@ -8,7 +8,7 @@ import { useViewerStore } from '@/store';
  * Property set display component with edit support.
  */
 
-import { Sparkles, PenLine, Building2 } from 'lucide-react';
+import { PenLine, Building2, Plus } from 'lucide-react';
 import { PropertyEditor, type PropertyEditScope } from '../PropertyEditor';
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -81,7 +81,7 @@ export function PropertySetCard({ pset, modelId, entityId, enableEditing, isType
           {isNewPset && (
             <Tooltip>
               <TooltipTrigger asChild>
-                <Sparkles className="h-3.5 w-3.5 text-status-warn shrink-0" />
+                <Plus className="h-3.5 w-3.5 text-status-warn shrink-0" />
               </TooltipTrigger>
               <TooltipContent>{t('properties.propertySetCard.newPsetTooltip')}</TooltipContent>
             </Tooltip>
@@ -89,7 +89,7 @@ export function PropertySetCard({ pset, modelId, entityId, enableEditing, isType
           {hasMutations && !isNewPset && (
             <Tooltip>
               <TooltipTrigger asChild>
-                <PenLine className="h-3.5 w-3.5 text-overlay-accent shrink-0" />
+                <PenLine className="h-3.5 w-3.5 text-ink-3 shrink-0" />
               </TooltipTrigger>
               <TooltipContent>{t('properties.propertySetCard.hasMutationsTooltip')}</TooltipContent>
             </Tooltip>
@@ -164,7 +164,7 @@ export function PropertySetCard({ pset, modelId, entityId, enableEditing, isType
                   'group/prop transition-colors',
                   editing && 'items-start py-0.5',
                   isFocused
-                    ? 'bg-amber-100/70 dark:bg-amber-900/40 ring-2 ring-inset ring-amber-400 dark:ring-amber-500 motion-safe:animate-pulse-subtle'
+                    ? 'bg-muted ring-2 ring-inset ring-foreground motion-safe:animate-pulse-subtle'
                     : isMutated
                     ? 'bg-overlay-accent-soft hover:bg-overlay-accent/20'
                     : 'hover:bg-muted/50',

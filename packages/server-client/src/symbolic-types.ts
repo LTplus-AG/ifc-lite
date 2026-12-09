@@ -107,9 +107,30 @@ export interface SymbolicFillArea {
   ifc_type: string;
   points: number[];
   holes_offsets: number[];
+  /**
+   * How the fill is painted, as authored. The only field that tells an
+   * unstyled fill (`none`) from a deliberate solid black (`solid`). Absent in a
+   * response cached before it existed, which reads as `none`. `hatch.angle` is
+   * in radians from +X towards +Y of the same plan frame as `points`;
+   * `spacing` is the perpendicular distance between lines in metres.
+   */
+  style?:
+    | { kind: 'none' }
+    | { kind: 'solid'; rgba: [number, number, number, number] }
+    | {
+        kind: 'hatch';
+        angle: number;
+        spacing: number;
+        line_rgba: [number, number, number, number];
+        /** The `IfcColour` beside the hatching (its background, painted under the lines); `null` when there is none. */
+        background_rgba: [number, number, number, number] | null;
+      };
+  /** Derived from `style`: the solid or hatch-line colour; opaque black for `none`. */
   fill_color: [number, number, number, number];
   has_hatching: boolean;
+  /** Derived from `style`; metres, 0 unless hatched. */
   hatch_spacing: number;
+  /** Derived from `style`; radians (see `style`), 0 unless hatched. */
   hatch_angle: number;
   /**
    * Secondary cross-hatch angle. `null` when absent — the Rust model uses

@@ -50,6 +50,7 @@ export interface SerializedFlatSymbolic {
   fillGeometryItem: PayloadRef;
   fillWorldY: PayloadRef;
   fillFlags: PayloadRef;
+  fillBackground?: PayloadRef;
   fillType: PayloadRef;
 }
 
@@ -93,6 +94,7 @@ export function packFlatSymbolic(flat: FlatSymbolic, packer: PayloadPacker): Ser
     fillGeometryItem: packer.place(flat.fillGeometryItem),
     fillWorldY: packer.place(flat.fillWorldY),
     fillFlags: packer.place(flat.fillFlags),
+    ...(flat.fillBackground && { fillBackground: packer.place(flat.fillBackground) }),
     fillType: packer.place(flat.fillType),
   };
 }
@@ -125,6 +127,7 @@ export function unpackFlatSymbolic(
     fillHoleStart = u32(s.fillHoleStart), fillColor = f32(s.fillColor), fillHatch = f32(s.fillHatch),
     fillOwner = u32(s.fillOwner), fillGeometryItem = u32(s.fillGeometryItem), fillWorldY = f32(s.fillWorldY),
     fillFlags = u8(s.fillFlags), fillType = u16(s.fillType);
+  const fillBackground = s.fillBackground === undefined ? undefined : f32(s.fillBackground);
 
   if (
     !polyPoints || !polyStart || !polyOwner || !polyWorldY || !polyFlags || !polyType
@@ -134,6 +137,7 @@ export function unpackFlatSymbolic(
     || !textOwner || !textWorldY || !textType
     || !fillPoints || !fillPointStart || !fillHoles || !fillHoleStart || !fillColor || !fillHatch
     || !fillOwner || !fillGeometryItem || !fillWorldY || !fillFlags || !fillType
+    || (s.fillBackground !== undefined && fillBackground?.length !== fillOwner.length * 4)
   ) return null;
 
   return {
@@ -146,5 +150,6 @@ export function unpackFlatSymbolic(
     textX, textY, textDirX, textDirY, textHeight, textTargetPx, textColor, textOwner, textWorldY, textType,
     fillPoints, fillPointStart, fillHoles, fillHoleStart, fillColor, fillHatch,
     fillOwner, fillGeometryItem, fillWorldY, fillFlags, fillType,
+    ...(fillBackground && { fillBackground }),
   };
 }

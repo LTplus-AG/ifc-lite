@@ -6,7 +6,7 @@ import { beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Renderer } from '@ifc-lite/renderer';
 import type { MeshData } from '@ifc-lite/geometry';
-import { adoptedSceneOutlivesEmptyGeometry, clearDirectSnapshotOwner, directSnapshotOutlivesEmptyGeometry, hasActiveDirectSnapshotOwner, lastFinalFitBounds, noteFinalFitBounds, registerDirectSnapshotOwner, sceneSnapshotKey, setPendingSceneSnapshot, takeSceneSnapshotGeometry, takeSnapshotModelArrival, withdrawPendingSceneSnapshot } from './sceneSnapshotOwnership.js';
+import { adoptedSceneOutlivesEmptyGeometry, clearDirectSnapshotOwner, DEFAULT_STREAMING_BOUNDS, directSnapshotOutlivesEmptyGeometry, hasActiveDirectSnapshotOwner, lastFinalFitBounds, noteFinalFitBounds, registerDirectSnapshotOwner, resetFitForNewGeometry, sceneSnapshotKey, setPendingSceneSnapshot, takeSceneSnapshotGeometry, takeSnapshotModelArrival, withdrawPendingSceneSnapshot } from './sceneSnapshotOwnership.js';
 import { currentSceneGeometry, noteSceneGeometry } from '@/lib/released-mesh-provenance';
 import { useViewerStore } from '@/store';
 import { setGlobalRendererRef } from '@/lib/renderer-ref';
@@ -17,10 +17,11 @@ let hydrates = true;
 let hydrations: unknown[][] = [];
 let removedShards: number[] = [];
 let fits: unknown[] = [];
+let cameraResets = 0;
 const renderer = {
   getScene: () => ({ removeInstancedTemplatesForModel: (index: number) => { removedShards.push(index); return 0; }, hydrateSceneSnapshot: (adoption: object, meshes: MeshData[]) => { hydrations.push([adoption, meshes]); return hydrates; } }),
   getCanvas: () => null,
-  getCamera: () => ({ fitBoundsAdaptive: (box: unknown) => { fits.push(box); }, setSceneBounds() {}, setOrbitAnchorBounds() {}, getOrbitAnchorBounds: () => null, getSceneBounds: () => bounds, getPosition: () => point, getTarget: () => point }),
+  getCamera: () => ({ reset: () => { cameraResets++; }, fitBoundsAdaptive: (box: unknown) => { fits.push(box); }, setSceneBounds() {}, setOrbitAnchorBounds() {}, getOrbitAnchorBounds: () => null, getSceneBounds: () => bounds, getPosition: () => point, getTarget: () => point, getProjectionMode: () => 'perspective' }),
   requestRender() {},
 } as unknown as Renderer;
 const mesh = () => ({ positions: new Float32Array(3) }) as MeshData;
@@ -113,6 +114,16 @@ describe('takeSceneSnapshotGeometry', () => {
     assert.equal(takeSnapshotModelArrival(), true);
   });
 
+  it('a refused snapshot updates the fit bounds without refitting a navigated scout (#12962)', async () => {
+    hydrates = false;
+    setPendingSceneSnapshot(adoption, () => {}, { fitBounds: bounds, sceneBounds: bounds, orbitAnchorBounds: null });
+    const refused = refs();
+    assert.equal(takeSceneSnapshotGeometry([mesh()], 0, renderer, refused, true, true), false);
+    await Promise.resolve();
+    assert.deepEqual(fits, []);
+    assert.equal(refused.geometryBoundsRef.current, bounds);
+  });
+
   it('swallows only its own model\'s arrival, once; a federated add still refits', () => {
     setPendingSceneSnapshot(adoption);
     take([mesh()], 0);
@@ -197,6 +208,14 @@ describe('takeSceneSnapshotGeometry', () => {
       assert.deepEqual(refs.geometryBoundsRef.current, fit.fitBounds);
       assert.equal(refs.cameraFittedRef.current, true);
 
+      // #12979: a federated flat arrival keeps the direct snapshot's pose and bounds.
+      const resetsBefore = cameraResets;
+      const fitRefs = { ...refs, cameraSnapshotRef: { current: null } };
+      resetFitForNewGeometry(renderer, fitRefs);
+      assert.equal(cameraResets, resetsBefore);
+      assert.equal(fitRefs.geometryBoundsRef.current, fit.fitBounds);
+      assert.equal(fitRefs.cameraFittedRef.current, false);
+
       // Clearing an unrelated modelId (including falsy empty string '') leaves the active owner intact
       clearDirectSnapshotOwner({ modelId: 'other-model', keepGpu: true });
       clearDirectSnapshotOwner({ modelId: '', keepGpu: true });
@@ -208,6 +227,9 @@ describe('takeSceneSnapshotGeometry', () => {
       assert.equal(hasActiveDirectSnapshotOwner(), false);
       assert.equal(lastFinalFitBounds(), null);
       assert.equal(directSnapshotOutlivesEmptyGeometry(directScene, refs), false);
+      resetFitForNewGeometry(renderer, fitRefs);
+      assert.equal(cameraResets, resetsBefore + 1);
+      assert.deepEqual(fitRefs.geometryBoundsRef.current, DEFAULT_STREAMING_BOUNDS);
 
       // If a newer load recorded its own finalFitBounds before this owner cleared, keep the newer bounds
       const newerBounds = { min: { x: 2, y: 2, z: 2 }, max: { x: 8, y: 8, z: 8 } };

@@ -113,6 +113,16 @@ export function stepRecordHead(text: string): StepRecordHead | null {
   return { eq, typeStart, typeEnd, open };
 }
 
+/** The entity id of a record head (`#digits TRIVIA = KEYWORD (`), or null when `text` does not open as one. */
+export function stepRecordId(text: string): number | null {
+  const head = stepRecordHead(text);
+  if (head === null) return null;
+  const start = skipTrivia(text, 0) + 1;
+  let end = start;
+  while (end < head.eq && text[end] >= '0' && text[end] <= '9') end++;
+  return Number(text.slice(start, end));
+}
+
 /**
  * Where a trailing comment that ends just before `end` (with `*​/`) starts. A
  * comment cannot hold `*​/`, so it opens at one of the `/*` after the previous

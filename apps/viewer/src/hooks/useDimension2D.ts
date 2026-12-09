@@ -28,7 +28,7 @@ import type React from 'react';
 import type { Drawing2D, DrawingSheet } from '@ifc-lite/drawing-2d';
 import { useViewerStore } from '@/store';
 import { resolveEntityRef } from '@/store/resolveEntityRef';
-import { resolveSheetTransform } from '@/lib/drawing/sheet-transform';
+import { resolveSheetTransform, sheetBoundsForDrawing } from '@/lib/drawing/sheet-transform';
 import type { CachedSheetTransform } from '@/lib/drawing/sheet-geometry-key';
 import type { SectionAxis } from '@/hooks/pdfSectionLayout';
 import { shapeKeyPoints } from '@/lib/drafting-core/curves';
@@ -81,7 +81,8 @@ function useMapping(p: UseDimension2DParams): DrawingViewMapping {
   const { drawing, viewTransform, axis, sheet } = p;
   const placement = useMemo(() => (drawing && sheet ? resolveSheetTransform({
     sheet: sheet.sheet, axis, isPinned: sheet.isPinned, cached: sheet.cached,
-    drawingBounds: { minX: drawing.bounds.min.x, minY: drawing.bounds.min.y, maxX: drawing.bounds.max.x, maxY: drawing.bounds.max.y },
+    drawingBounds: sheetBoundsForDrawing(drawing),
+    levelMarkers: drawing.levelMarkers,
   }).transform : null), [drawing, axis, sheet?.sheet, sheet?.isPinned, sheet?.cached]);
   return useMemo(() => drawingViewMapping(viewTransform, axis, placement),
     [viewTransform.x, viewTransform.y, viewTransform.scale, axis, placement]);
@@ -323,6 +324,7 @@ export function useDimension2D(p: UseDimension2DParams) {
     handleMouseMove,
     handleMouseLeave,
     scene,
+    layout,
     hover: liveHover,
     snapMode: toolActive ? snap?.mode ?? null : null,
     step: points.length,

@@ -132,6 +132,8 @@ export class SparsePool {
     if (this.refused !== null) {
       console.warn(`[stream][ooc] whole-file path: the file has ${this.refused}`);
       this.host.shareIndex(index.ids, index.starts, index.lengths);
+      this.source = null; // a refused pool never reads it: don't pin the (compressed) backing through the whole-file load
+      this.facts = null;
       this.host.onDecision?.(false);
       this.host.onReady();
       return;

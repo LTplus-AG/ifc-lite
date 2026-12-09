@@ -24,7 +24,8 @@ Lessons from profiling the 1 GB+ geometry pool end-to-end:
   tiled or clustered B-rep/CSG jobs align with the chunk stride. A demand-driven
   contiguous-slice locality queue (small interleaved first wave/tail, contiguous
   512-job slices with at most two in flight per worker) preserves 64 KiB block
-  locality while eliminating straggler tails.
+  locality and shortens straggler tails (the small first wave is still assigned
+  modulo-N, so a straggler there can remain).
 - **Releasing per-shard scan arrays and compressed block pieces right after
   stitching/assembly** avoids holding a duplicate copy of the compressed source
   and shard columns across the entire meshing phase.

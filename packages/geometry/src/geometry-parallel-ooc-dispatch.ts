@@ -202,11 +202,8 @@ export async function launchSparsePrepass(input: SparsePrepassDispatchInput): Pr
     sourceBacking = blockedSource;
     input.onSourceReady?.(byteSourceFromBacking(blockedSource, 256 * 1024));
     sparse.setSource(blockedSource);
-    try {
-      options?.onBlockedSource?.(blockedSource, placementIdentity);
-    } catch (err) {
-      console.warn('[stream][ooc] onBlockedSource callback failed:', err);
-    }
+    try { options?.onBlockedSource?.(blockedSource, placementIdentity); } catch (err) { console.warn('[stream][ooc] onBlockedSource callback failed:', err); }
+    if (input.isAborted?.()) return; // the callback may abort the load
   } else if (input.sharedBuffer) {
     sourceBacking = input.sharedBuffer;
     input.onSourceReady?.(byteSourceFromBacking(sourceBacking, 256 * 1024));
@@ -249,6 +246,7 @@ export async function launchSparsePrepass(input: SparsePrepassDispatchInput): Pr
       console.warn('[stream][ooc] onEntityIndex callback failed:', err);
     }
   }
+  if (input.isAborted?.()) return; // the callback may abort the load
   input.onIndexReady();
 
   const transfers: ArrayBuffer[] = [];
@@ -344,6 +342,7 @@ const MATERIALIZE_CHUNK_BYTES = 64 << 20;
 async function materializeFileToSab(file: File, cancelled: () => boolean): Promise<SharedArrayBuffer | null> {
   if (typeof SharedArrayBuffer === 'undefined') throw new Error('SharedArrayBuffer is required for parallel geometry fallback');
   // Fill the SAB from bounded slices: never the file twice (a whole-file ArrayBuffer and its copy) at once.
+  if (cancelled()) return null; // before the file-sized allocation
   const sab = new SharedArrayBuffer(file.size);
   const out = new Uint8Array(sab);
   for (let offset = 0; offset < file.size; offset += MATERIALIZE_CHUNK_BYTES) {

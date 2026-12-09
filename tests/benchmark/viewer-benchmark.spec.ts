@@ -391,7 +391,7 @@ test.describe('Viewer Performance Benchmarks', () => {
         // that the selected route actually produced geometry.
         const geometryPoolMessages = counters?.structural['msg.geometry.out.count'] ?? 0;
         expect(
-          geometryPoolMessages > 0 || fastPathClaimed,
+          geometryPoolMessages > 0 || fastPathClaimObserved,
           'geometry used neither the worker pool nor the small-file fast path',
         ).toBe(true);
         expect(counters?.scheduling['store.setState'] ?? 0, 'no store writes counted').toBeGreaterThan(0);

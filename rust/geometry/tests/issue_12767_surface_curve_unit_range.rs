@@ -14,7 +14,7 @@
 //! segment, #606 / #5566), and so does `IfcSweptDiskSolid` outside the Allplan
 //! rule of #7983.
 
-use ifc_lite_core::EntityDecoder;
+use ifc_lite_core::{DecodedEntity, EntityDecoder};
 use ifc_lite_geometry::{GeometryRouter, Mesh};
 use ifc_lite_testkit::{fixture_text, mesh::bbox, step::step_file};
 
@@ -22,12 +22,40 @@ use ifc_lite_testkit::{fixture_text, mesh::bbox, step::step_file};
 const HALF: f32 = 0.1;
 const TOL_M: f32 = 2e-3;
 
-fn mesh_element(content: &str, id: u32) -> Mesh {
+fn with_element<T>(
+    content: &str,
+    id: u32,
+    process: impl FnOnce(&GeometryRouter, &DecodedEntity, &mut EntityDecoder) -> T,
+) -> T {
     let entity_index = ifc_lite_core::build_entity_index(content);
     let mut decoder = EntityDecoder::with_index(content, entity_index);
     let router = GeometryRouter::with_units(content, &mut decoder);
     let element = decoder.decode_by_id(id).expect("decode element");
-    router.process_element(&element, &mut decoder).expect("process element")
+    process(&router, &element, &mut decoder)
+}
+
+fn mesh_element(content: &str, id: u32) -> Mesh {
+    with_element(content, id, |router, element, decoder| {
+        router.process_element(element, decoder).expect("process element")
+    })
+}
+
+/// XY bounds of element `id`'s body items `items`, placed as the element.
+fn item_bounds(content: &str, id: u32, items: &[u32]) -> ([f32; 3], [f32; 3]) {
+    let parts = with_element(content, id, |router, element, decoder| {
+        router.process_element_with_submeshes(element, decoder).expect("process element")
+    });
+    for item in items {
+        let meshed = parts.sub_meshes.iter().any(|part| part.geometry_id == *item && !part.mesh.positions.is_empty());
+        assert!(meshed, "#{id}: item #{item} meshed nothing");
+    }
+    let positions: Vec<f32> = parts
+        .sub_meshes
+        .iter()
+        .filter(|part| items.contains(&part.geometry_id))
+        .flat_map(|part| part.mesh.positions.iter().copied())
+        .collect();
+    bbox(&positions)
 }
 
 /// `solid` (entity #21) swept along the three-segment polyline #20,
@@ -73,14 +101,14 @@ fn unit_range_on_a_multi_segment_polyline_sweeps_the_whole_directrix() {
     ] {
         let (min, max) = bbox(&swept_proxy(solid).positions);
         // The first segment alone stops at y = +0.1. The whole outline ends
-        // with the third segment's square cap at (0, 10). The second segment
-        // is sampled only at its two corners, whose sections are not mitred,
-        // so it stays short of x = 10.1; that is the corner shape, not the
-        // swept range.
+        // with the third segment's square cap at (0, 10).
         assert_close("max y", max[1], 10.0 + HALF);
         assert_close("min y", min[1], -HALF);
         assert_close("min x", min[0], 0.0);
-        assert!(max[0] > 10.0, "did not reach the second segment: max x {}", max[0]);
+        // The second segment is sampled only at its two corners. Mitred, it
+        // keeps the full section width; square to each corner's bisector it
+        // reached x = 10.07 (#13107).
+        assert_close("max x", max[0], 10.0 + HALF);
     }
 }
 
@@ -120,32 +148,43 @@ fn swept_disk_unit_range_stays_the_first_segment() {
 
 /// ISSUE_171 (BlenderBIM): every surface-curve sweep is `0., 1.` on a closed
 /// or three-segment polyline. Expected XY bounds are IfcOpenShell 0.9's
-/// world-coordinate output for the same elements. Read as the first segment,
-/// each element missed them by 2 m or more on some axis. What is left, up to
-/// 0.26 m, sits at the outline's corners, whose sections are not mitred.
+/// world-coordinate output for the same elements, to its two decimals. Read
+/// as the first segment, each element missed them by 2 m or more on some
+/// axis; with unmitred corners it still sat up to 0.26 m inside (#13107).
+///
+/// IfcOpenShell fails to build the parapet's drip item #2922, so its parapet
+/// bounds are those of items #2918 and #2920 alone, and so are these. The
+/// drip, under the parapet's outer face, reaches 0.02 m past them.
 #[test]
 fn issue_171_sweeps_match_ifcopenshell_extent() {
     let Some(content) = fixture_text("ara3d/ISSUE_171_IfcSurfaceCurveSweptAreaSolid.ifc") else {
         eprintln!("skipping: run `pnpm fixtures` for ISSUE_171");
         return;
     };
-    const CORNER_TOL_M: f32 = 0.3;
-    // (element, label, XY min, XY max), metres.
-    let cases = [
-        (2837, "IfcWall parapet", [-6.11, -7.15], [-1.51, -0.68]),
-        (2671, "IfcFooting ground beam", [-6.07, -7.08], [2.76, 1.76]),
-        (2591, "IfcRoof eaves", [-4.46, -5.20], [3.12, 2.12]),
+    const ROUNDING_TOL_M: f32 = 0.006;
+    // (element, items to keep, label, XY min, XY max), metres.
+    let cases: [(u32, &[u32], &str, [f32; 2], [f32; 2]); 3] = [
+        (2837, &[2918, 2920], "IfcWall parapet", [-6.11, -7.15], [-1.51, -0.68]),
+        (2671, &[2829], "IfcFooting ground beam", [-6.07, -7.08], [2.76, 1.76]),
+        (2591, &[2659, 2661, 2663], "IfcRoof eaves", [-4.46, -5.20], [3.12, 2.12]),
     ];
-    for (id, label, want_min, want_max) in cases {
-        let (min, max) = bbox(&mesh_element(&content, id).positions);
+    for (id, items, label, want_min, want_max) in cases {
+        let (min, max) = item_bounds(&content, id, items);
         for axis in 0..2 {
             let (lo, hi) = (min[axis], max[axis]);
             assert!(
-                (lo - want_min[axis]).abs() < CORNER_TOL_M && (hi - want_max[axis]).abs() < CORNER_TOL_M,
-                "#{id} {label} axis {axis}: got {lo:.2}..{hi:.2}, IfcOpenShell {:.2}..{:.2} (#12767)",
+                (lo - want_min[axis]).abs() < ROUNDING_TOL_M && (hi - want_max[axis]).abs() < ROUNDING_TOL_M,
+                "#{id} {label} axis {axis}: got {lo:.3}..{hi:.3}, IfcOpenShell {:.2}..{:.2} (#12767, #13107)",
                 want_min[axis],
                 want_max[axis],
             );
         }
+    }
+    let (min, max) = bbox(&mesh_element(&content, 2837).positions);
+    let (drip_min, drip_max) = item_bounds(&content, 2837, &[2922]);
+    for axis in 0..2 {
+        assert_eq!((min[axis], max[axis]), (drip_min[axis], drip_max[axis]), "drip #2922 is not the outermost item");
+        let (lo, hi) = (cases[0].3[axis] - min[axis], max[axis] - cases[0].4[axis]);
+        assert!((0.01..0.03).contains(&lo) && (0.01..0.03).contains(&hi), "drip #2922 axis {axis}: {lo:.3}, {hi:.3} past");
     }
 }

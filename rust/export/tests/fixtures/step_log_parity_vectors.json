@@ -756,6 +756,40 @@
    "#29=IFCRELDEFINESBYPROPERTIES('3pQ2n8M4k1Jw7Rt6y0Xc5Q',$,$,$,(#6),#28);",
    "ENDSEC;",
    "END-ISO-10303-21;"
+  ],
+  "placed-moved": [
+   "ISO-10303-21;",
+   "HEADER;",
+   "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');",
+   "FILE_NAME('placed.ifc','2024-05-01T10:00:00',('Author'),('Org'),'Tool 1.0','Tool','');",
+   "FILE_SCHEMA(('IFC4'));",
+   "ENDSEC;",
+   "DATA;",
+   "#1=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+   "#2=IFCUNITASSIGNMENT((#1));",
+   "#10=IFCCARTESIANPOINT((0.,0.,0.));",
+   "#11=IFCAXIS2PLACEMENT3D(#10,$,$);",
+   "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+   "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9P',$,'Project',$,$,$,$,(#12),#2);",
+   "#14=IFCLOCALPLACEMENT($,#11);",
+   "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhP',$,'Site',$,$,#14,$,$,.ELEMENT.,$,$,$,$,$);",
+   "#16=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2P',$,$,$,#13,(#15));",
+   "#17=IFCCARTESIANPOINT((2.,0.,0.));",
+   "#18=IFCAXIS2PLACEMENT3D(#17,$,$);",
+   "#19=IFCLOCALPLACEMENT(#14,#18);",
+   "#20=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.,1.);",
+   "#21=IFCDIRECTION((0.,0.,1.));",
+   "#22=IFCEXTRUDEDAREASOLID(#20,#11,#21,3.);",
+   "#23=IFCSHAPEREPRESENTATION(#12,'Body','SweptSolid',(#22));",
+   "#24=IFCPRODUCTDEFINITIONSHAPE($,$,(#23));",
+   "#25=IFCWALL('3nZ2y9nY9FExK3Wg9nLvXP',$,'Wall',$,$,#19,#24,'W-1',.STANDARD.);",
+   "#26=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1P',$,$,$,(#25),#15);",
+   "#27=IFCCOLOURRGB($,1.,0.,0.);",
+   "#28=IFCSURFACESTYLESHADING(#27,$);",
+   "#29=IFCSURFACESTYLE('s',.BOTH.,(#28));",
+   "#30=IFCSTYLEDITEM(#22,(#29),$);",
+   "ENDSEC;",
+   "END-ISO-10303-21;"
   ]
  },
  "cases": [
@@ -8049,6 +8083,74 @@
     "#97=IFCQUANTITYVOLUME('NetVolume',$,$,4.2,$);",
     "#98=IFCELEMENTQUANTITY('<GUID>',#52,'Qto_WallBaseQuantities',$,$,(#95,#96,#97));",
     "#99=IFCRELDEFINESBYPROPERTIES('<GUID>',#52,$,$,(#21),#98);",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "merged-placement-only-edit",
+   "why": "#13040: the second model moves only the wall's placement point; the wall's own record is unchanged, so it is kept apart with a new GlobalId and its own placement instead of being unified and losing the move.",
+   "models": [
+    {
+     "source": "placed",
+     "log": {
+      "modelId": "model",
+      "mutations": [],
+      "exportedAt": 0
+     }
+    },
+    {
+     "source": "placed-moved",
+     "log": {
+      "modelId": "model",
+      "mutations": [],
+      "exportedAt": 0
+     }
+    }
+   ],
+   "expected": [
+    "DATA;",
+    "#1=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#2=IFCUNITASSIGNMENT((#1));",
+    "#10=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#11=IFCAXIS2PLACEMENT3D(#10,$,$);",
+    "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);",
+    "#13=IFCPROJECT('0YvctVUKr0kugbFTf53O9P',$,'Project',$,$,$,$,(#12),#2);",
+    "#14=IFCLOCALPLACEMENT($,#11);",
+    "#15=IFCSITE('2VQ9wAx1j4Bh3OB5NYQuhP',$,'Site',$,$,#14,$,$,.ELEMENT.,$,$,$,$,$);",
+    "#16=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2P',$,$,$,#13,(#15));",
+    "#17=IFCCARTESIANPOINT((1.,0.,0.));",
+    "#18=IFCAXIS2PLACEMENT3D(#17,$,$);",
+    "#19=IFCLOCALPLACEMENT(#14,#18);",
+    "#20=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.,1.);",
+    "#21=IFCDIRECTION((0.,0.,1.));",
+    "#22=IFCEXTRUDEDAREASOLID(#20,#11,#21,3.);",
+    "#23=IFCSHAPEREPRESENTATION(#12,'Body','SweptSolid',(#22));",
+    "#24=IFCPRODUCTDEFINITIONSHAPE($,$,(#23));",
+    "#25=IFCWALL('3nZ2y9nY9FExK3Wg9nLvXP',$,'Wall',$,$,#19,#24,'W-1',.STANDARD.);",
+    "#26=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1P',$,$,$,(#25),#15);",
+    "#27=IFCCOLOURRGB($,1.,0.,0.);",
+    "#28=IFCSURFACESTYLESHADING(#27,$);",
+    "#29=IFCSURFACESTYLE('s',.BOTH.,(#28));",
+    "#30=IFCSTYLEDITEM(#22,(#29),$);",
+    "#31=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#40=IFCCARTESIANPOINT((0.,0.,0.));",
+    "#41=IFCAXIS2PLACEMENT3D(#40,$,$);",
+    "#44=IFCLOCALPLACEMENT($,#41);",
+    "#47=IFCCARTESIANPOINT((2.,0.,0.));",
+    "#48=IFCAXIS2PLACEMENT3D(#47,$,$);",
+    "#49=IFCLOCALPLACEMENT(#44,#48);",
+    "#50=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.,1.);",
+    "#51=IFCDIRECTION((0.,0.,1.));",
+    "#52=IFCEXTRUDEDAREASOLID(#50,#41,#51,3.);",
+    "#53=IFCSHAPEREPRESENTATION(#12,'Body','SweptSolid',(#52));",
+    "#54=IFCPRODUCTDEFINITIONSHAPE($,$,(#53));",
+    "#55=IFCWALL('<GUID>',$,'Wall',$,$,#49,#54,'W-1',.STANDARD.);",
+    "#56=IFCRELCONTAINEDINSPATIALSTRUCTURE('<GUID>',$,$,$,(#55),#15);",
+    "#57=IFCCOLOURRGB($,1.,0.,0.);",
+    "#58=IFCSURFACESTYLESHADING(#57,$);",
+    "#59=IFCSURFACESTYLE('s',.BOTH.,(#58));",
+    "#60=IFCSTYLEDITEM(#52,(#59),$);",
     "ENDSEC;",
     "END-ISO-10303-21;"
    ]

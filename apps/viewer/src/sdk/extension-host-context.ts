@@ -9,12 +9,13 @@
  */
 
 import { createContext, useContext } from 'react';
+import type { BimContext } from '@ifc-lite/sdk';
 import type { ExtensionHostService } from '@/services/extensions/host.js';
 
 export const ExtensionHostContext = createContext<ExtensionHostService | null>(null);
 
 /** Activation is scoped to the provider serving the current component. */
-type RuntimeActivator = () => Promise<void>;
+type RuntimeActivator = () => Promise<BimContext | null>;
 export const ViewerRuntimeActivationContext = createContext<RuntimeActivator | null>(null);
 
 export function useExtensionHost(): ExtensionHostService {
@@ -72,7 +73,7 @@ export function registerViewerRuntimeActivator(activator: RuntimeActivator | nul
  * `ExtensionHostProvider` directly, resolves on that microtask.
  */
 export function ensureViewerRuntime(): Promise<void> {
-  if (activeActivator) return activeActivator();
+  if (activeActivator) return activeActivator().then(() => undefined);
   return new Promise<void>((resolve, reject) => {
     pendingBeforeMount.push({ resolve, reject });
     if (!microtaskScheduled) {

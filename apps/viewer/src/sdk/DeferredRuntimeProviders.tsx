@@ -3,9 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * Boot-light provider shell for `ViewerRoot`: keeps `@ifc-lite/sdk`,
- * `LocalBackendCore`, `@ifc-lite/bcf`, `jszip`, `@ifc-lite/extensions`, and
- * `acorn` completely off the initial boot bundle until:
+ * Boot-light provider shell for `ViewerRoot` that loads the viewer runtime when:
  *   1. A feature that needs `useBim()` / `useExtensionHost()` activates
  *      (`ensureViewerRuntime()`), OR
  *   2. An external tool posts to `BroadcastChannel('ifc-lite')`, OR
@@ -15,10 +13,11 @@
  * the runtime never unmounts or remounts `ViewerLayout` or the WebGPU canvas.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { isChunkLoadError } from '@/lib/chunk-load-error';
 import { recoverChunkLoad } from '@/lib/chunk-version-skew';
 import { BimReactContext } from './bim-context.js';
+import type { BimContext, SdkRequest } from '@ifc-lite/sdk';
 import {
   ExtensionHostContext,
   HAS_CUSTOM_FLAVOR_KEY,
@@ -26,15 +25,14 @@ import {
   ViewerRuntimeActivationContext,
   registerViewerRuntimeActivator,
 } from './extension-host-context.js';
-import type { BroadcastRequestReplay } from './useBimHost.js';
+import {
+  broadcastError, isViewerSdkRequest, postViewerResponse,
+  type SetViewerBroadcastHandler, type ViewerBroadcastHandler,
+} from './viewer-broadcast.js';
 import type { ViewerRuntimeBootProps, ViewerRuntimeHandles } from './viewer-runtime-impl.js';
 
 const BROADCAST_CHANNEL = 'ifc-lite';
 const EXTENSION_IDB_NAMES = new Set(['ifc-lite-extensions', 'ifc-lite-flavors']);
-
-function isSdkRequest(data: unknown): boolean {
-  return Boolean(data && typeof data === 'object' && 'id' in data && 'namespace' in data && 'method' in data);
-}
 
 type ViewerRuntimeBootComponent = (props: ViewerRuntimeBootProps) => null;
 export type ViewerRuntimeLoader = () => Promise<{ ViewerRuntimeBoot: ViewerRuntimeBootComponent }>;
@@ -42,7 +40,7 @@ export type ViewerRuntimeLoader = () => Promise<{ ViewerRuntimeBoot: ViewerRunti
 const loadDefaultRuntime: ViewerRuntimeLoader = () => import('./viewer-runtime-impl.js');
 
 interface RuntimeWaiter {
-  resolve: () => void;
+  resolve: (bim: BimContext | null) => void;
   reject: (error: unknown) => void;
 }
 
@@ -83,27 +81,32 @@ export function DeferredRuntimeProviders({
   const [BootComponent, setBootComponent] = useState<ViewerRuntimeBootComponent | null>(null);
   const [handles, setHandles] = useState<ViewerRuntimeHandles | null>(null);
   const mountedRef = useRef(true);
-  const readyRef = useRef(false);
-  const broadcastReadyRef = useRef(false);
+  const bimRef = useRef<BimContext | null>(null);
   const loadPromiseRef = useRef<Promise<void> | null>(null);
   const waitersRef = useRef<RuntimeWaiter[]>([]);
-  const queuedMessagesRef = useRef<unknown[]>([]);
-  const probeChannelRef = useRef<BroadcastChannel | null>(null);
+  const queuedMessagesRef = useRef<SdkRequest[]>([]);
+  const broadcastChannelRef = useRef<BroadcastChannel | null>(null);
+  const broadcastHandlerRef = useRef<ViewerBroadcastHandler | null>(null);
 
   const handleUpdate = useCallback((next: ViewerRuntimeHandles | null) => {
     setHandles(next);
   }, []);
 
-  const handleBroadcastReady = useCallback((replay: BroadcastRequestReplay) => {
-    broadcastReadyRef.current = true;
-    probeChannelRef.current?.close();
-    probeChannelRef.current = null;
-    const queued = queuedMessagesRef.current.splice(0);
-    for (const payload of queued) replay(payload);
+  const setBroadcastHandler = useCallback<SetViewerBroadcastHandler>((handler) => {
+    broadcastHandlerRef.current = handler;
+    const channel = broadcastChannelRef.current;
+    if (channel && handler) {
+      // Let the host subscribe to SDK events before replay can emit any.
+      queueMicrotask(() => {
+        if (broadcastChannelRef.current !== channel || broadcastHandlerRef.current !== handler) return;
+        for (const request of queuedMessagesRef.current.splice(0)) handler(request, channel);
+      });
+    }
+    return channel;
   }, []);
 
   const startLoad = useCallback(() => {
-    if (loadPromiseRef.current || readyRef.current) return;
+    if (loadPromiseRef.current || bimRef.current) return;
     loadPromiseRef.current = loadRuntime().then(
       (mod) => {
         if (!mountedRef.current) {
@@ -114,8 +117,12 @@ export function DeferredRuntimeProviders({
       },
       (error: unknown) => {
         loadPromiseRef.current = null;
-        queuedMessagesRef.current.length = 0;
+        const queued = queuedMessagesRef.current.splice(0);
         if (!mountedRef.current) return;
+        const channel = broadcastChannelRef.current;
+        if (channel) {
+          for (const request of queued) postViewerResponse(channel, broadcastError(request.id, error));
+        }
         const pending = waitersRef.current.splice(0);
         if (pending.length > 0) {
           for (const waiter of pending) waiter.reject(error);
@@ -131,10 +138,10 @@ export function DeferredRuntimeProviders({
   // lazy consumers awaiting `ensureViewerRuntime()` always see `useBim()` and
   // `useExtensionHost()` populated on their very first render.
   useLayoutEffect(() => {
-    readyRef.current = handles !== null;
+    bimRef.current = handles?.bim ?? null;
     if (handles !== null && waitersRef.current.length > 0) {
       const pending = waitersRef.current.splice(0);
-      for (const waiter of pending) waiter.resolve();
+      for (const waiter of pending) waiter.resolve(handles.bim);
     }
   }, [handles]);
 
@@ -143,8 +150,8 @@ export function DeferredRuntimeProviders({
   // immediately instead of no-oping. Defer unmount drain by one microtask so
   // React 19 StrictMode's synchronous unmount+remount never resolves waiters early.
   const activate = useCallback(() => {
-    if (readyRef.current) return Promise.resolve();
-    return new Promise<void>((resolve, reject) => {
+    if (bimRef.current) return Promise.resolve(bimRef.current);
+    return new Promise<BimContext | null>((resolve, reject) => {
       waitersRef.current.push({ resolve, reject });
       startLoad();
     });
@@ -159,16 +166,39 @@ export function DeferredRuntimeProviders({
       registerViewerRuntimeActivator(null);
       queueMicrotask(() => {
         if (!mountedRef.current) {
-          for (const waiter of waiters.splice(0)) waiter.resolve();
+          for (const waiter of waiters.splice(0)) waiter.resolve(null);
         }
       });
     };
   }, [activate]);
 
-  // Keep a passive BroadcastChannel probe open until ViewerBimHost attaches
-  // its own listener (`handleBroadcastReady`), buffering every message that
-  // arrives while the runtime chunk loads. Also honor persisted extension/flavor
-  // hints and run a one-time IndexedDB existence check for pre-hint upgrades.
+  const handleBroadcast = useEffectEvent((data: unknown, channel: BroadcastChannel) => {
+    if (!isViewerSdkRequest(data)) return;
+    if (broadcastHandlerRef.current) broadcastHandlerRef.current(data, channel);
+    else {
+      queuedMessagesRef.current.push(data);
+      startLoad();
+    }
+  });
+
+  // The browser chooses the receiver when posting. Keep this same channel
+  // open after activation so undelivered browser tasks still reach the host.
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return;
+    try {
+      const channel = new BroadcastChannel(BROADCAST_CHANNEL);
+      broadcastChannelRef.current = channel;
+      channel.onmessage = (event) => handleBroadcast(event.data, channel);
+      return () => {
+        broadcastChannelRef.current = null;
+        channel.close();
+      };
+    } catch (error) {
+      console.warn('[DeferredRuntimeProviders] BroadcastChannel unavailable:', error);
+    }
+  }, []);
+
+  // Honor persisted extension/flavor hints, including pre-hint upgrades.
   useEffect(() => {
     let cancelled = false;
     if (browserNeedsExtensionRuntime()) {
@@ -197,24 +227,7 @@ export function DeferredRuntimeProviders({
       }
     }
 
-    if (!broadcastReadyRef.current && typeof BroadcastChannel !== 'undefined') {
-      try {
-        const channel = new BroadcastChannel(BROADCAST_CHANNEL);
-        channel.onmessage = (event) => {
-          if (!isSdkRequest(event.data)) return;
-          queuedMessagesRef.current.push(event.data);
-          startLoad();
-        };
-        probeChannelRef.current = channel;
-      } catch (error) {
-        console.warn('[DeferredRuntimeProviders] BroadcastChannel unavailable:', error);
-      }
-    }
-    return () => {
-      cancelled = true;
-      probeChannelRef.current?.close();
-      probeChannelRef.current = null;
-    };
+    return () => { cancelled = true; };
   }, [startLoad]);
 
   return (
@@ -222,7 +235,7 @@ export function DeferredRuntimeProviders({
       <BimReactContext.Provider value={handles?.bim ?? null}>
         <ExtensionHostContext.Provider value={handles?.extensions ?? null}>
           {BootComponent && (
-            <BootComponent onUpdate={handleUpdate} onBroadcastReady={handleBroadcastReady} />
+            <BootComponent onUpdate={handleUpdate} setBroadcastHandler={setBroadcastHandler} />
           )}
           {children}
         </ExtensionHostContext.Provider>

@@ -30,6 +30,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { useViewerStore } from '@/store';
 import { useTranslation } from '@/i18n';
 import { registerKeyboardCommand } from '@/lib/commands/dispatcher';
+import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
 import { lazyViewerRuntimeChunk } from '@/sdk/lazy-viewer-runtime';
 import type { SearchResult } from '@/lib/search/tier0-scan';
 import { collectSearchResults } from '@/lib/search/collect-results';
@@ -191,8 +192,10 @@ export function SearchModal() {
             <SearchModalFilter />
           </TabsContent>
           <TabsContent value="libraries" className="flex-1 min-h-0 mt-0 flex">
-            <NativeLibrarySearch onOpened={close}
-              runtimeFallback={<output className="block">{t('searchModal.library.phase.loading', { count: 0 })}</output>} />
+            <ChunkErrorBoundary label="Libraries">
+              <NativeLibrarySearch onOpened={close}
+                runtimeFallback={<output className="block">{t('searchModal.library.phase.loading', { count: 0 })}</output>} />
+            </ChunkErrorBoundary>
           </TabsContent>
         </Tabs>
       </DialogContent>

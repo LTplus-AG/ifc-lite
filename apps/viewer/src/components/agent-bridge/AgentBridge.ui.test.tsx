@@ -486,6 +486,7 @@ describe('a live connection is visible with Disconnect in every layout (#9523 re
         activations++;
         await activation;
         setReady(true);
+        return bim;
       };
       return <ViewerRuntimeActivationContext.Provider value={activate}>
         <BimReactContext.Provider value={ready ? bim : null}>

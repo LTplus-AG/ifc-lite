@@ -65,6 +65,9 @@ pub(super) struct PassContext<'c> {
     /// Shared IfcMappedItem source cache (#1623): each RepresentationMap source is
     /// meshed once, not once per owning element.
     pub(super) mapped_item_cache: ifc_lite_geometry::SharedMappedItemCache,
+    /// One boolean cut per group of identical voided hosts (`IFC_LITE_CUT_CACHE=off` disables).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) cut_cache: Option<ifc_lite_geometry::SharedCutCache>,
     /// #1623 Phase 2 don't-bake plan (`Some` only when enabled).
     pub(super) instancing_plan: Option<ifc_lite_geometry::MappedInstancePlan>,
     /// #858 don't-bake exclusion: geometry ids carrying a MULTI-COLOUR
@@ -174,6 +177,9 @@ impl<'c> PassContext<'c> {
             .then(|| crate::style::indexed_colour_split_guard_ids(&indexed_colour_full))
             .flatten();
         let geometry_style_index = Arc::new(geometry_style_index);
+        #[cfg(not(target_arch = "wasm32"))]
+        let cut_cache = ifc_lite_geometry::CutCache::build(&void_index, || entity_index.decoder(content),
+            |id| facts.material_layers.as_deref().is_some_and(|layers| layers.is_sliceable(id)));
         let run = RunSnapshot::new(crate::element::OwnedMeshProductionData {
             void_index: Arc::new(void_index),
             geometry_style_index: Arc::clone(&geometry_style_index),
@@ -198,6 +204,8 @@ impl<'c> PassContext<'c> {
             item_dedup_cache: GeometryRouter::new_dedup_cache(),
             brep_signature_cache: GeometryRouter::new_brep_signature_cache(),
             mapped_item_cache: GeometryRouter::new_mapped_item_cache(),
+            #[cfg(not(target_arch = "wasm32"))]
+            cut_cache,
             instancing_plan,
             indexed_colour_split_ids,
             raw_instance_collector: std::sync::Mutex::new(Vec::new()),
@@ -330,7 +338,7 @@ pub(super) fn run<'c>(
         let chunk_end = (chunk_start + current_chunk_size).min(total_jobs);
         let jobs_chunk = &mut entity_jobs[chunk_start..chunk_end];
         populate_metadata(jobs_chunk, &ctx, &mut appearance, &mut decoder);
-        let (chunk_meshes, chunk_styles) = super::jobs::run_chunk(jobs_chunk, &ctx);
+        let (chunk_meshes, chunk_styles) = super::scheduling::run_chunk(jobs_chunk, &ctx);
 
         processed_jobs += jobs_chunk.len();
         total_vertices += chunk_meshes.iter().map(|m| m.vertex_count()).sum::<usize>();

@@ -86,7 +86,7 @@ async function parseStore(): Promise<IfcDataStore> {
 
 /** Overlay lines once the parse has landed (the annotation outline is always there). */
 async function overlayLines(gridDrawnFor: object | null): Promise<DrawingAnnotationData['lines']> {
-  let latest: DrawingAnnotationData = { lines: [], texts: [], fills: [] };
+  let latest: DrawingAnnotationData = { lines: [], texts: [], fills: [], exportTexts: [], exportFills: [] };
   function Harness(): null {
     latest = useSymbolicAnnotationsForDrawing({ enabled: true, axis: 'down', sectionPosWorld: 0, viewDepth: 1.2, flipped: false, fallbackY: 0, gridDrawnFor });
     return null;

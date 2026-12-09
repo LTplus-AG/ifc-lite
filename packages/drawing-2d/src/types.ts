@@ -7,7 +7,6 @@
 
 import type { LineCategory, VisibilityState } from './line-classification.js';
 import type { PlanSymbol } from './symbols/opening-symbols.js';
-import type { GridSymbol } from './grid-symbols.js';
 import type { DoorOperationType, WindowPartitioningType } from './openings/operation-types.js';
 
 // VECTOR TYPES
@@ -318,7 +317,7 @@ export interface Drawing2D {
   /** Door and window symbols standing in for their bodies, and stair arrows; set by `generateFloorPlan`. */
   planSymbols?: PlanSymbol[];
   /** Design-grid axes with their bubbles and tags (#12776). Set, even empty, when the drawing owns the grid. */
-  gridSymbols?: GridSymbol[];
+  gridSymbols?: import('./grid-symbols.js').GridSymbol[];
   /** Storey level markers of a vertical section or elevation; set by `withLevelMarkers`. */
   levelMarkers?: LevelMarker[];
   /** Bounding box in 2D drawing space (includes generation-scale level markers when present) */

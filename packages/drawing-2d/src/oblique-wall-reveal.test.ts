@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { describe, it, expect } from 'vitest';
-import type { DrawingLine } from './types.js';
+import type { DrawingLine, ProfileEntry } from './types.js';
 import type { MeshData } from '@ifc-lite/geometry';
 import { Drawing2DGenerator } from './drawing-generator.js';
 import { HiddenLineClassifier } from './hidden-line.js';
@@ -75,13 +75,13 @@ function wallWithRearBox(deg: number): MeshData {
 }
 
 /** An elevation looking at the wall along z, its drawn lines of the wall (id 1) as [x0, y0, x1, y1, visibility]. */
-async function elevation(deg: number, withFrame: boolean, wall = wallWithOpening(deg)): Promise<DrawingLine[]> {
+async function elevation(deg: number, withFrame: boolean, wall = wallWithOpening(deg), profiles?: ProfileEntry[]): Promise<DrawingLine[]> {
   const g = new Drawing2DGenerator();
   await g.initialize();
   const drawing = await g.generate(withFrame ? [wall, windowFrame(deg)] : [wall], {
     plane: { axis: 'z', position: 5, flipped: false }, projectionDepth: 20, projectionBelowDepth: 20, projectionAboveDepth: 0.001,
     includeHiddenLines: true, creaseAngle: 30, scale: 100,
-  }, { useGPU: false, mergeLines: false, includeProjection: true, includeEdges: true, includeHiddenLines: true });
+  }, { useGPU: false, mergeLines: false, includeProjection: true, includeEdges: true, includeHiddenLines: true }, profiles);
   return drawing.lines.filter((l) => l.category === 'projection' && l.entityId === 1);
 }
 
@@ -102,6 +102,25 @@ describe('an elevation of a wall seen at an angle (oblique reveals)', () => {
     const crease = alongX(lines, 3.71, 1, 2);
     expect(length(crease)).toBeGreaterThan(0.9);
     expect(crease.every((l) => l.visibility === 'visible')).toBe(true);
+  });
+
+  it('draws the facing reveal of a wall covered by an extracted footprint (#13059 review)', async () => {
+    const degrees = 26.6;
+    const radians = degrees * Math.PI / 180;
+    const c = Math.cos(radians), s = Math.sin(radians);
+    const wall = { ...wallWithOpening(degrees), ifcType: 'IfcWallStandardCase' };
+    // The swept area is the wall footprint. The window is cut into the extruded mesh.
+    const profile: ProfileEntry = {
+      expressId: wall.expressId, ifcType: wall.ifcType, modelIndex: 0,
+      outerPoints: new Float32Array([0, 0, 6, 0, 6, 0.3, 0, 0.3]),
+      holeCounts: new Uint32Array(), holePoints: new Float32Array(),
+      transform: new Float32Array([c, 0, -s, 0, s, 0, c, 0, 0, -1, 0, 0, 0, 0, 0, 1]),
+      extrusionDir: new Float32Array([0, 1, 0]), extrusionDepth: 3,
+    };
+    const lines = await elevation(degrees, false, wall, [profile]);
+    expect(lines.some((line) => line.nearestExtent)).toBe(true);
+    const crease = alongX(lines, 3.71, 1, 2);
+    expect(length(crease.filter((line) => line.visibility === 'visible'))).toBeCloseTo(1);
   });
 
   it('draws the sill and head of the opening at the wall face whole', async () => {

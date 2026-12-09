@@ -23,19 +23,21 @@
  * and destroys every `ReadStream` cleanly on exit.
  */
 
-import { createWriteStream, existsSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs';
+import { existsSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
-import { finished } from 'node:stream/promises';
 import { parseArgs } from 'node:util';
 import { isMainEntry } from '../lib/is-main-entry.mjs';
 import { getIfcRootTypes, GuidTable, MAX_GUID_SLOTS, sizeGuidTable } from './tile-real-ifc-schema.mjs';
 import {
-  attachRootPlacementParent, expandProjectAggregate, extractFileSchemas, extractFirstArgGuid,
-  forEachDataRecord, injectSyntheticDescription, parseEntityHeader, parseRef, parseRefList,
-  readHeaderSection, rewriteStepRecord, splitStepArgs,
+  extractFileSchemas, extractFirstArgGuid, forEachDataRecord, injectSyntheticDescription,
+  parseEntityHeader, parseRef, parseRefList, readHeaderSection, splitStepArgs,
 } from './tile-real-ifc-step.mjs';
+import { compileTileTemplate } from './tile-real-ifc-compile.mjs';
+import { emitTiledFromTemplate, emitTiledStreamingFallback } from './tile-real-ifc-emit.mjs';
 
 const U32_MAX = 0xFFFFFFFF;
+const TEMPLATE_MAX_INPUT_BYTES = 512 * 1024 * 1024;
+const PROBE_PRODUCT_RE = /^IFC(WALL|WALLSTANDARDCASE|SLAB|COLUMN|BEAM|DOOR|WINDOW|ROOF|STAIR|RAILING|PLATE|MEMBER|COVERING|FURNISHINGELEMENT|FURNITURE|BUILDINGELEMENTPROXY)$/;
 // Full IFC EXPRESS IfcSIPrefix scale table (project length units per metre).
 const SI_PREFIX_PER_METRE = {
   '.EXA.': 1e-18, '.PETA.': 1e-15, '.TERA.': 1e-12, '.GIGA.': 1e-9,
@@ -134,12 +136,14 @@ function resolveProjectUnitsPerMetre({
  * root placement count, reserved source `IfcRoot` GlobalIds, and (only when
  * `--spacing` is omitted) project length units.
  */
-async function inspectSource(sourcePath, explicitSpacing, rootEntityTypes, tiles, maxGuidSlots) {
+async function inspectSource(sourcePath, explicitSpacing, rootEntityTypes, tiles, maxGuidSlots, tightStride = false) {
   const needUnits = explicitSpacing === null;
-  let maxId = 0, projectId = null, unitsInContextId = null, rootPlacementCount = 0, guidRecords = 0;
+  let maxId = 0, projectId = null, unitsInContextId = null, rootPlacementCount = 0, guidRecords = 0, entityCount = 0;
   let sawAggregateBeforeProject = false;
   const projectAggIds = new Set();
   const guidTable = tiles > 1 ? new GuidTable(Math.min(1024, maxGuidSlots), maxGuidSlots) : null;
+  const propCountByProduct = new Map();
+  const productTypeById = new Map();
   const units = needUnits ? {
     assignments: new Map(), si: new Map(), unknownSi: new Map(), conv: new Map(), mwu: new Map(),
   } : null;
@@ -147,12 +151,27 @@ async function inspectSource(sourcePath, explicitSpacing, rootEntityTypes, tiles
   await forEachDataRecord(sourcePath, (record) => {
     const hdr = parseEntityHeader(record);
     if (!hdr) return;
+    entityCount++;
     if (hdr.id > maxId) maxId = hdr.id;
     if (guidTable && rootEntityTypes.has(hdr.type)) {
       const guid = extractFirstArgGuid(record, hdr.openIdx);
       if (guid !== null) { guidTable.add(guid); guidRecords++; }
     }
+    if (productTypeById.size < 4096 && PROBE_PRODUCT_RE.test(hdr.type)) {
+      productTypeById.set(hdr.id, hdr.type);
+    }
     switch (hdr.type) {
+      case 'IFCRELDEFINESBYPROPERTIES': {
+        if (propCountByProduct.size < 8192) {
+          const args = splitStepArgs(hdr.argsStr);
+          for (const relId of parseRefList(args[4])) {
+            if (propCountByProduct.has(relId) || propCountByProduct.size < 8192) {
+              propCountByProduct.set(relId, (propCountByProduct.get(relId) ?? 0) + 1);
+            }
+          }
+        }
+        break;
+      }
       case 'IFCPROJECT':
         if (projectId === null) {
           projectId = hdr.id;
@@ -223,49 +242,44 @@ async function inspectSource(sourcePath, explicitSpacing, rootEntityTypes, tiles
       measureWithUnits: units.mwu,
     })
     : 1;
-  const stride = Math.ceil((maxId + 1000) / 1_000_000) * 1_000_000;
-  return { maxId, stride, projectId, projectAggIds, guidTable, guidRecords, rootPlacementCount, lengthUnitsPerMetre };
-}
-
-function createSafeWriter(stream) {
-  let streamError = null;
-  let pendingAbort = null;
-  stream.on('error', (err) => {
-    streamError = err;
-    if (pendingAbort) { const fn = pendingAbort; pendingAbort = null; fn(err); }
-  });
+  const millionStride = Math.ceil((maxId + 1000) / 1_000_000) * 1_000_000;
+  const tightCandidate = Math.ceil((maxId + 16) / 1000) * 1000;
+  const standardFits = (tiles - 1) * millionStride + maxId + 3 <= U32_MAX;
+  const stride = (tightStride || !standardFits) ? tightCandidate : millionStride;
+  const probeMetaById = new Map();
+  for (const [id, type] of productTypeById) {
+    const propSetCount = propCountByProduct.get(id) ?? 0;
+    if (propSetCount > 0) {
+      probeMetaById.set(id, { type, propSetCount });
+      if (probeMetaById.size >= 3) break;
+    }
+  }
+  if (probeMetaById.size === 0) {
+    for (const [id, type] of productTypeById) {
+      probeMetaById.set(id, { type, propSetCount: 0 });
+      if (probeMetaById.size >= 2) break;
+    }
+  }
   return {
-    async write(text) {
-      if (streamError) throw streamError;
-      if (stream.destroyed || stream.closed) throw new Error('Output stream is already closed');
-      if (stream.write(text, 'latin1')) return;
-      await new Promise((res, rej) => {
-        if (streamError) { rej(streamError); return; }
-        if (stream.destroyed || stream.closed) { rej(new Error('Output stream closed before drain')); return; }
-        const cleanup = () => {
-          pendingAbort = null;
-          stream.off('drain', onDrain);
-          stream.off('close', onClose);
-        };
-        const onDrain = () => { cleanup(); res(); };
-        const onClose = () => { cleanup(); rej(streamError ?? new Error('Output stream closed before drain')); };
-        pendingAbort = (err) => { cleanup(); rej(err); };
-        stream.once('drain', onDrain);
-        stream.once('close', onClose);
-      });
-    },
-    async finish() {
-      if (streamError) throw streamError;
-      stream.end();
-      await finished(stream);
-      if (streamError) throw streamError;
-    },
+    maxId, stride, projectId, projectAggIds, guidTable, guidRecords, entityCount,
+    rootPlacementCount, lengthUnitsPerMetre, probeMetaById,
   };
 }
 
-export async function tileRealIfc({ input, output, tiles, spacing = null, gridCols = 2, maxGuidSlots = null }) {
+export async function tileRealIfc({
+  input, output, tiles = null, targetGb = null, spacing = null, gridCols = null,
+  maxGuidSlots = null, tightStride = false, manifestPath = null, onProgress = null,
+}) {
+  const inputBytes = statSync(input).size;
+  if (tiles === null && targetGb !== null) {
+    if (!Number.isFinite(targetGb) || targetGb <= 0) throw new Error(`targetGb must be a positive finite number, got ${targetGb}`);
+    // Longer express IDs add ~5-8% past 100M IDs; estimate conservative tile count to reach >= targetGb.
+    const estBytesPerTile = inputBytes * (targetGb >= 4 ? 1.04 : 1.0);
+    tiles = Math.max(1, Math.ceil((targetGb * 1024 ** 3) / estBytesPerTile));
+  }
   if (!Number.isInteger(tiles) || tiles < 1) throw new Error(`tiles must be a positive integer, got ${tiles}`);
-  if (!Number.isInteger(gridCols) || gridCols < 1) throw new Error(`gridCols must be a positive integer, got ${gridCols}`);
+  const effectiveCols = gridCols ?? (tiles > 4 ? Math.ceil(Math.sqrt(tiles)) : 2);
+  if (!Number.isInteger(effectiveCols) || effectiveCols < 1) throw new Error(`gridCols must be a positive integer, got ${effectiveCols}`);
   if (maxGuidSlots !== null && (!Number.isInteger(maxGuidSlots) || maxGuidSlots < 1 || maxGuidSlots > MAX_GUID_SLOTS || (maxGuidSlots & (maxGuidSlots - 1)) !== 0)) {
     throw new Error(`maxGuidSlots must be a positive power of 2 <= 2^30, got ${maxGuidSlots}`);
   }
@@ -278,8 +292,9 @@ export async function tileRealIfc({ input, output, tiles, spacing = null, gridCo
 
   const headerRaw = await readHeaderSection(input);
   const rootEntityTypes = getIfcRootTypes(extractFileSchemas(headerRaw));
-  const info = await inspectSource(input, spacing, rootEntityTypes, tiles, maxGuidSlots ?? MAX_GUID_SLOTS);
-  if (info.guidTable) sizeGuidTable(info.guidTable, info.guidRecords, tiles, maxGuidSlots);
+  const useBijectiveGuids = maxGuidSlots === null && tiles > 1;
+  const info = await inspectSource(input, spacing, rootEntityTypes, tiles, maxGuidSlots ?? MAX_GUID_SLOTS, tightStride);
+  if (info.guidTable && !useBijectiveGuids) sizeGuidTable(info.guidTable, info.guidRecords, tiles, maxGuidSlots);
   if (info.projectId === null || info.projectAggIds.size === 0) {
     throw new Error(`Could not locate IFCPROJECT and project IFCRELAGGREGATES in ${input}`);
   }
@@ -294,65 +309,35 @@ export async function tileRealIfc({ input, output, tiles, spacing = null, gridCo
   const tileSpacing = spacing ?? (rawDefaultSpacing >= 1e-3 ? +rawDefaultSpacing.toFixed(4) : rawDefaultSpacing);
 
   const tmpOutput = `${output}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`;
-  const out = createWriteStream(tmpOutput, { encoding: 'latin1', highWaterMark: 4 * 1024 * 1024 });
-  const writer = createSafeWriter(out);
   const sourceName = basename(input);
+  const rewrittenHeader = injectSyntheticDescription(headerRaw, tiles, sourceName, tileSpacing);
   let totalLines = 0;
+  let totalEntities = 0;
+  let samples = [];
 
   try {
-    const rewrittenHeader = injectSyntheticDescription(headerRaw, tiles, sourceName, tileSpacing);
-    await writer.write(rewrittenHeader);
-
-    for (let tile = 0; tile < tiles; tile++) {
-      const offset = tile * info.stride;
-      const dx = (tile % gridCols) * tileSpacing;
-      const dy = Math.floor(tile / gridCols) * tileSpacing;
-      const tileParentId = tile > 0 ? offset + info.maxId + 3 : null;
-      let attachedRoots = 0;
-      let buf = '';
-      if (tile > 0) {
-        const ptId = offset + info.maxId + 1, axisId = offset + info.maxId + 2;
-        buf += `#${ptId}=IFCCARTESIANPOINT((${formatStepReal(dx)},${formatStepReal(dy)},0.));\n`;
-        buf += `#${axisId}=IFCAXIS2PLACEMENT3D(#${ptId},$,$);\n`;
-        buf += `#${tileParentId}=IFCLOCALPLACEMENT($,#${axisId});\n`;
-        totalLines += 3;
-      }
-      await forEachDataRecord(input, async (record, rawLineCount) => {
-        const hdr = parseEntityHeader(record);
-        const origId = hdr ? hdr.id : -1;
-        if (tile > 0 && (origId === info.projectId || info.projectAggIds.has(origId))) return;
-        let rewritten;
-        if (tile === 0 && info.projectAggIds.has(origId)) {
-          rewritten = expandProjectAggregate(record, tiles, info.stride);
-        } else {
-          rewritten = rewriteStepRecord(record, offset, tile, info.projectId, rootEntityTypes, info.guidTable);
-          if (tile > 0 && hdr?.type === 'IFCLOCALPLACEMENT') {
-            const attached = attachRootPlacementParent(rewritten, tileParentId);
-            rewritten = attached.rewritten;
-            if (attached.matched) attachedRoots++;
-          }
-        }
-        buf += `${rewritten}\n`;
-        totalLines += rawLineCount;
-        if (buf.length >= 2 * 1024 * 1024) {
-          const chunk = buf;
-          buf = '';
-          await writer.write(chunk);
-        }
+    if (inputBytes <= TEMPLATE_MAX_INPUT_BYTES) {
+      const template = await compileTileTemplate({
+        sourcePath: input, info, tiles, rootEntityTypes, probeMetaById: info.probeMetaById,
       });
-      if (tile > 0 && attachedRoots !== info.rootPlacementCount) {
-        throw new Error(
-          `Tile ${tile} attached ${attachedRoots}/${info.rootPlacementCount} root IFCLOCALPLACEMENT($, ...) records`,
-        );
-      }
-      if (buf.length > 0) await writer.write(buf);
+      const emitted = emitTiledFromTemplate({
+        tmpOutput, headerText: rewrittenHeader, template, tiles, gridCols: effectiveCols,
+        tileSpacing, info, useBijectiveGuids, formatStepReal, onProgress,
+      });
+      totalLines = emitted.totalLines;
+      totalEntities = emitted.totalEntities;
+      samples = emitted.samples;
+    } else {
+      const emitted = await emitTiledStreamingFallback({
+        input, tmpOutput, headerText: rewrittenHeader, tiles, gridCols: effectiveCols,
+        tileSpacing, info, rootEntityTypes, formatStepReal,
+      });
+      totalLines = emitted.totalLines;
+      totalEntities = emitted.totalEntities;
+      samples = emitted.samples;
     }
-    await writer.write('ENDSEC;\nEND-ISO-10303-21;\n');
-    await writer.finish();
     renameSync(tmpOutput, output);
   } catch (err) {
-    out.destroy();
-    if (!out.closed) await new Promise((resolveClose) => out.once('close', resolveClose));
     try { rmSync(tmpOutput, { force: true }); } catch {
       // swallow-ok: temp file may already be absent if open failed
     }
@@ -360,32 +345,45 @@ export async function tileRealIfc({ input, output, tiles, spacing = null, gridCo
   }
 
   const bytes = statSync(output).size;
-  const { guidTable: _guidTable, guidRecords: _guidRecords, ...publicInfo } = info;
-  return {
-    output, tiles, spacing: tileSpacing, bytes, totalLines, stride: info.stride,
+  const { guidTable: _guidTable, guidRecords: _guidRecords, probeMetaById: _probeMetaById, ...publicInfo } = info;
+  const summary = {
+    output, tiles, gridCols: effectiveCols, spacing: tileSpacing, bytes, totalLines, totalEntities,
+    stride: info.stride, samples,
     info: { ...publicInfo, projectAggIds: [...info.projectAggIds] },
   };
+  if (manifestPath) {
+    writeFileSync(resolve(manifestPath), `${JSON.stringify(summary, null, 2)}\n`);
+  }
+  return summary;
 }
 
 function cli() {
   const { values: v } = parseArgs({
     options: {
       input: { type: 'string' }, output: { type: 'string' }, tiles: { type: 'string' },
-      spacing: { type: 'string' }, cols: { type: 'string' }, 'max-guid-slots': { type: 'string' },
+      'target-gb': { type: 'string' }, spacing: { type: 'string' }, cols: { type: 'string' },
+      'max-guid-slots': { type: 'string' }, 'tight-stride': { type: 'boolean' },
+      manifest: { type: 'string' }, progress: { type: 'boolean' },
     },
   });
-  if (!v.input || !v.output || !v.tiles) {
-    console.error('Usage: node scripts/perf/tile-real-ifc.mjs --input IN.ifc --output OUT.ifc --tiles N [--spacing UNITS] [--cols 2] [--max-guid-slots POW2]');
+  if (!v.input || !v.output || (!v.tiles && !v['target-gb'])) {
+    console.error('Usage: node scripts/perf/tile-real-ifc.mjs --input IN.ifc --output OUT.ifc (--tiles N | --target-gb GB) [--spacing UNITS] [--cols N] [--max-guid-slots POW2] [--tight-stride] [--manifest FILE.json] [--progress]');
     process.exit(2);
   }
-  const tiles = parseStrictNum(v.tiles);
+  const tiles = v.tiles !== undefined ? parseStrictNum(v.tiles) : null;
+  const targetGb = v['target-gb'] !== undefined ? parseStrictNum(v['target-gb']) : null;
   const spacing = v.spacing !== undefined ? parseStrictNum(v.spacing) : null;
-  const gridCols = v.cols !== undefined ? parseStrictNum(v.cols) : 2;
+  const gridCols = v.cols !== undefined ? parseStrictNum(v.cols) : null;
   const maxGuidSlots = v['max-guid-slots'] !== undefined ? parseStrictNum(v['max-guid-slots']) : null;
   const t0 = Date.now();
-  tileRealIfc({ input: resolve(v.input), output: resolve(v.output), tiles, spacing, gridCols, maxGuidSlots }).then((res) => {
+  tileRealIfc({
+    input: resolve(v.input), output: resolve(v.output), tiles, targetGb, spacing, gridCols,
+    maxGuidSlots, tightStride: Boolean(v['tight-stride']),
+    manifestPath: v.manifest ?? null,
+    onProgress: v.progress ? (p) => console.error(`[tile-real-ifc] tile ${p.tile}/${p.tiles} (${(p.bytes / 1024 ** 3).toFixed(2)} GiB, ${p.mbPerSec} MiB/s)`) : null,
+  }).then((res) => {
     const secs = ((Date.now() - t0) / 1000).toFixed(1);
-    console.log(JSON.stringify({ ...res, mib: +(res.bytes / 1048576).toFixed(1), seconds: +secs }, null, 2));
+    console.log(JSON.stringify({ ...res, mib: +(res.bytes / 1048576).toFixed(1), gib: +(res.bytes / 1024 ** 3).toFixed(3), seconds: +secs }, null, 2));
   }, (err) => {
     console.error(err);
     process.exit(1);

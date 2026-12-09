@@ -22,6 +22,33 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 
 const WSL_PS = '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe';
+const WSL_NVIDIA_SMI = '/usr/lib/wsl/lib/nvidia-smi';
+
+function startHwVramSampler(intervalMs) {
+  if (!existsSync(WSL_NVIDIA_SMI)) return { latest: () => null, stop: () => {} };
+  let latest = null;
+  let baseBytes = null;
+  const child = spawn(WSL_NVIDIA_SMI, [
+    '--query-gpu=memory.used', '--format=csv,noheader,nounits',
+    '-lms', String(Math.max(500, intervalMs)),
+  ], { stdio: ['ignore', 'pipe', 'ignore'] });
+  child.on('error', () => { /* swallow-ok: nvidia-smi optional */ });
+  const rl = createInterface({ input: child.stdout });
+  rl.on('line', (line) => {
+    const mib = Number(line.trim());
+    if (!Number.isFinite(mib) || mib < 0) return;
+    const bytes = Math.round(mib * 1048576);
+    if (baseBytes === null) baseBytes = bytes;
+    latest = { usedBytes: bytes, deltaBytes: Math.max(0, bytes - baseBytes), baseBytes };
+  });
+  return {
+    latest: () => latest,
+    stop: () => {
+      try { rl.close(); } catch { /* swallow-ok */ }
+      try { child.kill('SIGKILL'); } catch { /* swallow-ok */ }
+    },
+  };
+}
 
 /** Walk `parentByPid` (pid -> ppid) starting from `roots` and return all PIDs in the process tree. */
 export function collectDescendantPids(roots, parentByPid) {
@@ -89,7 +116,8 @@ export function listLinuxChromeTree(target) {
     const pid = Number(name);
     try {
       const cmd = readFileSync(`/proc/${name}/cmdline`, 'utf8');
-      if (cmdlineMatchesChromeTarget(cmd, target)) roots.push(pid);
+      const argv0 = cmd.split('\0', 1)[0] ?? '';
+      if (/(?:chrome|chromium|headless[-_]shell)/i.test(argv0) && cmdlineMatchesChromeTarget(cmd, target)) roots.push(pid);
     } catch {
       // swallow-ok: transient /proc entry exited between readdir and read
     }
@@ -166,12 +194,18 @@ function parseCdpPort(cdpHttpUrl) {
  * Start tracking OS memory of the Chrome instance.
  * Returns `{ latest(), sampleNow(), stop() }` where `latest()` never blocks ticks.
  */
-export function startOsMemoryMonitor({ profileDir = null, cdpHttpUrl = null, intervalMs = 250 }) {
+export function startOsMemoryMonitor({ profileDir = null, cdpHttpUrl = null, intervalMs = 250, windowsHost = false }) {
   const safeIntervalMs = Number.isFinite(intervalMs) ? Math.max(100, Math.round(intervalMs)) : 500;
   const cdpPort = parseCdpPort(cdpHttpUrl);
   const psExe = process.platform === 'win32' ? 'powershell.exe' : (existsSync(WSL_PS) ? WSL_PS : null);
+  const hwVram = startHwVramSampler(safeIntervalMs);
+  const withVram = (sample) => {
+    const vram = hwVram.latest();
+    if (!sample) return vram ? { kind: 'vram-only', privateBytes: 0, pssBytes: null, workingSetBytes: 0, procCount: 0, hwVramUsedBytes: vram.usedBytes, hwVramDeltaBytes: vram.deltaBytes } : null;
+    return { ...sample, hwVramUsedBytes: vram?.usedBytes ?? null, hwVramDeltaBytes: vram?.deltaBytes ?? null };
+  };
 
-  if (process.platform === 'linux') {
+  if (process.platform === 'linux' && !windowsHost) {
     const linuxTarget = profileDir ? { profileDir } : (cdpPort ? { cdpPort } : null);
     if (linuxTarget) {
       const initial = readLinuxChromeMemory(linuxTarget);
@@ -181,17 +215,17 @@ export function startOsMemoryMonitor({ profileDir = null, cdpHttpUrl = null, int
         // A Chrome that exited reads null, never its last sample: a crash must not look like a plateau.
         const timer = setInterval(() => { latest = readLinuxChromeMemory(linuxTarget); }, safeIntervalMs);
         return {
-          latest: () => latest,
+          latest: () => withVram(latest),
           // Background timer already tracks /proc on `safeIntervalMs`; avoid double-scanning on every CDP tick.
-          sampleNow: () => latest,
-          stop: () => { clearInterval(timer); },
+          sampleNow: () => withVram(latest),
+          stop: () => { clearInterval(timer); hwVram.stop(); },
         };
       }
     }
   }
 
   if (!cdpPort || !psExe) {
-    return { latest: () => null, sampleNow: () => null, stop: () => {} };
+    return { latest: () => withVram(null), sampleNow: () => withVram(null), stop: () => { hwVram.stop(); } };
   }
   const spawnCwd = process.platform === 'win32' ? undefined : '/mnt/c';
 
@@ -223,7 +257,13 @@ while ($true) {
     }
     $pids = @($set)
   }
-  $priv = [int64]0; $ws = [int64]0; $alive = 0
+  $priv = [int64]0; $ws = [int64]0; $wsPriv = [int64]0; $alive = 0
+  $pidSet = New-Object 'System.Collections.Generic.HashSet[int]'
+  foreach ($id in $pids) { [void]$pidSet.Add([int]$id) }
+  $perfRows = Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter "Name LIKE 'chrome%'" | Select-Object IDProcess, WorkingSetPrivate
+  foreach ($pr in $perfRows) {
+    if ($pidSet.Contains([int]$pr.IDProcess)) { $wsPriv += [int64]$pr.WorkingSetPrivate }
+  }
   foreach ($id in $pids) {
     $proc = $null
     try {
@@ -238,7 +278,7 @@ while ($true) {
     }
   }
   if ($alive -eq 0) { break }
-  Write-Output ("$priv $ws $alive")
+  Write-Output ("$priv $ws $alive $wsPriv")
   [Console]::Out.Flush()
   $tick++
   Start-Sleep -Milliseconds ${safeIntervalMs}
@@ -261,15 +301,26 @@ while ($true) {
     const priv = Number(parts[0]);
     const ws = Number(parts[1]);
     const procCount = Number(parts[2]);
+    const wsPriv = parts.length >= 4 ? Number(parts[3]) : 0;
+    const vram = hwVram.latest();
     if (Number.isFinite(priv) && Number.isFinite(ws)) {
-      latest = { kind: 'win-chrome', privateBytes: priv, pssBytes: null, workingSetBytes: ws, procCount };
+      latest = {
+        kind: 'win-chrome',
+        privateBytes: priv,
+        pssBytes: Number.isFinite(wsPriv) && wsPriv > 0 ? wsPriv : null,
+        workingSetBytes: ws,
+        procCount,
+        hwVramUsedBytes: vram?.usedBytes ?? null,
+        hwVramDeltaBytes: vram?.deltaBytes ?? null,
+      };
     }
   });
 
   return {
-    latest: () => latest,
-    sampleNow: () => latest,
+    latest: () => withVram(latest),
+    sampleNow: () => withVram(latest),
     stop: () => {
+      hwVram.stop();
       try { rl.close(); } catch { /* swallow-ok: readline may already be closed */ }
       try { child.kill('SIGKILL'); } catch { /* swallow-ok: PowerShell child may already have exited */ }
     },

@@ -25,17 +25,23 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } f
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
-import { parseArgs } from 'node:util';
 import { isMainEntry } from '../lib/is-main-entry.mjs';
 import { fetchBrowserVersion } from './raw-cdp-client.mjs';
 import { startCdpTargetSampler } from './cdp-target-sampler.mjs';
 import { HARNESS_INIT, SCENE_STATS } from './huge-geometry-page.mjs';
 import { runInteractivityChecks } from './gigabyte-memory-page.mjs';
 import {
+  analyzePngNonBlank,
+  captureMultiAngleScreenshots,
+  loadManifestSamples,
+  runWarmReopenCheck,
+} from './gigabyte-memory-probe-unbounded.mjs';
+import {
   classifyProbeFailure,
   deviceLossLine,
   findFreePort,
-  parseStrictNumber,
+  formatProbeSummary,
+  parseProbeCliArgs,
   startStrictViewerServer,
   summarizeCpuProfile,
   validateProbeOptions,
@@ -151,7 +157,7 @@ export async function runGigabyteProbe(opts) {
     }));
 
     sampler = await startCdpTargetSampler({
-      cdpHttpUrl, originPrefix: baseUrl, profileDir, intervalMs: opts.sampleMs, ndjsonPath,
+      cdpHttpUrl, originPrefix: baseUrl, profileDir, windowsHost: windowsPaths, intervalMs: opts.sampleMs, ndjsonPath,
     });
     cleanups.push({ name: 'cdp-sampler', fn: async () => { result.memory = await sampler.stop(); } });
     await sampler.sampleNow();
@@ -173,20 +179,23 @@ export async function runGigabyteProbe(opts) {
       });
     }
     let targetPage = page;
-    if (windowsPaths && pwCdp) {
+    const makeTargetPage = async (p) => {
+      if (!windowsPaths) return p;
       const winFile = execFileSync('wslpath', ['-w', fixturePath], { encoding: 'utf8' }).trim();
-      targetPage = {
-        evaluate: page.evaluate.bind(page),
-        waitForFunction: page.waitForFunction.bind(page),
+      const cdpSess = p === page && pwCdp ? pwCdp : await context.newCDPSession(p);
+      return {
+        evaluate: p.evaluate.bind(p),
+        waitForFunction: p.waitForFunction.bind(p),
         locator: (sel) => ({
           setInputFiles: async () => {
-            const { result: obj } = await pwCdp.send('Runtime.evaluate', { expression: `document.querySelector(${JSON.stringify(sel)})` });
+            const { result: obj } = await cdpSess.send('Runtime.evaluate', { expression: `document.querySelector(${JSON.stringify(sel)})` });
             if (!obj.objectId) throw new Error('Viewer file input is unavailable');
-            await pwCdp.send('DOM.setFileInputFiles', { files: [winFile], objectId: obj.objectId });
+            await cdpSess.send('DOM.setFileInputFiles', { files: [winFile], objectId: obj.objectId });
           },
         }),
       };
-    }
+    };
+    targetPage = await makeTargetPage(page);
     if (opts.cpuProfile && pwCdp) {
       await pwCdp.send('Profiler.enable');
       await pwCdp.send('Profiler.setSamplingInterval', { interval: 2000 });
@@ -202,6 +211,12 @@ export async function runGigabyteProbe(opts) {
       .then((timings) => { settled = true; return { ok: true, timings }; })
       .catch((err) => { settled = true; return { ok: false, error: err }; });
 
+    const manifestInfo = opts.manifest ? loadManifestSamples(opts.manifest) : null;
+    const effectiveGuids = opts.guids?.length ? opts.guids : (manifestInfo?.sampleGuids ?? []);
+    const effectiveSampleIds = opts.sampleIds?.length ? opts.sampleIds : (manifestInfo?.sampleIds ?? []);
+    const effectiveExpectedEntities = opts.expectedEntities ?? manifestInfo?.expectedEntities ?? null;
+    let lastProgressLog = 0;
+
     const watchdog = (async () => {
       while (!settled) {
         await new Promise((r) => setTimeout(r, 1000));
@@ -212,6 +227,11 @@ export async function runGigabyteProbe(opts) {
           4000, () => null,
         );
         if (snap) lastSnap = snap;
+        if (opts.liveProgress && Date.now() - lastProgressLog >= 5000) {
+          lastProgressLog = Date.now();
+          const cur = sampler?.peek();
+          console.error(`[gigabyte-probe] t=${Math.round((Date.now() - startedAt) / 1000)}s pss=${cur?.osPssMiB ?? '-'}MiB priv=${cur?.osPrivateMiB ?? '-'}MiB gpu=${cur?.gpuMiB ?? '-'}MiB vram=${cur?.hwVramUsedMiB ?? '-'}MiB workers=${cur?.workerCount ?? '-'}`);
+        }
         if (snap?.error) return { ok: false, storeError: snap.error };
         const dialog = page.locator('[role=dialog],[role=alertdialog]').filter({ hasText: MEMORY_WARNING });
         const dialogCount = await withTimeout(
@@ -270,12 +290,34 @@ export async function runGigabyteProbe(opts) {
           const shotPath = resolve(opts.screenshot);
           await page.locator('canvas').first().screenshot({ path: shotPath, timeout: 15_000 });
           result.screenshot = shotPath;
+          result.screenshotStats = analyzePngNonBlank(shotPath);
         } catch (error) { result.screenshotError = error.message; }
       }
-      result.checks = await runInteractivityChecks(page, { orbitFrames: opts.orbitFrames, guids: opts.guids });
+      if (opts.screenshotsDir) {
+        try { result.multiAngle = await captureMultiAngleScreenshots(page, opts.screenshotsDir); }
+        catch (error) { result.multiAngle = { ok: false, error: error.message }; }
+      }
+      result.checks = await runInteractivityChecks(page, {
+        orbitFrames: opts.orbitFrames, zoomFrames: opts.zoomFrames ?? 0,
+        guids: effectiveGuids, sampleIds: effectiveSampleIds,
+        expectedEntities: effectiveExpectedEntities, allowNoPsets: Boolean(opts.allowNoPsets),
+      });
+      if (opts.warmReopen) {
+        try {
+          result.warmReopen = await runWarmReopenCheck({
+            context, baseUrl, cleanQuery, fixturePath, makeTargetPage, timeoutSec: opts.timeoutSec,
+            orbitFrames: opts.orbitFrames, guids: effectiveGuids, sampleIds: effectiveSampleIds,
+            expectedEntities: effectiveExpectedEntities, allowNoPsets: Boolean(opts.allowNoPsets),
+            screenshotsDir: opts.screenshotsDir,
+          });
+        } catch (error) { result.warmReopen = { ok: false, error: error.message }; }
+      }
       const lost = events.deviceLost ?? deviceLossLine(events.console);
       if (lost) result.deviceLost = lost;
       result.ok = !events.crashed && !events.closed && !lost && !result.screenshotError
+        && (!result.screenshotStats || result.screenshotStats.ok)
+        && (!result.multiAngle || result.multiAngle.ok)
+        && (!result.warmReopen || result.warmReopen.ok)
         && Object.values(result.checks).every((check) => check?.ok);
       result.pageErrors = events.pageErrors;
     } else {
@@ -326,57 +368,10 @@ export async function runGigabyteProbe(opts) {
 }
 
 function cli() {
-  const { values: v } = parseArgs({
-    options: {
-      dist: { type: 'string' }, fixture: { type: 'string' }, port: { type: 'string' },
-      'device-memory': { type: 'string' }, cores: { type: 'string' }, query: { type: 'string' },
-      gl: { type: 'string' }, 'cdp-url': { type: 'string' }, 'windows-paths': { type: 'boolean' },
-      'linux-paths': { type: 'boolean' }, 'timeout-sec': { type: 'string' },
-      'sample-ms': { type: 'string' }, 'on-memory-dialog': { type: 'string' },
-      'orbit-frames': { type: 'string' }, guids: { type: 'string' }, screenshot: { type: 'string' },
-      'cpu-profile': { type: 'boolean' }, out: { type: 'string' },
-    },
-  });
-  if (!v.dist || !v.fixture) {
-    console.error('Usage: node scripts/perf/gigabyte-memory-probe.mjs --dist apps/viewer/dist --fixture FILE.ifc [--port 5408] [--device-memory 8] [--cores 8] [--query perfTrace=1] [--gl swiftshader|vulkan] [--cdp-url URL] [--windows-paths|--linux-paths] [--timeout-sec 180] [--out DIR]');
-    process.exit(2);
-  }
-  if (v['windows-paths'] && v['linux-paths']) {
-    console.error('--windows-paths and --linux-paths cannot both be set');
-    process.exit(2);
-  }
-  const rawPort = v.port !== undefined ? v.port : (process.env.PLAYWRIGHT_PORT ?? '5408');
-  const opts = {
-    dist: resolve(v.dist), fixture: resolve(v.fixture),
-    port: parseStrictNumber(rawPort),
-    deviceMemory: v['device-memory'] === 'auto' ? null : parseStrictNumber(v['device-memory'] ?? '8'),
-    cores: v.cores === 'auto' ? null : parseStrictNumber(v.cores ?? '8'),
-    query: v.query ?? 'perfTrace=1', gl: v.gl ?? 'swiftshader',
-    cdpUrl: v['cdp-url'] ?? (process.env.IFC_GPU_CDP_URL || null),
-    windowsPaths: v['windows-paths'] ? true : (v['linux-paths'] ? false : null),
-    timeoutSec: parseStrictNumber(v['timeout-sec'] ?? '180'),
-    sampleMs: parseStrictNumber(v['sample-ms'] ?? '250'),
-    onMemoryDialog: v['on-memory-dialog'] ?? 'continue',
-    orbitFrames: parseStrictNumber(v['orbit-frames'] ?? '12'),
-    guids: v.guids ? v.guids.split(',').map((s) => s.trim()).filter(Boolean) : [],
-    screenshot: v.screenshot ?? null, cpuProfile: Boolean(v['cpu-profile']), out: v.out ?? null,
-  };
+  const opts = parseProbeCliArgs();
   try { validateProbeOptions(opts); } catch (err) { console.error(err.message); process.exit(2); }
   runGigabyteProbe(opts).then(({ result, outDir }) => {
-    const m = result.memory?.peaks;
-    const line = [
-      `ok=${result.ok}`, `file=${result.fixture}(${result.fixtureMiB}MiB)`,
-      `interactive=${result.timings?.interactiveMs ?? 'FAIL'}ms`,
-      `geom=${result.timings?.geometryMs ?? '-'}ms`, `props=${result.timings?.propsMs ?? '-'}ms`,
-      `peakTargets=${m?.targetsUsedPlusBackingMiB ?? '-'}MiB(used=${m?.targetsUsedMiB ?? '-'},backing=${m?.targetsBackingMiB ?? '-'})`,
-      `peakGpu=${m?.gpuMiB ?? '-'}MiB`, `peakCombined=${m?.combinedUsedBackingPlusGpuMiB ?? '-'}MiB`,
-      ...(m?.osPrivateMiB != null ? [`peakOsPss=${m.osPssMiB ?? '-'}MiB`, `peakOsPriv=${m.osPrivateMiB}MiB`, `peakOsWS=${m.osWorkingSetMiB}MiB`] : []),
-      `workers=${m?.maxConcurrentWorkers ?? '-'}`, `dialog=${result.memoryDialogShown}`,
-      ...(result.failure ? [`failure=${result.failure.kind}:${result.failure.detail.slice(0, 120)}`] : []),
-      ...(result.telemetryFailures ? [`telemetryFailures=${result.telemetryFailures.join(';')}`] : []),
-      `[${outDir}/result.json]`,
-    ].join(' ');
-    console.log(line);
+    console.log(formatProbeSummary(result, outDir));
     process.exit(result.ok ? 0 : 1);
   }, (err) => { console.error(err); process.exit(2); });
 }

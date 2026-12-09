@@ -425,4 +425,55 @@ describe('tile-real-ifc CLI', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('bijective 128-bit GlobalIds round-trip losslessly, avoid collisions, and manifest sample offsets match exact file bytes', async () => {
+    const { BijectiveGuidAllocator, bijectiveGuidWords, encodeGuidWords } = await import('./tile-real-ifc-bijective.mjs');
+    const { GuidTable, parseGuidWords } = await import('./tile-real-ifc-schema.mjs');
+    const w = new Uint32Array(4);
+    const back = new Uint32Array(4);
+    const seen = new Set();
+    for (let tile = 1; tile <= 5; tile++) {
+      for (let seq = 0; seq < 1000; seq++) {
+        bijectiveGuidWords(tile, seq, 0, w);
+        const s = encodeGuidWords(w[0], w[1], w[2], w[3]);
+        assert.match(s, IFC_GUID_RE);
+        assert.equal(parseGuidWords(s, back), true);
+        assert.deepEqual([...back], [...w]);
+        assert.equal(seen.has(s), false);
+        seen.add(s);
+      }
+    }
+    // Source-GUID collision advances attempt cleanly.
+    bijectiveGuidWords(1, 0, 0, w);
+    const reserved = new GuidTable(16, 16);
+    reserved.add(encodeGuidWords(w[0], w[1], w[2], w[3]));
+    const alloc = new BijectiveGuidAllocator(reserved);
+    const g0 = alloc.allocate(1, 0);
+    assert.notEqual(g0, encodeGuidWords(w[0], w[1], w[2], w[3]));
+
+    // Manifest sample offsets must point directly to `#<expressId>=` in the emitted file.
+    const dir = mkdtempSync(join(tmpdir(), 'tile-real-ifc-manifest-'));
+    try {
+      const input = join(dir, 'mini.ifc');
+      const output = join(dir, 'mini-4x.ifc');
+      const manifest = join(dir, 'mini-4x.manifest.json');
+      writeFileSync(input, SHARED_ORIGIN_IFC, 'latin1');
+      const run = spawnSync(process.execPath, [
+        CLI_PATH, '--input', input, '--output', output, '--tiles', '4', '--tight-stride', '--manifest', manifest,
+      ], { encoding: 'utf8' });
+      assert.equal(run.status, 0, run.stderr);
+      const m = JSON.parse(readFileSync(manifest, 'utf8'));
+      const raw = readFileSync(output);
+      assert.equal(m.bytes, raw.length);
+      assert.equal(m.stride, 6000);
+      assert.ok(m.samples.length >= 2);
+      for (const s of m.samples) {
+        const prefix = raw.toString('latin1', s.byteOffset, s.byteOffset + 64);
+        assert.equal(prefix.startsWith(`#${s.expressId}=`), true, `offset ${s.byteOffset} expected #${s.expressId}=, got ${prefix}`);
+        if (s.guid) assert.equal(prefix.includes(`'${s.guid}'`), true);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

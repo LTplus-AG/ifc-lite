@@ -16,7 +16,7 @@ export const validationPanelEn = {
   'validationPanel.entry.idsTitle': 'IDS validation',
   'validationPanel.entry.idsDescription': 'Check the model against a buildingSMART IDS requirements file.',
   'validationPanel.entry.rulesTitle': 'Information validation',
-  'validationPanel.entry.rulesDescription': 'Author checks — uniqueness, totals, comparisons — the model must satisfy.',
+  'validationPanel.entry.rulesDescription': 'Write checks the model must pass: unique values, totals and comparisons.',
   'validationPanel.entry.newRuleSet': 'New rule set',
   'validationPanel.entry.openRuleSet': 'Open rule set',
   'validationPanel.entry.recent': 'Recent rule sets',

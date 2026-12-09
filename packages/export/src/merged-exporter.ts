@@ -28,7 +28,7 @@ import type { EnumReconciliation } from './schema-converter-enums.js';
 import { assembleStepBytes, assembleStepBlob } from './step-file-assembly.js';
 import { decodeTypedPropertyRecord, isTypedPropertyUpgrade } from './schema-converter-typed-properties.js';
 import { placeObjectsForSchema } from './schema-ifc2x3-placements.js';
-import { getCompleteEntityIndex, getMaxExpressId, type CompleteEntityIndex, type ExportEntityRef } from './entity-iteration.js';
+import { getCompleteEntityIndex, getMaxExpressId, inSourceOrder, type CompleteEntityIndex, type ExportEntityRef } from './entity-iteration.js';
 import { bakeMutatedModels, mergeWarningLabel, needsBake } from './merged-bake.js';
 import type { StepGeoreferencingOptions } from './step-coordinate-options.js';
 import { rescaleEntityLengths, computeNormalizeFactor } from './unit-normalize.js';
@@ -46,7 +46,7 @@ import { withheldTypeSets, type TypeSetVisibility } from './merged-type-sets.js'
 import { isContentComparable, MergedGuids, recordOrigin, type ModelOrigin } from './merged-content-guids.js';
 import {
   canUnifyByGlobalId, canUnifyEmittedRecord, isRootedType, isRelationshipType,
-  mintUniqueGuid, readLeadingGuid, replaceGlobalId, readLocalGuids,
+  mintUniqueGuid, readLeadingGuid, replaceGlobalId, readLocalGuids, reservedGuids,
 } from './merged-guid.js';
 import {
   planEmptyContainerDrops,
@@ -55,7 +55,7 @@ import {
   isStructureRelation,
   type EmptyContainerModelView,
 } from './merged-empty-containers.js';
-import { InverseClaims, claimInverses, applyRelMemberStrip, type InverseClaimInput } from './merged-inverse-claims.js';
+import { InverseClaims, claimInverses, applyRelMemberStrip, applyRetypes, type InverseClaimInput } from './merged-inverse-claims.js';
 import { yieldForPaint } from '@ifc-lite/data';
 
 /**
@@ -189,8 +189,8 @@ interface ModelMergePlan {
    * that single-valued inverse in the output (#5471, #5726, see `claimInverses`).
    */
   relMemberStrip: Map<number, Set<number>>;
-  /** The model's source, recorded with each GlobalId it emits; and its records kept apart from an earlier one by content (#12648). */
-  origin: ModelOrigin; keptApart: Set<number>;
+  /** The model's source, recorded with each GlobalId it emits; its records kept apart from an earlier one by content (#12648); `reservedGuids`, read at its first re-stamp as Rust reads `reserved_guids`; its entities in source order, as emitted (#12719). */
+  origin: ModelOrigin; keptApart: Set<number>; reserved?: Set<string>; order: Iterable<[number, ExportEntityRef]>;
 }
 
 /**
@@ -524,7 +524,7 @@ export class MergedExporter {
       }
       const sourceSchema = (model.dataStore.schemaVersion as IfcSchemaVersion) || 'IFC4';
       const styleFlatten = StyleFlatten.fromStore(model.dataStore, sourceSchema, schema); styleFlatten?.retainGrids(written);
-      for (const [expressId, entityRef] of completeIndex) {
+      for (const [expressId, entityRef] of plan.order) { // source order, as Rust (#12719)
         if (!written(expressId)) continue;
         const line = this.renderEntity(
           expressId, entityRef, source, offset, plan, sourceSchema, schema, guidToFinalId, mode,
@@ -541,7 +541,8 @@ export class MergedExporter {
     setup.minted.appendTo(allEntityLines);
     enums.typedProperties.finish(allEntityLines, ifc4Slots, setup.nextAvailableId, enums.structural, Number.MAX_SAFE_INTEGER);
     for (const warning of finishMergedConversion(allEntityLines, slotFill, ifc4Slots, enums, setup.parentClaims)) normalizeWarnings.add(warning);
-    for (const warning of [...upgradePruning.finish(allEntityLines, setup.parentClaims, guidToFinalId), ...sharedShapes.finish(allEntityLines), ...guidToFinalId.warnings(allEntityLines, setup.modelOffsets, setup.parentClaims.untyped)]) normalizeWarnings.add(warning);
+    const pruned = upgradePruning.finish(allEntityLines, setup.parentClaims, guidToFinalId), retyped = applyRetypes(allEntityLines, setup.parentClaims.retyped); // #12741: after upgrade pruning
+    for (const warning of [...pruned, ...sharedShapes.finish(allEntityLines), ...guidToFinalId.warnings(allEntityLines, setup.modelOffsets, retyped)]) normalizeWarnings.add(warning);
     if (onProgress) onProgress({ phase: 'assembling', percent: 0.9, entitiesProcessed: allEntityLines.length, entitiesTotal: allEntityLines.length });
     const content = assembleStepBytes(header, placeObjectsForSchema(schema, allEntityLines)); // #9209
 
@@ -676,7 +677,7 @@ export class MergedExporter {
       const styleFlatten = StyleFlatten.fromStore(model.dataStore, sourceSchema, schema); styleFlatten?.retainGrids(written);
 
       let entityCount = 0;
-      for (const [expressId, entityRef] of completeIndex) {
+      for (const [expressId, entityRef] of plan.order) { // source order, as Rust (#12719)
         if (!written(expressId)) continue;
 
         const line = this.renderEntity(
@@ -711,7 +712,8 @@ export class MergedExporter {
     setup.minted.appendTo(allEntityLines);
     enums.typedProperties.finish(allEntityLines, ifc4Slots, setup.nextAvailableId, enums.structural, Number.MAX_SAFE_INTEGER);
     for (const warning of finishMergedConversion(allEntityLines, slotFill, ifc4Slots, enums, setup.parentClaims)) normalizeWarnings.add(warning);
-    for (const warning of [...upgradePruning.finish(allEntityLines, setup.parentClaims, guidToFinalId), ...sharedShapes.finish(allEntityLines), ...guidToFinalId.warnings(allEntityLines, setup.modelOffsets, setup.parentClaims.untyped)]) normalizeWarnings.add(warning);
+    const pruned = upgradePruning.finish(allEntityLines, setup.parentClaims, guidToFinalId), retyped = applyRetypes(allEntityLines, setup.parentClaims.retyped); // #12741: after upgrade pruning
+    for (const warning of [...pruned, ...sharedShapes.finish(allEntityLines), ...guidToFinalId.warnings(allEntityLines, setup.modelOffsets, retyped)]) normalizeWarnings.add(warning);
 
     onProgress?.({ phase: 'assembling', percent: 0.9, entitiesProcessed: totalEntities, entitiesTotal: totalEntities });
     await yieldForPaint();
@@ -773,7 +775,7 @@ export class MergedExporter {
       const claimParents = () => {
         const typeOf = (id: number) => entities.get(id)!.type.toUpperCase(); // GlobalId unification the emit pass is sure to repeat (#5937)
         const from = (model.dataStore.schemaVersion as IfcSchemaVersion) || 'IFC4', to = options.schema || 'IFC4';
-        const unified = guids.plan({ guids: readLocalGuids(entities, source), typeOf, origin: setup.origins.get(model.id)!, modelId: model.id, isFirst: index === 0, compatible: mode.compatible, offset: setup.modelOffsets.get(model.id)!,
+        const unified = guids.plan({ guids: readLocalGuids(inSourceOrder(entities), source), typeOf, origin: setup.origins.get(model.id)!, modelId: model.id, isFirst: index === 0, compatible: mode.compatible, offset: setup.modelOffsets.get(model.id)!,
           effectiveScale: mode.effectiveScale, isIncluded: id => visibility === null || visibility.included.has(id), keepsGuids: !needsConversion(from, to), canUnify: type => canUnifyConvertedType(type, from, to),
           unifiedEarlier: id => sharedRemap.has(id) || (index > 0 && mode.compatible && setup.firstProjectIds.length > 0 && typeOf(id) === 'IFCPROJECT') });
         const withheld = { sharedRemap: new Map([...sharedRemap, ...unified]), skipEntityIds: new Set<number>(), relMemberStrip: new Map<number, Set<number>>() };
@@ -1064,7 +1066,7 @@ export class MergedExporter {
     const origin = setup.origins.get(model.id)!;
 
     // One cheap pass to read each rooted entity's GlobalId (first attribute).
-    const localGuids = readLocalGuids(completeIndex, source);
+    const order = inSourceOrder(completeIndex), localGuids = readLocalGuids(order, source);
 
     if (!isFirstModel && compatible) {
       // Remap this model's IfcProject references → first model's IfcProject.
@@ -1109,7 +1111,7 @@ export class MergedExporter {
 
     // Last: an application a GUID or infrastructure rule already withheld is not written, so it is no first occurrence.
     planApplicationUnify(model.dataStore, setup.applications, setup.modelOffsets.get(model.id)!, sharedRemap, skipEntityIds);
-    return { sharedRemap, skipEntityIds, modelId: model.id, localGuids, relMemberStrip, origin, keptApart };
+    return { sharedRemap, skipEntityIds, modelId: model.id, localGuids, relMemberStrip, origin, keptApart, order };
   }
 
   /**
@@ -1223,10 +1225,10 @@ export class MergedExporter {
       let emittedGuid = readLeadingGuid(finalText);
       if (emittedGuid !== null) {
         if (guidToFinalId.has(emittedGuid)) {
-          const repeated = emittedGuid;
-          emittedGuid = mintUniqueGuid(emittedGuid, plan.modelId, guidToFinalId, new Set());
-          if (plan.keptApart.has(localId)) guidToFinalId.noteKeptApart(repeated, emittedGuid, localId + offset);
-          finalText = replaceGlobalId(finalText, emittedGuid);
+          plan.reserved ??= reservedGuids(plan.localGuids, id => (includedIds?.has(id) ?? true) && !plan.skipEntityIds.has(id), id => completeIndex.get(id)!.type, guidToFinalId);
+          const minted = mintUniqueGuid(emittedGuid, plan.modelId, guidToFinalId, plan.reserved);
+          if (plan.keptApart.has(localId)) guidToFinalId.noteKeptApart(emittedGuid, minted, localId + offset);
+          finalText = replaceGlobalId(finalText, emittedGuid = minted);
         }
         guidToFinalId.set(emittedGuid, {
           finalId: localId + offset, scale: mode.effectiveScale, modelId: plan.modelId, localId, metres: mode.lengthFactor * mode.effectiveScale,

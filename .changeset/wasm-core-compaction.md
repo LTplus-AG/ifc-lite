@@ -3,4 +3,4 @@
 "@ifc-lite/codegen": patch
 ---
 
-Compact generated Rust `IfcType` tables (with boxed `UnknownIfcType`), `SchemaSlot` declaration masks, fixed-width exact-kernel operations, and single-threaded WASM build profile (`[profile.wasm-core]` with `ifc-lite-export` and cold leaf crates at `-Oz`) to reduce single-thread WASM bundle size and native parse/geometry instruction counts with zero public API or panic-telemetry changes.
+Compact generated Rust `IfcType` tables (with boxed `UnknownIfcType`), `SchemaSlot` declaration masks, fixed-width exact-kernel operations, and single-threaded WASM build profile (`[profile.wasm-core]` with size optimization scoped to cold crates) to reduce single-thread WASM bundle size and native parse/geometry instruction counts with zero public API or panic-telemetry changes.

@@ -24,7 +24,7 @@ export interface RegistryConnection {
 }
 export interface ArtifactSource { registry: string; repository: string; digest: string }
 export interface ArtifactDestination { registry: string; repository: string }
-export interface OciHandoff { protocol: typeof HANDOFF_PROTOCOL; source: ArtifactSource; intent: 'view' | 'edit'; destination?: ArtifactDestination }
+export interface OciHandoff { protocol: typeof HANDOFF_PROTOCOL; source: ArtifactSource & { layer?: number }; intent: 'view' | 'edit'; destination?: ArtifactDestination }
 
 export function registryConnectionIdentity(connection: RegistryConnection): string {
   const exchange = connection.token_exchange;
@@ -134,12 +134,24 @@ export function connectionFor(registry: string, connections = registryConnection
   if (!connection) throw new RegistryError('Add this file store in File → Cloud storage, then reopen the link.');
   return connection;
 }
-export function handoffContext(value: unknown, connections = registryConnections()): OciHandoff {
+function layerFromQuery(search: string): number | undefined {
+  if (!search) return undefined;
+  const match = /^\?layer=(0|[1-9][0-9]*)$/.exec(search);
+  if (!match) throw new RegistryError('Return to the files and choose Open with again.');
+  return Number(match[1]);
+}
+
+export function handoffContext(value: unknown, connections = registryConnections(), search?: string): OciHandoff {
   if (!value || typeof value !== 'object' || !('protocol' in value) || value.protocol !== HANDOFF_PROTOCOL ||
     !('intent' in value) || (value.intent !== 'view' && value.intent !== 'edit') || !('source' in value) || !value.source || typeof value.source !== 'object') throw new RegistryError('This file-opening link is invalid.');
   const source = value.source;
   if (!('registry' in source) || typeof source.registry !== 'string' || !('repository' in source) || typeof source.repository !== 'string' ||
     !('digest' in source) || typeof source.digest !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(source.digest)) throw new RegistryError('Open a version identified by its complete content fingerprint.');
+  // On launch, only the URL query can select a layer. The callback revalidates the saved locator.
+  const layer = search === undefined ? ('layer' in source ? source.layer : undefined) : layerFromQuery(search);
+  if (layer !== undefined && (typeof layer !== 'number' || !Number.isSafeInteger(layer) || layer < 0 || value.intent !== 'view')) {
+    throw new RegistryError('Choose a file to view from an exact published version.');
+  }
   connectionFor(source.registry, connections);
   let destination: ArtifactDestination | undefined;
   if ('destination' in value && value.destination !== undefined) {
@@ -147,7 +159,12 @@ export function handoffContext(value: unknown, connections = registryConnections
     if (!target || typeof target !== 'object' || !('registry' in target) || typeof target.registry !== 'string' || !('repository' in target) || typeof target.repository !== 'string') throw new RegistryError('The suggested save location is invalid.');
     destination = { registry: registryOrigin(target.registry), repository: repositoryName(target.repository) };
   }
-  return { protocol: HANDOFF_PROTOCOL, source: { registry: source.registry, repository: repositoryName(source.repository), digest: source.digest }, intent: value.intent, ...(destination ? { destination } : {}) };
+  return {
+    protocol: HANDOFF_PROTOCOL,
+    source: { registry: source.registry, repository: repositoryName(source.repository), digest: source.digest, ...(layer === undefined ? {} : { layer }) },
+    intent: value.intent,
+    ...(destination ? { destination } : {}),
+  };
 }
 /** The `/open-artifact` link that `readHandoff` decodes. */
 export function handoffLink(source: ArtifactSource, intent: OciHandoff['intent']): string {
@@ -158,12 +175,12 @@ export function handoffLink(source: ArtifactSource, intent: OciHandoff['intent']
 export function readHandoff(href: string, connections = registryConnections()): OciHandoff {
   const url = new URL(href), params = new URLSearchParams(url.hash.slice(1));
   const encoded = params.get('handoff');
-  if (normalizeRoutePath(url.pathname) !== HANDOFF_PATH || url.search || params.size !== 1 || !encoded || encoded.length > 8192 || !/^[A-Za-z0-9_-]+$/.test(encoded)) throw new RegistryError('Return to the files and choose Open with again.');
+  if (normalizeRoutePath(url.pathname) !== HANDOFF_PATH || params.size !== 1 || !encoded || encoded.length > 8192 || !/^[A-Za-z0-9_-]+$/.test(encoded)) throw new RegistryError('Return to the files and choose Open with again.');
   let value: unknown;
   try {
     value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(encoded.replaceAll('-', '+').replaceAll('_', '/')), c => c.charCodeAt(0))));
   } catch {
     throw new RegistryError('Return to the files and choose Open with again.');
   }
-  return handoffContext(value, connections);
+  return handoffContext(value, connections, url.search);
 }

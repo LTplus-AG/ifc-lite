@@ -131,10 +131,12 @@ impl std::ops::DerefMut for WorkerCacheGuard<'_, '_> {
 /// takes plain meshes, so the pairs are split here, once, and the pass emits
 /// the two lists chunk for chunk.
 pub(super) fn run_chunk(jobs: &mut [EntityJob], ctx: &PassContext<'_>) -> (Vec<MeshData>, Vec<crate::element::StyleSource>) {
-    if jobs.len() <= 1
+    let short_chunk = jobs.len() <= 1
         || rayon::current_num_threads() <= 1
-        || (jobs.len() <= 8 && ctx.content.len() < 48 * 1024)
-    {
+        || (jobs.len() <= 8 && ctx.content.len() < 48 * 1024);
+    // The serial shortcut keeps the current worker's resource scope. An
+    // outside caller must use the scheduler to observe worker-local stops.
+    if short_chunk && rayon::current_thread_index().is_some() {
         return jobs
             .iter()
             .flat_map(|job| run_job(job, ctx))

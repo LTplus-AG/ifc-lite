@@ -100,6 +100,8 @@ export interface UseDrawingExportParams {
   drawing: Drawing2D | null;
   /** Original cut before export bounds are expanded for underlays and references. */
   sourceDrawing?: Drawing2D | null;
+  /** The preview's drawing before authored annotations expand the export bounds. */
+  sheetPlacementDrawing?: Pick<Drawing2D, 'bounds' | 'geometryBounds'> | null;
   displayOptions: {
     showHiddenLines: boolean;
     scale: number;
@@ -161,6 +163,7 @@ export interface UseDrawingExportResult {
 export function createDrawingExport({
   drawing,
   sourceDrawing = drawing,
+  sheetPlacementDrawing,
   displayOptions,
   sectionPlane,
   activePresetId,
@@ -377,7 +380,7 @@ export function createDrawingExport({
     // what is on screen.
     const resolved = resolveSheetTransform({
       sheet: activeSheet,
-      drawingBounds: sheetBoundsForDrawing(drawing),
+      drawingBounds: sheetBoundsForDrawing(sheetPlacementDrawing ?? drawing),
       axis: sectionPlane.axis,
       isPinned,
       cached: cachedSheetTransformRef?.current,
@@ -958,7 +961,7 @@ function useDrawingExport(params: UseDrawingExportParams): UseDrawingExportResul
   const georef = useViewerStore(s => s.georefMutations); const revision = useViewerStore(s => s.mutationVersion);
   const dimensionGraphicsAt = useExportDimensionGraphics(params.measure2DResults);
   return useMemo(() => createDrawingExport(params, { t, dimensionGraphicsAt, warn: message => toast.info(message) }), [
-    t, dimensionGraphicsAt, models, anchor, georef, revision, params.drawing, params.sourceDrawing, params.displayOptions, params.sectionPlane,
+    t, dimensionGraphicsAt, models, anchor, georef, revision, params.drawing, params.sourceDrawing, params.sheetPlacementDrawing, params.displayOptions, params.sectionPlane,
     params.activePresetId, params.entityColorMap, params.overridesEnabled, params.overrideEngine, params.measure2DResults,
     params.polygonArea2DResults, params.textAnnotations2D, params.cloudAnnotations2D, params.sheetEnabled, params.activeSheet,
     params.dxfUnderlays, params.ifcDataStore, params.coordinateInfo, params.scanSection, params.isPinned, params.cachedSheetTransformRef,

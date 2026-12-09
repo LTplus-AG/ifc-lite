@@ -25,6 +25,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
 import { fixtureDataStore, fixtureModel, fixtureModels } from '@/test/store-fixture.js';
+import { waitFor } from '@/test/render.js';
 import { OVERLAY_CHANNEL_OWNER_TYPES } from '@/lib/overlay-parse/overlay-channels.js';
 import { __setOverlayWorkerFactoryForTest } from '@/lib/overlay-parse/index.js';
 import { createEmptyFlatSymbolic, type FlatSymbolic } from '@/lib/overlay-parse/symbolic-flat.js';
@@ -108,7 +109,12 @@ async function drawingData(flipped: boolean, isCustomPlane = false): Promise<() 
   document.body.appendChild(container);
   root = createRoot(container);
   await act(async () => { root!.render(<Probe />); });
-  await act(async () => { await new Promise((r) => setTimeout(r, 5)); });
+  if (!isCustomPlane) {
+    await waitFor(
+      () => Boolean(latest?.exportFills.length && latest.exportTexts.some((text) => text.content === 'DIM')),
+      'the drawing hook received the fixture fill and DIM label',
+    );
+  }
   return () => {
     assert.ok(latest, 'the probe never rendered');
     return latest;

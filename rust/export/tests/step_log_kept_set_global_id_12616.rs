@@ -117,22 +117,41 @@ fn a_withheld_relation_with_a_malformed_global_id_gives_way_to_the_next_one() {
 }
 
 /// #9296: a copy this session created is a new object, so a set regenerated on
-/// it gets a new GlobalId even when the source set it replaces is withheld.
+/// it gets a new GlobalId even when the source set it replaces is withheld; the
+/// original, when kept and edited too, keeps its own.
 #[test]
 fn a_created_copy_never_keeps_a_source_set_global_id() {
-    let log = MutationLog::from_json(r##"{
-        "mutations":[
-            {"type":"CREATE_ENTITY","entityId":100,"attributeName":"IfcWall"},
-            {"type":"CREATE_ENTITY","entityId":101,"attributeName":"IfcRelDefinesByProperties"},
-            {"type":"DELETE_ENTITY","entityId":8},
-            {"type":"UPDATE_PROPERTY","entityId":100,"psetName":"Pset_Own","propName":"A","newValue":"x","valueType":0}
-        ],
-        "newEntities":[
-            {"expressId":100,"type":"IfcWall","attributes":["0copyWallGlobalId00001",null,"Copy",null,null,null,null,null,null]},
-            {"expressId":101,"type":"IfcRelDefinesByProperties","attributes":["0copyRelGlobalId000001",null,null,null,["#100"],"#32"]}
-        ]
-    }"##).expect("log");
-    let output = export_log(&log);
-    assert!(copy_of(&output, "Pset_Own", 32).contains("IFCPROPERTYSET(") && output.contains("IFCLABEL('x')"), "{output}");
-    assert!(!output.contains("1ownSetGlobalId0000001") && !output.contains("1ownRelGlobalId0000001"), "{output}");
+    for delete_original in [true, false] {
+        let original = if delete_original {
+            r#"{"type":"DELETE_ENTITY","entityId":8}"#
+        } else {
+            r#"{"type":"UPDATE_PROPERTY","entityId":8,"psetName":"Pset_Own","propName":"A","newValue":"mine","valueType":0}"#
+        };
+        let log = MutationLog::from_json(&format!(r##"{{
+            "mutations":[
+                {{"type":"CREATE_ENTITY","entityId":100,"attributeName":"IfcWall"}},
+                {{"type":"CREATE_ENTITY","entityId":101,"attributeName":"IfcRelDefinesByProperties"}},
+                {original},
+                {{"type":"UPDATE_PROPERTY","entityId":100,"psetName":"Pset_Own","propName":"A","newValue":"x","valueType":0}}
+            ],
+            "newEntities":[
+                {{"expressId":100,"type":"IfcWall","attributes":["0copyWallGlobalId00001",null,"Copy",null,null,null,null,null,null]}},
+                {{"expressId":101,"type":"IfcRelDefinesByProperties","attributes":["0copyRelGlobalId000001",null,null,null,["#100"],"#32"]}}
+            ]
+        }}"##)).expect("log");
+        let output = export_log(&log);
+        // The copy's set is the one its relation names.
+        let copy_rel = line_of(&output, "IFCRELDEFINESBYPROPERTIES", ",(#100),#");
+        let copy_set_id = copy_rel.rsplit(",#").next().unwrap().trim_end_matches(");");
+        let copy_set = line_of(&output, "IFCPROPERTYSET", &format!("#{copy_set_id}="));
+        assert!(copy_set.contains("'Pset_Own'") && !copy_set.contains("1ownSetGlobalId0000001"), "{output}");
+        assert!(!copy_rel.contains("1ownRelGlobalId0000001"), "{output}");
+        if delete_original {
+            assert!(!output.contains("1ownSetGlobalId0000001") && !output.contains("1ownRelGlobalId0000001"), "{output}");
+        } else {
+            // The original is the same object: its edited set and relation keep their GlobalIds.
+            let own_set = line_of(&output, "IFCPROPERTYSET", "'1ownSetGlobalId0000001'");
+            assert!(rel_of(&output, own_set).contains("('1ownRelGlobalId0000001',$,$,$,(#8),"), "{output}");
+        }
+    }
 }

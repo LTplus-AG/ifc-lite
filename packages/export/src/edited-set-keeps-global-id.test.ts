@@ -106,20 +106,34 @@ describe('an edited property set keeps its GlobalId (#12616)', () => {
     expectNoGlobalIdTwice(text);
   });
 
-  it('a copy created this session gets new GlobalIds for the set it replaces (#9296)', async () => {
-    // The original is deleted, so nothing else is left on #32: only the copy's set regenerates it.
+  it.each([
+    ['the original deleted', true],
+    ['the original kept and edited too', false],
+  ])('a copy created this session gets new GlobalIds for the set it replaces, %s (#9296)', async (_, deleteOriginal) => {
     const store = await parse(SOURCE);
     const view = editedView(store, () => {});
     new StoreEditor(store, view); // sets the created-id watermark above the source ids
     const copy = view.createEntity('IfcWall', ['0copyWallGlobalId00001', null, 'Copy', null, null, null, null, null, null]).expressId;
     view.createEntity('IfcRelDefinesByProperties', ['0copyRelGlobalId000001', null, null, null, [`#${copy}`], '#32']);
-    view.deleteEntity(WALL);
+    if (deleteOriginal) view.deleteEntity(WALL);
+    else view.setProperty(WALL, 'Pset_Own', 'A', 'mine', PropertyValueType.Label);
     view.setProperty(copy, 'Pset_Own', 'A', 'x', PropertyValueType.Label);
     const text = new TextDecoder().decode(new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true }).content);
-    expect(text).toContain("IFCLABEL('x')");
-    expect(recordsOf(text, 'IFCPROPERTYSET', 'Pset_Own')).toHaveLength(1);
-    expect(text).not.toContain('1ownSetGlobalId0000001');
-    expect(text).not.toContain('1ownRelGlobalId0000001');
+    const sets = recordsOf(text, 'IFCPROPERTYSET', 'Pset_Own');
+    // The copy's set is the one its relation names.
+    const copySet = sets.find((set) => relationOf(text, set, copy) !== undefined);
+    expect(copySet).toBeDefined();
+    expect(globalIdOf(copySet)).not.toBe('1ownSetGlobalId0000001');
+    expect(globalIdOf(relationOf(text, copySet!, copy))).not.toBe('1ownRelGlobalId0000001');
+    if (deleteOriginal) {
+      expect(sets).toHaveLength(1);
+      expect(text).not.toContain('1ownSetGlobalId0000001');
+    } else {
+      // The original is the same object: its edited set and relation keep their GlobalIds.
+      const own = sets.find((set) => relationOf(text, set, WALL) !== undefined);
+      expect(globalIdOf(own)).toBe('1ownSetGlobalId0000001');
+      expect(globalIdOf(relationOf(text, own!, WALL))).toBe('1ownRelGlobalId0000001');
+    }
     expectNoGlobalIdTwice(text);
   });
 

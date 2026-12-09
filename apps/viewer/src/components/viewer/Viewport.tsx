@@ -653,12 +653,10 @@ export function Viewport({
           console.log(`[Viewport] quantized vertices ${on ? 'on (12B lattice)' : 'UNAVAILABLE (pipeline probe failed)'}`);
         }, (err: unknown) => {
           console.warn('[Viewport] quantized pipeline probe failed:', err);
-        }).finally(() => {
-          if (rendererRef.current === renderer) markGlobalRendererConfigured(renderer);
         });
-      } else {
-        markGlobalRendererConfigured(renderer);
       }
+      // A snapshot may need to start the quantized probe before it can draw its first frame.
+      markGlobalRendererConfigured(renderer);
       // Read-only debug/e2e hooks, cleared on viewport teardown below.
       installViewportDebugHooks(renderer, () => ({ hiddenIds: hiddenEntitiesRef.current, isolatedIds: isolatedEntitiesRef.current }), () => annotationLineVertexCountRef.current);
       setIsInitialized(true);

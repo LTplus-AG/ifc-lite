@@ -192,8 +192,10 @@ function inheritedPropertySetSources(
   // with no `source` buffer — i.e. server-parsed stores — so fall back to the
   // prebuilt property table keyed by the element's IfcTypeProduct id (issue
   // #1787), mirroring the Lists adapter's server-path type fallback.
+  // Skip predefined records on the parser read so source-backed predefined
+  // records are decoded once below with record identity, kind, and SI scaling.
   const inheritedPsets =
-    extractTypePropertiesOnDemand(store, expressId)?.properties ??
+    extractTypePropertiesOnDemand(store, expressId, undefined, { includePredefined: false })?.properties ??
     typePropertySetsFromTable(store, expressId);
   // The type's quantity sets are inherited like its property sets (#7542):
   // `IfcTypeObject.HasPropertySets` holds both. Same two parse paths. The type
@@ -280,11 +282,12 @@ function typeEntityOwnSets(
   scales: EntityMeasureScales,
   writtenWithoutUnit: Set<object> | undefined
 ): PropertySetInfo[] {
+  const isTypeObject = isTypeObjectClass(typeName);
   const { ordinary: ordinaryPsets, predefined: parserPredefined } = partitionPropertySets(
-    extractTypeEntityOwnProperties(store, expressId),
+    extractTypeEntityOwnProperties(store, expressId, undefined, isTypeObject ? { includePredefined: false } : undefined),
     projectSet(scales),
   );
-  if (!isTypeObjectClass(typeName)) {
+  if (!isTypeObject) {
     return projectSingleOwnerSources({ ordinary: ordinaryPsets, predefined: parserPredefined });
   }
   const qsets = typeEntityOwnQuantitySetInfos(store, expressId, scales);

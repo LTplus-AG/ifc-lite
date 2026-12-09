@@ -12,8 +12,8 @@
  *     occurrences like an ordinary type property set, converted to SI.
  */
 
-import { describe, it, expect } from 'vitest';
-import { IfcParser } from '@ifc-lite/parser';
+import { describe, it, expect, vi } from 'vitest';
+import { EntityExtractor, IfcParser } from '@ifc-lite/parser';
 import { parseIDS } from '../parser/xml-parser.js';
 import { validateIDS } from '../validation/validator.js';
 import { createDataAccessor, type PropertyOverride } from './data-accessor.js';
@@ -908,6 +908,88 @@ END-ISO-10303-21;
       expect(panels[0].properties.find((p) => p.name === 'PanelDepth')?.value).toBeCloseTo(0.06, 12);
       expect(panels[0].properties.find((p) => p.name === 'ExtraLength')?.value).toBeCloseTo(0.12, 12);
       expect(panels[0].properties.find((p) => p.name === 'PanelPosition')?.value).toBe('LEFT');
+    }
+  });
+
+  it('decodes each type-owned predefined record at most once per occurrence and type read (#12375)', async () => {
+    const typePredefinedIfc = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
+FILE_NAME('','2026-12-09T00:00:00',(),(),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('1hqIFTRjfV6AWq_bMtnZwI',$,$,$,$,$,$,$,#3);
+#2=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#3=IFCUNITASSIGNMENT((#2));
+#10=IFCDOOR('0Bd9sN2uK6fQ1oM5lR3zT0',$,'D1',$,$,$,$,$,2100.,900.,$,$,$);
+#20=IFCDOORTYPE('2Yv7qL0sH4bN9mK3jP1xR8',$,'DT',$,$,(#21,#22,#40),$,$,$,.DOOR.,.SINGLE_SWING_LEFT.,$,$);
+#21=IFCDOORLININGPROPERTIES('1Ce0tO3vL7gR2pN6mS4aU1',$,'Door Lining',$,100.,50.,$,$,$,$,$,$,$,$,$,$,$);
+#22=IFCDOORPANELPROPERTIES('1Ce0tO3vL7gR2pN6mS4aU2',$,'Door Panel',$,50.,.SWINGING.,0.5,.LEFT.,$);
+#40=IFCPROPERTYSET('5Gi4xS7zP1kV6tR0qW8eY5',$,'Pset_DoorCommon',$,(#41));
+#41=IFCPROPERTYSINGLEVALUE('Reference',$,IFCIDENTIFIER('DP-1'),$);
+#27=IFCRELDEFINESBYTYPE('2Df1uP4wM8hS3qO7nT5bV2',$,$,$,(#10),#20);
+ENDSEC;
+END-ISO-10303-21;
+`;
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(typePredefinedIfc).buffer.slice(0) as ArrayBuffer);
+    const acc = createDataAccessor(store);
+    const extractSpy = vi.spyOn(EntityExtractor.prototype, 'extractEntity');
+    try {
+      const occSets = acc.getPropertySets(10);
+      expect(occSets.find((s) => s.name === 'Door Lining')?.properties.find((p) => p.name === 'LiningDepth')?.value).toBeCloseTo(0.1, 12);
+      expect(occSets.find((s) => s.name === 'Door Panel')?.properties.find((p) => p.name === 'PanelDepth')?.value).toBeCloseTo(0.05, 12);
+      expect(occSets.find((s) => s.name === 'Door Panel')?.properties.find((p) => p.name === 'PanelPosition')?.value).toBe('LEFT');
+      expect(occSets.find((s) => s.name === 'Pset_DoorCommon')?.properties.find((p) => p.name === 'Reference')?.value).toBe('DP-1');
+
+      const occIds = extractSpy.mock.calls.map(([ref]) => ref.expressId);
+      expect(occIds.filter((id) => id === 21)).toHaveLength(1);
+      expect(occIds.filter((id) => id === 22)).toHaveLength(1);
+
+      extractSpy.mockClear();
+      const typeSets = acc.getPropertySets(20);
+      expect(typeSets.find((s) => s.name === 'Door Lining')?.properties.find((p) => p.name === 'LiningDepth')?.value).toBeCloseTo(0.1, 12);
+      expect(typeSets.find((s) => s.name === 'Door Panel')?.properties.find((p) => p.name === 'PanelDepth')?.value).toBeCloseTo(0.05, 12);
+
+      const typeIds = extractSpy.mock.calls.map(([ref]) => ref.expressId);
+      expect(typeIds.filter((id) => id === 21)).toHaveLength(1);
+      expect(typeIds.filter((id) => id === 22)).toHaveLength(1);
+    } finally {
+      extractSpy.mockRestore();
+    }
+  });
+
+  it('omits entity-reference attributes such as ShapeAspectStyle from IDS property sets (#12375)', async () => {
+    const buildShapeAspectIfc = (shapeId: number) => `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
+FILE_NAME('','2026-12-09T00:00:00',(),(),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('1hqIFTRjfV6AWq_bMtnZwI',$,$,$,$,$,$,$,#3);
+#2=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#3=IFCUNITASSIGNMENT((#2));
+#10=IFCDOOR('0Bd9sN2uK6fQ1oM5lR3zT0',$,'D1',$,$,$,$,$,2100.,900.,$,$,$);
+#20=IFCDOORTYPE('2Yv7qL0sH4bN9mK3jP1xR8',$,'DT',$,$,(#21,#22),$,$,$,.DOOR.,.SINGLE_SWING_LEFT.,$,$);
+#${shapeId}=IFCSHAPEASPECT($,'Frame',$,$,$);
+#21=IFCDOORLININGPROPERTIES('1Ce0tO3vL7gR2pN6mS4aU1',$,'Door Lining',$,100.,$,$,$,$,$,$,$,$,$,#${shapeId},$,$);
+#22=IFCDOORPANELPROPERTIES('1Ce0tO3vL7gR2pN6mS4aU2',$,'Door Panel',$,50.,.SWINGING.,0.5,.LEFT.,#${shapeId});
+#27=IFCRELDEFINESBYTYPE('2Df1uP4wM8hS3qO7nT5bV2',$,$,$,(#10),#20);
+ENDSEC;
+END-ISO-10303-21;
+`;
+    const accA = createDataAccessor(await new IfcParser().parseColumnar(new TextEncoder().encode(buildShapeAspectIfc(123)).buffer.slice(0) as ArrayBuffer));
+    const accB = createDataAccessor(await new IfcParser().parseColumnar(new TextEncoder().encode(buildShapeAspectIfc(456)).buffer.slice(0) as ArrayBuffer));
+
+    for (const id of [10, 20]) {
+      expect(accA.getPropertySets(id)).toEqual(accB.getPropertySets(id));
+      for (const pset of accA.getPropertySets(id)) {
+        expect(pset.properties.map((p) => p.name)).not.toContain('ShapeAspectStyle');
+      }
+      expect(
+        accA.getPropertySets(id).find((s) => s.name === 'Door Lining')?.properties.find((p) => p.name === 'LiningDepth')?.value,
+      ).toBeCloseTo(0.1, 12);
     }
   });
 });

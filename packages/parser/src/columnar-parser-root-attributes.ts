@@ -23,7 +23,7 @@ import type { IfcDataStore } from './columnar-parser.js';
 
 export function getEntityRefFromStore(store: IfcDataStore, expressId: number): EntityRef | undefined {
     // @raw-entity-enumeration-ok point lookup of one source byte range; overlay-created records have no source range
-    return store.entityIndex.byId.get(expressId) ?? store.deferredEntityIndex?.get(expressId);
+    return store.entityIndex?.byId?.get(expressId) ?? store.deferredEntityIndex?.get(expressId);
 }
 
 /**

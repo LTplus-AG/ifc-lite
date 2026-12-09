@@ -9,10 +9,11 @@
  * or window type returned none of them although the IDS bridge read them (#12375).
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { PropertyValueType } from '@ifc-lite/data';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import {
+  EntityExtractor,
   IfcParser,
   extractPredefinedPropertySetNames,
   extractTypeEntityOwnProperties,
@@ -186,5 +187,77 @@ END-ISO-10303-21;
       ['PanelWidth', 0.9],
       ['PanelPosition', 'RIGHT'],
     ]);
+  });
+
+  it('excludes STEP entity-reference attributes such as ShapeAspectStyle from scalar properties (#12375)', async () => {
+    const buildShapeAspectIfc = (shapeId: number) => `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
+FILE_NAME('','2026-12-09T00:00:00',(),(),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('1hqIFTRjfV6AWq_bMtnZwI',$,$,$,$,$,$,$,#3);
+#2=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#3=IFCUNITASSIGNMENT((#2));
+#10=IFCDOOR('0Bd9sN2uK6fQ1oM5lR3zT0',$,'D1',$,$,$,$,$,2100.,900.,$,$,$);
+#20=IFCDOORTYPE('2Yv7qL0sH4bN9mK3jP1xR8',$,'DT',$,$,(#21,#22,#29),$,$,$,.DOOR.,.SINGLE_SWING_LEFT.,$,$);
+#${shapeId}=IFCSHAPEASPECT($,'Frame',$,$,$);
+#21=IFCDOORLININGPROPERTIES('1Ce0tO3vL7gR2pN6mS4aU1',$,'Door Lining',$,100.,50.,$,$,$,$,$,$,$,$,#${shapeId},$,$);
+#22=IFCDOORPANELPROPERTIES('1Ce0tO3vL7gR2pN6mS4aU2',$,'Door Panel',$,40.,.SWINGING.,0.9,.LEFT.,#${shapeId});
+#29=IFCDOORLININGPROPERTIES('1Ce0tO3vL7gR2pN6mS4aU9',$,'ShapeOnly Lining',$,$,$,$,$,$,$,$,$,$,$,#${shapeId},$,$);
+#27=IFCRELDEFINESBYTYPE('2Df1uP4wM8hS3qO7nT5bV2',$,$,$,(#10),#20);
+ENDSEC;
+END-ISO-10303-21;
+`;
+    const storeA = await new IfcParser().parseColumnar(new TextEncoder().encode(buildShapeAspectIfc(123)).buffer.slice(0) as ArrayBuffer);
+    const storeB = await new IfcParser().parseColumnar(new TextEncoder().encode(buildShapeAspectIfc(456)).buffer.slice(0) as ArrayBuffer);
+
+    expect(readPredefinedPropertySet(storeA, 21, 'IFCDOORLININGPROPERTIES')).toEqual(
+      readPredefinedPropertySet(storeB, 21, 'IFCDOORLININGPROPERTIES'),
+    );
+    expect(readPredefinedPropertySet(storeA, 22, 'IFCDOORPANELPROPERTIES')).toEqual(
+      readPredefinedPropertySet(storeB, 22, 'IFCDOORPANELPROPERTIES'),
+    );
+    expect(readPredefinedPropertySet(storeA, 29, 'IFCDOORLININGPROPERTIES')).toEqual({
+      name: 'ShapeOnly Lining',
+      globalId: '1Ce0tO3vL7gR2pN6mS4aU9',
+      properties: [],
+    });
+
+    const typePropsA = extractTypePropertiesOnDemand(storeA, 10)?.properties;
+    const typePropsB = extractTypePropertiesOnDemand(storeB, 10)?.properties;
+    expect(typePropsA).toEqual(typePropsB);
+    expect(typePropsA?.map((s) => s.name)).toEqual(['Door Lining', 'Door Panel']);
+    expect(typePropsA?.[0].properties.map((p) => [p.name, p.value])).toEqual([
+      ['LiningDepth', 100],
+      ['LiningThickness', 50],
+    ]);
+    expect(typePropsA?.[1].properties.map((p) => [p.name, p.value])).toEqual([
+      ['PanelDepth', 40],
+      ['PanelOperation', 'SWINGING'],
+      ['PanelWidth', 0.9],
+      ['PanelPosition', 'LEFT'],
+    ]);
+
+    expect(extractTypeEntityOwnProperties(storeA, 20)).toEqual(extractTypeEntityOwnProperties(storeB, 20));
+    const view = new MutablePropertyView(null, 'm');
+    expect(extractPredefinedPropertySetNames(storeA, 20, view)).toEqual(
+      expect.arrayContaining(['Door Lining', 'Door Panel', 'ShapeOnly Lining']),
+    );
+  });
+
+  it('decodes each predefined record once during extractTypePropertiesOnDemand (#12375)', async () => {
+    const store = await parse();
+    const extractSpy = vi.spyOn(EntityExtractor.prototype, 'extractEntity');
+    try {
+      const info = extractTypePropertiesOnDemand(store, 10);
+      expect(info?.properties.map((s) => s.name)).toEqual(['Door Lining', 'Door Panel', 'Pset_DoorCommon']);
+      const ids = extractSpy.mock.calls.map(([ref]) => ref.expressId);
+      expect(ids.filter((id) => id === 21)).toHaveLength(1);
+      expect(ids.filter((id) => id === 22)).toHaveLength(1);
+    } finally {
+      extractSpy.mockRestore();
+    }
   });
 });

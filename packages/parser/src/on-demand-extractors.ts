@@ -13,6 +13,7 @@
 import { readPropertySets, readTypeProperties } from './current-property-sets.js';
 import { propertyRecord, propertyReference } from './current-property-record.js';
 import type { MetadataReadView } from './effective-metadata-record.js';
+import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { EntityExtractor } from './entity-extractor.js';
 import { RelationshipType, resolvedTypeName } from '@ifc-lite/data';
 import type { IfcDataStore } from './columnar-parser.js';
@@ -92,15 +93,22 @@ import { complexPropertyListingValue } from './complex-property-store.js';
 export function extractPsetsFromIds(
     store: IfcDataStore,
     extractor: EntityExtractor,
-    psetIds: number[], view?: MetadataReadView
+    psetIds: number[], view?: MetadataReadView,
+    includePredefined = true,
 ): Array<{ name: string; globalId?: string; properties: Array<ExtractedProperty>; predefined?: true }> {
     const result: Array<{ name: string; globalId?: string; properties: Array<ExtractedProperty>; predefined?: true }> = [];
 
     for (const psetId of psetIds) {
+        if (!view) {
+            const refClass = getEntityRefFromStore(store, psetId)?.type.toUpperCase();
+            if (!refClass || (refClass !== 'IFCPROPERTYSET' && (!includePredefined || !PREDEFINED_PROPERTY_SET_CLASSES.has(refClass)))) {
+                continue;
+            }
+        }
         const psetEntity = propertyRecord(store, psetId, view, extractor);
         const psetClass = psetEntity?.type.toUpperCase();
-        if (psetClass && PREDEFINED_PROPERTY_SET_CLASSES.has(psetClass)) {
-            const predefined = extractedPredefinedSet(store, psetId, psetClass, view && psetEntity ? psetEntity.attributes : undefined);
+        if (includePredefined && psetClass && PREDEFINED_PROPERTY_SET_CLASSES.has(psetClass)) {
+            const predefined = extractedPredefinedSet(store, psetId, psetClass, psetEntity?.attributes);
             if (predefined) result.push(predefined);
             continue;
         }
@@ -178,9 +186,16 @@ function typeRelatedPropertyIds(store: IfcDataStore, typeId: number): number[] {
  */
 export function extractTypePropertiesOnDemand(
     store: IfcDataStore,
-    entityId: number, view?: MetadataReadView
+    entityId: number, view?: MetadataReadView,
+    options?: { includePredefined?: boolean },
 ): TypePropertyInfo | null {
-    if (view) return readTypeProperties(store, entityId, view);
+    const includePredefined = options?.includePredefined !== false;
+    if (view) {
+        const info = readTypeProperties(store, entityId, view);
+        if (!info || includePredefined) return info;
+        const properties = info.properties.filter((s) => !s.predefined);
+        return properties.length > 0 ? { ...info, properties } : null;
+    }
     if (!store.relationships) return null;
 
     // Find type entity via DefinesByType relationship (inverse: element → type)
@@ -212,7 +227,7 @@ export function extractTypePropertiesOnDemand(
         const hasPropertySets = typeEntity.attributes?.[5];
         if (Array.isArray(hasPropertySets)) {
             for (const id of hasPropertySets) if (typeof id === 'number') ownPsetIds.add(id);
-            for (const pset of extractPsetsFromIds(store, extractor, [...ownPsetIds])) {
+            for (const pset of extractPsetsFromIds(store, extractor, [...ownPsetIds], undefined, includePredefined)) {
                 seenPsetKeys.add(setIdentityKey(pset));
                 allPsets.push(pset);
             }
@@ -223,7 +238,7 @@ export function extractTypePropertiesOnDemand(
     const typePsetIds = typeRelatedPropertyIds(store, typeId);
     if (typePsetIds.length > 0) {
         appendSetsFromSecondSource(allPsets, ownPsetIds, seenPsetKeys, typePsetIds,
-            (ids) => extractPsetsFromIds(store, extractor, ids));
+            (ids) => extractPsetsFromIds(store, extractor, ids, undefined, includePredefined));
     }
 
     if (allPsets.length === 0) return null;
@@ -243,9 +258,14 @@ export function extractTypePropertiesOnDemand(
  */
 export function extractTypeEntityOwnProperties(
     store: IfcDataStore,
-    typeEntityId: number, view?: MetadataReadView
+    typeEntityId: number, view?: MetadataReadView,
+    options?: { includePredefined?: boolean },
 ): Array<{ name: string; globalId?: string; properties: Array<ExtractedProperty>; predefined?: true }> {
-    if (view) return readPropertySets(store, typeEntityId, view);
+    const includePredefined = options?.includePredefined !== false;
+    if (view) {
+        const sets = readPropertySets(store, typeEntityId, view);
+        return includePredefined ? sets : sets.filter((s) => !s.predefined);
+    }
     // @raw-entity-enumeration-ok the caller selected this one source type entity by id
     const ref = store.entityIndex.byId.get(typeEntityId);
     if (!ref || !store.source?.length) return [];
@@ -262,7 +282,7 @@ export function extractTypeEntityOwnProperties(
     const hasPropertySets = typeEntity.attributes?.[5];
     if (Array.isArray(hasPropertySets)) {
         for (const id of hasPropertySets) if (typeof id === 'number') ownPsetIds.add(id);
-        for (const pset of extractPsetsFromIds(store, extractor, [...ownPsetIds])) {
+        for (const pset of extractPsetsFromIds(store, extractor, [...ownPsetIds], undefined, includePredefined)) {
             seenPsetKeys.add(setIdentityKey(pset));
             allPsets.push(pset);
         }
@@ -272,7 +292,7 @@ export function extractTypeEntityOwnProperties(
     const typePsetIds = typeRelatedPropertyIds(store, typeEntityId);
     if (typePsetIds.length > 0) {
         appendSetsFromSecondSource(allPsets, ownPsetIds, seenPsetKeys, typePsetIds,
-            (ids) => extractPsetsFromIds(store, extractor, ids));
+            (ids) => extractPsetsFromIds(store, extractor, ids, undefined, includePredefined));
     }
 
     return allPsets;

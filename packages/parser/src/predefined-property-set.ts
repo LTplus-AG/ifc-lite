@@ -5,7 +5,7 @@
 import type { IfcDataStore } from './columnar-parser.js';
 import { getEntityRefFromStore, namedAttributeValues } from './columnar-parser-root-attributes.js';
 import { EntityExtractor } from './entity-extractor.js';
-import { getAttributeTypeForSchema } from './ifc-schema.js';
+import { getAttributeTypeForSchema, isKnownType } from './ifc-schema.js';
 import { attrIndex } from './structural-step-values.js';
 import { PropertyValueType } from '@ifc-lite/data';
 import type { ExtractedProperty } from './property-value-parser.js';
@@ -47,7 +47,7 @@ export interface PredefinedPropertyValue {
 const HEADER_ATTRS = new Set(['GlobalId', 'OwnerHistory', 'Name', 'Description']);
 
 function readSourceAttributes(store: IfcDataStore, entityId: number): readonly unknown[] | undefined {
-  if (!store.source?.length || !store.entityIndex?.byId) return undefined;
+  if (!store.source?.length) return undefined;
   const ref = getEntityRefFromStore(store, entityId);
   if (!ref) return undefined;
   return new EntityExtractor(store.source).extractEntity(ref)?.attributes;
@@ -74,11 +74,15 @@ export function readPredefinedPropertySet(
   const properties: PredefinedPropertyValue[] = [];
   for (const a of namedAttributeValues(tu, rawAttrs, HEADER_ATTRS, store.schemaVersion)) {
     if (a.value !== '') {
+      const attrType = getAttributeTypeForSchema(tu, a.name, store.schemaVersion);
+      // Entity-reference attributes (e.g. ShapeAspectStyle -> IfcShapeAspect) carry
+      // file-local STEP #ids, not scalar property values.
+      if (attrType && isKnownType(attrType)) continue;
       // Unknown to the schema means unknown: a dataType check fails rather than passing unchecked (#5224).
       properties.push({
         name: a.name,
         value: a.value,
-        dataType: getAttributeTypeForSchema(tu, a.name, store.schemaVersion)?.toUpperCase(),
+        dataType: attrType?.toUpperCase(),
       });
     }
   }

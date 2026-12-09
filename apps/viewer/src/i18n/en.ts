@@ -2,333 +2,131 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { influxEn } from './catalogues/influx.en';
-import { errorReportEn } from './catalogues/error-report.en';
-import { structuralReviewEn } from './catalogues/structural-review.en';
-import { groupReviewEn } from './catalogues/group-review.en';
-
-import { zoneEmissionEn } from './catalogues/zone-emission.en';
-
-import { newIfcEn } from './catalogues/new-ifc.en';
 import type { LazyTranslationKey } from './lazy-catalogues';
-import { automationEditorEn } from './catalogues/automation-editor.en';
-import { spaceEnvelopeEn } from './catalogues/space-envelope.en';
-import { semanticIdentityEn } from './catalogues/semantic-identity.en';
-import { semanticResultsEn } from './catalogues/semantic-results.en';
-import { semanticEn } from './catalogues/semantic.en';
-import { flowStartupEn } from './catalogues/flow-startup.en';
-import { appearanceAssignmentListEn } from './catalogues/appearance-assignment-list.en';
-import { appearanceAssignmentMembersEn } from './catalogues/appearance-assignment-members.en';
-import { analysisPanelEn } from './catalogues/analysis-panel.en';
-import { capturedArtifactsEn } from './catalogues/captured-artifacts.en';
-import { resultViewEn } from './catalogues/result-view.en';
-import { activityTrayEn } from './catalogues/activity-tray.en';
 import type { reviewWorkspaceEn } from './catalogues/review-workspace.en';
-import { panelNoModelEn } from './catalogues/panel-no-model.en';
-import { annotationsEn } from './catalogues/annotations.en';
-import { anonymizedExportEn } from './catalogues/anonymized-export.en';
-import { chartsEn } from './catalogues/charts.en';
-import { changesPanelEn } from './catalogues/changes-panel.en';
-import { changeSetsEn } from './catalogues/change-sets.en';
-import { clashPanelEn } from './catalogues/clash-panel.en';
-import { appearancePanelEn } from './catalogues/appearance-panel.en';
-import { appearancePickersEn } from './catalogues/appearance-pickers.en';
-import { appearanceWorkflowsEn } from './catalogues/appearance-workflows.en';
-import { bcfEn } from './catalogues/bcf.en';
-import { bcfDraftsEn } from './catalogues/bcf-drafts.en';
-import { clashGroupsEn } from './catalogues/clash-groups.en';
-import { clashQualityEn } from './catalogues/clash-quality.en';
-import { clashToolsEn } from './catalogues/clash-tools.en';
-import { bulkPropertyEditorEn } from './catalogues/bulk-property-editor.en';
-import { ionUploadEn } from './catalogues/ion-upload.en';
-import { cesiumGeoEn } from './catalogues/cesium-geo.en';
-import { chatEn } from './catalogues/chat.en';
-import { assistantSourcesEn } from './catalogues/assistant-sources.en';
-import { assistantPackChecksEn } from './catalogues/assistant-pack-checks.en';
-import { assistantPackCoordinationEn } from './catalogues/assistant-pack-coordination.en';
-import { assistantPackSiteEn } from './catalogues/assistant-pack-site.en';
-import { assistantPackTablesEn } from './catalogues/assistant-pack-tables.en';
-import { assistantPackMeasureEn } from './catalogues/assistant-pack-measure.en';
-import { assistantPackAutomationEn } from './catalogues/assistant-pack-automation.en';
-import { chatByokEn } from './catalogues/chat-byok.en';
-import { costReviewEn } from './catalogues/cost-review.en';
-import { modelChangesEn } from './catalogues/model-changes.en';
-import { clashGroupApplyEn } from './catalogues/clash-group-apply.en';
-import { tableCorrectionsEn } from './catalogues/table-corrections.en';
-import { assistantReuseEn } from './catalogues/assistant-reuse.en';
-import { assistantWorkbenchEn } from './catalogues/assistant-workbench.en';
-import { workspaceMigrationEn } from './catalogues/workspace-migration.en';
-import { assistantUsageEn } from './catalogues/assistant-usage.en';
-import { aiReportsEn } from './catalogues/ai-reports.en';
-import { flowAssistantEn } from './catalogues/flow-assistant.en';
-import { modelAuthoringEn } from './catalogues/model-authoring.en';
-import { roomReviewEn } from './catalogues/room-review.en';
-import { sceneActionsEn } from './catalogues/scene-actions.en';
-import { checkAuthoringEn } from './catalogues/check-authoring.en';
-import { idsAgentEn } from './catalogues/ids-agent.en';
-import { assistantArtifactsEn } from './catalogues/assistant-artifacts.en';
 import type { TranslationValue } from './types';
 import type { semanticAssistEn } from './catalogues/semantic-assist.en';
 import type { landXmlGeorefAssumptionsEn } from './catalogues/landxml-georef-assumptions.en';
 import type { ifcFederationAssumptionsEn } from './catalogues/ifc-federation-assumptions.en';
 import type { renderPanelEn } from './catalogues/render-panel.en';
+import { pack01En } from './catalogues/pack-01.en';
+import { pack02En } from './catalogues/pack-02.en';
+import { pack03En } from './catalogues/pack-03.en';
+import { pack04En } from './catalogues/pack-04.en';
+import { pack05En } from './catalogues/pack-05.en';
+import { pack06En } from './catalogues/pack-06.en';
+import { sharedCommandsEn } from './catalogues/shared-commands.en';
 import { commandPaletteEn } from './catalogues/command-palette.en';
-import { commandsEn } from './catalogues/commands.en';
-import { compareKeyPropertyEn } from './catalogues/compare-key-property.en';
-import { comparePanelEn } from './catalogues/compare-panel.en';
-import { compareAnalysisEn } from './catalogues/compare-analysis.en';
-import { costPanelEn } from './catalogues/cost-panel.en';
-import { deviationStatsEn } from './catalogues/deviation-stats.en';
-import { scanToBimEn } from './catalogues/scan-to-bim.en';
-import { exportDialogEn } from './catalogues/export-dialog.en';
-import { dataConnectorEn } from './catalogues/data-connector.en';
-import { extensionsFlavorsEn } from './catalogues/extensions-flavors.en';
-import { extensionsPanelsEn } from './catalogues/extensions-panels.en';
-import { ganttWorkCalendarEn } from './catalogues/gantt-work-calendar.en';
-import { geometryExportDialogsEn } from './catalogues/geometry-export-dialogs.en';
+import { pack07En } from './catalogues/pack-07.en';
 import { filterGroupsEn } from './catalogues/filter-groups.en';
-import { customGroupingEn } from './catalogues/custom-grouping.en';
-import { filterOperatorsEn } from './catalogues/filter-operators.en';
-import { documentEn } from './catalogues/document.en';
-import { documentMenuEn } from './catalogues/document-menu.en';
-import { drawingUnderlayEn } from './catalogues/drawing-underlay.en';
-import { hierarchyEn } from './catalogues/hierarchy.en';
-import { idsPanelEn } from './catalogues/ids-panel.en';
-import { idsStudioEn } from './catalogues/ids-studio.en';
-import { validationEditorEn } from './catalogues/validation-editor.en';
-import { validationPanelEn } from './catalogues/validation-panel.en';
-import { manualValidationEn } from './catalogues/manual-validation.en';
-import { flowPanelEn } from './catalogues/flow-panel.en';
-import { keyboardShortcutsEn } from './catalogues/keyboard-shortcuts.en';
-import { settingsEn } from './catalogues/settings.en';
-import { layersPanelEn } from './catalogues/layers-panel.en';
-import { landXmlEn } from './catalogues/landxml.en';
-import { landXmlTerrainExportEn } from './catalogues/landxml-terrain-export.en';
-import { rhinoExportEn } from './catalogues/rhino-export.en';
-import { terrainImageryEn } from './catalogues/terrain-imagery.en';
-import { siteContextEn } from './catalogues/site-context.en';
-import { floodCheckEn } from './catalogues/flood-check.en';
-import { lensPanelEn } from './catalogues/lens-panel.en';
-import { propertyEditorEn } from './catalogues/property-editor.en';
-import { placementPanelEn } from './catalogues/placement-panel.en';
-import { repositionPanelEn } from './catalogues/reposition-panel.en';
-import { listsEn } from './catalogues/lists.en';
-import { mcpEn } from './catalogues/mcp.en';
-import { mcpPlaygroundEn } from './catalogues/mcp-playground.en';
-import { measureEn } from './catalogues/measure.en';
-import { mutationPermissionEn } from './catalogues/mutation-permission.en';
-import { mergeLayersBannerEn } from './catalogues/merge-layers-banner.en';
-import { miscPanelsBEn } from './catalogues/misc-panels-b.en';
-import { miscPanelsAEn } from './catalogues/misc-panels-a.en';
+import { pack08En } from './catalogues/pack-08.en';
+import { pack09En } from './catalogues/pack-09.en';
+import { clashGroupsEn } from './catalogues/clash-groups.en';
+import { pack10En } from './catalogues/pack-10.en';
+import { pack11En } from './catalogues/pack-11.en';
+import { pack12En } from './catalogues/pack-12.en';
+import { pack13En } from './catalogues/pack-13.en';
+import { pack14En } from './catalogues/pack-14.en';
+import { pack15En } from './catalogues/pack-15.en';
+import { storeyManagerEn } from './catalogues/storey-manager.en';
+import { pack16En } from './catalogues/pack-16.en';
+import { pack17En } from './catalogues/pack-17.en';
+import { pack18En } from './catalogues/pack-18.en';
 import { propertiesEn } from './catalogues/properties.en';
-import { gaussianCaptureEn } from './catalogues/gaussian-capture.en';
-import { georeferencingEn } from './catalogues/georeferencing.en';
-import { propertiesPanelEn } from './catalogues/properties-panel.en';
-import { attributeEditorEn } from './catalogues/attribute-editor.en';
-import { propertiesSelectionEn } from './catalogues/properties-selection.en';
+import { pack19En } from './catalogues/pack-19.en';
 import { sweptDiskInspectionEn } from './catalogues/swept-disk-inspection.en';
 import { extrusionInspectionEn } from './catalogues/extrusion-inspection.en';
-import { relationshipCardEn } from './catalogues/relationship-card.en';
-import { ribbonToolbarEn } from './catalogues/ribbon-toolbar.en';
-import { scheduleEn } from './catalogues/schedule.en';
-import { sectionToolEn } from './catalogues/section-tool.en';
-import { sectionPlanesEn } from './catalogues/section-planes.en';
-import { alignmentSectionEn } from './catalogues/alignment-section.en';
-import { section2dEn } from './catalogues/section-2d.en';
-import { sheetsPdfEn } from './catalogues/sheets-pdf.en';
+import { pack20En } from './catalogues/pack-20.en';
+import { pack21En } from './catalogues/pack-21.en';
+import { appearanceWorkflowsEn } from './catalogues/appearance-workflows.en';
+import { pack22En } from './catalogues/pack-22.en';
+import { pack23En } from './catalogues/pack-23.en';
+import { pack24En } from './catalogues/pack-24.en';
+import { pack25En } from './catalogues/pack-25.en';
+import { validationEditorEn } from './catalogues/validation-editor.en';
+import { pack26En } from './catalogues/pack-26.en';
+import { pack27En } from './catalogues/pack-27.en';
+import { pack28En } from './catalogues/pack-28.en';
+import { clashGroupApplyEn } from './catalogues/clash-group-apply.en';
+import { pack29En } from './catalogues/pack-29.en';
+import { assistantReuseEn } from './catalogues/assistant-reuse.en';
+import { pack30En } from './catalogues/pack-30.en';
+import { pack31En } from './catalogues/pack-31.en';
+import { pack32En } from './catalogues/pack-32.en';
+import { pack33En } from './catalogues/pack-33.en';
+import { bcfDraftsEn } from './catalogues/bcf-drafts.en';
+import { pack34En } from './catalogues/pack-34.en';
 import { searchModalEn } from './catalogues/search-modal.en';
 import { searchFiltersEn } from './catalogues/search-filters.en';
 import { visibilityReasonsEn } from './catalogues/visibility-reasons.en';
-import { sharedCommandsEn } from './catalogues/shared-commands.en';
-import { shellChromeEn } from './catalogues/shell-chrome.en';
-import { sourcesEn } from './catalogues/sources.en';
-import { toursEn } from './catalogues/tours.en';
-import { viewerShellEn } from './catalogues/viewer-shell.en';
-import { viewportLightingEn } from './catalogues/viewport-lighting.en';
-import { splitToolEn } from './catalogues/split-tool.en';
-import { modelingCommandEn } from './catalogues/modeling-command.en';
-import { modelWorkspaceEn } from './catalogues/model-workspace.en';
-import { roomToolEn } from './catalogues/room-tool.en';
-import { curtainGridEn } from './catalogues/curtain-grid.en';
-import { roomLayoutEn } from './catalogues/room-layout.en';
-import { copyArrayEn } from './catalogues/copy-array.en';
-import { moveRotateEn } from './catalogues/move-rotate.en';
-import { modelInspectorEn } from './catalogues/model-inspector.en';
-import { hostedPlaceEn } from './catalogues/hosted-place.en';
-import { stairRailingEn } from './catalogues/stair-railing.en';
-import { profileSectionEn } from './catalogues/profile-section.en';
-import { planHandlesEn } from './catalogues/plan-handles.en';
-import { multiSplitEn } from './catalogues/multi-split.en';
-import { pushPullAlignEn } from './catalogues/push-pull-align.en';
-import { trimExtendEn } from './catalogues/trim-extend.en';
-import { remeshEn } from './catalogues/remesh.en';
-import { storeyContextEn } from './catalogues/storey-context.en';
-import { storeyManagerEn } from './catalogues/storey-manager.en';
-import { structuralPropertiesEn } from './catalogues/structural-properties.en';
-import { webgpuTroubleshootingEn } from './catalogues/webgpu-troubleshooting.en';
-import { scriptPanelEn } from './catalogues/script-panel.en';
-import { zonesPanelEn } from './catalogues/zones-panel.en';
+import { pack35En } from './catalogues/pack-35.en';
+import { pack36En } from './catalogues/pack-36.en';
+import { pack37En } from './catalogues/pack-37.en';
+import { miscPanelsBEn } from './catalogues/misc-panels-b.en';
+import { pack38En } from './catalogues/pack-38.en';
+import { pack39En } from './catalogues/pack-39.en';
+import { pack40En } from './catalogues/pack-40.en';
 
 /** English is assembled from feature catalogues so no locale becomes a monolith. */
 export const en = {
-  ...influxEn,
-  ...zoneEmissionEn,
-  ...newIfcEn,
-  ...errorReportEn,
-  ...structuralReviewEn,
-  ...groupReviewEn,
-  ...semanticEn,
-  ...semanticResultsEn,
-  ...semanticIdentityEn,
-  ...analysisPanelEn,
-  ...resultViewEn,
-  ...capturedArtifactsEn,
-  ...activityTrayEn,
+  ...pack01En,
+  ...pack02En,
   'reviewWorkspace.title': 'Review',
-  ...panelNoModelEn,
-  ...annotationsEn,
-  ...anonymizedExportEn,
-  ...exportDialogEn,
-  ...bulkPropertyEditorEn,
-  ...cesiumGeoEn,
-  ...ionUploadEn,
-  ...mergeLayersBannerEn,
-  ...appearanceAssignmentListEn,
-  ...appearanceAssignmentMembersEn,
-  ...sectionToolEn,
-  ...sectionPlanesEn,
-  ...alignmentSectionEn,
-  ...section2dEn,
-  ...costPanelEn,
-  ...ribbonToolbarEn,
-  ...relationshipCardEn,
-  ...propertyEditorEn,
+  ...pack03En,
+  ...pack04En,
+  ...pack05En,
+  ...pack06En,
   ...sharedCommandsEn,
   ...commandPaletteEn,
-  ...commandsEn,
-  ...ganttWorkCalendarEn,
+  ...pack07En,
   ...filterGroupsEn,
-  ...customGroupingEn,
-  ...filterOperatorsEn,
-  ...chartsEn,
-  ...changesPanelEn,
-  ...changeSetsEn,
-  ...listsEn,
+  ...pack08En,
+  ...pack09En,
   ...clashGroupsEn,
-  ...scheduleEn,
-  ...mcpEn,
-  ...mcpPlaygroundEn,
-  ...sourcesEn,
-  ...toursEn,
-  ...viewerShellEn,
-  ...shellChromeEn,
-  ...measureEn,
-  ...mutationPermissionEn,
-  ...splitToolEn,
-  ...modelingCommandEn,
-  ...modelWorkspaceEn,
-  ...roomToolEn,
-  ...curtainGridEn,
-  ...roomLayoutEn,
-  ...copyArrayEn,
-  ...moveRotateEn,
-  ...modelInspectorEn,
-  ...hostedPlaceEn,
-  ...stairRailingEn,
-  ...profileSectionEn,
-  ...planHandlesEn,
-  ...multiSplitEn,
-  ...pushPullAlignEn,
-  ...trimExtendEn,
-  ...remeshEn,
-  ...storeyContextEn,
+  ...pack10En,
+  ...pack11En,
+  ...pack12En,
+  ...pack13En,
+  ...pack14En,
+  ...pack15En,
   ...storeyManagerEn,
-  ...documentEn,
-  ...documentMenuEn,
-  ...drawingUnderlayEn,
-  ...keyboardShortcutsEn,
-  ...settingsEn,
-  ...hierarchyEn,
+  ...pack16En,
+  ...pack17En,
+  ...pack18En,
   ...propertiesEn,
-  ...gaussianCaptureEn,
-  ...georeferencingEn,
-  ...propertiesPanelEn,
-  ...attributeEditorEn,
-  ...propertiesSelectionEn,
+  ...pack19En,
   ...sweptDiskInspectionEn,
   ...extrusionInspectionEn,
-  ...landXmlEn,
-  ...landXmlTerrainExportEn,
-  ...terrainImageryEn,
-  ...siteContextEn,
-  ...floodCheckEn,
-  ...structuralPropertiesEn,
-  ...appearancePanelEn,
-  ...appearancePickersEn,
+  ...pack20En,
+  ...pack21En,
   ...appearanceWorkflowsEn,
-  ...compareKeyPropertyEn,
-  ...comparePanelEn,
-  ...compareAnalysisEn,
-  ...extensionsFlavorsEn,
-  ...extensionsPanelsEn,
-  ...idsPanelEn,
+  ...pack22En,
+  ...pack23En,
+  ...pack24En,
+  ...pack25En,
   ...validationEditorEn,
-  ...validationPanelEn,
-  ...manualValidationEn,
-  ...flowStartupEn,
-  ...automationEditorEn,
-  ...flowPanelEn,
-  ...chatEn,
-  ...assistantSourcesEn,
-  ...assistantPackChecksEn,
-  ...assistantPackCoordinationEn,
-  ...assistantPackSiteEn,
-  ...assistantPackTablesEn,
-  ...assistantPackMeasureEn,
-  ...assistantPackAutomationEn,
-  ...chatByokEn,
-  ...modelChangesEn,
-  ...costReviewEn,
+  ...pack26En,
+  ...pack27En,
+  ...pack28En,
   ...clashGroupApplyEn,
-  ...tableCorrectionsEn,
-  ...assistantUsageEn,
+  ...pack29En,
   ...assistantReuseEn,
-  ...assistantWorkbenchEn,
-  ...workspaceMigrationEn,
-  ...aiReportsEn,
-  ...flowAssistantEn,
-  ...modelAuthoringEn,
-  ...roomReviewEn,
-  ...sceneActionsEn,
-  ...checkAuthoringEn,
-  ...idsAgentEn,
-  ...assistantArtifactsEn,
-  ...clashPanelEn,
-  ...clashToolsEn,
-  ...clashQualityEn,
-  ...bcfEn,
+  ...pack30En,
+  ...pack31En,
+  ...pack32En,
+  ...pack33En,
   ...bcfDraftsEn,
-  ...layersPanelEn,
-  ...lensPanelEn,
+  ...pack34En,
   ...searchModalEn,
   ...searchFiltersEn,
   ...visibilityReasonsEn,
-  ...repositionPanelEn,
-  ...placementPanelEn,
-  ...webgpuTroubleshootingEn,
-  ...scriptPanelEn,
-  ...zonesPanelEn,
-  ...dataConnectorEn,
-  ...geometryExportDialogsEn,
-  ...rhinoExportEn,
+  ...pack35En,
+  ...pack36En,
+  ...pack37En,
   ...miscPanelsBEn,
-  ...viewportLightingEn,
-  ...miscPanelsAEn,
-  ...deviationStatsEn,
-  ...scanToBimEn,
-  ...sheetsPdfEn,
-  ...spaceEnvelopeEn,
-  ...idsStudioEn,
+  ...pack38En,
+  ...pack39En,
+  ...pack40En,
 } as const;
 
 /** Strings that load with the panels that use them (see `registerEnglish`); their keys are typed here, their text is not in the eager bundle. */

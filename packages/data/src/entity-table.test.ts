@@ -273,4 +273,34 @@ describe('EntityTable typeRanges derived from interleaved columns', () => {
     expect(rebuilt.getByType(IfcTypeEnum.IfcWall)).toEqual([1, 3, 5]);
     expect(rebuilt.getByType(IfcTypeEnum.IfcSpace)).toEqual([2, 4]);
   });
+
+  it('binary-searches sorted expressId columns and falls back to a lazy hash map for unsorted columns', () => {
+    const strings = new StringTable();
+    const sorted = new EntityTableBuilder(4, strings);
+    sorted.add(10, 'IFCWALL', 'g10', 'W10', '', '', true, false);
+    sorted.add(25, 'IFCSLAB', 'g25', 'S25', '', '', true, false);
+    sorted.add(100, 'IFCDOOR', 'g100', 'D100', '', '', false, false);
+    const rebuiltSorted = entityTableFromColumns(entityTableToColumns(sorted.build()), strings);
+    expect(rebuiltSorted.getName(10)).toBe('W10');
+    expect(rebuiltSorted.getName(25)).toBe('S25');
+    expect(rebuiltSorted.getName(100)).toBe('D100');
+    expect(rebuiltSorted.getName(50)).toBe('');
+    expect(rebuiltSorted.getExpressIdByGlobalId('g25')).toBe(25);
+
+    const unsorted = new EntityTableBuilder(4, strings);
+    unsorted.add(300, 'IFCWALL', 'g300', 'W300', '', '', true, false);
+    unsorted.add(10, 'IFCSLAB', 'g010', 'S010', '', '', true, false);
+    unsorted.add(200, 'IFCDOOR', 'g200', 'D200', '', '', false, false);
+    const rebuiltUnsorted = entityTableFromColumns(entityTableToColumns(unsorted.build()), strings);
+    expect(rebuiltUnsorted.getName(300)).toBe('W300');
+    expect(rebuiltUnsorted.getName(10)).toBe('S010');
+    expect(rebuiltUnsorted.getName(200)).toBe('D200');
+    expect(rebuiltUnsorted.getName(999)).toBe('');
+    expect(rebuiltUnsorted.getExpressIdByGlobalId('g010')).toBe(10);
+
+    // typeRanges remains writable for backwards compatibility with EntityTable contract
+    const replacement = new Map([[IfcTypeEnum.IfcWall, { start: 0, end: 1 }]]);
+    rebuiltSorted.typeRanges = replacement;
+    expect(rebuiltSorted.typeRanges).toBe(replacement);
+  });
 });

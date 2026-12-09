@@ -69,7 +69,7 @@ export class SparsePool {
   constructor(
     private readonly sharedBuffer: SharedArrayBuffer,
     private readonly host: SparsePoolHost,
-    private readonly budgetBytes = readOutOfCoreBudgetBytes(),
+    private readonly budgetBytes = readOutOfCoreBudgetBytes(sharedBuffer.byteLength),
   ) {}
 
   /** The shared index columns: the workers look ids up in them from JS and never build an index inside wasm. */

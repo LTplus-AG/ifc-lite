@@ -1,5 +1,15 @@
 # @ifc-lite/ifcx
 
+## 4.8.1
+
+### Patch Changes
+
+- [#12778](https://github.com/LTplus-AG/ifc-lite/pull/12778) [`dbad45b`](https://github.com/LTplus-AG/ifc-lite/commit/dbad45bbd8fdbb873722ddfc760528a5655ebc32) Thanks [@louistrue](https://github.com/louistrue)! - Add an internal RFC 8785 (JCS) canonicaliser for ifcx-param hashes, checked against shared vectors. Not exported yet.
+
+- [#12773](https://github.com/LTplus-AG/ifc-lite/pull/12773) [`94d4861`](https://github.com/LTplus-AG/ifc-lite/commit/94d48617f9f29998f77c783cba8f48d812dbb603) Thanks [@louistrue](https://github.com/louistrue)! - `parseIfcx`, `parseFederatedIfcx` and `addIfcxOverlay` now share one async finalize step. Results are unchanged. `addIfcxOverlay` awaits it, so a rejection during extraction still rolls the overlay back.
+- Updated dependencies [[`2ae7138`](https://github.com/LTplus-AG/ifc-lite/commit/2ae71385c834ecd399d72a5e1fad4ffc5b1618c6)]:
+  - @ifc-lite/mutations@4.2.3
+
 ## 4.8.0
 
 ### Minor Changes

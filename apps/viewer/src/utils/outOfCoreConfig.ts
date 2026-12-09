@@ -8,6 +8,20 @@ import { recordAppliedPerfFlag } from '../lib/perf/flags-applied.js';
 import { isPerfFlagOn } from './hugeGeometryConfig.js';
 
 /**
+ * The explicit `processor.outOfCore` override for one load: `true` when the global, `?perf.ooc` or (for a primary
+ * first attempt only) the `perf-ooc` PostHog ramp turns it on, otherwise `undefined`, so the pool reads the explicit
+ * global and URL param itself. Out-of-core ingest is off unless something turns it on.
+ */
+export function resolveOutOfCoreSetting(
+  { primary, retry }: { primary: boolean; retry: boolean },
+  readFeatureFlag?: (key: string) => unknown,
+): true | undefined {
+  const ramp = primary && !retry ? readFeatureFlag : () => undefined;
+  // Only an "on" is handed over: unset, the pool reads the explicit flag itself when the load starts.
+  return isPerfFlagOn(resolvePerfFlag(getPerfFlagDefinition('outOfCore'), ramp)) ? true : undefined;
+}
+
+/**
  * Out-of-core geometry ingest (`@ifc-lite/geometry` geometry-parallel-sparse.ts), OFF by default, for one exact
  * load's processor. The geometry host reads only the global and `?perf.ooc`; the `perf-ooc` PostHog ramp reaches a
  * load only through `processor.outOfCore`, set here, so it never reaches exports or other processors.
@@ -24,9 +38,7 @@ export function configureOutOfCore(
   { primary, retry, isCurrent }: { primary: boolean; retry: boolean; isCurrent: () => boolean },
   readFeatureFlag?: (key: string) => unknown,
 ): void {
-  const ramp = primary && !retry ? readFeatureFlag : () => undefined;
-  // Only an "on" is handed over: unset, the pool reads the explicit flag itself when the load starts.
-  processor.outOfCore = isPerfFlagOn(resolvePerfFlag(getPerfFlagDefinition('outOfCore'), ramp)) ? true : undefined;
+  processor.outOfCore = resolveOutOfCoreSetting({ primary, retry }, readFeatureFlag);
   processor.onOutOfCoreDecision = primary ? (ran) => { if (isCurrent()) recordAppliedPerfFlag('outOfCore', ran); } : undefined;
 }
 

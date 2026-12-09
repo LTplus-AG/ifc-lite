@@ -3,42 +3,27 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * DXF Exporter - Export 2D drawings to ASCII DXF (issue #1861)
- *
- * Mirrors `svg-exporter.ts`'s input contract (a `Drawing2D` plus reference
- * underlays) so the two exporters read the same generated-drawing model and
- * cannot drift: same polylines/edges, same hatch-boundary polygons, same
- * per-style layer/colour derivation.
- *
- * Unlike SVG, DXF has no "paper" concept — coordinates are written verbatim
- * in the drawing's own unit (metres) with no scale/padding transform, apart
- * from the `dxfSheetFlips` orientation (plans north-up, `x` sections from +X).
- * A `Drawing2D` generated without a render-frame shift (the package-level
- * contract; see `svg-exporter.ts`'s underlay caveat) round-trips up to those
- * flips. Callers that need real-world or
- * map-projected output (the viewer's georeferenced plan-section export)
- * supply `coordinateTransform`, applied to every point — drawing and
- * underlay alike — right before it reaches the writer.
- *
- * Output targets DXF R12 (AC1009) — see `dxf/writer.ts`'s module docs for
- * why (handles/subclass markers are mandatory from R13 on; R12 needs
- * neither and is the universal interop baseline). There is accordingly no
- * `$INSUNITS` header variable; the unit (always metres) is stated in a
- * `999` comment at the top of the file instead, optionally naming the
- * `IfcProjectedCRS` via `metadataComment`.
+ * Writes a Drawing2D and its reference underlays as DXF R12 (AC1009).
+ * Coordinates stay in drawing metres after the sheet flips, then pass
+ * through the caller's coordinateTransform. R12 carries the units and
+ * optional CRS in a 999 comment instead of an $INSUNITS header.
  */
 
 import { styleCategoryOf, type Drawing2D, type DrawingLine, type DrawingPolygon, type LineCategory, type Point2D } from './types.js';
 import { getLineStyle, getHatchPattern } from './styles.js';
 import { dxfSheetFlips } from './svg-transform.js';
+import { writeLevelMarkers } from './dxf-level-markers.js';
 export { dxfPaperAxes } from './dxf/paper-axes.js';
 import { applyDxfPlacement } from './dxf/convert.js';
 import { dxfTextLineOffset } from './dxf/text-layout.js';
 import { DEFAULT_DXF_PLACEMENT, type DxfPlacement, type DxfUnderlay } from './dxf/types.js';
 import { DxfWriter, type DxfLinetype } from './dxf/writer.js';
+import { drawingDxfColor, type DrawingDxfColor } from './dxf/pens.js';
 import { cutLineKeys, ringIsDrawn } from './dxf/coincident.js';
 
 export interface DXFExportOptions {
+  /** Use the ISO 128 pen colours for CTB plotting. Defaults to the drawing colours. */
+  plotPenColors?: boolean;
   /** Include lines whose `visibility === 'hidden'` (default true, matching SVG). */
   showHiddenLines?: boolean;
   /** Include cut-polygon boundaries (hatch regions, represented as closed POLYLINE boundaries — see module docs). Default true. */
@@ -76,6 +61,8 @@ export interface DXFExportOptions {
     lines: readonly (readonly [Point2D, Point2D])[];
     ticks: readonly (readonly [Point2D, Point2D])[];
     text: { at: Point2D; angle: number; heightM: number; value: string };
+    /** Write the text only, for a line the drawing already carries. */
+    labelOnly?: boolean;
   }[];
 }
 
@@ -159,6 +146,7 @@ const FILL_LAYER = 'IFC-FILL';
 export class DXFExporter {
   export(drawing: Drawing2D, options: DXFExportOptions = {}): string {
     const {
+      plotPenColors = false,
       showHiddenLines = true,
       showHatching = true,
       underlays = [],
@@ -169,6 +157,7 @@ export class DXFExporter {
       dimensions = [],
     } = options;
 
+    const color = drawingDxfColor(plotPenColors);
     const writer = new DxfWriter({ headerComment: metadataComment });
     // Written the way `exportToSVG` reads (#12563): `x` sections from +X, plans
     // north-up (drawing Y is render z, IFC south; DXF is Y-up). The flip runs
@@ -183,14 +172,15 @@ export class DXFExporter {
     const categoryLayers = new Map<LineCategory, string>();
     for (const [category, name] of Object.entries(CATEGORY_LAYER) as [LineCategory, string][]) {
       const linetype: DxfLinetype = category === 'hidden' ? 'DASHED' : 'CONTINUOUS';
-      categoryLayers.set(category, writer.layer(name, getLineStyle(category).color, linetype));
+      const style = getLineStyle(category);
+      categoryLayers.set(category, writer.layer(name, color(style.color, style.weight), linetype));
     }
-    const fillLayer = writer.layer(FILL_LAYER, '#666666');
+    const fillLayer = writer.layer(FILL_LAYER, color('#666666', getHatchPattern('default').lineWeight));
     // Skip hatch boundaries already drawn by IFC-CUT lines (#12666).
     if (showHatching && drawing.cutPolygons.length > 0) {
       const cutEdges = cutLineKeys(drawing.lines, map);
       for (const polygon of drawing.cutPolygons) {
-        this.writePolygonBoundary(writer, polygon, fillLayer, map, cutEdges);
+        this.writePolygonBoundary(writer, polygon, fillLayer, map, cutEdges, color);
       }
     }
 
@@ -201,17 +191,18 @@ export class DXFExporter {
 
     for (const line of drawing.lines) {
       if (!showHiddenLines && line.visibility === 'hidden') continue;
-      this.writeLine(writer, line, categoryLayers, map);
+      this.writeLine(writer, line, categoryLayers, map, color);
     }
 
     // Door swings and window symbols that stand in for cut bodies (#10932), and stair arrows (#12694).
     if (drawing.planSymbols?.length) {
-      const symbolLayer = writer.layer('IFC-SYMBOLS', '#000000');
+      const symbolLayer = writer.layer('IFC-SYMBOLS', color('#000000', getLineStyle('projection').weight));
       for (const symbol of drawing.planSymbols) {
         for (const { start, end } of symbol.lines) writer.addLine(map(start), map(end), symbolLayer);
       }
     }
 
+    writeLevelMarkers(writer, drawing.levelMarkers, map, (text, layer) => writeText(writer, text, layer, map));
     for (const extra of polylineLayers) {
       const layer = writer.layer(extra.name, extra.color, extra.dashed ? 'DASHED' : 'CONTINUOUS');
       extra.polylines.forEach((polyline, i) => writer.addPolyline(polyline.map(map), layer, extra.closed ?? true, extra.colors?.[i]));
@@ -219,15 +210,13 @@ export class DXFExporter {
 
     for (const extra of textLayers) {
       const layer = writer.layer(extra.name, extra.color);
-      for (const text of extra.texts) {
-        writeText(writer, text, layer, map);
-      }
+      for (const text of extra.texts) writeText(writer, text, layer, map);
     }
 
     for (const dimension of dimensions) {
       if (!isDxfDimensionExportable(dimension)) continue;
-      const layer = writer.layer('IFC-DIMENSIONS', '#000000');
-      for (const [a, b] of [...dimension.lines, ...dimension.ticks]) writer.addLine(map(a), map(b), layer);
+      const layer = writer.layer('IFC-DIMENSIONS', color('#000000', getLineStyle('annotation').weight));
+      if (!dimension.labelOnly) for (const [a, b] of [...dimension.lines, ...dimension.ticks]) writer.addLine(map(a), map(b), layer);
       const text = dimension.text;
       writeText(writer, {
         position: text.at, text: text.value, height: text.heightM,
@@ -244,23 +233,16 @@ export class DXFExporter {
     line: DrawingLine,
     categoryLayers: Map<LineCategory, string>,
     map: (p: Point2D) => Point2D,
+    color: DrawingDxfColor,
   ): void {
-    // Visibility wins over category (PR #1871 review, P2): hidden-line
-    // removal / construction projection can mark e.g. a `projection` line
-    // `visibility: 'hidden'`. Mapping by category alone would land it on the
-    // CONTINUOUS `IFC-PROJECTION` layer and occluded/overhead edges would
-    // read as solid in CAD. Mirror `exportToSVG`'s hidden-lines grouping
-    // (and the viewer canvas's dashed override): every `visibility ===
-    // 'hidden'` line joins the DASHED `IFC-HIDDEN` layer with the hidden
-    // line style. No new layer/LTYPE names — `IFC-HIDDEN` and `DASHED` are
-    // already declared in TABLES, so the output stays R12-legal.
+    // Visibility wins so occluded projection edges use the dashed layer (#1871).
     const styleCategory = styleCategoryOf(line);
     const layer = categoryLayers.get(styleCategory);
     if (!layer) return;
-    const style = getLineStyle(styleCategory, line.ifcType);
     const start = map(line.line.start);
     const end = map(line.line.end);
-    writer.addLine(start, end, layer, style.color);
+    const style = getLineStyle(styleCategory, line.ifcType);
+    writer.addLine(start, end, layer, color(style.color, style.weight));
   }
 
   private writePolygonBoundary(
@@ -269,13 +251,15 @@ export class DXFExporter {
     layer: string,
     map: (p: Point2D) => Point2D,
     cutEdges: ReadonlySet<string>,
+    color: DrawingDxfColor,
   ): void {
     const pattern = getHatchPattern(polygon.ifcType);
     if (pattern.type === 'none') return;
+    const stroke = color(pattern.strokeColor, pattern.lineWeight);
     for (const ring of [polygon.polygon.outer, ...polygon.polygon.holes]) {
       const mapped = ring.map(map);
       if (ringIsDrawn(mapped, cutEdges)) writer.notePoints(mapped);
-      else writer.addPolyline(mapped, layer, true, pattern.strokeColor);
+      else writer.addPolyline(mapped, layer, true, stroke);
     }
   }
 

@@ -28,8 +28,11 @@ export function isQueueLabelled(pr: PrState, policy: QueuePolicy): boolean {
   return pr.labels.some((l) => policy.labels.queue.includes(l));
 }
 
+/** Queue policy file: changes always run alone so the Worker never reads an untested intermediate policy. */
+export const POLICY_FILE = '.github/queue-bot.yml';
+
 export function isSingleton(pr: PrState, policy: QueuePolicy): boolean {
-  return pr.changesFiles.some((f) => matchesAny(f, policy.singletons.paths));
+  return pr.changesFiles.includes(POLICY_FILE) || pr.changesFiles.some((f) => matchesAny(f, policy.singletons.paths));
 }
 
 export function compareQueued(

@@ -99,6 +99,7 @@ function symbolic(points: number[]) {
 const SYMBOL_A = symbolic([0, 0, 2, 0]);
 const SYMBOL_B = symbolic([0, 0, 2, 0, 2, 2]);
 
+/** A profile placed clear of `box()`, so the box's cut face does not hide its projected lines. */
 function profile(expressId: number): FlatProfiles {
   return {
     typeNames: ['IfcWall'],
@@ -114,7 +115,7 @@ function profile(expressId: number): FlatProfiles {
       1, 0, 0, 0,
       0, 1, 0, 0,
       0, 0, 1, 0,
-      1, 0, 1, 1,
+      4, 0, 1, 1,
     ]),
     extrusionDir: Float32Array.from([0, 0, 1]),
     extrusionDepth: Float32Array.from([2]),

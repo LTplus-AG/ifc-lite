@@ -13,7 +13,7 @@ use super::{
     WalkVisitor,
 };
 use ifc_lite_core::{
-    execution_owner::ExecutionIdentity, DecodedEntity, EntityDecoder, MAX_MAPPED_ITEM_DEPTH,
+    execution_owner::ExecutionIdentity, DecodedEntity, EntityDecoder, IfcType, MAX_MAPPED_ITEM_DEPTH,
 };
 
 #[derive(Default)]
@@ -121,9 +121,22 @@ pub(crate) fn admit_product_pass(
     router: &crate::GeometryRouter,
     fallback: Option<Box<super::walk::ProductFallback>>,
 ) -> ProductItems {
-    admit(decoder, allowance, router, |walk, decoder, plan| {
+    let select = if router.reference_openings() && is_reference_only_opening(element, decoder) {
+        Select::Where(|_, _, ty| ty == Some("Reference"))
+    } else {
+        Select::Meshed
+    };
+    admit(decoder, allowance, router, select, |walk, decoder, plan| {
         walk.product_admission(element, decoder, plan, fallback)
     })
+}
+
+pub(super) fn is_reference_only_opening(
+    element: &DecodedEntity,
+    decoder: &mut EntityDecoder<'_>,
+) -> bool {
+    element.ifc_type.is_subtype_of(IfcType::IfcOpeningElement)
+        && super::structural::reference_only_opening(element.id, decoder) == Some(true)
 }
 
 /// [`admit_product`] of the body tier predicted to draw alone, never a later
@@ -134,17 +147,20 @@ pub(crate) fn admit_drawn_product(
     allowance: u32,
     router: &crate::GeometryRouter,
 ) -> ProductItems {
-    admit(decoder, allowance, router, |walk, decoder, plan| walk.drawn_admission(element, decoder, plan))
+    admit(decoder, allowance, router, Select::Meshed, |walk, decoder, plan| {
+        walk.drawn_admission(element, decoder, plan)
+    })
 }
 
 fn admit(
     decoder: &mut EntityDecoder,
     allowance: u32,
     router: &crate::GeometryRouter,
+    select: Select,
     admission: impl FnOnce(&RepresentationWalk, &mut EntityDecoder, &mut ProductItems) -> Result<(), ShapeError>,
 ) -> ProductItems {
     let walk = RepresentationWalk {
-        select: Select::Meshed,
+        select,
         nested: NestedMaps::Expand {
             max_depth: MAX_MAPPED_ITEM_DEPTH,
             max_levels: allowance,

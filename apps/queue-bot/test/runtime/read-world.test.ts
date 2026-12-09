@@ -6,11 +6,12 @@ import { describe, expect, it } from 'vitest';
 
 import { emptyMemory } from '../../src/core/world.js';
 import { readiness } from '../../src/core/readiness.js';
-import { GitHubApiError } from '../../src/github/errors.js';
+import { GitHubApiError, RateLimitError } from '../../src/github/errors.js';
 import { MAX_JOB_PAGES } from '../../src/github/read-runs.js';
 import { MAX_CONTEXT_PAGES, PolicyUnavailableError, readWorld } from '../../src/github/read-world.js';
 import type { RawContexts, RawPr } from '../../src/github/read-world-query.js';
-import { POLICY } from '../helpers.js';
+import { FAIL_FAST_JOBS } from '../fixtures/fail-fast-jobs.js';
+import { POLICY, POLICY_TEXT } from '../helpers.js';
 import { API, REPO, harness, sha, type RecordedRequest } from '../github/fake-github.js';
 import { MAIN_SHA, MAIN_TREE_SHA, rawPr, scriptRepo } from './github-fixture.js';
 
@@ -213,6 +214,108 @@ describe('readWorld', () => {
     expect(moved.heads).toEqual({ '5': { sha: pr.headRefOid, at: NOW } });
   });
 
+  it.each([
+    { name: 'unchanged workflows', files: [{ filename: 'src/index.ts', status: 'modified' }], ready: true },
+    { name: 'changed workflow', files: [{ filename: '.github/workflows/test.yml', status: 'modified' }], ready: false },
+    { name: 'workflow renamed away', files: [{ filename: 'test.yml', previous_filename: '.github/workflows/test.yml', status: 'renamed' }], ready: false },
+    { name: 'failed compare', status: 404, ready: false },
+    { name: 'missing file list', ready: false },
+    { name: 'truncated diff', files: Array.from({ length: 300 }, (_, i) => ({ filename: `src/${i}.ts`, status: 'added' })), ready: false },
+    { name: 'diverged history', files: [], mergeBase: 'different', ready: false },
+  ])('checks workflow approval on push with $name', async ({ files, status = 200, mergeBase, ready }) => {
+    const { gh, client } = harness();
+    const approved = rawPr(5, {
+      comments: { nodes: [comment(3, '/queue approve-workflows', 'louistrue')] },
+      files: { pageInfo: { hasNextPage: false }, nodes: [{ path: '.github/workflows/test.yml' }] },
+    });
+    const pushed = rawPr(6, { number: 5, comments: approved.comments, files: approved.files });
+    const prs = [approved];
+    scriptRepo(gh, { prs });
+    const compare = `${API}/compare/${approved.headRefOid}...${pushed.headRefOid}`;
+    gh.on('GET', compare, { status, body: { files, merge_base_commit: { sha: mergeBase ?? approved.headRefOid } } });
+    const input = { client, repo: REPO, memory: emptyMemory(), now: NOW };
+    const cursor = { ...CURSOR, seen: [3], heads: { '5': { sha: approved.headRefOid, at: CURSOR.since } } };
+
+    const beforePush = await readWorld({ ...input, cursor });
+    expect(readiness(beforePush.world.prs[0], POLICY)).toEqual({ ready: true });
+    expect(gh.calls('GET', compare)).toHaveLength(0);
+
+    prs[0] = pushed;
+    const afterPush = await readWorld({ ...input, cursor: { ...cursor, heads: beforePush.heads } });
+    const expected = ready ? { ready: true } : { ready: false, rule: 'workflow-change' };
+    expect(readiness(afterPush.world.prs[0], POLICY)).toMatchObject(expected);
+    expect(gh.calls('GET', compare)).toHaveLength(1);
+
+    const sameHead = await readWorld({ ...input, cursor: { ...cursor, heads: afterPush.heads } });
+    expect(readiness(sameHead.world.prs[0], POLICY)).toMatchObject(expected);
+    expect(gh.calls('GET', compare)).toHaveLength(1);
+  });
+
+  it('defers comparisons past the per-tick cap and checks them on the next tick (#13116)', async () => {
+    const { gh, client } = harness();
+    const approved = Array.from({ length: 9 }, (_, i) => rawPr(i + 1, {
+      comments: { nodes: [comment(i + 1, '/queue approve-workflows', 'louistrue')] },
+      files: { pageInfo: { hasNextPage: false }, nodes: [{ path: '.github/workflows/test.yml' }] },
+    }));
+    const prs = [...approved];
+    scriptRepo(gh, { prs });
+    const input = { client, repo: REPO, memory: emptyMemory(), now: NOW };
+    const cursor = {
+      ...CURSOR,
+      seen: approved.map((pr) => pr.number),
+      heads: Object.fromEntries(approved.map((pr) => [pr.number, { sha: pr.headRefOid, at: CURSOR.since }])),
+    };
+    const beforePush = await readWorld({ ...input, cursor });
+    for (const [i, old] of approved.entries()) {
+      const next = rawPr(i + 101, { number: old.number, comments: old.comments, files: old.files });
+      prs[i] = next;
+      gh.on('GET', `${API}/compare/${old.headRefOid}...${next.headRefOid}`, {
+        status: 200,
+        body: { files: [], merge_base_commit: { sha: old.headRefOid } },
+      });
+    }
+
+    // Leave only one optional request above the ten requests reserved for actions.
+    client.beginTick(beforePush.requests + 11);
+    const limited = await readWorld({ ...input, cursor: { ...cursor, heads: beforePush.heads } });
+    expect(client.remainingBudget).toBe(10);
+    expect(limited.world.prs.map((pr) => readiness(pr, POLICY).ready)).toEqual([true, ...Array(8).fill(false)]);
+
+    client.beginTick(150);
+    const capped = await readWorld({ ...input, cursor: { ...cursor, heads: beforePush.heads } });
+    expect(capped.world.prs.map((pr) => readiness(pr, POLICY).ready)).toEqual([...Array(8).fill(true), false]);
+    expect(gh.calls('GET', /\/compare\//)).toHaveLength(9); // one limited tick, eight in this tick
+
+    client.beginTick();
+    const drained = await readWorld({ ...input, cursor: { ...cursor, heads: capped.heads } });
+    expect(drained.world.prs.every((pr) => readiness(pr, POLICY).ready)).toBe(true);
+    expect(gh.calls('GET', /\/compare\//)).toHaveLength(10);
+  });
+
+  it('holds a pushed PR when 30 newer comments hide the approval (#13116)', async () => {
+    const { gh, client } = harness();
+    const approved = rawPr(5, {
+      comments: { nodes: [comment(3, '/queue approve-workflows', 'louistrue')] },
+      files: { pageInfo: { hasNextPage: false }, nodes: [{ path: '.github/workflows/test.yml' }] },
+    });
+    const prs = [approved];
+    scriptRepo(gh, { prs });
+    const input = { client, repo: REPO, memory: emptyMemory(), now: NOW };
+    const cursor = { ...CURSOR, seen: [3], heads: { '5': { sha: approved.headRefOid, at: CURSOR.since } } };
+    const beforePush = await readWorld({ ...input, cursor });
+    expect(readiness(beforePush.world.prs[0], POLICY)).toEqual({ ready: true });
+
+    prs[0] = rawPr(6, {
+      number: 5,
+      files: approved.files,
+      comments: { nodes: Array.from({ length: 30 }, (_, i) => comment(i + 4, 'Review follow-up', 'dev', '2026-12-01T11:45:00Z')) },
+    });
+    const afterPush = await readWorld({ ...input, cursor: { ...cursor, heads: beforePush.heads } });
+    expect(readiness(afterPush.world.prs[0], POLICY)).toMatchObject({ ready: false, rule: 'workflow-change' });
+    expect(afterPush.heads?.['5'].workflowApproval).toBeUndefined();
+    expect(gh.calls('GET', /\/compare\//)).toHaveLength(0);
+  });
+
   it('reads control-issue commands when the policy names one', async () => {
     const { gh, client } = harness();
     const policy = (await import('../helpers.js')).POLICY_TEXT.replace('control_issue: 0', 'control_issue: 77');
@@ -277,6 +380,69 @@ describe('readWorld', () => {
     const r = await readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: CURSOR });
     expect(r.world.prs[0].forkWorkflowsApproved).toBe(false);
     expect(r.world.prs[0].changesFiles).toEqual(['a', 'tests/perf-ratchets/x.json']);
+  });
+
+  describe('fork workflow approval is judged per workflow (#12995)', () => {
+    async function forkApproval(runs: Array<{ workflow_id: number; conclusion: string | null }>, total = runs.length): Promise<boolean> {
+      const { gh, client } = harness();
+      scriptRepo(gh, { prs: [rawPr(8, { isCrossRepository: true })] });
+      gh.on('GET', `${API}/actions/runs`, { status: 200, body: { total_count: total, workflow_runs: runs } });
+      const r = await readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: CURSOR });
+      return r.world.prs[0].forkWorkflowsApproved;
+    }
+
+    it('does not hold on queue-label runs awaiting approval when the same workflows already ran approved', async () => {
+      // #12957 at 49521621fa: adding the queue label spawned Issue queue and Benchmark runs in action_required.
+      const approved = await forkApproval([
+        { workflow_id: 346509151, conclusion: 'action_required' },
+        { workflow_id: 305579405, conclusion: 'action_required' },
+        { workflow_id: 346509151, conclusion: 'success' },
+        { workflow_id: 305579405, conclusion: 'skipped' },
+        { workflow_id: 272092502, conclusion: 'success' },
+      ]);
+      expect(approved).toBe(true);
+    });
+
+    it('holds while a workflow has no approved run at the head', async () => {
+      const approved = await forkApproval([
+        { workflow_id: 346509151, conclusion: 'success' },
+        { workflow_id: 272092502, conclusion: 'action_required' },
+      ]);
+      expect(approved).toBe(false);
+    });
+
+    it('reads past the first page of runs for an approved run of the same workflow', async () => {
+      const { gh, client } = harness();
+      scriptRepo(gh, { prs: [rawPr(8, { isCrossRepository: true })] });
+      gh.on(
+        'GET',
+        `${API}/actions/runs`,
+        {
+          status: 200,
+          headers: { link: `<https://api.github.com${API}/actions/runs?page=2>; rel="next"` },
+          body: { workflow_runs: [{ workflow_id: 346509151, conclusion: 'action_required' }] },
+        },
+        { status: 200, body: { workflow_runs: [{ workflow_id: 346509151, conclusion: 'success' }] } },
+      );
+      const r = await readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: CURSOR });
+      expect(r.world.prs[0].forkWorkflowsApproved).toBe(true);
+      expect(gh.calls('GET', `${API}/actions/runs`).map((c) => new URL(c.url).searchParams.get('per_page'))).toEqual(['100', null]);
+    });
+
+    it('holds when the head has more runs than the pages read', async () => {
+      expect(await forkApproval([{ workflow_id: 346509151, conclusion: 'success' }], 301)).toBe(false);
+    });
+
+    it('lets a rate limit through instead of reporting it as awaiting approval', async () => {
+      const { gh, client } = harness();
+      scriptRepo(gh, { prs: [rawPr(8, { isCrossRepository: true })] });
+      gh.on('GET', `${API}/actions/runs`, { status: 429, headers: { 'retry-after': '3600' }, body: { message: 'slow down' } });
+      await expect(readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: CURSOR })).rejects.toBeInstanceOf(RateLimitError);
+    });
+
+    it('holds when Actions has not run at the head', async () => {
+      expect(await forkApproval([])).toBe(false);
+    });
   });
 
   it('reports commits that carry a Grok-Bot-Run trailer', async () => {
@@ -422,6 +588,17 @@ describe('readWorld', () => {
     expect(contextCursors(gh)).toEqual(['batch-held']);
   });
 
+  it('skips context paging for a non-base PR outside active batches', async () => {
+    const { gh, client } = harness();
+    const wrongBase = rawPr(6, { baseRefName: 'feature/other' });
+    armNextPage(wrongBase, 'wrong-base');
+    scriptRepo(gh, { prs: [rawPr(5), wrongBase] });
+    const r = await readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: CURSOR });
+    const mapped = r.world.prs.find((p) => p.number === 6);
+    expect(mapped).toMatchObject({ baseRef: 'feature/other', checksIncomplete: true });
+    expect(contextCursors(gh)).toEqual([]);
+  });
+
   it('keeps one head fail-closed when its row in a context batch is missing', async () => {
     const { gh, client } = harness();
     const first = rawPr(1);
@@ -525,5 +702,236 @@ describe('readWorld', () => {
     expect(jobs.find((j) => j.name === 'Docs 3')?.logExcerpt).toBeUndefined();
     // Unread for lack of allowance is recorded, so classify() never blames the PR on it.
     expect(jobs.find((j) => j.name === 'Docs 3')?.logError).toEqual({ stage: 'not-read', status: null });
+  });
+
+  it('ranks excerpts across every run on the tip: advisory failures in an earlier run never use up the allowance before a later run\'s required job', async () => {
+    const { gh, client } = harness();
+    const tip = sha('tip1');
+    scriptRepo(gh, { queueRefs: [{ name: 'queue/main/b-0001', sha: tip }] });
+    gh.on('GET', `${API}/actions/runs`, {
+      status: 200,
+      body: { workflow_runs: [31, 32].map((id) => ({ id, head_sha: tip, head_branch: 'queue/main/b-0001', run_attempt: 1, status: 'completed' })) },
+    });
+    const failed = (id: number, name: string) => ({ id, name, status: 'completed', conclusion: 'failure', steps: [{ name: 'Run', conclusion: 'failure' }] });
+    gh.on('GET', `${API}/actions/runs/31/attempts/1/jobs`, { status: 200, body: { jobs: [failed(1, 'Docs 1'), failed(2, 'Docs 2'), failed(3, 'Docs 3')] } });
+    gh.on('GET', `${API}/actions/runs/32/attempts/1/jobs`, { status: 200, body: { jobs: [failed(904, 'Viewer tests (shard 0)')] } });
+    for (const id of [1, 2, 3, 904]) gh.on('GET', `${API}/actions/jobs/${id}/logs`, { status: 200, body: `log ${id}` });
+    const memory = emptyMemory();
+    memory.batches.push({
+      id: 'b-0001', ref: 'queue/main/b-0001', baseSha: MAIN_SHA, status: 'testing',
+      entries: [{ pr: 5, headSha: sha('h5'), tree: sha('t'), merged: false }],
+      refSha: tip, createdAt: NOW, testingSince: NOW, singleton: false, conflict: null,
+    });
+    const r = await readWorld({ client, repo: REPO, memory, now: NOW, cursor: CURSOR });
+    const read = r.world.runs.flatMap((run) => run.jobs).filter((j) => j.logExcerpt !== undefined).map((j) => [j.name, j.logExcerpt]);
+    expect(read).toEqual([
+      ['Docs 1', 'log 1'],
+      ['Docs 2', 'log 2'],
+      ['Viewer tests (shard 0)', 'log 904'],
+    ]);
+    expect(r.world.runs[0].jobs.find((j) => j.name === 'Docs 3')?.logError).toEqual({ stage: 'not-read', status: null });
+  });
+
+  it('spends the next excerpts on failed fail-fast jobs (queue_ref.fail_fast_jobs), before any other failed job', async () => {
+    const { gh, client } = harness();
+    const tip = sha('tip1');
+    // The committed policy, with fail fast on whether or not it already sets the key.
+    const withFailFast = POLICY.queueRef.failFastJobs.length > 0
+      ? POLICY_TEXT
+      : POLICY_TEXT.replace('  batch_timeout_min: 90\n', `  batch_timeout_min: 90\n  fail_fast_jobs: ${JSON.stringify(FAIL_FAST_JOBS)}\n`);
+    expect(withFailFast).toContain('fail_fast_jobs');
+    scriptRepo(gh, { queueRefs: [{ name: 'queue/main/b-0001', sha: tip }], policy: { status: 200, body: withFailFast } });
+    gh.on('GET', `${API}/actions/runs`, { status: 200, body: { workflow_runs: [{ id: 31, head_sha: tip, head_branch: 'queue/main/b-0001', run_attempt: 1, status: 'in_progress' }] } });
+    const failed = (id: number, name: string) => ({ id, name, status: 'completed', conclusion: 'failure', steps: [{ name: 'Run', conclusion: 'failure' }] });
+    gh.on('GET', `${API}/actions/runs/31/attempts/1/jobs`, {
+      status: 200,
+      body: { jobs: [failed(1, 'Docs 1'), failed(2, 'Docs 2'), failed(3, 'Docs 3'), failed(905, 'Perf ratchet ceilings'), failed(906, 'Node tests (shard 2/4)')] },
+    });
+    for (const id of [1, 2, 3, 905, 906]) gh.on('GET', `${API}/actions/jobs/${id}/logs`, { status: 200, body: `log ${id}` });
+    const memory = emptyMemory();
+    memory.batches.push({
+      id: 'b-0001', ref: 'queue/main/b-0001', baseSha: MAIN_SHA, status: 'testing',
+      entries: [{ pr: 5, headSha: sha('h5'), tree: sha('t'), merged: false }],
+      refSha: tip, createdAt: NOW, testingSince: NOW, singleton: false, conflict: null,
+    });
+    const r = await readWorld({ client, repo: REPO, memory, now: NOW, cursor: CURSOR });
+    const read = r.world.runs[0].jobs.filter((j) => j.logExcerpt !== undefined).map((j) => [j.name, j.logExcerpt]);
+    expect(read).toEqual([
+      ['Docs 1', 'log 1'],
+      ['Perf ratchet ceilings', 'log 905'],
+      ['Node tests (shard 2/4)', 'log 906'],
+    ]);
+  });
+
+  it('deprioritizes fail-fast jobs already in earlyChecked so a fourth failed fail-fast job is read on the next tick', async () => {
+    const { gh, client } = harness();
+    const tip = sha('tip1');
+    const withFailFast = POLICY.queueRef.failFastJobs.length > 0
+      ? POLICY_TEXT
+      : POLICY_TEXT.replace('  batch_timeout_min: 90\n', `  batch_timeout_min: 90\n  fail_fast_jobs: ${JSON.stringify(FAIL_FAST_JOBS)}\n`);
+    scriptRepo(gh, { queueRefs: [{ name: 'queue/main/b-0001', sha: tip }], policy: { status: 200, body: withFailFast } });
+    gh.on('GET', `${API}/actions/runs`, { status: 200, body: { workflow_runs: [{ id: 31, head_sha: tip, head_branch: 'queue/main/b-0001', run_attempt: 1, status: 'in_progress' }] } });
+    const failed = (id: number, name: string) => ({ id, name, status: 'completed', conclusion: 'failure', steps: [{ name: 'Run', conclusion: 'failure' }] });
+    gh.on('GET', `${API}/actions/runs/31/attempts/1/jobs`, {
+      status: 200,
+      body: { jobs: [failed(1, 'Node guards'), failed(2, 'Typecheck'), failed(3, 'Lint'), failed(905, 'Perf ratchet ceilings')] },
+    });
+    for (const id of [1, 2, 3, 905]) gh.on('GET', `${API}/actions/jobs/${id}/logs`, { status: 200, body: `log ${id}` });
+    const memory = emptyMemory();
+    memory.batches.push({
+      id: 'b-0001', ref: 'queue/main/b-0001', baseSha: MAIN_SHA, status: 'testing',
+      entries: [{ pr: 5, headSha: sha('h5'), tree: sha('t'), merged: false }],
+      refSha: tip, createdAt: NOW, testingSince: NOW, singleton: false, conflict: null,
+      earlyChecked: { '31#1': ['Node guards', 'Typecheck', 'Lint'] },
+    });
+    const r = await readWorld({ client, repo: REPO, memory, now: NOW, cursor: CURSOR });
+    const jobs = r.world.runs[0].jobs;
+    const read = jobs.filter((j) => j.logExcerpt !== undefined).map((j) => [j.name, j.logExcerpt]);
+    expect(read).toEqual([
+      ['Node guards', 'log 1'],
+      ['Typecheck', 'log 2'],
+      ['Perf ratchet ceilings', 'log 905'],
+    ]);
+    expect(jobs.find((j) => j.name === 'Lint')?.logError).toEqual({ stage: 'not-read', status: null });
+  });
+
+  it("spends log excerpts on the bottom batch's failed fail-fast job before an upper stacked batch's failed required jobs", async () => {
+    const { gh, client } = harness();
+    const tip1 = sha('tip1');
+    const tip2 = sha('tip2');
+    const withFailFast = POLICY.queueRef.failFastJobs.length > 0
+      ? POLICY_TEXT
+      : POLICY_TEXT.replace('  batch_timeout_min: 90\n', `  batch_timeout_min: 90\n  fail_fast_jobs: ${JSON.stringify(FAIL_FAST_JOBS)}\n`);
+    scriptRepo(gh, {
+      queueRefs: [
+        { name: 'queue/main/b-0001', sha: tip1 },
+        { name: 'queue/main/b-0002', sha: tip2 },
+      ],
+      policy: { status: 200, body: withFailFast },
+    });
+    gh.on('GET', `${API}/actions/runs`, (req: RecordedRequest) => {
+      const headSha = new URL(req.url).searchParams.get('head_sha');
+      if (headSha === tip1) {
+        return { status: 200, body: { workflow_runs: [{ id: 31, head_sha: tip1, head_branch: 'queue/main/b-0001', run_attempt: 1, status: 'in_progress' }] } };
+      }
+      return { status: 200, body: { workflow_runs: [{ id: 32, head_sha: tip2, head_branch: 'queue/main/b-0002', run_attempt: 1, status: 'completed' }] } };
+    });
+    const failed = (id: number, name: string) => ({ id, name, status: 'completed', conclusion: 'failure', steps: [{ name: 'Run', conclusion: 'failure' }] });
+    const reqNames = POLICY.queueRef.requiredChecks;
+    gh.on('GET', `${API}/actions/runs/31/attempts/1/jobs`, {
+      status: 200,
+      body: { jobs: [failed(905, 'Perf ratchet ceilings')] },
+    });
+    gh.on('GET', `${API}/actions/runs/32/attempts/1/jobs`, {
+      status: 200,
+      body: {
+        jobs: [
+          failed(11, reqNames[0]),
+          failed(12, reqNames[1] ?? reqNames[0]),
+          failed(13, reqNames[2] ?? reqNames[0]),
+        ],
+      },
+    });
+    for (const id of [11, 12, 13, 905]) gh.on('GET', `${API}/actions/jobs/${id}/logs`, { status: 200, body: `log ${id}` });
+    const memory = emptyMemory();
+    memory.batches.push(
+      {
+        id: 'b-0001', ref: 'queue/main/b-0001', baseSha: MAIN_SHA, status: 'testing',
+        entries: [{ pr: 5, headSha: sha('h5'), tree: sha('t5'), merged: false }],
+        refSha: tip1, createdAt: NOW, testingSince: NOW, singleton: false, conflict: null,
+      },
+      {
+        id: 'b-0002', ref: 'queue/main/b-0002', baseSha: tip1, status: 'testing',
+        entries: [{ pr: 6, headSha: sha('h6'), tree: sha('t6'), merged: false }],
+        refSha: tip2, createdAt: NOW, testingSince: NOW, singleton: false, conflict: null,
+      },
+    );
+    const r = await readWorld({ client, repo: REPO, memory, now: NOW, cursor: CURSOR });
+    const run31 = r.world.runs.find((x) => x.runId === 31);
+    const run32 = r.world.runs.find((x) => x.runId === 32);
+    expect(run31?.jobs[0]?.logExcerpt).toBe('log 905');
+    expect(run32?.jobs.filter((j) => j.logExcerpt !== undefined)).toHaveLength(2);
+    expect(run32?.jobs[2]?.logError).toEqual({ stage: 'not-read', status: null });
+  });
+
+  it('gives live active fail-fast failures excerpt priority over superseded failures in a completed run', async () => {
+    const { gh, client } = harness();
+    const tip = sha('tip1');
+    const withFailFast = POLICY.queueRef.failFastJobs.length > 0
+      ? POLICY_TEXT
+      : POLICY_TEXT.replace('  batch_timeout_min: 90\n', `  batch_timeout_min: 90\n  fail_fast_jobs: ${JSON.stringify(FAIL_FAST_JOBS)}\n`);
+    scriptRepo(gh, { queueRefs: [{ name: 'queue/main/b-0001', sha: tip }], policy: { status: 200, body: withFailFast } });
+    gh.on('GET', `${API}/actions/runs`, {
+      status: 200,
+      body: {
+        workflow_runs: [
+          { id: 31, head_sha: tip, head_branch: 'queue/main/b-0001', run_attempt: 1, status: 'completed' },
+          { id: 32, head_sha: tip, head_branch: 'queue/main/b-0001', run_attempt: 1, status: 'in_progress' },
+        ],
+      },
+    });
+    const failed = (id: number, name: string) => ({ id, name, status: 'completed', conclusion: 'failure', steps: [{ name: 'Run', conclusion: 'failure' }] });
+    const passed = (id: number, name: string) => ({ id, name, status: 'completed', conclusion: 'success' });
+    gh.on('GET', `${API}/actions/runs/31/attempts/1/jobs`, {
+      status: 200,
+      body: { jobs: [failed(1, 'Node guards'), failed(2, 'Typecheck'), failed(3, 'Lint')] },
+    });
+    gh.on('GET', `${API}/actions/runs/32/attempts/1/jobs`, {
+      status: 200,
+      body: { jobs: [passed(11, 'Node guards'), passed(12, 'Typecheck'), passed(13, 'Lint'), failed(905, 'Perf ratchet ceilings')] },
+    });
+    for (const id of [1, 2, 3, 905]) gh.on('GET', `${API}/actions/jobs/${id}/logs`, { status: 200, body: `log ${id}` });
+    const memory = emptyMemory();
+    memory.batches.push({
+      id: 'b-0001', ref: 'queue/main/b-0001', baseSha: MAIN_SHA, status: 'testing',
+      entries: [{ pr: 5, headSha: sha('h5'), tree: sha('t'), merged: false }],
+      refSha: tip, createdAt: NOW, testingSince: NOW, singleton: false, conflict: null,
+    });
+    const r = await readWorld({ client, repo: REPO, memory, now: NOW, cursor: CURSOR });
+    const run31 = r.world.runs.find((x) => x.runId === 31);
+    const run32 = r.world.runs.find((x) => x.runId === 32);
+    expect(run32?.jobs.find((j) => j.name === 'Perf ratchet ceilings')?.logExcerpt).toBe('log 905');
+    expect(run31?.jobs.find((j) => j.name === 'Lint')?.logError).toEqual({ stage: 'not-read', status: null });
+  });
+
+  it('demotes superseded required failures in an older completed run below a newer active run fail-fast failure', async () => {
+    const { gh, client } = harness();
+    const tip = sha('tip1');
+    const withFailFast = POLICY.queueRef.failFastJobs.length > 0
+      ? POLICY_TEXT
+      : POLICY_TEXT.replace('  batch_timeout_min: 90\n', `  batch_timeout_min: 90\n  fail_fast_jobs: ${JSON.stringify(FAIL_FAST_JOBS)}\n`);
+    scriptRepo(gh, { queueRefs: [{ name: 'queue/main/b-0001', sha: tip }], policy: { status: 200, body: withFailFast } });
+    gh.on('GET', `${API}/actions/runs`, {
+      status: 200,
+      body: {
+        workflow_runs: [
+          { id: 31, head_sha: tip, head_branch: 'queue/main/b-0001', run_attempt: 1, status: 'completed' },
+          { id: 32, head_sha: tip, head_branch: 'queue/main/b-0001', run_attempt: 1, status: 'in_progress' },
+        ],
+      },
+    });
+    const failed = (id: number, name: string) => ({ id, name, status: 'completed', conclusion: 'failure', steps: [{ name: 'Run', conclusion: 'failure' }] });
+    const pending = (id: number, name: string) => ({ id, name, status: 'in_progress', conclusion: null });
+    const reqNames = POLICY.queueRef.requiredChecks;
+    gh.on('GET', `${API}/actions/runs/31/attempts/1/jobs`, {
+      status: 200,
+      body: { jobs: [failed(1, reqNames[0]), failed(2, reqNames[1]), failed(3, reqNames[2])] },
+    });
+    gh.on('GET', `${API}/actions/runs/32/attempts/1/jobs`, {
+      status: 200,
+      body: { jobs: [pending(11, reqNames[0]), pending(12, reqNames[1]), pending(13, reqNames[2]), failed(905, 'Perf ratchet ceilings')] },
+    });
+    for (const id of [1, 2, 3, 905]) gh.on('GET', `${API}/actions/jobs/${id}/logs`, { status: 200, body: `log ${id}` });
+    const memory = emptyMemory();
+    memory.batches.push({
+      id: 'b-0001', ref: 'queue/main/b-0001', baseSha: MAIN_SHA, status: 'testing',
+      entries: [{ pr: 5, headSha: sha('h5'), tree: sha('t'), merged: false }],
+      refSha: tip, createdAt: NOW, testingSince: NOW, singleton: false, conflict: null,
+    });
+    const r = await readWorld({ client, repo: REPO, memory, now: NOW, cursor: CURSOR });
+    const run31 = r.world.runs.find((x) => x.runId === 31);
+    const run32 = r.world.runs.find((x) => x.runId === 32);
+    expect(run32?.jobs.find((j) => j.name === 'Perf ratchet ceilings')?.logExcerpt).toBe('log 905');
+    expect(run31?.jobs.find((j) => j.name === reqNames[2])?.logError).toEqual({ stage: 'not-read', status: null });
   });
 });

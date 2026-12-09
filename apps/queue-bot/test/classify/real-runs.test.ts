@@ -121,8 +121,8 @@ describe('failure fixtures from real queue runs', () => {
       for (const sig of sigs) {
         const re = new RegExp(sig, 'i');
         const hits = fixtures.filter((f) => [`${f.job}:${f.failedStep}`, f.logExcerpt].some((h) => re.test(h)));
-        // Five signatures guard failure modes the week did not produce in the fixtures (Detect changes:runner, exit code 137 in a
-        // step log, runner shutdown, HTTP 5xx, registry 403); they are covered by the synthetic cases in classify.test.ts.
+        // Four signatures cover failure modes absent from the corpus (Detect changes:runner, runner shutdown,
+        // HTTP 5xx and registry 403). The synthetic cases in classify.test.ts cover those.
         if (hits.length === 0) continue;
         expect(hits.filter((f) => expectedOf(f) === 'pr').map((f) => f.id), `${kind} /${sig}/ matches a fixture labelled pr`).toEqual([]);
       }

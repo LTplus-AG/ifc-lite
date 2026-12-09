@@ -61,7 +61,7 @@ function Harness({ onReady, scale = 50, sheetEnabled = false, distantLabel = fal
   }]) : previewDrawing;
   const h = useDrawingExport({
     drawing,
-    sheetPlacementDrawing: previewDrawing,
+    placementDrawing: previewDrawing,
     displayOptions: { showHiddenLines: true, scale, showScanSection: false, scanSectionOpacity: 0, scanSectionIncludeInExport: false },
     sectionPlane: { axis: 'down', position: 50, flipped: false },
     activePresetId: null, entityColorMap: new Map(), overridesEnabled: false, overrideEngine: new GraphicOverrideEngine([]),

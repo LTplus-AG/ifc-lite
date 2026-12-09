@@ -102,7 +102,7 @@ export interface UseDrawingExportParams {
   /** Original cut before export bounds are expanded for underlays and references. */
   sourceDrawing?: Drawing2D | null;
   /** The preview's drawing before authored annotations expand the export bounds. */
-  sheetPlacementDrawing?: Pick<Drawing2D, 'bounds' | 'geometryBounds'> | null;
+  placementDrawing?: Pick<Drawing2D, 'bounds' | 'geometryBounds'> | null;
   displayOptions: {
     showHiddenLines: boolean;
     scale: number;
@@ -164,7 +164,7 @@ export interface UseDrawingExportResult {
 export function createDrawingExport({
   drawing,
   sourceDrawing = drawing,
-  sheetPlacementDrawing,
+  placementDrawing,
   displayOptions,
   sectionPlane,
   activePresetId,
@@ -385,7 +385,7 @@ export function createDrawingExport({
     // what is on screen.
     const resolved = resolveSheetTransform({
       sheet: activeSheet,
-      drawingBounds: sheetBoundsForDrawing(sheetPlacementDrawing ?? drawing),
+      drawingBounds: sheetBoundsForDrawing(placementDrawing ?? drawing),
       axis: sectionPlane.axis,
       isPinned,
       cached: cachedSheetTransformRef?.current,
@@ -775,7 +775,9 @@ export function createDrawingExport({
     const dimensionSnapshot = writerDimensionGraphicsAt(effectiveScale, currentAxis);
     const pdfLevelMarkers = preparePdfLevelMarkers(drawing.levelMarkers, warn);
     let layout: PdfScaleLayout;
-    const pdfBounds = boundsWithLevelMarkers(boundsWithDimensions(drawing.geometryBounds ?? drawing.bounds, dimensionSnapshot), pdfLevelMarkers, effectiveScale);
+    // The direct PDF writer paints no authored annotation text or fills.
+    const pdfDrawing = placementDrawing ?? drawing;
+    const pdfBounds = boundsWithLevelMarkers(boundsWithDimensions(pdfDrawing.geometryBounds ?? pdfDrawing.bounds, dimensionSnapshot), pdfLevelMarkers, effectiveScale);
     try { layout = computePdfSectionLayout(pdfBounds, currentAxis, effectiveScale, 10); }
     catch (err) { throw new InvalidPdfScaleError(err instanceof Error ? err.message : String(err)); }
     const mapPoint = makeSectionMapPoint(currentAxis, layout);
@@ -971,7 +973,7 @@ function useDrawingExport(params: UseDrawingExportParams): UseDrawingExportResul
   const georef = useViewerStore(s => s.georefMutations); const revision = useViewerStore(s => s.mutationVersion);
   const dimensionGraphicsAt = useExportDimensionGraphics(params.measure2DResults);
   return useMemo(() => createDrawingExport(params, { t, dimensionGraphicsAt, warn: message => toast.info(message) }), [
-    t, dimensionGraphicsAt, models, anchor, georef, revision, params.drawing, params.sourceDrawing, params.sheetPlacementDrawing, params.displayOptions, params.sectionPlane,
+    t, dimensionGraphicsAt, models, anchor, georef, revision, params.drawing, params.sourceDrawing, params.placementDrawing, params.displayOptions, params.sectionPlane,
     params.activePresetId, params.entityColorMap, params.overridesEnabled, params.overrideEngine, params.measure2DResults,
     params.polygonArea2DResults, params.textAnnotations2D, params.cloudAnnotations2D, params.sheetEnabled, params.activeSheet,
     params.dxfUnderlays, params.ifcDataStore, params.coordinateInfo, params.scanSection, params.isPinned, params.cachedSheetTransformRef,

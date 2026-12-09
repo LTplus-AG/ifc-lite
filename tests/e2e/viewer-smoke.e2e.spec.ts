@@ -477,10 +477,11 @@ test('#13016 reports an unavailable inline IFCx point cloud on the active viewpo
     buffer: Buffer.from(JSON.stringify(scan)),
   });
   await expect(page.getByText('Could not display the inline IFCx point cloud.', { exact: true })).toBeVisible();
-  expect(await page.evaluate(() => {
+  // Adding IFCx composes the scan into the open base layer under its original name.
+  await expect.poll(() => page.evaluate(() => {
     const state = globalThis.__ifc_lite_viewer_store__.getState();
-    const model = [...state.models.values()].find((model) => model.name === 'inline-scan.ifcx');
-    return model?.geometryResult?.pointClouds?.[0]?.chunk.pointCount;
-  })).toBe(2);
+    return [...state.models.values()].some((model) =>
+      model.geometryResult?.pointClouds?.some((asset) => asset.chunk.pointCount === 2));
+  })).toBe(true);
   await expect(page.locator('[data-viewport] canvas').first()).toBeVisible();
 });

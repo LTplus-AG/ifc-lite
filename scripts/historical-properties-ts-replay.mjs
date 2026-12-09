@@ -225,7 +225,7 @@ function runPackageProperties(checkout, pkg, temp) {
   const env = buildTsRunEnv(process.env);
   if (vitestPackages.has(pkg)) {
     const reportPath = join(temp, `vitest-${pkg}-${Date.now()}-${Math.random().toString(16).slice(2)}.json`);
-    const vitestBin = join(checkout, 'node_modules', '.bin', 'vitest');
+    const vitestBin = join(cwd, 'node_modules', '.bin', 'vitest');
     const res = spawnSync(vitestBin, [
       'run', '--maxWorkers=2', '--no-file-parallelism',
       '--reporter=json', `--outputFile=${reportPath}`, ...files,
@@ -235,7 +235,9 @@ function runPackageProperties(checkout, pkg, temp) {
     const parsed = classifyVitestJson(res, jsonText);
     return { ...parsed, output: ((res.stdout ?? '') + '\n' + (res.stderr ?? '')).slice(-2000).trim() };
   }
-  const tsxBin = join(checkout, 'node_modules', '.bin', 'tsx');
+  const tsxBin = existsSync(join(cwd, 'node_modules', '.bin', 'tsx'))
+    ? join(cwd, 'node_modules', '.bin', 'tsx')
+    : join(checkout, 'node_modules', '.bin', 'tsx');
   const res = spawnSync(tsxBin, ['--test', '--test-reporter=tap', ...files], {
     cwd, env, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, timeout: 120_000,
   });

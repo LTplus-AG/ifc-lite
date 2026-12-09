@@ -67,6 +67,7 @@ import {
 } from '../services/opfs-cache/opfs-store.js';
 import { decodeOpfsGpuSnapshot } from '../services/opfs-cache/opfs-gpu-codec.js';
 import { decodeOpfsSource } from '../services/opfs-cache/opfs-source-codec.js';
+import { restoreInstancedEvidence } from '../services/opfs-cache/opfs-analysis-evidence.js';
 import { setOpfsAnalysisBacking } from '../services/opfs-cache/opfs-analysis-backing.js';
 import { decodeOpfsMeta } from '../services/opfs-cache/opfs-meta-codec.js';
 import { registerOpfsFastReopen, type OpfsFastReopenHookParams } from './opfsReopenBridge.js';
@@ -288,6 +289,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
       totalVertices: geometry.totalVertices,
       totalTriangles: geometry.totalTriangles,
       coordinateInfo: geometry.coordinateInfo,
+      ...restoreInstancedEvidence(analysis.instanced),
     };
     if (meshedExpressIds && meshedExpressIds.length > 0) {
       seedSharedMeshedIds(geometryResult, new Set(meshedExpressIds));
@@ -306,7 +308,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     }
     const adoptedEntry = entry;
     setOpfsAnalysisBacking(dataStore, {
-      evidence: analysis,
+      flatEvidence: analysis.flat,
       async readMeshes() {
         const codec = await importOptionalChunk(() => import('../services/opfs-cache/opfs-cpu-geometry.js'), error => {
           console.warn('[OPFS Cache] CPU geometry reader unavailable:', error);

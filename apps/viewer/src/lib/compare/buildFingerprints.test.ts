@@ -1012,6 +1012,7 @@ describe('buildEntityFingerprints - placement of a geometry-less product', () =>
 
 it('#12980 compares cached flat and instanced evidence without loading triangles', async () => {
   const { encodeOpfsMeta, decodeOpfsMeta } = await import('@/services/opfs-cache/opfs-meta-codec');
+  const { restoreInstancedEvidence } = await import('@/services/opfs-cache/opfs-analysis-evidence');
   const store = await storeFromStep([
     "#1=IFCWALL('0aaaaaaaaaaaaaaaaaaaaa',$,'Wall',$,$,$,$,$,.STANDARD.);",
     "#2=IFCDOOR('0bbbbbbbbbbbbbbbbbbbbb',$,'Door',$,$,$,$,$,2.,1.,.DOOR.,.SINGLE_SWING_LEFT.,$);",
@@ -1030,7 +1031,7 @@ it('#12980 compares cached flat and instanced evidence without loading triangles
   const restored = decodeOpfsMeta(buffer, store.source, () => undefined);
   assert.ok(restored?.analysis);
   const cold = await buildEntityFingerprints({ modelId: 'm', store, meshes: flat, ...instanced, idOffset: 0 });
-  const warm = await buildEntityFingerprints({ modelId: 'm', store, meshes: [], cachedGeometry: restored.analysis, idOffset: 0 });
+  const warm = await buildEntityFingerprints({ modelId: 'm', store, meshes: [], cachedFlatGeometry: restored.analysis.flat, ...restoreInstancedEvidence(restored.analysis.instanced), idOffset: 0 });
   assert.deepStrictEqual(warm, cold);
   assert.deepStrictEqual(warm.map(entity => entity.geometryHash), [0n, (1n << 63n) + 7n]);
   assert.equal(hasGeometryHashes(warm), true);

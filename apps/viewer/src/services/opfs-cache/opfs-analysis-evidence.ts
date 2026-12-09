@@ -123,3 +123,21 @@ function evidenceRows(columns: Columns): Iterable<Evidence> {
     },
   };
 }
+
+
+/** Recover the normal per-instance maps for comparison and existing model queries. */
+export function restoreInstancedEvidence(rows: AnalysisEvidence['instanced']): InstancedEvidence {
+  const hashes = new Map<number, bigint>();
+  const boxes = new Map<number, EntityWorldAabb>();
+  const volumes = new Map<number, number>();
+  for (const row of rows) {
+    if (row.geometryHash !== undefined) hashes.set(row.expressId, row.geometryHash);
+    if (row.geometryAabb) boxes.set(row.expressId, row.geometryAabb);
+    if (row.geometryVolume !== undefined) volumes.set(row.expressId, row.geometryVolume);
+  }
+  return {
+    ...(hashes.size ? { instancedGeometryHashes: hashes } : {}),
+    ...(boxes.size ? { instancedGeometryAabbs: boxes } : {}),
+    ...(volumes.size ? { instancedGeometryVolumes: volumes } : {}),
+  };
+}

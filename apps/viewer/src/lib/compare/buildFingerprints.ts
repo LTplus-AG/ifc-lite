@@ -105,7 +105,7 @@ export interface BuildFingerprintsModel {
   store: IfcDataStore;
   /** Tessellated meshes. Express ids are federation-global (`local + idOffset`). */
   meshes: readonly MeshData[];
-  cachedGeometry?: AnalysisEvidence;
+  cachedFlatGeometry?: AnalysisEvidence['flat'];
   /**
    * Geometry-diff hashes for instanced-ONLY entities (#924) — repeated opaque
    * geometry that GPU-instancing took off the flat `meshes` array, so it carries
@@ -228,8 +228,7 @@ export async function buildEntityFingerprints(
   }
   // A GPU-only reopen stores the original flat and instanced evidence without
   // reading triangle data. Live pieces win when an edited entity has new geometry.
-  const cached = model.cachedGeometry;
-  if (cached) for (const mesh of cached.flat) {
+  if (model.cachedFlatGeometry) for (const mesh of model.cachedFlatGeometry) {
     const localId = mesh.expressId - idOffset;
     if (geometryByLocalId.has(localId) || store.entities.getTypeName(localId) === 'Unknown') continue;
     geometryByLocalId.set(localId, mesh.geometryHash);
@@ -264,14 +263,6 @@ export async function buildEntityFingerprints(
       const localId = expressId - idOffset;
       if (!volumeByLocalId.has(localId)) volumeByLocalId.set(localId, volume);
     }
-  }
-
-  if (cached) for (const mesh of cached.instanced) {
-    const localId = mesh.expressId - idOffset;
-    if (store.entities.getTypeName(localId) === 'Unknown') continue;
-    if (mesh.geometryHash !== undefined && geometryByLocalId.get(localId) === undefined) geometryByLocalId.set(localId, mesh.geometryHash);
-    if (mesh.geometryAabb && !aabbByLocalId.has(localId)) aabbByLocalId.set(localId, mesh.geometryAabb);
-    if (volumesTrusted && mesh.geometryVolume !== undefined && !volumeByLocalId.has(localId)) volumeByLocalId.set(localId, mesh.geometryVolume);
   }
 
   // Finally, the products and types the geometry pass never saw: an IfcElementAssembly

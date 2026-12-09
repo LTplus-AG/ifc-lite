@@ -39,13 +39,13 @@ END-ISO-10303-21;`);
   const before = useViewerStore.getState();
   t.after(() => { setGlobalRendererRef(null); useViewerStore.setState(before, true); });
   setGlobalRendererRef({ current: { getScene: () => ({ getAllInstancedMeshData: () => [door] }) } as unknown as Renderer });
-  const model = fixtureModel('snapshot-model', { ifcDataStore: store, maxExpressId: 2, geometryResult: geometry });
+  const model = { ...fixtureModel('snapshot-model'), ifcDataStore: store, maxExpressId: 2, geometryResult: geometry };
   useViewerStore.setState(fixtureModels(model));
   const cold = await gatherClashElements();
   assert.equal(cold.elements.length, 2);
   const reopened = { ...geometry, meshes: [] };
   setOpfsAnalysisBacking(store, {
-    evidence: { flat: [], instanced: [] },
+    flatEvidence: [],
     readMeshes: () => decodeOpfsCpuGeometry(cpu, 1),
   });
   useViewerStore.setState(fixtureModels({ ...model, geometryResult: reopened }));

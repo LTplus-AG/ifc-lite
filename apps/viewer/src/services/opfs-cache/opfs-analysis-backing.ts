@@ -7,7 +7,7 @@ import type { IfcDataStore } from '@ifc-lite/parser';
 import type { AnalysisEvidence } from './opfs-analysis-evidence.js';
 
 export interface OpfsAnalysisBacking {
-  evidence: AnalysisEvidence;
+  flatEvidence: AnalysisEvidence['flat'];
   readMeshes(): Promise<MeshData[]>;
 }
 

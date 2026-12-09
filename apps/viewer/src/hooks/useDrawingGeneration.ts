@@ -25,6 +25,7 @@ import {
   type Drawing2D, type Drawing2DGenerator, type DrawingLine, type SectionConfig, type ProfileEntry,
 } from '@ifc-lite/drawing-2d';
 import { annotationSlab, symbolicAxisRange } from './annotationSlab.js';
+import { drawingWithGrid } from '@/lib/drawing/drawing-with-grid';
 import { useDrawingRequests } from './useDrawingRequests.js';
 import { createMeshOutlineProvider, type MeshOutline2dFn } from './meshOutlineProvider.js';
 import { type GeometryResult } from '@ifc-lite/geometry';
@@ -812,6 +813,7 @@ export function useDrawingGeneration({
 
         completedDrawing = hybridDrawing;
       }
+      completedDrawing = drawingWithGrid(completedDrawing, symbolicLines, { axis, position, flipped: sectionPlane.flipped, custom: !!sectionPlane.custom, elevation: { min: geometryResult.coordinateInfo.shiftedBounds.min.y, max: geometryResult.coordinateInfo.shiftedBounds.max.y }, hiddenIds: combinedHiddenIds, store: ifcDataStore }); // #12776
       if (ifcDataStore && completedDrawing.config.plane.axis !== 'y') { const { drawingWithLevelMarkers } = await import('./drawingLevelMarkers.js'); if (!isCurrent()) return; assertInstancedReady(useViewerStore.getState(), getGlobalRenderer(), instancedAtStart); completedDrawing = drawingWithLevelMarkers(completedDrawing, ifcDataStore as IfcDataStore, geometryResult); }
       recordTrueNorth(completedDrawing);
       setDrawing(completedDrawing, sectionPlane); markActiveDrawingGenerationCompleted(completedDrawing);

@@ -21,6 +21,7 @@ import {
   renderFrame,
   renderTitleBlock,
   exportToDXF,
+  gridSymbolLayerSvg,
   resolveDrawingPen,
   formatScaleFactorLabel,
   makeEntityKey, isPolygonCutLine, entityIdAttr, escapeXml, svgNum,
@@ -245,6 +246,7 @@ export function createDrawingExport({
     // Start building SVG
     let svg = `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg"
+     xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
      width="${svgNum(svgWidthMm, 2)}mm"
      height="${svgNum(svgHeightMm, 2)}mm"
      viewBox="${svgNum(viewBoxMinX, 4)} ${svgNum(viewBoxMinY, 4)} ${svgNum(viewWidth, 4)} ${svgNum(viewHeight, 4)}">
@@ -338,6 +340,7 @@ export function createDrawingExport({
       );
     }
 
+    svg += gridSymbolLayerSvg(drawing.gridSymbols ?? [], (p) => ({ x: flipX ? -p.x : p.x, y: flipY ? -p.y : p.y }), 1, mmToModel(0.25)); // design grid (#12776)
     svg += levelMarkersToSvg(drawing.levelMarkers, flipX, flipY, mmToModel);
     svg += elementTagsSvg(resolvedElementTags(drawing), (x, y) => ({ x: flipX ? -x : x, y: flipY ? -y : y }), mmToModel(3.5));
     svg += dimensionsToSvg(dims, (x, y) => ({ x: flipX ? -x : x, y: flipY ? -y : y }), mmToModel);
@@ -392,6 +395,7 @@ export function createDrawingExport({
     // Start building SVG (paper coordinates in mm)
     let svg = `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg"
+     xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
      width="${paperWidth}mm"
      height="${paperHeight}mm"
      viewBox="0 0 ${paperWidth} ${paperHeight}">
@@ -491,6 +495,7 @@ export function createDrawingExport({
       );
     }
 
+    svg += gridSymbolLayerSvg(drawing.gridSymbols ?? [], (p) => modelToPaper(p.x, p.y), scaleFactor, 0.25); // design grid (#12776)
     svg += sheetLevelMarkersSvg(drawing.levelMarkers, { scale: scaleFactor, offsetX: translateX, offsetY: translateY, flipX, flipY });
     svg += elementTagsSvg(resolvedElementTags(drawing), modelToPaper, 3.5);
     svg += dimensionsToSvg(writerDimensionGraphicsAt(1000 / scaleFactor, { flipX, flipY }), modelToPaper, (mm) => mm);

@@ -330,6 +330,19 @@ describe('OPFS worker manifest transactions', () => {
         assert.deepEqual(await read(0), {});
       });
 
+      await t.test('#12980 a lazy read cannot discard a newer snapshot for the same key', async () => {
+        await write(0, 'a');
+        await send(1, {
+          kind: 'writeEntry',
+          entry: { ...makeManifestEntry('a', 8, 1), dirName: 'e_new_a' },
+          files: [{ name: 'cpu.bin', buffer: new ArrayBuffer(8) }],
+        });
+        await send(0, { kind: 'deleteEntry', key: 'a', expectedDirName: 'e_a' });
+        assert.equal((await read(1)).a.dirName, 'e_new_a');
+        await send(1, { kind: 'deleteEntry', key: 'a', expectedDirName: 'e_new_a' });
+        assert.deepEqual(await read(0), {});
+      });
+
       await t.test('verifies quota after eviction, while holding the same lock as the write', async () => {
         quota = QUOTA_HEADROOM_BYTES + 12;
         failEviction = true;

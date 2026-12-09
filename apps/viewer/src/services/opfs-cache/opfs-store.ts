@@ -196,10 +196,10 @@ class OpfsWorkerClient {
     }
   }
 
-  async deleteEntry(key: string): Promise<void> {
+  async deleteEntry(key: string, expectedDirName?: string): Promise<void> {
     if (!isOpfsAvailable()) return;
     try {
-      await this.requestManifest({ kind: 'deleteEntry', key });
+      await this.requestManifest({ kind: 'deleteEntry', key, expectedDirName });
     } catch (err) {
       console.warn('[OPFS Cache] deleteEntry failed:', err);
     }
@@ -341,8 +341,8 @@ export async function writeOpfsSnapshotEntry(opts: {
   ]);
 }
 
-export function deleteOpfsSnapshotEntry(key: string): Promise<void> {
-  return client.deleteEntry(key);
+export function deleteOpfsSnapshotEntry(key: string, expectedDirName?: string): Promise<void> {
+  return client.deleteEntry(key, expectedDirName);
 }
 
 export function clearOpfsSnapshotCache(): Promise<void> {

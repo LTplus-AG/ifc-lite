@@ -249,12 +249,14 @@ test('#12980 a cached georeferenced IFC renders in World View', async ({ context
     await warm.goto('/?perfTrace=1');
     await openFixture(warm, file);
     const path = await warm.evaluate(() => {
-      const g = globalThis as Record<string, any>;
-      const attrs = g.__IFC_LITE_LOAD_TRACE__.latest().attrs;
-      return { path: attrs.loadPath, tier: attrs.cacheTier, worldAvailable: g.__ifc_lite_viewer_store__.getState().cesiumAvailable };
+      const attrs = (globalThis as Record<string, any>).__IFC_LITE_LOAD_TRACE__.latest().attrs;
+      return { path: attrs.loadPath, tier: attrs.cacheTier };
     });
-    expect(path).toMatchObject({ path: 'cache', worldAvailable: true });
+    expect(path.path).toBe('cache');
     expect(path.tier).not.toBe('opfs');
+    await warm.waitForFunction(() =>
+      (globalThis as Record<string, any>).__ifc_lite_viewer_store__.getState().cesiumAvailable,
+    null, { timeout: LOAD_TIMEOUT_MS });
     await warm.evaluate(() => (globalThis as Record<string, any>).__ifc_lite_viewer_store__.getState().setCesiumEnabled(true));
     // This flag is set only after the real Cesium primitive reaches readiness
     // and completes a post-render frame in swapCesiumModel.

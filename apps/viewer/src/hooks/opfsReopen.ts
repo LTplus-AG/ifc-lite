@@ -308,10 +308,18 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     setOpfsAnalysisBacking(dataStore, {
       evidence: analysis,
       async readMeshes() {
-        const buffer = await readOpfsCpuFile(adoptedEntry);
-        if (!buffer) throw new Error('The cached CPU geometry is unavailable. Reopen the IFC to restore it.');
-        const { decodeOpfsCpuGeometry } = await import('../services/opfs-cache/opfs-cpu-geometry.js');
-        return decodeOpfsCpuGeometry(buffer, geometry.meshCount);
+        const codec = await importOptionalChunk(() => import('../services/opfs-cache/opfs-cpu-geometry.js'), error => {
+          console.warn('[OPFS Cache] CPU geometry reader unavailable:', error);
+        });
+        if (!codec) throw new Error('The cached CPU geometry reader is unavailable.');
+        try {
+          const buffer = await readOpfsCpuFile(adoptedEntry);
+          if (!buffer) throw new Error('Missing or corrupt CPU geometry frame');
+          return await codec.decodeOpfsCpuGeometry(buffer, geometry.meshCount);
+        } catch (error) {
+          await deleteOpfsSnapshotEntry(adoptedEntry.key, adoptedEntry.dirName);
+          throw new Error('The cached CPU geometry could not be restored. Reopen the IFC to rebuild it.', { cause: error });
+        }
       },
     });
     setGeometryResult(geometryResult);

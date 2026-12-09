@@ -26,7 +26,8 @@ export type OpfsWorkerRequest =
   | { id: number; kind: 'init' }
   | { id: number; kind: 'readFiles'; dirName: string; files: string[] }
   | { id: number; kind: 'writeEntry'; entry: OpfsManifestEntry; files: EntryFile[] }
-  | { id: number; kind: 'touchEntry' | 'deleteEntry'; key: string }
+  | { id: number; kind: 'touchEntry'; key: string }
+  | { id: number; kind: 'deleteEntry'; key: string; expectedDirName?: string }
   | { id: number; kind: 'clearAll' };
 
 type WithoutId<Request> = Request extends OpfsWorkerRequest ? Omit<Request, 'id'> : never;
@@ -332,7 +333,9 @@ async function processRequest(req: OpfsWorkerRequest): Promise<void> {
   } else if (req.kind !== 'init' && Object.hasOwn(manifest.entries, req.key)) {
     const entry = manifest.entries[req.key];
     if (req.kind === 'deleteEntry') {
-      result = { manifest: await removeEntries(root, manifest, [entry]) };
+      if (!req.expectedDirName || req.expectedDirName === entry.dirName) {
+        result = { manifest: await removeEntries(root, manifest, [entry]) };
+      }
     } else {
       const entries = { ...manifest.entries, [req.key]: { ...entry, lastAccessedAt: Math.max(entry.lastAccessedAt, Date.now()) } };
       result = { manifest: { ...manifest, entries } };

@@ -230,7 +230,8 @@ fn check_copy_gets_new_global_ids(case: &CopyCase<'_>) {
         // The copy's set is the one its relation names.
         let copy_rel = line_of(&output, "IFCRELDEFINESBYPROPERTIES", ",(#100),#");
         let copy_set_id = copy_rel.rsplit(",#").next().unwrap().trim_end_matches(");");
-        let copy_set = line_of(&output, case.set_type, &format!("#{copy_set_id}="));
+        let prefix = format!("#{copy_set_id}={}(", case.set_type);
+        let copy_set = output.lines().find(|l| l.starts_with(&prefix)).unwrap_or_else(|| panic!("no {prefix}:\n{output}"));
         assert!(copy_set.contains(&format!("'{}'", case.set_name)), "{output}");
         assert!(!copy_set.contains(case.set_guid) && !copy_rel.contains(case.rel_guid), "{output}");
         if delete_original {

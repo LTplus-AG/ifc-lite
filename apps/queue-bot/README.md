@@ -96,11 +96,9 @@ ifc-lite is public, so a push ruleset cannot block changes to `.github/workflows
   `require_maintainer_confirm` with no maintainer fails the strict parser.
 - **Rule.** Readiness rule `workflow-change` runs after `draft` and `fork-workflows` and before `hold`. It blocks, with status `held`, when the PR changes `.github/workflows/**` and `PrState.workflowApproval` is not valid.
   The check title is exactly `Workflow change: waiting for maintainer confirmation (/queue approve-workflows)`.
-- **Valid confirmation.** `workflowApproval` is `{ by, atHeadSha, grokRun }` or null, and the GitHub layer fills it from the latest `/queue approve-workflows` comment. It counts only when all of these hold:
-  - `by` is in `maintainers` (compared case-insensitively);
-  - `grokRun` is null, meaning the comment carries no hidden `<!-- grok-bot-run: ... -->` marker;
-  - `atHeadSha` equals the current head, meaning the comment came after that head was pushed. A later push voids it.
-- **Not here.** Reading the comment from GitHub is the GitHub layer's job, and parsing the command is C-6. `src/core` only consumes the field.
+- **Valid confirmation.** The latest `/queue approve-workflows` comment must come from a listed maintainer, carry no Grok marker, and initially bind to the PR head observed when it was posted.
+- **Later pushes.** The reader remembers that comment and its approved SHA. Approval carries forward to a descendant head when GitHub returns a complete comparison with no changes to `.github/workflows/**`, including renames into or out of that directory. Workflow edits, rewritten history, and unavailable, malformed or potentially truncated comparisons require a fresh approval to proceed. The reader reuses the comparison result while the approval comment and head stay the same. It compares up to eight heads per tick after required GitHub reads, reserving request capacity for queue actions. Heads deferred by that limit or the remaining request budget stay held and can be compared on a later tick.
+- **Comment window.** The reader fetches the 30 newest PR comments. Once 30 newer comments push the approval out of that window, the reader drops the stored approval and a maintainer must approve the current head again.
 - **Tested end to end** through `runTick` (step, journal, apply against a fake GitHub) in `test/runtime/workflow-gate.test.ts`. The live sandbox cannot exercise it: its push ruleset blocks workflow edits and the App has no `workflows` permission.
 
 ### Review signal
@@ -253,7 +251,7 @@ Added by the `feat/queue-bot-commands` PR; this section is that PR's own.
 | `/queue decide <id> <verdict> [reason]` | PR (its own decisions) or control issue | write | Answers a pending decision; verdicts are checked per hook; late answers are ignored with a reply |
 | `/queue pause [reason]` · `/queue resume` | control issue | write | Manual pause (`source: grok` when marked) |
 | `/queue resume safety` | control issue | maintainer, unmarked | Lifts the safety pause and adopts `main` as it is now |
-| `/queue approve-workflows` | PR | maintainer, unmarked | Feeds `PrState.workflowApproval` at `Command.prHeadSha`; refused when that is not the current head |
+| `/queue approve-workflows` | PR | maintainer, unmarked | Approves the current head and later heads whose workflow files the reader verifies are unchanged |
 | `/queue train weekly\|hotfix` | control issue | write; `hotfix` maintainer, unmarked | `startTrain` |
 | `/queue status` | anywhere | anyone | Snapshot reply |
 

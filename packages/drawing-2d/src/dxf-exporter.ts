@@ -21,6 +21,7 @@ import { DxfWriter, type DxfLinetype } from './dxf/writer.js';
 import { writeAnnotationFills, writeAnnotationTexts } from './dxf-annotations.js';
 import { drawingDxfColor, type DrawingDxfColor } from './dxf/pens.js';
 import { cutLineKeys, ringIsDrawn } from './dxf/coincident.js';
+import { withoutSymbolizedBodies } from './symbols/symbolized-bodies.js';
 import { cutOutlineRuns } from './cut-join.js';
 import { writeGridSymbols } from './dxf-grid-symbols.js';
 
@@ -147,7 +148,8 @@ const FILL_LAYER = 'IFC-FILL';
 
 /** Builds a DXF document from a `Drawing2D`, mirroring `SVGExporter`. */
 export class DXFExporter {
-  export(drawing: Drawing2D, options: DXFExportOptions = {}): string {
+  export(source: Drawing2D, options: DXFExportOptions = {}): string {
+    const drawing = withoutSymbolizedBodies(source); // a door symbol stands in for its body
     const {
       plotPenColors = false,
       showHiddenLines = true,

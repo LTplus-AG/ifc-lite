@@ -43,7 +43,29 @@ import { readLeadingGuid } from './merged-guid.js';
  * element reached it through (none for a type object's own set); null when two
  * distinct source sets share the name, so neither is the one replaced (#12616).
  */
-export type SourceSetIds = ReadonlyMap<string, { setId: number; relIds: number[] } | null>;
+export type SourceSetIds = ReadonlyMap<string, SourceSet | null>;
+export type SourceSetMap = Map<string, SourceSet | null>;
+interface SourceSet { setId: number; relIds: number[] }
+
+/**
+ * Notes that the element reached source set `setId`, named `name`, through
+ * `relId`. Says whether it is the first set seen under the name, the same set
+ * again, or a conflict: two distinct sets share the name, so it has no source set.
+ */
+export function noteSourceSet(sets: SourceSetMap, name: string, setId: number, relId?: number): 'first' | 'conflict' | 'again' {
+  const seen = sets.get(name);
+  if (seen === undefined) {
+    sets.set(name, { setId, relIds: relId === undefined ? [] : [relId] });
+    return 'first';
+  }
+  if (seen === null) return 'conflict';
+  if (seen.setId !== setId) {
+    sets.set(name, null);
+    return 'conflict';
+  }
+  if (relId !== undefined) seen.relIds.push(relId);
+  return 'again';
+}
 
 /** The `StepExportOptions` part {@link keptSourceGlobalIds} reads. */
 export interface KeptSetGlobalIdOptions {
@@ -189,17 +211,17 @@ export function unmodifiedSourceMembers(
  * not see its GlobalId twice. A malformed one gives way to the next withheld
  * candidate. Only once, so when two elements copy one withheld
  * set, the element edited first keeps it (both writers walk edits in that
- * order). `claimed` spans the whole export. A host the session created (a
- * copy) keeps none; the caller does not ask for one (#9296).
+ * order). `claimed` spans the whole export. An element the session
+ * created, such as a copied wall, keeps none; the caller does not ask for one (#9296).
  */
 export function keptSourceGlobalIds(
   pass: ExportPass,
   ctx: PropertySetContext,
-  sourceSets: SourceSetIds | undefined,
+  sourceSets: SourceSetIds,
   claimed: Set<number>,
 ): (setName: string, part: 'set' | 'rel') => string | undefined {
   return (setName, part) => {
-    const source = sourceSets?.get(setName);
+    const source = sourceSets.get(setName);
     const withheld = part === 'set' ? pass.skipPropertySetIds : pass.skipRelationshipIds;
     const candidates = part === 'set' ? (source ? [source.setId] : []) : source?.relIds ?? [];
     for (const id of candidates) {
@@ -246,8 +268,8 @@ function sourceGlobalIdOf(ctx: PropertySetContext, id: number): string | null {
 
 function withheldSourceGlobalIds(pass: ExportPass, ctx: PropertySetContext): Set<string> {
   const guids = new Set<string>();
-  for (const { sourceSets } of pass.newPropertySets) {
-    for (const source of sourceSets?.values() ?? []) {
+  for (const { replaces } of [...pass.newPropertySets, ...pass.newQuantitySets]) {
+    for (const source of replaces.values()) {
       if (!source) continue;
       for (const id of [source.setId, ...source.relIds]) {
         if (!pass.skipPropertySetIds.has(id) && !pass.skipRelationshipIds.has(id)) continue;

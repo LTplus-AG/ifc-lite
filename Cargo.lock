@@ -1711,6 +1711,7 @@ dependencies = [
  "ifc-lite-processing",
  "ifc-lite-testkit",
  "nalgebra",
+ "num-bigint 0.4.6",
  "parquet",
  "png",
  "rustc-hash",

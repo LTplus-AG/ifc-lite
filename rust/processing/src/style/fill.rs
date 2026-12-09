@@ -62,16 +62,20 @@ pub(crate) fn fill_style_from_styled_item(
     styled: &DecodedEntity,
     decoder: &mut EntityDecoder,
 ) -> Option<super::GeometryStyleInfo> {
-    let item = decoder.decode_by_id(styled.get_ref(0)?).ok()?;
-    if item.ifc_type != IfcType::IfcAnnotationFillArea {
+    let item_ref = styled.get_ref(0)?;
+    let sparse = decoder.is_sparse();
+    // Keep the whole-file pre-pass populating the decoded-item cache before
+    // RTC sampling, which reuses those entries.
+    if !sparse && decoder.decode_by_id(item_ref).ok()?.ifc_type != IfcType::IfcAnnotationFillArea {
         return None;
     }
     let refs = styled.get_refs(1)?;
     if refs.len() > 64 {
         return None;
     }
-    // An unresolved reference (dangling in a partial export) is skipped, as
-    // `symbolic::color` skips it, never fatal for the whole styled item.
+    // Sparse decoders resolve the style before decoding the item so non-fill
+    // styles do not record geometry misses.
+    let mut found = None;
     for style_ref in refs {
         let Ok(style) = decoder.decode_by_id(style_ref) else { continue };
         if decoder.get_raw_bytes(style.id).and_then(|raw| {
@@ -87,14 +91,23 @@ pub(crate) fn fill_style_from_styled_item(
             for fill_ref in inner {
                 let Ok(fill) = decoder.decode_by_id(fill_ref) else { continue };
                 if let Some(info) = fill_info(&fill, decoder) {
-                    return Some(info);
+                    found = Some(info);
+                    break;
                 }
             }
+            if found.is_some() {
+                break;
+            }
         } else if let Some(info) = fill_info(&style, decoder) {
-            return Some(info);
+            found = Some(info);
+            break;
         }
     }
-    None
+    let info = found?;
+    if sparse && decoder.decode_by_id(item_ref).ok()?.ifc_type != IfcType::IfcAnnotationFillArea {
+        return None;
+    }
+    Some(info)
 }
 fn fill_info(
     style: &DecodedEntity,

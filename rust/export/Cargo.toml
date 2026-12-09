@@ -23,6 +23,7 @@ bytemuck = "1.25"
 serde.workspace = true
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 nalgebra.workspace = true
+num-bigint = "0.4"
 # PNG encode for opt-in glTF textures (#7955 J5). The default-on feature keeps
 # native glTF exports available; the workspace WASM consumer disables it.
 png = { workspace = true, optional = true }

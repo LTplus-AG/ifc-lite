@@ -11,6 +11,7 @@ import {
   GraphicOverrideEngine,
   type Drawing2D,
   type ElementData,
+  type PlanSymbol,
   isPolygonCutLine,
   cutOutlineRuns,
   resolveDrawingPen,
@@ -36,6 +37,8 @@ import { useDrawingElementPropertiesLookup } from '@/hooks/useDrawingElementProp
 import { markActiveDrawingCanvasRendered, registerActiveDrawingCanvas } from '@/lib/drawing/active-canvas-snapshot';
 import { getFillColorForType } from './drawing/ifc-fill-colors';
 import { paintAnnotationFills } from './drawing/annotation-fill-canvas';
+import { overrideLineWeight } from '@/lib/drawing/override-line-weight';
+import { drawPlanSymbols2D } from './drawing/drawPlanSymbols2D';
 import { resolveDrawingPaperTheme, type DrawingPaperTheme } from './drawing/paper-theme';
 
 // ─── IFC annotation overlay helpers (issue #812) ─────────────────────────────
@@ -247,6 +250,21 @@ export function Drawing2DCanvas({
     // print preview always white).
     ctx.fillStyle = sheetEnabled && activeSheet ? paperTheme.desk : paperTheme.paper;
     ctx.fillRect(0, 0, canvasSize.width, canvasSize.height);
+
+    const planSymbolWeight = 0.25;
+    const planSymbolStyle = (
+      fallback: string,
+      widthForWeight: (weight: number) => number,
+    ): string | ((symbol: PlanSymbol) => { color: string; lineWidth: number }) =>
+      overridesEnabled
+        ? (symbol) => {
+            const { style } = overrideEngine.applyOverrides(
+              { expressId: symbol.entityId, ifcType: symbol.ifcType, properties: getElementProperties(symbol.entityId) },
+              { strokeColor: fallback, lineWeight: planSymbolWeight },
+            );
+            return { color: style.strokeColor, lineWidth: widthForWeight(overrideLineWeight(style.lineWeight, planSymbolWeight)) };
+          }
+        : fallback;
 
     // ═══════════════════════════════════════════════════════════════════════
     // SHEET MODE: Render paper, frame, title block, then drawing in viewport
@@ -644,7 +662,7 @@ export function Drawing2DCanvas({
             };
             const result = overrideEngine.applyOverrides(elementData, { strokeColor, lineWeight });
             strokeColor = result.style.strokeColor;
-            lineWeight = Number.isFinite(result.style.lineWeight) ? Math.max(0, result.style.lineWeight) : pen.widthMm;
+            lineWeight = overrideLineWeight(result.style.lineWeight, pen.widthMm);
           }
 
           ctx.strokeStyle = strokeColor;
@@ -689,6 +707,10 @@ export function Drawing2DCanvas({
           ctx.stroke();
           ctx.setLineDash([]);
         }
+        drawPlanSymbols2D(
+          ctx, drawing.planSymbols, modelToScreen, Math.max(0.5, mmToScreen(0.25)),
+          planSymbolStyle(resolveDrawingPaperTheme('light', true).ink, (w) => Math.max(0.5, mmToScreen(w))),
+        );
 
         drawGridSymbols(ctx, drawing.gridSymbols, modelToScreen, '#000000', (mm) => Math.max(0.5, mmToScreen(mm))); // design grid (#12776): paper mm, like the sheet's own lines
 
@@ -982,7 +1004,7 @@ export function Drawing2DCanvas({
           };
           const result = overrideEngine.applyOverrides(elementData, { strokeColor, lineWeight });
           strokeColor = result.style.strokeColor;
-          lineWeight = Number.isFinite(result.style.lineWeight) ? Math.max(0, result.style.lineWeight) : pen.widthMm;
+          lineWeight = overrideLineWeight(result.style.lineWeight, pen.widthMm);
         }
 
         ctx.strokeStyle = strokeColor;
@@ -1031,6 +1053,7 @@ export function Drawing2DCanvas({
 
         ctx.setLineDash([]);
       }
+      drawPlanSymbols2D(ctx, drawing.planSymbols, (x, y) => ({ x, y }), 0.25 / transform.scale, planSymbolStyle(paperTheme.ink, (w) => w / transform.scale));
 
       ctx.restore();
 

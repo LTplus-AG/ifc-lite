@@ -143,6 +143,7 @@ pub(crate) fn resolve_prepass_native<'c>(
 ///
 /// A separate pass instead of a field on `GeometryStyleInfo` / `ResolvedPrepass`
 /// so this crate's public structs stay unchanged (semver-additive, #5582).
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub fn resolve_geometry_finishes(
     styled_items: &[Span],
     decoder: &mut EntityDecoder,

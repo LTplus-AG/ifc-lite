@@ -33,7 +33,7 @@ fn plan_visible(models: &[Visible]) -> DropPlan {
     );
     let opts = MergedOptions { drop_empty_containers: true, ..Default::default() };
     let modes = crate::merged::units::resolve_model_modes(&inputs, opts.unit_reconciliation, 1.0);
-    let origins = crate::merged::guid::Origin::all(&inputs, &modes);
+    let origins = crate::merged::guid::Origin::all(&inputs, &modes, "IFC4", false);
     plan_drops(&inputs, &opts, &lookup, &modes, &origins).expect("flag is set")
 }
 

@@ -30,6 +30,7 @@ impl ConversionChecks {
                 checks.structural.links = crate::schema_structural_links::StructuralLinks::scan(content, kept);
                 checks.structural.varying = crate::schema_structural_varying::StructuralVarying::scan_ifc4(content, kept);
                 checks.structural.carriers = crate::schema_structural_carriers::StructuralCarriers::scan_ifc4(content, kept);
+                checks.structural.ports = crate::schema_port_links::PortLinks::scan(content, kept, crate::schema_port_links::withheld_ref_ids(content, kept), allocate);
                 checks.structural.axes = crate::schema_structural_axes::StructuralAxes::scan(content, kept, true, allocate);
                 checks.structural.values = crate::schema_structural_values::StructuralValues::scan(content, kept, true, allocate);
             }

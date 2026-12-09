@@ -10,6 +10,7 @@
  * one is discarded every batch above it is rebuilt.
  */
 
+import { deferSpeculativeConflict } from './plan-conflict.js';
 import { isQueueLabelled } from './order.js';
 import type { PlanContext } from './plan-context.js';
 import { eject } from './plan-eject.js';
@@ -285,7 +286,9 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
     }
     if (b.conflict && !prefixInvalid) {
       const culprit = conflictIdx >= 0 ? b.entries[conflictIdx] : undefined;
-      eject(ctx, b.conflict.pr, culprit?.headSha ?? '', 'conflict', b.conflict.detail);
+      if (!deferSpeculativeConflict(ctx, kept, b, conflictIdx)) {
+        eject(ctx, b.conflict.pr, culprit?.headSha ?? '', 'conflict', b.conflict.detail);
+      }
       discard(ctx, b);
       broken = true;
       continue;

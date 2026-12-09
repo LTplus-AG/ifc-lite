@@ -25,7 +25,7 @@ import type { ParseOptions } from './index.js';
 import { WorkerIndexReceiver } from './worker-index-receiver.js';
 import type { WorkerStorePayload } from './worker-index-types.js';
 import type { ParserMemorySnapshot } from './data-store-transport.js';
-import { contiguousSourceBytes, type IfcSourceBytes } from './source-bytes.js';
+import { contiguousSourceBytes, sourceBytesFromTransferable, type IfcSourceBytes, type IfcSourceTransfer } from './source-bytes.js';
 import type {
   ParserWorkerInputMessage,
   ParserWorkerOutputMessage,
@@ -49,7 +49,10 @@ export interface WorkerParserOptions extends ParseOptions {
   /**
    * Tell the worker to wait for `setEntityIndex` before running its WASM
    * scan. Enable when the streaming geometry pre-pass will hand over the
-   * entity index — saves a duplicate 6–10 s scan on huge files.
+   * entity index — saves a duplicate 6–10 s scan on huge files. A resident
+   * source falls back to its own scan after 60 s; a block-compressed source
+   * waits until `setEntityIndex`, an abort or `terminate()` (its own scan
+   * would inflate the whole file).
    */
   waitForEntityIndex?: boolean;
   /**
@@ -116,14 +119,8 @@ export class WorkerParser {
     this.workerUrl = options.workerUrl ?? null;
   }
 
-  /**
-   * Parse a SharedArrayBuffer-backed IFC payload in a Web Worker.
-   *
-   * The buffer is shared by reference — the caller may keep a `Uint8Array`
-   * view of the same SAB on the main thread (e.g. for the geometry worker
-   * pre-pass). The worker neither transfers nor mutates the buffer.
-   */
-  parseColumnar(source: SharedArrayBuffer, options: WorkerParserOptions = {}): Promise<IfcDataStore> {
+  /** Parse a SharedArrayBuffer or block-compressed source transfer in a Web Worker. */
+  parseColumnar(source: SharedArrayBuffer | IfcSourceTransfer, options: WorkerParserOptions = {}): Promise<IfcDataStore> {
     if (options.signal?.aborted) {
       return Promise.reject(options.signal.reason ?? makeAbortError('Parse aborted before start'));
     }
@@ -180,7 +177,16 @@ export class WorkerParser {
       const hydrate = (payload: WorkerStorePayload) => {
         // #3983: the worker hashes the source before the first UI publication.
         // Retain one accessor across partial/full stores and compression swaps.
-        sourceBytes ??= contiguousSourceBytes(new Uint8Array(source), payload.sourceContentKey ?? undefined);
+        // An empty sender key is no key on both transfer arms: the worker's published key (or the lazy hash) applies.
+        sourceBytes ??= !('kind' in source)
+          ? contiguousSourceBytes(new Uint8Array(source), payload.sourceContentKey ?? undefined)
+          : source.kind === 'contiguous'
+            ? contiguousSourceBytes(source.bytes, source.contentKey || payload.sourceContentKey || undefined)
+            : sourceBytesFromTransferable(
+                !source.contentKey && payload.sourceContentKey
+                  ? { ...source, contentKey: payload.sourceContentKey }
+                  : source,
+              );
         return indexReceiver.hydrate(payload, sourceBytes);
       };
 

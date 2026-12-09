@@ -18,7 +18,7 @@ let fits: unknown[] = [];
 const renderer = {
   getScene: () => ({ removeInstancedTemplatesForModel: (index: number) => { removedShards.push(index); return 0; }, hydrateSceneSnapshot: (adoption: object, meshes: MeshData[]) => { hydrations.push([adoption, meshes]); return hydrates; } }),
   getCanvas: () => null,
-  getCamera: () => ({ fitBoundsAdaptive: (box: unknown) => { fits.push(box); }, setSceneBounds() {}, setOrbitAnchorBounds() {}, getOrbitAnchorBounds: () => null, getSceneBounds: () => bounds, getPosition: () => point, getTarget: () => point }),
+  getCamera: () => ({ fitBoundsAdaptive: (box: unknown) => { fits.push(box); }, setSceneBounds() {}, setOrbitAnchorBounds() {}, getOrbitAnchorBounds: () => null, getSceneBounds: () => bounds, getPosition: () => point, getTarget: () => point, getProjectionMode: () => 'perspective' }),
   requestRender() {},
 } as unknown as Renderer;
 const mesh = () => ({ positions: new Float32Array(3) }) as MeshData;
@@ -109,6 +109,16 @@ describe('takeSceneSnapshotGeometry', () => {
     assert.deepEqual(fits, [bounds]);
     assert.equal(refused.geometryBoundsRef.current, bounds);
     assert.equal(takeSnapshotModelArrival(), true);
+  });
+
+  it('a refused snapshot updates the fit bounds without refitting a navigated scout (#12962)', async () => {
+    hydrates = false;
+    setPendingSceneSnapshot(adoption, () => {}, { fitBounds: bounds, sceneBounds: bounds, orbitAnchorBounds: null });
+    const refused = refs();
+    assert.equal(takeSceneSnapshotGeometry([mesh()], 0, renderer, refused, true, true), false);
+    await Promise.resolve();
+    assert.deepEqual(fits, []);
+    assert.equal(refused.geometryBoundsRef.current, bounds);
   });
 
   it('swallows only its own model\'s arrival, once; a federated add still refits', () => {

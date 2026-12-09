@@ -281,8 +281,8 @@ export interface EntryMemory {
   ejectedHead: string | null;
   /** Bisect group after a multi-PR batch failed for real (batching.ts): batched only with its group. */
   group?: string;
+  speculativeConflict?: { baseSha: string; prefix: Array<{ pr: number; headSha: string }> };
 }
-
 export interface DecisionMemory {
   id: string;
   hook: Hook;

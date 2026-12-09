@@ -42,7 +42,7 @@ import { hasGeorefEdits } from './step-export-source';
 import { useTranslation } from '@/i18n';
 import { resolveExportVisibility } from '@/store/exportVisibility';
 import { trackExportCompleted } from '@/lib/analytics';
-import { useOptionalExtensionHost } from '@/sdk/ExtensionHostProvider';
+import { useOptionalExtensionHost } from '@/sdk/extension-host-context';
 import { ensureModelExportReady } from '@/services/desktop-export';
 import type { ExportProgress } from '@ifc-lite/export';
 import { downloadFile, modelExportFilename } from '@/lib/export/download';

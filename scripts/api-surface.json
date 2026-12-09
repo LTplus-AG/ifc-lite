@@ -7349,6 +7349,15 @@
     "ScanVec3: type",
     "segmentScan: function"
   ],
+  "@ifc-lite/geometry/scout": [
+    "PrefixScoutHandle: interface",
+    "PrefixScoutOptions: interface",
+    "PrefixScoutResult: interface",
+    "hasWarmGeometryWorker: function",
+    "prewarmGeometryWorkers: function",
+    "releaseWarmGeometryWorkers: function",
+    "startPrefixGeometryScout: function"
+  ],
   "@ifc-lite/geometry/world-frame": [
     "FrameCandidate: interface",
     "RenderFrameInfo: type",
@@ -10574,6 +10583,7 @@
     "pickFitPolicy: function",
     "planeBasis: function",
     "positionedGaussianChunks: function",
+    "prewarmAdapterWithTimeout: function",
     "projectedAabbRadiusPx: function",
     "quantizeInterleaved: function",
     "reorderSnapshotPieces: function",
@@ -10819,6 +10829,7 @@
     "pickFitPolicy: function",
     "planeBasis: function",
     "positionedGaussianChunks: function",
+    "prewarmAdapterWithTimeout: function",
     "projectedAabbRadiusPx: function",
     "quantizeInterleaved: function",
     "reorderSnapshotPieces: function",

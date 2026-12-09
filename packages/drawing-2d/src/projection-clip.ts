@@ -3,7 +3,8 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import type { MeshData } from '@ifc-lite/geometry';
 import type { SectionPlaneConfig } from './types.js';
-import { type CutSide, type ProjectionBandDepths, classifyDepthRange, getViewDirectionForPlane, signedAxisDepth } from './projection-bands.js';
+import { type CutSide, type ProjectionBandDepths, classifyDepthRange } from './projection-bands.js';
+import { getViewDirectionForPlane, signedAxisDepth } from './projection-depth.js';
 import { clipMeshToHalfSpace } from './half-space-clip.js';
 import { worldBoundsOfMeshes } from './view-plane.js';
 

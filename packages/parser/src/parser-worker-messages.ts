@@ -7,15 +7,16 @@
  */
 
 import type { ParserMemorySnapshot } from './data-store-transport.js';
+import type { IfcSourceTransfer } from './source-bytes.js';
 import type { IndexTransportMode, WorkerStorePayload } from './worker-index-types.js';
 
-/** Input message: pass the SAB-backed source bytes and an opaque request id. */
+/** Input message: pass either a SAB or a blocked source transfer and an opaque request id. */
 export interface ParserWorkerInputMessage {
   type: 'parse';
   sourceFingerprint?: SharedArrayBuffer;
   indexTransport?: IndexTransportMode;
   id: string;
-  source: SharedArrayBuffer;
+  source: SharedArrayBuffer | IfcSourceTransfer;
   /** Optional yieldIntervalMs override (forwarded to parseColumnar). */
   yieldIntervalMs?: number;
   /** Defer indexing of property atoms (huge-file mode). */
@@ -24,7 +25,8 @@ export interface ParserWorkerInputMessage {
    * If set, the worker holds the parse before the WASM scan until a
    * `set-entity-index` message arrives. The streaming geometry pre-pass
    * already builds the same index in another worker — handing it across
-   * via SAB lets us skip a second 6–10 s file scan.
+   * via SAB lets us skip a second 6–10 s file scan. A block-compressed source
+   * waits with no timeout (resident ones fall back to their own scan after 60 s).
    */
   waitForEntityIndex?: boolean;
 }

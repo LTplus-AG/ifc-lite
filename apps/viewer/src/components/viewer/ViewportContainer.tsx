@@ -743,8 +743,8 @@ function ViewportContainerLive() {
       {cesiumEnabled && georef && (
         <Suspense fallback={
           <HudItem region="top-left" order={2}>
-            <HudChip role="status" icon={<Spinner size="sm" className="text-muted-foreground" />}>
-              {t('cesiumGeo.overlay.loadingLabel')}
+            <HudChip icon={<Spinner size="sm" className="text-muted-foreground" />}>
+              <output>{t('cesiumGeo.overlay.loadingLabel')}</output>
             </HudChip>
           </HudItem>
         }>

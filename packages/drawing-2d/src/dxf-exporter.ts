@@ -20,6 +20,7 @@ import { DEFAULT_DXF_PLACEMENT, type DxfPlacement, type DxfUnderlay } from './dx
 import { DxfWriter, type DxfLinetype } from './dxf/writer.js';
 import { drawingDxfColor, type DrawingDxfColor } from './dxf/pens.js';
 import { cutLineKeys, ringIsDrawn } from './dxf/coincident.js';
+import { writeGridSymbols } from './dxf-grid-symbols.js';
 
 export interface DXFExportOptions {
   /** Use the ISO 128 pen colours for CTB plotting. Defaults to the drawing colours. */
@@ -201,6 +202,8 @@ export class DXFExporter {
         for (const { start, end } of symbol.lines) writer.addLine(map(start), map(end), symbolLayer);
       }
     }
+
+    writeGridSymbols(writer, drawing.gridSymbols ?? [], map, color('#000000', getLineStyle('projection').weight));
 
     writeLevelMarkers(writer, drawing.levelMarkers, map, (text, layer) => writeText(writer, text, layer, map));
     for (const extra of polylineLayers) {

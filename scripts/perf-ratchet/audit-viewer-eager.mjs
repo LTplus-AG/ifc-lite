@@ -86,6 +86,7 @@ if (args.includes('--expect-lazy')) {
     '/packages/drawing-2d/src/dxf/parser.ts',
     // Light helpers (pens, level markers) load with report, PDF and drawing routes.
     '/packages/drawing-2d/src/level-markers.ts',
+    '/packages/drawing-2d/src/grid-symbols.ts',
     '/packages/drawing-2d/src/drawing-pen.ts',
   ]) {
     if (![...chunks].some(chunk => chunk.modules.some(module => module.id.endsWith(suffix)))) {

@@ -256,8 +256,10 @@ export function useSymbolicAnnotationsForDrawing(params: {
   flipped: boolean;
   /** Fallback world Y for annotations with no resolvable storey. */
   fallbackY?: number;
+  /** The store whose grid the drawing draws itself (`Drawing2D.gridSymbols`, #12776). */
+  gridDrawnFor?: object | null;
 }): DrawingAnnotationData {
-  const { enabled, axis, sectionPosWorld, viewDepth, flipped, fallbackY = 0 } = params;
+  const { enabled, axis, sectionPosWorld, viewDepth, flipped, fallbackY = 0, gridDrawnFor = null } = params;
   const stores = useSymbolicActiveStores();
   const { hiddenEntities, isolatedEntities } = useVisibilityState();
   const isolated = effectiveIsolatedIds(useVisibilityIsolation(), isolatedEntities);
@@ -351,20 +353,22 @@ export function useSymbolicAnnotationsForDrawing(params: {
       for (const bucket of cached.byStorey.values()) {
         collect(bucket, annotationHidden, resolveBucketY(bucket.storeyElevation, fallbackY));
       }
-      for (const bucket of cached.gridByStorey.values()) {
-        collect(bucket, gridHidden, resolveBucketY(bucket.storeyElevation, fallbackY));
-      }
-
       // Loose primitives have no resolvable storey, so use the fallback elevation.
       collect({ lines: cached.loose, texts: cached.looseTexts, fills: cached.looseFills }, annotationHidden, fallbackY);
-      collect({ lines: cached.gridLoose, texts: cached.gridLooseTexts, fills: cached.gridLooseFills }, gridHidden, fallbackY);
+      // The grid only while the drawing does not draw it itself (#12776).
+      if (entry.store !== gridDrawnFor) {
+        for (const bucket of cached.gridByStorey.values()) {
+          collect(bucket, gridHidden, resolveBucketY(bucket.storeyElevation, fallbackY));
+        }
+        collect({ lines: cached.gridLoose, texts: cached.gridLooseTexts, fills: cached.gridLooseFills }, gridHidden, fallbackY);
+      }
     }
 
     if (lines.length === 0 && texts.length === 0 && fills.length === 0) {
       return EMPTY_DRAWING_ANNOTATIONS;
     }
     return { lines, texts, fills };
-  }, [enabled, axis, sectionPosWorld, viewDepth, flipped, fallbackY, stores, version, hiddenSets, isolated]);
+  }, [enabled, axis, sectionPosWorld, viewDepth, flipped, fallbackY, gridDrawnFor, stores, version, hiddenSets, isolated]);
 }
 
 /**

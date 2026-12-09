@@ -178,7 +178,7 @@ export const drawing2dCoreChunkGroup = allowlistGroup('drawing-2d-core', drawing
  * load it on those routes. Members import only core or each other.
  */
 export const drawing2dLightModules = [
-  'drawing-pen', 'level-markers', 'svg-level-markers', 'svg-transform', 'dxf/encoding', 'half-space-clip',
+  'drawing-pen', 'level-markers', 'grid-symbols', 'svg-level-markers', 'svg-transform', 'dxf/encoding', 'half-space-clip',
 ] as const;
 export const drawing2dLightChunkGroup = allowlistGroup('drawing-2d-light', drawing2dLightModules, '/packages/drawing-2d/src/', 48);
 

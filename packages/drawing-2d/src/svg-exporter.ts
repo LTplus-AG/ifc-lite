@@ -32,6 +32,7 @@ import {
   type Transform2D,
 } from './svg-transform.js';
 import { createPlanSymbolLayer } from './svg-plan-symbols.js';
+import { gridSymbolLayerSvg } from './grid-symbols.js';
 import { computeTransformForLevelMarkers, createLevelMarkerLayer } from './svg-level-markers.js';
 import { applyDxfPlacement } from './dxf/types.js';
 import { dxfTextLineOffset } from './dxf/text-layout.js';
@@ -174,7 +175,9 @@ export class SVGExporter {
     if (cutLines.length > 0) {
       svg += this.createLineLayer('cut-lines', cutLines, transform, 'Cut Lines');
     }
-    svg += createPlanSymbolLayer(drawing.planSymbols ?? [], transform) + createLevelMarkerLayer(drawing.levelMarkers ?? [], transform);
+    svg += createPlanSymbolLayer(drawing.planSymbols ?? [], transform);
+    svg += gridSymbolLayerSvg(drawing.gridSymbols ?? [], (p) => transformPoint(p, transform), transform.scale, getLineStyle('projection').weight);
+    svg += createLevelMarkerLayer(drawing.levelMarkers ?? [], transform);
 
     // Title block
     if (showTitleBlock) {

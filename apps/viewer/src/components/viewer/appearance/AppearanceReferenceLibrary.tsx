@@ -55,8 +55,9 @@ export function AppearanceReferenceLibrary({ onEdit, disabled = false, plane }: 
     mounted.current = true;
     return () => { mounted.current = false; pending.current?.abort(); };
   }, []);
+  if (disabled && busy) setBusy(false);
   useEffect(() => {
-    if (disabled) { pending.current?.abort(); pending.current = undefined; setBusy(false); }
+    if (disabled) { pending.current?.abort(); pending.current = undefined; }
   }, [disabled]);
   const blocked = disabled || busy;
   function perform(action: () => void): void {

@@ -703,6 +703,60 @@
    "ENDSEC;",
    "END-ISO-10303-21;"
   ],
+  "psetUnifyA": [
+   "ISO-10303-21;",
+   "HEADER;",
+   "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');",
+   "FILE_NAME('pset_a.ifc','2024-05-01T10:00:00',('Author'),('Org'),'Tool 1.0','Tool','');",
+   "FILE_SCHEMA(('IFC4'));",
+   "ENDSEC;",
+   "DATA;",
+   "#1=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+   "#2=IFCUNITASSIGNMENT((#1));",
+   "#3=IFCPROJECT('0YvctVUKr0kugbFTf53O9Q',$,'Project',$,$,$,$,$,#2);",
+   "#4=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1Q',$,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+   "#5=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2Q',$,$,$,#3,(#4));",
+   "#6=IFCWALL('3nZ2y9nY9FExK3Wg9nLvXQ',$,'Wall',$,$,$,$,'W-1',.STANDARD.);",
+   "#7=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1Q',$,$,$,(#6),#4);",
+   "#20=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('a'),$);",
+   "#21=IFCPROPERTYSINGLEVALUE('Leaf',$,IFCLABEL('v1'),$);",
+   "#22=IFCCOMPLEXPROPERTY('Group',$,'Usage',(#21));",
+   "#23=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2Q',$,'Pset_Own',$,(#20,#22));",
+   "#24=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVQ',$,$,$,(#6),#23);",
+   "#25=IFCQUANTITYLENGTH('Width',$,$,1.5,$);",
+   "#26=IFCELEMENTQUANTITY('1aB2c3D4e5F6g7H8i9J0kQ',$,'Qto_Own',$,$,(#25));",
+   "#27=IFCRELDEFINESBYPROPERTIES('0zY9x8W7v6U5t4S3r2Q1pQ',$,$,$,(#6),#26);",
+   "ENDSEC;",
+   "END-ISO-10303-21;"
+  ],
+  "psetUnifyB": [
+   "ISO-10303-21;",
+   "HEADER;",
+   "FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');",
+   "FILE_NAME('pset_a.ifc','2024-05-01T10:00:00',('Author'),('Org'),'Tool 1.0','Tool','');",
+   "FILE_SCHEMA(('IFC4'));",
+   "ENDSEC;",
+   "DATA;",
+   "#1=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+   "#2=IFCUNITASSIGNMENT((#1));",
+   "#3=IFCPROJECT('0YvctVUKr0kugbFTf53O9Q',$,'Project',$,$,$,$,$,#2);",
+   "#4=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1Q',$,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+   "#5=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2Q',$,$,$,#3,(#4));",
+   "#6=IFCWALL('3nZ2y9nY9FExK3Wg9nLvXQ',$,'Wall',$,$,$,$,'W-1',.STANDARD.);",
+   "#7=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1Q',$,$,$,(#6),#4);",
+   "#20=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('a'),$);",
+   "#21=IFCPROPERTYSINGLEVALUE('Leaf',$,IFCLABEL('v1'),$);",
+   "#22=IFCCOMPLEXPROPERTY('Group',$,'Usage',(#21));",
+   "#23=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2Q',$,'Pset_Own',$,(#20,#22));",
+   "#24=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVQ',$,$,$,(#6),#23);",
+   "#25=IFCQUANTITYLENGTH('Width',$,$,1.5,$);",
+   "#26=IFCELEMENTQUANTITY('1aB2c3D4e5F6g7H8i9J0kQ',$,'Qto_Own',$,$,(#25));",
+   "#27=IFCRELDEFINESBYPROPERTIES('0zY9x8W7v6U5t4S3r2Q1pQ',$,$,$,(#6),#26);",
+   "#28=IFCPROPERTYSET('0mR6c3V7w9Gx2KpL1Z5b8Q',$,'Pset_Shared',$,(#20));",
+   "#29=IFCRELDEFINESBYPROPERTIES('3pQ2n8M4k1Jw7Rt6y0Xc5Q',$,$,$,(#6),#28);",
+   "ENDSEC;",
+   "END-ISO-10303-21;"
+  ],
   "placed-moved": [
    "ISO-10303-21;",
    "HEADER;",
@@ -7879,6 +7933,54 @@
     "#57=IFCCOLOURRGB($,1.,0.,0.);",
     "#58=IFCSURFACESTYLESHADING(#57,$);",
     "#59=IFCSURFACESTYLE('s',.BOTH.,(#58));",
+    "ENDSEC;",
+    "END-ISO-10303-21;"
+   ]
+  },
+  {
+   "name": "merged-unified-pset-members",
+   "why": "#12718: unifying IfcPropertySet and IfcElementQuantity drops exclusively-owned members (IfcComplexProperty, leaf property, quantity) while preserving a member shared with a surviving set.",
+   "models": [
+    {
+     "source": "psetUnifyA",
+     "log": {
+      "modelId": "model",
+      "mutations": [],
+      "exportedAt": 0
+     }
+    },
+    {
+     "source": "psetUnifyB",
+     "log": {
+      "modelId": "model",
+      "mutations": [],
+      "exportedAt": 0
+     }
+    }
+   ],
+   "expected": [
+    "DATA;",
+    "#1=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#2=IFCUNITASSIGNMENT((#1));",
+    "#3=IFCPROJECT('0YvctVUKr0kugbFTf53O9Q',$,'Project',$,$,$,$,$,#2);",
+    "#4=IFCBUILDINGSTOREY('3Sdb8BMs9DYv1fJ5wP2y1Q',$,'Level 1',$,$,$,$,$,.ELEMENT.,0.);",
+    "#5=IFCRELAGGREGATES('0ZsGd6uYf2HPuYZp2ZqN2Q',$,$,$,#3,(#4));",
+    "#6=IFCWALL('3nZ2y9nY9FExK3Wg9nLvXQ',$,'Wall',$,$,$,$,'W-1',.STANDARD.);",
+    "#7=IFCRELCONTAINEDINSPATIALSTRUCTURE('0eKc5f9Tb5bO6RH0q7mB1Q',$,$,$,(#6),#4);",
+    "#20=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('a'),$);",
+    "#21=IFCPROPERTYSINGLEVALUE('Leaf',$,IFCLABEL('v1'),$);",
+    "#22=IFCCOMPLEXPROPERTY('Group',$,'Usage',(#21));",
+    "#23=IFCPROPERTYSET('1wT3m2S5v0Nw1LqG8Y3y2Q',$,'Pset_Own',$,(#20,#22));",
+    "#24=IFCRELDEFINESBYPROPERTIES('2hK1S0rB9DZuP7Qn4c6uVQ',$,$,$,(#6),#23);",
+    "#25=IFCQUANTITYLENGTH('Width',$,$,1.5,$);",
+    "#26=IFCELEMENTQUANTITY('1aB2c3D4e5F6g7H8i9J0kQ',$,'Qto_Own',$,$,(#25));",
+    "#27=IFCRELDEFINESBYPROPERTIES('0zY9x8W7v6U5t4S3r2Q1pQ',$,$,$,(#6),#26);",
+    "#28=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+    "#47=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('a'),$);",
+    "#51=IFCRELDEFINESBYPROPERTIES('<GUID>',$,$,$,(#6),#23);",
+    "#54=IFCRELDEFINESBYPROPERTIES('<GUID>',$,$,$,(#6),#26);",
+    "#55=IFCPROPERTYSET('0mR6c3V7w9Gx2KpL1Z5b8Q',$,'Pset_Shared',$,(#47));",
+    "#56=IFCRELDEFINESBYPROPERTIES('3pQ2n8M4k1Jw7Rt6y0Xc5Q',$,$,$,(#6),#55);",
     "ENDSEC;",
     "END-ISO-10303-21;"
    ]

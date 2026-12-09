@@ -19,7 +19,7 @@ import { outlineKey, outlineRows, type OutlineRow } from '@/lib/ids-studio/outli
 import { addSpecOps } from '@/lib/ids-studio/ops';
 import { specCardinality } from '@/lib/ids-studio/spec-cardinality';
 import { cn } from '@/lib/utils';
-import { SeverityIcon } from './DiagnosticItem';
+import { SEVERITY_LABEL, SeverityIcon } from './DiagnosticItem';
 import { useDiagnosticsContext } from './useStudio';
 
 const ROW = 28;
@@ -28,7 +28,15 @@ const BADGE: Record<'required' | 'optional' | 'prohibited', { short: Translation
   optional: { short: 'idsStudio.badge.optional', long: 'idsStudio.cardinality.optional', tone: 'border-border text-muted-foreground' },
   prohibited: { short: 'idsStudio.badge.prohibited', long: 'idsStudio.cardinality.prohibited', tone: 'border-destructive/40 text-destructive' },
 };
-const DOT: Record<LintSeverity | 'ok', string> = { error: 'bg-danger-solid', warning: 'bg-warn-solid', info: 'bg-info-solid', ok: 'bg-ok-solid' };
+/** Severity by fill and pattern, never hue (IFClite chips): error solid ink,
+ *  warning an ink outline, info hatched, clean a faint outline. The word is
+ *  beside it for assistive tech. */
+const DOT: Record<LintSeverity | 'ok', string> = {
+  error: 'bg-foreground',
+  warning: 'border border-foreground',
+  info: 'status-hatch-strong border border-line-strong',
+  ok: 'border border-line-strong',
+};
 
 function Badge({ value }: { value: 'required' | 'optional' | 'prohibited' }) {
   const { t } = useTranslation();
@@ -130,9 +138,10 @@ export function StudioOutline({ doc }: { doc: StudioDocument }) {
             {row.expandable
               ? <span aria-hidden data-row-toggle>{open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}</span>
               : <span className="w-3" aria-hidden />}
-            {row.kind === 'spec' && <span aria-hidden className={cn('h-2 w-2 shrink-0 rounded-full', DOT[sev ?? 'ok'])} />}
+            {row.kind === 'spec' && <span aria-hidden data-severity={sev ?? 'ok'} className={cn('h-2.5 w-2.5 shrink-0', DOT[sev ?? 'ok'])} />}
+            {row.kind === 'spec' && sev && <span className="sr-only">{t(SEVERITY_LABEL[sev])}</span>}
             {row.kind === 'spec' && <Badge value={specCardinality(doc.ids.specifications[row.specIndex])} />}
-            {row.kind === 'facet' && <Diamond className={cn('h-3 w-3 shrink-0', row.section === 'applicability' ? 'text-sky-600' : 'text-muted-foreground')} aria-hidden />}
+            {row.kind === 'facet' && <Diamond className={cn('h-3 w-3 shrink-0', row.section === 'applicability' ? 'text-foreground' : 'text-muted-foreground')} aria-hidden />}
             {row.kind === 'facet' && row.optionality && row.facet.type !== 'entity' && <Badge value={row.optionality} />}
             <span className={cn('min-w-0 truncate', row.kind === 'section' && 'text-2xs uppercase tracking-wide text-muted-foreground', row.kind === 'spec' && 'font-medium')}>{label(row)}</span>
             {row.kind === 'section' && <span className="text-2xs text-muted-foreground">({row.count})</span>}

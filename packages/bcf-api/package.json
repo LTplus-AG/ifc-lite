@@ -3,6 +3,7 @@
   "version": "0.5.0",
   "description": "BCF API (OpenCDE) REST client for connecting to BCF servers",
   "type": "module",
+  "sideEffects": false,
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {

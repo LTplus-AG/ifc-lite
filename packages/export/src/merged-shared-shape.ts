@@ -45,8 +45,8 @@ import { withoutComments } from './step-comment-skip.js';
 import { isStepSpaceCode } from './step-slot-grammar.js';
 
 /** `IfcProduct.ObjectPlacement` and `.Representation`, the same slots in IFC2X3, IFC4 and IFC4X3. */
-const PLACEMENT_SLOT = 5;
-const REPRESENTATION_SLOT = 6;
+export const PLACEMENT_SLOT = 5;
+export const REPRESENTATION_SLOT = 6;
 /** Deepest reference chain followed (placements, nested records). */
 const MAX_DEPTH = 64;
 /** How many GlobalIds the warning names. */

@@ -27,6 +27,9 @@ import type { Vec3, Bounds2D, SectionPlaneConfig } from './types.js';
 import { vec3, boundsEmpty, boundsExtendPoint } from './math.js';
 import { signedDepth, projectPointForPlane } from './projection-bands.js';
 
+/** Alpha at or above which a mesh counts as opaque, in both the colour and hidden-line rasters. */
+export const OPAQUE_ALPHA = 0.999;
+
 /** A projected vertex in drawing 2D space, carrying its view depth. */
 export interface RasterVertex {
   x: number;

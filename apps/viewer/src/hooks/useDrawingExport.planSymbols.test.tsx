@@ -138,6 +138,25 @@ it('applies graphic override stroke colour and lineWeight to plan symbols in SVG
   assert.match(pdf, /5\.669\d* w/, 'vector PDF applies the 2 mm (5.669 pt) lineWeight override to the door symbol');
 });
 
+it('exports the door swing at the default weight when the override is NaN (#12672)', async () => {
+  const engine = new GraphicOverrideEngine([{
+    id: 'invalid-door-weight', name: 'Invalid door weight', enabled: true, priority: 10,
+    criteria: { type: 'ifcType', ifcTypes: ['IfcDoor'] },
+    style: { strokeColor: '#cc0000', lineWeight: Number.NaN },
+  }]);
+  const overrides = { enabled: true, engine };
+  const source = drawing(true);
+  for (const [sheetEnabled, defaultWidth] of [[false, '0.0125'], [true, '0.2500']] as const) {
+    const svg = await svgOf(source, sheetEnabled, overrides);
+    assert.ok(svg.match(/<g id="plan-symbols"[^>]*>/)?.[0].includes(`stroke-width="${defaultWidth}"`));
+    assert.equal((svg.match(/data-symbol="door" stroke="#cc0000" x1=/g) ?? []).length, symbol.lines.length);
+  }
+  const pdf = new TextDecoder('latin1').decode(
+    await (await (await exporter(source, false, overrides)).createPdfArtifact(50)).blob.arrayBuffer(),
+  );
+  assert.match(pdf, /0\.7086\d* w\r?\n0\.80* 0\.0* 0\.0* RG/, 'the red swing uses the default 0.25 mm weight');
+});
+
 it('snapshots door symbol colours synchronously before async PDF export awaits (#12672)', async () => {
   const step = `ISO-10303-21;
 HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('m','2026',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;

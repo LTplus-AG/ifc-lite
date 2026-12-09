@@ -14,6 +14,7 @@ import { pdfColor, type PdfColor } from '@/lib/export/pdf-color';
 import { pdfLineStyleFor } from '@/lib/export/pdf-line-style';
 import { svgStrokeWidth } from '@/hooks/svgExportViewport';
 import { isPagePoint } from '@/lib/export/section-pdf-cut-polygons';
+import { overrideLineWeight } from './override-line-weight';
 import type { CutPolygonStyleContext } from '@/components/viewer/drawing/cut-polygon-style';
 
 type MapPoint = (x: number, y: number) => { x: number; y: number };
@@ -44,7 +45,7 @@ export const planSymbolStyleFor = (styleContext: CutPolygonStyleContext) =>
 
 function resolveExportStyle(resolved: string | PlanSymbolExportStyle | undefined, defaultWeight: number): PlanSymbolExportStyle {
   if (typeof resolved === 'object' && resolved !== null) {
-    return { strokeColor: resolved.strokeColor || DEFAULT_STROKE, lineWeight: resolved.lineWeight };
+    return { strokeColor: resolved.strokeColor || DEFAULT_STROKE, lineWeight: overrideLineWeight(resolved.lineWeight, defaultWeight) };
   }
   return { strokeColor: resolved || DEFAULT_STROKE, lineWeight: defaultWeight };
 }

@@ -35,16 +35,13 @@ import { sheetNorthArrow } from '@/lib/drawing/sheet-north-arrow';
 import { useDrawingElementPropertiesLookup } from '@/hooks/useDrawingElementPropertiesLookup';
 import { markActiveDrawingCanvasRendered, registerActiveDrawingCanvas } from '@/lib/drawing/active-canvas-snapshot';
 import { getFillColorForType } from './drawing/ifc-fill-colors';
+import { overrideLineWeight } from '@/lib/drawing/override-line-weight';
 import { drawPlanSymbols2D } from './drawing/drawPlanSymbols2D';
 import { resolveDrawingPaperTheme, type DrawingPaperTheme } from './drawing/paper-theme';
 
 // ─── IFC annotation overlay helpers (issue #812) ─────────────────────────────
 
 /** Linear sRGB straight-alpha [0..1] tuple → CSS `rgba(...)`. */
-function overrideLineWeight(weight: number, fallback: number): number {
-  return Number.isFinite(weight) ? Math.max(0, weight) : fallback;
-}
-
 function rgbaToCss(c: readonly [number, number, number, number]): string {
   const r = Math.round(Math.max(0, Math.min(1, c[0])) * 255);
   const g = Math.round(Math.max(0, Math.min(1, c[1])) * 255);

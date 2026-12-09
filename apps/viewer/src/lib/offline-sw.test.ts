@@ -86,7 +86,7 @@ function createSwHarness(
     for (const fn of listeners.get(type) ?? []) fn({ waitUntil: (p: Promise<unknown>) => promises.push(p) });
     await Promise.all(promises);
   };
-  const dispatchFetchEvent = (req: FakeRequest) => {
+  const dispatchFetchEvent = (req: FakeRequest): { response: Promise<FakeResponse> | null; completed: Promise<unknown[]> } => {
     let response: Promise<FakeResponse> | null = null;
     const pending: Promise<unknown>[] = [];
     for (const fn of listeners.get('fetch') ?? []) {

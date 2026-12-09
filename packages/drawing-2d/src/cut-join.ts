@@ -19,14 +19,9 @@
 import type { DrawingLine, DrawingPolygon, Point2D } from './types.js';
 import { JOIN_CONTACT, JOIN_TOL, joinPieces, onSegment, runsOf, segmentGrid, type Seg } from './cut-join-pieces.js';
 
-/** A stroked run of a cut polygon's outline (`DrawingPolygon.outline`): open, or a whole ring. */
-export interface OutlineRun {
-  points: Point2D[];
-  closed: boolean;
-}
+import type { LikeCutKey, OutlineRun } from './cut-join-types.js';
 
-/** What makes two cut polygons alike; `null` or `undefined` never joins the polygon. */
-export type LikeCutKey = (polygon: DrawingPolygon) => string | null | undefined;
+export type { LikeCutKey, OutlineRun } from './cut-join-types.js';
 
 const KIND_OF_CLASS: Readonly<Record<string, string>> = {
   IFCWALL: 'wall', IFCWALLSTANDARDCASE: 'wall', IFCWALLELEMENTEDCASE: 'wall',

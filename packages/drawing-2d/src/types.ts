@@ -8,7 +8,7 @@
 import type { LineCategory, VisibilityState } from './line-classification.js';
 import type { PlanSymbol } from './symbols/opening-symbols.js';
 import type { DoorOperationType, WindowPartitioningType } from './openings/operation-types.js';
-import type { OutlineRun } from './cut-join.js';
+import type { CutJoinOutline } from './cut-join-types.js';
 
 // VECTOR TYPES
 // ═══════════════════════════════════════════════════════════════════════════
@@ -24,7 +24,6 @@ export interface Vec3 {
   z: number;
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
 // ═══════════════════════════════════════════════════════════════════════════
 
 export type SectionAxis = 'x' | 'y' | 'z';
@@ -175,7 +174,7 @@ export interface DrawingLine {
 }
 
 /** A polygon from section cut (used for hatching) */
-export interface DrawingPolygon {
+export interface DrawingPolygon extends CutJoinOutline {
   /** 2D polygon geometry */
   polygon: Polygon2D;
   /** Source IFC entity expressId */
@@ -202,9 +201,6 @@ export interface DrawingPolygon {
    *  see-through hole. Carried only in `Drawing2D.layerBaseCutPolygons` (never in
    *  `cutPolygons`), so the flat 2D drawing / export / measure paths never see it. */
   isLayerBase?: boolean;
-  /** Set when this polygon joins a like cut polygon it touches (`joinLikeCuts`): the parts of its rings
-   *  that outline the joined region. Renderers stroke these instead of the rings (`cutOutlineRuns`). */
-  outline?: OutlineRun[];
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

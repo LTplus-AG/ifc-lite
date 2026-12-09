@@ -81,6 +81,7 @@ import { handleServerLoadAttempt } from './ingest/serverLoadAttempt.js';
 import { normalizedProcessedModel, type ModelLoadSource } from './ingest/processedModel.js';
 import { runProcessedModelLoad, servedModelParts, type ServedModelSink } from './ingest/processedModelLoad.js';
 
+import { prepareGlbViewerModel } from './ingest/glbTextureValidation.js';
 import { getMaxExpressId, getViewerSchemaVersion, parseIfcxViewerModel } from './ingest/viewerModelIngest.js';
 import { composeIfcxViewerModel, publishIfcxLayerStack } from './ingest/federatedIfcxComposition.js';
 import { isLandXmlFileName } from './ingest/landXmlSniff.js';

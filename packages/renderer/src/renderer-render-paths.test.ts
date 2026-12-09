@@ -3218,7 +3218,6 @@ describe('ambient occlusion post pass (#5384)', () => {
 
     it('encodes AO for visible point-cloud draws with EDL disabled (#12962)', () => {
         const h = makeHarness();
-        h.renderer['pointCloudInit'] = { format: 'rgba8unorm', sampleCount: 1 };
         h.renderer.setEdlOptions({ enabled: false });
         h.renderer.addPointClouds([{ expressId: 42, chunk: {
             pointCount: 1, positions: new Float32Array([0, 0, 0]),

@@ -21,7 +21,7 @@ export { RenderPipeline } from './pipeline.js';
 export { Camera } from './camera.js';
 // The MEASURED surface `getScene()` publishes — see its docs.
 export type { SceneContents } from './scene-contents.js';
-export { decodeSceneSnapshot, encodeSceneSnapshot, encodeSceneSnapshotInSlices, type SceneCaptureCallback, type SceneCaptureDrop, type SceneSnapshot } from './scene-snapshot.js';
+export { decodeSceneSnapshot, sceneSnapshotPolicyCompatible, type CompactSnapshotSource, type SceneCaptureCallback, type SceneCaptureDrop, type SceneSnapshot, type SceneSnapshotCompactPage } from './scene-snapshot.js'; export { encodeSceneSnapshot, encodeSceneSnapshotInSlices } from './scene-snapshot-encode.js';
 export { reorderSnapshotPieces } from './scene-snapshot-batches.js';
 export { appearanceSourceTriangle, expandAppearanceCorners, equivalentAppearanceGeometry } from './appearance-uvs.js';
 export { sameCompanionParts } from './appearance-companions.js';
@@ -219,10 +219,9 @@ import { batchEntityIdAnchor, batchHasColorOverride, packOverrideParams } from '
 import { XRayAlpha, XRayEpochTracker, type AlphaBatchLike } from './xray-alpha.js';
 import { PartialBatchRequests } from './partial-batch-requests.js';
 import { uploadIndividualMesh, type IndividualMeshFrame } from './individual-mesh-upload.js';
-import type { PointCloudRenderer, PointCloudAssetHandle, ResolvedPointCloudRenderOptions } from './pointcloud/point-cloud-renderer.js';
-import { snapshotPointCloudOptions } from './pointcloud/point-cloud-class-mask.js';
+import type { PointCloudRenderer, PointCloudAssetHandle, PointCloudRenderOptions } from './pointcloud/point-cloud-renderer.js';
 import type { RasterResolve } from './raster-resolve.js';
-import { pointCloudSupport, pointCloudsUnavailableError } from './point-cloud-support.js';
+import { createLazyDeviationComputer, createLazyPointCloudRenderer, mergePendingPointCloudOptions, pointCloudSupport } from './point-cloud-support.js';
 import {
     appendPointCloudChunk as appendPointCloudChunkImpl,
     beginPointCloudStream as beginPointCloudStreamImpl,
@@ -306,7 +305,7 @@ export class Renderer {
         radiusPx: 1,
         highQuality: true,
     };
-    private pointCloudRenderer: PointCloudRenderer | null = null; private pointCloudInit: { format: GPUTextureFormat; sampleCount: number } | null = null; private pendingPointCloudOptions: import('./pointcloud/point-cloud-renderer.js').PointCloudRenderOptions | null = null;
+    private pointCloudRenderer: PointCloudRenderer | null = null; private pendingPointCloudOptions: PointCloudRenderOptions | null = null;
     private pointCloudStreamEpoch = 0;
     private pointCloudStreamEpochs = new Map<number, number>(); // handle id → epoch; cleanup rebuilds `{ id }`, cleared per epoch
     private pointCloudNextHandleId = 1; // watermark carried across teardown() so a replacement never reissues an id
@@ -407,10 +406,10 @@ export class Renderer {
     private deviceLostListeners = new Set<(info: { message: string; reason: string }) => void>();
     private deviceLossSequence = 0;
     private readonly recovery = {
-        inFlight: null as Promise<DeviceRecoveryResult> | null, lostReferenceImages: false, quantizedBatchesRequested: false, omissions: new Set<DeviceRecoveryOmission>(), pointCloudOptions: null as Readonly<ResolvedPointCloudRenderOptions> | null, replacementLostInfo: null as { message: string; reason: string } | null, releasedRebuild: null as ReleasedSceneRebuild | null, initStartedGeneration: 0,
+        inFlight: null as Promise<DeviceRecoveryResult> | null, lostReferenceImages: false, quantizedBatchesRequested: false, omissions: new Set<DeviceRecoveryOmission>(), pointCloudOptions: null as PointCloudRenderOptions | null, replacementLostInfo: null as { message: string; reason: string } | null, releasedRebuild: null as ReleasedSceneRebuild | null, initStartedGeneration: 0,
     };
     /** BIM ↔ scan deviation: owns the compute pipeline + its BVH cache. Null under `@ifc-lite/renderer/core`. */
-    private readonly deviationComputer: DeviationComputer | null = pointCloudSupport()?.createDeviationComputer() ?? null;
+    private deviationComputer: DeviationComputer | null = pointCloudSupport()?.createDeviationComputer() ?? null;
     private readonly gaussianLayer = new GaussianSplatLayer({ lifetime: () => ({ ready: this.isReady(), lost: this.deviceLost, disposed: this.destroyed, generation: this.initGeneration }), // #8564
         device: () => this.getGPUDevice(), adapter: () => this.device.getAdapter(), modelTranslation: (i) => this.scene.getModelTranslation(i), requestRender: () => this.requestRender(),
         extentChanged: (b) => this.camera.setDepthOnlyBounds(b && { min: { x: b.min[0], y: b.min[1], z: b.min[2] }, max: { x: b.max[0], y: b.max[1], z: b.max[2] } }) }); // depth range only; never model/fit bounds
@@ -673,7 +672,6 @@ export class Renderer {
         this.depthProbe?.destroy(); this.depthProbe = FrameDepthProbe.forPipeline(this.device.getDevice(), this.pipeline);
         this.overlays.init(this.device.getDevice(), sceneFormat, this.pipeline.getSampleCount());
         this.referenceImages.init(this.device.getDevice(), sceneFormat, this.pipeline.getSampleCount());
-        this.pointCloudRenderer = null; this.pointCloudInit = { format: sceneFormat, sampleCount: this.pipeline.getSampleCount() };
         this.deviationComputer?.init(this.device.getDevice());
         this.camera.setAspect(width / height);
         this.pickingManager.setPickerFactory(() => this.ensurePicker());
@@ -1005,34 +1003,23 @@ export class Renderer {
         return this.picker;
     }
 
-    private ensurePointCloudRenderer(): PointCloudRenderer | null {
-        if (!this.pointCloudRenderer && this.pointCloudInit && this.device.isInitialized()) {
-            this.pointCloudRenderer = pointCloudSupport()?.createPointCloudRenderer(this.device.getDevice(), this.pointCloudInit.format, 'depth24plus-stencil8', this.pointCloudInit.sampleCount, this.pointCloudNextHandleId) ?? null;
-            if (this.pointCloudRenderer && this.pendingPointCloudOptions) this.pickSources.setPointCloudOptions(this.pointCloudRenderer, this.pendingPointCloudOptions);
-        }
-        return this.pointCloudRenderer;
+    private ensurePointCloudRenderer(): PointCloudRenderer {
+        return (this.pointCloudRenderer ??= createLazyPointCloudRenderer(this.device, this.pipeline, this.rasterResolve ? 'rgba16float' : null, this.deviceLost, this.pointCloudNextHandleId, this.pendingPointCloudOptions));
     }
-
     /** Replace the embedded clouds with single-chunk inline IFCx `assets` (`pcd::base64`, `points::array`, `points::base64`); streamed scans stay. */
     setPointClouds(assets: ReadonlyArray<PointCloudAsset>): void {
-        const pcr = this.ensurePointCloudRenderer();
-        if (!pcr) {
-            throw pointCloudSupport() ? new Error('Renderer not initialized. Call init() first.') : pointCloudsUnavailableError();
-        }
-        for (const asset of assets) pcr.setModelTranslation(asset.modelIndex ?? 0, this.scene.getModelTranslation(asset.modelIndex ?? 0));
-        if (!this.pickSources.setEmbeddedClouds(pcr, assets)) return;
+        const points = this.ensurePointCloudRenderer();
+        for (const asset of assets) points.setModelTranslation(asset.modelIndex ?? 0, this.scene.getModelTranslation(asset.modelIndex ?? 0));
+        if (!this.pickSources.setEmbeddedClouds(points, assets)) return;
         this.refreshPlacementBounds();
     }
 
     /** Append additional point clouds without clearing existing ones. */
     addPointClouds(assets: ReadonlyArray<PointCloudAsset>): void {
-        const pcr = this.ensurePointCloudRenderer();
-        if (!pcr) {
-            throw pointCloudSupport() ? new Error('Renderer not initialized. Call init() first.') : pointCloudsUnavailableError();
-        }
+        const points = this.ensurePointCloudRenderer();
         this.pickSources.noteEmbeddedChanged(); // first, so an upload that throws partway still counts
-        for (const asset of assets) pcr.setModelTranslation(asset.modelIndex ?? 0, this.scene.getModelTranslation(asset.modelIndex ?? 0));
-        pcr.addAssets(assets);
+        for (const asset of assets) points.setModelTranslation(asset.modelIndex ?? 0, this.scene.getModelTranslation(asset.modelIndex ?? 0));
+        points.addAssets(assets);
         this.modelBoundsTracker.expandForPointClouds();
         this.camera.setSceneBounds(this.modelBounds);
         this.requestRender();
@@ -1060,7 +1047,6 @@ export class Renderer {
      * chunks will arrive (currently a no-op but kept for symmetry).
      */
     beginPointCloudStream(meta: { expressId: number; ifcType?: string; modelIndex?: number }): PointCloudAssetHandle {
-        if (!pointCloudSupport()) throw pointCloudsUnavailableError();
         this.ensurePointCloudRenderer();
         return beginPointCloudStreamImpl(this as unknown as PointCloudStreamHost, meta);
     }
@@ -1100,8 +1086,9 @@ export class Renderer {
     }
 
     /** Apply rendering options (color mode, fixed override, point size). */
-    setPointCloudOptions(opts: import('./pointcloud/point-cloud-renderer.js').PointCloudRenderOptions): void {
-        this.pendingPointCloudOptions = { ...this.pendingPointCloudOptions, ...snapshotPointCloudOptions(opts) };
+    setPointCloudOptions(opts: PointCloudRenderOptions): void {
+        this.pendingPointCloudOptions = mergePendingPointCloudOptions(this.pendingPointCloudOptions, opts);
+        if (this.recovery.pointCloudOptions) this.recovery.pointCloudOptions = mergePendingPointCloudOptions(this.recovery.pointCloudOptions, opts);
         if (this.pointCloudRenderer) this.pickSources.setPointCloudOptions(this.pointCloudRenderer, opts);
         this.requestRender();
     }
@@ -1179,7 +1166,9 @@ export class Renderer {
      * `deviation/deviation-computer.ts` for the full contract.
      */
     async computeDeviations(opts: DeviationComputeOptions = {}): Promise<DeviationComputeResult> {
-        return this.requireDeviationComputer().compute(opts, this.deviationContext());
+        const computer = this.requireDeviationComputer();
+        if (!this.pointCloudRenderer && !this.deviceLost && this.pipeline && this.device.isInitialized()) this.ensurePointCloudRenderer();
+        return computer.compute(opts, this.deviationContext());
     }
 
     /** Read per-scan-asset signed-distance statistics after a completed run. */
@@ -1193,8 +1182,7 @@ export class Renderer {
     }
 
     private requireDeviationComputer(): DeviationComputer {
-        if (!this.deviationComputer) throw pointCloudsUnavailableError();
-        return this.deviationComputer;
+        return (this.deviationComputer ??= createLazyDeviationComputer(this.device, this.pipeline, this.deviceLost));
     }
 
     private readonly deviationContext = (): DeviationComputeContext => ({ device: this.device, scene: this.scene, pointCloudRenderer: this.pointCloudRenderer, requestRender: () => this.requestRender() });
@@ -3559,7 +3547,7 @@ export class Renderer {
         // Point cloud GPU resources
         this.pointCloudNextHandleId = this.pointCloudRenderer?.handleIds?.current() ?? this.pointCloudNextHandleId;
         this.pointCloudStreamEpoch++; this.pointCloudStreamEpochs.clear(); this.pointCloudRenderer?.clear(); this.pickSources.noteEmbeddedChanged([]);
-        this.pointCloudRenderer = null; this.pointCloudInit = null;
+        this.pointCloudRenderer = null;
 
         // BIM ↔ scan deviation pipeline + cached BVH GPU buffers.
         // Done before queue.destroy() so the GPU calls inside

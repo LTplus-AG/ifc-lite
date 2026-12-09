@@ -2,8 +2,6 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, you can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { PointCloudRenderOptions } from './point-cloud-renderer.js';
-
 /** Number of u32 words in the 256-bit LAS class-visibility mask. */
 export const CLASS_MASK_WORDS = 8;
 
@@ -23,12 +21,4 @@ export function normalizeClassMask(mask: number | ArrayLike<number> | undefined)
     if (Number.isFinite(word)) out[i] = word >>> 0;
   }
   return out;
-}
-
-/** Preserve the option values that setOptions would read before a cloud exists. */
-export function snapshotPointCloudOptions(opts: PointCloudRenderOptions): PointCloudRenderOptions {
-  const snapshot: PointCloudRenderOptions = Object.fromEntries(Object.entries(opts).filter(([, value]) => value !== undefined));
-  if (opts.classMask !== undefined) snapshot.classMask = normalizeClassMask(opts.classMask);
-  if (opts.deviationRange !== undefined) snapshot.deviationRange = { ...opts.deviationRange };
-  return snapshot;
 }

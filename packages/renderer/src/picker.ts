@@ -220,13 +220,13 @@ export class Picker {
     const l = needLanes ? (this.lanePass?.whenReady() ?? null) : null, i = needInstanced && !this.instancedPickDone ? this.instancedPickValidation : null;
     return !i && !l ? null : Promise.all([i, l]).then(() => undefined); }
 
-  /**
-   * Whether a pick can draw colour batches whole (#10264 S1). `withInstanced`:
-   * the scene also has instanced occurrences, which then must be drawable too,
-   * or the pass would be missing them rather than answering for them.
-   */
+  /** Whether a pick can draw colour batches whole (#10264 S1), including instanced occurrences when `withInstanced`. */
   canPickLanes(withInstanced: boolean): boolean {
     return !this.destroyed && this.lanePass?.ready === true && (!withInstanced || this.instancedPickReady);
+  }
+  async waitLanesReady(withInstanced: boolean): Promise<boolean> {
+    await this.waitForReady(true, withInstanced);
+    return this.canPickLanes(withInstanced);
   }
 
   /**

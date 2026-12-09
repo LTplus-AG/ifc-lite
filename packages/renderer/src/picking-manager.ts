@@ -122,8 +122,7 @@ export class PickingManager {
     private ensurePicker(): Picker | null { return this.picker ?? (this.picker = this.pickerFactory?.() ?? null); }
 
     /**
-     * Choose the route for a pick, shared by `pick()` and `pickRect()`, and
-     * hydrate the individual pick meshes when that is the route.
+     * Choose the route and hydrate individual pick meshes when needed.
      *
      * Both pick paths MUST route through this. `pickRect` used to read
      * `scene.getMeshes()` directly, which on a batched model is empty or
@@ -133,8 +132,7 @@ export class PickingManager {
     private pickRoute(options?: PickOptions): PickRoute {
         // Textured draws also keep separate GPU buffers and need pick-mesh hydration.
         if (this.scene.getBatchedMeshes().length === 0 && this.scene.getTexturedMeshes().length === 0) return 'gpu';
-        // No CPU pieces to hydrate from (or GPU-tessellated batches present): only the batches themselves can answer.
-        if (this.scene.isGeometryDataReleased() || this.scene.hasGpuTessellatedBatches?.()) return 'lanes';
+        if (this.requiresLanePick()) return 'lanes';
         const plan = planPickMeshHydration(this.scene, options);
         if (plan.overBudget) return 'lanes';
         return hydratePickMeshes(this.scene, plan, this.createMeshFromDataFn) ? 'gpu' : 'cpu';
@@ -171,6 +169,12 @@ export class PickingManager {
         };
     }
 
+    /** Released geometry, GPU-resident snapshots, and GPU-tessellated batches use the lane pass. */
+    private requiresLanePick(): boolean {
+        return this.scene.isGeometryDataReleased?.() === true || this.scene.isSceneSnapshotHydrating?.() === true
+            || this.scene.hasDirectSnapshot?.() === true || this.scene.hasGpuTessellatedBatches?.() === true;
+    }
+
     private pickerReady(picker: Picker, route: PickRoute): Promise<void> | null {
         return route === 'cpu' ? null : (picker.waitForReady?.(route === 'lanes', (this.scene.getInstancedTemplates?.()?.length ?? 0) > 0) ?? null);
     }
@@ -180,12 +184,12 @@ export class PickingManager {
         snapshot: RelativeToEyeSnapshot | undefined, options: PickOptions | undefined, route: PickRoute,
     ): Promise<PickRoute | null> {
         for (let next: Promise<void> | null = ready; next;) {
-            const rev = this.scene.getPickGeometryRevision?.(), released = this.scene.isGeometryDataReleased?.(), hadInst = (this.scene.getInstancedTemplates?.()?.length ?? 0) > 0;
+            const rev = this.scene.getPickGeometryRevision?.(), neededLanes = this.requiresLanePick(), hadInst = (this.scene.getInstancedTemplates?.()?.length ?? 0) > 0;
             const meshes = route === 'gpu' ? this.scene.getMeshes() : null;
             const meshCount = meshes?.length;
             await next;
             if (!this.isPickRequestCurrent(viewport, pickerEpoch, invalidationEpoch) || (snapshot && !isPointRteSnapshotCurrent(this.camera, snapshot))) return null;
-            const sceneChanged = this.scene.getPickGeometryRevision?.() !== rev || this.scene.isGeometryDataReleased?.() !== released;
+            const sceneChanged = this.scene.getPickGeometryRevision?.() !== rev || this.requiresLanePick() !== neededLanes;
             const currentMeshes = meshes ? this.scene.getMeshes() : null;
             const previousRoute = route;
             // Selection can retire hydrated meshes without advancing the geometry revision.

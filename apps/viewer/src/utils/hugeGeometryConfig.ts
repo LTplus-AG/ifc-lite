@@ -23,7 +23,7 @@ export function isPerfFlagOff(raw: unknown): boolean {
  * (`gpuInstancingConfig.ts`). Read once at renderer init.
  *
  * Precedence for each path: its own global or URL param, then this
- * umbrella, then its PostHog ramp (if it has one), then off. An explicit
+ * umbrella, then a PostHog value for ramp flags, then off. An explicit
  * `?perf.huge=1` therefore beats a ramp that is not (yet) on for this user,
  * and `?perf.huge=1&m6.hlod=0` or `&perf.gpuInstancing=0` turns one part off.
  */
@@ -32,10 +32,10 @@ export function isHugeGeometryEnabled(): boolean {
 }
 
 /**
- * A path's ramp flag with the umbrella's precedence: PostHog is consulted
- * only while the umbrella is off. `readFeatureFlag` is injectable for tests.
+ * A path flag with the umbrella's precedence: PostHog is consulted only for
+ * ramp entries while the umbrella is off. `readFeatureFlag` is injectable for tests.
  */
-export function readRampFlag(id: PerfFlagId, umbrellaOn: boolean, readFeatureFlag?: (key: string) => unknown): unknown {
+export function readPathFlag(id: PerfFlagId, umbrellaOn: boolean, readFeatureFlag?: (key: string) => unknown): unknown {
   return resolvePerfFlag(getPerfFlagDefinition(id), umbrellaOn ? () => undefined : readFeatureFlag);
 }
 

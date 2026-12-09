@@ -10,7 +10,7 @@
  */
 
 export { crsRequirements, diagnoseGeoreference, georeferencingLevels } from './diagnose.js';
-export { collectGeorefFacts, type CollectGeorefFactsOptions } from './facts-from-store.js';
+export { collectGeorefFacts, readModelTrueNorth, type CollectGeorefFactsOptions } from './facts-from-store.js';
 export type {
   CoordinateMagnitudes,
   CrsCatalog,

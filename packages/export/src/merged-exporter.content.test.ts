@@ -353,6 +353,29 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     }
   });
 
+  it.each([
+    ['$', '.MILLI.', '1.E-323'],
+    ['.MILLI.', '$', '1.E308'],
+  ])('writes unrepresentable scaled measures as zero without unifying them (#12720, %s ← %s)', async (target, source, raw) => {
+    const pset = guid('tiny');
+    const withLength = (tag: string, prefix: string, value: string) => [
+      ...building(tag, prefix),
+      `#20=IFCPROPERTYSINGLEVALUE('Width',$,IFCLENGTHMEASURE(${value}),$);`,
+      `#30=IFCPROPERTYSET('${pset}',$,'Pset_Length',$,(#20));`,
+      `#31=IFCRELDEFINESBYPROPERTIES('${guid(`rd${tag}`)}',$,$,$,(#6),#30);`,
+      `#40=IFCCARTESIANPOINT((${value},0.));`,
+      `#41=IFCQUANTITYLENGTH('Length',$,$,${value},$);`,
+    ];
+    const a = await model('a', withLength('a', target, '0.'));
+    const b = await model('b', withLength('b', source, raw));
+    const content = await mergeBothWriters([a, b], { unitReconciliation: 'normalize' });
+    expect(linesOf(content, 'IFCPROJECT')).toHaveLength(1);
+    expect(linesOf(content, 'IFCPROPERTYSET')).toHaveLength(2);
+    expect(linesOf(content, 'IFCPROPERTYSINGLEVALUE').at(-1)).toContain('IFCLENGTHMEASURE(0.)');
+    expect(linesOf(content, 'IFCCARTESIANPOINT').at(-1)).toContain('((0.,0.))');
+    expect(linesOf(content, 'IFCQUANTITYLENGTH').at(-1)).toContain(',0.,');
+  });
+
   /** A wall with Pset_Own (A = `value`), its member at `memberId`, as a re-export would number it. */
   const withPset = (tag: string, value: string, memberId: number) => [
     ...building(tag),

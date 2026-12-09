@@ -220,11 +220,11 @@ function scaleFiniteReal(value: number, factor: number): string {
 }
 
 /** Scale coordinate literals and leave references, strings and comments intact. */
-export function scaleNumberLiterals(text: string, factor: number): string {
+export function scaleNumberLiterals(text: string, factor: number, scaleReal = scaleFiniteReal): string {
   return mapOutsideStepStrings(text, (code) => code.replace(NUMBER_TOKEN_RE, (token) => {
     if (token.startsWith('#') || token.startsWith('/')) return token;
     const value = parseFloat(token);
-    return Number.isFinite(value) ? scaleFiniteReal(value, factor) : token;
+    return Number.isFinite(value) ? scaleReal(value, factor) : token;
   }));
 }
 
@@ -250,6 +250,7 @@ export function scaleTypedMeasures(
   volumeFactor: number,
   profileFactors?: ReadonlyMap<string, number>,
   preserveTrivia = false,
+  scaleReal = scaleFiniteReal,
 ): string {
   return mapOutsideStepStrings(text, (code) => code.replace(
     TYPED_MEASURE_RE,
@@ -260,25 +261,25 @@ export function scaleTypedMeasures(
         : kw === 'IFCVOLUMEMEASURE' ? volumeFactor
         : profileFactor(kw, profileFactors, lengthFactor);
       if (preserveTrivia && factor === 1) return full;
-      const scaled = scaleMeasureNumber(before, num, after, factor, preserveTrivia);
+      const scaled = scaleMeasureNumber(before, num, after, factor, preserveTrivia, scaleReal);
       return scaled === undefined ? full : `${keyword}${preserveTrivia ? separator : ''}(${scaled})`;
     },
   ));
 }
 
 /** Preserve surrounding comments, and whitespace when requested. */
-function scaleMeasureNumber(before: string, num: string, after: string, factor: number, preserveTrivia = false): string | undefined {
+function scaleMeasureNumber(before: string, num: string, after: string, factor: number, preserveTrivia: boolean, scaleReal: typeof scaleFiniteReal): string | undefined {
   const n = Number(num);
   if (!Number.isFinite(n)) return undefined;
   const value = n * factor;
-  const scaled = preserveTrivia && value === n ? num : scaleFiniteReal(n, factor);
+  const scaled = preserveTrivia && value === n ? num : scaleReal(n, factor);
   if (preserveTrivia) return `${before}${scaled}${after}`;
   return `${before.includes('/*') ? before : ''}${scaled}${after.includes('/*') ? after : ''}`;
 }
 
-function scaleScalarArg(arg: string, factor: number): string {
+function scaleScalarArg(arg: string, factor: number, scaleReal: typeof scaleFiniteReal): string {
   const match = BARE_MEASURE_RE.exec(arg);
-  return match ? scaleMeasureNumber(match[1], match[2], match[3], factor) ?? arg : arg;
+  return match ? scaleMeasureNumber(match[1], match[2], match[3], factor, false, scaleReal) ?? arg : arg;
 }
 
 /**
@@ -298,6 +299,7 @@ export function rescaleEntityLengths(
   profileFactors?: ReadonlyMap<string, number>,
   legacySchema?: 'IFC2X3',
   normalizeCell?: (cell: string, column: number, scale: (value: string) => string) => string,
+  scaleReal = scaleFiniteReal,
 ): string {
   if (lengthFactor === 1 && areaFactor === 1 && volumeFactor === 1 && !profileFactors?.size) return line;
   if (!Number.isFinite(lengthFactor)) return line;
@@ -337,7 +339,7 @@ export function rescaleEntityLengths(
       // DefiningValues / DefiningUnit and DefinedValues / DefinedUnit.
       for (const [values, unit] of [[2, 5], [3, 6]] as const) {
         if (args[values] !== undefined && !hasExplicitUnit(unit)) {
-          args[values] = scaleTypedMeasures(args[values], lengthFactor, areaFactor, volumeFactor, profileFactors, true);
+          args[values] = scaleTypedMeasures(args[values], lengthFactor, areaFactor, volumeFactor, profileFactors, true, scaleReal);
         }
       }
       return line.slice(0, bounds.open + 1) + args.join(',') + line.slice(bounds.close);
@@ -346,19 +348,19 @@ export function rescaleEntityLengths(
 
     if (!skipValues && hasStructural) {
       for (const idx of plan.listIdx) {
-        if (args[idx] !== undefined) args[idx] = scaleNumberLiterals(args[idx], lengthFactor);
+        if (args[idx] !== undefined) args[idx] = scaleNumberLiterals(args[idx], lengthFactor, scaleReal);
       }
       for (const idx of plan.scalarIdx) {
-        if (args[idx] !== undefined) args[idx] = scaleScalarArg(args[idx], lengthFactor);
+        if (args[idx] !== undefined) args[idx] = scaleScalarArg(args[idx], lengthFactor, scaleReal);
       }
       for (const idx of plan.areaIdx) {
-        if (args[idx] !== undefined) args[idx] = scaleScalarArg(args[idx], areaFactor);
+        if (args[idx] !== undefined) args[idx] = scaleScalarArg(args[idx], areaFactor, scaleReal);
       }
       for (const idx of plan.volumeIdx) {
-        if (args[idx] !== undefined) args[idx] = scaleScalarArg(args[idx], volumeFactor);
+        if (args[idx] !== undefined) args[idx] = scaleScalarArg(args[idx], volumeFactor, scaleReal);
       }
       for (const { index, measure } of plan.profileMeasures) {
-        if (args[index] !== undefined && BARE_MEASURE_RE.test(args[index])) args[index] = scaleScalarArg(args[index], profileFactor(measure, profileFactors, lengthFactor));
+        if (args[index] !== undefined && BARE_MEASURE_RE.test(args[index])) args[index] = scaleScalarArg(args[index], profileFactor(measure, profileFactors, lengthFactor), scaleReal);
       }
       inner = args.join(',');
     }
@@ -367,7 +369,7 @@ export function rescaleEntityLengths(
   // Typed measures live in property/quantity value slots (an IfcValue SELECT is
   // written with its explicit type). Skipped when the entity declares its own unit.
   if (!skipValues && /measure/i.test(inner)) {
-    const scale = (text: string) => scaleTypedMeasures(text, lengthFactor, areaFactor, volumeFactor, profileFactors, true);
+    const scale = (text: string) => scaleTypedMeasures(text, lengthFactor, areaFactor, volumeFactor, profileFactors, true, scaleReal);
     if (normalizeCell) {
       const args = splitTopLevelStepArguments(inner);
       // Frame RowCells as a record to preserve aggregate and cell trivia verbatim.

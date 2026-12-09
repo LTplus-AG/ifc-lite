@@ -31,7 +31,7 @@ import { placeObjectsForSchema } from './schema-ifc2x3-placements.js';
 import { getCompleteEntityIndex, getMaxExpressId, inSourceOrder, type CompleteEntityIndex, type ExportEntityRef } from './entity-iteration.js';
 import { bakeMutatedModels, mergeWarningLabel, needsBake } from './merged-bake.js';
 import type { StepGeoreferencingOptions } from './step-coordinate-options.js';
-import { rescaleEntityLengths } from './unit-normalize.js';
+import { rescaleEntityLengths, toStepRealScaled } from './unit-normalize.js';
 import { inheritedUnitLookup, type InheritedUnits } from './merged-inherited-units.js';
 import { readProfileProjectUnits } from './merged-profile-units.js';
 import { planInfrastructureUnify, resolvePrimaryContextState, unitScalesEqual, type PrimaryContextState } from './merged-context.js';
@@ -1126,8 +1126,11 @@ export class MergedExporter {
     else if (mode.normalized) {
       const type = entityRef.type.toUpperCase();
       const legacySchema = sourceSchema === 'IFC2X3' ? 'IFC2X3' : undefined;
+      // Preserve the writer's historical zero spelling for an unrepresentable product.
+      // Content comparison still uses the strict scaler so that zero cannot verify a match.
       finalText = mode.inheritedUnits.rescale(type, localId, entityText, finalText, (text, cells) =>
-        rescaleEntityLengths(text, type, mode.lengthFactor, mode.areaFactor, mode.volumeFactor, mode.profileFactors, legacySchema, cells));
+        rescaleEntityLengths(text, type, mode.lengthFactor, mode.areaFactor, mode.volumeFactor, mode.profileFactors, legacySchema, cells,
+          (value, factor) => toStepRealScaled(value * factor)));
     }
     if (converting) {
       // No `withheldRefIds` (6th arg), so `resolveUnrepresentedEntity` never omits here (#4206): the federated

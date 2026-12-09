@@ -56,7 +56,8 @@ export function factorsAreIdentity(factors: ContentUnitFactors | undefined): boo
 }
 
 export function usableContentUnitFactors(factors: ContentUnitFactors): boolean {
-  return [factors.length, factors.area, factors.volume].every(factor => Number.isFinite(factor) && factor > 0);
+  const usable = (factor: number) => Number.isFinite(factor) && factor > 0;
+  return [factors.length, factors.area, factors.volume, ...(factors.profileFactors?.values() ?? [])].every(usable);
 }
 
 /** Resolve area and volume with their declared unit, falling back to the corresponding power of length. */

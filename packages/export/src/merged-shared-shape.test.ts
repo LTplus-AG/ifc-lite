@@ -311,6 +311,13 @@ describe('a shared record that cannot take a shape is left alone (#12265)', () =
       expect(content).not.toContain('=IFCSHAPEASPECT(');
       expect(dangling(content)).toEqual([]);
     }
+    // A later wall whose shape differs is kept apart with that shape (#13040): the set still unifies, its aspect is withheld.
+    const { content } = await merge([file({ height: 5, extra: lining('$', '0000000000000000000RL1') }), later(3)]);
+    expect(content.match(/=IFCWALL\(/g)).toHaveLength(2);
+    expect(content.match(/=IFCPRODUCTDEFINITIONSHAPE\(/g)).toHaveLength(2);
+    expect(content.match(/=IFCDOORLININGPROPERTIES\(/g)).toHaveLength(1);
+    expect(content).not.toContain('=IFCSHAPEASPECT(');
+    expect(dangling(content)).toEqual([]);
   });
 });
 

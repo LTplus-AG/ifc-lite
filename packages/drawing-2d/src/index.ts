@@ -76,7 +76,8 @@ export { SectionCutter, cutMeshesStreaming, type StreamingSectionCutterOptions }
 // ═══════════════════════════════════════════════════════════════════════════
 
 export { PolygonBuilder, simplifyPolygon, polygonBounds } from './polygon-builder.js';
-export { joinLikeCuts, sameMaterialCutKey, cutOutlineRuns, type LikeCutKey, type OutlineRun } from './cut-join.js';
+export { joinLikeCuts, type LikeCutKey, type OutlineRun } from './cut-join.js';
+export { sameMaterialCutKey, cutOutlineRuns } from './cut-join-style.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // LINE MERGING
@@ -104,13 +105,10 @@ export { projectProfiles } from './profile-projector.js';
 export {
   classifyDepthRange,
   classifySegmentBand,
-  signedDepth,
-  signedAxisDepth,
   bandVisibility,
-  projectPointForPlane,
-  getViewDirectionForPlane,
   outlineToProjectionLines,
 } from './projection-bands.js';
+export { signedDepth, signedAxisDepth, projectPointForPlane, getViewDirectionForPlane } from './projection-depth.js';
 export type { ProjectionBand, ProjectionBandDepths } from './projection-bands.js';
 
 // Current-floor scoping + feature-element exclusion (issue #979 follow-up)

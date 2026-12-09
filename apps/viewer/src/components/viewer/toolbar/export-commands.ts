@@ -41,7 +41,7 @@ import { UsdExportDialog } from '../UsdExportDialog';
 import { RhinoExportCommand } from '../RhinoExportCommand';
 import { LandXmlTerrainExportCommand } from '../LandXmlTerrainExportCommand';
 import { PdfViewExportDialog } from '../PdfViewExportDialog';
-import { RenderStillExportDialog } from '../RenderStillExportDialog';
+import { RenderStillExportCommand } from '../RenderStillExportCommand';
 
 /** The CSV tables the exporter can emit. */
 export type CsvExportType = 'entities' | 'properties' | 'quantities' | 'spatial';
@@ -309,7 +309,7 @@ export const EXPORT_COMMANDS = [
     // A path-traced still of the current view (#12437), beside the PDF view export.
     id: 'render-still',
     kind: 'dialog',
-    Dialog: RenderStillExportDialog,
+    Dialog: RenderStillExportCommand,
     labelKey: 'exportCommands.renderStill.label',
     menuLabelKey: 'exportCommands.renderStill.menuLabel',
     tooltipKey: 'exportCommands.renderStill.tooltip',

@@ -164,21 +164,32 @@ export function packRevolvedSolids(inputs: readonly RevolvedInput[]): PackedRevo
     if (segs > MAX_REVOLVED_SEGMENTS) { fallbackIndices.push(i); continue; }
     const outer = ensureRingWinding2d(sanitizeRing2d(inp.outer), true);
     const outerCount = outer.length / 2;
-    if (outerCount < 3 || !hasNonDegenerateRingArea2d(outer)) { fallbackIndices.push(i); continue; }
+    if (outerCount < 3 || outerCount > MAX_SWEEP_POLY_VERTS || !hasNonDegenerateRingArea2d(outer)) {
+      fallbackIndices.push(i); continue;
+    }
     const outerBounds = ringBounds2d(outer);
     const holes: number[][] = [];
+    let totalPts = outerCount;
     let holeInvalid = false;
     for (const rawH of inp.holes ?? []) {
       if (rawH.length === 0) continue;
+      if (!inp.fullCircle) { holeInvalid = true; break; }
       const cleaned = sanitizeRing2d(rawH);
-      if (cleaned.length < 6 || !hasNonDegenerateRingArea2d(cleaned) || !isHoleStrictlyInsideOuter2d(cleaned, outer, outerBounds)) {
+      const hc = cleaned.length / 2;
+      if (
+        hc < 3
+        || holes.length + 1 > MAX_SWEEP_HOLES
+        || totalPts + hc > MAX_SWEEP_POLY_VERTS
+        || segs * (totalPts + hc) > MAX_SWEEP_THREAD_QUADS
+        || !hasNonDegenerateRingArea2d(cleaned)
+        || !isHoleStrictlyInsideOuter2d(cleaned, outer, outerBounds)
+      ) {
         holeInvalid = true; break;
       }
+      totalPts += hc;
       holes.push(ensureRingWinding2d(cleaned, false));
     }
-    let totalPts = outerCount;
-    for (const h of holes) totalPts += h.length / 2;
-    if (holeInvalid || totalPts > MAX_SWEEP_POLY_VERTS || (!inp.fullCircle && holes.length > 0) || holes.length > MAX_SWEEP_HOLES || segs * totalPts > MAX_SWEEP_THREAD_QUADS) {
+    if (holeInvalid || segs * totalPts > MAX_SWEEP_THREAD_QUADS) {
       fallbackIndices.push(i); continue;
     }
     const tris = segs * totalPts * 2 + (inp.fullCircle ? 0 : 2 * (outerCount - 2));

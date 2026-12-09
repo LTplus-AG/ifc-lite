@@ -165,8 +165,12 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) l
     for (var st: u32 = 0u; st < strips; st = st + 1u) {
       let stNext = (st + 1u) % frameCount;
       for (var rIdx: u32 = 0u; rIdx < totalRings; rIdx = rIdx + 1u) {
-        let rStart = select(hStarts[rIdx - 1u], 0u, rIdx == 0u);
-        let rCnt = select(hCounts[rIdx - 1u], outerCount, rIdx == 0u);
+        var rStart: u32 = 0u;
+        var rCnt: u32 = outerCount;
+        if (rIdx > 0u) {
+          rStart = hStarts[rIdx - 1u];
+          rCnt = hCounts[rIdx - 1u];
+        }
         for (var j: u32 = 0u; j < rCnt; j = j + 1u) {
           let jn = select(j + 1u, 0u, j + 1u == rCnt);
           let q0 = pts[rStart + j];

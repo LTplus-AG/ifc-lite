@@ -930,6 +930,20 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     const st2Off = 2 * 12;
     assert.equal(surf.frames3d.length, 6 * 12);
     assert.ok(Math.abs(Math.hypot(surf.frames3d[st2Off + 8]!, surf.frames3d[st2Off + 9]!, surf.frames3d[st2Off + 10]!) - Math.SQRT2) < 1e-4);
+
+    // Oversized outer + hole rings must fall back before O(N*M) hole-containment checks in both packers.
+    const ringCircle = (n: number, r: number, cx = 0) => Array.from({ length: n * 2 }, (_, k) => {
+      const a = (2 * Math.PI * Math.floor(k / 2)) / n;
+      return k % 2 === 0 ? cx + r * Math.cos(a) : r * Math.sin(a);
+    });
+    const bigOuter = ringCircle(2000, 10, 15);
+    const bigHole = ringCircle(2000, 5, 15);
+    const arbBig = gpuTess.packArbitraryExtrusions([{ entityId: 960, outer: bigOuter, holes: [bigHole], depth: 1, transform: IDENTITY_3X4 }]);
+    assert.equal(arbBig.count, 0);
+    assert.deepEqual(arbBig.fallbackIndices, [0]);
+    const revBig = gpuTess.packRevolvedSolids([{ entityId: 961, outer: bigOuter, holes: [bigHole], axisLocation: [0, 0, 0], axisDirection: [0, 1, 0], angle: Math.PI * 2, segments: 12, fullCircle: true, transform: IDENTITY_3X4 }]);
+    assert.equal(revBig.count, 0);
+    assert.deepEqual(revBig.fallbackIndices, [0]);
   });
 
   it('dispatches swept disks, revolved solids, and surface-curve sweeps with error-scope cleanup', async () => {

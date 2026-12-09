@@ -184,8 +184,12 @@ fn main(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index) l
       let s1 = sinPrecise(t1); let sh1 = sinPrecise(t1 * 0.5); let omc1 = 2.0 * sh1 * sh1;
 
       for (var rIdx: u32 = 0u; rIdx < totalRings; rIdx = rIdx + 1u) {
-        let rStart = select(hStarts[rIdx - 1u], 0u, rIdx == 0u);
-        let rCnt = select(hCounts[rIdx - 1u], outerCount, rIdx == 0u);
+        var rStart: u32 = 0u;
+        var rCnt: u32 = outerCount;
+        if (rIdx > 0u) {
+          rStart = hStarts[rIdx - 1u];
+          rCnt = hCounts[rIdx - 1u];
+        }
         let wFlip = flip != (!alongZ);
         for (var j: u32 = 0u; j < rCnt; j = j + 1u) {
           let jn = select(j + 1u, 0u, j + 1u == rCnt);

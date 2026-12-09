@@ -33,7 +33,16 @@ export interface AnnotationPickGlyph {
   anchored: boolean;
 }
 
-interface Candidate { depth: number; result: PickResult }
+interface Candidate { depth: number; result: PickResult & { worldXYZ: Vec3 } }
+
+function sameCandidates(previous: readonly Candidate[], next: readonly Candidate[]): boolean {
+  return previous.length === next.length && previous.every(({ depth, result }, i) => {
+    const current = next[i];
+    const { x, y, z } = current.result.worldXYZ;
+    return depth === current.depth && result.expressId === current.result.expressId
+      && result.worldXYZ.x === x && result.worldXYZ.y === y && result.worldXYZ.z === z;
+  });
+}
 export interface AnnotationPickSnapshot {
   hits: Candidate[];
   depth(point: Vec3): number;
@@ -184,6 +193,17 @@ export class AnnotationPicker {
       const p = triangle(corner(0,0),corner(1,0),corner(0,1)) ?? triangle(corner(1,0),corner(1,1),corner(0,1));
       if (p) add(glyph.ownerId,p,true);
     }
-    return { hits, depth, isCurrent: () => revision === this.revision };
+    return {
+      hits,
+      depth,
+      // Uploading the same overlays while the GPU reads the mesh depth must
+      // preserve the click. Actual changes to the hit stack still cancel it.
+      isCurrent: () => {
+        if (revision === this.revision) return true;
+        if (hits.length === 0) return false;
+        const current = this.pick(camera, x, y, width, height, options, clip);
+        return current !== null && sameCandidates(hits, current.hits);
+      },
+    };
   }
 }

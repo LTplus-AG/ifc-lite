@@ -64,3 +64,15 @@ for (const update of ['clear', 'replace'] as const) {
     });
   }
 }
+
+test('#12980 an equivalent overlay upload during GPU readback preserves the annotation hit', async () => {
+  const h = harness(false);
+  let finish!: (result: PickResult | null) => void;
+  h.setReadback(() => new Promise(resolve => { finish = resolve; }));
+  const pending = h.manager.pick(100, 100);
+  h.annotations.setLines({ origin: [0, 0, 0], localVertices: new Float32Array([-1, 0, 0, 1, 0, 0]), ownerIds: new Uint32Array([71]) }, true);
+  h.annotations.setFills([]);
+  finish({ expressId: 800, modelIndex: 2, worldXYZ: { x: 0, y: 0, z: -1 } });
+  assert.equal((await pending)?.expressId, 71);
+  assert.equal(h.readbacks(), 1);
+});

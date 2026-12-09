@@ -28,6 +28,14 @@ export function legacyManualChunk(id: string): string | undefined {
   return undefined;
 }
 
+/** Keep cache codecs lazy when eager code reaches the package via source fingerprints. */
+export const cacheIoChunkGroup = {
+  name: 'ifc-cache-io',
+  priority: 50,
+  includeDependenciesRecursively: false,
+  test: /\/packages\/cache\/src\/(?:reader|writer|adapt|sections\/(?!instanced-shards)[^/]+|workers\/geometry-compression-client)\.(?:ts|js)$/,
+};
+
 /**
  * tslib's helpers are shared by eager code (Radix's scroll lock) and by lazy
  * vendors (cesium via @swc/helpers, apache-arrow). Left unclaimed, the

@@ -56,9 +56,14 @@ export interface SparseLocalityWorkQueue {
  */
 export function createSparseLocalityQueue(
   workerCount: number,
-  postChunk: (workerIndex: number, sub: Uint32Array) => void,
+  postChunkRaw: (workerIndex: number, sub: Uint32Array) => void,
   onDrained: () => void,
+  /** Refills run from completion handlers, outside the caller's try/catch. */
+  onPostError: (err: unknown) => void = (err) => { throw err; },
 ): SparseLocalityWorkQueue {
+  const postChunk = (w: number, slice: Uint32Array) => {
+    try { postChunkRaw(w, slice); } catch (err) { onPostError(err); }
+  };
   const pending: Uint32Array[] = [];
   let head = 0;
   const inFlight = new Int32Array(Math.max(0, workerCount));
@@ -335,16 +340,17 @@ export function dispatchWorkerShardScans(
 /** Materialise a `File` into a `SharedArrayBuffer` on rare fallback paths. */
 const MATERIALIZE_CHUNK_BYTES = 64 << 20;
 
-async function materializeFileToSab(file: File): Promise<SharedArrayBuffer> {
-  if (typeof SharedArrayBuffer === 'undefined') {
-    throw new Error('SharedArrayBuffer is required for parallel geometry fallback');
-  }
+/** `null` once `cancelled()` (checked around every read): an aborted load stops reading the file. */
+async function materializeFileToSab(file: File, cancelled: () => boolean): Promise<SharedArrayBuffer | null> {
+  if (typeof SharedArrayBuffer === 'undefined') throw new Error('SharedArrayBuffer is required for parallel geometry fallback');
   // Fill the SAB from bounded slices: never the file twice (a whole-file ArrayBuffer and its copy) at once.
   const sab = new SharedArrayBuffer(file.size);
   const out = new Uint8Array(sab);
   for (let offset = 0; offset < file.size; offset += MATERIALIZE_CHUNK_BYTES) {
-    const end = Math.min(file.size, offset + MATERIALIZE_CHUNK_BYTES);
-    out.set(countCopy('source.oocFallbackSab', new Uint8Array(await file.slice(offset, end).arrayBuffer())), offset);
+    if (cancelled()) return null;
+    const bytes = new Uint8Array(await file.slice(offset, Math.min(file.size, offset + MATERIALIZE_CHUNK_BYTES)).arrayBuffer());
+    if (cancelled()) return null;
+    out.set(countCopy('source.oocFallbackSab', bytes), offset);
   }
   return sab;
 }
@@ -362,30 +368,21 @@ export function sparseLaunchRestarts(err: unknown, hasSharedBuffer: boolean): bo
 
 /**
  * Invoke `onSab` immediately when `existingSab` is ready, or materialise `file` once first and hand the new SAB to
- * `onMaterialized` (the host's parser reads it rather than the file a second time).
+ * `onMaterialized` (the host's parser reads it rather than the file a second time). A read or an `onSab` throw goes
+ * to `onError`; a `cancelled()` load stops reading and calls neither.
  */
 export function runWithMaterializedSab(
-  file: File | undefined,
-  existingSab: SharedArrayBuffer | null,
-  onSab: (sab: SharedArrayBuffer) => void,
-  onError: (err: Error) => void,
-  onMaterialized?: (sab: SharedArrayBuffer) => void,
+  file: File | undefined, existingSab: SharedArrayBuffer | null, onSab: (sab: SharedArrayBuffer) => void,
+  onError: (err: Error) => void, onMaterialized?: (sab: SharedArrayBuffer) => void, cancelled: () => boolean = () => false,
 ): void {
-  if (existingSab) {
-    onSab(existingSab);
-    return;
-  }
-  if (!file) {
-    onError(new Error('Parallel geometry fallback requires a SharedArrayBuffer or File source'));
-    return;
-  }
-  void materializeFileToSab(file).then(
-    (sab) => {
-      try { onMaterialized?.(sab); } catch (err) { console.warn('[stream][ooc] materialised-source callback failed:', err); }
-      onSab(sab);
-    },
-    (err) => { onError(err instanceof Error ? err : new Error(String(err))); },
-  );
+  if (existingSab) return onSab(existingSab);
+  if (!file) return onError(new Error('Parallel geometry fallback requires a SharedArrayBuffer or File source'));
+  const fail = (err: unknown) => onError(err instanceof Error ? err : new Error(String(err)));
+  void materializeFileToSab(file, cancelled).then((sab) => {
+    if (!sab) return;
+    try { onMaterialized?.(sab); } catch (err) { console.warn('[stream][ooc] materialised-source callback failed:', err); }
+    try { onSab(sab); } catch (err) { fail(err); }
+  }, fail);
 }
 
 /** Clamp a `[start, end)` file byte range and read `(offset, length)` from an `OutOfCoreByteSource`. */

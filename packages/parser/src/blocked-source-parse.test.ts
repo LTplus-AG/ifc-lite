@@ -5,6 +5,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { EntityExtractor } from './entity-extractor.js';
 import { BlockStore } from './block-store.js';
+import { scanColumnarEntities } from './entity-scanner.js';
 import { extractPropertiesOnDemand } from './columnar-parser.js';
 import { IfcParser } from './ifc-parser.js';
 import { LazyByTypeMap } from './lazy-by-type-map.js';
@@ -180,7 +181,6 @@ describe('ColumnarParser on blocked LZ4 IfcSourceBytes', () => {
     const corruptCases: Array<[number[], number, RegExp]> = [
       [[0x20, 0x41, 0x42], 10, /corrupt LZ4/],
       [[0xf0, 0xff], 10, /truncated literal length/],
-      [[0x11, 0x41], 1, /trailing match length without offset/],
       [[0x10, 0x41, 0x01], 10, /truncated match offset/],
       [[0x10, 0x41, 0x00, 0x00], 10, /invalid match offset/],
       [[0x10, 0x41, 0x05, 0x00], 10, /invalid match offset/],
@@ -197,6 +197,40 @@ describe('ColumnarParser on blocked LZ4 IfcSourceBytes', () => {
       });
       expect(() => bad.read(0, totalLen)).toThrow(re);
     }
+    // The last sequence's match-length nibble is ignored (LZ4 block format, end-of-block rule 1): [0x11, 0x41] is 'A'.
+    for (const token of [0x10, 0x11, 0x1f]) {
+      const lastOnly = new BlockStore({
+        blocks: Uint8Array.from([token, 0x41]), index: Uint32Array.from([0, 2]),
+        storedMask: Uint8Array.from([2]), blockSize: 16, totalLength: 1,
+      });
+      expect(Array.from(lastOnly.read(0, 1))).toEqual([0x41]);
+    }
+  });
+
+  it('treats an empty blocked-source pre-scan as complete instead of materializing the file (#13008)', async () => {
+    const raw = new TextEncoder().encode(SAMPLE_IFC);
+    const packed = packLz4Blocks(raw, 128);
+    const source = sourceBytesFromTransferable({ kind: 'blocked', ...packed, blockSize: 128, totalLength: raw.length, contentKey: 'test-empty-prescan' });
+    const materialize = vi.spyOn(source, 'materialize');
+    const empty = { ids: new Uint32Array(0), starts: new Uint32Array(0), lengths: new Uint32Array(0), oversizedIdCount: 3, malformedRecordCount: 0 };
+    const diagnostics: string[] = [];
+    const result = await scanColumnarEntities(source, { disableWorkerScan: true, preScannedEntityIndex: empty, onDiagnostic: (d) => diagnostics.push(d) });
+    expect(materialize).not.toHaveBeenCalled();
+    expect(result.oversizedIdCount).toBe(3);
+    expect(diagnostics.some((d) => /3/.test(d))).toBe(true);
+  });
+
+  it('keeps contiguous precedence when a duplicate id needs the comment fallback (#13008)', async () => {
+    const text = SAMPLE_IFC.replace('#200=IFCPRODUCTDEFINITIONSHAPE', "#300=IFCWALL(/*c*/'0000000000000000000300',$,'First',$,$,$,$,$);\n#300=IFCWALL('0000000000000000000301',$,'Second',$,$,$,$,$);\n#200=IFCPRODUCTDEFINITIONSHAPE");
+    const { raw, preScannedEntityIndex } = buildPreScannedIndex(text);
+    const packed = packLz4Blocks(raw, 128);
+    const blockedSource = sourceBytesFromTransferable({ kind: 'blocked', ...packed, blockSize: 128, totalLength: raw.length, contentKey: 'test-dup-comment' });
+    const parser = new IfcParser();
+    const contiguous = await parser.parseColumnar(raw.buffer.slice(0), { disableWorkerScan: true, preScannedEntityIndex });
+    const blocked = await parser.parseColumnar(blockedSource, { disableWorkerScan: true, preScannedEntityIndex });
+    expect(contiguous.entities.getName(300)).toBe('First');
+    expect(blocked.entities.getName(300)).toBe(contiguous.entities.getName(300));
+    expect(blocked.entities.getGlobalId(300)).toBe(contiguous.entities.getGlobalId(300));
   });
 
   it('matches contiguous parse with zero materialization, duplicate IDs, inline comments, escaped names, and SAB resident IfcSourceBytes', async () => {

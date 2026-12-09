@@ -136,17 +136,21 @@ export async function batchExtractRootMetadataFromBlockedSource(
       }
     }
 
-    const prevWinner = winnerIndex.get(ref.expressId);
-    if (prevWinner !== undefined && prevWinner > idx) continue;
-    winnerIndex.set(ref.expressId, idx);
-
     const schema = getRootAttrIndices(ref.type);
     const gidIndex = schema.known ? schema.globalId : 0;
     const nameIndex = schema.known ? schema.name : 2;
     const gidRange = gidIndex < 0 ? null : findQuotedAttrRange(rec, 0, rec.byteLength, gidIndex);
     const nameRange = nameIndex < 0 ? null : findQuotedAttrRange(rec, 0, rec.byteLength, nameIndex);
+    const commentSuspect = ((gidIndex >= 0 && gidRange === null) || (nameIndex >= 0 && nameRange === null)) && recordHasComment(rec);
 
-    if (((gidIndex >= 0 && gidRange === null) || (nameIndex >= 0 && nameRange === null)) && recordHasComment(rec)) {
+    // Duplicate ids: the contiguous path's comment fallback runs after its batch pass, so a comment-suspect row beats
+    // a plain one; within each kind the later row wins (columnar-parser-attributes.ts phases 4-5).
+    const rank = (commentSuspect ? total : 0) + idx;
+    const prevRank = winnerIndex.get(ref.expressId);
+    if (prevRank !== undefined && prevRank > rank) continue;
+    winnerIndex.set(ref.expressId, rank);
+
+    if (commentSuspect) {
       const attrs = (fallback ??= new EntityExtractor(source)).extractEntity(ref)?.attributes ?? [];
       const globalId = attrs[gidIndex];
       const name = attrs[nameIndex];

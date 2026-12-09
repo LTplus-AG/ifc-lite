@@ -95,7 +95,9 @@ function scanSingleWindow(
     const to = Math.min(bytes.length, rangeEnd + margin);
     const window = bytes.subarray(from, to);
     const shard = scan(window, rangeStart - from, rangeEnd - from);
-    if (to === bytes.length || isWindowScanComplete(window, shard, rangeStart - from)) return rebaseShardColumns(shard, from);
+    // At EOF no larger margin can change the result, but a malformed record still refuses the window, as it does mid-file.
+    if (to === bytes.length) return shard.malformedStarts?.length ? null : rebaseShardColumns(shard, from);
+    if (isWindowScanComplete(window, shard, rangeStart - from)) return rebaseShardColumns(shard, from);
     if (margin === maxMarginBytes) return null;
   }
 }

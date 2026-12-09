@@ -37,12 +37,8 @@ export function decompressLz4Block(input: Uint8Array, out: Uint8Array): number {
     for (let end = ip + litLen; ip < end; ) {
       out[op++] = input[ip++];
     }
-    if (ip >= iLen) {
-      if ((token & 0x0f) !== 0) {
-        throw new Error('LZ4 block corrupt: trailing match length without offset');
-      }
-      break;
-    }
+    // The last sequence is literals only; the LZ4 block format says to ignore its match-length nibble.
+    if (ip >= iLen) break;
 
     if (ip + 2 > iLen) {
       throw new Error('LZ4 block corrupt: truncated match offset');

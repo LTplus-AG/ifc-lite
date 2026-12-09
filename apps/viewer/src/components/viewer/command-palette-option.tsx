@@ -10,7 +10,7 @@ import { useTranslation } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { shortcutLabel, type KeyCommandId } from '@/lib/commands/shortcut-label';
 import { SURFACE_COMMANDS, type SurfaceCommandDefinition, type SurfaceCommandIdFor } from './surface-command-registry';
-import { EXPORT_SURFACE_COMMANDS } from './commandPaletteExports';
+import { EXPORT_SURFACE_COMMANDS, isPaletteExportOffered } from './commandPaletteExports';
 import type { Command } from './commandPaletteSearch';
 import type { CsvExportType, ExportCommandId } from './toolbar/export-commands';
 
@@ -27,12 +27,12 @@ function declaresPalette<Definition extends SurfaceCommandDefinition>(
 }
 
 function isExportPaletteId(id: string): id is ExportPaletteId {
-  return EXPORT_SURFACE_COMMANDS.some((command) => command.id === id);
+  return isPaletteExportOffered(id) && EXPORT_SURFACE_COMMANDS.some((command) => command.id === id);
 }
 
 function paletteDefinition(id: RegisteredPaletteId): SurfaceCommandDefinition {
   const command = SURFACE_COMMANDS.find((entry) => entry.id === id)
-    ?? EXPORT_SURFACE_COMMANDS.find((entry) => entry.id === id);
+    ?? (isPaletteExportOffered(id) ? EXPORT_SURFACE_COMMANDS.find((entry) => entry.id === id) : undefined);
   if (!command || !declaresPalette(command)) throw new Error(`${id} is not registered for palette`);
   return command;
 }

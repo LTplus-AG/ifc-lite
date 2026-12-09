@@ -18,9 +18,14 @@ const RENDER_BLOCKED_KEY = {
   empty: 'ribbon.view.renderBlockedEmpty',
 } as const satisfies Record<PhotorealBlocker, string>;
 
+/** A view Render mode cannot draw yet, in the user's language. */
+export function renderBlockedMessage(blocker: PhotorealBlocker): string {
+  return t(RENDER_BLOCKED_KEY[blocker]);
+}
+
 /** Why Render mode is off, as a toast: a view it cannot draw yet is info, a failure is an error. */
 function showRenderNotice(notice: PhotorealNotice): void {
-  if (notice.kind === 'blocked') toast.info(t(RENDER_BLOCKED_KEY[notice.blocker]));
+  if (notice.kind === 'blocked') toast.info(renderBlockedMessage(notice.blocker));
   else toast.error(t('ribbon.view.renderFailed', { reason: notice.message }));
 }
 // At load, not on first toggle: a session started from the palette or by

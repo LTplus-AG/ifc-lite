@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useState, useEffect } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import { prewarmAdapterWithTimeout } from '@ifc-lite/renderer/core';
 
 /**
@@ -51,10 +51,15 @@ let cachedProbe: {
   result: Promise<WebGPUStatus>;
   status: WebGPUStatus | null;
 } | undefined;
-const subscribers = new Set<(status: WebGPUStatus) => void>();
+const subscribers = new Set<() => void>();
 
-function publish(status: WebGPUStatus): void {
-  for (const subscriber of subscribers) subscriber(status);
+function subscribe(notify: () => void) {
+  subscribers.add(notify);
+  return () => { subscribers.delete(notify); };
+}
+
+function publish(): void {
+  for (const notify of subscribers) notify();
 }
 
 export function getWebGPUStatus(): WebGPUStatus {
@@ -93,11 +98,11 @@ function probeWebGPU(force = false): Promise<WebGPUStatus> {
   })();
   const entry = { gpu, secureContext, result, status: null as WebGPUStatus | null };
   cachedProbe = entry;
-  publish(CHECKING_STATUS);
+  publish();
   void result.then((status) => {
     if (cachedProbe !== entry) return;
     entry.status = status;
-    publish(status);
+    publish();
   });
   return result;
 }
@@ -124,14 +129,7 @@ export function retryWebGPU(): Promise<WebGPUStatus> {
  * - Driver issues can prevent adapter creation even with WebGPU support
  */
 export function useWebGPU(): WebGPUStatus {
-  const [status, setStatus] = useState<WebGPUStatus>(CHECKING_STATUS);
-
-  useEffect(() => {
-    subscribers.add(setStatus);
-    setStatus(getWebGPUStatus());
-    void probeWebGPU();
-    return () => { subscribers.delete(setStatus); };
-  }, []);
-
+  const status = useSyncExternalStore(subscribe, getWebGPUStatus, () => CHECKING_STATUS);
+  useEffect(() => { void probeWebGPU(); }, []);
   return status;
 }

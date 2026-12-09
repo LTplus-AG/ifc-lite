@@ -11,7 +11,10 @@ const tsxCli = process.env.TSX_CLI ?? fileURLToPath(new URL('../node_modules/tsx
 const traceTest = fileURLToPath(new URL('../tests/benchmark/load-trace-metrics.test.ts', import.meta.url));
 
 test('PR #13126: node test suite runs load trace metric branch coverage', () => {
-  const result = spawnSync(process.execPath, [tsxCli, '--test', traceTest], { encoding: 'utf8' });
+  // A nested runner inherits NODE_TEST_CONTEXT and then reports to this parent over a
+  // binary channel instead of stdout, so drop it and ask for the spec reporter.
+  const { NODE_TEST_CONTEXT: _parent, ...env } = process.env;
+  const result = spawnSync(process.execPath, [tsxCli, '--test', '--test-reporter=spec', traceTest], { encoding: 'utf8', env });
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
   assert.match(result.stdout, /first batch wait uses the normal pool epoch/);
   assert.match(result.stdout, /first batch wait uses claim to first received batch/);

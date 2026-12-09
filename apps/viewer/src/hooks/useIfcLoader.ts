@@ -1421,8 +1421,7 @@ export function useIfcLoader() {
       const ADAPTIVE_SYNC_THRESHOLD_MB = ADAPTIVE_SYNC_THRESHOLD_BYTES / (1024 * 1024);
       const sourceFingerprint = createSourceFingerprintCell(sharedSource, useParserWorker);
       const fastRun = geometryKernel.kind === 'exact' ? claimFastGeometry(file, geometryProcessor.meshingSettings(), { target: target.kind, sourceIsFile: loadedBufferByteLength === file.size, compactRecords: isCompactCellSize(geometryProcessor.compactCellSize) }) : null;
-      if (fastRun) trace.milestone('geometry.fastPathClaim');
-      let fastPathUsed = fastRun !== null;
+      if (fastRun) trace.milestone('geometry.fastPathClaim'); // the benchmark's fast-path wait starts here
       const geometryWillEmitEntityIndex =
         !fastRun && useParserWorker && canRunWorkerPool()
         && fileSizeMB >= ADAPTIVE_SYNC_THRESHOLD_MB && geometryKernel.kind === 'exact';
@@ -1587,7 +1586,6 @@ export function useIfcLoader() {
           processor: geometryProcessor, view: geometryView, fileSizeMB, stallPhaseHandle,
           existingSab: sharedSource ?? undefined, sharedRtcOffset: target.kind === 'federated' ? target.sharedRtcOffset : undefined,
           onEntityIndex: parserEntityIndexHandoff, sourceFingerprint, trace, modelId, activity, fastRun,
-          onFastPathFallback: () => { fastPathUsed = false; },
         });
 
         while (true) {
@@ -1667,7 +1665,6 @@ export function useIfcLoader() {
             }
             case 'batch': {
               batchCount++;
-              if (fastPathUsed && batchCount === 1) trace.milestone('geometry.fastPathFirstBatch');
 
               // #1781: resolve external texture references against the decoded
               // .ifcZIP sibling images BEFORE the meshes fan out to the

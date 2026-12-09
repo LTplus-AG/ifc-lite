@@ -28,6 +28,7 @@ import { forwardEntityIndexTo } from '../entityIndexHandoff.js';
 import { createModelLoadActivity } from '../modelLoadCanceller.js';
 import { adaptiveGeometryOptions } from './adaptiveGeometryOptions.js';
 import { beginGeometryKernel, openGeometryEvents, type GeometryEventRequest } from './geometryEventSource.js';
+import type { FastGeometryRun } from './fastPath.js';
 
 const MIB = 1024 * 1024;
 const TIERS = { meshOnlyEnabled: true, minSize: 10 * MIB, maxSourceSize: 150 * MIB, maxMeshOnlySize: 400 * MIB };
@@ -127,6 +128,44 @@ describe('#7955 M2-C geometry event source', () => {
       workerCountOverride: getGeomWorkerOverride(),
       trace: input.trace,
     }));
+  });
+
+  it('marks the fast-path first batch on the load trace once (#13126)', async () => {
+    const marks: string[] = [];
+    const trace = { milestone: (name: string) => marks.push(name) } as unknown as GeometryEventRequest['trace'];
+    const batch = { type: 'batch', meshes: [] } as unknown as StreamingGeometryEvent;
+    const fastRun = {
+      events: (async function* () { yield { type: 'start', totalEstimate: 1 } as StreamingGeometryEvent; yield batch; yield batch; })(),
+      cancel() {},
+    } as unknown as FastGeometryRun;
+    const kernel = beginGeometryKernel(undefined, { kind: 'primary' }, () => {}, { hasSourceBytes: false });
+
+    await drain(openGeometryEvents(kernel, { ...request('m'), trace, fastRun }));
+
+    assert.deepEqual(marks, ['geometry.fastPathFirstBatch']);
+  });
+
+  it('a fast-path claim that falls back marks no fast-path first batch (#13126)', async (t) => {
+    const marks: string[] = [];
+    const trace = { milestone: (name: string) => marks.push(name) } as unknown as GeometryEventRequest['trace'];
+    const input: GeometryEventRequest = {
+      ...request('m'),
+      trace,
+      fastRun: {
+        events: { [Symbol.asyncIterator]: () => ({ next: () => Promise.reject(new Error('spare died')) }) },
+        cancel() {},
+      } as unknown as FastGeometryRun,
+    };
+    t.mock.method(console, 'warn', () => {});
+    t.mock.method(input.processor, 'processAdaptive', async function* () {
+      yield { type: 'batch', meshes: [] } as unknown as StreamingGeometryEvent;
+    });
+    const kernel = beginGeometryKernel(undefined, { kind: 'primary' }, () => {}, { hasSourceBytes: false });
+
+    const events = await drain(openGeometryEvents(kernel, input));
+
+    assert.equal(events.length, 1, 'the fallback pipeline still delivers its batch');
+    assert.deepEqual(marks, []);
   });
 
   it('refused products never appear in any batch and are listed with code and origin', async () => {

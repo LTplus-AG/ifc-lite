@@ -46,8 +46,6 @@ export interface GeometryEventRequest {
   activity: { interrupt?: () => void; fail(message: string): string };
   /** A small-file fast-path run started at the pick (fastPath.ts); its events replace the pool's. */
   fastRun?: FastGeometryRun | null;
-  /** Called when a claimed spare fails before its first event and the normal pipeline takes over. */
-  onFastPathFallback?: () => void;
 }
 
 /** The kernel one load runs on, decided before any work. */
@@ -104,13 +102,25 @@ export function beginGeometryKernel(
 
 export function openGeometryEvents(kernel: GeometryKernelLoad, request: GeometryEventRequest): AsyncIterable<StreamingGeometryEvent> {
   if (kernel.events) return kernel.events(request);
-  if (request.fastRun) return fastGeometryEvents(
-    request.fastRun,
-    () => adaptiveEvents(request),
-    request.signal,
-    request.onFastPathFallback,
-  );
+  if (request.fastRun) return fastPathEvents(request, request.fastRun);
   return adaptiveEvents(request);
+}
+
+/**
+ * The fast-path run's events, with its first batch marked on the load trace so
+ * the benchmark can time the wait from the loader's claim mark. A spare that
+ * falls back to the normal pipeline never marks a fast-path first batch.
+ */
+async function* fastPathEvents(request: GeometryEventRequest, run: FastGeometryRun): AsyncGenerator<StreamingGeometryEvent> {
+  let fastBatchPending = true;
+  const events = fastGeometryEvents(run, () => adaptiveEvents(request), request.signal, () => { fastBatchPending = false; });
+  for await (const event of events) {
+    if (fastBatchPending && event.type === 'batch') {
+      fastBatchPending = false;
+      request.trace?.milestone('geometry.fastPathFirstBatch');
+    }
+    yield event;
+  }
 }
 
 function adaptiveEvents(request: GeometryEventRequest): AsyncIterable<StreamingGeometryEvent> {

@@ -252,6 +252,27 @@ fn sweep_profile_along_frames(
         return Ok(Mesh::new());
     }
 
+    // Normalize loop windings so outer is CCW and every hole is CW.
+    // Side walls assume CCW outer / CW holes for outward normals, and
+    // `Profile2D::triangulate` emits CCW cap triangles in 2D regardless of
+    // input loop orientation; without normalizing here, a CW outer curve (or
+    // CCW hole) builds inside-out side walls that clash with the caps.
+    let needs_orient = crate::bool2d::compute_signed_area(&profile.outer) < 0.0
+        || profile
+            .holes
+            .iter()
+            .any(|h| crate::bool2d::compute_signed_area(h) > 0.0);
+    let oriented: std::borrow::Cow<'_, Profile2D> = if needs_orient {
+        let mut normalized = Profile2D::new(crate::bool2d::ensure_ccw(&profile.outer));
+        for hole in &profile.holes {
+            normalized.add_hole(crate::bool2d::ensure_cw(hole));
+        }
+        std::borrow::Cow::Owned(normalized)
+    } else {
+        std::borrow::Cow::Borrowed(profile)
+    };
+    let profile = oriented.as_ref();
+
     // Loop slices in triangulation order: outer first, then each hole.
     let loops: Vec<&[nalgebra::Point2<f64>]> = std::iter::once(profile.outer.as_slice())
         .chain(profile.holes.iter().map(|h| h.as_slice()))

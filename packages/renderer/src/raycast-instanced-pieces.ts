@@ -54,7 +54,7 @@ export function pushInstancedPiecesOnRay(scene: RaycastScene, ray: Ray, options:
         if (!isEntityVisible(eid, options?.hiddenIds, options?.isolatedIds)) continue;
         const bounds = scene.getInstancedEntityBounds(eid);
         if (!bounds || !rayHitsBounds(ray, bounds)) continue;
-        const pieces = scene.getInstancedMeshDataPieces(eid);
+        const pieces = scene.getVisibleInstancedMeshDataPieces ? scene.getVisibleInstancedMeshDataPieces(eid) : scene.getInstancedMeshDataPieces(eid);
         if (!pieces) continue;
         // Key by piece INDEX, not buffer sizes: an entity can have several
         // sub-pieces with identical position/index lengths, which a

@@ -60,7 +60,7 @@ export interface QueuePolicy {
      */
     failFastJobs: string[];
   };
-  batching: { maxSize: number; adaptiveBelowFailureRate: number; parallel: number };
+  batching: { maxSize: number; minSize: number; adaptiveBelowFailureRate: number; parallel: number };
   singletons: { paths: string[] };
   failure: {
     rerunFlakeOnce: boolean;
@@ -226,7 +226,7 @@ export function parsePolicyData(data: unknown): QueuePolicy {
     ['require_review_posted_at_head', 'viewer_selection_status', 'coderabbit_blocking', 'workflow_changes'],
   );
   const queueRef = obj(root.queue_ref, '$.queue_ref', ['prefix', 'required_checks', 'batch_timeout_min'], ['fail_fast_jobs']);
-  const batching = obj(root.batching, '$.batching', ['max_size', 'adaptive_below_failure_rate', 'parallel']);
+  const batching = obj(root.batching, '$.batching', ['max_size', 'adaptive_below_failure_rate', 'parallel'], ['min_size']);
   const singletons = obj(root.singletons, '$.singletons', ['paths']);
   const failure = obj(
     root.failure,
@@ -265,6 +265,8 @@ export function parsePolicyData(data: unknown): QueuePolicy {
   }
 
   const maxSize = int(batching.max_size, '$.batching.max_size', 1);
+  const minSize = batching.min_size === undefined ? 1 : int(batching.min_size, '$.batching.min_size', 1);
+  if (minSize > maxSize) throw new PolicyError('$.batching.min_size', 'must be <= max_size');
   const weeklyCron = str(train.weekly_cron, '$.train.weekly_cron');
   if (weeklyCron.trim().split(/\s+/).length !== 5) {
     throw new PolicyError('$.train.weekly_cron', 'expected a five-field cron expression');
@@ -313,6 +315,7 @@ export function parsePolicyData(data: unknown): QueuePolicy {
     },
     batching: {
       maxSize,
+      minSize,
       adaptiveBelowFailureRate: ratio(batching.adaptive_below_failure_rate, '$.batching.adaptive_below_failure_rate'),
       parallel: int(batching.parallel, '$.batching.parallel', 1),
     },

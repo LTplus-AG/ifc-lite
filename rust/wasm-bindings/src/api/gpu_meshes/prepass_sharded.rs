@@ -8,6 +8,7 @@
 //! sharded pre-pass entry (`buildPrePassStreamingSharded`) lives in
 //! `prepass_owned_columns.rs`; its serial twin lives in `prepass.rs`.
 
+use super::prepass_styles::styles_payload_with_flat;
 use crate::api::IfcAPI;
 use wasm_bindgen::prelude::*;
 
@@ -55,11 +56,8 @@ pub(super) fn set_stream_meta_props(
     crate::api::set_js_prop(obj, "unitScale", &stream_meta_unit_scale(meta).into());
     crate::api::set_js_prop(obj, "unitRefused", &meta.length_unit_refused.is_some().into());
     crate::api::set_js_prop(obj, "planeAngleToRadians", &meta.plane_angle_to_radians.into());
-    let rtc_arr = js_sys::Float64Array::new_with_length(3);
     let (rtc_x, rtc_y, rtc_z) = meta.frame.rtc_offset();
-    rtc_arr.set_index(0, rtc_x);
-    rtc_arr.set_index(1, rtc_y);
-    rtc_arr.set_index(2, rtc_z);
+    let rtc_arr = js_sys::Float64Array::from([rtc_x, rtc_y, rtc_z].as_slice());
     crate::api::set_js_prop(obj, "rtcOffset", &rtc_arr);
     crate::api::set_js_prop(obj, "needsShift", &meta.frame.needs_shift().into());
     match meta.building_rotation {
@@ -78,12 +76,14 @@ pub(super) fn set_stream_meta_props(
 
 /// Byte offsets as a `Uint32Array` (shard offsets fit the u32 column ceiling).
 fn offsets_u32(offsets: &[usize]) -> js_sys::Uint32Array {
-    let out = js_sys::Uint32Array::new_with_length(offsets.len() as u32);
-    for (i, &offset) in offsets.iter().enumerate() {
-        debug_assert!(offset <= u32::MAX as usize, "shard offset exceeds the u32 column ceiling");
-        out.set_index(i as u32, offset as u32);
-    }
-    out
+    let offsets: Vec<u32> = offsets
+        .iter()
+        .map(|&offset| {
+            debug_assert!(offset <= u32::MAX as usize, "shard offset exceeds the u32 column ceiling");
+            offset as u32
+        })
+        .collect();
+    js_sys::Uint32Array::from(offsets.as_slice())
 }
 
 #[wasm_bindgen]
@@ -153,16 +153,18 @@ impl IfcAPI {
         let handoff = scan.handoff;
         let oversized_id_starts = scan.refusals;
 
-        let n = records.len() as u32;
-        let ids = js_sys::Uint32Array::new_with_length(n);
-        let starts = js_sys::Uint32Array::new_with_length(n);
-        let lengths = js_sys::Uint32Array::new_with_length(n);
-        for (i, &(id, s, e)) in records.iter().enumerate() {
-            let i = i as u32;
-            ids.set_index(i, id);
-            starts.set_index(i, s as u32);
-            lengths.set_index(i, (e - s) as u32);
+        let n = records.len();
+        let mut ids_buf = Vec::with_capacity(n);
+        let mut starts_buf = Vec::with_capacity(n);
+        let mut lengths_buf = Vec::with_capacity(n);
+        for &(id, s, e) in &records {
+            ids_buf.push(id);
+            starts_buf.push(s as u32);
+            lengths_buf.push((e - s) as u32);
         }
+        let ids = js_sys::Uint32Array::from(ids_buf.as_slice());
+        let starts = js_sys::Uint32Array::from(starts_buf.as_slice());
+        let lengths = js_sys::Uint32Array::from(lengths_buf.as_slice());
 
         let result = js_sys::Object::new();
         crate::api::set_js_prop(&result, "ids", &ids);
@@ -243,26 +245,26 @@ impl IfcAPI {
         let finishes = ifc_lite_processing::prepass::resolve_geometry_finishes(&styled, &mut decoder);
 
         self.collect_pipeline_refusals(&decoder);
-        let orphan_ids = js_sys::Uint32Array::new_with_length(orphan.len() as u32);
-        let orphan_colors = js_sys::Float32Array::new_with_length((orphan.len() * 4) as u32);
-        for (i, (&id, color)) in orphan.iter().enumerate() {
-            orphan_ids.set_index(i as u32, id);
-            for (j, &c) in color.iter().enumerate() {
-                orphan_colors.set_index((i * 4 + j) as u32, c);
-            }
+        let mut orphan_ids_buf = Vec::with_capacity(orphan.len());
+        let mut orphan_colors_buf = Vec::with_capacity(orphan.len() * 4);
+        for (&id, color) in &orphan {
+            orphan_ids_buf.push(id);
+            orphan_colors_buf.extend_from_slice(color);
         }
-        let geom_ids = js_sys::Uint32Array::new_with_length(geom.len() as u32);
-        let geom_colors = js_sys::Float32Array::new_with_length((geom.len() * 4) as u32);
-        let geom_finishes = js_sys::Float32Array::new_with_length((geom.len() * 2) as u32);
-        for (i, (&id, info)) in geom.iter().enumerate() {
-            geom_ids.set_index(i as u32, id);
-            for (j, &c) in info.color.iter().enumerate() {
-                geom_colors.set_index((i * 4 + j) as u32, c);
-            }
+        let orphan_ids = js_sys::Uint32Array::from(orphan_ids_buf.as_slice());
+        let orphan_colors = js_sys::Float32Array::from(orphan_colors_buf.as_slice());
+        let mut geom_ids_buf = Vec::with_capacity(geom.len());
+        let mut geom_colors_buf = Vec::with_capacity(geom.len() * 4);
+        let mut geom_finishes_buf = Vec::with_capacity(geom.len() * 2);
+        for (&id, info) in &geom {
+            geom_ids_buf.push(id);
+            geom_colors_buf.extend_from_slice(&info.color);
             let finish = ifc_lite_processing::prepass::finish_to_wire(finishes.get(&id).copied());
-            geom_finishes.set_index((i * 2) as u32, finish[0]);
-            geom_finishes.set_index((i * 2 + 1) as u32, finish[1]);
+            geom_finishes_buf.extend_from_slice(&finish);
         }
+        let geom_ids = js_sys::Uint32Array::from(geom_ids_buf.as_slice());
+        let geom_colors = js_sys::Float32Array::from(geom_colors_buf.as_slice());
+        let geom_finishes = js_sys::Float32Array::from(geom_finishes_buf.as_slice());
         let result = js_sys::Object::new();
         crate::api::set_js_prop(&result, "orphanIds", &orphan_ids);
         crate::api::set_js_prop(&result, "orphanColors", &orphan_colors);
@@ -370,45 +372,6 @@ impl IfcAPI {
         self.collect_pipeline_refusals(&decoder);
         Ok(styles_payload_with_flat((style_ids, style_colors, style_finishes), &resolved).into())
     }
-}
-
-/// Serialize a [`ResolvedPrepass`] into the flat `styles` wire payload
-/// (styleIds/styleColors/styleFinishes/voidKeys/voidCounts/voidValues/materialElementIds/
-/// materialColorCounts/materialColors). Shared by the serial pre-pass's
-/// styles event and the sharded finalize so the two cannot drift.
-#[inline(never)]
-pub(super) fn styles_payload(
-    resolved: &ifc_lite_processing::prepass::ResolvedPrepass,
-    geometry_finishes: &rustc_hash::FxHashMap<u32, ifc_lite_processing::style::SpecularMaterial>,
-    decoder: &mut ifc_lite_core::EntityDecoder,
-) -> js_sys::Object {
-    let flat =
-        ifc_lite_processing::prepass::flat_styles_with_finishes(resolved, geometry_finishes, decoder);
-    styles_payload_with_flat(flat, resolved)
-}
-
-/// [`styles_payload`] with the style columns precomputed (the sharded
-/// finalize computes them via the column-based flatten).
-#[inline(never)]
-pub(super) fn styles_payload_with_flat(
-    (style_ids_vec, style_colors_vec, style_finishes_vec): (Vec<u32>, Vec<u8>, Vec<f32>),
-    resolved: &ifc_lite_processing::prepass::ResolvedPrepass,
-) -> js_sys::Object {
-    let (void_keys_vec, void_counts_vec, void_values_vec) =
-        ifc_lite_processing::prepass::flat_voids(&resolved.void_index);
-    let (mat_ids_vec, mat_counts_vec, mat_colors_vec) =
-        ifc_lite_processing::prepass::flat_material_colors(&resolved.element_material_colors);
-    let result = js_sys::Object::new();
-    crate::api::set_js_prop(&result, "styleIds", &js_sys::Uint32Array::from(style_ids_vec.as_slice()));
-    crate::api::set_js_prop(&result, "styleColors", &js_sys::Uint8Array::from(style_colors_vec.as_slice()));
-    crate::api::set_js_prop(&result, "styleFinishes", &js_sys::Float32Array::from(style_finishes_vec.as_slice()));
-    crate::api::set_js_prop(&result, "voidKeys", &js_sys::Uint32Array::from(void_keys_vec.as_slice()));
-    crate::api::set_js_prop(&result, "voidCounts", &js_sys::Uint32Array::from(void_counts_vec.as_slice()));
-    crate::api::set_js_prop(&result, "voidValues", &js_sys::Uint32Array::from(void_values_vec.as_slice()));
-    crate::api::set_js_prop(&result, "materialElementIds", &js_sys::Uint32Array::from(mat_ids_vec.as_slice()));
-    crate::api::set_js_prop(&result, "materialColorCounts", &js_sys::Uint32Array::from(mat_counts_vec.as_slice()));
-    crate::api::set_js_prop(&result, "materialColors", &js_sys::Uint8Array::from(mat_colors_vec.as_slice()));
-    result
 }
 
 #[cfg(test)]

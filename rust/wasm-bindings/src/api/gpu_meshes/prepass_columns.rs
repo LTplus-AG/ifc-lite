@@ -76,6 +76,7 @@ pub(super) fn emit_columns(
     content: &[u8],
     discovery: &super::prepass_discovery::ColumnsDiscovery,
     decoder: &mut EntityDecoder<'_>,
+    key_plan_capped: bool,
 ) -> Result<ifc_lite_processing::discovery::TypeGeometryPlan, JsValue> {
     // (B2) Pre-pass columns, installed on every worker via
     // `set{ReferencedRepmaps,InstantiatedTypeIds,MaterialLayerIndex}`. Emitted
@@ -137,6 +138,11 @@ pub(super) fn columns_to_js_object(
         "mappedInstanceCounts",
         &js_sys::Uint32Array::from(mapped_instance_counts.as_slice()),
     );
+    if key_plan_capped {
+        // Key planning was requested past `GLOBAL_KEY_PLAN_MAX_JOBS`: the jobs
+        // carry no plan, and the host leaves the plan unarmed, as off.
+        crate::api::set_js_prop(&columns_event, "globalPlanSkipped", &"job-cap".into());
+    }
     crate::api::set_js_prop(
         &columns_event,
         "mliElementIds",

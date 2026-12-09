@@ -59,7 +59,7 @@ export function buildHelp(version: string): string {
     run       <script.js> <file.ifc>              Execute a script against model
     schema                                        Dump SDK API schema (for LLM tools)
     merge     <f1.ifc> <f2.ifc> --out F           Merge multiple IFC files
-    convert   <file.ifc> --schema VER --out F     Convert between IFC schema versions
+    convert   <file.ifc|file.ifcx> --schema VER --out F  Convert between IFC schema versions
     diff      <f1.ifc> <f2.ifc>                   Compare two IFC files
               [--by-content] [--identity-out F] [--identity-in F]  Match re-GUIDed elements by content; save/replay the identity map
               [--geometry] [--split-merge] [--successors]  Wasm mesh pass: world geometry hashes/boxes/volumes; split/merge + successor claims

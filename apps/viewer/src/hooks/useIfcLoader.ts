@@ -26,7 +26,7 @@ import { identifyLoadedPlacementSource, startLoadSourceIdentity } from '@/lib/mo
 import { IfcParser, detectFormat, unwrapIfcZipWithResources, type IfcDataStore } from '@ifc-lite/parser';
 import { attachTextureBitmaps, type TextureBitmapStore } from '../utils/textureResources.js';
 import { modelAppearanceAssets } from '../lib/appearance/model-assets.js';
-import { WorkerParser } from '@ifc-lite/parser/browser';
+import type { WorkerParser } from '@ifc-lite/parser/browser';
 import { createModelLoadCompletion } from './ingest/modelLoadCompletion.js';
 import { pendingPrimarySession, waitForPrimaryInitialization } from './ingest/pendingPrimarySession.js';
 import { beginGeometryKernel, runPickStart, claimFastGeometry, ADAPTIVE_SYNC_THRESHOLD_BYTES } from './ingest/geometryEventSource.js';
@@ -1269,6 +1269,7 @@ export function useIfcLoader() {
       // Initialize geometry processor first (WASM init is fast if already loaded)
       // Reuses the merge-layers snapshot taken above for the cache key so the
       // key and the WASM tessellation always agree (issues #540, #1107).
+      let globalPlanArmed = false; // the pool armed the global instance plan for this load (exact kernel)
       const geometryProcessor = new GeometryProcessor({
         // Auto-low vertex density for heavy models (or `?geomTier=` override);
         // `undefined` keeps the engine default (medium, full-density curves).
@@ -1293,7 +1294,7 @@ export function useIfcLoader() {
         // express-id offset, so the shards this produces have somewhere to
         // go.
         enableInstancing: true,
-      }); configureGlobalInstancing(geometryProcessor, { recordArm: target.kind === 'primary' }); // the plan's flag incl. its PostHog ramp, for this load's pool only
+      }); configureGlobalInstancing(geometryProcessor, { recordArm: target.kind === 'primary', onDecision: (ran) => { globalPlanArmed = ran; } }); // the plan's flag incl. its PostHog ramp, for this load's pool only
       // Armed BEFORE init() so an engine-init failure still frees whatever the
       // partially-initialised bridge allocated (dispose() is a no-op when it
       // allocated nothing).
@@ -1302,7 +1303,17 @@ export function useIfcLoader() {
       // `ifc-lite_bg.wasm` from `import.meta.url`), so this is the one stage a
       // first-visit user can fail in before a single IFC byte is touched.
       loadStage = 'engine-init';
-      await trace.span('engine.init', () => Promise.all([geometryProcessor.init(), compactSizeForLoad().then((size) => { geometryProcessor.compactCellSize = size; })])); if (isStale()) return; // the compact code is fetched beside the engine (never for a small-file-tier source or a federated add); a load superseded during the wait stops here
+      // Fetch load-only parser code beside the engine. A failed chunk load
+      // still leaves the main-thread parser available for this request.
+      const [, , parserBrowser] = await trace.span('engine.init', () => Promise.all([
+        geometryProcessor.init(),
+        compactSizeForLoad().then((size) => { geometryProcessor.compactCellSize = size; }),
+        import('@ifc-lite/parser/browser').catch((error: unknown) => {
+          console.warn('[useIfc] Parser worker code unavailable:', error);
+          return null;
+        }),
+      ]));
+      if (isStale()) return;
       loadStage = 'parse';
       // Issue #924: enable RTC-invariant per-entity geometry fingerprints so
       // the model-compare feature can detect geometry changes. The hash rides
@@ -1316,7 +1327,7 @@ export function useIfcLoader() {
       // (large-file entry path, issue #600), reuse it — no second copy.
       // `WorkerParser.isSupported()` checks COI, SAB and Worker availability.
       // The parser's UTF-8 reader handles SAB-backed views in Firefox too.
-      const useParserWorker = WorkerParser.isSupported();
+      const useParserWorker = parserBrowser?.WorkerParser.isSupported() ?? false;
       let sharedSource: SharedArrayBuffer | null = null;
       if (useParserWorker) {
         if (buffer instanceof SharedArrayBuffer) {
@@ -1411,6 +1422,7 @@ export function useIfcLoader() {
       const ADAPTIVE_SYNC_THRESHOLD_MB = ADAPTIVE_SYNC_THRESHOLD_BYTES / (1024 * 1024);
       const sourceFingerprint = createSourceFingerprintCell(sharedSource, useParserWorker);
       const fastRun = geometryKernel.kind === 'exact' ? claimFastGeometry(file, geometryProcessor.meshingSettings(), { target: target.kind, sourceIsFile: loadedBufferByteLength === file.size, compactRecords: isCompactCellSize(geometryProcessor.compactCellSize) }) : null;
+      if (fastRun) trace.milestone('geometry.fastPathClaim'); // the benchmark's fast-path wait starts here
       const geometryWillEmitEntityIndex =
         !fastRun && useParserWorker && canRunWorkerPool()
         && fileSizeMB >= ADAPTIVE_SYNC_THRESHOLD_MB && geometryKernel.kind === 'exact';
@@ -1426,11 +1438,11 @@ export function useIfcLoader() {
         memoryAccounting.recordPhase({ phase: 'parser-start' });
 
         const workerAttempt = (): Promise<IfcDataStore> => {
-          if (!useParserWorker || !sharedSource) {
+          if (!useParserWorker || !sharedSource || !parserBrowser) {
             return Promise.reject(new Error('parser worker disabled (no SAB / native file)'));
           }
           // Keep the existing non-deferred atom policy while qualifying source ownership.
-          const worker = new WorkerParser();
+          const worker = new parserBrowser.WorkerParser();
           workerParserInstance = worker;
           return worker.parseColumnar(sharedSource, {
             signal: metadataAbort.signal,
@@ -1735,9 +1747,11 @@ export function useIfcLoader() {
                     percent: progressPercent
                   });
                 }
-                // #7955: only retained shard-only batches publish bounds and a first
-                // frame here. Exact keeps its original flat-batch throttle.
-                if (geometryKernel.kind === 'retained' && event.meshes.length === 0 && (event.instancedShards?.length ?? 0) > 0) {
+                // #7955: retained shard-only batches publish bounds and a first frame here. Under the
+                // global instance plan an exact load publishes its first one, before any flat mesh: an
+                // all-instanced scene has no flat batch to do it. Exact keeps its flat-batch throttle after.
+                if (event.meshes.length === 0 && (event.instancedShards?.length ?? 0) > 0 && (geometryKernel.kind === 'retained'
+                  || (globalPlanArmed && firstAppendGeometryBatchMs === null && pendingMeshes.length === 0))) {
                   if (firstAppendGeometryBatchMs === null) {
                     firstAppendGeometryBatchMs = trace.milestone('geometry.firstAppend');
                   }

@@ -13,7 +13,7 @@ import '@/test/setup-dom.js';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { buildPairingUrl } from '@ifc-lite/mcp/bridge-protocol';
 import { createBimContext } from '@ifc-lite/sdk';
 import { advance as advanceMs, cleanup, click, render, type, waitFor } from '@/test/render.js';
@@ -468,6 +468,44 @@ describe('a live connection is visible with Disconnect in every layout (#9523 re
     click(ui.querySelector('[data-agent-bridge-disconnect]') as HTMLElement);
     assert.equal(getAgentBridgeState().status.kind, 'idle');
     assert.ok(button(/^Connect local agent$/), 'back to the connect action');
+  });
+
+  it('preserves online resume while the viewer runtime is cold (#12983)', async () => {
+    const runtime = await import('@/sdk/extension-host-context.js').catch(() => null);
+    assert.ok(runtime, 'the viewer exposes its deferred runtime activator');
+    const { ViewerRuntimeActivationContext } = runtime;
+    const session = await import('@/lib/agent-bridge/session');
+    const gate = Promise.withResolvers<void>();
+    const key = 'ab'.repeat(32);
+    let activations = 0;
+    const connects: Parameters<typeof session.connectAgentBridge>[0][] = [];
+    function ColdHost() {
+      const [ready, setReady] = useState(false);
+      const activate = async () => {
+        activations++;
+        await gate.promise;
+        setReady(true);
+      };
+      return <ViewerRuntimeActivationContext.Provider value={activate}>
+        <BimReactContext.Provider value={ready ? bim : null}>
+          <AgentBridgeHost load={async () => ({
+            ...session, connectAgentBridge: (options) => { connects.push(options); },
+          })} />
+        </BimReactContext.Provider>
+      </ViewerRuntimeActivationContext.Provider>;
+    }
+
+    render(<ColdHost />);
+    window.sessionStorage.setItem('ifc-lite.bridge.resume', JSON.stringify({ port: 21517, key }));
+    assert.equal(activations, 0, 'a cold viewer stays idle');
+    window.dispatchEvent(new window.Event('online'));
+    assert.equal(activations, 1, 'the existing resume event activates the runtime');
+    assert.equal(connects.length, 0, 'the bridge waits for BIM context');
+    gate.resolve();
+    await waitFor(() => connects.length === 1, 'resume starts after BIM context commits');
+    assert.equal(connects[0]?.bim, bim);
+    assert.equal(connects[0]?.resume, true);
+    assert.equal(connects[0]?.port, 21517);
   });
 
   it('resumes read-only when the initial welcome is lost after hello (#11674)', async () => {

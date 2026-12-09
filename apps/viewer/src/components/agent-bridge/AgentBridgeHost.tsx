@@ -4,15 +4,14 @@
 
 export { AgentBridgeStatusSlot } from './AgentBridgeStatusSlot';
 import { visible } from './AgentBridgeStatusSlot';
-import { useContext } from 'react';
 import { BimReactContext } from '@/sdk/bim-context';
-import { ensureViewerRuntime } from '@/sdk/extension-host-context';
+import { ViewerRuntimeActivationContext } from '@/sdk/extension-host-context';
 import { lazyViewerRuntimeChunk } from '@/sdk/lazy-viewer-runtime';
 import { savedTicket, saveTicket } from '@/lib/agent-bridge/resume';
 import { isFramed } from '@/lib/agent-bridge/pairing-fragment';
 import { listenForModelTabLinks } from '@/lib/agent-bridge/model-tabs';
 import { isFeatureEnabled } from '@/lib/features';
-import { Suspense, useEffect, useSyncExternalStore } from 'react';
+import { Suspense, useContext, useEffect, useRef, useSyncExternalStore } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { consumePendingPairingFragment, onPairingFragment } from '@/lib/agent-bridge/pairing-fragment';
 import { closeAgentBridgeDialog, getAgentBridgeState, requestAgentBridgeDialog, updateAgentBridgeState, useAgentBridgeState } from '@/lib/agent-bridge/state';
@@ -44,6 +43,8 @@ const loadSession = () => import('@/lib/agent-bridge/session');
 export function AgentBridgeHost({ load = loadSession }: { load?: typeof loadSession } = {}) {
   const { dialog, status } = useAgentBridgeState();
   const bim = useContext(BimReactContext);
+  const activateRuntime = useContext(ViewerRuntimeActivationContext);
+  const resumeAfterActivation = useRef(false);
   const isMobile = useViewerStore((s) => s.isMobile);
   // The bridge pairs a local AI agent, so it goes with the AI feature (`lib/features`).
   const enabled = isFeatureEnabled('ai.assistant');
@@ -61,17 +62,6 @@ export function AgentBridgeHost({ load = loadSession }: { load?: typeof loadSess
   }, [enabled]);
   useEffect(() => {
     if (!enabled || isFramed()) return;
-    if (!bim) {
-      const navigation = performance.getEntriesByType?.('navigation')[0] as PerformanceNavigationTiming | undefined;
-      if (navigation?.type === 'navigate' && getAgentBridgeState().status.kind === 'idle') {
-        saveTicket();
-      } else if (savedTicket()) {
-        void ensureViewerRuntime().catch((error) => {
-          console.warn('[AgentBridgeHost] Runtime boot for session resume failed:', error);
-        });
-      }
-      return;
-    }
     let cancelled = false;
     let generation = 0;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -80,6 +70,16 @@ export function AgentBridgeHost({ load = loadSession }: { load?: typeof loadSess
       if (status.kind === 'connected' || status.kind === 'connecting') return;
       const ticket = savedTicket();
       if (!ticket) return;
+      if (!bim) {
+        if (activateRuntime && !resumeAfterActivation.current) {
+          resumeAfterActivation.current = true;
+          void activateRuntime().catch((error) => {
+            resumeAfterActivation.current = false;
+            console.warn('[AgentBridgeHost] Runtime boot for session resume failed:', error);
+          });
+        }
+        return;
+      }
       const owner = ++generation;
       const ownsAttempt = () => {
         const current = getAgentBridgeState();
@@ -108,7 +108,10 @@ export function AgentBridgeHost({ load = loadSession }: { load?: typeof loadSess
       attempt(0);
     };
     const navigation = performance.getEntriesByType?.('navigation')[0] as PerformanceNavigationTiming | undefined;
-    if (navigation?.type === 'reload') resume();
+    if (navigation?.type === 'reload' || (bim && resumeAfterActivation.current)) {
+      if (bim) resumeAfterActivation.current = false;
+      resume();
+    }
     else if (navigation?.type === 'navigate' && getAgentBridgeState().status.kind === 'idle') saveTicket();
     const wake = () => {
       const { kind } = getAgentBridgeState().status;
@@ -125,7 +128,7 @@ export function AgentBridgeHost({ load = loadSession }: { load?: typeof loadSess
       window.removeEventListener('pageshow', restore);
       window.removeEventListener('online', resume);
     };
-  }, [enabled, bim, load]);
+  }, [enabled, bim, load, activateRuntime]);
   if (!enabled) return null;
   return (
     <>

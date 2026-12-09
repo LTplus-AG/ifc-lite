@@ -24,6 +24,7 @@ import {
 } from './ifc5-step-roundtrip.js';
 import {
   decodeStepStringSlot,
+  encodeChunks,
   parseStepChunkLine,
   readPreservedStepSchema,
   validateStepEntityBody,
@@ -31,6 +32,7 @@ import {
 } from './ifc5-step-scan.js';
 import { checkAmbiguousPathEdits, validAmbiguousPaths } from './ifc5-step-ambiguous.js';
 import { pruneDeletedStepRecords } from './ifc5-step-prune.js';
+import { exportNativeIfcxToStep } from './ifcx-step-native.js';
 import type { IfcSchemaVersion } from './schema-converter.js';
 
 export type StepTargetSchema = 'IFC2X3' | 'IFC4' | 'IFC4X3';
@@ -136,37 +138,6 @@ function isPureRecordChunkNode(node: IfcxNode): boolean {
   return keys.length === 1 && keys[0] === IFCX_STEP_RECORDS;
 }
 
-function encodeChunks(chunks: string[], encoding: 'utf8' | 'latin1'): Uint8Array {
-  if (encoding === 'latin1') {
-    let total = 0;
-    for (const chunk of chunks) {
-      total += chunk.length;
-      for (let i = 0; i < chunk.length; i++) {
-        if (chunk.charCodeAt(i) > 0xff) {
-          throw new Error(`Cannot encode code point U+${chunk.charCodeAt(i).toString(16).toUpperCase()} in a latin1 STEP payload.`);
-        }
-      }
-    }
-    const out = new Uint8Array(total);
-    let pos = 0;
-    for (const chunk of chunks) {
-      for (let i = 0; i < chunk.length; i++) out[pos++] = chunk.charCodeAt(i);
-    }
-    return out;
-  }
-  const encoder = new TextEncoder();
-  const encoded = chunks.map((chunk) => encoder.encode(chunk));
-  let total = 0;
-  for (const part of encoded) total += part.byteLength;
-  const out = new Uint8Array(total);
-  let pos = 0;
-  for (const part of encoded) {
-    out.set(part, pos);
-    pos += part.byteLength;
-  }
-  return out;
-}
-
 /**
  * Reconstruct a STEP (ISO-10303-21) model from an IFCX file.
  */
@@ -247,7 +218,15 @@ export function exportIfcxToStep(
     header = candidate;
   }
   if (!header) {
-    throw new Error('IFCX file does not contain STEP provenance (ifclite::step::header); native IFCX-to-IFC4 conversion is not yet enabled.');
+    if (headerByPath.size || instanceByPath.size || chunkRecordsByPath.size) {
+      throw new Error(`IFCX document carries STEP provenance records without an active ${IFCX_STEP_HEADER}.`);
+    }
+    if (options.schema && options.schema !== 'IFC4') {
+      throw new Error(
+        `Native IFCX converts to IFC4 directly; omit schema to emit IFC4 first before converting to ${options.schema}.`,
+      );
+    }
+    return exportNativeIfcxToStep(file, { timeStamp: options.timeStamp });
   }
 
   const preservedSchema = readPreservedStepSchema(header.schemaVersion, header.statements);

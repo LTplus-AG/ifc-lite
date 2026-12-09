@@ -361,5 +361,44 @@ END-ISO-10303-21;`);
       await expect(convertCommand([badUtf8, '--schema', 'IFC5', '--out', join(dir, 'nope2.ifcx')])).rejects.toThrow();
       expect(stderrBuf).toContain('Invalid IFCX file');
     });
+
+    it('round-trips a native IFCX file through IFC4 STEP and upgrades cleanly to IFC4X3', async () => {
+      const { dir } = await makeInput();
+      const nativeDoc = {
+        header: { id: 'cli-native', ifcxVersion: 'ifcx_alpha', dataVersion: '1.0.0', author: 'cli', timestamp: '2026-06-01T00:00:00Z' },
+        imports: [], schemas: {},
+        data: [
+          { path: 'proj', children: { wall: 'w1' }, attributes: { 'bsi::ifc::class': { code: 'IfcProject', uri: 'u' }, 'bsi::ifc::prop::Name': 'CLI Proj' } },
+          { path: 'w1', attributes: { 'bsi::ifc::class': { code: 'IfcWall', uri: 'u' }, 'bsi::ifc::prop::Name': 'CLI Wall', 'usd::usdgeom::mesh': { points: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], faceVertexIndices: [0, 1, 2] } } },
+        ],
+      };
+      const nativeSrc = join(dir, 'native.ifcx');
+      await writeFile(nativeSrc, JSON.stringify(nativeDoc));
+
+      const ifc4Out = join(dir, 'native-ifc4.ifc');
+      captureStdout(); captureStderr();
+      await convertCommand([nativeSrc, '--schema', 'IFC4', '--out', ifc4Out, '--json']);
+      expect(JSON.parse(stdoutBuf)).toMatchObject({ file: ifc4Out, sourceSchema: 'IFC5', targetSchema: 'IFC4' });
+      const ifc4Text = await readFile(ifc4Out, 'utf-8');
+      expect(ifc4Text).toContain('IFCWALL(');
+      expect(ifc4Text).toContain('IFCTRIANGULATEDFACESET(');
+
+      const backIfcx = join(dir, 'native-back.ifcx');
+      captureStdout(); captureStderr();
+      await convertCommand([ifc4Out, '--schema', 'IFC5', '--out', backIfcx, '--json']);
+      expect(JSON.parse(stdoutBuf)).toMatchObject({ file: backIfcx, sourceSchema: 'IFC4', targetSchema: 'IFC5' });
+      expect(JSON.parse(await readFile(backIfcx, 'utf-8'))).toEqual(nativeDoc);
+
+      const ifc4x3Out = join(dir, 'native-ifc4x3.ifc');
+      captureStdout(); captureStderr();
+      await convertCommand([nativeSrc, '--schema', 'IFC4X3', '--out', ifc4x3Out, '--json']);
+      expect(JSON.parse(stdoutBuf)).toMatchObject({ file: ifc4x3Out, sourceSchema: 'IFC5', targetSchema: 'IFC4X3' });
+      expect(await readFile(ifc4x3Out, 'utf-8')).toContain("FILE_SCHEMA(('IFC4X3_ADD2'))");
+
+      const backFrom4x3 = join(dir, 'native-back-4x3.ifcx');
+      captureStdout(); captureStderr();
+      await convertCommand([ifc4x3Out, '--schema', 'IFC5', '--out', backFrom4x3, '--json']);
+      expect(JSON.parse(await readFile(backFrom4x3, 'utf-8'))).toEqual(nativeDoc);
+    });
   });
 });

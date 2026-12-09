@@ -60,9 +60,10 @@ describe('createSparseLocalityQueue', () => {
       2,
       (worker, sub) => {
         sent.push({ worker, firstId: sub[0], count: sub.length / 3 });
-        // Every payload triple is the job's own, refills included.
+        // Every row is the slice's next job (no duplicate or missing row) with its own offsets, refills included.
         for (let i = 0; i < sub.length; i += 3) {
-          if (sub[i + 1] !== (sub[i] - 1) * 32 || sub[i + 2] !== (sub[i] - 1) * 32 + 24) badTriples.push(sub[i]);
+          const id = sub[0] + i / 3;
+          if (sub[i] !== id || sub[i + 1] !== (id - 1) * 32 || sub[i + 2] !== (id - 1) * 32 + 24) badTriples.push(id);
         }
       },
       () => { drained++; },
@@ -292,6 +293,41 @@ describe('unpackShardResultMessage and runWithMaterializedSab', () => {
     expect(onEntityIndex).not.toHaveBeenCalled();
     expect(onIndexReady).not.toHaveBeenCalled();
     expect(postMessage).not.toHaveBeenCalled();
+  });
+
+  it('launchSparsePrepass stops before the index callbacks when onBlockedSource aborts the load', async () => {
+    let aborted = false;
+    const onBlockedSource = vi.fn(() => { aborted = true; });
+    const onEntityIndex = vi.fn();
+    const onIndexReady = vi.fn();
+    const postMessage = vi.fn();
+    const sparse = new SparsePool(null, { broadcast: () => {}, shareIndex: () => {}, onReady: () => {} }, 64 * 1024 * 1024, 16);
+    await launchSparsePrepass({
+      stitched: {
+        ids: Uint32Array.of(1), starts: Uint32Array.of(0), lengths: Uint32Array.of(4), classes: Uint8Array.of(2),
+        typeIndices: Uint16Array.of(0), typeStrings: ['IFCPROJECT'], oversizedIdCount: 0, malformedRecordCount: 0,
+      },
+      filePieces: [{ compressedBlocks: new Uint8Array([65, 66, 67, 68]), blockSizes: Uint32Array.of(4), storedMask: Uint8Array.of(1), sha256ChunkHexes: ['00'] }],
+      fileSize: 4, sharedBuffer: null, sparse, options: { onBlockedSource, onEntityIndex },
+      prepassWorker: { postMessage } as unknown as Worker, onSourceReady: () => {}, onIndexReady, isAborted: () => aborted,
+    });
+    expect(onBlockedSource).toHaveBeenCalledTimes(1);
+    expect(onEntityIndex).not.toHaveBeenCalled();
+    expect(onIndexReady).not.toHaveBeenCalled();
+    expect(postMessage).not.toHaveBeenCalled();
+  });
+
+  it('a refused SparsePool releases its source backing once it decides on the whole-file path', () => {
+    const shareIndex = vi.fn();
+    const onDecision = vi.fn();
+    const backing = new SharedArrayBuffer(16);
+    const sparse = new SparsePool(backing, { broadcast: () => {}, shareIndex, onReady: () => {}, onDecision }, 64 * 1024 * 1024);
+    const column = () => new SharedArrayBuffer(4);
+    sparse.offerIndex(column(), column(), column());
+    sparse.offerFacts({ type: 'sparse-facts', unsupported: 'test refusal' });
+    expect(onDecision).toHaveBeenCalledWith(false);
+    expect(shareIndex).toHaveBeenCalledTimes(1);
+    expect((sparse as unknown as { source: unknown }).source).toBeNull();
   });
 
   it('launchSparsePrepass preserves duplicate stitched rows in onEntityIndex while giving SparsePool the sorted deduplicated index', async () => {

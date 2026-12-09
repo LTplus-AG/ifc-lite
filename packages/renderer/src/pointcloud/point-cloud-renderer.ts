@@ -35,12 +35,12 @@ import { removeKeyedChunks } from './point-cloud-keyed-chunks.js';
 import { buildPickNodeSources, resolvePickedAsset } from './point-cloud-pick-sources.js';
 import { buildRayQuerySources } from './point-cloud-ray-transform.js';
 import {
+  normalizeClassMask,
   resolveSectionPlaneUniform,
   writePointCloudUniforms,
   type PointColorMode,
   type PointSizeMode,
 } from './point-cloud-uniforms.js';
-import { normalizeClassMask } from './point-cloud-class-mask.js';
 import type { RelativeToEyeFrame } from '../relative-to-eye.js';
 import type { ClipBox, ExtraClipPlane } from '../types.js';
 
@@ -420,8 +420,8 @@ export class PointCloudRenderer {
       pass.setBindGroup(0, node.bindGroup);
       for (const chunk of node.chunks) {
         pass.setVertexBuffer(0, chunk.vertexBuffer);
+        // Second buffer holds per-point deviation. Draw six verts per splat.
         pass.setVertexBuffer(1, chunk.deviationBuffer);
-        // Six verts per splat, one instance per source point.
         pass.draw(POINT_QUAD_VERTS, chunk.pointCount, 0, 0);
         drewPoints = true;
       }

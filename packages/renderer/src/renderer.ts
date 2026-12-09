@@ -222,14 +222,8 @@ import { uploadIndividualMesh, type IndividualMeshFrame } from './individual-mes
 import type { PointCloudRenderer, PointCloudAssetHandle, PointCloudRenderOptions } from './pointcloud/point-cloud-renderer.js';
 import type { RasterResolve } from './raster-resolve.js';
 import { createLazyDeviationComputer, createLazyPointCloudRenderer, mergePendingPointCloudOptions, pointCloudSupport, pointCloudsUnavailableError } from './point-cloud-support.js';
-import {
-    appendPointCloudChunk as appendPointCloudChunkImpl,
-    beginPointCloudStream as beginPointCloudStreamImpl,
-    endPointCloudStream as endPointCloudStreamImpl,
-    removePointCloudAsset as removePointCloudAssetImpl, removePointCloudChunk as removePointCloudChunkImpl,
-    type PointCloudStreamHost,
-} from './pointcloud/point-cloud-stream-lifecycle.js';
 import { preloadGpuCodecRuntime } from './gpu-codec-loader.js';
+import { appendPointCloudChunk as appendPointCloudChunkImpl, beginPointCloudStream as beginPointCloudStreamImpl, endPointCloudStream as endPointCloudStreamImpl, removePointCloudAsset as removePointCloudAssetImpl, removePointCloudChunk as removePointCloudChunkImpl, type PointCloudStreamHost } from './pointcloud/point-cloud-stream-lifecycle.js';
 import type { PointCloudAsset } from '@ifc-lite/geometry';
 import type { DeviationComputer, DeviationComputeContext, DeviationComputeOptions, DeviationComputeResult } from './deviation/deviation-computer.js';
 export type { DeviationAssetStats } from './deviation/deviation-readback.js';
@@ -306,7 +300,7 @@ export class Renderer {
         radiusPx: 1,
         highQuality: true,
     };
-    private pointCloudRenderer: PointCloudRenderer | null = null; private pendingPointCloudOptions: PointCloudRenderOptions | null = null;
+    private pointCloudRenderer: PointCloudRenderer | null = null; private pendingPointCloudOptions: import('./pointcloud/point-cloud-renderer.js').PointCloudRenderOptions | null = null;
     private pointCloudStreamEpoch = 0;
     private pointCloudStreamEpochs = new Map<number, number>(); // handle id → epoch; cleanup rebuilds `{ id }`, cleared per epoch
     private pointCloudNextHandleId = 1; // watermark carried across teardown() so a replacement never reissues an id
@@ -1090,7 +1084,7 @@ export class Renderer {
     }
 
     /** Apply rendering options (color mode, fixed override, point size). */
-    setPointCloudOptions(opts: PointCloudRenderOptions): void {
+    setPointCloudOptions(opts: import('./pointcloud/point-cloud-renderer.js').PointCloudRenderOptions): void {
         this.pendingPointCloudOptions = mergePendingPointCloudOptions(this.pendingPointCloudOptions, opts);
         if (this.recovery.pointCloudOptions) this.recovery.pointCloudOptions = mergePendingPointCloudOptions(this.recovery.pointCloudOptions, opts);
         if (this.pointCloudRenderer) this.pickSources.setPointCloudOptions(this.pointCloudRenderer, opts);

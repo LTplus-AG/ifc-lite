@@ -17,8 +17,6 @@ import { isUsableModelMatrix } from './point-cloud-model-matrix.js';
 import type { RelativeToEyeFrame } from '../relative-to-eye.js';
 import type { ClipBox, ExtraClipPlane } from '../types.js';
 import { packRteClipBox, rtePlaneDistance } from '../rte-clip-space.js';
-import { CLASS_MASK_WORDS } from './point-cloud-class-mask.js';
-export { CLASS_MASK_WORDS, normalizeClassMask } from './point-cloud-class-mask.js';
 
 export type PointColorMode =
   | 'rgb'
@@ -37,6 +35,34 @@ export function resolveSectionPlaneUniform(
   if (!sp || !sp.enabled) return { normal: [0, 1, 0], distance: 0, enabled: false };
   if (!sp.flipped) return { normal: sp.normal, distance: sp.distance, enabled: true };
   return { normal: [-sp.normal[0], -sp.normal[1], -sp.normal[2]], distance: -sp.distance, enabled: true };
+}
+
+/** Number of u32 words in the 256-bit LAS class-visibility mask. */
+export const CLASS_MASK_WORDS = 8;
+
+/**
+ * Normalize the public `classMask` option into the 8-word (256-bit)
+ * uniform layout. Accepts:
+ *   - `undefined`          → all classes visible
+ *   - `number` (legacy)    → bits 0..31 as given; classes 32..255 stay
+ *                            visible, matching the old 32-bit semantics
+ *   - `ArrayLike<number>`  → up to 8 words, LSB-first; missing or
+ *                            non-finite words default to all-visible
+ */
+export function normalizeClassMask(
+  mask: number | ArrayLike<number> | undefined,
+): Uint32Array {
+  const out = new Uint32Array(CLASS_MASK_WORDS).fill(0xFFFFFFFF);
+  if (mask === undefined) return out;
+  if (typeof mask === 'number') {
+    out[0] = Number.isFinite(mask) ? mask >>> 0 : 0xFFFFFFFF;
+    return out;
+  }
+  for (let i = 0; i < CLASS_MASK_WORDS && i < mask.length; i++) {
+    const word = mask[i];
+    if (Number.isFinite(word)) out[i] = word >>> 0;
+  }
+  return out;
 }
 
 export const COLOR_MODE_INDEX: Record<PointColorMode, number> = {

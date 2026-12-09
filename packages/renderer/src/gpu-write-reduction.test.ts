@@ -1210,13 +1210,25 @@ describe('GPU write reduction pipeline', () => {
     mock.device.pushErrorScope = () => {};
     mock.device.popErrorScope = async () => null;
     const scene = new Scene();
-    scene.addInstancedShard(mock.device, makeInstancedShard(1, 1), 0);
-    scene.addInstancedShard(mock.device, makeInstancedShard(1, 1), 0);
+    const first = makeInstancedShard(1, 1);
+    const second = makeInstancedShard(1, 1);
+    second.templates[0]!.indices.reverse();
+    scene.addInstancedShard(mock.device, first, 0);
+    scene.addInstancedShard(mock.device, second, 0);
     const inputs = mock.writes.filter((write) => write.label === 'topo-transient-u16');
+    const expansions = mock.dispatches.filter((dispatch) => dispatch.pass === 'topo-expand-pass');
     assert.equal(inputs.length, 2);
+    assert.equal(expansions.length, 2);
     assert.notEqual(inputs[0]!.buffer, inputs[1]!.buffer);
-    assert.deepEqual(inputs[0]!.data, inputs[1]!.data);
     assert.equal(mock.buffers.some((buffer) => buffer.label === 'topo-dict-u16'), false);
+    for (const [i, shard] of [first, second].entries()) {
+      const input = inputs[i]!;
+      const indices = shard.templates[0]!.indices;
+      const packed = new DataView(input.data.buffer, input.data.byteOffset, input.bytes);
+      assert.equal(expansions[i]!.buffers[2], input.buffer);
+      assert.equal(expansions[i]!.buffers[3], scene.getInstancedTemplates()[i]!.indexBuffer);
+      for (let j = 0; j < indices.length; j++) assert.equal(packed.getUint16(j * 2, true), indices[j]);
+    }
   });
 
   it('packs supplied template normals when trailing vertices have no normals (#12953)', () => {
@@ -1233,5 +1245,19 @@ describe('GPU write reduction pipeline', () => {
     const words = new Uint32Array(input.data.buffer, input.data.byteOffset, input.bytes / 4);
     for (let i = 0; i < vertexCount - 1; i++) assert.equal(words[i * 4 + 3], 0x80008000);
     assert.equal(words[vertexCount * 4 - 1], 0xffffffff);
+  });
+
+  it('uploads a tiny single-template index array directly when expansion costs more (#12953)', () => {
+    const mock = createComputeMockDevice();
+    const scene = new Scene();
+    const shard = makeInstancedShard(1, 1);
+    const indices = new Uint32Array([0, 1, 2]);
+    scene.addInstancedShard(mock.device, { ...shard, templates: [{ ...shard.templates[0]!, indices }] }, 0);
+    const buffer = scene.getInstancedTemplates()[0]!.indexBuffer;
+    const upload = mock.writes.find((write) => write.buffer === buffer as unknown as MockBuffer);
+    assert.ok(upload);
+    assert.equal(upload.offset, 0);
+    assert.deepEqual(upload.data, new Uint8Array(indices.buffer));
+    assert.equal(mock.dispatches.some((dispatch) => dispatch.pass === 'topo-expand-pass'), false);
   });
 });

@@ -299,13 +299,15 @@ export function encodeExpandSingleIndexArray(
   transientBuffers: GPUBuffer[],
 ): boolean {
   const n = indices.length;
-  if (!hasGpuCompute(device) || n === 0) return false;
+  const packedWords = Math.ceil(n / 2);
+  // One 16-byte uniform and one 16-byte descriptor are written per dispatch.
+  if (packedWords * 4 + 32 >= n * 4 || !hasGpuCompute(device)) return false;
   const maxStorage = device.limits?.maxStorageBufferBindingSize ?? 128 * 1024 * 1024;
   if (n * 4 > maxStorage || !maxIndexWithinU16(indices)) return false;
 
   // An independently submitted shard must never depend on a prefix copy
   // recorded in another shard's encoder.
-  const packed = new Uint32Array((n + 1) >> 1);
+  const packed = new Uint32Array(packedWords);
   packU16Words(indices, packed, 0);
   const input = device.createBuffer({
     label: 'topo-transient-u16',

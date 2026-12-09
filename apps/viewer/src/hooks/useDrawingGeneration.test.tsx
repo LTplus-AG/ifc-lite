@@ -33,6 +33,10 @@ import { Drawing2DCanvas } from '../components/viewer/Drawing2DCanvas.js';
 import { TooltipProvider } from '../components/ui/tooltip.js';
 import { useViewerStore } from '../store/index.js';
 import { useDrawingGeneration } from './useDrawingGeneration.js';
+import { exportNativeDrawing } from '@/lib/drawing/export-native-drawing';
+import { emptyPlacementState } from '@/lib/model-placement/state';
+import { createDefaultSheet } from '@/store/slices/sheetSlice';
+import { georefCheckFixture, seedGeorefModel } from '@/test/georef-check-fixture';
 import { loadDrawing2DHeavy } from '../lib/drawing/load-drawing-2d-heavy.js';
 
 // The hook loads the generator on first use. These harnesses expect a cut to
@@ -358,6 +362,36 @@ function activityGeometry(firstId = 100) {
 }
 
 describe('useDrawingGeneration active drawing demand', () => {
+  it('exports the retained plan north arrow at its generating heading (#12571)', async () => {
+    const before = useViewerStore.getState();
+    const plane = { axis: 'down' as const, position: 50, flipped: false };
+    const model = await georefCheckFixture('clean-lv95-mm'); // TrueNorth (0, 1)
+    const h = await drawingActivityHarness({ sectionPlane: plane, panelVisible: true });
+    try {
+      seedGeorefModel(model);
+      useViewerStore.setState({
+        anchorModelIdOverride: null, modelPlacement: emptyPlacementState(),
+        sheetEnabled: true, activeSheet: createDefaultSheet(),
+      });
+      await h.update({ geometryResult: activityGeometry() });
+      const retained = h.drawing;
+      assert.ok(retained);
+      useViewerStore.getState().setDrawing2D(retained, plane);
+
+      await h.update({ panelVisible: false, displayOptions: { ...OVERLAY_OPTIONS, show3DOverlay: false } });
+      useViewerStore.getState().setModelRotation(['m'], { angle: Math.PI / 2, pivot: [0, 0, 0] });
+      await h.update({ geometryResult: activityGeometry(200) });
+      assert.equal(h.drawing, retained);
+
+      const { blob } = await exportNativeDrawing('svg');
+      const svg = await blob.text();
+      assert.match(svg, /id="title-block-north-arrow">\s*<g transform="[^"]*rotate\(0\)/);
+    } finally {
+      await h.dispose();
+      useViewerStore.setState(before, true);
+    }
+  });
+
   it('shares one generation when section activation auto-opens the panel', async () => {
     const h = await drawingActivityHarness();
     try {

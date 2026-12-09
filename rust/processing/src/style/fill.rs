@@ -33,24 +33,18 @@ pub(crate) fn fill_style_from_styled_item(
     decoder: &mut EntityDecoder,
 ) -> Option<super::GeometryStyleInfo> {
     let item_ref = styled.get_ref(0)?;
-    if !decoder.is_sparse() {
-        // Fast whole-file rejection for file-backed non-fill targets without
-        // decoding the target entity or walking attr 1 style assignments;
-        // cache-only authored entities (e.g. `pdf_fill` via `inject_shared_cache`)
-        // have no raw span and fall through to `decode_by_id` below.
-        if let Some(raw) = decoder.get_raw_bytes(item_ref) {
-            if !ifc_lite_core::parser::StepRecord::parse(raw)?.keyword_is(b"IFCANNOTATIONFILLAREA") {
-                return None;
-            }
-        }
+    let sparse = decoder.is_sparse();
+    // Keep the whole-file pre-pass populating the decoded-item cache before
+    // RTC sampling, which reuses those entries.
+    if !sparse && decoder.decode_by_id(item_ref).ok()?.ifc_type != IfcType::IfcAnnotationFillArea {
+        return None;
     }
     let refs = styled.get_refs(1)?;
     if refs.len() > 64 {
         return None;
     }
-    // On sparse decoders (and cache-only authored items), resolve `IfcFillAreaStyle`
-    // from attr 1 BEFORE decoding attr 0 (`Item`) so ordinary `IfcCurveStyle`/
-    // `IfcTextStyle`/empty `IfcStyledItem`s never record geometry misses.
+    // Sparse decoders resolve the style before decoding the item so non-fill
+    // styles do not record geometry misses.
     let mut found = None;
     for style_ref in refs {
         let Ok(style) = decoder.decode_by_id(style_ref) else { continue };
@@ -80,8 +74,10 @@ pub(crate) fn fill_style_from_styled_item(
         }
     }
     let info = found?;
-    let item = decoder.decode_by_id(item_ref).ok()?;
-    (item.ifc_type == IfcType::IfcAnnotationFillArea).then_some(info)
+    if sparse && decoder.decode_by_id(item_ref).ok()?.ifc_type != IfcType::IfcAnnotationFillArea {
+        return None;
+    }
+    Some(info)
 }
 fn fill_info(
     style: &DecodedEntity,

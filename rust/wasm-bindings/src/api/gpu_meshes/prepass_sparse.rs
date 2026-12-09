@@ -298,14 +298,14 @@ impl IfcAPI {
         );
         let finishes =
             ifc_lite_processing::prepass::resolve_geometry_finishes(&spans.styled_items, &mut decoder);
-        let styles_obj = super::prepass_sharded::styles_payload(&resolved, &finishes, &mut decoder);
+        let styles_obj = super::prepass_styles::styles_payload(&resolved, &finishes, &mut decoder);
         crate::api::set_js_prop(&styles_obj, "type", &"styles".into());
 
         let cols = super::prepass_columns::PrepassColumns::build(
             &bytes, &spans, &mapped_spans, has_layer_set, &mut decoder,
         );
-        let cols_obj =
-            super::prepass_columns::columns_to_js_object(&cols.type_plan, &cols.material_layers);
+        // The sparse pre-pass does not request model-wide keys.
+        let cols_obj = super::prepass_columns::columns_to_js_object(&cols.type_plan, &cols.material_layers, false);
         crate::api::set_js_prop(&cols_obj, "type", &"prepass-columns".into());
 
         let misses = self.take_sparse_misses();

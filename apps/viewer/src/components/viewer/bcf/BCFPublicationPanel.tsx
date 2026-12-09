@@ -94,6 +94,7 @@ export function BCFPublicationPanel({ batch, onUsers, onRecordId }: BCFPublicati
     setProjectId(candidate.target.projectId);
     setTopicTypes(candidate.topicTypes);
     setPreflight(candidate.preflight);
+    setReport(null);
     setStagedTypeSources([...new Set(candidate.plan.record.entries.flatMap(entry => entry.topicTypeFrom ? [entry.topicTypeFrom] : []))]);
   } else if (targetChanged && (!adoptedHere || invalid)) {
     setAdopted(null);

@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import '@/test/setup-dom.js';
+import 'fake-indexeddb/auto';
 (globalThis as unknown as { __APP_VERSION__: string }).__APP_VERSION__ = '0.0.0-test';
 import { afterEach, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,6 +11,7 @@ import { cleanup, renderCommits } from '@/test/render.js';
 import { setLocale } from '@/i18n';
 import { useViewerStore } from '@/store';
 import { CommandPalette } from './CommandPalette.js';
+import { retryWebGPU } from '@/hooks/useWebGPU.js';
 import type { BimContext } from '@ifc-lite/sdk';
 import { BimReactContext } from '@/sdk/BimProvider.js';
 import { formFactorState } from '@/test/form-factor-state';
@@ -31,7 +33,8 @@ afterEach(() => {
   });
 });
 
-test('#12305 the command search commits a changed initial query immediately', () => {
+test('#12305 the command search commits a changed initial query immediately', async () => {
+  await retryWebGPU();
   const palette = (query: string) => (
     <BimReactContext.Provider value={{} as BimContext}>
       <CommandPalette open initialQuery={query} onOpenChange={() => {}} />

@@ -97,13 +97,13 @@ export function readiness(pr: PrState, policy: QueuePolicy): Readiness {
 /**
  * True while a PR changes workflow files and has no valid confirmation: a
  * `/queue approve-workflows` by a listed maintainer, without the hidden
- * `grok-bot-run` marker, made at the PR's current head.
+ * `grok-bot-run` marker, made at the current head or verified to cover its workflow content.
  */
 export function needsWorkflowApproval(pr: PrState, policy: QueuePolicy): boolean {
   if (policy.readiness.workflowChanges === 'allow') return false;
   if (!pr.changesFiles.some((f) => matchesAny(f, WORKFLOW_PATHS))) return false;
   const a = pr.workflowApproval;
-  if (!a || a.grokRun !== null || a.atHeadSha !== pr.headSha) return true;
+  if (!a || a.grokRun !== null || (a.atHeadSha !== pr.headSha && a.verifiedHeadSha !== pr.headSha)) return true;
   const by = a.by.toLowerCase();
   return !policy.maintainers.some((m) => m.toLowerCase() === by);
 }

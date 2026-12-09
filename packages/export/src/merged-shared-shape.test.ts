@@ -290,6 +290,26 @@ describe('a shared record that cannot take a shape is left alone (#12265)', () =
     expect(wall(content).height).toBeNull();
     expect(warnings).toEqual([]);
   });
+  it('keeps an adopted shape that a unified property set\'s shape aspect also names, and withholds one it does not adopt (#12718)', async () => {
+    // `ShapeAspectStyle` keys as a position, so `$` and `#71` unify, and the later set's members are withheld.
+    const lining = (aspect: string, rel: string) => [
+      `#70=IFCDOORLININGPROPERTIES('0000000000000000000LIN',$,'Lining',$,0.1,$,$,$,$,$,$,$,$,$,${aspect},$,$);`,
+      `#80=IFCRELDEFINESBYPROPERTIES('${rel}',$,$,$,(#40),#70);`,
+    ];
+    const later = file({ height: 3, extra: [...lining('#71', '0000000000000000000RL2'), `#71=IFCSHAPEASPECT((#51),'Lining',$,.T.,#50);`] });
+    const dangling = (content: string) => {
+      const defined = new Set([...content.matchAll(/^#(\d+)=/gm)].map(m => m[1]));
+      return [...content.replace(/'(?:[^']|'')*'/g, '').matchAll(/=.*$/gm)].flatMap(m => [...m[0].matchAll(/#(\d+)/g)].map(r => r[1])).filter(id => !defined.has(id));
+    };
+    for (const [first, height] of [[null, 3], [5, 5]] as const) {
+      const { content } = await merge([file({ height: first, extra: lining('$', '0000000000000000000RL1') }), later]);
+      expect(wall(content).height).toBe(height);
+      expect(content.match(/=IFCPRODUCTDEFINITIONSHAPE\(/g)).toHaveLength(1);
+      expect(content.match(/=IFCDOORLININGPROPERTIES\(/g)).toHaveLength(1);
+      expect(content).not.toContain('=IFCSHAPEASPECT(');
+      expect(dangling(content)).toEqual([]);
+    }
+  });
 });
 
 describe('a repeat that differs and goes unused is reported once (#12265)', () => {

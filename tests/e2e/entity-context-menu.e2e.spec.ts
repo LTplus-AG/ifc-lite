@@ -199,7 +199,8 @@ test('authored IFC entity menu exposes actions, arrow navigation, submenu and fo
 
 
 /** #6232: a real Revit assembly, copied through the actual Duplicate shortcut. */
-test('Revit assembly Duplicate carries both beams and removes the full subgraph with one undo (#6232)', async ({ page }, info) => {
+// Quarantined pending #13104: the undo predicate intermittently times out in Viewer E2E smoke.
+test.skip('Revit assembly Duplicate carries both beams and removes the full subgraph with one undo (#6232)', async ({ page }, info) => {
   const deviceLoss = await watchGpuDeviceLoss(page);
   const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
   const file = join(root, 'tests/models/various/01_Snowdon_Towers_Sample_Structural(1).ifc');

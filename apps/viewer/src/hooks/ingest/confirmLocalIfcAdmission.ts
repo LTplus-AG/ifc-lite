@@ -73,7 +73,7 @@ export async function preflightLocalIfcSource(file: File, options: {
     if (!options.isCurrent()) { options.finish(); return null; }
     const format = detectFormat(head);
     if (format === 'ifc' && isPlainUtf8StepHead(head)) {
-      if (!await options.admit(file.size, head)) {
+      if (!await options.admit(file.size, head) || !options.isCurrent()) {
         options.finish(); return null;
       }
       return head;

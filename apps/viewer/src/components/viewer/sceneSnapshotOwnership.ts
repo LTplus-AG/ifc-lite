@@ -245,6 +245,24 @@ interface OwnershipRefs {
   cameraSnapshotRef: MutableRefObject<{ px: number; py: number; pz: number; tx: number; ty: number; tz: number } | null>;
 }
 
+/** Default fit bounds used when the viewport clears or begins fitting new geometry. */
+export const DEFAULT_STREAMING_BOUNDS: Bounds = {
+  min: { x: -100, y: -100, z: -100 },
+  max: { x: 100, y: 100, z: 100 },
+};
+
+/** Reset fit bookkeeping for a new flat batch while preserving a direct snapshot's camera. */
+export function resetFitForNewGeometry(
+  renderer: Pick<Renderer, 'getCamera'>,
+  refs: Pick<OwnershipRefs, 'cameraFittedRef' | 'finalBoundsRefittedRef' | 'cameraSnapshotRef' | 'geometryBoundsRef'>,
+): void {
+  refs.cameraFittedRef.current = false;
+  refs.finalBoundsRefittedRef.current = false;
+  refs.cameraSnapshotRef.current = null;
+  if (!hasActiveDirectSnapshotOwner()) renderer.getCamera().reset();
+  refs.geometryBoundsRef.current = { ...DEFAULT_STREAMING_BOUNDS };
+}
+
 /** A cold load's capture, waiting for its first piece; see {@link setPendingColdCapture}. */
 interface PendingColdCapture {
   arm(renderer: Renderer): void;

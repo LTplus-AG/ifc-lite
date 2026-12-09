@@ -32,7 +32,7 @@ import { placeNewMeshesAtCurrentLevel } from '@/lib/level-arrival';
 import { useColorOverlaySync } from './useColorOverlaySync.js';
 import { useMeshEditDrain } from './useMeshEditDrain.js';
 import { invalidateLandXmlGpuOwnershipAfterSceneClear, takeLandXmlGpuUploaded } from '../../hooks/ingest/landXmlGpuOwnership.js';
-import { adoptedSceneOutlivesEmptyGeometry, directSnapshotOutlivesEmptyGeometry, hasActiveDirectSnapshotOwner, noteFinalFitBounds, takeSceneSnapshotGeometry, takeSnapshotModelArrival } from './sceneSnapshotOwnership.js';
+import { adoptedSceneOutlivesEmptyGeometry, DEFAULT_STREAMING_BOUNDS, directSnapshotOutlivesEmptyGeometry, noteFinalFitBounds, resetFitForNewGeometry, takeSceneSnapshotGeometry, takeSnapshotModelArrival } from './sceneSnapshotOwnership.js';
 import { computeBounds, withoutIds, type Bounds } from './streamingBounds.js';
 import { activeLoadTrace, tracePhaseOnce } from '@/lib/perf/activeLoadTrace';
 
@@ -48,12 +48,6 @@ import { useFinalizationRecoveryWake } from './useFinalizationRecoveryWake.js';
 import { registerFinalizePending } from '@/lib/scene-settled';
 import type { UseGeometryStreamingParams } from './geometry-streaming-params.js';
 export type { UseGeometryStreamingParams } from './geometry-streaming-params.js';
-
-// Default bounds used when geometry is cleared
-const DEFAULT_BOUNDS = {
-  min: { x: -100, y: -100, z: -100 },
-  max: { x: 100, y: 100, z: 100 },
-};
 
 // Outlier-robust camera-fit bounds (issue #1394). A handful of far-flung
 // meshes (a stray covering 600 m off, a detached out-building) blow the raw
@@ -204,7 +198,7 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
           clearSceneSupersedingReplays(renderer.getScene());
           invalidateLandXmlGpuOwnershipAfterSceneClear();
           renderer.getCamera().reset();
-          geometryBoundsRef.current = { ...DEFAULT_BOUNDS };
+          geometryBoundsRef.current = { ...DEFAULT_STREAMING_BOUNDS };
           renderer.requestRender();
         }
       }
@@ -308,11 +302,7 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
       processedMeshIdsRef.current.clear();
       if (!keepShardPartialFit({ renderer, geometryKernel, isStreaming, geometry, shiftedBounds: coordinateInfo?.shiftedBounds,
         cameraFittedRef, finalBoundsRefittedRef, geometryBoundsRef })) { // an exact plan load keeps its shard partial fit
-        cameraFittedRef.current = false;
-        finalBoundsRefittedRef.current = false;
-        cameraSnapshotRef.current = null;
-        if (!hasActiveDirectSnapshotOwner()) renderer.getCamera().reset();
-        geometryBoundsRef.current = { ...DEFAULT_BOUNDS };
+        resetFitForNewGeometry(renderer, { cameraFittedRef, finalBoundsRefittedRef, cameraSnapshotRef, geometryBoundsRef });
       }
       robustFitAccRef.current.reset();
       lastGeometryLengthRef.current = 0;

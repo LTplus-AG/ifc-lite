@@ -32,7 +32,7 @@ import type { Bounds2D, SectionPlaneConfig } from './types.js';
 import { EPSILON } from './math.js';
 import { signedDepth, projectPointForPlane } from './projection-bands.js';
 import type { RasterVertex } from './raster-core.js';
-import { getVertex, barycentricCoords, computeProjectedBounds, MIN_PIXEL_AREA, pixelArea2 } from './raster-core.js';
+import { getVertex, barycentricCoords, computeProjectedBounds, MIN_PIXEL_AREA, OPAQUE_ALPHA, pixelArea2 } from './raster-core.js';
 
 /** Identity of an element across federated models, as one exact double. */
 export function ownerKey(modelIndex: number | undefined, expressId: number): number {
@@ -188,6 +188,9 @@ function rasterizeMesh(
   occluderDepth: number,
   depthBias: number,
 ): void {
+  // A translucent mesh (a glazing pane) does not hide what lies behind it:
+  // its own edges are still drawn, but it writes no depth.
+  if (mesh.color[3] < OPAQUE_ALPHA) return;
   const { positions, indices, origin } = mesh;
   const key = ownerKey(mesh.modelIndex, mesh.expressId);
   const triangleCount = indices.length / 3;

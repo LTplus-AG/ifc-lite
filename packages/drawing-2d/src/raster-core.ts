@@ -27,6 +27,9 @@ import type { Vec3, Bounds2D, SectionPlaneConfig } from './types.js';
 import { vec3, boundsEmpty, boundsExtendPoint } from './math.js';
 import { signedDepth, projectPointForPlane } from './projection-bands.js';
 
+/** Alpha at or above which a mesh counts as opaque, in both the colour and hidden-line rasters. */
+export const OPAQUE_ALPHA = 0.999;
+
 /**
  * Twice the area (pixels squared) under which a projected triangle is edge-on and rasterizes nothing. The barycentric
  * test of a zero-area triangle is rounding noise at pixel coordinates in the hundreds and would paint pixels along it.

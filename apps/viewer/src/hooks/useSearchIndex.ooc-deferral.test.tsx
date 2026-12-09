@@ -55,7 +55,7 @@ async function settle() {
 beforeEach(() => {
   __resetAfterLoadIdleForTests();
   starts = []; completions = [];
-  useViewerStore.setState({ ...initial, ...fixtureModels(model('one')), searchIndexes: new Map(), searchFilterSchema: new Map(), searchQuery: 'Wall', searchOpen: true });
+  useViewerStore.setState({ ...initial, searchFilterSchema: new Map() });
   unsubscribe = useViewerStore.subscribe((state, previous) => {
     for (const [id, record] of state.searchIndexes) {
       if (previous.searchIndexes.get(id) === record) continue;

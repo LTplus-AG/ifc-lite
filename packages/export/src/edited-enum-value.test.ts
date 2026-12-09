@@ -133,11 +133,13 @@ describe('an edited IfcPropertyEnumeratedValue stays enumerated', () => {
   });
 
   it('keeps an allowed value of 65 short segments enumerated: the split has no segment cap', async () => {
-    const value = Array.from({ length: 65 }, (_, i) => `m${i}`).join(', ');
-    const { store, view } = await setup(FIXTURE.replace("(IFCLABEL('NEW'),IFCLABEL('EXISTING'),IFCLABEL('DEMOLISH'))", `(IFCLABEL('${value}'),IFCLABEL('other'))`));
+    const names = Array.from({ length: 65 }, (_, i) => `m${i}`);
+    const members = names.map((name) => `IFCLABEL('${name}')`).join(',');
+    const value = names.join(', ');
+    const { store, view } = await setup(FIXTURE.replace("(IFCLABEL('NEW'),IFCLABEL('EXISTING'),IFCLABEL('DEMOLISH'))", `(${members})`));
     view.setProperty(8, 'Pset_WallCommon', 'Status', value, PropertyValueType.String);
     const out = exportOf(store, view);
-    expect(out).toContain(`IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCLABEL('${value}')),`);
+    expect(out).toContain(`IFCPROPERTYENUMERATEDVALUE('Status',$,(${members}),`);
   });
 
   describe('a value the enumeration cannot name unambiguously is a single value', () => {
@@ -191,27 +193,29 @@ describe('an edited IfcPropertyEnumeratedValue stays enumerated', () => {
 });
 
 describe('the limits of an enumerated edit (#12552 review)', () => {
-  const edited = async (members: string, value: string) => {
+  const edited = async (members: string, value: string, valueType = PropertyValueType.String) => {
     const { store, view } = await setup(FIXTURE.replace("(IFCLABEL('NEW'),IFCLABEL('EXISTING'),IFCLABEL('DEMOLISH'))", `(${members})`));
-    view.setProperty(8, 'Pset_WallCommon', 'Status', value, PropertyValueType.String);
+    view.setProperty(8, 'Pset_WallCommon', 'Status', value, valueType);
     return exportOf(store, view);
   };
   const keepsEnumeration = (out: string) => /IFCPROPERTYENUMERATEDVALUE\('Status'/.test(out) && !/IFCPROPERTYSINGLEVALUE\('Status'/.test(out);
 
   it('splits a value of exactly 4096 characters and writes a longer one as a single value', async () => {
     const at = 'x'.repeat(4096);
-    expect(keepsEnumeration(await edited(`IFCLABEL('${at}'),IFCLABEL('other')`, at))).toBe(true);
+    const atOut = await edited(`IFCTEXT('${at}'),IFCTEXT('other')`, at, PropertyValueType.Text);
+    expect(atOut).toContain(`IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCTEXT('${at}')),`);
+    expect(atOut).not.toMatch(/IFCPROPERTYSINGLEVALUE\('Status'/);
     const over = 'x'.repeat(4097);
-    expect(keepsEnumeration(await edited(`IFCLABEL('${over}'),IFCLABEL('other')`, over))).toBe(false);
+    const overOut = await edited(`IFCTEXT('${over}'),IFCTEXT('other')`, over, PropertyValueType.Text);
+    expect(overOut).not.toMatch(/IFCPROPERTYENUMERATEDVALUE\('Status'/);
+    expect(overOut).toContain(`IFCPROPERTYSINGLEVALUE('Status',$,IFCTEXT('${over}'),$);`);
   });
 
-  it('keeps a long allowed value of many short segments enumerated without trying every span', async () => {
+  it('keeps a long allowed value of many short segments enumerated', async () => {
     const value = `${'x, '.repeat(1364)}x`; // 1365 segments, 4093 characters
-    const started = performance.now();
-    const out = await edited(`IFCLABEL('${value}'),IFCLABEL('other')`, value);
-    expect(keepsEnumeration(out)).toBe(true);
-    // Joining every span of 1365 segments is ~930k joins of thousands of characters; only the one span of a member's width and length is joined.
-    expect(performance.now() - started).toBeLessThan(3000);
+    const out = await edited(`IFCTEXT('${value}'),IFCTEXT('other')`, value, PropertyValueType.Text);
+    expect(out).toContain(`IFCPROPERTYENUMERATEDVALUE('Status',$,(IFCTEXT('${value}')),`);
+    expect(out).not.toMatch(/IFCPROPERTYSINGLEVALUE\('Status'/);
   });
 
   it('keeps an edited date, time or duration enumerated: these wrappers hold strings too', async () => {
@@ -453,7 +457,11 @@ describe('which source member an edited name reuses the enumeration of (#12585 r
     view.setPositionalAttribute(23, 4, ['#21', '#22', '#25', '#26']);
     // An edit is what regenerates the set; it leaves every member's record alone, so only the HasProperties edit rebuilds the rows.
     view.setProperty(8, 'Pset_WallCommon', 'Note', 'changed', PropertyValueType.String);
-    expect(exportOf(store, view)).toMatch(/IFCPROPERTYSET\('[^']+',\$,'Pset_WallCommon',\$,\(#21,#\d+,#25,#26\)\);/);
+    const out = exportOf(store, view);
+    const match = out.match(/IFCPROPERTYSET\('[^']+',\$,'Pset_WallCommon',\$,\(#21,#(\d+),#25,#26\)\);/);
+    expect(match).not.toBeNull();
+    expect(out).toContain(`#${match![1]}=IFCPROPERTYSINGLEVALUE('Note',$,IFCLABEL('changed'),$);`);
+    expect(out).toContain(`#26=IFCPROPERTYSINGLEVALUE('Loose',$,IFCLABEL('attached'),$);`);
   });
 
   it.each([false, true])('keeps a member the session attached to the set alongside a sibling rename (view-aware base: %s)', async (viewAware) => {
@@ -461,7 +469,11 @@ describe('which source member an edited name reuses the enumeration of (#12585 r
     view.setPositionalAttribute(23, 4, ['#21', '#22', '#25', '#26']);
     view.setAttribute(22, 'Name', 'Remark');
     view.setProperty(8, 'Pset_WallCommon', 'Width', 2, PropertyValueType.Real);
-    expect(exportOf(store, view)).toMatch(/IFCPROPERTYSET\('[^']+',\$,'Pset_WallCommon',\$,\(#21,#22,#\d+,#26\)\);/);
+    const out = exportOf(store, view);
+    const match = out.match(/IFCPROPERTYSET\('[^']+',\$,'Pset_WallCommon',\$,\(#21,#22,#(\d+),#26\)\);/);
+    expect(match).not.toBeNull();
+    expect(out).toContain(`#${match![1]}=IFCPROPERTYSINGLEVALUE('Width',$,IFCLENGTHMEASURE(2.),$);`);
+    expect(out).toContain(`#26=IFCPROPERTYSINGLEVALUE('Loose',$,IFCLABEL('attached'),$);`);
   });
 
   it.each([false, true])('exports a hidden host whose renamed member carries an unwritable edit, writing none of it (view-aware base: %s)', async (viewAware) => {

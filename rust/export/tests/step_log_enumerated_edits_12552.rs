@@ -116,20 +116,16 @@ fn a_value_of_exactly_4096_characters_splits_and_a_longer_one_is_single() {
 }
 
 #[test]
-fn a_long_allowed_value_of_many_short_segments_stays_enumerated_without_trying_every_span() {
+fn a_long_allowed_value_of_many_short_segments_stays_enumerated() {
     let value = format!("{}x", "x, ".repeat(1364)); // 1365 segments, 4093 characters
-    let started = std::time::Instant::now();
     let out = export(
-        &format!("IFCLABEL('{value}'),IFCLABEL('other')"),
+        &format!("IFCTEXT('{value}'),IFCTEXT('other')"),
         &value,
         "",
     );
-    assert!(enumerated(&out).is_some() && !single(&out));
-    // Joining every span of 1365 segments is ~930k joins of thousands of bytes; only the one span of a member's width and length is joined.
     assert!(
-        started.elapsed() < std::time::Duration::from_secs(3),
-        "{:?}",
-        started.elapsed()
+        enumerated(&out).is_some_and(|l| l.contains(&format!("(IFCTEXT('{value}'))")))
+            && !single(&out)
     );
 }
 

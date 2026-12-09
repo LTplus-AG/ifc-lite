@@ -201,7 +201,7 @@ export class WorkerSparseSession {
       if (arenaBytes > this.setup.budgetBytes) this.resetArena(api);
     } catch (error) {
       output?.free();
-      try { this.arenaAfterBatch = api.sparseStats()[0] ?? 0; } catch { /* the error below is the one to report */ }
+      try { this.arenaAfterBatch = api.sparseStats()[0] ?? 0; } catch { /* swallow-ok: the batch error below is the one to report */ }
       throw error;
     }
     return output;

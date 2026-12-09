@@ -16,6 +16,7 @@ mod mesh;
 #[path = "disk_miter.rs"]
 mod miter;
 pub(crate) use plan::SweptDiskPlan;
+pub(crate) use miter::MAX_STRETCH as MAX_MITRE_STRETCH;
 
 // Two directrix samples closer than this (model units) are one point for
 // tangent purposes: their difference has no usable direction (#5191).
@@ -50,12 +51,18 @@ pub(crate) fn directrix_is_sweepable(points: &[Point3<f64>]) -> Result<bool> {
 pub(crate) fn build_tube_rmf(
     curve_points: &[Point3<f64>],
 ) -> (Vec<Vector3<f64>>, Vec<Vector3<f64>>, Vec<Vector3<f64>>) {
+    let tangents = tube_tangents(curve_points);
+    let (perp1s, perp2s) = rmf_along(&tangents);
+    (tangents, perp1s, perp2s)
+}
+
+/// The unit tangent [`build_tube_rmf`] frames each of `curve_points` with:
+/// the chord to the neighbours on either side, or the end chord. Empty for
+/// fewer than two points.
+pub(crate) fn tube_tangents(curve_points: &[Point3<f64>]) -> Vec<Vector3<f64>> {
     let n = curve_points.len();
-    let mut tangents = Vec::with_capacity(n);
-    let mut perp1s = Vec::with_capacity(n);
-    let mut perp2s = Vec::with_capacity(n);
     if n < 2 {
-        return (tangents, perp1s, perp2s);
+        return Vec::new();
     }
 
     // #5191: a duplicate consecutive directrix point (e.g. two composite-curve
@@ -97,11 +104,20 @@ pub(crate) fn build_tube_rmf(
             .collect()
     };
 
-    for &o in &owner {
-        tangents.push(kept_tangents[o]);
-    }
+    owner.iter().map(|&o| kept_tangents[o]).collect()
+}
 
-    let (mut perp1, mut perp2) = tube_start_axes(tangents[0]);
+/// The rotation-minimising frame of [`build_tube_rmf`] along given unit
+/// `tangents`: the first frame from [`tube_start_axes`], each next one rotated
+/// from the previous tangent onto its own. Empty for no tangents.
+pub(crate) fn rmf_along(tangents: &[Vector3<f64>]) -> (Vec<Vector3<f64>>, Vec<Vector3<f64>>) {
+    let n = tangents.len();
+    let mut perp1s = Vec::with_capacity(n);
+    let mut perp2s = Vec::with_capacity(n);
+    let Some(&first) = tangents.first() else {
+        return (perp1s, perp2s);
+    };
+    let (mut perp1, mut perp2) = tube_start_axes(first);
     perp1s.push(perp1);
     perp2s.push(perp2);
 
@@ -134,7 +150,7 @@ pub(crate) fn build_tube_rmf(
         perp2s.push(perp2);
     }
 
-    (tangents, perp1s, perp2s)
+    (perp1s, perp2s)
 }
 
 fn tube_start_axes(tangent: Vector3<f64>) -> miter::RingAxes {

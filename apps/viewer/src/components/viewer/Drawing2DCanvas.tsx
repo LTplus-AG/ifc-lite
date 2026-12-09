@@ -24,6 +24,7 @@ import type { DxfUnderlayRenderData } from '@/hooks/useDxfUnderlay';
 import type { AnnotationFill2D, AnnotationText2D } from '@/hooks/useSymbolicAnnotations';
 import type { ScanBandPoint } from '@/hooks/scanSectionMath';
 import { drawScanSectionScreenSpace } from './drawing/scanSectionCanvas';
+import { drawGridSymbols } from './drawing/gridSymbolsCanvas';
 import { drawMeasurements2D } from './drawing/drawMeasure2D';
 import { drawLevelMarkers2D } from './drawing/drawLevelMarkers2D';
 import { drawDimensions2D, sheetViewportScreenRect, type DimensionScene, type ScreenClipRect } from './drawing/drawDimensions2D';
@@ -760,6 +761,9 @@ export function Drawing2DCanvas({
           ctx, drawing.planSymbols, modelToScreen, Math.max(0.5, mmToScreen(0.25)),
           planSymbolStyle(resolveDrawingPaperTheme('light', true).ink, (w) => Math.max(0.5, mmToScreen(w))),
         );
+
+        drawGridSymbols(ctx, drawing.gridSymbols, modelToScreen, '#000000', (mm) => Math.max(0.5, mmToScreen(mm))); // design grid (#12776): paper mm, like the sheet's own lines
+
         // IFC annotation overlay (issue #812)
         drawIfcAnnotationsScreenSpace(
           ctx,
@@ -1117,6 +1121,7 @@ export function Drawing2DCanvas({
       // ctx.scale applied above (which would inverse-scale everything).
       const directScaleX = sectionAxis === 'side' ? -transform.scale : transform.scale;
       const directScaleY = sectionAxis === 'down' ? transform.scale : -transform.scale;
+      drawGridSymbols(ctx, drawing.gridSymbols, (x, y) => ({ x: x * directScaleX + transform.x, y: y * directScaleY + transform.y }), paperTheme.ink, () => 1); // design grid (#12776): constant on screen like the lines above, at a 1 px floor so the chain dots stay legible
       drawIfcAnnotationsScreenSpace(
         ctx,
         ifcAnnotationLines,

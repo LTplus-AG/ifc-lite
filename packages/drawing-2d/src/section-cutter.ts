@@ -30,6 +30,7 @@ import {
 } from './math.js';
 import { PolygonBuilder } from './polygon-builder.js';
 import { OpenSurfaceIndex } from './open-surface.js';
+import { cutPointNoiseCoord } from './cut-noise.js';
 import { intersectTrianglePlane, vertexPlaneEpsilon, viewedSide } from './plane-side.js';
 import { yieldForPaint } from '@ifc-lite/data/yield';
 
@@ -146,12 +147,12 @@ export class SectionCutter {
       // distance, read off its LOCAL (pre-origin) coordinates along the plane
       // normal, never the world-lifted ones: a small element far from the
       // model origin keeps a tight tolerance (#2622). See `vertexPlaneEpsilon`.
-      const localMaxCoord = this.localMaxCoord(positions, i0, i1, i2);
       const n = this.planeNormal;
+      const e0 = vertexPlaneEpsilon(positions, i0, n);
+      const e1 = vertexPlaneEpsilon(positions, i1, n);
+      const e2 = vertexPlaneEpsilon(positions, i2, n);
       const intersection = intersectTrianglePlane(
-        v0, v1, v2, d0, d1, d2,
-        vertexPlaneEpsilon(positions, i0, n), vertexPlaneEpsilon(positions, i1, n), vertexPlaneEpsilon(positions, i2, n),
-        this.viewed,
+        v0, v1, v2, d0, d1, d2, e0, e1, e2, this.viewed,
       );
 
       if (intersection) {
@@ -185,11 +186,11 @@ export class SectionCutter {
           // Per-layer colour and IfcMaterial: the polygon builder splits on both.
           color,
           ...(materialId !== undefined ? { materialId } : {}),
-          // LOCAL (pre-origin) magnitude — lets the polygon builder size its
-          // scale-aware weld tolerance off the element's own extent instead
-          // of `p0_2d`/`p1_2d`'s world-frame magnitude. See the field's
-          // doc comment in types.ts and `localMaxCoord` above.
-          localMaxCoord,
+          // LOCAL (pre-origin) magnitude behind the noise of `p0_2d`/`p1_2d`,
+          // for the polygon builder's weld tolerance; see the field in types.ts.
+          localMaxCoord: cutPointNoiseCoord(
+            positions, i0, i1, i2, this.config, this.localMaxCoord(positions, i0, i1, i2), intersection,
+          ),
         });
       }
     }

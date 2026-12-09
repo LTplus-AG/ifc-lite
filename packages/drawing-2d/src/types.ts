@@ -229,15 +229,17 @@ export interface CutSegment {
    *  polygon builder splits one entity's cut into per-layer loops on both. Absent when the mesh has none. */
   color?: [number, number, number, number];
   materialId?: number;
-  /** Max |coordinate| of the source triangle's LOCAL vertex positions —
-   *  i.e. the `Float32Array` values BEFORE the per-mesh RTC `origin` was
-   *  added. This is the quantity that actually bounds float32 rounding
-   *  noise (quantization happens when the mesh is authored in its local
-   *  frame, not when a double-precision `origin` is added afterward), so
-   *  it must be used instead of `p0_2d`/`p1_2d`'s world-frame magnitude
-   *  when sizing a scale-aware weld tolerance — otherwise a small element
-   *  sitting at a large RTC origin gets a tolerance scaled to its
-   *  distance from the model origin instead of its own extent (#2622).
+  /** The LOCAL coordinate magnitude whose `2⁻²²` bounds the float32 noise
+   *  of `p0_2d`/`p1_2d`: measured on the source triangle's `Float32Array`
+   *  values BEFORE the per-mesh RTC `origin` was added, since quantization
+   *  happens when the mesh is authored in its local frame, not when a
+   *  double-precision `origin` is added afterward (#2622). It reads only what
+   *  the 2D points read: the two in-plane directions, and the distance along
+   *  the normal through where the cut falls on each crossing edge
+   *  (`cutPointNoiseCoord`). It must be used instead of `p0_2d`/`p1_2d`'s
+   *  world-frame magnitude when sizing a scale-aware weld tolerance —
+   *  otherwise a small element sitting at a large RTC origin gets a tolerance
+   *  scaled to its distance from the model origin instead of its own extent.
    *  Absent when the segment wasn't produced by `SectionCutter` (e.g.
    *  hand-built test fixtures), in which case callers fall back to the
    *  segment's own 2D coordinate magnitude. */
@@ -314,12 +316,10 @@ export interface Drawing2D {
   layerBaseCutPolygons?: DrawingPolygon[];
   /** Projection polygons (visible surfaces beyond cut) */
   projectionPolygons: DrawingPolygon[];
-  /**
-   * Door and window symbols standing in for their bodies (filtered out by
-   * `withoutSymbolizedBodies` when kept in the drawing), and stair arrows
-   * whose bodies stay drawn; set by `generateFloorPlan`.
-   */
+  /** Door and window symbols replace their bodies via `withoutSymbolizedBodies`. Stair arrows keep their bodies. */
   planSymbols?: PlanSymbol[];
+  /** Design-grid axes with their bubbles and tags (#12776). Set, even empty, when the drawing owns the grid. */
+  gridSymbols?: import('./grid-symbols.js').GridSymbol[];
   /** Storey level markers of a vertical section or elevation; set by `withLevelMarkers`. */
   levelMarkers?: LevelMarker[];
   /** Bounding box in 2D drawing space (includes generation-scale level markers when present) */

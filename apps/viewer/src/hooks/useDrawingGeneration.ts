@@ -24,6 +24,7 @@ import {
   type Drawing2D, type Drawing2DGenerator, type DrawingLine, type SectionConfig, type ProfileEntry,
 } from '@ifc-lite/drawing-2d';
 import { annotationSlab, symbolicAxisRange } from './annotationSlab.js';
+import { drawingWithGrid } from '@/lib/drawing/drawing-with-grid';
 import { useDrawingRequests } from './useDrawingRequests.js';
 import { createMeshOutlineProvider, type MeshOutline2dFn } from './meshOutlineProvider.js';
 import { type GeometryResult } from '@ifc-lite/geometry';
@@ -791,6 +792,11 @@ export function useDrawingGeneration({
 
         completedDrawing = hybridDrawing; authoredSymbols = authoredLocalIds;
       }
+      const { min, max } = geometryResult.coordinateInfo.shiftedBounds;
+      completedDrawing = drawingWithGrid(completedDrawing, symbolicLines, {
+        axis, position, flipped: sectionPlane.flipped, custom: !!sectionPlane.custom,
+        elevation: { min: min.y, max: max.y }, hiddenIds: combinedHiddenIds, store: symbolicStore,
+      });
       if (ifcDataStore && completedDrawing.config.plane.axis !== 'y') {
         const { drawingWithLevelMarkers } = await import('./drawingLevelMarkers.js');
         if (!isCurrent()) return;

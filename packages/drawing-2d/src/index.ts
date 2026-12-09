@@ -163,8 +163,7 @@ export type { HatchLine, HatchResult, CustomHatchSettings } from './hatch-genera
 // ═══════════════════════════════════════════════════════════════════════════
 
 export { escapeXml, entityIdAttr, svgNum } from './xml-escape.js';
-export { SVGExporter, exportToSVG } from './svg-exporter.js';
-export type { SVGExportOptions } from './svg-exporter.js';
+export { SVGExporter, exportToSVG, type SVGExportOptions } from './svg-exporter.js';
 
 // Scaled PDF export (issue #2042): pure scale/extent arithmetic only; the
 // viewer assembles the PDF with jsPDF, which is not a dependency of this package.
@@ -335,6 +334,8 @@ export type {
 
 export { DoorSymbolGenerator, WindowSymbolGenerator, SymbolRenderer, generateDoorSymbol, generateWindowSymbol, generateStairArrow, withoutSymbolizedBodies } from './symbols/index.js';
 export { buildOpeningSymbols, type PlanSymbol, type PlanOpeningInfo, type PlanSymbolOptions } from './symbols/opening-symbols.js';
+export { planGridSymbols, sectionGridSymbols, withGridSymbols, gridSymbolLayerSvg, GRID_DASH_PATTERN, GRID_TAG_FONT_SCALE } from './grid-symbols.js';
+export type { GridAxisWorld, GridSymbol } from './grid-symbols.js';
 export { buildLevelMarkers, withLevelMarkers, supportsLevelMarkers, formatLevel, boundsWithLevelMarkerExtents, createLevelMarkerLayer, estimateLevelLabelWidth, fitSheetViewportForLevelMarkers, placeLevelMarkerOnSheet, type LevelStorey, type LevelMarkerOptions, type PlacedLevelMarker } from './level-markers.js';
 
 export type {

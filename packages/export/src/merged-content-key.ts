@@ -12,7 +12,8 @@
  * - numbers compare by value; non-finite or underflowing non-zero REALs mark
  *   the key unverified (`null`);
  * - product/generic refs and `$` become `#` (positions only, preserving #12265
- *   shape adoption); inside leaf properties/quantities (`IfcSimpleProperty`,
+ *   shape adoption; a product's placement and representation are compared
+ *   beside the key, `merged-content-shape.ts`, #13040); inside leaf properties/quantities (`IfcSimpleProperty`,
  *   `IfcPhysicalSimpleQuantity`), `$` stays distinct from `#` and unit/enum
  *   refs expand by content (cycle/missing/non-unit — including non-`$`
  *   `IfcPropertyReferenceValue` targets — marks unverified);
@@ -45,6 +46,8 @@ interface CompoundWalk {
   visits: number;
   bytes: number;
   unverified: boolean;
+  /** No `MAX_KEY_BYTES`: a shape-graph record's own key (#13040). */
+  unbounded?: boolean;
 }
 
 function utf8ByteLength(text: string): number {
@@ -61,7 +64,7 @@ function utf8ByteLength(text: string): number {
 
 function chargeBytes(walk: CompoundWalk, bytes: number): boolean {
   walk.bytes += bytes;
-  if (walk.bytes > MAX_KEY_BYTES) {
+  if (walk.bytes > MAX_KEY_BYTES && !walk.unbounded) {
     walk.unverified = true;
     return false;
   }
@@ -188,6 +191,15 @@ export function stepContentKey(record: string, member: (id: number) => string | 
     if (id !== undefined) walk.ancestors.push(id);
   }
   const { key } = normalise(record, member, keyed, head !== null && isRootedType(typeUpper), walk);
+  return walk.unverified ? null : key;
+}
+
+/** {@link stepContentKey} of a shape-graph record (#13040): no members, no size budget (a mesh's point list can pass it). Rust: `record_key`. */
+export function stepRecordKey(record: string): string | null {
+  const head = stepRecordHead(record);
+  const keyed = head === null ? 'none' : keyedKind(record.slice(head.typeStart, head.typeEnd).toUpperCase());
+  const walk: CompoundWalk = { ancestors: [], memo: new Map(), visits: 0, bytes: 0, unverified: false, unbounded: true };
+  const { key } = normalise(record, () => undefined, keyed, false, walk);
   return walk.unverified ? null : key;
 }
 

@@ -21,8 +21,9 @@
  * IFC4X3 answers do move, on purpose (#13101): a class IFC4 and IFC4X3 both
  * carry is named in the file's own schema, because IFC4X3 appended
  * `PredefinedType` to `IfcAnnotation` and naming it through the IFC4 pin
- * dropped that slot on every IFC4X3 file. IFC2X3 keeps the IFC4 names, whose
- * `PredefinedType` is what its ShapeType / CompositionType slots carry.
+ * dropped that slot on every IFC4X3 file. IFC2X3 records are named in the
+ * IFC2X3 layout too (#13114), and the slots that carry what IFC4 calls
+ * `PredefinedType` (ShapeType, CompositionType, ...) also report under that name.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -53,8 +54,8 @@ const IFC4_MODEL = stepModel('IFC4', [
 ]);
 
 const IFC2X3_MODEL = stepModel('IFC2X3', [
-  `#52= IFCBUILDINGELEMENTPROXY('0PROX00000000000000000',$,'Marker',$,$,$,$,'x1',.ELEMENT.);`,
-  `#55= IFCROOF('0ROOF00000000000000000',$,'Roof',$,$,$,$,'r1',.FLAT_ROOF.);`,
+  `#56= IFCTASK('0TASK00000000000000000',$,'Pour',$,$,'T-001','STARTED','Manual',.F.,5);`,
+  `#57= IFCREINFORCINGBAR('0BAR000000000000000000',$,'Bar',$,$,$,$,'T1','B500B',12.,113.,1500.,.MAIN.,.PLAIN.);`,
 ]);
 
 async function attributesById(model = IFC4X3_MODEL, ids = [50, 51, 52, 53, 54]): Promise<Map<number, Map<string, unknown>>> {
@@ -124,11 +125,41 @@ describe('extractAllEntityAttributes across the bundled schema union', () => {
     expect(byId.get(50)?.get('PredefinedType')).toBe('PAVING');
   });
 
-  it('keeps the IFC4 PredefinedType name on IFC2X3 records (#13101)', async () => {
-    const byId = await attributesById(IFC2X3_MODEL, [52, 55]);
+  it('names IFC2X3 records in the IFC2X3 layout (#13114)', async () => {
+    const byId = await attributesById(IFC2X3_MODEL, [56, 57]);
 
-    // IFC2X3 CompositionType / ShapeType carry what IFC4 calls PredefinedType.
-    expect(byId.get(52)?.get('PredefinedType')).toBe('ELEMENT');
-    expect(byId.get(55)?.get('PredefinedType')).toBe('FLAT_ROOF');
+    // IFC4 inserted Identification / LongDescription ahead of Status, so the
+    // IFC4 names put the work method under Status.
+    expect([...(byId.get(56)?.entries() ?? [])]).toEqual([
+      ['Name', 'Pour'], ['TaskId', 'T-001'], ['Status', 'STARTED'],
+      ['WorkMethod', 'Manual'], ['IsMilestone', false], ['Priority', 5],
+    ]);
+    // BarRole is not the IFC4 PredefinedType (EXPORT-DATA-26).
+    expect(byId.get(57)?.get('BarRole')).toBe('MAIN');
+    expect(byId.get(57)?.has('PredefinedType')).toBe(false);
+  });
+
+  it('aliases every listed IFC2X3 slot, and reads IfcCostSchedule from its own slot (#13114)', async () => {
+    const product = (type: string, tail: string) => `IFC${type}('0X',$,'n',$,$,$,$,${tail});`;
+    const cases: Array<[record: string, slot: string, value: string]> = [
+      [product('BUILDINGELEMENTPROXY', `'t',.ELEMENT.`), 'CompositionType', 'ELEMENT'],
+      [product('ROOF', `'t',.FLAT_ROOF.`), 'ShapeType', 'FLAT_ROOF'],
+      [product('RAMP', `'t',.STRAIGHT_RUN_RAMP.`), 'ShapeType', 'STRAIGHT_RUN_RAMP'],
+      [product('STAIR', `'t',.SPIRAL_STAIR.`), 'ShapeType', 'SPIRAL_STAIR'],
+      [product('SPACE', `'ln',.ELEMENT.,.INTERNAL.,$`), 'InteriorOrExteriorSpace', 'INTERNAL'],
+      [product('TRANSPORTELEMENT', `'t',.ELEVATOR.,$,$`), 'OperationType', 'ELEVATOR'],
+      [product('ELECTRICDISTRIBUTIONPOINT', `'t',.SWITCHBOARD.,$`), 'DistributionPointFunction', 'SWITCHBOARD'],
+      [`IFCPROCEDURE('0X',$,'n',$,$,'P-1',.CALIBRATION.,$);`, 'ProcedureType', 'CALIBRATION'],
+      [`IFCWORKPLAN('0X',$,'n',$,$,'W',#1,$,$,$,$,#1,$,.PLANNED.,$);`, 'WorkControlType', 'PLANNED'],
+      [`IFCWORKSCHEDULE('0X',$,'n',$,$,'W',#1,$,$,$,$,#1,$,.ACTUAL.,$);`, 'WorkControlType', 'ACTUAL'],
+      [`IFCCOSTSCHEDULE('0X',$,'n',$,$,$,#1,$,'s',$,$,'C-1',.BUDGET.);`, 'PredefinedType', 'BUDGET'],
+    ];
+    const model = stepModel('IFC2X3', cases.map(([record], i) => `#${100 + i}= ${record}`));
+    const byId = await attributesById(model, cases.map((_, i) => 100 + i));
+
+    cases.forEach(([, slot, value], i) => {
+      expect(byId.get(100 + i)?.get(slot), slot).toBe(value);
+      expect(byId.get(100 + i)?.get('PredefinedType'), slot).toBe(value);
+    });
   });
 });

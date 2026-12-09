@@ -120,14 +120,16 @@ export function useIfcCache() {
     // Before any await: a reset during the IndexedDB reads supersedes this hit's shards.
     const shardGeneration = instancedShardSupplyToken(modelId);
     const supplyMoved = (): CacheLoadResult | null => (instancedShardModelEpoch(modelId) === shardGeneration.epoch ? null : { success: false, meshCount: 0, totalVertices: 0, totalTriangles: 0, superseded: true }); // this model discarded (maybe re-added) since: superseded, isStale or not (r4655084060); a full clear keeps the hit live (#9628), refusing only its shards
-    const runtime = await loadCacheRuntime();
+    const [runtime, snapMod] = await Promise.all([
+      loadCacheRuntime(),
+      importOptionalChunk(() => import('./sceneSnapshotLoad.js'), error => console.warn('[useIfcCache] snapshot loader unavailable:', error)),
+    ]);
     if (!runtime) return cacheMiss();
     const supersededBeforeAdoption = supplyMoved();
     if (supersededBeforeAdoption) return supersededBeforeAdoption;
     const { createCacheChunkInflater, decodeCachedMetadata, makeColdGeometryProvider,
       openGeometryChunksV13, readCachedInstancedShards } = runtime;
     let adopted: AdoptedSceneSnapshot | null = null;
-    let snapMod: typeof import('./sceneSnapshotLoad.js') | null = null;
     // Compressed geometry chunks inflate on workers, which boot while the metadata decodes (only when there are any).
     const inflater = createCacheChunkInflater();
     try {
@@ -140,11 +142,6 @@ export function useIfcCache() {
 
       // Reset geometry first so Viewport detects this as a new file
       setGeometryResult(null);
-      snapMod = await importOptionalChunk(() => import('./sceneSnapshotLoad.js'), error => {
-        console.warn('[useIfcCache] snapshot loader unavailable:', error);
-      });
-      if (isStale?.()) return cacheMiss();
-      const afterImport = supplyMoved(); if (afterImport) return afterImport;
       adopted = snapMod ? await snapMod.adoptCachedSceneSnapshot(cacheResult, modelId, isStale, trace) : null;
       const afterAdoption = supplyMoved(); if (afterAdoption) return afterAdoption; // a null adoption may be this, not a miss
 

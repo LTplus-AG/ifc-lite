@@ -58,6 +58,7 @@ import {
 } from '@ifc-lite/diff';
 import { extractProjectUnits, spatialContainerPath, type IfcDataStore } from '@ifc-lite/parser';
 import type { EntityWorldAabb, MeshData } from '@ifc-lite/geometry';
+import type { AnalysisEvidence } from '@/services/opfs-cache/opfs-analysis-evidence';
 import { authoredKeyOwnerIds, comparableObjectIds, isProductClass } from './compareScope.js';
 import { resolveAuthoredKeys } from './authoredKeys.js';
 import type { ExtractedPropertySets } from './comparePropertySets.js';
@@ -104,6 +105,7 @@ export interface BuildFingerprintsModel {
   store: IfcDataStore;
   /** Tessellated meshes. Express ids are federation-global (`local + idOffset`). */
   meshes: readonly MeshData[];
+  cachedGeometry?: AnalysisEvidence;
   /**
    * Geometry-diff hashes for instanced-ONLY entities (#924) — repeated opaque
    * geometry that GPU-instancing took off the flat `meshes` array, so it carries
@@ -224,6 +226,16 @@ export async function buildEntityFingerprints(
       volumeByLocalId.set(localId, mesh.geometryVolume);
     }
   }
+  // A GPU-only reopen stores the original flat and instanced evidence without
+  // reading triangle data. Live pieces win when an edited entity has new geometry.
+  const cached = model.cachedGeometry;
+  if (cached) for (const mesh of cached.flat) {
+    const localId = mesh.expressId - idOffset;
+    if (geometryByLocalId.has(localId) || store.entities.getTypeName(localId) === 'Unknown') continue;
+    geometryByLocalId.set(localId, mesh.geometryHash);
+    if (mesh.geometryAabb) aabbByLocalId.set(localId, mesh.geometryAabb);
+    if (volumesTrusted && mesh.geometryVolume !== undefined) volumeByLocalId.set(localId, mesh.geometryVolume);
+  }
   // Fold in instanced-only entities (#924): repeated opaque geometry GPU-instancing
   // took off the flat `meshes` array. They have no MeshData, so they'd be absent
   // from compare entirely — add them here so geometry changes are still detected.
@@ -252,6 +264,14 @@ export async function buildEntityFingerprints(
       const localId = expressId - idOffset;
       if (!volumeByLocalId.has(localId)) volumeByLocalId.set(localId, volume);
     }
+  }
+
+  if (cached) for (const mesh of cached.instanced) {
+    const localId = mesh.expressId - idOffset;
+    if (store.entities.getTypeName(localId) === 'Unknown') continue;
+    if (mesh.geometryHash !== undefined && geometryByLocalId.get(localId) === undefined) geometryByLocalId.set(localId, mesh.geometryHash);
+    if (mesh.geometryAabb && !aabbByLocalId.has(localId)) aabbByLocalId.set(localId, mesh.geometryAabb);
+    if (volumesTrusted && mesh.geometryVolume !== undefined && !volumeByLocalId.has(localId)) volumeByLocalId.set(localId, mesh.geometryVolume);
   }
 
   // Finally, the products and types the geometry pass never saw: an IfcElementAssembly

@@ -5,6 +5,7 @@
 import { type EntityFingerprint, type IdentityMapEntry, type DiffScope } from '@ifc-lite/diff';
 import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { FederatedModel } from '@/store/types';
+import { getOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import type { CompareResult } from '@/store/slices/compareSlice';
 import { buildEntityFingerprints, type CompareRef } from './buildFingerprints';
 import { effectiveComparePair } from './effectiveCompareStore';
@@ -59,6 +60,7 @@ export async function prepareComparison(input: ComparisonPreparation): Promise<B
     modelId: baseId,
     store: baseEffective,
     meshes: baseGeometry?.meshes ?? [],
+    cachedGeometry: getOpfsAnalysisBacking(baseStore)?.evidence,
     instancedGeometryHashes: baseGeometry?.instancedGeometryHashes,
     instancedGeometryAabbs: baseGeometry?.instancedGeometryAabbs,
     instancedGeometryVolumes: baseGeometry?.instancedGeometryVolumes,
@@ -74,6 +76,7 @@ export async function prepareComparison(input: ComparisonPreparation): Promise<B
     modelId: headId,
     store: headEffective,
     meshes: headGeometry?.meshes ?? [],
+    cachedGeometry: getOpfsAnalysisBacking(headStore)?.evidence,
     instancedGeometryHashes: headGeometry?.instancedGeometryHashes,
     instancedGeometryAabbs: headGeometry?.instancedGeometryAabbs,
     instancedGeometryVolumes: headGeometry?.instancedGeometryVolumes,

@@ -130,6 +130,8 @@ function ViewportContainerLive() {
   const mutationVersion = useViewerStore((s) => s.mutationVersion);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [showTroubleshooting, setShowTroubleshooting] = useState(false);
+  const [prewarmFailed, setPrewarmFailed] = useState(false);
+  const retirePrewarm = useCallback(() => setPrewarmFailed(true), []);
   const [recentFiles, setRecentFiles] = useState<RecentFileEntry[]>(getRecentFiles); // seeded: a fresh visit lists past opens
   const { webgpu, guard: guardWebGpu } = useWebGpuOpenGuard();
   // `webGpuBannerBlurb` is a plain function, not a component — pass this
@@ -627,9 +629,11 @@ function ViewportContainerLive() {
           storeyElevations={georef.storeyElevations}
         />
       )}
-      {(!showEmptyState || prewarmViewport) && (
+      {(!showEmptyState || (prewarmViewport && !prewarmFailed)) && (
         <div className={showEmptyState ? 'absolute inset-0 invisible pointer-events-none' : 'h-full w-full'}>
           <Viewport
+            key={prewarmFailed ? 'retry-after-prewarm' : 'viewport'}
+            onPrewarmFailure={showEmptyState ? retirePrewarm : undefined}
             geometry={sceneGeometry}
             typeHidden={typeHidden}
             geometryVersion={geometryVersion}

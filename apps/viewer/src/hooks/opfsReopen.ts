@@ -61,12 +61,13 @@ import {
   isDefiniteOpfsMissSync,
   lookupOpfsSnapshot,
   peekOpfsMtimeCandidate,
-  readOpfsSnapshotFiles,
+  readOpfsSnapshotFiles, readOpfsCpuFile,
   touchOpfsEntry,
   type OpfsStreamingRead,
 } from '../services/opfs-cache/opfs-store.js';
 import { decodeOpfsGpuSnapshot } from '../services/opfs-cache/opfs-gpu-codec.js';
 import { decodeOpfsSource } from '../services/opfs-cache/opfs-source-codec.js';
+import { setOpfsAnalysisBacking } from '../services/opfs-cache/opfs-analysis-backing.js';
 import { decodeOpfsMeta } from '../services/opfs-cache/opfs-meta-codec.js';
 import { registerOpfsFastReopen, type OpfsFastReopenHookParams } from './opfsReopenBridge.js';
 
@@ -235,8 +236,8 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     const decodedMeta = trace.span('cache.decode', () => decodeOpfsMeta(metaBuf, source, (storeData: IfcStoreData) => {
       defineLazyOnDemandMaps(storeData, lazyOnDemandMapsBuilder(storeData.entities, storeData.relationships, storeData.entityIndex, trace));
     }, false));
-    if (!decodedMeta) {
-      console.warn(`[OPFS Cache] corrupt meta.bin for "${file.name}"; purging and falling back`);
+    if (!decodedMeta?.analysis) {
+      console.warn(`[OPFS Cache] incomplete meta.bin for "${file.name}"; purging and falling back`);
       await cleanupOnMiss(true);
       return 'miss';
     }
@@ -281,7 +282,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     renderer.requestRender();
     const firstVisible = recordFirstVisible(trace, trace.milestone('geometry.firstAppend'));
 
-    const { dataStore, geometry, meshedExpressIds, hasGeorefFacts, georefFacts, symbolicFlat } = decodedMeta;
+    const { dataStore, geometry, meshedExpressIds, hasGeorefFacts, georefFacts, symbolicFlat, analysis } = decodedMeta;
     const geometryResult: GeometryResult = {
       meshes: [],
       totalVertices: geometry.totalVertices,
@@ -303,6 +304,16 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
       if (decodedMeta.symbolicFlatComplete) markFlatParse(symbolicFlat, { kind: 'success' });
       seedSourceFlat(flatKey, symbolicFlat);
     }
+    const adoptedEntry = entry;
+    setOpfsAnalysisBacking(dataStore, {
+      evidence: analysis,
+      async readMeshes() {
+        const buffer = await readOpfsCpuFile(adoptedEntry);
+        if (!buffer) throw new Error('The cached CPU geometry is unavailable. Reopen the IFC to restore it.');
+        const { decodeOpfsCpuGeometry } = await import('../services/opfs-cache/opfs-cpu-geometry.js');
+        return decodeOpfsCpuGeometry(buffer, geometry.meshCount);
+      },
+    });
     setGeometryResult(geometryResult);
     attestAdoptedShards(modelId, { shards: decodedGpu.instancedShards, shardsUploaded: true }, supply);
     publishMetadataAtMark(modelId, dataStore, firstVisible, trace, isStale);

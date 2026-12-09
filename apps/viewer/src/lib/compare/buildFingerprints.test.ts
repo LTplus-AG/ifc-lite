@@ -1009,3 +1009,29 @@ describe('buildEntityFingerprints - placement of a geometry-less product', () =>
     assert.strictEqual(built[0]!.geometryHash, undefined);
   });
 });
+
+it('#12980 compares cached flat and instanced evidence without loading triangles', async () => {
+  const { encodeOpfsMeta, decodeOpfsMeta } = await import('@/services/opfs-cache/opfs-meta-codec');
+  const store = await storeFromStep([
+    "#1=IFCWALL('0aaaaaaaaaaaaaaaaaaaaa',$,'Wall',$,$,$,$,$,.STANDARD.);",
+    "#2=IFCDOOR('0bbbbbbbbbbbbbbbbbbbbb',$,'Door',$,$,$,$,$,2.,1.,.DOOR.,.SINGLE_SWING_LEFT.,$);",
+  ].join('\n'));
+  const box: EntityWorldAabb = { min: [500000, 20, 3000000], max: [500003.25, 23, 3000001.5] };
+  const bounds = { min: { x: 0, y: 0, z: 0 }, max: { x: 3, y: 3, z: 1 } };
+  const coordinateInfo = { originShift: bounds.min, originalBounds: bounds, shiftedBounds: bounds, hasLargeCoordinates: false };
+  const flat = [{ ...meshes(1, 0n)[0], geometryAabb: box, geometryVolume: 3.125 }];
+  const instanced = {
+    instancedGeometryHashes: new Map([[2, (1n << 63n) + 7n]]),
+    instancedGeometryAabbs: new Map([[2, box]]),
+    instancedGeometryVolumes: new Map([[2, 2.5]]),
+  };
+  const buffer = encodeOpfsMeta(store, { totalVertices: 3, totalTriangles: 1, meshCount: 1, maxExpressId: 2, coordinateInfo },
+    { analysis: { meshes: flat, instanced } });
+  const restored = decodeOpfsMeta(buffer, store.source, () => undefined);
+  assert.ok(restored?.analysis);
+  const cold = await buildEntityFingerprints({ modelId: 'm', store, meshes: flat, ...instanced, idOffset: 0 });
+  const warm = await buildEntityFingerprints({ modelId: 'm', store, meshes: [], cachedGeometry: restored.analysis, idOffset: 0 });
+  assert.deepStrictEqual(warm, cold);
+  assert.deepStrictEqual(warm.map(entity => entity.geometryHash), [0n, (1n << 63n) + 7n]);
+  assert.equal(hasGeometryHashes(warm), true);
+});

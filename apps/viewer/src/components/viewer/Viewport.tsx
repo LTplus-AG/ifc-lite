@@ -10,7 +10,7 @@ import { createPlacedEntityBoundsLookup, placedBoundsExcludingTypes } from '@/li
  * 3D viewport component
  */
 
-import { useCallback, useEffect, useRef, useState, useMemo } from 'react';
+import { useCallback, useEffect, useEffectEvent, useRef, useState, useMemo } from 'react';
 import { Renderer, type VisualEnhancementOptions, type LightingEnvironment } from '@ifc-lite/renderer';
 import type { MeshData, CoordinateInfo, PointCloudAsset } from '@ifc-lite/geometry';
 import { applyViewpointToCamera } from '@/lib/presentation/apply-viewpoint';
@@ -110,6 +110,7 @@ interface ViewportProps {
   modelIdToIndex?: Map<string, number>;
   /** When true, the WebGPU canvas clears transparent so the CesiumJS globe behind it is visible. */
   cesiumActive?: boolean;
+  onPrewarmFailure?: () => void;
   releaseGeometryAfterStream?: boolean;
   onGeometryReleased?: () => void;
 }
@@ -121,7 +122,7 @@ export function Viewport({
   coordinateInfo, sectionCoordinateInfo,
   computedIsolatedIds,
   modelIdToIndex,
-  cesiumActive,
+  cesiumActive, onPrewarmFailure,
   releaseGeometryAfterStream = false, onGeometryReleased,
 }: ViewportProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -593,6 +594,10 @@ export function Viewport({
   // Helper: check if there are pending measurements
   const hasPendingMeasurements = () => hasPendingMeasurementState(useViewerStore.getState());
 
+  // Capture whether this initialization was speculative, even if the file
+  // opens before the asynchronous device initialization fails.
+  const getPrewarmFailureHandler = useEffectEvent(() => onPrewarmFailure);
+
   // ===== Renderer initialization =====
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -600,6 +605,7 @@ export function Viewport({
 
     setIsInitialized(false);
     setInitError(null);
+    const prewarmFailed = getPrewarmFailureHandler();
 
     let aborted = false;
     let resizeObserver: ResizeObserver | null = null;
@@ -1083,6 +1089,7 @@ export function Viewport({
       const message = err instanceof Error ? err.message : 'Failed to initialize 3D renderer';
       console.error('[Viewport] Renderer init failed:', message);
       setInitError(message);
+      prewarmFailed?.();
     });
 
     return () => {

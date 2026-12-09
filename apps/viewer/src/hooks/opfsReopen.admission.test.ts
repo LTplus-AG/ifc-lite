@@ -14,7 +14,7 @@ import {
   snapshotTypeIndex, subscribeSnapshotTypeIndex,
 } from '../components/viewer/snapshot-type-index.js';
 import { TypeHiddenIndex } from '../components/viewer/type-hidden-index.js';
-import { computeHeadHash, type OpfsManifestEntry } from '../services/opfs-cache/opfs-format.js';
+import { computeHeadHash, OPFS_SNAPSHOT_FORMAT_VERSION, type OpfsManifestEntry } from '../services/opfs-cache/opfs-format.js';
 import { encodeOpfsGpuSnapshot } from '../services/opfs-cache/opfs-gpu-codec.js';
 import type { OpfsWorkerRequest, OpfsWorkerResponse } from '../services/opfs-cache/opfs-io.worker.js';
 import { encodeOpfsMeta } from '../services/opfs-cache/opfs-meta-codec.js';
@@ -43,7 +43,7 @@ it('#12980 a warm replacement preserves the open visibility index on refusal and
         send({ kind: 'done', id, ok: true });
       } else {
         assert.ok(request.kind === 'init' || request.kind === 'touchEntry', request.kind);
-        send({ kind: 'manifest', id, ok: true, manifest: { version: 1, entries } });
+        send({ kind: 'manifest', id, ok: true, manifest: { version: OPFS_SNAPSHOT_FORMAT_VERSION, entries } });
       }
     }
   }
@@ -108,7 +108,7 @@ END-ISO-10303-21;`;
     const coordinateInfo = { originShift: bounds.min, originalBounds: bounds, shiftedBounds: bounds, hasLargeCoordinates: false };
     cacheFiles.set(dirName, new Map([
       ['gpu.bin', encodeOpfsGpuSnapshot(policy, new Uint8Array(snapshot), [])],
-      ['meta.bin', encodeOpfsMeta(dataStore, { totalVertices: 0, totalTriangles: 0, meshCount: 0, maxExpressId: 7, coordinateInfo })],
+      ['meta.bin', encodeOpfsMeta(dataStore, { totalVertices: 0, totalTriangles: 0, meshCount: 0, maxExpressId: 7, coordinateInfo }, { analysis: { meshes: [], instanced: {} } })],
       ['source.bin', encodeOpfsSource(dataStore.source.toTransferable())],
     ]));
     entries[key] = { key, optionsKey, dirName, fileName: file.name, fileSize: file.size, lastModified: file.lastModified,

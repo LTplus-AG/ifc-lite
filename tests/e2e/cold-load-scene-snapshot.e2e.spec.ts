@@ -24,8 +24,9 @@
  *   the adoption. Output is read from a frame rendered after the load ended.
  */
 
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 
 // The two smallest cached ("source" tier, >= 10 MiB) fixtures: C20-Institute 10.3 MiB, ISSUE_129 11.5 MiB.
@@ -54,7 +55,7 @@ async function openFixture(page: Page, fixture: string): Promise<void> {
   await page.waitForFunction(() => Boolean((globalThis as Record<string, unknown>).__ifc_lite_viewer_store__));
   // A page that already loaded a file still holds that load's (finished) trace: wait for this one.
   const previous = await page.evaluate(() => (globalThis as Record<string, any>).__IFC_LITE_LOAD_TRACE__?.latest()?.loadId ?? null);
-  await page.locator('#file-input-open').setInputFiles(join(process.cwd(), fixture));
+  await page.locator('#file-input-open').setInputFiles(resolve(process.cwd(), fixture));
   await page.waitForFunction((previous) => {
     const g = globalThis as Record<string, any>;
     const load = g.__IFC_LITE_LOAD_TRACE__?.latest();
@@ -197,5 +198,71 @@ test.describe('optional snapshot chunks', () => {
       })).toEqual({ loadState: 'complete', error: null });
       await expect.poll(async () => (await cachedEntries(page)).length, { timeout: LOAD_TIMEOUT_MS }).toBe(1);
     });
+  }
+});
+
+test('#12980 opening a file retries a failed welcome-screen viewport', async ({ page }) => {
+  test.skip(!existsSync(join(process.cwd(), WARM_UP_FIXTURE)), 'Warmup IFC missing — run pnpm fixtures');
+  await page.addInitScript(() => {
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    let first = true;
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, kind: string, ...args: unknown[]) {
+      if (kind === 'webgpu' && first) {
+        first = false;
+        return null;
+      }
+      return Reflect.apply(getContext, this, [kind, ...args]);
+    };
+  });
+  const failed = page.waitForEvent('console', {
+    predicate: msg => msg.text().includes('[Viewport] Renderer init failed: Failed to get WebGPU context'),
+    timeout: LOAD_TIMEOUT_MS,
+  });
+  await page.goto('/?perfTrace=1&perf.opfsCache=0');
+  await failed;
+  await openFixture(page, WARM_UP_FIXTURE);
+  await expect.poll(() => page.evaluate(() => {
+    const frame = (globalThis as Record<string, any>).__ifc_lite_render_frame__?.();
+    return frame?.batchesDrawn ?? 0;
+  }), { timeout: LOAD_TIMEOUT_MS }).toBeGreaterThan(0);
+});
+
+
+test('#12980 a cached georeferenced IFC renders in World View', async ({ context }) => {
+  const authored = 'tests/models/ara3d/ISSUE_159_kleine_Wohnung_R22.ifc';
+  test.skip(!existsSync(join(process.cwd(), authored)) || !existsSync(join(process.cwd(), WARM_UP_FIXTURE)),
+    'World View IFC fixtures missing — run pnpm fixtures');
+  const temporary = mkdtempSync(join(tmpdir(), 'cached-world-view-'));
+  try {
+    const file = join(temporary, 'kleine-Wohnung-R22.ifc');
+    // Bring the authored Revit file just above the 10 MiB IndexedDB
+    // threshold without touching its STEP records or the corpus fixture.
+    const bytes = readFileSync(join(process.cwd(), authored));
+    writeFileSync(file, Buffer.concat([bytes, Buffer.alloc(512 * 1024, 0x20)]));
+    const cold = await admittedPage(context);
+    await cold.evaluate(() => history.replaceState(history.state, '', '/?perfTrace=1'));
+    await openFixture(cold, file);
+    await expect.poll(async () => (await cachedEntries(cold)).length, { timeout: LOAD_TIMEOUT_MS }).toBe(1);
+    await cold.close();
+
+    const warm = await context.newPage();
+    await warm.goto('/?perfTrace=1');
+    await openFixture(warm, file);
+    const path = await warm.evaluate(() => {
+      const g = globalThis as Record<string, any>;
+      const attrs = g.__IFC_LITE_LOAD_TRACE__.latest().attrs;
+      return { path: attrs.loadPath, tier: attrs.cacheTier, worldAvailable: g.__ifc_lite_viewer_store__.getState().cesiumAvailable };
+    });
+    expect(path).toMatchObject({ path: 'cache', worldAvailable: true });
+    expect(path.tier).not.toBe('opfs');
+    await warm.evaluate(() => (globalThis as Record<string, any>).__ifc_lite_viewer_store__.getState().setCesiumEnabled(true));
+    // This flag is set only after the real Cesium primitive reaches readiness
+    // and completes a post-render frame in swapCesiumModel.
+    await warm.waitForFunction(() =>
+      (globalThis as Record<string, any>).__ifc_lite_viewer_store__.getState().cesiumGlbLoaded,
+    null, { timeout: LOAD_TIMEOUT_MS });
+    await expect(warm.locator('.cesium-widget canvas')).toBeVisible();
+  } finally {
+    rmSync(temporary, { recursive: true, force: true });
   }
 });

@@ -11,7 +11,7 @@
 import crypto from 'node:crypto';
 import type { Plugin } from 'vite';
 
-const CRITICAL_LAZY_PATTERN = /(?:opfs|sceneSnapshot|georef-diagnosis|symbolic-|overlay-parse|tier1-index|useIfcCache|offline-sw)/i;
+const CRITICAL_LAZY_PATTERN = /(?:opfs|sceneSnapshot|georef-diagnosis|symbolic-|overlay-parse|tier1-index|useIfcCache|offline-sw|source-identity)/i;
 const SHELL_ASSET_REF_RE = /(?:src|href)=["'](\/[^"']+)["']/g;
 
 function extractIndexAssetUrls(html: string): string[] {
@@ -196,26 +196,26 @@ async function handleNavigation(request) {
   }
 }
 
-async function handleImmutableAsset(request, pathname) {
+async function handleImmutableAsset(request, pathname, save) {
   const cache = await caches.open(CACHE_NAME);
   const cached = (await cache.match(pathname)) || (await cache.match(request));
   if (cached) return ensureIsolationHeaders(cached);
   const fresh = await fetch(request);
   if (isCacheableAsset(fresh)) {
     const isolated = ensureIsolationHeaders(fresh);
-    void cache.put(pathname, isolated.clone()).catch(() => {});
+    save(cache.put(pathname, isolated.clone()));
     return isolated;
   }
   return fresh;
 }
 
-async function handleShellStatic(request, pathname) {
+async function handleShellStatic(request, pathname, save) {
   const cache = await caches.open(CACHE_NAME);
   try {
     const fresh = await fetch(request);
     if (isCacheableAsset(fresh)) {
       const isolated = ensureIsolationHeaders(fresh);
-      void cache.put(pathname, isolated.clone()).catch(() => {});
+      save(cache.put(pathname, isolated.clone()));
       return isolated;
     }
     return fresh;
@@ -224,6 +224,17 @@ async function handleShellStatic(request, pathname) {
     if (cached) return ensureIsolationHeaders(cached);
     throw new Error('Offline asset miss: ' + pathname);
   }
+}
+
+function respondWithCachedAsset(event, pathname, handler) {
+  let write;
+  const response = handler(event.request, pathname, (pending) => {
+    write = pending.catch(() => {});
+  });
+  event.respondWith(response);
+  // Register synchronously, before returning from the event callback. The
+  // browser receives the response while the worker stays alive to persist it.
+  event.waitUntil(response.then(() => write, () => undefined));
 }
 
 self.addEventListener('fetch', (event) => {
@@ -237,7 +248,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
   if (url.pathname.startsWith('/assets/')) {
-    event.respondWith(handleImmutableAsset(request, url.pathname));
+    respondWithCachedAsset(event, url.pathname, handleImmutableAsset);
     return;
   }
   if (
@@ -246,7 +257,7 @@ self.addEventListener('fetch', (event) => {
     || url.pathname.startsWith('/favicon')
     || url.pathname.startsWith('/icons/')
   ) {
-    event.respondWith(handleShellStatic(request, url.pathname));
+    respondWithCachedAsset(event, url.pathname, handleShellStatic);
   }
 });
 `;

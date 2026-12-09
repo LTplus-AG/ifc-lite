@@ -61,6 +61,8 @@ import {
   unpackFlatSymbolic,
   type SerializedFlatSymbolic,
 } from './opfs-symbolic-codec.js';
+import { packAnalysisEvidence, unpackAnalysisEvidence, type AnalysisEvidence, type InstancedEvidence, type SerializedAnalysisEvidence } from './opfs-analysis-evidence.js';
+import type { MeshData } from '@ifc-lite/geometry';
 import type { FlatSymbolic } from '../../lib/overlay-parse/symbolic-flat.js';
 import type { GeorefFacts } from '@ifc-lite/sdk/georef-doctor';
 
@@ -86,6 +88,7 @@ interface SerializedSelectionRelIndex {
 }
 
 export interface OpfsMetaExtras {
+  analysis?: { meshes: readonly MeshData[]; instanced: InstancedEvidence };
   meshedExpressIds?: Uint32Array;
   georefFacts?: GeorefFacts | null;
   symbolicFlat?: FlatSymbolic;
@@ -93,6 +96,7 @@ export interface OpfsMetaExtras {
 }
 
 interface MetaTable {
+  analysis?: SerializedAnalysisEvidence;
   schemaVersion: IfcDataStore['schemaVersion'];
   entityCount: number;
   fileSize: number;
@@ -232,6 +236,7 @@ export function encodeOpfsMeta(store: IfcDataStore, geometry: OpfsGeometrySummar
     ...(deferredEntityIndex ? { deferredEntityIndex } : {}),
     ...(extras && 'georefFacts' in extras ? { hasGeorefFacts: true as const, georefFacts: extras.georefFacts ?? null } : {}),
     ...(meshedExpressIds ? { meshedExpressIds } : {}),
+    ...(extras?.analysis ? { analysis: packAnalysisEvidence(extras.analysis.meshes, extras.analysis.instanced, packer) } : {}),
     ...(symbolicFlat ? { symbolicFlat, ...(extras?.symbolicFlatComplete ? { symbolicFlatComplete: true } : {}) } : {}),
     stringsOffsets,
     stringsData,
@@ -244,6 +249,7 @@ export function encodeOpfsMeta(store: IfcDataStore, geometry: OpfsGeometrySummar
 }
 
 export interface DecodedOpfsMeta {
+  analysis?: AnalysisEvidence;
   dataStore: IfcDataStore;
   geometry: OpfsGeometrySummary;
   meshedExpressIds?: Uint32Array;
@@ -339,6 +345,8 @@ export function decodeOpfsMeta(
     ? unpackFlatSymbolic(buffer, payloadStart, payloadBytes, table.symbolicFlat)
     : undefined;
   if (table.symbolicFlat && !symbolicFlat) return null;
+  const analysis = table.analysis === undefined ? undefined : unpackAnalysisEvidence(buffer, payloadStart, payloadBytes, table.analysis);
+  if (analysis === null) return null;
 
   const storeData: IfcStoreData = {
     schemaVersion: table.schemaVersion,
@@ -365,6 +373,7 @@ export function decodeOpfsMeta(
   return {
     dataStore: attachDataStoreAccessors(storeData, { directLazyLookup: true }),
     geometry: table.geometry,
+    ...(analysis ? { analysis } : {}),
     ...(meshedExpressIds ? { meshedExpressIds } : {}),
     hasGeorefFacts: table.hasGeorefFacts === true,
     ...(table.hasGeorefFacts ? { georefFacts: table.georefFacts ?? null } : {}),

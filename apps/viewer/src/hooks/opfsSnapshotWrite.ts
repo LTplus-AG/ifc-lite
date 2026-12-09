@@ -48,6 +48,8 @@ import { computeHeadHash } from '../services/opfs-cache/opfs-format.js';
 import { encodeOpfsGpuSnapshot, packCompactPages } from '../services/opfs-cache/opfs-gpu-codec.js';
 import { encodeOpfsMeta } from '../services/opfs-cache/opfs-meta-codec.js';
 import { encodeOpfsSource, OPFS_RAW_SOURCE_MAX_BYTES } from '../services/opfs-cache/opfs-source-codec.js';
+import { encodeOpfsCpuGeometry } from '../services/opfs-cache/opfs-cpu-geometry.js';
+import type { InstancedEvidence } from '../services/opfs-cache/opfs-analysis-evidence.js';
 import { writeOpfsSnapshotEntry } from '../services/opfs-cache/opfs-store.js';
 
 const SLICE_IDLE_TIMEOUT_MS = 500;
@@ -68,6 +70,7 @@ export interface WriteOpfsColdSnapshotParams {
   coordinateInfo: CoordinateInfo;
   maxExpressId: number;
   instancedShards: readonly ArrayBuffer[];
+  instancedEvidence: InstancedEvidence;
   placementIdentity: Promise<string | undefined>;
   mergeLayers: boolean;
   skipSmallCuts: boolean;
@@ -134,7 +137,7 @@ async function resolveSymbolicFlatForSnapshot(dataStore: IfcDataStore): Promise<
 /** Schedule and execute the off-path OPFS snapshot write for a settled cold load. */
 export async function writeOpfsColdSnapshot(params: WriteOpfsColdSnapshotParams): Promise<SnapshotWriteOutcome> {
   const {
-    captured, cacheKey, sampledFingerprint, file, headBuf, modelId,
+    instancedEvidence, captured, cacheKey, sampledFingerprint, file, headBuf, modelId,
     dataStore, allMeshes, totalVertices, totalTriangles, coordinateInfo, maxExpressId,
     instancedShards, placementIdentity, mergeLayers, skipSmallCuts, tessellationTier, compact,
     isStale, trace,
@@ -237,17 +240,21 @@ export async function writeOpfsColdSnapshot(params: WriteOpfsColdSnapshotParams)
       { totalVertices, totalTriangles, meshCount, maxExpressId, coordinateInfo },
       {
         meshedExpressIds,
+        analysis: { meshes: allMeshes, instanced: instancedEvidence },
         ...(georefFacts !== undefined ? { georefFacts } : {}),
         ...(symbolicFlat ? { symbolicFlat, symbolicFlatComplete: true as const } : {}),
       },
     );
 
+    await sliceGap();
+    if (signal.aborted || gone()) return finish('abandoned', { reason: 'superseded' });
+    const cpuBuffer = await encodeOpfsCpuGeometry(allMeshes, coordinateInfo);
     const fullSourceHash = await placementIdentity;
     if (signal.aborted || gone()) return finish('abandoned', { reason: 'superseded' });
     const changedAfter = captured.changedSince();
     if (changedAfter) return finish('scene-changed', { reason: changedAfter });
 
-    const totalBytes = gpuBuffer.byteLength + metaBuffer.byteLength + sourceBuffer.byteLength;
+    const totalBytes = gpuBuffer.byteLength + metaBuffer.byteLength + sourceBuffer.byteLength + cpuBuffer.byteLength;
     const stored = await writeOpfsSnapshotEntry({
       key: cacheKey,
       optionsKey: buildOpfsOptionsKey({ mergeLayers, skipSmallCuts, tessellationTier, compact }),
@@ -262,6 +269,7 @@ export async function writeOpfsColdSnapshot(params: WriteOpfsColdSnapshotParams)
       gpuBuffer,
       metaBuffer,
       sourceBuffer,
+      cpuBuffer,
     });
 
     const encodeMs = Math.round(performance.now() - t0);

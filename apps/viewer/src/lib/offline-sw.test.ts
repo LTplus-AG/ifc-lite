@@ -49,6 +49,7 @@ function createSwHarness(
   initialCaches: Record<string, Record<string, FakeResponse>> = {},
   shellMarker: string | null = null,
   retainedEnabled = false,
+  beforePut?: (pathname: string) => Promise<void>,
 ) {
   const store = new Map<string, Map<string, FakeResponse>>(Object.entries(initialCaches).map(([k, v]) => [k, new Map(Object.entries(v))]));
   const listeners = new Map<string, Array<(ev: unknown) => void>>();
@@ -60,7 +61,11 @@ function createSwHarness(
       let bucket = store.get(name);
       if (!bucket) { bucket = new Map(); store.set(name, bucket); }
       return {
-        async put(key: string | FakeRequest, val: FakeResponse) { bucket!.set(typeof key === 'string' ? key : new URL(key.url).pathname, val); },
+        async put(key: string | FakeRequest, val: FakeResponse) {
+          const pathname = typeof key === 'string' ? key : new URL(key.url).pathname;
+          await beforePut?.(pathname);
+          bucket!.set(pathname, val);
+        },
         async match(key: string | FakeRequest) { return bucket!.get(typeof key === 'string' ? key : new URL(key.url).pathname); },
       };
     },
@@ -81,12 +86,16 @@ function createSwHarness(
     for (const fn of listeners.get(type) ?? []) fn({ waitUntil: (p: Promise<unknown>) => promises.push(p) });
     await Promise.all(promises);
   };
-  const dispatchFetch = (req: FakeRequest): Promise<FakeResponse> | null => {
-    let responsePromise: Promise<FakeResponse> | null = null;
-    for (const fn of listeners.get('fetch') ?? []) fn({ request: req, respondWith: (p: Promise<FakeResponse>) => { responsePromise = p; } });
-    return responsePromise;
+  const dispatchFetchEvent = (req: FakeRequest) => {
+    let response: Promise<FakeResponse> | null = null;
+    const pending: Promise<unknown>[] = [];
+    for (const fn of listeners.get('fetch') ?? []) {
+      fn({ request: req, respondWith: (p: Promise<FakeResponse>) => { response = p; }, waitUntil: (p: Promise<unknown>) => pending.push(p) });
+    }
+    return { response, completed: Promise.all(pending) };
   };
-  return { store, dispatchLifecycle, dispatchFetch, getCounts: () => ({ skipWaitingCount, claimCount }) };
+  const dispatchFetch = (req: FakeRequest): Promise<FakeResponse> | null => dispatchFetchEvent(req).response;
+  return { store, dispatchLifecycle, dispatchFetch, dispatchFetchEvent, getCounts: () => ({ skipWaitingCount, claimCount }) };
 }
 
 describe('offlineServiceWorker Vite plugin', () => {
@@ -96,13 +105,14 @@ describe('offlineServiceWorker Vite plugin', () => {
       'assets/entry.js': { type: 'chunk' as const, isEntry: true, code: 'console.log("v1")', imports: ['assets/vendor.js'], viteMetadata: { importedCss: new Set(['assets/extra.css']) } },
       'assets/vendor.js': { type: 'chunk' as const, isEntry: false, code: 'export {}', imports: [] },
       'assets/opfsReopen-abc123.js': { type: 'chunk' as const, isEntry: false, code: 'export {}', imports: ['assets/opfs-store-def456.js'] },
+      'assets/source-identity.worker-abc.js': { type: 'asset' as const, source: 'export {}' },
       'assets/opfs-store-def456.js': { type: 'chunk' as const, isEntry: false, code: 'export {}', imports: [] },
       'assets/maplibre-gl-huge.js': { type: 'chunk' as const, isEntry: false, code: 'export {}', imports: [] },
       'assets/cesium-huge.js': { type: 'chunk' as const, isEntry: false, code: 'export {}', imports: [] },
       'assets/entry.js.map': { type: 'asset' as const, source: '{}' },
     };
     const urls = collectPrecacheUrls(bundle);
-    for (const expected of ['/', '/index.html', '/manifest.json', '/assets/entry.js', '/assets/vendor.js', '/assets/main.css', '/assets/extra.css', '/assets/opfsReopen-abc123.js', '/assets/opfs-store-def456.js']) {
+    for (const expected of ['/', '/index.html', '/manifest.json', '/assets/entry.js', '/assets/vendor.js', '/assets/main.css', '/assets/extra.css', '/assets/opfsReopen-abc123.js', '/assets/opfs-store-def456.js', '/assets/source-identity.worker-abc.js']) {
       assert.ok(urls.includes(expected), expected);
     }
     assert.equal(urls.includes('/assets/maplibre-gl-huge.js'), false);
@@ -112,6 +122,26 @@ describe('offlineServiceWorker Vite plugin', () => {
       computePrecacheDigest(bundle, urls),
       computePrecacheDigest({ ...bundle, 'index.html': { type: 'asset' as const, source: `${bundle['index.html'].source}<!-- v2 -->` } }, urls),
     );
+  });
+
+  it('#12980 keeps both runtime cache writes alive after sending the response', async () => {
+    for (const path of ['/assets/optional.js', '/features.json']) {
+      let release!: () => void;
+      const blocked = new Promise<void>(resolve => { release = resolve; });
+      const h = createSwHarness('ifc-lite-shell-v1', [], async () => new FakeResponse('test'), {}, null, false, () => blocked);
+      const { response, completed } = h.dispatchFetchEvent(new FakeRequest(path));
+      const sent = await response;
+      assert.ok(sent);
+      assert.equal(await sent.text(), 'test');
+      assert.equal(h.store.get('ifc-lite-shell-v1')?.has(path), false);
+      let settled = false;
+      void completed.then(() => { settled = true; });
+      await Promise.resolve();
+      assert.equal(settled, false);
+      release();
+      await completed;
+      assert.equal(await h.store.get('ifc-lite-shell-v1')?.get(path)?.text(), 'test');
+    }
   });
 
   it('executes install/activate/fetch with COOP/COEP headers, offline shell, no HTML asset poisoning, and safe upgrades', async () => {

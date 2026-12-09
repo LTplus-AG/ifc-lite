@@ -3,6 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import { useViewerStore } from '@/store';
+import { getOpfsAnalysisBacking } from '@/services/opfs-cache/opfs-analysis-backing';
 import { elementsFromStep } from '@ifc-lite/clash/step';
 import type { ClashElement, ExclusionSet } from '@ifc-lite/clash';
 import { withInstancedMeshes, type ReleasedExportContext } from '@/utils/instancedExport';
@@ -11,9 +12,9 @@ import { rememberPlacementSnapshot } from '@/lib/model-placement/placement-snaps
 import type { ClashFederationIdentity } from './federation-identity';
 
 /** Canonical live geometry collection shared by panel orchestration and agent analysis. */
-export function gatherClashElements(modelIds?: ReadonlySet<string>, context?: ReleasedExportContext): {
+export async function gatherClashElements(modelIds?: ReadonlySet<string>, context?: ReleasedExportContext): Promise<{
   elements: ClashElement[]; exclusions: ExclusionSet; federationIdentity: ClashFederationIdentity;
-} {
+}> {
     const state = useViewerStore.getState();
     const elements: ClashElement[] = [];
     const exclusions: ExclusionSet = new Set<string>();
@@ -23,8 +24,26 @@ export function gatherClashElements(modelIds?: ReadonlySet<string>, context?: Re
     for (const [modelId, model] of state.models) {
       if (modelIds && !modelIds.has(modelId)) continue;
       const store = model.ifcDataStore;
-      const geometryResult = model.geometryResult;
+      let geometryResult = model.geometryResult;
       if (!store || !geometryResult) continue;
+      const backing = getOpfsAnalysisBacking(store);
+      if (backing) {
+        const flat = await backing.readMeshes();
+        if (useViewerStore.getState().models.get(modelId)?.geometryResult !== geometryResult) {
+          throw new Error('Model geometry changed while preparing clash detection.');
+        }
+        // The backing describes the original load. Keep a newer resident
+        // piece for an edited entity and exclude entities deleted since then.
+        const edited = new Set(geometryResult.meshes.map(mesh => mesh.expressId));
+        const edits = state.getMutationView(modelId);
+        geometryResult = {
+          ...geometryResult,
+          meshes: [
+            ...flat.filter(mesh => !edited.has(mesh.expressId) && !edits?.isDeleted(mesh.expressId)),
+            ...geometryResult.meshes,
+          ],
+        };
+      }
       // Every entity whose geometry went fully GPU-instanced (8+ repeats,
       // `INSTANCE_MIN_OCCURRENCES` in the wasm mesher) is ABSENT from
       // `geometryResult.meshes` — doors, windows, columns, sprinklers, the

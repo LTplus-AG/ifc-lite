@@ -177,6 +177,12 @@ class OpfsWorkerClient {
     return { gpu, meta, source };
   }
 
+  async readCpuFile(dirName: string): Promise<ArrayBuffer | null> {
+    let buffer: ArrayBuffer | null = null;
+    await this.call<void>({ kind: 'readFiles', dirName, files: ['cpu.bin'] }, undefined, (_name, read) => { buffer = read; });
+    return buffer;
+  }
+
   async writeEntryFiles(
     entry: OpfsManifestEntry,
     files: Array<{ name: string; buffer: ArrayBuffer }>,
@@ -285,7 +291,11 @@ export function readOpfsSnapshotFiles(entry: OpfsManifestEntry): OpfsStreamingRe
   return client.readSnapshotFiles(entry.dirName);
 }
 
-/** Write `gpu.bin`, `meta.bin`, and `source.bin` atomically into OPFS with quota + LRU enforcement. */
+export function readOpfsCpuFile(entry: OpfsManifestEntry): Promise<ArrayBuffer | null> {
+  return client.readCpuFile(entry.dirName);
+}
+
+/** Write all snapshot files atomically into OPFS with quota and LRU enforcement. */
 export async function writeOpfsSnapshotEntry(opts: {
   key: string;
   optionsKey: string;
@@ -300,9 +310,10 @@ export async function writeOpfsSnapshotEntry(opts: {
   gpuBuffer: ArrayBuffer;
   metaBuffer: ArrayBuffer;
   sourceBuffer: ArrayBuffer;
+  cpuBuffer: ArrayBuffer;
 }): Promise<boolean> {
   if (!isOpfsAvailable()) return false;
-  const totalBytes = opts.gpuBuffer.byteLength + opts.metaBuffer.byteLength + opts.sourceBuffer.byteLength;
+  const totalBytes = opts.gpuBuffer.byteLength + opts.metaBuffer.byteLength + opts.sourceBuffer.byteLength + opts.cpuBuffer.byteLength;
   if (totalBytes > PER_ENTRY_MAX_BYTES) return false;
   const now = Date.now();
   const dirName = `${entryDirName(opts.key)}_${crypto.randomUUID()}`;
@@ -326,6 +337,7 @@ export async function writeOpfsSnapshotEntry(opts: {
     { name: 'gpu.bin', buffer: opts.gpuBuffer },
     { name: 'meta.bin', buffer: opts.metaBuffer },
     { name: 'source.bin', buffer: opts.sourceBuffer },
+    { name: 'cpu.bin', buffer: opts.cpuBuffer },
   ]);
 }
 

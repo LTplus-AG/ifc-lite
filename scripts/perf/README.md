@@ -54,7 +54,8 @@ Dead ends and lessons:
 Streaming large uncached STEP files straight from `File` slices across the
 parallel shard workers into one shared LZ4 block-compressed `SharedArrayBuffer`
 eliminates the main-thread contiguous file allocation while keeping every
-worker inside a bounded sparse arena. Real-WASM contract checks and live RTX
+worker inside a budget-managed sparse arena (reset once it crosses its budget, so
+one batch's closure can overshoot it; not a hard cap). Real-WASM contract checks and live RTX
 GPU probes confirmed identical entity, row, product, and streamed mesh counts
 against the contiguous whole-file baseline on `O-S1-BWK.ifc`,
 `O-S1-BWK-3x-synthetic.ifc`, and `AC20-FZK-Haus.ifc`.

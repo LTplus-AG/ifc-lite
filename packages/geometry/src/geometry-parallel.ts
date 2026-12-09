@@ -34,7 +34,7 @@ import type { StreamingGeometryEvent } from './index.js';
 import { mergeGeometryDiagnostics, type GeometryDiagnostics } from './diagnostics.js';
 import { omittedTypeRecordsField, parseOmittedTypeRecords } from './omitted-type-records.js';
 import { planLoadWorkerCount } from './worker-count.js';
-import { globalInstancingApplies, readBatchSizingOverride, readShardScanFlag, readVisibilityFilterOverride } from './perf-flags.js';
+import { globalInstancingApplies, readBatchSizingOverride, readOutOfCoreOptOut, readShardScanFlag, readVisibilityFilterOverride } from './perf-flags.js';
 import { forwardKeyPlan, globalKeyPlanningField, globalPlanArmed, globalPlanColumns, globalPlanSkip, globalPlanSkippedField, type GlobalPlanSkip } from './global-instance-plan.js';
 import { sparsePoolFor } from './geometry-parallel-sparse.js';
 import type { OutOfCoreByteSource } from './out-of-core.js';
@@ -237,7 +237,7 @@ export async function* processParallel(
   })));
   const sparse = sparsePoolFor(sharedBuffer ?? sourceTotalBytes, {
     broadcast: (setup) => broadcastSetup(setup), shareIndex, onReady: () => drainQueuedChunksIfReady(), onDecision: options?.onOutOfCoreDecision,
-  }, { mergeLayers: options?.mergeLayers, globalInstancing: globalPlan, outOfCore: options?.outOfCore ?? (fileSource ? true : undefined) });
+  }, { mergeLayers: options?.mergeLayers, globalInstancing: globalPlan, outOfCore: options?.outOfCore ?? (fileSource ? !readOutOfCoreOptOut() : undefined) });
   if (!sparse) options?.onOutOfCoreDecision?.(false); // the arm is what ran: a sparse pool reports once its scan decides
   const shardScanEnabled = readShardScanFlag();
   let entityIndexDeliveredEarly = false;
@@ -1006,7 +1006,7 @@ export async function* processParallel(
   // worker's single scan). Gated: flag on, SAB available, file big enough, ≥2
   // workers. The workers' tail-promise serialiser runs these after their `init`.
   const SHARD_MIN_BYTES = 8 * 1024 * 1024;
-  const shardActive = (fileSource !== undefined || shardScanEnabled)
+  const shardActive = shardScanEnabled // the kill switch holds for File inputs too: they then read one whole-file buffer
     && typeof SharedArrayBuffer !== 'undefined'
     && sourceTotalBytes >= SHARD_MIN_BYTES
     && workers.length >= 2;
@@ -1531,7 +1531,7 @@ export async function* processParallel(
     // hold the handle long after this teardown runs.
     freezeStallPhase();
     stopHungJobMonitor();
-    hungReadSource = null;
+    hungReadSource = null; aborted = true; // closed: async setup still pending (a File fallback read) stops as on abort
     options?.signal?.removeEventListener('abort', onAbort);
     for (const w of workers) {
       terminateWorkerQuietly(w, 'process worker');

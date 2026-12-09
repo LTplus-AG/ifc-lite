@@ -33,7 +33,7 @@ import type { MeshData } from '@ifc-lite/geometry';
 import type { DrawingLine, Point2D, SectionPlaneConfig, Vec3 } from './types.js';
 import { vec3Dot } from './math.js';
 import { projectPointForPlane, signedDepth } from './projection-bands.js';
-import { getVertex } from './raster-core.js';
+import { getVertex, OPAQUE_ALPHA } from './raster-core.js';
 
 /**
  * The least turn (radians, 1.5°) between the faces of a smooth edge for it to be an outline. A tessellated tube turns
@@ -178,6 +178,9 @@ function hidesPart(tris: ArrayLike<number>, k: number, line: DrawingLine): boole
   const { start: s, end: e } = line.line;
   const ls = line.depth, le = line.depthEnd ?? line.depth;
   const ax = tris[k], ay = tris[k + 1], bx = tris[k + 3], by = tris[k + 4], cx = tris[k + 6], cy = tris[k + 7];
+  // Reject disjoint bounds before clipping. Touching bounds can share a seam.
+  if (Math.max(s.x, e.x) < Math.min(ax, bx, cx) || Math.min(s.x, e.x) > Math.max(ax, bx, cx)
+    || Math.max(s.y, e.y) < Math.min(ay, by, cy) || Math.min(s.y, e.y) > Math.max(ay, by, cy)) return false;
   const sign = Math.sign((bx - ax) * (cy - ay) - (by - ay) * (cx - ax));
   let lo = 0, hi = 1;
   /** Keep the part of [lo, hi] where `g0 + g1 * t > 0`, or `>= 0` when `inclusive`. */
@@ -217,6 +220,7 @@ function depthOnTriangle(tris: ArrayLike<number>, k: number, px: number, py: num
  * bore stays hidden behind its front wall however thin the wall is next to a raster pixel.
  */
 export function addOwnOccluders(lines: readonly DrawingLine[], mesh: MeshData, plane: SectionPlaneConfig): void {
+  if (mesh.color[3] < OPAQUE_ALPHA) return;
   const rims = lines.filter((line) => line.ownOccluders);
   if (rims.length === 0) return;
   const tris = projectedTriangles(mesh, plane);

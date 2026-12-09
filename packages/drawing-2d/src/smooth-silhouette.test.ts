@@ -122,6 +122,16 @@ describe('outline of a curved surface', () => {
     expect(bore.filter((l) => l.visibility !== 'hidden').every((l) => l.length < 0.01)).toBe(true);
   });
 
+  it('keeps both sides of a translucent pipe’s bore visible (#13062)', async () => {
+    const pipe = tube(1, 48, 0.3, 3, 0, 0.27);
+    pipe.color[3] = 0.3;
+    const bore = verticals(await draw([pipe]), 1).filter((line) => Math.abs(Math.abs(line.x) - 0.27) < 1e-4);
+    expect(bore.map((line) => [Math.sign(line.x), line.visibility, line.length])).toEqual([
+      [-1, 'visible', 3],
+      [1, 'visible', 3],
+    ]);
+  });
+
   it('keeps a pipe’s bore hidden when its wall is thinner than a raster pixel and a half (#13062)', async () => {
     // An unrelated box 40 m away stretches the raster to ~4 cm a pixel: the 3 cm wall is under a pixel and a half.
     const drawing = await draw([tube(1, 48, 0.3, 3, 0, 0.27), box(2, [40, 0, -0.3], [40.5, 3, 0.3])]);

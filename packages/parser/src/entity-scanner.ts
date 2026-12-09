@@ -174,7 +174,10 @@ async function scanEntities(
     malformedReported = options.preScannedEntityIndex.malformedRecordCount !== undefined;
   }
 
-  if (processed === 0) entityColumns = undefined;
+  // A blocked (out-of-core) source's pre-scan is authoritative even when it is empty (e.g. every id refused as
+  // oversized): scanning again would materialize and inflate the whole file, which out of core exists to avoid.
+  const blockedPreScanDone = sourceIsBlocked && options.preScannedEntityIndex !== undefined;
+  if (processed === 0 && !blockedPreScanDone) entityColumns = undefined;
 
   if (processed === 0 && !sourceIsBlocked && !options.disableWorkerScan && typeof Worker !== 'undefined') {
     try {
@@ -194,7 +197,7 @@ async function scanEntities(
     }
   }
 
-  if (processed === 0 && uint8Buffer === null) {
+  if (processed === 0 && uint8Buffer === null && !blockedPreScanDone) {
     uint8Buffer = (buffer as IfcSourceBytes).materialize();
   }
 
@@ -222,7 +225,7 @@ async function scanEntities(
     }
   }
 
-  if (processed === 0) {
+  if (processed === 0 && !blockedPreScanDone) {
     oversizedReported = malformedReported = true;
     scanPath = 'tokenizer'; // an empty worker/wasm result fell through: this scan's counts, not Rust's console (#7393)
     const tokenizer = new StepTokenizer(uint8Buffer!);

@@ -47,6 +47,8 @@ export function useDrawingLayers(vm: DrawingViewModel) {
     viewDepth: ifcAnnotationsForDrawing.viewDepth,
     flipped: drawnPlane.flipped,
     fallbackY: ifcAnnotationsForDrawing.fallbackY,
+    // Only the store the drawing parsed draws its grid itself; sibling models keep the overlay's.
+    gridDrawnFor: drawing?.gridSymbols === undefined ? null : ifcDataStore,
   });
 
   // Overlay-only linework stays a canvas reference. Dimension labels follow the drawing's exported lines.

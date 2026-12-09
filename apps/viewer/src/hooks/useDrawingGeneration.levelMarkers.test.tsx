@@ -305,6 +305,30 @@ describe('useDrawingGeneration level markers on cache-reopened stores (#12707)',
     assert.ok(fit.min.x > -5, `Fit must not reach the detached object at x=-101, got min.x ${fit.min.x}`);
   });
 
+  it('anchors markers outside a nearby design-grid axis, not a far site axis (#12776)', () => {
+    const rect = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 8 }, { x: 0, y: 8 }];
+    const axis = (entityId: number, x: number) => ({
+      entityId, tag: String(entityId), tagHeight: 0.3,
+      line: { start: { x, y: 0 }, end: { x, y: 8 } }, bubbles: [{ center: { x, y: 8.4 }, radius: 0.4 }],
+    });
+    const drawing = {
+      config: { plane: { axis: 'z', position: 0, flipped: false }, projectionDepth: 10, includeHiddenLines: false, creaseAngle: 30, scale: 100 },
+      cutPolygons: [{ polygon: { outer: rect, holes: [] }, entityId: 1, ifcType: 'IfcWall', modelIndex: 0, isCut: true }],
+      lines: [],
+      projectionPolygons: [],
+      gridSymbols: [axis(10, -1), axis(11, 12), axis(12, -80)],
+      bounds: { min: { x: -80.4, y: 0 }, max: { x: 12.4, y: 8.8 } },
+    } as unknown as Drawing2D;
+    const marked = drawingWithLevelMarkers(drawing, buildStore({ withHierarchy: 'full' }), geometry(100));
+    assert.equal(marked.levelMarkers?.length, 3);
+    for (const marker of marked.levelMarkers ?? []) {
+      assert.equal(marker.line.end.x, 12.4, 'datum reaches the axis beyond the east facade');
+      assert.ok(marker.line.start.x <= -1.4, `datum starts left of the west axis bubble, got ${marker.line.start.x}`);
+      assert.ok(marker.line.start.x > -10, `the site axis at x=-80 does not drag the markers out, got ${marker.line.start.x}`);
+    }
+    assert.ok(drawingFitBounds(marked).min.x > -10, 'Fit stays on the building and its nearby grid');
+  });
+
   it('resolves overlay-created storeys and their placement references on cache-reopened models', async () => {
     const view = new MutablePropertyView(null, 'legacy');
     view.createEntity('IfcBuildingStorey', ['g9', null, 'Mezzanine', null, null, '#32', null, null, null, 4.5]);

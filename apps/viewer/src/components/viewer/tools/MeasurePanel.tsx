@@ -84,9 +84,7 @@ export function MeasureOverlay() {
   // Drop the tracked cursor when no polyline is being traced, so a finished
   // or cancelled polyline's last position cannot leak into the next one as a
   // stale rubber-band endpoint.
-  useEffect(() => {
-    if (!activePolyline) setPolylineCursor(null);
-  }, [activePolyline]);
+  if (!activePolyline && polylineCursor !== null) setPolylineCursor(null);
 
   return (
     <>

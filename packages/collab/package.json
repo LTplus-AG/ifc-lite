@@ -3,6 +3,10 @@
   "version": "0.11.1",
   "description": "Real-time collaborative BIM via CRDT on IFCX",
   "type": "module",
+  "sideEffects": [
+    "./src/security/e2e.ts",
+    "./dist/security/e2e.js"
+  ],
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {

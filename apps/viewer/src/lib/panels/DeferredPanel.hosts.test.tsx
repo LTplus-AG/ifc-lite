@@ -30,6 +30,7 @@ for (const [id, mobile] of [['gantt', false], ['lists', true]] as const) {
     assert.ok(document.querySelector('output[aria-live="polite"]'), 'real cold router still announces loading');
     const close = [...document.querySelectorAll('button')].filter(button => button.getAttribute('aria-label') === 'Close');
     assert.equal(close.length, 1, 'host header remains the only title/close row from its initial mount');
+    assert.deepEqual([...document.querySelectorAll('[data-panel-close]')], close, 'the host Close carries the hook every panel Close carries');
     click(close[0]);
     if (mobile) assert.equal(useViewerStore.getState().rightPanelCollapsed, true);
     else assert.equal(closed, 1);

@@ -74,6 +74,10 @@ export interface GeneratorOptions {
    * can sit behind other geometry and must print dashed.
    */
   extraLines?: DrawingLine[];
+  /** Optional opt-in bound on hidden-line depth-buffer pixel size in model units (`0`/omitted keeps 1024 px). */
+  maxPixelSize?: number;
+  /** Optional cap on total hidden-line depth-buffer pixels added by `maxPixelSize` (`0` disables the cap). */
+  maxPixels?: number;
   /** Progress callback */
   onProgress?: (stage: string, progress: number) => void;
   /** Abandons the drawing between batches: the promise rejects with the signal's reason. */

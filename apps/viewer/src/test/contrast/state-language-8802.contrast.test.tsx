@@ -176,7 +176,7 @@ describe('state language: primary, pressed, active and filtered states (Refs 880
       assertClears('primary fill against the panel', ratio(p.button.surface, p.button.behind), AA_NON_TEXT, theme);
     });
 
-    it(`a pressed toggle and a checked radio wear the active state on a raised track in ${theme}`, { skip: CONTRAST_BROWSER_SKIP }, async () => {
+    it(`a pressed toggle wears the ink fill and a checked radio the active state on a raised track in ${theme}`, { skip: CONTRAST_BROWSER_SKIP }, async () => {
       const ui = render(
         <div className="bg-background p-2">
           <div className="flex bg-muted p-0.5">
@@ -191,7 +191,9 @@ describe('state language: primary, pressed, active and filtered states (Refs 880
       const p = await paint(theme, ui.innerHTML, {
         ...SELECT_REFS, pressed: '[data-test="pressed"]', resting: '[data-test="resting"]', checked: '[data-test="checked"]',
       });
-      assertActive('pressed', p, theme);
+      // IFClite: pressed is an ink fill (as a primary action), a selected option the light tint.
+      assert.equal(p.pressed.background, p.refPrimary.background, `pressed in ${theme} paints the ink fill`);
+      assert.equal(p.pressed.color, p.refPrimary.color, `pressed in ${theme} paints the paper label`);
       assertActive('checked', p, theme);
       assert.notEqual(p.pressed.color, p.resting.color, `pressed and resting toggles in ${theme} paint different ink`);
       assert.notEqual(p.pressed.background, p.resting.background, `pressed and resting toggles in ${theme} paint different faces`);

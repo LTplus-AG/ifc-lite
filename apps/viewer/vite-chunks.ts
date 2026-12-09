@@ -165,7 +165,7 @@ export const stepExportChunkGroup = {
  */
 export const drawing2dCoreModules = [
   'types', 'section-config', 'math', 'projection-depth', 'view-plane', 'styles', 'storey-bands', 'xml-escape', 'pdf-scale',
-  'color-raster', 'raster-core', 'dxf/types', 'sheet/sheet-types', 'sheet/paper-sizes', 'sheet/frame-types',
+  'color-raster', 'raster-core', 'cut-join-style', 'dxf/types', 'sheet/sheet-types', 'sheet/paper-sizes', 'sheet/frame-types',
   'sheet/title-block-types', 'sheet/scale-bar-types', 'sheet/scale-stamp',
   'graphic-overrides/presets', 'graphic-overrides/rule-engine', 'graphic-overrides/ifc-type-hierarchy',
 ] as const;

@@ -20,7 +20,7 @@ import { DEFAULT_DXF_PLACEMENT, type DxfPlacement, type DxfUnderlay } from './dx
 import { DxfWriter, type DxfLinetype } from './dxf/writer.js';
 import { drawingDxfColor, type DrawingDxfColor } from './dxf/pens.js';
 import { cutLineKeys, ringIsDrawn } from './dxf/coincident.js';
-import { cutOutlineRuns } from './cut-join.js';
+import { cutOutlineRuns } from './cut-join-style.js';
 import { writeGridSymbols } from './dxf-grid-symbols.js';
 
 export interface DXFExportOptions {

@@ -76,7 +76,8 @@ export { SectionCutter, cutMeshesStreaming, type StreamingSectionCutterOptions }
 // ═══════════════════════════════════════════════════════════════════════════
 
 export { PolygonBuilder, simplifyPolygon, polygonBounds } from './polygon-builder.js';
-export { joinLikeCuts, sameMaterialCutKey, cutOutlineRuns, type LikeCutKey, type OutlineRun } from './cut-join.js';
+export { joinLikeCuts, type LikeCutKey, type OutlineRun } from './cut-join.js';
+export { sameMaterialCutKey, cutOutlineRuns } from './cut-join-style.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // LINE MERGING

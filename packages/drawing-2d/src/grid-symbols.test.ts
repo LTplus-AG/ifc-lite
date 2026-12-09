@@ -8,6 +8,8 @@ import { exportToDXF } from './dxf-exporter.js';
 import { parseDxf } from './dxf/parser.js';
 import { exportToSVG } from './svg-exporter.js';
 import { DEFAULT_SECTION_CONFIG, type Drawing2D } from './types.js';
+// A namespace import, so the file still loads against a revision without the export.
+import * as d2d from './index.js';
 
 // These tests enter through the SVG and DXF exporters with a hand-built `gridSymbols` field,
 // so they load against any revision of the package. The placement rules (plan, section,
@@ -80,6 +82,22 @@ describe('grid symbols in the exports (#12776)', () => {
     const heights = [...dxf.matchAll(/0\nTEXT\n8\nIFC-GRID\n[\s\S]*?\n40\n([\d.]+)\n/g)].map((m) => Number(m[1]));
     expect(heights).toHaveLength(2);
     for (const h of heights) expect(h).toBeCloseTo(R * 0.1, 6);
+  });
+
+  it('DXF keeps the tag inside a bubble squashed by a non-uniform transform', () => {
+    const dxf = exportToDXF(planWithGrid(), { coordinateTransform: (p) => ({ x: p.x, y: p.y * 0.1 }) });
+    const heights = [...dxf.matchAll(/0\nTEXT\n8\nIFC-GRID\n[\s\S]*?\n40\n([\d.]+)\n/g)].map((m) => Number(m[1]));
+    expect(heights).toHaveLength(2);
+    for (const h of heights) expect(h).toBeCloseTo(R * 0.1, 6);
+  });
+
+  it('an empty grid still marks the drawing as owning it, bounds unchanged', () => {
+    const drawing = withoutGrid();
+    const owned = d2d.withGridSymbols(drawing, []);
+    expect(owned.gridSymbols).toEqual([]);
+    expect(owned.bounds).toEqual(drawing.bounds);
+    expect(owned).not.toBe(drawing);
+    expect(drawing.gridSymbols).toBeUndefined();
   });
 
   it('the CENTER linetype states its pattern length as the sum of its elements', () => {

@@ -25,10 +25,14 @@ export function writeGridSymbols(
     for (const { center, radius } of bubbles) {
       writer.addPolyline(sampleCircle(center.x, center.y, radius).map(map), layer, true);
       if (!tag) continue;
-      // The tag sits in the ring, so it scales with it when `map` scales (a georeferenced export).
+      // The tag sits in the ring, so it scales with it when `map` scales (a georeferenced
+      // export); on a non-uniform map it takes the smaller axis scale, so it stays inside.
       const c = map(center);
-      const unit = map({ x: center.x + 1, y: center.y });
-      writer.addText(c, tag, tagHeight * Math.hypot(unit.x - c.x, unit.y - c.y), layer, { hAlign: 'center', vAlign: 'middle' });
+      const ux = map({ x: center.x + 1, y: center.y });
+      const uy = map({ x: center.x, y: center.y + 1 });
+      const scale = Math.min(Math.hypot(ux.x - c.x, ux.y - c.y), Math.hypot(uy.x - c.x, uy.y - c.y));
+      if (!(scale > 0)) continue; // a collapsed axis leaves no room; TEXT height 0 means "default" in CAD
+      writer.addText(c, tag, tagHeight * scale, layer, { hAlign: 'center', vAlign: 'middle' });
     }
   }
 }

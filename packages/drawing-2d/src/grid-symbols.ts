@@ -140,9 +140,9 @@ export function sectionGridSymbols(
   return dedupe(out);
 }
 
-/** The drawing with its grid symbols attached and its bounds grown to hold their bubbles. */
+/** The drawing with its grid symbols attached (empty still marks the grid as drawn) and its bounds grown to hold their bubbles. */
 export function withGridSymbols(drawing: Drawing2D, symbols: readonly GridSymbol[]): Drawing2D {
-  if (symbols.length === 0) return drawing;
+  if (symbols.length === 0) return { ...drawing, gridSymbols: [] };
   let bounds = drawing.bounds;
   for (const { line, bubbles } of symbols) {
     bounds = boundsExtendPoint(boundsExtendPoint(bounds, line.start), line.end);

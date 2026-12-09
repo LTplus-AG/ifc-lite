@@ -25,6 +25,7 @@ import { afterChunkReloadWindow } from '@/lib/chunk-version-skew';
 export interface UsePointCloudSyncParams {
   rendererRef: MutableRefObject<Renderer | null>;
   isInitialized: boolean;
+  gpuRecoveryEpoch: number;
   pointClouds: ReadonlyArray<PointCloudAsset> | null | undefined;
   /** True when the scene has triangle meshes — the geometry streaming
    *  hook owns fit-to-view in that case and we shouldn't fight it. */
@@ -32,7 +33,7 @@ export interface UsePointCloudSyncParams {
 }
 
 export function usePointCloudSync(params: UsePointCloudSyncParams): void {
-  const { rendererRef, isInitialized, pointClouds, hasMeshes } = params;
+  const { rendererRef, isInitialized, gpuRecoveryEpoch, pointClouds, hasMeshes } = params;
   const colorMode = useViewerStore((s) => s.pointCloudColorMode) as PointColorMode;
   const fixedColor = useViewerStore((s) => s.pointCloudFixedColor);
   const sizeMode = useViewerStore((s) => s.pointCloudSizeMode) as PointSizeMode;
@@ -54,7 +55,8 @@ export function usePointCloudSync(params: UsePointCloudSyncParams): void {
     fittedRef.current = false;
   }, [pointClouds]);
 
-  // Replace IFCx-owned assets when the merged list changes
+  // The CPU-backed IFCx assets also need uploading after recovery. An upload
+  // that was waiting for the renderer chunk left no GPU assets to report lost.
   useEffect(() => {
     const renderer = rendererRef.current;
     if (!renderer || !isInitialized) return;
@@ -137,7 +139,7 @@ export function usePointCloudSync(params: UsePointCloudSyncParams): void {
         });
     }
     return () => { cancelled = true; };
-  }, [pointClouds, isInitialized, rendererRef, setAssetCount, setClassCounts, hasMeshes]);
+  }, [pointClouds, isInitialized, gpuRecoveryEpoch, rendererRef, setAssetCount, setClassCounts, hasMeshes]);
 
   // Push color + sizing + shape preferences to the renderer whenever the
   // user changes them. The slice already clamps numeric ranges so the

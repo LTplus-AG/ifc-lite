@@ -1376,7 +1376,7 @@ export function Viewport({
   useAppearanceReferences(rendererRef, isInitialized);
 
   useModelAssetsSync({
-    rendererRef, isInitialized, pointClouds, geometry, modelIdToIndex,
+    rendererRef, isInitialized, gpuRecoveryEpoch, pointClouds, geometry, modelIdToIndex,
     hasMeshes: (geometry?.length ?? 0) > 0,
   });
 

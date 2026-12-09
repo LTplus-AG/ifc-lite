@@ -11,7 +11,7 @@
 import { Suspense, useCallback, useLayoutEffect, useState } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { useLatch } from '@/lib/use-latch';
-import { registerKeyboardCommand } from '@/lib/commands/dispatcher';
+import { registerKeyboardBinding, registerKeyboardCommand } from '@/lib/commands/dispatcher';
 import { useTourStore } from '@/lib/tours/tour-store';
 import { useViewerStore } from '@/store';
 
@@ -30,6 +30,22 @@ const SearchModal = lazyChunk(() =>
 const ModelToolRail = lazyChunk(() =>
   import('./model/ModelToolRail').then((m) => ({ default: m.ModelToolRail })),
 );
+
+function PendingEntityContextMenu() {
+  // This commits only while Suspense is showing its fallback. Radix takes
+  // over Escape as soon as the real menu commits.
+  useLayoutEffect(() => registerKeyboardBinding({
+    id: 'entityContextMenu.cancelPending',
+    when: 'overlay',
+    keys: [{ key: 'escape' }],
+    layer: 'popover',
+    ignoreModifiers: true,
+    allowInTextEntry: true,
+    active: () => useViewerStore.getState().contextMenu.isOpen,
+    run: () => { useViewerStore.getState().closeContextMenu(); },
+  }), []);
+  return null;
+}
 
 export function EntityContextMenuHost() {
   const isOpen = useViewerStore((s) => s.contextMenu.isOpen);
@@ -53,7 +69,7 @@ export function EntityContextMenuHost() {
   }, [isOpen]);
 
   if (!mounted) return null;
-  return <Suspense fallback={null}><EntityContextMenu /></Suspense>;
+  return <Suspense fallback={<PendingEntityContextMenu />}><EntityContextMenu /></Suspense>;
 }
 
 export function AnonymizedExportDialogHost() {

@@ -402,20 +402,26 @@ test('#13016 closes a child window before the pop-out portal loads', async ({ pa
   }
 });
 
-test('#13016 cancels a pending context menu on resize and preserves menu scrolling', async ({ page }) => {
-  const chunk = await holdViewerChunk(page, 'EntityContextMenu');
-  const requestMenu = () => page.evaluate(() => {
+async function requestWallMenu(page: Page, selectWall = false) {
+  return page.evaluate((select) => {
     const state = globalThis.__ifc_lite_viewer_store__.getState();
     const [modelId, model] = [...state.models][0];
     const entities = model.ifcDataStore!.entities;
     const wall = [...entities.expressId].find((id) => entities.getTypeName(id) === 'IfcWall');
     if (wall === undefined) throw new Error('Architecture sample has no IfcWall');
-    state.openContextMenu(state.toGlobalId(modelId, wall), 320, 240);
-  });
+    const globalId = state.toGlobalId(modelId, wall);
+    if (select) state.setSelectedEntityId(globalId);
+    state.openContextMenu(globalId, 320, 240);
+    return globalId;
+  }, selectWall);
+}
+
+test('#13016 cancels a pending context menu on resize and preserves menu scrolling', async ({ page }) => {
+  const chunk = await holdViewerChunk(page, 'EntityContextMenu');
   try {
     await loadArchitectureSample(page);
     const requested = page.waitForRequest(chunk.pattern);
-    await requestMenu();
+    await requestWallMenu(page);
     await requested;
     await page.setViewportSize({ width: 1200, height: 750 });
     await expect.poll(() => page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().contextMenu.isOpen)).toBe(false);
@@ -423,13 +429,38 @@ test('#13016 cancels a pending context menu on resize and preserves menu scrolli
     chunk.release();
   }
 
-  await requestMenu();
+  await requestWallMenu(page);
   const menu = page.getByRole('menu', { name: 'Entity actions' });
   await expect(menu).toBeVisible();
   await menu.dispatchEvent('wheel', { deltaY: 10 });
   await expect(menu).toBeVisible();
   await page.evaluate(() => window.dispatchEvent(new WheelEvent('wheel', { deltaY: 10 })));
   await expect(menu).toBeHidden();
+});
+
+test('#13016 consumes Escape while the context menu downloads', async ({ page }) => {
+  const chunk = await holdViewerChunk(page, 'EntityContextMenu');
+  const menu = page.getByRole('menu', { name: 'Entity actions' });
+  let wallId: number;
+  try {
+    await loadArchitectureSample(page);
+    const requested = page.waitForRequest(chunk.pattern);
+    wallId = await requestWallMenu(page, true);
+    await requested;
+    await page.keyboard.press('Escape');
+    const state = await page.evaluate(() => {
+      const current = globalThis.__ifc_lite_viewer_store__.getState();
+      return { open: current.contextMenu.isOpen, selected: current.selectedEntityId };
+    });
+    expect(state).toEqual({ open: false, selected: wallId });
+  } finally {
+    chunk.release();
+  }
+  await requestWallMenu(page);
+  await expect(menu).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  expect(await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().selectedEntityId)).toBe(wallId);
 });
 
 test('#13016 shows one HUD status while the globe downloads', async ({ page }) => {

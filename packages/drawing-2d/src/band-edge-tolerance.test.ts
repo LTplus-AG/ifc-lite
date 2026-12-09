@@ -11,7 +11,8 @@
 
 import { describe, it, expect } from 'vitest';
 import type { MeshData } from '@ifc-lite/geometry';
-import { Drawing2DGenerator, createSectionConfig } from './drawing-generator.js';
+import { Drawing2DGenerator } from './drawing-generator.js';
+import { createSectionConfig } from './section-config.js';
 
 function box(expressId: number, ifcType: string, min: [number, number, number], max: [number, number, number]): MeshData {
   const [x0, y0, z0] = min;

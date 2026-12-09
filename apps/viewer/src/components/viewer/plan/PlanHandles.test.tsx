@@ -32,6 +32,10 @@ import type { SnapResult, Vec2 } from '@/lib/snap/types';
 import { PLAN_CUT_DEBOUNCE_MS } from './usePlanCut';
 import { PlanView } from './PlanView';
 import { installManualFrames } from '@/test/manual-frames.js';
+import { loadDrawing2DHeavy } from '@/lib/drawing/load-drawing-2d-heavy';
+
+// The generator loads on first use. Warm it so the fixed waits below time the cut, not the module load.
+await loadDrawing2DHeavy();
 
 const wait = (ms: number) => act(() => new Promise<void>((r) => setTimeout(r, ms)));
 const settle = () => wait(PLAN_CUT_DEBOUNCE_MS + 250);

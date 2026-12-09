@@ -15,6 +15,10 @@ import { __setOverlayWorkerFactoryForTest } from '@/lib/overlay-parse';
 import { createEmptyFlatSymbolic } from '@/lib/overlay-parse/symbolic-flat';
 import type { FlatProfiles } from '@/lib/overlay-parse/profiles-flat';
 import { useDrawingGeneration } from './useDrawingGeneration.js';
+import { loadDrawing2DHeavy } from '@/lib/drawing/load-drawing-2d-heavy';
+
+// The generator loads on first use. Warm it so the fixed waits below time the cut, not the module load.
+await loadDrawing2DHeavy();
 
 const SECTION_PLANE = { axis: 'down' as const, position: 50, flipped: false };
 const DISPLAY_OPTIONS = {

@@ -9,6 +9,7 @@
  * Extracted from useIfc.ts for better separation of concerns
  */
 
+import { importOptionalChunk } from '../lib/chunk-version-skew.js';
 import { useCallback } from 'react';
 import type { CacheDataStore, GeometryData } from '@ifc-lite/cache';
 import type { IfcDataStore } from '@ifc-lite/parser';
@@ -139,9 +140,8 @@ export function useIfcCache() {
 
       // Reset geometry first so Viewport detects this as a new file
       setGeometryResult(null);
-      snapMod = await import('./sceneSnapshotLoad.js').catch((error: unknown) => {
+      snapMod = await importOptionalChunk(() => import('./sceneSnapshotLoad.js'), error => {
         console.warn('[useIfcCache] snapshot loader unavailable:', error);
-        return null;
       });
       if (isStale?.()) return cacheMiss();
       const afterImport = supplyMoved(); if (afterImport) return afterImport;

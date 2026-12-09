@@ -42,7 +42,7 @@ import { startLoadSourceIdentity } from '@/lib/model-placement/loaded-source-ide
 import { captureModelLoaded, snapshotFromGeometry } from '../utils/loadTelemetry.js';
 import { reportRenderStats } from '../utils/renderStatsReport.js';
 import { isQuantizedEnabled } from '../utils/quantizedConfig.js';
-import { overlayRtcContextFor } from '../lib/overlay-parse/rtc-context.js';
+import { overlayRtcContextForFrame } from '../lib/overlay-parse/rtc-context.js';
 import { sourceFlatKey } from './symbolic-parse-cache-keys.js';
 import { seedSourceFlat } from './symbolic-source-flat-cache.js';
 import { ensureParseFor } from './symbolic-parse-cache.js';
@@ -293,6 +293,9 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
       georefMod?.seedCachedGeorefFacts(dataStore, georefFacts ?? null);
     }
 
+    // Populate the source cache before readers can see the restored store and start a worker parse.
+    const flatKey = symbolicFlat && sourceFlatKey(dataStore, overlayRtcContextForFrame(geometry.coordinateInfo.wasmRtcFrame));
+    if (symbolicFlat && flatKey) seedSourceFlat(flatKey, symbolicFlat);
     setGeometryResult(geometryResult);
     attestAdoptedShards(modelId, { shards: decodedGpu.instancedShards, shardsUploaded: true }, supply);
     publishMetadataAtMark(modelId, dataStore, firstVisible, trace, isStale);
@@ -313,15 +316,7 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
 
     if (isStale() || supplyMoved()) { await cleanupOnMiss(false); return 'stale'; }
 
-    // Prime cached symbolic overlay (IfcGrid / IfcAnnotation) so Frame 1 renders grids immediately (0% pixel diff).
-    if (symbolicFlat) {
-      const rtc = overlayRtcContextFor(dataStore);
-      if (rtc.mode !== 'pending') {
-        const flatKey = sourceFlatKey(dataStore, rtc);
-        if (flatKey) seedSourceFlat(flatKey, symbolicFlat);
-        void Promise.allSettled(ensureParseFor([dataStore]));
-      }
-    }
+    if (flatKey) void Promise.allSettled(ensureParseFor([dataStore]));
 
     trace.milestone('cache.storeReady');
     const totalMs = trace.finish({ journey: 'J2', loadPath: 'cache', cacheTier: 'opfs' });

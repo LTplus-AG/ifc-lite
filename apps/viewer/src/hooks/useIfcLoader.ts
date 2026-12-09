@@ -62,6 +62,7 @@ import { buildGeometryCacheKey } from './geometryCacheKey.js';
 import type { ColdSceneCapture } from './coldSceneCapture.js';
 import { clearDirectSnapshotOwner } from '../components/viewer/sceneSnapshotOwnership.js';
 import { getOpfsFastReopen, isOpfsCacheEnabled } from './opfsReopenBridge.js';
+import { importOptionalChunk } from '../lib/chunk-version-skew.js';
 import { forwardEntityIndexTo, createSourceFingerprintCell, type EntityIndexSink } from './entityIndexHandoff.js';
 import { computeSourceFingerprint, computeSourceFingerprintFromBlob } from '@ifc-lite/cache';
 import type { FiledProcessedModelRequest } from '../lib/processed-model.js';
@@ -718,8 +719,8 @@ export function useIfcLoader() {
         && typeof navigator !== 'undefined' && typeof navigator.storage?.getDirectory === 'function' && typeof Worker === 'function') {
         let opfsBeginThrew = false, opfsBeginErr: unknown;
         try {
-          const fastReopen = getOpfsFastReopen() ?? (await import('./opfsReopen.js')).tryOpfsFastReopen;
-          const opfsOutcome = await fastReopen({
+          const fastReopen = getOpfsFastReopen() ?? (await importOptionalChunk(() => import('./opfsReopen.js'), error => console.warn('[OPFS Cache] Reopen chunk unavailable:', error)))?.tryOpfsFastReopen;
+          const opfsOutcome = await fastReopen?.({
             file, target, modelId, fileSizeMB, options, totalStartTime, wasHidden, isResourceRetryLoad, isStale, trace,
             beginLoad: (skip = false) => { try { beginLoad(skip); } catch (e) { opfsBeginThrew = true; opfsBeginErr = e; throw e; } },
             setProgress, setGeometryResult, updateModel, finalizeModel, settleLoadUi, revalidateServedCacheHit, watchLoadSupersession,
@@ -1247,9 +1248,7 @@ export function useIfcLoader() {
         && typeof navigator !== 'undefined' && typeof navigator.storage?.getDirectory === 'function' && typeof Worker === 'function'
         && opfsSizeEligible(buffer.byteLength);
       const coldCaptureMod = (target.kind === 'primary' && !textureBitmaps && (cachePlan.shouldCache || opfsWriteEligible))
-        ? await import('./coldSceneCapture.js').catch((error: unknown) => {
-          console.warn('[useIfc] Optional scene capture unavailable:', error); return null;
-        }) : null;
+        ? await importOptionalChunk(() => import('./coldSceneCapture.js'), error => console.warn('[useIfc] Optional scene capture unavailable:', error)) : null;
       if (isStale()) return;
       const coldSceneCapture: ColdSceneCapture | null = coldCaptureMod
         ? coldCaptureMod.armColdSceneCapture(isStale, trace, modelId, opfsWriteEligible ? { onCaptured: (c) => { opfsCapturedScene = c; }, skipLegacyWrite: true } : undefined)

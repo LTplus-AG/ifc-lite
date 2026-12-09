@@ -188,7 +188,7 @@ test.describe('optional snapshot chunks', () => {
       });
       await page.evaluate(() => history.replaceState(history.state, '', '/?perfTrace=1'));
       await openFixture(page, fixture);
-      expect(blocked.length).toBeGreaterThan(0);
+      await expect.poll(() => blocked.length, { timeout: LOAD_TIMEOUT_MS }).toBeGreaterThan(0);
       expect(await page.evaluate(() => {
         const state = (globalThis as Record<string, any>).__ifc_lite_viewer_store__.getState();
         return { loadState: state.getActiveModel()?.loadState, error: state.error };

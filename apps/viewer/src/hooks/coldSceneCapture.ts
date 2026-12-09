@@ -8,6 +8,7 @@
  * the legacy cache-hit adoption module (`sceneSnapshotLoad.ts`).
  */
 
+import { importOptionalChunk } from '../lib/chunk-version-skew.js';
 import type { Renderer, SceneContents, SceneSnapshot } from '@ifc-lite/renderer';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { LoadTrace } from '@ifc-lite/load-trace';
@@ -173,9 +174,8 @@ export function armColdSceneCapture(
 
 /** Lazily load and run the off-path OPFS snapshot writer (keeps its chunk map out of eager `useIfcLoader`). */
 export async function writeOpfsCapturedScene(params: WriteOpfsColdSnapshotParams): Promise<SnapshotWriteOutcome> {
-  const writer = await import('./opfsSnapshotWrite.js').catch((error: unknown) => {
+  const writer = await importOptionalChunk(() => import('./opfsSnapshotWrite.js'), error => {
     console.warn('[OPFS Cache] Snapshot writer unavailable:', error);
-    return null;
   });
   return writer ? writer.writeOpfsColdSnapshot(params) : 'failed';
 }

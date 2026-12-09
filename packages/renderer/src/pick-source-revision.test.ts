@@ -56,7 +56,7 @@ describe('point clouds in the pick-geometry revision (#9029)', () => {
   it('keeps the supplied class mask and deviation range through lazy cloud creation (#12962)', () => {
     const renderer = new Renderer({ width: 256, height: 256 } as HTMLCanvasElement);
     Object.assign(renderer['device'], { device: pointDevice(), context: {} });
-    renderer['pointCloudInit'] = { format: 'rgba8unorm', sampleCount: 1 };
+    Object.assign(renderer, { pipeline: { getSampleCount: () => 1 } });
     const classMask = ALL_CLASSES.slice();
     classMask[0] &= ~(1 << 2);
     const deviationRange = { centerOffset: 0.01, halfRange: 0.1 };

@@ -201,6 +201,10 @@ With `stairArrows: true`, `drawing.planSymbols` also contains a walking-line UP 
 
 To symbolize a drawing you cut yourself, call `buildOpeningSymbols(meshes, plane, openings)`, set the result as `planSymbols`, and extend `drawing.bounds` over every symbol line with `boundsExtendLine` before fitting or exporting (otherwise a door swing extending past the body bounds can be clipped). You may keep the bodies in the drawing, as the viewer does for tags, snapping and section caps: `exportToSVG` and `exportToDXF` leave out the body of every entity that has a door or window plan symbol (while keeping stair bodies for `stair-arrow` symbols), and `withoutSymbolizedBodies(drawing)` gives any other renderer the drawing as it should be drawn.
 
+`drawing.annotationTexts` carries authored `IfcAnnotation` text, one entry per line: `at` (the anchor), `value`, `height` (drawing units), `direction` (baseline), and `hAlign`/`vAlign` (which edge of the text box sits on `at`). The generator does not fill it; the viewer does, from the labels it paints. `exportToSVG` writes the entries as the `annotation-text` layer and `exportToDXF` as TEXT on `IFC-ANNOTATION-TEXT`.
+
+`drawing.annotationFills` carries authored `IfcAnnotationFillArea` regions: `polygon` (the outer boundary and its holes), `style` and the owning `entityId`. The style is `solid` (a `#rrggbb` colour), `hatch` (line colour, `angle` in degrees in drawing space, `spacing` and optional `lineWidth` in drawing units, and an optional `background` colour painted under the lines: the `IfcColour` beside the hatching, which IFC defines as its background) or `none`, which draws the boundary alone. The generator does not fill it; the viewer does, from the regions it paints, and an area with no style is `none`. `exportToSVG` writes the regions as the `annotation-fill` layer, a hatch as one path filled by a pattern, and `exportToDXF` writes the boundaries as closed polylines on `IFC-ANNOTATION-FILL` (DXF R12 has no HATCH entity, so the hatch lines and a hatch's background are not written).
+
 ### Generating a Section
 
 ```typescript

@@ -215,7 +215,7 @@ export class Picker {
 
   /** Whether a pick can draw colour batches whole (#10264 S1), including instanced occurrences when `withInstanced`. */
   canPickLanes(withInstanced: boolean): boolean {
-    return !this.destroyed && this.lanePass?.ready === true && (!withInstanced || this.instancedPickReady);
+    return !this.destroyed && !this.readbacks.deviceLost && this.lanePass?.ready === true && (!withInstanced || this.instancedPickReady);
   }
   async waitLanesReady(withInstanced: boolean): Promise<boolean> {
     if (this.canPickLanes(withInstanced)) return true;

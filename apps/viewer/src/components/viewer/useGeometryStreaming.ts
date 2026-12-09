@@ -35,13 +35,12 @@ import { invalidateLandXmlGpuOwnershipAfterSceneClear, takeLandXmlGpuUploaded } 
 import { adoptedSceneOutlivesEmptyGeometry, DEFAULT_STREAMING_BOUNDS, directSnapshotOutlivesEmptyGeometry, noteFinalFitBounds, resetFitForNewGeometry, takeSceneSnapshotGeometry, takeSnapshotModelArrival } from './sceneSnapshotOwnership.js';
 import { computeBounds, withoutIds, type Bounds } from './streamingBounds.js';
 import { activeLoadTrace, tracePhaseOnce } from '@/lib/perf/activeLoadTrace';
-
 let linearFitHintShown = false;
 
 export { applyFederationOffsetToShard } from './instancedFederationOffset.js';
 
 import { refitCompletedStreamBounds } from './streamingCompletionBounds.js';
-import { fitInstanceOnlyBounds, instanceOnlyLoadPossible, keepShardPartialFit } from './streamingInstancedBounds.js';
+import { fitDirectSnapshotFederation, fitInstanceOnlyBounds, instanceOnlyLoadPossible, keepShardPartialFit } from './streamingInstancedBounds.js';
 import { usePlacementMutationDrain } from './usePlacementMutationDrain.js';
 import { useInstancedShardDrain } from './useInstancedShardDrain.js';
 import { useFinalizationRecoveryWake } from './useFinalizationRecoveryWake.js';
@@ -266,11 +265,12 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
     const isCleared = currentLength === 0;
 
     if (isCleared && adoptedSceneOutlivesEmptyGeometry(scene)) return;
-    if (isCleared && lastLength === 0 && directSnapshotOutlivesEmptyGeometry(scene, {
-      geometryBoundsRef, cameraFittedRef, finalBoundsRefittedRef,
-    })) {
+    if (isCleared && lastLength === 0 && directSnapshotOutlivesEmptyGeometry(scene, { geometryBoundsRef, cameraFittedRef, finalBoundsRefittedRef })) {
       pruneRemovedInstancedModels(scene, presentInstancedModelIndices);
-      if (!isStreaming) completeAfterReleasedReplays(() => scene.setTriangleCountReplayComplete?.(true));
+      if (!isStreaming) {
+        fitDirectSnapshotFederation({ renderer, geometryBoundsRef, cameraFittedRef, finalBoundsRefittedRef, cameraSnapshotRef, lastFitPolicyKindRef });
+        completeAfterReleasedReplays(() => scene.setTriangleCountReplayComplete?.(true));
+      }
       renderer.requestRender();
       return;
     }

@@ -23,7 +23,7 @@ function deferred<T>() {
   };
 }
 
-function readbackFixture(path: PickPath) {
+function readbackFixture(path: PickPath, waitForLanes?: () => Promise<boolean>) {
   const camera = new Camera();
   camera.setAspect(100 / 80);
   const css = { width: 100, height: 80 };
@@ -39,6 +39,7 @@ function readbackFixture(path: PickPath) {
     // The released-geometry branch below is the CPU box route only when the
     // batch pick pass (#10264 S1) is unavailable, which this fixture pins.
     canPickLanes: () => false,
+    waitLanesReady: waitForLanes,
     pick: (_x: number, _y: number, width: number, height: number) => {
       submissions.push({ width, height });
       return pointReadback.promise;
@@ -52,11 +53,12 @@ function readbackFixture(path: PickPath) {
   // data. Camera epochs, viewport measurement, and post-await rejection are real.
   const scene = {
     getMeshes: () => [],
-    getBatchedMeshes: () => path === 'cpu-box-and-points' ? [{}] : [],
+    getBatchedMeshes: () => path === 'cpu-box-and-points' || waitForLanes ? [{}] : [],
     getTexturedMeshes: () => [],
     isGeometryDataReleased: () => true,
     getInstancedTemplates: () => [],
     selectRect: () => new Set([BOX_ID]),
+    raycast: () => ({ expressId: BOX_ID, modelIndex: 0, distance: 1 }),
   };
   const manager = new PickingManager(camera, scene as never, picker as never, canvas as HTMLCanvasElement,
     () => { throw new Error('This readback fixture must not hydrate geometry'); });
@@ -240,4 +242,26 @@ for (const outcome of ['resolve', 'reject'] as const) {
     else h.fail();
     assert.deepEqual(await pending, new Set(), 'recovery must not revive pre-invalidation box hits');
   });
+}
+
+for (const path of ['point', 'gpu-rectangle'] as const) {
+  for (const change of ['camera', 'viewport'] as const) {
+    it(`#12979 discards a ${path} request when the ${change} changes while lane pipelines settle`, async () => {
+      const readiness = deferred<boolean>();
+      let waits = 0;
+      const h = readbackFixture(path, () => { waits++; return readiness.promise; });
+      const pending = h.begin();
+      assert.equal(waits, 1);
+      if (change === 'camera') {
+        const p = h.camera.getPosition();
+        h.camera.setPosition(p.x + 1, p.y, p.z);
+      } else h.css.width *= 2;
+      // Settle any stale submission too, so a regression fails the assertion
+      // instead of leaving the test waiting on the fake GPU.
+      h.finish();
+      readiness.resolve(true);
+      assert.deepEqual(await pending, path === 'point' ? null : new Set());
+      assert.equal(h.submissions.length, 0);
+    });
+  }
 }

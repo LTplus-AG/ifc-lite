@@ -38,7 +38,7 @@ import { hasSymbolicOwners } from './symbolic-parse-source-key.js';
 import { sourceFlatKey } from './symbolic-parse-cache-keys.js';
 import { peekSourceFlat, seedSourceFlat } from './symbolic-source-flat-cache.js';
 import { getGlobalRenderer } from './useBCF.js';
-import { SNAPSHOT_CAPTURE_MAX_BYTES } from './sceneSnapshotLoad.js';
+import { SNAPSHOT_CAPTURE_MAX_BYTES } from './coldSceneCapture.js';
 import type { CapturedScene, SnapshotWriteOutcome } from './sceneSnapshotWrite.js';
 import { buildOpfsOptionsKey } from './geometryCacheKey.js';
 import { computeHeadHash } from '../services/opfs-cache/opfs-format.js';
@@ -148,125 +148,130 @@ export async function writeOpfsColdSnapshot(params: WriteOpfsColdSnapshotParams)
   };
   const gone = () => isStale() || captured.loadFailed();
 
-  try {
-    const job = afterModelSettled({ job: 'snapshot-write', modelId, store: dataStore }, async (signal) => {
-      if (signal.aborted || gone()) return finish('abandoned', { reason: 'superseded' });
-      if (!sceneSnapshotPolicyCompatible(captured.snapshot.policy, captured.policyNow())) return finish('policy-changed');
-      const changed = captured.changedSince();
-      if (changed) return finish('scene-changed', { reason: changed });
+  const write = async (signal: AbortSignal): Promise<SnapshotWriteOutcome> => {
+    if (signal.aborted || gone()) return finish('abandoned', { reason: 'superseded' });
+    if (!sceneSnapshotPolicyCompatible(captured.snapshot.policy, captured.policyNow())) return finish('policy-changed');
+    const changed = captured.changedSince();
+    if (changed) return finish('scene-changed', { reason: changed });
 
-      const t0 = performance.now();
-      const renderer = getGlobalRenderer();
-      const compactSource = renderer?.getScene().compactSnapshotSource?.() ?? null;
-      const compactPages = compactSource ? packCompactPages(compactSource) : [];
-      if (compactPages === null || (compactPages.length === 0 && captured.snapshot.paged.length > 0)) {
-        return finish('failed', { reason: 'compact-pack-failed' });
+    const t0 = performance.now();
+    const renderer = getGlobalRenderer();
+    const compactSource = renderer?.getScene().compactSnapshotSource?.() ?? null;
+    const compactPages = compactSource ? packCompactPages(compactSource) : [];
+    if (compactPages === null || (compactPages.length === 0 && captured.snapshot.paged.length > 0)) {
+      return finish('failed', { reason: 'compact-pack-failed' });
+    }
+    if (signal.aborted || gone()) return finish('abandoned', { reason: 'superseded' });
+
+    const fullSnapshot = {
+      ...captured.snapshot,
+      ...(compactPages.length > 0 ? { compactPages } : {}),
+      hostData: { ...captured.fit, shards: null, typeIndex: meshTypeIndex },
+    };
+
+    const snapBlob = await encodeSceneSnapshotInSlices(fullSnapshot, sliceGap);
+    if (signal.aborted || gone()) return finish('abandoned', { reason: 'superseded' });
+    const snapBytes = new Uint8Array(await snapBlob.arrayBuffer());
+    if (snapBytes.byteLength > SNAPSHOT_CAPTURE_MAX_BYTES * 4) {
+      return finish('refused', { reason: 'over-cap', bytes: snapBytes.byteLength });
+    }
+    const gpuBuffer = encodeOpfsGpuSnapshot(captured.key, snapBytes, instancedShards);
+
+    await sliceGap();
+    if (signal.aborted || gone()) return finish('abandoned', { reason: 'superseded' });
+
+    // Precompute georef metadata, georef doctor facts, and symbolic overlays while source is still uncompressed!
+    if (dataStore.georeferencing === undefined) {
+      const info = extractGeoreferencingOnDemand(dataStore);
+      if (info) dataStore.georeferencing = info;
+    }
+    if (dataStore.lengthUnitScale === undefined && dataStore.source?.length && dataStore.entityIndex) {
+      dataStore.lengthUnitScale = extractLengthUnitScale(dataStore.source, dataStore.entityIndex);
+    }
+    let georefFacts: import('@ifc-lite/sdk/georef-doctor').GeorefFacts | null | undefined;
+    if (dataStore.georeferencing?.hasGeoreference) {
+      try {
+        const { getOrCollectGeorefFacts } = await import('../lib/geo/georef-diagnosis.js');
+        georefFacts = getOrCollectGeorefFacts(dataStore);
+      } catch (err) {
+        console.warn('[OPFS Cache] georef facts capture skipped:', err);
       }
-      if (signal.aborted || gone()) return finish('abandoned', { reason: 'superseded' });
+    }
+    const symbolicFlat = await resolveSymbolicFlatForSnapshot(dataStore);
+    if (signal.aborted || gone()) return finish('abandoned', { reason: 'superseded' });
 
-      const fullSnapshot = {
-        ...captured.snapshot,
-        ...(compactPages.length > 0 ? { compactPages } : {}),
-        hostData: { ...captured.fit, shards: null, typeIndex: meshTypeIndex },
+    const contentKey = dataStore.source.contentKey ?? undefined;
+    let sourceTransfer: IfcSourceTransfer = dataStore.source.toTransferable();
+    if (sourceTransfer.kind === 'contiguous' && sourceTransfer.bytes.byteLength > OPFS_RAW_SOURCE_MAX_BYTES) {
+      const compressed = await compressInWorker(sourceTransfer.bytes);
+      if (signal.aborted || gone()) return finish('abandoned', { reason: 'superseded' });
+      try {
+        compressSourceInPlace(dataStore.source, compressed);
+      } catch {
+        // swallow-ok: live store may already have compacted concurrently
+      }
+      sourceTransfer = {
+        kind: 'blocked',
+        blocks: compressed.blocks,
+        index: compressed.index,
+        storedMask: compressed.storedMask,
+        blockSize: compressed.blockSize,
+        totalLength: compressed.totalLength,
+        contentKey: contentKey ?? `${file.size.toString(16)}-${sampledFingerprint}`,
       };
+    }
+    const sourceBuffer = encodeOpfsSource(sourceTransfer);
 
-      const snapBlob = await encodeSceneSnapshotInSlices(fullSnapshot, sliceGap);
-      if (signal.aborted || gone()) return finish('abandoned', { reason: 'superseded' });
-      const snapBytes = new Uint8Array(await snapBlob.arrayBuffer());
-      if (snapBytes.byteLength > SNAPSHOT_CAPTURE_MAX_BYTES * 4) {
-        return finish('refused', { reason: 'over-cap', bytes: snapBytes.byteLength });
-      }
-      const gpuBuffer = encodeOpfsGpuSnapshot(captured.key, snapBytes, instancedShards);
+    await sliceGap();
+    if (signal.aborted || gone()) return finish('abandoned', { reason: 'superseded' });
 
-      await sliceGap();
-      if (signal.aborted || gone()) return finish('abandoned', { reason: 'superseded' });
+    const meshedExpressIds = collectMeshedIdArray(allMeshes, captured.snapshot.batches, compactPages, instancedShards);
+    const metaBuffer = encodeOpfsMeta(
+      dataStore,
+      { totalVertices, totalTriangles, meshCount, maxExpressId, coordinateInfo },
+      {
+        meshedExpressIds,
+        ...(georefFacts !== undefined ? { georefFacts } : {}),
+        ...(symbolicFlat ? { symbolicFlat } : {}),
+      },
+    );
 
-      // Precompute georef metadata, georef doctor facts, and symbolic overlays while source is still uncompressed!
-      if (dataStore.georeferencing === undefined) {
-        const info = extractGeoreferencingOnDemand(dataStore);
-        if (info) dataStore.georeferencing = info;
-      }
-      if (dataStore.lengthUnitScale === undefined && dataStore.source?.length && dataStore.entityIndex) {
-        dataStore.lengthUnitScale = extractLengthUnitScale(dataStore.source, dataStore.entityIndex);
-      }
-      let georefFacts: import('@ifc-lite/sdk/georef-doctor').GeorefFacts | null | undefined;
-      if (dataStore.georeferencing?.hasGeoreference) {
-        try {
-          const { getOrCollectGeorefFacts } = await import('../lib/geo/georef-diagnosis.js');
-          georefFacts = getOrCollectGeorefFacts(dataStore);
-        } catch (err) {
-          console.warn('[OPFS Cache] georef facts capture skipped:', err);
-        }
-      }
-      const symbolicFlat = await resolveSymbolicFlatForSnapshot(dataStore);
-      if (signal.aborted || gone()) return finish('abandoned', { reason: 'superseded' });
+    const fullSourceHash = await placementIdentity;
+    if (signal.aborted || gone()) return finish('abandoned', { reason: 'superseded' });
+    const changedAfter = captured.changedSince();
+    if (changedAfter) return finish('scene-changed', { reason: changedAfter });
 
-      const contentKey = dataStore.source.contentKey ?? undefined;
-      let sourceTransfer: IfcSourceTransfer = dataStore.source.toTransferable();
-      if (sourceTransfer.kind === 'contiguous' && sourceTransfer.bytes.byteLength > OPFS_RAW_SOURCE_MAX_BYTES) {
-        const compressed = await compressInWorker(sourceTransfer.bytes);
-        if (signal.aborted || gone()) return finish('abandoned', { reason: 'superseded' });
-        try {
-          compressSourceInPlace(dataStore.source, compressed);
-        } catch {
-          // swallow-ok: live store may already have compacted concurrently
-        }
-        sourceTransfer = {
-          kind: 'blocked',
-          blocks: compressed.blocks,
-          index: compressed.index,
-          storedMask: compressed.storedMask,
-          blockSize: compressed.blockSize,
-          totalLength: compressed.totalLength,
-          contentKey: contentKey ?? `${file.size.toString(16)}-${sampledFingerprint}`,
-        };
-      }
-      const sourceBuffer = encodeOpfsSource(sourceTransfer);
-
-      await sliceGap();
-      if (signal.aborted || gone()) return finish('abandoned', { reason: 'superseded' });
-
-      const meshedExpressIds = collectMeshedIdArray(allMeshes, captured.snapshot.batches, compactPages, instancedShards);
-      const metaBuffer = encodeOpfsMeta(
-        dataStore,
-        { totalVertices, totalTriangles, meshCount, maxExpressId, coordinateInfo },
-        {
-          meshedExpressIds,
-          ...(georefFacts !== undefined ? { georefFacts } : {}),
-          ...(symbolicFlat ? { symbolicFlat } : {}),
-        },
-      );
-
-      const fullSourceHash = await placementIdentity;
-      if (signal.aborted || gone()) return finish('abandoned', { reason: 'superseded' });
-      const changedAfter = captured.changedSince();
-      if (changedAfter) return finish('scene-changed', { reason: changedAfter });
-
-      const totalBytes = gpuBuffer.byteLength + metaBuffer.byteLength + sourceBuffer.byteLength;
-      const stored = await writeOpfsSnapshotEntry({
-        key: cacheKey,
-        optionsKey: buildOpfsOptionsKey({ mergeLayers, skipSmallCuts, tessellationTier, compact }),
-        fileName: file.name,
-        fileSize: file.size,
-        lastModified: file.lastModified,
-        headHash: computeHeadHash(headBuf),
-        sampledFingerprint,
-        fullSourceHash,
-        sourceContentKey: contentKey,
-        sceneSnapshotKey: captured.key,
-        gpuBuffer,
-        metaBuffer,
-        sourceBuffer,
-      });
-
-      const encodeMs = Math.round(performance.now() - t0);
-      return finish(stored ? 'written' : 'refused', { bytes: totalBytes, encodeMs });
+    const totalBytes = gpuBuffer.byteLength + metaBuffer.byteLength + sourceBuffer.byteLength;
+    const stored = await writeOpfsSnapshotEntry({
+      key: cacheKey,
+      optionsKey: buildOpfsOptionsKey({ mergeLayers, skipSmallCuts, tessellationTier, compact }),
+      fileName: file.name,
+      fileSize: file.size,
+      lastModified: file.lastModified,
+      headHash: computeHeadHash(headBuf),
+      sampledFingerprint,
+      fullSourceHash,
+      sourceContentKey: contentKey,
+      sceneSnapshotKey: captured.key,
+      gpuBuffer,
+      metaBuffer,
+      sourceBuffer,
     });
+
+    const encodeMs = Math.round(performance.now() - t0);
+    return finish(stored ? 'written' : 'refused', { bytes: totalBytes, encodeMs });
+  };
+
+  const failed = (err: unknown): SnapshotWriteOutcome => {
+    console.warn('[OPFS Cache] Cold snapshot write failed:', err);
+    return finish('failed');
+  };
+  try {
+    const job = afterModelSettled({ job: 'snapshot-write', modelId, store: dataStore }, (signal) => write(signal).catch(failed));
 
     const outcome = await job.result;
     return outcome ?? finish('abandoned', { reason: 'model-removed' });
   } catch (err) {
-    console.warn('[OPFS Cache] Cold snapshot write failed:', err);
-    return finish('failed');
+    return failed(err);
   }
 }

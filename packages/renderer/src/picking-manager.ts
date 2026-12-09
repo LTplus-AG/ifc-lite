@@ -179,21 +179,20 @@ export class PickingManager {
         }
         const picker = this.picker, pickerEpoch = this.pickerEpoch;
         let route = this.pickRoute(options);
+        const invalidationEpoch = pointRteInvalidationEpoch(this.camera);
+        const viewport = this.pickViewport();
+        if (!viewport) return null;
+        const pointRteSnapshot = capturePointRteSnapshot(this.camera);
         if (route === 'lanes' && typeof picker.waitLanesReady === 'function') {
-            const withInstanced = (this.scene.getInstancedTemplates?.()?.length ?? 0) > 0;
-            if (!picker.canPickLanes?.(withInstanced)) {
+            const withInstanced = this.scene.getInstancedTemplates().length > 0;
+            if (!picker.canPickLanes(withInstanced)) {
                 await picker.waitLanesReady(withInstanced);
-                if (this.picker !== picker || this.pickerEpoch !== pickerEpoch || !isPointRteFrameAvailable(this.camera)) return null;
+                if (!this.isPickRequestCurrent(viewport, pickerEpoch, invalidationEpoch)
+                    || (pointRteSnapshot && !isPointRteSnapshotCurrent(this.camera, pointRteSnapshot))) return null;
                 route = this.pickRoute(options);
             }
         }
 
-        const invalidationEpoch = pointRteInvalidationEpoch(this.camera);
-        // Scale CSS pixel coordinates to pick-texture texels (see pickViewport).
-        const viewport = this.pickViewport();
-        if (!viewport) {
-            return null;
-        }
         const scaledX = x * viewport.scaleX;
         const scaledY = y * viewport.scaleY;
 
@@ -201,7 +200,6 @@ export class PickingManager {
         // The point and batch passes project in this immutable RTE frame. Never
         // decode a delayed readback with a later camera placement: that turns a
         // valid click into an absolute-coordinate jump after navigation.
-        const pointRteSnapshot = capturePointRteSnapshot(this.camera);
         // The batch route culls to, and refines along, the ray through the
         // centre of the texel the picker reads (it clamps the same way).
         const texelX = Math.max(0, Math.min(viewport.width - 1, Math.floor(scaledX))) + 0.5;
@@ -294,20 +292,22 @@ export class PickingManager {
         if (!this.picker || !isPointRteFrameAvailable(this.camera) || options?.isStreaming) return new Set();
         const picker = this.picker, pickerEpoch = this.pickerEpoch;
         let route = this.pickRoute(options);
-        if (route === 'lanes' && typeof picker.waitLanesReady === 'function') {
-            const withInstanced = (this.scene.getInstancedTemplates?.()?.length ?? 0) > 0;
-            if (!picker.canPickLanes?.(withInstanced)) {
-                await picker.waitLanesReady(withInstanced);
-                if (this.picker !== picker || this.pickerEpoch !== pickerEpoch || !isPointRteFrameAvailable(this.camera)) return new Set();
-                route = this.pickRoute(options);
-            }
-        }
         const invalidationEpoch = pointRteInvalidationEpoch(this.camera);
         const viewport = this.pickViewport();
         if (!viewport) return new Set();
+        const pointRteSnapshot = capturePointRteSnapshot(this.camera);
+        if (route === 'lanes' && typeof picker.waitLanesReady === 'function') {
+            const withInstanced = this.scene.getInstancedTemplates().length > 0;
+            if (!picker.canPickLanes(withInstanced)) {
+                await picker.waitLanesReady(withInstanced);
+                if (!this.isPickRequestCurrent(viewport, pickerEpoch, invalidationEpoch)
+                    || (pointRteSnapshot && !isPointRteSnapshotCurrent(this.camera, pointRteSnapshot))) return new Set();
+                route = this.pickRoute(options);
+            }
+        }
+
         const sx0 = x0 * viewport.scaleX, sy0 = y0 * viewport.scaleY;
         const sx1 = x1 * viewport.scaleX, sy1 = y1 * viewport.scaleY;
-        const pointRteSnapshot = capturePointRteSnapshot(this.camera);
         const plan = this.gpuPickPlan(route, options, pointRteSnapshot, null, clip);
         if (!plan) {
             const boxHits = this.scene.selectRect(

@@ -5,6 +5,7 @@ import { useViewerStore } from '@/store';
 import type { MutableRefObject } from 'react';
 import type { Renderer } from '@ifc-lite/renderer';
 import { activeLoadTrace, tracePhaseOnce } from '@/lib/perf/activeLoadTrace';
+import { visibleDirectSnapshotFit } from './sceneSnapshotOwnership.js';
 import { robustFitBoundsFull } from './robustFitBoundsAccumulator.js';
 import type { MeshData } from '@ifc-lite/geometry';
 import { computeBounds, unionBounds, userMovedCamera, type Bounds } from './streamingBounds.js';
@@ -68,7 +69,9 @@ export function fitInstanceOnlyBounds(p: FitParams): void {
   });
   const bounds = robustFitBoundsFull(boxes, { quiet: true });
   if (!bounds) return;
-  const fit = bounds.robust ?? bounds.full;
+  const directFit = visibleDirectSnapshotFit(scene);
+  const anchor = directFit ? unionBounds(directFit.orbitAnchorBounds ?? directFit.fitBounds, bounds.robust ?? bounds.full) : bounds.robust;
+  const fit = anchor ?? bounds.full;
   const started = performance.now(), camera = p.renderer.getCamera();
   if (!useViewerStore.getState().session && (!p.complete || !userMovedCamera(p.renderer, p.cameraSnapshotRef.current))) {
     const canvas = p.renderer.getCanvas();
@@ -78,12 +81,19 @@ export function fitInstanceOnlyBounds(p: FitParams): void {
     const pos = camera.getPosition(), target = camera.getTarget();
     p.cameraSnapshotRef.current = { px: pos.x, py: pos.y, pz: pos.z, tx: target.x, ty: target.y, tz: target.z };
   }
-  camera.setSceneBounds(bounds.full);
-  camera.setOrbitAnchorBounds(bounds.robust);
+  camera.setSceneBounds(unionBounds(directFit?.sceneBounds ?? null, bounds.full));
+  camera.setOrbitAnchorBounds(anchor);
   p.geometryBoundsRef.current = fit;
   p.cameraFittedRef.current = true;
   if (p.complete) p.finalBoundsRefittedRef.current = true;
   if (p.complete) partialShardFits.delete(p.cameraFittedRef); else partialShardFits.set(p.cameraFittedRef, fit);
   const phase = p.complete ? 'camera.refit' : 'camera.fit';
   tracePhaseOnce(activeLoadTrace(), phase).record(phase, started, performance.now(), { instancedOnly: true });
+}
+
+/** Refit when a shard-only federation arrival reset the camera flags after its
+ * shards were uploaded. The direct snapshot is the primary model (index 0). */
+export function fitDirectSnapshotFederation(p: Omit<FitParams, 'complete' | 'initialAtCompletion'>): void {
+  if (p.cameraFittedRef.current || !p.renderer.getScene().getInstancedModelIndices().some(index => index !== 0)) return;
+  fitInstanceOnlyBounds({ ...p, complete: true, initialAtCompletion: true });
 }

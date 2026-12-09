@@ -36,6 +36,7 @@ interface DirectSnapshotOwner {
   registeredInStore: boolean;
   initialGen: number;
   renderer: Renderer | null;
+  fittedViews: WeakSet<MutableRefObject<boolean>>;
   unsubscribe: () => void;
   unsubRenderer: () => void;
 }
@@ -120,18 +121,27 @@ export function adoptedSceneOutlivesEmptyGeometry(scene: SnapshotScene): boolean
   return false;
 }
 
-/** True when a committed GPU-only OPFS snapshot owns the empty flat mesh list; syncs its camera fit bounds. */
+/** True while a direct snapshot owns empty flat geometry. Seed each viewport's
+ * fit once, so a later federated model can reset and widen those bounds. */
 export function directSnapshotOutlivesEmptyGeometry(
   scene: Pick<SceneContents, 'hasDirectSnapshot'>,
   refs?: { geometryBoundsRef: MutableRefObject<Bounds>; cameraFittedRef: MutableRefObject<boolean>; finalBoundsRefittedRef: MutableRefObject<boolean> },
 ): boolean {
   if (!directSnapshotOwner || !scene.hasDirectSnapshot?.()) return false;
-  if (refs) {
+  if (refs && !directSnapshotOwner.fittedViews.has(refs.cameraFittedRef)) {
+    directSnapshotOwner.fittedViews.add(refs.cameraFittedRef);
     refs.geometryBoundsRef.current = directSnapshotOwner.fit.fitBounds;
     refs.cameraFittedRef.current = true;
     refs.finalBoundsRefittedRef.current = true;
   }
   return true;
+}
+
+/** The primary direct snapshot's bounds, if its geometry is visible. */
+export function visibleDirectSnapshotFit(scene: Pick<SceneContents, 'hasDirectSnapshot'>): SnapshotCameraFit | null {
+  if (!directSnapshotOwner || !scene.hasDirectSnapshot?.()) return null;
+  const model = useViewerStore.getState().models.get(directSnapshotOwner.modelId);
+  return model?.visible === false ? null : directSnapshotOwner.fit;
 }
 
 /** True while a committed GPU-only OPFS snapshot is still owned by an active model in the store. */
@@ -169,6 +179,7 @@ export function registerDirectSnapshotOwner(params: {
     registeredInStore,
     initialGen: initialState.analysisRunGeneration,
     renderer: ownerRenderer,
+    fittedViews: new WeakSet(),
     unsubscribe: () => {},
     unsubRenderer: () => {},
   };

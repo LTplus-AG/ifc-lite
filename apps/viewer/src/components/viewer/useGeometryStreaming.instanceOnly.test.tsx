@@ -12,10 +12,12 @@ import { appearanceInstanceScene } from '@/test/appearance-instance-scene.js';
 import { buildShardBytes } from '@/test/instanced-shard-fixture.js';
 import { flushPlacementGeometry } from '@/lib/model-placement/bounds-revision';
 import { cleanup, render, advance } from '@/test/render.js';
+import { clearDirectSnapshotOwner, registerDirectSnapshotOwner } from './sceneSnapshotOwnership.js';
+import { decodeInstancedShard } from '@ifc-lite/geometry';
 import { useGeometryStreaming } from './useGeometryStreaming.js';
 import { enqueueInstancedShards, instancedShardGeneration } from '@/store/instancedShardQueue';
 
-interface Input { geometry: MeshData[] | null; source?: MeshData[]; shard?: ArrayBuffer; streaming: boolean; version?: number }
+interface Input { geometry: MeshData[] | null; source?: MeshData[]; shard?: ArrayBuffer; streaming: boolean; version?: number; modelCount?: number; present?: ReadonlySet<number> }
 let update: (input: Input) => void;
 const flat: MeshData = { expressId: 91, positions: Float32Array.of(20,0,0,21,0,0,20,1,0), normals: new Float32Array(9), indices: Uint32Array.of(0,1,2), color: [0.6,0.6,0.6,1] };
 const box = { min: { x: 20, y: 0, z: 0 }, max: { x: 21, y: 1, z: 0 } };
@@ -27,6 +29,7 @@ function View({ renderer, geometryKernel }: { renderer: Renderer; geometryKernel
   const clearColorRef = useRef<[number, number, number, number]>([0,0,0,1]);
   useGeometryStreaming({ rendererRef, geometryKernel, geometry: input.geometry, geometryVersion: input.version, appearanceSourceGeometry: input.source ?? input.geometry ?? [],
     coordinateInfo, isInitialized: true, isStreaming: input.streaming, geometryBoundsRef, clearColorRef,
+    modelCount: input.modelCount, presentInstancedModelIndices: input.present,
     pendingMeshColorUpdates: null, pendingColorUpdates: null, pendingMeshRemovals: null,
     pendingMeshTranslations: null, pendingMeshRotations: null,
     clearPendingMeshColorUpdates() {}, clearPendingColorUpdates() {}, clearPendingMeshRemovals() {},
@@ -175,3 +178,27 @@ for (const kernel of ['retained', 'exact'] as const) {
       'retained final framing covers columns; exact preserves main flat-only framing');
   });
 }
+
+it('#12979 refits the direct snapshot and a distant shard-only federated model together', async t => {
+  const h = harness();
+  t.after(() => clearDirectSnapshotOwner({ keepGpu: true }));
+  mock.method(h.scene, 'hasDirectSnapshot', () => true);
+  registerDirectSnapshotOwner({
+    modelId: 'primary', adoption: {}, typeToken: {},
+    fit: { fitBounds: box, sceneBounds: box, orbitAnchorBounds: null },
+  });
+  const geometry: MeshData[] = [];
+  h.camera.fitBoundsAdaptive(box);
+  await step({ geometry, streaming: false, modelCount: 1 });
+  assert.equal(h.calls.filter(call => call === 'fit').length, 1, 'the snapshot keeps its own fit');
+
+  const bytes = buildShardBytes(47);
+  new DataView(bytes).setFloat32(116, 1000, true);
+  const shard = decodeInstancedShard(new Uint8Array(bytes));
+  assert.ok(shard);
+  h.scene.addInstancedShard(h.device, shard, 1);
+  await step({ geometry, streaming: false, modelCount: 2, present: new Set([0, 1]) });
+
+  assert.equal(h.calls.filter(call => call === 'fit').length, 2);
+  assert.deepEqual(h.camera.getSceneBounds(), { min: box.min, max: { x: 1001, y: 1, z: 1 } });
+});

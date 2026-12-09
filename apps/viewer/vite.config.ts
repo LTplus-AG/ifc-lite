@@ -8,7 +8,7 @@ import { a2uiNodeBuiltins } from './vite-a2ui-node-builtins';
 import { collectPackageVersions } from './vite-package-versions';
 import { bundleAnalysis } from './vite-bundle-analysis';
 import {
-  appearanceWorkflowsChunkGroup, bootPackageLeavesChunkGroups, cacheIoChunkGroup, drawing2dLevelMarkersChunkGroup,
+  appearanceWorkflowsChunkGroup, bootPackageLeavesChunkGroups, cacheIoChunkGroup, codemirrorStateChunkGroup, drawing2dLevelMarkersChunkGroup,
   drawingLeavesChunkGroup, drawingSharedChunkGroup, mergedExportChunkGroup, preloadHelperChunkGroup,
   processedModelRefChunkGroup, quickjsRuntimeChunkGroup, sandboxRuntimeChunkGroup, semanticRulesChunkGroup,
   stepExportChunkGroup, tslibChunkGroup, vendorChunk, wasmPrewarmChunkGroup,
@@ -343,7 +343,7 @@ export default defineConfig(({ mode }) => {
               includeDependenciesRecursively: false,
               test: /\/packages\/ifcx\/src\/(index|finalize|imported-[^/]*|geometry-extractor|pointcloud-extractor|generated\/[^/]*)\.(ts|js)$/,
             },
-            cacheIoChunkGroup, tslibChunkGroup,
+            cacheIoChunkGroup, tslibChunkGroup, codemirrorStateChunkGroup,
             quickjsRuntimeChunkGroup, sandboxRuntimeChunkGroup, semanticRulesChunkGroup,
             mergedExportChunkGroup,
             stepExportChunkGroup, drawing2dLevelMarkersChunkGroup,

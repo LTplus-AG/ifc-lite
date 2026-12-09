@@ -78,14 +78,15 @@ async function storeAction(page: Page, expr: string): Promise<void> {
  * which can't read a WebGPU canvas and spins to timeout — we only need
  * the log markers here.)
  */
-async function waitForMeshCount(viewer: ViewerBenchmarkPage, page: Page, timeoutMs: number): Promise<number> {
+async function waitForMeshCount(getConsoleLogs: () => string[], page: Page, timeoutMs: number): Promise<number> {
   const started = Date.now();
+  // Finalization can merge meshes, so prefer the stream count when both are logged.
   const patterns = [
     /Geometry streaming complete: \d+ batches, (\d+) meshes/,
     /\([\d.]+MB\)\s+→\s+(\d+)\s+meshes/,
   ];
   while (Date.now() - started < timeoutMs) {
-    const logs = viewer.getConsoleLogs().join('\n');
+    const logs = getConsoleLogs().join('\n');
     for (const re of patterns) {
       const m = logs.match(re);
       if (m) return parseInt(m[1], 10);
@@ -130,14 +131,9 @@ test.describe('Viewer functional smoke (AC20-FZK-Haus)', () => {
     const path = '/AC20-FZK-Haus.ifc';
     await page.route(`**${path}`, (route) => route.fulfill({ path: FIXTURE, contentType: 'application/x-step' }));
     const pageErrors: Error[] = [];
-    let streamedMeshes: number | null = null;
+    const consoleLogs: string[] = [];
     page.on('pageerror', (error) => pageErrors.push(error));
-    page.on('console', (msg) => {
-      const text = msg.text();
-      const m = text.match(/Geometry streaming complete: \d+ batches, (\d+) meshes/)
-        ?? text.match(/\([\d.]+MB\)\s+→\s+(\d+)\s+meshes/);
-      if (m) streamedMeshes = parseInt(m[1], 10);
-    });
+    page.on('console', (message) => consoleLogs.push(message.text()));
     await page.goto(`/?model=${encodeURIComponent(path)}`, { waitUntil: 'commit' });
     if (GPU_STRICT) {
       const firstDraw = await page.waitForFunction(() => {
@@ -153,9 +149,9 @@ test.describe('Viewer functional smoke (AC20-FZK-Haus)', () => {
       });
     }
     await expect(page.getByRole('heading', { name: 'AC20-FZK-Haus.ifc', exact: true })).toBeVisible({ timeout: 30_000 });
-    await expect.poll(() => streamedMeshes, { timeout: 60_000 }).not.toBeNull();
-    expect(streamedMeshes!).toBeGreaterThanOrEqual(EXPECTED_MESHES * (1 - MESH_TOLERANCE));
-    expect(streamedMeshes!).toBeLessThanOrEqual(EXPECTED_MESHES * (1 + MESH_TOLERANCE));
+    const meshes = await waitForMeshCount(() => consoleLogs, page, 60_000);
+    expect(meshes).toBeGreaterThanOrEqual(EXPECTED_MESHES * (1 - MESH_TOLERANCE));
+    expect(meshes).toBeLessThanOrEqual(EXPECTED_MESHES * (1 + MESH_TOLERANCE));
     await expect(page.locator('canvas').first()).toBeVisible();
     const relevantErrors = GPU_STRICT
       ? pageErrors
@@ -178,7 +174,7 @@ test.describe('Viewer functional smoke (AC20-FZK-Haus)', () => {
     await viewer.loadFile(join(process.cwd(), FIXTURE));
 
     // ── 1. Geometry made it through the real WASM pipeline ──────────
-    const meshes = await waitForMeshCount(viewer, page, 120000);
+    const meshes = await waitForMeshCount(() => viewer.getConsoleLogs(), page, 120000);
     expect(meshes).toBeGreaterThanOrEqual(EXPECTED_MESHES * (1 - MESH_TOLERANCE));
     expect(meshes).toBeLessThanOrEqual(EXPECTED_MESHES * (1 + MESH_TOLERANCE));
 
@@ -327,7 +323,7 @@ test.describe('Viewer functional smoke (AC20-FZK-Haus)', () => {
     const viewer = new ViewerBenchmarkPage(page);
     await viewer.setup();
     await viewer.loadFile(join(process.cwd(), FIXTURE));
-    await waitForMeshCount(viewer, page, 120000);
+    await waitForMeshCount(() => viewer.getConsoleLogs(), page, 120000);
     await page.waitForTimeout(2000); // let post-load work (metadata, spatial) settle
 
     expect(stallErrors, `stream watchdog fired:\n${stallErrors.join('\n')}`).toEqual([]);
@@ -353,7 +349,7 @@ test.describe('Viewer functional smoke (AC20-FZK-Haus)', () => {
     const empty = await checkAxeBaseline(page, 'empty');
 
     await viewer.loadFile(join(process.cwd(), FIXTURE));
-    await waitForMeshCount(viewer, page, 120000);
+    await waitForMeshCount(() => viewer.getConsoleLogs(), page, 120000);
     await page.waitForTimeout(2000); // same settle as the clean-load test above
     const loaded = await checkAxeBaseline(page, 'loaded');
 

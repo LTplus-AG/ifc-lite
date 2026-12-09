@@ -6,21 +6,28 @@
 export function vendorChunk(id: string): string | undefined {
   // Keep React's DOM runtime in its own cacheable vendor chunk off main-*.js.
   if (id.includes('/node_modules/react-dom/') || id.includes('/node_modules/scheduler/')) return 'react-dom';
-  // Assistant text edits need ChangeSet, not the lazy CodeMirror editor UI.
-  // Keep state separate so sharing it cannot pull the whole editor into startup.
-  if (id.includes('/node_modules/@codemirror/state/')) return 'codemirror-state';
   if (id.includes('/node_modules/jszip/')) return 'zip';
   if (id.includes('/node_modules/apache-arrow/')) return 'arrow';
   if (id.includes('/node_modules/parquet-wasm/')) return 'parquet';
   if (id.includes('/node_modules/cesium/')) return 'cesium';
-  // ECharts (+ zrender) and the dashboard grid: reached only through the lazy Charts panel (#3944).
+  // ECharts (+ zrender) is reached through lazy chart features (#3944).
   if (id.includes('/node_modules/echarts/') || id.includes('/node_modules/zrender/')) return 'echarts';
-  if (id.includes('/node_modules/react-grid-layout/')) return 'grid-layout';
   // three.js + addons — only the /mcp landing imports them, keep
   // the main viewer / pages off the hook.
   if (id.includes('/node_modules/three/') || id.includes('/node_modules/.pnpm/three@')) return 'three';
   return undefined;
 }
+
+/**
+ * Assistant text edits share CodeMirror state. Keep its grapheme helper in the
+ * same chunk so an editor import cannot make state and view depend on each other.
+ */
+export const codemirrorStateChunkGroup = {
+  name: 'codemirror-state',
+  priority: 50,
+  includeDependenciesRecursively: false,
+  test: /\/node_modules\/(?:@codemirror\/state|@marijn\/find-cluster-break)\//,
+};
 
 /** Keep cache codecs lazy when eager code reaches the package via source fingerprints. */
 export const cacheIoChunkGroup = {

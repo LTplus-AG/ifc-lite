@@ -2,10 +2,11 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useState, useRef, useCallback, useEffect, useImperativeHandle, forwardRef } from 'react';
+import { useState, useRef, useCallback, useEffect, useLayoutEffect, useImperativeHandle, forwardRef } from 'react';
 import { cn } from '@/lib/utils';
 import { useTranslation } from '@/i18n';
-import { VIEW_CUBE_EDGE_BAND_PX, VIEW_CUBE_SIZE_PX } from './viewcube-box';
+import { VIEW_CUBE_EDGE_BAND_PX, VIEW_CUBE_PERSPECTIVE_PER_EDGE, VIEW_CUBE_SIZE_PX } from './viewcube-box';
+import { fitViewCubeLabels } from './viewcube-label-fit';
 import {
   CUBE_FACES,
   faceOfDirection,
@@ -24,6 +25,11 @@ interface ViewCubeProps {
   onDrag?: (deltaX: number, deltaY: number) => void;
   rotationX?: number;
   rotationY?: number;
+  /** Edge length in CSS px; the box is `size` square, the drawn silhouette about 1.53 times that. */
+  size?: number;
+  /** Faces only, no edge or corner pieces: a coarse pointer (a phone) gets
+   *  each face as one whole target, and its label the whole face. */
+  facesOnly?: boolean;
 }
 
 export interface ViewCubeRef {
@@ -63,7 +69,7 @@ const SEPARATORS = [
 const cubeTransform = (x: number, y: number) => `rotateX(${x}deg) rotateY(${y}deg)`;
 
 export const ViewCube = forwardRef<ViewCubeRef, ViewCubeProps>(
-  ({ onViewChange, onDirectionChange, onDrag, rotationX = -25, rotationY = 45 }, ref) => {
+  ({ onViewChange, onDirectionChange, onDrag, rotationX = -25, rotationY = 45, size = VIEW_CUBE_SIZE_PX, facesOnly = false }, ref) => {
     const { t } = useTranslation();
     const [hoveredKey, setHoveredKey] = useState<string | null>(null);
     const [isMouseDown, setIsMouseDown] = useState(false);
@@ -97,8 +103,21 @@ export const ViewCube = forwardRef<ViewCubeRef, ViewCubeProps>(
       }
     }, []); // Empty deps - only set initial rotation
 
-    const size = VIEW_CUBE_SIZE_PX;
     const half = size / 2;
+    const band = facesOnly ? 0 : VIEW_CUBE_EDGE_BAND_PX;
+    // The label's room: the whole face, less its 1px frame and 2px of air each
+    // side. The label is drawn above the edge pieces, so they never cover it.
+    const labelRoom = size - 6;
+    const labels = FACES.map(({ id }) => t(`viewportLighting.viewCube.face.${id}`)).join('|');
+    // Before paint, and again once the brand font has loaded: measured, not estimated.
+    useLayoutEffect(() => {
+      const root = rotationContainerRef.current;
+      if (!root) return;
+      fitViewCubeLabels(root);
+      let live = true;
+      void document.fonts?.ready.then(() => { if (live) fitViewCubeLabels(root); });
+      return () => { live = false; };
+    }, [labels, labelRoom]);
 
     const handleMouseDown = useCallback((e: React.MouseEvent) => {
       // Track mouse position for potential drag
@@ -167,11 +186,11 @@ export const ViewCube = forwardRef<ViewCubeRef, ViewCubeProps>(
       // Mouse dragging changes the cube orientation; the child face buttons provide keyboard views.
       // eslint-disable-next-line jsx-a11y/no-static-element-interactions
       <div
-        className="group/cube relative select-none drop-shadow-md"
+        className="group/cube relative select-none"
         style={{
           width: size,
           height: size,
-          perspective: 200,
+          perspective: size * VIEW_CUBE_PERSPECTIVE_PER_EDGE,
         }}
         onMouseDown={handleMouseDown}
       >
@@ -190,10 +209,10 @@ export const ViewCube = forwardRef<ViewCubeRef, ViewCubeProps>(
               style={{
                 transform: transform(half),
                 backfaceVisibility: 'hidden',
-                gridTemplate: `${VIEW_CUBE_EDGE_BAND_PX}px 1fr ${VIEW_CUBE_EDGE_BAND_PX}px / ${VIEW_CUBE_EDGE_BAND_PX}px 1fr ${VIEW_CUBE_EDGE_BAND_PX}px`,
+                gridTemplate: `${band}px 1fr ${band}px / ${band}px 1fr ${band}px`,
               }}
             >
-              {ZONES_BY_FACE[id].map((zone) => {
+              {ZONES_BY_FACE[id].filter((zone) => !facesOnly || zone.kind === 'face').map((zone) => {
                 const lit = isZoneHighlighted(zone, id, hoveredKey);
                 const isFace = zone.kind === 'face';
                 return (
@@ -216,7 +235,7 @@ export const ViewCube = forwardRef<ViewCubeRef, ViewCubeProps>(
                     // 20 more stops, many of them facing away, would bloat the tab order.
                     tabIndex={isFace ? undefined : -1}
                     className={cn(
-                      'flex items-center justify-center text-2xs font-bold cursor-pointer border text-foreground/70',
+                      'flex items-center justify-center font-mono text-2xs cursor-pointer border text-foreground',
                       'transition-[background-color,border-color,color] duration-150 ease-out',
                       // Every cell shares the face fill (white / black by theme), solid so nothing
                       // bleeds through from the viewport behind. The hovered piece (and its twins on
@@ -231,11 +250,16 @@ export const ViewCube = forwardRef<ViewCubeRef, ViewCubeProps>(
                     onMouseEnter={() => setHoveredKey(zone.key)}
                     onMouseLeave={() => setHoveredKey(null)}
                     onClick={() => handleZoneClick(zone)}
-                  >
-                    {isFace ? <span className="uppercase">{t(`viewportLighting.viewCube.face.${id}`)}</span> : null}
-                  </button>
+                  />
                 );
               })}
+              {/* The face's name, above the edge and corner pieces so it can use the whole
+                  face; clicks pass through to the piece underneath. */}
+              <span aria-hidden="true" className="pointer-events-none absolute inset-0 z-2 flex items-center justify-center">
+                <span data-viewcube-label="" data-room={labelRoom} className="inline-block whitespace-nowrap font-mono text-2xs uppercase leading-none text-foreground">
+                  {t(`viewportLighting.viewCube.face.${id}`)}
+                </span>
+              </span>
             </div>
           ))}
         </div>

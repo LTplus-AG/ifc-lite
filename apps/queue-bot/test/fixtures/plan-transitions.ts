@@ -118,6 +118,10 @@ const size3 = policy((p) => {
   p.batching.adaptiveBelowFailureRate = 0.15;
   p.batching.parallel = 3;
 });
+const fallback3 = policy((p) => {
+  p.batching.minSize = 3;
+  p.batching.adaptiveBelowFailureRate = 0.15;
+});
 const parallel2 = policy((p) => (p.batching.parallel = 2));
 const singletonPattern = 'isolated/**';
 const isolatedPaths = policy((p) => (p.singletons.paths = [singletonPattern]));
@@ -1328,20 +1332,20 @@ export const PLAN_FIXTURES: PlanFixture[] = [
     memory: (m) => expect(m.batches.map((b) => b.entries.map((e) => e.pr))).toEqual([[1, 2, 3]]),
   },
   {
-    name: 'batching: at the failure-rate threshold (3 of 20 = 15%) batches fall back to one PR',
-    world: () => world({ prs: [p1, p2, p3, p4], policy: size3, memory: queuedFour((m) => (m.recentOutcomes = outcomes(17, 3))) }),
-    includes: [{ kind: 'buildBatch', batchId: 'b-0001', prs: [1] }],
-    memory: (m) => expect(m.batches.map((b) => b.entries.map((e) => e.pr))).toEqual([[1]]),
+    name: 'batching: at the failure-rate threshold (3 of 20 = 15%) batches fall back to min_size 3',
+    world: () => world({ prs: [p1, p2, p3, p4], policy: fallback3, memory: queuedFour((m) => (m.recentOutcomes = outcomes(17, 3))) }),
+    includes: [{ kind: 'buildBatch', batchId: 'b-0001', prs: [1, 2, 3] }],
+    memory: (m) => expect(m.batches.map((b) => b.entries.map((e) => e.pr))).toEqual([[1, 2, 3]]),
   },
   {
-    name: 'batching: fewer than 5 outcomes (rate unknown) builds one PR per batch',
-    world: () => world({ prs: [p1, p2, p3], policy: size3, memory: queuedFour((m) => (m.recentOutcomes = outcomes(4))) }),
-    includes: [{ kind: 'buildBatch', prs: [1] }],
-    memory: (m) => expect(m.batches[0].entries).toHaveLength(1),
+    name: 'batching: fewer than 5 outcomes (rate unknown) uses min_size 3',
+    world: () => world({ prs: [p1, p2, p3], policy: fallback3, memory: queuedFour((m) => (m.recentOutcomes = outcomes(4))) }),
+    includes: [{ kind: 'buildBatch', prs: [1, 2, 3] }],
+    memory: (m) => expect(m.batches[0].entries).toHaveLength(3),
   },
   {
     name: 'batching: max_size 1 never batches, whatever the failure rate',
-    world: () => world({ prs: [p1, p2, p3], policy: policy((p) => (p.batching.maxSize = 1)), memory: queuedFour((m) => (m.recentOutcomes = outcomes(20))) }),
+    world: () => world({ prs: [p1, p2, p3], policy: policy((p) => { p.batching.maxSize = 1; p.batching.minSize = 1; }), memory: queuedFour((m) => (m.recentOutcomes = outcomes(20))) }),
     includes: [{ kind: 'buildBatch', prs: [1] }],
     memory: (m) => expect(m.batches[0].entries).toHaveLength(1),
   },
@@ -1555,10 +1559,10 @@ export const PLAN_FIXTURES: PlanFixture[] = [
     },
   },
   {
-    name: 'batching: a conflict on entry 2 ejects only #2 and rebuilds #1 and #3 together',
+    name: 'batching: a conflict with main on entry 2 ejects only #2 and rebuilds #1 and #3 together',
     world: () =>
       world({
-        prs: [p1, p2, p3],
+        prs: [p1, pr(2, { mergeable: 'dirty' }), p3],
         policy: size3,
         memory: batchOfThree((m) =>
           Object.assign(m.batches[0], { status: 'building', refSha: null, testingSince: null, conflict: { pr: 2, detail: '409 merge conflict' } }),

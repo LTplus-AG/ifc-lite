@@ -43,6 +43,7 @@ import {
   type DrawingSheet,
 } from '@ifc-lite/drawing-2d';
 import { pdfPlainText } from '@/test/pdf-plain-text';
+import { withAnnotationTexts } from '@/lib/drawing/annotation-texts';
 import useDrawingExport from './useDrawingExport.js';
 import { activityCanceller, useActivityJournal } from '@/lib/activity/activity-journal';
 
@@ -117,12 +118,18 @@ function buildDrawing(): Drawing2D {
 interface HarnessProps {
   sheetEnabled: boolean;
   activeSheet: DrawingSheet;
+  distantLabel?: boolean;
   onReady: (fn: (scaleFactor?: number) => void) => void;
 }
 
-function Harness({ sheetEnabled, activeSheet, onReady }: HarnessProps): null {
+function Harness({ sheetEnabled, activeSheet, distantLabel, onReady }: HarnessProps): null {
+  const placementDrawing = buildDrawing();
+  const drawing = distantLabel ? withAnnotationTexts(placementDrawing, [{
+    ownerId: 15, content: 'Distant label', alignment: 'left', x: 100, y: 3, height: 0.15, dirX: 1, dirY: 0,
+  }]) : placementDrawing;
   const { handleExportPDF } = useDrawingExport({
-    drawing: buildDrawing(),
+    drawing,
+    placementDrawing,
     displayOptions: {
       showHiddenLines: true,
       scale: 50,
@@ -165,7 +172,7 @@ function Harness({ sheetEnabled, activeSheet, onReady }: HarnessProps): null {
  * nothing shared to patch. The sheet path also creates an object URL for its
  * intermediate blobs, hence the `application/pdf` filter.
  */
-async function exportPdf(sheetEnabled: boolean, failDownload = false): Promise<string> {
+async function exportPdf(sheetEnabled: boolean, failDownload = false, distantLabel = false): Promise<string> {
   useActivityJournal.setState({ jobs: [] });
   // svg2pdf's Node entry looks for its jsPDF dependency on the DOM window.
   const pdfWindow = window as Window & { jspdf?: typeof jspdf };
@@ -195,6 +202,7 @@ async function exportPdf(sheetEnabled: boolean, failDownload = false): Promise<s
       root.render(
         <Harness
           sheetEnabled={sheetEnabled}
+          distantLabel={distantLabel}
           activeSheet={buildSheet()}
           onReady={(fn) => {
             exportFn = fn;
@@ -271,5 +279,17 @@ describe('handleExportPDF — which PDFs are vector and which are raster', () =>
       !text.includes(EMBEDDED_IMAGE),
       'the non-sheet PDF must embed no bitmap — it is the only resolution-independent PDF of the DRAWING the viewer emits, and routing it through the sheet raster helper would look identical at 100% zoom and only show up under a loupe',
     );
+  });
+
+  it('keeps the direct PDF page and cut placement when an undrawn annotation is distant (#12771)', async () => {
+    const original = await exportPdf(false);
+    const annotated = await exportPdf(false, false, true);
+    const pageSize = /\/MediaBox\s*\[[^\]]+\]/;
+    const originalPage = original.match(pageSize)?.[0];
+    const originalPath = original.match(STROKED_PATH)?.[0];
+    assert.ok(originalPage && originalPath);
+    assert.equal(annotated.match(pageSize)?.[0], originalPage);
+    assert.equal(annotated.match(STROKED_PATH)?.[0], originalPath);
+    assert.ok(!annotated.includes('Distant label'));
   });
 });

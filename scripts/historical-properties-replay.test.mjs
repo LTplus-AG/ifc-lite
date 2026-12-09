@@ -109,23 +109,113 @@ test('classifyLibtest distinguishes passed, caught, and inconclusive outcomes', 
   assert.equal(truncated.verdict, 'inconclusive');
 });
 
-test('witnessesFor resolves single, multi-module, legacy, and unmapped classes', () => {
-  assert.deepEqual(witnessesFor({ class: 'STEP string encoding' }), ['strings']);
+test('witnessesFor resolves all mapped classes, legacy keys, and unmapped classes', () => {
+  assert.deepEqual(witnessesFor({ class: 'STEP string encoding' }), ['strings', 'cache_and_units']);
+  assert.deepEqual(witnessesFor({ class: 'STEP token boundaries' }), ['tokens', 'strings']);
+  assert.deepEqual(witnessesFor({ class: 'Attribute value decoding' }), ['attributes', 'cache_and_units']);
+  assert.deepEqual(witnessesFor({ class: 'Schema dispatch and attribute layout' }), ['schema']);
+  assert.deepEqual(witnessesFor({ classification: 'Project units' }), ['units', 'cache_and_units']);
   assert.deepEqual(
     witnessesFor({ class: 'Placement composition and coordinate frames' }),
-    ['mapped', 'placement', 'crs'],
+    ['mapped', 'placement', 'crs', 'surfaces'],
   );
-  assert.deepEqual(witnessesFor({ classification: 'Project units' }), ['units']);
+  assert.deepEqual(witnessesFor({ class: 'Profile and surface tessellation' }), ['solid', 'surfaces']);
+  assert.deepEqual(witnessesFor({ class: 'Mesh normals and winding' }), ['solid', 'surfaces', 'cache_and_units']);
+  assert.deepEqual(witnessesFor({ class: 'Mesh indexing and upload' }), ['solid']);
+  assert.deepEqual(witnessesFor({ class: 'Representation traversal' }), ['mapped']);
+  assert.deepEqual(witnessesFor({ class: 'Boolean topology and openings' }), ['solid', 'voids', 'clipping']);
   assert.deepEqual(witnessesFor({ class: 'Needs patch review' }), []);
   assert.deepEqual(witnessesFor({}), []);
 });
 
-test('pairVerdict requires fixed pass and identical executed test sets', () => {
-  const fixedOk = { verdict: 'passed', testNames: ['a', 'b'] };
-  assert.equal(pairVerdict(fixedOk, { verdict: 'caught', testNames: ['a', 'b'] }), 'caught');
-  assert.equal(pairVerdict(fixedOk, { verdict: 'passed', testNames: ['a', 'b'] }), 'passed');
-  assert.equal(pairVerdict(fixedOk, { verdict: 'caught', testNames: ['a'] }), 'inconclusive');
+test('pairVerdict scores per-test flips while tolerating unrelated later-bug failures', () => {
+  const fixedOk = { verdict: 'passed', testNames: ['a', 'b'], failedTests: [] };
+  assert.equal(pairVerdict(fixedOk, { verdict: 'caught', testNames: ['a', 'b'], failedTests: ['b'] }), 'caught');
+  assert.equal(pairVerdict(fixedOk, { verdict: 'passed', testNames: ['a', 'b'], failedTests: [] }), 'passed');
+  assert.equal(pairVerdict(fixedOk, { verdict: 'caught', testNames: ['a'], failedTests: ['a'] }), 'inconclusive');
   assert.equal(pairVerdict(fixedOk, undefined), 'inconclusive');
+  // Test `a` fails on both sides (for a later fix), while test `b` flips from fail -> pass on this pair.
+  assert.equal(
+    pairVerdict(
+      { verdict: 'caught', testNames: ['a', 'b'], failedTests: ['a'] },
+      { verdict: 'caught', testNames: ['a', 'b'], failedTests: ['a', 'b'] },
+    ),
+    'caught',
+  );
+  // Test `a` fails on both sides and every test passing on landed also passed on parent -> missed (`passed`).
+  assert.equal(
+    pairVerdict(
+      { verdict: 'caught', testNames: ['a', 'b'], failedTests: ['a'] },
+      { verdict: 'caught', testNames: ['a', 'b'], failedTests: ['a'] },
+    ),
+    'passed',
+  );
+  // Zero tests passed on landed -> inconclusive.
+  assert.equal(
+    pairVerdict(
+      { verdict: 'caught', testNames: ['a'], failedTests: ['a'] },
+      { verdict: 'caught', testNames: ['a'], failedTests: ['a'] },
+    ),
+    'inconclusive',
+  );
+  // Regression introduced on landed (test fails on landed, passes on parent) is never caught.
+  assert.equal(
+    pairVerdict(
+      { verdict: 'caught', testNames: ['a', 'b'], failedTests: ['a'] },
+      { verdict: 'passed', testNames: ['a', 'b'], failedTests: [] },
+    ),
+    'passed',
+  );
+  // Malformed or inconsistent failedTests/testNames/verdict fields must return inconclusive, never throw or false-positive.
+  assert.equal(
+    pairVerdict(
+      { verdict: 'passed', testNames: ['a'], failedTests: {} },
+      { verdict: 'caught', testNames: ['a'], failedTests: ['a'] },
+    ),
+    'inconclusive',
+  );
+  assert.equal(
+    pairVerdict(
+      { verdict: 'passed', testNames: ['a'], failedTests: 123 },
+      { verdict: 'caught', testNames: ['a'], failedTests: ['a'] },
+    ),
+    'inconclusive',
+  );
+  assert.equal(
+    pairVerdict(
+      { verdict: 'passed', testNames: ['a'], failedTests: ['a'] },
+      { verdict: 'caught', testNames: ['a'], failedTests: ['a'] },
+    ),
+    'inconclusive',
+  );
+  assert.equal(
+    pairVerdict(
+      { verdict: 'caught', testNames: ['a'], failedTests: ['bogus'] },
+      { verdict: 'caught', testNames: ['a'], failedTests: ['a'] },
+    ),
+    'inconclusive',
+  );
+  assert.equal(
+    pairVerdict(
+      { verdict: 'inconclusive', testNames: ['a'], failedTests: [] },
+      { verdict: 'caught', testNames: ['a'], failedTests: ['a'] },
+    ),
+    'inconclusive',
+  );
+  assert.equal(
+    pairVerdict(
+      { verdict: 'passed', testNames: ['a', 'a'], failedTests: [] },
+      { verdict: 'caught', testNames: ['a', 'a'], failedTests: ['a'] },
+    ),
+    'inconclusive',
+  );
+  assert.equal(
+    pairVerdict(
+      { verdict: 'caught', testNames: ['a', 'b'], failedTests: ['a', 'a'] },
+      { verdict: 'caught', testNames: ['a', 'b'], failedTests: ['a', 'b'] },
+    ),
+    'inconclusive',
+  );
   assert.equal(pairVerdict({ verdict: 'caught', testNames: ['a'] }, { verdict: 'caught', testNames: ['a'] }), 'inconclusive');
   assert.equal(pairVerdict({ verdict: 'passed', testNames: [] }, { verdict: 'passed', testNames: [] }), 'inconclusive');
 });

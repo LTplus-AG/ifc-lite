@@ -11,7 +11,7 @@ import { propertyRecord, propertyReference, type PropertyReadView } from './curr
 import { appendSetsFromSecondSource, setIdentityKey } from './property-set-merge.js';
 import { getEntityRefFromStore } from './columnar-parser-root-attributes.js';
 import { getInheritanceChain } from './ifc-schema.js';
-import { PREDEFINED_PROPERTY_SET_CLASSES, isReadingPredefinedSetNames } from './predefined-property-set.js';
+import { PREDEFINED_PROPERTY_SET_CLASSES, isReadingPredefinedSetNames, readPredefinedPropertySetNames } from './predefined-property-set.js';
 
 const MAX_PROPERTY_REFERENCES = 262_144;
 type Sets = TypePropertyInfo['properties'];
@@ -117,4 +117,18 @@ export function readTypeProperties(store: IfcDataStore, id: number, view: Proper
     : readPropertySets(store, typeId, view);
   if (properties.length === 0) return null;
   return { typeId, typeName: typeof type.attributes[2] === 'string' ? type.attributes[2] : type.type.toUpperCase(), properties };
+}
+
+/**
+ * The names of the predefined property sets (`IfcDoorLiningProperties` and its
+ * kin) `entityId` carries via `HasPropertySets` or `IfcRelDefinesByProperties`,
+ * including one with no valued attribute, which {@link readPropertySets}
+ * leaves out like an empty `IfcPropertySet`. For an edit guard that must see
+ * the record, not its values.
+ */
+export function extractPredefinedPropertySetNames(
+  store: IfcDataStore,
+  entityId: number, view: MetadataReadView, occurrenceId = entityId,
+): string[] {
+  return readPredefinedPropertySetNames(() => readPropertySets(store, entityId, view, occurrenceId));
 }

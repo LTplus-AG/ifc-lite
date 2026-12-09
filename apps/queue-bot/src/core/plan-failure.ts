@@ -89,12 +89,20 @@ export function handleFailure(ctx: PlanContext, b: BatchMemory, failed: FailedRe
       if (verdict === null) return 'keep';
       cls = { class: verdictClass(verdict), rule: `classify_unknown ${prior.decisionId ?? ''} answered ${verdict}` };
     } else {
-      cls = classifyBatch(result.failed, ctx.policy);
+      cls = classifyRequiredFailures(ctx, b, result);
     }
   } else {
-    cls = classifyBatch(result.failed, ctx.policy);
+    cls = classifyRequiredFailures(ctx, b, result);
   }
   return act(ctx, b, result, key, cls);
+}
+
+function classifyRequiredFailures(ctx: PlanContext, b: BatchMemory, result: FailedResult): Classification {
+  const jobs = latestJobs(b.refSha ?? '', ctx.world.runs);
+  return classifyBatch(result.failed, ctx.policy, (job) => {
+    const run = jobs.get(job.name)?.run;
+    return run?.jobs.map((sibling) => settledJob(sibling, run) ?? sibling) ?? [];
+  });
 }
 
 /**

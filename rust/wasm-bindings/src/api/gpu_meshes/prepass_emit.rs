@@ -4,14 +4,15 @@
 
 //! Post-scan event order: entity-index, styles, columns, first wave, affinity,
 //! type-library tail. Complete is emitted by the sequencer after diagnostics.
-use super::prepass_affinity::fold_u128_to_u32;
-use super::prepass_events::emit_jobs_chunk;
+use super::prepass_key_plan::KeyPlanning;
 use super::prepass_scan::ScannedPrepass;
 use crate::api::IfcAPI;
 use ifc_lite_core::EntityDecoder;
-use ifc_lite_geometry::GeometryRouter;
 use js_sys::Function;
 use wasm_bindgen::prelude::*;
+
+/// Jobs in the pre-pass's first `jobs` chunk, spread by id for first paint.
+pub(super) const FIRST_WAVE_JOBS: usize = 1024;
 
 pub(super) fn emit_scanned(
     api: &IfcAPI,
@@ -85,56 +86,33 @@ pub(super) fn emit_scanned(
             &mut decoder,
         );
         let styles_event =
-            super::prepass_sharded::styles_payload(&resolved, &geometry_finishes, &mut decoder);
+            super::prepass_styles::styles_payload(&resolved, &geometry_finishes, &mut decoder);
         crate::api::set_js_prop(&styles_event, "type", &"styles".into());
         crate::js_catch::call1(on_event, &JsValue::NULL, &styles_event.into())?;
     }
 
     let want_types = !skip_type_geometry
+        && !discovery.type_candidate_spans.is_empty()
         && ifc_lite_core::find_keyword(content, b"IFCREPRESENTATIONMAP").is_some();
-    let mut type_plan =
-        super::prepass_columns::emit_columns(api, on_event, content, &discovery, &mut decoder)?;
-    const FIRST_WAVE_JOBS: usize = 1024;
-    if api.global_key_planning() {
-        super::prepass_key_plan::emit_planned_jobs(
-            on_event,
-            content,
-            &entity_index_arc,
-            buffered_jobs,
-            &discovery.prepass_spans.void_rels,
-            chunk_size,
-            FIRST_WAVE_JOBS,
-        )?;
-    } else {
-        let first_n = buffered_jobs.len().min(FIRST_WAVE_JOBS);
-        if first_n > 0 {
-            let first_aff: Vec<u32> = buffered_jobs[..first_n]
-                .iter()
-                .map(|&(id, ..)| id)
-                .collect();
-            emit_jobs_chunk(on_event, &buffered_jobs[..first_n], &first_aff)?;
-        }
-
-        {
-            let mut akey_decoder =
-                EntityDecoder::with_arc_columnar_index(content, entity_index_arc.clone());
-            let akey_router = GeometryRouter::new(); // not drained: meshes nothing (issue_3821_auxiliary_routers_mesh_nothing.rs)
-            let rest = &buffered_jobs[first_n..];
-            super::affinity_chunks::emit_affinity_chunks(
-                rest,
-                chunk_size,
-                |&(id, _s, _e, _)| match akey_decoder.decode_by_id(id) {
-                    Ok(ent) => akey_router
-                        .geometry_routing_key(&ent, &mut akey_decoder)
-                        .map(fold_u128_to_u32)
-                        .unwrap_or(id),
-                    Err(_) => id,
-                },
-                |jobs_chunk, affinity| emit_jobs_chunk(on_event, jobs_chunk, affinity),
-            )?;
-        }
-
-    }
+    let planning = KeyPlanning::decide(api.global_key_planning(), buffered_jobs.len());
+    let mut type_plan = super::prepass_columns::emit_columns(
+        api,
+        on_event,
+        content,
+        &discovery,
+        &mut decoder,
+        planning == KeyPlanning::Capped,
+    )?;
+    super::prepass_key_plan::emit_prepass_jobs(
+        on_event,
+        content,
+        &entity_index_arc,
+        buffered_jobs,
+        &discovery.prepass_spans.void_rels,
+        chunk_size,
+        FIRST_WAVE_JOBS,
+        planning,
+    )?;
 
     // Release occurrence payloads before the type-library tail, as before.
     discovery.buffered_jobs.clear();
@@ -147,8 +125,8 @@ pub(super) fn emit_scanned(
             total_jobs += type_jobs.len() as u32;
             let type_affinity: Vec<u32> = type_jobs.iter().map(|&(id, ..)| id).collect();
             // Under key planning every `jobs` event carries a plan column; type geometry is never planned.
-            let unplanned = api.global_key_planning().then(|| vec![super::global_key_plan::KEY_PLAN_NONE; type_jobs.len()]);
-            super::prepass_events::emit_planned_jobs_chunk(on_event, &type_jobs, &type_affinity, unplanned.as_deref())?;
+            let unplanned = (planning == KeyPlanning::Planned).then(|| vec![super::global_key_plan::KEY_PLAN_NONE; type_jobs.len()]);
+            super::prepass_events::emit_jobs_chunk(on_event, &type_jobs, &type_affinity, unplanned.as_deref())?;
         }
     }
 

@@ -52,7 +52,7 @@ export function readPredefinedPropertySet(
 ): { name: string; globalId?: string; properties: PredefinedPropertyValue[] } | null {
   const tu = typeName.toUpperCase();
   const all = attributes
-    ? namedAttributeValues(tu, attributes)
+    ? namedAttributeValues(tu, attributes, undefined, store.schemaVersion)
     : extractAllEntityAttributes(store, psetId, { includeDisplaySkipped: true });
   let name: unknown;
   let globalId: unknown;

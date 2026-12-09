@@ -52,8 +52,13 @@ export class CalendarDates {
     return true;
   }
 
+  /** Whether {@link finish} may rewrite the lines. */
+  defers(): boolean {
+    return this.enabled && (this.pending.size > 0 || this.carriersWritten);
+  }
+
   finish(lines: string[], maxReferenceId = MAX_SOURCE_STEP_ID): void {
-    if (!this.enabled || (!this.pending.size && !this.carriersWritten)) return;
+    if (!this.defers()) return;
     const upgrade = this.carriersWritten || [...this.pending.values()].some((rules) => rules.some((rule) => rule.up));
     const carriers = new Map<number, DateRecord>();
     let next = 1;

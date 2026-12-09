@@ -67,6 +67,28 @@ impl Execution {
             .iter()
             .fold(0.0_f64, |m, v| m.max((*v as f64).abs()));
         let snap_tolerance = frame_snap::frame_snap_tolerance(world_magnitude);
+        let (host_min, host_max) = host_local.bounds();
+        // A gap transverse to a rectangular cutter's depth survives cap
+        // extension. Keep the original wall when every cutter misses by
+        // more than the cut grid and frame-snap tolerances, since the exact
+        // path can quantize even the uncut wall.
+        let margin = snap_tolerance.max(crate::kernel::mesh_bridge::SNAP_GRID);
+        if local_ctx.merged_openings.iter().all(|opening| {
+            let CutterKind::Rectangular(min, max, Some(depth)) = opening else {
+                return false;
+            };
+            (0..3).any(|axis| {
+                depth[axis] == 0.0
+                    && (max[axis] + margin < f64::from(host_min[axis])
+                        || min[axis] - margin > f64::from(host_max[axis]))
+            })
+        }) {
+            let triangles = mesh.triangle_count();
+            self.record_host_cut_effect(
+                element_id, triangles, triangles, ctx.rect_opening_count(), host_world_bounds,
+            );
+            return Some(mesh.clone());
+        }
         let touching = frame_snap::touching_openings(&host_local, &local_ctx.openings, snap_tolerance);
 
         // Forward the WORLD host bounds captured before this rotation so the

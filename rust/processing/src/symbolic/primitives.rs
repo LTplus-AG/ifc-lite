@@ -178,11 +178,25 @@ pub struct SymbolicFillArea {
     pub points: Vec<f32>,
     /// Inclusive prefix of where each hole begins (in vertex indices).
     pub holes_offsets: Vec<u32>,
-    /// Fill colour sRGB, 0..1. Defaults to opaque black.
+    /// How the fill is painted, as authored. The only field that tells an
+    /// unstyled fill from a deliberate solid black one.
+    ///
+    /// `#[serde(default)]` so a `SymbolicData` cached before this field existed
+    /// still deserializes; such a fill reads as [`SymbolicFillStyle::None`].
+    #[serde(default)]
+    pub style: SymbolicFillStyle,
+    /// Legacy flat colour sRGB, 0..1, derived from `style`: the solid colour,
+    /// the hatch line colour, or opaque black for [`SymbolicFillStyle::None`]
+    /// (the 3D overlay path still paints that default). Read `style` to know
+    /// whether the colour was authored.
     pub fill_color: [f32; 4],
-    /// Whether this fill carries a hatching style.
+    /// Derived from `style`: true exactly for [`SymbolicFillStyle::Hatch`].
     pub has_hatching: bool,
+    /// Derived from `style`: line spacing across the lines, in metres
+    /// (0 unless hatched).
     pub hatch_spacing: f32,
+    /// Derived from `style`: primary hatch angle in RADIANS, measured in the
+    /// same plan frame as `points` from +X towards +Y (0 unless hatched).
     pub hatch_angle: f32,
     /// Secondary cross-hatch angle. NaN if absent — `null` on the JSON wire
     /// (see [`nan_as_null`]), which is NOT the same as a genuine `0.0` angle.
@@ -193,6 +207,44 @@ pub struct SymbolicFillArea {
     #[serde(with = "nan_as_null")]
     pub world_y: f32,
     pub representation: String,
+}
+
+/// The authored paint of an `IfcAnnotationFillArea`
+/// (`IfcStyledItem` -> `IfcFillAreaStyle`), resolved.
+///
+/// Precedence inside one `IfcFillAreaStyle.FillStyles` set does not depend on
+/// entry order: a usable `IfcFillAreaStyleHatching` (the first, in list order)
+/// wins over a colour, and the colour is then the hatch's BACKGROUND. The
+/// `IfcFillAreaStyle` definition (IFC4 ADD2 TC1 and IFC4.3) says: "If an
+/// instance of IfcColour is assigned in addition to the set of FillStyles, it
+/// provides the background colour for the hatching." The hatch LINE colour
+/// comes only from `HatchLineAppearance` (`IfcCurveStyle.CurveColour`). IFC
+/// allows at most one `IfcColour` per set (`MaxOneColour`).
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SymbolicFillStyle {
+    /// No `IfcFillAreaStyle`, or none with a usable entry: outline only.
+    #[default]
+    None,
+    /// A flat colour (`IfcColourRgb` or `IfcDraughtingPreDefinedColour`),
+    /// sRGB 0..1. Solid black is `Solid` with `[0, 0, 0, 1]`.
+    Solid { rgba: [f32; 4] },
+    /// Parallel hatch lines from `IfcFillAreaStyleHatching`.
+    ///
+    /// `angle` is in RADIANS, measured from +X towards +Y of the SAME plan
+    /// frame as the fill's `points` (the annotation's local X axis carried
+    /// through its placement and the frame rebase, handedness flip included).
+    /// The file's `PLANEANGLEUNIT` is already applied. `spacing` is the
+    /// perpendicular distance between adjacent lines, in metres. `line_rgba` is
+    /// the line colour (`HatchLineAppearance`; opaque black when it has none).
+    /// `background_rgba` is the `IfcColour` of the same style, painted as a
+    /// solid fill under the lines; `None` leaves the region unpainted.
+    Hatch {
+        angle: f32,
+        spacing: f32,
+        line_rgba: [f32; 4],
+        background_rgba: Option<[f32; 4]>,
+    },
 }
 
 /// A single `IfcGridAxis` tag + axis curve (server-friendly endpoint-pair

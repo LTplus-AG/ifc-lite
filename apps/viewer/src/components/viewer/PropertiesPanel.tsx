@@ -1182,7 +1182,7 @@ export function PropertiesPanel() {
         <PersistentCollapsible id="attributes" forceOpen={!!findQuery} className={INSPECTOR_SECTION}>
           <InspectorSectionTrigger
             title={t('properties.panel.attributesHeading')}
-            trailing={editMode ? <PenLine className="h-3 w-3 text-overlay-accent shrink-0" /> : undefined}
+            trailing={editMode ? <PenLine className="h-3 w-3 text-ink-3 shrink-0" /> : undefined}
             count={foundAttributes.length}
           />
           <CollapsibleContent>

@@ -43,7 +43,8 @@ export function readStructuralSnapshot(target: ModelEditTarget, selected: readon
   const candidates = new Set<number>();
   const structuralType = (type: string) => /^(IFCSTRUCTURAL|IFCBOUNDARY|IFCRELCONNECTSSTRUCTURAL)/.test(type.toUpperCase());
   // @raw-entity-enumeration-ok source type buckets seed candidates; the canonical effective iterator applies deletions, creations and retypes before any record is included.
-  for (const [type, ids] of dataStore.entityIndex.byType) if (structuralType(type)) for (const id of ids) candidates.add(id);
+  const byType = dataStore.entityIndex.byType;
+  for (const type of byType.keys()) if (structuralType(type)) for (const id of byType.get(type) ?? []) candidates.add(id);
   for (const row of iterateEffectiveEntities(dataStore, view, undefined, candidates)) if (structuralType(row.type)) roots.add(row.expressId);
   if (roots.size > 200) throw new Error('The complete native Structural candidate population exceeds 200');
   const ids = structuralClosure(target, roots);

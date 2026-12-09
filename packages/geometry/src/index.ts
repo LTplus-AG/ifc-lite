@@ -775,9 +775,7 @@ export class GeometryProcessor {
   }
 
   /**
-   * Adaptive processing: Choose sync or streaming based on file size
-   * Small files (< threshold): Load all at once for instant display
-   * Large files (>= threshold): Stream for fast first frame
+   * Adaptive processing: load small files in one batch and stream larger files for a fast first frame.
    * @param buffer IFC file buffer
    * @param options Configuration options
    * @param options.sizeThreshold File size threshold in bytes (default: 2MB)
@@ -826,7 +824,7 @@ export class GeometryProcessor {
       hungJobTimeoutMs?: number;
       /** See `ProcessParallelOptions.stallPhaseHandle` (#4902); parallel path only. */
       stallPhaseHandle?: StallPhaseHandle;
-      trace?: ProcessParallelOptions['trace']; // load trace, parallel path only (#6956)
+      trace?: ProcessParallelOptions['trace']; // parallel spans (#6956) and adaptive route markers
     } = {}
   ): AsyncGenerator<StreamingGeometryEvent> {
     const sizeThreshold = options.sizeThreshold ?? 2 * 1024 * 1024; // Default 2MB
@@ -845,6 +843,7 @@ export class GeometryProcessor {
 
     // Small files: Load all at once (sync)
     if (buffer.length < sizeThreshold) {
+      options.trace?.milestone('geometry.noWorkerPool');
       yield { type: 'start', totalEstimate: buffer.length / 1000 };
 
       yield { type: 'model-open', modelID: 0 };
@@ -882,6 +881,7 @@ export class GeometryProcessor {
       yield { type: 'complete', totalMeshes: allMeshes.length, coordinateInfo, ...omittedTypeRecordsField(omittedTypeRecords) };
     } else {
       // Large files: parallel or streaming
+      if (!useParallel) options.trace?.milestone('geometry.noWorkerPool');
       if (useParallel) {
         yield* this.processParallel(
           buffer,

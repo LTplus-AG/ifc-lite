@@ -210,9 +210,7 @@ export function createFastPathRuntime(deps: FastPathDeps): FastPathRuntime | nul
     let ended = false;
     let failure: Error | null = null;
     let sawEvent = false;
-    let firstBatchAt: number | null = null;
     let timer: unknown = null;
-    const startedAt = performance.now();
     const wake = () => { const w = waiter; waiter = null; w?.resolve(); };
     const finish = (err: Error | null) => {
       if (ended) return;
@@ -228,7 +226,6 @@ export function createFastPathRuntime(deps: FastPathDeps): FastPathRuntime | nul
       const msg = event.data as { type?: string; event?: StreamingGeometryEvent; message?: string } | null;
       if (msg?.type === 'event' && msg.event) {
         if (!sawEvent) { sawEvent = true; if (timer !== null) { deps.clearTimer(timer); timer = null; } }
-        if (firstBatchAt === null && msg.event.type === 'batch') firstBatchAt = performance.now();
         queue.push(msg.event);
         wake();
       } else if (msg?.type === 'end') finish(null);
@@ -252,7 +249,7 @@ export function createFastPathRuntime(deps: FastPathDeps): FastPathRuntime | nul
       }),
     };
     return {
-      file, settings, events, startedAt, getFirstBatchAt: () => firstBatchAt,
+      file, settings, events,
       cancel: () => {
         if (ended) return;
         try { worker.postMessage({ type: 'cancel' }); } catch { /* terminated below anyway */ }

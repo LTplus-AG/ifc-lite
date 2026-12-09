@@ -23,17 +23,12 @@
  */
 
 import type { GeometryMeshingSettings, StreamingGeometryEvent } from '@ifc-lite/geometry';
-import type { LoadTrace } from '@ifc-lite/load-trace';
 
 export interface FastGeometryRun {
   readonly file: File;
   readonly settings: GeometryMeshingSettings;
   /** The run's events, in order; one consumer. Rejects on a worker error or a missing first event. */
   readonly events: AsyncIterable<StreamingGeometryEvent>;
-  /** Main-thread `performance.now()` timestamp when `{ type: 'run' }` was posted (for `geometry.pool` trace span). */
-  readonly startedAt?: number;
-  /** Main-thread `performance.now()` timestamp of the first `'batch'` event received from the worker. */
-  readonly getFirstBatchAt?: () => number | null;
   /** Stop the run and its worker (no-op once settled). */
   cancel(): void;
 }
@@ -91,7 +86,7 @@ export async function* fastGeometryEvents(
   run: FastGeometryRun,
   fallback: () => AsyncIterable<StreamingGeometryEvent>,
   signal?: AbortSignal,
-  trace?: Pick<LoadTrace, 'record'>,
+  onFallback?: () => void,
 ): AsyncGenerator<StreamingGeometryEvent> {
   const it = run.events[Symbol.asyncIterator]();
   let first: IteratorResult<StreamingGeometryEvent>;
@@ -102,29 +97,18 @@ export async function* fastGeometryEvents(
     run.cancel();
     if (signal?.aborted) throw err;
     console.warn('[fast-path] spare worker failed; meshing with the normal pipeline:', err);
+    onFallback?.();
     yield* fallback();
     return;
   }
-  const poolStart = run.startedAt ?? performance.now();
-  let recordedFirstBatch = false;
-  const noteEvent = (ev: StreamingGeometryEvent) => {
-    if (!recordedFirstBatch && trace && ev.type === 'batch') {
-      recordedFirstBatch = true;
-      const at = Math.max(poolStart, run.getFirstBatchAt?.() ?? performance.now());
-      trace.record('geometry.firstBatch', at, at);
-    }
-  };
   try {
-    noteEvent(first.value);
     yield first.value;
     for (;;) {
       const next = await untilAborted(it.next(), signal);
       if (next.done) return;
-      noteEvent(next.value);
       yield next.value;
     }
   } finally {
-    trace?.record('geometry.pool', poolStart, Math.max(poolStart, performance.now()));
     run.cancel(); // no-op once the run ended; stops it when the consumer stops early
   }
 }

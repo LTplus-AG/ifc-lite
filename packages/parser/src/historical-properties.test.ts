@@ -18,6 +18,7 @@ import {
   type IfcEntity,
 } from './index.js';
 import { asString } from './cost-reader.js';
+import { LazyMembership } from './compact-entity-index-membership.js';
 import { IFC_SUBTYPES } from './query-backend-maps.js';
 import { onShape, shapeCentre } from './structural-glyph-stations.js';
 import type { ItemShape, Vec3 } from './structural-item-geometry.js';
@@ -360,33 +361,73 @@ describe('historical regression properties (@ifc-lite/parser)', () => {
   });
 
   // #10383: the interior anchor of a notched face lies inside the face and
-  // achieves near-maximal edge clearance (landing in the wide lobe, not a thin arm).
-  it('shapeCentre places the anchor of notched L-faces in the wide open lobe', () => {
+  // achieves near-maximal edge clearance (landing in the wide lobe, not the thin sill).
+  it('shapeCentre places the anchor of notched U-faces in the wide open lobe', () => {
     const rng = createRng(BASE_SEED ^ 0x10383);
     const cases = process.env.IFC_PROPERTIES_DEEP === '1' ? 64 : 16;
     for (let i = 0; i < cases; i++) {
-      // L-shaped polygon: wide lower body [0..W] x [0..H_wide], thin upper arm [0..armW] x [H_wide..H_total].
-      const W = rng.int(8, 16);
-      const Hwide = rng.int(4, 7);
-      const armW = rng.int(1, 2);
-      const Htotal = Hwide + rng.int(8, 16);
+      // Asymmetric U-shaped notched face: wide left lobe [0..lobe] x [0..lobe],
+      // deep central notch [lobe..lobe+notchW] x [sillH..lobe] (so vertex average
+      // lies outside the face), and a thin right jamb of width 1 over a thin sill.
+      // The widest horizontal scanline runs through the full-width sill (clearance <= sillH/2 <= 1),
+      // whereas the wide left lobe has clearance lobe/2 >= 3.
+      const lobe = rng.int(6, 10);
+      const sillH = rng.int(1, 2);
+      const notchW = lobe + rng.int(2, 6);
+      const W = lobe + notchW + 1;
       const polygon: Vec3[] = [
         [0, 0, 0],
         [W, 0, 0],
-        [W, Hwide, 0],
-        [armW, Hwide, 0],
-        [armW, Htotal, 0],
-        [0, Htotal, 0],
+        [W, lobe, 0],
+        [W - 1, lobe, 0],
+        [W - 1, sillH, 0],
+        [lobe, sillH, 0],
+        [lobe, lobe, 0],
+        [0, lobe, 0],
       ];
       const face: ItemShape = { kind: 'face', polygon };
       const anchor = shapeCentre(face);
       expect(onShape(face, anchor)).toBe(true);
-      // Clearance in the thin arm is at most armW / 2 <= 1.0, whereas the wide
-      // lower body has clearance Hwide / 2 >= 2.0. The most-open anchor must
-      // lie inside the wide body, well clear of the thin arm.
-      const clearanceToBox = Math.min(anchor[0], W - anchor[0], anchor[1], Hwide - anchor[1]);
-      expect(anchor[1]).toBeLessThan(Hwide);
-      expect(clearanceToBox).toBeGreaterThanOrEqual(Hwide * 0.45);
+      const clearanceToLobe = Math.min(anchor[0], lobe - anchor[0], anchor[1], lobe - anchor[1]);
+      expect(anchor[0]).toBeLessThan(lobe);
+      expect(anchor[1]).toBeGreaterThan(sillH);
+      expect(clearanceToLobe).toBeGreaterThanOrEqual(lobe * 0.42);
+    }
+  });
+
+  // #9797: LazyMembership agrees with exact membership after warm-up and falls
+  // back to undefined (binary search) without throwing if bitset allocation fails.
+  it('LazyMembership matches exact set membership and falls back when bitset allocation fails', () => {
+    const rng = createRng(BASE_SEED ^ 0x9797);
+    for (let i = 0; i < Math.min(DEFAULT_CASES, 16); i++) {
+      const count = rng.int(8, 24);
+      const idsList: number[] = [];
+      let cur = rng.int(1, 5);
+      for (let k = 0; k < count; k++) {
+        idsList.push(cur);
+        cur += rng.int(1, 4);
+      }
+      const ids = new Uint32Array(idsList);
+      const present = new Set(idsList);
+      const normal = new LazyMembership(ids);
+      const oom = new LazyMembership(ids, () => {
+        throw new RangeError('simulated OOM');
+      });
+
+      // Warm up past MEMBERSHIP_AFTER_LOOKUPS (256) so both paths trigger bitset build.
+      for (let step = 0; step < 260; step++) {
+        const probe = rng.int(0, cur + 5);
+        const gotNormal = normal.has(probe);
+        if (gotNormal !== undefined) expect(gotNormal).toBe(present.has(probe));
+        expect(oom.has(probe)).toBeUndefined();
+      }
+      // After warm-up, normal answers exact booleans while failed allocation keeps falling back.
+      for (const id of idsList) {
+        expect(normal.has(id)).toBe(true);
+        expect(oom.has(id)).toBeUndefined();
+      }
+      expect(normal.has(cur + 10)).toBe(false);
+      expect(oom.has(cur + 10)).toBeUndefined();
     }
   });
 

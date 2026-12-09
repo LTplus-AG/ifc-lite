@@ -21,10 +21,6 @@ import type { Point2D, DrawingLine, Bounds2D, VisibilityState, SectionPlaneConfi
 import { point2DLerp, point2DDistance, EPSILON } from './math.js';
 import { buildDepthRaster, createDepthRaster, ownerKey, rasterizeOccluders, type DepthRaster } from './hidden-line-raster.js';
 
-// ═══════════════════════════════════════════════════════════════════════════
-// TYPES
-// ═══════════════════════════════════════════════════════════════════════════
-
 export interface VisibilitySegment {
   start: Point2D;
   end: Point2D;
@@ -47,16 +43,38 @@ export interface VisibilityResult {
 }
 
 export interface HiddenLineOptions {
-  /** Resolution of depth buffer (pixels on longest axis) */
+  /**
+   * Minimum depth-buffer pixels on the longest axis. Also acts as the
+   * longest-axis floor, so a caller-supplied `resolution` overrides
+   * `maxPixels` when `resolution` itself exceeds the added-pixel cap.
+   */
   resolution: number;
+  /**
+   * Optional opt-in bound on depth-buffer pixel size, in model units (metres
+   * for ifc-lite meshes). Defaults to `0` (disabled) so the default 1024 px
+   * performance bar is retained. When positive, a drawing longer than
+   * `resolution * maxPixelSize` gets more pixels than `resolution`, up to
+   * `maxPixels` (e.g. `0.03` for 30 mm).
+   */
+  maxPixelSize?: number;
+  /**
+   * Cap on depth-buffer pixels (width x height) that `maxPixelSize` may add.
+   * `0` disables the cap. Never reduces the longest axis below `resolution`.
+   */
+  maxPixels?: number;
   /** Number of samples along each line for visibility testing */
   samplesPerLine: number;
   /** Depth bias to avoid z-fighting */
   depthBias: number;
 }
 
-const DEFAULT_OPTIONS: HiddenLineOptions = {
+const DEFAULT_OPTIONS: Required<HiddenLineOptions> = {
   resolution: 1024,
+  // Opt-in (0 = disabled by default): retains the fixed 1024 px default
+  // performance bar. Callers needing finer boundary fidelity on long drawings
+  // pass `maxPixelSize` explicitly (e.g. 0.03 m / 30 mm, measured in #12711).
+  maxPixelSize: 0,
+  maxPixels: 2 * 1024 * 1024,
   samplesPerLine: 10,
   depthBias: 0.001,
 };
@@ -85,19 +103,20 @@ function lineDepthAt(line: DrawingLine): (t: number) => number {
   return (t: number) => depthStart + (depthEnd - depthStart) * t;
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// HIDDEN LINE CLASSIFIER
-// ═══════════════════════════════════════════════════════════════════════════
-
 export class HiddenLineClassifier {
-  private options: HiddenLineOptions;
+  private options: Required<HiddenLineOptions>;
 
   /** Null after build when no occluder rasterized: everything is visible. */
   private raster: DepthRaster | null = null;
   private built = false;
 
   constructor(options: Partial<HiddenLineOptions> = {}) {
-    this.options = { ...DEFAULT_OPTIONS, ...options };
+    this.options = {
+      ...DEFAULT_OPTIONS,
+      ...options,
+      maxPixelSize: options.maxPixelSize ?? DEFAULT_OPTIONS.maxPixelSize,
+      maxPixels: options.maxPixels ?? DEFAULT_OPTIONS.maxPixels,
+    };
   }
 
   /**
@@ -115,20 +134,8 @@ export class HiddenLineClassifier {
    * @param occluderDepth How far into the kept half occluders rasterize
    * @param bounds Optional pre-computed 2D bounds
    */
-  buildDepthBuffer(
-    meshes: MeshData[],
-    plane: SectionPlaneConfig,
-    occluderDepth: number,
-    bounds?: Bounds2D
-  ): void {
-    this.raster = buildDepthRaster(
-      meshes,
-      plane,
-      occluderDepth,
-      this.options.resolution,
-      this.options.depthBias,
-      bounds,
-    );
+  buildDepthBuffer(meshes: MeshData[], plane: SectionPlaneConfig, occluderDepth: number, bounds?: Bounds2D): void {
+    this.raster = buildDepthRaster(meshes, plane, occluderDepth, this.options, this.options.depthBias, bounds);
     this.built = true;
   }
 
@@ -138,7 +145,7 @@ export class HiddenLineClassifier {
    * {@link buildDepthBuffer} over the concatenated batches.
    */
   beginDepthBuffer(bounds: Bounds2D): void {
-    this.raster = createDepthRaster(bounds, this.options.resolution);
+    this.raster = createDepthRaster(bounds, this.options);
     this.built = true;
   }
 
@@ -148,22 +155,10 @@ export class HiddenLineClassifier {
     if (this.raster) rasterizeOccluders(this.raster, meshes, plane, occluderDepth, this.options.depthBias);
   }
 
-  /**
-   * Classify lines as visible or hidden based on depth buffer
-   */
+  /** Classify lines as visible or hidden based on depth buffer. */
   classifyLines(lines: DrawingLine[]): VisibilityResult[] {
-    if (!this.built) {
-      throw new Error('Depth buffer not built. Call buildDepthBuffer first.');
-    }
-
-    const results: VisibilityResult[] = [];
-
-    for (const line of lines) {
-      const result = this.classifySingleLine(line);
-      results.push(result);
-    }
-
-    return results;
+    if (!this.built) throw new Error('Depth buffer not built. Call buildDepthBuffer first.');
+    return lines.map((line) => this.classifySingleLine(line));
   }
 
   /**
@@ -212,10 +207,6 @@ export class HiddenLineClassifier {
 
     return output;
   }
-
-  // ═══════════════════════════════════════════════════════════════════════════
-  // PRIVATE METHODS
-  // ═══════════════════════════════════════════════════════════════════════════
 
   private classifySingleLine(line: DrawingLine): VisibilityResult {
     const { samplesPerLine, depthBias } = this.options;
@@ -296,14 +287,9 @@ export class HiddenLineClassifier {
     // this is equivalent to deriving it from the segments: all samples
     // visible = one visible segment, none visible = one hidden segment,
     // anything else opened at least one transition.
-    let overallVisibility: VisibilityState;
-    if (visibleCount === numSamples + 1) {
-      overallVisibility = 'visible';
-    } else if (visibleCount === 0) {
-      overallVisibility = 'hidden';
-    } else {
-      overallVisibility = 'partial';
-    }
+    const overallVisibility: VisibilityState = visibleCount === numSamples + 1
+      ? 'visible'
+      : visibleCount === 0 ? 'hidden' : 'partial';
 
     return { line, segments, overallVisibility };
   }

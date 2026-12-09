@@ -18,7 +18,7 @@
  */
 
 import type { IfcDataStore, ScheduleExtraction } from '@ifc-lite/parser';
-import { injectScheduleIntoStep } from './export-schedule-inject.js';
+import { hasScheduleChanges, injectScheduleIntoStep } from './export-schedule-inject.js';
 
 export interface ExportScheduleState {
   /** In-memory schedule — generated tasks, edits, or parsed+untouched. */
@@ -31,10 +31,20 @@ export interface ExportScheduleState {
    * generate dialog didn't explicitly attribute one).
    */
   scheduleSourceModelId: string | null;
+  /** Loaded model count when known; unattributed schedules apply only when <= 1. */
+  loadedModelCount?: number;
 }
 
 export interface ExportResultLike {
   content: string | Uint8Array;
+}
+
+export function hasScheduleChangesForModel(modelId: string, state: ExportScheduleState): boolean {
+  if (state.scheduleSourceModelId !== modelId) {
+    if (state.scheduleSourceModelId !== null) return false;
+    if (state.loadedModelCount !== undefined ? state.loadedModelCount > 1 : !(state.scheduleData?.tasks.length)) return false;
+  }
+  return hasScheduleChanges(state.scheduleData, state.scheduleIsEdited);
 }
 
 /**
@@ -51,8 +61,8 @@ export interface ExportResultLike {
  *
  * Gate logic:
  *   • match if `scheduleSourceModelId === modelId` (federated session)
- *   • match if `scheduleSourceModelId === null` AND we have tasks
- *     (single-model session where the generate dialog didn't attribute)
+ *   • match if `scheduleSourceModelId === null` AND single-model (`loadedModelCount <= 1`),
+ *     or omitted `loadedModelCount` with pending tasks (legacy fallback)
  */
 export function spliceScheduleIntoExport(
   result: ExportResultLike,
@@ -60,11 +70,7 @@ export function spliceScheduleIntoExport(
   dataStore: IfcDataStore,
   state: ExportScheduleState,
 ): ExportResultLike {
-  const taskCount = state.scheduleData?.tasks.length ?? 0;
-  const sourceMatches = state.scheduleSourceModelId === modelId;
-  const singleModelFallback = state.scheduleSourceModelId === null && taskCount > 0;
-  const shouldInject = sourceMatches || singleModelFallback;
-  if (!shouldInject) return result;
+  if (!hasScheduleChangesForModel(modelId, state)) return result;
 
   // STEP is textual by spec but the underlying exporter sometimes
   // returns Uint8Array (pre-encoded bytes). Decode on the way in,

@@ -3,6 +3,7 @@
   "version": "1.15.5",
   "description": "Solar position, sunrise/sunset and 3D sun-path geometry for IFC-Lite",
   "type": "module",
+  "sideEffects": false,
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {

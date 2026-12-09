@@ -233,6 +233,19 @@ describe('ColumnarParser on blocked LZ4 IfcSourceBytes', () => {
     expect(blocked.entities.getGlobalId(300)).toBe(contiguous.entities.getGlobalId(300));
   });
 
+  it('lets a later bucket overwrite a comment-suspect duplicate from an earlier bucket, as contiguous does (#13008)', async () => {
+    const text = SAMPLE_IFC.replace('#200=IFCPRODUCTDEFINITIONSHAPE', "#300=IFCWALL(/*c*/'0000000000000000000300',$,'First',$,$,$,$,$);\n#300=IFCSPATIALZONE('0000000000000000000301',$,'Second',$,$,$,$,$,$,$);\n#200=IFCPRODUCTDEFINITIONSHAPE");
+    const { raw, preScannedEntityIndex } = buildPreScannedIndex(text);
+    const packed = packLz4Blocks(raw, 128);
+    const blockedSource = sourceBytesFromTransferable({ kind: 'blocked', ...packed, blockSize: 128, totalLength: raw.length, contentKey: 'test-dup-bucket' });
+    const parser = new IfcParser();
+    const contiguous = await parser.parseColumnar(raw.buffer.slice(0), { disableWorkerScan: true, preScannedEntityIndex });
+    const blocked = await parser.parseColumnar(blockedSource, { disableWorkerScan: true, preScannedEntityIndex });
+    expect(contiguous.entities.getName(300)).toBe('Second');
+    expect(blocked.entities.getName(300)).toBe(contiguous.entities.getName(300));
+    expect(blocked.entities.getGlobalId(300)).toBe(contiguous.entities.getGlobalId(300));
+  });
+
   it('matches contiguous parse with zero materialization, duplicate IDs, inline comments, escaped names, and SAB resident IfcSourceBytes', async () => {
     const { raw, preScannedEntityIndex } = buildPreScannedIndex(SAMPLE_IFC);
     const packed = packLz4Blocks(raw, 128);

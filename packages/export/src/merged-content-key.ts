@@ -26,7 +26,7 @@
 import { deterministicGlobalId, getInheritanceChainAcrossSchemas } from '@ifc-lite/parser';
 import { decodeStepStringLiteral, stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { isRootedType } from './merged-guid.js';
-import { isStepSpaceCode, numberEnd, skipStepTrivia } from './step-slot-grammar.js';
+import { hasZeroMantissa, isStepSpaceCode, numberEnd, skipStepTrivia } from './step-slot-grammar.js';
 import { stepRecordHead } from './step-record-frame.js';
 
 /** What a reference and an unset value both become. */
@@ -140,12 +140,6 @@ function numberAt(record: string, i: number): number {
   if (end === -1 || end === record.length) return end;
   const next = record.charCodeAt(end);
   return next === 0x2c || next === 0x29 || isStepSpaceCode(next) || (next === 0x2f && record.charCodeAt(end + 1) === 0x2a) ? end : -1;
-}
-
-function hasZeroMantissa(token: string): boolean {
-  const exp = token.search(/[Ee]/);
-  const mantissa = exp === -1 ? token : token.slice(0, exp);
-  return !/[1-9]/.test(mantissa);
 }
 
 /** Keep integer digits exact; finite non-underflowing REAL tokens retain binary64 semantics, non-finite or underflowing marks unverified. */

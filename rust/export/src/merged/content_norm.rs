@@ -178,6 +178,19 @@ pub(super) fn normalize_record<'a>(bytes: &'a [u8], src: &KeySource<'a, '_>) -> 
             // A populated duration the converter would omit cannot verify a match.
             text = canonical_durations(text, source_schema, true)?;
         }
+        if source_schema == "IFC2X3" && modern_work_control {
+            let frame = record_frame(&text)?;
+            let args = split_top_level_args(frame.args(&text))?;
+            let ty = frame.head.type_name(&text).to_ascii_uppercase();
+            for &(slot, _, _, _, _, rules) in temporal_rules(target_schema, &ty) {
+                if rules.contains(&"S>D-") {
+                    let token = args.get(usize::from(slot))?;
+                    if holds_value(token) {
+                        duration_key_from_seconds(&without_comments(token), (src.time_scale)().unwrap_or(1.0))?;
+                    }
+                }
+            }
+        }
         let local_id = StepRecord::parse(text.as_bytes()).and_then(|r| r.id()).unwrap_or(0);
         let mut slots = Ifc2x3SlotFill::new(None);
         let mut checks = ConversionChecks::new(MaterialReferents::for_target(target_schema));

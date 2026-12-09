@@ -96,7 +96,7 @@ fn push_str(out: &mut String, chunk: &str, walk: &mut CompoundWalk) {
     if charge_bytes(walk, chunk.len()) { out.push_str(chunk); }
 }
 
-fn has_zero_mantissa(token: &[u8]) -> bool {
+pub(super) fn has_zero_mantissa(token: &[u8]) -> bool {
     !token.iter().take_while(|&&b| !matches!(b, b'e' | b'E')).any(|b| matches!(b, b'1'..=b'9'))
 }
 

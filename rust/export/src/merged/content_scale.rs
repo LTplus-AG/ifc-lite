@@ -50,9 +50,9 @@ pub(super) fn format_scaled_real(v: f64) -> Option<String> {
     round_12_significant(v).filter(|r| r.is_finite()).map(crate::step_log::format_step_real)
 }
 
-fn scale_real(value: f64, factor: f64) -> Option<String> {
+fn scale_real(value: f64, factor: f64, token: &[u8]) -> Option<String> {
     let scaled = value * factor;
-    if value != 0.0 && factor != 0.0 && scaled == 0.0 {
+    if scaled == 0.0 && (if value == 0.0 { !super::super::content_key::has_zero_mantissa(token) } else { factor != 0.0 }) {
         return None;
     }
     format_scaled_real(scaled)
@@ -86,7 +86,7 @@ fn scale_scalar_arg(arg: &str, factor: f64) -> Option<String> {
     let Some(val) = number_to_f64(num) else {
         return Some(arg.to_owned());
     };
-    let scaled = scale_real(val, factor)?;
+    let scaled = scale_real(val, factor, &bytes[start..end])?;
     Some(format!("{}{scaled}{}", &arg[..start], &arg[end..]))
 }
 
@@ -111,7 +111,7 @@ fn scale_number_literals(text: &str, factor: f64) -> Option<String> {
             i = end;
         } else if let Some((num, len)) = (i == 0 || !is_word(bytes[i - 1])).then(|| read_step_number(&bytes[i..])).flatten() {
             match number_to_f64(num) {
-                Some(v) => out.push_str(&scale_real(v, factor)?),
+                Some(v) => out.push_str(&scale_real(v, factor, &bytes[i..i + len])?),
                 None => out.push_str(&text[i..i + len]),
             }
             i += len;
@@ -189,7 +189,7 @@ fn scale_typed_measures(text: &str, factors: UnitFactors) -> Option<String> {
                                     let scaled = if factor == 1.0 {
                                         text[num_start..num_end].to_owned()
                                     } else {
-                                        scale_real(val, factor)?
+                                        scale_real(val, factor, &bytes[num_start..num_end])?
                                     };
                                     out.push_str(&text[i..num_start]);
                                     out.push_str(&scaled);

@@ -161,6 +161,7 @@ export function normalizeRecordForContentKey(origin: ModelOrigin, span: RecordSp
       if (verified === null) return null;
       text = verified;
     }
+    if (sourceSchema === 'IFC2X3' && !legacyDurationsFit(text, type, targetSchema, origin)) return null;
     try {
       const enums = mergedEnums(targetSchema);
       enums.forms.durations.upgradeScale = origin.timeScale;
@@ -188,6 +189,18 @@ export function normalizeRecordForContentKey(origin: ModelOrigin, span: RecordSp
     return legacyTemporalValues(text, type, origin, sourceSchema !== 'IFC2X3');
   }
   return targetSchema === 'IFC5' ? text : canonicalDurations(text, type, targetSchema);
+}
+
+/** A duration lost during upgrade cannot verify a match with an authored omission. */
+function legacyDurationsFit(text: string, type: string, target: IfcSchemaVersion, origin: ModelOrigin): boolean {
+  const durations = rulesFor('IFC2X3', target, type).rules.filter(rule => rule.forms.get('R') === 'D+');
+  if (!durations.length) return true;
+  const record = readStepSlots(text, Number.MAX_SAFE_INTEGER);
+  if (!record) return false;
+  return durations.every(({ index }) => {
+    const token = record.slots[index] ?? '';
+    return !holdsValue(token) || durationFromSeconds(withoutComments(token), origin.timeScale?.() ?? 1) !== null;
+  });
 }
 
 /** Legacy calendar refs compare by value, and legacy work-control durations compare in seconds. */

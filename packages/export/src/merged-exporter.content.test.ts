@@ -355,6 +355,7 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
 
   it.each([
     ['$', '.MILLI.', '1.E-323'],
+    ['$', '.MILLI.', '1.E-400'],
     ['.MILLI.', '$', '1.E308'],
   ])('writes unrepresentable scaled measures as zero without unifying them (#12720, %s ← %s)', async (target, source, raw) => {
     const pset = guid('tiny');
@@ -1665,6 +1666,16 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     const down = await merge([legacy, edited], { schema: 'IFC2X3' });
     expect(linesOf(down.content, 'IFCWORKPLAN')).toHaveLength(2);
     expect(keptApart(down.warnings).some(w => w.includes(wp))).toBe(true);
+  });
+
+  it('retains a legacy plan whose duration overflows during upgrade (#12720)', async () => {
+    const wp = guid('workplan');
+    const plan = (tag: string, duration: string) => model(tag, workControl(
+      tag, true, `#10=IFCWORKPLAN('${wp}',$,'Plan',$,$,'id',$,$,$,${duration},$,$,$,.ACTUAL.,$);`,
+    ), 'IFC2X3');
+    const { content, warnings } = await merge([await plan('a', '$'), await plan('b', '1.E308')]);
+    expect(linesOf(content, 'IFCWORKPLAN')).toHaveLength(2);
+    expect(warnings.some(w => w.includes('overflowed during project TIMEUNIT conversion'))).toBe(true);
   });
 
   it('unifies fractional IFC2X3 minutes with the exact IFC4 duration (#12720)', async () => {

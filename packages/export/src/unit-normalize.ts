@@ -55,6 +55,7 @@
  *   length/area/volume measure, so they are excluded automatically.
  */
 
+import { hasZeroMantissa } from './step-slot-grammar.js';
 import { getAllAttributesForEntity, getCanonicalEntityName, getSchemaRegistryForVersion, STEP_TRIVIA } from '@ifc-lite/parser';
 import { formatStepReal } from '@ifc-lite/data';
 import { readStepSlots, splitTopLevelStepArguments } from './step-argument-parser.js';
@@ -210,21 +211,20 @@ const NUMBER_SOURCE = /[+-]?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][+-]?\d+)?/.source;
 const COMMENT_SOURCE = /\/\*[\s\S]*?(?:\*\/|$)/.source;
 const NUMBER_TOKEN_RE = new RegExp(String.raw`${COMMENT_SOURCE}|#\d+|${NUMBER_SOURCE}`, 'g');
 
-function scaleFiniteReal(value: number, factor: number): string {
+function scaleFiniteReal(value: number, factor: number, token: string): string {
   const scaled = value * factor;
   if (!Number.isFinite(scaled)) throw new Error('Cannot normalize IFC measure: scaled value is not finite');
-  if (value !== 0 && factor !== 0 && scaled === 0) {
+  if (scaled === 0 && (value === 0 ? !hasZeroMantissa(token) : factor !== 0)) {
     throw new Error('Cannot normalize IFC measure: scaled value would underflow to zero');
   }
   return toStepRealScaled(scaled);
 }
-
 /** Scale coordinate literals and leave references, strings and comments intact. */
 export function scaleNumberLiterals(text: string, factor: number, scaleReal = scaleFiniteReal): string {
   return mapOutsideStepStrings(text, (code) => code.replace(NUMBER_TOKEN_RE, (token) => {
     if (token.startsWith('#') || token.startsWith('/')) return token;
     const value = parseFloat(token);
-    return Number.isFinite(value) ? scaleReal(value, factor) : token;
+    return Number.isFinite(value) ? scaleReal(value, factor, token) : token;
   }));
 }
 
@@ -272,7 +272,7 @@ function scaleMeasureNumber(before: string, num: string, after: string, factor: 
   const n = Number(num);
   if (!Number.isFinite(n)) return undefined;
   const value = n * factor;
-  const scaled = preserveTrivia && value === n ? num : scaleReal(n, factor);
+  const scaled = preserveTrivia && value === n && (n !== 0 || hasZeroMantissa(num)) ? num : scaleReal(n, factor, num);
   if (preserveTrivia) return `${before}${scaled}${after}`;
   return `${before.includes('/*') ? before : ''}${scaled}${after.includes('/*') ? after : ''}`;
 }

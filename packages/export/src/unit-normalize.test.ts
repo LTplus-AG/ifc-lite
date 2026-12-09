@@ -38,6 +38,11 @@ describe('toStepRealScaled', () => {
 });
 
 describe('scaleNumberLiterals', () => {
+  it('rejects lexical underflow but accepts an authored zero with an exponent (#12720)', () => {
+    expect(() => scaleNumberLiterals('(1.E-400)', 0.001)).toThrow(/underflow/);
+    expect(scaleNumberLiterals('(-0.E-400)', 0.001)).toBe('(0.)');
+  });
+
   it('rejects a nonzero measure that would underflow to zero (#12720)', () => {
     expect(() => scaleNumberLiterals('(1.E-323)', 0.001)).toThrow(/underflow/);
     expect(scaleNumberLiterals('(0.)', 0.001)).toBe('(0.)');

@@ -1669,6 +1669,22 @@ fn an_unedited_ifc2x3_work_plan_in_minutes_unifies_with_its_ifc4_copy_12720() {
 }
 
 #[test]
+fn retains_a_legacy_plan_whose_duration_overflows_during_upgrade_12720() {
+    let wp = guid("workplan");
+    let plan = |tag, duration| work_control(tag, true, &format!(
+        "#10=IFCWORKPLAN('{wp}',$,'Plan',$,$,'id',$,$,$,{duration},$,$,$,.ACTUAL.,$);"
+    ));
+    let a = file("IFC2X3", &plan("a", "$"));
+    let b = file("IFC2X3", &plan("b", "1.E308"));
+    let (out, stats) = export_merged_models(&[
+        MergedModel { content: a.as_bytes(), id: "a".into(), included: None },
+        MergedModel { content: b.as_bytes(), id: "b".into(), included: None },
+    ], &ifc4());
+    assert_eq!(lines_of(&out, "IFCWORKPLAN").len(), 2, "{out}");
+    assert!(stats.warnings.iter().any(|w| w.contains("overflowed during project TIMEUNIT conversion")), "{:?}", stats.warnings);
+}
+
+#[test]
 fn unifies_fractional_ifc2x3_minutes_with_the_exact_ifc4_duration_12720() {
     let wp = guid("workplan");
     let a = work_control("a", true, &format!("#10=IFCWORKPLAN('{wp}',$,'Plan',$,$,'id',$,$,$,3.E-2,$,$,$,.ACTUAL.,$);"));

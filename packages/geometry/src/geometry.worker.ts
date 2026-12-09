@@ -46,21 +46,11 @@ import { WorkerGlobalPlan, type GeometryWorkerAddKeyPlanMessage, type GlobalKeyP
 export interface GeometryWorkerInitMessage {
   type: 'init';
   wasmModule?: WebAssembly.Module;
-  /**
-   * Explicit URL to the wasm-bindgen `.wasm` binary. When provided,
-   * `init(wasmUrl)` is called instead of relying on wasm-bindgen's
-   * default `import.meta.url`-based resolution.
-   *
-   * Why: consumers whose bundler doesn't transform
-   * `new URL('ifc-lite_bg.wasm', import.meta.url)` inside the worker's
-   * dist (or who serve the wasm from a CDN at a different origin than
-   * the worker) need to resolve the URL on the main thread and pass it
-   * in. Default-undefined preserves the wasm-bindgen built-in path so
-   * Vite/webpack/Rollup consumers that already work keep working.
-   */
+  /** Explicit URL to the wasm-bindgen `.wasm` binary (overrides `import.meta.url` resolution). */
   wasmUrl?: string;
 }
 
+import { handlePrefixScout, runInlineWarmup, type GeometryWorkerPrefixScoutMessage, type GeometryWorkerWarmupInlineMessage } from './worker-prefix-scout.js';
 import { scanShardWindowedOn, type GeometryWorkerShardRefusedMessage, type ShardScanApi, type ShardScanColumns } from './shard-window-scan.js';
 import { WorkerSparseSession, type BatchCallArgs, type GeometryWorkerSetSparseSourceMessage, type GeometryWorkerSparseStatsMessage } from './geometry-worker-sparse.js';
 /**
@@ -287,7 +277,9 @@ export type GeometryWorkerRequest =
   | GeometryWorkerPrePassShardedMessage
   | GeometryWorkerFinalizeStylesMessage
   | GeometryWorkerSetSparseSourceMessage
-  | GeometryWorkerPrePassMessage;
+  | GeometryWorkerPrePassMessage
+  | GeometryWorkerWarmupInlineMessage
+  | GeometryWorkerPrefixScoutMessage;
 
 /**
  * SPIKE response to `scan-shard`: one shard's entity-index columns + the
@@ -490,6 +482,7 @@ export interface GeometryWorkerMemoryMessage {
 }
 
 let api: IfcAPI | null = null;
+let wasmInstantiated = false;
 
 /**
  * Captured at the explicit `init` message and used for every subsequent
@@ -1553,19 +1546,24 @@ async function handleMessage(e: MessageEvent<GeometryWorkerRequest>): Promise<vo
     if (e.data.type === 'init') {
       if (e.data.wasmUrl) cachedWasmUrl = e.data.wasmUrl;
       if (e.data.wasmModule) {
-        // Instantiate from the pre-compiled module the host compiled ONCE and
-        // structured-cloned to every worker — no per-worker recompile of the
-        // multi-MB binary. NB: wasm-bindgen's `initSync` destructures the
-        // `.module` key (see `initSync(module)` in the generated glue); the
-        // older `{ module_or_path }` shape here silently destructured to
-        // `undefined` and threw `new WebAssembly.Module(undefined)`, which is
-        // why the shared-module path was never actually taken.
-        initSync({ module: e.data.wasmModule });
+        if (!wasmInstantiated) {
+          initSync({ module: e.data.wasmModule });
+          wasmInstantiated = true;
+        }
         installFreshApi();
-      } else {
-        await ensureInit();
-      }
+      } else { await ensureInit(); }
       (self as unknown as Worker).postMessage({ type: 'ready' });
+      return;
+    }
+    if (e.data.type === 'warmup-inline') {
+      const ifcApi = await ensureInit();
+      runInlineWarmup(ifcApi);
+      installFreshApi();
+      Reflect.apply(self.postMessage, self, [{ type: 'warmed' }]);
+      return;
+    }
+    if (e.data.type === 'prefix-scout') {
+      await handlePrefixScout(await ensureInit(), e.data);
       return;
     }
 

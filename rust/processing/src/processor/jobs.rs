@@ -32,6 +32,7 @@ pub(super) type WorkerDecoderCaches<'c> = Vec<std::sync::Mutex<DecoderCaches<'c>
 #[derive(Default)]
 pub(super) struct DecoderCaches<'c> {
     placements: FxHashMap<u32, [f64; 16]>,
+    linear_bases: FxHashMap<u32, std::sync::Arc<dyn std::any::Any + Send + Sync>>,
     contexts: RepresentationContextCache<'c>,
 }
 
@@ -91,6 +92,7 @@ impl<'c, 's> WorkerCacheGuard<'c, 's> {
     ) -> Self {
         decoder.set_point_cache(std::mem::take(slot));
         decoder.set_placement_transform_cache(std::mem::take(&mut decoder_slot.placements));
+        decoder.set_linear_basis_cache(std::mem::take(&mut decoder_slot.linear_bases));
         decoder.borrow_representation_context_cache(&mut decoder_slot.contexts);
         Self { decoder, slot, decoder_slot }
     }
@@ -101,6 +103,7 @@ impl Drop for WorkerCacheGuard<'_, '_> {
         // Cheap: moves the map header (now warmer), not its entries.
         *self.slot = self.decoder.take_point_cache();
         self.decoder_slot.placements = self.decoder.take_placement_transform_cache();
+        self.decoder_slot.linear_bases = self.decoder.take_linear_basis_cache();
         self.decoder.return_representation_context_cache(&mut self.decoder_slot.contexts);
     }
 }
@@ -128,6 +131,18 @@ impl std::ops::DerefMut for WorkerCacheGuard<'_, '_> {
 /// takes plain meshes, so the pairs are split here, once, and the pass emits
 /// the two lists chunk for chunk.
 pub(super) fn run_chunk(jobs: &mut [EntityJob], ctx: &PassContext<'_>) -> (Vec<MeshData>, Vec<crate::element::StyleSource>) {
+    let short_chunk = jobs.len() <= 1
+        || rayon::current_num_threads() <= 1
+        || (jobs.len() <= 8 && ctx.content.len() < 48 * 1024);
+    // The serial shortcut keeps the current worker's resource scope. An
+    // outside caller must use the scheduler to observe worker-local stops.
+    if short_chunk && rayon::current_thread_index().is_some() {
+        return jobs
+            .iter()
+            .flat_map(|job| run_job(job, ctx))
+            .map(|produced| (produced.mesh, produced.style))
+            .unzip();
+    }
     use rayon::prelude::*;
     super::scheduling::element_tasks(jobs)
         .map(|job| run_job(job, ctx))
@@ -186,7 +201,7 @@ fn with_worker_caches<'c, T>(
 /// caches (content dedup #1109, brep signatures, IfcMappedItem sources #1623)
 /// and, when enabled, the #1623 Phase 2 don't-bake plan.
 fn job_router(ctx: &PassContext<'_>) -> GeometryRouter {
-    crate::execution::build_router(
+    let mut router = crate::execution::build_router(
         RouterConfig {
             unit_scale: ctx.unit_scale,
             tessellation_quality: ctx.quality,
@@ -202,7 +217,11 @@ fn job_router(ctx: &PassContext<'_>) -> GeometryRouter {
         ctx.material_layers.clone(),
         ctx.instancing_plan.as_ref(),
         ctx.indexed_colour_split_ids.as_ref(),
-    )
+    );
+    if ctx.reference_openings {
+        router.set_reference_openings(true);
+    }
+    router
 }
 
 fn mesh_job<'c>(

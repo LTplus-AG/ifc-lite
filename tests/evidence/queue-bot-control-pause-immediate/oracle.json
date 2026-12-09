@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Apply a /control pause only at the next idle tick instead of ticking at once.",
-  "key": "apps/queue-bot/src/runtime/queue-do.ts",
-  "mutation": "tests/evidence/queue-bot-control-pause-immediate/behaviour.oracle.patch",
-  "test": "apps/queue-bot/test/runtime/queue-do.test.ts"
-}

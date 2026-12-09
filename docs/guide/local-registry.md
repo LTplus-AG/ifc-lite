@@ -284,25 +284,14 @@ with independent ORAS integrity verification.
 
 ### Subsoil setup
 
-1. Sign in to [Subsoil](https://cde.subsoil.dev/) and open **My workspace → Workspace apps**. Register IFC Lite with the launch URL `http://localhost:5173/open-artifact` and these callback URLs.
-
-   ```text
-   http://localhost:5173/open-artifact/callback
-   http://localhost:5173/oauth/registry/callback
-   ```
-
-   Add `application/vnd.ifc-lite.ifc.v1` to both **View package types** and **Edit package types**. Copy the client ID and repository from the app configuration.
-
-2. Open the viewer at the origin you registered and turn on **OCI Registry** in **Settings → Feature Flags**. For the local example, start the viewer from a checkout with dependencies and workspace packages built.
-
-   ```sh
-   pnpm --filter @ifc-lite/viewer dev --host localhost --port 5173 --strictPort
-   ```
-
+1. Sign in to [Subsoil](https://cde.subsoil.dev/) and open **My workspace → Workspace apps**. Enter `www.ifclite.com`, select **Find apps**, and enable **IFC Lite**. Copy the client ID and repository from **App configuration**.
+2. Open [IFC Lite](https://www.ifclite.com/) and turn on **OCI Registry** in **Settings → Feature Flags**. For a self-hosted viewer, discover and enable the app using its public HTTPS domain, then configure IFC Lite at that same origin.
 3. In IFC Lite, open **File → Cloud storage → Add file store**. Enter the registry address `https://registry.subsoil.dev`, authorization issuer `https://auth.subsoil.dev/realms/subsoil`, and client ID from Subsoil. Choose **Save file store**. You can add and edit connections in this browser at runtime.
 4. Load an IFC, enter the repository from Subsoil in **Folder**, and **Push to…** a new tag such as `model-v1`. Sign in when prompted.
 5. In Subsoil, open that version with **Open with… → Edit with IFC Lite**. Edit the model, then **Push to…** the same repository with a fresh tag such as `model-v2`.
 6. **Open saved version** reopens the exact published digest. In the same folder, **Browse versions** lists tagged IFC packages so you can open either version. Subsoil also lists both versions in **My workspace**.
+
+Subsoil reads the viewer's discovery document at `/.well-known/appspecific/dev.subsoil.handoff.json`. IFC Lite advertises **View** and **Edit** for whole `application/vnd.ifc-lite.ifc.v1` packages and **View** for individual IFC files labeled `application/x-step` or `model/step`. [Subsoil domain discovery](https://github.com/zahmadsaleem/subsoil/blob/main/docs/DEVELOPMENT.md#connect-your-own-app)
 
 If the registry does not acknowledge a manifest publish, select **Retry confirmation** in **Cloud storage**. IFC Lite checks whether the version tag points to the exact manifest from the previous upload. The check sends no model data. A matching digest reveals **Open saved version**. Later edits need a new save under a fresh tag.
 
@@ -326,6 +315,6 @@ A handoff is an unpadded base64url encoding of UTF-8 JSON in `/open-artifact#han
 }
 ```
 
-Save the source registry in **Cloud storage** before opening a handoff. Before opening a handoff in the current tab, export or publish any unpublished edits. You can also open the handoff in a separate tab to keep your current session. A handoff opens with or without a `destination`. It can suggest a `registry` and `repository` for publishing, even if the destination registry has yet to be saved. To publish, add the suggested store or select another configured store in **Cloud storage**. The viewer verifies the manifest and its single `application/x-step` layer. It signs in with Authorization Code and PKCE S256, using repository pull access to open or browse and a separate pull and push grant to publish. For providers using RFC 8693, enter the endpoint, authorization resource, and scopes under **Token exchange (optional)**. [OAuth token exchange](https://www.rfc-editor.org/rfc/rfc8693.html)
+Save the source registry in **Cloud storage** before opening a handoff. Before opening a handoff in the current tab, export or publish any unpublished edits. You can also open the handoff in a separate tab to keep your current session. A handoff opens with or without a `destination`. It can suggest a `registry` and `repository` for publishing, even if the destination registry has yet to be saved. To publish, add the suggested store or select another configured store in **Cloud storage**. For a whole package, the viewer verifies the manifest and its single `application/x-step` layer. A file-level **View** handoff adds a zero-based `?layer=N` before the fragment. The viewer uses that index in the digest-pinned manifest, verifies the selected blob, and checks its STEP header for a supported IFC schema. It signs in with Authorization Code and PKCE S256, using repository pull access to open or browse and a separate pull and push grant to publish. For providers using RFC 8693, enter the endpoint, authorization resource, and scopes under **Token exchange (optional)**. [OAuth token exchange](https://www.rfc-editor.org/rfc/rfc8693.html)
 
 For a custom hosted setup, register both callback paths at the viewer's exact origin and allow that origin at the issuer and registry endpoints. Expose `Link` for tag pagination and `Location` and `Docker-Content-Digest` for OCI transfers. The callback requires a matching `iss` when the provider advertises RFC 9207 support or the browser has saved file stores from multiple issuers.

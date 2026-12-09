@@ -15,9 +15,11 @@ pub(crate) struct StructuralDiagnostics {
     pub(crate) defer_varying: bool,
     pub(crate) values: crate::schema_structural_values::StructuralValues,
     pub(crate) axes: crate::schema_structural_axes::StructuralAxes,
+    pub(crate) nesting: crate::schema_port_nesting::PortNesting,
     pub(crate) links: crate::schema_structural_links::StructuralLinks,
     pub(crate) varying: crate::schema_structural_varying::StructuralVarying,
     pub(crate) carriers: crate::schema_structural_carriers::StructuralCarriers,
+    pub(crate) ports: crate::schema_port_links::PortLinks,
 }
 
 impl StructuralDiagnostics {
@@ -102,6 +104,10 @@ impl StructuralDiagnostics {
     /// (`StructuralLinks`, `StructuralVarying`, each armed only for its schema
     /// pair): the target body and the attribute values the rewrite dropped.
     pub(crate) fn rewrite(&mut self, id: u32, entity: &str, args: &[String]) -> Option<(String, usize)> {
+        if let Some((body, lost)) = self.nesting.rewrite(id, entity) {
+            for _ in 0..lost { self.record(crate::schema_port_nesting::METADATA_LOST.into()); }
+            return Some((body, 0));
+        }
         if let Some((body, message)) = self.values.rewrite(id) {
             self.record(message.into());
             return Some((body, 0));
@@ -111,6 +117,14 @@ impl StructuralDiagnostics {
                 self.record("IFC4 Axis is written as IfcRelAssociatesProfileProperties.ProfileOrientation in the analysis model frame".into());
             }
             return Some((body, 0));
+        }
+        if entity == "IFCRELNESTS" {
+            if let Some((body, metadata_lost)) = self.ports.rewrite(id, args) {
+                if metadata_lost {
+                    self.record(crate::schema_port_links::METADATA_LOST.into());
+                }
+                return Some((body, 0));
+            }
         }
         let cause = self.cause(id, entity);
         let rewritten = match self.links.link(entity, args) {
@@ -165,6 +179,7 @@ impl StructuralDiagnostics {
     pub(crate) fn added(&mut self) -> Vec<String> {
         let mut added = self.varying.added();
         added.extend(self.carriers.added());
+        added.extend(self.ports.added());
         added
     }
 

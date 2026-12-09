@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Let the first member material that names a preset win, so a plasterboard stud wall renders as steel (#12436).",
+  "key": "apps/viewer/src/lib/photoreal/photoreal-viewer-lookups.ts",
+  "mutation": "tests/evidence/12436-preset-agreement/behaviour.oracle.patch",
+  "test": "apps/viewer/src/lib/photoreal/photoreal-viewer-lookups.test.ts"
+}

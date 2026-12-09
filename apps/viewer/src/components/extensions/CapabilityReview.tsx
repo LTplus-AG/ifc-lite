@@ -198,7 +198,7 @@ export function CapabilityReview({
                   {t('extensionsPanels.capabilityReview.newLabel')}
                 </span>{' '}
                 {[...newSinceUpgrade].map((c) => (
-                  <code key={c} className="font-mono text-xs mr-1 bg-amber-500/20 rounded px-1 py-0.5">
+                  <code key={c} className="font-mono text-xs mr-1 bg-muted rounded px-1 py-0.5">
                     {c}
                   </code>
                 ))}
@@ -221,11 +221,11 @@ export function CapabilityReview({
 
         <Tabs value={tab} onValueChange={(value) => setTab(value === 'source' ? 'source' : 'capabilities')}>
           <TabsList className="flex h-auto justify-start gap-1 rounded-none border-b bg-transparent p-0" aria-label={t('extensionsPanels.capabilityReview.tabsAriaLabel')}>
-            <TabsTrigger value="capabilities" className="flex items-center gap-1 rounded-none px-3 py-1.5 text-xs font-medium border-b-2 border-transparent bg-transparent shadow-none data-[state=active]:border-primary data-[state=active]:text-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none">
+            <TabsTrigger value="capabilities" className="flex items-center gap-1 px-3 py-1.5 font-medium">
               <ShieldCheck className="h-3.5 w-3.5" />
               {t('extensionsPanels.capabilityReview.capabilitiesTab')}
             </TabsTrigger>
-            <TabsTrigger value="source" className="flex items-center gap-1 rounded-none px-3 py-1.5 text-xs font-medium border-b-2 border-transparent bg-transparent shadow-none data-[state=active]:border-primary data-[state=active]:text-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none">
+            <TabsTrigger value="source" className="flex items-center gap-1 px-3 py-1.5 font-medium">
               <FileCode2 className="h-3.5 w-3.5" />
               {t('extensionsPanels.capabilityReview.sourceTab')}
             </TabsTrigger>
@@ -321,8 +321,8 @@ function RiskBadge({ tier }: { tier: RiskTier }) {
       className={cn(
         'inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium uppercase tracking-wide',
         tier === 'red' && 'bg-destructive/20 text-destructive',
-        tier === 'yellow' && 'bg-amber-500/20 text-warn',
-        tier === 'green' && 'bg-emerald-500/20 text-ok',
+        tier === 'yellow' && 'bg-muted text-warn',
+        tier === 'green' && 'bg-muted text-ok',
       )}
     >
       {localizeRiskTier(tier, t)}

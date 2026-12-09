@@ -47,7 +47,7 @@ pub fn tri_aabb(t: &Tri) -> Aabb {
     (lo, hi)
 }
 
-fn overlap(a: &Aabb, b: &Aabb) -> bool {
+pub(crate) fn overlap(a: &Aabb, b: &Aabb) -> bool {
     (0..3).all(|k| a.0[k] <= b.1[k] && b.0[k] <= a.1[k])
 }
 
@@ -59,7 +59,7 @@ fn aabb_contains(p: [f64; 3], bb: &Aabb, pad: f64) -> bool {
 /// Slab test: whether the segment `p`→`far` intersects `bb` grown by `pad`.
 /// Conservative — returns true on any rounding-ambiguous near-miss so the BVH
 /// never drops a triangle the exact ray-cast would hit.
-fn seg_hits_aabb(p: [f64; 3], far: [f64; 3], bb: &Aabb, pad: f64) -> bool {
+pub(crate) fn seg_hits_aabb(p: [f64; 3], far: [f64; 3], bb: &Aabb, pad: f64) -> bool {
     let (mut tmin, mut tmax) = (0.0f64, 1.0f64);
     for k in 0..3 {
         let (lo, hi) = (bb.0[k] - pad, bb.1[k] + pad);
@@ -300,21 +300,22 @@ fn build_node(nodes: &mut Vec<Node>, items: &mut [(u32, Aabb, [f64; 3])]) -> u32
     idx
 }
 
-/// All AABB-overlapping `(i, j)` pairs between `a` and `b`, sorted by `(i, j)` —
-/// a drop-in for the all-pairs+bbox loop with identical output order.
-pub fn candidate_pairs(a: &[Tri], b: &[Tri]) -> Vec<(usize, usize)> {
-    let bvh = Bvh::build(b);
-    let mut pairs = Vec::new();
-    let mut cand = Vec::new();
+/// All AABB-overlapping `(i, j)` pairs between `a` and a prebuilt BVH of `b`,
+/// sorted by `(i, j)` — identical output order to [`candidate_pairs`].
+pub(crate) fn candidate_pairs_with_bvh(a: &[Tri], bvh: &Bvh) -> Vec<(usize, usize)> {
+    let (mut pairs, mut cand) = (Vec::new(), Vec::new());
     for (i, ta) in a.iter().enumerate() {
         cand.clear();
         bvh.query(&tri_aabb(ta), &mut cand);
-        for &j in &cand {
-            pairs.push((i, j as usize));
-        }
+        pairs.extend(cand.iter().map(|&j| (i, j as usize)));
     }
     pairs.sort_unstable();
     pairs
+}
+
+/// All AABB-overlapping `(i, j)` pairs between `a` and `b`, sorted by `(i, j)`.
+pub fn candidate_pairs(a: &[Tri], b: &[Tri]) -> Vec<(usize, usize)> {
+    candidate_pairs_with_bvh(a, &Bvh::build(b))
 }
 
 #[cfg(test)]

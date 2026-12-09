@@ -9,7 +9,7 @@
 import { useRef } from 'react';
 import { ClipboardList, FileJson, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { EntryHeading, ENTRY_ACTIONS, ENTRY_BUTTON } from './ValidationEntryHeading';
+import { EntryHeading, ENTRY_ACTIONS, ENTRY_BUTTON, ENTRY_LINK } from './ValidationEntryHeading';
 import { useTranslation } from '@/i18n';
 import type { RecentChecklist } from '@/lib/validation/manual/recent-checklists';
 
@@ -39,7 +39,7 @@ export function ManualValidationEntry({ onNew, onOpenFile, onLoadRecent, recent,
           <Plus className="h-3.5 w-3.5" />
           {t('manualValidation.entry.new')}
         </Button>
-        <Button type="button" size="sm" variant="ghost" className={ENTRY_BUTTON} onClick={() => fileInputRef.current?.click()}>
+        <Button type="button" size="sm" variant="ghost" className={ENTRY_LINK} onClick={() => fileInputRef.current?.click()}>
           {t('manualValidation.entry.open')}
         </Button>
         <input

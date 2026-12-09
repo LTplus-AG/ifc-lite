@@ -377,6 +377,9 @@ describe('native analytics operations (#10525 deeper automation)', () => {
     await run('schedule.import', { format: 'csv', text: 'Name,Start,Finish\nFoundation,2026-01-05,2026-01-06\nWalls,2026-01-07,2026-01-08\n' });
     const before = structuredClone(useViewerStore.getState().scheduleData); assert.equal(before?.tasks.length, 2);
     const row = before!.tasks[0];
+    await assert.rejects(run('schedule.updateTaskTime', { id: row.globalId, expected_start: row.taskTime?.scheduleStart ?? '', expected_finish: row.taskTime?.scheduleFinish ?? '',
+      ScheduleStart: '2026-01-05T08:00:00', ScheduleFinish: '+010000-01-01T00:00:00' }), /years 0000-9999/);
+    assert.deepEqual(useViewerStore.getState().scheduleData?.tasks[0].taskTime, row.taskTime);
     await run('schedule.updateTask', { id: row.globalId, expected_name: row.name ?? '', Name: 'Revised foundation', Identification: 'F01', IsMilestone: false });
     assert.equal(useViewerStore.getState().scheduleData?.tasks[0].name, 'Revised foundation');
     assert.equal(useViewerStore.getState().scheduleSourceModelId, 'A');

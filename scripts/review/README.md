@@ -64,7 +64,7 @@ ranking. Re-run the winner with the production ensemble and judge before promoti
 the cheap seats; unset or blank preserves Opus. The existing risk classifier treats
 all code changes as high risk, so this seat normally runs on every code PR.
 
-The self-hosted Qwen/PR-Agent lane remains disabled. The October 2 local probe on
+The self-hosted Qwen/PR-Agent lane was removed (2026-12) after it stayed disabled. The October 2 local probe on
 this runner found that both installed Qwen coders missed two known historical
 regressions; the 30B model also reported defects already fixed by a clean patch.
 Those four cases do not establish general recall, but they do not support making

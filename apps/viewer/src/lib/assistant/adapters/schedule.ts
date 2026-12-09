@@ -75,7 +75,8 @@ function summarize(s: ViewerState, data: ScheduleExtraction) {
       editedSinceLoad: s.scheduleIsEdited, sourceModelId: s.scheduleSourceModelId,
     },
     limitations: 'Rows cover every task, not only the Gantt\'s active work-schedule filter. '
-      + 'Dates are planned or actual values, falling back to early (CPM) dates only when a task has neither; a null date was not recorded. '
+      + 'Dates are planned or actual values, falling back to early (CPM) dates only when a task has neither; a null date was not recorded, '
+      + 'or is a finish derived from start plus duration that falls outside years 0000-9999. '
       + 'Product lists are sampled to the first 10 GlobalIds; productCount is the full number. '
       + 'The schedule is what the Gantt panel last extracted for the active model; tasks of other loaded models are not included.',
   };

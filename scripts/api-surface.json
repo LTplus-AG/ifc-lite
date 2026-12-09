@@ -5992,6 +5992,7 @@
     "buildColorRaster: function",
     "buildLevelMarkers: function",
     "buildOpeningRelationships: function",
+    "buildOpeningSymbols: function",
     "calculateDrawingTransform: function",
     "calculateDrawingTransformForAxis: function",
     "calculateOptimalDivisions: function",
@@ -6126,6 +6127,7 @@
     "vec3Sub: function",
     "withGridSymbols: function",
     "withLevelMarkers: function",
+    "withoutSymbolizedBodies: function",
     "worldBoundsOfMeshes: function",
     "worldLengthToPdfMm: function",
     "worldPointToPdfMm: function"

@@ -36,6 +36,7 @@ import { gridSymbolLayerSvg } from './grid-symbols.js';
 import { computeTransformForLevelMarkers, createLevelMarkerLayer } from './svg-level-markers.js';
 import { applyDxfPlacement } from './dxf/convert.js';
 import { dxfTextLineOffset } from './dxf/text-layout.js';
+import { withoutSymbolizedBodies } from './symbols/symbolized-bodies.js';
 import { DEFAULT_DXF_PLACEMENT, type DxfPlacement, type DxfUnderlay } from './dxf/types.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -105,7 +106,8 @@ export class SVGExporter {
   /**
    * Export a 2D drawing to SVG string
    */
-  export(drawing: Drawing2D, options: SVGExportOptions = {}): string {
+  export(source: Drawing2D, options: SVGExportOptions = {}): string {
+    const drawing = withoutSymbolizedBodies(source); // a door symbol stands in for its body
     const {
       paperSize = PAPER_SIZES.A3_LANDSCAPE,
       scale = resolveDrawingScale(drawing.config.scale),
@@ -161,11 +163,8 @@ export class SVGExporter {
     }
 
     // Layer: Silhouettes and creases
-    const featureLines = drawing.lines.filter(
-      (l) =>
-        (l.category === 'silhouette' || l.category === 'crease' || l.category === 'boundary') &&
-        l.visibility !== 'hidden'
-    );
+    const featureLines = drawing.lines.filter((l) =>
+      (l.category === 'silhouette' || l.category === 'crease' || l.category === 'boundary') && l.visibility !== 'hidden');
     if (featureLines.length > 0) {
       svg += this.createLineLayer('feature-lines', featureLines, transform, 'Feature Edges');
     }

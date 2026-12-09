@@ -80,7 +80,7 @@ function makeMockApi(handlers: {
     sparseEnd: vi.fn(() => { ended++; }),
     sparseInstall: vi.fn((ids: Uint32Array) => { installedIds.push(Array.from(ids)); }),
     sparseMarkAbsent: vi.fn((ids: Uint32Array) => { markedAbsent.push(Array.from(ids)); }),
-    sparseExpand: vi.fn(() => new Uint32Array(0)),
+    sparseExpand: vi.fn((_ids: Uint32Array, _maxDepth: number) => new Uint32Array(0)),
     sparsePrepass: vi.fn((stage: number, packed: Uint32Array, scalars: Float64Array) => {
       const slices = unpackU32Slices(packed);
       stageCalls[stage].push({ slices, scalars });

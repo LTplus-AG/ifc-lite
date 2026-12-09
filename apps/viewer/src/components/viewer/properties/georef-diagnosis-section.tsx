@@ -131,6 +131,7 @@ export default function GeorefDiagnosisSection({ modelId, editable, mapUnitScale
   const [open, setOpen] = useState(false);
 
   // Only an out-of-core store (lazy type index) waits for the scene to settle; every other load checks at once, as before.
+  // @raw-entity-enumeration-ok reads only the index's kind (lazy out-of-core or eager), never its members
   const deferToSettle = store?.entityIndex?.byType instanceof LazyByTypeMap;
   const relationshipsPending = deferToSettle && (store?.relationshipsPending ?? false);
 

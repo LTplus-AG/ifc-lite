@@ -252,3 +252,99 @@ fn earClipEmitCaps(
 }
 `;
 }
+
+/** Ear-clipper returning local triangle index list for small sweep/revolved caps (`maxPoly <= 64`). */
+export function buildWgslSweepEarClip(maxPoly: number): string {
+  return /* wgsl */ `
+fn earClipCcw(
+  pts: ptr<function, array<vec2<f32>, ${maxPoly}>>,
+  ring: ptr<function, array<u32, ${maxPoly}>>,
+  countIn: u32,
+  outTris: ptr<function, array<u32, ${maxPoly * 3}>>,
+) -> u32 {
+  var rem = countIn;
+  if (rem < 3u) { return 0u; }
+  var minP = (*pts)[(*ring)[0u]];
+  var maxP = minP;
+  for (var i: u32 = 1u; i < rem; i = i + 1u) {
+    let q = (*pts)[(*ring)[i]];
+    minP = min(minP, q);
+    maxP = max(maxP, q);
+  }
+  let span = max(maxP.x - minP.x, maxP.y - minP.y);
+  let eps = max(1e-12, span * span * 1e-10);
+  let ptEpsSq = max(1e-12, span * span * 1e-11);
+
+  var reflex: array<u32, ${maxPoly}>;
+  var rCnt: u32 = 0u;
+  for (var i: u32 = 0u; i < rem; i = i + 1u) {
+    let ip = select(i - 1u, rem - 1u, i == 0u);
+    let inx = select(i + 1u, 0u, i + 1u == rem);
+    let vb = (*ring)[i];
+    if (cross2d((*pts)[(*ring)[ip]], (*pts)[vb], (*pts)[(*ring)[inx]]) < -eps) {
+      reflex[rCnt] = vb; rCnt = rCnt + 1u;
+    }
+  }
+  if (rCnt == 0u) {
+    let v0 = (*ring)[0u];
+    for (var i: u32 = 1u; i + 1u < rem; i = i + 1u) {
+      let t = i - 1u;
+      (*outTris)[t * 3u + 0u] = v0;
+      (*outTris)[t * 3u + 1u] = (*ring)[i];
+      (*outTris)[t * 3u + 2u] = (*ring)[i + 1u];
+    }
+    return rem - 2u;
+  }
+
+  var triOut: u32 = 0u;
+  var cursor: u32 = 0u;
+  var guard: u32 = 0u;
+  let maxGuard = rem * 2u + 16u;
+  while (rem > 3u && guard < maxGuard) {
+    guard = guard + 1u;
+    var found: u32 = 0xffffffffu;
+    for (var step: u32 = 0u; step < rem; step = step + 1u) {
+      let i = (cursor + step) % rem;
+      let ip = select(i - 1u, rem - 1u, i == 0u);
+      let inx = select(i + 1u, 0u, i + 1u == rem);
+      let va = (*ring)[ip]; let vb = (*ring)[i]; let vc = (*ring)[inx];
+      let a = (*pts)[va]; let b = (*pts)[vb]; let c = (*pts)[vc];
+      if (cross2d(a, b, c) <= eps) { continue; }
+      var blocked = false;
+      for (var r: u32 = 0u; r < rCnt; r = r + 1u) {
+        let vk = reflex[r];
+        if (vk == va || vk == vb || vk == vc) { continue; }
+        let pk = (*pts)[vk];
+        if (dot(pk - a, pk - a) < ptEpsSq || dot(pk - b, pk - b) < ptEpsSq || dot(pk - c, pk - c) < ptEpsSq) { continue; }
+        if (pointInTri2d(pk, a, b, c, eps)) { blocked = true; break; }
+      }
+      if (!blocked) { found = i; break; }
+    }
+    if (found == 0xffffffffu) {
+      for (var i: u32 = 0u; i < rem; i = i + 1u) {
+        let ip = select(i - 1u, rem - 1u, i == 0u);
+        let inx = select(i + 1u, 0u, i + 1u == rem);
+        if (cross2d((*pts)[(*ring)[ip]], (*pts)[(*ring)[i]], (*pts)[(*ring)[inx]]) >= -eps) { found = i; break; }
+      }
+    }
+    if (found == 0xffffffffu) { break; }
+    let ip = select(found - 1u, rem - 1u, found == 0u);
+    let inx = select(found + 1u, 0u, found + 1u == rem);
+    (*outTris)[triOut * 3u + 0u] = (*ring)[ip];
+    (*outTris)[triOut * 3u + 1u] = (*ring)[found];
+    (*outTris)[triOut * 3u + 2u] = (*ring)[inx];
+    triOut = triOut + 1u;
+    for (var j: u32 = found; j + 1u < rem; j = j + 1u) { (*ring)[j] = (*ring)[j + 1u]; }
+    rem = rem - 1u;
+    cursor = found % rem;
+  }
+  if (rem == 3u) {
+    (*outTris)[triOut * 3u + 0u] = (*ring)[0u];
+    (*outTris)[triOut * 3u + 1u] = (*ring)[1u];
+    (*outTris)[triOut * 3u + 2u] = (*ring)[2u];
+    triOut = triOut + 1u;
+  }
+  return triOut;
+}
+`;
+}

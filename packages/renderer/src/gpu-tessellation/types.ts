@@ -4,8 +4,8 @@
 
 /**
  * Shared types and binary wire-layout constants for opt-in WebGPU compute
- * mesh placement and `IfcExtrudedAreaSolid` (all 14 parametric profiles +
- * arbitrary polygons with holes) tessellation.
+ * mesh placement and all 4 IFC parametric solid classes (`IfcExtrudedAreaSolid`,
+ * `IfcSweptDiskSolid`, `IfcRevolvedAreaSolid`, `IfcSurfaceCurveSweptAreaSolid`).
  * Output vertices match `MESH_VERTEX_BUFFERS` (28 B: vec3 pos, vec3 normal, u32 entityId).
  */
 
@@ -19,18 +19,31 @@ export const MAX_GPU_POLY_VERTS = 192;
 export const MAX_FAST_EXTRUSION_SEGMENTS = MAX_GPU_POLY_VERTS;
 /** Max vertices for complex parametric profiles (I/L/U/T/C/Z/Rounded/RectHollow). */
 export const MAX_PARAM_POLY_VERTS = 64;
+/** Max vertices for revolved & surface-curve sweep profiles. */
+export const MAX_SWEEP_POLY_VERTS = 64;
+/** Max holes supported per arbitrary polygon extrusion on GPU. */
+export const MAX_GPU_ARB_HOLES = 32;
+/** Max holes supported per revolved / surface-curve sweep profile on GPU. */
+export const MAX_SWEEP_HOLES = 16;
 /** Tiered arbitrary-polygon caps minimizing register / local-memory footprint per warp. */
 export const MAX_TINY_ARB_VERTS = 16;
 export const MAX_SMALL_ARB_VERTS = 32;
 export const MAX_MED_ARB_VERTS = 64;
-/** Max holes supported per arbitrary polygon extrusion on GPU. */
-export const MAX_GPU_ARB_HOLES = 32;
 /** 128 bytes (32 words = 8 x vec4, includes compensated tLo) per parametric extrusion. */
 export const PARAMETRIC_EXTRUSION_STRIDE_WORDS = 32;
 export const PARAMETRIC_EXTRUSION_STRIDE_BYTES = PARAMETRIC_EXTRUSION_STRIDE_WORDS * 4;
 /** 112 bytes (28 words = 7 x vec4, includes compensated tLo) per arbitrary extrusion. */
 export const ARBITRARY_EXTRUSION_STRIDE_WORDS = 28;
 export const ARBITRARY_EXTRUSION_STRIDE_BYTES = ARBITRARY_EXTRUSION_STRIDE_WORDS * 4;
+/** 112 bytes (28 words = 7 x vec4, includes compensated tLo) per swept disk solid. */
+export const SWEPT_DISK_STRIDE_WORDS = 28;
+export const SWEPT_DISK_STRIDE_BYTES = SWEPT_DISK_STRIDE_WORDS * 4;
+/** 144 bytes (36 words = 9 x vec4, includes compensated tLo) per revolved area solid. */
+export const REVOLVED_STRIDE_WORDS = 36;
+export const REVOLVED_STRIDE_BYTES = REVOLVED_STRIDE_WORDS * 4;
+/** 128 bytes (32 words = 8 x vec4, includes compensated tLo) per surface-curve swept solid. */
+export const SURFACE_SWEEP_STRIDE_WORDS = 32;
+export const SURFACE_SWEEP_STRIDE_BYTES = SURFACE_SWEEP_STRIDE_WORDS * 4;
 
 /** IFC parametric profile discriminants: all 14 kinds are handled on GPU (0,3,4,5,13 fast analytic; rest complex tier). */
 export enum ParametricProfileKind {
@@ -89,6 +102,47 @@ export interface ArbitraryExtrusionInput {
   smoothRadial?: boolean;
 }
 
+export interface SweptDiskInput {
+  entityId: number;
+  /** Flat 3D directrix sample points `[x0, y0, z0, ...]`. */
+  points: readonly number[];
+  radius: number;
+  innerRadius?: number;
+  segments: number;
+  closed?: boolean;
+  /** Optional pre-mitered section frame axes `[ux, uy, uz, ...]` / `[vx, vy, vz, ...]`. */
+  uAxes?: readonly number[];
+  vAxes?: readonly number[];
+  transform: Affine3x4;
+}
+
+export interface RevolvedInput {
+  entityId: number;
+  outer: readonly number[];
+  holes?: readonly (readonly number[])[];
+  axisLocation: readonly [number, number, number];
+  axisDirection: readonly [number, number, number];
+  angle: number;
+  segments: number;
+  fullCircle: boolean;
+  transform: Affine3x4;
+}
+
+export interface SurfaceCurveSweepInput {
+  entityId: number;
+  outer: readonly number[];
+  holes?: readonly (readonly number[])[];
+  /** Flat 3D directrix sample points `[x0, y0, z0, ...]`. */
+  points: readonly number[];
+  /** Optional pre-evaluated tangents `[tx, ty, tz, ...]`. */
+  tangents?: readonly number[];
+  rollMode?: 'rmf' | 'projected' | 'normals';
+  rollVector?: readonly [number, number, number];
+  rollNormals?: readonly number[];
+  closed?: boolean;
+  transform: Affine3x4;
+}
+
 export interface GpuMeshSpan {
   entityId: number; inputIndex: number; vertexOffset: number; vertexCount: number;
   indexOffset: number; indexCount: number; boundsMin: [number, number, number]; boundsMax: [number, number, number];
@@ -107,6 +161,41 @@ export interface PackedArbitraryExtrusionBatch {
   tinyCount: number;
   smallCount: number;
   medCount: number;
+  totalVertices: number;
+  totalIndices: number;
+  spans: GpuMeshSpan[];
+  fallbackIndices: number[];
+}
+
+export interface PackedSweptDiskBatch {
+  descriptors: ArrayBuffer;
+  stations: Float32Array;
+  count: number;
+  totalStations: number;
+  totalRingWork: number;
+  totalVertices: number;
+  totalIndices: number;
+  spans: GpuMeshSpan[];
+  fallbackIndices: number[];
+}
+
+export interface PackedRevolvedBatch {
+  descriptors: ArrayBuffer;
+  points: Float32Array;
+  holeMeta: Uint32Array;
+  count: number;
+  totalVertices: number;
+  totalIndices: number;
+  spans: GpuMeshSpan[];
+  fallbackIndices: number[];
+}
+
+export interface PackedSurfaceSweepBatch {
+  descriptors: ArrayBuffer;
+  points2d: Float32Array;
+  holeMeta: Uint32Array;
+  frames3d: Float32Array;
+  count: number;
   totalVertices: number;
   totalIndices: number;
   spans: GpuMeshSpan[];

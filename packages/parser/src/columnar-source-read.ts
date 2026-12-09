@@ -143,9 +143,11 @@ export async function batchExtractRootMetadataFromBlockedSource(
     const nameRange = nameIndex < 0 ? null : findQuotedAttrRange(rec, 0, rec.byteLength, nameIndex);
     const commentSuspect = ((gidIndex >= 0 && gidRange === null) || (nameIndex >= 0 && nameRange === null)) && recordHasComment(rec);
 
-    // Duplicate ids: the contiguous path's comment fallback runs after its batch pass, so a comment-suspect row beats
-    // a plain one; within each kind the later row wins (columnar-parser-attributes.ts phases 4-5).
-    const rank = (commentSuspect ? total : 0) + idx;
+    // Duplicate ids: the contiguous path extracts the geometry, type and other buckets in turn, each overwriting the
+    // last; within a bucket its comment fallback runs after the batch pass, so a comment-suspect row beats a plain
+    // one, and within each kind the later row wins (columnar-parser-attributes.ts phases 4-5).
+    const bucket = idx < geomLen ? 0 : idx < otherStart ? 1 : 2;
+    const rank = (bucket * 2 + (commentSuspect ? 1 : 0)) * total + idx;
     const prevRank = winnerIndex.get(ref.expressId);
     if (prevRank !== undefined && prevRank > rank) continue;
     winnerIndex.set(ref.expressId, rank);

@@ -364,7 +364,10 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
     vi.spyOn(console, 'warn').mockImplementation(() => {});
 
     type Msg = { type: string; [k: string]: unknown };
-    const runFallbackCase = async (mode: 'file' | 'sab') => {
+    // `trim`: no worker override on an 8-core, 8 GB host plans 6 out-of-core workers, but 3 whole-file ones.
+    const runFallbackCase = async (mode: 'file' | 'sab', trim = false) => {
+      const pool = trim ? 6 : 2, kept = trim ? 3 : 2;
+      if (trim) vi.stubGlobal('navigator', { hardwareConcurrency: 8, deviceMemory: 8 });
       const created: Array<{ received: Msg[]; onmessage: ((e: { data: unknown }) => void) | null; terminate: ReturnType<typeof vi.fn> }> = [];
       const bytes = new Uint8Array(10 * 1024 * 1024);
       const file = mode === 'file' ? new File([bytes], 'unsupported.ifc') : undefined;
@@ -447,7 +450,7 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
       for await (const ev of processParallel(mode === 'file' ? new Uint8Array(0) : bytes, new CoordinateHandler(), undefined, undefined, {
         ...(file ? { file } : {}),
         outOfCore: true,
-        workerCountOverride: 2,
+        ...(trim ? {} : { workerCountOverride: 2 }),
         globalInstancing: false,
         onEntityIndex, onBlockedSource,
         onOutOfCoreDecision: (ran) => { decisions.push(ran); },
@@ -463,13 +466,18 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
       expect(offerSortedIndexSpy).not.toHaveBeenCalled();
       offerSortedIndexSpy.mockRestore();
 
-      // Pre-pass worker (index 2) must restart whole-file `prepass-streaming` after `prepass-streaming-sparse` refuses.
-      const prepassMsgs = created[2].received.filter((m) => m.type === 'prepass-streaming-sparse' || m.type === 'prepass-streaming');
+      // The pre-pass worker (spawned after the pool) must restart whole-file `prepass-streaming` after `prepass-streaming-sparse` refuses.
+      const prepassMsgs = created[pool].received.filter((m) => m.type === 'prepass-streaming-sparse' || m.type === 'prepass-streaming');
       expect(prepassMsgs.map((m) => m.type)).toEqual(['prepass-streaming-sparse', 'prepass-streaming']);
       expect(prepassMsgs[1].emitSparseFacts).toBeUndefined();
 
-      // Process workers (indices 0 and 1) must receive canonical shifted stream-start + strict FIFO setup order without duplicate set-entity-index.
-      for (const w of created.slice(0, 2)) {
+      // The refusal trims the pool to the whole-file plan before the whole-file index reaches a worker (#13010).
+      for (const w of created.slice(kept, pool)) {
+        expect(w.terminate).toHaveBeenCalled();
+        expect(w.received.map((m) => m.type)).not.toContain('set-entity-index');
+      }
+      // Kept process workers must receive canonical shifted stream-start + strict FIFO setup order without duplicate set-entity-index.
+      for (const w of created.slice(0, kept)) {
         const types = w.received.map((m) => m.type);
         expect(types.filter((t) => t === 'set-entity-index')).toHaveLength(1);
         const idxIdx = types.indexOf('set-entity-index');
@@ -494,6 +502,7 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
     };
 
     await runFallbackCase('file');
+    await runFallbackCase('file', true);
   });
 
   it('keeps a SAB-backed out-of-core load on the sharded whole-file pre-pass, whose affinity column per-batch instancing needs (#13010)', async () => {

@@ -68,6 +68,17 @@ export function isWindowScanComplete(window: Uint8Array, shard: ShardScanColumns
   return true;
 }
 
+/**
+ * What to do with one window's scan: `accept` it, `refuse` the shard (a malformed record at EOF, where no larger
+ * margin can change the scan, refuses as it does mid-file), or `grow` the margin and scan again.
+ */
+export function windowScanVerdict(
+  window: Uint8Array, shard: ShardScanColumns, rangeStartInWindow: number, atEof: boolean,
+): 'accept' | 'refuse' | 'grow' {
+  if (atEof) return shard.malformedStarts?.length ? 'refuse' : 'accept';
+  return isWindowScanComplete(window, shard, rangeStartInWindow) ? 'accept' : 'grow';
+}
+
 /** Shift window-relative offsets back to file offsets, in place. */
 export function rebaseShardColumns(shard: ShardScanColumns, base: number): ShardScanColumns {
   if (base === 0) return shard;
@@ -95,10 +106,9 @@ function scanSingleWindow(
     const to = Math.min(bytes.length, rangeEnd + margin);
     const window = bytes.subarray(from, to);
     const shard = scan(window, rangeStart - from, rangeEnd - from);
-    // At EOF no larger margin can change the result, but a malformed record still refuses the window, as it does mid-file.
-    if (to === bytes.length) return shard.malformedStarts?.length ? null : rebaseShardColumns(shard, from);
-    if (isWindowScanComplete(window, shard, rangeStart - from)) return rebaseShardColumns(shard, from);
-    if (margin === maxMarginBytes) return null;
+    const verdict = windowScanVerdict(window, shard, rangeStart - from, to === bytes.length);
+    if (verdict === 'accept') return rebaseShardColumns(shard, from);
+    if (verdict === 'refuse' || margin === maxMarginBytes) return null;
   }
 }
 

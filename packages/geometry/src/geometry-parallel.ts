@@ -241,11 +241,10 @@ export async function* processParallel(
   const shardScanEnabled = readShardScanFlag();
   let entityIndexDeliveredEarly = false;
   let sparsePrepassActive = false; // hand the sparse pool its facts; a refusal while it ran restarts the whole-file pre-pass
-  function onSparseFacts(evt: Record<string, unknown>, attachSource = false): void {
-    const restartWholeFile = sparsePrepassActive && typeof evt.unsupported === 'string';
-    sparsePrepassActive = false;
-    const finish = () => { if (restartWholeFile) wholeFileFallback(); sparse?.offerFacts(evt); if (restartWholeFile) startPrepass(false); };
-    if (typeof evt.unsupported === 'string' && !sharedBuffer && fileSource) ensureSharedBuffer(finish, attachSource); else finish();
+  function onSparseFacts(evt: Record<string, unknown>, attachSource = false): void { // every refusal reaches a whole-file setup: size the pool and gate for it first
+    const unsupported = typeof evt.unsupported === 'string', restartWholeFile = sparsePrepassActive && unsupported; sparsePrepassActive = false;
+    const finish = () => { if (unsupported && sparse?.ready === false) wholeFileFallback(); sparse?.offerFacts(evt); if (restartWholeFile) startPrepass(false); };
+    if (unsupported && !sharedBuffer && fileSource) ensureSharedBuffer(finish, attachSource); else finish();
   }
   const shardResults: (ShardColumns | null)[] = [];
   const fileBlockPieces: (FileShardBlockPiece | null)[] = [];
@@ -482,7 +481,8 @@ export async function* processParallel(
     sparse ? sparse.budgetBytes / (1024 * 1024) : undefined,
   );
   const workerCount = workerCountResult.count;
-  const wholeFileFallback = () => { const n = prepareWholeFileFallback(workers, setupLog, sourceTotalBytes, planLoadWorkerCount(fileSizeMB, options?.workerCountOverride).count, (w) => terminateWorkerQuietly(w, 'process worker (whole-file fallback)')); if (n > 0) console.log(`[stream][ooc] whole-file fallback: pool trimmed to ${workers.length} workers`); };
+  const wholeFileFallback = () => { const plan = planLoadWorkerCount(fileSizeMB, options?.workerCountOverride).count; // the whole-file plan, without outOfCore
+    if (prepareWholeFileFallback(workers, setupLog, sourceTotalBytes, plan, (w) => terminateWorkerQuietly(w, 'process worker (whole-file fallback)'))) trace.setAttrs({ workerCount: workers.length }); };
 
   // Await the ONE shared compile (started up-front) so every worker instantiates
   // the SAME module via `initSync` instead of recompiling the binary N+1 times.

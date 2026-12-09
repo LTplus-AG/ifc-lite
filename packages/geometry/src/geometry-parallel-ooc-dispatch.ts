@@ -368,8 +368,9 @@ export function sparseLaunchRestarts(err: unknown, hasSharedBuffer: boolean): bo
 
 /**
  * Invoke `onSab` immediately when `existingSab` is ready, or materialise `file` once first and hand the new SAB to
- * `onMaterialized` (the host's parser reads it rather than the file a second time). A read or an `onSab` throw goes
- * to `onError`; a `cancelled()` load stops reading and calls neither.
+ * `onMaterialized` (the host's parser reads it rather than the file a second time). On the materialised path a read
+ * or an `onSab` throw goes to `onError` and a `cancelled()` load stops reading and calls neither; the synchronous
+ * `existingSab` path lets an `onSab` throw reach the caller, as before.
  */
 export function runWithMaterializedSab(
   file: File | undefined, existingSab: SharedArrayBuffer | null, onSab: (sab: SharedArrayBuffer) => void,

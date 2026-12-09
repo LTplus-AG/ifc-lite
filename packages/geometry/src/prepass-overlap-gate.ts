@@ -116,7 +116,7 @@ export class PoolSetupBroadcast {
 }
 
 /**
- * Ready an out-of-core pool for the whole-file pre-pass a sparse refusal restarts (#13010). The pool was planned
+ * Ready an out-of-core pool for the whole-file setup a sparse refusal falls back to (#13010). The pool was planned
  * for sparse workers, each holding a bounded arena; a whole-file worker copies the whole source instead, so the
  * idle tail of the pool beyond `wholeFileWorkers` (the memory-budgeted whole-file plan) is terminated, and the
  * overlap gate the sparse plan skipped holds the remaining pool. Both happen before the fallback's index broadcast
@@ -131,6 +131,7 @@ export function prepareWholeFileFallback(
 ): number {
   const trimmed = workers.splice(Math.max(1, wholeFileWorkers));
   for (const worker of trimmed) terminate(worker);
+  if (trimmed.length > 0) console.log(`[stream][ooc] whole-file fallback: pool trimmed to ${workers.length} workers`);
   if (holdsPoolUntilPrepassEnds(sourceBytes, workers.length)) setups.hold();
   return trimmed.length;
 }

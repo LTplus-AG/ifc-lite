@@ -26,7 +26,7 @@ import {
 import {
   SHARD_WINDOW_MARGIN_BYTES,
   SHARD_WINDOW_MAX_MARGIN_BYTES,
-  isWindowScanComplete,
+  windowScanVerdict,
   mergeSubWindowShards,
   rebaseShardColumns,
   type ShardScanApi,
@@ -185,11 +185,9 @@ export async function scanFileShard(
       if (scanFrom >= readFrom) {
         const win = raw.subarray(scanFrom - readFrom, readTo - readFrom);
         const shard = api.scanEntityIndexShard(win, scanCursor - scanFrom, blockEnd - scanFrom, true);
-        // At EOF a malformed record refuses the window, as it does mid-file (isWindowScanComplete).
-        if (readTo === fileSize && shard.malformedStarts?.length) return null;
-        if (readTo === fileSize || isWindowScanComplete(win, shard, scanCursor - scanFrom)) {
-          confirmed = rebaseShardColumns(shard, scanFrom);
-        }
+        const verdict = windowScanVerdict(win, shard, scanCursor - scanFrom, readTo === fileSize);
+        if (verdict === 'refuse') return null;
+        if (verdict === 'accept') confirmed = rebaseShardColumns(shard, scanFrom);
       }
       if (!confirmed) {
         for (
@@ -200,12 +198,12 @@ export async function scanFileShard(
           const retryTo = Math.min(fileSize, blockEnd + margin);
           const win = await readRange(scanFrom, retryTo);
           const shard = api.scanEntityIndexShard(win, scanCursor - scanFrom, blockEnd - scanFrom, true);
-          if (retryTo === fileSize && shard.malformedStarts?.length) return null;
-          if (retryTo === fileSize || isWindowScanComplete(win, shard, scanCursor - scanFrom)) {
+          const verdict = windowScanVerdict(win, shard, scanCursor - scanFrom, retryTo === fileSize);
+          if (verdict === 'accept') {
             confirmed = rebaseShardColumns(shard, scanFrom);
             break;
           }
-          if (margin >= SHARD_WINDOW_MAX_MARGIN_BYTES) return null;
+          if (verdict === 'refuse' || margin >= SHARD_WINDOW_MAX_MARGIN_BYTES) return null;
         }
       }
       subShards.push(confirmed);

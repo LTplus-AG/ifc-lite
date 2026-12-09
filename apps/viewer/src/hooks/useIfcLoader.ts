@@ -26,7 +26,7 @@ import { identifyLoadedPlacementSource, startLoadSourceIdentity } from '@/lib/mo
 import { IfcParser, detectFormat, unwrapIfcZipWithResources, type IfcDataStore } from '@ifc-lite/parser';
 import { attachTextureBitmaps, type TextureBitmapStore } from '../utils/textureResources.js';
 import { modelAppearanceAssets } from '../lib/appearance/model-assets.js';
-import { WorkerParser } from '@ifc-lite/parser/browser';
+import type { WorkerParser } from '@ifc-lite/parser/browser';
 import { createModelLoadCompletion } from './ingest/modelLoadCompletion.js';
 import { pendingPrimarySession, waitForPrimaryInitialization } from './ingest/pendingPrimarySession.js';
 import { beginGeometryKernel, runPickStart, claimFastGeometry, ADAPTIVE_SYNC_THRESHOLD_BYTES } from './ingest/geometryEventSource.js';
@@ -1302,7 +1302,17 @@ export function useIfcLoader() {
       // `ifc-lite_bg.wasm` from `import.meta.url`), so this is the one stage a
       // first-visit user can fail in before a single IFC byte is touched.
       loadStage = 'engine-init';
-      await trace.span('engine.init', () => Promise.all([geometryProcessor.init(), compactSizeForLoad().then((size) => { geometryProcessor.compactCellSize = size; })])); if (isStale()) return; // the compact code is fetched beside the engine (never for a small-file-tier source or a federated add); a load superseded during the wait stops here
+      // Fetch load-only parser code beside the engine. A failed chunk load
+      // still leaves the main-thread parser available for this request.
+      const [, , parserBrowser] = await trace.span('engine.init', () => Promise.all([
+        geometryProcessor.init(),
+        compactSizeForLoad().then((size) => { geometryProcessor.compactCellSize = size; }),
+        import('@ifc-lite/parser/browser').catch((error: unknown) => {
+          console.warn('[useIfc] Parser worker code unavailable:', error);
+          return null;
+        }),
+      ]));
+      if (isStale()) return;
       loadStage = 'parse';
       // Issue #924: enable RTC-invariant per-entity geometry fingerprints so
       // the model-compare feature can detect geometry changes. The hash rides
@@ -1316,7 +1326,7 @@ export function useIfcLoader() {
       // (large-file entry path, issue #600), reuse it — no second copy.
       // `WorkerParser.isSupported()` checks COI, SAB and Worker availability.
       // The parser's UTF-8 reader handles SAB-backed views in Firefox too.
-      const useParserWorker = WorkerParser.isSupported();
+      const useParserWorker = parserBrowser?.WorkerParser.isSupported() ?? false;
       let sharedSource: SharedArrayBuffer | null = null;
       if (useParserWorker) {
         if (buffer instanceof SharedArrayBuffer) {
@@ -1430,11 +1440,11 @@ export function useIfcLoader() {
         memoryAccounting.recordPhase({ phase: 'parser-start' });
 
         const workerAttempt = (): Promise<IfcDataStore> => {
-          if (!useParserWorker || !sharedSource) {
+          if (!useParserWorker || !sharedSource || !parserBrowser) {
             return Promise.reject(new Error('parser worker disabled (no SAB / native file)'));
           }
           // Keep the existing non-deferred atom policy while qualifying source ownership.
-          const worker = new WorkerParser();
+          const worker = new parserBrowser.WorkerParser();
           workerParserInstance = worker;
           return worker.parseColumnar(sharedSource, {
             signal: metadataAbort.signal,

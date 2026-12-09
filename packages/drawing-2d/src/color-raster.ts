@@ -49,10 +49,8 @@ import type { MeshData } from '@ifc-lite/geometry';
 import type { Bounds2D, SectionPlaneConfig, Vec3 } from './types.js';
 import { EPSILON } from './math.js';
 import { signedDepth, projectPointForPlane, getViewDirectionForPlane } from './projection-bands.js';
-import { getVertex, barycentricCoords, computeProjectedBounds } from './raster-core.js';
+import { getVertex, barycentricCoords, computeProjectedBounds, OPAQUE_ALPHA } from './raster-core.js';
 
-/** Alpha at or above which a mesh is rasterized in the opaque pass. */
-const OPAQUE_ALPHA = 0.999;
 /** Ambient term: the darkest a fully edge-on face may go. */
 const AMBIENT = 0.4;
 /** Diffuse term scaling `abs(dot(n, viewDir))`. */

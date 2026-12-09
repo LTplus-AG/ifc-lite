@@ -229,15 +229,17 @@ export interface CutSegment {
    *  polygon builder splits one entity's cut into per-layer loops on both. Absent when the mesh has none. */
   color?: [number, number, number, number];
   materialId?: number;
-  /** Max |coordinate| of the source triangle's LOCAL vertex positions —
-   *  i.e. the `Float32Array` values BEFORE the per-mesh RTC `origin` was
-   *  added. This is the quantity that actually bounds float32 rounding
-   *  noise (quantization happens when the mesh is authored in its local
-   *  frame, not when a double-precision `origin` is added afterward), so
-   *  it must be used instead of `p0_2d`/`p1_2d`'s world-frame magnitude
-   *  when sizing a scale-aware weld tolerance — otherwise a small element
-   *  sitting at a large RTC origin gets a tolerance scaled to its
-   *  distance from the model origin instead of its own extent (#2622).
+  /** The LOCAL coordinate magnitude whose `2⁻²²` bounds the float32 noise
+   *  of `p0_2d`/`p1_2d`: measured on the source triangle's `Float32Array`
+   *  values BEFORE the per-mesh RTC `origin` was added, since quantization
+   *  happens when the mesh is authored in its local frame, not when a
+   *  double-precision `origin` is added afterward (#2622). It reads only what
+   *  the 2D points read: the two in-plane directions, and the distance along
+   *  the normal through where the cut falls on each crossing edge
+   *  (`cutPointNoiseCoord`). It must be used instead of `p0_2d`/`p1_2d`'s
+   *  world-frame magnitude when sizing a scale-aware weld tolerance —
+   *  otherwise a small element sitting at a large RTC origin gets a tolerance
+   *  scaled to its distance from the model origin instead of its own extent.
    *  Absent when the segment wasn't produced by `SectionCutter` (e.g.
    *  hand-built test fixtures), in which case callers fall back to the
    *  segment's own 2D coordinate magnitude. */
@@ -280,34 +282,48 @@ export interface SectionCutResult {
 // COMPLETE DRAWING OUTPUT
 // ═══════════════════════════════════════════════════════════════════════════
 
+/** One storey's level marker, in drawing space (metres, Y up the section's vertical axis): a datum `line` from the `symbol` (an inverted triangle, apex on the line) to the far end, and a `label` text set on the side facing away from the drawing. */
+export interface LevelMarker {
+  name: string;
+  /** Height above the project's ±0.00 in metres (the label's number). */
+  elevation: number;
+  /** Drawing Y of the datum line. */
+  y: number;
+  /** `"<name> ±0.00"` or `"<name> +3.00"`. */
+  label: string;
+  line: Line2D;
+  symbol: Line2D[];
+  text: { at: Point2D; heightM: number; value: string };
+  /** Symbol width and label height on paper (mm) the geometry was sized for; an SVG export at another scale keeps them. */
+  paperMm?: { symbol: number; text: number };
+}
+
 /**
  * Complete 2D drawing result
  */
 export interface Drawing2D {
   /** Section configuration used */
   config: SectionConfig;
-
   /** All classified lines */
   lines: DrawingLine[];
-
   /** Cut polygons (for hatching) */
   cutPolygons: DrawingPolygon[];
-
   /** Opaque base cross-sections (one set per multi-material entity) drawn behind
    *  the per-layer fills in the 3D section overlay so a cut never reads hollow.
    *  Consumed ONLY by the 3D overlay; absent from `cutPolygons` so the flat 2D
    *  drawing, SVG export, and measure/snap paths are unaffected. Empty/omitted
    *  when no multi-material (layered) element is cut. */
   layerBaseCutPolygons?: DrawingPolygon[];
-
   /** Projection polygons (visible surfaces beyond cut) */
   projectionPolygons: DrawingPolygon[];
   /** Door and window symbols standing in for their bodies, and stair arrows; set by `generateFloorPlan`. */
   planSymbols?: PlanSymbol[];
-
-  /** Bounding box in 2D drawing space */
+  /** Storey level markers of a vertical section or elevation; set by `withLevelMarkers`. */
+  levelMarkers?: LevelMarker[];
+  /** Bounding box in 2D drawing space (includes generation-scale level markers when present) */
   bounds: Bounds2D;
-
+  /** Pre-marker geometry bounds preserved by `withLevelMarkers` so paper-mm fits never double-count generation-scale marker padding. */
+  geometryBounds?: Bounds2D;
   /** Processing statistics */
   stats: {
     cutLineCount: number;

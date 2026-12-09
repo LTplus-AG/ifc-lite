@@ -113,11 +113,15 @@ export function ChartsPanel({ renderer, reportSeams }: ChartsPanelProps) {
   const chartIds = useMemo(() => dashboard?.charts.map((c) => c.id) ?? [], [dashboard]);
   const chartIdSet = useMemo(() => new Set(chartIds), [chartIds]);
   const recordedChartIds = useMemo(() => new Set(dashboard?.charts.filter(isRecordedChart).map((chart) => chart.id) ?? []), [dashboard]);
+  const canAggregate = useCallback((id: string) =>
+    chartIdSet.has(id) && (modelCount > 0 || recordedChartIds.has(id)),
+  [chartIdSet, modelCount, recordedChartIds]);
   const onAggregation = useCallback((spec: ChartSpec, aggregation: Aggregation | null) => {
+    if (!canAggregate(spec.id)) return;
     setAggregations((prev) => (prev.get(spec.id) === aggregation ? prev : new Map(prev).set(spec.id, aggregation)));
-  }, []);
-  if (useChanged([chartIdSet, modelCount, recordedChartIds])) {
-    const remaining = new Map([...aggregations].filter(([id]) => chartIdSet.has(id) && (modelCount > 0 || recordedChartIds.has(id))));
+  }, [canAggregate]);
+  if (useChanged([canAggregate])) {
+    const remaining = new Map([...aggregations].filter(([id]) => canAggregate(id)));
     if (remaining.size !== aggregations.size) setAggregations(remaining);
   }
   useEffect(() => {

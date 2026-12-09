@@ -12,6 +12,7 @@
 import { styleCategoryOf, type Drawing2D, type DrawingLine, type DrawingPolygon, type LineCategory, type Point2D } from './types.js';
 import { getLineStyle, getHatchPattern } from './styles.js';
 import { dxfSheetFlips } from './svg-transform.js';
+import { writeLevelMarkers } from './dxf-level-markers.js';
 export { dxfPaperAxes } from './dxf/paper-axes.js';
 import { applyDxfPlacement } from './dxf/convert.js';
 import { dxfTextLineOffset } from './dxf/text-layout.js';
@@ -60,6 +61,8 @@ export interface DXFExportOptions {
     lines: readonly (readonly [Point2D, Point2D])[];
     ticks: readonly (readonly [Point2D, Point2D])[];
     text: { at: Point2D; angle: number; heightM: number; value: string };
+    /** Write the text only, for a line the drawing already carries. */
+    labelOnly?: boolean;
   }[];
 }
 
@@ -199,6 +202,7 @@ export class DXFExporter {
       }
     }
 
+    writeLevelMarkers(writer, drawing.levelMarkers, map, (text, layer) => writeText(writer, text, layer, map));
     for (const extra of polylineLayers) {
       const layer = writer.layer(extra.name, extra.color, extra.dashed ? 'DASHED' : 'CONTINUOUS');
       extra.polylines.forEach((polyline, i) => writer.addPolyline(polyline.map(map), layer, extra.closed ?? true, extra.colors?.[i]));
@@ -206,15 +210,13 @@ export class DXFExporter {
 
     for (const extra of textLayers) {
       const layer = writer.layer(extra.name, extra.color);
-      for (const text of extra.texts) {
-        writeText(writer, text, layer, map);
-      }
+      for (const text of extra.texts) writeText(writer, text, layer, map);
     }
 
     for (const dimension of dimensions) {
       if (!isDxfDimensionExportable(dimension)) continue;
       const layer = writer.layer('IFC-DIMENSIONS', color('#000000', getLineStyle('annotation').weight));
-      for (const [a, b] of [...dimension.lines, ...dimension.ticks]) writer.addLine(map(a), map(b), layer);
+      if (!dimension.labelOnly) for (const [a, b] of [...dimension.lines, ...dimension.ticks]) writer.addLine(map(a), map(b), layer);
       const text = dimension.text;
       writeText(writer, {
         position: text.at, text: text.value, height: text.heightM,

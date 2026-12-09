@@ -212,17 +212,17 @@ export class MergedGuids extends Map<string, GuidRecord> {
   /**
    * The kept-apart warning, then {@link keptApartWarnings} over the written
    * `lines` (deriving headline count and named GlobalIds from surviving records
-   * only). `untyped` holds each occurrence a later typing relation lost to an
-   * earlier one, with that relation's type and the relation itself.
+   * only). `retyped` holds each occurrence a later typing relation to an edited
+   * type took from an earlier one, with that type and the relation (#12741).
    */
   warnings(
     lines: readonly string[],
     modelOffsets: ReadonlyMap<string, number>,
-    untyped: readonly (readonly [number, number, number])[],
+    retyped: readonly (readonly [number, number, number])[],
   ): string[] {
     const out: string[] = [];
     if (this.keptApartById.size > 0) {
-      out.push(...keptApartWarnings(lines, this.keptApartById, untyped, modelOffsets, readLeadingGuid));
+      out.push(...keptApartWarnings(lines, this.keptApartById, retyped, modelOffsets, readLeadingGuid));
     }
     if (this.containerDiffsCount > 0) {
       const named = [...this.containerDiffs].sort(compareCodePoints).join('; ');

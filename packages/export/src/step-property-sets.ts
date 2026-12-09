@@ -103,7 +103,8 @@ export function generatePropertyAndQuantitySetEntities(
       sourceMembers,
       canReferenceSourceMember,
       sourceUnits,
-      options.freshEditedSetGlobalIds ? undefined : keptSourceGlobalIds(pass, ctx, sourceSets, claimedGlobalIds),
+      // A host this session created (a copy) is a new object: its sets get new GlobalIds (#9296).
+      options.freshEditedSetGlobalIds || pass.isOverlayCreated(entityId) ? undefined : keptSourceGlobalIds(pass, ctx, sourceSets, claimedGlobalIds),
       sourceText,
     );
     pass.entities.push(...convertAppendedLines(pass, options, newEntities.lines));

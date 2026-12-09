@@ -110,3 +110,25 @@ fn a_withheld_relation_with_a_malformed_global_id_gives_way_to_the_next_one() {
     assert!(set.contains("('6badRelSetGlobalId0001'"), "{output}");
     assert!(rel_of(&output, set).contains("('6badRelRelGoodGlobalId'"), "{output}");
 }
+
+/// #9296: a copy this session created is a new object, so a set regenerated on
+/// it gets a new GlobalId even when the source set it replaces is withheld.
+#[test]
+fn a_created_copy_never_keeps_a_source_set_global_id() {
+    let log = MutationLog::from_json(r##"{
+        "mutations":[
+            {"type":"CREATE_ENTITY","entityId":100,"attributeName":"IfcWall"},
+            {"type":"CREATE_ENTITY","entityId":101,"attributeName":"IfcRelDefinesByProperties"},
+            {"type":"DELETE_ENTITY","entityId":8},
+            {"type":"UPDATE_PROPERTY","entityId":100,"psetName":"Pset_Own","propName":"A","newValue":"x","valueType":0}
+        ],
+        "newEntities":[
+            {"expressId":100,"type":"IfcWall","attributes":["0copyWallGlobalId00001",null,"Copy",null,null,null,null,null,null]},
+            {"expressId":101,"type":"IfcRelDefinesByProperties","attributes":["0copyRelGlobalId000001",null,null,null,["#100"],"#32"]}
+        ]
+    }"##).expect("log");
+    let (output, _) = export_step_with_log(SOURCE.as_bytes(), &StepOptions::default(), &log).expect("export");
+    let set = copy_of(&output, "Pset_Own", 32);
+    assert!(set.contains("IFCPROPERTYSET(") && !set.contains("1ownSetGlobalId0000001"), "{output}");
+    assert!(!output.contains("1ownSetGlobalId0000001") && !output.contains("1ownRelGlobalId0000001"), "{output}");
+}

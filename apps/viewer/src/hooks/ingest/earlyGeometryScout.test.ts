@@ -262,19 +262,19 @@ describe('beginEarlyGeometryScout', () => {
         scout3.clearProvisionalIfActive(() => {}, 'instanced-only');
         assert.equal(flatClears, clearsBefore, 'completed authoritative model flat geometry is preserved');
 
-        // #12962: unkeyed instancing has no final fit. Reset an untouched scout pose and preserve a pan.
-        for (const panned of [false, true]) {
+        // #12962: unkeyed completion restores an untouched pose and preserves even a small pan.
+        for (const pan of [0, 0.25, 5]) {
           position.x = 24; target.x = 7;
           const scout4 = beginEarlyGeometryScout(ifcFile, 'primary', 'exact', false)!;
           scout4.attach({ modelId: 'm4', fileName: 'instanced-only.ifc', trace: NOOP_LOAD_TRACE, isCurrent: () => true, onFirstAppend: () => {}, onFirstVisible: () => {} });
           await new Promise((r) => setTimeout(r, 10));
           assert.equal(hasGpuScoutOwner(), true, 'direct GPU upload owns GPU scout before clearProvisionalIfActive');
           const clearsBefore4 = flatClears;
-          if (panned) { position.x += 5; target.x += 5; }
+          position.x += pan; target.x += pan;
           scout4.clearProvisionalIfActive(() => {}, 'instanced-only');
           assert.equal(hasGpuScoutOwner(), false, 'clearProvisionalIfActive clears both slot refs and GPU scout ownership');
           assert.equal(flatClears, clearsBefore4 + 1, 'only the scout flat geometry is cleared');
-          assert.deepEqual([position.x, target.x], panned ? [13, 6] : [24, 7]);
+          assert.deepEqual([position.x, target.x], pan ? [8 + pan, 1 + pan] : [24, 7], `camera after a ${pan}-unit pan`);
         }
 
         // 5. Fast complete before React uploads the authoritative batch: clearProvisionalIfActive('instanced-only')

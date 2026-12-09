@@ -80,15 +80,15 @@ export function withoutIds(meshes: MeshData[], ids: ReadonlySet<number> | null |
 export function userMovedCamera(
   renderer: Renderer,
   snapshot: CameraFitSnapshot | null,
+  positionTolerance = 0.5,
 ): boolean {
   if (!snapshot) return false;
   const camera = renderer.getCamera();
   if (camera.getProjectionMode() !== snapshot.projection) return true;
   if (snapshot.orthoSize !== null && camera.getOrthoSize() !== snapshot.orthoSize) return true;
   const pos = camera.getPosition(), tgt = camera.getTarget();
-  const EPS = 0.5;
   return (
-    Math.abs(pos.x - snapshot.px) > EPS || Math.abs(pos.y - snapshot.py) > EPS || Math.abs(pos.z - snapshot.pz) > EPS ||
-    Math.abs(tgt.x - snapshot.tx) > EPS || Math.abs(tgt.y - snapshot.ty) > EPS || Math.abs(tgt.z - snapshot.tz) > EPS
+    Math.abs(pos.x - snapshot.px) > positionTolerance || Math.abs(pos.y - snapshot.py) > positionTolerance || Math.abs(pos.z - snapshot.pz) > positionTolerance ||
+    Math.abs(tgt.x - snapshot.tx) > positionTolerance || Math.abs(tgt.y - snapshot.ty) > positionTolerance || Math.abs(tgt.z - snapshot.tz) > positionTolerance
   );
 }

@@ -234,8 +234,8 @@ export function startEarlyGeometryScout(
       const renderer = getGlobalRenderer();
       if (renderer?.isReady()) {
         const scene = renderer.getScene();
-        // Unkeyed instances have no authoritative fit. Drop the provisional view unless the user navigated it.
-        if (completedScoutCamera?.restoreCamera && !scene.hasKeyedTemplates?.() && !userMovedCamera(renderer, completedScoutCamera.fit.cameraSnapshot)) {
+        // Restoring the pre-scout pose can jump far, so preserve even a small pan away from the scout fit.
+        if (completedScoutCamera?.restoreCamera && !scene.hasKeyedTemplates?.() && !userMovedCamera(renderer, completedScoutCamera.fit.cameraSnapshot, 0)) {
           completedScoutCamera.restoreCamera(renderer.getCamera());
         }
         if (preserveInstanced) scene.clearFlatGeometry();

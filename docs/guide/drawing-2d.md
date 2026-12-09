@@ -211,6 +211,30 @@ const config = createSectionConfig('z', 5.0);
 const drawing = await generateSection(meshData, 'z', 5.0);
 ```
 
+### Level Markers
+
+A vertical section or elevation can carry one datum line, level symbol and label (`Ground ±0.00`, `First +3.10`) per storey. `elevation` is the storey's `Elevation` in metres and only sets the label. `y` is the storey's height in the drawing frame and places the line. Plans and custom planes get no markers.
+
+```typescript
+import { boundsWithLevelMarkerExtents, generateSection, withLevelMarkers } from '@ifc-lite/drawing-2d';
+
+const section = await generateSection(meshData, 'z', 5.0);
+const marked = withLevelMarkers(section, [
+  { name: 'Ground', elevation: 0, y: 0 },
+  { name: 'First', elevation: 3.1, y: 3.1 },
+], {
+  // Optional: the extent the datum lines span and the symbols sit beside.
+  // Defaults to the drawing's bounds.
+  anchorBounds: section.bounds,
+});
+
+// marked.bounds holds the markers. marked.geometryBounds keeps the section's own
+// extent, and is set only when markers were added.
+const withMarkers = boundsWithLevelMarkerExtents(marked.geometryBounds ?? marked.bounds, marked.levelMarkers ?? []);
+```
+
+The viewer anchors the markers to the extent its Fit frames, so a small detached object far from the building does not stretch the datum lines.
+
 ### SVG Export
 
 ```typescript
@@ -408,6 +432,10 @@ const windowResult = generateWindowSymbol(opening, bounds2D, wallDirection, 0.3)
 //   doorResult.lines / doorResult.arcPath, windowResult.lines
 
 ```
+
+## Design grid
+
+`IfcGridAxis` has no body, so the cutter never draws it. `planGridSymbols(axes, flipped)` and `sectionGridSymbols(axes, plane, elevation)` turn straight axes in the render frame (`GridAxisWorld`) into `GridSymbol`s: a plan draws each axis along its length with a tag bubble past each end; a vertical section draws a vertical line with a bubble at the top wherever the plane crosses an axis. `withGridSymbols(drawing, symbols)` sets `drawing.gridSymbols` and grows the bounds to hold the bubbles. `exportToSVG` writes them on a `grid` layer and `exportToDXF` on an `IFC-GRID` layer with a `CENTER` linetype; `gridSymbolLayerSvg` writes the same layer into any other SVG frame. In the viewer the grid comes from the symbolic representations, so "Use symbolic representations" must be on.
 
 ## GPU Acceleration
 

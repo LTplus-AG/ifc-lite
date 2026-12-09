@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import type { IfcSourceBytes } from '@ifc-lite/parser';
+import type { IfcDataStore, IfcSourceBytes } from '@ifc-lite/parser';
 
 /**
  * useDrawingGeneration - Custom hook for 2D drawing generation logic
@@ -18,17 +18,18 @@ import type { IfcSourceBytes } from '@ifc-lite/parser';
 
 import { useCallback, useEffect, useRef } from 'react';
 import {
-  Drawing2DGenerator,
   createSectionConfig,
   currentFloorBands,
   StoreyFloorLevels,
-  type Drawing2D, type DrawingLine, type SectionConfig, type ProfileEntry,
+  type Drawing2D, type Drawing2DGenerator, type DrawingLine, type SectionConfig, type ProfileEntry,
 } from '@ifc-lite/drawing-2d';
 import { annotationSlab, symbolicAxisRange } from './annotationSlab.js';
+import { drawingWithGrid } from '@/lib/drawing/drawing-with-grid';
 import { useDrawingRequests } from './useDrawingRequests.js';
 import { createMeshOutlineProvider, type MeshOutline2dFn } from './meshOutlineProvider.js';
 import { type GeometryResult } from '@ifc-lite/geometry';
 import { getWholeSourceForWorker, parseProfilesFlat } from '@/lib/overlay-parse/index.js';
+import { captureDrawingTrueNorth } from '@/lib/drawing/sheet-north-arrow';
 import { placedConstructionProfiles } from '@/lib/model-placement/construction-profiles';
 import { buildProfileEntries, warnAboutSkippedProfiles } from '@/lib/overlay-parse/profile-entries.js';
 import { type SymbolicDrawingLine } from '@/lib/overlay-parse/symbolic-drawing-lines.js';
@@ -40,7 +41,8 @@ import { buildModelViewIdFilter, modelMeshGate } from '@/lib/type-view-visibilit
 import { type TypeVisibilityGate } from '@/store/typeVisibilityFilter';
 import { useRetypedClasses } from './useViewerSelectors.js';
 import { roomDrawingSymbolic } from '@/lib/collab/room-drawing-symbolic';
-import { ifcToViewerAxes } from '@/lib/geo/coordinate-frame';
+import { drawingRenderShift } from './drawingRenderShift.js';
+import { AXIS_MAP, AXIS_MAP_REVERSE } from './drawingSectionAxis.js';
 import { useDrawingRtcContext } from './useDrawingRtcContext.js';
 import { FIRST_SECTION_PLANE_NAME } from '@/lib/section/section-plane-set';
 import { restoredCutPosition } from '@/lib/section/section-distance';
@@ -57,21 +59,7 @@ import { getGlobalRenderer } from './useBCF.js';
 // function can be called without a GeometryProcessor instance.
 const meshOutline2dFn = (IfcWasm as unknown as { meshOutline2d?: MeshOutline2dFn }).meshOutline2d;
 
-// Axis conversion from semantic (down/front/side) to geometric (x/y/z)
-export const AXIS_MAP: Record<'down' | 'front' | 'side', 'x' | 'y' | 'z'> = {
-  down: 'y',
-  front: 'z',
-  side: 'x',
-};
-
-/** Inverse of {@link AXIS_MAP} — restoring a persisted `SectionConfig`
- * (world-space `x`/`y`/`z`) back into the store's semantic `sectionPlane`
- * (issue #4153 gap) needs the reverse lookup. */
-const AXIS_MAP_REVERSE: Record<'x' | 'y' | 'z', 'down' | 'front' | 'side'> = {
-  y: 'down',
-  z: 'front',
-  x: 'side',
-};
+export { AXIS_MAP } from './drawingSectionAxis.js';
 
 // Depth of the slab IN FRONT of the section plane (in shifted-world
 // metres) within which IFC annotation/grid primitives are kept. Beyond
@@ -206,6 +194,8 @@ export function useDrawingGeneration({
       setDrawingError('No visible geometry');
       return;
     }
+
+    const recordTrueNorth = captureDrawingTrueNorth();
 
     // Type-library geometry is dropped (issue #2058) by `drawingMeshFilter` and,
     // for floor scoping, by the same `modelMeshGate`: AC20-FZK-Haus alone
@@ -344,7 +334,7 @@ export function useDrawingGeneration({
           // subtracts `originShift`, already in Y-up. It stays main-side because
           // `coordinateInfo` is main-thread state the worker cannot see.
           const ci = geometryResult.coordinateInfo;
-          const shift = ci.wasmRtcOffset ? ifcToViewerAxes(ci.wasmRtcOffset) : ci.originShift;
+          const shift = drawingRenderShift(ci);
           // Single-model (legacy) mode, so model index is always 0. Multi-model
           // profile extraction would require iterating over each model separately.
           profiles = buildProfileEntries(flat, shift, 0);
@@ -367,7 +357,7 @@ export function useDrawingGeneration({
 
     let generator: Drawing2DGenerator | null = null;
     try {
-      generator = new Drawing2DGenerator();
+      const { Drawing2DGenerator } = await import('@ifc-lite/drawing-2d'); if (!isCurrent()) return; generator = new Drawing2DGenerator();
       await generator.initialize();
       if (!isCurrent()) return;
       // Resident meshes as they are, released ones read back chunk by chunk (#10264); the source loads on first drawing.
@@ -820,6 +810,9 @@ export function useDrawingGeneration({
 
         completedDrawing = hybridDrawing;
       }
+      completedDrawing = drawingWithGrid(completedDrawing, symbolicLines, { axis, position, flipped: sectionPlane.flipped, custom: !!sectionPlane.custom, elevation: { min: geometryResult.coordinateInfo.shiftedBounds.min.y, max: geometryResult.coordinateInfo.shiftedBounds.max.y }, hiddenIds: combinedHiddenIds, store: ifcDataStore }); // #12776
+      if (ifcDataStore && completedDrawing.config.plane.axis !== 'y') { const { drawingWithLevelMarkers } = await import('./drawingLevelMarkers.js'); if (!isCurrent()) return; assertInstancedReady(useViewerStore.getState(), getGlobalRenderer(), instancedAtStart); completedDrawing = drawingWithLevelMarkers(completedDrawing, ifcDataStore as IfcDataStore, geometryResult); }
+      recordTrueNorth(completedDrawing);
       setDrawing(completedDrawing, sectionPlane); markActiveDrawingGenerationCompleted(completedDrawing);
 
       // Remember the SectionConfig that produced this view so the markup

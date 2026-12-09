@@ -1082,7 +1082,8 @@ export function ChatPanel({ onClose }: ChatPanelProps) {
           label={t('chat.panel.autoRunStatus', { state: autoExecute ? t('chat.panel.stateOn') : t('chat.panel.stateOff') })}
           size="icon-xs"
           onClick={() => setAutoExecute(!autoExecute)}
-          className={autoExecute ? 'text-amber-500' : ''}
+          aria-pressed={autoExecute}
+          className={autoExecute ? 'bg-foreground text-background hover:bg-foreground/90 hover:text-background' : 'text-muted-foreground'}
         >
           <Zap className="h-3.5 w-3.5" />
         </IconButton>
@@ -1100,7 +1101,7 @@ export function ChatPanel({ onClose }: ChatPanelProps) {
         <button
           type="button"
           onClick={() => openByokModal(needsAnthropicKey ? 'anthropic' : 'openai')}
-          className="w-full border-b bg-amber-500/10 px-3 py-2 text-left text-xs hover:bg-amber-500/15 transition-colors flex items-center gap-2"
+          className="w-full border-b bg-muted px-3 py-2 text-left text-xs hover:bg-accent transition-colors flex items-center gap-2"
         >
           <KeyRound className="h-3.5 w-3.5 text-warn" />
           <span>

@@ -71,6 +71,21 @@ export function dxfSheetFlips(plane: SectionPlaneConfig): { flipX: boolean; flip
   return { flipX: sheetFlipsX(plane), flipY: !sheetFlipsY(plane) };
 }
 
+export function resolveEffectivePadding(paperSize: PaperSize, padding: number): number {
+  const MIN_AVAILABLE_MM = 1;
+  const maxPadding = (Math.min(paperSize.width, paperSize.height) - MIN_AVAILABLE_MM) / 2;
+  if (padding > maxPadding) {
+    const effectivePadding = Math.max(0, maxPadding);
+    // deliberate: caller-visible, not a silent fallback
+    console.warn(
+      `[drawing-2d] SVGExportOptions.padding (${padding}mm) leaves no usable area on a ` +
+        `${paperSize.width}x${paperSize.height}mm sheet; clamped to ${effectivePadding.toFixed(2)}mm.`
+    );
+    return effectivePadding;
+  }
+  return padding;
+}
+
 export function computeTransform(
   bounds: Bounds2D,
   paperSize: PaperSize,
@@ -102,17 +117,7 @@ export function computeTransform(
   // `padding` itself to the largest value the shorter paper dimension can
   // still hold (leaving a minimum sliver of usable area) and warn, so the
   // guarantee keeps holding instead of silently lapsing.
-  const MIN_AVAILABLE_MM = 1;
-  const maxPadding = (Math.min(paperSize.width, paperSize.height) - MIN_AVAILABLE_MM) / 2;
-  let effectivePadding = padding;
-  if (padding > maxPadding) {
-    effectivePadding = Math.max(0, maxPadding);
-    // deliberate: caller-visible, not a silent fallback
-    console.warn(
-      `[drawing-2d] SVGExportOptions.padding (${padding}mm) leaves no usable area on a ` +
-        `${paperSize.width}x${paperSize.height}mm sheet; clamped to ${effectivePadding.toFixed(2)}mm.`
-    );
-  }
+  const effectivePadding = resolveEffectivePadding(paperSize, padding);
 
   // Available drawing area after the (possibly clamped) padding margin
   const availableWidth = paperSize.width - effectivePadding * 2;

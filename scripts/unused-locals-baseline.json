@@ -18,7 +18,7 @@
   "packages/cache": 5,
   "packages/charts": 0,
   "packages/clash": 1,
-  "packages/cli": 5,
+  "packages/cli": 3,
   "packages/codegen": 1,
   "packages/collab": 3,
   "packages/collab-server": 0,

@@ -79,6 +79,7 @@ export async function recoverReleasedScene(
   for (const omission of host.overlays.recoveryOmissions()) host.recovery.omissions.add(omission);
   if (host.recovery.lostReferenceImages) host.recovery.omissions.add('reference-images');
   if (host.pointCloudRenderer?.hasAssets()) host.recovery.omissions.add('point-clouds');
+  if (host.scene.hasGpuTessellatedBatches()) host.recovery.omissions.add('gpu-tessellated-batches');
   // A newer init/destroy owns the lifecycle: hand it an empty scene, as the ordinary recovery does.
   const superseded = () => generation !== host.initGeneration || host.destroyed;
   const invalidated = (): DeviceRecoveryResult => {
@@ -98,7 +99,7 @@ export async function recoverReleasedScene(
     host.teardown(false);
     host.device = new WebGPUDevice();
     await host.initOnce(generation, { clearDeviceLost: false, publishReady: false });
-    if (pointCloudOptions) host.pointCloudRenderer?.setOptions(pointCloudOptions);
+    if (host.recovery.pointCloudOptions) host.pointCloudRenderer?.setOptions(host.recovery.pointCloudOptions);
     if (superseded()) return invalidated();
     if (!current()) return failed(new Error('Replacement GPU device was lost, or the scene changed, during initialization'));
     let pipeline = host.pipeline;

@@ -47,13 +47,20 @@ function AuditSummary({ issues, failure }: { issues: IDSAuditIssue[] | null; fai
 }
 
 /** `audit` is the native IDS audit; replaceable only so a test can make it fail. */
-export function IdsDraftReview({ initial, audit = auditIdsDraft }: { initial: IdsProposal; audit?: (draft: IdsDraft) => Promise<IDSAuditIssue[]> }) {
+export function IdsDraftReview({ initial, audit = auditIdsDraft }: { initial: IdsProposal; audit?: typeof auditIdsDraft }) {
   const { t } = useTranslation();
   const panels = usePanelControls();
   const [proposal, setProposal] = useState(initial);
   const { draft, error: buildError } = useMemo(() => build(proposal), [proposal]);
-  const [issues, setIssues] = useState<IDSAuditIssue[] | null>(null);
-  const [auditFailure, setAuditFailure] = useState<string | null>(null);
+  const [auditResult, setAuditResult] = useState<{
+    draft: IdsDraft;
+    audit: typeof auditIdsDraft;
+    issues: IDSAuditIssue[] | null;
+    failure: string | null;
+  } | null>(null);
+  const currentAudit = auditResult?.draft === draft && auditResult?.audit === audit ? auditResult : null;
+  const issues = currentAudit?.issues ?? null;
+  const auditFailure = currentAudit?.failure ?? null;
   const [run, setRun] = useState<DryRun | null>(null);
   const [running, setRunning] = useState(false);
   const [saved, setSaved] = useState<SavedDefinition | null>(null);
@@ -62,11 +69,13 @@ export function IdsDraftReview({ initial, audit = auditIdsDraft }: { initial: Id
   // Re-render on model and edit changes so the dry run's currency is always live.
   useViewerStore(s => s.models); useViewerStore(s => s.mutationVersion); useViewerStore(s => s.geometryContentVersion);
   useEffect(() => {
-    let live = true;
-    setIssues(null); setAuditFailure(null);
     if (!draft) return;
-    audit(draft).then(result => { if (live) setIssues(result); },
-      (failure: unknown) => { if (live) setAuditFailure(message(failure)); });
+    let live = true;
+    audit(draft).then(result => {
+      if (live) setAuditResult({ draft, audit, issues: result, failure: null });
+    }, (failure: unknown) => {
+      if (live) setAuditResult({ draft, audit, issues: null, failure: message(failure) });
+    });
     return () => { live = false; };
   }, [draft, audit]);
   useEffect(() => () => abort.current?.abort(), []);

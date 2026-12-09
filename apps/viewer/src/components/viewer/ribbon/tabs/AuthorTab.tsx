@@ -26,7 +26,6 @@ import { RibbonCommandLargeButton, RibbonCommandSmallButton } from '../command-b
 import { anyRibbonCommandAvailable } from '../../surface-command-features';
 import { AUTHOR_GROUPS } from '../ribbon-tabs';
 
-const EDIT_ACTIVE_CLASS = 'bg-overlay-accent-soft text-foreground ring-1 ring-inset ring-overlay-accent/50';
 
 export function AuthorTab() {
   const { t } = useTranslation();
@@ -105,7 +104,6 @@ export function AuthorTab() {
               icon={Appearance}
               tooltip={t('ribbon.author.appearanceTooltip')}
               active={activeWorkspacePanels.has('appearance')}
-              activeClassName={EDIT_ACTIVE_CLASS}
               commandContext={{ activateRightPanel: () => handleToggleRightPanel('appearance') }}
             />
           </RibbonGroup>

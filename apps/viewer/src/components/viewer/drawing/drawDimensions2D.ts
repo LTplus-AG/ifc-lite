@@ -102,6 +102,18 @@ function strokeSegs(ctx: CanvasRenderingContext2D, segs: readonly Seg[]): void {
 
 interface DrawStyle { color: string; width: number; dash: number[]; alpha: number; halo?: boolean }
 
+function drawText(ctx: CanvasRenderingContext2D, { at, angle, fontPx, value }: DimensionScreenLayout['text'], color: string): void {
+  ctx.save();
+  ctx.translate(at.x, at.y);
+  ctx.rotate(angle);
+  ctx.font = `${fontPx}px system-ui, sans-serif`;
+  ctx.fillStyle = color;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(value, 0, 0);
+  ctx.restore();
+}
+
 function drawLayout(ctx: CanvasRenderingContext2D, layout: DimensionScreenLayout, style: DrawStyle): void {
   ctx.save();
   ctx.globalAlpha = style.alpha;
@@ -117,14 +129,7 @@ function drawLayout(ctx: CanvasRenderingContext2D, layout: DimensionScreenLayout
   ctx.lineWidth = style.width + 0.5;
   strokeSegs(ctx, layout.ticks);
   ctx.setLineDash([]);
-  const { at, angle, fontPx, value } = layout.text;
-  ctx.translate(at.x, at.y);
-  ctx.rotate(angle);
-  ctx.font = `${fontPx}px system-ui, sans-serif`;
-  ctx.fillStyle = style.color;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(value, 0, 0);
+  drawText(ctx, layout.text, style.color);
   ctx.restore();
 }
 
@@ -164,6 +169,8 @@ export function drawSnapGlyph(ctx: CanvasRenderingContext2D, p: Point2D, mode: S
 
 export interface DimensionScene {
   dimensions: readonly Dimension2D[];
+  /** Length labels of IfcAnnotation DIMENSION lines (#13078): text only, never hit or selected. */
+  labels?: readonly Dimension2D[];
   /** The plane drawn now; dimensions stamped with another are dimmed and dashed. */
   currentPlane: DrawnSectionPlane | null;
   selectedId: string | null;
@@ -175,6 +182,12 @@ export interface DimensionScene {
   snap?: { point: Point2D; mode: SnapMode } | null;
   /** Endpoints and midpoints near the cursor (drawing metres), drawn faintly while the tool is active. */
   markers?: readonly Point2D[];
+}
+
+/** `scene` with the IFC dimension labels; a scene of labels alone when there is none. */
+export function withDimensionLabels(scene: DimensionScene | null, labels: readonly Dimension2D[], layout: DimensionLayoutContext): DimensionScene | null {
+  if (labels.length === 0) return scene;
+  return scene ? { ...scene, labels } : { dimensions: [], currentPlane: null, selectedId: null, layout, labels };
 }
 
 /** A screen-space clip rect: x, y, width, height in pixels. */
@@ -200,23 +213,25 @@ export function insideScreenClip(clip: ScreenClipRect | null, p: Point2D): boole
 /**
  * Draw the scene. `clip` is the sheet viewport in sheet mode: dimensions are
  * drawing content and are clipped with it, never painted over the frame or
- * title block.
+ * title block. `labelInk` is the paper ink the drawing's lines use, for the
+ * IFC dimension labels.
  */
-export function drawDimensions2D(ctx: CanvasRenderingContext2D, scene: DimensionScene, clip: ScreenClipRect | null = null): void {
+export function drawDimensions2D(ctx: CanvasRenderingContext2D, scene: DimensionScene, clip: ScreenClipRect | null = null, labelInk = '#000000'): void {
   if (!clip) {
-    drawScene(ctx, scene);
+    drawScene(ctx, scene, labelInk);
     return;
   }
   ctx.save();
   ctx.beginPath();
   ctx.rect(clip[0], clip[1], clip[2], clip[3]);
   ctx.clip();
-  drawScene(ctx, scene);
+  drawScene(ctx, scene, labelInk);
   ctx.restore();
 }
 
-function drawScene(ctx: CanvasRenderingContext2D, scene: DimensionScene): void {
+function drawScene(ctx: CanvasRenderingContext2D, scene: DimensionScene, labelInk: string): void {
   const { mapping } = scene.layout;
+  for (const label of scene.labels ?? []) drawText(ctx, dimensionScreenLayout(label, scene.layout).text, labelInk);
   for (const dim of scene.dimensions) {
     const onPlane = isDimensionOnPlane(dim, scene.currentPlane);
     const selected = dim.id === scene.selectedId;

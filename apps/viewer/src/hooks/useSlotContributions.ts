@@ -11,6 +11,7 @@
  */
 
 import { useEffect, useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import type { SlotContribution } from '@ifc-lite/extensions';
 import { useOptionalExtensionHost } from '@/sdk/ExtensionHostProvider.js';
 
@@ -20,15 +21,9 @@ export function useSlotContributions<T = unknown>(slot: string): SlotContributio
     () => host?.getSlotContributions<T>(slot) ?? [],
   );
 
+  if (useChanged([host, slot])) setItems(host?.getSlotContributions<T>(slot) ?? []);
   useEffect(() => {
-    if (!host) {
-      setItems([]);
-      return;
-    }
-    // Refresh snapshot synchronously before subscribing — otherwise
-    // switching slots can leave old contributions visible until the
-    // next registry event arrives.
-    setItems(host.getSlotContributions<T>(slot));
+    if (!host) return;
     return host.subscribeSlot<T>(slot, (next) => {
       setItems(next);
     });

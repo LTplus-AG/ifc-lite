@@ -174,3 +174,33 @@ fn a_depth_limited_walk_stops_early_and_does_not_block_a_full_one() {
     close(&mut source, file, &[10]);
     assert!(source.contains(15), "the full closure still completes");
 }
+
+#[test]
+fn is_absent_tracks_absent_marks_install_overrides_and_reset() {
+    let file = FILE.as_bytes();
+    let index = build_entity_index(file);
+    let preamble = build_sparse_preamble(file, |id| index.get(&id).copied(), &[1], &[]);
+    let mut source = SparseSource::new(preamble);
+
+    assert!(!source.is_absent(777));
+    assert!(!source.is_absent(10));
+    source.mark_absent(&[777, 10]);
+    assert!(source.is_absent(777));
+    assert!(source.is_absent(10));
+
+    // Installing a previously marked-absent id clears its absent state.
+    fetch(&mut source, file, &[10]);
+    assert!(source.contains(10));
+    assert!(!source.is_absent(10));
+    assert!(source.is_absent(777));
+
+    // Walking an installed record transitions its state to WALKED, never ABSENT.
+    close(&mut source, file, &[10]);
+    assert!(!source.is_absent(10));
+    assert!(source.is_absent(777));
+
+    // reset() discards non-preamble state, including absent marks.
+    source.reset();
+    assert!(!source.is_absent(777));
+    assert!(!source.contains(10));
+}

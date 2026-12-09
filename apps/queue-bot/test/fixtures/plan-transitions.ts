@@ -24,6 +24,8 @@ import {
   greenRun,
   job,
   memory,
+  multiBatch,
+  outcomes,
   policy,
   pr,
   run,
@@ -109,6 +111,75 @@ const twoRunningOneQueued = (extra: (m: DoMemory) => void): DoMemory =>
 
 const workflowPr = (over: Parameters<typeof pr>[1] = {}) =>
   pr(1, { changesFiles: ['.github/workflows/test.yml', 'packages/x/src/index.ts'], ...over });
+
+const p4 = pr(4);
+const size3 = policy((p) => {
+  p.batching.maxSize = 3;
+  p.batching.adaptiveBelowFailureRate = 0.15;
+  p.batching.parallel = 3;
+});
+const fallback3 = policy((p) => {
+  p.batching.minSize = 3;
+  p.batching.adaptiveBelowFailureRate = 0.15;
+});
+const parallel2 = policy((p) => (p.batching.parallel = 2));
+const singletonPattern = 'isolated/**';
+const isolatedPaths = policy((p) => (p.singletons.paths = [singletonPattern]));
+const size3WithIsolatedPaths = policy((p) => {
+  p.batching = size3.batching;
+  p.singletons.paths = [singletonPattern];
+});
+const singletonP1 = pr(1, { changesFiles: ['isolated/nested/file.json'] });
+const singletonP2 = pr(2, { changesFiles: ['isolated/file.json'] });
+const ceilingP2 = pr(2, { changesFiles: ['tests/perf-ratchets/ceilings.json'] });
+const trainP1 = pr(1, { headRef: 'changeset-release/main' });
+const trainP2 = pr(2, { headRef: 'changeset-release/main' });
+const hotfixP3 = pr(3, { labels: ['queue', 'queue:hotfix'] });
+
+/** p1..p4 admitted in that order, nothing running. */
+const queuedFour = (extra: (m: DoMemory) => void = () => {}): DoMemory =>
+  memory((m) => {
+    [p1, p2, p3, p4].forEach((p, i) => admitted(m, p, T0 - 240_000 + i * 60_000));
+    extra(m);
+  });
+
+/** b-0001 holds #1, #2, #3 on main, testing; the failure rate allows batches of 3. */
+const batchOfThree = (extra: (m: DoMemory) => void = () => {}): DoMemory =>
+  memory((m) => {
+    [p1, p2, p3].forEach((p, i) => admitted(m, p, T0 - 240_000 + i * 60_000));
+    m.recentOutcomes = outcomes(20);
+    m.batches = [multiBatch('b-0001', [p1, p2, p3])];
+    m.counters.batchSeq = 1;
+    extra(m);
+  });
+
+/** #1 of b-0001 landed as `m1`, and main is there. */
+const mergedFirst = (m: DoMemory): void => {
+  Object.assign(m.batches[0].entries[0], { merged: true, mergeSha: sha('m1') });
+  m.baseSha = sha('m1');
+  delete m.entries['1'];
+};
+
+/** A real (class `pr`) failure of a required check on `tip`. */
+const redRun = (tip: string, runId = 100) =>
+  run(tip, [job(REQUIRED[0], 'failure', { failedStep: 'Run build', logExcerpt: 'Error: build failed', url: 'https://example.invalid/job/9' })], { runId });
+
+/** p1 in b-0001 on main, p2 in b-0002 stacked on it; 20 merged outcomes so a false failure would show. */
+const stackedTwo = (extra: (m: DoMemory) => void = () => {}): DoMemory =>
+  testing((m) => {
+    admitted(m, p2);
+    m.batches.push(structuredClone(b2));
+    m.counters.batchSeq = 2;
+    m.recentOutcomes = outcomes(20);
+    extra(m);
+  });
+
+/** b-0001 (#1, #2, #3) green with #1 merged as `m1`, main there, testing for `minutes` already. */
+const landingSince = (minutes: number) =>
+  batchOfThree((m) => {
+    mergedFirst(m);
+    m.batches[0].testingSince = T0 - minutes * 60_000;
+  });
 
 export const PLAN_FIXTURES: PlanFixture[] = [
   // --- WAITING → admission ------------------------------------------------
@@ -285,14 +356,14 @@ export const PLAN_FIXTURES: PlanFixture[] = [
   // --- parallel stacking -------------------------------------------------
   {
     name: 'parallel 2: the second batch waits until the first tip exists',
-    world: () => world({ prs: [p1, p2], memory: queuedTwo() }),
+    world: () => world({ prs: [p1, p2], policy: parallel2, memory: queuedTwo() }),
     includes: [{ kind: 'buildBatch', prs: [1] }, { kind: 'queueCheck', pr: 2, status: 'queued' }],
     memory: (m) => expect(m.batches.map((b) => b.id)).toEqual(['b-0001']),
   },
   {
     name: 'parallel 2: the second batch stacks on the first tip',
     world: () =>
-      world({ prs: [p1, p2], runs: [], memory: testing((m) => admitted(m, p2)) }),
+      world({ prs: [p1, p2], runs: [], policy: parallel2, memory: testing((m) => admitted(m, p2)) }),
     includes: [
       { kind: 'buildBatch', batchId: 'b-0002', base: b1.refSha, prs: [2] },
       { kind: 'queueCheck', pr: 2, title: 'Building queue/main/b-0002 (1 ahead)' },
@@ -303,7 +374,7 @@ export const PLAN_FIXTURES: PlanFixture[] = [
     world: () =>
       world({
         prs: [p1, p2, p3],
-        policy: policy((p) => (p.batching.parallel = 2)),
+        policy: parallel2,
         memory: testing((m) => {
           admitted(m, p2);
           admitted(m, p3);
@@ -332,13 +403,14 @@ export const PLAN_FIXTURES: PlanFixture[] = [
       { kind: 'queueCheck', pr: 3, title: 'Building queue/main/b-0003 (2 ahead)' },
     ],
   },
-  // --- singletons (ceilings) ---------------------------------------------
+  // --- singletons ---------------------------------------------
   {
     name: 'a singleton at the head waits for the running batch to finish',
     world: () =>
       world({
-        prs: [p1, pr(2, { changesFiles: ['tests/perf-ratchets/ceilings.json'] })],
-        memory: testing((m) => admitted(m, pr(2))),
+        prs: [p1, singletonP2],
+        policy: isolatedPaths,
+        memory: testing((m) => admitted(m, singletonP2)),
       }),
     excludes: ['buildBatch'],
   },
@@ -346,7 +418,8 @@ export const PLAN_FIXTURES: PlanFixture[] = [
     name: 'a singleton runs alone: nothing stacks beside it in the same tick',
     world: () =>
       world({
-        prs: [pr(1, { changesFiles: ['tests/perf-ratchets/x/ceilings.json'] }), p2],
+        prs: [singletonP1, p2],
+        policy: isolatedPaths,
         memory: queuedTwo(),
       }),
     includes: [{ kind: 'buildBatch', prs: [1] }],
@@ -483,21 +556,22 @@ export const PLAN_FIXTURES: PlanFixture[] = [
     excludes: ['mergeEntry', 'eject', 'deleteRef'],
   },
   {
-    name: 'a pending signal on a later entry does not hold the merge of the first',
+    // C-8: a batch that starts landing should finish; a pending signal on any entry holds them all.
+    name: 'a pending signal on a later entry holds the merge of the whole batch, without ejecting',
     world: () =>
       world({
         prs: [p1, pr(2, { checks: { CLA: 'success', 'PR review signal': 'pending', 'PR viewer selection': 'success' } })],
         runs: [greenRun(b1.refSha ?? '')],
         memory: testing((m) => {
           admitted(m, p2);
-          m.batches[0].entries.push({ pr: 2, headSha: p2.headSha, tree: 'tree-b-0001-2', merged: false });
+          m.batches[0] = multiBatch('b-0001', [p1, p2]);
         }),
       }),
     includes: [
-      { kind: 'mergeEntry', pr: 1 },
-      { kind: 'queueCheck', pr: 1, title: expect.stringContaining('Merging from') },
+      { kind: 'queueCheck', pr: 1, title: 'Passed on queue/main/b-0001; waiting to merge with #2' },
+      { kind: 'queueCheck', pr: 2, title: expect.stringContaining('Passed on queue/main/b-0001; waiting to merge: ') },
     ],
-    excludes: ['eject', 'deleteRef'],
+    excludes: ['mergeEntry', 'eject', 'deleteRef'],
   },
   {
     name: 'risk:high added to an admitted PR at the same head asks admit_high_risk again',
@@ -1244,5 +1318,538 @@ export const PLAN_FIXTURES: PlanFixture[] = [
         memory: memory((m) => (m.lastCheck['1'] = { headSha: p1.headSha, status: 'waiting', title: 'Waiting: PR is a draft' })),
       }),
     excludes: ['queueCheck'],
+  },
+  // --- batching (C-8) ----------------------------------------------------
+  {
+    name: 'batching: a batch fills to max_size 3 while the failure rate is low',
+    world: () => world({ prs: [p1, p2, p3, p4], policy: size3, memory: queuedFour((m) => (m.recentOutcomes = outcomes(19, 1))) }),
+    includes: [
+      { kind: 'buildBatch', batchId: 'b-0001', base: MAIN, prs: [1, 2, 3] },
+      { kind: 'queueCheck', pr: 1, status: 'testing', title: 'Building queue/main/b-0001 with #1, #2, #3' },
+      { kind: 'queueCheck', pr: 3, status: 'testing', title: 'Building queue/main/b-0001 with #1, #2, #3' },
+      { kind: 'queueCheck', pr: 4, status: 'queued', title: 'Queued: position 1 of 1' },
+    ],
+    memory: (m) => expect(m.batches.map((b) => b.entries.map((e) => e.pr))).toEqual([[1, 2, 3]]),
+  },
+  {
+    name: 'batching: at the failure-rate threshold (3 of 20 = 15%) batches fall back to min_size 3',
+    world: () => world({ prs: [p1, p2, p3, p4], policy: fallback3, memory: queuedFour((m) => (m.recentOutcomes = outcomes(17, 3))) }),
+    includes: [{ kind: 'buildBatch', batchId: 'b-0001', prs: [1, 2, 3] }],
+    memory: (m) => expect(m.batches.map((b) => b.entries.map((e) => e.pr))).toEqual([[1, 2, 3]]),
+  },
+  {
+    name: 'batching: fewer than 5 outcomes (rate unknown) uses min_size 3',
+    world: () => world({ prs: [p1, p2, p3], policy: fallback3, memory: queuedFour((m) => (m.recentOutcomes = outcomes(4))) }),
+    includes: [{ kind: 'buildBatch', prs: [1, 2, 3] }],
+    memory: (m) => expect(m.batches[0].entries).toHaveLength(3),
+  },
+  {
+    name: 'batching: max_size 1 never batches, whatever the failure rate',
+    world: () => world({ prs: [p1, p2, p3], policy: policy((p) => { p.batching.maxSize = 1; p.batching.minSize = 1; }), memory: queuedFour((m) => (m.recentOutcomes = outcomes(20))) }),
+    includes: [{ kind: 'buildBatch', prs: [1] }],
+    memory: (m) => expect(m.batches[0].entries).toHaveLength(1),
+  },
+  {
+    name: 'batching: a perf-ratchet ceiling PR batches with ordinary PRs',
+    world: () => world({ prs: [p1, ceilingP2, p3], policy: size3, memory: queuedFour((m) => (m.recentOutcomes = outcomes(20))) }),
+    includes: [{ kind: 'buildBatch', prs: [1, 2, 3] }],
+    memory: (m) => expect(m.batches[0].singleton).toBe(false),
+  },
+  {
+    name: 'batching: a singleton is never batched; the batch closes before it and it waits',
+    world: () => world({ prs: [p1, singletonP2, p3], policy: size3WithIsolatedPaths, memory: queuedFour((m) => (m.recentOutcomes = outcomes(20))) }),
+    includes: [{ kind: 'buildBatch', prs: [1] }, { kind: 'queueCheck', pr: 2, status: 'queued' }],
+    memory: (m) => expect(m.batches.map((b) => b.entries.map((e) => e.pr))).toEqual([[1]]),
+  },
+  {
+    name: 'batching: a singleton at the head runs alone',
+    world: () => world({ prs: [singletonP1, p2, p3], policy: size3WithIsolatedPaths, memory: queuedFour((m) => (m.recentOutcomes = outcomes(20))) }),
+    includes: [{ kind: 'buildBatch', prs: [1] }],
+    memory: (m) => expect(m.batches.map((b) => b.entries.map((e) => e.pr))).toEqual([[1]]),
+  },
+  {
+    name: 'batching: a release train is never batched and starts alone on main',
+    world: () => world({ prs: [trainP1, p2, p3], policy: size3, memory: queuedFour((m) => (m.recentOutcomes = outcomes(20))) }),
+    includes: [{ kind: 'buildBatch', base: MAIN, prs: [1] }],
+    memory: (m) => expect(m.batches.map((b) => b.entries.map((e) => e.pr))).toEqual([[1]]),
+  },
+  {
+    name: 'batching: ordinary PRs batch behind the release train but never with it',
+    world: () => world({ prs: [p1, trainP2, p3], policy: size3, memory: queuedFour((m) => (m.recentOutcomes = outcomes(20))) }),
+    // The train outranks both and goes first, alone; the others wait for its tip.
+    includes: [{ kind: 'buildBatch', base: MAIN, prs: [2] }],
+    memory: (m) => expect(m.batches.map((b) => b.entries.map((e) => e.pr))).toEqual([[2]]),
+  },
+  {
+    name: 'batching: a hotfix is batched only with hotfixes, ahead of older normal PRs',
+    world: () => world({ prs: [p1, p2, hotfixP3], policy: size3, memory: queuedFour((m) => (m.recentOutcomes = outcomes(20))) }),
+    includes: [{ kind: 'buildBatch', prs: [3] }],
+    memory: (m) => expect(m.batches.map((b) => b.entries.map((e) => e.pr))).toEqual([[3]]),
+  },
+  {
+    name: 'batching: a held PR is skipped; the batch fills with the ready ones',
+    world: () => world({ prs: [p1, pr(2, { labels: ['queue', 'queue:hold'] }), p3, p4], policy: size3, memory: queuedFour((m) => (m.recentOutcomes = outcomes(20))) }),
+    includes: [{ kind: 'buildBatch', prs: [1, 3, 4] }, { kind: 'queueCheck', pr: 2, status: 'held' }],
+  },
+  {
+    name: 'batching: the next batch of 3 stacks on the first batch tip',
+    world: () =>
+      world({
+        prs: [p1, p2, p3, p4, pr(5), pr(6)],
+        policy: size3,
+        memory: queuedFour((m) => {
+          admitted(m, pr(5));
+          admitted(m, pr(6));
+          m.recentOutcomes = outcomes(20);
+          m.batches = [multiBatch('b-0001', [p1, p2, p3])];
+          m.counters.batchSeq = 1;
+        }),
+      }),
+    includes: [
+      { kind: 'buildBatch', batchId: 'b-0002', base: sha('tip-b-0001'), prs: [4, 5, 6] },
+      { kind: 'queueCheck', pr: 2, title: 'Testing in queue/main/b-0001 with #1, #2, #3' },
+      { kind: 'queueCheck', pr: 5, title: 'Building queue/main/b-0002 with #4, #5, #6 (1 ahead)' },
+    ],
+  },
+  {
+    name: 'batching: a green batch of 3 merges its first entry with that entry’s recorded tree',
+    world: () => world({ prs: [p1, p2, p3], policy: size3, runs: [greenRun(sha('tip-b-0001'))], memory: batchOfThree() }),
+    includes: [
+      { kind: 'mergeEntry', batchId: 'b-0001', pr: 1, headSha: p1.headSha, expectTree: 'tree-b-0001-1' },
+      { kind: 'queueCheck', pr: 1, title: 'Merging from queue/main/b-0001 (1 of 3)' },
+    ],
+    excludes: ['deleteRef', 'eject', 'pause'],
+  },
+  {
+    name: 'batching: a partly merged batch stays valid while main is its last merged entry',
+    world: () =>
+      world({
+        base: { ref: 'main', sha: sha('m1'), tree: 'tree-b-0001-1' },
+        prs: [p2, p3],
+        policy: size3,
+        runs: [greenRun(sha('tip-b-0001'))],
+        memory: batchOfThree((m) => mergedFirst(m)),
+      }),
+    includes: [{ kind: 'mergeEntry', batchId: 'b-0001', pr: 2, expectTree: 'tree-b-0001-2' }],
+    excludes: ['deleteRef', 'pause', 'buildBatch'],
+  },
+  {
+    name: 'batching: the last entry merges with the tested tip tree',
+    world: () =>
+      world({
+        base: { ref: 'main', sha: sha('m2'), tree: 'tree-b-0001-2' },
+        prs: [p3],
+        policy: size3,
+        runs: [greenRun(sha('tip-b-0001'))],
+        memory: batchOfThree((m) => {
+          mergedFirst(m);
+          const b = m.batches[0];
+          Object.assign(b.entries[1], { merged: true, mergeSha: sha('m2') });
+          m.baseSha = sha('m2');
+          delete m.entries['2'];
+        }),
+      }),
+    includes: [{ kind: 'mergeEntry', batchId: 'b-0001', pr: 3, expectTree: 'tree-b-0001-3' }],
+    excludes: ['deleteRef', 'pause'],
+  },
+  {
+    name: 'batching: a last entry whose tree is not the tested tip tree pages and never starts merging',
+    world: () =>
+      world({ prs: [p1, p2, p3], policy: size3, runs: [greenRun(sha('tip-b-0001'))], memory: batchOfThree((m) => (m.batches[0].tipTree = 'tree-other')) }),
+    includes: [{ kind: 'alert', severity: 'page', text: expect.stringContaining('is not the tested tip tree') }],
+    excludes: ['mergeEntry'],
+  },
+  {
+    name: 'batching: main moved outside the queue between two entries: safety pause, page, no further merge',
+    world: () =>
+      world({
+        base: { ref: 'main', sha: sha('rogue'), tree: 'tree-rogue' },
+        prs: [p2, p3],
+        policy: size3,
+        runs: [greenRun(sha('tip-b-0001'))],
+        memory: batchOfThree((m) => mergedFirst(m)),
+      }),
+    includes: [
+      { kind: 'pause', scope: 'safety' },
+      { kind: 'alert', severity: 'page' },
+    ],
+    excludes: ['mergeEntry', 'buildBatch'],
+    memory: (m) => expect(m.pause.safety?.cause).toBe('base-moved'),
+  },
+  {
+    name: 'batching: a partly merged batch whose last merge is no longer main is dropped, never merged further',
+    world: () =>
+      world({
+        // A safety resume adopted a main the batch did not land: the rest must be rebuilt on it.
+        base: { ref: 'main', sha: sha('adopted'), tree: 'tree-adopted' },
+        prs: [p2, p3],
+        policy: size3,
+        runs: [greenRun(sha('tip-b-0001'))],
+        memory: batchOfThree((m) => {
+          mergedFirst(m);
+          m.baseSha = sha('adopted');
+        }),
+      }),
+    includes: [
+      { kind: 'deleteRef', name: 'queue/main/b-0001' },
+      { kind: 'alert', severity: 'info', text: expect.stringContaining('dropped after #1 merged') },
+      { kind: 'buildBatch', batchId: 'b-0002', base: sha('adopted'), prs: [2, 3] },
+    ],
+    excludes: ['mergeEntry', 'eject'],
+  },
+  {
+    name: 'batching: a real failure of a 3-PR batch ejects nobody and retests each PR alone',
+    world: () => world({ prs: [p1, p2, p3, p4], policy: size3, runs: [redRun(sha('tip-b-0001'))], memory: batchOfThree((m) => admitted(m, p4, T0)) }),
+    includes: [
+      { kind: 'deleteRef', name: 'queue/main/b-0001' },
+      { kind: 'alert', severity: 'info', text: expect.stringContaining('retesting #1, then #2, then #3 to find the culprit') },
+      { kind: 'buildBatch', batchId: 'b-0002', base: MAIN, prs: [1] },
+    ],
+    excludes: ['eject', 'mergeEntry'],
+    memory: (m) => {
+      expect(['1', '2', '3'].map((k) => m.entries[k].group)).toEqual(['b-0001/0', 'b-0001/1', 'b-0001/2']);
+      expect(m.entries['4'].group).toBeUndefined();
+      expect(m.recentOutcomes).toEqual(outcomes(20));
+    },
+  },
+  {
+    name: 'batching: a failed batch larger than parallel is halved',
+    world: () => {
+      const five = [p1, p2, p3, p4, pr(5)];
+      return world({
+        prs: five,
+        policy: policy((p) => (p.batching.maxSize = 5)),
+        runs: [redRun(sha('tip-b-0001'))],
+        memory: batchOfThree((m) => {
+          admitted(m, p4);
+          admitted(m, pr(5));
+          m.batches = [multiBatch('b-0001', five)];
+        }),
+      });
+    },
+    includes: [{ kind: 'buildBatch', batchId: 'b-0002', prs: [1, 2, 3] }],
+    excludes: ['eject'],
+    memory: (m) => expect(['1', '2', '3', '4', '5'].map((k) => m.entries[k].group)).toEqual(['b-0001/0', 'b-0001/0', 'b-0001/0', 'b-0001/1', 'b-0001/1']),
+  },
+  {
+    name: 'batching: a bisect group of one that fails is ejected as the culprit',
+    world: () =>
+      world({
+        prs: [p2, p3],
+        policy: size3,
+        runs: [redRun(sha('tip-b-0003'))],
+        memory: memory((m) => {
+          m.recentOutcomes = outcomes(20);
+          for (const [p, g] of [[p2, 'b-0001/1'], [p3, 'b-0001/2']] as const) {
+            admitted(m, p);
+            m.entries[String(p.number)].group = g;
+          }
+          m.batches = [batch('b-0003', p2)];
+          m.counters.batchSeq = 3;
+        }),
+      }),
+    includes: [
+      { kind: 'eject', pr: 2, reason: 'ci-failure' },
+      { kind: 'deleteRef', name: 'queue/main/b-0003' },
+      { kind: 'buildBatch', batchId: 'b-0004', base: MAIN, prs: [3] },
+    ],
+    memory: (m) => {
+      expect(m.recentOutcomes?.at(-1)).toBe('failed');
+      expect(m.entries['2'].group).toBeUndefined();
+    },
+  },
+  {
+    name: 'batching: a conflict on entry 2 ejects only #2 and rebuilds #1 and #3 together',
+    world: () =>
+      world({
+        prs: [p1, p2, p3],
+        policy: size3,
+        memory: batchOfThree((m) =>
+          Object.assign(m.batches[0], { status: 'building', refSha: null, testingSince: null, conflict: { pr: 2, detail: '409 merge conflict' } }),
+        ),
+      }),
+    includes: [
+      { kind: 'eject', pr: 2, reason: 'conflict', evidence: '409 merge conflict' },
+      { kind: 'deleteRef', name: 'queue/main/b-0001' },
+      { kind: 'buildBatch', batchId: 'b-0002', base: MAIN, prs: [1, 3] },
+    ],
+    memory: (m) => {
+      expect(m.entries['2'].ejectedHead).toBe(p2.headSha);
+      expect(m.entries['1'].ejectedHead).toBeNull();
+      expect(m.recentOutcomes).toEqual(outcomes(20));
+    },
+  },
+  {
+    name: 'batching: a head push on entry 2 mid-test drops the batch; #1 and #3 are rebuilt without it',
+    world: () => world({ prs: [p1, pr(2, { headSha: sha('h2new') }), p3], policy: size3, memory: batchOfThree() }),
+    includes: [
+      { kind: 'deleteRef', name: 'queue/main/b-0001' },
+      { kind: 'buildBatch', batchId: 'b-0002', prs: [1, 3] },
+    ],
+    excludes: ['eject'],
+  },
+  // --- stacked failures wait for the batch below (review of #12940) ------
+  {
+    name: 'a stacked batch that fails while the batch below is still testing is kept unjudged: no eject, no outcome',
+    world: () => world({ prs: [p1, p2], runs: [redRun(b2.refSha ?? '', 200)], memory: stackedTwo() }),
+    includes: [{ kind: 'queueCheck', pr: 2, title: 'Failed on queue/main/b-0002; waiting for queue/main/b-0001 below before judging it' }],
+    excludes: ['eject', 'deleteRef', 'rerunFailed', 'requestDecision', 'mergeEntry'],
+    memory: (m) => {
+      expect(m.batches.map((b) => b.id)).toEqual(['b-0001', 'b-0002']);
+      expect(m.recentOutcomes).toEqual(outcomes(20));
+      expect(m.batches[1].failures ?? {}).toEqual({});
+    },
+  },
+  {
+    name: 'once the batch below passes, the stacked failure is judged: the batch below merges, the stacked PR is ejected',
+    world: () => world({ prs: [p1, p2], runs: [greenRun(b1.refSha ?? ''), redRun(b2.refSha ?? '', 200)], memory: stackedTwo() }),
+    includes: [
+      { kind: 'mergeEntry', pr: 1, expectTree: 'tree-b-0001' },
+      { kind: 'eject', pr: 2, reason: 'ci-failure' },
+      { kind: 'deleteRef', name: 'queue/main/b-0002' },
+    ],
+    memory: (m) => expect(m.recentOutcomes?.at(-1)).toBe('failed'),
+  },
+  {
+    name: 'when the batch below fails, the stacked failed batch is dropped without ejecting its PR',
+    world: () => world({ prs: [p1, p2], runs: [redRun(b1.refSha ?? '', 100), redRun(b2.refSha ?? '', 200)], memory: stackedTwo() }),
+    includes: [
+      { kind: 'eject', pr: 1, reason: 'ci-failure' },
+      { kind: 'deleteRef', name: 'queue/main/b-0001' },
+      { kind: 'deleteRef', name: 'queue/main/b-0002' },
+      { kind: 'buildBatch', base: MAIN, prs: [2] },
+    ],
+    memory: (m) => {
+      expect(m.entries['2'].ejectedHead).toBeNull();
+      expect(m.recentOutcomes?.filter((o) => o === 'failed')).toHaveLength(1);
+    },
+  },
+  {
+    name: 'a bisected stack whose bottom single is the culprit ejects only that one, whichever job finishes first',
+    world: () =>
+      world({
+        prs: [p1, p2, p3],
+        policy: size3,
+        // #2's and #3's batches both contain #1 and failed before #1's own run settled.
+        runs: [redRun(sha('tip-b-0003'), 300), redRun(sha('tip-b-0004'), 400)],
+        memory: memory((m) => {
+          m.recentOutcomes = outcomes(20);
+          [p1, p2, p3].forEach((p, i) => {
+            admitted(m, p, T0 - 240_000 + i);
+            m.entries[String(p.number)].group = `b-0001/${i}`;
+          });
+          m.batches = [
+            batch('b-0002', p1),
+            batch('b-0003', p2, { baseSha: sha('tip-b-0002') }),
+            batch('b-0004', p3, { baseSha: sha('tip-b-0003') }),
+          ];
+          m.counters.batchSeq = 4;
+        }),
+      }),
+    excludes: ['eject', 'deleteRef'],
+    memory: (m) => expect(m.batches).toHaveLength(3),
+  },
+  {
+    name: 'a 3-level stack where the bottom is pending, middle passed, and top failed keeps the top unjudged',
+    world: () =>
+      world({
+        prs: [p1, p2, p3],
+        policy: size3,
+        runs: [greenRun(sha('tip-b-0003'), { runId: 300 }), redRun(sha('tip-b-0004'), 400)],
+        memory: memory((m) => {
+          m.recentOutcomes = outcomes(20);
+          [p1, p2, p3].forEach((p, i) => {
+            admitted(m, p, T0 - 240_000 + i);
+            m.entries[String(p.number)].group = `b-0001/${i}`;
+          });
+          m.batches = [
+            batch('b-0002', p1),
+            batch('b-0003', p2, { baseSha: sha('tip-b-0002') }),
+            batch('b-0004', p3, { baseSha: sha('tip-b-0003') }),
+          ];
+          m.counters.batchSeq = 4;
+        }),
+      }),
+    includes: [{ kind: 'queueCheck', pr: 3, title: 'Failed on queue/main/b-0004; waiting for queue/main/b-0003 below before judging it' }],
+    excludes: ['eject', 'deleteRef'],
+    memory: (m) => {
+      expect(m.batches).toHaveLength(3);
+      expect(m.recentOutcomes).toEqual(outcomes(20));
+    },
+  },
+  // --- merge refusals and the timeout while landing ----------------------
+  {
+    name: 'a refused merge inside its backoff is not asked again yet, and the batch is kept',
+    world: () =>
+      world({
+        base: { ref: 'main', sha: sha('m1'), tree: 'tree-b-0001-1' },
+        prs: [p2, p3],
+        policy: size3,
+        runs: [greenRun(sha('tip-b-0001'))],
+        memory: batchOfThree((m) => {
+          mergedFirst(m);
+          m.batches[0].entries[1].mergeRefused = { count: 1, at: T0 - 10_000, detail: 'GitHub refused to merge #2 (405): Base branch was modified' };
+        }),
+      }),
+    includes: [{ kind: 'queueCheck', pr: 2, title: expect.stringContaining('GitHub refused the merge') }],
+    excludes: ['mergeEntry', 'deleteRef'],
+  },
+  {
+    name: 'a refused merge past its backoff is asked again',
+    world: () =>
+      world({
+        base: { ref: 'main', sha: sha('m1'), tree: 'tree-b-0001-1' },
+        prs: [p2, p3],
+        policy: size3,
+        runs: [greenRun(sha('tip-b-0001'))],
+        memory: batchOfThree((m) => {
+          mergedFirst(m);
+          m.batches[0].entries[1].mergeRefused = { count: 1, at: T0 - 31_000, detail: 'GitHub refused to merge #2 (405): Base branch was modified' };
+        }),
+      }),
+    includes: [{ kind: 'mergeEntry', pr: 2, expectTree: 'tree-b-0001-2' }],
+    excludes: ['deleteRef'],
+  },
+  {
+    name: 'after 3 refusals the half-landed batch is dropped at once and its rest rebuilt on main, with an alert',
+    world: () =>
+      world({
+        base: { ref: 'main', sha: sha('m1'), tree: 'tree-b-0001-1' },
+        prs: [p2, p3],
+        policy: size3,
+        runs: [greenRun(sha('tip-b-0001'))],
+        memory: batchOfThree((m) => {
+          mergedFirst(m);
+          m.batches[0].entries[1].mergeRefused = { count: 3, at: T0 - 1_000, detail: 'GitHub refused to merge #2 (422): x' };
+        }),
+      }),
+    includes: [
+      { kind: 'alert', severity: 'info', text: expect.stringContaining('refused to merge #2 from queue/main/b-0001 3 times') },
+      { kind: 'deleteRef', name: 'queue/main/b-0001' },
+      { kind: 'buildBatch', base: sha('m1'), prs: [2, 3] },
+    ],
+    excludes: ['mergeEntry', 'eject'],
+  },
+  {
+    name: 'a batch that has started landing is not timed out between entries',
+    world: () =>
+      world({ base: { ref: 'main', sha: sha('m1'), tree: 'tree-b-0001-1' }, prs: [p2, p3], policy: size3, runs: [greenRun(sha('tip-b-0001'))], memory: landingSince(91) }),
+    includes: [{ kind: 'mergeEntry', pr: 2, expectTree: 'tree-b-0001-2' }],
+    excludes: ['deleteRef', 'alert'],
+  },
+  {
+    name: 'a green batch past the timeout with nothing holding it still starts landing',
+    world: () => world({ prs: [p1, p2, p3], policy: size3, runs: [greenRun(sha('tip-b-0001'))], memory: batchOfThree((m) => (m.batches[0].testingSince = T0 - 91 * 60_000)) }),
+    includes: [{ kind: 'mergeEntry', pr: 1, expectTree: 'tree-b-0001-1' }],
+    excludes: ['deleteRef', 'alert'],
+  },
+  {
+    name: 'a green batch held past grace with nothing merged yet is still rebuilt (no half-landing)',
+    world: () =>
+      world({
+        prs: [p1, pr(2, { checksIncomplete: true }), p3],
+        policy: size3,
+        runs: [greenRun(sha('tip-b-0001'))],
+        memory: batchOfThree((m) => (m.batches[0].testingSince = T0 - 106 * 60_000)),
+      }),
+    includes: [{ kind: 'deleteRef', name: 'queue/main/b-0001' }, { kind: 'alert', severity: 'info', text: expect.stringContaining('grace') }],
+    excludes: ['mergeEntry'],
+  },
+  // --- CodeRabbit review fixes on #12940 ---------------------------------
+  {
+    name: 'merge refusals: 3 refusals drop the batch even while another entry has a pending PR signal',
+    world: () =>
+      world({
+        base: { ref: 'main', sha: sha('m1'), tree: 'tree-b-0001-1' },
+        prs: [p2, pr(3, { checksIncomplete: true })],
+        policy: size3,
+        runs: [greenRun(sha('tip-b-0001'))],
+        memory: batchOfThree((m) => {
+          mergedFirst(m);
+          m.batches[0].entries[1].mergeRefused = { count: 3, at: T0 - 1_000, detail: 'GitHub refused to merge #2 (422): x' };
+        }),
+      }),
+    includes: [
+      { kind: 'alert', severity: 'info', text: expect.stringContaining('refused to merge #2 from queue/main/b-0001 3 times') },
+      { kind: 'deleteRef', name: 'queue/main/b-0001' },
+      { kind: 'buildBatch', base: sha('m1'), prs: [2] },
+      { kind: 'queueCheck', pr: 3, status: 'waiting', title: 'Waiting: check results could not be read in full' },
+    ],
+    excludes: ['mergeEntry', 'eject'],
+  },
+  {
+    name: 'batching: a PR touching .github/queue-bot.yml is a singleton and runs alone',
+    world: () => {
+      const policyPr1 = pr(1, { changesFiles: ['.github/queue-bot.yml'] });
+      return world({ prs: [policyPr1, p2, p3], policy: size3, memory: queuedFour((m) => (m.recentOutcomes = outcomes(20))) });
+    },
+    includes: [{ kind: 'buildBatch', batchId: 'b-0001', base: MAIN, prs: [1] }],
+    memory: (m) => {
+      expect(m.batches).toHaveLength(1);
+      expect(m.batches[0].singleton).toBe(true);
+      expect(m.batches[0].entries.map((e) => e.pr)).toEqual([1]);
+    },
+  },
+  {
+    name: 'batching: a batch closes before a .github/queue-bot.yml PR instead of pulling it in',
+    world: () => {
+      const policyPr2 = pr(2, { changesFiles: ['.github/queue-bot.yml'] });
+      return world({ prs: [p1, policyPr2, p3], policy: size3, memory: queuedFour((m) => (m.recentOutcomes = outcomes(20))) });
+    },
+    includes: [{ kind: 'buildBatch', batchId: 'b-0001', prs: [1] }, { kind: 'queueCheck', pr: 2, status: 'queued' }],
+    memory: (m) => expect(m.batches.map((b) => b.entries.map((e) => e.pr))).toEqual([[1]]),
+  },
+  {
+    name: 'conflict prefix check: when entry 1 is held before the next tick, entry 2 conflict drops and rebuilds without ejecting #2',
+    world: () =>
+      world({
+        prs: [pr(1, { labels: ['queue', 'queue:hold'] }), p2, p3],
+        policy: size3,
+        memory: batchOfThree((m) =>
+          Object.assign(m.batches[0], { status: 'building', refSha: null, testingSince: null, conflict: { pr: 2, detail: '409 merge conflict' } }),
+        ),
+      }),
+    includes: [
+      { kind: 'deleteRef', name: 'queue/main/b-0001' },
+      { kind: 'buildBatch', batchId: 'b-0002', base: MAIN, prs: [2, 3] },
+    ],
+    excludes: ['eject'],
+    memory: (m) => expect(m.entries['2'].ejectedHead).toBeNull(),
+  },
+  {
+    name: 'conflict prefix check: when the batch base moved, the conflict does not eject #2',
+    world: () =>
+      world({
+        base: { ref: 'main', sha: sha('m2'), tree: 'tree-m2' },
+        prs: [p1, p2, p3],
+        policy: size3,
+        memory: batchOfThree((m) => {
+          m.baseSha = sha('m2');
+          Object.assign(m.batches[0], { baseSha: sha('oldbase'), status: 'building', refSha: null, testingSince: null, conflict: { pr: 2, detail: '409 merge conflict' } });
+        }),
+      }),
+    includes: [
+      { kind: 'deleteRef', name: 'queue/main/b-0001' },
+      { kind: 'buildBatch', batchId: 'b-0002', base: sha('m2'), prs: [1, 2, 3] },
+    ],
+    excludes: ['eject'],
+    memory: (m) => expect(m.entries['2'].ejectedHead).toBeNull(),
+  },
+  {
+    name: 'base branch: a labelled PR targeting a non-main branch waits and is never admitted',
+    world: () => world({ prs: [pr(1, { baseRef: 'feature/other' })] }),
+    includes: [{ kind: 'queueCheck', pr: 1, status: 'waiting', title: 'Waiting: targets feature/other, not main' }],
+    excludes: ['requestDecision', 'buildBatch'],
+  },
+  {
+    name: 'base branch: an active batch PR retargeted away from main drops the batch without ejecting and does not rebuild it',
+    world: () => world({ prs: [pr(1, { baseRef: 'feature/other' }), p2], policy: size3, memory: batchOfThree((m) => (m.batches[0].entries = m.batches[0].entries.slice(0, 2))) }),
+    includes: [
+      { kind: 'deleteRef', name: 'queue/main/b-0001' },
+      { kind: 'queueCheck', pr: 1, status: 'waiting', title: 'Waiting: targets feature/other, not main' },
+      { kind: 'buildBatch', batchId: 'b-0002', base: MAIN, prs: [2] },
+    ],
+    excludes: ['eject'],
+    memory: (m) => expect(m.entries['1'].ejectedHead).toBeNull(),
   },
 ];

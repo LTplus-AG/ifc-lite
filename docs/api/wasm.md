@@ -424,7 +424,7 @@ clearPrePassCache(): void;
 
 The global instance plan is opt-in; nothing changes until it is installed.
 
-- `setGlobalKeyPlanning(true)` makes the streaming pre-pass plan repeated content. Before the first dispatch it emits a `global-key-plan` event (`keys`, `plannedJobs`). From then on every `jobs` event carries a `planIndex` column, one entry per job, with `0xffffffff` for an unplanned job.
+- `setGlobalKeyPlanning(true)` makes the streaming pre-pass plan repeated content. Before the first dispatch it emits a `global-key-plan` event (`keys`, `plannedJobs`). From then on every `jobs` event carries a `planIndex` column, one entry per job, with `0xffffffff` for an unplanned job. The plan is built in doubling stages so the first wave never waits on hashing the whole model: the first wave is planned from its own keys, and each key keeps the dense plan index it was assigned when its count reached the gate (keys that reach it in the same stage get distinct indices). The `global-key-plan` counts are therefore the first wave's (provisional); a `global-key-plan-complete` event (`keys`, `plannedJobs`, `firstWaveMs`, `planMs`) after the last planned `jobs` event carries the final counts. Type-geometry `jobs` (unplanned, when type geometry is on) may still follow it, so do not treat it as the end of the jobs; `complete` is. `planIndex` is authoritative throughout. A model with more than 200,000 occurrence jobs (type-geometry jobs do not count) is not planned (serial hashing would hold back its dispatch): its jobs are emitted exactly as with key planning off (no plan events, no `planIndex`), and its `prepass-columns` event carries `globalPlanSkipped: 'job-cap'`, so a host leaves the plan unarmed.
 - The `prepass-columns` event always carries `mappedInstanceCounts`, the model-wide `IfcMappedItem` count per `mappedInstancePlan` entry.
 - To install the plan, a worker passes both columns to `setGlobalInstancePlan`, then calls `addGlobalKeyPlan` with each chunk's planned job ids and indices.
 - With the plan installed, `processGeometryBatchPartitioned*` meshes exactly as without it, so flat meshes and geometry fingerprints are unchanged. It instances the planned geometry whatever the batch holds.
@@ -728,12 +728,13 @@ type PrePassEvent =
   // `geometry-parallel.ts`).
   | { type: 'entity-index'; ids: Uint32Array; starts: Uint32Array; lengths: Uint32Array }
   | { type: 'styles'; styleIds: Uint32Array; styleColors: Uint8Array; voidKeys: Uint32Array; voidCounts: Uint32Array; voidValues: Uint32Array }
-  | { type: 'prepass-columns'; referencedRepmaps: Uint32Array; instantiatedTypeIds: Uint32Array; mappedInstancePlan: Uint32Array; mappedInstanceCounts: Uint32Array; mliElementIds: Uint32Array }
-  | { type: 'global-key-plan'; keys: number; plannedJobs: number }    // only under setGlobalKeyPlanning(true)
+  | { type: 'prepass-columns'; referencedRepmaps: Uint32Array; instantiatedTypeIds: Uint32Array; mappedInstancePlan: Uint32Array; mappedInstanceCounts: Uint32Array; mliElementIds: Uint32Array; globalPlanSkipped?: 'job-cap' }   // globalPlanSkipped: key planning requested past the job cap
+  | { type: 'global-key-plan'; keys: number; plannedJobs: number }    // only under setGlobalKeyPlanning(true): before the first `jobs`, the first wave's counts
+  | { type: 'global-key-plan-complete'; keys: number; plannedJobs: number; firstWaveMs: number; planMs: number }   // only under setGlobalKeyPlanning(true): after the last planned `jobs`, the final counts
   | { type: 'sparse-facts'; preamble: Uint8Array; inverseTargets: Uint32Array; inverseReferrers: Uint32Array; unsupported?: string };   // after entity-index, only under setEmitSparseFacts(true); `unsupported` names why the file needs the whole-file path
 ```
 
-The auxiliary events (`entity-index`, `styles`, `prepass-columns`, `global-key-plan` when key planning is on, and `sparse-facts` when `setEmitSparseFacts(true)` is set) carry the scanned entity index, style colours, and pre-pass column data. Type the callback against the full union above so exhaustive handling does not silently miss them.
+The auxiliary events (`entity-index`, `styles`, `prepass-columns`, `global-key-plan` and `global-key-plan-complete` when key planning is on, and `sparse-facts` when `setEmitSparseFacts(true)` is set) carry the scanned entity index, style colours, and pre-pass column data. Type the callback against the full union above so exhaustive handling does not silently miss them.
 
 ## Error Handling
 
@@ -833,6 +834,7 @@ does not build the `bundler`, `nodejs` or `no-modules` targets.
 | Diff (`@ifc-lite/wasm/diff`) | `packages/wasm/pkg-diff/` | Always (separate crate `rust/diff-wasm`) |
 | Rhino scene (`@ifc-lite/wasm/rhino`) | `packages/wasm/pkg-rhino/` | Always (separate crate `rust/rhino-wasm`) |
 | GeoParquet (`@ifc-lite/wasm/geoparquet`) | `packages/wasm/pkg-geoparquet/` | Always (separate crate `rust/geoparquet-wasm`) |
+| Semantic rules (`@ifc-lite/wasm/semantic`) | `packages/wasm/pkg-semantic/` | Always (separate crate `rust/semantic-wasm`, fuel-metered & memory-capped) |
 
 The published `@ifc-lite/wasm/retained` subpath ships only the loader
 (`retained.js`) and its types, not the engine. Build `pkg-retained` with

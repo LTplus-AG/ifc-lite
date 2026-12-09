@@ -81,7 +81,7 @@ export function ExtensionDockHost({ slot, className }: ExtensionDockHostProps) {
             <TabsTrigger
               key={tabId(c)}
               value={tabId(c)}
-              className="shrink-0 rounded-none px-3 py-1.5 text-xs font-medium border-b-2 border-transparent bg-transparent shadow-none transition-colors data-[state=active]:border-primary data-[state=active]:text-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none"
+              className="h-auto shrink-0 px-3 py-1.5"
               title={`${c.payload.title} — ${c.extensionId}`}
             >
               {c.payload.title}

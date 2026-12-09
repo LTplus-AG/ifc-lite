@@ -20,7 +20,7 @@ All crates live in one Cargo workspace (versioned together, MPL-2.0 licensed):
 | `ifc-lite-landxml` | `rust/landxml` | [docs.rs](https://docs.rs/ifc-lite-landxml) | Bounded pull-parser ingestion for LandXML terrain sources |
 | `ifc-lite-geometry-runtime` | `rust/geometry-runtime` | [docs.rs](https://docs.rs/ifc-lite-geometry-runtime) | Explicit isolated native geometry worker client (opt-in, source-only) |
 
-The crates above are the ones `pnpm release:crates` publishes (`scripts/lib/crates-io.mjs`). The workspace also holds `apps/server` (`ifc-lite-server`) and crates that are not published to crates.io: `ifc-lite-cache`, `ifc-lite-diff`, `ifc-lite-diff-wasm`, `ifc-lite-rhino-wasm`, `ifc-lite-git`, `ifc-lite-cloud-import`, `ifc-lite-imported-geometry`, `ifc-lite-retained-native`, `ifc-lite-testkit` and `ifc-lite-param` (reference evaluator skeleton, not yet on crates.io).
+The crates above are the ones `pnpm release:crates` publishes (`scripts/lib/crates-io.mjs`). The workspace also holds `apps/server` (`ifc-lite-server`) and crates that are not published to crates.io: `ifc-lite-cache`, `ifc-lite-diff`, `ifc-lite-diff-wasm`, `ifc-lite-rhino-wasm`, `ifc-lite-git`, `ifc-lite-cloud-import`, `ifc-lite-imported-geometry`, `ifc-lite-retained-native` and `ifc-lite-testkit`.
 
 The Python bindings (`rust/python`, PyPI package `ifclite-geom`) are excluded from the workspace and documented on the [Python API page](python.md).
 
@@ -1074,6 +1074,9 @@ checked on the declared size before inflating and again on the bytes read;
 `IFCZIP_MAX_MODEL_BYTES` is the TypeScript loader's 4 GiB. `process` cannot
 fail, and the calls after it need the same bytes, so the unwrap stays a step
 of its own. The `ifczip` feature is on by default and not built for wasm32.
+`ifc-lite-export`, `ifc-lite-ffi` and `ifc-lite-wasm` depend on this crate
+with default features off, so a build reaching it only through them has no
+`ifczip`; `ifc-lite-export`'s `ifczip` feature turns it back on.
 
 The worked example below is the crate-level doctest
 (`rust/processing/src/worked_example.md`, included by `src/lib.rs`), compiled
@@ -1606,6 +1609,7 @@ gltf-textures = ["dep:png"] # textured glTF/GLB export (TEXCOORD_0 + PNG images)
 cityjson = ["dep:i_overlay"] # CityJSON writer; the engine wasm leaves it out, rust/rhino-wasm enables it
 parquet-bos = [...]   # Parquet/.bos export (arrow + parquet + zip + cityjson; not wasm32-safe)
 observability = [...] # surface faceted-brep phase timing for profiling examples
+ifczip = [...]        # turn on ifc-lite-processing's `ifczip` (unwrap_ifczip; pulls in zip)
 ```
 
 ---

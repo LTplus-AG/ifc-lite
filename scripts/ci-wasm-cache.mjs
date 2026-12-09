@@ -68,24 +68,25 @@ export const OUTPUT_DIRS = [
   'packages/wasm/pkg-diff',
   'packages/wasm/pkg-rhino',
   'packages/wasm/pkg-geoparquet',
+  'packages/wasm/pkg-semantic',
   'packages/wasm/pkg-diff-decode-test',
 ];
 const MANIFEST_DIR = '.ci-wasm-cache';
 export const MANIFEST = `${MANIFEST_DIR}/manifest.json`;
 export const CACHE_PATHS = [...OUTPUT_DIRS, MANIFEST_DIR];
-/** A record without these is not a build, whatever else it holds. */
-const pkgOutputs = (dir, stem, dts = true) => [
-  `packages/wasm/${dir}/${stem}_bg.wasm`,
-  `packages/wasm/${dir}/${stem}.js`,
-  ...(dts ? [`packages/wasm/${dir}/${stem}.d.ts`] : []),
+const WASM_BUNDLES = [
+  ['packages/wasm/pkg', 'ifc-lite'],
+  ['packages/wasm/pkg-extras', 'ifc-lite-extras'],
+  ['packages/wasm/pkg-diff', 'ifc-lite-diff'],
+  ['packages/wasm/pkg-rhino', 'ifc-lite-rhino'],
+  ['packages/wasm/pkg-geoparquet', 'ifc-lite-geoparquet'],
+  ['packages/wasm/pkg-semantic', 'ifc-lite-semantic'],
 ];
+/** A record without these is not a build, whatever else it holds. */
 export const REQUIRED_OUTPUTS = [
-  ...pkgOutputs('pkg', 'ifc-lite'),
-  ...pkgOutputs('pkg-extras', 'ifc-lite-extras'),
-  ...pkgOutputs('pkg-diff', 'ifc-lite-diff'),
-  ...pkgOutputs('pkg-rhino', 'ifc-lite-rhino'),
-  ...pkgOutputs('pkg-geoparquet', 'ifc-lite-geoparquet'),
-  ...pkgOutputs('pkg-diff-decode-test', 'ifc-lite-diff', false),
+  ...WASM_BUNDLES.flatMap(([dir, name]) => [`${dir}/${name}_bg.wasm`, `${dir}/${name}.js`, `${dir}/${name}.d.ts`]),
+  'packages/wasm/pkg-diff-decode-test/ifc-lite-diff_bg.wasm',
+  'packages/wasm/pkg-diff-decode-test/ifc-lite-diff.js',
 ];
 
 export function normalizeMode(raw) {

@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@ifc-lite/data": "^7.1.0",
-    "@ifc-lite/geometry": "^10.0.0",
+    "@ifc-lite/geometry": "^9.0.1",
     "@ifc-lite/parser": "^11.2.0",
     "three": "^0.187.0"
   },

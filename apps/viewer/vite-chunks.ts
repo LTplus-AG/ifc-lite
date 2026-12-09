@@ -28,6 +28,14 @@ export function legacyManualChunk(id: string): string | undefined {
   return undefined;
 }
 
+/** Keep cache codecs lazy when eager code reaches the package via source fingerprints. */
+export const cacheIoChunkGroup = {
+  name: 'ifc-cache-io',
+  priority: 50,
+  includeDependenciesRecursively: false,
+  test: /\/packages\/cache\/src\/(?:reader|writer|adapt|sections\/(?!instanced-shards)[^/]+|workers\/geometry-compression-client)\.(?:ts|js)$/,
+};
+
 /**
  * tslib's helpers are shared by eager code (Radix's scroll lock) and by lazy
  * vendors (cesium via @swc/helpers, apache-arrow). Left unclaimed, the
@@ -59,6 +67,30 @@ export const quickjsRuntimeChunkGroup = {
   priority: 50,
   includeDependenciesRecursively: false,
   test: /\/node_modules\/(?:\.pnpm\/[^/]+\/node_modules\/)?(?:quickjs-emscripten-core\/dist\/(?!index\.mjs$)[^/]+\.mjs$|@jitl\/quickjs-ffi-types\/)/,
+};
+
+/**
+ * Request validation and defaults for `bim.semantic.evaluate`, loaded only when
+ * an extension invokes the capability. Claimed before the recursive `sandbox`
+ * group so it stays off the eager startup bundle.
+ */
+export const semanticRulesChunkGroup = {
+  name: 'sandbox-semantic-rules',
+  priority: 50,
+  includeDependenciesRecursively: false,
+  test: /\/packages\/sandbox\/(?:src|dist)\/semantic-rules\.(?:ts|js)$/,
+};
+
+/**
+ * QuickJS bridge runtime and TypeScript transpiler for the sandbox, loaded
+ * only when a sandbox initializes or evaluates a script. Claimed before the
+ * recursive `sandbox` group so they stay off the eager startup bundle.
+ */
+export const sandboxRuntimeChunkGroup = {
+  name: 'sandbox-runtime',
+  priority: 50,
+  includeDependenciesRecursively: false,
+  test: /\/packages\/sandbox\/(?:src|dist)\/(?:transpile|bridge|bridge-runtime|bridge-async|bridge-marshal|bridge-unmarshal|script-surfaces)\.(?:ts|js)$/,
 };
 
 /**
@@ -115,12 +147,25 @@ export const stepExportChunkGroup = {
     '/packages/export/src/(?:',
     'schema-conver[^/]*|schema-style-flatten|generated/ifc(?:2x3|4)-required-slots',
     '|schema-calendar-date(?:s|-values)|schema-value-form-policy|schema-ifc2x3-(?:placements|style-assignments)',
-    '|step-(?:collection|exporter|header|internal-pset-ids|native-set-record|overlay-entities|pass-builder',
-    '|property-set[^/]*|pset-copy-on-write|retype-type-link|shared-atom-retention|source-iteration|type-owned-quantities)',
-    '|anonymize-export|ifc5-exporter|merged-bake|schema-untranslatable|section-export',
+    '|step-(?:collection|exporter|header|internal-pset-ids|native-set-record|overlay-entities|pass-builder|pass-source-conversion',
+    '|property-set[^/]*|pset-copy-on-write|retype-type-link|shared-atom-retention|source-(?:iteration|property|save)|type-owned-quantities)',
+    '|anonymize-export|ifc5-(?:exporter|step-roundtrip|step-scan|step-prune|step-ambiguous|ifcx-restore)|ifcx-(?:to-step|step-native(?:-helpers)?)|merged-bake|schema-untranslatable|section-export',
     '|schema-structural-varying-effective|schema-project-time-unit|schema-work-control-durations',
     ')\\.(?:ts|js)$',
   ].join('')),
+};
+
+/**
+ * Claim lazy 2D section/elevation generators, level markers, and SVG/DXF
+ * exporters before the recursive `drawing-2d` group (shared by eager startup
+ * DXF underlay, XML escaping and paper/scale helpers), keeping them off the
+ * startup eager path.
+ */
+export const drawing2dLevelMarkersChunkGroup = {
+  name: 'drawing-2d-export',
+  priority: 50,
+  includeDependenciesRecursively: false,
+  test: /\/packages\/drawing-2d\/(?:src|dist)\/(?:level-markers|svg-level-markers|dxf-level-markers|svg-exporter|dxf-exporter|drawing-generator|drawing-session)\.(?:ts|js)$/,
 };
 
 /** A non-recursive group that claims exactly these `apps/viewer/src` modules (`.ts`, no query). */

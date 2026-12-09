@@ -24,6 +24,7 @@ describe('PR mapping', () => {
     const s = toPrState(rawPr(7));
     expect(s).toMatchObject({
       number: 7,
+      baseRef: 'main',
       headRef: 'feat/7',
       headRepoIsFork: false,
       draft: false,
@@ -33,12 +34,22 @@ describe('PR mapping', () => {
       reviewPostedAtHead: true,
       changesFiles: ['packages/x/src/a.ts'],
     });
+    expect(toPrState(rawPr(7, { baseRefName: 'release/v2' })).baseRef).toBe('release/v2');
     expect(s.checks).toEqual({ CLA: 'success', 'PR review signal': 'success', 'Review posted': 'success', 'PR viewer selection': 'success' });
   });
 
   it('asks GitHub for check-run start times in both context queries', () => {
-    expect(buildWorldQuery({ labels: ['queue'], extraPrs: [], controlIssue: 0, firstPage: true, pageSize: 5 })).toContain('... on CheckRun { databaseId name status conclusion startedAt completedAt }');
+    const q = buildWorldQuery({ labels: ['queue'], extraPrs: [], controlIssue: 0, firstPage: true, pageSize: 5 });
+    expect(q).toContain('... on CheckRun { databaseId name status conclusion startedAt completedAt }');
+    expect(q).toContain('reviewDecision');
     expect(CONTEXTS_PAGE_QUERY).toContain('... on CheckRun { databaseId name status conclusion startedAt completedAt }');
+  });
+
+  it('maps CHANGES_REQUESTED reviewDecision to changesRequested without flagging clean verdicts', () => {
+    expect(toPrState(rawPr(1, { reviewDecision: 'CHANGES_REQUESTED' })).changesRequested).toBe(true);
+    for (const reviewDecision of ['APPROVED', 'REVIEW_REQUIRED', null, undefined] as const) {
+      expect(toPrState(rawPr(1, { reviewDecision })).changesRequested).toBeUndefined();
+    }
   });
 
   it('binds Review posted to the current head only', () => {
@@ -105,7 +116,7 @@ describe('workflow approval and comment heads', () => {
   it('binds the latest /queue approve-workflows to the head only when it came after that head was pushed', () => {
     // The fixture head was pushed (first check suite) at 10:00.
     const after = rawPr(4, { comments: { nodes: [comment(1, '/queue approve-workflows', '2026-12-01T10:05:00Z')] } });
-    expect(workflowApproval(after, 0)).toEqual({ by: 'louistrue', atHeadSha: after.headRefOid, grokRun: null });
+    expect(workflowApproval(after, 0)).toEqual({ by: 'louistrue', atHeadSha: after.headRefOid, grokRun: null, commentId: 1 });
     const before = rawPr(4, { comments: { nodes: [comment(1, '/queue approve-workflows', '2026-12-01T09:55:00Z')] } });
     expect(workflowApproval(before, 0)?.atHeadSha).toBe('');
   });
@@ -144,6 +155,7 @@ describe('workflow approval and comment heads', () => {
 describe('buildWorldQuery', () => {
   it('fetches batch PRs and the control issue on the first page only', () => {
     const first = buildWorldQuery({ labels: ['queue', 'mergify-trial'], extraPrs: [12, 15], controlIssue: 9, firstPage: true, pageSize: 25 });
+    expect(first).toContain('baseRefName');
     expect(first).toContain('labels: ["queue", "mergify-trial"]');
     expect(first).toContain('pr12: pullRequest(number: 12)');
     expect(first).toContain('control: issue(number: 9)');

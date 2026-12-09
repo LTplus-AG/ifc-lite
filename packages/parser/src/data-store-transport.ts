@@ -45,6 +45,7 @@ import { asSourceBytes, type IfcSourceBytes } from './source-bytes.js';
 import type { IfcDataStore, EntityByIdIndex } from './columnar-parser.js';
 import { attachDataStoreAccessors } from './data-store-accessors.js';
 import type { GeoreferenceInfo } from './georef-extractor.js';
+import { LazyByTypeMap } from './lazy-by-type-map.js';
 
 export type { CompactEntityIndexColumns };
 
@@ -343,11 +344,16 @@ function sumBytes(payload: DataStoreTransport): number {
 export function toTransport(
   store: IfcDataStore,
   indexOverride?: DataStoreTransport['entityIndex'],
+  omitOnDemandMaps?: boolean,
 ): DataStoreTransportEnvelope {
   const byTypeEntries: Array<[string, number[]]> = [];
-  // @raw-entity-enumeration-ok Worker transport copies the parsed source index before live edits exist.
-  for (const [key, value] of indexOverride ? [] : store.entityIndex.byType) {
-    byTypeEntries.push([key, [...value]]);
+  if (!indexOverride) {
+    // @raw-entity-enumeration-ok Worker transport copies the parsed source index before live edits exist.
+    const byType = store.entityIndex.byType;
+    if (byType instanceof LazyByTypeMap) byType.materializeAll();
+    for (const [key, value] of byType) {
+      byTypeEntries.push([key, [...value]]);
+    }
   }
 
   // @raw-entity-enumeration-ok Worker transport requires parsed compact source-index columns.
@@ -388,22 +394,22 @@ export function toTransport(
       ? spatialHierarchyToColumns(store.spatialHierarchy)
       : undefined,
 
-    onDemandPropertyMap: store.onDemandPropertyMap
+    onDemandPropertyMap: !omitOnDemandMaps && store.onDemandPropertyMap
       ? [...store.onDemandPropertyMap.entries()].map(([k, v]) => [k, [...v]])
       : [],
-    onDemandQuantityMap: store.onDemandQuantityMap
+    onDemandQuantityMap: !omitOnDemandMaps && store.onDemandQuantityMap
       ? [...store.onDemandQuantityMap.entries()].map(([k, v]) => [k, [...v]])
       : [],
-    onDemandClassificationMap: store.onDemandClassificationMap
+    onDemandClassificationMap: !omitOnDemandMaps && store.onDemandClassificationMap
       ? [...store.onDemandClassificationMap.entries()].map(([k, v]) => [k, [...v]])
       : [],
-    onDemandMaterialMap: store.onDemandMaterialMap
+    onDemandMaterialMap: !omitOnDemandMaps && store.onDemandMaterialMap
       ? [...store.onDemandMaterialMap.entries()]
       : [],
     resolvedMaterials: store.resolvedMaterials
       ? [...store.resolvedMaterials].map(([owner, defs]) => [owner, [...defs]])
       : undefined,
-    onDemandDocumentMap: store.onDemandDocumentMap
+    onDemandDocumentMap: !omitOnDemandMaps && store.onDemandDocumentMap
       ? [...store.onDemandDocumentMap.entries()].map(([k, v]) => [k, [...v]])
       : [],
   };

@@ -1,0 +1,14 @@
+{
+  "id": "147305301972",
+  "runId": 48014046550,
+  "date": "2026-12-08",
+  "queuePr": 12518,
+  "job": "Node guards",
+  "failedStep": "Verify packed developer workflows",
+  "conclusion": "failure",
+  "logExcerpt": "[packed consumer] @ifc-lite/regex-guard@0.3.0\n[packed consumer] @ifc-lite/rules@0.8.14\n[packed consumer] @ifc-lite/sdk@11.2.0\n[packed consumer] @ifc-lite/spatial@1.16.2\n[packed consumer] @ifc-lite/wasm@16.0.0\n[packed consumer] @ifc-lite/wasm-lifecycle@0.3.0\nfile://<repo>/scripts/consumer/packed-packages.mjs:21\n  if (result.error || result.status !== 0) throw new Error(\n                                                 ^\n\nError: npm failed (1): npm error code E404\nnpm error 404 Not Found - GET https://registry.npmjs.org/vite/-/vite-8.4.2.tgz - Not found\nnpm error 404\nnpm error 404  'vite@https://registry.npmjs.org/vite/-/vite-8.4.2.tgz' is not in this registry.\nnpm error 404\nnpm error 404 Note that you can also install from a\nnpm error 404 tarball, folder, http url, or git url.\nnpm error A complete log of this run can be found in: <npm-cache>/_logs/2026-12-08T08_05_38_071Z-debug-0.log\n\n\n    at run (file://<repo>/scripts/consumer/packed-packages.mjs:21:50)\n    at file://<repo>/scripts/check-packed-workflows.mjs:37:3\n    at ModuleJob.run (node:internal/modules/esm/module_job:343:25)\n    at async onImport.tracePromise.__proto__ (node:internal/modules/esm/loader:681:26)\n    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:117:5) {\n  [cause]: undefined\n}\n\nNode.js v22.23.5\n ELIFECYCLE  Command failed with exit code 1.\n##[error]Process completed with exit code 1.",
+  "aggregate": null,
+  "label": "infra",
+  "reason": "npm returned a tarball 404 about three minutes after vite 8.4.2 was published. The same public tarball later returned HTTP 200.",
+  "evidence": "npm publish time 08:02:45.290Z and job fetch failure at 08:05:50Z; queue/main/b-0124"
+}

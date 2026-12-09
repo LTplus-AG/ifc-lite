@@ -7,7 +7,7 @@ import { realpathSync } from 'node:fs';
 import path from 'node:path';
 
 export const NPM_REGISTRY = 'https://registry.npmjs.org/';
-const WASM_ALLOWED = new Set(['pkg/ifc-lite_bg.wasm', 'pkg-extras/ifc-lite-extras_bg.wasm', 'pkg-diff/ifc-lite-diff_bg.wasm', 'pkg-rhino/ifc-lite-rhino_bg.wasm', 'pkg-geoparquet/ifc-lite-geoparquet_bg.wasm']);
+const WASM_ALLOWED = new Set(['pkg/ifc-lite_bg.wasm', 'pkg-extras/ifc-lite-extras_bg.wasm', 'pkg-diff/ifc-lite-diff_bg.wasm', 'pkg-rhino/ifc-lite-rhino_bg.wasm', 'pkg-geoparquet/ifc-lite-geoparquet_bg.wasm', 'pkg-semantic/ifc-lite-semantic_bg.wasm']);
 const BINARY_EXT = /\.(node|so|dylib|dll|exe|a|o|rlib)$/i;
 const SDK_PATH = /(^|\/)(smlib|usd-brep|sdk)\//i;
 const SDK_FILE = /ifclite_smlib|smlib.*\.(wasm|node|so)$/i;

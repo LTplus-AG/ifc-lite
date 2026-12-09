@@ -8,7 +8,9 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { parsePolicy, type QueuePolicy } from '../src/core/policy.js';
+import { parse as parseYaml } from 'yaml';
+
+import { parsePolicyData, type QueuePolicy } from '../src/core/policy.js';
 import {
   emptyMemory,
   type BatchMemory,
@@ -22,7 +24,17 @@ import {
 const here = dirname(fileURLToPath(import.meta.url));
 export const POLICY_PATH = join(here, '..', '..', '..', '.github', 'queue-bot.yml');
 export const POLICY_TEXT = readFileSync(POLICY_PATH, 'utf8');
-export const POLICY: QueuePolicy = parsePolicy(POLICY_TEXT);
+/** Keep the shared fixture loadable when the revert oracle restores the old parser. */
+export function rawFixturePolicy(): Record<string, unknown> {
+  const data = parseYaml(POLICY_TEXT) as Record<string, unknown>;
+  const batching = data.batching as Record<string, unknown>;
+  delete batching.min_size;
+  // Pin the adaptive threshold so batch-size tests don't follow production tuning.
+  batching.adaptive_below_failure_rate = 0.3;
+  return data;
+}
+
+export const POLICY: QueuePolicy = parsePolicyData(rawFixturePolicy());
 
 export const T0 = Date.UTC(2026, 11, 1, 9, 0, 0);
 export const MAIN = 'main0000000000000000000000000000000000000';
@@ -84,6 +96,20 @@ export function batch(id: string, p: PrState, over: Partial<BatchMemory> = {}): 
     conflict: null,
     ...over,
   };
+}
+
+/**
+ * A batch of several PRs: entry i's tree is `tree-<id>-<i+1>`, and the last
+ * one is the tip tree CI tested.
+ */
+export function multiBatch(id: string, prs: readonly PrState[], over: Partial<BatchMemory> = {}): BatchMemory {
+  const entries = prs.map((p, i) => ({ pr: p.number, headSha: p.headSha, tree: `tree-${id}-${i + 1}`, merged: false }));
+  return batch(id, prs[0], { entries, tipTree: entries[entries.length - 1].tree, ...over });
+}
+
+/** Recent PR outcomes for the adaptive batch size: `merged` merges then `failed` failures. */
+export function outcomes(merged: number, failed = 0): Array<'merged' | 'failed'> {
+  return [...Array<'merged'>(merged).fill('merged'), ...Array<'failed'>(failed).fill('failed')];
 }
 
 export function job(name: string, conclusion: JobState['conclusion'], over: Partial<JobState> = {}): JobState {

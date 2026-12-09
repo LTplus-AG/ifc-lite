@@ -12,8 +12,8 @@
 //! stack-allocated bnum integers — no heap, no GCD. Every op is CHECKED: an
 //! overflow (the chosen width is too narrow) OR an off-grid coord returns `None`.
 //!
-//! TIERED WIDTH: the same predicate is generated (by the `fixed_impl!` macro) at
-//! I256 / I512 / I1024. The public dispatch tries the NARROWEST first — most LPI
+//! TIERED WIDTH: the same generic predicate is used at I256 / I512 / I1024.
+//! The public dispatch tries the NARROWEST first — most LPI
 //! predicates on building-scale coords fit I256 (4× faster than I1024) — and
 //! escalates on overflow. So the result is always a sign identical to
 //! BigRational, or a deferral up the cascade and finally to BigRational.
@@ -242,59 +242,22 @@ pub fn cmp_lex_from_lam(a: &Lam, b: &Lam) -> Option<Sign> {
     Some(Sign::Zero)
 }
 
+/// 3-D orientation of one interned point against an explicit plane from its cached lambda.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub fn indirect_orient3d_from_lam(
+    (lam, d): &Lam,
+    p2: [f64; 3],
+    p3: [f64; 3],
+    p4: [f64; 3],
+) -> Option<Sign> {
+    ops::indirect_orient3d_with_lam(lam, *d, p2, p3, p4, COARSE)
+}
+
 // Materialisation (implicit point → f64), correctly rounded.
 #[path = "fixed_materialize.rs"]
 mod materialize;
 pub use materialize::{point_to_f64, point_to_f64_from_lam};
 
 #[cfg(test)]
-mod tests {
-    use super::super::{interner::Interner, ImplicitPoint, Lpi, Tpi};
-    use super::cached_lambda;
-
-    /// Degenerate LPI: line exactly parallel to its plane ⇒ d = 0. Must return
-    /// `None` (fall through to the BigRational cascade), never panic — bnum's
-    /// `%` aborts on a zero divisor under the shipped panic='abort' profile.
-    #[test]
-    fn degenerate_parallel_lpi_lambda_is_none_not_panic() {
-        // Line through (0,0,1)-(1,0,1) is exactly parallel to plane z=0 → d = 0.
-        // All coords on the 1/65536 grid → reaches the on-grid reduction.
-        let p = ImplicitPoint::Lpi(Lpi {
-            p: [0.0, 0.0, 1.0],
-            q: [1.0, 0.0, 1.0],
-            r: [0.0, 0.0, 0.0],
-            s: [1.0, 0.0, 0.0],
-            t: [0.0, 1.0, 0.0],
-        });
-        assert!(cached_lambda(&p).is_none());
-    }
-
-    /// Degenerate TPI: two parallel planes ⇒ det(n1,n2,n3) = 0 ⇒ d = 0.
-    #[test]
-    fn degenerate_parallel_tpi_lambda_is_none_not_panic() {
-        let p = ImplicitPoint::Tpi(Tpi {
-            planes: [
-                [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], // z=0
-                [[0.0, 0.0, 1.0], [1.0, 0.0, 1.0], [0.0, 1.0, 1.0]], // z=1
-                [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], // x=0
-            ],
-        });
-        assert!(cached_lambda(&p).is_none());
-    }
-
-    /// Interning a degenerate point must not panic: the cached-lambda fast path
-    /// gets `None` and the binary search falls back to the exact `cmp_lex`
-    /// cascade (zero denominator ⇒ `Sign::Zero` per the assemble_sign contract).
-    #[test]
-    fn interner_survives_degenerate_point() {
-        let mut it = Interner::new();
-        it.intern(ImplicitPoint::Explicit([0.0, 0.0, 0.0]));
-        let _ = it.intern(ImplicitPoint::Lpi(Lpi {
-            p: [0.0, 0.0, 1.0],
-            q: [1.0, 0.0, 1.0],
-            r: [0.0, 0.0, 0.0],
-            s: [1.0, 0.0, 0.0],
-            t: [0.0, 1.0, 0.0],
-        }));
-    }
-}
+#[path = "fixed_tests.rs"]
+mod tests;

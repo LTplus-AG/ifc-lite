@@ -48,6 +48,7 @@ fn sub3<const K: usize>(a: &V3<K>, b: &V3<K>) -> Option<V3<K>> {
     Some([sub(a[0], b[0])?, sub(a[1], b[1])?, sub(a[2], b[2])?])
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn cross<const K: usize>(u: &V3<K>, v: &V3<K>) -> Option<V3<K>> {
     Some([
         sub(mul(u[1], v[2])?, mul(u[2], v[1])?)?,
@@ -56,11 +57,14 @@ fn cross<const K: usize>(u: &V3<K>, v: &V3<K>) -> Option<V3<K>> {
     ])
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn det3<const K: usize>(u: &V3<K>, v: &V3<K>, w: &V3<K>) -> Option<FixedInt<K>> {
-    let m0 = sub(mul(v[1], w[2])?, mul(v[2], w[1])?)?;
-    let m1 = sub(mul(v[2], w[0])?, mul(v[0], w[2])?)?;
-    let m2 = sub(mul(v[0], w[1])?, mul(v[1], w[0])?)?;
-    add(add(mul(u[0], m0)?, mul(u[1], m1)?)?, mul(u[2], m2)?)
+    dot(u, &cross(v, w)?)
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn dot<const K: usize>(u: &V3<K>, v: &V3<K>) -> Option<FixedInt<K>> {
+    add(add(mul(u[0], v[0])?, mul(u[1], v[1])?)?, mul(u[2], v[2])?)
 }
 
 #[inline]
@@ -84,6 +88,7 @@ fn axis_idx(axis: DropAxis) -> (usize, usize) {
     }
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn lpi_lambda<const K: usize>(l: &Lpi, scale: f64) -> Option<(V3<K>, FixedInt<K>)> {
     let p = vec(l.p, scale)?;
     let q = vec(l.q, scale)?;
@@ -94,21 +99,25 @@ fn lpi_lambda<const K: usize>(l: &Lpi, scale: f64) -> Option<(V3<K>, FixedInt<K>
     let sr = sub3(&s, &rr)?;
     let tr = sub3(&t, &rr)?;
     let pr = sub3(&p, &rr)?;
-    let d = det3(&qp, &sr, &tr)?;
-    let n = det3(&pr, &sr, &tr)?;
+    // Both determinants use the same three exact minors. Reuse them
+    // while preserving the checked products and their summation order.
+    let normal = cross(&sr, &tr)?;
+    let d = dot(&qp, &normal)?;
+    let n = dot(&pr, &normal)?;
     let lx = sub(mul(d, p[0])?, mul(n, qp[0])?)?;
     let ly = sub(mul(d, p[1])?, mul(n, qp[1])?)?;
     let lz = sub(mul(d, p[2])?, mul(n, qp[2])?)?;
     Some(([lx, ly, lz], d))
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn tpi_lambda<const K: usize>(t: &Tpi, scale: f64) -> Option<(V3<K>, FixedInt<K>)> {
     let plane = |pl: &[[f64; 3]; 3]| -> Option<(V3<K>, FixedInt<K>)> {
         let a = vec(pl[0], scale)?;
         let ba = sub3(&vec(pl[1], scale)?, &a)?;
         let ca = sub3(&vec(pl[2], scale)?, &a)?;
         let n = cross(&ba, &ca)?;
-        let off = add(add(mul(n[0], a[0])?, mul(n[1], a[1])?)?, mul(n[2], a[2])?)?;
+        let off = dot(&n, &a)?;
         Some((n, off))
     };
     let (n1, c1) = plane(&t.planes[0])?;
@@ -268,6 +277,18 @@ pub(super) fn indirect_orient3d<const K: usize>(
     scale: f64,
 ) -> Option<Sign> {
     let (lambda, d) = lambda_of::<K>(p, scale)?;
+    indirect_orient3d_with_lam(&lambda, d, p2, p3, p4, scale)
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(super) fn indirect_orient3d_with_lam<const K: usize>(
+    lambda: &V3<K>,
+    d: FixedInt<K>,
+    p2: [f64; 3],
+    p3: [f64; 3],
+    p4: [f64; 3],
+    scale: f64,
+) -> Option<Sign> {
     let p4r = vec::<K>(p4, scale)?;
     let row1 = [
         sub(lambda[0], mul(d, p4r[0])?)?,

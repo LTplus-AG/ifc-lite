@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 
 import { emptyMemory } from '../../src/core/world.js';
 import { readiness } from '../../src/core/readiness.js';
-import { GitHubApiError } from '../../src/github/errors.js';
+import { GitHubApiError, RateLimitError } from '../../src/github/errors.js';
 import { MAX_JOB_PAGES } from '../../src/github/read-runs.js';
 import { MAX_CONTEXT_PAGES, PolicyUnavailableError, readWorld } from '../../src/github/read-world.js';
 import type { RawContexts, RawPr } from '../../src/github/read-world-query.js';
@@ -214,6 +214,108 @@ describe('readWorld', () => {
     expect(moved.heads).toEqual({ '5': { sha: pr.headRefOid, at: NOW } });
   });
 
+  it.each([
+    { name: 'unchanged workflows', files: [{ filename: 'src/index.ts', status: 'modified' }], ready: true },
+    { name: 'changed workflow', files: [{ filename: '.github/workflows/test.yml', status: 'modified' }], ready: false },
+    { name: 'workflow renamed away', files: [{ filename: 'test.yml', previous_filename: '.github/workflows/test.yml', status: 'renamed' }], ready: false },
+    { name: 'failed compare', status: 404, ready: false },
+    { name: 'missing file list', ready: false },
+    { name: 'truncated diff', files: Array.from({ length: 300 }, (_, i) => ({ filename: `src/${i}.ts`, status: 'added' })), ready: false },
+    { name: 'diverged history', files: [], mergeBase: 'different', ready: false },
+  ])('checks workflow approval on push with $name', async ({ files, status = 200, mergeBase, ready }) => {
+    const { gh, client } = harness();
+    const approved = rawPr(5, {
+      comments: { nodes: [comment(3, '/queue approve-workflows', 'louistrue')] },
+      files: { pageInfo: { hasNextPage: false }, nodes: [{ path: '.github/workflows/test.yml' }] },
+    });
+    const pushed = rawPr(6, { number: 5, comments: approved.comments, files: approved.files });
+    const prs = [approved];
+    scriptRepo(gh, { prs });
+    const compare = `${API}/compare/${approved.headRefOid}...${pushed.headRefOid}`;
+    gh.on('GET', compare, { status, body: { files, merge_base_commit: { sha: mergeBase ?? approved.headRefOid } } });
+    const input = { client, repo: REPO, memory: emptyMemory(), now: NOW };
+    const cursor = { ...CURSOR, seen: [3], heads: { '5': { sha: approved.headRefOid, at: CURSOR.since } } };
+
+    const beforePush = await readWorld({ ...input, cursor });
+    expect(readiness(beforePush.world.prs[0], POLICY)).toEqual({ ready: true });
+    expect(gh.calls('GET', compare)).toHaveLength(0);
+
+    prs[0] = pushed;
+    const afterPush = await readWorld({ ...input, cursor: { ...cursor, heads: beforePush.heads } });
+    const expected = ready ? { ready: true } : { ready: false, rule: 'workflow-change' };
+    expect(readiness(afterPush.world.prs[0], POLICY)).toMatchObject(expected);
+    expect(gh.calls('GET', compare)).toHaveLength(1);
+
+    const sameHead = await readWorld({ ...input, cursor: { ...cursor, heads: afterPush.heads } });
+    expect(readiness(sameHead.world.prs[0], POLICY)).toMatchObject(expected);
+    expect(gh.calls('GET', compare)).toHaveLength(1);
+  });
+
+  it('defers comparisons past the per-tick cap and checks them on the next tick (#13116)', async () => {
+    const { gh, client } = harness();
+    const approved = Array.from({ length: 9 }, (_, i) => rawPr(i + 1, {
+      comments: { nodes: [comment(i + 1, '/queue approve-workflows', 'louistrue')] },
+      files: { pageInfo: { hasNextPage: false }, nodes: [{ path: '.github/workflows/test.yml' }] },
+    }));
+    const prs = [...approved];
+    scriptRepo(gh, { prs });
+    const input = { client, repo: REPO, memory: emptyMemory(), now: NOW };
+    const cursor = {
+      ...CURSOR,
+      seen: approved.map((pr) => pr.number),
+      heads: Object.fromEntries(approved.map((pr) => [pr.number, { sha: pr.headRefOid, at: CURSOR.since }])),
+    };
+    const beforePush = await readWorld({ ...input, cursor });
+    for (const [i, old] of approved.entries()) {
+      const next = rawPr(i + 101, { number: old.number, comments: old.comments, files: old.files });
+      prs[i] = next;
+      gh.on('GET', `${API}/compare/${old.headRefOid}...${next.headRefOid}`, {
+        status: 200,
+        body: { files: [], merge_base_commit: { sha: old.headRefOid } },
+      });
+    }
+
+    // Leave only one optional request above the ten requests reserved for actions.
+    client.beginTick(beforePush.requests + 11);
+    const limited = await readWorld({ ...input, cursor: { ...cursor, heads: beforePush.heads } });
+    expect(client.remainingBudget).toBe(10);
+    expect(limited.world.prs.map((pr) => readiness(pr, POLICY).ready)).toEqual([true, ...Array(8).fill(false)]);
+
+    client.beginTick(150);
+    const capped = await readWorld({ ...input, cursor: { ...cursor, heads: beforePush.heads } });
+    expect(capped.world.prs.map((pr) => readiness(pr, POLICY).ready)).toEqual([...Array(8).fill(true), false]);
+    expect(gh.calls('GET', /\/compare\//)).toHaveLength(9); // one limited tick, eight in this tick
+
+    client.beginTick();
+    const drained = await readWorld({ ...input, cursor: { ...cursor, heads: capped.heads } });
+    expect(drained.world.prs.every((pr) => readiness(pr, POLICY).ready)).toBe(true);
+    expect(gh.calls('GET', /\/compare\//)).toHaveLength(10);
+  });
+
+  it('holds a pushed PR when 30 newer comments hide the approval (#13116)', async () => {
+    const { gh, client } = harness();
+    const approved = rawPr(5, {
+      comments: { nodes: [comment(3, '/queue approve-workflows', 'louistrue')] },
+      files: { pageInfo: { hasNextPage: false }, nodes: [{ path: '.github/workflows/test.yml' }] },
+    });
+    const prs = [approved];
+    scriptRepo(gh, { prs });
+    const input = { client, repo: REPO, memory: emptyMemory(), now: NOW };
+    const cursor = { ...CURSOR, seen: [3], heads: { '5': { sha: approved.headRefOid, at: CURSOR.since } } };
+    const beforePush = await readWorld({ ...input, cursor });
+    expect(readiness(beforePush.world.prs[0], POLICY)).toEqual({ ready: true });
+
+    prs[0] = rawPr(6, {
+      number: 5,
+      files: approved.files,
+      comments: { nodes: Array.from({ length: 30 }, (_, i) => comment(i + 4, 'Review follow-up', 'dev', '2026-12-01T11:45:00Z')) },
+    });
+    const afterPush = await readWorld({ ...input, cursor: { ...cursor, heads: beforePush.heads } });
+    expect(readiness(afterPush.world.prs[0], POLICY)).toMatchObject({ ready: false, rule: 'workflow-change' });
+    expect(afterPush.heads?.['5'].workflowApproval).toBeUndefined();
+    expect(gh.calls('GET', /\/compare\//)).toHaveLength(0);
+  });
+
   it('reads control-issue commands when the policy names one', async () => {
     const { gh, client } = harness();
     const policy = (await import('../helpers.js')).POLICY_TEXT.replace('control_issue: 0', 'control_issue: 77');
@@ -278,6 +380,69 @@ describe('readWorld', () => {
     const r = await readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: CURSOR });
     expect(r.world.prs[0].forkWorkflowsApproved).toBe(false);
     expect(r.world.prs[0].changesFiles).toEqual(['a', 'tests/perf-ratchets/x.json']);
+  });
+
+  describe('fork workflow approval is judged per workflow (#12995)', () => {
+    async function forkApproval(runs: Array<{ workflow_id: number; conclusion: string | null }>, total = runs.length): Promise<boolean> {
+      const { gh, client } = harness();
+      scriptRepo(gh, { prs: [rawPr(8, { isCrossRepository: true })] });
+      gh.on('GET', `${API}/actions/runs`, { status: 200, body: { total_count: total, workflow_runs: runs } });
+      const r = await readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: CURSOR });
+      return r.world.prs[0].forkWorkflowsApproved;
+    }
+
+    it('does not hold on queue-label runs awaiting approval when the same workflows already ran approved', async () => {
+      // #12957 at 49521621fa: adding the queue label spawned Issue queue and Benchmark runs in action_required.
+      const approved = await forkApproval([
+        { workflow_id: 346509151, conclusion: 'action_required' },
+        { workflow_id: 305579405, conclusion: 'action_required' },
+        { workflow_id: 346509151, conclusion: 'success' },
+        { workflow_id: 305579405, conclusion: 'skipped' },
+        { workflow_id: 272092502, conclusion: 'success' },
+      ]);
+      expect(approved).toBe(true);
+    });
+
+    it('holds while a workflow has no approved run at the head', async () => {
+      const approved = await forkApproval([
+        { workflow_id: 346509151, conclusion: 'success' },
+        { workflow_id: 272092502, conclusion: 'action_required' },
+      ]);
+      expect(approved).toBe(false);
+    });
+
+    it('reads past the first page of runs for an approved run of the same workflow', async () => {
+      const { gh, client } = harness();
+      scriptRepo(gh, { prs: [rawPr(8, { isCrossRepository: true })] });
+      gh.on(
+        'GET',
+        `${API}/actions/runs`,
+        {
+          status: 200,
+          headers: { link: `<https://api.github.com${API}/actions/runs?page=2>; rel="next"` },
+          body: { workflow_runs: [{ workflow_id: 346509151, conclusion: 'action_required' }] },
+        },
+        { status: 200, body: { workflow_runs: [{ workflow_id: 346509151, conclusion: 'success' }] } },
+      );
+      const r = await readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: CURSOR });
+      expect(r.world.prs[0].forkWorkflowsApproved).toBe(true);
+      expect(gh.calls('GET', `${API}/actions/runs`).map((c) => new URL(c.url).searchParams.get('per_page'))).toEqual(['100', null]);
+    });
+
+    it('holds when the head has more runs than the pages read', async () => {
+      expect(await forkApproval([{ workflow_id: 346509151, conclusion: 'success' }], 301)).toBe(false);
+    });
+
+    it('lets a rate limit through instead of reporting it as awaiting approval', async () => {
+      const { gh, client } = harness();
+      scriptRepo(gh, { prs: [rawPr(8, { isCrossRepository: true })] });
+      gh.on('GET', `${API}/actions/runs`, { status: 429, headers: { 'retry-after': '3600' }, body: { message: 'slow down' } });
+      await expect(readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: CURSOR })).rejects.toBeInstanceOf(RateLimitError);
+    });
+
+    it('holds when Actions has not run at the head', async () => {
+      expect(await forkApproval([])).toBe(false);
+    });
   });
 
   it('reports commits that carry a Grok-Bot-Run trailer', async () => {
@@ -421,6 +586,17 @@ describe('readWorld', () => {
     expect(inBatch).toMatchObject({ checksIncomplete: false, reviewPostedAtHead: true });
     expect(outside?.checksIncomplete).toBe(true);
     expect(contextCursors(gh)).toEqual(['batch-held']);
+  });
+
+  it('skips context paging for a non-base PR outside active batches', async () => {
+    const { gh, client } = harness();
+    const wrongBase = rawPr(6, { baseRefName: 'feature/other' });
+    armNextPage(wrongBase, 'wrong-base');
+    scriptRepo(gh, { prs: [rawPr(5), wrongBase] });
+    const r = await readWorld({ client, repo: REPO, memory: emptyMemory(), now: NOW, cursor: CURSOR });
+    const mapped = r.world.prs.find((p) => p.number === 6);
+    expect(mapped).toMatchObject({ baseRef: 'feature/other', checksIncomplete: true });
+    expect(contextCursors(gh)).toEqual([]);
   });
 
   it('keeps one head fail-closed when its row in a context batch is missing', async () => {

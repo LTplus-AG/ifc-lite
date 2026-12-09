@@ -40,11 +40,7 @@ export function generateRust(
 }
 
 /** Generate the main IfcType enum. */
-function generateIfcTypeEnum(
-  schema: ExpressSchema,
-  typeUniverse: ExpressSchema,
-  cratePrivate: boolean,
-): string {
+function generateIfcTypeEnum(schema: ExpressSchema, typeUniverse: ExpressSchema, cratePrivate: boolean): string {
   const visibility = cratePrivate ? 'pub(crate)' : 'pub';
   let code = `// This Source Code Form is subject to the terms of the Mozilla Public
 // License, v. 2.0. If a copy of the MPL was not distributed with this

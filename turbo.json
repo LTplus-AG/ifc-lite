@@ -66,7 +66,7 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
-      "outputs": ["dist/**", "pkg/**", "pkg-extras/**", "pkg-diff/**", "pkg-rhino/**", "pkg-geoparquet/**", "pkg-core/**"],
+      "outputs": ["dist/**", "pkg/**", "pkg-extras/**", "pkg-diff/**", "pkg-rhino/**", "pkg-geoparquet/**", "pkg-semantic/**", "pkg-core/**"],
       "inputs": [
         "$TURBO_DEFAULT$",
         "src/**",

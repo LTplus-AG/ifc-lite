@@ -407,3 +407,33 @@ describe('cap highlight recolouring (#7950)', () => {
     assert.strictEqual(any[4], 1, 'an unscoped entry matches the id in every model');
   });
 });
+
+describe('buildDrawingOutlineVertices: a polygon joined with a like cut (#13061)', () => {
+  const flat = (x: number, y: number): [number, number, number] => [x, y, 0];
+  /** The outline's segments as `x1,y1-x2,y2`, sorted. */
+  const segments = (v: Float32Array | null): string[] => {
+    const out: string[] = [];
+    for (let i = 0; v && i < v.length; i += 6) out.push(`${v[i]},${v[i + 1]}-${v[i + 3]},${v[i + 4]}`);
+    return out.sort();
+  };
+
+  it('strokes the outline runs, open or closed, and not the rings', () => {
+    const square = poly([[0, 0], [1, 0], [1, 1], [0, 1]]);
+    const joined: CutPolygon2D = {
+      ...square,
+      outline: [
+        { points: [{ x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }], closed: false },
+        { points: [{ x: 2, y: 2 }, { x: 3, y: 2 }, { x: 3, y: 3 }], closed: true },
+      ],
+    };
+    assert.deepStrictEqual(segments(buildDrawingOutlineVertices([joined], [], flat)), [
+      '1,0-1,1', '1,1-0,1', '2,2-3,2', '3,2-3,3', '3,3-2,2',
+    ].sort());
+  });
+
+  it('strokes nothing for an empty outline, and the rings when there is none', () => {
+    const square = poly([[0, 0], [1, 0], [1, 1], [0, 1]]);
+    assert.strictEqual(buildDrawingOutlineVertices([{ ...square, outline: [] }], [], flat), null);
+    assert.strictEqual(segments(buildDrawingOutlineVertices([square], [], flat)).length, 4);
+  });
+});

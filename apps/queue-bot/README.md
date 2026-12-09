@@ -12,6 +12,7 @@ This private workspace package implements a merge queue as a Cloudflare Worker. 
 | C-3 | `src/core/memory.ts` | Pure reducers for outcomes that only the runtime learns. |
 | C-4 | `src/core/classify.ts` | Maps a failed job to `pr`, `flake-suspect`, `infra` or `unknown`. |
 | C-5 | `src/core/plan-failure.ts`, `plan-eject.ts` | Failure policy: rerun a flake suspect once, infra circuit breaker, `classify_unknown` decision, eject a real failure. |
+| C-8 | `src/core/batching.ts` | Adaptive batch size and bisection of a failed multi-PR batch. See [Batching](#batching-c-8). |
 | C-10 | `scripts/queue/replay.mjs`, `collect-history.mjs`, `metrics.mjs` | Replays a recorded Mergify week through `step()` and reports the differences. See "Replay" below. |
 
 `src/core` is pure: it does no network calls and uses no GitHub client and no Cloudflare APIs.
@@ -37,18 +38,19 @@ World ──▶ step(world) ──▶ { actions, memory }
 
 A PR moves through these states: WAITING → admit hook → QUEUED → TESTING → MERGED, or EJECTED and back to WAITING.
 
-- **Readiness.** A PR stays in WAITING until it is ready. Each change of reason posts a new `Queue` check. An unchanged check is not posted again.
+- **Readiness.** A PR stays in WAITING until it is ready (including targeting `policy.base`). Non-base PRs are excluded from admission and active batches, and `merge.ts` re-checks the target branch right before merging. Each change of reason posts a new `Queue` check. An unchanged check is not posted again.
 - **Workflow changes.** ifc-lite is public, so GitHub cannot block pushes to workflow files. A PR whose changed files include `.github/workflows/**` is held with the check title `Workflow change: waiting for maintainer confirmation (/queue approve-workflows)` until a maintainer confirms. See [Workflow-change hold](#workflow-change-hold).
 - **Admission.** A PR that becomes ready triggers the `admit` decision request. A PR labelled `risk:high` triggers `admit_high_risk` instead, which has no deadline and defaults to `hold`.
   The deadline default applies on timeout. If the kill switch reads `on` or `unknown`, the default applies at once and no request is made.
 - **Ordering.** The order is hotfix (the `queue:hotfix` label), then release train (head branch `changeset-release/*`), then high (`/queue priority`), then normal.
   Within one rank, PRs go first in, first out by the time they became ready, and the lower PR number breaks a tie.
-- **Batches.** Each batch holds one PR. Up to `batching.parallel` batches run at once, stacked like Mergify speculative checks: batch N is built on batch N−1's tip.
+- **Batches.** Each batch holds up to `batching.max_size` PRs, one squash commit each (see [Batching](#batching-c-8)). Up to `batching.parallel` batches run at once, stacked like Mergify speculative checks: batch N is built on batch N−1's tip.
   A batch is built only once the batch below it has a tip.
-- **Singletons.** A PR touching `singletons.paths` (for example `tests/perf-ratchets/**`) runs alone. It waits at the head of the queue until the running batches finish, and nothing stacks on it.
+- **Singletons.** A PR touching `.github/queue-bot.yml` runs alone. It waits at the head of the queue until the running batches finish, and nothing stacks on it.
 - **Release trains.** A release-train PR (head branch `changeset-release/*`) is only built on `main` itself, never stacked on another batch. It waits at the head of the queue until the running batches finish, holding the freed slot so nothing behind it starts first. Ordinary PRs may stack on it. Stacked on a batch that adds a changeset, its tree would carry a changeset it did not consume, and test.yml's late-changeset gate (`scripts/check-release-late-changesets.mjs`) would refuse it. Mergify gets the same result by interrupting the running checks (`allow_checks_interruption`); the bot waits instead, so no lane's work is thrown away.
-- **Merging.** A green batch merges only when it sits directly on `main` and no safety pause holds. A manual pause does not stop it. `mergeEntry` always carries the tree the batch tested (`expectTree`).
-  After a merge, `memory.baseEquivalent` records the tip whose tree `main` now equals, so a batch stacked on it stays valid.
+- **Merging.** A green batch merges only when it sits directly on `main` and no safety pause holds. A manual pause does not stop it. `mergeEntry` always carries the tree recorded for that entry on the batch ref (`expectTree`); for the last entry that is the tested tip tree.
+  A batch of several PRs merges one entry per tick, in order, and only once every unmerged entry is ready.
+  After the last merge, `memory.baseEquivalent` records the tip whose tree `main` now equals, so a batch stacked on it stays valid. When stacking onto a chain whose bottom batch survived via `baseEquivalent` (`bottom.baseSha !== main`), `buildBatch` anchors the new staging ref on real `main` with one commit carrying the predecessor's tree, preventing the queue commit graph from drifting off `main` across sequential merges and breaking 3-way merges (`merge-base`) for PRs rebased onto newer `main`.
 - **Ejection.** These events eject a PR, delete the batch's ref and rebuild every batch stacked above it:
   - a red required check on the queue ref (`ci-failure`, evidence: job, step, log URL);
   - a tree-builder conflict (`conflict`);
@@ -58,7 +60,7 @@ A PR moves through these states: WAITING → admit hook → QUEUED → TESTING �
 - **No ejection.** In these cases the batch is dropped and the PR goes back to WAITING without an eject:
   - a head push or `queue:hold` mid-test;
   - unlabelling or closing the PR (its `Queue` check gets one closing update);
-  - a timeout (`batch_timeout_min`, counted from the start of testing, or from creation for a batch stuck in `building`; it also sends an info alert). A batch whose required checks have already passed is not timed out, unless a pending PR-side readiness signal holds the merge past a 15-minute grace, after which the batch is dropped and the PR keeps its place;
+  - a timeout (`batch_timeout_min`, counted from the start of testing, or from creation for a batch stuck in `building`; it also sends an info alert). A batch whose required checks have already passed is not timed out by `batch_timeout_min` (unless a pending PR-side readiness signal holds the merge past a 15-minute grace); once a batch has started landing, a 15-minute `LANDING_TIMEOUT_MS` bound applies instead (see [Batching](#batching-c-8));
   - a stale base.
 
   Transient readiness signals, such as GitHub recomputing mergeability or a check going back to pending, never eject a tested PR.
@@ -94,11 +96,9 @@ ifc-lite is public, so a push ruleset cannot block changes to `.github/workflows
   `require_maintainer_confirm` with no maintainer fails the strict parser.
 - **Rule.** Readiness rule `workflow-change` runs after `draft` and `fork-workflows` and before `hold`. It blocks, with status `held`, when the PR changes `.github/workflows/**` and `PrState.workflowApproval` is not valid.
   The check title is exactly `Workflow change: waiting for maintainer confirmation (/queue approve-workflows)`.
-- **Valid confirmation.** `workflowApproval` is `{ by, atHeadSha, grokRun }` or null, and the GitHub layer fills it from the latest `/queue approve-workflows` comment. It counts only when all of these hold:
-  - `by` is in `maintainers` (compared case-insensitively);
-  - `grokRun` is null, meaning the comment carries no hidden `<!-- grok-bot-run: ... -->` marker;
-  - `atHeadSha` equals the current head, meaning the comment came after that head was pushed. A later push voids it.
-- **Not here.** Reading the comment from GitHub is the GitHub layer's job, and parsing the command is C-6. `src/core` only consumes the field.
+- **Valid confirmation.** The latest `/queue approve-workflows` comment must come from a listed maintainer, carry no Grok marker, and initially bind to the PR head observed when it was posted.
+- **Later pushes.** The reader remembers that comment and its approved SHA. Approval carries forward to a descendant head when GitHub returns a complete comparison with no changes to `.github/workflows/**`, including renames into or out of that directory. Workflow edits, rewritten history, and unavailable, malformed or potentially truncated comparisons require a fresh approval to proceed. The reader reuses the comparison result while the approval comment and head stay the same. It compares up to eight heads per tick after required GitHub reads, reserving request capacity for queue actions. Heads deferred by that limit or the remaining request budget stay held and can be compared on a later tick.
+- **Comment window.** The reader fetches the 30 newest PR comments. Once 30 newer comments push the approval out of that window, the reader drops the stored approval and a maintainer must approve the current head again.
 - **Tested end to end** through `runTick` (step, journal, apply against a fake GitHub) in `test/runtime/workflow-gate.test.ts`. The live sandbox cannot exercise it: its push ruleset blocks workflow edits and the App has no `workflows` permission.
 
 ### Review signal
@@ -123,6 +123,8 @@ Each signature is a case-insensitive regex. It is tested against `"<job>:<failed
 | `pr` | A named step failed, its log excerpt was read, and nothing points at the runner (a `flake-suspect` instead when `failure.rerun_unclassified_once` is on) |
 | `unknown` | Everything else, for example `timed_out`, a failure with no step information, or a failed job whose log excerpt could not be read and whose job/step name matched no signature |
 
+When `Build + WASM + Rust + Node` fails at `Gate on dependencies`, the classifier checks jobs from that run attempt against `queue_ref.fail_fast_jobs`. The gate is infra if its log excerpt is available, the only blocking conclusions are cancellations, and there is no native-adapter reuse rejection in the log. The gate accepts skipped dependencies and can also reject an invalid native-adapter reuse verdict.
+
 **A missing excerpt is never evidence.** When a failed job's log could not be downloaded (or was not read because the tick's allowance of 3 excerpts ran out), only the `"<job>:<failed step>"` haystack is matched. If no signature matches there, the job is `unknown` (rule `no log excerpt (<stage> <status>)…`) and goes to the `classify_unknown` decision. It is never `pr` by the catch-all, nor a flake suspect through `rerun_unclassified_once`: on the live sandbox (run 46701751253) an exit-137 OOM kill was ejected as `pr` because its excerpt had silently failed to download.
 
 For a whole batch, the strongest class across its failed jobs wins, in this order: `pr`, then `unknown`, then `flake-suspect`, then `infra`. A batch is therefore `infra` only when every failure is infra.
@@ -137,7 +139,7 @@ The failure policy that acts on these classes is C-5, below.
 | `flake-suspect` | `rerunFailed` for each failed run, once per (batch, run). The batch stays TESTING. A green next attempt merges; a red one is `pr` ("failed again after one rerun"). With `rerun_flake_once: false` it ejects at once. |
 | `infra` | Never ejects. `counters.consecutiveInfra` goes up. At `infra_breaker_consecutive` the breaker sets a safety pause (cause `breaker`), pages, and drops the batch; every PR keeps its place and is rebuilt after the human safety resume. Below the threshold the failed jobs are rerun once; infra again after that rebuilds the batch (PRs keep their place). A merge or a `pr` failure resets the count. |
 | `unknown` | A `classify_unknown` decision with the policy default (`[300, pr]` on ifc-lite). The batch waits. The answer, the default at the deadline, or the default at once when the kill switch is on, is acted on as its class (`flake` → rerun once, `infra` → infra path, anything else → `pr`). |
-| `pr` | Eject the culprit with evidence; batches above are rebuilt without it. |
+| `pr` | Eject the culprit with evidence; batches above are rebuilt without it. A batch of several PRs is bisected instead ([Batching](#batching-c-8)). |
 
 **A job GitHub still shows running.** A job counts as finished once it has a conclusion or its run is `completed` (a job with no conclusion in a completed run counts as `cancelled`). GitHub's jobs API has reported a job `in_progress` with `conclusion: failure` for over an hour while its run was completed (sandbox run 46712379857). A rerun is asked only once the run reads `completed`; a 403 "already running" after that counts as a refused request, so after `MAX_RERUN_REFUSALS` (3, spaced 30/60/120 s) infra rebuilds the batch (never ejects) and a flake suspect is `pr`, each with an alert saying GitHub kept refusing. `batch_timeout_min` bounds every wait.
 
@@ -161,6 +163,24 @@ Only a job's own conclusion counts. A viewer shard retrying inside its job (`CI_
 **CI of a discarded batch is cancelled (`cancelRuns`).** Deleting a queue ref does not stop its runs, and a discarded run kept about 60 jobs on the Team plan's 60 runners. Every batch discard (ejection, hold, new head, broken stack, timeout, breaker) with a tip emits `cancelRuns {batchId, ref, sha}`. The planner only names refs under `queue_ref.prefix`. The executor lists `actions/runs?head_sha=<tip>` (paginated up to 10 pages) and cancels only unfinished runs with `head_sha === <tip>` whose `head_branch` is that exact ref — or `null` after `deleteRef` removes the queue ref, since the batch tip commit is unique to the discarded batch. It needs the App's `actions: write`, the same permission `rerun-failed-jobs` needs. It is best-effort: a 409 (already finished) counts as done, and any other refusal is logged and recorded as `failed`. It never throws and is never retried; the batch is already gone, and the tick goes on. Stray refs that no batch owns are only deleted.
 
 **`failure.rerun_unclassified_once`** (optional, default `false`). The live sandbox run found that a job failing on attempt 1 only was ejected: the sandbox CI mirror's `flake` mode prints `::error::simulated flake …` in a generic `run:` step, which no general rule can tell from a real test failure without overfitting to the sandbox. With the switch on, a failure that only the catch-all rule calls `pr` (a named step failed, no signature matched) is a flake suspect, so it is rerun once and ejected if it fails again. ifc-lite keeps it off, so a real failure still ejects on its first red attempt; the sandbox policy turns it on.
+
+### Batching (C-8)
+
+`src/core/batching.ts`, used by `build` in `plan.ts`, `plan-batches.ts` and `plan-failure.ts`.
+
+- **Size.** A new batch takes up to `batching.max_size` consecutive PRs from the head of the queue while the recent failure rate is below `batching.adaptive_below_failure_rate`. At or above the threshold, or when the rate is unknown, the limit is `batching.min_size`. The optional setting defaults to 1 and must be an integer from 1 through `batching.max_size`.
+- **Failure rate.** Per PR, over the last 20 PRs that finished queue testing (`DoMemory.recentOutcomes`). A PR counts as `merged` when it lands from a batch (`recordMerge`) and as `failed` when it is ejected for a real CI failure (`ci-failure`: class `pr`, or `unknown` decided as `pr`). Conflicts, readiness losses, head pushes, timeouts, flake and infra failures are not outcomes. Below 5 outcomes the rate is unknown.
+- **What a batch never mixes.** Only queue-policy changes and release trains run alone. Policy isolation keeps the Worker from reading an untested intermediate policy. Release trains start directly on `main`. Perf-ratchet ceiling changes batch normally. A batch never mixes priorities, so a hotfix is batched only with hotfixes, and never mixes bisect groups. Held, workflow-gated, non-`policy.base` and unready PRs are not queued, so they never enter a batch; the batch fills with the next ready PRs.
+- **The batch ref.** The tree builder applies each PR's squash in order on the base and records the tree after each one (`entries[].tree`); the tip tree is recorded too (`tipTree`). The last entry's tree must equal the tip tree, or the batch pages and never starts merging.
+- **Merging, one squash commit per PR.** Only the tip tree is tested; the intermediate commits on `main` are exact but untested trees, as in Mergify's batch mode. Each entry goes through `merge.ts` like a single PR: `merge.ts` reads `main` fresh right before the merge request (the previous entry's merge commit, or the batch base for the first) and performs **post-merge verification** on the resulting commit's tree (`expectTree`) and single parent (`expectedBaseSha`). If `main` moves inside that one-round-trip window, the merge can land on the new parent and post-merge verification triggers a `tree-mismatch` safety pause that halts further merges (without undoing that commit). One entry lands per tick, because each needs the commit the previous one landed as. `recordMerge` stores that commit on the entry (`mergeSha`); the next tick keeps a partly merged batch only while `main` is still there. Anything else on `main` in between is a safety pause (`base-moved`, from `checkBase` or from `merge.ts`) and nothing more merges. Only after post-merge verification succeeds on the last entry is `main`'s tree guaranteed to equal the tested tip tree; a batch that cannot finish (a new head, retarget, or readiness loss on a later entry, a safety resume onto another `main`, 3 merge refusals, or landing timeout) is dropped with an info alert and its remaining PRs requeued, leaving `main` on an exact but untested intermediate tree until rebuilt.
+- **Nothing merges until every entry is ready.** A pending signal on any unmerged entry holds the whole batch, so a batch that starts landing finishes (unless `MAX_MERGE_REFUSALS` is already reached on the next entry, in which case the exhausted batch drops at once).
+- **A refused merge never waits for the timeout.** A clean refusal (GitHub did not merge: 405 "Base branch was modified", which GitHub answers right after the entry before landed, 409, 422, or a PR closed or retargeted since testing) is not kept in the ledger and comes back to the planner as `mergeRefused` on the entry. The planner asks again after 30 s, then 60 s; `merge.ts` re-checks `main` and the head before each resend. On the 3rd refusal the batch is dropped at once with an info alert, and its unmerged PRs are rebuilt on the new `main`.
+- **Bounded landing.** `batch_timeout_min` never drops a batch that has started landing (it would leave `main` on an intermediate tree for no reason); the refusal bound above and `LANDING_TIMEOUT_MS` (15 min) limit its merges instead: the batch is dropped when 15 min pass with no landed entry, and each landed entry and each safety resume restarts that window. A green batch with nothing merged yet still times out if a pending PR-side check holds it past `batch_timeout_min` + 15 min grace.
+- **A stacked failure waits for the batch below.** A stacked batch contains every PR below it, so its red job may be theirs. Its failure is judged only once the batch below has passed; if that one fails, the stacked batch is dropped unjudged (no eject, no outcome), and `batch_timeout_min` bounds the wait. This applies to single-PR stacks too, and is what keeps bisect from ejecting an innocent PR: the singles are stacked, so all of them contain a culprit at the bottom.
+- **Bisection.** A real (`pr`) failure of a batch with several unmerged PRs ejects nobody. Each PR gets a bisect group (`EntryMemory.group`) and they go back to the front of the queue in their original order (they keep their readiness time). Up to `batching.parallel` PRs, each is its own group, so the stack retests them all at once, each on the one before; a larger batch is halved. A group that fails again is split again, and a group of one that fails is ejected as before. The failed batch counts no outcome; the culprit counts one `failed`, each innocent PR one `merged`. Flake and infra handling is unchanged for any size.
+- **Conflicts** while building eject only the conflicting PR after validating the batch base and preceding prefix; if the base or a prefix entry changed before the next tick, the batch is dropped and rebuilt without ejecting it.
+- **Crash safety.** Unchanged: each `mergeEntry` is journalled and keyed `(batchId, pr, headSha)`. A merge in flight at a restart is recovered with the `expectedBaseSha` the journal holds (the previous entry's commit): landed with the recorded tree on that parent → recorded, and the next tick merges the next entry; not landed and nothing moved → resent once through the checked path; anything else → safety pause. Tested in `test/runtime/batch-merge.test.ts`.
+- **Display.** `Queue` checks name the batch's members: `Testing in queue/main/b-0012 with #1, #2, #3`, `Merging from queue/main/b-0012 (2 of 3)`. `/queue status` prints the batch size and the failure rate behind it; `/status` lists each batch's PRs.
 
 ## Replay (C-10)
 
@@ -233,7 +253,7 @@ Added by the `feat/queue-bot-commands` PR; this section is that PR's own.
 | `/queue decide <id> <verdict> [reason]` | PR (its own decisions) or control issue | write | Answers a pending decision; verdicts are checked per hook; late answers are ignored with a reply |
 | `/queue pause [reason]` · `/queue resume` | control issue | write | Manual pause (`source: grok` when marked) |
 | `/queue resume safety` | control issue | maintainer, unmarked | Lifts the safety pause and adopts `main` as it is now |
-| `/queue approve-workflows` | PR | maintainer, unmarked | Feeds `PrState.workflowApproval` at `Command.prHeadSha`; refused when that is not the current head |
+| `/queue approve-workflows` | PR | maintainer, unmarked | Approves the current head and later heads whose workflow files the reader verifies are unchanged |
 | `/queue train weekly\|hotfix` | control issue | write; `hotfix` maintainer, unmarked | `startTrain` |
 | `/queue status` | anywhere | anyone | Snapshot reply |
 
@@ -268,7 +288,6 @@ The sweep also covers the staging namespace the tree builder uses: `queue/main/`
 
 ## Not yet covered
 
-- Batches with more than one PR (C-8). `recordMerge` handles a partly merged batch, but `plan` would rebuild it, which is safe but wasteful.
 - Commands (C-6), decision timeouts beyond admission (C-7), and the train (C-9).
 
 ## Runtime
@@ -359,7 +378,7 @@ Keep `QUEUE_ENABLED` unset (report-only) on the sandbox until the §5 suite star
 
 ## Tests
 
-- `test/fixtures/plan-transitions.ts`: 79 single-tick transition fixtures.
+- `test/fixtures/plan-transitions.ts`: the single-tick transition fixtures.
 - `test/plan.test.ts` runs those fixtures and checks invariants across all of them:
   - every `mergeEntry` has an `expectTree`;
   - report-only mode emits no mutating action;
@@ -368,7 +387,7 @@ Keep `QUEUE_ENABLED` unset (report-only) on the sandbox until the §5 suite star
   - nothing new is built while manually paused;
   - a manual pause never changes whether a fixture merges.
 
-  It also runs two multi-tick scenarios, E-1 and E-8.
+  It also runs multi-tick scenarios: E-1, E-8, the release train, and C-8 batching (a batch of 3 landing entry by entry; a failed batch of 3 bisected).
 - Separate files test the policy parser, readiness (one case per rule, plus a combined case), the reducers and glob, and classification.
 
 Run them through the root turbo tasks (`pnpm test`, `pnpm typecheck`), as AGENTS.md requires.

@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { SourceContainer } from '@ifc-lite/plugin-api';
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible';
 import { cn } from '@/lib/utils';
@@ -96,16 +96,14 @@ export function SourceFolderTree({
   const nodeIds = useMemo(() => new Set(containers.map((container) => container.id)), [containers]);
   const [openIds, setOpenIds] = useState<Set<string>>(() => new Set());
 
-  useEffect(() => {
-    setOpenIds((previous) => {
-      const next = new Set<string>();
-      for (const id of previous) {
-        if (nodeIds.has(id)) next.add(id);
-      }
-      for (const id of collectAncestorIds(parentById, selectedId, rootId)) next.add(id);
-      return areSetsEqual(previous, next) ? previous : next;
-    });
-  }, [nodeIds, parentById, rootId, selectedId]);
+  const inputs = useMemo(() => ({ nodeIds, parentById, rootId, selectedId }), [nodeIds, parentById, rootId, selectedId]);
+  const [seen, setSeen] = useState<typeof inputs>();
+  if (seen !== inputs) {
+    setSeen(inputs);
+    const next = new Set([...openIds].filter(id => nodeIds.has(id)));
+    for (const id of collectAncestorIds(parentById, selectedId, rootId)) next.add(id);
+    if (!areSetsEqual(openIds, next)) setOpenIds(next);
+  }
 
   if (tree.length === 0) {
     return (

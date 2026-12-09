@@ -211,7 +211,8 @@ export function unmodifiedSourceMembers(
  * not see its GlobalId twice. A malformed one gives way to the next withheld
  * candidate. Only once, so when two elements copy one withheld
  * set, the element edited first keeps it (both writers walk edits in that
- * order). `claimed` spans the whole export.
+ * order). `claimed` spans the whole export. A host the session created (a
+ * copy) keeps none; the caller does not ask for one (#9296).
  */
 export function keptSourceGlobalIds(
   pass: ExportPass,

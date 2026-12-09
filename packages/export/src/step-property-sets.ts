@@ -88,8 +88,9 @@ export function generatePropertyAndQuantitySetEntities(
   // Source sets and relations whose GlobalId a copy has already kept (#12616).
   const claimedGlobalIds = new Set<number>();
   const freshGlobalId = freshSetGlobalIds(pass, ctx, options);
-  const keptGlobalIds = (replaces: SourceSetIds) =>
-    options.freshEditedSetGlobalIds ? undefined : keptSourceGlobalIds(pass, ctx, replaces, claimedGlobalIds);
+  // A host this session created (a copy) is a new object: its sets get new GlobalIds (#9296).
+  const keptGlobalIds = (host: number, replaces: SourceSetIds) =>
+    options.freshEditedSetGlobalIds || pass.isOverlayCreated(host) ? undefined : keptSourceGlobalIds(pass, ctx, replaces, claimedGlobalIds);
   for (const { entityId, psets, sourceMembers, sourceUnits, replaces, sourceText } of pass.newPropertySets) {
     // Nothing may be emitted FOR an entity that gets no defining line —
     // see `willBeEmitted` (#1978, #2030, #2012).
@@ -105,7 +106,7 @@ export function generatePropertyAndQuantitySetEntities(
       sourceMembers,
       canReferenceSourceMember,
       sourceUnits,
-      keptGlobalIds(replaces),
+      keptGlobalIds(entityId, replaces),
       sourceText,
     );
     pass.entities.push(...convertAppendedLines(pass, options, newEntities.lines));
@@ -120,7 +121,7 @@ export function generatePropertyAndQuantitySetEntities(
   for (const { entityId, qsets, sourceSets, replaces, sourceText } of pass.newQuantitySets) {
     if (!pass.willBeEmitted(entityId)) continue;
     const typeOwned = pass.typeOwnedQuantityIdsByEntity.has(entityId);
-    const keptGlobalId = keptGlobalIds(replaces);
+    const keptGlobalId = keptGlobalIds(entityId, replaces);
     qsets.forEach((qset, index) => {
       const source = sourceSets?.[index];
       const generated = source

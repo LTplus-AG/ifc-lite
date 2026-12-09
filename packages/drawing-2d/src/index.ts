@@ -491,7 +491,7 @@ export {
 
   // Scale bar
   DEFAULT_SCALE_BAR,
-  DEFAULT_NORTH_ARROW,
+  DEFAULT_NORTH_ARROW, northArrowRotationFromTrueNorth, resolveNorthArrow,
   calculateOptimalScaleBarLength,
   calculateOptimalDivisions,
 

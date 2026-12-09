@@ -81,7 +81,8 @@ fn global_id(pass: &Pass<'_, '_>, host: u32, id: u32) -> String {
 /// `keptSourceGlobalIds`: the well-formed GlobalId of the first source record of `ids`
 /// this export withholds and no earlier copy kept, so a set that wholly
 /// replaces one from the file keeps its identity and none is written twice;
-/// the element edited first keeps it (#12616).
+/// the element edited first keeps it (#12616). A host the session created (a
+/// copy) keeps none: [`set_global_id`] passes it no candidates (#9296).
 #[inline(never)] // The set and relationship share the same candidate scan.
 fn kept_global_id(pass: &Pass<'_, '_>, claimed: &mut HashSet<u32>, ids: &[u32]) -> Option<String> {
     if pass.fresh_set_global_ids {
@@ -110,7 +111,8 @@ enum Part {
 }
 
 /// The GlobalId of regenerated record `id`, the set or its relation: kept from
-/// the source set it replaces when it can, new otherwise.
+/// the source set it replaces when it can, new otherwise. A host this session
+/// created (a copy) is a new object, so it keeps none (#9296).
 fn set_global_id(
     pass: &Pass<'_, '_>,
     claimed: &mut HashSet<u32>,
@@ -119,6 +121,7 @@ fn set_global_id(
     host: u32,
     id: u32,
 ) -> String {
+    let replaces = replaces.filter(|_| !pass.is_overlay_created(host));
     let set = replaces.map(|(set, _)| set);
     let rels = replaces.map(|(_, rels)| rels).unwrap_or(&[]);
     let candidates = match part {

@@ -43,7 +43,12 @@ fn export_edit(set: &str, prop: &str) -> String {
 
 fn export(source: &str, mutation: &str) -> String {
     let log = MutationLog::from_json(&format!(r#"{{"mutations":[{mutation}]}}"#)).expect("log");
-    let (output, _) = export_step_with_log(source.as_bytes(), &StepOptions::default(), &log).expect("export");
+    export_log(source, &log)
+}
+
+/// The export of `log` over `source`, checked to write no GlobalId twice.
+fn export_log(source: &str, log: &MutationLog) -> String {
+    let (output, _) = export_step_with_log(source.as_bytes(), &StepOptions::default(), log).expect("export");
     // A record's leading GlobalId: `#n=IFCTYPE('...'`, DATA records only.
     let guids: Vec<&str> = output
         .lines()
@@ -185,4 +190,44 @@ ENDSEC;\nEND-ISO-10303-21;\n";
     );
     assert!(output.contains("=IFCQUANTITYLENGTH('Length',$,$,7.,$);"), "{output}");
     assert!(!output.contains("1typeQsetGlobalId00001") && !output.contains("1typeQrelGlobalId00001"), "{output}");
+}
+
+/// #9296: a copy this session created is a new object, so a set regenerated on
+/// it gets a new GlobalId even when the source set it replaces is withheld; the
+/// original, when kept and edited too, keeps its own.
+#[test]
+fn a_created_copy_never_keeps_a_source_set_global_id() {
+    for delete_original in [true, false] {
+        let original = if delete_original {
+            r#"{"type":"DELETE_ENTITY","entityId":8}"#
+        } else {
+            r#"{"type":"UPDATE_PROPERTY","entityId":8,"psetName":"Pset_Own","propName":"A","newValue":"mine","valueType":0}"#
+        };
+        let log = MutationLog::from_json(&format!(r##"{{
+            "mutations":[
+                {{"type":"CREATE_ENTITY","entityId":100,"attributeName":"IfcWall"}},
+                {{"type":"CREATE_ENTITY","entityId":101,"attributeName":"IfcRelDefinesByProperties"}},
+                {original},
+                {{"type":"UPDATE_PROPERTY","entityId":100,"psetName":"Pset_Own","propName":"A","newValue":"x","valueType":0}}
+            ],
+            "newEntities":[
+                {{"expressId":100,"type":"IfcWall","attributes":["0copyWallGlobalId00001",null,"Copy",null,null,null,null,null,null]}},
+                {{"expressId":101,"type":"IfcRelDefinesByProperties","attributes":["0copyRelGlobalId000001",null,null,null,["#100"],"#32"]}}
+            ]
+        }}"##)).expect("log");
+        let output = export_log(SOURCE, &log);
+        // The copy's set is the one its relation names.
+        let copy_rel = line_of(&output, "IFCRELDEFINESBYPROPERTIES", ",(#100),#");
+        let copy_set_id = copy_rel.rsplit(",#").next().unwrap().trim_end_matches(");");
+        let copy_set = line_of(&output, "IFCPROPERTYSET", &format!("#{copy_set_id}="));
+        assert!(copy_set.contains("'Pset_Own'") && !copy_set.contains("1ownSetGlobalId0000001"), "{output}");
+        assert!(!copy_rel.contains("1ownRelGlobalId0000001"), "{output}");
+        if delete_original {
+            assert!(!output.contains("1ownSetGlobalId0000001") && !output.contains("1ownRelGlobalId0000001"), "{output}");
+        } else {
+            // The original is the same object: its edited set and relation keep their GlobalIds.
+            let own_set = line_of(&output, "IFCPROPERTYSET", "'1ownSetGlobalId0000001'");
+            assert!(rel_of(&output, own_set).contains("('1ownRelGlobalId0000001',$,$,$,(#8),"), "{output}");
+        }
+    }
 }

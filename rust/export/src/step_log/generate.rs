@@ -81,11 +81,10 @@ fn global_id(pass: &Pass<'_, '_>, host: u32, id: u32) -> String {
 /// `keptSourceGlobalIds`: the well-formed GlobalId of the first source record of `ids`
 /// this export withholds and no earlier copy kept, so a set that wholly
 /// replaces one from the file keeps its identity and none is written twice;
-/// the element edited first keeps it (#12616). A host this session created (a
-/// copy) is a new object, so its sets keep none (#9296).
+/// the element edited first keeps it (#12616).
 #[inline(never)] // The set and relationship share the same candidate scan.
-fn kept_global_id(pass: &Pass<'_, '_>, claimed: &mut HashSet<u32>, host: u32, ids: &[u32]) -> Option<String> {
-    if pass.fresh_set_global_ids || pass.is_overlay_created(host) {
+fn kept_global_id(pass: &Pass<'_, '_>, claimed: &mut HashSet<u32>, ids: &[u32]) -> Option<String> {
+    if pass.fresh_set_global_ids {
         return None;
     }
     // A malformed GlobalId gives way to the next candidate.
@@ -133,6 +132,8 @@ fn pset_lines(
     let mut lines = Vec::new();
     let mut owned_ids: Vec<(String, u32)> = Vec::new();
     let owner = pass.owner_history_token(host);
+    // A host this session created (a copy) is a new object: its sets keep no source GlobalId (#9296).
+    let keeps = !pass.is_overlay_created(host);
     for pset in psets {
         if pset.properties.is_empty() {
             continue;
@@ -170,7 +171,7 @@ fn pset_lines(
             append_reference(&mut refs, id);
         }
         let set_id = pass.allocate()?;
-        let guid = kept_global_id(pass, claimed, host, source.map(|source| std::slice::from_ref(&source.set)).unwrap_or_default())
+        let guid = kept_global_id(pass, claimed, source.filter(|_| keeps).map(|source| std::slice::from_ref(&source.set)).unwrap_or_default())
             .unwrap_or_else(|| global_id(pass, host, set_id));
         lines.push(set_record(set_id, &guid, &owner, &pset.name, &refs, false));
         if type_owned.contains(&pset.name) {
@@ -180,7 +181,7 @@ fn pset_lines(
             }
         } else {
             let rel_id = pass.allocate()?;
-            let guid = kept_global_id(pass, claimed, host, source.map(|source| source.rels.as_slice()).unwrap_or_default())
+            let guid = kept_global_id(pass, claimed, source.filter(|_| keeps).map(|source| source.rels.as_slice()).unwrap_or_default())
                 .unwrap_or_else(|| global_id(pass, host, rel_id));
             lines.push(defines_by_properties(rel_id, &guid, &owner, host, set_id));
         }

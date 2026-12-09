@@ -36,7 +36,12 @@ fn export_edit(set: &str, prop: &str) -> String {
         r#"{{"mutations":[{{"type":"UPDATE_PROPERTY","entityId":8,"psetName":"{set}","propName":"{prop}","newValue":"x","valueType":0}}]}}"#
     ))
     .expect("log");
-    let (output, _) = export_step_with_log(SOURCE.as_bytes(), &StepOptions::default(), &log).expect("export");
+    export_log(&log)
+}
+
+/// The export of `log` over `SOURCE`, checked to write no GlobalId twice.
+fn export_log(log: &MutationLog) -> String {
+    let (output, _) = export_step_with_log(SOURCE.as_bytes(), &StepOptions::default(), log).expect("export");
     // A record's leading GlobalId: `#n=IFCTYPE('...'`, DATA records only.
     let guids: Vec<&str> = output
         .lines()
@@ -127,8 +132,7 @@ fn a_created_copy_never_keeps_a_source_set_global_id() {
             {"expressId":101,"type":"IfcRelDefinesByProperties","attributes":["0copyRelGlobalId000001",null,null,null,["#100"],"#32"]}
         ]
     }"##).expect("log");
-    let (output, _) = export_step_with_log(SOURCE.as_bytes(), &StepOptions::default(), &log).expect("export");
-    let set = copy_of(&output, "Pset_Own", 32);
-    assert!(set.contains("IFCPROPERTYSET(") && !set.contains("1ownSetGlobalId0000001"), "{output}");
+    let output = export_log(&log);
+    assert!(copy_of(&output, "Pset_Own", 32).contains("IFCPROPERTYSET(") && output.contains("IFCLABEL('x')"), "{output}");
     assert!(!output.contains("1ownSetGlobalId0000001") && !output.contains("1ownRelGlobalId0000001"), "{output}");
 }

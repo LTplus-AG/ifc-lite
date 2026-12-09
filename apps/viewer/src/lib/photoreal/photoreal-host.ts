@@ -101,6 +101,13 @@ function resumeParked(current: Registration): boolean {
 }
 
 export function startPhotoreal(): Promise<void> {
+  const ticket = generation;
+  return startPhotorealAttempt().catch((error: unknown) => {
+    if (generation === ticket) throw error;
+  });
+}
+
+function startPhotorealAttempt(): Promise<void> {
   if (starting) return starting;
   if (session) return Promise.resolve();
   const current = registration;
@@ -148,7 +155,10 @@ export function startPhotoreal(): Promise<void> {
       throw error;
     }
   })().catch((error: unknown) => {
-    if (generation === ticket || error instanceof PhotorealBlockedError) throw error;
+    if (generation === ticket || (
+      error instanceof PhotorealBlockedError && generation === ticket + 1 &&
+      registration === current && !session && !starting
+    )) throw error;
   }).finally(() => {
     if (starting === attempt) starting = null;
     notify();
@@ -239,7 +249,7 @@ export async function exportPhotorealStill(
     detach = () => signal.removeEventListener('abort', onAbort);
   });
   try {
-    await (aborted ? Promise.race([startPhotoreal(), aborted]) : startPhotoreal());
+    await (aborted ? Promise.race([startPhotorealAttempt(), aborted]) : startPhotorealAttempt());
   } finally {
     detach();
   }

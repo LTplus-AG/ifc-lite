@@ -298,9 +298,19 @@ it('Render follows the camera live, keeps its image through light edits and neve
   worker.reply({ type: 'status', revision: resumedRun.view.revision, status: 'finished' });
   assert.equal(overlay.style.opacity, '1');
 
+  // Turning Render off cancels a dispatched still and keeps the worker warm (#12437).
+  const parkedExport = exportPhotorealStill({ width: 64, height: 64 }, false);
+  await flush();
+  const dispatched = commands.at(-1);
+  assert.equal(dispatched?.type, 'export');
+  const parkedRejection = assert.rejects(parkedExport, { name: 'AbortError' });
+  stopPhotoreal();
+  await parkedRejection;
+  assert.ok(commands.some((command) => command.type === 'export-cancel' && command.id === dispatched.request.id));
+  assert.equal(terminated, false, 'cancelling a still does not dispose the parked worker');
+
   // Everything hidden while parked: Render starts fresh and rejects the
   // empty scene before it turns on, as a first start does.
-  stopPhotoreal();
   frame = { ...frame, hiddenIds: new Set([1, 3]) };
   await assert.rejects(startPhotoreal(), (error: Error & { blocker?: string }) => error.name === 'PhotorealBlockedError' && error.blocker === 'empty');
   assert.equal(workersCreated, 2, 'a changed scene is not resumed');

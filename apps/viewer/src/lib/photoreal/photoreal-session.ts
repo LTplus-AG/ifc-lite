@@ -48,6 +48,7 @@ export class PhotorealSession {
   private invalidated = false;
   private blocker: PhotorealBlocker | null = null; // why the session invalidated, for a still it ends
   private readonly framePeriod = new PhotorealFramePeriod();
+  private active = new AbortController();
   private readonly abort = new AbortController();
   private readonly scene: PhotorealSceneSync;
   private presentedKey = ''; // imageKey() of the finished image on the overlay canvas
@@ -160,6 +161,8 @@ export class PhotorealSession {
    */
   park(): void {
     this.parked = true;
+    this.active.abort();
+    this.active = new AbortController();
     if (this.watchFrame) cancelAnimationFrame(this.watchFrame);
     this.watchFrame = 0;
     this.resizeObserver?.disconnect();
@@ -333,12 +336,14 @@ export class PhotorealSession {
 
   /** A fixed-size still of the current view (#12437), after any pending scene rebuild. */
   async exportStill(size: PhotorealExportSize, alpha: boolean, onProgress: (p: PhotorealExportProgress) => void, signal?: AbortSignal): Promise<Blob> {
+    const lifetime = this.active.signal;
+    const exportSignal = AbortSignal.any(signal ? [signal, lifetime] : [lifetime]);
     // An edit not seen yet, or made during a rebuild, schedules another rebuild to wait for.
-    await whenIdle(() => !this.disposed && !this.parked && !this.checkInvalidated() && this.scene.rebuilding, signal);
+    await whenIdle(() => !this.disposed && !this.parked && !this.checkInvalidated() && this.scene.rebuilding, exportSignal);
     if (this.blocker) throw new PhotorealBlockedError(this.blocker);
     if (!this.worker || this.invalidated || this.parked) throw new DOMException('Render mode stopped before the still started.', 'AbortError');
     const input = { camera: readViewerCamera(this.options.renderer), sun: this.lightingSun.direction, settings: this.settings, size, alpha, clearColor: this.options.renderOptions().clearColor };
-    return this.worker.exportStill(photorealExportRequest(input), onProgress, signal)
+    return this.worker.exportStill(photorealExportRequest(input), onProgress, exportSignal)
       .catch((error: unknown) => { throw this.blocker ? new PhotorealBlockedError(this.blocker) : error; });
   }
 

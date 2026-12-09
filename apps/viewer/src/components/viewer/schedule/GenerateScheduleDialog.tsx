@@ -239,7 +239,7 @@ export function GenerateScheduleDialog({ open, onOpenChange }: GenerateScheduleD
                 <Input
                   id="gen-start"
                   type="datetime-local"
-                  value={options.startDate.slice(0, 16)}
+                  value={options.startDate.replace(/:\d{2}$/, '')}
                   onChange={(e) => {
                     const v = e.target.value;
                     handleChange('startDate', v ? `${v}:00` : DEFAULT_OPTIONS.startDate);
@@ -325,7 +325,7 @@ export function GenerateScheduleDialog({ open, onOpenChange }: GenerateScheduleD
                 </div>
               ) : (
                 <p className="text-muted-foreground">
-                  {t('schedule.generateDialog.noGroupsMatch')}
+                  {t(preview?.datesOutOfRange ? 'schedule.generateDialog.datesOutOfRange' : 'schedule.generateDialog.noGroupsMatch')}
                 </p>
               )}
             </div>

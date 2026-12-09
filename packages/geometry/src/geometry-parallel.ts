@@ -513,9 +513,7 @@ export async function* processParallel(
       );
     });
     if (options?.signal?.aborted) return;
-    if (sharedWasmModule) {
-      console.log('[stream] shared wasm module compiled once — workers initSync (no per-worker recompile)');
-    }
+    if (sharedWasmModule) console.log('[stream] shared wasm module compiled once — workers initSync (no per-worker recompile)');
     setupLog.record(postInitMessages);
     for (const worker of workers) postInitMessages(worker);
     initDone = true;
@@ -1215,6 +1213,8 @@ export async function* processParallel(
             (evt.oversizedIdCount as number | undefined) ?? 0,
             evt.malformedRecordCount as number | undefined);
         }
+      } else if (evt.type === 'global-key-plan-complete') { // the pre-pass's staged content-key plan finished (profile only)
+        trace.milestone('prepass.keyPlan'); console.log(`[stream] global-key-plan-complete @ ${elapsed()}ms (${evt.keys} keys, ${evt.plannedJobs} planned jobs, first wave ${Math.round(Number(evt.firstWaveMs))} ms, all stages ${Math.round(Number(evt.planMs))} ms)`);
       } else if (evt.type === 'sparse-facts') {
         sparse?.offerFacts(evt);
       } else if (evt.type === 'prepass-columns') {

@@ -324,6 +324,7 @@ export function useDimension2D(p: UseDimension2DParams) {
     handleMouseMove,
     handleMouseLeave,
     scene,
+    layout,
     hover: liveHover,
     snapMode: toolActive ? snap?.mode ?? null : null,
     step: points.length,

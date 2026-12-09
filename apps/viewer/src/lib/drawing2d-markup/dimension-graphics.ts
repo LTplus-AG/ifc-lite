@@ -71,6 +71,8 @@ export interface DimensionGraphics {
   };
   /** The measured length in metres. */
   measured: number;
+  /** Write the text only: the line is the drawing's own (an IfcAnnotation DIMENSION, #13078). */
+  labelOnly?: boolean;
 }
 
 const EPS = 1e-12;

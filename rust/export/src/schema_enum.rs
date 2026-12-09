@@ -263,7 +263,7 @@ impl ConversionChecks {
 
     /// Whether the writer leaves out this source record: a conversion consumed it.
     pub(crate) fn drops(&self, id: u32) -> bool {
-        self.structural.varying.drops(id) || self.structural.axes.carriers.drops(id) || self.structural.nesting.drops(id) || self.structural.values.drops(id)
+        self.structural.ports.drops(id) || self.structural.varying.drops(id) || self.structural.axes.carriers.drops(id) || self.structural.nesting.drops(id) || self.structural.values.drops(id)
     }
 
     /// Append the records a conversion created, then finish `body`; the change in record count.

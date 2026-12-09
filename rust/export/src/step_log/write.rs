@@ -168,7 +168,7 @@ fn write_line<W: Write>(
 #[allow(clippy::too_many_arguments)]
 fn checks_for(content: &[u8], source_label: &str, target: &str, opts: &StepOptions, log: &MutationLog, src: &Source<'_>, pass: &mut super::pass::Pass<'_, '_>) -> crate::schema_enum::ConversionChecks {
     let unchanged = log.mutations.is_empty() && log.new_entities.is_empty() && log.georef_mutations.is_none();
-    let mut checks = crate::schema_enum::ConversionChecks::for_source(content, source_label, target, opts, unchanged, &|id, start| src.span(id).is_some_and(|(kept, _)| kept == start), &mut || pass.allocate().ok());
+    let mut checks = crate::schema_enum::ConversionChecks::for_source(content, source_label, target, opts, unchanged, &|id, start| src.span(id).is_some_and(|(kept, _)| kept == start), &mut || pass.ids.allocate());
     let written = pass.mutated_lines.iter().filter_map(|(id, (line, _))| Some((*id, line.as_deref().ok()?))).chain(pass.created_lines.iter().map(|(id, l)| (*id, l.as_str())));
     let retained = |id| pass.will_be_emitted(id) && !matches!(pass.mutated_lines.get(&id), Some((Err(_), _)));
     checks.materials.with_effective(crate::schema_convert::canon(source_label), &retained, written);

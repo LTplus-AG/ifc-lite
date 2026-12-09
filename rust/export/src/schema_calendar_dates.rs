@@ -13,7 +13,7 @@ use crate::step_slot::split_top_level_args;
 use crate::step_text::refs_in_line;
 use values::{from_legacy, to_legacy, DateRecord, Kind, DATE_CARRIERS};
 
-pub(super) fn carrier(ty: &str) -> bool {
+pub(crate) fn carrier(ty: &str) -> bool {
     DATE_CARRIERS.iter().any(|name| ty.eq_ignore_ascii_case(name))
 }
 

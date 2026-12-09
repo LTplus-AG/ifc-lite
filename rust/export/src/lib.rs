@@ -74,6 +74,7 @@ mod schema_structural_diagnostics;
 mod schema_structural_axes;
 mod schema_structural_axis_carriers;
 mod schema_structural_values;
+mod schema_port_links;
 mod schema_structural_carriers;
 mod schema_structural_links;
 mod schema_document_links;

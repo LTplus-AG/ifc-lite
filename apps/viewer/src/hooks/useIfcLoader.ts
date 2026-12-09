@@ -760,7 +760,7 @@ export function useIfcLoader() {
         if (!await localAdmission.admit(file.size)) return;
       }
       const mergeLayersAtLoad = useViewerStore.getState().mergeLayers;
-      oocSession = createStreamingFileOocSession(canStreamFileOutOfCore({
+      oocSession = createStreamingFileOocSession(canStreamFileOutOfCore({ // never streams yet: no `allowStreaming` (sparse affinity follow-up)
         fileSize: file.size, headBuf, pointCloudFormat, mergeLayers: mergeLayersAtLoad, kernel: geometryKernel, primary: target.kind === 'primary', serverFirst: !serverAttempted && serverUploadsEnabled() && geometryKernel.serverEnabled, retry: isResourceRetryLoad || options?.tierOverride !== undefined,
       }));
       const streamingFileOoc = oocSession.active;

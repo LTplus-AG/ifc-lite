@@ -4,7 +4,8 @@
 
 /**
  * Eligibility check and deferred placement-identity bridge for the zero-whole-file-SAB
- * out-of-core streaming path (`>= 200 MiB` uncached plain IFC files, out-of-core ingest armed).
+ * out-of-core streaming path (`>= 200 MiB` uncached plain IFC files, out-of-core ingest armed, and only when the
+ * caller opts in with `allowStreaming`: no load does until the sparse stage carries affinity).
  */
 
 import {
@@ -22,7 +23,7 @@ import { resolveOutOfCoreSetting } from '../../utils/outOfCoreConfig.js';
 import { CACHE_MAX_SOURCE_SIZE, CACHE_MESH_ONLY_MAX_SIZE, CACHE_SIZE_THRESHOLD } from '../../utils/ifcConfig.js';
 import type { GeometryKernelLoad } from './geometryEventSource.js';
 
-/** Smallest file that streams from `File` instead of reading one whole-file buffer. */
+/** Smallest file that streams from `File` (when opted in) instead of reading one whole-file buffer. */
 export const STREAMING_FILE_OOC_MIN_BYTES = 200 * 1024 * 1024;
 
 /** `WorkerParser.isSupported()` without importing the lazily loaded `@ifc-lite/parser/browser` chunk. */

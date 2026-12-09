@@ -756,7 +756,7 @@ export class ColumnarParser {
      * Extract properties for a single entity ON-DEMAND
      * Parses only what's needed from the source buffer - instant results.
      */
-    extractPropertiesOnDemand(store: IfcDataStore, entityId: number, view?: MetadataReadView, occurrenceId = entityId): Array<{ name: string; globalId?: string; properties: Array<ExtractedProperty> }> {
+    extractPropertiesOnDemand(store: IfcDataStore, entityId: number, view?: MetadataReadView, occurrenceId = entityId): Array<{ name: string; globalId?: string; properties: Array<ExtractedProperty>; predefined?: true }> {
         return readPropertySets(store, entityId, view, occurrenceId);
     }
 
@@ -791,7 +791,7 @@ export class ColumnarParser {
 export function extractPropertiesOnDemand(
     store: IfcDataStore,
     entityId: number, view?: MetadataReadView, occurrenceId = entityId
-): Array<{ name: string; globalId?: string; properties: Array<ExtractedProperty> }> {
+): Array<{ name: string; globalId?: string; properties: Array<ExtractedProperty>; predefined?: true }> {
     return readPropertySets(store, entityId, view, occurrenceId);
 }
 export { extractPredefinedPropertySetNames } from './current-property-sets.js';

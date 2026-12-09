@@ -18,7 +18,7 @@ import {
   type IfcDataStore,
 } from '@ifc-lite/parser';
 import { PropertyValueType } from '@ifc-lite/data';
-import { MutablePropertyView } from '@ifc-lite/mutations';
+import { MutablePropertyView, StoreEditor } from '@ifc-lite/mutations';
 import { StepExporter } from './step-exporter.js';
 
 const IFC = `ISO-10303-21;
@@ -177,5 +177,21 @@ END-ISO-10303-21;`;
     expect(exportText()).toBe(unedited);
     expect(unedited).not.toMatch(/IFCPROPERTYSET\([^)]*'Door Lining'/);
     expect(unedited).not.toMatch(/IFCPROPERTYSET\([^)]*'Own Lining'/);
+  });
+
+  it('preserves predefined status in overlayPropertyBase when exporting an overlay-created door with a same-named ordinary edit', async () => {
+    const sameNameIfc = IFC
+      .replace("#23=IFCPROPERTYSET('1Ce0tO3vL7gR2pN6mS4aU2',$,'Pset_DoorCommon',$,(#22));", "#23=IFCPROPERTYSET('1Ce0tO3vL7gR2pN6mS4aU2',$,'Door Lining',$,(#22));");
+    const { store, view, exportText } = await setup(sameNameIfc);
+    new StoreEditor(store, view);
+    const created = view.createEntity('IfcDoor', ['0copyDoorGlobalId00001', null, 'Copy', null, null, null, null, null, 2.1, 0.9, null, null, null]).expressId;
+    view.createEntity('IfcRelDefinesByProperties', ['0copyRelGlobalId000001', null, null, null, [`#${created}`], '#21']);
+    view.createEntity('IfcRelDefinesByProperties', ['0copyRelGlobalId000002', null, null, null, [`#${created}`], '#23']);
+    view.setProperty(created, 'Door Lining', 'Reference', 'D-COPY', PropertyValueType.Identifier);
+
+    const text = exportText();
+    expect(text).toContain("IFCDOORLININGPROPERTIES('1Ce0tO3vL7gR2pN6mS4aU1',$,'Door Lining',$,0.1,0.05");
+    expect(text).toContain("'D-COPY'");
+    expect(text).not.toMatch(/IFCPROPERTYSINGLEVALUE\('LiningDepth'/);
   });
 });

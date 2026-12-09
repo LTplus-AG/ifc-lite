@@ -92,9 +92,50 @@ function hasPropertySetIds(store: IfcDataStore, typeId: number): number[] {
  *    distinct and both carry the ordinary properties); and
  *  - repeated reads of the same predefined record deduplicate by record identity.
  */
+type PredefinedKind = 'lining' | 'panel';
+
 const predefinedIdentity = new WeakMap<PropertySetInfo, string>();
+const predefinedKind = new WeakMap<PropertySetInfo, PredefinedKind>();
 const ordinaryBase = new WeakMap<PropertySetInfo, readonly PropertySetInfo['properties'][number][]>();
 const carriedOrdinaryProps = new WeakMap<PropertySetInfo, readonly PropertySetInfo['properties'][number][]>();
+
+const PANEL_ATTRS = new Set([
+  'PanelDepth',
+  'PanelOperation',
+  'PanelWidth',
+  'PanelPosition',
+  'OperationType',
+  'FrameDepth',
+  'FrameThickness',
+]);
+
+const LINING_ATTRS = new Set([
+  'LiningDepth',
+  'LiningThickness',
+  'ThresholdDepth',
+  'ThresholdThickness',
+  'TransomThickness',
+  'TransomOffset',
+  'LiningOffset',
+  'ThresholdOffset',
+  'CasingThickness',
+  'CasingDepth',
+  'LiningToPanelOffsetX',
+  'LiningToPanelOffsetY',
+  'MullionThickness',
+  'FirstTransomOffset',
+  'SecondTransomOffset',
+  'FirstMullionOffset',
+  'SecondMullionOffset',
+]);
+
+function inferPredefinedKind(properties: readonly { name: string }[]): PredefinedKind | undefined {
+  for (const prop of properties) {
+    if (PANEL_ATTRS.has(prop.name)) return 'panel';
+    if (LINING_ATTRS.has(prop.name)) return 'lining';
+  }
+  return undefined;
+}
 
 function predefinedKey(globalId: string | undefined, psetId?: number): string {
   if (globalId) return `gid:${globalId}`;
@@ -125,7 +166,15 @@ export function mergePredefinedPropertySet(
   pset: PropertySetInfo,
   identity = predefinedIdentity.get(pset) ?? ''
 ): void {
-  if (!pset.properties.length || (identity && out.some((p) => predefinedIdentity.get(p) === identity))) return;
+  const kind = predefinedKind.get(pset) ?? inferPredefinedKind(pset.properties);
+  if (!pset.properties.length) return;
+  if (identity) {
+    const existing = out.find((p) => predefinedIdentity.get(p) === identity);
+    if (existing) {
+      if (kind && !predefinedKind.has(existing)) predefinedKind.set(existing, kind);
+      return;
+    }
+  }
   const { name } = pset;
   if (name) {
     let matched = false;
@@ -136,6 +185,7 @@ export function mergePredefinedPropertySet(
       carriedOrdinaryProps.set(target, orig);
       appendMissingProperties(target.properties, pset.properties);
       predefinedIdentity.set(target, identity);
+      if (kind) predefinedKind.set(target, kind);
       matched = true;
     }
     if (matched) return;
@@ -146,6 +196,7 @@ export function mergePredefinedPropertySet(
       appendMissingProperties(properties, pset.properties);
       const entry: PropertySetInfo = { name, properties };
       predefinedIdentity.set(entry, identity);
+      if (kind) predefinedKind.set(entry, kind);
       carriedOrdinaryProps.set(entry, orig);
       out.push(entry);
       matched = true;
@@ -154,6 +205,7 @@ export function mergePredefinedPropertySet(
   }
   const entry: PropertySetInfo = { name, properties: [...pset.properties] };
   predefinedIdentity.set(entry, identity);
+  if (kind) predefinedKind.set(entry, kind);
   out.push(entry);
 }
 
@@ -170,8 +222,13 @@ export function projectPropertySetsWithPredefined<T extends { name: string; glob
   const predefined: Array<{ projected: PropertySetInfo; identity: string }> = [];
   for (const pset of sets) {
     const projected = project(pset);
-    if (pset.predefined) predefined.push({ projected, identity: predefinedKey(pset.globalId) });
-    else out.push(projected);
+    if (pset.predefined) {
+      const kind = inferPredefinedKind(projected.properties);
+      if (kind) predefinedKind.set(projected, kind);
+      predefined.push({ projected, identity: predefinedKey(pset.globalId) });
+    } else {
+      out.push(projected);
+    }
   }
   for (const { projected, identity } of predefined) mergePredefinedPropertySet(out, projected, identity);
   return out;
@@ -193,6 +250,8 @@ export function mergePreservingPredefinedMeta(
     if (before === after) continue;
     const id = predefinedIdentity.get(before);
     if (id !== undefined) predefinedIdentity.set(after, id);
+    const kind = predefinedKind.get(before);
+    if (kind !== undefined) predefinedKind.set(after, kind);
     const added = after.properties.slice(before.properties.length);
     const orig = ordinaryBase.get(before);
     if (orig) {
@@ -256,9 +315,11 @@ export function mergeInheritedPropertySetsWithPredefined(
     }
   }
 
-  const inheritedCountByName = new Map<string, number>();
+  const inheritedLiningCountByName = new Map<string, number>();
   for (const set of inheritedPredefined) {
-    if (set.name) inheritedCountByName.set(set.name, (inheritedCountByName.get(set.name) ?? 0) + 1);
+    if (set.name && predefinedKind.get(set) === 'lining') {
+      inheritedLiningCountByName.set(set.name, (inheritedLiningCountByName.get(set.name) ?? 0) + 1);
+    }
   }
   const ownPredefined = new Set<PropertySetInfo>(merged.filter((set) => predefinedIdentity.has(set)));
 
@@ -274,8 +335,12 @@ export function mergeInheritedPropertySetsWithPredefined(
     const hasOrdinary = Boolean(pset.name) && merged.some(
       (target) => target.name === pset.name && (!predefinedIdentity.has(target) || (ordinaryBase.has(target) && !ownPredefined.has(target)))
     );
-    if (!hasOrdinary && pset.name && inheritedCountByName.get(pset.name) === 1) {
-      const ownTargets = merged.filter((target) => target.name === pset.name && ownPredefined.has(target));
+    // Only single-slot lining records (IfcDoorLiningProperties / IfcWindowLiningProperties)
+    // override per property by name; distinct panel records (e.g. LEFT vs MIDDLE) stay separate.
+    if (!hasOrdinary && pset.name && predefinedKind.get(pset) === 'lining' && inheritedLiningCountByName.get(pset.name) === 1) {
+      const ownTargets = merged.filter(
+        (target) => target.name === pset.name && ownPredefined.has(target) && predefinedKind.get(target) === 'lining'
+      );
       if (ownTargets.length > 0) {
         for (const target of ownTargets) appendMissingProperties(target.properties, pset.properties);
         continue;
@@ -312,6 +377,13 @@ function appendPredefinedFromIds(
           : a.value;
       return { name: a.name, value, dataType: a.dataType };
     });
-    mergePredefinedPropertySet(out, { name: set.name, properties }, predefinedKey(set.globalId, psetId));
+    const entry: PropertySetInfo = { name: set.name, properties };
+    const kind: PredefinedKind | undefined = tu.includes('PANEL')
+      ? 'panel'
+      : tu.includes('LINING')
+        ? 'lining'
+        : inferPredefinedKind(properties);
+    if (kind) predefinedKind.set(entry, kind);
+    mergePredefinedPropertySet(out, entry, predefinedKey(set.globalId, psetId));
   }
 }

@@ -590,4 +590,68 @@ END-ISO-10303-21;
     });
     expect(report.specificationResults[0].status).toBe('pass');
   });
+
+  it('keeps distinct type LEFT and occurrence MIDDLE Door Panel records separate even when the type has only one panel (#12375)', async () => {
+    const singleInheritedPanelIfc = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
+FILE_NAME('','2026-10-11T00:00:00',(),(),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('1hqIFTRjfV6AWq_bMtnZwI',$,$,$,$,$,$,$,#3);
+#2=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#3=IFCUNITASSIGNMENT((#2));
+#10=IFCDOOR('0Bd9sN2uK6fQ1oM5lR3zT0',$,'D1',$,$,$,$,$,2100.,1800.,$,$,$);
+#20=IFCDOORTYPE('2Yv7qL0sH4bN9mK3jP1xR8',$,'DT',$,$,(#21),$,$,$,.DOOR.,.DOUBLE_DOOR_DOUBLE_SWING.,$,$);
+#21=IFCDOORPANELPROPERTIES('1Ce0tO3vL7gR2pN6mS4aU1',$,'Door Panel',$,50.,.SWINGING.,0.5,.LEFT.,$);
+#23=IFCRELDEFINESBYTYPE('2Df1uP4wM8hS3qO7nT5bV2',$,$,$,(#10),#20);
+#30=IFCDOORPANELPROPERTIES('3Eg2vQ5xN9iT4rP8oU6cW3',$,'Door Panel',$,$,.SWINGING.,0.4,.MIDDLE.,$);
+#42=IFCRELDEFINESBYPROPERTIES('6Hj5yT8aQ2lW7uS1rX9fZ6',$,$,$,(#10),#30);
+ENDSEC;
+END-ISO-10303-21;
+`;
+    const bytes = new TextEncoder().encode(singleInheritedPanelIfc);
+    const store = await new IfcParser().parseColumnar(bytes.buffer.slice(0) as ArrayBuffer);
+    const acc = createDataAccessor(store);
+
+    const panels = acc.getPropertySets(10).filter((p) => p.name === 'Door Panel');
+    expect(panels).toHaveLength(2);
+    const left = panels.find((p) => p.properties.some((prop) => prop.name === 'PanelPosition' && prop.value === 'LEFT'));
+    const middle = panels.find((p) => p.properties.some((prop) => prop.name === 'PanelPosition' && prop.value === 'MIDDLE'));
+    expect(left?.properties.find((prop) => prop.name === 'PanelDepth')?.value).toBeCloseTo(0.05, 12);
+    expect(middle?.properties.find((prop) => prop.name === 'PanelDepth')).toBeUndefined();
+
+    const checkPosition = async (valueXml: string) => {
+      const xml = `<?xml version="1.0" encoding="utf-8"?>
+<ids xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://standards.buildingsmart.org/IDS http://standards.buildingsmart.org/IDS/1.0/ids.xsd" xmlns="http://standards.buildingsmart.org/IDS">
+  <info><title>Single inherited panel plus distinct occurrence panel</title></info>
+  <specifications>
+    <specification name="panel-pos" ifcVersion="IFC4">
+      <applicability maxOccurs="unbounded">
+        <entity><name><simpleValue>IFCDOOR</simpleValue></name></entity>
+      </applicability>
+      <requirements>
+        <property>
+          <propertySet><simpleValue>Door Panel</simpleValue></propertySet>
+          <baseName><simpleValue>PanelPosition</simpleValue></baseName>
+          <value>${valueXml}</value>
+        </property>
+      </requirements>
+    </specification>
+  </specifications>
+</ids>
+`;
+      const report = await validateIDS(parseIDS(xml), acc, {
+        modelId: 'm1',
+        schemaVersion: 'IFC4',
+        entityCount: 5,
+      });
+      return report.specificationResults[0].status;
+    };
+
+    expect(await checkPosition('<simpleValue>LEFT</simpleValue>')).toBe('fail');
+    expect(await checkPosition('<simpleValue>MIDDLE</simpleValue>')).toBe('fail');
+    expect(await checkPosition('<xs:restriction base="xs:string"><xs:enumeration value="LEFT"/><xs:enumeration value="MIDDLE"/></xs:restriction>')).toBe('pass');
+  });
 });

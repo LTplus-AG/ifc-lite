@@ -114,8 +114,10 @@ export type EntityIdsByType = ReadonlyMap<string, readonly number[]>;
 export function collectPhysicalEntityIds(byType: EntityIdsByType | null | undefined): Set<number> {
   const ids = new Set<number>();
   if (!byType) return ids;
-  for (const [typeName, entityIds] of byType) {
+  for (const typeName of byType.keys()) {
     if (!isPhysicalObjectType(typeName)) continue;
+    const entityIds = byType.get(typeName);
+    if (!entityIds) continue;
     for (const id of entityIds) ids.add(id);
   }
   return ids;

@@ -17,18 +17,13 @@ const ErrorReportHost = lazyChunk(() =>
   import('@/components/error-report/ErrorReportHost').then((m) => ({ default: m.ErrorReportHost })),
 );
 
-/**
- * Shared viewer shell root. SDK/extension contexts activate lazily via
- * `DeferredRuntimeProviders` (`ensureViewerRuntime()`); `launchOverlay` is
- * reserved for boot-only handoff overlays (e.g. `RegistryLaunchLoader`) that
- * do not consume `useBim()` or `useExtensionHost()`.
- */
-export function ViewerRoot({ sourceProviders, launchOverlay }: { sourceProviders?: readonly FileSourceProviderFactory[]; launchOverlay?: ReactNode }) {
+/** Shared viewer shell, including registry handoffs through the ordinary model loader. */
+export function ViewerRoot({ sourceProviders, children }: { sourceProviders?: readonly FileSourceProviderFactory[]; children?: ReactNode }) {
   return <>
     {import.meta.env.VITE_MODEL_REPORTS_ENABLED === 'true' && <Suspense fallback={null}><ErrorReportHost /></Suspense>}
     <DeferredRuntimeProviders>
       <SourceHostProvider additionalProviders={sourceProviders}>
-        {launchOverlay}
+        {children}
         <LensRuntimeHost />
         <SourceWriteBackHost />
         {/* Toasts mount inside ViewportContainer, anchored to the viewport (#5504). */}

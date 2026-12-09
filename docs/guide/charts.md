@@ -19,6 +19,7 @@ Because a bucket keeps its element ids, the bidirectional link needs no support 
 
 Applications can import the option builder and SVG renderer from `@ifc-lite/charts/render`
 when rendering is requested, while using the data utilities during startup.
+The render entry also exports `registerEChartsModules` for applications that initialize ECharts directly.
 
 ## Sources and scope
 

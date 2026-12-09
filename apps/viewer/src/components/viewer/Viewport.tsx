@@ -13,6 +13,7 @@ import { createPlacedEntityBoundsLookup, placedBoundsExcludingTypes } from '@/li
 import { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import { Renderer, type VisualEnhancementOptions, type LightingEnvironment } from '@ifc-lite/renderer/core';
 import type { MeshData, CoordinateInfo, PointCloudAsset } from '@ifc-lite/geometry';
+import { applyViewpointToCamera } from '@/lib/presentation/apply-viewpoint';
 import { useViewerStore, resolveEntityRef, type CameraViewpoint } from '@/store';
 import { LIGHTING_PRESETS } from '@/lib/lighting-presets';
 import { presetViewRotation } from '@/lib/preset-view-orientation';
@@ -48,7 +49,7 @@ import { getLodScreenPx } from '../../utils/lodConfig.js';
 import { isQuantizedEnabled } from '../../utils/quantizedConfig.js';
 import { configureDrawStream } from '../../utils/drawStreamConfig.js';
 import { configureGpuInstancing, configureKeyedInstancing } from '../../utils/gpuInstancingConfig.js';
-import { forgetAppliedRenderPaths } from '../../utils/hugeGeometryConfig.js';
+import { forgetAppliedRenderPaths, recordAppliedRendererOptions, viewportRendererOptions } from '../../utils/hugeGeometryConfig.js';
 import { unionEntityBounds, getThemeClearColor, hasPendingMeasurementState, type BoundingBox3D } from '../../utils/viewportUtils.js';
 import { registerAgentViewportHost } from '@/lib/agent-bridge/viewport-host';
 import { setGlobalCanvasRef, setGlobalRendererRef, clearGlobalRefs } from '../../hooks/useBCF.js';
@@ -605,7 +606,8 @@ export function Viewport({
 
     // The renderer owns the drawing-buffer size: `init()` and every frame size
     // it to the element's device pixels (#5383), so nothing here sizes it.
-    const renderer = new Renderer(canvas);
+    const rendererOptions = viewportRendererOptions();
+    const renderer = new Renderer(canvas, rendererOptions);
     rendererRef.current = renderer;
 
     // Register refs for BCF hook access (snapshot capture, camera control)
@@ -615,6 +617,7 @@ export function Viewport({
 
     renderer.init().then(() => {
       if (aborted) return;
+      recordAppliedRendererOptions(rendererOptions); // the HDR arm counts only once init has succeeded
       configureDrawStream(renderer); // draw stream tuning (m6.* debug params, perf.huge); the stream itself is always on
       configureGpuInstancing(renderer); configureKeyedInstancing(renderer.getScene()); // GPU-driven instancing OFF by default; keyed joins ON
       // Spatial chunk bucketing (issue #1682 phase 2) — must be configured
@@ -663,25 +666,9 @@ export function Viewport({
         renderer.requestRender();
       };
       const applyViewpoint = (viewpoint: CameraViewpoint, animate = true, durationMs = 300) => {
-        camera.setProjectionMode(viewpoint.projectionMode);
+        applyViewpointToCamera(camera, viewpoint, animate, durationMs);
         // Unchanged mode: skip the store write, which notifies every subscriber.
         if (useViewerStore.getState().projectionMode !== viewpoint.projectionMode) useViewerStore.setState({ projectionMode: viewpoint.projectionMode });
-        camera.setFOV(viewpoint.fov);
-        if (
-          viewpoint.projectionMode === 'orthographic' &&
-          typeof viewpoint.orthoSize === 'number' &&
-          Number.isFinite(viewpoint.orthoSize)
-        ) {
-          camera.setOrthoSize(viewpoint.orthoSize);
-        }
-
-        if (animate) {
-          camera.animateToWithUp(viewpoint.position, viewpoint.target, viewpoint.up, durationMs);
-        } else {
-          camera.setPosition(viewpoint.position.x, viewpoint.position.y, viewpoint.position.z);
-          camera.setTarget(viewpoint.target.x, viewpoint.target.y, viewpoint.target.z);
-          camera.setUp(viewpoint.up.x, viewpoint.up.y, viewpoint.up.z);
-        }
 
         renderCurrent();
         updateCameraRotationRealtime(camera.getRotation());

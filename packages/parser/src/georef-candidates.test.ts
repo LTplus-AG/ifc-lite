@@ -43,6 +43,20 @@ const HEAD = [
 ];
 
 describe('extractGeoreferenceCandidatesOnDemand', () => {
+  it('names no winner for a CRS-only ePSet beside a site location, as the winner path answers (#12665)', async () => {
+    const store = await new IfcParser().parseColumnar(stepFile([
+      ...HEAD.slice(0, 8),
+      "#15=IFCPROPERTYSINGLEVALUE('Name',$,IFCLABEL('EPSG:2056'),$);",
+      "#16=IFCPROPERTYSET('0GeorefCandidates00004',$,'ePSet_ProjectedCRS',$,(#15));",
+    ]));
+    const winner = extractGeoreferencingOnDemand(store);
+    expect(winner?.projectedCRS?.name).toBe('EPSG:2056');
+    expect(winner?.source).toBeUndefined();
+    const candidates = extractGeoreferenceCandidatesOnDemand(store);
+    expect(candidates?.siteLocation?.source).toBe('siteLocation');
+    expect(candidates?.winner).toBe(winner?.source);
+  });
+
   it('keeps the site reference point and the ePSet beside the winning IfcMapConversion', async () => {
     const store = await new IfcParser().parseColumnar(stepFile([
       ...HEAD,

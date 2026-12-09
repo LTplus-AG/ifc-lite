@@ -5,12 +5,14 @@
 import { describe, expect, it } from 'vitest';
 
 import { recordBuild, recordMerge, resumeQueue } from '../src/core/memory.js';
+import { LANDING_TIMEOUT_MS } from '../src/core/plan-batches.js';
 import { plan, step } from '../src/core/plan.js';
 import type { Action, World } from '../src/core/world.js';
 import { PLAN_FIXTURES } from './fixtures/plan-transitions.js';
-import { MAIN, POLICY, T0, admitted, batch, greenRun, job, memory, pr, run, sha, world } from './helpers.js';
+import { failFastPolicy } from './fixtures/fail-fast-jobs.js';
+import { MAIN, POLICY, REQUIRED, T0, admitted, batch, greenRun, job, memory, outcomes, policy, pr, run, sha, world } from './helpers.js';
 
-const MUTATING = new Set(['buildBatch', 'mergeEntry', 'rerunFailed', 'eject', 'deleteRef', 'pause', 'resume', 'startTrain', 'label']);
+const MUTATING = new Set(['buildBatch', 'mergeEntry', 'rerunFailed', 'eject', 'deleteRef', 'cancelRuns', 'pause', 'resume', 'startTrain', 'label']);
 
 describe('plan transition fixtures', () => {
   it('has at least 40 fixtures with unique names', () => {
@@ -161,6 +163,294 @@ describe('plan scenarios across ticks', () => {
     expect(t.actions.find((a) => a.kind === 'buildBatch')).toMatchObject({ base: sha('main2'), prs: [2] });
   });
 
+  describe('C-8 batching', () => {
+    const size3 = policy((p) => {
+      p.batching.maxSize = 3;
+      p.batching.parallel = 3;
+    });
+    const switches = { queueEnabled: true, grokKill: 'on' as const };
+    const ps = [pr(1), pr(2), pr(3)];
+    const queued = (recent = outcomes(20)) =>
+      memory((m) => {
+        ps.forEach((p, i) => admitted(m, p, T0 - 300_000 + i * 1000));
+        m.recentOutcomes = recent;
+      });
+    const red = (tip: string) => run(tip, [job(REQUIRED[0], 'failure', { failedStep: 'Run build', logExcerpt: 'Error: build failed' })]);
+    const mainAt = (s: string, tree: string) => ({ ref: 'main' as const, sha: s, tree });
+
+    it('a batch of 3 lands entry by entry, each on the previous merge, and main ends on the tested tip tree', () => {
+      let t = tick(world({ prs: ps, policy: size3, switches, memory: queued(outcomes(19, 1)) }));
+      expect(t.actions.find((a) => a.kind === 'buildBatch')).toMatchObject({ batchId: 'b-0001', base: MAIN, prs: [1, 2, 3] });
+
+      let w = t.next({});
+      w = { ...w, memory: recordBuild(w.memory, 'b-0001', { ok: true, refSha: sha('tip1'), trees: ['tree-a', 'tree-ab', 'tree-abc'], tipTree: 'tree-abc' }, T0) };
+      const runs = [greenRun(sha('tip1'))];
+      const expected: Array<[number, string, string]> = [
+        [1, 'tree-a', MAIN],
+        [2, 'tree-ab', sha('m1')],
+        [3, 'tree-abc', sha('m2')],
+      ];
+      for (const [n, tree, base] of expected) {
+        t = tick({ ...w, runs, base: mainAt(base, 'x'), prs: ps.filter((p) => p.number >= n) });
+        const merges = t.actions.filter((a) => a.kind === 'mergeEntry');
+        expect(merges, `entry #${n}`).toEqual([{ kind: 'mergeEntry', batchId: 'b-0001', pr: n, headSha: ps[n - 1].headSha, expectTree: tree }]);
+        expect(t.actions.filter((a) => a.kind === 'deleteRef' || a.kind === 'pause' || a.kind === 'buildBatch')).toEqual([]);
+        w = t.next({});
+        // The runtime ran merge.ts: main was at `base`, the new commit has `tree` on parent `base`.
+        w = { ...w, memory: recordMerge(w.memory, 'b-0001', n, sha(`m${n}`)) };
+      }
+      // Fully landed: main's tree is the tip tree CI tested; a batch stacked on the tip stays valid.
+      expect(w.memory.batches).toEqual([]);
+      expect(w.memory.baseSha).toBe(sha('m3'));
+      expect(w.memory.baseEquivalent).toBe(sha('tip1'));
+      expect(w.memory.recentOutcomes?.slice(-4)).toEqual(['failed', 'merged', 'merged', 'merged']);
+      t = tick({ ...w, prs: [], runs: [], base: mainAt(sha('m3'), 'tree-abc'), queueRefs: [{ name: 'queue/main/b-0001', sha: sha('tip1') }] });
+      expect(t.actions).toEqual([{ kind: 'deleteRef', name: 'queue/main/b-0001' }]);
+    });
+
+    it('builds a one-PR bisect group alone when the fallback batch size is 3', () => {
+      const mem = queued(outcomes(13, 7));
+      mem.entries['1'].group = 'b-0000/0';
+      mem.entries['2'].group = 'b-0000/1';
+      const adaptive = policy((p) => { p.batching.minSize = 3; });
+      const t = tick(world({ prs: ps, policy: adaptive, switches, memory: mem }));
+      expect(t.actions.find((a) => a.kind === 'buildBatch')).toMatchObject({ prs: [1] });
+    });
+
+    it('a failed batch of 3 is bisected: the culprit is ejected alone, the other two land', () => {
+      let t = tick(world({ prs: ps, policy: size3, switches, memory: queued() }));
+      let w = t.next({});
+      w = { ...w, memory: recordBuild(w.memory, 'b-0001', { ok: true, refSha: sha('tip1'), trees: ['t1', 't12', 't123'], tipTree: 't123' }, T0) };
+
+      // Round 1 fails for real: nobody ejected, #1 rebuilt alone at the front.
+      t = tick({ ...w, runs: [red(sha('tip1'))] });
+      expect(t.actions.filter((a) => a.kind === 'eject')).toEqual([]);
+      expect(t.actions.find((a) => a.kind === 'buildBatch')).toMatchObject({ batchId: 'b-0002', base: MAIN, prs: [1] });
+
+      // The groups stack: #2 alone on #1's tip, #3 alone on #2's tip.
+      w = t.next({ runs: [] });
+      w = { ...w, memory: recordBuild(w.memory, 'b-0002', { ok: true, refSha: sha('tip2'), trees: ['t1'], tipTree: 't1' }, T0) };
+      t = tick(w);
+      expect(t.actions.find((a) => a.kind === 'buildBatch')).toMatchObject({ batchId: 'b-0003', base: sha('tip2'), prs: [2] });
+      w = t.next({});
+      w = { ...w, memory: recordBuild(w.memory, 'b-0003', { ok: true, refSha: sha('tip3'), trees: ['t12'], tipTree: 't12' }, T0) };
+      t = tick(w);
+      expect(t.actions.find((a) => a.kind === 'buildBatch')).toMatchObject({ batchId: 'b-0004', base: sha('tip3'), prs: [3] });
+      w = t.next({});
+      w = { ...w, memory: recordBuild(w.memory, 'b-0004', { ok: true, refSha: sha('tip4'), trees: ['t123'], tipTree: 't123' }, T0) };
+
+      // #1 green, #2 red alone (the culprit), #3 still running.
+      t = tick({ ...w, runs: [greenRun(sha('tip2')), red(sha('tip3'))] });
+      expect(t.actions.find((a) => a.kind === 'mergeEntry')).toMatchObject({ pr: 1, expectTree: 't1' });
+      expect(t.actions.filter((a) => a.kind === 'eject')).toEqual([expect.objectContaining({ pr: 2, reason: 'ci-failure' })]);
+      expect(t.actions).toContainEqual({ kind: 'deleteRef', name: 'queue/main/b-0004' });
+      // #3 is rebuilt at once without the culprit, stacked on #1's tip.
+      expect(t.actions.find((a) => a.kind === 'buildBatch')).toMatchObject({ batchId: 'b-0005', base: sha('tip2'), prs: [3] });
+
+      w = t.next({});
+      w = { ...w, memory: recordMerge(w.memory, 'b-0002', 1, sha('m1')) };
+      w = { ...w, memory: recordBuild(w.memory, 'b-0005', { ok: true, refSha: sha('tip5'), trees: ['t13'], tipTree: 't13' }, T0) };
+      t = tick({ ...w, base: mainAt(sha('m1'), 't1'), prs: [ps[1], ps[2]], runs: [greenRun(sha('tip5'))] });
+      const id = 'b-0005';
+      expect(t.actions.find((a) => a.kind === 'mergeEntry')).toMatchObject({ pr: 3, expectTree: 't13' });
+      w = t.next({});
+      w = { ...w, memory: recordMerge(w.memory, id, 3, sha('m3')) };
+      // One failure for the culprit, one merge per innocent PR.
+      expect(w.memory.recentOutcomes?.slice(-3)).toEqual(['failed', 'merged', 'merged']);
+      expect(w.memory.entries['2'].ejectedHead).toBe(ps[1].headSha);
+    });
+
+    it('drops a partly merged batch after safety resume without claiming main holds the intermediate tree', () => {
+      const two = ps.slice(0, 2);
+      const m = memory((x) => {
+        two.forEach((p, i) => admitted(x, p, T0 - 300_000 + i * 1000));
+        x.recentOutcomes = outcomes(20);
+      });
+      let t = tick(world({ prs: two, policy: size3, switches, memory: m }));
+      let w = t.next({});
+      w = { ...w, memory: recordBuild(w.memory, 'b-0001', { ok: true, refSha: sha('tip1'), trees: ['t1', 't12'], tipTree: 't12' }, T0) };
+      w = { ...w, memory: recordMerge(w.memory, 'b-0001', 1, sha('m1'), T0) };
+      const rogue = mainAt(sha('rogue'), 'tree-rogue');
+      t = tick({ ...w, prs: [two[1]], runs: [greenRun(sha('tip1'))], base: rogue });
+      const m1 = t.next({}).memory;
+      expect(m1.pause.safety?.cause).toBe('base-moved');
+      const resumed = tick(t.next({ memory: resumeQueue(m1, { scope: 'safety', baseSha: rogue.sha }), base: rogue, runs: [] }));
+      const alert = resumed.actions.find((a) => a.kind === 'alert');
+      expect(alert && alert.kind === 'alert' ? alert.text : '').toContain(`main moved to ${rogue.sha.slice(0, 7)}`);
+      expect(alert && alert.kind === 'alert' ? alert.text : '').not.toContain('intermediate tree');
+      expect(resumed.actions).toContainEqual(expect.objectContaining({ kind: 'buildBatch', base: rogue.sha, prs: [2] }));
+    });
+
+    it('does not eject remaining PRs when a batch tip fails CI after partial landing', () => {
+      const two = ps.slice(0, 2);
+      const m = memory((x) => {
+        two.forEach((p, i) => admitted(x, p, T0 - 300_000 + i * 1000));
+        x.recentOutcomes = outcomes(20);
+      });
+      let t = tick(world({ prs: two, policy: size3, switches, memory: m }));
+      let w = t.next({});
+      w = { ...w, memory: recordBuild(w.memory, 'b-0001', { ok: true, refSha: sha('tip1'), trees: ['t1', 't12'], tipTree: 't12' }, T0) };
+      w = { ...w, memory: recordMerge(w.memory, 'b-0001', 1, sha('m1'), T0) };
+      t = tick({ ...w, prs: [two[1]], runs: [red(sha('tip1'))], base: mainAt(sha('m1'), 't1') });
+      expect(t.actions.filter((a) => a.kind === 'eject')).toEqual([]);
+      expect(t.actions).toContainEqual({ kind: 'deleteRef', name: 'queue/main/b-0001' });
+      expect(t.actions).toContainEqual(expect.objectContaining({ kind: 'buildBatch', base: sha('m1'), prs: [2] }));
+      expect(t.next({}).memory.entries['2'].ejectedHead).toBeNull();
+    });
+
+    it('drops a partly merged batch whose next entry stays pending past LANDING_TIMEOUT_MS', () => {
+      const two = ps.slice(0, 2);
+      const m = memory((x) => {
+        two.forEach((p, i) => admitted(x, p, T0 - 300_000 + i * 1000));
+        x.recentOutcomes = outcomes(20);
+      });
+      let t = tick(world({ prs: two, policy: size3, switches, memory: m }));
+      let w = t.next({});
+      w = { ...w, memory: recordBuild(w.memory, 'b-0001', { ok: true, refSha: sha('tip1'), trees: ['t1', 't12'], tipTree: 't12' }, T0) };
+      w = { ...w, memory: recordMerge(w.memory, 'b-0001', 1, sha('m1'), T0) };
+      const pendingTwo = pr(2, { checks: { CLA: 'success', 'PR review signal': 'pending', 'PR viewer selection': 'success' } });
+
+      t = tick({ ...w, now: T0 + 5 * 60_000, prs: [pendingTwo], runs: [greenRun(sha('tip1'))], base: mainAt(sha('m1'), 't1') });
+      expect(t.actions.filter((a) => a.kind === 'deleteRef')).toEqual([]);
+      expect(t.next({}).memory.batches).toHaveLength(1);
+
+      t = tick({ ...w, now: T0 + LANDING_TIMEOUT_MS + 1000, prs: [pendingTwo], runs: [greenRun(sha('tip1'))], base: mainAt(sha('m1'), 't1') });
+      expect(t.actions).toContainEqual({ kind: 'deleteRef', name: 'queue/main/b-0001' });
+      expect(t.actions).toContainEqual(expect.objectContaining({ kind: 'alert', severity: 'info', text: expect.stringContaining('timed out while landing') }));
+      expect(t.next({}).memory.batches).toEqual([]);
+    });
+
+    it('keeps a partly merged green batch across a safety pause past LANDING_TIMEOUT_MS and resumes merging on recovery', () => {
+      const two = ps.slice(0, 2);
+      const m = memory((x) => {
+        two.forEach((p, i) => admitted(x, p, T0 - 300_000 + i * 1000));
+        x.recentOutcomes = outcomes(20);
+      });
+      let t = tick(world({ prs: two, policy: size3, switches, memory: m }));
+      let w = t.next({});
+      w = { ...w, memory: recordBuild(w.memory, 'b-0001', { ok: true, refSha: sha('tip1'), trees: ['t1', 't12'], tipTree: 't12' }, T0) };
+      w = { ...w, memory: recordMerge(w.memory, 'b-0001', 1, sha('m1'), T0) };
+      w.memory.pause.safety = { kind: 'safety', cause: 'breaker', reason: 'infra failed twice', since: T0 };
+
+      const resumedAt = T0 + 30 * 60_000;
+      t = tick({ ...w, now: resumedAt, prs: [two[1]], runs: [greenRun(sha('tip1'))], base: mainAt(sha('m1'), 't1') });
+      expect(t.actions.filter((a) => a.kind === 'deleteRef' || a.kind === 'mergeEntry')).toEqual([]);
+      const pausedMem = t.next({}).memory;
+      expect(pausedMem.batches).toHaveLength(1);
+
+      t = tick({
+        ...w,
+        now: resumedAt,
+        prs: [two[1]],
+        runs: [greenRun(sha('tip1'))],
+        base: mainAt(sha('m1'), 't1'),
+        memory: resumeQueue(pausedMem, { scope: 'safety', baseSha: sha('m1') }, resumedAt),
+      });
+      expect(t.actions.filter((a) => a.kind === 'deleteRef')).toEqual([]);
+      expect(t.actions).toContainEqual(expect.objectContaining({ kind: 'mergeEntry', batchId: 'b-0001', pr: 2, expectTree: 't12' }));
+
+      const resumedMem = t.next({}).memory;
+      t = tick({
+        ...w,
+        now: resumedAt + LANDING_TIMEOUT_MS + 1000,
+        prs: [two[1]],
+        runs: [greenRun(sha('tip1'))],
+        base: mainAt(sha('m1'), 't1'),
+        memory: resumedMem,
+      });
+      expect(t.actions).toContainEqual({ kind: 'deleteRef', name: 'queue/main/b-0001' });
+      expect(t.actions).toContainEqual(expect.objectContaining({ kind: 'alert', severity: 'info', text: expect.stringContaining('timed out while landing') }));
+      expect(t.actions).toContainEqual(expect.objectContaining({ kind: 'buildBatch', base: sha('m1'), prs: [2] }));
+      expect(t.next({}).memory.batches.map((b) => b.id)).toEqual(['b-0002']);
+    });
+
+    it('drops a partly merged green batch that stalls past LANDING_TIMEOUT_MS without mergeRefused (e.g. repeated 429s)', () => {
+      const two = ps.slice(0, 2);
+      const m = memory((x) => {
+        two.forEach((p, i) => admitted(x, p, T0 - 300_000 + i * 1000));
+        x.recentOutcomes = outcomes(20);
+      });
+      let t = tick(world({ prs: two, policy: size3, switches, memory: m }));
+      let w = t.next({});
+      w = { ...w, memory: recordBuild(w.memory, 'b-0001', { ok: true, refSha: sha('tip1'), trees: ['t1', 't12'], tipTree: 't12' }, T0) };
+      w = { ...w, memory: recordMerge(w.memory, 'b-0001', 1, sha('m1'), T0) };
+
+      t = tick({ ...w, now: T0 + 5 * 60_000, prs: [two[1]], runs: [greenRun(sha('tip1'))], base: mainAt(sha('m1'), 't1') });
+      expect(t.actions.filter((a) => a.kind === 'deleteRef')).toEqual([]);
+      expect(t.actions).toContainEqual(expect.objectContaining({ kind: 'mergeEntry', batchId: 'b-0001', pr: 2, expectTree: 't12' }));
+      expect(t.next({}).memory.batches).toHaveLength(1);
+
+      t = tick({ ...w, now: T0 + LANDING_TIMEOUT_MS + 1000, prs: [two[1]], runs: [greenRun(sha('tip1'))], base: mainAt(sha('m1'), 't1') });
+      expect(t.actions).toContainEqual({ kind: 'deleteRef', name: 'queue/main/b-0001' });
+      expect(t.actions).toContainEqual(expect.objectContaining({ kind: 'alert', severity: 'info', text: expect.stringContaining('timed out while landing') }));
+      expect(t.actions).toContainEqual(expect.objectContaining({ kind: 'buildBatch', base: sha('m1'), prs: [2] }));
+      expect(t.next({}).memory.batches.map((b) => b.id)).toEqual(['b-0002']);
+    });
+
+    it('/queue resume safety refreshes lastMergedAt on a partly merged green batch past LANDING_TIMEOUT_MS', () => {
+      const two = ps.slice(0, 2);
+      const m = memory((x) => {
+        two.forEach((p, i) => admitted(x, p, T0 - 300_000 + i * 1000));
+        x.recentOutcomes = outcomes(20);
+      });
+      let t = tick(world({ prs: two, policy: size3, switches, memory: m }));
+      let w = t.next({});
+      w = { ...w, memory: recordBuild(w.memory, 'b-0001', { ok: true, refSha: sha('tip1'), trees: ['t1', 't12'], tipTree: 't12' }, T0) };
+      w = { ...w, memory: recordMerge(w.memory, 'b-0001', 1, sha('m1'), T0) };
+      w.memory.pause.safety = { kind: 'safety', cause: 'breaker', reason: 'infra failed twice', since: T0 };
+
+      const resumedAt = T0 + 30 * 60_000;
+      t = tick({
+        ...w,
+        now: resumedAt,
+        prs: [two[1]],
+        runs: [greenRun(sha('tip1'))],
+        base: mainAt(sha('m1'), 't1'),
+        commands: [
+          {
+            commentId: 901,
+            target: 'control',
+            author: 'louistrue',
+            authorCanWrite: true,
+            body: '/queue resume safety',
+            grokRun: null,
+            createdAt: resumedAt - 1000,
+          },
+        ],
+      });
+      expect(t.actions.filter((a) => a.kind === 'deleteRef')).toEqual([]);
+      expect(t.actions).toContainEqual(expect.objectContaining({ kind: 'resume', scope: 'safety' }));
+      expect(t.actions).toContainEqual(expect.objectContaining({ kind: 'mergeEntry', batchId: 'b-0001', pr: 2, expectTree: 't12' }));
+      const resumedMem = t.next({}).memory;
+      expect(resumedMem.batches[0]?.lastMergedAt).toBe(resumedAt);
+    });
+
+    it('skips early fail-fast on a partly merged batch whose checks still read pending', () => {
+      const two = ps.slice(0, 2);
+      const ffSize3 = failFastPolicy((p) => {
+        p.batching.maxSize = 3;
+        p.batching.parallel = 3;
+      });
+      const m = memory((x) => {
+        two.forEach((p, i) => admitted(x, p, T0 - 300_000 + i * 1000));
+        x.recentOutcomes = outcomes(20);
+      });
+      let t = tick(world({ prs: two, policy: ffSize3, switches: { queueEnabled: true, grokKill: 'off' }, memory: m }));
+      let w = t.next({});
+      w = { ...w, memory: recordBuild(w.memory, 'b-0001', { ok: true, refSha: sha('tip1'), trees: ['t1', 't12'], tipTree: 't12' }, T0) };
+      w = { ...w, memory: recordMerge(w.memory, 'b-0001', 1, sha('m1'), T0) };
+      const pendingWithEarlyFail = run(
+        sha('tip1'),
+        [job(REQUIRED[0], null), job(REQUIRED[1], 'success'), job(REQUIRED[2], null), job('Node guards', 'failure', { failedStep: 'Guards', logExcerpt: 'AssertionError' })],
+        { runId: 100, status: 'in_progress' },
+      );
+
+      t = tick({ ...w, now: T0 + 60_000, prs: [two[1]], runs: [pendingWithEarlyFail], base: mainAt(sha('m1'), 't1') });
+      expect(t.actions.filter((a) => a.kind === 'requestDecision' || a.kind === 'eject' || a.kind === 'deleteRef')).toEqual([]);
+      expect(t.next({}).memory.batches).toHaveLength(1);
+    });
+  });
+
   it('E-8: a manual resume keeps a base-move safety pause; the safety resume adopts main and rebuilds', () => {
     const p1 = pr(1);
     const t0 = step(world({ prs: [p1], memory: step(world({ prs: [p1], switches: { queueEnabled: true, grokKill: 'on' } })).memory }));
@@ -269,5 +559,319 @@ describe('a green batch is not discarded by batch_timeout_min', () => {
     );
     expect(ofKind(dropped, 'mergeEntry')).toEqual([]);
     expect(ofKind(dropped, 'eject')).toEqual([]);
+  });
+});
+
+describe('transient mergeable unknown', () => {
+  const ofKind = (actions: Action[], kind: Action['kind']): Action[] => actions.filter((a) => a.kind === kind);
+
+  it('preserves readySince, admission, bisect group, and queued position for an already-admitted PR', () => {
+    const p1 = pr(1, { mergeable: 'unknown' });
+    const p2 = pr(2, { mergeable: 'clean' });
+    const paused = step(
+      world({
+        prs: [p1, p2],
+        memory: memory((m) => {
+          m.pause.manual = { kind: 'manual', source: 'command', reason: 'builds paused', since: T0 };
+          admitted(m, p1, T0 - 20_000);
+          m.entries['1'].group = 'b-0001/0';
+          admitted(m, p2, T0 - 10_000);
+        }),
+      }),
+    );
+    expect(paused.actions).toContainEqual(
+      expect.objectContaining({ kind: 'queueCheck', pr: 1, status: 'queued', title: 'Queued: position 1 of 2 (queue paused: builds paused)' }),
+    );
+    expect(paused.actions).toContainEqual(
+      expect.objectContaining({ kind: 'queueCheck', pr: 2, status: 'queued', title: 'Queued: position 2 of 2 (queue paused: builds paused)' }),
+    );
+    expect(ofKind(paused.actions, 'emitEvent')).toEqual([]);
+    expect(ofKind(paused.actions, 'buildBatch')).toEqual([]);
+    expect(paused.memory.entries['1']).toMatchObject({ readySince: T0 - 20_000, admitted: true, admitDecisionId: null, group: 'b-0001/0' });
+
+    const active = step(
+      world({
+        prs: [p1],
+        memory: memory((m) => {
+          admitted(m, p1, T0 - 20_000);
+          m.entries['1'].group = 'b-0001/0';
+        }),
+      }),
+    );
+    expect(active.actions).toContainEqual(expect.objectContaining({ kind: 'buildBatch', prs: [1] }));
+    expect(active.memory.entries['1'].group).toBe('b-0001/0');
+  });
+
+  it('still waits for an unadmitted PR with mergeable unknown', () => {
+    const p1 = pr(1, { mergeable: 'unknown' });
+    const { actions, memory: out } = step(world({ prs: [p1] }));
+    expect(actions).toContainEqual(
+      expect.objectContaining({ kind: 'queueCheck', pr: 1, status: 'waiting', title: 'Waiting: GitHub is computing mergeability' }),
+    );
+    expect(ofKind(actions, 'buildBatch')).toEqual([]);
+    expect(ofKind(actions, 'requestDecision')).toEqual([]);
+    expect(ofKind(actions, 'emitEvent')).toEqual([]);
+    expect(out.entries['1']).toMatchObject({ readySince: null, admitted: false, admitDecisionId: null });
+  });
+
+  it('preserves readySince and open admit decision during mergeable unknown', () => {
+    const p1 = pr(1, { mergeable: 'unknown' });
+    const { actions, memory: out } = step(
+      world({
+        prs: [p1],
+        memory: memory((m) => {
+          m.entries['1'] = { headSha: p1.headSha, readySince: T0 - 5_000, admitted: false, admitDecisionId: 'd-0001', ejectedHead: null };
+          m.decisions = [{ id: 'd-0001', hook: 'admit', subject: 1, headSha: p1.headSha, requestedAt: T0 - 5_000, deadline: null, default: 'admit', answer: null }];
+          m.counters.decisionSeq = 1;
+        }),
+      }),
+    );
+    expect(actions).toContainEqual(
+      expect.objectContaining({ kind: 'queueCheck', pr: 1, status: 'waiting', title: 'Waiting: GitHub is computing mergeability' }),
+    );
+    expect(ofKind(actions, 'buildBatch')).toEqual([]);
+    expect(ofKind(actions, 'requestDecision')).toEqual([]);
+    expect(ofKind(actions, 'emitEvent')).toEqual([]);
+    expect(out.entries['1']).toMatchObject({ readySince: T0 - 5_000, admitted: false, admitDecisionId: 'd-0001' });
+    expect(out.decisions.map((d) => d.id)).toEqual(['d-0001']);
+  });
+
+  it('still resets readySince, admission, and bisect group when mergeable becomes dirty', () => {
+    const p1 = pr(1, { mergeable: 'dirty' });
+    const { actions, memory: out } = step(
+      world({
+        prs: [p1],
+        memory: memory((m) => {
+          admitted(m, p1, T0 - 20_000);
+          m.entries['1'].group = 'b-0001/0';
+        }),
+      }),
+    );
+    expect(actions).toContainEqual(
+      expect.objectContaining({ kind: 'queueCheck', pr: 1, status: 'waiting', title: 'Waiting: merge conflict with main' }),
+    );
+    expect(out.entries['1']).toEqual({
+      headSha: p1.headSha,
+      readySince: null,
+      admitted: false,
+      admitDecisionId: null,
+      ejectedHead: null,
+    });
+  });
+
+  it('still re-checks admit_high_risk when risk:high is added during mergeable unknown', () => {
+    const p1 = pr(1, { labels: ['queue', 'risk:high'], mergeable: 'unknown' });
+    const { actions, memory: out } = step(
+      world({
+        prs: [p1],
+        switches: { queueEnabled: true, grokKill: 'off' },
+        memory: memory((m) => admitted(m, p1, T0 - 20_000)),
+      }),
+    );
+    expect(actions).toContainEqual(expect.objectContaining({ kind: 'requestDecision', hook: 'admit_high_risk', subject: 1 }));
+    expect(ofKind(actions, 'buildBatch')).toEqual([]);
+    expect(out.entries['1'].admitted).toBe(false);
+    expect(out.entries['1'].readySince).toBe(T0 - 20_000);
+  });
+
+  it('keeps CHANGES_REQUESTED PRs waiting and ejects them from an active batch while clean PRs continue', () => {
+    const p1 = pr(1, { changesRequested: true });
+    const p2 = pr(2);
+    const p3 = pr(3);
+    const sizeThree = policy((p) => {
+      p.batching.maxSize = 3;
+      p.batching.adaptiveBelowFailureRate = 0.3;
+    });
+    const { actions, memory: out } = step(
+      world({
+        prs: [p1, p2, p3],
+        policy: sizeThree,
+        memory: memory((m) => {
+          m.recentOutcomes = outcomes(10);
+          admitted(m, p2, T0 - 20_000);
+          admitted(m, p3, T0 - 10_000);
+        }),
+      }),
+    );
+    expect(actions).toContainEqual(
+      expect.objectContaining({ kind: 'queueCheck', pr: 1, status: 'waiting', title: 'Waiting: changes requested by a reviewer with write access' }),
+    );
+    expect(actions).toContainEqual(expect.objectContaining({ kind: 'buildBatch', prs: [2, 3] }));
+    expect(out.entries['1']).toMatchObject({ readySince: null, admitted: false });
+
+    const inFlight = step(
+      world({
+        prs: [p1, p2, p3],
+        policy: sizeThree,
+        memory: memory((m) => {
+          m.baseSha = MAIN;
+          m.recentOutcomes = outcomes(10);
+          admitted(m, p2, T0 - 20_000);
+          admitted(m, p3, T0 - 10_000);
+          m.batches = [
+            {
+              id: 'b-0001',
+              ref: 'queue/main/b-0001',
+              baseSha: MAIN,
+              status: 'testing',
+              entries: [p1, p2, p3].map((x) => ({ pr: x.number, headSha: x.headSha, tree: `tree-${x.number}`, merged: false })),
+              refSha: sha('tip1'),
+              tipTree: 'tree-3',
+              createdAt: T0 - 60_000,
+              testingSince: T0 - 50_000,
+              singleton: false,
+              conflict: null,
+            },
+          ];
+        }),
+      }),
+    );
+    expect(inFlight.actions).toContainEqual(
+      expect.objectContaining({ kind: 'eject', pr: 1, reason: 'not-ready', evidence: 'changes requested by a reviewer with write access' }),
+    );
+    expect(inFlight.actions).toContainEqual({ kind: 'deleteRef', name: 'queue/main/b-0001' });
+    expect(inFlight.actions).toContainEqual(expect.objectContaining({ kind: 'buildBatch', prs: [2, 3] }));
+
+    const p1Pending = pr(1, { changesRequested: true, checks: { CLA: 'success', 'PR review signal': 'pending' } });
+    const withPendingCheck = step(
+      world({
+        prs: [p1Pending, p2, p3],
+        policy: sizeThree,
+        memory: memory((m) => {
+          m.baseSha = MAIN;
+          m.recentOutcomes = outcomes(10);
+          admitted(m, p2, T0 - 20_000);
+          admitted(m, p3, T0 - 10_000);
+          m.batches = [
+            {
+              id: 'b-0001',
+              ref: 'queue/main/b-0001',
+              baseSha: MAIN,
+              status: 'testing',
+              entries: [p1Pending, p2, p3].map((x) => ({ pr: x.number, headSha: x.headSha, tree: `tree-${x.number}`, merged: false })),
+              refSha: sha('tip1'),
+              tipTree: 'tree-3',
+              createdAt: T0 - 60_000,
+              testingSince: T0 - 50_000,
+              singleton: false,
+              conflict: null,
+            },
+          ];
+        }),
+      }),
+    );
+    expect(withPendingCheck.actions).toContainEqual(
+      expect.objectContaining({ kind: 'eject', pr: 1, reason: 'not-ready', evidence: 'changes requested by a reviewer with write access' }),
+    );
+    expect(withPendingCheck.actions).toContainEqual({ kind: 'deleteRef', name: 'queue/main/b-0001' });
+    expect(withPendingCheck.actions).toContainEqual(expect.objectContaining({ kind: 'buildBatch', prs: [2, 3] }));
+  });
+
+  it('ejects a PR durably on repeated 405 repository rule violations instead of re-batching it', () => {
+    const p1 = pr(1);
+    const p2 = pr(2);
+    const p3 = pr(3);
+    const sizeThree = policy((p) => {
+      p.batching.maxSize = 3;
+      p.batching.adaptiveBelowFailureRate = 0.3;
+    });
+    const res = step(
+      world({
+        prs: [p2, p3],
+        policy: sizeThree,
+        runs: [greenRun(sha('tip1'))],
+        base: { ref: 'main', sha: sha('m1'), tree: 't1' },
+        memory: memory((m) => {
+          m.baseSha = sha('m1');
+          m.recentOutcomes = outcomes(20);
+          admitted(m, p2, T0 - 200_000);
+          admitted(m, p3, T0 - 100_000);
+          m.batches = [
+            {
+              id: 'b-0001',
+              ref: 'queue/main/b-0001',
+              baseSha: MAIN,
+              status: 'testing',
+              entries: [
+                { pr: 1, headSha: p1.headSha, tree: 't1', merged: true, mergeSha: sha('m1') },
+                {
+                  pr: 2,
+                  headSha: p2.headSha,
+                  tree: 't12',
+                  merged: false,
+                  mergeRefused: {
+                    count: 3,
+                    at: T0 - 1_000,
+                    detail: 'GitHub refused to merge #2 (405): Repository rule violations found\n\n1 review requesting changes by reviewers with write access.\n\n',
+                  },
+                },
+                { pr: 3, headSha: p3.headSha, tree: 't123', merged: false },
+              ],
+              refSha: sha('tip1'),
+              tipTree: 't123',
+              createdAt: T0 - 300_000,
+              testingSince: T0 - 250_000,
+              lastMergedAt: T0 - 2_000,
+              singleton: false,
+              conflict: null,
+            },
+          ];
+        }),
+      }),
+    );
+    expect(res.actions).toContainEqual(
+      expect.objectContaining({
+        kind: 'eject',
+        pr: 2,
+        reason: 'not-ready',
+        evidence: expect.stringContaining('Repository rule violations found'),
+      }),
+    );
+    expect(res.actions).toContainEqual({ kind: 'deleteRef', name: 'queue/main/b-0001' });
+    expect(res.actions).toContainEqual(expect.objectContaining({ kind: 'buildBatch', base: sha('m1'), prs: [3] }));
+    expect(res.actions).toContainEqual(
+      expect.objectContaining({ kind: 'queueCheck', pr: 2, status: 'waiting', title: expect.stringContaining('Push a fix to requeue') }),
+    );
+    expect(res.memory.entries['2'].ejectedHead).toBe(p2.headSha);
+    expect(res.memory.batches.map((b) => b.entries.map((e) => e.pr))).toEqual([[3]]);
+
+    // Next tick with no hold label still keeps #2 excluded until a new head or /queue retry.
+    const nextTick = step(
+      world({
+        prs: [p2],
+        policy: sizeThree,
+        switches: { queueEnabled: true, grokKill: 'on' },
+        base: { ref: 'main', sha: sha('m1'), tree: 't1' },
+        memory: { ...res.memory, batches: [] },
+      }),
+    );
+    expect(ofKind(nextTick.actions, 'buildBatch')).toEqual([]);
+    expect(nextTick.actions).toContainEqual(
+      expect.objectContaining({ kind: 'queueCheck', pr: 2, status: 'waiting', title: 'Ejected. Push a fix to requeue' }),
+    );
+    expect(nextTick.memory.entries['2'].ejectedHead).toBe(p2.headSha);
+
+    const retried = step(
+      world({
+        prs: [p2],
+        policy: sizeThree,
+        switches: { queueEnabled: true, grokKill: 'on' },
+        base: { ref: 'main', sha: sha('m1'), tree: 't1' },
+        memory: nextTick.memory,
+        commands: [
+          {
+            commentId: 991,
+            target: 2,
+            author: 'louistrue',
+            authorCanWrite: true,
+            body: '/queue retry',
+            grokRun: null,
+            createdAt: T0 + 120_000,
+          },
+        ],
+      }),
+    );
+    expect(retried.memory.entries['2'].ejectedHead).toBeNull();
+    expect(retried.actions).toContainEqual(expect.objectContaining({ kind: 'buildBatch', prs: [2] }));
   });
 });

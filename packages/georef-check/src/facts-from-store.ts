@@ -14,12 +14,16 @@
 import {
   EntityExtractor,
   extractGeoreferenceCandidatesOnDemand,
+  forEachTypeId,
+  LazyByTypeMap,
+  sampleTypeIds,
   type GeoreferenceInfo,
   type IfcDataStore,
   type MapConversion,
   type ProjectedCRS,
 } from '@ifc-lite/parser';
 import { coordinateMagnitudes, hasPostalAddress, modelContextFacts, rootSpatialPlacements, type EntityReader } from './coordinates.js';
+import type { Vec2 } from './types.js';
 import type { CrsFact, GeorefFacts, GeoreferenceSourceFact, OperationFact } from './types.js';
 
 export interface CollectGeorefFactsOptions {
@@ -91,6 +95,14 @@ export function firstReferenceIn(bytes: Uint8Array): number | undefined {
   return digits > 0 && i < bytes.length && n > 0 ? n : undefined;
 }
 
+interface ByteRangeIndexLike {
+  getByteRange(id: number): { byteOffset: number; byteLength: number } | undefined;
+}
+
+function hasGetByteRange(index: unknown): index is ByteRangeIndexLike {
+  return typeof index === 'object' && index !== null && typeof (index as Partial<ByteRangeIndexLike>).getByteRange === 'function';
+}
+
 /** A cached {@link EntityReader} over the store's STEP source. */
 export function storeEntityReader(store: IfcDataStore): EntityReader | null {
   const index = store.entityIndex;
@@ -99,7 +111,16 @@ export function storeEntityReader(store: IfcDataStore): EntityReader | null {
   const extractor = new EntityExtractor(source);
   const cache = new Map<number, { type: string; attributes: unknown[] } | null>();
   // @raw-entity-enumeration-ok diagnoses the file as authored; a caller with georeference edits patches the facts instead
-  const refOf = (id: number) => index.byId.get(id) ?? store.deferredEntityIndex?.get(id);
+  const byId = index.byId;
+  const compactById = hasGetByteRange(byId) ? byId : null;
+  const deferredCompact = hasGetByteRange(store.deferredEntityIndex) ? store.deferredEntityIndex : null;
+  const refOf = (id: number) => byId.get(id) ?? store.deferredEntityIndex?.get(id);
+  const rangeOf = (id: number) =>
+    (compactById ? compactById.getByteRange(id) : byId.get(id))
+    ?? (deferredCompact ? deferredCompact.getByteRange(id) : store.deferredEntityIndex?.get(id));
+  // @raw-entity-enumeration-ok reads the authored STEP records the georeference lives in, not the live (edited) table
+  const byType = index.byType;
+  const lazyByType = byType instanceof LazyByTypeMap ? byType : null;
   return {
     get(id) {
       let entity = cache.get(id);
@@ -110,17 +131,21 @@ export function storeEntityReader(store: IfcDataStore): EntityReader | null {
       }
       return entity ?? undefined;
     },
-    // @raw-entity-enumeration-ok reads the authored STEP records the georeference lives in, not the live (edited) table
-    idsOfType: (type) => index.byType.get(type) ?? [],
+    idsOfType: (type) => byType.get(type) ?? [],
+    ...(lazyByType ? {
+      forEachIdOfType: (type: string, fn: (id: number) => void) => forEachTypeId(lazyByType, type, fn),
+      countOfType: (type: string) => lazyByType.getCount(type),
+      sampleIdsOfType: (type: string, max: number, exclude?: ReadonlyMap<number, unknown>) => sampleTypeIds(lazyByType, type, max, exclude),
+    } : {}),
     firstReference(id) {
-      const ref = refOf(id);
-      if (!ref) return undefined;
-      return firstReferenceIn(source.slice(ref.byteOffset, ref.byteOffset + Math.min(ref.byteLength, FIRST_REFERENCE_SCAN_BYTES)));
+      const range = rangeOf(id);
+      if (!range) return undefined;
+      return firstReferenceIn(source.slice(range.byteOffset, range.byteOffset + Math.min(range.byteLength, FIRST_REFERENCE_SCAN_BYTES)));
     },
     recordPrefix(id, maxBytes) {
-      const ref = refOf(id);
-      if (!ref) return undefined;
-      return source.decodeUtf8(ref.byteOffset, ref.byteOffset + Math.min(ref.byteLength, maxBytes));
+      const range = rangeOf(id);
+      if (!range) return undefined;
+      return source.decodeUtf8(range.byteOffset, range.byteOffset + Math.min(range.byteLength, maxBytes));
     },
   };
 }
@@ -162,4 +187,16 @@ export function collectGeorefFacts(store: IfcDataStore, options: CollectGeorefFa
   const roots = rootSpatialPlacements(reader);
   if (roots.length > 0) facts.rootSpatialPlacements = roots;
   return facts;
+}
+
+/**
+ * The 3D model context's authored TrueNorth (x, y), as written, or undefined
+ * when the file has no STEP source or leaves TrueNorth unset. The vector is in
+ * the context's own XY plane, which is the frame the drawn geometry is in
+ * (the WorldCoordinateSystem is not applied to geometry), so it needs no
+ * further turn to orient a plan.
+ */
+export function readModelTrueNorth(store: IfcDataStore): Vec2 | undefined {
+  const reader = storeEntityReader(store);
+  return reader ? modelContextFacts(reader).trueNorth : undefined;
 }

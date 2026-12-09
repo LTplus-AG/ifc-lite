@@ -2,18 +2,16 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { Suspense, useEffect, useState } from 'react';
-import { lazyChunk } from '@/lib/lazy-chunk';
+import { useEffect, useState } from 'react';
 import { useViewerStore } from '@/store';
 import { isFeatureEnabled } from '@/lib/features';
-import { ensureViewerRuntime } from '@/sdk/extension-host-context';
+import { lazyViewerRuntimeChunk } from '@/sdk/lazy-viewer-runtime';
 
 // The dialog (and the flavor storage, import and diff code under it) loads on
 // first open, not with the page (#9296 eager-JS headroom).
-const FlavorDialog = lazyChunk(() => Promise.all([
-  import('./FlavorDialog'),
-  ensureViewerRuntime(),
-]).then(([m]) => ({ default: m.FlavorDialog })));
+const FlavorDialog = lazyViewerRuntimeChunk(async () => ({
+  default: (await import('./FlavorDialog')).FlavorDialog,
+}));
 
 /** One persistent destination, independent of desktop status-bar visibility (#8947). */
 export function FlavorDialogHost() {
@@ -31,5 +29,5 @@ export function FlavorDialogHost() {
     setRequested(false);
   }, [requested, setRequested, offered]);
   if (!mounted || !offered) return null;
-  return <Suspense fallback={null}><FlavorDialog open={open} onClose={() => setOpen(false)} /></Suspense>;
+  return <FlavorDialog open={open} onClose={() => setOpen(false)} />;
 }

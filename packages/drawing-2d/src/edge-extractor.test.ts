@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { SectionPlaneConfig } from './types.js';
 import { EdgeExtractor } from './edge-extractor.js';
+import { generateFloorPlan } from './drawing-generator.js';
 import { weldVertices } from './edge-weld.js';
 import { SectionCutter } from './section-cutter.js';
 import { getViewDirectionForPlane, projectPointForPlane } from './projection-bands.js';
@@ -231,6 +232,31 @@ describe('EdgeExtractor winding robustness (issue #2682)', () => {
     expect(outward.length).toBe(4);
     expect(inward.length).toBe(4);
     expect(inward.map(lineKey).sort()).toEqual(outward.map(lineKey).sort());
+  });
+
+  it('keeps the top-rim silhouette for an inward-wound IfcWall box with omitted bottom faces', async () => {
+    // Open mesh (bottom 2 triangles omitted): Y in [-5, 0.5], cut Y = 1, bands 3/3, no outline provider.
+    // The open bottom boundary sits at Y = -5 (outside the 3 m band), so the top rim at Y = 0.5
+    // must still be selected via windingSign rather than dropped by an open-shell guard.
+    const closed = tallInward();
+    const openBottomWall: MeshData = {
+      ...closed,
+      ifcType: 'IfcWall',
+      indices: closed.indices.slice(6),
+    };
+    const outward = silhouetteLinesFor(tallOutward());
+    const openDirect = silhouetteLinesFor(openBottomWall);
+    expect(openDirect.length).toBe(4);
+    expect(openDirect.map(lineKey).sort()).toEqual(outward.map(lineKey).sort());
+
+    const plan = await generateFloorPlan([openBottomWall], 1, {
+      useGPU: false,
+      mergeLines: false,
+      includeHiddenLines: true,
+    });
+    const projected = plan.lines.filter((l) => l.category === 'projection' && l.visibility === 'visible');
+    expect(projected.length).toBe(4);
+    expect(projected.map(lineKey).sort()).toEqual(outward.map(lineKey).sort());
   });
 
   // CONTROL, not a guard: an open sheet has no enclosed volume, so the
@@ -482,8 +508,22 @@ describe('EdgeExtractor adjacency by position (issue #8161)', () => {
   });
 
   it('ignores a near-collinear sliver whose height is below the weld tolerance', () => {
-    // Quad plus a triangle on its diagonal with a 1e-8 m height (non-zero
-    // area, but under the 4.8e-7 m tolerance at 2 m magnitude).
+    // Quad at y = 2 plus a triangle on its diagonal one float32 ULP (2^-22 m)
+    // high in y (non-zero area, but under the 4.8e-7 m tolerance of y's 2 m
+    // magnitude). The height lies along y, so y's tolerance is the one read.
+    const up = 2 + 2 ** -22;
+    const mesh = rawMesh(
+      [0, 2, 0, 2, 2, 0, 2, 2, 2, 0, 2, 2, 0, 2, 0, 2, 2, 2, 1, up, 1],
+      [0, 1, 2, 0, 2, 3, 4, 5, 6],
+    );
+    expect(typeCounts(new EdgeExtractor().extractEdges(mesh))).toEqual({ boundary: 4 });
+  });
+
+  it('ignores a sliver collinear within float32 precision of its own size, however close its plane is to the origin', () => {
+    // The quad at y = 0 plus a triangle on its diagonal 1e-8 m high in y. y's
+    // own values are all near 0, so its axis tolerance is tiny; but the sliver
+    // is collinear at the 2^-22 precision of its own 2.8 m length, and kept as
+    // a face it would draw its diagonal as a crease and its sides as edges.
     const mesh = rawMesh(
       [0, 0, 0, 2, 0, 0, 2, 0, 2, 0, 0, 2, 0, 0, 0, 2, 0, 2, 1, 1e-8, 1],
       [0, 1, 2, 0, 2, 3, 4, 5, 6],
@@ -492,12 +532,13 @@ describe('EdgeExtractor adjacency by position (issue #8161)', () => {
   });
 
   it('welds a vertex within tolerance of two representatives to the earlier one, across cells', () => {
-    // maxAbs 1 gives tolerance 2^-22; the first two vertices sit 1.8 tolerances
-    // apart (separate representatives, in adjacent cells) and the third lies
-    // within tolerance of both, in the same cell as the SECOND.
+    // The fourth vertex makes 1 the largest |y|, giving a y tolerance of 2^-22;
+    // the first two vertices sit 1.8 tolerances apart in y (separate
+    // representatives, in adjacent cells) and the third lies within tolerance
+    // of both, in the same cell as the SECOND.
     const t = 2 ** -22;
-    expect(weldVertices(new Float32Array([0, -0.9 * t, 1, 0, 0.9 * t, 1, 0, 0, 1])).rep).toEqual(
-      new Uint32Array([0, 1, 0]),
+    expect(weldVertices(new Float32Array([0, -0.9 * t, 1, 0, 0.9 * t, 1, 0, 0, 1, 0, 1, 1])).rep).toEqual(
+      new Uint32Array([0, 1, 0, 3]),
     );
   });
 });

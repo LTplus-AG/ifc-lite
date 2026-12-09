@@ -104,6 +104,7 @@ const CHUNK_LABEL_KEYS = {
   'Cost panel': 'costPanel.title',
   'Measurements panel': 'measure.panel.title',
   'Settings': 'settings.title',
+  'Libraries': 'searchModal.library.title',
 } as const satisfies Record<string, TranslationKey>;
 
 type ChunkLabel = keyof typeof CHUNK_LABEL_KEYS;
@@ -230,8 +231,9 @@ function ChunkErrorFallback({
       style={night ? { background: '#0a0a0c' } : undefined}
     >
       <span
-        className={night ? 'text-xs' : 'text-xs text-muted-foreground'}
-        style={night ? { color: NIGHT_TONE.fg } : undefined}
+        // Weight and a rule in both tones; the night tone draws them in its own ink.
+        className={`border-b-2 pb-1 font-mono text-xs font-medium${night ? '' : ' border-foreground text-foreground'}`}
+        style={night ? { color: NIGHT_TONE.fg, borderColor: NIGHT_TONE.fg } : undefined}
       >
         {chunk ? t('viewerShell.chunkError.loadFailed', { label: translatedLabel }) : t('viewerShell.chunkError.crashed', { label: translatedLabel })}
       </span>
@@ -251,7 +253,7 @@ function ChunkErrorFallback({
         className={
           night
             ? 'mt-1 inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-2xs transition-opacity hover:opacity-80'
-            : 'mt-1 inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-2xs transition-colors hover:bg-accent'
+            : 'mt-1 inline-flex items-center gap-1.5 border border-input px-2.5 py-1 font-mono text-2xs transition-colors hover:bg-accent'
         }
         style={night ? { borderColor: NIGHT_TONE.dim, color: NIGHT_TONE.fg } : undefined}
       >

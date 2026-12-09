@@ -136,6 +136,52 @@ pub fn resolve_stream_meta(
     }
 }
 
+/// [`resolve_stream_meta`] for a sparse-arena pre-pass: resolves unit scales
+/// directly through the caller's sparse `decoder` for an explicit `project_id`
+/// (preserving `SparseIndex` miss tracking across `IfcProject` /
+/// `IfcConversionBasedUnit` / `IfcMeasureWithUnit` / `IfcSIUnit` — never
+/// scanning the partial sparse arena for `IFCPROJECT`), samples RTC placements
+/// over caller-supplied file-ordered `rtc_candidate_ids` (up to 50 usable
+/// samples), and returns `(StreamMeta, rtc_sample_count)`.
+///
+/// Never runs `scan_placement_bounds` against the partial sparse arena: when
+/// all products abstain (`rtc_sample_count == 0`), the whole-file fallback
+/// scans every `IfcCartesianPoint` in the file, so the sparse caller must fall
+/// back to the whole-file pre-pass to preserve byte-identity.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub fn resolve_stream_meta_sparse(
+    project_id: u32,
+    site_position: Option<(u32, usize, usize)>,
+    rtc_candidate_ids: &[u32],
+    decoder: &mut EntityDecoder,
+) -> (StreamMeta, usize) {
+    let unit_scales = ifc_lite_core::UnitScales::resolve_complete(decoder, project_id);
+    let length_unit_scale = unit_scales.geometry_length_scale();
+    decoder.seed_unit_scales(length_unit_scale, unit_scales.plane_angle_to_radians);
+
+    let mut router = GeometryRouter::with_scale(length_unit_scale);
+    if unit_scales.length_unit_refused.is_some() {
+        router.refuse_length_unit();
+    }
+
+    let (anchor, sample_count) = router.sample_rtc_anchor_for_ids(rtc_candidate_ids, decoder);
+    let detected = anchor.map(ifc_lite_core::RtcVerdict::of_anchor);
+    let frame = MeshFrame::select(None, detected);
+    let building_rotation =
+        site_position.and_then(|pos| resolve_building_rotation(pos, &router, decoder));
+
+    (
+        StreamMeta {
+            length_unit_scale,
+            plane_angle_to_radians: unit_scales.plane_angle_to_radians,
+            frame,
+            building_rotation,
+            length_unit_refused: unit_scales.length_unit_refused,
+        },
+        sample_count,
+    )
+}
+
 /// The streaming early-meta 3-stage RTC ladder against a PARTIAL index.
 ///
 /// 1. Detect over the canonical window restricted to the scanned head, which is
@@ -196,6 +242,7 @@ fn resolve_partial_rtc(
 
 /// Building rotation = Z-rotation of the `IfcSite` scaled placement, composing
 /// the router's placement resolution with the shared rotation extractor.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 fn resolve_building_rotation(
     site_pos: (u32, usize, usize),
     router: &GeometryRouter,
@@ -226,6 +273,7 @@ fn resolve_site_placement(
 /// included, and the geometry bounds cannot say how much of the model's Z is
 /// the site's. A function beside [`StreamMeta`] rather than a field on it, so
 /// the struct callers build literally keeps its shape.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub fn resolve_site_origin(
     meta: &StreamMeta,
     site_position: Option<(u32, usize, usize)>,

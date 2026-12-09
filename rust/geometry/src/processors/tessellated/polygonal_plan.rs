@@ -69,6 +69,9 @@ pub(super) fn parse_face_inner_indices(
     result
 }
 
+#[path = "polygonal_raw.rs"]
+mod polygonal_raw;
+
 /// Retain decoded rings, not their triangulated output. Preserve source
 /// admission order, including the empty-coordinate early return.
 pub(crate) fn lower(
@@ -115,6 +118,18 @@ pub(crate) fn lower(
         let face_id = face_ref
             .as_entity_ref()
             .ok_or_else(|| Error::geometry("Expected entity reference for face".to_string()))?;
+
+        if let Some(face_indices) = decoder
+            .get_raw_bytes(face_id)
+            .and_then(|raw| polygonal_raw::try_parse_raw_indexed_polygonal_face(raw, pn_index.as_deref()))
+        {
+            if face_indices.len() >= 3 {
+                parsed.push((IfcType::IfcIndexedPolygonalFace, face_indices, Vec::new()));
+                #[cfg(any(all(test, any(not(target_arch = "wasm32"), feature = "wasm_source_capture")), feature = "retained-runtime"))]
+                face_positions.extend(face_position);
+            }
+            continue;
+        }
 
         let face_entity = match decoder.decode_by_id(face_id) {
             Ok(face) => face,
@@ -173,15 +188,26 @@ pub(crate) fn lower(
 macro_rules! triangulate_faces {
     ($indices:ident, $positions:ident, $parsed:ident, $index_capacity:ident $(, $corners:ident => $after_face:block)?) => {
         let mut $indices = Vec::with_capacity($index_capacity);
+        let fill_ring = |loop_indices: &[u32], out: &mut Vec<Point3<f64>>| -> bool {
+            out.clear();
+            for &idx in loop_indices {
+                let Some(p) = idx
+                    .checked_sub(1)
+                    .and_then(|z| z.checked_mul(3))
+                    .and_then(|b| {
+                        let s = b as usize;
+                        $positions.get(s..s.checked_add(3)?)
+                    })
+                else {
+                    return false;
+                };
+                out.push(Point3::new(p[0] as f64, p[1] as f64, p[2] as f64));
+            }
+            true
+        };
         let ring_points = |loop_indices: &[u32]| -> Option<Vec<Point3<f64>>> {
-            loop_indices
-                .iter()
-                .map(|&idx| {
-                    let base = idx.checked_sub(1)?.checked_mul(3)? as usize;
-                    let p = $positions.get(base..base.checked_add(3)?)?;
-                    Some(Point3::new(p[0] as f64, p[1] as f64, p[2] as f64))
-                })
-                .collect()
+            let mut out = Vec::with_capacity(loop_indices.len());
+            fill_ring(loop_indices, &mut out).then_some(out)
         };
         // Positions this close may weld downstream; see `StraightCorners::weld`.
         let extent =
@@ -194,32 +220,40 @@ macro_rules! triangulate_faces {
                     ]
                 });
         let mut corners = StraightCorners::with_weld(1e-5 * f64::from(extent[1] - extent[0]));
+        let mut scratch: Vec<Point3<f64>> = Vec::with_capacity(8);
         for (_, outer, inner) in &$parsed {
             let holed = inner.iter().any(|l| l.len() >= 3);
             for (loop_indices, keep_all) in
                 std::iter::once((outer, holed)).chain(inner.iter().map(|l| (l, true)))
             {
-                if let Some(ring) = ring_points(loop_indices) {
-                    corners.note_ring(&ring, keep_all);
+                if fill_ring(loop_indices, &mut scratch) {
+                    corners.note_ring(&scratch, keep_all);
                 }
             }
         }
 
-        let hole_free: Vec<Vec<Point3<f64>>> = $parsed
-            .iter()
-            .filter(|(_, _, inner)| inner.iter().all(|l| l.len() < 3))
-            .filter_map(|(_, outer, _)| ring_points(outer))
-            .collect();
-        corners.settle(&hole_free);
+        let any_dissolvable = corners.has_dissolvable();
+        if any_dissolvable {
+            let hole_free: Vec<Vec<Point3<f64>>> = $parsed
+                .iter()
+                .filter(|(_, _, inner)| inner.iter().all(|l| l.len() < 3))
+                .filter_map(|(_, outer, _)| ring_points(outer))
+                .collect();
+            corners.settle(&hole_free);
+        }
 
         for (face_type, outer, inner) in &$parsed {
             // Straight corners every face agrees on leave the face, so no
             // ear-clipper can keep them on one side of an edge and cut them on
             // the other.
-            let dissolved: Option<Vec<u32>> = ring_points(outer)
-                .filter(|_| inner.iter().all(|l| l.len() < 3))
-                .and_then(|ring| corners.kept_corners(&ring))
-                .map(|kept| kept.into_iter().map(|i| outer[i]).collect());
+            let dissolved: Option<Vec<u32>> = if any_dissolvable {
+                ring_points(outer)
+                    .filter(|_| inner.iter().all(|l| l.len() < 3))
+                    .and_then(|ring| corners.kept_corners(&ring))
+                    .map(|kept| kept.into_iter().map(|i| outer[i]).collect())
+            } else {
+                None
+            };
             let outer = dissolved.as_ref().unwrap_or(outer);
             $(let $corners = $indices.len();)?
             PolygonalFaceSetProcessor::triangulate_polygon(

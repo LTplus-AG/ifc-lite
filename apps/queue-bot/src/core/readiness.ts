@@ -18,10 +18,12 @@ export const WORKFLOW_PATHS: readonly string[] = ['.github/workflows/**'];
 export const WORKFLOW_HOLD_REASON = 'Workflow change: waiting for maintainer confirmation (/queue approve-workflows)';
 
 export type ReadinessRule =
+  | 'base-branch'
   | 'draft'
   | 'fork-workflows'
   | 'workflow-change'
   | 'hold'
+  | 'changes-requested'
   | 'required-check'
   | 'review-posted'
   | 'unresolved-threads'
@@ -41,6 +43,10 @@ function checkState(pr: PrState, name: string): CheckState {
 }
 
 export function readiness(pr: PrState, policy: QueuePolicy): Readiness {
+  if (pr.baseRef !== undefined && pr.baseRef !== policy.base) {
+    return blocked('base-branch', `targets ${pr.baseRef}, not ${policy.base}`);
+  }
+
   if (pr.draft) return blocked('draft', 'PR is a draft');
 
   if (pr.headRepoIsFork && !pr.forkWorkflowsApproved) {
@@ -50,6 +56,10 @@ export function readiness(pr: PrState, policy: QueuePolicy): Readiness {
   if (needsWorkflowApproval(pr, policy)) return blocked('workflow-change', WORKFLOW_HOLD_REASON);
 
   if (pr.labels.includes(policy.labels.hold)) return blocked('hold', `on hold (${policy.labels.hold})`);
+
+  if (pr.changesRequested) {
+    return blocked('changes-requested', 'changes requested by a reviewer with write access');
+  }
 
   // A green check on a page read may have a red duplicate on a page not read.
   if (pr.checksIncomplete) return blocked('required-check', 'check results could not be read in full', true);
@@ -87,13 +97,13 @@ export function readiness(pr: PrState, policy: QueuePolicy): Readiness {
 /**
  * True while a PR changes workflow files and has no valid confirmation: a
  * `/queue approve-workflows` by a listed maintainer, without the hidden
- * `grok-bot-run` marker, made at the PR's current head.
+ * `grok-bot-run` marker, made at the current head or verified to cover its workflow content.
  */
 export function needsWorkflowApproval(pr: PrState, policy: QueuePolicy): boolean {
   if (policy.readiness.workflowChanges === 'allow') return false;
   if (!pr.changesFiles.some((f) => matchesAny(f, WORKFLOW_PATHS))) return false;
   const a = pr.workflowApproval;
-  if (!a || a.grokRun !== null || a.atHeadSha !== pr.headSha) return true;
+  if (!a || a.grokRun !== null || (a.atHeadSha !== pr.headSha && a.verifiedHeadSha !== pr.headSha)) return true;
   const by = a.by.toLowerCase();
   return !policy.maintainers.some((m) => m.toLowerCase() === by);
 }

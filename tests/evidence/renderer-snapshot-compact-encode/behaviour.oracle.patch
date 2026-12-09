@@ -1,0 +1,11 @@
+--- a/packages/renderer/src/scene-snapshot-encode.ts
++++ b/packages/renderer/src/scene-snapshot-encode.ts
+@@ -48,7 +48,7 @@
+       indices: place(indices),
+       ...(lod1Indices ? { lod1Indices: place(lod1Indices) } : {}),
+     })),
+-    ...(false && compactPages && compactPages.length > 0 ? {
++    ...(compactPages && compactPages.length > 0 ? {
+       compactPages: compactPages.map(({ expressIds, vertexData, indices, lod1Indices, lod1VertexData, ...row }) => ({
+         ...row,
+         expressIds: place(expressIds),

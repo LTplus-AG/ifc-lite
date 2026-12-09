@@ -212,90 +212,63 @@ export interface EntityTableColumns {
  * `EntityTableBuilder.build()` so worker transports and cache loaders share
  * one source of truth.
  */
-export function entityTableFromColumns(
-  columns: EntityTableColumns,
-  strings: StringTable,
-): EntityTable {
-  const {
-    count,
-    expressId,
-    typeEnum,
-    globalId,
-    name,
-    description,
-    objectType,
-    flags,
-    containedInStorey,
-    definedByType,
-    geometryIndex,
-  } = columns;
-  // Zero-fill fallback: callers without a raw-type column (cache reads,
-  // server hydration) lose the unknown-type display fallback but the
-  // closure still returns a correct value for known enums.
+export function entityTableFromColumns(columns: EntityTableColumns, strings: StringTable): EntityTable {
+  const { count, expressId, typeEnum, globalId, name, description, objectType, flags, containedInStorey, definedByType, geometryIndex } = columns;
   const rawTypeName = columns.rawTypeName ?? new Uint32Array(count);
 
-  // Per-type index built from the live typeEnum column. Cannot be
-  // reconstructed from typeRanges alone because IFC files can interleave
-  // entities of different types within one stream.
-  const typeIndices = new Map<IfcTypeEnum, number[]>();
-  for (let i = 0; i < count; i++) {
-    const t = typeEnum[i] as IfcTypeEnum;
-    let arr = typeIndices.get(t);
-    if (!arr) {
-      arr = [];
-      typeIndices.set(t, arr);
+  // Lazy per-type index, typeRanges, id lookup, and GlobalId map (avoid eager O(N) Map builds on hydration).
+  let typeIndices: Map<IfcTypeEnum, number[]> | null = null;
+  const ensureTypeIndices = (): Map<IfcTypeEnum, number[]> => {
+    if (typeIndices) return typeIndices;
+    const map = new Map<IfcTypeEnum, number[]>();
+    for (let i = 0; i < count; i++) {
+      const t = typeEnum[i] as IfcTypeEnum;
+      let arr = map.get(t);
+      if (!arr) { arr = []; map.set(t, arr); }
+      arr.push(i);
     }
-    arr.push(i);
-  }
-
-  const typeRanges = columns.typeRanges ?? new Map<IfcTypeEnum, { start: number; end: number }>();
-  if (columns.typeRanges === undefined) {
-    // Derive ranges from typeIndices when not supplied. Caller will only
-    // hit this branch on transport-rebuild paths; cache loads pass them.
-    for (const [type, indices] of typeIndices) {
-      typeRanges.set(type, { start: indices[0] ?? 0, end: (indices[indices.length - 1] ?? -1) + 1 });
+    return (typeIndices = map);
+  };
+  let typeRanges = columns.typeRanges ?? null;
+  const ensureTypeRanges = (): Map<IfcTypeEnum, { start: number; end: number }> => {
+    if (typeRanges) return typeRanges;
+    const map = new Map<IfcTypeEnum, { start: number; end: number }>();
+    for (const [type, indices] of ensureTypeIndices()) map.set(type, { start: indices[0] ?? 0, end: (indices[indices.length - 1] ?? -1) + 1 });
+    return (typeRanges = map);
+  };
+  let idsSorted = true;
+  for (let i = 1; i < count; i++) { if (expressId[i] <= expressId[i - 1]) { idsSorted = false; break; } }
+  let idToIndex: Map<number, number> | null = null;
+  const indexOfId = (id: number): number => {
+    if (idsSorted) {
+      let lo = 0, hi = count - 1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >>> 1;
+        const v = expressId[mid];
+        if (v === id) return mid;
+        if (v < id) lo = mid + 1; else hi = mid - 1;
+      }
+      return -1;
     }
-  }
-
-  // PERF: O(1) expressId → row index lookup instead of linear scan.
-  const idToIndex = new Map<number, number>();
-  for (let i = 0; i < count; i++) {
-    idToIndex.set(expressId[i], i);
-  }
-
-  const indexOfId = (id: number): number => idToIndex.get(id) ?? -1;
-
-  // Additive display-class overrides (UI retype). Keyed by expressId → new
-  // class name. Left empty unless the host sets one; the original columnar
-  // type is never modified.
+    if (!idToIndex) { idToIndex = new Map(); for (let i = 0; i < count; i++) idToIndex.set(expressId[i], i); }
+    return idToIndex.get(id) ?? -1;
+  };
   const typeOverrides = new Map<number, string>();
   let typeRevision = 0;
-
-  // GlobalId → expressId for BCF integration. Only populated for entities
-  // that actually have a non-empty GlobalId string.
-  const globalIdToExpressId = new Map<string, number>();
-  for (let i = 0; i < count; i++) {
-    const gidString = strings.get(globalId[i]);
-    if (gidString) {
-      globalIdToExpressId.set(gidString, expressId[i]);
-    }
-  }
+  let globalIdToExpressId: Map<string, number> | null = null;
+  const ensureGlobalIdMap = (): Map<string, number> => {
+    if (globalIdToExpressId) return globalIdToExpressId;
+    const map = new Map<string, number>();
+    for (let i = 0; i < count; i++) { const gid = strings.get(globalId[i]); if (gid) map.set(gid, expressId[i]); }
+    return (globalIdToExpressId = map);
+  };
 
   return {
-    count,
-    get typeRevision() { return typeRevision; },
-    expressId,
-    typeEnum,
-    globalId,
-    name,
-    description,
-    objectType,
-    flags,
-    containedInStorey,
-    definedByType,
-    geometryIndex,
-    rawTypeName,
-    typeRanges,
+    count, get typeRevision() { return typeRevision; },
+    expressId, typeEnum, globalId, name, description, objectType, flags,
+    containedInStorey, definedByType, geometryIndex, rawTypeName,
+    get typeRanges() { return ensureTypeRanges(); },
+    set typeRanges(next: Map<IfcTypeEnum, { start: number; end: number }>) { typeRanges = next; },
 
     getGlobalId: (id) => {
       const idx = indexOfId(id);
@@ -340,7 +313,7 @@ export function entityTableFromColumns(
       return idx >= 0 ? (flags[idx] & EntityFlags.HAS_GEOMETRY) !== 0 : false;
     },
     getByType: (type) => {
-      const indices = typeIndices.get(type);
+      const indices = ensureTypeIndices().get(type);
       if (!indices) return [];
       const ids: number[] = new Array(indices.length);
       for (let i = 0; i < indices.length; i++) {
@@ -369,7 +342,7 @@ export function entityTableFromColumns(
     },
     clearTypeOverrides: () => { if (typeOverrides.size > 0) { typeRevision++; typeOverrides.clear(); } },
 
-    getExpressIdByGlobalId: (gid) => globalIdToExpressId.get(gid) ?? -1,
+    getExpressIdByGlobalId: (gid) => ensureGlobalIdMap().get(gid) ?? -1,
   };
 }
 

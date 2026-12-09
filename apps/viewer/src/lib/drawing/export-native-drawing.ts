@@ -62,7 +62,7 @@ export async function exportNativeDrawing(format: 'svg' | 'dxf' | 'pdf', options
     } finally { options.signal?.removeEventListener('abort', abort); tracer.dispose(); }
   }
   current();
-  const exporter = createDrawingExport({ drawing, displayOptions: s.drawing2DDisplayOptions, sectionPlane: plane,
+  const exporter = createDrawingExport({ drawing, sourceDrawing: source, displayOptions: s.drawing2DDisplayOptions, sectionPlane: plane,
     activePresetId: s.activePresetId, entityColorMap: drawingEntityColors(geometry), overridesEnabled: s.overridesEnabled,
     overrideEngine: new GraphicOverrideEngine(s.getActiveOverrideRules()), measure2DResults: s.measure2DResults,
     polygonArea2DResults: s.polygonArea2DResults, textAnnotations2D: s.textAnnotations2D, cloudAnnotations2D: s.cloudAnnotations2D,

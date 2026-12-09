@@ -91,6 +91,7 @@ pub(super) fn emit_scanned(
     }
 
     let want_types = !skip_type_geometry
+        && !discovery.type_candidate_spans.is_empty()
         && ifc_lite_core::find_keyword(content, b"IFCREPRESENTATIONMAP").is_some();
     let mut type_plan =
         super::prepass_columns::emit_columns(api, on_event, content, &discovery, &mut decoder)?;
@@ -123,12 +124,12 @@ pub(super) fn emit_scanned(
             super::affinity_chunks::emit_affinity_chunks(
                 rest,
                 chunk_size,
-                |&(id, _s, _e, _)| match akey_decoder.decode_by_id(id) {
-                    Ok(ent) => akey_router
-                        .geometry_routing_key(&ent, &mut akey_decoder)
+                |&(id, s, e, _)| {
+                    content
+                        .get(s..e)
+                        .and_then(|raw| akey_router.geometry_routing_key_from_bytes(raw, &mut akey_decoder))
                         .map(fold_u128_to_u32)
-                        .unwrap_or(id),
-                    Err(_) => id,
+                        .unwrap_or(id)
                 },
                 |jobs_chunk, affinity| emit_jobs_chunk(on_event, jobs_chunk, affinity),
             )?;

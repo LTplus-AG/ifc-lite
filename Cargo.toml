@@ -16,7 +16,11 @@ ifc-lite-diff = { version = "33.0.0", path = "rust/diff" }
 # `default-features = false`: geometry's default set is empty, and the members that
 # spelled it out (processing, wasm, server) said so to keep it that way.
 ifc-lite-geometry = { version = "33.0.0", path = "rust/geometry", default-features = false }
-ifc-lite-processing = { version = "33.0.0", path = "rust/processing" }
+# `default-features = false`: processing's `ifczip` default pulls in `zip`, whose
+# deflate backend switches `flate2` to zlib-rs for every crate in the build. Its
+# other default, `native-result-cache`, has no user outside processing. Members
+# that need a default feature name it (the server: `ifczip`).
+ifc-lite-processing = { version = "33.0.0", path = "rust/processing", default-features = false }
 ifc-lite-clash = { version = "33.0.0", path = "rust/clash" }
 ifc-lite-export = { version = "33.0.0", path = "rust/export", default-features = false }
 ifc-lite-wasm = { version = "33.0.0", path = "rust/wasm-bindings" }

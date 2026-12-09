@@ -9,6 +9,7 @@ import type { DrawingLine } from './drawing-line-types.js';
 import type { LineCategory, VisibilityState } from './line-classification.js';
 import type { PlanSymbol } from './symbols/opening-symbols.js';
 import type { DoorOperationType, WindowPartitioningType } from './openings/operation-types.js';
+import type { CutJoinOutline } from './cut-join-types.js';
 
 // VECTOR TYPES
 // ═══════════════════════════════════════════════════════════════════════════
@@ -24,7 +25,6 @@ export interface Vec3 {
   z: number;
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
 // ═══════════════════════════════════════════════════════════════════════════
 
 export type SectionAxis = 'x' | 'y' | 'z';
@@ -136,7 +136,7 @@ export type { LineCategory, VisibilityState };
 export type { DrawingLine } from './drawing-line-types.js';
 
 /** A polygon from section cut (used for hatching) */
-export interface DrawingPolygon {
+export interface DrawingPolygon extends CutJoinOutline {
   /** 2D polygon geometry */
   polygon: Polygon2D;
   /** Source IFC entity expressId */

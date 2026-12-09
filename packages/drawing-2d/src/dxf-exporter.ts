@@ -21,6 +21,7 @@ import { DxfWriter, type DxfLinetype } from './dxf/writer.js';
 import { drawingDxfColor, type DrawingDxfColor } from './dxf/pens.js';
 import { cutLineKeys, ringIsDrawn } from './dxf/coincident.js';
 import { withoutSymbolizedBodies } from './symbols/symbolized-bodies.js';
+import { cutOutlineRuns } from './cut-join.js';
 import { writeGridSymbols } from './dxf-grid-symbols.js';
 
 export interface DXFExportOptions {
@@ -261,10 +262,11 @@ export class DXFExporter {
     const pattern = getHatchPattern(polygon.ifcType);
     if (pattern.type === 'none') return;
     const stroke = color(pattern.strokeColor, pattern.lineWeight);
-    for (const ring of [polygon.polygon.outer, ...polygon.polygon.holes]) {
-      const mapped = ring.map(map);
-      if (ringIsDrawn(mapped, cutEdges)) writer.notePoints(mapped);
-      else writer.addPolyline(mapped, layer, true, stroke);
+    // A polygon joined with a like cut (`cutOutlineRuns`) is bounded only where it outlines the joined region.
+    for (const { points, closed } of cutOutlineRuns(polygon)) {
+      const mapped = points.map(map);
+      if (ringIsDrawn(mapped, cutEdges, closed)) writer.notePoints(mapped);
+      else writer.addPolyline(mapped, layer, closed, stroke);
     }
   }
 

@@ -22,6 +22,8 @@
  */
 
 import { withCutGeometry } from '@/lib/geometry-backing/cut-readback';
+import { meshIsResident } from '@/lib/geometry-backing/geometry-readback';
+import { releasedGeometryMetadataVersion } from '@/lib/geometry-backing/released-geometry-metadata';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useReleasedGeometryRevision } from '@/lib/geometry-backing/use-released-geometry-revision';
 import { createSectionConfig, type Drawing2D, type Drawing2DGenerator, type DrawingMeshSource } from '@ifc-lite/drawing-2d';
@@ -52,9 +54,17 @@ const SECTION_DEPTHS = { projectionDepth: 1.5, projectionBelowDepth: 1.4, projec
 const PLAN_CUT_BATCH_MESHES = 32;
 const PLAN_CUT_YIELD_BUDGET_MS = 12;
 const PLAN_CUT_YIELD_MESHES = 256;
+const MAX_RELEASE_RETRIES = 2;
+
+class ReleasedDuringPlanCutError extends Error {
+  constructor() {
+    super('Plan cut source buffers changed during cooperative yield');
+    this.name = 'ReleasedDuringPlanCutError';
+  }
+}
 
 /** Yield slices of `meshes` between event-loop turns so large plan cuts do not starve input or rendering. */
-function cooperativePlanCutSource(meshes: readonly MeshData[], signal: AbortSignal): DrawingMeshSource {
+function cooperativePlanCutSource(meshes: readonly MeshData[], signal: AbortSignal, assertStable: () => void): DrawingMeshSource {
   const modelMeshes = selectModelMeshes(meshes as MeshData[]);
   return {
     async *pass() {
@@ -62,6 +72,7 @@ function cooperativePlanCutSource(meshes: readonly MeshData[], signal: AbortSign
       let sinceYield = 0;
       for (let i = 0; i < modelMeshes.length; i += PLAN_CUT_BATCH_MESHES) {
         signal.throwIfAborted();
+        assertStable();
         const slice = modelMeshes.slice(i, i + PLAN_CUT_BATCH_MESHES);
         yield slice;
         sinceYield += slice.length;
@@ -71,6 +82,7 @@ function cooperativePlanCutSource(meshes: readonly MeshData[], signal: AbortSign
         ) {
           await yieldForPaint();
           signal.throwIfAborted();
+          assertStable();
           lastYield = performance.now();
           sinceYield = 0;
         }
@@ -212,7 +224,6 @@ export function usePlanCutDrawing(request: PlanCutRequest | null): PlanCutResult
     }
     let cancelled = false;
     const controller = new AbortController();
-    const runRevision = revisionRef.current;
     setResult((prev) => ({ ...prev, loading: true, simplified: false, failed: false }));
     const timer = setTimeout(() => {
       void (async () => {
@@ -227,13 +238,35 @@ export function usePlanCutDrawing(request: PlanCutRequest | null): PlanCutResult
           const config = createSectionConfig('y', req.cutY, SECTION_DEPTHS);
           // Released geometry (#10264): read back the chunks meeting the cut and its projection bands.
           const depth = Math.max(SECTION_DEPTHS.projectionDepth, SECTION_DEPTHS.projectionBelowDepth, SECTION_DEPTHS.projectionAboveDepth);
-          const drawing = await withCutGeometry(req.meshes as MeshData[], config.plane, depth, (meshes) => gen.generateFromSource(
-            cooperativePlanCutSource(meshes, controller.signal),
-            config,
-            // This caller supplies meshes, not extracted profiles. The existing
-            // silhouette path draws floors and their shafts below the cut (#9296).
-            { includeProjection: true, includeEdges: true, includeHiddenLines: false, mergeLines: true, useGPU: false, signal: controller.signal },
-          ));
+          let drawing: Drawing2D | undefined;
+          for (let releaseAttempt = 0; ; releaseAttempt++) {
+            const releaseVersionBefore = releasedGeometryMetadataVersion();
+            const startedResident = req.meshes.every(meshIsResident);
+            const assertStable = () => {
+              if (releasedGeometryMetadataVersion() !== releaseVersionBefore || (startedResident && !req.meshes.every(meshIsResident))) {
+                throw new ReleasedDuringPlanCutError();
+              }
+            };
+            try {
+              drawing = await withCutGeometry(req.meshes as MeshData[], config.plane, depth, async (meshes) => {
+                const next = await gen.generateFromSource(
+                  cooperativePlanCutSource(meshes, controller.signal, assertStable),
+                  config,
+                  // This caller supplies meshes, not extracted profiles. The existing
+                  // silhouette path draws floors and their shafts below the cut (#9296).
+                  { includeProjection: true, includeEdges: true, includeHiddenLines: false, mergeLines: true, useGPU: false, signal: controller.signal },
+                );
+                assertStable();
+                return next;
+              });
+              break;
+            } catch (err) {
+              if (err instanceof ReleasedDuringPlanCutError && !cancelled && !controller.signal.aborted && releaseAttempt < MAX_RELEASE_RETRIES) {
+                continue;
+              }
+              throw err;
+            }
+          }
           if (cancelled) return;
           setResult({ ...mapPlanDrawing(drawing, req.map), loading: false, simplified: false, failed: false, ms: performance.now() - started, key: req.key, scope: req.scope });
         } catch (err) {
@@ -241,7 +274,8 @@ export function usePlanCutDrawing(request: PlanCutRequest | null): PlanCutResult
           // An empty cut reads exactly like a storey with nothing at the cut,
           // so a failure is its own state (the plan says "Cut failed").
           console.warn('[plan-cut] generation failed', err);
-          setResult({ ...EMPTY_KEYED, failed: true, key: req.key, scope: req.scope, failedAt: runRevision });
+          const failedAt = `${releasedGeometryMetadataVersion()}:${useViewerStore.getState().geometryContentVersion}`;
+          setResult({ ...EMPTY_KEYED, failed: true, key: req.key, scope: req.scope, failedAt });
         }
       })();
     }, PLAN_CUT_DEBOUNCE_MS);

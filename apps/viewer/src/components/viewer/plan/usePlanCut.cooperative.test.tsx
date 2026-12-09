@@ -11,6 +11,8 @@ import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 import type { MeshData } from '@ifc-lite/geometry';
 import { cleanup, render, renderCommits, waitFor } from '@/test/render.js';
+import { notifyReleasedGeometryMetadataChanged } from '@/lib/geometry-backing/released-geometry-metadata';
+import { releaseCpuMeshBuffers } from '@/lib/geometry-cpu-release';
 import { loadDrawing2DHeavy } from '@/lib/drawing/load-drawing-2d-heavy';
 import { usePlanCutDrawing, type PlanCutRequest, type PlanCutResult } from './usePlanCut';
 
@@ -179,6 +181,98 @@ describe('usePlanCutDrawing cooperative yielding and abort (#13104)', () => {
     } finally {
       Drawing2DGenerator.prototype.generateFromSource = origGenerateFromSource;
       console.warn = origWarn;
+    }
+  });
+
+  it('does not publish a partial cut when releaseCpuMeshBuffers empties buffers during a cooperative yield', async () => {
+    const meshes = Array.from({ length: 300 }, (_, i) => cutBoxMesh(4000 + i, i * 1.0));
+    const request: PlanCutRequest = {
+      key: 'release-mid-cut',
+      scope: 'm1:1',
+      meshes,
+      cutY: 1.2,
+      map: (x, z) => [x, z],
+    };
+
+    const origGenerateFromSource = Drawing2DGenerator.prototype.generateFromSource;
+    const origWarn = console.warn;
+    console.warn = () => {};
+    let triggeredRelease = false;
+
+    Drawing2DGenerator.prototype.generateFromSource = function (source, config, options, profiles) {
+      const wrappedSource = {
+        async *pass(passName: 'geometry' | 'occlusion') {
+          for await (const batch of source.pass(passName)) {
+            if (passName === 'geometry' && !triggeredRelease) {
+              triggeredRelease = true;
+              setTimeout(() => { releaseCpuMeshBuffers(meshes); }, 0);
+            }
+            yield batch;
+          }
+        },
+      };
+      return origGenerateFromSource.call(this, wrappedSource, config, options, profiles);
+    };
+
+    try {
+      let latest: PlanCutResult | null = null;
+      render(<Harness request={request} onResult={(r) => { latest = r; }} />);
+      await waitFor(() => Boolean(latest?.settled && !latest.loading), 'mid-cut release settles as failed');
+
+      assert.equal(triggeredRelease, true, 'expected mid-cut CPU release to trigger after first batch');
+      assert.equal(latest!.failed, true, 'mid-cut CPU release without backing must fail rather than publish a partial cut');
+      assert.equal(latest!.polygons.length, 0);
+    } finally {
+      Drawing2DGenerator.prototype.generateFromSource = origGenerateFromSource;
+      console.warn = origWarn;
+    }
+  });
+
+  it('discards the in-flight pass and retries to publish a full cut when release revision changes mid-cut', async () => {
+    const meshes = Array.from({ length: 300 }, (_, i) => cutBoxMesh(5000 + i, i * 1.0));
+    const request: PlanCutRequest = {
+      key: 'rev-change-mid-cut',
+      scope: 'm1:1',
+      meshes,
+      cutY: 1.2,
+      map: (x, z) => [x, z],
+    };
+
+    const origGenerateFromSource = Drawing2DGenerator.prototype.generateFromSource;
+    let calls = 0;
+    let firstPassYielded = 0;
+
+    Drawing2DGenerator.prototype.generateFromSource = function (source, config, options, profiles) {
+      const attempt = ++calls;
+      const wrappedSource = {
+        async *pass(passName: 'geometry' | 'occlusion') {
+          let batchIdx = 0;
+          for await (const batch of source.pass(passName)) {
+            if (attempt === 1 && passName === 'geometry') {
+              batchIdx++;
+              firstPassYielded += batch.length;
+              if (batchIdx === 1) {
+                setTimeout(() => { notifyReleasedGeometryMetadataChanged(); }, 0);
+              }
+            }
+            yield batch;
+          }
+        },
+      };
+      return origGenerateFromSource.call(this, wrappedSource, config, options, profiles);
+    };
+
+    try {
+      let latest: PlanCutResult | null = null;
+      render(<Harness request={request} onResult={(r) => { latest = r; }} />);
+      await waitFor(() => Boolean(calls >= 2 && latest?.settled && !latest.loading), 'retried cut settles cleanly');
+
+      assert.equal(calls, 2, 'expected revision change during yield to abort pass 1 and retry pass 2');
+      assert.ok(firstPassYielded < meshes.length, `expected pass 1 to abort before yielding all ${meshes.length} meshes, got ${firstPassYielded}`);
+      assert.equal(latest!.failed, false);
+      assert.equal(latest!.polygons.length, 300, 'expected full 300-wall cut after retry');
+    } finally {
+      Drawing2DGenerator.prototype.generateFromSource = origGenerateFromSource;
     }
   });
 });

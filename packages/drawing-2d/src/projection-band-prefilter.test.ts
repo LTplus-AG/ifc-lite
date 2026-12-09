@@ -209,22 +209,26 @@ describe('ProjectionCollector projection-band prefilter (#13104)', () => {
           projectionAboveDepth: 0.8,
         });
         config.plane.flipped = flipped;
+        // Distinct oblique plane (dot = 0.6*x + 0.8*y, offset 10.0) so ignoring customPlane falls back to y=1.2 and fails.
         config.plane.customPlane = {
-          normal: { x: 0, y: 1, z: 0 },
-          distance: 1.2,
-          origin: { x: 0, y: 1.2, z: 0 },
-          tangent: { x: 1, y: 0, z: 0 },
-          bitangent: { x: 0, y: 0, z: 1 },
+          normal: { x: 0.6, y: 0.8, z: 0 },
+          distance: 10.0,
+          origin: { x: 6, y: 8, z: 0 },
+          tangent: { x: 0, y: 0, z: -1 },
+          bitangent: { x: -0.8, y: 0.6, z: 0 },
         };
 
-        // Always outside for flipped=false ([-0.2, 2.0]) and flipped=true ([0.4, 2.6]):
-        const farBelow = boxMesh(401, [0, -5.0, 0], [1, -3.0, 1]);
-        const farAbove = boxMesh(402, [2, 4.0, 0], [3, 6.0, 1]);
-        // Strictly in [0.5, 1.0]: overhead in flipped=true, visible in flipped=false:
-        const inBand = boxMesh(403, [4, 0.5, 0], [5, 1.0, 1]);
+        // Always inside custom band (dot - 10 in [-0.70, -0.42]) and outside cardinal y=1.2:
+        const insideCustomOnly = boxMesh(403, [5.5, 7.5, 0], [5.7, 7.7, 1]);
+        // Inside cardinal y=1.2 ([0.5, 1.0]), always outside custom band (dot - 10 in [-9.6, -8.6]):
+        const insideCardinalOnly = boxMesh(404, [0, 0.5, 0], [1, 1.0, 1]);
+        // Inside custom band only when flipped=false (dot - 10 in [-1.20, -0.92]):
+        const unflippedOnly = boxMesh(405, [5.2, 7.1, 0], [5.4, 7.3, 1]);
+        // Inside custom band only when flipped=true (dot - 10 in [+1.00, +1.28]):
+        const flippedOnly = boxMesh(406, [6.6, 8.8, 0], [6.8, 9.0, 1]);
 
         const drawing = await gen.generate(
-          [farBelow, farAbove, inBand],
+          [insideCustomOnly, insideCardinalOnly, unflippedOnly, flippedOnly],
           config,
           {
             useGPU: false,
@@ -235,8 +239,9 @@ describe('ProjectionCollector projection-band prefilter (#13104)', () => {
           },
         );
 
-        expect(seenIds).toEqual([403]);
-        expect([...new Set(drawing.lines.map((l) => l.entityId))]).toEqual([403]);
+        const expected = flipped ? [403, 406] : [403, 405];
+        expect([...new Set(seenIds)].sort((a, b) => a - b)).toEqual(expected);
+        expect([...new Set(drawing.lines.map((l) => l.entityId))].sort((a, b) => a - b)).toEqual(expected);
       }
     } finally {
       EdgeExtractor.prototype.extractEdges = origExtractEdges;

@@ -20,6 +20,7 @@ interface PlanOpeningSnapshot<Plane> {
   planSymbols: PlanOpeningSymbols;
   authored: AuthoredSymbols;
   plane: Plane;
+  recordTrueNorth: (drawing: Drawing2D) => void;
   metadataKey: string;
   seenAttached: boolean;
 }
@@ -33,7 +34,13 @@ export function usePlanOpeningMetadataSync<Plane>(
   const snapshotRef = useRef<PlanOpeningSnapshot<Plane> | null>(null);
 
   const publish = useCallback(
-    (baseDrawing: Drawing2D, planSymbols: PlanOpeningSymbols, authored: AuthoredSymbols, plane: Plane): Drawing2D => {
+    (
+      baseDrawing: Drawing2D,
+      planSymbols: PlanOpeningSymbols,
+      authored: AuthoredSymbols,
+      plane: Plane,
+      recordTrueNorth: (drawing: Drawing2D) => void,
+    ) => {
       const attached = planSymbols.attach(baseDrawing, authored);
       snapshotRef.current = planSymbols.hasOpenings()
         ? {
@@ -42,13 +49,14 @@ export function usePlanOpeningMetadataSync<Plane>(
             planSymbols,
             authored,
             plane,
+            recordTrueNorth,
             metadataKey: planSymbols.metadataKey(authored),
             seenAttached: false,
           }
         : null;
+      recordTrueNorth(attached);
       setDrawing(attached, plane);
       markActiveDrawingGenerationCompleted(attached);
-      return attached;
     },
     [setDrawing],
   );
@@ -66,6 +74,7 @@ export function usePlanOpeningMetadataSync<Plane>(
     if (nextKey === snap.metadataKey) return;
     const previousAttached = snap.attachedDrawing;
     const rebuilt = snap.planSymbols.attach(snap.baseDrawing, snap.authored);
+    snap.recordTrueNorth(rebuilt);
     snap.metadataKey = nextKey;
     snap.attachedDrawing = rebuilt;
     snap.seenAttached = false;

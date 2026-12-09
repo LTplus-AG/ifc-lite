@@ -96,11 +96,9 @@ ifc-lite is public, so a push ruleset cannot block changes to `.github/workflows
   `require_maintainer_confirm` with no maintainer fails the strict parser.
 - **Rule.** Readiness rule `workflow-change` runs after `draft` and `fork-workflows` and before `hold`. It blocks, with status `held`, when the PR changes `.github/workflows/**` and `PrState.workflowApproval` is not valid.
   The check title is exactly `Workflow change: waiting for maintainer confirmation (/queue approve-workflows)`.
-- **Valid confirmation.** `workflowApproval` is `{ by, atHeadSha, grokRun }` or null, and the GitHub layer fills it from the latest `/queue approve-workflows` comment. It counts only when all of these hold:
-  - `by` is in `maintainers` (compared case-insensitively);
-  - `grokRun` is null, meaning the comment carries no hidden `<!-- grok-bot-run: ... -->` marker;
-  - `atHeadSha` equals the current head, meaning the comment came after that head was pushed. A later push voids it.
-- **Not here.** Reading the comment from GitHub is the GitHub layer's job, and parsing the command is C-6. `src/core` only consumes the field.
+- **Valid confirmation.** The latest `/queue approve-workflows` comment must come from a listed maintainer, carry no Grok marker, and initially bind to the PR head observed when it was posted.
+- **Later pushes.** The reader remembers that comment and its approved SHA. Approval carries forward to a descendant head when GitHub returns a complete comparison with no changes to `.github/workflows/**`, including renames into or out of that directory. Workflow edits, rewritten history, and unavailable, malformed or potentially truncated comparisons require a fresh approval to proceed. The reader reuses the comparison result while the approval comment and head stay the same. It compares up to eight heads per tick after required GitHub reads, reserving request capacity for queue actions. Heads deferred by that limit or the remaining request budget stay held and can be compared on a later tick.
+- **Comment window.** The reader fetches the 30 newest PR comments. Once 30 newer comments push the approval out of that window, the reader drops the stored approval and a maintainer must approve the current head again.
 - **Tested end to end** through `runTick` (step, journal, apply against a fake GitHub) in `test/runtime/workflow-gate.test.ts`. The live sandbox cannot exercise it: its push ruleset blocks workflow edits and the App has no `workflows` permission.
 
 ### Review signal
@@ -124,6 +122,8 @@ Each signature is a case-insensitive regex. It is tested against `"<job>:<failed
 | `flake-suspect` | A `flake_signatures` match |
 | `pr` | A named step failed, its log excerpt was read, and nothing points at the runner (a `flake-suspect` instead when `failure.rerun_unclassified_once` is on) |
 | `unknown` | Everything else, for example `timed_out`, a failure with no step information, or a failed job whose log excerpt could not be read and whose job/step name matched no signature |
+
+When `Build + WASM + Rust + Node` fails at `Gate on dependencies`, the classifier checks jobs from that run attempt against `queue_ref.fail_fast_jobs`. The gate is infra if its log excerpt is available, the only blocking conclusions are cancellations, and there is no native-adapter reuse rejection in the log. The gate accepts skipped dependencies and can also reject an invalid native-adapter reuse verdict.
 
 **A missing excerpt is never evidence.** When a failed job's log could not be downloaded (or was not read because the tick's allowance of 3 excerpts ran out), only the `"<job>:<failed step>"` haystack is matched. If no signature matches there, the job is `unknown` (rule `no log excerpt (<stage> <status>)…`) and goes to the `classify_unknown` decision. It is never `pr` by the catch-all, nor a flake suspect through `rerun_unclassified_once`: on the live sandbox (run 46701751253) an exit-137 OOM kill was ejected as `pr` because its excerpt had silently failed to download.
 
@@ -253,7 +253,7 @@ Added by the `feat/queue-bot-commands` PR; this section is that PR's own.
 | `/queue decide <id> <verdict> [reason]` | PR (its own decisions) or control issue | write | Answers a pending decision; verdicts are checked per hook; late answers are ignored with a reply |
 | `/queue pause [reason]` · `/queue resume` | control issue | write | Manual pause (`source: grok` when marked) |
 | `/queue resume safety` | control issue | maintainer, unmarked | Lifts the safety pause and adopts `main` as it is now |
-| `/queue approve-workflows` | PR | maintainer, unmarked | Feeds `PrState.workflowApproval` at `Command.prHeadSha`; refused when that is not the current head |
+| `/queue approve-workflows` | PR | maintainer, unmarked | Approves the current head and later heads whose workflow files the reader verifies are unchanged |
 | `/queue train weekly\|hotfix` | control issue | write; `hotfix` maintainer, unmarked | `startTrain` |
 | `/queue status` | anywhere | anyone | Snapshot reply |
 

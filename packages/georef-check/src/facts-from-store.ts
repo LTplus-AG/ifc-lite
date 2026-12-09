@@ -20,6 +20,7 @@ import {
   type ProjectedCRS,
 } from '@ifc-lite/parser';
 import { coordinateMagnitudes, hasPostalAddress, modelContextFacts, rootSpatialPlacements, type EntityReader } from './coordinates.js';
+import type { Vec2 } from './types.js';
 import type { CrsFact, GeorefFacts, GeoreferenceSourceFact, OperationFact } from './types.js';
 
 export interface CollectGeorefFactsOptions {
@@ -162,4 +163,16 @@ export function collectGeorefFacts(store: IfcDataStore, options: CollectGeorefFa
   const roots = rootSpatialPlacements(reader);
   if (roots.length > 0) facts.rootSpatialPlacements = roots;
   return facts;
+}
+
+/**
+ * The 3D model context's authored TrueNorth (x, y), as written, or undefined
+ * when the file has no STEP source or leaves TrueNorth unset. The vector is in
+ * the context's own XY plane, which is the frame the drawn geometry is in
+ * (the WorldCoordinateSystem is not applied to geometry), so it needs no
+ * further turn to orient a plan.
+ */
+export function readModelTrueNorth(store: IfcDataStore): Vec2 | undefined {
+  const reader = storeEntityReader(store);
+  return reader ? modelContextFacts(reader).trueNorth : undefined;
 }

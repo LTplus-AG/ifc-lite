@@ -26,11 +26,11 @@ import { useTranslation, type TranslationKey } from '@/i18n';
 export type ResultStateKind = 'no-population' | 'no-findings' | 'failed' | 'unsupported' | 'partial' | 'filtered';
 
 const KIND: Record<ResultStateKind, { titleKey: TranslationKey; icon: ComponentType<{ className?: string }>; iconClass: string }> = {
-  'no-population': { titleKey: 'resultState.noPopulation', icon: SearchX, iconClass: 'text-amber-500' },
+  'no-population': { titleKey: 'resultState.noPopulation', icon: SearchX, iconClass: 'text-foreground' },
   'no-findings': { titleKey: 'resultState.noFindings', icon: CheckCircle2, iconClass: 'text-muted-foreground' },
   failed: { titleKey: 'resultState.failed', icon: XCircle, iconClass: 'text-destructive' },
   unsupported: { titleKey: 'resultState.unsupported', icon: Ban, iconClass: 'text-muted-foreground' },
-  partial: { titleKey: 'resultState.partial', icon: AlertTriangle, iconClass: 'text-amber-500' },
+  partial: { titleKey: 'resultState.partial', icon: AlertTriangle, iconClass: 'text-foreground' },
   filtered: { titleKey: 'resultState.filtered', icon: Filter, iconClass: 'text-muted-foreground' },
 };
 

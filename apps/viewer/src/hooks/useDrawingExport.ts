@@ -33,6 +33,7 @@ import {
 } from '@ifc-lite/drawing-2d';
 import { computePdfSectionLayout, makeSectionMapPoint } from '@/hooks/pdfSectionLayout';
 import { resolveSheetTransform, sheetBoundsForDrawing } from '@/lib/drawing/sheet-transform';
+import { sheetNorthArrow } from '@/lib/drawing/sheet-north-arrow';
 import type { CachedSheetTransform } from '@/lib/drawing/sheet-geometry-key';
 import { formatDistance } from '@/components/viewer/tools/formatDistance';
 import type { PolygonArea2DResult, TextAnnotation2D, CloudAnnotation2D } from '@/store/slices/drawing2DSlice';
@@ -51,7 +52,7 @@ import { polygonPathData } from '@/hooks/svgPolygonPath';
 import { makePropertiesGetter } from '@/hooks/drawingElementProperties';
 import { styleCutPolygons, type CutPolygonStyleContext } from '@/components/viewer/drawing/cut-polygon-style';
 import { drawCutPolygonsPdf, isPagePoint, prepareCutPolygonsPdf, type PdfCutPolygon } from '@/lib/export/section-pdf-cut-polygons';
-import { titleBlockWithEffectiveScale } from '@/hooks/titleBlockScaleField';
+import { printedTitleBlock } from '@/lib/drawing/sheet-title-block';
 import { scanOutlineDxfLayers, type ScanOutlineLayer } from '@/lib/scan-outline/scan-outline';
 import { boundsWithDimensions, dimensionsToSvg, drawDimensionsPdf } from '@/lib/export/dimension-export';
 import { boundsWithLevelMarkers, drawLevelMarkersPdf, levelMarkersToSvg, preparePdfLevelMarkers, sheetLevelMarkersSvg } from '@/lib/export/level-marker-export';
@@ -95,6 +96,8 @@ function buildScanSectionSvg(
 
 export interface UseDrawingExportParams {
   drawing: Drawing2D | null;
+  /** Original cut before export bounds are expanded for underlays and references. */
+  sourceDrawing?: Drawing2D | null;
   displayOptions: {
     showHiddenLines: boolean;
     scale: number;
@@ -155,6 +158,7 @@ export interface UseDrawingExportResult {
 
 export function createDrawingExport({
   drawing,
+  sourceDrawing = drawing,
   displayOptions,
   sectionPlane,
   activePresetId,
@@ -498,14 +502,14 @@ export function createDrawingExport({
     // This ensures scale bar shows correct values when dynamically scaled
     const titleBlockExtras: TitleBlockExtras = {
       scaleBar: activeSheet.scaleBar,
-      northArrow: activeSheet.northArrow,
+      northArrow: sheetNorthArrow(sourceDrawing ?? drawing, activeSheet.northArrow, sectionPlane),
       scale: activeSheet.scale,
       effectiveScaleFactor: scaleFactor,
     };
     // Correct the "Scale" field for a viewport-fit-clamped sheet (#2131's
     // defect class; see titleBlockScaleField.ts).
     const titleBlockResult = renderTitleBlock(
-      titleBlockWithEffectiveScale(activeSheet.titleBlock, activeSheet.scale.factor, scaleFactor),
+      printedTitleBlock(activeSheet.titleBlock, activeSheet.scale.factor, scaleFactor, sectionPlane),
       frameResult.innerBounds,
       activeSheet.revisions,
       titleBlockExtras
@@ -944,7 +948,7 @@ function useDrawingExport(params: UseDrawingExportParams): UseDrawingExportResul
   const georef = useViewerStore(s => s.georefMutations); const revision = useViewerStore(s => s.mutationVersion);
   const dimensionGraphicsAt = useExportDimensionGraphics(params.measure2DResults);
   return useMemo(() => createDrawingExport(params, { t, dimensionGraphicsAt, warn: message => toast.info(message) }), [
-    t, dimensionGraphicsAt, models, anchor, georef, revision, params.drawing, params.displayOptions, params.sectionPlane,
+    t, dimensionGraphicsAt, models, anchor, georef, revision, params.drawing, params.sourceDrawing, params.displayOptions, params.sectionPlane,
     params.activePresetId, params.entityColorMap, params.overridesEnabled, params.overrideEngine, params.measure2DResults,
     params.polygonArea2DResults, params.textAnnotations2D, params.cloudAnnotations2D, params.sheetEnabled, params.activeSheet,
     params.dxfUnderlays, params.ifcDataStore, params.coordinateInfo, params.scanSection, params.isPinned, params.cachedSheetTransformRef,

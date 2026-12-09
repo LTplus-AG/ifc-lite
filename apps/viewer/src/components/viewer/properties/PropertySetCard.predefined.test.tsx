@@ -26,18 +26,31 @@ function card(pset: { name: string; predefined?: true }): HTMLElement {
   );
 }
 
+const READ_ONLY_STATUS = 'Predefined set (lining or panel): its values are attributes of the IFC record and cannot be edited here';
+
 describe('PropertySetCard with a predefined set (#12375)', () => {
-  it('shows the value read-only: no edit button, and the card says why', () => {
+  it('shows the value read-only: no edit button, and the disclosure heading exposes why', () => {
     const host = card({ name: 'Door Lining', predefined: true });
     assert.ok(host.textContent?.includes('0.1'), 'the value is shown');
     // Compare a boolean, never the element: a failing assert.equal inspects the DOM node and exhausts the heap.
     assert.equal(host.querySelector('button[aria-label^="LiningDepth"]') === null, true, 'no value editor');
-    assert.ok(host.querySelector('svg.lucide-lock'), 'a lock marks the set read-only');
+    const trigger = host.querySelector('button[aria-expanded]');
+    assert.ok(trigger, 'focusable disclosure button exists');
+    assert.equal(trigger.querySelector('button') === null, true, 'no nested button inside disclosure');
+    assert.equal(trigger.textContent?.includes(READ_ONLY_STATUS) ?? false, true, 'accessible text includes read-only status');
+    assert.equal(trigger.getAttribute('title'), READ_ONLY_STATUS, 'disclosure carries tooltip explanation');
+    const lock = host.querySelector('svg.lucide-lock');
+    assert.ok(lock, 'a lock marks the set read-only');
+    assert.equal(lock.getAttribute('aria-hidden'), 'true', 'lock icon is decorative');
   });
 
   it('control: the same rows in an ordinary set are editable', () => {
     const host = card({ name: 'Pset_DoorCommon' });
     assert.ok(host.querySelector('button[aria-label^="LiningDepth"]'), 'value editor present');
+    const trigger = host.querySelector('button[aria-expanded]');
+    assert.ok(trigger, 'focusable disclosure button exists');
+    assert.equal(trigger.textContent?.includes(READ_ONLY_STATUS) ?? false, false, 'no read-only status on ordinary set');
+    assert.equal(trigger.getAttribute('title'), null, 'no predefined tooltip on ordinary set');
     assert.equal(host.querySelector('svg.lucide-lock') === null, true, 'no lock on an ordinary set');
   });
 });

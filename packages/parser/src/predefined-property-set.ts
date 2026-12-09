@@ -3,8 +3,10 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { IfcDataStore } from './columnar-parser.js';
-import { extractAllEntityAttributes, namedAttributeValues } from './columnar-parser-root-attributes.js';
+import { getEntityRefFromStore, namedAttributeValues } from './columnar-parser-root-attributes.js';
+import { EntityExtractor } from './entity-extractor.js';
 import { getAttributeTypeForSchema } from './ifc-schema.js';
+import { attrIndex } from './structural-step-values.js';
 import { PropertyValueType } from '@ifc-lite/data';
 import type { ExtractedProperty } from './property-value-parser.js';
 
@@ -44,6 +46,13 @@ export interface PredefinedPropertyValue {
  */
 const HEADER_ATTRS = new Set(['GlobalId', 'OwnerHistory', 'Name', 'Description']);
 
+function readSourceAttributes(store: IfcDataStore, entityId: number): readonly unknown[] | undefined {
+  if (!store.source?.length || !store.entityIndex?.byId) return undefined;
+  const ref = getEntityRefFromStore(store, entityId);
+  if (!ref) return undefined;
+  return new EntityExtractor(store.source).extractEntity(ref)?.attributes;
+}
+
 export function readPredefinedPropertySet(
   store: IfcDataStore,
   psetId: number,
@@ -51,16 +60,20 @@ export function readPredefinedPropertySet(
   attributes?: readonly unknown[],
 ): { name: string; globalId?: string; properties: PredefinedPropertyValue[] } | null {
   const tu = typeName.toUpperCase();
-  const all = attributes
-    ? namedAttributeValues(tu, attributes, undefined, store.schemaVersion)
-    : extractAllEntityAttributes(store, psetId, { includeDisplaySkipped: true });
-  let name: unknown;
-  let globalId: unknown;
+  const rawAttrs = attributes ?? readSourceAttributes(store, psetId);
+  if (!rawAttrs) return null;
+
+  // Read header labels from raw attributes so display normalization never
+  // turns quoted `'.T.'` into `true` or strips dots from `'.Lining.'`.
+  const nameIdx = attrIndex(tu, 'Name', store.schemaVersion);
+  const rawName = nameIdx >= 0 ? rawAttrs[nameIdx] : undefined;
+  if (typeof rawName !== 'string' || !rawName) return null;
+  const globalIdIdx = attrIndex(tu, 'GlobalId', store.schemaVersion);
+  const rawGlobalId = globalIdIdx >= 0 ? rawAttrs[globalIdIdx] : undefined;
+
   const properties: PredefinedPropertyValue[] = [];
-  for (const a of all) {
-    if (a.name === 'Name') name = a.value;
-    else if (a.name === 'GlobalId') globalId = a.value;
-    else if (!HEADER_ATTRS.has(a.name) && a.value !== '') {
+  for (const a of namedAttributeValues(tu, rawAttrs, HEADER_ATTRS, store.schemaVersion)) {
+    if (a.value !== '') {
       // Unknown to the schema means unknown: a dataType check fails rather than passing unchecked (#5224).
       properties.push({
         name: a.name,
@@ -69,8 +82,7 @@ export function readPredefinedPropertySet(
       });
     }
   }
-  if (typeof name !== 'string' || !name) return null;
-  return typeof globalId === 'string' ? { name, globalId, properties } : { name, properties };
+  return typeof rawGlobalId === 'string' ? { name: rawName, globalId: rawGlobalId, properties } : { name: rawName, properties };
 }
 
 /**

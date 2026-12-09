@@ -129,4 +129,62 @@ describe('predefined property sets on the on-demand readers (#12375)', () => {
     const control = extractTypePropertiesOnDemand(store, 10)!.properties.find((s) => s.name === 'Pset_DoorCommon')!;
     expect(control.properties).toMatchObject([{ name: 'Reference', value: 'D-01' }]);
   });
+
+  it('preserves quoted Name values like .T. and .Lining. without display normalization while normalizing property values (#12375)', async () => {
+    const quotedNamesIfc = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
+FILE_NAME('','2026-12-09T00:00:00',(),(),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('1hqIFTRjfV6AWq_bMtnZwI',$,$,$,$,$,$,$,#3);
+#2=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#3=IFCUNITASSIGNMENT((#2));
+#10=IFCDOOR('0Bd9sN2uK6fQ1oM5lR3zT0',$,'D1',$,$,$,$,$,2100.,900.,$,$,$);
+#20=IFCDOORTYPE('2Yv7qL0sH4bN9mK3jP1xR8',$,'DT',$,$,(#21,#22,#23),$,$,$,.DOOR.,.SINGLE_SWING_LEFT.,$,$);
+#21=IFCDOORLININGPROPERTIES('1Ce0tO3vL7gR2pN6mS4aU1',$,'.T.',$,100.,$,$,$,$,$,$,$,$,$,$,$,$);
+#22=IFCDOORLININGPROPERTIES('1Ce0tO3vL7gR2pN6mS4aU2',$,'.Lining.',$,80.,$,$,$,$,$,$,$,$,$,$,$,$);
+#23=IFCDOORPANELPROPERTIES('1Ce0tO3vL7gR2pN6mS4aU3',$,'Door Panel',$,40.,.SWINGING.,0.9,.RIGHT.,$);
+#27=IFCRELDEFINESBYTYPE('2Df1uP4wM8hS3qO7nT5bV2',$,$,$,(#10),#20);
+ENDSEC;
+END-ISO-10303-21;
+`;
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(quotedNamesIfc).buffer.slice(0) as ArrayBuffer);
+
+    expect(readPredefinedPropertySet(store, 21, 'IFCDOORLININGPROPERTIES')).toEqual({
+      name: '.T.',
+      globalId: '1Ce0tO3vL7gR2pN6mS4aU1',
+      properties: [{ name: 'LiningDepth', value: 100, dataType: 'IFCPOSITIVELENGTHMEASURE' }],
+    });
+    expect(readPredefinedPropertySet(store, 22, 'IFCDOORLININGPROPERTIES')).toEqual({
+      name: '.Lining.',
+      globalId: '1Ce0tO3vL7gR2pN6mS4aU2',
+      properties: [{ name: 'LiningDepth', value: 80, dataType: 'IFCPOSITIVELENGTHMEASURE' }],
+    });
+    expect(readPredefinedPropertySet(store, 23, 'IFCDOORPANELPROPERTIES')).toEqual({
+      name: 'Door Panel',
+      globalId: '1Ce0tO3vL7gR2pN6mS4aU3',
+      properties: [
+        { name: 'PanelDepth', value: 40, dataType: 'IFCPOSITIVELENGTHMEASURE' },
+        { name: 'PanelOperation', value: 'SWINGING', dataType: 'IFCDOORPANELOPERATIONENUM' },
+        { name: 'PanelWidth', value: 0.9, dataType: 'IFCNORMALISEDRATIOMEASURE' },
+        { name: 'PanelPosition', value: 'RIGHT', dataType: 'IFCDOORPANELPOSITIONENUM' },
+      ],
+    });
+
+    expect(extractTypePropertiesOnDemand(store, 10)?.properties.map((s) => s.name)).toEqual([
+      '.T.',
+      '.Lining.',
+      'Door Panel',
+    ]);
+    const ownSets = extractTypeEntityOwnProperties(store, 20);
+    expect(ownSets.map((s) => s.name)).toEqual(['.T.', '.Lining.', 'Door Panel']);
+    expect(ownSets[2].properties.map((p) => [p.name, p.value])).toEqual([
+      ['PanelDepth', 40],
+      ['PanelOperation', 'SWINGING'],
+      ['PanelWidth', 0.9],
+      ['PanelPosition', 'RIGHT'],
+    ]);
+  });
 });

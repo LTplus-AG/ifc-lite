@@ -72,11 +72,15 @@ export function PropertySetCard({ pset, modelId, entityId, enableEditing, isType
     ? 'border-l-2 border-l-overlay-accent'
     : '';
 
+  const predefinedStatus = pset.predefined ? t('properties.propertySetCard.predefinedTooltip') : undefined;
+
   return (
     <Collapsible open={open || !!searchQuery || containsFocused} onOpenChange={searchQuery || containsFocused ? undefined : setOpen} className={cn(INSPECTOR_SECTION, accentClass, 'group')}>
       <InspectorSectionTrigger
         title={<PropertySearchHighlight text={setDisplayName(pset.name, t('properties.propertySet.unnamed'))} query={searchQuery} />}
         count={pset.properties.length}
+        accessibleStatus={predefinedStatus}
+        tooltip={predefinedStatus}
         icon={<>
           {isNewPset && (
             <Tooltip>
@@ -95,12 +99,7 @@ export function PropertySetCard({ pset, modelId, entityId, enableEditing, isType
             </Tooltip>
           )}
           {pset.predefined && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Lock className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-              </TooltipTrigger>
-              <TooltipContent>{t('properties.propertySetCard.predefinedTooltip')}</TooltipContent>
-            </Tooltip>
+            <Lock className="h-3.5 w-3.5 text-muted-foreground shrink-0" aria-hidden="true" />
           )}
           {isTypeProperty && !isNewPset && !hasMutations && (
             <Tooltip>

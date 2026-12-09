@@ -45,11 +45,16 @@ async function parse() {
   return new IfcParser().parseColumnar(new TextEncoder().encode(IFC).buffer.slice(0) as ArrayBuffer);
 }
 
-function viewEditing(id: number, edits: Record<number, unknown>): MetadataReadView {
+function viewEditing(
+  id: number,
+  edits: Record<number, unknown>,
+  namedEdits?: Record<number, Array<{ name: string; value: string }>>,
+): MetadataReadView {
   return {
     isDeleted: () => false, getNewEntities: () => [], getNewEntity: () => null,
     getPositionalMutationsForEntity: (entityId) => entityId === id ? new Map(Object.entries(edits).map(([k, v]) => [Number(k), v])) as never : null,
-    getAttributeMutationsForEntity: () => [], getMutationRevision: () => 1, getAttributeOverrideEntityIds: () => [], getTombstones: () => new Set(),
+    getAttributeMutationsForEntity: (entityId) => namedEdits?.[entityId] ?? [],
+    getMutationRevision: () => 1, getAttributeOverrideEntityIds: () => [], getTombstones: () => new Set(),
   };
 }
 
@@ -135,5 +140,46 @@ END-ISO-10303-21;
     expect(extractTypePropertiesOnDemand(store, 10)?.properties.map((s) => [s.name, s.predefined])).toEqual([['Door Lining', true]]);
     expect(extractTypeEntityOwnProperties(store, 41).map((s) => [s.name, s.predefined])).toEqual([['Window Lining', true]]);
     expect(extractTypePropertiesOnDemand(store, 40)?.properties.map((s) => [s.name, s.predefined])).toEqual([['Window Lining', true]]);
+  });
+
+  it('preserves quoted Name values (.T. and .Lining.) on both source and overlay view reads while keeping enum display normalization (#12375)', async () => {
+    const quotedIfc = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
+FILE_NAME('','2026-12-09T00:00:00',(),(),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('1hqIFTRjfV6AWq_bMtnZwI',$,$,$,$,$,$,$,#3);
+#2=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#3=IFCUNITASSIGNMENT((#2));
+#20=IFCDOORTYPE('2Yv7qL0sH4bN9mK3jP1xR8',$,'DT',$,$,(#21,#22,#23),$,$,$,.DOOR.,.SINGLE_SWING_LEFT.,$,$);
+#21=IFCDOORLININGPROPERTIES('1Ce0tO3vL7gR2pN6mS4aU1',$,'.T.',$,100.,$,$,$,$,$,$,$,$,$,$,$,$);
+#22=IFCDOORLININGPROPERTIES('1Ce0tO3vL7gR2pN6mS4aU2',$,'.Lining.',$,80.,$,$,$,$,$,$,$,$,$,$,$,$);
+#23=IFCDOORPANELPROPERTIES('1Ce0tO3vL7gR2pN6mS4aU3',$,'Door Panel',$,40.,.SWINGING.,0.9,.RIGHT.,$);
+ENDSEC;
+END-ISO-10303-21;
+`;
+    const store = await new IfcParser().parseColumnar(new TextEncoder().encode(quotedIfc).buffer.slice(0) as ArrayBuffer);
+    const extractor = new EntityExtractor(store.source);
+
+    // Source records read through a no-op view preserve '.T.' and '.Lining.', while enum property values stay normalized.
+    const noopView = viewEditing(99, {});
+    const fromNoopView = readPropertySets(store, 20, noopView);
+    expect(fromNoopView.map((s) => s.name)).toEqual(['.T.', '.Lining.', 'Door Panel']);
+    expect(fromNoopView[0].properties).toMatchObject([{ name: 'LiningDepth', value: 100 }]);
+    expect(fromNoopView[1].properties).toMatchObject([{ name: 'LiningDepth', value: 80 }]);
+    expect(fromNoopView[2].properties.find((p) => p.name === 'PanelOperation')?.value).toBe('SWINGING');
+
+    // Overlay edits setting Name to '.T.' and '.Lining.' preserve raw Name without display normalization.
+    const editView = viewEditing(99, {}, {
+      21: [{ name: 'Name', value: '.Lining.' }],
+      22: [{ name: 'Name', value: '.T.' }],
+      23: [{ name: 'Name', value: '.T.' }],
+    });
+    const editedSets = extractPsetsFromIds(store, extractor, [21, 22, 23], editView);
+    expect(editedSets.map((s) => s.name)).toEqual(['.Lining.', '.T.', '.T.']);
+    expect(editedSets[2].properties.find((p) => p.name === 'PanelPosition')?.value).toBe('RIGHT');
+    expect(readPropertySets(store, 20, editView).map((s) => s.name)).toEqual(['.Lining.', '.T.', '.T.']);
   });
 });

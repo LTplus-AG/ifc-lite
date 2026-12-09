@@ -154,10 +154,8 @@ export async function* processParallel(
     if (existingSab && existingSab.byteLength === buffer.byteLength) {
       sharedBuffer = existingSab;
     } else if (
-      typeof SharedArrayBuffer !== 'undefined'
-      && inputBuffer instanceof SharedArrayBuffer
-      && buffer.byteOffset === 0
-      && buffer.byteLength === inputBuffer.byteLength
+      typeof SharedArrayBuffer !== 'undefined' && inputBuffer instanceof SharedArrayBuffer
+      && buffer.byteOffset === 0 && buffer.byteLength === inputBuffer.byteLength
     ) {
       sharedBuffer = inputBuffer;
     } else {

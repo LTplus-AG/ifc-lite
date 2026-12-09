@@ -9,6 +9,7 @@
  */
 
 import { compileSharedWasmModule, DEFAULT_GEOM_HASH_TOLERANCE } from '@ifc-lite/geometry';
+import { accountWorkerMessages } from '@ifc-lite/load-trace';
 import { hasSpareParserWorker, isSpareParserWorkerWarming, prepareSpareParser, releaseSpareParserWorker } from '@ifc-lite/parser/browser';
 import { useViewerStore } from '@/store';
 import { getGeomWorkerOverride, resolveLoadTessellationTier } from '@/store/constants';
@@ -103,7 +104,9 @@ export function startFastPath(): boolean {
     clearTimer: (handle) => window.clearTimeout(handle as number),
     compileModule: () => compileSharedWasmModule(),
     warmSamples: fetchWarmSamples,
-    spawnGeometryWorker: () => new Worker(new URL('../../workers/fast-geometry.worker.ts', import.meta.url), { type: 'module' }),
+    // #6957: count this worker's messages like the pooled geometry workers (identity unless traced).
+    spawnGeometryWorker: () => accountWorkerMessages(
+      new Worker(new URL('../../workers/fast-geometry.worker.ts', import.meta.url), { type: 'module' }), 'geometry'),
     parser: { prepare: prepareSpareParser, has: hasSpareParserWorker, warming: isSpareParserWorkerWarming, release: releaseSpareParserWorker },
     settingsAtPick: (file) => {
       const { mergeLayers, geometryMode } = useViewerStore.getState();

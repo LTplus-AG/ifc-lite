@@ -82,14 +82,20 @@ function emptyDrawing(): Drawing2D {
   };
 }
 
+interface RecordedText {
+  text: string;
+  maxWidth?: number;
+}
+
 interface RecordedStroke {
   width: number;
   dash: number[];
   color: string;
 }
 
-function installStrokeRecorder(): { strokes: RecordedStroke[]; strokedLineWidths: number[]; restore: () => void } {
+function installStrokeRecorder(): { strokes: RecordedStroke[]; strokedLineWidths: number[]; texts: RecordedText[]; restore: () => void } {
   const strokes: RecordedStroke[] = [];
+  const texts: RecordedText[] = [];
   const strokedLineWidths: number[] = [];
   let currentDash: number[] = [];
   const store = new Map<string | symbol, unknown>([['lineWidth', 1], ['strokeStyle', '#000000']]);
@@ -105,6 +111,7 @@ function installStrokeRecorder(): { strokes: RecordedStroke[]; strokedLineWidths
             currentDash = [...segments];
           };
         }
+        if (prop === 'fillText') return (text: string, _x: number, _y: number, maxWidth?: number) => texts.push({ text, maxWidth });
         if (prop === 'stroke') {
           return () => {
             const width = Number(store.get('lineWidth'));
@@ -129,6 +136,7 @@ function installStrokeRecorder(): { strokes: RecordedStroke[]; strokedLineWidths
   return {
     strokes,
     strokedLineWidths,
+    texts,
     restore: () => {
       HTMLCanvasElement.prototype.getContext = original;
     },
@@ -137,14 +145,14 @@ function installStrokeRecorder(): { strokes: RecordedStroke[]; strokedLineWidths
 
 const mounted: Array<{ root: Root; container: HTMLElement }> = [];
 
-function renderCanvasStrokes(options: {
+function renderCanvas(options: {
   drawing: Drawing2D;
   sheetEnabled: boolean;
   scale?: number;
   overridesEnabled?: boolean;
   dxfUnderlays?: readonly DxfUnderlayRenderData[];
   ifcAnnotationLines?: readonly DrawingLine2D[];
-}): RecordedStroke[] {
+}): { strokes: RecordedStroke[]; texts: RecordedText[] } {
   const recorder = installStrokeRecorder();
   const container = document.createElement('div');
   document.body.appendChild(container);
@@ -169,11 +177,13 @@ function renderCanvasStrokes(options: {
         />,
       );
     });
-    return recorder.strokes;
+    return { strokes: recorder.strokes, texts: recorder.texts };
   } finally {
     recorder.restore();
   }
 }
+
+const renderCanvasStrokes = (options: Parameters<typeof renderCanvas>[0]): RecordedStroke[] => renderCanvas(options).strokes;
 
 function renderSheetStrokes(options: {
   drawing: Drawing2D;
@@ -344,5 +354,37 @@ describe('Drawing2DCanvas sheet preview line weights (#12696)', () => {
 
     // At 10 px/mm: projection 0.25 mm -> 2.5 px.
     assertCloseArray(markerStrokes, [2.5], 'sheet level-marker strokes');
+  });
+
+  it('strokes the design grid at the projection pen on sheets and at a constant pixel in direct mode (#12776)', () => {
+    const drawing = emptyDrawing();
+    drawing.gridSymbols = [{
+      entityId: 7, tag: 'A', tagHeight: 0.3,
+      line: { start: { x: 1, y: 0 }, end: { x: 1, y: 0.3 } },
+      bubbles: [{ center: { x: 1, y: 0.7 }, radius: 0.4 }],
+    }];
+    const gridStrokes = (sheetEnabled: boolean, scale?: number) =>
+      renderCanvasStrokes({ drawing, sheetEnabled, scale }).slice(-2).map((s) => s.width);
+    // At 10 px/mm: projection 0.25 mm -> 2.5 px for the axis and its bubble.
+    assertCloseArray(gridStrokes(true), [2.5, 2.5], 'sheet grid strokes');
+    // Direct mode draws its lines at a constant on-screen width, so the grid does too.
+    assertCloseArray(gridStrokes(false, 20), [1, 1], 'direct grid strokes at 20 px/m');
+    assertCloseArray(gridStrokes(false, 2000), [1, 1], 'direct grid strokes at 2000 px/m');
+  });
+
+  it('keeps a grid tag within its bubble: canvas condenses a wide tag to the chord (#12776)', () => {
+    const drawing = emptyDrawing();
+    drawing.gridSymbols = [{
+      entityId: 7, tag: 'WWW', tagHeight: 0.3,
+      line: { start: { x: 1, y: 0 }, end: { x: 1, y: 0.3 } },
+      bubbles: [{ center: { x: 1, y: 0.7 }, radius: 0.4 }],
+    }];
+    const { texts } = renderCanvas({ drawing, sheetEnabled: false, scale: 20 });
+    const tag = texts.find((t) => t.text === 'WWW');
+    assert.ok(tag, 'the tag is drawn at 20 px/m');
+    // 20 px/m: bubble radius 8 px, ring inner edge 7.5 px under the 1 px direct pen, font
+    // 0.3 m * 1.4 = 8.4 px. The text box, ±4.2 px tall, fits only within the inner chord there.
+    const innerChordAtTextEdge = 2 * Math.sqrt(7.5 ** 2 - 4.2 ** 2);
+    assert.ok(Math.abs((tag.maxWidth ?? Infinity) - innerChordAtTextEdge) < 1e-9, `maxWidth ${tag.maxWidth}, inner chord ${innerChordAtTextEdge}`);
   });
 });

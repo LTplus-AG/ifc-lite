@@ -46,4 +46,20 @@ export function readPathFlag(id: PerfFlagId, umbrellaOn: boolean, readFeatureFla
  */
 export function forgetAppliedRenderPaths(): void {
   recordAppliedPerfFlag('gpuInstancing', undefined);
+  recordAppliedPerfFlag('rasterHdr', false); // no live renderer, so no HDR arm, whatever the URL says
+}
+
+/**
+ * Renderer construction options for the viewport. `?perf.rasterHdr=1` routes
+ * scene colour through the renderer's `rgba16float` target and resolve pass
+ * (#12435), so the flag-qualify harness (`scripts/perf/flag-qualify.md`) can
+ * qualify it on real models. OFF by default; read once, when the renderer is built.
+ */
+export function viewportRendererOptions(): { rasterHdr: boolean } {
+  return { rasterHdr: isPerfFlagOn(readPerfFlag('rasterHdr')) };
+}
+
+/** Record the construction options as applied once `init()` succeeds, so a renderer that never initialised reports no arm. */
+export function recordAppliedRendererOptions(options: ReturnType<typeof viewportRendererOptions>): void {
+  recordAppliedPerfFlag('rasterHdr', options.rasterHdr);
 }

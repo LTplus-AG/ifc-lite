@@ -1,6 +1,5 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 
-import { toStepReal } from './step-serialization.js';
 import { parseStepNumber } from './step-slot-grammar.js';
 
 /** Expand the STEP decimal without rounding it. */
@@ -33,7 +32,17 @@ export function durationToSeconds(token: string): string | null {
   const fields = m.slice(2);
   const supplied = fields.filter((part) => part !== undefined);
   if (!supplied.length || supplied.slice(0, -1).some((part) => part.includes('.'))) return null;
-  const scales = [604800, 86400, 3600, 60, 1];
-  const seconds = fields.reduce((total, part, index) => total + Number(part ?? 0) * scales[index], 0);
-  return Number.isFinite(seconds) ? toStepReal(m[1] ? -seconds : seconds) : null;
+  const scales = [604800n, 86400n, 3600n, 60n, 1n];
+  // Only the last supplied component can have a fractional part.
+  const precision = supplied.at(-1)?.split('.')[1]?.length ?? 0;
+  let total = 0n;
+  for (const [index, part] of fields.entries()) {
+    if (part === undefined) continue;
+    const [whole, fractional = ''] = part.split('.');
+    total += BigInt(whole + fractional) * scales[index] * 10n ** BigInt(precision - fractional.length);
+  }
+  const digits = total.toString().padStart(precision + 1, '0');
+  const point = digits.length - precision;
+  const seconds = (m[1] && total !== 0n ? '-' : '') + digits.slice(0, point) + '.' + digits.slice(point).replace(/0+$/, '');
+  return Number.isFinite(parseStepNumber(seconds)) ? seconds : null;
 }

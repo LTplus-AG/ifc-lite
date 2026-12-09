@@ -311,6 +311,32 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     ]);
   });
 
+  it('reuses the edited copy from another pre-normalized model under assume-shared (#12720)', async () => {
+    const edit = (tag: string) => model(tag, building(tag, '.MILLI.', { wallName: 'Wall (edited)' }));
+    const inputs = [await model('a', building('a')), await edit('b'), await edit('c')];
+    const { content } = await merge(inputs, { unitReconciliation: 'assume-shared' });
+    expect(linesOf(content, 'IFCWALL')).toHaveLength(2);
+    expect(linesOf(content, 'IFCWALL').filter(line => line.includes("'Wall (edited)'"))).toHaveLength(1);
+  });
+
+  it('keeps separate projects when normalized area and volume ratios underflow (#12720)', async () => {
+    const quantities = (tag: string) => [
+      ...building(tag),
+      "#20=IFCQUANTITYAREA('NetArea',$,$,2.,$);",
+      "#21=IFCQUANTITYVOLUME('NetVolume',$,$,3.,$);",
+      `#30=IFCELEMENTQUANTITY('${guid('qto')}',$,'Qto',$,$,(#20,#21));`,
+    ];
+    const a = { ...await model('a', quantities('a')), lengthUnitScale: 1e100 };
+    const b = { ...await model('b', quantities('b')), lengthUnitScale: 1e-100 };
+    const { content } = await merge([a, b], { unitReconciliation: 'normalize' });
+    expect(linesOf(content, 'IFCPROJECT')).toHaveLength(2);
+    for (const [type, value] of [['IFCQUANTITYAREA', '2.'], ['IFCQUANTITYVOLUME', '3.']]) {
+      const records = linesOf(content, type);
+      expect(records).toHaveLength(2);
+      expect(records.every(line => line.includes(`,${value},`))).toBe(true);
+    }
+  });
+
   /** A wall with Pset_Own (A = `value`), its member at `memberId`, as a re-export would number it. */
   const withPset = (tag: string, value: string, memberId: number) => [
     ...building(tag),
@@ -1533,14 +1559,14 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
 
     // Primary: metres + kilograms (1 kg/m).
     const primary = await model('m_kg', withMassPerLength('a', '$', '.KILO.', '1.'));
-    // Secondary: millimetres + grams. 0.001 g/mm == 0.001 kg/m != 1 kg/m -> MUST split!
-    const diffPhysical = await model('mm_g_diff', withMassPerLength('b', '.MILLI.', '$', '0.001'));
+    // 1 kg/mm becomes 1000 kg/m, so this edit stays separate.
+    const diffPhysical = await model('mm_kg_diff', withMassPerLength('b', '.MILLI.', '.KILO.', '1.'));
     const resDiff = await merge([primary, diffPhysical], { unitReconciliation: 'normalize' });
     expect(linesOf(resDiff.content, 'IFCPROPERTYSET')).toHaveLength(2);
     expect(keptApart(resDiff.warnings).some(w => w.includes(psetGuid))).toBe(true);
 
-    // Secondary: millimetres + grams. 1 g/mm == 1 kg/m -> MUST unify!
-    const samePhysical = await model('mm_g_same', withMassPerLength('c', '.MILLI.', '$', '1.'));
+    // 0.001 kg/mm becomes 1 kg/m, so the records unify.
+    const samePhysical = await model('mm_kg_same', withMassPerLength('c', '.MILLI.', '.KILO.', '0.001'));
     const resSame = await merge([primary, samePhysical], { unitReconciliation: 'normalize' });
     expect(linesOf(resSame.content, 'IFCPROPERTYSET')).toHaveLength(1);
     expect(keptApart(resSame.warnings)).toEqual([]);
@@ -1613,6 +1639,23 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
       expect(linesOf(content, 'IFCWORKPLAN'), secondary).toHaveLength(plans);
       expect(keptApart(warnings).some(w => w.includes(wp)), secondary).toBe(plans === 2);
     }
+  });
+
+  it('compares fixed fractional durations exactly and retains lossy downgrades (#12720)', async () => {
+    const wp = guid('workplan');
+    const modern = (id: string, duration: string) => model(id, workControl(
+      id, false, `#10=IFCWORKPLAN('${wp}',$,'Plan',$,$,'id',$,$,$,${duration},$,$,$,.ACTUAL.);`,
+    ));
+    for (const schema of ['IFC4', 'IFC2X3'] as const) {
+      const primary = await modern('a', "'PT0.03M'");
+      for (const [duration, count] of [["'PT1.8S'", 1], ["'PT1.9S'", 2], ["'PT1.80000000000000001S'", 2]] as const) {
+        const { content } = await merge([primary, await modern('b', duration)], { schema });
+        expect(linesOf(content, 'IFCWORKPLAN'), `${schema}: ${duration}`).toHaveLength(count);
+      }
+    }
+    const { content, warnings } = await merge([await modern('a', '$'), await modern('b', "'P1Y'")], { schema: 'IFC2X3' });
+    expect(linesOf(content, 'IFCWORKPLAN')).toHaveLength(2);
+    expect(warnings.some(w => w.includes('IFCWORKPLAN.Duration') && w.includes('were dropped'))).toBe(true);
   });
 
   it('unifies an unedited IFC2X3 work schedule date with its IFC4 copy (#12720)', async () => {

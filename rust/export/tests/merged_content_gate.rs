@@ -255,6 +255,11 @@ fn native_normalize_federates_metre_and_millimetre_repeats_12720() {
     assert_eq!(doors.len(), 2);
     assert!(doors[0].contains(",2.1,0.9,"));
     assert!(doors[1].contains(",2100.,900.,"));
+
+    let auto = MergedOptions { unit_reconciliation: UnitReconciliation::Auto, ..ifc4() };
+    let (out, stats) = export_merged_models(&models, &auto);
+    assert_eq!(lines_of(&out, "IFCPROJECT").len(), 2);
+    assert!(!stats.unit_rescale_required);
 }
 
 #[test]
@@ -1656,6 +1661,31 @@ fn an_unedited_ifc2x3_work_plan_in_minutes_unifies_with_its_ifc4_copy_12720() {
     let (out, warnings) = merge(&files, &MergedOptions { schema: Some("IFC2X3".into()), ..Default::default() });
     assert_eq!(lines_of(&out, "IFCWORKPLAN").len(), 2, "{out}");
     assert!(warnings.iter().any(|w| w.contains(&wp)), "{warnings:?}");
+}
+
+#[test]
+fn compares_exact_fractional_durations_and_keeps_lossy_downgrades_12720() {
+    let wp = guid("workplan");
+    let modern = |id, duration| work_control(id, false, &format!(
+        "#10=IFCWORKPLAN('{wp}',$,'Plan',$,$,'id',$,$,$,{duration},$,$,$,.ACTUAL.);"
+    ));
+    for schema in ["IFC4", "IFC2X3"] {
+        let opts = MergedOptions { schema: Some(schema.into()), ..Default::default() };
+        let primary = modern("a", "'PT0.03M'");
+        for (duration, count) in [("'PT1.8S'", 1), ("'PT1.9S'", 2), ("'PT1.80000000000000001S'", 2)] {
+            let (out, _) = merge(&pair(primary.clone(), modern("b", duration)), &opts);
+            assert_eq!(lines_of(&out, "IFCWORKPLAN").len(), count, "{schema}: {duration}\n{out}");
+        }
+    }
+
+    let files = pair(modern("a", "$"), modern("b", "'P1Y'"));
+    let models: Vec<_> = files.iter().map(|(id, text)| MergedModel {
+        content: text.as_bytes(), id: id.clone(), included: None,
+    }).collect();
+    let opts = MergedOptions { schema: Some("IFC2X3".into()), ..Default::default() };
+    let (out, stats) = export_merged_models(&models, &opts);
+    assert_eq!(lines_of(&out, "IFCWORKPLAN").len(), 2, "{out}");
+    assert!(stats.warnings.iter().any(|w| w.contains("IFCWORKPLAN.Duration") && w.contains("were dropped")), "{:?}", stats.warnings);
 }
 
 #[test]

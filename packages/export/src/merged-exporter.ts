@@ -43,7 +43,7 @@ import { armMergedModel } from './schema-converter-material-referent.js';
 import { PlannerGuids } from './merged-planner-guids.js';
 import { SharedProductShapes } from './merged-shared-shape.js';
 import { withheldTypeSets, type TypeSetVisibility } from './merged-type-sets.js';
-import { contentUnitFactors } from './merged-content-normalize.js';
+import { contentUnitFactors, usableContentUnitFactors } from './merged-content-normalize.js';
 import { buildModelOrigins, MergedGuids, recordOrigin, type ModelOrigin } from './merged-content-guids.js';
 import {
   canUnifyByGlobalId, canUnifyEmittedRecord, isRootedType, isRelationshipType,
@@ -887,12 +887,12 @@ export class MergedExporter {
   private resolveModelMode(model: MergeModelInput, isFirstModel: boolean, setup: MergeSetup, included?: ReadonlySet<number>): ModelMode {
     const modelScale = this.resolveUnitScale(model);
     if (isFirstModel || setup.assumeShared || unitScalesEqual(modelScale, setup.primaryScale)) {
-      return { compatible: true, lengthFactor: 1, areaFactor: 1, volumeFactor: 1, effectiveScale: modelScale, normalized: false };
+      return { compatible: true, lengthFactor: 1, areaFactor: 1, volumeFactor: 1, effectiveScale: setup.assumeShared ? setup.primaryScale : modelScale, normalized: false };
     }
     if (setup.normalize) {
       const factors = contentUnitFactors(readProfileProjectUnits(model.dataStore), setup.primaryUnits, modelScale, setup.primaryScale);
-      // An unresolved dimensional unit has no safe conversion into the primary project.
-      if (Number.isFinite(factors.area) && Number.isFinite(factors.volume)) return {
+      // A zero or unresolved dimensional ratio cannot be rescaled safely.
+      if (usableContentUnitFactors(factors)) return {
         compatible: true,
         lengthFactor: factors.length,
         areaFactor: factors.area,

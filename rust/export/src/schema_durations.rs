@@ -2,6 +2,7 @@
 //! Conversion between IFC2X3 IfcTimeMeasure and IFC4 IfcDuration.
 
 use ifc_lite_core::parser::parse_step_real;
+use num_bigint::BigUint;
 
 pub(super) fn decimal_seconds(token: &str) -> Option<String> {
     parse_step_real(token.as_bytes())?.is_finite().then_some(())?;
@@ -38,40 +39,53 @@ fn digits(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
 }
 
-fn seconds_number(text: &str, fractional: bool) -> Option<f64> {
-    let valid = match text.split_once('.') {
-        Some((whole, fraction)) => fractional && digits(whole) && digits(fraction),
-        None => digits(text),
-    };
-    valid.then(|| text.parse::<f64>().ok()).flatten()
-}
-
-fn clock_seconds(mut time: &str) -> Option<f64> {
+fn clock_parts<'a>(mut time: &'a str, parts: &mut Vec<(&'a str, u32)>) -> Option<()> {
     if time.is_empty() {
         return None;
     }
-    let mut total = 0.0;
-    for (unit, scale) in [('H', 3600.0), ('M', 60.0), ('S', 1.0)] {
+    for (unit, scale) in [('H', 3600), ('M', 60), ('S', 1)] {
         if let Some((value, rest)) = time.split_once(unit) {
-            total += seconds_number(value, rest.is_empty())? * scale;
+            parts.push((value, scale));
             time = rest;
         }
     }
-    time.is_empty().then_some(total)
+    time.is_empty().then_some(())
 }
 
 pub(super) fn to_seconds(token: &str) -> Option<String> {
     let text = token.strip_prefix('\'')?.strip_suffix('\'')?;
-    let (sign, text) = text.strip_prefix('-').map_or((1.0, text), |rest| (-1.0, rest));
+    let (negative, text) = text.strip_prefix('-').map_or((false, text), |rest| (true, rest));
     let text = text.strip_prefix('P')?;
-    let total = if let Some(weeks) = text.strip_suffix('W') {
-        seconds_number(weeks, true)? * 604800.0
+    let mut parts = Vec::with_capacity(4);
+    if let Some(weeks) = text.strip_suffix('W') {
+        parts.push((weeks, 604800));
     } else {
         let (date, time) = text.split_once('T').map_or((text, None), |(d, t)| (d, Some(t)));
-        let days = if date.is_empty() && time.is_some() { 0.0 } else {
-            seconds_number(date.strip_suffix('D')?, time.is_none())?
+        if !date.is_empty() {
+            parts.push((date.strip_suffix('D')?, 86400));
+        }
+        if let Some(time) = time {
+            clock_parts(time, &mut parts)?;
+        }
+    }
+    // Only the last supplied component can have a fractional part.
+    let precision = parts.last()?.0.split_once('.').map_or(0, |(_, fraction)| fraction.len());
+    let mut total = BigUint::default();
+    for (index, &(value, scale)) in parts.iter().enumerate() {
+        let (whole, fraction) = match value.split_once('.') {
+            Some((whole, fraction)) if index + 1 == parts.len() && digits(fraction) => (whole, fraction),
+            Some(_) => return None,
+            None => (value, ""),
         };
-        days * 86400.0 + time.map_or(Some(0.0), clock_seconds)?
-    };
-    total.is_finite().then(|| crate::step_log::format_step_real(sign * total))
+        if !digits(whole) {
+            return None;
+        }
+        let coefficient = BigUint::parse_bytes(format!("{whole}{fraction}").as_bytes(), 10)?;
+        total += coefficient * scale * BigUint::from(10u8).pow(u32::try_from(precision - fraction.len()).ok()?);
+    }
+    let sign = if negative && total != BigUint::default() { "-" } else { "" };
+    let decimal = format!("{:0>width$}", total, width = precision + 1);
+    let (whole, fraction) = decimal.split_at(decimal.len() - precision);
+    let seconds = format!("{sign}{whole}.{}", fraction.trim_end_matches('0'));
+    parse_step_real(seconds.as_bytes())?.is_finite().then_some(seconds)
 }

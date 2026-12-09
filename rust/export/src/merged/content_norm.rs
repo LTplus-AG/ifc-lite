@@ -20,7 +20,7 @@ use crate::schema_convert::{convert_step_line, holds_value, schema_attribute_nam
 use crate::schema_enum::ConversionChecks;
 use crate::schema_ifc2x3_slots::Ifc2x3SlotFill;
 use crate::schema_material_referent::MaterialReferents;
-use crate::schema_value_forms::key_duration;
+use crate::schema_value_forms::{duration_key_from_seconds, key_duration};
 use crate::step_record_frame::record_frame;
 use crate::step_slot::{split_top_level_args, without_comments};
 use scale::rescale_for_content_key;
@@ -154,7 +154,7 @@ pub(super) fn normalize_record<'a>(bytes: &'a [u8], src: &KeySource<'a, '_>) -> 
     let record = StepRecord::parse(bytes);
     let modern_work_control = matches!(target_schema, "IFC4" | "IFC4X3")
         && record.as_ref().is_some_and(|r| r.keyword_is(b"IFCWORKPLAN") || r.keyword_is(b"IFCWORKSCHEDULE"));
-    let legacy_rules = if source_schema == "IFC2X3" && target_schema == "IFC2X3" {
+    let legacy_rules = if target_schema == "IFC2X3" {
         record.as_ref().and_then(StepRecord::keyword).map(|ty| temporal_rules("IFC4", &ty.to_ascii_uppercase()))
             .filter(|rules| rules.iter().any(|rule| rule.5.iter().any(|op| op.starts_with("S>C-:") || *op == "S>D-")))
     } else {
@@ -172,6 +172,12 @@ pub(super) fn normalize_record<'a>(bytes: &'a [u8], src: &KeySource<'a, '_>) -> 
         text = rescale_for_content_key(&text, source_schema, factors)?;
     }
     if source_schema != target_schema {
+        if target_schema == "IFC2X3" && matches!(source_schema, "IFC4" | "IFC4X3")
+            && record.as_ref().is_some_and(|r| r.keyword_is(b"IFCWORKPLAN") || r.keyword_is(b"IFCWORKSCHEDULE"))
+        {
+            // A populated duration the converter would omit cannot verify a match.
+            text = canonical_durations(text, source_schema, true)?;
+        }
         let local_id = StepRecord::parse(text.as_bytes()).and_then(|r| r.id()).unwrap_or(0);
         let mut slots = Ifc2x3SlotFill::new(None);
         let mut checks = ConversionChecks::new(MaterialReferents::for_target(target_schema));
@@ -191,9 +197,9 @@ pub(super) fn normalize_record<'a>(bytes: &'a [u8], src: &KeySource<'a, '_>) -> 
         }
     }
     if let Some(rules) = legacy_rules {
-        text = legacy_temporal_values(text, rules, src)?;
+        text = legacy_temporal_values(text, rules, src, source_schema != "IFC2X3")?;
     } else if modern_work_control {
-        text = canonical_durations(text, target_schema)?;
+        text = canonical_durations(text, target_schema, false)?;
     }
     Some(Cow::Owned(text.into_bytes()))
 }
@@ -205,7 +211,7 @@ fn temporal_rules(from: &str, ty: &str) -> &'static [ValueFormSlot] {
 }
 
 /// Legacy dates compare by value, and legacy work-control durations compare in seconds.
-fn legacy_temporal_values(line: String, rules: &[ValueFormSlot], src: &KeySource<'_, '_>) -> Option<String> {
+fn legacy_temporal_values(line: String, rules: &[ValueFormSlot], src: &KeySource<'_, '_>, converted: bool) -> Option<String> {
     let frame = record_frame(&line)?;
     let ty = frame.head.type_name(&line).to_ascii_uppercase();
     let mut args = split_top_level_args(frame.args(&line))?;
@@ -221,17 +227,23 @@ fn legacy_temporal_values(line: String, rules: &[ValueFormSlot], src: &KeySource
             continue;
         }
         if let Some(kind) = rules.iter().find_map(|rule| rule.strip_prefix("S>C-:")) {
-            checks.forms.defer_key_date(id, slot, kind);
+            if !converted {
+                checks.forms.defer_key_date(id, slot, kind);
+            }
         } else if rules.contains(&"S>D-") {
-            let scale = (src.time_scale)().unwrap_or(1.0);
-            if scale == 1.0 {
-                continue;
-            }
-            let seconds = ifc_lite_core::parse_step_real(without_comments(value).as_bytes())? * scale;
-            if !seconds.is_finite() {
-                return None;
-            }
-            *value = crate::step_log::format_step_real(seconds);
+            let scale = if converted { 1.0 } else { (src.time_scale)().unwrap_or(1.0) };
+            let token = without_comments(value);
+            let seconds = if scale == 1.0 {
+                token
+            } else {
+                let seconds = ifc_lite_core::parse_step_real(token.as_bytes())? * scale;
+                if !seconds.is_finite() {
+                    return None;
+                }
+                crate::step_log::format_step_real(seconds)
+            };
+            // Preserve exact decimal distinctions through STEP number keying.
+            *value = duration_key_from_seconds(&seconds)?;
         }
     }
     let text = frame.with_args(&line, &args.join(","));
@@ -242,7 +254,7 @@ fn legacy_temporal_values(line: String, rules: &[ValueFormSlot], src: &KeySource
     }
 }
 
-fn canonical_durations(line: String, schema: &str) -> Option<String> {
+fn canonical_durations(line: String, schema: &str, require_fixed: bool) -> Option<String> {
     let frame = record_frame(&line)?;
     let ty = frame.head.type_name(&line).to_ascii_uppercase();
     let mut args = split_top_level_args(frame.args(&line))?;
@@ -252,8 +264,11 @@ fn canonical_durations(line: String, schema: &str) -> Option<String> {
     for &(slot, _, _, _, _, rules) in temporal_rules(schema, &ty) {
         if rules.contains(&"S>D-") {
             let value = args.get_mut(usize::from(slot))?;
-            if let Some(fixed) = key_duration(&without_comments(value)) {
+            let token = without_comments(value);
+            if let Some(fixed) = key_duration(&token) {
                 *value = fixed;
+            } else if require_fixed && !matches!(token.as_str(), "$" | "*") {
+                return None;
             }
         }
     }

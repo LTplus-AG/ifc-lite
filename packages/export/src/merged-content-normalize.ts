@@ -57,6 +57,10 @@ export function factorsAreIdentity(factors: ContentUnitFactors | undefined): boo
   return true;
 }
 
+export function usableContentUnitFactors(factors: ContentUnitFactors): boolean {
+  return [factors.length, factors.area, factors.volume].every(factor => Number.isFinite(factor) && factor > 0);
+}
+
 /** Resolve area and volume with their declared unit, falling back to the corresponding power of length. */
 export function contentUnitFactors(
   source: ProjectUnits | undefined,
@@ -110,7 +114,7 @@ export function buildModelOrigins<M extends { id: string; dataStore: IfcDataStor
       schema: (model.dataStore.schemaVersion as IfcSchemaVersion) || 'IFC4',
       targetSchema,
       scale: length,
-      factors,
+      factors: usableContentUnitFactors(factors) ? factors : IDENTITY_UNIT_FACTORS,
       units: inheritedUnitLookup(model.dataStore),
       timeScale: () => (timeScale ??= { value: sourceTimeScale(model.dataStore) }).value,
       bytes: asSourceBytes(model.dataStore.source),
@@ -150,6 +154,12 @@ export function normalizeRecordForContentKey(origin: ModelOrigin, span: RecordSp
   }
 
   if (converting) {
+    if (targetSchema === 'IFC2X3') {
+      // A populated duration the converter would omit cannot verify a match.
+      const verified = canonicalDurations(text, type, sourceSchema, true);
+      if (verified === null) return null;
+      text = verified;
+    }
     try {
       const enums = mergedEnums(targetSchema);
       enums.forms.durations.upgradeScale = origin.timeScale;
@@ -174,13 +184,13 @@ export function normalizeRecordForContentKey(origin: ModelOrigin, span: RecordSp
   }
 
   if (targetSchema === 'IFC2X3') {
-    return sourceSchema === 'IFC2X3' ? legacyTemporalValues(text, type, origin) : text;
+    return legacyTemporalValues(text, type, origin, sourceSchema !== 'IFC2X3');
   }
   return targetSchema === 'IFC5' ? text : canonicalDurations(text, type, targetSchema);
 }
 
 /** Legacy calendar refs compare by value, and legacy work-control durations compare in seconds. */
-function legacyTemporalValues(text: string, type: string, origin: ModelOrigin): string | null {
+function legacyTemporalValues(text: string, type: string, origin: ModelOrigin, converted: boolean): string | null {
   const { rules, arity } = rulesFor('IFC4', 'IFC2X3', type);
   const temporal = rules.filter(rule => rule.hasCalendar || rule.forms.get('S') === 'D-');
   if (!temporal.length) return text;
@@ -191,12 +201,15 @@ function legacyTemporalValues(text: string, type: string, origin: ModelOrigin): 
     if (!holdsValue(slots[index])) continue;
     const operator = forms.get('S');
     if (operator === 'D-') {
-      const scale = origin.timeScale?.() ?? 1;
-      if (scale === 1) continue;
-      const seconds = parseStepNumber(withoutComments(slots[index])) * scale;
-      if (!Number.isFinite(seconds)) return null;
-      slots[index] = toStepReal(seconds);
-    } else if (operator?.startsWith('C-:')) {
+      const scale = converted ? 1 : origin.timeScale?.() ?? 1;
+      const token = withoutComments(slots[index]);
+      const seconds = scale === 1 ? token : parseStepNumber(token) * scale;
+      if (typeof seconds === 'number' && !Number.isFinite(seconds)) return null;
+      const fixed = durationFromSeconds(typeof seconds === 'number' ? toStepReal(seconds) : seconds);
+      if (fixed === null) return null;
+      // Quoting the key token preserves decimal distinctions through STEP number keying.
+      slots[index] = fixed;
+    } else if (!converted && operator?.startsWith('C-:')) {
       const date = fromLegacyDate(slots[index], operator.slice(3) as CalendarKind, (id) => {
         const span = id === null ? undefined : origin.index.get(id);
         if (!span || !DATE_CARRIERS.has(span.type.toUpperCase())) return undefined;
@@ -210,7 +223,7 @@ function legacyTemporalValues(text: string, type: string, origin: ModelOrigin): 
 }
 
 /** Fixed IFC4/IFC4X3 work-control durations share a seconds spelling in the key. */
-function canonicalDurations(text: string, type: string, schema: IfcSchemaVersion): string | null {
+function canonicalDurations(text: string, type: string, schema: IfcSchemaVersion, requireFixed = false): string | null {
   if (type !== 'IFCWORKPLAN' && type !== 'IFCWORKSCHEDULE') return text;
   const record = readStepSlots(text, Number.MAX_SAFE_INTEGER);
   if (!record || record.slots.length !== attrNameTable(schema)?.get(type)?.length) return null;
@@ -218,7 +231,9 @@ function canonicalDurations(text: string, type: string, schema: IfcSchemaVersion
   for (const { index, forms } of rulesFor(schema, 'IFC2X3', type).rules) {
     if (forms.get('S') !== 'D-' || !holdsValue(slots[index])) continue;
     const seconds = durationToSeconds(withoutComments(slots[index]));
-    if (seconds !== null) slots[index] = durationFromSeconds(seconds) ?? slots[index];
+    const fixed = seconds === null ? null : durationFromSeconds(seconds);
+    if (fixed !== null) slots[index] = fixed;
+    else if (requireFixed) return null;
   }
   return record.prefix + slots.join(',') + record.suffix;
 }

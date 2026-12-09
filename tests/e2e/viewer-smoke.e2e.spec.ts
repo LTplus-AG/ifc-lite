@@ -459,12 +459,20 @@ test('#13016 reports an unavailable inline IFCx point cloud on the active viewpo
       'points::array': { positions: [[0, 1, 2], [3, 4, 5]] },
     } }],
   };
-  await page.route('**/test-inline-scan.ifcx', (route) => route.fulfill({ json: scan }));
+  await page.route((url) => url.pathname === '/test-inline-scan.ifcx', (route) => route.fulfill({ json: scan }));
   // Keep the app open to observe what it reports when its automatic reload
   // allowance has already been spent on this deployment.
   await page.addInitScript(() => sessionStorage.setItem('ifclite:chunk-skew-reload-ts', String(Date.now())));
-  await page.route(/\/assets\/renderer-[\w-]{8}\.js$/, (route) => route.abort());
-  await page.goto('/?model=/test-inline-scan.ifcx');
+  const rendererChunk = /\/assets\/renderer-[\w-]{8}\.js$/;
+  await page.route(rendererChunk, (route) => route.abort());
+  await Promise.all([
+    page.waitForEvent('requestfailed', (request) => rendererChunk.test(request.url())),
+    page.goto('/?model=/test-inline-scan.ifcx'),
+  ]);
   await expect(page.getByText('Could not display the inline IFCx point cloud.', { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => {
+    const [model] = globalThis.__ifc_lite_viewer_store__.getState().models.values();
+    return model?.geometryResult?.pointClouds?.[0]?.chunk.pointCount;
+  })).toBe(2);
   await expect(page.locator('[data-viewport] canvas').first()).toBeVisible();
 });

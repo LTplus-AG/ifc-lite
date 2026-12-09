@@ -5,8 +5,8 @@
 /**
  * Select and score TypeScript reverse patches in a disposable scratch checkout.
  *
- * 1. node tests/historical-properties/ts-replay.mjs prepare /tmp/ts-sample [limit]
- * 2. node tests/historical-properties/ts-replay.mjs score /tmp/ts-sample /tmp/ts-results.json
+ * 1. node scripts/test/historical-properties-ts-replay.mjs prepare /tmp/ts-sample [limit]
+ * 2. node scripts/test/historical-properties-ts-replay.mjs score /tmp/ts-sample /tmp/ts-results.json
  *
  * Uses local git history on origin/main and inventory.mjs classification.
  * Never mutates the active worktree or runs git stash; copies package
@@ -23,7 +23,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { classify } from '../../rust/geometry/tests/historical_properties/inventory.mjs';
-import { isMainEntry } from '../../scripts/lib/is-main-entry.mjs';
+import { isMainEntry } from '../lib/is-main-entry.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const tsSourcePath = /^packages\/(encoding|parser|data|export|ifcx)\/src\/[a-zA-Z0-9_./-]+\.ts$/;
@@ -367,6 +367,6 @@ if (isMainEntry(import.meta.url)) {
   } else if (command === 'score' && arg1 && arg2 && extra.length === 0) {
     score(resolve(arg1), resolve(arg2));
   } else {
-    throw new Error('usage: ts-replay.mjs prepare SAMPLE_DIR [LIMIT] | score SAMPLE_DIR RESULTS_JSON');
+    throw new Error('usage: historical-properties-ts-replay.mjs prepare SAMPLE_DIR [LIMIT] | score SAMPLE_DIR RESULTS_JSON');
   }
 }

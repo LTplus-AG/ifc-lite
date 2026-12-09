@@ -14,7 +14,7 @@ import {
   isTsProductionPath,
   stratifyRecords,
   targetPackagesForPaths,
-} from '../tests/historical-properties/ts-replay.mjs';
+} from './test/historical-properties-ts-replay.mjs';
 import { cachePlan } from './test-cache.mjs';
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url));

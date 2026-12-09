@@ -122,10 +122,9 @@ for (const mirrored of [true, false]) for (const panned of [true, false]) {
       terminate() {}
     }
     Object.defineProperty(globalThis, 'Worker', { configurable: true, value: ScoutWorker });
-    let presentFrame: FrameRequestCallback | undefined;
-    t.mock.method(globalThis, 'requestAnimationFrame', (callback: FrameRequestCallback) => { presentFrame = callback; return 1; });
-    let previewInStore: MeshData[] | null = null;
-    t.mock.method(useViewerStore.getState(), 'appendGeometryBatch', (_modelId: string, meshes: MeshData[]) => { previewInStore = meshes; });
+    const previewState: { frame?: FrameRequestCallback; meshes: MeshData[] | null } = { meshes: null };
+    t.mock.method(globalThis, 'requestAnimationFrame', (callback: FrameRequestCallback) => { previewState.frame = callback; return 1; });
+    t.mock.method(useViewerStore.getState(), 'appendGeometryBatch', (_modelId: string, meshes: MeshData[]) => { previewState.meshes = meshes; });
     const viewport = renderCommits(<Viewport renderer={renderer} geometry={null} />, () => null);
     const file = new File(['ISO-10303-21;'], 'scout.ifc');
     const scout = startEarlyGeometryScout(file, 'primary', 'exact', false);
@@ -139,10 +138,10 @@ for (const mirrored of [true, false]) for (const panned of [true, false]) {
     scout.attach({ modelId: 'scout', fileName: file.name, isCurrent: () => true, trace: NOOP_LOAD_TRACE, onFirstAppend: noop, onFirstVisible: noop });
     await waitFor(() => scout.isProvisionalActive(), 'scout uploads its preview');
     if (mirrored) {
-      assert.ok(presentFrame);
-      presentFrame(performance.now());
-      await waitFor(() => previewInStore !== null, 'the viewport receives the scout mirror');
-      viewport.rerender(<Viewport renderer={renderer} geometry={previewInStore} />);
+      assert.ok(previewState.frame);
+      previewState.frame(performance.now());
+      await waitFor(() => previewState.meshes !== null, 'the viewport receives the scout mirror');
+      viewport.rerender(<Viewport renderer={renderer} geometry={previewState.meshes} />);
     }
     if (panned) {
       const p = camera.getPosition(), target = camera.getTarget();
@@ -156,7 +155,7 @@ for (const mirrored of [true, false]) for (const panned of [true, false]) {
     const shard = buildShardBytes(31);
     new DataView(shard).setFloat32(116, 40, true);
     enqueueInstancedShards('scout', [shard], instancedShardGeneration());
-    await waitFor(() => scene.getInstancedEntityBounds(31) !== null && scene.getInstancedEntityBounds(31) !== undefined, 'the shard-only batch reaches the scene');
+    await waitFor(() => scene.getInstancedEntityBounds(31) != null, 'the shard-only batch reaches the scene');
     viewport.rerender(<Viewport renderer={renderer} geometry={[mesh(2, 100, 10)]} />);
 
     if (panned) assert.deepEqual(captureCameraFit(camera), scoutPose);

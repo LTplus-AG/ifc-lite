@@ -22,6 +22,7 @@ import { extractGeoreferencingOnDemand } from './on-demand-georeferencing.js';
 import type { IfcDataStore } from './columnar-parser.js';
 import type { WasmScanApi } from './entity-scanner.js';
 import type { ParserMemorySnapshot } from './data-store-transport.js';
+import { sourceBytesFromTransferable } from './source-bytes.js';
 import { takeWasmPanicStash } from './wasm-panic-forward.js';
 import { createLogger } from '@ifc-lite/data';
 import { meterTypedArrayArgs } from '@ifc-lite/load-trace';
@@ -31,7 +32,6 @@ import type {
   ParserWorkerInputMessage,
   ParserWorkerOutputMessage,
 } from './parser-worker-messages.js';
-
 export type {
   ParserWorkerCompleteMessage,
   ParserWorkerDiagnosticMessage,
@@ -132,10 +132,11 @@ function takeEntityIndex(): NonNullable<typeof pendingEntityIndex> | null {
  * Wait for an entity-index handoff with a watchdog timeout. If the host
  * promised one via `waitForEntityIndex` but never delivers (path mismatch,
  * pre-pass aborted, etc.), we fall through to the regular WASM scan after
- * the timeout instead of hanging the parse forever.
+ * the timeout instead of hanging the parse forever. `timeoutMs` null waits until
+ * the host delivers or terminates this worker (an aborted request does).
  */
 function awaitEntityIndex(
-  timeoutMs: number,
+  timeoutMs: number | null,
   signal?: AbortSignal,
 ): Promise<NonNullable<typeof pendingEntityIndex> | null> {
   const taken = takeEntityIndex();
@@ -150,7 +151,7 @@ function awaitEntityIndex(
       entityIndexWaiter = null;
       resolve(null);
     };
-    const timer = setTimeout(() => {
+    const timer = timeoutMs === null ? undefined : setTimeout(() => {
       if (settled) return;
       settled = true;
       signal?.removeEventListener('abort', onAbort);
@@ -201,11 +202,18 @@ self.onmessage = async (event: MessageEvent<ParserInbound>) => {
   try {
     // Validate `source` synchronously before kicking off WASM or serializer chunk loads
     // so invalid messages fail fast without leaking background dynamic imports.
-    const rawSource: unknown = source;
-    const isShared = typeof SharedArrayBuffer !== 'undefined' && rawSource instanceof SharedArrayBuffer;
-    if (!isShared && !(rawSource instanceof ArrayBuffer)) {
-      throw new TypeError('parser.worker: parse source must be a SharedArrayBuffer or ArrayBuffer');
+    let sourceInput: SharedArrayBuffer | ArrayBuffer | ReturnType<typeof sourceBytesFromTransferable>;
+    if (typeof source === 'object' && source !== null && 'kind' in source) {
+      sourceInput = sourceBytesFromTransferable(source);
+    } else {
+      const rawSource: unknown = source;
+      const isShared = typeof SharedArrayBuffer !== 'undefined' && rawSource instanceof SharedArrayBuffer;
+      if (!isShared && !(rawSource instanceof ArrayBuffer)) {
+        throw new TypeError('parser.worker: parse source must be a SharedArrayBuffer, ArrayBuffer, or IfcSourceTransfer');
+      }
+      sourceInput = rawSource;
     }
+    const sourceByteLength = sourceInput.byteLength;
 
     // The SAB itself is shared by reference — both this worker and the
     // main thread (and the geometry workers) hold views of the same bytes.
@@ -252,13 +260,13 @@ self.onmessage = async (event: MessageEvent<ParserInbound>) => {
     // 6–10 s scan inside this worker.
     let preScanned: NonNullable<typeof pendingEntityIndex> | null = null;
     if (waitForEntityIndex) {
-      // 60 s is generous — pre-pass on a 1 GB file completes in ~5 s.
-      // The fallback path (own WASM scan) costs ~10 s, so an over-long
-      // wait here would hurt more than it helps. The host gates this
-      // flag to paths that actually emit, so timeouts shouldn't fire
-      // in practice.
+      // A resident source waits 60 s, which is generous (a 1 GB pre-pass takes ~5 s; the own WASM scan ~10 s);
+      // the host gates this flag to paths that emit, so the timeout shouldn't fire. A block-compressed
+      // (out-of-core) source has no own scan short of inflating the whole file, so it waits for the index its
+      // geometry pool always sends, or for the host to terminate this worker.
       const waitSpan = trace.begin('parser.entityIndexWait');
-      preScanned = await awaitEntityIndex(60_000, waitAbort.signal);
+      const blockedInput = 'isResident' in sourceInput && !sourceInput.isResident;
+      preScanned = await awaitEntityIndex(blockedInput ? null : 60_000, waitAbort.signal);
       trace.end(waitSpan, { handedOver: preScanned !== null });
       if (waitAbort.signal.aborted) {
         const failed = await publisherModPromise;
@@ -291,18 +299,16 @@ self.onmessage = async (event: MessageEvent<ParserInbound>) => {
     let fingerprintChosen = false;
     const chooseContentKey = (store: IfcDataStore): string | null => {
       if (!fingerprintChosen) {
-        const prepassKey = readPrepassFingerprint(data.sourceFingerprint, source.byteLength);
+        const prepassKey = readPrepassFingerprint(data.sourceFingerprint, sourceByteLength);
         publishedContentKey = prepassKey ?? store.source.contentKey;
         fingerprintChosen = true;
         // Report the actual choice, not readiness observed later on the host.
-        parseLiteLog.debug(`source fingerprint: origin=${prepassKey === undefined ? 'parser' : 'prepass'} bytes=${source.byteLength}`);
+        parseLiteLog.debug(`source fingerprint: origin=${prepassKey === undefined ? 'parser' : 'prepass'} bytes=${sourceByteLength}`);
       }
       return publishedContentKey ?? null;
     };
     let georeferencing: ReturnType<typeof extractGeoreferencingOnDemand> | undefined;
-    // `source` is the SAB-backed payload — `parseColumnar` accepts
-    // `ArrayBuffer | SharedArrayBuffer` so no cast is needed.
-    const dataStore: IfcDataStore = await parser.parseColumnar(source, {
+    const dataStore: IfcDataStore = await parser.parseColumnar(sourceInput, {
       // Inside a worker, spawning another worker for scan is wasteful.
       disableWorkerScan: true,
       wasmApi,
@@ -363,7 +369,7 @@ self.onmessage = async (event: MessageEvent<ParserInbound>) => {
     const memory: ParserMemorySnapshot = {
       jsHeapBytes: readJsHeapBytes(),
       transportBytes,
-      sourceBytes: source.byteLength,
+      sourceBytes: sourceByteLength,
       parseTimeMs: performance.now() - startedAt,
     };
     finishParseTrace(trace, parseSpan, { entities: dataStore.entityCount });

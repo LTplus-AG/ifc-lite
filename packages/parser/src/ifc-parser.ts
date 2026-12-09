@@ -19,6 +19,7 @@ import { PropertyExtractor } from './property-extractor.js';
 import { RelationshipExtractor } from './relationship-extractor.js';
 import { parseColumnarInput, type IfcDataStore } from './columnar-parser.js';
 import { scanIfcEntities, scanColumnarEntities, type PreScannedEntityIndex, type WasmScanApi } from './entity-scanner.js';
+import type { IfcSourceBytes } from './source-bytes.js';
 
 export interface ParseOptions {
   onProgress?: (progress: { phase: string; percent: number }) => void;
@@ -126,12 +127,13 @@ export class IfcParser {
    * Uses fast scan + on-demand property extraction for all files.
    * Properties are extracted lazily when accessed, not upfront.
    *
-   * Accepts both `ArrayBuffer` and `SharedArrayBuffer`. The
-   * cross-worker SAB path (parser worker) passes the latter; the
-   * in-process path passes a regular ArrayBuffer.
+   * Accepts `ArrayBuffer`, `SharedArrayBuffer`, or a block-compressed/resident
+   * `IfcSourceBytes`. The cross-worker SAB path passes `SharedArrayBuffer`,
+   * out-of-core loads pass a blocked `IfcSourceBytes`, and the in-process path
+   * passes a regular `ArrayBuffer`.
    */
   async parseColumnar(
-    buffer: ArrayBuffer | SharedArrayBuffer,
+    buffer: ArrayBuffer | SharedArrayBuffer | IfcSourceBytes,
     options: ParseOptions = {},
   ): Promise<IfcDataStore> {
     const { entityRefs, entityColumns, processed, elapsedMs, scanPath } = await scanColumnarEntities(buffer, options);

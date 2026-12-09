@@ -3,13 +3,14 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { RelationshipType, type RelationshipGraphBuilder } from '@ifc-lite/data';
 import type { EntityRef } from './types.js';
-import { extractPropertyRelFast } from './columnar-parser-relationships.js';
+import { extractPropertyRelFastFromSource } from './columnar-source-read.js';
+import type { IfcSourceBytes } from './source-bytes.js';
 import { indexTypeRelationship, type SelectionRelationshipIndex } from './selection-relationship-index.js';
 
 /** Index definitions once, while source is resident in the parser worker.
  * This same pass used to run after spatial-ready. Early type lookups need its
  * graph edges; retaining the pass here avoids any source sweep on selection. */
-export async function indexPropertyRelationships(bytes: Uint8Array, refs: EntityRef[],
+export async function indexPropertyRelationships(bytes: Uint8Array | IfcSourceBytes, refs: EntityRef[],
   containers: EntityRef[] | { propertySetIds: ReadonlySet<number>; quantitySetIds: ReadonlySet<number> },
   graph: RelationshipGraphBuilder, typeIds: ReadonlySet<number>, index: SelectionRelationshipIndex, yieldIfNeeded: () => Promise<void>) {
   let propertySetIds: ReadonlySet<number>;
@@ -29,7 +30,7 @@ export async function indexPropertyRelationships(bytes: Uint8Array, refs: Entity
   const onDemandPropertyMap = new Map<number, number[]>(), onDemandQuantityMap = new Map<number, number[]>();
   for (let i = 0; i < refs.length; i++) {
     if ((i & 0x3ff) === 0) await yieldIfNeeded();
-    const ref = refs[i], result = extractPropertyRelFast(bytes, ref.byteOffset, ref.byteLength);
+    const ref = refs[i], result = extractPropertyRelFastFromSource(bytes, ref.byteOffset, ref.byteLength);
     indexTypeRelationship(index, ref.expressId, result?.relatedObjects, result?.relatingDefs,
       result?.relatingDefs.every(id => propertySetIds.has(id) || quantitySetIds.has(id)));
     if (!result) continue;

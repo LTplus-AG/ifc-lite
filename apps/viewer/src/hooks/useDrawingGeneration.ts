@@ -25,7 +25,6 @@ import {
 } from '@ifc-lite/drawing-2d';
 import { annotationSlab, symbolicAxisRange } from './annotationSlab.js';
 import { loadDrawing2DHeavy } from '@/lib/drawing/load-drawing-2d-heavy';
-import { drawingWithGrid } from '@/lib/drawing/drawing-with-grid';
 import { useDrawingRequests } from './useDrawingRequests.js';
 import { createMeshOutlineProvider, type MeshOutline2dFn } from './meshOutlineProvider.js';
 import { type GeometryResult } from '@ifc-lite/geometry';
@@ -358,7 +357,12 @@ export function useDrawingGeneration({
 
     let generator: Drawing2DGenerator | null = null;
     try {
-      const { Drawing2DGenerator } = await loadDrawing2DHeavy(); if (!isCurrent()) return; generator = new Drawing2DGenerator();
+      const [{ Drawing2DGenerator }, { drawingWithGrid }] = await Promise.all([
+        loadDrawing2DHeavy(),
+        import('@/lib/drawing/drawing-with-grid'),
+      ]);
+      if (!isCurrent()) return;
+      generator = new Drawing2DGenerator();
       await generator.initialize();
       if (!isCurrent()) return;
       // Resident meshes as they are, released ones read back chunk by chunk (#10264); the source loads on first drawing.

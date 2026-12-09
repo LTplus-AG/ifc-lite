@@ -23,7 +23,7 @@ import { DATE_CARRIERS, fromLegacyDate, type CalendarKind } from './schema-calen
 import { durationFromSeconds, durationToSeconds } from './schema-converter-durations.js';
 import { Ifc2x3SlotFill } from './schema-converter-ifc2x3-slots.js';
 import type { EnumReconciliation } from './schema-converter-enums.js';
-import { decodeTypedPropertyRecord } from './schema-converter-typed-properties.js';
+import { decodeTypedPropertyRecord, isTypedPropertyUpgrade } from './schema-converter-typed-properties.js';
 import { outputRecordId } from './schema-converter-unrooted-upgrade.js';
 import { attrNameTable, convertStepLine, needsConversion, type IfcSchemaVersion } from './schema-converter.js';
 import { rulesFor } from './schema-converter-value-forms.js';
@@ -124,6 +124,12 @@ export function buildModelOrigins<M extends { id: string; dataStore: IfcDataStor
   return origins;
 }
 
+/** Preserve the merged writer's slot selection, including IFC2X3 IfcSpaceProgram (#12720). */
+export function mergedLegacyLengthLayout(type: string, source: IfcSchemaVersion, target: IfcSchemaVersion): 'IFC2X3' | undefined {
+  const legacySpaceProgram = type === 'IFCSPACEPROGRAM' && source === 'IFC2X3' && target === 'IFC2X3';
+  return legacySpaceProgram || isTypedPropertyUpgrade(type, source, target) ? 'IFC2X3' : undefined;
+}
+
 /**
  * Decode, rescale into the merge's primary unit, and schema-convert one source
  * record into the merge's target schema for content-keying. Returns `null` if
@@ -142,8 +148,10 @@ export function normalizeRecordForContentKey(origin: ModelOrigin, span: RecordSp
     : origin.bytes.decodeUtf8(span.byteOffset, span.byteOffset + span.byteLength);
 
   if (scaling && factors !== undefined) {
+    // Without ownership metadata, a dimensional value may have its own unit.
+    if (origin.units === undefined) return null;
     try {
-      const legacySchema = sourceSchema === 'IFC2X3' ? 'IFC2X3' : undefined;
+      const legacySchema = mergedLegacyLengthLayout(type, sourceSchema, targetSchema);
       // Emission leaves a record with an explicit unit unscaled, so its key does too.
       text = origin.units.rescale(type, outputRecordId(text), text, text, (record, cells) =>
         rescaleEntityLengths(record, type, factors.length, factors.area, factors.volume, factors.profileFactors, legacySchema, cells));

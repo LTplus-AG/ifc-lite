@@ -43,7 +43,7 @@ import { armMergedModel } from './schema-converter-material-referent.js';
 import { PlannerGuids } from './merged-planner-guids.js';
 import { SharedProductShapes } from './merged-shared-shape.js';
 import { withheldTypeSets, type TypeSetVisibility } from './merged-type-sets.js';
-import { contentUnitFactors, usableContentUnitFactors } from './merged-content-normalize.js';
+import { contentUnitFactors, mergedLegacyLengthLayout, usableContentUnitFactors } from './merged-content-normalize.js';
 import { buildModelOrigins, MergedGuids, recordOrigin, type ModelOrigin } from './merged-content-guids.js';
 import {
   canUnifyByGlobalId, canUnifyEmittedRecord, isRootedType, isRelationshipType,
@@ -1125,7 +1125,7 @@ export class MergedExporter {
     if (georef !== undefined) finalText = georef;
     else if (mode.normalized) {
       const type = entityRef.type.toUpperCase();
-      const legacySchema = sourceSchema === 'IFC2X3' ? 'IFC2X3' : undefined;
+      const legacySchema = mergedLegacyLengthLayout(type, sourceSchema, targetSchema);
       finalText = mode.inheritedUnits.rescale(type, localId, entityText, finalText, (text, cells) =>
         rescaleEntityLengths(text, type, mode.lengthFactor, mode.areaFactor, mode.volumeFactor, mode.profileFactors, legacySchema, cells));
     }

@@ -13,7 +13,6 @@ import { describe, expect, it } from 'vitest';
 import { IfcParser, asSourceBytes, deterministicGlobalId } from '@ifc-lite/parser';
 import { getCompleteEntityIndex, inSourceOrder } from './entity-iteration.js';
 import { isSharedContainerType, readLocalGuids } from './merged-guid.js';
-import { inheritedUnitLookup } from './merged-inherited-units.js';
 import { PlannerGuids, type PlannerGuidModel } from './merged-planner-guids.js';
 
 const guid = (label: string): string => (label + '0'.repeat(22)).slice(0, 22);
@@ -29,7 +28,7 @@ async function plannerModel(lines: string[], position: number): Promise<PlannerG
   const bytes = asSourceBytes(dataStore.source!);
   return {
     guids: readLocalGuids(inSourceOrder(index), bytes), typeOf: id => index.get(id)!.type.toUpperCase(),
-    origin: { schema: 'IFC4', scale: 1, bytes, index, units: inheritedUnitLookup(dataStore) }, modelId: String(position), isFirst: position === 0, compatible: true,
+    origin: { schema: 'IFC4', scale: 1, bytes, index }, modelId: String(position), isFirst: position === 0, compatible: true,
     offset: position * 100, effectiveScale: 1, keepsGuids: true, canUnify: () => true,
     unifiedEarlier: () => false, isIncluded: () => true,
   };

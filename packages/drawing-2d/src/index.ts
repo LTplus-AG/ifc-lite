@@ -69,14 +69,14 @@ export { DEFAULT_SECTION_CONFIG, isPolygonCutLine, makeEntityKey, parseEntityKey
 // SECTION CUTTING
 // ═══════════════════════════════════════════════════════════════════════════
 
-export { SectionCutter, cutMeshesStreaming } from './section-cutter.js';
-export type { StreamingSectionCutterOptions } from './section-cutter.js';
+export { SectionCutter, cutMeshesStreaming, type StreamingSectionCutterOptions } from './section-cutter.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // POLYGON BUILDING
 // ═══════════════════════════════════════════════════════════════════════════
 
 export { PolygonBuilder, simplifyPolygon, polygonBounds } from './polygon-builder.js';
+export { joinLikeCuts, sameMaterialCutKey, cutOutlineRuns, type LikeCutKey, type OutlineRun } from './cut-join.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // LINE MERGING
@@ -332,8 +332,8 @@ export type {
 // ARCHITECTURAL SYMBOLS
 // ═══════════════════════════════════════════════════════════════════════════
 
-export { DoorSymbolGenerator, WindowSymbolGenerator, SymbolRenderer, generateDoorSymbol, generateWindowSymbol, generateStairArrow } from './symbols/index.js';
-export type { PlanSymbol, PlanOpeningInfo, PlanSymbolOptions } from './symbols/opening-symbols.js';
+export { DoorSymbolGenerator, WindowSymbolGenerator, SymbolRenderer, generateDoorSymbol, generateWindowSymbol, generateStairArrow, withoutSymbolizedBodies } from './symbols/index.js';
+export { buildOpeningSymbols, type PlanSymbol, type PlanOpeningInfo, type PlanSymbolOptions } from './symbols/opening-symbols.js';
 export { planGridSymbols, sectionGridSymbols, withGridSymbols, gridSymbolLayerSvg, GRID_DASH_PATTERN, GRID_TAG_FONT_SCALE } from './grid-symbols.js';
 export type { GridAxisWorld, GridSymbol } from './grid-symbols.js';
 export { buildLevelMarkers, withLevelMarkers, supportsLevelMarkers, formatLevel, boundsWithLevelMarkerExtents, createLevelMarkerLayer, estimateLevelLabelWidth, fitSheetViewportForLevelMarkers, placeLevelMarkerOnSheet, type LevelStorey, type LevelMarkerOptions, type PlacedLevelMarker } from './level-markers.js';

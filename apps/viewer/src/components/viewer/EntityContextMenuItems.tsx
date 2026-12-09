@@ -16,7 +16,7 @@ import {
   ContextMenuSubContent, ContextMenuSubTrigger,
 } from '@/components/ui/context-menu';
 import { useSlotContributions } from '@/hooks/useSlotContributions';
-import { useOptionalExtensionHost } from '@/sdk/ExtensionHostProvider';
+import { useOptionalExtensionHost } from '@/sdk/extension-host-context';
 import { evaluateWhen, parseWhen, type CommandContribution, type ResolvedContextMenuContribution } from '@ifc-lite/extensions';
 import { resolveExtensionIcon } from '@/components/extensions/icon-registry';
 import { describeRunCommandError } from '@/services/extensions/runtime-errors';

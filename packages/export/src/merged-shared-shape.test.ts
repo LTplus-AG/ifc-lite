@@ -388,14 +388,16 @@ describe('a repeat that differs and goes unused is reported once (#12265)', () =
     expect((await merge([{ height: 3 }, { height: 3 }])).warnings).toEqual([]);
   });
 
-  it('cannot prove a shape equal across units, so it reports the difference', async () => {
-    const { warnings } = await merge([{ at: [3, 0, 0], height: 3 }, { unit: 'mm', at: [3, 0, 0], height: 3 }], { unitReconciliation: 'normalize' });
-    expect(warnings).toHaveLength(1);
+  it('unifies physically equal geometry after normalization (#12720, #13040)', async () => {
+    const { content } = await merge([{ at: [3, 0, 0], height: 3 }, { unit: 'mm', at: [3, 0, 0], height: 3 }], { unitReconciliation: 'normalize' });
+    expect(content.match(/=IFCWALL\(/g)).toHaveLength(1);
   });
 
-  it('does not take a shape written in another unit for the same shape', async () => {
-    const { warnings } = await merge([{ height: 3 }, { unit: 'mm', height: 3, raw: true }], { unitReconciliation: 'normalize' });
-    expect(warnings).toHaveLength(1);
+  it('keeps both shapes if raw dimensions match but their units differ (#12720, #13040)', async () => {
+    const { content, warnings } = await merge([{ height: 3 }, { unit: 'mm', height: 3, raw: true }], { unitReconciliation: 'normalize' });
+    expect(content.match(/=IFCWALL\(/g)).toHaveLength(2);
+    expect(content.match(/=IFCEXTRUDEDAREASOLID\(/g)).toHaveLength(2);
+    expect(warnings).toEqual([]);
   });
 
   it('does not warn for distinct GlobalIds', async () => {

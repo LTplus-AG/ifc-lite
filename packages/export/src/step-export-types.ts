@@ -357,8 +357,8 @@ export interface ExportPass {
   // ---- the collection passes' output ----
   readonly modifiedEntities: Set<number>;
   readonly modifiedAttributes: Map<number, Map<string, string>>;
-  readonly newPropertySets: Array<{ entityId: number; psets: PropertySet[]; sourceSets?: SourceSetIds; sourceMembers?: ReadonlyMap<string, ReadonlyMap<string, readonly number[]>>; sourceUnits?: ReadonlyMap<string, ReadonlyMap<string, number>>; sourceText?: ReadonlyMap<string, SourceSetText> }>; // set → property → reusable source atoms (#5794); set → edited property → its source Unit
-  readonly newQuantitySets: Array<{ entityId: number; qsets: QuantitySet[]; sourceSets?: readonly (TypeQuantitySource | undefined)[]; sourceText?: ReadonlyMap<string, SourceSetText> }>;
+  readonly newPropertySets: Array<{ entityId: number; psets: PropertySet[]; replaces: SourceSetIds; sourceMembers?: ReadonlyMap<string, ReadonlyMap<string, readonly number[]>>; sourceUnits?: ReadonlyMap<string, ReadonlyMap<string, number>>; sourceText?: ReadonlyMap<string, SourceSetText> }>; // set → property → reusable source atoms (#5794); set → edited property → its source Unit; set → the source set it replaces (#12616)
+  readonly newQuantitySets: Array<{ entityId: number; qsets: QuantitySet[]; sourceSets?: readonly (TypeQuantitySource | undefined)[]; replaces: SourceSetIds; sourceText?: ReadonlyMap<string, SourceSetText> }>; // set → the source set it replaces (#12656)
   readonly typeOwnedQuantityIdsByEntity: Map<number, Map<number, number | null>>;
   readonly addedTypeOwnedQuantityIds: Map<number, number[]>;
   readonly typeOwnedPsetNamesByEntity: Map<number, Set<string>>;

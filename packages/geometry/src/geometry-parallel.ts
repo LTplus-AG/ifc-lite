@@ -47,6 +47,7 @@ import { mergeShardStyleSlices, type MergedShardStyles, type StylesSlice } from 
 // The compiled-module memo lives in its own module so the main-thread `IfcLiteBridge.init()` path can reuse whatever this pool already compiled
 // (and vice versa) instead of fetching the same binary a second time.
 import { compileSharedWasmModule } from './wasm-shared-module.js';
+import { takeWarmGeometryWorker } from './warm-geometry-standby.js';
 import { stitchShards, type ShardColumns } from './shard-stitch.js';
 import { PoolSetupBroadcast, holdsPoolUntilPrepassEnds, prepareWholeFileFallback } from './prepass-overlap-gate.js'; // #10264
 import { NOOP_LOAD_TRACE, accountWorkerMessages, countCopy, enableWorkerTrace, isTraceSpansMessage } from '@ifc-lite/load-trace';
@@ -168,7 +169,7 @@ export async function* processParallel(
   // `geometry.worker.ts` (one `@ifc-lite/wasm` instance per worker).
   // #6957: `accountWorkerMessages` counts each pool's messages per direction (identity when counters are off).
   const acquireWorker = (role: 'geometry' | 'prepass', thread: string): Worker => enableWorkerTrace(
-    accountWorkerMessages(spawnGeometryWorker(), role), trace, thread);
+    accountWorkerMessages(takeWarmGeometryWorker(role === 'prepass', options?.wasmUrls?.wasm) ?? spawnGeometryWorker(), role), trace, thread);
   const makeGeometryWorker = () => acquireWorker('geometry', `geom-${tracedWorkers++}`);
   const makePrepassWorker = () => acquireWorker('prepass', 'prepass');
 
@@ -484,46 +485,46 @@ export async function* processParallel(
   const wholeFileFallback = () => { const plan = planLoadWorkerCount(fileSizeMB, options?.workerCountOverride).count; // the whole-file plan, without outOfCore
     if (prepareWholeFileFallback(workers, setupLog, sourceTotalBytes, plan, (w) => terminateWorkerQuietly(w, 'process worker (whole-file fallback)'))) trace.setAttrs({ workerCount: workers.length }); };
 
-  // Await the ONE shared compile (started up-front) so every worker instantiates
-  // the SAME module via `initSync` instead of recompiling the binary N+1 times.
-  // `null` (URL unresolved / compile failed) keeps the legacy per-worker `init`.
-  const sharedWasmModule = await wasmModulePromise;
-  if (sharedWasmModule) {
-    console.log('[stream] shared wasm module compiled once — workers initSync (no per-worker recompile)');
-  }
-
   const workers: Worker[] = [];
-  // Hung-call recovery (#4884): unfinished slices per worker, and every per-load
-  // state message in order (never per-worker work) to rebuild a replacement.
-  // Opt-in: without a budget nothing is recorded, so the pool costs what it did.
   const hungJobTimeoutMs = Math.max(0, options?.hungJobTimeoutMs ?? 0);
   const ledger = new WorkerJobLedger(workerCount, performance.now(), hungJobTimeoutMs > 0);
-  // Always recorded (#4902 review): a pre-worker phase bound below may need
-  // to replace a worker regardless of whether #4884's in-call recovery is
-  // enabled, and replaying this log is how a replacement reaches the same
-  // state every other worker is in.
   const setupLog = new PoolSetupBroadcast(workers, holdsPoolUntilPrepassEnds(sourceTotalBytes, workerCount, sparse !== null));
   const broadcastSetup = (setup: (w: Worker) => void) => setupLog.broadcast(setup); // held until the pre-pass ends on large 1-worker loads (#10264)
-  let heldPlanReport: boolean | null = null; // the plan's outcome while its columns wait in a held setup
-  let prepassColumnsFailed = false; // a worker never received the plan's columns: the load is not armed
+  let heldPlanReport: boolean | null = null;
+  let prepassColumnsFailed = false;
+  // Spawn workers BEFORE awaiting wasmModulePromise so Worker thread creation
+  // and JS bundle load overlap the shared WASM download/compile.
+  let sharedWasmModule: WebAssembly.Module | null = null;
   const postInitMessages = (worker: Worker) => postGeometryWorkerInit(worker, options, sharedWasmModule);
-  setupLog.record(postInitMessages);
-  // This loop runs BEFORE the try/finally below (which owns teardown for the
-  // rest of the pipeline), so it needs its own: `postInitMessages` can throw
-  // (e.g. a `wasmModule` structured-clone failure — the same class of error
-  // `dispatchJobsChunkInternal` already guards against further down), and
-  // without this try/catch any worker already pushed to `workers` before the
-  // throw would never be terminated — a spawned-worker-per-failed-load leak.
+  const freezeStallPhase = () => { if (options?.stallPhaseHandle) options.stallPhaseHandle.getStallPhase = frozenStallPhase(gateTracker.getStallPhase()); };
+  const abortInit = () => { freezeStallPhase(); for (const w of workers) terminateWorkerQuietly(w, 'process worker (abort)'); };
+  let initDone = false;
+  options?.signal?.addEventListener('abort', abortInit, { once: true });
   try {
+    if (options?.signal?.aborted) return;
     for (let i = 0; i < workerCount; i++) {
       const worker = makeGeometryWorker();
       workers.push(worker);
       installWorkerHandlers(worker, i);
-      postInitMessages(worker);
     }
-  } catch (err) {
-    for (const w of workers) terminateWorkerQuietly(w, 'process worker (init)');
-    throw err;
+    sharedWasmModule = await new Promise<WebAssembly.Module | null>((resolve, reject) => {
+      const sig = options?.signal;
+      if (sig?.aborted) { resolve(null); return; }
+      const onSigAbort = () => resolve(null);
+      sig?.addEventListener('abort', onSigAbort, { once: true });
+      wasmModulePromise.then(
+        (m) => { sig?.removeEventListener('abort', onSigAbort); resolve(m); },
+        (e) => { sig?.removeEventListener('abort', onSigAbort); reject(e); },
+      );
+    });
+    if (options?.signal?.aborted) return;
+    if (sharedWasmModule) console.log('[stream] shared wasm module compiled once — workers initSync (no per-worker recompile)');
+    setupLog.record(postInitMessages);
+    for (const worker of workers) postInitMessages(worker);
+    initDone = true;
+  } finally {
+    options?.signal?.removeEventListener('abort', abortInit);
+    if (!initDone) abortInit();
   }
 
   /**
@@ -1528,9 +1529,7 @@ export async function* processParallel(
     // live reader closes over `gateTracker`, and transitively this whole
     // generator's scope (including `sharedBuffer`) — the caller may still
     // hold the handle long after this teardown runs.
-    if (options?.stallPhaseHandle) {
-      options.stallPhaseHandle.getStallPhase = frozenStallPhase(gateTracker.getStallPhase());
-    }
+    freezeStallPhase();
     stopHungJobMonitor();
     hungReadSource = null;
     options?.signal?.removeEventListener('abort', onAbort);

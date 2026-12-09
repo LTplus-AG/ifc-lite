@@ -15,7 +15,7 @@
  * registers at `globalThis.__ifc_lite_viewer_store__` (store/index.ts).
  */
 
-import { test, expect, Page } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { existsSync } from 'fs';
 import { join } from 'path';
 import { ViewerBenchmarkPage } from '../benchmark/viewer-benchmark-page';
@@ -78,14 +78,15 @@ async function storeAction(page: Page, expr: string): Promise<void> {
  * which can't read a WebGPU canvas and spins to timeout — we only need
  * the log markers here.)
  */
-async function waitForMeshCount(viewer: ViewerBenchmarkPage, page: Page, timeoutMs: number): Promise<number> {
+async function waitForMeshCount(getConsoleLogs: () => string[], page: Page, timeoutMs: number): Promise<number> {
   const started = Date.now();
+  // Finalization can merge meshes, so prefer the stream count when both are logged.
   const patterns = [
     /Geometry streaming complete: \d+ batches, (\d+) meshes/,
     /\([\d.]+MB\)\s+→\s+(\d+)\s+meshes/,
   ];
   while (Date.now() - started < timeoutMs) {
-    const logs = viewer.getConsoleLogs().join('\n');
+    const logs = getConsoleLogs().join('\n');
     for (const re of patterns) {
       const m = logs.match(re);
       if (m) return parseInt(m[1], 10);
@@ -126,6 +127,40 @@ test('serves the Subsoil package handoff discovery document directly', async ({ 
 test.describe('Viewer functional smoke (AC20-FZK-Haus)', () => {
   test.skip(!existsSync(join(process.cwd(), FIXTURE)), `${FIXTURE} missing — run \`pnpm fixtures\``);
 
+  test('a cold model URL renders geometry without a file picker', async ({ page }, testInfo) => {
+    const path = '/AC20-FZK-Haus.ifc';
+    await page.route(`**${path}`, (route) => route.fulfill({ path: FIXTURE, contentType: 'application/x-step' }));
+    const pageErrors: Error[] = [];
+    const consoleLogs: string[] = [];
+    page.on('pageerror', (error) => pageErrors.push(error));
+    page.on('console', (message) => consoleLogs.push(message.text()));
+    await page.goto(`/?model=${encodeURIComponent(path)}`, { waitUntil: 'commit' });
+    if (GPU_STRICT) {
+      const firstDraw = await page.waitForFunction(() => {
+        const host = globalThis as typeof globalThis & {
+          __ifc_lite_render_frame__?: () => { drawCalls: number; timestamp: number } | null;
+        };
+        const frame = host.__ifc_lite_render_frame__?.();
+        return frame && frame.drawCalls > 0 ? frame.timestamp : null;
+      });
+      await testInfo.attach('cold model URL timings', {
+        contentType: 'application/json',
+        body: JSON.stringify({ navigationToFirstDrawMs: await firstDraw.jsonValue() }),
+      });
+    }
+    await expect(page.getByRole('heading', { name: 'AC20-FZK-Haus.ifc', exact: true })).toBeVisible({ timeout: 30_000 });
+    const meshes = await waitForMeshCount(() => consoleLogs, page, 60_000);
+    expect(meshes).toBeGreaterThanOrEqual(EXPECTED_MESHES * (1 - MESH_TOLERANCE));
+    expect(meshes).toBeLessThanOrEqual(EXPECTED_MESHES * (1 + MESH_TOLERANCE));
+    await expect(page.locator('canvas').first()).toBeVisible();
+    const relevantErrors = GPU_STRICT
+      ? pageErrors
+      : pageErrors.filter(
+          (e) => !/popErrorScope|GPUDevice|GPUAdapter|device.*lost|createBuffer/i.test(String(e)),
+        );
+    expect(relevantErrors).toEqual([]);
+  });
+
   // One page/load shared by the steps below: the load is the expensive
   // part; the functional checks build on each other deliberately.
   test('load → geometry → pick → section plane survive end to end', async ({ page }) => {
@@ -139,7 +174,7 @@ test.describe('Viewer functional smoke (AC20-FZK-Haus)', () => {
     await viewer.loadFile(join(process.cwd(), FIXTURE));
 
     // ── 1. Geometry made it through the real WASM pipeline ──────────
-    const meshes = await waitForMeshCount(viewer, page, 120000);
+    const meshes = await waitForMeshCount(() => viewer.getConsoleLogs(), page, 120000);
     expect(meshes).toBeGreaterThanOrEqual(EXPECTED_MESHES * (1 - MESH_TOLERANCE));
     expect(meshes).toBeLessThanOrEqual(EXPECTED_MESHES * (1 + MESH_TOLERANCE));
 
@@ -288,7 +323,7 @@ test.describe('Viewer functional smoke (AC20-FZK-Haus)', () => {
     const viewer = new ViewerBenchmarkPage(page);
     await viewer.setup();
     await viewer.loadFile(join(process.cwd(), FIXTURE));
-    await waitForMeshCount(viewer, page, 120000);
+    await waitForMeshCount(() => viewer.getConsoleLogs(), page, 120000);
     await page.waitForTimeout(2000); // let post-load work (metadata, spatial) settle
 
     expect(stallErrors, `stream watchdog fired:\n${stallErrors.join('\n')}`).toEqual([]);
@@ -314,7 +349,7 @@ test.describe('Viewer functional smoke (AC20-FZK-Haus)', () => {
     const empty = await checkAxeBaseline(page, 'empty');
 
     await viewer.loadFile(join(process.cwd(), FIXTURE));
-    await waitForMeshCount(viewer, page, 120000);
+    await waitForMeshCount(() => viewer.getConsoleLogs(), page, 120000);
     await page.waitForTimeout(2000); // same settle as the clean-load test above
     const loaded = await checkAxeBaseline(page, 'loaded');
 

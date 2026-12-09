@@ -360,17 +360,14 @@ function runGate(results: Record<string, string>, outputs: Record<string, string
   return res.status === 0;
 }
 
-/** Needed jobs the gate excuses outright: failing them still lets the gate pass. */
-function excusedByGate(): string[] {
-  return needs.filter((id) => runGate({ ...allSuccess, [id]: 'failure' }));
-}
+/** Probe each dependency once: every assertion uses the same gate and inputs. */
+const excusedByGate = new Set(needs.filter((id) => runGate({ ...allSuccess, [id]: 'failure' })));
 
 /** Every pattern the policy must hold, derived from test.yml (and the workflows it calls). */
 function expectedPatterns(): string[] {
-  const excused = new Set(excusedByGate());
   const out: string[] = [];
   for (const id of needs) {
-    if (excused.has(id)) continue;
+    if (excusedByGate.has(id)) continue;
     const j = testYml.jobs[id];
     if (continuesOnError(id, j)) continue;
     if (j.uses === undefined) {
@@ -404,7 +401,7 @@ describe('queue_ref.fail_fast_jobs against test.yml', () => {
     expect(runGate(allSuccess)).toBe(true);
     for (const id of needs) expect(runGate({ ...allSuccess, [id]: 'skipped' }), `${id} skipped`).toBe(true);
     // The two excused jobs are evidence for native-adapter reuse, not tests.
-    expect(excusedByGate()).toEqual(['native-adapter-reuse', 'native-adapter-verdict']);
+    expect([...excusedByGate]).toEqual(['native-adapter-reuse', 'native-adapter-verdict']);
   });
 
   it('FAIL_FAST_JOBS lists exactly the jobs the aggregate gates, in needs: order', () => {
@@ -412,7 +409,7 @@ describe('queue_ref.fail_fast_jobs against test.yml', () => {
   });
 
   it('matches no job outside the aggregate gate (advisory, continue-on-error, excused or the aggregate itself)', () => {
-    const gated = new Set(needs.filter((id) => !excusedByGate().includes(id)));
+    const gated = new Set(needs.filter((id) => !excusedByGate.has(id)));
     for (const [id, j] of Object.entries(testYml.jobs)) {
       if (gated.has(id) && !continuesOnError(id, j)) continue;
       const names = sampleNames(id, j);

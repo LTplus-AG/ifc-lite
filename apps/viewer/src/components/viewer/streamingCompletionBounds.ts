@@ -8,7 +8,7 @@ import type { MeshData } from '@ifc-lite/geometry';
 import type { Renderer } from '@ifc-lite/renderer';
 import type { LoadTrace } from '@ifc-lite/load-trace';
 import { tracePhaseOnce } from '@/lib/perf/activeLoadTrace';
-import { computeBounds, unionBounds, userMovedCamera, withoutIds, type Bounds } from './streamingBounds.js';
+import { captureCameraFit, computeBounds, unionBounds, userMovedCamera, withoutIds, type Bounds } from './streamingBounds.js';
 import { instanceOnlyLoadPossible } from './streamingInstancedBounds.js';
 import type { createRobustFitBoundsAccumulator } from './robustFitBoundsAccumulator.js';
 
@@ -78,9 +78,7 @@ export function refitCompletedStreamBounds(params: Params): void {
         lastFitPolicyKindRef.current = policy.kind;
         // Update the snapshot so a subsequent userMovedCamera check
         // doesn't fire against the new pose's own delta.
-        const pos = renderer.getCamera().getPosition();
-        const tgt = renderer.getCamera().getTarget();
-        cameraSnapshotRef.current = { px: pos.x, py: pos.y, pz: pos.z, tx: tgt.x, ty: tgt.y, tz: tgt.z };
+        cameraSnapshotRef.current = captureCameraFit(renderer.getCamera());
         if (policy.kind === 'linear') notifyLinearFit();
       }
       geometryBoundsRef.current = exactBounds;

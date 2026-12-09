@@ -62,23 +62,28 @@ describe('keyed instancing config (#11390 follow-up)', () => {
   });
 });
 
-describe('global instance plan kill switch', () => {
+describe('global instance plan rollout', () => {
   const processor = () => ({} as { globalInstancing?: boolean; onGlobalInstancingDecision?: (applies: boolean) => void });
 
-  it('stays off even when the retained PostHog binding has a value', () => {
-    const p = processor();
-    configureGlobalInstancing(p, { recordArm: true }, () => { throw new Error('kill switch consulted PostHog'); });
-    assert.equal(p.globalInstancing, false);
+  it('uses the PostHog rollout with the plan off by default', () => {
+    for (const value of [undefined, false, true]) {
+      const p = processor();
+      configureGlobalInstancing(p, { recordArm: true }, (key) => {
+        assert.equal(key, 'perf-global-instancing');
+        return value;
+      });
+      assert.equal(p.globalInstancing, value === true);
+    }
   });
 
   it('respects an explicit URL param or global override', () => {
     const p = processor();
     setSearch('?perf.globalInstancing=0');
-    configureGlobalInstancing(p, { recordArm: true }, () => { throw new Error('kill switch consulted PostHog'); });
+    configureGlobalInstancing(p, { recordArm: true }, () => { throw new Error('explicit override consulted PostHog'); });
     assert.equal(p.globalInstancing, false);
     Reflect.deleteProperty(globalThis, 'location');
     g.__IFC_LITE_GLOBAL_INSTANCING = 1;
-    configureGlobalInstancing(p, { recordArm: true }, () => { throw new Error('kill switch consulted PostHog'); });
+    configureGlobalInstancing(p, { recordArm: true }, () => { throw new Error('explicit override consulted PostHog'); });
     assert.equal(p.globalInstancing, true);
   });
 

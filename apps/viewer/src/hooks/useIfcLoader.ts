@@ -1414,11 +1414,7 @@ export function useIfcLoader() {
 
       let workerParserInstance: (WorkerParser & EntityIndexSink) | null = null;
       const parserWaitBudgetMs = Math.min(10_000, Math.max(1_000, fileSizeMB * 8));
-      const parserEntityIndexHandoff = forwardEntityIndexTo(
-        () => workerParserInstance,
-        useParserWorker && fileSizeMB >= 32 && !streamingFileOoc,
-        parserWaitBudgetMs,
-      );
+      const parserEntityIndexHandoff = forwardEntityIndexTo(() => workerParserInstance, useParserWorker && fileSizeMB >= 32 && !streamingFileOoc, parserWaitBudgetMs);
       const ADAPTIVE_SYNC_THRESHOLD_MB = ADAPTIVE_SYNC_THRESHOLD_BYTES / (1024 * 1024);
       const sourceFingerprint = createSourceFingerprintCell(sharedSource, useParserWorker);
       const fastRun = geometryKernel.kind === 'exact' && !streamingFileOoc ? claimFastGeometry(file, geometryProcessor.meshingSettings(), { target: target.kind, sourceIsFile: loadedBufferByteLength === file.size, compactRecords: isCompactCellSize(geometryProcessor.compactCellSize) }) : null;

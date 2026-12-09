@@ -45,6 +45,7 @@ import { isQuantizedEnabled } from '../utils/quantizedConfig.js';
 import { overlayRtcContextForFrame } from '../lib/overlay-parse/rtc-context.js';
 import { sourceFlatKey } from './symbolic-parse-cache-keys.js';
 import { seedSourceFlat } from './symbolic-source-flat-cache.js';
+import { markFlatParse } from './symbolic-parse-outcomes.js';
 import { ensureParseFor } from './symbolic-parse-cache.js';
 import { getGlobalRenderer } from './useBCF.js';
 import { buildGeometryCacheKey, buildOpfsOptionsKey } from './geometryCacheKey.js';
@@ -295,7 +296,10 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
 
     // Populate the source cache before readers can see the restored store and start a worker parse.
     const flatKey = symbolicFlat && sourceFlatKey(dataStore, overlayRtcContextForFrame(geometry.coordinateInfo.wasmRtcFrame));
-    if (symbolicFlat && flatKey) seedSourceFlat(flatKey, symbolicFlat);
+    if (symbolicFlat && flatKey) {
+      if (decodedMeta.symbolicFlatComplete) markFlatParse(symbolicFlat, { kind: 'success' });
+      seedSourceFlat(flatKey, symbolicFlat);
+    }
     setGeometryResult(geometryResult);
     attestAdoptedShards(modelId, { shards: decodedGpu.instancedShards, shardsUploaded: true }, supply);
     publishMetadataAtMark(modelId, dataStore, firstVisible, trace, isStale);

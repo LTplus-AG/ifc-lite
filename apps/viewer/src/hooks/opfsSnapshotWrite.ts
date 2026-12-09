@@ -36,6 +36,7 @@ import { overlayRtcContextFor } from '../lib/overlay-parse/rtc-context.js';
 import { getWholeSourceForWorker, parseSymbolicFlatWithOutcome } from '../lib/overlay-parse/index.js';
 import type { FlatSymbolic } from '../lib/overlay-parse/symbolic-flat.js';
 import { hasSymbolicOwners } from './symbolic-parse-source-key.js';
+import { flatParseCompletion, markFlatParse } from './symbolic-parse-outcomes.js';
 import { sourceFlatKey } from './symbolic-parse-cache-keys.js';
 import { peekSourceFlat, seedSourceFlat } from './symbolic-source-flat-cache.js';
 import { getGlobalRenderer } from './useBCF.js';
@@ -114,13 +115,14 @@ async function resolveSymbolicFlatForSnapshot(dataStore: IfcDataStore): Promise<
   const key = sourceFlatKey(dataStore, rtc);
   if (key) {
     const existing = peekSourceFlat(key);
-    if (existing) return existing;
+    if (existing) return flatParseCompletion(existing).kind === 'success' ? existing : undefined;
   }
   try {
     const parsed = await parseSymbolicFlatWithOutcome(getWholeSourceForWorker({ source: dataStore.source }), false, 'overlay', rtc.frame);
     if (parsed.kind === 'success') {
-      if (key) seedSourceFlat(key, parsed.flat);
-      return parsed.flat;
+      const flat = markFlatParse(parsed.flat, { kind: 'success' });
+      if (key) seedSourceFlat(key, flat);
+      return flat;
     }
   } catch (err) {
     console.warn('[OPFS Cache] symbolic overlay capture skipped:', err);
@@ -233,7 +235,7 @@ export async function writeOpfsColdSnapshot(params: WriteOpfsColdSnapshotParams)
       {
         meshedExpressIds,
         ...(georefFacts !== undefined ? { georefFacts } : {}),
-        ...(symbolicFlat ? { symbolicFlat } : {}),
+        ...(symbolicFlat ? { symbolicFlat, symbolicFlatComplete: true as const } : {}),
       },
     );
 

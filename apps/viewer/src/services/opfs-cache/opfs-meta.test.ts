@@ -192,7 +192,7 @@ describe('OPFS meta.bin, lazy strings, and CSR entity index codecs', () => {
           hasLargeCoordinates: false,
         },
       },
-      { meshedExpressIds: new Uint32Array([100]), symbolicFlat: symbolic },
+      { meshedExpressIds: new Uint32Array([100]), symbolicFlat: symbolic, symbolicFlatComplete: true },
     );
 
     const decoded = decodeOpfsMeta(metaBuf, store.source, () => {}, true);
@@ -212,13 +212,16 @@ describe('OPFS meta.bin, lazy strings, and CSR entity index codecs', () => {
     assert.deepEqual(decoded.dataStore.spatialHierarchy?.byStorey.get(10), [100]);
     assert.deepEqual([...(decoded.meshedExpressIds ?? [])], [100]);
     assert.deepEqual(decoded.symbolicFlat, symbolic);
+    assert.equal(decoded.symbolicFlatComplete, true);
 
     // #12771 / #12979: preserve a hatch background when present and accept older sections without it.
     const legacy = { ...symbolic, fillFlags: new Uint8Array([1]) };
     delete legacy.fillBackground;
     const roundTripSymbolic = (symbolicFlat: FlatSymbolic) =>
       decodeOpfsMeta(encodeOpfsMeta(store, emptyGeometry, { symbolicFlat }), store.source, () => {}, true);
-    assert.deepEqual(roundTripSymbolic(legacy)?.symbolicFlat, legacy);
+    const decodedLegacy = roundTripSymbolic(legacy);
+    assert.deepEqual(decodedLegacy?.symbolicFlat, legacy);
+    assert.equal(decodedLegacy?.symbolicFlatComplete, undefined);
     assert.equal(roundTripSymbolic({ ...symbolic, fillBackground: new Float32Array(3) }), null);
   });
 

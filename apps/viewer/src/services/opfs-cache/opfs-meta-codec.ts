@@ -89,6 +89,7 @@ export interface OpfsMetaExtras {
   meshedExpressIds?: Uint32Array;
   georefFacts?: GeorefFacts | null;
   symbolicFlat?: FlatSymbolic;
+  symbolicFlatComplete?: true;
 }
 
 interface MetaTable {
@@ -106,6 +107,7 @@ interface MetaTable {
   hasGeorefFacts?: true;
   meshedExpressIds?: PayloadRef;
   symbolicFlat?: SerializedFlatSymbolic;
+  symbolicFlatComplete?: true;
   stringsOffsets: PayloadRef;
   stringsData: PayloadRef;
   entities: {
@@ -230,7 +232,7 @@ export function encodeOpfsMeta(store: IfcDataStore, geometry: OpfsGeometrySummar
     ...(deferredEntityIndex ? { deferredEntityIndex } : {}),
     ...(extras && 'georefFacts' in extras ? { hasGeorefFacts: true as const, georefFacts: extras.georefFacts ?? null } : {}),
     ...(meshedExpressIds ? { meshedExpressIds } : {}),
-    ...(symbolicFlat ? { symbolicFlat } : {}),
+    ...(symbolicFlat ? { symbolicFlat, ...(extras?.symbolicFlatComplete ? { symbolicFlatComplete: true } : {}) } : {}),
     stringsOffsets,
     stringsData,
     entities,
@@ -248,6 +250,7 @@ export interface DecodedOpfsMeta {
   hasGeorefFacts: boolean;
   georefFacts?: GeorefFacts | null;
   symbolicFlat?: FlatSymbolic;
+  symbolicFlatComplete?: true;
 }
 
 /**
@@ -365,6 +368,6 @@ export function decodeOpfsMeta(
     ...(meshedExpressIds ? { meshedExpressIds } : {}),
     hasGeorefFacts: table.hasGeorefFacts === true,
     ...(table.hasGeorefFacts ? { georefFacts: table.georefFacts ?? null } : {}),
-    ...(symbolicFlat ? { symbolicFlat } : {}),
+    ...(symbolicFlat ? { symbolicFlat, ...(table.symbolicFlatComplete === true ? { symbolicFlatComplete: true } : {}) } : {}),
   };
 }

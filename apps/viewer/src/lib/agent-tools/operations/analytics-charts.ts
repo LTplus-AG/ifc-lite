@@ -72,7 +72,7 @@ export const analyticsChartOperations = [
   viewerOperation(metadata('charts.clearFocus', 'charts', 'Release native chart selection, owned visibility and 3D color overlay state.', ['selection', 'view'], { type: 'object', properties: { cleared: { type: 'boolean' } }, required: ['cleared'], additionalProperties: false }), emptySchema, (_, c) => { checkpoint(c); c.commit(clearNativeChartSelection); return { cleared: true }; }),
   viewerOperation(metadata('charts.exportSvg', 'charts', 'Await native chart aggregation and ECharts SVG rendering and return the actual SVG artifact.', ['read', 'artifact'], artifactSchema), targetSchema, async (i, c) => {
     const result = await evaluateDashboardChart(dashboard(i.dashboard_id), i.chart_id, c.signal); checkpoint(c);
-    const { renderChartSvg } = await import('@ifc-lite/charts'); checkpoint(c);
+    const { renderChartSvg } = await import('@ifc-lite/charts/render'); checkpoint(c);
     const svg = renderChartSvg({ aggregation: result, width: 1000, height: 600 }); checkpoint(c);
     return c.artifacts.create({ filename: `${sanitizeFilename(result.spec.title, { fallback: 'chart' })}.svg`, mimeType: 'image/svg+xml', data: svg });
   }),

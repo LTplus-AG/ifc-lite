@@ -5,7 +5,7 @@
 import { useEffect, useState } from 'react';
 import { useChanged } from '@/hooks/useChanged';
 import type { InstalledExtensionRecord } from '@ifc-lite/extensions';
-import { useOptionalExtensionHost } from '@/sdk/ExtensionHostProvider.js';
+import { useOptionalExtensionHost } from '@/sdk/extension-host-context.js';
 
 /**
  * Live list of installed extensions. Refreshes whenever the host

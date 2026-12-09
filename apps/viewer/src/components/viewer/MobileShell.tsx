@@ -26,7 +26,7 @@ import { selectHasModelsLoaded } from '@/hooks/model-presence';
 import { mobileCommandPlacement, mobilePanelHost } from '@/lib/layout/form-factor';
 import type { AnalysisExtensionDefinition } from '@/services/analysis-extensions';
 import { ViewportContainer } from './ViewportContainer';
-import { HierarchyPanel } from './HierarchyPanel';
+import { HierarchyPanelHost } from './HierarchyPanelHost';
 import { MobileToolbar } from './MobileToolbar';
 import { useVisualViewportBottomInset } from './MobileBottomSheet';
 import { MobilePanelHost, MobilePaneSlotProvider } from './MobilePanelHost';
@@ -83,7 +83,7 @@ export function MobileShell({ analysisExtension }: { analysisExtension: Analysis
 
           {!leftPanelCollapsed && (
             <MobilePanelHost title={t('shellChrome.layout.hierarchyLabel')} onClose={() => setLeftPanelCollapsed(true)}>
-              <HierarchyPanel />
+              <HierarchyPanelHost />
             </MobilePanelHost>
           )}
 

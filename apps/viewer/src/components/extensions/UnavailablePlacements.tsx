@@ -9,7 +9,7 @@
  */
 
 import { useEffect, useState } from 'react';
-import { useOptionalExtensionHost } from '@/sdk/ExtensionHostProvider';
+import { useOptionalExtensionHost } from '@/sdk/extension-host-context';
 import { useTranslation } from '@/i18n';
 import { unavailablePlacements, type PlacementReason, type UnavailablePlacement } from '@/lib/extensions/slot-placements';
 

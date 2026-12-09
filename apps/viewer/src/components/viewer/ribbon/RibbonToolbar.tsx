@@ -31,7 +31,7 @@ import { ThemeSwitch } from '../ThemeSwitch';
 import { BrandWordmark } from '../BrandMark';
 import { SearchInline } from '../SearchInline';
 import { ExportChangesButton } from '../ExportChangesButton';
-import { ExtensionToolbarSlot } from '@/components/extensions/ExtensionToolbarSlot';
+import { DeferredExtensionToolbarSlot } from '@/components/extensions/DeferredExtensionSlots';
 import { useFileCommands } from '../toolbar/useFileCommands';
 import { FileTab } from './tabs/FileTab';
 import { HomeTab } from './tabs/HomeTab';
@@ -161,7 +161,7 @@ export function RibbonToolbar({ onShowShortcuts }: RibbonToolbarProps = {} as Ri
         </div>
 
         {/* Extension toolbar contributions, right-aligned beside search. */}
-        <ExtensionToolbarSlot slot="toolbar.right" />
+        <DeferredExtensionToolbarSlot slot="toolbar.right" />
 
         {/* Export modified IFC… — pending-mutation affordance must stay visible
             regardless of the active tab or collapse state. */}

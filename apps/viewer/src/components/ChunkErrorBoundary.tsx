@@ -89,6 +89,9 @@ const CHUNK_LABEL_KEYS = {
   'Structural derivation': 'commandPalette.tool.deriveStructural.label',
   'Viewer help': 'keyboardShortcuts.header.title',
   "What's New tab": 'keyboardShortcuts.tabs.whatsNew',
+  'Hierarchy panel': 'hierarchy.panel.title',
+  'Settings': 'settings.title',
+  'Libraries': 'searchModal.library.title',
 } as const satisfies Record<string, TranslationKey>;
 
 type ChunkLabel = keyof typeof CHUNK_LABEL_KEYS;

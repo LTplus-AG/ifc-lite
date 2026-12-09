@@ -21,6 +21,7 @@ pub(super) struct PrepassColumns {
 impl PrepassColumns {
     /// `has_layer_set` is the caller's layer-set gate; an ungated file ships an
     /// EMPTY index, as `get_or_build_material_layer_index` does.
+    #[inline(never)]
     pub(super) fn build(
         content: &[u8],
         prepass_spans: &ifc_lite_processing::prepass::PrepassSpans,
@@ -92,12 +93,22 @@ pub(super) fn emit_columns(
         decoder,
     );
     api.collect_pipeline_refusals(decoder);
-    // #1623 Phase 3 don't-bake plan: the RepresentationMap ids an IfcMappedItem
-    // instantiates >= 2 times, tallied from the SAME spans (no extra scan). The
-    // batch path arms its router with these so a repeated single-solid mapped
-    // source materializes once per batch and the rest ride as shard instances.
+    let columns_event = columns_to_js_object(&type_plan, &material_layers, key_plan_capped);
+    crate::api::set_js_prop(&columns_event, "type", &"prepass-columns".into());
+    crate::js_catch::call1(on_event, &JsValue::NULL, &columns_event.into())?;
+
+    Ok(type_plan)
+}
+
+/// Serialize `PrepassColumns` into the canonical JS wire object shared by
+/// whole-file and sparse pre-pass paths so the two cannot drift.
+#[inline(never)]
+pub(super) fn columns_to_js_object(
+    type_plan: &ifc_lite_processing::discovery::TypeGeometryPlan,
+    material_layers: &ifc_lite_geometry::MaterialLayerIndex,
+    key_plan_capped: bool,
+) -> js_sys::Object {
     let mapped_instance_plan = type_plan.browser_instance_sources();
-    // Model-wide counts, parallel to the plan (the global plan's gate).
     let mapped_instance_counts = type_plan.browser_instance_counts();
     let material_layer_flat = material_layers.to_flat();
 
@@ -108,7 +119,6 @@ pub(super) fn emit_columns(
         .collect();
     let type_ids_arr: Vec<u32> = type_plan.instantiated_type_ids.iter().copied().collect();
     let columns_event = js_sys::Object::new();
-    crate::api::set_js_prop(&columns_event, "type", &"prepass-columns".into());
     crate::api::set_js_prop(
         &columns_event,
         "referencedRepmaps",
@@ -169,7 +179,5 @@ pub(super) fn emit_columns(
         "mliLayerThicknesses",
         &js_sys::Float64Array::from(&material_layer_flat.layer_thicknesses[..]),
     );
-    crate::js_catch::call1(on_event, &JsValue::NULL, &columns_event.into())?;
-
-    Ok(type_plan)
+    columns_event
 }

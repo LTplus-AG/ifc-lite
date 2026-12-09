@@ -459,19 +459,27 @@ test('#13016 reports an unavailable inline IFCx point cloud on the active viewpo
       'points::array': { positions: [[0, 1, 2], [3, 4, 5]] },
     } }],
   };
-  await page.route((url) => url.pathname === '/test-inline-scan.ifcx', (route) => route.fulfill({ json: scan }));
-  // Keep the app open to observe what it reports when its automatic reload
+  // Warm normal IFCx ingestion and the mesh renderer before faulting newly
+  // requested feature JS. The production bundler can rename those chunks.
+  await page.goto('/?model=/samples/hello-wall.ifcx');
+  await page.waitForFunction(() => {
+    const state = globalThis.__ifc_lite_viewer_store__?.getState();
+    return !state?.loading && [...(state?.models.values() ?? [])]
+      .some((model) => (model.geometryResult?.meshes.length ?? 0) > 0);
+  }, undefined, { timeout: 120_000 });
+  // Keep the app open to observe the error after its automatic reload
   // allowance has already been spent on this deployment.
-  await page.addInitScript(() => sessionStorage.setItem('ifclite:chunk-skew-reload-ts', String(Date.now())));
-  const rendererChunk = /\/assets\/renderer-[\w-]{8}\.js$/;
-  await page.route(rendererChunk, (route) => route.abort());
-  await Promise.all([
-    page.waitForEvent('requestfailed', (request) => rendererChunk.test(request.url())),
-    page.goto('/?model=/test-inline-scan.ifcx'),
-  ]);
+  await page.evaluate(() => sessionStorage.setItem('ifclite:chunk-skew-reload-ts', String(Date.now())));
+  await page.route(/\/assets\/[^/]+\.js$/, (route) => route.abort());
+  await page.locator('#file-input-add').setInputFiles({
+    name: 'inline-scan.ifcx',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(scan)),
+  });
   await expect(page.getByText('Could not display the inline IFCx point cloud.', { exact: true })).toBeVisible();
   expect(await page.evaluate(() => {
-    const [model] = globalThis.__ifc_lite_viewer_store__.getState().models.values();
+    const state = globalThis.__ifc_lite_viewer_store__.getState();
+    const model = [...state.models.values()].find((model) => model.name === 'inline-scan.ifcx');
     return model?.geometryResult?.pointClouds?.[0]?.chunk.pointCount;
   })).toBe(2);
   await expect(page.locator('[data-viewport] canvas').first()).toBeVisible();

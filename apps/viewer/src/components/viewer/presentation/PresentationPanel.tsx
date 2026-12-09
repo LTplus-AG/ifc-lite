@@ -48,7 +48,7 @@ import {
 import { getSmartBasketInputFromStore, isBasketIsolationActiveFromStore } from '@/store/basketVisibleSet';
 import { playNativePresentation, stopPresentationPlayback, usePresentationPlayback } from '@/lib/presentation/playback';
 import { selectHasModel } from '@/hooks/model-presence';
-import { RenderVideoExportDialog } from '../RenderStillExportDialog';
+import { RenderVideoExportCommand } from '../RenderStillExportCommand';
 import { PresentationViewCard } from './PresentationViewCard';
 
 export function PresentationPanel() {
@@ -256,7 +256,7 @@ export function PresentationPanel() {
           >
             {playingAll ? <Square className="h-4 w-4" /> : <Play className="h-4 w-4" />}
           </IconButton>
-          <RenderVideoExportDialog surface="presentation_panel" trigger={
+          <RenderVideoExportCommand surface="presentation_panel" trigger={
             <IconButton type="button" variant="outline" size="icon-sm" disabled={!hasModel || !basketViews.some((view) => view.viewpoint)}
               label={t('exportCommands.renderVideo.menuLabel')}>
               <Clapperboard className="h-4 w-4" />

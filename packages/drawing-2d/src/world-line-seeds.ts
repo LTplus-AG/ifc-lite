@@ -27,7 +27,7 @@
 
 import type { DrawingLine, Point2D, SectionPlaneConfig, Vec3 } from './types.js';
 import { EPSILON, point2DDistance } from './math.js';
-import { projectPointForPlane, signedDepth } from './projection-bands.js';
+import { projectPointForPlane, signedDepth } from './projection-depth.js';
 
 /** A world-space segment to be drawn, with its source element metadata. */
 export interface WorldLineSeed {

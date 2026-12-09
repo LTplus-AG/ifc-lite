@@ -15,7 +15,7 @@
 
 import { describe, it, expect } from 'vitest';
 import type { MeshData } from '@ifc-lite/geometry';
-import { Drawing2DGenerator, generateFloorPlan } from './drawing-generator.js';
+import { Drawing2DGenerator, generateFloorPlan, type GeneratorOptions } from './drawing-generator.js';
 import { projectTo2D } from './math.js';
 import type {
   DrawingLine,
@@ -506,5 +506,47 @@ describe('generateFloorPlan() storey-relative cut (#10931)', () => {
   it('still takes a render-frame Y as a number', async () => {
     const drawing = await generateFloorPlan([boxMesh(1, [0, 0, 0], [4, 1.5, 0.2])], 1.2, { useGPU: false, includeHiddenLines: false });
     expect(drawing.cutPolygons.map((p) => p.entityId)).toEqual([1]);
+  });
+});
+
+describe('DrawingSession hidden-line raster pixel size pass-through (#12764)', () => {
+  const wall = boxMesh(1, [0, 0, -5.2], [50, 3, -5]);
+  const farSpanAnchor = boxMesh(3, [99, 0, -7.2], [100, 3, -7]);
+  const clearEdge: DrawingLine = {
+    line: { start: { x: 50.04, y: 0.5 }, end: { x: 50.04, y: 2.5 } },
+    category: 'projection',
+    visibility: 'visible',
+    entityId: 99,
+    ifcType: 'IfcWindow',
+    modelIndex: 0,
+    depth: 7,
+  };
+
+  async function runSession(extraOptions: Partial<GeneratorOptions> = {}) {
+    const generator = new Drawing2DGenerator();
+    await generator.initialize();
+    const config = sectionConfig({ axis: 'z', position: 0, flipped: false });
+    const session = generator.beginDrawing(config, {
+      ...GEN_OPTIONS,
+      extraLines: [clearEdge],
+      ...extraOptions,
+    });
+    const meshes = [wall, farSpanAnchor];
+    await session.addGeometry(meshes);
+    const needs = session.endGeometry();
+    expect(needs.depthRaster).toBe(true);
+    session.addOcclusion(meshes);
+    return session.finish();
+  }
+
+  it('keeps the 1024 px default when omitted and forwards maxPixelSize and maxPixels when provided', async () => {
+    const defaultDrawing = await runSession();
+    expect(projectionLinesOf(defaultDrawing.lines, 99).map((l) => l.visibility)).toEqual(['hidden']);
+
+    const fineDrawing = await runSession({ maxPixelSize: 0.03 });
+    expect(projectionLinesOf(fineDrawing.lines, 99).map((l) => l.visibility)).toEqual(['visible']);
+
+    const cappedDrawing = await runSession({ maxPixelSize: 0.03, maxPixels: 1000 });
+    expect(projectionLinesOf(cappedDrawing.lines, 99).map((l) => l.visibility)).toEqual(['hidden']);
   });
 });

@@ -6,7 +6,7 @@
 //! `findLengthUnitReference(normalizeMapUnitName(symbol))` names one of the
 //! project's length units; everything else is written `$`, except that an
 //! edited member whose edit named no unit keeps its source `Unit` reference
-//! (`edited_source_member_units`). Ported as-is so the two writers agree.
+//! (`read_source_members`). Ported as-is so the two writers agree.
 
 use super::jsval::JsVal;
 use super::source::Source;

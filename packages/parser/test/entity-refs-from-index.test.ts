@@ -13,7 +13,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { buildEntityRefsFromIndex } from '../src/entity-refs-from-index.js';
+import { buildEntityColumnsFromIndex, buildEntityRefsFromIndex } from '../src/entity-refs-from-index.js';
 
 const SOURCE = ["#10=IFCWALL('a',$);", '#2=IFCSLAB($);', '#7=IFCWALL($);'].join('\n');
 const src = new TextEncoder().encode(SOURCE);
@@ -177,5 +177,35 @@ describe('buildEntityRefsFromIndex', () => {
     expect(
       buildEntityRefsFromIndex(src, new Uint32Array(0), new Uint32Array(0), new Uint32Array(0)),
     ).toEqual([]);
+  });
+});
+
+describe('buildEntityColumnsFromIndex shared columns', () => {
+  // 100k+ rows from shared memory is where the opt-in borrows or allocates shared columns; without it the
+  // output must be owned copies, as before the opt-in existed.
+  const n = 100_000;
+  const record = '#1=IFCWALL($);\n';
+  const sab = new SharedArrayBuffer(n * record.length);
+  const bytes = new Uint8Array(sab);
+  const sabU32 = (fill: (i: number) => number) => {
+    const out = new Uint32Array(new SharedArrayBuffer(n * 4));
+    for (let i = 0; i < n; i++) out[i] = fill(i);
+    return out;
+  };
+  const enc = new TextEncoder();
+  for (let i = 0; i < n; i++) bytes.set(enc.encode(record), i * record.length);
+  const ids = sabU32((i) => i + 1);
+  const starts = sabU32((i) => i * record.length);
+  const lengths = sabU32(() => record.length - 1);
+
+  it('returns owned columns by default and shared ones only with shareColumns', () => {
+    const owned = buildEntityColumnsFromIndex(bytes, ids, starts, lengths);
+    for (const col of [owned.expressIds, owned.byteOffsets, owned.byteLengths]) {
+      expect(col.buffer instanceof SharedArrayBuffer).toBe(false);
+    }
+    const shared = buildEntityColumnsFromIndex(bytes, ids, starts, lengths, undefined, true);
+    expect(shared.expressIds.buffer instanceof SharedArrayBuffer).toBe(true);
+    expect([...shared.expressIds.subarray(0, 3)]).toEqual([...owned.expressIds.subarray(0, 3)]);
+    expect(shared.typeStrings).toEqual(owned.typeStrings);
   });
 });

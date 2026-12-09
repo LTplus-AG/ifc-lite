@@ -107,6 +107,7 @@ export const sharedCommandsDe = {
   "classVisibility.spatialZones.description": "Bruttoflächenvolumen (IfcSpatialZone)",
   "classVisibility.openings.label": "Öffnungen",
   "classVisibility.openings.description": "Aussparungen für Türen und Fenster",
+  "classVisibility.openings.note": "Ohne Wirkung auf 2D-Grundrisse und -Schnitte; sie zeichnen Öffnungselemente nie.",
   "classVisibility.virtualElements.label": "Virtuelle Bauteile",
   "classVisibility.virtualElements.description": "Nicht-physische Grenzen und Freiräume",
   "classVisibility.site.label": "Gelände",

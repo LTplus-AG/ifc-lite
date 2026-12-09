@@ -21,6 +21,8 @@ export const ribbonToolbarRu = {
   "ribbon.commandsShortcut": "Ctrl+K",
   "ribbon.infoTooltip": "Информация (?)",
   "ribbon.expand": "Развернуть ленту",
+  "ribbon.scrollStart": "Прокрутить ленту назад",
+  "ribbon.scrollEnd": "Показать другие команды",
   "ribbon.collapse": "Свернуть ленту",
   "ribbon.notice.message": "На ленте сохранены те же команды, сгруппированные по задачам.",
   "ribbon.notice.showTour": "Показать, что переместилось",

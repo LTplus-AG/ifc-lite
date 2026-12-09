@@ -19,7 +19,7 @@
 
 import { useEffect } from 'react';
 import type { ActionIntent, ActionParams } from '@ifc-lite/extensions';
-import { useOptionalExtensionHost } from '@/sdk/ExtensionHostProvider';
+import { useOptionalExtensionHost } from '@/sdk/extension-host-context';
 import { useViewerStore } from '@/store';
 import { modelSourceTag } from '@/lib/model-source-format';
 import type { FederatedModel } from '@/store/types';

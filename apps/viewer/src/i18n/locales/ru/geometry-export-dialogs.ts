@@ -164,7 +164,12 @@ export const geometryExportDialogsRu = {
   "geometryExport.renderStill.height": "Высота (пкс)",
   "geometryExport.renderStill.alpha": "Прозрачный фон",
   "geometryExport.renderStill.alphaSky": "Небо заполняет фон изображения.",
-  "geometryExport.renderStill.samples": "{samples} сэмплов на пиксель, по настройке качества рендера.",
+  "geometryExport.renderStill.samples": {
+    one: "{samples} сэмпл на пиксель, по настройке качества рендера.",
+    few: "{samples} сэмпла на пиксель, по настройке качества рендера.",
+    many: "{samples} сэмплов на пиксель, по настройке качества рендера.",
+    other: "{samples} сэмпла на пиксель, по настройке качества рендера.",
+  },
   "geometryExport.renderStill.problem.tooSmall": "Ширина и высота должны быть целыми числами не меньше {min} пикселей.",
   "geometryExport.renderStill.problem.tooWide": "Этот GPU рендерит не больше {max} пикселей по стороне.",
   "geometryExport.renderStill.problem.tooManyPixels": "Этот GPU рендерит не больше {max} мегапикселей.",

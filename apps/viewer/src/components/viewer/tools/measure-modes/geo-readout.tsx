@@ -76,7 +76,7 @@ export function useProjectedLatLon(
   point: Vec3Like | null,
   anchor: AnchorGeoreference | null,
 ): LatLon | null {
-  const [latLon, setLatLon] = useState<LatLon | null>(null);
+  const [resolvedLatLon, setResolvedLatLon] = useState<{ key: string; value: LatLon | null } | null>(null);
   const heightsAreEllipsoidal = useViewerStore((s) => s.cesiumHeightsAreEllipsoidal);
   const coordinateInfo = anchor?.eff.coordinateInfo ?? anchor?.coordinateInfo;
   // A frame depends on every conversion coefficient and the actual geometry
@@ -103,16 +103,9 @@ export function useProjectedLatLon(
   [frameKey]);
   const key = point && anchor ? JSON.stringify([frameKey, point, anchor.originViewer]) : '';
 
+  // Never show the previous point's coordinates under the current label.
   useEffect(() => {
-    if (!point || !anchor || !frame) {
-      setLatLon(null);
-      return;
-    }
-    // Drop the PREVIOUS point's lat/lon before the async hop. Without this the
-    // readout keeps showing the last resolved coordinates while the new ones
-    // are in flight — a stale position under a fresh label, which is worse
-    // than a momentarily absent row.
-    setLatLon(null);
+    if (!point || !anchor || !frame || !key) return;
     let cancelled = false;
     void frame.then(async (resolved) => {
       if (!resolved) return null;
@@ -124,10 +117,10 @@ export function useProjectedLatLon(
       return reprojectPointToLatLon(projected.eastings, projected.northings,
         anchor.eff.projectedCRS, anchor.eff.lengthUnitScale);
     }).then((r) => {
-      if (!cancelled) setLatLon(r);
+      if (!cancelled) setResolvedLatLon({ key, value: r });
     }).catch((error: unknown) => {
       console.warn('[measure] picked-point reprojection failed', error);
-      if (!cancelled) setLatLon(null);
+      if (!cancelled) setResolvedLatLon({ key, value: null });
     });
     return () => {
       cancelled = true;
@@ -137,5 +130,5 @@ export function useProjectedLatLon(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
-  return latLon;
+  return key && resolvedLatLon?.key === key ? resolvedLatLon.value : null;
 }

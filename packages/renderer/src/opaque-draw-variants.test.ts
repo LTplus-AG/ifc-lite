@@ -101,6 +101,19 @@ describe('OpaqueDrawVariants', () => {
     assert.equal(created.length, 2);
   });
 
+  it('serializes async twin compilation so one compile is in flight at a time', async () => {
+    const { device, created, settle } = fakeDevice();
+    const variants = new OpaqueDrawVariants(device, 'src', bases);
+    assert.equal(variants.get('flat', fast), null);
+    assert.equal(variants.get('quantized', fast), null);
+    assert.equal(variants.get('instanced', fast), null);
+    assert.equal(created.length, 1, 'second and third kinds wait until the in-flight compile lands');
+    settle[0]!.resolve({ label: 'flat-fast' } as unknown as GPURenderPipeline);
+    await Promise.resolve();
+    assert.equal(variants.get('quantized', fast), null);
+    assert.equal(created.length, 2, 'next kind compiles once the first finishes');
+  });
+
   it('keeps the base for good when a backend rejects the twin, and after destroy', async () => {
     const { device, created, settle } = fakeDevice();
     const variants = new OpaqueDrawVariants(device, 'src', bases);

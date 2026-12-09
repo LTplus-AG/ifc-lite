@@ -210,7 +210,7 @@ function RenderExportDialog({ surface, trigger, video = false }: RenderExportDia
     </> : <Checkbox checked={alpha} disabled={sky || isExporting} onCheckedChange={setAlpha}
       label={t('geometryExport.renderStill.alpha')} description={sky ? t('geometryExport.renderStill.alphaSky') : undefined} />}
     <p className="text-sm text-muted-foreground">
-      {t('geometryExport.renderStill.samples', { samples: String(PHOTOREAL_QUALITY_PRESETS[settings.quality].samples) })}
+      {t('geometryExport.renderStill.samples', { samples: PHOTOREAL_QUALITY_PRESETS[settings.quality].samples, count: PHOTOREAL_QUALITY_PRESETS[settings.quality].samples })}
     </p>
     {/* Mounted before the first status, so screen readers announce it. */}
     <p className="sr-only" aria-live="polite">{isExporting ? stage : ''}</p>

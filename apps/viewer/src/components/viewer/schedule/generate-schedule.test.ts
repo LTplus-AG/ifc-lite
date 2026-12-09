@@ -242,6 +242,51 @@ describe('empty / degenerate inputs', () => {
   });
 });
 
+describe('#13128 dates a date string cannot carry', () => {
+  const generate = (startDate: string, daysPerGroup = 5, lagDays = 0) =>
+    generateScheduleFromSpatialHierarchy(buildMockStore(), { ...DEFAULT_OPTIONS, startDate, daysPerGroup, lagDays });
+
+  function assertOutOfRange(preview: ReturnType<typeof generate>) {
+    assert.strictEqual(preview.datesOutOfRange, true);
+    assert.strictEqual(preview.empty, true);
+    assert.strictEqual(preview.extraction.tasks.length, 0);
+  }
+
+  it('flags a 5-digit start year instead of laying out NaN dates', () => {
+    assertOutOfRange(generate('20261-12-08T08:00:00'));
+  });
+
+  it('flags a local finish that lands past year 9999', () => {
+    assertOutOfRange(generate('9999-06-01T08:00:00', 365));
+    assertOutOfRange(generate('2024-05-01T08:00:00', 5, 1e9));
+  });
+
+  it('flags a zoned finish past the Date range instead of throwing', () => {
+    assertOutOfRange(generate('2024-05-01T00:00:00Z', 1e12));
+  });
+
+  it('flags a zoned or date-only finish past year 9999 instead of writing +010000', () => {
+    assertOutOfRange(generate('9999-06-01T08:00:00Z', 365));
+    assertOutOfRange(generate('9999-06-01', 365));
+  });
+
+  it('flags a start before year 0000 even when the finish is in range', () => {
+    assertOutOfRange(generate('-000001-01-01T08:00:00', 365));
+  });
+
+  it('flags an expanded-year start that would be copied into the work schedule as written', () => {
+    assertOutOfRange(generate('+002024-05-01T08:00:00'));
+    assertOutOfRange(generate('+002024-05-01'));
+  });
+
+  it('every task date of an accepted layout parses', () => {
+    const preview = generate('9999-01-01T08:00:00', 30);
+    assert.strictEqual(preview.datesOutOfRange, undefined);
+    const dates = [preview.finishDate, ...preview.extraction.tasks.flatMap(t => [t.taskTime?.scheduleStart, t.taskTime?.scheduleFinish])];
+    for (const date of dates) assert.ok(Number.isFinite(Date.parse(date ?? '')), String(date));
+  });
+});
+
 describe('deterministic globalIds', () => {
   it('re-running against the same model produces identical task IDs', () => {
     const a = generateScheduleFromSpatialHierarchy(buildMockStore(), DEFAULT_OPTIONS);
@@ -443,5 +488,12 @@ describe('toLocalIso', () => {
   it('emits a stable zero-padded local-timezone ISO string', () => {
     const d = new Date(2024, 4, 1, 8, 5, 9); // May 1, 08:05:09
     assert.strictEqual(toLocalIso(d), '2024-05-01T08:05:09');
+  });
+
+  it('pads years below 1000 so the string parses back', () => {
+    const d = new Date(2024, 4, 1, 8, 0, 0);
+    d.setFullYear(50);
+    assert.strictEqual(toLocalIso(d), '0050-05-01T08:00:00');
+    assert.strictEqual(new Date(toLocalIso(d)).getTime(), d.getTime());
   });
 });

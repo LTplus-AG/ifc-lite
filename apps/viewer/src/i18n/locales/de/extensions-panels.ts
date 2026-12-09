@@ -80,6 +80,7 @@ export const extensionsPanelsDe = {
   "extensionsPanels.capabilityReview.capability.exportCreate": "Eine herunterladbare Datei im angegebenen Format erzeugen.",
   "extensionsPanels.capabilityReview.capability.storageLocal": "Lokalen Speicher je Erweiterung lesen und schreiben.",
   "extensionsPanels.capabilityReview.capability.networkFetch": "URLs abrufen, die dem angegebenen Hostmuster entsprechen.",
+  "extensionsPanels.capabilityReview.capability.semanticEvaluate": "Begrenzte hostseitige SPARQL- und SHACL-Regelprüfung für von der Erweiterung bereitgestellte RDF-Datensätze ausführen.",
   "extensionsPanels.capabilityReview.capability.commandInvoke": "Befehle anderer Erweiterungen aufrufen, die dem angegebenen ID-Muster entsprechen.",
   "extensionsPanels.capabilityReview.capability.uiDock": "Bereiche zu den vorgesehenen Andockplätzen hinzufügen.",
   "extensionsPanels.capabilityReview.capability.uiToolbar": "Schaltflächen zur Werkzeugleiste hinzufügen.",

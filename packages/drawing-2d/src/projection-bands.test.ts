@@ -5,15 +5,8 @@
 import { describe, expect, it } from 'vitest';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { SectionPlaneConfig, ProfileEntry } from './types.js';
-import {
-  classifyDepthRange,
-  classifySegmentBand,
-  signedDepth,
-  signedAxisDepth,
-  bandVisibility,
-  getViewDirectionForPlane,
-  outlineToProjectionLines,
-} from './projection-bands.js';
+import { classifyDepthRange, classifySegmentBand, bandVisibility, outlineToProjectionLines } from './projection-bands.js';
+import { signedDepth, signedAxisDepth, getViewDirectionForPlane } from './projection-depth.js';
 import type { MeshOutline2D } from './types.js';
 import { projectProfiles } from './profile-projector.js';
 import { EdgeExtractor } from './edge-extractor.js';

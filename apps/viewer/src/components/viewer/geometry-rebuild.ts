@@ -5,6 +5,7 @@ import type { SceneContents } from '@ifc-lite/renderer';
 import type { MeshData } from '@ifc-lite/geometry';
 import { supersedeReleasedReplays } from '@/lib/geometry-backing/released-scene-replay';
 import { noteSceneGeometry } from '@/lib/released-mesh-provenance';
+import { hasActiveDirectSnapshotOwner } from './sceneSnapshotOwnership.js';
 
 // Non-federated default: only the primary model (modelIndex 0, what
 // `addInstancedShard` has always defaulted new templates to) survives a
@@ -28,15 +29,24 @@ export function reshapeSceneKeepingPresentInstanced(
   geometry: readonly MeshData[],
   appearanceSourceGeometry?: readonly MeshData[],
 ): void {
-  const present = presentInstancedModelIndices ?? DEFAULT_PRESENT_INSTANCED_MODEL_INDICES;
+  const basePresent = presentInstancedModelIndices ?? DEFAULT_PRESENT_INSTANCED_MODEL_INDICES;
+  const present = hasActiveDirectSnapshotOwner() && !basePresent.has(0) ? new Set([...basePresent, 0]) : basePresent;
   supersedeReleasedReplays(); // a replay in flight must not upload into the reshaped scene (#10264)
   noteSceneGeometry(geometry); // and a released device recovery rebuilds what the scene draws
   if (scene.clearFlatGeometryForRebuild) scene.clearFlatGeometryForRebuild(geometry, present, appearanceSourceGeometry);
   else scene.clearFlatGeometry();
+  pruneRemovedInstancedModels(scene, present);
+}
+
+/** Tear down instanced templates for models no longer present while preserving an active direct snapshot's model 0. */
+export function pruneRemovedInstancedModels(
+  scene: Pick<SceneContents, 'getInstancedModelIndices' | 'removeInstancedTemplatesForModel'>,
+  presentInstancedModelIndices: ReadonlySet<number> | undefined,
+): void {
+  const basePresent = presentInstancedModelIndices ?? DEFAULT_PRESENT_INSTANCED_MODEL_INDICES;
+  const present = hasActiveDirectSnapshotOwner() && !basePresent.has(0) ? new Set([...basePresent, 0]) : basePresent;
   for (const modelIndex of scene.getInstancedModelIndices()) {
-    if (!present.has(modelIndex)) {
-      scene.removeInstancedTemplatesForModel(modelIndex);
-    }
+    if (!present.has(modelIndex)) scene.removeInstancedTemplatesForModel(modelIndex);
   }
 }
 

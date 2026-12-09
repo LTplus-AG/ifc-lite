@@ -139,6 +139,7 @@ export const sharedCommandsEn = {
   'classVisibility.spatialZones.description': 'Gross-area volumes (IfcSpatialZone)',
   'classVisibility.openings.label': 'Openings',
   'classVisibility.openings.description': 'Door & window voids',
+  'classVisibility.openings.note': 'No effect on 2D plans and sections, which never draw opening elements.',
   'classVisibility.virtualElements.label': 'Virtual Elements',
   'classVisibility.virtualElements.description': 'Non-physical boundaries & clearance volumes',
   'classVisibility.site.label': 'Site',

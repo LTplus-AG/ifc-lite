@@ -14,6 +14,7 @@ import type { IfcSchemaVersion } from './schema-converter.js';
 import { convertStepLine } from './schema-converter.js';
 import { StyleFlatten, convertStepLineFlattening } from './schema-style-flatten.js';
 import { placeEachObjectOnce } from './schema-ifc2x3-placements.js';
+import { list as ifc2x3List, numbers as ifc2x3Numbers, refId as ifc2x3RefId } from './schema-ifc2x3-records.js';
 
 interface Case { why: string; from: IfcSchemaVersion; to: IfcSchemaVersion; records: string[]; expect: string[] }
 
@@ -67,6 +68,17 @@ describe('IfcGridPlacement across IFC4X3 matches the shared vectors (#9026 item 
 
   it('reshapes the record without the pre-pass as well, so no caller writes the old layout', () => {
     expect(convertStepLine('#40=IFCGRIDPLACEMENT(#30,$);', 'IFC4', 'IFC4X3')).toBe('#40=IFCGRIDPLACEMENT($,#30,$);');
+  });
+
+  it('reads comment-prefixed axis lists in grid frames and IFC2X3 record helpers (#12740)', () => {
+    const commentedG = "#20=IFCGRID('2$abcdefghijklmnopqrst1',$,$,$,$,#10,$,/* c */(/* a */#1)/* d */,/* c */(/* b */#2)/* d */,$,.NOTDEFINED.);";
+    const commentedI = '#30=IFCVIRTUALGRIDINTERSECTION(/* c */(/* a */#1,/* b */#2)/* d */,(0.,0.,0.));';
+    const styles = StyleFlatten.fromRecords([commentedG, commentedI]);
+    expect(styles.apply('#40=IFCGRIDPLACEMENT(#30,$);')).toBe('#40=IFCGRIDPLACEMENT(#10,#30,$);');
+
+    expect(ifc2x3List('/* c */(/* a */1.,/* b */2.)/* d */')).toEqual(['/* a */1.', '/* b */2.']);
+    expect(ifc2x3Numbers('/* c */(/* a */1.,/* b */2.)/* d */', 2, 3)).toEqual([1, 2]);
+    expect(ifc2x3RefId('/* a */#1')).toBe(1);
   });
 });
 

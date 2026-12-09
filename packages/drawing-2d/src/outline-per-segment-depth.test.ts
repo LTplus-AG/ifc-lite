@@ -9,10 +9,17 @@
  * classified as hidden instead of solid.
  */
 
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { DrawingLine, MeshOutline2D, SectionAxis, SectionConfig } from './types.js';
-import { Drawing2DGenerator, createSectionConfig } from './drawing-generator.js';
+import { Drawing2DGenerator } from './drawing-generator.js';
+import { createSectionConfig } from './section-config.js';
 import { outlineToProjectionLines } from './projection-bands.js';
 import { projectTo2D } from './math.js';
 
@@ -720,5 +727,47 @@ describe('outline per-segment depth (#12702)', () => {
     );
     expect(lines).toHaveLength(4);
     expect(lines.every((l) => l.depth === 9.5 && l.depthEnd === undefined)).toBe(true);
+  });
+
+  it('typechecks OutlineDepthIndex under TS7 without TS7022 on grid bucket lookup', () => {
+    const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+    const pkgName = `@typescript/typescript-${process.platform}-${process.arch}`;
+    const req = createRequire(realpathSync(path.join(repoRoot, 'node_modules', 'typescript-7', 'package.json')));
+    const platformPkg = req.resolve(`${pkgName}/package.json`);
+    const ts7 = path.join(path.dirname(platformPkg), 'lib', process.platform === 'win32' ? 'tsc.exe' : 'tsc');
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'ts7-outline-depth-'));
+    try {
+      writeFileSync(
+        path.join(dir, 'geometry.d.ts'),
+        'export interface MeshData { positions: Float32Array; indices: Uint32Array; origin?: [number, number, number]; }\n',
+      );
+      writeFileSync(
+        path.join(dir, 'tsconfig.json'),
+        JSON.stringify({
+          compilerOptions: {
+            strict: true,
+            noEmit: true,
+            target: 'ES2022',
+            module: 'ESNext',
+            moduleResolution: 'bundler',
+            skipLibCheck: true,
+            paths: { '@ifc-lite/geometry': ['./geometry.d.ts'] },
+          },
+          files: [path.join(repoRoot, 'packages/drawing-2d/src/outline-depth.ts')],
+        }),
+      );
+      const result = spawnSync(ts7, ['--noEmit', '--pretty', 'false', '-p', path.join(dir, 'tsconfig.json')], {
+        encoding: 'utf8',
+      });
+      expect(result.error).toBeUndefined();
+      // Keep raw tsc diagnostic lines out of the failure banner so the revert
+      // oracle sees this as a test assertion failure rather than a test-file
+      // compilation error.
+      const diagnostics = result.stdout.trim().split(/\r?\n/).filter(Boolean);
+      expect(result.status, `TS7 exited ${result.status} with ${diagnostics.length} diagnostic(s)`).toBe(0);
+      expect(diagnostics.length).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

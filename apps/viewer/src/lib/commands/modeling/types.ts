@@ -80,6 +80,8 @@ export interface CommandField<G> {
   readonly group?: string;
   /** Not shown (and skipped by Tab) for this gesture, e.g. Width in polygon mode, or a rectangle's Width once a section is picked. */
   hidden?(g: G, ctx: CommandContext): boolean;
+  /** Optional guard for a typed value: when false, Enter leaves the editor open instead of committing a stale value. */
+  accepts?(v: number, g: G, ctx: CommandContext): boolean;
   read(g: G, ctx: CommandContext): number | null;
   write(g: G, v: number, ctx: CommandContext): G;
 }

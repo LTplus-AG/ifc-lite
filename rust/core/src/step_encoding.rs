@@ -52,6 +52,13 @@ pub fn is_page_quote_operand(bytes: &[u8], pos: usize) -> bool {
     pos >= 3 && bytes[pos - 1] == b'\\' && bytes[pos - 2] == b'S' && bytes[pos - 3] == b'\\'
 }
 
+/// Offset of the next `#` (entity reference start) or `'` (STEP string literal
+/// start) in `bytes`, using SIMD `memchr2`.
+#[inline(always)]
+pub fn find_ref_or_quote(bytes: &[u8]) -> Option<usize> {
+    memchr::memchr2(b'#', b'\'', bytes)
+}
+
 /// Index just past the apostrophe closing the STEP string literal whose
 /// opening apostrophe is at `open`, or `None` when it never closes (#7589).
 ///

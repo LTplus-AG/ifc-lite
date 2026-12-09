@@ -79,6 +79,17 @@ const CSV_LABEL_KEYS: Record<CsvExportType, TranslationKey> = {
   spatial: 'commandPalette.export.csvSpatial.label',
 };
 
+function exportDefinitionForPaletteId(id: string) {
+  if (!id.startsWith('export:')) return;
+  const sourceId = id.startsWith('export:csv-') ? 'csv' : id.slice(7);
+  return EXPORT_COMMANDS.find((entry) => entry.id === sourceId);
+}
+
+export function isPaletteExportOffered(id: string): boolean {
+  const definition = exportDefinitionForPaletteId(id);
+  return definition !== undefined && isExportCommandAvailable(definition);
+}
+
 /**
  * Register the toolbar's existing export definitions for shared command
  * surfaces. The toolbar registry remains the source of formats, order,
@@ -141,13 +152,10 @@ export function buildExportCommands(
     checkAvailability: exporter.checkAvailability,
     action: () => runExport({ id: 'extension', key: exporter.key }),
   }));
-  // A registry row whose feature is off (a Render still without Render mode) is not offered.
-  const hidden = new Set(EXPORT_COMMANDS.filter((entry) => !isExportCommandAvailable(entry)).map((entry) => `export:${entry.id}`));
-  const registryRows = EXPORT_SURFACE_COMMANDS.filter((command) => !hidden.has(command.id)).map((command) => {
+  const registryRows = EXPORT_SURFACE_COMMANDS.filter((command) => isPaletteExportOffered(command.id)).map((command) => {
     const row = commandRowFromDefinition(command, { surface, runExport });
     if (surface !== 'palette') return row;
-    const sourceId = command.id.startsWith('export:csv-') ? 'csv' : command.id.slice(7);
-    const definition = EXPORT_COMMANDS.find(entry => entry.id === sourceId);
+    const definition = exportDefinitionForPaletteId(command.id);
     if (!definition) throw new Error(`Missing export definition: ${command.id}`);
     const checkAvailability = () => paletteExportAvailability(definition, activationContext);
     return { ...row, availability: checkAvailability(), checkAvailability };

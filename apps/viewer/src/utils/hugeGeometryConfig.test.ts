@@ -8,6 +8,7 @@ import { configureDrawStream, getDrawStreamConfig, HUGE_GEOMETRY_DRAW_STREAM } f
 import { configureGpuInstancing, isGpuInstancingEnabled } from './gpuInstancingConfig.js';
 import { activePerfFlags, recordAppliedPerfFlag } from '../lib/perf/flags-applied.js';
 import { forgetAppliedRenderPaths, isHugeGeometryEnabled } from './hugeGeometryConfig.js';
+import * as renderPaths from './hugeGeometryConfig.js';
 
 const g = globalThis as Record<string, unknown>;
 
@@ -18,6 +19,7 @@ function setSearch(search: string): void {
 afterEach(() => {
   for (const name of ['__IFC_LITE_HUGE', '__IFC_LITE_GPU_INSTANCING']) delete g[name];
   recordAppliedPerfFlag('gpuInstancing', undefined);
+  recordAppliedPerfFlag('rasterHdr', false); // the seeded default: no renderer has initialised
   Reflect.deleteProperty(globalThis, 'location');
 });
 
@@ -45,19 +47,19 @@ describe('huge-geometry umbrella', () => {
   });
 });
 
-describe('PostHog ramp for GPU instancing under the umbrella', () => {
+describe('kill switch for GPU instancing under the umbrella', () => {
   const posthog = (values: Record<string, unknown>) => (key: string) => values[key];
 
-  it('turns the path on from its ramp when nothing else is set', () => {
-    assert.equal(isGpuInstancingEnabled(posthog({ 'perf-gpu-instancing': true })), true);
+  it('keeps the path off by default even when the retained PostHog binding has a value', () => {
+    assert.equal(isGpuInstancingEnabled(posthog({ 'perf-gpu-instancing': true })), false);
   });
 
-  it('keeps the path off when its ramp says false or has no value', () => {
+  it('keeps the path off when the retained PostHog binding is false or unset', () => {
     assert.equal(isGpuInstancingEnabled(posthog({ 'perf-gpu-instancing': false })), false);
     assert.equal(isGpuInstancingEnabled(posthog({})), false);
   });
 
-  it('lets the umbrella beat a ramp that is off for this user', () => {
+  it('lets the umbrella turn on the path', () => {
     setSearch('?perf.huge=1');
     assert.equal(isGpuInstancingEnabled(posthog({ 'perf-gpu-instancing': false })), true);
   });
@@ -106,5 +108,30 @@ describe('telemetry arms report what the renderer applied', () => {
   it('keeps the umbrella for an unrecognised explicit value', () => {
     setSearch('?perf.huge=1&perf.gpuInstancing=maybe');
     assert.equal(isGpuInstancingEnabled(), true);
+  });
+});
+
+describe('raster HDR viewport option (#12435)', () => {
+  const options = () => renderPaths.viewportRendererOptions();
+
+  it('builds the viewport renderer without the HDR target by default', () => {
+    assert.deepEqual(options(), { rasterHdr: false });
+    assert.equal(activePerfFlags().rasterHdr, undefined);
+  });
+
+  it('builds it with the HDR target under ?perf.rasterHdr=1 and reports the arm from init until teardown', () => {
+    setSearch('?perf.rasterHdr=1');
+    const built = options();
+    assert.deepEqual(built, { rasterHdr: true });
+    assert.equal(activePerfFlags().rasterHdr, undefined, 'no arm before init succeeds, so a failed init reports none despite the URL');
+    renderPaths.recordAppliedRendererOptions(built); // Viewport, after renderer.init() resolves
+    assert.equal(activePerfFlags().rasterHdr, 'true');
+    forgetAppliedRenderPaths(); // Viewport teardown, URL unchanged
+    assert.equal(activePerfFlags().rasterHdr, undefined, 'a torn-down renderer reports no arm');
+  });
+
+  it('keeps the direct canvas path for an unrecognised value', () => {
+    setSearch('?perf.rasterHdr=maybe');
+    assert.deepEqual(options(), { rasterHdr: false });
   });
 });

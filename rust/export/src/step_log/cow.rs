@@ -16,17 +16,12 @@ use std::collections::{HashMap, HashSet};
 use crate::step_text::quoted;
 
 use super::collect::is_type_class;
-use super::generate::AMBIGUOUS_ENUM_MEMBER;
+use super::enumerated::AMBIGUOUS_ENUM_MEMBER;
 use super::jsval::JsVal;
 use super::live_members::LiveMember;
 use super::pass::Pass;
 use super::readers;
 use super::refilter::detach_related_objects;
-
-/// Property name -> source member atom ids in set order, per regenerated set name.
-pub(crate) type SourceMembers = HashMap<String, HashMap<String, Vec<u32>>>;
-/// Edited property name -> each occurrence's source `Unit` reference in set order, per regenerated set name.
-pub(crate) type SourceUnits = HashMap<String, HashMap<String, Vec<Option<u32>>>>;
 
 /// `IfcPropertyEnumeration.EnumerationValues`: a positional edit of this slot
 /// changes what the enumeration allows.
@@ -61,8 +56,46 @@ pub(crate) struct SourceEnumeration {
     pub(crate) declared_data_type: Option<Option<String>>,
 }
 
-/// Property name -> its enumeration, per regenerated set name.
-pub(crate) type SourceEnums = HashMap<String, HashMap<String, SourceEnumeration>>;
+/// Source set and relationship candidates by regenerated name.
+#[derive(Default)]
+pub(crate) struct SourceSets<M> {
+    // Use the same name-index map as the base-set lookups. The records carry
+    // the per-name state so there is only one index for a set and its members.
+    by_name: HashMap<String, usize>,
+    records: Vec<Option<SourceSet<M>>>,
+}
+
+pub(crate) struct SourceSet<M> {
+    pub(crate) set: u32,
+    pub(crate) rels: Vec<u32>,
+    pub(crate) members: M,
+}
+
+impl<M: Default> SourceSets<M> {
+    /// Returns a new record only on the first encounter. A second distinct
+    /// set with the same name makes the source ambiguous.
+    pub(crate) fn note(&mut self, name: &str, set: u32, rel: Option<u32>) -> Option<&mut M> {
+        if let Some(&index) = self.by_name.get(name) {
+            let slot = &mut self.records[index];
+            if let Some(source) = slot {
+                if source.set == set {
+                    source.rels.extend(rel);
+                } else {
+                    *slot = None;
+                }
+            }
+            return None;
+        }
+
+        self.by_name.insert(name.to_string(), self.records.len());
+        self.records.push(Some(SourceSet { set, rels: rel.into_iter().collect(), members: M::default() }));
+        self.records.last_mut()?.as_mut().map(|source| &mut source.members)
+    }
+
+    pub(crate) fn get(&self, name: &str) -> Option<&SourceSet<M>> {
+        self.records[*self.by_name.get(name)?].as_ref()
+    }
+}
 
 /// The shared sets one collection pass has taken an edited owner off.
 #[derive(Default)]
@@ -297,43 +330,37 @@ pub(crate) fn edited_source_member_units(pass: &Pass<'_, '_>, entity: u32, set_n
     units
 }
 
-/// `reuseSourceMembers` for one element: keyed by set NAME, so a name two
-/// distinct source sets share on the element reuses nothing.
 #[derive(Default)]
-pub(crate) struct ReuseByName {
-    pub(crate) members: SourceMembers,
-    pub(crate) enums: SourceEnums,
-    pub(crate) units: SourceUnits,
-    seen: HashMap<String, u32>,
+pub(crate) struct PropertyMembers {
+    /// Property name -> the source atom of each unedited live occurrence, in set order.
+    pub(crate) atoms: HashMap<String, Vec<u32>>,
+    /// Edited property name -> its enumeration.
+    pub(crate) enums: HashMap<String, SourceEnumeration>,
+    /// Edited property name -> each live occurrence's source `Unit` reference, in set order.
+    pub(crate) units: HashMap<String, Vec<Option<u32>>>,
 }
 
+pub(crate) type ReuseByName = SourceSets<PropertyMembers>;
+
 impl ReuseByName {
-    pub(crate) fn offer(&mut self, pass: &Pass<'_, '_>, regenerated: &HashSet<String>, entity: u32, name: &str, set: u32, live: &[LiveMember]) {
-        if !regenerated.contains(name) {
-            return;
-        }
-        match self.seen.get(name) {
-            Some(&seen) if seen == set => {}
-            Some(_) => {
-                self.members.insert(name.to_string(), HashMap::new());
-                self.enums.insert(name.to_string(), HashMap::new());
-                self.units.insert(name.to_string(), HashMap::new());
-            }
-            None => {
-                self.seen.insert(name.to_string(), set);
-                self.members.insert(name.to_string(), unmodified_source_members(pass, entity, name, live));
-                self.enums.insert(name.to_string(), edited_source_enumerations(pass, entity, name, live));
-                self.units.insert(name.to_string(), edited_source_member_units(pass, entity, name, live));
-            }
+    /// Note source set `set` (reached through `rel`) for regenerated set `name`, reading what it reuses from `live`.
+    #[inline(never)] // Kept out of line for the engine WASM size (#12655).
+    pub(crate) fn offer(&mut self, pass: &Pass<'_, '_>, entity: u32, name: &str, set: u32, rel: Option<u32>, live: &[LiveMember]) {
+        if let Some(members) = self.note(name, set, rel) {
+            members.atoms = unmodified_source_members(pass, entity, name, live);
+            members.enums = edited_source_enumerations(pass, entity, name, live);
+            members.units = edited_source_member_units(pass, entity, name, live);
         }
     }
 }
 
 /// `retainReusedSourceMembers`: keep every atom a regenerated copy references.
-pub(crate) fn retain_reused_source_members<'m>(pass: &mut Pass<'_, '_>, all: impl Iterator<Item = &'m SourceMembers>) {
-    for members in all {
-        for id in members.values().flat_map(HashMap::values).flatten() {
-            pass.skip.remove(id);
+pub(crate) fn retain_reused_source_members<'m>(pass: &mut Pass<'_, '_>, all: impl Iterator<Item = &'m ReuseByName>) {
+    for sets in all {
+        for source in sets.records.iter().flatten() {
+            for id in source.members.atoms.values().flatten() {
+                pass.skip.remove(id);
+            }
         }
     }
 }

@@ -17,6 +17,7 @@
 
 import type { SectionPlaneConfig, Vec3 } from './types.js';
 import { vec3Lerp } from './math.js';
+import { along } from './cut-noise.js';
 
 /**
  * The least plane tolerance, 10 µm, in the frame `MeshData.positions` are in: metres (the geometry kernel scales
@@ -44,8 +45,7 @@ export function viewedSide(plane: Pick<SectionPlaneConfig, 'flipped'>): 1 | -1 {
  * alone, so every triangle that shares the vertex puts it on the same side of the plane.
  */
 export function vertexPlaneEpsilon(positions: Float32Array, index: number, normal: Vec3): number {
-  const base = index * 3;
-  const m = Math.abs(normal.x * positions[base]) + Math.abs(normal.y * positions[base + 1]) + Math.abs(normal.z * positions[base + 2]);
+  const m = along(positions, index, normal);
   return Math.max(PLANE_EPSILON, m * 2 ** -22);
 }
 
@@ -61,19 +61,25 @@ export function intersectTrianglePlane(
   d0: number, d1: number, d2: number,
   e0: number, e1: number, e2: number,
   viewed: 1 | -1,
-): { p0: Vec3; p1: Vec3 } | null {
+): { p0: Vec3; p1: Vec3; interpolatedEdges: number } | null {
   const s0 = d0 * viewed > e0;
   const s1 = d1 * viewed > e1;
   const s2 = d2 * viewed > e2;
   if (s0 === s1 && s1 === s2) return null;
   const points: Vec3[] = [];
-  const edge = (a: Vec3, b: Vec3, da: number, db: number, ea: number, eb: number, sa: boolean, sb: boolean): void => {
+  let interpolatedEdges = 0;
+  const edge = (bit: number, a: Vec3, b: Vec3, da: number, db: number, ea: number, eb: number, sa: boolean, sb: boolean): void => {
     if (sa === sb) return;
     const [far, dFar, eFar] = sa ? [b, db, eb] : [a, da, ea];
-    points.push(Math.abs(dFar) <= eFar ? far : vec3Lerp(a, b, da / (da - db)));
+    if (Math.abs(dFar) <= eFar) {
+      points.push(far);
+    } else {
+      interpolatedEdges |= bit;
+      points.push(vec3Lerp(a, b, da / (da - db)));
+    }
   };
-  edge(v0, v1, d0, d1, e0, e1, s0, s1);
-  edge(v1, v2, d1, d2, e1, e2, s1, s2);
-  edge(v2, v0, d2, d0, e2, e0, s2, s0);
-  return { p0: points[0], p1: points[1] };
+  edge(1, v0, v1, d0, d1, e0, e1, s0, s1);
+  edge(2, v1, v2, d1, d2, e1, e2, s1, s2);
+  edge(4, v2, v0, d2, d0, e2, e0, s2, s0);
+  return { p0: points[0], p1: points[1], interpolatedEdges };
 }

@@ -1028,7 +1028,7 @@ in `result.stats.droppedPropertySetIds`. The CLI equivalent is
 Export a parsed model as an IFC5 IFCX document (JSON with USD-style composition):
 
 ```typescript
-import { Ifc5Exporter } from '@ifc-lite/export';
+import { Ifc5Exporter, exportIfcxToStep } from '@ifc-lite/export';
 
 // geometryResult and mutationView are optional
 const exporter = new Ifc5Exporter(dataStore, geometryResult);
@@ -1036,9 +1036,24 @@ const result = exporter.export({
   includeGeometry: true,     // USD meshes (default true)
   includeProperties: true,   // default true
   prettyPrint: true,         // default true
+  preserveStep: true,        // requires original STEP source bytes for lossless IFCX -> STEP
 });
 await saveFile('model.ifcx', result.content);  // string; result.stats has counts
+
+// Convert STEP-backed IFCX back to its preserved STEP schema (or native IFC5 to IFC4)
+const restored = exportIfcxToStep(result.content);
+await saveFile('restored.ifc', restored.content);
 ```
+
+When `exportIfcxToStep` receives a native IFCX document without `ifclite::step::*`
+provenance, it writes schema-valid IFC4 STEP entities (spatial hierarchy,
+concrete IFC4 product classes, `IfcTriangulatedFaceSet` meshes, surface styles,
+materials, property sets, and georeferencing) plus a compact
+`IfcLite_IfcxDocument` property set on `IfcProject` referencing the native
+`IfcTriangulatedFaceSet` records. Re-exporting that STEP model with
+`Ifc5Exporter.export({ preserveStep: true })` re-hydrates those meshes and
+restores the exact IFCX document while reconciling pending `MutablePropertyView`
+attribute, property, property-set, and entity-deletion edits.
 
 A Rust-side variant is also available as `GeometryProcessor.exportIfcx(bytes, onlyKnownProperties?, pretty?)`.
 

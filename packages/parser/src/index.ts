@@ -52,6 +52,7 @@ export {
 } from './block-store.js';
 export type { IfcSourceBytes, IfcSourceTransfer } from './source-bytes.js';
 export { CompactEntityIndex, CompactEntityIndexBuilder, buildCompactEntityIndex } from './compact-entity-index.js';
+export { LazyByTypeMap, type LazyByTypeColumns } from './lazy-by-type-map.js';
 export { scanIfcEntities } from './entity-scanner.js';
 export type { EntityScanPath, EntityScanResult, PreScannedEntityIndex, WasmScanApi } from './entity-scanner.js';
 export { REL_TYPE_MAP, SECONDARY_REL_TYPE_MAP, isIfcTypeLikeEntity } from './columnar-parser-indexes.js';
@@ -63,6 +64,7 @@ export { propertyDefinitionRefsOfValue } from './property-definition-refs.js';
 export { propertyDefinitionsInModel } from './property-definition-members.js';
 export { SpatialHierarchyBuilder } from './spatial-hierarchy-builder.js';
 export {
+  CONVERSION_BASED_UNIT_FACTORS,
   SI_PREFIX_MULTIPLIERS, extractLengthUnitScale, declareLengthUnitScale,
   resolveEntityLengthUnitScale,
   resolveOwningIfcProjectId,
@@ -123,6 +125,7 @@ export { materialAssignmentsAvailable } from './material-overlay.js';
 export { extractGeoreferenceCandidates, type GeoreferenceCandidates } from './georef-candidates.js';
 export { isUnrepresentableNumericValue } from './attribute-helpers.js';
 export { GEOREF_PSET_NAMES, georefPsetKey, georefPsetsInUse, isCountedValue, readEPSetMapConversion, type GeorefPsetKey } from './georef-epset.js';
+export { inferMapUnitScaleFromLabel } from './map-unit-label.js'; // the readers' MapUnit label table, for the exporter that writes one
 export { extractGeoreferenceCandidatesOnDemand } from './on-demand-georeferencing.js';
 export { extractGeoreferencing, computeTransformMatrix, transformToWorld, transformToLocal, getCoordinateSystemDescription, computeAngleToGridNorth, type GeoreferenceInfo, type MapConversion, type ProjectedCRS } from './georef-extractor.js';
 export { extractClassifications, getClassificationsForElement, getClassificationCodeForElement, getClassificationPath, groupElementsByClassification, type ClassificationsData, type Classification, type ClassificationReference } from './classification-extractor.js';

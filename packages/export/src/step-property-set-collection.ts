@@ -18,7 +18,8 @@ import type { MutablePropertyView } from '@ifc-lite/mutations';
 import type { PropertySet, QuantitySet } from '@ifc-lite/data';
 import { isTypeClass } from './type-owned-psets.js';
 import { type PropertySetContext, getPropertySetName, getTypeOwnedHasPropertySetIds, getElementQuantityName } from './step-property-set-readers.js';
-import { SharedSetDetachments, retainReusedSourceMembers, unmodifiedSourceMembers, editedSourceEnumerations, type SourceEnumeration, editedSourceMemberUnits } from './step-pset-copy-on-write.js';
+import { SharedSetDetachments, retainReusedSourceMembers, unmodifiedSourceMembers, editedSourceMemberUnits, type SourceSetIds } from './step-pset-copy-on-write.js';
+import { editedSourceEnumerations, type SourceEnumeration } from './step-property-set-enumerations.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
 import { overlayPropertyBase } from './step-overlay-property-base.js';
 import { liveSetMembers } from './step-pset-live-members.js';
@@ -114,8 +115,8 @@ export function collectPropertyAndQuantitySetMutations(
     }
 
     const relDefinedPsetNames = new Set<string>();
-    // Each edited set name's source sets, in the order the reuse below reads them.
-    const sourceSetOffers: Array<[string, number]> = [];
+    // Each edited set name's source sets and the relations that reach them, in the order the reuse below reads them.
+    const sourceSetOffers: Array<[name: string, setId: number, relId?: number]> = [];
 
     // Find original property set IDs and relationship IDs to skip — look
     // up only the IfcRelDefinesByProperties rels that reference this entity.
@@ -131,7 +132,7 @@ export function collectPropertyAndQuantitySetMutations(
           // Copy on write: this element leaves the relation, which with its
           // set is withheld only if nobody else is left on it (#5794).
           detachments.detach(relId, relatedPsetId, entityId);
-          sourceSetOffers.push([psetName, relatedPsetId]);
+          sourceSetOffers.push([psetName, relatedPsetId, relId]);
           // The other half of "did this edit change the file": a full export
           // applies a set DELETION by leaving these lines out, and produces
           // no replacement content to record an emission for. Without this
@@ -183,8 +184,7 @@ export function collectPropertyAndQuantitySetMutations(
     // Get the FULL mutated property sets for this entity (merged base + mutations)
     const allPsets = mutationView.getForEntity(entityId, base ? () => base : undefined);
     const relevantPsets = allPsets.filter((pset: PropertySet) => psetNames.has(pset.name));
-    // The regenerated copy references the source member of every property
-    // the session left alone, so it keeps its IFC class (#5794).
+    // The copy references the source member of every property the session left alone, so it keeps its IFC class (#5794).
     const regeneratedPsetNames = new Set(relevantPsets.map((pset: PropertySet) => pset.name));
     // Keyed by set NAME, which is what the regenerated sets carry; a name two
     // distinct source sets share on this element cannot say whose member a
@@ -192,14 +192,19 @@ export function collectPropertyAndQuantitySetMutations(
     const sourceMembers = new Map<string, Map<string, number[]>>();
     const sourceEnums = new Map<string, Map<string, SourceEnumeration>>();
     const sourceUnits = new Map<string, Map<string, Array<number | null>>>();
-    const sourceSetByName = new Map<string, number>();
+    // The same rule names the set the copy replaces, whose GlobalId it may keep (#12616); null once two do.
+    const sourceSets = new Map<string, { setId: number; relIds: number[] } | null>() satisfies SourceSetIds;
     // The Description the regenerated set keeps from its source, under the same one-set-per-name rule.
     const sourceText = new Map<string, SourceSetText>();
-    for (const [psetName, psetId] of sourceSetOffers) {
+    for (const [psetName, psetId, relId] of sourceSetOffers) {
       if (!regeneratedPsetNames.has(psetName)) continue;
-      const seen = sourceSetByName.get(psetName);
-      if (seen === psetId) continue;
+      const seen = sourceSets.get(psetName);
+      if (seen?.setId === psetId) {
+        if (relId !== undefined) seen.relIds.push(relId);
+        continue;
+      }
       if (seen !== undefined) {
+        sourceSets.set(psetName, null);
         sourceMembers.set(psetName, new Map());
         sourceEnums.set(psetName, new Map());
         sourceUnits.set(psetName, new Map());
@@ -207,7 +212,7 @@ export function collectPropertyAndQuantitySetMutations(
         if (!sameSourceText(sourceText.get(psetName), sourceSetText(ctx, psetId, false))) sourceText.delete(psetName);
         continue;
       }
-      sourceSetByName.set(psetName, psetId);
+      sourceSets.set(psetName, { setId: psetId, relIds: relId === undefined ? [] : [relId] });
       const members = live.get(psetName) ?? [];
       sourceMembers.set(psetName, unmodifiedSourceMembers(mutationView, entityId, psetName, members));
       sourceEnums.set(psetName, editedSourceEnumerations(ctx, mutationView, entityId, psetName, members));
@@ -216,7 +221,7 @@ export function collectPropertyAndQuantitySetMutations(
       if (text) sourceText.set(psetName, text);
     }
     if (relevantPsets.length > 0) {
-      pass.newPropertySets.push({ entityId, psets: relevantPsets, sourceMembers, sourceEnums, sourceUnits, sourceText });
+      pass.newPropertySets.push({ entityId, psets: relevantPsets, sourceMembers, sourceEnums, sourceUnits, sourceSets, sourceText });
     }
   }
 

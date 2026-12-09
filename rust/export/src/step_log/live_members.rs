@@ -82,10 +82,10 @@ fn set_member_ids(pass: &Pass<'_, '_>, set: u32) -> Result<Vec<u32>, Unwritable>
 /// members. A set whose name the base lists twice is left out, so it reuses
 /// nothing. An edit of the set the writer cannot spell is an error, as
 /// `getPropertyIdsInSet` throws on it.
-pub(crate) fn live_set_members(pass: &Pass<'_, '_>, reader: &BaseSets<'_, '_>, mut base: Vec<PSet>, offers: &[(String, u32)]) -> Result<(Vec<PSet>, LiveMembers), Unwritable> {
+pub(crate) fn live_set_members(pass: &Pass<'_, '_>, reader: &BaseSets<'_, '_>, mut base: Vec<PSet>, offers: &[(String, u32, Option<u32>)]) -> Result<(Vec<PSet>, LiveMembers), Unwritable> {
     let mut live = LiveMembers::new();
     let mut sets: Vec<(&str, Option<u32>)> = Vec::new();
-    for (name, id) in offers {
+    for (name, id, _) in offers {
         match sets.iter_mut().find(|(n, _)| n == name) {
             Some(entry) => entry.1 = entry.1.filter(|seen| seen == id),
             None => sets.push((name, Some(*id))),

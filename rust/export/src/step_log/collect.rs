@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use crate::generated::step_log_tables::TYPE_OBJECT_CLASSES;
 
 use super::base::{BaseSets, PSet, QSet};
-use super::cow::{retain_reused_source_members, ReuseByName, SharedSetDetachments, SourceEnums, SourceMembers, SourceUnits};
+use super::cow::{retain_reused_source_members, ReuseByName, SharedSetDetachments};
 use super::effective::{psets_for, qsets_for};
 use super::jsval::JsVal;
 use super::ledger::Kind;
@@ -23,8 +23,9 @@ use super::live_members::live_set_members;
 /// What the generation phase consumes.
 #[derive(Default)]
 pub(crate) struct Collected {
-    /// Each host's regenerated sets, and the source atoms they may reuse.
-    pub(crate) new_psets: Vec<(u32, Vec<PSet>, SourceMembers, SourceEnums, SourceUnits)>,
+    /// Each host's regenerated sets, with the source atoms they may reuse and
+    /// the source sets they replace (#12616).
+    pub(crate) new_psets: Vec<(u32, Vec<PSet>, ReuseByName)>,
     pub(crate) new_qsets: Vec<(u32, Vec<QSet>)>,
 }
 
@@ -112,15 +113,15 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
             pass.ledger.nominate(entity, Kind::PropertySet);
         }
         let mut rel_defined: HashSet<String> = HashSet::new();
-        // Each edited set name's source sets, in the order the reuse below reads them.
-        let mut offers: Vec<(String, u32)> = Vec::new();
+        // Each edited set name's source sets and the relations that reach them, in the order the reuse below reads them.
+        let mut offers: Vec<(String, u32, Option<u32>)> = Vec::new();
         for &(rel, set) in rels.get(&entity).map(Vec::as_slice).unwrap_or(&[]) {
             let name = pass.src.line(set).and_then(|l| readers::property_set_name(&l));
             let Some(name) = name.filter(|n| !n.is_empty()) else { continue };
             rel_defined.insert(name.clone());
             if names.contains(&name) {
                 detachments.detach(rel, set, entity);
-                offers.push((name.clone(), set));
+                offers.push((name.clone(), set, Some(rel)));
                 pass.ledger.record_withheld(entity, Kind::PropertySet);
             }
         }
@@ -133,7 +134,7 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
                 if !names.contains(&name) {
                     continue;
                 }
-                offers.push((name.clone(), set));
+                offers.push((name.clone(), set, None));
                 if !affected.contains(&name) {
                     affected.push(name);
                 }
@@ -157,11 +158,11 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
             psets_for(&pass.overlay, base_sets, entity).into_iter().filter(|s| names.contains(&s.name)).collect();
         let regenerated: HashSet<String> = relevant.iter().map(|s| s.name.clone()).collect();
         let mut reuse = ReuseByName::default();
-        for (name, set) in &offers {
-            reuse.offer(pass, &regenerated, entity, name, *set, live.get(name).map_or(&[], Vec::as_slice));
+        for (name, set, rel) in offers.iter().filter(|(name, ..)| regenerated.contains(name)) {
+            reuse.offer(pass, entity, name, *set, *rel, live.get(name).map_or(&[], Vec::as_slice));
         }
         if !relevant.is_empty() {
-            out.new_psets.push((entity, relevant, reuse.members, reuse.enums, reuse.units));
+            out.new_psets.push((entity, relevant, reuse));
         }
     }
 
@@ -189,7 +190,7 @@ pub(crate) fn collect(pass: &mut Pass<'_, '_>, base: &mut BaseSets<'_, '_>) -> R
     }
 
     detachments.settle(pass, &related_by_rel, &rels);
-    retain_reused_source_members(pass, out.new_psets.iter().map(|(_, _, m, _, _)| m));
+    retain_reused_source_members(pass, out.new_psets.iter().map(|(_, _, reuse)| reuse));
 
     for (entity, _) in &attributes {
         if pass.is_overlay_created(*entity) || !pass.has_emittable_host_bytes(*entity) {

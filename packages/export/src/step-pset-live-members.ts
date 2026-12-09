@@ -76,7 +76,7 @@ export function liveSetMembers(
   ctx: PropertySetContext,
   view: MutablePropertyView,
   entityId: number,
-  offers: ReadonlyArray<readonly [string, number]>,
+  offers: ReadonlyArray<readonly [name: string, setId: number, relId?: number]>,
   sourceBase: PropertySet[] | undefined,
 ): { base: PropertySet[] | undefined; live: LiveMembers } {
   const live = new Map<string, LiveMember[]>();

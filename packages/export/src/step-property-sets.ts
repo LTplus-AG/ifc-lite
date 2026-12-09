@@ -34,6 +34,7 @@ import { recordSourceLineDelivery } from './delta-modification-ledger.js';
 import { applySourceLineMutationsReported } from './step-attribute-mutations.js';
 import { nominateDeliveredInPlaceEdits } from './in-place-nomination.js';
 import { type PropertySetContext, getPropertySetName } from './step-property-set-readers.js';
+import { freshSetGlobalIds, keptSourceGlobalIds } from './step-pset-copy-on-write.js';
 import { generatePropertySetEntities, generateQuantitySetEntities } from './step-property-set-generators.js';
 import type { ExportPass, SourceLineMutations, StepExportOptions } from './step-exporter.js';
 import { generateTypeQuantityCopy } from './step-type-owned-quantities.js';
@@ -84,7 +85,10 @@ export function generatePropertyAndQuantitySetEntities(
   // downgrade, or the copy would name a line the file does not have (#5794).
   const canReferenceSourceMember = (id: number): boolean =>
     pass.willBeEmitted(id) && !pass.withheldRefIds.has(id) && !pass.skipPropertySetIds.has(id);
-  for (const { entityId, psets, sourceMembers, sourceEnums, sourceUnits, sourceText } of pass.newPropertySets) {
+  // Source sets and relations whose GlobalId a copy has already kept (#12616).
+  const claimedGlobalIds = new Set<number>();
+  const freshGlobalId = freshSetGlobalIds(pass, ctx, options);
+  for (const { entityId, psets, sourceMembers, sourceEnums, sourceUnits, sourceSets, sourceText } of pass.newPropertySets) {
     // Nothing may be emitted FOR an entity that gets no defining line —
     // see `willBeEmitted` (#1978, #2030, #2012).
     if (!pass.willBeEmitted(entityId)) continue;
@@ -95,10 +99,12 @@ export function generatePropertyAndQuantitySetEntities(
       pass.willBeEmitted,
       pass.effective,
       pass.typeOwnedPsetNamesByEntity.get(entityId),
-      options.guidRandom,
+      freshGlobalId,
       sourceMembers,
       canReferenceSourceMember,
       sourceUnits,
+      // A host this session created (a copy) is a new object: its sets get new GlobalIds (#9296).
+      options.freshEditedSetGlobalIds || pass.isOverlayCreated(entityId) ? undefined : keptSourceGlobalIds(pass, ctx, sourceSets, claimedGlobalIds),
       sourceText,
       sourceEnums,
     );
@@ -117,8 +123,8 @@ export function generatePropertyAndQuantitySetEntities(
     qsets.forEach((qset, index) => {
       const source = sourceSets?.[index];
       const generated = source
-        ? generateTypeQuantityCopy(pass, options, ctx, entityId, qset, source)
-        : generateQuantitySetEntities(ctx, entityId, [qset], pass.willBeEmitted, pass.effective, options.guidRandom, typeOwned, sourceText);
+        ? generateTypeQuantityCopy(pass, freshGlobalId, ctx, entityId, qset, source)
+        : generateQuantitySetEntities(ctx, entityId, [qset], pass.willBeEmitted, pass.effective, freshGlobalId, typeOwned, sourceText);
       // Generated quantity records are written in the source schema's layout.
       // One conversion site serves occurrence, new Type and copied Type sets (#7378).
       pass.entities.push(...convertAppendedLines(pass, options, generated.lines));

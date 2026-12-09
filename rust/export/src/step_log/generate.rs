@@ -8,15 +8,19 @@
 //! caller seeds one, and a native host has no such source to share. They are
 //! minted here from the host and the new record's id with
 //! [`crate::deterministic_global_id`], so a re-export is byte-reproducible.
+//! A set or relation that wholly replaces one from the file keeps that
+//! record's GlobalId in both writers instead (#12616).
 
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write;
 
 use crate::deterministic_global_id;
 use crate::step_text::quoted;
 
-use super::base::{pvt, qty, PSet, Prop, QSet};
+use super::base::{qty, PSet, QSet};
 use super::collect::Collected;
-use super::cow::{next_occurrence, SourceEnums, SourceEnumeration, SourceMembers, SourceUnits};
+use super::cow::{next_occurrence, ReuseByName};
+use super::enumerated::enumerated_tokens;
 use super::jsval::{to_step_real, JsVal};
 use super::ledger::Kind;
 use super::nominal::serialize_nominal_value_with_override;
@@ -27,6 +31,28 @@ use super::values::Unwritable;
 
 /// A generated record: its id (for the converter) and its line.
 type Line = (u32, String);
+
+fn append_reference(refs: &mut String, id: u32) {
+    if !refs.is_empty() {
+        refs.push(',');
+    }
+    write!(refs, "#{id}").expect("writing to a String cannot fail");
+}
+
+#[inline(never)]
+fn defines_by_properties(rel: u32, guid: &str, owner: &str, host: u32, set: u32) -> Line {
+    (rel, format!("#{rel}=IFCRELDEFINESBYPROPERTIES('{guid}',{owner},$,$,(#{host}),#{set});"))
+}
+
+#[inline(never)]
+fn set_record(id: u32, guid: &str, owner: &str, name: &str, refs: &str, quantity: bool) -> Line {
+    let (class, separator) = if quantity {
+        ("IFCELEMENTQUANTITY", "$,$,")
+    } else {
+        ("IFCPROPERTYSET", "$,")
+    };
+    (id, format!("#{id}={class}('{guid}',{owner},{},{separator}({refs}));", quoted(name)))
+}
 
 /// The generated property-set lines, and the ids of the sets written for a
 /// type object's own names.
@@ -49,12 +75,42 @@ fn quantity_entity(ty: u8) -> &'static str {
 
 /// A GlobalId for a record this export generates for `host`.
 fn global_id(pass: &Pass<'_, '_>, host: u32, id: u32) -> String {
-    let host_guid = pass
-        .src
-        .entity(host)
-        .and_then(|(_, attrs)| attrs.first().and_then(JsVal::as_str).map(str::to_string))
-        .unwrap_or_else(|| format!("#{host}"));
+    let host_guid = source_global_id(pass, host).unwrap_or_else(|| format!("#{host}"));
     deterministic_global_id(&format!("ifc-lite/step-log/{host_guid}/{id}"))
+}
+
+/// `keptSourceGlobalIds`: the well-formed GlobalId of the first source record of `ids`
+/// this export withholds and no earlier copy kept, so a set that wholly
+/// replaces one from the file keeps its identity and none is written twice;
+/// the element edited first keeps it (#12616). A host the session created (a
+/// copy) keeps none: `pset_lines` passes it no candidates (#9296).
+#[inline(never)] // The set and relationship share the same candidate scan.
+fn kept_global_id(pass: &Pass<'_, '_>, claimed: &mut HashSet<u32>, ids: &[u32]) -> Option<String> {
+    if pass.fresh_set_global_ids {
+        return None;
+    }
+    // A malformed GlobalId gives way to the next candidate.
+    for &id in ids {
+        if !pass.skip.contains(&id) || claimed.contains(&id) {
+            continue;
+        }
+        if let Some(guid) = source_global_id(pass, id) {
+            if ifc_lite_core::guid::is_global_id_shaped(&guid) {
+                claimed.insert(id);
+                return Some(guid);
+            }
+        }
+    }
+    None
+}
+
+/// The first attribute of source record `id`, as text.
+fn source_global_id(pass: &Pass<'_, '_>, id: u32) -> Option<String> {
+    let (_, attrs) = pass.src.entity(id)?;
+    match attrs.into_iter().next()? {
+        JsVal::Str(guid) => Some(guid),
+        _ => None,
+    }
 }
 
 /// `findUnitId`.
@@ -65,106 +121,6 @@ fn unit_token(pass: &Pass<'_, '_>, unit: Option<&str>) -> String {
         .map_or_else(|| "$".to_string(), |id| format!("#{id}"))
 }
 
-/// `AMBIGUOUS_ENUM_MEMBER`: the token of a string that two members of an enumeration spell with different
-/// wrappers. No real token is empty. `unique_split` still counts it as a member, so a value built from it
-/// stays ambiguous, but a value written with it is a single value: nothing says which member it names.
-pub(crate) const AMBIGUOUS_ENUM_MEMBER: &str = "";
-
-/// `enumeratedValueTokens`: the reference and tokens an edited enumerated
-/// value is written with, or `None` when it must be a single value. The value
-/// is one member of the enumeration, or the display form of several
-/// (`"A, B"`) with every part one. A member may itself contain the separator,
-/// so the value is split at its separators in every way that names only
-/// members: it is written as members when exactly one way does, and as a
-/// single value when none does or several do.
-fn enumerated_tokens(pass: &Pass<'_, '_>, source: Option<&SourceEnumeration>, prop: &Prop) -> Option<(u32, Vec<String>)> {
-    let source = source?;
-    let value = prop.value.as_str()?;
-    if !pass.will_be_emitted(source.reference) || pass.skip.contains(&source.reference) {
-        return None;
-    }
-    if let Some(unit) = prop.unit.as_deref().filter(|u| !u.is_empty()) {
-        let preferred = normalize_map_unit_name(unit);
-        let requested = find_length_unit_reference(&preferred, pass.src, &|id| pass.is_deleted(id))?;
-        if source.unit_ref != Some(requested) || !pass.will_be_emitted(requested) || pass.skip.contains(&requested) {
-            return None;
-        }
-    }
-    let named = match prop.ty {
-        pvt::STRING | pvt::ENUM => None,
-        pvt::LABEL => Some("IFCLABEL("),
-        pvt::IDENTIFIER => Some("IFCIDENTIFIER("),
-        pvt::TEXT => Some("IFCTEXT("),
-        _ => return None,
-    };
-    let declared = source.declared_data_type.as_ref().map_or(prop.data_type.as_deref(), Option::as_deref)
-        .and_then(|s| Some(s.trim()).filter(|s| !s.is_empty()))
-        .map(|s| format!("{}(", s.to_ascii_uppercase()));
-    let tokens = unique_split(&source.tokens, &value.split(", ").collect::<Vec<_>>())?;
-    if tokens.iter().any(|t| t == AMBIGUOUS_ENUM_MEMBER || named.is_some_and(|p| !t.starts_with(p)) || declared.as_deref().is_some_and(|p| !t.starts_with(p))) {
-        return None;
-    }
-    Some((source.reference, tokens))
-}
-
-/// The longest value `unique_split` reads, in UTF-16 units: a longer one is written as a single value rather than scanned. An `IfcLabel` or `IfcIdentifier` holds at most 255. Twin of `MAX_SPLIT_VALUE_LENGTH`.
-const MAX_SPLIT_VALUE_LENGTH: usize = 4096;
-
-/// `uniqueSplit`: the tokens of `segments` joined back into members in the one way that names only members, else `None`.
-fn unique_split(members: &HashMap<String, String>, segments: &[&str]) -> Option<Vec<String>> {
-    let n = segments.len();
-    // UTF-16 units, as the TypeScript twin counts them; the separators sit between segments only.
-    let length = segments
-        .iter()
-        .map(|s| s.encode_utf16().count())
-        .sum::<usize>()
-        + 2 * n.saturating_sub(1);
-    if length > MAX_SPLIT_VALUE_LENGTH {
-        return None;
-    }
-    // Prefix sums of the segments' byte lengths: `prefix[to] - prefix[from] - 2` is the length of `segments[from..to]` joined by ", ".
-    let mut prefix = vec![0usize];
-    for s in segments {
-        prefix.push(prefix[prefix.len() - 1] + s.len() + 2);
-    }
-    // A member spans as many segments as it has separators plus one, and is as long as it is: only spans of a member's width AND length are joined, so a long value of short segments costs no more than its few candidates.
-    let mut widths: Vec<usize> = members.keys().map(|key| key.split(", ").count()).collect();
-    widths.sort_unstable();
-    widths.dedup();
-    let lengths: HashSet<usize> = members.keys().map(String::len).collect();
-    let member = |from: usize, to: usize| {
-        if lengths.contains(&(prefix[to] - prefix[from] - 2)) {
-            members.get(&segments[from..to].join(", "))
-        } else {
-            None
-        }
-    };
-    // Splits are counted from the right, to two: more than one is already ambiguous.
-    let mut ways = vec![0usize; n + 1];
-    ways[n] = 1;
-    for i in (0..n).rev() {
-        for &width in widths.iter().take_while(|&&w| i + w <= n) {
-            if member(i, i + width).is_some() {
-                ways[i] = (ways[i] + ways[i + width]).min(2);
-            }
-        }
-    }
-    if ways[0] != 1 {
-        return None;
-    }
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < n {
-        let width = *widths
-            .iter()
-            .take_while(|&&w| i + w <= n)
-            .find(|&&w| member(i, i + w).is_some() && ways[i + w] > 0)?;
-        out.push(member(i, i + width)?.clone());
-        i += width;
-    }
-    Some(out)
-}
-
 /// `generatePropertySetEntities`: the lines, and the ids of the sets written
 /// for a type object's own (`HasPropertySets`) names.
 fn pset_lines(
@@ -172,38 +128,38 @@ fn pset_lines(
     host: u32,
     psets: &[PSet],
     type_owned: &[String],
-    source_members: &SourceMembers,
-    source_enums: &SourceEnums,
-    source_units: &SourceUnits,
+    reuse: &ReuseByName,
+    claimed: &mut HashSet<u32>,
 ) -> Result<PsetLines, Unwritable> {
     let mut lines = Vec::new();
     let mut owned_ids: Vec<(String, u32)> = Vec::new();
     let owner = pass.owner_history_token(host);
+    // A host this session created (a copy) is a new object: its sets keep no source GlobalId (#9296).
+    let keeps = !pass.is_overlay_created(host);
     for pset in psets {
         if pset.properties.is_empty() {
             continue;
         }
-        let mut refs = Vec::new();
-        let members = source_members.get(&pset.name);
-        let enums = source_enums.get(&pset.name);
+        let mut refs = String::new();
+        let source = reuse.get(&pset.name);
         let mut occurrences = HashMap::new();
         for prop in &pset.properties {
             // An unedited property keeps its source atom, and with it its IFC
             // class, when that atom is written (#5794).
-            let reused = next_occurrence(members, &mut occurrences, &prop.name);
+            let reused = next_occurrence(source.map(|entry| &entry.members.atoms), &mut occurrences, &prop.name);
             if let Some(atom) = reused.filter(|&a| pass.will_be_emitted(a) && !pass.skip.contains(&a)) {
-                refs.push(format!("#{atom}"));
+                append_reference(&mut refs, atom);
                 continue;
             }
             // An edited enumerated value stays one when the new value is one of its enumeration's; else single.
-            let enum_source = enums.and_then(|e| e.get(&prop.name));
+            let enum_source = source.and_then(|entry| entry.members.enums.get(&prop.name));
             if let Some((reference, tokens)) = enumerated_tokens(pass, enum_source, prop) {
                 let id = pass.allocate()?;
                 lines.push((
                     id,
                     format!("#{id}=IFCPROPERTYENUMERATEDVALUE({},$,({}),#{reference});", quoted(&prop.name), tokens.join(",")),
                 ));
-                refs.push(format!("#{id}"));
+                append_reference(&mut refs, id);
                 continue;
             }
             let id = pass.allocate()?;
@@ -213,7 +169,7 @@ fn pset_lines(
             // `Unit` reference; `unit_token` resolves length units only. The
             // collector only records such members, whatever symbol the overlay carries.
             // An edited name has no reusable members, so it shares `occurrences` with them.
-            let source_unit = next_occurrence(source_units.get(&pset.name), &mut occurrences, &prop.name)
+            let source_unit = next_occurrence(source.map(|entry| &entry.members.units), &mut occurrences, &prop.name)
                 .flatten()
                 .filter(|&u| pass.will_be_emitted(u) && !pass.skip.contains(&u));
             let unit = match source_unit {
@@ -227,14 +183,12 @@ fn pset_lines(
                 _ => ("IFCPROPERTYSINGLEVALUE", value),
             };
             lines.push((id, format!("#{id}={entity}({},$,{value},{unit});", quoted(&prop.name))));
-            refs.push(format!("#{id}"));
+            append_reference(&mut refs, id);
         }
         let set_id = pass.allocate()?;
-        let guid = global_id(pass, host, set_id);
-        lines.push((
-            set_id,
-            format!("#{set_id}=IFCPROPERTYSET('{guid}',{owner},{},$,({}));", quoted(&pset.name), refs.join(",")),
-        ));
+        let guid = kept_global_id(pass, claimed, source.filter(|_| keeps).map(|source| std::slice::from_ref(&source.set)).unwrap_or_default())
+            .unwrap_or_else(|| global_id(pass, host, set_id));
+        lines.push(set_record(set_id, &guid, &owner, &pset.name, &refs, false));
         if type_owned.contains(&pset.name) {
             match owned_ids.iter_mut().find(|(n, _)| *n == pset.name) {
                 Some(entry) => entry.1 = set_id,
@@ -242,8 +196,9 @@ fn pset_lines(
             }
         } else {
             let rel_id = pass.allocate()?;
-            let guid = global_id(pass, host, rel_id);
-            lines.push((rel_id, format!("#{rel_id}=IFCRELDEFINESBYPROPERTIES('{guid}',{owner},$,$,(#{host}),#{set_id});")));
+            let guid = kept_global_id(pass, claimed, source.filter(|_| keeps).map(|source| source.rels.as_slice()).unwrap_or_default())
+                .unwrap_or_else(|| global_id(pass, host, rel_id));
+            lines.push(defines_by_properties(rel_id, &guid, &owner, host, set_id));
         }
     }
     Ok((lines, owned_ids))
@@ -259,7 +214,7 @@ fn qset_lines(pass: &mut Pass<'_, '_>, host: u32, qsets: &[QSet]) -> Result<Vec<
         if qset.quantities.is_empty() {
             continue;
         }
-        let mut refs = Vec::new();
+        let mut refs = String::new();
         for q in &qset.quantities {
             let id = pass.allocate()?;
             let entity = quantity_entity(q.ty);
@@ -274,17 +229,14 @@ fn qset_lines(pass: &mut Pass<'_, '_>, host: u32, qsets: &[QSet]) -> Result<Vec<
                 ""
             };
             lines.push((id, format!("#{id}={entity}({},$,$,{}{formula});", quoted(&q.name), to_step_real(q.value)?)));
-            refs.push(format!("#{id}"));
+            append_reference(&mut refs, id);
         }
         let set_id = pass.allocate()?;
         let guid = global_id(pass, host, set_id);
-        lines.push((
-            set_id,
-            format!("#{set_id}=IFCELEMENTQUANTITY('{guid}',{owner},{},$,$,({}));", quoted(&qset.name), refs.join(",")),
-        ));
+        lines.push(set_record(set_id, &guid, &owner, &qset.name, &refs, true));
         let rel_id = pass.allocate()?;
         let guid = global_id(pass, host, rel_id);
-        lines.push((rel_id, format!("#{rel_id}=IFCRELDEFINESBYPROPERTIES('{guid}',{owner},$,$,(#{host}),#{set_id});")));
+        lines.push(defines_by_properties(rel_id, &guid, &owner, host, set_id));
     }
     Ok(lines)
 }
@@ -314,13 +266,15 @@ fn resolve_owned(pass: &Pass<'_, '_>, original: &[u32], affected: &[String], rep
 
 pub(crate) fn generate(pass: &mut Pass<'_, '_>, collected: Collected) -> Result<(), Unwritable> {
     let mut owned_by_host: Vec<(u32, Vec<(String, u32)>)> = Vec::new();
-    for (host, psets, source_members, source_enums, source_units) in &collected.new_psets {
+    // Source sets and relations whose GlobalId a copy has already kept (#12616).
+    let mut claimed: HashSet<u32> = HashSet::new();
+    for (host, psets, reuse) in &collected.new_psets {
         if !pass.will_be_emitted(*host) {
             continue;
         }
         let owned_names =
             pass.type_owned_names.iter().find(|(e, _)| e == host).map(|(_, n)| n.clone()).unwrap_or_default();
-        let (lines, owned) = pset_lines(pass, *host, psets, &owned_names, source_members, source_enums, source_units)?;
+        let (lines, owned) = pset_lines(pass, *host, psets, &owned_names, reuse, &mut claimed)?;
         if !lines.is_empty() {
             pass.ledger.record_emitted(*host, Kind::PropertySet);
         }

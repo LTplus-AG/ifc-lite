@@ -241,7 +241,7 @@ describe('the limits of an enumerated edit (#12552 review)', () => {
     });
   });
 
-  it('preserves pre-PR positional parameter order on generatePropertySetEntities (sourceUnits, sourceText, then sourceEnums)', async () => {
+  it('keeps the positional parameter order of generatePropertySetEntities (sourceUnits, keptGlobalId, sourceText, then sourceEnums)', async () => {
     const { store, view } = await setup();
     let nextId = 100;
     const ctx: PropertySetContext = {
@@ -267,17 +267,18 @@ describe('the limits of an enumerated edit (#12552 review)', () => {
     const sourceEnums = new Map([['Pset_WallCommon', new Map([['Status', { ref: 20, tokens: new Map([['EXISTING', "IFCLABEL('EXISTING')"]]) }]])]]);
     const canRef = (id: number) => id === 99 || id === 20;
 
-    // Pre-PR 11-argument positional call (sourceEnums omitted): sourceUnits (10th) and sourceText (11th) must stay in their slots.
+    const fresh = () => '0000000000000000000000';
+    // The 12-argument call main makes (sourceEnums omitted): sourceUnits (10th) and sourceText (12th) must stay in their slots.
     const withoutEnums = generatePropertySetEntities(
-      ctx, 8, psets, () => true, effective, undefined, undefined, undefined, canRef, sourceUnits, sourceText,
+      ctx, 8, psets, () => true, effective, undefined, fresh, undefined, canRef, sourceUnits, undefined, sourceText,
     ).lines.join('\n');
     expect(withoutEnums).toContain("IFCPROPERTYSINGLEVALUE('Mass',$,IFCREAL(12.5),#99);");
     expect(withoutEnums).toMatch(/IFCPROPERTYSET\('[^']+',\$,'Pset_WallCommon','Wall desc',\(/);
     expect(withoutEnums).toContain("IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('EXISTING'),$);");
 
-    // 12-argument positional call with sourceEnums appended at the end: keeps unit, description, and enumeration together.
+    // With sourceEnums appended at the end: keeps unit, description, and enumeration together.
     const withEnums = generatePropertySetEntities(
-      ctx, 8, psets, () => true, effective, undefined, undefined, undefined, canRef, sourceUnits, sourceText, sourceEnums,
+      ctx, 8, psets, () => true, effective, undefined, fresh, undefined, canRef, sourceUnits, undefined, sourceText, sourceEnums,
     ).lines.join('\n');
     expect(withEnums).toContain("IFCPROPERTYSINGLEVALUE('Mass',$,IFCREAL(12.5),#99);");
     expect(withEnums).toMatch(/IFCPROPERTYSET\('[^']+',\$,'Pset_WallCommon','Wall desc',\(/);

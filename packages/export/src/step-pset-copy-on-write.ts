@@ -25,18 +25,38 @@
  */
 
 import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { generateIfcGuid, type RandomSource } from '@ifc-lite/encoding';
 import type { ExportPass } from './step-export-types.js';
 import { filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
-import { escapeStepString } from './step-serialization.js';
 import {
   type PropertySetContext,
+  entityLineText,
   getPropertyIdsInSet,
   getTypeOwnedHasPropertySetIds,
 } from './step-property-set-readers.js';
-import { AMBIGUOUS_ENUM_MEMBER } from './step-property-set-generators.js';
 import { isTypeClass } from './type-owned-psets.js';
 import { isOmittedFromPassOutput } from './step-omission-predicates.js';
 import type { LiveMember } from './step-pset-live-members.js';
+import { readLeadingGuid } from './merged-guid.js';
+
+/**
+ * By set name, the source set a regenerated set replaces and the relations the
+ * element reached it through (none for a type object's own set); null when two
+ * distinct source sets share the name, so neither is the one replaced (#12616).
+ */
+export type SourceSetIds = ReadonlyMap<string, { setId: number; relIds: number[] } | null>;
+
+/** The `StepExportOptions` part {@link keptSourceGlobalIds} reads. */
+export interface KeptSetGlobalIdOptions {
+  /**
+   * Give every regenerated set and relation a new GlobalId, as before #12616.
+   * Set it when the output is merged with other models before it is saved
+   * (`bakeMutatedModels` does): the merge unifies records by GlobalId without
+   * comparing content (#12648), so a kept GlobalId would unify the edited set
+   * onto another model's copy and lose the edit.
+   */
+  freshEditedSetGlobalIds?: boolean;
+}
 
 /** What `settle` reads to tell whether anything else still names a set. */
 export interface RelationIndex {
@@ -156,23 +176,6 @@ export function unmodifiedSourceMembers(
   return found;
 }
 
-/** An edited `IfcPropertyEnumeratedValue`'s enumeration: its reference, member tokens, optional unedited Unit ref, and any edit-declared dataType. */
-export interface SourceEnumeration {
-  readonly ref: number;
-  readonly tokens: ReadonlyMap<string, string>;
-  /** Source `IfcPropertyEnumeration.Unit` reference (slot 2), when present and unedited. */
-  readonly unitRef?: number;
-  /** Explicit `IfcValue` wrapper declared by the edit (`mutation.dataType`, uppercase), or `null` when the edit declared none. */
-  readonly declaredDataType?: string | null;
-}
-
-/** `IfcPropertyEnumeration.EnumerationValues`: a positional edit of this slot changes what the enumeration allows. */
-const ENUMERATION_VALUES_SLOT = 1;
-/** `IfcPropertyEnumeration.Unit`: a positional edit of this slot changes the enumeration's unit. */
-const ENUMERATION_UNIT_SLOT = 2;
-/** `IfcPropertyEnumeratedValue.EnumerationReference` in every bundled schema. */
-const ENUMERATION_REFERENCE_SLOT = 3;
-
 /** The session's edit of attribute `name` (slot `slot`) of `id`, positional before named as the writer applies them; `undefined` when none. */
 export function attributeEdit(view: MutablePropertyView, id: number, slot: number, name: string): unknown {
   // Probed: callers pass partial, duck-typed views.
@@ -180,77 +183,82 @@ export function attributeEdit(view: MutablePropertyView, id: number, slot: numbe
   return positional?.has(slot) ? positional.get(slot) : view.getAttributeMutationsForEntity?.(id).find((edit) => edit.name === name)?.value;
 }
 
-/** The session edited attribute `name` (slot `slot`) of `id`, positionally or by name. */
-const attributeEdited = (view: MutablePropertyView, id: number, slot: number, name: string): boolean =>
-  attributeEdit(view, id, slot, name) !== undefined;
-
-/** The string-valued `IfcValue` wrappers an enumeration uses: the label, text and descriptive-measure types and the IFC4 date, time and duration types, all `STRING` in the schema. */
-const STRING_ENUM_MEMBER = new Set(['IFCLABEL', 'IFCTEXT', 'IFCIDENTIFIER', 'IFCDESCRIPTIVEMEASURE', 'IFCDATE', 'IFCDATETIME', 'IFCTIME', 'IFCDURATION']);
+/**
+ * The GlobalId a regenerated set, or the relation written for it, keeps from
+ * the source record it replaces (#12616), so a tool tracking the set by
+ * GlobalId still finds it. Only a record this export withholds qualifies: a
+ * set or relation still shared with another element is written too, and must
+ * not see its GlobalId twice. A malformed one gives way to the next withheld
+ * candidate. Only once, so when two elements copy one withheld
+ * set, the element edited first keeps it (both writers walk edits in that
+ * order). `claimed` spans the whole export. A host the session created (a
+ * copy) keeps none; the caller does not ask for one (#9296).
+ */
+export function keptSourceGlobalIds(
+  pass: ExportPass,
+  ctx: PropertySetContext,
+  sourceSets: SourceSetIds | undefined,
+  claimed: Set<number>,
+): (setName: string, part: 'set' | 'rel') => string | undefined {
+  return (setName, part) => {
+    const source = sourceSets?.get(setName);
+    const withheld = part === 'set' ? pass.skipPropertySetIds : pass.skipRelationshipIds;
+    const candidates = part === 'set' ? (source ? [source.setId] : []) : source?.relIds ?? [];
+    for (const id of candidates) {
+      if (!withheld.has(id) || claimed.has(id)) continue;
+      const guid = sourceGlobalIdOf(ctx, id);
+      if (guid === null) continue; // a malformed one gives way to the next
+      claimed.add(id);
+      return guid;
+    }
+    return undefined;
+  };
+}
 
 /**
- * The enumeration of each live member whose record is an `IfcPropertyEnumeratedValue`
- * the session EDITED, by property name. An edit changes the chosen value, not
- * the class: the regenerated member is written back as an enumerated value
- * naming the same `IfcPropertyEnumeration` when the new value is one of that
- * enumeration's values (`IfcPropertyEnumeratedValue` WR1). Only enumerations
- * of string members are carried; any other member kind, a missing
- * enumeration, or a name several live members share (one name-based edit
- * reaches all of them) leaves the property to the single-value path.
+ * New GlobalIds for the export's regenerated sets and relations. With a
+ * seeded `guidRandom` and kept GlobalIds (#12616), a draw that equals the
+ * GlobalId of a withheld source set or relation is drawn again: the file may
+ * come from an export with the same seed, whose draws are those GlobalIds,
+ * and a copy may keep one. Every draw is a function of the seed, so the
+ * output stays reproducible.
  */
-export function editedSourceEnumerations(
+export function freshSetGlobalIds(
+  pass: ExportPass,
   ctx: PropertySetContext,
-  view: MutablePropertyView,
-  entityId: number,
-  setName: string,
-  members: readonly LiveMember[],
-): Map<string, SourceEnumeration> {
-  const found = new Map<string, SourceEnumeration>();
-  const extractor = ctx.entityExtractor;
-  if (!extractor || typeof view.getPropertyMutation !== 'function'
-    || typeof view.getPositionalMutationsForEntity !== 'function'
-    || typeof view.getAttributeMutationsForEntity !== 'function'
-    || typeof view.isDeleted !== 'function'
-    || typeof view.getTypeMutations !== 'function') return found;
-  const seen = new Set<string>();
-  // getTypeMutations() copies the whole retype map, so take one snapshot per call and only once a member needs it.
-  let retypes: ReturnType<MutablePropertyView['getTypeMutations']> | undefined;
-  for (const { id: memberId, name, record } of members) {
-    // One name-based edit reaches every member of that name, so no one of them can say whose enumeration it keeps.
-    if (seen.has(name)) { found.delete(name); continue; }
-    seen.add(name);
-    const mutation = view.getPropertyMutation(entityId, setName, name);
-    if (mutation === undefined || record.type.toUpperCase() !== 'IFCPROPERTYENUMERATEDVALUE') continue;
-    const enumRef = record.attributes[ENUMERATION_REFERENCE_SLOT];
-    if (typeof enumRef !== 'number') continue;
-    // A member whose own EnumerationReference the session edited is not reused against an enumeration it was pointed at.
-    if (attributeEdited(view, memberId, ENUMERATION_REFERENCE_SLOT, 'EnumerationReference')) continue;
-    // A member the session retyped stays a single value, even one retyped into an enumerated value.
-    if ((retypes ??= view.getTypeMutations()).has(memberId)) continue;
-    // An enumeration whose values the same session edited, retyped or deleted is not the one in the source: its allowed values are not these.
-    if (view.isDeleted(enumRef) || (retypes ??= view.getTypeMutations()).has(enumRef)
-      || attributeEdited(view, enumRef, ENUMERATION_VALUES_SLOT, 'EnumerationValues')) continue;
-    // @raw-entity-enumeration-ok point lookup of the source enumeration; a deleted, retyped or edited one was skipped on the lines above
-    const enumEntry = ctx.dataStore.entityIndex.byId.get(enumRef);
-    if (!enumEntry || !ctx.isReadableSourceRef(enumEntry)) continue;
-    const enumAttrs = extractor.extractEntity(enumEntry)?.attributes;
-    const members = enumAttrs?.[1];
-    if (!Array.isArray(members)) continue;
-    const unitRef = !attributeEdited(view, enumRef, ENUMERATION_UNIT_SLOT, 'Unit') && typeof enumAttrs?.[2] === 'number' ? enumAttrs[2] : undefined;
-    const declaredDataType = mutation.dataType?.trim().toUpperCase() || null;
-    const tokens = new Map<string, string>();
-    let writable = true;
-    for (const m of members) {
-      if (!Array.isArray(m) || m.length !== 2 || typeof m[1] !== 'string'
-        || !STRING_ENUM_MEMBER.has(String(m[0]).toUpperCase())) { writable = false; break; }
-      const token = `${String(m[0]).toUpperCase()}('${escapeStepString(m[1])}')`;
-      // One string under two wrappers (`IFCLABEL('ON')` and `IFCTEXT('ON')`) cannot say which member an edited value is:
-      // only that string is marked, so a value naming another member still keeps the enumeration.
-      const seenToken = tokens.get(m[1]);
-      tokens.set(m[1], seenToken !== undefined && seenToken !== token ? AMBIGUOUS_ENUM_MEMBER : token);
+  options: KeptSetGlobalIdOptions & { guidRandom?: RandomSource },
+): () => string {
+  const random = options.guidRandom;
+  if (random === undefined || options.freshEditedSetGlobalIds) return () => generateIfcGuid(random);
+  let reserved: Set<string> | undefined;
+  return () => {
+    reserved ??= withheldSourceGlobalIds(pass, ctx);
+    for (let draw = 0; draw <= reserved.size; draw++) {
+      const guid = generateIfcGuid(random);
+      if (!reserved.has(guid)) return guid;
     }
-    if (writable && tokens.size > 0) found.set(name, { ref: enumRef, tokens, ...(unitRef !== undefined ? { unitRef } : {}), declaredDataType });
+    return generateIfcGuid(); // a source that only draws reserved GlobalIds
+  };
+}
+
+function sourceGlobalIdOf(ctx: PropertySetContext, id: number): string | null {
+  const text = entityLineText(ctx, id);
+  return text === null ? null : readLeadingGuid(text);
+}
+
+function withheldSourceGlobalIds(pass: ExportPass, ctx: PropertySetContext): Set<string> {
+  const guids = new Set<string>();
+  for (const { sourceSets } of pass.newPropertySets) {
+    for (const source of sourceSets?.values() ?? []) {
+      if (!source) continue;
+      for (const id of [source.setId, ...source.relIds]) {
+        if (!pass.skipPropertySetIds.has(id) && !pass.skipRelationshipIds.has(id)) continue;
+        const guid = sourceGlobalIdOf(ctx, id);
+        if (guid !== null) guids.add(guid);
+      }
+    }
   }
-  return found;
+  return guids;
 }
 
 /**

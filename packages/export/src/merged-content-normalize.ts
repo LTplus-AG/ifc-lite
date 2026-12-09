@@ -23,13 +23,11 @@ import { DATE_CARRIERS, fromLegacyDate, type CalendarKind } from './schema-calen
 import { durationFromSeconds, durationToSeconds } from './schema-converter-durations.js';
 import { Ifc2x3SlotFill } from './schema-converter-ifc2x3-slots.js';
 import type { EnumReconciliation } from './schema-converter-enums.js';
-import { decodeTypedPropertyRecord, isTypedPropertyUpgrade } from './schema-converter-typed-properties.js';
+import { decodeTypedPropertyRecord } from './schema-converter-typed-properties.js';
 import { outputRecordId } from './schema-converter-unrooted-upgrade.js';
 import { attrNameTable, convertStepLine, needsConversion, type IfcSchemaVersion } from './schema-converter.js';
 import { rulesFor } from './schema-converter-value-forms.js';
-import { toStepReal } from './step-serialization.js';
 import { readStepSlots } from './step-argument-parser.js';
-import { parseStepNumber } from './step-slot-grammar.js';
 import { holdsValue, withoutComments } from './step-comment-skip.js';
 import { sourceTimeScale } from './schema-project-time-unit.js';
 import { forEachExpressRef } from './step-ref-scan.js';
@@ -124,12 +122,6 @@ export function buildModelOrigins<M extends { id: string; dataStore: IfcDataStor
   return origins;
 }
 
-/** Preserve the merged writer's slot selection, including IFC2X3 IfcSpaceProgram (#12720). */
-export function mergedLegacyLengthLayout(type: string, source: IfcSchemaVersion, target: IfcSchemaVersion): 'IFC2X3' | undefined {
-  const legacySpaceProgram = type === 'IFCSPACEPROGRAM' && source === 'IFC2X3' && target === 'IFC2X3';
-  return legacySpaceProgram || isTypedPropertyUpgrade(type, source, target) ? 'IFC2X3' : undefined;
-}
-
 /**
  * Decode, rescale into the merge's primary unit, and schema-convert one source
  * record into the merge's target schema for content-keying. Returns `null` if
@@ -151,7 +143,7 @@ export function normalizeRecordForContentKey(origin: ModelOrigin, span: RecordSp
     // Without ownership metadata, a dimensional value may have its own unit.
     if (origin.units === undefined) return null;
     try {
-      const legacySchema = mergedLegacyLengthLayout(type, sourceSchema, targetSchema);
+      const legacySchema = sourceSchema === 'IFC2X3' ? 'IFC2X3' : undefined;
       // Emission leaves a record with an explicit unit unscaled, so its key does too.
       text = origin.units.rescale(type, outputRecordId(text), text, text, (record, cells) =>
         rescaleEntityLengths(record, type, factors.length, factors.area, factors.volume, factors.profileFactors, legacySchema, cells));
@@ -210,10 +202,7 @@ function legacyTemporalValues(text: string, type: string, origin: ModelOrigin, c
     const operator = forms.get('S');
     if (operator === 'D-') {
       const scale = converted ? 1 : origin.timeScale?.() ?? 1;
-      const token = withoutComments(slots[index]);
-      const seconds = scale === 1 ? token : parseStepNumber(token) * scale;
-      if (typeof seconds === 'number' && !Number.isFinite(seconds)) return null;
-      const fixed = durationFromSeconds(typeof seconds === 'number' ? toStepReal(seconds) : seconds);
+      const fixed = durationFromSeconds(withoutComments(slots[index]), scale);
       if (fixed === null) return null;
       // Quoting the key token preserves decimal distinctions through STEP number keying.
       slots[index] = fixed;

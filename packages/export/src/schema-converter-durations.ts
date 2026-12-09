@@ -1,11 +1,12 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 
+import { toStepReal } from './step-serialization.js';
 import { parseStepNumber } from './step-slot-grammar.js';
 
 /** Expand the STEP decimal without rounding it. */
 export function decimalSeconds(token: string): string | null {
   if (!Number.isFinite(parseStepNumber(token))) return null;
-  const m = /^([+-]?)(\d+)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(token);
+  const m = /^([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(token);
   if (!m) return null;
   const [, sign, integer, fraction = '', power = '0'] = m;
   const exponent = Number(power);
@@ -19,8 +20,25 @@ export function decimalSeconds(token: string): string | null {
   return (sign === '-' && decimal !== '0' ? '-' : '') + decimal;
 }
 
-export function durationFromSeconds(token: string): string | null {
-  const decimal = decimalSeconds(token);
+function decimalProduct(decimal: string, scale: number): string | null {
+  if (!Number.isFinite(scale) || scale <= 0) return null;
+  // Use the resolved TIMEUNIT's decimal representation before multiplying.
+  const factor = decimalSeconds(toStepReal(scale));
+  if (factor === null) return null;
+  const negative = decimal.startsWith('-');
+  const [whole, fraction = ''] = decimal.replace(/^-/, '').split('.');
+  const [scaleWhole, scaleFraction = ''] = factor.split('.');
+  const product = BigInt(whole + fraction) * BigInt(scaleWhole + scaleFraction);
+  const precision = fraction.length + scaleFraction.length;
+  const digits = product.toString().padStart(precision + 1, '0');
+  const point = digits.length - precision;
+  return decimalSeconds((negative ? '-' : '') + digits.slice(0, point) + '.' + digits.slice(point));
+}
+
+export function durationFromSeconds(token: string, scale = 1): string | null {
+  const seconds = decimalSeconds(token);
+  if (seconds === null) return null;
+  const decimal = scale === 1 ? seconds : decimalProduct(seconds, scale);
   if (decimal === null) return null;
   return decimal.startsWith('-') ? "'-PT" + decimal.slice(1) + "S'" : "'PT" + decimal + "S'";
 }

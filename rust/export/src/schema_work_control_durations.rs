@@ -114,30 +114,16 @@ impl WorkControlDurations {
                 let Some(slot) = args.get_mut(usize::from(index)) else {
                     continue;
                 };
-                let seconds = if control.up {
-                    durations::to_seconds(slot)
-                } else {
-                    Some(slot.clone())
-                };
-                let Some(seconds) = seconds.and_then(|s| s.parse::<f64>().ok()) else {
-                    continue;
-                };
                 let scaled = if control.up {
-                    seconds * factor
+                    durations::to_seconds(slot).and_then(|seconds| durations::from_scaled_seconds(&seconds, factor))
                 } else {
-                    seconds / factor
+                    slot.parse::<f64>().ok().map(|seconds| seconds / factor)
+                        .filter(|seconds| seconds.is_finite()).map(crate::step_log::format_step_real)
                 };
-                *slot = if scaled.is_finite() {
-                    let number = crate::step_log::format_step_real(scaled);
-                    if control.up {
-                        durations::from_seconds(&number).expect("finite STEP real")
-                    } else {
-                        number
-                    }
-                } else {
+                *slot = scaled.unwrap_or_else(|| {
                     self.overflow = true;
                     "$".to_owned()
-                };
+                });
             }
             output.push_str(&text[last..start]);
             output.push_str(&frame.with_args(line, &args.join(",")));

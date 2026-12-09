@@ -29,8 +29,30 @@ pub(super) fn decimal_seconds(token: &str) -> Option<String> {
     Some(format!("{sign}{whole}{radix}{fraction}"))
 }
 
+fn decimal_product(decimal: &str, scale: f64) -> Option<String> {
+    if !scale.is_finite() || scale <= 0.0 {
+        return None;
+    }
+    // Use the resolved TIMEUNIT's decimal representation before multiplying.
+    let factor = decimal_seconds(&crate::step_log::format_step_real(scale))?;
+    let (sign, value) = decimal.strip_prefix('-').map_or(("", decimal), |value| ("-", value));
+    let (whole, fraction) = value.split_once('.').unwrap_or((value, ""));
+    let (scale_whole, scale_fraction) = factor.split_once('.').unwrap_or((&factor, ""));
+    let product = BigUint::parse_bytes(format!("{whole}{fraction}").as_bytes(), 10)?
+        * BigUint::parse_bytes(format!("{scale_whole}{scale_fraction}").as_bytes(), 10)?;
+    let precision = fraction.len() + scale_fraction.len();
+    let digits = format!("{product:0>width$}", width = precision + 1);
+    let (whole, fraction) = digits.split_at(digits.len() - precision);
+    decimal_seconds(&format!("{sign}{whole}.{fraction}"))
+}
+
 pub(super) fn from_seconds(token: &str) -> Option<String> {
-    let decimal = decimal_seconds(token)?;
+    from_scaled_seconds(token, 1.0)
+}
+
+pub(super) fn from_scaled_seconds(token: &str, scale: f64) -> Option<String> {
+    let seconds = decimal_seconds(token)?;
+    let decimal = if scale == 1.0 { seconds } else { decimal_product(&seconds, scale)? };
     let (sign, decimal) = decimal.strip_prefix('-').map_or(("", decimal.as_str()), |n| ("-", n));
     Some(format!("'{sign}PT{decimal}S'"))
 }

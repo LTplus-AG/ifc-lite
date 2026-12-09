@@ -27,8 +27,8 @@ mod work_control_durations;
 mod calendar_dates;
 pub(crate) use calendar_dates::carrier as date_carrier;
 
-pub(crate) fn duration_key_from_seconds(value: &str) -> Option<String> {
-    durations::from_seconds(value)
+pub(crate) fn duration_key_from_seconds(value: &str, scale: f64) -> Option<String> {
+    durations::from_scaled_seconds(value, scale)
 }
 
 pub(crate) fn key_duration(value: &str) -> Option<String> {

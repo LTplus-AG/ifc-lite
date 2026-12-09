@@ -265,6 +265,22 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     }
   });
 
+  it('normalizes both IFC2X3 structural surface thickness attributes (#12720)', async () => {
+    const member = guid('varying');
+    const surface = (tag: string, prefix: string, thickness: string, subsequent: string) => [
+      ...building(tag, prefix).slice(0, 3),
+      `#10=IFCSTRUCTURALSURFACEMEMBERVARYING('${member}',$,'Slab',$,$,$,$,.SHELL.,${thickness},(${subsequent}),$);`,
+    ];
+    const a = await model('a', surface('a', '$', '0.2', '0.1,0.15'), 'IFC2X3');
+    for (const [raw, written, count] of [['100.,150.', '0.1,0.15', 1], ['100.,175.', '0.1,0.175', 2]] as const) {
+      const b = await model('b', surface('b', '.MILLI.', '200.', raw), 'IFC2X3');
+      const { content } = await merge([a, b], { schema: 'IFC2X3', unitReconciliation: 'normalize' });
+      const records = linesOf(content, 'IFCSTRUCTURALSURFACEMEMBERVARYING');
+      expect(records).toHaveLength(count);
+      expect(records.at(-1)).toContain(`,0.2,(${written}),`);
+    }
+  });
+
   it.each([
     ['AREAUNIT', 'IFCQUANTITYAREA', '1000000.'],
     ['VOLUMEUNIT', 'IFCQUANTITYVOLUME', '1000000000.'],
@@ -1624,6 +1640,20 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     const down = await merge([legacy, edited], { schema: 'IFC2X3' });
     expect(linesOf(down.content, 'IFCWORKPLAN')).toHaveLength(2);
     expect(keptApart(down.warnings).some(w => w.includes(wp))).toBe(true);
+  });
+
+  it('unifies fractional IFC2X3 minutes with the exact IFC4 duration (#12720)', async () => {
+    const wp = guid('workplan');
+    const a = await model('a', workControl('a', true, `#10=IFCWORKPLAN('${wp}',$,'Plan',$,$,'id',$,$,$,3.E-2,$,$,$,.ACTUAL.,$);`), 'IFC2X3');
+    for (const schema of ['IFC2X3', 'IFC4'] as const) {
+      for (const [duration, count] of [['PT1.8S', 1], ['PT1.9S', 2]] as const) {
+        const b = await model('b', workControl('b', false, `#10=IFCWORKPLAN('${wp}',$,'Plan',$,$,'id',$,$,$,'${duration}',$,$,$,.ACTUAL.);`));
+        const { content } = await merge([a, b], { schema });
+        const plans = linesOf(content, 'IFCWORKPLAN');
+        expect(plans, `${schema}: ${duration}`).toHaveLength(count);
+        if (schema === 'IFC4') expect(plans[0]).toContain("'PT1.8S'");
+      }
+    }
   });
 
   it('compares IFC4 work-plan durations in seconds when downgrading to IFC2X3 (#12720)', async () => {

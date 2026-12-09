@@ -1664,6 +1664,25 @@ fn an_unedited_ifc2x3_work_plan_in_minutes_unifies_with_its_ifc4_copy_12720() {
 }
 
 #[test]
+fn unifies_fractional_ifc2x3_minutes_with_the_exact_ifc4_duration_12720() {
+    let wp = guid("workplan");
+    let a = work_control("a", true, &format!("#10=IFCWORKPLAN('{wp}',$,'Plan',$,$,'id',$,$,$,3.E-2,$,$,$,.ACTUAL.,$);"));
+    for schema in ["IFC2X3", "IFC4"] {
+        let opts = MergedOptions { schema: Some(schema.into()), ..Default::default() };
+        for (duration, count) in [("PT1.8S", 1), ("PT1.9S", 2)] {
+            let b = work_control("b", false, &format!("#10=IFCWORKPLAN('{wp}',$,'Plan',$,$,'id',$,$,$,'{duration}',$,$,$,.ACTUAL.);"));
+            let files = vec![("a".into(), file("IFC2X3", &a)), ("b".into(), file("IFC4", &b))];
+            let (out, _) = merge(&files, &opts);
+            let plans = lines_of(&out, "IFCWORKPLAN");
+            assert_eq!(plans.len(), count, "{schema}: {duration}\n{out}");
+            if schema == "IFC4" {
+                assert!(plans[0].contains("'PT1.8S'"), "{out}");
+            }
+        }
+    }
+}
+
+#[test]
 fn compares_exact_fractional_durations_and_keeps_lossy_downgrades_12720() {
     let wp = guid("workplan");
     let modern = |id, duration| work_control(id, false, &format!(

@@ -232,18 +232,8 @@ fn legacy_temporal_values(line: String, rules: &[ValueFormSlot], src: &KeySource
             }
         } else if rules.contains(&"S>D-") {
             let scale = if converted { 1.0 } else { (src.time_scale)().unwrap_or(1.0) };
-            let token = without_comments(value);
-            let seconds = if scale == 1.0 {
-                token
-            } else {
-                let seconds = ifc_lite_core::parse_step_real(token.as_bytes())? * scale;
-                if !seconds.is_finite() {
-                    return None;
-                }
-                crate::step_log::format_step_real(seconds)
-            };
             // Preserve exact decimal distinctions through STEP number keying.
-            *value = duration_key_from_seconds(&seconds)?;
+            *value = duration_key_from_seconds(&without_comments(value), scale)?;
         }
     }
     let text = frame.with_args(&line, &args.join(","));

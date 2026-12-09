@@ -173,20 +173,22 @@ for (const FIXTURE of FIXTURES) test.describe(`cold load scene snapshot (W2, com
 test.describe('optional snapshot chunks', () => {
   test.use({ serviceWorkers: 'block' });
 
-  for (const chunk of ['coldSceneCapture', 'opfsSnapshotWrite']) {
+  for (const chunk of ['coldSceneCapture', 'opfsSnapshotWrite', 'sceneSnapshotWrite']) {
     test(`#12980 an unavailable ${chunk} chunk preserves the completed load and writes IndexedDB`, async ({ context }) => {
       const fixture = FIXTURES[0];
       test.skip(!existsSync(join(process.cwd(), fixture)) || !existsSync(join(process.cwd(), WARM_UP_FIXTURE)),
         'IFC fixtures missing — run `pnpm fixtures`');
       // The software GPU settles deferred quantization after a real frame.
-      // Warm with OPFS disabled so neither optional chunk is imported yet.
+      // Warm with OPFS disabled and a below-threshold fixture so the targeted chunk is still lazy.
       const page = await admittedPage(context);
       const blocked: string[] = [];
       await context.route(new RegExp(`/assets/${chunk}-[\\w-]+\\.js$`), route => {
         blocked.push(route.request().url());
         return route.abort();
       });
-      await page.evaluate(() => history.replaceState(history.state, '', '/?perfTrace=1'));
+      if (chunk !== 'sceneSnapshotWrite') {
+        await page.evaluate(() => history.replaceState(history.state, '', '/?perfTrace=1'));
+      }
       await openFixture(page, fixture);
       await expect.poll(() => blocked.length, { timeout: LOAD_TIMEOUT_MS }).toBeGreaterThan(0);
       expect(await page.evaluate(() => {

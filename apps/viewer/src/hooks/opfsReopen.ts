@@ -21,6 +21,7 @@ import { computeSourceFingerprintFromBlob } from '@ifc-lite/cache';
 import { type GeometryResult } from '@ifc-lite/geometry';
 import { sceneSnapshotPolicyCompatible } from '@ifc-lite/renderer';
 import { detectFormat, extractGeoreferencingOnDemand, type IfcDataStore, type IfcStoreData } from '@ifc-lite/parser';
+import { importOptionalChunk } from '../lib/chunk-version-skew.js';
 import { offersCesium } from '../lib/geo/effective-georef.js';
 import { headIsZip } from './ingest/sourceBuffers.js';
 import { buildModelLoadedGeometryProps } from './modelLoadedGeometryProps.js';
@@ -180,7 +181,9 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
     // Read, decode, and policy-validate gpu.bin, meta.bin, and source.bin BEFORE calling
     // beginLoad(true) so a miss or corrupt/incomplete snapshot never wipes the previously open primary model.
     const stream = specStream ?? readOpfsSnapshotFiles(entry);
-    const georefModPromise = import('../lib/geo/georef-diagnosis.js').catch(() => { /* swallow-ok: georef pre-seed is optional on reopen */ return null; });
+    const georefModPromise = importOptionalChunk(() => import('../lib/geo/georef-diagnosis.js'), error => {
+      console.warn('[OPFS Cache] Georeference facts unavailable:', error);
+    });
     const [gpuBuf, metaBuf, sourceBuf, renderer] = await Promise.all([
       trace.span('cache.snapshotRead', () => stream.gpu),
       trace.span('cache.read', () => stream.meta),

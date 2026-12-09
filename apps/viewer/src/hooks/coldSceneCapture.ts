@@ -99,8 +99,10 @@ export function writeWhenSettled(
   const span = trace.begin('cache.writeSceneSnapshot', { batches: captured.snapshot.batches.length });
   const model = modelId === null ? undefined : useViewerStore.getState().models.get(modelId);
   const swap = { hadRecord: model !== undefined, store: model?.ifcDataStore ?? null };
-  import('./sceneSnapshotWrite.js').then(({ writeCapturedScene }) => writeCapturedScene(captured, entry, isStale, trace, span, modelId, swap), (err: unknown) => {
+  void importOptionalChunk(() => import('./sceneSnapshotWrite.js'), err => {
     console.warn('[useIfcCache] Scene snapshot writer did not load:', err);
+  }).then(writer => {
+    if (writer) return writer.writeCapturedScene(captured, entry, isStale, trace, span, modelId, swap);
     trace.end(span, { outcome: 'failed', reason: 'writer-load' });
   });
 }

@@ -25,6 +25,7 @@ import {
   type IfcDataStore,
   type IfcSourceTransfer,
 } from '@ifc-lite/parser';
+import { importOptionalChunk } from '../lib/chunk-version-skew.js';
 import { offersCesium } from '../lib/geo/effective-georef.js';
 import { decodeInstancedShard, type CoordinateInfo, type MeshData, type TessellationQuality } from '@ifc-lite/geometry';
 import type { LoadTrace } from '@ifc-lite/load-trace';
@@ -194,8 +195,10 @@ export async function writeOpfsColdSnapshot(params: WriteOpfsColdSnapshotParams)
     let georefFacts: import('@ifc-lite/sdk/georef-doctor').GeorefFacts | null | undefined;
     if (dataStore.georeferencing?.hasGeoreference) {
       try {
-        const { getOrCollectGeorefFacts } = await import('../lib/geo/georef-diagnosis.js');
-        georefFacts = getOrCollectGeorefFacts(dataStore);
+        const georefModule = await importOptionalChunk(() => import('../lib/geo/georef-diagnosis.js'), error => {
+          console.warn('[OPFS Cache] georef facts capture skipped:', error);
+        });
+        georefFacts = georefModule?.getOrCollectGeorefFacts(dataStore);
       } catch (err) {
         console.warn('[OPFS Cache] georef facts capture skipped:', err);
       }

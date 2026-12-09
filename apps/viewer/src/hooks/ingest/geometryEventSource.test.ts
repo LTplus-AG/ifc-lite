@@ -93,7 +93,13 @@ describe('#7955 M2-C geometry event source', () => {
   });
 
   it('passes the shared adaptive options with hung-call recovery to the exact stream (#4884)', async (t) => {
-    const input = request('m');
+    // Distinct values for every optional source field, so a swapped or dropped field fails below.
+    const input: GeometryEventRequest = {
+      ...request('m'),
+      existingSab: new SharedArrayBuffer(8),
+      sharedRtcOffset: { x: 1, y: 2, z: 3 },
+      sourceFingerprint: new SharedArrayBuffer(16),
+    };
     const kernel = beginGeometryKernel(undefined, { kind: 'primary' }, () => {}, { hasSourceBytes: false });
     const processAdaptive = t.mock.method(input.processor, 'processAdaptive', async function* (
       ..._args: Parameters<GeometryProcessor['processAdaptive']>
@@ -105,6 +111,11 @@ describe('#7955 M2-C geometry event source', () => {
     const [view, options] = processAdaptive.mock.calls[0].arguments;
     assert.equal(view, input.view);
     assert.equal(options?.hungJobTimeoutMs, DEFAULT_HUNG_JOB_TIMEOUT_MS);
+    assert.equal(options?.existingSab, input.existingSab);
+    assert.equal(options?.sharedRtcOffset, input.sharedRtcOffset);
+    assert.equal(options?.sourceFingerprint, input.sourceFingerprint);
+    assert.equal(options?.signal, input.signal);
+    assert.equal(options?.trace, input.trace);
     assert.deepEqual(options, adaptiveGeometryOptions({
       fileSizeMB: input.fileSizeMB,
       signal: input.signal,

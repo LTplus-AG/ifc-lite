@@ -21,7 +21,7 @@
  */
 
 import { isFeatureEnabled } from '@/lib/features';
-import { ArrowUpRight, Command, Sparkles } from 'lucide-react';
+import { ArrowUpRight, Command } from 'lucide-react';
 import { useTranslation } from '@/i18n';
 import { EVENT_SHOW_SHORTCUTS } from '@/lib/tours/events';
 import { TourInvite } from '@/components/tours/TourInvite';
@@ -51,7 +51,6 @@ export function WelcomeFooterChips({ tourAvailable }: {
       <div className="flex items-center gap-5">
         {/* Works without WebGPU: the MCP route drives the toolkit headless. */}
         {links && <a href="/mcp" title={t('viewportLighting.container.emptyState.noModel.llmHint')} className={LINK}>
-          <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
           <span>{t('viewportLighting.container.emptyState.driveWithLlm')}</span>
           <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
         </a>}

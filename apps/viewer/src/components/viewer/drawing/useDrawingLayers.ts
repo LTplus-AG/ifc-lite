@@ -13,6 +13,7 @@ import { toast } from '@/components/ui/toast';
 import { useIfc } from '@/hooks/useIfc';
 import { useTranslation } from '@/i18n';
 import { drawingAnnotationFrame } from '@/lib/model-placement/drawing-annotation-frame';
+import { dimensionLabelMutationView, dimensionLabelStore, drawingAnnotationSegments, ifcDimensionLabels as labelIfcDimensions } from '@/lib/drawing/ifc-dimension-labels';
 import { useSymbolicAnnotationsForDrawing, symbolicAnnotationsOverlayEnabled } from '@/hooks/useSymbolicAnnotations';
 import { useDxfMapToWorldTransform } from '@/hooks/useDxfUnderlay';
 import { centerDxfPlacement } from '@/lib/drawing/center-dxf';
@@ -47,6 +48,15 @@ export function useDrawingLayers(vm: DrawingViewModel) {
     flipped: drawnPlane.flipped,
     fallbackY: ifcAnnotationsForDrawing.fallbackY,
   });
+
+  // Overlay-only linework stays a canvas reference. Dimension labels follow the drawing's exported lines.
+  const dimensionMutations = useViewerStore(dimensionLabelMutationView);
+  const mutationVersion = useViewerStore((s) => s.mutationVersion);
+  const ifcDimensionLabels = useMemo(() => {
+    void mutationVersion; // The mutation view is edited in place.
+    return labelIfcDimensions(dimensionLabelStore(models.size, ifcDataStore),
+      drawingAnnotationSegments(drawing?.lines ?? [], displayOptions.showHiddenLines), dimensionMutations);
+  }, [models.size, ifcDataStore, drawing, displayOptions.showHiddenLines, dimensionMutations, mutationVersion]);
 
   const dxfUnderlayData = vm.dxfUnderlayData;
 
@@ -86,7 +96,7 @@ export function useDrawingLayers(vm: DrawingViewModel) {
   const { handleExportSVG, handleExportDXF, handleExportPDF, handlePrint, getExportDimensionGraphics } = useDrawingExport({
     // Only the drawing on screen exports: a dialog left open while the cut
     // fails must not write the drawing the error now hides.
-    drawing: vm.exportableDrawing, displayOptions, sectionPlane: drawnPlane, activePresetId: vm.activePresetId,
+    drawing: vm.exportableDrawing, sourceDrawing: vm.sourceDrawing, displayOptions, sectionPlane: drawnPlane, activePresetId: vm.activePresetId,
     entityColorMap: vm.entityColorMap, overridesEnabled: vm.overridesEnabled, overrideEngine: vm.overrideEngine,
     measure2DResults: vm.measure2DResults, polygonArea2DResults: vm.polygonArea2DResults,
     textAnnotations2D: vm.textAnnotations2D, cloudAnnotations2D: vm.cloudAnnotations2D,
@@ -103,7 +113,7 @@ export function useDrawingLayers(vm: DrawingViewModel) {
   });
 
   return {
-    ifcAnnotationData, dxfUnderlayData, dxfGeoreferenceAvailable, handleCenterDxfUnderlay,
+    ifcAnnotationData, ifcDimensionLabels, dxfUnderlayData, dxfGeoreferenceAvailable, handleCenterDxfUnderlay,
     scanSectionLayer,
     handleExportSVG, handleExportDXF, handleExportPDF, handlePrint, getExportDimensionGraphics,
   };

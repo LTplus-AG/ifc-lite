@@ -129,8 +129,9 @@ describe('semantic text surfaces meet WCAG AA (#4792)', () => {
       MODEL_TAG_EDITOR,
       'onClick={() => deleteModelTag(tag.id)}\n                  ',
     );
-    const colors = await measureTextHoverColors('light', deleteButtonClass, 'text-red-500');
+    // IFClite: a destructive action is never red; its hover goes to full ink.
+    const colors = await measureTextHoverColors('light', deleteButtonClass, 'text-foreground');
     assert.notEqual(colors.before, colors.after, 'hover must visibly change the delete action');
-    assert.equal(colors.after, colors.expected, 'hover:text-red-500 must win the accessible base ink override');
+    assert.equal(colors.after, colors.expected, 'hover:text-foreground must win the accessible base ink override');
   });
 });

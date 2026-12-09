@@ -113,10 +113,10 @@ interface ExtensionManifest {
       title: string;
       /**
        * Icon key. MUST be one of the registry keys below — anything
-       * else falls back to the default sparkle in the toolbar /
+       * else falls back to the default puzzle piece in the toolbar /
        * palette / context menu.
        *
-       * Valid keys: sparkles, wrench, hammer, palette, eye, filter,
+       * Valid keys: puzzle, wrench, hammer, palette, eye, filter,
        * shield, flame, ruler, calculator, box, layers, tag, target,
        * scan-search, clipboard-list, file-text, file-bar-chart,
        * download, camera, scissors, maximize-2, gauge, lightbulb,

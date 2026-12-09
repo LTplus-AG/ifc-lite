@@ -232,7 +232,7 @@ impl SweptDiskSolidProcessor {
         let directrix = decoder
             .resolve_ref(directrix_attr)?
             .ok_or_else(|| Error::geometry("Failed to resolve Directrix".to_string()))?;
-        let (start_param, end_param) = crate::swept_disk_range::effective_range(
+        let (start_param, end_param) = crate::sweep_range::effective_range(
             directrix.ifc_type.clone(), start_param, end_param, decoder,
         );
         // Swept-disk bounds are an IfcParameterValue, never a length. An

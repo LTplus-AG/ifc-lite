@@ -33,6 +33,7 @@ import { HiddenLineClassifier } from './hidden-line.js';
 import { mergeDrawingLines } from './line-merger.js';
 import type { GPUSectionCutter } from './gpu-section-cutter.js';
 import { clipMeshToProjectionWindow } from './projection-clip.js';
+import { dropInsideCutFaces } from './cut-face-occlusion.js';
 import { ProjectionCollector, type ProjectionCollectorOptions } from './projection-collector.js';
 import { boundsEmpty, boundsExtendLine } from './math.js';
 import { withLevelMarkers, type LevelMarkerOptions, type LevelStorey } from './level-markers.js';
@@ -44,6 +45,10 @@ export interface DrawingSessionOptions extends ProjectionCollectorOptions {
   includeProjection: boolean;
   mergeLines: boolean;
   extraLines?: DrawingLine[];
+  /** Optional opt-in bound on hidden-line depth-buffer pixel size in model units (`0`/omitted keeps 1024 px). */
+  maxPixelSize?: number;
+  /** Optional cap on total hidden-line depth-buffer pixels added by `maxPixelSize` (`0` disables the cap). */
+  maxPixels?: number;
   onProgress?: (stage: string, progress: number) => void;
   signal?: AbortSignal;
   /** Storeys to mark with level markers (#12707): `finish()` returns the drawing with them, as `generateFromSource` does. */
@@ -86,7 +91,7 @@ export class DrawingSession {
   private readonly cpuCutter: SectionCutter | null;
   private readonly projection: ProjectionCollector | null;
   private readonly segmentBatches: CutSegment[][] = [];
-  private readonly hiddenLines = new HiddenLineClassifier({ resolution: 1024 });
+  private readonly hiddenLines: HiddenLineClassifier;
   private readonly polygonBuilder = new PolygonBuilder();
   private totalTriangles = 0;
   private cutSegments: CutSegment[] = [];
@@ -107,6 +112,11 @@ export class DrawingSession {
     opts.signal?.throwIfAborted();
     // CPU cutter per drawing, so a switch between planes always takes effect.
     this.cpuCutter = gpuCutter ? null : new SectionCutter(config.plane);
+    this.hiddenLines = new HiddenLineClassifier({
+      resolution: 1024,
+      ...(opts.maxPixelSize !== undefined ? { maxPixelSize: opts.maxPixelSize } : {}),
+      ...(opts.maxPixels !== undefined ? { maxPixels: opts.maxPixels } : {}),
+    });
     this.projection = opts.includeProjection
       ? new ProjectionCollector(config, opts, new EdgeExtractor(30), profiles) : null;
     this.occluderDepth = config.clipProjectionBands
@@ -256,9 +266,16 @@ export class DrawingSession {
     // ─────────────────────────────────────────────────────────────────────────
     // Line merging
     // ─────────────────────────────────────────────────────────────────────────
+    // A cut face hides what lies behind it, though the depth raster has no face on the plane: the parts of a projected, hidden or
+    // overhead line strictly inside a cut face are left out instead of drawn over the cut fill, with or without hidden-line removal.
+    // Before merging, while each line carries its own depths: a merged line keeps only its outer endpoint depths, so a run that
+    // touches the plane at both ends would read as on the plane and be skipped.
+    allLines = dropInsideCutFaces(allLines, cutPolygons);
+
     if (opts.mergeLines) {
       this.report('merging', 0);
-      allLines = mergeDrawingLines(allLines);
+      // And again after merging, so a merged run cannot bridge a cut face narrower than the merge gap.
+      allLines = dropInsideCutFaces(mergeDrawingLines(allLines), cutPolygons);
       this.report('merging', 1);
     }
 

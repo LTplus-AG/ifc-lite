@@ -45,6 +45,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { IfcParser } from '@ifc-lite/parser';
 import { StepExporter } from './step-exporter.js';
+import { exportIfcxToStep } from './ifc5-exporter.js';
 import { MergedExporter, type MergeModelInput } from './merged-exporter.js';
 import { mepOccurrences } from '../test/fixtures/mep-occurrences.js';
 
@@ -721,6 +722,52 @@ describe.skipIf(!ifcopenshellAvailable())('surviving IFC2X3 bounded properties s
       writeFileSync(path, new StepExporter(store).export({ schema: 'IFC2X3' }).content);
       paths.push(path);
     }
+    runValidateOrThrow(paths);
+  }, IFCOPENSHELL_TEST_TIMEOUT_MS);
+});
+
+describe.skipIf(!ifcopenshellAvailable())('native IFCX -> IFC4 STEP export conforms to IFC4 EXPRESS rules', () => {
+  it('validates in-tree hello-wall.ifcx and an authored edge-case IFCX control with express_rules=True', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'ifc-lite-ifcx-in-tree-'));
+    const helloWall = resolve(__dirname, '../../../apps/viewer/public/samples/hello-wall.ifcx');
+    const authored = {
+      header: { id: 'ctrl', ifcxVersion: 'ifcx_alpha', dataVersion: '1', author: 'a'.repeat(300), timestamp: '+099999-01-01T00:00:00Z' },
+      imports: [], schemas: {},
+      data: [
+        { path: 's1', children: { s2: 's2' }, attributes: { 'bsi::ifc::class': { code: 'IfcSite', uri: 'u' }, 'bsi::ifc::prop::Name': 'Site' } },
+        { path: 's2', children: { s1: 's1', sp: 'sp', v: 'v', w: 'w', bar: 'bar' }, attributes: { 'bsi::ifc::class': { code: 'IfcBuilding', uri: 'u' }, 'bsi::ifc::prop::Name': 'Bldg' } },
+        { path: 'bar', attributes: { 'bsi::ifc::class': { code: 'IfcReinforcingBar', uri: 'u' }, 'usd::xformop': { transform: [[2, 0, 0, 0], [0, 2, 0, 0], [0, 0, 2, 0], [1, 2, 3, 1]] }, 'usd::usdgeom::mesh': { points: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], faceVertexIndices: [0, 1, 2] } } },
+        { path: 'proto', attributes: { 'usd::usdgeom::mesh': { points: [[0, 0, 0], [1, 0, 0], [0, 0, 1]], faceVertexIndices: [0, 1, 2] } } },
+        { path: 'inst', inherits: { m: 'proto' }, attributes: { 'usd::xformop': { transform: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [5, 0, 0, 1]] } } },
+        { path: 'sp', attributes: { 'bsi::ifc::class': { code: 'IfcSpace', uri: 'u' }, 'bsi::ifc::material': { code: 'Air', uri: 'u' } } },
+        { path: 'v', attributes: { 'bsi::ifc::class': { code: 'IfcVirtualElement', uri: 'u' }, 'bsi::ifc::material': { code: 'Void', uri: 'u' } } },
+        {
+          path: 'w', attributes: {
+            'bsi::ifc::class': { code: 'IfcWall', uri: 'u' }, 'bsi::ifc::prop::Name': 'W'.repeat(270),
+            'bsi::ifc::v5a::Pset_WallCommon::IsExternal': true, 'bsi::ifc::prop::BadInt': { type: 'IfcInteger', value: 3.14 },
+            'bsi::ifc::material': { code: 'Concrete', uri: 'u' },
+            'usd::usdgeom::mesh': { points: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], faceVertexIndices: [0, 1, 2] },
+            'ifclite::georeference::v1': { IfcProjectedCRS: { Name: 'EPSG:2056' }, IfcMapConversion: { Eastings: 1, Northings: 2, OrthogonalHeight: 3, XAxisAbscissa: 1, XAxisOrdinate: 0, Scale: 1 } },
+          },
+        },
+      ],
+    };
+    const p1 = join(directory, 'hello-wall.ifc');
+    const p2 = join(directory, 'authored.ifc');
+    writeFileSync(p1, Buffer.from(exportIfcxToStep(new Uint8Array(readFileSync(helloWall))).content));
+    writeFileSync(p2, Buffer.from(exportIfcxToStep(JSON.stringify(authored)).content));
+    runValidateOrThrow([p1, p2]);
+  }, IFCOPENSHELL_TEST_TIMEOUT_MS);
+
+  const IFCX_FIXTURES = ['ifc5/Hello_Wall_hello-wall.ifcx', 'ifc5/ACCA_Building_esempio_01_edificius.ifcx', 'ifc5/Georeferencing_georeferenced-bridge-deck.ifcx', 'ifc5/Point_Cloud_point-cloud.ifcx'];
+  it.skipIf(!fixturesAvailable(IFCX_FIXTURES))('validates converted real IFCX corpus models with express_rules=True', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'ifc-lite-ifcx-to-ifc4-'));
+    const paths = IFCX_FIXTURES.map((fixture) => {
+      const converted = exportIfcxToStep(new Uint8Array(readFileSync(resolve(MODELS_DIR, fixture))));
+      const out = join(directory, fixture.replace(/\//g, '__').replace(/\.ifcx$/i, '.ifc'));
+      writeFileSync(out, Buffer.from(converted.content));
+      return out;
+    });
     runValidateOrThrow(paths);
   }, IFCOPENSHELL_TEST_TIMEOUT_MS);
 });

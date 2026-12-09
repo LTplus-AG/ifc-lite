@@ -1,11 +1,7 @@
 --- a/apps/viewer/src/hooks/coldSceneCapture.ts
 +++ b/apps/viewer/src/hooks/coldSceneCapture.ts
-@@ -35,7 +35,7 @@
- }
- 
+@@ -37,3 +37,3 @@
  export function snapshotKey(scene: SceneContents): string {
 -  return scene.sceneSnapshotPolicy();
 +  return sceneSnapshotKey(scene.sceneSnapshotPolicy());
  }
- 
- /** Level display moves pieces at arrival, so the batches would not be the cached geometry. */

@@ -5,7 +5,7 @@ import '@/test/setup-dom.js';
 import { afterEach, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { act, useRef, useState } from 'react';
-import type { MeshData, CoordinateInfo } from '@ifc-lite/geometry';
+import { decodeInstancedShard, type MeshData, type CoordinateInfo } from '@ifc-lite/geometry';
 import type { Renderer } from '@ifc-lite/renderer';
 import { Camera } from '../../../../../packages/renderer/src/camera.js';
 import { appearanceInstanceScene } from '@/test/appearance-instance-scene.js';
@@ -13,7 +13,6 @@ import { buildShardBytes } from '@/test/instanced-shard-fixture.js';
 import { flushPlacementGeometry } from '@/lib/model-placement/bounds-revision';
 import { cleanup, render, advance } from '@/test/render.js';
 import { clearDirectSnapshotOwner, registerDirectSnapshotOwner } from './sceneSnapshotOwnership.js';
-import { decodeInstancedShard } from '@ifc-lite/geometry';
 import { useGeometryStreaming } from './useGeometryStreaming.js';
 import { enqueueInstancedShards, instancedShardGeneration } from '@/store/instancedShardQueue';
 
@@ -200,5 +199,8 @@ it('#12979 refits the direct snapshot and a distant shard-only federated model t
   await step({ geometry, streaming: false, modelCount: 2, present: new Set([0, 1]) });
 
   assert.equal(h.calls.filter(call => call === 'fit').length, 2);
-  assert.deepEqual(h.camera.getSceneBounds(), { min: box.min, max: { x: 1001, y: 1, z: 1 } });
+  assert.deepEqual(h.camera.getSceneBounds(), {
+    min: { ...box.min, z: -1 }, // IFC Y becomes renderer -Z for the instanced shard
+    max: { ...box.max, x: 1001 },
+  });
 });

@@ -137,7 +137,6 @@ export async function writeOpfsColdSnapshot(params: WriteOpfsColdSnapshotParams)
   } = params;
 
   const meshCount = allMeshes.length;
-  const meshTypeIndex = TypeHiddenIndex.metadataOf(allMeshes.length > 0 ? allMeshes : captured.sources);
   const span = trace.begin('cache.writeSceneSnapshot', { batches: captured.snapshot.batches.length, storage: 'opfs' });
   let ended: SnapshotWriteOutcome | null = null;
   const finish = (outcome: SnapshotWriteOutcome, attrs: Record<string, number | string> = {}) => {
@@ -163,6 +162,7 @@ export async function writeOpfsColdSnapshot(params: WriteOpfsColdSnapshotParams)
     }
     if (signal.aborted || gone()) return finish('abandoned', { reason: 'superseded' });
 
+    const meshTypeIndex = TypeHiddenIndex.metadataOf(allMeshes.length > 0 ? allMeshes : captured.sources);
     const fullSnapshot = {
       ...captured.snapshot,
       ...(compactPages.length > 0 ? { compactPages } : {}),
@@ -267,7 +267,8 @@ export async function writeOpfsColdSnapshot(params: WriteOpfsColdSnapshotParams)
     return finish('failed');
   };
   try {
-    const job = afterModelSettled({ job: 'snapshot-write', modelId, store: dataStore }, (signal) => write(signal).catch(failed));
+    const job = afterModelSettled({ job: 'snapshot-write', modelId, store: dataStore }, (signal) =>
+      write(signal).catch((err: unknown) => signal.aborted || gone() ? finish('abandoned', { reason: 'superseded' }) : failed(err)));
 
     const outcome = await job.result;
     return outcome ?? finish('abandoned', { reason: 'model-removed' });

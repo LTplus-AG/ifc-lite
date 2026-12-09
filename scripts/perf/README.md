@@ -33,6 +33,72 @@ Lessons from profiling the 1 GB+ geometry pool end-to-end:
   pre-filtering on compressed reads, and defer whole-model georef diagnostics
   until `afterSceneSettled()`.
 
+## Global instance plan: staged key plan and a job cap (#13121, #13138)
+
+The plan's load-time cost was serial content-key hashing on the pre-pass
+worker, not the keyed join or the upload. Hashing the whole model before the
+first dispatch held back first paint; hashing in doubling stages, with the
+first wave planned from its own keys, removed that on the real models. On a
+very large model of small, cheap elements the stages still dispatch at
+hashing speed, which is slower than the workers mesh, so the stream finished
+far behind off. The plan therefore stops at a job cap and such models load
+exactly as off. Hashing the stages on the geometry workers is the open lever:
+the planner itself is cheap, and the workers already hold the source and the
+entity index.
+
+## Compact GPU geometry expansion and GPU RTE deltas (delusion/07-gpu-writes)
+
+**Measured win on the deterministic BeginFrame rig (Snowdon and FZK-Haus).**
+Keeping the renderer's existing 12-byte quantized / 28-byte f32 vertex, u32
+index, and 88-byte instance draw layouts while compressing CPU→GPU staging cut
+Snowdon's streaming-load `GPUQueue.writeBuffer` payload by nearly four-fifths
+even after #12895 shifted fine millimetre detail onto exact f32 vertices (and
+below 5 MiB pre-#12895), shortened streaming-load main-thread time, and cut
+orbit GPU writes by more than an order of magnitude, while preserving bit-exact
+vertex/matrix reconstruction, pixel parity on home and post-orbit framebuffers,
+and eager viewer JS under the bundle ceiling. `tests/perf-ratchets/browser-frames.json`
+is left untouched in this PR so `perf-ratchet-lower.yml` lowers it on `main`
+post-merge without conflicting with #13049.
+
+What drove the gain:
+- **GPU-side finalize index rebasing** (`StreamAssembly`) removed CPU index
+  re-uploads for assembled buckets; **device-scoped u16 topology and
+  bit-exact vertex dictionaries** (combining bias-coded IEEE-754 ULP deltas and
+  8-byte scalar exactness patches) plus compact 8B/16B raw uploads expanded
+  flat batches on the GPU in one command encoder per batch.
+- **Instanced GPU expansion and GPU RTE deltas** expanded 16B template
+  vertices, batch-local u16 template indices, and 40B bit-exact axis-permutation /
+  72B affine instance records in one submit per shard, and replaced
+  per-camera-move CPU RTE delta uploads with a cached per-template compute
+  dispatch writing a single camera uniform per move (reusing `instanceBuffer`
+  column 3 directly when exact, and split hi+lo anchors for georeferenced
+  models).
+- **Dynamic import split** (`gpu-codec-loader.ts` → `gpu-codec-runtime.ts`)
+  preloaded during `Renderer.init()` kept all codec shaders and dictionaries
+  out of the viewer's eager startup JS bundle.
+
+Lessons:
+- Never allocate a dynamic-offset uniform buffer per template on every camera
+  move — 256-byte uniform alignment turns hundreds of templates into hundreds
+  of kilobytes per frame. Cache one static 16-byte param buffer and bind group
+  per template and write only the shared camera uniform per move.
+- Keep small-batch thresholds on GPU expansion (tiny sub-batches cost more in
+  descriptors than raw uploads and stay on the direct path) and release
+  temporary geometry dictionaries on both normal and early-return finalize
+  paths.
+
+## Parse, entity indexing, parallel scan/styles, and WASM prepass speedups
+
+**Shipped, output-identical.** Native and WASM parse/prepass throughput improved on real models with bit-identical outputs and `mesh_determinism` hashes:
+- **Core indexing & STEP scanning (`rust/core`, `content_hash.rs`):** O(1) contiguous `ColumnarEntityIndex::lookup`, O(N) dense bucket scatter + packed u64 sort fallback in `from_unsorted`, `DenseEntityIndex::try_from_sorted_rows`, SIMD `memchr2` (`find_ref_or_quote`), and zero-allocation `geometry_routing_key_from_bytes`.
+- **Native scan, styles, and teardown (`rust/processing`):** `is_boring_leaf` fast-skip (disjoint from `IfcPropertySet` / georef / quick-spatial / `ScanClass`), `>= 8 MiB` parallel shard scan with validated byte-offset handoff, parallel `IfcStyledItem` resolution with `refuse_record` replay, untextured scan skip, and scoped rayon teardown (`finalize_dispose.rs`).
+- **WASM prepass & cold-crate size-opt (`rust/wasm-bindings`, `scripts/build-wasm.sh`):** single-pass `buildPrePassOnce`, cached void/material maps, `TypedArray::from` transfers, and `opt-level="s"/"z"` on cold crates while keeping IFC hot crates at `-O3`.
+
+Lessons:
+- Keep `Scan::visit_non_boring` as the single native call site for `ScanClass::classify`, `is_geometry_job`, and `type_product_ifc_type` (and avoid duplicate `FxHashMap::insert` call sites in `scan_parallel.rs`) so LLVM LTO preserves single-use inlining on small-file serial scans.
+- Never include `IFCPROPERTYSET` in `is_boring_leaf`: IFC2x3 `ePSet_MapConversion` / `ePSet_ProjectedCRS` georeferencing depends on scanning `IfcPropertySet` candidates.
+- Keep WASM sharding gated above IPC break-even and preserve `SerialIndex`'s `Arc<EntityIndex>` ownership.
+
 ## Indexed curves in IFC2X3 export (#12611)
 
 The WASM engine fits the bundle limit with one shared STEP scanner body.

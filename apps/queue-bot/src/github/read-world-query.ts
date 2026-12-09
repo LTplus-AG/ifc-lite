@@ -342,5 +342,5 @@ export function workflowApproval(pr: RawPr, headSeenAt: Millis): WorkflowApprova
     if (Number.isFinite(at) && (latest === null || at >= latest.at)) latest = { c, at };
   }
   if (!latest) return null;
-  return { by: latest.c.author?.login ?? '', atHeadSha: headAtComment(pr, latest.at, headSeenAt) ?? '', grokRun: grokMarker(latest.c.body) };
+  return { by: latest.c.author?.login ?? '', atHeadSha: headAtComment(pr, latest.at, headSeenAt) ?? '', grokRun: grokMarker(latest.c.body), commentId: latest.c.databaseId };
 }

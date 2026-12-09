@@ -29,7 +29,9 @@ use rustc_hash::FxHashMap;
 use std::collections::HashSet;
 use std::time::Duration;
 
+mod door_topology;
 mod frame;
+use door_topology::collect_door_topology;
 use frame::placement_phase;
 
 /// Wall-clock windows of the phases before the geometry pass.
@@ -61,6 +63,7 @@ pub(super) struct Facts {
     pub(super) _rel_defines_spans: Vec<(usize, usize)>,
     pub(super) router: GeometryRouter,
     pub(super) material_layers: Option<std::sync::Arc<ifc_lite_geometry::MaterialLayerIndex>>,
+    pub(super) has_texture_maps: Option<bool>,
 }
 
 /// The inputs of the geometry pass.
@@ -99,28 +102,7 @@ struct Scanned<'c> {
     defer_style_updates: bool,
     prepass: ResolvedPrepass,
     omitted_type_records: Vec<u32>,
-}
-
-/// Collects door topology evidence and keeps only the bodies it needs.
-fn collect_door_topology(
-    content: &[u8],
-    scanned: &mut Scanned<'_>,
-    sink: &mut dyn ProcessingSink,
-    spatial: bool,
-) {
-    let mut inputs = crate::door_topology::DoorTopologyInputs::default();
-    inputs.collect(
-        scanned.jobs.iter().map(|job| (job.id, &job.ifc_type)),
-        &scanned.spans.fills_rels,
-        &scanned.spans.void_rels,
-        &mut scanned.decoder,
-        spatial,
-    );
-    inputs.collect_curtain_panels(&scanned.spans.aggregate_rels, &mut scanned.decoder);
-    inputs.collect_boundaries(content, &mut scanned.decoder);
-    inputs.collect_finish_walls(content, &mut scanned.decoder);
-    scanned.jobs.retain(|job| inputs.needs_mesh(job.id));
-    sink.on_door_topology_inputs(inputs);
+    has_texture_maps: Option<bool>,
 }
 
 pub(super) fn resolve<'c>(
@@ -153,19 +135,7 @@ pub(super) fn resolve<'c>(
     let lookup_time = lookup_phase(req, &mut scanned);
 
     let (skipped_entity_ids, filtered_void_index) = filter_phase(req, &mut scanned);
-    if req.door_topology {
-        collect_door_topology(content, &mut scanned, sink, req.spatial_topology);
-    }
     let schema_version = detect_schema_version(content).to_string();
-    let geometry_entity_count = scanned.jobs.len();
-    tracing::info!(target: "ifc_lite_processing::processor",
-        total_entities = scanned.total_entities,
-        geometry_entities = geometry_entity_count,
-        voids = scanned.prepass.void_index.len(),
-        schema_version = %schema_version,
-        "Entity scanning complete"
-    );
-
     let unit_scales = unit_phase(content, &mut scanned);
     if let Some(quick) = scanned.quick.take() {
         let length_unit_scale = unit_scales.geometry_length_scale();
@@ -186,9 +156,33 @@ pub(super) fn resolve<'c>(
             &mut scanned.decoder,
         ))
     });
+    // Spatial probes and refused units need the original list of geometry
+    // records as evidence, even when none will be meshed. Skip the optional
+    // bounds prepass on wasm32 so the browser engine stays under its raw-byte
+    // bundle ratchet; door topology outputs remain identical.
+    let filter_nearby = cfg!(not(target_arch = "wasm32"))
+        && req.door_topology
+        && !req.spatial_topology
+        && unit_scales.length_unit_refused.is_none();
+    if req.door_topology && !filter_nearby {
+        collect_door_topology(content, &mut scanned, sink, None, req.spatial_topology);
+    }
+    let mut geometry_entity_count = scanned.jobs.len();
     let refused_unit_jobs = diagnostics::refuse_jobs_for_unit(&unit_scales, &mut scanned.jobs);
     let (router, site_transform, building_transform, frame) =
         placement_phase(content, req, sink, &mut scanned, &unit_scales);
+    if filter_nearby {
+        collect_door_topology(content, &mut scanned, sink, Some((&router, &frame)), false);
+        geometry_entity_count = scanned.jobs.len();
+    }
+    tracing::info!(target: "ifc_lite_processing::processor",
+        total_entities = scanned.total_entities,
+        geometry_entities = geometry_entity_count,
+        voids = scanned.prepass.void_index.len(),
+        schema_version = %schema_version,
+        "Entity scanning complete"
+    );
+
     if req.features.model_structure {
         let s = &mut scanned;
         let materials = &s.spans.rel_associates_material;
@@ -210,17 +204,9 @@ pub(super) fn resolve<'c>(
 
     let total_entities = scanned.total_entities;
     let Scanned {
-        decoder,
-        entity_index,
-        jobs,
-        spans,
-        layers,
-        georef_candidates,
-        rel_defines_spans,
-        mapped_item_plan,
-        defer_style_updates,
-        mut prepass,
-        ..
+        decoder, entity_index, jobs, spans, layers, georef_candidates,
+        rel_defines_spans, mapped_item_plan, defer_style_updates,
+        mut prepass, has_texture_maps, ..
     } = scanned;
     Resolved {
         geometry_style_index: std::mem::take(&mut prepass.geometry_style_index),
@@ -249,6 +235,7 @@ pub(super) fn resolve<'c>(
             _rel_defines_spans: rel_defines_spans,
             router,
             material_layers,
+            has_texture_maps,
         },
         decoder,
         entity_index,
@@ -290,19 +277,19 @@ fn scan_phase<'c>(content: &'c [u8], req: &ProcessingRequest) -> Scanned<'c> {
         site_entity_pos,
         building_entity_pos,
         omitted_type_records,
+        has_texture_maps,
     } = scanned;
 
     let defer_style_updates = req.batching.fast_first
         && req.opening_filter == OpeningFilterMode::Default
         && !req.features.presentation_layers;
 
-    let prepass = crate::prepass::resolve_prepass(
-        &prepass_spans,
+    let mut prepass_spans = prepass_spans;
+    let prepass = crate::prepass_styled::resolve_prepass_native(
+        &mut prepass_spans,
         &mut decoder,
-        crate::prepass::ResolveOptions {
-            collect_indexed_colour_full: true,
-            defer_attached_styles: defer_style_updates,
-        },
+        defer_style_updates,
+        || entity_index.decoder(content).with_strict_reals(),
     );
     Scanned {
         decoder,
@@ -321,6 +308,7 @@ fn scan_phase<'c>(content: &'c [u8], req: &ProcessingRequest) -> Scanned<'c> {
         defer_style_updates,
         prepass,
         omitted_type_records,
+        has_texture_maps,
     }
 }
 

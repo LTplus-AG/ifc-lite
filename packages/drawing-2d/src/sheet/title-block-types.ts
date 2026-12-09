@@ -32,6 +32,8 @@ export interface TitleBlockField {
   autoPopulate: boolean;
   /** Source path for auto-population (e.g., 'project.name', 'model.author') */
   autoPopulateSource?: string;
+  /** True once the user typed into the field: an auto-populated field with this set is never refilled (#12572). */
+  manual?: boolean;
   /** Font size in mm */
   fontSize: number;
   /** Font weight */
@@ -104,6 +106,7 @@ export const DEFAULT_TITLE_BLOCK_FIELDS: TitleBlockField[] = [
     id: 'project-name',
     label: 'Project',
     value: '',
+    manual: false,
     editable: true,
     autoPopulate: true,
     autoPopulateSource: 'project.name',
@@ -116,9 +119,13 @@ export const DEFAULT_TITLE_BLOCK_FIELDS: TitleBlockField[] = [
   {
     id: 'drawing-title',
     label: 'Drawing Title',
+    // A consumer that renders these fields as they are prints "Section", as it always did; the viewer
+    // overrides it from the drawing (`manual: false` marks it as not typed, #12572).
     value: 'Section',
+    manual: false,
     editable: true,
-    autoPopulate: false,
+    autoPopulate: true,
+    autoPopulateSource: 'drawing.title',
     fontSize: 5,
     fontWeight: 'bold',
     row: 1,
@@ -163,6 +170,7 @@ export const DEFAULT_TITLE_BLOCK_FIELDS: TitleBlockField[] = [
     id: 'date',
     label: 'Date',
     value: '',
+    manual: false,
     editable: true,
     autoPopulate: true,
     autoPopulateSource: 'date.today',

@@ -208,6 +208,15 @@ describe('plan scenarios across ticks', () => {
       expect(t.actions).toEqual([{ kind: 'deleteRef', name: 'queue/main/b-0001' }]);
     });
 
+    it('builds a one-PR bisect group alone when the fallback batch size is 3', () => {
+      const mem = queued(outcomes(13, 7));
+      mem.entries['1'].group = 'b-0000/0';
+      mem.entries['2'].group = 'b-0000/1';
+      const adaptive = policy((p) => { p.batching.minSize = 3; });
+      const t = tick(world({ prs: ps, policy: adaptive, switches, memory: mem }));
+      expect(t.actions.find((a) => a.kind === 'buildBatch')).toMatchObject({ prs: [1] });
+    });
+
     it('a failed batch of 3 is bisected: the culprit is ejected alone, the other two land', () => {
       let t = tick(world({ prs: ps, policy: size3, switches, memory: queued() }));
       let w = t.next({});

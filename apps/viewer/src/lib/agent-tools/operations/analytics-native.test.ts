@@ -397,6 +397,10 @@ describe('native analytics operations (#10525 deeper automation)', () => {
     assert.equal(preview.groups, 1); assert.equal(preview.products, 4); assert.equal(preview.extraction.tasks.length, 1);
     assert.equal(preview.extraction.workSchedules.length, 2);
     useViewerStore.setState({ editEnabled: true, scheduleData: null, scheduleSourceModelId: null });
+    const pastYear9999 = { ...input.settings, startDate: '9999-12-31T08:00:00' };
+    await assert.rejects(run('schedule.generatePreview', { ...input, settings: pastYear9999 }), /outside years 0000-9999/);
+    await assert.rejects(run('schedule.generate', { ...input, settings: pastYear9999, expected_json: 'null' }), /outside years 0000-9999/);
+    assert.equal(useViewerStore.getState().scheduleData, null);
     await run('schedule.generate', { ...input, expected_json: 'null' }); assert.equal(useViewerStore.getState().scheduleSourceModelId, 'A');
     await assert.rejects(run('schedule.generate', { ...input, expected_json: 'null' }), /changed since inspection/);
   });

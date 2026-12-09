@@ -61,6 +61,8 @@ export interface DXFExportOptions {
     lines: readonly (readonly [Point2D, Point2D])[];
     ticks: readonly (readonly [Point2D, Point2D])[];
     text: { at: Point2D; angle: number; heightM: number; value: string };
+    /** Write the text only, for a line the drawing already carries. */
+    labelOnly?: boolean;
   }[];
 }
 
@@ -214,7 +216,7 @@ export class DXFExporter {
     for (const dimension of dimensions) {
       if (!isDxfDimensionExportable(dimension)) continue;
       const layer = writer.layer('IFC-DIMENSIONS', color('#000000', getLineStyle('annotation').weight));
-      for (const [a, b] of [...dimension.lines, ...dimension.ticks]) writer.addLine(map(a), map(b), layer);
+      if (!dimension.labelOnly) for (const [a, b] of [...dimension.lines, ...dimension.ticks]) writer.addLine(map(a), map(b), layer);
       const text = dimension.text;
       writeText(writer, {
         position: text.at, text: text.value, height: text.heightM,

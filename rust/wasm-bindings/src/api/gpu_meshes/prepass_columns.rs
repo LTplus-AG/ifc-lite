@@ -93,7 +93,7 @@ pub(super) fn emit_columns(
         decoder,
     );
     api.collect_pipeline_refusals(decoder);
-    let columns_event = columns_to_js_object(&type_plan, &material_layers);
+    let columns_event = columns_to_js_object(&type_plan, &material_layers, key_plan_capped);
     crate::api::set_js_prop(&columns_event, "type", &"prepass-columns".into());
     crate::js_catch::call1(on_event, &JsValue::NULL, &columns_event.into())?;
 
@@ -106,6 +106,7 @@ pub(super) fn emit_columns(
 pub(super) fn columns_to_js_object(
     type_plan: &ifc_lite_processing::discovery::TypeGeometryPlan,
     material_layers: &ifc_lite_geometry::MaterialLayerIndex,
+    key_plan_capped: bool,
 ) -> js_sys::Object {
     let mapped_instance_plan = type_plan.browser_instance_sources();
     let mapped_instance_counts = type_plan.browser_instance_counts();

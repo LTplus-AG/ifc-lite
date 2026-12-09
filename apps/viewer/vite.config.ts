@@ -26,6 +26,7 @@ import path from 'path';
 import fs from 'fs';
 import { cesiumStaticAssets } from './vite-plugins/cesium-assets';
 import { brandMark } from './vite-plugins/brand-mark';
+import { wasmBootPrewarm } from './vite-plugins/wasm-boot-prewarm';
 import { oauthCallbackRoutes } from './vite-plugins/oauth-callback';
 import { viewerHostConfig } from './vite-plugins/viewer-host-config';
 // Same allowlist the production relay uses, so dev and prod cannot disagree
@@ -244,9 +245,8 @@ export default defineConfig(({ mode }) => {
     // thread when it runs, inside the app-start task. The worker build below
     // keeps it for the other workers; scripts/check-tla-chunk-await.mjs fails if a chunk evaluated
     // at app start is wrapped again.
-    cesiumStaticAssets(),
-    brandMark(), // favicon, touch and manifest icons straight from @ifc-lite/brand
-    oauthCallbackRoutes(),
+    cesiumStaticAssets(), brandMark(), // favicon, touch and manifest icons straight from @ifc-lite/brand
+    wasmBootPrewarm(), oauthCallbackRoutes(),
     // features.json beside index.html, and the hosted entry when a config URL is set.
     viewerHostConfig(),
     // Dalux's API sends no CORS headers, so it must go through a same-origin

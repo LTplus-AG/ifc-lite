@@ -22,6 +22,11 @@
       "import": "./dist/compact.js",
       "default": "./dist/compact.js"
     },
+    "./scout": {
+      "types": "./dist/scout.d.ts",
+      "import": "./dist/scout.js",
+      "default": "./dist/scout.js"
+    },
     "./geometry-class": {
       "types": "./dist/geometry-class.d.ts",
       "import": "./dist/geometry-class.js",

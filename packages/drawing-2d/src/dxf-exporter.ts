@@ -18,6 +18,7 @@ import { applyDxfPlacement } from './dxf/types.js';
 import { dxfTextLineOffset } from './dxf/text-layout.js';
 import { DEFAULT_DXF_PLACEMENT, type DxfPlacement, type DxfUnderlay } from './dxf/types.js';
 import { DxfWriter, type DxfLinetype } from './dxf/writer.js';
+import { writeAnnotationFills, writeAnnotationTexts } from './dxf-annotations.js';
 import { drawingDxfColor, type DrawingDxfColor } from './dxf/pens.js';
 import { cutLineKeys, ringIsDrawn } from './dxf/coincident.js';
 import { withoutSymbolizedBodies } from './symbols/symbolized-bodies.js';
@@ -188,6 +189,7 @@ export class DXFExporter {
       }
     }
 
+    writeAnnotationFills(writer, drawing.annotationFills, map);
     // Underlays beneath the drawing lines (SVGExporter renders them first too).
     for (const underlayOptions of underlays) {
       this.writeUnderlay(writer, underlayOptions, map);
@@ -206,6 +208,7 @@ export class DXFExporter {
       }
     }
 
+    writeAnnotationTexts(writer, drawing.annotationTexts, map, writeText);
     writeGridSymbols(writer, drawing.gridSymbols ?? [], map, color('#000000', getLineStyle('projection').weight));
 
     writeLevelMarkers(writer, drawing.levelMarkers, map, (text, layer) => writeText(writer, text, layer, map));

@@ -67,7 +67,8 @@ fn point_inside_bvh(
 pub(super) fn to_f64_pt(arr: &Arrangement, v: Vid) -> [f64; 3] {
     let pt = arr.interner.get(v);
     if let ImplicitPoint::Explicit(p) = *pt {
-        return p;
+        // The integer and rational paths materialize explicit zero as +0.0.
+        return p.map(|coordinate| coordinate + 0.0);
     }
     let idx = v as usize;
     if let Some(Some(p)) = arr.f64_cache.borrow().get(idx).copied() {

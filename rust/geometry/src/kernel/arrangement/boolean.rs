@@ -154,21 +154,19 @@ fn offset_point(c: [f64; 3], dir: [f64; 3], far_l: f64) -> [f64; 3] {
 fn point_via_interner_cached(it: &Interner, v: Vid, cache: &mut [Option<[f64; 3]>]) -> [f64; 3] {
     let pt = it.get(v);
     if let super::super::ImplicitPoint::Explicit(p) = *pt {
-        return p;
+        // The integer and rational paths materialize explicit zero as +0.0.
+        return p.map(|coordinate| coordinate + 0.0);
     }
     let idx = v as usize;
     if let Some(p) = cache[idx] {
         return p;
     }
-    let p = it
-        .lam(v)
-        .as_ref()
-        .and_then(super::super::fixed::point_to_f64_from_lam)
-        .or_else(|| super::super::fixed::point_to_f64(pt))
-        .unwrap_or_else(|| {
-            let q = point_of(pt);
-            [q[0].to_f64().unwrap(), q[1].to_f64().unwrap(), q[2].to_f64().unwrap()]
-        });
+    // Cache the same quotient as the original union path. A cached lambda
+    // has a canonical positive denominator, which can change the sign of zero.
+    let p = super::super::fixed::point_to_f64(pt).unwrap_or_else(|| {
+        let q = point_of(pt);
+        [q[0].to_f64().unwrap(), q[1].to_f64().unwrap(), q[2].to_f64().unwrap()]
+    });
     cache[idx] = Some(p);
     p
 }

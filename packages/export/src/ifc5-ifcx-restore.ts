@@ -184,6 +184,7 @@ function parseStoredPayload(props: Array<{ name: string; value: unknown }>): { p
 export function tryRestoreIfcxFromStep(dataStore: IfcDataStore, mutationView: MutablePropertyView | null, options: Ifc5ExportOptions): Ifc5ExportResult | undefined {
   if (!options.preserveStep || options.visibleOnly || options.includeGeometry === false || options.includeProperties === false || Boolean(options.stripPathPrefix)) return undefined;
   let projectId: number | null = null;
+  // @raw-entity-enumeration-ok locate provenance on the original IfcProject before reconciling live edits.
   for (let i = 0; i < dataStore.entities.count; i++) if (dataStore.entities.typeEnum[i] === IfcTypeEnum.IfcProject) { projectId = dataStore.entities.expressId[i]; break; }
   if (projectId === null) return undefined;
   const props = (dataStore.properties?.getForEntity(projectId) ?? []).find((s) => s.name === IFCX_DOC_PSET_NAME)?.properties
@@ -199,8 +200,10 @@ export function tryRestoreIfcxFromStep(dataStore: IfcDataStore, mutationView: Mu
   if (typeof parsed.stepDigest !== 'string' || typeof parsed.docStartId !== 'number' || !Number.isSafeInteger(parsed.docStartId)) return undefined;
   const docEndId = parsed.docStartId + chunkCount + 1;
   const digestLines: string[] = [];
+  // @raw-entity-enumeration-ok verify the digest against the immutable STEP records before applying the overlay.
   for (const id of [...dataStore.entityIndex.byId.keys()].sort((a, b) => a - b)) {
     if (id >= parsed.docStartId && id <= docEndId) continue;
+    // @raw-entity-enumeration-ok resolve the original byte span of the record being hashed.
     const ref = dataStore.entityIndex.byId.get(id)!;
     const t = ref.type.toUpperCase();
     if (t === 'IFCCARTESIANPOINTLIST3D' || t === 'IFCTRIANGULATEDFACESET') continue;
@@ -224,6 +227,7 @@ export function tryRestoreIfcxFromStep(dataStore: IfcDataStore, mutationView: Mu
   }
 
   const readRecord = (entityId: number, label: string): string => {
+    // @raw-entity-enumeration-ok restore native meshes from the original STEP byte spans named by the provenance.
     const ref = dataStore.entityIndex.byId.get(entityId);
     if (!ref) throw new Error(`Missing native ${label} #${entityId} referenced by ${IFCX_DOC_PSET_NAME}.`);
     if (ref.byteOffset < 0 || ref.byteOffset + ref.byteLength > source.byteLength) throw new Error(`Out-of-bounds STEP record slice for ${label} #${entityId}.`);

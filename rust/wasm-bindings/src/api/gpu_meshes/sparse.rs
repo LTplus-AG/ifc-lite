@@ -27,7 +27,7 @@ use super::batch_wire::{BatchSource, BatchWire};
 use super::partitioned_batch::PartitionedBatch;
 
 /// The arena plus what the batch path caches against it.
-pub(in crate::api) struct SparseSession {
+pub(crate) struct SparseSession {
     pub(crate) source: SparseSource,
     /// `SparseStats::referrer_generation` the per-content colour/texture
     /// indexes were last built at.

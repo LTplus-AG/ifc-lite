@@ -291,11 +291,11 @@ impl IfcAPI {
                 if src_mesh.positions.is_empty() || src_mesh.indices.is_empty() {
                     continue;
                 }
-                if !proto_bounds.contains_key(&rep_id) {
+                if let std::collections::hash_map::Entry::Vacant(e) = proto_bounds.entry(rep_id) {
                     let packed = pack_canonical_prototype(
                         rep_id, &src_mesh.positions, &src_mesh.normals, &src_mesh.indices,
                     );
-                    proto_bounds.insert(rep_id, (packed.local_min, packed.local_max));
+                    e.insert((packed.local_min, packed.local_max));
                     if !built_set.contains(&rep_id) && emitted_proto_ids.insert(rep_id) {
                         new_protos.push(packed);
                     }

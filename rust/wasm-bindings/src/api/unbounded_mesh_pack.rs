@@ -150,7 +150,7 @@ pub(super) fn append_flat_mesh_paged(
 
     // Fast path: whole mesh fits inside the active page.
     if vcount <= MAX_PAGE_VERTICES {
-        let need_new = pages.last().map_or(true, |p| p.vertex_count + vcount > MAX_PAGE_VERTICES);
+        let need_new = pages.last().is_none_or(|p| p.vertex_count + vcount > MAX_PAGE_VERTICES);
         if need_new { pages.push(PackedPage::new()); }
         let page = pages.last_mut().unwrap();
         let base = page.vertex_count as u16;
@@ -191,7 +191,7 @@ pub(super) fn append_flat_mesh_paged(
 
     // Oversized mesh (>65k vertices): split triangle-by-triangle across pages.
     for tri in indices.chunks_exact(3) {
-        let need_new = pages.last().map_or(true, |p| p.vertex_count + 3 > MAX_PAGE_VERTICES);
+        let need_new = pages.last().is_none_or(|p| p.vertex_count + 3 > MAX_PAGE_VERTICES);
         if need_new { pages.push(PackedPage::new()); }
         let page = pages.last_mut().unwrap();
         let base = page.vertex_count as u16;

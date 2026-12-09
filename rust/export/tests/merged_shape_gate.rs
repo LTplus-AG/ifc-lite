@@ -257,3 +257,55 @@ fn drop_planner_and_emit_agree_on_adopted_shape_13132() {
     assert_eq!(out_u.matches("=IFCBUILDINGSTOREY(").count(), 1);
     assert!(warn_u.is_empty(), "{warn_u:?}");
 }
+
+#[test]
+fn refuses_placement_mismatch_adoption_leaves_slot_unset_for_later_copy_13132() {
+    let opts = MergedOptions { schema: Some("IFC4".into()), ..Default::default() };
+    let a = model("1.,0.,0.", "3.", "#19,$");
+    let b_unset = model("1.,0.,0.", "3.", "$,#24");
+    let c5 = model("1.,0.,0.", "5.", "#19,#24");
+    let d7 = model("1.,0.,0.", "7.", "#19,#24");
+    let (_, walls_abc, warn_abc, _) = merge_many(&[&a, &b_unset, &c5], &opts, "IFCWALL");
+    assert_eq!(walls_abc.len(), 1, "{walls_abc:?}");
+    assert!(warn_abc.is_empty(), "{warn_abc:?}");
+    let (_, walls_abcd, warn_abcd, _) = merge_many(&[&a, &b_unset, &c5, &d7], &opts, "IFCWALL");
+    assert_eq!(walls_abcd.len(), 2, "{walls_abcd:?}");
+    assert!(kept_apart(&warn_abcd), "{warn_abcd:?}");
+
+    let a_origin = model("0.,0.,0.", "3.", "#19,$");
+    let c0_5 = model("0.,0.,0.", "5.", "#19,#24");
+    let (_, walls_origin, warn_origin, _) = merge_many(&[&a_origin, &b_unset, &c0_5], &opts, "IFCWALL");
+    assert_eq!(walls_origin.len(), 2, "{walls_origin:?}");
+    assert!(kept_apart(&warn_origin), "{warn_origin:?}");
+
+    let b_moved_site = model("1.,0.,0.", "3.", "#19,#24").replace(
+        "#14=IFCLOCALPLACEMENT($,#11);",
+        "#14=IFCLOCALPLACEMENT($,#40);\n#40=IFCAXIS2PLACEMENT3D(#41,$,$);\n#41=IFCCARTESIANPOINT((0.,0.,3.));",
+    );
+    let (_, walls_site, warn_site, _) = merge_many(&[&a, &b_moved_site, &c5], &opts, "IFCWALL");
+    assert_eq!(walls_site.len(), 1, "{walls_site:?}");
+    assert!(warn_site.is_empty(), "{warn_site:?}");
+    let (_, walls_site_4, warn_site_4, _) = merge_many(&[&a, &b_moved_site, &c5, &d7], &opts, "IFCWALL");
+    assert_eq!(walls_site_4.len(), 2, "{walls_site_4:?}");
+    assert!(kept_apart(&warn_site_4), "{warn_site_4:?}");
+
+    let drop_opts = MergedOptions { schema: Some("IFC4".into()), drop_empty_containers: true, ..Default::default() };
+    let storey_a = "1VQ9wAx1j4Bh3OB5NYQuh1";
+    let storey_c = "1VQ9wAx1j4Bh3OB5NYQuh3";
+    let storey_d = "1VQ9wAx1j4Bh3OB5NYQuh4";
+    let sa = storey_model(storey_a, "Level 1", "0.", "1.,0.,0.", None);
+    let sb = storey_model(storey_a, "Level 1", "0.", "1.,0.,0.", Some("3.")).replace("#19,#24", "$,#24");
+    let sc = storey_model(storey_c, "Level 3", "10.", "1.,0.,0.", Some("5."));
+    let sd = storey_model(storey_d, "Level 4", "20.", "1.,0.,0.", Some("7."));
+    let (out_d3, walls_d3, warn_d3, dropped_d3) = merge_many(&[&sa, &sb, &sc], &drop_opts, "IFCWALL");
+    assert_eq!(dropped_d3, 1);
+    assert_eq!(walls_d3.len(), 1, "{walls_d3:?}");
+    assert_eq!(out_d3.matches("=IFCBUILDINGSTOREY(").count(), 1);
+    assert!(warn_d3.is_empty(), "{warn_d3:?}");
+
+    let (out_d4, walls_d4, warn_d4, dropped_d4) = merge_many(&[&sa, &sb, &sc, &sd], &drop_opts, "IFCWALL");
+    assert_eq!(dropped_d4, 1);
+    assert_eq!(walls_d4.len(), 2, "{walls_d4:?}");
+    assert_eq!(out_d4.matches("=IFCBUILDINGSTOREY(").count(), 2);
+    assert!(kept_apart(&warn_d4), "{warn_d4:?}");
+}

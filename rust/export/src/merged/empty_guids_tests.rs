@@ -225,3 +225,58 @@ fn updates_a_kept_product_shape_on_adoption_so_later_copies_compare_against_it_1
         }
     }
 }
+
+#[test]
+fn refuses_shape_adoption_when_placement_frames_differ_13132() {
+    let wall = guid("wall");
+    let wall_model = |position: usize, point: &str, depth: Option<&str>, unset_placement: bool, empty_reps: bool| {
+        let mut lines = vec![
+            "#10=IFCCARTESIANPOINT((0.,0.,0.));".to_string(),
+            "#11=IFCAXIS2PLACEMENT3D(#10,$,$);".into(),
+            "#12=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);".into(),
+            format!("#17=IFCCARTESIANPOINT(({point}));"),
+            "#18=IFCAXIS2PLACEMENT3D(#17,$,$);".into(),
+            "#19=IFCLOCALPLACEMENT($,#18);".into(),
+        ];
+        let rep_slot = if empty_reps {
+            lines.push("#24=IFCPRODUCTDEFINITIONSHAPE($,$,());".into());
+            "#24"
+        } else if let Some(d) = depth {
+            lines.extend([
+                "#20=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.,1.);".into(),
+                "#21=IFCDIRECTION((0.,0.,1.));".into(),
+                format!("#22=IFCEXTRUDEDAREASOLID(#20,#11,#21,{d});"),
+                "#23=IFCSHAPEREPRESENTATION(#12,'Body','SweptSolid',(#22));".into(),
+                "#24=IFCPRODUCTDEFINITIONSHAPE($,$,(#23));".into(),
+            ]);
+            "#24"
+        } else {
+            "$"
+        };
+        let place_slot = if unset_placement { "$" } else { "#19" };
+        lines.push(format!("#25=IFCWALL('{wall}',$,'Wall',$,$,{place_slot},{rep_slot},'W-1',.STANDARD.);"));
+        file(position, &lines)
+    };
+
+    let plans_mismatch = plan_models(&[
+        wall_model(0, "1.,0.,0.", None, false, false),
+        wall_model(1, "1.,0.,0.", Some("3."), true, false),
+        wall_model(2, "1.,0.,0.", Some("5."), false, false),
+        wall_model(3, "1.,0.,0.", Some("7."), false, false),
+    ]);
+    assert_eq!(plans_mismatch[1..], [HashMap::from([(25, 25)]), HashMap::from([(25, 25)]), HashMap::new()]);
+
+    let plans_identity = plan_models(&[
+        wall_model(0, "0.,0.,0.", None, false, false),
+        wall_model(1, "1.,0.,0.", Some("3."), true, false),
+        wall_model(2, "0.,0.,0.", Some("5."), false, false),
+    ]);
+    assert_eq!(plans_identity[1..], [HashMap::from([(25, 25)]), HashMap::new()]);
+
+    let plans_empty_rep = plan_models(&[
+        wall_model(0, "1.,0.,0.", None, false, false),
+        wall_model(1, "1.,0.,0.", None, false, true),
+        wall_model(2, "1.,0.,0.", Some("5."), false, false),
+    ]);
+    assert_eq!(plans_empty_rep[1..], [HashMap::from([(25, 25)]), HashMap::from([(25, 25)])]);
+}

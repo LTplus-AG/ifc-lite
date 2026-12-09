@@ -299,4 +299,36 @@ describe('later copies compare against a shape adopted onto an unset slot (#1313
     expect(keptApart(res.warnings)).toBe(true);
     expect(res.allWarnings.some(w => w.includes('shared by GlobalId'))).toBe(true);
   });
+
+  it('refuses adoption when placement frames differ and leaves the slot unset for a matching later copy', async () => {
+    const refused = await mergeAll([
+      model('a', '1.,0.,0.', '3.', '#19,$'),
+      model('b', '1.,0.,0.', '3.', '$,#24'),
+      model('c', '1.,0.,0.', '5.', '#19,#24'),
+    ]);
+    expect(refused.walls).toHaveLength(1);
+    expect(args(refused.follow(refused.walls[0], 6, 2, 3))[3]).toBe('5.');
+    expect(refused.warnings).toEqual([]);
+    expect(refused.allWarnings.some(w => w.includes('shared by GlobalId'))).toBe(true);
+
+    const split = await mergeAll([
+      model('a', '1.,0.,0.', '3.', '#19,$'),
+      model('b', '1.,0.,0.', '3.', '$,#24'),
+      model('c', '1.,0.,0.', '5.', '#19,#24'),
+      model('d', '1.,0.,0.', '7.', '#19,#24'),
+    ]);
+    expect(split.walls).toHaveLength(2);
+    expect(split.walls.map(w => args(split.follow(w, 6, 2, 3))[3])).toEqual(['5.', '7.']);
+    expect(keptApart(split.warnings)).toBe(true);
+
+    const identity = await mergeAll([
+      model('a', '0.,0.,0.', '3.', '#19,$'),
+      model('b', '1.,0.,0.', '3.', '$,#24'),
+      model('c', '0.,0.,0.', '5.', '#19,#24'),
+    ]);
+    expect(identity.walls).toHaveLength(2);
+    expect(identity.walls.map(w => args(identity.follow(w, 6, 2, 3))[3])).toEqual(['3.', '5.']);
+    expect(keptApart(identity.warnings)).toBe(true);
+    expect(identity.allWarnings.filter(w => w.includes('shared by GlobalId'))).toEqual([]);
+  });
 });

@@ -32,9 +32,11 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
 use ifc_lite_core::guid::hash128;
-use ifc_lite_core::parser::{skip_step_trivia, StepRecord};
+use ifc_lite_core::parser::{parse_ref, skip_step_trivia, StepRecord};
 use ifc_lite_core::step_encoding::step_string_literal_end;
-use ifc_lite_core::{is_exporter_stratum_alias, slot, EntityScanner, IfcType};
+use ifc_lite_core::{is_exporter_stratum_alias, slot, EntityDecoder, EntityScanner, IfcType};
+use ifc_lite_geometry::placement::{chain, resolve_chain, Axis2Placement, LinkKind};
+use nalgebra::{Matrix4, Vector3};
 
 use super::content_key::record_key;
 
@@ -117,6 +119,102 @@ pub(super) fn slots_agree(a: &Slots, b: &Slots) -> bool {
 pub(super) fn adopt_shape_slots(earlier: Slots, later: Slots, adopt_placement: bool) -> Slots {
     if earlier[1].is_some() || later[1].is_none() { return earlier; }
     [if adopt_placement && earlier[0].is_none() { later[0] } else { earlier[0] }, later[1]]
+}
+
+const WCS_TOLERANCE_M: f64 = 1e-6;
+const AXIS_MIN_LEN: f64 = 1e-12;
+
+enum PlacementSlot { Unset, Ref(u32), Invalid }
+
+fn placement_slot(record: &[u8]) -> PlacementSlot {
+    match StepRecord::parse(record).and_then(|parsed| parsed.attr(SLOTS[0])) {
+        Some(b"$") => PlacementSlot::Unset,
+        Some(raw) => parse_ref(raw).map_or(PlacementSlot::Invalid, PlacementSlot::Ref),
+        None => PlacementSlot::Invalid,
+    }
+}
+
+fn rep_is_adoptable<'a>(record: &[u8], line: &dyn Fn(u32) -> Option<&'a [u8]>) -> bool {
+    let Some(rep_id) = StepRecord::parse(record).and_then(|parsed| parsed.ref_at(SLOTS[1])) else { return false };
+    let Some(rep) = line(rep_id).and_then(StepRecord::parse) else { return false };
+    let mut non_empty = false;
+    rep.try_each_ref_at(slot::IfcProductRepresentation::REPRESENTATIONS.index(), |id| {
+        non_empty = true;
+        line(id).and_then(StepRecord::parse)
+            .and_then(|r| r.ref_at(slot::IfcRepresentation::CONTEXT_OF_ITEMS.index())).is_some()
+    }).is_some() && non_empty
+}
+
+fn valid_axis_frame(rel_id: u32, decoder: &mut EntityDecoder) -> bool {
+    let Ok(rel) = decoder.decode_by_id(rel_id) else { return false };
+    let Ok(frame) = Axis2Placement::read(&rel, decoder) else { return false };
+    let axis_vec = |raw: Option<[f64; 3]>, fallback: Vector3<f64>| -> Option<Vector3<f64>> {
+        match raw {
+            Some(v) => {
+                let vec = Vector3::from(v);
+                let len = vec.norm();
+                (len.is_finite() && len > AXIS_MIN_LEN).then(|| vec / len)
+            }
+            None => Some(fallback),
+        }
+    };
+    let Some(z) = axis_vec(frame.axis, Vector3::new(0.0, 0.0, 1.0)) else { return false };
+    let Some(r) = axis_vec(frame.ref_direction, Vector3::new(1.0, 0.0, 0.0)) else { return false };
+    let proj_len = (r - r.dot(&z) * z).norm();
+    proj_len.is_finite() && proj_len > AXIS_MIN_LEN
+}
+
+/// World transform of an `IfcLocalPlacement` chain in metres, or `None` when
+/// any link is not `IfcLocalPlacement` or has a degenerate/unreadable frame
+/// (matching TypeScript's `slotFrame`).
+pub(super) fn local_placement_frame(id: u32, scale: f64, decoder: &mut EntityDecoder) -> Option<Matrix4<f64>> {
+    let placement = decoder.decode_by_id(id).ok()?;
+    let links = chain(&placement, decoder).ok()?;
+    for link in &links {
+        if link.kind != LinkKind::Local { return None; }
+        let lp = decoder.decode_by_id(link.id).ok()?;
+        let rel_id = lp.ref_at(slot::IfcLocalPlacement::RELATIVE_PLACEMENT)?;
+        if !valid_axis_frame(rel_id, decoder) { return None; }
+    }
+    let mut matrix = resolve_chain(&placement, decoder).ok()?;
+    for row in 0..3 { matrix[(row, 3)] *= scale; }
+    Some(matrix)
+}
+
+fn same_world_frame(a: &Matrix4<f64>, b: &Matrix4<f64>) -> bool {
+    // Compare normalized X, Z axes (cols 0, 2; Y follows) and scaled origin (col 3) in metres.
+    [0, 2, 3].into_iter().all(|col| {
+        (0..3).all(|row| a[(row, col)].is_finite() && b[(row, col)].is_finite() && (a[(row, col)] - b[(row, col)]).abs() <= WCS_TOLERANCE_M)
+    })
+}
+
+/// Whether `earlier` can adopt `later`'s representation (and placement if
+/// unset), matching TypeScript `SharedProductShapes.canAdopt` (#13132).
+pub(super) fn can_adopt_shape<'a>(
+    earlier_line: &[u8],
+    later_line: &[u8],
+    later_records: &dyn Fn(u32) -> Option<&'a [u8]>,
+    earlier_frame: &mut dyn FnMut(u32) -> Option<Matrix4<f64>>,
+    later_frame: &mut dyn FnMut(u32) -> Option<Matrix4<f64>>,
+) -> bool {
+    if !rep_is_adoptable(later_line, later_records) { return false; }
+    match placement_slot(earlier_line) {
+        PlacementSlot::Unset => true,
+        PlacementSlot::Invalid => false,
+        PlacementSlot::Ref(a_id) => {
+            // Resolve `earlier` before `later` so same-Origin self-merges never double-borrow `RefCell`.
+            let Some(a) = earlier_frame(a_id) else { return false };
+            let b = match placement_slot(later_line) {
+                PlacementSlot::Unset => Matrix4::identity(),
+                PlacementSlot::Ref(b_id) => match later_frame(b_id) {
+                    Some(frame) => frame,
+                    None => return false,
+                },
+                PlacementSlot::Invalid => return false,
+            };
+            same_world_frame(&a, &b)
+        }
+    }
 }
 
 /// A record being digested: its own key, what it references in order (`None`

@@ -8,37 +8,32 @@
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
+use std::sync::Arc;
 
 use crate::rooted_type::is_rooted_type;
-use ifc_lite_core::{guid, parser::{keyword_starts_with, StepRecord}, IfcType};
+use ifc_lite_core::{build_entity_index, guid, parser::{keyword_starts_with, StepRecord}, EntityDecoder, EntityIndex, IfcType};
 
 use crate::step_index::RecordIndex;
 
 use content_norm::{factors_for_models, keyed_record, normalize_record, KeySource, UnitFactors};
-use content_shape::{adopt_shape_slots, is_product, owned_placements, shape_slots, slots_agree, Digests, Model, Slots};
+use content_shape::{adopt_shape_slots, can_adopt_shape, is_product, local_placement_frame, owned_placements, shape_slots, slots_agree, Digests, Model, Slots};
 use super::plan::{ModelIndex, ModelPlan, PlanCtx};
 use super::units::{units_compatible, ModelUnitMode};
 use super::MergedModel;
 
 /// Deterministic 22-char GlobalId from a seed, byte-identical to
 /// `@ifc-lite/parser`'s `deterministicGlobalId`. See [`ifc_lite_core::guid::deterministic`].
-pub fn deterministic_global_id(seed: &str) -> String {
-    ifc_lite_core::guid::deterministic(seed)
-}
+pub fn deterministic_global_id(seed: &str) -> String { ifc_lite_core::guid::deterministic(seed) }
 
 /// True for a 22-char IfcGloballyUniqueId (`^[0-9A-Za-z_$]{22}$`); the merge's
 /// long-standing shape check. See [`ifc_lite_core::guid::is_global_id_shaped`].
 #[cfg(test)]
-pub fn is_global_id(s: &str) -> bool {
-    ifc_lite_core::guid::is_global_id_shaped(s)
-}
+pub fn is_global_id(s: &str) -> bool { ifc_lite_core::guid::is_global_id_shaped(s) }
 
 /// True for IfcRelationship subtypes (objectified relationships): a shared GUID
 /// on two of these does NOT imply the same membership, so they are re-stamped
 /// (never unified/dropped) during reconciliation.
-pub fn is_relationship_type(type_upper: &str) -> bool {
-    type_upper.starts_with("IFCREL")
-}
+pub fn is_relationship_type(type_upper: &str) -> bool { type_upper.starts_with("IFCREL") }
 
 fn can_unify_types(source: &str, written: &str) -> bool {
     !is_relationship_type(source) && !keyword_starts_with(written, "IFCREL")
@@ -84,6 +79,7 @@ pub(super) struct Origin<'a> {
     schema: &'static str,
     target_schema: &'static str,
     factors: UnitFactors,
+    scale: f64,
     content: &'a [u8],
     /// The project time unit, read only when a key converts a work-control duration.
     time_scale: OnceCell<Option<f64>>,
@@ -96,6 +92,9 @@ pub(super) struct Origin<'a> {
     digests: RefCell<Digests>,
     /// The placements a product owns, scanned once, when a shape is first read.
     owned: OnceCell<HashSet<u32>>,
+    /// Lazy index and resolved placement frames in metres (#13132), keyed without `'a`.
+    entity_index: OnceCell<Arc<EntityIndex>>,
+    frames: RefCell<HashMap<u32, Option<nalgebra::Matrix4<f64>>>>,
 }
 
 /// id → `(start, end)` of the record's text in its model.
@@ -106,10 +105,11 @@ impl<'a> Origin<'a> {
     /// (`UnitReconciliation::Normalize`) is active, matching emission.
     pub(super) fn all(models: &[MergedModel<'a>], modes: &[ModelUnitMode], target_schema: &'static str, rescale_units: bool) -> Vec<Self> {
         let factors = factors_for_models(models, modes, rescale_units);
-        models.iter().zip(factors).map(|(model, factors)| Origin {
+        models.iter().enumerate().zip(factors).map(|((i, model), factors)| Origin {
             schema: crate::schema_convert::canon(&crate::schema_detect::detect_schema(model.content)), target_schema, factors,
-            content: model.content, time_scale: OnceCell::new(), live: RefCell::new(Weak::new()),
-            own: OnceCell::new(), digests: RefCell::default(), owned: OnceCell::new(),
+            scale: modes.get(i).map_or(1.0, |m| m.scale), content: model.content, time_scale: OnceCell::new(),
+            live: RefCell::new(Weak::new()), own: OnceCell::new(), digests: RefCell::default(), owned: OnceCell::new(),
+            entity_index: OnceCell::new(), frames: RefCell::default(),
         }).collect()
     }
 
@@ -128,6 +128,15 @@ impl<'a> Origin<'a> {
         let live = self.live.borrow().upgrade();
         let spans = live.unwrap_or_else(|| Rc::clone(self.own.get_or_init(|| Rc::new(RecordIndex::build(self.content, |_, _, _| {}).spans))));
         spans.get(&id).map(|&(start, end)| &self.content[start..end])
+    }
+
+    fn placement_frame(&self, id: u32) -> Option<nalgebra::Matrix4<f64>> {
+        if let Some(known) = self.frames.borrow().get(&id) { return *known; }
+        let idx = self.entity_index.get_or_init(|| Arc::new(build_entity_index(self.content)));
+        let mut decoder = EntityDecoder::with_arc_index(self.content, Arc::clone(idx)).with_strict_reals();
+        let frame = local_placement_frame(id, self.scale, &mut decoder);
+        self.frames.borrow_mut().insert(id, frame);
+        frame
     }
 }
 
@@ -173,8 +182,11 @@ impl SourceRecord<'_> {
     /// later copies compare against what the kept product now carries (#13132).
     pub(super) fn adopt_shape(&self, type_upper: &str, other: &SourceRecord) {
         if !is_product(type_upper) || is_shared_container_type(type_upper) { return; }
-        if let (Some(earlier), Some(later)) = (self.shape(), other.shape()) {
-            if earlier[1].is_none() && later[1].is_some() { self.adopted.set(adopt_shape_slots(earlier, later, true)); }
+        let (Some(earlier), Some(later)) = (self.shape(), other.shape()) else { return };
+        if earlier[1].is_none() && later[1].is_some()
+            && can_adopt_shape(self.line, other.line, &|id| other.origin.line(id), &mut |id| self.origin.placement_frame(id), &mut |id| other.origin.placement_frame(id))
+        {
+            self.adopted.set(adopt_shape_slots(earlier, later, earlier[0].is_none()));
         }
     }
 
@@ -285,18 +297,11 @@ pub(super) use duplicate_sets::KeptApart;
 /// misread as carrying a GlobalId. A single source of truth shared with the JS
 /// exporter's `isRootedType` and cross-language parity-gated (#3015/#3124), so the
 /// two sides cannot drift.
-pub fn is_rooted_entity_type(type_upper: &str) -> bool {
-    is_rooted_type(type_upper)
-}
+pub fn is_rooted_entity_type(type_upper: &str) -> bool { is_rooted_type(type_upper) }
 
 /// The leading 22-char GlobalId of a rooted entity's raw STEP line, or `None` if
 /// the type is not rooted or the first attribute is not a GlobalId string.
-pub fn extract_global_id_fast(type_upper: &str, line: &[u8]) -> Option<String> {
-    if !is_rooted_entity_type(type_upper) {
-        return None;
-    }
-    leading_guid(line).map(str::to_string)
-}
+pub fn extract_global_id_fast(type_upper: &str, line: &[u8]) -> Option<String> { is_rooted_entity_type(type_upper).then(|| leading_guid(line).map(str::to_string)).flatten() }
 
 fn leading_guid(line: &[u8]) -> Option<&str> {
     let head = &line[..line.len().min(128)];
@@ -314,9 +319,7 @@ fn leading_guid(line: &[u8]) -> Option<&str> {
 
 /// The uppercase entity type token of a `#id=TYPE(...)` line, tolerating
 /// whitespace or a comment after `=` (some exporters write `#1= IFCPROJECT(`).
-pub fn entity_type_upper(line: &[u8]) -> Option<String> {
-    ifc_lite_core::parser::StepRecord::parse(line)?.keyword().map(str::to_ascii_uppercase)
-}
+pub fn entity_type_upper(line: &[u8]) -> Option<String> { StepRecord::parse(line)?.keyword().map(str::to_ascii_uppercase) }
 
 /// The leading GlobalId of a raw STEP entity line, classified by TYPE (not just
 /// the 22-char shape): reads the type from the line and applies the rooted-entity
@@ -324,18 +327,13 @@ pub fn entity_type_upper(line: &[u8]) -> Option<String> {
 /// `IfcColourRgb`) is not counted as a rooted GlobalId. For callers that only
 /// have raw text — the merge harness and duplicate-GlobalId diagnostics — and
 /// want the same classification the merge itself uses.
-pub fn leading_rooted_global_id(line: &[u8]) -> Option<String> {
-    let type_upper = entity_type_upper(line)?;
-    extract_global_id_fast(&type_upper, line)
-}
+pub fn leading_rooted_global_id(line: &[u8]) -> Option<String> { entity_type_upper(line).and_then(|ty| extract_global_id_fast(&ty, line)) }
 
 /// Read the GlobalId of an already-rendered STEP line. Used to register the
 /// *actually emitted* GUID after remap /
 /// re-stamp / schema conversion. Returns `None` when the first string is not a
 /// GlobalId (safe — the caller then falls back to the known local GUID).
-pub fn read_leading_guid(text: &str) -> Option<String> {
-    leading_guid(text.as_bytes()).map(str::to_string)
-}
+pub fn read_leading_guid(text: &str) -> Option<String> { leading_guid(text.as_bytes()).map(str::to_string) }
 
 /// Rewrite the leading GlobalId field of a STEP line with `new_guid`. Safe
 /// for a GlobalId-shaped first attribute, even when comments surround it.
@@ -352,31 +350,18 @@ pub fn replace_global_id(text: &str, new_guid: &str) -> String {
 /// the source GUID + stable model id so the result is reproducible and does not
 /// churn when an unrelated earlier model changes size.
 #[derive(Default)]
-pub struct GuidMinter {
-    pending: HashSet<String>,
-}
+pub struct GuidMinter { pending: HashSet<String> }
 
 impl GuidMinter {
-    pub fn new() -> Self {
-        Self::default()
-    }
+    pub fn new() -> Self { Self::default() }
 
     /// A fresh GlobalId for `original` (seeded by `model_id`), guaranteed not to
     /// collide with anything in `emitted`, in `also` (e.g. the current model's own
     /// unchanged GlobalIds, which are not yet in `emitted`), or previously minted here.
-    pub fn mint(
-        &mut self,
-        original: &str,
-        model_id: &str,
-        emitted: &HashSet<String>,
-        also: &HashSet<String>,
-    ) -> String {
+    pub fn mint(&mut self, original: &str, model_id: &str, emitted: &HashSet<String>, also: &HashSet<String>) -> String {
         let mut candidate = deterministic_global_id(&format!("{original}#{model_id}"));
         let mut n: u32 = 0;
-        while emitted.contains(&candidate)
-            || also.contains(&candidate)
-            || self.pending.contains(&candidate)
-        {
+        while emitted.contains(&candidate) || also.contains(&candidate) || self.pending.contains(&candidate) {
             candidate = deterministic_global_id(&format!("{original}#{model_id}#{n}"));
             n = n.wrapping_add(1);
         }

@@ -118,9 +118,10 @@ async function expectCopyGetsNewGlobalIds(deleteOriginal: boolean, c: {
   new StoreEditor(store, view); // sets the created-id watermark above the source ids
   const copy = view.createEntity('IfcWall', ['0copyWallGlobalId00001', null, 'Copy', null, null, null, null, null, null]).expressId;
   view.createEntity('IfcRelDefinesByProperties', ['0copyRelGlobalId000001', null, null, null, [`#${copy}`], '#32']);
+  // The copy is edited first, so a missing guard would let it claim #32's GlobalIds before the original.
+  c.edit(view, copy, 7);
   if (deleteOriginal) view.deleteEntity(WALL);
   else c.edit(view, WALL, 6);
-  c.edit(view, copy, 7);
   const text = new TextDecoder().decode(new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true }).content);
   const sets = recordsOf(text, c.setType, c.setName);
   // The copy's set is the one its relation names.

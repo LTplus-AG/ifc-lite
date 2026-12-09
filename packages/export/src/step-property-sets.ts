@@ -88,7 +88,7 @@ export function generatePropertyAndQuantitySetEntities(
   // Source sets and relations whose GlobalId a copy has already kept (#12616).
   const claimedGlobalIds = new Set<number>();
   const freshGlobalId = freshSetGlobalIds(pass, ctx, options);
-  // A host this session created (a copy) is a new object: its sets get new GlobalIds (#9296).
+  // An element this session created, such as a copied wall, is a new object: its sets get new GlobalIds (#9296).
   const keptGlobalIds = (host: number, replaces: SourceSetIds) =>
     options.freshEditedSetGlobalIds || pass.isOverlayCreated(host) ? undefined : keptSourceGlobalIds(pass, ctx, replaces, claimedGlobalIds);
   for (const { entityId, psets, sourceMembers, sourceUnits, replaces, sourceText } of pass.newPropertySets) {

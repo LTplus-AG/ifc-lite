@@ -110,8 +110,8 @@ enum Part {
 }
 
 /// The GlobalId of regenerated record `id`, the set or its relation: kept from
-/// the source set it replaces when it can, new otherwise. A host this session
-/// created (a copy) is a new object, so it keeps none (#9296).
+/// the source set it replaces when it can, new otherwise. An element this
+/// session created, such as a copied wall, is a new object, so it keeps none (#9296).
 fn set_global_id(
     pass: &Pass<'_, '_>,
     claimed: &mut HashSet<u32>,

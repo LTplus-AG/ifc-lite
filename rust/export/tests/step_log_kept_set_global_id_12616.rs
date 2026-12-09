@@ -192,12 +192,14 @@ ENDSEC;\nEND-ISO-10303-21;\n";
     assert!(!output.contains("1typeQsetGlobalId00001") && !output.contains("1typeQrelGlobalId00001"), "{output}");
 }
 
-/// The edited set and its relation on a copy (#100) of #8 made this session,
-/// linked to source set #32, with #8 deleted or edited too: the copy's records
-/// get new GlobalIds and the original's keep `set_guid` and `rel_guid`.
+/// #9296: the edited set and its relation on a copy (#100) of #8 made this
+/// session, linked to source set #32, with #8 deleted or edited too: the copy's
+/// records get new GlobalIds and the original's keep `set_guid` and `rel_guid`.
+/// The copy is edited first, so a missing guard would let it claim them.
 struct CopyCase<'a> {
     source: &'a str,
     set_type: &'a str,
+    set_name: &'a str,
     set_guid: &'a str,
     rel_guid: &'a str,
     /// The edit of entity `{0}`'s set to value `{1}`.
@@ -216,8 +218,8 @@ fn check_copy_gets_new_global_ids(case: &CopyCase<'_>) {
             "mutations":[
                 {{"type":"CREATE_ENTITY","entityId":100,"attributeName":"IfcWall"}},
                 {{"type":"CREATE_ENTITY","entityId":101,"attributeName":"IfcRelDefinesByProperties"}},
-                {original},
-                {copy_edit}
+                {copy_edit},
+                {original}
             ],
             "newEntities":[
                 {{"expressId":100,"type":"IfcWall","attributes":["0copyWallGlobalId00001",null,"Copy",null,null,null,null,null,null]}},
@@ -229,6 +231,7 @@ fn check_copy_gets_new_global_ids(case: &CopyCase<'_>) {
         let copy_rel = line_of(&output, "IFCRELDEFINESBYPROPERTIES", ",(#100),#");
         let copy_set_id = copy_rel.rsplit(",#").next().unwrap().trim_end_matches(");");
         let copy_set = line_of(&output, case.set_type, &format!("#{copy_set_id}="));
+        assert!(copy_set.contains(&format!("'{}'", case.set_name)), "{output}");
         assert!(!copy_set.contains(case.set_guid) && !copy_rel.contains(case.rel_guid), "{output}");
         if delete_original {
             assert!(!output.contains(case.set_guid) && !output.contains(case.rel_guid), "{output}");
@@ -247,6 +250,7 @@ fn a_created_copy_never_keeps_a_source_set_global_id() {
     check_copy_gets_new_global_ids(&CopyCase {
         source: SOURCE,
         set_type: "IFCPROPERTYSET",
+        set_name: "Pset_Own",
         set_guid: "1ownSetGlobalId0000001",
         rel_guid: "1ownRelGlobalId0000001",
         edit: |id, value| {
@@ -255,11 +259,13 @@ fn a_created_copy_never_keeps_a_source_set_global_id() {
     });
 }
 
+/// #9296 for quantity sets (#12656).
 #[test]
 fn a_created_copy_never_keeps_a_source_quantity_set_global_id() {
     check_copy_gets_new_global_ids(&CopyCase {
         source: QTO_SOURCE,
         set_type: "IFCELEMENTQUANTITY",
+        set_name: "Qto_Own",
         set_guid: "1ownQsetGlobalId000001",
         rel_guid: "1ownQrelGlobalId000001",
         edit: |id, value| {

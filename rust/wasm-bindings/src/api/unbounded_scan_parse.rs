@@ -306,11 +306,11 @@ pub(super) fn body_cap_for_type(upper: &str) -> usize {
 
 #[inline]
 pub(super) fn default_rgba8_for_type(upper: &str) -> u32 {
-    let rgba = default_color_for_type(IfcType::from_str(upper));
-    let r = (rgba[0].clamp(0.0, 1.0) * 255.0).round() as u32;
-    let g = (rgba[1].clamp(0.0, 1.0) * 255.0).round() as u32;
-    let b = (rgba[2].clamp(0.0, 1.0) * 255.0).round() as u32;
-    let a = (rgba[3].clamp(0.0, 1.0) * 255.0).round() as u32;
+    let [rf, gf, bf, af] = default_color_for_type(IfcType::from_str(upper)).0;
+    let r = (rf.clamp(0.0, 1.0) * 255.0).round() as u32;
+    let g = (gf.clamp(0.0, 1.0) * 255.0).round() as u32;
+    let b = (bf.clamp(0.0, 1.0) * 255.0).round() as u32;
+    let a = (af.clamp(0.0, 1.0) * 255.0).round() as u32;
     r | (g << 8) | (b << 16) | (a << 24)
 }
 

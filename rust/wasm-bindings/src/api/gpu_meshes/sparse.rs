@@ -33,11 +33,11 @@ pub(in crate::api) struct SparseSession {
     /// indexes were last built at.
     indexed_at_generation: Option<u32>,
     /// Index handed to the decoder of the batch that is running.
-    pub(super) active_index: Option<Arc<SparseIndex>>,
+    pub(crate) active_index: Option<Arc<SparseIndex>>,
 }
 
 impl IfcAPI {
-    pub(super) fn with_sparse<R>(&self, f: impl FnOnce(&mut SparseSession) -> R) -> Option<R> {
+    pub(crate) fn with_sparse<R>(&self, f: impl FnOnce(&mut SparseSession) -> R) -> Option<R> {
         self.content.sparse.lock().unwrap_or_else(PoisonError::into_inner).as_mut().map(f)
     }
 

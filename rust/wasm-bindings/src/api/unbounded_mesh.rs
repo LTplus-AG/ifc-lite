@@ -21,10 +21,10 @@ use ifc_lite_geometry::{
 };
 use ifc_lite_processing::element::{
     produce_element_meshes_owned_styled, ElementJobKind, ElementMeshJob, MeshProductionOptions,
-    OwnedMeshProductionData,
+    OwnedMeshProductionData, StyleSource,
 };
 use ifc_lite_processing::execution::{build_router, decode_job, job_type, JobSpan, SchedulerPolicy};
-use ifc_lite_processing::style::{default_color_for_type, GeometryStyleInfo};
+use ifc_lite_processing::style::GeometryStyleInfo;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::Arc;
 use wasm_bindgen::prelude::*;
@@ -185,7 +185,7 @@ impl IfcAPI {
         let mapped_cache: SharedMappedItemCache = GeometryRouter::new_mapped_item_cache();
         let caches = ifc_lite_processing::execution::RouterCaches {
             brep_signatures: GeometryRouter::new_brep_signature_cache(),
-            item_dedup: GeometryRouter::new_item_dedup_cache(),
+            items: GeometryRouter::new_dedup_cache(),
             mapped_items: Arc::clone(&mapped_cache),
         };
         let eff_rtc = if needs_shift { rtc_zup } else { [0.0; 3] };
@@ -228,28 +228,30 @@ impl IfcAPI {
                 continue;
             };
             let ifc_type = job_type(&entity, content, span, None);
-            let element_color = if !style_colors_map.is_empty() {
-                crate::api::styling::resolve_element_style(&entity, &style_colors_map, &mut decoder)
-                    .map(|(c, _)| c)
+            let (element_color, element_source) = if !style_colors_map.is_empty() {
+                match crate::api::styling::resolve_element_style(&entity, &style_colors_map, &mut decoder) {
+                    Some((c, src)) => (Some(c), src),
+                    None => (None, StyleSource::Unavailable),
+                }
             } else {
-                None
+                (None, StyleSource::Unavailable)
             };
             let job = ElementMeshJob {
-                entity_id: span.id,
+                id: span.id,
                 ifc_type,
-                kind: ElementJobKind::Occurrence {
-                    default_color: default_color_for_type(ifc_type),
-                    element_color,
-                    has_style_source: element_color.is_some(),
-                },
+                entity: &entity,
+                kind: ElementJobKind::Product,
+                element_color,
+                metadata: None,
             };
-            let produced = produce_element_meshes_owned_styled(
-                &entity, &job, &router, &mut decoder, &ctx, &opts,
-            );
-            for (occ, _src) in produced.occurrences {
-                raw_occurrences.push(occ);
-            }
-            for (mesh, _src) in produced.meshes {
+            let Ok(produced) = produce_element_meshes_owned_styled(
+                &job, element_source, &ctx, &opts, &mut decoder, &router,
+            ) else {
+                continue;
+            };
+            let (produced, _, _) = produced.into_parts();
+            raw_occurrences.extend(produced.instance_occurrences);
+            for mesh in produced.meshes {
                 if mesh.positions.is_empty() || mesh.indices.is_empty() {
                     continue;
                 }

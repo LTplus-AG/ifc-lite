@@ -105,7 +105,7 @@ impl UnboundedStreamScanner {
         }
         let rk = rel_kind(upper);
         if rk != 0 {
-            self.extract_rel_edges(rk, id, body, out);
+            extract_rel_edges(rk, id, body, &mut self.scratch_refs, out);
             return;
         }
         if is_spatial_anchor_type(upper) {
@@ -118,30 +118,6 @@ impl UnboundedStreamScanner {
                     placement_id: parse_ref_at(body, 5).unwrap_or(0), rep_id, start: self.rec_start, len: rec_len,
                 });
             }
-        }
-    }
-
-    fn extract_rel_edges(&mut self, rk: u8, id: u32, body: &[u8], out: &mut ChunkOutput) {
-        match rk {
-            REL_PROPS => if let Some(pset) = parse_ref_at(body, 5) {
-                parse_ref_list_at(body, 4, &mut self.scratch_refs);
-                for &t in &self.scratch_refs { out.prop_keys.push(t); out.prop_vals.push(pset); }
-            },
-            REL_TYPES => if let Some(ty) = parse_ref_at(body, 5) {
-                parse_ref_list_at(body, 4, &mut self.scratch_refs);
-                for &t in &self.scratch_refs { out.type_keys.push(t); out.type_vals.push(ty); }
-            },
-            REL_VOIDS => if let (Some(h), Some(o)) = (parse_ref_at(body, 4), parse_ref_at(body, 5)) {
-                out.void_keys.push(h); out.void_vals.push(o);
-            },
-            REL_MATERIALS => if let Some(m) = parse_ref_at(body, 5) {
-                parse_ref_list_at(body, 4, &mut self.scratch_refs);
-                for &t in &self.scratch_refs { out.mat_keys.push(t); out.mat_vals.push(m); }
-            },
-            REL_STYLED_ITEM | REL_INDEXED_MAP => if let Some(t) = parse_ref_at(body, 0) {
-                out.style_keys.push(t); out.style_vals.push(id);
-            },
-            _ => {}
         }
     }
 
@@ -194,5 +170,29 @@ impl UnboundedStreamScanner {
             out.prod_start_lo.push(p.start as u32); out.prod_start_hi.push((p.start >> 32) as u32);
             out.prod_lens.push(p.len);
         }
+    }
+}
+
+fn extract_rel_edges(rk: u8, id: u32, body: &[u8], scratch: &mut Vec<u32>, out: &mut ChunkOutput) {
+    match rk {
+        REL_PROPS => if let Some(pset) = parse_ref_at(body, 5) {
+            parse_ref_list_at(body, 4, scratch);
+            for &t in scratch.iter() { out.prop_keys.push(t); out.prop_vals.push(pset); }
+        },
+        REL_TYPES => if let Some(ty) = parse_ref_at(body, 5) {
+            parse_ref_list_at(body, 4, scratch);
+            for &t in scratch.iter() { out.type_keys.push(t); out.type_vals.push(ty); }
+        },
+        REL_VOIDS => if let (Some(h), Some(o)) = (parse_ref_at(body, 4), parse_ref_at(body, 5)) {
+            out.void_keys.push(h); out.void_vals.push(o);
+        },
+        REL_MATERIALS => if let Some(m) = parse_ref_at(body, 5) {
+            parse_ref_list_at(body, 4, scratch);
+            for &t in scratch.iter() { out.mat_keys.push(t); out.mat_vals.push(m); }
+        },
+        REL_STYLED_ITEM | REL_INDEXED_MAP => if let Some(t) = parse_ref_at(body, 0) {
+            out.style_keys.push(t); out.style_vals.push(id);
+        },
+        _ => {}
     }
 }

@@ -12,13 +12,18 @@
 import { styleCategoryOf, type Drawing2D, type DrawingLine, type DrawingPolygon, type LineCategory, type Point2D } from './types.js';
 import { getLineStyle, getHatchPattern } from './styles.js';
 import { dxfSheetFlips } from './svg-transform.js';
+import { writeLevelMarkers } from './dxf-level-markers.js';
 export { dxfPaperAxes } from './dxf/paper-axes.js';
-import { applyDxfPlacement } from './dxf/convert.js';
+import { applyDxfPlacement } from './dxf/types.js';
 import { dxfTextLineOffset } from './dxf/text-layout.js';
 import { DEFAULT_DXF_PLACEMENT, type DxfPlacement, type DxfUnderlay } from './dxf/types.js';
 import { DxfWriter, type DxfLinetype } from './dxf/writer.js';
+import { writeAnnotationFills, writeAnnotationTexts } from './dxf-annotations.js';
 import { drawingDxfColor, type DrawingDxfColor } from './dxf/pens.js';
 import { cutLineKeys, ringIsDrawn } from './dxf/coincident.js';
+import { withoutSymbolizedBodies } from './symbols/symbolized-bodies.js';
+import { cutOutlineRuns } from './cut-join-style.js';
+import { writeGridSymbols } from './dxf-grid-symbols.js';
 
 export interface DXFExportOptions {
   /** Use the ISO 128 pen colours for CTB plotting. Defaults to the drawing colours. */
@@ -60,6 +65,8 @@ export interface DXFExportOptions {
     lines: readonly (readonly [Point2D, Point2D])[];
     ticks: readonly (readonly [Point2D, Point2D])[];
     text: { at: Point2D; angle: number; heightM: number; value: string };
+    /** Write the text only, for a line the drawing already carries. */
+    labelOnly?: boolean;
   }[];
 }
 
@@ -141,7 +148,8 @@ const FILL_LAYER = 'IFC-FILL';
 
 /** Builds a DXF document from a `Drawing2D`, mirroring `SVGExporter`. */
 export class DXFExporter {
-  export(drawing: Drawing2D, options: DXFExportOptions = {}): string {
+  export(source: Drawing2D, options: DXFExportOptions = {}): string {
+    const drawing = withoutSymbolizedBodies(source); // a door symbol stands in for its body
     const {
       plotPenColors = false,
       showHiddenLines = true,
@@ -181,6 +189,7 @@ export class DXFExporter {
       }
     }
 
+    writeAnnotationFills(writer, drawing.annotationFills, map);
     // Underlays beneath the drawing lines (SVGExporter renders them first too).
     for (const underlayOptions of underlays) {
       this.writeUnderlay(writer, underlayOptions, map);
@@ -199,6 +208,10 @@ export class DXFExporter {
       }
     }
 
+    writeAnnotationTexts(writer, drawing.annotationTexts, map, writeText);
+    writeGridSymbols(writer, drawing.gridSymbols ?? [], map, color('#000000', getLineStyle('projection').weight));
+
+    writeLevelMarkers(writer, drawing.levelMarkers, map, (text, layer) => writeText(writer, text, layer, map));
     for (const extra of polylineLayers) {
       const layer = writer.layer(extra.name, extra.color, extra.dashed ? 'DASHED' : 'CONTINUOUS');
       extra.polylines.forEach((polyline, i) => writer.addPolyline(polyline.map(map), layer, extra.closed ?? true, extra.colors?.[i]));
@@ -206,15 +219,13 @@ export class DXFExporter {
 
     for (const extra of textLayers) {
       const layer = writer.layer(extra.name, extra.color);
-      for (const text of extra.texts) {
-        writeText(writer, text, layer, map);
-      }
+      for (const text of extra.texts) writeText(writer, text, layer, map);
     }
 
     for (const dimension of dimensions) {
       if (!isDxfDimensionExportable(dimension)) continue;
       const layer = writer.layer('IFC-DIMENSIONS', color('#000000', getLineStyle('annotation').weight));
-      for (const [a, b] of [...dimension.lines, ...dimension.ticks]) writer.addLine(map(a), map(b), layer);
+      if (!dimension.labelOnly) for (const [a, b] of [...dimension.lines, ...dimension.ticks]) writer.addLine(map(a), map(b), layer);
       const text = dimension.text;
       writeText(writer, {
         position: text.at, text: text.value, height: text.heightM,
@@ -254,10 +265,11 @@ export class DXFExporter {
     const pattern = getHatchPattern(polygon.ifcType);
     if (pattern.type === 'none') return;
     const stroke = color(pattern.strokeColor, pattern.lineWeight);
-    for (const ring of [polygon.polygon.outer, ...polygon.polygon.holes]) {
-      const mapped = ring.map(map);
-      if (ringIsDrawn(mapped, cutEdges)) writer.notePoints(mapped);
-      else writer.addPolyline(mapped, layer, true, stroke);
+    // A polygon joined with a like cut (`cutOutlineRuns`) is bounded only where it outlines the joined region.
+    for (const { points, closed } of cutOutlineRuns(polygon)) {
+      const mapped = points.map(map);
+      if (ringIsDrawn(mapped, cutEdges, closed)) writer.notePoints(mapped);
+      else writer.addPolyline(mapped, layer, closed, stroke);
     }
   }
 

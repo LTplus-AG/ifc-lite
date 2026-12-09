@@ -13,12 +13,14 @@
 # reuses the verdict of the run that already tested that tree). This job runs
 # on every push regardless.
 #
-# ON EVERY PUSH, with the switch `shadow` or `on`, it builds from source,
-# compares the result byte for byte with the entry for the same key when one
-# exists, and saves one when none does. Under `on` two things fail this job:
-# a mismatch (the key is missing an input, or the build stopped being
-# reproducible, and PRs have been testing that entry instead of a fresh build)
-# and an entry that fails its own manifest (every PR on that key rebuilds
+# WHEN IT RUNS. On a `push` to `main` touching a WASM build input (or a daily
+# schedule, plus manual `workflow_dispatch`), rapid merges coalesce on `main` so
+# a multi-PR wave builds once on the newest `main`. With the switch `shadow` or
+# `on`, it builds from source, compares byte for byte with the entry for the
+# same key when one exists, and saves one when none does. Under `on` two things
+# fail this job: a mismatch (the key is missing an input, or the build stopped
+# being reproducible, and PRs have been testing that entry instead of a fresh
+# build) and an entry that fails its own manifest (every PR on that key rebuilds
 # until it is deleted). With the switch `off` every step after the plan is
 # skipped.
 name: WASM build cache
@@ -26,12 +28,35 @@ name: WASM build cache
 on:
   push:
     branches: [main]
+    paths:
+      - 'rust/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - '.cargo/config.toml'
+      - 'README.md'
+      - 'scripts/build-wasm.sh'
+      - 'scripts/test-diff-decode-leaks.sh'
+      - 'scripts/ci-wasm-build.sh'
+      - 'scripts/ci-wasm-cache.mjs'
+      - 'scripts/wasm-build-inputs.txt'
+      - 'scripts/lib/ci-wasm-*.mjs'
+      - 'scripts/lib/wasm-build-inputs.mjs'
+      - '.github/actions/setup-wasm-build/**'
+      - '.github/workflows/wasm-build-cache.yml'
+      - 'packages/wasm/pkg*/**'
+  schedule:
+    # Daily drift/eviction check on main even on TS-only days, without
+    # rebuilding WASM on every TS/docs merge.
+    - cron: '17 3 * * *'
   workflow_dispatch:
 
 concurrency:
-  # One run per commit, never cancelled: each merge gets its comparison.
-  group: ${{ github.workflow }}-${{ github.sha }}
-  cancel-in-progress: false
+  # Coalesce rapid merges on main (e.g. a 3-PR merge-queue wave lands 3 commits
+  # in 60s): only the newest main needs its cache entry written and compared,
+  # rather than burning N simultaneous WASM builds against the 60-runner cap.
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -53,7 +78,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
 

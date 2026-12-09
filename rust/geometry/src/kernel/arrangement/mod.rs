@@ -224,14 +224,24 @@ pub fn arrange_many(meshes: &[&[Tri]]) -> MultiArrangement {
         meshes.iter().map(|m| (0..m.len()).map(|_| Vec::new()).collect()).collect();
     let mut pts: Vec<Vec<Vec<ImplicitPoint>>> =
         meshes.iter().map(|m| (0..m.len()).map(|_| Vec::new()).collect()).collect();
+    // Precompute per-mesh AABBs once and build each mesh's BVH lazily at most
+    // once so disjoint operand pairs skip both NearBand and BVH construction.
+    let mesh_aabbs: Vec<_> = meshes.iter().map(|m| super::broadphase::tris_aabb(m)).collect();
+    let mut bvhs: Vec<Option<super::broadphase::Bvh>> = (0..n).map(|_| None).collect();
     // intersect every unordered mesh pair (i<j); push constraints to BOTH.
     for i in 0..n {
         if super::budget::tripped() {
             break;
         }
+        if meshes[i].is_empty() { continue; }
         for j in (i + 1)..n {
+            if meshes[j].is_empty() || !super::broadphase::overlap(&mesh_aabbs[i], &mesh_aabbs[j]) {
+                continue;
+            }
+            let bvh = bvhs[j].get_or_insert_with(|| super::broadphase::Bvh::build(meshes[j]));
+            let pairs = super::broadphase::candidate_pairs_with_bvh(meshes[i], bvh);
+            if pairs.is_empty() { continue; }
             let band = super::near_band::NearBand::from_operands(meshes[i], meshes[j]);
-            let pairs = super::broadphase::candidate_pairs(meshes[i], meshes[j]);
             for (ti, tj) in pairs {
                 // Escalation guardrail (#1109) — see `arrange`.
                 if super::budget::tripped() {
@@ -267,8 +277,10 @@ pub fn arrange_many(meshes: &[&[Tri]]) -> MultiArrangement {
     let mut cons: Vec<mixed::Built> = (0..n).map(|k| {
         mixed::build(meshes[k], &raw[k], &cop[k], &mut generated, has_coplanar)
     }).collect();
-    for k in 0..n {
-        mixed::propagate(meshes[k], &mut cons[k], &generated, &mut pts[k]);
+    if let Some(prepared) = mixed::prepare_generated(&generated) {
+        for k in 0..n {
+            mixed::propagate_prepared(meshes[k], &mut cons[k], &prepared, &mut pts[k]);
+        }
     }
     let mut interner = Interner::new();
     let mut subtris = Vec::with_capacity(n);

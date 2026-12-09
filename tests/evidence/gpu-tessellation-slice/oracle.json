@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Keep the new gpu-tessellation module loadable while disabling watertightness and signed-volume checks in checkMeshEquivalence: gpu-tessellation.test.ts must go red.",
+  "key": "packages/renderer/src/gpu-tessellation/equivalence.ts",
+  "mutation": "tests/evidence/gpu-tessellation-slice/behaviour.oracle.patch",
+  "test": "packages/renderer/src/gpu-tessellation.test.ts"
+}

@@ -18,7 +18,7 @@ import type { MeshData } from '@ifc-lite/geometry';
 import type { ArchitecturalSymbol, Drawing2D, Line2D, Point2D, SectionConfig } from '../types.js';
 import { makeEntityKey, type EntityKey } from '../types.js';
 import { point2DCross, projectTo2D, vec3 } from '../math.js';
-import { signedAxisDepth } from '../projection-bands.js';
+import { signedAxisDepth } from '../projection-depth.js';
 import { groupByEntity } from './entity-groups.js';
 import { parseDoorOperation, parseWindowPartitioning, type DoorOperationType, type WindowPartitioningType } from '../openings/operation-types.js';
 import type { PlanOpeningInfo, PlanSymbol } from './opening-symbols.js';

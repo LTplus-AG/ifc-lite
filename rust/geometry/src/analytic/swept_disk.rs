@@ -51,7 +51,7 @@ pub fn extract_swept_disk(
     let start = read_optional_numeric(entity.get(Disk::START_PARAM.index()), "StartParam")?;
     let end = read_optional_numeric(entity.get(Disk::END_PARAM.index()), "EndParam")?;
     let (effective_start, effective_end) =
-        crate::swept_disk_range::effective_range(directrix.ifc_type.clone(), start, end, decoder);
+        crate::sweep_range::effective_range(directrix.ifc_type.clone(), start, end, decoder);
     let has_trim = effective_start.is_some() || effective_end.is_some();
     let extracted = if directrix.ifc_type == IfcType::IfcLine && (start.is_none() || end.is_none())
     {

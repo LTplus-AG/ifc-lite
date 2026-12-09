@@ -4,8 +4,10 @@
 
 import { describe, it, expect } from 'vitest';
 import type { MeshData } from '@ifc-lite/geometry';
-import { Drawing2DGenerator, createSectionConfig, generateSection } from './drawing-generator.js';
+import { Drawing2DGenerator, generateSection } from './drawing-generator.js';
+import { createSectionConfig } from './section-config.js';
 import { generateWithPlanSymbols, type PlanOpeningInfo } from './symbols/opening-symbols.js';
+import { withoutSymbolizedBodies } from './symbols/symbolized-bodies.js';
 import { exportToSVG } from './svg-exporter.js';
 import { exportToDXF } from './dxf-exporter.js';
 import { box } from './drawing-stream.fixtures.test.js';
@@ -160,11 +162,13 @@ describe('elevations draw door and window opening lines (#13064)', () => {
     expect(without.planSymbols ?? []).toEqual([]);
   });
 
-  it('exports the lines through the SVG and DXF symbol layers', async () => {
+  it('exports the lines through the SVG and DXF symbol layers while keeping the door body', async () => {
     const d = await elevation([wall, door(20)], info('SINGLE_SWING_LEFT'));
+    expect(withoutSymbolizedBodies(d)).toBe(d);
     const n = linesOf(d).length;
     const svg = exportToSVG(d);
     expect(svg).toContain('data-symbol="opening-lines"');
+    expect(svg).toMatch(/<line\b[^>]*data-entity-id="20"[^>]*\/>/);
     expect(svg.match(/<g data-entity-id="20" data-ifc-type="IfcDoor" data-symbol="opening-lines"[^>]*>([^]*?)<\/g>/)?.[1].match(/<line /g)).toHaveLength(n);
     expect(exportToDXF(d)).toContain('IFC-SYMBOLS');
   });

@@ -199,6 +199,12 @@ With `openingSymbols: true`, `drawing.planSymbols` contains a swing when the cut
 
 With `stairArrows: true`, `drawing.planSymbols` also contains a walking-line UP arrow (`kind: 'stair-arrow'`) for each `IfcStairFlight` and `IfcStair` with treads below the cut whose body is drawn: none beyond the projection depth, for a flight hidden under a slab, or below the cut with `includeProjection: false`. The arrow runs up the flight's centre line over the treads the plan draws, stopping at the cut. The direction comes from the rise of the flight's own geometry, so a flight that does not rise along one straight run, such as a spiral stair, gets no arrow. An `IfcStair` whose body covers a drawn flight adds no arrow of its own. The flight body is still drawn.
 
+To symbolize a drawing you cut yourself, call `buildOpeningSymbols(meshes, plane, openings)`, set the result as `planSymbols`, and extend `drawing.bounds` over every symbol line with `boundsExtendLine` before fitting or exporting (otherwise a door swing extending past the body bounds can be clipped). You may keep the bodies in the drawing, as the viewer does for tags, snapping and section caps: `exportToSVG` and `exportToDXF` leave out the body of every entity that has a door or window plan symbol (while keeping stair bodies for `stair-arrow` symbols), and `withoutSymbolizedBodies(drawing)` gives any other renderer the drawing as it should be drawn.
+
+`drawing.annotationTexts` carries authored `IfcAnnotation` text, one entry per line: `at` (the anchor), `value`, `height` (drawing units), `direction` (baseline), and `hAlign`/`vAlign` (which edge of the text box sits on `at`). The generator does not fill it; the viewer does, from the labels it paints. `exportToSVG` writes the entries as the `annotation-text` layer and `exportToDXF` as TEXT on `IFC-ANNOTATION-TEXT`.
+
+`drawing.annotationFills` carries authored `IfcAnnotationFillArea` regions: `polygon` (the outer boundary and its holes), `style` and the owning `entityId`. The style is `solid` (a `#rrggbb` colour), `hatch` (line colour, `angle` in degrees in drawing space, `spacing` and optional `lineWidth` in drawing units, and an optional `background` colour painted under the lines: the `IfcColour` beside the hatching, which IFC defines as its background) or `none`, which draws the boundary alone. The generator does not fill it; the viewer does, from the regions it paints, and an area with no style is `none`. `exportToSVG` writes the regions as the `annotation-fill` layer, a hatch as one path filled by a pattern, and `exportToDXF` writes the boundaries as closed polylines on `IFC-ANNOTATION-FILL` (DXF R12 has no HATCH entity, so the hatch lines and a hatch's background are not written).
+
 ### Generating a Section
 
 ```typescript
@@ -210,6 +216,30 @@ const config = createSectionConfig('z', 5.0);
 // generateSection(meshes: MeshData[], axis: 'x' | 'z', position: number, options?)
 const drawing = await generateSection(meshData, 'z', 5.0);
 ```
+
+### Level Markers
+
+A vertical section or elevation can carry one datum line, level symbol and label (`Ground ±0.00`, `First +3.10`) per storey. `elevation` is the storey's `Elevation` in metres and only sets the label. `y` is the storey's height in the drawing frame and places the line. Plans and custom planes get no markers.
+
+```typescript
+import { boundsWithLevelMarkerExtents, generateSection, withLevelMarkers } from '@ifc-lite/drawing-2d';
+
+const section = await generateSection(meshData, 'z', 5.0);
+const marked = withLevelMarkers(section, [
+  { name: 'Ground', elevation: 0, y: 0 },
+  { name: 'First', elevation: 3.1, y: 3.1 },
+], {
+  // Optional: the extent the datum lines span and the symbols sit beside.
+  // Defaults to the drawing's bounds.
+  anchorBounds: section.bounds,
+});
+
+// marked.bounds holds the markers. marked.geometryBounds keeps the section's own
+// extent, and is set only when markers were added.
+const withMarkers = boundsWithLevelMarkerExtents(marked.geometryBounds ?? marked.bounds, marked.levelMarkers ?? []);
+```
+
+The viewer anchors the markers to the extent its Fit frames, so a small detached object far from the building does not stretch the datum lines.
 
 ### SVG Export
 
@@ -408,6 +438,10 @@ const windowResult = generateWindowSymbol(opening, bounds2D, wallDirection, 0.3)
 //   doorResult.lines / doorResult.arcPath, windowResult.lines
 
 ```
+
+## Design grid
+
+`IfcGridAxis` has no body, so the cutter never draws it. `planGridSymbols(axes, flipped)` and `sectionGridSymbols(axes, plane, elevation)` turn straight axes in the render frame (`GridAxisWorld`) into `GridSymbol`s: a plan draws each axis along its length with a tag bubble past each end; a vertical section draws a vertical line with a bubble at the top wherever the plane crosses an axis. `withGridSymbols(drawing, symbols)` sets `drawing.gridSymbols` and grows the bounds to hold the bubbles. `exportToSVG` writes them on a `grid` layer and `exportToDXF` on an `IFC-GRID` layer with a `CENTER` linetype; `gridSymbolLayerSvg` writes the same layer into any other SVG frame. In the viewer the grid comes from the symbolic representations, so "Use symbolic representations" must be on.
 
 ## GPU Acceleration
 

@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { useViewerStore } from '@/store';
-import { viewerOperation, emptySchema } from './contract';
+import { viewerOperation, emptySchema, nativeJsonMeta, nativeJsonOut as out } from './contract';
 import { assertToolActive } from '../cancellation';
 import { currentClashes } from './clash-native';
 import { pageInput, type PageInput } from './result-limit';
@@ -10,22 +10,8 @@ import { libraryPage } from './library-page';
 import { revisionInput } from './state-revision';
 import { groupLibraryRevision } from './clash-group-revision';
 import { internal, invalidInput, stale, unavailable, parseJsonInput, saveRefusal } from './refusals';
-const outputSchema = {
-  type: 'object',
-  properties: { native_json: { type: 'string' } },
-  required: ['native_json'],
-  additionalProperties: false,
-};
-const out = (value: unknown) => ({ native_json: JSON.stringify(value ?? null) });
-const meta = (id: string, description: string, write = false) => ({
-  id,
-  owner: 'clash',
-  description,
-  effects: write ? (['configuration'] as const) : (['read'] as const),
-  capability: write ? ('commands-and-edits' as const) : ('read' as const),
-  implementation: 'native-store' as const,
-  outputSchema,
-});
+const meta = (id: string, description: string, write = false) =>
+  nativeJsonMeta('clash', id, description, write ? ['configuration'] : ['read']);
 export const clashReviewOperations = [
   viewerOperation<{ action: 'select' | 'retry' | 'restore'; workspace_id: string; expected_library: string }>(
     meta(

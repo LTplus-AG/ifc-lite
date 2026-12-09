@@ -33,7 +33,7 @@ import { useColorOverlaySync } from './useColorOverlaySync.js';
 import { useMeshEditDrain } from './useMeshEditDrain.js';
 import { clearGpuScoutOwnership, getPrimaryLoadEpoch, hasDirectUploadedScout, hasGpuScoutOwner, isProvisionalScoutGeometry, notifyGeometryUploadedToGpu, recordProvisionalScoutFit, takeAuthoritativeScoutReplacement, takeScoutDirectUpload } from '@/hooks/ingest/earlyScoutSlot';
 import { invalidateLandXmlGpuOwnershipAfterSceneClear, takeLandXmlGpuUploaded } from '../../hooks/ingest/landXmlGpuOwnership.js';
-import { adoptedSceneOutlivesEmptyGeometry, DEFAULT_STREAMING_BOUNDS, directSnapshotOutlivesEmptyGeometry, noteFinalFitBounds, resetFitForNewGeometry, takeSceneSnapshotGeometry, takeSnapshotModelArrival, visibleDirectSnapshotFit } from './sceneSnapshotOwnership.js';
+import { adoptedSceneOutlivesEmptyGeometry, DEFAULT_STREAMING_BOUNDS, directSnapshotOutlivesEmptyGeometry, noteFinalFitBounds, resetFitForNewGeometry, restoreDirectSnapshotBounds, takeSceneSnapshotGeometry, takeSnapshotModelArrival, visibleDirectSnapshotFit } from './sceneSnapshotOwnership.js';
 import { captureCameraFit, captureScoutCameraRestore, computeBounds, unionBounds, userMovedCamera, withoutIds, type CameraFitSnapshot } from './streamingBounds.js';
 import { activeLoadTrace, tracePhaseOnce } from '@/lib/perf/activeLoadTrace';
 import { isQuantizedEnabled } from '../../utils/quantizedConfig.js';
@@ -246,6 +246,7 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
       finalBoundsRefittedRef.current = false;
       robustFitAccRef.current.reset();
     }
+    if (modelCount === 1 && prevModelCountRef.current > 1) restoreDirectSnapshotBounds(renderer, geometryBoundsRef);
     prevModelCountRef.current = modelCount;
 
     // Read AFTER the optional reset above so the classification below reflects

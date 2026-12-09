@@ -146,6 +146,15 @@ export function visibleDirectSnapshotFit(scene: Pick<SceneContents, 'hasDirectSn
   return model?.visible === false ? null : directSnapshotOwner.fit;
 }
 
+/** Restore the surviving snapshot's fit and clipping extents after removing the rest of the federation. */
+export function restoreDirectSnapshotBounds(renderer: Renderer, geometryBoundsRef: MutableRefObject<Bounds>): void {
+  if (!directSnapshotOwner || !renderer.getScene().hasDirectSnapshot?.()) return;
+  const { fit } = directSnapshotOwner;
+  geometryBoundsRef.current = fit.fitBounds;
+  noteFinalFitBounds(fit.fitBounds);
+  fitCameraToSnapshot(renderer, fit, true);
+}
+
 /** True while a committed GPU-only OPFS snapshot is still owned by an active model in the store. */
 export function hasActiveDirectSnapshotOwner(): boolean {
   return directSnapshotOwner !== null;

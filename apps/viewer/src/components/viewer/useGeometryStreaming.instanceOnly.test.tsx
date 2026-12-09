@@ -12,7 +12,7 @@ import { appearanceInstanceScene } from '@/test/appearance-instance-scene.js';
 import { buildShardBytes } from '@/test/instanced-shard-fixture.js';
 import { flushPlacementGeometry } from '@/lib/model-placement/bounds-revision';
 import { cleanup, render, advance } from '@/test/render.js';
-import { clearDirectSnapshotOwner, registerDirectSnapshotOwner } from './sceneSnapshotOwnership.js';
+import { clearDirectSnapshotOwner, lastFinalFitBounds, registerDirectSnapshotOwner } from './sceneSnapshotOwnership.js';
 import { useGeometryStreaming } from './useGeometryStreaming.js';
 import { enqueueInstancedShards, instancedShardGeneration } from '@/store/instancedShardQueue';
 
@@ -21,10 +21,12 @@ let update: (input: Input) => void;
 const flat: MeshData = { expressId: 91, positions: Float32Array.of(20,0,0,21,0,0,20,1,0), normals: new Float32Array(9), indices: Uint32Array.of(0,1,2), color: [0.6,0.6,0.6,1] };
 const box = { min: { x: 20, y: 0, z: 0 }, max: { x: 21, y: 1, z: 0 } };
 const coordinateInfo: CoordinateInfo = { originalBounds: box, shiftedBounds: box, originShift: { x: 0, y: 0, z: 0 }, hasLargeCoordinates: false };
-function View({ renderer, geometryKernel }: { renderer: Renderer; geometryKernel: 'exact' | 'retained' }) {
+function View({ renderer, geometryKernel, geometryBoundsRef }: {
+  renderer: Renderer; geometryKernel: 'exact' | 'retained'; geometryBoundsRef: { current: typeof box };
+}) {
   const [input, set] = useState<Input>({ geometry: null, streaming: false });
   update = (next) => { set(next); if (next.shard) enqueueInstancedShards('m', [next.shard], instancedShardGeneration()); };
-  const rendererRef = useRef<Renderer | null>(renderer), geometryBoundsRef = useRef(box);
+  const rendererRef = useRef<Renderer | null>(renderer);
   const clearColorRef = useRef<[number, number, number, number]>([0,0,0,1]);
   useGeometryStreaming({ rendererRef, geometryKernel, geometry: input.geometry, geometryVersion: input.version, appearanceSourceGeometry: input.source ?? input.geometry ?? [],
     coordinateInfo, isInitialized: true, isStreaming: input.streaming, geometryBoundsRef, clearColorRef,
@@ -43,7 +45,9 @@ function harness(geometryKernel: 'exact' | 'retained' = 'retained') {
   mock.method(camera, 'fitBoundsAdaptive', (...args: Parameters<typeof fit>) => { calls.push('fit');return fit(...args); });
   mock.method(native.scene, 'queueMeshes', (...args: Parameters<typeof queue>) => { calls.push('queue');return queue(...args); });
   mock.method(native.scene, 'addInstancedShard', (...args: Parameters<typeof add>) => { calls.push('shard');return add(...args); });
-  render(<View renderer={renderer} geometryKernel={geometryKernel} />);return { ...native, camera, calls };
+  const geometryBoundsRef = { current: box };
+  render(<View renderer={renderer} geometryKernel={geometryKernel} geometryBoundsRef={geometryBoundsRef} />);
+  return { ...native, camera, calls, geometryBoundsRef };
 }
 afterEach(() => { cleanup();mock.restoreAll(); });
 /** Commit the input, then let the queued shards' drain task run (NEW-1). */
@@ -178,7 +182,7 @@ for (const kernel of ['retained', 'exact'] as const) {
   });
 }
 
-it('#12979 refits the direct snapshot and a distant shard-only federated model together', async t => {
+it('#12979 widens the snapshot fit for a shard-only model and restores it when that model is removed', async t => {
   const h = harness();
   t.after(() => clearDirectSnapshotOwner({ keepGpu: true }));
   mock.method(h.scene, 'hasDirectSnapshot', () => true);
@@ -199,10 +203,23 @@ it('#12979 refits the direct snapshot and a distant shard-only federated model t
   await step({ geometry, streaming: false, modelCount: 2, present: new Set([0, 1]) });
 
   assert.equal(h.calls.filter(call => call === 'fit').length, 2);
-  assert.deepEqual(h.camera.getSceneBounds(), {
+  const combined = {
     min: { ...box.min, z: -1 }, // IFC Y becomes renderer -Z for the instanced shard
     max: { ...box.max, x: 1001 },
-  });
+  };
+  assert.deepEqual(h.camera.getSceneBounds(), combined);
+  assert.deepEqual(h.geometryBoundsRef.current, combined, 'the federation widens the Home box');
+
+  h.camera.setTarget(100, 200, 300);
+  const target = { ...h.camera.getTarget() };
+  await step({ geometry, streaming: false, modelCount: 1, present: new Set([0]) });
+  assert.deepEqual(h.scene.getInstancedModelIndices(), [], 'the removed model no longer has renderer shards');
+  assert.deepEqual(h.geometryBoundsRef.current, box, 'Home frames the surviving snapshot');
+  assert.deepEqual(lastFinalFitBounds(), box);
+  assert.deepEqual(h.camera.getSceneBounds(), box);
+  assert.equal(h.camera.getOrbitAnchorBounds(), null);
+  assert.deepEqual(h.camera.getTarget(), target, 'removal preserves the current camera pose');
+  assert.equal(h.calls.filter(call => call === 'fit').length, 2);
 });
 
 it('#12979 fits a direct snapshot and a flat-only federated addition before and after streaming completion', async t => {
@@ -232,4 +249,10 @@ it('#12979 fits a direct snapshot and a flat-only federated addition before and 
   assert.equal(h.calls.filter(call => call === 'fit').length, 3, 'the flat stream also takes its completion refit');
   assert.deepEqual(h.camera.getSceneBounds(), combinedFull);
   assert.deepEqual(h.camera.getOrbitAnchorBounds(), combinedFit);
+
+  await step({ geometry: [], streaming: false, modelCount: 1, present: new Set([0]) });
+  assert.deepEqual(h.geometryBoundsRef.current, snapshotFit, 'Home drops the removed flat model from its fit');
+  assert.deepEqual(h.camera.getSceneBounds(), snapshotFull);
+  assert.deepEqual(h.camera.getOrbitAnchorBounds(), snapshotFit);
+  assert.equal(h.calls.filter(call => call === 'fit').length, 3);
 });

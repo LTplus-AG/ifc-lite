@@ -117,8 +117,11 @@ fn earClipEmitCaps(
   var rCnt: u32 = 0u;
   var xTurns: u32 = 0u;
   var yTurns: u32 = 0u;
+  var firstDx: f32 = 0.0;
+  var firstDy: f32 = 0.0;
   var prevDx: f32 = 0.0;
   var prevDy: f32 = 0.0;
+  let dEps = max(1e-12, span * 1e-6);
   for (var i: u32 = 0u; i < rem; i = i + 1u) {
     let ip = select(i - 1u, rem - 1u, i == 0u);
     let inx = select(i + 1u, 0u, i + 1u == rem);
@@ -130,24 +133,31 @@ fn earClipEmitCaps(
     }
     let dx = pc.x - pb.x;
     let dy = pc.y - pb.y;
-    if (abs(dx) > 1e-9) {
-      if (prevDx != 0.0 && (dx > 0.0) != (prevDx > 0.0)) { xTurns = xTurns + 1u; }
+    if (abs(dx) > dEps) {
+      if (firstDx == 0.0) { firstDx = dx; }
+      else if ((dx > 0.0) != (prevDx > 0.0)) { xTurns = xTurns + 1u; }
       prevDx = dx;
     }
-    if (abs(dy) > 1e-9) {
-      if (prevDy != 0.0 && (dy > 0.0) != (prevDy > 0.0)) { yTurns = yTurns + 1u; }
+    if (abs(dy) > dEps) {
+      if (firstDy == 0.0) { firstDy = dy; }
+      else if ((dy > 0.0) != (prevDy > 0.0)) { yTurns = yTurns + 1u; }
       prevDy = dy;
     }
   }
-  if (rCnt == 0u && rem != 4u && xTurns <= 2u && yTurns <= 2u) {
-    let v0 = (*ring)[0u];
-    for (var i: u32 = 1u; i + 1u < rem; i = i + 1u) {
-      let v1 = (*ring)[i]; let v2 = (*ring)[i + 1u];
-      writeTri(*iCur, vBot + v0, vBot + v2, vBot + v1, flip);
-      writeTri(*iCur + 3u, vTop + v0, vTop + v1, vTop + v2, flip);
-      *iCur = *iCur + 6u;
+  if (firstDx != 0.0 && (firstDx > 0.0) != (prevDx > 0.0)) { xTurns = xTurns + 1u; }
+  if (firstDy != 0.0 && (firstDy > 0.0) != (prevDy > 0.0)) { yTurns = yTurns + 1u; }
+  if (rCnt == 0u) {
+    if (xTurns > 2u || yTurns > 2u) { return 0u; }
+    if (rem != 4u) {
+      let v0 = (*ring)[0u];
+      for (var i: u32 = 1u; i + 1u < rem; i = i + 1u) {
+        let v1 = (*ring)[i]; let v2 = (*ring)[i + 1u];
+        writeTri(*iCur, vBot + v0, vBot + v2, vBot + v1, flip);
+        writeTri(*iCur + 3u, vTop + v0, vTop + v1, vTop + v2, flip);
+        *iCur = *iCur + 6u;
+      }
+      return rem - 2u;
     }
-    return rem - 2u;
   }
 
   var triOut: u32 = 0u;
@@ -215,6 +225,7 @@ fn earClipEmitCaps(
     let p0 = ${readPt('v0')}; let p1 = ${readPt('v1')}; let p2 = ${readPt('v2')}; let p3 = ${readPt('v3')};
     let m02 = min(cross2d(p0, p1, p2), cross2d(p0, p2, p3));
     let m13 = min(cross2d(p1, p2, p3), cross2d(p1, p3, p0));
+    if (max(m02, m13) < -eps) { return 0u; }
     if (m02 >= m13) {
       writeTri(*iCur + 0u, vBot + v0, vBot + v2, vBot + v1, flip);
       writeTri(*iCur + 3u, vTop + v0, vTop + v1, vTop + v2, flip);
@@ -230,6 +241,8 @@ fn earClipEmitCaps(
     triOut = triOut + 2u;
   } else if (rem == 3u) {
     let va = (*ring)[0u]; let vb = (*ring)[1u]; let vc = (*ring)[2u];
+    let pa = ${readPt('va')}; let pb = ${readPt('vb')}; let pc = ${readPt('vc')};
+    if (cross2d(pa, pb, pc) < -eps) { return 0u; }
     writeTri(*iCur, vBot + va, vBot + vc, vBot + vb, flip);
     writeTri(*iCur + 3u, vTop + va, vTop + vb, vTop + vc, flip);
     *iCur = *iCur + 6u;

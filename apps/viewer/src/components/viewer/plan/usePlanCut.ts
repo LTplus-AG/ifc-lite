@@ -24,8 +24,9 @@
 import { withCutGeometry } from '@/lib/geometry-backing/cut-readback';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useReleasedGeometryRevision } from '@/lib/geometry-backing/use-released-geometry-revision';
-import { createSectionConfig, type Drawing2D, type Drawing2DGenerator } from '@ifc-lite/drawing-2d';
+import { createSectionConfig, type Drawing2D, type Drawing2DGenerator, type DrawingMeshSource } from '@ifc-lite/drawing-2d';
 import { loadDrawing2DHeavy } from '@/lib/drawing/load-drawing-2d-heavy';
+import { yieldForPaint } from '@ifc-lite/data';
 import type { MeshData } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
 import { selectModelMeshes } from '@/lib/type-view-visibility';
@@ -48,6 +49,35 @@ export const PLAN_CUT_DEBOUNCE_MS = 150;
 export const PLAN_CUT_MESH_LIMIT = 8000;
 
 const SECTION_DEPTHS = { projectionDepth: 1.5, projectionBelowDepth: 1.4, projectionAboveDepth: 0.8 } as const;
+const PLAN_CUT_BATCH_MESHES = 32;
+const PLAN_CUT_YIELD_BUDGET_MS = 12;
+const PLAN_CUT_YIELD_MESHES = 256;
+
+/** Yield slices of `meshes` between event-loop turns so large plan cuts do not starve input or rendering. */
+function cooperativePlanCutSource(meshes: readonly MeshData[], signal: AbortSignal): DrawingMeshSource {
+  const modelMeshes = selectModelMeshes(meshes as MeshData[]);
+  return {
+    async *pass() {
+      let lastYield = performance.now();
+      let sinceYield = 0;
+      for (let i = 0; i < modelMeshes.length; i += PLAN_CUT_BATCH_MESHES) {
+        signal.throwIfAborted();
+        const slice = modelMeshes.slice(i, i + PLAN_CUT_BATCH_MESHES);
+        yield slice;
+        sinceYield += slice.length;
+        if (
+          i + PLAN_CUT_BATCH_MESHES < modelMeshes.length
+          && (sinceYield >= PLAN_CUT_YIELD_MESHES || performance.now() - lastYield >= PLAN_CUT_YIELD_BUDGET_MS)
+        ) {
+          await yieldForPaint();
+          signal.throwIfAborted();
+          lastYield = performance.now();
+          sinceYield = 0;
+        }
+      }
+    },
+  };
+}
 
 export interface PlanCutPolygon {
   /** The mesh's express id: the renderer's (global) id. */
@@ -181,6 +211,7 @@ export function usePlanCutDrawing(request: PlanCutRequest | null): PlanCutResult
       return;
     }
     let cancelled = false;
+    const controller = new AbortController();
     const runRevision = revisionRef.current;
     setResult((prev) => ({ ...prev, loading: true, simplified: false, failed: false }));
     const timer = setTimeout(() => {
@@ -196,25 +227,27 @@ export function usePlanCutDrawing(request: PlanCutRequest | null): PlanCutResult
           const config = createSectionConfig('y', req.cutY, SECTION_DEPTHS);
           // Released geometry (#10264): read back the chunks meeting the cut and its projection bands.
           const depth = Math.max(SECTION_DEPTHS.projectionDepth, SECTION_DEPTHS.projectionBelowDepth, SECTION_DEPTHS.projectionAboveDepth);
-          const drawing = await withCutGeometry(req.meshes as MeshData[], config.plane, depth, (meshes) => gen.generate(
-            meshes as MeshData[],
+          const drawing = await withCutGeometry(req.meshes as MeshData[], config.plane, depth, (meshes) => gen.generateFromSource(
+            cooperativePlanCutSource(meshes, controller.signal),
             config,
             // This caller supplies meshes, not extracted profiles. The existing
             // silhouette path draws floors and their shafts below the cut (#9296).
-            { includeProjection: true, includeEdges: true, includeHiddenLines: false, mergeLines: true, useGPU: false },
+            { includeProjection: true, includeEdges: true, includeHiddenLines: false, mergeLines: true, useGPU: false, signal: controller.signal },
           ));
           if (cancelled) return;
           setResult({ ...mapPlanDrawing(drawing, req.map), loading: false, simplified: false, failed: false, ms: performance.now() - started, key: req.key, scope: req.scope });
         } catch (err) {
+          if (cancelled || controller.signal.aborted) return;
           // An empty cut reads exactly like a storey with nothing at the cut,
           // so a failure is its own state (the plan says "Cut failed").
           console.warn('[plan-cut] generation failed', err);
-          if (!cancelled) setResult({ ...EMPTY_KEYED, failed: true, key: req.key, scope: req.scope, failedAt: runRevision });
+          setResult({ ...EMPTY_KEYED, failed: true, key: req.key, scope: req.scope, failedAt: runRevision });
         }
       })();
     }, PLAN_CUT_DEBOUNCE_MS);
     return () => {
       cancelled = true;
+      controller.abort();
       clearTimeout(timer);
     };
   }, [key, attempt, recheck]);

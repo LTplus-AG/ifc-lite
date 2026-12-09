@@ -6,11 +6,9 @@
 import { test, expect, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
+import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { rendererColorFrame } from './federation-control-triplet.rendering';
 import { watchGpuDeviceLoss } from './gpu-device-loss';
 import type { ViewerState } from '../../apps/viewer/src/store';
@@ -199,8 +197,7 @@ test('authored IFC entity menu exposes actions, arrow navigation, submenu and fo
 
 
 /** #6232: a real Revit assembly, copied through the actual Duplicate shortcut. */
-// Quarantined pending #13104: the undo predicate intermittently times out in Viewer E2E smoke.
-test.skip('Revit assembly Duplicate carries both beams and removes the full subgraph with one undo (#6232)', async ({ page }, info) => {
+test('Revit assembly Duplicate carries both beams and removes the full subgraph with one undo (#6232)', async ({ page }, info) => {
   const deviceLoss = await watchGpuDeviceLoss(page);
   const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
   const file = join(root, 'tests/models/various/01_Snowdon_Towers_Sample_Structural(1).ifc');
@@ -208,39 +205,36 @@ test.skip('Revit assembly Duplicate carries both beams and removes the full subg
   const bytes = await readFile(file);
   const sha256 = createHash('sha256').update(bytes).digest('hex');
   expect(sha256).toBe('fab102eb5f9152bc7053d7e4920a8b75d0d34683c834078f0735c88308eb00a4');
-  const require = createRequire(join(root, 'apps/viewer/package.json'));
-  const { createServer } = await import(pathToFileURL(require.resolve('vite')).href);
-  const cacheDir = await mkdtemp(join(tmpdir(), 'ifc-duplicate-6232-'));
-  const server = await createServer({ root: join(root, 'apps/viewer'), cacheDir, logLevel: 'error', server: { host: '127.0.0.1', port: 0 } });
-  try {
-    await server.listen();
-    const url = server.resolvedUrls?.local[0];
-    if (!url) throw new Error('Duplicate witness viewer did not expose a URL');
-    await page.goto(url);
-    await page.evaluate(() => { const state = globalThis.__ifc_lite_viewer_store__.getState(); if (state.typeVisibility.ifcGrid) state.toggleTypeVisibility('ifcGrid'); });
-    await page.locator('#file-input-add').setInputFiles(file);
-    await page.waitForFunction(() => {
-      const state = globalThis.__ifc_lite_viewer_store__?.getState();
-      return state?.models.size === 1 && !state.loading && !state.geometryStreamingActive &&
-        [...state.models.values()].every((m) => m.ifcDataStore && (m.geometryResult?.meshes.length ?? 0) > 0);
-    }, undefined, { timeout: 180_000 });
-    await page.getByRole('tab', { name: 'Author', exact: true }).click();
-    await page.locator('[data-command-id="tool:edit-mode"]').click();
-    const before = await page.evaluate(async () => {
-      const moduleUrl = '/src/store/index.ts';
-      const module = await import(moduleUrl);
-      const store: { subscribe(listener: (state: ViewerState) => void): () => void } = module.useViewerStore;
-      globalThis.__ifc_lite_duplicate_remeshed__ = [];
-      globalThis.__ifc_lite_duplicate_unsubscribe__ = store.subscribe((next) => {
-        if (next.pendingMeshEdits) globalThis.__ifc_lite_duplicate_remeshed__ = [...new Set([...globalThis.__ifc_lite_duplicate_remeshed__!, ...next.pendingMeshEdits.ids])];
-      });
-      const state = globalThis.__ifc_lite_viewer_store__.getState();
-      const modelId = [...state.models.keys()][0];
-      const id = state.toGlobalId(modelId, 144910);
-      state.setSessionStorey(142); // Actual IfcRelContainedInSpatialStructure of assembly #144910.
-      state.setSelectedEntityId(id);
-      return { modelId, id, undo: state.undoStacks.get(modelId)?.length ?? 0, overlayIds: state.mutationViews.get(modelId)?.getNewEntities().map((r) => r.expressId) ?? [] };
+  await page.goto('/');
+  await page.waitForFunction(() => Boolean(globalThis.__ifc_lite_viewer_store__));
+  await page.evaluate(() => { const state = globalThis.__ifc_lite_viewer_store__.getState(); if (state.typeVisibility.ifcGrid) state.toggleTypeVisibility('ifcGrid'); });
+  await page.locator('#file-input-add').setInputFiles(file);
+  await page.waitForFunction(() => {
+    const state = globalThis.__ifc_lite_viewer_store__?.getState();
+    return state?.models.size === 1 && !state.loading && !state.geometryStreamingActive &&
+      [...state.models.values()].every((m) => m.ifcDataStore && (m.geometryResult?.meshes.length ?? 0) > 0);
+  }, undefined, { timeout: 180_000 });
+  await page.getByRole('tab', { name: 'Author', exact: true }).click();
+  const modelWorkspace = page.locator('[data-command-id="tool:edit-mode"]');
+  await modelWorkspace.click();
+  await expect(modelWorkspace).toHaveAttribute('aria-pressed', 'true');
+  const before = await page.evaluate(() => {
+    const store = globalThis.__ifc_lite_viewer_store__ as unknown as {
+      getState(): ViewerState;
+      subscribe(listener: (state: ViewerState) => void): () => void;
+    };
+    globalThis.__ifc_lite_duplicate_remeshed__ = [];
+    globalThis.__ifc_lite_duplicate_unsubscribe__ = store.subscribe((next) => {
+      if (next.pendingMeshEdits) globalThis.__ifc_lite_duplicate_remeshed__ = [...new Set([...globalThis.__ifc_lite_duplicate_remeshed__!, ...next.pendingMeshEdits.ids])];
     });
+    const state = store.getState();
+    const modelId = [...state.models.keys()][0];
+    const id = state.toGlobalId(modelId, 144910);
+    state.setSessionStorey(142); // Actual IfcRelContainedInSpatialStructure of assembly #144910.
+    state.setSelectedEntityId(id);
+    return { modelId, id, undo: state.undoStacks.get(modelId)?.length ?? 0, overlayIds: state.mutationViews.get(modelId)?.getNewEntities().map((r) => r.expressId) ?? [] };
+  });
+  try {
     await page.keyboard.press('Control+d');
     await expect.poll(() => page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().selectedEntityId)).not.toBe(before.id);
     const copied = await page.evaluate(({ modelId, overlayIds }) => {
@@ -313,11 +307,19 @@ test.skip('Revit assembly Duplicate carries both beams and removes the full subg
     const afterUndoPng = await deviceLoss.requireLiveGpu('Duplicate after-undo submitted color-frame readback', () => rendererColorFrame(page));
     expect(afterUndoPng.equals(png), 'one undo must remove the copied beams from the submitted renderer frame').toBe(false);
     await writeFile(info.outputPath('revit-assembly-after-undo.png'), afterUndoPng);
-    const remeshedGlobalIds = await page.evaluate(() => { globalThis.__ifc_lite_duplicate_unsubscribe__?.(); return globalThis.__ifc_lite_duplicate_remeshed__; });
+    const remeshedGlobalIds = await page.evaluate(() => { globalThis.__ifc_lite_duplicate_unsubscribe__?.(); globalThis.__ifc_lite_duplicate_unsubscribe__ = undefined; return globalThis.__ifc_lite_duplicate_remeshed__; });
     await writeFile(info.outputPath('revit-assembly-duplicate.json'), JSON.stringify({ fixture: { sha256, bytes: bytes.length, author: 'Autodesk Revit 2024', assemblyId: 144910, originalPartIds: [22347, 75395] }, copied, remeshedGlobalIds, coloredMeshPixels, afterUndo, browser: await page.evaluate(() => navigator.userAgent) }, null, 2));
   } finally {
-    try { await server.close(); }
-    finally { await rm(cacheDir, { recursive: true, force: true }); }
+    try {
+      if (!page.isClosed()) {
+        await page.evaluate(() => {
+          globalThis.__ifc_lite_duplicate_unsubscribe__?.();
+          globalThis.__ifc_lite_duplicate_unsubscribe__ = undefined;
+        });
+      }
+    } catch (error) {
+      console.warn('[e2e cleanup] duplicate store unsubscribe failed:', error);
+    }
   }
 });
 

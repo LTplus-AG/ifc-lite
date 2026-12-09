@@ -167,7 +167,10 @@ test('drawing-2d core and light helpers stay self-contained so the generator sta
   // A module in both lists goes to core (higher priority), silently making it eager.
   assert.deepEqual(lightMembers.filter((member) => coreMembers.includes(member)), []);
   assert.ok(core.priority > light.priority && light.priority > rest.priority && rest.priority > 0, 'core, then light, claim their members first');
-  for (const file of ['drawing-generator.ts', 'drawing-session.ts', 'dxf/parser.ts', 'dxf/convert.ts', 'index.ts']) {
+  for (const file of [
+    'drawing-generator.ts', 'drawing-session.ts', 'dxf/parser.ts', 'dxf/convert.ts', 'index.ts',
+    'dxf-exporter.ts', 'dxf-annotations.ts', 'svg-annotation-text.ts', 'svg-annotation-fill.ts',
+  ]) {
     assert.equal(core.test.test(`/repo/packages/drawing-2d/src/${file}`), false, file);
     assert.equal(light.test.test(`/repo/packages/drawing-2d/src/${file}`), false, file);
     assert.ok(rest.test.test(`/repo/packages/drawing-2d/src/${file}`), file);

@@ -22,7 +22,7 @@ import {
   type PropertySet,
   type QuantitySet,
 } from '@ifc-lite/data';
-import { createSourceBytes, type IfcDataStore } from '@ifc-lite/parser';
+import { EMPTY_SOURCE_BYTES, type IfcDataStore } from '@ifc-lite/parser';
 import type { EntityBlockIndex } from './entity-block-index.js';
 import { fnv1a64Ascii } from './sorted-guid-table.js';
 import {
@@ -85,7 +85,7 @@ export class UnboundedDataStore implements IfcDataStore {
 
   // Minimal 0-row standard tables backed by the 64-entity LRU hydration cache
   // so UnboundedDataStore genuinely satisfies IfcDataStore with zero casts.
-  readonly source = createSourceBytes(new Uint8Array(0));
+  readonly source = EMPTY_SOURCE_BYTES;
   readonly entityIndex: IfcDataStore['entityIndex'] = { byId: new Map(), byType: new Map() };
   readonly spatialHierarchy: IfcDataStore['spatialHierarchy'] = undefined;
   readonly strings = new StringTable();
@@ -317,4 +317,8 @@ export class UnboundedDataStore implements IfcDataStore {
     for (const fn of this.hydrationListeners) fn();
     return entry;
   }
+}
+
+export function isUnboundedDataStore(value: unknown): value is UnboundedDataStore {
+  return value instanceof UnboundedDataStore;
 }

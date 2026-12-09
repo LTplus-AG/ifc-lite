@@ -12,7 +12,7 @@
  */
 
 import type { UnboundedTilePayload } from '@ifc-lite/renderer';
-import wasmUrl from '@ifc-lite/wasm/pkg/ifc-lite_bg.wasm?url';
+import wasmUrl from '@ifc-lite/wasm/ifc-lite_bg.wasm?url';
 import type { SerializedEntityBlocks } from './entity-block-index.js';
 import type { UnboundedOpfsLookup } from './unbounded-data-store.js';
 

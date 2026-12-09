@@ -150,6 +150,7 @@ export const scheduleDe = {
   "schedule.generateDialog.taskRangeSingle": "Erste Aufgabe: {first}",
   "schedule.generateDialog.taskRangeMultiple": "Erste Aufgabe: {first} · letzte: {last}",
   "schedule.generateDialog.noGroupsMatch": "Keine Gruppen entsprechen den aktuellen Optionen — passen Sie die Strategie an oder deaktivieren Sie „Leere Gruppen überspringen“.",
+  "schedule.generateDialog.datesOutOfRange": "Diese Daten lassen sich nicht planen. Prüfen Sie das Startjahr oder verkürzen Sie die Tage je Gruppe oder die Puffertage.",
   "schedule.generateDialog.cancel": "Abbrechen",
   "schedule.generateDialog.notAvailableForModel": "Für dieses Modell nicht verfügbar",
   "schedule.emptyState.loadModelTitle": "Modell mit IfcTasks laden",

@@ -14,7 +14,8 @@ use ifc_lite_core::{guid, parser::{keyword_starts_with, StepRecord}, IfcType};
 
 use crate::step_index::RecordIndex;
 
-use content_key::content_key;
+use content_norm::{factors_for_models, keyed_record, normalize_record, KeySource, UnitFactors};
+use content_shape::{owned_placements, shape_slots, slots_agree, Digests, Model, Slots};
 use super::plan::{ModelIndex, ModelPlan, PlanCtx};
 use super::units::{units_compatible, ModelUnitMode};
 use super::MergedModel;
@@ -75,32 +76,46 @@ pub(super) fn is_shared_container_type(type_upper: &str) -> bool {
         .any(|parent| ty.is_subtype_of(parent))
 }
 
-/// One model's source, as [`unifies_by_content`] reads it (#12648): its own
-/// source schema and length unit scale (before any conversion or rescale) and
-/// its bytes. Built once per model, for both the drop planner and the emit loop.
+/// One model's source, as [`unifies_by_content`] reads it (#12648, #12720):
+/// its source schema, the merge's target schema, unit scaling factors into the
+/// primary model's units, and its bytes. Built once per model, for both the
+/// drop planner and the emit loop.
 pub(super) struct Origin<'a> {
     schema: &'static str,
-    scale: f64,
+    target_schema: &'static str,
+    factors: UnitFactors,
     content: &'a [u8],
+    /// The project time unit, read only when a key converts a work-control duration.
+    time_scale: OnceCell<Option<f64>>,
     /// The live [`ModelIndex`]'s spans, shared rather than indexed again.
     live: RefCell<Weak<Spans>>,
     /// Indexed once, only when a key needs a member after the model's index
     /// is gone: an earlier model's index is dropped once it is written.
     own: OnceCell<Rc<Spans>>,
+    /// Placement and representation digests, read once per record (#13040).
+    digests: RefCell<Digests>,
+    /// The placements a product owns, scanned once, when a shape is first read.
+    owned: OnceCell<HashSet<u32>>,
 }
 
 /// id → `(start, end)` of the record's text in its model.
 pub(super) type Spans = HashMap<u32, (usize, usize)>;
 
 impl<'a> Origin<'a> {
-    /// One per model, its scale the model's own (`ModelUnitMode::source_scale`).
-    pub(super) fn all(models: &[MergedModel<'a>], modes: &[ModelUnitMode]) -> Vec<Self> {
-        models.iter().zip(modes).map(|(model, mode)| Origin {
+    /// One per model; unit scaling factors apply only when `rescale_units`
+    /// (`UnitReconciliation::Normalize`) is active, matching emission.
+    pub(super) fn all(models: &[MergedModel<'a>], modes: &[ModelUnitMode], target_schema: &'static str, rescale_units: bool) -> Vec<Self> {
+        let factors = factors_for_models(models, modes, rescale_units);
+        models.iter().zip(factors).map(|(model, factors)| Origin {
             schema: crate::schema_convert::canon(&crate::schema_detect::detect_schema(model.content)),
-            scale: mode.source_scale,
+            target_schema,
+            factors,
             content: model.content,
+            time_scale: OnceCell::new(),
             live: RefCell::new(Weak::new()),
             own: OnceCell::new(),
+            digests: RefCell::default(),
+            owned: OnceCell::new(),
         }).collect()
     }
 
@@ -109,15 +124,10 @@ impl<'a> Origin<'a> {
         *self.live.borrow_mut() = Rc::downgrade(index.spans());
     }
 
-    /// Whether records from here and `other` compare by content: same source schema and length unit.
-    pub(super) fn comparable(&self, other: &Origin) -> bool {
-        self.schema == other.schema && units_compatible(self.scale, other.scale)
-    }
-
     /// The source record of `id` in this model, read lazily: nothing is keyed
     /// until a repeat reaches the content comparison.
     pub(super) fn record(&'a self, line: Option<&'a [u8]>) -> SourceRecord<'a> {
-        SourceRecord { origin: self, line: line.unwrap_or_default(), key: OnceCell::new() }
+        SourceRecord { origin: self, line: line.unwrap_or_default(), key: OnceCell::new(), source_key: OnceCell::new(), shape: OnceCell::new() }
     }
 
     fn line(&self, id: u32) -> Option<&'a [u8]> {
@@ -133,11 +143,51 @@ pub(super) struct SourceRecord<'a> {
     origin: &'a Origin<'a>,
     line: &'a [u8],
     key: OnceCell<Option<String>>,
+    source_key: OnceCell<Option<String>>,
+    shape: OnceCell<Option<Slots>>,
 }
 
 impl SourceRecord<'_> {
+    fn key_for(&self, target_schema: &'static str) -> Option<String> {
+        let o = self.origin;
+        keyed_record(self.line, &KeySource {
+            schema: o.schema, target_schema, factors: o.factors, record: &|id| o.line(id),
+            time_scale: &|| *o.time_scale.get_or_init(|| crate::schema_project_time_unit::project_time_scale(o.content)),
+        })
+    }
+
     fn key(&self) -> Option<&str> {
-        self.key.get_or_init(|| content_key(self.line, &|id| self.origin.line(id))).as_deref()
+        self.key.get_or_init(|| self.key_for(self.origin.target_schema)).as_deref()
+    }
+
+    fn source_key(&self) -> Option<&str> {
+        self.source_key.get_or_init(|| self.key_for(self.origin.schema)).as_deref()
+    }
+
+    /// A product's placement and representation as digests (#13040).
+    fn shape(&self) -> Option<&Slots> {
+        self.shape.get_or_init(|| {
+            let origin = self.origin;
+            let owned = origin.owned.get_or_init(|| owned_placements(origin.content));
+            let line = |id| origin.line(id);
+            let src = KeySource {
+                schema: origin.schema, target_schema: origin.target_schema, factors: origin.factors, record: &line,
+                time_scale: &|| *origin.time_scale.get_or_init(|| crate::schema_project_time_unit::project_time_scale(origin.content)),
+            };
+            shape_slots(self.line, &mut Model { line: &line, normalize: &|bytes| normalize_record(bytes, &src), owned, memo: &mut origin.digests.borrow_mut() })
+        }).as_ref()
+    }
+
+    /// Whether the content matches `other`'s: the record itself, then what
+    /// its placement and representation reach. `None` on either side is
+    /// unverified, so no match.
+    fn matches(&self, other: &SourceRecord) -> bool {
+        let (schema, target) = (self.origin.schema, self.origin.target_schema);
+        let same_schema_downgrade = target == "IFC2X3" && schema != target
+            && other.origin.schema == schema && other.origin.target_schema == target;
+        self.key().zip(other.key()).is_some_and(|(a, b)| a == b)
+            && (!same_schema_downgrade || self.source_key().zip(other.source_key()).is_some_and(|(a, b)| a == b))
+            && self.shape().zip(other.shape()).is_some_and(|(a, b)| slots_agree(a, b))
     }
 }
 
@@ -152,31 +202,20 @@ pub(super) struct GuidRecord<'a> {
 
 /// Whether a later record that repeats the GlobalId `earlier` was written
 /// under, and meets every other condition for unifying onto it, is unified
-/// (#12648). A container always is ([`is_shared_container_type`]). Anything
-/// else is only when its content matches the earlier record's
-/// ([`content_key`]); otherwise the caller keeps it, re-stamped, and
-/// reports it. The emit loop ([`reconcile_global_ids`]) and the drop
-/// planner (`PlannerGuids`) both decide through this, so their verdicts agree.
-/// The TypeScript twin is `unifiesByContent`.
-///
-/// Content is compared only between models with the same source schema and
-/// the same source length unit: across those the same record is written
-/// differently (an IFC2X3 wall has no PredefinedType, a door's OverallHeight
-/// is `2100.` in millimetres and `2.1` in metres), and merging a file with its
-/// own conversion would otherwise duplicate it. Such repeats unify by GlobalId
-/// alone, as before. Known gap: an edit made together with a schema conversion
-/// or a unit change goes undetected.
+/// (#12648, #12720). Containers always unify ([`is_shared_container_type`]).
+/// Other repeats compare their normalized content and the placement and
+/// representation graphs they reach (#13040). An unverified or different
+/// record stays separate and is re-stamped. The emit loop and drop planner
+/// share this verdict. TypeScript twin: `unifiesByContent`.
 pub(super) fn unifies_by_content(type_upper: &str, earlier: &SourceRecord, later: &SourceRecord) -> bool {
-    is_shared_container_type(type_upper)
-        || !earlier.origin.comparable(later.origin)
-        || earlier.key().zip(later.key()).is_some_and(|(a, b)| a == b)
+    is_shared_container_type(type_upper) || earlier.matches(later)
 }
 
-/// Whether two comparable records' own content is known to differ (#12661). An
-/// unverified key (`None`) is no evidence of a difference, so it reports none.
-/// The TypeScript twin is `contentDiffers`.
+/// Whether two records' own content, normalised like [`unifies_by_content`]'s,
+/// is known to differ (#12661). An unverified key (`None`) is no evidence of a
+/// difference, so it reports none. The TypeScript twin is `contentDiffers`.
 pub(super) fn content_differs(earlier: &SourceRecord, later: &SourceRecord) -> bool {
-    earlier.origin.comparable(later.origin) && earlier.key().zip(later.key()).is_some_and(|(a, b)| a != b)
+    earlier.key().zip(later.key()).is_some_and(|(a, b)| a != b)
 }
 
 /// What a later record repeating a GlobalId unifies onto (#12648).
@@ -220,12 +259,11 @@ pub(super) fn reconcile_global_ids<'a>(index: &ModelIndex<'a>, compatible: bool,
         // is compared, so the count matches the TypeScript writer's.
         let copies = ctx.kept_apart.copies_of(guid, ctx.guid_to_final)
             .filter(|r| r.can_unify && units_compatible(r.scale, ctx.primary_scale))
-            .map(|r| ((r.final_id, r.source.origin.comparable(ctx.origin)), &r.source));
+            .map(|r| (r.final_id, &r.source));
         match match_copy(copies, ty, &ctx.origin.record(index.line_bytes(id))) {
             Match::Apart => { plan.kept_apart.insert(id); }
-            Match::Onto((final_id, verified)) if first_local => {
-                plan.shared_remap.insert(id, final_id); plan.skip.insert(id);
-                if verified { plan.verified_types.insert(id); }
+            Match::Onto(final_id) if first_local => {
+                plan.shared_remap.insert(id, final_id); plan.skip.insert(id); plan.verified_types.insert(id);
             }
             _ => {}
         }
@@ -349,6 +387,10 @@ impl GuidMinter {
 
 #[path = "content_key.rs"]
 pub(super) mod content_key;
+#[path = "content_norm.rs"]
+mod content_norm;
+#[path = "content_shape.rs"]
+mod content_shape;
 #[path = "duplicate_sets.rs"]
 mod duplicate_sets;
 

@@ -10,13 +10,87 @@ function fnBody(source, marker, from = 0) {
   return source.slice(start, next === -1 ? undefined : next);
 }
 
+function parseUintArray(raw, label) {
+  const tokens = raw
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return tokens.map((token) => {
+    if (!/^\d+$/.test(token)) {
+      throw new Error(`rust-schema-names: non-integer ${label} entry "${token}"`);
+    }
+    return Number(token);
+  });
+}
+
 /**
  * Uppercase name -> variant for every slot of `IfcType::from_canonical_name`.
- * The slots name only variants; the accepted spelling is the variant's
- * `as_str()` arm, which the lookup compares against (#7914).
+ * Supports both the compact tag-table layout (`SLOT_TAGS` + `KNOWN_UPPER_BLOB`
+ * + `KNOWN_NAME_OFFSETS`) and the legacy `match` layout (`from_canonical_name`
+ * + `as_str()` arms) used by older fixtures (#7914).
  */
+function compactCanonicalNameSlots(schemaSource, lookup) {
+  const slotTagsMatch = lookup.match(/const SLOT_TAGS:\s*\[u16;\s*(\d+)\]\s*=\s*\[([^\]]*)\];/);
+  if (!slotTagsMatch) return null;
+  const blobMatch = schemaSource.match(/const KNOWN_UPPER_BLOB:\s*&'static str\s*=\s*"([^"]*)";/);
+  const offsetsMatch = schemaSource.match(
+    /const KNOWN_NAME_OFFSETS:\s*\[u(?:16|32);\s*(\d+)\]\s*=\s*\[([^\]]*)\];/,
+  );
+  const enumMatch = schemaSource.match(/\benum IfcType\s*\{([\s\S]*?)\n\}/);
+  if (!blobMatch || !offsetsMatch || !enumMatch) {
+    throw new Error('rust-schema-names: compact SLOT_TAGS found without matching IfcType table constants');
+  }
+  const declaredSlotCount = Number(slotTagsMatch[1]);
+  const declaredOffsetCount = Number(offsetsMatch[1]);
+  const blob = blobMatch[1];
+  const offsets = parseUintArray(offsetsMatch[2], 'KNOWN_NAME_OFFSETS');
+  const variants = [...enumMatch[1].matchAll(/^\s+(Ifc[A-Za-z0-9]+),$/gm)].map((match) => match[1]);
+  const slotTags = parseUintArray(slotTagsMatch[2], 'SLOT_TAGS');
+  if (offsets.length !== declaredOffsetCount || offsets.length !== variants.length + 1) {
+    throw new Error(
+      `rust-schema-names: KNOWN_NAME_OFFSETS length ${offsets.length} does not match declared ${declaredOffsetCount} / ${variants.length + 1} variants+1`,
+    );
+  }
+  if (slotTags.length !== declaredSlotCount || slotTags.length !== variants.length) {
+    throw new Error(
+      `rust-schema-names: SLOT_TAGS length ${slotTags.length} does not match declared ${declaredSlotCount} / ${variants.length} variants`,
+    );
+  }
+  const slots = new Map();
+  const seenTags = new Uint8Array(variants.length);
+  for (const tag of slotTags) {
+    const variant = variants[tag];
+    const start = offsets[tag];
+    const end = offsets[tag + 1];
+    if (
+      variant === undefined ||
+      start === undefined ||
+      end === undefined ||
+      start >= end ||
+      end > blob.length
+    ) {
+      throw new Error(`rust-schema-names: SLOT_TAGS entry ${tag} is out of bounds`);
+    }
+    if (seenTags[tag]) {
+      throw new Error(`rust-schema-names: duplicate SLOT_TAGS entry ${tag} (${variant})`);
+    }
+    seenTags[tag] = 1;
+    const upper = blob.slice(start, end);
+    const expectedUpper = variant.toUpperCase();
+    if (upper !== expectedUpper) {
+      throw new Error(
+        `rust-schema-names: packed name "${upper}" at tag ${tag} disagrees with variant ${variant} (expected "${expectedUpper}")`,
+      );
+    }
+    slots.set(upper, variant);
+  }
+  return slots;
+}
+
 function canonicalNameSlots(schemaSource) {
   const lookup = fnBody(schemaSource, 'fn from_canonical_name');
+  const compact = compactCanonicalNameSlots(schemaSource, lookup);
+  if (compact !== null) return compact;
   const variants = [...lookup.matchAll(/^\s+\d+\s*=>\s*Self::(Ifc[A-Za-z0-9]+),/gm)].map(
     (match) => match[1],
   );

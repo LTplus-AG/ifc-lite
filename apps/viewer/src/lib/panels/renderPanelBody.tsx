@@ -14,12 +14,12 @@
 import { loadBcfPanel, loadValidationPanel, loadLensPanel, loadGanttPanel, loadListPanel, loadExtensionsPanel, loadRenderPanel } from './deferred-panel-modules';
 import { DeferredPanel } from './DeferredPanel';
 import { stopPhotorealLazily } from '@/lib/photoreal/photoreal-state';
-import { AssistantSourceContext } from '@/components/viewer/assistant/AssistantAction';
+import { AssistantSourceContext } from '@/components/viewer/assistant/assistant-source-context';
 import { Suspense, type ReactNode } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
 import { panelModelGateMode, type WorkspacePanelId } from './registry';
 import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
-import { HierarchyPanel } from '@/components/viewer/HierarchyPanel';
+import { HierarchyPanelHost } from '@/components/viewer/HierarchyPanelHost';
 import { PropertiesPanel } from '@/components/viewer/PropertiesPanel';
 const InfluxPanel = lazyChunk(() => import('@/components/viewer/influx/InfluxPanel').then(module => ({ default: module.InfluxPanel })));
 
@@ -40,6 +40,7 @@ import { PanelModelGate } from '@/components/viewer/PanelModelGate';
 import { isPanelAvailable } from './availability';
 import { TOUR_ANCHORS, tourAnchor } from '@/lib/tours/anchors';
 import { loadIdsStudioRuntime } from '@/lib/ids-studio/runtime-loader';
+import { lazyViewerRuntimeChunk } from '@/sdk/lazy-viewer-runtime';
 import { useViewerStore } from '@/store';
 // Lazy: the Layers panel pulls in @ifc-lite/merge (engine + blake3); a
 // dynamic chunk keeps it out of the initial bundle until first opened.
@@ -59,16 +60,22 @@ const PointCloudPanel = lazyChunk(() => import('@/components/viewer/PointCloudPa
 const ChartsPanel = lazyChunk(() => import('@/components/viewer/charts/ChartsPanel').then((m) => ({ default: m.ChartsPanel })));
 const DocumentPanel = lazyChunk(() => import('@/components/viewer/document/DocumentPanel').then((m) => ({ default: m.DocumentPanel })));
 // Lazy: the Flow panel pulls in React Flow; it stays out of the first-paint bundle.
-const FlowPanel = lazyChunk(() => import('@/components/viewer/flow/FlowPanel').then((m) => ({ default: m.FlowPanel })));
+const FlowPanel = lazyViewerRuntimeChunk(async () => ({
+  default: (await import('@/components/viewer/flow/FlowPanel')).FlowPanel,
+}));
 // Lazy: the drawing view pulls in its canvas, export and underlay code; its runtime
 // (generation, persistence) is DrawingRuntimeHost, mounted eagerly in ViewportContainer.
 const DrawingPanel = lazyChunk(() => import('@/components/viewer/drawing/DrawingPanel').then((m) => ({ default: m.DrawingPanel })));
 // Lazy: the filmstrip of saved basket views (#5508), out of the first-paint bundle like the other bottom panels.
 const PresentationPanel = lazyChunk(() => import('@/components/viewer/presentation/PresentationPanel').then((m) => ({ default: m.PresentationPanel })));
 
-const ScriptPanel = lazyChunk(() => import('@/components/viewer/ScriptPanel').then(m => ({ default: m.ScriptPanel })));
+const ScriptPanel = lazyViewerRuntimeChunk(async () => ({
+  default: (await import('@/components/viewer/ScriptPanel')).ScriptPanel,
+}));
 
-const AssistantPanel = lazyChunk(() => import('@/components/viewer/assistant/AssistantPanel').then(m => ({ default: m.AssistantPanel })));
+const AssistantPanel = lazyViewerRuntimeChunk(async () => ({
+  default: (await import('@/components/viewer/assistant/AssistantPanel')).AssistantPanel,
+}));
 
 const SemanticPanel = lazyChunk(() => import('@/components/viewer/SemanticPanel').then(m => ({ default: m.SemanticPanel })));
 function SemanticPanelBody() {
@@ -187,7 +194,7 @@ function panelBody(id: WorkspacePanelId, onClose: () => void): ReactNode {
     case 'influx': return <ChunkErrorBoundary key="influx" label="InfluxDB 2"><Suspense fallback={null}><InfluxPanel /></Suspense></ChunkErrorBoundary>;
     case 'assistant': return <ChunkErrorBoundary label="Assistant panel"><Suspense fallback={null}><AssistantPanel /></Suspense></ChunkErrorBoundary>;
     case 'appearance': return <AppearancePanelBody />;
-    case 'hierarchy': return <HierarchyPanel />;
+    case 'hierarchy': return <HierarchyPanelHost />;
     // The anchor wraps every Information branch (entity, model metadata,
     // multi-selection, empty): the welcome tour's "Read its data" step broke
     // whenever the panel showed one of the branches that lacked it.

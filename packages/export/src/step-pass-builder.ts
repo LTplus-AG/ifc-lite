@@ -39,8 +39,8 @@ import { effectiveCreatedRecord } from './effective-source-record.js';
 import { readStepSlots } from './step-argument-parser.js';
 import { applySourceLineMutations } from './step-attribute-mutations.js';
 import { computeWithheldRefIds } from './schema-untranslatable.js';
-import { armSchemaPrepasses } from './step-schema-prepasses.js';
 import { StyleFlatten } from './schema-style-flatten.js';
+import { prepareSourceConversion } from './step-pass-source-conversion.js';
 
 import { createRetypedAssignmentFilter } from './step-retype-type-link.js';
 
@@ -343,7 +343,7 @@ export function buildExportPass(input: PassBuildInput): ExportPass {
     styleFlatten: StyleFlatten.fromStore(dataStore, sourceSchema, schema),
   };
   pass.enums.forms.durations.upgradeScale = () => editedTimeScale(dataStore, pass.overlayActive ? mutationView : null, effective);
-  armSchemaPrepasses(pass, dataStore, options, excludeGeometry);
+  prepareSourceConversion(pass, dataStore, options, excludeGeometry);
   // #10763: what a downgraded IfcMaterialProperties.Material names, from the records this export
   // writes: the effective types (retypes, deletions, overlay-created records), each record's slots as
   // written (a source one with its edits, a created one as authored), read at conversion, after the

@@ -9,7 +9,7 @@
  */
 
 import { useState, type ReactNode } from 'react';
-import { Clock, HardDrive, Info, Move3D, Ruler, RotateCw, ScanLine, ShieldAlert, Sparkles } from 'lucide-react';
+import { Clock, HardDrive, Info, Move3D, Ruler, RotateCw, ScanLine, ShieldAlert, Camera, CircleDot } from 'lucide-react';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import type { FederatedModel } from '@/store/types';
 import type { GaussianSplatModel } from '@/hooks/ingest/gaussianIngest';
@@ -61,7 +61,7 @@ export function GaussianCaptureMetadataPanel({ model, capture }: { model: Federa
       <div className="p-4 border-b-2 border-border bg-muted space-y-3">
         <div className="flex items-start gap-3">
           <div className="p-2 border-2 border-primary/30 bg-primary/10 shrink-0">
-            <Sparkles className="h-5 w-5 text-primary" />
+            <Camera className="h-5 w-5 text-primary" />
           </div>
           <div className="flex-1 min-w-0 pt-0.5">
             <h3 className="font-bold text-sm truncate uppercase tracking-tight text-foreground">{model.name}</h3>
@@ -76,7 +76,7 @@ export function GaussianCaptureMetadataPanel({ model, capture }: { model: Federa
         <Section title={t('gaussianCapture.heading.capture')}>
           <Row icon={icon(HardDrive)} label={t('properties.modelMetadata.fileSize')}>{fileSize}</Row>
           <Row icon={icon(Clock)} label={t('properties.modelMetadata.loadedAt')}>{formatLocaleDate(locale, new Date(model.loadedAt), { dateStyle: 'short', timeStyle: 'medium' })}</Row>
-          <Row icon={icon(Sparkles)} label={t('gaussianCapture.splats')}>{formatLocaleNumber(locale, capture.count)}</Row>
+          <Row icon={icon(CircleDot)} label={t('gaussianCapture.splats')}>{formatLocaleNumber(locale, capture.count)}</Row>
           <Row icon={icon(Info)} label={t('gaussianCapture.shDegree')}>{capture.shDegree}</Row>
           <Row icon={icon(Move3D)} label={t('gaussianCapture.placement')}>
             {t(capture.placementOrigin === 'explicit' ? 'gaussianCapture.placement.explicit' : 'gaussianCapture.placement.source')}

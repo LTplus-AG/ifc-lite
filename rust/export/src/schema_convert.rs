@@ -244,6 +244,7 @@ pub fn convert_step_line(
     }
     let Some(line) = (match checks.as_deref_mut() { Some(c) => c.materials.apply(express_id, line, cfrom, &mut c.attribute_values_dropped), None => crate::schema_material_referent::MaterialReferents::for_target(cto).apply(express_id, line, cfrom, &mut 0) }) else { return Ok(String::new()) };
     let mut converted = convert_record(&line, cfrom, cto, express_id, checks.as_deref_mut())?;
+    if converted.is_empty() { return Ok(converted); }
     converted = crate::schema_retyped::apply(converted, cfrom, cto, checks.as_deref_mut().map(|c| &mut c.attribute_values_dropped)); // #10778
     converted = crate::schema_userdefined_label::carry(&line, converted, cfrom, cto, checks.as_deref_mut().map(|c| &mut c.attribute_values_dropped)); // #10824
     if let Some(checks) = checks {
@@ -308,7 +309,7 @@ fn convert_record(
         c.structural.varying.require_constant_load(express_id, &entity_type, &args)?;
         if let Some((body, dropped)) = c.structural.rewrite(express_id, &entity_type, &args) {
             c.attribute_values_dropped += dropped;
-            return Ok(format!("{prefix}{body};"));
+            return Ok(if body.is_empty() { body } else { format!("{prefix}{body};") });
         }
     }
     let cause_carried = checks.as_ref().is_some_and(|c| c.structural.cause(express_id, &entity_type).is_some());
@@ -325,6 +326,7 @@ fn convert_record(
     }
     let merged = checks.as_ref().is_some_and(|c| c.merged);
     let plan = match checks.as_deref_mut() {
+        Some(c) if c.structural.ports.proxies(&entity_type, &args) => Plan::Unrepresented,
         Some(c) => c.plans.get(&entity_type, cfrom, cto),
         None => plan_for(&entity_type, cfrom, cto),
     };
@@ -340,7 +342,6 @@ fn convert_record(
             } else { placeholder_guid(express_id) };
             product_proxy(prefix, &guid, &entity_type, &args)
         }
-        // #5116, see `resolve_unrepresented_entity`'s doc.
         Plan::Unrepresented => {
             let proxy = resolve_unrepresented_entity(prefix, &entity_type, &args, cto, express_id)?;
             lost = crate::schema_unrepresented::proxy_values_dropped(&args);

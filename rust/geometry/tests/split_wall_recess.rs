@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-//! Split-wall recess regressions for #10512, #10528 and #11313.
+//! Split-wall recess regressions for #10512, #10528, #11313 and #13087.
 
 mod voids_common;
 #[path = "voids_common/split_wall.rs"]
@@ -281,4 +281,47 @@ fn axis_aligned_recess_with_a_collinear_profile_point_stays_rectangular() {
             assert!((split_volume - volume).abs() < 1e-8, "{turn}° finish {length} m: {split_volume} vs {volume}");
         }
     }
+}
+
+/// #13087: a wall turned a few thousandths of a degree, placed 500 m out
+/// along x. Its recess spreads 35 um across the wall, under the f32 step of
+/// x there, but not of y. Taking it for its bounds lost the start face on
+/// the exact route and cut the core through (about 200 L), as at #11321.
+#[test]
+fn barely_turned_recess_far_along_the_wall_keeps_the_core_on_the_exact_route() {
+    use std::process::Command;
+    const PROBE: &str = "IFCLITE_PROBE_FAR_TURNED_RECESS";
+    if std::env::var_os(PROBE).is_none() {
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "barely_turned_recess_far_along_the_wall_keeps_the_core_on_the_exact_route", "--nocapture"])
+            .env("IFC_LITE_PRISM_CUT", "0")
+            .env("IFC_LITE_VOID_2D", "0")
+            .env("IFC_LITE_RECT_FAST", "0")
+            .env(PROBE, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&child.stdout);
+        assert!(child.status.success(), "{stdout}\n{}", String::from_utf8_lossy(&child.stderr));
+        assert!(stdout.contains("1 passed; 0 failed"), "{stdout}");
+        return;
+    }
+    let mut failures = Vec::new();
+    for wall_x in [3.0, 503.0] {
+        for turn in [0.002, -0.002] {
+            for length in [1.0, 4.0] {
+                for recess in [Recess::FromInterface, Recess::ToInterfaceAtTop] {
+                    let content = split_wall::wall_with_finish([0.0; 2], turn, 2.274, recess, length)
+                        .replace("#30=IFCCARTESIANPOINT((3.,", &format!("#30=IFCCARTESIANPOINT(({wall_x:?},"));
+                    assert!(content.contains(&format!("(({wall_x:?},")));
+                    let (mesh, _) = fixture_host(&content, false);
+                    let delta = (mesh_volume(&mesh) - finish_wall_volume(length)) * 1000.0;
+                    let ledger = EdgeLedger::build(&mesh, VertexKey::GridMul(1.0e3), Degenerate::SkipTriangle);
+                    if !(delta.abs() <= 0.6) || ledger.unbalanced().count() != 0 {
+                        failures.push(format!("x={wall_x} {turn}° {length} m {recess:?}: {delta:+.3} L"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

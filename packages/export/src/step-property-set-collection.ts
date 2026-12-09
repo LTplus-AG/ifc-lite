@@ -26,8 +26,10 @@ import {
 import {
   SharedSetDetachments,
   retainReusedSourceMembers,
+  noteSourceSet,
   unmodifiedSourceMembers,
   editedSourceMemberUnits,
+  type SourceSetMap,
 } from './step-pset-copy-on-write.js';
 import type { ExportPass, StepExportOptions } from './step-exporter.js';
 import { overlayPropertyBase } from './step-overlay-property-base.js';
@@ -137,29 +139,26 @@ export function collectPropertyAndQuantitySetMutations(
     // property is, so it reuses nothing and is regenerated as before.
     const sourceMembers = new Map<string, Map<string, number[]>>();
     const sourceUnits = new Map<string, Map<string, number>>();
-    const sourceSetByName = new Map<string, number>();
-    // The Description the regenerated set keeps from its source, under the same one-set-per-name rule.
+    // The same rule names the set the copy replaces, whose GlobalId it may keep (#12616); null once two do.
+    const replaces: SourceSetMap = new Map();
     const sourceText = new Map<string, SourceSetText>();
-    const reuseSourceMembers = (psetName: string, psetId: number): void => {
+    const reuseSourceMembers = (psetName: string, psetId: number, relId?: number): void => {
       if (!regeneratedPsetNames.has(psetName)) return;
-      const seen = sourceSetByName.get(psetName);
-      if (seen === psetId) return;
-      if (seen !== undefined) {
+      const noted = noteSourceSet(replaces, psetName, psetId, relId);
+      if (noted === 'first') {
+        sourceMembers.set(psetName, unmodifiedSourceMembers(ctx, mutationView, entityId, psetName, psetId));
+        sourceUnits.set(psetName, editedSourceMemberUnits(ctx, mutationView, entityId, psetName, psetId));
+        const text = sourceSetText(ctx, psetId, false);
+        if (text) sourceText.set(psetName, text);
+      } else if (noted === 'conflict') {
         sourceMembers.set(psetName, new Map());
         sourceUnits.set(psetName, new Map());
-        // Two sets of one name that say the same thing agree on it; only a disagreement leaves the copy without either.
         if (!sameSourceText(sourceText.get(psetName), sourceSetText(ctx, psetId, false))) sourceText.delete(psetName);
-        return;
       }
-      sourceSetByName.set(psetName, psetId);
-      sourceMembers.set(psetName, unmodifiedSourceMembers(ctx, mutationView, entityId, psetName, psetId));
-      sourceUnits.set(psetName, editedSourceMemberUnits(ctx, mutationView, entityId, psetName, psetId));
-      const text = sourceSetText(ctx, psetId, false);
-      if (text) sourceText.set(psetName, text);
     };
 
     if (relevantPsets.length > 0) {
-      pass.newPropertySets.push({ entityId, psets: relevantPsets, sourceMembers, sourceUnits, sourceText });
+      pass.newPropertySets.push({ entityId, psets: relevantPsets, sourceMembers, sourceUnits, replaces, sourceText });
     }
 
     // Find original property set IDs and relationship IDs to skip — look
@@ -176,7 +175,7 @@ export function collectPropertyAndQuantitySetMutations(
           // Copy on write: this element leaves the relation, which with its
           // set is withheld only if nobody else is left on it (#5794).
           detachments.detach(relId, relatedPsetId, entityId);
-          reuseSourceMembers(psetName, relatedPsetId);
+          reuseSourceMembers(psetName, relatedPsetId, relId);
           // The other half of "did this edit change the file": a full export
           // applies a set DELETION by leaving these lines out, and produces
           // no replacement content to record an emission for. Without this
@@ -310,8 +309,6 @@ export function collectPropertyAndQuantitySetMutations(
     if (typeCopy) relevantQsets = typeCopy.qsets;
     // The Description and MethodOfMeasurement a regenerated set keeps from its source set, one source set per name.
     const sourceText = new Map<string, SourceSetText>();
-    const sourceQsetByName = new Map<string, number>();
-    if (relevantQsets.length > 0) pass.newQuantitySets.push({ entityId, qsets: relevantQsets, sourceSets: typeCopy?.sourceSets, sourceText });
 
     // The names this export is actually WRITING a replacement for. The
     // affected-name set is not the same thing: it comes from the session's
@@ -329,6 +326,8 @@ export function collectPropertyAndQuantitySetMutations(
 
     // Skip original quantity set entities (IfcElementQuantity).
     // Same per-entity index lookup as the property branch above.
+    // The source set each regenerated quantity set replaces, whose GlobalId it may keep (#12656).
+    const replaces: SourceSetMap = new Map();
     const rels = relDefinesByEntity.get(entityId);
     if (rels && !typeOwned) {
       for (const { relId, psetId: relatedPsetId } of rels) {
@@ -336,15 +335,15 @@ export function collectPropertyAndQuantitySetMutations(
         const qsetName = getElementQuantityName(ctx, relatedPsetId);
         const deleted = qsetName !== null && qsetName.length > 0
           && mutationView.isQuantitySetDeleted?.(entityId, qsetName) === true;
-        if (qsetName !== null && qsetName.length > 0 && regeneratedQsetNames.has(qsetName)) {
-          const seen = sourceQsetByName.get(qsetName);
-          if (seen === undefined) {
-            sourceQsetByName.set(qsetName, relatedPsetId);
+        const regenerated = qsetName !== null && qsetName.length > 0 && regeneratedQsetNames.has(qsetName);
+        if (regenerated) {
+          const noted = noteSourceSet(replaces, qsetName, relatedPsetId, relId);
+          if (noted === 'first') {
             const text = sourceSetText(ctx, relatedPsetId, true);
             if (text) sourceText.set(qsetName, text);
-          } else if (seen !== relatedPsetId && !sameSourceText(sourceText.get(qsetName), sourceSetText(ctx, relatedPsetId, true))) sourceText.delete(qsetName);
+          } else if (noted === 'conflict' && !sameSourceText(sourceText.get(qsetName), sourceSetText(ctx, relatedPsetId, true))) sourceText.delete(qsetName);
         }
-        if (qsetName !== null && qsetName.length > 0 && (regeneratedQsetNames.has(qsetName) || deleted)) {
+        if (regenerated || deleted) {
           // Same copy on write as the property branch above (#5794).
           detachments.detach(relId, relatedPsetId, entityId);
           // The withheld half, exactly as the rel-defined property branch
@@ -381,6 +380,7 @@ export function collectPropertyAndQuantitySetMutations(
         }
       }
     }
+    if (relevantQsets.length > 0) pass.newQuantitySets.push({ entityId, qsets: relevantQsets, sourceSets: typeCopy?.sourceSets, replaces, sourceText });
   }
 
   // Both loops have named every shared relation they reached; only now is it

@@ -12,7 +12,8 @@
  * - numbers compare by value; non-finite or underflowing non-zero REALs mark
  *   the key unverified (`null`);
  * - product/generic refs and `$` become `#` (positions only, preserving #12265
- *   shape adoption); inside leaf properties/quantities (`IfcSimpleProperty`,
+ *   shape adoption; a product's placement and representation are compared
+ *   beside the key, `merged-content-shape.ts`, #13040); inside leaf properties/quantities (`IfcSimpleProperty`,
  *   `IfcPhysicalSimpleQuantity`), `$` stays distinct from `#` and unit/enum
  *   refs expand by content (cycle/missing/non-unit — including non-`$`
  *   `IfcPropertyReferenceValue` targets — marks unverified);
@@ -25,7 +26,7 @@
 import { deterministicGlobalId, getInheritanceChainAcrossSchemas } from '@ifc-lite/parser';
 import { decodeStepStringLiteral, stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { isRootedType } from './merged-guid.js';
-import { isStepSpaceCode, numberEnd, skipStepTrivia } from './step-slot-grammar.js';
+import { hasZeroMantissa, isStepSpaceCode, numberEnd, skipStepTrivia } from './step-slot-grammar.js';
 import { stepRecordHead } from './step-record-frame.js';
 
 /** What a reference and an unset value both become. */
@@ -45,6 +46,8 @@ interface CompoundWalk {
   visits: number;
   bytes: number;
   unverified: boolean;
+  /** No `MAX_KEY_BYTES`: a shape-graph record's own key (#13040). */
+  unbounded?: boolean;
 }
 
 function utf8ByteLength(text: string): number {
@@ -61,7 +64,7 @@ function utf8ByteLength(text: string): number {
 
 function chargeBytes(walk: CompoundWalk, bytes: number): boolean {
   walk.bytes += bytes;
-  if (walk.bytes > MAX_KEY_BYTES) {
+  if (walk.bytes > MAX_KEY_BYTES && !walk.unbounded) {
     walk.unverified = true;
     return false;
   }
@@ -139,12 +142,6 @@ function numberAt(record: string, i: number): number {
   return next === 0x2c || next === 0x29 || isStepSpaceCode(next) || (next === 0x2f && record.charCodeAt(end + 1) === 0x2a) ? end : -1;
 }
 
-function hasZeroMantissa(token: string): boolean {
-  const exp = token.search(/[Ee]/);
-  const mantissa = exp === -1 ? token : token.slice(0, exp);
-  return !/[1-9]/.test(mantissa);
-}
-
 /** Keep integer digits exact; finite non-underflowing REAL tokens retain binary64 semantics, non-finite or underflowing marks unverified. */
 function numberKey(token: string, walk: CompoundWalk): string {
   if (!/[.Ee]/.test(token)) {
@@ -178,7 +175,7 @@ function recordId(record: string): number | undefined {
  * text of a record of the same model, for the members a property set
  * definition or a type keys.
  */
-export function stepContentKey(record: string, member: (id: number) => string | undefined): string | null {
+export function stepContentKey(record: string, member: (id: number) => string | null | undefined): string | null {
   const head = stepRecordHead(record);
   const typeUpper = head === null ? '' : record.slice(head.typeStart, head.typeEnd).toUpperCase();
   const keyed = head === null ? 'none' : keyedKind(typeUpper);
@@ -191,11 +188,20 @@ export function stepContentKey(record: string, member: (id: number) => string | 
   return walk.unverified ? null : key;
 }
 
+/** {@link stepContentKey} of a shape-graph record (#13040): no members, no size budget (a mesh's point list can pass it). Rust: `record_key`. */
+export function stepRecordKey(record: string): string | null {
+  const head = stepRecordHead(record);
+  const keyed = head === null ? 'none' : keyedKind(record.slice(head.typeStart, head.typeEnd).toUpperCase());
+  const walk: CompoundWalk = { ancestors: [], memo: new Map(), visits: 0, bytes: 0, unverified: false, unbounded: true };
+  const { key } = normalise(record, () => undefined, keyed, false, walk);
+  return walk.unverified ? null : key;
+}
+
 /** A referenced unit/enumeration record's memoized digest, or unverified on cycle/missing/non-unit. */
 function unitRefKey(
   id: number,
   text: string | undefined,
-  member: (id: number) => string | undefined,
+  member: (id: number) => string | null | undefined,
   walk: CompoundWalk,
 ): { digest: string; height: number } | undefined {
   if (text === undefined) { walk.unverified = true; return undefined; }
@@ -233,7 +239,7 @@ function unitRefKey(
 function memberKey(
   id: number,
   text: string,
-  member: (id: number) => string | undefined,
+  member: (id: number) => string | null | undefined,
   walk: CompoundWalk,
 ): { key: string | undefined; cyclic: boolean; height: number } {
   const head = stepRecordHead(text);
@@ -272,7 +278,7 @@ function memberKey(
 }
 
 /** A type's property set as its key, GlobalId left out, members included; undefined for anything else. */
-function typeSetKey(text: string, member: (id: number) => string | undefined, walk: CompoundWalk): string | undefined {
+function typeSetKey(text: string, member: (id: number) => string | null | undefined, walk: CompoundWalk): string | undefined {
   const head = stepRecordHead(text);
   const kind = head === null ? 'none' : keyedKind(text.slice(head.typeStart, head.typeEnd).toUpperCase());
   return kind === 'members' || kind === 'orderedMembers'
@@ -282,7 +288,7 @@ function typeSetKey(text: string, member: (id: number) => string | undefined, wa
 
 function normalise(
   record: string,
-  member: (id: number) => string | undefined,
+  member: (id: number) => string | null | undefined,
   keyed: Keyed,
   withoutGlobalId: boolean,
   walk: CompoundWalk,
@@ -324,6 +330,10 @@ function normalise(
       } else {
         const id = Number(record.slice(start, i));
         const text = member(id);
+        if (text === null) {
+          walk.unverified = true;
+          continue;
+        }
         if (keyed === 'leaf' || keyed === 'derivedUnit') {
           const resolved = unitRefKey(id, text, member, walk);
           if (resolved !== undefined) {

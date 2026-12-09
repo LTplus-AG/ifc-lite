@@ -4,6 +4,7 @@
 
 import { offerErrorReport } from '@/lib/error-reports/context';
 import { flushPlacementGeometry } from '@/lib/model-placement/bounds-revision';
+import { notifyGeometryUploadedToGpu } from '@/hooks/ingest/earlyScoutSlot';
 /**
  * THE render loop for the 3D viewport.
  *
@@ -178,6 +179,7 @@ export function useAnimationLoop(params: UseAnimationLoopParams): void {
           // this loop, so rendering would stop permanently.
           queueFlushed = runGpuUpload('flushPending:raf', () => flushPlacementGeometry(scene, device, pipeline, isInteractingRef.current)) ?? false;
           if (queueFlushed) {
+            notifyGeometryUploadedToGpu();
             renderer.clearCaches();
           }
         }

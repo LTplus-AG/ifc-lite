@@ -130,11 +130,11 @@ export {
   findPropertySet,
   findDataType,
   findAttribute,
-  getAttributeXsdTypes,
   getInheritanceChain,
   isEntitySubtypeOf,
   RESERVED_PSET_PREFIXES,
 } from './ifc-schema/index.js';
+export { getAttributeXsdTypes } from './ifc-schema/attribute-xsd-types.js';
 export { expandTypeNamesToDescendants } from './ifc-schema/descendants.js';
 
 // Raw bundled entity tables — exposed so synchronous consumers (parser

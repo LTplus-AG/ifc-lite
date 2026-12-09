@@ -223,6 +223,18 @@ describe('outline of a curved surface', () => {
     expect(drawing.lines.some((l) => l.category === 'projection' && Math.abs(l.line.start.y - 0.4) < 1e-6)).toBe(true);
   });
 
+  it.each([false, true])('draws a smooth outline only when an edge-on shelf folds back (return face: %s, #13068)', (foldsBack) => {
+    const pos = [-1, 0, 3, 1, 0, 3, -1, 0.2, 2, 1, 0.2, 2, -1, 0.2, 1, 1, 0.2, 1];
+    const idx = [0, 1, 3, 0, 3, 2, 2, 3, 5, 2, 5, 4];
+    if (foldsBack) {
+      pos.push(-1, 0, 0, 1, 0, 0);
+      idx.push(4, 5, 7, 4, 7, 6);
+    }
+    const edges = new EdgeExtractor(30).extractEdges(mesh(1, pos, idx, 'IfcSlab'), { outlineView: { x: 0, y: 0, z: -1 } });
+    const smooth = edges.filter((edge) => edge.type === 'smooth');
+    expect(smooth.map((edge) => [edge.v0.z, edge.v1.z])).toEqual(foldsBack ? [[2, 2]] : []);
+  });
+
   it('draws no fold of a level surface with millimetre noise seen from its side', async () => {
     // A 4 m terrain of 0.5 m cells whose corners rise and fall by 2 mm: under one degree between any two cells.
     const cells = 8, size = 0.5, pos: number[] = [], idx: number[] = [];

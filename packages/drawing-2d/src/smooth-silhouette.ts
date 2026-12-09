@@ -99,15 +99,17 @@ function smoothOutlineFace(mesh: SmoothFoldMesh, a: number, b: number, f0: numbe
 }
 
 /**
- * Whether no face beyond the edge-on faces reached from `edgeOn` lies on the other side of the edge than `near`, the
- * side of the face `front`: the surface folds back rather than running on through the edge. A walk cut short by
- * `MAX_WALK` has not seen the rest of the strip, so it is no fold.
+ * A fold requires a smooth continuation beyond the edge-on strip on the same projected side as `front`.
+ * A continuation to the other side rules it out. An open strip with no return face, or a walk cut short by
+ * `MAX_WALK`, does not establish a fold.
  */
 function foldsBeyond(mesh: SmoothFoldMesh, front: number, edgeOn: number, near: number, side: (p: number) => number): boolean {
   const { view, epsilon } = mesh;
   const seen = new Set<number>([front, edgeOn]);
   const queue = [edgeOn];
-  for (let q = 0; q < queue.length && q < MAX_WALK; q++) {
+  let foundReturn = false;
+  for (let q = 0; q < queue.length; q++) {
+    if (q >= MAX_WALK) return false;
     const g = queue[q];
     for (let k = 0; k < 3; k++) {
       const p = mesh.faceVertices[g * 3 + k], r = mesh.faceVertices[g * 3 + ((k + 1) % 3)];
@@ -116,11 +118,13 @@ function foldsBeyond(mesh: SmoothFoldMesh, front: number, edgeOn: number, near: 
         seen.add(h);
         if (vec3Dot(mesh.normals[g], mesh.normals[h]) < mesh.creaseCos) continue; // a crease ends the surface
         if (Math.abs(vec3Dot(mesh.normals[h], view)) <= epsilon) { queue.push(h); continue; }
-        if (side(farCorner(mesh, h, p, r)) * near < 0) return false;
+        const continuationSide = side(farCorner(mesh, h, p, r)) * near;
+        if (continuationSide < 0) return false;
+        if (continuationSide > 0) foundReturn = true;
       }
     }
   }
-  return queue.length <= MAX_WALK;
+  return foundReturn;
 }
 
 /** The side of the edge `a`-`b` a welded vertex lies on seen along `view`: the sign of `view · ((b - a) × (p - a))`. */

@@ -27,6 +27,22 @@ export function captureCameraFit(camera: ReturnType<Renderer['getCamera']>): Cam
     projection, orthoSize: projection === 'orthographic' ? camera.getOrthoSize() : null };
 }
 
+/** Keep the pose an unfitted, instanced-only load would have used without the scout. */
+export function captureScoutCameraRestore(camera: ReturnType<Renderer['getCamera']>) {
+  const position = camera.getPosition(), target = camera.getTarget(), up = camera.getUp();
+  const orthoSize = camera.getOrthoSize();
+  const sceneBounds = camera.getSceneBounds(), orbitAnchor = camera.getOrbitAnchorBounds();
+  return (current: typeof camera) => {
+    if (current !== camera) return;
+    current.setPosition(position.x, position.y, position.z);
+    current.setTarget(target.x, target.y, target.z);
+    current.setUp(up.x, up.y, up.z);
+    if (current.getProjectionMode() === 'orthographic') current.setOrthoSize(orthoSize);
+    current.setSceneBounds(sceneBounds);
+    current.setOrbitAnchorBounds(orbitAnchor);
+  };
+}
+
 export function computeBounds(meshes: MeshData[]): Bounds | null {
   let minX = Infinity, minY = Infinity, minZ = Infinity;
   let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;

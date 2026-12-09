@@ -196,11 +196,20 @@ describe('beginEarlyGeometryScout', () => {
       const fakeScene = {
         clear: () => {},
         clearFlatGeometry: () => { flatClears += 1; },
+        hasKeyedTemplates: () => false,
         getInstancedModelIndices: () => [] as number[],
         removeInstancedTemplatesForModel: () => {},
         appendToBatches: (meshes: MeshData[]) => { directUploads += 1; uploadedMeshes = meshes; },
         getBatchedMeshes: () => [],
         getMeshes: () => [],
+      };
+      const camera = {
+        reset() {}, setSceneBounds() {}, setOrbitAnchorBounds() {}, setUp() {},
+        fitBoundsAdaptive() { position.x = 8; target.x = 1; },
+        getPosition: () => ({ ...position }), getTarget: () => ({ ...target }), getProjectionMode: () => 'perspective',
+        getUp: () => ({ x: 0, y: 1, z: 0 }), getOrthoSize: () => 1,
+        getSceneBounds: () => null, getOrbitAnchorBounds: () => null,
+        setPosition: (x: number) => { position.x = x; }, setTarget: (x: number) => { target.x = x; },
       };
       const fakeRenderer = {
         isReady: () => true,
@@ -208,11 +217,7 @@ describe('beginEarlyGeometryScout', () => {
         getPipeline: () => ({}),
         getScene: () => fakeScene,
         getCanvas: () => null,
-        getCamera: () => ({
-          reset() {}, setSceneBounds() {},
-          fitBoundsAdaptive() { position.x = 8; target.x = 1; },
-          getPosition: () => position, getTarget: () => target, getProjectionMode: () => 'perspective',
-        }),
+        getCamera: () => camera,
         clearCaches: () => {},
         requestRender: () => {},
         getFrameStats: () => null,
@@ -257,14 +262,20 @@ describe('beginEarlyGeometryScout', () => {
         scout3.clearProvisionalIfActive(() => {}, 'instanced-only');
         assert.equal(flatClears, clearsBefore, 'completed authoritative model flat geometry is preserved');
 
-        // 4. Direct GPU upload cleared directly via clearProvisionalIfActive (before supersede) must also drop GPU ownership.
-        const scout4 = beginEarlyGeometryScout(ifcFile, 'primary', 'exact', false)!;
-        assert.ok(scout4);
-        scout4.attach({ modelId: 'm4', fileName: 'instanced-only.ifc', trace: NOOP_LOAD_TRACE, isCurrent: () => true, onFirstAppend: () => {}, onFirstVisible: () => {} });
-        await new Promise((r) => setTimeout(r, 10));
-        assert.equal(hasGpuScoutOwner(), true, 'direct GPU upload owns GPU scout before clearProvisionalIfActive');
-        scout4.clearProvisionalIfActive(() => {}, 'instanced-only');
-        assert.equal(hasGpuScoutOwner(), false, 'clearProvisionalIfActive clears both slot refs and GPU scout ownership');
+        // #12962: unkeyed instancing has no final fit. Reset an untouched scout pose and preserve a pan.
+        for (const panned of [false, true]) {
+          position.x = 24; target.x = 7;
+          const scout4 = beginEarlyGeometryScout(ifcFile, 'primary', 'exact', false)!;
+          scout4.attach({ modelId: 'm4', fileName: 'instanced-only.ifc', trace: NOOP_LOAD_TRACE, isCurrent: () => true, onFirstAppend: () => {}, onFirstVisible: () => {} });
+          await new Promise((r) => setTimeout(r, 10));
+          assert.equal(hasGpuScoutOwner(), true, 'direct GPU upload owns GPU scout before clearProvisionalIfActive');
+          const clearsBefore4 = flatClears;
+          if (panned) { position.x += 5; target.x += 5; }
+          scout4.clearProvisionalIfActive(() => {}, 'instanced-only');
+          assert.equal(hasGpuScoutOwner(), false, 'clearProvisionalIfActive clears both slot refs and GPU scout ownership');
+          assert.equal(flatClears, clearsBefore4 + 1, 'only the scout flat geometry is cleared');
+          assert.deepEqual([position.x, target.x], panned ? [13, 6] : [24, 7]);
+        }
 
         // 5. Fast complete before React uploads the authoritative batch: clearProvisionalIfActive('instanced-only')
         // must keep the direct GPU scout visible and preserve authoritativeScoutReplacement until React uploads it.

@@ -9,7 +9,7 @@
 
 import type { CoordinateInfo, GeometryResult, MeshData } from '@ifc-lite/geometry';
 import type { LoadTrace } from '@ifc-lite/load-trace';
-import type { CameraFitSnapshot } from '../../components/viewer/streamingBounds.js';
+import type { CameraFitSnapshot, captureScoutCameraRestore } from '../../components/viewer/streamingBounds.js';
 
 export interface ScoutBounds {
   min: { x: number; y: number; z: number };
@@ -20,6 +20,7 @@ interface ScoutFit {
   bounds: ScoutBounds;
   cameraSnapshot: CameraFitSnapshot;
 }
+type RestoreScoutCamera = ReturnType<typeof captureScoutCameraRestore>;
 
 export interface EarlyScoutAttach {
   modelId: string;
@@ -56,7 +57,7 @@ let primaryLoadEpoch = 0;
 let provisionalSlot: { owner: object; meshes: readonly MeshData[] } | null = null;
 let authoritativeReplacement: { fit: ScoutFit | null; shardHandoff?: true } | null = null;
 let directUploadedScout: { owner: object; meshes: readonly MeshData[] } | null = null;
-let gpuScout: { owner: object; fit: ScoutFit } | null = null;
+let gpuScout: { owner: object; fit: ScoutFit; restoreCamera?: RestoreScoutCamera } | null = null;
 let registeredStarter: EarlyScoutStarter | null = null;
 let gpuClearer: (() => void) | null = null;
 
@@ -109,18 +110,22 @@ export function takeAuthoritativeScoutReplacement(): typeof authoritativeReplace
   return replacement;
 }
 
-export function setDirectUploadedScout(owner: object, meshes: readonly MeshData[], fit: ScoutFit): void {
+export function setDirectUploadedScout(owner: object, meshes: readonly MeshData[], fit: ScoutFit, restoreCamera?: RestoreScoutCamera): void {
   directUploadedScout = { owner, meshes };
-  gpuScout = { owner, fit };
+  gpuScout = { owner, fit, restoreCamera };
 }
 
 /** Record the fit when the viewport uploads the scout through the store. */
-export function recordProvisionalScoutFit(geometry: readonly MeshData[], fit: ScoutFit): void {
-  if (provisionalSlot && sameMeshList(geometry, provisionalSlot.meshes)) gpuScout = { owner: provisionalSlot.owner, fit };
+export function recordProvisionalScoutFit(geometry: readonly MeshData[], fit: ScoutFit, restoreCamera?: RestoreScoutCamera): void {
+  if (provisionalSlot && sameMeshList(geometry, provisionalSlot.meshes)) {
+    const owner = provisionalSlot.owner;
+    gpuScout = { owner, fit, restoreCamera: getOwnedScoutCamera(owner)?.restoreCamera ?? restoreCamera };
+  }
 }
 
 export function hasDirectUploadedScout(): boolean { return directUploadedScout !== null; }
 export function hasGpuScoutOwner(): boolean { return gpuScout !== null; }
+export function getOwnedScoutCamera(owner: object): typeof gpuScout { return gpuScout?.owner === owner ? gpuScout : null; }
 
 /** Release GPU-resident scout ownership once authoritative geometry or cleanup replaces the GPU scene. */
 export function clearGpuScoutOwnership(owner?: object): boolean {

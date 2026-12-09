@@ -18,13 +18,14 @@ import { serverUploadsEnabled } from '@/lib/processing-server';
 import { calculateMeshBounds, createCoordinateInfo } from '@/utils/localParsingUtils';
 import { clearSceneSupersedingReplays, reshapeSceneKeepingPresentInstanced } from '@/components/viewer/geometry-rebuild';
 import { runGpuUpload } from '@/components/viewer/gpu-upload-guard';
-import { captureCameraFit } from '@/components/viewer/streamingBounds';
+import { captureCameraFit, captureScoutCameraRestore, userMovedCamera } from '@/components/viewer/streamingBounds';
 import { invalidateLandXmlGpuOwnershipAfterSceneClear } from './landXmlGpuOwnership.js';
 import { getGlobalRenderer } from '../useBCF.js';
 import {
   clearGpuScoutOwnership,
   clearScoutSlotsForOwner,
   getGpuUploadState,
+  getOwnedScoutCamera,
   notifyGeometryUploadedToGpu,
   registerEarlyScoutStarter,
   setAuthoritativeScoutReplacement,
@@ -62,10 +63,11 @@ function tryDirectUploadScout(owner: object, meshes: MeshData[], coordinateInfo:
   const canvasShort = Math.min(canvas?.clientHeight ?? 0, canvas?.clientWidth ?? 0);
   const camera = renderer.getCamera();
   const fittedBounds = { min: { ...bounds.min }, max: { ...bounds.max } };
+  const restoreCamera = captureScoutCameraRestore(camera);
   camera.reset();
   camera.fitBoundsAdaptive(fittedBounds, { viewportShortPx: canvasShort > 0 ? canvasShort : undefined });
   camera.setSceneBounds(fittedBounds);
-  setDirectUploadedScout(owner, meshes, { bounds: fittedBounds, cameraSnapshot: captureCameraFit(camera) });
+  setDirectUploadedScout(owner, meshes, { bounds: fittedBounds, cameraSnapshot: captureCameraFit(camera) }, restoreCamera);
   renderer.clearCaches();
   notifyGeometryUploadedToGpu();
   renderer.requestRender();
@@ -204,6 +206,7 @@ export function startEarlyGeometryScout(
       if (authoritativeHandedOff && preserveInstanced) return;
       const clearedSlots = clearScoutSlotsForOwner(owner);
       const isCurrent = attached?.isCurrent() ?? false;
+      const completedScoutCamera = mode === 'instanced-only' && isCurrent ? getOwnedScoutCamera(owner) : null;
       // A shard-only batch removes the scout meshes before the first flat batch can take over its camera fit.
       if (mode === 'shard-batch' && isCurrent && provisionalActive) setAuthoritativeScoutReplacement('shard-batch', owner);
       const clearedGpu = clearGpuScoutOwnership(owner);
@@ -230,8 +233,13 @@ export function startEarlyGeometryScout(
       }
       const renderer = getGlobalRenderer();
       if (renderer?.isReady()) {
-        if (preserveInstanced) renderer.getScene().clearFlatGeometry();
-        else clearSceneSupersedingReplays(renderer.getScene());
+        const scene = renderer.getScene();
+        // Unkeyed instances have no authoritative fit. Drop the provisional view unless the user navigated it.
+        if (completedScoutCamera?.restoreCamera && !scene.hasKeyedTemplates?.() && !userMovedCamera(renderer, completedScoutCamera.fit.cameraSnapshot)) {
+          completedScoutCamera.restoreCamera(renderer.getCamera());
+        }
+        if (preserveInstanced) scene.clearFlatGeometry();
+        else clearSceneSupersedingReplays(scene);
         invalidateLandXmlGpuOwnershipAfterSceneClear();
         renderer.requestRender();
       }

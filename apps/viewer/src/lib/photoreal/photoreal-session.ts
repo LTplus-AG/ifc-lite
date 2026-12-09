@@ -5,7 +5,7 @@
 import type { RenderOptions } from '@ifc-lite/renderer';
 import { PhotorealPresenter, photorealBackdrop } from './photoreal-overlay.js';
 import { readViewerCamera, type ViewerCameraSnapshot } from './photoreal-camera.js';
-import { photorealBlocker, type PhotorealBlocker } from './photoreal-watch.js';
+import { PhotorealBlockedError, photorealBlocker, type PhotorealBlocker } from './photoreal-watch.js';
 import { PhotorealSceneSync } from './photoreal-scene-sync.js';
 import { initialPhotorealStats, type PhotorealSessionOptions, type PhotorealStats } from './photoreal-types.js';
 import { PhotorealWorkerClient } from './photoreal-worker-client.js';

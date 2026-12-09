@@ -346,7 +346,7 @@ it('a parked session is disposed when its renderer unregisters (#12386)', async 
   });
   const unregister = registerPhotorealHost(renderer, () => ({}) as RenderOptions);
   const started = startPhotoreal();
-  (await workerCreated).reply({ type: 'ready' });
+  (await workerCreated).reply({ type: 'ready', limits: { maxDimension: 8192, maxPixels: 8_388_608 } });
   await started;
   stopPhotoreal();
   assert.equal(terminated, 0, 'parked');

@@ -192,42 +192,78 @@ ENDSEC;\nEND-ISO-10303-21;\n";
     assert!(!output.contains("1typeQsetGlobalId00001") && !output.contains("1typeQrelGlobalId00001"), "{output}");
 }
 
-/// #9296: a copy this session created is a new object, so a set regenerated on
-/// it gets a new GlobalId even when the source set it replaces is withheld; the
-/// original, when kept and edited too, keeps its own.
-#[test]
-fn a_created_copy_never_keeps_a_source_set_global_id() {
+/// The edited set and its relation on a copy (#100) of #8 made this session,
+/// linked to source set #32, with #8 deleted or edited too: the copy's records
+/// get new GlobalIds and the original's keep `set_guid` and `rel_guid`.
+struct CopyCase<'a> {
+    source: &'a str,
+    set_type: &'a str,
+    set_guid: &'a str,
+    rel_guid: &'a str,
+    /// The edit of entity `{0}`'s set to value `{1}`.
+    edit: fn(u32, &str) -> String,
+}
+
+fn check_copy_gets_new_global_ids(case: &CopyCase<'_>) {
     for delete_original in [true, false] {
         let original = if delete_original {
-            r#"{"type":"DELETE_ENTITY","entityId":8}"#
+            r#"{"type":"DELETE_ENTITY","entityId":8}"#.to_string()
         } else {
-            r#"{"type":"UPDATE_PROPERTY","entityId":8,"psetName":"Pset_Own","propName":"A","newValue":"mine","valueType":0}"#
+            (case.edit)(8, "6")
         };
+        let copy_edit = (case.edit)(100, "7");
         let log = MutationLog::from_json(&format!(r##"{{
             "mutations":[
                 {{"type":"CREATE_ENTITY","entityId":100,"attributeName":"IfcWall"}},
                 {{"type":"CREATE_ENTITY","entityId":101,"attributeName":"IfcRelDefinesByProperties"}},
                 {original},
-                {{"type":"UPDATE_PROPERTY","entityId":100,"psetName":"Pset_Own","propName":"A","newValue":"x","valueType":0}}
+                {copy_edit}
             ],
             "newEntities":[
                 {{"expressId":100,"type":"IfcWall","attributes":["0copyWallGlobalId00001",null,"Copy",null,null,null,null,null,null]}},
                 {{"expressId":101,"type":"IfcRelDefinesByProperties","attributes":["0copyRelGlobalId000001",null,null,null,["#100"],"#32"]}}
             ]
         }}"##)).expect("log");
-        let output = export_log(SOURCE, &log);
+        let output = export_log(case.source, &log);
         // The copy's set is the one its relation names.
         let copy_rel = line_of(&output, "IFCRELDEFINESBYPROPERTIES", ",(#100),#");
         let copy_set_id = copy_rel.rsplit(",#").next().unwrap().trim_end_matches(");");
-        let copy_set = line_of(&output, "IFCPROPERTYSET", &format!("#{copy_set_id}="));
-        assert!(copy_set.contains("'Pset_Own'") && !copy_set.contains("1ownSetGlobalId0000001"), "{output}");
-        assert!(!copy_rel.contains("1ownRelGlobalId0000001"), "{output}");
+        let copy_set = line_of(&output, case.set_type, &format!("#{copy_set_id}="));
+        assert!(!copy_set.contains(case.set_guid) && !copy_rel.contains(case.rel_guid), "{output}");
         if delete_original {
-            assert!(!output.contains("1ownSetGlobalId0000001") && !output.contains("1ownRelGlobalId0000001"), "{output}");
+            assert!(!output.contains(case.set_guid) && !output.contains(case.rel_guid), "{output}");
         } else {
             // The original is the same object: its edited set and relation keep their GlobalIds.
-            let own_set = line_of(&output, "IFCPROPERTYSET", "'1ownSetGlobalId0000001'");
-            assert!(rel_of(&output, own_set).contains("('1ownRelGlobalId0000001',$,$,$,(#8),"), "{output}");
+            let own_set = line_of(&output, case.set_type, &format!("'{}'", case.set_guid));
+            assert!(rel_of(&output, own_set).contains(&format!("('{}',$,$,$,(#8),", case.rel_guid)), "{output}");
         }
     }
+}
+
+/// #9296: a copy this session created is a new object, so a set regenerated on
+/// it gets new GlobalIds even when the source set it replaces is withheld.
+#[test]
+fn a_created_copy_never_keeps_a_source_set_global_id() {
+    check_copy_gets_new_global_ids(&CopyCase {
+        source: SOURCE,
+        set_type: "IFCPROPERTYSET",
+        set_guid: "1ownSetGlobalId0000001",
+        rel_guid: "1ownRelGlobalId0000001",
+        edit: |id, value| {
+            format!(r#"{{"type":"UPDATE_PROPERTY","entityId":{id},"psetName":"Pset_Own","propName":"A","newValue":"{value}","valueType":0}}"#)
+        },
+    });
+}
+
+#[test]
+fn a_created_copy_never_keeps_a_source_quantity_set_global_id() {
+    check_copy_gets_new_global_ids(&CopyCase {
+        source: QTO_SOURCE,
+        set_type: "IFCELEMENTQUANTITY",
+        set_guid: "1ownQsetGlobalId000001",
+        rel_guid: "1ownQrelGlobalId000001",
+        edit: |id, value| {
+            format!(r#"{{"type":"UPDATE_QUANTITY","entityId":{id},"psetName":"Qto_Own","propName":"Length","newValue":{value},"quantityType":0}}"#)
+        },
+    });
 }

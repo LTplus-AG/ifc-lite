@@ -348,6 +348,35 @@ describe('an edited quantity set keeps its GlobalId (#12656)', () => {
     expectNoGlobalIdTwice(text);
   });
 
+  it.each([
+    ['the original deleted', true],
+    ['the original kept and edited too', false],
+  ])('a copy created this session gets new GlobalIds for the quantity set it replaces, %s (#9296)', async (_, deleteOriginal) => {
+    const store = await parse(QTO_SOURCE);
+    const view = editedView(store, () => {});
+    new StoreEditor(store, view); // sets the created-id watermark above the source ids
+    const copy = view.createEntity('IfcWall', ['0copyWallGlobalId00001', null, 'Copy', null, null, null, null, null, null]).expressId;
+    view.createEntity('IfcRelDefinesByProperties', ['0copyRelGlobalId000001', null, null, null, [`#${copy}`], '#32']);
+    if (deleteOriginal) view.deleteEntity(WALL);
+    else view.setQuantity(WALL, 'Qto_Own', 'Length', 6, QuantityType.Length);
+    view.setQuantity(copy, 'Qto_Own', 'Length', 7, QuantityType.Length);
+    const text = new TextDecoder().decode(new StepExporter(store, view).export({ schema: 'IFC4', applyMutations: true }).content);
+    const sets = recordsOf(text, 'IFCELEMENTQUANTITY', 'Qto_Own');
+    const copySet = sets.find((set) => relationOf(text, set, copy) !== undefined);
+    expect(copySet).toBeDefined();
+    expect(globalIdOf(copySet)).not.toBe('1ownQsetGlobalId000001');
+    expect(globalIdOf(relationOf(text, copySet!, copy))).not.toBe('1ownQrelGlobalId000001');
+    if (deleteOriginal) {
+      expect(sets).toHaveLength(1);
+      expect(text).not.toContain('1ownQsetGlobalId000001');
+    } else {
+      const own = sets.find((set) => relationOf(text, set, WALL) !== undefined);
+      expect(globalIdOf(own)).toBe('1ownQsetGlobalId000001');
+      expect(globalIdOf(relationOf(text, own!, WALL))).toBe('1ownQrelGlobalId000001');
+    }
+    expectNoGlobalIdTwice(text);
+  });
+
   it('merging the file with an edited copy of it keeps the edit', async () => {
     const original = await parse(QTO_SOURCE);
     const edited = await parse(QTO_SOURCE);

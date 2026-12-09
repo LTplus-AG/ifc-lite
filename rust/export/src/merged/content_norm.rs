@@ -5,13 +5,13 @@
 //! When two merged models differ in source schema or declared length unit,
 //! [`normalize_record`] brings each record (and any property-set / type-set
 //! member it expands) into the merge's primary unit and target schema before
-//! [`super::content_key::content_key`] hashes it. Models already sharing the
+//! [`super::content_key::content_key_normalized`] hashes it. Models already sharing the
 //! target schema and primary units take a zero-allocation fast path.
 
 use std::borrow::Cow;
 
 use ifc_lite_core::parser::StepRecord;
-use ifc_lite_core::{measure_unit, EntityDecoder, MeasureUnit, ProjectUnits};
+use ifc_lite_core::{measure_unit, slot, EntityDecoder, MeasureUnit, ProjectUnits};
 
 use super::super::units::{units_compatible, ModelUnitMode};
 use super::super::MergedModel;
@@ -142,9 +142,9 @@ pub(super) struct KeySource<'a, 'f> {
 fn selection_has_explicit_unit(line: &str, src: &KeySource<'_, '_>) -> bool {
     StepRecord::parse(line.as_bytes())
         .filter(|selection| selection.keyword_is(b"IFCPROPERTYENUMERATEDVALUE"))
-        .and_then(|selection| (src.record)(selection.ref_at(3)?))
+        .and_then(|selection| (src.record)(selection.ref_at(slot::IfcPropertyEnumeratedValue::ENUMERATION_REFERENCE.index())?))
         .and_then(StepRecord::parse)
-        .is_some_and(|domain| domain.keyword_is(b"IFCPROPERTYENUMERATION") && domain.is_present(2))
+        .is_some_and(|domain| domain.keyword_is(b"IFCPROPERTYENUMERATION") && domain.is_present(slot::IfcPropertyEnumeration::UNIT.index()))
 }
 
 /// Normalise one source record into the merge's primary unit and target schema

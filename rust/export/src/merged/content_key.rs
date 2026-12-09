@@ -100,9 +100,6 @@ pub(super) fn has_zero_mantissa(token: &[u8]) -> bool {
     !token.iter().take_while(|&&b| !matches!(b, b'e' | b'E')).any(|b| matches!(b, b'1'..=b'9'))
 }
 
-#[cfg(test)]
-pub(super) type Members<'m> = &'m dyn Fn(u32) -> Option<&'m [u8]>;
-
 /// Result of resolving and normalising a member record for [`content_key_normalized`].
 pub(super) enum MemberLookup<'m> { Missing, Unverified, Found(Cow<'m, [u8]>) }
 
@@ -165,21 +162,8 @@ fn keys(keyed: Keyed, depth: i32, attribute: usize) -> bool {
     }
 }
 
-/// The content key of one STEP record (`#n=TYPE(...);`), normalised as the
-/// module doc says, or `None` if a compound member graph exceeded the depth or
-/// expansion budget (or held an unrepresentable REAL) and could not be verified.
-/// `members` resolves the members a property set definition or a type keys, in
-/// the same model.
-#[cfg(test)]
-pub(super) fn content_key(record: &[u8], members: Members<'_>) -> Option<String> {
-    content_key_normalized(record, &|id| match members(id) {
-        Some(bytes) => MemberLookup::Found(Cow::Borrowed(bytes)),
-        None => MemberLookup::Missing,
-    })
-}
-
-/// [`content_key`] where each resolved member may already be normalised into
-/// the merge's primary unit and target schema (#12720).
+/// Key a STEP record and its members in the merge's primary unit and target schema (#12720).
+/// An unverified or over-budget record has no key.
 pub(super) fn content_key_normalized(record: &[u8], members: NormalizedMembers<'_>) -> Option<String> {
     let parsed = StepRecord::parse(record);
     let keyword = parsed.as_ref().and_then(|r| r.keyword());
@@ -195,7 +179,7 @@ pub(super) fn content_key_normalized(record: &[u8], members: NormalizedMembers<'
     (!walk.unverified).then_some(key)
 }
 
-/// [`content_key`] of a shape-graph record (#13040): no members, no size budget (a mesh's point list can pass it).
+/// Key a shape-graph record (#13040): no members, no size budget (a mesh's point list can pass it).
 pub(super) fn record_key(record: &[u8]) -> Option<String> {
     let mut walk = CompoundWalk { unbounded: true, ..CompoundWalk::default() };
     let keyed = StepRecord::parse(record).and_then(|r| r.keyword()).map_or(Keyed::None, keyed_kind);

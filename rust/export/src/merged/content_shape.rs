@@ -3,7 +3,7 @@
 //! product's `RepresentationMaps`, compared by the content of the records they
 //! reach (#13040). The twin of `packages/export/src/merged-content-shape.ts`.
 //!
-//! [`content_key`](super::content_key::content_key) reads these slots as positions, so a later copy whose only
+//! [`content_key`](super::content_key::content_key_normalized) reads these slots as positions, so a later copy whose only
 //! edit was a moved placement point or a deeper extrusion keyed equal and was
 //! unified onto the earlier record: the edit was lost. Each slot is now a
 //! digest of the record graph it names:

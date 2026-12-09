@@ -34,7 +34,7 @@ import { useMeshEditDrain } from './useMeshEditDrain.js';
 import { clearGpuScoutOwnership, getPrimaryLoadEpoch, hasDirectUploadedScout, hasGpuScoutOwner, isProvisionalScoutGeometry, notifyGeometryUploadedToGpu, recordProvisionalScoutFit, takeAuthoritativeScoutReplacement, takeScoutDirectUpload } from '@/hooks/ingest/earlyScoutSlot';
 import { invalidateLandXmlGpuOwnershipAfterSceneClear, takeLandXmlGpuUploaded } from '../../hooks/ingest/landXmlGpuOwnership.js';
 import { adoptedSceneOutlivesEmptyGeometry, DEFAULT_STREAMING_BOUNDS, directSnapshotOutlivesEmptyGeometry, noteFinalFitBounds, resetFitForNewGeometry, takeSceneSnapshotGeometry, takeSnapshotModelArrival, visibleDirectSnapshotFit } from './sceneSnapshotOwnership.js';
-import { captureCameraFit, captureScoutCameraRestore, computeBounds, unionBounds, userMovedCamera, withoutIds, type Bounds, type CameraFitSnapshot } from './streamingBounds.js';
+import { captureCameraFit, captureScoutCameraRestore, computeBounds, unionBounds, userMovedCamera, withoutIds, type CameraFitSnapshot } from './streamingBounds.js';
 import { activeLoadTrace, tracePhaseOnce } from '@/lib/perf/activeLoadTrace';
 import { isQuantizedEnabled } from '../../utils/quantizedConfig.js';
 

@@ -2,8 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
+// #13138: past the pre-pass job cap the global instance plan must leave the workers exactly as with the plan off.
 import { describe, expect, it } from 'vitest';
-import { globalPlanColumns, globalPlanSkip, plannedJobs } from './global-instance-plan.js';
+import { globalPlanColumns, plannedJobs } from './global-instance-plan.js';
 
 const columns = (extra: Record<string, unknown> = {}) => ({
   type: 'prepass-columns',
@@ -12,14 +13,7 @@ const columns = (extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
-describe('global instance plan past the pre-pass job cap', () => {
-  it('reads the skip reason from the prepass columns', () => {
-    expect(globalPlanSkip(columns({ globalPlanSkipped: 'job-cap' }))).toBe('job-cap');
-    expect(globalPlanSkip(columns())).toBeUndefined();
-    expect(globalPlanSkip(columns({ globalPlanSkipped: 'memory-cap' }))).toBe('memory-cap'); // a reason a newer engine adds
-    expect(globalPlanSkip(columns({ globalPlanSkipped: '' }))).toBeUndefined();
-  });
-
+describe('global instance plan past the pre-pass job cap (#13138)', () => {
   it('arms the workers when the plan applies and the pre-pass planned it', () => {
     expect(globalPlanColumns(columns(), true)).toEqual({ globalInstancing: true, mappedInstanceCounts: new Uint32Array([12, 3]) });
   });
@@ -28,6 +22,11 @@ describe('global instance plan past the pre-pass job cap', () => {
     const capped = columns({ globalPlanSkipped: 'job-cap' });
     expect(globalPlanColumns(capped, true)).toEqual({});
     expect(globalPlanColumns(capped, true)).toEqual(globalPlanColumns(columns(), false));
+  });
+
+  it('leaves the workers unarmed for a skip reason a newer engine adds, and arms for an empty one', () => {
+    expect(globalPlanColumns(columns({ globalPlanSkipped: 'memory-cap' }), true)).toEqual({});
+    expect(globalPlanColumns(columns({ globalPlanSkipped: '' }), true)).toEqual(globalPlanColumns(columns(), true));
   });
 
   it('forwards no key plan for jobs without a plan column', () => {

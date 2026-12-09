@@ -205,7 +205,7 @@
       ]
     },
     {
-      "name": "cross-unit container unification emits no #12661 warning (deferred to #12720)",
+      "name": "assume-shared compares raw values, so a storey written 3.0 in metres and 3000. in millimetres differs (#12720)",
       "unitReconciliation": "assume-shared",
       "models": [
         {
@@ -230,7 +230,67 @@
         }
       ],
       "expectedCounts": { "IFCBUILDINGSTOREY": 1 },
+      "expectedWarnings": [
+        "1 spatial container(s) unified by GlobalId with differing attributes; the earlier model's attributes were kept (#12661): IfcBuildingStorey storey0000000000000000 from model b"
+      ]
+    },
+    {
+      "name": "an unedited IFC2X3 storey matches its IFC4 copy once both are keyed in the target schema (#12720)",
+      "models": [
+        {
+          "id": "a",
+          "schema": "IFC2X3",
+          "lines": [
+            "#1=IFCPROJECT('pa00000000000000000000',$,'P',$,$,$,$,$,#3);",
+            "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+            "#3=IFCUNITASSIGNMENT((#2));",
+            "#4=IFCBUILDINGSTOREY('storey0000000000000000',$,'Level 1',$,$,$,$,$,.ELEMENT.,3.0);",
+            "#5=IFCRELAGGREGATES('raa0000000000000000000',$,$,$,#1,(#4));"
+          ]
+        },
+        {
+          "id": "b",
+          "lines": [
+            "#1=IFCPROJECT('pb00000000000000000000',$,'P',$,$,$,$,$,#3);",
+            "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+            "#3=IFCUNITASSIGNMENT((#2));",
+            "#4=IFCBUILDINGSTOREY('storey0000000000000000',$,'Level 1',$,$,$,$,$,.ELEMENT.,3.0);",
+            "#5=IFCRELAGGREGATES('rab0000000000000000000',$,$,$,#1,(#4));"
+          ]
+        }
+      ],
+      "expectedCounts": { "IFCBUILDINGSTOREY": 1 },
       "expectedWarnings": []
+    },
+    {
+      "name": "a cross-schema storey with an edited Name is reported (#12720)",
+      "models": [
+        {
+          "id": "a",
+          "schema": "IFC2X3",
+          "lines": [
+            "#1=IFCPROJECT('pa00000000000000000000',$,'P',$,$,$,$,$,#3);",
+            "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+            "#3=IFCUNITASSIGNMENT((#2));",
+            "#4=IFCBUILDINGSTOREY('storey0000000000000000',$,'Level 1',$,$,$,$,$,.ELEMENT.,3.0);",
+            "#5=IFCRELAGGREGATES('raa0000000000000000000',$,$,$,#1,(#4));"
+          ]
+        },
+        {
+          "id": "b",
+          "lines": [
+            "#1=IFCPROJECT('pb00000000000000000000',$,'P',$,$,$,$,$,#3);",
+            "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);",
+            "#3=IFCUNITASSIGNMENT((#2));",
+            "#4=IFCBUILDINGSTOREY('storey0000000000000000',$,'Level 1 edited',$,$,$,$,$,.ELEMENT.,3.0);",
+            "#5=IFCRELAGGREGATES('rab0000000000000000000',$,$,$,#1,(#4));"
+          ]
+        }
+      ],
+      "expectedCounts": { "IFCBUILDINGSTOREY": 1 },
+      "expectedWarnings": [
+        "1 spatial container(s) unified by GlobalId with differing attributes; the earlier model's attributes were kept (#12661): IfcBuildingStorey storey0000000000000000 from model b"
+      ]
     },
     {
       "name": "non-BMP model IDs sort by Unicode scalar value identically in TS and Rust",

@@ -96,6 +96,19 @@ fn a_wall_whose_only_edit_is_a_moved_placement_point_is_kept_apart() {
 }
 
 #[test]
+fn compares_shape_after_cross_schema_wall_normalization_12720() {
+    let modern = placed().replace(",'W-1',.STANDARD.);", ",'W-1',$);");
+    for (point, count) in [("1.,0.,0.", 1), ("2.,0.,0.", 2)] {
+        let legacy = model(point, "3.", "#19,#24")
+            .replace("FILE_SCHEMA(('IFC4'));", "FILE_SCHEMA(('IFC2X3'));")
+            .replace(",'W-1',.STANDARD.);", ",'W-1');");
+        let (walls, warnings) = merge(&modern, &legacy);
+        assert_eq!(walls.len(), count, "{walls:?}");
+        assert_eq!(kept_apart(&warnings), count == 2, "{warnings:?}");
+    }
+}
+
+#[test]
 fn a_wall_whose_only_edit_moved_a_parent_placement_no_product_owns_is_kept_apart() {
     let between = |z: &str| placed().replace(
         "#19=IFCLOCALPLACEMENT(#14,#18);",

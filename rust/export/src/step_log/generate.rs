@@ -19,7 +19,7 @@ use crate::step_text::quoted;
 
 use super::base::{qty, PSet, QSet};
 use super::collect::Collected;
-use super::cow::ReuseByName;
+use super::cow::{ReuseByName, SourceSets};
 use super::jsval::{to_step_real, JsVal};
 use super::ledger::Kind;
 use super::nominal::serialize_nominal_value;
@@ -81,8 +81,7 @@ fn global_id(pass: &Pass<'_, '_>, host: u32, id: u32) -> String {
 /// `keptSourceGlobalIds`: the well-formed GlobalId of the first source record of `ids`
 /// this export withholds and no earlier copy kept, so a set that wholly
 /// replaces one from the file keeps its identity and none is written twice;
-/// the element edited first keeps it (#12616). A host the session created (a
-/// copy) keeps none: `pset_lines` passes it no candidates (#9296).
+/// the element edited first keeps it (#12616).
 #[inline(never)] // The set and relationship share the same candidate scan.
 fn kept_global_id(pass: &Pass<'_, '_>, claimed: &mut HashSet<u32>, ids: &[u32]) -> Option<String> {
     if pass.fresh_set_global_ids {
@@ -101,6 +100,34 @@ fn kept_global_id(pass: &Pass<'_, '_>, claimed: &mut HashSet<u32>, ids: &[u32]) 
         }
     }
     None
+}
+
+/// Which record of a regenerated set [`set_global_id`] names.
+#[derive(Clone, Copy)]
+enum Part {
+    Set,
+    Rel,
+}
+
+/// The GlobalId of regenerated record `id`, the set or its relation: kept from
+/// the source set it replaces when it can, new otherwise. An element this
+/// session created, such as a copied wall, is a new object, so it keeps none (#9296).
+fn set_global_id(
+    pass: &Pass<'_, '_>,
+    claimed: &mut HashSet<u32>,
+    replaces: Option<(u32, &[u32])>,
+    part: Part,
+    host: u32,
+    id: u32,
+) -> String {
+    let replaces = replaces.filter(|_| !pass.is_overlay_created(host));
+    let set = replaces.map(|(set, _)| set);
+    let rels = replaces.map(|(_, rels)| rels).unwrap_or(&[]);
+    let candidates = match part {
+        Part::Set => set.as_slice(),
+        Part::Rel => rels,
+    };
+    kept_global_id(pass, claimed, candidates).unwrap_or_else(|| global_id(pass, host, id))
 }
 
 /// The first attribute of source record `id`, as text.
@@ -133,8 +160,6 @@ fn pset_lines(
     let mut lines = Vec::new();
     let mut owned_ids: Vec<(String, u32)> = Vec::new();
     let owner = pass.owner_history_token(host);
-    // A host this session created (a copy) is a new object: its sets keep no source GlobalId (#9296).
-    let keeps = !pass.is_overlay_created(host);
     for pset in psets {
         if pset.properties.is_empty() {
             continue;
@@ -172,8 +197,8 @@ fn pset_lines(
             append_reference(&mut refs, id);
         }
         let set_id = pass.allocate()?;
-        let guid = kept_global_id(pass, claimed, source.filter(|_| keeps).map(|source| std::slice::from_ref(&source.set)).unwrap_or_default())
-            .unwrap_or_else(|| global_id(pass, host, set_id));
+        let kept = source.map(|source| (source.set, source.rels.as_slice()));
+        let guid = set_global_id(pass, claimed, kept, Part::Set, host, set_id);
         lines.push(set_record(set_id, &guid, &owner, &pset.name, &refs, false));
         if type_owned.contains(&pset.name) {
             match owned_ids.iter_mut().find(|(n, _)| *n == pset.name) {
@@ -182,8 +207,7 @@ fn pset_lines(
             }
         } else {
             let rel_id = pass.allocate()?;
-            let guid = kept_global_id(pass, claimed, source.filter(|_| keeps).map(|source| source.rels.as_slice()).unwrap_or_default())
-                .unwrap_or_else(|| global_id(pass, host, rel_id));
+            let guid = set_global_id(pass, claimed, kept, Part::Rel, host, rel_id);
             lines.push(defines_by_properties(rel_id, &guid, &owner, host, set_id));
         }
     }
@@ -193,7 +217,13 @@ fn pset_lines(
 /// `generateQuantitySetEntities`. Written in the SOURCE schema's layout
 /// (`Formula` only where the source schema declares it); the writer converts
 /// them to the target with every other record (#7378, #7682).
-fn qset_lines(pass: &mut Pass<'_, '_>, host: u32, qsets: &[QSet]) -> Result<Vec<Line>, Unwritable> {
+fn qset_lines(
+    pass: &mut Pass<'_, '_>,
+    host: u32,
+    qsets: &[QSet],
+    replaces: &SourceSets<()>,
+    claimed: &mut HashSet<u32>,
+) -> Result<Vec<Line>, Unwritable> {
     let mut lines = Vec::new();
     let owner = pass.owner_history_token(host);
     for qset in qsets {
@@ -218,10 +248,12 @@ fn qset_lines(pass: &mut Pass<'_, '_>, host: u32, qsets: &[QSet]) -> Result<Vec<
             append_reference(&mut refs, id);
         }
         let set_id = pass.allocate()?;
-        let guid = global_id(pass, host, set_id);
+        let source = replaces.get(&qset.name);
+        let kept = source.map(|source| (source.set, source.rels.as_slice()));
+        let guid = set_global_id(pass, claimed, kept, Part::Set, host, set_id);
         lines.push(set_record(set_id, &guid, &owner, &qset.name, &refs, true));
         let rel_id = pass.allocate()?;
-        let guid = global_id(pass, host, rel_id);
+        let guid = set_global_id(pass, claimed, kept, Part::Rel, host, rel_id);
         lines.push(defines_by_properties(rel_id, &guid, &owner, host, set_id));
     }
     Ok(lines)
@@ -320,11 +352,11 @@ pub(crate) fn generate(pass: &mut Pass<'_, '_>, collected: Collected) -> Result<
         }
     }
 
-    for (host, qsets) in &collected.new_qsets {
+    for (host, qsets, replaces) in &collected.new_qsets {
         if !pass.will_be_emitted(*host) {
             continue;
         }
-        let lines = qset_lines(pass, *host, qsets)?;
+        let lines = qset_lines(pass, *host, qsets, replaces, &mut claimed)?;
         if !lines.is_empty() {
             pass.ledger.record_emitted(*host, Kind::QuantitySet);
         }

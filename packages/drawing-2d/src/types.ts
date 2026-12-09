@@ -278,7 +278,7 @@ export interface Drawing2D {
   layerBaseCutPolygons?: DrawingPolygon[];
   /** Projection polygons (visible surfaces beyond cut) */
   projectionPolygons: DrawingPolygon[];
-  /** Door and window symbols standing in for their bodies, and stair arrows; set by `generateFloorPlan`. */
+  /** Door and window symbols replace their bodies via `withoutSymbolizedBodies`. Stair arrows keep their bodies. */
   planSymbols?: PlanSymbol[];
   /** Design-grid axes with their bubbles and tags (#12776). Set, even empty, when the drawing owns the grid. */
   gridSymbols?: import('./grid-symbols.js').GridSymbol[];

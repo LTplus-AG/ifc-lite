@@ -9,6 +9,7 @@
  * edit without a word.
  */
 
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { deterministicGlobalId, IfcParser } from '@ifc-lite/parser';
 import { MergedExporter, type MergeExportOptions, type MergeModelInput } from './merged-exporter.js';
@@ -128,29 +129,281 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     ]);
   });
 
-  it('unifies an IFC2X3 file with its IFC4 copy, whose records are written differently', async () => {
+  it('keeps same-schema edits lost in an IFC2X3 downgrade apart (#12720)', async () => {
+    const wall = (tag: string, predefined: string) => model(tag, building(tag).slice(0, 3).concat(
+      `#6=IFCWALLSTANDARDCASE('${WALL}',$,'Wall',$,$,$,$,'W-1'${predefined});`,
+    ), predefined ? 'IFC4' : 'IFC2X3');
+    const omitted = await wall('a', ',$');
+    for (const [other, count] of [
+      [await wall('b', ',$'), 1],
+      [await wall('b', ',.STANDARD.'), 2],
+      [await wall('b', ''), 1],
+    ] as const) {
+      const { content, warnings } = await merge([omitted, other], { schema: 'IFC2X3' });
+      expect(linesOf(content, 'IFCWALLSTANDARDCASE')).toHaveLength(count);
+      expect(keptApart(warnings).some(warning => warning.includes(WALL))).toBe(count === 2);
+    }
+  });
+
+  it('compares converted content across IFC2X3 and IFC4: unedited unifies, edited splits, containers still unify (#12720)', async () => {
     const ifc2x3 = [
       ...building('a').slice(0, 5),
       `#6=IFCWALLSTANDARDCASE('${WALL}',$,'Wall',$,$,$,$,'W-1');`,
       `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,2.1,0.9);`,
       building('a')[7],
     ];
-    const ifc4 = [...building('b').slice(0, 5), `#6=IFCWALLSTANDARDCASE('${WALL}',$,'Wall',$,$,$,$,'W-1',.NOTDEFINED.);`, ...building('b').slice(6)];
-    const { content, warnings } = await merge([await model('a', ifc2x3, 'IFC2X3'), await model('b', ifc4)]);
-    expect(linesOf(content, 'IFCWALLSTANDARDCASE')).toHaveLength(1);
-    expect(linesOf(content, 'IFCDOOR')).toHaveLength(1);
-    expect(keptApart(warnings)).toEqual([]);
+    const ifc4Unedited = [
+      ...building('b', '$', { storeyName: 'L1 (IFC4)' }).slice(0, 5),
+      `#6=IFCWALLSTANDARDCASE('${WALL}',$,'Wall',$,$,$,$,'W-1',$);`,
+      `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,2.1,0.9,$,$,$);`,
+      building('b')[7],
+    ];
+    // By name only: the renamed storey unifies by GlobalId, not by the elevation fallback.
+    const unedited = await merge([await model('a', ifc2x3, 'IFC2X3'), await model('b', ifc4Unedited)], { mergeStoreys: 'by-name' });
+    expect(linesOf(unedited.content, 'IFCBUILDINGSTOREY')).toHaveLength(1);
+    expect(linesOf(unedited.content, 'IFCWALLSTANDARDCASE')).toHaveLength(1);
+    expect(linesOf(unedited.content, 'IFCDOOR')).toHaveLength(1);
+    expect(keptApart(unedited.warnings)).toEqual([]);
+
+    const ifc4Edited = [
+      ...building('b', '$', { storeyName: 'L1 (IFC4)' }).slice(0, 5),
+      `#6=IFCWALLSTANDARDCASE('${WALL}',$,'Wall (edited)',$,$,$,$,'W-1',$);`,
+      `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,2.4,0.9,$,$,$);`,
+      building('b')[7],
+    ];
+    const edited = await merge([await model('a', ifc2x3, 'IFC2X3'), await model('b', ifc4Edited)], { mergeStoreys: 'by-name' });
+    expect(linesOf(edited.content, 'IFCBUILDINGSTOREY')).toHaveLength(1);
+    expect(linesOf(edited.content, 'IFCWALLSTANDARDCASE')).toHaveLength(2);
+    expect(linesOf(edited.content, 'IFCDOOR')).toHaveLength(2);
+    expect(keptApart(edited.warnings)).toEqual([
+      `2 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): ${DOOR}, ${WALL}`,
+    ]);
+
+    // Downgrade target (IFC4 + IFC2X3 -> IFC2X3): trailing IFC4 attributes trim before keying.
+    const ifc4Source = [
+      ...building('a').slice(0, 5),
+      `#6=IFCWALLSTANDARDCASE('${WALL}',$,'Wall',$,$,$,$,'W-1',.STANDARD.);`,
+      `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,2.1,0.9,.DOOR.,$,$);`,
+      building('a')[7],
+    ];
+    const downSame = await merge([await model('a', ifc4Source), await model('b', ifc2x3, 'IFC2X3')], { schema: 'IFC2X3' });
+    expect(linesOf(downSame.content, 'IFCWALLSTANDARDCASE')).toHaveLength(1);
+    expect(linesOf(downSame.content, 'IFCDOOR')).toHaveLength(1);
+    expect(keptApart(downSame.warnings)).toEqual([]);
+
+    // Quantity set members convert across schemas too (IFC2X3 4-slot vs IFC4 5-slot IfcQuantityLength).
+    const qtoGuid = guid('qschema');
+    const qto2x3 = [
+      ...ifc2x3,
+      `#20=IFCQUANTITYLENGTH('Width',$,$,1.5);`,
+      `#30=IFCELEMENTQUANTITY('${qtoGuid}',$,'Qto_Wall',$,$,(#20));`,
+      `#31=IFCRELDEFINESBYPROPERTIES('${guid('rq2x3')}',$,$,$,(#6),#30);`,
+    ];
+    const qto4 = (len: string) => [
+      ...ifc4Unedited,
+      `#20=IFCQUANTITYLENGTH('Width',$,$,${len},$);`,
+      `#30=IFCELEMENTQUANTITY('${qtoGuid}',$,'Qto_Wall',$,$,(#20));`,
+      `#31=IFCRELDEFINESBYPROPERTIES('${guid('rq4')}',$,$,$,(#6),#30);`,
+    ];
+    const qSame = await merge([await model('a', qto2x3, 'IFC2X3'), await model('b', qto4('1.5'))]);
+    expect(linesOf(qSame.content, 'IFCELEMENTQUANTITY')).toHaveLength(1);
+    expect(keptApart(qSame.warnings)).toEqual([]);
+    const qEdit = await merge([await model('a', qto2x3, 'IFC2X3'), await model('b', qto4('2.5'))]);
+    expect(linesOf(qEdit.content, 'IFCELEMENTQUANTITY')).toHaveLength(2);
+    expect(keptApart(qEdit.warnings)[0]).toContain(qtoGuid);
   });
 
-  for (const unitReconciliation of ['normalize', 'assume-shared'] as const) {
-    it(`unifies a metre door with its millimetre copy under ${unitReconciliation}`, async () => {
-      const mm = building('b', '.MILLI.', { door: `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,2100.,900.,.DOOR.,$,$);` });
-      const { content, warnings } = await merge([await model('a', building('a')), await model('b', mm)], { unitReconciliation });
-      expect(linesOf(content, 'IFCWALL')).toHaveLength(1);
-      expect(linesOf(content, 'IFCDOOR')).toHaveLength(1);
-      expect(keptApart(warnings)).toEqual([]);
+  it('compares scaled content across m and mm under normalize: unedited unifies, edited splits, containers still unify (#12720)', async () => {
+    const unitReconciliation = 'normalize' as const;
+    const mmSame = building('b', '.MILLI.', {
+      storeyName: 'L1 (mm)',
+      door: `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,2100.,900.,.DOOR.,$,$);`,
     });
-  }
+    const same = await merge([await model('a', building('a')), await model('b', mmSame)], { unitReconciliation, mergeStoreys: 'by-name' });
+    expect(linesOf(same.content, 'IFCBUILDINGSTOREY')).toHaveLength(1);
+    expect(linesOf(same.content, 'IFCWALL')).toHaveLength(1);
+    expect(linesOf(same.content, 'IFCDOOR')).toHaveLength(1);
+    expect(keptApart(same.warnings)).toEqual([]);
+
+    const mmEdited = building('b', '.MILLI.', {
+      storeyName: 'L1 (mm)',
+      wallName: 'Wall (edited)',
+      door: `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,2400.,900.,.DOOR.,$,$);`,
+    });
+    const edited = await merge([await model('a', building('a')), await model('b', mmEdited)], { unitReconciliation, mergeStoreys: 'by-name' });
+    expect(linesOf(edited.content, 'IFCBUILDINGSTOREY')).toHaveLength(1);
+    expect(linesOf(edited.content, 'IFCWALL')).toHaveLength(2);
+    expect(linesOf(edited.content, 'IFCDOOR')).toHaveLength(2);
+    expect(keptApart(edited.warnings)).toEqual([
+      `2 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): ${DOOR}, ${WALL}`,
+    ]);
+
+    // Dimensional quantities and typed length measures scale across units too.
+    const qGuid = guid('qunit');
+    const pGuid = guid('punit');
+    const withDims = (tag: string, unit: string, doorLine: string, len: string) => [
+      ...building(tag, unit, { door: doorLine }),
+      `#20=IFCQUANTITYLENGTH('Width',$,$,${len},$);`,
+      `#30=IFCELEMENTQUANTITY('${qGuid}',$,'Qto_Unit',$,$,(#20));`,
+      `#31=IFCRELDEFINESBYPROPERTIES('${guid(`rqu${tag}`)}',$,$,$,(#6),#30);`,
+      `#22=IFCPROPERTYSINGLEVALUE('Thickness',$,IFCLENGTHMEASURE(${len}),$);`,
+      `#32=IFCPROPERTYSET('${pGuid}',$,'Pset_Unit',$,(#22));`,
+      `#33=IFCRELDEFINESBYPROPERTIES('${guid(`rpu${tag}`)}',$,$,$,(#6),#32);`,
+    ];
+    const dimA = withDims('a', '$', `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,0.3,0.9,.DOOR.,$,$);`, '0.3');
+    const dimBSame = withDims('b', '.MILLI.', `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,300.,900.,.DOOR.,$,$);`, '300.');
+    const dimBEdit = withDims('b', '.MILLI.', `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,300.,900.,.DOOR.,$,$);`, '450.');
+    const dSame = await merge([await model('a', dimA), await model('b', dimBSame)], { unitReconciliation });
+    expect(linesOf(dSame.content, 'IFCDOOR')).toHaveLength(1);
+    expect(linesOf(dSame.content, 'IFCELEMENTQUANTITY')).toHaveLength(1);
+    expect(linesOf(dSame.content, 'IFCPROPERTYSET')).toHaveLength(1);
+    expect(keptApart(dSame.warnings)).toEqual([]);
+    const dEdit = await merge([await model('a', dimA), await model('b', dimBEdit)], { unitReconciliation });
+    expect(linesOf(dEdit.content, 'IFCDOOR')).toHaveLength(1);
+    expect(linesOf(dEdit.content, 'IFCELEMENTQUANTITY')).toHaveLength(2);
+    expect(linesOf(dEdit.content, 'IFCPROPERTYSET')).toHaveLength(2);
+    expect(keptApart(dEdit.warnings)[0]).toContain(pGuid);
+    expect(keptApart(dEdit.warnings)[0]).toContain(qGuid);
+  });
+
+  it('uses IFC2X3 area slots to compare and write IfcSpaceProgram under normalize (#12720)', async () => {
+    const program = (tag: string, prefix: string, area: string) => [
+      ...building(tag, prefix).slice(0, 3),
+      `#10=IFCSPACEPROGRAM('${guid('program')}',$,'Program',$,$,'P',${area},$,$,$);`,
+    ];
+    const primary = await model('a', program('a', '$', '1.'), 'IFC2X3');
+    for (const [area, count] of [['1000000.', 1], ['2000000.', 2]] as const) {
+      const secondary = await model('b', program('b', '.MILLI.', area), 'IFC2X3');
+      const { content } = await merge([primary, secondary], { schema: 'IFC2X3', unitReconciliation: 'normalize' });
+      const programs = linesOf(content, 'IFCSPACEPROGRAM');
+      expect(programs).toHaveLength(count);
+      expect(programs.at(-1)).toContain(`,'P',${count}.,`);
+    }
+  });
+
+  it('normalizes both IFC2X3 structural surface thickness attributes (#12720)', async () => {
+    const member = guid('varying');
+    const surface = (tag: string, prefix: string, thickness: string, subsequent: string) => [
+      ...building(tag, prefix).slice(0, 3),
+      `#10=IFCSTRUCTURALSURFACEMEMBERVARYING('${member}',$,'Slab',$,$,$,$,.SHELL.,${thickness},(${subsequent}),$);`,
+    ];
+    const a = await model('a', surface('a', '$', '0.2', '0.1,0.15'), 'IFC2X3');
+    for (const [raw, written, count] of [['100.,150.', '0.1,0.15', 1], ['100.,175.', '0.1,0.175', 2]] as const) {
+      const b = await model('b', surface('b', '.MILLI.', '200.', raw), 'IFC2X3');
+      const { content } = await merge([a, b], { schema: 'IFC2X3', unitReconciliation: 'normalize' });
+      const records = linesOf(content, 'IFCSTRUCTURALSURFACEMEMBERVARYING');
+      expect(records).toHaveLength(count);
+      expect(records.at(-1)).toContain(`,0.2,(${written}),`);
+    }
+  });
+
+  it.each([
+    ['AREAUNIT', 'IFCQUANTITYAREA', '1000000.'],
+    ['VOLUMEUNIT', 'IFCQUANTITYVOLUME', '1000000000.'],
+  ])('keeps the project and repeated quantities with unresolved %s under normalize (#12720)', async (unit, quantity, raw) => {
+    const quantities = (tag: string, prefix: string, value: string, unresolved: boolean) => [
+      ...building(tag, prefix).map(line => unresolved ? line.replace('((#2))', '((#2,#40))') : line),
+      ...(unresolved ? [`#40=IFCCONVERSIONBASEDUNIT(*,.${unit}.,'unknown',#41);`] : []),
+      `#20=${quantity}('Net',$,$,${value},$);`,
+      `#30=IFCELEMENTQUANTITY('${guid('unresolved')}',$,'Qto',$,$,(#20));`,
+      `#31=IFCRELDEFINESBYPROPERTIES('${guid('rqu' + tag)}',$,$,$,(#6),#30);`,
+    ];
+    const primary = await model('a', quantities('a', '$', '1.', false));
+    const secondary = await model('b', quantities('b', '.MILLI.', raw, true));
+    const { content } = await merge([primary, secondary], { unitReconciliation: 'normalize' });
+    expect(linesOf(content, 'IFCPROJECT')).toHaveLength(2);
+    expect(linesOf(content, 'IFCELEMENTQUANTITY')).toHaveLength(2);
+    expect(linesOf(content, quantity).at(-1)).toContain(`,${raw},`);
+  });
+
+  it('keeps raw values unscaled under assume-shared: matching raw 2.1 unifies, edited raw 2.4 splits, containers still unify (#12720)', async () => {
+    const unitReconciliation = 'assume-shared' as const;
+    // Caller already normalized both models to raw 2.1/0.9 despite differing unit declarations.
+    const mmSameRaw = building('b', '.MILLI.', {
+      storeyName: 'L1 (mm)',
+      door: `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,2.1,0.9,.DOOR.,$,$);`,
+    });
+    const same = await merge([await model('a', building('a')), await model('b', mmSameRaw)], { unitReconciliation, mergeStoreys: 'by-name' });
+    expect(linesOf(same.content, 'IFCBUILDINGSTOREY')).toHaveLength(1);
+    expect(linesOf(same.content, 'IFCWALL')).toHaveLength(1);
+    expect(linesOf(same.content, 'IFCDOOR')).toHaveLength(1);
+    expect(keptApart(same.warnings)).toEqual([]);
+
+    const mmEditedRaw = building('b', '.MILLI.', {
+      storeyName: 'L1 (mm)',
+      wallName: 'Wall (edited)',
+      door: `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,2.4,0.9,.DOOR.,$,$);`,
+    });
+    const edited = await merge([await model('a', building('a')), await model('b', mmEditedRaw)], { unitReconciliation, mergeStoreys: 'by-name' });
+    expect(linesOf(edited.content, 'IFCBUILDINGSTOREY')).toHaveLength(1);
+    expect(linesOf(edited.content, 'IFCWALL')).toHaveLength(2);
+    expect(linesOf(edited.content, 'IFCDOOR')).toHaveLength(2);
+    expect(keptApart(edited.warnings)).toEqual([
+      `2 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): ${DOOR}, ${WALL}`,
+    ]);
+  });
+
+  it('reuses the edited copy from another pre-normalized model under assume-shared (#12720)', async () => {
+    const edit = (tag: string) => model(tag, building(tag, '.MILLI.', { wallName: 'Wall (edited)' }));
+    const inputs = [await model('a', building('a')), await edit('b'), await edit('c')];
+    const { content } = await merge(inputs, { unitReconciliation: 'assume-shared' });
+    expect(linesOf(content, 'IFCWALL')).toHaveLength(2);
+    expect(linesOf(content, 'IFCWALL').filter(line => line.includes("'Wall (edited)'"))).toHaveLength(1);
+  });
+
+  it('keeps separate projects when normalized area and volume ratios underflow (#12720)', async () => {
+    const quantities = (tag: string) => [
+      ...building(tag),
+      "#20=IFCQUANTITYAREA('NetArea',$,$,2.,$);",
+      "#21=IFCQUANTITYVOLUME('NetVolume',$,$,3.,$);",
+      `#30=IFCELEMENTQUANTITY('${guid('qto')}',$,'Qto',$,$,(#20,#21));`,
+    ];
+    const a = { ...await model('a', quantities('a')), lengthUnitScale: 1e100 };
+    const b = { ...await model('b', quantities('b')), lengthUnitScale: 1e-100 };
+    const { content } = await merge([a, b], { unitReconciliation: 'normalize' });
+    expect(linesOf(content, 'IFCPROJECT')).toHaveLength(2);
+    for (const [type, value] of [['IFCQUANTITYAREA', '2.'], ['IFCQUANTITYVOLUME', '3.']]) {
+      const records = linesOf(content, type);
+      expect(records).toHaveLength(2);
+      expect(records.every(line => line.includes(`,${value},`))).toBe(true);
+    }
+  });
+
+  it.each([
+    ['$', '.MILLI.', '1.E-323'],
+    ['$', '.MILLI.', '1.E-400'],
+    ['.MILLI.', '$', '1.E308'],
+  ])('writes unrepresentable scaled measures as zero without unifying them (#12720, %s ← %s)', async (target, source, raw) => {
+    const pset = guid('tiny');
+    const withLength = (tag: string, prefix: string, value: string) => [
+      ...building(tag, prefix),
+      `#20=IFCPROPERTYSINGLEVALUE('Width',$,IFCLENGTHMEASURE(${value}),$);`,
+      `#30=IFCPROPERTYSET('${pset}',$,'Pset_Length',$,(#20));`,
+      `#31=IFCRELDEFINESBYPROPERTIES('${guid(`rd${tag}`)}',$,$,$,(#6),#30);`,
+      `#40=IFCCARTESIANPOINT((${value},0.));`,
+      `#41=IFCQUANTITYLENGTH('Length',$,$,${value},$);`,
+    ];
+    const a = await model('a', withLength('a', target, '0.'));
+    const b = await model('b', withLength('b', source, raw));
+    const content = await mergeBothWriters([a, b], { unitReconciliation: 'normalize' });
+    expect(linesOf(content, 'IFCPROJECT')).toHaveLength(1);
+    expect(linesOf(content, 'IFCPROPERTYSET')).toHaveLength(2);
+    expect(linesOf(content, 'IFCPROPERTYSINGLEVALUE').at(-1)).toContain('IFCLENGTHMEASURE(0.)');
+    const points = linesOf(content, 'IFCCARTESIANPOINT');
+    const quantities = linesOf(content, 'IFCQUANTITYLENGTH');
+    expect(points).toHaveLength(2);
+    expect(quantities).toHaveLength(2);
+    expect(points[1]).toContain('((0.,0.))');
+    expect(quantities[1]).toContain(',0.,');
+  });
+
+  it('passes an overflowing coordinate token to the merge writer’s scaler (#12720)', async () => {
+    const a = await model('a', building('a'));
+    const b = await model('b', [...building('b', '.MILLI.'), '#40=IFCCARTESIANPOINT((1.E400,1000.));']);
+    const content = await mergeBothWriters([a, b], { unitReconciliation: 'normalize' });
+    expect(linesOf(content, 'IFCPROJECT')).toHaveLength(1);
+    expect(linesOf(content, 'IFCCARTESIANPOINT')).toEqual([expect.stringContaining('((0.,1.))')]);
+  });
 
   /** A wall with Pset_Own (A = `value`), its member at `memberId`, as a re-export would number it. */
   const withPset = (tag: string, value: string, memberId: number) => [
@@ -885,7 +1138,7 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     expect(keptApart(res.warnings).some(w => w.includes(wtGuid))).toBe(true);
   });
 
-  it('does not prune a later type property set after cross-schema GlobalId-only type fallback', async () => {
+  it('keeps a cross-schema type with a different property set apart and keeps its set (#12720)', async () => {
     const wtGuid = guid('walltypex');
     const a = [
       ...building('a'),
@@ -900,11 +1153,12 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
       `#30=IFCPROPERTYSET('${guid('xp2')}',$,'Pset_WallCommon',$,(#20));`,
       `#40=IFCWALLTYPE('${wtGuid}',$,'WT',$,$,(#30),$,$,$,.STANDARD.);`,
     ];
-    const { content } = await merge(
+    const { content, warnings } = await merge(
       [await model('a', a, 'IFC4'), await model('b', b, 'IFC4X3')],
       { schema: 'IFC4X3' },
     );
-    expect(linesOf(content, 'IFCWALLTYPE')).toHaveLength(1);
+    expect(linesOf(content, 'IFCWALLTYPE')).toHaveLength(2);
+    expect(keptApart(warnings).some(w => w.includes(wtGuid))).toBe(true);
     const psets = linesOf(content, 'IFCPROPERTYSET');
     expect(psets).toHaveLength(2);
     const xp2Line = psets.find(l => l.includes(`'${guid('xp2')}'`));
@@ -1302,6 +1556,222 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
         `1 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): ${WALL}`,
       ]);
       expect(dangling(content)).toEqual([]);
+    }
+  });
+
+  it('keeps equal-length models unscaled under normalize when declared area/volume units differ (#12720)', async () => {
+    const qsetGuid = guid('qsetarea');
+    const metreModel = (tag: string, areaPrefix: string, volPrefix: string, areaVal: string, volVal: string) => [
+      '#100=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      `#101=IFCSIUNIT(*,.AREAUNIT.,${areaPrefix},.SQUARE_METRE.);`,
+      `#102=IFCSIUNIT(*,.VOLUMEUNIT.,${volPrefix},.CUBIC_METRE.);`,
+      '#103=IFCUNITASSIGNMENT((#100,#101,#102));',
+      `#1=IFCPROJECT('${guid('proj')}',$,'P',$,$,$,$,$,#103);`,
+      ...building(tag).slice(3),
+      `#20=IFCQUANTITYAREA('NetArea',$,$,${areaVal},$);`,
+      `#21=IFCQUANTITYVOLUME('NetVolume',$,$,${volVal},$);`,
+      `#30=IFCELEMENTQUANTITY('${qsetGuid}',$,'Qto_WallBaseQuantities',$,$,(#20,#21));`,
+      `#31=IFCRELDEFINESBYPROPERTIES('${guid(`rdq${tag}`)}',$,$,$,(#6),#30);`,
+    ];
+
+    const a = await model('m_sq_m', metreModel('a', '$', '$', '1.', '1.'));
+    const sameRaw = await model('m_sq_mm_same', metreModel('b', '.MILLI.', '.MILLI.', '1.', '1.'));
+    const resSame = await merge([a, sameRaw], { unitReconciliation: 'normalize' });
+    // resolveModelMode takes the equal-length fast path (areaFactor=1, volumeFactor=1),
+    // so identical raw 1. quantities unify with no false edit warning.
+    expect(linesOf(resSame.content, 'IFCELEMENTQUANTITY')).toHaveLength(1);
+    expect(resSame.content).toContain(`IFCELEMENTQUANTITY('${qsetGuid}'`);
+    expect(keptApart(resSame.warnings)).toEqual([]);
+
+    // Distinct raw area (1. vs 2.) or volume (1. vs 2.) still splits and reports.
+    const editedArea = await model('m_sq_mm_area', metreModel('c', '.MILLI.', '.MILLI.', '2.', '1.'));
+    const resArea = await merge([a, editedArea], { unitReconciliation: 'normalize' });
+    expect(linesOf(resArea.content, 'IFCELEMENTQUANTITY')).toHaveLength(2);
+    expect(keptApart(resArea.warnings).some(w => w.includes(qsetGuid))).toBe(true);
+
+    const editedVol = await model('m_sq_mm_vol', metreModel('d', '.MILLI.', '.MILLI.', '1.', '2.'));
+    const resVol = await merge([a, editedVol], { unitReconciliation: 'normalize' });
+    expect(linesOf(resVol.content, 'IFCELEMENTQUANTITY')).toHaveLength(2);
+    expect(keptApart(resVol.warnings).some(w => w.includes(qsetGuid))).toBe(true);
+  });
+
+  it('normalizes profile measures using the declared centimetre-based units in a millimetre project (#12720)', async () => {
+    const { primary, secondary, records }: {
+      primary: string[];
+      secondary: string[];
+      records: Array<{ source: string; expected: string }>;
+    } = JSON.parse(readFileSync(
+      new URL('../../../rust/export/tests/fixtures/merged_content_scale_parity_vectors.json', import.meta.url),
+      'utf8',
+    ));
+    const a = await model('a', primary, 'IFC2X3');
+    const b = await model('b', [...secondary, ...records.map(record => record.source)], 'IFC2X3');
+    const { content } = await merge([a, b], { schema: 'IFC2X3', unitReconciliation: 'normalize' });
+    const recordBody = (line: string) => line.slice(line.indexOf('=') + 1);
+    const bodies = content.split('\n').map(recordBody);
+    for (const { expected } of records) expect(bodies).toContain(recordBody(expected));
+  });
+
+  it('applies project profile-measure factors (mass/length) in content keys under normalize (#12720)', async () => {
+    const psetGuid = guid('psetmpl');
+    const withMassPerLength = (tag: string, lenPrefix: string, massPrefix: string, val: string) => [
+      `#100=IFCSIUNIT(*,.LENGTHUNIT.,${lenPrefix},.METRE.);`,
+      `#101=IFCSIUNIT(*,.MASSUNIT.,${massPrefix},.GRAM.);`,
+      '#102=IFCUNITASSIGNMENT((#100,#101));',
+      `#1=IFCPROJECT('${guid('proj')}',$,'P',$,$,$,$,$,#102);`,
+      ...building(tag, lenPrefix, {
+        door: `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,${lenPrefix === '.MILLI.' ? '2100.,900.' : '2.1,0.9'},.DOOR.,$,$);`,
+      }).slice(3),
+      `#20=IFCPROPERTYSINGLEVALUE('LinearMass',$,IFCMASSPERLENGTHMEASURE(${val}),$);`,
+      `#30=IFCPROPERTYSET('${psetGuid}',$,'Pset_Beam',$,(#20));`,
+      `#31=IFCRELDEFINESBYPROPERTIES('${guid(`rdp${tag}`)}',$,$,$,(#6),#30);`,
+    ];
+
+    // Primary: metres + kilograms (1 kg/m).
+    const primary = await model('m_kg', withMassPerLength('a', '$', '.KILO.', '1.'));
+    // 1 kg/mm becomes 1000 kg/m, so this edit stays separate.
+    const diffPhysical = await model('mm_kg_diff', withMassPerLength('b', '.MILLI.', '.KILO.', '1.'));
+    const resDiff = await merge([primary, diffPhysical], { unitReconciliation: 'normalize' });
+    expect(linesOf(resDiff.content, 'IFCPROPERTYSET')).toHaveLength(2);
+    expect(keptApart(resDiff.warnings).some(w => w.includes(psetGuid))).toBe(true);
+
+    // 0.001 kg/mm becomes 1 kg/m, so the records unify.
+    const samePhysical = await model('mm_kg_same', withMassPerLength('c', '.MILLI.', '.KILO.', '0.001'));
+    const resSame = await merge([primary, samePhysical], { unitReconciliation: 'normalize' });
+    expect(linesOf(resSame.content, 'IFCPROPERTYSET')).toHaveLength(1);
+    expect(keptApart(resSame.warnings)).toEqual([]);
+  });
+
+  it('keeps an edited type apart when its enumerated selection has an explicit unit, under normalize (#12720)', async () => {
+    const wtGuid = guid('wtenum');
+    const psetGuid = guid('psetenum');
+    // The enumeration declares millimetres in both models, so emission writes each selection raw.
+    const withType = (tag: string, unit: string, selection: string) => [
+      ...building(tag, unit, { door: `#7=IFCDOOR('${DOOR}',$,'Door',$,$,$,$,$,${unit === '$' ? '2.1,0.9' : '2100.,900.'},.DOOR.,$,$);` }),
+      '#19=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);',
+      "#20=IFCPROPERTYENUMERATION('Widths',(IFCLENGTHMEASURE(1.),IFCLENGTHMEASURE(1000.)),#19);",
+      `#21=IFCPROPERTYENUMERATEDVALUE('Width',$,(IFCLENGTHMEASURE(${selection})),#20);`,
+      `#30=IFCPROPERTYSET('${psetGuid}',$,'Pset_Own',$,(#21));`,
+      `#40=IFCWALLTYPE('${wtGuid}',$,'WT',$,$,(#30),$,$,$,.STANDARD.);`,
+    ];
+    const metre = await model('a', withType('a', '$', '1.'));
+    const edited = await merge([metre, await model('b', withType('b', '.MILLI.', '1000.'))], { unitReconciliation: 'normalize', mergeStoreys: 'by-name' });
+    expect(linesOf(edited.content, 'IFCWALLTYPE')).toHaveLength(2);
+    expect(linesOf(edited.content, 'IFCPROPERTYENUMERATEDVALUE').some(line => line.includes('IFCLENGTHMEASURE(1000.)'))).toBe(true);
+    expect(keptApart(edited.warnings).some(w => w.includes(wtGuid))).toBe(true);
+    expect(dangling(edited.content)).toEqual([]);
+
+    const same = await merge([metre, await model('b', withType('b', '.MILLI.', '1.'))], { unitReconciliation: 'normalize', mergeStoreys: 'by-name' });
+    expect(linesOf(same.content, 'IFCWALLTYPE')).toHaveLength(1);
+    expect(keptApart(same.warnings)).toEqual([]);
+  });
+
+  /** A project whose time unit is minutes or seconds, with one work-control record. */
+  const workControl = (tag: string, minutes: boolean, record: string) => [
+    `#1=IFCPROJECT('${guid(`p${tag}`)}',$,'P',$,$,$,$,$,#2);`,
+    `#2=IFCUNITASSIGNMENT((#3,${minutes ? '#6' : '#4'}));`,
+    '#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+    '#4=IFCSIUNIT(*,.TIMEUNIT.,$,.SECOND.);',
+    ...(minutes ? [
+      '#5=IFCMEASUREWITHUNIT(IFCRATIOMEASURE(60.),#4);',
+      '#7=IFCDIMENSIONALEXPONENTS(0,0,1,0,0,0,0);',
+      "#6=IFCCONVERSIONBASEDUNIT(#7,.TIMEUNIT.,'MINUTE',#5);",
+    ] : []),
+    record,
+  ];
+
+  it('unifies an unedited IFC2X3 work plan in minutes with its IFC4 copy (#12720)', async () => {
+    const wp = guid('workplan');
+    const legacy = await model('a', workControl('a', true, `#10=IFCWORKPLAN('${wp}',$,'Plan',$,$,'id',$,$,$,10.,$,$,$,.ACTUAL.,$);`), 'IFC2X3');
+    for (const [duration, plans] of [['PT600S', 1], ['PT10M', 1], ['PT10S', 2]] as const) {
+      const modern = await model('b', workControl('b', false, `#10=IFCWORKPLAN('${wp}',$,'Plan',$,$,'id',$,$,$,'${duration}',$,$,$,.ACTUAL.);`));
+      const { content, warnings } = await merge([legacy, modern]);
+      expect(linesOf(content, 'IFCWORKPLAN'), duration).toHaveLength(plans);
+      expect(keptApart(warnings).some(w => w.includes(wp)), duration).toBe(plans === 2);
+    }
+    // Downgrading, the IFC4 duration is written in the output's time unit, so an edit stays apart.
+    const edited = await model('b', workControl('b', false, `#10=IFCWORKPLAN('${wp}',$,'Plan',$,$,'id',$,$,$,'PT10S',$,$,$,.ACTUAL.);`));
+    const down = await merge([legacy, edited], { schema: 'IFC2X3' });
+    expect(linesOf(down.content, 'IFCWORKPLAN')).toHaveLength(2);
+    expect(keptApart(down.warnings).some(w => w.includes(wp))).toBe(true);
+  });
+
+  it('retains a legacy plan whose duration overflows during upgrade (#12720)', async () => {
+    const wp = guid('workplan');
+    const plan = (tag: string, duration: string) => model(tag, workControl(
+      tag, true, `#10=IFCWORKPLAN('${wp}',$,'Plan',$,$,'id',$,$,$,${duration},$,$,$,.ACTUAL.,$);`,
+    ), 'IFC2X3');
+    const { content, warnings } = await merge([await plan('a', '$'), await plan('b', '1.E308')]);
+    expect(linesOf(content, 'IFCWORKPLAN')).toHaveLength(2);
+    expect(warnings.some(w => w.includes('overflowed during project TIMEUNIT conversion'))).toBe(true);
+  });
+
+  it('unifies fractional IFC2X3 minutes with the exact IFC4 duration (#12720)', async () => {
+    const wp = guid('workplan');
+    const a = await model('a', workControl('a', true, `#10=IFCWORKPLAN('${wp}',$,'Plan',$,$,'id',$,$,$,3.E-2,$,$,$,.ACTUAL.,$);`), 'IFC2X3');
+    for (const schema of ['IFC2X3', 'IFC4'] as const) {
+      for (const [duration, count] of [['PT1.8S', 1], ['PT1.9S', 2]] as const) {
+        const b = await model('b', workControl('b', false, `#10=IFCWORKPLAN('${wp}',$,'Plan',$,$,'id',$,$,$,'${duration}',$,$,$,.ACTUAL.);`));
+        const { content } = await merge([a, b], { schema });
+        const plans = linesOf(content, 'IFCWORKPLAN');
+        expect(plans, `${schema}: ${duration}`).toHaveLength(count);
+        if (schema === 'IFC4') expect(plans[0]).toContain("'PT1.8S'");
+      }
+    }
+  });
+
+  it('compares IFC4 work-plan durations in seconds when downgrading to IFC2X3 (#12720)', async () => {
+    const { primary, cases }: { primary: string; cases: Array<{ secondary: string; plans: number }> } =
+      JSON.parse(readFileSync(new URL('../../../rust/export/tests/fixtures/merged_work_control_parity_vectors.json', import.meta.url), 'utf8'));
+    const wp = guid('workplan');
+    const modern = (id: string, duration: string) => model(id, workControl(
+      id, true, `#10=IFCWORKPLAN('${wp}',$,'Plan',$,$,'id',$,$,$,'${duration}',$,$,$,.ACTUAL.);`,
+    ));
+    const a = await modern('a', primary);
+    for (const { secondary, plans } of cases) {
+      const { content, warnings } = await merge([a, await modern('b', secondary)], { schema: 'IFC2X3' });
+      expect(linesOf(content, 'IFCWORKPLAN'), secondary).toHaveLength(plans);
+      expect(keptApart(warnings).some(w => w.includes(wp)), secondary).toBe(plans === 2);
+    }
+  });
+
+  it('compares fixed fractional durations exactly and retains lossy downgrades (#12720)', async () => {
+    const wp = guid('workplan');
+    const modern = (id: string, duration: string) => model(id, workControl(
+      id, false, `#10=IFCWORKPLAN('${wp}',$,'Plan',$,$,'id',$,$,$,${duration},$,$,$,.ACTUAL.);`,
+    ));
+    for (const schema of ['IFC4', 'IFC2X3'] as const) {
+      const primary = await modern('a', "'PT0.03M'");
+      for (const [duration, count] of [["'PT1.8S'", 1], ["'PT1.9S'", 2], ["'PT1.80000000000000001S'", 2]] as const) {
+        const { content } = await merge([primary, await modern('b', duration)], { schema });
+        expect(linesOf(content, 'IFCWORKPLAN'), `${schema}: ${duration}`).toHaveLength(count);
+      }
+    }
+    const { content, warnings } = await merge([await modern('a', '$'), await modern('b', "'P1Y'")], { schema: 'IFC2X3' });
+    expect(linesOf(content, 'IFCWORKPLAN')).toHaveLength(2);
+    expect(warnings.some(w => w.includes('IFCWORKPLAN.Duration') && w.includes('were dropped'))).toBe(true);
+  });
+
+  it('unifies an unedited IFC2X3 work schedule date with its IFC4 copy (#12720)', async () => {
+    const ws = guid('workschedule');
+    const legacy = await model('a', [
+      ...workControl('a', false, `#10=IFCWORKSCHEDULE('${ws}',$,'S',$,$,'id',#20,$,$,$,$,$,$,.ACTUAL.,$);`),
+      '#20=IFCDATEANDTIME(#21,#22);',
+      '#21=IFCCALENDARDATE(29,2,2024);',
+      '#22=IFCLOCALTIME(10,30,15.,$,$);',
+    ], 'IFC2X3');
+    const ifc4 = (date: string) => workControl('b', false, `#10=IFCWORKSCHEDULE('${ws}',$,'S',$,$,'id','${date}',$,$,$,$,$,$,.ACTUAL.);`);
+    for (const schema of ['IFC4', 'IFC2X3'] as const) {
+      for (const [date, schedules] of [['2024-02-29T10:30:15', 1], ['2025-01-01T00:00:00', 2]] as const) {
+        const { content, warnings } = await merge([legacy, await model('b', ifc4(date))], { schema });
+        expect(linesOf(content, 'IFCWORKSCHEDULE'), `${schema}: ${date}`).toHaveLength(schedules);
+        expect(keptApart(warnings).some(w => w.includes(ws)), date).toBe(schedules === 2);
+      }
+    }
+    // Two IFC4 copies downgraded keep their dates as strings: equal unifies, different stays apart.
+    for (const [date, schedules] of [['2024-02-29T10:30:15', 1], ['2025-01-01T00:00:00', 2]] as const) {
+      const pair = await merge([await model('a', ifc4('2024-02-29T10:30:15')), await model('b', ifc4(date))], { schema: 'IFC2X3' });
+      expect(linesOf(pair.content, 'IFCWORKSCHEDULE'), date).toHaveLength(schedules);
     }
   });
 

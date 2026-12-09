@@ -1,0 +1,46 @@
+{
+  "about": "#12720: the secondary project is in millimetres, but its declared profile units use centimetres. Its area conversion factor is expressed in square centimetres.",
+  "primary": [
+    "#1=IFCPROJECT('0000000000000000000001',$,'P',$,$,$,$,$,#2);",
+    "#2=IFCUNITASSIGNMENT((#3));",
+    "#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);"
+  ],
+  "secondary": [
+    "#1=IFCPROJECT('0000000000000000000002',$,'P',$,$,$,$,$,#2);",
+    "#2=IFCUNITASSIGNMENT((#3,#8,#9,#10,#18));",
+    "#3=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);",
+    "#4=IFCSIUNIT(*,.LENGTHUNIT.,.CENTI.,.METRE.);",
+    "#5=IFCDERIVEDUNITELEMENT(#4,4);",
+    "#6=IFCDERIVEDUNITELEMENT(#4,3);",
+    "#7=IFCDERIVEDUNITELEMENT(#4,6);",
+    "#8=IFCDERIVEDUNIT((#5),.MOMENTOFINERTIAUNIT.,$);",
+    "#9=IFCDERIVEDUNIT((#6),.SECTIONMODULUSUNIT.,$);",
+    "#10=IFCDERIVEDUNIT((#7),.WARPINGCONSTANTUNIT.,$);",
+    "#15=IFCSIUNIT(*,.AREAUNIT.,.CENTI.,.SQUARE_METRE.);",
+    "#16=IFCMEASUREWITHUNIT(IFCAREAMEASURE(2.),#15);",
+    "#17=IFCDIMENSIONALEXPONENTS(2,0,0,0,0,0,0);",
+    "#18=IFCCONVERSIONBASEDUNIT(#17,.AREAUNIT.,'Two square centimetres',#16);"
+  ],
+  "records": [
+    {
+      "source": "#11=IFCPROPERTYSINGLEVALUE('Inertia',$,IFCMOMENTOFINERTIAMEASURE(2.E8),$);",
+      "expected": "#11=IFCPROPERTYSINGLEVALUE('Inertia',$,IFCMOMENTOFINERTIAMEASURE(2.),$);"
+    },
+    {
+      "source": "#12=IFCPROPERTYSINGLEVALUE('Modulus',$,IFCSECTIONMODULUSMEASURE(3.E6),$);",
+      "expected": "#12=IFCPROPERTYSINGLEVALUE('Modulus',$,IFCSECTIONMODULUSMEASURE(3.),$);"
+    },
+    {
+      "source": "#13=IFCPROPERTYSINGLEVALUE('Warping',$,IFCWARPINGCONSTANTMEASURE(4.E12),$);",
+      "expected": "#13=IFCPROPERTYSINGLEVALUE('Warping',$,IFCWARPINGCONSTANTMEASURE(4.),$);"
+    },
+    {
+      "source": "#14=IFCSTRUCTURALPROFILEPROPERTIES('Section',$,$,$,$,$,$,2.E8,$,$,$,4.E12,$,$,$,$,3.E6,$,$,$,$,$,$);",
+      "expected": "#14=IFCSTRUCTURALPROFILEPROPERTIES('Section',$,$,$,$,$,$,2.,$,$,$,4.,$,$,$,$,3.,$,$,$,$,$,$);"
+    },
+    {
+      "source": "#19=IFCQUANTITYAREA('Area',$,$,15000.);",
+      "expected": "#19=IFCQUANTITYAREA('Area',$,$,3.);"
+    }
+  ]
+}

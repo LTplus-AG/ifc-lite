@@ -2,7 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { useViewerStore } from '@/store';
-import { noteFinalFitBounds } from './sceneSnapshotOwnership.js';
+import { noteFinalFitBounds, visibleDirectSnapshotFit } from './sceneSnapshotOwnership.js';
 import type { MutableRefObject } from 'react';
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Renderer } from '@ifc-lite/renderer';
@@ -62,10 +62,15 @@ export function refitCompletedStreamBounds(params: Params): void {
         if (!fitExcludedIds?.has(id)) exactBounds = unionBounds(exactBounds, instance); // type-hidden: clipped, not framed
       }
     }
+    const directFit = visibleDirectSnapshotFit(scene);
+    if (directFit) {
+      exactBounds = unionBounds(exactBounds, directFit.fitBounds);
+      fullBounds = unionBounds(fullBounds, directFit.sceneBounds);
+    }
     // Pin (or clear) the robust orbit-pivot anchor. setSceneBounds gets
     // overwritten by the renderer's per-upload full-AABB sync, so the
     // pivot reads this dedicated anchor instead (issue #1394).
-    renderer.getCamera().setOrbitAnchorBounds(robust ? exactBounds : null);
+    renderer.getCamera().setOrbitAnchorBounds(robust || directFit?.orbitAnchorBounds ? exactBounds : null);
     console.log(`[GeomStream] computeBounds: ${(performance.now() - t0).toFixed(0)}ms`);
     if (exactBounds) {
       if (!useViewerStore.getState().session && !userMovedCamera(renderer, cameraSnapshotRef.current)) {

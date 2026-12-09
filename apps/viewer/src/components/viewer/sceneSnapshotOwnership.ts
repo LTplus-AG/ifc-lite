@@ -272,8 +272,10 @@ export function resetFitForNewGeometry(
   refs.cameraFittedRef.current = false;
   refs.finalBoundsRefittedRef.current = false;
   refs.cameraSnapshotRef.current = null;
-  if (!hasActiveDirectSnapshotOwner()) renderer.getCamera().reset();
-  refs.geometryBoundsRef.current = { ...DEFAULT_STREAMING_BOUNDS };
+  if (!hasActiveDirectSnapshotOwner()) {
+    renderer.getCamera().reset();
+    refs.geometryBoundsRef.current = { ...DEFAULT_STREAMING_BOUNDS };
+  }
 }
 
 /** A cold load's capture, waiting for its first piece; see {@link setPendingColdCapture}. */

@@ -204,3 +204,32 @@ it('#12979 refits the direct snapshot and a distant shard-only federated model t
     max: { ...box.max, x: 1001 },
   });
 });
+
+it('#12979 fits a direct snapshot and a flat-only federated addition before and after streaming completion', async t => {
+  const h = harness('exact');
+  t.after(() => clearDirectSnapshotOwner({ keepGpu: true }));
+  mock.method(h.scene, 'hasDirectSnapshot', () => true);
+  const snapshotFit = { min: { x: 1200, y: 1, z: 1 }, max: { x: 1240, y: 30, z: 10 } };
+  const snapshotFull = { ...snapshotFit, max: { ...snapshotFit.max, x: 1500 } };
+  const combinedFit = { min: box.min, max: snapshotFit.max };
+  const combinedFull = { min: box.min, max: snapshotFull.max };
+  registerDirectSnapshotOwner({
+    modelId: 'primary', adoption: {}, typeToken: {},
+    fit: { fitBounds: snapshotFit, sceneBounds: snapshotFull, orbitAnchorBounds: snapshotFit },
+  });
+  h.camera.fitBoundsAdaptive(snapshotFit);
+  await step({ geometry: [], streaming: false, modelCount: 1 });
+
+  const geometry = [{ ...flat, modelIndex: 1 }];
+  const present = new Set([0, 1]);
+  await step({ geometry, streaming: true, modelCount: 2, present });
+  assert.deepEqual(h.scene.getInstancedModelIndices(), [], 'the added model supplies only flat geometry');
+  assert.deepEqual(h.camera.getSceneBounds(), combinedFull, 'the first fit also keeps the cached clipping extent');
+  assert.deepEqual(h.camera.getOrbitAnchorBounds(), combinedFit, 'the orbit anchor excludes the cached outlier');
+
+  flushPlacementGeometry(h.scene, h.device, h.pipeline, false);
+  await step({ geometry, streaming: false, modelCount: 2, present });await advance(50);
+  assert.equal(h.calls.filter(call => call === 'fit').length, 3, 'the flat stream also takes its completion refit');
+  assert.deepEqual(h.camera.getSceneBounds(), combinedFull);
+  assert.deepEqual(h.camera.getOrbitAnchorBounds(), combinedFit);
+});

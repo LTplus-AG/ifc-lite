@@ -4,7 +4,9 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
+  alignWithControl,
   buildTsRunEnv,
   classifyNodeTestTap,
   classifyVitestJson,
@@ -12,7 +14,10 @@ import {
   isTsProductionPath,
   stratifyRecords,
   targetPackagesForPaths,
-} from './historical-properties-ts-replay.mjs';
+} from '../tests/historical-properties/ts-replay.mjs';
+import { cachePlan } from './test-cache.mjs';
+
+const repoRoot = fileURLToPath(new URL('..', import.meta.url));
 
 test('isTsProductionPath accepts only non-test non-generated TS source paths', () => {
   assert.equal(isTsProductionPath('packages/parser/src/source-header.ts'), true);
@@ -104,5 +109,40 @@ test('classifyNodeTestTap parses TAP output strictly', () => {
 
   const cancelledTap = 'TAP version 13\nok 1 - alpha\n# tests 2\n# pass 1\n# fail 0\n# cancelled 1\n';
   assert.equal(classifyNodeTestTap({ status: 1, stdout: cancelledTap }).verdict, 'inconclusive');
+
+  const importFailTap = [
+    'TAP version 13',
+    '# Error: Cannot find module "./missing.js"',
+    'not ok 1 - src/historical-properties.test.ts',
+    '  ---',
+    "  failureType: 'testCodeFailure'",
+    '  exitCode: 1',
+    "  error: 'test failed'",
+    '  ...',
+    '# tests 1',
+    '# pass 0',
+    '# fail 1',
+  ].join('\n');
+  assert.equal(classifyNodeTestTap({ status: 1, stdout: importFailTap }).verdict, 'inconclusive');
   assert.equal(classifyNodeTestTap({ status: 1, stdout: 'SyntaxError: boom' }).verdict, 'inconclusive');
+});
+
+test('alignWithControl downgrades runs whose executed test set drifted to inconclusive', () => {
+  const matched = alignWithControl(
+    { verdict: 'caught', passed: 1, failed: 1, failedTests: ['b'], testNames: ['a', 'b'] },
+    ['a', 'b'],
+  );
+  assert.equal(matched.verdict, 'caught');
+
+  const drifted = alignWithControl(
+    { verdict: 'caught', passed: 0, failed: 1, failedTests: ['broken.test.ts'], testNames: ['broken.test.ts'] },
+    ['a', 'b'],
+  );
+  assert.equal(drifted.verdict, 'inconclusive');
+});
+
+test('root test launcher forwards IFC_PROPERTIES_DEEP in turbo test task configs', () => {
+  const plan = cachePlan(repoRoot, ['--filter=@ifc-lite/encoding']);
+  assert.ok(plan.config.tasks.test.passThroughEnv.includes('IFC_PROPERTIES_DEEP'));
+  assert.ok(plan.config.tasks['@ifc-lite/export#test'].passThroughEnv.includes('IFC_PROPERTIES_DEEP'));
 });

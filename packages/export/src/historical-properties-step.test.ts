@@ -123,14 +123,16 @@ describe('historical regression properties (@ifc-lite/export — STEP, edits, an
   });
 
   // #12681: editing a quantity in an IfcElementQuantity preserves the source
-  // quantity set GlobalId and its IfcRelDefinesByProperties GlobalId.
+  // quantity set GlobalId and its IfcRelDefinesByProperties GlobalId while
+  // writing the edited quantity payload.
   it('editing a quantity set preserves both set and relationship GlobalIds', async () => {
     const rng = createRng(BASE_SEED ^ 0x12681);
     const parser = new IfcParser();
     for (let i = 0; i < DEFAULT_CASES; i++) {
       const qsetGuid = `1QsetGuid000000000${String(1000 + i)}`;
       const relGuid = `2RelGuid0000000000${String(1000 + i)}`;
-      const newLen = rng.int(10, 200) / 10;
+      const rawTenths = rng.int(10, 200);
+      const newLen = (rawTenths === 35 ? 36 : rawTenths) / 10;
       const step = makeStep(
         'IFC4',
         [
@@ -146,8 +148,14 @@ describe('historical regression properties (@ifc-lite/export — STEP, edits, an
       view.setQuantity(10, 'Qto_WallBaseQuantities', 'Length', newLen, QuantityType.Length);
       const exporter = new StepExporter(store, view);
       const out = new TextDecoder().decode(exporter.export({ schema: 'IFC4', applyMutations: true }).content);
-      expect(out).toContain(`IFCELEMENTQUANTITY('${qsetGuid}'`);
-      expect(out).toContain(`IFCRELDEFINESBYPROPERTIES('${relGuid}'`);
+      const qsetMatch = new RegExp(`#(\\d+)=IFCELEMENTQUANTITY\\('${qsetGuid}',[^;]*\\(#(\\d+)\\)\\);`).exec(out);
+      expect(qsetMatch).not.toBeNull();
+      const qsetId = qsetMatch![1]!;
+      const qtyId = qsetMatch![2]!;
+      expect(out).toMatch(new RegExp(`IFCRELDEFINESBYPROPERTIES\\('${relGuid}',[^;]*\\(#10\\),#${qsetId}\\);`));
+      const qtyMatch = new RegExp(`#${qtyId}=IFCQUANTITYLENGTH\\('Length',\\$,\\$,([0-9.]+),\\$\\);`).exec(out);
+      expect(qtyMatch).not.toBeNull();
+      expect(Number(qtyMatch![1])).toBeCloseTo(newLen, 6);
     }
   });
 

@@ -5,34 +5,27 @@
 /**
  * Select and score TypeScript reverse patches in a disposable scratch checkout.
  *
- * 1. node scripts/historical-properties-ts-replay.mjs prepare /tmp/ts-sample [limit]
- * 2. node scripts/historical-properties-ts-replay.mjs score /tmp/ts-sample /tmp/ts-results.json
+ * 1. node tests/historical-properties/ts-replay.mjs prepare /tmp/ts-sample [limit]
+ * 2. node tests/historical-properties/ts-replay.mjs score /tmp/ts-sample /tmp/ts-results.json
  *
  * Uses local git history on origin/main and inventory.mjs classification.
  * Never mutates the active worktree or runs git stash; copies package
- * node_modules with verbatim symlinks and isolated dist/ copies into a
- * disposable shared clone so workspace links resolve inside the scratch tree.
+ * node_modules with verbatim symlinks and builds dependency dist/ artifacts
+ * from the scored revision inside a disposable shared clone.
  */
 
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
+  cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync,
+  readFileSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { classify } from '../rust/geometry/tests/historical_properties/inventory.mjs';
-import { isMainEntry } from './lib/is-main-entry.mjs';
+import { classify } from '../../rust/geometry/tests/historical_properties/inventory.mjs';
+import { isMainEntry } from '../../scripts/lib/is-main-entry.mjs';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
+const root = fileURLToPath(new URL('../..', import.meta.url));
 const tsSourcePath = /^packages\/(encoding|parser|data|export|ifcx)\/src\/[a-zA-Z0-9_./-]+\.ts$/;
 const tsTestOrGen = /(?:^|\/)(?:__fixtures__|generated)\/|\.(?:test|spec)\.ts$/;
 export const isTsProductionPath = (path) =>
@@ -41,27 +34,22 @@ export const isTsProductionPath = (path) =>
 const tsAreas = new Set(['parser', 'export', 'ifcx']);
 const defaultLimit = 40;
 const vitestPackages = new Set(['encoding', 'parser', 'export']);
-const copyDistPackages = [
-  'encoding', 'data', 'geo', 'geometry', 'mutations', 'ifcx', 'parser', 'export',
-  'load-trace', 'regex-guard', 'timing-ladder', 'wasm-lifecycle', 'pointcloud', 'codegen',
+// Topological order for runtime dependencies of encoding, ifcx, parser, and export.
+const buildDepOrder = [
+  'timing-ladder', 'wasm-lifecycle', 'regex-guard', 'load-trace',
+  'encoding', 'data', 'geo', 'mutations', 'codegen', 'pointcloud', 'ifcx', 'parser', 'geometry',
 ];
 const rebuildableDeps = new Set(['encoding', 'data', 'ifcx', 'parser']);
 const safeRecordId = /^[0-9a-zA-Z_-]+$/;
+const tapFileFailureName = /\.(?:[cm]?[jt]s)$/i;
 
-function gitRaw(cwd, ...args) {
-  return execFileSync('git', args, {
-    cwd, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
-  });
-}
-
-function git(cwd, ...args) {
-  return gitRaw(cwd, ...args).trim();
-}
-
+const gitRaw = (cwd, ...args) => execFileSync('git', args, {
+  cwd, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
+});
+const git = (cwd, ...args) => gitRaw(cwd, ...args).trim();
 const inconclusiveResult = (passed = 0, failed = 0, failedTests = [], testNames = []) => ({
   verdict: 'inconclusive', passed, failed, failedTests, testNames,
 });
-
 const tailOutput = (res) => ((res.stdout ?? '') + '\n' + (res.stderr ?? '')).slice(-2000).trim();
 
 export function extractPrNumber(title) {
@@ -72,15 +60,9 @@ export function extractPrNumber(title) {
 export function targetPackagesForPaths(paths) {
   const pkgs = new Set();
   for (const path of paths) {
-    const match = /^packages\/([^/]+)\//.exec(path);
-    if (!match) continue;
-    const pkg = match[1];
-    if (pkg === 'data') {
-      pkgs.add('parser');
-      pkgs.add('export');
-    } else if (['encoding', 'parser', 'export', 'ifcx'].includes(pkg)) {
-      pkgs.add(pkg);
-    }
+    const pkg = /^packages\/([^/]+)\//.exec(path)?.[1];
+    if (pkg === 'data') { pkgs.add('parser'); pkgs.add('export'); }
+    else if (pkg && ['encoding', 'parser', 'export', 'ifcx'].includes(pkg)) pkgs.add(pkg);
   }
   return [...pkgs].sort();
 }
@@ -95,25 +77,19 @@ export function stratifyRecords(records) {
   const maxLen = Math.max(0, ...[...strata.values()].map((list) => list.length));
   const ordered = [];
   for (let i = 0; i < maxLen; i++) {
-    for (const list of strata.values()) {
-      if (list[i]) ordered.push(list[i]);
-    }
+    for (const list of strata.values()) if (list[i]) ordered.push(list[i]);
   }
   return ordered;
 }
 
-export function buildTsRunEnv(baseEnv) {
-  return { ...baseEnv, IFC_PROPERTIES_DEEP: '0', CI: 'true', NODE_ENV: 'test' };
-}
+export const buildTsRunEnv = (baseEnv) => ({
+  ...baseEnv, IFC_PROPERTIES_DEEP: '0', CI: 'true', NODE_ENV: 'test',
+});
 
 export function classifyVitestJson(run, jsonText) {
   if (run.error || run.signal) return inconclusiveResult();
   let report;
-  try {
-    report = JSON.parse(jsonText);
-  } catch {
-    return inconclusiveResult();
-  }
+  try { report = JSON.parse(jsonText); } catch { return inconclusiveResult(); }
   const results = Array.isArray(report?.testResults) ? report.testResults : [];
   const testNames = [];
   const failedTests = [];
@@ -124,14 +100,8 @@ export function classifyVitestJson(run, jsonText) {
     if (file.status === 'failed' && assertions.length === 0) return inconclusiveResult();
     for (const item of assertions) {
       const name = item.fullName ?? item.title ?? '';
-      if (item.status === 'passed') {
-        passed++;
-        testNames.push(name);
-      } else if (item.status === 'failed') {
-        failed++;
-        testNames.push(name);
-        failedTests.push(name);
-      }
+      if (item.status === 'passed') { passed++; testNames.push(name); }
+      else if (item.status === 'failed') { failed++; testNames.push(name); failedTests.push(name); }
     }
   }
   if (testNames.length === 0) return inconclusiveResult();
@@ -158,7 +128,11 @@ export function classifyNodeTestTap(run) {
   const cancelled = cancelledMatch ? Number(cancelledMatch[1]) : 0;
   const failedTests = [...output.matchAll(/^not ok \d+ - (.+)$/gm)].map((m) => m[1].trim());
   const okTests = [...output.matchAll(/^ok \d+ - (.+)$/gm)].map((m) => m[1].trim());
-  if (total === 0 || passed + failed === 0 || cancelled > 0) {
+  // File-level import/bootstrap failure emits `not ok 1 - <file.test.ts>` with
+  // subprocess exitCode and `error: 'test failed'` before any test runs.
+  const isFileBootstrapFail = failedTests.some((name) => tapFileFailureName.test(name))
+    || (/^\s*exitCode:\s*[1-9]\d*\s*$/m.test(output) && /^\s*error:\s*'test failed'\s*$/m.test(output));
+  if (total === 0 || passed + failed === 0 || cancelled > 0 || isFileBootstrapFail) {
     return inconclusiveResult(passed, failed, failedTests);
   }
   if (run.status === 0 && failed === 0 && passed > 0) {
@@ -168,6 +142,14 @@ export function classifyNodeTestTap(run) {
     return { verdict: 'caught', passed, failed, failedTests, testNames: [...okTests, ...failedTests].sort() };
   }
   return inconclusiveResult(passed, failed, failedTests);
+}
+
+export function alignWithControl(run, controlTestNames) {
+  if (!run || run.verdict === 'inconclusive') return run;
+  if (JSON.stringify(run.testNames) !== JSON.stringify(controlTestNames)) {
+    return { ...inconclusiveResult(run.passed, run.failed, run.failedTests, run.testNames), output: run.output };
+  }
+  return run;
 }
 
 function withCheckout(commit, run) {
@@ -182,29 +164,39 @@ function withCheckout(commit, run) {
   }
 }
 
+function rebuildDep(checkout, pkg) {
+  const res = spawnSync('pnpm', ['run', 'build'], {
+    cwd: join(checkout, 'packages', pkg),
+    env: buildTsRunEnv(process.env),
+    encoding: 'utf8',
+    maxBuffer: 16 * 1024 * 1024,
+    timeout: 60_000,
+  });
+  return res.status === 0 && !res.error && !res.signal;
+}
+
 function hydrateCheckout(checkout, temp) {
-  symlinkSync(join(root, 'node_modules'), join(checkout, 'node_modules'), 'dir');
+  const rootNm = join(root, 'node_modules');
+  if (!existsSync(rootNm)) throw new Error('Missing node_modules; run pnpm install first');
+  symlinkSync(rootNm, join(checkout, 'node_modules'), 'dir');
   for (const pkg of readdirSync(join(root, 'packages'))) {
     const srcNm = join(root, 'packages', pkg, 'node_modules');
     const dstNm = join(checkout, 'packages', pkg, 'node_modules');
     if (existsSync(srcNm) && !existsSync(dstNm)) {
-      // Copy package-local node_modules preserving relative symlinks so
-      // `@ifc-lite/* -> ../../../<pkg>` resolves inside the scratch checkout
-      // rather than escaping into the active worktree, and Vitest caches stay local.
       cpSync(srcNm, dstNm, { recursive: true, verbatimSymlinks: true });
     }
   }
   const wasmPkg = join(root, 'packages', 'wasm', 'pkg');
-  if (existsSync(wasmPkg)) {
-    cpSync(wasmPkg, join(checkout, 'packages', 'wasm', 'pkg'), { recursive: true });
-  }
+  if (existsSync(wasmPkg)) cpSync(wasmPkg, join(checkout, 'packages', 'wasm', 'pkg'), { recursive: true });
+  // Build every workspace runtime dependency inside the scratch checkout at the
+  // scored revision so dist/ provenance comes strictly from HEAD, never stale worktree dist/.
   const backups = join(temp, 'dist-backups');
   mkdirSync(backups, { recursive: true });
-  for (const pkg of copyDistPackages) {
-    const srcDist = join(root, 'packages', pkg, 'dist');
-    if (!existsSync(srcDist)) continue;
-    cpSync(srcDist, join(checkout, 'packages', pkg, 'dist'), { recursive: true });
-    if (rebuildableDeps.has(pkg)) cpSync(srcDist, join(backups, pkg), { recursive: true });
+  for (const pkg of buildDepOrder) {
+    if (!rebuildDep(checkout, pkg)) throw new Error(`Failed to build dependency ${pkg} at scored revision`);
+    if (rebuildableDeps.has(pkg)) {
+      cpSync(join(checkout, 'packages', pkg, 'dist'), join(backups, pkg), { recursive: true });
+    }
   }
   return backups;
 }
@@ -221,7 +213,7 @@ function findPropertyFiles(checkout, pkg) {
 function runPackageProperties(checkout, pkg, temp) {
   const files = findPropertyFiles(checkout, pkg);
   if (files.length === 0) {
-    return { verdict: 'passed', passed: 0, failed: 0, failedTests: [], testNames: [], skippedNoSuite: true };
+    return { ...inconclusiveResult(), output: `No historical-properties test files found for ${pkg}` };
   }
   const cwd = join(checkout, 'packages', pkg);
   const env = buildTsRunEnv(process.env);
@@ -234,7 +226,9 @@ function runPackageProperties(checkout, pkg, temp) {
     ], { cwd, env, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, timeout: 120_000 });
     const jsonText = existsSync(reportPath) ? readFileSync(reportPath, 'utf8') : '';
     rmSync(reportPath, { force: true });
-    return { ...classifyVitestJson(res, jsonText), output: tailOutput(res) };
+    const parsed = classifyVitestJson(res, jsonText);
+    const detail = parsed.verdict === 'inconclusive' && jsonText ? '\n' + jsonText.slice(0, 1500) : '';
+    return { ...parsed, output: (tailOutput(res) + detail).trim() };
   }
   const tsxBin = existsSync(join(cwd, 'node_modules', '.bin', 'tsx'))
     ? join(cwd, 'node_modules', '.bin', 'tsx')
@@ -245,24 +239,11 @@ function runPackageProperties(checkout, pkg, temp) {
   return { ...classifyNodeTestTap(res), output: tailOutput(res) };
 }
 
-function rebuildDep(checkout, pkg) {
-  const tscBin = join(checkout, 'node_modules', '.bin', 'tsc');
-  const res = spawnSync(tscBin, [], {
-    cwd: join(checkout, 'packages', pkg),
-    env: buildTsRunEnv(process.env),
-    encoding: 'utf8',
-    maxBuffer: 16 * 1024 * 1024,
-    timeout: 60_000,
-  });
-  return res.status === 0 && !res.error && !res.signal;
-}
-
 function prepare(destination, limit = defaultLimit) {
   mkdirSync(destination, { recursive: true });
   const base = git(root, 'rev-parse', 'origin/main');
-  const log = git(root, 'log', base, '--format=%H\t%s');
   const candidates = [];
-  for (const line of log.split('\n')) {
+  for (const line of git(root, 'log', base, '--format=%H\t%s').split('\n')) {
     if (!line) continue;
     const [sha, ...rest] = line.split('\t');
     const title = rest.join('\t');
@@ -299,12 +280,14 @@ function prepare(destination, limit = defaultLimit) {
       if (selected.length >= limit) break;
     }
   });
+  if (selected.length === 0) throw new Error('No reversible TS fixes found against ' + base);
   writeFileSync(join(destination, 'sample.json'), JSON.stringify({ base, records: selected }, null, 2) + '\n');
   console.error('Prepared', selected.length, 'reversible TS fixes in', destination);
 }
 
 function score(sampleDir, destination) {
   const { base, records } = JSON.parse(readFileSync(join(sampleDir, 'sample.json'), 'utf8'));
+  if (!Array.isArray(records) || records.length === 0) throw new Error('Sample contains zero records');
   const commit = git(root, 'rev-parse', 'HEAD');
   const prodDiff = spawnSync('git', [
     'diff', '--exit-code', '--stat', base, commit, '--',
@@ -318,12 +301,14 @@ function score(sampleDir, destination) {
   const results = { base, commit, controls: {}, results: [] };
   withCheckout(commit, (checkout, temp) => {
     const backups = hydrateCheckout(checkout, temp);
+    const controlNames = {};
     for (const pkg of ['encoding', 'parser', 'export', 'ifcx']) {
       const control = runPackageProperties(checkout, pkg, temp);
       if (control.verdict !== 'passed') {
         throw new Error(`Unmodified control ${pkg} failed:\n${control.output}`);
       }
-      results.controls[pkg] = { passed: control.passed, skippedNoSuite: Boolean(control.skippedNoSuite) };
+      controlNames[pkg] = control.testNames;
+      results.controls[pkg] = { passed: control.passed };
     }
     for (const record of records) {
       if (!safeRecordId.test(String(record.id ?? ''))) throw new Error('Invalid record id: ' + record.id);
@@ -336,20 +321,15 @@ function score(sampleDir, destination) {
         (pkg) => rebuildableDeps.has(pkg) && targets.some((target) => target !== pkg),
       );
       const runs = {};
-      let verdict = 'passed';
+      let verdict = 'inconclusive';
       try {
-        if (applied.status !== 0) {
-          verdict = 'inconclusive';
-        } else {
-          const buildOk = touchedDeps.every((dep) => rebuildDep(checkout, dep));
-          if (!buildOk) {
-            verdict = 'inconclusive';
-          } else {
-            for (const pkg of targets) runs[pkg] = runPackageProperties(checkout, pkg, temp);
-            const verdicts = Object.values(runs).map((r) => r.verdict);
-            verdict = verdicts.includes('caught') ? 'caught'
-              : verdicts.includes('inconclusive') ? 'inconclusive' : 'passed';
+        if (applied.status === 0 && targets.length > 0 && touchedDeps.every((dep) => rebuildDep(checkout, dep))) {
+          for (const pkg of targets) {
+            runs[pkg] = alignWithControl(runPackageProperties(checkout, pkg, temp), controlNames[pkg]);
           }
+          const verdicts = Object.values(runs).map((r) => r.verdict);
+          verdict = verdicts.includes('caught') ? 'caught'
+            : verdicts.every((v) => v === 'passed') ? 'passed' : 'inconclusive';
         }
       } finally {
         git(checkout, 'checkout', 'HEAD', '--', ...record.paths);
@@ -387,6 +367,6 @@ if (isMainEntry(import.meta.url)) {
   } else if (command === 'score' && arg1 && arg2 && extra.length === 0) {
     score(resolve(arg1), resolve(arg2));
   } else {
-    throw new Error('usage: historical-properties-ts-replay.mjs prepare SAMPLE_DIR [LIMIT] | score SAMPLE_DIR RESULTS_JSON');
+    throw new Error('usage: ts-replay.mjs prepare SAMPLE_DIR [LIMIT] | score SAMPLE_DIR RESULTS_JSON');
   }
 }

@@ -176,19 +176,17 @@ test.describe('optional snapshot chunks', () => {
   for (const chunk of ['coldSceneCapture', 'opfsSnapshotWrite']) {
     test(`#12980 an unavailable ${chunk} chunk preserves the completed load and writes IndexedDB`, async ({ context }) => {
       const fixture = FIXTURES[0];
-      test.skip(!existsSync(join(process.cwd(), fixture)), `${fixture} missing — run \`pnpm fixtures\``);
+      test.skip(!existsSync(join(process.cwd(), fixture)) || !existsSync(join(process.cwd(), WARM_UP_FIXTURE)),
+        'IFC fixtures missing — run `pnpm fixtures`');
+      // The software GPU settles deferred quantization after a real frame.
+      // Warm with OPFS disabled so neither optional chunk is imported yet.
+      const page = await admittedPage(context);
       const blocked: string[] = [];
       await context.route(new RegExp(`/assets/${chunk}-[\\w-]+\\.js$`), route => {
         blocked.push(route.request().url());
         return route.abort();
       });
-      const page = await context.newPage();
-      const admitted = page.waitForEvent('console', {
-        predicate: msg => msg.text().startsWith('[Viewport] quantized vertices'),
-        timeout: LOAD_TIMEOUT_MS,
-      });
-      await page.goto('/?perfTrace=1');
-      await admitted;
+      await page.evaluate(() => history.replaceState(history.state, '', '/?perfTrace=1'));
       await openFixture(page, fixture);
       expect(blocked.length).toBeGreaterThan(0);
       expect(await page.evaluate(() => {

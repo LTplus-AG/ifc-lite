@@ -2,10 +2,9 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
-import { compareQueued, isQueueLabelled } from './order.js';
 import type { PlanContext } from './plan-context.js';
 import { readiness } from './readiness.js';
-import type { BatchMemory, EntryMemory, PrState } from './world.js';
+import type { BatchMemory, PrState } from './world.js';
 
 /** A clean PR with a 409 after an unmerged prefix can wait for that prefix to change. */
 export function deferSpeculativeConflict(
@@ -28,21 +27,15 @@ export function deferSpeculativeConflict(
   return true;
 }
 
-export function speculativeConflictTitle(ctx: PlanContext, pr: PrState, entry: EntryMemory): string | null {
+/** Called in queue order after readiness and admission have been evaluated. */
+export function speculativeConflictTitle(ctx: PlanContext, pr: PrState, ahead: ReadonlySet<number>): string | null {
+  const entry = ctx.mem.entries[String(pr.number)];
   const conflict = entry.speculativeConflict;
   if (!conflict) return null;
 
-  const { mem, policy } = ctx;
-  const prefixStillAhead = conflict.baseSha === ctx.world.base.sha && conflict.prefix.every((e) => {
-    const other = ctx.prs.get(e.pr);
-    const memory = mem.entries[String(e.pr)];
-    if (!other || other.headSha !== e.headSha || !isQueueLabelled(other, policy) || memory?.ejectedHead === e.headSha) {
-      return false;
-    }
-    if (mem.batches.some((batch) => batch.entries.some((slot) => slot.pr === e.pr && !slot.merged))) return true;
-    return readiness(other, policy).ready && compareQueued(other, pr, policy, mem) < 0;
-  });
-
+  const prefixStillAhead = conflict.baseSha === ctx.world.base.sha && conflict.prefix.every(
+    (e) => ahead.has(e.pr) && ctx.prs.get(e.pr)?.headSha === e.headSha,
+  );
   if (!prefixStillAhead) {
     delete entry.speculativeConflict;
     return null;

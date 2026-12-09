@@ -46,6 +46,42 @@ describe('speculative conflicts', () => {
     expect(released.actions).toContainEqual(expect.objectContaining({ kind: 'buildBatch', base: MAIN, prs: [2] }));
     expect(released.memory.entries['2'].speculativeConflict).toBeUndefined();
   });
+
+  it('releases a deferred PR when its predecessor is held by admission', () => {
+    const predecessor = pr(2, { labels: ['queue', 'risk:high'] });
+    const deferred = pr(1);
+    const state = memory((m) => {
+      admitted(m, predecessor, T0 - 100_000);
+      admitted(m, deferred);
+      m.entries['1'].speculativeConflict = { baseSha: MAIN, prefix: [{ pr: 2, headSha: predecessor.headSha }] };
+    });
+    const result = step(world({ prs: [deferred, predecessor], memory: state, switches: { queueEnabled: true, grokKill: 'on' } }));
+    expect(result.actions).toContainEqual(expect.objectContaining({ kind: 'buildBatch', prs: [1] }));
+    expect(result.memory.entries['1'].speculativeConflict).toBeUndefined();
+  });
+
+  it('records regained readiness before checking a speculative conflict', () => {
+    const predecessor = pr(1);
+    const deferred = pr(2);
+    const state = memory((m) => {
+      admitted(m, predecessor);
+      admitted(m, deferred);
+      m.batches = [batch('b-0001', predecessor)];
+      m.entries['2'].speculativeConflict = { baseSha: MAIN, prefix: [{ pr: 1, headSha: predecessor.headSha }] };
+    });
+    const pending = pr(2, { checks: { ...deferred.checks, CLA: 'pending' } });
+    const paused = step(world({ prs: [predecessor, pending], memory: state }));
+    expect(paused.memory.entries['2'].readySince).toBeNull();
+
+    const resumed = step(world({
+      prs: [predecessor, deferred], memory: paused.memory,
+      switches: { queueEnabled: true, grokKill: 'on' },
+    }));
+    expect(resumed.memory.entries['2'].readySince).toBe(T0);
+    expect(resumed.actions).toContainEqual(expect.objectContaining({
+      kind: 'queueCheck', pr: 2, title: 'Waiting: merge conflict with queue prefix (#1)',
+    }));
+  });
 });
 
 describe('plan transition fixtures', () => {

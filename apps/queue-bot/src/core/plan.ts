@@ -85,9 +85,19 @@ export function step(world: World): StepResult {
   }
 
   queued.sort((a, b) => compareQueued(a, b, ctx.policy, mem));
-  build(ctx, queued, active);
+  const ahead = new Set(inBatch.keys());
+  const runnable = queued.filter((pr) => {
+    const conflict = speculativeConflictTitle(ctx, pr, ahead);
+    if (conflict) {
+      display.set(pr.number, { status: 'waiting', title: conflict });
+      return false;
+    }
+    ahead.add(pr.number);
+    return true;
+  });
+  build(ctx, runnable, active);
   const waitingInLine: PrState[] = [];
-  for (const pr of queued) {
+  for (const pr of runnable) {
     const slot = active.findIndex((b) => b.entries.some((e) => e.pr === pr.number));
     if (slot >= 0) display.set(pr.number, testingDisplay(ctx, active[slot], slot, pr.number));
     else waitingInLine.push(pr);
@@ -179,9 +189,6 @@ function candidate(ctx: PlanContext, pr: PrState): Display | 'queued' {
   if (e.ejectedHead === pr.headSha) {
     return { status: 'waiting', title: `${note ?? 'Ejected'}. Push a fix to requeue` };
   }
-
-  const conflict = speculativeConflictTitle(ctx, pr, e);
-  if (conflict) return { status: 'waiting', title: conflict };
 
   if (e.readySince === null) {
     e.readySince = world.now;

@@ -51,7 +51,7 @@ export interface PrState {
   reviewPostedAtHead: boolean;
   /** Changed paths, for singleton (ceilings), workflow-change and release rules. */
   changesFiles: string[];
-  /** Latest unmarked maintainer `/queue approve-workflows` at `headSha`, or null (a push voids it). */
+  /** Latest unmarked maintainer `/queue approve-workflows` and any verified successor head, or null. */
   workflowApproval: WorkflowApproval | null;
   /** Recent PR commits carrying `Grok-Bot-Run:` (last 24 h), counted by `budgets.ts`; undefined means none read. */
   grokCommits?: GrokCommit[];
@@ -72,6 +72,9 @@ export interface WorkflowApproval {
   by: string;
   /** PR head sha when the comment was made. */
   atHeadSha: string;
+  commentId?: number | null;
+  /** A newer head verified to have the same workflow content. */
+  verifiedHeadSha?: string;
   /** Value of the hidden `grok-bot-run` marker, or null for an unmarked comment. */
   grokRun: string | null;
 }

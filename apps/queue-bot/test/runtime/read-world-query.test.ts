@@ -116,7 +116,7 @@ describe('workflow approval and comment heads', () => {
   it('binds the latest /queue approve-workflows to the head only when it came after that head was pushed', () => {
     // The fixture head was pushed (first check suite) at 10:00.
     const after = rawPr(4, { comments: { nodes: [comment(1, '/queue approve-workflows', '2026-12-01T10:05:00Z')] } });
-    expect(workflowApproval(after, 0)).toEqual({ by: 'louistrue', atHeadSha: after.headRefOid, grokRun: null });
+    expect(workflowApproval(after, 0)).toEqual({ by: 'louistrue', atHeadSha: after.headRefOid, grokRun: null, commentId: 1 });
     const before = rawPr(4, { comments: { nodes: [comment(1, '/queue approve-workflows', '2026-12-01T09:55:00Z')] } });
     expect(workflowApproval(before, 0)?.atHeadSha).toBe('');
   });

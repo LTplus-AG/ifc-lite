@@ -92,7 +92,8 @@ animate();
 Renderer integrations can opt into the experimental floating-point scene target
 with `new Renderer(canvas, { rasterHdr: true })`. It resolves scene colour to
 the SDR canvas before screen-space effects. The scene retains its current
-display-encoded shading, and the built-in viewer uses the direct canvas path.
+display-encoded shading, and the built-in viewer uses the direct canvas path
+unless it is opened with `?perf.rasterHdr=1`, a qualification flag.
 The floating-point target adds approximately 24 bytes per drawing-buffer pixel
 with 4× MSAA, or 8 bytes per pixel with single-sample rendering. See
 `renderer.getRenderTargetBytes()` for the allocation estimate.

@@ -273,6 +273,8 @@ fn an_element_with_two_same_name_sets_is_named_when_the_later_relation_is_wrappe
 fn a_property_set_whose_members_are_the_same_still_unifies() {
     let (out, warnings) = merge(&pair(with_pset("a", "a", 20), with_pset("b", "a", 21)), &ifc4());
     assert_eq!(lines_of(&out, "IFCPROPERTYSET").len(), 1, "{out}");
+    assert_eq!(lines_of(&out, "IFCPROPERTYSINGLEVALUE").len(), 1, "orphaned member from model b must be withheld:\n{out}");
+    assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
     assert!(warnings.is_empty(), "{warnings:?}");
 }
 
@@ -324,8 +326,8 @@ fn wall_typed(tag: &str, value: &str, members: &str, extra: &[String]) -> Vec<St
     lines
 }
 
-fn kept_type(warnings: &[String]) -> Vec<&str> {
-    warnings.iter().map(String::as_str).filter(|w| w.contains("keep the first model's type")).collect()
+fn took_type(warnings: &[String]) -> Vec<&str> {
+    warnings.iter().map(String::as_str).filter(|w| w.contains("take a later model's edited type")).collect()
 }
 
 /// The re-stamped wall type's id and GlobalId.
@@ -347,18 +349,16 @@ fn a_wall_type_is_restamped_with_its_edited_property_set_so_the_set_is_not_orpha
     assert!(!set.contains(&format!("'{}'", guid("tpset"))), "{set}");
     let member = set.rsplit("(#").next().unwrap().trim_end_matches("));");
     assert!(out.contains(&format!("#{member}=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('changed'),$);")), "{out}");
-    // The wall unified, and IsTypedBy is SET [0:1]: it keeps one typing relation, the first model's (#5471).
-    let original = types.iter().find(|l| l.contains(&format!("'{}'", guid("walltype")))).unwrap();
-    let original = original.split('=').next().unwrap();
-    let typing: Vec<&str> =
-        lines_of(&out, "IFCRELDEFINESBYTYPE").into_iter().filter(|l| l.contains("(#6)")).collect();
-    assert!(typing.len() == 1 && typing[0].ends_with(&format!(",{original});")), "{out}");
+    // The wall unified, and IsTypedBy is SET [0:1] (#5471): it keeps one typing relation, B's to the
+    // edited type (#12741). A's relation typed only the wall, so it is not written.
+    let typing = lines_of(&out, "IFCRELDEFINESBYTYPE");
+    assert!(typing.len() == 1 && typing[0].ends_with(&format!(",(#6),{edited_id});")), "{out}");
     assert_eq!(warnings, vec![format!(
         "2 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): {}, {}",
         guid("tpset"), guid("walltype"),
     ), format!(
-        // B's typing relation was dropped by that claim, so the wall is not typed by the edited type: said so.
-        "1 occurrence(s) keep the first model's type over a later model's edited type (#12648): wall {} not typed by {} from model b",
+        // The wall changed type: said so.
+        "1 occurrence(s) take a later model's edited type over an earlier model's type (#12648): wall {} typed by {} from model b",
         guid("wall"), edited_guid,
     )]);
 }
@@ -372,27 +372,28 @@ fn a_new_column_stays_typed_by_the_edited_type_and_only_the_unified_wall_is_name
     let column_id = lines_of(&out, "IFCCOLUMN")[0].split('=').next().unwrap();
     let typing_edited: Vec<&str> =
         lines_of(&out, "IFCRELDEFINESBYTYPE").into_iter().filter(|l| l.ends_with(&format!(",{edited_id});"))).collect();
-    assert!(typing_edited.len() == 1 && typing_edited[0].contains(&format!(",({column_id}),")), "{out}");
-    assert_eq!(kept_type(&warnings), vec![format!(
-        "1 occurrence(s) keep the first model's type over a later model's edited type (#12648): wall {} not typed by {edited_guid} from model b",
+    assert!(typing_edited.len() == 1 && typing_edited[0].contains(&format!(",(#6,{column_id}),")), "{out}");
+    assert_eq!(took_type(&warnings), vec![format!(
+        "1 occurrence(s) take a later model's edited type over an earlier model's type (#12648): wall {} typed by {edited_guid} from model b",
         guid("wall"),
     )]);
 }
 
 #[test]
-fn the_model_whose_typing_rel_was_dropped_is_named_and_an_occurrence_counts_once() {
-    // C repeats B's edit, so its type unifies onto B's re-stamped copy, and both later rels lose the wall.
+fn the_model_whose_typing_rel_types_the_wall_is_named_and_an_occurrence_counts_once() {
+    // C repeats B's edit, so its type unifies onto B's re-stamped copy: B's rel types the wall, C's repeats it.
     let files: Vec<(String, String)> = [("a", "a"), ("b", "changed"), ("c", "changed")]
         .iter()
         .map(|&(id, value)| (id.to_owned(), file("IFC4", &wall_typed(id, value, "#6", &[]))))
         .collect();
     let (out, warnings) = merge(&files, &ifc4());
     assert_eq!(lines_of(&out, "IFCWALLTYPE").len(), 2, "{out}");
-    let (_, edited_guid) = edited_type(&out);
-    let entry = |label: &str| format!("wall {} not typed by {edited_guid} from model {label}", guid("wall"));
-    assert_eq!(kept_type(&warnings), vec![format!(
-        "1 occurrence(s) keep the first model's type over a later model's edited type (#12648): {}; {}",
-        entry("b"), entry("c"),
+    let (edited_id, edited_guid) = edited_type(&out);
+    let typing = lines_of(&out, "IFCRELDEFINESBYTYPE");
+    assert!(typing.len() == 1 && typing[0].ends_with(&format!(",(#6),{edited_id});")), "{out}");
+    assert_eq!(took_type(&warnings), vec![format!(
+        "1 occurrence(s) take a later model's edited type over an earlier model's type (#12648): wall {} typed by {edited_guid} from model b",
+        guid("wall"),
     )]);
 }
 
@@ -671,7 +672,19 @@ fn a_cyclic_complex_property_and_an_edited_complex_quantity_are_handled_safely()
     };
     let (out, warnings) = merge(&pair(cyclic("a", 20, 21), cyclic("b", 50, 51)), &ifc4());
     assert_eq!(lines_of(&out, "IFCPROPERTYSET").len(), 1, "{out}");
+    assert_eq!(lines_of(&out, "IFCCOMPLEXPROPERTY").len(), 2, "the later cycle has no owner left (#12718):\n{out}");
+    assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
     assert_eq!(warnings, Vec::<String>::new());
+    // A cycle another written set still names is kept whole.
+    let mut named = cyclic("b", 50, 51);
+    named.extend([
+        format!("#35=IFCPROPERTYSET('{}',$,'Pset_Live',$,(#50));", guid("psetlive")),
+        format!("#36=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#7),#35);", guid("rlive")),
+    ]);
+    let (live, _) = merge(&pair(cyclic("a", 20, 21), named), &ifc4());
+    assert_eq!(lines_of(&live, "IFCPROPERTYSET").len(), 2, "{live}");
+    assert_eq!(lines_of(&live, "IFCCOMPLEXPROPERTY").len(), 4, "{live}");
+    assert!(dangling(&live).is_empty(), "{:?}\n{live}", dangling(&live));
 
     let qto_guid = guid("qtocomplex");
     let with_qto = |tag: &str, length: &str| {
@@ -868,8 +881,8 @@ fn duplicate_typing_rel_for_same_edited_type_strips_without_false_warning() {
     assert_eq!(lines_of(&out, "IFCWALLTYPE").len(), 2, "{out}");
     assert_eq!(lines_of(&out, "IFCRELDEFINESBYTYPE").len(), 2, "C's duplicate typing rel is stripped: {out}");
     assert!(
-        !stats.warnings.iter().any(|w| w.contains("not typed by")),
-        "same-type duplicate rel must not emit a false 'not typed by' warning: {:?}",
+        took_type(&stats.warnings).is_empty(),
+        "same-type duplicate rel must not emit a false retype warning: {:?}",
         stats.warnings
     );
 }
@@ -1175,8 +1188,8 @@ fn records_winning_relating_type_with_leading_comment_trivia_without_false_warni
     assert_eq!(lines_of(&out, "IFCWALLTYPE").len(), 2, "{out}");
     assert_eq!(lines_of(&out, "IFCRELDEFINESBYTYPE").len(), 2, "{out}");
     assert!(
-        !stats.warnings.iter().any(|w| w.contains("not typed by")),
-        "commented winning RelatingType must not emit a false 'not typed by' warning: {:?}",
+        took_type(&stats.warnings).is_empty(),
+        "commented winning RelatingType must not emit a false retype warning: {:?}",
         stats.warnings
     );
 }
@@ -1211,6 +1224,10 @@ fn folds_into_and_strips_hidden_members_from_comment_prefixed_relationship_lists
     assert!(folded_rels[0].contains(&format!("/* members */(#{fold_wall1_id},#{wall2_id})")), "{}", folded_rels[0]);
     assert!(dangling(&folded_out).is_empty(), "{:?}\n{folded_out}", dangling(&folded_out));
 
+    // B's edited type takes the wall from A's comment-prefixed rel, which keeps the door (#12741).
+    let mut strip_a = fold_a.clone();
+    *strip_a.last_mut().unwrap() =
+        format!("#41 /* owner */ =IFCRELDEFINESBYTYPE('{}',$,$,$,/* members */(#6,#7),/* type */#40);", guid("rdtcfa"));
     let mut strip_b = building("b", &Building::default());
     strip_b.extend([
         format!("#10=IFCWALL('{w2_guid}',$,'Wall 2',$,$,$,$,'W-2',.STANDARD.);"),
@@ -1218,25 +1235,25 @@ fn folds_into_and_strips_hidden_members_from_comment_prefixed_relationship_lists
         format!("#40=IFCWALLTYPE('{wt_guid}',$,'WT B',$,$,$,$,$,$,.STANDARD.);"),
         format!("#41=IFCRELDEFINESBYTYPE('{}',$,$,$,/* members */(#6,#10),#40);", guid("rdtsb")),
     ]);
-    let (strip_out, _) = merge(&pair(fold_a.clone(), strip_b), &ifc4());
+    let (strip_out, _) = merge(&pair(strip_a, strip_b), &ifc4());
     let strip_rels = lines_of(&strip_out, "IFCRELDEFINESBYTYPE");
     assert_eq!(strip_rels.len(), 2, "{strip_out}");
-    let b_rel = strip_rels.iter().find(|l| l.contains(&guid("rdtsb"))).unwrap();
-    let wall1_line = lines_of(&strip_out, "IFCWALL").into_iter().find(|l| l.contains(&guid("wall"))).unwrap();
-    let wall1_id: String = wall1_line[1..].chars().take_while(|c| c.is_ascii_digit()).collect();
+    let rel_of = |rel: &str| *strip_rels.iter().find(|l| l.contains(&guid(rel))).unwrap();
     let b_wall2_line = lines_of(&strip_out, "IFCWALL").into_iter().find(|l| l.contains(&w2_guid)).unwrap();
     let b_wall2_id: String = b_wall2_line[1..].chars().take_while(|c| c.is_ascii_digit()).collect();
-    assert!(b_rel.contains(&format!("/* members */(#{b_wall2_id})")), "{b_rel}");
-    assert!(!b_rel.contains(&format!("#{wall1_id}")), "{b_rel}");
+    assert!(rel_of("rdtcfa").contains("/* members */(#7)"), "{strip_out}");
+    assert!(rel_of("rdtsb").contains(&format!("/* members */(#6,#{b_wall2_id})")), "{strip_out}");
 
     let mut strip_all_b = building("b", &Building::default());
     strip_all_b.extend([
         format!("#40=IFCWALLTYPE('{wt_guid}',$,'WT B',$,$,$,$,$,$,.STANDARD.);"),
         format!("#41=IFCRELDEFINESBYTYPE('{}',$,$,$,/* members */(#6),#40);", guid("rdtsall")),
     ]);
+    // A's comment-prefixed rel typed only the wall, so it is not written, nor a blank line in its place.
     let (all_out, _) = merge(&pair(fold_a, strip_all_b), &ifc4());
-    assert_eq!(lines_of(&all_out, "IFCRELDEFINESBYTYPE").len(), 1, "{all_out}");
-    assert!(!all_out.contains(&guid("rdtsall")), "{all_out}");
+    let all_rels = lines_of(&all_out, "IFCRELDEFINESBYTYPE");
+    assert!(all_rels.len() == 1 && all_rels[0].contains(&guid("rdtsall")), "{all_out}");
+    assert!(!all_out.contains("\n\n") && dangling(&all_out).is_empty(), "{all_out}");
 }
 
 #[test]
@@ -1374,7 +1391,7 @@ fn keeps_types_apart_when_has_property_sets_carries_non_dollar_property_referenc
 }
 
 #[test]
-fn releases_untyped_warnings_when_losing_typing_rel_is_omitted_by_upgrade_pruning() {
+fn a_later_typing_rel_that_loses_a_pruned_member_still_takes_the_wall() {
     let wt_guid = guid("walltypeom");
     let wall = guid("wall");
     let building_2x3 = |tag: &str| vec![
@@ -1411,11 +1428,13 @@ fn releases_untyped_warnings_when_losing_typing_rel_is_omitted_by_upgrade_prunin
         .collect();
     let (out, warnings) = merge(&files, &ifc4());
     assert_eq!(lines_of(&out, "IFCWALLTYPE").len(), 2, "{out}");
-    assert_eq!(lines_of(&out, "IFCRELDEFINESBYTYPE").len(), 1, "{out}");
-    assert!(
-        !warnings.iter().any(|w| w.contains("not typed by")),
-        "omitted typing rel must not emit 'not typed by' warning: {warnings:?}"
-    );
+    // Pruning takes the grid out of B's rel; B's rel still takes the wall from A's (#12741).
+    let edited = lines_of(&out, "IFCWALLTYPE").into_iter().find(|l| !l.contains(&wt_guid)).expect("edited type");
+    let (edited_id, edited_guid) = (edited.split('=').next().unwrap(), edited.split('\'').nth(1).unwrap());
+    let typing = lines_of(&out, "IFCRELDEFINESBYTYPE");
+    assert!(typing.len() == 1 && typing[0].contains(&guid("rdtomb")) && typing[0].ends_with(&format!(",(#6),{edited_id});")), "{out}");
+    assert_eq!(took_type(&warnings).len(), 1, "{warnings:?}");
+    assert!(took_type(&warnings)[0].contains(&format!("wall {wall} typed by {edited_guid} from model b")), "{warnings:?}");
     assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
 }
 
@@ -1479,6 +1498,391 @@ fn retracts_kept_apart_headline_counts_and_guids_when_omitted_by_upgrade_pruning
 }
 
 #[test]
+fn withholds_orphaned_members_of_unified_sets_while_keeping_shared_and_selected_members_12718() {
+    // 1. Unified IfcPropertySet with nested IfcComplexProperty drops both complex and leaf orphans.
+    let complex_pset = |tag: &str| {
+        let mut lines = building(tag, &Building::default());
+        lines.extend([
+            "#20=IFCPROPERTYSINGLEVALUE('Leaf',$,IFCLABEL('v1'),$);".into(),
+            "#21=IFCCOMPLEXPROPERTY('Group',$,'Usage',(#20));".into(),
+            format!("#30=IFCPROPERTYSET('{}',$,'Pset_Complex',$,(#21));", guid("psetcmplx")),
+            format!("#31=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#6),#30);", guid(&format!("rdc{tag}"))),
+        ]);
+        lines
+    };
+    let (complex_out, _) = merge(&pair(complex_pset("a"), complex_pset("b")), &ifc4());
+    assert_eq!(lines_of(&complex_out, "IFCPROPERTYSET").len(), 1, "{complex_out}");
+    assert_eq!(lines_of(&complex_out, "IFCCOMPLEXPROPERTY").len(), 1, "{complex_out}");
+    assert_eq!(lines_of(&complex_out, "IFCPROPERTYSINGLEVALUE").len(), 1, "{complex_out}");
+    assert!(dangling(&complex_out).is_empty(), "{:?}\n{complex_out}", dangling(&complex_out));
+
+    // 2. Unified IfcElementQuantity with nested IfcPhysicalComplexQuantity drops orphaned quantities.
+    let qto_set = |tag: &str| {
+        let mut lines = building(tag, &Building::default());
+        lines.extend([
+            "#20=IFCQUANTITYLENGTH('Width',$,$,1.5,$);".into(),
+            "#21=IFCPHYSICALCOMPLEXQUANTITY('Sub',$,(#20),'Part',$,$);".into(),
+            format!("#30=IFCELEMENTQUANTITY('{}',$,'Qto_Own',$,$,(#21));", guid("qtoown")),
+            format!("#31=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#6),#30);", guid(&format!("rdq{tag}"))),
+        ]);
+        lines
+    };
+    let (qto_out, _) = merge(&pair(qto_set("a"), qto_set("b")), &ifc4());
+    assert_eq!(lines_of(&qto_out, "IFCELEMENTQUANTITY").len(), 1, "{qto_out}");
+    assert_eq!(lines_of(&qto_out, "IFCPHYSICALCOMPLEXQUANTITY").len(), 1, "{qto_out}");
+    assert_eq!(lines_of(&qto_out, "IFCQUANTITYLENGTH").len(), 1, "{qto_out}");
+    assert!(dangling(&qto_out).is_empty(), "{:?}\n{qto_out}", dangling(&qto_out));
+
+    // 3. A member shared with a surviving property set stays written.
+    let mut shared_b = with_pset("b", "a", 20);
+    shared_b.extend([
+        format!("#35=IFCPROPERTYSET('{}',$,'Pset_Other',$,(#20));", guid("psetother")),
+        format!("#36=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#7),#35);", guid("rdpother")),
+    ]);
+    let (shared_out, _) = merge(&pair(with_pset("a", "a", 20), shared_b), &ifc4());
+    assert_eq!(lines_of(&shared_out, "IFCPROPERTYSET").len(), 2, "{shared_out}");
+    assert_eq!(lines_of(&shared_out, "IFCPROPERTYSINGLEVALUE").len(), 2, "{shared_out}");
+    assert!(dangling(&shared_out).is_empty(), "{:?}\n{shared_out}", dangling(&shared_out));
+    // Each set names its own model's member: a count would not see `Pset_Other` pointing at model a's.
+    let member_of = |name: &str| {
+        let set = lines_of(&shared_out, "IFCPROPERTYSET").into_iter().find(|line| line.contains(&format!("'{name}'"))).expect(name);
+        set.rsplit_once("(#").and_then(|(_, tail)| tail.split_once(')')).map(|(id, _)| id.to_string()).expect(set)
+    };
+    let (own, other) = (member_of("Pset_Own"), member_of("Pset_Other"));
+    assert_ne!(own, other, "{shared_out}");
+    for id in [&own, &other] {
+        assert!(shared_out.lines().any(|line| line.starts_with(&format!("#{id}=IFCPROPERTYSINGLEVALUE("))), "#{id} in\n{shared_out}");
+    }
+
+    // 4. An explicitly selected member survives even when its owning property set unifies.
+    let a_str = file("IFC4", &with_pset("a", "a", 20));
+    let b_str = file("IFC4", &with_pset("b", "a", 20));
+    let (selected_out, _) = export_merged_models(
+        &[
+            MergedModel { content: a_str.as_bytes(), id: "a".into(), included: None },
+            MergedModel { content: b_str.as_bytes(), id: "b".into(), included: Some(vec![1, 4, 5, 6, 7, 8, 20, 30, 31]) },
+        ],
+        &ifc4(),
+    );
+    assert_eq!(lines_of(&selected_out, "IFCPROPERTYSET").len(), 1, "{selected_out}");
+    assert_eq!(lines_of(&selected_out, "IFCPROPERTYSINGLEVALUE").len(), 2, "{selected_out}");
+    assert!(dangling(&selected_out).is_empty(), "{:?}\n{selected_out}", dangling(&selected_out));
+
+    // 5. A set naming a non-unit record through IfcPropertyReferenceValue is unverified even when equal: kept apart, nothing withheld.
+    let ref_set = |tag: &str| {
+        let mut lines = building(tag, &Building::default());
+        lines.extend([
+            "#50=IFCMATERIAL('Paint',$,$);".into(),
+            "#20=IFCPROPERTYREFERENCEVALUE('Finish',$,$,#50);".into(),
+            "#21=IFCCOMPLEXPROPERTY('Group',$,'Usage',(#20));".into(),
+            format!("#30=IFCPROPERTYSET('{}',$,'Pset_Ref',$,(#21));", guid("psetref")),
+            format!("#31=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#6),#30);", guid(&format!("rdr{tag}"))),
+        ]);
+        lines
+    };
+    let (ref_out, _) = merge(&pair(ref_set("a"), ref_set("b")), &ifc4());
+    for ty in ["IFCPROPERTYSET", "IFCCOMPLEXPROPERTY", "IFCPROPERTYREFERENCEVALUE", "IFCMATERIAL"] {
+        assert_eq!(lines_of(&ref_out, ty).len(), 2, "{ty}:\n{ref_out}");
+    }
+    assert!(dangling(&ref_out).is_empty(), "{:?}\n{ref_out}", dangling(&ref_out));
+}
+
+#[test]
+fn re_stamps_the_second_of_two_identical_local_copies_without_warning() {
+    let mut b = building("b", &Building::default());
+    b.push(format!("#9=IFCWALL('{}',$,'Wall',$,$,$,$,'W-1',.STANDARD.);", guid("wall")));
+    let (out, warnings) = merge(&pair(building("a", &Building::default()), b), &ifc4());
+    let walls = lines_of(&out, "IFCWALL");
+    assert_eq!(walls.len(), 2, "{out}");
+    let guids: Vec<&str> = walls.iter().map(|l| {
+        let start = l.find('\'').unwrap() + 1;
+        &l[start..start + 22]
+    }).collect();
+    assert_eq!(guids.iter().copied().collect::<std::collections::HashSet<_>>().len(), 2, "{guids:?}");
+    assert_eq!(guids.iter().filter(|&&g| g == guid("wall")).count(), 1, "{guids:?}");
+    assert_eq!(warnings, Vec::<String>::new());
+    assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
+}
+
+#[test]
+fn follows_source_order_for_first_local_when_express_ids_are_out_of_order() {
+    let a = building("a", &Building::default());
+    let base_b = building("b", &Building::default());
+
+    // Case 1: #9 (edited) precedes #6 (identical) in source bytes -> #9 kept apart, #6 re-stamped -> 3 walls.
+    let mut b_edited_first = base_b[..5].to_vec();
+    b_edited_first.push(format!("#9=IFCWALL('{}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);", guid("wall")));
+    b_edited_first.push(format!("#6=IFCWALL('{}',$,'Wall',$,$,$,$,'W-1',.STANDARD.);", guid("wall")));
+    b_edited_first.extend_from_slice(&base_b[6..]);
+    let (edited_out, edited_w) = merge(&pair(a.clone(), b_edited_first), &ifc4());
+    let edited_walls = lines_of(&edited_out, "IFCWALL");
+    assert_eq!(edited_walls.len(), 3, "{edited_out}");
+    assert_eq!(edited_walls.iter().filter(|l| l.contains("'Wall (edited)'")).count(), 1, "{edited_out}");
+    let edited_guids: Vec<&str> = edited_walls.iter().map(|l| {
+        let start = l.find('\'').unwrap() + 1;
+        &l[start..start + 22]
+    }).collect();
+    assert_eq!(edited_guids.iter().copied().collect::<std::collections::HashSet<_>>().len(), 3, "{edited_guids:?}");
+    assert_eq!(edited_guids.iter().filter(|&&g| g == guid("wall")).count(), 1, "{edited_guids:?}");
+    assert_eq!(edited_w, vec![format!(
+        "1 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): {}",
+        guid("wall"),
+    )]);
+
+    // Case 2: #9 (identical) precedes #6 (edited) in source bytes -> #9 unifies, #6 kept apart -> 2 walls.
+    let mut b_identical_first = base_b[..5].to_vec();
+    b_identical_first.push(format!("#9=IFCWALL('{}',$,'Wall',$,$,$,$,'W-1',.STANDARD.);", guid("wall")));
+    b_identical_first.push(format!("#6=IFCWALL('{}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);", guid("wall")));
+    b_identical_first.extend_from_slice(&base_b[6..]);
+    let (id_out, id_w) = merge(&pair(a.clone(), b_identical_first), &ifc4());
+    let id_walls = lines_of(&id_out, "IFCWALL");
+    assert_eq!(id_walls.len(), 2, "{id_out}");
+    assert_eq!(id_walls.iter().filter(|l| l.contains("'Wall (edited)'")).count(), 1, "{id_out}");
+    let id_guids: Vec<&str> = id_walls.iter().map(|l| {
+        let start = l.find('\'').unwrap() + 1;
+        &l[start..start + 22]
+    }).collect();
+    assert_eq!(id_guids.iter().copied().collect::<std::collections::HashSet<_>>().len(), 2, "{id_guids:?}");
+    assert_eq!(id_guids.iter().filter(|&&g| g == guid("wall")).count(), 1, "{id_guids:?}");
+    assert_eq!(id_w, vec![format!(
+        "1 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): {}",
+        guid("wall"),
+    )]);
+
+    // Case 3: #9 (identical, in Site B1) precedes #6 (identical, in Site B2) with drop_empty_containers ->
+    // #9 unifies so Site B1 drops, #6 survives so Site B2 stays.
+    let b_two_sites = vec![
+        format!("#1=IFCPROJECT('{}',$,'P',$,$,$,$,$,#3);", guid("pb2")),
+        "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);".into(),
+        "#3=IFCUNITASSIGNMENT((#2));".into(),
+        format!("#4=IFCSITE('{}',$,'Site B1',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);", guid("siteb1")),
+        format!("#5=IFCSITE('{}',$,'Site B2',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);", guid("siteb2")),
+        format!("#10=IFCRELAGGREGATES('{}',$,$,$,#1,(#4,#5));", guid("rab2")),
+        format!("#9=IFCWALL('{}',$,'Wall',$,$,$,$,'W-1',.STANDARD.);", guid("wall")),
+        format!("#6=IFCWALL('{}',$,'Wall',$,$,$,$,'W-1',.STANDARD.);", guid("wall")),
+        format!("#11=IFCRELCONTAINEDINSPATIALSTRUCTURE('{}',$,$,$,(#9),#4);", guid("rcb1")),
+        format!("#12=IFCRELCONTAINEDINSPATIALSTRUCTURE('{}',$,$,$,(#6),#5);", guid("rcb2")),
+    ];
+    let opts = MergedOptions { drop_empty_containers: true, merge_sites: ContainerMergeStrategy::ByName, ..ifc4() };
+    let (dropped_out, _) = merge(&pair(a, b_two_sites), &opts);
+    assert!(!dropped_out.contains(&guid("siteb1")), "{dropped_out}");
+    assert!(dropped_out.contains(&guid("siteb2")), "{dropped_out}");
+    assert_eq!(lines_of(&dropped_out, "IFCWALL").len(), 2, "{dropped_out}");
+    assert!(dangling(&dropped_out).is_empty(), "{:?}\n{dropped_out}", dangling(&dropped_out));
+}
+
+#[test]
+fn keeps_later_site_when_first_model_introduces_a_repeated_global_id_out_of_order() {
+    let dup_guid = guid("dupnew");
+    let a = vec![
+        format!("#1=IFCPROJECT('{}',$,'P',$,$,$,$,$,#3);", guid("pa_dup")),
+        "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);".into(),
+        "#3=IFCUNITASSIGNMENT((#2));".into(),
+        format!("#4=IFCSITE('{}',$,'Site A',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);", guid("sitea_dup")),
+        format!("#5=IFCRELAGGREGATES('{}',$,$,$,#1,(#4));", guid("raa_dup")),
+        format!("#9=IFCWALL('{dup_guid}',$,'Wall 1',$,$,$,$,'W-1',.STANDARD.);"),
+        format!("#6=IFCWALL('{dup_guid}',$,'Wall 2',$,$,$,$,'W-2',.STANDARD.);"),
+        format!("#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('{}',$,$,$,(#9,#6),#4);", guid("rca_dup")),
+    ];
+    let b = vec![
+        format!("#1=IFCPROJECT('{}',$,'P',$,$,$,$,$,#3);", guid("pb_dup")),
+        "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);".into(),
+        "#3=IFCUNITASSIGNMENT((#2));".into(),
+        format!("#4=IFCSITE('{}',$,'Site B',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);", guid("siteb_dup")),
+        format!("#5=IFCRELAGGREGATES('{}',$,$,$,#1,(#4));", guid("rab_dup")),
+        format!("#6=IFCWALL('{dup_guid}',$,'Wall 1',$,$,$,$,'W-1',.STANDARD.);"),
+        format!("#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('{}',$,$,$,(#6),#4);", guid("rcb_dup")),
+    ];
+    let opts = MergedOptions { drop_empty_containers: true, merge_sites: ContainerMergeStrategy::ByName, ..ifc4() };
+    let (out, _) = merge(&pair(a, b), &opts);
+    assert!(out.contains(&guid("siteb_dup")), "{out}");
+    assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
+}
+
+#[test]
+fn orders_intra_model_kept_apart_copies_by_source_order_so_c_unifies_onto_contained_copy() {
+    let a = building("a", &Building::default());
+    let b = vec![
+        format!("#1=IFCPROJECT('{}',$,'P',$,$,$,$,$,#3);", guid("pb_ed2")),
+        "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);".into(),
+        "#3=IFCUNITASSIGNMENT((#2));".into(),
+        format!("#4=IFCSITE('{}',$,'Site B',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);", guid("siteb_ed2")),
+        format!("#5=IFCRELAGGREGATES('{}',$,$,$,#1,(#4));", guid("rab_ed2")),
+        format!("#9=IFCWALL('{}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);", guid("wall")),
+        format!("#6=IFCWALL('{}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);", guid("wall")),
+        format!("#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('{}',$,$,$,(#9),#4);", guid("rcb_ed2")),
+    ];
+    let c = vec![
+        format!("#1=IFCPROJECT('{}',$,'P',$,$,$,$,$,#3);", guid("pc_ed2")),
+        "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);".into(),
+        "#3=IFCUNITASSIGNMENT((#2));".into(),
+        format!("#4=IFCSITE('{}',$,'Site C',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);", guid("sitec_ed2")),
+        format!("#5=IFCRELAGGREGATES('{}',$,$,$,#1,(#4));", guid("rac_ed2")),
+        format!("#6=IFCWALL('{}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);", guid("wall")),
+        format!("#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('{}',$,$,$,(#6),#4);", guid("rcc_ed2")),
+        "#20=IFCPROPERTYSINGLEVALUE('Tag',$,IFCLABEL('fromC'),$);".into(),
+        format!("#30=IFCPROPERTYSET('{}',$,'Pset_FromC',$,(#20));", guid("psetc_ed2")),
+        format!("#31=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#6),#30);", guid("rdpc_ed2")),
+    ];
+    let files: Vec<(String, String)> = [("a", a), ("b", b), ("c", c)]
+        .into_iter()
+        .map(|(id, lines)| (id.to_string(), file("IFC4", &lines)))
+        .collect();
+    let opts = MergedOptions { drop_empty_containers: true, merge_sites: ContainerMergeStrategy::ByName, ..ifc4() };
+    let (out, _) = merge(&files, &opts);
+    assert!(out.contains(&guid("siteb_ed2")), "{out}");
+    assert!(!out.contains(&guid("sitec_ed2")), "{out}");
+    assert_eq!(lines_of(&out, "IFCWALL").len(), 3, "{out}");
+    let site_b_rel = lines_of(&out, "IFCRELCONTAINEDINSPATIALSTRUCTURE").into_iter().find(|l| l.contains(&guid("rcb_ed2"))).unwrap();
+    let open = site_b_rel.find("(#").unwrap() + 1;
+    let close = site_b_rel[open..].find(')').unwrap() + open;
+    let contained_ref = &site_b_rel[open..close];
+    let rdp_c = lines_of(&out, "IFCRELDEFINESBYPROPERTIES").into_iter().find(|l| l.contains(&guid("rdpc_ed2"))).unwrap();
+    assert!(rdp_c.contains(&format!("({contained_ref})")), "C's rel should target {contained_ref}: {rdp_c}\n{out}");
+    assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
+}
+
+#[test]
+fn reserves_a_global_id_a_later_record_of_the_model_writes_so_a_later_model_unifies_onto_it() {
+    let g = guid("dupres");
+    let h = ifc_lite_core::guid::deterministic(&format!("{g}#a")); // the first mint candidate for G in model `a`
+    let site = |tag: &str, name: &str| -> Vec<String> { vec![
+        format!("#1=IFCPROJECT('{}',$,'P',$,$,$,$,$,#3);", guid(&format!("p{tag}_res"))),
+        "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);".into(),
+        "#3=IFCUNITASSIGNMENT((#2));".into(),
+        format!("#4=IFCSITE('{}',$,'{name}',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);", guid(&format!("site{tag}_res"))),
+        format!("#5=IFCRELAGGREGATES('{}',$,$,$,#1,(#4));", guid(&format!("ra{tag}_res"))),
+    ] };
+    let mut a = site("a", "Site A");
+    a.extend([
+        format!("#6=IFCWALL('{g}',$,'Wall 1',$,$,$,$,'W-1',.STANDARD.);"),
+        format!("#9=IFCWALL('{g}',$,'Wall 2',$,$,$,$,'W-2',.STANDARD.);"),
+        format!("#10=IFCWALL('{h}',$,'Wall 3',$,$,$,$,'W-3',.STANDARD.);"),
+        format!("#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('{}',$,$,$,(#6,#9,#10),#4);", guid("rca_res")),
+    ]);
+    let mut b = site("b", "Site B");
+    b.extend([
+        format!("#6=IFCWALL('{h}',$,'Wall 3',$,$,$,$,'W-3',.STANDARD.);"),
+        format!("#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('{}',$,$,$,(#6),#4);", guid("rcb_res")),
+    ]);
+    for drop_empty_containers in [false, true] {
+        let opts = MergedOptions { drop_empty_containers, merge_sites: ContainerMergeStrategy::ByName, ..ifc4() };
+        let (out, warnings) = merge(&pair(a.clone(), b.clone()), &opts);
+        let walls = lines_of(&out, "IFCWALL");
+        assert_eq!(walls.len(), 3, "{out}"); // B's 'Wall 3' unifies onto A's #10
+        let guid_named = |name: &str| {
+            let line = walls.iter().find(|l| l.contains(&format!("'{name}'"))).unwrap();
+            ifc_lite_export::leading_rooted_global_id(line.as_bytes()).unwrap()
+        };
+        assert_eq!(guid_named("Wall 1"), g);
+        assert_eq!(guid_named("Wall 3"), h);
+        assert!(![g.as_str(), h.as_str()].contains(&guid_named("Wall 2").as_str()), "{out}");
+        assert_eq!(warnings, Vec::<String>::new());
+        assert_eq!(out.contains(&guid("siteb_res")), !drop_empty_containers, "{out}");
+        assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
+    }
+}
+
+#[test]
+fn re_stamps_repeated_copies_in_source_order_so_a_later_repeat_binds_to_the_same_copy() {
+    // Twin of the TypeScript test of the same name (#12719).
+    let w = guid("wall");
+    let (j, k) = (ifc_lite_core::guid::deterministic(&format!("{w}#b")), ifc_lite_core::guid::deterministic(&format!("{w}#b#0")));
+    let site = |tag: &str, walls: &[String]| -> Vec<String> {
+        let ids: Vec<&str> = walls.iter().map(|l| &l[..l.find('=').unwrap()]).collect();
+        let mut lines = vec![
+            format!("#1=IFCPROJECT('{}',$,'P',$,$,$,$,$,#3);", guid(&format!("p{tag}_ord"))),
+            "#2=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);".into(),
+            "#3=IFCUNITASSIGNMENT((#2));".into(),
+            format!("#4=IFCSITE('{}',$,'Site {tag}',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);", guid(&format!("site{tag}_ord"))),
+            format!("#5=IFCRELAGGREGATES('{}',$,$,$,#1,(#4));", guid(&format!("ra{tag}_ord"))),
+        ];
+        lines.extend(walls.iter().cloned());
+        lines.push(format!("#8=IFCRELCONTAINEDINSPATIALSTRUCTURE('{}',$,$,$,({}),#4);", guid(&format!("rc{tag}_ord")), ids.join(",")));
+        lines
+    };
+    let wall = |id: u32, gid: &str, name: &str| format!("#{id}=IFCWALL('{gid}',$,'{name}',$,$,$,$,'W-1',.STANDARD.);");
+    // B lists #9 (X) before #6 (Y), both repeating A's wall: X is re-stamped J and Y is re-stamped K.
+    let b = site("b", &[wall(9, &w, "Wall X"), wall(6, &w, "Wall Y"), wall(10, &guid("h_ord"), "Other")]);
+    for (repeated, name) in [(&k, "Wall Y"), (&j, "Wall X")] {
+        let files: Vec<(String, String)> = [("a", building("a", &Building::default())), ("b", b.clone()), ("c", site("c", &[wall(6, repeated, name)]))]
+            .into_iter()
+            .map(|(id, lines)| (id.to_string(), file("IFC4", &lines)))
+            .collect();
+        for drop_empty_containers in [false, true] {
+            let opts = MergedOptions { drop_empty_containers, merge_sites: ContainerMergeStrategy::ByName, ..ifc4() };
+            let (out, _) = merge(&files, &opts);
+            let walls = lines_of(&out, "IFCWALL");
+            let guid_named = |n: &str| -> Vec<String> {
+                walls.iter().filter(|l| l.contains(&format!("'{n}'"))).map(|l| ifc_lite_export::leading_rooted_global_id(l.as_bytes()).unwrap()).collect()
+            };
+            assert_eq!(guid_named("Wall X"), [j.as_str()], "{out}");
+            assert_eq!(guid_named("Wall Y"), [k.as_str()], "{out}");
+            assert_eq!(walls.len(), 4, "{out}"); // C's wall unifies onto B's copy carrying its GlobalId
+            assert_eq!(out.contains(&guid("sitec_ord")), !drop_empty_containers, "{out}");
+            assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
+        }
+    }
+}
+
+#[test]
+fn re_stamps_a_relationship_and_a_wall_repeating_a_global_id_in_source_order() {
+    // Twin of the TypeScript test of the same name (#12719).
+    let w = guid("wall");
+    let (j, k) = (ifc_lite_core::guid::deterministic(&format!("{w}#b")), ifc_lite_core::guid::deterministic(&format!("{w}#b#0")));
+    let rel = |id: u32, wall: u32| format!("#{id}=IFCRELASSOCIATESMATERIAL('{w}',$,$,$,(#{wall}),#10);");
+    let wall = |id: u32| format!("#{id}=IFCWALL('{w}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);");
+    let material = "#10=IFCMATERIAL('M',$,$);".to_string();
+    let head: Vec<String> = building("b", &Building::default())[..5].to_vec();
+    // An aggregation carrying the same GlobalId that names only an empty, dropped site: withheld, so it takes no mint.
+    let withheld = [
+        format!("#11=IFCSITE('{}',$,'Site B',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);", guid("siteb_rel")),
+        format!("#12=IFCRELAGGREGATES('{w}',$,$,$,#1,(#11));"),
+    ];
+    // Source order rel, wall, material: with ascending ids, with the rel's id above the wall's, and behind a withheld rel.
+    for (tail, drop_empty_containers) in [
+        (vec![rel(6, 9), wall(9), material.clone()], false),
+        (vec![rel(9, 6), wall(6), material.clone()], false),
+        (withheld.iter().cloned().chain([rel(6, 9), wall(9), material.clone()]).collect(), true),
+    ] {
+        let b: Vec<String> = head.iter().cloned().chain(tail).collect();
+        let opts = MergedOptions { drop_empty_containers, merge_sites: ContainerMergeStrategy::ByName, ..ifc4() };
+        let (out, _) = merge(&pair(building("a", &Building::default()), b), &opts);
+        let guid_of = |l: &&str| ifc_lite_export::leading_rooted_global_id(l.as_bytes()).unwrap();
+        assert_eq!(lines_of(&out, "IFCRELASSOCIATESMATERIAL").iter().map(guid_of).collect::<Vec<_>>(), [j.as_str()], "{out}");
+        let edited: Vec<String> = lines_of(&out, "IFCWALL").iter().filter(|l| l.contains("'Wall (edited)'")).map(guid_of).collect();
+        assert_eq!(edited, [k.as_str()], "{out}");
+        assert!(!out.contains(&guid("siteb_rel")), "{out}");
+        assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
+    }
+}
+
+#[test]
+fn reserves_no_global_id_for_a_dropped_container() {
+    // Twin of the TypeScript test `reserves no GlobalId for a container dropEmptyContainers drops` (#12719).
+    let w = guid("wall");
+    let (s, next) = (ifc_lite_core::guid::deterministic(&format!("{w}#b")), ifc_lite_core::guid::deterministic(&format!("{w}#b#0")));
+    // B's empty site carries S, the first mint candidate for the wall B re-stamps. It comes after the wall, so a
+    // kept site is still unwritten when the wall is re-stamped and only the reservation keeps S off the wall.
+    let mut b: Vec<String> = building("b", &Building::default())[..3].to_vec();
+    b.extend([
+        format!("#9=IFCWALL('{w}',$,'Wall (edited)',$,$,$,$,'W-1',.STANDARD.);"),
+        format!("#10=IFCSITE('{s}',$,'Site B',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);"),
+        format!("#11=IFCRELAGGREGATES('{}',$,$,$,#1,(#10));", guid("rab_drop")),
+    ]);
+    let guid_of = |l: &&str| ifc_lite_export::leading_rooted_global_id(l.as_bytes()).unwrap();
+    for (drop_empty_containers, wall_guid, site_guids) in [(false, &next, vec![s.as_str()]), (true, &s, vec![])] {
+        let opts = MergedOptions { drop_empty_containers, merge_sites: ContainerMergeStrategy::ByName, ..ifc4() };
+        let (out, _) = merge(&pair(building("a", &Building::default()), b.clone()), &opts);
+        let edited: Vec<String> = lines_of(&out, "IFCWALL").iter().filter(|l| l.contains("'Wall (edited)'")).map(guid_of).collect();
+        assert_eq!(edited, [wall_guid.as_str()], "{out}");
+        let sites: Vec<String> = lines_of(&out, "IFCSITE").iter().map(guid_of).collect();
+        assert_eq!(sites, site_guids, "{out}");
+        assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
+    }
+}
+
+#[test]
 fn does_not_emit_container_diff_warning_for_excluded_or_dropped_empty_container() {
     let with_space = |tag: &str, space_name: &str| {
         let mut lines = building(tag, &Building::default());
@@ -1525,4 +1929,67 @@ fn does_not_emit_container_diff_warning_for_excluded_or_dropped_empty_container(
     let (dropped_out, dropped_stats) = export_merged_models(&empty_models, &opts);
     assert!(lines_of(&dropped_out, "IFCBUILDINGSTOREY").is_empty(), "{dropped_out}");
     assert!(dropped_stats.warnings.iter().all(|w| !w.contains("(#12661)")), "{:?}", dropped_stats.warnings);
+}
+
+#[test]
+fn a_unified_property_set_respects_product_shape_retention_12718() {
+    // A shape aspect in a unified IfcDoorLiningProperties names the later wall's
+    // shape. Shape retention still depends on whether a surviving wall uses it.
+    let wall = |height: &str, extra: &[String]| {
+        let mut lines: Vec<String> = vec![
+            format!("#1=IFCPROJECT('{}',$,'P',$,$,$,$,(#10),#20);", guid("proj")),
+            "#10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);".into(),
+            "#11=IFCAXIS2PLACEMENT3D(#12,$,$);".into(),
+            "#12=IFCCARTESIANPOINT((0.,0.,0.));".into(),
+            "#20=IFCUNITASSIGNMENT((#21));".into(),
+            "#21=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);".into(),
+            "#30=IFCLOCALPLACEMENT($,#31);".into(),
+            "#31=IFCAXIS2PLACEMENT3D(#12,$,$);".into(),
+            format!("#40=IFCWALL('{}',$,'W',$,$,#30,#50,$,$);", guid("wall")),
+            "#50=IFCPRODUCTDEFINITIONSHAPE($,$,(#51));".into(),
+            "#51=IFCSHAPEREPRESENTATION(#10,'Body','SweptSolid',(#52));".into(),
+            format!("#52=IFCEXTRUDEDAREASOLID(#53,#11,#54,{height});"),
+            "#53=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.,1.);".into(),
+            "#54=IFCDIRECTION((0.,0.,1.));".into(),
+        ];
+        lines.extend(extra.iter().cloned());
+        lines
+    };
+    let lining = |aspect: &str, rel: &str| vec![
+        format!("#70=IFCDOORLININGPROPERTIES('{}',$,'Lining',$,0.1,$,$,$,$,$,$,$,$,$,{aspect},$,$);", guid("lining")),
+        format!("#80=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#40),#70);", guid(rel)),
+    ];
+    let first = wall("5.", &lining("$", "rl1"));
+    for shared in [false, true] {
+        let later_wall = |member: &str| {
+            let mut extra = lining(member, "rl2");
+            if member == "#71" {
+                extra.push("#71=IFCSHAPEASPECT((#51),'Lining',$,.T.,#50);".into());
+            }
+            if shared {
+                extra.push(format!("#41=IFCWALL('{}',$,'Shared',$,$,#30,#50,$,$);", guid("shared")));
+            }
+            // The same shape, so the wall unifies: a differing one would keep it apart (#13040).
+            wall("5.", &extra)
+        };
+        let (baseline, _) = merge(&pair(first.clone(), later_wall("$")), &ifc4());
+        assert_eq!(lines_of(&baseline, "IFCPRODUCTDEFINITIONSHAPE").len(), 1 + usize::from(shared), "{baseline}");
+        assert_eq!(lines_of(&baseline, "IFCLOCALPLACEMENT").len(), 1 + usize::from(shared), "{baseline}");
+        assert_eq!(lines_of(&baseline, "IFCDOORLININGPROPERTIES").len(), 1, "{baseline}");
+        assert!(dangling(&baseline).is_empty(), "{:?}\n{baseline}", dangling(&baseline));
+        // Exercise the shape aspect and loose references directly to the shape and placement roots.
+        for member in ["#71", "#50", "#30"] {
+            let (out, _) = merge(&pair(first.clone(), later_wall(member)), &ifc4());
+            assert_eq!(out, baseline, "shared={shared}, member={member}");
+        }
+    }
+    // A later wall whose shape differs is kept apart with that shape (#13040): the lining still unifies, its aspect is withheld.
+    let mut extra = lining("#71", "rl2");
+    extra.push("#71=IFCSHAPEASPECT((#51),'Lining',$,.T.,#50);".into());
+    let (apart, _) = merge(&pair(first, wall("3.", &extra)), &ifc4());
+    assert_eq!(lines_of(&apart, "IFCWALL").len(), 2, "{apart}");
+    assert_eq!(lines_of(&apart, "IFCPRODUCTDEFINITIONSHAPE").len(), 2, "{apart}");
+    assert_eq!(lines_of(&apart, "IFCDOORLININGPROPERTIES").len(), 1, "{apart}");
+    assert!(lines_of(&apart, "IFCSHAPEASPECT").is_empty(), "{apart}");
+    assert!(dangling(&apart).is_empty(), "{:?}\n{apart}", dangling(&apart));
 }

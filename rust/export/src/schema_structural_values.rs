@@ -109,7 +109,7 @@ struct PropertySet {
 /// One whole STEP string, STEP whitespace and comments around it allowed, as the TypeScript
 /// `stepString` reads it; returned WITH its quotes, as the name constants here hold them.
 /// Compared only with fixed names, so escapes are not decoded.
-fn step_string(token: &str) -> Option<&str> {
+pub(crate) fn step_string(token: &str) -> Option<&str> {
     let bytes = token.as_bytes();
     let start = ifc_lite_core::parser::skip_step_trivia(bytes, 0)?;
     if bytes.get(start) != Some(&b'\'') { return None; }
@@ -121,7 +121,7 @@ fn references(token: &str) -> Option<Vec<u32>> {
     list_items(token)?.iter().map(|item| reference(item)).collect()
 }
 
-fn bare_measure(token: &str, kind: &str) -> Option<(String, f64)> {
+pub(crate) fn bare_measure(token: &str, kind: &str) -> Option<(String, f64)> {
     let token = token.trim();
     let bare = if let Some((prefix, inner)) = token.split_once('(') {
         if !prefix.trim().eq_ignore_ascii_case(kind) { return None; }

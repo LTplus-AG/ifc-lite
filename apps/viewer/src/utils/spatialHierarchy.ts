@@ -387,12 +387,11 @@ export function rebuildOnDemandMaps(
     // cache load could disagree with a fresh parse of the same file.
     const materialRelIds = new Map<number, number[]>();
     // @raw-entity-enumeration-ok source-only cache hydration before any live mutation view exists
-    for (const [typeKey, ids] of entityIndex.byType) {
-      // Source nodes of AssociatesMaterial edges: every class an
-      // IfcMaterialSelect can resolve to. Anything omitted here is an
-      // association a fresh parse maps and a cache rebuild drops.
+    const byType = entityIndex.byType;
+    for (const typeKey of byType.keys()) {
+      // Every class an IfcMaterialSelect can resolve to; omitting one drops associations on cache rebuild.
       if (!MATERIAL_DEF_TYPES.has(typeKey.toUpperCase())) continue;
-      for (const materialId of ids) {
+      for (const materialId of byType.get(typeKey) ?? []) {
         materialDefCount += 1;
         const edges = relationships.forward.getEdges(
           materialId,

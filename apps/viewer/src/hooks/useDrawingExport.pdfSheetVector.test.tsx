@@ -34,6 +34,7 @@ import {
   type DrawingSheet,
 } from '@ifc-lite/drawing-2d';
 import { pdfPlainText } from '@/test/pdf-plain-text';
+import { PDF_HELVETICA_CAP_HEIGHT_EM } from '@/lib/export/pdf-text-placement';
 import useDrawingExport, { type UseDrawingExportResult } from './useDrawingExport.js';
 
 // A production-only revert removes newly added modules; keep the test file loadable in that state.
@@ -56,7 +57,8 @@ function buildSheet(withLogo: boolean | string = false): DrawingSheet {
   const frame = { style: 'professional' as const, ...FRAME_PRESETS.professional };
   const titleBlock = {
     ...TITLE_BLOCK_PRESETS.standard,
-    fields: DEFAULT_TITLE_BLOCK_FIELDS.map((f) => (f.id === 'drawing-title' ? { ...f, value: ROOM } : { ...f })),
+    // Typed by the user (`manual`, as `updateTitleBlockField` sets it), so the drawing's auto title does not replace it.
+    fields: DEFAULT_TITLE_BLOCK_FIELDS.map((f) => (f.id === 'drawing-title' ? { ...f, value: ROOM, manual: true } : { ...f })),
     logo: withLogo ? { source: typeof withLogo === 'string' ? withLogo : TINY_PNG, widthMm: 12, heightMm: 12, position: 'top-left' as const } : null,
   };
   const scale = { name: '1:100', factor: 100, useCase: 'test' };
@@ -154,10 +156,10 @@ function effectiveStrokes(raw: string): Array<{ widthMm: number; lengthMm: numbe
     const op = line.trim();
     if (op === 'q') stack.push({ ...state });
     else if (op === 'Q') state = stack.pop() ?? state;
-    else if (/ cm$/.test(op)) state = { ...state, scale: state.scale * Math.hypot(...op.split(' ').slice(0, 2).map(Number)) };
-    else if (/ w$/.test(op)) state = { ...state, width: Number(op.split(' ')[0]) };
-    else if (/ m$/.test(op)) { const [x, y] = op.split(' ').map(Number); from = [x, y]; to = null; segments = 0; }
-    else if (/ l$/.test(op)) { const [x, y] = op.split(' ').map(Number); to = [x, y]; segments++; }
+    else if (op.endsWith(' cm')) state = { ...state, scale: state.scale * Math.hypot(...op.split(' ').slice(0, 2).map(Number)) };
+    else if (op.endsWith(' w')) state = { ...state, width: Number(op.split(' ')[0]) };
+    else if (op.endsWith(' m')) { const [x, y] = op.split(' ').map(Number); from = [x, y]; to = null; segments = 0; }
+    else if (op.endsWith(' l')) { const [x, y] = op.split(' ').map(Number); to = [x, y]; segments++; }
     else if (op === 'h') segments = 99;
     else if (op === 'S' && from && to && segments === 1) {
       out.push({ widthMm: state.width * state.scale * ptToMm, lengthMm: Math.hypot(to[0] - from[0], to[1] - from[1]) * state.scale * ptToMm });
@@ -183,9 +185,9 @@ function filledPolygons(raw: string): Array<{ op: string; widthMm: number; heigh
     const op = line.trim();
     if (op === 'q') stack.push(scale);
     else if (op === 'Q') scale = stack.pop() ?? scale;
-    else if (/ cm$/.test(op)) scale *= Math.hypot(...op.split(' ').slice(0, 2).map(Number));
-    else if (/ m$/.test(op)) { const [x, y] = op.split(' ').map(Number); points = [[x, y]]; closed = false; }
-    else if (/ l$/.test(op)) { const [x, y] = op.split(' ').map(Number); points.push([x, y]); }
+    else if (op.endsWith(' cm')) scale *= Math.hypot(...op.split(' ').slice(0, 2).map(Number));
+    else if (op.endsWith(' m')) { const [x, y] = op.split(' ').map(Number); points = [[x, y]]; closed = false; }
+    else if (op.endsWith(' l')) { const [x, y] = op.split(' ').map(Number); points.push([x, y]); }
     else if (op === 'h') closed = true;
     else if (/^(f|f\*|F|B|B\*|b|b\*)$/.test(op)) {
       if (closed && points.length >= 3) {
@@ -199,7 +201,103 @@ function filledPolygons(raw: string): Array<{ op: string; widthMm: number; heigh
   return out;
 }
 
+/**
+ * Where each `Tj` starts ON PAPER, in millimetres from the top-left corner: the
+ * `Tm` origin carried through every `cm` in force, then PDF points (y up) to
+ * paper millimetres (y down).
+ */
+function textOrigins(raw: string, pageHeightMm: number): Array<{ text: string; xMm: number; yMm: number }> {
+  type Affine = [number, number, number, number, number, number];
+  // PDF row-vector order: `m cm` makes the new CTM m x CTM, i.e. apply m first.
+  const then = (m: Affine, c: Affine): Affine => [
+    m[0] * c[0] + m[1] * c[2], m[0] * c[1] + m[1] * c[3],
+    m[2] * c[0] + m[3] * c[2], m[2] * c[1] + m[3] * c[3],
+    m[4] * c[0] + m[5] * c[2] + c[4], m[4] * c[1] + m[5] * c[3] + c[5],
+  ];
+  const ptToMm = 25.4 / 72;
+  const out: Array<{ text: string; xMm: number; yMm: number }> = [];
+  const stack: Affine[] = [];
+  let ctm: Affine = [1, 0, 0, 1, 0, 0];
+  let tm: Affine = [1, 0, 0, 1, 0, 0];
+  for (const line of raw.split('\n')) {
+    const op = line.trim();
+    if (op === 'q') stack.push(ctm);
+    else if (op === 'Q') ctm = stack.pop() ?? ctm;
+    else if (/ (cm|Tm)$/.test(op)) {
+      const m = op.split(' ').slice(0, 6).map(Number) as Affine;
+      if (op.endsWith('cm')) ctm = then(m, ctm); else tm = m;
+    } else {
+      const shown = /^\(((?:\\.|[^\\)])*)\) Tj$/.exec(op);
+      if (!shown) continue;
+      const at = then(tm, ctm);
+      out.push({ text: shown[1].replace(/\\(.)/g, '$1'), xMm: at[4] * ptToMm, yMm: pageHeightMm - at[5] * ptToMm });
+    }
+  }
+  return out;
+}
+
 describe('Drawing Sheet PDF is vector, not a raster', () => {
+  // svg2pdf reads only `alignment-baseline`, so text the sheet SVG centres with
+  // `dominant-baseline="middle"` printed on its alphabetic baseline, half a cap
+  // height too low (#13076). Centred, a capital or digit has its middle on the anchor.
+  it('centres the frame grid letters and numbers on their zone, as the SVG does (#13076)', async () => {
+    const sheet = buildSheet();
+    const capture = { svg: '' };
+    const raw = await exportSheetPdf(sheet, capture);
+    const zones = capture.svg.match(/<g id="zone-references">[\s\S]*?<\/g>/)?.[0] ?? '';
+    const labels = [...zones.matchAll(/<text x="([\d.-]+)" y="([\d.-]+)"[^>]* font-size="([\d.]+)"[^>]*dominant-baseline="middle"[^>]*>([^<]+)<\/text>/g)]
+      .map(([, x, y, size, text]) => ({ text, x: Number(x), y: Number(y), size: Number(size) }));
+    assert.equal(labels.length, 2 * (8 + 6), 'top/bottom letters and left/right numbers of the professional frame');
+    const origins = textOrigins(raw, sheet.paper.heightMm);
+    for (const label of labels) {
+      const printed = origins
+        .filter((o) => o.text === label.text && Math.abs(o.xMm - label.x) < label.size)
+        .sort((a, b) => Math.abs(a.yMm - label.y) - Math.abs(b.yMm - label.y))[0];
+      assert.ok(printed, `zone label ${label.text} at (${label.x}, ${label.y}) is printed`);
+      const capCentreMm = printed.yMm - (PDF_HELVETICA_CAP_HEIGHT_EM / 2) * label.size;
+      assert.ok(Math.abs(capCentreMm - label.y) < 0.1,
+        `zone label ${label.text}: glyph centre ${capCentreMm.toFixed(3)} mm, zone centre ${label.y} mm (baseline ${printed.yMm.toFixed(3)} mm)`);
+    }
+  });
+
+  // Pins jsPDF 4.2's own baseline shifts (0.35 / 0.85 / -0.15 em) on purpose: the
+  // zone-label test above holds the visual invariant, this one the plumbing.
+  it('moves the baseline along the text\'s own axis for rotated dimension text and DXF edge alignments (#13076)', async () => {
+    assert.ok(vectorSheetWriter, 'drawSheetSvgAsVector must be available');
+    const text = (attrs: string, label: string) =>
+      `<text x="50" y="50" font-family="Arial, sans-serif" font-size="10" text-anchor="start" ${attrs}>${label}</text>`;
+    const sheetSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 100 100">` +
+      text('dominant-baseline="central" transform="rotate(90 50 50)"', 'R') +
+      text('dominant-baseline="text-before-edge"', 'T') +
+      text('dominant-baseline="text-after-edge"', 'B') +
+      text('', 'N') +
+      text('style="font-weight: bold; dominant-baseline: central"', 'S') +
+      `<g dominant-baseline="middle">${text('dominant-baseline="alphabetic"', 'Z')}</g>` +
+      text('style="dominant-baseline: middle; dominant-baseline: alphabetic"', 'L') +
+      text('style="dominant-baseline: middle !important; dominant-baseline: alphabetic"', 'I') +
+      `</svg>`;
+    const pdfWindow = window as Window & { jspdf?: typeof jspdf };
+    const prior = pdfWindow.jspdf;
+    pdfWindow.jspdf = jspdf;
+    try {
+      const doc = new jspdf.jsPDF({ compress: true, unit: 'mm', format: [100, 100] });
+      await vectorSheetWriter.drawSheetSvgAsVector(doc, sheetSvg, 100, 100);
+      const at = Object.fromEntries(textOrigins(pdfPlainText(new Uint8Array(doc.output('arraybuffer'))), 100)
+        .map((o) => [o.text, [+o.xMm.toFixed(3), +o.yMm.toFixed(3)]]));
+      // Rotated 90 degrees, the text's own "down" is the page's -x.
+      assert.deepEqual(at.R, [46.5, 50], 'central: 0.35 em along the rotated text axis');
+      assert.deepEqual(at.T, [50, 58.5], 'text-before-edge: the baseline 0.85 em below the anchor');
+      assert.deepEqual(at.B, [50, 48.5], 'text-after-edge: the baseline 0.15 em above the anchor');
+      assert.deepEqual(at.N, [50, 50], 'no dominant-baseline: the alphabetic baseline on the anchor');
+      assert.deepEqual(at.S, [50, 53.5], 'dominant-baseline set in a style attribute');
+      assert.deepEqual(at.Z, [50, 50], 'a child resetting to alphabetic inside a centred group');
+      assert.deepEqual(at.L, [50, 50], 'the last inline declaration wins: alphabetic');
+      assert.deepEqual(at.I, [50, 53.5], 'an !important inline declaration beats a later one');
+    } finally {
+      pdfWindow.jspdf = prior;
+    }
+  });
+
   it('embeds no image and draws the drawing as path operators', async () => {
     const raw = await exportSheetPdf(buildSheet());
     assert.ok(!/\/Subtype\s*\/Image/.test(raw), 'no image XObject: a raster sheet would be exactly one');
@@ -283,7 +381,7 @@ describe('Drawing Sheet PDF is vector, not a raster', () => {
     try {
       const doc = new jspdf.jsPDF({ compress: true, unit: 'mm', format: [100, 100] });
       const notices = await vectorSheetWriter.drawSheetSvgAsVector(doc, sheetSvg, 100, 100);
-      assert.ok(notices.some((w) => /^An image on the sheet/.test(w)), `expected 1 missing image notice, got ${JSON.stringify(notices)}`);
+      assert.ok(notices.some((w) => w.startsWith('An image on the sheet')), `expected 1 missing image notice, got ${JSON.stringify(notices)}`);
       const raw = pdfPlainText(new Uint8Array(doc.output('arraybuffer')));
       assert.equal((raw.match(/\/Subtype\s*\/Image/g) ?? []).length, 1, 'the nested PNG still embedded');
     } finally {
@@ -308,7 +406,7 @@ describe('Drawing Sheet PDF is vector, not a raster', () => {
     try {
       const doc = new jspdf.jsPDF({ compress: true, unit: 'mm', format: [100, 100] });
       const notices = await vectorSheetWriter.drawSheetSvgAsVector(doc, sheetSvg, 100, 100);
-      assert.ok(notices.some((w) => /^An image on the sheet/.test(w)), `expected 1 missing image notice, got ${JSON.stringify(notices)}`);
+      assert.ok(notices.some((w) => w.startsWith('An image on the sheet')), `expected 1 missing image notice, got ${JSON.stringify(notices)}`);
     } finally {
       pdfWindow.jspdf = prior;
     }
@@ -326,7 +424,7 @@ describe('Drawing Sheet PDF is vector, not a raster', () => {
       `</svg>`;
     const mixedCapture = { svg: '', warnings: [] as string[] };
     await exportSheetPdf(buildSheet(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(mixedLogo)}`), mixedCapture);
-    assert.ok(mixedCapture.warnings?.some((w) => /^An image on the sheet/.test(w)), `expected missing notice for nested AVIF, got ${JSON.stringify(mixedCapture.warnings)}`);
+    assert.ok(mixedCapture.warnings?.some((w) => w.startsWith('An image on the sheet')), `expected missing notice for nested AVIF, got ${JSON.stringify(mixedCapture.warnings)}`);
   });
 
   it('keeps the page the sheet\'s own paper size', async () => {

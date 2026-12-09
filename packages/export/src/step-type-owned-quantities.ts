@@ -4,8 +4,8 @@
 
 import { extractTypeEntityOwnQuantities, getInheritanceChainAcrossSchemas, getAttributeNamesForSchema, getAttributeTypeForSchema, measureUnit, type IfcEntity } from '@ifc-lite/parser';
 import type { Quantity, QuantitySet } from '@ifc-lite/data';
-import type { ExportPass, StepExportOptions } from './step-export-types.js';
-import { generateGlobalId, getTypeOwnedHasPropertySetIds, findUnitId, type PropertySetContext } from './step-property-set-readers.js';
+import type { ExportPass } from './step-export-types.js';
+import { getTypeOwnedHasPropertySetIds, findUnitId, type PropertySetContext } from './step-property-set-readers.js';
 import type { SharedSetDetachments } from './step-pset-copy-on-write.js';
 import { readStepSlots, replaceStepArgument } from './step-argument-parser.js';
 import { quantityTypeToIfcType, toStepReal } from './step-serialization.js';
@@ -154,7 +154,7 @@ function replaced(line: string, slot: number, value: string): string {
 
 /** Copy edited atoms only. Untouched units, Formula and opaque physical quantities retain their IDs. */
 export function generateTypeQuantityCopy(
-  pass: ExportPass, options: StepExportOptions, ctx: PropertySetContext,
+  pass: ExportPass, freshGlobalId: () => string, ctx: PropertySetContext,
   entityId: number, qset: QuantitySet, source: TypeQuantitySource,
 ): { lines: string[]; count: number; setId: number } {
   const lines: string[] = [];
@@ -215,7 +215,7 @@ export function generateTypeQuantityCopy(
   // Every edited copy receives a fresh root GlobalId, matching regenerated
   // occurrence sets; the source GlobalId only associates the edit with its
   // verified native definition (#7378).
-  let setLine = replaced(source.line, 0, `'${generateGlobalId(options.guidRandom)}'`);
+  let setLine = replaced(source.line, 0, `'${freshGlobalId()}'`);
   setLine = replaced(setLine, 5, `(${memberIds.map(id => `#${id}`).join(',')})`);
   lines.push(setLine.replace(/^\s*#\d+\s*=/, `#${setId}=`));
   // Source-schema records; the caller converts every generated quantity line once.

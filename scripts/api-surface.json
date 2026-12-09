@@ -405,6 +405,16 @@
     "validateChartSpec: function",
     "validateDashboardSpec: function"
   ],
+  "@ifc-lite/charts/render": [
+    "BuildOptionArgs: interface",
+    "ChartTheme: interface",
+    "DEFAULT_THEME: const",
+    "EChartsOptionObject: type",
+    "RenderSvgOptions: interface",
+    "buildEChartsOption: function",
+    "registerEChartsModules: function",
+    "renderChartSvg: function"
+  ],
   "@ifc-lite/clash": [
     "AABB: interface",
     "AnyClashRunDocument: type",
@@ -10761,6 +10771,8 @@
     "invertAppearancePartition: function",
     "isEntityVisible: function",
     "isNegativeDelta: function",
+    "isRenderablePointCloud: function",
+    "loadCompactPages: function",
     "lodCellSizeForBounds: function",
     "materializeShardOccurrences: function",
     "nearestCardinalAxis: function",

@@ -52,6 +52,7 @@ import {
   type RawWorldPage,
 } from './read-world-query.js';
 import { readRuns } from './read-runs.js';
+import { carryWorkflowApproval, workflowComparisonBudget, type WorkflowApprovalAnchor } from './workflow-approval.js';
 
 export const POLICY_PATH = '.github/queue-bot.yml';
 
@@ -66,7 +67,7 @@ export interface CommandCursor {
    * comment binds to a head only when written after this (`headAtComment`).
    * Rebuilt each read from the PRs read; optional for older stored cursors.
    */
-  heads?: Record<string, { sha: string; at: Millis }>;
+  heads?: Record<string, { sha: string; at: Millis; workflowApproval?: WorkflowApprovalAnchor }>;
 }
 
 export interface PrMeta {
@@ -94,7 +95,7 @@ export interface ReadWorldResult {
   /** Requests this read sent (304s included). */
   requests: number;
   /** `CommandCursor.heads` for the next read (test doubles may omit it). */
-  heads?: Record<string, { sha: string; at: Millis }>;
+  heads?: CommandCursor['heads'];
 }
 
 export class PolicyUnavailableError extends Error {
@@ -122,7 +123,7 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   const heads: ReadWorldResult['heads'] = {};
   for (const raw of raws.prs) {
     const prior = opts.cursor.heads?.[String(raw.number)];
-    heads[String(raw.number)] = prior?.sha === raw.headRefOid ? prior : { sha: raw.headRefOid, at: now };
+    heads[String(raw.number)] = { sha: raw.headRefOid, at: prior?.sha === raw.headRefOid ? prior.at : now };
   }
   const seenAt = (pr: RawPr): Millis => heads[String(pr.number)]?.at ?? Number.POSITIVE_INFINITY;
   const meta = new Map<number, PrMeta>();
@@ -154,6 +155,13 @@ export async function readWorld(opts: ReadWorldOptions): Promise<ReadWorldResult
   ];
   const runs = await readRuns(client, api, memory, policy.queueRef.requiredChecks, policy.queueRef.failFastJobs);
   const switches = await readSwitches(client, api, policy);
+
+  const compare = workflowComparisonBudget(client, api);
+  for (const pr of prs) {
+    const key = String(pr.number);
+    const approval = await carryWorkflowApproval(compare, pr, policy, opts.cursor.heads?.[key]?.workflowApproval);
+    if (approval) heads[key].workflowApproval = approval;
+  }
 
   const world: World = { now, base: { ref: 'main', ...base }, policy, switches, prs, queueRefs, runs, commands, memory };
   return { world, meta, grokCommits: commits, requests: client.stats.sent - before, heads };

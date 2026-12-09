@@ -87,14 +87,27 @@ export interface AnnotationFill2D {
   /** Exact renderer-world anchor paired with {@link rteLocalPoints}. */
   rteOrigin?: [number, number, number];
   holesOffsets: Uint32Array;
+  /**
+   * Fill colour. For `styleKind` `solid` it is the authored colour, for `hatch`
+   * the hatch line colour, for `none` only a default the 3D overlay paints.
+   */
   color: [number, number, number, number];
+  /**
+   * What the IFC style chain authored: nothing (`none`, outline only in a
+   * drawing), a flat colour (`solid`, black included), or `hatching`.
+   */
+  styleKind: 'none' | 'solid' | 'hatch';
   /** Express ID of the owning IfcAnnotation / IfcGridAxis entity (per-entity hide). */
   ownerId: number;
   hatching?: {
+    /** Perpendicular distance between lines, metres. */
     spacing: number;
+    /** Radians, +X towards +Y of the same plan frame as `points`. */
     angle: number;
     angleSecondary: number | null;
     lineWidth: number;
+    /** The `IfcColour` beside the hatching: painted under the lines. Absent: unpainted. */
+    background?: [number, number, number, number];
   };
 }
 

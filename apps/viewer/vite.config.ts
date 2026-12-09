@@ -7,9 +7,16 @@ import { viewerAliases } from './vite-aliases';
 import { a2uiNodeBuiltins } from './vite-a2ui-node-builtins';
 import { collectPackageVersions } from './vite-package-versions';
 import { bundleAnalysis } from './vite-bundle-analysis';
-import { appearanceWorkflowsChunkGroup, drawingLeavesChunkGroup, drawingSharedChunkGroup, legacyManualChunk, mergedExportChunkGroup, preloadHelperChunkGroup, processedModelRefChunkGroup, quickjsRuntimeChunkGroup, stepExportChunkGroup, tslibChunkGroup, wasmPrewarmChunkGroup } from './vite-chunks';
+import {
+  appearanceWorkflowsChunkGroup, bootPackageLeavesChunkGroups, cacheIoChunkGroup, codemirrorStateChunkGroup,
+  drawing2dChunkGroup, drawing2dCoreChunkGroup, drawing2dLightChunkGroup,
+  drawingLeavesChunkGroup, drawingSharedChunkGroup, mergedExportChunkGroup, preloadHelperChunkGroup,
+  processedModelRefChunkGroup, quickjsRuntimeChunkGroup, sandboxRuntimeChunkGroup, semanticRulesChunkGroup,
+  stepExportChunkGroup, tslibChunkGroup, vendorChunk, wasmPrewarmChunkGroup,
+} from './vite-chunks';
 import { defineConfig, loadEnv } from 'vite';
 import { retainedEngine } from './vite-plugins/retained-engine';
+import { pureViewerIcons } from './vite-plugins/pure-icons';
 import react from '@vitejs/plugin-react';
 import Icons from 'unplugin-icons/vite';
 import { FileSystemIconLoader } from 'unplugin-icons/loaders';
@@ -20,6 +27,7 @@ import path from 'path';
 import fs from 'fs';
 import { cesiumStaticAssets } from './vite-plugins/cesium-assets';
 import { brandMark } from './vite-plugins/brand-mark';
+import { wasmBootPrewarm } from './vite-plugins/wasm-boot-prewarm';
 import { oauthCallbackRoutes } from './vite-plugins/oauth-callback';
 import { viewerHostConfig } from './vite-plugins/viewer-host-config';
 // Same allowlist the production relay uses, so dev and prod cannot disagree
@@ -230,6 +238,7 @@ export default defineConfig(({ mode }) => {
         }),
       },
     }),
+    pureViewerIcons(),
     wasm(),
     // No vite-plugin-top-level-await here: the target is `esnext`, so top-level
     // await is emitted natively. The plugin wrapped every chunk with a dynamic
@@ -237,9 +246,8 @@ export default defineConfig(({ mode }) => {
     // thread when it runs, inside the app-start task. The worker build below
     // keeps it for the other workers; scripts/check-tla-chunk-await.mjs fails if a chunk evaluated
     // at app start is wrapped again.
-    cesiumStaticAssets(),
-    brandMark(), // favicon, touch and manifest icons straight from @ifc-lite/brand
-    oauthCallbackRoutes(),
+    cesiumStaticAssets(), brandMark(), // favicon, touch and manifest icons straight from @ifc-lite/brand
+    wasmBootPrewarm(), oauthCallbackRoutes(),
     // features.json beside index.html, and the hosted entry when a config URL is set.
     viewerHostConfig(),
     // Dalux's API sends no CORS headers, so it must go through a same-origin
@@ -327,17 +335,7 @@ export default defineConfig(({ mode }) => {
         lazProbe: path.resolve(__dirname, 'laz-probe.html'),
       },
       output: {
-        // Rolldown's legacy `manualChunks` pulls every dependency of a chunk's
-        // modules into that chunk. packages/export -> packages/parser ->
-        // @ifc-lite/ifcx therefore dragged the IFCX parser entry points and the
-        // generated imported-geometry kernel (~600 KB) into the eager
-        // 'exporters' chunk. The higher-priority group below claims them first,
-        // without recursion, so they stay a lazy chunk reached only through the
-        // dynamic imports of '@ifc-lite/ifcx' (eager code uses the lightweight
-        // ifcx modules: types, composition, provenance, appearance-wire,
-        // detect-format). The QuickJS runtime group does the same for the
-        // 'sandbox' chunk (#9200); other chunks stay recursive. A new lazy-only ifcx
-        // module must join the ifcx-parser regex (the perf ratchet catches a miss).
+        // Package-wide groups pull optional payloads into the boot graph.
         codeSplitting: {
           groups: [
             {
@@ -346,19 +344,21 @@ export default defineConfig(({ mode }) => {
               includeDependenciesRecursively: false,
               test: /\/packages\/ifcx\/src\/(index|finalize|imported-[^/]*|geometry-extractor|pointcloud-extractor|generated\/[^/]*)\.(ts|js)$/,
             },
-            tslibChunkGroup,
-            quickjsRuntimeChunkGroup,
+            cacheIoChunkGroup, tslibChunkGroup, codemirrorStateChunkGroup,
+            quickjsRuntimeChunkGroup, sandboxRuntimeChunkGroup, semanticRulesChunkGroup,
             mergedExportChunkGroup,
             stepExportChunkGroup,
             preloadHelperChunkGroup,
             processedModelRefChunkGroup,
             wasmPrewarmChunkGroup,
-            drawingSharedChunkGroup,
+            ...bootPackageLeavesChunkGroups,
+            drawing2dCoreChunkGroup, drawing2dLightChunkGroup, drawing2dChunkGroup, drawingSharedChunkGroup,
             drawingLeavesChunkGroup,
             appearanceWorkflowsChunkGroup,
             {
-              name: legacyManualChunk,
+              name: vendorChunk,
               priority: 0,
+              includeDependenciesRecursively: false,
             },
           ],
         },

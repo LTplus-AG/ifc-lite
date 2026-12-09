@@ -31,6 +31,7 @@ export default defineConfig({
       '@': path.resolve(__dirname, '../viewer/src'),
       '@ifc-lite/parser': path.resolve(__dirname, '../../packages/parser/src'),
       '@ifc-lite/geometry': path.resolve(__dirname, '../../packages/geometry/src'),
+      '@ifc-lite/renderer/core': path.resolve(__dirname, '../../packages/renderer/src/core.ts'),
       '@ifc-lite/renderer': path.resolve(__dirname, '../../packages/renderer/src'),
       '@ifc-lite/query': path.resolve(__dirname, '../../packages/query/src'),
       '@ifc-lite/server-client': path.resolve(__dirname, '../../packages/server-client/src'),

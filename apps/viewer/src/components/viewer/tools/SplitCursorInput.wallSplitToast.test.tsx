@@ -26,11 +26,11 @@
 import '@/test/setup-dom.js';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { act } from 'react';
+import { act, useState } from 'react';
 import { useViewerStore } from '@/store';
 import { toast } from '@/components/ui/toast';
 import { toGlobalIdFromModels } from '@/store/globalId';
-import { blur, cleanup, type } from '@/test/render';
+import { blur, cleanup, click, type } from '@/test/render';
 import { MODEL_ID, STOREY, seedModelingSession } from '@/test/modeling-session-fixture';
 import '@/lib/commands/modeling/builtin';
 import { commandPointerMove, getCommandRuntime } from '@/lib/commands/modeling/runtime';
@@ -140,6 +140,27 @@ describe('SplitCursorInput: wall-split notices', () => {
     (toast as { success: (m: string) => void }).success = original.success;
     useViewerStore.getState().exitModelWorkspace();
     useViewerStore.setState({ splitWallAtDistance: original.splitWallAtDistance });
+  });
+
+  it('#12305 drops the typed cut distance when another model has the same express id', () => {
+    const gesture = getCommandRuntime().gesture as SplitGesture;
+    const target = gesture.target;
+    assert.ok(target);
+    const initialTarget = target;
+    function Probe() {
+      const [modelId, setModelId] = useState(initialTarget.modelId);
+      return <>
+        <button onClick={() => setModelId('other-model')}>Change target model</button>
+        <SplitCursorInput gesture={{ ...gesture, target: { ...initialTarget, modelId } }} />
+      </>;
+    }
+    const scene = renderScene(<Probe />);
+    scene.flush();
+    const input = scene.container.querySelector<HTMLInputElement>('input')!;
+    type(input, '0.75');
+    assert.equal(input.value, '0.75');
+    click(scene.container.querySelector('button')!);
+    assert.equal(input.value, '');
   });
 
   it('warns about openings the split could not reassign', () => {

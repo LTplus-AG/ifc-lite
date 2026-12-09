@@ -11,6 +11,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { exportToDXF, isDxfDimensionExportable } from './dxf-exporter.js';
 import { parseDxf } from './dxf/parser.js';
 import { cssToAci } from './dxf/aci-colors.js';
+import { LINE_STYLES } from './styles.js';
 import {
   DEFAULT_SECTION_CONFIG,
   type Drawing2D,
@@ -506,6 +507,65 @@ it('rejects invalid shared dimension graphics with the preflight predicate (#100
   const entities = parseDxf(exportToDXF(emptyDrawing(), { dimensions: [...rejected, valid] })).entities;
   expect(entities.filter(e => e.kind === 'text')).toHaveLength(1);
   expect(entities.filter(e => e.kind === 'line')).toHaveLength(1);
+});
+
+describe('DXF pen colours (#12698)', () => {
+  // R12 has no lineweight, so each ISO 128 weight class is a pen colour (a CTB maps it back).
+  it('writes the same ACI for each pen across drawing layers and IFC types', () => {
+    const lines: [DrawingLine, number][] = [
+      [makeLine({ category: 'cut', ifcType: 'IfcWall' }), 0.7],
+      [makeLine({ category: 'cut', ifcType: 'IfcSlab' }), 0.5],
+      [makeLine({ category: 'cut', ifcType: 'IfcDoor' }), 0.35],
+      [makeLine({ category: 'silhouette', ifcType: 'IfcBuildingElementProxy' }), 0.35],
+      [makeLine({ category: 'projection', ifcType: 'IfcBuildingElementProxy' }), 0.25],
+      [makeLine({ category: 'crease', ifcType: 'IfcBuildingElementProxy' }), 0.18],
+      [makeLine({ category: 'projection', ifcType: 'IfcBuildingElementProxy', visibility: 'hidden' }), 0.18],
+      [makeLine({ category: 'projection', ifcType: 'IfcFurniture' }), 0.13],
+      [makeLine({ category: 'annotation', ifcType: 'IfcAnnotation' }), 0.13],
+      [makeLine({ category: 'projection', ifcType: 'IfcSpace' }), 0.13], // 0.09 mm rounds to the nearest pen.
+      [makeLine({ category: 'boundary' }), 1],
+    ];
+    const drawing = {
+      ...emptyDrawing(),
+      lines: lines.map(([line], y) => ({
+        ...line, entityId: y + 1, line: { start: { x: 0, y }, end: { x: 5, y } },
+      })),
+    };
+    // The current built-in styles use six pens. Exercise the 1 mm pen with a
+    // customized boundary width through the same export path.
+    const originalWeight = LINE_STYLES.boundary.weight;
+    let dxf: string;
+    try {
+      LINE_STYLES.boundary.weight = 1;
+      dxf = exportToDXF(drawing, { plotPenColors: true });
+    } finally {
+      LINE_STYLES.boundary.weight = originalWeight;
+    }
+    const doc = parseDxf(dxf);
+    const written = doc.entities.filter((e): e is DxfLineEntity => e.kind === 'line');
+    expect(written).toHaveLength(lines.length);
+    const penOf = new Map<number, number>();
+    for (const entity of written) {
+      const weight = lines[Math.round(entity.y1)][1];
+      const aci = entity.colorNumber === 256 ? doc.layers.get(entity.layer)?.colorNumber : entity.colorNumber;
+      if (aci === undefined) throw new Error(`Missing DXF layer ${entity.layer}`);
+      expect(penOf.get(weight) ?? aci, `weight ${weight}`).toBe(aci);
+      penOf.set(weight, aci);
+    }
+    expect(new Set(penOf.values()).size, 'one ACI per weight class').toBe(penOf.size);
+    // The pen table in docs/guide/drawing-2d.md, which a CTB is built from.
+    expect(Object.fromEntries(penOf)).toEqual({ 0.7: 6, 0.5: 4, 0.35: 3, 0.25: 7, 0.18: 1, 0.13: 8, 1: 5 });
+  });
+  it('uses the hatch pen for each cut boundary', () => {
+    const drawing = {
+      ...emptyDrawing(),
+      cutPolygons: [makePolygon({ ifcType: 'IfcWall' }), makePolygon({ ifcType: 'IfcSlab' })],
+    };
+    const doc = parseDxf(exportToDXF(drawing, { plotPenColors: true }));
+    expect(doc.layers.get('IFC-FILL')?.colorNumber).toBe(8);
+    expect(doc.entities.filter(e => e.kind === 'polyline').map(e => e.colorNumber)).toEqual([1, 256]);
+  });
+
 });
 
 describe('DXFExporter coincident geometry (#12666)', () => {

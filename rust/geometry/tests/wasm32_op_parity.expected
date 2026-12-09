@@ -1,0 +1,35 @@
+extrude_profile/rect Ok v=24 t=12 pos=635161a9f90ab0a5 nrm=250f7e17b8b53865 idx=b200fa335e1dfc85
+extrude_profile/l_shape_hole_transformed Ok v=60 t=40 pos=a3cfbccdf313ff0d nrm=54fabfc992dbf595 idx=a4ac585b6de657f5
+extrude_profile/circle32_sincos Ok v=192 t=124 pos=0e721e12ddcd57f9 nrm=67dec5d965aac00d idx=0e31dbee2857d965
+extrude_profile/rect_negative_depth Err
+extrude_profile/collinear_degenerate Ok v=18 t=6 pos=42e386b29e24fef8 nrm=f0b7e884b4c94a15 idx=5d648e6330090373
+subtract_operand/overlap_box Cut v=42 t=24 pos=d3ea07b3ca09d615 nrm=566daa7583a0dcd5 idx=d88c3233b21be707 failures=[]
+subtract_operand/through_slot Cut v=48 t=32 pos=8549716028687abd nrm=02952ae3a62b37a5 idx=4800d4f1e33f2885 failures=[]
+subtract_operand/rotated_cutter Cut v=48 t=32 pos=c438b1716ef977d1 nrm=021c678802a24625 idx=79049dfdc969b6e5 failures=[]
+subtract_operand/disjoint Rejected(NoOverlap) failures=[NoBoundsOverlap]
+subtract_operand/empty_operand Rejected(NoOverlap) failures=[EmptyOperand]
+subtract_operand/near_coplanar_unbounded Cut v=996 t=332 pos=cfd9ae0e6b552e31 nrm=19a9888ae1c720fd idx=1e1f90ddb05e5c39 failures=[KernelError(..)] tripped=false
+subtract_operand/near_coplanar_cap1 Rejected(BudgetTripped) failures=[OperandTooLarge { polys_a: 288, polys_b: 12 }] tripped=true
+clip_mesh/z_half Ok v=42 t=14 pos=7655448fdef12c15 nrm=1c3bf81ce12aa5d5 idx=2997afc47d878fb4
+clip_mesh/oblique_111 Ok v=54 t=18 pos=8978974789ffca55 nrm=d74d68fd836c34f5 idx=de6938cda505d834
+clip_mesh/on_face Ok v=36 t=12 pos=5779dc26f364e7b5 nrm=e45d49c03eae8205 idx=2599706ba8b4f7a5
+clip_mesh/all_behind Ok v=0 t=0 pos=cbf29ce484222325 nrm=cbf29ce484222325 idx=cbf29ce484222325
+clip_mesh/far_from_origin Ok v=42 t=14 pos=c60aa47843e9ae7d nrm=705b095fa7afe1d5 idx=2997afc47d878fb4
+kernel_union/overlap v=108 t=36 pos=9a12f8cb8407f4f5 nrm=b2c3538b1f2add45 idx=4e647d1500231825 tripped=false
+kernel_union/rotated v=144 t=48 pos=175355a72390c91f nrm=eed289481b1bb8b5 idx=0a26fee7ba04c325 tripped=false
+kernel_union/face_touching v=60 t=20 pos=2856b4550c78c745 nrm=c4f0e309d169ca45 idx=4912f1e2ae5a8045 tripped=false
+kernel_union/disjoint v=72 t=24 pos=1bb3cd6ed1b52635 nrm=f7cb1f89e2d7cee5 idx=46edf10679a98025 tripped=false
+kernel_union/empty_operand v=36 t=12 pos=5779dc26f364e7b5 nrm=e45d49c03eae8205 idx=2599706ba8b4f7a5 tripped=false
+kernel_union/both_empty v=0 t=0 pos=cbf29ce484222325 nrm=cbf29ce484222325 idx=cbf29ce484222325 tripped=false
+kernel_union/near_coplanar_unbounded v=996 t=332 pos=d2f290e9548a55ec nrm=a60af226f3e65585 idx=1e1f90ddb05e5c39 tripped=false escalations_gt0=true
+kernel_union/near_coplanar_cap1 v=0 t=0 pos=cbf29ce484222325 nrm=cbf29ce484222325 idx=cbf29ce484222325 tripped=true escalations_gt0=true
+union_mesh/overlap Ok v=60 t=36 pos=5965dfe0d240ae05 nrm=51f7253143d2f745 idx=56dbca49735eb81f failures=[]
+union_mesh/rotated Ok v=60 t=36 pos=0c7a94e0b76d3c41 nrm=d48606f531c24845 idx=f4dde7f794cae109 failures=[]
+union_mesh/face_touching Ok v=24 t=12 pos=3987e9724a165005 nrm=a737bcb9ae9ca665 idx=743392961a476025 failures=[]
+union_mesh/disjoint Ok v=48 t=24 pos=1ff9559dd734fda5 nrm=a88e5063a279b7a5 idx=5455c3860332d6a5 failures=[]
+union_mesh/empty_operand Ok v=24 t=12 pos=9647c98f91041ba5 nrm=fc97641cb77e3865 idx=743392961a476025 failures=[]
+union_mesh/near_coplanar_unbounded Ok v=996 t=332 pos=d2f290e9548a55ec nrm=a60af226f3e65585 idx=1e1f90ddb05e5c39 equals_plain_merge=false failures=[KernelError(..)]
+union_mesh/near_coplanar_cap1 Ok v=600 t=300 pos=60ff9fe77280fd11 nrm=6b23dd83d3d40665 idx=94563616cdc62a55 equals_plain_merge=true failures=[KernelOutputInvalid]
+revolve/rect_quarter Ok v=204 t=68 pos=bba5f41b0cf9127c nrm=37ec6b9ba34c1d85 idx=6f6d279af5cbbde5
+revolve/rect_full Ok v=576 t=192 pos=2356f91b8b5c3d15 nrm=f5b7643ae3c7a865 idx=4884fdcf338c88a5
+revolve/circle_full Ok v=5184 t=1728 pos=4ad7b78313cdd3b9 nrm=d58f41bf7c80a745 idx=d72a2ece3ea7c5a5

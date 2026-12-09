@@ -179,7 +179,7 @@ export function SchemaSetMemberDialog<TSet extends SchemaSetOption, TMember exte
           <DialogDescription>
             {description}
             {availableHint && (
-              <span className="block mt-1 text-emerald-600 dark:text-emerald-400">{availableHint}</span>
+              <span className="block mt-1 text-foreground">{availableHint}</span>
             )}
           </DialogDescription>
         </DialogHeader>
@@ -230,7 +230,7 @@ export function SchemaSetMemberDialog<TSet extends SchemaSetOption, TMember exte
                     )}
                     {availableStandardSets.length > 0 && (
                       <>
-                        <div className="px-2 py-1.5 text-2xs font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                        <div className="px-2 py-1.5 text-2xs font-bold uppercase tracking-wider text-foreground">
                           {standardGroupLabel}
                         </div>
                         {availableStandardSets.map((def) => (
@@ -238,7 +238,7 @@ export function SchemaSetMemberDialog<TSet extends SchemaSetOption, TMember exte
                             <div className="flex flex-col">
                               <div className="flex items-center gap-2">
                                 <span className="font-medium">{def.name}</span>
-                                <Badge variant="outline" className="h-4 px-1 text-2xs border-emerald-300 text-emerald-600">{t('propertyEditor.shared.new')}</Badge>
+                                <Badge variant="outline" className="h-4 px-1 text-2xs border-line-strong text-foreground">{t('propertyEditor.shared.new')}</Badge>
                               </div>
                               <span className="text-2xs text-muted-foreground">{formatSetDescription(def)}</span>
                             </div>

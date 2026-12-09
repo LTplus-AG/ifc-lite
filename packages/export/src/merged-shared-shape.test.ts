@@ -111,13 +111,14 @@ function wall(content: string, guid = WALL, type = 'IFCWALL'): { height: number 
     if (m) records.set(Number(m[1]), m[2]);
   }
   const arg = (id: number, index: number) => split(records.get(id)!)[index];
-  const ref = (raw: string): number => Number(raw.replace(/[#()]/g, ''));
+  const stripComments = (raw: string): string => raw.replace(/\/\*[\s\S]*?\*\//g, '');
+  const ref = (raw: string): number => Number(stripComments(raw).replace(/[#()]/g, '').trim());
   const found = [...records].filter(([, body]) => body.startsWith(`${type}('${guid}'`));
   expect(found).toHaveLength(1);
   const id = found[0][0];
   const rep = arg(id, 6), placement = arg(id, 5);
-  const height = rep === '$' ? null : Number(arg(ref(arg(ref(arg(ref(rep), 2)), 3)), 3));
-  const at = placement === '$' ? null : arg(ref(arg(ref(arg(ref(placement), 1)), 0)), 0).replace(/[()]/g, '').split(',').map(Number);
+  const height = rep === '$' ? null : Number(stripComments(arg(ref(arg(ref(arg(ref(rep), 2)), 3)), 3)).trim());
+  const at = placement === '$' ? null : stripComments(arg(ref(arg(ref(arg(ref(placement), 1)), 0)), 0)).replace(/[()]/g, '').split(',').map(Number);
   return { height, at };
 }
 
@@ -160,11 +161,11 @@ describe('the kept product adopts the repeat\'s shape (#12265)', () => {
     expect(warnings).toEqual([]);
   });
 
-  it('does not adopt a shape that would move: the kept placement differs from the repeat\'s', async () => {
+  it('does not adopt a shape that would move: a repeat whose placement differs is kept apart (#13040)', async () => {
     const { content, warnings } = await merge([{ at: [0, 0, 0], height: null }, { at: [7, 0, 0], height: 3 }]);
     expect(wall(content)).toMatchObject({ height: null, at: [0, 0, 0] });
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toContain(WALL);
+    expect(content.match(/=IFCWALL\(/g)).toHaveLength(2);
+    expect(warnings).toEqual([]);
   });
 
   it('does not adopt when the repeat has a shape but the kept product sits at a placement and the repeat has none', async () => {
@@ -199,7 +200,8 @@ describe('the kept product adopts the repeat\'s shape (#12265)', () => {
   it('does not adopt when only the rotation differs: same origin, other axes', async () => {
     const { content, warnings } = await merge([{ turn: true, at: [1, 0, 0], height: null }, { at: [0, 1, 0], height: 3 }]);
     expect(wall(content).height).toBeNull();
-    expect(warnings).toHaveLength(1);
+    expect(content.match(/=IFCWALL\(/g)).toHaveLength(2); // the placements differ, so the repeat is kept apart (#13040)
+    expect(warnings).toEqual([]);
   });
 
   it('does not adopt when the rotation moves the origin: the parent turns a point the repeat leaves where it is', async () => {
@@ -228,7 +230,7 @@ describe('the kept product adopts the repeat\'s shape (#12265)', () => {
   });
 
   it('skips a refused candidate and lets a later one adopt', async () => {
-    const { content, warnings } = await merge([{ height: null }, { at: [9, 0, 0], height: 3 }, { height: 5 }]);
+    const { content, warnings } = await merge([{ height: null }, { height: 3, contextAt: 5 }, { height: 5 }]);
     expect(wall(content).height).toBe(5);
     expect(warnings).toHaveLength(1);
   });
@@ -289,33 +291,70 @@ describe('a shared record that cannot take a shape is left alone (#12265)', () =
     expect(wall(content).height).toBeNull();
     expect(warnings).toEqual([]);
   });
+  it('keeps an adopted shape that a unified property set\'s shape aspect also names, and withholds one it does not adopt (#12718)', async () => {
+    // `ShapeAspectStyle` keys as a position, so `$` and `#71` unify, and the later set's members are withheld.
+    const lining = (aspect: string, rel: string) => [
+      `#70=IFCDOORLININGPROPERTIES('0000000000000000000LIN',$,'Lining',$,0.1,$,$,$,$,$,$,$,$,$,${aspect},$,$);`,
+      `#80=IFCRELDEFINESBYPROPERTIES('${rel}',$,$,$,(#40),#70);`,
+    ];
+    // The later wall repeats the kept one's shape when it has one: a differing shape would keep it apart (#13040).
+    const later = (height: number) => file({ height, extra: [...lining('#71', '0000000000000000000RL2'), `#71=IFCSHAPEASPECT((#51),'Lining',$,.T.,#50);`] });
+    const dangling = (content: string) => {
+      const defined = new Set([...content.matchAll(/^#(\d+)=/gm)].map(m => m[1]));
+      return [...content.replace(/'(?:[^']|'')*'/g, '').matchAll(/=.*$/gm)].flatMap(m => [...m[0].matchAll(/#(\d+)/g)].map(r => r[1])).filter(id => !defined.has(id));
+    };
+    for (const [first, height] of [[null, 3], [5, 5]] as const) {
+      const { content } = await merge([file({ height: first, extra: lining('$', '0000000000000000000RL1') }), later(height)]);
+      expect(wall(content).height).toBe(height);
+      expect(content.match(/=IFCPRODUCTDEFINITIONSHAPE\(/g)).toHaveLength(1);
+      expect(content.match(/=IFCDOORLININGPROPERTIES\(/g)).toHaveLength(1);
+      expect(content).not.toContain('=IFCSHAPEASPECT(');
+      expect(dangling(content)).toEqual([]);
+    }
+    // A later wall whose shape differs is kept apart with that shape (#13040): the set still unifies, its aspect is withheld.
+    const { content } = await merge([file({ height: 5, extra: lining('$', '0000000000000000000RL1') }), later(3)]);
+    expect(content.match(/=IFCWALL\(/g)).toHaveLength(2);
+    expect(content.match(/=IFCPRODUCTDEFINITIONSHAPE\(/g)).toHaveLength(2);
+    expect(content.match(/=IFCDOORLININGPROPERTIES\(/g)).toHaveLength(1);
+    expect(content).not.toContain('=IFCSHAPEASPECT(');
+    expect(dangling(content)).toEqual([]);
+  });
 });
 
 describe('a repeat that differs and goes unused is reported once (#12265)', () => {
-  it('warns when two shapes differ, keeps the first, and names the GlobalId', async () => {
+  it('keeps apart a repeat whose shape differs, rather than warning about it (#13040)', async () => {
     const { content, warnings } = await merge([{ height: 3 }, { height: 5 }]);
     expect(wall(content).height).toBe(3);
+    expect(content.match(/=IFCWALL\(/g)).toHaveLength(2);
+    expect(warnings).toEqual([]);
+  });
+
+  it('keeps apart a repeat whose placement differs (#13040)', async () => {
+    const { content, warnings } = await merge([{ at: [0, 0, 0], height: 3 }, { at: [2, 0, 0], height: 3 }]);
+    expect(content.match(/=IFCWALL\(/g)).toHaveLength(2);
+    expect(warnings).toEqual([]);
+  });
+
+  it('warns when a shape the kept product lacks cannot be adopted, and names the GlobalId', async () => {
+    const { content, warnings } = await merge([{ height: null }, { height: 3, contextAt: 5 }]);
+    expect(wall(content).height).toBeNull();
     expect(warnings).toEqual([expect.stringContaining(WALL)]);
     expect(warnings[0]).toMatch(/^1 product shared by GlobalId/);
   });
 
-  it('warns when the placements differ', async () => {
-    const { warnings } = await merge([{ at: [0, 0, 0], height: 3 }, { at: [2, 0, 0], height: 3 }]);
-    expect(warnings).toHaveLength(1);
-  });
+  // Beams with no shape of their own in the first file; `shaped` gives the second file's theirs, in a context the merge keeps apart, so none can be adopted.
+  const bareBeams = [1, 2, 3, 4, 5].map(n => `#${60 + n}=IFCBEAM('0000000000000000000B0${n}',$,'B',$,$,$,$,$,$);`);
+  const shapedBeams = [1, 2, 3, 4, 5].flatMap(n => [`#${60 + n}=IFCBEAM('0000000000000000000B0${n}',$,'B',$,$,$,#${70 + n},$,$);`,
+    `#${70 + n}=IFCPRODUCTDEFINITIONSHAPE($,$,(#${80 + n}));`, `#${80 + n}=IFCSHAPEREPRESENTATION(#10,'Body','SweptSolid',(#${90 + n}));`, `#${90 + n}=IFCEXTRUDEDAREASOLID(#53,#11,#54,4.);`]);
 
   it('counts several products on one line and names the first three', async () => {
-    const beams = (n: number) => [`#${60 + n}=IFCBEAM('0000000000000000000B0${n}',$,'B',$,$,$,#${70 + n},$,$);`, `#${70 + n}=IFCPRODUCTDEFINITIONSHAPE($,$,(#${80 + n}));`,
-      `#${80 + n}=IFCSHAPEREPRESENTATION(#10,'Body','SweptSolid',(#52));`];
-    const { warnings } = await merge([file({ height: 3, extra: [1, 2, 3, 4, 5].flatMap(beams) }), file({ at: [2, 0, 0], height: 3, extra: [1, 2, 3, 4, 5].flatMap(beams) })]);
+    const { warnings } = await merge([file({ height: null, extra: bareBeams }), file({ height: 3, contextAt: 5, extra: bareBeams })]);
     expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toMatch(/^1 product/); // the wall's placement differs; the beams, identical, do not count
+    expect(warnings[0]).toMatch(/^1 product/); // the wall's shape cannot be adopted; the beams, identical, do not count
   });
 
   it('counts several differing products and names the first three', async () => {
-    const beams = (h: number) => [1, 2, 3, 4, 5].flatMap(n => [`#${60 + n}=IFCBEAM('0000000000000000000B0${n}',$,'B',$,$,$,#${70 + n},$,$);`,
-      `#${70 + n}=IFCPRODUCTDEFINITIONSHAPE($,$,(#${80 + n}));`, `#${80 + n}=IFCSHAPEREPRESENTATION(#10,'Body','SweptSolid',(#${90 + n}));`, `#${90 + n}=IFCEXTRUDEDAREASOLID(#53,#11,#54,${num(h)});`]);
-    const { warnings } = await merge([file({ height: 3, extra: beams(3) }), file({ height: 3, extra: beams(4) })]);
+    const { warnings } = await merge([file({ height: 3, extra: bareBeams }), file({ height: 3, contextAt: 5, extra: shapedBeams })]);
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toMatch(/^5 products/);
     expect(warnings[0]).toContain('and 2 more');
@@ -333,9 +372,11 @@ describe('a repeat that differs and goes unused is reported once (#12265)', () =
     expect((await merge([{ height: 3 }, spaced])).warnings).toEqual([]);
   });
 
-  it('warns when the shapes differ only in spacing inside a string literal', async () => {
+  it('keeps apart a repeat whose shape differs only in spacing inside a string literal (#13040)', async () => {
     const spaced = edit(file({ height: 3 }), '51', "'SweptSolid'", "'Swept Solid'");
-    expect((await merge([{ height: 3 }, spaced])).warnings).toHaveLength(1);
+    const { content, warnings } = await merge([{ height: 3 }, spaced]);
+    expect(content.match(/=IFCWALL\(/g)).toHaveLength(2);
+    expect(warnings).toEqual([]);
   });
 
   it('does not warn when the repeat has no shape or no placement of its own', async () => {
@@ -347,14 +388,16 @@ describe('a repeat that differs and goes unused is reported once (#12265)', () =
     expect((await merge([{ height: 3 }, { height: 3 }])).warnings).toEqual([]);
   });
 
-  it('cannot prove a shape equal across units, so it reports the difference', async () => {
-    const { warnings } = await merge([{ at: [3, 0, 0], height: 3 }, { unit: 'mm', at: [3, 0, 0], height: 3 }], { unitReconciliation: 'normalize' });
-    expect(warnings).toHaveLength(1);
+  it('unifies physically equal geometry after normalization (#12720, #13040)', async () => {
+    const { content } = await merge([{ at: [3, 0, 0], height: 3 }, { unit: 'mm', at: [3, 0, 0], height: 3 }], { unitReconciliation: 'normalize' });
+    expect(content.match(/=IFCWALL\(/g)).toHaveLength(1);
   });
 
-  it('does not take a shape written in another unit for the same shape', async () => {
-    const { warnings } = await merge([{ height: 3 }, { unit: 'mm', height: 3, raw: true }], { unitReconciliation: 'normalize' });
-    expect(warnings).toHaveLength(1);
+  it('keeps both shapes if raw dimensions match but their units differ (#12720, #13040)', async () => {
+    const { content, warnings } = await merge([{ height: 3 }, { unit: 'mm', height: 3, raw: true }], { unitReconciliation: 'normalize' });
+    expect(content.match(/=IFCWALL\(/g)).toHaveLength(2);
+    expect(content.match(/=IFCEXTRUDEDAREASOLID\(/g)).toHaveLength(2);
+    expect(warnings).toEqual([]);
   });
 
   it('does not warn for distinct GlobalIds', async () => {
@@ -372,5 +415,19 @@ describe('a repeat that differs and goes unused is reported once (#12265)', () =
   it('does not warn for a relationship repeating a GlobalId', async () => {
     const rel = [`#80=IFCRELDEFINESBYPROPERTIES('0000000000000000000RL1',$,$,$,(#40),#81);`, `#81=IFCPROPERTYSET('0000000000000000000PS1',$,'Pset',$,(#82));`, `#82=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('x'),$);`];
     expect((await merge([file({ extra: rel }), file({ height: 3, extra: rel })])).warnings).toEqual([]);
+  });
+
+  it('adopts a shape and matches placements when representation and coordinate lists carry surrounding comments (#12740)', async () => {
+    const commented = edit(
+      edit(file({ at: [1, 2, 3], height: 3 }), '50', '(#51)', '/* c */(/* a */#51)/* d */'),
+      '32',
+      '(1.,2.,3.)',
+      '/* c */(/* a */1.,/* b */2.,3.)/* d */',
+    );
+    const { content, warnings } = await merge([{ at: [1, 2, 3], height: null }, commented]);
+    expect(warnings).toEqual([]);
+    expect(content.match(/=IFCPRODUCTDEFINITIONSHAPE\(/g)).toHaveLength(1);
+    expect(content).toMatch(new RegExp(`=IFCWALL\\('${WALL}',\\$,'W',\\$,\\$,#\\d+,#\\d+,`));
+    expect(wall(content)).toEqual({ at: [1, 2, 3], height: 3 });
   });
 });

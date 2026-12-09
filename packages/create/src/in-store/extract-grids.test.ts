@@ -121,6 +121,42 @@ describe('extractGridAxesForStorey: a file grid (#6232 D3)', () => {
     expect(extractGridAxesForStorey(store, 50).axes).toEqual([]);
   });
 
+  it('shows a grid contained in a sibling storey on this storey too (#12775)', async () => {
+    // L0 (#50) is at (1, 2) m; L1 (#55) has a distinct placement at (4, -0.5, 3) m
+    // (offset (+3, -2.5) m from L0) and anchors the 90°-turned grid (#60 -> #56).
+    const source = FILE_GRID
+      .replace('#60=IFCLOCALPLACEMENT(#51,#61);', '#60=IFCLOCALPLACEMENT(#56,#61);')
+      .replace("#92=IFCRELCONTAINEDINSPATIALSTRUCTURE('6hQBAVPOr5VxhS3Jl0O47h',$,$,$,(#80),#40);",
+        "#92=IFCRELCONTAINEDINSPATIALSTRUCTURE('6hQBAVPOr5VxhS3Jl0O47h',$,$,$,(#80),#55);")
+      .replace("#91=IFCRELAGGREGATES('5hQBAVPOr5VxhS3Jl0O47h',$,$,$,#40,(#50));",
+        [
+          "#58=IFCCARTESIANPOINT((4000.,-500.,3000.));",
+          "#57=IFCAXIS2PLACEMENT3D(#58,$,$);",
+          "#56=IFCLOCALPLACEMENT(#45,#57);",
+          "#55=IFCBUILDINGSTOREY('8hQBAVPOr5VxhS3Jl0O47h',$,'L1',$,$,#56,$,$,.ELEMENT.,3000.);",
+          "#91=IFCRELAGGREGATES('5hQBAVPOr5VxhS3Jl0O47h',$,$,$,#40,(#50,#55));",
+        ].join('\n'));
+    const store = await parse(source);
+
+    // On L1 (#55), the grid sits at (0.5, 0) turned 90°: (gx, gy) -> (0.5 - gy, gx).
+    const onL1 = extractGridAxesForStorey(store, 55);
+    expect(onL1.gridIds).toEqual([80]);
+    expect(onL1.skippedAxes).toBe(0);
+    expect(onL1.axes).toHaveLength(2);
+    const l1ByTag = new Map(onL1.axes.map((a) => [a.AxisTag, [round(a.a), round(a.b)]]));
+    expect(l1ByTag.get('1')).toEqual([[0.5, 0], [-7.5, 0]]);
+    expect(l1ByTag.get('A')).toEqual([[-2.5, 0], [-2.5, 6]]);
+
+    // On L0 (#50), L1's frame is shifted by (+3, -2.5) m relative to L0.
+    const onL0 = extractGridAxesForStorey(store, 50);
+    expect(onL0.gridIds).toEqual([80]);
+    expect(onL0.skippedAxes).toBe(0);
+    expect(onL0.axes).toHaveLength(2);
+    const l0ByTag = new Map(onL0.axes.map((a) => [a.AxisTag, [round(a.a), round(a.b)]]));
+    expect(l0ByTag.get('1')).toEqual([[3.5, -2.5], [-4.5, -2.5]]);
+    expect(l0ByTag.get('A')).toEqual([[0.5, -2.5], [0.5, 3.5]]);
+  });
+
   it('skips a bent polyline axis instead of inventing a straight snap line (#6511 review)', async () => {
     const bent = FILE_GRID.replace('#72=IFCPOLYLINE((#70,#71));', '#69=IFCCARTESIANPOINT((3000.,4000.));\n#72=IFCPOLYLINE((#70,#69,#71));')
       .replace('.RECTANGULAR.', '.IRREGULAR.');

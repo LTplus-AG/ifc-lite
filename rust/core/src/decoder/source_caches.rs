@@ -69,6 +69,7 @@ impl EntityDecoder<'_> {
             && self.cache.is_empty()
             && self.point_cache.is_empty()
             && self.placement_transform_cache.is_empty()
+            && self.linear_basis_cache.is_empty()
             && self.project_id_cache.is_none()
             && self.length_unit_scale_cache.is_none()
             && self.plane_angle_to_radians_cache.is_none()

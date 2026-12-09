@@ -74,7 +74,7 @@ export interface ShapeModel { line: (id: number) => string | undefined; normaliz
 
 const products = new Map<string, boolean>();
 /** Whether a record of `type` (as written, any case or alias) is a product. Rust: `is_product`. */
-function isProduct(type: string): boolean {
+export function isProduct(type: string): boolean {
   let product = products.get(type);
   if (product === undefined) products.set(type, product = getProductTypes().has(resolveEntityNameAlias(type).toUpperCase()));
   return product;
@@ -135,6 +135,12 @@ export function shapeSlots(record: string, model: ShapeModel): ShapeSlots | null
 /** Whether every slot set on both sides has the same digest. */
 export const slotsAgree = (a: ShapeSlots, b: ShapeSlots): boolean =>
   a.every((x, i) => x === undefined || b[i] === undefined || x === b[i]);
+
+/** Fill unset placement / representation slots of `earlier` from an adopted `later` product (#13132). */
+export function adoptShapeSlots(earlier: ShapeSlots, later: ShapeSlots, adoptPlacement: boolean): ShapeSlots {
+  if (earlier[1] !== undefined || later[1] === undefined) return earlier;
+  return [adoptPlacement && earlier[0] === undefined ? later[0] : earlier[0], later[1]];
+}
 
 /** A record being digested: its own key, what it references in order (`null` for `$`), and what those read as. */
 interface Frame { id: number; text: string; refs: (number | null)[]; parts: string[] }

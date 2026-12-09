@@ -2,28 +2,14 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { useViewerStore } from '@/store';
-import { viewerOperation } from './contract';
+import { viewerOperation, nativeJsonMeta, nativeJsonOut as out } from './contract';
 import { assertToolActive } from '../cancellation';
 import { getPdfDocument } from '@/lib/appearance/pdf/documents';
 import { pdfCalibrationFrame } from '@/lib/appearance/pdf/calibration';
 import { imageCalibrationFrame, rasterLandmarkAt, completeRasterCalibration } from '@/lib/appearance/raster-calibration';
 import { invalidInput, stale, unavailable } from './refusals';
-const outputSchema = {
-  type: 'object',
-  properties: { native_json: { type: 'string' } },
-  required: ['native_json'],
-  additionalProperties: false,
-};
-const out = (value: unknown) => ({ native_json: JSON.stringify(value ?? null) });
-const meta = (id: string, description: string, write = false) => ({
-  id,
-  owner: 'appearance',
-  description,
-  effects: write ? (['configuration'] as const) : (['read'] as const),
-  capability: write ? ('commands-and-edits' as const) : ('read' as const),
-  implementation: 'native-store' as const,
-  outputSchema,
-});
+const meta = (id: string, description: string, write = false) =>
+  nativeJsonMeta('appearance', id, description, write ? ['configuration'] : ['read']);
 function source(id: string) {
   const value = useViewerStore.getState().appearanceSources.find((item) => item.id === id);
   if (!value) throw invalidInput('unknown-target', 'Unknown registered appearance source.');

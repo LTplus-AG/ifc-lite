@@ -3,7 +3,7 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 import { useViewerStore } from '@/store';
 import { getGlobalRenderer } from '@/hooks/useBCF';
-import { operation, viewerOperation, emptySchema, pointSchema } from './contract';
+import { operation, viewerOperation, emptySchema, pointSchema, nativeJsonMeta, nativeJsonOut as out } from './contract';
 import { assertToolActive } from '../cancellation';
 import { nativeScanState, nativeScanStates, releaseNativeScanTransfer } from './appearance-native-scan-context';
 import { nativeAppearanceScanSources } from '@/lib/appearance/appearance-native-scan-sources';
@@ -14,22 +14,8 @@ import { pointLandmark } from '@/lib/appearance/scan/point-source';
 import { createAppearancePlanner } from '@/lib/appearance/planner-worker-client';
 import { retainCandidate } from './host-handles';
 import { invalidInput, unavailable } from './refusals';
-const outputSchema = {
-  type: 'object',
-  properties: { native_json: { type: 'string' } },
-  required: ['native_json'],
-  additionalProperties: false,
-};
-const out = (value: unknown) => ({ native_json: JSON.stringify(value ?? null) });
-const meta = (id: string, description: string, write = false) => ({
-  id,
-  owner: 'appearance',
-  description,
-  effects: write ? (['configuration'] as const) : (['read'] as const),
-  capability: write ? ('commands-and-edits' as const) : ('read' as const),
-  implementation: 'native-store' as const,
-  outputSchema,
-});
+const meta = (id: string, description: string, write = false) =>
+  nativeJsonMeta('appearance', id, description, write ? ['configuration'] : ['read']);
 const tokenInput = {
   type: 'object' as const,
   properties: {

@@ -224,6 +224,10 @@ describe('OPFS worker manifest transactions', () => {
         if (!files) throw new DOMException(name, 'NotFoundError');
         return { async getFileHandle(fileName: string, opts?: { create?: boolean }) { return openFile(files, fileName, opts?.create); } };
       },
+      async *values() {
+        for (const name of directories.keys()) yield { kind: 'directory', name };
+        for (const name of manifestFiles.keys()) yield { kind: 'file', name };
+      },
       async removeEntry(name: string) {
         if (failEviction && directories.has(name)) throw new Error('disk entry is still in use');
         directories.delete(name);
@@ -274,18 +278,18 @@ describe('OPFS worker manifest transactions', () => {
       }
       assert.equal(listeners.length, 2);
       let nextId = 0;
-      function send(tab: number, req: OpfsWorkerCall) {
+      const send = (tab: number, req: OpfsWorkerCall) => {
         const id = ++nextId;
         return new Promise<OpfsWorkerResponse>((resolve) => {
           pending.set(id, (reply) => { pending.delete(id); resolve(reply); });
           listeners[tab]({ data: { ...req, id } } as MessageEvent<OpfsWorkerRequest>);
         });
-      }
-      async function read(tab: number) {
+      };
+      const read = async (tab: number) => {
         const reply = await send(tab, { kind: 'init' });
         assert.equal(reply.kind, 'manifest');
         return reply.manifest.entries;
-      }
+      };
       const manifestBytes = (entries: unknown) => new TextEncoder()
         .encode(JSON.stringify({ version: OPFS_SNAPSHOT_FORMAT_VERSION, entries })).buffer;
       const write = (tab: number, key: string) => send(tab, {
@@ -336,6 +340,25 @@ describe('OPFS worker manifest transactions', () => {
         assert.equal(second.written, false);
         assert.deepEqual([...directories.keys()], ['e_a']);
         failEviction = false;
+        directories.set('foreign', new Map());
+        const retry = await write(1, 'b');
+        assert.equal(retry.kind, 'manifest');
+        assert.equal(retry.written, true);
+        assert.deepEqual(Object.keys(await read(0)), ['b']);
+        assert.deepEqual([...directories.keys()], ['foreign', 'e_b']);
+        quota = Infinity;
+        await send(0, { kind: 'clearAll' });
+      });
+
+      await t.test('reclaims abandoned snapshots before evicting a committed entry', async () => {
+        assert.equal((await write(0, 'a')).kind, 'manifest');
+        directories.set('e_abandoned', new Map([['gpu.bin', new ArrayBuffer(8)]]));
+        quota = QUOTA_HEADROOM_BYTES + 16;
+        const reply = await write(1, 'b');
+        assert.equal(reply.kind, 'manifest');
+        assert.equal(reply.written, true);
+        assert.deepEqual(Object.keys(await read(0)).sort(), ['a', 'b']);
+        assert.equal(directories.has('e_abandoned'), false);
         quota = Infinity;
         await send(0, { kind: 'clearAll' });
       });

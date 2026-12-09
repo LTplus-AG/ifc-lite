@@ -57,6 +57,11 @@ type OpfsFileHandleWithSync = FileSystemFileHandle & {
 
 const OPFS_MANIFEST_TMP_FILE = 'manifest.tmp';
 const OPFS_MANIFEST_BAK_FILE = 'manifest.bak';
+const SNAPSHOT_DIR_NAME = /^e_[A-Za-z0-9_-]+$/;
+
+type OpfsDirectoryWithValues = FileSystemDirectoryHandle & {
+  values?: () => AsyncIterable<FileSystemHandle>;
+};
 
 async function getRootDir(): Promise<FileSystemDirectoryHandle> {
   const storageRoot = await navigator.storage.getDirectory();
@@ -136,7 +141,7 @@ function parseValidManifest(buf: ArrayBuffer | null): OpfsManifest | null {
     const dirs = new Set<string>();
     for (const [key, entry] of Object.entries(parsed.entries)) {
       if (!isRecord(entry) || entry.key !== key || typeof entry.dirName !== 'string'
-        || !/^e_[A-Za-z0-9_-]+$/.test(entry.dirName) || dirs.has(entry.dirName)) return null;
+        || !SNAPSHOT_DIR_NAME.test(entry.dirName) || dirs.has(entry.dirName)) return null;
       for (const field of ['fileName', 'optionsKey', 'headHash', 'sampledFingerprint', 'sceneSnapshotKey']) {
         if (typeof entry[field] !== 'string') return null;
       }
@@ -228,7 +233,22 @@ async function removeDirQuiet(root: FileSystemDirectoryHandle, dirName: string):
   try {
     await root.removeEntry(dirName, { recursive: true });
   } catch {
-    // swallow-ok: directory may already be absent
+    // swallow-ok: directory may already be absent or still in use
+  }
+}
+
+async function reclaimOrphanDirectories(root: OpfsDirectoryWithValues, manifest: OpfsManifest): Promise<void> {
+  try {
+    const handles = root.values?.();
+    if (!handles) return;
+    const referenced = new Set(Object.values(manifest.entries).map(entry => entry.dirName));
+    for await (const handle of handles) {
+      if (handle.kind === 'directory' && SNAPSHOT_DIR_NAME.test(handle.name) && !referenced.has(handle.name)) {
+        await removeDirQuiet(root, handle.name);
+      }
+    }
+  } catch {
+    // swallow-ok: if enumeration fails, quota admission still checks the available bytes
   }
 }
 
@@ -251,7 +271,13 @@ async function writeEntry(
   if (bytes !== entry.totalBytes || bytes > PER_ENTRY_MAX_BYTES) return { manifest, written: false };
 
   const required = bytes + QUOTA_HEADROOM_BYTES;
-  const available = await availableQuotaBytes();
+  let available = await availableQuotaBytes();
+  if (available < required) {
+    // The origin lock protects this manifest and excludes in-progress writes
+    // while we retry deletions and reclaim abandoned snapshot directories.
+    await reclaimOrphanDirectories(root, manifest);
+    available = await availableQuotaBytes();
+  }
   if (available < required) {
     const victims = selectOpfsEvictionVictims(Object.values(manifest.entries), required - available, entry.key);
     if (!victims) return { manifest, written: false };

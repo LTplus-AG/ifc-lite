@@ -32,6 +32,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
+import { getParseFor } from './symbolic-parse-cache.js';
 import { installInProcessOverlayWorker } from '@/test/overlay-worker-shim.js';
 import {
   useSymbolicAnnotationsForDrawing,
@@ -99,9 +100,8 @@ after(() => {
 // Structure mirrors `rust/processing/tests/issue_843_symbolic_parity.rs`'s
 // `RICH_IFC` text-literal block (proven to parse through the same
 // `extract_symbolic_data` the WASM binding calls). Everything sits at the
-// world origin (Z=0 throughout the placement chain), so the primitive has no
-// resolvable storey and lands in the parser's "loose" bucket, surfaced via
-// `fallbackY` — same as a file with no spatial hierarchy at all.
+// ground plane (Z=0 throughout the placement chain). The parser groups the
+// primitives by that resolved elevation even without an IfcBuildingStorey.
 const ANNOTATION_TEXT = 'REDGATE_ANNOTATION_MARK';
 const ANNOTATION_IFC = `ISO-10303-21;
 HEADER;
@@ -125,6 +125,20 @@ DATA;
 #204=IFCSHAPEREPRESENTATION(#2,'Annotation','Annotation2D',(#203));
 #205=IFCPRODUCTDEFINITIONSHAPE($,$,(#204));
 #206=IFCANNOTATION('AnnoText00000000000001',$,'Label',$,$,#40,#205);
+#207=IFCCARTESIANPOINT((4.,1.,0.));
+#208=IFCPOLYLINE((#200,#207));
+#209=IFCSHAPEREPRESENTATION(#2,'Annotation','Annotation2D',(#208));
+#210=IFCPRODUCTDEFINITIONSHAPE($,$,(#209));
+#211=IFCANNOTATION('AnnoLine00000000000001',$,'Dimension',$,'DIMENSION',#40,#210);
+#300=IFCCARTESIANPOINT((0.,0.));
+#301=IFCCARTESIANPOINT((4.,0.));
+#302=IFCCARTESIANPOINT((4.,4.));
+#303=IFCCARTESIANPOINT((0.,4.));
+#305=IFCPOLYLINE((#300,#301,#302,#303,#300));
+#306=IFCANNOTATIONFILLAREA(#305,$);
+#307=IFCSHAPEREPRESENTATION(#2,'Annotation','GeometricCurveSet',(#306));
+#308=IFCPRODUCTDEFINITIONSHAPE($,$,(#307));
+#309=IFCANNOTATION('AnnoFill00000000000001',$,'Fill',$,$,#40,#308);
 ENDSEC;
 END-ISO-10303-21;
 `;
@@ -147,7 +161,7 @@ async function parseAnnotationStore(): Promise<IfcDataStore> {
  *  typeVisibility.ifcAnnotations)`. `status='ready'` and `showIfcAnnotations
  *  = true` are held fixed (both already covered elsewhere); the variable
  *  under test is the class-visibility toggle. */
-async function runHarness(ifcAnnotationsClassVisible: boolean): Promise<{
+async function runHarness(ifcAnnotationsClassVisible: boolean, flipped = false): Promise<{
   waitFor: (predicate: (data: DrawingAnnotationData) => boolean, timeoutMs?: number) => Promise<DrawingAnnotationData>;
   cleanup: () => Promise<void>;
 }> {
@@ -159,7 +173,7 @@ async function runHarness(ifcAnnotationsClassVisible: boolean): Promise<{
       axis: 'down',
       sectionPosWorld: 0,
       viewDepth: 1.2,
-      flipped: false,
+      flipped,
       fallbackY: 0,
     });
     latest = data;
@@ -224,4 +238,56 @@ describe('useSymbolicAnnotationsForDrawing driven by symbolicAnnotationsOverlayE
       await cleanup();
     }
   });
+});
+
+it('filters a DIMENSION overlay line by owner hides and isolation (#13078, PR #13115)', async () => {
+  useViewerStore.setState({ ifcDataStore: await parseAnnotationStore() });
+  const { waitFor, cleanup } = await runHarness(true);
+  const hasDimensionLine = (data: DrawingAnnotationData) => data.lines.some((line) => line.ownerId === 211);
+  const { hiddenEntities, isolatedEntities } = useViewerStore.getState();
+  try {
+    assert.ok(hasDimensionLine(await waitFor(hasDimensionLine)), 'the parsed dimension must be visible first');
+    await act(async () => { useViewerStore.setState({ hiddenEntities: new Set([211]) }); });
+    assert.equal(hasDimensionLine(await waitFor(() => true)), false, 'a hidden owner loses its line');
+    await act(async () => { useViewerStore.setState({ hiddenEntities: new Set(), isolatedEntities: new Set([206]) }); });
+    const isolated = await waitFor(() => true);
+    assert.equal(hasDimensionLine(isolated), false, 'an owner outside isolation loses its line');
+    assert.ok(isolated.texts.some((text) => text.ownerId === 206), 'the isolated owner stays visible');
+    await act(async () => { useViewerStore.setState({ isolatedEntities: null }); });
+    assert.ok(hasDimensionLine(await waitFor(hasDimensionLine)), 'clearing isolation restores the dimension');
+  } finally {
+    await cleanup();
+    useViewerStore.setState({ hiddenEntities, isolatedEntities });
+  }
+});
+
+
+it('keeps ownerless text and fill visible under isolation and preserves the flipped line owner (PR #13115)', async () => {
+  const store = await parseAnnotationStore();
+  const { ifcDataStore, isolatedEntities } = useViewerStore.getState();
+  useViewerStore.setState({ ifcDataStore: store, isolatedEntities: null });
+  const { waitFor, cleanup } = await runHarness(true, true);
+  try {
+    const drawing = await waitFor((data) => data.texts.length > 0 && data.fills.length > 0);
+    const ground = getParseFor(store)?.byStorey.get(0);
+    const line = ground?.lines.find((item) => item.ownerId === 211);
+    const text = ground?.texts.find((item) => item.ownerId === 206);
+    const fill = ground?.fills.find((item) => item.ownerId === 309);
+    assert.ok(line && text && fill, 'the IFC fixture must parse all three primitives');
+    const flippedLine = drawing.lines.find((item) => item.ownerId === 211);
+    assert.equal(flippedLine?.line.start.x, -line.line.start.x);
+    assert.equal(flippedLine?.line.end.x, -line.line.end.x);
+
+    // The parser always assigns owners. Simulate missing provenance after parsing
+    // to exercise the drawing hook's defensive visibility contract.
+    Reflect.deleteProperty(text, 'ownerId');
+    Reflect.deleteProperty(fill, 'ownerId');
+    await act(async () => { useViewerStore.setState({ isolatedEntities: new Set([211]) }); });
+    const isolated = await waitFor(() => true);
+    assert.ok(isolated.texts.some((item) => item.content === ANNOTATION_TEXT && item.ownerId === undefined));
+    assert.ok(isolated.fills.some((item) => item.ownerId === undefined));
+  } finally {
+    await cleanup();
+    useViewerStore.setState({ ifcDataStore, isolatedEntities });
+  }
 });

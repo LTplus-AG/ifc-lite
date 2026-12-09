@@ -58,11 +58,11 @@ export function createDrawingAnnotationCollector(flipped: boolean) {
     pushLine(ln: DrawingLine2D): void {
       lines.push(flipped
         ? {
+            ...ln,
             line: {
               start: { x: -ln.line.start.x, y: ln.line.start.y },
               end:   { x: -ln.line.end.x,   y: ln.line.end.y   },
             },
-            category: ln.category,
           }
         : ln);
     },

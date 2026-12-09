@@ -56,7 +56,8 @@ import { printedTitleBlock } from '@/lib/drawing/sheet-title-block';
 import { scanOutlineDxfLayers, type ScanOutlineLayer } from '@/lib/scan-outline/scan-outline';
 import { boundsWithDimensions, dimensionsToSvg, drawDimensionsPdf } from '@/lib/export/dimension-export';
 import { boundsWithLevelMarkers, drawLevelMarkersPdf, levelMarkersToSvg, preparePdfLevelMarkers, sheetLevelMarkersSvg } from '@/lib/export/level-marker-export';
-import { noticeOtherCutDimensionsLeftOut, useExportDimensionGraphics, type ExportDimensionGraphics } from '@/hooks/useExportDimensions';
+import { noticeOtherCutDimensionsLeftOut, useExportDimensionGraphics, withIfcDimensionLabels, type ExportDimensionGraphics } from '@/hooks/useExportDimensions';
+import { dimensionLabelMutationView, dimensionLabelStore } from '@/lib/drawing/ifc-dimension-labels';
 
 type DrawingSvg = { svg: string; warnings: string[] };
 
@@ -177,14 +178,18 @@ export function createDrawingExport({
   isPinned = false,
   cachedSheetTransformRef,
 }: UseDrawingExportParams, services: { t: UseTranslationResult['t']; dimensionGraphicsAt: ExportDimensionGraphics; warn?: (message: string) => void }): UseDrawingExportResult {
-  const { t, dimensionGraphicsAt } = services;
+  const { t } = services;
   // Georef inputs for the DXF export (PR #1871 review, P1): placement edits
   // applied in CesiumPlacementEditor live in `georefMutations` (per model
   // id), not in `ifcDataStore`, and in a federation the georef frame is the
   // ANCHOR model's, not necessarily the legacy store's. Read the same store
   // fields ViewportContainer's Cesium georef memo reads so
   // `resolveDxfExportGeoreference` sees the identical inputs.
-  const { models: storeModels, anchorModelIdOverride, georefMutations } = useViewerStore.getState();
+  const state = useViewerStore.getState();
+  const { models: storeModels, anchorModelIdOverride, georefMutations } = state;
+  // The writers also label the drawing's IfcAnnotation DIMENSION lines (#13078); the export menu counts only placed dimensions.
+  const writerDimensionGraphicsAt = withIfcDimensionLabels(services.dimensionGraphicsAt,
+    dimensionLabelStore(storeModels.size, ifcDataStore), drawing?.lines ?? [], displayOptions.showHiddenLines, dimensionLabelMutationView(state));
 
   // One properties cache per export, shared by every cut polygon it styles.
   const cutPolygonStyleContext = (): CutPolygonStyleContext => {
@@ -220,7 +225,7 @@ export function createDrawingExport({
     // width/height-vs-viewBox ratio does the scaling).
     // Same scale as the viewport below, so a negative or NaN scale cannot size the dimensions differently.
     const exportScale = svgExportScale(displayOptions.scale);
-    const dims = dimensionGraphicsAt(exportScale, sectionPlane.axis); // the viewBox must hold them too
+    const dims = writerDimensionGraphicsAt(exportScale, sectionPlane.axis); // the viewBox must hold them too
     const viewportBounds = boundsWithLevelMarkers(boundsWithDimensions(drawing.geometryBounds ?? bounds, dims), drawing.levelMarkers, exportScale);
     const viewport = computeSvgExportViewport(viewportBounds, displayOptions.scale, sectionPlane.axis);
     const { widthMm: svgWidthMm, heightMm: svgHeightMm, viewBoxMinX, viewBoxMinY, viewBoxWidth: viewWidth, viewBoxHeight: viewHeight, flipX, flipY, effectiveScale } = viewport;
@@ -494,7 +499,7 @@ export function createDrawingExport({
     svg += createAnnotationTextLayer(drawing.annotationTexts ?? [], (p) => modelToPaper(p.x, p.y));
     svg += sheetLevelMarkersSvg(drawing.levelMarkers, { scale: scaleFactor, offsetX: translateX, offsetY: translateY, flipX, flipY });
     svg += elementTagsSvg(resolvedElementTags(drawing), modelToPaper, 3.5);
-    svg += dimensionsToSvg(dimensionGraphicsAt(1000 / scaleFactor, { flipX, flipY }), modelToPaper, (mm) => mm);
+    svg += dimensionsToSvg(writerDimensionGraphicsAt(1000 / scaleFactor, { flipX, flipY }), modelToPaper, (mm) => mm);
     svg += '  </g>\n\n';
     // Render frame (on top of drawing content)
     const frameResult = renderFrame(activeSheet.paper, activeSheet.frame);
@@ -550,7 +555,7 @@ export function createDrawingExport({
   // The point-cloud scan overlay (issue #1805) is likewise deliberately
   // excluded: it is a raster-like screen aid (tens of thousands of circles),
   // not vector content — SVG export carries it (opt-in) instead.
-  const getExportDimensionGraphics = (paperScale: number) => dimensionGraphicsAt(paperScale, sectionPlane.axis);
+  const getExportDimensionGraphics = (paperScale: number) => services.dimensionGraphicsAt(paperScale, sectionPlane.axis);
   const createDxfArtifact = (): NativeDrawingArtifact => {
     if (!drawing) throw new NoNativeDrawingError();
     const isCustomPlane = sectionPlane.custom !== undefined;
@@ -591,7 +596,7 @@ export function createDrawingExport({
       // georeference transform as the cut.
       polylineLayers: [...(displayOptions.showScanSection ? scanOutlineDxfLayers(scanSection.outline) : []), ...markups.polylineLayers],
       textLayers: markups.textLayers, // text boxes, area labels, revision clouds (#12678)
-      dimensions: dimensionGraphicsAt(displayOptions.scale, sectionPlane.axis),
+      dimensions: writerDimensionGraphicsAt(displayOptions.scale, sectionPlane.axis),
     });
     const stem = `section-${sectionPlane.axis}-${sectionPlane.position}`;
     const artifact = createDxfDownload(dxf, `${stem}.dxf`);
@@ -753,7 +758,7 @@ export function createDrawingExport({
     // about zero, which is not the case for a model at ordinary world
     // coordinates (showstopper found on PR #2119).
     const currentAxis = sectionPlane.axis;
-    const dimensionSnapshot = dimensionGraphicsAt(effectiveScale, currentAxis);
+    const dimensionSnapshot = writerDimensionGraphicsAt(effectiveScale, currentAxis);
     const pdfLevelMarkers = preparePdfLevelMarkers(drawing.levelMarkers, warn);
     let layout: PdfScaleLayout;
     const pdfBounds = boundsWithLevelMarkers(boundsWithDimensions(drawing.geometryBounds ?? drawing.bounds, dimensionSnapshot), pdfLevelMarkers, effectiveScale);

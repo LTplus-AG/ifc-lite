@@ -1328,7 +1328,7 @@ export function Drawing2DCanvas({
       ctx.setLineDash([]);
     }
 
-    if (dimensionScene) drawDimensions2D(ctx, dimensionScene, sheetViewportClip);
+    if (dimensionScene) drawDimensions2D(ctx, dimensionScene, sheetViewportClip, sheetEnabled && activeSheet ? '#000000' : paperTheme.ink); // a sheet stays white
     // 8. RENDER SELECTION HIGHLIGHT
     // ═══════════════════════════════════════════════════════════════════════
     if (selectedAnnotation) {

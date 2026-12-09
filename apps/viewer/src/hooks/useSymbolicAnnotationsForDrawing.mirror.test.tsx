@@ -24,6 +24,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { IfcDataStore } from '@ifc-lite/parser';
 import { useViewerStore } from '@/store';
+import { fixtureDataStore, fixtureModel, fixtureModels } from '@/test/store-fixture.js';
 import { OVERLAY_CHANNEL_OWNER_TYPES } from '@/lib/overlay-parse/overlay-channels.js';
 import { __setOverlayWorkerFactoryForTest } from '@/lib/overlay-parse/index.js';
 import { createEmptyFlatSymbolic, type FlatSymbolic } from '@/lib/overlay-parse/symbolic-flat.js';
@@ -120,7 +121,7 @@ describe('useSymbolicAnnotationsForDrawing: mirrored plan and the export set (#1
     __resetSymbolicAnnotationsCacheForTests();
     restoreWorker = installWorker();
     useViewerStore.setState({
-      ifcDataStore: store(), models: new Map(), hiddenEntities: new Set<number>(), isolatedEntities: null, lensHiddenIds: new Set<number>(),
+      ifcDataStore: store(), models: new Map(), hiddenEntities: new Set<number>(), isolatedEntities: null, lensHiddenIds: new Set<number>(), classFilter: null,
     } as never);
   });
   afterEach(() => {
@@ -180,6 +181,35 @@ describe('useSymbolicAnnotationsForDrawing: mirrored plan and the export set (#1
     await act(async () => useViewerStore.setState({ isolatedEntities: new Set([2]) }));
     assert.deepEqual(read().exportTexts.map((text) => text.content), ['DIM']);
     assert.equal(read().exportFills.length, 1);
+  });
+
+  it('honors the class filter even without manual isolation and leaves grid references visible (#12771)', async () => {
+    const read = await drawingData(false);
+    assert.equal(read().exportTexts.length, 1);
+    assert.equal(read().exportFills.length, 1);
+
+    await act(async () => useViewerStore.setState({ classFilter: { ids: new Set([99]), label: 'IfcWall' } }));
+    assert.deepEqual(read().exportTexts, []);
+    assert.deepEqual(read().exportFills, []);
+    assert.deepEqual(read().texts.map((text) => text.content), ['A']);
+  });
+
+  it('drops text and fills from a hidden federated model and keeps the visible model (#12771)', async () => {
+    const ifcDataStore = { ...fixtureDataStore(), ...store() };
+    const first = { ...fixtureModel('first'), ifcDataStore };
+    const second = { ...fixtureModel('second', { idOffset: 100 }), ifcDataStore };
+    useViewerStore.setState(fixtureModels(first, second));
+    const read = await drawingData(false);
+    assert.equal(read().exportTexts.length, 2);
+    assert.equal(read().exportFills.length, 2);
+
+    await act(async () => useViewerStore.setState(fixtureModels(first, { ...second, visible: false })));
+    assert.equal(read().exportTexts.length, 1);
+    assert.equal(read().exportFills.length, 1);
+
+    await act(async () => useViewerStore.setState(fixtureModels({ ...first, visible: false }, { ...second, visible: false })));
+    assert.deepEqual(read().exportTexts, []);
+    assert.deepEqual(read().exportFills, []);
   });
 
   it('keeps grid tags out of the export set while the canvas still has them', async () => {

@@ -628,12 +628,11 @@ export class Camera {
     this.updateMatrices();
   }
 
-  /**
-   * Set scene bounds for tight orthographic near/far plane computation.
-   * Call this when geometry is loaded or changed.
-   */
-  setSceneBounds(bounds: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } } | null): void {
+  /** Set scene bounds for orthographic near/far fit; ignores non-finite/inverted boxes (#12878). */
+  setSceneBounds(bounds: Bounds3 | null, options?: { preservePerspectivePick?: boolean }): void {
+    if (bounds !== null && !isUsableBounds(bounds.min, bounds.max)) return;
     this.state.sceneBounds = bounds;
+    if (options?.preservePerspectivePick && this.state.projectionMode !== 'orthographic') return;
     this.updateMatrices();
   }
 
@@ -649,6 +648,7 @@ export class Camera {
 
   /** Widen only the orthographic depth range by this extent (never fitting or pivots); null clears it. */
   setDepthOnlyBounds(bounds: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } } | null): void {
+    if (bounds !== null && !isUsableBounds(bounds.min, bounds.max)) return;
     this.state.depthOnlyBounds = bounds;
     this.updateMatrices();
   }

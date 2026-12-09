@@ -21,6 +21,7 @@ import type { Renderer, RenderOptions } from '@ifc-lite/renderer';
 import type { PhotorealSession } from './photoreal-session.js';
 import type { PhotorealStats } from './photoreal-types.js';
 import type { PhotorealBlocker } from './photoreal-watch.js';
+import { PhotorealParking } from './photoreal-park.js';
 import {
   getPhotorealHdri, getPhotorealSettings, loadPhotorealHdri, subscribePhotorealSettings,
 } from './photoreal-settings-store.js';
@@ -48,6 +49,9 @@ let lastStats: PhotorealStats | null = null;
 let generation = 0;
 let noticeHandler: ((notice: PhotorealNotice) => void) | null = null;
 let unsubscribeSettings: (() => void) | null = null;
+/** How long a stopped session stays warm for the next start. */
+const PARK_MS = 30_000;
+const parking = new PhotorealParking<PhotorealSession, Registration>(PARK_MS);
 
 function notify(): void {
   publishPhotorealStatus(registration !== null, session !== null || starting !== null);
@@ -59,8 +63,36 @@ export function setPhotorealNoticeHandler(handler: ((notice: PhotorealNotice) =>
 }
 
 function stopWithNotice(notice: PhotorealNotice): void {
-  stopPhotoreal();
+  // A blocked or failed session is not kept warm.
+  endSession(false);
   noticeHandler?.(notice);
+}
+
+/** Follow settings edits while `next` is the session. */
+function followSettings(next: PhotorealSession): void {
+  unsubscribeSettings = subscribePhotorealSettings(() => {
+    if (session !== next) return;
+    next.applySettings();
+    // Switched to an HDRI that is still in IndexedDB: apply again once restored.
+    if (getPhotorealSettings().environment === 'hdri' && !getPhotorealHdri()) {
+      void loadPhotorealHdri().then(() => { if (session === next) next.refreshEnvironment(); });
+    }
+  });
+}
+
+/** A parked session for this renderer traces again; false when there is none or it cannot. */
+function resumeParked(current: Registration): boolean {
+  const warm = parking.take(current);
+  if (!warm) return false;
+  lastStats = null;
+  session = warm;
+  followSettings(warm);
+  if (warm.resume()) return true;
+  unsubscribeSettings?.();
+  unsubscribeSettings = null;
+  if (session === warm) session = null;
+  warm.dispose();
+  return false;
 }
 
 export function startPhotoreal(): Promise<void> {
@@ -68,6 +100,10 @@ export function startPhotoreal(): Promise<void> {
   if (session) return Promise.resolve();
   const current = registration;
   if (!current) return Promise.reject(new Error('photoreal: no viewer renderer registered'));
+  if (resumeParked(current)) {
+    notify();
+    return Promise.resolve();
+  }
   const ticket = generation;
   lastStats = null;
   const attempt: Promise<void> = (async () => {
@@ -94,14 +130,7 @@ export function startPhotoreal(): Promise<void> {
       },
     });
     session = next;
-    unsubscribeSettings = subscribePhotorealSettings(() => {
-      if (session !== next) return;
-      next.applySettings();
-      // Switched to an HDRI that is still in IndexedDB: apply again once restored.
-      if (getPhotorealSettings().environment === 'hdri' && !getPhotorealHdri()) {
-        void loadPhotorealHdri().then(() => { if (session === next) next.refreshEnvironment(); });
-      }
-    });
+    followSettings(next);
     try {
       await next.start();
     } catch (error) {
@@ -125,13 +154,26 @@ export function startPhotoreal(): Promise<void> {
 }
 
 export function stopPhotoreal(): void {
+  endSession(true);
+}
+
+/** Stop; a healthy, fully started session is parked for the next start instead of disposed. */
+function endSession(park: boolean): void {
   cancelPhotorealStartRequest();
   generation++;
   starting = null;
   unsubscribeSettings?.();
   unsubscribeSettings = null;
-  session?.dispose();
+  const ended = session;
   session = null;
+  if (ended) {
+    if (park && registration && ended.parkable) {
+      ended.park();
+      parking.park(ended, registration);
+    } else {
+      ended.dispose();
+    }
+  }
   notify();
 }
 
@@ -166,7 +208,8 @@ export function registerPhotorealHost(
   worldContext?: () => boolean,
 ): () => void {
   const entry: Registration = { renderer, renderOptions, worldContext };
-  if (registration) stopPhotoreal();
+  if (registration) endSession(false);
+  parking.clear();
   registration = entry;
   const handle: AutomationHandle = { start: startPhotoreal, stop: stopPhotoreal, stats: photorealStats };
   const global = globalThis as { __ifcLitePhotoreal?: AutomationHandle };
@@ -174,7 +217,8 @@ export function registerPhotorealHost(
   notify();
   return () => {
     if (registration !== entry) return;
-    stopPhotoreal();
+    endSession(false);
+    parking.clear();
     registration = null;
     if (global.__ifcLitePhotoreal === handle) delete global.__ifcLitePhotoreal;
     notify();

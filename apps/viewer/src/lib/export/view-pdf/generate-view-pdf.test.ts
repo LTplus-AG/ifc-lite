@@ -141,6 +141,8 @@ const PNG_MARKER = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
 interface RecordedStroke {
   x1: number; y1: number; x2: number; y2: number;
   width: number; dashed: boolean;
+  /** Stroke colour, 0-255 RGB. */
+  rgb: number[];
   /** Position in the document's single call order, shared with `images`. */
   order: number;
 }
@@ -195,6 +197,7 @@ function recorder(options: { raster?: 'contract' | 'none' | 'real' } = {}): Reco
   };
   let width = 0;
   let dashed = false;
+  let rgb = [0, 0, 0];
   let sizePt = 0;
   let order = 0;
   const rasterSeam: Pick<ViewPdfDeps, 'buildRaster' | 'encodePng'> =
@@ -214,7 +217,7 @@ function recorder(options: { raster?: 'contract' | 'none' | 'real' } = {}): Reco
       createDocument: async (page) => {
         record.page = page;
         const doc: ViewPdfDocument = {
-          setDrawColor: () => {},
+          setDrawColor: (r, g, b) => { rgb = [r, g, b]; },
           setFillColor: () => {},
           setTextColor: () => {},
           setLineCap: () => {},
@@ -222,7 +225,7 @@ function recorder(options: { raster?: 'contract' | 'none' | 'real' } = {}): Reco
           setLineDashPattern: (pattern) => { dashed = pattern.length > 0; },
           setFontSize: (size) => { sizePt = size; },
           line: (x1, y1, x2, y2) => {
-            record.strokes.push({ x1, y1, x2, y2, width, dashed, order: order++ });
+            record.strokes.push({ x1, y1, x2, y2, width, dashed, rgb, order: order++ });
           },
           rect: (xMm, yMm, widthMm, heightMm, style) => {
             record.rects.push({ xMm, yMm, widthMm, heightMm, style, order: order++ });
@@ -361,6 +364,12 @@ describe('generateViewPdf (#2042)', () => {
     );
     const dashedCount = withHidden.record.strokes.filter((s) => s.dashed).length;
     assert.ok(dashedCount > 0, 'a closed box must have occluded edges to hide');
+    // 'lines' is the monochrome sheet: occluded edges stay black, not the #888888 pen.
+    assert.deepEqual(
+      withHidden.record.strokes.filter((s) => s.rgb.some((c) => c !== 0)),
+      [],
+      "every 'lines' stroke is black, dashed ones included",
+    );
 
     const withoutHidden = recorder();
     await generateViewPdf(
@@ -500,7 +509,8 @@ describe('generateViewPdf (#2042)', () => {
       },
       deps,
     );
-    const heavy = record.strokes.filter((s) => Math.abs(s.width - 0.5) < CLOSE);
+    // boxMesh() has ifcType 'IfcWall', whose ISO cut pen in TYPE_LINE_WEIGHTS is 0.7 mm (#12697).
+    const heavy = record.strokes.filter((s) => Math.abs(s.width - 0.7) < CLOSE);
     assert.ok(heavy.length > 0, 'the section rim must print at the cut line weight');
 
     // Weight alone is NOT the rim's signature: the generator's own cut

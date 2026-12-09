@@ -42,9 +42,9 @@ import type { TypeQuantitySource } from './step-type-owned-quantities.js'; impor
 export interface StepExportOptions extends StepCoordinateNormalizationOptions, StepGeoreferencingOptions {
   /** IFC schema version for the output file (any version, will convert if needed) */
   schema: 'IFC2X3' | 'IFC4' | 'IFC4X3' | 'IFC5';
-  /** File description */
+  /** Keep source bytes when unchanged or editing one private property (`'prefer'` keeps `description`/`application` only on fallback). */
+  preserveSource?: boolean | 'prefer';
   description?: string;
-  /** Author name */
   author?: string;
   /** Organization name */
   organization?: string;
@@ -357,7 +357,7 @@ export interface ExportPass {
   // ---- the collection passes' output ----
   readonly modifiedEntities: Set<number>;
   readonly modifiedAttributes: Map<number, Map<string, string>>;
-  readonly newPropertySets: Array<{ entityId: number; psets: PropertySet[]; sourceMembers?: ReadonlyMap<string, ReadonlyMap<string, number>>; sourceUnits?: ReadonlyMap<string, ReadonlyMap<string, number>>; sourceText?: ReadonlyMap<string, SourceSetText> }>; // set → property → reusable source atom (#5794); set → edited property → its source Unit
+  readonly newPropertySets: Array<{ entityId: number; psets: PropertySet[]; sourceMembers?: ReadonlyMap<string, ReadonlyMap<string, readonly number[]>>; sourceUnits?: ReadonlyMap<string, ReadonlyMap<string, number>>; sourceText?: ReadonlyMap<string, SourceSetText> }>; // set → property → reusable source atoms (#5794); set → edited property → its source Unit
   readonly newQuantitySets: Array<{ entityId: number; qsets: QuantitySet[]; sourceSets?: readonly (TypeQuantitySource | undefined)[]; sourceText?: ReadonlyMap<string, SourceSetText> }>;
   readonly typeOwnedQuantityIdsByEntity: Map<number, Map<number, number | null>>;
   readonly addedTypeOwnedQuantityIds: Map<number, number[]>;

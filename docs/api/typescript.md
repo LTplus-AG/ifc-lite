@@ -116,6 +116,8 @@ interface ParseOptions {
   yieldIntervalMs?: number;
   // Defer indexing of individual property/quantity atoms
   deferPropertyAtomIndex?: boolean;
+  // Opt in to lazy index shapes (LazyByTypeMap / LazyPackedIdListMap); default plain Maps
+  lazyIndexes?: boolean;
   // Skip worker-based entity scanning and stay in-process
   disableWorkerScan?: boolean;
   // Called when the spatial hierarchy is ready, before property parsing completes

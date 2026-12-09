@@ -30,9 +30,8 @@ const LANE_PAGE_SPAN = 0x01000000;
 export type LaneRouteScene = Pick<Scene,
   | 'getBatchedMeshes' | 'getTexturedMeshes' | 'getMeshes' | 'hasPendingBatches' | 'isFinalizeInProgress'
   | 'getMeshDataPieceList' | 'isInstancedEntity' | 'getInstancedMeshDataPieces'
-  | 'getEntityBoundingBox' | 'getInstancedEntityBounds'> & {
-  getVisibleInstancedMeshDataPieces?: Scene['getVisibleInstancedMeshDataPieces'];
-};
+  | 'getEntityBoundingBox' | 'getInstancedEntityBounds'>
+  & Partial<Pick<Scene, 'getVisibleInstancedMeshDataPieces' | 'getGpuEntityModelMatches' | 'isGpuTessellatedBatch'>>;
 
 export interface Ray { origin: Vec3; direction: Vec3 }
 
@@ -140,17 +139,6 @@ function soleModelIndex(indices: Iterable<number | undefined>): number | undefin
   return found;
 }
 
-/** Model index of `id` from the batches' own entries, for a scene without CPU pieces. */
-function batchModelIndex(batches: readonly BatchedMesh[], id: number): number | undefined {
-  const indices: (number | undefined)[] = [];
-  for (const batch of batches) {
-    batch.expressIds.forEach((entry, i) => { if (entry === id) indices.push(batch.modelIndices?.[i]); });
-    // A secondary lane id has no entry: it takes the batch's model when the batch has one (#10653).
-    if (batch.laneIds?.includes(id)) indices.push(soleModelIndex(batch.modelIndices ?? []));
-  }
-  return soleModelIndex(indices);
-}
-
 /**
  * Complete an entity sample (a batch lane or an instanced occurrence). The
  * GPU found `hit.expressId` as the nearest visible surface at the pick texel;
@@ -164,6 +152,97 @@ function batchModelIndex(batches: readonly BatchedMesh[], id: number): number | 
  * agree, the item. A scene whose CPU geometry was released reports the entity
  * and its model only: the item needs the pieces.
  */
+function pointNearBox(p: Vec3, box: { min: readonly number[]; max: readonly number[] }): boolean {
+  const c = [p.x, p.y, p.z];
+  for (let a = 0; a < 3; a++) {
+    const min = box.min[a]!, max = box.max[a]!;
+    const pad = 1e-3 + 1e-6 * Math.max(Math.abs(min), Math.abs(max));
+    if (c[a]! < min - pad || c[a]! > max + pad) return false;
+  }
+  return true;
+}
+
+/** Exact squared distance from point `p` to triangle `(a, b, c)` (Ericson, RTCD §5.1.5). */
+function pointToTriangleDistSq(
+  px: number, py: number, pz: number,
+  ax: number, ay: number, az: number,
+  bx: number, by: number, bz: number,
+  cx: number, cy: number, cz: number,
+): number {
+  const abx = bx - ax, aby = by - ay, abz = bz - az;
+  const acx = cx - ax, acy = cy - ay, acz = cz - az;
+  const apx = px - ax, apy = py - ay, apz = pz - az;
+  const d1 = abx * apx + aby * apy + abz * apz;
+  const d2 = acx * apx + acy * apy + acz * apz;
+  if (d1 <= 0 && d2 <= 0) return apx * apx + apy * apy + apz * apz;
+  const bpx = px - bx, bpy = py - by, bpz = pz - bz;
+  const d3 = abx * bpx + aby * bpy + abz * bpz;
+  const d4 = acx * bpx + acy * bpy + acz * bpz;
+  if (d3 >= 0 && d4 <= d3) return bpx * bpx + bpy * bpy + bpz * bpz;
+  const vc = d1 * d4 - d3 * d2;
+  if (vc <= 0 && d1 >= 0 && d3 <= 0) {
+    const v = d1 > d3 ? d1 / (d1 - d3) : 0;
+    const dx = px - (ax + v * abx), dy = py - (ay + v * aby), dz = pz - (az + v * abz);
+    return dx * dx + dy * dy + dz * dz;
+  }
+  const cpx = px - cx, cpy = py - cy, cpz = pz - cz;
+  const d5 = abx * cpx + aby * cpy + abz * cpz;
+  const d6 = acx * cpx + acy * cpy + acz * cpz;
+  if (d6 >= 0 && d5 <= d6) return cpx * cpx + cpy * cpy + cpz * cpz;
+  const vb = d5 * d2 - d1 * d6;
+  if (vb <= 0 && d2 >= 0 && d6 <= 0) {
+    const w = d2 > d6 ? d2 / (d2 - d6) : 0;
+    const dx = px - (ax + w * acx), dy = py - (ay + w * acy), dz = pz - (az + w * acz);
+    return dx * dx + dy * dy + dz * dz;
+  }
+  const va = d3 * d6 - d5 * d4;
+  if (va <= 0 && d4 >= d3 && d5 >= d6) {
+    const den = (d4 - d3) + (d5 - d6);
+    const w = den > 0 ? (d4 - d3) / den : 0;
+    const dx = px - (bx + w * (cx - bx)), dy = py - (by + w * (cy - by)), dz = pz - (bz + w * (cz - bz));
+    return dx * dx + dy * dy + dz * dz;
+  }
+  const sum = va + vb + vc;
+  if (!(sum > 0)) return apx * apx + apy * apy + apz * apz;
+  const v = vb / sum, w = vc / sum;
+  const dx = px - (ax + abx * v + acx * w), dy = py - (ay + aby * v + acy * w), dz = pz - (az + abz * v + acz * w);
+  return dx * dx + dy * dy + dz * dz;
+}
+
+function pieceMatchesSurface(
+  piece: { positions: Float32Array; indices: Uint32Array; entityIds?: Uint32Array; origin?: readonly [number, number, number] },
+  id: number,
+  worldXYZ: Vec3 | undefined,
+  matchBox: (box: { min: readonly number[]; max: readonly number[] }) => boolean,
+): boolean {
+  const pos = piece.positions, idx = piece.indices, eids = piece.entityIds;
+  const ox = piece.origin ? piece.origin[0] : 0, oy = piece.origin ? piece.origin[1] : 0, oz = piece.origin ? piece.origin[2] : 0;
+  const pad = worldXYZ ? 1e-3 + 1e-6 * Math.max(Math.abs(worldXYZ.x), Math.abs(worldXYZ.y), Math.abs(worldXYZ.z)) : 0;
+  const padSq = pad * pad;
+  for (let t = 0; t + 2 < idx.length; t += 3) {
+    const i0 = idx[t]!, i1 = idx[t + 1]!, i2 = idx[t + 2]!;
+    if (eids && eids[i0] !== id) continue;
+    if (i0 === i1 || i1 === i2 || i0 === i2) continue;
+    const o0 = i0 * 3, o1 = i1 * 3, o2 = i2 * 3;
+    const ax = pos[o0]! + ox, ay = pos[o0 + 1]! + oy, az = pos[o0 + 2]! + oz;
+    const bx = pos[o1]! + ox, by = pos[o1 + 1]! + oy, bz = pos[o1 + 2]! + oz;
+    const cx = pos[o2]! + ox, cy = pos[o2 + 1]! + oy, cz = pos[o2 + 2]! + oz;
+    const abx = bx - ax, aby = by - ay, abz = bz - az;
+    const acx = cx - ax, acy = cy - ay, acz = cz - az;
+    const nx = aby * acz - abz * acy, ny = abz * acx - abx * acz, nz = abx * acy - aby * acx;
+    const nSq = nx * nx + ny * ny + nz * nz;
+    if (!(nSq > 1e-24) || !Number.isFinite(nSq)) continue;
+    const triBox = {
+      min: [Math.min(ax, bx, cx), Math.min(ay, by, cy), Math.min(az, bz, cz)],
+      max: [Math.max(ax, bx, cx), Math.max(ay, by, cy), Math.max(az, bz, cz)],
+    };
+    if (!matchBox(triBox)) continue;
+    if (!worldXYZ) return true;
+    if (pointToTriangleDistSq(worldXYZ.x, worldXYZ.y, worldXYZ.z, ax, ay, az, bx, by, bz, cx, cy, cz) <= padSq) return true;
+  }
+  return false;
+}
+
 export function refineLaneHit(
   scene: LaneRouteScene,
   hit: PickResult,
@@ -172,13 +251,36 @@ export function refineLaneHit(
   clip: PickClipState | null | undefined,
 ): PickResult {
   const id = hit.expressId;
+  const matchBox = (box: { min: readonly number[]; max: readonly number[] }) =>
+    hit.worldXYZ ? pointNearBox(hit.worldXYZ, box) : lineMeetsBox(ray, box);
   const flat = scene.getMeshDataPieceList(id) ?? [];
   const instanced = scene.isInstancedEntity(id)
     ? ((scene.getVisibleInstancedMeshDataPieces ? scene.getVisibleInstancedMeshDataPieces(id) : scene.getInstancedMeshDataPieces(id)) ?? [])
     : [];
   if (flat.length === 0 && instanced.length === 0) {
-    const modelIndex = batchModelIndex(scene.getBatchedMeshes(), id)
-      ?? soleModelIndex(scene.getTexturedMeshes().filter((mesh) => mesh.expressId === id).map((mesh) => mesh.modelIndex));
+    const matchedModels: (number | undefined)[] = [...(scene.getGpuEntityModelMatches?.(id, matchBox) ?? [])];
+    for (const batch of scene.getBatchedMeshes()) {
+      if (scene.isGpuTessellatedBatch?.(batch)) continue;
+      if (batch.bounds && !matchBox(batch.bounds)) continue;
+      batch.expressIds.forEach((entry, i) => { if (entry === id) matchedModels.push(batch.modelIndices?.[i]); });
+      if (batch.laneIds?.includes(id)) matchedModels.push(soleModelIndex(batch.modelIndices ?? []));
+    }
+    for (const mesh of scene.getTexturedMeshes()) {
+      if (mesh.expressId === id && (!mesh.bounds || matchBox(mesh.bounds))) matchedModels.push(mesh.modelIndex);
+    }
+    if (matchedModels.length > 0) {
+      const modelIndex = soleModelIndex(matchedModels);
+      return modelIndex === undefined ? hit : { ...hit, modelIndex };
+    }
+    const allModels: (number | undefined)[] = [];
+    for (const batch of scene.getBatchedMeshes()) {
+      batch.expressIds.forEach((entry, i) => { if (entry === id) allModels.push(batch.modelIndices?.[i]); });
+      if (batch.laneIds?.includes(id)) allModels.push(soleModelIndex(batch.modelIndices ?? []));
+    }
+    for (const mesh of scene.getTexturedMeshes()) {
+      if (mesh.expressId === id) allModels.push(mesh.modelIndex);
+    }
+    const modelIndex = soleModelIndex(allModels);
     return modelIndex === undefined ? hit : { ...hit, modelIndex };
   }
   const { rayDirInv, rayDirSign } = prepareRayDirInv(ray.direction);
@@ -190,7 +292,8 @@ export function refineLaneHit(
   const flatHit = cast(flat, (key) => scene.getEntityBoundingBox(key));
   const instancedHit = cast(instanced, (key) => scene.getInstancedEntityBounds(key));
   const cpu = flatHit && instancedHit ? (instancedHit.distance < flatHit.distance ? instancedHit : flatHit) : flatHit ?? instancedHit;
-  if (cpu) {
+  const gpuModels = scene.getGpuEntityModelMatches?.(id, matchBox) ?? [];
+  if (cpu && gpuModels.length === 0) {
     return {
       expressId: id,
       ...(cpu.modelIndex !== undefined ? { modelIndex: cpu.modelIndex } : {}),
@@ -199,6 +302,26 @@ export function refineLaneHit(
     };
   }
   const pieces = [...flat, ...instanced];
+  if (gpuModels.length > 0) {
+    const matchingPieces = pieces.filter((piece) => pieceMatchesSurface(piece, id, hit.worldXYZ, matchBox));
+    const allModels = [...gpuModels, ...matchingPieces.map((piece) => piece.modelIndex)];
+    const modelIndex = soleModelIndex(allModels);
+    const cpuMatchesHit = (hitPoint: Vec3, cpuHit: RaycastHit): boolean => {
+      const cx = ray.origin.x + cpuHit.distance * ray.direction.x;
+      const cy = ray.origin.y + cpuHit.distance * ray.direction.y;
+      const cz = ray.origin.z + cpuHit.distance * ray.direction.z;
+      const tol = 1e-3 + 1e-4 * Math.abs(cpuHit.distance) + 1e-6 * Math.max(Math.abs(hitPoint.x), Math.abs(hitPoint.y), Math.abs(hitPoint.z));
+      return Math.hypot(cx - hitPoint.x, cy - hitPoint.y, cz - hitPoint.z) <= tol;
+    };
+    const keepCpuItem = cpu !== null && hit.worldXYZ !== undefined && cpu.geometryItemId !== undefined
+      && allModels.every((m) => m === cpu.modelIndex) && cpuMatchesHit(hit.worldXYZ, cpu);
+    return {
+      expressId: id,
+      ...(modelIndex !== undefined ? { modelIndex } : {}),
+      ...(hit.worldXYZ ? { worldXYZ: hit.worldXYZ } : {}),
+      ...(keepCpuItem ? { geometryItemId: cpu.geometryItemId } : {}),
+    };
+  }
   const modelIndex = soleModelIndex(pieces.map((piece) => piece.modelIndex));
   const items = new Set(pieces.map((piece) => reportableItemId(piece, id)));
   const item = items.size === 1 ? reportableItemId(pieces[0]!, id) : undefined;

@@ -21,7 +21,14 @@ import {
   type IfcDataStore,
 } from '@ifc-lite/parser';
 import type { FlatSymbolic } from '../../lib/overlay-parse/symbolic-flat.js';
-import { decodeOpfsMeta, encodeOpfsMeta } from './opfs-meta-codec.js';
+import { decodeOpfsMeta, encodeOpfsMeta, type OpfsGeometrySummary } from './opfs-meta-codec.js';
+import {
+  META_MAGIC,
+  OPFS_SNAPSHOT_FORMAT_VERSION,
+  PayloadPacker,
+  packFramedSection,
+  unpackFramedSection,
+} from './opfs-format.js';
 import { createCsrByTypeMap } from './opfs-entity-index-codec.js';
 import { createLazyUtf8StringTable } from './opfs-meta-helpers.js';
 
@@ -112,6 +119,19 @@ function makeTestStore(): IfcDataStore {
     },
   });
 }
+
+const emptyGeometry: OpfsGeometrySummary = {
+  totalVertices: 0,
+  totalTriangles: 0,
+  meshCount: 0,
+  maxExpressId: 0,
+  coordinateInfo: {
+    originShift: { x: 0, y: 0, z: 0 },
+    originalBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } },
+    shiftedBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } },
+    hasLargeCoordinates: false,
+  },
+};
 
 describe('OPFS meta.bin, lazy strings, and CSR entity index codecs', () => {
   it('round-trips meta.bin with LazyUtf8StringTable, byType CSR, SpatialHierarchy, georef, and FlatSymbolic', () => {
@@ -234,13 +254,47 @@ describe('OPFS meta.bin, lazy strings, and CSR entity index codecs', () => {
     assert.deepEqual(typeEntityIds, new Uint32Array([11, 20, 30]));
   });
 
+  it('rejects malformed entity ID refs in valid metadata frames (#12978)', () => {
+    const store = makeTestStore();
+    const buffer = encodeOpfsMeta(store, emptyGeometry);
+    const section = unpackFramedSection<{
+      payloadBytes: number;
+      entityIndex: Record<string, unknown>;
+      deferredEntityIndex: Record<string, unknown>;
+    }>(buffer, META_MAGIC, OPFS_SNAPSHOT_FORMAT_VERSION);
+    assert.ok(section);
+
+    const payload = new PayloadPacker();
+    payload.place(new Uint8Array(buffer, section.payloadStart, section.payloadBytes));
+    for (const key of ['entityIndex', 'deferredEntityIndex'] as const) {
+      for (const ids of [undefined, null, [0, -4]]) {
+        const invalid = packFramedSection(META_MAGIC, OPFS_SNAPSHOT_FORMAT_VERSION, {
+          ...section.table,
+          [key]: { ...section.table[key], ids },
+        }, payload);
+        assert.equal(decodeOpfsMeta(invalid, store.source, () => {}), null);
+      }
+    }
+  });
+
+  it('distinguishes an absent deferred index from a present empty index (#12978)', () => {
+    const store = makeTestStore();
+    for (const deferredIndex of [undefined, new Map()] satisfies IfcDataStore['deferredEntityIndex'][]) {
+      store.deferredEntityIndex = deferredIndex;
+      const decoded = decodeOpfsMeta(encodeOpfsMeta(store, emptyGeometry), store.source, () => {});
+      assert.ok(decoded);
+      assert.equal(Object.hasOwn(decoded.dataStore, 'deferredEntityIndex'), deferredIndex !== undefined);
+      assert.equal(decoded.dataStore.deferredEntityIndex?.size, deferredIndex?.size);
+    }
+  });
+
   it('normalizes mixed-case CompactEntityIndex typeStrings to uppercase like the Map path', () => {
     const store = makeTestStore();
     const b = new CompactEntityIndexBuilder(2);
     b.add(10, 'IfcWall', 0, 12);
     b.add(20, 'IFCWALL', 12, 12);
     store.entityIndex = { byId: b.build(), byType: new Map([['IFCWALL', [10, 20]]]) };
-    const buf = encodeOpfsMeta(store, { totalVertices: 0, totalTriangles: 0, meshCount: 0, maxExpressId: 20, coordinateInfo: { originShift: { x: 0, y: 0, z: 0 }, originalBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } }, shiftedBounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } }, hasLargeCoordinates: false } });
+    const buf = encodeOpfsMeta(store, { ...emptyGeometry, maxExpressId: 20 });
     const dec = decodeOpfsMeta(buf, store.source, () => {}, true)!;
     assert.equal(dec.dataStore.entityIndex.byId.get(10)?.type, 'IFCWALL');
     assert.deepEqual(dec.dataStore.entityIndex.byType.get('IFCWALL'), [10, 20]);

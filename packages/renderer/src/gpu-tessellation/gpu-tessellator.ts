@@ -9,12 +9,20 @@
  * in-place per-entity index retirement.
  */
 
+import {
+  extrusionArbitraryMedWgsl,
+  extrusionArbitrarySmallWgsl,
+  extrusionArbitraryTinyWgsl,
+  extrusionArbitraryWgsl,
+} from './extrusion-arbitrary.wgsl.js';
 import { extrusionFastWgsl } from './extrusion-fast.wgsl.js';
+import { extrusionParametricWgsl } from './extrusion-parametric.wgsl.js';
 import {
   GPU_TESS_WORKGROUP,
   GPU_VERTEX_BYTES,
   MAX_WG_X,
   type GpuTessellationResult,
+  type PackedArbitraryExtrusionBatch,
   type PackedParametricExtrusionBatch,
 } from './types.js';
 
@@ -119,18 +127,43 @@ export interface GpuDispatchHandle {
   ready: Promise<GPUError | null>;
 }
 
+type PipeKey = 'fast' | 'complex' | 'arbTiny' | 'arbSmall' | 'arbMed' | 'arbGeneral';
+
+const PIPE_CODE: Record<PipeKey, { label: string; code: string }> = {
+  fast: { label: 'gpu-tess-param-fast', code: extrusionFastWgsl },
+  complex: { label: 'gpu-tess-param-complex', code: extrusionParametricWgsl },
+  arbTiny: { label: 'gpu-tess-arb-tiny', code: extrusionArbitraryTinyWgsl },
+  arbSmall: { label: 'gpu-tess-arb-small', code: extrusionArbitrarySmallWgsl },
+  arbMed: { label: 'gpu-tess-arb-med', code: extrusionArbitraryMedWgsl },
+  arbGeneral: { label: 'gpu-tess-arb-general', code: extrusionArbitraryWgsl },
+};
+
 export class GpuTessellator {
   private readonly device: GPUDevice;
-  private fastPipe: GPUComputePipeline | null = null;
+  private readonly pipes = new Map<PipeKey, GPUComputePipeline>();
 
   constructor(device: GPUDevice) { this.device = device; }
 
-  private getFastPipe(): GPUComputePipeline {
-    if (!this.fastPipe) {
-      const module = this.device.createShaderModule({ label: 'gpu-tess-param-fast', code: extrusionFastWgsl });
-      this.fastPipe = this.device.createComputePipeline({ label: 'gpu-tess-param-fast', layout: 'auto', compute: { module, entryPoint: 'main' } });
+  private getPipe(key: PipeKey, created: PipeKey[]): GPUComputePipeline {
+    let pipe = this.pipes.get(key);
+    if (!pipe) {
+      const { label, code } = PIPE_CODE[key];
+      const module = this.device.createShaderModule({ label, code });
+      pipe = this.device.createComputePipeline({ label, layout: 'auto', compute: { module, entryPoint: 'main' } });
+      this.pipes.set(key, pipe);
+      created.push(key);
     }
-    return this.fastPipe;
+    return pipe;
+  }
+
+  private allocOutputs(vBytes: number, iBytes: number, fBytes: number): { vOut: GPUBuffer; iOut: GPUBuffer; fOut: GPUBuffer } {
+    let vOut: GPUBuffer | undefined, iOut: GPUBuffer | undefined;
+    try {
+      vOut = this.device.createBuffer({ label: 'gpu-tess-vertices', size: vBytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_SRC });
+      iOut = this.device.createBuffer({ label: 'gpu-tess-indices', size: iBytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDEX | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
+      const fOut = this.device.createBuffer({ label: 'gpu-tess-fallback', size: fBytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
+      return { vOut, iOut, fOut };
+    } catch (error) { iOut?.destroy(); vOut?.destroy(); throw error; }
   }
 
   dispatchParametricExtrusions(batch: PackedParametricExtrusionBatch, options?: { measureGpuTime?: boolean }): GpuDispatchHandle {
@@ -141,52 +174,146 @@ export class GpuTessellator {
     assertStorageBindingLimit(this.device, iBytes, 'gpu-tess-indices');
     assertStorageBindingLimit(this.device, Math.max(16, batch.descriptors.byteLength), 'gpu-tess-param-in');
 
-    const hadPipe = this.fastPipe !== null;
+    const createdPipes: PipeKey[] = [];
     const { value, ready } = withGpuErrorScopes(
       this.device,
       () => {
-        let vertexBuffer: GPUBuffer | undefined, indexBuffer: GPUBuffer | undefined, fallbackBuffer: GPUBuffer | undefined;
-        let dBuf: GPUBuffer | undefined, uBuf: GPUBuffer | undefined;
+        const temps: GPUBuffer[] = [];
+        let outs: { vOut: GPUBuffer; iOut: GPUBuffer; fOut: GPUBuffer } | undefined;
         let ts: ReturnType<typeof createGpuTimestampPair> = null;
         try {
-          vertexBuffer = this.device.createBuffer({ label: 'gpu-tess-vertices', size: vBytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_SRC });
-          indexBuffer = this.device.createBuffer({ label: 'gpu-tess-indices', size: iBytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDEX | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
-          fallbackBuffer = this.device.createBuffer({ label: 'gpu-tess-fallback', size: fBytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
-
-          dBuf = createGpuDataBuffer(this.device, batch.descriptors, GPUBufferUsage.STORAGE, 'gpu-tess-param-in');
-          const [wx, wy] = dispatchGrid(batch.count);
-          uBuf = createGpuDataBuffer(this.device, new Uint32Array([batch.count, wx, 0, 0]), GPUBufferUsage.UNIFORM, 'gpu-tess-param-u');
+          outs = this.allocOutputs(vBytes, iBytes, fBytes);
+          const dBuf = createGpuDataBuffer(this.device, batch.descriptors, GPUBufferUsage.STORAGE, 'gpu-tess-param-in');
+          temps.push(dBuf);
           ts = createGpuTimestampPair(this.device, options?.measureGpuTime);
           const enc = this.device.createCommandEncoder({ label: 'gpu-tess-param' });
           const pass = enc.beginComputePass(ts ? { timestampWrites: { querySet: ts.querySet, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 } } : undefined);
 
-          if (batch.count > 0) {
-            const pipe = this.getFastPipe();
+          const dispatchTier = (key: PipeKey, start: number, count: number) => {
+            if (count <= 0) return;
+            const [wx, wy] = dispatchGrid(count);
+            const uBuf = createGpuDataBuffer(this.device, new Uint32Array([count, wx, start, 0]), GPUBufferUsage.UNIFORM, `gpu-tess-${key}-u`);
+            temps.push(uBuf);
+            const pipe = this.getPipe(key, createdPipes);
             const bg = this.device.createBindGroup({
               layout: pipe.getBindGroupLayout(0),
               entries: [
                 { binding: 0, resource: { buffer: uBuf } }, { binding: 1, resource: { buffer: dBuf } },
-                { binding: 2, resource: { buffer: vertexBuffer } }, { binding: 3, resource: { buffer: indexBuffer } },
-                { binding: 4, resource: { buffer: fallbackBuffer } },
+                { binding: 2, resource: { buffer: outs!.vOut } }, { binding: 3, resource: { buffer: outs!.iOut } },
+                { binding: 4, resource: { buffer: outs!.fOut } },
               ],
             });
             pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(wx, wy);
-          }
+          };
+
+          const fastCount = Math.min(Math.max(batch.fastCount, 0), batch.count);
+          dispatchTier('fast', 0, fastCount);
+          dispatchTier('complex', fastCount, batch.count - fastCount);
+
           pass.end();
           if (ts) { enc.resolveQuerySet(ts.querySet, 0, 2, ts.resolveBuf, 0); enc.copyBufferToBuffer(ts.resolveBuf, 0, ts.readBuf, 0, 16); }
           this.device.queue.submit([enc.finish()]);
-          return { vOut: vertexBuffer, iOut: indexBuffer, fOut: fallbackBuffer, ts };
+          return { ...outs, ts };
         } catch (error) {
           destroyGpuTimestampPair(ts);
-          fallbackBuffer?.destroy(); indexBuffer?.destroy(); vertexBuffer?.destroy();
+          outs?.fOut.destroy(); outs?.iOut.destroy(); outs?.vOut.destroy();
+          for (const k of createdPipes) this.pipes.delete(k);
           throw error;
         } finally {
-          uBuf?.destroy(); dBuf?.destroy();
+          for (const b of temps) b.destroy();
         }
       },
       ({ vOut, iOut, fOut }) => {
         vOut.destroy(); iOut.destroy(); fOut.destroy();
-        if (!hadPipe) this.fastPipe = null;
+        for (const k of createdPipes) this.pipes.delete(k);
+      },
+    );
+
+    const { vOut, iOut, fOut, ts } = value;
+    const result: GpuTessellationResult = {
+      vertexBuffer: vOut, indexBuffer: iOut, vertexCount: batch.totalVertices, indexCount: batch.totalIndices,
+      spans: batch.spans, fallbackIndices: [...batch.fallbackIndices], gpuTimeMs: null,
+      destroy: () => { vOut.destroy(); iOut.destroy(); fOut.destroy(); },
+    };
+    const gpuTimePromise = readGpuTimestampMs(ts).then((ms) => { result.gpuTimeMs = ms; return ms; });
+    return { result, fallbackBuffer: fOut, gpuTimePromise, ready };
+  }
+
+  dispatchArbitraryExtrusions(batch: PackedArbitraryExtrusionBatch, options?: { measureGpuTime?: boolean }): GpuDispatchHandle {
+    const vBytes = Math.max(GPU_VERTEX_BYTES, batch.totalVertices * GPU_VERTEX_BYTES);
+    const iBytes = Math.max(16, batch.totalIndices * 4);
+    const fBytes = Math.max(16, Math.max(batch.count, 1) * 4);
+    assertStorageBindingLimit(this.device, vBytes, 'gpu-tess-vertices');
+    assertStorageBindingLimit(this.device, iBytes, 'gpu-tess-indices');
+    assertStorageBindingLimit(this.device, Math.max(16, batch.descriptors.byteLength), 'gpu-tess-arb-in');
+    assertStorageBindingLimit(this.device, Math.max(16, batch.points.byteLength), 'gpu-tess-arb-pts');
+    assertStorageBindingLimit(this.device, Math.max(16, batch.holeMeta.byteLength), 'gpu-tess-arb-holes');
+
+    const createdPipes: PipeKey[] = [];
+    const { value, ready } = withGpuErrorScopes(
+      this.device,
+      () => {
+        const temps: GPUBuffer[] = [];
+        let outs: { vOut: GPUBuffer; iOut: GPUBuffer; fOut: GPUBuffer } | undefined;
+        let ts: ReturnType<typeof createGpuTimestampPair> = null;
+        try {
+          outs = this.allocOutputs(vBytes, iBytes, fBytes);
+          const dBuf = createGpuDataBuffer(this.device, batch.descriptors, GPUBufferUsage.STORAGE, 'gpu-tess-arb-in');
+          temps.push(dBuf);
+          const pBuf = createGpuDataBuffer(this.device, batch.points, GPUBufferUsage.STORAGE, 'gpu-tess-arb-pts');
+          temps.push(pBuf);
+          const hBuf = createGpuDataBuffer(this.device, batch.holeMeta, GPUBufferUsage.STORAGE, 'gpu-tess-arb-holes');
+          temps.push(hBuf);
+          ts = createGpuTimestampPair(this.device, options?.measureGpuTime);
+          const enc = this.device.createCommandEncoder({ label: 'gpu-tess-arb' });
+          const pass = enc.beginComputePass(ts ? { timestampWrites: { querySet: ts.querySet, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1 } } : undefined);
+
+          const dispatchTier = (key: PipeKey, start: number, count: number, withHoles: boolean) => {
+            if (count <= 0) return;
+            const [wx, wy] = dispatchGrid(count);
+            const uBuf = createGpuDataBuffer(this.device, new Uint32Array([count, wx, start, 0]), GPUBufferUsage.UNIFORM, `gpu-tess-${key}-u`);
+            temps.push(uBuf);
+            const pipe = this.getPipe(key, createdPipes);
+            const entries: GPUBindGroupEntry[] = withHoles
+              ? [
+                  { binding: 0, resource: { buffer: uBuf } }, { binding: 1, resource: { buffer: dBuf } },
+                  { binding: 2, resource: { buffer: pBuf } }, { binding: 3, resource: { buffer: hBuf } },
+                  { binding: 4, resource: { buffer: outs!.vOut } }, { binding: 5, resource: { buffer: outs!.iOut } },
+                  { binding: 6, resource: { buffer: outs!.fOut } },
+                ]
+              : [
+                  { binding: 0, resource: { buffer: uBuf } }, { binding: 1, resource: { buffer: dBuf } },
+                  { binding: 2, resource: { buffer: pBuf } }, { binding: 3, resource: { buffer: outs!.vOut } },
+                  { binding: 4, resource: { buffer: outs!.iOut } }, { binding: 5, resource: { buffer: outs!.fOut } },
+                ];
+            const bg = this.device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries });
+            pass.setPipeline(pipe); pass.setBindGroup(0, bg); pass.dispatchWorkgroups(wx, wy);
+          };
+
+          const tiny = Math.min(Math.max(batch.tinyCount, 0), batch.count);
+          const small = Math.min(Math.max(batch.smallCount, tiny), batch.count);
+          const med = Math.min(Math.max(batch.medCount, small), batch.count);
+          dispatchTier('arbTiny', 0, tiny, false);
+          dispatchTier('arbSmall', tiny, small - tiny, false);
+          dispatchTier('arbMed', small, med - small, true);
+          dispatchTier('arbGeneral', med, batch.count - med, true);
+
+          pass.end();
+          if (ts) { enc.resolveQuerySet(ts.querySet, 0, 2, ts.resolveBuf, 0); enc.copyBufferToBuffer(ts.resolveBuf, 0, ts.readBuf, 0, 16); }
+          this.device.queue.submit([enc.finish()]);
+          return { ...outs, ts };
+        } catch (error) {
+          destroyGpuTimestampPair(ts);
+          outs?.fOut.destroy(); outs?.iOut.destroy(); outs?.vOut.destroy();
+          for (const k of createdPipes) this.pipes.delete(k);
+          throw error;
+        } finally {
+          for (const b of temps) b.destroy();
+        }
+      },
+      ({ vOut, iOut, fOut }) => {
+        vOut.destroy(); iOut.destroy(); fOut.destroy();
+        for (const k of createdPipes) this.pipes.delete(k);
       },
     );
 

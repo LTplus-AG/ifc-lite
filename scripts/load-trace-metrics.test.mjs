@@ -13,7 +13,8 @@ const traceTest = fileURLToPath(new URL('../tests/benchmark/load-trace-metrics.t
 test('PR #13126: node test suite runs load trace metric branch coverage', () => {
   // A nested runner inherits NODE_TEST_CONTEXT and then reports to this parent over a
   // binary channel instead of stdout, so drop it and ask for the spec reporter.
-  const { NODE_TEST_CONTEXT: _parent, ...env } = process.env;
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
   const result = spawnSync(process.execPath, [tsxCli, '--test', '--test-reporter=spec', traceTest], { encoding: 'utf8', env });
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
   assert.match(result.stdout, /first batch wait uses the normal pool epoch/);

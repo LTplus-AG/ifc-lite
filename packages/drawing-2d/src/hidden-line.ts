@@ -19,7 +19,7 @@
 import type { MeshData } from '@ifc-lite/geometry';
 import type { Point2D, DrawingLine, Bounds2D, VisibilityState, SectionPlaneConfig } from './types.js';
 import { point2DLerp, point2DDistance, EPSILON } from './math.js';
-import { buildDepthRaster, createDepthRaster, ownerKey, rasterizeOccluders, type DepthRaster } from './hidden-line-raster.js';
+import { buildDepthRaster, createDepthRaster, isDepthSampleVisible, ownerKey, rasterizeOccluders, type DepthRaster } from './hidden-line-raster.js';
 
 export interface VisibilitySegment {
   start: Point2D;
@@ -326,7 +326,7 @@ export class HiddenLineClassifier {
     // NaN here and classified everything hidden).
     if (!raster) return true;
 
-    const { bounds, width, height, buffer } = raster;
+    const { bounds, width, height } = raster;
 
     // A sample outside the raster bounds has no occluder information: the
     // raster only covers where occluders rasterized (plus margin), so had it
@@ -353,11 +353,6 @@ export class HiddenLineClassifier {
     const ix = Math.max(0, Math.min(width - 1, Math.floor(px)));
     const iy = Math.max(0, Math.min(height - 1, Math.floor(py)));
 
-    const idx = iy * width + ix;
-    // An element's own nearest surface does not hide its nearest-extent lines.
-    const bufferDepth = owner !== undefined && raster.owner[idx] === owner ? raster.other[idx] : buffer[idx];
-
-    // Line is visible if it's at or in front of the depth buffer
-    return lineDepth <= bufferDepth + depthBias;
+    return isDepthSampleVisible(raster, iy * width + ix, px - (ix + 0.5), py - (iy + 0.5), lineDepth, depthBias, owner);
   }
 }

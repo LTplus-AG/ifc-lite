@@ -12,9 +12,13 @@ import '@/test/setup-dom.js';
 import test, { afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { act } from 'react';
 import { IfcParser, type IfcDataStore } from '@ifc-lite/parser';
-import { ELEMENT_COLUMNS, elementFieldColumnId, type DashboardSpec, type ElementFieldBinding } from '@ifc-lite/charts';
+import { DEFAULT_THEME, ELEMENT_COLUMNS, elementFieldColumnId, type DashboardSpec, type ElementFieldBinding } from '@ifc-lite/charts';
 import { render, click, cleanup, waitFor } from '@/test/render';
+import { comparisonModels, comparisonResult } from '@/test/saved-comparison-fixture';
+import { snapshotComparison } from '@/lib/compare/savedComparisons';
+import type { ReportPdfSeams } from '@/lib/export/report/generate-report-pdf';
 import { fixtureModel, fixtureModels } from '@/test/store-fixture';
 import { useViewerStore, type FederatedModel } from '@/store';
 import { modelOverviewDashboard, newChartSpec } from '@/lib/charts/presets';
@@ -144,4 +148,41 @@ test('#6833 charts: many charts report exact bucket totals over a bounded sample
   assert.ok(snapshot.includedRows <= 100);
   assert.equal(payload.sampled, true);
   assert.ok(snapshot.payload.length <= 48_000);
+});
+
+test('#12954 report export keeps the recorded chart and drops the live chart after the last model unloads', async () => {
+  const saved = snapshotComparison(comparisonResult('A', 'B'), comparisonModels(), 'Saved run');
+  const live = newChartSpec({ title: 'Live count', type: 'elementCount' });
+  const recorded = newChartSpec({ title: 'Recorded count', type: 'elementCount', source: 'compare', comparisonId: saved.id });
+  const dashboard: DashboardSpec = {
+    ...modelOverviewDashboard(),
+    charts: [live, recorded],
+    layout: [live, recorded].map((chart, index) => ({ chartId: chart.id, x: index * 6, y: 0, w: 6, h: 4 })),
+  };
+  seed(dashboard, await sampleModel());
+  useViewerStore.setState({ savedComparisons: [saved] });
+
+  const drawn: string[] = [];
+  const reportSeams = async (): Promise<ReportPdfSeams> => ({
+    createDoc: async () => ({
+      addPage: () => {}, setFont: () => {}, setFontSize: () => {}, setTextColor: () => {},
+      fillRect: () => {}, text: () => {}, addImage: () => {}, svg: async () => {},
+      table: () => {}, pageCount: () => 1, output: () => new Blob(),
+    }),
+    renderSvg: (aggregation) => { drawn.push(aggregation.spec.id); return '<svg/>'; },
+    capture: null,
+    theme: DEFAULT_THEME,
+    now: () => new Date(0),
+  });
+  const ui = render(<ChartsPanel renderer={silentRenderer} reportSeams={reportSeams} />);
+  act(() => useViewerStore.setState(fixtureModels()));
+
+  const trigger = ui.querySelector('button[title="Print this dashboard to a PDF report"]');
+  assert.ok(trigger);
+  click(trigger);
+  const exportButton = document.querySelector('[data-report-export]');
+  assert.ok(exportButton);
+  click(exportButton);
+  await waitFor(() => document.querySelector('[data-report-export]') === null, 'the PDF export completes');
+  assert.deepEqual(drawn, [recorded.id]);
 });

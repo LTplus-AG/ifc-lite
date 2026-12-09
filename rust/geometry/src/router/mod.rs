@@ -29,10 +29,10 @@ mod product_admission;
 mod rtc_offset;
 pub(crate) mod structural;
 pub(crate) mod textured;
+mod topology_bounds;
 mod unit_admission;
 pub(crate) mod transforms;
 pub(crate) mod voids;
-
 pub use crate::representation::meshed_representations;
 pub(super) use crate::representation::{effective_element_rep_type, effective_rep_type, is_body_representation};
 pub use brep_signatures::SharedBrepSignatureCache;
@@ -162,6 +162,8 @@ pub struct GeometryRouter {
     /// How this router meshes: scale, RTC, quality, local frame, small-cut
     /// skip and the batch-local template mode (see [`RouterConfig`]).
     config: RouterConfig,
+    /// See [`Self::set_reference_openings`].
+    reference_openings: bool,
     /// Material-layer buildup index. When set, `process_element_with_submeshes`
     /// and `process_element_with_submeshes_and_voids` first attempt to slice
     /// single-solid elements by their `IfcMaterialLayerSetUsage` buildup.
@@ -258,6 +260,7 @@ impl GeometryRouter {
             content_hash_oversized_ref_drops: RefCell::new(0),
             length_unit_refused: false,
             config: RouterConfig::default(),
+            reference_openings: false,
             material_layer_index: None,
             cut_frame: transforms::cut_frame::CutFrameSlot::default(),
             csg_failures: RefCell::new(FxHashMap::default()),

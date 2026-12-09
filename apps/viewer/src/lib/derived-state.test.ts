@@ -8,7 +8,7 @@ import { EntityExtractor } from '@ifc-lite/parser';
 import { MutablePropertyView } from '@ifc-lite/mutations';
 import { rectangularGridAxes, transformElementsInStore } from '@ifc-lite/create';
 import { useViewerStore } from '@/store';
-import { MODEL_ID, STOREY, seedModelingSession } from '@/test/modeling-session-fixture';
+import { MODEL_ID, STOREY, UPPER_STOREY, fixtureStep, seedModelingSession } from '@/test/modeling-session-fixture';
 import { modelEditTarget, recordModellingEdit, recordModellingCommit } from '@/store/slices/mutation-modelling-records';
 import { addGridIn } from '@/store/slices/mutation-curtain-grid';
 import { effectiveSpatialProject } from '@/components/viewer/hierarchy/effectiveStoreyNodes';
@@ -101,17 +101,80 @@ it('#9296 wall placement edits and undo update axes used by workplane bounds and
 });
 
 it('#9296 cached negative grid results discover a new grid and undo/redo it', () => {
-  // A different storey starts without a contained grid.
+  // Remove the pre-existing sibling grid before the first read so the negative cache starts truly empty.
+  useViewerStore.getState().undo(MODEL_ID);
   const t = target();
-  const read = () => storeyGridAxes(t.dataStore, t.view, 50);
+  const read = () => storeyGridAxes(t.dataStore, t.view, UPPER_STOREY);
   assert.equal(read().length, 0);
-  const made = addGridIn(useViewerStore, MODEL_ID, 50, { Position: [20, 0, 0], ...rectangularGridAxes({ UOffsets: [0, 2], VOffsets: [0, 3] }) });
+  const made = addGridIn(useViewerStore, MODEL_ID, UPPER_STOREY, { Position: [20, 0, 0], ...rectangularGridAxes({ UOffsets: [0, 2], VOffsets: [0, 3] }) });
   assert.ok('expressId' in made);
   assert.equal(read().length, 4);
   useViewerStore.getState().undo(MODEL_ID);
   assert.equal(read().length, 0);
   useViewerStore.getState().redo(MODEL_ID);
   assert.equal(read().length, 4);
+});
+
+it('#12775 sibling-storey grid inherits through each storey placement with matching world coordinates and invalidates on add/undo/redo', async () => {
+  // L0 (#40) is placed at (1, 2, 0) m; give L1 (#50) a distinct XY placement at (5, -1, 3) m.
+  const step = fixtureStep({ storeyOffset: [1, 2] }).replace(
+    '#51=IFCLOCALPLACEMENT($,#42);',
+    '#53=IFCCARTESIANPOINT((5.,-1.,3.));\n#52=IFCAXIS2PLACEMENT3D(#53,$,$);\n#51=IFCLOCALPLACEMENT($,#52);',
+  );
+  await seedModelingSession({ step });
+  const t = target();
+  const readL0 = () => storeyGridAxes(t.dataStore, t.view, STOREY);
+  const readL1 = () => storeyGridAxes(t.dataStore, t.view, UPPER_STOREY);
+  const round = (p: readonly [number, number]): [number, number] => [Math.round(p[0] * 1e6) / 1e6, Math.round(p[1] * 1e6) / 1e6];
+  const byKey = (axes: ReturnType<typeof readL0>) => Object.fromEntries(
+    axes.map((axis) => [`${axis.family}${axis.AxisTag}`, [round(axis.a), round(axis.b)] as const]),
+  );
+  const toWorld = (axes: ReturnType<typeof readL0>, origin: readonly [number, number]) => Object.fromEntries(
+    axes.map((axis) => [
+      `${axis.family}${axis.AxisTag}`,
+      [round([axis.a[0] + origin[0], axis.a[1] + origin[1]]), round([axis.b[0] + origin[0], axis.b[1] + origin[1]])] as const,
+    ]),
+  );
+
+  // Both storeys start cached empty.
+  assert.equal(readL0().length, 0);
+  assert.equal(readL1().length, 0);
+
+  // Author a grid on L1 (#50) at local (2, 1) m with 0 overhang.
+  const made = addGridIn(useViewerStore, MODEL_ID, UPPER_STOREY, {
+    Position: [2, 1, 0],
+    ...rectangularGridAxes({ UOffsets: [0, 6], VOffsets: [0, 4], Overhang: 0 }),
+  });
+  assert.ok('expressId' in made);
+
+  const l1Axes = readL1();
+  const l0Axes = readL0();
+  assert.equal(l1Axes.length, 4);
+  assert.equal(l0Axes.length, 4);
+
+  // Independently calculated storey-local endpoints: L1 sits at (+4, -3) m relative to L0.
+  assert.deepEqual(byKey(l1Axes), {
+    U1: [[2, 1], [2, 5]],
+    U2: [[8, 1], [8, 5]],
+    VA: [[2, 1], [8, 1]],
+    VB: [[2, 5], [8, 5]],
+  });
+  assert.deepEqual(byKey(l0Axes), {
+    U1: [[6, -2], [6, 2]],
+    U2: [[12, -2], [12, 2]],
+    VA: [[6, -2], [12, -2]],
+    VB: [[6, 2], [12, 2]],
+  });
+  // Both storeys resolve to the exact same world coordinates.
+  assert.deepEqual(toWorld(l0Axes, [1, 2]), toWorld(l1Axes, [5, -1]));
+
+  useViewerStore.getState().undo(MODEL_ID);
+  assert.equal(readL0().length, 0);
+  assert.equal(readL1().length, 0);
+
+  useViewerStore.getState().redo(MODEL_ID);
+  assert.deepEqual(byKey(readL1()), byKey(l1Axes));
+  assert.deepEqual(byKey(readL0()), byKey(l0Axes));
 });
 
 it('#9296 placement leaves changed without history still invalidate grid geometry', () => {

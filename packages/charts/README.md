@@ -44,6 +44,7 @@ const compactSvg = renderChartSvg({ aggregation: agg, width: 640, height: 400, p
 ## Features
 
 Import the option builder, theme and SVG renderer from `@ifc-lite/charts/render`.
+The same entry exposes `registerEChartsModules` for consumers that initialize ECharts directly.
 A static import loads them when the importing module loads; for on-demand loading,
 use a dynamic `import('@ifc-lite/charts/render')`. Importing the root entry also
 re-exports these modules, so keeping ECharts out of a root-only import requires a

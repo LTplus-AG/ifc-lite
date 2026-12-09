@@ -20,7 +20,8 @@
  *     at the live cursor distance — the same edit as a click.
  */
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { useChanged } from '@/hooks/useChanged';
 import { useTranslation } from '@/i18n';
 import { commitCommand, notifyCommandRefusal, updateCommandGesture } from '@/lib/commands/modeling/runtime';
 import type { SplitGesture } from '@/lib/commands/modeling/commands/element-split';
@@ -46,10 +47,7 @@ export function SplitCursorInput({ gesture }: { gesture: SplitGesture }) {
   const { t } = useTranslation();
   const [value, setValue] = useState('');
   // A typed value must not carry over to the next element.
-  const targetId = gesture.target?.expressId;
-  useEffect(() => {
-    setValue('');
-  }, [targetId]);
+  if (useChanged([gesture.target?.modelId, gesture.target?.expressId])) setValue('');
 
   const hover = gesture.hover;
   if (!gesture.target || gesture.footprint || !hover || hover.length <= 0) return null;

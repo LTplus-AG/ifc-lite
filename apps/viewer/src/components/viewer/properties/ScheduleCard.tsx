@@ -129,9 +129,9 @@ function TaskRow({ task, scheduleNames, locale }: TaskRowProps) {
     <div className="pt-1">
       <div className="flex h-6 min-w-0 items-center gap-1.5 px-3 text-xs">
         {task.isMilestone ? (
-          <Diamond className="h-3 w-3 text-amber-500 fill-amber-500 shrink-0" />
+          <Diamond className="h-3 w-3 text-foreground fill-current shrink-0" />
         ) : isCritical ? (
-          <Flag className="h-3 w-3 text-red-500 fill-red-500 shrink-0" />
+          <Flag className="h-3 w-3 text-foreground fill-current shrink-0" />
         ) : null}
         <span
           className={cn('min-w-0 flex-1 truncate font-medium', isCritical ? 'text-danger' : 'text-foreground')}

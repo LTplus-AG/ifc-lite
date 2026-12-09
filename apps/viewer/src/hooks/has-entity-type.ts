@@ -26,9 +26,15 @@ export function hasEntityType(store: IfcDataStore, ...types: string[]): boolean 
   // @raw-entity-enumeration-ok source-byte WASM parse prefilter; overlay creations have no source bytes for this scan
   const byType = store.entityIndex?.byType;
   if (!byType || byType.size === 0) return true;
+  const getCount = (byType as { getCount?: (key: string) => number }).getCount;
   for (const t of types) {
-    if ((byType.get(t.toUpperCase())?.length ?? 0) > 0) return true;
-    if ((byType.get(t)?.length ?? 0) > 0) return true;
+    if (typeof getCount === 'function') {
+      if (getCount.call(byType, t.toUpperCase()) > 0) return true;
+      if (getCount.call(byType, t) > 0) return true;
+    } else {
+      if ((byType.get(t.toUpperCase())?.length ?? 0) > 0) return true;
+      if ((byType.get(t)?.length ?? 0) > 0) return true;
+    }
   }
   return false;
 }

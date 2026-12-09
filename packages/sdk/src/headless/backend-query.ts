@@ -9,6 +9,7 @@ import type {
   EntityData,
   EntityAttributeData,
   PropertySetData,
+  QuantityData,
   QuantitySetData,
   ClassificationData,
   MaterialData,
@@ -164,7 +165,13 @@ export function createQueryAdapter(
       : new EntityNode(store, ref.expressId).quantities();
     return qsets.map((qset) => ({
       name: qset.name,
-      quantities: qset.quantities.map((q) => ({ name: q.name, type: q.type, value: q.value })),
+      // An own `Unit` rides along only when declared, so unitless rows keep their shape.
+      quantities: qset.quantities.map(({ name, type, value, explicitUnit, explicitUnitSiScale, explicitUnitUnresolved }: QuantityData) => ({
+        name, type, value,
+        ...(explicitUnit !== undefined && { explicitUnit }),
+        ...(explicitUnitSiScale !== undefined && { explicitUnitSiScale }),
+        ...(explicitUnitUnresolved && { explicitUnitUnresolved }),
+      })),
     }));
   }
 

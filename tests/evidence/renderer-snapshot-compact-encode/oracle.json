@@ -1,0 +1,7 @@
+{
+  "issue": 7955,
+  "why": "Drop compactPages serialization in snapshotParts so compact GPU pages are omitted from encoded rev-5 snapshots.",
+  "key": "packages/renderer/src/scene-snapshot-encode.ts",
+  "mutation": "tests/evidence/renderer-snapshot-compact-encode/behaviour.oracle.patch",
+  "test": "packages/renderer/src/scene-snapshot.test.ts"
+}

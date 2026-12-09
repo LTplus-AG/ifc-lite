@@ -1,0 +1,14 @@
+{
+  "id": "147371083255",
+  "runId": 48032583383,
+  "date": "2026-12-08",
+  "queuePr": null,
+  "job": "Node scripts tests (shard 2/2)",
+  "failedStep": "Run every scripts/ test file (glob catch-all)",
+  "conclusion": "failure",
+  "logExcerpt": "not ok 1782 - \\#9328 summary cannot report completion after the exercise deadline\n  ---\n  duration_ms: 208.389122\n  type: 'test'\n  location: '<repo>/scripts/generate-modelling-parity-ledger.test.mjs:573:1'\n  failureType: 'testCodeFailure'\n  error: 'Command failed: git status --porcelain'\n  code: 'ERR_TEST_FAILURE'\n  stack: |-\n    genericNodeError (node:internal/errors:983:15)\n    wrappedFn (node:internal/errors:537:14)\n    checkExecSyncError (node:child_process:916:11)\n    execFileSync (node:child_process:952:15)\n    run (file://<repo>/tests/modelling-parity/exercises/run.mjs:33:107)\n    TestContext.<anonymous> (file://<repo>/scripts/generate-modelling-parity-ledger.test.mjs:578:25)\n    async Test.run (node:internal/test_runner/test:1054:7)\n    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)",
+  "aggregate": null,
+  "label": "flake-suspect",
+  "reason": "The modelling-parity deadline test failed while collecting git status --porcelain on the loaded scripts runner.",
+  "evidence": "Batch b-0146, sole unquarantined failure in the scripts shard"
+}

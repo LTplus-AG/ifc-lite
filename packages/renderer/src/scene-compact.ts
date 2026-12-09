@@ -24,6 +24,7 @@ import { chosenMembers, forgetRegistrations, normalize, pageMode, pageRefusal, t
 import { settlePages, type PageLodBuild } from './compact-lod.js';
 import { forgetGroups } from './compact-groups.js';
 import { pageFrame } from './compact-frames.js';
+import type { CompactSnapshotSource } from './scene-snapshot-compact-pages.js';
 
 export type { CompactDecodeReason, CompactSceneStats, CompactSelection, SceneCompactHost } from './scene-compact-host.js';
 
@@ -111,8 +112,9 @@ export class SceneCompact {
     return true;
   }
   get stats(): CompactStoreStats { return this.store.stats; }
-  get meshCount(): number { return this.members.size; } get paged(): Iterable<MeshData> { return this.members.keys(); } // meshes drawn from pages: how many, and which (sources)
-  /** A mesh was queued for a page since the last `clear`, though a settle may since have moved it (and every other) to buckets. */ took = false;
+  get size(): number { return this.store.size; }
+  snapshotSource(): CompactSnapshotSource | null { return this.store.size === 0 ? null : { pages: this.store.pageList(), slotOf: (m) => this.store.slotOf(m) }; }
+  get meshCount(): number { return this.members.size; } get paged(): Iterable<MeshData> { return this.members.keys(); } took = false;
 
   /**
    * `flat` followed by the pages. The list is reused while it still says that:
@@ -390,10 +392,8 @@ export class SceneCompact {
   /** Drop everything without rebuilding (the Scene is clearing its flat geometry). */
   clear(): void {
     this.store.destroy();
-    this.queue = []; this.members.clear(); this.byId.clear();
-    this.combined = this.lod = this.retired = null;
-    this.demotionPages.clear();
-    this.refused = new WeakSet();
+    this.queue = []; this.members.clear(); this.byId.clear(); this.combined = this.lod = this.retired = null;
+    this.demotionPages.clear(); this.refused = new WeakSet();
     this.arrivals.clear(); this.editPieces = new WeakSet(); this.trimAfterDrain = false; this.decodes = {}; this.took = false;
     forgetGroups(this.scene); // its chunking may change before the same meshes come back
   }

@@ -19,6 +19,17 @@
 # the paired wasm32 manifest (identical except the documented libm-trig
 # gap) via wasm-bindgen-test in Node.
 #
+# The geometry op parity pin (rust/geometry/tests/wasm32_op_parity.expected,
+# rust/geometry/tests/wasm32_op_parity/REPORT.md) was generated on aarch64 macOS and
+# is ONE file for native and wasm32: the wasm32 job asserts it, and CI's
+# x86_64 workspace run asserts it on Rust PRs outside the fast lane. The
+# arm64 job does not run it.
+#
+# The ifcx-param kernel pins (rust/ifcx-kernel/tests/slice/mod.rs: each baked
+# child's outputDigest and node path, and the bake writer's bytes) run in
+# both jobs: rust/ifcx-kernel/tests/kernel.rs natively on arm64 and in Node
+# on wasm32.
+#
 # Cost: deliberately NOT a per-PR job. `ubuntu-24.04-arm` GitHub-hosted
 # runners are free for public repos, so a weekly schedule costs wall-clock
 # only. `workflow_dispatch` lets us run it on demand before merging
@@ -120,11 +131,17 @@ jobs:
           IFC_LITE_REQUIRE_FIXTURES: "1"
         run: cargo test -p ifc-lite-export --test export_golden
 
+      # ifcx-param bake through the ifc-lite kernel: outputDigest and node path
+      # pins from the ifcx-param examples, asserted on arm64.
+      - name: ifcx-param kernel pins (arm64)
+        if: ${{ !cancelled() }}
+        run: cargo test -p ifc-lite-ifcx-kernel --test kernel
+
   wasm32-mesh-determinism:
-    name: wasm32 mesh-output manifest vs pinned native manifest pair
+    name: wasm32 mesh-output manifest, geometry op parity and ifcx-param kernel pins vs native pins
     # Free GitHub-hosted runner - same weekly + on-demand cost profile as the
-    # arm64 job. Compiles the wasm-bindings test crate for wasm32 and runs the
-    # mesh-output determinism battery in Node via wasm-bindgen-test.
+    # arm64 job. Compiles the wasm-bindings and ifcx-kernel test crates for
+    # wasm32 and runs their batteries in Node via wasm-bindgen-test.
     runs-on: ${{ (vars.SELF_HOSTED_CI == 'true' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft == false && !contains(github.event.pull_request.labels.*.name, 'ci:hosted')))) && fromJSON('["self-hosted","linux","x64","ifclite"]') || 'ubuntu-latest' }}
     timeout-minutes: 45
     steps:
@@ -154,6 +171,20 @@ jobs:
       # wasm32 file. See docs/architecture/mesh-determinism.md.
       - name: Mesh-output determinism manifest (wasm32 in Node)
         run: wasm-pack test --node rust/wasm-bindings --test mesh_determinism
+
+      # Geometry op parity for the IFCX parametric evaluator (ifcx-param M0):
+      # the shipping wasm32 target against the native pin in
+      # rust/geometry/tests/wasm32_op_parity.expected.
+      # See rust/geometry/tests/wasm32_op_parity/REPORT.md.
+      - name: Geometry op parity (wasm32 in Node)
+        if: ${{ !cancelled() }}
+        run: wasm-pack test --node rust/wasm-bindings --test wasm32_op_parity
+
+      # ifcx-param bake through the ifc-lite kernel: the arm64 job's tests, with the
+      # same pins in rust/ifcx-kernel/tests/slice/mod.rs, on wasm32.
+      - name: ifcx-param kernel pins (wasm32 in Node)
+        if: ${{ !cancelled() }}
+        run: wasm-pack test --node rust/ifcx-kernel --test kernel
 
   report-scheduled-failure:
     needs: [arm64-determinism, wasm32-mesh-determinism]

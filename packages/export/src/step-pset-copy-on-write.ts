@@ -25,15 +25,37 @@
  */
 
 import type { MutablePropertyView } from '@ifc-lite/mutations';
+import { generateIfcGuid, type RandomSource } from '@ifc-lite/encoding';
 import type { ExportPass } from './step-export-types.js';
 import { filterHiddenRefsFromRelationshipLine } from './reference-collector.js';
 import {
   type PropertySetContext,
+  entityLineText,
   getPropertyIdsInSet,
   getTypeOwnedHasPropertySetIds,
 } from './step-property-set-readers.js';
 import { isTypeClass } from './type-owned-psets.js';
 import { isOmittedFromPassOutput } from './step-omission-predicates.js';
+import { readLeadingGuid } from './merged-guid.js';
+
+/**
+ * By set name, the source set a regenerated set replaces and the relations the
+ * element reached it through (none for a type object's own set); null when two
+ * distinct source sets share the name, so neither is the one replaced (#12616).
+ */
+export type SourceSetIds = ReadonlyMap<string, { setId: number; relIds: number[] } | null>;
+
+/** The `StepExportOptions` part {@link keptSourceGlobalIds} reads. */
+export interface KeptSetGlobalIdOptions {
+  /**
+   * Give every regenerated set and relation a new GlobalId, as before #12616.
+   * Set it when the output is merged with other models before it is saved
+   * (`bakeMutatedModels` does): the merge unifies records by GlobalId without
+   * comparing content (#12648), so a kept GlobalId would unify the edited set
+   * onto another model's copy and lose the edit.
+   */
+  freshEditedSetGlobalIds?: boolean;
+}
 
 /** What `settle` reads to tell whether anything else still names a set. */
 export interface RelationIndex {
@@ -132,9 +154,8 @@ export class SharedSetDetachments {
 }
 
 /**
- * Property name → source member atom id, for every member of `setId` whose
- * property the session left unedited on `entityId`. The first member wins a
- * duplicated name, matching what the base property read shows.
+ * Source member ids by property name, in the same order as the base property
+ * rows. Keep every untouched occurrence when a file repeats a name.
  */
 export function unmodifiedSourceMembers(
   ctx: PropertySetContext,
@@ -142,20 +163,100 @@ export function unmodifiedSourceMembers(
   entityId: number,
   setName: string,
   setId: number,
-): Map<string, number> {
-  const members = new Map<string, number>();
+): Map<string, number[]> {
+  const members = new Map<string, number[]>();
   const extractor = ctx.entityExtractor;
   if (!extractor || typeof view.getPropertyMutation !== 'function') return members;
   for (const memberId of getPropertyIdsInSet(ctx, setId)) {
+    if (typeof view.isDeleted === 'function' && view.isDeleted(memberId)) continue;
     // @raw-entity-enumeration-ok point lookup for a source member's decoded Name
     const ref = ctx.dataStore.entityIndex.byId.get(memberId);
     if (!ref || !ctx.isReadableSourceRef(ref)) continue;
     const name = extractor.extractEntity(ref)?.attributes[0];
-    if (typeof name !== 'string' || members.has(name)) continue;
-    if (view.getPropertyMutation(entityId, setName, name) !== undefined) continue;
-    members.set(name, memberId);
+    if (typeof name !== 'string' || view.getPropertyMutation(entityId, setName, name) !== undefined) continue;
+    const ids = members.get(name);
+    if (ids) ids.push(memberId);
+    else members.set(name, [memberId]);
   }
   return members;
+}
+
+/**
+ * The GlobalId a regenerated set, or the relation written for it, keeps from
+ * the source record it replaces (#12616), so a tool tracking the set by
+ * GlobalId still finds it. Only a record this export withholds qualifies: a
+ * set or relation still shared with another element is written too, and must
+ * not see its GlobalId twice. A malformed one gives way to the next withheld
+ * candidate. Only once, so when two elements copy one withheld
+ * set, the element edited first keeps it (both writers walk edits in that
+ * order). `claimed` spans the whole export. A host the session created (a
+ * copy) keeps none; the caller does not ask for one (#9296).
+ */
+export function keptSourceGlobalIds(
+  pass: ExportPass,
+  ctx: PropertySetContext,
+  sourceSets: SourceSetIds | undefined,
+  claimed: Set<number>,
+): (setName: string, part: 'set' | 'rel') => string | undefined {
+  return (setName, part) => {
+    const source = sourceSets?.get(setName);
+    const withheld = part === 'set' ? pass.skipPropertySetIds : pass.skipRelationshipIds;
+    const candidates = part === 'set' ? (source ? [source.setId] : []) : source?.relIds ?? [];
+    for (const id of candidates) {
+      if (!withheld.has(id) || claimed.has(id)) continue;
+      const guid = sourceGlobalIdOf(ctx, id);
+      if (guid === null) continue; // a malformed one gives way to the next
+      claimed.add(id);
+      return guid;
+    }
+    return undefined;
+  };
+}
+
+/**
+ * New GlobalIds for the export's regenerated sets and relations. With a
+ * seeded `guidRandom` and kept GlobalIds (#12616), a draw that equals the
+ * GlobalId of a withheld source set or relation is drawn again: the file may
+ * come from an export with the same seed, whose draws are those GlobalIds,
+ * and a copy may keep one. Every draw is a function of the seed, so the
+ * output stays reproducible.
+ */
+export function freshSetGlobalIds(
+  pass: ExportPass,
+  ctx: PropertySetContext,
+  options: KeptSetGlobalIdOptions & { guidRandom?: RandomSource },
+): () => string {
+  const random = options.guidRandom;
+  if (random === undefined || options.freshEditedSetGlobalIds) return () => generateIfcGuid(random);
+  let reserved: Set<string> | undefined;
+  return () => {
+    reserved ??= withheldSourceGlobalIds(pass, ctx);
+    for (let draw = 0; draw <= reserved.size; draw++) {
+      const guid = generateIfcGuid(random);
+      if (!reserved.has(guid)) return guid;
+    }
+    return generateIfcGuid(); // a source that only draws reserved GlobalIds
+  };
+}
+
+function sourceGlobalIdOf(ctx: PropertySetContext, id: number): string | null {
+  const text = entityLineText(ctx, id);
+  return text === null ? null : readLeadingGuid(text);
+}
+
+function withheldSourceGlobalIds(pass: ExportPass, ctx: PropertySetContext): Set<string> {
+  const guids = new Set<string>();
+  for (const { sourceSets } of pass.newPropertySets) {
+    for (const source of sourceSets?.values() ?? []) {
+      if (!source) continue;
+      for (const id of [source.setId, ...source.relIds]) {
+        if (!pass.skipPropertySetIds.has(id) && !pass.skipRelationshipIds.has(id)) continue;
+        const guid = sourceGlobalIdOf(ctx, id);
+        if (guid !== null) guids.add(guid);
+      }
+    }
+  }
+  return guids;
 }
 
 /**
@@ -179,6 +280,7 @@ export function editedSourceMemberUnits(
   if (!extractor || typeof view.getPropertyMutation !== 'function') return units;
   const seen = new Set<string>();
   for (const memberId of getPropertyIdsInSet(ctx, setId)) {
+    if (typeof view.isDeleted === 'function' && view.isDeleted(memberId)) continue;
     // @raw-entity-enumeration-ok point lookup for a source member's Name and Unit
     const ref = ctx.dataStore.entityIndex.byId.get(memberId);
     if (!ref || !ctx.isReadableSourceRef(ref)) continue;
@@ -205,7 +307,9 @@ export function editedSourceMemberUnits(
 export function retainReusedSourceMembers(pass: ExportPass): void {
   for (const { sourceMembers } of pass.newPropertySets) {
     for (const members of sourceMembers?.values() ?? []) {
-      for (const memberId of members.values()) pass.skipPropertySetIds.delete(memberId);
+      for (const ids of members.values()) {
+        for (const memberId of ids) pass.skipPropertySetIds.delete(memberId);
+      }
     }
   }
 }

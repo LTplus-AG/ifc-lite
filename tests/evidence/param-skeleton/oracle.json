@@ -1,7 +1,0 @@
-{
-  "issue": 7955,
-  "why": "Make VERSION an empty string, so the crate no longer reports its package version.",
-  "key": "rust/param/src/lib.rs",
-  "mutation": "tests/evidence/param-skeleton/version.oracle.patch",
-  "test": "rust/param/tests/version.rs"
-}

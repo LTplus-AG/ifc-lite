@@ -684,8 +684,13 @@ export class IfcAPI {
      */
     diagnoseGeometry(content: Uint8Array | number[]): any;
     /**
-     * Analyze hosted door topology in a STEP model. With both endpoints,
-     * return a minimum-door route in the known graph instead of the graph.
+     * Analyze hosted door topology in a STEP model, or find a route between two spaces.
+     *
+     * Pass no endpoints for the graph or two positive, 32-bit integer space
+     * EXPRESS IDs for a route. Other endpoint combinations throw.
+     * With `spatial`, the graph adds occupancy, shared walls, stairs and ramps.
+     * A found spatial route lists the traversed doors, stairs and ramps in
+     * `connectors`. A found door-only route lists its doors in `doors`.
      */
     doorTopology(content: Uint8Array | number[], from?: number | null, to?: number | null, spatial?: boolean | null): string;
     /**
@@ -1420,10 +1425,15 @@ export class IfcAPI {
      */
     setGlobalInstancePlan(source_ids: Uint32Array | number[], counts: Uint32Array | number[]): void;
     /**
-     * Plan content keys in the streaming pre-pass of THIS instance: hash every
-     * job's geometry items before the first dispatch, emit a
-     * `global-key-plan` event and each job's `planIndex` with its chunk.
-     * Off by default; off leaves the pre-pass events unchanged.
+     * Plan content keys in the streaming pre-pass of THIS instance: emit a
+     * `global-key-plan` event before the first dispatch (the first wave's
+     * counts), each job's `planIndex` with its chunk, and a closing
+     * `global-key-plan-complete` event with the final counts. The jobs are hashed
+     * in doubling stages, so the first wave dispatches before the rest is
+     * hashed. A model with more than 200,000 occurrence jobs is not planned:
+     * its jobs are emitted as with key planning off, and its `prepass-columns`
+     * event carries `globalPlanSkipped: "job-cap"`. Off by default; off leaves
+     * the pre-pass events unchanged.
      */
     setGlobalKeyPlanning(on: boolean): void;
     /**
@@ -2439,7 +2449,7 @@ export class SymbolicPolyline {
      */
     readonly points: Float32Array;
     /**
-     * Get representation identifier ("Plan", "Annotation", "FootPrint", "Axis")
+     * Get representation identifier ("Plan", "Annotation", "FootPrint", "Axis", or e.g. "Body" for a Plan-context symbol)
      */
     readonly repIdentifier: string;
     /**
@@ -2891,7 +2901,7 @@ export interface InitOutput {
     readonly ifcapi_clearPrePassCache: (a: number) => void;
     readonly ifcapi_createLandXmlTinStreamSession: (a: number, b: number, c: number, d: number) => void;
     readonly ifcapi_diagnoseGeometry: (a: number, b: number, c: number) => any;
-    readonly ifcapi_doorTopology: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
+    readonly ifcapi_doorTopology: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
     readonly ifcapi_exportCsv: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
     readonly ifcapi_exportDfjson: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly ifcapi_exportGlb: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => void;

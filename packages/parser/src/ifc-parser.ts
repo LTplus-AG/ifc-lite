@@ -29,6 +29,14 @@ export interface ParseOptions {
   yieldIntervalMs?: number;
   /** Keep property-set containers in the primary index but defer indexing individual property/quantity atoms. */
   deferPropertyAtomIndex?: boolean;
+  /**
+   * Opt in to the out-of-core index shapes (default false: plain `Map`s, as
+   * before). With pre-pass columns, `byType` becomes a `LazyByTypeMap` and the
+   * SharedArrayBuffer pre-pass columns are borrowed instead of copied; through
+   * `WorkerParser` it also selects the `columns-by-type-v1` transport, whose
+   * on-demand relationship maps arrive as `LazyPackedIdListMap`s.
+   */
+  lazyIndexes?: boolean;
   /** Skip worker-based entity scanning and stay in-process. Useful for huge buffers already loaded on the main thread. */
   disableWorkerScan?: boolean;
   /** Called when spatial hierarchy is ready, BEFORE property/association parsing completes.

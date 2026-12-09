@@ -13850,12 +13850,12 @@ Full text reproduced above under this SHA-256.
 --- LICENSE-MIT (sha256 c9a75f18b9ab2927829a208fc6aa2cf4e63b8420887ba29cdb265d6619ae82d5) ---
 Full text reproduced above under this SHA-256.
 
-=== rustc-hash 2.1.3 ===
+=== rustc-hash 2.1.4 ===
 Licence declaration: Apache-2.0 OR MIT
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: default pkg + pkg-retained; pkg-rhino; pkg-geoparquet; pkg-semantic (locked production closure, includes optional/target-specific dependencies and build tools)
 Licence election: MIT
-Attribution: rustc-hash 2.1.3, licensed under MIT by maintainer default from Apache-2.0 OR MIT
+Attribution: rustc-hash 2.1.4, licensed under MIT by maintainer default from Apache-2.0 OR MIT
 
 --- LICENSE-APACHE (sha256 95bd3988beee069fa2848f648dab43cc6e0b2add2ad6bcb17360caf749802bcc) ---
                               Apache License
@@ -14408,12 +14408,12 @@ Full text reproduced above under this SHA-256.
 --- LICENSE-MIT (sha256 b4eb00df6e2a4d22518fcaa6a2b4646f249b3a3c9814509b22bd2091f1392ff1) ---
 Full text reproduced above under this SHA-256.
 
-=== sha2 0.11.1 ===
+=== sha2 0.11.3 ===
 Licence declaration: MIT OR Apache-2.0
 Source: registry+https://github.com/rust-lang/crates.io-index
 Scope: default pkg + pkg-retained; pkg-rhino; pkg-geoparquet (locked production closure, includes optional/target-specific dependencies and build tools)
 Licence election: MIT
-Attribution: sha2 0.11.1, licensed under MIT by maintainer default from MIT OR Apache-2.0
+Attribution: sha2 0.11.3, licensed under MIT by maintainer default from MIT OR Apache-2.0
 
 --- LICENSE-APACHE (sha256 a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5) ---
 Full text reproduced above under this SHA-256.

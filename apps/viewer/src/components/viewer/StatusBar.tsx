@@ -315,9 +315,9 @@ export function StatusBar() {
           {webgpu.checking ? (
             <Spinner size="sm" className="text-muted-foreground" />
           ) : webgpu.supported ? (
-            <CheckCircle2 className="h-3.5 w-3.5 text-status-ok" />
+            <CheckCircle2 className="h-3.5 w-3.5 text-foreground" />
           ) : (
-            <AlertCircle className="h-3.5 w-3.5 text-destructive" />
+            <AlertCircle className="h-3.5 w-3.5 text-foreground" />
           )}
           <span className={!webgpu.supported && !webgpu.checking ? 'text-destructive' : ''}>
             {t(

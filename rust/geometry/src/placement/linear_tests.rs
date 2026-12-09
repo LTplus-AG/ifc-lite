@@ -39,6 +39,37 @@ fn linear_basis_reseed_updates_warm_and_new_placements_12991() {
 }
 
 #[test]
+fn length_scale_reseed_resamples_warm_and_new_linear_placements_12991() {
+    let content = SHARED_ARC.replace("IFCLENGTHMEASURE(0.)", "IFCLENGTHMEASURE(1.)");
+    let angle_scale = 1_f64.to_radians();
+    let mut decoder = ifc_lite_core::EntityDecoder::new(&content);
+    let first = decoder.decode_by_id(7).unwrap();
+    let second = decoder.decode_by_id(8).unwrap();
+    decoder.seed_unit_scales(0.001, angle_scale);
+    let coarse = resolve_chain(&first, &mut decoder).unwrap();
+
+    let mut fresh = ifc_lite_core::EntityDecoder::new(&content);
+    fresh.seed_unit_scales(1., angle_scale);
+    let expected = resolve_chain(&second, &mut fresh).unwrap();
+    assert_ne!(
+        coarse, expected,
+        "distance must distinguish the two sample densities"
+    );
+
+    decoder.seed_unit_scales(1., angle_scale);
+    assert_eq!(
+        resolve_chain(&second, &mut decoder).unwrap(),
+        expected,
+        "stale basis"
+    );
+    assert_eq!(
+        resolve_chain(&first, &mut decoder).unwrap(),
+        expected,
+        "stale transform"
+    );
+}
+
+#[test]
 fn linear_basis_cache_hit_honors_cancellation_12991() {
     use crate::resource::{ExecutionAccount, ExecutionPolicy, ResourceLimits};
     let mut decoder = ifc_lite_core::EntityDecoder::new(SHARED_ARC);

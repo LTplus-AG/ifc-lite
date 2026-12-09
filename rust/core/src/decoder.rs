@@ -126,8 +126,8 @@ pub struct EntityDecoder<'a> {
     /// [`Self::take_placement_transform_cache`].
     placement_transform_cache: FxHashMap<u32, [f64; 16]>,
     /// Lazy memo for sampled `IfcLinearPlacement` basis curves (empty until a
-    /// model uses linear placements; linear scan avoids hash-table codegen).
-    linear_basis_cache: Vec<(u32, Arc<dyn std::any::Any + Send + Sync>)>,
+    /// model uses linear placements), keyed by basis curve entity id.
+    linear_basis_cache: FxHashMap<u32, Arc<dyn std::any::Any + Send + Sync>>,
     /// Context id -> can carry 3D geometry; cleared when the shared cache is injected.
     pub(crate) representation_contexts: FxHashMap<u32, bool>,
     sharing_representation_contexts: bool,
@@ -173,7 +173,7 @@ impl<'a> EntityDecoder<'a> {
             geometric_precision_cache: None,
             uniform_precision_cache: Default::default(),
             placement_transform_cache: FxHashMap::default(),
-            linear_basis_cache: Vec::new(),
+            linear_basis_cache: FxHashMap::default(),
             representation_contexts: FxHashMap::default(),
             sharing_representation_contexts: false,
             check_record_spans: false,
@@ -455,7 +455,10 @@ impl<'a> EntityDecoder<'a> {
     pub fn seed_unit_scales(&mut self, length_unit_scale: f64, plane_angle_to_radians: f64) {
         self.revoke_cache_authority();
         self.execution_owner.changed();
-        if self.plane_angle_to_radians_cache != Some(plane_angle_to_radians) {
+        if self.length_unit_scale_cache != Some(length_unit_scale)
+            || self.plane_angle_to_radians_cache != Some(plane_angle_to_radians)
+        {
+            // Length scale controls sample density and angles shape the curve.
             self.linear_basis_cache.clear();
             // World transforms can include a sampled linear placement.
             self.placement_transform_cache.clear();

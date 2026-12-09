@@ -32,7 +32,7 @@ pub(super) type WorkerDecoderCaches<'c> = Vec<std::sync::Mutex<DecoderCaches<'c>
 #[derive(Default)]
 pub(super) struct DecoderCaches<'c> {
     placements: FxHashMap<u32, [f64; 16]>,
-    linear_bases: Vec<(u32, std::sync::Arc<dyn std::any::Any + Send + Sync>)>,
+    linear_bases: FxHashMap<u32, std::sync::Arc<dyn std::any::Any + Send + Sync>>,
     contexts: RepresentationContextCache<'c>,
 }
 

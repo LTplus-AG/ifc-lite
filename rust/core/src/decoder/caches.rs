@@ -185,10 +185,7 @@ impl EntityDecoder<'_> {
         &self,
         id: u32,
     ) -> Option<Arc<dyn std::any::Any + Send + Sync>> {
-        self.linear_basis_cache
-            .iter()
-            .find(|(k, _)| *k == id)
-            .map(|(_, v)| Arc::clone(v))
+        self.linear_basis_cache.get(&id).cloned()
     }
 
     /// Memoize a deterministic linear-placement basis curve payload by curve id.
@@ -198,19 +195,15 @@ impl EntityDecoder<'_> {
         id: u32,
         entry: Arc<dyn std::any::Any + Send + Sync>,
     ) {
-        if let Some((_, slot)) = self.linear_basis_cache.iter_mut().find(|(k, _)| *k == id) {
-            *slot = entry;
-        } else {
-            self.linear_basis_cache.push((id, entry));
-        }
+        self.linear_basis_cache.insert(id, entry);
     }
 
     /// Move the linear-placement basis curve memo out of this decoder.
     pub fn take_linear_basis_cache(
         &mut self,
-    ) -> Vec<(u32, Arc<dyn std::any::Any + Send + Sync>)> {
+    ) -> FxHashMap<u32, Arc<dyn std::any::Any + Send + Sync>> {
         if self.linear_basis_cache.is_empty() {
-            return Vec::new();
+            return FxHashMap::default();
         }
         self.execution_owner.cache_changed();
         self.execution_owner.changed();
@@ -220,7 +213,7 @@ impl EntityDecoder<'_> {
     /// Install a previously-accumulated linear-placement basis curve memo.
     pub fn set_linear_basis_cache(
         &mut self,
-        cache: Vec<(u32, Arc<dyn std::any::Any + Send + Sync>)>,
+        cache: FxHashMap<u32, Arc<dyn std::any::Any + Send + Sync>>,
     ) {
         // Installing an empty memo into an already-empty decoder changes no
         // cached state, so source authority stays intact.

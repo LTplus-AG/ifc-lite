@@ -6,12 +6,13 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { Camera } from './camera.js';
 import { extrusionFastWgsl } from './gpu-tessellation/extrusion-fast.wgsl.js';
+import * as gpuTess from './gpu-tessellation/index.js';
 import {
   GPU_VERTEX_WORDS, GpuTessellator, IDENTITY_3X4, ParametricProfileKind,
   checkMeshEquivalence, classifyGpuEquivalence, collectSpanEntityBounds,
   createGpuTessellatedBatchedMesh, dispatchGpuMeshPlacement, ifcZUpToViewerYUp,
-  isFastAnalyticKind, measurePackedGpuMesh, packMeshPlacements, packParametricExtrusions,
-  parametricExtrusionBudget, readbackBatchAsMeshData,
+  isFastAnalyticKind, measurePackedGpuMesh, packMeshPlacements,
+  packParametricExtrusions, parametricExtrusionBudget, readbackBatchAsMeshData,
   type Affine3x4, type CpuReferenceMetrics, type GpuDispatchHandle,
 } from './gpu-tessellation/index.js';
 import { MESH_PLACEMENT_STRIDE_WORDS, meshPlacementWgsl } from './gpu-tessellation/mesh-placement.wgsl.js';
@@ -178,7 +179,7 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
     for (const s of samples) assert.equal(isFastAnalyticKind(s.kind), true);
     const packed = packParametricExtrusions([
       ...samples.map((s, i) => ({ entityId: 200 + i, ...s })),
-      { entityId: 300, kind: ParametricProfileKind.IShape, params: [0.3, 0.5, 0.02, 0.03], depth: 4, transform: IDENTITY_3X4 },
+      { entityId: 300, kind: 99 as ParametricProfileKind, params: [0.3, 0.5, 0.02, 0.03], depth: 4, transform: IDENTITY_3X4 },
       { entityId: 301, kind: ParametricProfileKind.Rectangle, params: [1e39, 2], depth: 2, transform: IDENTITY_3X4 },
       { entityId: 302, kind: ParametricProfileKind.Rectangle, params: [1, 2], depth: 2, transform: [1e39, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0] },
       { entityId: 303, kind: ParametricProfileKind.CircleHollow, params: [1.0, 1e-8, 36], depth: 2, transform: IDENTITY_3X4 },
@@ -188,7 +189,7 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
       { entityId: 307, kind: ParametricProfileKind.Rectangle, params: [2, 2], depth: 1, transform: [-1e20, -1e20, 0, 0, 1e20, 1e20 + 1e13, 0, 0, 0, 0, 1, 0] },
       { entityId: 308, kind: ParametricProfileKind.Rectangle, params: [2, 2], depth: 1, transform: [1, 0, 0, 1e8, 0, 1, 0, 0, 0, 0, 1, 0] },
     ]);
-    assert.equal(packed.count, samples.length); assert.deepEqual(packed.fallbackIndices, [5, 6, 7, 8, 9, 10, 11, 12, 13]);
+    assert.equal(packed.count, samples.length); assert.equal(packed.fastCount, samples.length); assert.deepEqual(packed.fallbackIndices, [5, 6, 7, 8, 9, 10, 11, 12, 13]);
     assert.equal(parametricExtrusionBudget(ParametricProfileKind.Circle, [1.0, 0.4])?.segs, 36);
     assert.equal(parametricExtrusionBudget(ParametricProfileKind.Circle, [1.0, -5]), null);
     assert.equal(parametricExtrusionBudget(ParametricProfileKind.CircleHollow, [1.0, 1e-8, 36]), null);
@@ -668,6 +669,190 @@ describe('gpu-tessellation slice: flags, packers, placement, equivalence, and sc
       assert.equal((await plValErr.ready)?.message, 'bad shader');
       const plOut = dispatchGpuMeshPlacement(dev, new Float32Array(12), new Float32Array(12), new Uint32Array([0, 1, 3]), pl);
       assert.equal(await plOut.ready, null); assert.equal(await plOut.gpuTimePromise, null); plOut.destroy();
+    } finally {
+      (globalThis as { GPUBufferUsage?: unknown }).GPUBufferUsage = prevUsage;
+      (globalThis as { GPUMapMode?: unknown }).GPUMapMode = prevMap;
+    }
+  });
+
+  it('packs all 8 GPU-matched complex parametric profiles, routes ZShape/overlapping fillets to fallback, and separates fast/complex tiers', () => {
+    const complexSamples = [
+      { entityId: 500, kind: ParametricProfileKind.RectangleHollow, params: [0.4, 0.3, 0.02, 0, 0, 4], depth: 3, transform: IDENTITY_3X4 },
+      { entityId: 501, kind: ParametricProfileKind.RectangleHollow, params: [0.4, 0.3, 0.02, 0.01, 0.02, 4], depth: 3, transform: IDENTITY_3X4 },
+      { entityId: 502, kind: ParametricProfileKind.RoundedRectangle, params: [0.4, 0.3, 0.05, 4], depth: 2, transform: IDENTITY_3X4 },
+      { entityId: 503, kind: ParametricProfileKind.IShape, params: [0.3, 0.5, 0.02, 0.03, 0.01, 4], depth: 4, transform: IDENTITY_3X4 },
+      { entityId: 504, kind: ParametricProfileKind.AsymmetricIShape, params: [0.3, 0.5, 0.02, 0.03, 0.2, 0.025], depth: 4, transform: IDENTITY_3X4 },
+      { entityId: 505, kind: ParametricProfileKind.LShape, params: [0.2, 0.15, 0.02, 0.01, 0.005, 4], depth: 3, transform: IDENTITY_3X4 },
+      { entityId: 506, kind: ParametricProfileKind.UShape, params: [0.3, 0.12, 0.015, 0.02, 0.01, 0.005, 4], depth: 3, transform: IDENTITY_3X4 },
+      { entityId: 507, kind: ParametricProfileKind.TShape, params: [0.3, 0.2, 0.02, 0.025, 0.01, 0.005, 0.005, 4], depth: 3, transform: IDENTITY_3X4 },
+      { entityId: 508, kind: ParametricProfileKind.CShape, params: [0.3, 0.15, 0.015, 0.04], depth: 3, transform: IDENTITY_3X4 },
+    ];
+    const invalidSamples = [
+      { entityId: 600, kind: ParametricProfileKind.RectangleHollow, params: [0.4, 0.3, 0.15], depth: 2, transform: IDENTITY_3X4 }, // 2*wall == height
+      { entityId: 601, kind: ParametricProfileKind.IShape, params: [0.3, 0.5, 0.3, 0.03], depth: 2, transform: IDENTITY_3X4 }, // web == width
+      { entityId: 602, kind: ParametricProfileKind.IShape, params: [0.3, 0.1, 0.02, 0.03, 0.03, 4], depth: 2, transform: IDENTITY_3X4 }, // 2*fillet > webH (overlapping fillets)
+      { entityId: 603, kind: ParametricProfileKind.AsymmetricIShape, params: [0.3, 0.5, 0.02, 0.3, 0.2, 0.2], depth: 2, transform: IDENTITY_3X4 }, // flanges == depth
+      { entityId: 604, kind: ParametricProfileKind.LShape, params: [0.2, 0.15, 0.02, 0.01, 0.03, 4], depth: 2, transform: IDENTITY_3X4 }, // edgeRadius > thickness
+      { entityId: 605, kind: ParametricProfileKind.UShape, params: [0.3, 0.12, 0.02, 0.02, 0.06, 0.05, 4], depth: 2, transform: IDENTITY_3X4 }, // fillet+edge > flangeShelf
+      { entityId: 606, kind: ParametricProfileKind.CShape, params: [0.3, 0.15, 0.02, 0.02], depth: 2, transform: IDENTITY_3X4 }, // girth == wall
+      { entityId: 607, kind: ParametricProfileKind.ZShape, params: [0.3, 0.12, 0.015, 0.02], depth: 3, transform: IDENTITY_3X4 }, // routed to CPU for parity
+      { entityId: 608, kind: ParametricProfileKind.RoundedRectangle, params: [0.4, 0.3, 0.05, 20], depth: 2, transform: IDENTITY_3X4 }, // 4*(20+1) = 84 > MAX_PARAM_POLY_VERTS
+    ];
+    const mixed = packParametricExtrusions([
+      ...complexSamples,
+      { entityId: 510, kind: ParametricProfileKind.Rectangle, params: [1, 2], depth: 3, transform: IDENTITY_3X4 },
+      ...invalidSamples,
+    ]);
+    assert.equal(mixed.fastCount, 1);
+    assert.equal(mixed.count, complexSamples.length + 1);
+    assert.deepEqual(mixed.fallbackIndices, invalidSamples.map((_, i) => complexSamples.length + 1 + i));
+    for (const s of complexSamples) assert.equal(isFastAnalyticKind(s.kind), false);
+    assert.equal(parametricExtrusionBudget(ParametricProfileKind.ZShape, [0.3, 0.12, 0.015, 0.02]), null);
+    // Default fillet segs resolved to 6 in descriptor slot.
+    const defaultFillet = packParametricExtrusions([{ entityId: 520, kind: ParametricProfileKind.IShape, params: [0.3, 0.5, 0.02, 0.03, 0.01, 0], depth: 2, transform: IDENTITY_3X4 }]);
+    const f = new Float32Array(defaultFillet.descriptors);
+    assert.equal(f[8 + 5], 6);
+  });
+
+  it('packs 4-tier arbitrary polygon extrusions with f64 rebasing, strict hole containment, and sliver guards', () => {
+    assert.equal(typeof gpuTess.packArbitraryExtrusions, 'function');
+    const circlePts = (n: number, r: number, ccw = true): number[] => {
+      const pts: number[] = [];
+      for (let i = 0; i < n; i++) {
+        const a = (ccw ? 1 : -1) * (2 * Math.PI * i) / n;
+        pts.push(r * Math.cos(a), r * Math.sin(a));
+      }
+      return pts;
+    };
+
+    const packed = gpuTess.packArbitraryExtrusions([
+      // Tiny (CW outer with closing dup + collinear midpoint -> sanitized to 4 CCW verts, 0 holes)
+      { entityId: 700, outer: [0, 0, 0, 1, 0, 2, 2, 2, 2, 0, 0, 0], depth: 3, transform: IDENTITY_3X4 },
+      // Tiny at LV95 georef coordinates (0.30 x 0.20 m at 2,600,000 / 1,200,000) with RTC transform -> exact f64 rebase!
+      { entityId: 704, outer: [2600000, 1200000, 2600000.3, 1200000, 2600000.3, 1200000.2, 2600000, 1200000.2], depth: 1, transform: [1, 0, 0, -2600000, 0, 1, 0, -1200000, 0, 0, 1, 0] },
+      // Small (24 verts, 0 holes)
+      { entityId: 701, outer: circlePts(24, 2, true), depth: 2, transform: IDENTITY_3X4 },
+      // Med (4 outer + 1 hole of 4 verts -> bridged = 10 <= 64, CCW hole -> normalized CW)
+      { entityId: 702, outer: [0, 0, 4, 0, 4, 4, 0, 4], holes: [[1, 1, 2, 1, 2, 2, 1, 2]], depth: 1.5, transform: IDENTITY_3X4 },
+      // General (80 verts, 0 holes -> > 64 and <= 192)
+      { entityId: 703, outer: circlePts(80, 5, true), depth: 1, transform: IDENTITY_3X4 },
+      // Fallbacks: > 192 verts, odd coords, NaN, collinear sliver, outside hole, touching hole, > 32 holes, singular matrix, un-rebased LV95
+      { entityId: 800, outer: circlePts(200, 5, true), depth: 1, transform: IDENTITY_3X4 },
+      { entityId: 801, outer: [0, 0, 1, 0, 1], depth: 1, transform: IDENTITY_3X4 },
+      { entityId: 802, outer: [0, 0, Number.NaN, 0, 1, 1], depth: 1, transform: IDENTITY_3X4 },
+      { entityId: 803, outer: [0, 0, 1, 1.0000001, 2, 2], depth: 1, transform: IDENTITY_3X4 },
+      { entityId: 804, outer: [0, 0, 4, 0, 4, 4, 0, 4], holes: [[10, 10, 11, 10, 11, 11, 10, 11]], depth: 1, transform: IDENTITY_3X4 },
+      { entityId: 805, outer: [0, 0, 4, 0, 4, 4, 0, 4], holes: [[0, 1, 1, 1, 1, 2, 0, 2]], depth: 1, transform: IDENTITY_3X4 },
+      { entityId: 806, outer: [0, 0, 4, 0, 4, 4, 0, 4], holes: Array.from({ length: 33 }, () => [1, 1, 1.1, 1, 1.1, 1.1]), depth: 1, transform: IDENTITY_3X4 },
+      { entityId: 807, outer: [0, 0, 2, 0, 2, 2, 0, 2], depth: 1, transform: [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0] },
+      { entityId: 808, outer: [2600000, 1200000, 2600000.3, 1200000, 2600000.3, 1200000.2, 2600000, 1200000.2], depth: 1, transform: IDENTITY_3X4 },
+    ]);
+    assert.equal(packed.count, 5);
+    assert.equal(packed.tinyCount, 2);
+    assert.equal(packed.smallCount, 3);
+    assert.equal(packed.medCount, 4);
+    assert.deepEqual(packed.fallbackIndices, [5, 6, 7, 8, 9, 10, 11, 12, 13]);
+    // Verify RTC-rebased LV95 outline retained exact 0.30 x 0.20 m bounds (< 1e-4 m error).
+    const lvSpan = packed.spans[1]!;
+    assert.equal(lvSpan.entityId, 704);
+    assert.ok(Math.abs((lvSpan.boundsMax[0] - lvSpan.boundsMin[0]) - 0.3) < 1e-4);
+    assert.ok(Math.abs((lvSpan.boundsMax[1] - lvSpan.boundsMin[1]) - 0.2) < 1e-4);
+    const u = new Uint32Array(packed.descriptors);
+    assert.equal(u[2], 4);
+    const p = packed.points;
+    let tinyArea2 = 0;
+    for (let i = 0; i < 4; i++) { const j = (i + 1) % 4; tinyArea2 += p[i * 2]! * p[j * 2 + 1]! - p[j * 2]! * p[i * 2 + 1]!; }
+    assert.ok(tinyArea2 > 0);
+    // Med item (k = 3, stride = 28 words) with 1 hole normalized CW.
+    const medOff = 3 * 28;
+    assert.equal(u[medOff + 0], 702);
+    assert.equal(u[medOff + 2], 4);
+    assert.equal(u[medOff + 4], 1);
+    assert.equal(packed.holeMeta[1], 4);
+    const hPtOff = packed.holeMeta[0]!;
+    let holeArea2 = 0;
+    for (let i = 0; i < 4; i++) { const j = (i + 1) % 4; holeArea2 += p[(hPtOff + i) * 2]! * p[(hPtOff + j) * 2 + 1]! - p[(hPtOff + j) * 2]! * p[(hPtOff + i) * 2 + 1]!; }
+    assert.ok(holeArea2 < 0);
+  });
+
+  it('dispatches dual-tier parametric and 4-tier arbitrary extrusions with error-scope cleanup and pipeline rollback', async () => {
+    assert.equal(typeof gpuTess.packArbitraryExtrusions, 'function');
+    const prevUsage = (globalThis as { GPUBufferUsage?: unknown }).GPUBufferUsage;
+    const prevMap = (globalThis as { GPUMapMode?: unknown }).GPUMapMode;
+    const usage = { STORAGE: 0x80, VERTEX: 0x20, INDEX: 0x10, COPY_SRC: 0x04, COPY_DST: 0x08, MAP_READ: 0x01, UNIFORM: 0x40, QUERY_RESOLVE: 0x200 };
+    (globalThis as { GPUBufferUsage?: unknown }).GPUBufferUsage = usage;
+    (globalThis as { GPUMapMode?: unknown }).GPUMapMode = { READ: 1 };
+    try {
+      let liveBuffers = 0;
+      const makeDevice = (opts?: { failOnBuffer?: number; scopeError?: Record<string, GPUError | null>; maxBind?: number }) => {
+        let created = 0;
+        const scopes: string[] = [];
+        const dispatchedPipelines: string[] = [];
+        const dev = {
+          features: new Set<string>(),
+          limits: opts?.maxBind ? { maxStorageBufferBindingSize: opts.maxBind } : {},
+          pushErrorScope: (filter: string) => { scopes.push(filter); },
+          popErrorScope: async () => opts?.scopeError?.[scopes.pop() ?? ''] ?? null,
+          createBuffer: () => {
+            created++;
+            if (opts?.failOnBuffer && created === opts.failOnBuffer) throw new Error('simulated OOM');
+            liveBuffers++; let destroyed = false;
+            return { destroy: () => { if (!destroyed) { destroyed = true; liveBuffers--; } } } as unknown as GPUBuffer;
+          },
+          createShaderModule: (d: { label: string }) => ({ label: d.label }),
+          createComputePipeline: (d: { label: string }) => ({ label: d.label, getBindGroupLayout: () => ({}) }),
+          createBindGroup: () => ({}),
+          createCommandEncoder: () => ({
+            beginComputePass: () => ({
+              setPipeline: (p: { label: string }) => { dispatchedPipelines.push(p.label); },
+              setBindGroup: () => {}, dispatchWorkgroups: () => {}, end: () => {},
+            }),
+            finish: () => ({}),
+          }),
+          queue: { writeBuffer: () => {}, submit: () => {} },
+        } as unknown as GPUDevice;
+        return { dev, dispatchedPipelines };
+      };
+
+      const circlePts = (n: number): number[] => Array.from({ length: n * 2 }, (_, k) => (k % 2 === 0 ? Math.cos(Math.PI * k / n) : Math.sin(Math.PI * k / n)));
+      const paramBatch = packParametricExtrusions([
+        { entityId: 1, kind: ParametricProfileKind.Rectangle, params: [2, 2], depth: 3, transform: IDENTITY_3X4 },
+        { entityId: 2, kind: ParametricProfileKind.IShape, params: [0.3, 0.5, 0.02, 0.03], depth: 4, transform: IDENTITY_3X4 },
+      ]);
+      const arbBatch = gpuTess.packArbitraryExtrusions([
+        { entityId: 10, outer: [0, 0, 2, 0, 2, 2, 0, 2], depth: 2, transform: IDENTITY_3X4 },
+        { entityId: 11, outer: circlePts(24), depth: 2, transform: IDENTITY_3X4 },
+        { entityId: 12, outer: [0, 0, 4, 0, 4, 4, 0, 4], holes: [[1, 1, 2, 1, 2, 2, 1, 2]], depth: 2, transform: IDENTITY_3X4 },
+        { entityId: 13, outer: circlePts(80), depth: 2, transform: IDENTITY_3X4 },
+      ]);
+
+      const { dev, dispatchedPipelines } = makeDevice();
+      const tess = new GpuTessellator(dev);
+      assert.equal(typeof tess.dispatchArbitraryExtrusions, 'function');
+      const pHandle = tess.dispatchParametricExtrusions(paramBatch);
+      assert.equal(await pHandle.ready, null);
+      assert.deepEqual(dispatchedPipelines, ['gpu-tess-param-fast', 'gpu-tess-param-complex']);
+      pHandle.result.destroy();
+
+      dispatchedPipelines.length = 0;
+      const aHandle = tess.dispatchArbitraryExtrusions(arbBatch);
+      assert.equal(await aHandle.ready, null);
+      assert.deepEqual(dispatchedPipelines, ['gpu-tess-arb-tiny', 'gpu-tess-arb-small', 'gpu-tess-arb-med', 'gpu-tess-arb-general']);
+      aHandle.result.destroy();
+      assert.equal(liveBuffers, 0);
+
+      // Async WebGPU OOM rolls back output buffers and newly created pipelines.
+      const oomDev = makeDevice({ scopeError: { 'out-of-memory': { message: 'arb oom' } as GPUError } });
+      const oomTess = new GpuTessellator(oomDev.dev);
+      const oomHandle = oomTess.dispatchArbitraryExtrusions(arbBatch);
+      assert.equal((await oomHandle.ready)?.message, 'arb oom');
+      assert.equal(liveBuffers, 0);
+
+      // Sync OOM and storage binding limit reject cleanly with zero buffer leaks.
+      assert.throws(() => new GpuTessellator(makeDevice({ failOnBuffer: 5 }).dev).dispatchArbitraryExtrusions(arbBatch), /simulated OOM/);
+      assert.equal(liveBuffers, 0);
+      assert.throws(() => new GpuTessellator(makeDevice({ maxBind: 16 }).dev).dispatchArbitraryExtrusions(arbBatch), RangeError);
+      assert.equal(liveBuffers, 0);
     } finally {
       (globalThis as { GPUBufferUsage?: unknown }).GPUBufferUsage = prevUsage;
       (globalThis as { GPUMapMode?: unknown }).GPUMapMode = prevMap;

@@ -20,6 +20,7 @@ import { batchSize, fillBatch } from './batching.js';
 import { cloneMemory } from './memory.js';
 import { evaluateBatches } from './plan-batches.js';
 import { applyBudgets, applyCommands } from './plan-commands.js';
+import { speculativeConflictTitle } from './plan-conflict.js';
 import { PlanContext } from './plan-context.js';
 import { pendingFailureDecisions } from './plan-failure.js';
 import { compareQueued, isQueueLabelled, isReleaseTrain, isSingleton } from './order.js';
@@ -178,6 +179,9 @@ function candidate(ctx: PlanContext, pr: PrState): Display | 'queued' {
   if (e.ejectedHead === pr.headSha) {
     return { status: 'waiting', title: `${note ?? 'Ejected'}. Push a fix to requeue` };
   }
+
+  const conflict = speculativeConflictTitle(ctx, pr, e);
+  if (conflict) return { status: 'waiting', title: conflict };
 
   if (e.readySince === null) {
     e.readySince = world.now;

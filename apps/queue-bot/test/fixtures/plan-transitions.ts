@@ -1559,10 +1559,10 @@ export const PLAN_FIXTURES: PlanFixture[] = [
     },
   },
   {
-    name: 'batching: a conflict on entry 2 ejects only #2 and rebuilds #1 and #3 together',
+    name: 'batching: a conflict with main on entry 2 ejects only #2 and rebuilds #1 and #3 together',
     world: () =>
       world({
-        prs: [p1, p2, p3],
+        prs: [p1, pr(2, { mergeable: 'dirty' }), p3],
         policy: size3,
         memory: batchOfThree((m) =>
           Object.assign(m.batches[0], { status: 'building', refSha: null, testingSince: null, conflict: { pr: 2, detail: '409 merge conflict' } }),

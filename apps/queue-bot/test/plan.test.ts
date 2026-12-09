@@ -14,6 +14,40 @@ import { MAIN, POLICY, REQUIRED, T0, admitted, batch, greenRun, job, memory, out
 
 const MUTATING = new Set(['buildBatch', 'mergeEntry', 'rerunFailed', 'eject', 'deleteRef', 'cancelRuns', 'pause', 'resume', 'startTrain', 'label']);
 
+describe('speculative conflicts', () => {
+  it('waits for the conflicting prefix and retries after it leaves without blocking unrelated builds', () => {
+    const first = pr(1);
+    const second = pr(2);
+    const unrelated = pr(3);
+    const prefix = batch('b-0001', first);
+    const state = memory((m) => {
+      admitted(m, first);
+      admitted(m, second);
+      admitted(m, unrelated);
+      m.counters.batchSeq = 2;
+      m.batches = [prefix, batch('b-0002', second, {
+        baseSha: prefix.refSha ?? '',
+        status: 'building',
+        refSha: null,
+        testingSince: null,
+        conflict: { pr: second.number, detail: '409 merge conflict' },
+      })];
+    });
+
+    const deferred = step(world({ prs: [first, second, unrelated], memory: state }));
+    expect(deferred.actions).not.toContainEqual(expect.objectContaining({ kind: 'eject' }));
+    expect(deferred.actions).toContainEqual(expect.objectContaining({
+      kind: 'queueCheck', pr: 2, title: 'Waiting: merge conflict with queue prefix (#1)',
+    }));
+    expect(deferred.actions).toContainEqual(expect.objectContaining({ kind: 'buildBatch', prs: [3] }));
+    expect(deferred.memory.entries['2'].ejectedHead).toBeNull();
+
+    const released = step(world({ prs: [second], memory: deferred.memory }));
+    expect(released.actions).toContainEqual(expect.objectContaining({ kind: 'buildBatch', base: MAIN, prs: [2] }));
+    expect(released.memory.entries['2'].speculativeConflict).toBeUndefined();
+  });
+});
+
 describe('plan transition fixtures', () => {
   it('has at least 40 fixtures with unique names', () => {
     expect(PLAN_FIXTURES.length).toBeGreaterThanOrEqual(40);

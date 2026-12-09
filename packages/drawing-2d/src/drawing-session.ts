@@ -33,6 +33,7 @@ import { HiddenLineClassifier } from './hidden-line.js';
 import { mergeDrawingLines } from './line-merger.js';
 import type { GPUSectionCutter } from './gpu-section-cutter.js';
 import { clipMeshToProjectionWindow } from './projection-clip.js';
+import { dropInsideCutFaces } from './cut-face-occlusion.js';
 import { ProjectionCollector, type ProjectionCollectorOptions } from './projection-collector.js';
 import { boundsEmpty, boundsExtendLine } from './math.js';
 import { joinLikeCuts, type LikeCutKey } from './cut-join.js';
@@ -272,9 +273,16 @@ export class DrawingSession {
     // ─────────────────────────────────────────────────────────────────────────
     // Line merging
     // ─────────────────────────────────────────────────────────────────────────
+    // A cut face hides what lies behind it, though the depth raster has no face on the plane: the parts of a projected, hidden or
+    // overhead line strictly inside a cut face are left out instead of drawn over the cut fill, with or without hidden-line removal.
+    // Before merging, while each line carries its own depths: a merged line keeps only its outer endpoint depths, so a run that
+    // touches the plane at both ends would read as on the plane and be skipped.
+    allLines = dropInsideCutFaces(allLines, cutPolygons);
+
     if (opts.mergeLines) {
       this.report('merging', 0);
-      allLines = mergeDrawingLines(allLines);
+      // And again after merging, so a merged run cannot bridge a cut face narrower than the merge gap.
+      allLines = dropInsideCutFaces(mergeDrawingLines(allLines), cutPolygons);
       this.report('merging', 1);
     }
 

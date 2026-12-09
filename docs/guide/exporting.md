@@ -1028,7 +1028,7 @@ in `result.stats.droppedPropertySetIds`. The CLI equivalent is
 Export a parsed model as an IFC5 IFCX document (JSON with USD-style composition):
 
 ```typescript
-import { Ifc5Exporter } from '@ifc-lite/export';
+import { Ifc5Exporter, exportIfcxToStep } from '@ifc-lite/export';
 
 // geometryResult and mutationView are optional
 const exporter = new Ifc5Exporter(dataStore, geometryResult);
@@ -1036,8 +1036,13 @@ const result = exporter.export({
   includeGeometry: true,     // USD meshes (default true)
   includeProperties: true,   // default true
   prettyPrint: true,         // default true
+  preserveStep: true,        // requires original STEP source bytes for lossless IFCX -> STEP
 });
 await saveFile('model.ifcx', result.content);  // string; result.stats has counts
+
+// Reconstruct STEP from a STEP-backed IFCX document (reconciling IFCX Name/Description/delete edits)
+const restored = exportIfcxToStep(result.content);
+await saveFile('restored.ifc', restored.content);
 ```
 
 A Rust-side variant is also available as `GeometryProcessor.exportIfcx(bytes, onlyKnownProperties?, pretty?)`.

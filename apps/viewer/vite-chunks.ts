@@ -28,6 +28,14 @@ export function legacyManualChunk(id: string): string | undefined {
   return undefined;
 }
 
+/** Keep cache codecs lazy when eager code reaches the package via source fingerprints. */
+export const cacheIoChunkGroup = {
+  name: 'ifc-cache-io',
+  priority: 50,
+  includeDependenciesRecursively: false,
+  test: /\/packages\/cache\/src\/(?:reader|writer|adapt|sections\/(?!instanced-shards)[^/]+|workers\/geometry-compression-client)\.(?:ts|js)$/,
+};
+
 /**
  * tslib's helpers are shared by eager code (Radix's scroll lock) and by lazy
  * vendors (cesium via @swc/helpers, apache-arrow). Left unclaimed, the
@@ -139,9 +147,9 @@ export const stepExportChunkGroup = {
     '/packages/export/src/(?:',
     'schema-conver[^/]*|schema-style-flatten|generated/ifc(?:2x3|4)-required-slots',
     '|schema-calendar-date(?:s|-values)|schema-value-form-policy|schema-ifc2x3-(?:placements|style-assignments)',
-    '|step-(?:collection|exporter|header|internal-pset-ids|native-set-record|overlay-entities|pass-builder',
+    '|step-(?:collection|exporter|header|internal-pset-ids|native-set-record|overlay-entities|pass-builder|pass-source-conversion',
     '|property-set[^/]*|pset-copy-on-write|retype-type-link|shared-atom-retention|source-(?:iteration|property|save)|type-owned-quantities)',
-    '|anonymize-export|ifc5-exporter|merged-bake|schema-untranslatable|section-export',
+    '|anonymize-export|ifc5-(?:exporter|step-roundtrip|step-scan|step-prune|step-ambiguous)|ifcx-to-step|merged-bake|schema-untranslatable|section-export',
     '|schema-structural-varying-effective|schema-project-time-unit|schema-work-control-durations',
     ')\\.(?:ts|js)$',
   ].join('')),

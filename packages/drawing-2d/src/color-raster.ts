@@ -49,10 +49,8 @@ import type { MeshData } from '@ifc-lite/geometry';
 import type { Bounds2D, SectionPlaneConfig, Vec3 } from './types.js';
 import { EPSILON } from './math.js';
 import { signedDepth, projectPointForPlane, getViewDirectionForPlane } from './projection-bands.js';
-import { getVertex, barycentricCoords, computeProjectedBounds } from './raster-core.js';
+import { getVertex, barycentricCoords, computeProjectedBounds, MIN_PIXEL_AREA, OPAQUE_ALPHA, pixelArea2 } from './raster-core.js';
 
-/** Alpha at or above which a mesh is rasterized in the opaque pass. */
-const OPAQUE_ALPHA = 0.999;
 /** Ambient term: the darkest a fully edge-on face may go. */
 const AMBIENT = 0.4;
 /** Diffuse term scaling `abs(dot(n, viewDir))`. */
@@ -328,6 +326,8 @@ function rasterizeShadedTriangle(
   const px0 = { x: toPixelX(p0.x), y: toPixelY(p0.y) };
   const px1 = { x: toPixelX(p1.x), y: toPixelY(p1.y) };
   const px2 = { x: toPixelX(p2.x), y: toPixelY(p2.y) };
+  // A face seen edge-on covers no pixel (see `MIN_PIXEL_AREA`).
+  if (!(Math.abs(pixelArea2(px0, px1, px2)) > MIN_PIXEL_AREA)) return;
 
   const minX = Math.max(0, Math.floor(Math.min(px0.x, px1.x, px2.x)));
   const maxX = Math.min(width - 1, Math.ceil(Math.max(px0.x, px1.x, px2.x)));

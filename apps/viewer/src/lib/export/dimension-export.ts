@@ -112,7 +112,7 @@ export function dimensionsToSvg(graphics: readonly DimensionGraphics[], map: Dim
   for (const g of graphics.filter(isDxfDimensionExportable)) {
     const t = placeDimensionText(g.text, map);
     svg += '    <g class="dimension">';
-    svg += g.lines.map((s) => segment(s, lineW)).join('') + g.ticks.map((s) => segment(s, tickW)).join('');
+    if (!g.labelOnly) svg += g.lines.map((s) => segment(s, lineW)).join('') + g.ticks.map((s) => segment(s, tickW)).join('');
     svg += `<text x="${n(t.x)}" y="${n(t.y)}" transform="rotate(${n(t.angleDeg)} ${n(t.x)} ${n(t.y)})" font-family="Arial, sans-serif" font-size="${n(t.size)}" fill="${DIMENSION_COLOR}" stroke="none" text-anchor="middle" dominant-baseline="central">${xml(g.text.value)}</text>`;
     svg += '</g>\n';
   }
@@ -138,8 +138,10 @@ export function drawDimensionsPdf(doc: jsPDF, graphics: readonly DimensionGraphi
     }
   };
   for (const g of graphics.filter(isDxfDimensionExportable)) {
-    stroke(g.lines, DIMENSION_STROKE_MM.line);
-    stroke(g.ticks, DIMENSION_STROKE_MM.tick);
+    if (!g.labelOnly) {
+      stroke(g.lines, DIMENSION_STROKE_MM.line);
+      stroke(g.ticks, DIMENSION_STROKE_MM.tick);
+    }
     const t = placeDimensionText(g.text, map);
     doc.setFontSize(t.size * PT_PER_MM);
     // jsPDF applies `align`/`baseline` along the page axes, not along a

@@ -273,6 +273,8 @@ fn an_element_with_two_same_name_sets_is_named_when_the_later_relation_is_wrappe
 fn a_property_set_whose_members_are_the_same_still_unifies() {
     let (out, warnings) = merge(&pair(with_pset("a", "a", 20), with_pset("b", "a", 21)), &ifc4());
     assert_eq!(lines_of(&out, "IFCPROPERTYSET").len(), 1, "{out}");
+    assert_eq!(lines_of(&out, "IFCPROPERTYSINGLEVALUE").len(), 1, "orphaned member from model b must be withheld:\n{out}");
+    assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
     assert!(warnings.is_empty(), "{warnings:?}");
 }
 
@@ -324,8 +326,8 @@ fn wall_typed(tag: &str, value: &str, members: &str, extra: &[String]) -> Vec<St
     lines
 }
 
-fn kept_type(warnings: &[String]) -> Vec<&str> {
-    warnings.iter().map(String::as_str).filter(|w| w.contains("keep the first model's type")).collect()
+fn took_type(warnings: &[String]) -> Vec<&str> {
+    warnings.iter().map(String::as_str).filter(|w| w.contains("take a later model's edited type")).collect()
 }
 
 /// The re-stamped wall type's id and GlobalId.
@@ -347,18 +349,16 @@ fn a_wall_type_is_restamped_with_its_edited_property_set_so_the_set_is_not_orpha
     assert!(!set.contains(&format!("'{}'", guid("tpset"))), "{set}");
     let member = set.rsplit("(#").next().unwrap().trim_end_matches("));");
     assert!(out.contains(&format!("#{member}=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('changed'),$);")), "{out}");
-    // The wall unified, and IsTypedBy is SET [0:1]: it keeps one typing relation, the first model's (#5471).
-    let original = types.iter().find(|l| l.contains(&format!("'{}'", guid("walltype")))).unwrap();
-    let original = original.split('=').next().unwrap();
-    let typing: Vec<&str> =
-        lines_of(&out, "IFCRELDEFINESBYTYPE").into_iter().filter(|l| l.contains("(#6)")).collect();
-    assert!(typing.len() == 1 && typing[0].ends_with(&format!(",{original});")), "{out}");
+    // The wall unified, and IsTypedBy is SET [0:1] (#5471): it keeps one typing relation, B's to the
+    // edited type (#12741). A's relation typed only the wall, so it is not written.
+    let typing = lines_of(&out, "IFCRELDEFINESBYTYPE");
+    assert!(typing.len() == 1 && typing[0].ends_with(&format!(",(#6),{edited_id});")), "{out}");
     assert_eq!(warnings, vec![format!(
         "2 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): {}, {}",
         guid("tpset"), guid("walltype"),
     ), format!(
-        // B's typing relation was dropped by that claim, so the wall is not typed by the edited type: said so.
-        "1 occurrence(s) keep the first model's type over a later model's edited type (#12648): wall {} not typed by {} from model b",
+        // The wall changed type: said so.
+        "1 occurrence(s) take a later model's edited type over an earlier model's type (#12648): wall {} typed by {} from model b",
         guid("wall"), edited_guid,
     )]);
 }
@@ -372,27 +372,28 @@ fn a_new_column_stays_typed_by_the_edited_type_and_only_the_unified_wall_is_name
     let column_id = lines_of(&out, "IFCCOLUMN")[0].split('=').next().unwrap();
     let typing_edited: Vec<&str> =
         lines_of(&out, "IFCRELDEFINESBYTYPE").into_iter().filter(|l| l.ends_with(&format!(",{edited_id});"))).collect();
-    assert!(typing_edited.len() == 1 && typing_edited[0].contains(&format!(",({column_id}),")), "{out}");
-    assert_eq!(kept_type(&warnings), vec![format!(
-        "1 occurrence(s) keep the first model's type over a later model's edited type (#12648): wall {} not typed by {edited_guid} from model b",
+    assert!(typing_edited.len() == 1 && typing_edited[0].contains(&format!(",(#6,{column_id}),")), "{out}");
+    assert_eq!(took_type(&warnings), vec![format!(
+        "1 occurrence(s) take a later model's edited type over an earlier model's type (#12648): wall {} typed by {edited_guid} from model b",
         guid("wall"),
     )]);
 }
 
 #[test]
-fn the_model_whose_typing_rel_was_dropped_is_named_and_an_occurrence_counts_once() {
-    // C repeats B's edit, so its type unifies onto B's re-stamped copy, and both later rels lose the wall.
+fn the_model_whose_typing_rel_types_the_wall_is_named_and_an_occurrence_counts_once() {
+    // C repeats B's edit, so its type unifies onto B's re-stamped copy: B's rel types the wall, C's repeats it.
     let files: Vec<(String, String)> = [("a", "a"), ("b", "changed"), ("c", "changed")]
         .iter()
         .map(|&(id, value)| (id.to_owned(), file("IFC4", &wall_typed(id, value, "#6", &[]))))
         .collect();
     let (out, warnings) = merge(&files, &ifc4());
     assert_eq!(lines_of(&out, "IFCWALLTYPE").len(), 2, "{out}");
-    let (_, edited_guid) = edited_type(&out);
-    let entry = |label: &str| format!("wall {} not typed by {edited_guid} from model {label}", guid("wall"));
-    assert_eq!(kept_type(&warnings), vec![format!(
-        "1 occurrence(s) keep the first model's type over a later model's edited type (#12648): {}; {}",
-        entry("b"), entry("c"),
+    let (edited_id, edited_guid) = edited_type(&out);
+    let typing = lines_of(&out, "IFCRELDEFINESBYTYPE");
+    assert!(typing.len() == 1 && typing[0].ends_with(&format!(",(#6),{edited_id});")), "{out}");
+    assert_eq!(took_type(&warnings), vec![format!(
+        "1 occurrence(s) take a later model's edited type over an earlier model's type (#12648): wall {} typed by {edited_guid} from model b",
+        guid("wall"),
     )]);
 }
 
@@ -671,7 +672,19 @@ fn a_cyclic_complex_property_and_an_edited_complex_quantity_are_handled_safely()
     };
     let (out, warnings) = merge(&pair(cyclic("a", 20, 21), cyclic("b", 50, 51)), &ifc4());
     assert_eq!(lines_of(&out, "IFCPROPERTYSET").len(), 1, "{out}");
+    assert_eq!(lines_of(&out, "IFCCOMPLEXPROPERTY").len(), 2, "the later cycle has no owner left (#12718):\n{out}");
+    assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
     assert_eq!(warnings, Vec::<String>::new());
+    // A cycle another written set still names is kept whole.
+    let mut named = cyclic("b", 50, 51);
+    named.extend([
+        format!("#35=IFCPROPERTYSET('{}',$,'Pset_Live',$,(#50));", guid("psetlive")),
+        format!("#36=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#7),#35);", guid("rlive")),
+    ]);
+    let (live, _) = merge(&pair(cyclic("a", 20, 21), named), &ifc4());
+    assert_eq!(lines_of(&live, "IFCPROPERTYSET").len(), 2, "{live}");
+    assert_eq!(lines_of(&live, "IFCCOMPLEXPROPERTY").len(), 4, "{live}");
+    assert!(dangling(&live).is_empty(), "{:?}\n{live}", dangling(&live));
 
     let qto_guid = guid("qtocomplex");
     let with_qto = |tag: &str, length: &str| {
@@ -868,8 +881,8 @@ fn duplicate_typing_rel_for_same_edited_type_strips_without_false_warning() {
     assert_eq!(lines_of(&out, "IFCWALLTYPE").len(), 2, "{out}");
     assert_eq!(lines_of(&out, "IFCRELDEFINESBYTYPE").len(), 2, "C's duplicate typing rel is stripped: {out}");
     assert!(
-        !stats.warnings.iter().any(|w| w.contains("not typed by")),
-        "same-type duplicate rel must not emit a false 'not typed by' warning: {:?}",
+        took_type(&stats.warnings).is_empty(),
+        "same-type duplicate rel must not emit a false retype warning: {:?}",
         stats.warnings
     );
 }
@@ -1175,8 +1188,8 @@ fn records_winning_relating_type_with_leading_comment_trivia_without_false_warni
     assert_eq!(lines_of(&out, "IFCWALLTYPE").len(), 2, "{out}");
     assert_eq!(lines_of(&out, "IFCRELDEFINESBYTYPE").len(), 2, "{out}");
     assert!(
-        !stats.warnings.iter().any(|w| w.contains("not typed by")),
-        "commented winning RelatingType must not emit a false 'not typed by' warning: {:?}",
+        took_type(&stats.warnings).is_empty(),
+        "commented winning RelatingType must not emit a false retype warning: {:?}",
         stats.warnings
     );
 }
@@ -1211,6 +1224,10 @@ fn folds_into_and_strips_hidden_members_from_comment_prefixed_relationship_lists
     assert!(folded_rels[0].contains(&format!("/* members */(#{fold_wall1_id},#{wall2_id})")), "{}", folded_rels[0]);
     assert!(dangling(&folded_out).is_empty(), "{:?}\n{folded_out}", dangling(&folded_out));
 
+    // B's edited type takes the wall from A's comment-prefixed rel, which keeps the door (#12741).
+    let mut strip_a = fold_a.clone();
+    *strip_a.last_mut().unwrap() =
+        format!("#41 /* owner */ =IFCRELDEFINESBYTYPE('{}',$,$,$,/* members */(#6,#7),/* type */#40);", guid("rdtcfa"));
     let mut strip_b = building("b", &Building::default());
     strip_b.extend([
         format!("#10=IFCWALL('{w2_guid}',$,'Wall 2',$,$,$,$,'W-2',.STANDARD.);"),
@@ -1218,25 +1235,25 @@ fn folds_into_and_strips_hidden_members_from_comment_prefixed_relationship_lists
         format!("#40=IFCWALLTYPE('{wt_guid}',$,'WT B',$,$,$,$,$,$,.STANDARD.);"),
         format!("#41=IFCRELDEFINESBYTYPE('{}',$,$,$,/* members */(#6,#10),#40);", guid("rdtsb")),
     ]);
-    let (strip_out, _) = merge(&pair(fold_a.clone(), strip_b), &ifc4());
+    let (strip_out, _) = merge(&pair(strip_a, strip_b), &ifc4());
     let strip_rels = lines_of(&strip_out, "IFCRELDEFINESBYTYPE");
     assert_eq!(strip_rels.len(), 2, "{strip_out}");
-    let b_rel = strip_rels.iter().find(|l| l.contains(&guid("rdtsb"))).unwrap();
-    let wall1_line = lines_of(&strip_out, "IFCWALL").into_iter().find(|l| l.contains(&guid("wall"))).unwrap();
-    let wall1_id: String = wall1_line[1..].chars().take_while(|c| c.is_ascii_digit()).collect();
+    let rel_of = |rel: &str| *strip_rels.iter().find(|l| l.contains(&guid(rel))).unwrap();
     let b_wall2_line = lines_of(&strip_out, "IFCWALL").into_iter().find(|l| l.contains(&w2_guid)).unwrap();
     let b_wall2_id: String = b_wall2_line[1..].chars().take_while(|c| c.is_ascii_digit()).collect();
-    assert!(b_rel.contains(&format!("/* members */(#{b_wall2_id})")), "{b_rel}");
-    assert!(!b_rel.contains(&format!("#{wall1_id}")), "{b_rel}");
+    assert!(rel_of("rdtcfa").contains("/* members */(#7)"), "{strip_out}");
+    assert!(rel_of("rdtsb").contains(&format!("/* members */(#6,#{b_wall2_id})")), "{strip_out}");
 
     let mut strip_all_b = building("b", &Building::default());
     strip_all_b.extend([
         format!("#40=IFCWALLTYPE('{wt_guid}',$,'WT B',$,$,$,$,$,$,.STANDARD.);"),
         format!("#41=IFCRELDEFINESBYTYPE('{}',$,$,$,/* members */(#6),#40);", guid("rdtsall")),
     ]);
+    // A's comment-prefixed rel typed only the wall, so it is not written, nor a blank line in its place.
     let (all_out, _) = merge(&pair(fold_a, strip_all_b), &ifc4());
-    assert_eq!(lines_of(&all_out, "IFCRELDEFINESBYTYPE").len(), 1, "{all_out}");
-    assert!(!all_out.contains(&guid("rdtsall")), "{all_out}");
+    let all_rels = lines_of(&all_out, "IFCRELDEFINESBYTYPE");
+    assert!(all_rels.len() == 1 && all_rels[0].contains(&guid("rdtsall")), "{all_out}");
+    assert!(!all_out.contains("\n\n") && dangling(&all_out).is_empty(), "{all_out}");
 }
 
 #[test]
@@ -1374,7 +1391,7 @@ fn keeps_types_apart_when_has_property_sets_carries_non_dollar_property_referenc
 }
 
 #[test]
-fn releases_untyped_warnings_when_losing_typing_rel_is_omitted_by_upgrade_pruning() {
+fn a_later_typing_rel_that_loses_a_pruned_member_still_takes_the_wall() {
     let wt_guid = guid("walltypeom");
     let wall = guid("wall");
     let building_2x3 = |tag: &str| vec![
@@ -1411,11 +1428,13 @@ fn releases_untyped_warnings_when_losing_typing_rel_is_omitted_by_upgrade_prunin
         .collect();
     let (out, warnings) = merge(&files, &ifc4());
     assert_eq!(lines_of(&out, "IFCWALLTYPE").len(), 2, "{out}");
-    assert_eq!(lines_of(&out, "IFCRELDEFINESBYTYPE").len(), 1, "{out}");
-    assert!(
-        !warnings.iter().any(|w| w.contains("not typed by")),
-        "omitted typing rel must not emit 'not typed by' warning: {warnings:?}"
-    );
+    // Pruning takes the grid out of B's rel; B's rel still takes the wall from A's (#12741).
+    let edited = lines_of(&out, "IFCWALLTYPE").into_iter().find(|l| !l.contains(&wt_guid)).expect("edited type");
+    let (edited_id, edited_guid) = (edited.split('=').next().unwrap(), edited.split('\'').nth(1).unwrap());
+    let typing = lines_of(&out, "IFCRELDEFINESBYTYPE");
+    assert!(typing.len() == 1 && typing[0].contains(&guid("rdtomb")) && typing[0].ends_with(&format!(",(#6),{edited_id});")), "{out}");
+    assert_eq!(took_type(&warnings).len(), 1, "{warnings:?}");
+    assert!(took_type(&warnings)[0].contains(&format!("wall {wall} typed by {edited_guid} from model b")), "{warnings:?}");
     assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
 }
 
@@ -1476,6 +1495,96 @@ fn retracts_kept_apart_headline_counts_and_guids_when_omitted_by_upgrade_pruning
         )]);
         assert!(dangling(&out).is_empty(), "{:?}\n{out}", dangling(&out));
     }
+}
+
+#[test]
+fn withholds_orphaned_members_of_unified_sets_while_keeping_shared_and_selected_members_12718() {
+    // 1. Unified IfcPropertySet with nested IfcComplexProperty drops both complex and leaf orphans.
+    let complex_pset = |tag: &str| {
+        let mut lines = building(tag, &Building::default());
+        lines.extend([
+            "#20=IFCPROPERTYSINGLEVALUE('Leaf',$,IFCLABEL('v1'),$);".into(),
+            "#21=IFCCOMPLEXPROPERTY('Group',$,'Usage',(#20));".into(),
+            format!("#30=IFCPROPERTYSET('{}',$,'Pset_Complex',$,(#21));", guid("psetcmplx")),
+            format!("#31=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#6),#30);", guid(&format!("rdc{tag}"))),
+        ]);
+        lines
+    };
+    let (complex_out, _) = merge(&pair(complex_pset("a"), complex_pset("b")), &ifc4());
+    assert_eq!(lines_of(&complex_out, "IFCPROPERTYSET").len(), 1, "{complex_out}");
+    assert_eq!(lines_of(&complex_out, "IFCCOMPLEXPROPERTY").len(), 1, "{complex_out}");
+    assert_eq!(lines_of(&complex_out, "IFCPROPERTYSINGLEVALUE").len(), 1, "{complex_out}");
+    assert!(dangling(&complex_out).is_empty(), "{:?}\n{complex_out}", dangling(&complex_out));
+
+    // 2. Unified IfcElementQuantity with nested IfcPhysicalComplexQuantity drops orphaned quantities.
+    let qto_set = |tag: &str| {
+        let mut lines = building(tag, &Building::default());
+        lines.extend([
+            "#20=IFCQUANTITYLENGTH('Width',$,$,1.5,$);".into(),
+            "#21=IFCPHYSICALCOMPLEXQUANTITY('Sub',$,(#20),'Part',$,$);".into(),
+            format!("#30=IFCELEMENTQUANTITY('{}',$,'Qto_Own',$,$,(#21));", guid("qtoown")),
+            format!("#31=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#6),#30);", guid(&format!("rdq{tag}"))),
+        ]);
+        lines
+    };
+    let (qto_out, _) = merge(&pair(qto_set("a"), qto_set("b")), &ifc4());
+    assert_eq!(lines_of(&qto_out, "IFCELEMENTQUANTITY").len(), 1, "{qto_out}");
+    assert_eq!(lines_of(&qto_out, "IFCPHYSICALCOMPLEXQUANTITY").len(), 1, "{qto_out}");
+    assert_eq!(lines_of(&qto_out, "IFCQUANTITYLENGTH").len(), 1, "{qto_out}");
+    assert!(dangling(&qto_out).is_empty(), "{:?}\n{qto_out}", dangling(&qto_out));
+
+    // 3. A member shared with a surviving property set stays written.
+    let mut shared_b = with_pset("b", "a", 20);
+    shared_b.extend([
+        format!("#35=IFCPROPERTYSET('{}',$,'Pset_Other',$,(#20));", guid("psetother")),
+        format!("#36=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#7),#35);", guid("rdpother")),
+    ]);
+    let (shared_out, _) = merge(&pair(with_pset("a", "a", 20), shared_b), &ifc4());
+    assert_eq!(lines_of(&shared_out, "IFCPROPERTYSET").len(), 2, "{shared_out}");
+    assert_eq!(lines_of(&shared_out, "IFCPROPERTYSINGLEVALUE").len(), 2, "{shared_out}");
+    assert!(dangling(&shared_out).is_empty(), "{:?}\n{shared_out}", dangling(&shared_out));
+    // Each set names its own model's member: a count would not see `Pset_Other` pointing at model a's.
+    let member_of = |name: &str| {
+        let set = lines_of(&shared_out, "IFCPROPERTYSET").into_iter().find(|line| line.contains(&format!("'{name}'"))).expect(name);
+        set.rsplit_once("(#").and_then(|(_, tail)| tail.split_once(')')).map(|(id, _)| id.to_string()).expect(set)
+    };
+    let (own, other) = (member_of("Pset_Own"), member_of("Pset_Other"));
+    assert_ne!(own, other, "{shared_out}");
+    for id in [&own, &other] {
+        assert!(shared_out.lines().any(|line| line.starts_with(&format!("#{id}=IFCPROPERTYSINGLEVALUE("))), "#{id} in\n{shared_out}");
+    }
+
+    // 4. An explicitly selected member survives even when its owning property set unifies.
+    let a_str = file("IFC4", &with_pset("a", "a", 20));
+    let b_str = file("IFC4", &with_pset("b", "a", 20));
+    let (selected_out, _) = export_merged_models(
+        &[
+            MergedModel { content: a_str.as_bytes(), id: "a".into(), included: None },
+            MergedModel { content: b_str.as_bytes(), id: "b".into(), included: Some(vec![1, 4, 5, 6, 7, 8, 20, 30, 31]) },
+        ],
+        &ifc4(),
+    );
+    assert_eq!(lines_of(&selected_out, "IFCPROPERTYSET").len(), 1, "{selected_out}");
+    assert_eq!(lines_of(&selected_out, "IFCPROPERTYSINGLEVALUE").len(), 2, "{selected_out}");
+    assert!(dangling(&selected_out).is_empty(), "{:?}\n{selected_out}", dangling(&selected_out));
+
+    // 5. A set naming a non-unit record through IfcPropertyReferenceValue is unverified even when equal: kept apart, nothing withheld.
+    let ref_set = |tag: &str| {
+        let mut lines = building(tag, &Building::default());
+        lines.extend([
+            "#50=IFCMATERIAL('Paint',$,$);".into(),
+            "#20=IFCPROPERTYREFERENCEVALUE('Finish',$,$,#50);".into(),
+            "#21=IFCCOMPLEXPROPERTY('Group',$,'Usage',(#20));".into(),
+            format!("#30=IFCPROPERTYSET('{}',$,'Pset_Ref',$,(#21));", guid("psetref")),
+            format!("#31=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#6),#30);", guid(&format!("rdr{tag}"))),
+        ]);
+        lines
+    };
+    let (ref_out, _) = merge(&pair(ref_set("a"), ref_set("b")), &ifc4());
+    for ty in ["IFCPROPERTYSET", "IFCCOMPLEXPROPERTY", "IFCPROPERTYREFERENCEVALUE", "IFCMATERIAL"] {
+        assert_eq!(lines_of(&ref_out, ty).len(), 2, "{ty}:\n{ref_out}");
+    }
+    assert!(dangling(&ref_out).is_empty(), "{:?}\n{ref_out}", dangling(&ref_out));
 }
 
 #[test]
@@ -1820,4 +1929,67 @@ fn does_not_emit_container_diff_warning_for_excluded_or_dropped_empty_container(
     let (dropped_out, dropped_stats) = export_merged_models(&empty_models, &opts);
     assert!(lines_of(&dropped_out, "IFCBUILDINGSTOREY").is_empty(), "{dropped_out}");
     assert!(dropped_stats.warnings.iter().all(|w| !w.contains("(#12661)")), "{:?}", dropped_stats.warnings);
+}
+
+#[test]
+fn a_unified_property_set_respects_product_shape_retention_12718() {
+    // A shape aspect in a unified IfcDoorLiningProperties names the later wall's
+    // shape. Shape retention still depends on whether a surviving wall uses it.
+    let wall = |height: &str, extra: &[String]| {
+        let mut lines: Vec<String> = vec![
+            format!("#1=IFCPROJECT('{}',$,'P',$,$,$,$,(#10),#20);", guid("proj")),
+            "#10=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#11,$);".into(),
+            "#11=IFCAXIS2PLACEMENT3D(#12,$,$);".into(),
+            "#12=IFCCARTESIANPOINT((0.,0.,0.));".into(),
+            "#20=IFCUNITASSIGNMENT((#21));".into(),
+            "#21=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);".into(),
+            "#30=IFCLOCALPLACEMENT($,#31);".into(),
+            "#31=IFCAXIS2PLACEMENT3D(#12,$,$);".into(),
+            format!("#40=IFCWALL('{}',$,'W',$,$,#30,#50,$,$);", guid("wall")),
+            "#50=IFCPRODUCTDEFINITIONSHAPE($,$,(#51));".into(),
+            "#51=IFCSHAPEREPRESENTATION(#10,'Body','SweptSolid',(#52));".into(),
+            format!("#52=IFCEXTRUDEDAREASOLID(#53,#11,#54,{height});"),
+            "#53=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.,1.);".into(),
+            "#54=IFCDIRECTION((0.,0.,1.));".into(),
+        ];
+        lines.extend(extra.iter().cloned());
+        lines
+    };
+    let lining = |aspect: &str, rel: &str| vec![
+        format!("#70=IFCDOORLININGPROPERTIES('{}',$,'Lining',$,0.1,$,$,$,$,$,$,$,$,$,{aspect},$,$);", guid("lining")),
+        format!("#80=IFCRELDEFINESBYPROPERTIES('{}',$,$,$,(#40),#70);", guid(rel)),
+    ];
+    let first = wall("5.", &lining("$", "rl1"));
+    for shared in [false, true] {
+        let later_wall = |member: &str| {
+            let mut extra = lining(member, "rl2");
+            if member == "#71" {
+                extra.push("#71=IFCSHAPEASPECT((#51),'Lining',$,.T.,#50);".into());
+            }
+            if shared {
+                extra.push(format!("#41=IFCWALL('{}',$,'Shared',$,$,#30,#50,$,$);", guid("shared")));
+            }
+            // The same shape, so the wall unifies: a differing one would keep it apart (#13040).
+            wall("5.", &extra)
+        };
+        let (baseline, _) = merge(&pair(first.clone(), later_wall("$")), &ifc4());
+        assert_eq!(lines_of(&baseline, "IFCPRODUCTDEFINITIONSHAPE").len(), 1 + usize::from(shared), "{baseline}");
+        assert_eq!(lines_of(&baseline, "IFCLOCALPLACEMENT").len(), 1 + usize::from(shared), "{baseline}");
+        assert_eq!(lines_of(&baseline, "IFCDOORLININGPROPERTIES").len(), 1, "{baseline}");
+        assert!(dangling(&baseline).is_empty(), "{:?}\n{baseline}", dangling(&baseline));
+        // Exercise the shape aspect and loose references directly to the shape and placement roots.
+        for member in ["#71", "#50", "#30"] {
+            let (out, _) = merge(&pair(first.clone(), later_wall(member)), &ifc4());
+            assert_eq!(out, baseline, "shared={shared}, member={member}");
+        }
+    }
+    // A later wall whose shape differs is kept apart with that shape (#13040): the lining still unifies, its aspect is withheld.
+    let mut extra = lining("#71", "rl2");
+    extra.push("#71=IFCSHAPEASPECT((#51),'Lining',$,.T.,#50);".into());
+    let (apart, _) = merge(&pair(first, wall("3.", &extra)), &ifc4());
+    assert_eq!(lines_of(&apart, "IFCWALL").len(), 2, "{apart}");
+    assert_eq!(lines_of(&apart, "IFCPRODUCTDEFINITIONSHAPE").len(), 2, "{apart}");
+    assert_eq!(lines_of(&apart, "IFCDOORLININGPROPERTIES").len(), 1, "{apart}");
+    assert!(lines_of(&apart, "IFCSHAPEASPECT").is_empty(), "{apart}");
+    assert!(dangling(&apart).is_empty(), "{:?}\n{apart}", dangling(&apart));
 }

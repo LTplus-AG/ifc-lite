@@ -116,7 +116,8 @@ export class ProjectionCollector {
           const edges = this.edgeExtractor.extractEdges(mesh, { outlineView: viewDir, preserveNormals: isRoofPlan });
           const silhouettes = this.edgeExtractor.extractSilhouettes(edges, viewDir);
           drawn = this.edgeExtractor.edgesToProjectionLines(silhouettes, config.plane, bands);
-          addOwnOccluders(drawn, mesh, config.plane);
+          // A surface across the band boundary can still hide this outline near the cut.
+          addOwnOccluders(drawn, oriented, config.plane);
         }
         // A wall's corners seen at an angle are inside its outline: add the ones that face the viewer.
         this.lines.push(...drawn, ...obliqueCreaseLines(this.edgeExtractor, mesh, config.plane, bands, viewDir, drawn));

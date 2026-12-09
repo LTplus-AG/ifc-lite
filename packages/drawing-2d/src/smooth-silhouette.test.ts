@@ -73,11 +73,11 @@ function elevation(position = 5): SectionConfig {
   };
 }
 
-async function draw(meshes: MeshData[], position?: number): Promise<Drawing2D> {
+async function draw(meshes: MeshData[], position?: number, clipProjectionBands = false): Promise<Drawing2D> {
   const generator = new Drawing2DGenerator();
   await generator.initialize();
   try {
-    return await generator.generate(meshes, elevation(position), OPTIONS);
+    return await generator.generate(meshes, { ...elevation(position), clipProjectionBands }, OPTIONS);
   } finally {
     generator.dispose();
   }
@@ -120,6 +120,22 @@ describe('outline of a curved surface', () => {
     expect(bore.filter((l) => l.visibility === 'hidden').map((l) => Math.sign(l.x))).toEqual([-1, 1]);
     expect(bore.filter((l) => l.visibility === 'hidden').every((l) => l.length > 2.99)).toBe(true);
     expect(bore.filter((l) => l.visibility !== 'hidden').every((l) => l.length < 0.01)).toBe(true);
+  });
+
+  it('keeps a pipe’s bore hidden when its front wall crosses the projection band boundary (#13062)', async () => {
+    const radius = 0.27;
+    const boreSurface = tube(1, 48, radius, 3);
+    const base = boreSurface.positions.length / 3;
+    // Model the front wall as a plate in the same mesh. It is in the other band,
+    // only 0.5 mm from the cut, so it participates in the 1 mm occlusion bias.
+    const pipe = mesh(1, [...boreSurface.positions, -0.4, 0, 0.3005, 0.4, 0, 0.3005, 0.4, 3, 0.3005, -0.4, 3, 0.3005],
+      [...boreSurface.indices, base, base + 1, base + 2, base, base + 2, base + 3]);
+    const lines = verticals(await draw([pipe], 0.3, true), 1);
+    const bore = lines.filter((line) => Math.abs(Math.abs(line.x) - radius) < 1e-4);
+    expect(bore.map((line) => [Math.sign(line.x), line.visibility, line.length])).toEqual([
+      [-1, 'hidden', 3],
+      [1, 'hidden', 3],
+    ]);
   });
 
   it('keeps both sides of a translucent pipe’s bore visible (#13062)', async () => {

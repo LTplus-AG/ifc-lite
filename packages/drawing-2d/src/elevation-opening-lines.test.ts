@@ -123,6 +123,16 @@ describe('elevations draw door and window opening lines (#13064)', () => {
     }
     expect(has(pts, 1.24, 1.09)).toBe(true);
     expect(has(pts, 1.24, 1.01)).toBe(true);
+
+    // A 0.9 m door at scale 1:100: each barb is 0.100623 m long (just over the 0.1 m gap) and must stay one whole barb, not two endpoint dots.
+    const standard = await elevation([wall, door(20)], info('SLIDING_TO_LEFT'));
+    const barbs = linesOf(standard).filter((l) => Math.abs(l.start.y - l.end.y) > 1e-4);
+    expect(barbs).toHaveLength(2);
+    for (const b of barbs) {
+      expect(Math.hypot(b.end.x - b.start.x, b.end.y - b.start.y)).toBeCloseTo(Math.hypot(0.09, 0.045), 4);
+    }
+    const shaft = linesOf(standard).filter((l) => Math.abs(l.start.y - l.end.y) <= 1e-4);
+    expect(shaft.length).toBeGreaterThan(1);
   });
 
   it('draws nothing for a door at a glancing angle or edge-on, and does at a slight angle', async () => {

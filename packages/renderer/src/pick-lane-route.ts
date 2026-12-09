@@ -31,7 +31,7 @@ export type LaneRouteScene = Pick<Scene,
   | 'getBatchedMeshes' | 'getTexturedMeshes' | 'getMeshes' | 'hasPendingBatches' | 'isFinalizeInProgress'
   | 'getMeshDataPieceList' | 'isInstancedEntity' | 'getInstancedMeshDataPieces'
   | 'getEntityBoundingBox' | 'getInstancedEntityBounds'>
-  & Partial<Pick<Scene, 'getGpuEntityModelMatches' | 'isGpuTessellatedBatch'>>;
+  & Partial<Pick<Scene, 'getVisibleInstancedMeshDataPieces' | 'getGpuEntityModelMatches' | 'isGpuTessellatedBatch'>>;
 
 export interface Ray { origin: Vec3; direction: Vec3 }
 
@@ -254,7 +254,9 @@ export function refineLaneHit(
   const matchBox = (box: { min: readonly number[]; max: readonly number[] }) =>
     hit.worldXYZ ? pointNearBox(hit.worldXYZ, box) : lineMeetsBox(ray, box);
   const flat = scene.getMeshDataPieceList(id) ?? [];
-  const instanced = scene.isInstancedEntity(id) ? scene.getInstancedMeshDataPieces(id) ?? [] : [];
+  const instanced = scene.isInstancedEntity(id)
+    ? ((scene.getVisibleInstancedMeshDataPieces ? scene.getVisibleInstancedMeshDataPieces(id) : scene.getInstancedMeshDataPieces(id)) ?? [])
+    : [];
   if (flat.length === 0 && instanced.length === 0) {
     const matchedModels: (number | undefined)[] = [...(scene.getGpuEntityModelMatches?.(id, matchBox) ?? [])];
     for (const batch of scene.getBatchedMeshes()) {

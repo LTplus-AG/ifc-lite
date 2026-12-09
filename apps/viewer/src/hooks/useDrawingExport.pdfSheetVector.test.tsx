@@ -57,7 +57,8 @@ function buildSheet(withLogo: boolean | string = false): DrawingSheet {
   const frame = { style: 'professional' as const, ...FRAME_PRESETS.professional };
   const titleBlock = {
     ...TITLE_BLOCK_PRESETS.standard,
-    fields: DEFAULT_TITLE_BLOCK_FIELDS.map((f) => (f.id === 'drawing-title' ? { ...f, value: ROOM } : { ...f })),
+    // Typed by the user (`manual`, as `updateTitleBlockField` sets it), so the drawing's auto title does not replace it.
+    fields: DEFAULT_TITLE_BLOCK_FIELDS.map((f) => (f.id === 'drawing-title' ? { ...f, value: ROOM, manual: true } : { ...f })),
     logo: withLogo ? { source: typeof withLogo === 'string' ? withLogo : TINY_PNG, widthMm: 12, heightMm: 12, position: 'top-left' as const } : null,
   };
   const scale = { name: '1:100', factor: 100, useCase: 'test' };

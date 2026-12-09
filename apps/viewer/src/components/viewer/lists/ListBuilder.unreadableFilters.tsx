@@ -30,7 +30,7 @@ export function UnreadableListFilters({ rows, onChange }: {
   const { t } = useTranslation();
   if (rows.length === 0) return null;
   return (
-    <div role="alert" className="mt-3 rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-xs">
+    <div role="alert" className="mt-3 rounded-md border border-line-strong bg-muted p-2 text-xs">
       <p className="mb-2 flex items-center gap-1.5 font-medium"><AlertTriangle className="h-3.5 w-3.5" aria-hidden />{t('lists.builder.unreadableWarning')}</p>
       {rows.map((row, index) => (
         <div key={index} className="flex items-center justify-between gap-2">

@@ -48,10 +48,9 @@
  */
 
 import { ENTITY_NAME_ALIASES, CROSS_SCHEMA_RENAMES } from './entity-aliases.js';
-// The same per-version map `getEntities` answers from. Shared rather than
-// re-declared here: a second copy would let a future schema version reach one
-// of the two and give `getEntities` and this resolver different worlds.
-import { entitiesForVersion } from './index.js';
+// Lightweight per-version entity name sets; `getEntities` dynamically imports
+// the full per-version metadata tables while sharing the same `IfcSchemaVersion` union.
+import { entitiesForVersion } from './entities-by-version.js';
 import type { IfcSchemaVersion } from './types.js';
 
 const ALL_VERSIONS: readonly IfcSchemaVersion[] = ['IFC2X3', 'IFC4', 'IFC4X3'];

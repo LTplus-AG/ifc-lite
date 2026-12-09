@@ -1541,6 +1541,7 @@ export function useIfcLoader() {
       // First batch renders immediately, then accumulate for throughput
       // Adaptive interval: larger files get less frequent updates to reduce React re-render overhead
       let pendingMeshes: MeshData[] = [];
+      let publishedAuthoritativeBatch = false; // the scout can record firstAppend before any authoritative batch
       let lastRenderTime = 0;
       const RENDER_INTERVAL_MS = getRenderIntervalMs(fileSizeMB);
       const markFirstVisibleGeometry = () => {
@@ -1728,6 +1729,7 @@ export function useIfcLoader() {
                   }
                   if (earlyScout?.isProvisionalActive()) earlyScout.replaceWithAuthoritativeBatch(pendingMeshes, event.coordinateInfo, setGeometryResult);
                   else { earlyScout?.supersede(); appendGeometryBatch(modelId, pendingMeshes, event.coordinateInfo); }
+                  publishedAuthoritativeBatch = true;
                   pendingMeshes = [];
                   lastRenderTime = eventReceived;
                   markFirstVisibleGeometry();
@@ -1743,10 +1745,11 @@ export function useIfcLoader() {
                 // global instance plan an exact load publishes its first one, before any flat mesh: an
                 // all-instanced scene has no flat batch to do it. Exact keeps its flat-batch throttle after.
                 if (event.meshes.length === 0 && (event.instancedShards?.length ?? 0) > 0 && (geometryKernel.kind === 'retained'
-                  || (globalPlanArmed && firstAppendGeometryBatchMs === null && pendingMeshes.length === 0))) {
+                  || (globalPlanArmed && !publishedAuthoritativeBatch && pendingMeshes.length === 0))) {
                   if (firstAppendGeometryBatchMs === null) {
                     firstAppendGeometryBatchMs = trace.milestone('geometry.firstAppend');
                   }
+                  publishedAuthoritativeBatch = true;
                   appendGeometryBatch(modelId, [], event.coordinateInfo);
                   markFirstVisibleGeometry();
                 }

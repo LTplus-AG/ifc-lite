@@ -3,330 +3,110 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 import type { Catalogue } from '../registry';
-import { activityTrayRu } from './ru/activity-tray';
-import { aiReportsRu } from './ru/ai-reports';
-import { alignmentSectionRu } from './ru/alignment-section';
-import { analysisPanelRu } from './ru/analysis-panel';
-import { annotationsRu } from './ru/annotations';
-import { anonymizedExportRu } from './ru/anonymized-export';
-import { appearanceAssignmentListRu } from './ru/appearance-assignment-list';
-import { appearanceAssignmentMembersRu } from './ru/appearance-assignment-members';
-import { appearancePanelRu } from './ru/appearance-panel';
-import { appearancePickersRu } from './ru/appearance-pickers';
+import { pack01Ru } from './ru/pack-01';
+import { pack02Ru } from './ru/pack-02';
 import { appearanceWorkflowsRu } from './ru/appearance-workflows';
-import { assistantArtifactsRu } from './ru/assistant-artifacts';
-import { assistantPackAutomationRu } from './ru/assistant-pack-automation';
-import { assistantPackChecksRu } from './ru/assistant-pack-checks';
-import { assistantPackCoordinationRu } from './ru/assistant-pack-coordination';
-import { assistantPackMeasureRu } from './ru/assistant-pack-measure';
-import { assistantPackSiteRu } from './ru/assistant-pack-site';
-import { assistantPackTablesRu } from './ru/assistant-pack-tables';
-import { assistantReuseRu } from './ru/assistant-reuse';
-import { assistantSourcesRu } from './ru/assistant-sources';
-import { assistantUsageRu } from './ru/assistant-usage';
-import { assistantWorkbenchRu } from './ru/assistant-workbench';
-import { attributeEditorRu } from './ru/attribute-editor';
-import { automationEditorRu } from './ru/automation-editor';
-import { bcfRu } from './ru/bcf';
-import { bcfDraftsRu } from './ru/bcf-drafts';
-import { bulkPropertyEditorRu } from './ru/bulk-property-editor';
-import { capturedArtifactsRu } from './ru/captured-artifacts';
-import { cesiumGeoRu } from './ru/cesium-geo';
-import { changeSetsRu } from './ru/change-sets';
-import { changesPanelRu } from './ru/changes-panel';
-import { chartsRu } from './ru/charts';
-import { chatRu } from './ru/chat';
-import { chatByokRu } from './ru/chat-byok';
-import { checkAuthoringRu } from './ru/check-authoring';
-import { clashGroupApplyRu } from './ru/clash-group-apply';
-import { clashGroupsRu } from './ru/clash-groups';
-import { clashPanelRu } from './ru/clash-panel';
-import { clashQualityRu } from './ru/clash-quality';
-import { clashToolsRu } from './ru/clash-tools';
-import { commandPaletteRu } from './ru/command-palette';
-import { commandsRu } from './ru/commands';
-import { compareAnalysisRu } from './ru/compare-analysis';
-import { compareKeyPropertyRu } from './ru/compare-key-property';
-import { comparePanelRu } from './ru/compare-panel';
-import { copyArrayRu } from './ru/copy-array';
-import { costPanelRu } from './ru/cost-panel';
-import { costReviewRu } from './ru/cost-review';
-import { curtainGridRu } from './ru/curtain-grid';
-import { dataConnectorRu } from './ru/data-connector';
-import { deviationStatsRu } from './ru/deviation-stats';
-import { documentRu } from './ru/document';
-import { documentMenuRu } from './ru/document-menu';
-import { drawingUnderlayRu } from './ru/drawing-underlay';
-import { errorReportRu } from './ru/error-report';
-import { exportDialogRu } from './ru/export-dialog';
-import { extensionsFlavorsRu } from './ru/extensions-flavors';
-import { extensionsPanelsRu } from './ru/extensions-panels';
-import { extrusionInspectionRu } from './ru/extrusion-inspection';
-import { filterGroupsRu } from './ru/filter-groups';
-import { filterOperatorsRu } from './ru/filter-operators';
-import { flowAssistantRu } from './ru/flow-assistant';
-import { flowPanelRu } from './ru/flow-panel';
-import { flowReviewRu } from './ru/flow-review';
-import { renderPanelRu } from './ru/render-panel';
-import { flowStartupRu } from './ru/flow-startup';
-import { ganttWorkCalendarRu } from './ru/gantt-work-calendar';
-import { geometryExportDialogsRu } from './ru/geometry-export-dialogs';
+import { pack03Ru } from './ru/pack-03';
+import { pack04Ru } from './ru/pack-04';
+import { pack05Ru } from './ru/pack-05';
+import { pack06Ru } from './ru/pack-06';
+import { pack07Ru } from './ru/pack-07';
+import { pack08Ru } from './ru/pack-08';
+import { pack09Ru } from './ru/pack-09';
+import { pack10Ru } from './ru/pack-10';
+import { pack11Ru } from './ru/pack-11';
+import { pack12Ru } from './ru/pack-12';
+import { pack13Ru } from './ru/pack-13';
+import { pack14Ru } from './ru/pack-14';
+import { pack15Ru } from './ru/pack-15';
+import { pack16Ru } from './ru/pack-16';
+import { pack17Ru } from './ru/pack-17';
+import { pack18Ru } from './ru/pack-18';
+import { pack19Ru } from './ru/pack-19';
+import { pack20Ru } from './ru/pack-20';
 import { georeferencingRu } from './ru/georeferencing';
-import { groupReviewRu } from './ru/group-review';
-import { hierarchyRu } from './ru/hierarchy';
-import { gaussianCaptureRu } from './ru/gaussian-capture';
-import { hostedPlaceRu } from './ru/hosted-place';
-import { idsAgentRu } from './ru/ids-agent';
-import { idsPanelRu } from './ru/ids-panel';
-import { idsStudioRu } from './ru/ids-studio';
-import { ionUploadRu } from './ru/ion-upload';
-import { keyboardShortcutsRu } from './ru/keyboard-shortcuts';
-import { landxmlRu } from './ru/landxml';
-import { landxmlGeorefAssumptionsRu } from './ru/landxml-georef-assumptions';
-import { landxmlTerrainExportRu } from './ru/landxml-terrain-export';
-import { layersPanelRu } from './ru/layers-panel';
-import { lensPanelRu } from './ru/lens-panel';
-import { listsRu } from './ru/lists';
-import { manualValidationRu } from './ru/manual-validation';
-import { mcpRu } from './ru/mcp';
-import { mcpPlaygroundRu } from './ru/mcp-playground';
-import { measureRu } from './ru/measure';
-import { mergeLayersBannerRu } from './ru/merge-layers-banner';
-import { miscPanelsARu } from './ru/misc-panels-a';
-import { miscPanelsBRu } from './ru/misc-panels-b';
-import { modelAuthoringRu } from './ru/model-authoring';
-import { modelChangesRu } from './ru/model-changes';
-import { modelInspectorRu } from './ru/model-inspector';
-import { modelWorkspaceRu } from './ru/model-workspace';
-import { modelingCommandRu } from './ru/modeling-command';
-import { moveRotateRu } from './ru/move-rotate';
-import { multiSplitRu } from './ru/multi-split';
-import { mutationPermissionRu } from './ru/mutation-permission';
-import { newIfcRu } from './ru/new-ifc';
-import { panelNoModelRu } from './ru/panel-no-model';
-import { placementPanelRu } from './ru/placement-panel';
-import { planHandlesRu } from './ru/plan-handles';
-import { profileSectionRu } from './ru/profile-section';
+import { pack21Ru } from './ru/pack-21';
+import { pack22Ru } from './ru/pack-22';
+import { pack23Ru } from './ru/pack-23';
+import { pack24Ru } from './ru/pack-24';
+import { pack25Ru } from './ru/pack-25';
+import { pack26Ru } from './ru/pack-26';
+import { pack27Ru } from './ru/pack-27';
+import { pack28Ru } from './ru/pack-28';
+import { pack29Ru } from './ru/pack-29';
+import { pack30Ru } from './ru/pack-30';
+import { pack31Ru } from './ru/pack-31';
 import { propertiesRu } from './ru/properties';
-import { propertiesPanelRu } from './ru/properties-panel';
-import { propertiesSelectionRu } from './ru/properties-selection';
-import { propertyEditorRu } from './ru/property-editor';
-import { pushPullAlignRu } from './ru/push-pull-align';
-import { relationshipCardRu } from './ru/relationship-card';
-import { remeshRu } from './ru/remesh';
-import { repositionPanelRu } from './ru/reposition-panel';
-import { resultViewRu } from './ru/result-view';
-import { reviewWorkspaceRu } from './ru/review-workspace';
-import { ribbonToolbarRu } from './ru/ribbon-toolbar';
-import { roomLayoutRu } from './ru/room-layout';
-import { roomReviewRu } from './ru/room-review';
-import { roomToolRu } from './ru/room-tool';
-import { scanToBimRu } from './ru/scan-to-bim';
-import { rhinoExportRu } from './ru/rhino-export';
-import { sceneActionsRu } from './ru/scene-actions';
-import { scheduleRu } from './ru/schedule';
-import { scriptPanelRu } from './ru/script-panel';
-import { searchFiltersRu } from './ru/search-filters';
-import { searchModalRu } from './ru/search-modal';
-import { section2dRu } from './ru/section-2d';
-import { sectionPlanesRu } from './ru/section-planes';
-import { sectionToolRu } from './ru/section-tool';
-import { semanticRu } from './ru/semantic';
-import { semanticAssistRu } from './ru/semantic-assist';
-import { semanticIdentityRu } from './ru/semantic-identity';
-import { semanticResultsRu } from './ru/semantic-results';
-import { settingsRu } from './ru/settings';
-import { sharedCommandsRu } from './ru/shared-commands';
-import { sheetsPdfRu } from './ru/sheets-pdf';
-import { shellChromeRu } from './ru/shell-chrome';
-import { sourcesRu } from './ru/sources';
-import { spaceEnvelopeRu } from './ru/space-envelope';
-import { splitToolRu } from './ru/split-tool';
-import { stairRailingRu } from './ru/stair-railing';
-import { storeyContextRu } from './ru/storey-context';
+import { pack32Ru } from './ru/pack-32';
+import { pack33Ru } from './ru/pack-33';
+import { pack34Ru } from './ru/pack-34';
+import { pack35Ru } from './ru/pack-35';
+import { pack36Ru } from './ru/pack-36';
+import { pack37Ru } from './ru/pack-37';
+import { pack38Ru } from './ru/pack-38';
+import { pack39Ru } from './ru/pack-39';
+import { pack40Ru } from './ru/pack-40';
+import { pack41Ru } from './ru/pack-41';
+import { pack42Ru } from './ru/pack-42';
+import { pack43Ru } from './ru/pack-43';
 import { storeyManagerRu } from './ru/storey-manager';
-import { structuralGlyphsRu } from './ru/structural-glyphs';
-import { structuralPropertiesRu } from './ru/structural-properties';
-import { structuralReviewRu } from './ru/structural-review';
-import { structuralDeriveRu } from './ru/structural-derive';
-import { sweptDiskInspectionRu } from './ru/swept-disk-inspection';
-import { tableCorrectionsRu } from './ru/table-corrections';
-import { terrainImageryRu } from './ru/terrain-imagery';
-import { siteContextRu } from './ru/site-context';
-import { floodCheckRu } from './ru/flood-check';
-import { toursRu } from './ru/tours';
-import { trimExtendRu } from './ru/trim-extend';
-import { validationEditorRu } from './ru/validation-editor';
-import { validationPanelRu } from './ru/validation-panel';
-import { viewerShellRu } from './ru/viewer-shell';
-import { viewportLightingRu } from './ru/viewport-lighting';
-import { visibilityReasonsRu } from './ru/visibility-reasons';
-import { webgpuTroubleshootingRu } from './ru/webgpu-troubleshooting';
-import { workspaceMigrationRu } from './ru/workspace-migration';
-import { zoneEmissionRu } from './ru/zone-emission';
-import { zonesPanelRu } from './ru/zones-panel';
+import { pack44Ru } from './ru/pack-44';
+import { pack45Ru } from './ru/pack-45';
+import { pack46Ru } from './ru/pack-46';
+import { pack47Ru } from './ru/pack-47';
+import { pack48Ru } from './ru/pack-48';
 
 export default {
-  ...activityTrayRu,
-  ...aiReportsRu,
-  ...alignmentSectionRu,
-  ...analysisPanelRu,
-  ...annotationsRu,
-  ...anonymizedExportRu,
-  ...appearanceAssignmentListRu,
-  ...appearanceAssignmentMembersRu,
-  ...appearancePanelRu,
-  ...appearancePickersRu,
+  ...pack01Ru,
+  ...pack02Ru,
   ...appearanceWorkflowsRu,
-  ...assistantArtifactsRu,
-  ...assistantPackAutomationRu,
-  ...assistantPackChecksRu,
-  ...assistantPackCoordinationRu,
-  ...assistantPackMeasureRu,
-  ...assistantPackSiteRu,
-  ...assistantPackTablesRu,
-  ...assistantReuseRu,
-  ...assistantSourcesRu,
-  ...assistantUsageRu,
-  ...assistantWorkbenchRu,
-  ...attributeEditorRu,
-  ...automationEditorRu,
-  ...bcfRu,
-  ...bcfDraftsRu,
-  ...bulkPropertyEditorRu,
-  ...capturedArtifactsRu,
-  ...cesiumGeoRu,
-  ...changeSetsRu,
-  ...changesPanelRu,
-  ...chartsRu,
-  ...chatRu,
-  ...chatByokRu,
-  ...checkAuthoringRu,
-  ...clashGroupApplyRu,
-  ...clashGroupsRu,
-  ...clashPanelRu,
-  ...clashQualityRu,
-  ...clashToolsRu,
-  ...commandPaletteRu,
-  ...commandsRu,
-  ...compareAnalysisRu,
-  ...compareKeyPropertyRu,
-  ...comparePanelRu,
-  ...copyArrayRu,
-  ...costPanelRu,
-  ...costReviewRu,
-  ...curtainGridRu,
-  ...dataConnectorRu,
-  ...deviationStatsRu,
-  ...documentRu,
-  ...documentMenuRu,
-  ...drawingUnderlayRu,
-  ...errorReportRu,
-  ...exportDialogRu,
-  ...extensionsFlavorsRu,
-  ...extensionsPanelsRu,
-  ...extrusionInspectionRu,
-  ...filterGroupsRu,
-  ...filterOperatorsRu,
-  ...flowAssistantRu,
-  ...flowPanelRu,
-  ...flowReviewRu,
-  ...renderPanelRu,
-  ...flowStartupRu,
-  ...ganttWorkCalendarRu,
-  ...geometryExportDialogsRu,
+  ...pack03Ru,
+  ...pack04Ru,
+  ...pack05Ru,
+  ...pack06Ru,
+  ...pack07Ru,
+  ...pack08Ru,
+  ...pack09Ru,
+  ...pack10Ru,
+  ...pack11Ru,
+  ...pack12Ru,
+  ...pack13Ru,
+  ...pack14Ru,
+  ...pack15Ru,
+  ...pack16Ru,
+  ...pack17Ru,
+  ...pack18Ru,
+  ...pack19Ru,
+  ...pack20Ru,
   ...georeferencingRu,
-  ...groupReviewRu,
-  ...hierarchyRu,
-  ...gaussianCaptureRu,
-  ...hostedPlaceRu,
-  ...idsAgentRu,
-  ...idsPanelRu,
-  ...idsStudioRu,
-  ...ionUploadRu,
-  ...keyboardShortcutsRu,
-  ...landxmlRu,
-  ...landxmlGeorefAssumptionsRu,
-  ...landxmlTerrainExportRu,
-  ...layersPanelRu,
-  ...lensPanelRu,
-  ...listsRu,
-  ...manualValidationRu,
-  ...mcpRu,
-  ...mcpPlaygroundRu,
-  ...measureRu,
-  ...mergeLayersBannerRu,
-  ...miscPanelsARu,
-  ...miscPanelsBRu,
-  ...modelAuthoringRu,
-  ...modelChangesRu,
-  ...modelInspectorRu,
-  ...modelWorkspaceRu,
-  ...modelingCommandRu,
-  ...moveRotateRu,
-  ...multiSplitRu,
-  ...mutationPermissionRu,
-  ...newIfcRu,
-  ...panelNoModelRu,
-  ...placementPanelRu,
-  ...planHandlesRu,
-  ...profileSectionRu,
+  ...pack21Ru,
+  ...pack22Ru,
+  ...pack23Ru,
+  ...pack24Ru,
+  ...pack25Ru,
+  ...pack26Ru,
+  ...pack27Ru,
+  ...pack28Ru,
+  ...pack29Ru,
+  ...pack30Ru,
+  ...pack31Ru,
   ...propertiesRu,
-  ...propertiesPanelRu,
-  ...propertiesSelectionRu,
-  ...propertyEditorRu,
-  ...pushPullAlignRu,
-  ...relationshipCardRu,
-  ...remeshRu,
-  ...repositionPanelRu,
-  ...resultViewRu,
-  ...reviewWorkspaceRu,
-  ...ribbonToolbarRu,
-  ...roomLayoutRu,
-  ...roomReviewRu,
-  ...roomToolRu,
-  ...scanToBimRu,
-  ...rhinoExportRu,
-  ...sceneActionsRu,
-  ...scheduleRu,
-  ...scriptPanelRu,
-  ...searchFiltersRu,
-  ...searchModalRu,
-  ...section2dRu,
-  ...sectionPlanesRu,
-  ...sectionToolRu,
-  ...semanticRu,
-  ...semanticAssistRu,
-  ...semanticIdentityRu,
-  ...semanticResultsRu,
-  ...settingsRu,
-  ...sharedCommandsRu,
-  ...sheetsPdfRu,
-  ...shellChromeRu,
-  ...sourcesRu,
-  ...spaceEnvelopeRu,
-  ...splitToolRu,
-  ...stairRailingRu,
-  ...storeyContextRu,
+  ...pack32Ru,
+  ...pack33Ru,
+  ...pack34Ru,
+  ...pack35Ru,
+  ...pack36Ru,
+  ...pack37Ru,
+  ...pack38Ru,
+  ...pack39Ru,
+  ...pack40Ru,
+  ...pack41Ru,
+  ...pack42Ru,
+  ...pack43Ru,
   ...storeyManagerRu,
-  ...structuralGlyphsRu,
-  ...structuralPropertiesRu,
-  ...structuralReviewRu,
-  ...structuralDeriveRu,
-  ...sweptDiskInspectionRu,
-  ...tableCorrectionsRu,
-  ...terrainImageryRu,
-  ...siteContextRu,
-  ...floodCheckRu,
-  ...toursRu,
-  ...trimExtendRu,
-  ...validationEditorRu,
-  ...validationPanelRu,
-  ...viewerShellRu,
-  ...viewportLightingRu,
-  ...visibilityReasonsRu,
-  ...webgpuTroubleshootingRu,
-  ...workspaceMigrationRu,
-  ...zoneEmissionRu,
-  ...zonesPanelRu,
+  ...pack44Ru,
+  ...pack45Ru,
+  ...pack46Ru,
+  ...pack47Ru,
+  ...pack48Ru,
 } satisfies Catalogue;

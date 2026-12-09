@@ -18,7 +18,7 @@
 use crate::generated::enum_reconciliation::{
     EnumEntityRow, EnumOutcome, IFC2X3_ENUM_SLOTS, IFC4X3_ENUM_SLOTS, IFC4_ENUM_SLOTS,
 };
-pub(crate) use crate::schema_conversion_checks::ConversionChecks;
+use crate::schema_ifc4_slots::Ifc4SlotCheck;
 use crate::schema_userdefined_label::is_unset;
 use crate::step_slot::split_top_level_args;
 use std::collections::BTreeMap;
@@ -203,7 +203,27 @@ fn enum_member(slot: &str) -> Option<String> {
         .then(|| inner.to_ascii_uppercase())
 }
 
-/// The IfcRelSpaceBoundary records an IFC2X3 upgrade leaves out for want of their element.
+/// The per-export checks `convert_step_line` reports into: the IFC4
+/// required-slot count (#5307) and enum reconciliation (#5365); plus the
+/// per-type conversion plans and the values a conversion had no target slot
+/// for (#7683).
+///
+/// Built only by [`ConversionChecks::new`], which takes the export's material
+/// referents (#10763), so no converter holds checks that cannot resolve them.
+#[cfg_attr(test, derive(Default))]
+pub(crate) struct ConversionChecks {
+    pub(crate) structural: crate::schema_structural_diagnostics::StructuralDiagnostics,
+    pub(crate) ifc4_slots: Ifc4SlotCheck,
+    pub(crate) enums: EnumReconciliation,
+    /// The IfcDocumentInformation <-> IfcDocumentReference link (#10846).
+    pub(crate) documents: crate::schema_document_links::DocumentLinks,
+    /// Values a target slot's type cannot hold (#10847).
+    pub(crate) forms: crate::schema_value_forms::ValueForms,
+    /// The IfcMaterial a downgraded IfcMaterialProperties names (#10763).
+    pub(crate) materials: crate::schema_material_referent::MaterialReferents,
+    /// Indexed poly curves written as polylines for IFC2X3 (#12611).
+    pub(crate) indexed_curves: crate::schema_indexed_curves::IndexedCurves,
+    /// The IfcRelSpaceBoundary records an IFC2X3 upgrade leaves out for want of their element.
     pub(crate) boundaries: crate::schema_space_boundary::SpaceBoundaryElements,
     /// Tessellated face sets written as faceted breps or surface models for IFC2X3 (#12565).
     pub(crate) tessellation: crate::schema_tessellation::Tessellation,

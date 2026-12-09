@@ -18,9 +18,9 @@ import { closeAgentBridgeDialog, getAgentBridgeState, requestAgentBridgeDialog, 
 import { useViewerStore } from '@/store';
 import { agentSurfaces } from '@/lib/agent-bridge/agent-surfaces';
 
-const AgentBridgeDialog = lazyViewerRuntimeChunk(() =>
-  import('./AgentBridgeDialog').then((m) => ({ default: m.AgentBridgeDialog })),
-);
+const AgentBridgeDialog = lazyViewerRuntimeChunk(async () => ({
+  default: (await import('./AgentBridgeDialog')).AgentBridgeDialog,
+}));
 /** A fresh dialog per request, so a second link re-seeds the code and port. */
 const requestKeys = new WeakMap<object, number>();
 let nextKey = 0;

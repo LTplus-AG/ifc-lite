@@ -60,22 +60,22 @@ const PointCloudPanel = lazyChunk(() => import('@/components/viewer/PointCloudPa
 const ChartsPanel = lazyChunk(() => import('@/components/viewer/charts/ChartsPanel').then((m) => ({ default: m.ChartsPanel })));
 const DocumentPanel = lazyChunk(() => import('@/components/viewer/document/DocumentPanel').then((m) => ({ default: m.DocumentPanel })));
 // Lazy: the Flow panel pulls in React Flow; it stays out of the first-paint bundle.
-const FlowPanel = lazyViewerRuntimeChunk(() =>
-  import('@/components/viewer/flow/FlowPanel').then((m) => ({ default: m.FlowPanel })),
-);
+const FlowPanel = lazyViewerRuntimeChunk(async () => ({
+  default: (await import('@/components/viewer/flow/FlowPanel')).FlowPanel,
+}));
 // Lazy: the drawing view pulls in its canvas, export and underlay code; its runtime
 // (generation, persistence) is DrawingRuntimeHost, mounted eagerly in ViewportContainer.
 const DrawingPanel = lazyChunk(() => import('@/components/viewer/drawing/DrawingPanel').then((m) => ({ default: m.DrawingPanel })));
 // Lazy: the filmstrip of saved basket views (#5508), out of the first-paint bundle like the other bottom panels.
 const PresentationPanel = lazyChunk(() => import('@/components/viewer/presentation/PresentationPanel').then((m) => ({ default: m.PresentationPanel })));
 
-const ScriptPanel = lazyViewerRuntimeChunk(() =>
-  import('@/components/viewer/ScriptPanel').then((m) => ({ default: m.ScriptPanel })),
-);
+const ScriptPanel = lazyViewerRuntimeChunk(async () => ({
+  default: (await import('@/components/viewer/ScriptPanel')).ScriptPanel,
+}));
 
-const AssistantPanel = lazyViewerRuntimeChunk(() =>
-  import('@/components/viewer/assistant/AssistantPanel').then((m) => ({ default: m.AssistantPanel })),
-);
+const AssistantPanel = lazyViewerRuntimeChunk(async () => ({
+  default: (await import('@/components/viewer/assistant/AssistantPanel')).AssistantPanel,
+}));
 
 const SemanticPanel = lazyChunk(() => import('@/components/viewer/SemanticPanel').then(m => ({ default: m.SemanticPanel })));
 function SemanticPanelBody() {

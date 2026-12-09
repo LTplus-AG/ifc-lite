@@ -36,9 +36,9 @@ import { collectSearchResults } from '@/lib/search/collect-results';
 import { pushRecentSearch } from '@/lib/search/recent-searches';
 import { SearchModalText } from './SearchModal.text';
 import { SearchModalFilter } from './SearchModal.filter';
-const NativeLibrarySearch = lazyViewerRuntimeChunk(() =>
-  import('./libraries/NativeLibrarySearch').then((module) => ({ default: module.NativeLibrarySearch })),
-);
+const NativeLibrarySearch = lazyViewerRuntimeChunk(async () => ({
+  default: (await import('./libraries/NativeLibrarySearch')).NativeLibrarySearch,
+}));
 
 const DEBOUNCE_MS = 80;
 

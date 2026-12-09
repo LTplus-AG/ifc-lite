@@ -15,7 +15,9 @@ import {
   type SettingsSection,
 } from '@/lib/settings/open-settings';
 
-const SettingsDialog = lazyViewerRuntimeChunk(() => import('./SettingsDialog').then((m) => ({ default: m.SettingsDialog })));
+const SettingsDialog = lazyViewerRuntimeChunk(async () => ({
+  default: (await import('./SettingsDialog')).SettingsDialog,
+}));
 
 /** The mounted instance: opens on `openSettings()`, loading the dialog lazily. */
 export function SettingsDialogHost() {

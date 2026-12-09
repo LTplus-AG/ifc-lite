@@ -28,7 +28,9 @@ function coldViewer(children: ReactNode) {
   const { DeferredRuntimeProviders } = runtime;
   const bim = {} as BimContext;
   const extensions = new ExtensionHostService({ sdk: bim });
-  const { promise, resolve } = Promise.withResolvers<Awaited<ReturnType<ViewerRuntimeLoader>>>();
+  type RuntimeModule = Awaited<ReturnType<ViewerRuntimeLoader>>;
+  let commitRuntime!: (module: RuntimeModule) => void;
+  const promise = new Promise<RuntimeModule>((resolve) => { commitRuntime = resolve; });
   let requested = false;
   localStorage.setItem('ifc-lite:has-installed-extensions', '0');
   localStorage.setItem('ifc-lite:has-custom-flavor', '0');
@@ -37,7 +39,7 @@ function coldViewer(children: ReactNode) {
   </DeferredRuntimeProviders>);
   return {
     requested: () => requested,
-    commit: () => resolve({
+    commit: () => commitRuntime({
       ViewerRuntimeBoot: ({ onUpdate }) => {
         useLayoutEffect(() => { onUpdate({ bim, extensions, revision: 0 }); }, [onUpdate]);
         return null;

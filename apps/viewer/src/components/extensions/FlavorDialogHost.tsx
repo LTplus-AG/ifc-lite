@@ -9,7 +9,9 @@ import { lazyViewerRuntimeChunk } from '@/sdk/lazy-viewer-runtime';
 
 // The dialog (and the flavor storage, import and diff code under it) loads on
 // first open, not with the page (#9296 eager-JS headroom).
-const FlavorDialog = lazyViewerRuntimeChunk(() => import('./FlavorDialog').then((m) => ({ default: m.FlavorDialog })));
+const FlavorDialog = lazyViewerRuntimeChunk(async () => ({
+  default: (await import('./FlavorDialog')).FlavorDialog,
+}));
 
 /** One persistent destination, independent of desktop status-bar visibility (#8947). */
 export function FlavorDialogHost() {

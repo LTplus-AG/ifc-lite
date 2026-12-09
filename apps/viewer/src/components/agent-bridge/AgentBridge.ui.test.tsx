@@ -475,7 +475,8 @@ describe('a live connection is visible with Disconnect in every layout (#9523 re
     assert.ok(runtime, 'the viewer exposes its deferred runtime activator');
     const { ViewerRuntimeActivationContext } = runtime;
     const session = await import('@/lib/agent-bridge/session');
-    const gate = Promise.withResolvers<void>();
+    let finishActivation!: () => void;
+    const activation = new Promise<void>((resolve) => { finishActivation = resolve; });
     const key = 'ab'.repeat(32);
     let activations = 0;
     const connects: Parameters<typeof session.connectAgentBridge>[0][] = [];
@@ -483,7 +484,7 @@ describe('a live connection is visible with Disconnect in every layout (#9523 re
       const [ready, setReady] = useState(false);
       const activate = async () => {
         activations++;
-        await gate.promise;
+        await activation;
         setReady(true);
       };
       return <ViewerRuntimeActivationContext.Provider value={activate}>
@@ -501,7 +502,7 @@ describe('a live connection is visible with Disconnect in every layout (#9523 re
     window.dispatchEvent(new window.Event('online'));
     assert.equal(activations, 1, 'the existing resume event activates the runtime');
     assert.equal(connects.length, 0, 'the bridge waits for BIM context');
-    gate.resolve();
+    finishActivation();
     await waitFor(() => connects.length === 1, 'resume starts after BIM context commits');
     assert.equal(connects[0]?.bim, bim);
     assert.equal(connects[0]?.resume, true);

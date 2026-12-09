@@ -15,7 +15,7 @@ import { NOOP_LOAD_TRACE, perfCounters, type LoadTrace } from '@ifc-lite/load-tr
 import type { MutableRefObject } from 'react';
 import type { Renderer, SceneContents } from '@ifc-lite/renderer';
 import type { MeshData } from '@ifc-lite/geometry';
-import type { Bounds } from './streamingBounds.js';
+import { captureCameraFit, type Bounds, type CameraFitSnapshot } from './streamingBounds.js';
 import { noteSceneGeometry } from '@/lib/released-mesh-provenance';
 
 /** The framing a snapshot was finalized under. */
@@ -55,12 +55,14 @@ export function setPendingSceneSnapshot(adoption: object, requeueShards: () => v
   pending = { adoption, fit, requeueShards, trace, committedShards };
 }
 
-/** Frame the camera as the finished scene was, from a fresh pose. */
-export function fitCameraToSnapshot(renderer: Pick<Renderer, 'getCamera' | 'getCanvas'>, fit: SnapshotCameraFit): void {
+/** Apply the finished scene's bounds, retaining an already navigated view. */
+export function fitCameraToSnapshot(renderer: Pick<Renderer, 'getCamera' | 'getCanvas'>, fit: SnapshotCameraFit, preserveNavigation = false): void {
   const camera = renderer.getCamera();
-  const canvas = renderer.getCanvas();
-  const shortSide = Math.min(canvas?.clientHeight ?? 0, canvas?.clientWidth ?? 0);
-  camera.fitBoundsAdaptive(fit.fitBounds, { viewportShortPx: shortSide > 0 ? shortSide : undefined });
+  if (!preserveNavigation) {
+    const canvas = renderer.getCanvas();
+    const shortSide = Math.min(canvas?.clientHeight ?? 0, canvas?.clientWidth ?? 0);
+    camera.fitBoundsAdaptive(fit.fitBounds, { viewportShortPx: shortSide > 0 ? shortSide : undefined });
+  }
   camera.setSceneBounds(fit.sceneBounds);
   camera.setOrbitAnchorBounds(fit.orbitAnchorBounds);
 }
@@ -121,7 +123,7 @@ interface OwnershipRefs {
   cameraFittedRef: MutableRefObject<boolean>;
   finalBoundsRefittedRef: MutableRefObject<boolean>;
   geometryBoundsRef: MutableRefObject<Bounds>;
-  cameraSnapshotRef: MutableRefObject<{ px: number; py: number; pz: number; tx: number; ty: number; tz: number } | null>;
+  cameraSnapshotRef: MutableRefObject<CameraFitSnapshot | null>;
 }
 
 /** A cold load's capture, waiting for its first piece; see {@link setPendingColdCapture}. */
@@ -160,7 +162,7 @@ export function withdrawPendingColdCapture(owner: PendingColdCapture): boolean {
 }
 
 /** True when `geometry` hydrated the pending snapshot; the refs then describe it as already streamed and fitted. */
-export function takeSceneSnapshotGeometry(geometry: MeshData[], modelCount: number, renderer: Renderer, refs: OwnershipRefs, streaming: boolean): boolean {
+export function takeSceneSnapshotGeometry(geometry: MeshData[], modelCount: number, renderer: Renderer, refs: OwnershipRefs, streaming: boolean, preserveNavigation = false): boolean {
   if (!pending && pendingColdCapture) {
     const cold = pendingColdCapture;
     pendingColdCapture = null;
@@ -174,7 +176,7 @@ export function takeSceneSnapshotGeometry(geometry: MeshData[], modelCount: numb
     if (settling?.fit) {
       const { fit } = settling;
       queueMicrotask(() => {
-        fitCameraToSnapshot(renderer, fit);
+        fitCameraToSnapshot(renderer, fit, preserveNavigation);
         refs.geometryBoundsRef.current = fit.fitBounds;
         renderer.requestRender();
       });
@@ -190,9 +192,7 @@ export function takeSceneSnapshotGeometry(geometry: MeshData[], modelCount: numb
   // Home frames what the load that wrote the snapshot framed: its fit box (type-hidden elements out), not the full scene box.
   const bounds = settling?.fit?.fitBounds ?? camera.getOrbitAnchorBounds() ?? camera.getSceneBounds();
   if (bounds) refs.geometryBoundsRef.current = bounds;
-  const position = camera.getPosition();
-  const target = camera.getTarget();
-  refs.cameraSnapshotRef.current = { px: position.x, py: position.y, pz: position.z, tx: target.x, ty: target.y, tz: target.z };
+  refs.cameraSnapshotRef.current = captureCameraFit(camera);
   renderer.requestRender();
   return true;
 }

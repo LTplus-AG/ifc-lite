@@ -298,7 +298,7 @@ impl IfcAPI {
         );
         let finishes =
             ifc_lite_processing::prepass::resolve_geometry_finishes(&spans.styled_items, &mut decoder);
-        let styles_obj = super::prepass_sharded::styles_payload(&resolved, &finishes, &mut decoder);
+        let styles_obj = super::prepass_styles::styles_payload(&resolved, &finishes, &mut decoder);
         crate::api::set_js_prop(&styles_obj, "type", &"styles".into());
 
         let cols = super::prepass_columns::PrepassColumns::build(

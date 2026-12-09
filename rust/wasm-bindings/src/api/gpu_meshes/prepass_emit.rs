@@ -88,7 +88,7 @@ pub(super) fn emit_scanned(
             &mut decoder,
         );
         let styles_event =
-            super::prepass_sharded::styles_payload(&resolved, &geometry_finishes, &mut decoder);
+            super::prepass_styles::styles_payload(&resolved, &geometry_finishes, &mut decoder);
         crate::api::set_js_prop(&styles_event, "type", &"styles".into());
         crate::js_catch::call1(on_event, &JsValue::NULL, &styles_event.into())?;
     }

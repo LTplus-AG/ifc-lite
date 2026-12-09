@@ -39,8 +39,17 @@ describe('PR mapping', () => {
   });
 
   it('asks GitHub for check-run start times in both context queries', () => {
-    expect(buildWorldQuery({ labels: ['queue'], extraPrs: [], controlIssue: 0, firstPage: true, pageSize: 5 })).toContain('... on CheckRun { databaseId name status conclusion startedAt completedAt }');
+    const q = buildWorldQuery({ labels: ['queue'], extraPrs: [], controlIssue: 0, firstPage: true, pageSize: 5 });
+    expect(q).toContain('... on CheckRun { databaseId name status conclusion startedAt completedAt }');
+    expect(q).toContain('reviewDecision');
     expect(CONTEXTS_PAGE_QUERY).toContain('... on CheckRun { databaseId name status conclusion startedAt completedAt }');
+  });
+
+  it('maps CHANGES_REQUESTED reviewDecision to changesRequested without flagging clean verdicts', () => {
+    expect(toPrState(rawPr(1, { reviewDecision: 'CHANGES_REQUESTED' })).changesRequested).toBe(true);
+    for (const reviewDecision of ['APPROVED', 'REVIEW_REQUIRED', null, undefined] as const) {
+      expect(toPrState(rawPr(1, { reviewDecision })).changesRequested).toBeUndefined();
+    }
   });
 
   it('binds Review posted to the current head only', () => {
@@ -107,7 +116,7 @@ describe('workflow approval and comment heads', () => {
   it('binds the latest /queue approve-workflows to the head only when it came after that head was pushed', () => {
     // The fixture head was pushed (first check suite) at 10:00.
     const after = rawPr(4, { comments: { nodes: [comment(1, '/queue approve-workflows', '2026-12-01T10:05:00Z')] } });
-    expect(workflowApproval(after, 0)).toEqual({ by: 'louistrue', atHeadSha: after.headRefOid, grokRun: null });
+    expect(workflowApproval(after, 0)).toEqual({ by: 'louistrue', atHeadSha: after.headRefOid, grokRun: null, commentId: 1 });
     const before = rawPr(4, { comments: { nodes: [comment(1, '/queue approve-workflows', '2026-12-01T09:55:00Z')] } });
     expect(workflowApproval(before, 0)?.atHeadSha).toBe('');
   });

@@ -10,6 +10,7 @@
  * one is discarded every batch above it is rebuilt.
  */
 
+import { deferSpeculativeConflict } from './plan-conflict.js';
 import { isQueueLabelled } from './order.js';
 import type { PlanContext } from './plan-context.js';
 import { eject } from './plan-eject.js';
@@ -159,6 +160,17 @@ function mergeNext(ctx: PlanContext, b: BatchMemory, notYet: ReadonlyMap<number,
   if (!next) return 'keep';
   const refused = next.mergeRefused;
   if (refused && refused.count >= MAX_MERGE_REFUSALS) {
+    if (RULE_VIOLATION_REFUSAL.test(refused.detail)) {
+      const reason = refused.detail.replace(/\s+/g, ' ').trim();
+      eject(ctx, next.pr, next.headSha, 'not-ready', `${reason} (fix the blocking rule, then push or comment /queue retry)`);
+      ctx.mem.entries[String(next.pr)].ejectedHead = next.headSha;
+      ctx.emit({
+        kind: 'alert',
+        severity: 'info',
+        text: `GitHub refused to merge #${next.pr} from ${b.ref} ${refused.count} times (rule violation); ejected #${next.pr} and rebuilding remaining PRs on main`,
+      });
+      return 'discard';
+    }
     ctx.emit({
       kind: 'alert',
       severity: 'info',
@@ -198,6 +210,9 @@ function mergeNext(ctx: PlanContext, b: BatchMemory, notYet: ReadonlyMap<number,
  * and its PRs rebuilt. Below it, the merge is planned again after a backoff.
  */
 export const MAX_MERGE_REFUSALS = 3;
+
+/** GitHub 405 merge refusals that reflect a standing branch/ruleset rule rather than a transient race. */
+const RULE_VIOLATION_REFUSAL = /\(405\):[\s\S]*(?:repository rule violations|review requesting changes|required status check)/i;
 
 /** Maximum time a partly merged batch may wait between entries (e.g. pending PR signal) before dropping. */
 export const LANDING_TIMEOUT_MS = 15 * 60_000;
@@ -271,7 +286,9 @@ export function evaluateBatches(ctx: PlanContext): BatchMemory[] {
     }
     if (b.conflict && !prefixInvalid) {
       const culprit = conflictIdx >= 0 ? b.entries[conflictIdx] : undefined;
-      eject(ctx, b.conflict.pr, culprit?.headSha ?? '', 'conflict', b.conflict.detail);
+      if (!deferSpeculativeConflict(ctx, kept, b, conflictIdx)) {
+        eject(ctx, b.conflict.pr, culprit?.headSha ?? '', 'conflict', b.conflict.detail);
+      }
       discard(ctx, b);
       broken = true;
       continue;

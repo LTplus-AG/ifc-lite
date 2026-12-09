@@ -1418,12 +1418,19 @@ export class IfcAPI {
      * (`rust/processing/tests/issue_2053_shard_scan_parity.rs`), not by
      * delegation — edit one without the other and that test catches the drift.
      *
-     * Byte offsets returned are GLOBAL (relative to file start), so shards
-     * concatenate without rewriting. Returns a plain object:
+     * Byte offsets returned are GLOBAL (relative to file start), so the
+     * `ids`/`starts`/`lengths`/`classes` columns concatenate without
+     * rewriting; `typeIndices` index a per-shard `typeStrings` table, so a
+     * stitch remaps them. Returns a plain object:
      *   `{ ids: Uint32Array, starts: Uint32Array, lengths: Uint32Array,
      *      classes: Uint8Array, handoff: number,
-     *      oversizedIdStarts: Uint32Array }`
-     * where `classes` is the parallel per-record prepass class byte
+     *      oversizedIdStarts: Uint32Array, malformedStarts: Uint32Array,
+     *      typeIndices?: Uint16Array, typeStrings?: string[] }`
+     * where `typeIndices` / `typeStrings` carry scan-time interned STEP type
+     * names, present only when `with_types` is `true` (the out-of-core sparse
+     * pre-pass needs them; the whole-file sharded load does not pay for them)
+     * and omitted if a shard exceeds 65,536 distinct keywords, `classes`
+     * is the parallel per-record prepass class byte
      * (`PREPASS_CLASS_*`: named code in the low bits plus the geometry-job /
      * type-candidate flags) the host filters on to rebuild pre-pass span
      * lists, and `handoff` is the global start of the first entity at/after
@@ -1440,7 +1447,7 @@ export class IfcAPI {
      * what makes the number attributable to a record the stitch retained
      * (#3430).
      */
-    scanEntityIndexShard(data: Uint8Array | number[], range_start: number, range_end: number): any;
+    scanEntityIndexShard(data: Uint8Array | number[], range_start: number, range_end: number, with_types?: boolean | null): any;
     /**
      * Fast geometry-only entity scanning
      * Scans only entities that have geometry, skipping 99% of non-geometry entities
@@ -1517,10 +1524,15 @@ export class IfcAPI {
      */
     setGlobalInstancePlan(source_ids: Uint32Array | number[], counts: Uint32Array | number[]): void;
     /**
-     * Plan content keys in the streaming pre-pass of THIS instance: hash every
-     * job's geometry items before the first dispatch, emit a
-     * `global-key-plan` event and each job's `planIndex` with its chunk.
-     * Off by default; off leaves the pre-pass events unchanged.
+     * Plan content keys in the streaming pre-pass of THIS instance: emit a
+     * `global-key-plan` event before the first dispatch (the first wave's
+     * counts), each job's `planIndex` with its chunk, and a closing
+     * `global-key-plan-complete` event with the final counts. The jobs are hashed
+     * in doubling stages, so the first wave dispatches before the rest is
+     * hashed. A model with more than 200,000 occurrence jobs is not planned:
+     * its jobs are emitted as with key planning off, and its `prepass-columns`
+     * event carries `globalPlanSkipped: "job-cap"`. Off by default; off leaves
+     * the pre-pass events unchanged.
      */
     setGlobalKeyPlanning(on: boolean): void;
     /**
@@ -1721,6 +1733,15 @@ export class IfcAPI {
      * Ids the file does not hold, so the walk stops asking for them.
      */
     sparseMarkAbsent(ids: Uint32Array | number[]): void;
+    /**
+     * Unified sparse-arena pre-pass dispatcher (packed length-prefixed `u32`
+     * slices + `f64` scalars) to keep JS/WASM FFI glue minimal:
+     * - `stage = 0`: expand STEP attribute refs (`[ids, attrIndices]`) -> `Uint32Array`
+     * - `stage = 1`: meta & sparse facts (`[header(7), rtcCandidates, closureRoots, recordRoots, colourMaps, textureMaps]`)
+     * - `stage = 2`: styles & columns (`[flags(1), styled, colourMaps, matDefs, relMats, voids, fills, aggs, defByType, mappedItems]`, `[planeAngle]`)
+     * - `stage = 3`: orphan type jobs (`[typeCandidates, refRepmaps, instantiatedTypes]`, `[unitScale, planeAngle]`)
+     */
+    sparsePrepass(stage: number, packed_u32: Uint32Array | number[], scalars_f64: Float64Array | number[]): any;
     /**
      * Drop every installed record but the preamble (the host's byte budget).
      * Mesh caches survive: they are keyed by entity id, not by arena offset.
@@ -3156,7 +3177,7 @@ export interface InitOutput {
     readonly ifcapi_retainedSources: (a: number, b: number, c: number, d: number, e: number) => number;
     readonly ifcapi_scanEntitiesFast: (a: number, b: number, c: number) => any;
     readonly ifcapi_scanEntitiesFastBytes: (a: number, b: number, c: number) => any;
-    readonly ifcapi_scanEntityIndexShard: (a: number, b: number, c: number, d: number, e: number) => any;
+    readonly ifcapi_scanEntityIndexShard: (a: number, b: number, c: number, d: number, e: number, f: number) => any;
     readonly ifcapi_scanEntityIndexShardFromSource: (a: number, b: number, c: number) => any;
     readonly ifcapi_scanGeometryEntitiesFast: (a: number, b: number, c: number) => any;
     readonly ifcapi_segmentScanPoints: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
@@ -3184,6 +3205,7 @@ export interface InitOutput {
     readonly ifcapi_sparseInstall: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly ifcapi_sparseInvalidateDerived: (a: number) => void;
     readonly ifcapi_sparseMarkAbsent: (a: number, b: number, c: number) => void;
+    readonly ifcapi_sparsePrepass: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly ifcapi_sparseReset: (a: number) => void;
     readonly ifcapi_sparseSetInverseEdges: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly ifcapi_sparseStats: (a: number, b: number) => void;

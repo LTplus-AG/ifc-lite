@@ -32,8 +32,11 @@ import {
   type Transform2D,
 } from './svg-transform.js';
 import { createPlanSymbolLayer } from './svg-plan-symbols.js';
-import { applyDxfPlacement } from './dxf/convert.js';
+import { gridSymbolLayerSvg } from './grid-symbols.js';
+import { computeTransformForLevelMarkers, createLevelMarkerLayer } from './svg-level-markers.js';
+import { applyDxfPlacement } from './dxf/types.js';
 import { dxfTextLineOffset } from './dxf/text-layout.js';
+import { withoutSymbolizedBodies } from './symbols/symbolized-bodies.js';
 import { DEFAULT_DXF_PLACEMENT, type DxfPlacement, type DxfUnderlay } from './dxf/types.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -103,7 +106,8 @@ export class SVGExporter {
   /**
    * Export a 2D drawing to SVG string
    */
-  export(drawing: Drawing2D, options: SVGExportOptions = {}): string {
+  export(source: Drawing2D, options: SVGExportOptions = {}): string {
+    const drawing = withoutSymbolizedBodies(source); // a door symbol stands in for its body
     const {
       paperSize = PAPER_SIZES.A3_LANDSCAPE,
       scale = resolveDrawingScale(drawing.config.scale),
@@ -117,7 +121,16 @@ export class SVGExporter {
       underlays = [],
     } = options;
 
-    const transform = computeTransform(drawing.bounds, paperSize, scale, padding, sheetFlipsY(drawing.config.plane), sheetFlipsX(drawing.config.plane));
+    const transform = computeTransformForLevelMarkers(
+      drawing.geometryBounds ?? drawing.bounds,
+      drawing.levelMarkers,
+      paperSize,
+      scale,
+      padding,
+      sheetFlipsY(drawing.config.plane),
+      sheetFlipsX(drawing.config.plane),
+      showTitleBlock ? 65 : 0,
+    );
 
     // Build SVG
     let svg = this.createHeader(paperSize, backgroundColor);
@@ -150,11 +163,8 @@ export class SVGExporter {
     }
 
     // Layer: Silhouettes and creases
-    const featureLines = drawing.lines.filter(
-      (l) =>
-        (l.category === 'silhouette' || l.category === 'crease' || l.category === 'boundary') &&
-        l.visibility !== 'hidden'
-    );
+    const featureLines = drawing.lines.filter((l) =>
+      (l.category === 'silhouette' || l.category === 'crease' || l.category === 'boundary') && l.visibility !== 'hidden');
     if (featureLines.length > 0) {
       svg += this.createLineLayer('feature-lines', featureLines, transform, 'Feature Edges');
     }
@@ -165,6 +175,8 @@ export class SVGExporter {
       svg += this.createLineLayer('cut-lines', cutLines, transform, 'Cut Lines');
     }
     svg += createPlanSymbolLayer(drawing.planSymbols ?? [], transform);
+    svg += gridSymbolLayerSvg(drawing.gridSymbols ?? [], (p) => transformPoint(p, transform), transform.scale, getLineStyle('projection').weight);
+    svg += createLevelMarkerLayer(drawing.levelMarkers ?? [], transform);
 
     // Title block
     if (showTitleBlock) {
@@ -293,9 +305,16 @@ export class SVGExporter {
       fill = `url(#hatch-${pattern.type})`;
     }
 
-    return `    <path d="${pathData}" fill="${fill}"
-          stroke="${escapeXml(pattern.strokeColor)}" stroke-width="${pattern.lineWeight}"
-          ${entityIdAttr(polygon.entityId)} data-ifc-type="${escapeXml(polygon.ifcType)}"/>\n`;
+    const ids = `${entityIdAttr(polygon.entityId)} data-ifc-type="${escapeXml(polygon.ifcType)}"`.trimStart();
+    const stroke = `stroke="${escapeXml(pattern.strokeColor)}" stroke-width="${pattern.lineWeight}"`;
+    if (!polygon.outline) return `    <path d="${pathData}" fill="${fill}"\n          ${stroke}\n          ${ids}/>\n`;
+    // Joined with a like cut it touches: filled whole, stroked only where it is the joined region's outline.
+    const runs = polygon.outline.map(({ points, closed }) => points.map((point, i) => {
+      const p = transformPoint(point, transform);
+      return `${i === 0 ? 'M' : 'L'} ${svgNum(p.x)} ${svgNum(p.y)}`;
+    }).join(' ') + (closed ? ' Z' : '')).join(' ');
+    return `    <path d="${pathData}" fill="${fill}" stroke="none" ${ids}/>\n`
+      + (runs ? `    <path d="${runs}" fill="none" ${stroke} stroke-linecap="round" ${ids} data-ifc-outline="joined"/>\n` : '');
   }
 
   private polygonToPath(polygon: { outer: Point2D[]; holes: Point2D[][] }, transform: Transform2D): string {

@@ -9,7 +9,8 @@
 
 import { describe, it, expect } from 'vitest';
 import type { MeshData } from '@ifc-lite/geometry';
-import { Drawing2DGenerator, createSectionConfig } from './drawing-generator.js';
+import { Drawing2DGenerator } from './drawing-generator.js';
+import { createSectionConfig } from './section-config.js';
 import { SectionCutter, cutMeshesStreaming } from './section-cutter.js';
 import { OpenSurfaceIndex } from './open-surface.js';
 import { polygonSignedArea } from './math.js';

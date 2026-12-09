@@ -101,6 +101,7 @@ export const sharedCommandsFr = {
   "classVisibility.spatialZones.description": "Volumes de surface brute (IfcSpatialZone)",
   "classVisibility.openings.label": "Ouvertures",
   "classVisibility.openings.description": "Réservations des portes et fenêtres",
+  "classVisibility.openings.note": "Sans effet sur les plans et coupes 2D, qui ne dessinent jamais les éléments d'ouverture.",
   "classVisibility.virtualElements.label": "Éléments virtuels",
   "classVisibility.virtualElements.description": "Limites non physiques et volumes de dégagement",
   "classVisibility.site.label": "Site",

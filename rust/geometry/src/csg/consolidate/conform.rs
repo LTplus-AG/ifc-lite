@@ -165,8 +165,7 @@ pub(super) fn conform_ring(
     inserted
 }
 
-/// One union region of one plane bucket: the simplified rings, plus the
-/// cross-bucket-conformed copies phase B fills in.
+/// One union region of one plane bucket: simplified rings plus phase-B copies.
 pub(super) struct PlanRegion {
     pub(super) outer: Vec<nalgebra::Point2<f64>>,
     pub(super) holes: Vec<Vec<nalgebra::Point2<f64>>>,
@@ -178,15 +177,12 @@ pub(super) struct PlanRegion {
     pub(super) holes_welded: Vec<Vec<super::ring_ops::Welded>>,
     /// Did phase B actually change this region's rings?
     pub(super) changed: bool,
-    /// Pass-1 CDT result, reused verbatim by the conformed pass for every region
-    /// phase B left alone. The quality CDT with Ruppert refinement is the dominant
-    /// cost of a consolidate, and re-running it on untouched regions is what made
-    /// the second emit a +61% geometry regression on ISSUE_129.
-    pub(super) cached: Option<(Vec<nalgebra::Point2<f64>>, Vec<usize>)>,
+    /// Pass-1 CDT result, reused verbatim by conformed and sub-result passes
+    /// whenever phase B leaves the rings alone (Rc avoids cloning on reuse).
+    pub(super) cached: Option<std::rc::Rc<(Vec<nalgebra::Point2<f64>>, Vec<usize>)>>,
 }
 
-/// One plane bucket after phase A: its 2D basis, the triangles that bypass the
-/// union round-trip (single-triangle bucket / union collapse), and its regions.
+/// One plane bucket after phase A: basis, fallback raw tris, and regions.
 pub(super) struct PlanBucket {
     pub(super) bid: u32,
     pub(super) normal: Vector3<f64>,

@@ -3,12 +3,12 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 
 /**
- * TypeScript half of the merged one-decomposition-parent parity pin (#5471,
- * #5726, #5725; Rust #5727, #5802). The Rust half is
+ * TypeScript half of the merged one-parent parity pin (#5471, #5726, #5725;
+ * Rust #5727, #5802; #12741 for an edited type). The Rust half is
  * `rust/export/tests/merged_single_parent_parity.rs`; both read
  * `rust/export/tests/fixtures/merged_single_parent_vectors.json`, whose
- * expectations come from IFC's `Decomposes` / `Nests : SET [0:1]`, not from
- * either exporter's output. The fixture's `about` documents each field.
+ * expectations come from IFC's `Decomposes` / `Nests` / `IsTypedBy : SET [0:1]`,
+ * not from either exporter's output. The fixture's `about` documents each field.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -25,6 +25,7 @@ interface Case {
   options?: { dropEmptyContainers?: boolean; mergeSites?: 'by-name' };
   models: string[][];
   parents: Record<string, string[]>;
+  parentNames?: Record<string, string[]>;
   absent?: string[];
 }
 
@@ -70,7 +71,12 @@ describe('merged one-decomposition-parent parity vectors (#5471, #5727, #5802)',
       const out = new TextDecoder().decode(new MergedExporter(inputs).export({ schema: c.outputSchema ?? schema, ...c.options }).content);
       const guidOf = new Map<number, string>();
       for (const m of out.matchAll(/^#(\d+)=\w+\('([^']*)'/gm)) guidOf.set(Number(m[1]), m[2]);
-      const parents = new Map<string, string[]>();
+      const nameOf = new Map<number, string>();
+      for (const line of out.split('\n')) {
+        const [id, name] = [/^#(\d+)=/.exec(line)?.[1], line.includes('(') ? args(line)[2] : undefined];
+        if (id !== undefined && name !== undefined && /^'.*'$/.test(name)) nameOf.set(Number(id), name.slice(1, -1));
+      }
+      const parents = new Map<string, string[]>(), parentNames = new Map<string, string[]>();
       const filled = new Map<number, number>();
       const count = (id: number) => filled.set(id, (filled.get(id) ?? 0) + 1);
       for (const line of out.split('\n').filter(l => relTypes.some(t => l.includes(`=${t}(`)))) {
@@ -81,11 +87,16 @@ describe('merged one-decomposition-parent parity vectors (#5471, #5727, #5802)',
           count(id);
           const child = guidOf.get(id)!;
           parents.set(child, [...(parents.get(child) ?? []), guidOf.get(single)!]);
+          const name = nameOf.get(single);
+          if (name !== undefined) parentNames.set(child, [...(parentNames.get(child) ?? []), name]);
         }
       }
       expect([...filled].filter(([, n]) => n > 1), 'objects with two parents').toEqual([]);
       for (const [child, want] of Object.entries(c.parents)) {
         expect([...(parents.get(child) ?? [])].sort(), `parents of ${child}`).toEqual(want);
+      }
+      for (const [child, want] of Object.entries(c.parentNames ?? {})) {
+        expect([...(parentNames.get(child) ?? [])].sort(), `parent names of ${child}`).toEqual(want);
       }
       for (const guid of c.absent ?? []) expect(out, `${guid} is not written`).not.toContain(guid);
     });

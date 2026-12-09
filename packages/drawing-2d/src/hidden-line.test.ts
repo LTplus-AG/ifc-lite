@@ -576,3 +576,101 @@ describe('HiddenLineClassifier transition point (bisected, not half a sample)', 
     },
   );
 });
+
+describe('HiddenLineClassifier raster pixel size on a long drawing (issue #12711)', () => {
+  /**
+   * A 100 m x 3 m elevation: a near wall (view depth 5) covers x in [0, 50];
+   * a far edge (view depth 7) runs up at x = 50.04, 4 cm clear of the wall's
+   * end, so nothing hides it. A raster of 1024 px on the longest axis makes a
+   * pixel about 98 mm here, and the edge samples the pixel whose centre lies
+   * inside the wall. A pixel bounded in model units resolves the gap.
+   */
+  const bounds = { min: { x: 0, y: 0 }, max: { x: 100, y: 3 } };
+  const wall: MeshData = {
+    expressId: 1,
+    positions: new Float32Array([0, 0, -5, 50, 0, -5, 50, 3, -5, 0, 3, -5]),
+    normals: new Float32Array(12),
+    indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+    color: [1, 1, 1, 1],
+  };
+  const edge = (x: number): DrawingLine => ({
+    line: { start: { x, y: 0.5 }, end: { x, y: 2.5 } },
+    category: 'projection',
+    visibility: 'visible',
+    entityId: 2,
+    ifcType: 'IfcWindow',
+    modelIndex: 0,
+    depth: 7,
+  });
+
+  it('keeps an edge 4 cm clear of a near wall visible when opting into maxPixelSize', () => {
+    const classifier = new HiddenLineClassifier({ maxPixelSize: 0.03 });
+    classifier.buildDepthBuffer([wall], { axis: 'z', position: 0, flipped: false }, 10, bounds);
+    expect(classifier.classifyLines([edge(50.04)])[0].overallVisibility).toBe('visible');
+  });
+
+  it('still hides an edge 4 cm inside the wall when opting into maxPixelSize', () => {
+    const classifier = new HiddenLineClassifier({ maxPixelSize: 0.03 });
+    classifier.buildDepthBuffer([wall], { axis: 'z', position: 0, flipped: false }, 10, bounds);
+    expect(classifier.classifyLines([edge(49.96)])[0].overallVisibility).toBe('hidden');
+  });
+});
+
+describe('depth raster size (issue #12711)', () => {
+  const sizing = { resolution: 1024, maxPixelSize: 0.03, maxPixels: 2 * 1024 * 1024 };
+  // The raster is the classifier's own state: read it through the classifier,
+  // which exists on main, not through a helper this change introduces.
+  const rasterSize = (w: number, h: number, options: object = sizing, mode: 'begin' | 'build' = 'begin') => {
+    const classifier = new HiddenLineClassifier(options);
+    const bounds = { min: { x: 0, y: 0 }, max: { x: w, y: h } };
+    if (mode === 'build') {
+      classifier.buildDepthBuffer([], { axis: 'z', position: 0, flipped: false }, 10, bounds);
+    } else {
+      classifier.beginDepthBuffer(bounds);
+    }
+    const { width, height } = (classifier as unknown as { raster: { width: number; height: number } }).raster;
+    return { width, height };
+  };
+
+  it('retains the 1024 px default on long drawings when maxPixelSize is not set', () => {
+    expect(rasterSize(75, 15.6, {})).toEqual({ width: 1024, height: 212 });
+    expect(rasterSize(100, 3, {})).toEqual({ width: 1024, height: 30 });
+  });
+
+  it('keeps 1024 px on a drawing whose pixels are already under the size', () => {
+    expect(rasterSize(18, 7.3)).toEqual({ width: 1024, height: 415 });
+    expect(rasterSize(7.3, 18)).toEqual({ width: 415, height: 1024 });
+  });
+
+  it('adds pixels when maxPixelSize is explicitly set so none is larger than maxPixelSize', () => {
+    expect(rasterSize(75, 15.6, { maxPixelSize: 0.03 })).toEqual({ width: 2500, height: 520 });
+  });
+
+  it('caps added pixels at maxPixels, while a caller-supplied resolution overrides the cap', () => {
+    const capped = rasterSize(300, 100);
+    expect(capped).toEqual({ width: 2508, height: 836 });
+    expect(capped.width * capped.height).toBeLessThanOrEqual(sizing.maxPixels);
+    expect(rasterSize(300, 300, { ...sizing, maxPixels: 1000 })).toEqual({ width: 1024, height: 1024 });
+    expect(rasterSize(300, 100, { resolution: 2048, maxPixelSize: 0.03, maxPixels: 100_000 }))
+      .toEqual({ width: 2048, height: 682 });
+    expect(rasterSize(300, 300, { resolution: 2048, maxPixels: 1000 })).toEqual({ width: 2048, height: 2048 });
+  });
+
+  it('caps the total when the short axis rounds to one pixel', () => {
+    const options = { resolution: 16, maxPixelSize: 0.03, maxPixels: 1000 };
+    expect(rasterSize(1000, 0.1, options)).toEqual({ width: 1000, height: 1 });
+  });
+
+  it('normalizes explicit undefined maxPixels/maxPixelSize to defaults while keeping maxPixels: 0 uncapped', () => {
+    // Explicit `maxPixels: undefined` must fall back to the default 2,097,152-pixel cap on both
+    // `beginDepthBuffer` and `buildDepthBuffer`, rather than disabling the cap (~33M pixels on 300x100).
+    expect(rasterSize(300, 100, { maxPixelSize: 0.03, maxPixels: undefined })).toEqual({ width: 2508, height: 836 });
+    expect(rasterSize(300, 100, { maxPixelSize: 0.03, maxPixels: undefined }, 'build')).toEqual({ width: 2508, height: 836 });
+
+    // Explicit `maxPixelSize: undefined` keeps the default 1024 px behavior.
+    expect(rasterSize(100, 3, { maxPixelSize: undefined, maxPixels: undefined })).toEqual({ width: 1024, height: 30 });
+
+    // Explicit `maxPixels: 0` remains valid and disables the pixel cap (1600x1600 = 2.56M > 2.097M).
+    expect(rasterSize(80, 80, { maxPixelSize: 0.05, maxPixels: 0 })).toEqual({ width: 1600, height: 1600 });
+  });
+});

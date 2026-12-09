@@ -36,7 +36,7 @@ fn e(p: [f64; 3]) -> ImplicitPoint {
 /// The interval tier carries the non-degenerate majority of implicit-point
 /// predicates in pure f64, so the wasm-emulated I512 path is reached only on a
 /// genuine zero-straddle — the fix for the dense-opening-wall wasm cost.
-#[inline]
+#[cfg_attr(not(target_arch = "wasm32"), inline)] #[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(crate) fn orient2d_v(it: &Interner, a: Vid, b: Vid, c: Vid, axis: DropAxis) -> Sign {
     let (pa, pb, pc) = (it.get(a), it.get(b), it.get(c));
     // All-explicit: the Shewchuk adaptive predicate is EXACT yet pure f64.
@@ -60,7 +60,7 @@ pub(crate) fn orient2d_v(it: &Interner, a: Vid, b: Vid, c: Vid, axis: DropAxis) 
 
 /// Vid-based exact lexicographic compare — f64 interval from the cached lambdas
 /// first, then the cached-I512 compare, then the ImplicitPoint cascade.
-#[inline]
+#[cfg_attr(not(target_arch = "wasm32"), inline)] #[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(crate) fn cmp_lex_v(it: &Interner, a: Vid, b: Vid) -> Sign {
     if let Some(s) = interval::cmp_lex_from_lam_iv(it.lam_iv(a), it.lam_iv(b)) {
         return s;
@@ -272,6 +272,39 @@ pub(crate) fn project2d(p: [f64; 3], axis: DropAxis) -> [f64; 2] {
     }
 }
 
+/// Fast 2D f64 approximation for conservative AABB broadphase prefilters ONLY.
+/// Uses the interner's already-cached f64 interval lambda whenever the quotient
+/// interval is tighter than `1e-11 * (1 + |mid|)` (well inside the `1e-6` AABB
+/// margin), falling back to exact `fixed::point_to_f64` only on wide/invalid
+/// intervals. Never enters any exact predicate decision.
+fn coord2d_approx(it: &Interner, v: Vid, axis: DropAxis) -> Option<[f64; 2]> {
+    if let ImplicitPoint::Explicit(p3) = *it.get(v) {
+        let p2 = project2d(p3, axis);
+        return (p2[0].is_finite() && p2[1].is_finite()).then_some(p2);
+    }
+    let (lam, d) = it.lam_iv(v);
+    if d.lo.is_finite() && d.hi.is_finite() && ((d.lo > 0.0 && d.hi > 0.0) || (d.lo < 0.0 && d.hi < 0.0)) {
+        let (i, j) = match axis { DropAxis::X => (1, 2), DropAxis::Y => (0, 2), DropAxis::Z => (0, 1) };
+        let qmid = |k: usize| -> Option<f64> {
+            if !lam[k].lo.is_finite() || !lam[k].hi.is_finite() || lam[k].lo > lam[k].hi {
+                return None;
+            }
+            let (q0, q1, q2, q3) = (lam[k].lo / d.lo, lam[k].lo / d.hi, lam[k].hi / d.lo, lam[k].hi / d.hi);
+            let lo = q0.min(q1).min(q2).min(q3);
+            let hi = q0.max(q1).max(q2).max(q3);
+            let span = hi - lo;
+            let mid = lo + 0.5 * span;
+            (lo.is_finite() && hi.is_finite() && span.is_finite() && mid.is_finite()
+                && span <= (crate::math::tol::DIRECTION_MIN_LEN * 10.0) * (1.0 + mid.abs()))
+                .then_some(mid)
+        };
+        if let (Some(x), Some(y)) = (qmid(i), qmid(j)) {
+            return Some([x, y]);
+        }
+    }
+    fixed::point_to_f64(it.get(v)).map(|p3| project2d(p3, axis))
+}
+
 /// Cached 2D f64 image of vertex `v` (dropped to `axis`). `None` when the
 /// implicit point has no finite f64 image (degenerate construction). Used ONLY
 /// by the [`insert_point`] broadphase, never by an exact decision; cached
@@ -283,10 +316,14 @@ pub(crate) fn coord2d_cached(
     axis: DropAxis,
     cache: &mut BTreeMap<Vid, Option<[f64; 2]>>,
 ) -> Option<[f64; 2]> {
+    if let ImplicitPoint::Explicit(p3) = *it.get(v) {
+        let p2 = project2d(p3, axis);
+        return (p2[0].is_finite() && p2[1].is_finite()).then_some(p2);
+    }
     if let Some(&c) = cache.get(&v) {
         return c;
     }
-    let c = fixed::point_to_f64(it.get(v)).map(|p3| project2d(p3, axis));
+    let c = coord2d_approx(it, v, axis);
     cache.insert(v, c);
     c
 }
@@ -391,32 +428,28 @@ pub(crate) fn insert_point(mesh: &mut Mesh2d, it: &Interner, p: Vid) {
     if cavity.is_empty() {
         return; // p not inside T
     }
-    let cavity_set: BTreeSet<usize> = cavity.iter().copied().collect();
-    let mut edges: BTreeSet<(Vid, Vid)> = BTreeSet::new();
+    let mut edges: Vec<(Vid, Vid)> = Vec::with_capacity(cavity.len() * 3);
     for &ti in &cavity {
         let [a, b, c] = mesh.tris[ti];
-        edges.insert((a, b));
-        edges.insert((b, c));
-        edges.insert((c, a));
+        edges.push((a, b));
+        edges.push((b, c));
+        edges.push((c, a));
     }
-    // Boundary edges = those whose reverse is not also in the cavity, EXCLUDING
-    // any edge `p` lies on (collinear): fanning `p` to an edge it's on would make
-    // a degenerate triangle — that edge is split instead, by the adjacent fans.
-    let boundary: Vec<(Vid, Vid)> = edges
-        .iter()
-        .copied()
-        .filter(|&(u, v)| !edges.contains(&(v, u)))
-        .filter(|&(u, v)| orient2d_v(it, u, v, p, axis) != Sign::Zero)
-        .collect();
-    mesh.tris = mesh
-        .tris
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| !cavity_set.contains(i))
-        .map(|(_, t)| *t)
-        .collect();
-    for (u, v) in boundary {
-        mesh.tris.push([u, v, p]);
+    edges.sort_unstable();
+    edges.dedup();
+    // Preserve exact sorted `(u, v)` boundary order without BTreeSet/Vec clone.
+    let mut ci = 0usize;
+    let mut ti = 0usize;
+    mesh.tris.retain(|_| {
+        let drop_it = ci < cavity.len() && cavity[ci] == ti;
+        if drop_it { ci += 1; }
+        ti += 1;
+        !drop_it
+    });
+    for &(u, v) in &edges {
+        if edges.binary_search(&(v, u)).is_err() && orient2d_v(it, u, v, p, axis) != Sign::Zero {
+            mesh.tris.push([u, v, p]);
+        }
     }
 }
 
@@ -431,99 +464,80 @@ fn strictly_outside(it: &Interner, a: Vid, b: Vid, c: Vid, p: Vid, axis: DropAxi
         || orient2d_v(it, c, a, p, axis) == opp
 }
 
+#[derive(Clone, Copy)]
+enum EarState { Unknown, NotConvex, Ear, BlockedBy(Vid) }
+
 /// PHASE E — triangulate a simple polygon `ring` (oriented `w0`) by deterministic
-/// ear clipping. An ear is a strictly-convex corner whose triangle contains no
-/// other ring vertex; among all ears we always clip the one with the
-/// lexicographically-least APEX, so the output is a pure function of the ring
-/// (independent of where the ring starts). The two-ears theorem guarantees a
-/// simple polygon always has an ear → termination.
+/// ear clipping (lexicographically-least apex). Maintains exact per-vertex ear
+/// status across clips (`NotConvex`/`Ear` stay valid until a neighbor clips;
+/// `BlockedBy(v)` stays valid until `v` or a neighbor clips), keeping output
+/// bit-identical while avoiding O(n³) rescans on large pockets.
 pub fn earcut(it: &Interner, ring: &[Vid], axis: DropAxis, w0: Sign) -> Vec<SubTri> {
     let mut poly: Vec<Vid> = ring.to_vec();
-    // f64 2D images of the ring vertices, maintained parallel to `poly`. Used ONLY
-    // as a conservative AABB prefilter in the ear-emptiness test (the dominant
-    // #1109 earcut cost on dense-opening slabs): a vertex outside the candidate
-    // ear's widened f64 AABB is provably outside the ear, so its exact
-    // `strictly_outside` predicate is skipped. The margin dwarfs the f64 /
-    // implicit-point image error, exactly as `tri_aabb_disjoint`, so a vertex
-    // genuinely inside the ear is NEVER skipped — the chosen ear, and thus the
-    // whole triangulation, is byte-identical to the all-exact form (parity).
-    let mut pc: Vec<Option<[f64; 2]>> = poly
-        .iter()
-        .map(|&v| fixed::point_to_f64(it.get(v)).map(|p3| project2d(p3, axis)))
-        .collect();
-    let mut out = Vec::new();
+    let mut pc: Vec<Option<[f64; 2]>> = if poly.len() > PREFILTER_MIN {
+        poly.iter().map(|&v| coord2d_approx(it, v, axis)).collect()
+    } else {
+        Vec::new()
+    };
+    let mut state: Vec<EarState> = vec![EarState::Unknown; poly.len()];
+    let mut out = Vec::with_capacity(poly.len().saturating_sub(2));
     while poly.len() > 3 {
         let n = poly.len();
-        // Below PREFILTER_MIN the exact emptiness scan is already short, so the
-        // AABB bookkeeping would be pure overhead — fall back to all-exact, which
-        // is the identical decision. Above it the O(n) exact scan dominates.
         let prefilter = n > PREFILTER_MIN;
         let mut best: Option<usize> = None;
         for i in 0..n {
-            let (ia, ic) = ((i + n - 1) % n, (i + 1) % n);
-            let a = poly[ia];
-            let b = poly[i];
-            let c = poly[ic];
-            // strictly convex under w0
-            if orient2d_v(it, a, b, c, axis) != w0 {
-                continue;
-            }
-            let ear_box: Option<[f64; 4]> = if prefilter {
-                match (pc[ia], pc[i], pc[ic]) {
-                    (Some(pa), Some(pb), Some(pc2)) => Some([
-                        pa[0].min(pb[0]).min(pc2[0]),
-                        pa[1].min(pb[1]).min(pc2[1]),
-                        pa[0].max(pb[0]).max(pc2[0]),
-                        pa[1].max(pb[1]).max(pc2[1]),
-                    ]),
-                    _ => None,
+            if matches!(state[i], EarState::Unknown) {
+                let (ia, ic) = ((i + n - 1) % n, (i + 1) % n);
+                let (a, b, c) = (poly[ia], poly[i], poly[ic]);
+                if orient2d_v(it, a, b, c, axis) != w0 {
+                    state[i] = EarState::NotConvex;
+                    continue;
                 }
-            } else {
-                None
-            };
-            // empty: every other ring vertex is strictly outside the closed ear
-            let empty = (0..n).all(|k| {
-                let v = poly[k];
-                if v == a || v == b || v == c {
-                    return true;
-                }
-                if let (Some(bx), Some(p)) = (ear_box, pc[k]) {
-                    let m = 1e-6
-                        + bx[2].abs().max(bx[3].abs()).max(p[0].abs()).max(p[1].abs()) * 1e-9;
-                    if p[0] < bx[0] - m || p[0] > bx[2] + m || p[1] < bx[1] - m || p[1] > bx[3] + m
-                    {
-                        return true; // provably outside the ear ⇒ skip the exact test
+                let ear_box = if prefilter {
+                    match (pc[ia], pc[i], pc[ic]) {
+                        (Some(pa), Some(pb), Some(pc2)) => Some([
+                            pa[0].min(pb[0]).min(pc2[0]), pa[1].min(pb[1]).min(pc2[1]),
+                            pa[0].max(pb[0]).max(pc2[0]), pa[1].max(pb[1]).max(pc2[1]),
+                        ]),
+                        _ => None,
                     }
+                } else { None };
+                let mut blocker = None;
+                for (k, &v) in poly.iter().enumerate() {
+                    if v == a || v == b || v == c { continue; }
+                    if let (Some(bx), Some(p)) = (ear_box, pc.get(k).copied().flatten()) {
+                        let m = crate::math::tol::COARSE_DIRECTION_MIN_LEN + bx[2].abs().max(bx[3].abs()).max(p[0].abs()).max(p[1].abs()) * crate::math::tol::POINT_COINCIDENT_EPS;
+                        if p[0] < bx[0] - m || p[0] > bx[2] + m || p[1] < bx[1] - m || p[1] > bx[3] + m {
+                            continue;
+                        }
+                    }
+                    if !strictly_outside(it, a, b, c, v, axis, w0) { blocker = Some(v); break; }
                 }
-                strictly_outside(it, a, b, c, v, axis, w0)
-            });
-            if !empty {
-                continue;
+                state[i] = match blocker { Some(v) => EarState::BlockedBy(v), None => EarState::Ear };
             }
-            best = Some(match best {
-                None => i,
-                Some(j) if cmp_lex_v(it, b, poly[j]) == Sign::Negative => i,
-                Some(j) => j,
-            });
+            if matches!(state[i], EarState::Ear) {
+                best = Some(match best {
+                    None => i,
+                    Some(j) if cmp_lex_v(it, poly[i], poly[j]) == Sign::Negative => i,
+                    Some(j) => j,
+                });
+            }
         }
-        let i = match best {
-            Some(i) => i,
-            None => {
-                // Degenerate pocket (no strictly-convex empty ear — a non-simple or
-                // collinear polygon). Fan-triangulate the remainder rather than
-                // panic: a panic aborts the wasm worker (panic=abort) and stalls
-                // the whole geometry stream. The fan may contain slivers, which
-                // consolidate_coplanar cleans up at the seam.
-                for k in 1..poly.len() - 1 {
-                    out.push([poly[0], poly[k], poly[k + 1]]);
-                }
-                return out;
-            }
+        let Some(i) = best else {
+            for k in 1..poly.len() - 1 { out.push([poly[0], poly[k], poly[k + 1]]); }
+            return out;
         };
-        let n = poly.len();
-        out.push([poly[(i + n - 1) % n], poly[i], poly[(i + 1) % n]]);
+        let clipped = poly[i];
+        out.push([poly[(i + n - 1) % n], clipped, poly[(i + 1) % n]]);
         poly.remove(i);
-        pc.remove(i);
+        if !pc.is_empty() { pc.remove(i); }
+        state.remove(i);
+        let nn = poly.len();
+        state[(i + nn - 1) % nn] = EarState::Unknown;
+        state[i % nn] = EarState::Unknown;
+        for s in &mut state {
+            if matches!(*s, EarState::BlockedBy(v) if v == clipped) { *s = EarState::Unknown; }
+        }
     }
     out.push([poly[0], poly[1], poly[2]]);
     out

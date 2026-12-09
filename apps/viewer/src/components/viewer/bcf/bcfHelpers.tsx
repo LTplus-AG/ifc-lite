@@ -61,24 +61,11 @@ export function StatusBadge({ status }: { status?: string }) {
   );
 }
 
+/** Priority is a word on a muted chip; status is never hue (IFClite). */
 export function PriorityBadge({ priority }: { priority?: string }) {
-  const colorClass = useMemo(() => {
-    switch (priority?.toLowerCase()) {
-      case 'high':
-        return 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200';
-      case 'medium':
-        return 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200';
-      case 'low':
-        return 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200';
-      default:
-        return '';
-    }
-  }, [priority]);
-
   if (!priority) return null;
-
   return (
-    <Badge variant="outline" className={`text-xs ${colorClass}`}>
+    <Badge variant="outline" className="bg-muted text-xs text-foreground">
       {priority}
     </Badge>
   );

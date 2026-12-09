@@ -158,6 +158,7 @@ export function createStepExportMethod(store: StoreApi, getWriter: () => typeof 
       scheduleData: state.scheduleData ?? null,
       scheduleIsEdited: state.scheduleIsEdited === true,
       scheduleSourceModelId: state.scheduleSourceModelId ?? null,
+      loadedModelCount: state.models?.size,
     });
     return packagePortableIfc(modelId, spliced.content, serialized.resources).content;
   };

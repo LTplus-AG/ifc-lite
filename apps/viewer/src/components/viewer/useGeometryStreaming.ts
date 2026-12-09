@@ -41,7 +41,7 @@ let linearFitHintShown = false;
 export { applyFederationOffsetToShard } from './instancedFederationOffset.js';
 
 import { refitCompletedStreamBounds } from './streamingCompletionBounds.js';
-import { fitInstanceOnlyBounds, instanceOnlyLoadPossible } from './streamingInstancedBounds.js';
+import { fitInstanceOnlyBounds, instanceOnlyLoadPossible, keepShardPartialFit } from './streamingInstancedBounds.js';
 import { usePlacementMutationDrain } from './usePlacementMutationDrain.js';
 import { useInstancedShardDrain } from './useInstancedShardDrain.js';
 import { useFinalizationRecoveryWake } from './useFinalizationRecoveryWake.js';
@@ -272,7 +272,14 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
     const isCleared = currentLength === 0;
 
     if (isCleared && adoptedSceneOutlivesEmptyGeometry(scene)) return;
-    if (isCleared && lastLength === 0 && directSnapshotOutlivesEmptyGeometry(scene, { geometryBoundsRef, cameraFittedRef, finalBoundsRefittedRef })) { pruneRemovedInstancedModels(scene, presentInstancedModelIndices); if (!isStreaming) completeAfterReleasedReplays(() => scene.setTriangleCountReplayComplete?.(true)); renderer.requestRender(); return; }
+    if (isCleared && lastLength === 0 && directSnapshotOutlivesEmptyGeometry(scene, {
+      geometryBoundsRef, cameraFittedRef, finalBoundsRefittedRef,
+    })) {
+      pruneRemovedInstancedModels(scene, presentInstancedModelIndices);
+      if (!isStreaming) completeAfterReleasedReplays(() => scene.setTriangleCountReplayComplete?.(true));
+      renderer.requestRender();
+      return;
+    }
     if (isNewFile && takeSceneSnapshotGeometry(geometry, modelCount, renderer, { lastGeometryLengthRef, lastGeometryRef, cameraFittedRef, finalBoundsRefittedRef, geometryBoundsRef, cameraSnapshotRef }, isStreaming)) {
       if (!isStreaming) completeAfterReleasedReplays(() => scene.setTriangleCountReplayComplete?.(true)); // after pending released replays
       return;
@@ -299,14 +306,17 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
       invalidateLandXmlGpuOwnershipAfterSceneClear();
       scene.setEphemeralStreamingMode(releaseGeometryAfterFinalize);
       processedMeshIdsRef.current.clear();
-      cameraFittedRef.current = false;
-      finalBoundsRefittedRef.current = false;
-      cameraSnapshotRef.current = null;
+      if (!keepShardPartialFit({ renderer, geometryKernel, isStreaming, geometry, shiftedBounds: coordinateInfo?.shiftedBounds,
+        cameraFittedRef, finalBoundsRefittedRef, geometryBoundsRef })) { // an exact plan load keeps its shard partial fit
+        cameraFittedRef.current = false;
+        finalBoundsRefittedRef.current = false;
+        cameraSnapshotRef.current = null;
+        if (!hasActiveDirectSnapshotOwner()) renderer.getCamera().reset();
+        geometryBoundsRef.current = { ...DEFAULT_BOUNDS };
+      }
       robustFitAccRef.current.reset();
       lastGeometryLengthRef.current = 0;
       lastGeometryRef.current = geometry;
-      if (!hasActiveDirectSnapshotOwner()) renderer.getCamera().reset();
-      geometryBoundsRef.current = { ...DEFAULT_BOUNDS };
     } else if (isReplacement || currentLength < lastLength) {
       traceGeometrySync(`geometry rebuilt after replacement/shrink currentLength=${currentLength} lastLength=${lastLength}`);
       // An existing model changed, or visibility removed meshes. Keep the

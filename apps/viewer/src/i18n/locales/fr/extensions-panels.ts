@@ -71,6 +71,7 @@ export const extensionsPanelsFr = {
   "extensionsPanels.capabilityReview.capability.exportCreate": "Produire un fichier téléchargeable au format indiqué.",
   "extensionsPanels.capabilityReview.capability.storageLocal": "Lire et écrire dans le stockage local propre à l’extension.",
   "extensionsPanels.capabilityReview.capability.networkFetch": "Récupérer les données d’URL correspondant au motif d’hôte indiqué.",
+  "extensionsPanels.capabilityReview.capability.semanticEvaluate": "Exécuter une évaluation bornée de règles SPARQL et SHACL côté hôte sur des jeux de données RDF fournis par l’extension.",
   "extensionsPanels.capabilityReview.capability.commandInvoke": "Appeler les commandes d’autres extensions correspondant au motif d’identifiant indiqué.",
   "extensionsPanels.capabilityReview.capability.uiDock": "Ajouter des panneaux aux emplacements d’ancrage.",
   "extensionsPanels.capabilityReview.capability.uiToolbar": "Ajouter des boutons à la barre d’outils.",

@@ -27,6 +27,7 @@
  */
 
 import { MAX_RTE_EYE_RELATIVE_METRES, MAX_RTE_SOURCE_ABS_METRES, splitFloat64ForRte, type WorldPoint } from './relative-to-eye.js';
+import { canUseGpuCompute, gpuCodec, type GpuRteStreamCache } from './gpu-codec-loader.js';
 
 /** Bytes per occurrence in a delta stream: high vec4 + low vec4. */
 export const INSTANCED_RTE_DELTA_STRIDE_BYTES = 32;
@@ -40,14 +41,18 @@ export interface InstanceRun {
 
 /** One template's GPU delta stream plus the camera it currently holds. */
 export interface InstancedRteDeltaStream {
-  /** VERTEX | COPY_DST, `instanceCount * 32` bytes, bound at vertex slot 2. */
+  /** VERTEX | COPY_DST (| STORAGE on GPU-compute devices), `instanceCount * 32` bytes, bound at vertex slot 2. */
   readonly buffer: GPUBuffer;
-  /** CPU staging, 8 floats per occurrence at `instance * 8`. */
-  readonly scratch: Float32Array;
+  /** CPU staging, 8 floats per occurrence at `instance * 8` (allocated lazily on GPU-compute devices). */
+  scratch: Float32Array;
   /** Camera whose deltas `buffer` holds, or null when it must be rewritten. */
   camera: WorldPoint | null;
   /** Drawable runs for `camera` (out-of-envelope occurrences excluded). */
   runs: readonly InstanceRun[];
+  /** Cached static GPU resources for compute-based delta generation. */
+  gpu?: GpuRteStreamCache;
+  /** Optional static `instanceBuffer` whose col3 matches `canonicalAnchors` bit-for-bit. */
+  srcBuf?: GPUBuffer;
 }
 
 export interface InstancedRteTemplate {
@@ -62,14 +67,17 @@ export function createInstancedRteDeltaStream(device: GPUDevice, instanceCount: 
   const buffer = device.createBuffer({
     label: 'instanced-rte-deltas',
     size: Math.max(1, instanceCount) * INSTANCED_RTE_DELTA_STRIDE_BYTES,
-    usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+    usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST | (canUseGpuCompute(device) ? GPUBufferUsage.STORAGE : 0),
   });
   return { buffer, scratch: new Float32Array(instanceCount * DELTA_FLOATS), camera: null, runs: [] };
 }
 
-/** Force the next upload to repack every occurrence (its canonical anchors changed). */
-export function invalidateInstancedRteDeltas(stream: InstancedRteDeltaStream): void {
+/** Force the next upload to repack every occurrence (its canonical anchors changed); optionally destroy the GPU buffer. */
+export function invalidateInstancedRteDeltas(stream: InstancedRteDeltaStream, destroy?: boolean): void {
+  gpuCodec?.drop(stream.gpu);
+  stream.gpu = stream.srcBuf = undefined;
   stream.camera = null;
+  if (destroy) stream.buffer.destroy();
 }
 
 const sameCamera = (a: WorldPoint | null, b: WorldPoint): boolean =>
@@ -96,7 +104,7 @@ export function uploadInstancedRteDeltas(
   templates: readonly InstancedRteTemplate[],
   camera: WorldPoint,
 ): (readonly InstanceRun[])[] {
-  return templates.map((template) => {
+  const uploadCpu = (template: InstancedRteTemplate): readonly InstanceRun[] => {
     if (template.canonicalAnchors.length !== template.instanceCount * 3) {
       throw new RangeError('Instanced RTE anchors do not match the instance-buffer record count.');
     }
@@ -104,19 +112,15 @@ export function uploadInstancedRteDeltas(
     if (sameCamera(stream.camera, camera)) return stream.runs;
     const runs = packInstanceDeltas(template.canonicalAnchors, template.instanceCount, camera, stream.scratch);
     if (runs.length > 0) {
-      const first = runs[0]!.first;
-      const last = runs[runs.length - 1]!;
-      const end = last.first + last.count;
-      device.queue.writeBuffer(
-        stream.buffer,
-        first * INSTANCED_RTE_DELTA_STRIDE_BYTES,
-        stream.scratch.subarray(first * DELTA_FLOATS, end * DELTA_FLOATS),
-      );
+      const first = runs[0]!.first, last = runs[runs.length - 1]!;
+      device.queue.writeBuffer(stream.buffer, first * INSTANCED_RTE_DELTA_STRIDE_BYTES,
+        stream.scratch.subarray(first * DELTA_FLOATS, (last.first + last.count) * DELTA_FLOATS));
     }
     stream.camera = [camera[0], camera[1], camera[2]];
     stream.runs = runs;
     return runs;
-  });
+  };
+  return gpuCodec?.rte(device, templates, camera, checkSourceAxis, uploadCpu) ?? templates.map(uploadCpu);
 }
 
 /**
@@ -133,6 +137,7 @@ export function extendInstancedRteDeltas(
   first: number,
   count: number,
 ): void {
+  if (gpuCodec?.ext(device, stream, anchors, first, count)) return;
   const camera = stream.camera;
   if (!camera || count <= 0) return;
   const tail = packInstanceDeltas(anchors.subarray(first * 3, (first + count) * 3), count, camera,

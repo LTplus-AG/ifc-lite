@@ -13,7 +13,8 @@
  */
 
 import { EntityExtractor } from './entity-extractor.js';
-import { getAttributeNames, getAttributeNamesAcrossSchemas, getAttributeNamesForSchema } from './ifc-schema.js';
+import { getAttributeNames, getAttributeNamesAcrossSchemas } from './ifc-schema.js';
+import { attrIndex, attributeNamesFor } from './structural-step-values.js';
 import { getSchemaRegistryForVersion, type SchemaRegistry, type SchemaVersionWithRegistry } from './generated/schema-registry-by-version.js';
 import { SKIP_DISPLAY_ATTRS } from './columnar-parser-indexes.js';
 import type { EntityRef } from './types.js';
@@ -47,22 +48,9 @@ export function extractEntityAttributesOnDemand(
     const entity = extractor.extractEntity(ref);
     if (!entity) return empty;
 
-    const longNameIdx = longNameIndexFor(entity.type, store.schemaVersion);
+    const longNameIdx = attrIndex(entity.type, 'LongName', store.schemaVersion);
     const rawLongName = longNameIdx >= 0 ? (entity.attributes || [])[longNameIdx] : undefined;
     return { ...extractRootAttributesFromEntity(entity), longName: typeof rawLongName === 'string' ? rawLongName : '' };
-}
-
-// `getAttributeNamesForSchema` scans the registry per call; memoise the LongName
-// slot per (schema, STEP type) since list columns read it once per row (#7385).
-const longNameIndexCache = new Map<string, number>();
-function longNameIndexFor(type: string, schemaVersion: string | undefined): number {
-    const key = `${schemaVersion ?? ''}|${type}`;
-    let idx = longNameIndexCache.get(key);
-    if (idx === undefined) {
-        idx = getAttributeNamesForSchema(type, schemaVersion).indexOf('LongName');
-        longNameIndexCache.set(key, idx);
-    }
-    return idx;
 }
 
 /**
@@ -107,23 +95,10 @@ export function extractAllEntityAttributes(
     // resolution still works for those types.
     const tableName = store.entities.getTypeName(entityId);
     const typeName = tableName && tableName !== 'Unknown' ? tableName : ref.type;
-    // Named across the bundled schema union (2X3 + 4 + 4X3), not through the
-    // IFC4 codegen pin alone. The pin answers an EMPTY list — not a wrong one —
-    // for every class it does not carry, and 251 real classes are outside it:
-    // the IFC2X3 ones IFC4 dropped and the whole IFC4X3 infrastructure
-    // vocabulary (`IfcCourse`, `IfcPavement`, `IfcKerb`, `IfcSignal`, `IfcRoad`,
-    // …). An empty list means this function returns NO attributes for such an
-    // entity, so every caller that looks one up by name silently finds nothing
-    // and cannot tell that apart from an unset slot. The model-diff adapters
-    // read `PredefinedType` this way, which made a cleared `PredefinedType` —
-    // the single most common edit in a real infrastructure revision — compare
-    // equal to itself on exactly the classes IFC4X3 exists for. Same pinned-
-    // registry family as #2001/#2003/#2021.
-    //
-    // Provably additive: `getAttributeNamesAcrossSchemas` returns the pinned
-    // result unchanged whenever the pin has one, so no IFC2X3 or IFC4 entity's
-    // attribute list — or the hash anyone derives from it — moves.
-    const attrNames = getAttributeNamesAcrossSchemas(typeName);
+    // Named in the model's own schema (#13101, #13114). A class that schema
+    // lacks, and an IFC5 store, fall back to the bundled union so a by-name
+    // read never meets an empty list it cannot tell apart from an unset slot.
+    const attrNames = attributeNamesFor(typeName, store.schemaVersion);
 
     const result: Array<{ name: string; value: string | number | boolean }> = [];
     const len = Math.min(attrs.length, attrNames.length);
@@ -188,7 +163,41 @@ export function extractAllEntityAttributes(
         }
     }
 
+    if (store.schemaVersion === 'IFC2X3') addIfc2x3PredefinedTypeAlias(typeName, result);
     return result;
+}
+
+/**
+ * IFC2X3 slots that hold what IFC4 renamed to `PredefinedType` (mostly the
+ * same tokens; IFC2X3 `DistributionPointFunction` has a few IFC4 lacks, such
+ * as `ALARMPANEL`). Lens filters, IDS and lists read the
+ * predefined type by that name, so these records also report it as
+ * `PredefinedType` (#13114). Only slots the toolkit already treats as the
+ * predefined type are listed: the schema converter's renames, the authoring
+ * code's shared roof and stair slot (`ShapeType`), and the space and proxy
+ * slots those reads relied on. `BarRole` and `InventoryType` stay out: the
+ * rebar export (EXPORT-DATA-26) and the IDS corpus keep them distinct.
+ */
+const IFC2X3_PREDEFINED_TYPE_SLOTS: Readonly<Record<string, string>> = {
+    IFCBUILDINGELEMENTPROXY: 'CompositionType',
+    IFCELECTRICDISTRIBUTIONPOINT: 'DistributionPointFunction',
+    IFCPROCEDURE: 'ProcedureType',
+    IFCRAMP: 'ShapeType',
+    IFCROOF: 'ShapeType',
+    IFCSPACE: 'InteriorOrExteriorSpace',
+    IFCSTAIR: 'ShapeType',
+    IFCTRANSPORTELEMENT: 'OperationType',
+    IFCWORKPLAN: 'WorkControlType',
+    IFCWORKSCHEDULE: 'WorkControlType',
+};
+
+function addIfc2x3PredefinedTypeAlias(
+    typeName: string,
+    result: Array<{ name: string; value: string | number | boolean }>,
+): void {
+    const slot = IFC2X3_PREDEFINED_TYPE_SLOTS[typeName.toUpperCase()];
+    const carried = slot === undefined ? undefined : result.find((attribute) => attribute.name === slot);
+    if (carried) result.push({ name: 'PredefinedType', value: carried.value });
 }
 
 /**

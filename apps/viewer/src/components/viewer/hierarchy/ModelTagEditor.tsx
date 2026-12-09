@@ -201,7 +201,7 @@ export function ModelTagEditor({ modelIds: initialIds, modelName, onClose }: Mod
                       // eslint-disable-next-line jsx-a11y/no-autofocus
                       autoFocus
                     />
-                    {renaming.hasError && <span role="alert" className="text-2xs text-red-600">{t('hierarchy.modelTagEditor.renameError')}</span>}
+                    {renaming.hasError && <span role="alert" className="text-2xs text-foreground">{t('hierarchy.modelTagEditor.renameError')}</span>}
                   </div>
                 ) : (
                   <span className="min-w-0 flex-1"><ModelTagChip tag={tag} /></span>
@@ -223,7 +223,7 @@ export function ModelTagEditor({ modelIds: initialIds, modelName, onClose }: Mod
                   aria-label={t('hierarchy.modelTagEditor.deleteAriaLabel', { name: tag.name })}
                   title={t('hierarchy.modelTagEditor.deleteTooltip')}
                   onClick={() => deleteModelTag(tag.id)}
-                  className="p-0.5 text-zinc-400 hover:text-red-500"
+                  className="p-0.5 text-zinc-400 hover:text-foreground"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>

@@ -19,16 +19,14 @@
  */
 
 import { computeSourceFingerprintFromBlob } from '@ifc-lite/cache';
-import { availableQuotaBytes, PER_ENTRY_MAX_BYTES, QUOTA_HEADROOM_BYTES } from '../ifc-cache.js';
+import { PER_ENTRY_MAX_BYTES } from '../ifc-cache.js';
 import {
   computeHeadHash,
   entryDirName,
-  OPFS_SNAPSHOT_FORMAT_VERSION,
-  selectOpfsEvictionVictims,
   type OpfsManifest,
   type OpfsManifestEntry,
 } from './opfs-format.js';
-import type { OpfsWorkerRequest, OpfsWorkerResponse } from './opfs-io.worker.js';
+import type { OpfsManifestReply, OpfsWorkerCall, OpfsWorkerRequest, OpfsWorkerResponse } from './opfs-io.worker.js';
 
 export interface OpfsLookupResult {
   entry: OpfsManifestEntry;
@@ -41,10 +39,9 @@ export interface OpfsStreamingRead {
   source: Promise<ArrayBuffer | null>;
 }
 
-type WorkerCallRequest = OpfsWorkerRequest extends infer R ? (R extends OpfsWorkerRequest ? Omit<R, 'id'> : never) : never;
-
 export function isOpfsAvailable(): boolean {
-  return typeof navigator !== 'undefined' && typeof navigator.storage?.getDirectory === 'function' && typeof Worker === 'function';
+  return typeof navigator !== 'undefined' && typeof navigator.storage?.getDirectory === 'function'
+    && typeof navigator.locks?.request === 'function' && typeof Worker === 'function';
 }
 
 interface PendingRpc {
@@ -58,6 +55,7 @@ class OpfsWorkerClient {
   private nextId = 1;
   private readonly pending = new Map<number, PendingRpc>();
   private manifest: OpfsManifest | null = null;
+  private manifestRevision = 0;
   private initPromise: Promise<OpfsManifest | null> | null = null;
 
   private ensureWorker(): Worker {
@@ -65,6 +63,10 @@ class OpfsWorkerClient {
     const worker = new Worker(new URL('./opfs-io.worker.ts', import.meta.url), { type: 'module' });
     worker.onmessage = (event: MessageEvent<OpfsWorkerResponse>) => {
       const msg = event.data;
+      if (msg.kind === 'manifestInvalidated') {
+        this.invalidateManifest();
+        return;
+      }
       const rpc = this.pending.get(msg.id);
       if (!rpc) return;
       if (msg.kind === 'fileReady') {
@@ -73,7 +75,7 @@ class OpfsWorkerClient {
       }
       this.pending.delete(msg.id);
       if (msg.kind === 'error') rpc.reject(new Error(msg.message));
-      else if (msg.kind === 'init') rpc.resolve(msg.manifest);
+      else if (msg.kind === 'manifest') rpc.resolve(msg);
       else rpc.resolve(undefined);
     };
     worker.onerror = (err: ErrorEvent) => {
@@ -87,23 +89,35 @@ class OpfsWorkerClient {
     return worker;
   }
 
-  private mutationQueue: Promise<unknown> = Promise.resolve();
+  private invalidateManifest(): void {
+    this.manifestRevision++;
+    this.manifest = null;
+    this.initPromise = null;
+  }
 
-  private enqueueMutation<T>(fn: () => Promise<T>): Promise<T> {
-    const next = this.mutationQueue.then(fn, fn);
-    this.mutationQueue = next.then(() => undefined, () => undefined);
-    return next;
+  private async requestManifest(req: Exclude<OpfsWorkerCall, { kind: 'readFiles' }>, transfer?: Transferable[]): Promise<OpfsManifestReply> {
+    const revision = this.manifestRevision;
+    try {
+      const result = await this.call<OpfsManifestReply>(req, transfer);
+      if (revision === this.manifestRevision) this.manifest = result.manifest;
+      return result;
+    } catch (err) {
+      // An earlier eviction may already have committed when a later write fails.
+      this.invalidateManifest();
+      throw err;
+    }
   }
 
   private failAll(error: Error): void {
     const entries = [...this.pending.values()];
     this.pending.clear();
     this.worker?.terminate();
-    this.worker = null; this.initPromise = null; this.manifest = null;
+    this.worker = null;
+    this.invalidateManifest();
     for (const rpc of entries) rpc.reject(error);
   }
 
-  private call<T>(req: WorkerCallRequest, transfer?: Transferable[], onFile?: (name: string, buf: ArrayBuffer | null) => void): Promise<T> {
+  private call<T>(req: OpfsWorkerCall, transfer?: Transferable[], onFile?: (name: string, buf: ArrayBuffer | null) => void): Promise<T> {
     const id = this.nextId++;
     const worker = this.ensureWorker();
     return new Promise<T>((resolve, reject) => {
@@ -122,13 +136,14 @@ class OpfsWorkerClient {
     if (!isOpfsAvailable()) return null;
     if (this.manifest) return this.manifest;
     if (!this.initPromise) {
-      this.initPromise = this.call<OpfsManifest>({ kind: 'init' })
-        .then((manifest) => { this.manifest = manifest; return manifest; })
+      const pending = this.requestManifest({ kind: 'init' })
+        .then(({ manifest }) => manifest)
         .catch((err: unknown) => {
           console.warn('[OPFS Cache] init failed; falling back:', err);
-          this.initPromise = null;
           return null;
-        });
+        })
+        .finally(() => { if (this.initPromise === pending) this.initPromise = null; });
+      this.initPromise = pending;
     }
     return this.initPromise;
   }
@@ -162,84 +177,42 @@ class OpfsWorkerClient {
     return { gpu, meta, source };
   }
 
-  writeEntryFiles(
+  async writeEntryFiles(
     entry: OpfsManifestEntry,
     files: Array<{ name: string; buffer: ArrayBuffer }>,
   ): Promise<boolean> {
-    return this.enqueueMutation(async () => {
-      const manifest = await this.ensureManifest();
-      if (!manifest) return false;
-      const previousDirName = manifest.entries[entry.key]?.dirName;
-      const nextManifest: OpfsManifest = {
-        version: OPFS_SNAPSHOT_FORMAT_VERSION,
-        entries: { ...manifest.entries, [entry.key]: entry },
-      };
-      const transfer = files.map((f) => f.buffer);
-      try {
-        await this.call<void>({ kind: 'writeEntry', dirName: entry.dirName, previousDirName, files, manifest: nextManifest }, transfer);
-        this.manifest = nextManifest;
-        return true;
-      } catch (err) {
-        console.warn('[OPFS Cache] writeEntry failed:', err);
-        return false;
-      }
-    });
+    try {
+      const { written } = await this.requestManifest({ kind: 'writeEntry', entry, files }, files.map((file) => file.buffer));
+      return written === true;
+    } catch (err) {
+      console.warn('[OPFS Cache] writeEntry failed:', err);
+      return false;
+    }
   }
 
-  deleteEntry(key: string): Promise<void> {
-    return this.enqueueMutation(async () => {
-      const manifest = await this.ensureManifest();
-      if (!manifest) return;
-      const existing = manifest.entries[key];
-      if (!existing) return;
-      const entries = { ...manifest.entries };
-      delete entries[key];
-      const nextManifest: OpfsManifest = { version: OPFS_SNAPSHOT_FORMAT_VERSION, entries };
-      try {
-        await this.call<void>({ kind: 'deleteDir', dirName: existing.dirName, manifest: nextManifest });
-        this.manifest = nextManifest;
-      } catch (err) {
-        console.warn('[OPFS Cache] deleteEntry failed:', err);
-      }
-    });
+  async deleteEntry(key: string): Promise<void> {
+    if (!isOpfsAvailable()) return;
+    try {
+      await this.requestManifest({ kind: 'deleteEntry', key });
+    } catch (err) {
+      console.warn('[OPFS Cache] deleteEntry failed:', err);
+    }
   }
 
   touchEntry(key: string): void {
-    void this.enqueueMutation(async () => {
-      const manifest = this.manifest;
-      const existing = manifest?.entries[key];
-      if (!manifest || !existing) return;
-      const nextManifest: OpfsManifest = {
-        version: OPFS_SNAPSHOT_FORMAT_VERSION,
-        entries: { ...manifest.entries, [key]: { ...existing, lastAccessedAt: Date.now() } },
-      };
-      try {
-        await this.call<void>({ kind: 'writeManifest', manifest: nextManifest });
-        this.manifest = nextManifest;
-      } catch (err) {
-        console.warn('[OPFS Cache] manifest LRU update failed:', err);
-      }
+    if (!isOpfsAvailable()) return;
+    void this.requestManifest({ kind: 'touchEntry', key }).catch((err: unknown) => {
+      console.warn('[OPFS Cache] manifest LRU update failed:', err);
     });
   }
 
-  clearAll(): Promise<void> {
-    return this.enqueueMutation(async () => {
-      if (!isOpfsAvailable()) return;
-      try {
-        await this.call<void>({ kind: 'clearAll' });
-        this.manifest = { version: OPFS_SNAPSHOT_FORMAT_VERSION, entries: {} };
-      } catch (err) {
-        this.manifest = null;
-        this.initPromise = null;
-        console.warn('[OPFS Cache] clearAll failed:', err);
-        throw err;
-      }
-    });
+  async clearAll(): Promise<void> {
+    if (!isOpfsAvailable()) return;
+    await this.requestManifest({ kind: 'clearAll' });
   }
 }
 
 const client = new OpfsWorkerClient();
-let writeNonce = 0;
 
 /** Pre-warm the OPFS worker and load the manifest into RAM at idle boot. */
 export function warmOpfsCache(): void {
@@ -312,32 +285,6 @@ export function readOpfsSnapshotFiles(entry: OpfsManifestEntry): OpfsStreamingRe
   return client.readSnapshotFiles(entry.dirName);
 }
 
-/**
- * Non-destructive LRU eviction until `requiredBytes` fit under origin quota
- * headroom. If even evicting every other entry cannot free enough space,
- * deletes nothing and returns false.
- */
-async function ensureOpfsRoom(bytes: number, keepKey: string): Promise<boolean> {
-  if (bytes > PER_ENTRY_MAX_BYTES) {
-    console.warn(`[OPFS Cache] Entry ${(bytes / 1048576).toFixed(0)}MB exceeds per-entry limit; skipping`);
-    return false;
-  }
-  const available = await availableQuotaBytes();
-  if (available === Infinity) return true;
-  const required = bytes + QUOTA_HEADROOM_BYTES;
-  if (available >= required) return true;
-  const need = required - available;
-  const manifest = await client.ensureManifest();
-  if (!manifest) return false;
-  const victims = selectOpfsEvictionVictims(Object.values(manifest.entries), need, keepKey);
-  if (!victims) {
-    console.warn(`[OPFS Cache] Insufficient quota headroom (need ${(need / 1048576).toFixed(0)}MB after eviction); skipping`);
-    return false;
-  }
-  for (const victim of victims) await client.deleteEntry(victim.key);
-  return true;
-}
-
 /** Write `gpu.bin`, `meta.bin`, and `source.bin` atomically into OPFS with quota + LRU enforcement. */
 export async function writeOpfsSnapshotEntry(opts: {
   key: string;
@@ -356,9 +303,9 @@ export async function writeOpfsSnapshotEntry(opts: {
 }): Promise<boolean> {
   if (!isOpfsAvailable()) return false;
   const totalBytes = opts.gpuBuffer.byteLength + opts.metaBuffer.byteLength + opts.sourceBuffer.byteLength;
-  if (!(await ensureOpfsRoom(totalBytes, opts.key))) return false;
+  if (totalBytes > PER_ENTRY_MAX_BYTES) return false;
   const now = Date.now();
-  const dirName = `${entryDirName(opts.key)}_${now.toString(36)}_${(++writeNonce).toString(36)}`;
+  const dirName = `${entryDirName(opts.key)}_${crypto.randomUUID()}`;
   const entry: OpfsManifestEntry = {
     key: opts.key,
     optionsKey: opts.optionsKey,

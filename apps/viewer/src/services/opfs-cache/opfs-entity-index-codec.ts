@@ -118,7 +118,11 @@ export interface SerializedByIdIndex {
 }
 
 export function packByIdIndex(packer: PayloadPacker, byId: IfcDataStore['deferredEntityIndex']): SerializedByIdIndex | undefined {
-  if (!byId || byId.size === 0) return undefined;
+  if (!byId) return undefined;
+  if (byId.size === 0) {
+    const empty = packer.place(new Uint32Array(0));
+    return { ids: empty, byteOffsets: empty, byteLengths: empty, typeIndices: empty, typeNames: [] };
+  }
   const packed = packEntityIndex(packer, { byId, byType: new Map() });
   if (!packed) return undefined;
   const { ids, byteOffsets, byteLengths, typeIndices, typeNames, lineNumbers } = packed;
@@ -218,6 +222,7 @@ export function unpackEntityIndex(
   if (
     !validPayloadRef(ei.byTypeOffsets, payloadBytes, 4)
     || !validPayloadRef(ei.byTypeIds, payloadBytes, 4)
+    || !validPayloadRef(ei.ids, payloadBytes, 4)
     || ei.ids[1] !== ei.byTypeIds[1]
     || !Array.isArray(ei.typeNames)
     || (ei.byTypeOffsets[1] / 4) !== ei.typeNames.length + 1

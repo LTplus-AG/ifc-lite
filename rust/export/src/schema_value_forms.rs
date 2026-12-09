@@ -25,6 +25,15 @@ mod work_control_durations;
 
 #[path = "schema_calendar_dates.rs"]
 mod calendar_dates;
+pub(crate) use calendar_dates::carrier as date_carrier;
+
+pub(crate) fn duration_key_from_seconds(value: &str, scale: f64) -> Option<String> {
+    durations::from_scaled_seconds(value, scale)
+}
+
+pub(crate) fn key_duration(value: &str) -> Option<String> {
+    durations::from_seconds(&durations::to_seconds(value)?)
+}
 
 /// The form of one STEP value as written, or `None` for `$`, `*` and anything unread.
 fn value_form(value: &str) -> Option<String> {
@@ -158,6 +167,11 @@ pub(crate) struct ValueForms {
 impl ValueForms {
     pub(crate) fn defer_temporal_values(&mut self) {
         self.dates.enabled = true;
+    }
+
+    /// Resolve an IFC2X3 date slot to its value in a comparison key.
+    pub(crate) fn defer_key_date(&mut self, id: u32, slot: u8, kind: &str) {
+        self.dates.defer(id, slot, &format!("C+:{kind}"), false, String::new);
     }
 
     /// Buffer only upgrades with legacy dates or work-control durations to finish after edits.

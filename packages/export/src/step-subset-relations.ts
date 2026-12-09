@@ -66,6 +66,7 @@
 
 import { stepStringLiteralEnd } from '@ifc-lite/encoding';
 import { skipStepComment, withoutComments } from './step-comment-skip.js';
+import { splitStepListBody, unwrapStepListSlot } from './step-argument-parser.js';
 import { slotRef } from './schema-converter-structural-source.js';
 
 /**
@@ -210,10 +211,9 @@ function relationLine(
   if (args === null || args.length !== STRUCTURE_RELATION_ATTRS) return keepWhole(inst, keep);
 
   // Comments around the member list and its references are trivia.
-  const setText = withoutComments(args[relatedIdx]);
-  if (!setText.startsWith('(') || !setText.endsWith(')')) return keepWhole(inst, keep);
-  const members = splitTopLevelArgs(setText.slice(1, -1));
-  if (members === null) return keepWhole(inst, keep);
+  const list = unwrapStepListSlot(args[relatedIdx]);
+  if (list === null) return keepWhole(inst, keep);
+  const members = splitStepListBody(list.body);
   const memberIds: number[] = [];
   for (const member of members) {
     const ref = slotRef(member);
@@ -249,7 +249,7 @@ function relationLine(
   }
 
   if (kept.length === memberIds.length) return inst.full;
-  return spliceArgument(inst, args, relatedIdx, `(${kept.map((id) => `#${id}`).join(',')})`);
+  return spliceArgument(inst, args, relatedIdx, `${list.leading}(${kept.map((id) => `#${id}`).join(',')})${list.trailing}`);
 }
 
 /**

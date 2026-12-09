@@ -166,3 +166,43 @@ fn issue_3989_owned_columns_preserve_unsorted_and_adjacent_duplicate_precedence(
     assert!(ColumnarEntityIndex::from_owned_columns(vec![1, 2], vec![10], vec![1, 2]).is_err());
     assert!(ColumnarEntityIndex::from_owned_columns(vec![], vec![], vec![]).unwrap().is_empty());
 }
+
+#[test]
+fn dense_scatter_and_sparse_packed_sort_preserve_duplicate_last_wins() {
+    // Dense unsorted input (max_id < 1024) hits the O(n) direct bucket scatter.
+    let dense = ColumnarEntityIndex::from_columns(
+        &[12, 3, 7, 3, 12, 1],
+        &[100, 20, 40, 200, 300, 10],
+        &[1, 2, 3, 4, 5, 6],
+    )
+    .unwrap();
+    assert_eq!(dense.ids(), &[1, 3, 7, 12]);
+    assert_eq!(dense.lookup(1), Some((10, 16)));
+    assert_eq!(dense.lookup(3), Some((200, 204)));
+    assert_eq!(dense.lookup(7), Some((40, 43)));
+    assert_eq!(dense.lookup(12), Some((300, 305)));
+
+    // Sparse unsorted input (max_id >= 2*n and >= 1024) hits packed u64 sort fallback.
+    let sparse = ColumnarEntityIndex::from_columns(
+        &[50_000, 10, 50_000, 2_000],
+        &[100, 10, 400, 200],
+        &[5, 2, 9, 4],
+    )
+    .unwrap();
+    assert_eq!(sparse.ids(), &[10, 2_000, 50_000]);
+    assert_eq!(sparse.lookup(50_000), Some((400, 409)));
+    assert_eq!(sparse.lookup(2_000), Some((200, 204)));
+    assert_eq!(sparse.lookup(10), Some((10, 12)));
+}
+
+#[test]
+fn dense_try_from_sorted_rows_matches_try_from_columns() {
+    let rows = [(1u32, 10u32, 5u32), (2, 20, 6), (3, 30, 7), (4, 40, 8)];
+    let from_rows = crate::DenseEntityIndex::try_from_sorted_rows(&rows).unwrap();
+    let from_cols = crate::DenseEntityIndex::try_from_columns(&[1, 2, 3, 4], &[10, 20, 30, 40], &[5, 6, 7, 8]).unwrap();
+    for id in 0..6 {
+        assert_eq!(from_rows.lookup(id), from_cols.lookup(id));
+    }
+    assert!(crate::DenseEntityIndex::try_from_sorted_rows(&[]).is_none());
+    assert!(crate::DenseEntityIndex::try_from_sorted_rows(&[(1, 10, 5), (2, 20, 6), (4, 40, 8)]).is_none());
+}

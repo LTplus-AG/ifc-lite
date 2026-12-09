@@ -646,14 +646,10 @@ export function Viewport({
         renderer.getScene().setLodBuildsEnabled(true);
         console.log(`[Viewport] LOD1 on (below ${lodPx}px projected)`);
       }
-      // 12-byte quantized batch vertices (issue #1682 phase 6) — ON by
-      // default since the flip sweep (kill switch __IFC_LITE_QUANTIZED = 0).
-      // The probe verifies the quantized pipeline variants exist before the
-      // scene starts producing 12B buffers.
+      // 12-byte quantized batch vertices (issue #1682 phase 6): hold compact pages from
+      // tick 0 while deferring shader compilation until right after the first frame paints.
       if (isQuantizedEnabled()) {
-        // Async: WebGPU validates the quantized pipelines before the scene
-        // may produce 12B buffers; batches built in the meantime stay f32.
-        void renderer.enableQuantizedBatches().then((on) => {
+        void renderer.enableQuantizedBatches({ deferUntilFirstFrame: true }).then((on) => {
           console.log(`[Viewport] quantized vertices ${on ? 'on (12B lattice)' : 'UNAVAILABLE (pipeline probe failed)'}`);
         }, (err: unknown) => {
           console.warn('[Viewport] quantized pipeline probe failed:', err);

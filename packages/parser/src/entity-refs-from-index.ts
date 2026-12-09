@@ -42,6 +42,8 @@ const CR = 0x0d;
 // correctly -- same rule, two byte sets, one wrong answer.
 const FORM_FEED = 0x0c;
 const VTAB = 0x0b;
+/** First prefix a blocked source reads to find a record's type token; grown 4x while the token runs past it. */
+const BLOCKED_TYPE_PREFIX_BYTES = 256;
 
 /** The shared record walk owns validation, stable ordering and type lexing. */
 function visitEntityIndex(
@@ -94,36 +96,41 @@ function visitEntityIndex(
       );
     }
     // The parser already supplies a contiguous view. Keep offsets in that
-    // view to avoid constructing one temporary subarray per record. Blocked
-    // source accessors retain their existing one-record read pattern.
-    const record = contiguous ?? bytes.slice(start, start + len);
-    const limit = contiguous ? start + len : record.length;
+    // view to avoid constructing one temporary subarray per record. A blocked
+    // source reads only a bounded prefix (grown until the type token ends),
+    // never a whole record: one record can be tens of MiB.
+    let record: Uint8Array, limit: number, p: number, typeStart: number, typeHash: number;
+    for (let take = Math.min(len, BLOCKED_TYPE_PREFIX_BYTES); ; take = Math.min(len, take * 4)) {
+      record = contiguous ?? bytes.slice(start, start + take);
+      limit = contiguous ? start + len : record.length;
 
-    // Skip past `#<digits>=` to find the type token.
-    let p = contiguous ? start : 0;
-    while (p < limit && record[p] !== EQ) p++;
-    p++;
-    while (
-      p < limit
-      && (record[p] === SPACE || record[p] === TAB || record[p] === LF || record[p] === CR
-        || record[p] === FORM_FEED || record[p] === VTAB)
-    ) p++;
-    const typeStart = p;
-    let typeHash = 0x811c9dc5;
-    while (
-      p < limit
-      && record[p] !== LPAREN
-      && record[p] !== SPACE
-      && record[p] !== TAB
-      && record[p] !== LF
-      && record[p] !== CR
-      && record[p] !== FORM_FEED
-      && record[p] !== VTAB
-    ) {
-      const byte = record[p];
-      const upper = byte >= 0x61 && byte <= 0x7a ? byte - 0x20 : byte;
-      typeHash = Math.imul(typeHash ^ upper, 0x01000193);
+      // Skip past `#<digits>=` to find the type token.
+      p = contiguous ? start : 0;
+      while (p < limit && record[p] !== EQ) p++;
       p++;
+      while (
+        p < limit
+        && (record[p] === SPACE || record[p] === TAB || record[p] === LF || record[p] === CR
+          || record[p] === FORM_FEED || record[p] === VTAB)
+      ) p++;
+      typeStart = p;
+      typeHash = 0x811c9dc5;
+      while (
+        p < limit
+        && record[p] !== LPAREN
+        && record[p] !== SPACE
+        && record[p] !== TAB
+        && record[p] !== LF
+        && record[p] !== CR
+        && record[p] !== FORM_FEED
+        && record[p] !== VTAB
+      ) {
+        const byte = record[p];
+        const upper = byte >= 0x61 && byte <= 0x7a ? byte - 0x20 : byte;
+        typeHash = Math.imul(typeHash ^ upper, 0x01000193);
+        p++;
+      }
+      if (contiguous || p < limit || take === len) break;
     }
     const typeEnd = p;
     const interned = intern.intern(record, typeStart, typeEnd, typeHash);

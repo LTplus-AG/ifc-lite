@@ -23,7 +23,7 @@ function deferred<T>() {
   };
 }
 
-function readbackFixture(path: PickPath, waitForLanes?: () => Promise<boolean>) {
+function readbackFixture(path: PickPath, waitForLanes?: () => Promise<void>) {
   const camera = new Camera();
   camera.setAspect(100 / 80);
   const css = { width: 100, height: 80 };
@@ -39,7 +39,7 @@ function readbackFixture(path: PickPath, waitForLanes?: () => Promise<boolean>) 
     // The released-geometry branch below is the CPU box route only when the
     // batch pick pass (#10264 S1) is unavailable, which this fixture pins.
     canPickLanes: () => false,
-    waitLanesReady: waitForLanes,
+    waitForReady: (needLanes: boolean) => needLanes ? waitForLanes?.() ?? null : null,
     pick: (_x: number, _y: number, width: number, height: number) => {
       submissions.push({ width, height });
       return pointReadback.promise;
@@ -247,7 +247,7 @@ for (const outcome of ['resolve', 'reject'] as const) {
 for (const path of ['point', 'gpu-rectangle'] as const) {
   for (const change of ['camera', 'viewport'] as const) {
     it(`#12979 discards a ${path} request when the ${change} changes while lane pipelines settle`, async () => {
-      const readiness = deferred<boolean>();
+      const readiness = deferred<void>();
       let waits = 0;
       const h = readbackFixture(path, () => { waits++; return readiness.promise; });
       const pending = h.begin();
@@ -259,7 +259,7 @@ for (const path of ['point', 'gpu-rectangle'] as const) {
       // Settle any stale submission too, so a regression fails the assertion
       // instead of leaving the test waiting on the fake GPU.
       h.finish();
-      readiness.resolve(true);
+      readiness.resolve(undefined);
       assert.deepEqual(await pending, path === 'point' ? null : new Set());
       assert.equal(h.submissions.length, 0);
     });

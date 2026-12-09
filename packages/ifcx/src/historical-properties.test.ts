@@ -203,29 +203,42 @@ test('bakeLayers dedupeImports uses strongest-layer-wins precedence', () => {
   }
 });
 
-// #2893: validateProvenance accepts valid manifests (including merge: null)
-// and rejects manifests that omit the required merge key.
-test('validateProvenance rejects manifests missing the required merge key', () => {
+// #2893: validateProvenance accepts valid manifests (merge: null or valid
+// MergeRecord) and rejects manifests that omit or malform the required merge key.
+test('validateProvenance validates required merge field across null, structured, omitted, and malformed shapes', () => {
   const rng = createRng(BASE_SEED ^ 0x2893);
   for (let i = 0; i < DEFAULT_CASES; i++) {
+    const mergeValue = rng.bool()
+      ? null
+      : {
+          candidate: `layer-${rng.int(1, 99)}`,
+          into: `main-${rng.int(1, 9)}`,
+          resolutions: [],
+          waived_checks: [],
+          resolver: `reviewer-${i}`,
+        };
     const manifest = createProvenanceManifest({
       author: { kind: rng.bool() ? 'human' : 'agent', principal: `author-${i}` },
       intent: `property-test-${rng.int(1, 999)}`,
       created: `2026-06-${String(rng.int(1, 28)).padStart(2, '0')}T12:00:00Z`,
       base: null,
-      merge: null,
+      merge: mergeValue,
     });
     assert.deepEqual(validateProvenance(manifest), []);
 
     const omittedMerge: Record<string, unknown> = { ...manifest };
     delete omittedMerge.merge;
-    const errors = validateProvenance(omittedMerge);
-    assert.ok(errors.length > 0, 'validateProvenance accepted a manifest with omitted merge key');
+    const missingErrors = validateProvenance(omittedMerge);
+    assert.ok(missingErrors.length > 0, 'validateProvenance accepted a manifest with omitted merge key');
+
+    const badMerge: Record<string, unknown> = { ...manifest, merge: rng.pick(['bad', 42, { strategy: 123 }]) };
+    const badErrors = validateProvenance(badMerge);
+    assert.ok(badErrors.length > 0, 'validateProvenance accepted a manifest with malformed merge field');
   }
 });
 
 // #1506: PathIndex terminates cleanly on cyclic child graphs while still
-// indexing non-cyclic hierarchical paths.
+// indexing non-cyclic hierarchical paths and multi-hop paths into the cycle.
 test('PathIndex guards cyclic child graphs without stack overflow', () => {
   const rng = createRng(BASE_SEED ^ 0x1506);
   for (let i = 0; i < DEFAULT_CASES; i++) {
@@ -237,7 +250,7 @@ test('PathIndex guards cyclic child graphs without stack overflow', () => {
         path: `n${k}`,
         children: {
           next: `n${next}`,
-          ...(k === 0 ? { leaf: 'leaf-node' } : {}),
+          ...(k === cycleLen - 1 ? { leaf: 'leaf-node' } : {}),
         },
       });
     }
@@ -248,6 +261,8 @@ test('PathIndex guards cyclic child graphs without stack overflow', () => {
     const index = new PathIndex();
     index.buildIndex([...stack.getLayers()]);
     assert.equal(index.resolvePath('n0'), 'n0');
-    assert.equal(index.resolvePath('n0/leaf'), 'leaf-node');
+    const hops = Array.from({ length: cycleLen - 1 }, () => 'next');
+    const leafPath = ['n0', ...hops, 'leaf'].join('/');
+    assert.equal(index.resolvePath(leafPath), 'leaf-node');
   }
 });

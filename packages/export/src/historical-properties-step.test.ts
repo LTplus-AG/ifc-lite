@@ -173,14 +173,14 @@ describe('historical regression properties (@ifc-lite/export — STEP, edits, an
 
       const badPh = rng.bool() ? -(rng.int(1, 50) / 10) : 14 + rng.int(1, 50) / 10;
       expect(declaredNominalValueType(badPh, PropertyValueType.Real, 'IfcPHMeasure')).toBeNull();
-      expect(() => validatePropertyDataType(badPh, 'IfcPHMeasure')).toThrow();
+      expect(() => validatePropertyDataType(badPh, 'IfcPHMeasure')).toThrow(/violates the domain of IfcPHMeasure/i);
 
       // Constrained IfcHeatingValueMeasure: strictly > 0, invalid <= 0 -> null (relaxes to IFCREAL).
       const validHeat = rng.int(1, 500) / 10;
       expect(declaredNominalValueType(validHeat, PropertyValueType.Real, 'IfcHeatingValueMeasure')).toBe('IfcHeatingValueMeasure');
       const badHeat = -(rng.int(0, 50) / 10);
       expect(declaredNominalValueType(badHeat, PropertyValueType.Real, 'IfcHeatingValueMeasure')).toBeNull();
-      expect(() => validatePropertyDataType(badHeat, 'IfcHeatingValueMeasure')).toThrow();
+      expect(() => validatePropertyDataType(badHeat, 'IfcHeatingValueMeasure')).toThrow(/violates the domain of IfcHeatingValueMeasure/i);
     }
   });
 
@@ -190,7 +190,8 @@ describe('historical regression properties (@ifc-lite/export — STEP, edits, an
     const rng = createRng(BASE_SEED ^ 0x3647);
     const parser = new IfcParser();
     expect(isNonRootNameExempt('IFCCOMPLEXPROPERTY')).toBe(true);
-    for (let i = 0; i < Math.min(DEFAULT_CASES, 16); i++) {
+    const cases = process.env.IFC_PROPERTIES_DEEP === '1' ? 64 : 16;
+    for (let i = 0; i < cases; i++) {
       const secretMarker = `SecretClientProject_${rng.int(1000, 9999)}`;
       const complexName = `ComplexGroup_${rng.int(1, 99)}`;
       const step = makeStep(
@@ -234,7 +235,8 @@ describe('historical regression properties (@ifc-lite/export — STEP, edits, an
   it('refuses map conversion mutations when no ProjectedCRS exists or is supplied', async () => {
     const rng = createRng(BASE_SEED ^ 0x11264);
     const parser = new IfcParser();
-    for (let i = 0; i < Math.min(DEFAULT_CASES, 16); i++) {
+    const cases = process.env.IFC_PROPERTIES_DEEP === '1' ? 64 : 16;
+    for (let i = 0; i < cases; i++) {
       const step = makeStep(
         'IFC4',
         [
@@ -257,7 +259,7 @@ describe('historical regression properties (@ifc-lite/export — STEP, edits, an
             },
           },
         }),
-      ).toThrow();
+      ).toThrow(/IfcProjectedCRS|CRS/i);
     }
   });
 
@@ -286,7 +288,7 @@ describe('historical regression properties (@ifc-lite/export — STEP, edits, an
       const corrupt = buildGlb({ asset: { version: '2.0' } }, realBin);
       const cdv = new DataView(corrupt.buffer);
       cdv.setUint32(12, corrupt.byteLength + 16, true);
-      expect(() => parseGLB(corrupt)).toThrow();
+      expect(() => parseGLB(corrupt)).toThrow(/extends beyond declared length/i);
     }
   });
 
@@ -295,7 +297,8 @@ describe('historical regression properties (@ifc-lite/export — STEP, edits, an
   it('IFC5 material carries required uri key and appearance fragment paths avoid slashes', async () => {
     const rng = createRng(BASE_SEED ^ 0x3676);
     const parser = new IfcParser();
-    for (let i = 0; i < Math.min(DEFAULT_CASES, 16); i++) {
+    const cases = process.env.IFC_PROPERTIES_DEEP === '1' ? 64 : 16;
+    for (let i = 0; i < cases; i++) {
       const matName = `Steel_${rng.int(1, 999)}`;
       const step = makeStep(
         'IFC4',

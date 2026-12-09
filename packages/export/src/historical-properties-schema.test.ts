@@ -157,7 +157,8 @@ describe('historical regression properties (@ifc-lite/export — schema conversi
   it('readCarrierSets reads structural carrier property sets atomically (full or empty)', async () => {
     const rng = createRng(BASE_SEED ^ 0x10725);
     const parser = new IfcParser();
-    for (let i = 0; i < Math.min(DEFAULT_CASES, 12); i++) {
+    const cases = process.env.IFC_PROPERTIES_DEEP === '1' ? 48 : 12;
+    for (let i = 0; i < cases; i++) {
       const carrierName = `Pset_Carrier_${rng.int(1, 99)}`;
       const completeStep = makeStep(
         'IFC4',
@@ -220,57 +221,97 @@ describe('historical regression properties (@ifc-lite/export — schema conversi
     }
   });
 
-  // #6044: singleValuedInverses covers every shared single-valued relationship
-  // inverse (containment, voids, fills, flow control, ports, services) across schemas.
-  it('singleValuedInverses enforces shared single-valued element relationship rules across schemas', () => {
-    const sharedTypes = [
-      'IFCRELCONTAINEDINSPATIALSTRUCTURE',
-      'IFCRELVOIDSELEMENT',
-      'IFCRELFILLSELEMENT',
-      'IFCRELPROJECTSELEMENT',
-      'IFCRELCOVERSSPACES',
-      'IFCRELFLOWCONTROLELEMENTS',
-      'IFCRELCONNECTSPORTS',
-      'IFCRELSERVICESBUILDINGS',
+  // #6044: inverseRules covers every shared single-valued element relationship
+  // inverse with exact slot assignments, and MergedExporter keeps at most one
+  // spatial containment relationship for a unified element across merged models.
+  it('enforces single-valued element relationship rules and deduplicates merged containment', async () => {
+    const rng = createRng(BASE_SEED ^ 0x6044);
+    const expectedSlots: ReadonlyArray<[string, number, number]> = [
+      ['IFCRELCONTAINEDINSPATIALSTRUCTURE', 4, 5],
+      ['IFCRELVOIDSELEMENT', 5, 4],
+      ['IFCRELFILLSELEMENT', 5, 4],
+      ['IFCRELPROJECTSELEMENT', 5, 4],
+      ['IFCRELCOVERSSPACES', 5, 4],
+      ['IFCRELFLOWCONTROLELEMENTS', 4, 5],
+      ['IFCRELCONNECTSPORTS', 4, 5],
+      ['IFCRELSERVICESBUILDINGS', 4, 5],
     ];
     for (const schema of ['IFC2X3', 'IFC4', 'IFC4X3'] as const) {
       const table = inverseRules(schema);
-      for (const relType of sharedTypes) {
+      for (const [relType, claimed, partner] of expectedSlots) {
         const rules = table.get(relType) ?? [];
-        expect(rules.length).toBeGreaterThanOrEqual(1);
+        expect(rules.some((r) => r.claimed === claimed && r.partner === partner)).toBe(true);
       }
+    }
+
+    const parser = new IfcParser();
+    const cases = process.env.IFC_PROPERTIES_DEEP === '1' ? 32 : 8;
+    for (let i = 0; i < cases; i++) {
+      const wallGuid = `4UnifWall000000000${String(1000 + i)}`;
+      const makeModel = (storeyGuid: string, storeyName: string, relGuid: string) =>
+        makeStep(
+          'IFC4',
+          [
+            "#1=IFCPROJECT('0000000000000000000001',$,'Proj',$,$,$,$,$,$);",
+            `#2=IFCBUILDINGSTOREY('${storeyGuid}',$,'${storeyName}',$,$,$,$,$,.ELEMENT.,${rng.int(0, 9) * 3}.);`,
+            `#10=IFCWALL('${wallGuid}',$,'SharedWall',$,$,$,$,$,.STANDARD.);`,
+            `#20=IFCRELCONTAINEDINSPATIALSTRUCTURE('${relGuid}',$,$,$,(#10),#2);`,
+          ].join('\n'),
+        );
+      const s1 = await parser.parseColumnar(toBuffer(makeModel(`1Storey0000000000${String(1000 + i)}`, 'L1', `1ContRel000000000${String(1000 + i)}`)));
+      const s2 = await parser.parseColumnar(toBuffer(makeModel(`2Storey0000000000${String(1000 + i)}`, 'L2', `2ContRel000000000${String(1000 + i)}`)));
+      const merged = new MergedExporter([
+        { id: 'm1', name: 'm1', dataStore: s1 },
+        { id: 'm2', name: 'm2', dataStore: s2 },
+      ]).export({ schema: 'IFC4', projectStrategy: 'keep-first' });
+      const text = new TextDecoder().decode(merged.content);
+      const containmentCount = (text.match(/IFCRELCONTAINEDINSPATIALSTRUCTURE\(/g) ?? []).length;
+      expect(containmentCount).toBe(1);
     }
   });
 
-  // #11584: material set resolution skips a member created in the overlay and
-  // subsequently deleted (tombstoned), resolving the remaining live material.
-  it('resolves a material set past a created-then-deleted overlay member on IFC2X3 downgrade', async () => {
+  // #11584: material set resolution skips any number of members created in the
+  // overlay and subsequently deleted (tombstoned), resolving the surviving material.
+  it('resolves a material set past created-then-deleted overlay members on IFC2X3 downgrade', async () => {
     const rng = createRng(BASE_SEED ^ 0x11584);
     const parser = new IfcParser();
-    for (let i = 0; i < Math.min(DEFAULT_CASES, 8); i++) {
+    const cases = process.env.IFC_PROPERTIES_DEEP === '1' ? 32 : 8;
+    for (let i = 0; i < cases; i++) {
       const matName = `LiveMat_${rng.int(1, 999)}`;
+      const psetName = `Pset_Mat_${i}_${rng.int(10, 99)}`;
+      const thick = (rng.int(1, 5) * 0.1).toFixed(1);
+      const deletedCount = rng.int(1, 3);
       const step = makeStep(
         'IFC4',
         [
           "#1=IFCPROJECT('0000000000000000000001',$,'Proj',$,$,$,$,$,$);",
           `#8=IFCMATERIAL('${matName}',$,$);`,
           "#9=IFCMATERIAL('OtherMat',$,$);",
-          '#10=IFCMATERIALLAYER(#8,0.2,$,$,$,$,$);',
+          `#10=IFCMATERIALLAYER(#8,${thick},$,$,$,$,$);`,
           "#13=IFCMATERIALLAYERSET((#10),'Wall',$,$);",
-          "#6=IFCPROPERTYSINGLEVALUE('Density',$,IFCREAL(2400.),$);",
-          "#5=IFCMATERIALPROPERTIES('Pset_Mat',$,(#6),#13);",
+          `#6=IFCPROPERTYSINGLEVALUE('Density',$,IFCREAL(${rng.int(1000, 3000)}.),$);`,
+          `#5=IFCMATERIALPROPERTIES('${psetName}',$,(#6),#13);`,
         ].join('\n'),
       );
       const store = await parser.parseColumnar(toBuffer(step));
       const view = new MutablePropertyView(store.properties, 'm1');
       const editor = new StoreEditor(store, view);
-      const layer = editor.addEntity('IfcMaterialLayer', ['#9', 0.1, null, null, null, null, null]).expressId;
-      editor.setPositionalAttribute(13, 0, ['#10', `#${layer}`]);
-      editor.removeEntity(layer);
+      const createdIds: number[] = [];
+      for (let d = 0; d < deletedCount; d++) {
+        createdIds.push(
+          editor.addEntity('IfcMaterialLayer', ['#9', 0.1 * (d + 1), null, null, null, null, null]).expressId,
+        );
+      }
+      const refs = i % 2 === 0
+        ? ['#10', ...createdIds.map((id) => `#${id}`)]
+        : [...createdIds.map((id) => `#${id}`), '#10'];
+      editor.setPositionalAttribute(13, 0, refs);
+      for (const id of createdIds) editor.removeEntity(id);
       const exporter = new StepExporter(store, view);
       const out = new TextDecoder().decode(exporter.export({ schema: 'IFC2X3', applyMutations: true }).content);
       expect(out).toContain("FILE_SCHEMA(('IFC2X3'))");
-      expect(out).toContain("#5=IFCEXTENDEDMATERIALPROPERTIES(#8,(#6),$,'Pset_Mat');");
+      expect(out).toContain(`#8=IFCMATERIAL('${matName}');`);
+      expect(out).toContain(`#5=IFCEXTENDEDMATERIALPROPERTIES(#8,(#6),$,'${psetName}');`);
     }
   });
 });

@@ -297,23 +297,47 @@ describe('historical regression properties (@ifc-lite/parser)', () => {
   });
 
   // #3230: IFC_SUBTYPES includes furnishing subtypes so byType('IfcFurnishingElement')
-  // finds IfcFurniture and IfcSystemFurnitureElement alongside StandardCase families.
-  it('IFC_SUBTYPES maps furnishing and StandardCase families completely', () => {
-    expect(IFC_SUBTYPES.IFCFURNISHINGELEMENT).toContain('IFCFURNITURE');
-    expect(IFC_SUBTYPES.IFCFURNISHINGELEMENT).toContain('IFCSYSTEMFURNITUREELEMENT');
-    expect(IFC_SUBTYPES.IFCWALL).toContain('IFCWALLSTANDARDCASE');
-    expect(IFC_SUBTYPES.IFCBEAM).toContain('IFCBEAMSTANDARDCASE');
+  // finds IfcFurniture and IfcSystemFurnitureElement across generated IFC4 models.
+  it('IFC_SUBTYPES maps furnishing and StandardCase families across parsed models', async () => {
+    const rng = createRng(BASE_SEED ^ 0x3230);
+    const parser = new IfcParser();
+    const cases = process.env.IFC_PROPERTIES_DEEP === '1' ? 64 : 16;
+    const furnishingTypes = ['IFCFURNITURE', 'IFCSYSTEMFURNITUREELEMENT'] as const;
+    for (let i = 0; i < cases; i++) {
+      const subtype = rng.pick(furnishingTypes);
+      const step = makeStep(
+        'IFC4',
+        [
+          "#1=IFCPROJECT('0000000000000000000000',$,'P',$,$,$,$,$,$);",
+          `#10=${subtype}('0000000000000000000010',$,'Item_${i}',$,$,$,$,$,$);`,
+        ].join('\n'),
+      );
+      const store = await parser.parseColumnar(toBuffer(step));
+      const parsedUpper = store.entities.getTypeName(10).toUpperCase();
+      expect(parsedUpper).toBe(subtype);
+      expect(IFC_SUBTYPES.IFCFURNISHINGELEMENT).toContain(parsedUpper);
+      expect(IFC_SUBTYPES.IFCWALL).toContain('IFCWALLSTANDARDCASE');
+      expect(IFC_SUBTYPES.IFCBEAM).toContain('IFCBEAMSTANDARDCASE');
+    }
   });
 
   // #4909: cost read model keeps explicit empty IfcLabel ('') distinct from absent ($).
-  it('cost asString preserves explicit empty string distinct from null/undefined', () => {
+  it('cost asString preserves explicit empty string distinct from absent or non-string values', () => {
     const rng = createRng(BASE_SEED ^ 0x4909);
-    expect(asString('')).toBe('');
-    expect(asString(null)).toBeUndefined();
-    expect(asString(undefined)).toBeUndefined();
     for (let i = 0; i < DEFAULT_CASES; i++) {
-      const text = rng.bool() ? '' : `Label_${rng.int(0, 9999)}`;
-      expect(asString(text)).toBe(text);
+      const mode = rng.pick(['empty', 'null', 'undefined', 'number', 'text'] as const);
+      if (mode === 'empty') {
+        expect(asString('')).toBe('');
+      } else if (mode === 'null') {
+        expect(asString(null)).toBeUndefined();
+      } else if (mode === 'undefined') {
+        expect(asString(undefined)).toBeUndefined();
+      } else if (mode === 'number') {
+        expect(asString(rng.int(0, 999))).toBeUndefined();
+      } else {
+        const text = `Label_${rng.int(0, 9999)}`;
+        expect(asString(text)).toBe(text);
+      }
     }
   });
 
@@ -330,7 +354,7 @@ describe('historical regression properties (@ifc-lite/parser)', () => {
       for (let s = 0; s < storeyCount; s++) {
         const sid = 30 + s;
         storeyRefs.push(`#${sid}`);
-        storeyLines.push(`#${sid}=IFCBUILDINGSTOREY('00000000000000000000${sid}',$,'Storey_${s}',$,$,$,$,$,.ELEMENT.,${s * 3.0});`);
+        storeyLines.push(`#${sid}=IFCBUILDINGSTOREY('00000000000000000000${sid}',$,'Storey_${s}',$,$,$,$,$,.ELEMENT.,${s * 3}.);`);
       }
       const cycleStoreyId = 30 + cycleStoreyIdx;
       const step = makeStep(
@@ -399,7 +423,8 @@ describe('historical regression properties (@ifc-lite/parser)', () => {
   // back to undefined (binary search) without throwing if bitset allocation fails.
   it('LazyMembership matches exact set membership and falls back when bitset allocation fails', () => {
     const rng = createRng(BASE_SEED ^ 0x9797);
-    for (let i = 0; i < Math.min(DEFAULT_CASES, 16); i++) {
+    const cases = process.env.IFC_PROPERTIES_DEEP === '1' ? 64 : 16;
+    for (let i = 0; i < cases; i++) {
       const count = rng.int(8, 24);
       const idsList: number[] = [];
       let cur = rng.int(1, 5);

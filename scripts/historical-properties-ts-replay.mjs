@@ -9,8 +9,9 @@
  * 2. node scripts/historical-properties-ts-replay.mjs score /tmp/ts-sample /tmp/ts-results.json
  *
  * Uses local git history on origin/main and inventory.mjs classification.
- * Never mutates the active worktree or runs git stash; builds and runs tests
- * strictly inside a disposable shared clone with isolated dist/ copies.
+ * Never mutates the active worktree or runs git stash; copies package
+ * node_modules with verbatim symlinks and isolated dist/ copies into a
+ * disposable shared clone so workspace links resolve inside the scratch tree.
  */
 
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -32,9 +33,10 @@ import { classify } from '../rust/geometry/tests/historical_properties/inventory
 import { isMainEntry } from './lib/is-main-entry.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const tsSourcePath = /^packages\/(encoding|parser|data|export|ifcx)\/src\/[a-zA-Z0-9_/-]+\.ts$/;
+const tsSourcePath = /^packages\/(encoding|parser|data|export|ifcx)\/src\/[a-zA-Z0-9_./-]+\.ts$/;
 const tsTestOrGen = /(?:^|\/)(?:__fixtures__|generated)\/|\.(?:test|spec)\.ts$/;
-export const isTsProductionPath = (path) => tsSourcePath.test(path) && !tsTestOrGen.test(path);
+export const isTsProductionPath = (path) =>
+  tsSourcePath.test(path) && !path.includes('..') && !tsTestOrGen.test(path);
 
 const tsAreas = new Set(['parser', 'export', 'ifcx']);
 const defaultLimit = 40;
@@ -44,12 +46,23 @@ const copyDistPackages = [
   'load-trace', 'regex-guard', 'timing-ladder', 'wasm-lifecycle', 'pointcloud', 'codegen',
 ];
 const rebuildableDeps = new Set(['encoding', 'data', 'ifcx', 'parser']);
+const safeRecordId = /^[0-9a-zA-Z_-]+$/;
 
-function git(cwd, ...args) {
+function gitRaw(cwd, ...args) {
   return execFileSync('git', args, {
     cwd, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
-  }).trim();
+  });
 }
+
+function git(cwd, ...args) {
+  return gitRaw(cwd, ...args).trim();
+}
+
+const inconclusiveResult = (passed = 0, failed = 0, failedTests = [], testNames = []) => ({
+  verdict: 'inconclusive', passed, failed, failedTests, testNames,
+});
+
+const tailOutput = (res) => ((res.stdout ?? '') + '\n' + (res.stderr ?? '')).slice(-2000).trim();
 
 export function extractPrNumber(title) {
   const matches = [...title.matchAll(/\(#(\d+)\)/g)];
@@ -90,23 +103,16 @@ export function stratifyRecords(records) {
 }
 
 export function buildTsRunEnv(baseEnv) {
-  return {
-    ...baseEnv,
-    IFC_PROPERTIES_DEEP: '0',
-    CI: 'true',
-    NODE_ENV: 'test',
-  };
+  return { ...baseEnv, IFC_PROPERTIES_DEEP: '0', CI: 'true', NODE_ENV: 'test' };
 }
 
 export function classifyVitestJson(run, jsonText) {
-  if (run.error || run.signal) {
-    return { verdict: 'inconclusive', passed: 0, failed: 0, failedTests: [], testNames: [] };
-  }
+  if (run.error || run.signal) return inconclusiveResult();
   let report;
   try {
     report = JSON.parse(jsonText);
   } catch {
-    return { verdict: 'inconclusive', passed: 0, failed: 0, failedTests: [], testNames: [] };
+    return inconclusiveResult();
   }
   const results = Array.isArray(report?.testResults) ? report.testResults : [];
   const testNames = [];
@@ -115,10 +121,7 @@ export function classifyVitestJson(run, jsonText) {
   let failed = 0;
   for (const file of results) {
     const assertions = Array.isArray(file.assertionResults) ? file.assertionResults : [];
-    if (file.status === 'failed' && assertions.length === 0) {
-      // Module failed to load or compile before executing assertions.
-      return { verdict: 'inconclusive', passed: 0, failed: 0, failedTests: [], testNames: [] };
-    }
+    if (file.status === 'failed' && assertions.length === 0) return inconclusiveResult();
     for (const item of assertions) {
       const name = item.fullName ?? item.title ?? '';
       if (item.status === 'passed') {
@@ -131,36 +134,32 @@ export function classifyVitestJson(run, jsonText) {
       }
     }
   }
-  if (testNames.length === 0) {
-    return { verdict: 'inconclusive', passed: 0, failed: 0, failedTests: [], testNames: [] };
-  }
+  if (testNames.length === 0) return inconclusiveResult();
   if (run.status === 0 && failed === 0) {
     return { verdict: 'passed', passed, failed, failedTests, testNames: testNames.sort() };
   }
   if (run.status !== 0 && failed > 0) {
     return { verdict: 'caught', passed, failed, failedTests, testNames: testNames.sort() };
   }
-  return { verdict: 'inconclusive', passed, failed, failedTests, testNames: testNames.sort() };
+  return inconclusiveResult(passed, failed, failedTests, testNames.sort());
 }
 
 export function classifyNodeTestTap(run) {
-  if (run.error || run.signal) {
-    return { verdict: 'inconclusive', passed: 0, failed: 0, failedTests: [], testNames: [] };
-  }
+  if (run.error || run.signal) return inconclusiveResult();
   const output = (run.stdout ?? '') + '\n' + (run.stderr ?? '');
   const passMatch = /^# pass (\d+)$/m.exec(output);
   const failMatch = /^# fail (\d+)$/m.exec(output);
   const testsMatch = /^# tests (\d+)$/m.exec(output);
-  if (!passMatch || !failMatch || !testsMatch) {
-    return { verdict: 'inconclusive', passed: 0, failed: 0, failedTests: [], testNames: [] };
-  }
+  const cancelledMatch = /^# cancelled (\d+)$/m.exec(output);
+  if (!passMatch || !failMatch || !testsMatch) return inconclusiveResult();
   const passed = Number(passMatch[1]);
   const failed = Number(failMatch[1]);
   const total = Number(testsMatch[1]);
+  const cancelled = cancelledMatch ? Number(cancelledMatch[1]) : 0;
   const failedTests = [...output.matchAll(/^not ok \d+ - (.+)$/gm)].map((m) => m[1].trim());
   const okTests = [...output.matchAll(/^ok \d+ - (.+)$/gm)].map((m) => m[1].trim());
-  if (total === 0 || passed + failed === 0) {
-    return { verdict: 'inconclusive', passed, failed, failedTests, testNames: [] };
+  if (total === 0 || passed + failed === 0 || cancelled > 0) {
+    return inconclusiveResult(passed, failed, failedTests);
   }
   if (run.status === 0 && failed === 0 && passed > 0) {
     return { verdict: 'passed', passed, failed, failedTests: [], testNames: okTests.sort() };
@@ -168,7 +167,7 @@ export function classifyNodeTestTap(run) {
   if (run.status !== 0 && failed > 0 && failedTests.length > 0) {
     return { verdict: 'caught', passed, failed, failedTests, testNames: [...okTests, ...failedTests].sort() };
   }
-  return { verdict: 'inconclusive', passed, failed, failedTests, testNames: [] };
+  return inconclusiveResult(passed, failed, failedTests);
 }
 
 function withCheckout(commit, run) {
@@ -188,7 +187,12 @@ function hydrateCheckout(checkout, temp) {
   for (const pkg of readdirSync(join(root, 'packages'))) {
     const srcNm = join(root, 'packages', pkg, 'node_modules');
     const dstNm = join(checkout, 'packages', pkg, 'node_modules');
-    if (existsSync(srcNm) && !existsSync(dstNm)) symlinkSync(srcNm, dstNm, 'dir');
+    if (existsSync(srcNm) && !existsSync(dstNm)) {
+      // Copy package-local node_modules preserving relative symlinks so
+      // `@ifc-lite/* -> ../../../<pkg>` resolves inside the scratch checkout
+      // rather than escaping into the active worktree, and Vitest caches stay local.
+      cpSync(srcNm, dstNm, { recursive: true, verbatimSymlinks: true });
+    }
   }
   const wasmPkg = join(root, 'packages', 'wasm', 'pkg');
   if (existsSync(wasmPkg)) {
@@ -200,9 +204,7 @@ function hydrateCheckout(checkout, temp) {
     const srcDist = join(root, 'packages', pkg, 'dist');
     if (!existsSync(srcDist)) continue;
     cpSync(srcDist, join(checkout, 'packages', pkg, 'dist'), { recursive: true });
-    if (rebuildableDeps.has(pkg)) {
-      cpSync(srcDist, join(backups, pkg), { recursive: true });
-    }
+    if (rebuildableDeps.has(pkg)) cpSync(srcDist, join(backups, pkg), { recursive: true });
   }
   return backups;
 }
@@ -232,8 +234,7 @@ function runPackageProperties(checkout, pkg, temp) {
     ], { cwd, env, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, timeout: 120_000 });
     const jsonText = existsSync(reportPath) ? readFileSync(reportPath, 'utf8') : '';
     rmSync(reportPath, { force: true });
-    const parsed = classifyVitestJson(res, jsonText);
-    return { ...parsed, output: ((res.stdout ?? '') + '\n' + (res.stderr ?? '')).slice(-2000).trim() };
+    return { ...classifyVitestJson(res, jsonText), output: tailOutput(res) };
   }
   const tsxBin = existsSync(join(cwd, 'node_modules', '.bin', 'tsx'))
     ? join(cwd, 'node_modules', '.bin', 'tsx')
@@ -241,8 +242,7 @@ function runPackageProperties(checkout, pkg, temp) {
   const res = spawnSync(tsxBin, ['--test', '--test-reporter=tap', ...files], {
     cwd, env, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, timeout: 120_000,
   });
-  const parsed = classifyNodeTestTap(res);
-  return { ...parsed, output: ((res.stdout ?? '') + '\n' + (res.stderr ?? '')).slice(-2000).trim() };
+  return { ...classifyNodeTestTap(res), output: tailOutput(res) };
 }
 
 function rebuildDep(checkout, pkg) {
@@ -277,16 +277,22 @@ function prepare(destination, limit = defaultLimit) {
     candidates.push({ sha, pr: extractPrNumber(title), ...classified, pkgs, paths, title });
   }
   const selected = [];
+  const seenIds = new Set();
   withCheckout(base, (checkout) => {
     for (const candidate of stratifyRecords(candidates)) {
-      const patch = git(root, 'diff', candidate.sha + '^1', candidate.sha, '--', ...candidate.paths) + '\n';
+      const patch = gitRaw(
+        root, 'diff', '--no-color', '--no-ext-diff', '--src-prefix=a/', '--dst-prefix=b/',
+        candidate.sha + '^1', candidate.sha, '--', ...candidate.paths,
+      );
       if (!patch.trim()) continue;
       const check = spawnSync('git', ['apply', '--reverse', '--check', '-'], {
         cwd: checkout, input: patch, encoding: 'utf8',
       });
       if (check.error || check.signal) throw check.error ?? new Error('Interrupted checking patch');
       if (check.status !== 0) continue;
-      const id = candidate.pr > 0 ? String(candidate.pr) : candidate.sha.slice(0, 10);
+      const baseId = candidate.pr > 0 ? String(candidate.pr) : candidate.sha.slice(0, 10);
+      const id = seenIds.has(baseId) ? `${baseId}-${candidate.sha.slice(0, 7)}` : baseId;
+      seenIds.add(id);
       writeFileSync(join(destination, id + '.patch'), patch);
       selected.push({ id, ...candidate });
       console.error('Selected', id, '[' + candidate.pkgs.join('+') + ' | ' + candidate.class + ']', candidate.title);
@@ -320,6 +326,7 @@ function score(sampleDir, destination) {
       results.controls[pkg] = { passed: control.passed, skippedNoSuite: Boolean(control.skippedNoSuite) };
     }
     for (const record of records) {
+      if (!safeRecordId.test(String(record.id ?? ''))) throw new Error('Invalid record id: ' + record.id);
       if (!record.paths.every(isTsProductionPath)) throw new Error('Invalid TS production path');
       const patch = join(sampleDir, record.id + '.patch');
       const applied = spawnSync('git', ['apply', '--reverse', patch], { cwd: checkout, encoding: 'utf8' });
@@ -334,23 +341,14 @@ function score(sampleDir, destination) {
         if (applied.status !== 0) {
           verdict = 'inconclusive';
         } else {
-          let buildOk = true;
-          for (const dep of touchedDeps) {
-            if (!rebuildDep(checkout, dep)) {
-              buildOk = false;
-              break;
-            }
-          }
+          const buildOk = touchedDeps.every((dep) => rebuildDep(checkout, dep));
           if (!buildOk) {
             verdict = 'inconclusive';
           } else {
-            for (const pkg of targets) {
-              runs[pkg] = runPackageProperties(checkout, pkg, temp);
-            }
+            for (const pkg of targets) runs[pkg] = runPackageProperties(checkout, pkg, temp);
             const verdicts = Object.values(runs).map((r) => r.verdict);
-            if (verdicts.includes('caught')) verdict = 'caught';
-            else if (verdicts.includes('inconclusive')) verdict = 'inconclusive';
-            else verdict = 'passed';
+            verdict = verdicts.includes('caught') ? 'caught'
+              : verdicts.includes('inconclusive') ? 'inconclusive' : 'passed';
           }
         }
       } finally {

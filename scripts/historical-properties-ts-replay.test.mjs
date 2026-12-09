@@ -16,10 +16,12 @@ import {
 
 test('isTsProductionPath accepts only non-test non-generated TS source paths', () => {
   assert.equal(isTsProductionPath('packages/parser/src/source-header.ts'), true);
+  assert.equal(isTsProductionPath('packages/parser/src/parser.worker.ts'), true);
   assert.equal(isTsProductionPath('packages/export/src/step-exporter.ts'), true);
   assert.equal(isTsProductionPath('packages/encoding/src/guid.ts'), true);
   assert.equal(isTsProductionPath('packages/ifcx/src/path-resolver.ts'), true);
   assert.equal(isTsProductionPath('packages/data/src/data-store.ts'), true);
+  assert.equal(isTsProductionPath('packages/parser/src/../outside.ts'), false);
   assert.equal(isTsProductionPath('packages/parser/src/source-header.test.ts'), false);
   assert.equal(isTsProductionPath('packages/export/src/generated/ifc2x3-typed-properties.ts'), false);
   assert.equal(isTsProductionPath('packages/export/src/__fixtures__/foo.ts'), false);
@@ -87,6 +89,7 @@ test('classifyVitestJson distinguishes passed, caught, and load-error inconclusi
     testResults: [{ status: 'failed', assertionResults: [] }],
   });
   assert.equal(classifyVitestJson({ status: 1 }, loadFailJson).verdict, 'inconclusive');
+  assert.equal(classifyVitestJson({ status: 1 }, okJson).verdict, 'inconclusive');
   assert.equal(classifyVitestJson({ status: 1 }, 'not json').verdict, 'inconclusive');
 });
 
@@ -99,5 +102,7 @@ test('classifyNodeTestTap parses TAP output strictly', () => {
   assert.equal(caught.verdict, 'caught');
   assert.deepEqual(caught.failedTests, ['beta']);
 
+  const cancelledTap = 'TAP version 13\nok 1 - alpha\n# tests 2\n# pass 1\n# fail 0\n# cancelled 1\n';
+  assert.equal(classifyNodeTestTap({ status: 1, stdout: cancelledTap }).verdict, 'inconclusive');
   assert.equal(classifyNodeTestTap({ status: 1, stdout: 'SyntaxError: boom' }).verdict, 'inconclusive');
 });

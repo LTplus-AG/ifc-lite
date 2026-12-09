@@ -43,7 +43,7 @@ function createRng(seed: number) {
 type Rng = ReturnType<typeof createRng>;
 
 const HEX = '0123456789abcdef';
-const NON_HEX = 'ghijklmnopqrstuvwxyzGHIJKLMNOPQRSTUVWXYZ_@!#?+-/:';
+const NON_HEX = 'ghijklmnopqrstuvwxyzGHIJKLMNOPQRSTUVWXYZ_@!#?+/:';
 const STRING_PIECES = [
   'Wall',
   '100 x 150mm',
@@ -103,7 +103,7 @@ describe('historical regression properties (@ifc-lite/encoding)', () => {
       const corruptedHex = canonical.slice(0, badPos) + badChar + canonical.slice(badPos + 1);
       const formattedCorrupted =
         `${corruptedHex.slice(0, 8)}-${corruptedHex.slice(8, 12)}-${corruptedHex.slice(12, 16)}-${corruptedHex.slice(16, 20)}-${corruptedHex.slice(20)}`;
-      expect(() => uuidToIfcGuid(formattedCorrupted)).toThrow();
+      expect(() => uuidToIfcGuid(formattedCorrupted)).toThrow(/non-hexadecimal/i);
     }
   });
 

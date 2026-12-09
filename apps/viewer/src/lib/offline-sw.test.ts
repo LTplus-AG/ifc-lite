@@ -48,6 +48,7 @@ function createSwHarness(
   fetchImpl: (req: FakeRequest) => Promise<FakeResponse>,
   initialCaches: Record<string, Record<string, FakeResponse>> = {},
   shellMarker: string | null = null,
+  retainedEnabled = false,
 ) {
   const store = new Map<string, Map<string, FakeResponse>>(Object.entries(initialCaches).map(([k, v]) => [k, new Map(Object.entries(v))]));
   const listeners = new Map<string, Array<(ev: unknown) => void>>();
@@ -70,7 +71,7 @@ function createSwHarness(
     async skipWaiting() { skipWaitingCount++; },
     clients: { async claim() { claimCount++; } },
   };
-  vm.runInNewContext(buildServiceWorkerSource(cacheName, precacheUrls, shellMarker), {
+  vm.runInNewContext(buildServiceWorkerSource(cacheName, precacheUrls, shellMarker, retainedEnabled), {
     self: selfObj, caches: cachesApi,
     fetch: (req: FakeRequest | string) => fetchImpl(typeof req === 'string' ? new FakeRequest(req) : req),
     Request: FakeRequest, Response: FakeResponse, Headers, URL,
@@ -151,6 +152,11 @@ describe('offlineServiceWorker Vite plugin', () => {
     assert.equal(navOffline.headers.get('Cross-Origin-Embedder-Policy'), 'credentialless');
 
     for (const bypass of ['/api/models', '/oauth/callback', '/sw.js']) assert.equal(h.dispatchFetch(new FakeRequest(bypass)), null);
+
+    const retained = createSwHarness('ifc-lite-shell-retained', [], async () => assert.fail('must bypass'), {}, null, true);
+    for (const url of ['/smlib/worker.mjs', '/retained-engine/engine.wasm']) {
+      assert.equal(retained.dispatchFetch(new FakeRequest(url, { mode: 'navigate' })), null);
+    }
 
     // Redirected or captive-portal /index.html responses must abort install instead of poisoning the offline shell
     const redirectedShell = createSwHarness('ifc-lite-shell-redir', ['/index.html', '/assets/entry.js'], async (req) => {

@@ -20,7 +20,8 @@
 import { computeSourceFingerprintFromBlob } from '@ifc-lite/cache';
 import { type GeometryResult } from '@ifc-lite/geometry';
 import { sceneSnapshotPolicyCompatible } from '@ifc-lite/renderer';
-import { detectFormat, type IfcDataStore, type IfcStoreData } from '@ifc-lite/parser';
+import { detectFormat, extractGeoreferencingOnDemand, type IfcDataStore, type IfcStoreData } from '@ifc-lite/parser';
+import { offersCesium } from '../lib/geo/effective-georef.js';
 import { headIsZip } from './ingest/sourceBuffers.js';
 import { buildModelLoadedGeometryProps } from './modelLoadedGeometryProps.js';
 import { useViewerStore } from '../store/index.js';
@@ -236,24 +237,27 @@ export async function tryOpfsFastReopen(params: OpfsFastReopenHookParams): Promi
       return 'miss';
     }
 
+    // Cesium needs CPU meshes. Keep authored World View models on the ordinary mesh-supplying path.
+    if (offersCesium(extractGeoreferencingOnDemand(decodedMeta.dataStore))) return 'miss';
     if (!await renderer.prepareDirectSnapshotPicking(decodedGpu.instancedShards.length > 0)) return isStale() ? 'stale' : 'miss';
     if (isStale()) return 'stale';
 
-    // Validate & install snapshot type index BEFORE `beginLoad(true)` so an unusable
-    // type index or unmounted viewport returns `'miss'` without wiping the open primary model.
-    typeToken = {};
-    const typeOk = await installSnapshotTypeIndex(typeToken, host.typeIndex);
-    if (!typeOk || isStale() || getGlobalRenderer() !== renderer
-      || renderer.getGPUDevice() !== device || renderer.getPipeline() !== pipeline) {
-      await cleanupOnMiss(false);
-      return isStale() ? 'stale' : 'miss';
-    }
+    const rendererChanged = () => getGlobalRenderer() !== renderer
+      || renderer.getGPUDevice() !== device || renderer.getPipeline() !== pipeline;
+    if (rendererChanged()) return 'miss';
 
-    // All three snapshot files verified & decoded and type index acknowledged — safe to start the load session (`skipPickStart = true`).
+    // Admission may throw and leave the current model open. Only publish the validated replacement's
+    // visibility index after that guard has accepted it, and wait for the viewport before drawing.
     try { beginLoad(true); } catch (err) { beginLoadThrew = true; throw err; }
-    if (isStale()) { await cleanupOnMiss(false); return 'stale'; }
+    if (isStale()) return 'stale';
     const supply = instancedShardSupplyToken(modelId);
     const supplyMoved = () => instancedShardModelEpoch(modelId) !== supply.epoch;
+    typeToken = {};
+    const typeOk = await installSnapshotTypeIndex(typeToken, host.typeIndex);
+    if (!typeOk || isStale() || supplyMoved() || rendererChanged()) {
+      await cleanupOnMiss(false);
+      return isStale() || supplyMoved() ? 'stale' : 'miss';
+    }
 
     setProgress({ phase: 'Loading from cache', percent: 15 });
     setGeometryResult(null);

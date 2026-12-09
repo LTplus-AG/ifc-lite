@@ -258,7 +258,7 @@ export default defineConfig(({ mode }) => {
     bimcollabRelayRoute(),
     buildagilRelayRoute(),
     bcfTokenRelayRoute(),
-    offlineServiceWorker(),
+    offlineServiceWorker(retained.enabled),
   ],
   define: {
     ...(env.IFC_REGISTRY_TARGET ? {

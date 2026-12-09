@@ -1,0 +1,137 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+import '@/test/setup-dom.js';
+import assert from 'node:assert/strict';
+import { it } from 'node:test';
+import { computeSourceFingerprintFromBlob } from '@ifc-lite/cache';
+import { NOOP_LOAD_TRACE } from '@ifc-lite/load-trace';
+import { IfcParser } from '@ifc-lite/parser';
+import { encodeSceneSnapshot, type Renderer } from '@ifc-lite/renderer';
+import {
+  acknowledgeSnapshotTypeIndex, clearSnapshotTypeIndex, installSnapshotTypeIndex,
+  snapshotTypeIndex, subscribeSnapshotTypeIndex,
+} from '../components/viewer/snapshot-type-index.js';
+import { TypeHiddenIndex } from '../components/viewer/type-hidden-index.js';
+import { computeHeadHash, type OpfsManifestEntry } from '../services/opfs-cache/opfs-format.js';
+import { encodeOpfsGpuSnapshot } from '../services/opfs-cache/opfs-gpu-codec.js';
+import type { OpfsWorkerRequest, OpfsWorkerResponse } from '../services/opfs-cache/opfs-io.worker.js';
+import { encodeOpfsMeta } from '../services/opfs-cache/opfs-meta-codec.js';
+import { encodeOpfsSource } from '../services/opfs-cache/opfs-source-codec.js';
+import { useViewerStore } from '../store/index.js';
+import { resolveLoadTessellationTier } from '../store/constants.js';
+import { buildGeometryCacheKey, buildOpfsOptionsKey } from './geometryCacheKey.js';
+import { tryOpfsFastReopen } from './opfsReopen.js';
+import type { OpfsFastReopenHookParams } from './opfsReopenBridge.js';
+import { setGlobalRendererRef } from './useBCF.js';
+
+const bounds = { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } };
+const policy = '6|28|f|lod500|32~all-meshes';
+
+it('#12980 a warm replacement preserves the open visibility index on refusal and supplies normal meshes for World View', async t => {
+  const entries: Record<string, OpfsManifestEntry> = {};
+  const cacheFiles = new Map<string, Map<string, ArrayBuffer>>();
+  class SnapshotWorker {
+    onmessage?: (event: { data: OpfsWorkerResponse }) => void;
+    postMessage(request: OpfsWorkerRequest) {
+      const { id } = request;
+      const send = (data: OpfsWorkerResponse) => this.onmessage?.({ data });
+      if (request.kind === 'readFiles') {
+        const files = cacheFiles.get(request.dirName);
+        for (const name of request.files) send({ kind: 'fileReady', id, name, buffer: files?.get(name) ?? null });
+        send({ kind: 'done', id, ok: true });
+      } else {
+        assert.ok(request.kind === 'init' || request.kind === 'touchEntry', request.kind);
+        send({ kind: 'manifest', id, ok: true, manifest: { version: 1, entries } });
+      }
+    }
+  }
+  const replace = (target: object, key: PropertyKey, value: unknown) => {
+    const before = Object.getOwnPropertyDescriptor(target, key);
+    Object.defineProperty(target, key, { configurable: true, value });
+    t.after(() => {
+      if (before) Object.defineProperty(target, key, before);
+      else Reflect.deleteProperty(target, key);
+    });
+  };
+  replace(globalThis, 'Worker', SnapshotWorker);
+  replace(navigator, 'gpu', {});
+  replace(navigator, 'storage', { getDirectory() {} });
+  replace(navigator, 'locks', { request() {} });
+
+  const preparePicking = t.mock.fn(async () => true);
+  const device = {}, pipeline = {};
+  setGlobalRendererRef({ current: {
+    getGPUDevice: () => device, getPipeline: () => pipeline,
+    getScene: () => ({ sceneSnapshotPolicy: () => policy.split('~')[0] }),
+    prepareDirectSnapshotPicking: preparePicking,
+  } as unknown as Renderer });
+  t.after(() => setGlobalRendererRef(null));
+
+  const typeToken = {};
+  const unsubscribe = subscribeSnapshotTypeIndex(() => acknowledgeSnapshotTypeIndex(snapshotTypeIndex()));
+  t.after(() => { clearSnapshotTypeIndex(typeToken); unsubscribe(); });
+  assert.equal(await installSnapshotTypeIndex(typeToken, TypeHiddenIndex.metadataOf([])), true);
+  const originalIndex = snapshotTypeIndex();
+  assert.ok(originalIndex);
+
+  for (const worldView of [false, true]) {
+    const crs = worldView ? "#7=IFCPROJECTEDCRS('EPSG:2056',$,$,$,$,$,$);\n" : '';
+    const text = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('replacement.ifc','',(),(),'','','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0Proj00000000000000001',$,'Replacement',$,$,$,$,$,$);
+${crs}/*${' '.repeat(4096)}*/
+ENDSEC;
+END-ISO-10303-21;`;
+    const file = new File([text], 'replacement.ifc');
+    const buffer = await file.arrayBuffer();
+    const dataStore = await new IfcParser().parseColumnar(buffer, { disableWorkerScan: true });
+    const fileSizeMB = file.size / 1024 ** 2;
+    const { geometryMode, mergeLayers } = useViewerStore.getState();
+    const tessellationTier = resolveLoadTessellationTier(fileSizeMB, geometryMode);
+    const skipSmallCuts = geometryMode === 'fast';
+    const { hex } = await computeSourceFingerprintFromBlob(file);
+    const key = buildGeometryCacheKey(file.size, hex, mergeLayers, undefined, skipSmallCuts, tessellationTier);
+    const optionsKey = buildOpfsOptionsKey({ mergeLayers, skipSmallCuts, tessellationTier, compact: false });
+    const dirName = `e_${key}`;
+    const snapshot = await encodeSceneSnapshot({
+      policy: policy.split('~')[0], pieceCount: 0, paged: new Uint32Array(), nextSplitId: 0,
+      sharedFrameOrigins: [], activeBuckets: [], batches: [],
+      hostData: { fitBounds: bounds, sceneBounds: bounds, orbitAnchorBounds: null, typeIndex: TypeHiddenIndex.metadataOf([]) },
+    }).arrayBuffer();
+    const coordinateInfo = { originShift: bounds.min, originalBounds: bounds, shiftedBounds: bounds, hasLargeCoordinates: false };
+    cacheFiles.set(dirName, new Map([
+      ['gpu.bin', encodeOpfsGpuSnapshot(policy, new Uint8Array(snapshot), [])],
+      ['meta.bin', encodeOpfsMeta(dataStore, { totalVertices: 0, totalTriangles: 0, meshCount: 0, maxExpressId: 7, coordinateInfo })],
+      ['source.bin', encodeOpfsSource(dataStore.source.toTransferable())],
+    ]));
+    entries[key] = { key, optionsKey, dirName, fileName: file.name, fileSize: file.size, lastModified: file.lastModified,
+      headHash: computeHeadHash(buffer.slice(0, 4096)), sampledFingerprint: hex, sceneSnapshotKey: policy,
+      totalBytes: snapshot.byteLength, createdAt: 1, lastAccessedAt: 1 };
+    const refusal = new Error('primary replacement denied');
+    const beginLoad = t.mock.fn(() => { throw refusal; });
+    const unexpected = () => assert.fail('the warm snapshot must never publish');
+    const reopen = () => tryOpfsFastReopen({
+      file, fileSizeMB, target: { kind: 'primary' }, modelId: 'primary',
+      totalStartTime: 0, wasHidden: () => false, isResourceRetryLoad: false, isStale: () => false,
+      trace: NOOP_LOAD_TRACE, beginLoad, setProgress: unexpected, setGeometryResult: unexpected,
+      updateModel: unexpected, finalizeModel: unexpected, settleLoadUi: unexpected,
+      revalidateServedCacheHit: unexpected, watchLoadSupersession: unexpected,
+    } satisfies OpfsFastReopenHookParams);
+    if (worldView) {
+      assert.equal(await reopen(), 'miss', 'the normal IFC path supplies World View meshes');
+      assert.equal(beginLoad.mock.callCount(), 0);
+    } else {
+      await assert.rejects(reopen, error => error === refusal);
+      assert.equal(beginLoad.mock.callCount(), 1);
+    }
+    assert.equal(snapshotTypeIndex(), originalIndex, 'the open model keeps its acknowledged visibility index');
+  }
+  assert.equal(preparePicking.mock.callCount(), 1, 'World View compatibility is checked before the GPU-only path');
+});

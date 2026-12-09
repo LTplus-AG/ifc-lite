@@ -2106,21 +2106,57 @@ describe('drawables outside the RTE eye envelope (#6128)', () => {
     });
 });
 
+function stageDirectSnapshot(renderer: Renderer): object {
+    const scene = renderer.getScene(), device = renderer.getGPUDevice(), pipeline = renderer.getPipeline();
+    assert.ok(device && pipeline);
+    const adoption = scene.adoptSceneSnapshot({
+        policy: scene.sceneSnapshotPolicy(), pieceCount: 1, paged: new Uint32Array(),
+        nextSplitId: 0, sharedFrameOrigins: [], activeBuckets: [],
+        batches: [{
+            key: 'flat', color: GREY, modelIndex: 0, vertexBytes: 84,
+            expressIds: Uint32Array.of(21), ordinals: Uint32Array.of(0), pieceIndexCounts: Uint32Array.of(3),
+            vertexData: new Uint8Array(84), indices: Uint32Array.of(0, 1, 2),
+        }],
+    }, device, pipeline);
+    assert.ok(adoption);
+    return adoption;
+}
+
 it('#12979 prepares the lazy picker before allowing a direct snapshot commit', async () => {
     const { renderer } = makeHarness();
     renderer['pickerReady'] = true; // GPU setup completed, as it would after init().
-    const scene = renderer.getScene();
-    const device = renderer.getGPUDevice();
-    const pipeline = renderer.getPipeline();
-    assert.ok(device && pipeline);
-    const adoption = scene.adoptSceneSnapshot({
-        policy: scene.sceneSnapshotPolicy(), pieceCount: 0, paged: new Uint32Array(),
-        nextSplitId: 0, batches: [], sharedFrameOrigins: [], activeBuckets: [],
-    }, device, pipeline);
-    assert.ok(adoption);
+    const scene = renderer.getScene(), adoption = stageDirectSnapshot(renderer);
     assert.equal(scene.commitDirectSnapshot?.(adoption), false, 'a fresh renderer starts with no picker');
     assert.equal(await renderer.prepareDirectSnapshotPicking(false), true);
     assert.equal(scene.commitDirectSnapshot?.(adoption), true);
+});
+
+it('#12980 a failed GPU lane validation prevents a GPU-only snapshot commit', async () => {
+    const { renderer, knobs } = makeHarness();
+    renderer['pickerReady'] = true;
+    knobs.scopeOutcome = async filter => filter === 'validation' ? { message: 'lane validation refused' } : null;
+    const scene = renderer.getScene(), adoption = stageDirectSnapshot(renderer);
+    assert.equal(await renderer.prepareDirectSnapshotPicking(false), false);
+    assert.equal(scene.commitDirectSnapshot?.(adoption), false);
+    assert.equal(scene.hasDirectSnapshot?.(), false);
+    scene.abandonSceneSnapshot(adoption);
+});
+
+it('#12980 a stale released-scene callback cannot claim recovery of a lost GPU-only snapshot', async t => {
+    const { renderer } = makeHarness();
+    renderer['pickerReady'] = true;
+    const scene = renderer.getScene(), adoption = stageDirectSnapshot(renderer);
+    assert.equal(await renderer.prepareDirectSnapshotPicking(false), true);
+    assert.equal(scene.commitDirectSnapshot?.(adoption), true);
+    const staleRebuild = t.mock.fn(async () => true);
+    renderer.setReleasedSceneRebuild(staleRebuild);
+    renderer['handleDeviceLost']({ message: 'device lost', reason: 'unknown' });
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+        assert.deepEqual(await renderer.recoverDevice(), { ok: false, reason: 'cpu-geometry-released' });
+        assert.equal(renderer.isDeviceLost(), true);
+    }
+    assert.equal(staleRebuild.mock.callCount(), 0);
 });
 
 /**

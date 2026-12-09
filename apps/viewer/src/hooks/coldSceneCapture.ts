@@ -173,6 +173,9 @@ export function armColdSceneCapture(
 
 /** Lazily load and run the off-path OPFS snapshot writer (keeps its chunk map out of eager `useIfcLoader`). */
 export async function writeOpfsCapturedScene(params: WriteOpfsColdSnapshotParams): Promise<SnapshotWriteOutcome> {
-  const { writeOpfsColdSnapshot } = await import('./opfsSnapshotWrite.js');
-  return writeOpfsColdSnapshot(params);
+  const writer = await import('./opfsSnapshotWrite.js').catch((error: unknown) => {
+    console.warn('[OPFS Cache] Snapshot writer unavailable:', error);
+    return null;
+  });
+  return writer ? writer.writeOpfsColdSnapshot(params) : 'failed';
 }

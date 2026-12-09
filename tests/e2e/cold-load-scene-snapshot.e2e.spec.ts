@@ -169,3 +169,33 @@ for (const FIXTURE of FIXTURES) test.describe(`cold load scene snapshot (W2, com
     await reopen.close();
   });
 });
+
+test.describe('optional snapshot chunks', () => {
+  test.use({ serviceWorkers: 'block' });
+
+  for (const chunk of ['coldSceneCapture', 'opfsSnapshotWrite']) {
+    test(`#12980 an unavailable ${chunk} chunk preserves the completed load and writes IndexedDB`, async ({ context }) => {
+      const fixture = FIXTURES[0];
+      test.skip(!existsSync(join(process.cwd(), fixture)), `${fixture} missing — run \`pnpm fixtures\``);
+      const blocked: string[] = [];
+      await context.route(new RegExp(`/assets/${chunk}-[\\w-]+\\.js$`), route => {
+        blocked.push(route.request().url());
+        return route.abort();
+      });
+      const page = await context.newPage();
+      const admitted = page.waitForEvent('console', {
+        predicate: msg => msg.text().startsWith('[Viewport] quantized vertices'),
+        timeout: LOAD_TIMEOUT_MS,
+      });
+      await page.goto('/?perfTrace=1');
+      await admitted;
+      await openFixture(page, fixture);
+      expect(blocked.length).toBeGreaterThan(0);
+      expect(await page.evaluate(() => {
+        const state = (globalThis as Record<string, any>).__ifc_lite_viewer_store__.getState();
+        return { loadState: state.getActiveModel()?.loadState, error: state.error };
+      })).toEqual({ loadState: 'complete', error: null });
+      await expect.poll(async () => (await cachedEntries(page)).length, { timeout: LOAD_TIMEOUT_MS }).toBe(1);
+    });
+  }
+});

@@ -77,7 +77,11 @@ export function computePrecacheDigest(bundle: Record<string, BundleLikeItem>, pr
   return hash.digest('hex').slice(0, 12);
 }
 
-export function buildServiceWorkerSource(cacheName: string, precacheUrls: string[], shellMarker: string | null = null): string {
+export function buildServiceWorkerSource(
+  cacheName: string, precacheUrls: string[], shellMarker: string | null = null, retainedEnabled = false,
+): string {
+  const bypassPrefixes = ['/api/', '/oauth/', '/open-artifact'];
+  if (retainedEnabled) bypassPrefixes.push('/smlib/', '/retained-engine/');
   const coreUrls = precacheUrls.filter((u) => u === '/index.html' || u.startsWith('/assets/'));
   const optionalUrls = precacheUrls.filter((u) => u !== '/index.html' && !u.startsWith('/assets/'));
   return `/* This Source Code Form is subject to the terms of the Mozilla Public
@@ -90,7 +94,7 @@ const CACHE_NAME = ${JSON.stringify(cacheName)};
 const CORE_PRECACHE_URLS = ${JSON.stringify(coreUrls)};
 const OPTIONAL_PRECACHE_URLS = ${JSON.stringify(optionalUrls)};
 const SHELL_MARKER = ${JSON.stringify(shellMarker)};
-const BYPASS_PREFIXES = ['/api/', '/oauth/', '/open-artifact', '/smlib/', '/retained-engine/'];
+const BYPASS_PREFIXES = ${JSON.stringify(bypassPrefixes)};
 
 function isHtmlResponse(response) {
   const ct = (response.headers && response.headers.get('content-type')) || '';
@@ -248,7 +252,7 @@ self.addEventListener('fetch', (event) => {
 `;
 }
 
-export function offlineServiceWorker(): Plugin {
+export function offlineServiceWorker(retainedEnabled = false): Plugin {
   return {
     name: 'ifc-lite-offline-sw',
     apply: 'build',
@@ -265,7 +269,7 @@ export function offlineServiceWorker(): Plugin {
       this.emitFile({
         type: 'asset',
         fileName: 'sw.js',
-        source: buildServiceWorkerSource(cacheName, sorted, shellMarker),
+        source: buildServiceWorkerSource(cacheName, sorted, shellMarker, retainedEnabled),
       });
     },
   };

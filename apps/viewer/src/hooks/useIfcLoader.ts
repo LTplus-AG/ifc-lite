@@ -1247,7 +1247,9 @@ export function useIfcLoader() {
         && typeof navigator !== 'undefined' && typeof navigator.storage?.getDirectory === 'function' && typeof Worker === 'function'
         && opfsSizeEligible(buffer.byteLength);
       const coldCaptureMod = (target.kind === 'primary' && !textureBitmaps && (cachePlan.shouldCache || opfsWriteEligible))
-        ? await import('./coldSceneCapture.js') : null;
+        ? await import('./coldSceneCapture.js').catch((error: unknown) => {
+          console.warn('[useIfc] Optional scene capture unavailable:', error); return null;
+        }) : null;
       if (isStale()) return;
       const coldSceneCapture: ColdSceneCapture | null = coldCaptureMod
         ? coldCaptureMod.armColdSceneCapture(isStale, trace, modelId, opfsWriteEligible ? { onCaptured: (c) => { opfsCapturedScene = c; }, skipLegacyWrite: true } : undefined)

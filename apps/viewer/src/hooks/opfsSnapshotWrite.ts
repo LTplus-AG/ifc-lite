@@ -25,6 +25,7 @@ import {
   type IfcDataStore,
   type IfcSourceTransfer,
 } from '@ifc-lite/parser';
+import { offersCesium } from '../lib/geo/effective-georef.js';
 import { decodeInstancedShard, type CoordinateInfo, type MeshData, type TessellationQuality } from '@ifc-lite/geometry';
 import type { LoadTrace } from '@ifc-lite/load-trace';
 import { afterModelSettled } from '../lib/perf/afterLoad.js';
@@ -153,6 +154,10 @@ export async function writeOpfsColdSnapshot(params: WriteOpfsColdSnapshotParams)
     const changed = captured.changedSince();
     if (changed) return finish('scene-changed', { reason: changed });
 
+    const georeferencing = extractGeoreferencingOnDemand(dataStore);
+    if (offersCesium(georeferencing)) return finish('refused', { reason: 'world-view-needs-meshes' });
+    if (georeferencing) dataStore.georeferencing = georeferencing;
+
     const t0 = performance.now();
     const renderer = getGlobalRenderer();
     const compactSource = renderer?.getScene().compactSnapshotSource?.() ?? null;
@@ -181,10 +186,6 @@ export async function writeOpfsColdSnapshot(params: WriteOpfsColdSnapshotParams)
     if (signal.aborted || gone()) return finish('abandoned', { reason: 'superseded' });
 
     // Precompute georef metadata, georef doctor facts, and symbolic overlays while source is still uncompressed!
-    if (dataStore.georeferencing === undefined) {
-      const info = extractGeoreferencingOnDemand(dataStore);
-      if (info) dataStore.georeferencing = info;
-    }
     if (dataStore.lengthUnitScale === undefined && dataStore.source?.length && dataStore.entityIndex) {
       dataStore.lengthUnitScale = extractLengthUnitScale(dataStore.source, dataStore.entityIndex);
     }

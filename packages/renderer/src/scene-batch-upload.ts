@@ -8,6 +8,7 @@ import { mergeGeometry } from './scene-geometry.js';
 import { BATCH_CONSTANTS } from './constants.js';
 import { latticeCollapsesGeometry, quantizeInterleaved, type LatticeFrame } from './quantize.js';
 import { createStaticGpuBuffer } from './gpu-static-upload.js';
+import { getGpuCodecFor } from './gpu-codec-loader.js';
 import type { MergedBatchBytes } from './scene-snapshot-batches.js';
 import { meshUniformArena, type MeshUniformSlot } from './mesh-uniform-arena.js';
 import type { BatchQuantization } from './scene-derived-batches.js';
@@ -93,82 +94,61 @@ export function createSceneBatch(
     allocated.push(buffer);
     return buffer;
   };
+  const codec = getGpuCodecFor(device);
   try {
     let quantized: { min: [number, number, number]; step: number } | undefined;
     let vertexBuffer: GPUBuffer;
-    // `auto` also stays f32 when the ~1 mm lattice would collapse or crumple an
-    // entity's shape (#9068, #11444); `required` keeps its source batch's decision (#4832).
-    const quantizedData = options.quantized === 'required' || (options.quantized === 'auto'
-      && !latticeCollapsesGeometry(merged.vertexData, BATCH_CONSTANTS.BYTES_PER_VERTEX / 4, merged.indices, meshDataArray))
-      ? quantizeInterleaved(
-          merged.vertexData,
-          BATCH_CONSTANTS.BYTES_PER_VERTEX / 4,
-          options.lattice,
-        )
-      : null;
-    if (!quantizedData && options.quantized === 'required') {
-      // A subset of a quantized batch always fits its lattice range, so this
-      // cannot happen unless the derived batch was built from pieces outside
-      // its source batch. Say so: a partial sub-batch drawn instead of its
-      // source would otherwise resolve coplanar faces differently, silently.
-      console.warn(
-        `[Scene] derived batch ${options.colorKey} could not inherit its source batch's quantization; ` +
-        'its partial-batch depth will not match the base geometry (#4832).',
-      );
-    }
-    const arenaUsage = options.arenaCopySource ? GPUBufferUsage.COPY_SRC : 0;
-    const vertexUsage = GPUBufferUsage.VERTEX | (options.copySource ? GPUBufferUsage.COPY_SRC : 0) | arenaUsage;
-    if (quantizedData) {
-      vertexBuffer = track(createStaticGpuBuffer(device, quantizedData.vertexData, vertexUsage));
-      quantized = { min: quantizedData.quantMin, step: quantizedData.step };
-    } else {
-      vertexBuffer = track(createStaticGpuBuffer(device, merged.vertexData, vertexUsage));
-    }
-
-    // Create index buffer
-    const indexBuffer = track(createStaticGpuBuffer(device, merged.indices, GPUBufferUsage.INDEX | arenaUsage));
-
-    const uniform = createBatchUniform(device, pipeline);
-    uniformSlot = uniform.uniformSlot;
-    const bindGroup = uniform.bindGroup;
-
-    // LOD1 (issue #1682 phase 5): simplified second index range over the SAME
-    // vertex buffer. Bucket-owned batches only (`bucketKey` present) — the
-    // transient streaming fragments and partial/overlay sub-batches never pay
-    // the build. Positions in `merged.vertexData` are relative to the batch
-    // origin; `frameOrigin` anchors the cells in world space, so the result
-    // does not depend on which batch set the shared frame (lod-simplify.ts).
+    let indexBuffer: GPUBuffer;
     let lod1IndexBuffer: GPUBuffer | undefined;
     let lod1IndexCount: number | undefined;
-    let lodIndices: Uint32Array | null | undefined;
-    if (
-      options.lod &&
-      bucketKey !== undefined &&
-      merged.bounds &&
-      merged.indices.length >= LOD_MIN_TRIANGLES * 3
-    ) {
-      const cellSize = lodCellSizeForBounds(
-        merged.bounds.min,
-        merged.bounds.max,
+    const fPV = BATCH_CONSTANTS.BYTES_PER_VERTEX / 4;
+    // `auto` also stays f32 when the ~1 mm lattice would collapse or crumple an
+    // entity's shape (#9068, #11444); `required` keeps its source batch's decision (#4832).
+    const wantsQuant = options.quantized === 'required' || (options.quantized === 'auto'
+      && !latticeCollapsesGeometry(merged.vertexData, fPV, merged.indices, meshDataArray));
+    const lodIndices = (options.lod && bucketKey !== undefined && merged.bounds && merged.indices.length >= LOD_MIN_TRIANGLES * 3)
+      ? simplifyIndicesByClustering(
+          merged.vertexData, fPV, merged.indices,
+          lodCellSizeForBounds(merged.bounds.min, merged.bounds.max), { frameOrigin: options.origin },
+        )
+      : undefined;
+    let quantizedData: ReturnType<typeof quantizeInterleaved> = null;
+    if (codec) {
+      [vertexBuffer, indexBuffer, quantized, quantizedData, lod1IndexBuffer, lod1IndexCount] = codec.batch(
+        device, meshDataArray, merged, wantsQuant, lodIndices, options,
+        quantizeInterleaved, createStaticGpuBuffer, allocated,
       );
-      lodIndices = simplifyIndicesByClustering(
-        merged.vertexData,
-        BATCH_CONSTANTS.BYTES_PER_VERTEX / 4,
-        merged.indices,
-        cellSize,
-        { frameOrigin: options.origin },
-      );
+    } else {
+      quantizedData = wantsQuant ? quantizeInterleaved(merged.vertexData, fPV, options.lattice) : null;
+      const arenaUsage = options.arenaCopySource ? GPUBufferUsage.COPY_SRC : 0;
+      const vertexUsage = GPUBufferUsage.VERTEX | (options.copySource ? GPUBufferUsage.COPY_SRC : 0) | arenaUsage;
+      if (quantizedData) {
+        vertexBuffer = track(createStaticGpuBuffer(device, quantizedData.vertexData, vertexUsage));
+        quantized = { min: quantizedData.quantMin, step: quantizedData.step };
+      } else {
+        vertexBuffer = track(createStaticGpuBuffer(device, merged.vertexData, vertexUsage));
+      }
+      indexBuffer = track(createStaticGpuBuffer(device, merged.indices, GPUBufferUsage.INDEX | arenaUsage));
       if (lodIndices) {
         lod1IndexBuffer = track(createStaticGpuBuffer(device, lodIndices, GPUBufferUsage.INDEX | arenaUsage));
         lod1IndexCount = lodIndices.length;
       }
     }
+    if (!quantized && options.quantized === 'required') {
+      console.warn(
+        `[Scene] derived batch ${options.colorKey} could not inherit its source batch's quantization; ` +
+        'its partial-batch depth will not match the base geometry (#4832).',
+      );
+    }
+    const uniform = createBatchUniform(device, pipeline);
+    uniformSlot = uniform.uniformSlot;
+    const bindGroup = uniform.bindGroup;
     options.onMerged?.({ vertexData: quantizedData?.vertexData ?? merged.vertexData, indices: merged.indices, ...(lodIndices ? { lod1Indices: lodIndices } : {}) });
 
     return noteQuantization(options.quantized, {
       id: options.id,
       colorKey: options.colorKey,
-      vertexBuffer,
+      vertexBuffer: vertexBuffer!,
       indexBuffer,
       indexCount: merged.indices.length,
       color,
@@ -189,6 +169,7 @@ export function createSceneBatch(
     });
   } catch (error) {
     uniformSlot?.release();
+    codec?.free(device);
     for (const buffer of allocated) {
       try {
         buffer.destroy();

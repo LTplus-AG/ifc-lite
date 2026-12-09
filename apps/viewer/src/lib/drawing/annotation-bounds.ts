@@ -17,6 +17,7 @@ export function drawingCoveringPoints(drawing: Drawing2D, points: Iterable<Point
     || (drawing.cutPolygons?.length ?? 0) > 0
     || (drawing.projectionPolygons?.length ?? 0) > 0
     || (drawing.planSymbols?.length ?? 0) > 0
+    || (drawing.gridSymbols?.length ?? 0) > 0
     || (drawing.annotationTexts?.length ?? 0) > 0
     || (drawing.annotationFills?.length ?? 0) > 0;
   const hasValidBounds =

@@ -232,18 +232,12 @@ export interface CutSegment {
    *  polygon builder splits one entity's cut into per-layer loops on both. Absent when the mesh has none. */
   color?: [number, number, number, number];
   materialId?: number;
-  /** Max |coordinate| of the source triangle's LOCAL vertex positions —
-   *  i.e. the `Float32Array` values BEFORE the per-mesh RTC `origin` was
-   *  added. This is the quantity that actually bounds float32 rounding
-   *  noise (quantization happens when the mesh is authored in its local
-   *  frame, not when a double-precision `origin` is added afterward), so
-   *  it must be used instead of `p0_2d`/`p1_2d`'s world-frame magnitude
-   *  when sizing a scale-aware weld tolerance — otherwise a small element
-   *  sitting at a large RTC origin gets a tolerance scaled to its
-   *  distance from the model origin instead of its own extent (#2622).
-   *  Absent when the segment wasn't produced by `SectionCutter` (e.g.
-   *  hand-built test fixtures), in which case callers fall back to the
-   *  segment's own 2D coordinate magnitude. */
+  /** Local triangle coordinate magnitude whose `2⁻²²` bounds float32 noise in
+   *  `p0_2d`/`p1_2d` before the RTC origin is added. `cutPointNoiseCoord`
+   *  uses the in-plane directions and cut-normal distance at each crossing
+   *  edge. Weld tolerances use this magnitude so a small element at a large
+   *  RTC origin keeps a tolerance scaled to the element (#2622).
+   *  If absent (e.g. a hand-built segment), callers use the segment's own 2D magnitude. */
   localMaxCoord?: number;
 }
 
@@ -319,6 +313,8 @@ export interface Drawing2D extends DrawingAnnotations {
   projectionPolygons: DrawingPolygon[];
   /** Door and window symbols standing in for their bodies, and stair arrows; set by `generateFloorPlan`. */
   planSymbols?: PlanSymbol[];
+  /** Design-grid axes with their bubbles and tags (#12776). Set, even empty, when the drawing owns the grid. */
+  gridSymbols?: import('./grid-symbols.js').GridSymbol[];
   /** Storey level markers of a vertical section or elevation; set by `withLevelMarkers`. */
   levelMarkers?: LevelMarker[];
   /** Bounding box in 2D drawing space (includes generation-scale level markers when present) */

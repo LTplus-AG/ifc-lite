@@ -248,8 +248,10 @@ export function useSymbolicAnnotationsForDrawing(params: {
   flipped: boolean;
   /** Fallback world Y for annotations with no resolvable storey. */
   fallbackY?: number;
+  /** The store whose grid the drawing draws itself (`Drawing2D.gridSymbols`, #12776). */
+  gridDrawnFor?: object | null;
 }): DrawingAnnotationData {
-  const { enabled, axis, isCustomPlane, sectionPosWorld, viewDepth, flipped, fallbackY = 0 } = params;
+  const { enabled, axis, isCustomPlane, sectionPosWorld, viewDepth, flipped, fallbackY = 0, gridDrawnFor = null } = params;
   // A face-picked plane can have the 'down' preset label but uses its own basis.
   const showPlanAnnotations = enabled && axis === 'down' && !isCustomPlane;
   const stores = useSymbolicActiveStores(true);
@@ -308,17 +310,18 @@ export function useSymbolicAnnotationsForDrawing(params: {
       for (const bucket of cached.byStorey.values()) {
         collect(bucket, annotationHidden, resolveBucketY(bucket.storeyElevation, fallbackY), false);
       }
-      for (const bucket of cached.gridByStorey.values()) {
-        collect(bucket, gridHidden, resolveBucketY(bucket.storeyElevation, fallbackY), true);
-      }
-
       // Loose primitives have no resolvable storey, so use the fallback elevation.
       collect({ lines: cached.loose, texts: cached.looseTexts, fills: cached.looseFills }, annotationHidden, fallbackY, false);
-      collect({ lines: cached.gridLoose, texts: cached.gridLooseTexts, fills: cached.gridLooseFills }, gridHidden, fallbackY, true);
+      if (entry.store !== gridDrawnFor) {
+        for (const bucket of cached.gridByStorey.values()) {
+          collect(bucket, gridHidden, resolveBucketY(bucket.storeyElevation, fallbackY), true);
+        }
+        collect({ lines: cached.gridLoose, texts: cached.gridLooseTexts, fills: cached.gridLooseFills }, gridHidden, fallbackY, true);
+      }
     }
 
     return result();
-  }, [showPlanAnnotations, sectionPosWorld, viewDepth, flipped, fallbackY, stores, hiddenSets, isolated, version]);
+  }, [showPlanAnnotations, sectionPosWorld, viewDepth, flipped, fallbackY, gridDrawnFor, stores, hiddenSets, isolated, version]);
 }
 
 /**

@@ -50,6 +50,8 @@ export function useDrawingLayers(vm: DrawingViewModel) {
     viewDepth: ifcAnnotationsForDrawing.viewDepth,
     flipped: drawnPlane.flipped,
     fallbackY: ifcAnnotationsForDrawing.fallbackY,
+    // Only the store the drawing parsed draws its grid itself; sibling models keep the overlay's.
+    gridDrawnFor: drawing?.gridSymbols === undefined ? null : ifcDataStore,
   });
 
   // Overlay-only linework stays a canvas reference. Dimension labels follow the drawing's exported lines.
@@ -96,7 +98,7 @@ export function useDrawingLayers(vm: DrawingViewModel) {
 
   useEffect(() => { publishDrawingExportFrame({ drawing: vm.sourceDrawing, isPinned: vm.isPinned, cachedSheetTransformRef: vm.cachedSheetTransformRef }); }, [vm.sourceDrawing, vm.isPinned, vm.cachedSheetTransformRef]);
 
-  // The authored labels and fill areas the canvas paints go into the files too (grid tags stay out, #12776): SVG layers `annotation-text` / `annotation-fill`, DXF layers `IFC-ANNOTATION-TEXT` / `IFC-ANNOTATION-FILL`.
+  // Export authored text and fills separately from the drawing's grid symbols (#12776).
   const exportDrawing = useMemo(
     () => withAnnotationFills(withAnnotationTexts(vm.exportableDrawing, ifcAnnotationData.exportTexts), ifcAnnotationData.exportFills),
     [vm.exportableDrawing, ifcAnnotationData.exportTexts, ifcAnnotationData.exportFills],

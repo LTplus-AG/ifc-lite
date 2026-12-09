@@ -31,6 +31,7 @@ import { createPlanSymbolLayer } from './svg-plan-symbols.js';
 import { createAnnotationTextLayer } from './svg-annotation-text.js';
 import { createAnnotationFillLayer } from './svg-annotation-fill.js';
 import { annotationFitBounds } from './annotation-fit-bounds.js';
+import { gridSymbolLayerSvg } from './grid-symbols.js';
 import { computeTransformForLevelMarkers, createLevelMarkerLayer } from './svg-level-markers.js';
 import { applyDxfPlacement } from './dxf/convert.js';
 import { dxfTextLineOffset } from './dxf/text-layout.js';
@@ -176,6 +177,7 @@ export class SVGExporter {
     }
     svg += createPlanSymbolLayer(drawing.planSymbols ?? [], transform);
     svg += createAnnotationTextLayer(drawing.annotationTexts ?? [], (p) => transformPoint(p, transform));
+    svg += gridSymbolLayerSvg(drawing.gridSymbols ?? [], (p) => transformPoint(p, transform), transform.scale, getLineStyle('projection').weight);
     svg += createLevelMarkerLayer(drawing.levelMarkers ?? [], transform);
 
     // Title block

@@ -18,9 +18,8 @@ export interface DrawingAnnotationData {
   fills: AnnotationFill2D[];
   /**
    * The authored `IfcAnnotation` subset of `texts` and `fills`: what the SVG and
-   * DXF exports write. Grid axes (`IfcGridAxis` tags and bubbles) are not in it,
-   * since their linework is not exported and a bubble glyph alone would float
-   * in the file as a 2 m "◯"; grids are tracked in #12776.
+   * DXF exports write. Grid tags and bubbles belong to the drawing's separate
+   * grid-symbol layer (#12776).
    */
   exportTexts: AnnotationText2D[];
   exportFills: AnnotationFill2D[];

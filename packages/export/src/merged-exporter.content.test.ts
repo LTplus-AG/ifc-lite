@@ -263,7 +263,7 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     `#40=IFCWALLTYPE('${guid('walltype')}',$,'WT',$,$,(#30),$,$,$,.STANDARD.);`,
     `#41=IFCRELDEFINESBYTYPE('${guid('rdt')}',$,$,$,(${members}),#40);`,
   ];
-  const keptType = (warnings: string[]) => warnings.filter(warning => warning.includes("keep the first model's type"));
+  const tookType = (warnings: string[]) => warnings.filter(warning => warning.includes("take a later model's edited type"));
   /** The re-stamped wall type's id and GlobalId. */
   const editedType = (content: string) => {
     const edited = linesOf(content, 'IFCWALLTYPE').find(line => !line.includes(`'${guid('walltype')}'`))!;
@@ -281,39 +281,38 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     expect(set).not.toContain(`'${guid('tpset')}'`);
     const memberId = /\(#(\d+)\)\);$/.exec(set)![1];
     expect(content).toContain(`#${memberId}=IFCPROPERTYSINGLEVALUE('A',$,IFCLABEL('changed'),$);`);
-    // The wall unified, and IsTypedBy is SET [0:1]: it keeps one typing relation, the first model's (#5471).
-    const original = types.find(line => line.includes(`'${guid('walltype')}'`))!.split('=')[0];
-    const typing = linesOf(content, 'IFCRELDEFINESBYTYPE').filter(line => line.includes('(#6)'));
-    expect(typing).toEqual([expect.stringMatching(new RegExp(`,${original}\\);$`))]);
-    // B's typing relation was dropped by that claim, so the wall is not typed by the edited type: said so.
+    // The wall unified, and IsTypedBy is SET [0:1] (#5471): it keeps one typing relation, B's to the
+    // edited type (#12741). A's relation typed only the wall, so it is not written.
+    expect(linesOf(content, 'IFCRELDEFINESBYTYPE')).toEqual([expect.stringMatching(new RegExp(`,\\(#6\\),${editedId}\\);$`))]);
+    // The wall changed type: said so.
     expect(keptApart(warnings)).toEqual([
       `2 record(s) repeat an earlier model's GlobalId with different content and were written with new GlobalIds instead of being merged (#12648): ${guid('tpset')}, ${guid('walltype')}`,
-      `1 occurrence(s) keep the first model's type over a later model's edited type (#12648): wall ${WALL} not typed by ${editedGuid} from model b`,
+      `1 occurrence(s) take a later model's edited type over an earlier model's type (#12648): wall ${WALL} typed by ${editedGuid} from model b`,
     ]);
   });
 
-  it('keeps a new column typed by the edited type and names only the unified wall', async () => {
+  it('types a new column and the unified wall by the edited type, and names only the wall', async () => {
     const column = `#9=IFCCOLUMN('${guid('column')}',$,'C',$,$,$,$,$,.COLUMN.);`;
     const b = wallTyped('b', 'changed', '#6,#9', [column]);
     const { content, warnings } = await merge([await model('a', wallTyped('a', 'a')), await model('b', b)]);
     const [editedId, editedGuid] = editedType(content);
     const columnId = linesOf(content, 'IFCCOLUMN')[0].split('=')[0];
     const typingEdited = linesOf(content, 'IFCRELDEFINESBYTYPE').filter(line => line.endsWith(`,${editedId});`));
-    expect(typingEdited).toEqual([expect.stringContaining(`,(${columnId}),`)]);
-    expect(keptType(warnings)).toEqual([
-      `1 occurrence(s) keep the first model's type over a later model's edited type (#12648): wall ${WALL} not typed by ${editedGuid} from model b`,
+    expect(typingEdited).toEqual([expect.stringContaining(`,(#6,${columnId}),`)]);
+    expect(tookType(warnings)).toEqual([
+      `1 occurrence(s) take a later model's edited type over an earlier model's type (#12648): wall ${WALL} typed by ${editedGuid} from model b`,
     ]);
   });
 
-  it('names the model whose typing relation was dropped, and counts an occurrence once', async () => {
-    // C repeats B's edit, so its type unifies onto B's re-stamped copy, and both later relations lose the wall.
+  it('names the model whose typing relation types the wall, and counts an occurrence once', async () => {
+    // C repeats B's edit, so its type unifies onto B's re-stamped copy: B's relation types the wall, C's repeats it.
     const models = [await model('a', wallTyped('a', 'a')), await model('b', wallTyped('b', 'changed')), await model('c', wallTyped('c', 'changed'))];
     const { content, warnings } = await merge(models);
     expect(linesOf(content, 'IFCWALLTYPE')).toHaveLength(2);
-    const [, editedGuid] = editedType(content);
-    const entry = (label: string) => `wall ${WALL} not typed by ${editedGuid} from model ${label}`;
-    expect(keptType(warnings)).toEqual([
-      `1 occurrence(s) keep the first model's type over a later model's edited type (#12648): ${entry('b')}; ${entry('c')}`,
+    const [editedId, editedGuid] = editedType(content);
+    expect(linesOf(content, 'IFCRELDEFINESBYTYPE')).toEqual([expect.stringMatching(new RegExp(`,\\(#6\\),${editedId}\\);$`))]);
+    expect(tookType(warnings)).toEqual([
+      `1 occurrence(s) take a later model's edited type over an earlier model's type (#12648): wall ${WALL} typed by ${editedGuid} from model b`,
     ]);
   });
 
@@ -715,7 +714,7 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     expect(keptApart(ok.warnings)).toEqual([]);
   });
 
-  it('strips a duplicate typing rel for the same edited type without emitting a false untyped warning', async () => {
+  it('strips a duplicate typing rel for the same edited type without emitting a false retype warning', async () => {
     const wtGuid = guid('walltype');
     const w2Guid = guid('wall2');
     const a = [
@@ -737,7 +736,7 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     ]);
     expect(linesOf(content, 'IFCWALLTYPE')).toHaveLength(2);
     expect(linesOf(content, 'IFCRELDEFINESBYTYPE')).toHaveLength(2);
-    expect(warnings.some(w => w.includes('not typed by'))).toBe(false);
+    expect(tookType(warnings)).toEqual([]);
   });
 
   it('does not let a hidden local duplicate block a visible copy from unifying under visibleOnly', async () => {
@@ -967,7 +966,7 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     expect(keptApart(zero.warnings)).toEqual([]);
   });
 
-  it('records winning RelatingType with leading STEP comment trivia without a false untyped warning', async () => {
+  it('records winning RelatingType with leading STEP comment trivia without a false retype warning', async () => {
     const wtGuid = guid('walltypecmt');
     const w2Guid = guid('wall2cmt');
     const a = [
@@ -989,7 +988,7 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     ]);
     expect(linesOf(content, 'IFCWALLTYPE')).toHaveLength(2);
     expect(linesOf(content, 'IFCRELDEFINESBYTYPE')).toHaveLength(2);
-    expect(warnings.some(w => w.includes('not typed by'))).toBe(false);
+    expect(tookType(warnings)).toEqual([]);
   });
 
   it('folds into and strips hidden members from comment-prefixed relationship list slots', async () => {
@@ -1017,7 +1016,8 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     expect(foldedRels[0]).toContain(`/* members */(#${foldWall1Id},#${wall2Id})`);
     expect(dangling(folded.content)).toEqual([]);
 
-    // Part B: strip claimed #6 from B's comment-prefixed list /* members */(#6,#10), leaving only #10.
+    // Part B: B's edited type takes #6 from A's comment-prefixed list /* members */(#6,#7), which keeps the door (#12741).
+    const stripA = [...foldA.slice(0, -1), `#41 /* owner */ =IFCRELDEFINESBYTYPE('${guid('rdtcfa')}',$,$,$,/* members */(#6,#7),/* type */#40);`];
     const stripB = [
       ...building('b'),
       `#10=IFCWALL('${w2Guid}',$,'Wall 2',$,$,$,$,'W-2',.STANDARD.);`,
@@ -1025,24 +1025,24 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
       `#40=IFCWALLTYPE('${wtGuid}',$,'WT B',$,$,$,$,$,$,.STANDARD.);`,
       `#41=IFCRELDEFINESBYTYPE('${guid('rdtsb')}',$,$,$,/* members */(#6,#10),#40);`,
     ];
-    const stripped = await merge([await model('a', foldA), await model('b', stripB)]);
+    const stripped = await merge([await model('a', stripA), await model('b', stripB)]);
     const strippedRels = linesOf(stripped.content, 'IFCRELDEFINESBYTYPE');
     expect(strippedRels).toHaveLength(2);
-    const bRel = strippedRels.find(l => l.includes(guid('rdtsb')))!;
-    const wall1Id = /^#(\d+)=/.exec(linesOf(stripped.content, 'IFCWALL').find(l => l.includes(WALL))!)![1];
+    const relOf = (rel: string) => strippedRels.find(l => l.includes(guid(rel)))!;
     const bWall2Id = /^#(\d+)=/.exec(linesOf(stripped.content, 'IFCWALL').find(l => l.includes(w2Guid))!)![1];
-    expect(bRel).toContain(`/* members */(#${bWall2Id})`);
-    expect(bRel).not.toContain(`#${wall1Id}`);
+    expect(relOf('rdtcfa')).toContain('/* members */(#7)');
+    expect(relOf('rdtsb')).toContain(`/* members */(#6,#${bWall2Id})`);
 
-    // When all members of a comment-prefixed list are stripped, withhold the relationship.
+    // A's comment-prefixed relation typed only the wall, so it is not written.
     const stripAllB = [
       ...building('b'),
       `#40=IFCWALLTYPE('${wtGuid}',$,'WT B',$,$,$,$,$,$,.STANDARD.);`,
       `#41=IFCRELDEFINESBYTYPE('${guid('rdtsall')}',$,$,$,/* members */(#6),#40);`,
     ];
     const strippedAll = await merge([await model('a', foldA), await model('b', stripAllB)]);
-    expect(linesOf(strippedAll.content, 'IFCRELDEFINESBYTYPE')).toHaveLength(1);
-    expect(strippedAll.content).not.toContain(guid('rdtsall'));
+    expect(linesOf(strippedAll.content, 'IFCRELDEFINESBYTYPE')).toEqual([expect.stringContaining(guid('rdtsall'))]);
+    expect(strippedAll.content).not.toContain('\n\n');
+    expect(dangling(strippedAll.content)).toEqual([]);
   });
 
   it('does not register a minted alias when an uncertain relationship collided with the first mint candidate', async () => {
@@ -1209,7 +1209,7 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
     expect(linesOf(unitFreeAtLimit.content, 'IFCPROPERTYSET')).toHaveLength(1);
   });
 
-  it('releases untyped warnings when a typing rel that lost an occurrence is later omitted by upgrade pruning', async () => {
+  it('lets a later typing rel that loses a pruned member still take the wall', async () => {
     const wtGuid = guid('walltypeom');
     const building2x3 = (tag: string) => [
       `#1=IFCPROJECT('${guid(`po${tag}`)}',$,'P',$,$,$,$,$,#3);`,
@@ -1225,8 +1225,8 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
       `#40=IFCWALLTYPE('${wtGuid}',$,'WT A',$,$,$,$,$,$,.STANDARD.);`,
       `#41=IFCRELDEFINESBYTYPE('${guid('rdtoma')}',$,$,$,(#6),#40);`,
     ];
-    // Model B's typing rel names (#6,#58) where #6 is stripped (pushing onto untyped) and #58 is an IFCGRID
-    // dependent on IFCBEZIERCURVE (omitted on IFC2X3 -> IFC4), so releaseOmitted drops B's rel before Model C.
+    // Model B's typing rel names (#6,#58) where #58 is an IFCGRID dependent on IFCBEZIERCURVE (omitted on
+    // IFC2X3 -> IFC4): pruning takes the grid out of B's rel, which still takes the wall from A's (#12741).
     const b = [
       ...building2x3('b'),
       '#50=IFCCARTESIANPOINT((0.,0.));',
@@ -1246,8 +1246,10 @@ describe('MergedExporter compares content before unifying by GlobalId (#12648)',
       { schema: 'IFC4' },
     );
     expect(linesOf(content, 'IFCWALLTYPE')).toHaveLength(2);
-    expect(linesOf(content, 'IFCRELDEFINESBYTYPE')).toHaveLength(1);
-    expect(warnings.some(w => w.includes('not typed by'))).toBe(false);
+    const edited = linesOf(content, 'IFCWALLTYPE').find(line => !line.includes(wtGuid))!;
+    const [editedId, editedGuid] = [edited.split('=')[0], /'([^']+)'/.exec(edited)![1]];
+    expect(linesOf(content, 'IFCRELDEFINESBYTYPE')).toEqual([expect.stringMatching(new RegExp(`^#\\d+=IFCRELDEFINESBYTYPE\\('${guid('rdtomb')}'.*,\\(#6\\),${editedId}\\);$`))]);
+    expect(tookType(warnings)).toEqual([expect.stringContaining(`wall ${WALL} typed by ${editedGuid} from model b`)]);
     expect(dangling(content)).toEqual([]);
   });
 

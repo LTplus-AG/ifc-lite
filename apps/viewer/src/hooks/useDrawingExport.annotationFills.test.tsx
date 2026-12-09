@@ -31,6 +31,15 @@ const makeDrawing = (scale = 50): Drawing2D => ({
     isCut: true,
   }],
   projectionPolygons: [],
+  gridSymbols: [{
+    entityId: 21, tag: 'A',
+    line: { start: { x: 0, y: 9 }, end: { x: 9, y: 9 } },
+    bubbles: [{ center: { x: 9.4, y: 9 }, radius: 0.4 }], tagHeight: 0.3,
+  }],
+  annotationTexts: [{
+    entityId: 14, value: 'Room label', at: { x: 3, y: 3 }, height: 0.15,
+    direction: { x: 1, y: 0 }, hAlign: 'left', vAlign: 'middle',
+  }],
   annotationFills: [
     { polygon: { outer: sq(1, 1, 2), holes: [] }, style: { kind: 'solid', color: '#3366cc' }, entityId: 11 },
     { polygon: { outer: sq(5, 1, 3), holes: [sq(6, 2, 1)] }, style: { kind: 'hatch', color: '#aa0000', angle: 45, spacing: 0.4 }, entityId: 12 },
@@ -110,8 +119,19 @@ describe('useDrawingExport carries the authored fill areas (#12726)', () => {
 
   it('the DXF has the boundaries on IFC-ANNOTATION-FILL, the hole as its own ring', async () => {
     const dxf = await download('dxf');
-    const polys = parseDxf(dxf).entities.filter((e): e is Extract<DxfEntity, { kind: 'polyline' }> => e.kind === 'polyline' && e.layer === 'IFC-ANNOTATION-FILL');
+    const { entities } = parseDxf(dxf);
+    const polys = entities.filter((e): e is Extract<DxfEntity, { kind: 'polyline' }> => e.kind === 'polyline' && e.layer === 'IFC-ANNOTATION-FILL');
     assert.equal(polys.length, 4); // solid, hatched outer + hole, outline-only
     assert.ok(polys.every((p) => p.closed));
+    assert.ok(entities.some((e) => e.kind === 'text' && e.layer === 'IFC-ANNOTATION-TEXT' && e.text === 'Room label'));
+    assert.ok(entities.some((e) => e.kind === 'text' && e.layer === 'IFC-GRID' && e.text === 'A'));
+  });
+
+  it('keeps authored labels and grid tags on separate layers in both SVG layouts (#12771)', async () => {
+    for (const sheetEnabled of [false, true]) {
+      const svg = await download('svg', { sheetEnabled });
+      assert.match(svg, /<g id="annotation-text"[^>]*>\s*<text[^>]*>Room label<\/text>/);
+      assert.match(svg, /<g id="grid"[^>]*>[\s\S]*?<text[^>]*>A<\/text>/);
+    }
   });
 });

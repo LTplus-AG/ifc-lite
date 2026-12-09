@@ -2106,6 +2106,23 @@ describe('drawables outside the RTE eye envelope (#6128)', () => {
     });
 });
 
+it('#12979 prepares the lazy picker before allowing a direct snapshot commit', async () => {
+    const { renderer } = makeHarness();
+    renderer['pickerReady'] = true; // GPU setup completed, as it would after init().
+    const scene = renderer.getScene();
+    const device = renderer.getGPUDevice();
+    const pipeline = renderer.getPipeline();
+    assert.ok(device && pipeline);
+    const adoption = scene.adoptSceneSnapshot({
+        policy: scene.sceneSnapshotPolicy(), pieceCount: 0, paged: new Uint32Array(),
+        nextSplitId: 0, batches: [], sharedFrameOrigins: [], activeBuckets: [],
+    }, device, pipeline);
+    assert.ok(adoption);
+    assert.equal(scene.commitDirectSnapshot?.(adoption), false, 'a fresh renderer starts with no picker');
+    assert.equal(await renderer.prepareDirectSnapshotPicking(false), true);
+    assert.equal(scene.commitDirectSnapshot?.(adoption), true);
+});
+
 /**
  * Regression for #1901: an unhandled `AbortError` from `mapAsync` on every
  * click after the GPU device went away.

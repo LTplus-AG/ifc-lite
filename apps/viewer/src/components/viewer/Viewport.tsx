@@ -52,7 +52,7 @@ import { configureGpuInstancing, configureKeyedInstancing } from '../../utils/gp
 import { forgetAppliedRenderPaths, recordAppliedRendererOptions, viewportRendererOptions } from '../../utils/hugeGeometryConfig.js';
 import { unionEntityBounds, getThemeClearColor, hasPendingMeasurementState, type BoundingBox3D } from '../../utils/viewportUtils.js';
 import { registerAgentViewportHost } from '@/lib/agent-bridge/viewport-host';
-import { setGlobalCanvasRef, setGlobalRendererRef, clearGlobalRefs } from '../../hooks/useBCF.js';
+import { markGlobalRendererConfigured, setGlobalCanvasRef, setGlobalRendererRef, clearGlobalRefs } from '../../hooks/useBCF.js';
 import { installViewportDebugHooks, clearViewportDebugHooks } from '@/lib/viewport-debug-hooks';
 import { expandToGeometryBearingIds } from '../../utils/aggregation.js';
 import { hasNoRenderableTarget } from '@/lib/presentation/resolvePresentationIds';
@@ -66,6 +66,7 @@ import { useTouchControls, type TouchState } from './useTouchControls.js';
 import { useKeyboardControls } from './useKeyboardControls.js';
 import { useSpaceMouseControls } from './useSpaceMouseControls.js';
 import { useAnimationLoop, type SunShadowSettings } from './useAnimationLoop.js';
+import { visibleDirectSnapshotFit } from './sceneSnapshotOwnership.js';
 import { useGeometryStreaming } from './useGeometryStreaming.js';
 import { useModelAssetsSync } from './useModelAssetsSync.js';
 import { useRenderUpdates } from './useRenderUpdates.js';
@@ -612,7 +613,7 @@ export function Viewport({
 
     // Register refs for BCF hook access (snapshot capture, camera control)
     setGlobalCanvasRef(canvasRef);
-    setGlobalRendererRef(rendererRef);
+    setGlobalRendererRef(rendererRef, { awaitingConfiguration: true });
     const unregisterAgentViewport = registerAgentViewportHost({ canvas, renderer, getPickOptions });
 
     renderer.init().then(() => {
@@ -651,8 +652,12 @@ export function Viewport({
       if (isQuantizedEnabled()) {
         void renderer.enableQuantizedBatches({ deferUntilFirstFrame: true }).then((on) => {
           console.log(`[Viewport] quantized vertices ${on ? 'on (12B lattice)' : 'UNAVAILABLE (pipeline probe failed)'}`);
+        }, (err: unknown) => {
+          console.warn('[Viewport] quantized pipeline probe failed:', err);
         });
       }
+      // A snapshot may need to start the quantized probe before it can draw its first frame.
+      markGlobalRendererConfigured(renderer);
       // Read-only debug/e2e hooks, cleared on viewport teardown below.
       installViewportDebugHooks(renderer, () => ({ hiddenIds: hiddenEntitiesRef.current, isolatedIds: isolatedEntitiesRef.current }), () => annotationLineVertexCountRef.current);
       setIsInitialized(true);
@@ -768,12 +773,15 @@ export function Viewport({
       const centreZoom = createCentreSurfaceZoom(renderer, camera, canvas, getPickOptions);
       const zoomStep = (delta: number) => { centreZoom(delta); renderCurrent(); calculateScale(); };
       // Fit All: visible elements of shown models. Home (`elementVisibility` false): every element of shown models, untrimmed; hidden models never, flat or instanced.
-      const sceneFit = (elementVisibility: boolean) => fitAllBounds({ meshes: geometryRef.current ?? [], wholeScene: geometryBoundsRef.current,
-        typeOf: (id) => typeNameOfGlobalId(useViewerStore.getState(), id, ifcDataStoreRef.current),
-        instancedIds: rendererRef.current?.getScene().getInstancedEntityIds() ?? [], instancedDrawn: instancedPassDrawn(useViewerStore.getState()),
-        boundsOf: createRenderableBoundsLookup(), visibility: elementVisibility ? { hidden: hiddenEntitiesRef.current, isolated: isolatedEntitiesRef.current } : { hidden: new Set(), isolated: null },
-        captures: gaussianFitBox(rendererRef.current?.gaussianSplats.getBounds() ?? null),
-        inHiddenModel: hiddenModelIds(useViewerStore.getState().models.values()), untrimmed: !elementVisibility, noModelShown: noModelShown(useViewerStore.getState().models.values()) });
+      const sceneFit = (elementVisibility: boolean) => {
+        const directFit = visibleDirectSnapshotFit(renderer.getScene());
+        return fitAllBounds({ directSnapshotBounds: elementVisibility ? directFit?.fitBounds : directFit?.sceneBounds, meshes: geometryRef.current ?? [], wholeScene: geometryBoundsRef.current,
+          typeOf: (id) => typeNameOfGlobalId(useViewerStore.getState(), id, ifcDataStoreRef.current),
+          instancedIds: rendererRef.current?.getScene().getInstancedEntityIds() ?? [], instancedDrawn: instancedPassDrawn(useViewerStore.getState()),
+          boundsOf: createRenderableBoundsLookup(), visibility: elementVisibility ? { hidden: hiddenEntitiesRef.current, isolated: isolatedEntitiesRef.current } : { hidden: new Set(), isolated: null },
+          captures: gaussianFitBox(rendererRef.current?.gaussianSplats.getBounds() ?? null),
+          inHiddenModel: hiddenModelIds(useViewerStore.getState().models.values()), untrimmed: !elementVisibility, noModelShown: noModelShown(useViewerStore.getState().models.values()) });
+      };
       // Register camera callbacks for ViewCube and other controls
       setCameraCallbacks({
         setPresetView: (view) => {

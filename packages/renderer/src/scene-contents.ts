@@ -97,7 +97,7 @@ export interface SceneContents {
   /** Attach the source meshes with no upload. False: the adoption is gone or they do not match, so nothing adopted remains. */
   hydrateSceneSnapshot(adoption: object, meshes: readonly MeshData[]): boolean;
   abandonSceneSnapshot(adoption: object): void;
-  /** Commit an adopted GPU-only snapshot so it survives federated rebuilds and supports visibility toggles. */
+  /** Commit a complete, pickable GPU-only snapshot. On refusal, the caller must abandon or hydrate the adoption. */
   commitDirectSnapshot?(adoption: object, modelIndex?: number): boolean;
   hasDirectSnapshot?(): boolean;
   setDirectSnapshotHidden?(hidden: boolean): boolean;

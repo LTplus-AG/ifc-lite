@@ -17,6 +17,9 @@ import type { Renderer, SceneContents } from '@ifc-lite/renderer';
 import type { MeshData } from '@ifc-lite/geometry';
 import { captureCameraFit, type Bounds, type CameraFitSnapshot } from './streamingBounds.js';
 import { noteSceneGeometry } from '@/lib/released-mesh-provenance';
+import { getGlobalRenderer, subscribeGlobalRenderer } from '@/lib/renderer-ref';
+import { clearSnapshotTypeIndex } from './snapshot-type-index.js';
+import { useViewerStore } from '@/store';
 
 /** The framing a snapshot was finalized under. */
 export interface SnapshotCameraFit {
@@ -25,9 +28,23 @@ export interface SnapshotCameraFit {
   orbitAnchorBounds: Bounds | null;
 }
 
+interface DirectSnapshotOwner {
+  modelId: string;
+  adoption: object;
+  fit: SnapshotCameraFit;
+  typeToken: object;
+  registeredInStore: boolean;
+  initialGen: number;
+  renderer: Renderer | null;
+  fittedViews: WeakSet<MutableRefObject<boolean>>;
+  unsubscribe: () => void;
+  unsubRenderer: () => void;
+}
+
 let pending: { adoption: object; fit: SnapshotCameraFit | null; requeueShards: () => void; trace: LoadTrace; committedShards: () => void } | null = null;
 let finalFitBounds: Bounds | null = null;
 let modelArrivalPending = false;
+let directSnapshotOwner: DirectSnapshotOwner | null = null;
 
 /**
  * What a snapshot's bytes depend on: the renderer's policy. Its batches hold
@@ -106,6 +123,130 @@ export function adoptedSceneOutlivesEmptyGeometry(scene: SnapshotScene): boolean
   return false;
 }
 
+/** True while a direct snapshot owns empty flat geometry. Seed each viewport's
+ * fit once, so a later federated model can reset and widen those bounds. */
+export function directSnapshotOutlivesEmptyGeometry(
+  scene: Pick<SceneContents, 'hasDirectSnapshot'>,
+  refs?: { geometryBoundsRef: MutableRefObject<Bounds>; cameraFittedRef: MutableRefObject<boolean>; finalBoundsRefittedRef: MutableRefObject<boolean> },
+): boolean {
+  if (!directSnapshotOwner || !scene.hasDirectSnapshot?.()) return false;
+  if (refs && !directSnapshotOwner.fittedViews.has(refs.cameraFittedRef)) {
+    directSnapshotOwner.fittedViews.add(refs.cameraFittedRef);
+    refs.geometryBoundsRef.current = directSnapshotOwner.fit.fitBounds;
+    refs.cameraFittedRef.current = true;
+    refs.finalBoundsRefittedRef.current = true;
+  }
+  return true;
+}
+
+/** The primary direct snapshot's bounds, if its geometry is visible. */
+export function visibleDirectSnapshotFit(scene: Pick<SceneContents, 'hasDirectSnapshot'>): SnapshotCameraFit | null {
+  if (!directSnapshotOwner || !scene.hasDirectSnapshot?.()) return null;
+  const model = useViewerStore.getState().models.get(directSnapshotOwner.modelId);
+  return model?.visible === false ? null : directSnapshotOwner.fit;
+}
+
+/** Restore the surviving snapshot's fit and clipping extents after removing the rest of the federation. */
+export function restoreDirectSnapshotBounds(renderer: Renderer, geometryBoundsRef: MutableRefObject<Bounds>): void {
+  if (!directSnapshotOwner || !renderer.getScene().hasDirectSnapshot?.()) return;
+  const { fit } = directSnapshotOwner;
+  geometryBoundsRef.current = fit.fitBounds;
+  noteFinalFitBounds(fit.fitBounds);
+  fitCameraToSnapshot(renderer, fit, true);
+}
+
+/** True while a committed GPU-only OPFS snapshot is still owned by an active model in the store. */
+export function hasActiveDirectSnapshotOwner(): boolean {
+  return directSnapshotOwner !== null;
+}
+
+/**
+ * Bind a committed GPU-only OPFS snapshot to its owning `modelId`: toggles GPU
+ * visibility on `model.visible` changes and clears `typeToken` + GPU buffers
+ * automatically on `removeModel(modelId)` or `clearAllModels()`.
+ */
+export function registerDirectSnapshotOwner(params: {
+  modelId: string;
+  adoption: object;
+  fit: SnapshotCameraFit;
+  typeToken: object;
+}): void {
+  clearDirectSnapshotOwner({ keepGpu: true });
+  const initialState = useViewerStore.getState();
+  const existingModel = initialState.models.get(params.modelId);
+  const registeredInStore = existingModel !== undefined;
+  modelArrivalPending = !registeredInStore;
+  finalFitBounds = params.fit.fitBounds;
+  const syncHidden = (r: ReturnType<typeof getGlobalRenderer>, hidden: boolean) => {
+    if (r?.getScene().setDirectSnapshotHidden?.(hidden)) r.requestRender();
+  };
+  const ownerRenderer = getGlobalRenderer();
+  syncHidden(ownerRenderer, existingModel ? !existingModel.visible : false);
+  const owner: DirectSnapshotOwner = {
+    modelId: params.modelId,
+    adoption: params.adoption,
+    fit: params.fit,
+    typeToken: params.typeToken,
+    registeredInStore,
+    initialGen: initialState.analysisRunGeneration,
+    renderer: ownerRenderer,
+    fittedViews: new WeakSet(),
+    unsubscribe: () => {},
+    unsubRenderer: () => {},
+  };
+  owner.unsubRenderer = subscribeGlobalRenderer(() => {
+    if (directSnapshotOwner !== owner) { owner.unsubRenderer(); return; }
+    const current = getGlobalRenderer();
+    if (!owner.renderer && current) {
+      owner.renderer = current;
+      const model = useViewerStore.getState().models.get(owner.modelId);
+      syncHidden(current, model ? !model.visible : false);
+      return;
+    }
+    if (owner.renderer && current !== owner.renderer) {
+      clearDirectSnapshotOwner({ modelId: owner.modelId, keepGpu: true });
+    }
+  });
+  owner.unsubscribe = useViewerStore.subscribe((state, prevState) => {
+    if (directSnapshotOwner !== owner) { owner.unsubscribe(); return; }
+    const model = state.models.get(owner.modelId);
+    if (model) {
+      owner.registeredInStore = true;
+      const renderer = getGlobalRenderer();
+      if (renderer?.getScene().setDirectSnapshotHidden?.(!model.visible)) {
+        renderer.requestRender();
+      }
+    } else if (
+      owner.registeredInStore
+      || state.analysisRunGeneration !== owner.initialGen
+      || (state.models !== prevState.models && state.models.size === 0)
+    ) {
+      clearDirectSnapshotOwner({ modelId: owner.modelId });
+    }
+  });
+  directSnapshotOwner = owner;
+}
+
+/** Release direct OPFS snapshot ownership, clearing its `typeToken` and (unless `keepGpu`) GPU batches. */
+export function clearDirectSnapshotOwner(options?: { modelId?: string; keepGpu?: boolean }): void {
+  const owner = directSnapshotOwner;
+  if (!owner) return;
+  if (options?.modelId !== undefined && owner.modelId !== options.modelId) return;
+  directSnapshotOwner = null;
+  modelArrivalPending = false;
+  if (finalFitBounds === owner.fit.fitBounds) finalFitBounds = null;
+  owner.unsubscribe();
+  owner.unsubRenderer();
+  clearSnapshotTypeIndex(owner.typeToken);
+  if (!options?.keepGpu) {
+    const renderer = getGlobalRenderer();
+    if (renderer?.getScene().hasDirectSnapshot?.()) {
+      renderer.getScene().clearDirectSnapshot?.();
+      renderer.requestRender();
+    }
+  }
+}
+
 /**
  * The hydrated model registers after its geometry syncs. That is the snapshot's
  * own model, not one added to a federation, so it must not refit the camera:
@@ -124,6 +265,26 @@ interface OwnershipRefs {
   finalBoundsRefittedRef: MutableRefObject<boolean>;
   geometryBoundsRef: MutableRefObject<Bounds>;
   cameraSnapshotRef: MutableRefObject<CameraFitSnapshot | null>;
+}
+
+/** Default fit bounds used when the viewport clears or begins fitting new geometry. */
+export const DEFAULT_STREAMING_BOUNDS: Bounds = {
+  min: { x: -100, y: -100, z: -100 },
+  max: { x: 100, y: 100, z: 100 },
+};
+
+/** Reset fit bookkeeping for a new flat batch while preserving a direct snapshot's camera. */
+export function resetFitForNewGeometry(
+  renderer: Pick<Renderer, 'getCamera'>,
+  refs: Pick<OwnershipRefs, 'cameraFittedRef' | 'finalBoundsRefittedRef' | 'cameraSnapshotRef' | 'geometryBoundsRef'>,
+): void {
+  refs.cameraFittedRef.current = false;
+  refs.finalBoundsRefittedRef.current = false;
+  refs.cameraSnapshotRef.current = null;
+  if (!hasActiveDirectSnapshotOwner()) {
+    renderer.getCamera().reset();
+    refs.geometryBoundsRef.current = { ...DEFAULT_STREAMING_BOUNDS };
+  }
 }
 
 /** A cold load's capture, waiting for its first piece; see {@link setPendingColdCapture}. */

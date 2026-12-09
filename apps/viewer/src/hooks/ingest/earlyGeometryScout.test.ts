@@ -25,7 +25,7 @@ import {
 import { installEarlyGeometryScout, startEarlyGeometryScout } from './earlyGeometryScout.js';
 
 const SCOUT_BOUNDS = { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 0 } };
-const SCOUT_FIT = { bounds: SCOUT_BOUNDS, cameraSnapshot: { px: 8, py: 0, pz: 0, tx: 1, ty: 0, tz: 0 } };
+const SCOUT_FIT = { bounds: SCOUT_BOUNDS, cameraSnapshot: { px: 8, py: 0, pz: 0, tx: 1, ty: 0, tz: 0, projection: 'perspective' as const, orthoSize: null } };
 
 function makeMesh(expressId: number): MeshData {
   return {
@@ -211,7 +211,7 @@ describe('beginEarlyGeometryScout', () => {
         getCamera: () => ({
           reset() {}, setSceneBounds() {},
           fitBoundsAdaptive() { position.x = 8; target.x = 1; },
-          getPosition: () => position, getTarget: () => target,
+          getPosition: () => position, getTarget: () => target, getProjectionMode: () => 'perspective',
         }),
         clearCaches: () => {},
         requestRender: () => {},

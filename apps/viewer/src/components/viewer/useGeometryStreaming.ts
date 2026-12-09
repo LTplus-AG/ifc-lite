@@ -31,7 +31,7 @@ import { createRobustFitBoundsAccumulator } from './robustFitBoundsAccumulator.j
 import { placeNewMeshesAtCurrentLevel } from '@/lib/level-arrival';
 import { useColorOverlaySync } from './useColorOverlaySync.js';
 import { useMeshEditDrain } from './useMeshEditDrain.js';
-import { clearGpuScoutOwnership, getPrimaryLoadEpoch, hasDirectUploadedScout, hasGpuScoutOwner, isProvisionalScoutGeometry, notifyGeometryUploadedToGpu, takeAuthoritativeScoutReplacement, takeScoutDirectUpload } from '@/hooks/ingest/earlyScoutSlot';
+import { clearGpuScoutOwnership, getPrimaryLoadEpoch, hasDirectUploadedScout, hasGpuScoutOwner, isProvisionalScoutGeometry, notifyGeometryUploadedToGpu, recordProvisionalScoutFit, takeAuthoritativeScoutReplacement, takeScoutDirectUpload } from '@/hooks/ingest/earlyScoutSlot';
 import { invalidateLandXmlGpuOwnershipAfterSceneClear, takeLandXmlGpuUploaded } from '../../hooks/ingest/landXmlGpuOwnership.js';
 import { adoptedSceneOutlivesEmptyGeometry, noteFinalFitBounds, takeSceneSnapshotGeometry, takeSnapshotModelArrival } from './sceneSnapshotOwnership.js';
 import { captureCameraFit, computeBounds, userMovedCamera, withoutIds, type Bounds, type CameraFitSnapshot } from './streamingBounds.js';
@@ -280,7 +280,9 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
     if (isCleared && adoptedSceneOutlivesEmptyGeometry(scene)) return;
     const authoritativeScoutReplace = currentLength > 0 ? takeAuthoritativeScoutReplacement() : null;
     const isProvisionalScout = currentLength > 0 && isProvisionalScoutGeometry(geometry);
-    if ((isNewFile || authoritativeScoutReplace) && !isProvisionalScout && takeSceneSnapshotGeometry(geometry, modelCount, renderer, { lastGeometryLengthRef, lastGeometryRef, cameraFittedRef, finalBoundsRefittedRef, geometryBoundsRef, cameraSnapshotRef }, isStreaming)) {
+    const fit = authoritativeScoutReplace?.fit;
+    const keepScoutFit = fit && userMovedCamera(renderer, fit.cameraSnapshot) ? fit : null;
+    if ((isNewFile || authoritativeScoutReplace) && !isProvisionalScout && takeSceneSnapshotGeometry(geometry, modelCount, renderer, { lastGeometryLengthRef, lastGeometryRef, cameraFittedRef, finalBoundsRefittedRef, geometryBoundsRef, cameraSnapshotRef }, isStreaming, keepScoutFit !== null)) {
       clearGpuScoutOwnership();
       if (!isStreaming) completeAfterReleasedReplays(() => scene.setTriangleCountReplayComplete?.(true));
       return;
@@ -302,8 +304,6 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
     }
 
     if (isNewFile) {
-      const fit = authoritativeScoutReplace?.fit;
-      const keepScoutFit = fit && userMovedCamera(renderer, fit.cameraSnapshot) ? fit : null;
       clearGpuScoutOwnership();
       traceGeometrySync(`new file currentLength=${currentLength} lastLength=${lastLength} releaseAfterFinalize=${releaseGeometryAfterFinalize}`);
       reshapeSceneKeepingPresentInstanced(scene, presentInstancedModelIndices, geometry, appearanceSourceGeometry);
@@ -321,7 +321,7 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
       invalidateLandXmlGpuOwnershipAfterSceneClear();
       scene.setEphemeralStreamingMode(releaseGeometryAfterFinalize);
       processedMeshIdsRef.current.clear(); robustFitAccRef.current.reset();
-      if (authoritativeScoutReplace && !userMovedCamera(renderer, cameraSnapshotRef.current)) cameraFittedRef.current = false;
+      if (authoritativeScoutReplace && !keepScoutFit && !userMovedCamera(renderer, cameraSnapshotRef.current)) cameraFittedRef.current = false;
       lastGeometryLengthRef.current = 0; lastGeometryRef.current = geometry;
     } else if (currentLength === lastLength) {
       // Completion can arrive with unchanged length after the last streaming
@@ -519,6 +519,7 @@ export function useGeometryStreaming(params: UseGeometryStreamingParams): void {
         renderer.getCamera().setSceneBounds(sceneBoundsFull ?? geometryBoundsRef.current);
         renderer.getCamera().setOrbitAnchorBounds(robustEarly);
         cameraSnapshotRef.current = captureCameraFit(renderer.getCamera());
+        if (isProvisionalScout) recordProvisionalScoutFit(geometry, { bounds: geometryBoundsRef.current, cameraSnapshot: cameraSnapshotRef.current });
         if (lastFitPolicyKindRef.current === 'linear' && !linearFitHintShown) {
           linearFitHintShown = true;
           toast.info('Linear infrastructure — pan along the alignment, or select an element and press F to zoom in');

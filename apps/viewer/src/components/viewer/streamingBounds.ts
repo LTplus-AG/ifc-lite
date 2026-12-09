@@ -4,7 +4,7 @@
 
 /** Bounds helpers for `useGeometryStreaming`'s camera fit (moved out of the hook). */
 
-import type { Renderer } from '@ifc-lite/renderer';
+import type { ProjectionMode, Renderer } from '@ifc-lite/renderer';
 import type { MeshData } from '@ifc-lite/geometry';
 import { NORMAL_COORD_THRESHOLD_M } from '@ifc-lite/geometry';
 
@@ -14,11 +14,17 @@ import { NORMAL_COORD_THRESHOLD_M } from '@ifc-lite/geometry';
 const MAX_VALID_COORD = NORMAL_COORD_THRESHOLD_M;
 
 export type Bounds = { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } };
-export type CameraFitSnapshot = { px: number; py: number; pz: number; tx: number; ty: number; tz: number };
+export type CameraFitSnapshot = {
+  px: number; py: number; pz: number; tx: number; ty: number; tz: number;
+  projection: ProjectionMode;
+  orthoSize: number | null;
+};
 
 export function captureCameraFit(camera: ReturnType<Renderer['getCamera']>): CameraFitSnapshot {
   const pos = camera.getPosition(), target = camera.getTarget();
-  return { px: pos.x, py: pos.y, pz: pos.z, tx: target.x, ty: target.y, tz: target.z };
+  const projection = camera.getProjectionMode();
+  return { px: pos.x, py: pos.y, pz: pos.z, tx: target.x, ty: target.y, tz: target.z,
+    projection, orthoSize: projection === 'orthographic' ? camera.getOrthoSize() : null };
 }
 
 export function computeBounds(meshes: MeshData[]): Bounds | null {
@@ -54,8 +60,10 @@ export function userMovedCamera(
   snapshot: CameraFitSnapshot | null,
 ): boolean {
   if (!snapshot) return false;
-  const pos = renderer.getCamera().getPosition();
-  const tgt = renderer.getCamera().getTarget();
+  const camera = renderer.getCamera();
+  if (camera.getProjectionMode() !== snapshot.projection) return true;
+  if (snapshot.orthoSize !== null && camera.getOrthoSize() !== snapshot.orthoSize) return true;
+  const pos = camera.getPosition(), tgt = camera.getTarget();
   const EPS = 0.5;
   return (
     Math.abs(pos.x - snapshot.px) > EPS || Math.abs(pos.y - snapshot.py) > EPS || Math.abs(pos.z - snapshot.pz) > EPS ||

@@ -97,6 +97,8 @@ export function setAuthoritativeScoutReplacement(pending: boolean, owner?: objec
   authoritativeReplacement = pending ? { fit } : null;
 }
 
+export function peekAuthoritativeScoutFit(): ScoutFit | null { return authoritativeReplacement?.fit ?? null; }
+
 export function takeAuthoritativeScoutReplacement(): typeof authoritativeReplacement {
   const replacement = authoritativeReplacement;
   authoritativeReplacement = null;
@@ -106,6 +108,11 @@ export function takeAuthoritativeScoutReplacement(): typeof authoritativeReplace
 export function setDirectUploadedScout(owner: object, meshes: readonly MeshData[], fit: ScoutFit): void {
   directUploadedScout = { owner, meshes };
   gpuScout = { owner, fit };
+}
+
+/** Record the fit when the viewport uploads the scout through the store. */
+export function recordProvisionalScoutFit(geometry: readonly MeshData[], fit: ScoutFit): void {
+  if (provisionalSlot && sameMeshList(geometry, provisionalSlot.meshes)) gpuScout = { owner: provisionalSlot.owner, fit };
 }
 
 export function hasDirectUploadedScout(): boolean { return directUploadedScout !== null; }

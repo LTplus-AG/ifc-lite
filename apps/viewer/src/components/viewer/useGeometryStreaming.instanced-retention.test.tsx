@@ -134,6 +134,7 @@ function fakeCamera() {
     fitBoundsAdaptive: () => ({ kind: 'compact' as const }),
     getPosition: () => ({ x: 0, y: 0, z: 0 }),
     getTarget: () => ({ x: 0, y: 0, z: 0 }),
+    getProjectionMode: () => 'perspective' as const,
     setSceneBounds: () => {},
     setOrbitAnchorBounds: () => {},
     reset: () => {},

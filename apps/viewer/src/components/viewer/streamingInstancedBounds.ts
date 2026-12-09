@@ -6,7 +6,7 @@ import type { MutableRefObject } from 'react';
 import type { Renderer } from '@ifc-lite/renderer';
 import { activeLoadTrace, tracePhaseOnce } from '@/lib/perf/activeLoadTrace';
 import { robustFitBoundsFull } from './robustFitBoundsAccumulator.js';
-import { userMovedCamera, type Bounds } from './streamingBounds.js';
+import { captureCameraFit, userMovedCamera, type Bounds } from './streamingBounds.js';
 
 interface FitParams {
   renderer: Renderer;
@@ -47,8 +47,7 @@ export function fitInstanceOnlyBounds(p: FitParams): void {
     const short = Math.min(canvas?.clientHeight ?? 0, canvas?.clientWidth ?? 0);
     const policy = camera.fitBoundsAdaptive(fit, { viewportShortPx: short > 0 ? short : undefined });
     p.lastFitPolicyKindRef.current = policy.kind;
-    const pos = camera.getPosition(), target = camera.getTarget();
-    p.cameraSnapshotRef.current = { px: pos.x, py: pos.y, pz: pos.z, tx: target.x, ty: target.y, tz: target.z };
+    p.cameraSnapshotRef.current = captureCameraFit(camera);
   }
   camera.setSceneBounds(bounds.full);
   camera.setOrbitAnchorBounds(bounds.robust);

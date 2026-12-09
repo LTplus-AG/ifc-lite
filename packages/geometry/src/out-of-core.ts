@@ -59,7 +59,6 @@ export interface SparseSourceApi {
 }
 
 export const SPARSE_FULL_CLOSURE = 0xffff_ffff;
-const CLOSURE_BUDGET_CHUNK = 1024; // ids installed between `maxBytes` checks in a budgeted `ensureSparseClosure`
 
 /** Row of `id` in the ascending `ids` column, or -1. */
 export function findIndexRow(ids: Uint32Array, id: number): number {
@@ -320,8 +319,9 @@ export function installSparseIds(
 
 /**
  * Install the reference closure of `roots` into the wasm sparse arena. Returns
- * once nothing reachable is missing, or, with `maxBytes`, once that many bytes
- * were read (checked per `CLOSURE_BUDGET_CHUNK` ids; the rest stays uninstalled).
+ * once nothing reachable is missing, or, with `maxBytes` (default read plan),
+ * at the first missing record whose indexed length would exceed it: that
+ * record and the rest stay uninstalled, for the caller to retry or refuse.
  */
 export function ensureSparseClosure(
   api: SparseSourceApi,
@@ -358,9 +358,18 @@ export function ensureSparseClosure(
         stats.records += read.spans.length / 3;
       }
       if (absent.length > 0) api.sparseMarkAbsent(absent);
+    } else if (maxBytes === Infinity) {
+      installSparseIds(api, source, index, missing, stats, scratch);
     } else {
-      const step = maxBytes === Infinity ? missing.length : CLOSURE_BUDGET_CHUNK;
-      for (let i = 0; i < missing.length && stats.bytesRead - startBytes < maxBytes; i += step) installSparseIds(api, source, index, missing.subarray(i, i + step), stats, scratch);
+      let allowance = maxBytes - (stats.bytesRead - startBytes), fit = 0;
+      for (; fit < missing.length; fit++) {
+        const row = findIndexRow(index.ids, missing[fit]);
+        const len = row < 0 ? 0 : index.lengths[row]; // an absent id costs nothing: installSparseIds marks it
+        if (len > allowance) break;
+        allowance -= len;
+      }
+      installSparseIds(api, source, index, missing.subarray(0, fit), stats, scratch);
+      if (fit < missing.length) return;
     }
     walk = missing;
   }

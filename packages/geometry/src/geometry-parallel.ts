@@ -48,7 +48,7 @@ import { mergeShardStyleSlices, type MergedShardStyles, type StylesSlice } from 
 // (and vice versa) instead of fetching the same binary a second time.
 import { compileSharedWasmModule } from './wasm-shared-module.js';
 import { stitchShards, type ShardColumns } from './shard-stitch.js';
-import { PoolSetupBroadcast, holdsPoolUntilPrepassEnds } from './prepass-overlap-gate.js'; // #10264
+import { PoolSetupBroadcast, holdsPoolUntilPrepassEnds, prepareWholeFileFallback } from './prepass-overlap-gate.js'; // #10264
 import { NOOP_LOAD_TRACE, accountWorkerMessages, countCopy, enableWorkerTrace, isTraceSpansMessage } from '@ifc-lite/load-trace';
 import { resolveRtcFrame } from './rtc-frame.js';
 import {
@@ -244,7 +244,7 @@ export async function* processParallel(
   function onSparseFacts(evt: Record<string, unknown>, attachSource = false): void {
     const restartWholeFile = sparsePrepassActive && typeof evt.unsupported === 'string';
     sparsePrepassActive = false;
-    const finish = () => { sparse?.offerFacts(evt); if (restartWholeFile) startPrepass(false); };
+    const finish = () => { if (restartWholeFile) wholeFileFallback(); sparse?.offerFacts(evt); if (restartWholeFile) startPrepass(false); };
     if (typeof evt.unsupported === 'string' && !sharedBuffer && fileSource) ensureSharedBuffer(finish, attachSource); else finish();
   }
   const shardResults: (ShardColumns | null)[] = [];
@@ -287,7 +287,6 @@ export async function* processParallel(
   const keyToWorker = new Map<number, number>();
   const affinityState = { keyUses: new Map<number, number>(), workerJobs: [] as number[] };
   let nextAffinityWorker = 0;
-
 
   // Per-worker first-batch timestamps (filled lazily so we don't need
   // workerCount at this point). The closure indexes by workerIndex.
@@ -483,6 +482,7 @@ export async function* processParallel(
     sparse ? sparse.budgetBytes / (1024 * 1024) : undefined,
   );
   const workerCount = workerCountResult.count;
+  const wholeFileFallback = () => { const n = prepareWholeFileFallback(workers, setupLog, sourceTotalBytes, planLoadWorkerCount(fileSizeMB, options?.workerCountOverride).count, (w) => terminateWorkerQuietly(w, 'process worker (whole-file fallback)')); if (n > 0) console.log(`[stream][ooc] whole-file fallback: pool trimmed to ${workers.length} workers`); };
 
   // Await the ONE shared compile (started up-front) so every worker instantiates
   // the SAME module via `initSync` instead of recompiling the binary N+1 times.
@@ -681,7 +681,7 @@ export async function* processParallel(
         return;
       }
       if (sparse && sparse.refused === null) {
-        sparseWorkQueue ??= createSparseLocalityQueue(workers.length, postChunk, sendStreamEnd);
+        sparseWorkQueue ??= createSparseLocalityQueue(workers.length, postChunk, sendStreamEnd, (err) => { workerError ??= new Error(`Failed to dispatch jobs chunk: ${err instanceof Error ? err.message : String(err)}`); wake(); });
         sparseWorkQueue.enqueue(jobs);
         return;
       }
@@ -863,7 +863,7 @@ export async function* processParallel(
         broadcastSetup((w) => w.postMessage({ type: 'set-source-buffer' as const, sharedBuffer: sab }));
       }
       onReady(sab);
-    }, (err) => { if (!aborted) { prepassError = err; prepassDone = true; wake(); } }, (sab) => { if (!aborted) options?.onBlockedSource?.(sab, undefined); });
+    }, (err) => { if (!aborted) { prepassError = err; prepassDone = true; wake(); } }, (sab) => { if (!aborted) options?.onBlockedSource?.(sab, undefined); }, () => aborted);
   };
   const onAllShardsReceived = () => {
     // A late straggler shard result may land after the #4902 bound already fell back.

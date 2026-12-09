@@ -29,23 +29,25 @@ function makeJobs(count: number, idBase = 1): Uint32Array {
 
 describe('createSparseLocalityQueue', () => {
   it('interleaves small first-wave chunks immediately across workers', () => {
-    const sent: Array<{ worker: number; ids: number[] }> = [];
+    const sent: Array<{ worker: number; jobs: number[][] }> = [];
     let drained = 0;
     const queue = createSparseLocalityQueue(
       3,
       (worker, sub) => {
-        const ids: number[] = [];
-        for (let i = 0; i < sub.length; i += 3) ids.push(sub[i]);
-        sent.push({ worker, ids });
+        const jobs: number[][] = [];
+        for (let i = 0; i < sub.length; i += 3) jobs.push([sub[i], sub[i + 1], sub[i + 2]]);
+        sent.push({ worker, jobs });
       },
       () => { drained++; },
     );
 
     queue.enqueue(makeJobs(7, 10));
+    // Whole [id, start, end] triples: a loop that wrote a start into an end slot would keep the ids right.
+    const job = (id: number) => [id, (id - 10) * 32, (id - 10) * 32 + 24];
     expect(sent).toEqual([
-      { worker: 0, ids: [10, 13, 16] },
-      { worker: 1, ids: [11, 14] },
-      { worker: 2, ids: [12, 15] },
+      { worker: 0, jobs: [job(10), job(13), job(16)] },
+      { worker: 1, jobs: [job(11), job(14)] },
+      { worker: 2, jobs: [job(12), job(15)] },
     ]);
     expect(queue.deferStreamEnd()).toBe(false);
     expect(drained).toBe(0);
@@ -58,9 +60,14 @@ describe('createSparseLocalityQueue', () => {
       2,
       (worker, sub) => {
         sent.push({ worker, firstId: sub[0], count: sub.length / 3 });
+        // Every payload triple is the job's own, refills included.
+        for (let i = 0; i < sub.length; i += 3) {
+          if (sub[i + 1] !== (sub[i] - 1) * 32 || sub[i + 2] !== (sub[i] - 1) * 32 + 24) badTriples.push(sub[i]);
+        }
       },
       () => { drained++; },
     );
+    const badTriples: number[] = [];
 
     // 2,600 jobs -> 6 contiguous slices: 512, 512, 512, 512, 512, 40.
     // With 2 workers and max 2 in flight per worker, first 4 slices go out immediately.
@@ -89,6 +96,7 @@ describe('createSparseLocalityQueue', () => {
     queue.onSliceDone(0);
     queue.onSliceDone(1);
     expect(drained).toBe(1);
+    expect(badTriples).toEqual([]);
   });
 
   it('recovers without stalling when hung-job replacement skips a slice and replays 0 slices', () => {
@@ -138,6 +146,23 @@ describe('createSparseLocalityQueue', () => {
     queue.onSliceDone(0);
     expect(sent).toHaveLength(5);
     expect(sent[4]).toEqual({ worker: 0, firstId: 2049 });
+  });
+
+  it('routes a refill post failure to onPostError instead of throwing out of onSliceDone', () => {
+    let posts = 0;
+    const errors: unknown[] = [];
+    const queue = createSparseLocalityQueue(
+      2,
+      () => { if (++posts > 4) throw new Error('worker gone'); },
+      () => {},
+      (err) => { errors.push(err); },
+    );
+
+    queue.enqueue(makeJobs(2560, 1));
+    expect(posts).toBe(4);
+    expect(() => queue.onSliceDone(0)).not.toThrow();
+    expect(errors).toHaveLength(1);
+    expect((errors[0] as Error).message).toBe('worker gone');
   });
 });
 
@@ -189,6 +214,20 @@ describe('unpackShardResultMessage and runWithMaterializedSab', () => {
     });
     expect(new Uint8Array(gotAsync)).toEqual(payload);
     expect(materialized).toEqual([gotAsync]); // the host gets the SAB it can parse instead of reading the file again
+
+    // An onSab throw (e.g. a set-source-buffer post) reaches onError instead of an unhandled rejection.
+    const thrown = await new Promise<Error>((resolve) => {
+      runWithMaterializedSab(file, null, () => { throw new Error('post failed'); }, resolve);
+    });
+    expect(thrown.message).toBe('post failed');
+
+    // A cancelled load stops before reading and calls neither callback.
+    const slice = vi.spyOn(file, 'slice');
+    const calls: string[] = [];
+    runWithMaterializedSab(file, null, () => calls.push('sab'), () => calls.push('error'), undefined, () => true);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(slice).not.toHaveBeenCalled();
+    expect(calls).toEqual([]);
   });
 
   it('dispatchWorkerShardScans returns actual shard count when fileRanges has fewer shards than workers', () => {
@@ -717,6 +756,7 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
     const created: Array<{ received: Msg[]; onmessage: ((e: { data: unknown }) => void) | null; terminate: ReturnType<typeof vi.fn> }> = [];
     const shared = new SharedArrayBuffer(10 * 1024 * 1024);
     const decisions: boolean[] = [];
+    let refusalsEmitted = 0;
 
     vi.stubGlobal('Worker', vi.fn().mockImplementation(function () {
       const worker = {
@@ -739,6 +779,7 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
               emit({ type: 'meta', unitScale: 1, rtcOffset: new Float64Array([0, 0, 0]), needsShift: false });
               emit({ type: 'entity-index', ids: Uint32Array.of(1), starts: Uint32Array.of(0), lengths: Uint32Array.of(4) });
               if (message.emitSparseFacts) {
+                refusalsEmitted++;
                 emit({ type: 'sparse-facts', unsupported: 'annotation fill areas', preamble: new Uint8Array(0), inverseTargets: new Uint32Array(0), inverseReferrers: new Uint32Array(0) });
               }
               emit({ type: 'styles', styleIds: new Uint32Array(0), styleColors: new Uint8Array(0), voidKeys: new Uint32Array(0), voidCounts: new Uint32Array(0), voidValues: new Uint32Array(0) });
@@ -763,6 +804,10 @@ describe('processParallel file-backed OOC fallback ordering and hung-job range r
     }
 
     const sent = created.flatMap((w) => w.received.map((m) => m.type));
+    // The refusal must really happen: the serial pre-pass asked for sparse facts and the mock refused them.
+    const prepasses = created.flatMap((w) => w.received.filter((m) => m.type === 'prepass-streaming'));
+    expect(prepasses[0]?.emitSparseFacts).toBe(true);
+    expect(refusalsEmitted).toBe(1);
     expect(decisions).toEqual([false]);
     expect(sent).not.toContain('set-sparse-source');
     expect(sent).toContain('set-entity-index');

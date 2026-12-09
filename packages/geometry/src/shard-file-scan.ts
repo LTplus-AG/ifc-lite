@@ -185,6 +185,8 @@ export async function scanFileShard(
       if (scanFrom >= readFrom) {
         const win = raw.subarray(scanFrom - readFrom, readTo - readFrom);
         const shard = api.scanEntityIndexShard(win, scanCursor - scanFrom, blockEnd - scanFrom, true);
+        // At EOF a malformed record refuses the window, as it does mid-file (isWindowScanComplete).
+        if (readTo === fileSize && shard.malformedStarts?.length) return null;
         if (readTo === fileSize || isWindowScanComplete(win, shard, scanCursor - scanFrom)) {
           confirmed = rebaseShardColumns(shard, scanFrom);
         }
@@ -198,6 +200,7 @@ export async function scanFileShard(
           const retryTo = Math.min(fileSize, blockEnd + margin);
           const win = await readRange(scanFrom, retryTo);
           const shard = api.scanEntityIndexShard(win, scanCursor - scanFrom, blockEnd - scanFrom, true);
+          if (retryTo === fileSize && shard.malformedStarts?.length) return null;
           if (retryTo === fileSize || isWindowScanComplete(win, shard, scanCursor - scanFrom)) {
             confirmed = rebaseShardColumns(shard, scanFrom);
             break;

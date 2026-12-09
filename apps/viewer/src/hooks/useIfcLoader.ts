@@ -72,10 +72,7 @@ import {
   calculateStoreyHeights,
 } from '../utils/localParsingUtils.js';
 import { applyColorUpdatesToMeshes } from './meshColorUpdates.js';
-// Cache hook
 import { useIfcCache, getCached, deleteCached } from './useIfcCache.js';
-
-// Server hook
 import { useIfcServer } from './useIfcServer.js';
 import { handleServerLoadAttempt } from './ingest/serverLoadAttempt.js';
 import { normalizedProcessedModel, type ModelLoadSource } from './ingest/processedModel.js';
@@ -120,7 +117,7 @@ import { classifyLoadError, errorCaptureProps, type LoadErrorKind } from '../lib
 import { formatLoadError } from '../lib/load-error-message.js';
 import { beginResumableLoad, noteStaleDeploymentLoadFailure } from '@/lib/reload-resume'; import { captureReplacedScene, planReplacedSceneRestore } from './ingest/primaryReplacement.js';
 import { surfaceStaleDeployment } from '../lib/stale-deployment.js';
-import { whenSceneSettled } from '@/lib/scene-settled';
+import { whenSceneSettled } from '@/lib/scene-settled'; import { isUnboundedModeEnabled } from '../lib/unbounded/unbounded-flag.js';
 /**
  * The skip-tiny-cuts flag is no longer a hard constant: it is derived per-load
  * from the user's geometry-fidelity mode (`fast` vs `exact`, see
@@ -710,6 +707,7 @@ export function useIfcLoader() {
       };
       localAdmission.setServer(async parsedBytes => !serverAttempted && target.kind === 'primary' && !useViewerStore.getState().mergeLayers && serverUploadsEnabled() && geometryKernel.serverEnabled
         ? tryServer({ byteLength: parsedBytes }) : false);
+      if (isUnboundedModeEnabled() && target.kind === 'primary' && await (await import('./ingest/unboundedIfcLoad.js')).tryLoadUnboundedIfc({ file, modelId, trace, isCurrent, initializeModel: () => { commitPrimarySession(); initializeModel(); }, setProgress, setIfcDataStore, setGeometryResult, updateCoordinateInfo, updateModel, showLoadError, settleLoadUi: () => settleLoadUi(LOAD_COMPLETE) })) return;
       const preflightHead = target.kind === 'federated' ? federatedHead : await localAdmission.preflight();
       if (preflightHead === null || isStale()) return;
       const headBuf = preflightHead ?? await file.slice(0, FORMAT_HEAD_BYTES).arrayBuffer(); if (isStale()) return;

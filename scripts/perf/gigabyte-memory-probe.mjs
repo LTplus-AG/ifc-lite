@@ -34,7 +34,9 @@ import {
   analyzePngNonBlank,
   captureMultiAngleScreenshots,
   loadManifestSamples,
+  runLateOffsetPickCheck,
   runWarmReopenCheck,
+  waitForUnboundedIndexReady,
 } from './gigabyte-memory-probe-unbounded.mjs';
 import {
   classifyProbeFailure,
@@ -297,15 +299,19 @@ export async function runGigabyteProbe(opts) {
         try { result.multiAngle = await captureMultiAngleScreenshots(page, opts.screenshotsDir); }
         catch (error) { result.multiAngle = { ok: false, error: error.message }; }
       }
+      result.unboundedIndex = await waitForUnboundedIndexReady(page, Math.max(opts.timeoutSec, 600) * 1000);
+      if (result.unboundedIndex) await sampler.sampleNow();
       result.checks = await runInteractivityChecks(page, {
         orbitFrames: opts.orbitFrames, zoomFrames: opts.zoomFrames ?? 0,
         guids: effectiveGuids, sampleIds: effectiveSampleIds,
         expectedEntities: effectiveExpectedEntities, allowNoPsets: Boolean(opts.allowNoPsets),
       });
+      const latePick = await runLateOffsetPickCheck(page, effectiveSampleIds);
+      if (latePick) result.checks.lateOffsetPick = latePick;
       if (opts.warmReopen) {
         try {
           result.warmReopen = await runWarmReopenCheck({
-            context, baseUrl, cleanQuery, fixturePath, makeTargetPage, timeoutSec: opts.timeoutSec,
+            context, coldPage: page, baseUrl, cleanQuery, fixturePath, makeTargetPage, timeoutSec: opts.timeoutSec,
             orbitFrames: opts.orbitFrames, guids: effectiveGuids, sampleIds: effectiveSampleIds,
             expectedEntities: effectiveExpectedEntities, allowNoPsets: Boolean(opts.allowNoPsets),
             screenshotsDir: opts.screenshotsDir,

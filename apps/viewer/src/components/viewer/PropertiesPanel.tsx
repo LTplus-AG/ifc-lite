@@ -5,6 +5,7 @@
 import { isReleasedMesh } from '@/lib/released-mesh-provenance';
 import { releasedGeometryMetadata } from '@/lib/geometry-backing/released-geometry-metadata';
 import { useReleasedGeometryRevision } from '@/lib/geometry-backing/use-released-geometry-revision';
+import { useUnboundedEntityHydration } from '@/lib/unbounded/use-unbounded-hydration';
 import { effectiveTypeProperties, liveTypeOccurrences } from './properties/effectiveTypeProperties';
 import { Suspense, useMemo, useState, useCallback, useEffect } from 'react';
 import { lazyChunk } from '@/lib/lazy-chunk';
@@ -142,7 +143,7 @@ export function PropertiesPanel() {
 
   // Subscribe to mutation views and version to trigger re-render when mutations change
   const mutationViews = useViewerStore((s) => s.mutationViews);
-  const mutationVersion = useViewerStore((s) => s.mutationVersion);
+  const mutationVersion = useViewerStore((s) => s.mutationVersion) + useUnboundedEntityHydration(activeDataStore, selectedEntity?.expressId);
   // The SDK adapter shares this view with scripts and context-menu actions.
   useEffect(() => {
     if (!model || !model.ifcDataStore || !selectedEntity || selectedEntity.modelId === 'legacy') return;
@@ -391,7 +392,7 @@ export function PropertiesPanel() {
     const originalExpressId = selectedEntity?.expressId;
     if (!originalExpressId || !modelQuery) return null;
     return modelQuery.entity(originalExpressId);
-  }, [selectedEntity, modelQuery]);
+  }, [selectedEntity, modelQuery, mutationVersion]);
 
   // Issue #3620: the selected element gives no indication it is a member of
   // an IfcElementAssembly, nor a way to select that assembly. `decomposedBy`

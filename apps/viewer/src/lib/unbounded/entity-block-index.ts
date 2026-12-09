@@ -1,0 +1,240 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/**
+ * 64-bit monotonic-run entity block index (`blocks.bin`) for `?perf.unbounded=1`.
+ *
+ * Each 256 KiB monotonic run of STEP entities takes 20 bytes in RAM (`minId`,
+ * `maxId`, `startLo`, `startHi`, `byteLen`) + 4 bytes `prefixMaxId` for exact
+ * interval search even when a file contains out-of-order runs (~9.6 MiB at 100 GB).
+ * Zero `Uint32Array` file-offset truncation — all offsets use exact IEEE-754 f64
+ * integers (safe up to 2^53 = 9 PB).
+ */
+
+export interface EntityBlockSpan {
+  start: number;
+  byteLength: number;
+}
+
+export interface SerializedEntityBlocks {
+  count: number;
+  disjoint: boolean;
+  minIds: Uint32Array;
+  maxIds: Uint32Array;
+  startLo: Uint32Array;
+  startHi: Uint32Array;
+  byteLens: Uint32Array;
+  prefixMaxIds: Uint32Array;
+}
+
+const TWO32 = 4294967296;
+const COALESCE_GAP_BYTES = 64 * 1024;
+const MAX_COALESCED_READ_BYTES = 2 * 1024 * 1024;
+
+export class EntityBlockIndex {
+  private cap: number;
+  private len = 0;
+  private minIds: Uint32Array;
+  private maxIds: Uint32Array;
+  private startLo: Uint32Array;
+  private startHi: Uint32Array;
+  private byteLens: Uint32Array;
+  private prefixMaxIds = new Uint32Array(0);
+  private disjoint = true;
+
+  constructor(initialCap = 4096) {
+    this.cap = Math.max(64, initialCap);
+    this.minIds = new Uint32Array(this.cap);
+    this.maxIds = new Uint32Array(this.cap);
+    this.startLo = new Uint32Array(this.cap);
+    this.startHi = new Uint32Array(this.cap);
+    this.byteLens = new Uint32Array(this.cap);
+  }
+
+  static fromSerialized(s: SerializedEntityBlocks): EntityBlockIndex {
+    const idx = new EntityBlockIndex(Math.max(1, s.count));
+    idx.len = s.count;
+    idx.disjoint = s.disjoint;
+    idx.minIds = s.minIds;
+    idx.maxIds = s.maxIds;
+    idx.startLo = s.startLo;
+    idx.startHi = s.startHi;
+    idx.byteLens = s.byteLens;
+    idx.prefixMaxIds = s.prefixMaxIds;
+    return idx;
+  }
+
+  get blockCount(): number { return this.len; }
+  get isDisjoint(): boolean { return this.disjoint; }
+
+  appendBatch(
+    minIds: Uint32Array,
+    maxIds: Uint32Array,
+    startLo: Uint32Array,
+    startHi: Uint32Array,
+    byteLens: Uint32Array,
+  ): void {
+    const n = minIds.length;
+    if (n === 0) return;
+    if (this.len + n > this.cap) {
+      let next = this.cap * 2;
+      while (next < this.len + n) next *= 2;
+      this.grow(next);
+    }
+    this.minIds.set(minIds, this.len);
+    this.maxIds.set(maxIds, this.len);
+    this.startLo.set(startLo, this.len);
+    this.startHi.set(startHi, this.len);
+    this.byteLens.set(byteLens, this.len);
+    this.len += n;
+  }
+
+  private grow(nextCap: number): void {
+    const growU32 = (src: Uint32Array) => { const d = new Uint32Array(nextCap); d.set(src.subarray(0, this.len)); return d; };
+    this.minIds = growU32(this.minIds);
+    this.maxIds = growU32(this.maxIds);
+    this.startLo = growU32(this.startLo);
+    this.startHi = growU32(this.startHi);
+    this.byteLens = growU32(this.byteLens);
+    this.cap = nextCap;
+  }
+
+  /** Sort monotonic runs by `minId` and build `prefixMaxIds` for O(log B) lookup. */
+  finalize(): SerializedEntityBlocks {
+    const n = this.len;
+    const order = new Uint32Array(n);
+    for (let i = 0; i < n; i++) order[i] = i;
+    order.sort((a, b) => (this.minIds[a]! - this.minIds[b]!) || (this.maxIds[a]! - this.maxIds[b]!));
+
+    const minIds = new Uint32Array(n);
+    const maxIds = new Uint32Array(n);
+    const startLo = new Uint32Array(n);
+    const startHi = new Uint32Array(n);
+    const byteLens = new Uint32Array(n);
+    const prefixMaxIds = new Uint32Array(n);
+    let pmax = 0;
+    let disjoint = true;
+
+    for (let i = 0; i < n; i++) {
+      const s = order[i]!;
+      const mn = this.minIds[s]!;
+      const mx = this.maxIds[s]!;
+      minIds[i] = mn;
+      maxIds[i] = mx;
+      startLo[i] = this.startLo[s]!;
+      startHi[i] = this.startHi[s]!;
+      byteLens[i] = this.byteLens[s]!;
+      if (i > 0 && mn <= pmax) disjoint = false;
+      if (mx > pmax) pmax = mx;
+      prefixMaxIds[i] = pmax;
+    }
+    this.minIds = minIds;
+    this.maxIds = maxIds;
+    this.startLo = startLo;
+    this.startHi = startHi;
+    this.byteLens = byteLens;
+    this.prefixMaxIds = prefixMaxIds;
+    this.disjoint = disjoint;
+    this.cap = n;
+    return this.serialize();
+  }
+
+  serialize(): SerializedEntityBlocks {
+    return {
+      count: this.len,
+      disjoint: this.disjoint,
+      minIds: this.minIds.subarray(0, this.len),
+      maxIds: this.maxIds.subarray(0, this.len),
+      startLo: this.startLo.subarray(0, this.len),
+      startHi: this.startHi.subarray(0, this.len),
+      byteLens: this.byteLens.subarray(0, this.len),
+      prefixMaxIds: this.prefixMaxIds.subarray(0, this.len),
+    };
+  }
+
+  /** Return all 64-bit byte spans that can contain `expressId` (typically 1 span). */
+  findSpansForId(expressId: number): EntityBlockSpan[] {
+    if (this.len === 0) return [];
+    const uid = expressId >>> 0;
+    // Upper bound: last block with minIds[i] <= uid.
+    let lo = 0, hi = this.len - 1, right = -1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      if (this.minIds[mid]! <= uid) { right = mid; lo = mid + 1; }
+      else hi = mid - 1;
+    }
+    if (right < 0) return [];
+    if (this.disjoint) {
+      if (uid <= this.maxIds[right]!) {
+        return [{ start: this.startLo[right]! + this.startHi[right]! * TWO32, byteLength: this.byteLens[right]! }];
+      }
+      return [];
+    }
+    const out: EntityBlockSpan[] = [];
+    for (let i = right; i >= 0 && this.prefixMaxIds[i]! >= uid; i--) {
+      if (uid >= this.minIds[i]! && uid <= this.maxIds[i]!) {
+        out.push({ start: this.startLo[i]! + this.startHi[i]! * TWO32, byteLength: this.byteLens[i]! });
+      }
+    }
+    return out;
+  }
+
+  /** Resolve a sorted list of `expressId`s into coalesced 64-bit file read spans (`<= 2 MiB` each). */
+  coalesceSpansForSortedIds(sortedIds: Uint32Array): EntityBlockSpan[] {
+    const raw: EntityBlockSpan[] = [];
+    const seenStarts = new Set<number>();
+    for (let i = 0; i < sortedIds.length; i++) {
+      const id = sortedIds[i]! >>> 0;
+      if (i > 0 && id === (sortedIds[i - 1]! >>> 0)) continue;
+      for (const sp of this.findSpansForId(id)) {
+        if (!seenStarts.has(sp.start)) {
+          seenStarts.add(sp.start);
+          raw.push(sp);
+        }
+      }
+    }
+    if (raw.length <= 1) return raw;
+    raw.sort((a, b) => a.start - b.start);
+    const merged: EntityBlockSpan[] = [raw[0]!];
+    for (let i = 1; i < raw.length; i++) {
+      const cur = raw[i]!;
+      const prev = merged[merged.length - 1]!;
+      const prevEnd = prev.start + prev.byteLength;
+      const newEnd = Math.max(prevEnd, cur.start + cur.byteLength);
+      if (cur.start <= prevEnd + COALESCE_GAP_BYTES && newEnd - prev.start <= MAX_COALESCED_READ_BYTES) {
+        prev.byteLength = newEnd - prev.start;
+      } else {
+        merged.push({ start: cur.start, byteLength: cur.byteLength });
+      }
+    }
+    return merged;
+  }
+}
+
+export function serializeBlocksToBuffer(s: SerializedEntityBlocks): ArrayBuffer {
+  const n = s.count;
+  const buf = new ArrayBuffer(12 + n * 24);
+  const hdr = new Uint32Array(buf, 0, 3);
+  hdr[0] = 0x424C4B31; // 'BLK1'
+  hdr[1] = n;
+  hdr[2] = s.disjoint ? 1 : 0;
+  let off = 12;
+  for (const arr of [s.minIds, s.maxIds, s.startLo, s.startHi, s.byteLens, s.prefixMaxIds]) {
+    new Uint32Array(buf, off, n).set(arr.subarray(0, n));
+    off += n * 4;
+  }
+  return buf;
+}
+
+export function deserializeBlocksFromBuffer(buf: ArrayBuffer): SerializedEntityBlocks | null {
+  if (buf.byteLength < 12) return null;
+  const hdr = new Uint32Array(buf, 0, 3);
+  if (hdr[0] !== 0x424C4B31) return null;
+  const n = hdr[1]!;
+  if (buf.byteLength < 12 + n * 24) return null;
+  const disjoint = hdr[2] === 1;
+  let off = 12;
+  const slice = () => { const a = new Uint32Array(buf, off, n).slice(); off += n * 4; return a; };
+  return { count: n, disjoint, minIds: slice(), maxIds: slice(), startLo: slice(), startHi: slice(), byteLens: slice(), prefixMaxIds: slice() };
+}

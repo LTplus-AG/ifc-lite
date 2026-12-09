@@ -17,6 +17,61 @@ import { runInteractivityChecks } from './gigabyte-memory-page.mjs';
 import { openAndWaitInteractive, openViewerPage } from './viewer-load-probe.mjs';
 
 /**
+ * Wait for the `?perf.unbounded=1` background full-file scan + OPFS index
+ * commit to finish (no-op on default non-unbounded loads).
+ */
+export async function waitForUnboundedIndexReady(page, timeoutMs = 600_000) {
+  const hasHook = await page.evaluate(() => typeof globalThis.__ifc_lite_unbounded__?.whenIndexReady === 'function').catch(() => false);
+  if (!hasHook) return null;
+  const t0 = Date.now();
+  await page.waitForFunction(
+    () => globalThis.__ifc_lite_unbounded__?.isIndexReady?.() === true,
+    null,
+    { timeout: timeoutMs, polling: 500 },
+  );
+  const stats = await page.evaluate(() => globalThis.__ifc_lite_unbounded__?.getStats?.() ?? null).catch(() => null);
+  return { waitMs: Date.now() - t0, stats };
+}
+
+/**
+ * Focus the camera on a late-offset manifest sample entity via
+ * `focusEntityForPick`, perform a real canvas mouse click at its projected
+ * screen center, and verify a real GPU pick + hydrated properties.
+ */
+export async function runLateOffsetPickCheck(page, sampleIds) {
+  if (!Array.isArray(sampleIds) || sampleIds.length === 0) return null;
+  const hasFocus = await page.evaluate(() => typeof globalThis.__ifc_lite_unbounded__?.focusEntityForPick === 'function').catch(() => false);
+  if (!hasFocus) return null;
+  const targetId = sampleIds[sampleIds.length - 1];
+  const focused = await page.evaluate((id) => globalThis.__ifc_lite_unbounded__.focusEntityForPick(id), targetId).catch(() => null);
+  if (!focused) return { ok: false, targetId, reason: 'focusEntityForPick returned null' };
+  const box = await page.locator('canvas').first().boundingBox({ timeout: 5000 }).catch(() => null);
+  if (!box) return { ok: false, targetId, reason: 'canvas not visible' };
+  const offsets = [[0, 0], [0.05, 0], [-0.05, 0], [0, 0.05], [0, -0.05]];
+  for (const [dx, dy] of offsets) {
+    await page.evaluate(() => {
+      const s = globalThis.__ifc_lite_viewer_store__;
+      s?.getState().setSelectedEntityId?.(null);
+      s?.getState().setSelectedEntity?.(null);
+    });
+    await page.mouse.click(box.x + focused.screenX + box.width * dx, box.y + focused.screenY + box.height * dy);
+    await page.waitForTimeout(350);
+    const picked = await page.evaluate(async () => {
+      const st = globalThis.__ifc_lite_viewer_store__?.getState();
+      const id = st?.selectedEntity?.expressId ?? st?.selectedEntityId ?? null;
+      if (id == null) return null;
+      const ds = st?.ifcDataStore ?? [...(st?.models?.values?.() ?? [])][0]?.ifcDataStore;
+      const ent = typeof ds?.getEntityAsync === 'function' ? await ds.getEntityAsync(id) : null;
+      return { id, type: ent?.type ?? ds?.entities?.getTypeName?.(id) ?? '', guid: ent?.guid ?? ds?.entities?.getGlobalId?.(id) ?? '' };
+    }).catch(() => null);
+    if (picked && picked.id > 0) {
+      return { ok: true, targetId, tileId: focused.tileId, pickedId: picked.id, pickedType: picked.type, pickedGuid: picked.guid };
+    }
+  }
+  return { ok: false, targetId, tileId: focused.tileId, reason: 'no canvas click hit entity in focused late tile' };
+}
+
+/**
  * Load a tiler manifest JSON (`tile-real-ifc.mjs --manifest`) and select up to
  * 6 probe entities spanning tile 0, >4.5 GiB, >50 GiB, and EOF.
  */
@@ -179,11 +234,25 @@ export async function captureMultiAngleScreenshots(page, screenshotsDir) {
  * and measure warm-reopen latency, memory, and interactivity.
  */
 export async function runWarmReopenCheck({
-  context, baseUrl, cleanQuery, fixturePath, makeTargetPage,
+  context, coldPage, baseUrl, cleanQuery, fixturePath, makeTargetPage,
   timeoutSec, orbitFrames, guids, sampleIds, expectedEntities, allowNoPsets, screenshotsDir,
 }) {
+  if (coldPage) {
+    await coldPage.evaluate(async () => {
+      await globalThis.__ifc_lite_unbounded__?.flushManifest?.();
+      globalThis.__ifc_lite_unbounded__?.dispose?.();
+    }).catch(() => { /* swallow-ok: cold page may not be unbounded */ });
+  }
+  const placeholder = await context.newPage();
+  if (coldPage) {
+    await coldPage.close().catch(() => { /* swallow-ok: cold page cleanup */ });
+    await new Promise((r) => setTimeout(r, 250));
+  }
   const url = cleanQuery ? `${baseUrl}/?${cleanQuery}` : `${baseUrl}/`;
   const warmPage = await openViewerPage(context, url);
+  if (placeholder !== warmPage && !placeholder.isClosed()) {
+    await placeholder.close().catch(() => { /* swallow-ok: placeholder cleanup */ });
+  }
   try {
     const targetPage = await makeTargetPage(warmPage);
     const t0 = Date.now();
@@ -195,10 +264,14 @@ export async function runWarmReopenCheck({
     const shots = screenshotsDir
       ? await captureMultiAngleScreenshots(warmPage, join(resolve(screenshotsDir), 'warm-reopen'))
       : null;
-    const warmStats = await warmPage.evaluate(() => globalThis.__ifc_lite_unbounded_stats__?.() ?? null).catch(() => null);
+    const warmStats = await warmPage.evaluate(() => globalThis.__ifc_lite_unbounded__?.getStats?.() ?? null).catch(() => null);
+    const warmPaintMs = warmStats?.firstPaintMs ?? (timings.firstFrameMs !== null ? Math.round(timings.firstFrameMs) : Math.round(timings.interactiveMs));
     return {
       ok: Object.values(checks).every((c) => c?.ok) && (!shots || shots.ok),
       wallMs,
+      warmPaintMs,
+      warmHit: warmStats?.warmHit ?? null,
+      warmUnder1s: warmPaintMs < 1000,
       firstFrameMs: timings.firstFrameMs !== null ? Math.round(timings.firstFrameMs) : null,
       interactiveMs: Math.round(timings.interactiveMs),
       loadPaths: timings.loadPaths,

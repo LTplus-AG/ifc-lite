@@ -32,7 +32,26 @@ const ModelToolRail = lazyChunk(() =>
 );
 
 export function EntityContextMenuHost() {
-  const mounted = useLatch(useViewerStore((s) => s.contextMenu.isOpen));
+  const isOpen = useViewerStore((s) => s.contextMenu.isOpen);
+  const mounted = useLatch(isOpen);
+
+  // Scene motion invalidates the anchor even while the menu is downloading.
+  // Radix handles normal dismissal once mounted, including submenu scroll.
+  useLayoutEffect(() => {
+    if (!isOpen) return;
+    const { closeContextMenu } = useViewerStore.getState();
+    const handleWheel = (event: WheelEvent) => {
+      if (event.target instanceof Element && event.target.closest('[role="menu"]')) return;
+      closeContextMenu();
+    };
+    window.addEventListener('resize', closeContextMenu);
+    window.addEventListener('wheel', handleWheel, { passive: true });
+    return () => {
+      window.removeEventListener('resize', closeContextMenu);
+      window.removeEventListener('wheel', handleWheel);
+    };
+  }, [isOpen]);
+
   if (!mounted) return null;
   return <Suspense fallback={null}><EntityContextMenu /></Suspense>;
 }

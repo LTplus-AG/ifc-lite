@@ -18,6 +18,9 @@ import { isRenderablePointCloud } from '@ifc-lite/renderer/core';
 import type { PointColorMode, PointSizeMode, Renderer } from '@ifc-lite/renderer/core';
 import type { PointCloudAsset } from '@ifc-lite/geometry';
 import { useViewerStore } from '@/store';
+import { toast } from '@/components/ui/toast-store';
+import { resolve } from '@/i18n/registry';
+import { afterChunkReloadWindow } from '@/lib/chunk-version-skew';
 
 export interface UsePointCloudSyncParams {
   rendererRef: MutableRefObject<Renderer | null>;
@@ -114,18 +117,23 @@ export function usePointCloudSync(params: UsePointCloudSyncParams): void {
     };
 
     let cancelled = false;
+    const isStale = () => cancelled || rendererRef.current !== renderer;
     try {
       applyAssets();
     } catch (error) {
       if (!(error instanceof Error) || !error.message.includes('@ifc-lite/renderer/core')) throw error;
       void import('@ifc-lite/renderer')
         .then(() => {
-          if (cancelled || rendererRef.current !== renderer) return;
+          if (isStale()) return;
           if (typeof renderer.isReady === 'function' && !renderer.isReady()) return;
           applyAssets();
         })
         .catch((loadError: unknown) => {
-          console.error('[usePointCloudSync] Failed to load point-cloud renderer support:', loadError);
+          if (isStale()) return;
+          console.error('[usePointCloudSync] Could not display inline IFCx point clouds:', loadError);
+          afterChunkReloadWindow(() => {
+            if (!isStale()) toast.error(resolve('pointCloudPanel.inlineRenderFailed'));
+          });
         });
     }
     return () => { cancelled = true; };

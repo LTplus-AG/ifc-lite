@@ -26,6 +26,9 @@ import { GeometryModeBanner } from './GeometryModeBanner';
 import { LandXmlUnitsRefusalPrompt } from './LandXmlUnitsRefusalPrompt';
 import { retainedKernel } from '@ifc-lite/viewer-retained';
 import { LandXmlAssumptionRefusalPromptSlot } from './LandXmlGeorefAssumptionsLazy';
+import { HudChip } from '@/components/viewport-ui/hud/HudChip';
+import { HudItem } from '@/components/viewport-ui/hud/HudItem';
+import { Spinner } from '@/components/ui/spinner';
 import { VisibilityChips } from '@/components/viewport-ui/hud/VisibilityChips';
 import { ToolOverlays } from './ToolOverlays';
 import { ZoneOverlay, ZoneAssignmentSyncMount } from './tools/ZoneOverlay';
@@ -746,7 +749,13 @@ function ViewportContainerLive() {
 
       {/* Cesium 3D world context overlay — rendered behind the WebGPU canvas (web only) */}
       {cesiumEnabled && georef && (
-        <Suspense fallback={null}>
+        <Suspense fallback={
+          <HudItem region="top-left" order={2}>
+            <HudChip role="status" icon={<Spinner size="sm" className="text-muted-foreground" />}>
+              {t('cesiumGeo.overlay.loadingLabel')}
+            </HudChip>
+          </HudItem>
+        }>
           <CesiumOverlay
             mapConversion={georef.mapConversion}
             cameraMapConversion={georef.baseMapConversion}

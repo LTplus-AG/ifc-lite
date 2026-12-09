@@ -357,3 +357,114 @@ test.describe('Viewer functional smoke (AC20-FZK-Haus)', () => {
     expect(failures, failures.join('\n\n')).toEqual([]);
   });
 });
+
+/** Hold the real production chunk until the assertion on its pending state has run. */
+async function holdViewerChunk(page: Page, name: string) {
+  const pattern = new RegExp(`/assets/${name}-[\\w-]{8}\\.js$`);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route(pattern, async (route) => {
+    await held;
+    await route.continue();
+  });
+  return { pattern, release };
+}
+
+async function loadArchitectureSample(page: Page) {
+  await page.goto('/?model=/samples/building-architecture.ifc');
+  await page.waitForFunction(() => {
+    const state = globalThis.__ifc_lite_viewer_store__?.getState();
+    return state?.models.size === 1 && !state.loading && !state.geometryStreamingActive
+      && [...state.models.values()].every((model) => (model.geometryResult?.meshes.length ?? 0) > 0);
+  }, undefined, { timeout: 120_000 });
+}
+
+test('#13016 closes a child window before the pop-out portal loads', async ({ page }) => {
+  const chunk = await holdViewerChunk(page, 'PanelWindowHost');
+  try {
+    await loadArchitectureSample(page);
+    await page.evaluate(() => {
+      const state = globalThis.__ifc_lite_viewer_store__.getState();
+      state.showWorkspacePanel('properties');
+      state.setSidebarActivePanel('properties');
+      Object.defineProperty(window, 'documentPictureInPicture', { value: undefined, configurable: true });
+    });
+    await page.getByRole('button', { name: 'Sidebar options', exact: true }).click();
+    const requested = page.waitForRequest(chunk.pattern);
+    const opened = page.waitForEvent('popup');
+    await page.getByRole('menuitem', { name: 'Pop out to another screen', exact: true }).click();
+    const popup = await opened;
+    await requested;
+    await page.evaluate(() => window.dispatchEvent(new Event('beforeunload')));
+    await expect.poll(() => popup.isClosed()).toBe(true);
+  } finally {
+    chunk.release();
+  }
+});
+
+test('#13016 cancels a pending context menu on resize and preserves menu scrolling', async ({ page }) => {
+  const chunk = await holdViewerChunk(page, 'EntityContextMenu');
+  const requestMenu = () => page.evaluate(() => {
+    const state = globalThis.__ifc_lite_viewer_store__.getState();
+    const [modelId, model] = [...state.models][0];
+    const entities = model.ifcDataStore!.entities;
+    const wall = [...entities.expressId].find((id) => entities.getTypeName(id) === 'IfcWall');
+    if (wall === undefined) throw new Error('Architecture sample has no IfcWall');
+    state.openContextMenu(state.toGlobalId(modelId, wall), 320, 240);
+  });
+  try {
+    await loadArchitectureSample(page);
+    const requested = page.waitForRequest(chunk.pattern);
+    await requestMenu();
+    await requested;
+    await page.setViewportSize({ width: 1200, height: 750 });
+    await expect.poll(() => page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().contextMenu.isOpen)).toBe(false);
+  } finally {
+    chunk.release();
+  }
+
+  await requestMenu();
+  const menu = page.getByRole('menu', { name: 'Entity actions' });
+  await expect(menu).toBeVisible();
+  await menu.dispatchEvent('wheel', { deltaY: 10 });
+  await expect(menu).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new WheelEvent('wheel', { deltaY: 10 })));
+  await expect(menu).toBeHidden();
+});
+
+test('#13016 shows one HUD status while the globe downloads', async ({ page }) => {
+  const chunk = await holdViewerChunk(page, 'CesiumOverlay');
+  try {
+    await loadArchitectureSample(page);
+    const requested = page.waitForRequest(chunk.pattern);
+    await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().setCesiumEnabled(true));
+    await requested;
+    const loading = page.getByRole('status').filter({ hasText: 'Loading 3D context...' });
+    await expect(loading).toHaveCount(1);
+    await expect(loading).toBeVisible();
+    await page.evaluate(() => globalThis.__ifc_lite_viewer_store__.getState().setCesiumEnabled(false));
+    await expect(loading).toHaveCount(0);
+  } finally {
+    chunk.release();
+  }
+});
+
+test('#13016 reports an unavailable inline IFCx point cloud on the active viewport', async ({ page }) => {
+  const scan = {
+    header: { ifcxVersion: 'ifcx_alpha' },
+    imports: [],
+    schemas: {},
+    data: [{ path: 'scan', attributes: {
+      'bsi::ifc::class': { code: 'IfcGeographicElement', uri: 'https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3/class/IfcGeographicElement' },
+      'points::array': { positions: [[0, 1, 2], [3, 4, 5]] },
+    } }],
+  };
+  await page.route('**/test-inline-scan.ifcx', (route) => route.fulfill({ json: scan }));
+  // Keep the app open to observe what it reports when its automatic reload
+  // allowance has already been spent on this deployment.
+  await page.addInitScript(() => sessionStorage.setItem('ifclite:chunk-skew-reload-ts', String(Date.now())));
+  await page.route(/\/assets\/renderer-[\w-]{8}\.js$/, (route) => route.abort());
+  await page.goto('/?model=/test-inline-scan.ifcx');
+  await expect(page.getByText('Could not display the inline IFCx point cloud.', { exact: true })).toBeVisible();
+  await expect(page.locator('[data-viewport] canvas').first()).toBeVisible();
+});

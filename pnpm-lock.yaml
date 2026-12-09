@@ -357,6 +357,9 @@ importers:
       '@ifc-lite/geometry':
         specifier: workspace:^
         version: link:../../packages/geometry
+      '@ifc-lite/georef-check':
+        specifier: workspace:^
+        version: link:../../packages/georef-check
       '@ifc-lite/host-protocol':
         specifier: workspace:^
         version: link:../../packages/host-protocol
@@ -766,6 +769,9 @@ importers:
       '@ifc-lite/geometry':
         specifier: workspace:^
         version: link:../../packages/geometry
+      '@ifc-lite/georef-check':
+        specifier: workspace:^
+        version: link:../../packages/georef-check
       '@ifc-lite/host-protocol':
         specifier: workspace:^
         version: link:../../packages/host-protocol
